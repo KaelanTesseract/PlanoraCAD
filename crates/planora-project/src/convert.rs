@@ -4,6 +4,7 @@
 use crate::base64;
 use crate::error::{ProjectError, Result};
 use crate::format::*;
+use crate::plugin_blobs;
 use planora_drawing::dimension::{
     ChainMode, ChainSpec, DimId, DimKind, DimSpec, EndSel, GeoRef, GeoRefData, TagData,
     Tolerance as DimTolerance, ref_count,
@@ -34,8 +35,8 @@ use planora_feature::{
     Visibility, field_keys, image_hash, step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
-    IsoDirection, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups, SpunAxis, SpunSelection,
-    SpunSpec, TextFormulas,
+    IsoDirection, PluginSection, SectionData, SketchDisplay, SketchGroup, SketchGroupId,
+    SketchGroups, SpunAxis, SpunSelection, SpunSpec, TextFormulas,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id};
@@ -54,7 +55,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 23;
+pub const FORMAT_VERSION: u32 = 24;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -65,7 +66,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 22
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 24
+/// mit einem Plug-in-Abschnitt (Plug-ins Etappe 2), 23 mit einer vom Grundzustand abweichenden
+/// Skizzenanzeige, 22
 /// mit einer Skizzengruppe (oder einer vergebenen Gruppenkennung), einer Höhenformel an einem
 /// Text, einem Drehprofil oder einer Isokurve ([`needs_format_22`]; ein `{Name}`-Verweis im Text
 /// zählt nicht, Korrekturrunde 1), 21
@@ -102,7 +105,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    if !s.sketch_display.is_empty() {
+    if !s.plugin_sections.is_empty() {
+        24
+    } else if !s.sketch_display.is_empty() {
         23
     } else if has(needs_format_22) || !s.sketch_groups.is_empty() || s.sketch_groups.next != 0 {
         22
@@ -4191,6 +4196,7 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
         skizzengruppen: sketch_groups_to(&s.sketch_groups),
         naechste_gruppe: s.sketch_groups.next,
         skizzenanzeige: sketch_display_to(&s.sketch_display),
+        plugin_abschnitte: plugin_sections_to(s),
         stueckliste: overrides_to(&s.parts_overrides),
         parameter: s.parameters.iter().map(parameter_to).collect(),
         // Der Zähler steht nur mit Parametern in der Datei (ohne fehlt er, alte Dateien bleiben
@@ -4569,6 +4575,17 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    if file.format < 24 && !file.plugin_abschnitte.is_empty() {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-plugin-sections"),
+                format = "24"
+            ),
+        ));
+    }
+    let plugin_sections = plugin_sections_from(origin, &file)?;
     let visibility = visibility_from(file.sichtbarkeit.as_ref());
     let sketch_display = sketch_display_from(origin, &file)?;
     let sketch_groups = sketch_groups_from(origin, &file)?;
@@ -4672,8 +4689,82 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         images,
         dissolved_patterns,
         sketch_groups,
-        plugin_sections: Default::default(),
+        plugin_sections,
     })
+}
+
+/// Verweise der Plug-in-Abschnitte für die Versionsdatei: ein geladener Abschnitt mit dem Namen
+/// aus seiner Prüfsumme, ein beschädigter mit seinem alten Verweis (unverändert). Die
+/// Laufzeitsperre `read_only` gehört nicht in die Datei.
+fn plugin_sections_to(s: &Snapshot) -> BTreeMap<String, PluginAbschnittDto> {
+    s.plugin_sections
+        .iter()
+        .map(|(id, sec)| {
+            let (datei, groesse) = match &sec.data {
+                SectionData::Loaded { bytes, hash } => {
+                    (plugin_blobs::file_name(hash), bytes.len() as u64)
+                }
+                SectionData::Damaged { file, size, .. } => (file.clone(), *size),
+            };
+            (
+                id.clone(),
+                PluginAbschnittDto {
+                    schema: sec.schema,
+                    datei,
+                    groesse,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Größte Länge einer Plug-in-Kennung und eines Dateiverweises in der Datei (Bytes).
+const MAX_FILE_PLUGIN_TEXT: usize = 256;
+
+/// Liest die Verweise der Plug-in-Abschnitte (ab Format 24) als Platzhalter
+/// (`SectionData::Damaged` mit dem Verweis); die Bytes lädt erst `plugin_blobs::load_into`,
+/// hier wird keine Datei geöffnet.
+fn plugin_sections_from(
+    origin: &str,
+    file: &VersionFile,
+) -> Result<BTreeMap<String, Arc<PluginSection>>> {
+    if file.plugin_abschnitte.len() > MAX_FILE_PLUGIN_SECTIONS {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-list-too-many",
+                what = tr!("proj-l-plugin-sections"),
+                max = MAX_FILE_PLUGIN_SECTIONS.to_string()
+            ),
+        ));
+    }
+    let mut out = BTreeMap::new();
+    for (id, a) in &file.plugin_abschnitte {
+        if id.is_empty()
+            || id.len() > MAX_FILE_PLUGIN_TEXT
+            || a.datei.is_empty()
+            || a.datei.len() > MAX_FILE_PLUGIN_TEXT
+        {
+            return Err(ProjectError::corrupt(
+                origin,
+                tr!("proj-plugin-section-bad-ref", id = quoted(id)),
+            ));
+        }
+        let hash_hex = a.datei.strip_suffix(".bin").unwrap_or(&a.datei).to_string();
+        out.insert(
+            id.clone(),
+            Arc::new(PluginSection {
+                schema: a.schema,
+                data: SectionData::Damaged {
+                    file: a.datei.clone(),
+                    size: a.groesse,
+                    hash_hex,
+                },
+                read_only: false,
+            }),
+        );
+    }
+    Ok(out)
 }
 
 /// Liest die Rückrollstellen (ab Format 11). Prüft hier nur, dass jede Stelle einen Schritt der

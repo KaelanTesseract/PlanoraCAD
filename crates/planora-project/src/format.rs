@@ -84,6 +84,11 @@ pub struct VersionFile {
         deserialize_with = "de_sketch_display"
     )]
     pub skizzenanzeige: Vec<SkizzenanzeigeDto>,
+    /// Plug-in-Abschnitte (ab Format 24, Plug-ins Etappe 2) je Plug-in-Kennung: nur ein Verweis,
+    /// die Bytes liegen in `plugin-daten/<sha256>.bin` im Dokumentordner. Leer heißt: fehlt,
+    /// damit alte Dateien Byte für Byte bleiben.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_abschnitte: BTreeMap<String, PluginAbschnittDto>,
     /// Bilder der Leinwände (ab Format 19, Skizzen 9): Kennung, Format und Base64 der Datei-Bytes,
     /// in jeder Version erneut (wie `netze`). Leer heißt: fehlt, damit alte Dateien Byte für Byte
     /// bleiben. Steht hinten, weil die Daten lang sind.
@@ -95,6 +100,18 @@ pub struct VersionFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub step_formen: Vec<StepFormDto>,
 }
+
+/// Verweis auf einen Plug-in-Abschnitt (ab Format 24): Schema-Version des Plug-ins, Dateiname
+/// `<sha256-hex>.bin` in `plugin-daten/` und Länge in Bytes.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PluginAbschnittDto {
+    pub schema: u32,
+    pub datei: String,
+    pub groesse: u64,
+}
+
+/// Höchstzahl der Plug-in-Abschnitte, die beim Lesen angenommen wird.
+pub const MAX_FILE_PLUGIN_SECTIONS: usize = 10_000;
 
 /// Eine Skizzengruppe (ab Format 22): Kennung, Name, übergeordnete Gruppe (fehlt oben),
 /// ausgeblendet (`aus`, fehlt, wenn sichtbar) und die Feature-Kennungen der Skizzen darin.

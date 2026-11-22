@@ -7,6 +7,7 @@ pub mod error;
 pub mod format;
 pub mod fsutil;
 pub mod library;
+pub mod plugin_blobs;
 
 pub use convert::{
     CONTAINER_FORMAT, FORMAT_VERSION, decode_version, encode_version, required_format,
