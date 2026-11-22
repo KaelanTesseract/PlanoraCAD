@@ -375,6 +375,7 @@ fn notice_waits_for_first_frame_autosave_offer_and_after_update_notice() {
         based_on: None,
         time: "2026-10-25 12:00".into(),
         snapshot: r.app.ws_mut().tabs[0].state.snapshot(),
+        plugin_notes: Vec::new(),
     };
     r.app.ws_mut().tabs[0].pending_autosave = Some(offer);
     r.app.set_after_update(Some(AfterUpdate {
@@ -633,6 +634,7 @@ fn notice_waits_for_the_autosave_offer_alone() {
         based_on: None,
         time: "2026-10-25 12:00".into(),
         snapshot: r.app.ws_mut().tabs[0].state.snapshot(),
+        plugin_notes: Vec::new(),
     };
     r.app.ws_mut().tabs[0].pending_autosave = Some(offer);
     r.settle();

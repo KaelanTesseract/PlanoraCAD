@@ -1437,6 +1437,7 @@ fn autosave(ws: &Workspace, tab: usize) -> planora_project::docstore::Autosave {
         based_on: None,
         time: "2026-10-25 12:00".into(),
         snapshot: ws.tabs[tab].state.snapshot(),
+        plugin_notes: Vec::new(),
     }
 }
 

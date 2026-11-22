@@ -1202,7 +1202,14 @@ impl Workspace {
         let i = self.active_index();
         let tab = &mut self.tabs[i];
         tab.state.try_close_sketch()?;
-        let store = DocStore::create(&dir, &tab.state.snapshot(), comment).map_err(err)?;
+        // der bisherige Ordner: die Dateien beschädigter Plug-in-Abschnitte kommen mit
+        let source = tab
+            .store
+            .as_ref()
+            .map(|s| s.dir().to_path_buf())
+            .or_else(|| tab.source_dir.clone());
+        let store = DocStore::create_from(&dir, &tab.state.snapshot(), comment, source.as_deref())
+            .map_err(err)?;
         tab.store = Some(store);
         tab.path = Some(path.clone());
         tab.name = name;
@@ -1321,9 +1328,9 @@ impl Workspace {
                 tr!("project-no-readable-version"),
             )
         })?;
-        let snapshot = store.load_version(v)?;
+        let (snapshot, plugin_notes) = store.load_version_noted(v)?;
         let state = AppState::from_snapshot(snapshot).map_err(ProjectError::Invalid)?;
-        let mut notes = Vec::new();
+        let mut notes = plugin_notes;
         if !report.orphans.is_empty() {
             notes.push(tr!(
                 "project-note-orphans",

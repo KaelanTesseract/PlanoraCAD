@@ -399,3 +399,198 @@ fn restore_keeps_the_blob() {
     drop(st);
     let _ = std::fs::remove_dir_all(&p);
 }
+
+// ---- Fix-Runde 1 ------------------------------------------------------------------------
+
+/// Eine verdorbene `.bin` gleicher Länge wird beim nächsten Speichern mit den richtigen Bytes
+/// ersetzt (in einer neuen Sitzung ist der Name noch nicht geprüft).
+#[test]
+fn corrupt_blob_of_same_length_is_repaired_on_save() {
+    let p = dir();
+    let s = snap(&[("a", 1, b"richtig")]);
+    let st = DocStore::create(&p, &s, "").unwrap();
+    drop(st);
+    let path = p.join(BLOB_DIR).join(blob_name(b"richtig"));
+    std::fs::write(&path, b"RICHTIG").unwrap();
+    let (mut st, _) = DocStore::open(&p, LockMode::Acquire).unwrap();
+    assert!(is_damaged(&st.load_version(1).unwrap(), "a"));
+    let n = st.save(None, &s, "", None).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"richtig");
+    assert_eq!(loaded_bytes(&st.load_version(n).unwrap(), "a"), b"richtig");
+    assert_eq!(loaded_bytes(&st.load_version(1).unwrap(), "a"), b"richtig");
+    drop(st);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// „Speichern unter“: Die Datei eines beschädigten Abschnitts kommt byte-genau mit; fehlt sie
+/// in der Quelle, bleibt nur der Verweis.
+#[test]
+fn save_as_copies_damaged_blobs() {
+    let a = dir();
+    let s = snap(&[("x", 1, b"Inhalt"), ("y", 1, b"geladen")]);
+    let st = DocStore::create(&a, &s, "").unwrap();
+    let name = blob_name(b"Inhalt");
+    std::fs::write(a.join(BLOB_DIR).join(&name), b"verdorben, andere Laenge").unwrap();
+    let back = st.load_version(1).unwrap();
+    assert!(is_damaged(&back, "x"));
+
+    let b = dir();
+    let copy = DocStore::create_from(&b, &back, "", Some(&a)).unwrap();
+    assert_eq!(
+        std::fs::read(b.join(BLOB_DIR).join(&name)).unwrap(),
+        b"verdorben, andere Laenge"
+    );
+    assert_eq!(
+        std::fs::read(b.join(BLOB_DIR).join(blob_name(b"geladen"))).unwrap(),
+        b"geladen"
+    );
+    let v = copy.load_version(1).unwrap();
+    assert!(is_damaged(&v, "x"));
+    assert_eq!(loaded_bytes(&v, "y"), b"geladen");
+
+    // Quelle ohne Datei: Verweis bleibt, nichts wird erfunden.
+    std::fs::remove_file(a.join(BLOB_DIR).join(&name)).unwrap();
+    let c = dir();
+    let copy2 = DocStore::create_from(&c, &back, "", Some(&a)).unwrap();
+    assert!(!c.join(BLOB_DIR).join(&name).exists());
+    let text = std::fs::read_to_string(c.join(VERSIONS_DIR).join("0001.json")).unwrap();
+    assert!(text.contains(&name));
+    drop((st, copy, copy2));
+    for d in [a, b, c] {
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Die Lesewege geben die Hinweise zu beschädigten Abschnitten mit.
+#[test]
+fn read_paths_return_plugin_notes() {
+    let p = dir();
+    let s = snap(&[("a", 1, b"weg")]);
+    let st = DocStore::create(&p, &s, "").unwrap();
+    st.write_autosave(Some(1), &s).unwrap();
+    assert!(st.load_version_noted(1).unwrap().1.is_empty());
+    std::fs::remove_file(p.join(BLOB_DIR).join(blob_name(b"weg"))).unwrap();
+    let (snap1, notes) = st.load_version_noted(1).unwrap();
+    assert!(is_damaged(&snap1, "a"));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(read_version_noted(&p, 1).unwrap().1, notes);
+    assert_eq!(st.read_autosave().unwrap().unwrap().plugin_notes, notes);
+    drop(st);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// Eine fehlende Versionsdatei verweist auf nichts und hält das Aufräumen nicht auf.
+#[test]
+fn missing_version_file_does_not_block_gc() {
+    let p = dir();
+    let mut st = DocStore::create(&p, &snap(&[("a", 1, b"A")]), "").unwrap();
+    st.save(None, &snap(&[("b", 1, b"B")]), "", None).unwrap();
+    st.save(None, &snap(&[]), "", None).unwrap();
+    std::fs::remove_file(p.join(VERSIONS_DIR).join("0002.json")).unwrap();
+    st.delete_version(3).unwrap();
+    assert_eq!(blobs(&p), BTreeSet::from([blob_name(b"A")]));
+    drop(st);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// Ersetzt eine Autosicherung eine mit anderen Plug-in-Daten, wird aufgeräumt.
+#[test]
+fn replacing_an_autosave_collects_its_blobs() {
+    let p = dir();
+    let st = DocStore::create(&p, &snap(&[("a", 1, b"A")]), "").unwrap();
+    st.write_autosave(Some(1), &snap(&[("d", 1, b"D")]))
+        .unwrap();
+    assert!(blobs(&p).contains(&blob_name(b"D")));
+    st.write_autosave(Some(1), &snap(&[("e", 1, b"E")]))
+        .unwrap();
+    assert_eq!(
+        blobs(&p),
+        BTreeSet::from([blob_name(b"A"), blob_name(b"E")])
+    );
+    drop(st);
+    // auch eine Sicherung aus einer früheren Sitzung (Verweise erst von der Platte)
+    let (st, _) = DocStore::open(&p, LockMode::Acquire).unwrap();
+    st.write_autosave(Some(1), &snap(&[])).unwrap();
+    assert_eq!(blobs(&p), BTreeSet::from([blob_name(b"A")]));
+    drop(st);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// Lässt sich eine Datei nicht löschen, räumt das Aufräumen den Rest trotzdem weg.
+#[cfg(windows)]
+#[test]
+fn gc_goes_on_after_a_failed_delete() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let p = dir();
+    let mut st = DocStore::create(&p, &snap(&[]), "").unwrap();
+    st.save(
+        None,
+        &snap(&[("x", 1, b"X"), ("y", 1, b"Y"), ("z", 1, b"Z")]),
+        "",
+        None,
+    )
+    .unwrap();
+    let names: Vec<String> = [b"X", b"Y", b"Z"].iter().map(|b| blob_name(*b)).collect();
+    // ohne Freigabe zum Löschen geöffnet: lässt sich nicht löschen
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(p.join(BLOB_DIR).join(&names[1]))
+        .unwrap();
+    st.delete_version(2).unwrap();
+    assert_eq!(blobs(&p), BTreeSet::from([names[1].clone()]));
+    let count = plugin_blobs::collect_garbage(&p, &BTreeSet::new()).unwrap();
+    assert_eq!(count.failed, 1);
+    drop(held);
+    let count = plugin_blobs::collect_garbage(&p, &BTreeSet::new()).unwrap();
+    assert_eq!((count.removed, count.failed), (1, 0));
+    drop(st);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// Legt `link` als Verweis (Unix) bzw. Junction (Windows) auf das Verzeichnis `target` an.
+fn dir_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "Junction anlegen");
+    }
+}
+
+/// Ist `plugin-daten` ein Verweis oder eine Junction, wird dort weder geschrieben noch
+/// aufgeräumt.
+#[test]
+fn foreign_blob_dir_is_neither_written_nor_cleaned() {
+    let p = dir();
+    let outside = dir();
+    std::fs::create_dir_all(&outside).unwrap();
+    let mut st = DocStore::create(&p, &snap(&[]), "").unwrap();
+    st.save(None, &snap(&[]), "", None).unwrap();
+    dir_link(&outside, &p.join(BLOB_DIR));
+    let stray = outside.join(blob_name(b"fremd"));
+    std::fs::write(&stray, b"fremd").unwrap();
+
+    st.delete_version(2).unwrap();
+    assert!(stray.exists(), "nichts außerhalb gelöscht");
+
+    let err = st
+        .save(None, &snap(&[("a", 1, b"neu")]), "", None)
+        .unwrap_err();
+    assert!(err.to_string().contains(BLOB_DIR), "{err}");
+    assert!(!outside.join(blob_name(b"neu")).exists());
+    assert_eq!(st.info().versions.len(), 1);
+    drop(st);
+    let _ =
+        std::fs::remove_dir(p.join(BLOB_DIR)).or_else(|_| std::fs::remove_file(p.join(BLOB_DIR)));
+    let _ = std::fs::remove_dir_all(&p);
+    let _ = std::fs::remove_dir_all(&outside);
+}

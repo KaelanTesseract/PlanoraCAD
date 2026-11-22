@@ -7,9 +7,12 @@
 //! durch die geprüften Bytes, wenn die Datei da ist, höchstens 64 MiB groß ist und die
 //! Prüfsumme stimmt. Sonst bleibt der Platzhalter stehen und wird beim Speichern unverändert
 //! wieder verwiesen (nichts geht durch das Öffnen verloren).
+//!
+//! Ist `plugin-daten` kein echtes Verzeichnis (Verweis, Junction), wird dort weder gelesen noch
+//! geschrieben noch aufgeräumt.
 
-use crate::error::Result;
-use crate::fsutil::atomic_write;
+use crate::error::{ProjectError, Result};
+use crate::fsutil::{atomic_copy, atomic_write};
 use planora_feature::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData, Snapshot,
 };
@@ -17,7 +20,7 @@ use planora_i18n::tr;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Unterordner des Dokuments mit den Abschnittsdateien.
@@ -48,10 +51,56 @@ pub fn is_blob_name(name: &str) -> bool {
         .is_some_and(|h| h.len() == 64 && h.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
 }
 
+/// Zustand des Ordners `dir/plugin-daten`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlobDir {
+    /// Gibt es nicht.
+    Missing,
+    /// Ein echtes Verzeichnis.
+    Real,
+    /// Etwas anderes (Datei, Verweis, Junction) oder nicht prüfbar.
+    Foreign,
+}
+
+fn blob_dir_state(dir: &Path) -> BlobDir {
+    match fs::symlink_metadata(dir.join(BLOB_DIR)) {
+        // `is_dir` ist für Verweise und Junctions falsch (`symlink_metadata` folgt ihnen nicht).
+        Ok(m) if m.is_dir() => BlobDir::Real,
+        Ok(_) => BlobDir::Foreign,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => BlobDir::Missing,
+        Err(_) => BlobDir::Foreign,
+    }
+}
+
+/// Ordner `dir/plugin-daten` zum Schreiben: legt ihn an; ist er kein echtes Verzeichnis, ein
+/// Fehler.
+fn writable_blob_dir(dir: &Path) -> Result<PathBuf> {
+    let blobs = dir.join(BLOB_DIR);
+    match blob_dir_state(dir) {
+        BlobDir::Real => {}
+        BlobDir::Missing => {
+            fs::create_dir_all(&blobs).map_err(|e| ProjectError::io(&blobs, &e))?;
+            if blob_dir_state(dir) != BlobDir::Real {
+                return Err(not_a_dir(&blobs));
+            }
+        }
+        BlobDir::Foreign => return Err(not_a_dir(&blobs)),
+    }
+    Ok(blobs)
+}
+
+fn not_a_dir(blobs: &Path) -> ProjectError {
+    ProjectError::Invalid(tr!(
+        "proj-plugin-dir-not-real",
+        path = blobs.display().to_string()
+    ))
+}
+
 /// Ersetzt die Platzhalter in `s` durch die geprüften Bytes aus `dir/plugin-daten`. Liefert je
 /// Abschnitt, der beschädigt bleibt, einen Hinweis (Text für die Anzeige).
 pub fn load_into(dir: &Path, s: &mut Snapshot) -> Vec<String> {
     let mut hints = Vec::new();
+    let real = blob_dir_state(dir) == BlobDir::Real;
     // Was schon geladen ist, zählt zur Gesamtgrenze.
     let mut total: u64 = s
         .plugin_sections
@@ -70,7 +119,12 @@ pub fn load_into(dir: &Path, s: &mut Snapshot) -> Vec<String> {
         else {
             continue;
         };
-        match read_blob(dir, file, *size, want, total) {
+        let read = if real {
+            read_blob(dir, file, *size, want, total)
+        } else {
+            Err(tr!("proj-plugin-blob-missing"))
+        };
+        match read {
             Ok(bytes) => {
                 total = total.saturating_add(bytes.len() as u64);
                 let hash = PluginSection::hash_of(&bytes);
@@ -129,38 +183,154 @@ fn read_blob(
     if meta.len() != size {
         return Err(tr!("proj-plugin-blob-wrong-hash"));
     }
-    let mut bytes = Vec::with_capacity(size as usize);
-    // Höchstens die erwartete Länge plus ein Byte lesen, falls die Datei inzwischen wuchs.
-    fs::File::open(&path)
-        .and_then(|f| f.take(size + 1).read_to_end(&mut bytes))
-        .map_err(|e| e.to_string())?;
+    let bytes = read_capped(&path, size).map_err(|e| e.to_string())?;
     if bytes.len() as u64 != size || hash_hex(&PluginSection::hash_of(&bytes)) != want {
         return Err(tr!("proj-plugin-blob-wrong-hash"));
     }
     Ok(bytes)
 }
 
-/// Schreibt für jeden geladenen Abschnitt von `s` die fehlende Datei atomar nach
-/// `dir/plugin-daten`. Eine vorhandene Datei mit der richtigen Länge wird nicht neu geschrieben
-/// (ihr Name ist die Prüfsumme). Beschädigte Abschnitte schreiben nichts.
+/// Liest höchstens `size + 1` Bytes (falls die Datei inzwischen wuchs).
+fn read_capped(path: &Path, size: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(size as usize);
+    fs::File::open(path)?
+        .take(size + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Liegt unter `path` schon eine reguläre Datei (kein Verweis) mit genau `bytes`? Liest nur,
+/// wenn die Länge stimmt.
+fn holds(path: &Path, bytes: &[u8], hash: &[u8; 32]) -> bool {
+    let Ok(m) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !m.is_file() || m.len() != bytes.len() as u64 {
+        return false;
+    }
+    read_capped(path, m.len())
+        .is_ok_and(|b| b.len() == bytes.len() && PluginSection::hash_of(&b) == *hash)
+}
+
+/// Wie [`write_for_checked`] ohne gemerkte Namen (jede vorhandene Datei wird geprüft).
 pub fn write_for(dir: &Path, s: &Snapshot) -> Result<()> {
-    let blobs = dir.join(BLOB_DIR);
-    let mut made = false;
+    write_for_checked(dir, s, &mut BTreeSet::new())
+}
+
+/// Schreibt für jeden geladenen Abschnitt von `s` die fehlende oder falsche Datei atomar nach
+/// `dir/plugin-daten`. Eine vorhandene Datei wird gelesen und ihre Prüfsumme verglichen; nur bei
+/// Abweichung (oder wenn dort ein Verweis steht) wird neu geschrieben. `checked` sind Namen, die
+/// in dieser Sitzung schon geprüft oder geschrieben wurden: Für sie genügt, dass eine reguläre
+/// Datei der richtigen Länge da ist (das Autosave bleibt billig). Beschädigte Abschnitte
+/// schreiben nichts.
+pub fn write_for_checked(dir: &Path, s: &Snapshot, checked: &mut BTreeSet<String>) -> Result<()> {
+    let mut blobs: Option<PathBuf> = None;
     for sec in s.plugin_sections.values() {
         let SectionData::Loaded { bytes, hash } = &sec.data else {
             continue;
         };
-        let path = blobs.join(file_name(hash));
-        if fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
-            continue;
+        let blobs = match &blobs {
+            Some(b) => b.clone(),
+            None => blobs.insert(writable_blob_dir(dir)?).clone(),
+        };
+        let name = file_name(hash);
+        let path = blobs.join(&name);
+        let fine = if checked.contains(&name) {
+            fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+        } else {
+            holds(&path, bytes, hash)
+        };
+        if !fine {
+            if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+                // ein Verweis an dieser Stelle wird ersetzt, nicht durch ihn hindurch geschrieben
+                fs::remove_file(&path)
+                    .or_else(|_| fs::remove_dir(&path))
+                    .map_err(|e| ProjectError::io(&path, &e))?;
+            }
+            atomic_write(&path, bytes)?;
         }
-        if !made {
-            fs::create_dir_all(&blobs).map_err(|e| crate::ProjectError::io(&blobs, &e))?;
-            made = true;
-        }
-        atomic_write(&path, bytes)?;
+        checked.insert(name);
     }
     Ok(())
+}
+
+/// Kopiert für jeden beschädigten Abschnitt von `s` die Datei aus `source/plugin-daten` byte-
+/// genau und ungeprüft nach `dir/plugin-daten` („Speichern unter“: nichts geht verloren). Fehlt
+/// die Quelle, bleibt nur der Verweis. Kopiert werden nur Prüfsummennamen aus echten
+/// Verzeichnissen.
+pub fn copy_damaged(source: &Path, dir: &Path, s: &Snapshot) -> Result<()> {
+    if blob_dir_state(source) != BlobDir::Real {
+        return Ok(());
+    }
+    let mut target: Option<PathBuf> = None;
+    for sec in s.plugin_sections.values() {
+        let SectionData::Damaged { file, .. } = &sec.data else {
+            continue;
+        };
+        if !is_blob_name(file) {
+            continue;
+        }
+        let from = source.join(BLOB_DIR).join(file);
+        if !fs::symlink_metadata(&from).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let target = match &target {
+            Some(t) => t.clone(),
+            None => target.insert(writable_blob_dir(dir)?).clone(),
+        };
+        let to = target.join(file);
+        if fs::symlink_metadata(&to).is_ok() {
+            continue;
+        }
+        atomic_copy(&from, &to)?;
+    }
+    Ok(())
+}
+
+/// Ergebnis des Aufräumens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GcCount {
+    /// Gelöschte Abschnittsdateien.
+    pub removed: usize,
+    /// Dateien, deren Löschen fehlschlug (das Aufräumen lief weiter).
+    pub failed: usize,
+}
+
+/// Löscht in `dir/plugin-daten` jede Abschnittsdatei, deren Name nicht in `keep` steht, und
+/// übrig gebliebene Zwischendateien. Andere Dateien bleiben unberührt; ein fehlgeschlagenes
+/// Löschen wird gezählt, das Aufräumen läuft weiter. Ist `plugin-daten` kein echtes
+/// Verzeichnis, wird nichts gelöscht (Fehler).
+pub fn collect_garbage(dir: &Path, keep: &BTreeSet<String>) -> io::Result<GcCount> {
+    match blob_dir_state(dir) {
+        BlobDir::Missing => return Ok(GcCount::default()),
+        BlobDir::Foreign => {
+            return Err(io::Error::other(tr!(
+                "proj-plugin-dir-not-real",
+                path = dir.join(BLOB_DIR).display().to_string()
+            )));
+        }
+        BlobDir::Real => {}
+    }
+    let mut count = GcCount::default();
+    for e in fs::read_dir(dir.join(BLOB_DIR))? {
+        let Ok(e) = e else {
+            count.failed += 1;
+            continue;
+        };
+        let name = e.file_name().to_string_lossy().into_owned();
+        if is_blob_name(&name) && !keep.contains(&name) {
+            match fs::remove_file(e.path()) {
+                Ok(()) => count.removed += 1,
+                Err(_) => count.failed += 1,
+            }
+        } else if name
+            .strip_suffix(".tmp")
+            .is_some_and(|n| is_blob_name(n) && !keep.contains(n))
+        {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+    Ok(count)
 }
 
 /// Liegt in `dir/plugin-daten` mindestens eine Abschnittsdatei oder Zwischendatei? Im Zweifel
@@ -173,32 +343,6 @@ pub fn has_blobs(dir: &Path) -> bool {
         }),
         Err(e) => e.kind() != io::ErrorKind::NotFound,
     }
-}
-
-/// Löscht in `dir/plugin-daten` jede Abschnittsdatei, deren Name nicht in `keep` steht, und
-/// übrig gebliebene Zwischendateien. Andere Dateien bleiben unberührt. Liefert die Zahl der
-/// gelöschten Abschnittsdateien.
-pub fn collect_garbage(dir: &Path, keep: &BTreeSet<String>) -> io::Result<usize> {
-    let rd = match fs::read_dir(dir.join(BLOB_DIR)) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(e),
-    };
-    let mut removed = 0;
-    for e in rd {
-        let e = e?;
-        let name = e.file_name().to_string_lossy().into_owned();
-        if is_blob_name(&name) && !keep.contains(&name) {
-            fs::remove_file(e.path())?;
-            removed += 1;
-        } else if name
-            .strip_suffix(".tmp")
-            .is_some_and(|n| is_blob_name(n) && !keep.contains(n))
-        {
-            let _ = fs::remove_file(e.path());
-        }
-    }
-    Ok(removed)
 }
 
 /// Die Dateinamen, auf die der JSON-Text einer Versionsdatei verweist; liest nur die Verweise,
