@@ -132,8 +132,9 @@ pub trait HostCalls: Send {
     fn document_get(&mut self) -> Option<Section> {
         None
     }
-    /// `document.begin`.
-    fn document_begin(&mut self, _label_key: &str) -> Result<(), String> {
+    /// `document.begin`; `text` ist die Übersetzung von `label_key` in der Sprache des Plug-ins
+    /// (`None`, wenn seine Sprachdateien den Schlüssel nicht kennen).
+    fn document_begin(&mut self, _label_key: &str, _text: Option<String>) -> Result<(), String> {
         Err(unavailable())
     }
     /// `document.set`.
@@ -527,7 +528,13 @@ impl document::Host for State {
     }
 
     fn begin(&mut self, label_key: String) -> Result<(), String> {
-        self.dienst(|h| h.document_begin(&label_key))
+        // Der Text des Schritts wird jetzt übersetzt, solange das Plug-in läuft.
+        let text = if label_key.is_empty() {
+            None
+        } else {
+            self.texts.lookup(&self.language, &label_key, &[])
+        };
+        self.dienst(|h| h.document_begin(&label_key, text))
     }
 
     fn set(&mut self, s: Section) -> Result<(), String> {

@@ -285,7 +285,15 @@ fn commit_after_tab_switch_fails() {
     let before = steps(&ws);
     let mut services = ws.plugins.document.services();
     ws.activate(0);
-    services.document_begin(FAELLE, "schritt").unwrap();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt")
+        .unwrap();
+    // Eine zweite Transaktion desselben Plug-ins: Fehler statt Überschreiben.
+    assert!(
+        services
+            .document_begin(FAELLE, "schritt", "Schritt")
+            .is_err()
+    );
     let neu = Section {
         schema: 1,
         bytes: b"neu".to_vec(),
@@ -300,7 +308,9 @@ fn commit_after_tab_switch_fails() {
     ws.activate(0);
     assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"eins".to_vec())));
     // Ein geschlossener Tab: ebenso.
-    services.document_begin(FAELLE, "schritt").unwrap();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt")
+        .unwrap();
     services.document_set(FAELLE, neu).unwrap();
     ws.close_tab(0);
     assert!(services.document_commit(FAELLE).is_err());
@@ -428,7 +438,9 @@ fn newer_schema_read_only() {
     assert_eq!(abschnitt(&ws, FAELLE), Some((4, b"neu".to_vec())));
     assert_eq!(ws.active_tab().history().undo_len(), 0);
     let mut services = ws.plugins.document.services();
-    services.document_begin(FAELLE, "schritt").unwrap();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt")
+        .unwrap();
     let e = services
         .document_set(
             FAELLE,
@@ -474,4 +486,145 @@ fn save_load_roundtrip_in_app() {
     assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
     assert_eq!(ws.active_tab().history().undo_len(), 0);
     assert!(!ws.active_tab().is_dirty());
+}
+
+/// Öffnet `doc`, während `test-faelle` aus ist: die Umstellung steht aus.
+fn oeffnen_ohne_plugin(ws: &mut Workspace, doc: &NodePath) {
+    ws.plugins.host.set_enabled(FAELLE, false);
+    assert_ne!(state(ws), EntryState::Running);
+    open_node(ws, doc);
+    let m = hinweis(ws);
+    assert!(
+        m.contains("werden umgestellt, sobald Test-Fälle läuft"),
+        "{m}"
+    );
+    assert_eq!(abschnitt(ws, FAELLE), Some((2, b"alt".to_vec())));
+    assert!(
+        ws.active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .unwrap()
+            .read_only
+    );
+    // Gesperrt, `get()` liefert nichts.
+    let mut services = ws.plugins.document.services();
+    plugin_document::publish(ws);
+    assert_eq!(services.document_get(FAELLE), None);
+    services
+        .document_begin(FAELLE, "schritt", "Schritt")
+        .unwrap();
+    let e = services
+        .document_set(
+            FAELLE,
+            Section {
+                schema: 3,
+                bytes: b"x".to_vec(),
+            },
+        )
+        .unwrap_err();
+    assert!(e.contains("umgestellt"), "{e}");
+    services.document_rollback(FAELLE);
+}
+
+/// Schaltet `test-faelle` ein und wartet, bis es läuft (die Bilder holen die Umstellung nach).
+fn einschalten(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
+    ws.plugins.host.set_enabled(FAELLE, true);
+    warten(ws, ctx);
+    assert_eq!(state(ws), EntryState::Running);
+    meldungen(ws, ctx)
+}
+
+#[test]
+fn pending_upgrade_replaces_base_after_start() {
+    let (mut ws, ctx, _root) = arbeitsbereich("ausstehend", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    oeffnen_ohne_plugin(&mut ws, &doc);
+    assert!(!ws.active_tab().is_dirty());
+    let seen = einschalten(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    let tab = ws.active_tab();
+    assert!(!tab.state.document.plugin_section(FAELLE).unwrap().read_only);
+    assert_eq!(
+        tab.history().undo_len(),
+        0,
+        "der Öffnungsstand wurde ersetzt"
+    );
+    assert_eq!(tab.history().current().plugin_sections[FAELLE].schema, 3);
+    assert!(tab.is_dirty());
+    assert!(
+        seen.iter().any(|m| m.contains("changed-by-undo")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn pending_upgrade_after_a_step_is_its_own_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("ausstehend-schritt", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    oeffnen_ohne_plugin(&mut ws, &doc);
+    let tab = ws.active_tab_mut();
+    tab.state
+        .document
+        .set_plugin_section("de.anderes", PluginSection::new(1, b"z".to_vec()))
+        .unwrap();
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), 1);
+    einschalten(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    assert_eq!(ws.active_tab().history().undo_len(), 2);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Daten von Test-Fälle umgestellt")
+    );
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    assert_eq!(abschnitt(&ws, "de.anderes"), Some((1, b"z".to_vec())));
+}
+
+#[test]
+fn upgrade_over_the_total_stays_read_only() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("umstellen-zu-gross", Some(3));
+    let mut snap = ws.active_tab().state.snapshot();
+    // Acht fremde, beschädigte Abschnitte mit je 64 MiB füllen die Summe von 512 MiB.
+    for i in 0..8 {
+        let data = SectionData::Damaged {
+            file: format!("{:064x}.bin", i),
+            size: 64 << 20,
+            hash_hex: format!("{:064x}", i),
+        };
+        snap.plugin_sections.insert(
+            format!("de.fremd{i}"),
+            Arc::new(PluginSection {
+                schema: 1,
+                data,
+                read_only: false,
+            }),
+        );
+    }
+    snap.plugin_sections.insert(
+        FAELLE.into(),
+        Arc::new(PluginSection::new(2, b"alt".to_vec())),
+    );
+    let mut notes = Vec::new();
+    let prepared = plugin_document::prepare_sections(&mut ws.plugins.host, &mut snap, &mut notes);
+    assert!(!prepared.upgraded);
+    let s = &snap.plugin_sections[FAELLE];
+    assert_eq!((s.schema, s.read_only), (2, true));
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("konnten nicht umgestellt werden")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn remove_data_needs_a_missing_plugin() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("entfernen-installiert", None);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    let tab = ws.active_tab().id;
+    plugin_document::remove_data(&mut ws, tab, FAELLE);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(ws.active_tab().history().undo_len(), 1);
 }

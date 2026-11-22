@@ -920,6 +920,8 @@ fn replace_from_other_source_drops_rights() {
 struct DiensteStand {
     /// Aufrufe in Reihenfolge, z. B. `"begin:schritt"`, `"set:1:a"`, `"commit"`.
     aufrufe: Vec<String>,
+    /// Die fertigen Namen der Schritte aus `begin`.
+    namen: Vec<String>,
     /// Rechte, die das Programm umsetzt.
     angebot: BTreeSet<Right>,
     /// So lange braucht jeder Aufruf (eine langsame Platte).
@@ -961,7 +963,8 @@ impl HostServices for Dienste {
             bytes: b"alt".to_vec(),
         })
     }
-    fn document_begin(&mut self, plugin: &str, label_key: &str) -> Result<(), String> {
+    fn document_begin(&mut self, plugin: &str, label_key: &str, label: &str) -> Result<(), String> {
+        self.0.lock().unwrap().namen.push(label.to_string());
         self.merken(plugin, format!("begin:{label_key}"));
         Ok(())
     }
@@ -1067,6 +1070,23 @@ fn transaction_commit_once() {
     let aufrufe = d.aufrufe();
     assert_eq!(aufrufe[4..], ["begin:leer", "rollback"]);
     assert_eq!(aufrufe.iter().filter(|a| *a == "commit").count(), 1);
+    aufraeumen(&p);
+}
+
+/// Der Name des Schritts wird während des Aufrufs übersetzt (Sprache des Plug-ins); ohne
+/// Übersetzung heißt er „{Name}: {Schlüssel}“.
+#[test]
+fn begin_label_is_translated_during_call() {
+    let d = Dienste::default();
+    let p = orte("tx-name", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.set_language("de");
+    h.set_services(Box::new(d.clone()));
+    h.start_all(&BTreeMap::new());
+    warten(&mut h, FAELLE);
+    h.run_command(FAELLE, "transaktion");
+    h.run_command(FAELLE, "offen");
+    assert_eq!(d.0.lock().unwrap().namen, ["Schritt", "Test-Fälle: offen"]);
     aufraeumen(&p);
 }
 

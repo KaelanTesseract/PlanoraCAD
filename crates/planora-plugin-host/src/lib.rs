@@ -837,7 +837,7 @@ impl HostCalls for Recorder {
             .flatten()
     }
 
-    fn document_begin(&mut self, label_key: &str) -> Result<(), String> {
+    fn document_begin(&mut self, label_key: &str, text: Option<String>) -> Result<(), String> {
         self.writable()?;
         if lock(&self.0).transaction.is_some() {
             return Err(tr!("plugin-transaction-open"));
@@ -848,7 +848,15 @@ impl HostCalls for Recorder {
                 max = MAX_COMMAND_STRING.to_string()
             ));
         }
-        self.with_services(|plugin, s| s.document_begin(plugin, label_key))?;
+        let label = {
+            let name = &lock(&self.0).manifest.name;
+            match text {
+                Some(t) => t,
+                None if label_key.is_empty() => name.clone(),
+                None => format!("{name}: {label_key}"),
+            }
+        };
+        self.with_services(|plugin, s| s.document_begin(plugin, label_key, &label))?;
         lock(&self.0).transaction = Some(false);
         Ok(())
     }
@@ -2273,7 +2281,7 @@ mod grenzen {
         use crate::runtime::Section;
         let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
         assert_eq!(r.document_get(), None);
-        assert!(r.document_begin("x").is_err());
+        assert!(r.document_begin("x", None).is_err());
         assert!(lock(&r.0).transaction.is_none());
         let s = Section {
             schema: 1,
@@ -2322,7 +2330,7 @@ mod grenzen {
         fn document_get(&mut self, _: &str) -> Option<crate::runtime::Section> {
             None
         }
-        fn document_begin(&mut self, _: &str, _: &str) -> Result<(), String> {
+        fn document_begin(&mut self, _: &str, _: &str, _: &str) -> Result<(), String> {
             Ok(())
         }
         fn document_set(&mut self, _: &str, _: crate::runtime::Section) -> Result<(), String> {
@@ -2388,7 +2396,7 @@ mod grenzen {
         lock(&r.0).read_only = true;
         lock(&r.0).add_handle(3);
         let verboten = Err(tr!("plugin-call-read-only"));
-        assert_eq!(r.document_begin("x"), verboten);
+        assert_eq!(r.document_begin("x", None), verboten);
         let s = Section {
             schema: 1,
             bytes: Vec::new(),
@@ -2401,7 +2409,7 @@ mod grenzen {
         assert!(r.folder_list("").is_ok());
         assert!(r.files_read(3).is_ok());
         lock(&r.0).read_only = false;
-        assert!(r.document_begin("x").is_ok());
+        assert!(r.document_begin("x", None).is_ok());
     }
 
     #[test]

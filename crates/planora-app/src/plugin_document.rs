@@ -9,18 +9,23 @@
 //! [`DocServices`] (beim Host) einen kleinen Stand hinter einem `Mutex`:
 //!
 //! * [`publish`] legt vor jedem Aufruf der Plug-ins den aktiven Tab hinein: seine Kennung, seine
-//!   Abschnitte (nur `Arc`-Kopien) und ob er sich gerade ändern lässt. `document_get` liest daraus,
-//!   in einer Transaktion samt deren Änderung.
-//! * `begin` merkt sich je Plug-in den Tab und den Textschlüssel, `set`/`remove` die Änderung
-//!   (geprüft wie im Dokument: beschädigt, nur lesbar, Grenzen). `commit` prüft, dass derselbe Tab
-//!   noch aktiv ist, legt die Änderung als fertigen Schritt ab und trägt sie in den Stand ein
-//!   (ein weiteres `get` im selben Aufruf sieht sie).
+//!   Abschnitte (nur `Arc`-Kopien), die noch umzustellenden und ob er sich gerade ändern lässt.
+//!   `document_get` liest daraus, in einer Transaktion samt deren Änderung.
+//! * `begin` merkt sich je Plug-in den Tab und den fertigen Namen des Schritts (vom Host während
+//!   des Aufrufs übersetzt), `set`/`remove` die Änderung (geprüft wie im Dokument: beschädigt, nur
+//!   lesbar, Grenzen). `commit` prüft, dass derselbe Tab noch aktiv ist, legt die Änderung als
+//!   fertigen Schritt ab und trägt sie in den Stand ein (ein weiteres `get` im selben Aufruf sieht
+//!   sie).
 //! * [`apply_commits`] nimmt die fertigen Schritte gleich nach dem Aufruf heraus und macht aus
-//!   jedem genau einen Rückgängig-Schritt im Tab aus `begin`, benannt mit dem übersetzten Text
-//!   des Plug-ins.
+//!   jedem genau einen Rückgängig-Schritt im Tab aus `begin`.
 //!
 //! Der `Mutex` wird nie über einen Aufruf des Plug-ins hinweg gehalten, und der Stand kennt weder
 //! egui noch die Tabs selbst.
+//!
+//! **Umstellung ausstehend.** Läuft ein Plug-in beim Öffnen nicht (lädt, aus, ausgefallen), wird
+//! sein Abschnitt mit älterem Schema vorgemerkt ([`crate::workspace::DocTab`]: `plugin_pending`):
+//! gesperrt wie „nur lesbar“, `get()` liefert `none` (die alten Bytes hätten ein Schema, das das
+//! Plug-in nicht mehr erwartet). Sobald es läuft, stellt [`sync`] um.
 
 use crate::workspace::{Prompt, Workspace};
 use planora_feature::{
@@ -28,8 +33,8 @@ use planora_feature::{
 };
 use planora_i18n::tr;
 use planora_plugin_host::runtime::{DocumentEvent, Section};
-use planora_plugin_host::{EntryState, HostServices, PluginHost};
-use std::collections::BTreeMap;
+use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Die Abschnitte eines Dokuments (Kennung → Abschnitt).
@@ -39,6 +44,8 @@ type Sections = BTreeMap<String, Arc<PluginSection>>;
 struct Active {
     tab: u64,
     sections: Sections,
+    /// Abschnitte, deren Umstellung aussteht (gesperrt, `get()` = none).
+    pending: BTreeSet<String>,
     /// Warum sich der Tab gerade nicht ändern lässt (alte Version, offene Skizze, …).
     blocked: Option<String>,
 }
@@ -46,7 +53,7 @@ struct Active {
 /// Eine offene Transaktion eines Plug-ins.
 struct Open {
     tab: u64,
-    label_key: String,
+    label: String,
     /// `None`: noch nichts geändert; `Some(None)`: entfernen; `Some(Some(s))`: setzen.
     change: Option<Option<PluginSection>>,
 }
@@ -55,7 +62,7 @@ struct Open {
 struct Commit {
     tab: u64,
     plugin: String,
-    label_key: String,
+    label: String,
     section: Option<PluginSection>,
 }
 
@@ -111,6 +118,23 @@ fn as_section(s: &PluginSection) -> Option<Section> {
     }
 }
 
+/// Summe der anderen Abschnitte wie bei [`planora_feature::Document::set_plugin_section`]
+/// (beschädigte zählen höchstens mit 64 MiB). Passt ein Abschnitt von `id` mit `len` Bytes dazu?
+fn fits(sections: &Sections, id: &str, len: u64) -> Result<(), String> {
+    if len > MAX_SECTION_BYTES {
+        return Err(tr!("feature-plugin-section-too-big", id = id.to_string()));
+    }
+    let others: u64 = sections
+        .iter()
+        .filter(|(k, _)| k.as_str() != id)
+        .map(|(_, v)| v.len().min(MAX_SECTION_BYTES))
+        .sum();
+    if others.saturating_add(len) > MAX_SECTIONS_TOTAL_BYTES {
+        return Err(tr!("feature-plugin-total-too-big"));
+    }
+    Ok(())
+}
+
 impl Bridge {
     /// Die offene Transaktion von `plugin`.
     fn open_mut(&mut self, plugin: &str) -> Result<&mut Open, String> {
@@ -119,10 +143,16 @@ impl Bridge {
             .ok_or_else(|| tr!("plugin-transaction-not-open"))
     }
 
-    /// Darf `plugin` seinen Abschnitt im aktiven Tab ändern? Nein, wenn er beschädigt oder nur
-    /// lesbar ist.
+    /// Darf `plugin` seinen Abschnitt im aktiven Tab ändern? Nein, wenn die Umstellung aussteht
+    /// oder er beschädigt oder nur lesbar ist.
     fn writable(&self, plugin: &str) -> Result<(), String> {
-        let Some(s) = self.active.as_ref().and_then(|a| a.sections.get(plugin)) else {
+        let Some(active) = &self.active else {
+            return Ok(());
+        };
+        if active.pending.contains(plugin) {
+            return Err(tr!("plugin-doc-upgrade-pending", name = plugin.to_string()));
+        }
+        let Some(s) = active.sections.get(plugin) else {
             return Ok(());
         };
         if matches!(s.data, SectionData::Damaged { .. }) {
@@ -132,28 +162,6 @@ impl Bridge {
         } else {
             Ok(())
         }
-    }
-
-    /// Passt ein neuer Abschnitt von `plugin` mit `len` Bytes neben die anderen (Summe wie im
-    /// Dokument: fremde beschädigte zählen höchstens mit 64 MiB)?
-    fn fits(&self, plugin: &str, len: u64) -> Result<(), String> {
-        if len > MAX_SECTION_BYTES {
-            return Err(tr!(
-                "feature-plugin-section-too-big",
-                id = plugin.to_string()
-            ));
-        }
-        let others: u64 = self
-            .active
-            .iter()
-            .flat_map(|a| a.sections.iter())
-            .filter(|(k, _)| k.as_str() != plugin)
-            .map(|(_, v)| v.len().min(MAX_SECTION_BYTES))
-            .sum();
-        if others.saturating_add(len) > MAX_SECTIONS_TOTAL_BYTES {
-            return Err(tr!("feature-plugin-total-too-big"));
-        }
-        Ok(())
     }
 }
 
@@ -167,11 +175,22 @@ impl HostServices for DocServices {
         {
             return change.as_ref().and_then(as_section);
         }
+        if active.pending.contains(plugin) {
+            return None;
+        }
         active.sections.get(plugin).and_then(|s| as_section(s))
     }
 
-    fn document_begin(&mut self, plugin: &str, label_key: &str) -> Result<(), String> {
+    fn document_begin(
+        &mut self,
+        plugin: &str,
+        _label_key: &str,
+        label: &str,
+    ) -> Result<(), String> {
         let mut b = lock(&self.shared);
+        if b.open.contains_key(plugin) {
+            return Err(tr!("plugin-transaction-open"));
+        }
         let Some(active) = &b.active else {
             return Err(tr!("plugin-doc-none"));
         };
@@ -183,7 +202,7 @@ impl HostServices for DocServices {
             plugin.to_string(),
             Open {
                 tab,
-                label_key: label_key.to_string(),
+                label: label.to_string(),
                 change: None,
             },
         );
@@ -194,7 +213,9 @@ impl HostServices for DocServices {
         let mut b = lock(&self.shared);
         b.open_mut(plugin)?;
         b.writable(plugin)?;
-        b.fits(plugin, section.bytes.len() as u64)?;
+        if let Some(active) = &b.active {
+            fits(&active.sections, plugin, section.bytes.len() as u64)?;
+        }
         let s = PluginSection::new(section.schema, section.bytes);
         b.open_mut(plugin)?.change = Some(Some(s));
         Ok(())
@@ -233,7 +254,7 @@ impl HostServices for DocServices {
         b.done.push(Commit {
             tab: open.tab,
             plugin: plugin.to_string(),
-            label_key: open.label_key,
+            label: open.label,
             section,
         });
         Ok(())
@@ -261,27 +282,26 @@ pub fn publish(ws: &mut Workspace) {
     let active = Active {
         tab: tab.id,
         sections: tab.state.document.plugin_sections().clone(),
+        pending: tab.plugin_pending.clone(),
         blocked: tab.plugin_block(),
     };
     lock(&ws.plugins.document.shared).active = Some(active);
 }
 
 /// Macht aus jedem übernommenen `commit` genau einen Rückgängig-Schritt im Tab aus `begin`,
-/// benannt mit dem Text des Plug-ins in der Sprache des Programms. Ist der Tab inzwischen fort,
-/// entfällt der Schritt; scheitert er, steht der Grund in der Statuszeile des Tabs.
+/// benannt mit dem Namen aus `begin` (während des Aufrufs übersetzt). Ist der Tab inzwischen
+/// fort, entfällt der Schritt; scheitert er, steht der Grund in der Statuszeile des Tabs.
 pub fn apply_commits(ws: &mut Workspace) {
     let done = std::mem::take(&mut lock(&ws.plugins.document.shared).done);
     if done.is_empty() {
         return;
     }
-    let language = planora_i18n::current();
     for c in done {
-        let label = ws.plugins.host.text(&c.plugin, language.id(), &c.label_key);
         let Some(i) = ws.tab_index(c.tab) else {
             continue;
         };
         let tab = &mut ws.tabs[i];
-        if let Err(e) = tab.apply_plugin_change(&c.plugin, c.section, label, false) {
+        if let Err(e) = tab.apply_plugin_change(&c.plugin, c.section, c.label, false) {
             tab.state.message = Some(e);
         }
     }
@@ -296,6 +316,13 @@ pub fn run_command(ws: &mut Workspace, plugin: &str, command: &str) {
     apply_commits(ws);
 }
 
+/// Läuft das Plug-in?
+fn is_running(host: &PluginHost, id: &str) -> bool {
+    host.entries()
+        .iter()
+        .any(|e| e.id == id && e.state == EntryState::Running)
+}
+
 /// Die Kennungen der laufenden Plug-ins.
 fn running(host: &PluginHost) -> Vec<String> {
     host.entries()
@@ -306,11 +333,13 @@ fn running(host: &PluginHost) -> Vec<String> {
 }
 
 /// Ein Durchgang je Bild (vor und nach [`crate::plugins::Plugins::frame`]): Schritte anlegen,
-/// den aktiven Tab bereitlegen, Ereignisse zustellen (`opened`/`closed` und `switched` an alle
-/// laufenden Plug-ins, `changed-by-undo` an das betroffene, wenn es läuft), die Baumknoten des
-/// aktiven Tabs auffrischen und einen Wunsch „Daten entfernen …“ zur Rückfrage machen.
+/// ausstehende Umstellungen nachholen, den aktiven Tab bereitlegen, Ereignisse zustellen
+/// (`opened`/`closed` und `switched` an alle laufenden Plug-ins, `changed-by-undo` an das
+/// betroffene, wenn es läuft), die Baumknoten des aktiven Tabs auffrischen und einen Wunsch
+/// „Daten entfernen …“ zur Rückfrage machen.
 pub fn sync(ws: &mut Workspace) {
     apply_commits(ws);
+    upgrade_pending(ws);
     publish(ws);
     let active = ws.active_tab().id;
     let mut events = std::mem::take(&mut ws.plugins.document.events);
@@ -332,7 +361,7 @@ pub fn sync(ws: &mut Workspace) {
         undone.extend(std::mem::take(&mut t.plugin_undone));
     }
     for id in undone {
-        if running(&ws.plugins.host).contains(&id) {
+        if is_running(&ws.plugins.host, &id) {
             ws.plugins
                 .host
                 .deliver_document_event(&id, DocumentEvent::ChangedByUndo);
@@ -340,6 +369,81 @@ pub fn sync(ws: &mut Workspace) {
     }
     refresh_tree(ws);
     take_removal_request(ws);
+}
+
+/// Das Schema der Dokument-Daten eines installierten Plug-ins (`document-schema`).
+fn target_schema(entry: &PluginEntry) -> Option<u32> {
+    entry
+        .active
+        .or(Some(0))
+        .and_then(|a| entry.found.get(a))
+        .and_then(|f| f.manifest.document_schema)
+}
+
+/// Das installierte Plug-in `id`.
+fn installed_entry<'a>(host: &'a PluginHost, id: &str) -> Option<&'a PluginEntry> {
+    host.entries()
+        .iter()
+        .find(|e| e.id == id && !e.found.is_empty())
+}
+
+/// Lässt das laufende Plug-in `id` den Abschnitt `section` auf `target` umstellen und prüft das
+/// Ergebnis gegen die Grenzen neben den übrigen Abschnitten `sections`.
+fn upgrade(
+    host: &mut PluginHost,
+    id: &str,
+    section: &PluginSection,
+    target: u32,
+    sections: &Sections,
+) -> Result<PluginSection, String> {
+    let SectionData::Loaded { bytes, .. } = &section.data else {
+        return Err(tr!("plugin-doc-damaged", name = id.to_string()));
+    };
+    let new = host.upgrade_section(id, section.schema, bytes.to_vec())?;
+    fits(sections, id, new.len() as u64)?;
+    Ok(PluginSection::new(target, new))
+}
+
+/// Holt ausstehende Umstellungen in allen Tabs nach, sobald ihr Plug-in läuft. Steht der Tab noch
+/// auf dem Stand beim Öffnen, wird dieser ersetzt (Dokument gilt als geändert), sonst entsteht ein
+/// eigener Rückgängig-Schritt; danach bekommt das Plug-in `changed-by-undo`. Scheitert das
+/// Umstellen, bleibt der Abschnitt nur lesbar (Hinweis in der Statuszeile). Lässt sich der Tab
+/// gerade nicht ändern (offene Skizze, …), wird es später versucht.
+fn upgrade_pending(ws: &mut Workspace) {
+    for i in 0..ws.tabs.len() {
+        let ids: Vec<String> = ws.tabs[i].plugin_pending.iter().cloned().collect();
+        for id in ids {
+            if !is_running(&ws.plugins.host, &id) || ws.tabs[i].plugin_upgrade_waits() {
+                continue;
+            }
+            let tab = &mut ws.tabs[i];
+            tab.plugin_pending.remove(&id);
+            let Some(entry) = installed_entry(&ws.plugins.host, &id) else {
+                continue;
+            };
+            let name = crate::plugins::entry_name(entry);
+            let target = target_schema(entry);
+            let sections = tab.state.document.plugin_sections().clone();
+            let Some(section) = sections.get(&id).cloned() else {
+                continue;
+            };
+            let Some(target) = target.filter(|t| section.schema < *t) else {
+                continue;
+            };
+            let result = upgrade(&mut ws.plugins.host, &id, &section, target, &sections);
+            let tab = &mut ws.tabs[i];
+            let label = tr!("plugin-doc-upgraded", name = name.clone());
+            match result.and_then(|new| tab.apply_plugin_upgrade(&id, new, label)) {
+                Ok(()) => {
+                    tab.plugin_undone.insert(id);
+                }
+                Err(e) => {
+                    tab.state.message =
+                        Some(tr!("plugin-doc-upgrade-failed", name = name, error = e));
+                }
+            }
+        }
+    }
 }
 
 /// Ein Knoten eines Plug-ins im Modellbrowser (Task 4: nur die grauen Knoten fehlender
@@ -357,9 +461,7 @@ pub struct PluginTreeNode {
 
 /// Ist das Plug-in installiert (gleich ob es läuft)?
 fn installed(host: &PluginHost, id: &str) -> bool {
-    host.entries()
-        .iter()
-        .any(|e| e.id == id && !e.found.is_empty())
+    installed_entry(host, id).is_some()
 }
 
 /// Die Knoten der Plug-ins für die Abschnitte eines Dokuments.
@@ -419,8 +521,12 @@ pub fn remove_data_text(id: &str, size: u64) -> String {
 }
 
 /// Entfernt nach der Rückfrage die Daten von `id` aus Tab `tab` (ein Rückgängig-Schritt; frühere
-/// Versionen behalten sie). Ein Fehler kommt in die Statuszeile.
+/// Versionen behalten sie). Nur für ein fehlendes Plug-in: Ist es inzwischen installiert,
+/// geschieht nichts. Ein Fehler kommt in die Statuszeile.
 pub fn remove_data(ws: &mut Workspace, tab: u64, id: &str) {
+    if installed(&ws.plugins.host, id) {
+        return;
+    }
     let Some(i) = ws.tab_index(tab) else {
         return;
     };
@@ -432,50 +538,54 @@ pub fn remove_data(ws: &mut Workspace, tab: u64, id: &str) {
     publish(ws);
 }
 
+/// Ergebnis von [`prepare_sections`].
+#[derive(Debug, Default)]
+pub struct Prepared {
+    /// Ein Abschnitt wurde umgestellt (das Dokument gilt dann als geändert).
+    pub upgraded: bool,
+    /// Abschnitte, deren Plug-in noch nicht läuft: Umstellung ausstehend.
+    pub pending: BTreeSet<String>,
+}
+
 /// Prüft die Abschnitte eines geladenen Stands, bevor daraus ein Tab mit Verlauf wird: Daten
 /// fehlender Plug-ins und beschädigte Daten bekommen einen Hinweis; ein älteres Schema stellt das
-/// laufende Plug-in um (`section-upgrade`); scheitert das oder ist das Schema neuer als das des
-/// Plug-ins (`document-schema` im Manifest), wird der Abschnitt nur lesbar und bleibt unverändert.
-/// `true`, wenn ein Abschnitt umgestellt wurde (das Dokument gilt dann als geändert).
+/// laufende Plug-in um (`section-upgrade`); läuft es noch nicht, steht die Umstellung aus
+/// (gesperrt, Hinweis). Scheitert das Umstellen, wird das Ergebnis zu groß oder ist das Schema
+/// neuer als das des Plug-ins (`document-schema` im Manifest), wird der Abschnitt nur lesbar und
+/// bleibt unverändert.
 pub fn prepare_sections(
     host: &mut PluginHost,
     snapshot: &mut Snapshot,
     notes: &mut Vec<String>,
-) -> bool {
-    let mut upgraded = false;
+) -> Prepared {
+    let mut out = Prepared::default();
     let ids: Vec<String> = snapshot.plugin_sections.keys().cloned().collect();
     for id in ids {
-        let Some(entry) = host
-            .entries()
-            .iter()
-            .find(|e| e.id == id && !e.found.is_empty())
-        else {
+        let Some(entry) = installed_entry(host, &id) else {
             notes.push(tr!("plugin-doc-missing", name = id.clone()));
             continue;
         };
         let name = crate::plugins::entry_name(entry);
-        let target = entry
-            .active
-            .or(Some(0))
-            .and_then(|a| entry.found.get(a))
-            .and_then(|f| f.manifest.document_schema);
+        let target = target_schema(entry);
+        let running = entry.state == EntryState::Running;
         let section = snapshot.plugin_sections[&id].clone();
-        let SectionData::Loaded { bytes, .. } = &section.data else {
+        if matches!(section.data, SectionData::Damaged { .. }) {
             notes.push(tr!("plugin-doc-damaged", name = name));
             continue;
-        };
+        }
         let Some(target) = target else {
             continue;
         };
         let note = if section.schema > target {
             tr!("plugin-doc-newer", name = name)
+        } else if section.schema < target && !running {
+            out.pending.insert(id.clone());
+            tr!("plugin-doc-upgrade-pending", name = name)
         } else if section.schema < target {
-            match host.upgrade_section(&id, section.schema, bytes.to_vec()) {
+            match upgrade(host, &id, &section, target, &snapshot.plugin_sections) {
                 Ok(new) => {
-                    snapshot
-                        .plugin_sections
-                        .insert(id.clone(), Arc::new(PluginSection::new(target, new)));
-                    upgraded = true;
+                    snapshot.plugin_sections.insert(id.clone(), Arc::new(new));
+                    out.upgraded = true;
                     continue;
                 }
                 Err(e) => tr!("plugin-doc-upgrade-failed", name = name, error = e),
@@ -488,5 +598,5 @@ pub fn prepare_sections(
         locked.read_only = true;
         snapshot.plugin_sections.insert(id, Arc::new(locked));
     }
-    upgraded
+    out
 }

@@ -42,9 +42,11 @@ pub trait HostServices: Send {
     /// Der Abschnitt des Plug-ins im aktiven Dokument (in einer Transaktion mit deren Änderungen);
     /// `None` ohne Dokument, ohne Abschnitt oder bei einem beschädigten Abschnitt.
     fn document_get(&mut self, plugin: &str) -> Option<Section>;
-    /// Beginnt eine Transaktion im aktiven Tab (`label_key`: Text des Rückgängig-Schritts aus den
-    /// Sprachdateien des Plug-ins). Fehler ohne offenes Dokument.
-    fn document_begin(&mut self, plugin: &str, label_key: &str) -> Result<(), String>;
+    /// Beginnt eine Transaktion im aktiven Tab. `label_key` ist der Schlüssel des Plug-ins,
+    /// `label` der fertige Name des Rückgängig-Schritts (beim Aufruf übersetzt; ohne Übersetzung
+    /// „{Name}: {Schlüssel}“, bei leerem Schlüssel der Name des Plug-ins). Fehler ohne offenes
+    /// Dokument.
+    fn document_begin(&mut self, plugin: &str, label_key: &str, label: &str) -> Result<(), String>;
     /// Setzt den Abschnitt (höchstens [`MAX_BYTES`], vom Host geprüft).
     fn document_set(&mut self, plugin: &str, section: Section) -> Result<(), String>;
     /// Entfernt den Abschnitt.

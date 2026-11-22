@@ -286,6 +286,10 @@ pub fn snapshot_bytes(s: &Snapshot) -> usize {
 /// Größe eines neuen Schritts `after` nach dem Bild `before`: wie [`snapshot_bytes`], doch ein
 /// Plug-in-Abschnitt, den beide Bilder teilen (derselbe `Arc`), zählt nur bei `before`. So
 /// kostet jeder Abschnitt im Verlauf einmal, gleich wie viele Schritte ihn behalten.
+///
+/// Fällt der älteste Schritt aus dem Verlauf, zählt ein Abschnitt, den er bezahlt hat und den
+/// spätere Bilder teilen, nicht mehr mit (die Summe unterschätzt dann leicht); das ist gewollt
+/// einfach, denn die Grenze dient nur der Größenordnung.
 pub fn step_bytes(before: &Snapshot, after: &Snapshot) -> usize {
     let shared: usize = after
         .plugin_sections
