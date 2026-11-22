@@ -634,3 +634,130 @@ fn picked_profile_read_through_model() {
     );
     assert!(gesehen.contains(&erwartet), "{erwartet} fehlt: {gesehen:?}");
 }
+
+// ---- Fix-Runde 1 (Task 9) -------------------------------------------------------------------
+
+/// Bogen gegen und mit dem Uhrzeigersinn: Winkel in [0°, 360°) und Richtung. Ein „D“ (Halbkreis
+/// rechts um (0, 5) und Linie zurück) als eigenes Profil (Bogen 270° → 90° gegen den
+/// Uhrzeigersinn) und als Loch im Rechteck (90° → 270° mit dem Uhrzeigersinn).
+#[test]
+fn partial_arcs_angles_and_direction() {
+    let (mut ws, _ctx) = arbeitsbereich("boegen", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| {
+        rechteck(sk, (-20.0, -20.0), (20.0, 30.0));
+        let m = sk.add_point(0.0, 5.0).unwrap();
+        let a = sk.add_point(0.0, 0.0).unwrap();
+        let b = sk.add_point(0.0, 10.0).unwrap();
+        sk.add_arc(m, a, b).unwrap();
+        sk.add_line(b, a).unwrap();
+    });
+    let p = profile(&mut ws, id);
+    assert_eq!(p.len(), 2, "{p:?}");
+    let bogen = |l: &[Segment]| {
+        l.iter()
+            .find_map(|s| match s {
+                Segment::Arc(a) => Some(*a),
+                _ => None,
+            })
+            .expect("Bogen")
+    };
+    let d = p.iter().find(|p| p.holes.is_empty()).expect("D");
+    let (cx, cy, r, a0, a1, ccw) = bogen(&d.outer);
+    assert!(nah(cx, 0.0) && nah(cy, 5.0) && nah(r, 5.0));
+    assert!(nah(a0, 270.0) && nah(a1, 90.0) && ccw, "{a0} {a1} {ccw}");
+    assert!(flaeche(&d.outer) > 0.0);
+    let ring = p.iter().find(|p| !p.holes.is_empty()).expect("Ring");
+    let (_, _, _, a0, a1, ccw) = bogen(&ring.holes[0]);
+    assert!(nah(a0, 90.0) && nah(a1, 270.0) && !ccw, "{a0} {a1} {ccw}");
+    assert!(flaeche(&ring.holes[0]) < 0.0);
+    // Linie und Bogen schließen aneinander an.
+    assert_eq!(d.outer.len(), 2, "{:?}", d.outer);
+}
+
+/// 3D-Skizze: steht in der Liste; ihre Profile sind nur die ebenen in der Skizzenebene.
+#[test]
+fn sketch_3d_only_planar_profiles() {
+    let (mut ws, _ctx) = arbeitsbereich("drei-d", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| {
+        sk.set_three_d(true);
+        rechteck(sk, (0.0, 0.0), (10.0, 10.0));
+        // Ein geschlossenes Dreieck außerhalb der Ebene (z = 5).
+        let q: Vec<_> = [(20.0, 0.0), (30.0, 0.0), (25.0, 8.0)]
+            .iter()
+            .map(|&(x, y)| sk.add_point3(planora_math::DVec3::new(x, y, 5.0)).unwrap())
+            .collect();
+        for i in 0..3 {
+            sk.add_line(q[i], q[(i + 1) % 3]).unwrap();
+        }
+    });
+    let list = dienste(&mut ws).model_sketches(FAELLE).unwrap();
+    assert!(list.iter().any(|s| s.id == id.0), "3D-Skizze in der Liste");
+    let p = profile(&mut ws, id);
+    assert_eq!(p.len(), 1, "nur das Rechteck: {p:?}");
+    assert_eq!(p[0].outer.len(), 4);
+}
+
+/// Unterdrückte Skizze: in der Liste, `profiles` mit Fehlertext.
+#[test]
+fn suppressed_sketch_listed_profiles_error() {
+    let (mut ws, _ctx) = arbeitsbereich("unterdrueckt", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_suppressed(id, true)
+        .unwrap();
+    let mut d = dienste(&mut ws);
+    let list = d.model_sketches(FAELLE).unwrap();
+    assert!(list.iter().any(|s| s.id == id.0), "{list:?}");
+    let name = list.iter().find(|s| s.id == id.0).unwrap().name.clone();
+    assert_eq!(
+        d.model_profiles(FAELLE, id.0),
+        Err(planora_i18n::tr!("plugin-model-not-built", name = name))
+    );
+}
+
+/// Zu große Antworten: Fehlertext statt Daten (Grenze für die Prüfung auf 7 Punkte gesenkt; ein
+/// Rechteck hat 8).
+#[test]
+fn profiles_over_the_cap_are_an_error() {
+    let (mut ws, _ctx) = arbeitsbereich("grenze", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    ws.plugins.document.set_model_point_limit(7);
+    let e = dienste(&mut ws).model_profiles(FAELLE, id.0).unwrap_err();
+    assert!(e.contains("zu groß") && e.contains('8'), "{e}");
+    ws.plugins.document.set_model_point_limit(8);
+    assert_eq!(profile(&mut ws, id).len(), 1);
+    assert_eq!(
+        planora_app::plugin_model::MAX_PROFILE_POINTS,
+        1_000_000,
+        "Vorgabe"
+    );
+}
+
+/// Ein abgelehntes `model-read`: kein Speicher, keine Meldung.
+#[test]
+fn denied_right_no_cache() {
+    let (mut ws, ctx) = arbeitsbereich("abgelehnt", Recht::Deklariert);
+    skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    ws.plugins.host.run_command(FAELLE, "modell-recht");
+    let ask = ws
+        .plugins
+        .host
+        .poll()
+        .into_iter()
+        .find_map(|e| match e {
+            HostEvent::Ask {
+                generation,
+                request,
+                right: Right::ModelRead,
+                ..
+            } => Some((generation, request)),
+            _ => None,
+        })
+        .expect("fragt nach model-read");
+    ws.plugins.host.answer(FAELLE, ask.0, ask.1, Answer::Deny);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    // Die Dienste selbst (ohne Rechteprüfung des Hosts) haben nichts bereitliegen.
+    assert!(dienste(&mut ws).model_sketches(FAELLE).is_err());
+}

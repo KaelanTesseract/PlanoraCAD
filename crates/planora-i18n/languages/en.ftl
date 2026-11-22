@@ -4004,6 +4004,7 @@ plugin-doc-read-only = The data of this plug-in is read-only in this document.
 plugin-doc-none = No document open.
 plugin-model-no-sketch = No sketch with id { $id } in the active document.
 plugin-model-not-built = The sketch “{ $name }” is not computed (suppressed or failed).
+plugin-model-too-big = The profiles of the sketch “{ $name }” are too large for a plug-in ({ $points } points).
 plugin-doc-sketch-open = The document cannot be changed while a sketch is open.
 plugin-doc-tab-changed = The document was switched or closed since “begin”; nothing was changed.
 plugin-tree-missing = { $id } (not installed)

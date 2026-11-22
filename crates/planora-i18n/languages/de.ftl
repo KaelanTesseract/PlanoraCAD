@@ -3987,6 +3987,7 @@ plugin-doc-read-only = Die Daten dieses Plug-ins lassen sich in diesem Dokument 
 plugin-doc-none = Kein Dokument offen.
 plugin-model-no-sketch = Keine Skizze mit der Kennung { $id } im aktiven Dokument.
 plugin-model-not-built = Die Skizze „{ $name }“ ist nicht berechnet (unterdrückt oder fehlerhaft).
+plugin-model-too-big = Die Profile der Skizze „{ $name }“ sind zu groß für ein Plug-in ({ $points } Punkte).
 plugin-doc-sketch-open = Während eine Skizze offen ist, lässt sich das Dokument nicht ändern.
 plugin-doc-tab-changed = Das Dokument wurde seit „begin“ gewechselt oder geschlossen; nichts wurde geändert.
 plugin-tree-missing = { $id } (nicht installiert)

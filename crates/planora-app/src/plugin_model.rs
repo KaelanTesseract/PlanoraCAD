@@ -16,16 +16,21 @@
 //! Skizzenebene (3D-Kurven gehören zu keinem Profil).
 //!
 //! **Zwischenspeicher.** [`ModelCache`] liegt im gemeinsamen Stand mit den Diensten
-//! ([`crate::plugin_document`]) und wird bei jedem Bereitlegen des Tabs abgeglichen: billig über
-//! den Stand der gebauten Skizze ([`Sketch::revision`]), Ebene und Name. Nur eine geänderte Skizze
-//! wird kopiert; Profile werden erst bei Bedarf umgerechnet und danach behalten. Läuft kein
-//! Plug-in, das `model-read` verlangt, bleibt der Speicher leer.
+//! ([`crate::plugin_document`]) und wird bei jedem Bereitlegen des Tabs abgeglichen. Hat sich
+//! das Dokument nicht geändert (Änderungszähler der Körper, Feature-Liste), ist er sofort fertig;
+//! sonst billig je Skizze über den Stand der gebauten Skizze ([`Sketch::revision`]), Ebene und
+//! Name. Nur eine geänderte Skizze wird kopiert; Profile werden erst bei Bedarf umgerechnet und
+//! danach behalten. Läuft kein Plug-in, das `model-read` verlangt (und nicht abgelehnt hat),
+//! bleibt der Speicher leer. Eine Antwort von `model.profiles` hat höchstens
+//! [`MAX_PROFILE_POINTS`] Punkte und etwa [`MAX_PROFILE_BYTES`] Bytes, sonst kommt ein Fehlertext.
 //!
-//! **Änderungen.** [`watch`] läuft einmal je Bild ([`crate::plugins::show`]): je Skizze ein Hash
-//! über Profile, Ebene und Name; Unterschiede zum zuletzt gemeldeten Stand gehen als eine
-//! Liste an alle laufenden Plug-ins, die das Modell jetzt lesen dürfen (auch „Nur diesmal“).
-//! Neue und gelöschte Skizzen zählen mit. Ein Tab-Wechsel legt nur den neuen Stand als Grundlage
-//! fest (die Plug-ins bekommen `on-document(switched)`, kein `on-model`).
+//! **Änderungen.** [`watch`] läuft einmal je Bild ([`crate::plugins::show`]). Grundlage (erster
+//! Leser, Tab-Wechsel) sind nur Stand, Ebene und Name je Skizze, ohne Umrechnen. Danach zählt ein
+//! anderer Name oder eine andere Ebene sofort als Änderung; bei neuem Stand wird nur diese Skizze
+//! umgerechnet und der Hash ihrer Profile mit dem bekannten verglichen (ohne bekannten zählt
+//! der neue Stand als Änderung). Die Liste geht an alle laufenden Plug-ins, die das Modell jetzt
+//! lesen dürfen (auch „Nur diesmal“). Neue und gelöschte Skizzen zählen mit. Ein Tab-Wechsel
+//! meldet kein `on-model` (die Plug-ins bekommen `on-document(switched)`).
 
 use crate::workspace::Workspace;
 use planora_feature::{Document, FeatureKind};
@@ -35,6 +40,7 @@ use planora_math::nurbs::NurbsCurve;
 use planora_math::{DVec2, DVec3, Frame, TAU};
 use planora_plugin_host::PluginHost;
 use planora_plugin_host::manifest::Right;
+use planora_plugin_host::rights::Grant;
 use planora_plugin_host::runtime::{Placement, Profile, Segment, SketchInfo};
 use planora_sketch::model::Sketch;
 use std::collections::hash_map::DefaultHasher;
@@ -49,6 +55,11 @@ pub const CHORD_TOL: f64 = 0.01;
 const MAX_DEPTH: u32 = 18;
 /// Höchstens so viele Punkte je Polylinie (Schutz vor entarteten Kurven).
 const MAX_POINTS: usize = 200_000;
+/// Höchstens so viele Punkte je Antwort von `model.profiles` (Linie 2, Bogen 1, Polylinie je
+/// Punkt), sonst ein Fehler statt der Daten.
+pub const MAX_PROFILE_POINTS: usize = 1_000_000;
+/// Höchstens so viele Bytes je Antwort von `model.profiles` (geschätzt).
+pub const MAX_PROFILE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Was sich je Bild billig vergleichen lässt: Name, Stand der gebauten Skizze, Ebene.
 #[derive(Clone, PartialEq)]
@@ -81,7 +92,7 @@ struct Entry {
     sketch: Option<Sketch>,
     /// Umgerechnete Profile, erst bei Bedarf.
     profiles: Option<Arc<Vec<Profile>>>,
-    /// Hash über Profile, Ebene und Name, erst bei Bedarf.
+    /// Hash über die Profile, erst bei Bedarf.
     hash: Option<u64>,
 }
 
@@ -99,8 +110,6 @@ impl Entry {
             return h;
         }
         let mut h = DefaultHasher::new();
-        self.key.name.hash(&mut h);
-        self.key.frame.hash(&mut h);
         match self.profiles() {
             None => 0u8.hash(&mut h),
             Some(p) => {
@@ -114,20 +123,56 @@ impl Entry {
     }
 }
 
+/// Der zuletzt gemeldete Stand einer Skizze: Schlüssel und, falls schon berechnet, der Hash
+/// ihrer Profile.
+struct Reported {
+    key: Key,
+    hash: Option<u64>,
+}
+
+/// Woran [`ModelCache::refresh`] erkennt, dass sich nichts geändert hat: Tab, Änderungszähler
+/// der Körper und die Feature-Liste (ein anderes Dokument im selben Tab hat eine andere).
+type DocKey = (u64, u64, usize, usize);
+
 /// Die Skizzen des aktiven Tabs für die Dienste, dazu der zuletzt gemeldete Stand.
-#[derive(Default)]
 pub(crate) struct ModelCache {
     tab: Option<u64>,
+    doc: Option<DocKey>,
     entries: Vec<Entry>,
-    /// Tab des zuletzt gemeldeten Stands und dessen Hash je Skizze ([`watch`]).
+    /// Tab des zuletzt gemeldeten Stands und dieser Stand je Skizze ([`watch`]).
     watched: Option<u64>,
-    reported: BTreeMap<u64, u64>,
+    reported: BTreeMap<u64, Reported>,
+    /// Höchstens so viele Punkte je Antwort ([`MAX_PROFILE_POINTS`]; für Prüfungen kleiner).
+    point_limit: usize,
+}
+
+impl Default for ModelCache {
+    fn default() -> ModelCache {
+        ModelCache {
+            tab: None,
+            doc: None,
+            entries: Vec::new(),
+            watched: None,
+            reported: BTreeMap::new(),
+            point_limit: MAX_PROFILE_POINTS,
+        }
+    }
 }
 
 impl ModelCache {
     /// Gleicht den Speicher mit dem Dokument des Tabs `tab` ab (nur geänderte Skizzen werden
-    /// kopiert, nichts wird umgerechnet).
+    /// kopiert, nichts wird umgerechnet). Unverändertes Dokument: sofort fertig.
     pub(crate) fn refresh(&mut self, tab: u64, doc: &Document) {
+        let key = (
+            tab,
+            doc.model_edit_count(),
+            doc.features().as_ptr() as usize,
+            doc.features().len(),
+        );
+        if self.doc == Some(key) {
+            return;
+        }
+        self.doc = Some(key);
         if self.tab != Some(tab) {
             self.entries.clear();
             self.tab = Some(tab);
@@ -171,9 +216,20 @@ impl ModelCache {
         }
     }
 
-    /// Leert den Speicher (kein Plug-in liest das Modell).
+    /// Leert den Speicher (kein Plug-in liest das Modell); die Punktgrenze bleibt.
     pub(crate) fn clear(&mut self) {
-        *self = ModelCache::default();
+        if self.tab.is_some() || self.watched.is_some() {
+            let point_limit = self.point_limit;
+            *self = ModelCache {
+                point_limit,
+                ..ModelCache::default()
+            };
+        }
+    }
+
+    /// Für Prüfungen: eine kleinere Punktgrenze für `model.profiles`.
+    pub(crate) fn set_point_limit(&mut self, n: usize) {
+        self.point_limit = n;
     }
 
     /// `model.sketches`.
@@ -189,47 +245,104 @@ impl ModelCache {
         let Some(e) = self.entries.iter_mut().find(|e| e.info.id == sketch) else {
             return Err(tr!("plugin-model-no-sketch", id = sketch.to_string()));
         };
-        match e.profiles() {
-            Some(p) => Ok(p.as_ref().clone()),
-            None => Err(tr!("plugin-model-not-built", name = e.info.name.clone())),
+        let Some(p) = e.profiles() else {
+            return Err(tr!("plugin-model-not-built", name = e.info.name.clone()));
+        };
+        let (points, bytes) = output_size(&p);
+        if points > self.point_limit || bytes > MAX_PROFILE_BYTES {
+            return Err(tr!(
+                "plugin-model-too-big",
+                name = e.info.name.clone(),
+                points = points.to_string()
+            ));
         }
+        Ok(p.as_ref().clone())
     }
 
     /// Die seit dem letzten Aufruf geänderten Skizzen (neu, geändert, gelöscht). Im ersten
-    /// Aufruf und nach einem Tab-Wechsel nur die Grundlage, keine Änderung.
+    /// Aufruf und nach einem Tab-Wechsel nur die Grundlage (Schlüssel, nichts umgerechnet),
+    /// keine Änderung. Danach: anderer Name oder andere Ebene ist eine Änderung ohne Umrechnen;
+    /// ein neuer Stand der Skizze wird nur für diese umgerechnet und am Hash ihrer Profile
+    /// gemessen (ohne bekannten alten Hash zählt er als Änderung). Der Aufwand wächst also nur
+    /// mit den Skizzen, die sich wirklich geändert haben.
     fn changes(&mut self) -> Vec<u64> {
-        let now: BTreeMap<u64, u64> = self
-            .entries
-            .iter_mut()
-            .map(|e| (e.info.id, e.hash()))
-            .collect();
         let same_tab = self.watched.is_some() && self.watched == self.tab;
-        let old = std::mem::replace(&mut self.reported, now);
         self.watched = self.tab;
-        if !same_tab {
-            return Vec::new();
+        let mut old = std::mem::take(&mut self.reported);
+        let mut changed = Vec::new();
+        for e in &mut self.entries {
+            let id = e.info.id;
+            let now = match old.remove(&id) {
+                Some(r) if r.key == e.key => r,
+                Some(r) if same_tab && r.key.name == e.key.name && r.key.frame == e.key.frame => {
+                    // Nur der Stand der Skizze ist neu: an ihren Profilen messen.
+                    let h = e.hash();
+                    if r.hash != Some(h) {
+                        changed.push(id);
+                    }
+                    Reported {
+                        key: e.key.clone(),
+                        hash: Some(h),
+                    }
+                }
+                Some(_) | None if same_tab => {
+                    // Neu, umbenannt oder andere Ebene: ohne Umrechnen eine Änderung.
+                    changed.push(id);
+                    Reported {
+                        key: e.key.clone(),
+                        hash: e.hash,
+                    }
+                }
+                // Grundlage: nur der Schlüssel.
+                _ => Reported {
+                    key: e.key.clone(),
+                    hash: e.hash,
+                },
+            };
+            self.reported.insert(id, now);
         }
-        let mut changed: Vec<u64> = self
-            .reported
-            .iter()
-            .filter(|(id, h)| old.get(id) != Some(h))
-            .map(|(id, _)| *id)
-            .collect();
-        changed.extend(old.keys().filter(|id| !self.reported.contains_key(id)));
+        if same_tab {
+            changed.extend(old.keys());
+        }
         changed.sort_unstable();
         changed
     }
 }
 
-/// Kann gerade ein Plug-in das Modell lesen wollen (läuft und nennt `model-read`)? Nur dann
-/// pflegt das Programm den Speicher.
+/// Kann gerade ein Plug-in das Modell lesen wollen (läuft, nennt `model-read`, und der Nutzer
+/// hat es nicht abgelehnt)? Nur dann pflegt das Programm den Speicher. Ein noch offenes Recht
+/// zählt mit: Nach „Nur diesmal“ oder „Erlauben“ liest das Plug-in womöglich gleich in
+/// `on-result`, ohne dass vorher ein Tab bereitgelegt wird.
 pub(crate) fn wanted(host: &PluginHost) -> bool {
     host.entries().iter().any(|e| {
         e.state == planora_plugin_host::EntryState::Running
             && e.active
                 .and_then(|a| e.found.get(a))
                 .is_some_and(|f| f.manifest.rights.contains(&Right::ModelRead))
+            && (e.rights.state(Right::ModelRead) != Some(Grant::Denied)
+                || host.allowed_now(&e.id, Right::ModelRead))
     })
+}
+
+/// Punkte und geschätzte Bytes einer Antwort von `model.profiles`.
+fn output_size(p: &[Profile]) -> (usize, usize) {
+    let (mut points, mut bytes) = (0usize, 0usize);
+    for l in p
+        .iter()
+        .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
+    {
+        bytes = bytes.saturating_add(8);
+        for s in l {
+            let (n, b) = match s {
+                Segment::Line(_) => (2, 40),
+                Segment::Arc(_) => (1, 56),
+                Segment::Polyline(v) => (v.len(), 16 + 16 * v.len()),
+            };
+            points = points.saturating_add(n);
+            bytes = bytes.saturating_add(b);
+        }
+    }
+    (points, bytes)
 }
 
 /// Einmal je Bild nach dem Bereitlegen des aktiven Tabs: geänderte Skizzen an die Plug-ins
@@ -424,5 +537,86 @@ fn hash_loop(l: &[Segment], h: &mut impl Hasher) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{AppState, StandardPlane};
+    use planora_feature::SketchPlane;
+
+    fn neue_skizze(s: &mut AppState, x: f64) -> planora_feature::FeatureId {
+        let id = s
+            .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+            .unwrap();
+        s.open_sketch(id).unwrap();
+        s.session_sketch_mut()
+            .unwrap()
+            .1
+            .add_rectangle(DVec2::new(x, 0.0), DVec2::new(x + 10.0, 10.0))
+            .unwrap();
+        s.close_sketch();
+        id
+    }
+
+    fn umgerechnet(c: &ModelCache) -> Vec<u64> {
+        c.entries
+            .iter()
+            .filter(|e| e.profiles.is_some())
+            .map(|e| e.info.id)
+            .collect()
+    }
+
+    /// Grundlage und Umbenennen rechnen nichts um; ein neuer Stand nur die eine Skizze.
+    #[test]
+    fn cost_follows_changed_sketches() {
+        let mut s = AppState::new();
+        let a = neue_skizze(&mut s, 0.0);
+        let b = neue_skizze(&mut s, 20.0);
+        let mut c = ModelCache::default();
+        c.refresh(1, &s.document);
+        assert_eq!(c.changes(), Vec::<u64>::new(), "Grundlage");
+        assert_eq!(
+            umgerechnet(&c),
+            Vec::<u64>::new(),
+            "Grundlage ohne Umrechnen"
+        );
+        s.rename_feature(a, "Neu").unwrap();
+        c.refresh(1, &s.document);
+        assert_eq!(c.changes(), vec![a.0]);
+        assert_eq!(umgerechnet(&c), Vec::<u64>::new(), "Name ohne Umrechnen");
+        s.open_sketch(b).unwrap();
+        let sk = s.session_sketch_mut().unwrap().1;
+        let m = sk.add_point(25.0, 5.0).unwrap();
+        sk.add_circle(m, 2.0).unwrap();
+        s.close_sketch();
+        c.refresh(1, &s.document);
+        assert_eq!(c.changes(), vec![b.0]);
+        assert_eq!(umgerechnet(&c), vec![b.0], "nur die geänderte Skizze");
+        // Tab-Wechsel: neue Grundlage, nichts gemeldet, nichts umgerechnet.
+        c.refresh(2, &s.document);
+        assert_eq!(c.changes(), Vec::<u64>::new());
+        assert_eq!(umgerechnet(&c), Vec::<u64>::new());
+    }
+
+    /// Unverändertes Dokument: `refresh` kehrt sofort zurück (der Speicher bleibt derselbe).
+    #[test]
+    fn refresh_skips_unchanged_document() {
+        let mut s = AppState::new();
+        neue_skizze(&mut s, 0.0);
+        let mut c = ModelCache::default();
+        c.refresh(1, &s.document);
+        // Markierung im Speicher: ein Abgleich ohne Abkürzung würde den Eintrag neu anlegen,
+        // wenn sich der Schlüssel unterscheidet; hier wird er absichtlich verfälscht.
+        c.entries[0].key.name = "verfälscht".into();
+        c.refresh(1, &s.document);
+        assert_eq!(c.entries[0].key.name, "verfälscht", "nichts abgeglichen");
+        s.rename_feature(s.sketch_features()[0].0, "Neu").unwrap();
+        c.refresh(1, &s.document);
+        assert_eq!(
+            c.entries[0].key.name, "Neu",
+            "nach einer Änderung abgeglichen"
+        );
     }
 }

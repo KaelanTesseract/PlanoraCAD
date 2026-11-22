@@ -112,6 +112,13 @@ impl PluginDocument {
         }
     }
 
+    /// Für Prüfungen: eine kleinere Punktgrenze für `model.profiles` (Vorgabe
+    /// [`crate::plugin_model::MAX_PROFILE_POINTS`]).
+    #[doc(hidden)]
+    pub fn set_model_point_limit(&self, n: usize) {
+        lock(&self.shared).model.set_point_limit(n);
+    }
+
     /// Merkt ein Ereignis für alle laufenden Plug-ins (`opened`, `closed`); zugestellt wird es in
     /// [`sync`].
     pub fn queue(&mut self, e: DocumentEvent) {
