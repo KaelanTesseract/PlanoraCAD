@@ -1117,3 +1117,239 @@ fn all_kinds_end_to_end() {
         assert!(m.contains(teil), "„{teil}“ fehlt: {m}");
     }
 }
+
+// ---- Fix-Runde 1 (Task 7) -------------------------------------------------------------------
+
+/// Dienste, die nur `model-read` anbieten (Dokument und Dateien gibt es nicht).
+struct NurModell;
+
+impl planora_plugin_host::HostServices for NurModell {
+    fn offers(&self, right: planora_plugin_host::manifest::Right) -> bool {
+        right == planora_plugin_host::manifest::Right::ModelRead
+    }
+    fn document_get(&mut self, _: &str) -> Option<planora_plugin_host::runtime::Section> {
+        None
+    }
+    fn document_begin(&mut self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        Err("kein Dokument".into())
+    }
+    fn document_set(
+        &mut self,
+        _: &str,
+        _: planora_plugin_host::runtime::Section,
+    ) -> Result<(), String> {
+        Err("kein Dokument".into())
+    }
+    fn document_remove(&mut self, _: &str) -> Result<(), String> {
+        Err("kein Dokument".into())
+    }
+    fn document_commit(&mut self, _: &str) -> Result<(), String> {
+        Err("kein Dokument".into())
+    }
+    fn document_rollback(&mut self, _: &str) {}
+    fn files_read(&mut self, _: &str, _: u64) -> Result<Vec<u8>, String> {
+        Err("keine Datei".into())
+    }
+    fn files_write(&mut self, _: &str, _: u64, _: &[u8]) -> Result<(), String> {
+        Err("keine Datei".into())
+    }
+}
+
+/// Arbeitsbereich mit Test-Fälle, dem `model-read` erteilt ist (Manifest, gespeicherte Antwort,
+/// Dienste, die es anbieten); darin ein Dialog mit einem Skizzen-Wahlfeld, der gerade wählt.
+fn waehlender_arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
+    let p = orte(name, &["test-faelle"]);
+    let toml = p.user.join(FAELLE).join("plugin.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        text.replace("rights = [\"net\"]", "rights = [\"net\", \"model-read\"]"),
+    )
+    .unwrap();
+    let mut config = Config::default();
+    config.plugins.insert(
+        FAELLE.to_string(),
+        planora_project::config::PluginConfig {
+            enabled: true,
+            rights: std::collections::BTreeMap::from([(
+                "model-read".to_string(),
+                "allowed".to_string(),
+            )]),
+            author: Some("Dennis Guse".to_string()),
+            net_hosts: Vec::new(),
+            source: Some("file".to_string()),
+        },
+    );
+    let mut ws = Workspace::new(None, config.clone());
+    let cfg = common::temp_root(&format!("planora-plugin-dialog-cfg-{name}"));
+    std::fs::create_dir_all(&cfg).unwrap();
+    ws.config_path = cfg.join("config.json");
+    ws.plugins = Plugins::new(p, &config);
+    ws.plugins.host.set_services(Box::new(NurModell));
+    ws.plugins.host.set_language("de");
+    let ctx = kontext();
+    let start = Instant::now();
+    while ws
+        .plugins
+        .host
+        .entries()
+        .iter()
+        .any(|e| e.state == EntryState::Loading)
+    {
+        bild(&mut ws, &ctx, vec![]);
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        ws.plugins
+            .host
+            .granted(FAELLE, planora_plugin_host::manifest::Right::ModelRead),
+        "model-read erteilt"
+    );
+    let mut d = skizzen_feld();
+    d.plugin = FAELLE.into();
+    d.picking = Some("skizze".into());
+    ws.plugins.dialogs.push(d);
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.dialogs[0].picking.as_deref(), Some("skizze"));
+    assert!(
+        ws.active_tab().state.model_pick.is_some(),
+        "Wahlmodus läuft"
+    );
+    (ws, ctx)
+}
+
+/// Ein anderer Befehl beendet „Im Modell wählen“ ohne Ereignis; der Klick in die Ansicht geht
+/// an den neuen Befehl.
+#[test]
+fn another_command_ends_the_plugin_pick() {
+    let (mut ws, ctx) = waehlender_arbeitsbereich("anderer-befehl");
+    ws.active_tab_mut().state.start_create_sketch().unwrap();
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(
+        ws.plugins.dialogs[0].picking, None,
+        "Dialog wählt nicht mehr"
+    );
+    assert_eq!(ws.active_tab().state.model_pick, None);
+    assert_eq!(
+        ws.plugins.dialogs[0].values.get("skizze"),
+        Some(&FieldValue::Picked(Picked::None)),
+        "Wert unverändert"
+    );
+    // Der Klick in die Mitte der Ansicht trifft eine Grundebene: „Skizze erstellen“ legt die
+    // Skizze an (statt dass „Im Modell wählen“ ihn schluckt).
+    let ansicht = kontext();
+    let s = &mut ws.active_tab_mut().state;
+    ansicht_bild(&ansicht, s, vec![]);
+    ansicht_klick(&ansicht, s, Pos2::new(960.0, 540.0));
+    assert!(s.pending_pick.is_none(), "Wahl beendet");
+    assert!(s.sketch_session.is_some(), "Skizze offen: {:?}", s.message);
+    // Das Plug-in kann wieder wählen: Ein neuer Wahlmodus beginnt mit dem jetzigen Stand.
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    assert!(ws.active_tab().state.model_pick.is_some());
+}
+
+/// Ein Tabwechsel beendet „Im Modell wählen“; in keinem Tab bleibt ein Wahlmodus.
+#[test]
+fn switching_tabs_ends_the_plugin_pick() {
+    let (mut ws, ctx) = waehlender_arbeitsbereich("tabwechsel");
+    let neu = ws.new_tab();
+    ws.activate(neu);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.dialogs[0].picking, None);
+    assert!(ws.tabs.iter().all(|t| t.state.model_pick.is_none()));
+}
+
+/// Läuft der Inhalt eines Dialogs zweimal im selben Bild (abgedockt), gibt ein Klick auf den
+/// Wahlknopf trotzdem genau ein Ergebnis.
+#[test]
+fn pick_toggle_survives_two_runs_per_frame() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let scope = ParamScope::default();
+        let env = DialogEnv {
+            scope: &scope,
+            model_read: true,
+        };
+        let mut d = skizzen_feld();
+        let rect = Rect::from_min_size(Pos2::new(100.0, 100.0), vec2(400.0, 200.0));
+        // Ein Bild, in dem der Inhalt `laeufe`-mal an derselben Stelle läuft.
+        let bild2 = |d: &mut OpenPluginDialog, events: Vec<Event>, laeufe: usize| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run_ui(raw, |ui| {
+                d.begin_frame();
+                for _ in 0..laeufe {
+                    let mut bad = false;
+                    // Ein frischer Ui mit gleicher Kennung je Lauf: dieselben Knöpfe, derselbe
+                    // Klick (wie die mehrfach laufende Closure eines abgedockten Fensters).
+                    let lauf = egui::UiBuilder::new()
+                        .max_rect(rect)
+                        .layer_id(egui::LayerId::new(
+                            egui::Order::Middle,
+                            egui::Id::new("lage"),
+                        ));
+                    let mut inner = egui::Ui::new(ui.ctx().clone(), egui::Id::new("lauf"), lauf);
+                    plugin_dialog::content(&mut inner, d, &probe_texte, &env, &mut bad);
+                }
+            });
+            let seen = collect_seen(&out.shapes);
+            out.drop_without_applying_deltas();
+            seen
+        };
+        bild2(&mut d, vec![], 2);
+        let seen = bild2(&mut d, vec![], 2);
+        let knopf = mitte(&seen, &planora_i18n::tr!("plugin-pick-select"));
+        for e in druck(knopf) {
+            bild2(&mut d, e, 2);
+        }
+        assert_eq!(
+            d.picking.as_deref(),
+            Some("skizze"),
+            "an, nicht an und wieder aus"
+        );
+        for e in druck(knopf) {
+            bild2(&mut d, e, 2);
+        }
+        assert_eq!(d.picking, None, "zweiter Klick: aus");
+    });
+}
+
+/// Eine ungültige Zahl in einer zugeklappten Gruppe sperrt „OK“ weiter.
+#[test]
+fn invalid_number_in_collapsed_group_blocks_ok() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![
+            feld(
+                "mehr",
+                "",
+                FieldKind::Group(("probe-gruppe".into(), true, vec!["breite".into()])),
+            ),
+            feld(
+                "breite",
+                "probe-breite",
+                FieldKind::Number(NumberField {
+                    value: 1.0,
+                    unit: Unit::Length,
+                    formula: "Unbekannt * 2".into(),
+                }),
+            ),
+        ]);
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert!(
+            find(&seen, "Breite").is_none(),
+            "zugeklappt: {}",
+            join(&seen)
+        );
+        let ok = mitte(&seen, "OK");
+        assert_eq!(dialog_klick(&ctx, &mut d, ok), vec![], "OK gesperrt");
+    });
+}

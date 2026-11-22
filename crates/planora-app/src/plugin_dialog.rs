@@ -65,6 +65,10 @@ pub struct OpenPluginDialog {
     pub number_texts: BTreeMap<String, String>,
     /// Das `pick`-Feld, für das gerade im Modell gewählt wird.
     pub picking: Option<String>,
+    /// [`OpenPluginDialog::picking`] zu Beginn des Bilds ([`OpenPluginDialog::begin_frame`]):
+    /// Ein Klick auf den Wahlknopf entscheidet danach, nicht nach dem Stand eines früheren
+    /// Laufs der Closure im selben Bild (abgedockt läuft sie evtl. mehrmals).
+    picking_at_start: Option<String>,
 }
 
 /// Anfangswert eines Felds aus seiner Beschreibung.
@@ -144,6 +148,7 @@ impl OpenPluginDialog {
             values: BTreeMap::new(),
             number_texts: BTreeMap::new(),
             picking: None,
+            picking_at_start: None,
         };
         d.reopen(spec);
         d
@@ -232,6 +237,11 @@ impl OpenPluginDialog {
         Some(DialogEvent::Changed((id, value)))
     }
 
+    /// Merkt den Wahlmodus zu Beginn des Bilds (einmal je Bild vor [`content`]).
+    pub fn begin_frame(&mut self) {
+        self.picking_at_start = self.picking.clone();
+    }
+
     /// Bricht den Wahlmodus ab: Der alte Wert bleibt, nichts wird gemeldet.
     pub fn cancel_pick(&mut self) {
         self.picking = None;
@@ -256,6 +266,7 @@ pub fn show(
     if !env.model_read {
         d.picking = None;
     }
+    d.begin_frame();
     let was_picking = d.picking.is_some();
     let mut open = true;
     let mut event: Option<DialogEvent> = None;
@@ -273,10 +284,11 @@ pub fn show(
             |ui| {
                 // Läuft die Closure mehrmals je Bild, beginnt jeder Lauf frisch.
                 let mut bad = false;
-                if let Some(changed) = body(ui, id, d, texts, env, &mut bad) {
+                if let Some(changed) = content(ui, d, texts, env, &mut bad) {
                     event = Some(DialogEvent::Changed(changed));
                 }
-                invalid.set(bad);
+                // Felder einer zugeklappten Gruppe werden nicht gezeichnet, zählen aber mit.
+                invalid.set(bad || d.has_invalid_number(env.scope));
                 if escape_pressed(ui, true) {
                     // Esc im Wahlmodus bricht nur das Wählen ab.
                     if was_picking {
@@ -314,14 +326,17 @@ pub fn show(
 /// Inhalt des Dialogs: Felder oben ohne Gruppe in Rastern (zwischen Trennlinien und Gruppen
 /// je eins), Gruppen aufklappbar mit ihren Feldern. Die linke Spalte ist überall so breit wie
 /// die breiteste Beschriftung, damit die Eingaben untereinander stehen.
-fn body(
+///
+/// Darf je Bild mehrmals laufen (abgedockte Fenster): Vorher einmal
+/// [`OpenPluginDialog::begin_frame`]; jeder Lauf gibt dann dasselbe Ergebnis.
+pub fn content(
     ui: &mut egui::Ui,
-    id: egui::Id,
     d: &mut OpenPluginDialog,
     texts: &dyn Fn(&str) -> String,
     env: &DialogEnv<'_>,
     bad: &mut bool,
 ) -> Option<(String, FieldValue)> {
+    let id = d.window_id();
     let fields = d.spec.fields.clone();
     let grouped: BTreeSet<&str> = fields
         .iter()
@@ -447,6 +462,7 @@ fn field(
         values,
         number_texts,
         picking,
+        picking_at_start,
         ..
     } = d;
     match (values.get_mut(id), &f.kind) {
@@ -542,7 +558,8 @@ fn field(
         )
         .then(|| FieldValue::Table(sel.clone())),
         (Some(FieldValue::Picked(p)), FieldKind::Pick(kind)) => {
-            let active = picking.as_deref() == Some(id);
+            // Entschieden nach dem Stand zu Beginn des Bilds: zwei Läufe, ein Ergebnis.
+            let active = picking_at_start.as_deref() == Some(id);
             let text = if *p == Picked::None {
                 tr!("plugin-pick-select")
             } else {

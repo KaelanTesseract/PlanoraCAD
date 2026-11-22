@@ -441,6 +441,9 @@ pub struct ModelPick {
     pub hover: Option<ProfileHover>,
     /// Ergebnis, sobald gewählt oder abgebrochen.
     pub done: Option<ModelPicked>,
+    /// Die übrigen Wahlmodi, Befehle und das Skizzenwerkzeug im letzten Bild (siehe
+    /// [`OtherModes`]): Beginnt etwas davon neu, endet dieser Wahlmodus ohne Ergebnis.
+    pub others: OtherModes,
     /// Profile je Skizze zu ihrem Stand ([`Sketch::revision`]), solange gewählt wird.
     profiles: RefCell<BTreeMap<FeatureId, (u64, Arc<ExtractedProfiles>)>>,
 }
@@ -474,6 +477,7 @@ impl Clone for ModelPick {
             profile: self.profile,
             hover: self.hover,
             done: self.done,
+            others: self.others,
             profiles: RefCell::new(self.profiles.borrow().clone()),
         }
     }
@@ -484,6 +488,22 @@ impl Clone for ModelPick {
 impl PartialEq for ModelPick {
     fn eq(&self, other: &ModelPick) -> bool {
         (self.profile, self.hover, self.done) == (other.profile, other.hover, other.done)
+    }
+}
+
+/// Was außer [`ModelPick`] in einem Tab gerade läuft: je offenes Fenster oder Wahlmodus ein
+/// Bit (Fenster der Befehle, „Skizzenebene neu festlegen“/„Skizze erstellen“, Profilwahl,
+/// Ebenen-Fenster, Kalibrieren, Einfügen, offene Skizze) und das Werkzeug der offenen Skizze.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OtherModes {
+    pub bits: u32,
+    pub tool: Option<std::mem::Discriminant<crate::sketch_state::Tool>>,
+}
+
+impl OtherModes {
+    /// Hat gegenüber `before` etwas Neues begonnen (ein Bit dazu oder ein anderes Werkzeug)?
+    pub fn started_since(self, before: OtherModes) -> bool {
+        self.bits & !before.bits != 0 || (self.tool.is_some() && self.tool != before.tool)
     }
 }
 

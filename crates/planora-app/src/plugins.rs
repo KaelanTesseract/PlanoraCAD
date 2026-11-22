@@ -33,7 +33,7 @@ use crate::plugin_prompts::{self, BannerAction, BannerLine, UpdateChoice, Update
 pub use crate::plugin_prompts::{InstallChoice, InstallOffer};
 use crate::plugin_repo::{self, Fetched};
 pub use crate::plugin_repo::{RepoFetch, check_downloaded};
-use crate::state::{ModelPick, ModelPicked};
+use crate::state::{ModelPick, ModelPicked, OtherModes};
 use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
@@ -1296,9 +1296,64 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     }
 }
 
-/// Vor den Dialogen: das Ergebnis des Wahlmodus der 3D-Ansicht abholen und dem wählenden
-/// Dialog geben; die Parameter des aktiven Dokuments für die Formeln bereitlegen.
+/// Was im Tab `tab` außer „Im Modell wählen“ läuft ([`OtherModes`]).
+pub fn other_modes(tab: &crate::workspace::DocTab) -> OtherModes {
+    let s = &tab.state;
+    let bits = [
+        tab.dialog_open(),
+        s.pending_pick.is_some(),
+        s.profile_pick.is_some(),
+        s.plane_pick.is_some(),
+        s.calibrate.is_some(),
+        s.insert_dialog_open,
+        s.sketch_session.is_some(),
+    ]
+    .iter()
+    .enumerate()
+    .fold(0u32, |acc, (i, on)| acc | (u32::from(*on) << i));
+    OtherModes {
+        bits,
+        tool: s
+            .sketch_session
+            .as_ref()
+            .map(|session| std::mem::discriminant(&session.tool)),
+    }
+}
+
+/// Beendet „Im Modell wählen“ ohne Ergebnis: in allen Dialogen und allen Tabs.
+fn end_model_pick(ws: &mut Workspace) {
+    for d in &mut ws.plugins.dialogs {
+        d.cancel_pick();
+    }
+    for t in &mut ws.tabs {
+        if t.state.model_pick.take().is_some() {
+            t.state.set_hover(None);
+        }
+    }
+}
+
+/// Vor den Dialogen: Hat seit dem letzten Bild ein anderer Befehl, Wahlmodus oder ein
+/// Skizzenwerkzeug begonnen oder wurde der Tab gewechselt, endet „Im Modell wählen“ ohne
+/// Ereignis (der neue Befehl bekommt die Klicks). Sonst das Ergebnis der 3D-Ansicht abholen und
+/// dem wählenden Dialog geben. Dazu die Parameter des aktiven Dokuments für die Formeln.
 fn model_pick_before(ws: &mut Workspace) {
+    let active = ws.active_tab().id;
+    let elsewhere = ws
+        .tabs
+        .iter()
+        .any(|t| t.id != active && t.state.model_pick.is_some());
+    let now = other_modes(ws.active_tab());
+    let started = ws
+        .active_tab()
+        .state
+        .model_pick
+        .as_ref()
+        .is_some_and(|p| now.started_since(p.others));
+    if elsewhere || started {
+        end_model_pick(ws);
+    } else if let Some(p) = ws.active_tab_mut().state.model_pick.as_mut() {
+        p.others = now;
+    }
     let state = &mut ws.active_tab_mut().state;
     if let Some(done) = state.model_pick.as_ref().and_then(|p| p.done) {
         state.model_pick = None;
@@ -1310,19 +1365,18 @@ fn model_pick_before(ws: &mut Workspace) {
 }
 
 /// Nach den Dialogen: Wählt ein Dialog im Modell, steht der Wahlmodus im aktiven Tab (bei
-/// einem Wechsel zwischen Skizze und Profil neu); sonst ist er weg.
+/// einem Wechsel zwischen Skizze und Profil neu, mit dem jetzigen Stand der übrigen Modi);
+/// sonst ist er in keinem Tab mehr.
 fn model_pick_after(ws: &mut Workspace) {
-    let want = ws.plugins.pick_kind().map(|k| k == PickKind::Profile);
-    let state = &mut ws.active_tab_mut().state;
-    match want {
-        None => {
-            if state.model_pick.take().is_some() {
-                state.set_hover(None);
-            }
-        }
+    match ws.plugins.pick_kind().map(|k| k == PickKind::Profile) {
+        None => end_model_pick(ws),
         Some(profile) => {
+            let others = other_modes(ws.active_tab());
+            let state = &mut ws.active_tab_mut().state;
             if state.model_pick.as_ref().map(|p| p.profile) != Some(profile) {
-                state.model_pick = Some(ModelPick::new(profile));
+                let mut pick = ModelPick::new(profile);
+                pick.others = others;
+                state.model_pick = Some(pick);
             }
         }
     }
