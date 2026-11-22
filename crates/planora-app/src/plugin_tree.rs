@@ -197,6 +197,7 @@ fn roots(host: &PluginHost, tree: &PluginTree, tab: u64) -> Vec<PluginTreeNode> 
         rows.push(PluginTreeNode {
             plugin: e.id.clone(),
             label: crate::plugins::entry_name(e),
+            fold: fold_key(&e.id, ""),
             root: true,
             has_children: true,
             ..Default::default()
@@ -204,17 +205,22 @@ fn roots(host: &PluginHost, tree: &PluginTree, tab: u64) -> Vec<PluginTreeNode> 
         let parents: BTreeSet<&str> = f.nodes.iter().filter_map(|n| n.parent.as_deref()).collect();
         let mut depth: BTreeMap<&str, u16> = BTreeMap::new();
         for (n, icon) in f.nodes.iter().zip(&f.icons) {
-            let d = n
-                .parent
-                .as_deref()
-                .and_then(|p| depth.get(p))
-                .map_or(1, |p| p + 1);
+            // Ein Kind vor seinem Elternknoten (oder ohne ihn) bräche die Reihenfolge: weglassen.
+            // (Der Host lehnt solche Bäume schon ab; das hier ist die zweite Sicherung.)
+            let d = match n.parent.as_deref() {
+                None => 1,
+                Some(p) => match depth.get(p) {
+                    Some(p) => p + 1,
+                    None => continue,
+                },
+            };
             depth.insert(&n.id, d);
             let full = |c: &str| format!("{}.{c}", e.id);
             rows.push(PluginTreeNode {
                 plugin: e.id.clone(),
                 label: n.label.clone(),
                 node: Some(n.id.clone()),
+                fold: fold_key(&e.id, &n.id),
                 depth: d,
                 has_children: parents.contains(n.id.as_str()),
                 icon: icon.clone(),
@@ -237,6 +243,14 @@ fn roots(host: &PluginHost, tree: &PluginTree, tab: u64) -> Vec<PluginTreeNode> 
         }
     }
     rows
+}
+
+/// Schlüssel zum Auf- und Zuklappen eines Knotens (leere Knotenkennung: die Wurzel).
+fn fold_key(plugin: &str, node: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (plugin, node).hash(&mut h);
+    h.finish()
 }
 
 /// Löst die Symbolschlüssel der Knoten zu Dateien im Paket des Plug-ins (`icons/`) auf; ohne
@@ -278,7 +292,11 @@ fn icon_file(dir: &Path, key: &str) -> Option<PathBuf> {
 /// Das Symbol der Datei `path` als Textur (PNG, höchstens 256 × 256 Pixel); gemerkt je Datei.
 /// Ohne lesbare Datei `None` (dann das Vorgabesymbol).
 pub fn icon_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
-    let id = egui::Id::new(("plugin-icon", path));
+    // Mit Änderungszeit und Größe: wird die Datei ersetzt (Update des Plug-ins), lädt sie neu.
+    let stamp = std::fs::metadata(path)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()));
+    let id = egui::Id::new(("plugin-icon", path, stamp));
     if let Some(t) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
         return t;
     }

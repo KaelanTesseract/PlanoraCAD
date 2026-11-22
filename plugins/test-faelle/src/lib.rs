@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 25] = [
+const BEFEHLE: [&str; 26] = [
     "endlos",
     "speicher",
     "panik",
@@ -43,6 +43,7 @@ const BEFEHLE: [&str; 25] = [
     "baum-schreibt",
     "dienst-last",
     "baum-plus",
+    "baum-gross",
 ];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
@@ -60,6 +61,9 @@ static DIENST_LAST: AtomicBool = AtomicBool::new(false);
 static ZAEHLER: AtomicBool = AtomicBool::new(false);
 /// Sichtbarkeit des Knotens `z` (das Auge im Baum, `set-visible`).
 static ZAEHLER_SICHTBAR: AtomicBool = AtomicBool::new(true);
+
+/// `baum-gross` lief: `tree` liefert genau 10 000 Knoten (die Grenze) ohne Eltern.
+static GROSS: AtomicBool = AtomicBool::new(false);
 
 /// Erhöht den Zähler im Abschnitt um eins (eine Transaktion) und schaltet den Zähler-Baum ein.
 fn plus() -> Result<(), String> {
@@ -174,6 +178,10 @@ impl Guest for Faelle {
             }
             "ohne-begin" => document::set(&abschnitt("z")),
             "baum-plus" => plus(),
+            "baum-gross" => {
+                GROSS.store(true, Ordering::Relaxed);
+                Ok(())
+            }
             "riesenbaum" => {
                 RIESE.store(true, Ordering::Relaxed);
                 Ok(())
@@ -298,6 +306,11 @@ impl Guest for Faelle {
     }
 
     fn tree() -> Vec<TreeNode> {
+        if GROSS.load(Ordering::Relaxed) {
+            return (0..10_000)
+                .map(|i| knoten(&format!("g{i}"), None, &[]))
+                .collect();
+        }
         if ZAEHLER.load(Ordering::Relaxed) {
             // Der Baum hängt vom Abschnitt ab: ohne Abschnitt kein Knoten.
             let Some(s) = document::get() else {

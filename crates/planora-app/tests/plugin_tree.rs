@@ -176,6 +176,19 @@ fn knoten<'a>(ws: &'a Workspace, label: &str) -> &'a PluginTreeNode {
         .unwrap_or_else(|| panic!("Knoten „{label}“ fehlt: {:?}", zeilen(ws)))
 }
 
+/// Klappt alle Zweige der Plug-in-Bäume auf (sie starten zugeklappt).
+fn alles_auf(ws: &mut Workspace) {
+    let keys: Vec<u64> = ws
+        .active_tab()
+        .state
+        .plugin_nodes
+        .iter()
+        .filter(|n| n.has_children)
+        .map(|n| n.fold)
+        .collect();
+    ws.active_tab_mut().state.plugin_tree_open.extend(keys);
+}
+
 fn abrufe(ws: &Workspace) -> u64 {
     ws.plugins.document.tree.fetches()
 }
@@ -221,6 +234,7 @@ fn root_node_shows_plugin_name() {
     // Ein Befehl, den das Plug-in nicht angemeldet hat, steht nicht im Menü.
     assert!(knoten(&ws, "wurzel").commands.is_empty());
     let mut zeit = 0.0;
+    alles_auf(&mut ws);
     let texte: Vec<String> = browser_bild(&mut ws, &ctx, &mut zeit, vec![])
         .into_iter()
         .map(|s| s.text)
@@ -294,6 +308,7 @@ fn eye_sends_set_visible() {
     // Das Kind meldet keine Sichtbarkeit: kein Auge.
     assert_eq!(knoten(&ws, "Kind").visible, None);
     let mut zeit = 0.0;
+    alles_auf(&mut ws);
     browser_bild(&mut ws, &ctx, &mut zeit, vec![]);
     let augen = browser::eye_rects(&ctx);
     assert!(augen.iter().any(|(n, _)| n == "Zähler 1"), "{augen:?}");
@@ -340,6 +355,7 @@ fn context_command_runs() {
     assert_eq!(z.commands.len(), 1, "{:?}", z.commands);
     assert_eq!(z.commands[0].label, "Zähler erhöhen");
     let mut zeit = 0.0;
+    alles_auf(&mut ws);
     let seen = browser_bild(&mut ws, &ctx, &mut zeit, vec![]);
     let zeile = seen.iter().find(|s| s.text == "Zähler 1").unwrap().rect;
     for events in [
@@ -413,4 +429,93 @@ fn missing_plugin_grey_node() {
         .filter(|n| n.missing)
         .count();
     assert_eq!(grau, 1);
+}
+
+fn gezeichnet(ws: &mut Workspace, ctx: &egui::Context, zeit: &mut f64) -> Vec<String> {
+    browser_bild(ws, ctx, zeit, vec![])
+        .into_iter()
+        .map(|s| s.text)
+        .collect()
+}
+
+#[test]
+fn roots_start_collapsed_and_caret_opens() {
+    let (mut ws, ctx, _root) = arbeitsbereich("zu");
+    let mut zeit = 0.0;
+    let texte = gezeichnet(&mut ws, &ctx, &mut zeit);
+    assert!(texte.iter().any(|t| t == "Test-Fälle"), "{texte:?}");
+    assert!(!texte.iter().any(|t| t == "wurzel"), "{texte:?}");
+    // Das Dreieck der Wurzel klappt auf.
+    let zeile = browser::row_rects(&ctx)
+        .into_iter()
+        .find(|(n, _)| n == "Test-Fälle")
+        .unwrap()
+        .1;
+    let dreieck = Pos2::new(zeile.min.x + theme::SPACE_2 + 4.0, zeile.center().y);
+    klick(&mut ws, &ctx, &mut zeit, dreieck, PointerButton::Primary);
+    let texte = gezeichnet(&mut ws, &ctx, &mut zeit);
+    assert!(texte.iter().any(|t| t == "wurzel"), "{texte:?}");
+    // „wurzel“ hat Kinder und startet zugeklappt.
+    assert!(!texte.iter().any(|t| t == "kind"), "{texte:?}");
+}
+
+#[test]
+fn click_selects_node_with_children() {
+    let (mut ws, ctx, _root) = arbeitsbereich("wahl");
+    let mut zeit = 0.0;
+    alles_auf(&mut ws);
+    let seen = browser_bild(&mut ws, &ctx, &mut zeit, vec![]);
+    let zeile = seen.iter().find(|s| s.text == "wurzel").unwrap().rect;
+    // Klick auf den Namen: `select`, der Zweig bleibt wie er ist.
+    let m = klick(
+        &mut ws,
+        &ctx,
+        &mut zeit,
+        zeile.center(),
+        PointerButton::Primary,
+    );
+    assert!(m.iter().any(|t| t.contains("baum wurzel: select")), "{m:?}");
+    let texte = gezeichnet(&mut ws, &ctx, &mut zeit);
+    assert!(texte.iter().any(|t| t == "kind"), "{texte:?}");
+}
+
+#[test]
+fn large_tree_draws_only_visible_rows() {
+    let (mut ws, ctx, _root) = arbeitsbereich("gross");
+    plugin_document::run_command(&mut ws, FAELLE, "baum-gross");
+    // Der Befehl schreibt nichts ins Dokument: den Baum von Hand als veraltet melden.
+    let tab = ws.active_tab().id;
+    ws.plugins.document.tree.invalidate(tab, FAELLE);
+    bild(&mut ws, &ctx);
+    // 10 000 Knoten plus Wurzel sind im Zwischenspeicher, aber nur die Wurzel ist gezeichnet.
+    assert_eq!(
+        ws.active_tab()
+            .state
+            .plugin_nodes
+            .iter()
+            .filter(|n| !n.missing)
+            .count(),
+        10_001
+    );
+    let mut zeit = 0.0;
+    gezeichnet(&mut ws, &ctx, &mut zeit);
+    let zeilen = |ctx: &egui::Context| {
+        browser::row_rects(ctx)
+            .iter()
+            .filter(|(n, _)| n == "Test-Fälle" || n.starts_with('g'))
+            .count()
+    };
+    assert_eq!(zeilen(&ctx), 1);
+    // Aufgeklappt: nur die Zeilen im Bild (1080 Pixel) kommen dazu.
+    alles_auf(&mut ws);
+    let start = Instant::now();
+    gezeichnet(&mut ws, &ctx, &mut zeit);
+    let n = zeilen(&ctx);
+    assert!(n > 5 && n < 100, "{n} Zeilen gezeichnet");
+    // Großzügige Zeitgrenze (ungefaltet und ungeprüft wären es Sekunden im Debug-Bau).
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
 }

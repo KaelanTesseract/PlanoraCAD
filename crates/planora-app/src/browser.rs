@@ -540,8 +540,8 @@ enum Action {
     /// „Daten entfernen …“ am Knoten eines fehlenden Plug-ins (Kennung); die Rückfrage stellt
     /// der Arbeitsbereich.
     RemovePluginData(String),
-    /// Zweig eines Plug-in-Baums auf- oder zuklappen: (Plug-in, Knoten; leer für die Wurzel).
-    PluginFold(String, String),
+    /// Zweig eines Plug-in-Baums auf- oder zuklappen (Schlüssel `PluginTreeNode::fold`).
+    PluginFold(u64),
     /// Klick, Auge oder Befehl auf einem Plug-in-Knoten (Task 6).
     PluginTree(crate::plugin_tree::TreeRequest),
 }
@@ -1945,8 +1945,11 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
 
 /// Die Knoten der Plug-ins ([`AppState::plugin_nodes`]): je laufendem Plug-in mit Knoten eine
 /// Wurzel mit seinem Namen und darunter seine Knoten (Auge, wenn das Plug-in eine Sichtbarkeit
-/// meldet; Rechtsklick zeigt die Befehle des Knotens; Klick wählt), danach die grauen Knoten
-/// fehlender Plug-ins „{id} (nicht installiert)“ mit dem Rechtsklick „Daten entfernen …“.
+/// meldet; Rechtsklick zeigt die Befehle des Knotens; Klick wählt, das Dreieck klappt auf),
+/// danach die grauen Knoten fehlender Plug-ins „{id} (nicht installiert)“ mit dem Rechtsklick
+/// „Daten entfernen …“. Zweige mit Kindern starten zugeklappt; Zeilen außerhalb des sichtbaren
+/// Bereichs werden nur übersprungen (feste Zeilenhöhe), so wächst der Aufwand mit den
+/// sichtbaren Zeilen.
 fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
     // Unter einem zugeklappten Knoten stehen die Zeilen mit größerer Tiefe.
@@ -1958,10 +1961,16 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
             }
             skip = None;
         }
-        let fold_key = (node.plugin.clone(), node.node.clone().unwrap_or_default());
-        let closed = state.plugin_tree_closed.contains(&fold_key);
-        if closed && node.has_children {
+        let open = state.plugin_tree_open.contains(&node.fold);
+        if node.has_children && !open {
             skip = Some(node.depth);
+        }
+        // Außerhalb des sichtbaren Bereichs: nur den Platz belegen.
+        let cursor = ui.cursor().min;
+        let full = egui::Rect::from_min_size(cursor, vec2(ui.available_width(), ROW_HEIGHT));
+        if !ui.is_rect_visible(full) {
+            ui.allocate_space(full.size());
+            continue;
         }
         let color = node.missing.then_some(weak);
         let eye_lead = if node.visible.is_some() { EYE_W } else { 0.0 };
@@ -1994,13 +2003,22 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
                 None => paint_source(p, rect, IconSource::Font(default_icon), c),
             },
         );
+        let mut folded = false;
         if node.has_children {
             let c = egui::pos2(
                 resp.rect.min.x + indent + theme::SPACE_2 + eye_lead + CARET / 2.0,
                 resp.rect.center().y,
             );
+            // Nur das Dreieck klappt auf und zu; es liegt über der Zeile (ohne eigenen Platz).
+            let hit = egui::Rect::from_center_size(c, vec2(CARET + theme::SPACE_1, ROW_HEIGHT));
+            let caret = ui.interact(
+                hit,
+                ui.id().with(("plugin-caret", node.fold)),
+                Sense::click(),
+            );
+            folded = caret.clicked();
             let h = CARET / 2.0;
-            let points = if closed {
+            let points = if !open {
                 vec![
                     c + vec2(-h / 2.0, -h),
                     c + vec2(h / 2.0 + 1.0, 0.0),
@@ -2015,9 +2033,12 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
             };
             ui.painter().add(egui::Shape::convex_polygon(
                 points,
-                row_ink(ui, resp.hovered()),
+                row_ink(ui, resp.hovered() || caret.hovered()),
                 egui::Stroke::NONE,
             ));
+        }
+        if folded {
+            *action = Some(Action::PluginFold(node.fold));
         }
         if node.missing {
             resp.context_menu(|ui| {
@@ -2029,9 +2050,9 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
             continue;
         }
         let Some(id) = &node.node else {
-            // Wurzel: Klick klappt auf und zu.
-            if resp.clicked() {
-                *action = Some(Action::PluginFold(fold_key.0, fold_key.1));
+            // Wurzel: ein Klick auf die Zeile klappt ebenfalls auf und zu (sie hat keinen Knoten).
+            if resp.clicked() && !folded {
+                *action = Some(Action::PluginFold(node.fold));
             }
             continue;
         };
@@ -2049,12 +2070,8 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
                 *action = Some(request(TreeEvent::SetVisible(!visible)));
             }
         }
-        if resp.clicked() {
-            if node.has_children {
-                *action = Some(Action::PluginFold(fold_key.0, fold_key.1));
-            } else {
-                *action = Some(request(TreeEvent::Select));
-            }
+        if resp.clicked() && !folded && action.is_none() {
+            *action = Some(request(TreeEvent::Select));
         }
         if !node.commands.is_empty() {
             resp.context_menu(|ui| {
@@ -2320,10 +2337,9 @@ fn run(state: &mut AppState, action: Action) {
             let _ = state.move_to_sketch_group(item, target);
         }
         Action::RemovePluginData(id) => state.plugin_data_request = Some(id),
-        Action::PluginFold(plugin, node) => {
-            let key = (plugin, node);
-            if !state.plugin_tree_closed.remove(&key) {
-                state.plugin_tree_closed.insert(key);
+        Action::PluginFold(key) => {
+            if !state.plugin_tree_open.remove(&key) {
+                state.plugin_tree_open.insert(key);
             }
         }
         Action::PluginTree(r) => state.plugin_tree_events.push(r),

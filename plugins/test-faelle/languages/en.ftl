@@ -29,3 +29,4 @@ dienst-last-befehl = dienst-last-befehl
 versuch = versuch
 endlos = endlos
 baum-plus-befehl = Increase counter
+baum-gross-befehl = Large tree

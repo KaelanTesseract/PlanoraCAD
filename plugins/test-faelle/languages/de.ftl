@@ -29,3 +29,4 @@ dienst-last-befehl = Last in Diensten
 versuch = Versuch
 endlos = Endlos
 baum-plus-befehl = Zähler erhöhen
+baum-gross-befehl = Großer Baum

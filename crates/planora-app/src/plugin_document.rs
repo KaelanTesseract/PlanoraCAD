@@ -490,6 +490,8 @@ pub struct PluginTreeNode {
     pub visible: Option<bool>,
     /// Befehle des Knotens, die das Plug-in angemeldet hat.
     pub commands: Vec<NodeCommand>,
+    /// Schlüssel für Auf- und Zuklappen (aus Plug-in und Knoten, vorab berechnet).
+    pub fold: u64,
 }
 
 /// Ist das Plug-in installiert (gleich ob es läuft)?
