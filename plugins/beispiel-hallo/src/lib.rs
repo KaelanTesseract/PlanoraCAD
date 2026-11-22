@@ -1,5 +1,8 @@
 //! Beispiel-Plug-in: ein Befehl „Hallo sagen“, der einen Dialog öffnet und den Gruß als Meldung zeigt.
 
+// Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
+#![allow(clippy::too_many_arguments)]
+
 wit_bindgen::generate!({
     path: "../../crates/planora-plugin-api/wit",
     world: "plugin",
@@ -71,6 +74,21 @@ impl Guest for Hallo {
     fn on_result(_id: u64, _result: RequestResult) {}
 
     fn shutdown() {}
+
+    // Vertrag 0.2: dieses Beispiel nutzt Dokument, Baum und Modell (noch) nicht.
+    fn on_document(_e: DocumentEvent) {}
+
+    fn section_upgrade(_old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        Ok(bytes)
+    }
+
+    fn tree() -> Vec<TreeNode> {
+        Vec::new()
+    }
+
+    fn on_tree(_node: String, _e: TreeEvent) {}
+
+    fn on_model(_changed: Vec<u64>) {}
 }
 
 export!(Hallo);

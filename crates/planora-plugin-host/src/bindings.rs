@@ -1,4 +1,4 @@
-//! Die Bindungen zum Vertrag `planora:plugin@0.1.0`, erzeugt aus `planora-plugin-api/wit/plugin.wit`.
+//! Die Bindungen zum Vertrag `planora:plugin@0.2.0`, erzeugt aus `planora-plugin-api/wit/plugin.wit`.
 
 wasmtime::component::bindgen!({
     path: "../planora-plugin-api/wit",

@@ -6,10 +6,14 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
 use planora_plugin_host::rights::{Answer, Grant};
-use planora_plugin_host::runtime::{HttpResponse, RequestResult};
-use planora_plugin_host::{EntryState, HostEvent, PluginHost, PluginState};
-use std::collections::BTreeMap;
+use planora_plugin_host::runtime::{
+    DocumentEvent, FileMode, HttpResponse, Level, Placement, PluginError, Profile, RequestResult,
+    Section, Segment, SketchInfo, TreeEvent,
+};
+use planora_plugin_host::{EntryState, HostEvent, HostServices, PluginHost, PluginState};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const HALLO: &str = "planora.beispiel-hallo";
@@ -903,5 +907,413 @@ fn replace_from_other_source_drops_rights() {
     h.rescan(&BTreeMap::new());
     warten(&mut h, FAELLE);
     assert_eq!(net(&h), None, "andere Herkunft");
+    aufraeumen(&p);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Etappe 2, Task 3: Vertrag 0.2 (Dokument, Baum, Modell, Dateien) mit einer Nachbildung der
+// `HostServices` des Programms.
+// ---------------------------------------------------------------------------------------------
+
+/// Was die Nachbildung der Programmdienste mitschreibt und liefert.
+#[derive(Default)]
+struct DiensteStand {
+    /// Aufrufe in Reihenfolge, z. B. `"begin:schritt"`, `"set:1:a"`, `"commit"`.
+    aufrufe: Vec<String>,
+    /// Rechte, die das Programm umsetzt.
+    angebot: BTreeSet<Right>,
+    /// So lange braucht jeder Aufruf (eine langsame Platte).
+    verzoegerung: Duration,
+}
+
+#[derive(Clone, Default)]
+struct Dienste(Arc<Mutex<DiensteStand>>);
+
+impl Dienste {
+    fn mit_angebot(rechte: &[Right]) -> Dienste {
+        let d = Dienste::default();
+        d.0.lock().unwrap().angebot = rechte.iter().copied().collect();
+        d
+    }
+
+    fn aufrufe(&self) -> Vec<String> {
+        self.0.lock().unwrap().aufrufe.clone()
+    }
+
+    fn merken(&self, plugin: &str, aufruf: String) {
+        assert_eq!(plugin, FAELLE);
+        let mut s = self.0.lock().unwrap();
+        s.aufrufe.push(aufruf);
+        let d = s.verzoegerung;
+        drop(s);
+        std::thread::sleep(d);
+    }
+}
+
+impl HostServices for Dienste {
+    fn offers(&self, right: Right) -> bool {
+        self.0.lock().unwrap().angebot.contains(&right)
+    }
+    fn document_get(&mut self, plugin: &str) -> Option<Section> {
+        self.merken(plugin, "get".into());
+        Some(Section {
+            schema: 1,
+            bytes: b"alt".to_vec(),
+        })
+    }
+    fn document_begin(&mut self, plugin: &str, label_key: &str) -> Result<(), String> {
+        self.merken(plugin, format!("begin:{label_key}"));
+        Ok(())
+    }
+    fn document_set(&mut self, plugin: &str, section: Section) -> Result<(), String> {
+        let text = String::from_utf8_lossy(&section.bytes).into_owned();
+        self.merken(plugin, format!("set:{}:{text}", section.schema));
+        Ok(())
+    }
+    fn document_remove(&mut self, plugin: &str) -> Result<(), String> {
+        self.merken(plugin, "remove".into());
+        Ok(())
+    }
+    fn document_commit(&mut self, plugin: &str) -> Result<(), String> {
+        self.merken(plugin, "commit".into());
+        Ok(())
+    }
+    fn document_rollback(&mut self, plugin: &str) {
+        self.merken(plugin, "rollback".into());
+    }
+    fn files_read(&mut self, plugin: &str, handle: u64) -> Result<Vec<u8>, String> {
+        self.merken(plugin, format!("files-read:{handle}"));
+        Ok(b"abc".to_vec())
+    }
+    fn files_write(&mut self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.merken(plugin, format!("files-write:{handle}:{}", bytes.len()));
+        Ok(())
+    }
+    fn folder_list(&mut self, plugin: &str, rel: &str) -> Result<Vec<String>, String> {
+        self.merken(plugin, format!("folder-list:{rel}"));
+        Ok(Vec::new())
+    }
+    fn folder_read(&mut self, plugin: &str, rel: &str) -> Result<Vec<u8>, String> {
+        self.merken(plugin, format!("folder-read:{rel}"));
+        Ok(Vec::new())
+    }
+    fn folder_write(&mut self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.merken(plugin, format!("folder-write:{rel}:{}", bytes.len()));
+        Ok(())
+    }
+    fn model_sketches(&mut self, plugin: &str) -> Result<Vec<SketchInfo>, String> {
+        self.merken(plugin, "sketches".into());
+        Ok(vec![SketchInfo {
+            id: 7,
+            name: "Skizze1".into(),
+            plane: Placement {
+                origin: (0.0, 0.0, 0.0),
+                x_dir: (1.0, 0.0, 0.0),
+                normal: (0.0, 0.0, 1.0),
+            },
+        }])
+    }
+    fn model_profiles(&mut self, plugin: &str, sketch: u64) -> Result<Vec<Profile>, String> {
+        self.merken(plugin, format!("profiles:{sketch}"));
+        Ok(vec![Profile {
+            outer: vec![Segment::Line((0.0, 0.0, 1.0, 0.0))],
+            holes: Vec::new(),
+        }])
+    }
+}
+
+/// Startet test-faelle mit den Rechten `rechte` im Manifest und der Nachbildung `d`.
+fn mit_diensten(name: &str, rechte: &str, d: &Dienste) -> (PluginHost, Places) {
+    let p = orte(name, &["test-faelle"]);
+    manifest_aendern(&p, "rights = [\"net\"]", rechte);
+    let mut h = PluginHost::new(p.clone());
+    h.set_services(Box::new(d.clone()));
+    h.start_all(&BTreeMap::new());
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    (h, p)
+}
+
+/// Die Meldungen von test-faelle in `events`.
+fn meldungen(events: &[HostEvent]) -> Vec<(Level, String)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::Message {
+                plugin,
+                level,
+                text,
+            } if plugin == FAELLE => Some((*level, text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+const NUR_NETZ: &str = "rights = [\"net\"]";
+
+#[test]
+fn transaction_commit_once() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("tx-einmal", NUR_NETZ, &d);
+    h.run_command(FAELLE, "transaktion");
+    assert!(meldungen(&h.poll()).is_empty());
+    assert_eq!(
+        d.aufrufe(),
+        ["begin:schritt", "set:1:a", "set:1:b", "commit"]
+    );
+    // `commit` ohne `set`/`remove`: Ok, aber kein Schritt (kein `commit` beim Programm).
+    h.run_command(FAELLE, "leer-commit");
+    assert!(meldungen(&h.poll()).is_empty());
+    let aufrufe = d.aufrufe();
+    assert_eq!(aufrufe[4..], ["begin:leer", "rollback"]);
+    assert_eq!(aufrufe.iter().filter(|a| *a == "commit").count(), 1);
+    aufraeumen(&p);
+}
+
+#[test]
+fn open_transaction_rolled_back_after_call() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("tx-offen", NUR_NETZ, &d);
+    h.run_command(FAELLE, "offen");
+    assert!(meldungen(&h.poll()).is_empty());
+    assert_eq!(d.aufrufe(), ["begin:offen", "set:1:x", "rollback"]);
+    // Danach ist keine Transaktion mehr offen: `set` scheitert.
+    h.run_command(FAELLE, "ohne-begin");
+    let m = meldungen(&h.poll());
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].0, Level::Error);
+    assert_eq!(d.aufrufe().len(), 3);
+    aufraeumen(&p);
+}
+
+#[test]
+fn open_transaction_rolled_back_on_trap() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("tx-absturz", NUR_NETZ, &d);
+    h.run_command(FAELLE, "offen-panik");
+    let events = h.poll();
+    assert_eq!(ausfaelle(&events), 1, "{events:?}");
+    assert_eq!(d.aufrufe(), ["begin:panik", "set:1:y", "rollback"]);
+    aufraeumen(&p);
+}
+
+#[test]
+fn set_outside_transaction_err() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("tx-ohne", NUR_NETZ, &d);
+    h.run_command(FAELLE, "ohne-begin");
+    let m = meldungen(&h.poll());
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].0, Level::Error);
+    assert!(m[0].1.contains("Transaktion"), "{m:?}");
+    assert!(d.aufrufe().is_empty(), "{:?}", d.aufrufe());
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    aufraeumen(&p);
+}
+
+#[test]
+fn section_upgrade_called() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("upgrade", NUR_NETZ, &d);
+    assert_eq!(
+        h.upgrade_section(FAELLE, 3, b"daten".to_vec()),
+        Ok(b"v3:daten".to_vec())
+    );
+    // Ein Fehler des Plug-ins kommt als Text zurück und ist kein Ausfall.
+    assert!(h.upgrade_section(FAELLE, 0, Vec::new()).is_err());
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert_eq!(failures(&h, FAELLE), 0);
+    aufraeumen(&p);
+}
+
+#[test]
+fn tree_roundtrip() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("baum", NUR_NETZ, &d);
+    let baum = h.tree(FAELLE).unwrap();
+    assert_eq!(baum.len(), 2);
+    assert_eq!(baum[0].id, "wurzel");
+    assert_eq!(baum[0].parent, None);
+    assert_eq!(baum[0].visible, Some(true));
+    assert_eq!(baum[0].commands, ["umbenennen"]);
+    assert_eq!(baum[1].parent.as_deref(), Some("wurzel"));
+    h.tree_event(FAELLE, "kind", TreeEvent::Command("umbenennen".into()));
+    h.tree_event(FAELLE, "wurzel", TreeEvent::SetVisible(false));
+    h.tree_event(FAELLE, "wurzel", TreeEvent::Select);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [
+            (Level::Info, "baum kind: command umbenennen".to_string()),
+            (Level::Info, "baum wurzel: visible false".to_string()),
+            (Level::Info, "baum wurzel: select".to_string()),
+        ]
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn tree_limits() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("baum-riese", NUR_NETZ, &d);
+    h.run_command(FAELLE, "riesenbaum");
+    h.poll();
+    let Err(PluginError::Plugin(text)) = h.tree(FAELLE) else {
+        panic!("Fehler erwartet");
+    };
+    assert!(text.contains("10000"), "{text}");
+    // Kein Ausfall: das Plug-in läuft weiter, der Zähler bleibt.
+    let events = h.poll();
+    assert_eq!(ausfaelle(&events), 0, "{events:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert_eq!(failures(&h, FAELLE), 0);
+    aufraeumen(&p);
+}
+
+#[test]
+fn api_01_rejected() {
+    let p = orte("api-01", &["test-faelle"]);
+    manifest_aendern(&p, "api = \"0.2\"", "api = \"0.1\"");
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    warten(&mut h, FAELLE);
+    let EntryState::Failed(reason) = state(&h, FAELLE) else {
+        panic!("Ausfall erwartet: {:?}", state(&h, FAELLE));
+    };
+    assert!(reason.contains("0.1") && reason.contains("0.2"), "{reason}");
+    aufraeumen(&p);
+}
+
+#[test]
+fn model_read_needs_right() {
+    let mit_modell = "rights = [\"net\", \"model-read\"]";
+    // Ohne Programmdienst für `model-read` wird ohne Nachfrage abgelehnt.
+    let ohne = Dienste::default();
+    let (mut h, p) = mit_diensten("modell-ohne", mit_modell, &ohne);
+    assert!(!h.right_available(Right::ModelRead));
+    h.run_command(FAELLE, "modell-recht");
+    let events = h.poll();
+    assert!(asks(&events).is_empty(), "{events:?}");
+    drop(h);
+    aufraeumen(&p);
+
+    let d = Dienste::mit_angebot(&[Right::ModelRead]);
+    let (mut h, p) = mit_diensten("modell", mit_modell, &d);
+    assert!(h.right_available(Right::ModelRead));
+    // Ohne erteiltes Recht: Fehler, das Programm wird nicht gefragt.
+    h.run_command(FAELLE, "modell");
+    let m = meldungen(&h.poll());
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].0, Level::Error);
+    assert!(d.aufrufe().is_empty(), "{:?}", d.aufrufe());
+    // Nachfrage, erlauben: jetzt liest das Plug-in.
+    h.run_command(FAELLE, "modell-recht");
+    let a = asks(&h.poll());
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0].1, Right::ModelRead);
+    h.answer(FAELLE, a[0].2, a[0].0, Answer::Allow);
+    h.poll();
+    h.run_command(FAELLE, "modell");
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "skizzen: 1, Skizze1, profile: 1".to_string())]
+    );
+    assert_eq!(d.aufrufe(), ["sketches", "profiles:7"]);
+    aufraeumen(&p);
+}
+
+#[test]
+fn model_write_still_denied() {
+    let d = Dienste::mit_angebot(&[Right::ModelRead, Right::ModelWrite, Right::FsFolder]);
+    let (mut h, p) = mit_diensten("schreiben", "rights = [\"net\", \"model-write\"]", &d);
+    assert!(!h.right_available(Right::ModelWrite));
+    h.run_command(FAELLE, "schreibrecht");
+    let events = h.poll();
+    assert!(asks(&events).is_empty(), "{events:?}");
+    // Die Ablehnung kommt ohne Nachfrage im selben `poll` als `on-result` an.
+    assert_eq!(
+        meldungen(&events),
+        [(Level::Info, "ergebnis: denied".to_string())]
+    );
+    aufraeumen(&p);
+}
+
+/// Zeit in den Programmdiensten zählt nicht zur Frist: drei Lesezugriffe zu je 150 ms in einem
+/// Oberflächenaufruf (Frist 200 ms) sind kein Ausfall.
+#[test]
+fn host_services_time_not_counted() {
+    let d = Dienste::default();
+    d.0.lock().unwrap().verzoegerung = Duration::from_millis(150);
+    let (mut h, p) = mit_diensten("dienste-zeit", NUR_NETZ, &d);
+    h.tree_event(FAELLE, "lesen", TreeEvent::Select);
+    let events = h.poll();
+    assert_eq!(ausfaelle(&events), 0, "{events:?}");
+    assert_eq!(
+        meldungen(&events),
+        [(Level::Info, "gelesen: 3".to_string())]
+    );
+    assert_eq!(d.aufrufe(), ["get", "get", "get"]);
+    aufraeumen(&p);
+}
+
+#[test]
+fn document_and_model_events_delivered() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("ereignisse", NUR_NETZ, &d);
+    h.deliver_document_event(FAELLE, DocumentEvent::ChangedByUndo);
+    h.model_changed(FAELLE, vec![3, 4]);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [
+            (Level::Info, "dokument changed-by-undo".to_string()),
+            (Level::Info, "modell [3, 4]".to_string()),
+        ]
+    );
+    aufraeumen(&p);
+}
+
+/// Der Datei-Dialog: Anfrage als Ereignis, Griff über `on-result`; nur dieser Griff gilt.
+#[test]
+fn file_handle_roundtrip() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("datei", NUR_NETZ, &d);
+    // Ein fremder Griff gilt nicht.
+    h.run_command(FAELLE, "fremder-griff");
+    let m = meldungen(&h.poll());
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].0, Level::Error);
+    assert!(d.aufrufe().is_empty());
+
+    h.run_command(FAELLE, "datei");
+    let events = h.poll();
+    let wahl: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::ChooseFile {
+                plugin,
+                generation,
+                request,
+                mode,
+                filters,
+                suggested,
+            } if plugin == FAELLE => {
+                assert_eq!(*mode, FileMode::Open);
+                assert_eq!(filters[0].extensions, ["txt"]);
+                assert_eq!(suggested, "a.txt");
+                Some((*generation, *request))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(wahl.len(), 1, "{events:?}");
+    let (g, req) = wahl[0];
+    // Falsche Generation: verworfen.
+    h.file_chosen(FAELLE, g + 1000, req, Some(5));
+    assert!(h.poll().is_empty());
+    h.file_chosen(FAELLE, g, req, Some(42));
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "datei 42: 3 Bytes".to_string())]
+    );
+    assert_eq!(d.aufrufe(), ["files-read:42"]);
     aufraeumen(&p);
 }

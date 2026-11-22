@@ -401,6 +401,16 @@ impl Plugins {
                     None => self.dialogs.push(OpenPluginDialog::new(plugin, dialog)),
                 }
             }
+            HostEvent::ChooseFile {
+                plugin,
+                generation,
+                request,
+                ..
+            } => {
+                // Der Datei-Dialog kommt mit Task 8; bis dahin gilt die Wahl als abgebrochen,
+                // damit das Plug-in nicht ewig wartet.
+                self.host.file_chosen(&plugin, generation, request, None);
+            }
             HostEvent::CloseDialog { plugin, id } => {
                 self.dialogs
                     .retain(|d| !(d.plugin == plugin && d.spec.id == id));

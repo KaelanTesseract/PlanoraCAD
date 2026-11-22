@@ -14,7 +14,9 @@ use planora_app::{fonts, theme};
 use planora_plugin_host::EntryState;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
-use planora_plugin_host::runtime::{Dialog, DialogEvent, Field, FieldKind, FieldValue};
+use planora_plugin_host::runtime::{
+    Dialog, DialogEvent, Field, FieldKind, FieldValue, NumberField, Unit,
+};
 use planora_project::config::Config;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -40,7 +42,15 @@ fn beschreibung() -> Dialog {
         fields: vec![
             feld("hinweis", "probe-hinweis", FieldKind::Label),
             feld("name", "probe-name", FieldKind::Text(String::new())),
-            feld("anzahl", "probe-anzahl", FieldKind::Number(2.5)),
+            feld(
+                "anzahl",
+                "probe-anzahl",
+                FieldKind::Number(NumberField {
+                    value: 2.5,
+                    unit: Unit::None,
+                    formula: String::new(),
+                }),
+            ),
             feld("laut", "probe-laut", FieldKind::Toggle(false)),
         ],
     }
@@ -170,7 +180,7 @@ fn fields_render_and_ok() {
             got,
             vec![DialogEvent::Changed((
                 "anzahl".into(),
-                FieldValue::Number(3.75)
+                FieldValue::Number((3.75, String::new()))
             ))]
         );
         // Ungültig: kein `changed`, der letzte gültige Wert bleibt.
@@ -196,7 +206,7 @@ fn fields_render_and_ok() {
             got,
             vec![DialogEvent::Ok(vec![
                 ("name".into(), FieldValue::Text("Dennis".into())),
-                ("anzahl".into(), FieldValue::Number(3.75)),
+                ("anzahl".into(), FieldValue::Number((3.75, String::new()))),
                 ("laut".into(), FieldValue::Toggle(true)),
             ])]
         );
@@ -227,7 +237,15 @@ fn reopen_keeps_values() {
     // „laut“ ist jetzt eine Zahl, „anzahl“ fehlt, „neu“ kommt dazu.
     neu.fields = vec![
         feld("name", "probe-name", FieldKind::Text("leer".into())),
-        feld("laut", "probe-laut", FieldKind::Number(1.0)),
+        feld(
+            "laut",
+            "probe-laut",
+            FieldKind::Number(NumberField {
+                value: 1.0,
+                unit: Unit::Length,
+                formula: "1 mm".into(),
+            }),
+        ),
         feld("neu", "probe-neu", FieldKind::Toggle(true)),
     ];
     d.reopen(neu.clone());
@@ -236,7 +254,7 @@ fn reopen_keeps_values() {
         d.all_values(),
         vec![
             ("name".into(), FieldValue::Text("Dennis".into())),
-            ("laut".into(), FieldValue::Number(1.0)),
+            ("laut".into(), FieldValue::Number((1.0, "1 mm".into()))),
             ("neu".into(), FieldValue::Toggle(true)),
         ]
     );

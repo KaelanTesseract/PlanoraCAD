@@ -6,6 +6,12 @@
 //! landet in einem Postfach und kommt über [`PluginHost::poll`] als [`HostEvent`] heraus. Kein
 //! Aufruf des Plug-ins wartet und keiner ruft in das Plug-in zurück: Ergebnisse (Rechte, Netz)
 //! gehen erst beim nächsten `poll` als `on-result` an das Plug-in.
+//!
+//! Ausnahme (Vertrag 0.2): Dokument, gewählte Dateien, Ordner und Modell fragt das Plug-in
+//! synchron über die [`HostServices`] des Programms ab, aber nur während eines Aufrufs vom
+//! Oberflächen-Thread aus (nicht in `init`). Die Dienste gehören dem `PluginHost`
+//! ([`PluginHost::set_services`], geteilt als `Arc<Mutex<Box<dyn HostServices>>>`) und werden der
+//! Instanz nur für die Dauer eines Aufrufs gereicht.
 
 mod bindings;
 pub mod licenses;
@@ -14,16 +20,21 @@ pub mod package;
 pub mod places;
 pub mod rights;
 pub mod runtime;
+pub mod services;
 pub mod texts;
+
+pub use services::HostServices;
 
 use manifest::{Manifest, Right};
 use places::{Found, Places};
 use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
-    Command, Dialog, DialogEvent, Engine, FieldKind, HostCalls, HostInfo, Instance, Level,
-    PluginError, Registration, RequestResult,
+    Command, Dialog, DialogEvent, DocumentEvent, Engine, FieldKind, FileFilter, FileMode,
+    HostCalls, HostInfo, Instance, Level, PluginError, Profile, Registration, RequestResult,
+    Section, SketchInfo, TreeEvent, TreeNode,
 };
+use services::{check_rel_path, check_size, check_tree, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -52,6 +63,16 @@ const MAX_DIALOG_STRING: usize = 1 << 10;
 const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
 const MAX_COMMAND_STRING: usize = 256;
+/// Höchstzahl der Zeilen einer Tabelle im Dialog.
+const MAX_TABLE_ROWS: usize = 10_000;
+/// Höchstzahl der Spalten einer Tabelle im Dialog.
+const MAX_TABLE_COLUMNS: usize = 32;
+/// Höchstzahl der Einträge einer Auswahl oder Knopfreihe im Dialog.
+const MAX_OPTIONS: usize = 200;
+/// Höchstzahl der Filter im Datei-Dialog und der Endungen je Filter.
+const MAX_FILE_FILTERS: usize = 16;
+/// So viele Griffe aus dem Datei-Dialog merkt sich eine Instanz höchstens (die ältesten fallen).
+const MAX_FILE_HANDLES: usize = 1024;
 /// Zeit je Plug-in und [`PluginHost::poll`] für alle Zustellungen (`on-result`) zusammen.
 const POLL_BUDGET: std::time::Duration = std::time::Duration::from_millis(200);
 /// Höchstens so viele Zustellungen je Plug-in und `poll`.
@@ -90,7 +111,24 @@ fn event_size(e: &HostEvent) -> usize {
                 + dialog
                     .fields
                     .iter()
-                    .map(|f| BASE + f.id.len() + f.label_key.len() + field_text(&f.kind).len())
+                    .map(|f| {
+                        let texte = field_strings(&f.kind);
+                        BASE + f.id.len()
+                            + f.label_key.len()
+                            + texte.iter().map(|t| BASE + t.len()).sum::<usize>()
+                    })
+                    .sum::<usize>()
+        }
+        HostEvent::ChooseFile {
+            filters, suggested, ..
+        } => {
+            suggested.len()
+                + filters
+                    .iter()
+                    .map(|f| {
+                        BASE + f.label_key.len()
+                            + f.extensions.iter().map(|e| BASE + e.len()).sum::<usize>()
+                    })
                     .sum::<usize>()
         }
         HostEvent::CloseDialog { id, .. } => id.len(),
@@ -100,12 +138,82 @@ fn event_size(e: &HostEvent) -> usize {
     }
 }
 
-/// Der Text eines Textfelds (sonst leer).
-fn field_text(kind: &FieldKind) -> &str {
+/// Alle Zeichenketten in der Art eines Felds (Werte, Formeln, Einträge, Zellen, Gruppen).
+fn field_strings(kind: &FieldKind) -> Vec<&str> {
     match kind {
-        FieldKind::Text(t) => t,
-        _ => "",
+        FieldKind::Text(t) => vec![t.as_str()],
+        FieldKind::Number(n) => vec![n.formula.as_str()],
+        FieldKind::Choice((options, selected)) | FieldKind::Buttons((options, selected)) => options
+            .iter()
+            .flat_map(|o| [o.id.as_str(), o.label_key.as_str()])
+            .chain([selected.as_str()])
+            .collect(),
+        FieldKind::Table((columns, rows, selected)) => columns
+            .iter()
+            .flat_map(|c| [c.id.as_str(), c.label_key.as_str()])
+            .chain(rows.iter().flat_map(|r| {
+                std::iter::once(r.id.as_str()).chain(r.cells.iter().map(String::as_str))
+            }))
+            .chain(selected.as_deref())
+            .collect(),
+        FieldKind::Group((title_key, _, members)) => std::iter::once(title_key.as_str())
+            .chain(members.iter().map(String::as_str))
+            .collect(),
+        FieldKind::Label | FieldKind::Toggle(_) | FieldKind::Separator | FieldKind::Pick(_) => {
+            Vec::new()
+        }
     }
+}
+
+/// Prüft Tabellen, Auswahlen und Gruppen eines Dialogs: höchstens [`MAX_TABLE_ROWS`] Zeilen,
+/// [`MAX_TABLE_COLUMNS`] Spalten (keine Zeile mit mehr Zellen), [`MAX_OPTIONS`] Einträge; eine
+/// Gruppe nennt nur vorhandene Felder, die keine Gruppen sind, und jedes Feld steht in höchstens
+/// einer Gruppe.
+fn check_dialog_parts(d: &Dialog) -> Result<(), String> {
+    let ids: BTreeSet<&str> = d.fields.iter().map(|f| f.id.as_str()).collect();
+    let groups: BTreeSet<&str> = d
+        .fields
+        .iter()
+        .filter(|f| matches!(f.kind, FieldKind::Group(_)))
+        .map(|f| f.id.as_str())
+        .collect();
+    let mut grouped = BTreeSet::new();
+    for f in &d.fields {
+        match &f.kind {
+            FieldKind::Table((columns, rows, _)) => {
+                if columns.len() > MAX_TABLE_COLUMNS
+                    || rows.len() > MAX_TABLE_ROWS
+                    || rows.iter().any(|r| r.cells.len() > columns.len())
+                {
+                    return Err(tr!(
+                        "plugin-dialog-table-too-large",
+                        rows = MAX_TABLE_ROWS.to_string(),
+                        columns = MAX_TABLE_COLUMNS.to_string()
+                    ));
+                }
+            }
+            FieldKind::Choice((options, _)) | FieldKind::Buttons((options, _)) => {
+                if options.len() > MAX_OPTIONS {
+                    return Err(tr!(
+                        "plugin-dialog-too-many-options",
+                        max = MAX_OPTIONS.to_string()
+                    ));
+                }
+            }
+            FieldKind::Group((_, _, members)) => {
+                for m in members {
+                    let ok = ids.contains(m.as_str())
+                        && !groups.contains(m.as_str())
+                        && grouped.insert(m.as_str());
+                    if !ok {
+                        return Err(tr!("plugin-dialog-bad-group", id = m.as_str()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Prüft einen Dialog eines Plug-ins: höchstens [`MAX_FIELDS`] Felder, jede Zeichenkette
@@ -119,11 +227,11 @@ fn check_dialog(d: &Dialog) -> Result<(), String> {
     }
     let too_long = [d.id.as_str(), d.title_key.as_str()]
         .into_iter()
-        .chain(
-            d.fields
-                .iter()
-                .flat_map(|f| [f.id.as_str(), f.label_key.as_str(), field_text(&f.kind)]),
-        )
+        .chain(d.fields.iter().flat_map(|f| {
+            [f.id.as_str(), f.label_key.as_str()]
+                .into_iter()
+                .chain(field_strings(&f.kind))
+        }))
         .any(|s| s.len() > MAX_DIALOG_STRING);
     if too_long {
         return Err(tr!(
@@ -139,6 +247,28 @@ fn check_dialog(d: &Dialog) -> Result<(), String> {
         if !ids.insert(f.id.as_str()) {
             return Err(tr!("plugin-dialog-duplicate-field-id", id = f.id.as_str()));
         }
+    }
+    check_dialog_parts(d)
+}
+
+/// Prüft die Filter des Datei-Dialogs: höchstens [`MAX_FILE_FILTERS`] Filter und Endungen je
+/// Filter, Texte höchstens [`MAX_COMMAND_STRING`] Bytes, der Vorschlag höchstens
+/// [`MAX_DIALOG_STRING`].
+fn check_file_dialog(filters: &[FileFilter], suggested: &str) -> Result<(), String> {
+    let too_many = filters.len() > MAX_FILE_FILTERS
+        || filters
+            .iter()
+            .any(|f| f.extensions.len() > MAX_FILE_FILTERS);
+    let too_long = suggested.len() > MAX_DIALOG_STRING
+        || filters.iter().any(|f| {
+            f.label_key.len() > MAX_COMMAND_STRING
+                || f.extensions.iter().any(|e| e.len() > MAX_COMMAND_STRING)
+        });
+    if too_many || too_long {
+        return Err(tr!(
+            "plugin-file-dialog-bad",
+            max = MAX_FILE_FILTERS.to_string()
+        ));
     }
     Ok(())
 }
@@ -281,6 +411,15 @@ pub enum HostEvent {
         request: u64,
         url: String,
     },
+    /// Den Datei-Dialog zeigen (Vertrag 0.2); das Ergebnis geht an [`PluginHost::file_chosen`].
+    ChooseFile {
+        plugin: String,
+        generation: u64,
+        request: u64,
+        mode: FileMode,
+        filters: Vec<FileFilter>,
+        suggested: String,
+    },
     /// Das Plug-in ist ausgefallen (je Ausfall genau einmal).
     Failed { plugin: String, reason: String },
     /// Etwas Gespeichertes hat sich geändert: [`PluginHost::plugin_states`] neu speichern.
@@ -312,7 +451,20 @@ struct Mailbox {
     waiting: Vec<Pending>,
     /// Netzanfragen, deren Ergebnis noch aussteht.
     net_open: BTreeSet<u64>,
+    /// Die Dienste des Programms, nur während eines Aufrufs vom Oberflächen-Thread aus.
+    services: Option<Services>,
+    /// Rechte, die die Dienste umsetzen (`fs-folder`, `model-read`; vor jedem Aufruf erneuert).
+    offered: BTreeSet<Right>,
+    /// Die offene Transaktion: `Some(geändert)`; höchstens eine je Instanz.
+    transaction: Option<bool>,
+    /// Der offene Datei-Dialog (Kennung der Anfrage); höchstens einer je Instanz.
+    file_open: Option<u64>,
+    /// Griffe aus dem Datei-Dialog, die dieser Instanz gehören.
+    handles: BTreeSet<u64>,
 }
+
+/// Die Dienste des Programms, geteilt zwischen `PluginHost` und den Instanzen.
+type Services = Arc<Mutex<Box<dyn HostServices>>>;
 
 /// Ungefähre Größe einer wartenden Anfrage (Bytes).
 fn pending_size(p: &Pending) -> usize {
@@ -352,7 +504,31 @@ impl Mailbox {
             asks: BTreeMap::new(),
             waiting: Vec::new(),
             net_open: BTreeSet::new(),
+            services: None,
+            offered: BTreeSet::new(),
+            transaction: None,
+            file_open: None,
+            handles: BTreeSet::new(),
         }
+    }
+
+    /// Setzt diese Programmversion das Recht um (selbst oder über die Dienste)?
+    fn available(&self, right: Right) -> bool {
+        right.available() || (right != Right::ModelWrite && self.offered.contains(&right))
+    }
+
+    /// Entscheidung über ein Recht (Manifest, Verfügbarkeit, gespeicherte Antwort).
+    fn decide(&self, right: Right) -> Option<Grant> {
+        self.rights
+            .decide_with(&self.manifest.rights, right, self.available(right))
+    }
+
+    /// Fehler, wenn `right` nicht erteilt ist.
+    fn require(&self, right: Right) -> Result<(), String> {
+        if self.decide(right) == Some(Grant::Allowed) {
+            return Ok(());
+        }
+        Err(tr!("plugin-right-missing", right = right.id()))
     }
 
     /// Passen `size` weitere Bytes noch ins Postfach? Sonst einmal je Instanz ein Hinweis ins
@@ -507,7 +683,7 @@ impl Mailbox {
     }
 }
 
-fn lock(m: &Mutex<Mailbox>) -> MutexGuard<'_, Mailbox> {
+fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -548,7 +724,13 @@ impl HostCalls for Recorder {
         check_dialog(&d)?;
         let mut mb = lock(&self.0);
         let plugin = mb.plugin.clone();
-        mb.event(HostEvent::OpenDialog { plugin, dialog: d });
+        let e = HostEvent::OpenDialog { plugin, dialog: d };
+        // Ein Dialog, der nicht mehr ins Postfach passt, ist ein Fehler für das Plug-in (statt
+        // still zu verschwinden).
+        if mb.events_full() || !mb.fits(event_size(&e)) {
+            return Err(queue_full());
+        }
+        mb.event(e);
         Ok(())
     }
 
@@ -565,7 +747,7 @@ impl HostCalls for Recorder {
         let right = right_from_wit(r);
         let mut mb = lock(&self.0);
         let request = mb.requests.next();
-        match mb.rights.decide(&mb.manifest.rights, right) {
+        match mb.decide(right) {
             Some(Grant::Allowed) => mb.deliver(request, RequestResult::Granted),
             Some(Grant::Denied) => mb.deliver(request, RequestResult::Denied),
             None => mb.ask(Pending::AskRight { request, right }),
@@ -575,14 +757,14 @@ impl HostCalls for Recorder {
 
     fn right_granted(&self, r: runtime::Right) -> bool {
         let mb = lock(&self.0);
-        mb.rights.decide(&mb.manifest.rights, right_from_wit(r)) == Some(Grant::Allowed)
+        mb.decide(right_from_wit(r)) == Some(Grant::Allowed)
     }
 
     fn net_get(&mut self, url: &str) -> Result<u64, String> {
         let mut mb = lock(&self.0);
         check_net_url(&mb.manifest, url)?;
         let request = mb.requests.next();
-        match mb.rights.decide(&mb.manifest.rights, Right::Net) {
+        match mb.decide(Right::Net) {
             Some(Grant::Allowed) => mb.net(request, url.to_string()),
             Some(Grant::Denied) => mb.deliver(request, RequestResult::Denied),
             None => mb.ask(Pending::Net {
@@ -591,6 +773,177 @@ impl HostCalls for Recorder {
             }),
         }
         Ok(request)
+    }
+
+    fn choose_file(&mut self, mode: FileMode, filters: Vec<FileFilter>, suggested: &str) -> u64 {
+        let mut mb = lock(&self.0);
+        let request = mb.requests.next();
+        if let Err(text) = check_file_dialog(&filters, suggested) {
+            mb.deliver(request, RequestResult::Failed(text));
+            return request;
+        }
+        if mb.file_open.is_some() {
+            mb.deliver(
+                request,
+                RequestResult::Failed(tr!("plugin-file-dialog-busy")),
+            );
+            return request;
+        }
+        let e = HostEvent::ChooseFile {
+            plugin: mb.plugin.clone(),
+            generation: mb.generation,
+            request,
+            mode,
+            filters,
+            suggested: suggested.to_string(),
+        };
+        if mb.events_full() || !mb.fits(event_size(&e)) {
+            mb.overflow(request);
+            return request;
+        }
+        mb.file_open = Some(request);
+        mb.event(e);
+        request
+    }
+
+    fn document_get(&mut self) -> Option<Section> {
+        self.with_services(|plugin, s| Ok(s.document_get(plugin)))
+            .ok()
+            .flatten()
+    }
+
+    fn document_begin(&mut self, label_key: &str) -> Result<(), String> {
+        if lock(&self.0).transaction.is_some() {
+            return Err(tr!("plugin-transaction-open"));
+        }
+        if label_key.len() > MAX_COMMAND_STRING {
+            return Err(tr!(
+                "plugin-command-string-too-long",
+                max = MAX_COMMAND_STRING.to_string()
+            ));
+        }
+        self.with_services(|plugin, s| s.document_begin(plugin, label_key))?;
+        lock(&self.0).transaction = Some(false);
+        Ok(())
+    }
+
+    fn document_set(&mut self, section: Section) -> Result<(), String> {
+        self.in_transaction()?;
+        check_size(section.bytes.len())?;
+        self.with_services(|plugin, s| s.document_set(plugin, section))?;
+        lock(&self.0).transaction = Some(true);
+        Ok(())
+    }
+
+    fn document_remove(&mut self) -> Result<(), String> {
+        self.in_transaction()?;
+        self.with_services(|plugin, s| s.document_remove(plugin))?;
+        lock(&self.0).transaction = Some(true);
+        Ok(())
+    }
+
+    fn document_commit(&mut self) -> Result<(), String> {
+        self.in_transaction()?;
+        // Die Transaktion endet in jedem Fall; ein gescheitertes `commit` hat nichts geändert.
+        let changed = lock(&self.0).transaction.take() == Some(true);
+        self.with_services(|plugin, s| {
+            if changed {
+                s.document_commit(plugin)
+            } else {
+                // Ohne Änderung kein Schritt.
+                s.document_rollback(plugin);
+                Ok(())
+            }
+        })
+    }
+
+    fn document_rollback(&mut self) {
+        if lock(&self.0).transaction.take().is_some() {
+            let _ = self.with_services(|plugin, s| {
+                s.document_rollback(plugin);
+                Ok(())
+            });
+        }
+    }
+
+    fn files_read(&mut self, handle: u64) -> Result<Vec<u8>, String> {
+        self.own_handle(handle)?;
+        let bytes = self.with_services(|plugin, s| s.files_read(plugin, handle))?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn files_write(&mut self, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.own_handle(handle)?;
+        check_size(bytes.len())?;
+        self.with_services(|plugin, s| s.files_write(plugin, handle, bytes))
+    }
+
+    fn folder_list(&mut self, rel: &str) -> Result<Vec<String>, String> {
+        check_rel_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        self.with_services(|plugin, s| s.folder_list(plugin, rel))
+    }
+
+    fn folder_read(&mut self, rel: &str) -> Result<Vec<u8>, String> {
+        check_rel_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        let bytes = self.with_services(|plugin, s| s.folder_read(plugin, rel))?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn folder_write(&mut self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        check_rel_path(rel)?;
+        if rel.is_empty() {
+            return Err(tr!("plugin-folder-bad-path", path = rel));
+        }
+        lock(&self.0).require(Right::FsFolder)?;
+        check_size(bytes.len())?;
+        self.with_services(|plugin, s| s.folder_write(plugin, rel, bytes))
+    }
+
+    fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
+        lock(&self.0).require(Right::ModelRead)?;
+        self.with_services(|plugin, s| s.model_sketches(plugin))
+    }
+
+    fn model_profiles(&mut self, sketch: u64) -> Result<Vec<Profile>, String> {
+        lock(&self.0).require(Right::ModelRead)?;
+        self.with_services(|plugin, s| s.model_profiles(plugin, sketch))
+    }
+}
+
+impl Recorder {
+    /// Ruft die Dienste des Programms auf (das Postfach ist dabei nicht gesperrt); ohne Dienste
+    /// (kein Programm, oder während `init`) ein Fehler.
+    fn with_services<T>(
+        &self,
+        f: impl FnOnce(&str, &mut dyn HostServices) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (plugin, services) = {
+            let mb = lock(&self.0);
+            (mb.plugin.clone(), mb.services.clone())
+        };
+        let services = services.ok_or_else(unavailable)?;
+        let mut s = lock(&services);
+        f(&plugin, &mut **s)
+    }
+
+    /// Fehler, wenn keine Transaktion offen ist.
+    fn in_transaction(&self) -> Result<(), String> {
+        if lock(&self.0).transaction.is_none() {
+            return Err(tr!("plugin-transaction-not-open"));
+        }
+        Ok(())
+    }
+
+    /// Fehler, wenn der Griff nicht aus einem Datei-Dialog dieser Instanz stammt.
+    fn own_handle(&self, handle: u64) -> Result<(), String> {
+        if !lock(&self.0).handles.contains(&handle) {
+            return Err(tr!("plugin-file-bad-handle"));
+        }
+        Ok(())
     }
 }
 
@@ -695,6 +1048,8 @@ pub struct PluginHost {
     language: String,
     tx: Sender<Loaded>,
     rx: Receiver<Loaded>,
+    /// Die Dienste des Programms ([`set_services`](Self::set_services)).
+    services: Option<Services>,
 }
 
 impl PluginHost {
@@ -715,7 +1070,33 @@ impl PluginHost {
             language: "en".to_string(),
             tx,
             rx,
+            services: None,
         }
+    }
+
+    /// Übergibt die Dienste des Programms (Dokument, Dateien, Ordner, Modell). Sie gelten ab dem
+    /// nächsten Aufruf eines Plug-ins; erst mit ihnen sind `fs-folder` und `model-read`
+    /// verfügbar, soweit sie sie anbieten ([`HostServices::offers`]).
+    pub fn set_services(&mut self, services: Box<dyn HostServices>) {
+        self.services = Some(Arc::new(Mutex::new(services)));
+    }
+
+    /// Setzt diese Programmversion das Recht um? `net` immer, `fs-folder` und `model-read` nur
+    /// mit Diensten, die sie anbieten, `model-write` nie.
+    pub fn right_available(&self, right: Right) -> bool {
+        right.available() || (right != Right::ModelWrite && self.offered().contains(&right))
+    }
+
+    /// Die Rechte, die die Dienste umsetzen.
+    fn offered(&self) -> BTreeSet<Right> {
+        let Some(s) = &self.services else {
+            return BTreeSet::new();
+        };
+        let s = lock(s);
+        [Right::FsFolder, Right::ModelRead]
+            .into_iter()
+            .filter(|r| s.offers(*r))
+            .collect()
     }
 
     /// Die Fundorte, die dieser Host durchsucht hat.
@@ -1018,6 +1399,99 @@ impl PluginHost {
         }
     }
 
+    /// Meldet ein Ereignis des Dokuments (`on-document`, Frist: Oberfläche).
+    pub fn deliver_document_event(&mut self, id: &str, e: DocumentEvent) {
+        if let Some(i) = self.running(id) {
+            self.call(i, |inst| inst.on_document(e));
+        }
+    }
+
+    /// Lässt das Plug-in einen Abschnitt mit älterem Schema umschreiben (`section-upgrade`, Frist:
+    /// Befehl). Ein Fehler des Plug-ins und ein zu großes Ergebnis kommen als Text zurück (kein
+    /// Ausfall); ein Ausfall zählt wie sonst und kommt als sein Grund zurück.
+    pub fn upgrade_section(
+        &mut self,
+        id: &str,
+        old_schema: u32,
+        bytes: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        let Some(i) = self.running(id) else {
+            return Err(tr!("plugin-not-running"));
+        };
+        let out = self
+            .invoke(i, |inst| inst.section_upgrade(old_schema, &bytes))
+            .map_err(|e| e.to_string())?;
+        check_size(out.len())?;
+        Ok(out)
+    }
+
+    /// Der Baum des Plug-ins (`tree`, Frist: Oberfläche), geprüft ([`services::MAX_TREE_NODES`]
+    /// und die übrigen Grenzen). Ein Baum über den Grenzen ist ein Fehler des Plug-ins
+    /// ([`PluginError::Plugin`], dazu ein Protokolleintrag), kein Ausfall.
+    pub fn tree(&mut self, id: &str) -> Result<Vec<TreeNode>, PluginError> {
+        let Some(i) = self.running(id) else {
+            return Err(PluginError::Load(tr!("plugin-not-running")));
+        };
+        let nodes = self.invoke(i, |inst| inst.tree())?;
+        if let Err(text) = check_tree(&nodes) {
+            self.outbox.push(HostEvent::Log {
+                plugin: id.to_string(),
+                level: Level::Warning,
+                text: text.clone(),
+            });
+            return Err(PluginError::Plugin(text));
+        }
+        Ok(nodes)
+    }
+
+    /// Meldet ein Ereignis eines Baumknotens (`on-tree`, Frist: Oberfläche).
+    pub fn tree_event(&mut self, id: &str, node: &str, e: TreeEvent) {
+        if let Some(i) = self.running(id) {
+            self.call(i, |inst| inst.on_tree(node, e));
+        }
+    }
+
+    /// Meldet geänderte Skizzen (`on-model`, Frist: Oberfläche).
+    pub fn model_changed(&mut self, id: &str, changed: Vec<u64>) {
+        if let Some(i) = self.running(id) {
+            self.call(i, |inst| inst.on_model(&changed));
+        }
+    }
+
+    /// Das Ergebnis des Datei-Dialogs ([`HostEvent::ChooseFile`]): `Some(griff)` für die gewählte
+    /// Datei (das Programm vergibt den Griff und ordnet ihm die Datei zu), `None` für Abbrechen.
+    /// Geht beim nächsten `poll` an das Plug-in; andere Generation oder unbekannte Anfrage: still
+    /// verworfen.
+    pub fn file_chosen(
+        &mut self,
+        plugin: &str,
+        generation: u64,
+        request: u64,
+        handle: Option<u64>,
+    ) {
+        let Some(i) = self.running(plugin) else {
+            return;
+        };
+        let Some(mb) = &self.slots[i].mailbox else {
+            return;
+        };
+        let mut mb = lock(mb);
+        if mb.generation != generation || mb.file_open != Some(request) {
+            return;
+        }
+        mb.file_open = None;
+        match handle {
+            Some(h) => {
+                if mb.handles.len() >= MAX_FILE_HANDLES {
+                    mb.handles.pop_first();
+                }
+                mb.handles.insert(h);
+                mb.deliver(request, RequestResult::File(h));
+            }
+            None => mb.deliver(request, RequestResult::Cancelled),
+        }
+    }
+
     /// Die Antwort des Nutzers auf eine Nachfrage ([`HostEvent::Ask`]). Gehört sie zu einer
     /// anderen Generation oder ist sie unbekannt, wird sie still verworfen. Sie gilt für die
     /// nachfragende Anfrage und die bis dahin wartenden desselben Rechts; „Nur diesmal“
@@ -1275,6 +1749,8 @@ impl PluginHost {
             manifest.clone(),
             self.entries[i].rights.clone(),
         )));
+        // Auch `rights.request` in `init` kennt schon die Rechte, die die Dienste umsetzen.
+        lock(&mailbox).offered = self.offered();
         let slot = &mut self.slots[i];
         slot.generation = generation;
         slot.overloaded = 0;
@@ -1334,15 +1810,7 @@ impl PluginHost {
     /// Ein Fehler des Plug-ins selbst wird eine Meldung, ein Ausfall stoppt die Instanz.
     /// `false`, wenn die Instanz danach nicht mehr läuft.
     fn call(&mut self, i: usize, f: impl FnOnce(&mut Instance) -> Result<(), PluginError>) -> bool {
-        if let Some(mb) = &self.slots[i].mailbox {
-            lock(mb).rights = self.entries[i].rights.clone();
-        }
-        let Some(inst) = self.slots[i].instance.as_mut() else {
-            return false;
-        };
-        let result = f(inst);
-        self.drain(i);
-        match result {
+        match self.invoke(i, f) {
             Ok(()) => true,
             Err(PluginError::Plugin(text)) => {
                 self.outbox.push(HostEvent::Message {
@@ -1352,11 +1820,50 @@ impl PluginHost {
                 });
                 true
             }
-            Err(e) => {
-                self.fail(i, e.to_string());
-                false
+            Err(_) => false,
+        }
+    }
+
+    /// Ruft die Instanz von Eintrag `i` auf: Rechte und Dienste vorher ins Postfach, danach eine
+    /// offene Transaktion zurückrollen (auch nach Absturz oder Frist), die Dienste wieder
+    /// herausnehmen und das Postfach leeren. Ein Ausfall stoppt die Instanz ([`fail`](Self::fail));
+    /// ein Fehler des Plug-ins selbst kommt unverändert zurück.
+    fn invoke<T>(
+        &mut self,
+        i: usize,
+        f: impl FnOnce(&mut Instance) -> Result<T, PluginError>,
+    ) -> Result<T, PluginError> {
+        let offered = self.offered();
+        let mailbox = self.slots[i].mailbox.clone();
+        if let Some(mb) = &mailbox {
+            let mut mb = lock(mb);
+            mb.rights = self.entries[i].rights.clone();
+            mb.offered = offered;
+        }
+        let Some(inst) = self.slots[i].instance.as_mut() else {
+            return Err(PluginError::Load(tr!("plugin-not-running")));
+        };
+        if let Some(mb) = &mailbox {
+            lock(mb).services = self.services.clone();
+        }
+        let result = f(inst);
+        if let Some(mb) = &mailbox {
+            let (plugin, open) = {
+                let mut mb = lock(mb);
+                mb.services = None;
+                (mb.plugin.clone(), mb.transaction.take().is_some())
+            };
+            if let (true, Some(s)) = (open, &self.services) {
+                lock(s).document_rollback(&plugin);
             }
         }
+        self.drain(i);
+        if let Err(e) = &result
+            && !matches!(e, PluginError::Plugin(_))
+        {
+            self.fail(i, e.to_string());
+        }
+        result
     }
 
     /// Nimmt noch nicht abgeholte Nachfragen, Netzanfragen (der aktuellen Generation) und
@@ -1370,6 +1877,9 @@ impl PluginHost {
                 plugin, generation, ..
             }
             | HostEvent::Net {
+                plugin, generation, ..
+            }
+            | HostEvent::ChooseFile {
                 plugin, generation, ..
             } => !(plugin == id && *generation == current),
             HostEvent::OpenDialog { plugin, .. } => plugin != id,
@@ -1456,7 +1966,7 @@ mod tests {
 
     pub(super) fn mailbox() -> Mailbox {
         let manifest = Manifest::parse(
-            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.1\"\nauthor = \"x\"\n\
+            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.2\"\nauthor = \"x\"\n\
              license = \"MIT\"\ndescription = \"d\"\nrights = [\"net\"]\nnet-hosts = [\"example.org\"]\n",
         )
         .unwrap();
@@ -1568,6 +2078,162 @@ mod grenzen {
         let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
         assert!(r.open_dialog(dialog(vec![feld("a"), feld("a")])).is_err());
         assert!(lock(&r.0).events.is_empty());
+    }
+
+    fn mit_art(id: &str, kind: FieldKind) -> Field {
+        Field {
+            id: id.into(),
+            label_key: "k".into(),
+            kind,
+        }
+    }
+
+    fn tabelle(spalten: usize, zeilen: usize, zellen: usize) -> FieldKind {
+        use crate::runtime::{Column, Row};
+        let columns = (0..spalten)
+            .map(|i| Column {
+                id: i.to_string(),
+                label_key: "s".into(),
+            })
+            .collect();
+        let rows = (0..zeilen)
+            .map(|i| Row {
+                id: i.to_string(),
+                cells: vec![String::new(); zellen],
+            })
+            .collect();
+        FieldKind::Table((columns, rows, None))
+    }
+
+    #[test]
+    fn dialog_parts_are_checked() {
+        use crate::runtime::OptionItem;
+        let ok = |kind| check_dialog(&dialog(vec![mit_art("t", kind)])).is_ok();
+        assert!(ok(tabelle(MAX_TABLE_COLUMNS, 10, MAX_TABLE_COLUMNS)));
+        assert!(!ok(tabelle(MAX_TABLE_COLUMNS + 1, 1, 0)));
+        assert!(!ok(tabelle(2, MAX_TABLE_ROWS + 1, 0)));
+        assert!(!ok(tabelle(2, 1, 3)), "mehr Zellen als Spalten");
+        let eintraege = |n: usize| {
+            (0..n)
+                .map(|i| OptionItem {
+                    id: i.to_string(),
+                    label_key: "o".into(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(ok(FieldKind::Choice((eintraege(MAX_OPTIONS), "0".into()))));
+        assert!(!ok(FieldKind::Buttons((
+            eintraege(MAX_OPTIONS + 1),
+            String::new()
+        ))));
+        // Texte in Einträgen zählen zur Längengrenze.
+        assert!(!ok(FieldKind::Choice((
+            eintraege(1),
+            "x".repeat(MAX_DIALOG_STRING + 1)
+        ))));
+        // Gruppen: nur vorhandene Felder, keine Gruppen, jedes Feld höchstens einmal.
+        let gruppe = |id: &str, members: &[&str]| {
+            mit_art(
+                id,
+                FieldKind::Group((
+                    "g".into(),
+                    false,
+                    members.iter().map(|m| (*m).into()).collect(),
+                )),
+            )
+        };
+        let gut = dialog(vec![feld("a"), feld("b"), gruppe("g", &["a", "b"])]);
+        assert!(check_dialog(&gut).is_ok());
+        for schlecht in [
+            dialog(vec![feld("a"), gruppe("g", &["x"])]),
+            dialog(vec![feld("a"), gruppe("g", &["g"])]),
+            dialog(vec![feld("a"), gruppe("g", &["a"]), gruppe("h", &["a"])]),
+            dialog(vec![gruppe("g", &[]), gruppe("h", &["g"])]),
+        ] {
+            assert!(check_dialog(&schlecht).is_err(), "{schlecht:?}");
+        }
+    }
+
+    /// Ein Dialog, der nicht mehr ins Postfach passt, ist ein Fehler für das Plug-in.
+    #[test]
+    fn huge_dialog_is_refused() {
+        let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
+        let mut zellen = tabelle(MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, MAX_TABLE_COLUMNS);
+        if let FieldKind::Table((_, rows, _)) = &mut zellen {
+            for r in rows.iter_mut() {
+                for c in r.cells.iter_mut() {
+                    *c = "x".repeat(64);
+                }
+            }
+        }
+        let d = dialog(vec![mit_art("t", zellen)]);
+        assert!(check_dialog(&d).is_ok());
+        assert_eq!(r.open_dialog(d), Err(queue_full()));
+        assert!(
+            !lock(&r.0)
+                .events
+                .iter()
+                .any(|e| matches!(e, HostEvent::OpenDialog { .. }))
+        );
+    }
+
+    /// Ohne Dienste (etwa in `init`) und außerhalb einer Transaktion scheitern die Aufrufe, ohne
+    /// etwas zu ändern; nur eigene Griffe gelten; Ordnerpfade werden vorher geprüft.
+    #[test]
+    fn calls_without_services() {
+        use crate::runtime::Section;
+        let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
+        assert_eq!(r.document_get(), None);
+        assert!(r.document_begin("x").is_err());
+        assert!(lock(&r.0).transaction.is_none());
+        let s = Section {
+            schema: 1,
+            bytes: Vec::new(),
+        };
+        assert!(r.document_set(s).is_err());
+        assert!(r.document_commit().is_err());
+        r.document_rollback();
+        assert!(r.files_read(1).is_err());
+        lock(&r.0).handles.insert(1);
+        assert_eq!(r.files_read(1), Err(unavailable()));
+        assert_ne!(r.folder_read("../x"), Err(unavailable()));
+        // Ein freigegebenes Recht fehlt: `model-read` ist weder deklariert noch angeboten.
+        assert_eq!(
+            r.model_sketches(),
+            Err(tr!("plugin-right-missing", right = "model-read"))
+        );
+    }
+
+    #[test]
+    fn one_file_dialog_at_a_time() {
+        use crate::runtime::{FileFilter, FileMode};
+        let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
+        let erst = r.choose_file(FileMode::Save, Vec::new(), "a.txt");
+        let zweit = r.choose_file(FileMode::Open, Vec::new(), "");
+        let viele = vec![
+            FileFilter {
+                label_key: "f".into(),
+                extensions: Vec::new(),
+            };
+            MAX_FILE_FILTERS + 1
+        ];
+        let dritt = r.choose_file(FileMode::Open, viele, "");
+        let mb = lock(&r.0);
+        assert_eq!(mb.file_open, Some(erst));
+        assert_eq!(
+            mb.events
+                .iter()
+                .filter(|e| matches!(e, HostEvent::ChooseFile { .. }))
+                .count(),
+            1
+        );
+        let fehler: Vec<u64> = mb
+            .deliveries
+            .iter()
+            .filter(|(_, r)| matches!(r, RequestResult::Failed(_)))
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(fehler, [zweit, dritt]);
     }
 
     fn befehl(id: &str) -> Command {

@@ -35,8 +35,16 @@ fn initial(kind: &FieldKind) -> Option<FieldValue> {
     match kind {
         FieldKind::Label => None,
         FieldKind::Text(s) => Some(FieldValue::Text(s.clone())),
-        FieldKind::Number(v) => Some(FieldValue::Number(*v)),
+        FieldKind::Number(n) => Some(FieldValue::Number((n.value, n.formula.clone()))),
         FieldKind::Toggle(b) => Some(FieldValue::Toggle(*b)),
+        // Die Bausteine aus Vertrag 0.2 zeigt der Dialog erst mit Task 7 (Dialogbausteine); bis
+        // dahin stehen sie wie ein `label` nur mit ihrer Beschriftung da.
+        FieldKind::Choice(_)
+        | FieldKind::Buttons(_)
+        | FieldKind::Table(_)
+        | FieldKind::Group(_)
+        | FieldKind::Separator
+        | FieldKind::Pick(_) => None,
     }
 }
 
@@ -196,7 +204,7 @@ fn field(
             let r = ui.checkbox(b, "");
             r.changed().then_some(FieldValue::Toggle(*b))
         }
-        Some(FieldValue::Number(v)) => {
+        Some(FieldValue::Number((v, formula))) => {
             let text = d
                 .number_texts
                 .entry(id.to_string())
@@ -211,14 +219,21 @@ fn field(
                 && let Some(n) = parsed
                 && n != *v
             {
+                // Eine getippte Zahl hat keine Formel (Formeln und Einheiten: Task 7).
                 *v = n;
-                out = Some(FieldValue::Number(n));
+                formula.clear();
+                out = Some(FieldValue::Number((n, String::new())));
             }
             // Ohne Eingabefokus steht die Zahl mit dem Trenner der aktuellen Sprache da.
             if !r.has_focus() && parsed == Some(*v) {
                 *text = format_number(*v);
             }
             out
+        }
+        Some(FieldValue::Choice(_) | FieldValue::Table(_) | FieldValue::Picked(_)) => {
+            // Noch ohne Eingabeelement (Task 7).
+            ui.label("");
+            None
         }
     }
 }

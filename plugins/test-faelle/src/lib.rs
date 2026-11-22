@@ -1,6 +1,9 @@
 //! Prüf-Plug-in für die Laufzeit: je ein Befehl für einen Grenzfall (Endlosschleife, Speicherhunger,
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
-//! Socket).
+//! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog und ein riesiger Baum.
+
+// Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
+#![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
     path: "../../crates/planora-plugin-api/wit",
@@ -8,12 +11,13 @@ wit_bindgen::generate!({
     generate_all,
 });
 
-use planora::plugin::types::{Command, Dialog, Level, Right};
-use planora::plugin::{net, rights, ui};
+use planora::plugin::types::{Command, Dialog, FileFilter, FileMode, Level, Right, Section};
+use planora::plugin::{document, files, model, net, rights, ui};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 11] = [
+const BEFEHLE: [&str; 22] = [
     "endlos",
     "speicher",
     "panik",
@@ -25,10 +29,43 @@ const BEFEHLE: [&str; 11] = [
     "schlafen",
     "dauerlast",
     "socket",
+    "transaktion",
+    "leer-commit",
+    "offen",
+    "offen-panik",
+    "ohne-begin",
+    "riesenbaum",
+    "modell",
+    "modell-recht",
+    "schreibrecht",
+    "datei",
+    "fremder-griff",
 ];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
-static DAUERLAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DAUERLAST: AtomicBool = AtomicBool::new(false);
+/// `riesenbaum` lief: `tree` liefert 10 001 Knoten.
+static RIESE: AtomicBool = AtomicBool::new(false);
+/// `schreibrecht` oder `datei` lief: `on-result` meldet das Ergebnis.
+static MELDEN: AtomicBool = AtomicBool::new(false);
+
+fn abschnitt(text: &str) -> Section {
+    Section {
+        schema: 1,
+        bytes: text.as_bytes().to_vec(),
+    }
+}
+
+fn knoten(id: &str, parent: Option<&str>, commands: &[&str]) -> TreeNode {
+    TreeNode {
+        id: id.into(),
+        parent: parent.map(Into::into),
+        label: id.into(),
+        icon: None,
+        visible: Some(true),
+        commands: commands.iter().map(|c| (*c).into()).collect(),
+    }
+}
 
 /// Rechnet ungefähr `ms` Millisekunden (Monotonuhr des Plug-ins).
 fn rechnen(ms: u64) {
@@ -78,6 +115,70 @@ impl Guest for Faelle {
             }
             "panik" => panic!("absichtlicher Absturz"),
             "fehler" => Err("absichtlich".to_string()),
+            "transaktion" => {
+                document::begin("schritt")?;
+                document::set(&abschnitt("a"))?;
+                document::set(&abschnitt("b"))?;
+                document::commit()
+            }
+            "leer-commit" => {
+                document::begin("leer")?;
+                document::commit()
+            }
+            "offen" => {
+                // Ohne `commit`: das Programm rollt nach dem Aufruf zurück.
+                document::begin("offen")?;
+                document::set(&abschnitt("x"))
+            }
+            "offen-panik" => {
+                document::begin("panik")?;
+                document::set(&abschnitt("y"))?;
+                panic!("Absturz mit offener Transaktion")
+            }
+            "ohne-begin" => document::set(&abschnitt("z")),
+            "riesenbaum" => {
+                RIESE.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            "modell" => {
+                let skizzen = model::sketches()?;
+                let mut profile = 0;
+                for s in &skizzen {
+                    profile += model::profiles(s.id)?.len();
+                }
+                let namen: Vec<&str> = skizzen.iter().map(|s| s.name.as_str()).collect();
+                ui::message(
+                    Level::Info,
+                    &format!(
+                        "skizzen: {}, {}, profile: {profile}",
+                        skizzen.len(),
+                        namen.join(" ")
+                    ),
+                );
+                Ok(())
+            }
+            "modell-recht" => {
+                rights::request(Right::ModelRead);
+                Ok(())
+            }
+            "schreibrecht" => {
+                MELDEN.store(true, Ordering::Relaxed);
+                rights::request(Right::ModelWrite);
+                Ok(())
+            }
+            "datei" => {
+                MELDEN.store(true, Ordering::Relaxed);
+                ui::choose_file(
+                    FileMode::Open,
+                    &[FileFilter {
+                        label_key: "text-dateien".into(),
+                        extensions: vec!["txt".into()],
+                    }],
+                    "a.txt",
+                );
+                Ok(())
+            }
+            "fremder-griff" => files::read(7).map(|_| ()),
             "netz" => net::get("https://example.org/").map(|_| ()),
             "recht" => {
                 rights::request(Right::Net);
@@ -86,7 +187,7 @@ impl Guest for Faelle {
             "dauerlast" => {
                 // Drei Anfragen (ein nicht deklariertes Recht: sofort abgelehnt); jede Antwort
                 // erzeugt in `on-result` neue Arbeit.
-                DAUERLAST.store(true, std::sync::atomic::Ordering::Relaxed);
+                DAUERLAST.store(true, Ordering::Relaxed);
                 for _ in 0..3 {
                     rights::request(Right::FsFolder);
                 }
@@ -124,6 +225,54 @@ impl Guest for Faelle {
         }
     }
 
+    fn on_document(e: DocumentEvent) {
+        let name = match e {
+            DocumentEvent::Opened => "opened",
+            DocumentEvent::Switched => "switched",
+            DocumentEvent::ChangedByUndo => "changed-by-undo",
+            DocumentEvent::Closed => "closed",
+        };
+        ui::message(Level::Info, &format!("dokument {name}"));
+    }
+
+    fn section_upgrade(old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        if old_schema == 0 {
+            return Err("Schema 0 kenne ich nicht".into());
+        }
+        Ok([format!("v{old_schema}:").into_bytes(), bytes].concat())
+    }
+
+    fn tree() -> Vec<TreeNode> {
+        if RIESE.load(Ordering::Relaxed) {
+            return (0..10_001)
+                .map(|i| knoten(&format!("k{i}"), None, &[]))
+                .collect();
+        }
+        vec![
+            knoten("wurzel", None, &["umbenennen"]),
+            knoten("kind", Some("wurzel"), &[]),
+        ]
+    }
+
+    fn on_tree(node: String, e: TreeEvent) {
+        if node == "lesen" {
+            // Drei Lesezugriffe; ihre Zeit im Programm zählt nicht zur Frist.
+            let n = (0..3).filter(|_| document::get().is_some()).count();
+            ui::message(Level::Info, &format!("gelesen: {n}"));
+            return;
+        }
+        let was = match e {
+            TreeEvent::Select => "select".to_string(),
+            TreeEvent::SetVisible(b) => format!("visible {b}"),
+            TreeEvent::Command(c) => format!("command {c}"),
+        };
+        ui::message(Level::Info, &format!("baum {node}: {was}"));
+    }
+
+    fn on_model(changed: Vec<u64>) {
+        ui::message(Level::Info, &format!("modell {changed:?}"));
+    }
+
     fn handle_dialog(id: String, _event: DialogEvent) -> Result<(), String> {
         if id == "langsam" {
             // Absichtlich ohne Ende: ein Oberflächenaufruf hat nur 200 ms.
@@ -135,8 +284,23 @@ impl Guest for Faelle {
         Ok(())
     }
 
-    fn on_result(_id: u64, _result: RequestResult) {
-        if DAUERLAST.load(std::sync::atomic::Ordering::Relaxed) {
+    fn on_result(_id: u64, result: RequestResult) {
+        if MELDEN.load(Ordering::Relaxed) {
+            let text = match result {
+                RequestResult::Granted => "ergebnis: granted".to_string(),
+                RequestResult::Denied => "ergebnis: denied".to_string(),
+                RequestResult::File(h) => match files::read(h) {
+                    Ok(bytes) => format!("datei {h}: {} Bytes", bytes.len()),
+                    Err(e) => format!("datei {h}: {e}"),
+                },
+                RequestResult::Cancelled => "ergebnis: cancelled".to_string(),
+                RequestResult::Http(_) => "ergebnis: http".to_string(),
+                RequestResult::Failed(e) => format!("ergebnis: failed {e}"),
+            };
+            ui::message(Level::Info, &text);
+            return;
+        }
+        if DAUERLAST.load(Ordering::Relaxed) {
             rechnen(100);
             rights::request(Right::FsFolder);
         }

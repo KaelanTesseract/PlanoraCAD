@@ -233,7 +233,7 @@ fn cache_reused_and_repaired() {
         .instantiate_component(&pkg.manifest, &c, &pkg.languages, Box::new(Still))
         .unwrap();
     let info = HostInfo {
-        api_version: "0.1".into(),
+        api_version: "0.2".into(),
         program_version: "0.0.0".into(),
         language: "de".into(),
     };
