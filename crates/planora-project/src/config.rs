@@ -563,7 +563,7 @@ fn lenient_favorites<'de, D: Deserializer<'de>>(
 /// kostet: ein `enabled`, das kein Wahrheitswert ist, gilt als eingeschaltet; Rechte mit einem
 /// anderen Wert als `"allowed"`/`"denied"` fallen einzeln weg; ein `author`, der kein Text ist
 /// (oder leer), gilt als unbekannt; aus `net_hosts` zählen nur die Texte; ein `folder`, der kein
-/// nicht leerer Text ist, gilt als nicht gesetzt, ein `folder_write`, das kein Wahrheitswert ist,
+/// absoluter Pfad ist, gilt als nicht gesetzt, ein `folder_write`, das kein Wahrheitswert ist,
 /// als `false`.
 fn lenient_plugins<'de, D: Deserializer<'de>>(
     d: D,
@@ -615,8 +615,8 @@ fn lenient_plugins<'de, D: Deserializer<'de>>(
             let folder = entry
                 .get("folder")
                 .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from);
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute());
             let folder_write = entry
                 .get("folder_write")
                 .and_then(serde_json::Value::as_bool)

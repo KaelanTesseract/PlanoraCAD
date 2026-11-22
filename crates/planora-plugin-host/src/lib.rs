@@ -1616,8 +1616,12 @@ impl PluginHost {
 
     /// Die Antwort des Nutzers auf eine Nachfrage ([`HostEvent::Ask`]). Gehört sie zu einer
     /// anderen Generation oder ist sie unbekannt, wird sie still verworfen. Sie gilt für die
-    /// nachfragende Anfrage und die bis dahin wartenden desselben Rechts; „Nur diesmal“
-    /// ([`Answer::Once`]) wird nicht vermerkt, die nächste Anfrage fragt wieder.
+    /// nachfragende Anfrage und die bis dahin wartenden desselben Rechts. „Nur diesmal“
+    /// ([`Answer::Once`]) wird nie gespeichert und fragt bei der nächsten Anfrage wieder: Bei
+    /// `net` gilt es nur für diese eine Anfrage (und die wartenden), bei `fs-folder` und
+    /// `model-read` zusätzlich für die synchronen Dienste (`folder.*`, `model.*`,
+    /// `rights.granted`) bis zum Ende dieser Instanz (Neustart, Aus, Ausfall) oder bis zur
+    /// nächsten Antwort.
     pub fn answer(&mut self, plugin: &str, generation: u64, request: u64, a: Answer) {
         let Some(i) = self.running(plugin) else {
             return;

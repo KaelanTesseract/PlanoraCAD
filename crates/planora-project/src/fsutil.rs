@@ -136,7 +136,21 @@ fn unique_tmp(path: &Path) -> PathBuf {
 fn write_via(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = tmp.to_path_buf();
     let written = (|| -> std::io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
+        // Neu anlegen: ein vorhandener Eintrag dieses Namens (etwa ein Verweis) wird nie
+        // geöffnet, sondern erst entfernt (das trifft nur den Eintrag selbst).
+        let create = || {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+        };
+        let mut f = match create() {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                fs::remove_file(&tmp)?;
+                create()?
+            }
+            other => other?,
+        };
         f.write_all(bytes)?;
         f.sync_all()
     })();

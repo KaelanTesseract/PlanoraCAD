@@ -678,12 +678,16 @@ impl Plugins {
     }
 
     /// Beendet den vordersten Datei-Dialog: mit einer Datei bekommt das Plug-in einen neuen Griff
-    /// (`file(griff)`), ohne `cancelled`.
+    /// (`file(griff)`), ohne `cancelled`. Gehört die Anfrage nicht mehr zur laufenden Instanz,
+    /// wird kein Griff vergeben (der Host verwirft die Antwort).
     pub fn finish_file(&mut self, path: Option<PathBuf>) {
         let Some(r) = self.file_requests.pop_front() else {
             return;
         };
-        let handle = path.map(|p| self.document.files.register(&r.plugin, p, r.mode));
+        let current = self.host.generation(&r.plugin) == Some(r.generation);
+        let handle = path
+            .filter(|_| current)
+            .map(|p| self.document.files.register(&r.plugin, p, r.mode));
         self.host
             .file_chosen(&r.plugin, r.generation, r.request, handle);
     }

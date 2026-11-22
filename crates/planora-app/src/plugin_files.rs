@@ -180,10 +180,44 @@ pub fn read_capped(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Schreibt atomar (Zwischendatei neben dem Ziel, dann umbenennen).
+/// Zähler für die Namen der Zwischendateien (je Programmlauf).
+static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Schreibt atomar: neue Zwischendatei `<Name>.<Prozess>-<Zähler>.tmp` neben dem Ziel (mit
+/// `create_new`, ein vorhandener Eintrag dieses Namens wird nie benutzt), `sync_all`, dann
+/// umbenennen (kurz mehrfach versucht). Fehler ohne Pfad (nur der Text zum `io::Error`): das
+/// Plug-in erfährt den echten Pfad nicht.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    planora_project::fsutil::atomic_write_unique(path, bytes)
-        .map_err(|e| tr!("plugin-file-failed", error = e.to_string()))
+    use std::io::Write;
+    let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}-{n}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let written = (|| -> std::io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        // Einen fremden Eintrag gleichen Namens nicht löschen.
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            let _ = fs::remove_file(&tmp);
+        }
+        return Err(failed(&e));
+    }
+    let mut last = None;
+    for _ in 0..5 {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(last.map_or_else(|| tr!("plugin-folder-missing"), |e| failed(&e)))
 }
 
 /// Wofür ein Pfad im Ordner geprüft wird.
@@ -197,21 +231,12 @@ pub enum Use {
     Write,
 }
 
-/// Ist der Eintrag ein Verweis (symbolischer Link; unter Windows jeder Analysepunkt, also auch
-/// Junctions)? `meta` ist ohne Folgen gelesen (`symlink_metadata`).
+/// Ist der Eintrag ein Verweis? `meta` ist ohne Folgen gelesen (`symlink_metadata`). Unter
+/// Windows meldet `is_symlink` die Analysepunkte mit Namensersatz (symbolische Links, Junctions,
+/// LX-Links), aber nicht Platzhalter von OneDrive oder der Deduplizierung; die gelten als
+/// gewöhnliche Einträge. Die Gegenprobe mit `canonicalize` und `starts_with` gilt immer.
 fn is_link(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
+    meta.file_type().is_symlink()
 }
 
 /// Der echte Pfad zu `rel` (relativ, `/` getrennt, leer = der Ordner selbst) unter `root`, oder ein
@@ -311,15 +336,19 @@ pub struct FileRequest {
     pub chooser: FileChooser,
 }
 
-/// Die Endungen aus den Filtern eines Plug-ins: klein, ohne führenden Punkt und ohne `*`,
-/// doppelte nur einmal; leer heißt alle Dateien.
+/// Die Endungen aus den Filtern eines Plug-ins: klein, ohne führenden Punkt, doppelte nur
+/// einmal; eine Endung mit anderen Zeichen als `a-z`, `0-9`, `_` und `-` (etwa `*`) fällt weg;
+/// leer heißt alle Dateien.
 pub fn extensions(filters: &[FileFilter]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for f in filters {
         for e in &f.extensions {
             let e = e.trim().trim_start_matches("*.").trim_start_matches('.');
             let e = e.to_lowercase();
-            if e.is_empty() || e == "*" || e.contains(['/', '\\']) || out.contains(&e) {
+            let plain = e
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+            if e.is_empty() || !plain || out.contains(&e) {
                 continue;
             }
             out.push(e);

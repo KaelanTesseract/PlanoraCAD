@@ -348,6 +348,10 @@ fn verweis(dir: &Path, name: &str, target: &Path) {
     std::os::unix::fs::symlink(target, dir.join(name)).unwrap();
 }
 
+/// Review Focus 5. Unter Windows eine echte Junction (`mklink /J`, braucht keine Rechte): sie muss
+/// über `symlink_metadata().file_type().is_symlink()` als Verweis erkannt werden (rohe
+/// Analysepunkt-Attribute prüft das Programm absichtlich nicht, sonst fielen OneDrive-Platzhalter
+/// mit); unter Linux ein symbolischer Link.
 #[test]
 fn folder_escape_symlink() {
     let (mut ws, ctx, root) = arbeitsbereich("link");
@@ -394,13 +398,15 @@ fn config_folder_roundtrip_lenient() {
     // Nur gesetzte Felder werden geschrieben.
     let leer = serde_json::to_value(PluginConfig::default()).unwrap();
     assert!(leer.get("folder").is_none() && leer.get("folder_write").is_none());
+    // Ein absoluter Pfad dieses Systems (unter Linux ist „C:/…“ relativ).
+    let daten = std::env::temp_dir().join("Daten");
     let mit = PluginConfig {
-        folder: Some(PathBuf::from("C:/Daten")),
+        folder: Some(daten.clone()),
         folder_write: true,
         ..PluginConfig::default()
     };
     let v = serde_json::to_value(&mit).unwrap();
-    assert_eq!(v["folder"], "C:/Daten");
+    assert_eq!(v["folder"], daten.to_str().unwrap());
     assert_eq!(v["folder_write"], true);
     let mut c = Config::default();
     c.plugins.insert("a".into(), mit.clone());
@@ -410,13 +416,16 @@ fn config_folder_roundtrip_lenient() {
     // Nachsichtig: falsche Typen kosten nur das eine Feld.
     let kaputt: Config = serde_json::from_str(
         r#"{"plugins": {"a": {"enabled": false, "folder": 5, "folder_write": "ja"},
-                        "b": {"folder": "", "folder_write": true}}}"#,
+                        "b": {"folder": "", "folder_write": true},
+                        "c": {"folder": "relativ/ordner"}}}"#,
     )
     .unwrap();
     assert!(!kaputt.plugins["a"].enabled);
     assert_eq!(kaputt.plugins["a"].folder, None);
     assert!(!kaputt.plugins["a"].folder_write);
     assert_eq!(kaputt.plugins["b"].folder, None);
+    // Ein relativer Ordner gilt als nicht gesetzt.
+    assert_eq!(kaputt.plugins["c"].folder, None);
 
     // Im Programm: erlaubt mit Ordner ⇒ nach einem Neustart des Programms gilt beides weiter.
     let (mut ws, ctx, root) = arbeitsbereich("config");
@@ -444,4 +453,45 @@ fn config_folder_roundtrip_lenient() {
         &befehl(&mut ws, &ctx, "ordner-lesen"),
         &planora_i18n::tr!("plugin-right-missing", right = "fs-folder"),
     );
+}
+
+#[test]
+fn write_error_hides_path() {
+    let (mut ws, ctx, root) = arbeitsbereich("pfad");
+    // Der Ordner der gewählten Datei fehlt: das Schreiben scheitert.
+    let ziel = root.join("daten").join("weg").join("b.txt");
+    plugin_document::run_command(&mut ws, FAELLE, "speichern");
+    bild(&mut ws, &ctx);
+    ws.plugins.finish_file(Some(ziel));
+    let m = meldungen(&mut ws, &ctx);
+    hat(&m, "gespeichert 1: ");
+    assert!(!m.iter().any(|t| t.ends_with(": ok")), "{m:?}");
+    let pfad = root.display().to_string();
+    let roh = std::fs::canonicalize(&root).unwrap().display().to_string();
+    assert!(
+        !m.iter()
+            .any(|t| t.contains(&pfad) || t.contains(&roh) || t.contains("daten")),
+        "Pfad im Fehler: {m:?}"
+    );
+}
+
+#[test]
+fn filter_extensions_plain() {
+    use planora_app::plugin_files::extensions;
+    use planora_plugin_host::runtime::FileFilter;
+    let f = FileFilter {
+        label_key: "x".into(),
+        extensions: vec![
+            "TXT".into(),
+            ".csv".into(),
+            "*.Step".into(),
+            "*".into(),
+            "a/b".into(),
+            "ä".into(),
+            "tar gz".into(),
+            "my_ext-2".into(),
+            "txt".into(),
+        ],
+    };
+    assert_eq!(extensions(&[f]), ["txt", "csv", "step", "my_ext-2"]);
 }
