@@ -15,6 +15,7 @@ use planora_feature::{
     StandardPlane,
 };
 use planora_i18n::tr;
+use planora_plugin_host::runtime::TreeEvent;
 use planora_render::Pick;
 
 /// Zeilenhöhe (Graphit: 24).
@@ -539,6 +540,10 @@ enum Action {
     /// „Daten entfernen …“ am Knoten eines fehlenden Plug-ins (Kennung); die Rückfrage stellt
     /// der Arbeitsbereich.
     RemovePluginData(String),
+    /// Zweig eines Plug-in-Baums auf- oder zuklappen: (Plug-in, Knoten; leer für die Wurzel).
+    PluginFold(String, String),
+    /// Klick, Auge oder Befehl auf einem Plug-in-Knoten (Task 6).
+    PluginTree(crate::plugin_tree::TreeRequest),
 }
 
 /// Angaben einer Skizzenzeile (aus dem Dokument kopiert, damit danach geändert werden darf).
@@ -1938,28 +1943,126 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
     }
 }
 
-/// Die Knoten der Plug-ins ([`AppState::plugin_nodes`]). Ein fehlendes Plug-in steht grau als
-/// „{id} (nicht installiert)“ mit dem Rechtsklick „Daten entfernen …“. Task 6 ergänzt hier die
-/// Bäume laufender Plug-ins (eigene Zweige je Knotenart).
+/// Die Knoten der Plug-ins ([`AppState::plugin_nodes`]): je laufendem Plug-in mit Knoten eine
+/// Wurzel mit seinem Namen und darunter seine Knoten (Auge, wenn das Plug-in eine Sichtbarkeit
+/// meldet; Rechtsklick zeigt die Befehle des Knotens; Klick wählt), danach die grauen Knoten
+/// fehlender Plug-ins „{id} (nicht installiert)“ mit dem Rechtsklick „Daten entfernen …“.
 fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
+    // Unter einem zugeklappten Knoten stehen die Zeilen mit größerer Tiefe.
+    let mut skip: Option<u16> = None;
     for node in &state.plugin_nodes {
+        if let Some(d) = skip {
+            if node.depth > d {
+                continue;
+            }
+            skip = None;
+        }
+        let fold_key = (node.plugin.clone(), node.node.clone().unwrap_or_default());
+        let closed = state.plugin_tree_closed.contains(&fold_key);
+        if closed && node.has_children {
+            skip = Some(node.depth);
+        }
         let color = node.missing.then_some(weak);
-        let resp = row(
+        let eye_lead = if node.visible.is_some() { EYE_W } else { 0.0 };
+        let caret_lead = if node.has_children {
+            CARET + theme::SPACE_1
+        } else {
+            0.0
+        };
+        let indent = f32::from(node.depth) * FOLDER_INDENT;
+        let texture = node
+            .icon
+            .as_ref()
+            .and_then(|p| crate::plugin_tree::icon_texture(ui.ctx(), p));
+        let default_icon = if node.root { Icon::Folder } else { Icon::File };
+        let resp = row_lead(
             ui,
-            0.0,
+            indent,
+            eye_lead + caret_lead,
             false,
             &node.label,
             color,
             None,
             None,
-            |p, rect, c| paint_source(p, rect, IconSource::Font(Icon::File), c),
+            |p, rect, c| match &texture {
+                Some(t) => {
+                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    // Unverfärbt: das Symbol des Plug-ins behält seine Farben.
+                    p.image(t.id(), rect, uv, egui::Rgba::WHITE.into());
+                }
+                None => paint_source(p, rect, IconSource::Font(default_icon), c),
+            },
         );
+        if node.has_children {
+            let c = egui::pos2(
+                resp.rect.min.x + indent + theme::SPACE_2 + eye_lead + CARET / 2.0,
+                resp.rect.center().y,
+            );
+            let h = CARET / 2.0;
+            let points = if closed {
+                vec![
+                    c + vec2(-h / 2.0, -h),
+                    c + vec2(h / 2.0 + 1.0, 0.0),
+                    c + vec2(-h / 2.0, h),
+                ]
+            } else {
+                vec![
+                    c + vec2(-h, -h / 2.0),
+                    c + vec2(h, -h / 2.0),
+                    c + vec2(0.0, h / 2.0 + 1.0),
+                ]
+            };
+            ui.painter().add(egui::Shape::convex_polygon(
+                points,
+                row_ink(ui, resp.hovered()),
+                egui::Stroke::NONE,
+            ));
+        }
         if node.missing {
             resp.context_menu(|ui| {
                 if ui.button(tr!("plugin-data-remove")).clicked() {
                     *action = Some(Action::RemovePluginData(node.plugin.clone()));
                     ui.close();
+                }
+            });
+            continue;
+        }
+        let Some(id) = &node.node else {
+            // Wurzel: Klick klappt auf und zu.
+            if resp.clicked() {
+                *action = Some(Action::PluginFold(fold_key.0, fold_key.1));
+            }
+            continue;
+        };
+        let request = |event| {
+            Action::PluginTree(crate::plugin_tree::TreeRequest {
+                plugin: node.plugin.clone(),
+                node: id.clone(),
+                event,
+            })
+        };
+        if let Some(visible) = node.visible {
+            let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
+            let key = ("eye-plugin", &node.plugin, id);
+            if eye_button(ui, resp.rect, key, &node.label, (!visible, !visible), texts) {
+                *action = Some(request(TreeEvent::SetVisible(!visible)));
+            }
+        }
+        if resp.clicked() {
+            if node.has_children {
+                *action = Some(Action::PluginFold(fold_key.0, fold_key.1));
+            } else {
+                *action = Some(request(TreeEvent::Select));
+            }
+        }
+        if !node.commands.is_empty() {
+            resp.context_menu(|ui| {
+                for c in &node.commands {
+                    if ui.button(&c.label).clicked() {
+                        *action = Some(request(TreeEvent::Command(c.command.clone())));
+                        ui.close();
+                    }
                 }
             });
         }
@@ -2217,6 +2320,13 @@ fn run(state: &mut AppState, action: Action) {
             let _ = state.move_to_sketch_group(item, target);
         }
         Action::RemovePluginData(id) => state.plugin_data_request = Some(id),
+        Action::PluginFold(plugin, node) => {
+            let key = (plugin, node);
+            if !state.plugin_tree_closed.remove(&key) {
+                state.plugin_tree_closed.insert(key);
+            }
+        }
+        Action::PluginTree(r) => state.plugin_tree_events.push(r),
     }
 }
 

@@ -28,3 +28,4 @@ baum-schreibt-befehl = Baum schreibt
 dienst-last-befehl = Last in Diensten
 versuch = Versuch
 endlos = Endlos
+baum-plus-befehl = Zähler erhöhen

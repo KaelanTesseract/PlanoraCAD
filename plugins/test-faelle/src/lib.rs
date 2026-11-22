@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 24] = [
+const BEFEHLE: [&str; 25] = [
     "endlos",
     "speicher",
     "panik",
@@ -42,6 +42,7 @@ const BEFEHLE: [&str; 24] = [
     "fremder-griff",
     "baum-schreibt",
     "dienst-last",
+    "baum-plus",
 ];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
@@ -54,6 +55,25 @@ static MELDEN: AtomicBool = AtomicBool::new(false);
 static BAUM_SCHREIBT: AtomicBool = AtomicBool::new(false);
 /// `dienst-last` lief: jedes `on-result` liest das Dokument und fragt wieder ein Recht an.
 static DIENST_LAST: AtomicBool = AtomicBool::new(false);
+
+/// `baum-plus` lief: `tree` zeigt den Zähler des Abschnitts (ohne Abschnitt keinen Knoten).
+static ZAEHLER: AtomicBool = AtomicBool::new(false);
+/// Sichtbarkeit des Knotens `z` (das Auge im Baum, `set-visible`).
+static ZAEHLER_SICHTBAR: AtomicBool = AtomicBool::new(true);
+
+/// Erhöht den Zähler im Abschnitt um eins (eine Transaktion) und schaltet den Zähler-Baum ein.
+fn plus() -> Result<(), String> {
+    ZAEHLER.store(true, Ordering::Relaxed);
+    let n = document::get()
+        .and_then(|s| s.bytes.first().copied())
+        .unwrap_or(0);
+    document::begin("schritt")?;
+    document::set(&Section {
+        schema: 1,
+        bytes: vec![n.wrapping_add(1)],
+    })?;
+    document::commit()
+}
 
 /// Versucht eine Änderung (`begin`, `set`, `commit`) und beschreibt das Ergebnis.
 fn schreibversuch() -> String {
@@ -153,6 +173,7 @@ impl Guest for Faelle {
                 panic!("Absturz mit offener Transaktion")
             }
             "ohne-begin" => document::set(&abschnitt("z")),
+            "baum-plus" => plus(),
             "riesenbaum" => {
                 RIESE.store(true, Ordering::Relaxed);
                 Ok(())
@@ -277,6 +298,20 @@ impl Guest for Faelle {
     }
 
     fn tree() -> Vec<TreeNode> {
+        if ZAEHLER.load(Ordering::Relaxed) {
+            // Der Baum hängt vom Abschnitt ab: ohne Abschnitt kein Knoten.
+            let Some(s) = document::get() else {
+                return Vec::new();
+            };
+            let n = s.bytes.first().copied().unwrap_or(0);
+            let mut z = knoten("z", None, &["baum-plus", "gibt-es-nicht"]);
+            z.label = format!("Zähler {n}");
+            z.visible = Some(ZAEHLER_SICHTBAR.load(Ordering::Relaxed));
+            let mut kind = knoten("z-kind", Some("z"), &[]);
+            kind.label = "Kind".into();
+            kind.visible = None;
+            return vec![z, kind];
+        }
         if BAUM_SCHREIBT.load(Ordering::Relaxed) {
             let text = schreibversuch();
             let datei = files::write(7, b"x").err().unwrap_or_default();
@@ -322,6 +357,17 @@ impl Guest for Faelle {
         if node == "schreiben" {
             ui::message(Level::Info, &format!("schreiben: {}", schreibversuch()));
             return;
+        }
+        if node == "z" {
+            match &e {
+                TreeEvent::SetVisible(b) => ZAEHLER_SICHTBAR.store(*b, Ordering::Relaxed),
+                TreeEvent::Command(c) if c == "baum-plus" => {
+                    let r = plus();
+                    ui::message(Level::Info, &format!("plus: {r:?}"));
+                    return;
+                }
+                _ => {}
+            }
         }
         let was = match e {
             TreeEvent::Select => "select".to_string(),

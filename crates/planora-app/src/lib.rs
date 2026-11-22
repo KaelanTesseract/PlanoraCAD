@@ -64,6 +64,7 @@ pub mod plugin_dialog;
 pub mod plugin_document;
 pub mod plugin_prompts;
 pub mod plugin_repo;
+pub mod plugin_tree;
 pub mod plugins;
 pub mod profile_pick;
 pub mod project_actions;

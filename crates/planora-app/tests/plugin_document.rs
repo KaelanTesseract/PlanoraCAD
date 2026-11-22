@@ -331,6 +331,18 @@ fn baum(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
     seen.into_iter().map(|s| s.text).collect()
 }
 
+/// Die grauen Knoten fehlender Plug-ins (das laufende `test-faelle` hat daneben seine eigene
+/// Wurzel, siehe tests/plugin_tree.rs).
+fn missing_nodes(ws: &Workspace) -> Vec<PluginTreeNode> {
+    ws.active_tab()
+        .state
+        .plugin_nodes
+        .iter()
+        .filter(|n| n.missing)
+        .cloned()
+        .collect()
+}
+
 #[test]
 fn missing_plugin_hint_and_node() {
     let (mut ws, ctx, _root) = arbeitsbereich("fehlt", None);
@@ -340,12 +352,13 @@ fn missing_plugin_hint_and_node() {
     assert!(m.contains("„de.fremd“ (nicht installiert)"), "{m}");
     bild(&mut ws, &ctx);
     assert_eq!(
-        ws.active_tab().state.plugin_nodes,
+        missing_nodes(&ws),
         vec![PluginTreeNode {
             plugin: "de.fremd".into(),
             label: "de.fremd (nicht installiert)".into(),
             missing: true,
             size: 300,
+            ..Default::default()
         }]
     );
     let texte = baum(&mut ws, &ctx);
@@ -389,11 +402,11 @@ fn remove_foreign_data_asks_and_undoes() {
         Some("Daten von „de.fremd“ entfernen")
     );
     bild(&mut ws, &ctx);
-    assert!(ws.active_tab().state.plugin_nodes.is_empty());
+    assert!(missing_nodes(&ws).is_empty());
     ws.active_tab_mut().undo().unwrap();
     assert_eq!(abschnitt(&ws, "de.fremd"), Some((1, vec![1; 300])));
     bild(&mut ws, &ctx);
-    assert_eq!(ws.active_tab().state.plugin_nodes.len(), 1);
+    assert_eq!(missing_nodes(&ws).len(), 1);
 }
 
 #[test]

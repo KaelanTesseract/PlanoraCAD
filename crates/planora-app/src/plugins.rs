@@ -465,6 +465,11 @@ impl Plugins {
         false
     }
 
+    /// Die neueste Generation (Instanz) des Plug-ins `id` aus seinen Ereignissen; 0 ohne Ereignis.
+    pub fn generation(&self, id: &str) -> u64 {
+        self.generations.get(id).copied().unwrap_or(0)
+    }
+
     /// Merkt die neueste Generation eines Plug-ins; mit einer neuen fallen Nachfragen und
     /// Aufträge der alten weg.
     fn note_generation(&mut self, plugin: &str, generation: u64) {

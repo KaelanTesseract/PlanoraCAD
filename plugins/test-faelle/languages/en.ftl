@@ -28,3 +28,4 @@ baum-schreibt-befehl = baum-schreibt-befehl
 dienst-last-befehl = dienst-last-befehl
 versuch = versuch
 endlos = endlos
+baum-plus-befehl = Increase counter

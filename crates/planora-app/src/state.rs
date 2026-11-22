@@ -332,6 +332,12 @@ pub struct AppState {
     /// Rechtsklick „Daten entfernen …“ auf einem Plug-in-Knoten (Kennung); der Arbeitsbereich
     /// macht daraus die Rückfrage.
     pub plugin_data_request: Option<String>,
+    /// Klicks, Augen und Befehle auf Plug-in-Knoten (Auswählen, Sichtbarkeit, Befehl); der
+    /// Arbeitsbereich gibt sie je Bild an die Plug-ins ([`crate::plugin_tree::deliver`]).
+    pub plugin_tree_events: Vec<crate::plugin_tree::TreeRequest>,
+    /// Zugeklappte Zweige der Plug-in-Bäume: (Plug-in, Knoten; leer für die Wurzel). Ansicht,
+    /// nicht Dokument.
+    pub plugin_tree_closed: std::collections::BTreeSet<(String, String)>,
     /// Die Parametertabelle hat sich geändert (Skizzen 11b, Parameter im Text): Der Tab setzt
     /// seine Texte im nächsten Bild neu ([`crate::workspace::DocTab::apply_fonts`]).
     pub(crate) texts_due: bool,
@@ -821,6 +827,8 @@ impl AppState {
             undo_label_hint: None,
             plugin_nodes: Vec::new(),
             plugin_data_request: None,
+            plugin_tree_events: Vec::new(),
+            plugin_tree_closed: std::collections::BTreeSet::new(),
             texts_due: false,
             insert_dialog_open: false,
             insert_preview: None,

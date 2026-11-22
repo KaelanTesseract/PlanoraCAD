@@ -85,6 +85,8 @@ pub struct PluginDocument {
     shared: Arc<Mutex<Bridge>>,
     events: Vec<DocumentEvent>,
     seen_tab: Option<u64>,
+    /// Zwischenspeicher der Baumknoten je (Tab, Plug-in) ([`crate::plugin_tree`]).
+    pub tree: crate::plugin_tree::PluginTree,
 }
 
 impl PluginDocument {
@@ -304,6 +306,8 @@ pub fn apply_commits(ws: &mut Workspace) {
         if let Err(e) = tab.apply_plugin_change(&c.plugin, c.section, c.label, false) {
             tab.state.message = Some(e);
         }
+        // Der Baum hängt vom Abschnitt ab: neu abfragen.
+        ws.plugins.document.tree.invalidate(c.tab, &c.plugin);
     }
     publish(ws);
 }
@@ -349,6 +353,8 @@ pub fn sync(ws: &mut Workspace) {
         events.push(DocumentEvent::Switched);
     }
     if !events.is_empty() {
+        // Öffnen, Schließen, Wechsel: die Plug-ins lesen das Dokument neu, ihr Baum auch.
+        ws.plugins.document.tree.invalidate_tab(active);
         let ids = running(&ws.plugins.host);
         for e in events {
             for id in &ids {
@@ -358,7 +364,10 @@ pub fn sync(ws: &mut Workspace) {
     }
     let mut undone = Vec::new();
     for t in &mut ws.tabs {
-        undone.extend(std::mem::take(&mut t.plugin_undone));
+        for id in std::mem::take(&mut t.plugin_undone) {
+            ws.plugins.document.tree.invalidate(t.id, &id);
+            undone.push(id);
+        }
     }
     for id in undone {
         if is_running(&ws.plugins.host, &id) {
@@ -367,7 +376,8 @@ pub fn sync(ws: &mut Workspace) {
                 .deliver_document_event(&id, DocumentEvent::ChangedByUndo);
         }
     }
-    refresh_tree(ws);
+    crate::plugin_tree::deliver(ws);
+    crate::plugin_tree::refresh(ws);
     take_removal_request(ws);
 }
 
@@ -381,7 +391,7 @@ fn target_schema(entry: &PluginEntry) -> Option<u32> {
 }
 
 /// Das installierte Plug-in `id`.
-fn installed_entry<'a>(host: &'a PluginHost, id: &str) -> Option<&'a PluginEntry> {
+pub(crate) fn installed_entry<'a>(host: &'a PluginHost, id: &str) -> Option<&'a PluginEntry> {
     host.entries()
         .iter()
         .find(|e| e.id == id && !e.found.is_empty())
@@ -446,9 +456,18 @@ fn upgrade_pending(ws: &mut Workspace) {
     }
 }
 
-/// Ein Knoten eines Plug-ins im Modellbrowser (Task 4: nur die grauen Knoten fehlender
-/// Plug-ins; Task 6 ergänzt die Bäume laufender Plug-ins).
+/// Ein Befehl am Knoten eines Plug-ins (Rechtsklick): Kennung im Plug-in und Beschriftung aus
+/// der Registrierung.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeCommand {
+    pub command: String,
+    pub label: String,
+}
+
+/// Eine Zeile eines Plug-ins im Modellbrowser: die Wurzel eines laufenden Plug-ins (sein
+/// Name), darunter seine Knoten aus `tree()` in Anzeigereihenfolge, und die grauen Knoten
+/// fehlender Plug-ins.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginTreeNode {
     pub plugin: String,
     /// Beschriftung der Zeile (bei einem fehlenden Plug-in „{id} (nicht installiert)“).
@@ -457,6 +476,20 @@ pub struct PluginTreeNode {
     pub missing: bool,
     /// Größe der Daten in Bytes (für die Rückfrage).
     pub size: u64,
+    /// Wurzelknoten eines laufenden Plug-ins.
+    pub root: bool,
+    /// Kennung des Knotens im Plug-in (nur Knoten unter der Wurzel).
+    pub node: Option<String>,
+    /// Tiefe: Wurzel und graue Knoten 0, oberste Knoten des Plug-ins 1.
+    pub depth: u16,
+    /// Der Knoten hat Kinder (die folgenden Zeilen mit größerer Tiefe).
+    pub has_children: bool,
+    /// Symboldatei aus dem Paket des Plug-ins (`icons/`), sonst das Vorgabesymbol.
+    pub icon: Option<std::path::PathBuf>,
+    /// Auge: `Some(sichtbar)`, sonst kein Auge.
+    pub visible: Option<bool>,
+    /// Befehle des Knotens, die das Plug-in angemeldet hat.
+    pub commands: Vec<NodeCommand>,
 }
 
 /// Ist das Plug-in installiert (gleich ob es läuft)?
@@ -474,20 +507,9 @@ pub fn tree_nodes(host: &PluginHost, sections: &Sections) -> Vec<PluginTreeNode>
             label: tr!("plugin-tree-missing", id = id.clone()),
             missing: true,
             size: s.len(),
+            ..Default::default()
         })
         .collect()
-}
-
-/// Frischt die Plug-in-Knoten des aktiven Tabs auf (nach Öffnen, Schritt, Rückgängig, Wechsel).
-fn refresh_tree(ws: &mut Workspace) {
-    let nodes = tree_nodes(
-        &ws.plugins.host,
-        ws.active_tab().state.document.plugin_sections(),
-    );
-    let state = &mut ws.active_tab_mut().state;
-    if state.plugin_nodes != nodes {
-        state.plugin_nodes = nodes;
-    }
 }
 
 /// Rechtsklick „Daten entfernen …“ im Baum: Rückfrage mit Kennung und Größe (eine offene
