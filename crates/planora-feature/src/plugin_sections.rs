@@ -15,7 +15,10 @@ pub const MAX_SECTION_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_SECTIONS_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Inhalt eines Abschnitts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Gleichheit: `Loaded` vergleicht Länge und SHA-256 (der Hash deckt die Bytes), nicht die Bytes
+/// selbst; `Damaged` vergleicht alle Felder.
+#[derive(Clone, Debug)]
 pub enum SectionData {
     /// Gelesen und geprüft; die Bytes werden zwischen Bildern geteilt.
     Loaded { bytes: Arc<[u8]>, hash: [u8; 32] },
@@ -27,15 +30,50 @@ pub enum SectionData {
     },
 }
 
+impl PartialEq for SectionData {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                SectionData::Loaded { bytes: a, hash: ha },
+                SectionData::Loaded { bytes: b, hash: hb },
+            ) => a.len() == b.len() && ha == hb,
+            (
+                SectionData::Damaged {
+                    file: f1,
+                    size: s1,
+                    hash_hex: h1,
+                },
+                SectionData::Damaged {
+                    file: f2,
+                    size: s2,
+                    hash_hex: h2,
+                },
+            ) => f1 == f2 && s1 == s2 && h1 == h2,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for SectionData {}
+
 /// Ein Plug-in-Abschnitt: Schema-Version des Plug-ins plus Inhalt.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct PluginSection {
     /// Schema-Version, die das Plug-in zum Schreiben benutzt hat.
     pub schema: u32,
     pub data: SectionData,
-    /// Gesperrt zum Schreiben (z. B. Abschnitt aus einer neueren Schema-Version).
+    /// Gesperrt zum Schreiben (z. B. Abschnitt aus einer neueren Schema-Version). Laufzeitzustand:
+    /// zählt nicht zur Gleichheit und wird nie in die Datei geschrieben.
     pub read_only: bool,
 }
+
+impl PartialEq for PluginSection {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema == other.schema && self.data == other.data
+    }
+}
+
+impl Eq for PluginSection {}
 
 impl PluginSection {
     /// Neuer, lesbarer und beschreibbarer Abschnitt; berechnet die SHA-256-Prüfsumme.
@@ -56,7 +94,7 @@ impl PluginSection {
         Sha256::digest(bytes).into()
     }
 
-    /// Länge in Bytes (bei `Damaged` die gemerkte Größe).
+    /// Länge in Bytes (bei `Damaged` die gemerkte, aber nicht vertrauenswürdige Größe).
     pub fn len(&self) -> u64 {
         match &self.data {
             SectionData::Loaded { bytes, .. } => bytes.len() as u64,
@@ -75,15 +113,21 @@ impl PluginSection {
 }
 
 /// Prüft die Grenzen für eine ganze Tabelle (beim Bauen aus einem Bild).
+/// Prüft die Grenzen für eine ganze Tabelle (beim Bauen aus einem Bild). Es zählen nur
+/// geladene Bytes: Die Größe eines beschädigten Abschnitts stammt aus der Datei und ist nicht
+/// vertrauenswürdig; sie darf das Laden nie verhindern.
 pub(crate) fn check_limits(
     sections: &BTreeMap<String, Arc<PluginSection>>,
 ) -> Result<(), FeatureError> {
     let mut total: u64 = 0;
     for (id, s) in sections {
-        if s.len() > MAX_SECTION_BYTES {
-            return Err(too_big(id));
+        if let SectionData::Loaded { bytes, .. } = &s.data {
+            let n = bytes.len() as u64;
+            if n > MAX_SECTION_BYTES {
+                return Err(too_big(id));
+            }
+            total = total.saturating_add(n);
         }
-        total = total.saturating_add(s.len());
     }
     if total > MAX_SECTIONS_TOTAL_BYTES {
         return Err(FeatureError::InvalidInput(tr!(
@@ -117,14 +161,22 @@ impl Document {
         if old.is_some_and(|o| o.locked()) {
             return Err(locked(id));
         }
+        // Ein beschädigter Wert ist kein Schreibwert (nur Laden erzeugt ihn).
+        if matches!(s.data, SectionData::Damaged { .. }) {
+            return Err(locked(id));
+        }
         if s.len() > MAX_SECTION_BYTES {
             return Err(too_big(id));
+        }
+        // Gleicher Inhalt und gleiches Schema: nichts zu tun, der alte `Arc` bleibt.
+        if old.is_some_and(|o| **o == s) {
+            return Ok(());
         }
         let others: u64 = self
             .plugin_sections
             .iter()
             .filter(|(k, _)| k.as_str() != id)
-            .map(|(_, v)| v.len())
+            .map(|(_, v)| v.len().min(MAX_SECTION_BYTES))
             .sum();
         if others.saturating_add(s.len()) > MAX_SECTIONS_TOTAL_BYTES {
             return Err(FeatureError::InvalidInput(tr!(

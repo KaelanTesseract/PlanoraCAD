@@ -129,3 +129,75 @@ fn no_recompute() {
     assert_eq!(d.model_edit_count(), model);
     assert_eq!(d.edit_count(), all + 2);
 }
+
+fn damaged(size: u64) -> Arc<PluginSection> {
+    Arc::new(PluginSection {
+        schema: 1,
+        read_only: false,
+        data: SectionData::Damaged {
+            file: "plugins/d.bin".to_string(),
+            size,
+            hash_hex: "00".to_string(),
+        },
+    })
+}
+
+#[test]
+fn damaged_sizes_never_block_loading() {
+    let mut s = Document::new().snapshot();
+    s.plugin_sections
+        .insert("d1".to_string(), damaged(u64::MAX));
+    s.plugin_sections
+        .insert("d2".to_string(), damaged(u64::MAX));
+    let mut d = Document::from_snapshot(s.clone(), 0.1).unwrap();
+    let mut d2 = Document::new();
+    d2.restore(s.clone()).unwrap(); // Annotationsweg
+    // Voller Weg: Modell unterscheidet sich.
+    d.restore(Document::new().snapshot()).unwrap();
+    d.restore(s).unwrap();
+    // Beim Schreiben zählt ein beschädigter Abschnitt höchstens 64 MiB.
+    let big = PluginSection::new(1, vec![0u8; 64 * MIB]);
+    d2.set_plugin_section("n1", big).unwrap();
+    assert!(
+        d2.set_plugin_section("n2", PluginSection::new(1, vec![0u8; 64 * MIB]))
+            .is_ok()
+    );
+}
+
+#[test]
+fn same_content_keeps_arc_and_count() {
+    let mut d = Document::new();
+    d.set_plugin_section("x", PluginSection::new(1, vec![1, 2]))
+        .unwrap();
+    let a = Arc::clone(d.plugin_section("x").unwrap());
+    let n = d.edit_count();
+    d.set_plugin_section("x", PluginSection::new(1, vec![1, 2]))
+        .unwrap();
+    assert!(Arc::ptr_eq(&a, d.plugin_section("x").unwrap()));
+    assert_eq!(d.edit_count(), n);
+    // Anderes Schema ist eine Änderung.
+    d.set_plugin_section("x", PluginSection::new(2, vec![1, 2]))
+        .unwrap();
+    assert!(!Arc::ptr_eq(&a, d.plugin_section("x").unwrap()));
+    assert_eq!(d.edit_count(), n + 1);
+}
+
+#[test]
+fn equality_uses_hash_and_ignores_read_only() {
+    let a = PluginSection::new(1, vec![5; 100]);
+    let b = PluginSection::new(1, vec![5; 100]);
+    assert_eq!(a, b);
+    assert_ne!(a, PluginSection::new(1, vec![6; 100]));
+    assert_ne!(a, PluginSection::new(2, vec![5; 100]));
+    let mut c = PluginSection::new(1, vec![5; 100]);
+    c.read_only = true;
+    assert_eq!(a, c);
+}
+
+#[test]
+fn damaged_value_is_refused_by_set() {
+    let mut d = Document::new();
+    let v = Arc::try_unwrap(damaged(3)).unwrap();
+    assert!(d.set_plugin_section("x", v).is_err());
+    assert!(d.plugin_section("x").is_none());
+}
