@@ -24,3 +24,7 @@ fremder-griff-befehl = Fremder Datei-Griff
 text-dateien = Textdateien
 schritt = Schritt
 leer = Leer
+baum-schreibt-befehl = Baum schreibt
+dienst-last-befehl = Last in Diensten
+versuch = Versuch
+endlos = Endlos

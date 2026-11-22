@@ -1264,8 +1264,16 @@ fn document_and_model_events_delivered() {
     assert_eq!(
         meldungen(&h.poll()),
         [
-            (Level::Info, "dokument changed-by-undo".to_string()),
-            (Level::Info, "modell [3, 4]".to_string()),
+            (
+                Level::Info,
+                "dokument changed-by-undo, schreiben: In diesem Aufruf nicht erlaubt (er darf nur lesen)."
+                    .to_string()
+            ),
+            (
+                Level::Info,
+                "modell [3, 4], schreiben: In diesem Aufruf nicht erlaubt (er darf nur lesen)."
+                    .to_string()
+            ),
         ]
     );
     aufraeumen(&p);
@@ -1315,5 +1323,136 @@ fn file_handle_roundtrip() {
         [(Level::Info, "datei 42: 3 Bytes".to_string())]
     );
     assert_eq!(d.aufrufe(), ["files-read:42"]);
+    aufraeumen(&p);
+}
+
+// Fix-Runde 1: Obergrenze der Dienst-Zeit, Nur-Lesen-Aufrufe, Budget ohne Dienst-Zeit, Griffe.
+
+/// Teure Dienste in einer Schleife: die Gutschrift endet bei 2 s Wanduhrzeit (Oberfläche), dann
+/// eine Zeitüberschreitung (ein Ausfall).
+#[test]
+fn service_time_credit_is_capped() {
+    let d = Dienste::default();
+    d.0.lock().unwrap().verzoegerung = Duration::from_millis(50);
+    let (mut h, p) = mit_diensten("dienste-grenze", NUR_NETZ, &d);
+    let t = Instant::now();
+    h.tree_event(FAELLE, "lesen-schleife", TreeEvent::Select);
+    let dauer = t.elapsed();
+    let events = h.poll();
+    assert_eq!(ausfaelle(&events), 1, "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, HostEvent::Failed { reason, .. }
+            if *reason == PluginError::Timeout.to_string())),
+        "{events:?}"
+    );
+    assert!(dauer >= Duration::from_millis(1900), "{dauer:?}");
+    assert!(dauer < Duration::from_secs(4), "{dauer:?}");
+    assert!(d.aufrufe().len() < 100, "{}", d.aufrufe().len());
+    aufraeumen(&p);
+}
+
+/// Eine bei der Zeitüberschreitung offene Transaktion wird zurückgerollt.
+#[test]
+fn open_transaction_rolled_back_on_timeout() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("tx-frist", NUR_NETZ, &d);
+    h.tree_event(FAELLE, "offen-endlos", TreeEvent::Command("x".into()));
+    let events = h.poll();
+    assert_eq!(ausfaelle(&events), 1, "{events:?}");
+    assert_eq!(d.aufrufe(), ["begin:endlos", "set:1:e", "rollback"]);
+    aufraeumen(&p);
+}
+
+/// `tree`, `section-upgrade`, `on-document`, `on-model` und `on-tree(select)` dürfen nur lesen;
+/// Sichtbarkeit und Befehle im Baum dürfen schreiben.
+#[test]
+fn read_only_calls_cannot_write() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("nur-lesen", NUR_NETZ, &d);
+    let verboten = "In diesem Aufruf nicht erlaubt (er darf nur lesen).";
+    h.deliver_document_event(FAELLE, DocumentEvent::Opened);
+    h.model_changed(FAELLE, vec![1]);
+    h.tree_event(FAELLE, "schreiben", TreeEvent::Select);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [
+            (
+                Level::Info,
+                format!("dokument opened, schreiben: {verboten}")
+            ),
+            (Level::Info, format!("modell [1], schreiben: {verboten}")),
+            (Level::Info, format!("schreiben: {verboten}")),
+        ]
+    );
+    assert_eq!(
+        h.upgrade_section(FAELLE, 9, Vec::new()),
+        Ok(verboten.as_bytes().to_vec())
+    );
+    h.run_command(FAELLE, "baum-schreibt");
+    h.poll();
+    let baum = h.tree(FAELLE).unwrap();
+    assert_eq!(baum[0].label, verboten);
+    assert_eq!(baum[1].label, verboten);
+    assert!(d.aufrufe().is_empty(), "{:?}", d.aufrufe());
+    // Ein Befehl im Baum darf schreiben.
+    h.tree_event(FAELLE, "schreiben", TreeEvent::Command("x".into()));
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "schreiben: ok".to_string())]
+    );
+    assert_eq!(d.aufrufe(), ["begin:versuch", "set:1:w", "commit"]);
+    aufraeumen(&p);
+}
+
+/// Das Zustell-Budget je Bild zählt die Zeit in Programmdiensten nicht: drei Zustellungen zu je
+/// 150 ms in einem langsamen Dienst sind keine Überlast.
+#[test]
+fn poll_budget_ignores_service_time() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("dienst-last", NUR_NETZ, &d);
+    d.0.lock().unwrap().verzoegerung = Duration::from_millis(150);
+    h.run_command(FAELLE, "dienst-last");
+    for _ in 0..4 {
+        let events = h.poll();
+        assert_eq!(ausfaelle(&events), 0, "{events:?}");
+    }
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert!(d.aufrufe().len() >= 12, "{}", d.aufrufe().len());
+    aufraeumen(&p);
+}
+
+/// Ein Griff gilt nur für die Instanz, die ihn bekam: nach einem Neustart nicht mehr.
+#[test]
+fn file_handle_dies_with_generation() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("griff-neustart", NUR_NETZ, &d);
+    h.run_command(FAELLE, "datei");
+    let events = h.poll();
+    let (g, req) = events
+        .iter()
+        .find_map(|e| match e {
+            HostEvent::ChooseFile {
+                generation,
+                request,
+                ..
+            } => Some((*generation, *request)),
+            _ => None,
+        })
+        .unwrap();
+    h.file_chosen(FAELLE, g, req, Some(7));
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "datei 7: 3 Bytes".to_string())]
+    );
+    h.restart(FAELLE);
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    h.run_command(FAELLE, "fremder-griff");
+    let m = meldungen(&h.poll());
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].0, Level::Error);
+    assert_eq!(d.aufrufe(), ["files-read:7"]);
     aufraeumen(&p);
 }

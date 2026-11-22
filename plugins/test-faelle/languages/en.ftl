@@ -24,3 +24,7 @@ fremder-griff-befehl = fremder-griff-befehl
 text-dateien = text-dateien
 schritt = schritt
 leer = leer
+baum-schreibt-befehl = baum-schreibt-befehl
+dienst-last-befehl = dienst-last-befehl
+versuch = versuch
+endlos = endlos

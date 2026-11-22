@@ -71,6 +71,8 @@ const MAX_TABLE_COLUMNS: usize = 32;
 const MAX_OPTIONS: usize = 200;
 /// Höchstzahl der Filter im Datei-Dialog und der Endungen je Filter.
 const MAX_FILE_FILTERS: usize = 16;
+/// Höchstzahl der Einträge, die `folder.list` zurückgibt.
+const MAX_FOLDER_ENTRIES: usize = 10_000;
 /// So viele Griffe aus dem Datei-Dialog merkt sich eine Instanz höchstens (die ältesten fallen).
 const MAX_FILE_HANDLES: usize = 1024;
 /// Zeit je Plug-in und [`PluginHost::poll`] für alle Zustellungen (`on-result`) zusammen.
@@ -459,8 +461,19 @@ struct Mailbox {
     transaction: Option<bool>,
     /// Der offene Datei-Dialog (Kennung der Anfrage); höchstens einer je Instanz.
     file_open: Option<u64>,
-    /// Griffe aus dem Datei-Dialog, die dieser Instanz gehören.
-    handles: BTreeSet<u64>,
+    /// Griffe aus dem Datei-Dialog, die dieser Instanz gehören, in der Reihenfolge der Vergabe
+    /// (höchstens [`MAX_FILE_HANDLES`], die ältesten fallen zuerst).
+    handles: std::collections::VecDeque<u64>,
+    /// Der laufende Aufruf darf nur lesen (`tree`, `section-upgrade`, `on-document`, `on-model`,
+    /// `on-tree(select)`): kein `document.begin/set/remove/commit`, kein `files.write`/`folder.write`.
+    read_only: bool,
+}
+
+/// Darf ein Aufruf das Dokument und Dateien ändern?
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Read,
+    Write,
 }
 
 /// Die Dienste des Programms, geteilt zwischen `PluginHost` und den Instanzen.
@@ -508,8 +521,20 @@ impl Mailbox {
             offered: BTreeSet::new(),
             transaction: None,
             file_open: None,
-            handles: BTreeSet::new(),
+            handles: std::collections::VecDeque::new(),
+            read_only: false,
         }
+    }
+
+    /// Merkt sich einen Griff aus dem Datei-Dialog; über [`MAX_FILE_HANDLES`] fällt der älteste.
+    fn add_handle(&mut self, h: u64) {
+        if self.handles.contains(&h) {
+            return;
+        }
+        while self.handles.len() >= MAX_FILE_HANDLES {
+            self.handles.pop_front();
+        }
+        self.handles.push_back(h);
     }
 
     /// Setzt diese Programmversion das Recht um (selbst oder über die Dienste)?
@@ -813,6 +838,7 @@ impl HostCalls for Recorder {
     }
 
     fn document_begin(&mut self, label_key: &str) -> Result<(), String> {
+        self.writable()?;
         if lock(&self.0).transaction.is_some() {
             return Err(tr!("plugin-transaction-open"));
         }
@@ -828,6 +854,7 @@ impl HostCalls for Recorder {
     }
 
     fn document_set(&mut self, section: Section) -> Result<(), String> {
+        self.writable()?;
         self.in_transaction()?;
         check_size(section.bytes.len())?;
         self.with_services(|plugin, s| s.document_set(plugin, section))?;
@@ -836,6 +863,7 @@ impl HostCalls for Recorder {
     }
 
     fn document_remove(&mut self) -> Result<(), String> {
+        self.writable()?;
         self.in_transaction()?;
         self.with_services(|plugin, s| s.document_remove(plugin))?;
         lock(&self.0).transaction = Some(true);
@@ -843,6 +871,7 @@ impl HostCalls for Recorder {
     }
 
     fn document_commit(&mut self) -> Result<(), String> {
+        self.writable()?;
         self.in_transaction()?;
         // Die Transaktion endet in jedem Fall; ein gescheitertes `commit` hat nichts geändert.
         let changed = lock(&self.0).transaction.take() == Some(true);
@@ -874,6 +903,7 @@ impl HostCalls for Recorder {
     }
 
     fn files_write(&mut self, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
         self.own_handle(handle)?;
         check_size(bytes.len())?;
         self.with_services(|plugin, s| s.files_write(plugin, handle, bytes))
@@ -882,7 +912,14 @@ impl HostCalls for Recorder {
     fn folder_list(&mut self, rel: &str) -> Result<Vec<String>, String> {
         check_rel_path(rel)?;
         lock(&self.0).require(Right::FsFolder)?;
-        self.with_services(|plugin, s| s.folder_list(plugin, rel))
+        let names = self.with_services(|plugin, s| s.folder_list(plugin, rel))?;
+        if names.len() > MAX_FOLDER_ENTRIES {
+            return Err(tr!(
+                "plugin-folder-too-many-entries",
+                max = MAX_FOLDER_ENTRIES.to_string()
+            ));
+        }
+        Ok(names)
     }
 
     fn folder_read(&mut self, rel: &str) -> Result<Vec<u8>, String> {
@@ -894,6 +931,7 @@ impl HostCalls for Recorder {
     }
 
     fn folder_write(&mut self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
         check_rel_path(rel)?;
         if rel.is_empty() {
             return Err(tr!("plugin-folder-bad-path", path = rel));
@@ -928,6 +966,14 @@ impl Recorder {
         let services = services.ok_or_else(unavailable)?;
         let mut s = lock(&services);
         f(&plugin, &mut **s)
+    }
+
+    /// Fehler, wenn der laufende Aufruf nur lesen darf.
+    fn writable(&self) -> Result<(), String> {
+        if lock(&self.0).read_only {
+            return Err(tr!("plugin-call-read-only"));
+        }
+        Ok(())
     }
 
     /// Fehler, wenn keine Transaktion offen ist.
@@ -1085,6 +1131,14 @@ impl PluginHost {
     /// mit Diensten, die sie anbieten, `model-write` nie.
     pub fn right_available(&self, right: Right) -> bool {
         right.available() || (right != Right::ModelWrite && self.offered().contains(&right))
+    }
+
+    /// Bisherige Zeit der Instanz von Eintrag `i` in Programmdiensten.
+    fn service_time(&self, i: usize) -> std::time::Duration {
+        self.slots[i]
+            .instance
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, Instance::service_time)
     }
 
     /// Die Rechte, die die Dienste umsetzen.
@@ -1350,16 +1404,23 @@ impl PluginHost {
             }
             // Nur was jetzt da ist; was dabei neu anfällt, kommt beim nächsten `poll`.
             let mut due = lock(&mb).take_deliveries().into_iter();
+            // Das Budget misst nur die Rechenzeit des Plug-ins, nicht die Zeit in Programmdiensten
+            // (dieselbe Gutschrift wie bei der Frist).
             let start = std::time::Instant::now();
+            let service_start = self.service_time(i);
             let mut delivered = 0;
             let mut alive = true;
+            let mut used = std::time::Duration::ZERO;
             for (request, result) in due.by_ref() {
                 if !self.call(i, |inst| inst.on_result(request, result)) {
                     alive = false;
                     break;
                 }
                 delivered += 1;
-                if delivered >= MAX_DELIVERIES_PER_POLL || start.elapsed() >= POLL_BUDGET {
+                used = start
+                    .elapsed()
+                    .saturating_sub(self.service_time(i).saturating_sub(service_start));
+                if delivered >= MAX_DELIVERIES_PER_POLL || used >= POLL_BUDGET {
                     break;
                 }
             }
@@ -1368,7 +1429,7 @@ impl PluginHost {
             }
             let mut mb = lock(&mb);
             mb.requeue(due.collect());
-            let overloaded = start.elapsed() >= POLL_BUDGET && !mb.deliveries.is_empty();
+            let overloaded = used >= POLL_BUDGET && !mb.deliveries.is_empty();
             drop(mb);
             let slot = &mut self.slots[i];
             slot.overloaded = if overloaded {
@@ -1402,7 +1463,7 @@ impl PluginHost {
     /// Meldet ein Ereignis des Dokuments (`on-document`, Frist: Oberfläche).
     pub fn deliver_document_event(&mut self, id: &str, e: DocumentEvent) {
         if let Some(i) = self.running(id) {
-            self.call(i, |inst| inst.on_document(e));
+            self.call_as(i, Mode::Read, |inst| inst.on_document(e));
         }
     }
 
@@ -1419,7 +1480,9 @@ impl PluginHost {
             return Err(tr!("plugin-not-running"));
         };
         let out = self
-            .invoke(i, |inst| inst.section_upgrade(old_schema, &bytes))
+            .invoke(i, Mode::Read, |inst| {
+                inst.section_upgrade(old_schema, &bytes)
+            })
             .map_err(|e| e.to_string())?;
         check_size(out.len())?;
         Ok(out)
@@ -1432,7 +1495,7 @@ impl PluginHost {
         let Some(i) = self.running(id) else {
             return Err(PluginError::Load(tr!("plugin-not-running")));
         };
-        let nodes = self.invoke(i, |inst| inst.tree())?;
+        let nodes = self.invoke(i, Mode::Read, |inst| inst.tree())?;
         if let Err(text) = check_tree(&nodes) {
             self.outbox.push(HostEvent::Log {
                 plugin: id.to_string(),
@@ -1447,14 +1510,20 @@ impl PluginHost {
     /// Meldet ein Ereignis eines Baumknotens (`on-tree`, Frist: Oberfläche).
     pub fn tree_event(&mut self, id: &str, node: &str, e: TreeEvent) {
         if let Some(i) = self.running(id) {
-            self.call(i, |inst| inst.on_tree(node, e));
+            // Auswählen liest nur; Sichtbarkeit und Befehle dürfen das Dokument ändern.
+            let mode = if e == TreeEvent::Select {
+                Mode::Read
+            } else {
+                Mode::Write
+            };
+            self.call_as(i, mode, |inst| inst.on_tree(node, e));
         }
     }
 
     /// Meldet geänderte Skizzen (`on-model`, Frist: Oberfläche).
     pub fn model_changed(&mut self, id: &str, changed: Vec<u64>) {
         if let Some(i) = self.running(id) {
-            self.call(i, |inst| inst.on_model(&changed));
+            self.call_as(i, Mode::Read, |inst| inst.on_model(&changed));
         }
     }
 
@@ -1482,10 +1551,7 @@ impl PluginHost {
         mb.file_open = None;
         match handle {
             Some(h) => {
-                if mb.handles.len() >= MAX_FILE_HANDLES {
-                    mb.handles.pop_first();
-                }
-                mb.handles.insert(h);
+                mb.add_handle(h);
                 mb.deliver(request, RequestResult::File(h));
             }
             None => mb.deliver(request, RequestResult::Cancelled),
@@ -1810,7 +1876,17 @@ impl PluginHost {
     /// Ein Fehler des Plug-ins selbst wird eine Meldung, ein Ausfall stoppt die Instanz.
     /// `false`, wenn die Instanz danach nicht mehr läuft.
     fn call(&mut self, i: usize, f: impl FnOnce(&mut Instance) -> Result<(), PluginError>) -> bool {
-        match self.invoke(i, f) {
+        self.call_as(i, Mode::Write, f)
+    }
+
+    /// Wie [`call`](Self::call), mit Lese- oder Schreibmodus.
+    fn call_as(
+        &mut self,
+        i: usize,
+        mode: Mode,
+        f: impl FnOnce(&mut Instance) -> Result<(), PluginError>,
+    ) -> bool {
+        match self.invoke(i, mode, f) {
             Ok(()) => true,
             Err(PluginError::Plugin(text)) => {
                 self.outbox.push(HostEvent::Message {
@@ -1831,6 +1907,7 @@ impl PluginHost {
     fn invoke<T>(
         &mut self,
         i: usize,
+        mode: Mode,
         f: impl FnOnce(&mut Instance) -> Result<T, PluginError>,
     ) -> Result<T, PluginError> {
         let offered = self.offered();
@@ -1844,13 +1921,16 @@ impl PluginHost {
             return Err(PluginError::Load(tr!("plugin-not-running")));
         };
         if let Some(mb) = &mailbox {
-            lock(mb).services = self.services.clone();
+            let mut mb = lock(mb);
+            mb.services = self.services.clone();
+            mb.read_only = mode == Mode::Read;
         }
         let result = f(inst);
         if let Some(mb) = &mailbox {
             let (plugin, open) = {
                 let mut mb = lock(mb);
                 mb.services = None;
+                mb.read_only = false;
                 (mb.plugin.clone(), mb.transaction.take().is_some())
             };
             if let (true, Some(s)) = (open, &self.services) {
@@ -2194,7 +2274,7 @@ mod grenzen {
         assert!(r.document_commit().is_err());
         r.document_rollback();
         assert!(r.files_read(1).is_err());
-        lock(&r.0).handles.insert(1);
+        lock(&r.0).add_handle(1);
         assert_eq!(r.files_read(1), Err(unavailable()));
         assert_ne!(r.folder_read("../x"), Err(unavailable()));
         // Ein freigegebenes Recht fehlt: `model-read` ist weder deklariert noch angeboten.
@@ -2202,6 +2282,117 @@ mod grenzen {
             r.model_sketches(),
             Err(tr!("plugin-right-missing", right = "model-read"))
         );
+    }
+
+    /// Griffe fallen in der Reihenfolge ihrer Vergabe weg, nicht nach ihrem Wert.
+    #[test]
+    fn oldest_handles_fall_first() {
+        let mut mb = mailbox();
+        for h in (0..=MAX_FILE_HANDLES as u64).rev() {
+            mb.add_handle(h + 10);
+        }
+        assert_eq!(mb.handles.len(), MAX_FILE_HANDLES);
+        let erster = MAX_FILE_HANDLES as u64 + 10;
+        assert!(!mb.handles.contains(&erster), "der zuerst vergebene fällt");
+        assert!(
+            mb.handles.contains(&10),
+            "der kleinste, aber jüngste bleibt"
+        );
+        // Ein schon bekannter Griff zählt nicht doppelt.
+        mb.add_handle(10);
+        assert_eq!(mb.handles.len(), MAX_FILE_HANDLES);
+    }
+
+    /// Ordner-Dienst, der eine feste Zahl von Einträgen liefert.
+    struct Ordner(usize);
+
+    impl HostServices for Ordner {
+        fn offers(&self, right: Right) -> bool {
+            right == Right::FsFolder
+        }
+        fn document_get(&mut self, _: &str) -> Option<crate::runtime::Section> {
+            None
+        }
+        fn document_begin(&mut self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_set(&mut self, _: &str, _: crate::runtime::Section) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_remove(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_commit(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_rollback(&mut self, _: &str) {}
+        fn files_read(&mut self, _: &str, _: u64) -> Result<Vec<u8>, String> {
+            Ok(Vec::new())
+        }
+        fn files_write(&mut self, _: &str, _: u64, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn folder_list(&mut self, _: &str, _: &str) -> Result<Vec<String>, String> {
+            Ok(vec!["a".to_string(); self.0])
+        }
+    }
+
+    /// Ein Recorder mit erteiltem `fs-folder` und dem Ordner-Dienst `n`.
+    fn mit_ordner(n: usize) -> Recorder {
+        let manifest = Manifest::parse(
+            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.2\"\nauthor = \"x\"\n\
+             license = \"MIT\"\ndescription = \"d\"\nrights = [\"fs-folder\"]\n",
+        )
+        .unwrap();
+        let mut rights = Rights::default();
+        rights.answer(Right::FsFolder, Answer::Allow);
+        let mut mb = Mailbox::new("a.b".into(), 1, manifest, rights);
+        mb.offered = [Right::FsFolder].into();
+        let services: Box<dyn HostServices> = Box::new(Ordner(n));
+        mb.services = Some(Arc::new(Mutex::new(services)));
+        Recorder(Arc::new(Mutex::new(mb)))
+    }
+
+    #[test]
+    fn folder_list_is_capped() {
+        assert_eq!(
+            mit_ordner(MAX_FOLDER_ENTRIES)
+                .folder_list("")
+                .map(|v| v.len()),
+            Ok(MAX_FOLDER_ENTRIES)
+        );
+        assert_eq!(
+            mit_ordner(MAX_FOLDER_ENTRIES + 1).folder_list(""),
+            Err(tr!(
+                "plugin-folder-too-many-entries",
+                max = MAX_FOLDER_ENTRIES.to_string()
+            ))
+        );
+        assert!(mit_ordner(1).folder_list("nul").is_err(), "Gerätename");
+    }
+
+    /// Im Nur-Lesen-Modus scheitern alle ändernden Aufrufe, Lesen geht.
+    #[test]
+    fn read_only_mode_blocks_writes() {
+        use crate::runtime::Section;
+        let mut r = mit_ordner(1);
+        lock(&r.0).read_only = true;
+        lock(&r.0).add_handle(3);
+        let verboten = Err(tr!("plugin-call-read-only"));
+        assert_eq!(r.document_begin("x"), verboten);
+        let s = Section {
+            schema: 1,
+            bytes: Vec::new(),
+        };
+        assert_eq!(r.document_set(s), verboten);
+        assert_eq!(r.document_remove(), verboten);
+        assert_eq!(r.document_commit(), verboten);
+        assert_eq!(r.files_write(3, b"x"), verboten);
+        assert_eq!(r.folder_write("a.txt", b"x"), verboten);
+        assert!(r.folder_list("").is_ok());
+        assert!(r.files_read(3).is_ok());
+        lock(&r.0).read_only = false;
+        assert!(r.document_begin("x").is_ok());
     }
 
     #[test]

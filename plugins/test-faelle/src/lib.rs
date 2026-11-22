@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 22] = [
+const BEFEHLE: [&str; 24] = [
     "endlos",
     "speicher",
     "panik",
@@ -40,6 +40,8 @@ const BEFEHLE: [&str; 22] = [
     "schreibrecht",
     "datei",
     "fremder-griff",
+    "baum-schreibt",
+    "dienst-last",
 ];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
@@ -48,6 +50,21 @@ static DAUERLAST: AtomicBool = AtomicBool::new(false);
 static RIESE: AtomicBool = AtomicBool::new(false);
 /// `schreibrecht` oder `datei` lief: `on-result` meldet das Ergebnis.
 static MELDEN: AtomicBool = AtomicBool::new(false);
+/// `baum-schreibt` lief: `tree` versucht, das Dokument zu ändern.
+static BAUM_SCHREIBT: AtomicBool = AtomicBool::new(false);
+/// `dienst-last` lief: jedes `on-result` liest das Dokument und fragt wieder ein Recht an.
+static DIENST_LAST: AtomicBool = AtomicBool::new(false);
+
+/// Versucht eine Änderung (`begin`, `set`, `commit`) und beschreibt das Ergebnis.
+fn schreibversuch() -> String {
+    let r = document::begin("versuch")
+        .and_then(|()| document::set(&abschnitt("w")))
+        .and_then(|()| document::commit());
+    match r {
+        Ok(()) => "ok".to_string(),
+        Err(e) => e,
+    }
+}
 
 fn abschnitt(text: &str) -> Section {
     Section {
@@ -179,6 +196,17 @@ impl Guest for Faelle {
                 Ok(())
             }
             "fremder-griff" => files::read(7).map(|_| ()),
+            "baum-schreibt" => {
+                BAUM_SCHREIBT.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            "dienst-last" => {
+                DIENST_LAST.store(true, Ordering::Relaxed);
+                for _ in 0..3 {
+                    rights::request(Right::ModelWrite);
+                }
+                Ok(())
+            }
             "netz" => net::get("https://example.org/").map(|_| ()),
             "recht" => {
                 rights::request(Right::Net);
@@ -232,17 +260,32 @@ impl Guest for Faelle {
             DocumentEvent::ChangedByUndo => "changed-by-undo",
             DocumentEvent::Closed => "closed",
         };
-        ui::message(Level::Info, &format!("dokument {name}"));
+        ui::message(
+            Level::Info,
+            &format!("dokument {name}, schreiben: {}", schreibversuch()),
+        );
     }
 
     fn section_upgrade(old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         if old_schema == 0 {
             return Err("Schema 0 kenne ich nicht".into());
         }
+        if old_schema == 9 {
+            return Ok(schreibversuch().into_bytes());
+        }
         Ok([format!("v{old_schema}:").into_bytes(), bytes].concat())
     }
 
     fn tree() -> Vec<TreeNode> {
+        if BAUM_SCHREIBT.load(Ordering::Relaxed) {
+            let text = schreibversuch();
+            let datei = files::write(7, b"x").err().unwrap_or_default();
+            let mut a = knoten("schreiben", None, &[]);
+            a.label = text;
+            let mut b = knoten("datei", None, &[]);
+            b.label = datei;
+            return vec![a, b];
+        }
         if RIESE.load(Ordering::Relaxed) {
             return (0..10_001)
                 .map(|i| knoten(&format!("k{i}"), None, &[]))
@@ -261,6 +304,25 @@ impl Guest for Faelle {
             ui::message(Level::Info, &format!("gelesen: {n}"));
             return;
         }
+        if node == "lesen-schleife" {
+            // Teure Dienste in einer Schleife: die Gutschrift endet an der Obergrenze.
+            for _ in 0..1000 {
+                std::hint::black_box(document::get());
+            }
+            return;
+        }
+        if node == "offen-endlos" {
+            let _ = document::begin("endlos");
+            let _ = document::set(&abschnitt("e"));
+            let mut n: u64 = 0;
+            loop {
+                n = std::hint::black_box(n.wrapping_add(1));
+            }
+        }
+        if node == "schreiben" {
+            ui::message(Level::Info, &format!("schreiben: {}", schreibversuch()));
+            return;
+        }
         let was = match e {
             TreeEvent::Select => "select".to_string(),
             TreeEvent::SetVisible(b) => format!("visible {b}"),
@@ -270,7 +332,10 @@ impl Guest for Faelle {
     }
 
     fn on_model(changed: Vec<u64>) {
-        ui::message(Level::Info, &format!("modell {changed:?}"));
+        ui::message(
+            Level::Info,
+            &format!("modell {changed:?}, schreiben: {}", schreibversuch()),
+        );
     }
 
     fn handle_dialog(id: String, _event: DialogEvent) -> Result<(), String> {
@@ -298,6 +363,12 @@ impl Guest for Faelle {
                 RequestResult::Failed(e) => format!("ergebnis: failed {e}"),
             };
             ui::message(Level::Info, &text);
+            return;
+        }
+        if DIENST_LAST.load(Ordering::Relaxed) {
+            // Kaum Rechenzeit, aber ein langsamer Dienst: zählt nicht zum Zustell-Budget.
+            std::hint::black_box(document::get());
+            rights::request(Right::ModelWrite);
             return;
         }
         if DAUERLAST.load(Ordering::Relaxed) {

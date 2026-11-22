@@ -47,6 +47,10 @@ const TICK: Duration = Duration::from_millis(10);
 const UI_TICKS: u64 = 20;
 /// Frist für Befehle und `init` (5 s).
 const COMMAND_TICKS: u64 = 500;
+/// Höchste Wanduhrzeit eines Oberflächenaufrufs samt Zeit in Programmdiensten.
+const MAX_UI_WALL: Duration = Duration::from_secs(2);
+/// Höchste Wanduhrzeit eines Befehls (auch `init`, `section-upgrade`) samt Zeit in Programmdiensten.
+const MAX_COMMAND_WALL: Duration = Duration::from_secs(30);
 /// Mehr Ausgabe (stdout/stderr) als das merkt sich die Laufzeit zwischen zwei Aufrufen nicht.
 const OUTPUT_CAP: usize = 64 << 10;
 
@@ -85,6 +89,15 @@ impl CallKind {
         match self {
             CallKind::Ui => UI_TICKS,
             CallKind::Command => COMMAND_TICKS,
+        }
+    }
+
+    /// Länger als das dauert ein Aufruf auch mit Zeit in Programmdiensten nicht (Wanduhr): 2 s
+    /// für die Oberfläche, 30 s für Befehle, `init` und `section-upgrade`.
+    pub fn max_wall(self) -> Duration {
+        match self {
+            CallKind::Ui => MAX_UI_WALL,
+            CallKind::Command => MAX_COMMAND_WALL,
         }
     }
 }
@@ -434,8 +447,13 @@ struct State {
     limits: Grenzen,
     /// Start der Instanz (Nullpunkt der Monotonuhr).
     start: std::time::Instant,
-    /// Wann die Frist des laufenden Aufrufs abläuft (für Wartezeiten des Plug-ins).
+    /// Wann die Frist des laufenden Aufrufs abläuft (für Wartezeiten des Plug-ins); um die Zeit in
+    /// Programmdiensten verlängert, aber nie über `hard_deadline` hinaus.
     deadline: std::time::Instant,
+    /// Die feste Obergrenze des laufenden Aufrufs (Beginn plus [`CallKind::max_wall`]).
+    hard_deadline: std::time::Instant,
+    /// Gesamte Zeit in Programmdiensten seit dem Start der Instanz (für das Zustell-Budget).
+    service_time: Duration,
     texts: PluginTexts,
     language: String,
 }
@@ -452,11 +470,22 @@ impl WasiView for State {
 impl State {
     /// Führt einen Aufruf ins Programm aus, dessen Dauer nicht zur Frist zählt: die Frist wird um
     /// die gebrauchte Zeit verlängert (die Epochen-Frist folgt über [`frist_verlaengern`]).
+    /// Die Gutschrift endet an `hard_deadline`: wer teure Dienste in einer Schleife ruft, wird
+    /// dort unterbrochen (eine Zeitüberschreitung).
     fn dienst<T>(&mut self, f: impl FnOnce(&mut dyn HostCalls) -> T) -> T {
         let t = std::time::Instant::now();
         let r = f(&mut *self.host);
-        self.deadline += t.elapsed();
+        let dauer = t.elapsed();
+        self.service_time += dauer;
+        self.deadline = (self.deadline + dauer).min(self.hard_deadline);
         r
+    }
+
+    /// Setzt die Fristen für einen neuen Aufruf der Art `kind`.
+    fn fristen(&mut self, kind: CallKind) {
+        let now = std::time::Instant::now();
+        self.deadline = now + TICK * kind.ticks() as u32;
+        self.hard_deadline = now + kind.max_wall();
     }
 }
 
@@ -705,6 +734,8 @@ impl Engine {
             limits: Grenzen::new(manifest.memory_mb),
             start,
             deadline: start + TICK * CallKind::Command.ticks() as u32,
+            hard_deadline: start + CallKind::Command.max_wall(),
+            service_time: Duration::ZERO,
             texts: PluginTexts::new(languages),
             language: "en".to_string(),
         };
@@ -777,13 +808,19 @@ impl Instance {
             ));
         }
         self.store.set_epoch_deadline(kind.ticks());
-        self.store.data_mut().deadline = std::time::Instant::now() + TICK * kind.ticks() as u32;
+        self.store.data_mut().fristen(kind);
         let result = f(&self.plugin, &mut self.store);
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
             classify(&e, self.store.data().limits.oom)
         })
+    }
+
+    /// Gesamte Zeit, die diese Instanz in Programmdiensten verbracht hat (zählt weder zur Frist noch
+    /// zum Zustell-Budget des Hosts).
+    pub fn service_time(&self) -> Duration {
+        self.store.data().service_time
     }
 
     /// Gibt gesammelte Ausgabe des Plug-ins zeilenweise an `HostCalls::log` weiter.

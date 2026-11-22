@@ -3421,6 +3421,9 @@ Stand nach der Abschluss-Fixwelle (Gesamtprüfung und Task 9 erledigt). Quelle: 
 - Die Details im Reiter Katalog zeigen die neueste Version nur bei installierten Plug-ins oder gefundenen Updates; die neueste Version (und die verlangten Rechte) beim Öffnen der Details aus dem Plug-in-Repo holen.
 - Keine Signaturprüfung; nur HTTPS zu GitHub und, falls das Release eine `.sha256` hat, die Paket-Prüfsumme (nur gegen Übertragungsfehler).
 
+## Plug-ins Etappe 2
+- **Bekannte Lücke: Speicher beim Kopieren aus dem Plug-in vor den Grenzprüfungen.** wasmtime hebt Rückgabewerte und Argumente der Host-Aufrufe vollständig in Host-Werte (`Vec<…>`, `String`), bevor der Host Anzahl und Längen prüfen kann. Jede Zeichenkette wird dabei einzeln kopiert, auch wenn das Plug-in viele Einträge auf denselben Speicher zeigen lässt: Ein Plug-in mit 512 MB Speicher kann so mit wenigen MB eigenem Speicher Gigabytes im Programm anlegen (etwa eine Liste mit Millionen Einträgen, die alle auf denselben 1-MiB-Text zeigen). Betroffen sind die Rückgabe von `tree` (Knoten, Befehle), `ui.open-dialog` (`Dialog`, schon in Vertrag 0.1), die Filter von `ui.choose-file`, `log.write`/`ui.message` (lange Texte) und die Schreibaufrufe `document.set`, `files.write`, `folder.write` (Bytes; dort ist die Kopie höchstens so groß wie der Plug-in-Speicher, die Prüfung auf 64 MiB kommt aber erst danach). Lösungswege: (a) die betroffenen Funktionen mit `WasmList`/`WasmStr` binden (bindgen-Option für die Aufrufe) und Anzahl und Gesamtlänge vor dem Kopieren prüfen; (b) Bytes statt Listen von Zeichenketten übergeben (z. B. Baum und Dialog als ein serialisierter Block mit fester Grenze); (c) ein Speicherzähler je Aufruf, der das Heben abbricht. In Fix-Runde 1 von Task 3 bewusst nicht umgebaut (Ruling).
+
 ## Abweichungen von Fusion (2026-11-21, Zweig `fix/fusion-abweichungen`)
 
 Behoben:

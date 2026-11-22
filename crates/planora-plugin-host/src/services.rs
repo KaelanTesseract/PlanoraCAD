@@ -57,21 +57,26 @@ pub trait HostServices: Send {
     fn document_rollback(&mut self, plugin: &str);
 
     /// Liest die Datei hinter einem Griff aus dem Datei-Dialog (der Host prüft, dass der Griff
-    /// dieser Instanz gehört).
+    /// dieser Instanz gehört). Eine Datei über [`MAX_BYTES`] muss das Programm ablehnen, bevor es
+    /// sie lädt (der Host prüft danach nur noch einmal nach).
     fn files_read(&mut self, plugin: &str, handle: u64) -> Result<Vec<u8>, String>;
     /// Schreibt die Datei hinter einem Griff (höchstens [`MAX_BYTES`]).
     fn files_write(&mut self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String>;
 
-    /// Listet einen Unterordner des freigegebenen Ordners (Pfad vom Host vorgeprüft: relativ,
-    /// ohne `..`; Verweise aus dem Ordner heraus muss das Programm ablehnen).
+    /// Listet einen Unterordner des freigegebenen Ordners. Der Host prüft den Pfad vor (relativ,
+    /// ohne `..`, ohne Windows-Gerätenamen, siehe `check_rel_path`); das Programm muss den Pfad
+    /// trotzdem kanonisieren (Verweise, Junctions auflösen) und prüfen, dass er unter dem Ordner
+    /// bleibt. Mehr als 10 000 Einträge lehnt der Host ab.
     fn folder_list(&mut self, _plugin: &str, _rel: &str) -> Result<Vec<String>, String> {
         Err(unavailable())
     }
-    /// Liest eine Datei im freigegebenen Ordner.
+    /// Liest eine Datei im freigegebenen Ordner (kanonisieren und prüfen wie bei `folder_list`;
+    /// eine Datei über [`MAX_BYTES`] ablehnen, bevor sie geladen wird).
     fn folder_read(&mut self, _plugin: &str, _rel: &str) -> Result<Vec<u8>, String> {
         Err(unavailable())
     }
-    /// Schreibt eine Datei im freigegebenen Ordner (nur mit Schreib-Freigabe).
+    /// Schreibt eine Datei im freigegebenen Ordner (nur mit Schreib-Freigabe; kanonisieren und
+    /// prüfen wie bei `folder_list`).
     fn folder_write(&mut self, _plugin: &str, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
         Err(unavailable())
     }
@@ -102,8 +107,22 @@ pub(crate) fn check_size(len: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Prüft einen Pfad im freigegebenen Ordner: nicht leer, relativ, nur `/` als Trenner, keine
-/// Teile `..`, `.` oder leer, keine Laufwerksangabe und keine Steuerzeichen.
+/// Windows-Gerätenamen, die als Dateiname (auch mit Endung) auf das Gerät statt auf eine Datei
+/// zeigen.
+const DEVICE_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Ist `part` ein Windows-Gerätename (ohne Groß/Klein, auch mit Endung wie `nul.txt`)?
+fn is_device_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).trim_end();
+    DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem))
+}
+
+/// Prüft einen Pfad im freigegebenen Ordner: relativ, nur `/` als Trenner, keine Teile `..`, `.`
+/// oder leer, keine Laufwerksangabe, keine Steuerzeichen, keine Windows-Gerätenamen und kein Teil
+/// mit Punkt oder Leerzeichen am Ende (Windows schneidet sie ab).
 pub(crate) fn check_rel_path(rel: &str) -> Result<(), String> {
     let bad = || Err(tr!("plugin-folder-bad-path", path = rel));
     if rel.len() > MAX_PATH || rel.contains('\\') || rel.contains(':') {
@@ -116,10 +135,15 @@ pub(crate) fn check_rel_path(rel: &str) -> Result<(), String> {
     if rel.is_empty() {
         return Ok(());
     }
-    if rel
-        .split('/')
-        .any(|part| part.is_empty() || part == "." || part == "..")
-    {
+    let bad_part = |part: &str| {
+        part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.ends_with('.')
+            || part.ends_with(' ')
+            || is_device_name(part)
+    };
+    if rel.split('/').any(bad_part) {
         return bad();
     }
     Ok(())
@@ -227,7 +251,15 @@ mod tests {
 
     #[test]
     fn folder_paths_are_relative() {
-        for ok in ["", "a.txt", "unter/a.txt", "a..b"] {
+        for ok in [
+            "",
+            "a.txt",
+            "unter/a.txt",
+            "a..b",
+            "console.txt",
+            "com10",
+            "nul_x",
+        ] {
             assert!(check_rel_path(ok).is_ok(), "{ok}");
         }
         for bad in [
@@ -243,6 +275,15 @@ mod tests {
             "a\\b",
             "\\\\srv\\x",
             "a\nb",
+            "CON",
+            "nul.txt",
+            "Aux.tar.gz",
+            "unter/com1",
+            "LPT9.x",
+            "a.",
+            "a ",
+            "unter./b",
+            "nul .txt",
         ] {
             assert!(check_rel_path(bad).is_err(), "{bad}");
         }
