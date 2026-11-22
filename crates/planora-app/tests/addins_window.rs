@@ -335,9 +335,10 @@ fn install_shows_unavailable_rights() {
         "{}",
         join(&seen)
     );
-    // Nur ein nicht verfügbares Recht: kein Hinweis aufs Nachfragen.
+    // Nur ein nicht verfügbares Recht (`model-write`; `fs-folder` setzt das Programm seit
+    // Etappe 2 um): kein Hinweis aufs Nachfragen.
     let mut pkg = paket("test-faelle");
-    pkg.manifest.rights = [Right::FsFolder].into();
+    pkg.manifest.rights = [Right::ModelWrite].into();
     pkg.manifest.net_hosts.clear();
     h.ws.plugins.offer_install(pkg, None);
     let seen = bild(&mut h, vec![]);
@@ -347,6 +348,18 @@ fn install_shows_unavailable_rights() {
         join(&seen)
     );
     assert!(!has(&seen, "Das Programm fragt beim ersten Gebrauch nach."));
+    // `fs-folder` gilt im Programm als verfügbar (die Dienste bieten es an).
+    let mut pkg = paket("test-faelle");
+    pkg.manifest.rights = [Right::FsFolder].into();
+    pkg.manifest.net_hosts.clear();
+    h.ws.plugins.offer_install(pkg, None);
+    let seen = bild(&mut h, vec![]);
+    assert!(!has(&seen, "in dieser Version noch nicht verfügbar"));
+    assert!(
+        has(&seen, "wird beim ersten Gebrauch gefragt"),
+        "{}",
+        join(&seen)
+    );
 }
 
 #[test]
@@ -403,6 +416,8 @@ fn toggle_off_stops_and_saves() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         }),
         "gleich gespeichert"
     );
@@ -430,6 +445,8 @@ fn revoke_returns_to_ask() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     let mut h = harness(
@@ -476,6 +493,8 @@ fn denied_right_shown() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     let mut h = harness(
@@ -582,6 +601,8 @@ fn window_shows_list_and_details_with_rights() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     let places = orte("fenster", &["beispiel-hallo"], &["test-faelle"]);
@@ -689,6 +710,8 @@ fn netz_erlaubt() -> Config {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     config

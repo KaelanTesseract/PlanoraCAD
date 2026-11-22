@@ -1181,6 +1181,8 @@ fn modellrecht_arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
             author: Some("Dennis Guse".to_string()),
             net_hosts: Vec::new(),
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     let mut ws = Workspace::new(None, config.clone());

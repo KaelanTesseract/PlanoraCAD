@@ -99,7 +99,7 @@ pub(crate) fn unavailable() -> String {
 }
 
 /// Prüft eine Datenmenge gegen [`MAX_BYTES`].
-pub(crate) fn check_size(len: usize) -> Result<(), String> {
+pub fn check_size(len: usize) -> Result<(), String> {
     if len > MAX_BYTES {
         return Err(tr!(
             "plugin-data-too-large",
@@ -125,7 +125,7 @@ fn is_device_name(part: &str) -> bool {
 /// Prüft einen Pfad im freigegebenen Ordner: relativ, nur `/` als Trenner, keine Teile `..`, `.`
 /// oder leer, keine Laufwerksangabe, keine Steuerzeichen, keine Windows-Gerätenamen und kein Teil
 /// mit Punkt oder Leerzeichen am Ende (Windows schneidet sie ab).
-pub(crate) fn check_rel_path(rel: &str) -> Result<(), String> {
+pub fn check_rel_path(rel: &str) -> Result<(), String> {
     let bad = || Err(tr!("plugin-folder-bad-path", path = rel));
     if rel.len() > MAX_PATH || rel.contains('\\') || rel.contains(':') {
         return bad();

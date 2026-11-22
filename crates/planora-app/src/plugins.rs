@@ -22,6 +22,9 @@
 //! beim Start täglich über [`Plugins::auto_check`]); die Prüfung holt nur die Release-Liste. Das
 //! Paket eines Updates wird erst geladen, wenn der Nutzer „Aktualisieren“ öffnet
 //! ([`Plugins::open_update`]); dann zeigt der Dialog die neu verlangten Rechte.
+//!
+//! Etappe 2, Task 8: der Datei-Dialog für Plug-ins und das Ordner-Recht
+//! ([`crate::plugin_files`]); die Nachfrage zu `fs-folder` wählt den Ordner gleich mit.
 
 use crate::app::MenuRequest;
 use crate::diag;
@@ -29,7 +32,8 @@ use crate::jobs::{Job, Poll};
 use crate::plugin_catalog::Catalog;
 use crate::plugin_dialog;
 pub use crate::plugin_dialog::OpenPluginDialog;
-use crate::plugin_prompts::{self, BannerAction, BannerLine, UpdateChoice, UpdateView};
+use crate::plugin_files::{FileRequest, FilesShared, FolderGrant};
+use crate::plugin_prompts::{self, BannerAction, BannerLine, FolderAsk, UpdateChoice, UpdateView};
 pub use crate::plugin_prompts::{InstallChoice, InstallOffer};
 use crate::plugin_repo::{self, Fetched};
 pub use crate::plugin_repo::{RepoFetch, check_downloaded};
@@ -184,6 +188,10 @@ pub struct Plugins {
     fetch_from_catalog: bool,
     /// Die Dokument-Dienste der Plug-ins (gemeinsamer Stand mit dem Host, Ereignisse).
     pub document: crate::plugin_document::PluginDocument,
+    /// Wartende Datei-Dialoge der Plug-ins; gezeigt wird nur der vorderste.
+    pub file_requests: VecDeque<FileRequest>,
+    /// Stand der Nachfrage zu `fs-folder` (gewählter Ordner, Haken „auch schreiben“).
+    pub folder_ask: FolderAsk,
 }
 
 impl Default for Plugins {
@@ -202,7 +210,7 @@ pub fn states_from_config(config: &Config) -> BTreeMap<String, PluginState> {
                 id.clone(),
                 PluginState {
                     enabled: c.enabled,
-                    rights: c.rights.clone(),
+                    rights: rights_with_folder(c),
                     author: c.author.clone(),
                     net_hosts: c.net_hosts.clone(),
                     source: c.source.clone(),
@@ -212,12 +220,54 @@ pub fn states_from_config(config: &Config) -> BTreeMap<String, PluginState> {
         .collect()
 }
 
-/// Schreibt den Zustand des Hosts nach `config.plugins` (Plug-ins mit Vorgabewerten fallen weg).
-pub fn write_states(host: &PluginHost, config: &mut Config) {
+/// Die gespeicherten Rechte eines Plug-ins: ein „erlaubt“ für `fs-folder` gilt nur mit Ordner
+/// (sonst wird wieder gefragt).
+fn rights_with_folder(c: &PluginConfig) -> BTreeMap<String, String> {
+    let mut rights = c.rights.clone();
+    let id = Right::FsFolder.id();
+    if c.folder.is_none() && rights.get(id).is_some_and(|g| g == "allowed") {
+        rights.remove(id);
+    }
+    rights
+}
+
+/// Die Ordner aus der Konfiguration (nur zu einem erlaubten `fs-folder`) in den Stand der Dienste.
+fn load_folders(config: &Config, files: &FilesShared) {
+    for (id, c) in &config.plugins {
+        if let Some(root) = &c.folder
+            && c.rights
+                .get(Right::FsFolder.id())
+                .is_some_and(|g| g == "allowed")
+        {
+            files.set_folder(
+                id,
+                FolderGrant {
+                    root: root.clone(),
+                    write: c.folder_write,
+                    saved: true,
+                },
+            );
+        }
+    }
+}
+
+/// Schreibt den Zustand des Hosts nach `config.plugins` (Plug-ins mit Vorgabewerten fallen weg),
+/// mit dem freigegebenen Ordner, solange `fs-folder` erlaubt ist; ein gespeicherter Ordner ohne
+/// Erlaubnis fällt auch aus `files` weg.
+pub fn write_states(host: &PluginHost, files: &FilesShared, config: &mut Config) {
     config.plugins = host
         .plugin_states()
         .into_iter()
         .map(|(id, s)| {
+            let allowed = s
+                .rights
+                .get(Right::FsFolder.id())
+                .is_some_and(|g| g == "allowed");
+            let grant = files.folder(&id).filter(|g| g.saved);
+            if grant.is_some() && !allowed {
+                files.clear_folder(&id);
+            }
+            let grant = grant.filter(|_| allowed);
             (
                 id,
                 PluginConfig {
@@ -226,6 +276,8 @@ pub fn write_states(host: &PluginHost, config: &mut Config) {
                     author: s.author,
                     net_hosts: s.net_hosts,
                     source: s.source,
+                    folder: grant.as_ref().map(|g| g.root.clone()),
+                    folder_write: grant.is_some_and(|g| g.write),
                 },
             )
         })
@@ -285,6 +337,7 @@ impl Plugins {
             entries.len()
         ));
         let mut plugins = Plugins::with_host(host);
+        load_folders(config, &plugins.document.files);
         plugins.channel = channel_of(config);
         plugins.catalog = Catalog::new(catalog_dir);
         plugins
@@ -332,6 +385,8 @@ impl Plugins {
             catalog: Catalog::new(PathBuf::new()),
             fetch_from_catalog: false,
             document: Default::default(),
+            file_requests: VecDeque::new(),
+            folder_ask: FolderAsk::default(),
         };
         let services = plugins.document.services();
         plugins.host.set_services(Box::new(services));
@@ -420,11 +475,20 @@ impl Plugins {
                 plugin,
                 generation,
                 request,
-                ..
+                mode,
+                filters,
+                suggested,
             } => {
-                // Der Datei-Dialog kommt mit Task 8; bis dahin gilt die Wahl als abgebrochen,
-                // damit das Plug-in nicht ewig wartet.
-                self.host.file_chosen(&plugin, generation, request, None);
+                self.note_generation(&plugin, generation);
+                self.file_requests.push_back(FileRequest::new(
+                    plugin,
+                    generation,
+                    request,
+                    mode,
+                    &filters,
+                    &suggested,
+                    crate::file_chooser::default_dir(),
+                ));
             }
             HostEvent::CloseDialog { plugin, id } => {
                 self.dialogs
@@ -468,7 +532,7 @@ impl Plugins {
                 }
             }
             HostEvent::Changed => {
-                write_states(&self.host, config);
+                write_states(&self.host, &self.document.files, config);
                 return true;
             }
         }
@@ -490,6 +554,10 @@ impl Plugins {
                 .retain(|p| p.plugin != plugin || p.generation >= generation);
             self.net_jobs
                 .retain(|(p, g, _, _)| p != plugin || *g >= generation);
+            self.file_requests
+                .retain(|r| r.plugin != plugin || r.generation >= generation);
+            // Griffe und ein Ordner „Nur diesmal“ gehörten der alten Instanz.
+            self.document.files.forget_instance(plugin);
         }
     }
 
@@ -499,6 +567,8 @@ impl Plugins {
         self.prompts.retain(|p| p.plugin != plugin);
         self.dialogs.retain(|d| d.plugin != plugin);
         self.net_jobs.retain(|(p, ..)| p != plugin);
+        self.file_requests.retain(|r| r.plugin != plugin);
+        self.document.files.forget_instance(plugin);
     }
 
     /// Nachfragen und Dialoge gelten nur für laufende Plug-ins, Aufträge ebenso.
@@ -514,6 +584,7 @@ impl Plugins {
         self.prompts.retain(|p| alive(&p.plugin));
         self.dialogs.retain(|d| alive(&d.plugin));
         self.net_jobs.retain(|(p, ..)| alive(p));
+        self.file_requests.retain(|r| alive(&r.plugin));
     }
 
     /// Fertige Netz-Aufträge an den Host (eine Antwort mit jedem Statuscode ist `Http`).
@@ -538,10 +609,83 @@ impl Plugins {
 
     /// Beantwortet die vorderste Nachfrage (der Host verwirft eine Antwort an eine beendete
     /// Instanz still). Gespeichert wird nach dem `Changed` beim nächsten [`Plugins::update`].
+    ///
+    /// Zu `fs-folder` gilt der Ordner aus [`Plugins::folder_ask`]: ohne gewählten Ordner bleiben
+    /// „Erlauben“ und „Nur diesmal“ ohne Wirkung ([`Plugins::answer_folder`]).
     pub fn answer(&mut self, a: Answer) {
+        if self
+            .prompts
+            .front()
+            .is_some_and(|p| p.right == Right::FsFolder)
+        {
+            let (folder, write) = (self.folder_ask.folder.clone(), self.folder_ask.write);
+            self.answer_folder(a, folder, write);
+            return;
+        }
         if let Some(p) = self.prompts.pop_front() {
             self.host.answer(&p.plugin, p.generation, p.request, a);
         }
+    }
+
+    /// Beantwortet die vorderste Nachfrage zu `fs-folder` mit dem Ordner `folder` und dem Haken
+    /// „auch schreiben“: „Erlauben“ merkt beides für die Konfiguration, „Nur diesmal“ nur für
+    /// diese Instanz, „Ablehnen“ vergisst einen Ordner. Ohne Ordner wirken „Erlauben“ und „Nur
+    /// diesmal“ nicht (die Nachfrage bleibt); ist die vorderste Nachfrage eine andere, nichts.
+    pub fn answer_folder(&mut self, a: Answer, folder: Option<PathBuf>, write: bool) {
+        let Some(p) = self.prompts.front().filter(|p| p.right == Right::FsFolder) else {
+            return;
+        };
+        let files = &self.document.files;
+        match (a, folder) {
+            (Answer::Deny, _) => files.clear_folder(&p.plugin),
+            (_, None) => return,
+            (_, Some(root)) => {
+                let root = std::path::absolute(&root).unwrap_or(root);
+                files.set_folder(
+                    &p.plugin,
+                    FolderGrant {
+                        root,
+                        write,
+                        saved: a == Answer::Allow,
+                    },
+                );
+            }
+        }
+        self.folder_ask = FolderAsk::default();
+        if let Some(p) = self.prompts.pop_front() {
+            self.host.answer(&p.plugin, p.generation, p.request, a);
+        }
+    }
+
+    /// Nimmt die Entscheidung über `right` zurück (beim nächsten Gebrauch wird wieder gefragt);
+    /// bei `fs-folder` fällt auch der Ordner weg. Gespeichert wird nach dem `Changed`.
+    pub fn revoke(&mut self, id: &str, right: Right) {
+        if right == Right::FsFolder {
+            self.document.files.clear_folder(id);
+        }
+        self.host.revoke(id, right);
+    }
+
+    /// Der für `fs-folder` freigegebene Ordner des Plug-ins `id` (gespeichert oder „Nur
+    /// diesmal“).
+    pub fn folder_grant(&self, id: &str) -> Option<FolderGrant> {
+        self.document.files.folder(id)
+    }
+
+    /// Der vorderste wartende Datei-Dialog.
+    pub fn file_request(&self) -> Option<&FileRequest> {
+        self.file_requests.front()
+    }
+
+    /// Beendet den vordersten Datei-Dialog: mit einer Datei bekommt das Plug-in einen neuen Griff
+    /// (`file(griff)`), ohne `cancelled`.
+    pub fn finish_file(&mut self, path: Option<PathBuf>) {
+        let Some(r) = self.file_requests.pop_front() else {
+            return;
+        };
+        let handle = path.map(|p| self.document.files.register(&r.plugin, p, r.mode));
+        self.host
+            .file_chosen(&r.plugin, r.generation, r.request, handle);
     }
 
     /// Startet ein Plug-in neu; seine Nachfragen, Dialoge, Aufträge und seine Zeile der
@@ -620,12 +764,20 @@ impl Plugins {
             .iter()
             .map(|&r| (r, carried.state(r)))
             .collect();
+        let available = package
+            .manifest
+            .rights
+            .iter()
+            .copied()
+            .filter(|&r| self.host.right_available(r))
+            .collect();
         self.install = Some(InstallOffer {
             package,
             source,
             replaces,
             grants,
             provenance,
+            available,
         });
     }
 
@@ -671,13 +823,14 @@ impl Plugins {
         if fresh {
             config.plugins.remove(&id);
             self.host.forget_state(&id);
+            self.document.files.clear_folder(&id);
         }
         self.forget(&id);
         self.host.rescan(&states_from_config(config));
         if !fresh {
             self.host.replaced(&id, old.as_ref());
         }
-        write_states(&self.host, config);
+        write_states(&self.host, &self.document.files, config);
         self.drop_update(&id);
         self.refresh_provenance();
         true
@@ -695,6 +848,7 @@ impl Plugins {
         }
         config.plugins.remove(id);
         self.host.forget_state(id);
+        self.document.files.clear_folder(id);
         self.forget(id);
         self.banners.retain(|b| b.plugin != id);
         self.host.rescan(&states_from_config(config));
@@ -1128,7 +1282,13 @@ impl Plugins {
     /// `true`, wenn sich `config.plugins` geändert hat.
     /// `prompt_open`: eine Rückfrage des Arbeitsbereichs ist offen, „Installieren“ ist solange
     /// gesperrt (eine wartende „Entfernen“-Rückfrage träfe sonst das gerade installierte).
-    pub fn frame(&mut self, ctx: &egui::Context, config: &mut Config, prompt_open: bool) -> bool {
+    pub fn frame(
+        &mut self,
+        ctx: &egui::Context,
+        config: &mut Config,
+        prompt_open: bool,
+        places: &mut crate::places::Places,
+    ) -> bool {
         self.channel = channel_of(config);
         let mut changed = self.update(config) | std::mem::take(&mut self.config_dirty);
         let mut acted = changed || !self.messages.is_empty();
@@ -1163,11 +1323,29 @@ impl Plugins {
                 }
             }
         }
-        if let Some(p) = self.prompts.front() {
+        if let Some(p) = self.prompts.front().cloned() {
             let name = self.plugin_name(&p.plugin);
             let hosts = self.net_hosts(&p.plugin);
-            if let Some(a) = plugin_prompts::show_ask(ctx, &name, p.right, &hosts) {
+            let answer = if p.right == Right::FsFolder {
+                let key = (p.plugin.clone(), p.generation, p.request);
+                if self.folder_ask.key.as_ref() != Some(&key) {
+                    self.folder_ask = FolderAsk::for_request(key);
+                }
+                plugin_prompts::show_ask_folder(ctx, &name, &mut self.folder_ask, places)
+            } else {
+                plugin_prompts::show_ask(ctx, &name, p.right, &hosts)
+            };
+            if let Some(a) = answer {
                 self.answer(a);
+                acted = true;
+            }
+        } else if !self.file_requests.is_empty() {
+            // Der Datei-Dialog erst ohne offene Nachfrage (beide sind feste Fenster in der Mitte).
+            let name = self.plugin_name(&self.file_requests[0].plugin);
+            let r = &mut self.file_requests[0];
+            let title = r.title(&name);
+            if let Some(path) = plugin_prompts::show_file_request(ctx, &title, r, places) {
+                self.finish_file(path);
                 acted = true;
             }
         }
@@ -1288,7 +1466,12 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     crate::plugin_document::sync(ws);
     model_pick_before(ws);
     let prompt_open = ws.prompt.is_some();
-    if ws.plugins.frame(ctx, &mut ws.config, prompt_open) {
+    let mut places = ws.places();
+    let changed = ws
+        .plugins
+        .frame(ctx, &mut ws.config, prompt_open, &mut places);
+    ws.save_places(places);
+    if changed {
         ws.plugins_pending = true;
         ws.try_persist_config();
     }
@@ -1451,7 +1634,7 @@ pub fn run_keys(ws: &mut Workspace, ids: &[String]) {
 /// steht ein Hinweis in [`Plugins::note`] (der Stand gilt für die Sitzung und kommt mit dem
 /// nächsten gelungenen Schreiben in die Datei).
 pub fn persist(ws: &mut Workspace) -> bool {
-    write_states(&ws.plugins.host, &mut ws.config);
+    write_states(&ws.plugins.host, &ws.plugins.document.files, &mut ws.config);
     ws.plugins_pending = true;
     let written = ws.try_persist_config();
     if !written {

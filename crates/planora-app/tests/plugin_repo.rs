@@ -512,6 +512,8 @@ fn installiert_010(name: &str, owner: &str) -> H {
             author: Some("Dennis Guse".to_string()),
             net_hosts: Vec::new(),
             source: Some(link(owner)),
+            folder: None,
+            folder_write: false,
         },
     );
     let h = harness(

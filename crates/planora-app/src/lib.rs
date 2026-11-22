@@ -62,6 +62,7 @@ pub mod plane_grip;
 pub mod plugin_catalog;
 pub mod plugin_dialog;
 pub mod plugin_document;
+pub mod plugin_files;
 pub mod plugin_prompts;
 pub mod plugin_repo;
 pub mod plugin_tree;

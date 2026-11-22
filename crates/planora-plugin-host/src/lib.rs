@@ -469,6 +469,12 @@ struct Mailbox {
     /// Der laufende Aufruf darf nur lesen (`tree`, `section-upgrade`, `on-document`, `on-model`,
     /// `on-tree(select)`): kein `document.begin/set/remove/commit`, kein `files.write`/`folder.write`.
     read_only: bool,
+    /// Rechte, für die „Nur diesmal“ gewählt wurde: gelten für die synchronen Dienste
+    /// (`folder.*`, `model.*`) bis zum Ende dieser Instanz, werden nie gespeichert.
+    once: BTreeSet<Right>,
+    /// Rechte, die der Nutzer in dieser Instanz zurückgenommen hat: die Dienste melden dann
+    /// „Recht zurückgenommen“ statt „nicht erteilt“ (bis zur nächsten Antwort).
+    revoked: BTreeSet<Right>,
 }
 
 /// Darf ein Aufruf das Dokument und Dateien ändern?
@@ -525,6 +531,8 @@ impl Mailbox {
             file_open: None,
             handles: std::collections::VecDeque::new(),
             read_only: false,
+            once: BTreeSet::new(),
+            revoked: BTreeSet::new(),
         }
     }
 
@@ -550,10 +558,24 @@ impl Mailbox {
             .decide_with(&self.manifest.rights, right, self.available(right))
     }
 
-    /// Fehler, wenn `right` nicht erteilt ist.
+    /// Darf die Instanz `right` jetzt nutzen? Dauerhaft erlaubt oder, solange nichts
+    /// gespeichert ist, in dieser Instanz „Nur diesmal“ erlaubt.
+    fn allowed(&self, right: Right) -> bool {
+        match self.decide(right) {
+            Some(Grant::Allowed) => true,
+            Some(Grant::Denied) => false,
+            None => self.once.contains(&right),
+        }
+    }
+
+    /// Fehler, wenn `right` nicht erteilt ist („zurückgenommen“, wenn der Nutzer es in dieser
+    /// Instanz zurückgenommen hat).
     fn require(&self, right: Right) -> Result<(), String> {
-        if self.decide(right) == Some(Grant::Allowed) {
+        if self.allowed(right) {
             return Ok(());
+        }
+        if self.revoked.contains(&right) {
+            return Err(tr!("plugin-right-revoked", right = right.id()));
         }
         Err(tr!("plugin-right-missing", right = right.id()))
     }
@@ -784,7 +806,7 @@ impl HostCalls for Recorder {
 
     fn right_granted(&self, r: runtime::Right) -> bool {
         let mb = lock(&self.0);
-        mb.decide(right_from_wit(r)) == Some(Grant::Allowed)
+        mb.allowed(right_from_wit(r))
     }
 
     fn net_get(&mut self, url: &str) -> Result<u64, String> {
@@ -1617,6 +1639,13 @@ impl PluginHost {
         };
         self.entries[i].rights.answer(right, a);
         mb.rights = self.entries[i].rights.clone();
+        mb.revoked.remove(&right);
+        // `net` fragt je Abruf neu; „Nur diesmal“ gilt dort nur für die wartenden Abrufe.
+        if a == Answer::Once && right != Right::Net {
+            mb.once.insert(right);
+        } else {
+            mb.once.remove(&right);
+        }
         if a != Answer::Once {
             self.outbox.push(HostEvent::Changed);
         }
@@ -1635,7 +1664,10 @@ impl PluginHost {
         };
         self.entries[i].rights.revoke(right);
         if let Some(mb) = &self.slots[i].mailbox {
-            lock(mb).rights = self.entries[i].rights.clone();
+            let mut mb = lock(mb);
+            mb.rights = self.entries[i].rights.clone();
+            mb.once.remove(&right);
+            mb.revoked.insert(right);
         }
         self.outbox.push(HostEvent::Changed);
     }
@@ -1650,7 +1682,9 @@ impl PluginHost {
             self.entries[i].rights = Rights::default();
             self.slots[i].enabled = true;
             if let Some(mb) = &self.slots[i].mailbox {
-                lock(mb).rights = Rights::default();
+                let mut mb = lock(mb);
+                mb.rights = Rights::default();
+                mb.once.clear();
             }
         }
         self.outbox.push(HostEvent::Changed);

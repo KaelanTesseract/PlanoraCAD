@@ -32,6 +32,7 @@ use planora_feature::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData, Snapshot,
 };
 use planora_i18n::tr;
+use planora_plugin_host::manifest::Right;
 use planora_plugin_host::runtime::{DocumentEvent, Section};
 use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,6 +88,9 @@ pub struct PluginDocument {
     seen_tab: Option<u64>,
     /// Zwischenspeicher der Baumknoten je (Tab, Plug-in) ([`crate::plugin_tree`]).
     pub tree: crate::plugin_tree::PluginTree,
+    /// Griffe aus dem Datei-Dialog und freigegebene Ordner ([`crate::plugin_files`]), geteilt mit
+    /// den Diensten.
+    pub files: crate::plugin_files::FilesShared,
 }
 
 impl PluginDocument {
@@ -94,6 +98,7 @@ impl PluginDocument {
     pub fn services(&self) -> DocServices {
         DocServices {
             shared: self.shared.clone(),
+            files: self.files.clone(),
         }
     }
 
@@ -107,6 +112,7 @@ impl PluginDocument {
 /// Die Dienste des Programms für die Plug-ins (beim Host).
 pub struct DocServices {
     shared: Arc<Mutex<Bridge>>,
+    files: crate::plugin_files::FilesShared,
 }
 
 /// Der Abschnitt als Wert für das Plug-in; ein beschädigter ist keiner.
@@ -168,6 +174,11 @@ impl Bridge {
 }
 
 impl HostServices for DocServices {
+    /// `fs-folder` setzt das Programm um ([`crate::plugin_files`]); `model-read` folgt.
+    fn offers(&self, right: Right) -> bool {
+        right == Right::FsFolder
+    }
+
     fn document_get(&mut self, plugin: &str) -> Option<Section> {
         let b = lock(&self.shared);
         let active = b.active.as_ref()?;
@@ -266,13 +277,24 @@ impl HostServices for DocServices {
         lock(&self.shared).open.remove(plugin);
     }
 
-    fn files_read(&mut self, _plugin: &str, _handle: u64) -> Result<Vec<u8>, String> {
-        // Dateien aus dem Datei-Dialog folgen mit Task 8.
-        Err(tr!("plugin-service-unavailable"))
+    fn files_read(&mut self, plugin: &str, handle: u64) -> Result<Vec<u8>, String> {
+        self.files.read(plugin, handle)
     }
 
-    fn files_write(&mut self, _plugin: &str, _handle: u64, _bytes: &[u8]) -> Result<(), String> {
-        Err(tr!("plugin-service-unavailable"))
+    fn files_write(&mut self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.files.write(plugin, handle, bytes)
+    }
+
+    fn folder_list(&mut self, plugin: &str, rel: &str) -> Result<Vec<String>, String> {
+        self.files.folder_list(plugin, rel)
+    }
+
+    fn folder_read(&mut self, plugin: &str, rel: &str) -> Result<Vec<u8>, String> {
+        self.files.folder_read(plugin, rel)
+    }
+
+    fn folder_write(&mut self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.files.folder_write(plugin, rel, bytes)
     }
 }
 

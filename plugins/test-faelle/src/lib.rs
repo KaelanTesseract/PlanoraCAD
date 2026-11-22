@@ -16,12 +16,12 @@ use planora::plugin::types::{
     Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level,
     NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Unit,
 };
-use planora::plugin::{document, files, model, net, rights, ui};
+use planora::plugin::{document, files, folder, model, net, rights, ui};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 27] = [
+const BEFEHLE: [&str; 34] = [
     "endlos",
     "speicher",
     "panik",
@@ -49,6 +49,13 @@ const BEFEHLE: [&str; 27] = [
     "baum-plus",
     "baum-gross",
     "bausteine",
+    "speichern",
+    "griff-eins",
+    "ordner-recht",
+    "ordner-lesen",
+    "ordner-schreiben",
+    "ordner-ausbruch",
+    "ordner-verweis",
 ];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
@@ -61,6 +68,17 @@ static MELDEN: AtomicBool = AtomicBool::new(false);
 static BAUM_SCHREIBT: AtomicBool = AtomicBool::new(false);
 /// `dienst-last` lief: jedes `on-result` liest das Dokument und fragt wieder ein Recht an.
 static DIENST_LAST: AtomicBool = AtomicBool::new(false);
+
+/// `speichern` lief: `on-result` schreibt in die gewählte Datei und meldet das Ergebnis.
+static SPEICHERN: AtomicBool = AtomicBool::new(false);
+
+/// Ergebnis eines Ordner-Aufrufs als kurzer Text: `ok` oder der Fehler.
+fn kurz<T>(r: Result<T, String>) -> String {
+    match r {
+        Ok(_) => "ok".into(),
+        Err(e) => e,
+    }
+}
 
 /// `baum-plus` lief: `tree` zeigt den Zähler des Abschnitts (ohne Abschnitt keinen Knoten).
 static ZAEHLER: AtomicBool = AtomicBool::new(false);
@@ -317,6 +335,53 @@ impl Guest for Faelle {
                 Ok(())
             }
             "fremder-griff" => files::read(7).map(|_| ()),
+            "speichern" => {
+                SPEICHERN.store(true, Ordering::Relaxed);
+                ui::choose_file(
+                    FileMode::Save,
+                    &[FileFilter {
+                        label_key: "text-dateien".into(),
+                        extensions: vec!["txt".into()],
+                    }],
+                    "b.txt",
+                );
+                Ok(())
+            }
+            "griff-eins" => {
+                let bytes = files::read(1)?;
+                ui::message(Level::Info, &format!("datei 1: {} Bytes", bytes.len()));
+                Ok(())
+            }
+            "ordner-recht" => {
+                MELDEN.store(true, Ordering::Relaxed);
+                rights::request(Right::FsFolder);
+                Ok(())
+            }
+            "ordner-lesen" => {
+                let namen = folder::list("")?;
+                let bytes = folder::read("a.txt")?;
+                ui::message(
+                    Level::Info,
+                    &format!("ordner: {} a.txt: {} Bytes", namen.join(","), bytes.len()),
+                );
+                Ok(())
+            }
+            "ordner-schreiben" => {
+                folder::write("neu.txt", b"neu")?;
+                ui::message(Level::Info, "geschrieben");
+                Ok(())
+            }
+            "ordner-ausbruch" => folder::read("../geheim.txt").map(|_| ()),
+            "ordner-verweis" => {
+                let lesen = kurz(folder::read("verweis/geheim.txt"));
+                let liste = kurz(folder::list("verweis"));
+                let schreiben = kurz(folder::write("verweis/neu.txt", b"x"));
+                ui::message(
+                    Level::Info,
+                    &format!("verweis: {lesen} | {liste} | {schreiben}"),
+                );
+                Ok(())
+            }
             "baum-schreibt" => {
                 BAUM_SCHREIBT.store(true, Ordering::Relaxed);
                 Ok(())
@@ -517,6 +582,16 @@ impl Guest for Faelle {
     }
 
     fn on_result(_id: u64, result: RequestResult) {
+        if SPEICHERN.load(Ordering::Relaxed)
+            && let RequestResult::File(h) = result
+        {
+            let text = match files::write(h, b"gespeichert") {
+                Ok(()) => format!("gespeichert {h}: ok"),
+                Err(e) => format!("gespeichert {h}: {e}"),
+            };
+            ui::message(Level::Info, &text);
+            return;
+        }
         if MELDEN.load(Ordering::Relaxed) {
             let text = match result {
                 RequestResult::Granted => "ergebnis: granted".to_string(),

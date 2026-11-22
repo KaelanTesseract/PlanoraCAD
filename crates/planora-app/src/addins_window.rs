@@ -396,7 +396,7 @@ impl AddinsWindow {
                 app_plugins::persist(ws);
             }
             Action::Revoke(id, right) => {
-                ws.plugins.host.revoke(&id, right);
+                ws.plugins.revoke(&id, right);
                 app_plugins::persist(ws);
             }
             Action::Remove(id) => {
@@ -678,6 +678,24 @@ fn show_details(
                                 actions.push(Action::Revoke(e.id.clone(), r));
                             }
                         });
+                        if r == Right::FsFolder
+                            && let Some(g) = plugins.folder_grant(&e.id)
+                        {
+                            ui.indent(("planora_addins_folder", &e.id), |ui| {
+                                ui.add(
+                                    egui::Label::new(tr!(
+                                        "plugin-folder-granted",
+                                        path = display_path(&g.root)
+                                    ))
+                                    .wrap(),
+                                );
+                                ui.weak(if g.write {
+                                    tr!("plugin-folder-access-write")
+                                } else {
+                                    tr!("plugin-folder-access-read")
+                                });
+                            });
+                        }
                     }
                 }
                 if let Some(source) = plugins.source_link(&e.id) {
