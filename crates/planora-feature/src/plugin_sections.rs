@@ -209,8 +209,8 @@ impl Document {
 
 impl Document {
     /// Entfernt den Abschnitt auch dann, wenn er beschädigt oder gesperrt ist: der Befehl
-    /// „Daten entfernen …“ des Nutzers für Daten eines fehlenden Plug-ins (frühere Versionen
-    /// behalten sie). Eine unbekannte Kennung ändert nichts.
+    /// „Daten entfernen …“ des Nutzers für Daten eines fehlenden Plug-ins oder beschädigte Daten eines installierten Plug-ins
+    /// (frühere Versionen behalten sie). Eine unbekannte Kennung ändert nichts.
     pub fn discard_plugin_section(&mut self, id: &str) {
         if self.plugin_sections.remove(id).is_some() {
             self.drawing_edits += 1;

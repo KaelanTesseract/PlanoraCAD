@@ -7,7 +7,8 @@
 //! Plug-ins ändert, nach einem Tab-Wechsel, nach Öffnen und Schließen, nach Start oder
 //! Neustart des Plug-ins und nach Auge oder Befehl am Knoten), nie in jedem Bild. Ein Plug-in,
 //! das nicht (mehr) läuft, verliert seine Knoten; der graue Knoten bleibt den nicht
-//! installierten Plug-ins ([`crate::plugin_document::tree_nodes`]).
+//! installierten Plug-ins und den beschädigten Daten eines installierten Plug-ins
+//! ([`crate::plugin_document::tree_nodes`]).
 
 use crate::plugin_document::{
     NodeCommand, PluginTreeNode, installed_entry, publish, removable, tree_nodes,
@@ -40,7 +41,8 @@ struct Fetched {
 struct BuildKey {
     tab: u64,
     version: u64,
-    missing: Vec<(String, u64)>,
+    /// Kennung, Größe des Abschnitts und ob das Plug-in installiert ist (Beschriftung des Knotens).
+    missing: Vec<(String, u64, bool)>,
     language: String,
 }
 
@@ -159,10 +161,16 @@ pub fn refresh(ws: &mut Workspace) {
     }
     let sections = ws.active_tab().state.document.plugin_sections();
     // Graue Knoten: Daten fehlender Plug-ins und beschädigte Daten installierter.
-    let missing: Vec<(String, u64)> = sections
+    let missing: Vec<(String, u64, bool)> = sections
         .iter()
         .filter(|(id, s)| removable(&ws.plugins.host, id, s))
-        .map(|(id, s)| (id.clone(), s.len()))
+        .map(|(id, s)| {
+            (
+                id.clone(),
+                s.len(),
+                installed_entry(&ws.plugins.host, id).is_some(),
+            )
+        })
         .collect();
     let key = BuildKey {
         tab,

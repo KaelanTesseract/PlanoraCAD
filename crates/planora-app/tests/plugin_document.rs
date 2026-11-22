@@ -723,6 +723,46 @@ fn damaged_data_of_an_installed_plugin_can_be_removed() {
     assert_eq!(damaged(&ws), Some(true));
 }
 
+/// Der graue Knoten eines nicht laufenden Plug-ins wird neu gebaut, wenn es installiert oder
+/// entfernt wird: „(Daten beschädigt)“ wird zu „(nicht installiert)“, ohne dass sich sonst etwas
+/// am Baum ändert.
+#[test]
+fn grey_node_follows_install_state_of_a_stopped_plugin() {
+    let (mut ws, ctx, _root) = arbeitsbereich("grau-installiert", None);
+    let doc = dokument_mit(&mut ws, FAELLE, 1, b"Daten");
+    let dir = ws.library.as_ref().unwrap().document_dir(&doc).unwrap();
+    let name = planora_project::plugin_blobs::file_name(&PluginSection::hash_of(b"Daten"));
+    std::fs::write(
+        dir.join(planora_project::plugin_blobs::BLOB_DIR)
+            .join(&name),
+        b"kaputt",
+    )
+    .unwrap();
+    open_node(&mut ws, &doc);
+    hinweis(&mut ws);
+    bild(&mut ws, &ctx);
+    assert_eq!(missing_nodes(&ws)[0].label, "Test-Fälle (Daten beschädigt)");
+    // Das Plug-in fällt aus: es läuft nicht mehr, ist aber noch installiert.
+    plugin_document::run_command(&mut ws, FAELLE, "panik");
+    for _ in 0..3 {
+        bild(&mut ws, &ctx);
+    }
+    assert!(
+        matches!(state(&ws), EntryState::Failed(_)),
+        "{:?}",
+        state(&ws)
+    );
+    assert_eq!(missing_nodes(&ws)[0].label, "Test-Fälle (Daten beschädigt)");
+    // Deinstallieren: nichts am Baum außer dem Installationsstand ändert sich.
+    assert!(ws.plugins.remove(FAELLE, &mut ws.config));
+    for _ in 0..3 {
+        bild(&mut ws, &ctx);
+    }
+    let nodes = missing_nodes(&ws);
+    assert_eq!(nodes.len(), 1, "{nodes:?}");
+    assert_eq!(nodes[0].label, format!("{FAELLE} (nicht installiert)"));
+}
+
 const HALLO: &str = "planora.beispiel-hallo";
 
 /// Die Texte der Baumknoten von `plugin` im aktiven Tab (ohne Wurzel).

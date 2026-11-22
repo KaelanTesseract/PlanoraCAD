@@ -386,7 +386,8 @@ impl DocTab {
     /// Übernimmt die Änderung eines Plug-ins an seinem Abschnitt (`None`: entfernen) als genau
     /// einen Rückgängig-Schritt namens `label`. Eine offene Änderung wird vorher ihr eigener
     /// Schritt. `force` entfernt auch beschädigte oder gesperrte Abschnitte („Daten entfernen …“
-    /// für ein fehlendes Plug-in). Bei Fehler bleibt das Dokument unverändert.
+    /// für ein fehlendes Plug-in oder beschädigte Daten eines installierten Plug-ins). Bei Fehler
+    /// bleibt das Dokument unverändert.
     pub(crate) fn apply_plugin_change(
         &mut self,
         plugin: &str,

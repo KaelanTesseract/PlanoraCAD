@@ -644,6 +644,8 @@ pub fn remove_data(ws: &mut Workspace, tab: u64, id: &str) {
     if let Err(e) = t.apply_plugin_change(id, None, label, true) {
         t.state.message = Some(e);
     }
+    // Der Baum hängt vom Abschnitt ab: neu abfragen (wie in `apply_commits`).
+    ws.plugins.document.tree.invalidate(tab, id);
     publish(ws);
 }
 
