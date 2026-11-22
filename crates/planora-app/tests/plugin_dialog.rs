@@ -112,6 +112,7 @@ fn dialog_bild(
     let env = DialogEnv {
         scope: &scope,
         model_read: false,
+        sketch_open: false,
     };
     bild_mit(ctx, d, events, &env)
 }
@@ -509,6 +510,7 @@ fn number_with_unit_and_formula() {
             let env = DialogEnv {
                 scope: &scope,
                 model_read: false,
+                sketch_open: false,
             };
             let mut d = dialog_mit(vec![feld(
                 "breite",
@@ -882,6 +884,7 @@ fn pick_sketch_returns_id() {
         let env = DialogEnv {
             scope: &scope,
             model_read: true,
+            sketch_open: false,
         };
         let mut d = skizzen_feld();
         bild_mit(&ctx, &mut d, vec![], &env);
@@ -1156,8 +1159,8 @@ impl planora_plugin_host::HostServices for NurModell {
 }
 
 /// Arbeitsbereich mit Test-Fälle, dem `model-read` erteilt ist (Manifest, gespeicherte Antwort,
-/// Dienste, die es anbieten); darin ein Dialog mit einem Skizzen-Wahlfeld, der gerade wählt.
-fn waehlender_arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
+/// Dienste, die es anbieten); darin ein Dialog mit einem Skizzen-Wahlfeld (wählt noch nicht).
+fn modellrecht_arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
     let p = orte(name, &["test-faelle"]);
     let toml = p.user.join(FAELLE).join("plugin.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
@@ -1208,8 +1211,15 @@ fn waehlender_arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
     );
     let mut d = skizzen_feld();
     d.plugin = FAELLE.into();
-    d.picking = Some("skizze".into());
     ws.plugins.dialogs.push(d);
+    bild(&mut ws, &ctx, vec![]);
+    (ws, ctx)
+}
+
+/// Wie [`modellrecht_arbeitsbereich`], der Dialog wählt schon.
+fn waehlender_arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
+    let (mut ws, ctx) = modellrecht_arbeitsbereich(name);
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
     bild(&mut ws, &ctx, vec![]);
     bild(&mut ws, &ctx, vec![]);
     assert_eq!(ws.plugins.dialogs[0].picking.as_deref(), Some("skizze"));
@@ -1218,6 +1228,99 @@ fn waehlender_arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
         "Wahlmodus läuft"
     );
     (ws, ctx)
+}
+
+/// Beginnt „Im Modell wählen“, enden die übrigen Wahlmodi des Tabs wie mit Esc.
+#[test]
+fn plugin_pick_start_ends_other_picks() {
+    let (mut ws, ctx) = modellrecht_arbeitsbereich("neuester-modus");
+    // „Skizze extrudieren“ mit Profilwahl läuft.
+    let tab = ws.active_tab_mut();
+    let s = &mut tab.state;
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(10.0, 10.0))
+        .unwrap();
+    s.close_sketch();
+    tab.dialog = Some(planora_app::create_dialog::CreateDialog::extrude_sketch(
+        &tab.state, id,
+    ));
+    tab.state.profile_pick = Some(planora_app::state::ProfilePick {
+        sketch: id,
+        selected: vec![0],
+        hover: Vec::new(),
+        clicked: None,
+    });
+    bild(&mut ws, &ctx, vec![]);
+    assert!(ws.active_tab().state.profile_pick.is_some(), "läuft weiter");
+    // Das Plug-in beginnt zu wählen: Die Profilwahl endet samt Fenster.
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.dialogs[0].picking.as_deref(), Some("skizze"));
+    let tab = ws.active_tab();
+    assert!(tab.state.model_pick.is_some(), "Plug-in wählt");
+    assert!(tab.state.profile_pick.is_none(), "Profilwahl zu Ende");
+    assert!(tab.dialog.is_none(), "„Skizze extrudieren“ abgebrochen");
+
+    // Ebenso „Skizze erstellen“ (Wahl der Skizzenebene).
+    ws.plugins.dialogs[0].cancel_pick();
+    bild(&mut ws, &ctx, vec![]);
+    ws.active_tab_mut().state.start_create_sketch().unwrap();
+    assert!(ws.active_tab().state.pending_pick.is_some());
+    bild(&mut ws, &ctx, vec![]);
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    assert!(ws.active_tab().state.pending_pick.is_none());
+    assert!(ws.active_tab().state.model_pick.is_some());
+    assert_eq!(ws.plugins.dialogs[0].picking.as_deref(), Some("skizze"));
+}
+
+/// Bei offener Skizze ist der Wahlknopf gesperrt und nennt den Grund.
+#[test]
+fn pick_disabled_while_sketch_open() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let scope = ParamScope::default();
+        let env = DialogEnv {
+            scope: &scope,
+            model_read: true,
+            sketch_open: true,
+        };
+        let mut d = skizzen_feld();
+        bild_mit(&ctx, &mut d, vec![], &env);
+        let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+        assert!(
+            find(&seen, "Erst die Skizze beenden.").is_some(),
+            "{}",
+            join(&seen)
+        );
+        let knopf = mitte(&seen, &planora_i18n::tr!("plugin-pick-select"));
+        assert_eq!(klick_mit(&ctx, &mut d, knopf, &env), vec![]);
+        assert_eq!(d.picking, None);
+    });
+    // Im Arbeitsbereich: offene Skizze im aktiven Tab ⇒ kein Wahlmodus.
+    let (mut ws, ctx) = modellrecht_arbeitsbereich("skizze-offen");
+    let s = &mut ws.active_tab_mut().state;
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.dialogs[0].picking, None);
+    assert!(ws.active_tab().state.model_pick.is_none());
+    assert!(
+        ws.active_tab().state.sketch_session.is_some(),
+        "Skizze bleibt offen"
+    );
 }
 
 /// Ein anderer Befehl beendet „Im Modell wählen“ ohne Ereignis; der Klick in die Ansicht geht
@@ -1245,7 +1348,10 @@ fn another_command_ends_the_plugin_pick() {
     ansicht_klick(&ansicht, s, Pos2::new(960.0, 540.0));
     assert!(s.pending_pick.is_none(), "Wahl beendet");
     assert!(s.sketch_session.is_some(), "Skizze offen: {:?}", s.message);
-    // Das Plug-in kann wieder wählen: Ein neuer Wahlmodus beginnt mit dem jetzigen Stand.
+    // Nach dem Beenden der Skizze kann das Plug-in wieder wählen (bei offener Skizze ist der
+    // Knopf gesperrt).
+    ws.active_tab_mut().state.close_sketch();
+    bild(&mut ws, &ctx, vec![]);
     ws.plugins.dialogs[0].picking = Some("skizze".into());
     bild(&mut ws, &ctx, vec![]);
     bild(&mut ws, &ctx, vec![]);
@@ -1273,6 +1379,7 @@ fn pick_toggle_survives_two_runs_per_frame() {
         let env = DialogEnv {
             scope: &scope,
             model_read: true,
+            sketch_open: false,
         };
         let mut d = skizzen_feld();
         let rect = Rect::from_min_size(Pos2::new(100.0, 100.0), vec2(400.0, 200.0));

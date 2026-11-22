@@ -49,6 +49,8 @@ pub struct DialogEnv<'a> {
     pub scope: &'a ParamScope,
     /// Hat das Plug-in das Recht `model-read`? Nur dann geht „Im Modell wählen“.
     pub model_read: bool,
+    /// Ist im aktiven Tab eine Skizze offen? Dann ist „Im Modell wählen“ gesperrt.
+    pub sketch_open: bool,
 }
 
 /// Ein offener Dialog eines Plug-ins mit den Werten seiner Felder.
@@ -262,8 +264,8 @@ pub fn show(
     texts: &dyn Fn(&str) -> String,
     env: &DialogEnv<'_>,
 ) -> Option<DialogEvent> {
-    // Ohne Recht (etwa gerade zurückgenommen) kein Wahlmodus.
-    if !env.model_read {
+    // Ohne Recht (etwa gerade zurückgenommen) oder bei offener Skizze kein Wahlmodus.
+    if !env.model_read || env.sketch_open {
         d.picking = None;
     }
     d.begin_frame();
@@ -566,14 +568,23 @@ fn field(
                 tr!("plugin-pick-one")
             };
             ui.vertical(|ui| {
-                let r = ui
-                    .add_enabled(env.model_read, egui::Button::selectable(active, text))
-                    .on_disabled_hover_text(tr!("plugin-pick-needs-right"));
+                let why = if !env.model_read {
+                    Some(tr!("plugin-pick-needs-right"))
+                } else if env.sketch_open {
+                    Some(tr!("plugin-pick-finish-sketch"))
+                } else {
+                    None
+                };
+                let r = ui.add_enabled(why.is_none(), egui::Button::selectable(active, text));
+                let r = match &why {
+                    Some(why) => r.on_disabled_hover_text(why.as_str()),
+                    None => r,
+                };
                 if r.clicked() {
                     *picking = if active { None } else { Some(id.to_string()) };
                 }
-                if !env.model_read {
-                    ui.label(egui::RichText::new(tr!("plugin-pick-needs-right")).weak());
+                if let Some(why) = why {
+                    ui.label(egui::RichText::new(why).weak());
                 } else if picking.as_deref() == Some(id) {
                     let hint = match kind {
                         PickKind::Sketch => tr!("plugin-pick-sketch-hint"),

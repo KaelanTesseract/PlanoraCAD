@@ -131,6 +131,8 @@ pub struct Plugins {
     /// Parameter des aktiven Dokuments für die Formeln der Dialoge (legt [`show`] in jedem Bild
     /// mit offenem Dialog bereit).
     pub dialog_scope: planora_feature::ParamScope,
+    /// Im aktiven Tab ist eine Skizze offen: „Im Modell wählen“ ist dann gesperrt.
+    pub sketch_open: bool,
     pub net_jobs: Vec<NetJob>,
     pub banners: Vec<FailureBanner>,
     /// Der Netzweg (Vorgabe [`default_fetch`]).
@@ -304,6 +306,7 @@ impl Plugins {
             prompts: VecDeque::new(),
             dialogs: Vec::new(),
             dialog_scope: planora_feature::ParamScope::default(),
+            sketch_open: false,
             net_jobs: Vec::new(),
             banners: Vec::new(),
             fetch: default_fetch,
@@ -1063,6 +1066,7 @@ impl Plugins {
             let env = plugin_dialog::DialogEnv {
                 scope: &self.dialog_scope,
                 model_read: host.granted(&plugin, Right::ModelRead),
+                sketch_open: self.sketch_open,
             };
             if let Some(ev) = plugin_dialog::show(ctx, d, &texts, &env) {
                 events.push((d.plugin.clone(), d.spec.id.clone(), ev));
@@ -1320,6 +1324,36 @@ pub fn other_modes(tab: &crate::workspace::DocTab) -> OtherModes {
     }
 }
 
+/// Beginnt „Im Modell wählen“, enden die übrigen Wahlmodi des Tabs wie mit Esc: „Skizze
+/// erstellen“/„Skizzenebene neu festlegen“, die Profilwahl (mit ihrem Fenster „Extrudieren“,
+/// „Drehen“ oder „Bearbeiten“), das Auswahlfeld eines Ebenen-Fensters (mit dem Fenster) und
+/// „Kalibrieren“. Eine offene Skizze bleibt; dann ist der Wahlknopf ohnehin gesperrt.
+fn end_other_picks(tab: &mut crate::workspace::DocTab) {
+    tab.state.cancel_pending_pick();
+    if tab.state.profile_pick.take().is_some() {
+        if tab
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.profile_choice().is_some())
+        {
+            tab.dialog = None;
+        }
+        if tab
+            .feature_dialog
+            .as_ref()
+            .is_some_and(crate::feature_dialog::FeatureDialog::picks_profiles)
+        {
+            tab.feature_dialog = None;
+        }
+    }
+    if tab.state.plane_pick.take().is_some() {
+        tab.plane_dialog = None;
+    }
+    if tab.state.calibrate.is_some() {
+        tab.state.cancel_calibrate();
+    }
+}
+
 /// Beendet „Im Modell wählen“ ohne Ergebnis: in allen Dialogen und allen Tabs.
 fn end_model_pick(ws: &mut Workspace) {
     for d in &mut ws.plugins.dialogs {
@@ -1362,6 +1396,7 @@ fn model_pick_before(ws: &mut Workspace) {
     if !ws.plugins.dialogs.is_empty() {
         ws.plugins.dialog_scope = ws.active_tab().state.document.param_scope();
     }
+    ws.plugins.sketch_open = ws.active_tab().state.sketch_session.is_some();
 }
 
 /// Nach den Dialogen: Wählt ein Dialog im Modell, steht der Wahlmodus im aktiven Tab (bei
@@ -1371,12 +1406,13 @@ fn model_pick_after(ws: &mut Workspace) {
     match ws.plugins.pick_kind().map(|k| k == PickKind::Profile) {
         None => end_model_pick(ws),
         Some(profile) => {
-            let others = other_modes(ws.active_tab());
-            let state = &mut ws.active_tab_mut().state;
-            if state.model_pick.as_ref().map(|p| p.profile) != Some(profile) {
+            let tab = ws.active_tab_mut();
+            if tab.state.model_pick.as_ref().map(|p| p.profile) != Some(profile) {
+                // Der neueste Wahlmodus gewinnt: die übrigen enden wie mit Esc.
+                end_other_picks(tab);
                 let mut pick = ModelPick::new(profile);
-                pick.others = others;
-                state.model_pick = Some(pick);
+                pick.others = other_modes(tab);
+                tab.state.model_pick = Some(pick);
             }
         }
     }

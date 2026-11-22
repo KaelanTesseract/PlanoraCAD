@@ -3945,6 +3945,7 @@ plugin-dialog-bad-group = Die Gruppe nennt das Feld „{ $id }“, das es nicht 
 plugin-pick-select = Auswählen
 plugin-pick-one = 1 ausgewählt
 plugin-pick-needs-right = Braucht das Recht „Modell lesen“.
+plugin-pick-finish-sketch = Erst die Skizze beenden.
 plugin-pick-sketch-hint = Skizze in der Ansicht wählen (Esc bricht ab).
 plugin-pick-profile-hint = Profil in der Ansicht wählen (Esc bricht ab).
 plugin-tree-too-many-nodes = Der Baum hat zu viele Knoten (höchstens { $max }).
