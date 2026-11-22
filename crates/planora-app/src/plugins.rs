@@ -174,6 +174,8 @@ pub struct Plugins {
     pub catalog: Catalog,
     /// Das laufende „Holen“ geht auf einen Eintrag des Katalogs ([`Plugins::install_from_catalog`]).
     fetch_from_catalog: bool,
+    /// Die Dokument-Dienste der Plug-ins (gemeinsamer Stand mit dem Host, Ereignisse).
+    pub document: crate::plugin_document::PluginDocument,
 }
 
 impl Default for Plugins {
@@ -319,7 +321,10 @@ impl Plugins {
             config_dirty: false,
             catalog: Catalog::new(PathBuf::new()),
             fetch_from_catalog: false,
+            document: Default::default(),
         };
+        let services = plugins.document.services();
+        plugins.host.set_services(Box::new(services));
         plugins.refresh_provenance();
         plugins
     }
@@ -1219,11 +1224,15 @@ impl Plugins {
 /// aktiven Tabs (der Arbeitsbereich hat immer einen), geänderter Zustand wird gleich gespeichert
 /// ([`Workspace::try_persist_config`]; misslingt das, später mit dem nächsten Schreiben).
 pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
+    // Dokument-Dienste: vorher den aktiven Tab bereitlegen und Ereignisse zustellen, danach die
+    // übernommenen `commit`s als Schritte anlegen (crate::plugin_document).
+    crate::plugin_document::sync(ws);
     let prompt_open = ws.prompt.is_some();
     if ws.plugins.frame(ctx, &mut ws.config, prompt_open) {
         ws.plugins_pending = true;
         ws.try_persist_config();
     }
+    crate::plugin_document::sync(ws);
     if let Some(last) = ws.plugins.take_messages().pop() {
         ws.active_tab_mut().state.message = Some(last);
     }

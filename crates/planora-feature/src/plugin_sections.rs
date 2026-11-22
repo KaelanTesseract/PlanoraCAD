@@ -112,7 +112,6 @@ impl PluginSection {
     }
 }
 
-/// Prüft die Grenzen für eine ganze Tabelle (beim Bauen aus einem Bild).
 /// Prüft die Grenzen für eine ganze Tabelle (beim Bauen aus einem Bild). Es zählen nur
 /// geladene Bytes: Die Größe eines beschädigten Abschnitts stammt aus der Datei und ist nicht
 /// vertrauenswürdig; sie darf das Laden nie verhindern.
@@ -199,6 +198,17 @@ impl Document {
                 self.drawing_edits += 1;
                 Ok(())
             }
+        }
+    }
+}
+
+impl Document {
+    /// Entfernt den Abschnitt auch dann, wenn er beschädigt oder gesperrt ist: der Befehl
+    /// „Daten entfernen …“ des Nutzers für Daten eines fehlenden Plug-ins (frühere Versionen
+    /// behalten sie). Eine unbekannte Kennung ändert nichts.
+    pub fn discard_plugin_section(&mut self, id: &str) {
+        if self.plugin_sections.remove(id).is_some() {
+            self.drawing_edits += 1;
         }
     }
 }

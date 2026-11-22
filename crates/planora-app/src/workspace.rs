@@ -7,7 +7,7 @@ use crate::create_dialog::CreateDialog;
 use crate::drawing_dialog::NewDrawingDialog;
 use crate::export_dialog::ExportDialog;
 use crate::feature_dialog::FeatureDialog;
-use crate::history::{History, Tracker, snapshot_bytes};
+use crate::history::{History, Tracker, snapshot_bytes, step_bytes};
 use crate::import_dialog::ImportDialog;
 use crate::insert::canvas_dialog::CanvasDialog;
 use crate::insert::dxf_dialog::DxfDialog;
@@ -19,18 +19,25 @@ use crate::plane_dialog::PlaneDialog;
 use crate::state::{AppState, redo_failed, undo_failed};
 use crate::step_import_dialog::StepImportDialog;
 use crate::undo_labels::describe_change;
-use planora_feature::{FeatureId, Snapshot};
+use planora_feature::{FeatureId, PluginSection, Snapshot};
 use planora_i18n::tr;
+use planora_plugin_host::runtime::DocumentEvent;
 use planora_project::config::{
     Config, PendingUpdate, THEME_DARK, THEME_LIGHT, WindowState, clamp_panel_transparency,
 };
-use planora_project::docstore::{Autosave, DocStore, DocumentInfo, LockMode, peek, read_version};
+use planora_project::docstore::{
+    Autosave, DocStore, DocumentInfo, LockMode, peek, read_version_noted,
+};
 use planora_project::fsutil::validate_name;
 use planora_project::library::{DOCUMENT_SUFFIX, Library, NodePath};
 use planora_project::{ProjectError, Result as ProjectResult};
 use planora_update::{Channel, Version};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+/// Die Plug-in-Abschnitte eines Dokuments (Kennung → Abschnitt).
+type PluginSections = BTreeMap<String, std::sync::Arc<PluginSection>>;
 
 /// Abstand der Autosicherungen geänderter Dokumente.
 pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(120);
@@ -142,6 +149,9 @@ pub struct DocTab {
     /// nach dem Laden und nach jedem Zurückladen, denn geladene Texte sind nicht gesetzt.
     /// Erledigt [`DocTab::apply_fonts`], sobald die Liste da ist.
     reshape_due: bool,
+    /// Plug-ins, deren Abschnitt Rückgängig oder Wiederholen geändert hat; der Arbeitsbereich
+    /// meldet es ihnen (`changed-by-undo`, [`crate::plugin_document::sync`]) und leert die Liste.
+    pub(crate) plugin_undone: BTreeSet<String>,
 }
 
 impl DocTab {
@@ -178,6 +188,7 @@ impl DocTab {
             autosave_written: false,
             last_autosave: Instant::now(),
             reshape_due: true,
+            plugin_undone: BTreeSet::new(),
         }
     }
 
@@ -356,8 +367,65 @@ impl DocTab {
         };
         let label = name(self);
         crate::diag::step(&crate::diag::in_english(|| name(self)));
-        let bytes = snapshot_bytes(&after);
+        let bytes = step_bytes(self.history.current(), &after);
         self.history.record(after, bytes, label);
+    }
+
+    /// Warum ein Plug-in das Dokument dieses Tabs gerade nicht ändern darf (`None`: es darf):
+    /// alte Version, Export schreibt, ein Wahlmodus läuft oder eine Skizze ist offen (deren
+    /// Verlauf hat dann Vorrang, R10).
+    pub(crate) fn plugin_block(&self) -> Option<String> {
+        self.history_locked()
+            .or_else(|| self.in_sketch().then(|| tr!("plugin-doc-sketch-open")))
+    }
+
+    /// Übernimmt die Änderung eines Plug-ins an seinem Abschnitt (`None`: entfernen) als genau
+    /// einen Rückgängig-Schritt namens `label`. Eine offene Änderung wird vorher ihr eigener
+    /// Schritt. `force` entfernt auch beschädigte oder gesperrte Abschnitte („Daten entfernen …“
+    /// für ein fehlendes Plug-in). Bei Fehler bleibt das Dokument unverändert.
+    pub(crate) fn apply_plugin_change(
+        &mut self,
+        plugin: &str,
+        section: Option<PluginSection>,
+        label: String,
+        force: bool,
+    ) -> Result<(), String> {
+        if let Some(why) = self.plugin_block() {
+            return Err(why);
+        }
+        self.observe_history(false);
+        let doc = &mut self.state.document;
+        match section {
+            Some(s) => doc
+                .set_plugin_section(plugin, s)
+                .map_err(|e| e.to_string())?,
+            None if force => doc.discard_plugin_section(plugin),
+            None => doc
+                .remove_plugin_section(plugin)
+                .map_err(|e| e.to_string())?,
+        }
+        self.tracker.reset(self.state.document.edit_count());
+        self.state.undo_label_hint = None;
+        let after = self.state.snapshot();
+        if after.same_content(self.history.current()) {
+            return Ok(());
+        }
+        crate::diag::step(&label);
+        let bytes = step_bytes(self.history.current(), &after);
+        self.history.record(after, bytes, label);
+        Ok(())
+    }
+
+    /// Merkt die Plug-ins, deren Abschnitt sich zwischen `before` und dem jetzigen Stand
+    /// unterscheidet (nach Rückgängig oder Wiederholen).
+    fn note_plugin_changes(&mut self, before: &PluginSections) {
+        let now = self.state.document.plugin_sections();
+        let ids = before.keys().chain(now.keys());
+        let changed: Vec<String> = ids
+            .filter(|id| before.get(*id) != now.get(*id))
+            .cloned()
+            .collect();
+        self.plugin_undone.extend(changed);
     }
 
     /// Eine Änderung, die noch kein Schritt ist und sich vom letzten Schritt unterscheidet (sie
@@ -476,9 +544,11 @@ impl DocTab {
         let Some(target) = self.history.peek_undo().cloned() else {
             return Err(nothing_to_undo());
         };
+        let before = self.state.document.plugin_sections().clone();
         match self.state.restore_document(target) {
             Ok(_) => {
                 self.history.commit_undo();
+                self.note_plugin_changes(&before);
                 self.after_jump();
                 Ok(())
             }
@@ -507,9 +577,11 @@ impl DocTab {
         let Some(target) = self.history.peek_redo().cloned() else {
             return Err(nothing_to_redo());
         };
+        let before = self.state.document.plugin_sections().clone();
         match self.state.restore_document(target) {
             Ok(_) => {
                 self.history.commit_redo();
+                self.note_plugin_changes(&before);
                 self.after_jump();
                 Ok(())
             }
@@ -805,6 +877,12 @@ pub enum Prompt {
         id: String,
         name: String,
     },
+    /// „Daten entfernen …“ am Knoten eines fehlenden Plug-ins: Tab, Kennung und Größe in Bytes.
+    RemovePluginData {
+        tab: u64,
+        id: String,
+        size: u64,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -999,6 +1077,8 @@ impl Workspace {
     pub fn activate(&mut self, i: usize) {
         if i < self.tabs.len() {
             self.active = i;
+            // Plug-ins lesen ab jetzt den Abschnitt dieses Tabs.
+            crate::plugin_document::publish(self);
         }
     }
 
@@ -1049,6 +1129,8 @@ impl Workspace {
         } else if self.active > i || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
         }
+        self.plugins.document.queue(DocumentEvent::Closed);
+        crate::plugin_document::publish(self);
     }
 
     /// Hebt ein offenes Autosicherungs-Angebot wieder als Prompt hervor, wenn gerade keiner
@@ -1328,9 +1410,14 @@ impl Workspace {
                 tr!("project-no-readable-version"),
             )
         })?;
-        let (snapshot, plugin_notes) = store.load_version_noted(v)?;
+        let (mut snapshot, mut notes) = store.load_version_noted(v)?;
+        // Vor dem Verlauf (Spec): ältere Plug-in-Daten umstellen, fehlende Plug-ins nennen.
+        let upgraded = crate::plugin_document::prepare_sections(
+            &mut self.plugins.host,
+            &mut snapshot,
+            &mut notes,
+        );
         let state = AppState::from_snapshot(snapshot).map_err(ProjectError::Invalid)?;
-        let mut notes = plugin_notes;
         if !report.orphans.is_empty() {
             notes.push(tr!(
                 "project-note-orphans",
@@ -1372,8 +1459,13 @@ impl Workspace {
         tab.based_on = Some(v);
         tab.pending_autosave = autosave;
         tab.keep_autosave = keep_autosave;
+        if upgraded {
+            // Umgestellte Plug-in-Daten: Speichern schriebe etwas anderes als die Datei.
+            tab.history.forget_saved();
+        }
         crate::diag::info(&format!("Opened: {} (version {v})", display_name(path)));
         let i = self.push_tab(tab);
+        self.plugins.document.queue(DocumentEvent::Opened);
         // ein schon stehender Prompt (z. B. das Angebot eines anderen Dokuments) bleibt;
         // `refresh_prompts` bietet diese Sicherung danach an
         if offered && self.prompt.is_none() {
@@ -1400,7 +1492,9 @@ impl Workspace {
         let Some(a) = self.tabs[i].pending_autosave.take() else {
             return;
         };
-        match AppState::from_snapshot(a.snapshot) {
+        let (mut snapshot, mut notes) = (a.snapshot, a.plugin_notes);
+        crate::plugin_document::prepare_sections(&mut self.plugins.host, &mut snapshot, &mut notes);
+        match AppState::from_snapshot(snapshot) {
             Ok(mut state) => {
                 state.dark = self.tabs[i].state.dark;
                 state.rebuild_scene();
@@ -1409,6 +1503,13 @@ impl Workspace {
                 t.based_on = a.based_on.or(t.based_on);
                 // gilt als geändert gegenüber dem gespeicherten Stand, bis gespeichert wird
                 t.history.forget_saved();
+                if !notes.is_empty() {
+                    t.state.message = Some(notes.join(
+                        "
+",
+                    ));
+                }
+                self.plugins.document.queue(DocumentEvent::Opened);
             }
             Err(e) => {
                 // Datei unangetastet lassen
@@ -1452,14 +1553,21 @@ impl Workspace {
             .as_ref()
             .ok_or_else(|| ProjectError::Invalid(no_root()))?;
         let dir = lib.document_dir(path)?;
-        let snapshot = match self
+        let (mut snapshot, mut notes) = match self
             .tab_for_path(path)
             .and_then(|i| self.tabs[i].store.as_ref())
         {
-            Some(store) => store.load_version(n)?,
-            None => read_version(&dir, n)?,
+            Some(store) => store.load_version_noted(n)?,
+            None => read_version_noted(&dir, n)?,
         };
+        crate::plugin_document::prepare_sections(&mut self.plugins.host, &mut snapshot, &mut notes);
         let mut state = AppState::from_snapshot(snapshot).map_err(ProjectError::Invalid)?;
+        if !notes.is_empty() {
+            state.message = Some(notes.join(
+                "
+",
+            ));
+        }
         state.dark = self.active_tab().state.dark;
         state.rebuild_scene();
         let id = self.tab_id();
@@ -1471,6 +1579,7 @@ impl Workspace {
         tab.state.share_text_memory(&self.text_memory);
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
+        self.plugins.document.queue(DocumentEvent::Opened);
         Ok(self.active)
     }
 
@@ -1547,15 +1656,31 @@ impl Workspace {
             .map(|v| v.branch.clone())
             .unwrap_or_else(|| store.info().active_branch.clone());
         let new = store.restore(n, &branch).map_err(err)?;
-        let snapshot = store.load_version(new).map_err(err)?;
+        let (mut snapshot, mut notes) = store.load_version_noted(new).map_err(err)?;
+        let upgraded = crate::plugin_document::prepare_sections(
+            &mut self.plugins.host,
+            &mut snapshot,
+            &mut notes,
+        );
+        let tab = &mut self.tabs[target];
         let mut state = AppState::from_snapshot(snapshot)?;
         state.dark = tab.state.dark;
         state.rebuild_scene();
         tab.replace_state(state);
         tab.based_on = Some(new);
         tab.mark_clean();
+        if upgraded {
+            tab.history.forget_saved();
+        }
+        if !notes.is_empty() {
+            tab.state.message = Some(notes.join(
+                "
+",
+            ));
+        }
         self.active = target;
         self.content_revision += 1;
+        self.plugins.document.queue(DocumentEvent::Opened);
         Ok(())
     }
 

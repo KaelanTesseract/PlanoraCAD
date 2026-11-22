@@ -2300,7 +2300,10 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
     // Plug-ins: „Verwalten …“ und die Befehle der laufenden Plug-ins (crate::plugins).
     icons::submenu(ui, tr!("menu-file-addins"), |ui| {
         let manage = ws.prompt.is_none();
+        // Ein Befehl liest den aktiven Tab; sein `commit` wird gleich danach ein Schritt.
+        crate::plugin_document::publish(ws);
         let r = ws.plugins.addins_menu(ui, manage);
+        crate::plugin_document::apply_commits(ws);
         if r != MenuRequest::None {
             request = r;
         }

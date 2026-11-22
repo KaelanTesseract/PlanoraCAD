@@ -326,6 +326,12 @@ pub struct AppState {
     /// erkennt (etwa „Kalibrieren“, das sonst wie „Leinwand bearbeiten“ aussähe). Gilt nur für
     /// genau den nächsten Schritt.
     pub undo_label_hint: Option<fn() -> String>,
+    /// Knoten der Plug-ins im Modellbrowser (vom Arbeitsbereich je Bild aufgefrischt,
+    /// [`crate::plugin_document::sync`]); Task 4: graue Knoten fehlender Plug-ins.
+    pub plugin_nodes: Vec<crate::plugin_document::PluginTreeNode>,
+    /// Rechtsklick „Daten entfernen …“ auf einem Plug-in-Knoten (Kennung); der Arbeitsbereich
+    /// macht daraus die Rückfrage.
+    pub plugin_data_request: Option<String>,
     /// Die Parametertabelle hat sich geändert (Skizzen 11b, Parameter im Text): Der Tab setzt
     /// seine Texte im nächsten Bild neu ([`crate::workspace::DocTab::apply_fonts`]).
     pub(crate) texts_due: bool,
@@ -813,6 +819,8 @@ impl AppState {
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,
+            plugin_nodes: Vec::new(),
+            plugin_data_request: None,
             texts_due: false,
             insert_dialog_open: false,
             insert_preview: None,

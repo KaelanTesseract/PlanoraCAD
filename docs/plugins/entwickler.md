@@ -46,6 +46,7 @@ description = "Beispiel-Plug-in: öffnet einen Dialog und sagt Hallo."
 # rights = ["net"]              # optional
 # net-hosts = ["example.org"]   # nur zusammen mit dem Recht "net"
 # memory-mb = 256               # optional
+# document-schema = 1           # optional, Schema der Daten im Dokument (ab 0.2)
 ```
 
 | Feld | Pflicht | Regel |
@@ -60,6 +61,7 @@ description = "Beispiel-Plug-in: öffnet einen Dialog und sagt Hallo."
 | `rights` | nein | Liste aus `net`, `fs-folder`, `model-read`, `model-write` |
 | `net-hosts` | nur mit `net` | Rechnernamen, die das Plug-in abrufen darf (nur der Name, ohne `https://`, Pfad oder Port; keine IP-Adressen, auch nicht als Zahl wie `2130706433` oder `0x7f000001`) |
 | `memory-mb` | nein | Arbeitsspeicher für das ganze Plug-in, 1 bis 2048, Standard 512 |
+| `document-schema` | nein | Schema der Daten, die das Plug-in im Dokument ablegt (`document.set`). Älteres Schema im Dokument: beim Öffnen `section-upgrade`; neueres oder gescheitertes Umstellen: Abschnitt nur lesbar. Ohne Angabe prüft das Programm das Schema nicht |
 
 `net` ohne `net-hosts` und `net-hosts` ohne `net` werden abgelehnt. Die Rechte hier beschreiben, was das Plug-in braucht; erteilt werden sie erst vom Nutzer (siehe unten).
 

@@ -17,9 +17,12 @@
 
 use planora_drawing::Drawing;
 use planora_drawing::model::{Balloon, ViewSpec};
-use planora_feature::{FeatureKind, Parameter, SketchFeature, Snapshot, SnapshotFeature};
+use planora_feature::{
+    FeatureKind, Parameter, PluginSection, SectionData, SketchFeature, Snapshot, SnapshotFeature,
+};
 use std::collections::VecDeque;
 use std::mem::size_of;
+use std::sync::Arc;
 
 /// Höchstzahl der Schritte je Verlauf.
 pub const MAX_STEPS: usize = 100;
@@ -249,10 +252,15 @@ impl Tracker {
 /// Geschätzter Platz einer Formel (Eintrag der Nebentabelle) außer ihrem Text.
 const FORMULA_BYTES: usize = 32;
 
+/// Geschätzter Platz eines Plug-in-Abschnitts außer seinen Bytes (Eintrag, Kennung, Hash).
+const SECTION_BYTES: usize = 128;
+
 /// Geschätzte Größe eines Zustandsbildes. Netze und STEP-Formen (`Snapshot::step_shapes`, Text
 /// samt gebautem Körper) zählen nicht: Alle Bilder teilen dieselben `Arc`, ein Bild kostet je
 /// STEP-Körper nur sein Feature. Parameter zählen
-/// mit Name, Formel und Kommentar, Formeln (Feature und Skizze) mit ihrem Text.
+/// mit Name, Formel und Kommentar, Formeln (Feature und Skizze) mit ihrem Text. Plug-in-Abschnitte
+/// zählen mit ihren geladenen Bytes (bis zu 64 MiB je Abschnitt); zwischen zwei Schritten
+/// geteilte Abschnitte zählt [`step_bytes`] nur einmal.
 pub fn snapshot_bytes(s: &Snapshot) -> usize {
     let mut total = size_of::<Snapshot>();
     for p in &s.parameters {
@@ -267,7 +275,38 @@ pub fn snapshot_bytes(s: &Snapshot) -> usize {
     for d in &s.drawings {
         total += drawing_bytes(d);
     }
-    total + s.parts_overrides.len() * 256
+    total
+        + s.parts_overrides.len() * 256
+        + s.plugin_sections
+            .iter()
+            .map(|(id, p)| section_bytes(id, p))
+            .sum::<usize>()
+}
+
+/// Größe eines neuen Schritts `after` nach dem Bild `before`: wie [`snapshot_bytes`], doch ein
+/// Plug-in-Abschnitt, den beide Bilder teilen (derselbe `Arc`), zählt nur bei `before`. So
+/// kostet jeder Abschnitt im Verlauf einmal, gleich wie viele Schritte ihn behalten.
+pub fn step_bytes(before: &Snapshot, after: &Snapshot) -> usize {
+    let shared: usize = after
+        .plugin_sections
+        .iter()
+        .filter(|(id, p)| {
+            before
+                .plugin_sections
+                .get(*id)
+                .is_some_and(|b| Arc::ptr_eq(b, p))
+        })
+        .map(|(id, p)| section_bytes(id, p) - SECTION_BYTES - id.len())
+        .sum();
+    snapshot_bytes(after) - shared
+}
+
+fn section_bytes(id: &str, p: &PluginSection) -> usize {
+    let data = match &p.data {
+        SectionData::Loaded { bytes, .. } => bytes.len(),
+        SectionData::Damaged { file, hash_hex, .. } => file.len() + hash_hex.len(),
+    };
+    SECTION_BYTES + id.len() + data
 }
 
 /// Geschätzte Größe eines Skizzenentwurfs (Eintrag im Skizzenverlauf, R10), samt Formeln.

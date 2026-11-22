@@ -1,0 +1,477 @@
+//! Plug-ins Etappe 2, Task 4: Plug-in-Abschnitte im laufenden Programm. Ein `commit` ist genau
+//! ein Rückgängig-Schritt mit dem Text des Plug-ins, Rückgängig meldet `changed-by-undo`, die
+//! Dienste lesen das aktive Tab, ein Tab-Wechsel lässt `commit` scheitern, fehlende Plug-ins
+//! bekommen Hinweis und grauen Knoten, ältere Daten werden vor dem Verlauf umgestellt.
+//!
+//! Das Test-Plug-in `test-faelle` wird in Temp-Fundorte installiert; Konfiguration und
+//! Projektverzeichnis liegen in Temp (nie in AppData).
+
+mod common;
+
+use egui::{Pos2, Rect, vec2};
+use planora_app::plugin_document::{self, PluginTreeNode};
+use planora_app::plugins::{self, Plugins};
+use planora_app::project_actions::{ProjectsUi, create_project, open_node};
+use planora_app::workspace::{Prompt, Workspace};
+use planora_app::{browser, fonts, theme};
+use planora_feature::{PluginSection, SectionData};
+use planora_plugin_host::package::Package;
+use planora_plugin_host::places::{self as plugin_places, Places};
+use planora_plugin_host::runtime::Section;
+use planora_plugin_host::{EntryState, HostServices};
+use planora_project::config::Config;
+use planora_project::docstore::{DocStore, LockMode};
+use planora_project::library::{Library, NodePath};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const FAELLE: &str = "planora.test-faelle";
+
+/// Fundorte in Temp mit `test-faelle`; `schema` schreibt `document-schema` in sein Manifest.
+fn orte(root: &Path, schema: Option<u32>) -> Places {
+    let p = Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    };
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/test-faelle.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    plugin_places::install(&p, &pkg, None).unwrap();
+    if let Some(n) = schema {
+        let manifest = std::fs::read_dir(&p.user)
+            .unwrap()
+            .map(|e| e.unwrap().path().join("plugin.toml"))
+            .find(|m| m.is_file())
+            .unwrap();
+        let mut text = std::fs::read_to_string(&manifest).unwrap();
+        text.push_str(&format!("document-schema = {n}\n"));
+        std::fs::write(&manifest, text).unwrap();
+    }
+    p
+}
+
+/// Arbeitsbereich mit Projektverzeichnis und Konfiguration in Temp und laufendem `test-faelle`.
+fn arbeitsbereich(name: &str, schema: Option<u32>) -> (Workspace, egui::Context, PathBuf) {
+    planora_i18n::set_global(planora_i18n::german());
+    let root = common::temp_root(&format!("planora-plugdoc-{name}"));
+    let mut ws = Workspace::new(
+        Some(Library::open(&root.join("projekte")).unwrap()),
+        Config::default(),
+    );
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    ws.config_path = root.join("cfg").join("config.json");
+    ws.plugins = Plugins::new(orte(&root.join("plugins"), schema), &ws.config);
+    ws.plugins.host.set_language("de");
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    theme::apply(&ctx, true);
+    warten(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    (ws, ctx, root)
+}
+
+fn state(ws: &Workspace) -> EntryState {
+    ws.plugins
+        .host
+        .entries()
+        .iter()
+        .find(|e| e.id == FAELLE)
+        .unwrap()
+        .state
+        .clone()
+}
+
+/// Ein Bild der Plug-ins ([`plugins::show`]).
+fn bild(ws: &mut Workspace, ctx: &egui::Context) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| plugins::show(ui.ctx(), ws));
+    out.drop_without_applying_deltas();
+}
+
+/// Bilder, bis kein Plug-in mehr lädt (höchstens 60 s).
+fn warten(ws: &mut Workspace, ctx: &egui::Context) {
+    let start = Instant::now();
+    loop {
+        bild(ws, ctx);
+        let busy = ws
+            .plugins
+            .host
+            .entries()
+            .iter()
+            .any(|e| e.state == EntryState::Loading);
+        if !busy {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Einige Bilder; die Meldungen der Plug-ins landen in der Statuszeile des aktiven Tabs.
+fn meldungen(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        ws.active_tab_mut().state.message = None;
+        bild(ws, ctx);
+        seen.extend(ws.active_tab().state.message.clone());
+    }
+    seen
+}
+
+/// Der Abschnitt von `id` im aktiven Tab (Schema, Bytes).
+fn abschnitt(ws: &Workspace, id: &str) -> Option<(u32, Vec<u8>)> {
+    let s = ws.active_tab().state.document.plugin_section(id)?.clone();
+    match &s.data {
+        SectionData::Loaded { bytes, .. } => Some((s.schema, bytes.to_vec())),
+        SectionData::Damaged { .. } => panic!("beschädigt"),
+    }
+}
+
+/// Ein gespeichertes Dokument „Teil“, dessen neueste Version den Abschnitt `id` hat; der Tab
+/// ist wieder zu.
+fn dokument_mit(ws: &mut Workspace, id: &str, schema: u32, bytes: &[u8]) -> NodePath {
+    let mut st = ProjectsUi::default();
+    let p = create_project(ws, &mut st, "P").unwrap();
+    let doc = ws.save_as(&p, "Teil", "").unwrap();
+    ws.close_tab(ws.tab_for_path(&doc).unwrap());
+    let dir = ws.library.as_ref().unwrap().document_dir(&doc).unwrap();
+    let (mut store, _) = DocStore::open(&dir, LockMode::Acquire).unwrap();
+    let mut snap = store.load_version(1).unwrap();
+    snap.plugin_sections.insert(
+        id.into(),
+        Arc::new(PluginSection::new(schema, bytes.to_vec())),
+    );
+    store.save(None, &snap, "", None).unwrap();
+    doc
+}
+
+fn hinweis(ws: &mut Workspace) -> String {
+    match ws.prompt.take() {
+        Some(Prompt::Notice(m)) => m,
+        other => panic!("Hinweis erwartet, war {other:?}"),
+    }
+}
+
+#[test]
+fn commit_is_one_undo_step_with_label() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("commit", None);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    // Zwei `set` in einer Transaktion: ein Schritt mit dem letzten Stand.
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    let tab = ws.active_tab();
+    assert_eq!(tab.history().undo_len(), 1);
+    assert_eq!(tab.undo_label().as_deref(), Some("Schritt"));
+    assert!(tab.is_dirty());
+    // `commit` ohne Änderung: kein Schritt.
+    plugin_document::run_command(&mut ws, FAELLE, "leer-commit");
+    assert_eq!(ws.active_tab().history().undo_len(), 1);
+    // Offen gelassene Transaktion: zurückgerollt, nichts geändert.
+    plugin_document::run_command(&mut ws, FAELLE, "offen");
+    assert_eq!(ws.active_tab().history().undo_len(), 1);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+}
+
+#[test]
+fn undo_memory_counts_sections_once() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("speicher", None);
+    let empty = ws.active_tab().history().bytes();
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    let with = ws.active_tab().history().bytes();
+    assert!(with > empty, "der Abschnitt zählt ({empty} → {with})");
+    // Ein weiterer Schritt, der den Abschnitt behält, zählt ihn nicht noch einmal.
+    let big = PluginSection::new(1, vec![7; 1 << 20]);
+    let tab = ws.active_tab_mut();
+    tab.state
+        .document
+        .set_plugin_section("de.gross", big)
+        .unwrap();
+    tab.observe_history(false);
+    let one = tab.history().bytes();
+    tab.state
+        .document
+        .set_plugin_section(FAELLE, PluginSection::new(1, b"c".to_vec()))
+        .unwrap();
+    tab.observe_history(false);
+    let two = tab.history().bytes();
+    assert!(
+        one - with >= 1 << 20,
+        "neuer Abschnitt zählt mit seinen Bytes"
+    );
+    assert!(
+        two - one < 1 << 16,
+        "geteilter Abschnitt zählt nur einmal ({one} → {two})"
+    );
+}
+
+#[test]
+fn undo_restores_section_and_notifies() {
+    let (mut ws, ctx, _root) = arbeitsbereich("rueck", None);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    meldungen(&mut ws, &ctx);
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    let seen = meldungen(&mut ws, &ctx);
+    let undo = seen
+        .iter()
+        .find(|m| m.contains("changed-by-undo"))
+        .unwrap_or_else(|| panic!("changed-by-undo gemeldet: {seen:?}"));
+    // `on-document` darf nur lesen.
+    assert!(undo.contains("nur lesen"), "{undo}");
+    ws.active_tab_mut().redo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    let seen = meldungen(&mut ws, &ctx);
+    assert!(
+        seen.iter().any(|m| m.contains("changed-by-undo")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn undo_with_stopped_plugin() {
+    let (mut ws, ctx, _root) = arbeitsbereich("gestoppt", None);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    ws.plugins.host.set_enabled(FAELLE, false);
+    assert_ne!(state(&ws), EntryState::Running);
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    let seen = meldungen(&mut ws, &ctx);
+    assert!(
+        !seen.iter().any(|m| m.contains("dokument")),
+        "kein Aufruf des gestoppten Plug-ins: {seen:?}"
+    );
+    ws.active_tab_mut().redo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    meldungen(&mut ws, &ctx);
+}
+
+/// Zwei Tabs mit verschiedenen Abschnitten desselben Plug-ins.
+fn zwei_tabs(ws: &mut Workspace) {
+    let set = |ws: &mut Workspace, text: &[u8]| {
+        ws.active_tab_mut()
+            .state
+            .document
+            .set_plugin_section(FAELLE, PluginSection::new(1, text.to_vec()))
+            .unwrap();
+        ws.active_tab_mut().observe_history(false);
+    };
+    set(ws, b"eins");
+    ws.new_tab();
+    set(ws, b"zwei");
+}
+
+#[test]
+fn two_tabs_get_active() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("zwei", None);
+    zwei_tabs(&mut ws);
+    let mut services = ws.plugins.document.services();
+    ws.activate(0);
+    assert_eq!(services.document_get(FAELLE).unwrap().bytes, b"eins");
+    ws.activate(1);
+    assert_eq!(services.document_get(FAELLE).unwrap().bytes, b"zwei");
+    assert_eq!(services.document_get("de.anderes"), None);
+}
+
+#[test]
+fn commit_after_tab_switch_fails() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("wechsel", None);
+    zwei_tabs(&mut ws);
+    let steps =
+        |ws: &Workspace| -> Vec<usize> { ws.tabs.iter().map(|t| t.history().undo_len()).collect() };
+    let before = steps(&ws);
+    let mut services = ws.plugins.document.services();
+    ws.activate(0);
+    services.document_begin(FAELLE, "schritt").unwrap();
+    let neu = Section {
+        schema: 1,
+        bytes: b"neu".to_vec(),
+    };
+    services.document_set(FAELLE, neu.clone()).unwrap();
+    // In der Transaktion sieht das Plug-in seine Änderung.
+    assert_eq!(services.document_get(FAELLE).unwrap().bytes, b"neu");
+    ws.activate(1);
+    assert!(services.document_commit(FAELLE).is_err());
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(steps(&ws), before);
+    ws.activate(0);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"eins".to_vec())));
+    // Ein geschlossener Tab: ebenso.
+    services.document_begin(FAELLE, "schritt").unwrap();
+    services.document_set(FAELLE, neu).unwrap();
+    ws.close_tab(0);
+    assert!(services.document_commit(FAELLE).is_err());
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"zwei".to_vec())));
+}
+
+/// Zeichnet den Baum des aktiven Tabs und liefert die Texte.
+fn baum(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        ..Default::default()
+    };
+    let state = &mut ws.active_tab_mut().state;
+    let out = ctx.run_ui(raw, |ui| browser::show(ui, state));
+    let seen = common::collect_seen(&out.shapes);
+    out.drop_without_applying_deltas();
+    seen.into_iter().map(|s| s.text).collect()
+}
+
+#[test]
+fn missing_plugin_hint_and_node() {
+    let (mut ws, ctx, _root) = arbeitsbereich("fehlt", None);
+    let doc = dokument_mit(&mut ws, "de.fremd", 1, &[1; 300]);
+    open_node(&mut ws, &doc);
+    let m = hinweis(&mut ws);
+    assert!(m.contains("„de.fremd“ (nicht installiert)"), "{m}");
+    bild(&mut ws, &ctx);
+    assert_eq!(
+        ws.active_tab().state.plugin_nodes,
+        vec![PluginTreeNode {
+            plugin: "de.fremd".into(),
+            label: "de.fremd (nicht installiert)".into(),
+            missing: true,
+            size: 300,
+        }]
+    );
+    let texte = baum(&mut ws, &ctx);
+    assert!(
+        texte.iter().any(|t| t == "de.fremd (nicht installiert)"),
+        "{texte:?}"
+    );
+    // Die Daten bleiben unverändert erhalten.
+    assert_eq!(abschnitt(&ws, "de.fremd"), Some((1, vec![1; 300])));
+    assert!(!ws.active_tab().is_dirty());
+}
+
+#[test]
+fn remove_foreign_data_asks_and_undoes() {
+    let (mut ws, ctx, _root) = arbeitsbereich("entfernen", None);
+    let doc = dokument_mit(&mut ws, "de.fremd", 1, &[1; 300]);
+    open_node(&mut ws, &doc);
+    hinweis(&mut ws);
+    // Rechtsklick „Daten entfernen …“ am grauen Knoten.
+    ws.active_tab_mut().state.plugin_data_request = Some("de.fremd".into());
+    bild(&mut ws, &ctx);
+    let tab = ws.active_tab().id;
+    match &ws.prompt {
+        Some(Prompt::RemovePluginData { tab: t, id, size }) => {
+            assert_eq!((*t, id.as_str(), *size), (tab, "de.fremd", 300));
+            let text = plugin_document::remove_data_text(id, *size);
+            assert!(
+                text.contains("de.fremd") && text.contains("0,1 MB"),
+                "{text}"
+            );
+        }
+        other => panic!("Rückfrage erwartet, war {other:?}"),
+    }
+    // „Entfernen“
+    ws.prompt = None;
+    plugin_document::remove_data(&mut ws, tab, "de.fremd");
+    assert_eq!(abschnitt(&ws, "de.fremd"), None);
+    assert_eq!(ws.active_tab().history().undo_len(), 1);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Daten von „de.fremd“ entfernen")
+    );
+    bild(&mut ws, &ctx);
+    assert!(ws.active_tab().state.plugin_nodes.is_empty());
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, "de.fremd"), Some((1, vec![1; 300])));
+    bild(&mut ws, &ctx);
+    assert_eq!(ws.active_tab().state.plugin_nodes.len(), 1);
+}
+
+#[test]
+fn upgrade_before_history() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("umstellen", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    open_node(&mut ws, &doc);
+    assert!(ws.prompt.is_none(), "kein Hinweis: {:?}", ws.prompt);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    let tab = ws.active_tab();
+    // Der Verlauf beginnt beim umgestellten Stand; das Dokument gilt als geändert.
+    assert_eq!(tab.history().undo_len(), 0);
+    assert_eq!(
+        tab.history().current().plugin_sections[FAELLE].schema,
+        3,
+        "Anfangsbild ist umgestellt"
+    );
+    assert!(tab.is_dirty());
+    assert!(!tab.state.document.plugin_section(FAELLE).unwrap().read_only);
+}
+
+#[test]
+fn newer_schema_read_only() {
+    let (mut ws, ctx, _root) = arbeitsbereich("neuer", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 4, b"neu");
+    open_node(&mut ws, &doc);
+    let m = hinweis(&mut ws);
+    assert!(m.contains("neueren Version von Test-Fälle"), "{m}");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((4, b"neu".to_vec())));
+    assert!(
+        ws.active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .unwrap()
+            .read_only
+    );
+    assert!(!ws.active_tab().is_dirty());
+    // `set` gibt einen Fehler, nichts ändert sich.
+    bild(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((4, b"neu".to_vec())));
+    assert_eq!(ws.active_tab().history().undo_len(), 0);
+    let mut services = ws.plugins.document.services();
+    services.document_begin(FAELLE, "schritt").unwrap();
+    let e = services
+        .document_set(
+            FAELLE,
+            Section {
+                schema: 4,
+                bytes: b"x".to_vec(),
+            },
+        )
+        .unwrap_err();
+    assert!(e.contains("nur lesen"), "{e}");
+    services.document_rollback(FAELLE);
+
+    // Umstellen scheitert (Schema 0 kennt das Plug-in nicht): ebenso nur lesbar.
+    let (mut ws, _ctx, _root) = arbeitsbereich("kaputt-umgestellt", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 0, b"uralt");
+    open_node(&mut ws, &doc);
+    let m = hinweis(&mut ws);
+    assert!(m.contains("konnten nicht umgestellt werden"), "{m}");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((0, b"uralt".to_vec())));
+    assert!(
+        ws.active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .unwrap()
+            .read_only
+    );
+}
+
+#[test]
+fn save_load_roundtrip_in_app() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("rundweg", None);
+    let mut st = ProjectsUi::default();
+    let p = create_project(&mut ws, &mut st, "P").unwrap();
+    let doc = ws.save_as(&p, "Teil", "").unwrap();
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    assert!(ws.active_tab().is_dirty());
+    ws.save_active("mit Abschnitt", None).unwrap();
+    assert!(!ws.active_tab().is_dirty());
+    ws.close_tab(ws.tab_for_path(&doc).unwrap());
+    open_node(&mut ws, &doc);
+    assert!(ws.prompt.is_none(), "{:?}", ws.prompt);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(ws.active_tab().history().undo_len(), 0);
+    assert!(!ws.active_tab().is_dirty());
+}

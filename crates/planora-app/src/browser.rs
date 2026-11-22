@@ -536,6 +536,9 @@ enum Action {
     Ungroup(SketchGroupId),
     /// Abgelegt nach dem Ziehen: in diese Gruppe (`None`: oben in den Ordner „Skizzen“).
     MoveToGroup(GroupItem, Option<SketchGroupId>),
+    /// „Daten entfernen …“ am Knoten eines fehlenden Plug-ins (Kennung); die Rückfrage stellt
+    /// der Arbeitsbereich.
+    RemovePluginData(String),
 }
 
 /// Angaben einer Skizzenzeile (aus dem Dokument kopiert, damit danach geändert werden darf).
@@ -1072,6 +1075,8 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
                 Folder::Origin => origin(ui, state, read_only, &mut action),
             });
         }
+        // Plug-ins: je Plug-in mit Daten im Dokument ein Knoten unter den Ordnern.
+        ui.add_enabled_ui(!read_only, |ui| plugin_rows(ui, state, &mut action));
     });
     if let Some(a) = action {
         run(state, a);
@@ -1933,6 +1938,34 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
     }
 }
 
+/// Die Knoten der Plug-ins ([`AppState::plugin_nodes`]). Ein fehlendes Plug-in steht grau als
+/// „{id} (nicht installiert)“ mit dem Rechtsklick „Daten entfernen …“. Task 6 ergänzt hier die
+/// Bäume laufender Plug-ins (eigene Zweige je Knotenart).
+fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
+    let weak = ui.visuals().weak_text_color();
+    for node in &state.plugin_nodes {
+        let color = node.missing.then_some(weak);
+        let resp = row(
+            ui,
+            0.0,
+            false,
+            &node.label,
+            color,
+            None,
+            None,
+            |p, rect, c| paint_source(p, rect, IconSource::Font(Icon::File), c),
+        );
+        if node.missing {
+            resp.context_menu(|ui| {
+                if ui.button(tr!("plugin-data-remove")).clicked() {
+                    *action = Some(Action::RemovePluginData(node.plugin.clone()));
+                    ui.close();
+                }
+            });
+        }
+    }
+}
+
 /// Ordner „Leinwände“ (Skizzen 9): je Leinwand eine Zeile mit Auge, Status und Kontextmenü
 /// („Leinwand bearbeiten“, „Kalibrieren“, „Umbenennen“, „Löschen“). Doppelklick bearbeitet.
 fn canvases(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
@@ -2183,6 +2216,7 @@ fn run(state: &mut AppState, action: Action) {
         Action::MoveToGroup(item, target) => {
             let _ = state.move_to_sketch_group(item, target);
         }
+        Action::RemovePluginData(id) => state.plugin_data_request = Some(id),
     }
 }
 

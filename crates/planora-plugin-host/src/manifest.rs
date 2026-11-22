@@ -107,6 +107,10 @@ pub struct Manifest {
     pub rights: BTreeSet<Right>,
     pub net_hosts: Vec<String>,
     pub memory_mb: u32,
+    /// Schema der Daten, die das Plug-in im Dokument ablegt (`document-schema`, Vertrag 0.2).
+    /// Ein älteres Schema im Dokument stellt das Plug-in beim Öffnen um (`section-upgrade`), ein
+    /// neueres macht den Abschnitt nur lesbar; ohne Angabe prüft das Programm das Schema nicht.
+    pub document_schema: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -127,6 +131,8 @@ struct Raw {
     net_hosts: Vec<String>,
     #[serde(default = "default_memory")]
     memory_mb: u32,
+    #[serde(default)]
+    document_schema: Option<u32>,
 }
 
 fn default_memory() -> u32 {
@@ -223,6 +229,7 @@ impl Manifest {
             rights,
             net_hosts: raw.net_hosts,
             memory_mb: raw.memory_mb,
+            document_schema: raw.document_schema,
         })
     }
 }
