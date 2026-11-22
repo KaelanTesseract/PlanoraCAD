@@ -4672,6 +4672,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         images,
         dissolved_patterns,
         sketch_groups,
+        plugin_sections: Default::default(),
     })
 }
 

@@ -20,6 +20,7 @@ mod parts;
 mod parts_sheets;
 pub mod plane_rect;
 pub mod planes;
+mod plugin_sections;
 pub mod recompute;
 pub mod refs;
 mod rollback;
@@ -74,6 +75,9 @@ pub use params::{ParamEdit, ParamId, ParamScope, Parameter};
 pub use parts_sheets::{
     follow_page_delete, parts_name_taken, parts_page_name_taken, parts_sheet_exists,
     parts_sheet_rename,
+};
+pub use plugin_sections::{
+    MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData,
 };
 pub use recompute::{RecomputeReport, VisibleBody};
 pub use refs::{

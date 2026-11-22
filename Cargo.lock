@@ -3351,6 +3351,7 @@ dependencies = [
  "planora-step",
  "planora-text",
  "proptest",
+ "sha2",
  "thiserror 2.0.21",
 ]
 

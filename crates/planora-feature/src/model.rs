@@ -867,6 +867,8 @@ pub struct Document {
         std::collections::BTreeMap<FeatureId, crate::sketch_display::SketchDisplay>,
     /// Skizzengruppen im Browser (Skizzen 11b; zählt nicht zum Modell).
     pub(crate) sketch_groups: crate::sketch_groups::SketchGroups,
+    /// Abschnitte der Plug-ins (zählt zu [`Document::edit_count`], nicht zum Modell).
+    pub(crate) plugin_sections: BTreeMap<String, Arc<crate::plugin_sections::PluginSection>>,
     /// Zwischenspeicher der durch Gruppen ausgeblendeten Skizzen (Skizzen 12, Task 12).
     pub(crate) hidden_by_group: crate::sketch_groups::HiddenByGroup,
     /// Parametertabelle (Tabellenreihenfolge); zählt zum Modell.
@@ -929,6 +931,7 @@ impl Document {
             visibility: crate::visibility::Visibility::default(),
             sketch_display: Default::default(),
             sketch_groups: crate::sketch_groups::SketchGroups::default(),
+            plugin_sections: BTreeMap::new(),
             hidden_by_group: Default::default(),
             parameters: Vec::new(),
             param_values: Vec::new(),
