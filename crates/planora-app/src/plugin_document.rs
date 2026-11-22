@@ -143,8 +143,18 @@ fn as_section(s: &PluginSection) -> Option<Section> {
     }
 }
 
+/// Länge eines geladenen Abschnitts; ein beschädigter zählt nicht (wie
+/// `planora_feature::Document::set_plugin_section`).
+fn loaded_len(s: &PluginSection) -> u64 {
+    match &s.data {
+        SectionData::Loaded { bytes, .. } => bytes.len() as u64,
+        SectionData::Damaged { .. } => 0,
+    }
+}
+
 /// Summe der anderen Abschnitte wie bei [`planora_feature::Document::set_plugin_section`]
-/// (beschädigte zählen höchstens mit 64 MiB). Passt ein Abschnitt von `id` mit `len` Bytes dazu?
+/// (nur geladene zählen; die Größe eines beschädigten ist nicht vertrauenswürdig). Passt ein
+/// Abschnitt von `id` mit `len` Bytes dazu?
 fn fits(sections: &Sections, id: &str, len: u64) -> Result<(), String> {
     if len > MAX_SECTION_BYTES {
         return Err(tr!("feature-plugin-section-too-big", id = id.to_string()));
@@ -152,7 +162,7 @@ fn fits(sections: &Sections, id: &str, len: u64) -> Result<(), String> {
     let others: u64 = sections
         .iter()
         .filter(|(k, _)| k.as_str() != id)
-        .map(|(_, v)| v.len().min(MAX_SECTION_BYTES))
+        .map(|(_, v)| loaded_len(v))
         .sum();
     if others.saturating_add(len) > MAX_SECTIONS_TOTAL_BYTES {
         return Err(tr!("feature-plugin-total-too-big"));
@@ -526,9 +536,11 @@ pub struct NodeCommand {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginTreeNode {
     pub plugin: String,
-    /// Beschriftung der Zeile (bei einem fehlenden Plug-in „{id} (nicht installiert)“).
+    /// Beschriftung der Zeile (bei einem fehlenden Plug-in „{id} (nicht installiert)“, bei
+    /// beschädigten Daten „{Name} (Daten beschädigt)“).
     pub label: String,
-    /// Das Plug-in ist nicht installiert: grau, Rechtsklick „Daten entfernen …“.
+    /// Das Plug-in ist nicht installiert oder seine Daten sind beschädigt: grau, Rechtsklick
+    /// „Daten entfernen …“.
     pub missing: bool,
     /// Größe der Daten in Bytes (für die Rückfrage).
     pub size: u64,
@@ -555,14 +567,25 @@ fn installed(host: &PluginHost, id: &str) -> bool {
     installed_entry(host, id).is_some()
 }
 
-/// Die Knoten der Plug-ins für die Abschnitte eines Dokuments.
+/// Darf der Nutzer den Abschnitt `id` mit „Daten entfernen …“ entfernen? Ja, wenn das Plug-in
+/// fehlt oder die Daten beschädigt sind (dann kann auch das installierte Plug-in nichts mit
+/// ihnen anfangen).
+pub fn removable(host: &PluginHost, id: &str, s: &PluginSection) -> bool {
+    !installed(host, id) || matches!(s.data, SectionData::Damaged { .. })
+}
+
+/// Die grauen Knoten für die Abschnitte eines Dokuments: Daten fehlender Plug-ins und
+/// beschädigte Daten installierter.
 pub fn tree_nodes(host: &PluginHost, sections: &Sections) -> Vec<PluginTreeNode> {
     sections
         .iter()
-        .filter(|(id, _)| !installed(host, id))
+        .filter(|(id, s)| removable(host, id, s))
         .map(|(id, s)| PluginTreeNode {
             plugin: id.clone(),
-            label: tr!("plugin-tree-missing", id = id.clone()),
+            label: match installed_entry(host, id) {
+                None => tr!("plugin-tree-missing", id = id.clone()),
+                Some(e) => tr!("plugin-tree-damaged", name = crate::plugins::entry_name(e)),
+            },
             missing: true,
             size: s.len(),
             ..Default::default()
@@ -601,15 +624,21 @@ pub fn remove_data_text(id: &str, size: u64) -> String {
 }
 
 /// Entfernt nach der Rückfrage die Daten von `id` aus Tab `tab` (ein Rückgängig-Schritt; frühere
-/// Versionen behalten sie). Nur für ein fehlendes Plug-in: Ist es inzwischen installiert,
-/// geschieht nichts. Ein Fehler kommt in die Statuszeile.
+/// Versionen behalten sie). Nur für ein fehlendes Plug-in oder beschädigte Daten: Ist das
+/// Plug-in inzwischen installiert und sind die Daten heil, geschieht nichts. Ein Fehler kommt in
+/// die Statuszeile.
 pub fn remove_data(ws: &mut Workspace, tab: u64, id: &str) {
-    if installed(&ws.plugins.host, id) {
-        return;
-    }
     let Some(i) = ws.tab_index(tab) else {
         return;
     };
+    let ok = ws.tabs[i]
+        .state
+        .document
+        .plugin_section(id)
+        .is_some_and(|s| removable(&ws.plugins.host, id, s));
+    if !ok {
+        return;
+    }
     let label = tr!("plugin-data-remove-step", id = id.to_string());
     let t = &mut ws.tabs[i];
     if let Err(e) = t.apply_plugin_change(id, None, label, true) {

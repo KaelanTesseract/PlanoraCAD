@@ -245,7 +245,7 @@ Ein nur lesbarer oder gesperrter Abschnitt bleibt beim Speichern Byte für Byte 
 ### Fehlende Plug-ins und beschädigte Daten
 
 - Öffnet jemand ein Dokument mit Daten eines Plug-ins, das nicht installiert ist, bleiben die Daten unverändert erhalten und werden mitgespeichert. Der Nutzer sieht einen Hinweis und im Browser einen grauen Knoten „{id} (nicht installiert)“; dessen Rechtsklick bietet „Daten entfernen …“ (ein normaler Rückgängig-Schritt; frühere Versionen behalten die Daten).
-- Fehlt die Datei eines Abschnitts oder stimmt ihre Prüfsumme nicht, öffnet sich das Dokument mit Hinweis; der Abschnitt bleibt als „beschädigt“ mit seinem Verweis erhalten, `get()` liefert `none`, `set`/`remove` geben Fehler.
+- Fehlt die Datei eines Abschnitts oder stimmt ihre Prüfsumme nicht, öffnet sich das Dokument mit Hinweis; der Abschnitt bleibt als „beschädigt“ mit seinem Verweis erhalten, `get()` liefert `none`, `set`/`remove` geben Fehler. Auch bei installiertem Plug-in zeigt der Browser dafür einen grauen Knoten „{Name} (Daten beschädigt)“ mit „Daten entfernen …“ (gleiche Rückfrage, ein Rückgängig-Schritt); danach kann das Plug-in wieder neu schreiben. Beschädigte Abschnitte zählen nicht zur Grenze von 512 MiB.
 
 ### Ablage in der Datei (Format 24)
 
@@ -314,7 +314,7 @@ let anfrage = ui::choose_file(FileMode::Open, &[filter], "");   // oder FileMode
 let bytes = files::read(griff)?;                                 // bzw. files::write(griff, &bytes)
 ```
 
-- `choose-file(mode, filters, suggested)` zeigt den Datei-Dialog des Programms (Start in „Dokumente“) und liefert eine Anfragekennung. Die Antwort kommt über `on-result`: `file(griff)` oder `cancelled`.
+- `choose-file(mode, filters, suggested)` zeigt den Datei-Dialog des Programms (Start in „Dokumente“) und liefert eine Anfragekennung. Die Antwort kommt über `on-result`: `file(griff)`, `cancelled` oder `failed(text)` (der Dialog ließ sich nicht zeigen, etwa weil schon einer offen ist; `text` ist der Grund für den Nutzer).
 - Kein Recht nötig: Der Nutzer wählt die Datei selbst. Der Griff gilt nur für diese Datei und nur für die laufende Instanz (nach einem Neustart des Plug-ins ist er ungültig); je Instanz merkt sich das Programm höchstens 1024 Griffe, der älteste fällt weg.
 - `files.read` geht mit jedem Griff, `files.write` nur mit einem Griff aus „Speichern“ („Diese Datei wurde zum Öffnen gewählt, nicht zum Speichern.“). Beim Speichern fragt der Dialog vor dem Überschreiben; geschrieben wird atomar (erst eine Hilfsdatei, dann umbenannt). Fehlertexte nennen keine Pfade.
 - Filter: höchstens 16, je Filter höchstens 16 Endungen. Endungen ohne Punkt, nur `a`–`z`, `0`–`9`, `_` und `-` (Großbuchstaben werden klein; anderes wie `tar.gz` fällt weg). Mehrere Filter werden zu einer Liste zusammengelegt (es gibt keine Filterwahl). Ohne Endungen zeigt der Dialog alle Dateien, und „Speichern“ hängt keine Endung an.
@@ -475,7 +475,7 @@ Wichtig bleibt: Die Komponente muss die Welt `plugin` aus `plugin.wit` umsetzen 
 
 ## Leistung
 
-Gemessen am 2026-11-20 unter Windows im Release-Profil mit den beiden Beispiel-Plug-ins (`beispiel-hallo`, `test-faelle`, damals Schnittstelle 0.1). Gemessen wird die Zeit von `PluginHost::start_all` bis beide Plug-ins „Running“ sind, ohne die Oberfläche zu starten (ignorierter Test `messung_start` in `crates/planora-plugin-host/tests/host.rs`; Aufruf: `cargo test --release -p planora-plugin-host --test host messung_start -- --ignored --nocapture`).
+Stand 0.1 (Schnittstelle 0.1): Gemessen am 2026-11-20 unter Windows im Release-Profil mit den beiden Beispiel-Plug-ins (`beispiel-hallo`, `test-faelle`, damals Schnittstelle 0.1). Gemessen wird die Zeit von `PluginHost::start_all` bis beide Plug-ins „Running“ sind, ohne die Oberfläche zu starten (ignorierter Test `messung_start` in `crates/planora-plugin-host/tests/host.rs`; Aufruf: `cargo test --release -p planora-plugin-host --test host messung_start -- --ignored --nocapture`).
 
 | Start | Zeit (zwei Läufe) |
 | --- | --- |
@@ -486,3 +486,5 @@ Gemessen am 2026-11-20 unter Windows im Release-Profil mit den beiden Beispiel-P
 Der zweite Start liegt rund 11 ms über dem Start ohne Plug-ins; das Ziel waren höchstens 50 ms. Die Plug-ins starten im Hintergrund, die Oberfläche wartet nicht darauf.
 
 `planora-app.exe` (Release) ist mit der Plug-in-Laufzeit (wasmtime) 61,4 MB groß; ein Release-Bau von `master` zum Vergleich lag nicht vor, ein älterer Release-Bau im Hauptordner (Zweig nicht bekannt) hatte 42,7 MB. Der Release-Bau dieses Zweigs dauerte 207 s (ein Vergleichswert von master fehlt).
+
+Stand 0.2 (Schnittstelle 0.2): `planora-app.exe` (Release) ist 63,9 MB groß.

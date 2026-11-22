@@ -253,7 +253,8 @@ impl ModelCache {
             return Err(tr!(
                 "plugin-model-too-big",
                 name = e.info.name.clone(),
-                points = points.to_string()
+                points = points.to_string(),
+                max = self.point_limit.to_string()
             ));
         }
         Ok(p.as_ref().clone())
@@ -272,7 +273,11 @@ impl ModelCache {
         let mut changed = Vec::new();
         for e in &mut self.entries {
             let id = e.info.id;
-            let now = match old.remove(&id) {
+            let prev = old.remove(&id);
+            let (old_hash, old_revision) = prev
+                .as_ref()
+                .map_or((None, None), |r| (r.hash, Some(r.key.revision)));
+            let now = match prev {
                 Some(r) if r.key == e.key => r,
                 Some(r) if same_tab && r.key.name == e.key.name && r.key.frame == e.key.frame => {
                     // Nur der Stand der Skizze ist neu: an ihren Profilen messen.
@@ -286,11 +291,14 @@ impl ModelCache {
                     }
                 }
                 Some(_) | None if same_tab => {
-                    // Neu, umbenannt oder andere Ebene: ohne Umrechnen eine Änderung.
+                    // Neu, umbenannt oder andere Ebene: ohne Umrechnen eine Änderung. Bei
+                    // gleichem Stand der Skizze gilt der bekannte Hash weiter (die Profile hängen
+                    // nur vom Stand ab); sonst misst der nächste neue Stand ohne Vergleich.
                     changed.push(id);
+                    let kept = old_hash.filter(|_| old_revision == Some(e.key.revision));
                     Reported {
                         key: e.key.clone(),
-                        hash: e.hash,
+                        hash: e.hash.or(kept),
                     }
                 }
                 // Grundlage: nur der Schlüssel.
@@ -598,6 +606,33 @@ mod tests {
         c.refresh(2, &s.document);
         assert_eq!(c.changes(), Vec::<u64>::new());
         assert_eq!(umgerechnet(&c), Vec::<u64>::new());
+    }
+
+    /// Umbenennen behält den bekannten Hash der Profile (gleicher Stand der Skizze): Der nächste
+    /// neue Stand wird daran gemessen statt ohne Vergleich gemeldet.
+    #[test]
+    fn rename_keeps_the_known_hash() {
+        let mut s = AppState::new();
+        let a = neue_skizze(&mut s, 0.0);
+        let mut c = ModelCache::default();
+        c.refresh(1, &s.document);
+        assert_eq!(c.changes(), Vec::<u64>::new());
+        s.open_sketch(a).unwrap();
+        s.session_sketch_mut()
+            .unwrap()
+            .1
+            .add_point(3.0, 3.0)
+            .unwrap();
+        s.close_sketch();
+        c.refresh(1, &s.document);
+        assert_eq!(c.changes(), vec![a.0]);
+        let h = c.reported[&a.0].hash;
+        assert!(h.is_some());
+        s.rename_feature(a, "Neu").unwrap();
+        c.refresh(1, &s.document);
+        assert_eq!(c.changes(), vec![a.0]);
+        assert_eq!(c.reported[&a.0].hash, h, "Hash nach dem Umbenennen");
+        assert_eq!(umgerechnet(&c), Vec::<u64>::new(), "Name ohne Umrechnen");
     }
 
     /// Unverändertes Dokument: `refresh` kehrt sofort zurück (der Speicher bleibt derselbe).

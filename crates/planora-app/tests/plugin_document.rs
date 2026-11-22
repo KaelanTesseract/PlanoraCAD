@@ -599,18 +599,19 @@ fn pending_upgrade_after_a_step_is_its_own_step() {
 fn upgrade_over_the_total_stays_read_only() {
     let (mut ws, _ctx, _root) = arbeitsbereich("umstellen-zu-gross", Some(3));
     let mut snap = ws.active_tab().state.snapshot();
-    // Acht fremde, beschädigte Abschnitte mit je 64 MiB füllen die Summe von 512 MiB.
+    // Acht fremde, geladene Abschnitte mit je 64 MiB füllen die Summe von 512 MiB (dieselben
+    // Bytes, damit der Test nur 64 MiB braucht).
+    let bytes: Arc<[u8]> = Arc::from(vec![0u8; 64 << 20]);
+    let hash = PluginSection::hash_of(&bytes);
     for i in 0..8 {
-        let data = SectionData::Damaged {
-            file: format!("{:064x}.bin", i),
-            size: 64 << 20,
-            hash_hex: format!("{:064x}", i),
-        };
         snap.plugin_sections.insert(
             format!("de.fremd{i}"),
             Arc::new(PluginSection {
                 schema: 1,
-                data,
+                data: SectionData::Loaded {
+                    bytes: Arc::clone(&bytes),
+                    hash,
+                },
                 read_only: false,
             }),
         );
@@ -632,6 +633,38 @@ fn upgrade_over_the_total_stays_read_only() {
     );
 }
 
+/// Beschädigte Abschnitte zählen nicht zur Summe (wie beim Laden): Acht mit je 64 MiB
+/// gemerkter Größe verhindern das Umstellen nicht.
+#[test]
+fn damaged_sections_do_not_block_an_upgrade() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("umstellen-beschaedigt", Some(3));
+    let mut snap = ws.active_tab().state.snapshot();
+    for i in 0..8 {
+        let data = SectionData::Damaged {
+            file: format!("{:064x}.bin", i),
+            size: 64 << 20,
+            hash_hex: format!("{:064x}", i),
+        };
+        snap.plugin_sections.insert(
+            format!("de.fremd{i}"),
+            Arc::new(PluginSection {
+                schema: 1,
+                data,
+                read_only: false,
+            }),
+        );
+    }
+    snap.plugin_sections.insert(
+        FAELLE.into(),
+        Arc::new(PluginSection::new(2, b"alt".to_vec())),
+    );
+    let mut notes = Vec::new();
+    let prepared = plugin_document::prepare_sections(&mut ws.plugins.host, &mut snap, &mut notes);
+    assert!(prepared.upgraded, "{notes:?}");
+    let s = &snap.plugin_sections[FAELLE];
+    assert_eq!((s.schema, s.read_only), (3, false));
+}
+
 #[test]
 fn remove_data_needs_a_missing_plugin() {
     let (mut ws, _ctx, _root) = arbeitsbereich("entfernen-installiert", None);
@@ -640,6 +673,54 @@ fn remove_data_needs_a_missing_plugin() {
     plugin_document::remove_data(&mut ws, tab, FAELLE);
     assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
     assert_eq!(ws.active_tab().history().undo_len(), 1);
+}
+
+/// Ein beschädigter Abschnitt eines installierten Plug-ins ist keine Sackgasse: grauer Knoten
+/// mit „Daten entfernen …“, gleiche Rückfrage, ein Rückgängig-Schritt.
+#[test]
+fn damaged_data_of_an_installed_plugin_can_be_removed() {
+    let (mut ws, ctx, _root) = arbeitsbereich("entfernen-beschaedigt", None);
+    let doc = dokument_mit(&mut ws, FAELLE, 1, b"Daten");
+    let dir = ws.library.as_ref().unwrap().document_dir(&doc).unwrap();
+    let name = planora_project::plugin_blobs::file_name(&PluginSection::hash_of(b"Daten"));
+    std::fs::write(
+        dir.join(planora_project::plugin_blobs::BLOB_DIR)
+            .join(&name),
+        b"kaputt",
+    )
+    .unwrap();
+    open_node(&mut ws, &doc);
+    hinweis(&mut ws);
+    let damaged = |ws: &Workspace| {
+        ws.active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .map(|s| matches!(s.data, SectionData::Damaged { .. }))
+    };
+    assert_eq!(damaged(&ws), Some(true));
+    bild(&mut ws, &ctx);
+    let nodes = missing_nodes(&ws);
+    assert_eq!(nodes.len(), 1, "{nodes:?}");
+    assert_eq!(nodes[0].plugin, FAELLE);
+    assert_eq!(nodes[0].label, "Test-Fälle (Daten beschädigt)");
+    // Rechtsklick „Daten entfernen …“: Rückfrage wie bei einem fehlenden Plug-in.
+    ws.active_tab_mut().state.plugin_data_request = Some(FAELLE.into());
+    bild(&mut ws, &ctx);
+    let tab = ws.active_tab().id;
+    assert!(
+        matches!(&ws.prompt, Some(Prompt::RemovePluginData { tab: t, id, .. }) if *t == tab && id == FAELLE),
+        "{:?}",
+        ws.prompt
+    );
+    ws.prompt = None;
+    plugin_document::remove_data(&mut ws, tab, FAELLE);
+    assert_eq!(damaged(&ws), None);
+    assert_eq!(ws.active_tab().history().undo_len(), 1);
+    bild(&mut ws, &ctx);
+    assert!(missing_nodes(&ws).is_empty());
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(damaged(&ws), Some(true));
 }
 
 const HALLO: &str = "planora.beispiel-hallo";

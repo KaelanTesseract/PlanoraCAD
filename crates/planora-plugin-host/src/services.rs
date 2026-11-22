@@ -110,10 +110,12 @@ pub fn check_size(len: usize) -> Result<(), String> {
 }
 
 /// Windows-Gerätenamen, die als Dateiname (auch mit Endung) auf das Gerät statt auf eine Datei
-/// zeigen.
-const DEVICE_NAMES: [&str; 22] = [
+/// zeigen; dazu die Konsole (`CONIN$`, `CONOUT$`) und die Schnittstellen mit hochgestellter
+/// Ziffer (`COM¹` … `LPT³`), die Windows ebenso behandelt.
+const DEVICE_NAMES: [&str; 30] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$",
+    "CONOUT$", "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³",
 ];
 
 /// Ist `part` ein Windows-Gerätename (ohne Groß/Klein, auch mit Endung wie `nul.txt`)?
@@ -261,6 +263,8 @@ mod tests {
             "console.txt",
             "com10",
             "nul_x",
+            "conin",
+            "com⁴",
         ] {
             assert!(check_rel_path(ok).is_ok(), "{ok}");
         }
@@ -286,6 +290,14 @@ mod tests {
             "a ",
             "unter./b",
             "nul .txt",
+            "CONIN$",
+            "conout$.log",
+            "COM¹",
+            "com².txt",
+            "unter/Com³",
+            "lpt¹",
+            "LPT².x",
+            "Lpt³.tar.gz",
         ] {
             assert!(check_rel_path(bad).is_err(), "{bad}");
         }

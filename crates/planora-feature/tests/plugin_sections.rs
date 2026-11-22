@@ -155,13 +155,27 @@ fn damaged_sizes_never_block_loading() {
     // Voller Weg: Modell unterscheidet sich.
     d.restore(Document::new().snapshot()).unwrap();
     d.restore(s).unwrap();
-    // Beim Schreiben zählt ein beschädigter Abschnitt höchstens 64 MiB.
+    // Beim Schreiben zählt ein beschädigter Abschnitt nicht zur Summe.
     let big = PluginSection::new(1, vec![0u8; 64 * MIB]);
     d2.set_plugin_section("n1", big).unwrap();
     assert!(
         d2.set_plugin_section("n2", PluginSection::new(1, vec![0u8; 64 * MIB]))
             .is_ok()
     );
+}
+
+#[test]
+fn damaged_sections_do_not_count_towards_the_total() {
+    // Acht beschädigte Abschnitte mit je 64 MiB gemerkter Größe (zusammen die ganze Grenze):
+    // Sie zählen wie bei `check_limits` nicht, ein neuer Abschnitt mit 64 MiB passt.
+    let mut s = Document::new().snapshot();
+    for i in 0..8 {
+        s.plugin_sections
+            .insert(format!("d{i}"), damaged(64 * MIB as u64));
+    }
+    let mut d = Document::from_snapshot(s, 0.1).unwrap();
+    d.set_plugin_section("neu", PluginSection::new(1, vec![0u8; 64 * MIB]))
+        .unwrap();
 }
 
 #[test]

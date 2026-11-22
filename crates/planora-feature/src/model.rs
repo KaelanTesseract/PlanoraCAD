@@ -964,7 +964,9 @@ impl Document {
     }
 
     /// Zähler der Änderungen **an Körpern** (Features); ändert sich bei Zeichnungsänderungen nicht
-    /// (Schlüssel der Ansichtsberechnung).
+    /// (Schlüssel der Ansichtsberechnung). Auch `planora-app` (`plugin_model::ModelCache`)
+    /// erkennt daran, ob sich Skizzen geändert haben: Eine Skizzenänderung muss diesen Zähler
+    /// erhöhen, sonst sehen Plug-ins sie nicht.
     pub fn model_edit_count(&self) -> u64 {
         self.edits
     }

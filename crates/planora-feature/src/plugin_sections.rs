@@ -171,11 +171,16 @@ impl Document {
         if old.is_some_and(|o| **o == s) {
             return Ok(());
         }
+        // Wie bei `check_limits` zählen nur geladene Bytes (die Größe eines beschädigten
+        // Abschnitts stammt aus der Datei und ist nicht vertrauenswürdig).
         let others: u64 = self
             .plugin_sections
             .iter()
             .filter(|(k, _)| k.as_str() != id)
-            .map(|(_, v)| v.len().min(MAX_SECTION_BYTES))
+            .filter_map(|(_, v)| match &v.data {
+                SectionData::Loaded { bytes, .. } => Some(bytes.len() as u64),
+                SectionData::Damaged { .. } => None,
+            })
             .sum();
         if others.saturating_add(s.len()) > MAX_SECTIONS_TOTAL_BYTES {
             return Err(FeatureError::InvalidInput(tr!(

@@ -61,7 +61,7 @@ Ein Plug-in kann Knoten im Modellbrowser zeigen. Sie stehen unter einem eigenen 
 
 Manche Plug-ins speichern eigene Daten im Dokument (zum Beispiel eine Platine). Diese Daten gehören zum Dokument wie Skizzen und Körper:
 
-- Jede Änderung durch einen Plug-in-Befehl ist **ein** Rückgängig-Schritt mit dem Namen des Befehls; **Rückgängig** und **Wiederholen** nehmen Modell und Plug-in-Daten immer gemeinsam zurück.
+- Jede Änderung durch einen Plug-in-Befehl ist **ein** Rückgängig-Schritt mit dem Text, den das Plug-in dafür angibt; **Rückgängig** und **Wiederholen** nehmen Modell und Plug-in-Daten immer gemeinsam zurück.
 - Speichern, Versionen und Autosicherung enthalten die Daten. In der `.pcad`-Datei liegen sie im Ordner `plugin-daten`; gleiche Daten liegen dort nur einmal, auch über viele Versionen. Dateien ohne Plug-in-Daten bleiben genau wie bisher.
 - Je Plug-in höchstens 64 MiB, alle zusammen höchstens 512 MiB je Dokument.
 - Stammen die Daten von einer älteren Version des Plug-ins, stellt das Plug-in sie beim Öffnen um; das Dokument gilt dann als geändert. Läuft das Plug-in beim Öffnen noch nicht, passiert das, sobald es läuft (Rückgängig-Schritt „Daten von … umgestellt“). Stammen die Daten von einer neueren Version oder lässt sich das Umstellen nicht machen, kann das Plug-in sie nur lesen; sie bleiben unverändert erhalten, und ein Hinweis sagt es dir.
@@ -71,7 +71,7 @@ Manche Plug-ins speichern eigene Daten im Dokument (zum Beispiel eine Platine). 
 
 Öffnest du ein Dokument mit Daten eines Plug-ins, das bei dir nicht installiert ist, sagt PlanoraCAD: „Diese Datei enthält Daten von „…“ (nicht installiert). Sie bleiben erhalten.“ Du kannst das Dokument ganz normal bearbeiten und speichern; die fremden Daten bleiben Byte für Byte unverändert. Im Modellbrowser steht dafür ein grauer Knoten „{Kennung} (nicht installiert)“.
 
-Brauchst du die Daten nicht mehr, wähle im Rechtsklick dieses Knotens **Daten entfernen …**. PlanoraCAD fragt mit Name und Größe nach. Das Entfernen ist ein normaler Rückgängig-Schritt, und frühere Versionen des Dokuments behalten die Daten. Bei einem installierten Plug-in gibt es diesen Befehl nicht.
+Brauchst du die Daten nicht mehr, wähle im Rechtsklick dieses Knotens **Daten entfernen …**. PlanoraCAD fragt mit Name und Größe nach. Das Entfernen ist ein normaler Rückgängig-Schritt, und frühere Versionen des Dokuments behalten die Daten. Bei einem installierten Plug-in gibt es diesen Befehl nur, wenn seine Daten beschädigt sind: Dann steht im Modellbrowser ein grauer Knoten „{Name} (Daten beschädigt)“ mit demselben Rechtsklick, denn auch das Plug-in kann mit diesen Daten nichts anfangen.
 
 ## Rechte
 

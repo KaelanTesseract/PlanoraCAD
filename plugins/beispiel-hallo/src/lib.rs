@@ -43,9 +43,11 @@ fn befehl(id: &str, label_key: &str) -> Command {
     }
 }
 
-/// Der Zähler im Abschnitt des aktiven Dokuments (vier Bytes, Little Endian); ohne Abschnitt 0.
+/// Der Zähler im Abschnitt des aktiven Dokuments (vier Bytes, Little Endian); ohne Abschnitt
+/// oder mit einem anderen Schema (etwa nur lesbare Daten einer neueren Version) 0.
 fn zaehler() -> u32 {
     document::get()
+        .filter(|s| s.schema == SCHEMA)
         .and_then(|s| <[u8; 4]>::try_from(s.bytes.as_slice()).ok())
         .map_or(0, u32::from_le_bytes)
 }
@@ -195,9 +197,15 @@ impl Guest for Hallo {
     fn on_result(id: u64, result: RequestResult) {
         if id == DATEI_ANFRAGE.load(Ordering::Relaxed) {
             DATEI_ANFRAGE.store(0, Ordering::Relaxed);
-            // Abbruch im Datei-Dialog: nichts zu tun.
-            let RequestResult::File(griff) = result else {
-                return;
+            let griff = match result {
+                RequestResult::File(griff) => griff,
+                // Der Dialog ließ sich nicht zeigen: den Grund melden.
+                RequestResult::Failed(t) => {
+                    ui::message(Level::Warning, &t);
+                    return;
+                }
+                // Abbruch im Datei-Dialog: nichts zu tun.
+                _ => return,
             };
             let text = match files::read(griff) {
                 Ok(bytes) => {

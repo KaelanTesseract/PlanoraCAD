@@ -536,3 +536,18 @@ fn settings_assign_plugin_key_with_conflict_and_swap() {
     );
     assert!(r.app.ws_mut().keymap.bindings(Action::Save).is_empty());
 }
+
+/// Wächter: Eine Id mit mindestens zwei Punkten gilt als Plug-in-Befehl
+/// (`<plug-in-id>.<befehl>`, die Plug-in-Id hat selbst mindestens einen Punkt). Damit eine
+/// Belegung einer eingebauten Aktion nie als Plug-in-Befehl gelesen wird, hat jede eingebaute
+/// Id genau einen Punkt.
+#[test]
+fn builtin_action_ids_have_exactly_one_dot() {
+    for &a in Action::ALL {
+        let id = a.id();
+        assert_eq!(id.matches('.').count(), 1, "{id}");
+        assert!(!Keymap::is_plugin_id(id), "{id}");
+    }
+    assert!(Keymap::is_plugin_id(HALLO_CMD));
+    assert!(Keymap::is_plugin_id(CMD_A));
+}

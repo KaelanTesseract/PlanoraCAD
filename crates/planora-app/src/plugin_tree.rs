@@ -9,7 +9,9 @@
 //! das nicht (mehr) läuft, verliert seine Knoten; der graue Knoten bleibt den nicht
 //! installierten Plug-ins ([`crate::plugin_document::tree_nodes`]).
 
-use crate::plugin_document::{NodeCommand, PluginTreeNode, installed_entry, publish, tree_nodes};
+use crate::plugin_document::{
+    NodeCommand, PluginTreeNode, installed_entry, publish, removable, tree_nodes,
+};
 use crate::workspace::Workspace;
 use planora_plugin_host::runtime::{TreeEvent, TreeNode};
 use planora_plugin_host::{EntryState, PluginHost};
@@ -156,9 +158,10 @@ pub fn refresh(ws: &mut Workspace) {
         tree.version += 1;
     }
     let sections = ws.active_tab().state.document.plugin_sections();
+    // Graue Knoten: Daten fehlender Plug-ins und beschädigte Daten installierter.
     let missing: Vec<(String, u64)> = sections
         .iter()
-        .filter(|(id, _)| installed_entry(&ws.plugins.host, id).is_none())
+        .filter(|(id, s)| removable(&ws.plugins.host, id, s))
         .map(|(id, s)| (id.clone(), s.len()))
         .collect();
     let key = BuildKey {
