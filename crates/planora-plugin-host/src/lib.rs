@@ -1166,8 +1166,8 @@ impl PluginHost {
     }
 
     /// Ist `right` für das Plug-in `id` erteilt (im Manifest genannt, von dieser Programmversion
-    /// umgesetzt und vom Nutzer dauerhaft erlaubt)? Für die Oberfläche: „Im Modell wählen“ in
-    /// einem Dialog geht nur mit `model-read`. Unbekannte oder nicht startbare Plug-ins: `false`.
+    /// umgesetzt und vom Nutzer dauerhaft erlaubt)? „Nur diesmal“ zählt hier nicht, dafür
+    /// [`allowed_now`](Self::allowed_now). Unbekannte oder nicht startbare Plug-ins: `false`.
     pub fn granted(&self, id: &str, right: Right) -> bool {
         let Some(e) = self.index(id).map(|i| &self.entries[i]) else {
             return false;
@@ -1178,6 +1178,19 @@ impl PluginHost {
         e.rights
             .decide_with(&found.manifest.rights, right, self.right_available(right))
             == Some(Grant::Allowed)
+    }
+
+    /// Darf die laufende Instanz von `id` `right` jetzt nutzen: dauerhaft erlaubt oder „Nur
+    /// diesmal“ (bei `fs-folder`/`model-read` bis zum Ende der Instanz)? Für das Programm:
+    /// `on-model` geht nur an Plug-ins, die das Modell lesen dürfen. Nicht laufend: `false`.
+    pub fn allowed_now(&self, id: &str, right: Right) -> bool {
+        let Some(i) = self.running(id) else {
+            return false;
+        };
+        self.slots[i]
+            .mailbox
+            .as_ref()
+            .is_some_and(|mb| lock(mb).allowed(right))
     }
 
     /// Bisherige Zeit der Instanz von Eintrag `i` in Programmdiensten.

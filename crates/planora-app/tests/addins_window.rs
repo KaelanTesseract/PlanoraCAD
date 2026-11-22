@@ -322,7 +322,7 @@ fn install_shows_unavailable_rights() {
         Config::default(),
     );
     let mut pkg = paket("test-faelle");
-    pkg.manifest.rights.insert(Right::ModelRead);
+    pkg.manifest.rights.insert(Right::ModelWrite);
     h.ws.plugins.offer_install(pkg, None);
     let seen = bild(&mut h, vec![]);
     assert!(
@@ -335,8 +335,8 @@ fn install_shows_unavailable_rights() {
         "{}",
         join(&seen)
     );
-    // Nur ein nicht verfügbares Recht (`model-write`; `fs-folder` setzt das Programm seit
-    // Etappe 2 um): kein Hinweis aufs Nachfragen.
+    // Nur ein nicht verfügbares Recht (`model-write`; `fs-folder` und `model-read` setzt das
+    // Programm seit Etappe 2 um): kein Hinweis aufs Nachfragen.
     let mut pkg = paket("test-faelle");
     pkg.manifest.rights = [Right::ModelWrite].into();
     pkg.manifest.net_hosts.clear();
@@ -351,6 +351,18 @@ fn install_shows_unavailable_rights() {
     // `fs-folder` gilt im Programm als verfügbar (die Dienste bieten es an).
     let mut pkg = paket("test-faelle");
     pkg.manifest.rights = [Right::FsFolder].into();
+    pkg.manifest.net_hosts.clear();
+    h.ws.plugins.offer_install(pkg, None);
+    let seen = bild(&mut h, vec![]);
+    assert!(!has(&seen, "in dieser Version noch nicht verfügbar"));
+    assert!(
+        has(&seen, "wird beim ersten Gebrauch gefragt"),
+        "{}",
+        join(&seen)
+    );
+    // `model-read` ebenso (Plug-ins Etappe 2, Task 9).
+    let mut pkg = paket("test-faelle");
+    pkg.manifest.rights = [Right::ModelRead].into();
     pkg.manifest.net_hosts.clear();
     h.ws.plugins.offer_install(pkg, None);
     let seen = bild(&mut h, vec![]);

@@ -47,7 +47,8 @@ pub const TABLE_VISIBLE_ROWS: usize = 12;
 pub struct DialogEnv<'a> {
     /// Parameter des aktiven Dokuments (für Formeln in Zahlenfeldern).
     pub scope: &'a ParamScope,
-    /// Hat das Plug-in das Recht `model-read`? Nur dann geht „Im Modell wählen“.
+    /// Darf das Plug-in das Modell lesen (`model-read` dauerhaft oder „Nur diesmal“)? Nur dann
+    /// geht „Im Modell wählen“.
     pub model_read: bool,
     /// Ist im aktiven Tab eine Skizze offen? Dann ist „Im Modell wählen“ gesperrt.
     pub sketch_open: bool,

@@ -33,7 +33,7 @@ use planora_feature::{
 };
 use planora_i18n::tr;
 use planora_plugin_host::manifest::Right;
-use planora_plugin_host::runtime::{DocumentEvent, Section};
+use planora_plugin_host::runtime::{DocumentEvent, Profile, Section, SketchInfo};
 use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -72,11 +72,21 @@ struct Bridge {
     active: Option<Active>,
     open: BTreeMap<String, Open>,
     done: Vec<Commit>,
+    /// Die Skizzen des aktiven Tabs für `model.*` ([`crate::plugin_model`]).
+    model: crate::plugin_model::ModelCache,
 }
 
 fn lock(b: &Mutex<Bridge>) -> MutexGuard<'_, Bridge> {
     // Ein Panik-Abbruch mitten in einem Dienst lässt den Stand gültig (nur Kopien und Listen).
     b.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Arbeitet auf dem Modell-Speicher (nie über einen Aufruf eines Plug-ins hinweg).
+pub(crate) fn with_model<T>(
+    doc: &PluginDocument,
+    f: impl FnOnce(&mut crate::plugin_model::ModelCache) -> T,
+) -> T {
+    f(&mut lock(&doc.shared).model)
 }
 
 /// Der Teil des Arbeitsbereichs: gemeinsamer Stand mit den Diensten, wartende Ereignisse und der
@@ -174,9 +184,18 @@ impl Bridge {
 }
 
 impl HostServices for DocServices {
-    /// `fs-folder` setzt das Programm um ([`crate::plugin_files`]); `model-read` folgt.
+    /// `fs-folder` ([`crate::plugin_files`]) und `model-read` ([`crate::plugin_model`]) setzt das
+    /// Programm um; `model-write` nicht.
     fn offers(&self, right: Right) -> bool {
-        right == Right::FsFolder
+        matches!(right, Right::FsFolder | Right::ModelRead)
+    }
+
+    fn model_sketches(&mut self, _plugin: &str) -> Result<Vec<SketchInfo>, String> {
+        lock(&self.shared).model.sketches()
+    }
+
+    fn model_profiles(&mut self, _plugin: &str, sketch: u64) -> Result<Vec<Profile>, String> {
+        lock(&self.shared).model.profiles(sketch)
     }
 
     fn document_get(&mut self, plugin: &str) -> Option<Section> {
@@ -309,7 +328,15 @@ pub fn publish(ws: &mut Workspace) {
         pending: tab.plugin_pending.clone(),
         blocked: tab.plugin_block(),
     };
-    lock(&ws.plugins.document.shared).active = Some(active);
+    let wanted = crate::plugin_model::wanted(&ws.plugins.host);
+    let mut b = lock(&ws.plugins.document.shared);
+    b.active = Some(active);
+    // Das Modell nur abgleichen, wenn ein laufendes Plug-in `model-read` verlangt.
+    if wanted {
+        b.model.refresh(tab.id, &tab.state.document);
+    } else {
+        b.model.clear();
+    }
 }
 
 /// Macht aus jedem übernommenen `commit` genau einen Rückgängig-Schritt im Tab aus `begin`,

@@ -1223,7 +1223,7 @@ impl Plugins {
             let texts = |key: &str| host.text(&plugin, &language, key);
             let env = plugin_dialog::DialogEnv {
                 scope: &self.dialog_scope,
-                model_read: host.granted(&plugin, Right::ModelRead),
+                model_read: host.allowed_now(&plugin, Right::ModelRead),
                 sketch_open: self.sketch_open,
             };
             if let Some(ev) = plugin_dialog::show(ctx, d, &texts, &env) {
@@ -1481,6 +1481,8 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     }
     model_pick_after(ws);
     crate::plugin_document::sync(ws);
+    // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
+    crate::plugin_model::watch(ws);
     sync_keys(ws);
     if let Some(last) = ws.plugins.take_messages().pop() {
         ws.active_tab_mut().state.message = Some(last);

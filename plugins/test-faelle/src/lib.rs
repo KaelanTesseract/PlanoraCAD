@@ -214,7 +214,24 @@ fn wert(v: &FieldValue) -> String {
         FieldValue::Table(r) => format!("table {}", r.as_deref().unwrap_or("-")),
         FieldValue::Picked(Picked::None) => "picked none".into(),
         FieldValue::Picked(Picked::Sketch(s)) => format!("picked sketch {s}"),
-        FieldValue::Picked(Picked::Profile((s, i))) => format!("picked profile {s} {i}"),
+        FieldValue::Picked(Picked::Profile((s, i))) => {
+            format!("picked profile {s} {i} ({})", profil_lesen(*s, *i))
+        }
+    }
+}
+
+/// Liest das gewählte Profil über `model.profiles` (Plug-ins Etappe 2, Task 9): Zahl der
+/// Segmente außen und in den Löchern, oder der Fehler.
+fn profil_lesen(sketch: u64, index: u32) -> String {
+    match model::profiles(sketch) {
+        Ok(alle) => match alle.get(index as usize) {
+            Some(p) => {
+                let loecher: usize = p.holes.iter().map(Vec::len).sum();
+                format!("segmente {} + {loecher}", p.outer.len())
+            }
+            None => format!("kein Profil {index} von {}", alle.len()),
+        },
+        Err(e) => format!("fehler {e}"),
     }
 }
 
