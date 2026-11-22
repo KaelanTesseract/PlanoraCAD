@@ -30,7 +30,7 @@ use places::{Found, Places};
 use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
-    Command, Dialog, DialogEvent, DocumentEvent, Engine, FieldKind, FileFilter, FileMode,
+    CallKind, Command, Dialog, DialogEvent, DocumentEvent, Engine, FieldKind, FileFilter, FileMode,
     HostCalls, HostInfo, Instance, Level, PluginError, Profile, Registration, RequestResult,
     Section, SketchInfo, TreeEvent, TreeNode,
 };
@@ -1388,9 +1388,11 @@ impl PluginHost {
     /// Oberfläche) und gibt alle angefallenen Ereignisse zurück.
     ///
     /// Je Plug-in gilt ein Budget: höchstens [`MAX_DELIVERIES_PER_POLL`] Zustellungen und
-    /// zusammen [`POLL_BUDGET`] (eine angefangene Zustellung läuft bis zu ihrer Frist); der Rest
-    /// kommt beim nächsten `poll`. Bleibt in [`MAX_OVERLOADED_POLLS`] Aufrufen hintereinander
-    /// Arbeit liegen, weil die Zeit nicht reichte, fällt das Plug-in aus („zu viel Arbeit“).
+    /// zusammen [`POLL_BUDGET`] Rechenzeit (eine angefangene Zustellung läuft bis zu ihrer Frist;
+    /// Zeit in Programmdiensten zählt nicht), dazu höchstens 2 s Wanduhrzeit samt Diensten; der
+    /// Rest kommt beim nächsten `poll`. Bleibt in [`MAX_OVERLOADED_POLLS`] Aufrufen hintereinander
+    /// Arbeit liegen, weil die Zeit nicht reichte, oder dauert ein Bild 2 s oder länger, fällt das
+    /// Plug-in nach so vielen Bildern aus („zu viel Arbeit“).
     pub fn poll(&mut self) -> Vec<HostEvent> {
         while let Ok(loaded) = self.rx.try_recv() {
             self.finish_start(loaded);
@@ -1420,7 +1422,12 @@ impl PluginHost {
                 used = start
                     .elapsed()
                     .saturating_sub(self.service_time(i).saturating_sub(service_start));
-                if delivered >= MAX_DELIVERIES_PER_POLL || used >= POLL_BUDGET {
+                // Zusätzlich eine feste Wanduhr-Grenze: sonst hielte ein Plug-in mit langsamen
+                // Diensten (je Zustellung knapp unter der Frist) die Oberfläche jedes Bild lange auf.
+                if delivered >= MAX_DELIVERIES_PER_POLL
+                    || used >= POLL_BUDGET
+                    || start.elapsed() >= CallKind::Ui.max_wall()
+                {
                     break;
                 }
             }
@@ -1429,7 +1436,9 @@ impl PluginHost {
             }
             let mut mb = lock(&mb);
             mb.requeue(due.collect());
-            let overloaded = used >= POLL_BUDGET && !mb.deliveries.is_empty();
+            // Ein Bild über der Wanduhr-Grenze zählt immer als Überlast.
+            let overloaded = (used >= POLL_BUDGET && !mb.deliveries.is_empty())
+                || start.elapsed() >= CallKind::Ui.max_wall();
             drop(mb);
             let slot = &mut self.slots[i];
             slot.overloaded = if overloaded {

@@ -1456,3 +1456,35 @@ fn file_handle_dies_with_generation() {
     assert_eq!(d.aufrufe(), ["files-read:7"]);
     aufraeumen(&p);
 }
+
+/// Fix-Runde 2: Langsame Dienste je Zustellung (je ~1 s, unter der Frist) halten ein Bild höchstens
+/// ~2 s auf; nach drei solchen Bildern fällt das Plug-in aus („zu viel Arbeit“).
+#[test]
+fn slow_services_in_on_result_are_stopped() {
+    let d = Dienste::default();
+    let (mut h, p) = mit_diensten("dienst-dauerlast", NUR_NETZ, &d);
+    d.0.lock().unwrap().verzoegerung = Duration::from_millis(1000);
+    h.run_command(FAELLE, "dienst-last");
+    let mut events = Vec::new();
+    let mut bilder = 0;
+    while state(&h, FAELLE) == EntryState::Running {
+        bilder += 1;
+        assert!(bilder <= 3, "nicht angehalten");
+        let t = Instant::now();
+        events.extend(h.poll());
+        let dauer = t.elapsed();
+        assert!(
+            dauer < Duration::from_millis(3200),
+            "Bild {bilder}: {dauer:?}"
+        );
+    }
+    assert_eq!(bilder, 3);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, HostEvent::Failed { reason, .. }
+            if reason.contains("zu viel Arbeit"))),
+        "{events:?}"
+    );
+    aufraeumen(&p);
+}
