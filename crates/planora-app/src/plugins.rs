@@ -33,6 +33,7 @@ use crate::plugin_prompts::{self, BannerAction, BannerLine, UpdateChoice, Update
 pub use crate::plugin_prompts::{InstallChoice, InstallOffer};
 use crate::plugin_repo::{self, Fetched};
 pub use crate::plugin_repo::{RepoFetch, check_downloaded};
+use crate::state::{ModelPick, ModelPicked};
 use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
@@ -40,7 +41,9 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
 use planora_plugin_host::rights::{Answer, Rights, Source};
-use planora_plugin_host::runtime::{DialogEvent, HttpResponse, Level, RequestResult};
+use planora_plugin_host::runtime::{
+    DialogEvent, HttpResponse, Level, PickKind, Picked, RequestResult,
+};
 use planora_plugin_host::{EntryState, HostEvent, PluginEntry, PluginHost, PluginState};
 use planora_project::config::{Config, PluginConfig};
 use planora_update::Channel;
@@ -125,6 +128,9 @@ pub struct Plugins {
     pub prompts: VecDeque<PromptRequest>,
     /// Offene Dialoge der Plug-ins (öffnen, ersetzen, schließen; gezeichnet in [`Plugins::frame`]).
     pub dialogs: Vec<OpenPluginDialog>,
+    /// Parameter des aktiven Dokuments für die Formeln der Dialoge (legt [`show`] in jedem Bild
+    /// mit offenem Dialog bereit).
+    pub dialog_scope: planora_feature::ParamScope,
     pub net_jobs: Vec<NetJob>,
     pub banners: Vec<FailureBanner>,
     /// Der Netzweg (Vorgabe [`default_fetch`]).
@@ -297,6 +303,7 @@ impl Plugins {
             host,
             prompts: VecDeque::new(),
             dialogs: Vec::new(),
+            dialog_scope: planora_feature::ParamScope::default(),
             net_jobs: Vec::new(),
             banners: Vec::new(),
             fetch: default_fetch,
@@ -1048,12 +1055,30 @@ impl Plugins {
     fn show_dialogs(&mut self, ctx: &egui::Context) -> bool {
         let language = planora_i18n::current().id().to_string();
         let mut events = Vec::new();
+        let was_picking: Vec<bool> = self.dialogs.iter().map(|d| d.picking.is_some()).collect();
         for d in &mut self.dialogs {
             let host = &self.host;
             let plugin = d.plugin.clone();
             let texts = |key: &str| host.text(&plugin, &language, key);
-            if let Some(ev) = plugin_dialog::show(ctx, d, &texts) {
+            let env = plugin_dialog::DialogEnv {
+                scope: &self.dialog_scope,
+                model_read: host.granted(&plugin, Right::ModelRead),
+            };
+            if let Some(ev) = plugin_dialog::show(ctx, d, &texts, &env) {
                 events.push((d.plugin.clone(), d.spec.id.clone(), ev));
+            }
+        }
+        // Nur ein Dialog wählt im Modell: Beginnt einer neu, enden die übrigen ohne Ergebnis.
+        let started = self
+            .dialogs
+            .iter()
+            .zip(&was_picking)
+            .position(|(d, was)| d.picking.is_some() && !was);
+        if let Some(i) = started {
+            for (j, d) in self.dialogs.iter_mut().enumerate() {
+                if j != i {
+                    d.cancel_pick();
+                }
             }
         }
         let acted = !events.is_empty();
@@ -1067,6 +1092,31 @@ impl Plugins {
             self.host.dialog_event(&plugin, &id, ev);
         }
         acted
+    }
+
+    /// Was gerade ein Dialog im Modell wählt (Skizze oder Profil).
+    pub fn pick_kind(&self) -> Option<PickKind> {
+        self.dialogs.iter().find_map(OpenPluginDialog::pick_kind)
+    }
+
+    /// Ergebnis des Wahlmodus der 3D-Ansicht an den wählenden Dialog: gewählt meldet `changed`
+    /// an das Plug-in, ein Abbruch beendet nur das Wählen (der alte Wert bleibt).
+    pub fn finish_pick(&mut self, done: ModelPicked) {
+        let Some(d) = self.dialogs.iter_mut().find(|d| d.picking.is_some()) else {
+            return;
+        };
+        let picked = match done {
+            ModelPicked::Cancelled => {
+                d.cancel_pick();
+                return;
+            }
+            ModelPicked::Sketch(id) => Picked::Sketch(id.0),
+            ModelPicked::Profile(id, i) => Picked::Profile((id.0, i as u32)),
+        };
+        if let Some(ev) = d.finish_pick(picked) {
+            let (plugin, id) = (d.plugin.clone(), d.spec.id.clone());
+            self.host.dialog_event(&plugin, &id, ev);
+        }
     }
 
     /// Ein Bild: [`Plugins::update`], dann die vorderste Nachfrage, die offenen Dialoge und
@@ -1232,15 +1282,49 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     // Dokument-Dienste: vorher den aktiven Tab bereitlegen und Ereignisse zustellen, danach die
     // übernommenen `commit`s als Schritte anlegen (crate::plugin_document).
     crate::plugin_document::sync(ws);
+    model_pick_before(ws);
     let prompt_open = ws.prompt.is_some();
     if ws.plugins.frame(ctx, &mut ws.config, prompt_open) {
         ws.plugins_pending = true;
         ws.try_persist_config();
     }
+    model_pick_after(ws);
     crate::plugin_document::sync(ws);
     sync_keys(ws);
     if let Some(last) = ws.plugins.take_messages().pop() {
         ws.active_tab_mut().state.message = Some(last);
+    }
+}
+
+/// Vor den Dialogen: das Ergebnis des Wahlmodus der 3D-Ansicht abholen und dem wählenden
+/// Dialog geben; die Parameter des aktiven Dokuments für die Formeln bereitlegen.
+fn model_pick_before(ws: &mut Workspace) {
+    let state = &mut ws.active_tab_mut().state;
+    if let Some(done) = state.model_pick.as_ref().and_then(|p| p.done) {
+        state.model_pick = None;
+        ws.plugins.finish_pick(done);
+    }
+    if !ws.plugins.dialogs.is_empty() {
+        ws.plugins.dialog_scope = ws.active_tab().state.document.param_scope();
+    }
+}
+
+/// Nach den Dialogen: Wählt ein Dialog im Modell, steht der Wahlmodus im aktiven Tab (bei
+/// einem Wechsel zwischen Skizze und Profil neu); sonst ist er weg.
+fn model_pick_after(ws: &mut Workspace) {
+    let want = ws.plugins.pick_kind().map(|k| k == PickKind::Profile);
+    let state = &mut ws.active_tab_mut().state;
+    match want {
+        None => {
+            if state.model_pick.take().is_some() {
+                state.set_hover(None);
+            }
+        }
+        Some(profile) => {
+            if state.model_pick.as_ref().map(|p| p.profile) != Some(profile) {
+                state.model_pick = Some(ModelPick::new(profile));
+            }
+        }
     }
 }
 

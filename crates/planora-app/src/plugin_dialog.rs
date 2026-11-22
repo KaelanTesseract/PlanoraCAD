@@ -1,20 +1,55 @@
-//! Beschriebene Dialoge der Plug-ins (Plug-ins Etappe 1, Task 6): Das Plug-in beschreibt den
-//! Dialog (Titel, Felder), das Programm zeichnet ihn im Dialog-Rahmen der Befehle
-//! ([`crate::dialog::Dialog`], mittig im Hauptfenster, nicht abdockbar) und meldet, was der
-//! Nutzer tut. Titel und Beschriftungen sind Text-Schlüssel des Plug-ins und werden in jedem
-//! Bild neu übersetzt (ein Sprachwechsel bei offenem Dialog wirkt sofort).
+//! Beschriebene Dialoge der Plug-ins (Plug-ins Etappe 1, Task 6; Bausteine aus Etappe 2,
+//! Task 7): Das Plug-in beschreibt den Dialog (Titel, Felder), das Programm zeichnet ihn im
+//! Dialog-Rahmen der Befehle ([`crate::dialog::Dialog`], mittig im Hauptfenster, nicht
+//! abdockbar) und meldet, was der Nutzer tut. Titel und Beschriftungen sind Text-Schlüssel des
+//! Plug-ins und werden in jedem Bild neu übersetzt (ein Sprachwechsel bei offenem Dialog wirkt
+//! sofort).
 //!
-//! Felder: `label` nur Text, `text` einzeiliges Feld, `number` Zahlenfeld (Komma oder Punkt,
-//! angezeigt mit dem Trenner der Sprache; Einheiten erst in Etappe 2), `toggle` ein Haken. Jede
-//! Änderung meldet `changed`, „OK“ meldet `ok` mit allen Werten, „Abbrechen“, Esc und das
+//! Felder:
+//! - `label` nur Text, `text` einzeiliges Feld, `toggle` ein Haken.
+//! - `number`: das Formelfeld der eingebauten Dialoge ([`crate::formula_field`]) mit den
+//!   Parametern des aktiven Dokuments ([`DialogEnv::scope`]). Längen stehen in der
+//!   Anzeigeeinheit (mm oder Zoll), Winkel in Grad; gemeldet wird immer der Wert in mm bzw. Grad
+//!   und der Formeltext genau wie getippt (leer bei einer reinen Zahl). Eine ungültige Formel
+//!   zeigt ihre Meldung unter dem Feld und sperrt „OK“.
+//! - `choice` Ausklappliste, `buttons` Knopfreihe; beide melden die Kennung des Eintrags.
+//! - `table`: Kopf mit übersetzten Spaltennamen, Zellen wie geliefert; ein Klick wählt genau eine
+//!   Zeile (gemeldet als Kennung der Zeile); ab zwölf Zeilen rollt die Tabelle, der Kopf bleibt.
+//! - `group`: aufklappbarer Abschnitt mit seinen Feldern (über ihre Kennungen; Gruppen sind nicht
+//!   verschachtelt), zu Beginn so, wie das Plug-in es sagt; Auf- und Zuklappen meldet nichts.
+//! - `separator`: Trennlinie.
+//! - `pick` („Im Modell wählen“, wie die Auswahlfelder in Fusion): Der Knopf startet den
+//!   Wahlmodus der 3D-Ansicht ([`crate::state::ModelPick`]); gewählt wird eine Skizze (über eine
+//!   Kurve oder einen Punkt) oder ein Profil, gemeldet als Kennung der Skizze bzw. Kennung und
+//!   Index des Profils in den Profilen der Skizze (dieselbe Reihenfolge wie `planora_sketch`
+//!   `profiles()` und wie `model.profiles` sie dem Plug-in liefert). Esc, Rechtsklick oder ein
+//!   zweiter Klick auf den Knopf brechen ab: Der alte Wert bleibt, nichts wird gemeldet. Ohne das
+//!   Recht `model-read` ist das Feld gesperrt und nennt den Grund.
+//!
+//! Jede Änderung meldet `changed`, „OK“ meldet `ok` mit allen Werten, „Abbrechen“, Esc und das
 //! Schließen-Symbol melden `cancel`; nach `ok` und `cancel` ist der Dialog zu.
 
 use crate::dialog::{Dialog as Frame, DialogSize, escape_pressed};
+use crate::formula_field::{self, FieldInput, FormulaField};
 use crate::theme;
-use planora_i18n::tr;
-use planora_plugin_host::runtime::{Dialog, DialogEvent, FieldKind, FieldValue};
+use planora_feature::{ParamScope, ParamUnit};
+use planora_i18n::{DisplayUnit, current_unit, tr};
+use planora_plugin_host::runtime::{
+    Dialog, DialogEvent, Field, FieldKind, FieldValue, PickKind, Picked, Unit,
+};
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Höhe der Tabelle in Zeilen; darüber rollt sie.
+pub const TABLE_VISIBLE_ROWS: usize = 12;
+
+/// Was ein Dialog vom Programm braucht.
+pub struct DialogEnv<'a> {
+    /// Parameter des aktiven Dokuments (für Formeln in Zahlenfeldern).
+    pub scope: &'a ParamScope,
+    /// Hat das Plug-in das Recht `model-read`? Nur dann geht „Im Modell wählen“.
+    pub model_read: bool,
+}
 
 /// Ein offener Dialog eines Plug-ins mit den Werten seiner Felder.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,34 +58,77 @@ pub struct OpenPluginDialog {
     pub plugin: String,
     /// Die Beschreibung aus `open-dialog`.
     pub spec: Dialog,
-    /// Aktueller Wert je Feld-id (`label`-Felder haben keinen).
+    /// Aktueller Wert je Feld-id (`label`, `group` und `separator` haben keinen).
     pub values: BTreeMap<String, FieldValue>,
-    /// Getippter Text der Zahlenfelder je Feld-id (auch halbfertig, etwa „1,“); der Wert in
-    /// [`OpenPluginDialog::values`] ist die letzte gültige Zahl.
+    /// Getippter Text der Zahlenfelder je Feld-id (auch halbfertig oder eine ungültige Formel);
+    /// der Wert in [`OpenPluginDialog::values`] ist der letzte gültige.
     pub number_texts: BTreeMap<String, String>,
+    /// Das `pick`-Feld, für das gerade im Modell gewählt wird.
+    pub picking: Option<String>,
 }
 
 /// Anfangswert eines Felds aus seiner Beschreibung.
 fn initial(kind: &FieldKind) -> Option<FieldValue> {
     match kind {
-        FieldKind::Label => None,
+        FieldKind::Label | FieldKind::Group(_) | FieldKind::Separator => None,
         FieldKind::Text(s) => Some(FieldValue::Text(s.clone())),
         FieldKind::Number(n) => Some(FieldValue::Number((n.value, n.formula.clone()))),
         FieldKind::Toggle(b) => Some(FieldValue::Toggle(*b)),
-        // Die Bausteine aus Vertrag 0.2 zeigt der Dialog erst mit Task 7 (Dialogbausteine); bis
-        // dahin stehen sie wie ein `label` nur mit ihrer Beschriftung da.
-        FieldKind::Choice(_)
-        | FieldKind::Buttons(_)
-        | FieldKind::Table(_)
-        | FieldKind::Group(_)
-        | FieldKind::Separator
-        | FieldKind::Pick(_) => None,
+        FieldKind::Choice((_, selected)) | FieldKind::Buttons((_, selected)) => {
+            Some(FieldValue::Choice(selected.clone()))
+        }
+        FieldKind::Table((_, _, selected)) => Some(FieldValue::Table(selected.clone())),
+        FieldKind::Pick(_) => Some(FieldValue::Picked(Picked::None)),
     }
 }
 
 /// Eine Zahl für das Zahlenfeld: so kurz wie möglich, mit dem Trenner der Sprache.
 pub fn format_number(v: f64) -> String {
     planora_i18n::localize_decimal(&format!("{v}"))
+}
+
+/// Einheit der Formeln eines Zahlenfelds.
+fn param_unit(u: Unit) -> ParamUnit {
+    match u {
+        Unit::None => ParamUnit::Number,
+        Unit::Length => ParamUnit::Length,
+        Unit::Angle => ParamUnit::Angle,
+    }
+}
+
+/// Text eines Zahlenfelds aus Wert (mm bzw. Grad) und Formeltext des Plug-ins: die Formel, wie
+/// sie ist, sonst der Wert in der Anzeigeeinheit.
+fn number_text(value: f64, formula: &str, unit: ParamUnit) -> String {
+    if formula.trim().is_empty() {
+        formula_field::value_field_text(value, unit)
+    } else {
+        formula.to_string()
+    }
+}
+
+/// Wert (mm bzw. Grad) und Formeltext des getippten Texts: eine reine Zahl in der
+/// Anzeigeeinheit ohne Formeltext, eine Formel mit ihrem Wert und dem Text ohne Leerraum am
+/// Rand; sonst die Meldung.
+pub fn resolve_number(
+    text: &str,
+    unit: ParamUnit,
+    scope: &ParamScope,
+) -> Result<(f64, String), String> {
+    match formula_field::classify(text) {
+        None => Err(formula_field::empty()),
+        Some(FieldInput::Number(v)) => {
+            let shown = current_unit();
+            let v = if unit == ParamUnit::Length && shown != DisplayUnit::Millimeter {
+                shown.from_display(v)
+            } else {
+                v
+            };
+            Ok((v, String::new()))
+        }
+        Some(FieldInput::Formula(f)) => {
+            formula_field::eval_shown(&f, unit, scope).map(|v| (v, f.clone()))
+        }
+    }
 }
 
 impl OpenPluginDialog {
@@ -65,13 +143,15 @@ impl OpenPluginDialog {
             },
             values: BTreeMap::new(),
             number_texts: BTreeMap::new(),
+            picking: None,
         };
         d.reopen(spec);
         d
     }
 
     /// `open-dialog` mit derselben id: Die Felder kommen aus `spec`; ein Feld mit derselben id
-    /// und derselben Art behält seinen Wert, alle übrigen Werte fallen weg.
+    /// und derselben Art behält seinen Wert, alle übrigen Werte fallen weg. Ein laufender
+    /// Wahlmodus bleibt nur, wenn sein Feld dieselbe Art hat.
     pub fn reopen(&mut self, spec: Dialog) {
         let mut values = BTreeMap::new();
         let mut texts = BTreeMap::new();
@@ -90,9 +170,13 @@ impl OpenPluginDialog {
             };
             values.insert(f.id.clone(), value);
         }
+        let kind = self.pick_kind();
         self.spec = spec;
         self.values = values;
         self.number_texts = texts;
+        if self.pick_kind() != kind {
+            self.picking = None;
+        }
     }
 
     /// Alle Werte in der Reihenfolge der Felder (für `ok`).
@@ -104,11 +188,53 @@ impl OpenPluginDialog {
             .collect()
     }
 
-    /// Steht in einem Zahlenfeld ein Text, der keine Zahl ist? (Dann ist „OK“ gesperrt.)
-    pub fn has_invalid_number(&self) -> bool {
-        self.number_texts
-            .values()
-            .any(|t| planora_i18n::parse_num(t).is_none())
+    /// Steht in einem Zahlenfeld ein Text, der keine Zahl und keine gültige Formel ist? (Dann ist
+    /// „OK“ gesperrt.)
+    pub fn has_invalid_number(&self, scope: &ParamScope) -> bool {
+        self.spec.fields.iter().any(|f| {
+            let FieldKind::Number(n) = &f.kind else {
+                return false;
+            };
+            let unit = param_unit(n.unit);
+            let text = match (self.number_texts.get(&f.id), self.values.get(&f.id)) {
+                (Some(t), _) => t.clone(),
+                (None, Some(FieldValue::Number((v, formula)))) => number_text(*v, formula, unit),
+                _ => return false,
+            };
+            resolve_number(&text, unit, scope).is_err()
+        })
+    }
+
+    /// Was gerade im Modell gewählt wird (Skizze oder Profil); `None` ohne Wahlmodus.
+    pub fn pick_kind(&self) -> Option<PickKind> {
+        let id = self.picking.as_deref()?;
+        self.spec.fields.iter().find_map(|f| match &f.kind {
+            FieldKind::Pick(k) if f.id == id => Some(*k),
+            _ => None,
+        })
+    }
+
+    /// Ergebnis des Wahlmodus: Der Wert des wählenden Felds wird `picked`, der Wahlmodus endet;
+    /// das Ereignis `changed` für das Plug-in. `None` ohne Wahlmodus oder wenn `picked` nicht
+    /// zur Art des Felds passt.
+    pub fn finish_pick(&mut self, picked: Picked) -> Option<DialogEvent> {
+        let kind = self.pick_kind();
+        let id = self.picking.take()?;
+        let fits = matches!(
+            (kind?, &picked),
+            (PickKind::Sketch, Picked::Sketch(_)) | (PickKind::Profile, Picked::Profile(_))
+        );
+        if !fits {
+            return None;
+        }
+        let value = FieldValue::Picked(picked);
+        self.values.insert(id.clone(), value.clone());
+        Some(DialogEvent::Changed((id, value)))
+    }
+
+    /// Bricht den Wahlmodus ab: Der alte Wert bleibt, nichts wird gemeldet.
+    pub fn cancel_pick(&mut self) {
+        self.picking = None;
     }
 
     /// Die Id des Fensters (sprachunabhängig, je Plug-in und Dialog).
@@ -124,13 +250,19 @@ pub fn show(
     ctx: &egui::Context,
     d: &mut OpenPluginDialog,
     texts: &dyn Fn(&str) -> String,
+    env: &DialogEnv<'_>,
 ) -> Option<DialogEvent> {
+    // Ohne Recht (etwa gerade zurückgenommen) kein Wahlmodus.
+    if !env.model_read {
+        d.picking = None;
+    }
+    let was_picking = d.picking.is_some();
     let mut open = true;
     let mut event: Option<DialogEvent> = None;
     let mut ok = false;
     // Beide Teile (Inhalt und Fußzeile) brauchen sie: Zellen statt zweier `&mut`.
     let cancel = Cell::new(false);
-    let invalid = Cell::new(d.has_invalid_number());
+    let invalid = Cell::new(d.has_invalid_number(env.scope));
     let id = d.window_id();
     let title = texts(&d.spec.title_key);
     Frame::new(title, DialogSize::Normal)
@@ -139,23 +271,19 @@ pub fn show(
         .show_with_footer(
             ctx,
             |ui| {
+                // Läuft die Closure mehrmals je Bild, beginnt jeder Lauf frisch.
                 let mut bad = false;
-                let fields = d.spec.fields.clone();
-                egui::Grid::new(id.with("felder"))
-                    .num_columns(2)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        for f in &fields {
-                            ui.label(texts(&f.label_key));
-                            if let Some(changed) = field(ui, f.id.as_str(), d, &mut bad) {
-                                event = Some(DialogEvent::Changed((f.id.clone(), changed)));
-                            }
-                            ui.end_row();
-                        }
-                    });
+                if let Some(changed) = body(ui, id, d, texts, env, &mut bad) {
+                    event = Some(DialogEvent::Changed(changed));
+                }
                 invalid.set(bad);
                 if escape_pressed(ui, true) {
-                    cancel.set(true);
+                    // Esc im Wahlmodus bricht nur das Wählen ab.
+                    if was_picking {
+                        d.picking = None;
+                    } else {
+                        cancel.set(true);
+                    }
                 }
             },
             |ui| {
@@ -173,67 +301,361 @@ pub fn show(
             },
         );
     if ok {
+        d.picking = None;
         Some(DialogEvent::Ok(d.all_values()))
     } else if cancel.get() || !open {
+        d.picking = None;
         Some(DialogEvent::Cancel)
     } else {
         event
     }
 }
 
-/// Das Eingabeelement des Felds `id` (rechte Spalte); `Some(neuer Wert)` nach einer Änderung.
+/// Inhalt des Dialogs: Felder oben ohne Gruppe in Rastern (zwischen Trennlinien und Gruppen
+/// je eins), Gruppen aufklappbar mit ihren Feldern. Die linke Spalte ist überall so breit wie
+/// die breiteste Beschriftung, damit die Eingaben untereinander stehen.
+fn body(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    d: &mut OpenPluginDialog,
+    texts: &dyn Fn(&str) -> String,
+    env: &DialogEnv<'_>,
+    bad: &mut bool,
+) -> Option<(String, FieldValue)> {
+    let fields = d.spec.fields.clone();
+    let grouped: BTreeSet<&str> = fields
+        .iter()
+        .filter_map(|f| match &f.kind {
+            FieldKind::Group((_, _, members)) => Some(members.iter().map(String::as_str)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let ink = ui.visuals().text_color();
+    let label_w = fields
+        .iter()
+        .filter(|f| !matches!(f.kind, FieldKind::Group(_) | FieldKind::Separator))
+        .map(|f| {
+            ui.fonts_mut(|fo| {
+                fo.layout_no_wrap(texts(&f.label_key), font.clone(), ink)
+                    .size()
+                    .x
+            })
+        })
+        .fold(0.0_f32, f32::max);
+    let mut changed = None;
+    let mut segment: Vec<&Field> = Vec::new();
+    let mut n = 0usize;
+    let mut flush = |ui: &mut egui::Ui,
+                     segment: &mut Vec<&Field>,
+                     d: &mut OpenPluginDialog,
+                     changed: &mut Option<(String, FieldValue)>,
+                     bad: &mut bool| {
+        if !segment.is_empty() {
+            n += 1;
+            if let Some(c) = grid(
+                ui,
+                id.with(("felder", n)),
+                segment,
+                d,
+                texts,
+                env,
+                bad,
+                label_w,
+            ) {
+                *changed = Some(c);
+            }
+            segment.clear();
+        }
+    };
+    for f in &fields {
+        if grouped.contains(f.id.as_str()) {
+            continue;
+        }
+        match &f.kind {
+            FieldKind::Separator => {
+                flush(ui, &mut segment, d, &mut changed, bad);
+                ui.separator();
+            }
+            FieldKind::Group((title, collapsed, members)) => {
+                flush(ui, &mut segment, d, &mut changed, bad);
+                let members: Vec<&Field> = members
+                    .iter()
+                    .filter_map(|m| fields.iter().find(|g| g.id == *m))
+                    .collect();
+                egui::CollapsingHeader::new(texts(title))
+                    .id_salt(id.with(("gruppe", &f.id)))
+                    .default_open(!collapsed)
+                    .show_unindented(ui, |ui| {
+                        let gid = id.with(("gruppe-felder", &f.id));
+                        if let Some(c) = grid(ui, gid, &members, d, texts, env, bad, label_w) {
+                            changed = Some(c);
+                        }
+                    });
+            }
+            _ => segment.push(f),
+        }
+    }
+    flush(ui, &mut segment, d, &mut changed, bad);
+    changed
+}
+
+/// Ein Raster mit den Feldern `fields`: links die Beschriftung, rechts die Eingabe.
+#[allow(clippy::too_many_arguments)]
+fn grid(
+    ui: &mut egui::Ui,
+    gid: egui::Id,
+    fields: &[&Field],
+    d: &mut OpenPluginDialog,
+    texts: &dyn Fn(&str) -> String,
+    env: &DialogEnv<'_>,
+    bad: &mut bool,
+    label_w: f32,
+) -> Option<(String, FieldValue)> {
+    let mut changed = None;
+    egui::Grid::new(gid)
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .min_col_width(label_w)
+        .show(ui, |ui| {
+            for f in fields {
+                ui.label(texts(&f.label_key));
+                if let Some(c) = field(ui, f, d, texts, env, bad) {
+                    changed = Some((f.id.clone(), c));
+                }
+                ui.end_row();
+            }
+        });
+    changed
+}
+
+/// Das Eingabeelement des Felds `f` (rechte Spalte); `Some(neuer Wert)` nach einer Änderung.
 /// Ein Zahlenfeld mit ungültigem Text setzt `invalid` (dann ist „OK“ gesperrt).
 fn field(
     ui: &mut egui::Ui,
-    id: &str,
+    f: &Field,
     d: &mut OpenPluginDialog,
+    texts: &dyn Fn(&str) -> String,
+    env: &DialogEnv<'_>,
     invalid: &mut bool,
 ) -> Option<FieldValue> {
     let width = ui.available_width().max(160.0);
-    match d.values.get_mut(id) {
-        None => {
-            // `label`: nur die Beschriftung links.
-            ui.label("");
-            None
-        }
-        Some(FieldValue::Text(t)) => {
+    let win = d.window_id();
+    let id = f.id.as_str();
+    let OpenPluginDialog {
+        values,
+        number_texts,
+        picking,
+        ..
+    } = d;
+    match (values.get_mut(id), &f.kind) {
+        (Some(FieldValue::Text(t)), _) => {
             let r = theme::text_field(ui, egui::TextEdit::singleline(t).desired_width(width));
             r.changed().then(|| FieldValue::Text(t.clone()))
         }
-        Some(FieldValue::Toggle(b)) => {
+        (Some(FieldValue::Toggle(b)), _) => {
             let r = ui.checkbox(b, "");
             r.changed().then_some(FieldValue::Toggle(*b))
         }
-        Some(FieldValue::Number((v, formula))) => {
-            let text = d
-                .number_texts
+        (Some(FieldValue::Number((v, formula))), FieldKind::Number(n)) => {
+            let unit = param_unit(n.unit);
+            let text = number_texts
                 .entry(id.to_string())
-                .or_insert_with(|| format_number(*v));
-            let r = theme::text_field(ui, egui::TextEdit::singleline(text).desired_width(width));
-            let parsed = planora_i18n::parse_num(text);
-            if parsed.is_none() {
+                .or_insert_with(|| number_text(*v, formula, unit));
+            let o = FormulaField::new(win.with(("zahl", id)), text, unit)
+                .width((width - 90.0).max(120.0))
+                .label(texts(&f.label_key))
+                .show(ui, env.scope);
+            let resolved = resolve_number(text, unit, env.scope);
+            if resolved.is_err() {
                 *invalid = true;
             }
             let mut out = None;
-            if r.changed()
-                && let Some(n) = parsed
-                && n != *v
+            if (o.response.changed() || o.fx_clicked)
+                && let Ok((value, typed)) = &resolved
+                && (*value != *v || typed != formula)
             {
-                // Eine getippte Zahl hat keine Formel (Formeln und Einheiten: Task 7).
-                *v = n;
-                formula.clear();
-                out = Some(FieldValue::Number((n, String::new())));
+                *v = *value;
+                *formula = typed.clone();
+                out = Some(FieldValue::Number((*value, typed.clone())));
             }
-            // Ohne Eingabefokus steht die Zahl mit dem Trenner der aktuellen Sprache da.
-            if !r.has_focus() && parsed == Some(*v) {
-                *text = format_number(*v);
+            // Ohne Eingabefokus steht eine reine Zahl mit dem Trenner der aktuellen Sprache da.
+            if !o.response.has_focus()
+                && formula.is_empty()
+                && matches!(formula_field::classify(text), Some(FieldInput::Number(_)))
+                && resolved.as_ref().is_ok_and(|(value, _)| value == v)
+            {
+                *text = formula_field::value_field_text(*v, unit);
             }
             out
         }
-        Some(FieldValue::Choice(_) | FieldValue::Table(_) | FieldValue::Picked(_)) => {
-            // Noch ohne Eingabeelement (Task 7).
+        (Some(FieldValue::Choice(sel)), FieldKind::Choice((options, _))) => {
+            let shown = options
+                .iter()
+                .find(|o| o.id == *sel)
+                .map(|o| texts(&o.label_key))
+                .unwrap_or_default();
+            let mut out = None;
+            egui::ComboBox::from_id_salt(win.with(("auswahl", id)))
+                .selected_text(shown)
+                .width(width.min(240.0))
+                .show_ui(ui, |ui| {
+                    for o in options {
+                        if ui
+                            .selectable_label(*sel == o.id, texts(&o.label_key))
+                            .clicked()
+                            && *sel != o.id
+                        {
+                            *sel = o.id.clone();
+                            out = Some(FieldValue::Choice(o.id.clone()));
+                        }
+                    }
+                });
+            out
+        }
+        (Some(FieldValue::Choice(sel)), FieldKind::Buttons((options, _))) => {
+            let mut out = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for o in options {
+                    if ui
+                        .selectable_label(*sel == o.id, texts(&o.label_key))
+                        .clicked()
+                        && *sel != o.id
+                    {
+                        *sel = o.id.clone();
+                        out = Some(FieldValue::Choice(o.id.clone()));
+                    }
+                }
+            });
+            out
+        }
+        (Some(FieldValue::Table(sel)), FieldKind::Table((columns, rows, _))) => table(
+            ui,
+            win.with(("tabelle", id)),
+            width,
+            columns,
+            rows,
+            sel,
+            texts,
+        )
+        .then(|| FieldValue::Table(sel.clone())),
+        (Some(FieldValue::Picked(p)), FieldKind::Pick(kind)) => {
+            let active = picking.as_deref() == Some(id);
+            let text = if *p == Picked::None {
+                tr!("plugin-pick-select")
+            } else {
+                tr!("plugin-pick-one")
+            };
+            ui.vertical(|ui| {
+                let r = ui
+                    .add_enabled(env.model_read, egui::Button::selectable(active, text))
+                    .on_disabled_hover_text(tr!("plugin-pick-needs-right"));
+                if r.clicked() {
+                    *picking = if active { None } else { Some(id.to_string()) };
+                }
+                if !env.model_read {
+                    ui.label(egui::RichText::new(tr!("plugin-pick-needs-right")).weak());
+                } else if picking.as_deref() == Some(id) {
+                    let hint = match kind {
+                        PickKind::Sketch => tr!("plugin-pick-sketch-hint"),
+                        PickKind::Profile => tr!("plugin-pick-profile-hint"),
+                    };
+                    ui.label(egui::RichText::new(hint).weak());
+                }
+            });
+            // Gemeldet wird erst das Ergebnis ([`OpenPluginDialog::finish_pick`]).
+            None
+        }
+        _ => {
+            // `label` (nur die Beschriftung links) oder ein Wert, der nicht zur Art passt.
             ui.label("");
             None
         }
     }
+}
+
+/// Tabelle mit Kopf (übersetzte Spaltennamen) und Zeilen; ein Klick auf eine Zeile wählt sie
+/// (`sel` = ihre Kennung). Ab [`TABLE_VISIBLE_ROWS`] Zeilen rollt der Teil unter dem Kopf; es
+/// werden nur die sichtbaren Zeilen gezeichnet. `true`, wenn sich die Wahl geändert hat.
+fn table(
+    ui: &mut egui::Ui,
+    tid: egui::Id,
+    width: f32,
+    columns: &[planora_plugin_host::runtime::Column],
+    rows: &[planora_plugin_host::runtime::Row],
+    sel: &mut Option<String>,
+    texts: &dyn Fn(&str) -> String,
+) -> bool {
+    let row_h = ui.spacing().interact_size.y;
+    let col_w = width / columns.len().max(1) as f32;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let pad = 4.0;
+    // Eine Zelle: Text links, auf die Spalte beschnitten.
+    let cell = |ui: &egui::Ui, rect: egui::Rect, i: usize, text: &str, color: egui::Color32| {
+        let r = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + i as f32 * col_w, rect.top()),
+            egui::vec2(col_w, rect.height()),
+        );
+        ui.painter().with_clip_rect(r.shrink(1.0)).text(
+            egui::pos2(r.left() + pad, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            text,
+            font.clone(),
+            color,
+        );
+    };
+    let mut changed = false;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let (head, _) = ui.allocate_exact_size(egui::vec2(width, row_h), egui::Sense::hover());
+        let strong = ui.visuals().strong_text_color();
+        ui.painter()
+            .rect_filled(head, 0.0, ui.visuals().faint_bg_color);
+        for (i, c) in columns.iter().enumerate() {
+            cell(ui, head, i, &texts(&c.label_key), strong);
+        }
+        egui::ScrollArea::vertical()
+            .id_salt(tid)
+            .max_height(row_h * TABLE_VISIBLE_ROWS as f32)
+            .min_scrolled_height(row_h * TABLE_VISIBLE_ROWS as f32)
+            .auto_shrink([false, true])
+            .show_rows(ui, row_h, rows.len(), |ui, range| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for r in &rows[range] {
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(width, row_h), egui::Sense::click());
+                    let selected = sel.as_deref() == Some(r.id.as_str());
+                    let v = ui.visuals();
+                    let color = if selected {
+                        ui.painter().rect_filled(rect, 0.0, v.selection.bg_fill);
+                        v.selection.stroke.color
+                    } else {
+                        if resp.hovered() {
+                            ui.painter()
+                                .rect_filled(rect, 0.0, v.widgets.hovered.weak_bg_fill);
+                        }
+                        v.text_color()
+                    };
+                    for (i, text) in r.cells.iter().enumerate() {
+                        cell(ui, rect, i, text, color);
+                    }
+                    let first = r.cells.first().cloned().unwrap_or_default();
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::SelectableLabel,
+                            true,
+                            selected,
+                            &first,
+                        )
+                    });
+                    if resp.clicked() && !selected {
+                        *sel = Some(r.id.clone());
+                        changed = true;
+                    }
+                }
+            });
+    });
+    changed
 }

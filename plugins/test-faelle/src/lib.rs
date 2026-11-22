@@ -1,6 +1,7 @@
 //! Prüf-Plug-in für die Laufzeit: je ein Befehl für einen Grenzfall (Endlosschleife, Speicherhunger,
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
-//! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog und ein riesiger Baum.
+//! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
+//! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen.
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -11,13 +12,16 @@ wit_bindgen::generate!({
     generate_all,
 });
 
-use planora::plugin::types::{Command, Dialog, FileFilter, FileMode, Level, Right, Section};
+use planora::plugin::types::{
+    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level,
+    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Unit,
+};
 use planora::plugin::{document, files, model, net, rights, ui};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 26] = [
+const BEFEHLE: [&str; 27] = [
     "endlos",
     "speicher",
     "panik",
@@ -44,6 +48,7 @@ const BEFEHLE: [&str; 26] = [
     "dienst-last",
     "baum-plus",
     "baum-gross",
+    "bausteine",
 ];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
@@ -105,6 +110,93 @@ fn knoten(id: &str, parent: Option<&str>, commands: &[&str]) -> TreeNode {
         icon: None,
         visible: Some(true),
         commands: commands.iter().map(|c| (*c).into()).collect(),
+    }
+}
+
+fn feld(id: &str, kind: FieldKind) -> Field {
+    Field {
+        id: id.into(),
+        label_key: format!("b-{id}"),
+        kind,
+    }
+}
+
+fn eintraege(ids: &[&str]) -> Vec<OptionItem> {
+    ids.iter()
+        .map(|id| OptionItem {
+            id: (*id).into(),
+            label_key: format!("o-{id}"),
+        })
+        .collect()
+}
+
+/// Ein Dialog mit allen Feldarten aus Vertrag 0.2.
+fn bausteine() -> Dialog {
+    let zahl = |value, unit| {
+        FieldKind::Number(NumberField {
+            value,
+            unit,
+            formula: String::new(),
+        })
+    };
+    let spalten = ["name", "wert"]
+        .iter()
+        .map(|id| Column {
+            id: (*id).into(),
+            label_key: format!("s-{id}"),
+        })
+        .collect();
+    let zeilen = (0..20)
+        .map(|i| Row {
+            id: format!("r{i}"),
+            cells: vec![format!("Teil {i}"), format!("{}", i * 5)],
+        })
+        .collect();
+    Dialog {
+        id: "bausteine".into(),
+        title_key: "bausteine-titel".into(),
+        fields: vec![
+            feld("hinweis", FieldKind::Label),
+            feld("name", FieldKind::Text(String::new())),
+            feld("laenge", zahl(10.0, Unit::Length)),
+            feld("winkel", zahl(45.0, Unit::Angle)),
+            feld("anzahl", zahl(3.0, Unit::None)),
+            feld("an", FieldKind::Toggle(true)),
+            feld(
+                "art",
+                FieldKind::Choice((eintraege(&["a", "b"]), "a".into())),
+            ),
+            feld(
+                "seite",
+                FieldKind::Buttons((eintraege(&["l", "r"]), "l".into())),
+            ),
+            feld("linie", FieldKind::Separator),
+            feld("teile", FieldKind::Table((spalten, zeilen, None))),
+            feld(
+                "mehr",
+                FieldKind::Group((
+                    "g-mehr".into(),
+                    true,
+                    vec!["skizze".into(), "profil".into()],
+                )),
+            ),
+            feld("skizze", FieldKind::Pick(PickKind::Sketch)),
+            feld("profil", FieldKind::Pick(PickKind::Profile)),
+        ],
+    }
+}
+
+/// Kurzform eines Feldwerts für die Meldung.
+fn wert(v: &FieldValue) -> String {
+    match v {
+        FieldValue::Text(t) => format!("text {t}"),
+        FieldValue::Number((n, f)) => format!("number {n} \"{f}\""),
+        FieldValue::Toggle(b) => format!("toggle {b}"),
+        FieldValue::Choice(c) => format!("choice {c}"),
+        FieldValue::Table(r) => format!("table {}", r.as_deref().unwrap_or("-")),
+        FieldValue::Picked(Picked::None) => "picked none".into(),
+        FieldValue::Picked(Picked::Sketch(s)) => format!("picked sketch {s}"),
+        FieldValue::Picked(Picked::Profile((s, i))) => format!("picked profile {s} {i}"),
     }
 }
 
@@ -257,6 +349,7 @@ impl Guest for Faelle {
                     Err(e) => Err(format!("socket: {e}")),
                 }
             }
+            "bausteine" => ui::open_dialog(&bausteine()),
             "langsam-dialog" => ui::open_dialog(&Dialog {
                 id: "langsam".into(),
                 title_key: "langsam-titel".into(),
@@ -397,7 +490,22 @@ impl Guest for Faelle {
         );
     }
 
-    fn handle_dialog(id: String, _event: DialogEvent) -> Result<(), String> {
+    fn handle_dialog(id: String, event: DialogEvent) -> Result<(), String> {
+        if id == "bausteine" {
+            let text = match &event {
+                DialogEvent::Changed((f, v)) => format!("changed {f}: {}", wert(v)),
+                DialogEvent::Ok(all) => {
+                    let teile: Vec<String> = all
+                        .iter()
+                        .map(|(f, v)| format!("{f}: {}", wert(v)))
+                        .collect();
+                    format!("ok {}", teile.join(", "))
+                }
+                DialogEvent::Cancel => "cancel".into(),
+            };
+            ui::message(Level::Info, &text);
+            return Ok(());
+        }
         if id == "langsam" {
             // Absichtlich ohne Ende: ein Oberflächenaufruf hat nur 200 ms.
             let mut n: u64 = 0;

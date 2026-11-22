@@ -7,17 +7,24 @@ mod common;
 
 use common::{Seen, collect_seen, find, join};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
-use planora_app::plugin_dialog::{self, OpenPluginDialog};
+use planora_app::plugin_dialog::{self, DialogEnv, OpenPluginDialog};
 use planora_app::plugins::{self, Plugins};
+use planora_app::state::{AppState, ModelPick, ModelPicked, StandardPlane};
+use planora_app::viewport;
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, theme};
+use planora_feature::{Document, FeatureId, ParamScope, ParamUnit, SketchPlane};
+use planora_i18n::{DisplayUnit, with_unit};
+use planora_math::DVec2;
 use planora_plugin_host::EntryState;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
 use planora_plugin_host::runtime::{
-    Dialog, DialogEvent, Field, FieldKind, FieldValue, NumberField, Unit,
+    Column, Dialog, DialogEvent, Field, FieldKind, FieldValue, NumberField, OptionItem, PickKind,
+    Picked, Row, Unit,
 };
 use planora_project::config::Config;
+use planora_render::ViewFace;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -68,6 +75,20 @@ fn probe_texte(key: &str) -> String {
         ("probe-anzahl", true) => "Count",
         ("probe-laut", false) => "Laut",
         ("probe-laut", true) => "Loud",
+        ("probe-breite", _) => "Breite",
+        ("probe-winkel", _) => "Winkel",
+        ("probe-wahl", _) => "Wahl",
+        ("opt-a", _) => "Erste",
+        ("opt-b", _) => "Zweite",
+        ("probe-knopf", _) => "Seite",
+        ("k-x", _) => "Links",
+        ("k-y", _) => "Rechts",
+        ("probe-tabelle", _) => "Teile",
+        ("sp-name", false) => "Bezeichnung",
+        ("sp-name", true) => "Designation",
+        ("sp-wert", _) => "Wert",
+        ("probe-gruppe", _) => "Mehr Optionen",
+        ("probe-skizze", _) => "Skizze",
         _ => key,
     }
     .to_string()
@@ -80,11 +101,27 @@ fn kontext() -> egui::Context {
     ctx
 }
 
-/// Ein Bild nur mit dem Dialog `d`; liefert sein Ereignis und die Texte.
+/// Ein Bild nur mit dem Dialog `d` (ohne Parameter, ohne `model-read`); liefert sein Ereignis
+/// und die Texte.
 fn dialog_bild(
     ctx: &egui::Context,
     d: &mut OpenPluginDialog,
     events: Vec<Event>,
+) -> (Option<DialogEvent>, Vec<Seen>) {
+    let scope = ParamScope::default();
+    let env = DialogEnv {
+        scope: &scope,
+        model_read: false,
+    };
+    bild_mit(ctx, d, events, &env)
+}
+
+/// Wie [`dialog_bild`] mit den Parametern und Rechten aus `env`.
+fn bild_mit(
+    ctx: &egui::Context,
+    d: &mut OpenPluginDialog,
+    events: Vec<Event>,
+    env: &DialogEnv<'_>,
 ) -> (Option<DialogEvent>, Vec<Seen>) {
     let raw = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
@@ -93,7 +130,7 @@ fn dialog_bild(
     };
     let mut got = None;
     let out = ctx.run_ui(raw, |ui| {
-        got = plugin_dialog::show(ui.ctx(), d, &probe_texte)
+        got = plugin_dialog::show(ui.ctx(), d, &probe_texte, env)
     });
     let seen = collect_seen(&out.shapes);
     out.drop_without_applying_deltas();
@@ -416,4 +453,667 @@ fn hallo_end_to_end() {
         ws.active_tab().state.message.as_deref(),
         Some("Beispiel-Hallo: Hallo, Dennis!")
     );
+}
+
+// ---- Dialogbausteine (Plug-ins Etappe 2, Task 7) --------------------------------------------
+
+fn zahl(value: f64, unit: Unit) -> FieldKind {
+    FieldKind::Number(NumberField {
+        value,
+        unit,
+        formula: String::new(),
+    })
+}
+
+fn dialog_mit(fields: Vec<Field>) -> OpenPluginDialog {
+    OpenPluginDialog::new(
+        "planora.probe",
+        Dialog {
+            id: "bausteine".into(),
+            title_key: "probe-titel".into(),
+            fields,
+        },
+    )
+}
+
+/// Klick an `at` (drei Bilder) mit `env`; gesammelt werden alle Ereignisse des Dialogs.
+fn klick_mit(
+    ctx: &egui::Context,
+    d: &mut OpenPluginDialog,
+    at: Pos2,
+    env: &DialogEnv<'_>,
+) -> Vec<DialogEvent> {
+    druck(at)
+        .into_iter()
+        .filter_map(|e| bild_mit(ctx, d, e, env).0)
+        .collect()
+}
+
+/// Mitte des Texts `text` (muss zu sehen sein).
+fn mitte(seen: &[Seen], text: &str) -> Pos2 {
+    find(seen, text)
+        .unwrap_or_else(|| panic!("„{text}“ fehlt: {}", join(seen)))
+        .rect
+        .center()
+}
+
+#[test]
+fn number_with_unit_and_formula() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        with_unit(DisplayUnit::Millimeter, || {
+            let ctx = kontext();
+            let mut doc = Document::new();
+            doc.add_parameter("Breite", "40", ParamUnit::Length, "")
+                .unwrap();
+            let scope = doc.param_scope();
+            let env = DialogEnv {
+                scope: &scope,
+                model_read: false,
+            };
+            let mut d = dialog_mit(vec![feld(
+                "breite",
+                "probe-breite",
+                zahl(10.0, Unit::Length),
+            )]);
+            let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+            for t in ["Breite", "10", "mm"] {
+                assert!(find(&seen, t).is_some(), "„{t}“ fehlt: {}", join(&seen));
+            }
+            let at = spalte(&seen, &["Breite"], "Breite", 30.0);
+            let mut got = klick_mit(&ctx, &mut d, at, &env);
+            bild_mit(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)], &env);
+            got.extend(bild_mit(&ctx, &mut d, vec![Event::Text("Breite/2".into())], &env).0);
+            assert_eq!(
+                got,
+                vec![DialogEvent::Changed((
+                    "breite".into(),
+                    FieldValue::Number((20.0, "Breite/2".into()))
+                ))]
+            );
+            let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+            assert!(find(&seen, "= 20,00 mm").is_some(), "{}", join(&seen));
+
+            // Ein Formelfehler: kein Ereignis, die Meldung steht da, „OK“ ist gesperrt.
+            let (ev, _) = bild_mit(&ctx, &mut d, vec![Event::Text("/".into())], &env);
+            assert_eq!(ev, None);
+            let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+            assert!(find(&seen, "= 20,00 mm").is_none(), "{}", join(&seen));
+            assert!(d.has_invalid_number(&scope));
+            let ok = mitte(&seen, "OK");
+            assert_eq!(klick_mit(&ctx, &mut d, ok, &env), vec![], "OK gesperrt");
+            // Wieder gültig, dann OK: Wert in mm und der Formeltext.
+            let at = spalte(&seen, &["Breite"], "Breite", 60.0);
+            klick_mit(&ctx, &mut d, at, &env);
+            bild_mit(&ctx, &mut d, vec![taste(Key::End, Modifiers::NONE)], &env);
+            bild_mit(
+                &ctx,
+                &mut d,
+                vec![taste(Key::Backspace, Modifiers::NONE)],
+                &env,
+            );
+            let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+            assert!(!d.has_invalid_number(&scope));
+            let got = klick_mit(&ctx, &mut d, mitte(&seen, "OK"), &env);
+            assert_eq!(
+                got,
+                vec![DialogEvent::Ok(vec![(
+                    "breite".into(),
+                    FieldValue::Number((20.0, "Breite/2".into()))
+                )])]
+            );
+        })
+    });
+}
+
+#[test]
+fn inch_display() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        with_unit(DisplayUnit::Zoll, || {
+            let ctx = kontext();
+            let mut d = dialog_mit(vec![
+                feld("laenge", "probe-breite", zahl(50.8, Unit::Length)),
+                feld("winkel", "probe-winkel", zahl(45.0, Unit::Angle)),
+            ]);
+            let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+            for t in ["2", "in", "45", "°"] {
+                assert!(find(&seen, t).is_some(), "„{t}“ fehlt: {}", join(&seen));
+            }
+            let labels = ["Breite", "Winkel"];
+            let mut got = dialog_klick(&ctx, &mut d, spalte(&seen, &labels, "Breite", 30.0));
+            dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
+            got.extend(dialog_bild(&ctx, &mut d, vec![Event::Text("3".into())]).0);
+            let [DialogEvent::Changed((id, FieldValue::Number((v, f))))] = got.as_slice() else {
+                panic!("{got:?}");
+            };
+            assert_eq!(id, "laenge");
+            assert!((v - 76.2).abs() < 1e-9, "{v}");
+            assert_eq!(f, "", "reine Zahl ohne Formeltext");
+            // Winkel bleiben in Grad.
+            let mut got = dialog_klick(&ctx, &mut d, spalte(&seen, &labels, "Winkel", 30.0));
+            dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
+            got.extend(dialog_bild(&ctx, &mut d, vec![Event::Text("30".into())]).0);
+            assert_eq!(
+                got,
+                vec![DialogEvent::Changed((
+                    "winkel".into(),
+                    FieldValue::Number((30.0, String::new()))
+                ))]
+            );
+        })
+    });
+}
+
+fn optionen(ids: &[(&str, &str)]) -> Vec<OptionItem> {
+    ids.iter()
+        .map(|(id, key)| OptionItem {
+            id: (*id).into(),
+            label_key: (*key).into(),
+        })
+        .collect()
+}
+
+/// Tabelle mit zwei Spalten und `n` Zeilen „Zeile i“ (Kennung „ri“).
+fn tabelle(n: usize) -> FieldKind {
+    let columns = vec![
+        Column {
+            id: "name".into(),
+            label_key: "sp-name".into(),
+        },
+        Column {
+            id: "wert".into(),
+            label_key: "sp-wert".into(),
+        },
+    ];
+    let rows = (0..n)
+        .map(|i| Row {
+            id: format!("r{i}"),
+            cells: vec![format!("Zeile {i}"), format!("{}", i * 10)],
+        })
+        .collect();
+    FieldKind::Table((columns, rows, None))
+}
+
+#[test]
+fn choice_buttons_table_events() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![
+            feld(
+                "wahl",
+                "probe-wahl",
+                FieldKind::Choice((optionen(&[("a", "opt-a"), ("b", "opt-b")]), "a".into())),
+            ),
+            feld(
+                "knopf",
+                "probe-knopf",
+                FieldKind::Buttons((optionen(&[("x", "k-x"), ("y", "k-y")]), "x".into())),
+            ),
+            feld("trenner", "", FieldKind::Separator),
+            feld("tabelle", "probe-tabelle", tabelle(15)),
+        ]);
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (ev, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert_eq!(ev, None);
+        for t in [
+            "Wahl",
+            "Erste",
+            "Seite",
+            "Links",
+            "Rechts",
+            "Teile",
+            "Bezeichnung",
+            "Wert",
+            "Zeile 0",
+            "Zeile 11",
+        ] {
+            assert!(find(&seen, t).is_some(), "„{t}“ fehlt: {}", join(&seen));
+        }
+        // Mehr als 12 Zeilen: Der Rest steht erst nach dem Rollen da.
+        assert!(find(&seen, "Zeile 14").is_none(), "{}", join(&seen));
+
+        // Ausklappliste: öffnen, „Zweite“ wählen.
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "Erste"));
+        assert_eq!(got, vec![]);
+        let (_, offen) = dialog_bild(&ctx, &mut d, vec![]);
+        let got = dialog_klick(&ctx, &mut d, mitte(&offen, "Zweite"));
+        assert_eq!(
+            got,
+            vec![DialogEvent::Changed((
+                "wahl".into(),
+                FieldValue::Choice("b".into())
+            ))]
+        );
+        // Knopfgruppe.
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "Rechts"));
+        assert_eq!(
+            got,
+            vec![DialogEvent::Changed((
+                "knopf".into(),
+                FieldValue::Choice("y".into())
+            ))]
+        );
+        // Tabelle: eine Zeile anklicken wählt sie (nur eine).
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "Zeile 3"));
+        assert_eq!(
+            got,
+            vec![DialogEvent::Changed((
+                "tabelle".into(),
+                FieldValue::Table(Some("r3".into()))
+            ))]
+        );
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "50"));
+        assert_eq!(
+            got,
+            vec![DialogEvent::Changed((
+                "tabelle".into(),
+                FieldValue::Table(Some("r5".into()))
+            ))]
+        );
+        // Rollen in der Tabelle.
+        let rad = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        let ueber = mitte(&seen, "Zeile 6");
+        dialog_bild(&ctx, &mut d, vec![Event::PointerMoved(ueber)]);
+        for _ in 0..3 {
+            dialog_bild(&ctx, &mut d, vec![rad.clone()]);
+        }
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert!(find(&seen, "Zeile 14").is_some(), "{}", join(&seen));
+        assert!(find(&seen, "Bezeichnung").is_some(), "Kopf rollt nicht mit");
+
+        // OK: alle Werte (der Trenner hat keinen).
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "OK"));
+        assert_eq!(
+            got,
+            vec![DialogEvent::Ok(vec![
+                ("wahl".into(), FieldValue::Choice("b".into())),
+                ("knopf".into(), FieldValue::Choice("y".into())),
+                ("tabelle".into(), FieldValue::Table(Some("r5".into()))),
+            ])]
+        );
+    });
+    // Spaltenköpfe in der Sprache des Programms.
+    planora_i18n::with_lang(&planora_i18n::english(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![feld("tabelle", "probe-tabelle", tabelle(2))]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert!(find(&seen, "Designation").is_some(), "{}", join(&seen));
+    });
+}
+
+#[test]
+fn group_collapsible() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![
+            feld("laut", "probe-laut", FieldKind::Toggle(false)),
+            feld(
+                "mehr",
+                "",
+                FieldKind::Group(("probe-gruppe".into(), true, vec!["name".into()])),
+            ),
+            feld("name", "probe-name", FieldKind::Text("Dennis".into())),
+        ]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert!(find(&seen, "Mehr Optionen").is_some(), "{}", join(&seen));
+        assert!(find(&seen, "Laut").is_some(), "{}", join(&seen));
+        // Eingeklappt: das Feld der Gruppe ist nicht zu sehen (auch nicht an seinem Platz).
+        assert!(find(&seen, "Name").is_none(), "{}", join(&seen));
+        assert!(find(&seen, "Dennis").is_none(), "{}", join(&seen));
+        // Aufklappen: kein Ereignis an das Plug-in.
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "Mehr Optionen"));
+        assert_eq!(got, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = if find(&seen, "Dennis").is_some() {
+            (None, seen)
+        } else {
+            dialog_bild(&ctx, &mut d, vec![])
+        };
+        assert!(find(&seen, "Name").is_some(), "{}", join(&seen));
+        assert!(find(&seen, "Dennis").is_some(), "{}", join(&seen));
+        let name = find(&seen, "Name").unwrap().rect;
+        let titel = find(&seen, "Mehr Optionen").unwrap().rect;
+        assert!(name.min.y > titel.max.y, "unter dem Titel");
+        // Die Felder der Gruppe zählen bei „OK“ mit, in der Reihenfolge der Felder.
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "OK"));
+        assert_eq!(
+            got,
+            vec![DialogEvent::Ok(vec![
+                ("laut".into(), FieldValue::Toggle(false)),
+                ("name".into(), FieldValue::Text("Dennis".into())),
+            ])]
+        );
+    });
+}
+
+fn skizzen_feld() -> OpenPluginDialog {
+    dialog_mit(vec![feld(
+        "skizze",
+        "probe-skizze",
+        FieldKind::Pick(PickKind::Sketch),
+    )])
+}
+
+#[test]
+fn pick_without_right_disabled() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = skizzen_feld();
+        // Im ersten Bild misst egui das neue Fenster nur aus; Klicks gehen ab dem zweiten.
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        let hinweis = planora_i18n::tr!("plugin-pick-needs-right");
+        assert!(find(&seen, &hinweis).is_some(), "{}", join(&seen));
+        let knopf = planora_i18n::tr!("plugin-pick-select");
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, &knopf));
+        assert_eq!(got, vec![]);
+        assert_eq!(d.picking, None, "kein Wahlmodus ohne Recht");
+        assert_eq!(d.pick_kind(), None);
+        // Ohne Wahl: `none` bei „OK“.
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "OK"));
+        assert_eq!(
+            got,
+            vec![DialogEvent::Ok(vec![(
+                "skizze".into(),
+                FieldValue::Picked(Picked::None)
+            )])]
+        );
+    });
+}
+
+/// Skizze auf XY mit zwei Rechtecken (Profil 0 und 1), beendet; Kamera von oben.
+fn skizze_mit_rechtecken() -> (AppState, FeatureId) {
+    let mut s = AppState::new();
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    let sk = s.session_sketch_mut().unwrap().1;
+    sk.add_rectangle(DVec2::new(-60.0, 0.0), DVec2::new(-50.0, 10.0))
+        .unwrap();
+    sk.add_rectangle(DVec2::new(-40.0, 0.0), DVec2::new(-30.0, 10.0))
+        .unwrap();
+    s.close_sketch();
+    s.camera.set_view(ViewFace::Top);
+    s.camera.target = glam::Vec3::new(-45.0, 5.0, 0.0);
+    s.camera.distance = 160.0;
+    (s, id)
+}
+
+fn ansicht_bild(ctx: &egui::Context, s: &mut AppState, events: Vec<Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| viewport::show_in(ui, s, None));
+    out.drop_without_applying_deltas();
+}
+
+fn ansicht_klick(ctx: &egui::Context, s: &mut AppState, at: Pos2) {
+    for e in druck(at) {
+        ansicht_bild(ctx, s, e);
+    }
+    ansicht_bild(ctx, s, vec![]);
+}
+
+fn bildpunkt(s: &AppState, id: FeatureId, p: DVec2) -> Pos2 {
+    let frame = *s.document.sketch_of(id).unwrap().frame();
+    let v = planora_app::sketch_view::sketch_to_screen(
+        &s.camera,
+        &frame,
+        glam::Vec2::new(1920.0, 1080.0),
+        p,
+    )
+    .unwrap();
+    Pos2::new(v.x, v.y)
+}
+
+#[test]
+fn pick_sketch_returns_id() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let scope = ParamScope::default();
+        let env = DialogEnv {
+            scope: &scope,
+            model_read: true,
+        };
+        let mut d = skizzen_feld();
+        bild_mit(&ctx, &mut d, vec![], &env);
+        let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+        let knopf = planora_i18n::tr!("plugin-pick-select");
+        let hinweis = planora_i18n::tr!("plugin-pick-needs-right");
+        assert!(find(&seen, &hinweis).is_none(), "{}", join(&seen));
+        // Klick startet den Wahlmodus (noch kein Ereignis).
+        let got = klick_mit(&ctx, &mut d, mitte(&seen, &knopf), &env);
+        assert_eq!(got, vec![]);
+        assert_eq!(d.picking.as_deref(), Some("skizze"));
+        assert_eq!(d.pick_kind(), Some(PickKind::Sketch));
+        let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+        let bitte = planora_i18n::tr!("plugin-pick-sketch-hint");
+        assert!(find(&seen, &bitte).is_some(), "{}", join(&seen));
+
+        // In der 3D-Ansicht: Klick auf eine Kurve der Skizze liefert die Skizze.
+        let (mut s, id) = skizze_mit_rechtecken();
+        s.model_pick = Some(ModelPick::new(false));
+        let ansicht = kontext();
+        ansicht_bild(&ansicht, &mut s, vec![]);
+        let kante = bildpunkt(&s, id, DVec2::new(-60.0, 5.0));
+        ansicht_klick(&ansicht, &mut s, kante);
+        let done = s.model_pick.as_ref().and_then(|p| p.done);
+        assert_eq!(done, Some(ModelPicked::Sketch(id)));
+
+        // Zurück an den Dialog: `changed` mit der Kennung der Skizze, der Wahlmodus ist aus.
+        let ev = d.finish_pick(Picked::Sketch(id.0));
+        assert_eq!(
+            ev,
+            Some(DialogEvent::Changed((
+                "skizze".into(),
+                FieldValue::Picked(Picked::Sketch(id.0))
+            )))
+        );
+        assert_eq!(d.picking, None);
+        let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+        let eins = planora_i18n::tr!("plugin-pick-one");
+        assert!(find(&seen, &eins).is_some(), "{}", join(&seen));
+
+        // Abbruch mit Esc: kein Ereignis, der Wert bleibt, der Dialog bleibt offen.
+        klick_mit(&ctx, &mut d, mitte(&seen, &eins), &env);
+        assert!(d.picking.is_some());
+        let (ev, _) = bild_mit(
+            &ctx,
+            &mut d,
+            vec![taste(Key::Escape, Modifiers::NONE)],
+            &env,
+        );
+        assert_eq!(ev, None, "Esc bricht nur das Wählen ab");
+        assert_eq!(d.picking, None);
+        assert_eq!(d.finish_pick(Picked::Sketch(99)), None, "nichts mehr offen");
+        let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+        let got = klick_mit(&ctx, &mut d, mitte(&seen, "OK"), &env);
+        assert_eq!(
+            got,
+            vec![DialogEvent::Ok(vec![(
+                "skizze".into(),
+                FieldValue::Picked(Picked::Sketch(id.0))
+            )])]
+        );
+
+        // Esc in der Ansicht bricht ebenso ab.
+        let mut s2 = skizze_mit_rechtecken().0;
+        s2.model_pick = Some(ModelPick::new(false));
+        ansicht_bild(&ansicht, &mut s2, vec![taste(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(
+            s2.model_pick.as_ref().and_then(|p| p.done),
+            Some(ModelPicked::Cancelled)
+        );
+    });
+}
+
+#[test]
+fn pick_profile_returns_index() {
+    let ctx = kontext();
+    let (mut s, id) = skizze_mit_rechtecken();
+    s.model_pick = Some(ModelPick::new(true));
+    ansicht_bild(&ctx, &mut s, vec![]);
+    // Überfahren hebt das Profil hervor, ein Klick daneben wählt nichts.
+    let b = bildpunkt(&s, id, DVec2::new(-35.0, 5.0));
+    ansicht_bild(&ctx, &mut s, vec![Event::PointerMoved(b)]);
+    assert_eq!(
+        s.model_pick
+            .as_ref()
+            .and_then(|p| p.hover.as_ref().map(|h| (h.sketch, h.index))),
+        Some((id, 1))
+    );
+    let col = theme::sketch_colors(s.dark);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+    let strokes = planora_app::testing::finished_strokes(&s, screen);
+    assert!(
+        planora_app::testing::fill_triangles(&strokes, col.profile_fill_hover) > 0,
+        "überfahrenes Profil gefüllt"
+    );
+    let daneben = bildpunkt(&s, id, DVec2::new(-45.0, 5.0));
+    ansicht_klick(&ctx, &mut s, daneben);
+    assert_eq!(s.model_pick.as_ref().and_then(|p| p.done), None);
+    ansicht_klick(&ctx, &mut s, b);
+    assert_eq!(
+        s.model_pick.as_ref().and_then(|p| p.done),
+        Some(ModelPicked::Profile(id, 1))
+    );
+}
+
+/// Über die Plug-ins: Der Wahlmodus eines Dialogs landet im aktiven Tab, sein Ergebnis im
+/// Dialog; ein Abbruch ändert nichts.
+#[test]
+fn pick_runs_through_the_workspace() {
+    let (mut ws, ctx) = arbeitsbereich("wahl", &["test-faelle"]);
+    let mut d = skizzen_feld();
+    // Ein Dialog eines laufenden Plug-ins (sonst räumt `update` ihn weg).
+    d.plugin = FAELLE.into();
+    d.picking = Some("skizze".into());
+    ws.plugins.dialogs.push(d);
+    bild(&mut ws, &ctx, vec![]);
+    // Ohne `model-read` (Test-Fälle hat es nicht) bricht der Dialog das Wählen ab.
+    assert_eq!(
+        ws.active_tab().state.model_pick,
+        None,
+        "ohne Recht kein Wahlmodus"
+    );
+    assert_eq!(ws.plugins.dialogs[0].picking, None);
+
+    // Ein Ergebnis aus der Ansicht für einen wählenden Dialog.
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    let mut pick = ModelPick::new(false);
+    pick.done = Some(ModelPicked::Sketch(FeatureId(7)));
+    ws.active_tab_mut().state.model_pick = Some(pick);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(
+        ws.plugins.dialogs[0].values.get("skizze"),
+        Some(&FieldValue::Picked(Picked::Sketch(7)))
+    );
+    assert_eq!(ws.active_tab().state.model_pick, None);
+
+    // Abbruch: der Wert bleibt.
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    let mut pick = ModelPick::new(false);
+    pick.done = Some(ModelPicked::Cancelled);
+    ws.active_tab_mut().state.model_pick = Some(pick);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.dialogs[0].picking, None);
+    assert_eq!(
+        ws.plugins.dialogs[0].values.get("skizze"),
+        Some(&FieldValue::Picked(Picked::Sketch(7)))
+    );
+    assert_eq!(ws.active_tab().state.model_pick, None);
+}
+
+/// Bilder, bis in der Statuszeile eine Meldung mit `teil` steht (höchstens 50).
+fn warte_auf_meldung(ws: &mut Workspace, ctx: &egui::Context, teil: &str) -> String {
+    for _ in 0..50 {
+        bild(ws, ctx, vec![]);
+        if let Some(m) = ws.active_tab().state.message.clone()
+            && m.contains(teil)
+        {
+            return m;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!(
+        "keine Meldung mit „{teil}“: {:?}",
+        ws.active_tab().state.message
+    );
+}
+
+/// Alle Bausteine über ein echtes Plug-in (Test-Fälle, `bausteine`): gezeichnet, und die
+/// Ereignisse kommen mit ihren Werten beim Plug-in an (es meldet sie zurück).
+#[test]
+fn all_kinds_end_to_end() {
+    let (mut ws, ctx) = arbeitsbereich("bausteine", &["test-faelle"]);
+    ws.plugins.host.run_command(FAELLE, "bausteine");
+    bild(&mut ws, &ctx, vec![]);
+    let seen = bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.dialogs.len(), 1);
+    for t in [
+        "Bausteine",
+        "Alle Feldarten",
+        "Länge",
+        "mm",
+        "Winkel",
+        "°",
+        "Anzahl",
+        "Erste Art",
+        "Links",
+        "Rechts",
+        "Teile",
+        "Bezeichnung",
+        "Teil 0",
+        "Teil 11",
+        "Im Modell",
+    ] {
+        assert!(find(&seen, t).is_some(), "„{t}“ fehlt: {}", join(&seen));
+    }
+    assert!(find(&seen, "Teil 19").is_none(), "rollt: {}", join(&seen));
+    assert!(
+        find(&seen, "Skizze").is_none(),
+        "Gruppe zu: {}",
+        join(&seen)
+    );
+
+    klick_bei(&mut ws, &ctx, mitte(&seen, "Rechts"));
+    let m = warte_auf_meldung(&mut ws, &ctx, "changed");
+    assert!(m.ends_with("changed seite: choice r"), "{m}");
+    klick_bei(&mut ws, &ctx, mitte(&seen, "Teil 2"));
+    let m = warte_auf_meldung(&mut ws, &ctx, "teile");
+    assert!(m.ends_with("changed teile: table r2"), "{m}");
+
+    // Gruppe auf: die Wahlfelder, ohne `model-read` gesperrt.
+    klick_bei(&mut ws, &ctx, mitte(&seen, "Im Modell"));
+    let seen = bild(&mut ws, &ctx, vec![]);
+    assert!(find(&seen, "Skizze").is_some(), "{}", join(&seen));
+    assert!(find(&seen, "Profil").is_some(), "{}", join(&seen));
+    let hinweis = planora_i18n::tr!("plugin-pick-needs-right");
+    assert!(find(&seen, &hinweis).is_some(), "{}", join(&seen));
+
+    klick_bei(&mut ws, &ctx, mitte(&seen, "OK"));
+    assert!(ws.plugins.dialogs.is_empty(), "nach OK zu");
+    let m = warte_auf_meldung(&mut ws, &ctx, "ok ");
+    for teil in [
+        "name: text ",
+        "laenge: number 10 \"\"",
+        "winkel: number 45 \"\"",
+        "anzahl: number 3 \"\"",
+        "an: toggle true",
+        "art: choice a",
+        "seite: choice r",
+        "teile: table r2",
+        "skizze: picked none",
+        "profil: picked none",
+    ] {
+        assert!(m.contains(teil), "„{teil}“ fehlt: {m}");
+    }
 }

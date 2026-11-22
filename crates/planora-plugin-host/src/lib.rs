@@ -1143,6 +1143,21 @@ impl PluginHost {
         right.available() || (right != Right::ModelWrite && self.offered().contains(&right))
     }
 
+    /// Ist `right` für das Plug-in `id` erteilt (im Manifest genannt, von dieser Programmversion
+    /// umgesetzt und vom Nutzer dauerhaft erlaubt)? Für die Oberfläche: „Im Modell wählen“ in
+    /// einem Dialog geht nur mit `model-read`. Unbekannte oder nicht startbare Plug-ins: `false`.
+    pub fn granted(&self, id: &str, right: Right) -> bool {
+        let Some(e) = self.index(id).map(|i| &self.entries[i]) else {
+            return false;
+        };
+        let Some(found) = e.active.and_then(|a| e.found.get(a)) else {
+            return false;
+        };
+        e.rights
+            .decide_with(&found.manifest.rights, right, self.right_available(right))
+            == Some(Grant::Allowed)
+    }
+
     /// Bisherige Zeit der Instanz von Eintrag `i` in Programmdiensten.
     fn service_time(&self, i: usize) -> std::time::Duration {
         self.slots[i]
@@ -2252,6 +2267,21 @@ mod grenzen {
         ] {
             assert!(check_dialog(&schlecht).is_err(), "{schlecht:?}");
         }
+    }
+
+    /// Tabellengrenzen über `open-dialog`: 10 000 Zeilen und 32 Spalten gehen, 10 001 Zeilen
+    /// oder 33 Spalten sind ein Fehler für das Plug-in (nichts landet im Postfach).
+    #[test]
+    fn table_limits() {
+        assert_eq!((MAX_TABLE_ROWS, MAX_TABLE_COLUMNS), (10_000, 32));
+        let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
+        let mit = |kind| dialog(vec![mit_art("t", kind)]);
+        assert!(r.open_dialog(mit(tabelle(2, 10_000, 2))).is_ok());
+        assert!(r.open_dialog(mit(tabelle(32, 1, 32))).is_ok());
+        let n = lock(&r.0).events.len();
+        assert!(r.open_dialog(mit(tabelle(2, 10_001, 2))).is_err());
+        assert!(r.open_dialog(mit(tabelle(33, 1, 0))).is_err());
+        assert_eq!(lock(&r.0).events.len(), n);
     }
 
     /// Ein Dialog, der nicht mehr ins Postfach passt, ist ein Fehler für das Plug-in.

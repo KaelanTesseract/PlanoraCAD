@@ -295,6 +295,9 @@ pub struct AppState {
     /// Offene Profilwahl eines Dialogs „Extrudieren“/„Drehen“: Die 3D-Ansicht zeigt die Profile
     /// der Skizze und schaltet sie per Klick um (siehe [`ProfilePick`]).
     pub profile_pick: Option<ProfilePick>,
+    /// Wahlmodus „Im Modell wählen“ eines Plug-in-Dialogs (siehe [`ModelPick`]); legt
+    /// [`crate::plugins::show`] an und räumt ihn weg.
+    pub model_pick: Option<ModelPick>,
     /// Offene Rückfrage „Löschen mit Folgen“ aus dem Feature-Baum.
     pub pending_delete: Option<crate::browser::DeletePlan>,
     /// Offenes Fenster „Umbenennen“: Feature und Entwurf des Namens.
@@ -423,6 +426,84 @@ pub struct ProfilePick {
     pub selected: Vec<usize>,
     pub hover: Vec<usize>,
     pub clicked: Option<(usize, egui::Modifiers)>,
+}
+
+/// Wahlmodus „Im Modell wählen“ eines Plug-in-Dialogs (Plug-ins Etappe 2, Task 7), wie die
+/// Auswahlfelder in Fusion: Die 3D-Ansicht hebt hervor, was ein Klick träfe (eine Kurve oder ein
+/// Punkt einer fertigen, sichtbaren Skizze, bei `profile` ein Profil einer solchen Skizze), und
+/// trägt den Klick in `done` ein; Esc oder Rechtsklick ergeben [`ModelPicked::Cancelled`]. Der
+/// Dialog holt das Ergebnis im nächsten Bild ab ([`crate::plugins::show`]).
+#[derive(Debug, Default)]
+pub struct ModelPick {
+    /// Profile statt Skizzen wählen.
+    pub profile: bool,
+    /// Das Profil unter dem Mauszeiger (nur bei `profile`).
+    pub hover: Option<ProfileHover>,
+    /// Ergebnis, sobald gewählt oder abgebrochen.
+    pub done: Option<ModelPicked>,
+    /// Profile je Skizze zu ihrem Stand ([`Sketch::revision`]), solange gewählt wird.
+    profiles: RefCell<BTreeMap<FeatureId, (u64, Arc<ExtractedProfiles>)>>,
+}
+
+impl ModelPick {
+    /// Frischer Wahlmodus für Skizzen (`profile == false`) oder Profile.
+    pub fn new(profile: bool) -> ModelPick {
+        ModelPick {
+            profile,
+            ..ModelPick::default()
+        }
+    }
+
+    /// Die Profile der Skizze `id` (aus dem Speicher, solange sich die Skizze nicht ändert).
+    pub fn profiles_of(&self, id: FeatureId, sk: &Sketch) -> Arc<ExtractedProfiles> {
+        let mut map = self.profiles.borrow_mut();
+        if let Some((rev, p)) = map.get(&id)
+            && *rev == sk.revision()
+        {
+            return Arc::clone(p);
+        }
+        let p = Arc::new(sk.profiles());
+        map.insert(id, (sk.revision(), Arc::clone(&p)));
+        p
+    }
+}
+
+impl Clone for ModelPick {
+    fn clone(&self) -> ModelPick {
+        ModelPick {
+            profile: self.profile,
+            hover: self.hover,
+            done: self.done,
+            profiles: RefCell::new(self.profiles.borrow().clone()),
+        }
+    }
+}
+
+/// Gleich heißt: gleiche Art, gleiches Profil unter dem Zeiger, gleiches Ergebnis (der
+/// Speicher der Profile zählt nicht).
+impl PartialEq for ModelPick {
+    fn eq(&self, other: &ModelPick) -> bool {
+        (self.profile, self.hover, self.done) == (other.profile, other.hover, other.done)
+    }
+}
+
+/// Ein Profil unter dem Mauszeiger im Wahlmodus [`ModelPick`]: Skizze und Index in deren
+/// `profiles()` (dieselbe Reihenfolge wie die Profile, die ein Plug-in lesen kann).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileHover {
+    pub sketch: FeatureId,
+    pub index: usize,
+}
+
+/// Ergebnis des Wahlmodus [`ModelPick`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelPicked {
+    /// Eine Skizze (über eine ihrer Kurven oder Punkte).
+    Sketch(FeatureId),
+    /// Ein Profil: Skizze und Index in deren `profiles()`.
+    Profile(FeatureId, usize),
+    /// Esc oder Rechtsklick: nichts gewählt, der alte Wert bleibt.
+    Cancelled,
 }
 
 /// Merkt sich die Profile der zuletzt gefragten Skizze zu ihrem Stand
@@ -700,6 +781,16 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
     };
+    /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
+    /// (Körper verdecken sie weiter).
+    pub const SKETCHES: PickFilter = PickFilter {
+        planes: false,
+        vertices: false,
+        edges: false,
+        faces: false,
+        sketch_points: true,
+        sketch_curves: true,
+    };
     /// Bezug eines Ebenen-Fensters: Flächen und Ebenen, keine Kanten.
     pub const BASES: PickFilter = PickFilter {
         planes: true,
@@ -812,6 +903,7 @@ impl AppState {
             triad_handles: true,
             triad_view_changed: false,
             profile_pick: None,
+            model_pick: None,
             pending_delete: None,
             rename_draft: None,
             group_rename_draft: None,

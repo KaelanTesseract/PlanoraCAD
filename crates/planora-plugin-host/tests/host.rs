@@ -1213,6 +1213,7 @@ fn model_read_needs_right() {
     h.run_command(FAELLE, "modell-recht");
     let events = h.poll();
     assert!(asks(&events).is_empty(), "{events:?}");
+    assert!(!h.granted(FAELLE, Right::ModelRead));
     drop(h);
     aufraeumen(&p);
 
@@ -1230,8 +1231,13 @@ fn model_read_needs_right() {
     let a = asks(&h.poll());
     assert_eq!(a.len(), 1);
     assert_eq!(a[0].1, Right::ModelRead);
+    assert!(!h.granted(FAELLE, Right::ModelRead), "noch nicht erlaubt");
     h.answer(FAELLE, a[0].2, a[0].0, Answer::Allow);
     h.poll();
+    // Für die Oberfläche (Feld „Im Modell wählen“): erteilt, aber nur für dieses Plug-in.
+    assert!(h.granted(FAELLE, Right::ModelRead));
+    assert!(!h.granted(FAELLE, Right::FsFolder));
+    assert!(!h.granted("planora.unbekannt", Right::ModelRead));
     h.run_command(FAELLE, "modell");
     assert_eq!(
         meldungen(&h.poll()),
