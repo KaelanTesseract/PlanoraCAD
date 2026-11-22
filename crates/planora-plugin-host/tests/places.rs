@@ -50,7 +50,17 @@ fn mitliefern(p: &Places, pkg: &Package) -> PathBuf {
 fn version_setzen(dir: &Path, version: &str) {
     let path = dir.join("plugin.toml");
     let text = std::fs::read_to_string(&path).unwrap();
-    let neu = text.replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+    // Die Zeile `version = …` ersetzen, gleich welche Version das Paket hat.
+    let neu: String = text
+        .lines()
+        .map(|l| {
+            if l.starts_with("version = ") {
+                format!("version = \"{version}\"\n")
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
     assert_ne!(text, neu, "Version nicht gefunden");
     std::fs::write(path, neu).unwrap();
 }
@@ -84,7 +94,7 @@ fn same_id_higher_version_wins() {
     let pkg = paket("beispiel-hallo");
     let bundled = mitliefern(&p, &pkg);
     let user = places::install(&p, &pkg, None).unwrap();
-    version_setzen(&user, "0.2.0");
+    version_setzen(&user, "0.4.0");
 
     let host = PluginHost::new(p.clone());
     let e = &host.entries()[0];
@@ -92,14 +102,14 @@ fn same_id_higher_version_wins() {
     assert_eq!(e.found.len(), 2, "die Verwaltung zeigt beide");
     let active = &e.found[e.active.unwrap()];
     assert_eq!(active.origin, Origin::User);
-    assert_eq!(active.manifest.version.to_string(), "0.2.0");
+    assert_eq!(active.manifest.version.to_string(), "0.4.0");
 
-    version_setzen(&bundled, "0.3.0");
+    version_setzen(&bundled, "0.5.0");
     let host = PluginHost::new(p.clone());
     let e = &host.entries()[0];
     let active = &e.found[e.active.unwrap()];
     assert_eq!(active.origin, Origin::Bundled);
-    assert_eq!(active.manifest.version.to_string(), "0.3.0");
+    assert_eq!(active.manifest.version.to_string(), "0.5.0");
     aufraeumen(&p);
 }
 
@@ -237,7 +247,7 @@ fn cache_reused_and_repaired() {
         program_version: "0.0.0".into(),
         language: "de".into(),
     };
-    assert_eq!(inst.init(info.clone()).unwrap().commands.len(), 1);
+    assert_eq!(inst.init(info.clone()).unwrap().commands.len(), 4);
 
     // Abgeschnittene Datei: neu übersetzen, kein Fehler, Datei wieder heil.
     let bytes = std::fs::read(file).unwrap();
@@ -247,7 +257,7 @@ fn cache_reused_and_repaired() {
     let mut inst = engine
         .instantiate_component(&pkg.manifest, &c, &pkg.languages, Box::new(Still))
         .unwrap();
-    assert_eq!(inst.init(info).unwrap().commands.len(), 1);
+    assert_eq!(inst.init(info).unwrap().commands.len(), 4);
     // Keine Zwischendateien bleiben liegen.
     assert_eq!(std::fs::read_dir(&p.cache).unwrap().count(), 1);
     aufraeumen(&p);

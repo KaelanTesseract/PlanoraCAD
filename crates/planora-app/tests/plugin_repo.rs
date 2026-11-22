@@ -315,7 +315,7 @@ fn install_from_link_shows_dialog_then_runs() {
     let bytes = datei("beispiel-hallo");
     releases(
         owner,
-        &[release(owner, "v0.1.0", &bytes, richtige_summe(&bytes))],
+        &[release(owner, "v0.2.0", &bytes, richtige_summe(&bytes))],
     );
     let mut h = harness("inst-ok", orte("inst-ok", &[]), Config::default());
     let seen = bild(&mut h, vec![]);
@@ -329,7 +329,7 @@ fn install_from_link_shows_dialog_then_runs() {
     for text in [
         "Plug-in installieren",
         "Beispiel-Hallo",
-        "Version: 0.1.0",
+        "Version: 0.2.0",
         "Lizenz: GPL-3.0-only",
     ] {
         assert!(has(&seen, text), "„{text}“ fehlt: {}", join(&seen));
@@ -358,7 +358,7 @@ fn install_from_link_shows_dialog_then_runs() {
         plugin_places::read_provenance(&user.join(HALLO)),
         Some(Provenance {
             link: link(owner),
-            tag: "v0.1.0".to_string(),
+            tag: "v0.2.0".to_string(),
             catalog: false,
         })
     );
@@ -375,7 +375,7 @@ fn install_from_catalog_marks_provenance() {
     let bytes = datei("beispiel-hallo");
     releases(
         owner,
-        &[release(owner, "v0.1.0", &bytes, richtige_summe(&bytes))],
+        &[release(owner, "v0.2.0", &bytes, richtige_summe(&bytes))],
     );
     let mut h = harness("inst-katalog", orte("inst-katalog", &[]), Config::default());
     let entry = planora_update::catalog::CatalogEntry {
@@ -397,7 +397,7 @@ fn install_from_catalog_marks_provenance() {
         plugin_places::read_provenance(&user.join(HALLO)),
         Some(Provenance {
             link: link(owner),
-            tag: "v0.1.0".to_string(),
+            tag: "v0.2.0".to_string(),
             catalog: true,
         })
     );
@@ -452,16 +452,16 @@ fn install_from_link_errors() {
         ),
         (
             "err-summe",
-            Box::new(move |o: &str| releases(o, &[release(o, "v0.1.0", &bytes, falsch.clone())])),
+            Box::new(move |o: &str| releases(o, &[release(o, "v0.2.0", &bytes, falsch.clone())])),
             "Die Prüfsumme stimmt nicht.".to_string(),
         ),
         (
             "err-tag",
             Box::new(|o: &str| {
                 let b = datei("beispiel-hallo");
-                releases(o, &[release(o, "v0.2.0", &b, None)])
+                releases(o, &[release(o, "v0.3.0", &b, None)])
             }),
-            "Das Release v0.2.0 passt nicht zur Plug-in-Version 0.1.0.".to_string(),
+            "Das Release v0.3.0 passt nicht zur Plug-in-Version 0.2.0.".to_string(),
         ),
         (
             "err-netz",
@@ -737,15 +737,15 @@ fn check_downloaded_rules() {
     };
     let rel = |tag: &str| parse_plugin_releases(&json(tag), &l).unwrap().remove(0);
     let pkg = Package::read(&datei("beispiel-hallo")).unwrap();
-    assert_eq!(check_downloaded(&pkg, &rel("v0.1.0"), None), Ok(()));
-    assert_eq!(check_downloaded(&pkg, &rel("0.1.0"), Some(HALLO)), Ok(()));
+    assert_eq!(check_downloaded(&pkg, &rel("v0.2.0"), None), Ok(()));
+    assert_eq!(check_downloaded(&pkg, &rel("0.2.0"), Some(HALLO)), Ok(()));
     assert_eq!(
-        check_downloaded(&pkg, &rel("v0.1.1"), None),
-        Err("Das Release v0.1.1 passt nicht zur Plug-in-Version 0.1.0.".to_string())
+        check_downloaded(&pkg, &rel("v0.2.1"), None),
+        Err("Das Release v0.2.1 passt nicht zur Plug-in-Version 0.2.0.".to_string())
     );
     assert_eq!(
-        check_downloaded(&pkg, &rel("v0.1.0"), Some(FAELLE)),
-        Err("Das Release v0.1.0 enthält ein anderes Plug-in (planora.beispiel-hallo).".to_string())
+        check_downloaded(&pkg, &rel("v0.2.0"), Some(FAELLE)),
+        Err("Das Release v0.2.0 enthält ein anderes Plug-in (planora.beispiel-hallo).".to_string())
     );
 }
 
@@ -802,13 +802,13 @@ fn bundled_plugins_not_checked() {
         cache: places.cache.clone(),
     };
     let pkg = Package::read(&datei("beispiel-hallo")).unwrap();
-    plugin_places::install(&bundled, &pkg, herkunft(owner, "v0.1.0").as_ref()).unwrap();
+    plugin_places::install(&bundled, &pkg, herkunft(owner, "v0.2.0").as_ref()).unwrap();
     let config = Config {
         last_plugin_check: Some(JETZT - 25 * STUNDE),
         ..Default::default()
     };
     let mut h = harness("mitgeliefert", places, config);
-    assert_eq!(active_version(&h, HALLO).as_deref(), Some("0.1.0"));
+    assert_eq!(active_version(&h, HALLO).as_deref(), Some("0.2.0"));
     h.ws.plugins.check_updates(true);
     assert!(!h.ws.plugins.auto_check(&mut h.ws.config, JETZT));
     warten(&mut h);

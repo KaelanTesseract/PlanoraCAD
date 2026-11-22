@@ -641,3 +641,107 @@ fn remove_data_needs_a_missing_plugin() {
     assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
     assert_eq!(ws.active_tab().history().undo_len(), 1);
 }
+
+const HALLO: &str = "planora.beispiel-hallo";
+
+/// Die Texte der Baumknoten von `plugin` im aktiven Tab (ohne Wurzel).
+fn hallo_knoten(ws: &Workspace, plugin: &str) -> Vec<String> {
+    ws.active_tab()
+        .state
+        .plugin_nodes
+        .iter()
+        .filter(|n| n.plugin == plugin && !n.root && !n.missing)
+        .map(|n| n.label.clone())
+        .collect()
+}
+
+/// Beispiel-Plug-in 0.2 von Anfang bis Ende: „Hallo zählen“ ist ein Rückgängig-Schritt mit Text,
+/// der Baumknoten „Hallo ({n})“ folgt Rückgängig, Speichern und Laden erhalten den Zähler.
+#[test]
+fn hallo_02_end_to_end() {
+    let (mut ws, ctx, _root) = arbeitsbereich_hallo("hallo");
+    let mut st = ProjectsUi::default();
+    let p = create_project(&mut ws, &mut st, "P").unwrap();
+    let doc = ws.save_as(&p, "Teil", "").unwrap();
+
+    plugin_document::run_command(&mut ws, HALLO, "zaehlen");
+    plugin_document::run_command(&mut ws, HALLO, "zaehlen");
+    assert_eq!(
+        abschnitt(&ws, HALLO),
+        Some((1, 2u32.to_le_bytes().to_vec()))
+    );
+    assert_eq!(ws.active_tab().history().undo_len(), 2);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Hallo zählen")
+    );
+    meldungen(&mut ws, &ctx);
+    assert_eq!(hallo_knoten(&ws, HALLO), ["Hallo (2)"]);
+
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(
+        abschnitt(&ws, HALLO),
+        Some((1, 1u32.to_le_bytes().to_vec()))
+    );
+    meldungen(&mut ws, &ctx);
+    assert_eq!(hallo_knoten(&ws, HALLO), ["Hallo (1)"]);
+
+    ws.save_active("gezählt", None).unwrap();
+    ws.close_tab(ws.tab_for_path(&doc).unwrap());
+    open_node(&mut ws, &doc);
+    assert!(ws.prompt.is_none(), "{:?}", ws.prompt);
+    assert_eq!(
+        abschnitt(&ws, HALLO),
+        Some((1, 1u32.to_le_bytes().to_vec()))
+    );
+    meldungen(&mut ws, &ctx);
+    assert_eq!(hallo_knoten(&ws, HALLO), ["Hallo (1)"]);
+}
+
+/// Arbeitsbereich wie [`arbeitsbereich`], dazu das Beispiel-Plug-in 0.2 (läuft).
+fn arbeitsbereich_hallo(name: &str) -> (Workspace, egui::Context, PathBuf) {
+    let (mut ws, ctx, root) = arbeitsbereich(name, None);
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(pkg.manifest.version.to_string(), "0.2.0");
+    assert_eq!(pkg.manifest.document_schema, Some(1));
+    plugin_places::install(&orte_von(&root.join("plugins")), &pkg, None).unwrap();
+    ws.plugins = Plugins::new(orte_von(&root.join("plugins")), &ws.config);
+    ws.plugins.host.set_language("de");
+    warten(&mut ws, &ctx);
+    (ws, ctx, root)
+}
+
+/// „Text importieren“: Datei-Dialog des Programms, die Meldung nennt die Zeilen; Abbruch meldet
+/// nichts.
+#[test]
+fn hallo_text_import_counts_lines() {
+    let (mut ws, ctx, root) = arbeitsbereich_hallo("hallo-text");
+    let datei = root.join("drei.txt");
+    std::fs::write(&datei, "eins\nzwei\ndrei\n").unwrap();
+    plugin_document::run_command(&mut ws, HALLO, "text-importieren");
+    bild(&mut ws, &ctx);
+    assert!(ws.plugins.file_request().is_some(), "kein Datei-Dialog");
+    ws.plugins.finish_file(Some(datei));
+    let seen = meldungen(&mut ws, &ctx);
+    assert!(
+        seen.iter()
+            .any(|m| m.contains("Text mit 3 Zeilen gelesen.")),
+        "{seen:?}"
+    );
+    plugin_document::run_command(&mut ws, HALLO, "text-importieren");
+    bild(&mut ws, &ctx);
+    ws.plugins.finish_file(None);
+    let seen = meldungen(&mut ws, &ctx);
+    assert!(!seen.iter().any(|m| m.contains("Zeilen")), "{seen:?}");
+}
+
+/// Die Fundorte unter `root` (ohne neu zu installieren).
+fn orte_von(root: &Path) -> Places {
+    Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    }
+}
