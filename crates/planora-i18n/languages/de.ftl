@@ -191,6 +191,7 @@ keymap-fixed-tab = für den Wechsel zwischen Bedienelementen
 keymap-fixed-history-bar = an der Verlaufsleiste
 keymap-fixed = „{ $key }“ ist { $place } fest belegt.
 keymap-notes-more = … und { $count } weitere
+keymap-plugin-keys-only = „{ $binding }“ ist keine Taste: Befehle von Plug-ins lassen sich nur mit Tasten belegen.
 
 ## Tastennamen
 key-delete = Entf
@@ -264,6 +265,8 @@ keys-not-saved = Die Tastenkürzel gelten nur bis zum Programmende: die Einstell
 keys-conflict = { $binding } ist schon für „{ $action }“ belegt.
 keys-taken = { $binding } gehört wieder zur Voreinstellung und gilt nicht mehr für „{ $action }“.
 keys-swapped = { $binding } gilt nicht mehr für „{ $action }“.
+keys-plugin-missing = Plug-ins, die gerade nicht laufen
+keys-plugin-missing-help = Gespeicherte Belegungen bleiben erhalten und gelten wieder, sobald das Plug-in läuft.
 shortcuts-title = Tastenkürzel
 shortcuts-search-hint = Suchen: Aktion oder Taste
 shortcuts-nothing-found = Keine Kürzel gefunden.

@@ -30,7 +30,7 @@
 //! gilt sie für die Sitzung und der Hinweis [`keys_not_saved()`] erscheint (wie bei der
 //! Durchsichtigkeit).
 
-use super::{Action, Binding, Gesture, KeyChord, Keymap, MouseButton, search, text};
+use super::{Action, Area, Binding, Gesture, KeyChord, Keymap, MouseButton, Target, search, text};
 use crate::settings_window::{Note, RootMessage};
 use crate::theme;
 use crate::workspace::Workspace;
@@ -145,29 +145,53 @@ fn action_width(total: f32) -> f32 {
 
 /// „Strg+S ist schon für „Speichern“ belegt.“
 pub fn conflict_text(b: &Binding, other: Action) -> String {
+    conflict_text_named(b, &other.label())
+}
+
+/// Wie [`conflict_text`] mit dem Namen des Besitzers (Aktion oder Plug-in-Befehl).
+pub fn conflict_text_named(b: &Binding, name: &str) -> String {
     tr!(
         "keys-conflict",
         binding = text::binding_text(b),
-        action = other.label()
+        action = name
     )
 }
 
 /// Hinweis nach „Zurücksetzen“, wenn eine andere Aktion eine Voreinstellung abgeben musste.
 pub fn taken_text(b: &Binding, other: Action) -> String {
-    tr!(
-        "keys-taken",
-        binding = text::binding_text(b),
-        action = other.label()
-    )
+    taken_text_named(b, &other.label())
+}
+
+/// Wie [`taken_text`] mit dem Namen des Ziels (Aktion oder Plug-in-Befehl).
+pub fn taken_text_named(b: &Binding, name: &str) -> String {
+    tr!("keys-taken", binding = text::binding_text(b), action = name)
 }
 
 /// Hinweis nach „Tauschen“: welche Aktion die Belegung abgeben musste.
 pub fn swapped_text(b: &Binding, other: Action) -> String {
+    swapped_text_named(b, &other.label())
+}
+
+/// Wie [`swapped_text`] mit dem Namen des Ziels (Aktion oder Plug-in-Befehl).
+pub fn swapped_text_named(b: &Binding, name: &str) -> String {
     tr!(
         "keys-swapped",
         binding = text::binding_text(b),
-        action = other.label()
+        action = name
     )
+}
+
+/// Eine offene Doppelbelegung, an der ein Plug-in-Befehl beteiligt ist (als Bewerber oder als
+/// Besitzer); die zwischen zwei Aktionen steht in [`CaptureState::pending_conflict`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginConflict {
+    /// Wer die Belegung bekommen soll, an welcher Stelle seiner Liste.
+    pub who: Target,
+    pub index: usize,
+    pub binding: Binding,
+    /// Wem sie schon gehört, mit Namen für den Hinweis.
+    pub owner: Target,
+    pub owner_label: String,
 }
 
 /// Zustand des Abschnitts zwischen den Bildern.
@@ -179,6 +203,11 @@ pub struct CaptureState {
     pub capturing: Option<(Action, usize)>,
     /// Offene Doppelbelegung: Aktion, Stelle, neue Belegung, Aktion, der sie schon gehört.
     pub pending_conflict: Option<(Action, usize, Binding, Action)>,
+    /// Es wird die Taste eines Plug-in-Befehls erfasst: volle Id und Stelle (ab der Länge der
+    /// Liste: neu anhängen). Nie zugleich mit [`CaptureState::capturing`].
+    pub plugin_capturing: Option<(String, usize)>,
+    /// Offene Doppelbelegung mit einem Plug-in-Befehl.
+    pub plugin_conflict: Option<PluginConflict>,
     /// Speichern fehlgeschlagen ([`keys_not_saved()`]).
     pub message: Option<RootMessage>,
     /// Kurzer Hinweis nach einer Änderung (etwa [`taken_text`]).
@@ -204,6 +233,8 @@ impl CaptureState {
     pub fn stop(&mut self) {
         self.capturing = None;
         self.pending_conflict = None;
+        self.plugin_capturing = None;
+        self.plugin_conflict = None;
         self.drag_start = None;
         self.hold_until_release = false;
         self.held_key = None;
@@ -278,12 +309,13 @@ pub fn capture_input(
     }
     if locked {
         state.capturing = None;
+        state.plugin_capturing = None;
         state.drag_start = None;
     }
     // Jedes Bild beobachten, damit ein Tipp beim Loslassen erkannt wird.
     let tap = ctx.input(|i| state.mod_tap.step(i));
     if let Some((a, index)) = state.capturing {
-        let mut caught = ctx.input_mut(|i| catch(i, a, &mut state.drag_start));
+        let mut caught = ctx.input_mut(|i| catch(i, Some(a), &mut state.drag_start));
         if caught.is_none()
             && !is_mouse_action(a)
             // Erfasst wird nur Alt allein (Fusion); ein Tipp auf Strg oder Umschalt bleibt wie
@@ -310,22 +342,46 @@ pub fn capture_input(
             None => {}
         }
     }
+    // Die Taste eines Plug-in-Befehls: nur Tasten, keine Gesten, keine Umschalttaste allein.
+    if let Some((id, index)) = state.plugin_capturing.clone() {
+        match ctx.input_mut(|i| catch(i, None, &mut state.drag_start)) {
+            Some(Caught::Cancel) => {
+                state.plugin_capturing = None;
+                state.drag_start = None;
+                state.held_key = Some(egui::Key::Escape);
+            }
+            Some(Caught::Bound(b)) => {
+                if let Binding::Key(c) = b {
+                    state.held_key = Some(c.key);
+                }
+                state.drag_start = None;
+                take_plugin(ws, state, &id, index, b);
+            }
+            None => {}
+        }
+    }
     publish(ctx, state);
 }
 
 fn publish(ctx: &egui::Context, state: &CaptureState) {
     set_capturing(
         ctx,
-        state.capturing.is_some() || state.hold_until_release || state.held_key.is_some(),
+        state.capturing.is_some()
+            || state.plugin_capturing.is_some()
+            || state.hold_until_release
+            || state.held_key.is_some(),
     );
 }
 
 /// Sucht in den Ereignissen eine Belegung für `a` und verbraucht alle Tastenereignisse.
 fn catch(
     i: &mut egui::InputState,
-    a: Action,
+    a: Option<Action>,
     drag_start: &mut Option<(MouseButton, egui::Pos2)>,
 ) -> Option<Caught> {
+    // Plug-in-Befehle (`None`) nehmen nur Tasten.
+    let mouse = a.is_some_and(is_mouse_action);
+    let zoom = a == Some(Action::ViewZoom);
     let held = i.modifiers;
     let mut caught = None;
     // Strg+C/X/V sind für egui `Copy`/`Cut`/`Paste`; hier zählen sie als die Tasten (Skizzen 11b).
@@ -350,7 +406,7 @@ fn catch(
                 pressed: true,
                 modifiers,
                 ..
-            } if !is_mouse_action(a) && !text::is_modifier_key(*key) => {
+            } if !mouse && !text::is_modifier_key(*key) => {
                 caught = Some(Caught::Bound(Binding::Key(KeyChord {
                     key: *key,
                     ctrl: modifiers.ctrl || modifiers.command,
@@ -363,7 +419,7 @@ fn catch(
                 pressed,
                 pos,
                 ..
-            } if is_mouse_action(a) && a != Action::ViewZoom => {
+            } if mouse && !zoom => {
                 if let Some(b) = mouse_button(*button) {
                     if *pressed {
                         *drag_start = Some((b, *pos));
@@ -373,9 +429,9 @@ fn catch(
                     }
                 }
             }
-            egui::Event::PointerMoved(p) if a != Action::ViewZoom => {
+            egui::Event::PointerMoved(p) if !zoom => {
                 if let Some((button, start)) = *drag_start
-                    && is_mouse_action(a)
+                    && mouse
                     && start.distance(*p) >= DRAG_MIN
                 {
                     caught = Some(Caught::Bound(Binding::Mouse(Gesture::Drag {
@@ -388,7 +444,7 @@ fn catch(
             }
             egui::Event::MouseWheel {
                 delta, modifiers, ..
-            } if a == Action::ViewZoom && *delta != egui::Vec2::ZERO => {
+            } if zoom && *delta != egui::Vec2::ZERO => {
                 caught = Some(Caught::Bound(Binding::Mouse(Gesture::Wheel {
                     ctrl: modifiers.ctrl || modifiers.command,
                     shift: modifiers.shift,
@@ -409,7 +465,7 @@ fn catch(
                 | egui::Event::Paste(_)
         )
     });
-    if a == Action::ViewZoom {
+    if zoom {
         // Das Rad gehört dem Erfassen, nicht dem Rollen des Fensters.
         i.smooth_scroll_delta = egui::Vec2::ZERO;
     }
@@ -428,13 +484,61 @@ fn take(ws: &mut Workspace, state: &mut CaptureState, a: Action, index: usize, b
         state.info = Some(text);
         return;
     }
-    if let Some(other) = ws.keymap.conflict_for(a, &b) {
-        state.pending_conflict = Some((a, index, b, other));
-        state.scroll_to_conflict = true;
-        return;
+    match ws.keymap.conflict_target(&Target::Builtin(a), &b) {
+        Some(Target::Builtin(other)) => {
+            state.pending_conflict = Some((a, index, b, other));
+            state.scroll_to_conflict = true;
+            return;
+        }
+        Some(owner @ Target::Plugin(_)) => {
+            ask_plugin_conflict(ws, state, Target::Builtin(a), index, b, owner);
+            return;
+        }
+        None => {}
     }
     let mut km = ws.keymap.clone();
     km.set(a, index, b);
+    commit(ws, state, km);
+}
+
+/// Merkt sich die Doppelbelegung mit einem Plug-in-Befehl für die Rückfrage.
+fn ask_plugin_conflict(
+    ws: &Workspace,
+    state: &mut CaptureState,
+    who: Target,
+    index: usize,
+    binding: Binding,
+    owner: Target,
+) {
+    state.plugin_conflict = Some(PluginConflict {
+        who,
+        index,
+        binding,
+        owner_label: target_label(ws, &owner),
+        owner,
+    });
+    state.scroll_to_conflict = true;
+}
+
+/// Wie [`take`] für die Taste des Plug-in-Befehls `id`.
+fn take_plugin(ws: &mut Workspace, state: &mut CaptureState, id: &str, index: usize, b: Binding) {
+    state.plugin_capturing = None;
+    state.info = None;
+    if ws.keymap.plugin_bindings(id).get(index) == Some(&b) {
+        return;
+    }
+    if let Some(text) = Keymap::plugin_fixed_text(&b) {
+        state.info = Some(text);
+        return;
+    }
+    let who = Target::Plugin(id.to_string());
+    if let Some(owner) = ws.keymap.conflict_target(&who, &b) {
+        ask_plugin_conflict(ws, state, who, index, b, owner);
+        return;
+    }
+    let mut km = ws.keymap.clone();
+    // Eben geprüft: kein Besitzer, `set_plugin` gelingt.
+    let _ = km.set_plugin(id, index, b);
     commit(ws, state, km);
 }
 
@@ -445,9 +549,9 @@ fn commit(ws: &mut Workspace, state: &mut CaptureState, km: Keymap) {
 
 /// Was ein Klick im Abschnitt auslöst (nach dem Zeichnen ausgeführt).
 enum Click {
-    Change(Action, usize),
-    Remove(Action, usize),
-    Reset(Action),
+    Change(Target, usize),
+    Remove(Target, usize),
+    Reset(Target),
     ResetAll,
     Swap,
     CancelConflict,
@@ -462,6 +566,7 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
     capture_input(ui.ctx(), ws, state, locked);
     // Erfassen seit dem vorigen Bild (nicht gerade erst mit diesem Klick begonnen).
     let was_capturing = state.capturing;
+    let was_plugin_capturing = state.plugin_capturing.clone();
     let dark = ui.visuals().dark_mode;
     let warning = theme::palette(dark).warning;
     let muted = theme::palette(dark).text_secondary;
@@ -482,7 +587,8 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
                 .hint_text(search_hint())
                 .desired_width(320.0),
         );
-        let changed = Action::ALL.iter().any(|&a| !ws.keymap.is_default(a));
+        let changed =
+            Action::ALL.iter().any(|&a| !ws.keymap.is_default(a)) || ws.keymap.plugin_any_changed();
         if ui
             .add_enabled(changed, egui::Button::new(reset_all()))
             .clicked()
@@ -515,11 +621,13 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
     // Nach einer erfassten Ziehgeste ist die Taste noch unten: ihr Loslassen soll keinen Knopf
     // drücken.
     let hold = state.hold_until_release;
-    let shown: Vec<Action> = Action::ALL
+    let shown: Vec<RowSpec> = Action::ALL
         .iter()
         .copied()
         .filter(|&a| search::matches(a, &ws.keymap, &state.filter))
+        .map(|a| RowSpec::action(&ws.keymap, a))
         .collect();
+    let groups = plugin_groups(ws, &state.filter);
     // Ist die Rückfrage zur Doppelbelegung ganz zu sehen (dann muss nicht mehr gerollt werden)?
     let mut visible_conflict = false;
     theme::scroll_area(
@@ -531,12 +639,24 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
         |ui| {
             ui.set_max_width(table_w);
             ui.add_enabled_ui(!hold, |ui| {
-                if shown.is_empty() {
+                if shown.is_empty() && groups.is_empty() {
                     ui.label(nothing_found());
                 }
                 let mut conflict_seen = false;
-                for &a in &shown {
-                    conflict_seen |= row(ui, &ws.keymap, state, a, table_w, action_w, &mut click);
+                for spec in &shown {
+                    conflict_seen |= row(ui, state, spec, table_w, action_w, &mut click);
+                }
+                // Eine Gruppe je Plug-in (Name als Überschrift), dahinter die Befehle von
+                // Plug-ins, die gerade nicht laufen.
+                for (name, missing, rows) in &groups {
+                    ui.add_space(theme::SPACE_2);
+                    ui.strong(name.as_str());
+                    if *missing {
+                        ui.label(egui::RichText::new(tr!("keys-plugin-missing-help")).color(muted));
+                    }
+                    for spec in rows {
+                        conflict_seen |= row(ui, state, spec, table_w, action_w, &mut click);
+                    }
                 }
                 visible_conflict = conflict_seen;
             });
@@ -546,27 +666,51 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
         state.scroll_to_conflict = false;
     }
     match click {
-        Some(Click::Change(a, i)) => {
-            state.capturing = Some((a, i));
+        Some(Click::Change(t, i)) => {
+            state.capturing = None;
+            state.plugin_capturing = None;
+            match t {
+                Target::Builtin(a) => state.capturing = Some((a, i)),
+                Target::Plugin(id) => state.plugin_capturing = Some((id, i)),
+            }
             state.pending_conflict = None;
+            state.plugin_conflict = None;
             state.drag_start = None;
             state.info = None;
         }
-        Some(Click::Remove(a, i)) => {
+        Some(Click::Remove(t, i)) => {
             let mut km = ws.keymap.clone();
-            km.remove(a, i);
+            match t {
+                Target::Builtin(a) => km.remove(a, i),
+                Target::Plugin(id) => km.remove_plugin(&id, i),
+            }
             state.stop();
             state.info = None;
             commit(ws, state, km);
         }
-        Some(Click::Reset(a)) => {
+        Some(Click::Reset(t)) => {
             let mut km = ws.keymap.clone();
-            let taken = km.reset(a);
+            // (Belegung, Name dessen, der sie abgeben muss)
+            let mut taken: Vec<(Binding, String)> = Vec::new();
+            match &t {
+                Target::Builtin(a) => {
+                    for b in a.default_bindings() {
+                        for p in ws.keymap.plugin_owners(b, None) {
+                            taken.push((*b, plugin_label(ws, &p)));
+                        }
+                    }
+                    taken.extend(km.reset(*a).into_iter().map(|(b, o)| (b, o.label())));
+                }
+                Target::Plugin(id) => {
+                    let lost = km.reset_plugin(id);
+                    taken.extend(lost.into_iter().map(|(b, o)| (b, target_label(ws, &o))));
+                }
+            }
             state.stop();
             state.info = (!taken.is_empty()).then(|| {
                 taken
                     .iter()
-                    .map(|(b, o)| taken_text(b, *o))
+                    .map(|(b, o)| taken_text_named(b, o))
                     .collect::<Vec<_>>()
                     .join(" ")
             });
@@ -592,20 +736,70 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
                             && km.bindings(o).contains(&b)
                     })
                     .collect();
+                // Auch Plug-in-Befehle, die sie verlieren.
+                let plugin_losers = km.plugin_owners(&b, None);
                 km.swap(a, i, b);
+                let mut names: Vec<String> = losers.iter().map(|o| o.label()).collect();
+                names.extend(plugin_losers.iter().map(|p| plugin_label(ws, p)));
                 state.info = Some(
-                    losers
+                    names
                         .iter()
-                        .map(|o| swapped_text(&b, *o))
+                        .map(|n| swapped_text_named(&b, n))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+                commit(ws, state, km);
+            } else if let Some(c) = state.plugin_conflict.take() {
+                let mut km = ws.keymap.clone();
+                // Alle, die sie verlieren: jede Aktion und jeder andere Befehl mit dieser Taste.
+                let mut names: Vec<String> = Vec::new();
+                if let Target::Plugin(id) = &c.who {
+                    names.extend(
+                        Action::ALL
+                            .iter()
+                            .filter(|&&o| km.bindings(o).contains(&c.binding))
+                            .map(|o| o.label()),
+                    );
+                    names.extend(
+                        km.plugin_owners(&c.binding, Some(id))
+                            .iter()
+                            .map(|p| plugin_label(ws, p)),
+                    );
+                } else if let Target::Builtin(a) = &c.who {
+                    names.extend(
+                        Action::ALL
+                            .iter()
+                            .filter(|&&o| {
+                                o != *a
+                                    && Keymap::areas_overlap(a.area(), o.area())
+                                    && km.bindings(o).contains(&c.binding)
+                            })
+                            .map(|o| o.label()),
+                    );
+                    names.extend(
+                        km.plugin_owners(&c.binding, None)
+                            .iter()
+                            .map(|p| plugin_label(ws, p)),
+                    );
+                }
+                km.swap_target(&c.who, c.index, c.binding);
+                state.info = Some(
+                    names
+                        .iter()
+                        .map(|n| swapped_text_named(&c.binding, n))
                         .collect::<Vec<_>>()
                         .join(" "),
                 );
                 commit(ws, state, km);
             }
         }
-        Some(Click::CancelConflict) => state.pending_conflict = None,
+        Some(Click::CancelConflict) => {
+            state.pending_conflict = None;
+            state.plugin_conflict = None;
+        }
         Some(Click::CancelCapture) => {
             state.capturing = None;
+            state.plugin_capturing = None;
             state.drag_start = None;
         }
         None => {
@@ -614,6 +808,13 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
             let elsewhere = ui.input(|i| i.pointer.primary_clicked());
             if elsewhere && was_capturing.is_some() && state.capturing == was_capturing {
                 state.capturing = None;
+                state.drag_start = None;
+            }
+            if elsewhere
+                && was_plugin_capturing.is_some()
+                && state.plugin_capturing == was_plugin_capturing
+            {
+                state.plugin_capturing = None;
                 state.drag_start = None;
             }
         }
@@ -658,14 +859,106 @@ fn capture_prompt(a: Action) -> String {
     }
 }
 
+/// Was eine Zeile der Tabelle zeigt: eine Aktion oder ein Plug-in-Befehl.
+struct RowSpec {
+    target: Target,
+    label: String,
+    area: String,
+    list: Vec<Binding>,
+    is_default: bool,
+    /// Gedämpft und ohne Wirkung (Plug-in läuft nicht; nur die gespeicherten Belegungen).
+    enabled: bool,
+}
+
+impl RowSpec {
+    fn action(km: &Keymap, a: Action) -> RowSpec {
+        RowSpec {
+            target: Target::Builtin(a),
+            label: a.label(),
+            area: a.area().label(),
+            list: km.bindings(a).to_vec(),
+            is_default: km.is_default(a),
+            enabled: true,
+        }
+    }
+}
+
+/// Die Gruppen der Plug-in-Befehle: je Plug-in (Anzeigename) die Zeilen seiner Befehle, dahinter
+/// eine Gruppe für Befehle, deren Plug-in nicht bekannt ist. Zeilen nicht laufender Plug-ins
+/// (nur gespeicherte Belegungen) tragen die volle Id statt der Beschriftung und sind gedämpft.
+/// Nur Zeilen, die zu `filter` passen.
+fn plugin_groups(ws: &Workspace, filter: &str) -> Vec<(String, bool, Vec<RowSpec>)> {
+    let km = &ws.keymap;
+    let running = ws.plugins.host.commands();
+    let known: Vec<String> = ws
+        .plugins
+        .host
+        .entries()
+        .iter()
+        .map(|e| e.id.clone())
+        .collect();
+    // (Fehlt-Gruppe zuletzt, Name) → Zeilen.
+    let mut groups: std::collections::BTreeMap<(bool, String), Vec<RowSpec>> = Default::default();
+    for id in km.plugin_ids() {
+        let live = running.iter().find(|c| c.full_id == id);
+        let owner = match live {
+            Some(c) => Some(c.plugin.clone()),
+            None => known
+                .iter()
+                .find(|p| {
+                    id.strip_prefix(p.as_str())
+                        .is_some_and(|r| r.starts_with('.'))
+                })
+                .cloned(),
+        };
+        let (group, missing) = match &owner {
+            Some(p) => (ws.plugins.plugin_name(p), false),
+            None => (tr!("keys-plugin-missing"), true),
+        };
+        let label = live.map_or_else(|| id.clone(), |c| c.label.clone());
+        if !search::matches_plugin(&id, &label, &group, km, filter) {
+            continue;
+        }
+        groups.entry((missing, group)).or_default().push(RowSpec {
+            target: Target::Plugin(id.clone()),
+            area: Area::All.label(),
+            list: km.plugin_bindings(&id).to_vec(),
+            is_default: km.plugin_is_default(&id),
+            enabled: live.is_some(),
+            label,
+        });
+    }
+    groups
+        .into_iter()
+        .map(|((missing, name), rows)| (name, missing, rows))
+        .collect()
+}
+
+/// Beschriftung des Befehls `id` (laufendes Plug-in), sonst die volle Id.
+fn plugin_label(ws: &Workspace, id: &str) -> String {
+    ws.plugins
+        .host
+        .commands()
+        .into_iter()
+        .find(|c| c.full_id == id)
+        .map_or_else(|| id.to_string(), |c| c.label)
+}
+
+/// Name eines Ziels für Hinweise: Beschriftung der Aktion oder des Befehls.
+fn target_label(ws: &Workspace, t: &Target) -> String {
+    match t {
+        Target::Builtin(a) => a.label(),
+        Target::Plugin(id) => plugin_label(ws, id),
+    }
+}
+
 /// Eine Zeile der Tabelle, darunter gegebenenfalls die Doppelbelegung. Ist diese neu
 /// (`scroll_to_conflict`), wird sie ins Bild gerollt, bis sie ganz zu sehen ist; `true`, wenn sie
 /// ganz zu sehen ist.
 fn row(
     ui: &mut egui::Ui,
-    km: &Keymap,
     state: &CaptureState,
-    a: Action,
+    spec: &RowSpec,
     table_w: f32,
     action_w: f32,
     click: &mut Option<Click>,
@@ -673,70 +966,107 @@ fn row(
     let dark = ui.visuals().dark_mode;
     let accent = theme::accent(dark);
     let muted = theme::palette(dark).text_secondary;
-    let list = km.bindings(a);
-    let capturing = state.capturing.filter(|(x, _)| *x == a).map(|(_, i)| i);
+    let list = &spec.list;
+    let target = &spec.target;
+    let capturing = match target {
+        Target::Builtin(a) => state.capturing.filter(|(x, _)| x == a).map(|(_, i)| i),
+        Target::Plugin(id) => state
+            .plugin_capturing
+            .as_ref()
+            .filter(|(x, _)| x == id)
+            .map(|(_, i)| *i),
+    };
+    let prompt = match target {
+        Target::Builtin(a) => capture_prompt(*a),
+        Target::Plugin(_) => press_key(),
+    };
+    // Offene Doppelbelegung dieser Zeile: Belegung und Name des Besitzers.
+    let conflict: Option<(Binding, String)> = match target {
+        Target::Builtin(a) => state
+            .pending_conflict
+            .as_ref()
+            .filter(|(ca, _, _, _)| ca == a)
+            .map(|(_, _, b, o)| (*b, o.label())),
+        Target::Plugin(_) => None,
+    }
+    .or_else(|| {
+        state
+            .plugin_conflict
+            .as_ref()
+            .filter(|c| c.who == *target)
+            .map(|c| (c.binding, c.owner_label.clone()))
+    });
     let mut visible = false;
-    ui.push_id(a.id(), |ui| {
-        ui.horizontal_top(|ui| {
-            column(ui, action_w, |ui| {
-                ui.add(egui::Label::new(a.label()).wrap());
-            });
-            column(ui, AREA_W, |ui| {
-                ui.label(a.area().label());
-            });
-            let gaps = 3.0 * ui.spacing().item_spacing.x;
-            let width = (table_w - action_w - AREA_W - RESET_W - gaps).max(0.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, theme::ROW_H),
-                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
-                |ui| {
-                    ui.set_min_width(width);
-                    if list.is_empty() && capturing.is_none() {
-                        chip(ui, &unbound(), Some(muted));
-                    }
-                    // Chip und Knöpfe einzeln in die umbrechende Zeile (nicht als Block): so
-                    // rutschen bei wenig Platz die Knöpfe in die nächste Zeile.
-                    for (i, b) in list.iter().enumerate() {
-                        if capturing == Some(i) {
-                            chip(ui, &capture_prompt(a), Some(accent));
+    let id = match target {
+        Target::Builtin(a) => a.id().to_string(),
+        Target::Plugin(id) => id.clone(),
+    };
+    ui.push_id(id, |ui| {
+        let mut body = |ui: &mut egui::Ui| {
+            ui.horizontal_top(|ui| {
+                column(ui, action_w, |ui| {
+                    ui.add(egui::Label::new(spec.label.as_str()).wrap());
+                });
+                column(ui, AREA_W, |ui| {
+                    ui.label(spec.area.as_str());
+                });
+                let gaps = 3.0 * ui.spacing().item_spacing.x;
+                let width = (table_w - action_w - AREA_W - RESET_W - gaps).max(0.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, theme::ROW_H),
+                    egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                    |ui| {
+                        ui.set_min_width(width);
+                        if list.is_empty() && capturing.is_none() {
+                            chip(ui, &unbound(), Some(muted));
+                        }
+                        // Chip und Knöpfe einzeln in die umbrechende Zeile (nicht als Block): so
+                        // rutschen bei wenig Platz die Knöpfe in die nächste Zeile.
+                        for (i, b) in list.iter().enumerate() {
+                            if capturing == Some(i) {
+                                chip(ui, &prompt, Some(accent));
+                                if ui.small_button(cancel()).clicked() {
+                                    *click = Some(Click::CancelCapture);
+                                }
+                            } else {
+                                chip(ui, &text::binding_text(b), None);
+                                if ui.small_button(change()).clicked() {
+                                    *click = Some(Click::Change(target.clone(), i));
+                                }
+                                if ui.small_button(remove()).clicked() {
+                                    *click = Some(Click::Remove(target.clone(), i));
+                                }
+                            }
+                        }
+                        if capturing.is_some_and(|i| i >= list.len()) {
+                            chip(ui, &prompt, Some(accent));
                             if ui.small_button(cancel()).clicked() {
                                 *click = Some(Click::CancelCapture);
                             }
-                        } else {
-                            chip(ui, &text::binding_text(b), None);
-                            if ui.small_button(change()).clicked() {
-                                *click = Some(Click::Change(a, i));
-                            }
-                            if ui.small_button(remove()).clicked() {
-                                *click = Some(Click::Remove(a, i));
-                            }
+                        } else if ui.small_button(add()).clicked() {
+                            *click = Some(Click::Change(target.clone(), list.len()));
                         }
+                    },
+                );
+                column(ui, RESET_W, |ui| {
+                    if ui
+                        .add_enabled(!spec.is_default, egui::Button::new(reset()))
+                        .clicked()
+                    {
+                        *click = Some(Click::Reset(target.clone()));
                     }
-                    if capturing.is_some_and(|i| i >= list.len()) {
-                        chip(ui, &capture_prompt(a), Some(accent));
-                        if ui.small_button(cancel()).clicked() {
-                            *click = Some(Click::CancelCapture);
-                        }
-                    } else if ui.small_button(add()).clicked() {
-                        *click = Some(Click::Change(a, list.len()));
-                    }
-                },
-            );
-            column(ui, RESET_W, |ui| {
-                if ui
-                    .add_enabled(!km.is_default(a), egui::Button::new(reset()))
-                    .clicked()
-                {
-                    *click = Some(Click::Reset(a));
-                }
+                });
             });
-        });
-        if let Some((ca, _, b, other)) = &state.pending_conflict
-            && *ca == a
-        {
+        };
+        if spec.enabled {
+            body(ui);
+        } else {
+            ui.add_enabled_ui(false, body);
+        }
+        if let Some((b, other)) = &conflict {
             let r = ui.horizontal_wrapped(|ui| {
                 ui.add_space(action_w + AREA_W);
-                ui.colored_label(theme::palette(dark).warning, conflict_text(b, *other));
+                ui.colored_label(theme::palette(dark).warning, conflict_text_named(b, other));
                 if ui.button(swap()).clicked() {
                     *click = Some(Click::Swap);
                 }

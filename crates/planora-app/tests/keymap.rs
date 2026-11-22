@@ -432,7 +432,7 @@ fn from_overrides_ignores_unknown_action_invalid_binding_and_duplicates_and_repo
     assert!(notes.is_empty());
 
     let (km, notes) = Keymap::from_overrides(&overrides(&[
-        ("gibt.es.nicht", &["Strg+K"]),
+        ("gibt.es", &["Strg+K"]),
         ("datei.neu", &["Strg+Umschalt+N", "Quatsch"]),
         // Doppelbelegung in der Datei: Neu (früher in der Tabelle) gewinnt.
         ("datei.projekte", &["Strg+Umschalt+N", "Strg+P"]),
@@ -458,7 +458,7 @@ fn from_overrides_ignores_unknown_action_invalid_binding_and_duplicates_and_repo
     }
     let all = notes.join("\n");
     assert_eq!(notes.len(), 5, "{all}");
-    assert!(all.contains("gibt.es.nicht"), "{all}");
+    assert!(all.contains("gibt.es"), "{all}");
     assert!(all.contains("„Quatsch“"), "{all}");
     assert!(all.contains("„Strg+Strg+S“"), "{all}");
     assert!(

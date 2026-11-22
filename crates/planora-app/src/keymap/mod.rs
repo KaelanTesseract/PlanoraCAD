@@ -5,6 +5,14 @@
 //!
 //! Alle Aktionen stehen in einer einzigen Tabelle in [`defaults`] (Variante, Id, Anzeigename,
 //! Bereich, Voreinstellung); eine neue Aktion braucht dort nur eine Zeile.
+//!
+//! **Plug-in-Befehle** (Plug-ins Etappe 2, Task 5) stehen neben den Aktionen ([`Target`]):
+//! `enum Action` bleibt allein den eingebauten Aktionen. Ihre Belegungen liegen in der
+//! Konfiguration unter der vollen Befehls-Id (`<plug-in>.<befehl>`, mindestens zwei Punkte, die
+//! eingebauten Ids haben einen) und bleiben dort erhalten, auch wenn das Plug-in fehlt oder nicht
+//! läuft. Ein Befehl gilt in jedem Bereich („Überall“), nur mit Tasten. Das vom Plug-in
+//! vorgeschlagene Kürzel gilt nur, wenn es frei ist und nichts gespeichert wurde
+//! ([`Keymap::set_plugin_commands`]).
 
 pub mod clipboard_keys;
 pub mod defaults;
@@ -105,12 +113,36 @@ pub enum SetResult {
     Conflict(Action),
 }
 
+/// Wem eine Taste gehört: einer eingebauten Aktion oder einem Befehl eines Plug-ins (volle Id).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Target {
+    Builtin(Action),
+    Plugin(String),
+}
+
+/// Ein angemeldeter Plug-in-Befehl: sein (brauchbarer) Vorschlag und die Belegung, die ohne
+/// gespeicherte Abweichung gilt (der Vorschlag, wenn er beim Anmelden frei war, sonst keine).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PluginSlot {
+    suggested: Option<Binding>,
+    initial: Vec<Binding>,
+}
+
 /// Belegungen aller Aktionen; eine Aktion darf mehrere oder keine haben (sie bleibt dann in
 /// der Liste, löst aber nichts aus).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keymap {
     /// Je Aktion (Index = Stelle in [`Action::ALL`]) ihre Belegungen in Anzeigereihenfolge.
     map: Vec<Vec<Binding>>,
+    /// Belegungen der Plug-in-Befehle (volle Id → Tasten), auch die von Befehlen, die gerade
+    /// niemand anmeldet; nur Tasten. Ein fehlender Eintrag heißt „nichts gespeichert“, eine leere
+    /// Liste „ausdrücklich ohne Belegung“.
+    plugin: BTreeMap<String, Vec<Binding>>,
+    /// Die gerade angemeldeten Befehle (volle Id); nur diese lösen etwas aus.
+    plugin_commands: BTreeMap<String, PluginSlot>,
+    /// Die zuletzt gemeldete Liste (volle Id, Text des Vorschlags), damit
+    /// [`Keymap::sync_plugin_commands`] nur bei einer Änderung rechnet.
+    plugin_seen: Vec<(String, Option<String>)>,
 }
 
 impl Default for Keymap {
@@ -127,12 +159,18 @@ impl Keymap {
                 .iter()
                 .map(|a| a.default_bindings().to_vec())
                 .collect(),
+            plugin: BTreeMap::new(),
+            plugin_commands: BTreeMap::new(),
+            plugin_seen: Vec::new(),
         }
     }
 
     fn empty() -> Keymap {
         Keymap {
             map: vec![Vec::new(); Action::ALL.len()],
+            plugin: BTreeMap::new(),
+            plugin_commands: BTreeMap::new(),
+            plugin_seen: Vec::new(),
         }
     }
 
@@ -178,24 +216,15 @@ impl Keymap {
                 self.map[o.index()].retain(|x| *x != b);
             }
         }
+        // Plug-in-Befehle gelten überall: sie stören jeden Bereich.
+        for list in self.plugin.values_mut() {
+            list.retain(|x| *x != b);
+        }
         self.put(a, index, b);
     }
 
     fn put(&mut self, a: Action, index: usize, b: Binding) {
-        let list = &mut self.map[a.index()];
-        let at = if index < list.len() {
-            list[index] = b;
-            index
-        } else {
-            list.push(b);
-            list.len() - 1
-        };
-        let mut i = 0;
-        list.retain(|x| {
-            let keep = i == at || *x != b;
-            i += 1;
-            keep
-        });
+        put_in(&mut self.map[a.index()], index, b);
     }
 
     /// Nimmt die Belegung an Stelle `index` von `a` weg (gibt es sie nicht: nichts). Ohne
@@ -217,14 +246,286 @@ impl Keymap {
                 self.map[o.index()].retain(|x| x != b);
                 taken.push((*b, o));
             }
+            // Plug-in-Befehle verlieren sie ebenso (wen, steht in [`Keymap::plugin_owners`]).
+            for list in self.plugin.values_mut() {
+                list.retain(|x| x != b);
+            }
         }
         self.map[a.index()] = a.default_bindings().to_vec();
         taken
     }
 
-    /// Alle Aktionen auf die Voreinstellung.
+    /// Alle Aktionen auf die Voreinstellung, alle Plug-in-Befehle auf ihren Vorschlag (gespeicherte
+    /// Belegungen nicht angemeldeter Befehle entfallen).
     pub fn reset_all(&mut self) {
+        let list: Vec<(String, Option<Binding>)> = self
+            .plugin_commands
+            .iter()
+            .map(|(id, s)| (id.clone(), s.suggested))
+            .collect();
+        let seen = std::mem::take(&mut self.plugin_seen);
         *self = Keymap::defaults();
+        self.plugin_seen = seen;
+        self.set_plugin_commands(&list);
+    }
+
+    // ---- Plug-in-Befehle -----------------------------------------------------------------------
+
+    /// Ist `id` die volle Id eines Plug-in-Befehls (`<plug-in>.<befehl>`, mindestens zwei Punkte;
+    /// eingebaute Ids wie „datei.neu“ haben einen)?
+    pub fn is_plugin_id(id: &str) -> bool {
+        id.matches('.').count() >= 2
+    }
+
+    /// Hinweistext, wenn `b` für einen Plug-in-Befehl nicht in Frage kommt: nur Tasten, und keine,
+    /// die eine Ansicht fest braucht (Eingabe, Entf, Tab, Pfeile an der Verlaufsleiste). `None`:
+    /// in Ordnung.
+    pub fn plugin_fixed_text(b: &Binding) -> Option<String> {
+        let Binding::Key(c) = b else {
+            return Some(planora_i18n::tr!(
+                "keymap-plugin-keys-only",
+                binding = text::binding_text(b)
+            ));
+        };
+        let plain = !c.ctrl && !c.alt;
+        let place = match c.key {
+            egui::Key::Enter | egui::Key::Delete => planora_i18n::tr!("keymap-fixed-sketch"),
+            egui::Key::Tab if plain => planora_i18n::tr!("keymap-fixed-tab"),
+            egui::Key::ArrowLeft | egui::Key::ArrowRight if plain && !c.shift => {
+                planora_i18n::tr!("keymap-fixed-history-bar")
+            }
+            _ => return None,
+        };
+        Some(planora_i18n::tr!(
+            "keymap-fixed",
+            key = text::key_name(c.key),
+            place = place
+        ))
+    }
+
+    /// Das vorgeschlagene Kürzel eines Plug-ins (Text wie in der Konfiguration, gelesen wie dort).
+    /// Nicht lesbar, keine Taste oder fest belegt: `None` und ein Eintrag im Protokoll, nie ein
+    /// Fehler für das Plug-in.
+    pub fn suggested_binding(text: &str) -> Option<Binding> {
+        match text::parse_binding(text) {
+            Some(b) if Keymap::plugin_fixed_text(&b).is_none() => Some(b),
+            _ => {
+                crate::diag::info("Plug-in shortcut ignored: not usable as a key");
+                None
+            }
+        }
+    }
+
+    /// Die Belegungen des Befehls `id` (leer, wenn nichts gespeichert und nichts vorgeschlagen).
+    pub fn plugin_bindings(&self, id: &str) -> &[Binding] {
+        self.plugin.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Meldet ein Plug-in gerade den Befehl `id` an?
+    pub fn is_plugin_registered(&self, id: &str) -> bool {
+        self.plugin_commands.contains_key(id)
+    }
+
+    /// Alle Befehle mit Belegung oder Anmeldung (volle Ids, sortiert).
+    pub fn plugin_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .plugin
+            .keys()
+            .chain(self.plugin_commands.keys())
+            .cloned()
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// Hat `id` genau die Belegung, die ohne gespeicherte Abweichung gälte?
+    pub fn plugin_is_default(&self, id: &str) -> bool {
+        match self.plugin_commands.get(id) {
+            Some(s) => self.plugin_bindings(id) == s.initial.as_slice(),
+            None => self.plugin_bindings(id).is_empty(),
+        }
+    }
+
+    /// Weicht irgendein Plug-in-Befehl von seiner Vorgabe ab (auch nicht angemeldete mit
+    /// gespeicherter Belegung)?
+    pub fn plugin_any_changed(&self) -> bool {
+        self.plugin_ids()
+            .iter()
+            .any(|id| !self.plugin_is_default(id) || !self.is_plugin_registered(id))
+    }
+
+    /// Die Befehle (volle Ids), die `b` tragen, außer `except`.
+    pub fn plugin_owners(&self, b: &Binding, except: Option<&str>) -> Vec<String> {
+        self.plugin
+            .iter()
+            .filter(|(id, list)| Some(id.as_str()) != except && list.contains(b))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Wem `b` schon gehört und stört, wenn `who` es bekäme; die eigenen Belegungen von `who`
+    /// zählen nicht. Plug-in-Befehle gelten überall und stören daher jede Aktion.
+    pub fn conflict_target(&self, who: &Target, b: &Binding) -> Option<Target> {
+        match who {
+            Target::Builtin(a) => self.conflict_for(*a, b).map(Target::Builtin).or_else(|| {
+                self.plugin_owners(b, None)
+                    .into_iter()
+                    .next()
+                    .map(Target::Plugin)
+            }),
+            Target::Plugin(id) => Action::ALL
+                .iter()
+                .copied()
+                .find(|&o| self.bindings(o).contains(b))
+                .map(Target::Builtin)
+                .or_else(|| {
+                    self.plugin_owners(b, Some(id))
+                        .into_iter()
+                        .next()
+                        .map(Target::Plugin)
+                }),
+        }
+    }
+
+    /// Setzt die Belegung an Stelle `index` des Befehls `id`; bei einer Doppelbelegung bleibt alles,
+    /// wie es war, und der Besitzer wird zurückgegeben.
+    pub fn set_plugin(&mut self, id: &str, index: usize, b: Binding) -> Result<(), Target> {
+        if let Some(o) = self.conflict_target(&Target::Plugin(id.to_string()), &b) {
+            return Err(o);
+        }
+        put_in(self.plugin.entry(id.to_string()).or_default(), index, b);
+        Ok(())
+    }
+
+    /// Wie [`Keymap::swap`] für beide Arten: nimmt bei einer Doppelbelegung dem Besitzer die
+    /// Belegung weg und setzt sie bei `who`.
+    pub fn swap_target(&mut self, who: &Target, index: usize, b: Binding) {
+        match who {
+            Target::Builtin(a) => self.swap(*a, index, b),
+            Target::Plugin(id) => {
+                for &o in Action::ALL {
+                    self.map[o.index()].retain(|x| *x != b);
+                }
+                for (other, list) in self.plugin.iter_mut() {
+                    if other != id {
+                        list.retain(|x| *x != b);
+                    }
+                }
+                put_in(self.plugin.entry(id.clone()).or_default(), index, b);
+            }
+        }
+    }
+
+    /// Nimmt die Belegung an Stelle `index` des Befehls `id` weg; er bleibt mit „ohne Belegung“
+    /// gespeichert.
+    pub fn remove_plugin(&mut self, id: &str, index: usize) {
+        let list = self.plugin.entry(id.to_string()).or_default();
+        if index < list.len() {
+            list.remove(index);
+        }
+    }
+
+    /// Der Befehl `id` auf seinen Vorschlag (keiner: ohne Belegung). Gehört der Vorschlag inzwischen
+    /// einem anderen Ziel, verliert dieses ihn; zurückgegeben wird, was wem weggenommen wurde.
+    pub fn reset_plugin(&mut self, id: &str) -> Vec<(Binding, Target)> {
+        let want: Vec<Binding> = self
+            .plugin_commands
+            .get(id)
+            .and_then(|s| s.suggested)
+            .into_iter()
+            .collect();
+        let who = Target::Plugin(id.to_string());
+        let mut taken = Vec::new();
+        for b in &want {
+            while let Some(o) = self.conflict_target(&who, b) {
+                match &o {
+                    Target::Builtin(a) => self.map[a.index()].retain(|x| x != b),
+                    Target::Plugin(p) => {
+                        if let Some(list) = self.plugin.get_mut(p) {
+                            list.retain(|x| x != b);
+                        }
+                    }
+                }
+                taken.push((*b, o));
+            }
+        }
+        let initial_empty = self
+            .plugin_commands
+            .get(id)
+            .is_none_or(|s| s.initial.is_empty());
+        if want.is_empty() && initial_empty {
+            self.plugin.remove(id);
+        } else {
+            self.plugin.insert(id.to_string(), want);
+        }
+        taken
+    }
+
+    /// Meldet die Befehle der laufenden Plug-ins (volle Id, vorgeschlagene Belegung; schon
+    /// gelesen, siehe [`Keymap::suggested_binding`]); nur diese lösen etwas aus. Gespeicherte
+    /// Belegungen bleiben unberührt; ein Vorschlag gilt nur für einen Befehl ohne gespeicherten
+    /// Eintrag und nur, wenn weder eine Aktion noch ein anderer Befehl die Taste hat.
+    pub fn set_plugin_commands(&mut self, cmds: &[(String, Option<Binding>)]) {
+        let mut sorted = cmds.to_vec();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        self.plugin_commands.clear();
+        for (id, suggested) in sorted {
+            let suggested = suggested.filter(|b| Keymap::plugin_fixed_text(b).is_none());
+            let free = suggested.filter(|b| {
+                self.conflict_target(&Target::Plugin(id.clone()), b)
+                    .is_none()
+            });
+            let initial: Vec<Binding> = free.into_iter().collect();
+            if !self.plugin.contains_key(&id) && !initial.is_empty() {
+                self.plugin.insert(id.clone(), initial.clone());
+            }
+            self.plugin_commands
+                .insert(id, PluginSlot { suggested, initial });
+        }
+    }
+
+    /// Wie [`Keymap::set_plugin_commands`] mit den Rohtexten der Plug-ins, aber nur, wenn sich die
+    /// Liste seit dem letzten Aufruf geändert hat (je Bild aufrufbar). `true`: es wurde gerechnet.
+    pub fn sync_plugin_commands(&mut self, cmds: &[(String, Option<String>)]) -> bool {
+        if self.plugin_seen == cmds {
+            return false;
+        }
+        self.plugin_seen = cmds.to_vec();
+        let list: Vec<(String, Option<Binding>)> = cmds
+            .iter()
+            .map(|(id, s)| (id.clone(), s.as_deref().and_then(Keymap::suggested_binding)))
+            .collect();
+        self.set_plugin_commands(&list);
+        true
+    }
+
+    /// Die Tasten der angemeldeten Plug-in-Befehle (volle Id, Taste).
+    pub fn plugin_chords(&self) -> Vec<(String, KeyChord)> {
+        self.plugin_commands
+            .keys()
+            .flat_map(|id| {
+                self.plugin_bindings(id)
+                    .iter()
+                    .filter_map(move |b| match b {
+                        Binding::Key(c) => Some((id.clone(), *c)),
+                        Binding::Mouse(_) | Binding::Modifier(_) => None,
+                    })
+            })
+            .collect()
+    }
+
+    /// Das Ziel einer Taste im Bereich `area`: erst die Aktionen ([`Keymap::action_for_key`]),
+    /// dann die angemeldeten Plug-in-Befehle (diese gelten überall).
+    pub fn target_for_key(&self, area: Area, chord: &KeyChord) -> Option<Target> {
+        self.action_for_key(area, chord)
+            .map(Target::Builtin)
+            .or_else(|| {
+                self.plugin_chords()
+                    .into_iter()
+                    .find(|(_, c)| c == chord)
+                    .map(|(id, _)| Target::Plugin(id))
+            })
     }
 
     /// Löst `chord` (genau diese Umschalttasten) die Aktion `a` aus?
@@ -258,9 +559,15 @@ impl Keymap {
     pub fn from_overrides(overrides: &BTreeMap<String, Vec<String>>) -> (Keymap, Vec<String>) {
         let mut notes = Vec::new();
         let mut wanted: Vec<Option<(Vec<Binding>, bool)>> = vec![None; Action::ALL.len()];
+        // Ids von Plug-in-Befehlen: werden erst nach den Aktionen gelesen (die Aktion gewinnt).
+        let mut plugin_entries: Vec<(&String, &Vec<String>)> = Vec::new();
         for (id, texts) in overrides {
             let Some(a) = Action::from_id(id) else {
-                notes.push(planora_i18n::tr!("keymap-note-unknown-action", id = id));
+                if Keymap::is_plugin_id(id) {
+                    plugin_entries.push((id, texts));
+                } else {
+                    notes.push(planora_i18n::tr!("keymap-note-unknown-action", id = id));
+                }
                 continue;
             };
             let mut list = Vec::new();
@@ -329,6 +636,52 @@ impl Keymap {
                 }
             }
         }
+        // Zuletzt die Plug-in-Befehle: Eine Taste, die eine Aktion hat (auch ihre Voreinstellung)
+        // oder ein Befehl davor (nach Id), behält der andere; der Befehl verliert sie mit Hinweis.
+        for (id, texts) in plugin_entries {
+            let who = Target::Plugin(id.clone());
+            let mut list: Vec<Binding> = Vec::new();
+            for t in texts {
+                let Some(b) = text::parse_binding(t) else {
+                    notes.push(planora_i18n::tr!(
+                        "keymap-note-invalid",
+                        binding = t,
+                        action = id
+                    ));
+                    continue;
+                };
+                if let Some(reason) = Keymap::plugin_fixed_text(&b) {
+                    notes.push(planora_i18n::tr!(
+                        "keymap-note-fixed",
+                        binding = t,
+                        action = id,
+                        reason = reason
+                    ));
+                    continue;
+                }
+                if let Some(o) = km.conflict_target(&who, &b) {
+                    let other = match o {
+                        Target::Builtin(a) => a.label(),
+                        Target::Plugin(p) => p,
+                    };
+                    notes.push(planora_i18n::tr!(
+                        "keymap-note-taken",
+                        binding = text::binding_text(&b),
+                        action = id,
+                        other = other
+                    ));
+                    continue;
+                }
+                if !list.contains(&b) {
+                    list.push(b);
+                    km.plugin.insert(id.clone(), list.clone());
+                }
+            }
+            // Leere Liste: ausdrücklich ohne Belegung; nur Unbrauchbares: als fehlte der Eintrag.
+            if texts.is_empty() {
+                km.plugin.insert(id.clone(), Vec::new());
+            }
+        }
         cap_notes(&mut notes);
         (km, notes)
     }
@@ -376,15 +729,41 @@ impl Keymap {
 
     /// Abweichungen von der Voreinstellung für die Konfiguration (Id → Texte); eine Aktion ohne
     /// Belegung steht dort als leere Liste.
+    ///
+    /// Plug-in-Befehle stehen unter ihrer vollen Id, wenn sie von dem abweichen, was ohne Eintrag
+    /// gälte; die Belegungen nicht angemeldeter Befehle bleiben immer stehen.
     pub fn to_overrides(&self) -> BTreeMap<String, Vec<String>> {
-        Action::ALL
+        let mut out: BTreeMap<String, Vec<String>> = Action::ALL
             .iter()
             .filter(|&&a| !self.is_default(a))
             .map(|&a| {
                 let texts = self.bindings(a).iter().map(text::stored_text).collect();
                 (a.id().to_string(), texts)
             })
-            .collect()
+            .collect();
+        for (id, list) in &self.plugin {
+            if self
+                .plugin_commands
+                .get(id)
+                .is_some_and(|s| *list == s.initial)
+            {
+                continue;
+            }
+            out.insert(id.clone(), list.iter().map(text::stored_text).collect());
+        }
+        out
+    }
+
+    /// Alle Belegungen des Plug-in-Befehls `id` als Text, mit „ / “ getrennt; ohne Belegung „–“.
+    pub fn plugin_text(&self, id: &str) -> String {
+        let list = self.plugin_bindings(id);
+        if list.is_empty() {
+            return planora_i18n::tr!("keymap-unbound-dash");
+        }
+        list.iter()
+            .map(text::binding_text)
+            .collect::<Vec<_>>()
+            .join(" / ")
     }
 
     /// Alle Belegungen von `a` als Text, mit „ / “ getrennt; ohne Belegung „–“.
@@ -398,6 +777,24 @@ impl Keymap {
             .collect::<Vec<_>>()
             .join(" / ")
     }
+}
+
+/// Setzt `b` an Stelle `index` von `list` (hinter dem Ende: angehängt); dieselbe Belegung an
+/// anderer Stelle entfällt (keine doppelte Zeile).
+fn put_in(list: &mut Vec<Binding>, index: usize, b: Binding) {
+    let at = if index < list.len() {
+        list[index] = b;
+        index
+    } else {
+        list.push(b);
+        list.len() - 1
+    };
+    let mut i = 0;
+    list.retain(|x| {
+        let keep = i == at || *x != b;
+        i += 1;
+        keep
+    });
 }
 
 /// Höchstens so viele Hinweise aus [`Keymap::from_overrides`]; der Rest wird nur gezählt.

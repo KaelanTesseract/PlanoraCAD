@@ -535,11 +535,11 @@ fn keys_speak_english() {
         );
         // Hinweise beim Laden einer Datei.
         let mut file = std::collections::BTreeMap::new();
-        file.insert("gibt.es.nicht".to_string(), vec!["Strg+K".to_string()]);
+        file.insert("gibt.es".to_string(), vec!["Strg+K".to_string()]);
         file.insert("datei.neu".to_string(), vec!["Quatsch".to_string()]);
         let (_, notes) = Keymap::from_overrides(&file);
         assert!(
-            notes.contains(&"Unknown action \"gibt.es.nicht\" skipped.".to_string()),
+            notes.contains(&"Unknown action \"gibt.es\" skipped.".to_string()),
             "{notes:?}"
         );
         assert!(

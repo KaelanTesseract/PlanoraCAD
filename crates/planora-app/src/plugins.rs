@@ -1233,8 +1233,37 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         ws.try_persist_config();
     }
     crate::plugin_document::sync(ws);
+    sync_keys(ws);
     if let Some(last) = ws.plugins.take_messages().pop() {
         ws.active_tab_mut().state.message = Some(last);
+    }
+}
+
+/// Meldet die Befehle der laufenden Plug-ins mit ihrem vorgeschlagenen Kürzel an die
+/// Tastenbelegung ([`crate::keymap::Keymap::sync_plugin_commands`]; rechnet nur bei einer
+/// Änderung). Der Vorschlag steht nie in der Konfiguration, nur was der Nutzer ändert.
+pub fn sync_keys(ws: &mut Workspace) {
+    let cmds: Vec<(String, Option<String>)> = ws
+        .plugins
+        .host
+        .commands()
+        .into_iter()
+        .map(|c| (c.full_id, c.shortcut))
+        .collect();
+    ws.keymap.sync_plugin_commands(&cmds);
+}
+
+/// Führt die Befehle aus, deren Taste gedrückt wurde (volle Ids aus
+/// [`crate::keymap::dispatch::pressed_plugin_in`]); ein Befehl, den es nicht mehr gibt, tut nichts.
+pub fn run_keys(ws: &mut Workspace, ids: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
+    let cmds = ws.plugins.host.commands();
+    for id in ids {
+        if let Some(c) = cmds.iter().find(|c| c.full_id == *id) {
+            crate::plugin_document::run_command(ws, &c.plugin, &c.command);
+        }
     }
 }
 

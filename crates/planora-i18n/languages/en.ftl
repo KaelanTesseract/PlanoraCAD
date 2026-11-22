@@ -191,6 +191,7 @@ keymap-fixed-tab = for switching between controls
 keymap-fixed-history-bar = on the history bar
 keymap-fixed = "{ $key }" is permanently assigned { $place }.
 keymap-notes-more = … and { $count } more
+keymap-plugin-keys-only = "{ $binding }" is not a key: commands of plug-ins can only be assigned to keys.
 
 ## Tastennamen
 key-delete = Delete
@@ -264,6 +265,8 @@ keys-not-saved = The keyboard shortcuts only apply until the program is closed: 
 keys-conflict = { $binding } is already used by "{ $action }".
 keys-taken = { $binding } is a default again and no longer applies to "{ $action }".
 keys-swapped = { $binding } no longer applies to "{ $action }".
+keys-plugin-missing = Plug-ins that are not running
+keys-plugin-missing-help = Saved bindings are kept and apply again as soon as the plug-in runs.
 shortcuts-title = Keyboard shortcuts
 shortcuts-search-hint = Search: action or key
 shortcuts-nothing-found = No shortcuts found.

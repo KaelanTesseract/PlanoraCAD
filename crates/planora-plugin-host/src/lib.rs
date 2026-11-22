@@ -378,6 +378,8 @@ pub struct PluginCommand {
     pub label: String,
     /// Die Kennung des Plug-ins.
     pub plugin: String,
+    /// Das vom Plug-in vorgeschlagene Kürzel (Text wie in der Tastenbelegung, noch ungeprüft).
+    pub shortcut: Option<String>,
 }
 
 /// Was das Programm für ein Plug-in tun soll.
@@ -1744,6 +1746,7 @@ impl PluginHost {
                     command: c.id.clone(),
                     label,
                     plugin: e.id.clone(),
+                    shortcut: c.shortcut.clone(),
                 });
             }
         }
