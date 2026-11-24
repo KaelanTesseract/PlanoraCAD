@@ -4,13 +4,15 @@
 
 use crate::coarse::{
     Feature, NodeKind, Piece, Side, box_distance, piece_bound, rough_hull, simplex_simplex,
+    warm_faces,
 };
 use crate::exact::{point_to_curve, point_to_face_in};
 use crate::{Cancel, Closest, Element, MeasureError};
-use planora_kernel::Curve;
+use planora_kernel::{Curve, Face, Id, Solid};
 use planora_math::{DVec3, Frame};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::sync::Arc;
 
 /// Höchstzahl der Runden des wechselweisen Lots.
 const MAX_ROUNDS: usize = 100;
@@ -47,6 +49,23 @@ pub fn closest(a: &Element, b: &Element, cancel: Cancel) -> Result<Closest, Meas
         (sa, sb)
     };
     search(&sa, &sb, cancel)
+}
+
+/// Baut das Grobnetz eines Elements vorab (ohne zu messen) und legt es in den Zwischenspeicher, so
+/// dass ein folgendes [`closest`] mit diesem Element die Vernetzung spart (etwa beim Klick auf die
+/// erste Auswahl). Nur Flächen und Körper werden zwischengespeichert; alle anderen Elemente sind
+/// billig und hier ohne Wirkung. Die Sehne wird aus der Hülle dieses Elements allein bestimmt;
+/// sie stimmt mit der des Paars überein, sobald die Hüllendiagonale des Elements mindestens 1 mm
+/// ist (dann ist die Sehne in beiden Fällen 0,01 mm), sonst bleibt nur der Vorteil des Netzes aus.
+pub fn warm(element: &Element, cancel: Cancel) -> Result<(), MeasureError> {
+    let (solid, faces): (&Arc<Solid>, Vec<Id<Face>>) = match element {
+        Element::Face { solid, face } => (solid, vec![*face]),
+        Element::Body { solid } => (solid, solid.faces.iter().map(|(id, _)| id).collect()),
+        _ => return Ok(()),
+    };
+    let (lo, hi) = rough_hull(element).ok_or(MeasureError::Unsupported)?;
+    let sehne = (0.01 * (hi - lo).length()).min(0.01);
+    warm_faces(solid, &faces, sehne, cancel)
 }
 
 /// Zwei unbeschränkte Ebenen: parallel → Abstand der Ebenen, sonst schneiden sie sich.
@@ -206,6 +225,7 @@ fn foot(side: &Side, piece: &Piece, x: DVec3, hint: &mut Hint) -> DVec3 {
             c.b
         }
         Feature::Plane(f) => x - f.z * (x - f.origin).dot(f.z),
+        Feature::Region(r) => r.foot(x),
         Feature::Triangle => crate::coarse::point_simplex(x, piece.points().unwrap_or(&[x])),
     }
 }

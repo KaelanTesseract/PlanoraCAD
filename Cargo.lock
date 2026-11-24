@@ -3414,6 +3414,7 @@ dependencies = [
 name = "planora-measure"
 version = "0.0.2-dev.4"
 dependencies = [
+ "earcutr",
  "planora-kernel",
  "planora-math",
  "planora-mesh",

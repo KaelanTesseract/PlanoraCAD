@@ -4,8 +4,9 @@ mod closest;
 mod coarse;
 mod element;
 mod exact;
+mod region;
 
-pub use closest::closest;
+pub use closest::{closest, warm};
 pub use element::{Cancel, Closest, Element, MeasureError};
 
 /// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.

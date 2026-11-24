@@ -462,3 +462,103 @@ fn mesh_body_uses_its_triangles() {
     let c = measure(&m, &body(moved(&cube(10.0), DVec3::new(0.0, 14.0, 0.0))));
     assert_dist(&c, 4.0);
 }
+
+/// Gerades Kurvenstück von `a` nach `b` (Parameter = Bogenlänge).
+fn seg(a: DVec3, b: DVec3) -> (Curve, f64, f64) {
+    (
+        Curve::Line {
+            origin: a,
+            dir: (b - a).normalize(),
+        },
+        0.0,
+        a.distance(b),
+    )
+}
+
+/// Rechteckschleife `[x0, x1] x [y0, y1]` in z = 0.
+fn rect_loop(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(Curve, f64, f64)> {
+    let q = [
+        DVec3::new(x0, y0, 0.0),
+        DVec3::new(x1, y0, 0.0),
+        DVec3::new(x1, y1, 0.0),
+        DVec3::new(x0, y1, 0.0),
+    ];
+    (0..4).map(|i| seg(q[i], q[(i + 1) % 4])).collect()
+}
+
+#[test]
+fn profile_is_a_planar_region() {
+    // Rechteck 10 x 20: Punkt über dem Inneren → Lot auf die Ebene
+    let profile = Element::Profile {
+        loops: vec![rect_loop(0.0, 0.0, 10.0, 20.0)],
+        frame: Frame::WORLD,
+    };
+    let c = measure(&Element::Point(DVec3::new(4.0, 13.0, 7.0)), &profile);
+    assert_dist(&c, 7.0);
+    assert!(c.b.distance(DVec3::new(4.0, 13.0, 0.0)) < EPS);
+    // neben dem Profil → Abstand zum Rand
+    let c = measure(&Element::Point(DVec3::new(13.0, 5.0, 4.0)), &profile);
+    assert_dist(&c, 5.0);
+    // Profil gegen die parallele Unterseite eines Würfels darüber → Spalt der Ebenen
+    let b = Arc::new(moved(&cube(4.0), DVec3::new(2.0, 3.0, 6.0)));
+    let bottom = find_face(&b, planar_at_z(6.0));
+    let c = measure(&profile, &face_el(b, bottom));
+    assert_dist(&c, 6.0);
+}
+
+#[test]
+fn profile_hole_is_not_part_of_the_region() {
+    let hole = vec![(
+        Curve::Circle {
+            frame: Frame::from_origin_normal(DVec3::new(10.0, 10.0, 0.0), DVec3::Z),
+            radius: 3.0,
+        },
+        0.0,
+        std::f64::consts::TAU,
+    )];
+    let profile = Element::Profile {
+        loops: vec![rect_loop(0.0, 0.0, 20.0, 20.0), hole],
+        frame: Frame::WORLD,
+    };
+    // über der Lochmitte, Höhe 4: zum Lochrand √(3² + 4²) = 5
+    let c = measure(&Element::Point(DVec3::new(10.0, 10.0, 4.0)), &profile);
+    assert_dist(&c, 5.0);
+    assert!((c.b.truncate().distance(DVec2::new(10.0, 10.0)) - 3.0).abs() < EPS);
+    // über dem Loch, aber 1 vom Mittelpunkt: Rand bei 3, waagrecht 2, Höhe 4 → √20
+    let c = measure(&Element::Point(DVec3::new(11.0, 10.0, 4.0)), &profile);
+    assert_dist(&c, 20f64.sqrt());
+    // knapp außerhalb des Lochs (Radius 3,000001) liegt der Fuß im Gebiet: Lot = Höhe
+    let c = measure(&Element::Point(DVec3::new(13.000001, 10.0, 4.0)), &profile);
+    assert_dist(&c, 4.0);
+    // knapp im Loch (1e-4 innerhalb des Rands), zwischen den Ecken des Grobpolygons: die
+    // Innen-Prüfung muss den echten Kreis nehmen, nicht die Sehne → Abstand zum Rand
+    for k in 0..16 {
+        let t = 0.123 + k as f64 * std::f64::consts::TAU / 16.0;
+        let r = 3.0 - 1e-4;
+        let p = DVec3::new(10.0 + r * t.cos(), 10.0 + r * t.sin(), 4.0);
+        let c = measure(&Element::Point(p), &profile);
+        assert_dist(&c, (1e-8f64 + 16.0).sqrt());
+    }
+}
+
+#[test]
+fn body_inside_body_measures_surface_to_surface() {
+    let outer = body(cube(10.0));
+    let inner = body(moved(&cube(2.0), DVec3::splat(4.0)));
+    let c = measure(&outer, &inner);
+    assert_dist(&c, 4.0);
+}
+
+#[test]
+fn warm_fills_the_cache_without_measuring() {
+    let a = Arc::new(make_sphere(5.0, &tol()).unwrap());
+    let el = Element::Body { solid: a.clone() };
+    planora_measure::warm(&el, &never).unwrap();
+    assert_eq!(
+        planora_measure::warm(&el, &|| true),
+        Err(MeasureError::Cancelled)
+    );
+    planora_measure::warm(&Element::Point(DVec3::ZERO), &never).unwrap();
+    let c = measure(&el, &Element::Point(DVec3::new(0.0, 0.0, 12.0)));
+    assert_dist(&c, 7.0);
+}

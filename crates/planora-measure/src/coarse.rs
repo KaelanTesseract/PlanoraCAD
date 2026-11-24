@@ -3,6 +3,7 @@
 //! Schranke), und ein Hüllboxen-Baum je Seite für Verzweigen und Abschneiden.
 
 use crate::exact::{FaceCtx, point_to_triangle, surface_foot};
+use crate::region::Region;
 use crate::{Cancel, Element, MeasureError};
 use planora_kernel::{Curve, Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec3, Frame};
@@ -24,6 +25,8 @@ pub(crate) enum Feature<'a> {
         data: Arc<FacePieces>,
     },
     Plane(Frame),
+    /// Skizzenprofil als ebene Fläche.
+    Region(Box<Region<'a>>),
     /// Dreieck eines Netz-Körpers; seine Ecken stehen im Grobstück selbst (genau, keine Abweichung).
     Triangle,
 }
@@ -274,6 +277,22 @@ fn solid_mesh(solid: &Arc<Solid>, sehne: f64) -> Option<Arc<Mesh>> {
     with_entry(solid, sehne, |e| e.mesh.get_or_insert(m).clone())
 }
 
+/// Grobstücke der Flächen eines Körpers vorab in den Zwischenspeicher legen (ohne zu messen).
+pub(crate) fn warm_faces(
+    solid: &Arc<Solid>,
+    faces: &[Id<Face>],
+    sehne: f64,
+    cancel: Cancel,
+) -> Result<(), MeasureError> {
+    for &f in faces {
+        if cancel() {
+            return Err(MeasureError::Cancelled);
+        }
+        face_pieces(solid, f, sehne);
+    }
+    Ok(())
+}
+
 fn face_pieces(solid: &Arc<Solid>, face: Id<Face>, sehne: f64) -> Arc<FacePieces> {
     if let Some(fp) = with_entry(solid, sehne, |e| e.faces.get(&face).cloned()) {
         return fp;
@@ -374,7 +393,7 @@ fn point_segment(p: DVec3, a: DVec3, b: DVec3) -> f64 {
 /// Abweichung der Kurve auf `[ta, tb]` von der Sehne `a b`. Kreis: genaue Pfeilhöhe; Ellipse und
 /// Freiform: abgetastet, mit Aufschlag 1,5 für die Stellen zwischen den Abtastpunkten. Dazu die
 /// Abweichung der Sehnenenden von der Kurve (an Eckpunkte gesetzte Enden).
-fn segment_dev(curve: &Curve, ta: f64, tb: f64, a: DVec3, b: DVec3) -> f64 {
+pub(crate) fn segment_dev(curve: &Curve, ta: f64, tb: f64, a: DVec3, b: DVec3) -> f64 {
     let ends = a.distance(curve.point(ta)).max(b.distance(curve.point(tb)));
     let body = match curve {
         Curve::Line { .. } => 0.0,
@@ -392,7 +411,7 @@ fn segment_dev(curve: &Curve, ta: f64, tb: f64, a: DVec3, b: DVec3) -> f64 {
 
 /// Eigener Linienzug einer Kurve mit Parametern: Gerade 1 Abschnitt, Kreis nach Winkelschritt der
 /// Sehne, sonst verdoppeln, bis die Abweichung in der Mitte jedes Abschnitts höchstens die Sehne ist.
-fn own_polyline(curve: &Curve, t0: f64, t1: f64, sehne: f64) -> Vec<(f64, DVec3)> {
+pub(crate) fn own_polyline(curve: &Curve, t0: f64, t1: f64, sehne: f64) -> Vec<(f64, DVec3)> {
     let at = |n: usize| -> Vec<(f64, DVec3)> {
         (0..=n)
             .map(|k| {
@@ -450,9 +469,11 @@ impl<'a> Side<'a> {
                 side.add_curve(&e.curve, e.t0, e.t1, Some(poly), sehne);
             }
             Element::Curve { curve, t0, t1 } => side.add_curve(curve, *t0, *t1, None, sehne),
-            Element::Profile { loops, .. } => {
-                for (c, t0, t1) in loops.iter().flatten() {
-                    side.add_curve(c, *t0, *t1, None, sehne);
+            Element::Profile { loops, frame } => {
+                let (region, tris, dev) = Region::new(loops, frame, sehne);
+                let fid = side.push_feature(Feature::Region(Box::new(region)));
+                for t in tris {
+                    side.pieces.push(Piece::simplex(&t, fid, dev));
                 }
             }
             Element::Face { solid, face } => side.add_face(solid, *face, sehne),
@@ -681,14 +702,20 @@ fn nurbs_bulge(d: &NurbsSurfaceData, [a, b, c]: [DVec3; 3]) -> f64 {
 
 /// Einheitsnormalen der Fläche an den Ecken (Vorzeichen ohne Bedeutung); `None`, wenn eine nicht
 /// bestimmt ist (etwa an der Kegelspitze).
+/// Nur wenn die drei Normalen paarweise höchstens 40° auseinanderliegen (Kosinus ≥ 0,766), sonst
+/// `None` (dann gilt die Abweichung in alle Richtungen); begründet bei [`piece_bound`].
 fn vertex_normals(surface: &Surface, tri: [DVec3; 3]) -> Option<[DVec3; 3]> {
     let mut out = [DVec3::ZERO; 3];
     for (o, v) in out.iter_mut().zip(tri) {
         let (u, w) = surface.project(v);
         *o = surface.normal(u, w).try_normalize()?;
     }
-    Some(out)
+    let close = |i: usize, j: usize| out[i].dot(out[j]) >= MAX_NORMAL_SPREAD_COS;
+    (close(0, 1) && close(1, 2) && close(0, 2)).then_some(out)
 }
+
+/// Kosinus des größten Winkels zwischen zwei Eckennormalen eines gerichtet behandelten Dreiecks.
+const MAX_NORMAL_SPREAD_COS: f64 = 0.766;
 
 /// Abweichung des Flächenrands von den Sehnen seiner Linienzüge als `(entlang der Flächennormalen,
 /// quer dazu)`. Ebene Fläche: alles quer, und nur Bögen, die aus der Fläche herauswölben (dort
@@ -970,6 +997,28 @@ pub(crate) fn simplex_simplex(a: &[DVec3], b: &[DVec3]) -> (f64, DVec3, DVec3) {
 /// nächster Grobpunkt auf `a`: Grobabstand minus aller Abweichungen, oder schärfer die Trennung
 /// der beiden Stückhüllen entlang der Verbindung der nächsten Punkte (ein gewölbtes Dreieck, das
 /// sich nur seitlich wölbt, kommt der anderen Seite dadurch nicht näher), jeweils minus `dev`.
+///
+/// Warum das eine garantierte Schranke ist: Zu jedem Stück gehört die Menge
+/// `X ⊂ H ⊕ Kugel(dev)` mit `H = Hülle{v_i ± dn · m_k}` (Ecken `v_i`, Eckennormalen `m_k`).
+/// - Ebene Stücke und Kurvenabschnitte: `dn = 0`, `H` = Dreieck bzw. Sehne, `dev` = größte
+///   Pfeilhöhe des Rands (bei ebenen Flächen nur herauswölbende Bögen, die anderen liegen schon im
+///   Netz) – jeder echte Punkt liegt höchstens `dev` neben `H`.
+/// - Zylinder, Kegel, Kugel: jeder Flächenpunkt `x` über dem Dreieck ist `y + s · r` mit `y` im
+///   Dreieck, der Flächennormale `r` im Kegel der Eckennormalen und `|s|` höchstens der Wölbung
+///   `w`. Die gemessene Wölbung `b` (größtes Lot an Seitenmitten und Schwerpunkt) unterschätzt eine
+///   quadratische Wölbung höchstens um 4/3; liegen die Eckennormalen paarweise in 40° (siehe
+///   [`vertex_normals`]), ist `r = Σ μ_k m_k` mit `Σ μ_k ≤ 1 / 0,875`. Also
+///   `s · r ∈ Hülle{± dn · m_k}` für `dn = 2 · b ≥ 4/3 · b / 0,875`. Der Randpfeil zählt entlang
+///   der Normalen zu `dn`, quer dazu zu `dev`. Ring: die Normalenlinien treffen das Dreieck nur
+///   näherungsweise, daher 1 % von `dn` zusätzlich in `dev`. Sonst (Normalen zu verschieden,
+///   Pol, Kegelspitze): alles in `dev`.
+/// - Freiform: alles in `dev` (2 · gemessene Wölbung, Grenze des Netzes 2 · Sehne bis zur Messung).
+///
+/// Für zwei konvexe Mengen gilt `abstand(H_a, H_b) ≥ abstand(Dreieck_a, Dreieck_b) − dn_a − dn_b`
+/// (`H ⊂ Dreieck ⊕ Kugel(dn)`) und für jede Einheitsrichtung `u`
+/// `abstand(H_a, H_b) ≥ min_{H_b} u·x − max_{H_a} u·x` (Stützfunktionen, genau über die Ecken
+/// von `H`). Der Abstand der echten Mengen ist höchstens `dev_a + dev_b` kleiner. Die Knoten des
+/// Baums nutzen die Hüllbox von `H` (enthält sie) minus größtes `dev` darunter.
 pub(crate) fn piece_bound(sa: &Side, a: &Piece, sb: &Side, b: &Piece) -> (f64, f64, DVec3) {
     let (d, ca, cb) = piece_distance(a, b);
     let mut bound = d - a.dn - b.dn;
