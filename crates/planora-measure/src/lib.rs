@@ -1,0 +1,26 @@
+//! Messen (Fusion: Prüfen → Messen): Elemente und genaue Abstände auf der echten Geometrie.
+
+mod element;
+mod exact;
+
+pub use element::{Cancel, Closest, Element, MeasureError};
+
+/// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.
+#[doc(hidden)]
+pub mod testing {
+    use crate::Closest;
+    use planora_kernel::{Curve, Face, Id, Solid};
+    use planora_math::DVec3;
+
+    pub fn point_to_face(solid: &Solid, face: Id<Face>, p: DVec3) -> Closest {
+        crate::exact::point_to_face(solid, face, p)
+    }
+
+    pub fn point_to_curve(curve: &Curve, t0: f64, t1: f64, p: DVec3) -> Closest {
+        crate::exact::point_to_curve(curve, t0, t1, p)
+    }
+
+    pub fn point_to_triangle(p: DVec3, tri: [DVec3; 3]) -> Closest {
+        crate::exact::point_to_triangle(p, tri)
+    }
+}

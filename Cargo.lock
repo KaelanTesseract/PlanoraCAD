@@ -3411,6 +3411,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "planora-measure"
+version = "0.0.2-dev.4"
+dependencies = [
+ "planora-kernel",
+ "planora-math",
+ "planora-mesh",
+]
+
+[[package]]
 name = "planora-mesh"
 version = "0.0.2-dev.4"
 dependencies = [
