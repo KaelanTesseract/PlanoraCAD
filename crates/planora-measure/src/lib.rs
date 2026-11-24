@@ -1,8 +1,11 @@
 //! Messen (Fusion: Prüfen → Messen): Elemente und genaue Abstände auf der echten Geometrie.
 
+mod closest;
+mod coarse;
 mod element;
 mod exact;
 
+pub use closest::closest;
 pub use element::{Cancel, Closest, Element, MeasureError};
 
 /// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.

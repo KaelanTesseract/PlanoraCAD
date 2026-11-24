@@ -1,0 +1,464 @@
+//! Kürzester Abstand zwischen zwei Messelementen (`closest`): Formelfälle, globale Suche,
+//! Rand beschnittener Flächen, Maßstab, Lage in der Welt, Abbruch.
+
+use planora_kernel::primitives::{make_box, make_cylinder, make_sphere};
+use planora_kernel::{
+    AnalyticKernel, Curve, Edge, Face, Id, Kernel, Profile, ProfileLoop, Segment, Solid, Surface,
+    UvRect, extrude, revolve,
+};
+use planora_math::nurbs::NurbsSurface;
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, Tolerance};
+use planora_measure::testing::point_to_face;
+use planora_measure::{Closest, Element, MeasureError, closest};
+use std::sync::Arc;
+
+const EPS: f64 = 1e-9;
+
+fn never() -> bool {
+    false
+}
+
+fn k() -> AnalyticKernel {
+    AnalyticKernel::default()
+}
+
+fn tol() -> Tolerance {
+    Tolerance::default()
+}
+
+fn moved(s: &Solid, by: DVec3) -> Solid {
+    k().transform(s, &DMat4::from_translation(by)).unwrap()
+}
+
+fn cube(size: f64) -> Solid {
+    make_box(DVec3::splat(size), &tol()).unwrap()
+}
+
+fn body(s: Solid) -> Element {
+    Element::Body { solid: Arc::new(s) }
+}
+
+fn find_face(solid: &Solid, pred: impl Fn(&Surface) -> bool) -> Id<Face> {
+    solid
+        .faces
+        .iter()
+        .find(|(_, f)| pred(&f.surface))
+        .map(|(id, _)| id)
+        .expect("Fläche nicht gefunden")
+}
+
+/// Ebene Fläche mit Normale ±z auf der Höhe `z`.
+fn planar_at_z(z: f64) -> impl Fn(&Surface) -> bool {
+    move |s| match s {
+        Surface::Plane { frame } => frame.z.z.abs() > 0.5 && (frame.origin.z - z).abs() < 1e-9,
+        _ => false,
+    }
+}
+
+fn face_el(solid: Arc<Solid>, face: Id<Face>) -> Element {
+    Element::Face { solid, face }
+}
+
+/// Gerade Kante mit den Endpunkten `a` und `b` (beliebige Richtung).
+fn find_edge(solid: &Solid, a: DVec3, b: DVec3) -> Id<Edge> {
+    solid
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            let p = solid.vertices[e.start].point;
+            let q = solid.vertices[e.end].point;
+            matches!(e.curve, Curve::Line { .. })
+                && ((p.distance(a) < 1e-9 && q.distance(b) < 1e-9)
+                    || (p.distance(b) < 1e-9 && q.distance(a) < 1e-9))
+        })
+        .map(|(id, _)| id)
+        .expect("Kante nicht gefunden")
+}
+
+fn measure(a: &Element, b: &Element) -> Closest {
+    closest(a, b, &never).expect("Messung")
+}
+
+/// Abstand und Fußpunkte passen zusammen.
+fn assert_consistent(c: &Closest) {
+    assert!(
+        (c.a.distance(c.b) - c.distance).abs() < 1e-9,
+        "Fußpunkte {:?} {:?} passen nicht zu {}",
+        c.a,
+        c.b,
+        c.distance
+    );
+}
+
+fn assert_dist(c: &Closest, expected: f64) {
+    assert!(
+        (c.distance - expected).abs() < EPS,
+        "Abstand {} statt {expected}",
+        c.distance
+    );
+    assert_consistent(c);
+}
+
+#[test]
+fn boxes_apart() {
+    let a = body(cube(10.0));
+    let b = body(moved(&cube(10.0), DVec3::new(25.0, 0.0, 0.0)));
+    let c = measure(&a, &b);
+    assert_dist(&c, 15.0);
+    assert!((c.a.x - 10.0).abs() < EPS && (c.b.x - 25.0).abs() < EPS);
+    // Reihenfolge der Elemente vertauscht: Fußpunkte ebenfalls vertauscht
+    let c = measure(&b, &a);
+    assert_dist(&c, 15.0);
+    assert!((c.a.x - 25.0).abs() < EPS && (c.b.x - 10.0).abs() < EPS);
+}
+
+#[test]
+fn touching_and_intersecting_bodies_are_zero() {
+    let a = body(cube(10.0));
+    let touching = body(moved(&cube(10.0), DVec3::new(10.0, 0.0, 0.0)));
+    let c = measure(&a, &touching);
+    assert_eq!(c.distance, 0.0);
+    let overlapping = body(moved(&cube(10.0), DVec3::new(5.0, 3.0, 2.0)));
+    let c = measure(&a, &overlapping);
+    assert_eq!(c.distance, 0.0);
+}
+
+#[test]
+fn sphere_to_box_face() {
+    let sphere = body(make_sphere(5.0, &tol()).unwrap());
+    let b = Arc::new(moved(&cube(10.0), DVec3::new(-5.0, -5.0, 10.0)));
+    let bottom = find_face(&b, planar_at_z(10.0));
+    let c = measure(&sphere, &face_el(b, bottom));
+    assert_dist(&c, 5.0);
+    assert!(c.a.distance(DVec3::new(0.0, 0.0, 5.0)) < 1e-6);
+}
+
+#[test]
+fn parallel_cylinders() {
+    let a = make_cylinder(2.0, 10.0, &tol()).unwrap();
+    let b = moved(&a, DVec3::new(10.0, 0.0, 0.0));
+    let c = measure(&body(a), &body(b));
+    assert_dist(&c, 6.0);
+}
+
+#[test]
+fn crossed_cylinders() {
+    let base = make_cylinder(2.0, 20.0, &tol()).unwrap();
+    // Achse z, z in [-10, 10]
+    let a = moved(&base, DVec3::new(0.0, 0.0, -10.0));
+    // Achse x (Drehung um y), x in [-10, 10], bei y = 10
+    let turned = k()
+        .transform(&base, &DMat4::from_rotation_y(PI / 2.0))
+        .unwrap();
+    let b = moved(&turned, DVec3::new(-10.0, 10.0, 0.0));
+    let c = measure(&body(a), &body(b));
+    assert_dist(&c, 6.0);
+    assert!(c.a.distance(DVec3::new(0.0, 2.0, 0.0)) < 1e-6);
+    assert!(c.b.distance(DVec3::new(0.0, 8.0, 0.0)) < 1e-6);
+}
+
+/// Drehkörper mit Ringfläche (R = 10, r = 2) in z = 0: Achse → äußere Rohrhälfte → Achse.
+/// Ein voller Ring lässt sich nicht drehen (Profil muss an der Achse enden).
+fn torus_solid() -> Solid {
+    let chain = ProfileLoop {
+        start: DVec2::new(0.0, -2.0),
+        segments: vec![
+            Segment::Line {
+                to: DVec2::new(10.0, -2.0),
+            },
+            Segment::Arc {
+                center: DVec2::new(10.0, 0.0),
+                sweep: PI,
+            },
+            Segment::Line {
+                to: DVec2::new(0.0, 2.0),
+            },
+        ],
+    };
+    revolve(&chain, &Frame::WORLD, &tol()).unwrap()
+}
+
+#[test]
+fn torus_to_plane() {
+    let torus = Arc::new(torus_solid());
+    let f = find_face(&torus, |s| matches!(s, Surface::Torus { .. }));
+    let plane = Element::Plane {
+        frame: Frame::from_origin_normal(DVec3::new(0.0, 0.0, 5.0), DVec3::Z),
+    };
+    let c = measure(&face_el(torus.clone(), f), &plane);
+    assert_dist(&c, 3.0);
+    assert!((c.a.z - 2.0).abs() < 1e-6 && (c.b.z - 5.0).abs() < EPS);
+    let c = measure(&plane, &Element::Body { solid: torus });
+    assert_dist(&c, 3.0);
+    // Ring um die x-Achse gekippt: der höchste Punkt (z = 12) liegt nun im Inneren der Fläche.
+    let tilted = Arc::new(
+        k().transform(&torus_solid(), &DMat4::from_rotation_x(PI / 2.0))
+            .unwrap(),
+    );
+    let f = find_face(&tilted, |s| matches!(s, Surface::Torus { .. }));
+    let plane = Element::Plane {
+        frame: Frame::from_origin_normal(DVec3::new(0.0, 0.0, 17.0), DVec3::Z),
+    };
+    let c = measure(&face_el(tilted, f), &plane);
+    assert_dist(&c, 5.0);
+    assert!(c.a.distance(DVec3::new(0.0, 0.0, 12.0)) < 1e-6);
+}
+
+#[test]
+fn point_over_hole_measures_to_the_hole_rim() {
+    let profile = Profile {
+        outer: ProfileLoop::rectangle(DVec2::ZERO, DVec2::new(20.0, 20.0)),
+        holes: vec![ProfileLoop::circle(DVec2::new(10.0, 10.0), 3.0)],
+    };
+    let plate = Arc::new(extrude(&profile, &Frame::WORLD, 5.0, &tol()).unwrap());
+    let top = find_face(&plate, planar_at_z(5.0));
+    let p = Element::Point(DVec3::new(10.0, 10.0, 10.0));
+    let c = measure(&p, &face_el(plate, top));
+    assert_dist(&c, 34f64.sqrt());
+    assert!((c.distance - 5.830951894845301).abs() < EPS);
+    assert!((c.b.z - 5.0).abs() < EPS);
+    assert!(((c.b.x - 10.0).hypot(c.b.y - 10.0) - 3.0).abs() < EPS);
+}
+
+#[test]
+fn edge_to_edge_skew() {
+    let a = Arc::new(cube(10.0));
+    let ea = find_edge(&a, DVec3::new(0.0, 0.0, 10.0), DVec3::new(10.0, 0.0, 10.0));
+    // Zweiter Würfel um 30° um z gedreht; seine untere Vorderkante kreuzt die erste oberhalb.
+    let turned = k()
+        .transform(&cube(10.0), &DMat4::from_rotation_z(PI / 6.0))
+        .unwrap();
+    let u = DVec3::new((PI / 6.0).cos(), (PI / 6.0).sin(), 0.0);
+    let shift = DVec3::new(5.0, 1.0, 13.0) - u * 5.0;
+    let b = Arc::new(moved(&turned, shift));
+    let eb = find_edge(&b, shift, shift + u * 10.0);
+    // Formel windschiefe Geraden: |(P2 - P1) . (u1 x u2)| / |u1 x u2|
+    let p1 = DVec3::new(0.0, 0.0, 10.0);
+    let u1 = DVec3::X;
+    let n = u1.cross(u);
+    let expected = (shift - p1).dot(n).abs() / n.length();
+    let c = measure(
+        &Element::Edge { solid: a, edge: ea },
+        &Element::Edge { solid: b, edge: eb },
+    );
+    assert_dist(&c, expected);
+}
+
+/// Kasten 20 x 20 x 20 ab `origin`, dessen Deck- (`top`) oder Bodenfläche durch eine bikubische
+/// NURBS-Fläche über einem 7 x 7-Netz ersetzt ist; `h[i][j]` = Höhe des Kontrollpunkts über
+/// (bzw. bei `top = false` über) der ursprünglichen Ebene, am Rand 0 (Randkurven = Kanten).
+fn wavy_box(origin: DVec3, top: bool, h: [[f64; 7]; 7]) -> (Solid, Id<Face>) {
+    let size = 20.0;
+    let mut solid = moved(&cube(size), origin);
+    let z0 = origin.z + if top { size } else { 0.0 };
+    let id = find_face(&solid, planar_at_z(z0));
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0];
+    let mut control = Vec::new();
+    for (i, row) in h.iter().enumerate() {
+        for (j, hij) in row.iter().enumerate() {
+            control.push(DVec3::new(
+                origin.x + size * i as f64 / 6.0,
+                origin.y + size * j as f64 / 6.0,
+                z0 + hij,
+            ));
+        }
+    }
+    let ns = NurbsSurface::new(3, 3, knots.clone(), knots, 7, 7, control, vec![1.0; 49]).unwrap();
+    let surface = Surface::nurbs(ns, false, false).unwrap();
+    let outward = if top { DVec3::Z } else { -DVec3::Z };
+    let same_sense = surface.normal(0.5, 0.5).dot(outward) > 0.0;
+    let f = &mut solid.faces[id];
+    f.surface = surface;
+    f.same_sense = same_sense;
+    f.patch = Some(UvRect {
+        u0: 0.0,
+        u1: 1.0,
+        v0: 0.0,
+        v1: 1.0,
+    });
+    (solid, id)
+}
+
+/// Höhenfeld der unteren Fläche: drei Hügel. Der breite flache (Kontrollpunkte 1..=2 x 1..=2,
+/// erster Gitterbereich) liegt nur rund 0,0003 mm weiter weg als der schmale steile bei (5, 4),
+/// der das Minimum trägt; der dritte bei (2, 5) ist deutlich niedriger. Das Grobnetz weicht am
+/// steilen Hügel mehr ab als am flachen: ohne Abweichung in der Schranke gewinnt grob der falsche
+/// (Mutationsprobe).
+const HILLS: [[f64; 7]; 7] = [
+    [0.0; 7],
+    [0.0, 0.51, 0.51, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.51, 0.51, 0.0, 0.0, 0.7, 0.0],
+    [0.0; 7],
+    [0.0; 7],
+    [0.0, 0.0, 0.0, 0.0, 1.2, 0.0, 0.0],
+    [0.0; 7],
+];
+
+/// Höhenfeld der oberen Fläche (nach oben, weg von der unteren): zwei Mulden abseits der Hügel.
+const DIPS: [[f64; 7]; 7] = [
+    [0.0; 7],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0],
+    [0.0; 7],
+    [0.0; 7],
+    [0.0, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0; 7],
+    [0.0; 7],
+];
+
+#[test]
+fn wavy_surfaces_find_the_global_minimum() {
+    let (lower, fa) = wavy_box(DVec3::ZERO, true, HILLS);
+    let (upper, fb) = wavy_box(DVec3::new(0.0, 0.0, 23.0), false, DIPS);
+    let lower = Arc::new(lower);
+    let upper = Arc::new(upper);
+    let c = measure(&face_el(lower.clone(), fa), &face_el(upper.clone(), fb));
+    assert_consistent(&c);
+
+    // Dichte Abtastung der unteren Fläche (500 x 500), jeweils genaues Lot auf die obere. Die
+    // obere Fläche liegt ganz über z = 23 (Kontrollpunkte), das schneidet die Abtastung ab.
+    let Surface::Nurbs(d) = &lower.faces[fa].surface else {
+        unreachable!()
+    };
+    let n = 500;
+    let mut samples: Vec<DVec3> = (0..n)
+        .flat_map(|i| (0..n).map(move |j| (i, j)))
+        .map(|(i, j)| d.point(i as f64 / (n - 1) as f64, j as f64 / (n - 1) as f64))
+        .collect();
+    samples.sort_by(|p, q| q.z.total_cmp(&p.z));
+    let mut sampled = f64::INFINITY;
+    for p in samples {
+        if 23.0 - p.z >= sampled {
+            break;
+        }
+        sampled = sampled.min(point_to_face(&upper, fb, p).distance);
+    }
+    assert!(
+        c.distance <= sampled + 1e-9,
+        "{} größer als die Abtastung {sampled}",
+        c.distance
+    );
+    assert!(
+        c.distance >= sampled - 1e-4,
+        "{} weit unter der Abtastung {sampled}",
+        c.distance
+    );
+}
+
+#[test]
+fn tiny_and_huge_boxes_measure_exactly() {
+    for (size, gap) in [(0.001, 0.002), (1e6, 3e5)] {
+        let a = body(cube(size));
+        let b = body(moved(&cube(size), DVec3::new(size + gap, 0.0, 0.0)));
+        let c = measure(&a, &b);
+        assert!(
+            ((c.distance - gap) / gap).abs() < 1e-9,
+            "Größe {size}: {} statt {gap}",
+            c.distance
+        );
+    }
+}
+
+#[test]
+fn moved_body_is_measured_in_world() {
+    let shift = DVec3::new(30.0, -40.0, 7.0);
+    let m = body(moved(&cube(10.0), shift));
+    let c = measure(&Element::Point(DVec3::ZERO), &m);
+    // nächster Punkt des verschobenen Würfels [30,40] x [-40,-30] x [7,17] zum Ursprung
+    assert_dist(&c, DVec3::new(30.0, -30.0, 7.0).length());
+    assert!(c.b.distance(DVec3::new(30.0, -30.0, 7.0)) < EPS);
+    let c = measure(&body(cube(10.0)), &m);
+    assert_dist(&c, DVec3::new(20.0, 30.0, 0.0).length());
+}
+
+#[test]
+fn cancel_stops() {
+    let a = body(cube(10.0));
+    let b = body(moved(&cube(10.0), DVec3::new(25.0, 0.0, 0.0)));
+    assert_eq!(closest(&a, &b, &|| true), Err(MeasureError::Cancelled));
+}
+
+#[test]
+fn planes_parallel_and_crossing() {
+    let p = |o: DVec3, n: DVec3| Element::Plane {
+        frame: Frame::from_origin_normal(o, n),
+    };
+    let c = measure(
+        &p(DVec3::ZERO, DVec3::Z),
+        &p(DVec3::new(3.0, 1.0, 4.0), -DVec3::Z),
+    );
+    assert_dist(&c, 4.0);
+    let c = measure(
+        &p(DVec3::ZERO, DVec3::Z),
+        &p(DVec3::new(0.0, 0.0, 4.0), DVec3::X),
+    );
+    assert_eq!(c.distance, 0.0);
+    // Ebene gegen Körper: die nächste Würfelfläche
+    let c = measure(&p(DVec3::new(0.0, 0.0, -2.0), DVec3::Z), &body(cube(10.0)));
+    assert_dist(&c, 2.0);
+}
+
+#[test]
+fn sketch_curve_and_profile() {
+    let circle = Curve::Circle {
+        frame: Frame::WORLD,
+        radius: 5.0,
+    };
+    let c = measure(
+        &Element::Curve {
+            curve: circle.clone(),
+            t0: 0.0,
+            t1: std::f64::consts::TAU,
+        },
+        &Element::Point(DVec3::new(0.0, 0.0, 12.0)),
+    );
+    assert_dist(&c, 13.0);
+    // Profil aus vier Strecken (Quadrat 10 x 10 in z = 0) gegen einen Punkt über einer Ecke
+    let line = |a: DVec3, b: DVec3| {
+        (
+            Curve::Line {
+                origin: a,
+                dir: (b - a).normalize(),
+            },
+            0.0,
+            a.distance(b),
+        )
+    };
+    let q = [
+        DVec3::ZERO,
+        DVec3::new(10.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 0.0),
+        DVec3::new(0.0, 10.0, 0.0),
+    ];
+    let profile = Element::Profile {
+        loops: vec![(0..4).map(|i| line(q[i], q[(i + 1) % 4])).collect()],
+        frame: Frame::WORLD,
+    };
+    let c = measure(&Element::Point(DVec3::new(13.0, 14.0, 0.0)), &profile);
+    assert_dist(&c, 5.0);
+    // Profil gegen Kreis darüber (z = 3, r = 1, berührt x = 10 über der Kante): Abstand 3
+    let c = measure(
+        &profile,
+        &Element::Curve {
+            curve: Curve::Circle {
+                frame: Frame::from_origin_normal(DVec3::new(11.0, 0.0, 3.0), DVec3::Z),
+                radius: 1.0,
+            },
+            t0: 0.0,
+            t1: std::f64::consts::TAU,
+        },
+    );
+    assert_dist(&c, 3.0);
+}
+
+#[test]
+fn mesh_body_uses_its_triangles() {
+    let mesh = planora_mesh::tessellate(&cube(10.0), &planora_mesh::TessellationOptions::default())
+        .unwrap();
+    let m = Element::MeshBody {
+        mesh: Arc::new(mesh),
+    };
+    let c = measure(&Element::Point(DVec3::new(5.0, 5.0, 17.0)), &m);
+    assert_dist(&c, 7.0);
+    let c = measure(&m, &body(moved(&cube(10.0), DVec3::new(0.0, 14.0, 0.0))));
+    assert_dist(&c, 4.0);
+}

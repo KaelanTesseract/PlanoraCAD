@@ -1,9 +1,9 @@
 //! Genaue Abstände eines Punkts zu Dreieck, Kurve und (beschnittener) Fläche.
 
 use crate::Closest;
-use planora_kernel::boolean::{Containment, face_geom, point_in_face};
-use planora_kernel::{Curve, Face, Id, Solid, Surface};
-use planora_math::{DVec3, Tolerance};
+use planora_kernel::boolean::{Containment, FaceGeom, face_geom, face_polys, point_in_face_at};
+use planora_kernel::{Curve, Edge, Face, Id, Solid, Surface};
+use planora_math::{DVec2, DVec3, PI, Tolerance};
 
 /// Abtastpunkte je Kurvenstück für die Suche nach örtlichen Minima (Ellipse, Freiform).
 const CURVE_SAMPLES: usize = 256;
@@ -129,7 +129,17 @@ fn local_minima(curve: &Curve, t0: f64, t1: f64, p: DVec3) -> Vec<f64> {
 }
 
 /// Fußpunkt des Lots von `p` auf die unbeschnittene Fläche.
-fn surface_foot(surface: &Surface, p: DVec3) -> DVec3 {
+pub(crate) fn surface_foot(surface: &Surface, p: DVec3) -> DVec3 {
+    surface_foot_near(surface, p, None).0
+}
+
+/// Wie [`surface_foot`]; bei Freiformflächen vom Startwert `hint` aus (örtlicher Fußpunkt, für
+/// fortlaufende Lote), dazu die Parameter des Fußpunkts als nächster Startwert.
+pub(crate) fn surface_foot_near(
+    surface: &Surface,
+    p: DVec3,
+    hint: Option<(f64, f64)>,
+) -> (DVec3, Option<(f64, f64)>) {
     match surface {
         Surface::Cone {
             frame,
@@ -140,40 +150,170 @@ fn surface_foot(surface: &Surface, p: DVec3) -> DVec3 {
             let l = frame.to_local(p);
             let rho = (l.x * l.x + l.y * l.y).sqrt();
             let v = ((rho - radius) * slope + l.z) / (1.0 + slope * slope);
-            surface.point(l.y.atan2(l.x), v)
+            (surface.point(l.y.atan2(l.x), v), None)
         }
-        Surface::Nurbs(d) => match d.closest(p, None) {
-            Some((u, v, _)) => surface.point(u, v),
+        Surface::Nurbs(d) => match d.closest(p, hint) {
+            Some((u, v, _)) => (surface.point(u, v), Some((u, v))),
             None => {
                 let (u, v) = surface.project(p);
-                surface.point(u, v)
+                (surface.point(u, v), None)
             }
         },
         _ => {
             let (u, v) = surface.project(p);
-            surface.point(u, v)
+            (surface.point(u, v), None)
         }
+    }
+}
+
+/// Einmal je Fläche vorbereitete Angaben für [`point_to_face_in`] (bei vielen Lotrechnungen auf
+/// dieselbe Fläche): Geometrie, Randpolygone im Parameterraum, Randkanten (Nahtkanten einmal)
+/// mit sicheren Hüllboxen.
+pub(crate) struct FaceCtx {
+    geom: FaceGeom,
+    /// Dieselbe Geometrie ohne Randschleifen: `point_in_face_at` prüft damit nur noch den
+    /// Umlauf um die Randpolygone (die Randnähe ist dann schon über die Hüllboxen ausgeschlossen).
+    bare: FaceGeom,
+    polys: Vec<Vec<DVec2>>,
+    /// Hüllrechteck jedes Randpolygons im Parameterraum; `None` bei geschlossener Richtung
+    /// (dann zählt der Umlauf auch verschobene Polygone, alle bleiben im Spiel).
+    poly_boxes: Option<Vec<(DVec2, DVec2)>>,
+    edges: Vec<Id<Edge>>,
+    boxes: Vec<(DVec3, DVec3)>,
+}
+
+/// Sichere Hüllbox eines Kurvenstücks (Abtastung plus Pfeilhöhe der Abschnitte).
+fn curve_box(curve: &Curve, t0: f64, t1: f64) -> (DVec3, DVec3) {
+    const N: usize = 64;
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for k in 0..=N {
+        let p = curve.point(t0 + (t1 - t0) * k as f64 / N as f64);
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let half = 0.5 * (t1 - t0).abs() / N as f64;
+    let pad = match curve {
+        Curve::Line { .. } => 0.0,
+        Curve::Circle { radius, .. } => radius * (1.0 - half.min(PI).cos()),
+        Curve::Ellipse { major, minor, .. } => 2.0 * major.max(*minor) * (1.0 - half.min(PI).cos()),
+        Curve::Nurbs(c) => {
+            // Kontrollpolygon enthält die Kurve.
+            for &q in c.control_points() {
+                lo = lo.min(q);
+                hi = hi.max(q);
+            }
+            0.0
+        }
+    };
+    (lo - DVec3::splat(pad), hi + DVec3::splat(pad))
+}
+
+impl FaceCtx {
+    pub(crate) fn new(solid: &Solid, face: Id<Face>) -> Self {
+        let geom = face_geom(solid, face);
+        let polys = face_polys(&geom);
+        let open = geom.surface.u_period().is_none() && geom.surface.v_period().is_none();
+        let poly_boxes = open.then(|| {
+            polys
+                .iter()
+                .map(|p| {
+                    p.iter().fold(
+                        (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+                        |(lo, hi), q| (lo.min(*q), hi.max(*q)),
+                    )
+                })
+                .collect()
+        });
+        let mut bare = geom.clone();
+        bare.loops.clear();
+        let f = &solid.faces[face];
+        let mut edges: Vec<Id<Edge>> = Vec::new();
+        for l in std::iter::once(&f.outer).chain(f.inner.iter()) {
+            for he in &l.half_edges {
+                if !edges.contains(&he.edge) {
+                    edges.push(he.edge);
+                }
+            }
+        }
+        let boxes = edges
+            .iter()
+            .map(|&id| {
+                let e = &solid.edges[id];
+                curve_box(&e.curve, e.t0, e.t1)
+            })
+            .collect();
+        Self {
+            geom,
+            bare,
+            polys,
+            poly_boxes,
+            edges,
+            boxes,
+        }
+    }
+
+    pub(crate) fn surface(&self) -> &Surface {
+        &self.geom.surface
+    }
+
+    /// Kann `p` höchstens `d` von einer Randkante entfernt liegen?
+    fn near_boundary(&self, p: DVec3, d: f64) -> bool {
+        self.boxes
+            .iter()
+            .any(|(lo, hi)| (*lo - p).max(p - *hi).max_element() <= d)
     }
 }
 
 /// Nächster Punkt der beschnittenen Fläche: das Lot, wenn sein Fußpunkt auf der Fläche liegt,
 /// sonst das Minimum über alle Randkanten.
 pub(crate) fn point_to_face(solid: &Solid, face: Id<Face>, p: DVec3) -> Closest {
-    let geom = face_geom(solid, face);
-    let foot = surface_foot(&geom.surface, p);
-    if point_in_face(&geom, foot, &Tolerance::default()) != Containment::Outside {
-        return closest_to(p, foot);
+    point_to_face_in(solid, &FaceCtx::new(solid, face), p, None).0
+}
+
+/// Wie [`point_to_face`], mit vorbereiteten Angaben der Fläche und Startwert für Freiformflächen
+/// (siehe [`surface_foot_near`]); liefert den nächsten Startwert mit.
+pub(crate) fn point_to_face_in(
+    solid: &Solid,
+    ctx: &FaceCtx,
+    p: DVec3,
+    hint: Option<(f64, f64)>,
+) -> (Closest, Option<(f64, f64)>) {
+    let (foot, next) = surface_foot_near(&ctx.geom.surface, p, hint);
+    let uv = next.unwrap_or_else(|| ctx.geom.surface.project(foot));
+    let tol = Tolerance::default();
+    // Weit weg von allen Randkanten entscheidet allein der Umlauf (spart die teure Randsuche).
+    let geom = if ctx.near_boundary(foot, tol.linear) {
+        &ctx.geom
+    } else {
+        &ctx.bare
+    };
+    // Ein geschlossenes Polygon, dessen Hüllrechteck den Punkt nicht enthält, trägt zum Umlauf
+    // nichts bei: nur die übrigen mitgeben (bei vielen Bohrungen meist Außenrand plus eine).
+    let q = DVec2::new(uv.0, uv.1);
+    let subset: Vec<Vec<DVec2>>;
+    let polys = match &ctx.poly_boxes {
+        Some(boxes) => {
+            subset = ctx
+                .polys
+                .iter()
+                .zip(boxes)
+                .filter(|(_, (lo, hi))| q.cmpge(*lo).all() && q.cmple(*hi).all())
+                .map(|(p, _)| p.clone())
+                .collect();
+            &subset[..]
+        }
+        None => &ctx.polys[..],
+    };
+    if point_in_face_at(geom, polys, foot, uv, &tol) != Containment::Outside {
+        return (closest_to(p, foot), next);
     }
-    let f = &solid.faces[face];
     let mut best: Option<Closest> = None;
-    for l in std::iter::once(&f.outer).chain(f.inner.iter()) {
-        for he in &l.half_edges {
-            let e = &solid.edges[he.edge];
-            let c = point_to_curve(&e.curve, e.t0, e.t1, p);
-            if best.is_none_or(|b| c.distance < b.distance) {
-                best = Some(c);
-            }
+    for &id in &ctx.edges {
+        let e = &solid.edges[id];
+        let c = point_to_curve(&e.curve, e.t0, e.t1, p);
+        if best.is_none_or(|b| c.distance < b.distance) {
+            best = Some(c);
         }
     }
-    best.unwrap_or_else(|| closest_to(p, foot))
+    (best.unwrap_or_else(|| closest_to(p, foot)), next)
 }
