@@ -562,3 +562,29 @@ fn warm_fills_the_cache_without_measuring() {
     let c = measure(&el, &Element::Point(DVec3::new(0.0, 0.0, 12.0)));
     assert_dist(&c, 7.0);
 }
+
+/// Entartete Hülle: eine Kugelfläche ganz ohne Rand und Parameterbereich gegen einen Punkt. Die
+/// Sehne darf nicht 0 werden; die Messung muss zurückkehren, hier mit dem Lot auf die Kugel.
+#[test]
+fn degenerate_hull_returns() {
+    let mut s = Solid::new();
+    let face = s.add_face(Face {
+        surface: Surface::Sphere {
+            frame: Frame::WORLD,
+            radius: 5.0,
+        },
+        same_sense: true,
+        outer: planora_kernel::Loop {
+            half_edges: Vec::new(),
+        },
+        inner: Vec::new(),
+        patch: None,
+        tag: None,
+    });
+    let el = face_el(Arc::new(s), face);
+    let t = std::time::Instant::now();
+    let r = closest(&Element::Point(DVec3::new(0.0, 0.0, 12.0)), &el, &never);
+    assert!(t.elapsed().as_secs() < 30, "zu langsam: {:?}", t.elapsed());
+    // ganze Kugel (ohne Rand nicht beschnitten): Lot vom Punkt
+    assert_dist(&r.expect("Messung"), 7.0);
+}

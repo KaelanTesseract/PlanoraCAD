@@ -9,7 +9,6 @@ use planora_kernel::{Curve, Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec3, Frame};
 use planora_mesh::{Discretizer, Mesh, TessellationOptions, tessellate};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// Ein Stück echter Geometrie, auf das die genaue Stufe ihre Lote fällt.
@@ -53,9 +52,6 @@ pub(crate) struct Piece {
     /// Hüllbox der Stückhülle mit `dn` (ohne `dev`).
     pub(crate) lo: DVec3,
     pub(crate) hi: DVec3,
-    /// Freiform-Dreieck: `dev` ist nur vorläufig, die genaue Abweichung wird erst bei Bedarf
-    /// gemessen ([`Side::leaf_dev`], Index in [`FacePieces::tight`]); sonst `u32::MAX`.
-    lazy: u32,
 }
 
 impl Piece {
@@ -74,7 +70,6 @@ impl Piece {
             normals: [DVec3::ZERO; 3],
             lo,
             hi,
-            lazy: u32::MAX,
         }
     }
 
@@ -144,10 +139,6 @@ pub(crate) struct Side<'a> {
 pub(crate) struct FacePieces {
     pub(crate) ctx: FaceCtx,
     pieces: Vec<Piece>,
-    /// Randabweichung der Fläche (Teil jeder Stückabweichung).
-    rim: f64,
-    /// Genau gemessene Wölbung der Freiform-Dreiecke (f64-Bits, NaN = noch nicht gemessen).
-    tight: Vec<AtomicU64>,
 }
 
 impl FacePieces {
@@ -171,56 +162,51 @@ impl FacePieces {
                 normals: [DVec3::ZERO; 3],
                 lo,
                 hi,
-                lazy: u32::MAX,
             };
             return FacePieces {
                 ctx,
                 pieces: vec![piece],
-                rim: 0.0,
-                tight: Vec::new(),
             };
         };
         let (rim_n, rim_lat) = boundary_dev(solid, face, mesh);
         let rim = rim_n.max(rim_lat);
-        let mut pieces = Vec::with_capacity(count / 3);
-        let mut tight = Vec::new();
-        for t in mesh.indices[first..first + count].as_chunks::<3>().0 {
-            let tri = [0, 1, 2].map(|i| mesh.positions[t[i] as usize]);
-            let piece = match ctx.surface() {
-                Surface::Plane { .. } => Piece::simplex(&tri, 0, rim_lat),
-                // Freiform: das Lot ist teuer, die genaue Wölbung erst bei Bedarf
-                // ([`Side::leaf_dev`]); bis dahin die Sehne des Netzes mit Aufschlag 2.
-                Surface::Nurbs(_) => {
-                    let mut p = Piece::simplex(&tri, 0, rim + 2.0 * sehne);
-                    p.lazy = tight.len() as u32;
-                    tight.push(AtomicU64::new(f64::NAN.to_bits()));
-                    p
-                }
-                s => {
+        let tris: Vec<[DVec3; 3]> = mesh.indices[first..first + count]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| [0, 1, 2].map(|i| mesh.positions[t[i] as usize]))
+            .collect();
+        let pieces = match ctx.surface() {
+            Surface::Plane { .. } => tris
+                .iter()
+                .map(|tri| Piece::simplex(tri, 0, rim_lat))
+                .collect(),
+            // Freiform: Wölbung je Dreieck gleich beim Aufbau gemessen (Knoten und Blätter
+            // nutzen dieselbe Abweichung), in alle Richtungen.
+            Surface::Nurbs(d) => nurbs_bulges(d, &tris, sehne)
+                .into_iter()
+                .zip(&tris)
+                .map(|(b, tri)| Piece::simplex(tri, 0, rim + 2.0 * b))
+                .collect(),
+            s => tris
+                .iter()
+                .map(|&tri| {
                     let dn = 2.0 * bulge(s, tri) + rim_n;
-                    match vertex_normals(s, tri) {
-                        // Zylinder, Kegel, Kugel: die Normalen über dem Dreieck liegen im Kegel
-                        // der Eckennormalen. Ring: nur näherungsweise, kleiner Zuschlag.
-                        Some(m) => {
-                            let extra = if matches!(s, Surface::Torus { .. }) {
-                                0.01 * dn
-                            } else {
-                                0.0
-                            };
-                            Piece::curved(tri, 0, dn, m, rim_lat + extra)
-                        }
+                    // Gerichtet nur Zylinder, Kegel, Kugel (Begründung bei [`piece_bound`]);
+                    // beim Ring treffen die Normalenlinien das Dreieck nicht nachweislich,
+                    // daher wie Pol und Kegelspitze in alle Richtungen.
+                    let directed = matches!(
+                        s,
+                        Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. }
+                    );
+                    match vertex_normals(s, tri).filter(|_| directed) {
+                        Some(m) => Piece::curved(tri, 0, dn, m, rim_lat),
                         None => Piece::simplex(&tri, 0, dn + rim_lat),
                     }
-                }
-            };
-            pieces.push(piece);
-        }
-        FacePieces {
-            ctx,
-            pieces,
-            rim,
-            tight,
-        }
+                })
+                .collect(),
+        };
+        FacePieces { ctx, pieces }
     }
 }
 
@@ -513,29 +499,6 @@ impl<'a> Side<'a> {
         (n.lo - DVec3::splat(n.dev), n.hi + DVec3::splat(n.dev))
     }
 
-    /// Abweichung des Stücks für die Schranke eines Stückpaars (Freiform: genau gemessen und im
-    /// Zwischenspeicher der Fläche abgelegt).
-    pub(crate) fn leaf_dev(&self, piece: &Piece) -> f64 {
-        if piece.lazy == u32::MAX {
-            return piece.dev;
-        }
-        let (Feature::Face { data, .. }, Some(p)) =
-            (&self.features[piece.feature as usize], piece.points())
-        else {
-            return piece.dev;
-        };
-        let cell = &data.tight[piece.lazy as usize];
-        let mut b = f64::from_bits(cell.load(Ordering::Relaxed));
-        if b.is_nan() {
-            b = match data.ctx.surface() {
-                Surface::Nurbs(d) => nurbs_bulge(d, [p[0], p[1], p[2]]),
-                _ => f64::INFINITY,
-            };
-            cell.store(b.to_bits(), Ordering::Relaxed);
-        }
-        data.rim + 2.0 * b
-    }
-
     fn push_feature(&mut self, f: Feature<'a>) -> u32 {
         self.features.push(f);
         (self.features.len() - 1) as u32
@@ -683,25 +646,56 @@ fn bulge(surface: &Surface, [a, b, c]: [DVec3; 3]) -> f64 {
     .fold(0.0, f64::max)
 }
 
-/// Wölbung einer Freiformfläche über dem Dreieck wie [`bulge`]: Lot vom Schwerpunkt global,
-/// von den Seitenmitten mit dessen Parametern als Startwert. Ein örtlicher Fußpunkt ist nie näher
-/// als der globale, die Wölbung also eher zu groß.
-fn nurbs_bulge(d: &NurbsSurfaceData, [a, b, c]: [DVec3; 3]) -> f64 {
-    let g = (a + b + c) / 3.0;
-    let Some((u, v, dg)) = d.closest(g, None) else {
-        return f64::INFINITY;
+/// Wölbung einer Freiformfläche über jedem Dreieck wie [`bulge`]. Je Abtastpunkt ein paar
+/// Gauß-Newton-Schritte vom Fußpunkt des vorigen Dreiecks aus (das Netz ist zusammenhängend
+/// geordnet); das Ergebnis ist immer ein echter Flächenpunkt, sein Abstand also nie kleiner als
+/// das wahre Lot – die Wölbung eher zu groß, nie zu klein. Liegt er auffällig weit weg (mehr als
+/// vier Sehnen), globale Suche.
+fn nurbs_bulges(d: &NurbsSurfaceData, tris: &[[DVec3; 3]], sehne: f64) -> Vec<f64> {
+    let s = d.surface();
+    let ((u0, u1), (v0, v1)) = s.domain();
+    let mut hint: Option<(f64, f64)> = None;
+    let foot = |m: DVec3, hint: &mut Option<(f64, f64)>| -> f64 {
+        let mut best = f64::INFINITY;
+        if let Some((mut u, mut v)) = *hint {
+            for _ in 0..4 {
+                let dv = s.derivs(u, v, 1);
+                let (r, su, sv) = (dv[0][0] - m, dv[1][0], dv[0][1]);
+                let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
+                let det = a * c - b * b;
+                if !det.is_finite() || det <= 0.0 {
+                    break;
+                }
+                let (g0, g1) = (r.dot(su), r.dot(sv));
+                u = (u - (c * g0 - b * g1) / det).clamp(u0, u1);
+                v = (v - (a * g1 - b * g0) / det).clamp(v0, v1);
+            }
+            best = s.point(u, v).distance(m);
+            *hint = Some((u, v));
+        }
+        if (best.is_nan() || best > 4.0 * sehne)
+            && let Some((u, v, dist)) = d.closest(m, None)
+        {
+            best = best.min(dist.max(s.point(u, v).distance(m)));
+            *hint = Some((u, v));
+        }
+        best
     };
-    [(a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5]
-        .iter()
-        .map(|&m| match d.closest(m, Some((u, v))) {
-            Some((u, v, _)) => d.point(u, v).distance(m),
-            None => f64::INFINITY,
+    tris.iter()
+        .map(|&[a, b, c]| {
+            [
+                (a + b + c) / 3.0,
+                (a + b) * 0.5,
+                (b + c) * 0.5,
+                (c + a) * 0.5,
+            ]
+            .iter()
+            .map(|&m| foot(m, &mut hint))
+            .fold(0.0, f64::max)
         })
-        .fold(dg, f64::max)
+        .collect()
 }
 
-/// Einheitsnormalen der Fläche an den Ecken (Vorzeichen ohne Bedeutung); `None`, wenn eine nicht
-/// bestimmt ist (etwa an der Kegelspitze).
 /// Nur wenn die drei Normalen paarweise höchstens 40° auseinanderliegen (Kosinus ≥ 0,766), sonst
 /// `None` (dann gilt die Abweichung in alle Richtungen); begründet bei [`piece_bound`].
 fn vertex_normals(surface: &Surface, tri: [DVec3; 3]) -> Option<[DVec3; 3]> {
@@ -841,6 +835,10 @@ fn hull_box(solid: &Solid, face: Id<Face>, mesh: Option<&Mesh>, sehne: f64) -> (
         );
     }
     let (lo, hi) = bounds(pts.into_iter());
+    if !(lo.is_finite() && hi.is_finite()) {
+        // Nichts über die Lage bekannt: der ganze Raum (Schranke 0, die genaue Stufe entscheidet).
+        return (DVec3::splat(f64::NEG_INFINITY), DVec3::splat(f64::INFINITY));
+    }
     let pad = DVec3::splat(10.0 * sehne + 0.05 * (hi - lo).length());
     (lo - pad, hi + pad)
 }
@@ -1009,17 +1007,17 @@ pub(crate) fn simplex_simplex(a: &[DVec3], b: &[DVec3]) -> (f64, DVec3, DVec3) {
 ///   quadratische Wölbung höchstens um 4/3; liegen die Eckennormalen paarweise in 40° (siehe
 ///   [`vertex_normals`]), ist `r = Σ μ_k m_k` mit `Σ μ_k ≤ 1 / 0,875`. Also
 ///   `s · r ∈ Hülle{± dn · m_k}` für `dn = 2 · b ≥ 4/3 · b / 0,875`. Der Randpfeil zählt entlang
-///   der Normalen zu `dn`, quer dazu zu `dev`. Ring: die Normalenlinien treffen das Dreieck nur
-///   näherungsweise, daher 1 % von `dn` zusätzlich in `dev`. Sonst (Normalen zu verschieden,
-///   Pol, Kegelspitze): alles in `dev`.
-/// - Freiform: alles in `dev` (2 · gemessene Wölbung, Grenze des Netzes 2 · Sehne bis zur Messung).
+///   der Normalen zu `dn`, quer dazu zu `dev`. Ring und alle anderen Fälle (Normalen zu
+///   verschieden, Pol, Kegelspitze): alles in `dev`.
+/// - Freiform: alles in `dev` (2 · gemessene Wölbung, beim Aufbau gemessen; Knoten und Blätter
+///   nutzen dieselbe Abweichung).
 ///
 /// Für zwei konvexe Mengen gilt `abstand(H_a, H_b) ≥ abstand(Dreieck_a, Dreieck_b) − dn_a − dn_b`
 /// (`H ⊂ Dreieck ⊕ Kugel(dn)`) und für jede Einheitsrichtung `u`
 /// `abstand(H_a, H_b) ≥ min_{H_b} u·x − max_{H_a} u·x` (Stützfunktionen, genau über die Ecken
 /// von `H`). Der Abstand der echten Mengen ist höchstens `dev_a + dev_b` kleiner. Die Knoten des
 /// Baums nutzen die Hüllbox von `H` (enthält sie) minus größtes `dev` darunter.
-pub(crate) fn piece_bound(sa: &Side, a: &Piece, sb: &Side, b: &Piece) -> (f64, f64, DVec3) {
+pub(crate) fn piece_bound(a: &Piece, b: &Piece) -> (f64, f64, DVec3) {
     let (d, ca, cb) = piece_distance(a, b);
     let mut bound = d - a.dn - b.dn;
     if (a.dn > 0.0 || b.dn > 0.0) && d > 0.0 {
@@ -1028,7 +1026,7 @@ pub(crate) fn piece_bound(sa: &Side, a: &Piece, sb: &Side, b: &Piece) -> (f64, f
             bound = bound.max(low_b - top_a);
         }
     }
-    (bound - sa.leaf_dev(a) - sb.leaf_dev(b), d, ca)
+    (bound - a.dev - b.dev, d, ca)
 }
 
 /// Grobabstand zweier Stücke mit nächsten Punkten; bei einer Hüllbox der Boxabstand (untere

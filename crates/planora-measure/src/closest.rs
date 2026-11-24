@@ -37,7 +37,7 @@ pub fn closest(a: &Element, b: &Element, cancel: Cancel) -> Result<Closest, Meas
         .flatten()
         .reduce(|(l1, h1), (l2, h2)| (l1.min(l2), h1.max(h2)))
         .ok_or(MeasureError::Unsupported)?;
-    let sehne = (0.01 * (hull.1 - hull.0).length()).min(0.01);
+    let sehne = chord(hull);
     // Die Ebene braucht die Hülle der anderen Seite, also diese zuerst.
     let (sa, sb) = if matches!(a, Element::Plane { .. }) {
         let sb = Side::build(b, sehne, None, cancel)?;
@@ -64,8 +64,16 @@ pub fn warm(element: &Element, cancel: Cancel) -> Result<(), MeasureError> {
         _ => return Ok(()),
     };
     let (lo, hi) = rough_hull(element).ok_or(MeasureError::Unsupported)?;
-    let sehne = (0.01 * (hi - lo).length()).min(0.01);
+    let sehne = chord((lo, hi));
     warm_faces(solid, &faces, sehne, cancel)
+}
+
+/// Sehne des Grobnetzes: `min(0,01 · Hüllendiagonale, 0,01)`, nach unten begrenzt auf
+/// `1e-6 · max(1, größter Koordinatenbetrag)` (Längentoleranz des Kerns) (eine entartete Hülle, etwa eine Fläche ohne
+/// Randpunkte gegen einen Punkt, gäbe sonst 0 an das Vernetzen weiter).
+fn chord((lo, hi): (DVec3, DVec3)) -> f64 {
+    let scale = lo.abs().max(hi.abs()).max_element().max(1.0);
+    (0.01 * (hi - lo).length()).min(0.01).max(1e-6 * scale)
 }
 
 /// Zwei unbeschränkte Ebenen: parallel → Abstand der Ebenen, sonst schneiden sie sich.
@@ -165,7 +173,7 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
         match (na.kind, nb.kind) {
             (NodeKind::Leaf(i), NodeKind::Leaf(j)) => {
                 let (pa, pb) = (&sa.pieces[i as usize], &sb.pieces[j as usize]);
-                let (bound, d, ca) = piece_bound(sa, pa, sb, pb);
+                let (bound, d, ca) = piece_bound(pa, pb);
                 if d <= touch_coarse {
                     touching = true;
                 }
