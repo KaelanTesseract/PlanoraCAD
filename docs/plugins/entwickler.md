@@ -272,7 +272,7 @@ fn tree() -> Vec<TreeNode> {
 ```
 
 - Liefert `tree()` mindestens einen Knoten, steht im Browser eine Wurzel mit dem Namen des Plug-ins, darunter die Knoten. Eine leere Liste zeigt nichts.
-- `parent` nennt einen **früheren** Knoten der Liste (WIT kennt keine verschachtelten Typen). Zweige mit Kindern beginnen zugeklappt; aufgeklappt wird über das Dreieck.
+- `parent` nennt einen **früheren** Knoten der Liste (WIT kennt keine verschachtelten Typen). Die Wurzel des Plug-ins beginnt aufgeklappt, Zweige mit Kindern darunter beginnen zugeklappt; aufgeklappt wird über das Dreieck.
 - Das Programm fragt `tree()` neu ab nach jedem `commit`, nach Rückgängig/Wiederholen, beim Tab-Wechsel, Öffnen und Schließen, beim Start des Plug-ins und nach Auge oder Befehl am Knoten. Sonst gilt die gemerkte Liste (je Tab und Plug-in). Ändert sich der Baum aus anderem Grund, löst ein `commit` die Neuabfrage aus.
 - `label` ist fertiger Text (über `i18n::text` übersetzen). `icon` ist ein Dateiname aus `icons/` im Paket, mit oder ohne `.png`, ohne Pfadteile; PNG mit höchstens 256 × 256 Pixeln und 256 KiB, sonst nimmt das Programm das Standardsymbol.
 - Ereignisse in `on-tree(node, event)`:

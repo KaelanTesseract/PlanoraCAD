@@ -55,7 +55,7 @@ Jeder Plug-in-Befehl lässt sich wie ein eingebauter Befehl mit einer Taste bele
 
 ## Plug-ins im Modellbrowser
 
-Ein Plug-in kann Knoten im Modellbrowser zeigen. Sie stehen unter einem eigenen Knoten mit dem Namen des Plug-ins; Zweige sind zu Beginn zugeklappt und öffnen sich über das Dreieck. Ein Klick wählt den Knoten, das Auge (falls vorhanden) blendet ein und aus, der Rechtsklick zeigt die Befehle des Plug-ins für diesen Knoten. Ein ausgefallenes oder ausgeschaltetes Plug-in zeigt keine Knoten.
+Ein Plug-in kann Knoten im Modellbrowser zeigen. Sie stehen unter einem eigenen Knoten mit dem Namen des Plug-ins; Der Knoten des Plug-ins ist zu Beginn aufgeklappt, tiefere Zweige sind zugeklappt und öffnen sich über das Dreieck. Ein Klick wählt den Knoten, das Auge (falls vorhanden) blendet ein und aus, der Rechtsklick zeigt die Befehle des Plug-ins für diesen Knoten. Ein ausgefallenes oder ausgeschaltetes Plug-in zeigt keine Knoten.
 
 ## Daten im Dokument
 

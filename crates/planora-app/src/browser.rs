@@ -1943,11 +1943,35 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
     }
 }
 
+/// Ob der Knoten `node` eines Plug-in-Baums aufgeklappt ist: Wurzeln, solange der Nutzer sie
+/// nicht zugeklappt hat; andere Zweige nur, wenn er sie aufgeklappt hat.
+pub fn plugin_fold_open(state: &AppState, node: &crate::plugin_document::PluginTreeNode) -> bool {
+    if node.root {
+        !state.plugin_tree_closed.contains(&node.fold)
+    } else {
+        state.plugin_tree_open.contains(&node.fold)
+    }
+}
+
+/// Klappt den Zweig mit dem Schlüssel `key` auf oder zu (Wurzeln über `plugin_tree_closed`).
+pub fn toggle_plugin_fold(state: &mut AppState, key: u64) {
+    let root = state.plugin_nodes.iter().any(|n| n.fold == key && n.root);
+    let set = if root {
+        &mut state.plugin_tree_closed
+    } else {
+        &mut state.plugin_tree_open
+    };
+    if !set.remove(&key) {
+        set.insert(key);
+    }
+}
+
 /// Die Knoten der Plug-ins ([`AppState::plugin_nodes`]): je laufendem Plug-in mit Knoten eine
 /// Wurzel mit seinem Namen und darunter seine Knoten (Auge, wenn das Plug-in eine Sichtbarkeit
 /// meldet; Rechtsklick zeigt die Befehle des Knotens; Klick wählt, das Dreieck klappt auf),
 /// danach die grauen Knoten fehlender Plug-ins „{id} (nicht installiert)“ mit dem Rechtsklick
-/// „Daten entfernen …“. Zweige mit Kindern starten zugeklappt; Zeilen außerhalb des sichtbaren
+/// „Daten entfernen …“. Die Wurzel eines Plug-ins startet aufgeklappt (der Nutzer sieht seine
+/// Knoten sofort), tiefere Zweige mit Kindern starten zugeklappt; Zeilen außerhalb des sichtbaren
 /// Bereichs werden nur übersprungen (feste Zeilenhöhe), so wächst der Aufwand mit den
 /// sichtbaren Zeilen.
 fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
@@ -1961,7 +1985,7 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
             }
             skip = None;
         }
-        let open = state.plugin_tree_open.contains(&node.fold);
+        let open = plugin_fold_open(state, node);
         if node.has_children && !open {
             skip = Some(node.depth);
         }
@@ -2337,11 +2361,7 @@ fn run(state: &mut AppState, action: Action) {
             let _ = state.move_to_sketch_group(item, target);
         }
         Action::RemovePluginData(id) => state.plugin_data_request = Some(id),
-        Action::PluginFold(key) => {
-            if !state.plugin_tree_open.remove(&key) {
-                state.plugin_tree_open.insert(key);
-            }
-        }
+        Action::PluginFold(key) => toggle_plugin_fold(state, key),
         Action::PluginTree(r) => state.plugin_tree_events.push(r),
     }
 }

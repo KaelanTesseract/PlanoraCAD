@@ -1243,6 +1243,20 @@ fn history_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) 
     );
 }
 
+/// Farbe der letzten Meldung: Meldungen der Plug-ins nach ihrer Stufe (Info wie die Hinweise in
+/// `text_secondary`, Warnung in der Warnfarbe, Fehler in der Fehlerfarbe), alle anderen Fehler.
+fn message_color(state: &AppState, p: &theme::Palette) -> egui::Color32 {
+    use planora_plugin_host::runtime::Level;
+    match (&state.message, &state.plugin_message) {
+        (Some(m), Some((t, level))) if m == t => match level {
+            Level::Info => p.text_secondary,
+            Level::Warning => p.warning,
+            Level::Error => p.error,
+        },
+        _ => p.error,
+    }
+}
+
 /// Text und Farbe der Statuszeile. Vorrang: letzte Meldung (Fehlerfarbe), Hinweis eines
 /// Wahlmodus ([`crate::state::PendingPick`]), Hinweis `info`
 /// (text_secondary; im Skizzen-Modus hinter der Zeile „Skizzen-Modus: …“, damit diese sichtbar
@@ -1279,7 +1293,7 @@ fn status_line(state: &AppState, dark: bool) -> (String, egui::Color32) {
         state.session_sketch(),
         browser::status_text(state),
     ) {
-        (Some(m), _, _) => (m.clone(), p.error),
+        (Some(m), _, _) => (m.clone(), message_color(state, p)),
         (None, Some(sk), _) => (
             tr!("shell-sketch-mode", name = sk.name.as_str()),
             p.text_secondary,
@@ -1324,6 +1338,28 @@ fn banner_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
 mod tests {
     use super::*;
     use planora_feature::{SketchPlane, StandardPlane};
+
+    /// Meldungen der Plug-ins werden nach ihrer Stufe gefärbt, andere bleiben Fehler.
+    #[test]
+    fn plugin_message_color_follows_level() {
+        use planora_plugin_host::runtime::Level;
+        let p = theme::palette(true);
+        let mut s = AppState::new();
+        s.message = Some("Hallo".into());
+        assert_eq!(status_line(&s, true).1, p.error);
+        for (level, color) in [
+            (Level::Info, p.text_secondary),
+            (Level::Warning, p.warning),
+            (Level::Error, p.error),
+        ] {
+            s.plugin_message = Some(("Hallo".into(), level));
+            assert_eq!(status_line(&s, true).1, color, "{level:?}");
+        }
+        // Eine spätere andere Meldung erbt die Stufe nicht.
+        s.plugin_message = Some(("Hallo".into(), Level::Info));
+        s.message = Some("Anderes".into());
+        assert_eq!(status_line(&s, true).1, p.error);
+    }
 
     /// Skizzen 6, Task 13: Im Wahlmodus „Skizzenebene neu festlegen“ sagt die Statuszeile, was
     /// zu wählen ist; eine Meldung (etwa „nur ebene Flächen“) hat Vorrang.

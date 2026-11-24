@@ -142,7 +142,7 @@ pub struct Plugins {
     /// Der Netzweg (Vorgabe [`default_fetch`]).
     pub fetch: NetFetch,
     /// Meldungen für die Statuszeile, noch nicht an einen Tab gegeben ([`show`]).
-    messages: Vec<String>,
+    messages: Vec<(Level, String)>,
     /// Die neueste Generation je Plug-in aus seinen Ereignissen: ältere Nachfragen und Aufträge
     /// gehören zu einer beendeten Instanz.
     generations: BTreeMap<String, u64>,
@@ -443,10 +443,14 @@ impl Plugins {
 
     fn handle(&mut self, event: HostEvent, config: &mut Config) -> bool {
         match event {
-            HostEvent::Message { plugin, text, .. } => {
+            HostEvent::Message {
+                plugin,
+                level,
+                text,
+            } => {
                 let name = self.plugin_name(&plugin);
                 self.messages
-                    .push(tr!("plugin-message", plugin = name, text = text));
+                    .push((level, tr!("plugin-message", plugin = name, text = text)));
             }
             HostEvent::Log {
                 plugin,
@@ -1206,7 +1210,7 @@ impl Plugins {
     }
 
     /// Die Meldungen für die Statuszeile seit dem letzten Abholen.
-    pub fn take_messages(&mut self) -> Vec<String> {
+    pub fn take_messages(&mut self) -> Vec<(Level, String)> {
         std::mem::take(&mut self.messages)
     }
 
@@ -1484,8 +1488,10 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
     crate::plugin_model::watch(ws);
     sync_keys(ws);
-    if let Some(last) = ws.plugins.take_messages().pop() {
-        ws.active_tab_mut().state.message = Some(last);
+    if let Some((level, last)) = ws.plugins.take_messages().pop() {
+        let state = &mut ws.active_tab_mut().state;
+        state.plugin_message = Some((last.clone(), level));
+        state.message = Some(last);
     }
 }
 

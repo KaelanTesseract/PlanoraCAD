@@ -212,6 +212,9 @@ pub struct AppState {
     pub chord_tolerance: f64,
     /// Letzte Fehlermeldung für die Statuszeile.
     pub message: Option<String>,
+    /// Stufe der Meldung eines Plug-ins: Text und Stufe. Die Statuszeile färbt `message` nach
+    /// der Stufe, solange der Text noch gleich ist (andere Meldungen bleiben Fehler).
+    pub plugin_message: Option<(String, planora_plugin_host::runtime::Level)>,
     /// Letzter Hinweis ohne Fehler für die Statuszeile (etwa „Rückgängig: Quader anlegen“),
     /// in der normalen Textfarbe. Eine Meldung in `message` hat Vorrang; der Hinweis endet mit
     /// dem nächsten Verlaufsschritt oder einer Meldung ([`crate::workspace::DocTab::observe_history`]).
@@ -338,9 +341,14 @@ pub struct AppState {
     /// Klicks, Augen und Befehle auf Plug-in-Knoten (Auswählen, Sichtbarkeit, Befehl); der
     /// Arbeitsbereich gibt sie je Bild an die Plug-ins ([`crate::plugin_tree::deliver`]).
     pub plugin_tree_events: Vec<crate::plugin_tree::TreeRequest>,
-    /// Aufgeklappte Zweige der Plug-in-Bäume (Schlüssel `PluginTreeNode::fold`); alle starten
-    /// zugeklappt. Ansicht, nicht Dokument.
+    /// Aufgeklappte Zweige der Plug-in-Bäume (Schlüssel `PluginTreeNode::fold`); Zweige mit
+    /// Kindern starten zugeklappt. Ausnahme: die Wurzel eines Plug-ins (siehe
+    /// `plugin_tree_closed`). Ansicht, nicht Dokument.
     pub plugin_tree_open: std::collections::BTreeSet<u64>,
+    /// Vom Nutzer zugeklappte Plug-in-Wurzeln (Schlüssel `PluginTreeNode::fold`). Wurzeln
+    /// starten aufgeklappt, damit die Knoten eines Plug-ins sofort zu sehen sind; darum steht
+    /// hier die Ausnahme statt der aufgeklappten.
+    pub plugin_tree_closed: std::collections::BTreeSet<u64>,
     /// Die Parametertabelle hat sich geändert (Skizzen 11b, Parameter im Text): Der Tab setzt
     /// seine Texte im nächsten Bild neu ([`crate::workspace::DocTab::apply_fonts`]).
     pub(crate) texts_due: bool,
@@ -941,6 +949,8 @@ impl AppState {
             plugin_data_request: None,
             plugin_tree_events: Vec::new(),
             plugin_tree_open: std::collections::BTreeSet::new(),
+            plugin_tree_closed: std::collections::BTreeSet::new(),
+            plugin_message: None,
             texts_due: false,
             insert_dialog_open: false,
             insert_preview: None,

@@ -254,6 +254,49 @@ fn root_node_shows_plugin_name() {
 }
 
 #[test]
+fn plugin_root_starts_open_and_stays_closed() {
+    let (mut ws, ctx, _root) = arbeitsbereich("wurzel-auf");
+    let mut zeit = 0.0;
+    let texte = |ws: &mut Workspace, ctx: &egui::Context, zeit: &mut f64| -> Vec<String> {
+        browser_bild(ws, ctx, zeit, vec![])
+            .into_iter()
+            .map(|s| s.text)
+            .collect()
+    };
+    // Ohne Zutun: Wurzel aufgeklappt (ihre Knoten stehen da), tiefere Zweige zu.
+    let t = texte(&mut ws, &ctx, &mut zeit);
+    assert!(t.iter().any(|x| x == "Test-Fälle"), "{t:?}");
+    assert!(t.iter().any(|x| x == "wurzel"), "{t:?}");
+    assert!(!t.iter().any(|x| x == "kind"), "{t:?}");
+    // Der Nutzer klappt die Wurzel zu: sie bleibt zu.
+    let key = knoten(&ws, "Test-Fälle").fold;
+    browser::toggle_plugin_fold(&mut ws.active_tab_mut().state, key);
+    for _ in 0..3 {
+        let t = texte(&mut ws, &ctx, &mut zeit);
+        assert!(t.iter().any(|x| x == "Test-Fälle"), "{t:?}");
+        assert!(!t.iter().any(|x| x == "wurzel"), "{t:?}");
+    }
+    browser::toggle_plugin_fold(&mut ws.active_tab_mut().state, key);
+    let t = texte(&mut ws, &ctx, &mut zeit);
+    assert!(t.iter().any(|x| x == "wurzel"), "{t:?}");
+}
+
+#[test]
+fn plugin_message_keeps_its_level() {
+    let (mut ws, ctx, _root) = arbeitsbereich("meldungsstufe");
+    plugin_document::run_command(&mut ws, FAELLE, "fehler");
+    let start = Instant::now();
+    while ws.active_tab().state.plugin_message.is_none() && start.elapsed().as_secs() < 30 {
+        bild(&mut ws, &ctx);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let st = &ws.active_tab().state;
+    let (text, level) = st.plugin_message.clone().expect("keine Meldung");
+    assert_eq!(Some(&text), st.message.as_ref());
+    assert_eq!(level, planora_plugin_host::runtime::Level::Error);
+}
+
+#[test]
 fn tree_refreshes_after_commit() {
     let (mut ws, ctx, _root) = arbeitsbereich("commit");
     plugin_document::run_command(&mut ws, FAELLE, "baum-plus");
@@ -439,19 +482,23 @@ fn gezeichnet(ws: &mut Workspace, ctx: &egui::Context, zeit: &mut f64) -> Vec<St
 }
 
 #[test]
-fn roots_start_collapsed_and_caret_opens() {
+fn roots_start_open_and_caret_closes() {
     let (mut ws, ctx, _root) = arbeitsbereich("zu");
     let mut zeit = 0.0;
     let texte = gezeichnet(&mut ws, &ctx, &mut zeit);
     assert!(texte.iter().any(|t| t == "Test-Fälle"), "{texte:?}");
-    assert!(!texte.iter().any(|t| t == "wurzel"), "{texte:?}");
-    // Das Dreieck der Wurzel klappt auf.
+    assert!(texte.iter().any(|t| t == "wurzel"), "{texte:?}");
+    // Das Dreieck der Wurzel klappt zu.
     let zeile = browser::row_rects(&ctx)
         .into_iter()
         .find(|(n, _)| n == "Test-Fälle")
         .unwrap()
         .1;
     let dreieck = Pos2::new(zeile.min.x + theme::SPACE_2 + 4.0, zeile.center().y);
+    klick(&mut ws, &ctx, &mut zeit, dreieck, PointerButton::Primary);
+    let texte = gezeichnet(&mut ws, &ctx, &mut zeit);
+    assert!(!texte.iter().any(|t| t == "wurzel"), "{texte:?}");
+    // Und wieder auf.
     klick(&mut ws, &ctx, &mut zeit, dreieck, PointerButton::Primary);
     let texte = gezeichnet(&mut ws, &ctx, &mut zeit);
     assert!(texte.iter().any(|t| t == "wurzel"), "{texte:?}");
@@ -498,6 +545,9 @@ fn large_tree_draws_only_visible_rows() {
         10_001
     );
     let mut zeit = 0.0;
+    // Die Wurzel startet aufgeklappt; zugeklappt ist nur sie gezeichnet.
+    let key = ws.active_tab().state.plugin_nodes[0].fold;
+    browser::toggle_plugin_fold(&mut ws.active_tab_mut().state, key);
     gezeichnet(&mut ws, &ctx, &mut zeit);
     let zeilen = |ctx: &egui::Context| {
         browser::row_rects(ctx)
@@ -507,6 +557,7 @@ fn large_tree_draws_only_visible_rows() {
     };
     assert_eq!(zeilen(&ctx), 1);
     // Aufgeklappt: nur die Zeilen im Bild (1080 Pixel) kommen dazu.
+    browser::toggle_plugin_fold(&mut ws.active_tab_mut().state, key);
     alles_auf(&mut ws);
     let start = Instant::now();
     gezeichnet(&mut ws, &ctx, &mut zeit);
