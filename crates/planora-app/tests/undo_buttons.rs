@@ -44,9 +44,13 @@ const MID: Vec2 = vec2(1100.0, 700.0);
 /// Breiten liegen deshalb um 67,5 px höher (1229 → 1296,5, 1259 → 1326,5, …).
 ///
 /// Messen (10a): Das Menü „Prüfen“ macht die Menüleiste noch einmal 52,5625 px breiter
-/// (gemessen: Abstand der Menütexte „Prüfen“ und „Ansicht“); alle Breiten liegen deshalb um so
-/// viel höher (1296,5 → 1349,0625, 1326,5 → 1379,0625, …).
-const MID_WIDE: Vec2 = vec2(1349.0625, 700.0);
+/// (gemessen: Menüleiste 568,375 statt 515,8125 px, Abstand der Menütexte „Prüfen“ und
+/// „Ansicht“; oberes Feld mit einem Tab 862,16 statt 809,6 px). Auf halbe Pixel gerundet liegt
+/// [`MID_WIDE`] um 52,5 px höher (1296,5 → 1349), die Breiten in
+/// `active_tab_fully_visible_from_1189` um 53 px (1326,5 → 1379,5, …: mit 52,5 ragt das × bei
+/// 1389 und vier geänderten Tabs durch die Pixelrundung 0,72 px hinaus); die gemessenen Werte
+/// bleiben dieselben.
+const MID_WIDE: Vec2 = vec2(1349.0, 700.0);
 const SMALL: Vec2 = vec2(800.0, 600.0);
 const UNDO: &str = "Rückgängig";
 const REDO: &str = "Wiederholen";
@@ -935,8 +939,7 @@ fn strip(rig: &mut Rig) -> Strip {
 /// (Feld 583 px, Menü 358,66, Tab-Leiste 100,34; [`MID_WIDE`]): Ein aktiver Tab samt
 /// Schließen-Symbol braucht etwa 127 px („Unbenannt n“) bzw. 136 px („Unbenannt n ●“). Deshalb
 /// (festgehalten, damit eine Änderung auffällt):
-/// - 1 Tab, ungeändert: Name ganz sichtbar, Schließen-Symbol ragt 18,8 px (seit dem Menü
-///   „Prüfen“ 17,75 px) über den Rand (bei
+/// - 1 Tab, ungeändert: Name ganz sichtbar, Schließen-Symbol ragt 18,8 px über den Rand (bei
 ///   1100 vor dem Menü „Hilfe“: 17,8 px);
 /// - 1 Tab geändert, oder 2/5 Tabs ungeändert: Name ganz sichtbar, Schließen-Symbol ganz außerhalb;
 /// - 2/5 Tabs, aktiver geändert: Name am Ende (Kennzeichen „●“) angeschnitten, Schließen-Symbol
@@ -981,8 +984,9 @@ fn new_tab_pinned_and_active_tab_revealed() {
                     // Skizzen 9: Seit dem Menü „Einfügen“ ist bei 800 × 600 weniger Platz; das
                     // Schließen-Symbol ist dann erst nach Rollen ganz zu sehen (Strg+W schließt
                     // trotzdem). Kleine Fenster sind kein Ziel (Vorgabe: ab 1920 × 1080).
-                    // Messen (10a): Seit dem Menü „Prüfen“ ist auch der Name dort teils erst nach
-                    // Rollen ganz zu sehen; geprüft wird nur, dass der aktive Tab ins Bild ragt (oben).
+                    // Messen (10a): Seit dem Menü „Prüfen“ (das Fenster ist fest 800 breit, keine
+                    // Verschiebung möglich) ist dort auch der Name teils erst nach Rollen ganz zu
+                    // sehen; geprüft wird, dass der aktive Tab ins Bild ragt (oben).
                 } else {
                     assert!(
                         (s.clip.width() - 100.75).abs() < 0.5,
@@ -993,8 +997,7 @@ fn new_tab_pinned_and_active_tab_revealed() {
                     if n == 1 && !dirty {
                         assert!(s.name_shown(), "{what}");
                         let h = s.close_hidden().expect("×");
-                        // Messen (10a): seit dem Menü „Prüfen“ 17,75 px (Rundung der Breiten).
-                        assert!((h - 17.75).abs() < 1.0, "{what}: × ragt {h}");
+                        assert!((h - 18.8).abs() < 1.0, "{what}: × ragt {h}");
                     } else {
                         assert_eq!(
                             s.name_shown(),
@@ -1020,13 +1023,14 @@ fn new_tab_pinned_and_active_tab_revealed() {
 /// Tabs etwa 9,9 px hinaus (gemessen bei 2 und 5 Tabs).
 #[test]
 fn active_tab_fully_visible_from_1189() {
-    // Messen (10a): alle Breiten noch einmal um 52,5625 px höher (Menü „Prüfen“).
+    // Messen (10a): alle Breiten noch einmal um 53 px höher (Menü „Prüfen“ 52,5625 px, auf halbe
+    // Pixel gerundet; siehe [`MID_WIDE`]).
     // Skizzen 9: alle Breiten noch einmal um 67,5 px höher (Menü „Einfügen“, siehe [`MID_WIDE`]).
     // Skizzen 6: alle Breiten um 90 px höher (Menü „Konstruieren“, siehe [`MID_WIDE`]). Bei
     // 1269 px (früher 1179) ragt das × eines geänderten aktiven Tabs je nach Tabnummer um
     // Bruchteile eines Pixels anders hinaus als vorher; geprüft wird nur noch „unter 0,6 px“.
-    for width in [1379.0625, 1389.0625, 1399.0625, 1449.0625, 1520.0625] {
-        let counts: Vec<usize> = if width == 1379.0625 {
+    for width in [1379.5, 1389.5, 1399.5, 1449.5, 1520.5] {
+        let counts: Vec<usize> = if width == 1379.5 {
             vec![1, 2, 5]
         } else {
             (1..=9).collect()
@@ -1038,21 +1042,20 @@ fn active_tab_fully_visible_from_1189() {
                 let s = strip(&mut rig);
                 let h = s.close_hidden();
                 assert!(s.plus_clip.contains_rect(s.plus), "{what}: „Neu“ sichtbar");
-                if width == 1520.0625 && n == 1 {
+                if width == 1520.5 && n == 1 {
                     // „Neu“ folgt dicht auf das Schließen-Symbol des letzten Tabs.
                     let gap = s.plus.left() - s.close.expect("×").right();
                     // Gemessen 24,25 px (Innenabstände beider Symbole und ein Abstand).
                     assert!((gap - 24.25).abs() < 1.0, "{what}: Abstand × → Neu {gap}");
                 }
-                if width == 1379.0625 && dirty && n > 1 {
+                if width == 1379.5 && dirty && n > 1 {
                     assert!(s.name_shown(), "{what}: Name");
                     let h = h.expect("×");
                     assert!((h - 9.9).abs() < 1.0, "{what}: × ragt {h}");
-                } else if width == 1389.0625 && dirty {
+                } else if width == 1389.5 && dirty {
                     assert!(s.name_shown(), "{what}: Name");
                     let h = h.expect("×");
-                    // Messen (10a): seit dem Menü „Prüfen“ bis 0,72 px (Rundung der Breiten).
-                    assert!(h < 1.0, "{what}: × ragt {h}");
+                    assert!(h < 0.6, "{what}: × ragt {h}");
                 } else {
                     assert!(s.name_shown(), "{what}: Name ganz sichtbar");
                     assert!(

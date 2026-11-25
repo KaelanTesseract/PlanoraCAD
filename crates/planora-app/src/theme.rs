@@ -499,11 +499,17 @@ pub fn entry(ui: &mut egui::Ui, enabled: bool, widget: impl egui::Widget) -> egu
 /// Schwebendes Feld an fester Stelle `pos`: `Order::Middle` (Dialoge aus `Dialog` liegen
 /// darüber), nicht verschiebbar, ohne Einblenden. Das Feld nimmt Zeigereingaben an, damit Klicks,
 /// Ziehen und Mausrad auf ihm den 3D-Bereich darunter nicht erreichen.
+///
+/// Ohne egui-Einpassen ins Fenster: Die Lage rechnet die Geometrie (`shell::layout`) schon im
+/// Fenster aus. egui passte sonst mit der Größe des vorigen Durchgangs ein; nach dem ersten,
+/// verworfenen Größen-Durchgang (Feld noch so breit wie möglich) schob das das schmalere obere
+/// Feld im ersten Bild nach links (Sprung im zweiten Bild, bei 1920 × 1080).
 pub fn field_area(id: egui::Id, pos: egui::Pos2) -> egui::Area {
     egui::Area::new(id)
         .order(egui::Order::Middle)
         .movable(false)
         .fixed_pos(pos)
+        .constrain(false)
         .fade_in(false)
 }
 
