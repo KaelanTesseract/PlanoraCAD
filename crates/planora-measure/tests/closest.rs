@@ -588,3 +588,65 @@ fn degenerate_hull_returns() {
     // ganze Kugel (ohne Rand nicht beschnitten): Lot vom Punkt
     assert_dist(&r.expect("Messung"), 7.0);
 }
+
+/// Kreisbogen um `c` (in z = 0) mit Radius `r`; `cw` = im Uhrzeigersinn (Rahmen gespiegelt, wie
+/// die Profilbögen in Schleifenrichtung). Parameter `t0..t1` im Rahmen des Bogens.
+fn arc(c: DVec3, r: f64, cw: bool, t0: f64, t1: f64) -> (Curve, f64, f64) {
+    let frame = Frame {
+        origin: c,
+        x: DVec3::X,
+        y: if cw { -DVec3::Y } else { DVec3::Y },
+        z: if cw { -DVec3::Z } else { DVec3::Z },
+    };
+    (Curve::Circle { frame, radius: r }, t0, t1)
+}
+
+#[test]
+fn profile_hole_of_two_arcs_seam_on_the_ray() {
+    // Lochmitte im Ursprung: die Nähte liegen dann wirklich ~1e-16 neben y = 0 (bei y = 20 ginge
+    // der Versatz in der Rundung unter)
+    let c = DVec3::ZERO;
+    for cw in [true, false] {
+        // zwei Halbbögen, Nähte bei y = 0
+        let hole = vec![arc(c, 2.0, cw, 0.0, PI), arc(c, 2.0, cw, PI, 2.0 * PI)];
+        let profile = Element::Profile {
+            loops: vec![rect_loop(-20.0, -20.0, 20.0, 20.0), hole],
+            frame: Frame::WORLD,
+        };
+        // genau über der Lochmitte: Fuß im Loch → nächster Gebietspunkt auf dem Lochrand
+        let m = measure(&Element::Point(c + DVec3::Z * 3.0), &profile);
+        assert_dist(&m, 13f64.sqrt());
+        // links der Lochmitte auf derselben Höhe y = 0: Strahl durch beide Nähte, im Gebiet
+        let m = measure(&Element::Point(DVec3::new(-10.0, 0.0, 3.0)), &profile);
+        assert_dist(&m, 3.0);
+    }
+}
+
+#[test]
+fn profile_line_meets_arc_and_rays_through_vertices() {
+    // „D“: unten (0,0)→(10,0), Bogen um (10,5) r = 5 nach (10,10), oben zurück, links runter
+    let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    let d_loop = vec![
+        seg(p(0.0, 0.0), p(10.0, 0.0)),
+        arc(p(10.0, 5.0), 5.0, false, -PI / 2.0, PI / 2.0),
+        seg(p(10.0, 10.0), p(0.0, 10.0)),
+        seg(p(0.0, 10.0), p(0.0, 0.0)),
+    ];
+    let profile = Element::Profile {
+        loops: vec![d_loop],
+        frame: Frame::WORLD,
+    };
+    let at = |x: f64, y: f64| measure(&Element::Point(DVec3::new(x, y, 4.0)), &profile);
+    // genau über der Ecke Strecke/Bogen
+    assert_dist(&at(10.0, 0.0), 4.0);
+    // im Inneren
+    assert_dist(&at(5.0, 5.0), 4.0);
+    assert_dist(&at(13.0, 5.0), 4.0);
+    // außerhalb neben dem Bogen: waagrecht √29 − 5 bis zum Bogen
+    let h: f64 = 29f64.sqrt() - 5.0;
+    assert_dist(&at(12.0, 0.0), (h * h + 16.0).sqrt());
+    // links außerhalb auf y = 0: Strahl läuft durch beide Ecken und längs der unteren Kante
+    assert_dist(&at(-3.0, 0.0), 5.0);
+    // links außerhalb auf y = 10 (obere Ecken und Kante auf dem Strahl)
+    assert_dist(&at(-3.0, 10.0), 5.0);
+}

@@ -17,6 +17,11 @@ struct Chord<'a> {
     tb: f64,
     a: DVec3,
     b: DVec3,
+    /// Endpunkte in der Ebene; aufeinanderfolgende Sehnen einer Schleife teilen sie bitgleich
+    /// (auch über Kurvengrenzen und den Schleifenschluss), damit die Zählung der Kreuzungen an einer
+    /// Naht weder doppelt noch gar nicht zählt.
+    a2: DVec2,
+    b2: DVec2,
     dev: f64,
 }
 
@@ -68,12 +73,13 @@ impl<'a> Region<'a> {
             let l = frame.to_local(p);
             DVec2::new(l.x, l.y)
         };
-        let mut chords = Vec::new();
+        let mut chords: Vec<Chord> = Vec::new();
         let mut curves = Vec::new();
         let mut rings: Vec<Vec<DVec2>> = Vec::new();
         let mut dev: f64 = 0.0;
         for lp in loops {
             let mut ring: Vec<DVec2> = Vec::new();
+            let first_chord = chords.len();
             for (c, t0, t1) in lp {
                 curves.push((c, *t0, *t1));
                 let mut pts = own_polyline(c, *t0, *t1, sehne);
@@ -88,12 +94,19 @@ impl<'a> Region<'a> {
                     let (ta, a, tb, b) = (w[0].0, w[0].1, w[1].0, w[1].1);
                     let d = segment_dev(c, ta, tb, a, b);
                     dev = dev.max(d).max(frame.to_local(a).z.abs());
+                    // Anfang an das Ende der vorigen Sehne binden (Kurvengrenze: Naht schließen).
+                    let a2 = match chords[first_chord..].last() {
+                        Some(prev) if prev.b2.distance(to2(a)) <= seam_tol(prev.b2) => prev.b2,
+                        _ => to2(a),
+                    };
                     chords.push(Chord {
                         curve: c,
                         ta,
                         tb,
                         a,
                         b,
+                        a2,
+                        b2: to2(b),
                         dev: d,
                     });
                 }
@@ -104,6 +117,14 @@ impl<'a> Region<'a> {
                         continue;
                     }
                     ring.push(q);
+                }
+            }
+            // Schleifenschluss: Ende der letzten Sehne = Anfang der ersten.
+            if chords.len() > first_chord + 1 {
+                let start = chords[first_chord].a2;
+                let last = chords.len() - 1;
+                if chords[last].b2.distance(start) <= seam_tol(start) {
+                    chords[last].b2 = start;
                 }
             }
             if ring.len() > 1 && ring[0].distance(ring[ring.len() - 1]) <= 1e-12 {
@@ -150,30 +171,25 @@ impl<'a> Region<'a> {
         let q2 = to2(q);
         let mut inside = false;
         for c in &self.chords {
-            if self.chord_parity(c.curve, c.ta, c.tb, c.a, c.b, c.dev, q2, 0) {
+            if self.chord_parity(c.curve, (c.ta, c.a, c.a2), (c.tb, c.b, c.b2), c.dev, q2, 0) {
                 inside = !inside;
             }
         }
         inside
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Kreuzt der Bogen `(t, Punkt, Punkt in der Ebene)` von `a` nach `b` den Strahl von `q`
+    /// (ungerade = ja)? Die Endpunkte in der Ebene werden unverändert weitergegeben, neue Teilpunkte
+    /// teilen beide Hälften bitgleich: die Kette bleibt geschlossen.
     fn chord_parity(
         &self,
         curve: &Curve,
-        ta: f64,
-        tb: f64,
-        a: DVec3,
-        b: DVec3,
+        (ta, a, a2): (f64, DVec3, DVec2),
+        (tb, b, b2): (f64, DVec3, DVec2),
         dev: f64,
         q: DVec2,
         depth: u32,
     ) -> bool {
-        let to2 = |p: DVec3| {
-            let l = self.frame.to_local(p);
-            DVec2::new(l.x, l.y)
-        };
-        let (a2, b2) = (to2(a), to2(b));
         let lo = a2.min(b2) - DVec2::splat(dev);
         let hi = a2.max(b2) + DVec2::splat(dev);
         let near = q.cmpge(lo).all() && q.cmple(hi).all();
@@ -182,11 +198,18 @@ impl<'a> Region<'a> {
         }
         let tm = 0.5 * (ta + tb);
         let m = curve.point(tm);
+        let l = self.frame.to_local(m);
+        let m2 = DVec2::new(l.x, l.y);
         let d1 = segment_dev(curve, ta, tm, a, m);
         let d2 = segment_dev(curve, tm, tb, m, b);
-        self.chord_parity(curve, ta, tm, a, m, d1, q, depth + 1)
-            ^ self.chord_parity(curve, tm, tb, m, b, d2, q, depth + 1)
+        self.chord_parity(curve, (ta, a, a2), (tm, m, m2), d1, q, depth + 1)
+            ^ self.chord_parity(curve, (tm, m, m2), (tb, b, b2), d2, q, depth + 1)
     }
+}
+
+/// Spielraum, innerhalb dessen zwei Kurvenenden als derselbe Schleifenpunkt gelten.
+fn seam_tol(p: DVec2) -> f64 {
+    1e-9 * p.abs().max_element().max(1.0)
 }
 
 /// Dreiecke des Gebiets (gerade-ungerade verschachtelte Ringe): jeder Ring gerader Tiefe ist ein
