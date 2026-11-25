@@ -320,7 +320,14 @@ fn hovered_value_doubles_the_stroke_width() {
     let before = width_across(&corners(&r.strokes(), col), pa, pb);
     // Zeiger auf den Wert „Abstand“ im Fenster (rechts neben den Modellen).
     let f = r.frame(vec![]);
-    let _ = f;
+    assert!(
+        r.dialog().hovered_block().is_none(),
+        "noch kein Wert überfahren"
+    );
+    assert!(
+        label_texts(&f.labels).iter().any(|t| t == "15,000 mm"),
+        "Schild der Messlinie in der Ansicht"
+    );
     let at = value_pos(&mut r, "15,000 mm");
     r.frame(vec![Event::PointerMoved(at)]);
     r.frame(vec![Event::PointerMoved(at)]);
@@ -387,6 +394,10 @@ fn nothing_is_drawn_after_closing() {
     assert!(!r.strokes().is_empty());
     assert!(r.state().measure_view.is_some());
     assert!(!r.state().dialog_marks.is_empty(), "Auswahl markiert");
+    assert!(
+        !r.state().measure_bodies.is_empty(),
+        "Körperkopien fürs Messen"
+    );
     // Esc schließt das Fenster.
     r.frame(vec![Event::Key {
         key: egui::Key::Escape,
@@ -398,6 +409,10 @@ fn nothing_is_drawn_after_closing() {
     assert!(r.ws.active_tab().measure_dialog.is_none(), "geschlossen");
     assert!(r.state().measure_view.is_none());
     assert!(r.state().dialog_marks.is_empty());
+    assert!(
+        r.state().measure_bodies.is_empty(),
+        "Körperkopien nach dem Schließen freigegeben"
+    );
 }
 
 #[test]

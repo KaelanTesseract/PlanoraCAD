@@ -455,6 +455,82 @@ fn xyz_global_shows_the_deltas() {
     assert!(r.ws.config.measure.xyz == "global");
 }
 
+/// Lässt sich der Abstand nicht bestimmen (`MeasureError::Unsupported`, etwa ein Profil ohne
+/// Gebiet), steht die Abstandszeile mit „nicht messbar“ da, statt still zu fehlen.
+#[test]
+fn unsupported_distance_is_shown_as_not_measurable() {
+    let r = measure_dialog::compute_pair(
+        &planora_measure::Element::Point(DVec3::ZERO),
+        &planora_measure::Element::Profile {
+            loops: Vec::new(),
+            frame: planora_math::Frame::WORLD,
+        },
+        &|| false,
+    )
+    .expect("nicht abgebrochen");
+    let d = r
+        .pair
+        .iter()
+        .find(|v| v.id == measure_dialog::ValueId::Distance)
+        .expect("Abstandszeile");
+    assert!(!d.measurable(), "{d:?}");
+    assert!(r.closest.is_none());
+}
+
+/// Ein nicht messbarer Wert (NaN, etwa die Fläche einer Freiformfläche, die sich nicht zerlegen
+/// ließ) zeigt im Fenster „nicht messbar“.
+#[test]
+fn not_measurable_value_is_shown_in_the_window() {
+    let mut r = Rig::new("planora-messen-nan", false);
+    r.click_model(top(0.0));
+    let f = r.settle();
+    assert!(f.has("100,000 mm²"));
+    assert!(!f.has(&tr("measure-not-measurable")));
+    r.ws.active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .set_values(
+            0,
+            vec![measure_dialog::Value::new(
+                measure_dialog::ValueId::Area,
+                f64::NAN,
+            )],
+        );
+    let f = r.frame(vec![]);
+    assert!(f.has(&tr("measure-not-measurable")), "„nicht messbar“");
+    assert!(!f.has("100,000 mm²"));
+    assert!(f.has(&tr("measure-value-area")), "Zeile bleibt");
+}
+
+/// Das Testprotokoll der Aufträge wächst nicht ohne Grenze: nur die letzten 64.
+#[test]
+fn job_log_keeps_only_the_last_entries() {
+    let mut r = Rig::new("planora-messen-protokoll", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    r.settle();
+    let t = r.sel()[1].unwrap();
+    for _ in 0..100 {
+        let tab = r.ws.active_tab_mut();
+        tab.measure_dialog.as_mut().unwrap().choose(&tab.state, t);
+    }
+    r.settle();
+    let last = r.dialog().generation();
+    let start = Instant::now();
+    while !r.dialog().job_log().iter().any(|e| e.generation == last) {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "letzter Auftrag fehlt"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Verworfene Aufträge enden womöglich noch etwas später.
+    std::thread::sleep(Duration::from_millis(200));
+    let log = r.dialog().job_log();
+    assert!(log.len() <= 64, "{} Einträge", log.len());
+}
+
 /// Review-Schwerpunkt 3: Rückgängig entfernt Körper B, während die Rechnung läuft oder danach:
 /// nur Auswahl 2 wird leer, Auswahl 1 bleibt, nichts stürzt ab, und Messen hinterlässt keinen
 /// Schritt.

@@ -183,6 +183,16 @@ pub struct MeasureBodies {
 }
 
 impl MeasureBodies {
+    /// Gibt alle Körper frei (das Fenster „Messen“ schließt).
+    pub fn clear(&self) {
+        self.entries.borrow_mut().clear();
+    }
+
+    /// Hält der Speicher keinen Körper?
+    pub fn is_empty(&self) -> bool {
+        self.entries.borrow().is_empty()
+    }
+
     /// Der geteilte Körper `body` von `state`; beim ersten Aufruf je Stand einmal kopiert
     /// (Netz-Körper: das volle Netz aus dem Dokument, nicht die Vorschau der Ansicht).
     pub fn get(&self, state: &AppState, body: usize) -> Option<SharedBody> {

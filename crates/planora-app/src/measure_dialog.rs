@@ -32,6 +32,9 @@ use std::sync::{Arc, Mutex};
 
 /// Wie lange der Hinweis „Kopiert“ neben einem Wert steht (Sekunden).
 const COPIED_SECONDS: f64 = 2.0;
+/// So viele Auftragsenden hält das Testprotokoll ([`MeasureDialog::job_log`]), die ältesten
+/// fallen heraus.
+const JOB_LOG_MAX: usize = 64;
 
 /// Zustand des offenen Fensters „Messen“, den die Ansicht sieht.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,7 +129,8 @@ pub struct Value {
 }
 
 impl Value {
-    fn new(id: ValueId, mm: f64) -> Value {
+    /// Wert `id` mit `mm` (mm, mm² bzw. Bogenmaß; NaN = nicht messbar).
+    pub fn new(id: ValueId, mm: f64) -> Value {
         Value {
             id,
             label: id.label(),
@@ -503,7 +507,8 @@ pub fn compute_pair(a: &Element, b: &Element, cancel: &dyn Fn() -> bool) -> Opti
             r.pair.push(Value::new(ValueId::Distance, c.distance));
         }
         Err(MeasureError::Cancelled) => return None,
-        Err(MeasureError::Unsupported) => {}
+        // Kein Abstand bestimmbar: die Zeile zeigt „nicht messbar“ (statt still zu fehlen).
+        Err(MeasureError::Unsupported) => r.pair.push(Value::new(ValueId::Distance, f64::NAN)),
     }
     if let (Some(da), Some(db)) = (direction(a), direction(b)) {
         let w = angle(da, db);
@@ -581,8 +586,10 @@ impl MeasureDialog {
         d
     }
 
-    /// Das Fenster schließt: die Ansicht wählt wieder normal.
+    /// Das Fenster schließt: die Ansicht wählt wieder normal, die Körperkopien fürs Messen werden
+    /// freigegeben.
     pub fn finish(state: &mut AppState) {
+        state.measure_bodies.clear();
         state.measure_pick = None;
         state.measure_view = None;
         state.set_dialog_marks(Vec::new());
@@ -637,7 +644,18 @@ impl MeasureDialog {
         self.job_delay = delay;
     }
 
-    /// Wie die bisherigen Aufträge geendet haben (Reihenfolge des Endes).
+    /// Nur für die Tests: ersetzt die Einzelwerte der Auswahl `i` (etwa durch einen nicht
+    /// messbaren Wert).
+    #[doc(hidden)]
+    pub fn set_values(&mut self, i: usize, values: Vec<Value>) {
+        if let Some(c) = &mut self.chosen[i] {
+            c.values = Some(values);
+        }
+        self.values_jobs[i] = None;
+        self.compose();
+    }
+
+    /// Wie die letzten Aufträge geendet haben (Reihenfolge des Endes, höchstens 64).
     #[doc(hidden)]
     pub fn job_log(&self) -> Vec<JobEnd> {
         self.log.lock().map(|l| l.clone()).unwrap_or_default()
@@ -805,6 +823,9 @@ impl MeasureDialog {
             wait(delay, &|| p.is_cancelled());
             let r = compute_pair(&a, &b, &|| p.is_cancelled());
             if let Ok(mut l) = log.lock() {
+                if l.len() >= JOB_LOG_MAX {
+                    l.remove(0);
+                }
                 l.push(JobEnd {
                     generation,
                     cancelled: r.is_none(),
