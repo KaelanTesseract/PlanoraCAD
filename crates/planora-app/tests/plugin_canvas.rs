@@ -433,3 +433,26 @@ fn context_without_tool_goes_to_plugin() {
         "{seen:?}"
     );
 }
+
+#[test]
+fn close_tab_with_tool_cancels_read_only() {
+    let mut ws = arbeitsbereich("schliessen");
+    ws.new_tab();
+    plugin_document::sync(&mut ws);
+    mit_werkzeug(&mut ws);
+    klick(&mut ws, 1.0, 1.0);
+    nachrichten(&mut ws);
+    let i = ws.tab_index(ws.active_tab().id).unwrap();
+    ws.close_tab(i);
+    plugin_document::sync(&mut ws);
+    assert_eq!(
+        letztes_ende(&mut ws),
+        Some((ToolEnd::Cancelled, CanvasMode::ReadOnly))
+    );
+    assert!(!werkzeug_laeuft(&ws));
+    // Das Werkzeug ist im Plug-in zu Ende: ein neues beginnt wieder beim ersten Punkt.
+    mit_werkzeug(&mut ws);
+    klick(&mut ws, 1.0, 1.0);
+    assert_eq!(schritte(&ws), 0);
+    assert_eq!(ebene(&ws, "vorschau"), 1);
+}

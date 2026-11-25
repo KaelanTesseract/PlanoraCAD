@@ -1199,7 +1199,12 @@ impl Workspace {
             return;
         }
         self.tabs[i].drop_stale_autosave();
-        self.plugins.document.canvas.forget_tab(self.tabs[i].id);
+        // Ein laufendes Werkzeug der Zeichenfläche endet ohne Ergebnis, solange der Tab noch da
+        // ist (seine Aufrufe an die Fläche gehen an ihn).
+        let id = self.tabs[i].id;
+        crate::plugin_canvas::end_tools(self, id, planora_plugin_host::runtime::ToolEnd::Cancelled);
+        crate::plugin_canvas::deliver(self);
+        self.plugins.document.canvas.forget_tab(id);
         self.tabs.remove(i);
         if self.tabs.is_empty() {
             self.new_tab();
