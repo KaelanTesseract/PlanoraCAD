@@ -710,3 +710,31 @@ fn large_mesh_body_polls_cancel_while_building() {
     );
     assert_eq!(calls.get(), 6, "endet beim ersten Ja");
 }
+
+/// Ein Profilstück unter der Längentoleranz (1e-6) fällt beim Umwandeln der Schleife weg
+/// (`loop_curves` in der App): Die Nachbarn treffen sich dann nicht mehr genau, die Lücke ist
+/// größer als die Nahtschranke. Die Innen-Prüfung muss die Schleife trotzdem geschlossen sehen,
+/// sonst gilt ein Punkt, dessen Prüfstrahl durch die Lücke geht, als außerhalb.
+#[test]
+fn profile_with_a_dropped_tiny_piece_stays_closed() {
+    let gap = 5e-7;
+    let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    // Rechte Seite in zwei Stücken; dazwischen fehlt das Stück (10, 5) – (10, 5 + gap).
+    let lp = vec![
+        seg(p(0.0, 0.0), p(10.0, 0.0)),
+        seg(p(10.0, 0.0), p(10.0, 5.0)),
+        seg(p(10.0, 5.0 + gap), p(10.0, 10.0)),
+        seg(p(10.0, 10.0), p(0.0, 10.0)),
+        seg(p(0.0, 10.0), p(0.0, 0.0)),
+    ];
+    let profile = Element::Profile {
+        loops: vec![lp],
+        frame: Frame::WORLD,
+    };
+    // Prüfstrahl in +x durch die Lücke: der Punkt liegt über dem Inneren.
+    let c = measure(
+        &Element::Point(DVec3::new(5.0, 5.0 + 0.5 * gap, 1.0)),
+        &profile,
+    );
+    assert_dist(&c, 1.0);
+}

@@ -94,10 +94,13 @@ impl<'a> Region<'a> {
                     let (ta, a, tb, b) = (w[0].0, w[0].1, w[1].0, w[1].1);
                     let d = segment_dev(c, ta, tb, a, b);
                     dev = dev.max(d).max(frame.to_local(a).z.abs());
-                    // Anfang an das Ende der vorigen Sehne binden (Kurvengrenze: Naht schließen).
+                    // Anfang immer an das Ende der vorigen Sehne der Schleife binden: Die Stücke
+                    // folgen aufeinander, auch wenn ein winziges Stück dazwischen weggefallen ist
+                    // (unter der Längentoleranz); die Innen-Prüfung braucht einen geschlossenen
+                    // Rand ohne Lücke.
                     let a2 = match chords[first_chord..].last() {
-                        Some(prev) if prev.b2.distance(to2(a)) <= seam_tol(prev.b2) => prev.b2,
-                        _ => to2(a),
+                        Some(prev) => prev.b2,
+                        None => to2(a),
                     };
                     chords.push(Chord {
                         curve: c,
@@ -119,13 +122,12 @@ impl<'a> Region<'a> {
                     ring.push(q);
                 }
             }
-            // Schleifenschluss: Ende der letzten Sehne = Anfang der ersten.
+            // Schleifenschluss: Ende der letzten Sehne = Anfang der ersten (ohne Schranke, aus
+            // demselben Grund).
             if chords.len() > first_chord + 1 {
                 let start = chords[first_chord].a2;
                 let last = chords.len() - 1;
-                if chords[last].b2.distance(start) <= seam_tol(start) {
-                    chords[last].b2 = start;
-                }
+                chords[last].b2 = start;
             }
             if ring.len() > 1 && ring[0].distance(ring[ring.len() - 1]) <= 1e-12 {
                 ring.pop();
@@ -205,11 +207,6 @@ impl<'a> Region<'a> {
         self.chord_parity(curve, (ta, a, a2), (tm, m, m2), d1, q, depth + 1)
             ^ self.chord_parity(curve, (tm, m, m2), (tb, b, b2), d2, q, depth + 1)
     }
-}
-
-/// Spielraum, innerhalb dessen zwei Kurvenenden als derselbe Schleifenpunkt gelten.
-fn seam_tol(p: DVec2) -> f64 {
-    1e-9 * p.abs().max_element().max(1.0)
 }
 
 /// Dreiecke des Gebiets (gerade-ungerade verschachtelte Ringe): jeder Ring gerader Tiefe ist ein

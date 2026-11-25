@@ -199,7 +199,9 @@ impl FacePieces {
                         s,
                         Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. }
                     );
-                    match vertex_normals(s, tri).filter(|_| directed) {
+                    // Unendliche Wölbung (Lotsuche gescheitert): in alle Richtungen, damit die
+                    // Hüllbox endlich bleibt und das Stück immer genau geprüft wird.
+                    match vertex_normals(s, tri).filter(|_| directed && dn.is_finite()) {
                         Some(m) => Piece::curved(tri, 0, dn, m, rim_lat),
                         None => Piece::simplex(&tri, 0, dn + rim_lat),
                     }
@@ -501,9 +503,14 @@ impl<'a> Side<'a> {
     }
 
     /// Hülle aller Stücke, um ihre Abweichung erweitert (enthält die echte Geometrie).
+    ///
+    /// Ist die Abweichung unendlich (eine Lotsuche ist gescheitert), bleibt es bei der Hülle der
+    /// Stücke selbst: Die Hülle dient nur als Rahmen für die Ebene und als Größenmaß, und das Stück
+    /// mit der unendlichen Abweichung wird in der Suche ohnehin immer genau geprüft.
     pub(crate) fn hull(&self) -> (DVec3, DVec3) {
         let n = &self.nodes[0];
-        (n.lo - DVec3::splat(n.dev), n.hi + DVec3::splat(n.dev))
+        let dev = if n.dev.is_finite() { n.dev } else { 0.0 };
+        (n.lo - DVec3::splat(dev), n.hi + DVec3::splat(dev))
     }
 
     fn push_feature(&mut self, f: Feature<'a>) -> u32 {
@@ -652,15 +659,16 @@ impl<'a> Side<'a> {
 /// mal 2 als Aufschlag für die Stellen dazwischen (für eine quadratische Wölbung, die in den Ecken
 /// verschwindet, ist das Maximum höchstens 4/3 des größten Werts an den Seitenmitten).
 fn bulge(surface: &Surface, [a, b, c]: [DVec3; 3]) -> f64 {
-    [
-        (a + b) * 0.5,
-        (b + c) * 0.5,
-        (c + a) * 0.5,
-        (a + b + c) / 3.0,
-    ]
-    .iter()
-    .map(|&m| surface_foot(surface, m).distance(m))
-    .fold(0.0, f64::max)
+    worst(
+        [
+            (a + b) * 0.5,
+            (b + c) * 0.5,
+            (c + a) * 0.5,
+            (a + b + c) / 3.0,
+        ]
+        .iter()
+        .map(|&m| surface_foot(surface, m).distance(m)),
+    )
 }
 
 /// Wölbung einer Freiformfläche über jedem Dreieck wie [`bulge`]. Je Abtastpunkt ein paar
@@ -700,15 +708,14 @@ fn nurbs_bulges(d: &NurbsSurfaceData, tris: &[[DVec3; 3]], sehne: f64) -> Vec<f6
     };
     tris.iter()
         .map(|&[a, b, c]| {
-            [
+            let samples: [f64; 4] = [
                 (a + b + c) / 3.0,
                 (a + b) * 0.5,
                 (b + c) * 0.5,
                 (c + a) * 0.5,
             ]
-            .iter()
-            .map(|&m| foot(m, &mut hint))
-            .fold(0.0, f64::max)
+            .map(|m| foot(m, &mut hint));
+            worst(samples)
         })
         .collect()
 }
@@ -1064,5 +1071,32 @@ pub(crate) fn piece_distance(a: &Piece, b: &Piece) -> (f64, DVec3, DVec3) {
             };
             (d, ca, cb)
         }
+    }
+}
+
+/// Größte Wölbung aus mehreren Abtastwerten. Ein nicht endlicher Wert (Lotsuche gescheitert)
+/// macht die Schranke unendlich: Lieber das Stück immer genau prüfen, als das wahre Minimum
+/// wegzuschneiden.
+fn worst(values: impl IntoIterator<Item = f64>) -> f64 {
+    values.into_iter().fold(0.0, |m, v| {
+        if v.is_finite() {
+            m.max(v)
+        } else {
+            f64::INFINITY
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::worst;
+
+    #[test]
+    fn worst_bulge_is_infinite_when_a_sample_failed() {
+        assert_eq!(worst([0.5, 2.0, 1.0]), 2.0);
+        assert_eq!(worst([0.5, f64::NAN, 1.0]), f64::INFINITY);
+        assert_eq!(worst([f64::NAN]), f64::INFINITY);
+        assert_eq!(worst([1.0, f64::INFINITY]), f64::INFINITY);
+        assert_eq!(worst([]), 0.0);
     }
 }

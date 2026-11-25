@@ -300,7 +300,9 @@ pub fn face_radius(solid: &Solid, face: Id<Face>) -> Option<(f64, DVec3, DVec3)>
 // Flächen
 // ---------------------------------------------------------------------------------------------
 
-/// Fläche der (beschnittenen) Fläche.
+/// Fläche der (beschnittenen) Fläche. NaN, wenn sie sich nicht messen lässt (das Gebiet einer
+/// Freiformfläche ließ sich nicht zerlegen, oder ein Zwischenwert war nicht endlich); das Fenster
+/// zeigt dann „nicht messbar“ statt eines falschen Werts.
 pub fn face_area(solid: &Solid, face: Id<Face>) -> f64 {
     let geom = face_geom(solid, face);
     match &geom.surface {
@@ -379,7 +381,7 @@ fn curved_area(geom: &FaceGeom) -> f64 {
         return freeform_area(geom, d);
     }
     let Some(g) = antiderivative(&geom.surface) else {
-        return 0.0;
+        return f64::NAN; // unbekannte Flächenart: „nicht messbar“ statt 0
     };
     let level_area = |level: usize| -> f64 {
         let polys: Vec<Vec<DVec2>> = geom
@@ -456,12 +458,9 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
                         let (Some(a), Some(m), Some(b)) = (at[i0], at[i1], at[i2]) else {
                             continue;
                         };
-                        let twice = (m - a).perp_dot(b - a);
-                        // liegt m auf der Sehne (gerader Rand im Parameterraum), ist nichts zu tun
-                        if twice.abs() > 1e-13 * (b - a).length_squared() {
-                            add += twice.signum()
-                                * triangle_integral(&density, &lines, &[a, m, b], false);
-                        }
+                        add += chord_increment(a, m, b, |t| {
+                            triangle_integral(&density, &lines, t, false)
+                        });
                     }
                     off += n;
                 }
@@ -473,11 +472,26 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
     romberg(7, 1e-10, level_area)
 }
 
+/// Zuwachs der Fläche, wenn die Sehne `a → b` durch `a → m → b` ersetzt wird: das schmale
+/// Dreieck `a, m, b` mit Vorzeichen (`integral` rechnet es). Liegt `m` auf der Sehne (gerader Rand
+/// im Parameterraum), ist nichts zu tun. Ein nicht endlicher Punkt gibt NaN (nicht still 0).
+fn chord_increment(a: DVec2, m: DVec2, b: DVec2, integral: impl FnOnce(&[DVec2; 3]) -> f64) -> f64 {
+    let twice = (m - a).perp_dot(b - a);
+    if !twice.is_finite() {
+        f64::NAN
+    } else if twice.abs() > 1e-13 * (b - a).length_squared() {
+        twice.signum() * integral(&[a, m, b])
+    } else {
+        0.0
+    }
+}
+
 /// Romberg-Extrapolation über die Verfeinerungsstufen (Fehler des Sehnenpolygons ∝ h², h²·…).
 /// Ende, sobald sich der extrapolierte Wert um weniger als 1e-11 (relativ) ändert.
 fn romberg(max_level: usize, tol: f64, level: impl Fn(usize) -> f64) -> f64 {
     let mut prev_row: Vec<f64> = Vec::new();
     let mut last: Option<f64> = None;
+    let mut newest = f64::NAN;
     for k in 0..=max_level {
         let mut row = vec![level(k)];
         for j in 1..=k {
@@ -488,6 +502,7 @@ fn romberg(max_level: usize, tol: f64, level: impl Fn(usize) -> f64) -> f64 {
         if !best.is_finite() {
             return f64::NAN;
         }
+        newest = best;
         if k >= 2 {
             if let Some(l) = last
                 && (best - l).abs() <= tol * best.abs()
@@ -498,7 +513,8 @@ fn romberg(max_level: usize, tol: f64, level: impl Fn(usize) -> f64) -> f64 {
         }
         prev_row = row;
     }
-    last.unwrap_or(0.0)
+    // Ohne Konvergenz der genaueste Wert (nie still 0).
+    newest
 }
 
 /// `∮ G(v) du` über die Polygone (Greenscher Satz: Gebiet = |∮|, Löcher laufen entgegengesetzt).
@@ -754,4 +770,25 @@ fn triangle_integral(
         }
     }
     sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{chord_increment, romberg};
+    use planora_math::DVec2;
+
+    /// Nicht endliche Zwischenwerte werden nie still zu 0: Der Wert ist dann „nicht messbar“.
+    #[test]
+    fn non_finite_steps_give_nan_not_zero() {
+        let (a, b) = (DVec2::ZERO, DVec2::new(1.0, 0.0));
+        let nan = DVec2::new(f64::NAN, 0.5);
+        assert!(chord_increment(a, nan, b, |_| 1.0).is_nan());
+        assert!(chord_increment(a, DVec2::new(0.5, 0.5), b, |_| f64::NAN).is_nan());
+        assert_eq!(chord_increment(a, DVec2::new(0.5, 0.0), b, |_| 1.0), 0.0);
+        assert_eq!(chord_increment(a, DVec2::new(0.5, -0.5), b, |_| 1.0), 1.0);
+        assert!(romberg(7, 1e-10, |k| if k == 3 { f64::NAN } else { 2.0 }).is_nan());
+        assert!(romberg(7, 1e-10, |_| f64::INFINITY).is_nan());
+        // Zu wenige Stufen für einen Vergleich: der letzte Wert, nicht 0.
+        assert_eq!(romberg(1, 1e-10, |_| 2.0), 2.0);
+    }
 }
