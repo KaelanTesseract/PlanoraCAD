@@ -1138,7 +1138,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             rect,
         ));
     }
-    if let Some(h) = state.measure_pick.and_then(|p| p.hover) {
+    // Fangsymbole nur bei eingeschaltetem Fangen und ohne Umschalt (Spec §7).
+    let shift = ui.input(|i| i.modifiers.shift);
+    if let Some(h) = state
+        .measure_pick
+        .filter(|p| p.snap_on && !shift)
+        .and_then(|p| p.hover)
+    {
         overlay.extend(crate::measure_overlay::snap_marks(state, &h, rect));
     }
     // Punkte und Linie des Kalibrierens über allem anderen der Szene.

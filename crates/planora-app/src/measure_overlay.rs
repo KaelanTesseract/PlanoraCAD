@@ -319,6 +319,7 @@ fn label(
     state: &AppState,
     text: String,
     at: Pos2,
+    bounds: Rect,
     placed: &mut Vec<Rect>,
     out: &mut Vec<Shape>,
 ) {
@@ -337,6 +338,10 @@ fn label(
             None => break,
         }
     }
+    // Das Schild bleibt im Ansichtsfenster, auch wenn die Messung am Rand oder außerhalb liegt.
+    let dx = (bounds.left() - r.left()).max(0.0) - (r.right() - bounds.right()).max(0.0);
+    let dy = (bounds.top() - r.top()).max(0.0) - (r.bottom() - bounds.bottom()).max(0.0);
+    let r = r.translate(vec2(dx, dy));
     placed.push(r);
     out.push(Shape::rect_filled(r, 3.0, col.label_bg));
     out.push(Shape::galley(r.min + vec2(4.0, 2.0), galley, col.text));
@@ -391,7 +396,7 @@ pub fn labels_of(ctx: &egui::Context, v: &MeasureView, state: &AppState, rect: R
             (p.path[0] + p.path[p.path.len() - 1]) * 0.5
         };
         if let Some(s) = to_screen(state, rect, mid) {
-            label(ctx, state, t, s, &mut placed, &mut out);
+            label(ctx, state, t, s, rect, &mut placed, &mut out);
         }
     }
     out

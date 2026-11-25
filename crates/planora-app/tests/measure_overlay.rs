@@ -9,9 +9,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use planora_app::commands;
 use planora_app::keymap::Action;
 use planora_app::measure_dialog::{self, MeasureDialog};
-use planora_app::measure_overlay::{
-    axis_color, line_color, measure_labels, measure_strokes, snap_marks,
-};
+use planora_app::measure_overlay::{axis_color, labels_of, line_color, snap_marks, strokes_of};
 use planora_app::measure_target::MeasureTarget;
 use planora_app::state::AppState;
 use planora_app::viewport;
@@ -69,7 +67,31 @@ struct Rig {
 
 /// Ein Bild: Text aller Formen und die Schilder der Anzeige.
 struct Frame {
+    /// Schilder aus der Momentaufnahme `state.measure_view`.
     labels: Vec<Shape>,
+    /// Alle Formen, die die Ansicht (der Weg der App) in diesem Bild gezeichnet hat.
+    shapes: Vec<Shape>,
+}
+
+impl Frame {
+    /// Fangquadrate (10 x 10 Punkte) im Bild der Ansicht.
+    fn squares(&self) -> usize {
+        fn walk(s: &Shape, n: &mut usize) {
+            match s {
+                Shape::Vec(x) => x.iter().for_each(|y| walk(y, n)),
+                Shape::Path(p) if p.closed && p.points.len() == 4 => {
+                    let r = Rect::from_points(&p.points);
+                    if (r.width() - 10.0).abs() < 0.1 && (r.height() - 10.0).abs() < 0.1 {
+                        *n += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut n = 0;
+        self.shapes.iter().for_each(|s| walk(s, &mut n));
+        n
+    }
 }
 
 fn label_texts(shapes: &[Shape]) -> Vec<String> {
@@ -95,6 +117,11 @@ impl Rig {
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Frame {
+        self.frame_mods(events, Modifiers::NONE)
+    }
+
+    fn frame_mods(&mut self, mut events: Vec<Event>, modifiers: Modifiers) -> Frame {
+        events.insert(0, Event::ModifiersChanged(modifiers));
         self.time += 0.05;
         let raw = egui::RawInput {
             screen_rect: Some(SCREEN),
@@ -107,12 +134,14 @@ impl Rig {
         let out = self.ctx.run_ui(raw, |ui| {
             measure_dialog::show_in_ws(ui.ctx(), ws);
             viewport::show_in(ui, &mut ws.active_tab_mut().state, None);
-            if let Some(d) = &ws.active_tab().measure_dialog {
-                labels = measure_labels(ui.ctx(), d, &ws.active_tab().state, SCREEN);
+            let state = &ws.active_tab().state;
+            if let Some(v) = &state.measure_view {
+                labels = labels_of(ui.ctx(), v, state, SCREEN);
             }
         });
+        let shapes = out.shapes.iter().map(|c| c.shape.clone()).collect();
         out.drop_without_applying_deltas();
-        Frame { labels }
+        Frame { labels, shapes }
     }
 
     fn click(&mut self, at: Pos2) {
@@ -162,7 +191,10 @@ impl Rig {
         let state = &self.ws.active_tab().state;
         let view = viewport::stroke_view(state, SCREEN, 1.0);
         let mut out = Vec::new();
-        measure_strokes(self.dialog(), state, &view, &mut out);
+        // Der Weg der App: die Momentaufnahme, die das Fenster je Bild in den Zustand legt.
+        if let Some(v) = &state.measure_view {
+            strokes_of(v, state, &view, &mut out);
+        }
         out
     }
 
@@ -389,4 +421,101 @@ fn two_edges_with_a_common_point_get_an_angle_arc() {
         texts.iter().any(|t| t == "90,000°" || t.starts_with("90")),
         "{texts:?}"
     );
+}
+
+/// Das Schild der Ansicht (Weg der App) steht wirklich in den Formen des Bilds, und die Fangsymbole
+/// folgen dem Fangen: ein, aus und mit Umschalt keine.
+#[test]
+fn viewport_draws_the_label_and_snap_marks_follow_snapping() {
+    let mut r = rig("planora-messen-anz-gate", DVec3::ZERO);
+    two_faces(&mut r, DVec3::new(30.0, 5.0, 10.0));
+    let f = r.frame(vec![]);
+    let in_view = |f: &Frame| label_texts(&f.shapes).iter().any(|t| t == "15,000 mm");
+    assert!(in_view(&f), "Schild in der Ansicht gezeichnet");
+    // Zeiger auf die Kante (Viertelpunkt): Fangquadrate nur mit Fangen und ohne Umschalt.
+    let at = r.screen(DVec3::new(2.5, 0.0, 10.0));
+    r.frame(vec![Event::PointerMoved(at)]);
+    let f = r.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(f.squares(), 2, "Fangen an: zwei Enden");
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::NONE
+    };
+    r.frame_mods(vec![Event::PointerMoved(at)], shift);
+    let f = r.frame_mods(vec![Event::PointerMoved(at)], shift);
+    assert_eq!(f.squares(), 0, "mit Umschalt keine Fangsymbole");
+    let f = r.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(f.squares(), 2, "ohne Umschalt wieder");
+    r.ws.active_tab_mut().measure_dialog.as_mut().unwrap().snap = false;
+    r.frame(vec![Event::PointerMoved(at)]);
+    let f = r.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(f.squares(), 0, "Fangen aus");
+}
+
+/// Die Momentaufnahme folgt einem neuen Dokumentstand (Körper verschoben) und einer neuen
+/// Auswahl: die Linie wandert bzw. verschwindet.
+#[test]
+fn snapshot_follows_a_refresh_and_a_new_selection() {
+    let mut r = rig("planora-messen-anz-frisch", DVec3::ZERO);
+    two_faces(&mut r, DVec3::new(30.0, 5.0, 10.0));
+    let col = rgba(line_color(r.ws.active_tab().state.dark));
+    let end = |r: &Rig| {
+        let c = r.closest();
+        let (pa, pb) = (r.screen(c.a), r.screen(c.b));
+        let d = (pb - pa).normalized();
+        let hi = corners(&r.strokes(), col)
+            .iter()
+            .map(|p| (*p - pa).dot(d))
+            .fold(f32::MIN, f32::max);
+        (hi - (pb - pa).length()).abs()
+    };
+    assert!(end(&r) < 3.0);
+    let before = r.closest().b.x;
+    // Neuer Dokumentstand: Körper 2 um 5 nach rechts.
+    let tab = r.ws.active_tab_mut();
+    tab.state.move_body(1, DVec3::new(5.0, 0.0, 0.0)).unwrap();
+    tab.observe_history(false);
+    r.settle();
+    assert!(
+        (r.closest().b.x - before - 5.0).abs() < 1e-6,
+        "neu gerechnet"
+    );
+    assert!(end(&r) < 3.0, "Linie folgt dem neuen Stand");
+    // Neue Auswahl: Auswahl 2 = dieselbe Fläche wie Auswahl 1 -> Abstand 0, keine Messlinie.
+    r.click_model(DVec3::new(5.0, 5.0, 10.0));
+    r.settle();
+    assert!(
+        corners(&r.strokes(), col).is_empty(),
+        "keine Messlinie bei Abstand 0"
+    );
+}
+
+/// Schilder bleiben im Ansichtsfenster, auch wenn die Messung außerhalb des Bilds liegt.
+#[test]
+fn labels_stay_inside_the_viewport() {
+    let mut r = rig("planora-messen-anz-rand", DVec3::ZERO);
+    two_faces(&mut r, DVec3::new(30.0, 5.0, 10.0));
+    // Kamera so weit nach rechts, dass die Messung links aus dem Bild fällt.
+    r.state().camera.target = glam::Vec3::new(400.0, 5.0, 5.0);
+    r.state().camera.set_viewport(VIEW.x, VIEW.y);
+    let f = r.frame(vec![]);
+    let f = r
+        .frame(vec![])
+        .labels
+        .into_iter()
+        .chain(f.labels)
+        .collect::<Vec<_>>();
+    fn rects(s: &Shape, v: &mut Vec<Rect>) {
+        match s {
+            Shape::Vec(x) => x.iter().for_each(|y| rects(y, v)),
+            Shape::Rect(r) => v.push(r.rect),
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    f.iter().for_each(|s| rects(s, &mut v));
+    assert!(!v.is_empty(), "Schilder vorhanden");
+    for r in v {
+        assert!(SCREEN.contains_rect(r), "{r:?} liegt außerhalb");
+    }
 }
