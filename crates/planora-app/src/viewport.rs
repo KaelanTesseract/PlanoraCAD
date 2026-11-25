@@ -754,6 +754,101 @@ pub fn profile_under(state: &AppState, rect: Rect, p: Pos2) -> Option<usize> {
     state.profile_cache.get(sk).profile_at(at)
 }
 
+/// Profil einer fertigen, sichtbaren Skizze unter dem Bildschirmpunkt `p` der Ansicht `rect`
+/// für den Wahlmodus [`crate::state::ModelPick`]: je Skizze Sehstrahl ∩ Skizzenebene, dann
+/// [`planora_sketch::ExtractedProfiles::profile_at`]; treffen mehrere, gilt das der Kamera
+/// nächste.
+pub fn model_profile_under(
+    state: &AppState,
+    rect: Rect,
+    p: Pos2,
+) -> Option<crate::state::ProfileHover> {
+    let pick = state.model_pick.as_ref()?;
+    let open = state.open_sketch_id();
+    let eye = state.camera.eye();
+    let eye = planora_math::DVec3::new(eye.x as f64, eye.y as f64, eye.z as f64);
+    let mut best: Option<(f64, crate::state::ProfileHover)> = None;
+    for (id, _) in state.sketch_features() {
+        if open == Some(id) || state.is_feature_hidden(id) {
+            continue;
+        }
+        let Some(sk) = state.document.sketch_of(id) else {
+            continue;
+        };
+        let Some(at) = sketch_view::screen_to_sketch(
+            &state.camera,
+            sk.frame(),
+            Vec2::new(rect.width(), rect.height()),
+            Vec2::new(p.x - rect.left(), p.y - rect.top()),
+        ) else {
+            continue;
+        };
+        let Some(index) = pick.profiles_of(id, sk).profile_at(at) else {
+            continue;
+        };
+        let dist = (sk.frame().point(at.x, at.y, 0.0) - eye).length();
+        if best.as_ref().is_none_or(|(d, _)| dist < *d) {
+            best = Some((dist, crate::state::ProfileHover { sketch: id, index }));
+        }
+    }
+    best.map(|(_, h)| h)
+}
+
+/// Eingabe im Wahlmodus [`crate::state::ModelPick`]: Skizzen über ihre Kurven und Punkte
+/// (hervorgehoben wie bei der Auswahl), Profile über ihre Fläche; ein Klick ohne Ziehen trägt
+/// das Ergebnis ein, Esc (nicht beim Tippen) oder Rechtsklick den Abbruch.
+fn model_pick_input(ui: &egui::Ui, rect: Rect, state: &mut AppState, response: &egui::Response) {
+    use crate::state::ModelPicked;
+    use planora_render::Pick;
+    let profile = state.model_pick.as_ref().is_some_and(|p| p.profile);
+    let done = if profile {
+        state.set_hover(None);
+        let hit = response
+            .hover_pos()
+            .and_then(|p| model_profile_under(state, rect, p));
+        if let Some(pick) = state.model_pick.as_mut() {
+            pick.hover = hit;
+        }
+        hit.filter(|_| response.clicked())
+            .map(|h| ModelPicked::Profile(h.sketch, h.index))
+    } else {
+        let hit = response.hover_pos().and_then(|p| {
+            let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
+            let viewport = Vec2::new(rect.width(), rect.height());
+            match state.plane_click_at(cursor, viewport, crate::state::PickFilter::SKETCHES)? {
+                crate::plane_dialog::PlaneClick::View(
+                    h @ (Pick::SketchCurve { .. } | Pick::SketchPoint { .. }),
+                ) => Some(h),
+                _ => None,
+            }
+        });
+        state.set_hover(hit);
+        match hit {
+            Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. })
+                if response.clicked() =>
+            {
+                Some(ModelPicked::Sketch(sketch))
+            }
+            _ => None,
+        }
+    };
+    let cancel = response.secondary_clicked()
+        || (!typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape)));
+    if let Some(pick) = state.model_pick.as_mut() {
+        if cancel {
+            pick.done = Some(ModelPicked::Cancelled);
+        } else if done.is_some() {
+            pick.done = done;
+        }
+        if pick.done.is_some() {
+            pick.hover = None;
+        }
+    }
+    if state.model_pick.as_ref().is_some_and(|p| p.done.is_some()) {
+        state.set_hover(None);
+    }
+}
+
 /// 3D-Ansicht im ganzen verfügbaren Bereich ohne freies Rechteck (siehe [`show_in`]).
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     show_in(ui, state, None);
@@ -910,6 +1005,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // nichts wird gewählt oder hervorgehoben.
         state.set_hover(None);
         crate::insert::calibrate::view_input(ui, rect, state, &response);
+    } else if !sketching && state.model_pick.as_ref().is_some_and(|p| p.done.is_none()) {
+        // „Im Modell wählen“ eines Plug-in-Dialogs: Klick wählt, Esc oder Rechtsklick bricht ab.
+        model_pick_input(ui, rect, state, &response);
     } else if !sketching && state.profile_pick.is_some() {
         // Profilwahl eines Dialogs: Klick ohne Ziehen schaltet das Profil unter dem Zeiger um
         // (wie Fusion); Körper werden dabei nicht gewählt.

@@ -76,7 +76,18 @@ impl Rights {
     /// diese Programmversion noch nicht umsetzt ([`Right::available`]), wird immer abgelehnt,
     /// ohne Nachfrage.
     pub fn decide(&self, declared: &BTreeSet<Right>, r: Right) -> Option<Grant> {
-        if !declared.contains(&r) || !r.available() {
+        self.decide_with(declared, r, r.available())
+    }
+
+    /// Wie [`decide`](Self::decide), aber mit der Verfügbarkeit des Rechts von außen (der Host
+    /// weiß, ob die Dienste des Programms `fs-folder`/`model-read` umsetzen).
+    pub fn decide_with(
+        &self,
+        declared: &BTreeSet<Right>,
+        r: Right,
+        available: bool,
+    ) -> Option<Grant> {
+        if !declared.contains(&r) || !available {
             return Some(Grant::Denied);
         }
         self.state(r)

@@ -1631,6 +1631,18 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 push_fill(out, view, &triangles, stroke_rgba(fill));
             }
         }
+        // „Im Modell wählen“ eines Plug-in-Dialogs: das Profil unter dem Mauszeiger.
+        if let Some(pick) = state.model_pick.as_ref()
+            && let Some(h) = pick.hover.filter(|h| h.sketch == id)
+        {
+            let triangles: Vec<[DVec3; 3]> = pick
+                .profiles_of(id, sk)
+                .fill(h.index)
+                .iter()
+                .map(|t| t.map(|p| frame.point(p.x, p.y, 0.0)))
+                .collect();
+            push_fill(out, view, &triangles, stroke_rgba(col.profile_fill_hover));
+        }
         // Projektionen lila wie in Fusion (Skizzen 6), Konstruktion weiter gestrichelt.
         // „Konstruktionsgeometrie anzeigen“ und „Projizierte Geometrie anzeigen“ der Skizze
         // gelten auch fertig (Skizzen 12, Spec 1, **Annahme**). Der Zwischenspeicher hält die

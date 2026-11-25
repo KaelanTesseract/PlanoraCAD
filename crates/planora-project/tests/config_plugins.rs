@@ -150,6 +150,8 @@ fn plugins_author_and_hosts() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     c.plugins.insert(

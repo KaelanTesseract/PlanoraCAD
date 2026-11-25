@@ -4,8 +4,13 @@
 //! Zustand für das Fenster „Zusatzmodule“. Die Fenster liefern nur die Wahl; was sie bewirkt,
 //! entscheidet [`crate::plugins::Plugins`]. Task 8: der Aktualisieren-Dialog und in der Fehlerleiste der
 //! Hinweis auf gefundene Updates.
+//!
+//! Etappe 2, Task 8: die Nachfrage zu `fs-folder` mit Ordnerwahl und Haken „auch schreiben“
+//! ([`show_ask_folder`]) und der Datei-Dialog der Plug-ins ([`show_file_request`]).
 
 use crate::dialog::{Dialog, DialogSize, escape_pressed};
+use crate::file_chooser::{ChooserAction, FileChooser, display_path};
+use crate::plugin_files::FileRequest;
 use crate::theme;
 use planora_i18n::tr;
 use planora_plugin_host::EntryState;
@@ -70,6 +75,143 @@ pub fn show_ask(
             }
         });
     answer
+}
+
+/// Stand der Nachfrage zu `fs-folder`: gewählter Ordner, Haken „auch schreiben“ und die gerade
+/// offene Ordnerauswahl.
+#[derive(Default)]
+pub struct FolderAsk {
+    /// Die Nachfrage, zu der der Stand gehört (Plug-in, Generation, Anfrage).
+    pub key: Option<(String, u64, u64)>,
+    pub folder: Option<std::path::PathBuf>,
+    pub write: bool,
+    pub chooser: Option<FileChooser>,
+}
+
+impl FolderAsk {
+    /// Leerer Stand für die Nachfrage `key`.
+    pub fn for_request(key: (String, u64, u64)) -> FolderAsk {
+        FolderAsk {
+            key: Some(key),
+            ..FolderAsk::default()
+        }
+    }
+
+    /// „Erlauben“ und „Nur diesmal“ gehen erst mit einem Ordner.
+    pub fn can_allow(&self) -> bool {
+        self.folder.is_some()
+    }
+}
+
+/// Die Nachfrage zu `fs-folder` (festes Fenster in der Mitte): Text, „Ordner wählen …“ mit dem
+/// gewählten Ordner, Haken „auch schreiben“ und die drei Knöpfe; „Erlauben“ und „Nur diesmal“
+/// erst mit Ordner. Während der Ordnerauswahl zeigt das Fenster sie statt der Knöpfe; Esc
+/// schließt dann nur die Auswahl, sonst wirkt es wie „Ablehnen“.
+pub fn show_ask_folder(
+    ctx: &egui::Context,
+    plugin: &str,
+    ask: &mut FolderAsk,
+    places: &mut crate::places::Places,
+) -> Option<Answer> {
+    let mut answer = None;
+    let choosing = ask.chooser.is_some();
+    let (size, id) = if choosing {
+        (DialogSize::File, "planora_plugin_ask_folder")
+    } else {
+        (DialogSize::Prompt, "planora_plugin_ask")
+    };
+    Dialog::new(ask_title(plugin), size)
+        .id(egui::Id::unique(id))
+        .fixed()
+        .show(ctx, |ui| {
+            ui.label(right_text(plugin, Right::FsFolder, &[]));
+            ui.add_space(6.0);
+            if let Some(chooser) = &mut ask.chooser {
+                let action = chooser.show_with(ui, places);
+                let escape = escape_pressed(ui, true);
+                match action {
+                    ChooserAction::Chosen(dir) => {
+                        ask.folder = Some(dir);
+                        ask.chooser = None;
+                    }
+                    ChooserAction::Cancel => ask.chooser = None,
+                    ChooserAction::None if escape => ask.chooser = None,
+                    ChooserAction::None => {}
+                }
+                return;
+            }
+            ui.horizontal(|ui| {
+                if ui.button(tr!("plugin-ask-folder-choose")).clicked() {
+                    let start = ask
+                        .folder
+                        .clone()
+                        .filter(|f| f.is_dir())
+                        .unwrap_or_else(crate::file_chooser::default_dir);
+                    ask.chooser = Some(FileChooser::folder(start));
+                }
+                match &ask.folder {
+                    Some(f) => {
+                        ui.label(tr!("plugin-ask-folder-chosen", path = display_path(f)));
+                    }
+                    None => {
+                        ui.weak(tr!("plugin-ask-folder-none"));
+                    }
+                }
+            });
+            ui.checkbox(&mut ask.write, tr!("plugin-ask-folder-write"));
+            ui.add_space(6.0);
+            let can = ask.can_allow();
+            ui.horizontal(|ui| {
+                let hint = tr!("plugin-ask-folder-hint");
+                if ui
+                    .add_enabled(can, egui::Button::new(tr!("plugin-ask-allow")))
+                    .on_disabled_hover_text(hint.as_str())
+                    .clicked()
+                {
+                    answer = Some(Answer::Allow);
+                }
+                if ui
+                    .add_enabled(can, egui::Button::new(tr!("plugin-ask-once")))
+                    .on_disabled_hover_text(hint.as_str())
+                    .clicked()
+                {
+                    answer = Some(Answer::Once);
+                }
+                if ui.button(tr!("plugin-ask-deny")).clicked() {
+                    answer = Some(Answer::Deny);
+                }
+            });
+            if answer.is_none() && escape_pressed(ui, true) {
+                answer = Some(Answer::Deny);
+            }
+        });
+    answer
+}
+
+/// Der Datei-Dialog eines Plug-ins (festes Fenster in der Mitte mit der Dateiauswahl des
+/// Programms). `Some(Some(datei))`: gewählt, `Some(None)`: abgebrochen (auch mit Esc), `None`:
+/// noch offen.
+pub fn show_file_request(
+    ctx: &egui::Context,
+    title: &str,
+    request: &mut FileRequest,
+    places: &mut crate::places::Places,
+) -> Option<Option<std::path::PathBuf>> {
+    let mut result = None;
+    Dialog::new(title, DialogSize::File)
+        .id(egui::Id::unique("planora_plugin_file"))
+        .fixed()
+        .show(ctx, |ui| {
+            match request.chooser.show_with(ui, places) {
+                ChooserAction::Chosen(p) => result = Some(Some(p)),
+                ChooserAction::Cancel => result = Some(None),
+                ChooserAction::None => {}
+            }
+            if result.is_none() && escape_pressed(ui, true) {
+                result = Some(None);
+            }
+        });
+    result
 }
 
 /// Eine Zeile der Fehlerleiste: Kennung, Anzeigename und ob das Plug-in endgültig aus ist.
@@ -208,6 +350,9 @@ pub struct InstallOffer {
     pub grants: Vec<(Right, Option<Grant>)>,
     /// Über den Repo-Link geholt: Link und Tag für `herkunft.json` (aus einer Datei: keine).
     pub provenance: Option<Provenance>,
+    /// Verlangte Rechte, die diese Programmversion umsetzt
+    /// ([`PluginHost::right_available`](planora_plugin_host::PluginHost::right_available)).
+    pub available: Vec<Right>,
 }
 
 /// Zustand eines verlangten Rechts im Installationsdialog („bereits erlaubt“, „abgelehnt“,
@@ -221,10 +366,11 @@ pub fn install_grant_text(grant: Option<Grant>) -> String {
 }
 
 /// Was der Installationsdialog zu einem verlangten Recht zeigt: ein Recht, das diese Version noch
-/// nicht umsetzt ([`Right::available`]), als „noch nicht verfügbar“ (es wird ohne Nachfrage
-/// abgelehnt), sonst [`install_grant_text`].
-pub fn install_right_text(right: Right, grant: Option<Grant>) -> String {
-    if right.available() {
+/// nicht umsetzt (`available` aus
+/// [`PluginHost::right_available`](planora_plugin_host::PluginHost::right_available)), als „noch
+/// nicht verfügbar“ (es wird ohne Nachfrage abgelehnt), sonst [`install_grant_text`].
+pub fn install_right_text(available: bool, grant: Option<Grant>) -> String {
+    if available {
         install_grant_text(grant)
     } else {
         tr!("plugin-install-right-unavailable")
@@ -277,14 +423,14 @@ pub fn show_install(
                     for &(r, grant) in &offer.grants {
                         ui.horizontal(|ui| {
                             ui.label(right_name(r, &m.net_hosts));
-                            ui.weak(install_right_text(r, grant));
+                            ui.weak(install_right_text(offer.available.contains(&r), grant));
                         });
                     }
                 });
                 if offer
                     .grants
                     .iter()
-                    .any(|(r, g)| r.available() && g.is_none())
+                    .any(|(r, g)| offer.available.contains(r) && g.is_none())
                 {
                     ui.label(tr!("plugin-install-rights-hint"));
                 }

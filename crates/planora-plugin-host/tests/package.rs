@@ -38,6 +38,9 @@ fn manifest_ok() {
     assert_eq!(m.rights, BTreeSet::from([Right::Net]));
     assert_eq!(m.net_hosts, vec!["example.org".to_string()]);
     assert_eq!(m.memory_mb, 512);
+    assert_eq!(m.document_schema, None);
+    let m = Manifest::parse(&format!("{MANIFEST}document-schema = 3\n")).unwrap();
+    assert_eq!(m.document_schema, Some(3));
     assert_eq!(Right::Net.id(), "net");
     assert_eq!(Right::FsFolder.id(), "fs-folder");
     assert_eq!(Right::ModelRead.id(), "model-read");

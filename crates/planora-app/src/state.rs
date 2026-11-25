@@ -212,6 +212,9 @@ pub struct AppState {
     pub chord_tolerance: f64,
     /// Letzte Fehlermeldung für die Statuszeile.
     pub message: Option<String>,
+    /// Stufe der Meldung eines Plug-ins: Text und Stufe. Die Statuszeile färbt `message` nach
+    /// der Stufe, solange der Text noch gleich ist (andere Meldungen bleiben Fehler).
+    pub plugin_message: Option<(String, planora_plugin_host::runtime::Level)>,
     /// Letzter Hinweis ohne Fehler für die Statuszeile (etwa „Rückgängig: Quader anlegen“),
     /// in der normalen Textfarbe. Eine Meldung in `message` hat Vorrang; der Hinweis endet mit
     /// dem nächsten Verlaufsschritt oder einer Meldung ([`crate::workspace::DocTab::observe_history`]).
@@ -295,6 +298,9 @@ pub struct AppState {
     /// Offene Profilwahl eines Dialogs „Extrudieren“/„Drehen“: Die 3D-Ansicht zeigt die Profile
     /// der Skizze und schaltet sie per Klick um (siehe [`ProfilePick`]).
     pub profile_pick: Option<ProfilePick>,
+    /// Wahlmodus „Im Modell wählen“ eines Plug-in-Dialogs (siehe [`ModelPick`]); legt
+    /// [`crate::plugins::show`] an und räumt ihn weg.
+    pub model_pick: Option<ModelPick>,
     /// Offene Rückfrage „Löschen mit Folgen“ aus dem Feature-Baum.
     pub pending_delete: Option<crate::browser::DeletePlan>,
     /// Offenes Fenster „Umbenennen“: Feature und Entwurf des Namens.
@@ -326,6 +332,23 @@ pub struct AppState {
     /// erkennt (etwa „Kalibrieren“, das sonst wie „Leinwand bearbeiten“ aussähe). Gilt nur für
     /// genau den nächsten Schritt.
     pub undo_label_hint: Option<fn() -> String>,
+    /// Knoten der Plug-ins im Modellbrowser (vom Arbeitsbereich je Bild aufgefrischt,
+    /// [`crate::plugin_document::sync`]); Task 4: graue Knoten fehlender Plug-ins.
+    pub plugin_nodes: Vec<crate::plugin_document::PluginTreeNode>,
+    /// Rechtsklick „Daten entfernen …“ auf einem Plug-in-Knoten (Kennung); der Arbeitsbereich
+    /// macht daraus die Rückfrage.
+    pub plugin_data_request: Option<String>,
+    /// Klicks, Augen und Befehle auf Plug-in-Knoten (Auswählen, Sichtbarkeit, Befehl); der
+    /// Arbeitsbereich gibt sie je Bild an die Plug-ins ([`crate::plugin_tree::deliver`]).
+    pub plugin_tree_events: Vec<crate::plugin_tree::TreeRequest>,
+    /// Aufgeklappte Zweige der Plug-in-Bäume (Schlüssel `PluginTreeNode::fold`); Zweige mit
+    /// Kindern starten zugeklappt. Ausnahme: die Wurzel eines Plug-ins (siehe
+    /// `plugin_tree_closed`). Ansicht, nicht Dokument.
+    pub plugin_tree_open: std::collections::BTreeSet<u64>,
+    /// Vom Nutzer zugeklappte Plug-in-Wurzeln (Schlüssel `PluginTreeNode::fold`). Wurzeln
+    /// starten aufgeklappt, damit die Knoten eines Plug-ins sofort zu sehen sind; darum steht
+    /// hier die Ausnahme statt der aufgeklappten.
+    pub plugin_tree_closed: std::collections::BTreeSet<u64>,
     /// Die Parametertabelle hat sich geändert (Skizzen 11b, Parameter im Text): Der Tab setzt
     /// seine Texte im nächsten Bild neu ([`crate::workspace::DocTab::apply_fonts`]).
     pub(crate) texts_due: bool,
@@ -411,6 +434,104 @@ pub struct ProfilePick {
     pub selected: Vec<usize>,
     pub hover: Vec<usize>,
     pub clicked: Option<(usize, egui::Modifiers)>,
+}
+
+/// Wahlmodus „Im Modell wählen“ eines Plug-in-Dialogs (Plug-ins Etappe 2, Task 7), wie die
+/// Auswahlfelder in Fusion: Die 3D-Ansicht hebt hervor, was ein Klick träfe (eine Kurve oder ein
+/// Punkt einer fertigen, sichtbaren Skizze, bei `profile` ein Profil einer solchen Skizze), und
+/// trägt den Klick in `done` ein; Esc oder Rechtsklick ergeben [`ModelPicked::Cancelled`]. Der
+/// Dialog holt das Ergebnis im nächsten Bild ab ([`crate::plugins::show`]).
+#[derive(Debug, Default)]
+pub struct ModelPick {
+    /// Profile statt Skizzen wählen.
+    pub profile: bool,
+    /// Das Profil unter dem Mauszeiger (nur bei `profile`).
+    pub hover: Option<ProfileHover>,
+    /// Ergebnis, sobald gewählt oder abgebrochen.
+    pub done: Option<ModelPicked>,
+    /// Die übrigen Wahlmodi, Befehle und das Skizzenwerkzeug im letzten Bild (siehe
+    /// [`OtherModes`]): Beginnt etwas davon neu, endet dieser Wahlmodus ohne Ergebnis.
+    pub others: OtherModes,
+    /// Profile je Skizze zu ihrem Stand ([`Sketch::revision`]), solange gewählt wird.
+    profiles: RefCell<BTreeMap<FeatureId, (u64, Arc<ExtractedProfiles>)>>,
+}
+
+impl ModelPick {
+    /// Frischer Wahlmodus für Skizzen (`profile == false`) oder Profile.
+    pub fn new(profile: bool) -> ModelPick {
+        ModelPick {
+            profile,
+            ..ModelPick::default()
+        }
+    }
+
+    /// Die Profile der Skizze `id` (aus dem Speicher, solange sich die Skizze nicht ändert).
+    pub fn profiles_of(&self, id: FeatureId, sk: &Sketch) -> Arc<ExtractedProfiles> {
+        let mut map = self.profiles.borrow_mut();
+        if let Some((rev, p)) = map.get(&id)
+            && *rev == sk.revision()
+        {
+            return Arc::clone(p);
+        }
+        let p = Arc::new(sk.profiles());
+        map.insert(id, (sk.revision(), Arc::clone(&p)));
+        p
+    }
+}
+
+impl Clone for ModelPick {
+    fn clone(&self) -> ModelPick {
+        ModelPick {
+            profile: self.profile,
+            hover: self.hover,
+            done: self.done,
+            others: self.others,
+            profiles: RefCell::new(self.profiles.borrow().clone()),
+        }
+    }
+}
+
+/// Gleich heißt: gleiche Art, gleiches Profil unter dem Zeiger, gleiches Ergebnis (der
+/// Speicher der Profile zählt nicht).
+impl PartialEq for ModelPick {
+    fn eq(&self, other: &ModelPick) -> bool {
+        (self.profile, self.hover, self.done) == (other.profile, other.hover, other.done)
+    }
+}
+
+/// Was außer [`ModelPick`] in einem Tab gerade läuft: je offenes Fenster oder Wahlmodus ein
+/// Bit (Fenster der Befehle, „Skizzenebene neu festlegen“/„Skizze erstellen“, Profilwahl,
+/// Ebenen-Fenster, Kalibrieren, Einfügen, offene Skizze) und das Werkzeug der offenen Skizze.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OtherModes {
+    pub bits: u32,
+    pub tool: Option<std::mem::Discriminant<crate::sketch_state::Tool>>,
+}
+
+impl OtherModes {
+    /// Hat gegenüber `before` etwas Neues begonnen (ein Bit dazu oder ein anderes Werkzeug)?
+    pub fn started_since(self, before: OtherModes) -> bool {
+        self.bits & !before.bits != 0 || (self.tool.is_some() && self.tool != before.tool)
+    }
+}
+
+/// Ein Profil unter dem Mauszeiger im Wahlmodus [`ModelPick`]: Skizze und Index in deren
+/// `profiles()` (dieselbe Reihenfolge wie die Profile, die ein Plug-in lesen kann).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileHover {
+    pub sketch: FeatureId,
+    pub index: usize,
+}
+
+/// Ergebnis des Wahlmodus [`ModelPick`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelPicked {
+    /// Eine Skizze (über eine ihrer Kurven oder Punkte).
+    Sketch(FeatureId),
+    /// Ein Profil: Skizze und Index in deren `profiles()`.
+    Profile(FeatureId, usize),
+    /// Esc oder Rechtsklick: nichts gewählt, der alte Wert bleibt.
+    Cancelled,
 }
 
 /// Merkt sich die Profile der zuletzt gefragten Skizze zu ihrem Stand
@@ -688,6 +809,16 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
     };
+    /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
+    /// (Körper verdecken sie weiter).
+    pub const SKETCHES: PickFilter = PickFilter {
+        planes: false,
+        vertices: false,
+        edges: false,
+        faces: false,
+        sketch_points: true,
+        sketch_curves: true,
+    };
     /// Bezug eines Ebenen-Fensters: Flächen und Ebenen, keine Kanten.
     pub const BASES: PickFilter = PickFilter {
         planes: true,
@@ -800,6 +931,7 @@ impl AppState {
             triad_handles: true,
             triad_view_changed: false,
             profile_pick: None,
+            model_pick: None,
             pending_delete: None,
             rename_draft: None,
             group_rename_draft: None,
@@ -813,6 +945,12 @@ impl AppState {
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,
+            plugin_nodes: Vec::new(),
+            plugin_data_request: None,
+            plugin_tree_events: Vec::new(),
+            plugin_tree_open: std::collections::BTreeSet::new(),
+            plugin_tree_closed: std::collections::BTreeSet::new(),
+            plugin_message: None,
             texts_due: false,
             insert_dialog_open: false,
             insert_preview: None,

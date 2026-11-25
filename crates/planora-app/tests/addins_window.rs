@@ -322,7 +322,7 @@ fn install_shows_unavailable_rights() {
         Config::default(),
     );
     let mut pkg = paket("test-faelle");
-    pkg.manifest.rights.insert(Right::ModelRead);
+    pkg.manifest.rights.insert(Right::ModelWrite);
     h.ws.plugins.offer_install(pkg, None);
     let seen = bild(&mut h, vec![]);
     assert!(
@@ -335,9 +335,10 @@ fn install_shows_unavailable_rights() {
         "{}",
         join(&seen)
     );
-    // Nur ein nicht verfügbares Recht: kein Hinweis aufs Nachfragen.
+    // Nur ein nicht verfügbares Recht (`model-write`; `fs-folder` und `model-read` setzt das
+    // Programm seit Etappe 2 um): kein Hinweis aufs Nachfragen.
     let mut pkg = paket("test-faelle");
-    pkg.manifest.rights = [Right::FsFolder].into();
+    pkg.manifest.rights = [Right::ModelWrite].into();
     pkg.manifest.net_hosts.clear();
     h.ws.plugins.offer_install(pkg, None);
     let seen = bild(&mut h, vec![]);
@@ -347,6 +348,30 @@ fn install_shows_unavailable_rights() {
         join(&seen)
     );
     assert!(!has(&seen, "Das Programm fragt beim ersten Gebrauch nach."));
+    // `fs-folder` gilt im Programm als verfügbar (die Dienste bieten es an).
+    let mut pkg = paket("test-faelle");
+    pkg.manifest.rights = [Right::FsFolder].into();
+    pkg.manifest.net_hosts.clear();
+    h.ws.plugins.offer_install(pkg, None);
+    let seen = bild(&mut h, vec![]);
+    assert!(!has(&seen, "in dieser Version noch nicht verfügbar"));
+    assert!(
+        has(&seen, "wird beim ersten Gebrauch gefragt"),
+        "{}",
+        join(&seen)
+    );
+    // `model-read` ebenso (Plug-ins Etappe 2, Task 9).
+    let mut pkg = paket("test-faelle");
+    pkg.manifest.rights = [Right::ModelRead].into();
+    pkg.manifest.net_hosts.clear();
+    h.ws.plugins.offer_install(pkg, None);
+    let seen = bild(&mut h, vec![]);
+    assert!(!has(&seen, "in dieser Version noch nicht verfügbar"));
+    assert!(
+        has(&seen, "wird beim ersten Gebrauch gefragt"),
+        "{}",
+        join(&seen)
+    );
 }
 
 #[test]
@@ -403,6 +428,8 @@ fn toggle_off_stops_and_saves() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         }),
         "gleich gespeichert"
     );
@@ -430,6 +457,8 @@ fn revoke_returns_to_ask() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     let mut h = harness(
@@ -476,6 +505,8 @@ fn denied_right_shown() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     let mut h = harness(
@@ -513,7 +544,8 @@ fn remove_user_plugin_only() {
             .collect()
     };
     let seen = waehlen(&mut h, HALLO);
-    assert!(has(&seen, "Verlangt keine Rechte."), "{}", join(&seen));
+    // Beispiel-Hallo 0.2 verlangt „Modell lesen“ (noch nicht gefragt).
+    assert!(has(&seen, "Modell lesen"), "{}", join(&seen));
     assert!(removes(&seen).is_empty(), "mitgeliefert: {}", join(&seen));
     let seen = waehlen(&mut h, FAELLE);
     let found = removes(&seen);
@@ -582,6 +614,8 @@ fn window_shows_list_and_details_with_rights() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     let places = orte("fenster", &["beispiel-hallo"], &["test-faelle"]);
@@ -612,7 +646,11 @@ fn window_shows_list_and_details_with_rights() {
     assert!(has(&seen, &folder), "{}", join(&seen));
     // Ohne Wahl das erste der Liste (nach Kennung: Beispiel-Hallo), rechts seine Details.
     assert_eq!(h.w.selected_in(&h.ws.plugins).as_deref(), Some(HALLO));
-    assert!(has(&seen, "Verlangt keine Rechte."), "{}", join(&seen));
+    assert!(
+        has(&seen, "wird beim ersten Gebrauch gefragt"),
+        "{}",
+        join(&seen)
+    );
     // Test-Fälle wählen: Rechte mit Stand und „Zurücknehmen“ sofort sichtbar.
     let seen = waehlen(&mut h, FAELLE);
     let toggle = h.w.last_toggles[FAELLE];
@@ -625,7 +663,11 @@ fn window_shows_list_and_details_with_rights() {
             "„{text}“ rechts der Liste"
         );
     }
-    assert!(!has(&seen, "Verlangt keine Rechte."), "{}", join(&seen));
+    assert!(
+        !has(&seen, "wird beim ersten Gebrauch gefragt"),
+        "{}",
+        join(&seen)
+    );
 }
 
 /// Ein Plug-in-Ordner, der da ist, sich aber nicht lesen lässt, steht als Hinweis im Fenster
@@ -689,6 +731,8 @@ fn netz_erlaubt() -> Config {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     config
@@ -1291,7 +1335,7 @@ fn install_button_starts_link_install() {
     assert_eq!(gefragt(url), 1, "{:?}", lock(&GEFRAGT));
 }
 
-/// Hallo-Beispiel (0.1.0) ist installiert; `owner` ist sein Repo.
+/// Hallo-Beispiel (0.2.0) ist installiert; `owner` ist sein Repo.
 fn installiert_aus_katalog(name: &str, owner: &str, catalog: bool) -> Places {
     let p = leere_orte(name);
     plugin_places::install(
@@ -1299,7 +1343,7 @@ fn installiert_aus_katalog(name: &str, owner: &str, catalog: bool) -> Places {
         &paket("beispiel-hallo"),
         Some(&Provenance {
             link: format!("https://github.com/{owner}/hallo"),
-            tag: "v0.1.0".to_string(),
+            tag: "v0.2.0".to_string(),
             catalog,
         }),
     )
@@ -1327,7 +1371,7 @@ fn installed_shows_installed() {
     );
     h.w.select_catalog(HALLO);
     let seen = bild(&mut h, vec![]);
-    assert!(has(&seen, "Neueste Version: 0.1.0"), "{}", join(&seen));
+    assert!(has(&seen, "Neueste Version: 0.2.0"), "{}", join(&seen));
     assert!(!has(&seen, "Installieren"), "{}", join(&seen));
     assert!(
         !seen.iter().any(|s| s.text.starts_with("Aktualisieren auf")),
@@ -1350,16 +1394,16 @@ fn update_shows_update_button() {
     let _g = netz_anfang();
     let owner = "kat-upd";
     katalog_release(1, &hallo_eintrag(owner));
-    // Ein Release v0.2.0 des Plug-ins in der Nachbildung.
-    let neu = paket_version("0.2.0");
+    // Ein Release v0.3.0 des Plug-ins in der Nachbildung.
+    let neu = paket_version("0.3.0");
     let name = "hallo.pcplugin";
-    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v0.2.0/{name}");
+    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v0.3.0/{name}");
     antwort(&pkg_url, Ok((200, neu.clone())));
     let sum_url = format!("{pkg_url}.sha256");
     let summe = format!("{}  {name}\n", planora_update::sha256::hex_digest(&neu));
     antwort(&sum_url, Ok((200, summe.into_bytes())));
     let json = format!(
-        "[{{\"tag_name\":\"v0.2.0\",\"draft\":false,\"prerelease\":false,\"body\":\"Neu\",\
+        "[{{\"tag_name\":\"v0.3.0\",\"draft\":false,\"prerelease\":false,\"body\":\"Neu\",\
          \"assets\":[{{\"name\":\"{name}\",\"browser_download_url\":\"{pkg_url}\",\"size\":{}}},\
          {{\"name\":\"{name}.sha256\",\"browser_download_url\":\"{sum_url}\",\"size\":80}}]}}]",
         neu.len()
@@ -1377,10 +1421,10 @@ fn update_shows_update_button() {
     assert_eq!(h.ws.plugins.updates().len(), 1);
     h.w.select_catalog(HALLO);
     let seen = bild(&mut h, vec![]);
-    assert!(has(&seen, "Aktualisieren auf 0.2.0"), "{}", join(&seen));
-    assert!(has(&seen, "Neueste Version: 0.2.0"), "{}", join(&seen));
+    assert!(has(&seen, "Aktualisieren auf 0.3.0"), "{}", join(&seen));
+    assert!(has(&seen, "Neueste Version: 0.3.0"), "{}", join(&seen));
     assert!(!has(&seen, "Installieren"), "{}", join(&seen));
-    klick(&mut h, &seen, "Aktualisieren auf 0.2.0");
+    klick(&mut h, &seen, "Aktualisieren auf 0.3.0");
     assert_eq!(h.ws.plugins.update_dialog.as_deref(), Some(HALLO));
 }
 
@@ -1388,7 +1432,7 @@ fn update_shows_update_button() {
 fn paket_version(version: &str) -> Vec<u8> {
     let hallo = paket("beispiel-hallo");
     let toml = format!(
-        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"0.1\"\n\
+        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"0.2\"\n\
          author = \"Dennis Guse\"\nlicense = \"GPL-3.0-only\"\ndescription = \"Test\"\n"
     );
     let mut zip = planora_exchange::ZipWriter::new(Vec::new());

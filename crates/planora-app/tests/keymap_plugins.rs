@@ -1,0 +1,553 @@
+//! Plug-in-Befehle in der Tastenbelegung (Plug-ins Etappe 2, Task 5): vorgeschlagenes Kürzel nur,
+//! wenn frei und ohne gespeicherte Belegung; Belegungen bleiben ohne das Plug-in erhalten;
+//! Doppelbelegung über beide Arten; eine Taste löst den Befehl aus; die Einstellungen zeigen
+//! eine Gruppe je Plug-in (1920 × 1080).
+
+mod common;
+
+use eframe::App as _;
+use egui::{Event, Key, Modifiers, Pos2, Rect, Vec2, vec2};
+use planora_app::app::PlanoraApp;
+use planora_app::keymap::dispatch;
+use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, Target};
+use planora_app::plugins::Plugins;
+use planora_app::workspace::Workspace;
+use planora_app::{fonts, theme};
+use planora_plugin_host::EntryState;
+use planora_plugin_host::package::Package;
+use planora_plugin_host::places::{self as plugin_places, Places};
+use planora_project::config::Config;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const SIZE: Vec2 = vec2(1920.0, 1080.0);
+const HALLO: &str = "planora.beispiel-hallo";
+const HALLO_CMD: &str = "planora.beispiel-hallo.hallo";
+const CMD_A: &str = "firma.werkzeug.eins";
+const CMD_B: &str = "firma.werkzeug.zwei";
+
+fn chord(key: Key, ctrl: bool, shift: bool) -> Binding {
+    Binding::Key(KeyChord {
+        key,
+        ctrl,
+        shift,
+        alt: false,
+    })
+}
+
+fn ctrl(k: Key) -> Binding {
+    chord(k, true, false)
+}
+
+fn ctrl_shift(k: Key) -> Binding {
+    chord(k, true, true)
+}
+
+fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+    entries
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))
+        .collect()
+}
+
+fn press(k: Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key: k,
+        physical_key: Some(k),
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+const CTRL_SHIFT: Modifiers = Modifiers {
+    alt: false,
+    ctrl: true,
+    shift: true,
+    mac_cmd: false,
+    command: true,
+};
+
+fn cmds(list: &[(&str, Option<Binding>)]) -> Vec<(String, Option<Binding>)> {
+    list.iter().map(|(i, b)| (i.to_string(), *b)).collect()
+}
+
+// ---- Vorschlag -------------------------------------------------------------------------------
+
+#[test]
+fn suggested_key_only_if_free() {
+    // Frei: das Kürzel gilt.
+    let mut km = Keymap::defaults();
+    km.set_plugin_commands(&cmds(&[(CMD_A, Some(ctrl_shift(Key::K)))]));
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
+    // Ohne gespeicherte Abweichung steht nichts in der Konfiguration (es ist die Vorgabe).
+    assert!(km.to_overrides().is_empty(), "{:?}", km.to_overrides());
+
+    // Von einer Aktion belegt (Strg+S = Speichern): kein Kürzel, die Aktion behält es.
+    let mut km = Keymap::defaults();
+    km.set_plugin_commands(&cmds(&[(CMD_A, Some(ctrl(Key::S)))]));
+    assert!(km.plugin_bindings(CMD_A).is_empty());
+    assert!(km.bindings(Action::Save).contains(&ctrl(Key::S)));
+    assert!(km.to_overrides().is_empty());
+
+    // Von einem anderen Plug-in-Befehl belegt: der erste behält es.
+    let mut km = Keymap::defaults();
+    km.set_plugin_commands(&cmds(&[
+        (CMD_A, Some(ctrl_shift(Key::K))),
+        (CMD_B, Some(ctrl_shift(Key::K))),
+    ]));
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
+    assert!(km.plugin_bindings(CMD_B).is_empty());
+
+    // Eine gespeicherte Belegung geht dem Vorschlag vor; „ohne Belegung“ (leere Liste) auch.
+    let (mut km, notes) =
+        Keymap::from_overrides(&overrides(&[(CMD_A, &["Strg+Umschalt+L"]), (CMD_B, &[])]));
+    assert!(notes.is_empty(), "{notes:?}");
+    km.set_plugin_commands(&cmds(&[
+        (CMD_A, Some(ctrl_shift(Key::K))),
+        (CMD_B, Some(ctrl_shift(Key::M))),
+    ]));
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::L)]);
+    assert!(km.plugin_bindings(CMD_B).is_empty());
+}
+
+#[test]
+fn unusable_suggestions_are_ignored() {
+    assert_eq!(
+        Keymap::suggested_binding("Strg+Umschalt+K"),
+        Some(ctrl_shift(Key::K))
+    );
+    // Nicht lesbar, nur Maus oder Umschalttaste, oder eine feste Taste der Ansichten.
+    for bad in [
+        "",
+        "Quatsch",
+        "Strg+Strg+K",
+        "Strg allein",
+        "Tab",
+        "Entf",
+        "Eingabe",
+        "Mausrad",
+    ] {
+        assert_eq!(Keymap::suggested_binding(bad), None, "„{bad}“");
+    }
+}
+
+// ---- Erhalten ohne Plug-in -------------------------------------------------------------------
+
+#[test]
+fn binding_persists_without_plugin() {
+    let stored = overrides(&[
+        (CMD_A, &["Strg+Umschalt+K"]),
+        ("datei.neu", &["Strg+Umschalt+N"]),
+    ]);
+    let (mut km, notes) = Keymap::from_overrides(&stored);
+    // Plug-in-Ids sind keine „unbekannten Aktionen“.
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
+    assert!(!km.is_plugin_registered(CMD_A));
+    // Plug-in fehlt oder läuft nicht: die Belegung bleibt in der Konfiguration.
+    km.set_plugin_commands(&[]);
+    assert_eq!(km.to_overrides(), stored);
+
+    // Läuft es später, gilt sie weiter; auch nach dem Ausfall bleibt sie stehen.
+    km.set_plugin_commands(&cmds(&[(CMD_A, Some(ctrl_shift(Key::J)))]));
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
+    assert_eq!(km.to_overrides(), stored);
+    km.set_plugin_commands(&[]);
+    assert_eq!(km.to_overrides(), stored);
+
+    // Auch die ausdrückliche Leere eines fehlenden Plug-ins bleibt.
+    let stored = overrides(&[(CMD_B, &[])]);
+    let (mut km, _) = Keymap::from_overrides(&stored);
+    km.set_plugin_commands(&[]);
+    assert_eq!(km.to_overrides(), stored);
+}
+
+#[test]
+fn changed_plugin_binding_is_written_and_reset_to_suggestion() {
+    let mut km = Keymap::defaults();
+    km.set_plugin_commands(&cmds(&[(CMD_A, Some(ctrl_shift(Key::K)))]));
+    let id = Target::Plugin(CMD_A.to_string());
+    km.swap_target(&id, 0, ctrl_shift(Key::L));
+    assert_eq!(
+        km.to_overrides(),
+        overrides(&[(CMD_A, &["Strg+Umschalt+L"])])
+    );
+    assert!(!km.plugin_is_default(CMD_A));
+    km.reset_plugin(CMD_A);
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
+    assert!(km.to_overrides().is_empty());
+    // Entfernen: ausdrücklich ohne Belegung, bleibt gespeichert.
+    km.remove_plugin(CMD_A, 0);
+    assert_eq!(km.to_overrides(), overrides(&[(CMD_A, &[])]));
+    // Alles zurücksetzen bringt den Vorschlag zurück.
+    km.reset_all();
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
+    assert!(km.to_overrides().is_empty());
+}
+
+// ---- Doppelbelegung --------------------------------------------------------------------------
+
+#[test]
+fn conflict_builtin_vs_plugin() {
+    let mut km = Keymap::defaults();
+    km.set_plugin_commands(&cmds(&[(CMD_A, Some(ctrl_shift(Key::K))), (CMD_B, None)]));
+    let a = Target::Plugin(CMD_A.to_string());
+    let b = Target::Plugin(CMD_B.to_string());
+    // Plug-in-Befehl gegen Aktion.
+    assert_eq!(
+        km.conflict_target(&b, &ctrl(Key::S)),
+        Some(Target::Builtin(Action::Save))
+    );
+    // Aktion gegen Plug-in-Befehl.
+    assert_eq!(
+        km.conflict_target(&Target::Builtin(Action::Save), &ctrl_shift(Key::K)),
+        Some(a.clone())
+    );
+    // Plug-in-Befehl gegen Plug-in-Befehl, die eigene Belegung zählt nicht.
+    assert_eq!(km.conflict_target(&b, &ctrl_shift(Key::K)), Some(a.clone()));
+    assert_eq!(km.conflict_target(&a, &ctrl_shift(Key::K)), None);
+    assert_eq!(km.conflict_target(&b, &ctrl_shift(Key::U)), None);
+
+    // Tauschen nimmt sie dem anderen weg, bei Aktion wie bei Plug-in.
+    let mut t = km.clone();
+    t.swap_target(&b, 0, ctrl(Key::S));
+    assert_eq!(t.plugin_bindings(CMD_B), [ctrl(Key::S)]);
+    assert!(!t.bindings(Action::Save).contains(&ctrl(Key::S)));
+    let mut t = km.clone();
+    t.swap(Action::Save, 0, ctrl_shift(Key::K));
+    assert!(t.plugin_bindings(CMD_A).is_empty());
+    assert_eq!(t.bindings(Action::Save), [ctrl_shift(Key::K)]);
+    // Zurücksetzen einer Aktion nimmt dem Plug-in die Voreinstellung weg, nicht umgekehrt.
+    let mut t = km.clone();
+    t.swap_target(&a, 0, ctrl(Key::S));
+    t.reset(Action::Save);
+    assert!(t.plugin_bindings(CMD_A).is_empty());
+    assert_eq!(t.bindings(Action::Save), [ctrl(Key::S)]);
+    // Eine Taste gehört nach jeder Änderung höchstens einem Ziel.
+    for &x in Action::ALL {
+        for bd in t.bindings(x) {
+            assert_eq!(t.conflict_target(&Target::Builtin(x), bd), None, "{x:?}");
+        }
+    }
+}
+
+#[test]
+fn hand_edited_tie_goes_to_the_builtin_and_is_reported() {
+    let (km, notes) = Keymap::from_overrides(&overrides(&[
+        (CMD_A, &["Strg+S"]),
+        (CMD_B, &["Strg+Umschalt+K", "Tab"]),
+    ]));
+    assert!(km.plugin_bindings(CMD_A).is_empty());
+    assert!(km.bindings(Action::Save).contains(&ctrl(Key::S)));
+    // Strg+S (belegt) und Tab (fest) werden gemeldet, Strg+Umschalt+K bleibt.
+    assert_eq!(km.plugin_bindings(CMD_B), [ctrl_shift(Key::K)]);
+    let all = notes.join("\n");
+    assert_eq!(notes.len(), 2, "{all}");
+    assert!(all.contains(CMD_A) && all.contains("Strg+S"), "{all}");
+    assert!(all.contains(CMD_B), "{all}");
+    // Zwei Plug-ins mit derselben Taste in der Datei: das erste (nach Id) behält sie.
+    let (km, notes) = Keymap::from_overrides(&overrides(&[
+        (CMD_A, &["Strg+Umschalt+K"]),
+        (CMD_B, &["Strg+Umschalt+K"]),
+    ]));
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
+    assert!(km.plugin_bindings(CMD_B).is_empty());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+// ---- Auslösen --------------------------------------------------------------------------------
+
+#[test]
+fn key_runs_plugin_command() {
+    let mut km = Keymap::defaults();
+    km.set_plugin_commands(&cmds(&[(CMD_A, Some(ctrl_shift(Key::K)))]));
+    let k = KeyChord {
+        key: Key::K,
+        ctrl: true,
+        shift: true,
+        alt: false,
+    };
+    assert_eq!(
+        km.target_for_key(Area::Model, &k),
+        Some(Target::Plugin(CMD_A.to_string()))
+    );
+    // Ein Bild: die Taste löst den Befehl aus und wird verbraucht.
+    let other = press(Key::F9, Modifiers::NONE);
+    let mut events = vec![press(Key::K, CTRL_SHIFT), other.clone()];
+    let out = dispatch::pressed_plugin_in(&mut events, false, &km);
+    assert_eq!(out, [CMD_A.to_string()]);
+    assert_eq!(events, [other]);
+    // Jede Taste höchstens einmal je Bild, auch mit Wiederholungen.
+    let mut events = vec![press(Key::K, CTRL_SHIFT), press(Key::K, CTRL_SHIFT)];
+    assert_eq!(
+        dispatch::pressed_plugin_in(&mut events, false, &km).len(),
+        1
+    );
+
+    // Die Aktionen gehen vor: ihre Tasten löst der Befehlsweg nicht aus und verbraucht sie nicht.
+    let mut events = vec![press(Key::S, Modifiers::COMMAND)];
+    assert!(dispatch::pressed_plugin_in(&mut events, false, &km).is_empty());
+    assert_eq!(events.len(), 1);
+
+    // Fehlt das Plug-in (Belegung nur gespeichert): nichts läuft, die Taste bleibt unverbraucht.
+    let (mut gone, _) = Keymap::from_overrides(&overrides(&[(CMD_A, &["Strg+Umschalt+K"])]));
+    gone.set_plugin_commands(&[]);
+    let mut events = vec![press(Key::K, CTRL_SHIFT)];
+    assert!(dispatch::pressed_plugin_in(&mut events, false, &gone).is_empty());
+    assert_eq!(events.len(), 1);
+    assert_eq!(gone.target_for_key(Area::Model, &k), None);
+}
+
+// ---- Mit dem ganzen Programm -----------------------------------------------------------------
+
+fn places(name: &str) -> Places {
+    let root = common::temp_root(&format!("planora-keymap-plugins-{name}"));
+    let p = Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    };
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    plugin_places::install(&p, &pkg, None).unwrap();
+    p
+}
+
+struct Rig {
+    ctx: egui::Context,
+    app: PlanoraApp,
+    time: f64,
+    seen: Vec<common::Seen>,
+}
+
+impl Rig {
+    fn new(name: &str, config: Config) -> Rig {
+        let mut ws = Workspace::new(None, config);
+        let cfg = common::temp_root(&format!("planora-keymap-plugins-cfg-{name}"));
+        std::fs::create_dir_all(&cfg).unwrap();
+        ws.config_path = cfg.join("config.json");
+        ws.plugins = Plugins::new(places(name), &ws.config);
+        ws.plugins.host.set_language("de");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        theme::apply(&ctx, true);
+        PlanoraApp::setup_context(&ctx);
+        let mut rig = Rig {
+            ctx,
+            app: PlanoraApp::for_tests(ws),
+            time: 0.0,
+            seen: Vec::new(),
+        };
+        let start = Instant::now();
+        while !rig.running() {
+            rig.frame(vec![], Modifiers::NONE);
+            assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        rig.settle();
+        rig
+    }
+
+    fn running(&mut self) -> bool {
+        self.app
+            .ws_mut()
+            .plugins
+            .host
+            .entries()
+            .iter()
+            .any(|e| e.id == HALLO && e.state == EntryState::Running)
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..4 {
+            self.frame(vec![], Modifiers::NONE);
+        }
+    }
+
+    fn frame(&mut self, events: Vec<Event>, modifiers: Modifiers) {
+        self.time += 1.0 / 60.0;
+        let mut all = vec![Event::ModifiersChanged(modifiers)];
+        all.extend(events);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            time: Some(self.time),
+            events: all,
+            ..Default::default()
+        };
+        let mut f = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        self.seen = common::collect_seen(&out.shapes);
+        out.drop_without_applying_deltas();
+    }
+
+    fn sees(&self, text: &str) -> bool {
+        self.seen.iter().any(|s| s.text == text)
+    }
+
+    fn texts(&self) -> Vec<&str> {
+        self.seen.iter().map(|s| s.text.as_str()).collect()
+    }
+}
+
+#[test]
+fn plugin_key_opens_the_dialog_of_the_command() {
+    let config = Config {
+        keys: overrides(&[(HALLO_CMD, &["Strg+Umschalt+H"])]),
+        ..Config::default()
+    };
+    let mut r = Rig::new("taste", config);
+    assert!(r.app.ws_mut().plugins.dialogs.is_empty());
+    assert!(r.app.ws_mut().keymap.is_plugin_registered(HALLO_CMD));
+    assert_eq!(
+        r.app.ws_mut().keymap.plugin_bindings(HALLO_CMD),
+        [ctrl_shift(Key::H)]
+    );
+    r.frame(vec![press(Key::H, CTRL_SHIFT)], CTRL_SHIFT);
+    r.settle();
+    assert!(
+        r.app
+            .ws_mut()
+            .plugins
+            .dialogs
+            .iter()
+            .any(|d| d.plugin == HALLO),
+        "der Befehl lief nicht"
+    );
+}
+
+#[test]
+fn settings_group_per_plugin() {
+    let config = Config {
+        keys: overrides(&[
+            (HALLO_CMD, &["Strg+Umschalt+H"]),
+            (CMD_A, &["Strg+Umschalt+K"]),
+        ]),
+        ..Config::default()
+    };
+    let mut r = Rig::new("gruppe", config);
+    // Einstellungen öffnen (wie die Tests der Tastenkürzel).
+    r.app.windows_mut().2.open(false);
+    r.settle();
+    let ws = r.app.ws_mut();
+    let name = ws.plugins.plugin_name(HALLO);
+    let label = ws
+        .plugins
+        .host
+        .commands()
+        .into_iter()
+        .find(|c| c.full_id == HALLO_CMD)
+        .unwrap()
+        .label;
+    assert_ne!(name, HALLO, "der Anzeigename fehlt");
+    // Die Gruppe trägt den Namen des Plug-ins, der Befehl seine übersetzte Beschriftung.
+    r.app.windows_mut().2.keys_mut().filter = label.clone();
+    r.settle();
+    assert!(r.sees(&name), "{:?}", r.texts());
+    assert!(r.sees(&label), "{:?}", r.texts());
+    assert!(r.sees(&planora_app::keymap::text::binding_text(&ctrl_shift(
+        Key::H
+    ))));
+    // Das Fenster passt auf den Bildschirm.
+    let window = r.app.windows_mut().2.last_rect.unwrap();
+    assert!(
+        Rect::from_min_size(Pos2::ZERO, SIZE).contains_rect(window),
+        "{window:?}"
+    );
+    // Ein Plug-in, das nicht läuft, aber gespeicherte Belegungen hat: die volle Id statt der
+    // Beschriftung.
+    r.app.windows_mut().2.keys_mut().filter = CMD_A.to_string();
+    r.settle();
+    assert!(r.sees(CMD_A), "{:?}", r.texts());
+}
+
+impl Rig {
+    fn click_text(&mut self, text: &str) {
+        let p = self
+            .seen
+            .iter()
+            .find(|s| s.text == text)
+            .unwrap_or_else(|| panic!("„{text}“ fehlt: {:?}", self.texts()))
+            .rect
+            .center();
+        let button = |pressed| Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(p)], Modifiers::NONE);
+        self.frame(vec![button(true)], Modifiers::NONE);
+        self.frame(vec![button(false)], Modifiers::NONE);
+        self.settle();
+    }
+}
+
+#[test]
+fn settings_assign_plugin_key_with_conflict_and_swap() {
+    use planora_app::keymap::settings_ui::{add, change, conflict_text_named, swap};
+    let mut r = Rig::new("belegen", Config::default());
+    r.app.windows_mut().2.open(false);
+    r.settle();
+    let label = r
+        .app
+        .ws_mut()
+        .plugins
+        .host
+        .commands()
+        .into_iter()
+        .find(|c| c.full_id == HALLO_CMD)
+        .unwrap()
+        .label;
+    r.app.windows_mut().2.keys_mut().filter = label.clone();
+    r.settle();
+    // Ohne Vorschlag und ohne gespeicherte Belegung: „Hinzufügen“, Taste drücken.
+    r.click_text(&add());
+    assert!(r.app.windows_mut().2.keys_mut().plugin_capturing.is_some());
+    r.frame(vec![press(Key::J, CTRL_SHIFT)], CTRL_SHIFT);
+    r.settle();
+    assert_eq!(
+        r.app.ws_mut().keymap.plugin_bindings(HALLO_CMD),
+        [ctrl_shift(Key::J)]
+    );
+    // Gespeichert unter der vollen Id.
+    let path = r.app.ws_mut().config_path.clone();
+    assert_eq!(
+        Config::load_from(&path).keys,
+        overrides(&[(HALLO_CMD, &["Strg+Umschalt+J"])])
+    );
+    // Eine Taste einer Aktion: Rückfrage, Tauschen nimmt sie der Aktion weg.
+    r.click_text(&change());
+    r.frame(vec![press(Key::S, Modifiers::COMMAND)], Modifiers::COMMAND);
+    r.settle();
+    assert_eq!(
+        r.app.ws_mut().keymap.plugin_bindings(HALLO_CMD),
+        [ctrl_shift(Key::J)]
+    );
+    let want = conflict_text_named(&ctrl(Key::S), &Action::Save.label());
+    assert!(r.sees(&want), "{:?}", r.texts());
+    r.click_text(&swap());
+    assert_eq!(
+        r.app.ws_mut().keymap.plugin_bindings(HALLO_CMD),
+        [ctrl(Key::S)]
+    );
+    assert!(r.app.ws_mut().keymap.bindings(Action::Save).is_empty());
+}
+
+/// Wächter: Eine Id mit mindestens zwei Punkten gilt als Plug-in-Befehl
+/// (`<plug-in-id>.<befehl>`, die Plug-in-Id hat selbst mindestens einen Punkt). Damit eine
+/// Belegung einer eingebauten Aktion nie als Plug-in-Befehl gelesen wird, hat jede eingebaute
+/// Id genau einen Punkt.
+#[test]
+fn builtin_action_ids_have_exactly_one_dot() {
+    for &a in Action::ALL {
+        let id = a.id();
+        assert_eq!(id.matches('.').count(), 1, "{id}");
+        assert!(!Keymap::is_plugin_id(id), "{id}");
+    }
+    assert!(Keymap::is_plugin_id(HALLO_CMD));
+    assert!(Keymap::is_plugin_id(CMD_A));
+}

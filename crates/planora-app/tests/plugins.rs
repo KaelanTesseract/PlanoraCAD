@@ -234,7 +234,16 @@ fn menu_lists_plugin_command() {
     );
     let seen = menue_klick(&mut ws, &ctx, &mut shell, &seen, "Zusatzmodule", &mut got);
     assert!(find(&seen, "Verwalten …").is_some(), "{}", join(&seen));
-    assert!(find(&seen, "Hallo sagen").is_some(), "{}", join(&seen));
+    // Mehrere Befehle eines Plug-ins stehen in einem Untermenü mit seinem Namen.
+    let seen = menue_klick(&mut ws, &ctx, &mut shell, &seen, "Beispiel-Hallo", &mut got);
+    for text in [
+        "Hallo sagen",
+        "Hallo zählen",
+        "Text importieren",
+        "Profil lesen",
+    ] {
+        assert!(find(&seen, text).is_some(), "„{text}“: {}", join(&seen));
+    }
 
     // Der Befehl läuft: das Beispiel öffnet seinen Dialog.
     menue_klick(&mut ws, &ctx, &mut shell, &seen, "Hallo sagen", &mut got);
@@ -435,6 +444,8 @@ fn late_net_result_dropped() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
         },
     );
     let (mut ws, ctx) = arbeitsbereich("netz-spaet", &["test-faelle"], config);

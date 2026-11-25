@@ -66,7 +66,7 @@ fn laden(name: &str) -> (Manifest, Package) {
 
 fn info(sprache: &str) -> HostInfo {
     HostInfo {
-        api_version: "0.1".into(),
+        api_version: "0.2".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
     }
@@ -277,14 +277,14 @@ fn sources_match_packages() {
 fn api_version_mismatch() {
     let engine = Engine::new().unwrap();
     let (mut m, p) = laden("beispiel-hallo");
-    m.api = "0.2".into();
+    m.api = "0.3".into();
     let Err(PluginError::Load(text)) =
         engine.instantiate(&m, &p.wasm, &p.languages, Box::new(FakeHost::default()))
     else {
         panic!("Load erwartet");
     };
     assert!(
-        text.contains("braucht PlanoraCAD-Schnittstelle 0.2"),
+        text.contains("braucht PlanoraCAD-Schnittstelle 0.3"),
         "{text}"
     );
 }

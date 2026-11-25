@@ -1,0 +1,713 @@
+//! Plug-in-Abschnitte im laufenden Programm (Plug-ins Etappe 2, Task 4): die Dienste
+//! `document.*` für die Plug-ins, ein Rückgängig-Schritt je `commit`, Ereignisse an die Plug-ins
+//! (Öffnen, Tab-Wechsel, Rückgängig, Schließen), Umstellen älterer Daten beim Öffnen und die
+//! Daten fehlender Plug-ins (Hinweis, grauer Baumknoten, „Daten entfernen …“).
+//!
+//! **Vermittler.** Der Host ruft [`HostServices`] synchron aus einem Aufruf des Plug-ins heraus,
+//! während der Arbeitsbereich mit `ws.plugins.host` belegt ist; an die Tabs kommen die Dienste
+//! dann nicht heran. Darum teilen sich [`PluginDocument`] (beim Arbeitsbereich) und
+//! [`DocServices`] (beim Host) einen kleinen Stand hinter einem `Mutex`:
+//!
+//! * [`publish`] legt vor jedem Aufruf der Plug-ins den aktiven Tab hinein: seine Kennung, seine
+//!   Abschnitte (nur `Arc`-Kopien), die noch umzustellenden und ob er sich gerade ändern lässt.
+//!   `document_get` liest daraus, in einer Transaktion samt deren Änderung.
+//! * `begin` merkt sich je Plug-in den Tab und den fertigen Namen des Schritts (vom Host während
+//!   des Aufrufs übersetzt), `set`/`remove` die Änderung (geprüft wie im Dokument: beschädigt, nur
+//!   lesbar, Grenzen). `commit` prüft, dass derselbe Tab noch aktiv ist, legt die Änderung als
+//!   fertigen Schritt ab und trägt sie in den Stand ein (ein weiteres `get` im selben Aufruf sieht
+//!   sie).
+//! * [`apply_commits`] nimmt die fertigen Schritte gleich nach dem Aufruf heraus und macht aus
+//!   jedem genau einen Rückgängig-Schritt im Tab aus `begin`.
+//!
+//! Der `Mutex` wird nie über einen Aufruf des Plug-ins hinweg gehalten, und der Stand kennt weder
+//! egui noch die Tabs selbst.
+//!
+//! **Umstellung ausstehend.** Läuft ein Plug-in beim Öffnen nicht (lädt, aus, ausgefallen), wird
+//! sein Abschnitt mit älterem Schema vorgemerkt ([`crate::workspace::DocTab`]: `plugin_pending`):
+//! gesperrt wie „nur lesbar“, `get()` liefert `none` (die alten Bytes hätten ein Schema, das das
+//! Plug-in nicht mehr erwartet). Sobald es läuft, stellt [`sync`] um.
+
+use crate::workspace::{Prompt, Workspace};
+use planora_feature::{
+    MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData, Snapshot,
+};
+use planora_i18n::tr;
+use planora_plugin_host::manifest::Right;
+use planora_plugin_host::runtime::{DocumentEvent, Profile, Section, SketchInfo};
+use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Die Abschnitte eines Dokuments (Kennung → Abschnitt).
+type Sections = BTreeMap<String, Arc<PluginSection>>;
+
+/// Der aktive Tab, wie ihn die Plug-ins sehen.
+struct Active {
+    tab: u64,
+    sections: Sections,
+    /// Abschnitte, deren Umstellung aussteht (gesperrt, `get()` = none).
+    pending: BTreeSet<String>,
+    /// Warum sich der Tab gerade nicht ändern lässt (alte Version, offene Skizze, …).
+    blocked: Option<String>,
+}
+
+/// Eine offene Transaktion eines Plug-ins.
+struct Open {
+    tab: u64,
+    label: String,
+    /// `None`: noch nichts geändert; `Some(None)`: entfernen; `Some(Some(s))`: setzen.
+    change: Option<Option<PluginSection>>,
+}
+
+/// Ein übernommenes `commit`, das der Arbeitsbereich als Schritt anlegt.
+struct Commit {
+    tab: u64,
+    plugin: String,
+    label: String,
+    section: Option<PluginSection>,
+}
+
+#[derive(Default)]
+struct Bridge {
+    active: Option<Active>,
+    open: BTreeMap<String, Open>,
+    done: Vec<Commit>,
+    /// Die Skizzen des aktiven Tabs für `model.*` ([`crate::plugin_model`]).
+    model: crate::plugin_model::ModelCache,
+}
+
+fn lock(b: &Mutex<Bridge>) -> MutexGuard<'_, Bridge> {
+    // Ein Panik-Abbruch mitten in einem Dienst lässt den Stand gültig (nur Kopien und Listen).
+    b.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Arbeitet auf dem Modell-Speicher (nie über einen Aufruf eines Plug-ins hinweg).
+pub(crate) fn with_model<T>(
+    doc: &PluginDocument,
+    f: impl FnOnce(&mut crate::plugin_model::ModelCache) -> T,
+) -> T {
+    f(&mut lock(&doc.shared).model)
+}
+
+/// Der Teil des Arbeitsbereichs: gemeinsamer Stand mit den Diensten, wartende Ereignisse und der
+/// zuletzt gemeldete Tab (für `switched`).
+#[derive(Default)]
+pub struct PluginDocument {
+    shared: Arc<Mutex<Bridge>>,
+    events: Vec<DocumentEvent>,
+    seen_tab: Option<u64>,
+    /// Zwischenspeicher der Baumknoten je (Tab, Plug-in) ([`crate::plugin_tree`]).
+    pub tree: crate::plugin_tree::PluginTree,
+    /// Griffe aus dem Datei-Dialog und freigegebene Ordner ([`crate::plugin_files`]), geteilt mit
+    /// den Diensten.
+    pub files: crate::plugin_files::FilesShared,
+}
+
+impl PluginDocument {
+    /// Die Dienste für [`PluginHost::set_services`]; sie teilen den Stand mit diesem Objekt.
+    pub fn services(&self) -> DocServices {
+        DocServices {
+            shared: self.shared.clone(),
+            files: self.files.clone(),
+        }
+    }
+
+    /// Für Prüfungen: eine kleinere Punktgrenze für `model.profiles` (Vorgabe
+    /// [`crate::plugin_model::MAX_PROFILE_POINTS`]).
+    #[doc(hidden)]
+    pub fn set_model_point_limit(&self, n: usize) {
+        lock(&self.shared).model.set_point_limit(n);
+    }
+
+    /// Merkt ein Ereignis für alle laufenden Plug-ins (`opened`, `closed`); zugestellt wird es in
+    /// [`sync`].
+    pub fn queue(&mut self, e: DocumentEvent) {
+        self.events.push(e);
+    }
+}
+
+/// Die Dienste des Programms für die Plug-ins (beim Host).
+pub struct DocServices {
+    shared: Arc<Mutex<Bridge>>,
+    files: crate::plugin_files::FilesShared,
+}
+
+/// Der Abschnitt als Wert für das Plug-in; ein beschädigter ist keiner.
+fn as_section(s: &PluginSection) -> Option<Section> {
+    match &s.data {
+        SectionData::Loaded { bytes, .. } => Some(Section {
+            schema: s.schema,
+            bytes: bytes.to_vec(),
+        }),
+        SectionData::Damaged { .. } => None,
+    }
+}
+
+/// Länge eines geladenen Abschnitts; ein beschädigter zählt nicht (wie
+/// `planora_feature::Document::set_plugin_section`).
+fn loaded_len(s: &PluginSection) -> u64 {
+    match &s.data {
+        SectionData::Loaded { bytes, .. } => bytes.len() as u64,
+        SectionData::Damaged { .. } => 0,
+    }
+}
+
+/// Summe der anderen Abschnitte wie bei [`planora_feature::Document::set_plugin_section`]
+/// (nur geladene zählen; die Größe eines beschädigten ist nicht vertrauenswürdig). Passt ein
+/// Abschnitt von `id` mit `len` Bytes dazu?
+fn fits(sections: &Sections, id: &str, len: u64) -> Result<(), String> {
+    if len > MAX_SECTION_BYTES {
+        return Err(tr!("feature-plugin-section-too-big", id = id.to_string()));
+    }
+    let others: u64 = sections
+        .iter()
+        .filter(|(k, _)| k.as_str() != id)
+        .map(|(_, v)| loaded_len(v))
+        .sum();
+    if others.saturating_add(len) > MAX_SECTIONS_TOTAL_BYTES {
+        return Err(tr!("feature-plugin-total-too-big"));
+    }
+    Ok(())
+}
+
+impl Bridge {
+    /// Die offene Transaktion von `plugin`.
+    fn open_mut(&mut self, plugin: &str) -> Result<&mut Open, String> {
+        self.open
+            .get_mut(plugin)
+            .ok_or_else(|| tr!("plugin-transaction-not-open"))
+    }
+
+    /// Darf `plugin` seinen Abschnitt im aktiven Tab ändern? Nein, wenn die Umstellung aussteht
+    /// oder er beschädigt oder nur lesbar ist.
+    fn writable(&self, plugin: &str) -> Result<(), String> {
+        let Some(active) = &self.active else {
+            return Ok(());
+        };
+        if active.pending.contains(plugin) {
+            return Err(tr!("plugin-doc-upgrade-pending", name = plugin.to_string()));
+        }
+        let Some(s) = active.sections.get(plugin) else {
+            return Ok(());
+        };
+        if matches!(s.data, SectionData::Damaged { .. }) {
+            Err(tr!("plugin-doc-damaged", name = plugin.to_string()))
+        } else if s.read_only {
+            Err(tr!("plugin-doc-read-only"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl HostServices for DocServices {
+    /// `fs-folder` ([`crate::plugin_files`]) und `model-read` ([`crate::plugin_model`]) setzt das
+    /// Programm um; `model-write` nicht.
+    fn offers(&self, right: Right) -> bool {
+        matches!(right, Right::FsFolder | Right::ModelRead)
+    }
+
+    fn model_sketches(&mut self, _plugin: &str) -> Result<Vec<SketchInfo>, String> {
+        lock(&self.shared).model.sketches()
+    }
+
+    fn model_profiles(&mut self, _plugin: &str, sketch: u64) -> Result<Vec<Profile>, String> {
+        lock(&self.shared).model.profiles(sketch)
+    }
+
+    fn document_get(&mut self, plugin: &str) -> Option<Section> {
+        let b = lock(&self.shared);
+        let active = b.active.as_ref()?;
+        if let Some(open) = b.open.get(plugin)
+            && open.tab == active.tab
+            && let Some(change) = &open.change
+        {
+            return change.as_ref().and_then(as_section);
+        }
+        if active.pending.contains(plugin) {
+            return None;
+        }
+        active.sections.get(plugin).and_then(|s| as_section(s))
+    }
+
+    fn document_begin(
+        &mut self,
+        plugin: &str,
+        _label_key: &str,
+        label: &str,
+    ) -> Result<(), String> {
+        let mut b = lock(&self.shared);
+        if b.open.contains_key(plugin) {
+            return Err(tr!("plugin-transaction-open"));
+        }
+        let Some(active) = &b.active else {
+            return Err(tr!("plugin-doc-none"));
+        };
+        if let Some(why) = &active.blocked {
+            return Err(why.clone());
+        }
+        let tab = active.tab;
+        b.open.insert(
+            plugin.to_string(),
+            Open {
+                tab,
+                label: label.to_string(),
+                change: None,
+            },
+        );
+        Ok(())
+    }
+
+    fn document_set(&mut self, plugin: &str, section: Section) -> Result<(), String> {
+        let mut b = lock(&self.shared);
+        b.open_mut(plugin)?;
+        b.writable(plugin)?;
+        if let Some(active) = &b.active {
+            fits(&active.sections, plugin, section.bytes.len() as u64)?;
+        }
+        let s = PluginSection::new(section.schema, section.bytes);
+        b.open_mut(plugin)?.change = Some(Some(s));
+        Ok(())
+    }
+
+    fn document_remove(&mut self, plugin: &str) -> Result<(), String> {
+        let mut b = lock(&self.shared);
+        b.open_mut(plugin)?;
+        b.writable(plugin)?;
+        b.open_mut(plugin)?.change = Some(None);
+        Ok(())
+    }
+
+    fn document_commit(&mut self, plugin: &str) -> Result<(), String> {
+        let mut b = lock(&self.shared);
+        let open = b
+            .open
+            .remove(plugin)
+            .ok_or_else(|| tr!("plugin-transaction-not-open"))?;
+        let Some(active) = b.active.as_mut().filter(|a| a.tab == open.tab) else {
+            // Tab gewechselt oder geschlossen: nichts wird geändert (Spec).
+            return Err(tr!("plugin-doc-tab-changed"));
+        };
+        if let Some(why) = &active.blocked {
+            return Err(why.clone());
+        }
+        let Some(section) = open.change else {
+            return Ok(());
+        };
+        match &section {
+            Some(s) => active
+                .sections
+                .insert(plugin.to_string(), Arc::new(s.clone())),
+            None => active.sections.remove(plugin),
+        };
+        b.done.push(Commit {
+            tab: open.tab,
+            plugin: plugin.to_string(),
+            label: open.label,
+            section,
+        });
+        Ok(())
+    }
+
+    fn document_rollback(&mut self, plugin: &str) {
+        lock(&self.shared).open.remove(plugin);
+    }
+
+    fn files_read(&mut self, plugin: &str, handle: u64) -> Result<Vec<u8>, String> {
+        self.files.read(plugin, handle)
+    }
+
+    fn files_write(&mut self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.files.write(plugin, handle, bytes)
+    }
+
+    fn folder_list(&mut self, plugin: &str, rel: &str) -> Result<Vec<String>, String> {
+        self.files.folder_list(plugin, rel)
+    }
+
+    fn folder_read(&mut self, plugin: &str, rel: &str) -> Result<Vec<u8>, String> {
+        self.files.folder_read(plugin, rel)
+    }
+
+    fn folder_write(&mut self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.files.folder_write(plugin, rel, bytes)
+    }
+}
+
+/// Legt den aktiven Tab für die Dienste bereit (vor jedem Aufruf der Plug-ins und nach jedem
+/// Wechsel des Tabs). Offene Transaktionen bleiben; ihr `commit` scheitert, wenn ihr Tab nicht
+/// mehr der aktive ist.
+pub fn publish(ws: &mut Workspace) {
+    let tab = ws.active_tab();
+    let active = Active {
+        tab: tab.id,
+        sections: tab.state.document.plugin_sections().clone(),
+        pending: tab.plugin_pending.clone(),
+        blocked: tab.plugin_block(),
+    };
+    let wanted = crate::plugin_model::wanted(&ws.plugins.host);
+    let mut b = lock(&ws.plugins.document.shared);
+    b.active = Some(active);
+    // Das Modell nur abgleichen, wenn ein laufendes Plug-in `model-read` verlangt.
+    if wanted {
+        b.model.refresh(tab.id, &tab.state.document);
+    } else {
+        b.model.clear();
+    }
+}
+
+/// Macht aus jedem übernommenen `commit` genau einen Rückgängig-Schritt im Tab aus `begin`,
+/// benannt mit dem Namen aus `begin` (während des Aufrufs übersetzt). Ist der Tab inzwischen
+/// fort, entfällt der Schritt; scheitert er, steht der Grund in der Statuszeile des Tabs.
+pub fn apply_commits(ws: &mut Workspace) {
+    let done = std::mem::take(&mut lock(&ws.plugins.document.shared).done);
+    if done.is_empty() {
+        return;
+    }
+    for c in done {
+        let Some(i) = ws.tab_index(c.tab) else {
+            continue;
+        };
+        let tab = &mut ws.tabs[i];
+        if let Err(e) = tab.apply_plugin_change(&c.plugin, c.section, c.label, false) {
+            tab.state.message = Some(e);
+        }
+        // Der Baum hängt vom Abschnitt ab: neu abfragen.
+        ws.plugins.document.tree.invalidate(c.tab, &c.plugin);
+    }
+    publish(ws);
+}
+
+/// Führt einen Befehl eines Plug-ins aus (wie das Menü „Zusatzmodule“): vorher den aktiven Tab
+/// bereitlegen, danach die Schritte anlegen.
+pub fn run_command(ws: &mut Workspace, plugin: &str, command: &str) {
+    publish(ws);
+    ws.plugins.host.run_command(plugin, command);
+    apply_commits(ws);
+}
+
+/// Läuft das Plug-in?
+fn is_running(host: &PluginHost, id: &str) -> bool {
+    host.entries()
+        .iter()
+        .any(|e| e.id == id && e.state == EntryState::Running)
+}
+
+/// Die Kennungen der laufenden Plug-ins.
+fn running(host: &PluginHost) -> Vec<String> {
+    host.entries()
+        .iter()
+        .filter(|e| e.state == EntryState::Running)
+        .map(|e| e.id.clone())
+        .collect()
+}
+
+/// Ein Durchgang je Bild (vor und nach [`crate::plugins::Plugins::frame`]): Schritte anlegen,
+/// ausstehende Umstellungen nachholen, den aktiven Tab bereitlegen, Ereignisse zustellen
+/// (`opened`/`closed` und `switched` an alle laufenden Plug-ins, `changed-by-undo` an das
+/// betroffene, wenn es läuft), die Baumknoten des aktiven Tabs auffrischen und einen Wunsch
+/// „Daten entfernen …“ zur Rückfrage machen.
+pub fn sync(ws: &mut Workspace) {
+    apply_commits(ws);
+    upgrade_pending(ws);
+    publish(ws);
+    let active = ws.active_tab().id;
+    let mut events = std::mem::take(&mut ws.plugins.document.events);
+    let seen = ws.plugins.document.seen_tab.replace(active);
+    // Öffnen und Schließen wechseln den Tab mit; dann zählt nur ihr eigenes Ereignis.
+    if events.is_empty() && seen.is_some_and(|t| t != active) {
+        events.push(DocumentEvent::Switched);
+    }
+    if !events.is_empty() {
+        // Öffnen, Schließen, Wechsel: die Plug-ins lesen das Dokument neu, ihr Baum auch.
+        ws.plugins.document.tree.invalidate_tab(active);
+        let ids = running(&ws.plugins.host);
+        for e in events {
+            for id in &ids {
+                ws.plugins.host.deliver_document_event(id, e);
+            }
+        }
+    }
+    let mut undone = Vec::new();
+    for t in &mut ws.tabs {
+        for id in std::mem::take(&mut t.plugin_undone) {
+            ws.plugins.document.tree.invalidate(t.id, &id);
+            undone.push(id);
+        }
+    }
+    for id in undone {
+        if is_running(&ws.plugins.host, &id) {
+            ws.plugins
+                .host
+                .deliver_document_event(&id, DocumentEvent::ChangedByUndo);
+        }
+    }
+    crate::plugin_tree::deliver(ws);
+    crate::plugin_tree::refresh(ws);
+    take_removal_request(ws);
+}
+
+/// Das Schema der Dokument-Daten eines installierten Plug-ins (`document-schema`).
+fn target_schema(entry: &PluginEntry) -> Option<u32> {
+    entry
+        .active
+        .or(Some(0))
+        .and_then(|a| entry.found.get(a))
+        .and_then(|f| f.manifest.document_schema)
+}
+
+/// Das installierte Plug-in `id`.
+pub(crate) fn installed_entry<'a>(host: &'a PluginHost, id: &str) -> Option<&'a PluginEntry> {
+    host.entries()
+        .iter()
+        .find(|e| e.id == id && !e.found.is_empty())
+}
+
+/// Lässt das laufende Plug-in `id` den Abschnitt `section` auf `target` umstellen und prüft das
+/// Ergebnis gegen die Grenzen neben den übrigen Abschnitten `sections`.
+fn upgrade(
+    host: &mut PluginHost,
+    id: &str,
+    section: &PluginSection,
+    target: u32,
+    sections: &Sections,
+) -> Result<PluginSection, String> {
+    let SectionData::Loaded { bytes, .. } = &section.data else {
+        return Err(tr!("plugin-doc-damaged", name = id.to_string()));
+    };
+    let new = host.upgrade_section(id, section.schema, bytes.to_vec())?;
+    fits(sections, id, new.len() as u64)?;
+    Ok(PluginSection::new(target, new))
+}
+
+/// Holt ausstehende Umstellungen in allen Tabs nach, sobald ihr Plug-in läuft. Steht der Tab noch
+/// auf dem Stand beim Öffnen, wird dieser ersetzt (Dokument gilt als geändert), sonst entsteht ein
+/// eigener Rückgängig-Schritt; danach bekommt das Plug-in `changed-by-undo`. Scheitert das
+/// Umstellen, bleibt der Abschnitt nur lesbar (Hinweis in der Statuszeile). Lässt sich der Tab
+/// gerade nicht ändern (offene Skizze, …), wird es später versucht.
+fn upgrade_pending(ws: &mut Workspace) {
+    for i in 0..ws.tabs.len() {
+        let ids: Vec<String> = ws.tabs[i].plugin_pending.iter().cloned().collect();
+        for id in ids {
+            if !is_running(&ws.plugins.host, &id) || ws.tabs[i].plugin_upgrade_waits() {
+                continue;
+            }
+            let tab = &mut ws.tabs[i];
+            tab.plugin_pending.remove(&id);
+            let Some(entry) = installed_entry(&ws.plugins.host, &id) else {
+                continue;
+            };
+            let name = crate::plugins::entry_name(entry);
+            let target = target_schema(entry);
+            let sections = tab.state.document.plugin_sections().clone();
+            let Some(section) = sections.get(&id).cloned() else {
+                continue;
+            };
+            let Some(target) = target.filter(|t| section.schema < *t) else {
+                continue;
+            };
+            let result = upgrade(&mut ws.plugins.host, &id, &section, target, &sections);
+            let tab = &mut ws.tabs[i];
+            let label = tr!("plugin-doc-upgraded", name = name.clone());
+            match result.and_then(|new| tab.apply_plugin_upgrade(&id, new, label)) {
+                Ok(()) => {
+                    tab.plugin_undone.insert(id);
+                }
+                Err(e) => {
+                    tab.state.message =
+                        Some(tr!("plugin-doc-upgrade-failed", name = name, error = e));
+                }
+            }
+        }
+    }
+}
+
+/// Ein Befehl am Knoten eines Plug-ins (Rechtsklick): Kennung im Plug-in und Beschriftung aus
+/// der Registrierung.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeCommand {
+    pub command: String,
+    pub label: String,
+}
+
+/// Eine Zeile eines Plug-ins im Modellbrowser: die Wurzel eines laufenden Plug-ins (sein
+/// Name), darunter seine Knoten aus `tree()` in Anzeigereihenfolge, und die grauen Knoten
+/// fehlender Plug-ins.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginTreeNode {
+    pub plugin: String,
+    /// Beschriftung der Zeile (bei einem fehlenden Plug-in „{id} (nicht installiert)“, bei
+    /// beschädigten Daten „{Name} (Daten beschädigt)“).
+    pub label: String,
+    /// Das Plug-in ist nicht installiert oder seine Daten sind beschädigt: grau, Rechtsklick
+    /// „Daten entfernen …“.
+    pub missing: bool,
+    /// Größe der Daten in Bytes (für die Rückfrage).
+    pub size: u64,
+    /// Wurzelknoten eines laufenden Plug-ins.
+    pub root: bool,
+    /// Kennung des Knotens im Plug-in (nur Knoten unter der Wurzel).
+    pub node: Option<String>,
+    /// Tiefe: Wurzel und graue Knoten 0, oberste Knoten des Plug-ins 1.
+    pub depth: u16,
+    /// Der Knoten hat Kinder (die folgenden Zeilen mit größerer Tiefe).
+    pub has_children: bool,
+    /// Symboldatei aus dem Paket des Plug-ins (`icons/`), sonst das Vorgabesymbol.
+    pub icon: Option<std::path::PathBuf>,
+    /// Auge: `Some(sichtbar)`, sonst kein Auge.
+    pub visible: Option<bool>,
+    /// Befehle des Knotens, die das Plug-in angemeldet hat.
+    pub commands: Vec<NodeCommand>,
+    /// Schlüssel für Auf- und Zuklappen (aus Plug-in und Knoten, vorab berechnet).
+    pub fold: u64,
+}
+
+/// Ist das Plug-in installiert (gleich ob es läuft)?
+fn installed(host: &PluginHost, id: &str) -> bool {
+    installed_entry(host, id).is_some()
+}
+
+/// Darf der Nutzer den Abschnitt `id` mit „Daten entfernen …“ entfernen? Ja, wenn das Plug-in
+/// fehlt oder die Daten beschädigt sind (dann kann auch das installierte Plug-in nichts mit
+/// ihnen anfangen).
+pub fn removable(host: &PluginHost, id: &str, s: &PluginSection) -> bool {
+    !installed(host, id) || matches!(s.data, SectionData::Damaged { .. })
+}
+
+/// Die grauen Knoten für die Abschnitte eines Dokuments: Daten fehlender Plug-ins und
+/// beschädigte Daten installierter.
+pub fn tree_nodes(host: &PluginHost, sections: &Sections) -> Vec<PluginTreeNode> {
+    sections
+        .iter()
+        .filter(|(id, s)| removable(host, id, s))
+        .map(|(id, s)| PluginTreeNode {
+            plugin: id.clone(),
+            label: match installed_entry(host, id) {
+                None => tr!("plugin-tree-missing", id = id.clone()),
+                Some(e) => tr!("plugin-tree-damaged", name = crate::plugins::entry_name(e)),
+            },
+            missing: true,
+            size: s.len(),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Rechtsklick „Daten entfernen …“ im Baum: Rückfrage mit Kennung und Größe (eine offene
+/// Rückfrage hat Vorrang; der Wunsch verfällt dann).
+fn take_removal_request(ws: &mut Workspace) {
+    let tab = ws.active_tab().id;
+    let Some(id) = ws.active_tab_mut().state.plugin_data_request.take() else {
+        return;
+    };
+    let Some(size) = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(&id)
+        .map(|s| s.len())
+    else {
+        return;
+    };
+    if ws.prompt.is_none() {
+        ws.prompt = Some(Prompt::RemovePluginData { tab, id, size });
+    }
+}
+
+/// Text der Rückfrage „Daten entfernen …“: Kennung und Größe.
+pub fn remove_data_text(id: &str, size: u64) -> String {
+    tr!(
+        "plugin-data-remove-ask",
+        id = id.to_string(),
+        size = crate::export_dialog::mb_text(size)
+    )
+}
+
+/// Entfernt nach der Rückfrage die Daten von `id` aus Tab `tab` (ein Rückgängig-Schritt; frühere
+/// Versionen behalten sie). Nur für ein fehlendes Plug-in oder beschädigte Daten: Ist das
+/// Plug-in inzwischen installiert und sind die Daten heil, geschieht nichts. Ein Fehler kommt in
+/// die Statuszeile.
+pub fn remove_data(ws: &mut Workspace, tab: u64, id: &str) {
+    let Some(i) = ws.tab_index(tab) else {
+        return;
+    };
+    let ok = ws.tabs[i]
+        .state
+        .document
+        .plugin_section(id)
+        .is_some_and(|s| removable(&ws.plugins.host, id, s));
+    if !ok {
+        return;
+    }
+    let label = tr!("plugin-data-remove-step", id = id.to_string());
+    let t = &mut ws.tabs[i];
+    if let Err(e) = t.apply_plugin_change(id, None, label, true) {
+        t.state.message = Some(e);
+    }
+    // Der Baum hängt vom Abschnitt ab: neu abfragen (wie in `apply_commits`).
+    ws.plugins.document.tree.invalidate(tab, id);
+    publish(ws);
+}
+
+/// Ergebnis von [`prepare_sections`].
+#[derive(Debug, Default)]
+pub struct Prepared {
+    /// Ein Abschnitt wurde umgestellt (das Dokument gilt dann als geändert).
+    pub upgraded: bool,
+    /// Abschnitte, deren Plug-in noch nicht läuft: Umstellung ausstehend.
+    pub pending: BTreeSet<String>,
+}
+
+/// Prüft die Abschnitte eines geladenen Stands, bevor daraus ein Tab mit Verlauf wird: Daten
+/// fehlender Plug-ins und beschädigte Daten bekommen einen Hinweis; ein älteres Schema stellt das
+/// laufende Plug-in um (`section-upgrade`); läuft es noch nicht, steht die Umstellung aus
+/// (gesperrt, Hinweis). Scheitert das Umstellen, wird das Ergebnis zu groß oder ist das Schema
+/// neuer als das des Plug-ins (`document-schema` im Manifest), wird der Abschnitt nur lesbar und
+/// bleibt unverändert.
+pub fn prepare_sections(
+    host: &mut PluginHost,
+    snapshot: &mut Snapshot,
+    notes: &mut Vec<String>,
+) -> Prepared {
+    let mut out = Prepared::default();
+    let ids: Vec<String> = snapshot.plugin_sections.keys().cloned().collect();
+    for id in ids {
+        let Some(entry) = installed_entry(host, &id) else {
+            notes.push(tr!("plugin-doc-missing", name = id.clone()));
+            continue;
+        };
+        let name = crate::plugins::entry_name(entry);
+        let target = target_schema(entry);
+        let running = entry.state == EntryState::Running;
+        let section = snapshot.plugin_sections[&id].clone();
+        if matches!(section.data, SectionData::Damaged { .. }) {
+            notes.push(tr!("plugin-doc-damaged", name = name));
+            continue;
+        }
+        let Some(target) = target else {
+            continue;
+        };
+        let note = if section.schema > target {
+            tr!("plugin-doc-newer", name = name)
+        } else if section.schema < target && !running {
+            out.pending.insert(id.clone());
+            tr!("plugin-doc-upgrade-pending", name = name)
+        } else if section.schema < target {
+            match upgrade(host, &id, &section, target, &snapshot.plugin_sections) {
+                Ok(new) => {
+                    snapshot.plugin_sections.insert(id.clone(), Arc::new(new));
+                    out.upgraded = true;
+                    continue;
+                }
+                Err(e) => tr!("plugin-doc-upgrade-failed", name = name, error = e),
+            }
+        } else {
+            continue;
+        };
+        notes.push(note);
+        let mut locked = (*section).clone();
+        locked.read_only = true;
+        snapshot.plugin_sections.insert(id, Arc::new(locked));
+    }
+    out
+}

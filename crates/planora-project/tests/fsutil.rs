@@ -217,3 +217,22 @@ fn a_lock_blocks_a_second_holder_until_it_is_dropped_or_taken_over() {
     assert!(lock_age(&d).is_none());
     let _c = DocLock::acquire(&d).unwrap();
 }
+
+/// Liegt unter dem Namen der Zwischendatei schon ein Eintrag (hier ein harter Link auf eine
+/// fremde Datei), wird er nie zum Schreiben geöffnet: die fremde Datei bleibt unverändert.
+#[test]
+fn atomic_write_never_writes_through_an_existing_tmp() {
+    let d = std::env::temp_dir().join(format!(
+        "planora-fsutil-tmp-{}",
+        planora_project::fsutil::new_id()
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    let fremd = d.join("fremd.txt");
+    std::fs::write(&fremd, b"fremd").unwrap();
+    let ziel = d.join("ziel.txt");
+    std::fs::hard_link(&fremd, d.join("ziel.txt.tmp")).unwrap();
+    planora_project::fsutil::atomic_write(&ziel, b"neu").unwrap();
+    assert_eq!(std::fs::read(&ziel).unwrap(), b"neu");
+    assert_eq!(std::fs::read(&fremd).unwrap(), b"fremd");
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -81,6 +81,35 @@ pub fn pressed_in(
     out
 }
 
+/// Die Plug-in-Befehle (volle Ids), deren Taste in diesem Bild gedrückt wurde und die noch kein
+/// anderer verbraucht hat: nach den Aktionen aufrufen ([`pressed_if`]), die ihre Tasten zuerst
+/// nehmen. Nur angemeldete Befehle lösen etwas aus; die Taste eines fehlenden Plug-ins bleibt
+/// unverbraucht. Wie bei den Aktionen: Umschalttasten genau, mehr davon zuerst, jede Taste und jeder
+/// Befehl höchstens einmal je Bild; die Leertaste bleibt einem Bedienelement mit Tastaturfokus.
+pub fn pressed_plugin_in(events: &mut Vec<egui::Event>, focus: bool, km: &Keymap) -> Vec<String> {
+    let mut chords: Vec<(String, KeyChord)> = km
+        .plugin_chords()
+        .into_iter()
+        .filter(|(_, c)| !(focus && c.key == egui::Key::Space))
+        .collect();
+    chords.sort_by_key(|(_, c)| std::cmp::Reverse(modifier_count(c)));
+    let mut out = Vec::new();
+    for (id, c) in chords {
+        let before = events.len();
+        events.retain(|e| !is_press_of(e, &c));
+        if events.len() != before && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// Wie [`pressed_plugin_in`] für die Eingabe des Hauptfensters.
+pub fn pressed_plugin(ctx: &egui::Context, km: &Keymap) -> Vec<String> {
+    let focus = crate::viewport::keyboard_taken(ctx);
+    ctx.input_mut(|i| pressed_plugin_in(&mut i.events, focus, km))
+}
+
 /// Erkennt „Umschalttaste allein gedrückt und losgelassen“ über die Bilder. Ein Tipp gilt nur,
 /// wenn genau eine Umschalttaste gedrückt wurde, während kein anderes Ereignis kam: keine Taste
 /// (außer Umschalttasten selbst), keine Maustaste (auch nicht schon vorher gedrückt: Alt plus

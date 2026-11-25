@@ -681,9 +681,7 @@ fn save_failure_keeps_the_value_and_shows_a_hint() {
 #[test]
 fn load_notes_are_shown() {
     let mut config = Config::default();
-    config
-        .keys
-        .insert("gibt.es.nicht".into(), vec!["F1".into()]);
+    config.keys.insert("gibt.es".into(), vec!["F1".into()]);
     config
         .keys
         .insert("datei.speichern".into(), vec!["Strg+Quatsch".into()]);
@@ -702,7 +700,7 @@ fn load_notes_are_shown() {
     r.press(Key::G, NONE);
     assert!(r.ws().key_notes.is_empty());
     assert!(!r.sees(&notes_heading()));
-    assert!(!r.saved_keys().contains_key("gibt.es.nicht"));
+    assert!(!r.saved_keys().contains_key("gibt.es"));
 
     // Höchstens 20 Hinweise und „… und N weitere“.
     let many: BTreeMap<String, Vec<String>> = (0..30)

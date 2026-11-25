@@ -1429,6 +1429,9 @@ impl PlanoraApp {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
         self.run_pressed(ctx, &pressed, true);
+        // Plug-in-Befehle: nach den Aktionen (sie nehmen ihre Tasten zuerst), nur angemeldete.
+        let plugin_keys = keymap::dispatch::pressed_plugin(ctx, &self.ws.keymap);
+        crate::plugins::run_keys(&mut self.ws, &plugin_keys);
         self.undo_keys(ctx);
     }
 
@@ -1522,6 +1525,9 @@ impl PlanoraApp {
                 },
             );
             self.run_pressed(ctx, &pressed, false);
+            let plugin_keys =
+                keymap::dispatch::pressed_plugin_in(&mut keys.events, keys.focus, &self.ws.keymap);
+            crate::plugins::run_keys(&mut self.ws, &plugin_keys);
             let history = !self.windows_open() && !keys.pointer_down;
             if history {
                 let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
@@ -2342,7 +2348,10 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
     // Plug-ins: „Verwalten …“ und die Befehle der laufenden Plug-ins (crate::plugins).
     icons::submenu(ui, tr!("menu-file-addins"), |ui| {
         let manage = ws.prompt.is_none();
+        // Ein Befehl liest den aktiven Tab; sein `commit` wird gleich danach ein Schritt.
+        crate::plugin_document::publish(ws);
         let r = ws.plugins.addins_menu(ui, manage);
+        crate::plugin_document::apply_commits(ws);
         if r != MenuRequest::None {
             request = r;
         }

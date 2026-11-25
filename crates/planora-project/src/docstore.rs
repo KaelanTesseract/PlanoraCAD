@@ -4,12 +4,14 @@ use crate::convert::{CONTAINER_FORMAT, FORMAT_VERSION, decode_version, encode_ve
 use crate::error::{ProjectError, Result};
 use crate::fsutil::{DocLock, atomic_write, new_id, now_iso};
 use crate::library::DOCUMENT_FILE;
+use crate::plugin_blobs::{self, BLOB_DIR};
 use planora_feature::Snapshot;
 use planora_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub const MAIN_BRANCH: &str = "Haupt";
 pub const VERSIONS_DIR: &str = "versionen";
@@ -311,6 +313,8 @@ pub struct Autosave {
     pub based_on: Option<u32>,
     pub time: String,
     pub snapshot: Snapshot,
+    /// Hinweise zu beschädigten Plug-in-Abschnitten der Sicherung (leer, wenn alles da ist).
+    pub plugin_notes: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -361,8 +365,14 @@ pub fn peek(dir: &Path) -> Result<(DocumentInfo, OpenReport)> {
     Ok((info, report))
 }
 
-/// Liest eine Version, ohne Sperre.
+/// Liest eine Version, ohne Sperre (ohne die Hinweise zu Plug-in-Daten, siehe
+/// [`read_version_noted`]).
 pub fn read_version(dir: &Path, n: u32) -> Result<Snapshot> {
+    read_version_noted(dir, n).map(|(s, _)| s)
+}
+
+/// Wie [`read_version`]; dazu je beschädigtem Plug-in-Abschnitt ein Hinweis.
+pub fn read_version_noted(dir: &Path, n: u32) -> Result<(Snapshot, Vec<String>)> {
     let (info, _) = peek(dir)?;
     if info.version(n).is_none() {
         return Err(ProjectError::NotFound(tr!(
@@ -372,20 +382,52 @@ pub fn read_version(dir: &Path, n: u32) -> Result<Snapshot> {
     }
     let path = dir.join(VERSIONS_DIR).join(version_file(n));
     let text = fs::read_to_string(&path).map_err(|e| ProjectError::io(&path, &e))?;
-    decode_version(&text, &path.display().to_string())
+    decode_with_blobs(dir, &text, &path.display().to_string())
+}
+
+/// Liest eine Versionsdatei und lädt ihre Plug-in-Abschnitte aus `dir/plugin-daten`. Ein
+/// fehlender oder falscher Abschnitt bleibt als beschädigt mit seinem Verweis stehen (das
+/// Dokument öffnet trotzdem); dafür kommt je Abschnitt ein Hinweis zurück.
+fn decode_with_blobs(dir: &Path, text: &str, origin: &str) -> Result<(Snapshot, Vec<String>)> {
+    let mut s = decode_version(text, origin)?;
+    let notes = plugin_blobs::load_into(dir, &mut s);
+    Ok((s, notes))
 }
 
 pub struct DocStore {
     dir: PathBuf,
     info: DocumentInfo,
     lock: DocLock,
+    /// Namen der Abschnittsdateien, die diese Sitzung schon geprüft oder geschrieben hat.
+    checked_blobs: Mutex<BTreeSet<String>>,
+    /// Verweise der Autosicherung, die dieser Speicher zuletzt geschrieben hat (`None`: noch
+    /// nicht bekannt).
+    autosave_refs: Mutex<Option<BTreeSet<String>>>,
+}
+
+/// Sperrt einen Mutex auch nach einem Panic in einem anderen Faden (die Daten sind nur ein
+/// Zwischenspeicher).
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl DocStore {
     /// Legt ein neues Dokument an. `dir` darf noch nicht existieren (Ordnername endet auf `.pcad`).
     /// Schlägt das Schreiben fehl, wird der angelegte Ordner wieder entfernt.
     pub fn create(dir: &Path, snapshot: &Snapshot, comment: &str) -> Result<DocStore> {
-        Self::create_with(dir, snapshot, comment, |_| {})
+        Self::create_with(dir, snapshot, comment, None, |_| {})
+    }
+
+    /// Wie `create` („Speichern unter“): `source` ist der bisherige Dokumentordner. Die Dateien
+    /// beschädigter Plug-in-Abschnitte, die dort liegen, werden byte-genau mitkopiert, damit
+    /// nichts verloren geht.
+    pub fn create_from(
+        dir: &Path,
+        snapshot: &Snapshot,
+        comment: &str,
+        source: Option<&Path>,
+    ) -> Result<DocStore> {
+        Self::create_with(dir, snapshot, comment, source, |_| {})
     }
 
     /// Wie `create`; `after_mkdir` läuft direkt nach dem Anlegen der Ordner (Prüfhaken für Tests).
@@ -393,6 +435,7 @@ impl DocStore {
         dir: &Path,
         snapshot: &Snapshot,
         comment: &str,
+        source: Option<&Path>,
         after_mkdir: impl FnOnce(&Path),
     ) -> Result<DocStore> {
         if dir.exists() {
@@ -417,6 +460,12 @@ impl DocStore {
                 .map_err(|e| ProjectError::io(&dir.join(VERSIONS_DIR), &e))?;
             after_mkdir(dir);
             let lock = DocLock::acquire(dir)?;
+            // die Plug-in-Daten vor der Versionsdatei, die auf sie verweist
+            let mut checked = BTreeSet::new();
+            plugin_blobs::write_for_checked(dir, snapshot, &mut checked)?;
+            if let Some(source) = source {
+                plugin_blobs::copy_damaged(source, dir, snapshot)?;
+            }
             let info = DocumentInfo {
                 id: new_id(),
                 versions: vec![VersionInfo {
@@ -439,6 +488,8 @@ impl DocStore {
                 dir: dir.to_path_buf(),
                 info,
                 lock,
+                checked_blobs: Mutex::new(checked),
+                autosave_refs: Mutex::new(None),
             };
             store.persist(&store.info)?;
             Ok(store)
@@ -460,10 +511,12 @@ impl DocStore {
         for name in [DOCUMENT_FILE, AUTOSAVE_FILE] {
             let _ = fs::remove_file(dir.join(format!("{name}.tmp")));
         }
-        if let Ok(rd) = fs::read_dir(dir.join(VERSIONS_DIR)) {
-            for e in rd.flatten() {
-                if e.file_name().to_string_lossy().ends_with(".tmp") {
-                    let _ = fs::remove_file(e.path());
+        for sub in [VERSIONS_DIR, BLOB_DIR] {
+            if let Ok(rd) = fs::read_dir(dir.join(sub)) {
+                for e in rd.flatten() {
+                    if e.file_name().to_string_lossy().ends_with(".tmp") {
+                        let _ = fs::remove_file(e.path());
+                    }
                 }
             }
         }
@@ -472,6 +525,8 @@ impl DocStore {
                 dir: dir.to_path_buf(),
                 info,
                 lock,
+                checked_blobs: Mutex::new(BTreeSet::new()),
+                autosave_refs: Mutex::new(None),
             },
             report,
         ))
@@ -501,7 +556,13 @@ impl DocStore {
         atomic_write(&self.dir.join(DOCUMENT_FILE), text.as_bytes())
     }
 
+    /// Liest eine Version (ohne die Hinweise zu Plug-in-Daten, siehe [`Self::load_version_noted`]).
     pub fn load_version(&self, n: u32) -> Result<Snapshot> {
+        self.load_version_noted(n).map(|(s, _)| s)
+    }
+
+    /// Wie [`Self::load_version`]; dazu je beschädigtem Plug-in-Abschnitt ein Hinweis.
+    pub fn load_version_noted(&self, n: u32) -> Result<(Snapshot, Vec<String>)> {
         if self.info.version(n).is_none() {
             return Err(ProjectError::NotFound(tr!(
                 "proj-version-label",
@@ -510,7 +571,77 @@ impl DocStore {
         }
         let path = self.dir.join(VERSIONS_DIR).join(version_file(n));
         let text = fs::read_to_string(&path).map_err(|e| ProjectError::io(&path, &e))?;
-        decode_version(&text, &path.display().to_string())
+        decode_with_blobs(&self.dir, &text, &path.display().to_string())
+    }
+
+    /// Alle Abschnittsdateien, auf die eine Version des Baums oder die Autosicherung verweist.
+    /// Eine fehlende Datei verweist auf nichts; `None`, wenn sich eine vorhandene nicht lesen
+    /// lässt (dann lässt sich nichts als unbenutzt beweisen).
+    fn blob_references(&self) -> Option<BTreeSet<String>> {
+        let mut keep = BTreeSet::new();
+        for v in &self.info.versions {
+            let path = self.dir.join(VERSIONS_DIR).join(version_file(v.number));
+            match fs::read_to_string(&path) {
+                Ok(text) => keep.extend(plugin_blobs::references(&text)?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+        }
+        keep.extend(self.autosave_file_refs()?);
+        Some(keep)
+    }
+
+    /// Verweise der Autosicherung auf der Platte (leer ohne Datei); `None`, wenn sie sich nicht
+    /// lesen lässt.
+    fn autosave_file_refs(&self) -> Option<BTreeSet<String>> {
+        match fs::read_to_string(self.dir.join(AUTOSAVE_FILE)) {
+            Ok(text) => {
+                let text = check_head(&text, "").ok()?;
+                let f: AutosaveFile = serde_json::from_str(text).ok()?;
+                plugin_blobs::references(&f.inhalt)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
+            Err(_) => None,
+        }
+    }
+
+    /// Räumt Abschnittsdateien weg, auf die nichts mehr verweist (nach dem Löschen einer
+    /// Version, eines Zweigs oder der Autosicherung). Lässt sich ein Verweis nicht lesen, wird
+    /// nichts gelöscht; ein Fehler beim Aufräumen lässt das Löschen selbst gelten.
+    fn collect_blob_garbage(&self) {
+        // Ohne Abschnittsdateien gibt es nichts zu tun: dann auch keine Versionen lesen.
+        if !plugin_blobs::has_blobs(&self.dir) {
+            return;
+        }
+        let Some(keep) = self.blob_references() else {
+            eprintln!(
+                "PlanoraCAD: {}",
+                tr!(
+                    "proj-plugin-gc-skipped",
+                    path = self.dir.display().to_string()
+                )
+            );
+            return;
+        };
+        match plugin_blobs::collect_garbage(&self.dir, &keep) {
+            Ok(c) if c.failed > 0 => eprintln!(
+                "PlanoraCAD: {}",
+                tr!(
+                    "proj-plugin-gc-some-failed",
+                    path = self.dir.display().to_string(),
+                    n = c.failed.to_string()
+                )
+            ),
+            Ok(_) => {}
+            Err(e) => eprintln!(
+                "PlanoraCAD: {}",
+                tr!(
+                    "proj-plugin-gc-failed",
+                    path = self.dir.display().to_string(),
+                    msg = e.to_string()
+                )
+            ),
+        }
     }
 
     /// Spitze des Zweigs oder, wenn deren Datei fehlt, die nächste Vorfahrenversion mit Datei.
@@ -637,8 +768,10 @@ impl DocStore {
         info.active_branch = branch;
         info.max_number = info.max_number.max(number);
         info.check().map_err(ProjectError::Invalid)?;
-        // erst die Versionsdatei, dann der Versionsbaum: bricht es dazwischen ab, bleibt der
-        // alte Stand gültig und die Datei verwaist
+        // erst die Plug-in-Daten, dann die Versionsdatei, dann der Versionsbaum: bricht es
+        // dazwischen ab, bleibt der alte Stand gültig; verwaiste Dateien räumt das nächste
+        // Löschen weg
+        plugin_blobs::write_for_checked(&self.dir, snapshot, &mut locked(&self.checked_blobs))?;
         atomic_write(
             &self.dir.join(VERSIONS_DIR).join(version_file(number)),
             text.as_bytes(),
@@ -723,6 +856,7 @@ impl DocStore {
         self.persist(&info)?;
         self.info = info;
         let _ = fs::remove_file(self.dir.join(VERSIONS_DIR).join(version_file(n)));
+        self.collect_blob_garbage();
         Ok(())
     }
 
@@ -761,6 +895,7 @@ impl DocStore {
         for n in own {
             let _ = fs::remove_file(self.dir.join(VERSIONS_DIR).join(version_file(n)));
         }
+        self.collect_blob_garbage();
         Ok(())
     }
 
@@ -772,9 +907,23 @@ impl DocStore {
             zeit: now_iso(),
             inhalt: encode_version(snapshot)?,
         };
+        plugin_blobs::write_for_checked(&self.dir, snapshot, &mut locked(&self.checked_blobs))?;
         let text =
             serde_json::to_string(&file).map_err(|e| ProjectError::Invalid(e.to_string()))?;
-        atomic_write(&self.dir.join(AUTOSAVE_FILE), text.as_bytes())
+        // Verweise der ersetzten Autosicherung (einmal von der Platte, danach gemerkt)
+        let old = locked(&self.autosave_refs)
+            .clone()
+            .or_else(|| self.autosave_file_refs());
+        atomic_write(&self.dir.join(AUTOSAVE_FILE), text.as_bytes())?;
+        let new = plugin_blobs::references(&file.inhalt).unwrap_or_default();
+        // Verweist die ersetzte Sicherung auf Daten, die die neue nicht mehr braucht (oder sind
+        // ihre Verweise unbekannt), aufräumen.
+        let stale = old.is_none_or(|o| !o.is_subset(&new));
+        *locked(&self.autosave_refs) = Some(new);
+        if stale {
+            self.collect_blob_garbage();
+        }
+        Ok(())
     }
 
     pub fn read_autosave(&self) -> Result<Option<Autosave>> {
@@ -795,10 +944,12 @@ impl DocStore {
                 tr!("proj-autosave-unknown-version", n = n.to_string()),
             ));
         }
+        let (snapshot, plugin_notes) = decode_with_blobs(&self.dir, &f.inhalt, &origin)?;
         Ok(Some(Autosave {
             based_on: f.basiert_auf,
             time: f.zeit,
-            snapshot: decode_version(&f.inhalt, &origin)?,
+            snapshot,
+            plugin_notes,
         }))
     }
 
@@ -808,6 +959,8 @@ impl DocStore {
             return;
         }
         let _ = fs::remove_file(self.dir.join(AUTOSAVE_FILE));
+        *locked(&self.autosave_refs) = Some(BTreeSet::new());
+        self.collect_blob_garbage();
     }
 }
 
@@ -819,7 +972,7 @@ mod tests {
     fn failed_create_removes_the_folder_it_made() {
         let dir = std::env::temp_dir().join(format!("planora-create-{}.pcad", new_id()));
         let snap = planora_feature::Document::new().snapshot();
-        let r = DocStore::create_with(&dir, &snap, "", |d| {
+        let r = DocStore::create_with(&dir, &snap, "", None, |d| {
             // Die Versionsdatei lässt sich nicht schreiben, wenn dort ein Ordner steht.
             fs::create_dir_all(d.join(VERSIONS_DIR).join(version_file(1))).unwrap();
         });

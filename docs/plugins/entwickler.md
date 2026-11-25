@@ -2,9 +2,9 @@
 
 > **Lizenz zuerst:** Plug-ins müssen unter einer GPL-3.0-verträglichen Lizenz stehen (zum Beispiel `GPL-3.0-only`, `GPL-3.0-or-later`, `MIT`, `Apache-2.0`). Beim Installieren prüft das Programm die Angabe `license` in der `plugin.toml` (SPDX-Kennungen ohne Rücksicht auf Groß- und Kleinschreibung) und zeigt bei unbekannten oder unverträglichen Lizenzen einen deutlichen Hinweis.
 
-Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen, Dialoge öffnen, Meldungen zeigen und mit Erlaubnis des Nutzers Webseiten abrufen. Es sieht nur, was die Schnittstelle ihm gibt.
+Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt, unter Windows und Ubuntu gleich. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen (mit Tastenkürzel), Dialoge mit Zahlen, Formeln, Listen und Tabellen öffnen, eigene Daten im Dokument speichern (mit Rückgängig), Knoten im Modellbrowser zeigen, Dateien über den Datei-Dialog lesen und schreiben und mit Erlaubnis des Nutzers Webseiten abrufen, einen Ordner benutzen und Skizzenprofile lesen. Es sieht nur, was die Schnittstelle ihm gibt.
 
-> **Stand der Schnittstelle: 0.1.** Solange die Versionsnummer mit 0 beginnt (0.x), darf die Schnittstelle in jeder neuen Version brechen. Ein Plug-in, das für eine andere Schnittstellenversion gebaut ist, wird nicht geladen; das Programm zeigt dann an, welche Version es braucht und welche es spricht.
+> **Stand der Schnittstelle: 0.2.** Solange die Versionsnummer mit 0 beginnt (0.x), darf die Schnittstelle in jeder neuen Version brechen. Ein Plug-in, das für eine andere Schnittstellenversion gebaut ist, wird nicht geladen; das Programm zeigt dann an, welche Version es braucht und welche es spricht. Plug-ins für 0.1 müssen neu gebaut werden, siehe [0.1-Plug-ins neu bauen](#01-plug-ins-neu-bauen).
 
 ## Inhalt
 
@@ -12,8 +12,16 @@ Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das Pla
 - [Die Datei `plugin.toml`](#die-datei-plugintoml)
 - [Die Schnittstelle (WIT)](#die-schnittstelle-wit)
 - [Erstes Plug-in in Rust, Schritt für Schritt](#erstes-plug-in-in-rust-schritt-für-schritt)
+- [Befehle und Tastenkürzel](#befehle-und-tastenkürzel)
+- [Daten im Dokument (Abschnitte und Transaktionen)](#daten-im-dokument-abschnitte-und-transaktionen)
+- [Knoten im Modellbrowser](#knoten-im-modellbrowser)
+- [Dialogbausteine](#dialogbausteine)
+- [Datei-Dialog](#datei-dialog)
+- [Ordner (Recht `fs-folder`)](#ordner-recht-fs-folder)
+- [Modell lesen (Recht `model-read`)](#modell-lesen-recht-model-read)
 - [Rechte und Anfragen](#rechte-und-anfragen)
 - [Zeitgrenzen und Speichergrenzen](#zeitgrenzen-und-speichergrenzen)
+- [0.1-Plug-ins neu bauen](#01-plug-ins-neu-bauen)
 - [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates)
 - [In den Katalog](#in-den-katalog)
 - [Andere Sprachen (ungetestet)](#andere-sprachen-ungetestet)
@@ -28,64 +36,88 @@ Ein Paket ist eine ZIP-Datei mit der Endung `.pcplugin`:
 | `plugin.toml` | ja | Beschreibung des Plug-ins (siehe unten) |
 | `plugin.wasm` | ja | die WASM-Komponente |
 | `languages/<sprache>.ftl` | nein | Texte je Sprache im Fluent-Format, zum Beispiel `languages/de.ftl` und `languages/en.ftl` |
-| `icons/` | nein | Symbole für Befehle |
-| `signature` | nein | Signatur; Etappe 1 prüft sie noch nicht, das Programm zeigt „signiert, nicht geprüft“ |
+| `icons/` | nein | Symbole für Befehle und Baumknoten (PNG) |
+| `signature` | nein | Signatur; das Programm prüft sie noch nicht und zeigt „signiert, nicht geprüft“ |
 
 Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge.
 
 ## Die Datei `plugin.toml`
 
+So sieht die Datei des Beispiel-Plug-ins aus:
+
 ```toml
 id = "planora.beispiel-hallo"
 name = "Beispiel-Hallo"
-version = "0.1.0"
-api = "0.1"
+version = "0.2.0"
+api = "0.2"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
-description = "Beispiel-Plug-in: öffnet einen Dialog und sagt Hallo."
-# rights = ["net"]              # optional
+description = "Beispiel-Plug-in: sagt Hallo, zählt im Dokument, importiert Text und liest ein Profil."
+rights = ["model-read"]
+document-schema = 1
 # net-hosts = ["example.org"]   # nur zusammen mit dem Recht "net"
 # memory-mb = 256               # optional
 ```
 
 | Feld | Pflicht | Regel |
 | --- | --- | --- |
-| `id` | ja | Kleinbuchstaben, Ziffern, Punkte und Bindestriche, mindestens ein Punkt, höchstens 64 Zeichen. Das erste Teilstück vor dem ersten Punkt hat keinen Bindestrich. Die Kennung ist dauerhaft: Wer sie ändert, ist für das Programm ein anderes Plug-in. |
+| `id` | ja | Kleinbuchstaben, Ziffern, Punkte und Bindestriche, mindestens ein Punkt, höchstens 64 Zeichen. Das erste Teilstück vor dem ersten Punkt hat keinen Bindestrich. Die Kennung ist dauerhaft: Wer sie ändert, ist für das Programm ein anderes Plug-in (auch die Daten im Dokument und die Tastenbelegungen hängen an ihr). |
 | `name` | ja | Anzeigename, nicht leer |
 | `version` | ja | genau wie bei SemVer, zum Beispiel `1.2.3` oder `1.3.0-beta.1` |
-| `api` | ja | Schnittstellenversion, derzeit `"0.1"` |
+| `api` | ja | Schnittstellenversion, derzeit `"0.2"` |
 | `license` | ja | SPDX-Kennung, GPL-3.0-verträglich |
 | `author` | nein | Name des Autors; ändert er sich bei einem Update, fragt das Programm Rechte neu ab |
 | `description` | nein | Kurzbeschreibung |
 | `rights` | nein | Liste aus `net`, `fs-folder`, `model-read`, `model-write` |
 | `net-hosts` | nur mit `net` | Rechnernamen, die das Plug-in abrufen darf (nur der Name, ohne `https://`, Pfad oder Port; keine IP-Adressen, auch nicht als Zahl wie `2130706433` oder `0x7f000001`) |
 | `memory-mb` | nein | Arbeitsspeicher für das ganze Plug-in, 1 bis 2048, Standard 512 |
+| `document-schema` | nein | Schema der Daten, die das Plug-in im Dokument ablegt (`document.set`). Älteres Schema im Dokument: beim Öffnen `section-upgrade` (läuft das Plug-in dann noch nicht, sobald es läuft); neueres oder gescheitertes Umstellen: Abschnitt nur lesbar. Ohne Angabe prüft das Programm das Schema nicht. Siehe [Schema und Umstellen](#schema-und-umstellen) |
 
-`net` ohne `net-hosts` und `net-hosts` ohne `net` werden abgelehnt. Die Rechte hier beschreiben, was das Plug-in braucht; erteilt werden sie erst vom Nutzer (siehe unten).
+`net` ohne `net-hosts` und `net-hosts` ohne `net` werden abgelehnt. Die Rechte hier beschreiben, was das Plug-in braucht; erteilt werden sie erst vom Nutzer (siehe [Rechte und Anfragen](#rechte-und-anfragen)).
 
 ## Die Schnittstelle (WIT)
 
-Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `planora:plugin@0.1.0`, Welt `plugin`). Das Plug-in bekommt vom Programm diese Schnittstellen:
+Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `planora:plugin@0.2.0`, Welt `plugin`). Das Plug-in bekommt vom Programm diese Schnittstellen:
 
-- `log`: `write(level, text)` schreibt ins Programmprotokoll.
-- `i18n`: `text(key, args)` liefert einen Text aus den `.ftl`-Dateien des Plug-ins in der Sprache des Programms.
-- `ui`: `message(level, text)` zeigt eine Meldung, `open-dialog(dialog)` und `close-dialog(id)` öffnen und schließen einen Dialog aus Feldern (`label`, `text`, `number`, `toggle`).
-- `rights`: `request(recht)` fragt ein Recht an und liefert eine Anfragekennung, `granted(recht)` fragt ab, ob es schon erteilt ist.
-- `net`: `get(url)` ruft eine Webseite ab (Recht `net`, nur `https`, nur Rechner aus `net-hosts`) und liefert eine Anfragekennung.
+| Schnittstelle | Funktionen | Recht |
+| --- | --- | --- |
+| `log` | `write(level, text)` schreibt ins Programmprotokoll | – |
+| `i18n` | `text(key, args)` liefert einen Text aus den `.ftl`-Dateien des Plug-ins in der Sprache des Programms | – |
+| `ui` | `message(level, text)`, `open-dialog(dialog)`, `close-dialog(id)`, `choose-file(mode, filters, suggested) -> request-id` | – |
+| `rights` | `request(recht) -> request-id`, `granted(recht) -> bool` | – |
+| `net` | `get(url) -> result<request-id, string>` | `net` |
+| `document` | `get()`, `begin(label-key)`, `set(section)`, `remove()`, `commit()`, `rollback()` | – |
+| `files` | `read(griff)`, `write(griff, bytes)` für Dateien aus dem Datei-Dialog | – |
+| `folder` | `list(rel)`, `read(rel)`, `write(rel, bytes)` im freigegebenen Ordner | `fs-folder` |
+| `model` | `sketches()`, `profiles(skizze)` | `model-read` |
 
-Das Plug-in selbst muss fünf Funktionen liefern:
+Das Plug-in selbst muss diese Funktionen liefern (auch wenn es sie nicht braucht, dann leer):
 
-- `init(info)` wird einmal beim Start aufgerufen und liefert die Befehle (`registration`) oder einen Fehlertext.
-- `run-command(id)` wird aufgerufen, wenn der Nutzer einen Befehl wählt.
-- `handle-dialog(id, event)` meldet Eingaben im Dialog: `changed`, `ok`, `cancel`.
-- `on-result(id, result)` liefert die Antwort auf eine Anfrage: `granted`, `denied`, `http(...)` oder `failed(text)`. Der Parameter heißt in WIT `%result`.
-- `shutdown()` wird beim Beenden aufgerufen.
+| Export | Wann | Darf |
+| --- | --- | --- |
+| `init(info)` | einmal beim Start; liefert die Befehle (`registration`) oder einen Fehlertext | ohne `document`, `files`, `folder`, `model` |
+| `run-command(id)` | der Nutzer wählt einen Befehl (Menü oder Taste) | alles |
+| `handle-dialog(id, event)` | Eingaben im Dialog: `changed`, `ok`, `cancel` | alles |
+| `on-result(id, result)` | Antwort auf eine Anfrage: `granted`, `denied`, `http(...)`, `failed(text)`, `file(griff)`, `cancelled` (in WIT heißt der Parameter `%result`) | alles |
+| `shutdown()` | beim Beenden | ohne `document`, `files`, `folder`, `model` |
+| `on-document(event)` | `opened`, `switched` (anderes Tab aktiv), `changed-by-undo`, `closed` | nur lesen |
+| `section-upgrade(old-schema, bytes)` | beim Öffnen eines Dokuments mit älterem Schema | nur lesen |
+| `tree()` | das Programm braucht die Baumknoten des aktiven Dokuments | nur lesen |
+| `on-tree(node, event)` | `select`, `set-visible(bool)`, `command(id)` an einem Knoten | `select` nur lesen, sonst alles |
+| `on-model(changed)` | Skizzen des aktiven Dokuments haben sich geändert (höchstens einmal je Bild) | nur lesen |
 
-Anfragen des Plug-ins blockieren das Programm nicht: Sie werden eingereiht und später über `on-result` mit derselben Kennung beantwortet.
+„Nur lesen“ heißt: `document.begin`, `document.set`, `document.remove`, `document.commit`, `files.write` und `folder.write` geben den Fehler „In diesem Aufruf nicht erlaubt (er darf nur lesen).“; alles andere (`document.get`, `model.*`, `folder.list`/`folder.read`, `files.read`, Meldungen, Protokoll, Texte) geht. Die Dienste `document`, `files`, `folder` und `model` gibt es nur während eines Aufrufs aus dem Programm; in `init` und `shutdown` liefert `document.get()` nichts und die übrigen geben einen Fehler.
+
+Anfragen des Plug-ins (Rechte, Netz, Datei-Dialog) blockieren das Programm nicht: Sie werden eingereiht und später über `on-result` mit derselben Kennung beantwortet. `document`, `files`, `folder` und `model` dagegen sind direkte Aufrufe mit sofortiger Antwort.
 
 ## Erstes Plug-in in Rust, Schritt für Schritt
 
-Als Vorlage dient `plugins/beispiel-hallo` (ein Befehl „Hallo sagen“, ein Dialog mit Name und „laut“, eine Meldung).
+Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befehlen:
+
+- **Hallo sagen:** ein Dialog mit Name und „Laut“, der Gruß kommt als Meldung.
+- **Hallo zählen:** ein Zähler im Dokument (ein Rückgängig-Schritt „Hallo zählen“); der Baumknoten „Hallo ({n})“ zeigt ihn, sein Rechtsklick bietet den Befehl noch einmal an.
+- **Text importieren:** der Datei-Dialog des Programms; die Meldung nennt die Zahl der Zeilen.
+- **Profil lesen:** ein Dialog mit „Im Modell wählen“ (Recht `model-read`); die Meldung nennt die Zahl der Segmente.
 
 1. **Rust und das Ziel installieren.** Du brauchst Rust 1.85 oder neuer (das Beispiel nutzt Edition 2024; `rustc --version` zeigt die Version, `rustup update` bringt sie auf Stand).
    ```
@@ -110,9 +142,12 @@ Als Vorlage dient `plugins/beispiel-hallo` (ein Befehl „Hallo sagen“, ein Di
    [dependencies]
    wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
    ```
-4. **WIT-Datei bereitstellen.** Kopiere `crates/planora-plugin-api/wit/plugin.wit` nach `wit/plugin.wit` in dein Projekt, in der Version, für die du baust.
-5. **`src/lib.rs` schreiben.** `wit_bindgen::generate!` erzeugt die Bindungen aus der WIT-Datei, dann setzt ein Typ `Guest` um. `generate_all` lässt wit-bindgen auch Bindungen für Schnittstellen aus anderen WIT-Paketen erzeugen, die eine Welt einbindet (ohne die Angabe müsste jede davon unter `with` stehen, sonst bricht der Bau ab). `plugin.wit` braucht heute keine fremden Pakete; die Angabe schadet nicht und hält dein Plug-in baubar, falls eine spätere Version der Schnittstelle etwa WASI-Typen einbindet. Die Typen der Schnittstelle liegen unter `planora::plugin::…`:
+4. **WIT-Datei bereitstellen.** Kopiere `crates/planora-plugin-api/wit/plugin.wit` nach `wit/plugin.wit` in dein Projekt, in der Version, für die du baust (für 0.2 beginnt sie mit `package planora:plugin@0.2.0;`).
+5. **`src/lib.rs` schreiben.** `wit_bindgen::generate!` erzeugt die Bindungen aus der WIT-Datei, dann setzt ein Typ `Guest` um. `generate_all` lässt wit-bindgen auch Bindungen für Schnittstellen aus anderen WIT-Paketen erzeugen, die eine Welt einbindet (ohne die Angabe müsste jede davon unter `with` stehen, sonst bricht der Bau ab). `plugin.wit` braucht heute keine fremden Pakete; die Angabe schadet nicht. Die Typen der Schnittstelle liegen unter `planora::plugin::…`. Das kleinste Plug-in für 0.2:
    ```rust
+   // Der erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
+   #![allow(clippy::too_many_arguments)]
+
    wit_bindgen::generate!({ path: "wit", world: "plugin", generate_all });
 
    use planora::plugin::types::Command;
@@ -123,10 +158,10 @@ Als Vorlage dient `plugins/beispiel-hallo` (ein Befehl „Hallo sagen“, ein Di
        fn init(_info: HostInfo) -> Result<Registration, String> {
            Ok(Registration {
                commands: vec![Command {
-                   id: "hallo".into(),              // Kennung, kommt in run_command zurück
+                   id: "hallo".into(),               // Kennung, kommt in run_command zurück
                    label_key: "hallo-befehl".into(), // Schlüssel in languages/*.ftl
                    icon: None,
-                   shortcut: None,
+                   shortcut: None,                   // oder Some("Strg+Umschalt+H".into())
                }],
            })
        }
@@ -134,30 +169,214 @@ Als Vorlage dient `plugins/beispiel-hallo` (ein Befehl „Hallo sagen“, ein Di
        fn handle_dialog(_id: String, _event: DialogEvent) -> Result<(), String> { Ok(()) }
        fn on_result(_id: u64, _result: RequestResult) {}
        fn shutdown() {}
+       // Neu in 0.2; leer, wenn das Plug-in Dokument, Baum und Modell nicht nutzt.
+       fn on_document(_e: DocumentEvent) {}
+       fn section_upgrade(_old: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> { Ok(bytes) }
+       fn tree() -> Vec<TreeNode> { Vec::new() }
+       fn on_tree(_node: String, _e: TreeEvent) {}
+       fn on_model(_changed: Vec<u64>) {}
    }
 
    export!(Mein);
    ```
-   Den vollständigen Ablauf mit Dialog, Feldern und Übersetzung zeigt `plugins/beispiel-hallo/src/lib.rs`.
-6. **Texte anlegen.** In `languages/de.ftl` und `languages/en.ftl` stehen die Schlüssel, die du in `label-key`, `title-key` und `i18n::text` benutzt (siehe `plugins/beispiel-hallo/languages/`).
+   Den vollständigen Ablauf mit Dialogen, Dokument, Baum, Datei-Dialog und Modell zeigt `plugins/beispiel-hallo/src/lib.rs`.
+6. **Texte anlegen.** In `languages/de.ftl` und `languages/en.ftl` stehen die Schlüssel, die du in `label-key`, `title-key`, `document.begin` und `i18n::text` benutzt (siehe `plugins/beispiel-hallo/languages/`). Fehlt der Schlüssel eines Rückgängig-Schritts (`document.begin`), heißt der Schritt „{Name}: {Schlüssel}“.
 7. **`plugin.toml` schreiben** (Felder siehe oben).
 8. **Bauen.**
    ```
    cargo build --release --target wasm32-wasip2
    ```
    Heraus kommt `target/wasm32-wasip2/release/mein_plugin.wasm`.
-9. **Paket packen.** Im Repo erledigt das `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu): Es baut die Beispiele in `plugins/` und packt sie mit `crates/planora-plugin-host/examples/pack.rs` nach `crates/planora-plugin-host/tests/data/`. Für ein eigenes Plug-in packst du `plugin.toml`, die gebaute `.wasm` (als `plugin.wasm`) und den Ordner `languages/` in ein ZIP und nennst es `mein-plugin.pcplugin`.
-10. **Ausprobieren.** In PlanoraCAD „Datei → Zusatzmodule → Verwalten …“ öffnen, dann „Aus Datei…“ und die `.pcplugin` wählen. Rechte und Lizenz werden angezeigt, nach dem Bestätigen erscheint der Befehl unter „Datei → Zusatzmodule“.
+9. **Paket packen.** Im Repo erledigt das `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu): Es baut die Beispiele in `plugins/` und packt sie mit `crates/planora-plugin-host/examples/pack.rs` nach `crates/planora-plugin-host/tests/data/`. Für ein eigenes Plug-in packst du `plugin.toml`, die gebaute `.wasm` (als `plugin.wasm`), den Ordner `languages/` und gegebenenfalls `icons/` in ein ZIP und nennst es `mein-plugin.pcplugin`.
+10. **Ausprobieren.** In PlanoraCAD „Datei → Zusatzmodule → Verwalten …“ öffnen, dann „Aus Datei…“ und die `.pcplugin` wählen. Rechte und Lizenz werden angezeigt, nach dem Bestätigen erscheinen die Befehle unter „Datei → Zusatzmodule“.
+
+## Befehle und Tastenkürzel
+
+- Befehle meldet `init` in `registration.commands` an (höchstens 100). Die volle Kennung eines Befehls ist `<plugin-id>.<befehl-id>`, zum Beispiel `planora.beispiel-hallo.zaehlen`.
+- Jeder Befehl steht unter „Datei → Zusatzmodule“ (hat ein Plug-in mehrere Befehle, in einem Untermenü mit seinem Namen) und lässt sich in den Einstellungen bei den Tastenkürzeln belegen (eine Gruppe je Plug-in). Die Belegung wird unter der vollen Kennung gespeichert und bleibt erhalten, auch wenn das Plug-in eine Zeit lang fehlt („Plug-ins, die gerade nicht laufen“).
+- `shortcut` schlägt ein Kürzel vor, geschrieben wie in der Konfiguration: Umschalttasten mit deutschem Namen (`Strg`, `Umschalt`, `Alt`), dann die Taste, mit `+` getrennt, zum Beispiel `Strg+Umschalt+H`. Das Programm übernimmt den Vorschlag nur, wenn er lesbar und frei ist; ein unbrauchbarer Vorschlag wird still übergangen (nur ein Eintrag im Protokoll), bei Gleichstand behält die eingebaute Aktion die Taste. Enter, Entf, Tab und die Pfeiltasten ohne Strg/Alt sind fest vergeben.
+- Plug-in-Befehle gelten überall (nicht nur im Modell oder in der Skizze) und nur als Tasten, nicht als Mausgesten.
+
+## Daten im Dokument (Abschnitte und Transaktionen)
+
+Jedes Plug-in hat im Dokument höchstens einen eigenen **Abschnitt**: ein Schema (`u32`) und beliebige Bytes. Der Abschnitt gehört zum Dokument wie Skizzen und Körper: Er kommt mit Speichern, Versionen, Autosicherung und Rückgängig mit. Was in den Bytes steht, bestimmt das Plug-in allein.
+
+```rust
+use planora::plugin::document;
+use planora::plugin::types::Section;
+
+fn zaehlen() -> Result<(), String> {
+    let n = document::get()                       // eigener Abschnitt des aktiven Dokuments
+        .and_then(|s| <[u8; 4]>::try_from(s.bytes.as_slice()).ok())
+        .map_or(0, u32::from_le_bytes);
+    document::begin("hallo-zaehlen-schritt")?;   // Text des Rückgängig-Schritts (Schlüssel)
+    document::set(&Section { schema: 1, bytes: (n + 1).to_le_bytes().to_vec() })?;
+    document::commit()                            // ein Rückgängig-Schritt
+}
+```
+
+Regeln:
+
+1. **`get()`** liefert den eigenen Abschnitt des **aktiven** Tabs oder `none` (kein Abschnitt, kein Dokument, beschädigt oder gesperrt, Umstellung steht aus).
+2. **`begin(label-key)`** öffnet eine Transaktion im gerade aktiven Tab. Der Schlüssel wird beim Aufruf übersetzt und ist der Text des Rückgängig-Schritts (im Menü „Rückgängig: …“). `begin` scheitert ohne offenes Dokument („Kein Dokument offen.“), während eine Skizze offen ist („Während eine Skizze offen ist, lässt sich das Dokument nicht ändern.“), in einer alten Version, beim Exportieren oder in einem Wahlmodus, und wenn schon eine Transaktion offen ist (je Plug-in höchstens eine).
+3. **`set(section)`** und **`remove()`** gehen nur zwischen `begin` und `commit`. Mehrere `set` in einer Transaktion ergeben einen Schritt mit dem letzten Stand. `remove()` entfernt den eigenen Abschnitt.
+4. **`commit()`** macht daraus genau einen Rückgängig-Schritt; das Dokument gilt als geändert. Ohne Änderung (oder mit denselben Bytes) entsteht kein Schritt. Wurde das Tab seit `begin` gewechselt oder geschlossen, gibt `commit` den Fehler „Das Dokument wurde seit „begin“ gewechselt oder geschlossen; nichts wurde geändert.“ Der Schritt wird gleich nach dem Aufruf angewendet; `commit` meldet vorher schon Ok (das Programm hat alles vorab geprüft).
+5. **`rollback()`** verwirft die offene Transaktion. Endet ein Aufruf mit offener Transaktion (normal, mit Fehler, Absturz oder Frist), rollt das Programm sie zurück: Nichts wird geändert.
+6. **Rückgängig und Wiederholen**, die den Abschnitt ändern, melden `on-document(changed-by-undo)`; das Plug-in liest dann mit `get()` neu. Ebenso nach `opened`, `switched` und `closed`. Diese Ereignisse dürfen nur lesen.
+7. **Grenzen:** 64 MiB je Abschnitt, alle Plug-in-Abschnitte eines Dokuments zusammen 512 MiB; darüber gibt `set` einen Fehler.
+8. Für Dokument, Baum und Befehle braucht ein Plug-in **kein Recht**.
+
+### Schema und Umstellen
+
+Mit `document-schema = n` in der `plugin.toml` sagt das Plug-in, welches Schema es schreibt. Beim Öffnen eines Dokuments gilt:
+
+| Schema im Dokument | Was passiert |
+| --- | --- |
+| gleich | nichts |
+| älter | `section-upgrade(old-schema, bytes)` stellt um, **bevor** der Stand in den Rückgängig-Verlauf kommt; das Ergebnis bekommt das neue Schema, das Dokument gilt als geändert |
+| älter, Plug-in läuft noch nicht (lädt, aus, ausgefallen) | Die Umstellung steht aus: Abschnitt gesperrt, `get()` liefert `none`, Hinweis „werden umgestellt, sobald {Plug-in} läuft“. Sobald das Plug-in läuft, wird umgestellt: Steht der Verlauf noch auf dem Öffnungsstand, ersetzt das Ergebnis ihn, sonst wird es ein eigener Rückgängig-Schritt „Daten von {Plug-in} umgestellt“; danach kommt `on-document(changed-by-undo)` |
+| älter, Umstellen scheitert (Fehler, Absturz, Ergebnis über den Grenzen) | Abschnitt nur lesbar (`get()` geht, `set`/`remove` geben Fehler), Hinweis „konnte nicht umgestellt werden“ |
+| neuer | Abschnitt nur lesbar, Hinweis „mit einer neueren Version erstellt“ |
+
+`section-upgrade` darf nur lesen und arbeitet nur mit den übergebenen Bytes; `document.get()` liefert währenddessen keinen festgelegten Stand. Ohne `document-schema` prüft das Programm das Schema nicht.
+
+Ein nur lesbarer oder gesperrter Abschnitt bleibt beim Speichern Byte für Byte erhalten. Nimmt der Nutzer den Schritt „Daten von … umgestellt“ zurück, ist der Abschnitt bis zum erneuten Öffnen gesperrt, und `get()` liefert die alten Bytes im alten Schema; prüfe darum immer `schema`.
+
+### Fehlende Plug-ins und beschädigte Daten
+
+- Öffnet jemand ein Dokument mit Daten eines Plug-ins, das nicht installiert ist, bleiben die Daten unverändert erhalten und werden mitgespeichert. Der Nutzer sieht einen Hinweis und im Browser einen grauen Knoten „{id} (nicht installiert)“; dessen Rechtsklick bietet „Daten entfernen …“ (ein normaler Rückgängig-Schritt; frühere Versionen behalten die Daten).
+- Fehlt die Datei eines Abschnitts oder stimmt ihre Prüfsumme nicht, öffnet sich das Dokument mit Hinweis; der Abschnitt bleibt als „beschädigt“ mit seinem Verweis erhalten, `get()` liefert `none`, `set`/`remove` geben Fehler. Auch bei installiertem Plug-in zeigt der Browser dafür einen grauen Knoten „{Name} (Daten beschädigt)“ mit „Daten entfernen …“ (gleiche Rückfrage, ein Rückgängig-Schritt); danach kann das Plug-in wieder neu schreiben. Beschädigte Abschnitte zählen nicht zur Grenze von 512 MiB.
+
+### Ablage in der Datei (Format 24)
+
+Ein Dokument mit Plug-in-Abschnitten wird im Dateiformat 24 gespeichert. Die Versionsdatei nennt je Plug-in Schema, Datei und Größe; die Bytes liegen in `<dokument>.pcad/plugin-daten/<sha256>.bin` (64 Kleinbuchstaben-Hex-Zeichen). Gleiche Bytes liegen nur einmal auf der Platte, auch über viele Versionen. Dateien, auf die keine Version und keine Autosicherung mehr verweist, werden beim Löschen von Versionen aufgeräumt. Ein Dokument ohne Abschnitte wird wie bisher bytegleich im alten Format geschrieben.
+
+## Knoten im Modellbrowser
+
+`tree()` liefert die Knoten des Plug-ins für das **aktive** Dokument als flache Liste in Anzeigereihenfolge:
+
+```rust
+fn tree() -> Vec<TreeNode> {
+    if document::get().is_none() {
+        return Vec::new();                         // keine Knoten, keine Wurzel
+    }
+    vec![TreeNode {
+        id: "zaehler".into(),                      // eindeutig, kommt in on_tree zurück
+        parent: None,                              // oder Some(id eines früheren Knotens)
+        label: i18n::text("hallo-knoten", &[("n".into(), zaehler().to_string())]),
+        icon: None,                                // oder Some("zaehler") für icons/zaehler.png
+        visible: None,                             // Some(true/false) zeigt ein Auge
+        commands: vec!["zaehlen".into()],          // Befehle im Rechtsklick
+    }]
+}
+```
+
+- Liefert `tree()` mindestens einen Knoten, steht im Browser eine Wurzel mit dem Namen des Plug-ins, darunter die Knoten. Eine leere Liste zeigt nichts.
+- `parent` nennt einen **früheren** Knoten der Liste (WIT kennt keine verschachtelten Typen). Die Wurzel des Plug-ins beginnt aufgeklappt, Zweige mit Kindern darunter beginnen zugeklappt; aufgeklappt wird über das Dreieck.
+- Das Programm fragt `tree()` neu ab nach jedem `commit`, nach Rückgängig/Wiederholen, beim Tab-Wechsel, Öffnen und Schließen, beim Start des Plug-ins und nach Auge oder Befehl am Knoten. Sonst gilt die gemerkte Liste (je Tab und Plug-in). Ändert sich der Baum aus anderem Grund, löst ein `commit` die Neuabfrage aus.
+- `label` ist fertiger Text (über `i18n::text` übersetzen). `icon` ist ein Dateiname aus `icons/` im Paket, mit oder ohne `.png`, ohne Pfadteile; PNG mit höchstens 256 × 256 Pixeln und 256 KiB, sonst nimmt das Programm das Standardsymbol.
+- Ereignisse in `on-tree(node, event)`:
+  - `select`: Klick auf die Zeile (darf nur lesen).
+  - `set-visible(bool)`: Klick auf das Auge. Das Plug-in merkt sich den Zustand und liefert ihn beim nächsten `tree()` in `visible`.
+  - `command(id)`: Befehl aus dem Rechtsklick. Angeboten werden nur Befehle aus `commands`, die das Plug-in in `init` angemeldet hat (Beschriftung aus der Anmeldung). Das Plug-in bekommt **nicht** `run-command`, sondern `on-tree(node, command(id))` und weiß so, an welchem Knoten der Befehl gewählt wurde; Transaktionen gehen hier wie in `run-command`.
+- Grenzen: höchstens 10 000 Knoten, Tiefe 32, Texte (Kennung, Beschriftung, Symbol, Befehl) je 256 Bytes, 32 Befehle je Knoten, Kennungen nicht leer und eindeutig. Ein Baum über den Grenzen wird abgelehnt (keine Knoten).
+- Ein ausgefallenes oder ausgeschaltetes Plug-in hat keine Wurzel.
+
+## Dialogbausteine
+
+Ein Dialog (`ui.open-dialog`) besteht aus Feldern (`field`: Kennung, Schlüssel der Beschriftung, Art). Die Arten in 0.2:
+
+| Art (`field-kind`) | Darstellung | Wert im Ereignis (`field-value`) |
+| --- | --- | --- |
+| `label` | nur die Beschriftung | – |
+| `text(start)` | Textfeld | `text(string)` |
+| `number(number-field)` | Formelfeld wie in den eingebauten Dialogen (fx, Parameter des Dokuments). `unit`: `none`, `length` (Anzeige in mm oder Zoll nach Einstellung), `angle` (Grad); `value` in mm bzw. Grad, `formula` als Starttext | `number((wert, formel))`: Wert in mm bzw. Grad, dazu der Formeltext wie eingegeben (leer bei einer bloßen Zahl). Eine ungültige Formel zeigt einen Fehler unter dem Feld und sperrt OK |
+| `toggle(an)` | Haken | `toggle(bool)` |
+| `choice((einträge, gewählt))` | Auswahlliste | `choice(id)` |
+| `buttons((einträge, gewählt))` | Knopfgruppe (einer gewählt) | `choice(id)` |
+| `table((spalten, zeilen, gewählt))` | Tabelle mit Kopfzeile; eine Zeile wählbar, ab 12 Zeilen rollbar | `table(option<zeilen-id>)` |
+| `group((titel-key, zugeklappt, feld-ids))` | aufklappbare Gruppe; die genannten Felder stehen in `dialog.fields` und erscheinen nur in der Gruppe | – |
+| `separator` | Trennlinie | – |
+| `pick(sketch \| profile)` | Knopf „Auswählen“ / „1 ausgewählt“; startet den Wahlmodus in der Ansicht | `picked(none \| sketch(id) \| profile((skizze, index)))` |
+
+- `option-item` hat Kennung und Schlüssel der Beschriftung; Spalten (`column`) ebenso, die Zellen einer Zeile (`row`) sind fertiger Text.
+- `changed` kommt bei jeder Änderung eines Felds, `ok` mit allen Werten, `cancel` beim Schließen ohne OK.
+- **„Im Modell wählen“ (`pick`)** braucht das Recht `model-read` (ohne Recht ist der Knopf gesperrt, Hinweis „Braucht das Recht „Modell lesen“.“). Skizzen wählt man über ihre Kurven oder Punkte, Profile in jeder sichtbaren fertigen Skizze; der Index ist die Stelle in `model.profiles(skizze)`. Esc, Rechtsklick oder ein zweiter Klick auf den Knopf brechen ab und behalten den alten Wert. Das Wählen endet auch, wenn ein anderer Befehl oder Wahlmodus beginnt oder das Tab wechselt; ein Plug-in-Wählen beendet umgekehrt andere Wahlmodi. Während eine Skizze offen ist, ist der Knopf gesperrt („Erst die Skizze beenden.“). Es wählt immer nur ein Dialog zugleich.
+- Bei Zoll stehen bloße Zahlen in einer Formel für Zoll; öffnet ein Dialog nach einem Einheitenwechsel neu, liest das Feld seinen Text in der neuen Einheit.
+- Grenzen: höchstens 200 Felder, jede Zeichenkette (Kennung, Schlüssel, Textwert) höchstens 1 KiB, Feld-Kennungen nicht leer und nicht doppelt, höchstens 200 Einträge je Liste, Tabellen höchstens 10 000 Zeilen und 32 Spalten; sonst gibt `open-dialog` einen Fehler zurück.
+
+## Datei-Dialog
+
+```rust
+let filter = FileFilter { label_key: "hallo-textdateien".into(), extensions: vec!["txt".into()] };
+let anfrage = ui::choose_file(FileMode::Open, &[filter], "");   // oder FileMode::Save, "name.txt"
+// später in on_result(anfrage, RequestResult::File(griff)):
+let bytes = files::read(griff)?;                                 // bzw. files::write(griff, &bytes)
+```
+
+- `choose-file(mode, filters, suggested)` zeigt den Datei-Dialog des Programms (Start in „Dokumente“) und liefert eine Anfragekennung. Die Antwort kommt über `on-result`: `file(griff)`, `cancelled` oder `failed(text)` (der Dialog ließ sich nicht zeigen, etwa weil schon einer offen ist; `text` ist der Grund für den Nutzer).
+- Kein Recht nötig: Der Nutzer wählt die Datei selbst. Der Griff gilt nur für diese Datei und nur für die laufende Instanz (nach einem Neustart des Plug-ins ist er ungültig); je Instanz merkt sich das Programm höchstens 1024 Griffe, der älteste fällt weg.
+- `files.read` geht mit jedem Griff, `files.write` nur mit einem Griff aus „Speichern“ („Diese Datei wurde zum Öffnen gewählt, nicht zum Speichern.“). Beim Speichern fragt der Dialog vor dem Überschreiben; geschrieben wird atomar (erst eine Hilfsdatei, dann umbenannt). Fehlertexte nennen keine Pfade.
+- Filter: höchstens 16, je Filter höchstens 16 Endungen. Endungen ohne Punkt, nur `a`–`z`, `0`–`9`, `_` und `-` (Großbuchstaben werden klein; anderes wie `tar.gz` fällt weg). Mehrere Filter werden zu einer Liste zusammengelegt (es gibt keine Filterwahl). Ohne Endungen zeigt der Dialog alle Dateien, und „Speichern“ hängt keine Endung an.
+- Je Instanz ist höchstens ein Datei-Dialog zugleich offen („Es ist schon ein Datei-Dialog offen.“).
+- Grenze: 64 MiB je `read`/`write`.
+
+## Ordner (Recht `fs-folder`)
+
+Für eine Bibliothek aus vielen Dateien (etwa Bauteile) gibt der Nutzer dem Plug-in einen Ordner frei:
+
+1. Das Plug-in ruft `rights.request(fs-folder)`. Die Nachfrage enthält „Ordner wählen …“ und den Haken „auch schreiben“; „Erlauben“ und „Nur diesmal“ gehen erst mit gewähltem Ordner.
+2. Danach arbeiten `folder.list(rel)`, `folder.read(rel)` und `folder.write(rel, bytes)` relativ zu diesem Ordner. `folder.write` braucht den Haken „auch schreiben“ („In diesem Ordner darf das Plug-in nicht schreiben.“).
+
+Regeln:
+
+- Pfade sind relativ und nutzen `/` (auch unter Windows). Abgelehnt werden `\`, `:`, `..`, `.`, leere Teile, Teile, die auf Punkt oder Leerzeichen enden, Gerätenamen (`CON`, `NUL`, `COM1` …), Steuerzeichen und Pfade über 1 KiB. Der leere Pfad `""` meint den Ordner selbst (für `list`).
+- Verweise (symbolische Links, Junctions) unter dem Ordner sind verboten („Verweise … sind nicht erlaubt.“); was nach dem Auflösen außerhalb liegt, wird abgelehnt. Der gewählte Ordner selbst darf ein Verweis sein.
+- `list` liefert die Namen der Einträge eines Unterordners (höchstens 10 000), Ordner mit `/` am Ende; Verweise erscheinen nicht.
+- `read` und `write` höchstens 64 MiB je Aufruf; `write` schreibt atomar.
+- Nimmt der Nutzer das Recht im Fenster „Zusatzmodule“ zurück, geben alle `folder.*` den Fehler „Das Recht „…“ wurde zurückgenommen.“; es gibt keine offenen Griffe, jeder Aufruf prüft neu.
+- Fehlertexte nennen keine absoluten Pfade.
+
+## Modell lesen (Recht `model-read`)
+
+```rust
+for s in model::sketches()? {                       // alle Skizzen des aktiven Dokuments
+    let profile = model::profiles(s.id)?;           // Fehler bei unterdrückter Skizze
+    // s.name, s.plane.origin / x_dir / normal in mm
+}
+```
+
+- `sketches()` liefert alle Skizzen des aktiven Dokuments: `id` (bleibt für die Skizze gleich), `name` und die Lage der Ebene (`placement`: Ursprung, x-Richtung, Normale; mm, Weltkoordinaten). 3D-Skizzen stehen mit in der Liste.
+- `profiles(id)` liefert die geschlossenen Profile der Skizze in derselben Reihenfolge wie beim Wählen im Dialog (`pick(profile)` liefert den Index darin). Jedes Profil hat eine äußere Schleife und Löcher aus Segmenten in Skizzenkoordinaten (mm):
+  - `line((x1, y1, x2, y2))`
+  - `arc((cx, cy, r, start, end, ccw))`: Winkel in Grad in [0, 360), ein Vollkreis immer 0 bis 360; `ccw` = gegen den Uhrzeigersinn.
+  - `polyline(punkte)`: Splines, Ellipsen und Kegelschnitte, angenähert mit höchstens 0,01 mm Abweichung (Anfang und Ende genau).
+  - Die äußere Schleife läuft gegen den Uhrzeigersinn, Löcher im Uhrzeigersinn. Bei 3D-Skizzen gibt es nur die ebenen Profile in der Skizzenebene.
+- Fehler: unbekannte Kennung („Keine Skizze mit der Kennung … im aktiven Dokument.“), unterdrückte oder fehlerhafte Skizze („… ist nicht berechnet“), mehr als 1 000 000 Punkte oder geschätzt über 64 MiB („… sind zu groß für ein Plug-in“).
+- `on-model(changed)` meldet höchstens einmal je Bild die Kennungen (sortiert) der Skizzen, die neu sind, gelöscht wurden oder deren Profile, Ebene oder Name sich geändert haben. Es gilt nur für das aktive Tab; ein Tab-Wechsel meldet `on-document(switched)` und kein `on-model`. `on-model` bekommt nur ein Plug-in, das `model-read` gerade hat (auch „Nur diesmal“).
+- Ohne Recht geben `model.*` einen Fehler; das Programm pflegt die Modelldaten nur, solange ein laufendes Plug-in `model-read` im Manifest hat und nicht auf Dauer abgelehnt wurde.
 
 ## Rechte und Anfragen
 
-Es gibt vier Rechte: `net`, `fs-folder`, `model-read`, `model-write`. In Etappe 1 ist nur `net` mit Funktion hinterlegt (`net.get`); die übrigen drei sind für spätere Etappen vorgesehen: `rights.request` beantwortet sie ohne Nachfrage mit `denied`, und der Installationsdialog zeigt sie als „in dieser Version noch nicht verfügbar“. Ein Recht muss in der `plugin.toml` stehen und wird dann vom Nutzer erteilt:
+Es gibt vier Rechte:
+
+| Recht | Wofür | Stand in 0.2 |
+| --- | --- | --- |
+| `net` | `net.get` | verfügbar |
+| `fs-folder` | `folder.*` in einem gewählten Ordner | verfügbar |
+| `model-read` | `model.*`, `on-model`, „Im Modell wählen“ | verfügbar |
+| `model-write` | Modell ändern | noch nicht: `rights.request` antwortet ohne Nachfrage mit `denied`, der Installationsdialog zeigt „in dieser Version noch nicht verfügbar“ |
+
+Ein Recht muss in der `plugin.toml` stehen und wird dann vom Nutzer erteilt:
 
 - Direkt nach dem Installieren hat ein Plug-in **kein** Recht.
-- Beim ersten Gebrauch fragt das Programm mit „Erlauben“, „Nur diesmal“ oder „Ablehnen“. „Erlauben“ und „Ablehnen“ gelten auf Dauer; „Nur diesmal“ gilt nur für die Anfrage, die gefragt hat (und für Anfragen desselben Rechts, die bis zur Antwort warten), die nächste fragt wieder. Jede Anfrage trägt eine Kennung (`request-id`), die das Plug-in von `rights.request` bzw. `net.get` zurückbekommt; die Antwort kommt später über `on-result` mit derselben Kennung.
-- Der Nutzer kann ein erteiltes Recht im Fenster „Zusatzmodule“ jederzeit zurücknehmen.
+- Beim ersten Gebrauch (`rights.request`) fragt das Programm mit „Erlauben“, „Nur diesmal“ oder „Ablehnen“. „Erlauben“ und „Ablehnen“ gelten auf Dauer. „Nur diesmal“ wird nie gespeichert:
+  - bei `net` gilt es nur für die Anfrage, die gefragt hat (und für Anfragen desselben Rechts, die bis zur Antwort warten); die nächste fragt wieder;
+  - bei `fs-folder` und `model-read` gilt es, bis die laufende Instanz endet (Neustart des Plug-ins oder des Programms), weil Ordner und Modell aus vielen kleinen Aufrufen bestehen.
+- Jede Anfrage trägt eine Kennung (`request-id`), die das Plug-in von `rights.request`, `net.get` bzw. `ui.choose-file` zurückbekommt; die Antwort kommt später über `on-result` mit derselben Kennung. `rights.granted(recht)` sagt, ob das Recht gerade gilt (auf Dauer oder „Nur diesmal“).
+- Der Nutzer kann ein erteiltes Recht im Fenster „Zusatzmodule“ jederzeit zurücknehmen; beim Ordner-Recht vergisst das Programm dabei auch den Ordner.
 - Bei einem Update bleiben erteilte Rechte nur erhalten, wenn `author` und die Herkunft gleich bleiben (derselbe Repo-Link, oder beide aus einer Datei, oder beide mitgeliefert); ändert sich `net-hosts`, entfällt das Recht `net` und wird neu gefragt. Fehlt `author`, wird immer neu gefragt.
-- Beim Programmstart gelten gespeicherte Rechte nur, wenn Autor, Herkunft und `net-hosts` zur geladenen `plugin.toml` passen.
+- Beim Programmstart gelten gespeicherte Rechte nur, wenn Autor, Herkunft und `net-hosts` zur geladenen `plugin.toml` passen. Ein gespeichertes Ordner-Recht ohne gültigen (absoluten) Ordner gilt als nicht erteilt.
 
 `net.get` erlaubt nur `https`, Port 443, keine Zugangsdaten in der Adresse, keine IP-Adressen und nur Rechner aus `net-hosts`. Weiterleitungen werden Schritt für Schritt geprüft.
 
@@ -165,22 +384,43 @@ Es gibt vier Rechte: `net`, `fs-folder`, `model-read`, `model-write`. In Etappe 
 
 | Grenze | Wert |
 | --- | --- |
-| Aufrufe, die nur die Oberfläche bedienen | 200 ms |
-| Befehle (`run-command`) und `init` | 5 s |
+| Rechenzeit von Aufrufen, die die Oberfläche bedienen (`handle-dialog`, `on-result`, `on-document`, `tree`, `on-tree`, `on-model`) | 200 ms |
+| Rechenzeit von Befehlen (`run-command`), `init` und `section-upgrade` | 5 s |
+| Wanduhr je Aufruf samt Zeit in Programmdiensten (`document`, `files`, `folder`, `model`) | 2 s (Oberfläche) bzw. 30 s (Befehl, `init`, `section-upgrade`) |
 | Arbeitsspeicher je Plug-in (alle Speicher und Tabellen zusammen) | `memory-mb`, Standard 512 MB, höchstens 2048 MB |
 | Instanzen, Speicher, Tabellen je Plug-in | höchstens 32, 8, 8 |
 | Ausgabe (stdout/stderr), die zwischen zwei Aufrufen gemerkt wird | 64 KiB |
 | Warteschlange je Plug-in | 1024 Einträge, Ereignisse (Meldungen, Dialoge, Anfragen) zusammen höchstens 8 MiB; darüber wird verworfen (mit einem Hinweis im Protokoll) |
 | Meldung oder Protokolleintrag | 4 KiB, länger wird mit „…“ gekürzt |
-| Dialog (`open-dialog`) | höchstens 200 Felder, jede Zeichenkette (Kennung, Schlüssel, Textwert) höchstens 1 KiB, Feld-Kennungen nicht leer und nicht doppelt; sonst gibt `open-dialog` einen Fehler zurück |
+| Dialog (`open-dialog`) | 200 Felder, 1 KiB je Zeichenkette, 200 Einträge je Liste, Tabelle 10 000 Zeilen × 32 Spalten |
 | Befehle aus `init` | höchstens 100, jede Zeichenkette höchstens 256 Bytes; sonst startet das Plug-in nicht |
+| Abschnitt im Dokument | 64 MiB je Plug-in, 512 MiB alle zusammen |
+| `files.read/write`, `folder.read/write` | 64 MiB je Aufruf |
+| `folder.list` | 10 000 Einträge |
+| Datei-Griffe | 1024 je Instanz |
+| Baum (`tree`) | 10 000 Knoten, Tiefe 32, 256 Bytes je Text, 32 Befehle je Knoten |
+| `model.profiles` | 1 000 000 Punkte bzw. geschätzt 64 MiB je Aufruf |
 | Gleichzeitige Netzanfragen (`net.get`) | 4; weitere bekommen sofort `failed` |
 | Ressourcen (WASI-Streams, Wartezeiten) | höchstens 4096 gleichzeitig |
 | Zustellungen (`on-result`) je Bild | höchstens 16 und zusammen 200 ms; der Rest kommt im nächsten Bild |
 
-Wer die Frist reißt, abstürzt oder den Speicher sprengt, wird angehalten; das Programm zeigt „Das Plug-in ist abgestürzt“ bzw. die Ursache und bietet „Neu starten“ an. Reicht das Budget für Zustellungen in drei Bildern hintereinander nicht (etwa weil `on-result` jedes Mal neue Arbeit anfordert), zählt das ebenfalls als Ausfall („zu viel Arbeit“). Nach drei Ausfällen in einer Sitzung bleibt das Plug-in bis zum Neustart des Programms aus; eine neue Version beginnt wieder bei null.
+Die Rechenzeit zählt nur, was das Plug-in selbst rechnet; die Wanduhr deckelt den ganzen Aufruf, auch langsame Plattenzugriffe in den Diensten. Wer eine Frist reißt, abstürzt oder den Speicher sprengt, wird angehalten; eine offene Transaktion wird zurückgerollt, das Programm zeigt „Das Plug-in ist abgestürzt“ bzw. die Ursache und bietet „Neu starten“ an. Reicht das Budget für Zustellungen in drei Bildern hintereinander nicht (etwa weil `on-result` jedes Mal neue Arbeit anfordert), zählt das ebenfalls als Ausfall („zu viel Arbeit“). Nach drei Ausfällen in einer Sitzung bleibt das Plug-in bis zum Neustart des Programms aus; eine neue Version beginnt wieder bei null.
 
-WASI-Sockets (`wasi:sockets`) und Namensauflösung sind abgeschaltet: Netz gibt es nur über `net.get`.
+WASI-Sockets (`wasi:sockets`) und Namensauflösung sind abgeschaltet: Netz gibt es nur über `net.get`. Zugriff auf Dateien gibt es nur über `files` und `folder`.
+
+## 0.1-Plug-ins neu bauen
+
+PlanoraCAD lädt nur Plug-ins für genau seine Schnittstelle `0.2`. Ein installiertes 0.1-Plug-in bleibt in der Liste, startet aber nicht („braucht PlanoraCAD-Schnittstelle 0.1“); einen Übergang gibt es nicht. Was in 0.1 ging, geht in 0.2 gleich; neu bauen reicht meist in fünf Schritten:
+
+1. `wit/plugin.wit` durch die Fassung 0.2 ersetzen (`package planora:plugin@0.2.0;`).
+2. In `plugin.toml` `api = "0.2"` setzen und die Version erhöhen.
+3. Die fünf neuen Exporte ergänzen, notfalls leer: `on_document`, `section_upgrade`, `tree`, `on_tree`, `on_model` (siehe Schritt 5 oben).
+4. Geänderte Typen anpassen:
+   - `FieldKind::Number(f64)` heißt jetzt `FieldKind::Number(NumberField { value, unit: Unit::None, formula: String::new() })`.
+   - `FieldValue::Number(f64)` heißt jetzt `FieldValue::Number((wert, formel))`.
+   - `RequestResult` hat zusätzlich `File(griff)` und `Cancelled`; ein `match` ohne Platzhalter braucht die beiden Fälle.
+   - Wegen `ui.choose-file` meldet clippy `too_many_arguments` im erzeugten Code: `#![allow(clippy::too_many_arguments)]` an den Anfang der `lib.rs`.
+5. Neu bauen, packen und als neue Version veröffentlichen (Tag = Version, siehe unten).
 
 ## Installieren, Repo-Link und Updates
 
@@ -190,7 +430,7 @@ WASI-Sockets (`wasi:sockets`) und Namensauflösung sind abgeschaltet: Netz gibt 
   - Der **Tag ist die Version**, zum Beispiel `v1.2.0` oder `1.2.0`. Entwürfe und Tags ohne Versionsangabe werden übersprungen.
   - Kanal nach dem Zusatz: ohne Zusatz stabil, `beta…` oder `rc…` Beta, alles andere Entwicklerkanal. Angeboten werden nur Versionen, die nach SemVer-Vorrang höher sind als die installierte (Build-Metadaten wie `+abc` zählen nicht); das gilt auch noch beim Einspielen. Gelesen wird die erste Seite der Release-Liste (bis zu 100 Veröffentlichungen).
 - Das Programm sucht beim Start (höchstens einmal am Tag) nach Updates für Plug-ins, die über einen Repo-Link installiert wurden, und holt dabei nur die Release-Liste (30 Sekunden). Gibt es neuere Versionen, erscheint ein Hinweis; das Paket selbst wird erst beim Öffnen von „Aktualisieren“ geladen (höchstens 64 MiB, 5 Minuten insgesamt); bis dahin zeigt der Dialog „Wird geholt…“.
-- Beim Ersetzen durch eine neue Version bleiben Rechte nur bei gleichem Autor, gleicher Herkunft und gleichen Rechnern erhalten (siehe oben).
+- Beim Ersetzen durch eine neue Version bleiben Rechte nur bei gleichem Autor, gleicher Herkunft und gleichen Rechnern erhalten (siehe oben). Daten im Dokument und Tastenbelegungen hängen an der Kennung und bleiben erhalten; ändert die neue Version `document-schema`, stellt sie ältere Daten beim nächsten Öffnen mit `section-upgrade` um.
 
 ## In den Katalog
 
@@ -235,7 +475,7 @@ Wichtig bleibt: Die Komponente muss die Welt `plugin` aus `plugin.wit` umsetzen 
 
 ## Leistung
 
-Gemessen am 2026-11-20 unter Windows im Release-Profil mit den beiden Beispiel-Plug-ins (`beispiel-hallo`, `test-faelle`). Gemessen wird die Zeit von `PluginHost::start_all` bis beide Plug-ins „Running“ sind, ohne die Oberfläche zu starten (ignorierter Test `messung_start` in `crates/planora-plugin-host/tests/host.rs`; Aufruf: `cargo test --release -p planora-plugin-host --test host messung_start -- --ignored --nocapture`).
+Stand 0.1 (Schnittstelle 0.1): Gemessen am 2026-11-20 unter Windows im Release-Profil mit den beiden Beispiel-Plug-ins (`beispiel-hallo`, `test-faelle`, damals Schnittstelle 0.1). Gemessen wird die Zeit von `PluginHost::start_all` bis beide Plug-ins „Running“ sind, ohne die Oberfläche zu starten (ignorierter Test `messung_start` in `crates/planora-plugin-host/tests/host.rs`; Aufruf: `cargo test --release -p planora-plugin-host --test host messung_start -- --ignored --nocapture`).
 
 | Start | Zeit (zwei Läufe) |
 | --- | --- |
@@ -246,3 +486,5 @@ Gemessen am 2026-11-20 unter Windows im Release-Profil mit den beiden Beispiel-P
 Der zweite Start liegt rund 11 ms über dem Start ohne Plug-ins; das Ziel waren höchstens 50 ms. Die Plug-ins starten im Hintergrund, die Oberfläche wartet nicht darauf.
 
 `planora-app.exe` (Release) ist mit der Plug-in-Laufzeit (wasmtime) 61,4 MB groß; ein Release-Bau von `master` zum Vergleich lag nicht vor, ein älterer Release-Bau im Hauptordner (Zweig nicht bekannt) hatte 42,7 MB. Der Release-Bau dieses Zweigs dauerte 207 s (ein Vergleichswert von master fehlt).
+
+Stand 0.2 (Schnittstelle 0.2): `planora-app.exe` (Release) ist 63,9 MB groß.

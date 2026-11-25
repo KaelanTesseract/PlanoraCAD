@@ -1,0 +1,312 @@
+//! Die Dienste des Programms für Plug-ins (Vertrag 0.2): Dokument-Abschnitt, gewählte Dateien,
+//! freigegebener Ordner und Modell lesen. Das Programm setzt [`HostServices`] um und übergibt es
+//! mit [`PluginHost::set_services`](crate::PluginHost::set_services); ohne Dienste antworten die
+//! Aufrufe mit einem Fehler, und `fs-folder`/`model-read` gelten als nicht verfügbar.
+//!
+//! Der Host ruft die Dienste nur auf dem Oberflächen-Thread auf, synchron aus einem Aufruf des
+//! Plug-ins heraus (nie während `init` im Hintergrund). Vorher prüft er Rechte, Transaktion und
+//! Größen ([`MAX_BYTES`], Pfade); die Zeit in den Diensten zählt nicht zur Frist des Plug-ins.
+
+use crate::manifest::Right;
+use crate::runtime::{Profile, Section, SketchInfo, TreeNode};
+use planora_i18n::tr;
+use std::collections::BTreeMap;
+
+/// Größte Datenmenge je Abschnitt und je Aufruf von `files`/`folder` (64 MiB).
+pub const MAX_BYTES: usize = 64 << 20;
+/// Höchstzahl der Knoten im Baum eines Plug-ins.
+pub const MAX_TREE_NODES: usize = 10_000;
+/// Größte Tiefe des Baums (eine Wurzel hat Tiefe 1).
+pub const MAX_TREE_DEPTH: usize = 32;
+/// Längster Text im Baum (Kennung, Beschriftung, Symbol, Befehl; Bytes).
+pub const MAX_TREE_STRING: usize = 256;
+/// Höchstzahl der Befehle je Baumknoten.
+pub const MAX_TREE_COMMANDS: usize = 32;
+/// Längster relativer Pfad im freigegebenen Ordner (Bytes).
+pub const MAX_PATH: usize = 1 << 10;
+
+/// Was das Programm den Plug-ins bereitstellt. Jeder Aufruf nennt die Kennung des Plug-ins.
+///
+/// Dokument: `document_begin` merkt sich den aktiven Tab; `set`/`remove` ändern nur innerhalb der
+/// Transaktion, `commit` macht daraus genau einen Rückgängig-Schritt, `rollback` verwirft. Der Host
+/// sorgt dafür, dass `set`/`remove`/`commit` nur in einer offenen Transaktion ankommen, dass eine
+/// beim Ende des Aufrufs offene Transaktion zurückgerollt wird und dass ein `commit` ohne Änderung
+/// als `rollback` ankommt (kein Schritt).
+pub trait HostServices: Send {
+    /// Setzt das Programm das Recht um (`fs-folder`, `model-read`)? `net` setzt der Host selbst um,
+    /// `model-write` gilt unabhängig davon als nicht verfügbar.
+    fn offers(&self, _right: Right) -> bool {
+        false
+    }
+
+    /// Der Abschnitt des Plug-ins im aktiven Dokument (in einer Transaktion mit deren Änderungen);
+    /// `None` ohne Dokument, ohne Abschnitt oder bei einem beschädigten Abschnitt.
+    fn document_get(&mut self, plugin: &str) -> Option<Section>;
+    /// Beginnt eine Transaktion im aktiven Tab. `label_key` ist der Schlüssel des Plug-ins,
+    /// `label` der fertige Name des Rückgängig-Schritts (beim Aufruf übersetzt; ohne Übersetzung
+    /// „{Name}: {Schlüssel}“, bei leerem Schlüssel der Name des Plug-ins). Fehler ohne offenes
+    /// Dokument.
+    fn document_begin(&mut self, plugin: &str, label_key: &str, label: &str) -> Result<(), String>;
+    /// Setzt den Abschnitt (höchstens [`MAX_BYTES`], vom Host geprüft).
+    fn document_set(&mut self, plugin: &str, section: Section) -> Result<(), String>;
+    /// Entfernt den Abschnitt.
+    fn document_remove(&mut self, plugin: &str) -> Result<(), String>;
+    /// Übernimmt die Transaktion als einen Schritt; Fehler (und keine Änderung), wenn der Tab
+    /// inzwischen gewechselt oder geschlossen wurde. Danach ist die Transaktion in jedem Fall
+    /// beendet (nach einem Fehler verworfen).
+    fn document_commit(&mut self, plugin: &str) -> Result<(), String>;
+    /// Verwirft die Transaktion.
+    fn document_rollback(&mut self, plugin: &str);
+
+    /// Liest die Datei hinter einem Griff aus dem Datei-Dialog (der Host prüft, dass der Griff
+    /// dieser Instanz gehört). Eine Datei über [`MAX_BYTES`] muss das Programm ablehnen, bevor es
+    /// sie lädt (der Host prüft danach nur noch einmal nach).
+    fn files_read(&mut self, plugin: &str, handle: u64) -> Result<Vec<u8>, String>;
+    /// Schreibt die Datei hinter einem Griff (höchstens [`MAX_BYTES`]).
+    fn files_write(&mut self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String>;
+
+    /// Listet einen Unterordner des freigegebenen Ordners. Der Host prüft den Pfad vor (relativ,
+    /// ohne `..`, ohne Windows-Gerätenamen, siehe `check_rel_path`); das Programm muss den Pfad
+    /// trotzdem kanonisieren (Verweise, Junctions auflösen) und prüfen, dass er unter dem Ordner
+    /// bleibt. Mehr als 10 000 Einträge lehnt der Host ab.
+    fn folder_list(&mut self, _plugin: &str, _rel: &str) -> Result<Vec<String>, String> {
+        Err(unavailable())
+    }
+    /// Liest eine Datei im freigegebenen Ordner (kanonisieren und prüfen wie bei `folder_list`;
+    /// eine Datei über [`MAX_BYTES`] ablehnen, bevor sie geladen wird).
+    fn folder_read(&mut self, _plugin: &str, _rel: &str) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// Schreibt eine Datei im freigegebenen Ordner (nur mit Schreib-Freigabe; kanonisieren und
+    /// prüfen wie bei `folder_list`).
+    fn folder_write(&mut self, _plugin: &str, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    /// Die Skizzen des aktiven Dokuments.
+    fn model_sketches(&mut self, _plugin: &str) -> Result<Vec<SketchInfo>, String> {
+        Err(unavailable())
+    }
+    /// Die Profile einer Skizze des aktiven Dokuments.
+    fn model_profiles(&mut self, _plugin: &str, _sketch: u64) -> Result<Vec<Profile>, String> {
+        Err(unavailable())
+    }
+}
+
+/// „In dieser Programmversion nicht verfügbar.“
+pub(crate) fn unavailable() -> String {
+    tr!("plugin-service-unavailable")
+}
+
+/// Prüft eine Datenmenge gegen [`MAX_BYTES`].
+pub fn check_size(len: usize) -> Result<(), String> {
+    if len > MAX_BYTES {
+        return Err(tr!(
+            "plugin-data-too-large",
+            max = (MAX_BYTES >> 20).to_string()
+        ));
+    }
+    Ok(())
+}
+
+/// Windows-Gerätenamen, die als Dateiname (auch mit Endung) auf das Gerät statt auf eine Datei
+/// zeigen; dazu die Konsole (`CONIN$`, `CONOUT$`) und die Schnittstellen mit hochgestellter
+/// Ziffer (`COM¹` … `LPT³`), die Windows ebenso behandelt.
+const DEVICE_NAMES: [&str; 30] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$",
+    "CONOUT$", "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³",
+];
+
+/// Ist `part` ein Windows-Gerätename (ohne Groß/Klein, auch mit Endung wie `nul.txt`)?
+fn is_device_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).trim_end();
+    DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem))
+}
+
+/// Prüft einen Pfad im freigegebenen Ordner: relativ, nur `/` als Trenner, keine Teile `..`, `.`
+/// oder leer, keine Laufwerksangabe, keine Steuerzeichen, keine Windows-Gerätenamen und kein Teil
+/// mit Punkt oder Leerzeichen am Ende (Windows schneidet sie ab).
+pub fn check_rel_path(rel: &str) -> Result<(), String> {
+    let bad = || Err(tr!("plugin-folder-bad-path", path = rel));
+    if rel.len() > MAX_PATH || rel.contains('\\') || rel.contains(':') {
+        return bad();
+    }
+    if rel.chars().any(char::is_control) {
+        return bad();
+    }
+    // Leer heißt: der Ordner selbst (nur für `list` sinnvoll).
+    if rel.is_empty() {
+        return Ok(());
+    }
+    let bad_part = |part: &str| {
+        part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.ends_with('.')
+            || part.ends_with(' ')
+            || is_device_name(part)
+    };
+    if rel.split('/').any(bad_part) {
+        return bad();
+    }
+    Ok(())
+}
+
+/// Prüft den Baum eines Plug-ins: höchstens [`MAX_TREE_NODES`] Knoten und [`MAX_TREE_DEPTH`]
+/// Ebenen, Texte höchstens [`MAX_TREE_STRING`] Bytes, höchstens [`MAX_TREE_COMMANDS`] Befehle je
+/// Knoten, Kennungen nicht leer und eindeutig, `parent` nennt einen früheren Knoten.
+pub(crate) fn check_tree(nodes: &[TreeNode]) -> Result<(), String> {
+    if nodes.len() > MAX_TREE_NODES {
+        return Err(tr!(
+            "plugin-tree-too-many-nodes",
+            max = MAX_TREE_NODES.to_string()
+        ));
+    }
+    let mut depth: BTreeMap<&str, usize> = BTreeMap::new();
+    for n in nodes {
+        let too_long = [
+            Some(&n.id),
+            Some(&n.label),
+            n.icon.as_ref(),
+            n.parent.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(n.commands.iter())
+        .any(|s| s.len() > MAX_TREE_STRING);
+        if too_long {
+            return Err(tr!(
+                "plugin-tree-string-too-long",
+                max = MAX_TREE_STRING.to_string()
+            ));
+        }
+        if n.commands.len() > MAX_TREE_COMMANDS {
+            return Err(tr!(
+                "plugin-tree-too-many-commands",
+                max = MAX_TREE_COMMANDS.to_string()
+            ));
+        }
+        if n.id.is_empty() {
+            return Err(tr!("plugin-tree-empty-id"));
+        }
+        let d = match &n.parent {
+            None => 1,
+            Some(p) => match depth.get(p.as_str()) {
+                Some(d) => d + 1,
+                None => return Err(tr!("plugin-tree-bad-parent", id = n.id.as_str())),
+            },
+        };
+        if d > MAX_TREE_DEPTH {
+            return Err(tr!(
+                "plugin-tree-too-deep",
+                max = MAX_TREE_DEPTH.to_string()
+            ));
+        }
+        if depth.insert(n.id.as_str(), d).is_some() {
+            return Err(tr!("plugin-tree-duplicate-id", id = n.id.as_str()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn knoten(id: &str, parent: Option<&str>) -> TreeNode {
+        TreeNode {
+            id: id.into(),
+            parent: parent.map(Into::into),
+            label: id.into(),
+            icon: None,
+            visible: None,
+            commands: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn tree_is_checked() {
+        assert!(check_tree(&[knoten("a", None), knoten("b", Some("a"))]).is_ok());
+        // Eltern müssen vorher stehen (so gibt es keine Zyklen).
+        assert!(check_tree(&[knoten("b", Some("a")), knoten("a", None)]).is_err());
+        assert!(check_tree(&[knoten("a", None), knoten("a", None)]).is_err());
+        assert!(check_tree(&[knoten("", None)]).is_err());
+        let mut lang = knoten("a", None);
+        lang.label = "x".repeat(MAX_TREE_STRING + 1);
+        assert!(check_tree(&[lang]).is_err());
+        let mut befehle = knoten("a", None);
+        befehle.commands = vec!["c".into(); MAX_TREE_COMMANDS + 1];
+        assert!(check_tree(&[befehle]).is_err());
+        // Tiefe 32 geht, 33 nicht.
+        let mut kette = vec![knoten("0", None)];
+        for i in 1..MAX_TREE_DEPTH {
+            kette.push(knoten(&i.to_string(), Some(&(i - 1).to_string())));
+        }
+        assert!(check_tree(&kette).is_ok());
+        let n = MAX_TREE_DEPTH;
+        kette.push(knoten(&n.to_string(), Some(&(n - 1).to_string())));
+        assert!(check_tree(&kette).is_err());
+        let viele: Vec<TreeNode> = (0..=MAX_TREE_NODES)
+            .map(|i| knoten(&i.to_string(), None))
+            .collect();
+        assert!(check_tree(&viele).is_err());
+    }
+
+    #[test]
+    fn folder_paths_are_relative() {
+        for ok in [
+            "",
+            "a.txt",
+            "unter/a.txt",
+            "a..b",
+            "console.txt",
+            "com10",
+            "nul_x",
+            "conin",
+            "com⁴",
+        ] {
+            assert!(check_rel_path(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "../a",
+            "a/../b",
+            "..",
+            "/a",
+            "a//b",
+            "a/",
+            "./a",
+            "C:/a",
+            "c:a",
+            "a\\b",
+            "\\\\srv\\x",
+            "a\nb",
+            "CON",
+            "nul.txt",
+            "Aux.tar.gz",
+            "unter/com1",
+            "LPT9.x",
+            "a.",
+            "a ",
+            "unter./b",
+            "nul .txt",
+            "CONIN$",
+            "conout$.log",
+            "COM¹",
+            "com².txt",
+            "unter/Com³",
+            "lpt¹",
+            "LPT².x",
+            "Lpt³.tar.gz",
+        ] {
+            assert!(check_rel_path(bad).is_err(), "{bad}");
+        }
+        assert!(check_rel_path(&"a".repeat(MAX_PATH + 1)).is_err());
+    }
+
+    #[test]
+    fn sizes_are_capped() {
+        assert!(check_size(MAX_BYTES).is_ok());
+        assert!(check_size(MAX_BYTES + 1).is_err());
+    }
+}

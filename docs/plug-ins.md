@@ -1,6 +1,6 @@
 # PlanoraCAD – Plug-ins
 
-Plug-ins sind kleine Zusatzprogramme, die PlanoraCAD um Befehle erweitern. Sie laufen in einer abgeschirmten Umgebung (Sandbox) und dürfen nur das, was du ihnen erlaubst. Wie du selbst eines schreibst, steht in der [Entwickler-Anleitung](plugins/entwickler.md).
+Plug-ins sind kleine Zusatzprogramme, die PlanoraCAD um Befehle erweitern, unter Windows und Ubuntu gleich. Sie laufen in einer abgeschirmten Umgebung (Sandbox) und dürfen nur das, was du ihnen erlaubst. Wie du selbst eines schreibst, steht in der [Entwickler-Anleitung](plugins/entwickler.md).
 
 ## Inhalt
 
@@ -8,6 +8,10 @@ Plug-ins sind kleine Zusatzprogramme, die PlanoraCAD um Befehle erweitern. Sie l
 - [Der Katalog](#der-katalog)
 - [Plug-in installieren](#plug-in-installieren)
 - [Plug-in benutzen](#plug-in-benutzen)
+- [Tastenkürzel](#tastenkürzel)
+- [Plug-ins im Modellbrowser](#plug-ins-im-modellbrowser)
+- [Daten im Dokument](#daten-im-dokument)
+- [Fehlende Plug-ins und „Daten entfernen …“](#fehlende-plug-ins-und-daten-entfernen-)
 - [Rechte](#rechte)
 - [Updates](#updates)
 - [Wenn ein Plug-in ausfällt](#wenn-ein-plug-in-ausfällt)
@@ -41,11 +45,46 @@ Beim Repo-Link nimmt PlanoraCAD die neueste passende Veröffentlichung (Release)
 
 ## Plug-in benutzen
 
-Die Befehle eines Plug-ins stehen unter **Datei → Zusatzmodule**. Plug-ins öffnen eigene Dialoge und Meldungen.
+Die Befehle eines Plug-ins stehen unter **Datei → Zusatzmodule**; hat ein Plug-in mehrere Befehle, stehen sie in einem Untermenü mit seinem Namen. Plug-ins öffnen eigene Dialoge und Meldungen. Ihre Dialoge sehen aus wie die eingebauten: Zahlenfelder mit Einheit nehmen auch Formeln und Parameter des Dokuments an (zum Beispiel `Breite/2`, mit fx), dazu gibt es Auswahllisten, Knopfgruppen, Tabellen, aufklappbare Gruppen und den Knopf **Auswählen** („Im Modell wählen“): Er startet die Auswahl einer Skizze oder eines Profils in der Ansicht; Esc, Rechtsklick oder ein zweiter Klick auf den Knopf brechen ab und lassen die bisherige Wahl stehen. Während eine Skizze offen ist, ist der Knopf gesperrt („Erst die Skizze beenden.“), und ohne das Recht „Modell lesen“ geht er nicht.
+
+Will ein Plug-in eine Datei lesen oder schreiben (Import, Export), öffnet es den Datei-Dialog von PlanoraCAD. Das Plug-in bekommt nur genau die Datei, die du dort wählst; beim Speichern fragt PlanoraCAD vor dem Überschreiben.
+
+## Tastenkürzel
+
+Jeder Plug-in-Befehl lässt sich wie ein eingebauter Befehl mit einer Taste belegen: „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“; dort hat jedes Plug-in eine eigene Gruppe. Ein Plug-in kann ein Kürzel vorschlagen; PlanoraCAD übernimmt es nur, wenn die Taste frei ist. Deine Belegung bleibt gespeichert, auch wenn das Plug-in eine Zeit lang fehlt oder ausgeschaltet ist; solche Befehle stehen in der Gruppe „Plug-ins, die gerade nicht laufen“, und die Taste gilt wieder, sobald das Plug-in läuft. Plug-in-Befehle gelten überall, im Modell wie in der Skizze.
+
+## Plug-ins im Modellbrowser
+
+Ein Plug-in kann Knoten im Modellbrowser zeigen. Sie stehen unter einem eigenen Knoten mit dem Namen des Plug-ins; Der Knoten des Plug-ins ist zu Beginn aufgeklappt, tiefere Zweige sind zugeklappt und öffnen sich über das Dreieck. Ein Klick wählt den Knoten, das Auge (falls vorhanden) blendet ein und aus, der Rechtsklick zeigt die Befehle des Plug-ins für diesen Knoten. Ein ausgefallenes oder ausgeschaltetes Plug-in zeigt keine Knoten.
+
+## Daten im Dokument
+
+Manche Plug-ins speichern eigene Daten im Dokument (zum Beispiel eine Platine). Diese Daten gehören zum Dokument wie Skizzen und Körper:
+
+- Jede Änderung durch einen Plug-in-Befehl ist **ein** Rückgängig-Schritt mit dem Text, den das Plug-in dafür angibt; **Rückgängig** und **Wiederholen** nehmen Modell und Plug-in-Daten immer gemeinsam zurück.
+- Speichern, Versionen und Autosicherung enthalten die Daten. In der `.pcad`-Datei liegen sie im Ordner `plugin-daten`; gleiche Daten liegen dort nur einmal, auch über viele Versionen. Dateien ohne Plug-in-Daten bleiben genau wie bisher.
+- Je Plug-in höchstens 64 MiB, alle zusammen höchstens 512 MiB je Dokument.
+- Stammen die Daten von einer älteren Version des Plug-ins, stellt das Plug-in sie beim Öffnen um; das Dokument gilt dann als geändert. Läuft das Plug-in beim Öffnen noch nicht, passiert das, sobald es läuft (Rückgängig-Schritt „Daten von … umgestellt“). Stammen die Daten von einer neueren Version oder lässt sich das Umstellen nicht machen, kann das Plug-in sie nur lesen; sie bleiben unverändert erhalten, und ein Hinweis sagt es dir.
+- Ist eine Datei mit Plug-in-Daten beschädigt oder fehlt sie, öffnet sich das Dokument trotzdem mit einem Hinweis; die Daten bleiben, wie sie sind, und werden beim Speichern unverändert mitgenommen.
+
+## Fehlende Plug-ins und „Daten entfernen …“
+
+Öffnest du ein Dokument mit Daten eines Plug-ins, das bei dir nicht installiert ist, sagt PlanoraCAD: „Diese Datei enthält Daten von „…“ (nicht installiert). Sie bleiben erhalten.“ Du kannst das Dokument ganz normal bearbeiten und speichern; die fremden Daten bleiben Byte für Byte unverändert. Im Modellbrowser steht dafür ein grauer Knoten „{Kennung} (nicht installiert)“.
+
+Brauchst du die Daten nicht mehr, wähle im Rechtsklick dieses Knotens **Daten entfernen …**. PlanoraCAD fragt mit Name und Größe nach. Das Entfernen ist ein normaler Rückgängig-Schritt, und frühere Versionen des Dokuments behalten die Daten. Bei einem installierten Plug-in gibt es diesen Befehl nur, wenn seine Daten beschädigt sind: Dann steht im Modellbrowser ein grauer Knoten „{Name} (Daten beschädigt)“ mit demselben Rechtsklick, denn auch das Plug-in kann mit diesen Daten nichts anfangen.
 
 ## Rechte
 
-Ein neu installiertes Plug-in darf nichts. Braucht es ein Recht, zum Beispiel den Zugriff auf eine Webseite, fragt PlanoraCAD im Moment des ersten Gebrauchs: **Erlauben** (gilt auf Dauer), **Nur diesmal** (gilt nur für diese eine Anfrage; beim nächsten Mal fragt PlanoraCAD wieder) oder **Ablehnen** (gilt auf Dauer). Die Rechte „Ordner“, „Modell lesen“ und „Modell ändern“ gibt es in dieser Version noch nicht; der Installationsdialog zeigt sie als „in dieser Version noch nicht verfügbar“, und ein Plug-in bekommt sie nicht. Im Fenster **Zusatzmodule** siehst du rechts beim gewählten Plug-in, welche Rechte es hat und wie du entschieden hast, und kannst sie mit **Zurücknehmen** wieder entziehen.
+Ein neu installiertes Plug-in darf nichts. Braucht es ein Recht, fragt PlanoraCAD im Moment des ersten Gebrauchs: **Erlauben** (gilt auf Dauer), **Nur diesmal** oder **Ablehnen** (gilt auf Dauer). Für Daten im Dokument, Knoten im Baum, Befehle, Tasten und den Datei-Dialog braucht ein Plug-in kein Recht.
+
+| Recht | Was das Plug-in damit darf | „Nur diesmal“ gilt |
+| --- | --- | --- |
+| Netz | bestimmte Webseiten abrufen (nur die Adressen, die es nennt, nur verschlüsselt) | für diese eine Anfrage; beim nächsten Mal fragt PlanoraCAD wieder |
+| Ordner | Dateien in **einem** Ordner lesen, den du in der Nachfrage mit **Ordner wählen …** bestimmst; mit dem Haken **auch schreiben** darf es dort auch schreiben. Außerhalb des Ordners (auch über Verknüpfungen wie Symlinks oder Junctions) kommt es nicht | bis das Plug-in oder PlanoraCAD neu startet |
+| Modell lesen | Skizzen und ihre Profile lesen, bei Änderungen Bescheid bekommen, „Im Modell wählen“ in seinen Dialogen | bis das Plug-in oder PlanoraCAD neu startet |
+| Modell ändern | gibt es in dieser Version noch nicht; der Installationsdialog zeigt es als „in dieser Version noch nicht verfügbar“, und ein Plug-in bekommt es nicht | – |
+
+„Erlauben“ und „Nur diesmal“ beim Ordner gehen erst, wenn du einen Ordner gewählt hast. Im Fenster **Zusatzmodule** siehst du rechts beim gewählten Plug-in, welche Rechte es hat, wie du entschieden hast und beim Ordner-Recht den Ordner mit „nur lesen“ oder „lesen und schreiben“. Mit **Zurücknehmen** entziehst du ein Recht wieder; beim Ordner vergisst PlanoraCAD dabei auch den Ordner.
 
 ## Updates
 

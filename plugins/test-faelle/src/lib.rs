@@ -1,6 +1,10 @@
 //! Prüf-Plug-in für die Laufzeit: je ein Befehl für einen Grenzfall (Endlosschleife, Speicherhunger,
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
-//! Socket).
+//! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
+//! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen.
+
+// Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
+#![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
     path: "../../crates/planora-plugin-api/wit",
@@ -8,12 +12,16 @@ wit_bindgen::generate!({
     generate_all,
 });
 
-use planora::plugin::types::{Command, Dialog, Level, Right};
-use planora::plugin::{net, rights, ui};
+use planora::plugin::types::{
+    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level,
+    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Unit,
+};
+use planora::plugin::{document, files, folder, model, net, rights, ui};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 11] = [
+const BEFEHLE: [&str; 34] = [
     "endlos",
     "speicher",
     "panik",
@@ -25,10 +33,207 @@ const BEFEHLE: [&str; 11] = [
     "schlafen",
     "dauerlast",
     "socket",
+    "transaktion",
+    "leer-commit",
+    "offen",
+    "offen-panik",
+    "ohne-begin",
+    "riesenbaum",
+    "modell",
+    "modell-recht",
+    "schreibrecht",
+    "datei",
+    "fremder-griff",
+    "baum-schreibt",
+    "dienst-last",
+    "baum-plus",
+    "baum-gross",
+    "bausteine",
+    "speichern",
+    "griff-eins",
+    "ordner-recht",
+    "ordner-lesen",
+    "ordner-schreiben",
+    "ordner-ausbruch",
+    "ordner-verweis",
 ];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
-static DAUERLAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DAUERLAST: AtomicBool = AtomicBool::new(false);
+/// `riesenbaum` lief: `tree` liefert 10 001 Knoten.
+static RIESE: AtomicBool = AtomicBool::new(false);
+/// `schreibrecht` oder `datei` lief: `on-result` meldet das Ergebnis.
+static MELDEN: AtomicBool = AtomicBool::new(false);
+/// `baum-schreibt` lief: `tree` versucht, das Dokument zu ändern.
+static BAUM_SCHREIBT: AtomicBool = AtomicBool::new(false);
+/// `dienst-last` lief: jedes `on-result` liest das Dokument und fragt wieder ein Recht an.
+static DIENST_LAST: AtomicBool = AtomicBool::new(false);
+
+/// `speichern` lief: `on-result` schreibt in die gewählte Datei und meldet das Ergebnis.
+static SPEICHERN: AtomicBool = AtomicBool::new(false);
+
+/// Ergebnis eines Ordner-Aufrufs als kurzer Text: `ok` oder der Fehler.
+fn kurz<T>(r: Result<T, String>) -> String {
+    match r {
+        Ok(_) => "ok".into(),
+        Err(e) => e,
+    }
+}
+
+/// `baum-plus` lief: `tree` zeigt den Zähler des Abschnitts (ohne Abschnitt keinen Knoten).
+static ZAEHLER: AtomicBool = AtomicBool::new(false);
+/// Sichtbarkeit des Knotens `z` (das Auge im Baum, `set-visible`).
+static ZAEHLER_SICHTBAR: AtomicBool = AtomicBool::new(true);
+
+/// `baum-gross` lief: `tree` liefert genau 10 000 Knoten (die Grenze) ohne Eltern.
+static GROSS: AtomicBool = AtomicBool::new(false);
+
+/// Erhöht den Zähler im Abschnitt um eins (eine Transaktion) und schaltet den Zähler-Baum ein.
+fn plus() -> Result<(), String> {
+    ZAEHLER.store(true, Ordering::Relaxed);
+    let n = document::get()
+        .and_then(|s| s.bytes.first().copied())
+        .unwrap_or(0);
+    document::begin("schritt")?;
+    document::set(&Section {
+        schema: 1,
+        bytes: vec![n.wrapping_add(1)],
+    })?;
+    document::commit()
+}
+
+/// Versucht eine Änderung (`begin`, `set`, `commit`) und beschreibt das Ergebnis.
+fn schreibversuch() -> String {
+    let r = document::begin("versuch")
+        .and_then(|()| document::set(&abschnitt("w")))
+        .and_then(|()| document::commit());
+    match r {
+        Ok(()) => "ok".to_string(),
+        Err(e) => e,
+    }
+}
+
+fn abschnitt(text: &str) -> Section {
+    Section {
+        schema: 1,
+        bytes: text.as_bytes().to_vec(),
+    }
+}
+
+fn knoten(id: &str, parent: Option<&str>, commands: &[&str]) -> TreeNode {
+    TreeNode {
+        id: id.into(),
+        parent: parent.map(Into::into),
+        label: id.into(),
+        icon: None,
+        visible: Some(true),
+        commands: commands.iter().map(|c| (*c).into()).collect(),
+    }
+}
+
+fn feld(id: &str, kind: FieldKind) -> Field {
+    Field {
+        id: id.into(),
+        label_key: format!("b-{id}"),
+        kind,
+    }
+}
+
+fn eintraege(ids: &[&str]) -> Vec<OptionItem> {
+    ids.iter()
+        .map(|id| OptionItem {
+            id: (*id).into(),
+            label_key: format!("o-{id}"),
+        })
+        .collect()
+}
+
+/// Ein Dialog mit allen Feldarten aus Vertrag 0.2.
+fn bausteine() -> Dialog {
+    let zahl = |value, unit| {
+        FieldKind::Number(NumberField {
+            value,
+            unit,
+            formula: String::new(),
+        })
+    };
+    let spalten = ["name", "wert"]
+        .iter()
+        .map(|id| Column {
+            id: (*id).into(),
+            label_key: format!("s-{id}"),
+        })
+        .collect();
+    let zeilen = (0..20)
+        .map(|i| Row {
+            id: format!("r{i}"),
+            cells: vec![format!("Teil {i}"), format!("{}", i * 5)],
+        })
+        .collect();
+    Dialog {
+        id: "bausteine".into(),
+        title_key: "bausteine-titel".into(),
+        fields: vec![
+            feld("hinweis", FieldKind::Label),
+            feld("name", FieldKind::Text(String::new())),
+            feld("laenge", zahl(10.0, Unit::Length)),
+            feld("winkel", zahl(45.0, Unit::Angle)),
+            feld("anzahl", zahl(3.0, Unit::None)),
+            feld("an", FieldKind::Toggle(true)),
+            feld(
+                "art",
+                FieldKind::Choice((eintraege(&["a", "b"]), "a".into())),
+            ),
+            feld(
+                "seite",
+                FieldKind::Buttons((eintraege(&["l", "r"]), "l".into())),
+            ),
+            feld("linie", FieldKind::Separator),
+            feld("teile", FieldKind::Table((spalten, zeilen, None))),
+            feld(
+                "mehr",
+                FieldKind::Group((
+                    "g-mehr".into(),
+                    true,
+                    vec!["skizze".into(), "profil".into()],
+                )),
+            ),
+            feld("skizze", FieldKind::Pick(PickKind::Sketch)),
+            feld("profil", FieldKind::Pick(PickKind::Profile)),
+        ],
+    }
+}
+
+/// Kurzform eines Feldwerts für die Meldung.
+fn wert(v: &FieldValue) -> String {
+    match v {
+        FieldValue::Text(t) => format!("text {t}"),
+        FieldValue::Number((n, f)) => format!("number {n} \"{f}\""),
+        FieldValue::Toggle(b) => format!("toggle {b}"),
+        FieldValue::Choice(c) => format!("choice {c}"),
+        FieldValue::Table(r) => format!("table {}", r.as_deref().unwrap_or("-")),
+        FieldValue::Picked(Picked::None) => "picked none".into(),
+        FieldValue::Picked(Picked::Sketch(s)) => format!("picked sketch {s}"),
+        FieldValue::Picked(Picked::Profile((s, i))) => {
+            format!("picked profile {s} {i} ({})", profil_lesen(*s, *i))
+        }
+    }
+}
+
+/// Liest das gewählte Profil über `model.profiles` (Plug-ins Etappe 2, Task 9): Zahl der
+/// Segmente außen und in den Löchern, oder der Fehler.
+fn profil_lesen(sketch: u64, index: u32) -> String {
+    match model::profiles(sketch) {
+        Ok(alle) => match alle.get(index as usize) {
+            Some(p) => {
+                let loecher: usize = p.holes.iter().map(Vec::len).sum();
+                format!("segmente {} + {loecher}", p.outer.len())
+            }
+            None => format!("kein Profil {index} von {}", alle.len()),
+        },
+        Err(e) => format!("fehler {e}"),
+    }
+}
 
 /// Rechnet ungefähr `ms` Millisekunden (Monotonuhr des Plug-ins).
 fn rechnen(ms: u64) {
@@ -78,6 +283,133 @@ impl Guest for Faelle {
             }
             "panik" => panic!("absichtlicher Absturz"),
             "fehler" => Err("absichtlich".to_string()),
+            "transaktion" => {
+                document::begin("schritt")?;
+                document::set(&abschnitt("a"))?;
+                document::set(&abschnitt("b"))?;
+                document::commit()
+            }
+            "leer-commit" => {
+                document::begin("leer")?;
+                document::commit()
+            }
+            "offen" => {
+                // Ohne `commit`: das Programm rollt nach dem Aufruf zurück.
+                document::begin("offen")?;
+                document::set(&abschnitt("x"))
+            }
+            "offen-panik" => {
+                document::begin("panik")?;
+                document::set(&abschnitt("y"))?;
+                panic!("Absturz mit offener Transaktion")
+            }
+            "ohne-begin" => document::set(&abschnitt("z")),
+            "baum-plus" => plus(),
+            "baum-gross" => {
+                GROSS.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            "riesenbaum" => {
+                RIESE.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            "modell" => {
+                let skizzen = model::sketches()?;
+                let mut profile = 0;
+                for s in &skizzen {
+                    profile += model::profiles(s.id)?.len();
+                }
+                let namen: Vec<&str> = skizzen.iter().map(|s| s.name.as_str()).collect();
+                ui::message(
+                    Level::Info,
+                    &format!(
+                        "skizzen: {}, {}, profile: {profile}",
+                        skizzen.len(),
+                        namen.join(" ")
+                    ),
+                );
+                Ok(())
+            }
+            "modell-recht" => {
+                rights::request(Right::ModelRead);
+                Ok(())
+            }
+            "schreibrecht" => {
+                MELDEN.store(true, Ordering::Relaxed);
+                rights::request(Right::ModelWrite);
+                Ok(())
+            }
+            "datei" => {
+                MELDEN.store(true, Ordering::Relaxed);
+                ui::choose_file(
+                    FileMode::Open,
+                    &[FileFilter {
+                        label_key: "text-dateien".into(),
+                        extensions: vec!["txt".into()],
+                    }],
+                    "a.txt",
+                );
+                Ok(())
+            }
+            "fremder-griff" => files::read(7).map(|_| ()),
+            "speichern" => {
+                SPEICHERN.store(true, Ordering::Relaxed);
+                ui::choose_file(
+                    FileMode::Save,
+                    &[FileFilter {
+                        label_key: "text-dateien".into(),
+                        extensions: vec!["txt".into()],
+                    }],
+                    "b.txt",
+                );
+                Ok(())
+            }
+            "griff-eins" => {
+                let bytes = files::read(1)?;
+                ui::message(Level::Info, &format!("datei 1: {} Bytes", bytes.len()));
+                Ok(())
+            }
+            "ordner-recht" => {
+                MELDEN.store(true, Ordering::Relaxed);
+                rights::request(Right::FsFolder);
+                Ok(())
+            }
+            "ordner-lesen" => {
+                let namen = folder::list("")?;
+                let bytes = folder::read("a.txt")?;
+                ui::message(
+                    Level::Info,
+                    &format!("ordner: {} a.txt: {} Bytes", namen.join(","), bytes.len()),
+                );
+                Ok(())
+            }
+            "ordner-schreiben" => {
+                folder::write("neu.txt", b"neu")?;
+                ui::message(Level::Info, "geschrieben");
+                Ok(())
+            }
+            "ordner-ausbruch" => folder::read("../geheim.txt").map(|_| ()),
+            "ordner-verweis" => {
+                let lesen = kurz(folder::read("verweis/geheim.txt"));
+                let liste = kurz(folder::list("verweis"));
+                let schreiben = kurz(folder::write("verweis/neu.txt", b"x"));
+                ui::message(
+                    Level::Info,
+                    &format!("verweis: {lesen} | {liste} | {schreiben}"),
+                );
+                Ok(())
+            }
+            "baum-schreibt" => {
+                BAUM_SCHREIBT.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            "dienst-last" => {
+                DIENST_LAST.store(true, Ordering::Relaxed);
+                for _ in 0..3 {
+                    rights::request(Right::ModelWrite);
+                }
+                Ok(())
+            }
             "netz" => net::get("https://example.org/").map(|_| ()),
             "recht" => {
                 rights::request(Right::Net);
@@ -86,7 +418,7 @@ impl Guest for Faelle {
             "dauerlast" => {
                 // Drei Anfragen (ein nicht deklariertes Recht: sofort abgelehnt); jede Antwort
                 // erzeugt in `on-result` neue Arbeit.
-                DAUERLAST.store(true, std::sync::atomic::Ordering::Relaxed);
+                DAUERLAST.store(true, Ordering::Relaxed);
                 for _ in 0..3 {
                     rights::request(Right::FsFolder);
                 }
@@ -99,6 +431,7 @@ impl Guest for Faelle {
                     Err(e) => Err(format!("socket: {e}")),
                 }
             }
+            "bausteine" => ui::open_dialog(&bausteine()),
             "langsam-dialog" => ui::open_dialog(&Dialog {
                 id: "langsam".into(),
                 title_key: "langsam-titel".into(),
@@ -124,7 +457,137 @@ impl Guest for Faelle {
         }
     }
 
-    fn handle_dialog(id: String, _event: DialogEvent) -> Result<(), String> {
+    fn on_document(e: DocumentEvent) {
+        let name = match e {
+            DocumentEvent::Opened => "opened",
+            DocumentEvent::Switched => "switched",
+            DocumentEvent::ChangedByUndo => "changed-by-undo",
+            DocumentEvent::Closed => "closed",
+        };
+        ui::message(
+            Level::Info,
+            &format!("dokument {name}, schreiben: {}", schreibversuch()),
+        );
+    }
+
+    fn section_upgrade(old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        if old_schema == 0 {
+            return Err("Schema 0 kenne ich nicht".into());
+        }
+        if old_schema == 9 {
+            return Ok(schreibversuch().into_bytes());
+        }
+        Ok([format!("v{old_schema}:").into_bytes(), bytes].concat())
+    }
+
+    fn tree() -> Vec<TreeNode> {
+        if GROSS.load(Ordering::Relaxed) {
+            return (0..10_000)
+                .map(|i| knoten(&format!("g{i}"), None, &[]))
+                .collect();
+        }
+        if ZAEHLER.load(Ordering::Relaxed) {
+            // Der Baum hängt vom Abschnitt ab: ohne Abschnitt kein Knoten.
+            let Some(s) = document::get() else {
+                return Vec::new();
+            };
+            let n = s.bytes.first().copied().unwrap_or(0);
+            let mut z = knoten("z", None, &["baum-plus", "gibt-es-nicht"]);
+            z.label = format!("Zähler {n}");
+            z.visible = Some(ZAEHLER_SICHTBAR.load(Ordering::Relaxed));
+            let mut kind = knoten("z-kind", Some("z"), &[]);
+            kind.label = "Kind".into();
+            kind.visible = None;
+            return vec![z, kind];
+        }
+        if BAUM_SCHREIBT.load(Ordering::Relaxed) {
+            let text = schreibversuch();
+            let datei = files::write(7, b"x").err().unwrap_or_default();
+            let mut a = knoten("schreiben", None, &[]);
+            a.label = text;
+            let mut b = knoten("datei", None, &[]);
+            b.label = datei;
+            return vec![a, b];
+        }
+        if RIESE.load(Ordering::Relaxed) {
+            return (0..10_001)
+                .map(|i| knoten(&format!("k{i}"), None, &[]))
+                .collect();
+        }
+        vec![
+            knoten("wurzel", None, &["umbenennen"]),
+            knoten("kind", Some("wurzel"), &[]),
+        ]
+    }
+
+    fn on_tree(node: String, e: TreeEvent) {
+        if node == "lesen" {
+            // Drei Lesezugriffe; ihre Zeit im Programm zählt nicht zur Frist.
+            let n = (0..3).filter(|_| document::get().is_some()).count();
+            ui::message(Level::Info, &format!("gelesen: {n}"));
+            return;
+        }
+        if node == "lesen-schleife" {
+            // Teure Dienste in einer Schleife: die Gutschrift endet an der Obergrenze.
+            for _ in 0..1000 {
+                std::hint::black_box(document::get());
+            }
+            return;
+        }
+        if node == "offen-endlos" {
+            let _ = document::begin("endlos");
+            let _ = document::set(&abschnitt("e"));
+            let mut n: u64 = 0;
+            loop {
+                n = std::hint::black_box(n.wrapping_add(1));
+            }
+        }
+        if node == "schreiben" {
+            ui::message(Level::Info, &format!("schreiben: {}", schreibversuch()));
+            return;
+        }
+        if node == "z" {
+            match &e {
+                TreeEvent::SetVisible(b) => ZAEHLER_SICHTBAR.store(*b, Ordering::Relaxed),
+                TreeEvent::Command(c) if c == "baum-plus" => {
+                    let r = plus();
+                    ui::message(Level::Info, &format!("plus: {r:?}"));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let was = match e {
+            TreeEvent::Select => "select".to_string(),
+            TreeEvent::SetVisible(b) => format!("visible {b}"),
+            TreeEvent::Command(c) => format!("command {c}"),
+        };
+        ui::message(Level::Info, &format!("baum {node}: {was}"));
+    }
+
+    fn on_model(changed: Vec<u64>) {
+        ui::message(
+            Level::Info,
+            &format!("modell {changed:?}, schreiben: {}", schreibversuch()),
+        );
+    }
+
+    fn handle_dialog(id: String, event: DialogEvent) -> Result<(), String> {
+        if id == "bausteine" {
+            let text = match &event {
+                DialogEvent::Changed((f, v)) => format!("changed {f}: {}", wert(v)),
+                DialogEvent::Ok(all) => {
+                    let teile: Vec<String> = all
+                        .iter()
+                        .map(|(f, v)| format!("{f}: {}", wert(v)))
+                        .collect();
+                    format!("ok {}", teile.join(", "))
+                }
+                DialogEvent::Cancel => "cancel".into(),
+            };
+            ui::message(Level::Info, &text);
+            return Ok(());
+        }
         if id == "langsam" {
             // Absichtlich ohne Ende: ein Oberflächenaufruf hat nur 200 ms.
             let mut n: u64 = 0;
@@ -135,8 +598,39 @@ impl Guest for Faelle {
         Ok(())
     }
 
-    fn on_result(_id: u64, _result: RequestResult) {
-        if DAUERLAST.load(std::sync::atomic::Ordering::Relaxed) {
+    fn on_result(_id: u64, result: RequestResult) {
+        if SPEICHERN.load(Ordering::Relaxed)
+            && let RequestResult::File(h) = result
+        {
+            let text = match files::write(h, b"gespeichert") {
+                Ok(()) => format!("gespeichert {h}: ok"),
+                Err(e) => format!("gespeichert {h}: {e}"),
+            };
+            ui::message(Level::Info, &text);
+            return;
+        }
+        if MELDEN.load(Ordering::Relaxed) {
+            let text = match result {
+                RequestResult::Granted => "ergebnis: granted".to_string(),
+                RequestResult::Denied => "ergebnis: denied".to_string(),
+                RequestResult::File(h) => match files::read(h) {
+                    Ok(bytes) => format!("datei {h}: {} Bytes", bytes.len()),
+                    Err(e) => format!("datei {h}: {e}"),
+                },
+                RequestResult::Cancelled => "ergebnis: cancelled".to_string(),
+                RequestResult::Http(_) => "ergebnis: http".to_string(),
+                RequestResult::Failed(e) => format!("ergebnis: failed {e}"),
+            };
+            ui::message(Level::Info, &text);
+            return;
+        }
+        if DIENST_LAST.load(Ordering::Relaxed) {
+            // Kaum Rechenzeit, aber ein langsamer Dienst: zählt nicht zum Zustell-Budget.
+            std::hint::black_box(document::get());
+            rights::request(Right::ModelWrite);
+            return;
+        }
+        if DAUERLAST.load(Ordering::Relaxed) {
             rechnen(100);
             rights::request(Right::FsFolder);
         }

@@ -1,0 +1,497 @@
+//! Plug-ins Etappe 2, Task 8: der Datei-Dialog für Plug-ins (Griffe je Instanz, Speichern
+//! atomar) und das Ordner-Recht (Wahl in der Nachfrage, Pfadprüfung, Zurücknehmen, Konfiguration).
+//! Alles in Temp-Ordnern mit dem Prüf-Plug-in `test-faelle` (dem dafür `fs-folder` ins Manifest
+//! geschrieben wird).
+
+mod common;
+
+use egui::{Pos2, Rect, vec2};
+use planora_app::plugin_document;
+use planora_app::plugins::{self, Plugins};
+use planora_app::workspace::Workspace;
+use planora_app::{fonts, theme};
+use planora_plugin_host::EntryState;
+use planora_plugin_host::manifest::Right;
+use planora_plugin_host::package::Package;
+use planora_plugin_host::places::{self as plugin_places, Places};
+use planora_plugin_host::rights::Answer;
+use planora_plugin_host::runtime::FileMode;
+use planora_project::config::{Config, PluginConfig};
+use planora_project::library::Library;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const FAELLE: &str = "planora.test-faelle";
+
+/// Fundorte in Temp mit `test-faelle`, das hier auch `fs-folder` verlangt.
+fn orte(root: &Path) -> Places {
+    let p = Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    };
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/test-faelle.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    plugin_places::install(&p, &pkg, None).unwrap();
+    let manifest = std::fs::read_dir(&p.user)
+        .unwrap()
+        .map(|e| e.unwrap().path().join("plugin.toml"))
+        .find(|m| m.is_file())
+        .unwrap();
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let neu = text.replace("rights = [\"net\"]", "rights = [\"net\", \"fs-folder\"]");
+    assert_ne!(text, neu, "Rechte-Zeile im Manifest nicht gefunden");
+    std::fs::write(&manifest, neu).unwrap();
+    p
+}
+
+/// Arbeitsbereich mit Konfiguration in Temp und laufendem `test-faelle` (Konfiguration `config`).
+fn arbeitsbereich_mit(
+    name: &str,
+    config: Config,
+    root: Option<PathBuf>,
+) -> (Workspace, egui::Context, PathBuf) {
+    planora_i18n::set_global(planora_i18n::german());
+    let neu = root.is_none();
+    let root = root.unwrap_or_else(|| common::temp_root(&format!("planora-plugfiles-{name}")));
+    let mut ws = Workspace::new(Some(Library::open(&root.join("projekte")).unwrap()), config);
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    ws.config_path = root.join("cfg").join("config.json");
+    let places = if neu {
+        orte(&root.join("plugins"))
+    } else {
+        let p = root.join("plugins");
+        Places {
+            bundled: vec![p.join("mitgeliefert")],
+            user: p.join("benutzer"),
+            cache: p.join("cache"),
+        }
+    };
+    ws.plugins = Plugins::new(places, &ws.config);
+    ws.plugins.host.set_language("de");
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    theme::apply(&ctx, true);
+    warten(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    std::fs::create_dir_all(root.join("daten")).unwrap();
+    (ws, ctx, root)
+}
+
+fn arbeitsbereich(name: &str) -> (Workspace, egui::Context, PathBuf) {
+    arbeitsbereich_mit(name, Config::default(), None)
+}
+
+fn state(ws: &Workspace) -> EntryState {
+    ws.plugins
+        .host
+        .entries()
+        .iter()
+        .find(|e| e.id == FAELLE)
+        .unwrap()
+        .state
+        .clone()
+}
+
+fn bild(ws: &mut Workspace, ctx: &egui::Context) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| plugins::show(ui.ctx(), ws));
+    out.drop_without_applying_deltas();
+}
+
+fn warten(ws: &mut Workspace, ctx: &egui::Context) {
+    let start = Instant::now();
+    loop {
+        bild(ws, ctx);
+        let busy = ws
+            .plugins
+            .host
+            .entries()
+            .iter()
+            .any(|e| e.state == EntryState::Loading);
+        if !busy {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Einige Bilder; die Meldungen der Plug-ins aus der Statuszeile.
+fn meldungen(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        ws.active_tab_mut().state.message = None;
+        bild(ws, ctx);
+        seen.extend(ws.active_tab().state.message.clone());
+    }
+    seen
+}
+
+/// Führt den Befehl aus und liefert die Meldungen danach.
+fn befehl(ws: &mut Workspace, ctx: &egui::Context, command: &str) -> Vec<String> {
+    plugin_document::run_command(ws, FAELLE, command);
+    meldungen(ws, ctx)
+}
+
+/// Eine Meldung, die `teil` enthält, muss dabei sein.
+fn hat(m: &[String], teil: &str) {
+    assert!(
+        m.iter().any(|t| t.contains(teil)),
+        "„{teil}“ fehlt in {m:?}"
+    );
+}
+
+/// Startet den Datei-Dialog mit `command` und wählt `path` (oder bricht ab).
+fn waehlen(
+    ws: &mut Workspace,
+    ctx: &egui::Context,
+    command: &str,
+    path: Option<PathBuf>,
+) -> Vec<String> {
+    plugin_document::run_command(ws, FAELLE, command);
+    bild(ws, ctx);
+    assert!(ws.plugins.file_request().is_some(), "kein Datei-Dialog");
+    ws.plugins.finish_file(path);
+    meldungen(ws, ctx)
+}
+
+/// Fragt das Ordner-Recht an und beantwortet die Nachfrage mit `folder`/`write`.
+fn ordner_erlauben(ws: &mut Workspace, ctx: &egui::Context, a: Answer, folder: &Path, write: bool) {
+    plugin_document::run_command(ws, FAELLE, "ordner-recht");
+    bild(ws, ctx);
+    let front = ws.plugins.prompts.front().expect("Nachfrage").clone();
+    assert_eq!(front.right, Right::FsFolder);
+    // Ohne Ordner gilt „Erlauben“ nicht: die Nachfrage bleibt.
+    ws.plugins.answer(Answer::Allow);
+    assert_eq!(ws.plugins.prompts.front(), Some(&front));
+    ws.plugins
+        .answer_folder(a, Some(folder.to_path_buf()), write);
+    hat(&meldungen(ws, ctx), "ergebnis: granted");
+}
+
+#[test]
+fn open_file_read() {
+    let (mut ws, ctx, root) = arbeitsbereich("open");
+    let a = root.join("daten").join("a.txt");
+    std::fs::write(&a, "hallo").unwrap();
+    plugin_document::run_command(&mut ws, FAELLE, "datei");
+    bild(&mut ws, &ctx);
+    let r = ws.plugins.file_request().expect("Datei-Dialog");
+    assert_eq!(r.plugin, FAELLE);
+    assert_eq!(r.mode, FileMode::Open);
+    assert_eq!(r.chooser.mode, planora_app::file_chooser::ChooserMode::Open);
+    // Der Dialog wird gezeichnet (ohne Panik), dann wählt der Nutzer.
+    bild(&mut ws, &ctx);
+    ws.plugins.finish_file(Some(a));
+    hat(&meldungen(&mut ws, &ctx), "datei 1: 5 Bytes");
+    assert!(ws.plugins.file_request().is_none());
+}
+
+#[test]
+fn save_file_write() {
+    let (mut ws, ctx, root) = arbeitsbereich("save");
+    let b = root.join("daten").join("b.txt");
+    std::fs::write(&b, "alt und länger").unwrap();
+    plugin_document::run_command(&mut ws, FAELLE, "speichern");
+    bild(&mut ws, &ctx);
+    let r = ws.plugins.file_request().expect("Datei-Dialog");
+    assert_eq!(r.mode, FileMode::Save);
+    assert_eq!(r.chooser.mode, planora_app::file_chooser::ChooserMode::Save);
+    assert_eq!(r.chooser.file_name, "b.txt");
+    ws.plugins.finish_file(Some(b.clone()));
+    hat(&meldungen(&mut ws, &ctx), "gespeichert 1: ok");
+    assert_eq!(std::fs::read(&b).unwrap(), b"gespeichert");
+    // Atomar: keine Zwischendatei bleibt liegen.
+    let namen: Vec<String> = std::fs::read_dir(root.join("daten"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(namen, ["b.txt"]);
+}
+
+#[test]
+fn cancelled_result() {
+    let (mut ws, ctx, _root) = arbeitsbereich("cancel");
+    let m = waehlen(&mut ws, &ctx, "datei", None);
+    hat(&m, "ergebnis: cancelled");
+    assert!(ws.plugins.file_request().is_none());
+}
+
+#[test]
+fn handle_invalid_after_restart() {
+    let (mut ws, ctx, root) = arbeitsbereich("restart");
+    let a = root.join("daten").join("a.txt");
+    std::fs::write(&a, "abc").unwrap();
+    hat(
+        &waehlen(&mut ws, &ctx, "datei", Some(a)),
+        "datei 1: 3 Bytes",
+    );
+    hat(&befehl(&mut ws, &ctx, "griff-eins"), "datei 1: 3 Bytes");
+    ws.plugins.restart(FAELLE);
+    warten(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    hat(
+        &befehl(&mut ws, &ctx, "griff-eins"),
+        &planora_i18n::tr!("plugin-file-bad-handle"),
+    );
+}
+
+#[test]
+fn file_limit_64mib() {
+    let (mut ws, ctx, root) = arbeitsbereich("limit");
+    let gross = root.join("daten").join("a.txt");
+    let f = std::fs::File::create(&gross).unwrap();
+    f.set_len((64 << 20) + 1).unwrap();
+    drop(f);
+    let zu_gross = planora_i18n::tr!("plugin-data-too-large", max = "64");
+    hat(&waehlen(&mut ws, &ctx, "datei", Some(gross)), &zu_gross);
+    // Ebenso im freigegebenen Ordner.
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &root.join("daten"), false);
+    hat(&befehl(&mut ws, &ctx, "ordner-lesen"), &zu_gross);
+}
+
+#[test]
+fn folder_read_list() {
+    let (mut ws, ctx, root) = arbeitsbereich("read");
+    let daten = root.join("daten");
+    std::fs::write(daten.join("a.txt"), "1234").unwrap();
+    std::fs::create_dir(daten.join("unter")).unwrap();
+    // Ohne Recht: Fehler.
+    hat(
+        &befehl(&mut ws, &ctx, "ordner-lesen"),
+        &planora_i18n::tr!("plugin-right-missing", right = "fs-folder"),
+    );
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, false);
+    hat(
+        &befehl(&mut ws, &ctx, "ordner-lesen"),
+        "ordner: a.txt,unter/ a.txt: 4 Bytes",
+    );
+    // Gespeichert mit Ordner, ohne Schreiben.
+    let c = &ws.config.plugins[FAELLE];
+    assert_eq!(
+        c.rights.get("fs-folder").map(String::as_str),
+        Some("allowed")
+    );
+    assert_eq!(c.folder.as_deref(), Some(daten.as_path()));
+    assert!(!c.folder_write);
+}
+
+#[test]
+fn folder_once_not_saved() {
+    let (mut ws, ctx, root) = arbeitsbereich("once");
+    let daten = root.join("daten");
+    std::fs::write(daten.join("a.txt"), "1").unwrap();
+    ordner_erlauben(&mut ws, &ctx, Answer::Once, &daten, false);
+    hat(&befehl(&mut ws, &ctx, "ordner-lesen"), "a.txt: 1 Bytes");
+    let c = ws.config.plugins.get(FAELLE).cloned().unwrap_or_default();
+    assert_eq!(c.folder, None);
+    assert!(!c.rights.contains_key("fs-folder"));
+    // Nach dem Neustart gilt der Ordner nicht mehr.
+    ws.plugins.restart(FAELLE);
+    warten(&mut ws, &ctx);
+    hat(
+        &befehl(&mut ws, &ctx, "ordner-lesen"),
+        &planora_i18n::tr!("plugin-right-missing", right = "fs-folder"),
+    );
+}
+
+#[test]
+fn folder_write_needs_flag() {
+    let (mut ws, ctx, root) = arbeitsbereich("write");
+    let daten = root.join("daten");
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, false);
+    hat(
+        &befehl(&mut ws, &ctx, "ordner-schreiben"),
+        &planora_i18n::tr!("plugin-folder-read-only"),
+    );
+    assert!(!daten.join("neu.txt").exists());
+    ws.plugins.revoke(FAELLE, Right::FsFolder);
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    assert!(ws.config.plugins[FAELLE].folder_write);
+    hat(&befehl(&mut ws, &ctx, "ordner-schreiben"), "geschrieben");
+    assert_eq!(std::fs::read(daten.join("neu.txt")).unwrap(), b"neu");
+}
+
+#[test]
+fn folder_escape_dotdot() {
+    let (mut ws, ctx, root) = arbeitsbereich("dotdot");
+    let daten = root.join("daten");
+    std::fs::write(root.join("geheim.txt"), "geheim").unwrap();
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    hat(
+        &befehl(&mut ws, &ctx, "ordner-ausbruch"),
+        &planora_i18n::tr!("plugin-folder-bad-path", path = "../geheim.txt"),
+    );
+}
+
+/// Legt in `dir` einen Verweis `name` auf den Ordner `target` an (Windows: Junction, sonst
+/// symbolischer Link).
+fn verweis(dir: &Path, name: &str, target: &Path) {
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(dir.join(name))
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink /J: {out:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, dir.join(name)).unwrap();
+}
+
+/// Review Focus 5. Unter Windows eine echte Junction (`mklink /J`, braucht keine Rechte): sie muss
+/// über `symlink_metadata().file_type().is_symlink()` als Verweis erkannt werden (rohe
+/// Analysepunkt-Attribute prüft das Programm absichtlich nicht, sonst fielen OneDrive-Platzhalter
+/// mit); unter Linux ein symbolischer Link.
+#[test]
+fn folder_escape_symlink() {
+    let (mut ws, ctx, root) = arbeitsbereich("link");
+    let daten = root.join("daten");
+    let draussen = root.join("draussen");
+    std::fs::create_dir_all(&draussen).unwrap();
+    std::fs::write(draussen.join("geheim.txt"), "geheim").unwrap();
+    verweis(&daten, "verweis", &draussen);
+    assert!(daten.join("verweis").join("geheim.txt").is_file());
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    let link = planora_i18n::tr!("plugin-folder-link");
+    let m = befehl(&mut ws, &ctx, "ordner-verweis");
+    hat(&m, &format!("verweis: {link} | {link} | {link}"));
+    assert!(!draussen.join("neu.txt").exists());
+    // Die Wurzel selbst darf ein Verweis sein (der Nutzer hat sie gewählt): sie wird einmal
+    // aufgelöst, nur Verweise darunter werden abgelehnt.
+    let wurzel = root.join("wurzel-verweis");
+    verweis(&root, "wurzel-verweis", &daten);
+    ws.plugins.revoke(FAELLE, Right::FsFolder);
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &wurzel, false);
+    std::fs::write(daten.join("a.txt"), "1").unwrap();
+    hat(&befehl(&mut ws, &ctx, "ordner-lesen"), "a.txt: 1 Bytes");
+}
+
+#[test]
+fn revoked_folder_errors() {
+    let (mut ws, ctx, root) = arbeitsbereich("revoke");
+    let daten = root.join("daten");
+    std::fs::write(daten.join("a.txt"), "1").unwrap();
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    hat(&befehl(&mut ws, &ctx, "ordner-lesen"), "a.txt: 1 Bytes");
+    ws.plugins.revoke(FAELLE, Right::FsFolder);
+    let revoked = planora_i18n::tr!("plugin-right-revoked", right = "fs-folder");
+    hat(&befehl(&mut ws, &ctx, "ordner-lesen"), &revoked);
+    hat(&befehl(&mut ws, &ctx, "ordner-schreiben"), &revoked);
+    let c = ws.config.plugins.get(FAELLE).cloned().unwrap_or_default();
+    assert_eq!(c.folder, None);
+    assert!(!c.folder_write);
+    assert!(!c.rights.contains_key("fs-folder"));
+}
+
+#[test]
+fn config_folder_roundtrip_lenient() {
+    // Nur gesetzte Felder werden geschrieben.
+    let leer = serde_json::to_value(PluginConfig::default()).unwrap();
+    assert!(leer.get("folder").is_none() && leer.get("folder_write").is_none());
+    // Ein absoluter Pfad dieses Systems (unter Linux ist „C:/…“ relativ).
+    let daten = std::env::temp_dir().join("Daten");
+    let mit = PluginConfig {
+        folder: Some(daten.clone()),
+        folder_write: true,
+        ..PluginConfig::default()
+    };
+    let v = serde_json::to_value(&mit).unwrap();
+    assert_eq!(v["folder"], daten.to_str().unwrap());
+    assert_eq!(v["folder_write"], true);
+    let mut c = Config::default();
+    c.plugins.insert("a".into(), mit.clone());
+    let text = serde_json::to_string(&c).unwrap();
+    let zurueck: Config = serde_json::from_str(&text).unwrap();
+    assert_eq!(zurueck.plugins["a"], mit);
+    // Nachsichtig: falsche Typen kosten nur das eine Feld.
+    let kaputt: Config = serde_json::from_str(
+        r#"{"plugins": {"a": {"enabled": false, "folder": 5, "folder_write": "ja"},
+                        "b": {"folder": "", "folder_write": true},
+                        "c": {"folder": "relativ/ordner"}}}"#,
+    )
+    .unwrap();
+    assert!(!kaputt.plugins["a"].enabled);
+    assert_eq!(kaputt.plugins["a"].folder, None);
+    assert!(!kaputt.plugins["a"].folder_write);
+    assert_eq!(kaputt.plugins["b"].folder, None);
+    // Ein relativer Ordner gilt als nicht gesetzt.
+    assert_eq!(kaputt.plugins["c"].folder, None);
+
+    // Im Programm: erlaubt mit Ordner ⇒ nach einem Neustart des Programms gilt beides weiter.
+    let (mut ws, ctx, root) = arbeitsbereich("config");
+    let daten = root.join("daten");
+    std::fs::write(daten.join("a.txt"), "12").unwrap();
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    let config = ws.config.clone();
+    drop(ws);
+    let (mut ws, ctx, _) = arbeitsbereich_mit("config", config, Some(root.clone()));
+    assert_eq!(
+        ws.plugins.folder_grant(FAELLE).map(|g| (g.root, g.write)),
+        Some((daten.clone(), true))
+    );
+    hat(&befehl(&mut ws, &ctx, "ordner-lesen"), "a.txt: 2 Bytes");
+    hat(&befehl(&mut ws, &ctx, "ordner-schreiben"), "geschrieben");
+    // „erlaubt“ ohne Ordner gilt nicht: es wird wieder gefragt.
+    let mut ohne = ws.config.clone();
+    if let Some(p) = ohne.plugins.get_mut(FAELLE) {
+        p.folder = None;
+    }
+    drop(ws);
+    let (mut ws, ctx, _) = arbeitsbereich_mit("config", ohne, Some(root));
+    assert!(ws.plugins.folder_grant(FAELLE).is_none());
+    hat(
+        &befehl(&mut ws, &ctx, "ordner-lesen"),
+        &planora_i18n::tr!("plugin-right-missing", right = "fs-folder"),
+    );
+}
+
+#[test]
+fn write_error_hides_path() {
+    let (mut ws, ctx, root) = arbeitsbereich("pfad");
+    // Der Ordner der gewählten Datei fehlt: das Schreiben scheitert.
+    let ziel = root.join("daten").join("weg").join("b.txt");
+    plugin_document::run_command(&mut ws, FAELLE, "speichern");
+    bild(&mut ws, &ctx);
+    ws.plugins.finish_file(Some(ziel));
+    let m = meldungen(&mut ws, &ctx);
+    hat(&m, "gespeichert 1: ");
+    assert!(!m.iter().any(|t| t.ends_with(": ok")), "{m:?}");
+    let pfad = root.display().to_string();
+    let roh = std::fs::canonicalize(&root).unwrap().display().to_string();
+    assert!(
+        !m.iter()
+            .any(|t| t.contains(&pfad) || t.contains(&roh) || t.contains("daten")),
+        "Pfad im Fehler: {m:?}"
+    );
+}
+
+#[test]
+fn filter_extensions_plain() {
+    use planora_app::plugin_files::extensions;
+    use planora_plugin_host::runtime::FileFilter;
+    let f = FileFilter {
+        label_key: "x".into(),
+        extensions: vec![
+            "TXT".into(),
+            ".csv".into(),
+            "*.Step".into(),
+            "*".into(),
+            "a/b".into(),
+            "ä".into(),
+            "tar gz".into(),
+            "my_ext-2".into(),
+            "txt".into(),
+        ],
+    };
+    assert_eq!(extensions(&[f]), ["txt", "csv", "step", "my_ext-2"]);
+}

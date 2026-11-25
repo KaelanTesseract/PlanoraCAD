@@ -128,6 +128,7 @@ fn placeholder(dir_name: &str) -> Manifest {
         rights: Default::default(),
         net_hosts: Vec::new(),
         memory_mb: 0,
+        document_schema: None,
     }
 }
 

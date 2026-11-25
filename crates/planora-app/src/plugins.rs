@@ -22,6 +22,9 @@
 //! beim Start täglich über [`Plugins::auto_check`]); die Prüfung holt nur die Release-Liste. Das
 //! Paket eines Updates wird erst geladen, wenn der Nutzer „Aktualisieren“ öffnet
 //! ([`Plugins::open_update`]); dann zeigt der Dialog die neu verlangten Rechte.
+//!
+//! Etappe 2, Task 8: der Datei-Dialog für Plug-ins und das Ordner-Recht
+//! ([`crate::plugin_files`]); die Nachfrage zu `fs-folder` wählt den Ordner gleich mit.
 
 use crate::app::MenuRequest;
 use crate::diag;
@@ -29,10 +32,12 @@ use crate::jobs::{Job, Poll};
 use crate::plugin_catalog::Catalog;
 use crate::plugin_dialog;
 pub use crate::plugin_dialog::OpenPluginDialog;
-use crate::plugin_prompts::{self, BannerAction, BannerLine, UpdateChoice, UpdateView};
+use crate::plugin_files::{FileRequest, FilesShared, FolderGrant};
+use crate::plugin_prompts::{self, BannerAction, BannerLine, FolderAsk, UpdateChoice, UpdateView};
 pub use crate::plugin_prompts::{InstallChoice, InstallOffer};
 use crate::plugin_repo::{self, Fetched};
 pub use crate::plugin_repo::{RepoFetch, check_downloaded};
+use crate::state::{ModelPick, ModelPicked, OtherModes};
 use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
@@ -40,7 +45,9 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
 use planora_plugin_host::rights::{Answer, Rights, Source};
-use planora_plugin_host::runtime::{DialogEvent, HttpResponse, Level, RequestResult};
+use planora_plugin_host::runtime::{
+    DialogEvent, HttpResponse, Level, PickKind, Picked, RequestResult,
+};
 use planora_plugin_host::{EntryState, HostEvent, PluginEntry, PluginHost, PluginState};
 use planora_project::config::{Config, PluginConfig};
 use planora_update::Channel;
@@ -125,12 +132,17 @@ pub struct Plugins {
     pub prompts: VecDeque<PromptRequest>,
     /// Offene Dialoge der Plug-ins (öffnen, ersetzen, schließen; gezeichnet in [`Plugins::frame`]).
     pub dialogs: Vec<OpenPluginDialog>,
+    /// Parameter des aktiven Dokuments für die Formeln der Dialoge (legt [`show`] in jedem Bild
+    /// mit offenem Dialog bereit).
+    pub dialog_scope: planora_feature::ParamScope,
+    /// Im aktiven Tab ist eine Skizze offen: „Im Modell wählen“ ist dann gesperrt.
+    pub sketch_open: bool,
     pub net_jobs: Vec<NetJob>,
     pub banners: Vec<FailureBanner>,
     /// Der Netzweg (Vorgabe [`default_fetch`]).
     pub fetch: NetFetch,
     /// Meldungen für die Statuszeile, noch nicht an einen Tab gegeben ([`show`]).
-    messages: Vec<String>,
+    messages: Vec<(Level, String)>,
     /// Die neueste Generation je Plug-in aus seinen Ereignissen: ältere Nachfragen und Aufträge
     /// gehören zu einer beendeten Instanz.
     generations: BTreeMap<String, u64>,
@@ -174,6 +186,12 @@ pub struct Plugins {
     pub catalog: Catalog,
     /// Das laufende „Holen“ geht auf einen Eintrag des Katalogs ([`Plugins::install_from_catalog`]).
     fetch_from_catalog: bool,
+    /// Die Dokument-Dienste der Plug-ins (gemeinsamer Stand mit dem Host, Ereignisse).
+    pub document: crate::plugin_document::PluginDocument,
+    /// Wartende Datei-Dialoge der Plug-ins; gezeigt wird nur der vorderste.
+    pub file_requests: VecDeque<FileRequest>,
+    /// Stand der Nachfrage zu `fs-folder` (gewählter Ordner, Haken „auch schreiben“).
+    pub folder_ask: FolderAsk,
 }
 
 impl Default for Plugins {
@@ -192,7 +210,7 @@ pub fn states_from_config(config: &Config) -> BTreeMap<String, PluginState> {
                 id.clone(),
                 PluginState {
                     enabled: c.enabled,
-                    rights: c.rights.clone(),
+                    rights: rights_with_folder(c),
                     author: c.author.clone(),
                     net_hosts: c.net_hosts.clone(),
                     source: c.source.clone(),
@@ -202,12 +220,54 @@ pub fn states_from_config(config: &Config) -> BTreeMap<String, PluginState> {
         .collect()
 }
 
-/// Schreibt den Zustand des Hosts nach `config.plugins` (Plug-ins mit Vorgabewerten fallen weg).
-pub fn write_states(host: &PluginHost, config: &mut Config) {
+/// Die gespeicherten Rechte eines Plug-ins: ein „erlaubt“ für `fs-folder` gilt nur mit Ordner
+/// (sonst wird wieder gefragt).
+fn rights_with_folder(c: &PluginConfig) -> BTreeMap<String, String> {
+    let mut rights = c.rights.clone();
+    let id = Right::FsFolder.id();
+    if c.folder.is_none() && rights.get(id).is_some_and(|g| g == "allowed") {
+        rights.remove(id);
+    }
+    rights
+}
+
+/// Die Ordner aus der Konfiguration (nur zu einem erlaubten `fs-folder`) in den Stand der Dienste.
+fn load_folders(config: &Config, files: &FilesShared) {
+    for (id, c) in &config.plugins {
+        if let Some(root) = &c.folder
+            && c.rights
+                .get(Right::FsFolder.id())
+                .is_some_and(|g| g == "allowed")
+        {
+            files.set_folder(
+                id,
+                FolderGrant {
+                    root: root.clone(),
+                    write: c.folder_write,
+                    saved: true,
+                },
+            );
+        }
+    }
+}
+
+/// Schreibt den Zustand des Hosts nach `config.plugins` (Plug-ins mit Vorgabewerten fallen weg),
+/// mit dem freigegebenen Ordner, solange `fs-folder` erlaubt ist; ein gespeicherter Ordner ohne
+/// Erlaubnis fällt auch aus `files` weg.
+pub fn write_states(host: &PluginHost, files: &FilesShared, config: &mut Config) {
     config.plugins = host
         .plugin_states()
         .into_iter()
         .map(|(id, s)| {
+            let allowed = s
+                .rights
+                .get(Right::FsFolder.id())
+                .is_some_and(|g| g == "allowed");
+            let grant = files.folder(&id).filter(|g| g.saved);
+            if grant.is_some() && !allowed {
+                files.clear_folder(&id);
+            }
+            let grant = grant.filter(|_| allowed);
             (
                 id,
                 PluginConfig {
@@ -216,6 +276,8 @@ pub fn write_states(host: &PluginHost, config: &mut Config) {
                     author: s.author,
                     net_hosts: s.net_hosts,
                     source: s.source,
+                    folder: grant.as_ref().map(|g| g.root.clone()),
+                    folder_write: grant.is_some_and(|g| g.write),
                 },
             )
         })
@@ -275,6 +337,7 @@ impl Plugins {
             entries.len()
         ));
         let mut plugins = Plugins::with_host(host);
+        load_folders(config, &plugins.document.files);
         plugins.channel = channel_of(config);
         plugins.catalog = Catalog::new(catalog_dir);
         plugins
@@ -295,6 +358,8 @@ impl Plugins {
             host,
             prompts: VecDeque::new(),
             dialogs: Vec::new(),
+            dialog_scope: planora_feature::ParamScope::default(),
+            sketch_open: false,
             net_jobs: Vec::new(),
             banners: Vec::new(),
             fetch: default_fetch,
@@ -319,7 +384,12 @@ impl Plugins {
             config_dirty: false,
             catalog: Catalog::new(PathBuf::new()),
             fetch_from_catalog: false,
+            document: Default::default(),
+            file_requests: VecDeque::new(),
+            folder_ask: FolderAsk::default(),
         };
+        let services = plugins.document.services();
+        plugins.host.set_services(Box::new(services));
         plugins.refresh_provenance();
         plugins
     }
@@ -373,10 +443,14 @@ impl Plugins {
 
     fn handle(&mut self, event: HostEvent, config: &mut Config) -> bool {
         match event {
-            HostEvent::Message { plugin, text, .. } => {
+            HostEvent::Message {
+                plugin,
+                level,
+                text,
+            } => {
                 let name = self.plugin_name(&plugin);
                 self.messages
-                    .push(tr!("plugin-message", plugin = name, text = text));
+                    .push((level, tr!("plugin-message", plugin = name, text = text)));
             }
             HostEvent::Log {
                 plugin,
@@ -400,6 +474,25 @@ impl Plugins {
                     Some(open) => open.reopen(dialog),
                     None => self.dialogs.push(OpenPluginDialog::new(plugin, dialog)),
                 }
+            }
+            HostEvent::ChooseFile {
+                plugin,
+                generation,
+                request,
+                mode,
+                filters,
+                suggested,
+            } => {
+                self.note_generation(&plugin, generation);
+                self.file_requests.push_back(FileRequest::new(
+                    plugin,
+                    generation,
+                    request,
+                    mode,
+                    &filters,
+                    &suggested,
+                    crate::file_chooser::default_dir(),
+                ));
             }
             HostEvent::CloseDialog { plugin, id } => {
                 self.dialogs
@@ -443,11 +536,16 @@ impl Plugins {
                 }
             }
             HostEvent::Changed => {
-                write_states(&self.host, config);
+                write_states(&self.host, &self.document.files, config);
                 return true;
             }
         }
         false
+    }
+
+    /// Die neueste Generation (Instanz) des Plug-ins `id` aus seinen Ereignissen; 0 ohne Ereignis.
+    pub fn generation(&self, id: &str) -> u64 {
+        self.generations.get(id).copied().unwrap_or(0)
     }
 
     /// Merkt die neueste Generation eines Plug-ins; mit einer neuen fallen Nachfragen und
@@ -460,6 +558,10 @@ impl Plugins {
                 .retain(|p| p.plugin != plugin || p.generation >= generation);
             self.net_jobs
                 .retain(|(p, g, _, _)| p != plugin || *g >= generation);
+            self.file_requests
+                .retain(|r| r.plugin != plugin || r.generation >= generation);
+            // Griffe und ein Ordner „Nur diesmal“ gehörten der alten Instanz.
+            self.document.files.forget_instance(plugin);
         }
     }
 
@@ -469,6 +571,8 @@ impl Plugins {
         self.prompts.retain(|p| p.plugin != plugin);
         self.dialogs.retain(|d| d.plugin != plugin);
         self.net_jobs.retain(|(p, ..)| p != plugin);
+        self.file_requests.retain(|r| r.plugin != plugin);
+        self.document.files.forget_instance(plugin);
     }
 
     /// Nachfragen und Dialoge gelten nur für laufende Plug-ins, Aufträge ebenso.
@@ -484,6 +588,7 @@ impl Plugins {
         self.prompts.retain(|p| alive(&p.plugin));
         self.dialogs.retain(|d| alive(&d.plugin));
         self.net_jobs.retain(|(p, ..)| alive(p));
+        self.file_requests.retain(|r| alive(&r.plugin));
     }
 
     /// Fertige Netz-Aufträge an den Host (eine Antwort mit jedem Statuscode ist `Http`).
@@ -508,10 +613,87 @@ impl Plugins {
 
     /// Beantwortet die vorderste Nachfrage (der Host verwirft eine Antwort an eine beendete
     /// Instanz still). Gespeichert wird nach dem `Changed` beim nächsten [`Plugins::update`].
+    ///
+    /// Zu `fs-folder` gilt der Ordner aus [`Plugins::folder_ask`]: ohne gewählten Ordner bleiben
+    /// „Erlauben“ und „Nur diesmal“ ohne Wirkung ([`Plugins::answer_folder`]).
     pub fn answer(&mut self, a: Answer) {
+        if self
+            .prompts
+            .front()
+            .is_some_and(|p| p.right == Right::FsFolder)
+        {
+            let (folder, write) = (self.folder_ask.folder.clone(), self.folder_ask.write);
+            self.answer_folder(a, folder, write);
+            return;
+        }
         if let Some(p) = self.prompts.pop_front() {
             self.host.answer(&p.plugin, p.generation, p.request, a);
         }
+    }
+
+    /// Beantwortet die vorderste Nachfrage zu `fs-folder` mit dem Ordner `folder` und dem Haken
+    /// „auch schreiben“: „Erlauben“ merkt beides für die Konfiguration, „Nur diesmal“ nur für
+    /// diese Instanz, „Ablehnen“ vergisst einen Ordner. Ohne Ordner wirken „Erlauben“ und „Nur
+    /// diesmal“ nicht (die Nachfrage bleibt); ist die vorderste Nachfrage eine andere, nichts.
+    pub fn answer_folder(&mut self, a: Answer, folder: Option<PathBuf>, write: bool) {
+        let Some(p) = self.prompts.front().filter(|p| p.right == Right::FsFolder) else {
+            return;
+        };
+        let files = &self.document.files;
+        match (a, folder) {
+            (Answer::Deny, _) => files.clear_folder(&p.plugin),
+            (_, None) => return,
+            (_, Some(root)) => {
+                let root = std::path::absolute(&root).unwrap_or(root);
+                files.set_folder(
+                    &p.plugin,
+                    FolderGrant {
+                        root,
+                        write,
+                        saved: a == Answer::Allow,
+                    },
+                );
+            }
+        }
+        self.folder_ask = FolderAsk::default();
+        if let Some(p) = self.prompts.pop_front() {
+            self.host.answer(&p.plugin, p.generation, p.request, a);
+        }
+    }
+
+    /// Nimmt die Entscheidung über `right` zurück (beim nächsten Gebrauch wird wieder gefragt);
+    /// bei `fs-folder` fällt auch der Ordner weg. Gespeichert wird nach dem `Changed`.
+    pub fn revoke(&mut self, id: &str, right: Right) {
+        if right == Right::FsFolder {
+            self.document.files.clear_folder(id);
+        }
+        self.host.revoke(id, right);
+    }
+
+    /// Der für `fs-folder` freigegebene Ordner des Plug-ins `id` (gespeichert oder „Nur
+    /// diesmal“).
+    pub fn folder_grant(&self, id: &str) -> Option<FolderGrant> {
+        self.document.files.folder(id)
+    }
+
+    /// Der vorderste wartende Datei-Dialog.
+    pub fn file_request(&self) -> Option<&FileRequest> {
+        self.file_requests.front()
+    }
+
+    /// Beendet den vordersten Datei-Dialog: mit einer Datei bekommt das Plug-in einen neuen Griff
+    /// (`file(griff)`), ohne `cancelled`. Gehört die Anfrage nicht mehr zur laufenden Instanz,
+    /// wird kein Griff vergeben (der Host verwirft die Antwort).
+    pub fn finish_file(&mut self, path: Option<PathBuf>) {
+        let Some(r) = self.file_requests.pop_front() else {
+            return;
+        };
+        let current = self.host.generation(&r.plugin) == Some(r.generation);
+        let handle = path
+            .filter(|_| current)
+            .map(|p| self.document.files.register(&r.plugin, p, r.mode));
+        self.host
+            .file_chosen(&r.plugin, r.generation, r.request, handle);
     }
 
     /// Startet ein Plug-in neu; seine Nachfragen, Dialoge, Aufträge und seine Zeile der
@@ -590,12 +772,20 @@ impl Plugins {
             .iter()
             .map(|&r| (r, carried.state(r)))
             .collect();
+        let available = package
+            .manifest
+            .rights
+            .iter()
+            .copied()
+            .filter(|&r| self.host.right_available(r))
+            .collect();
         self.install = Some(InstallOffer {
             package,
             source,
             replaces,
             grants,
             provenance,
+            available,
         });
     }
 
@@ -641,13 +831,14 @@ impl Plugins {
         if fresh {
             config.plugins.remove(&id);
             self.host.forget_state(&id);
+            self.document.files.clear_folder(&id);
         }
         self.forget(&id);
         self.host.rescan(&states_from_config(config));
         if !fresh {
             self.host.replaced(&id, old.as_ref());
         }
-        write_states(&self.host, config);
+        write_states(&self.host, &self.document.files, config);
         self.drop_update(&id);
         self.refresh_provenance();
         true
@@ -665,6 +856,7 @@ impl Plugins {
         }
         config.plugins.remove(id);
         self.host.forget_state(id);
+        self.document.files.clear_folder(id);
         self.forget(id);
         self.banners.retain(|b| b.plugin != id);
         self.host.rescan(&states_from_config(config));
@@ -1018,7 +1210,7 @@ impl Plugins {
     }
 
     /// Die Meldungen für die Statuszeile seit dem letzten Abholen.
-    pub fn take_messages(&mut self) -> Vec<String> {
+    pub fn take_messages(&mut self) -> Vec<(Level, String)> {
         std::mem::take(&mut self.messages)
     }
 
@@ -1028,12 +1220,31 @@ impl Plugins {
     fn show_dialogs(&mut self, ctx: &egui::Context) -> bool {
         let language = planora_i18n::current().id().to_string();
         let mut events = Vec::new();
+        let was_picking: Vec<bool> = self.dialogs.iter().map(|d| d.picking.is_some()).collect();
         for d in &mut self.dialogs {
             let host = &self.host;
             let plugin = d.plugin.clone();
             let texts = |key: &str| host.text(&plugin, &language, key);
-            if let Some(ev) = plugin_dialog::show(ctx, d, &texts) {
+            let env = plugin_dialog::DialogEnv {
+                scope: &self.dialog_scope,
+                model_read: host.allowed_now(&plugin, Right::ModelRead),
+                sketch_open: self.sketch_open,
+            };
+            if let Some(ev) = plugin_dialog::show(ctx, d, &texts, &env) {
                 events.push((d.plugin.clone(), d.spec.id.clone(), ev));
+            }
+        }
+        // Nur ein Dialog wählt im Modell: Beginnt einer neu, enden die übrigen ohne Ergebnis.
+        let started = self
+            .dialogs
+            .iter()
+            .zip(&was_picking)
+            .position(|(d, was)| d.picking.is_some() && !was);
+        if let Some(i) = started {
+            for (j, d) in self.dialogs.iter_mut().enumerate() {
+                if j != i {
+                    d.cancel_pick();
+                }
             }
         }
         let acted = !events.is_empty();
@@ -1049,12 +1260,43 @@ impl Plugins {
         acted
     }
 
+    /// Was gerade ein Dialog im Modell wählt (Skizze oder Profil).
+    pub fn pick_kind(&self) -> Option<PickKind> {
+        self.dialogs.iter().find_map(OpenPluginDialog::pick_kind)
+    }
+
+    /// Ergebnis des Wahlmodus der 3D-Ansicht an den wählenden Dialog: gewählt meldet `changed`
+    /// an das Plug-in, ein Abbruch beendet nur das Wählen (der alte Wert bleibt).
+    pub fn finish_pick(&mut self, done: ModelPicked) {
+        let Some(d) = self.dialogs.iter_mut().find(|d| d.picking.is_some()) else {
+            return;
+        };
+        let picked = match done {
+            ModelPicked::Cancelled => {
+                d.cancel_pick();
+                return;
+            }
+            ModelPicked::Sketch(id) => Picked::Sketch(id.0),
+            ModelPicked::Profile(id, i) => Picked::Profile((id.0, i as u32)),
+        };
+        if let Some(ev) = d.finish_pick(picked) {
+            let (plugin, id) = (d.plugin.clone(), d.spec.id.clone());
+            self.host.dialog_event(&plugin, &id, ev);
+        }
+    }
+
     /// Ein Bild: [`Plugins::update`], dann die vorderste Nachfrage, die offenen Dialoge und
     /// die Fehlerleiste.
     /// `true`, wenn sich `config.plugins` geändert hat.
     /// `prompt_open`: eine Rückfrage des Arbeitsbereichs ist offen, „Installieren“ ist solange
     /// gesperrt (eine wartende „Entfernen“-Rückfrage träfe sonst das gerade installierte).
-    pub fn frame(&mut self, ctx: &egui::Context, config: &mut Config, prompt_open: bool) -> bool {
+    pub fn frame(
+        &mut self,
+        ctx: &egui::Context,
+        config: &mut Config,
+        prompt_open: bool,
+        places: &mut crate::places::Places,
+    ) -> bool {
         self.channel = channel_of(config);
         let mut changed = self.update(config) | std::mem::take(&mut self.config_dirty);
         let mut acted = changed || !self.messages.is_empty();
@@ -1089,11 +1331,29 @@ impl Plugins {
                 }
             }
         }
-        if let Some(p) = self.prompts.front() {
+        if let Some(p) = self.prompts.front().cloned() {
             let name = self.plugin_name(&p.plugin);
             let hosts = self.net_hosts(&p.plugin);
-            if let Some(a) = plugin_prompts::show_ask(ctx, &name, p.right, &hosts) {
+            let answer = if p.right == Right::FsFolder {
+                let key = (p.plugin.clone(), p.generation, p.request);
+                if self.folder_ask.key.as_ref() != Some(&key) {
+                    self.folder_ask = FolderAsk::for_request(key);
+                }
+                plugin_prompts::show_ask_folder(ctx, &name, &mut self.folder_ask, places)
+            } else {
+                plugin_prompts::show_ask(ctx, &name, p.right, &hosts)
+            };
+            if let Some(a) = answer {
                 self.answer(a);
+                acted = true;
+            }
+        } else if !self.file_requests.is_empty() {
+            // Der Datei-Dialog erst ohne offene Nachfrage (beide sind feste Fenster in der Mitte).
+            let name = self.plugin_name(&self.file_requests[0].plugin);
+            let r = &mut self.file_requests[0];
+            let title = r.title(&name);
+            if let Some(path) = plugin_prompts::show_file_request(ctx, &title, r, places) {
+                self.finish_file(path);
                 acted = true;
             }
         }
@@ -1209,13 +1469,175 @@ impl Plugins {
 /// aktiven Tabs (der Arbeitsbereich hat immer einen), geänderter Zustand wird gleich gespeichert
 /// ([`Workspace::try_persist_config`]; misslingt das, später mit dem nächsten Schreiben).
 pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
+    // Dokument-Dienste: vorher den aktiven Tab bereitlegen und Ereignisse zustellen, danach die
+    // übernommenen `commit`s als Schritte anlegen (crate::plugin_document).
+    crate::plugin_document::sync(ws);
+    model_pick_before(ws);
     let prompt_open = ws.prompt.is_some();
-    if ws.plugins.frame(ctx, &mut ws.config, prompt_open) {
+    let mut places = ws.places();
+    let changed = ws
+        .plugins
+        .frame(ctx, &mut ws.config, prompt_open, &mut places);
+    ws.save_places(places);
+    if changed {
         ws.plugins_pending = true;
         ws.try_persist_config();
     }
-    if let Some(last) = ws.plugins.take_messages().pop() {
-        ws.active_tab_mut().state.message = Some(last);
+    model_pick_after(ws);
+    crate::plugin_document::sync(ws);
+    // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
+    crate::plugin_model::watch(ws);
+    sync_keys(ws);
+    if let Some((level, last)) = ws.plugins.take_messages().pop() {
+        let state = &mut ws.active_tab_mut().state;
+        state.plugin_message = Some((last.clone(), level));
+        state.message = Some(last);
+    }
+}
+
+/// Was im Tab `tab` außer „Im Modell wählen“ läuft ([`OtherModes`]).
+pub fn other_modes(tab: &crate::workspace::DocTab) -> OtherModes {
+    let s = &tab.state;
+    let bits = [
+        tab.dialog_open(),
+        s.pending_pick.is_some(),
+        s.profile_pick.is_some(),
+        s.plane_pick.is_some(),
+        s.calibrate.is_some(),
+        s.insert_dialog_open,
+        s.sketch_session.is_some(),
+    ]
+    .iter()
+    .enumerate()
+    .fold(0u32, |acc, (i, on)| acc | (u32::from(*on) << i));
+    OtherModes {
+        bits,
+        tool: s
+            .sketch_session
+            .as_ref()
+            .map(|session| std::mem::discriminant(&session.tool)),
+    }
+}
+
+/// Beginnt „Im Modell wählen“, enden die übrigen Wahlmodi des Tabs wie mit Esc: „Skizze
+/// erstellen“/„Skizzenebene neu festlegen“, die Profilwahl (mit ihrem Fenster „Extrudieren“,
+/// „Drehen“ oder „Bearbeiten“), das Auswahlfeld eines Ebenen-Fensters (mit dem Fenster) und
+/// „Kalibrieren“. Eine offene Skizze bleibt; dann ist der Wahlknopf ohnehin gesperrt.
+fn end_other_picks(tab: &mut crate::workspace::DocTab) {
+    tab.state.cancel_pending_pick();
+    if tab.state.profile_pick.take().is_some() {
+        if tab
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.profile_choice().is_some())
+        {
+            tab.dialog = None;
+        }
+        if tab
+            .feature_dialog
+            .as_ref()
+            .is_some_and(crate::feature_dialog::FeatureDialog::picks_profiles)
+        {
+            tab.feature_dialog = None;
+        }
+    }
+    if tab.state.plane_pick.take().is_some() {
+        tab.plane_dialog = None;
+    }
+    if tab.state.calibrate.is_some() {
+        tab.state.cancel_calibrate();
+    }
+}
+
+/// Beendet „Im Modell wählen“ ohne Ergebnis: in allen Dialogen und allen Tabs.
+fn end_model_pick(ws: &mut Workspace) {
+    for d in &mut ws.plugins.dialogs {
+        d.cancel_pick();
+    }
+    for t in &mut ws.tabs {
+        if t.state.model_pick.take().is_some() {
+            t.state.set_hover(None);
+        }
+    }
+}
+
+/// Vor den Dialogen: Hat seit dem letzten Bild ein anderer Befehl, Wahlmodus oder ein
+/// Skizzenwerkzeug begonnen oder wurde der Tab gewechselt, endet „Im Modell wählen“ ohne
+/// Ereignis (der neue Befehl bekommt die Klicks). Sonst das Ergebnis der 3D-Ansicht abholen und
+/// dem wählenden Dialog geben. Dazu die Parameter des aktiven Dokuments für die Formeln.
+fn model_pick_before(ws: &mut Workspace) {
+    let active = ws.active_tab().id;
+    let elsewhere = ws
+        .tabs
+        .iter()
+        .any(|t| t.id != active && t.state.model_pick.is_some());
+    let now = other_modes(ws.active_tab());
+    let started = ws
+        .active_tab()
+        .state
+        .model_pick
+        .as_ref()
+        .is_some_and(|p| now.started_since(p.others));
+    if elsewhere || started {
+        end_model_pick(ws);
+    } else if let Some(p) = ws.active_tab_mut().state.model_pick.as_mut() {
+        p.others = now;
+    }
+    let state = &mut ws.active_tab_mut().state;
+    if let Some(done) = state.model_pick.as_ref().and_then(|p| p.done) {
+        state.model_pick = None;
+        ws.plugins.finish_pick(done);
+    }
+    if !ws.plugins.dialogs.is_empty() {
+        ws.plugins.dialog_scope = ws.active_tab().state.document.param_scope();
+    }
+    ws.plugins.sketch_open = ws.active_tab().state.sketch_session.is_some();
+}
+
+/// Nach den Dialogen: Wählt ein Dialog im Modell, steht der Wahlmodus im aktiven Tab (bei
+/// einem Wechsel zwischen Skizze und Profil neu, mit dem jetzigen Stand der übrigen Modi);
+/// sonst ist er in keinem Tab mehr.
+fn model_pick_after(ws: &mut Workspace) {
+    match ws.plugins.pick_kind().map(|k| k == PickKind::Profile) {
+        None => end_model_pick(ws),
+        Some(profile) => {
+            let tab = ws.active_tab_mut();
+            if tab.state.model_pick.as_ref().map(|p| p.profile) != Some(profile) {
+                // Der neueste Wahlmodus gewinnt: die übrigen enden wie mit Esc.
+                end_other_picks(tab);
+                let mut pick = ModelPick::new(profile);
+                pick.others = other_modes(tab);
+                tab.state.model_pick = Some(pick);
+            }
+        }
+    }
+}
+
+/// Meldet die Befehle der laufenden Plug-ins mit ihrem vorgeschlagenen Kürzel an die
+/// Tastenbelegung ([`crate::keymap::Keymap::sync_plugin_commands`]; rechnet nur bei einer
+/// Änderung). Der Vorschlag steht nie in der Konfiguration, nur was der Nutzer ändert.
+pub fn sync_keys(ws: &mut Workspace) {
+    let cmds: Vec<(String, Option<String>)> = ws
+        .plugins
+        .host
+        .commands()
+        .into_iter()
+        .map(|c| (c.full_id, c.shortcut))
+        .collect();
+    ws.keymap.sync_plugin_commands(&cmds);
+}
+
+/// Führt die Befehle aus, deren Taste gedrückt wurde (volle Ids aus
+/// [`crate::keymap::dispatch::pressed_plugin_in`]); ein Befehl, den es nicht mehr gibt, tut nichts.
+pub fn run_keys(ws: &mut Workspace, ids: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
+    let cmds = ws.plugins.host.commands();
+    for id in ids {
+        if let Some(c) = cmds.iter().find(|c| c.full_id == *id) {
+            crate::plugin_document::run_command(ws, &c.plugin, &c.command);
+        }
     }
 }
 
@@ -1224,7 +1646,7 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
 /// steht ein Hinweis in [`Plugins::note`] (der Stand gilt für die Sitzung und kommt mit dem
 /// nächsten gelungenen Schreiben in die Datei).
 pub fn persist(ws: &mut Workspace) -> bool {
-    write_states(&ws.plugins.host, &mut ws.config);
+    write_states(&ws.plugins.host, &ws.plugins.document.files, &mut ws.config);
     ws.plugins_pending = true;
     let written = ws.try_persist_config();
     if !written {

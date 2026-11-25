@@ -74,6 +74,9 @@ pub struct Snapshot {
     pub sketch_display: BTreeMap<FeatureId, crate::sketch_display::SketchDisplay>,
     /// Skizzengruppen im Browser (Skizzen 11b, Format 22); zählen nicht zum Modell.
     pub sketch_groups: crate::sketch_groups::SketchGroups,
+    /// Abschnitte der Plug-ins nach Plug-in-Kennung; die `Arc` werden zwischen Bildern geteilt.
+    /// Zählen nicht zum Modell (keine Neuberechnung).
+    pub plugin_sections: BTreeMap<String, Arc<crate::plugin_sections::PluginSection>>,
     /// Parametertabelle (ohne Werte; sie werden beim Bauen berechnet).
     pub parameters: Vec<Parameter>,
     /// Nächste Parameterkennung (mindestens 1).
@@ -134,6 +137,7 @@ impl Snapshot {
             && self.visibility == other.visibility
             && self.sketch_display == other.sketch_display
             && self.sketch_groups == other.sketch_groups
+            && self.plugin_sections == other.plugin_sections
     }
 
     /// Gleiches Modell: Features (samt Formeltexten), Marker, Rückrollstellen, Kennungszähler,
@@ -199,6 +203,7 @@ impl Document {
             visibility: self.pruned_visibility(self.visibility.clone()),
             sketch_display: self.pruned_sketch_display(self.sketch_display.clone()),
             sketch_groups: self.sketch_groups.clone(),
+            plugin_sections: self.plugin_sections.clone(),
             parameters: self.parameters.clone(),
             next_param: self.next_param,
             rollbacks: self.rollbacks.clone(),
@@ -246,6 +251,7 @@ impl Document {
             }
             crate::parts::check_overrides(&s.parts_overrides)?;
             Document::check_snapshot_groups(&s)?;
+            crate::plugin_sections::check_limits(&s.plugin_sections)?;
             // Als letzte Prüfung: `set_drawings` ändert das Dokument erst, wenn alles stimmt.
             self.set_drawings(s.drawings, s.next_drawing)?;
             self.project_info = s.project_info;
@@ -253,6 +259,7 @@ impl Document {
             self.visibility = self.pruned_visibility(s.visibility);
             self.sketch_display = self.pruned_sketch_display(s.sketch_display);
             self.sketch_groups = s.sketch_groups;
+            self.plugin_sections = s.plugin_sections;
             self.drawing_edits += 1;
             return Ok(RestoreKind::Annotations);
         }
@@ -421,6 +428,8 @@ impl Document {
         doc.visibility = doc.pruned_visibility(s.visibility);
         doc.sketch_display = doc.pruned_sketch_display(s.sketch_display);
         doc.sketch_groups = s.sketch_groups;
+        crate::plugin_sections::check_limits(&s.plugin_sections)?;
+        doc.plugin_sections = s.plugin_sections;
         doc.marker = s.marker;
         doc.next_id = s.next_id;
         // Nach den Features, weil die Prüfung die Ketten braucht; ungültige Stellen sind ein

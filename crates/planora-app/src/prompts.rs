@@ -35,6 +35,7 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         Prompt::AutosaveOffer { tab } => autosave_offer(ctx, ws, tab),
         Prompt::Notice(text) => notice(ctx, ws, &text),
         Prompt::RemovePlugin { id, name } => remove_plugin(ctx, ws, &id, &name),
+        Prompt::RemovePluginData { tab, id, size } => remove_plugin_data(ctx, ws, tab, &id, size),
     }
 }
 
@@ -424,6 +425,35 @@ fn remove_plugin(ctx: &egui::Context, ws: &mut Workspace, id: &str, name: &str) 
         ws.prompt = None;
         if remove {
             crate::plugins::remove(ws, id);
+        }
+    }
+}
+
+/// „Daten entfernen …“: „Entfernen“ nimmt die Daten des fehlenden Plug-ins aus dem Dokument
+/// (ein Rückgängig-Schritt, [`crate::plugin_document::remove_data`]), „Abbrechen“ lässt sie.
+fn remove_plugin_data(ctx: &egui::Context, ws: &mut Workspace, tab: u64, id: &str, size: u64) {
+    let mut choice = None;
+    window(
+        ctx,
+        "remove_plugin_data",
+        &tr!("plugin-data-remove-title"),
+        |ui| {
+            ui.label(crate::plugin_document::remove_data_text(id, size));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr!("plugin-settings-remove")).clicked() {
+                    choice = Some(true);
+                }
+                if ui.button(tr!("common-cancel")).clicked() {
+                    choice = Some(false);
+                }
+            });
+        },
+    );
+    if let Some(remove) = choice {
+        ws.prompt = None;
+        if remove {
+            crate::plugin_document::remove_data(ws, tab, id);
         }
     }
 }

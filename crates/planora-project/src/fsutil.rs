@@ -104,6 +104,27 @@ pub fn atomic_write_unique(path: &Path, bytes: &[u8]) -> Result<()> {
     write_via(&unique_tmp(path), path, bytes)
 }
 
+/// Kopiert `from` atomar nach `to`: erst nach `<Name>.tmp`, `sync_all`, dann umbenennen. Die
+/// Bytes werden nicht in den Speicher gelesen.
+pub fn atomic_copy(from: &Path, to: &Path) -> Result<()> {
+    let mut tmp = to.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let copied = (|| -> std::io::Result<()> {
+        fs::copy(from, &tmp)?;
+        fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()
+    })();
+    if let Err(e) = copied {
+        let _ = fs::remove_file(&tmp);
+        return Err(ProjectError::io(from, &e));
+    }
+    let renamed = rename_with_retries(&tmp, to);
+    if renamed.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    renamed
+}
+
 /// Eigener Name der Zwischendatei je Aufruf: `<Name>.<Prozess>-<Zähler>.tmp`.
 fn unique_tmp(path: &Path) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -115,7 +136,21 @@ fn unique_tmp(path: &Path) -> PathBuf {
 fn write_via(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = tmp.to_path_buf();
     let written = (|| -> std::io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
+        // Neu anlegen: ein vorhandener Eintrag dieses Namens (etwa ein Verweis) wird nie
+        // geöffnet, sondern erst entfernt (das trifft nur den Eintrag selbst).
+        let create = || {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+        };
+        let mut f = match create() {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                fs::remove_file(&tmp)?;
+                create()?
+            }
+            other => other?,
+        };
         f.write_all(bytes)?;
         f.sync_all()
     })();

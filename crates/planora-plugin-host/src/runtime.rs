@@ -8,8 +8,11 @@
 //! Nach einem Ausfall (Absturz, Frist, Speichergrenze) wird die Instanz nicht mehr ausgeführt.
 
 use crate::bindings::Plugin;
-use crate::bindings::planora::plugin::{i18n, log, net, rights, types, ui};
+use crate::bindings::planora::plugin::{
+    document, files, folder, i18n, log, model, net, rights, types, ui,
+};
 use crate::manifest::Manifest;
+use crate::services::unavailable;
 use crate::texts::PluginTexts;
 use bytes::Bytes;
 use planora_i18n::tr;
@@ -25,15 +28,17 @@ use tokio::io::AsyncWrite;
 pub use wasmtime::component::Component;
 use wasmtime::component::Resource;
 use wasmtime::component::{HasSelf, Linker, ResourceTable};
-use wasmtime::{ResourceLimiter, Store, StoreContextMut, Trap, format_err};
+use wasmtime::{ResourceLimiter, Store, StoreContextMut, Trap, UpdateDeadline, format_err};
 use wasmtime_wasi::cli::{IsTerminal, StdoutStream};
 use wasmtime_wasi::clocks::{HostMonotonicClock, HostWallClock};
 use wasmtime_wasi::p2::{DynPollable, OutputStream, Pollable, StreamError, subscribe};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 pub use crate::bindings::planora::plugin::types::{
-    Command, Dialog, DialogEvent, Field, FieldKind, FieldValue, HostInfo, HttpResponse, Level,
-    Registration, RequestResult, Right,
+    Column, Command, Dialog, DialogEvent, DocumentEvent, Field, FieldKind, FieldValue, FileFilter,
+    FileMode, HostInfo, HttpResponse, Level, NumberField, OptionItem, PickKind, Picked, Placement,
+    Profile, Registration, RequestResult, Right, Row, Section, Segment, SketchInfo, TreeEvent,
+    TreeNode, Unit,
 };
 
 /// Länge eines Takts der Epochen-Uhr.
@@ -42,6 +47,10 @@ const TICK: Duration = Duration::from_millis(10);
 const UI_TICKS: u64 = 20;
 /// Frist für Befehle und `init` (5 s).
 const COMMAND_TICKS: u64 = 500;
+/// Höchste Wanduhrzeit eines Oberflächenaufrufs samt Zeit in Programmdiensten.
+const MAX_UI_WALL: Duration = Duration::from_secs(2);
+/// Höchste Wanduhrzeit eines Befehls (auch `init`, `section-upgrade`) samt Zeit in Programmdiensten.
+const MAX_COMMAND_WALL: Duration = Duration::from_secs(30);
 /// Mehr Ausgabe (stdout/stderr) als das merkt sich die Laufzeit zwischen zwei Aufrufen nicht.
 const OUTPUT_CAP: usize = 64 << 10;
 
@@ -82,6 +91,15 @@ impl CallKind {
             CallKind::Command => COMMAND_TICKS,
         }
     }
+
+    /// Länger als das dauert ein Aufruf auch mit Zeit in Programmdiensten nicht (Wanduhr): 2 s
+    /// für die Oberfläche, 30 s für Befehle, `init` und `section-upgrade`.
+    pub fn max_wall(self) -> Duration {
+        match self {
+            CallKind::Ui => MAX_UI_WALL,
+            CallKind::Command => MAX_COMMAND_WALL,
+        }
+    }
 }
 
 /// Was die Laufzeit vom Programm braucht. `i18n.text` beantwortet die Laufzeit selbst.
@@ -100,6 +118,67 @@ pub trait HostCalls: Send {
     fn right_granted(&self, r: Right) -> bool;
     /// Eine HTTP-Abfrage; das Ergebnis kommt später in `on_result` zurück.
     fn net_get(&mut self, url: &str) -> Result<u64, String>;
+
+    // Vertrag 0.2. Ohne Umsetzung antworten die synchronen Aufrufe mit einem Fehler, und
+    // `choose_file` gibt die Kennung 0 zurück (es kommt nie ein Ergebnis). Die Zeit in den
+    // synchronen Aufrufen zählt nicht zur Frist des Plug-ins.
+
+    /// Der Datei-Dialog des Programms; das Ergebnis (`file` oder `cancelled`) kommt später in
+    /// `on_result` zurück.
+    fn choose_file(&mut self, _mode: FileMode, _filters: Vec<FileFilter>, _suggested: &str) -> u64 {
+        0
+    }
+    /// `document.get`.
+    fn document_get(&mut self) -> Option<Section> {
+        None
+    }
+    /// `document.begin`; `text` ist die Übersetzung von `label_key` in der Sprache des Plug-ins
+    /// (`None`, wenn seine Sprachdateien den Schlüssel nicht kennen).
+    fn document_begin(&mut self, _label_key: &str, _text: Option<String>) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `document.set`.
+    fn document_set(&mut self, _s: Section) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `document.remove`.
+    fn document_remove(&mut self) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `document.commit`.
+    fn document_commit(&mut self) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `document.rollback`.
+    fn document_rollback(&mut self) {}
+    /// `files.read`.
+    fn files_read(&mut self, _handle: u64) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `files.write`.
+    fn files_write(&mut self, _handle: u64, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `folder.list`.
+    fn folder_list(&mut self, _rel: &str) -> Result<Vec<String>, String> {
+        Err(unavailable())
+    }
+    /// `folder.read`.
+    fn folder_read(&mut self, _rel: &str) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `folder.write`.
+    fn folder_write(&mut self, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `model.sketches`.
+    fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
+        Err(unavailable())
+    }
+    /// `model.profiles`.
+    fn model_profiles(&mut self, _sketch: u64) -> Result<Vec<Profile>, String> {
+        Err(unavailable())
+    }
 }
 
 /// Zwischenspeicher für die Ausgabe des Plug-ins (stdout oder stderr), bis die Laufzeit sie an
@@ -337,6 +416,18 @@ fn clock_with_deadline(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     Ok(())
 }
 
+/// Rückruf, wenn die Epochen-Frist abläuft: Steht die Frist (`State::deadline`, um die Zeit in
+/// Programmdiensten verlängert) noch aus, läuft das Plug-in um die restlichen Takte weiter, sonst
+/// bricht der Aufruf mit `Trap::Interrupt` ab.
+fn frist_verlaengern(deadline: std::time::Instant) -> UpdateDeadline {
+    let rest = deadline.saturating_duration_since(std::time::Instant::now());
+    if rest.is_zero() {
+        return UpdateDeadline::Interrupt;
+    }
+    let takte = rest.as_nanos().div_ceil(TICK.as_nanos());
+    UpdateDeadline::Continue(u64::try_from(takte).unwrap_or(u64::MAX).max(1))
+}
+
 /// Höchstzahl der Einträge in der Ressourcentabelle einer Instanz (Streams, Wartezeiten, …). Eine
 /// Rust-Komponente braucht wenige; ein Plug-in, das in einer Schleife Ressourcen anlegt, ohne sie
 /// freizugeben, bekommt danach einen Fehler und bricht mit einem Trap ab (ein Ausfall).
@@ -357,8 +448,13 @@ struct State {
     limits: Grenzen,
     /// Start der Instanz (Nullpunkt der Monotonuhr).
     start: std::time::Instant,
-    /// Wann die Frist des laufenden Aufrufs abläuft (für Wartezeiten des Plug-ins).
+    /// Wann die Frist des laufenden Aufrufs abläuft (für Wartezeiten des Plug-ins); um die Zeit in
+    /// Programmdiensten verlängert, aber nie über `hard_deadline` hinaus.
     deadline: std::time::Instant,
+    /// Die feste Obergrenze des laufenden Aufrufs (Beginn plus [`CallKind::max_wall`]).
+    hard_deadline: std::time::Instant,
+    /// Gesamte Zeit in Programmdiensten seit dem Start der Instanz (für das Zustell-Budget).
+    service_time: Duration,
     texts: PluginTexts,
     language: String,
 }
@@ -369,6 +465,28 @@ impl WasiView for State {
             ctx: &mut self.wasi,
             table: &mut self.table,
         }
+    }
+}
+
+impl State {
+    /// Führt einen Aufruf ins Programm aus, dessen Dauer nicht zur Frist zählt: die Frist wird um
+    /// die gebrauchte Zeit verlängert (die Epochen-Frist folgt über [`frist_verlaengern`]).
+    /// Die Gutschrift endet an `hard_deadline`: wer teure Dienste in einer Schleife ruft, wird
+    /// dort unterbrochen (eine Zeitüberschreitung).
+    fn dienst<T>(&mut self, f: impl FnOnce(&mut dyn HostCalls) -> T) -> T {
+        let t = std::time::Instant::now();
+        let r = f(&mut *self.host);
+        let dauer = t.elapsed();
+        self.service_time += dauer;
+        self.deadline = (self.deadline + dauer).min(self.hard_deadline);
+        r
+    }
+
+    /// Setzt die Fristen für einen neuen Aufruf der Art `kind`.
+    fn fristen(&mut self, kind: CallKind) {
+        let now = std::time::Instant::now();
+        self.deadline = now + TICK * kind.ticks() as u32;
+        self.hard_deadline = now + kind.max_wall();
     }
 }
 
@@ -397,6 +515,76 @@ impl ui::Host for State {
 
     fn close_dialog(&mut self, id: String) {
         self.host.close_dialog(&id);
+    }
+
+    fn choose_file(&mut self, mode: FileMode, filters: Vec<FileFilter>, suggested: String) -> u64 {
+        self.host.choose_file(mode, filters, &suggested)
+    }
+}
+
+impl document::Host for State {
+    fn get(&mut self) -> Option<Section> {
+        self.dienst(|h| h.document_get())
+    }
+
+    fn begin(&mut self, label_key: String) -> Result<(), String> {
+        // Der Text des Schritts wird jetzt übersetzt, solange das Plug-in läuft.
+        let text = if label_key.is_empty() {
+            None
+        } else {
+            self.texts.lookup(&self.language, &label_key, &[])
+        };
+        self.dienst(|h| h.document_begin(&label_key, text))
+    }
+
+    fn set(&mut self, s: Section) -> Result<(), String> {
+        self.dienst(|h| h.document_set(s))
+    }
+
+    fn remove(&mut self) -> Result<(), String> {
+        self.dienst(|h| h.document_remove())
+    }
+
+    fn commit(&mut self) -> Result<(), String> {
+        self.dienst(|h| h.document_commit())
+    }
+
+    fn rollback(&mut self) {
+        self.dienst(|h| h.document_rollback());
+    }
+}
+
+impl files::Host for State {
+    fn read(&mut self, h: u64) -> Result<Vec<u8>, String> {
+        self.dienst(|host| host.files_read(h))
+    }
+
+    fn write(&mut self, h: u64, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|host| host.files_write(h, &bytes))
+    }
+}
+
+impl folder::Host for State {
+    fn list(&mut self, rel: String) -> Result<Vec<String>, String> {
+        self.dienst(|h| h.folder_list(&rel))
+    }
+
+    fn read(&mut self, rel: String) -> Result<Vec<u8>, String> {
+        self.dienst(|h| h.folder_read(&rel))
+    }
+
+    fn write(&mut self, rel: String, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|h| h.folder_write(&rel, &bytes))
+    }
+}
+
+impl model::Host for State {
+    fn sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
+        self.dienst(|h| h.model_sketches())
+    }
+
+    fn profiles(&mut self, sketch: u64) -> Result<Vec<Profile>, String> {
+        self.dienst(|h| h.model_profiles(sketch))
     }
 }
 
@@ -553,11 +741,14 @@ impl Engine {
             limits: Grenzen::new(manifest.memory_mb),
             start,
             deadline: start + TICK * CallKind::Command.ticks() as u32,
+            hard_deadline: start + CallKind::Command.max_wall(),
+            service_time: Duration::ZERO,
             texts: PluginTexts::new(languages),
             language: "en".to_string(),
         };
         let mut store = Store::new(&self.inner, state);
         store.limiter(|s| &mut s.limits);
+        store.epoch_deadline_callback(|ctx| Ok(frist_verlaengern(ctx.data().deadline)));
         // Auch das Einrichten der Instanz hat eine Frist (ein Start-Abschnitt könnte endlos laufen).
         store.set_epoch_deadline(CallKind::Command.ticks());
         let plugin = match Plugin::instantiate(&mut store, component, &linker) {
@@ -624,13 +815,19 @@ impl Instance {
             ));
         }
         self.store.set_epoch_deadline(kind.ticks());
-        self.store.data_mut().deadline = std::time::Instant::now() + TICK * kind.ticks() as u32;
+        self.store.data_mut().fristen(kind);
         let result = f(&self.plugin, &mut self.store);
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
             classify(&e, self.store.data().limits.oom)
         })
+    }
+
+    /// Gesamte Zeit, die diese Instanz in Programmdiensten verbracht hat (zählt weder zur Frist noch
+    /// zum Zustell-Budget des Hosts).
+    pub fn service_time(&self) -> Duration {
+        self.store.data().service_time
     }
 
     /// Gibt gesammelte Ausgabe des Plug-ins zeilenweise an `HostCalls::log` weiter.
@@ -668,6 +865,38 @@ impl Instance {
     /// Liefert das Ergebnis eines Antrags (Recht oder Netzabfrage) ab (Frist: Oberfläche).
     pub fn on_result(&mut self, id: u64, r: RequestResult) -> Result<(), PluginError> {
         self.call(CallKind::Ui, |p, s| p.call_on_result(s, id, &r))
+    }
+
+    /// Meldet ein Ereignis des Dokuments (Frist: Oberfläche).
+    pub fn on_document(&mut self, e: DocumentEvent) -> Result<(), PluginError> {
+        self.call(CallKind::Ui, |p, s| p.call_on_document(s, e))
+    }
+
+    /// Hebt einen Abschnitt mit älterem Schema auf das aktuelle (Frist: Befehl).
+    pub fn section_upgrade(
+        &mut self,
+        old_schema: u32,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, PluginError> {
+        self.call(CallKind::Command, |p, s| {
+            p.call_section_upgrade(s, old_schema, bytes)
+        })?
+        .map_err(PluginError::Plugin)
+    }
+
+    /// Holt den Baum des Plug-ins (Frist: Oberfläche; ungeprüft).
+    pub fn tree(&mut self) -> Result<Vec<TreeNode>, PluginError> {
+        self.call(CallKind::Ui, |p, s| p.call_tree(s))
+    }
+
+    /// Meldet ein Ereignis eines Baumknotens (Frist: Oberfläche).
+    pub fn on_tree(&mut self, node: &str, e: TreeEvent) -> Result<(), PluginError> {
+        self.call(CallKind::Ui, |p, s| p.call_on_tree(s, node, &e))
+    }
+
+    /// Meldet geänderte Skizzen (Frist: Oberfläche).
+    pub fn on_model(&mut self, changed: &[u64]) -> Result<(), PluginError> {
+        self.call(CallKind::Ui, |p, s| p.call_on_model(s, changed))
     }
 
     /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.

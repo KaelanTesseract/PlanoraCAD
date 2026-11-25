@@ -1,0 +1,763 @@
+//! Plug-ins Etappe 2, Task 9: „Modell lesen“. Die Dienste liefern die Skizzen des aktiven Tabs
+//! (Name, Lage der Ebene in mm) und ihre geschlossenen Profile (Linien und Bögen exakt, Splines
+//! als Polylinie mit 0,01 mm); Änderungen an Geometrie, Ebene oder Name melden sich höchstens
+//! einmal je Bild über `on-model`, nur an Plug-ins mit `model-read`, nur für das aktive Tab.
+//!
+//! Das Test-Plug-in `test-faelle` wird in Temp-Fundorte installiert; Konfiguration liegt in Temp
+//! (nie in AppData).
+
+mod common;
+
+use egui::{Pos2, Rect, vec2};
+use planora_app::plugin_document;
+use planora_app::plugins::{self, Plugins};
+use planora_app::state::{ModelPicked, StandardPlane};
+use planora_app::workspace::Workspace;
+use planora_app::{fonts, theme};
+use planora_feature::{FeatureId, SketchPlane};
+use planora_math::DVec2;
+use planora_plugin_host::manifest::Right;
+use planora_plugin_host::package::Package;
+use planora_plugin_host::places::{self as plugin_places, Places};
+use planora_plugin_host::rights::Answer;
+use planora_plugin_host::runtime::{Placement, Profile, Segment};
+use planora_plugin_host::{EntryState, HostEvent, HostServices};
+use planora_project::config::Config;
+use planora_sketch::model::Sketch;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const FAELLE: &str = "planora.test-faelle";
+/// Toleranz der Prüfungen (mm).
+const TOL: f64 = 0.01;
+
+/// Wie weit `test-faelle` `model-read` hat.
+#[derive(Clone, Copy, PartialEq)]
+enum Recht {
+    /// Nicht im Manifest.
+    Keins,
+    /// Im Manifest, noch nicht beantwortet (fragt nach).
+    Deklariert,
+    /// Im Manifest und dauerhaft erlaubt.
+    Erlaubt,
+}
+
+/// Arbeitsbereich mit laufendem `test-faelle` und den echten Diensten des Programms.
+fn arbeitsbereich(name: &str, recht: Recht) -> (Workspace, egui::Context) {
+    planora_i18n::set_global(planora_i18n::german());
+    let root = common::temp_root(&format!("planora-plugin-model-{name}"));
+    let p = Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    };
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/test-faelle.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    plugin_places::install(&p, &pkg, None).unwrap();
+    if recht != Recht::Keins {
+        let toml = p.user.join(FAELLE).join("plugin.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(
+            &toml,
+            text.replace("rights = [\"net\"]", "rights = [\"net\", \"model-read\"]"),
+        )
+        .unwrap();
+    }
+    let mut config = Config::default();
+    if recht == Recht::Erlaubt {
+        config.plugins.insert(
+            FAELLE.to_string(),
+            planora_project::config::PluginConfig {
+                enabled: true,
+                rights: std::collections::BTreeMap::from([(
+                    "model-read".to_string(),
+                    "allowed".to_string(),
+                )]),
+                author: Some("Dennis Guse".to_string()),
+                net_hosts: Vec::new(),
+                source: Some("file".to_string()),
+                folder: None,
+                folder_write: false,
+            },
+        );
+    }
+    let mut ws = Workspace::new(None, config.clone());
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    ws.config_path = root.join("cfg").join("config.json");
+    ws.plugins = Plugins::new(p, &config);
+    ws.plugins.host.set_language("de");
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    theme::apply(&ctx, true);
+    let start = Instant::now();
+    loop {
+        bild(&mut ws, &ctx);
+        let busy = ws
+            .plugins
+            .host
+            .entries()
+            .iter()
+            .any(|e| e.state == EntryState::Loading);
+        if !busy {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let running = ws
+        .plugins
+        .host
+        .entries()
+        .iter()
+        .any(|e| e.id == FAELLE && e.state == EntryState::Running);
+    assert!(running, "test-faelle läuft");
+    (ws, ctx)
+}
+
+/// Ein Bild der Plug-ins ([`plugins::show`]).
+fn bild(ws: &mut Workspace, ctx: &egui::Context) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| plugins::show(ui.ctx(), ws));
+    out.drop_without_applying_deltas();
+}
+
+/// Ein Bild und die Meldungen der Plug-ins: die wartenden vorher und nachher direkt aus dem Host
+/// (damit keine von der Statuszeile verdeckt wird), dazu die in der Statuszeile.
+fn bild_meldungen(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
+    // Was seit dem letzten Bild wartet (etwa die Meldung eines Befehls).
+    let mut seen = abholen(ws);
+    ws.active_tab_mut().state.message = None;
+    bild(ws, ctx);
+    // Was das Bild selbst abgeholt hat (nur die letzte steht in der Statuszeile) und was danach
+    // kam (`on-model` läuft am Ende des Bilds).
+    seen.extend(
+        ws.active_tab()
+            .state
+            .message
+            .as_deref()
+            .map(|m| m.trim_start_matches("Test-Fälle: ").to_string()),
+    );
+    seen.extend(abholen(ws));
+    seen
+}
+
+/// Die wartenden Meldungen der Plug-ins, direkt aus dem Host.
+fn abholen(ws: &mut Workspace) -> Vec<String> {
+    ws.plugins
+        .host
+        .poll()
+        .into_iter()
+        .filter_map(|e| match e {
+            HostEvent::Message { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Die Meldungen von `on-model` (beginnen mit „modell [“).
+fn modell(meldungen: &[String]) -> Vec<String> {
+    meldungen
+        .iter()
+        .filter(|m| m.starts_with("modell ["))
+        .cloned()
+        .collect()
+}
+
+/// Neue Skizze im aktiven Tab; `f` zeichnet hinein.
+fn skizze(ws: &mut Workspace, plane: SketchPlane, f: impl FnOnce(&mut Sketch)) -> FeatureId {
+    let s = &mut ws.active_tab_mut().state;
+    let id = s.add_sketch(plane).unwrap();
+    s.open_sketch(id).unwrap();
+    f(s.session_sketch_mut().unwrap().1);
+    s.close_sketch();
+    id
+}
+
+/// Ändert die Skizze `id` im aktiven Tab.
+fn aendern(ws: &mut Workspace, id: FeatureId, f: impl FnOnce(&mut Sketch)) {
+    let s = &mut ws.active_tab_mut().state;
+    s.open_sketch(id).unwrap();
+    f(s.session_sketch_mut().unwrap().1);
+    s.close_sketch();
+}
+
+fn xy() -> SketchPlane {
+    SketchPlane::Standard(StandardPlane::XY)
+}
+
+fn rechteck(sk: &mut Sketch, a: (f64, f64), b: (f64, f64)) {
+    sk.add_rectangle(DVec2::new(a.0, a.1), DVec2::new(b.0, b.1))
+        .unwrap();
+}
+
+fn kreis(sk: &mut Sketch, c: (f64, f64), r: f64) {
+    let m = sk.add_point(c.0, c.1).unwrap();
+    sk.add_circle(m, r).unwrap();
+}
+
+/// Die Dienste des Programms für ein Plug-in, mit dem aktiven Tab bereitgelegt.
+fn dienste(ws: &mut Workspace) -> impl HostServices {
+    plugin_document::publish(ws);
+    ws.plugins.document.services()
+}
+
+fn nah(a: f64, b: f64) -> bool {
+    (a - b).abs() <= TOL
+}
+
+fn nah3(a: (f64, f64, f64), b: planora_math::DVec3) -> bool {
+    nah(a.0, b.x) && nah(a.1, b.y) && nah(a.2, b.z)
+}
+
+/// Fläche einer Schleife mit Vorzeichen (Polylinien über ihre Punkte, Bögen mit 1024 Schritten
+/// abgetastet).
+fn flaeche(segs: &[Segment]) -> f64 {
+    let mut pts = Vec::new();
+    for s in segs {
+        match s {
+            Segment::Line((x1, y1, _, _)) => pts.push((*x1, *y1)),
+            Segment::Arc((cx, cy, r, a0, a1, ccw)) => {
+                let mut sweep = a1 - a0;
+                if (sweep.abs() - 360.0).abs() < 1e-9 {
+                    // Vollkreis 0–360°: die Richtung gibt `ccw` an.
+                    sweep = if *ccw { 360.0 } else { -360.0 };
+                } else if *ccw && sweep <= 0.0 {
+                    sweep += 360.0;
+                } else if !*ccw && sweep >= 0.0 {
+                    sweep -= 360.0;
+                }
+                for k in 0..1024 {
+                    let a = (a0 + sweep * k as f64 / 1024.0).to_radians();
+                    pts.push((cx + r * a.cos(), cy + r * a.sin()));
+                }
+            }
+            Segment::Polyline(p) => pts.extend(p.iter().take(p.len().saturating_sub(1))),
+        }
+    }
+    let n = pts.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum::<f64>()
+        / 2.0
+}
+
+fn profile(ws: &mut Workspace, id: FeatureId) -> Vec<Profile> {
+    dienste(ws).model_profiles(FAELLE, id.0).unwrap()
+}
+
+#[test]
+fn sketches_listed_with_plane() {
+    let (mut ws, _ctx) = arbeitsbereich("liste", Recht::Erlaubt);
+    let a = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 5.0)));
+    let b = skizze(&mut ws, SketchPlane::Standard(StandardPlane::XZ), |sk| {
+        kreis(sk, (0.0, 0.0), 3.0)
+    });
+    let list = dienste(&mut ws).model_sketches(FAELLE).unwrap();
+    assert_eq!(list.len(), 2, "zwei Skizzen");
+    let doc = &ws.active_tab().state.document;
+    for (info, id) in list.iter().zip([a, b]) {
+        assert_eq!(info.id, id.0);
+        assert_eq!(info.name, doc.feature(id).unwrap().name);
+        let f = doc.sketch_of(id).unwrap().frame();
+        let Placement {
+            origin,
+            x_dir,
+            normal,
+        } = info.plane;
+        assert!(nah3(origin, f.origin), "{origin:?} / {:?}", f.origin);
+        assert!(nah3(x_dir, f.x), "{x_dir:?} / {:?}", f.x);
+        assert!(nah3(normal, f.z), "{normal:?} / {:?}", f.z);
+    }
+    // XY: Normale z; XZ: Normale entlang ±y.
+    assert!(nah(list[0].plane.normal.2, 1.0), "{:?}", list[0].plane);
+    assert!(
+        nah(list[1].plane.normal.1.abs(), 1.0),
+        "{:?}",
+        list[1].plane
+    );
+    // Unbekannte Skizze: Fehlertext, keine Panik.
+    assert!(dienste(&mut ws).model_profiles(FAELLE, 999_999).is_err());
+}
+
+#[test]
+fn rectangle_profile_four_lines() {
+    let (mut ws, _ctx) = arbeitsbereich("rechteck", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (20.0, 10.0)));
+    let p = profile(&mut ws, id);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].holes.is_empty());
+    assert_eq!(p[0].outer.len(), 4, "{:?}", p[0].outer);
+    let ecken = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)];
+    for s in &p[0].outer {
+        let Segment::Line((x1, y1, x2, y2)) = *s else {
+            panic!("Linie erwartet: {s:?}");
+        };
+        for (x, y) in [(x1, y1), (x2, y2)] {
+            assert!(
+                ecken.iter().any(|e| nah(e.0, x) && nah(e.1, y)),
+                "Ecke ({x}, {y})"
+            );
+        }
+    }
+    // Geschlossen: jedes Ende ist der Anfang des nächsten.
+    for i in 0..4 {
+        let (Segment::Line((_, _, x2, y2)), Segment::Line((x1, y1, _, _))) =
+            (&p[0].outer[i], &p[0].outer[(i + 1) % 4])
+        else {
+            unreachable!()
+        };
+        assert!(nah(*x2, *x1) && nah(*y2, *y1), "Lücke nach Segment {i}");
+    }
+    // Außen gegen den Uhrzeigersinn, Fläche 200 mm².
+    assert!(nah(flaeche(&p[0].outer), 200.0), "{}", flaeche(&p[0].outer));
+}
+
+#[test]
+fn circle_hole_profile() {
+    let (mut ws, _ctx) = arbeitsbereich("kreisloch", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| {
+        rechteck(sk, (0.0, 0.0), (40.0, 30.0));
+        kreis(sk, (20.0, 15.0), 5.0);
+    });
+    let p = profile(&mut ws, id);
+    assert_eq!(p.len(), 2, "Ring und Scheibe: {p:?}");
+    let ring = p.iter().find(|p| !p.holes.is_empty()).expect("Ring");
+    let scheibe = p.iter().find(|p| p.holes.is_empty()).expect("Scheibe");
+    assert_eq!(ring.outer.len(), 4);
+    assert_eq!(ring.holes.len(), 1);
+    // Vollkreis: ein Bogen 0–360°; das Loch im Uhrzeigersinn, außen gegen ihn.
+    let [Segment::Arc((cx, cy, r, a0, a1, ccw))] = ring.holes[0][..] else {
+        panic!("ein Bogen als Loch: {:?}", ring.holes[0]);
+    };
+    assert!(nah(cx, 20.0) && nah(cy, 15.0) && nah(r, 5.0));
+    assert!(nah(a0, 0.0) && nah(a1, 360.0), "{a0} {a1}");
+    assert!(!ccw, "Loch im Uhrzeigersinn");
+    let [Segment::Arc((cx, cy, r, a0, a1, ccw))] = scheibe.outer[..] else {
+        panic!("ein Bogen außen: {:?}", scheibe.outer);
+    };
+    assert!(nah(cx, 20.0) && nah(cy, 15.0) && nah(r, 5.0));
+    assert!(nah(a0, 0.0) && nah(a1, 360.0), "{a0} {a1}");
+    assert!(ccw, "außen gegen den Uhrzeigersinn");
+    let kreis_flaeche = std::f64::consts::PI * 25.0;
+    assert!((flaeche(&ring.holes[0]) + kreis_flaeche).abs() < 0.1);
+    // Die Reihenfolge ist die von `profiles()` der gebauten Skizze (wie „Im Modell wählen“).
+    let sk = ws.active_tab().state.document.sketch_of(id).unwrap();
+    let ex = sk.profiles();
+    assert_eq!(ex.profiles.len(), 2);
+    for (k, kp) in ex.profiles.iter().enumerate() {
+        assert_eq!(kp.holes.len(), p[k].holes.len(), "Reihenfolge bei {k}");
+    }
+}
+
+/// Abstand von `q` zur Polylinie `pts`.
+fn abstand(q: DVec2, pts: &[(f64, f64)]) -> f64 {
+    pts.windows(2)
+        .map(|w| {
+            let (a, b) = (DVec2::new(w[0].0, w[0].1), DVec2::new(w[1].0, w[1].1));
+            let d = b - a;
+            let t = if d.length_squared() > 0.0 {
+                ((q - a).dot(d) / d.length_squared()).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (a + d * t).distance(q)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn spline_polyline_tolerance() {
+    let (mut ws, _ctx) = arbeitsbereich("spline", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| {
+        let pts: Vec<_> = [
+            (0.0, 0.0),
+            (10.0, 12.0),
+            (20.0, 4.0),
+            (35.0, 9.0),
+            (40.0, 0.0),
+        ]
+        .iter()
+        .map(|&(x, y)| sk.add_point(x, y).unwrap())
+        .collect();
+        sk.add_spline(&pts).unwrap();
+        sk.add_line(pts[4], pts[0]).unwrap();
+    });
+    let p = profile(&mut ws, id);
+    assert_eq!(p.len(), 1, "{p:?}");
+    let polys: Vec<&Vec<(f64, f64)>> = p[0]
+        .outer
+        .iter()
+        .filter_map(|s| match s {
+            Segment::Polyline(v) => Some(v),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        polys.len(),
+        1,
+        "Spline als eine Polylinie: {:?}",
+        p[0].outer
+    );
+    let poly = polys[0];
+    assert!(poly.len() > 8, "fein genug: {}", poly.len());
+    // Die echte Kurve: das Freiformsegment des Profils aus `profiles()`, dicht abgetastet.
+    let sk = ws.active_tab().state.document.sketch_of(id).unwrap();
+    let ex = sk.profiles();
+    let curve = ex.profiles[0]
+        .outer
+        .segments
+        .iter()
+        .find_map(|s| match s {
+            planora_kernel::Segment::Nurbs { curve } => Some(curve.clone()),
+            _ => None,
+        })
+        .expect("Freiformsegment");
+    let (u0, u1) = curve.domain();
+    let n = 5000;
+    let mut max = 0.0f64;
+    for k in 0..=n {
+        let q = curve.point(u0 + (u1 - u0) * k as f64 / n as f64);
+        max = max.max(abstand(DVec2::new(q.x, q.y), poly));
+    }
+    assert!(max <= TOL, "Sehnenabweichung {max} mm");
+    // Die Polylinie schließt an die Linie an (Anfang und Ende auf den Punkten der Linie).
+    let ends = [poly[0], *poly.last().unwrap()];
+    for (x, y) in ends {
+        assert!(
+            (nah(x, 0.0) && nah(y, 0.0)) || (nah(x, 40.0) && nah(y, 0.0)),
+            "Ende ({x}, {y})"
+        );
+    }
+}
+
+#[test]
+fn change_notifies_once_per_frame() {
+    let (mut ws, ctx) = arbeitsbereich("einmal", Recht::Erlaubt);
+    let a = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    let b = skizze(&mut ws, xy(), |sk| rechteck(sk, (20.0, 0.0), (30.0, 10.0)));
+    // Neue Skizzen melden sich (einmal, gemeinsam).
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].starts_with(&format!("modell [{}, {}]", a.0, b.0)),
+        "{m:?}"
+    );
+    // Nichts geändert: keine Meldung.
+    for _ in 0..3 {
+        assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+    }
+    // Zwei Änderungen vor einem Bild: genau eine Meldung mit beiden.
+    aendern(&mut ws, a, |sk| kreis(sk, (5.0, 5.0), 2.0));
+    aendern(&mut ws, b, |sk| kreis(sk, (25.0, 5.0), 2.0));
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].starts_with(&format!("modell [{}, {}]", a.0, b.0)),
+        "{m:?}"
+    );
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+    // Öffnen und ohne Änderung schließen: kein neuer Inhalt, keine Meldung.
+    aendern(&mut ws, a, |_| {});
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+    // Gelöscht: meldet sich auch (das Plug-in findet sie in `sketches()` nicht mehr).
+    ws.active_tab_mut().state.delete_feature(b).unwrap();
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].starts_with(&format!("modell [{}]", b.0)), "{m:?}");
+}
+
+#[test]
+fn rename_notifies() {
+    let (mut ws, ctx) = arbeitsbereich("umbenennen", Recht::Erlaubt);
+    let a = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    let _ = bild_meldungen(&mut ws, &ctx);
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+    ws.active_tab_mut()
+        .state
+        .rename_feature(a, "Platine")
+        .unwrap();
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].starts_with(&format!("modell [{}]", a.0)), "{m:?}");
+    let list = dienste(&mut ws).model_sketches(FAELLE).unwrap();
+    assert_eq!(list[0].name, "Platine");
+}
+
+#[test]
+fn tab_switch_no_model_event() {
+    let (mut ws, ctx) = arbeitsbereich("tabwechsel", Recht::Erlaubt);
+    skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    let _ = bild_meldungen(&mut ws, &ctx);
+    ws.new_tab();
+    let b = skizze(&mut ws, xy(), |sk| kreis(sk, (0.0, 0.0), 4.0));
+    // Neuer Tab, andere Skizzen: nur `switched`, kein `on-model`.
+    let alle = bild_meldungen(&mut ws, &ctx);
+    assert_eq!(modell(&alle), Vec::<String>::new(), "{alle:?}");
+    assert!(
+        alle.iter().any(|m| m.starts_with("dokument switched")),
+        "{alle:?}"
+    );
+    ws.activate(0);
+    let alle = bild_meldungen(&mut ws, &ctx);
+    assert_eq!(modell(&alle), Vec::<String>::new(), "{alle:?}");
+    assert!(
+        alle.iter().any(|m| m.starts_with("dokument switched")),
+        "{alle:?}"
+    );
+    // Im aktiven Tab meldet sich eine Änderung wieder; eine im anderen nicht.
+    ws.activate(1);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    aendern(&mut ws, b, |sk| kreis(sk, (10.0, 0.0), 2.0));
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].starts_with(&format!("modell [{}]", b.0)), "{m:?}");
+    let s = &mut ws.tabs[0].state;
+    let a = s.sketch_features()[0].0;
+    s.open_sketch(a).unwrap();
+    kreis(s.session_sketch_mut().unwrap().1, (5.0, 5.0), 1.0);
+    s.close_sketch();
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+}
+
+#[test]
+fn no_right_no_data() {
+    let (mut ws, ctx) = arbeitsbereich("ohne-recht", Recht::Keins);
+    skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    let alle = bild_meldungen(&mut ws, &ctx);
+    assert_eq!(modell(&alle), Vec::<String>::new(), "{alle:?}");
+    plugin_document::run_command(&mut ws, FAELLE, "modell");
+    let alle = bild_meldungen(&mut ws, &ctx);
+    assert!(!alle.iter().any(|m| m.starts_with("skizzen:")), "{alle:?}");
+    assert!(!alle.is_empty(), "ein Fehler kommt zurück");
+    // Das Programm setzt `model-read` jetzt um, `model-write` weiter nicht.
+    assert!(ws.plugins.host.right_available(Right::ModelRead));
+    assert!(!ws.plugins.host.right_available(Right::ModelWrite));
+    assert!(!ws.plugins.host.granted(FAELLE, Right::ModelRead));
+}
+
+/// Mit Recht liest der Befehl `modell` Skizzen und Profile.
+#[test]
+fn command_reads_model_with_right() {
+    let (mut ws, ctx) = arbeitsbereich("mit-recht", Recht::Erlaubt);
+    skizze(&mut ws, xy(), |sk| {
+        rechteck(sk, (0.0, 0.0), (40.0, 30.0));
+        kreis(sk, (20.0, 15.0), 5.0);
+    });
+    let _ = bild_meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "modell");
+    let alle = bild_meldungen(&mut ws, &ctx);
+    let name = ws.active_tab().state.sketch_features()[0].1.clone();
+    assert!(
+        alle.contains(&format!("skizzen: 1, {name}, profile: 2")),
+        "{alle:?}"
+    );
+}
+
+/// „Nur diesmal“ gilt für `model-read` bis zum Ende der Instanz: auch `on-model` kommt an.
+#[test]
+fn once_grant_notifies_while_instance_lives() {
+    let (mut ws, ctx) = arbeitsbereich("nur-diesmal", Recht::Deklariert);
+    let a = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    // Noch nicht beantwortet: keine Meldung, auch nicht nach einer Änderung.
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+    aendern(&mut ws, a, |sk| kreis(sk, (2.0, 2.0), 1.0));
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+    ws.plugins.host.run_command(FAELLE, "modell-recht");
+    let ask = ws
+        .plugins
+        .host
+        .poll()
+        .into_iter()
+        .find_map(|e| match e {
+            HostEvent::Ask {
+                generation,
+                request,
+                right: Right::ModelRead,
+                ..
+            } => Some((generation, request)),
+            _ => None,
+        })
+        .expect("fragt nach model-read");
+    ws.plugins.host.answer(FAELLE, ask.0, ask.1, Answer::Once);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    aendern(&mut ws, a, |sk| kreis(sk, (5.0, 5.0), 2.0));
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].starts_with(&format!("modell [{}]", a.0)), "{m:?}");
+}
+
+/// Von Anfang bis Ende: „Im Modell wählen“ wählt ein Profil (Index wie in der Ansicht aus
+/// `profiles()`), das Plug-in liest es über `model.profiles` (Test-Fälle, `bausteine`).
+#[test]
+fn picked_profile_read_through_model() {
+    let (mut ws, ctx) = arbeitsbereich("wahl-lesen", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| {
+        rechteck(sk, (0.0, 0.0), (40.0, 30.0));
+        kreis(sk, (20.0, 15.0), 5.0);
+    });
+    ws.plugins.host.run_command(FAELLE, "bausteine");
+    for _ in 0..3 {
+        bild(&mut ws, &ctx);
+    }
+    assert_eq!(ws.plugins.dialogs.len(), 1, "Dialog offen");
+    // Wahlmodus des Felds „profil“; der Index kommt wie in der Ansicht aus `profile_at`.
+    ws.plugins.dialogs[0].picking = Some("profil".into());
+    bild(&mut ws, &ctx);
+    assert!(
+        ws.active_tab().state.model_pick.is_some(),
+        "Wahlmodus läuft (model-read erteilt)"
+    );
+    let index = {
+        let state = &ws.active_tab().state;
+        let pick = state.model_pick.as_ref().unwrap();
+        let sk = state.document.sketch_of(id).unwrap();
+        pick.profiles_of(id, sk)
+            .profile_at(DVec2::new(20.0, 15.0))
+            .expect("Profil in der Kreismitte")
+    };
+    ws.active_tab_mut().state.model_pick.as_mut().unwrap().done =
+        Some(ModelPicked::Profile(id, index));
+    let mut gesehen = Vec::new();
+    for _ in 0..5 {
+        gesehen.extend(bild_meldungen(&mut ws, &ctx));
+    }
+    let erwartet = format!(
+        "changed profil: picked profile {} {index} (segmente 1 + 0)",
+        id.0
+    );
+    assert!(gesehen.contains(&erwartet), "{erwartet} fehlt: {gesehen:?}");
+}
+
+// ---- Fix-Runde 1 (Task 9) -------------------------------------------------------------------
+
+/// Bogen gegen und mit dem Uhrzeigersinn: Winkel in [0°, 360°) und Richtung. Ein „D“ (Halbkreis
+/// rechts um (0, 5) und Linie zurück) als eigenes Profil (Bogen 270° → 90° gegen den
+/// Uhrzeigersinn) und als Loch im Rechteck (90° → 270° mit dem Uhrzeigersinn).
+#[test]
+fn partial_arcs_angles_and_direction() {
+    let (mut ws, _ctx) = arbeitsbereich("boegen", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| {
+        rechteck(sk, (-20.0, -20.0), (20.0, 30.0));
+        let m = sk.add_point(0.0, 5.0).unwrap();
+        let a = sk.add_point(0.0, 0.0).unwrap();
+        let b = sk.add_point(0.0, 10.0).unwrap();
+        sk.add_arc(m, a, b).unwrap();
+        sk.add_line(b, a).unwrap();
+    });
+    let p = profile(&mut ws, id);
+    assert_eq!(p.len(), 2, "{p:?}");
+    let bogen = |l: &[Segment]| {
+        l.iter()
+            .find_map(|s| match s {
+                Segment::Arc(a) => Some(*a),
+                _ => None,
+            })
+            .expect("Bogen")
+    };
+    let d = p.iter().find(|p| p.holes.is_empty()).expect("D");
+    let (cx, cy, r, a0, a1, ccw) = bogen(&d.outer);
+    assert!(nah(cx, 0.0) && nah(cy, 5.0) && nah(r, 5.0));
+    assert!(nah(a0, 270.0) && nah(a1, 90.0) && ccw, "{a0} {a1} {ccw}");
+    assert!(flaeche(&d.outer) > 0.0);
+    let ring = p.iter().find(|p| !p.holes.is_empty()).expect("Ring");
+    let (_, _, _, a0, a1, ccw) = bogen(&ring.holes[0]);
+    assert!(nah(a0, 90.0) && nah(a1, 270.0) && !ccw, "{a0} {a1} {ccw}");
+    assert!(flaeche(&ring.holes[0]) < 0.0);
+    // Linie und Bogen schließen aneinander an.
+    assert_eq!(d.outer.len(), 2, "{:?}", d.outer);
+}
+
+/// 3D-Skizze: steht in der Liste; ihre Profile sind nur die ebenen in der Skizzenebene.
+#[test]
+fn sketch_3d_only_planar_profiles() {
+    let (mut ws, _ctx) = arbeitsbereich("drei-d", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| {
+        sk.set_three_d(true);
+        rechteck(sk, (0.0, 0.0), (10.0, 10.0));
+        // Ein geschlossenes Dreieck außerhalb der Ebene (z = 5).
+        let q: Vec<_> = [(20.0, 0.0), (30.0, 0.0), (25.0, 8.0)]
+            .iter()
+            .map(|&(x, y)| sk.add_point3(planora_math::DVec3::new(x, y, 5.0)).unwrap())
+            .collect();
+        for i in 0..3 {
+            sk.add_line(q[i], q[(i + 1) % 3]).unwrap();
+        }
+    });
+    let list = dienste(&mut ws).model_sketches(FAELLE).unwrap();
+    assert!(list.iter().any(|s| s.id == id.0), "3D-Skizze in der Liste");
+    let p = profile(&mut ws, id);
+    assert_eq!(p.len(), 1, "nur das Rechteck: {p:?}");
+    assert_eq!(p[0].outer.len(), 4);
+}
+
+/// Unterdrückte Skizze: in der Liste, `profiles` mit Fehlertext.
+#[test]
+fn suppressed_sketch_listed_profiles_error() {
+    let (mut ws, _ctx) = arbeitsbereich("unterdrueckt", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_suppressed(id, true)
+        .unwrap();
+    let mut d = dienste(&mut ws);
+    let list = d.model_sketches(FAELLE).unwrap();
+    assert!(list.iter().any(|s| s.id == id.0), "{list:?}");
+    let name = list.iter().find(|s| s.id == id.0).unwrap().name.clone();
+    assert_eq!(
+        d.model_profiles(FAELLE, id.0),
+        Err(planora_i18n::tr!("plugin-model-not-built", name = name))
+    );
+}
+
+/// Zu große Antworten: Fehlertext statt Daten (Grenze für die Prüfung auf 7 Punkte gesenkt; ein
+/// Rechteck hat 8).
+#[test]
+fn profiles_over_the_cap_are_an_error() {
+    let (mut ws, _ctx) = arbeitsbereich("grenze", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    ws.plugins.document.set_model_point_limit(7);
+    let e = dienste(&mut ws).model_profiles(FAELLE, id.0).unwrap_err();
+    assert!(e.contains("zu groß") && e.contains('8'), "{e}");
+    ws.plugins.document.set_model_point_limit(8);
+    assert_eq!(profile(&mut ws, id).len(), 1);
+    assert_eq!(
+        planora_app::plugin_model::MAX_PROFILE_POINTS,
+        1_000_000,
+        "Vorgabe"
+    );
+}
+
+/// Ein abgelehntes `model-read`: kein Speicher, keine Meldung.
+#[test]
+fn denied_right_no_cache() {
+    let (mut ws, ctx) = arbeitsbereich("abgelehnt", Recht::Deklariert);
+    skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    ws.plugins.host.run_command(FAELLE, "modell-recht");
+    let ask = ws
+        .plugins
+        .host
+        .poll()
+        .into_iter()
+        .find_map(|e| match e {
+            HostEvent::Ask {
+                generation,
+                request,
+                right: Right::ModelRead,
+                ..
+            } => Some((generation, request)),
+            _ => None,
+        })
+        .expect("fragt nach model-read");
+    ws.plugins.host.answer(FAELLE, ask.0, ask.1, Answer::Deny);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    // Die Dienste selbst (ohne Rechteprüfung des Hosts) haben nichts bereitliegen.
+    assert!(dienste(&mut ws).model_sketches(FAELLE).is_err());
+}

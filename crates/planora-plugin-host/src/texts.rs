@@ -49,6 +49,12 @@ impl PluginTexts {
 
     /// Der Text zu `key` in der Sprache `lang` (Sprache → `en` → Schlüssel selbst).
     pub fn text(&self, lang: &str, key: &str, args: &[(String, String)]) -> String {
+        self.lookup(lang, key, args)
+            .unwrap_or_else(|| key.to_string())
+    }
+
+    /// Wie [`text`](Self::text), aber `None`, wenn keine Sprachdatei den Schlüssel kennt.
+    pub fn lookup(&self, lang: &str, key: &str, args: &[(String, String)]) -> Option<String> {
         let mut fluent_args = FluentArgs::new();
         for (name, value) in args {
             fluent_args.set(name.as_str(), value.as_str());
@@ -57,7 +63,6 @@ impl PluginTexts {
         [lang, language_part, "en"]
             .into_iter()
             .find_map(|l| self.format(l, key, &fluent_args))
-            .unwrap_or_else(|| key.to_string())
     }
 }
 

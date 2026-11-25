@@ -240,6 +240,13 @@ pub struct PluginConfig {
     /// gelten nur für dieselbe Herkunft; ohne werden sie neu gefragt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Der für `fs-folder` freigegebene Ordner (absolut, vom Nutzer in der Nachfrage gewählt);
+    /// ohne Ordner gilt ein „erlaubt“ für `fs-folder` nicht.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
+    /// Im Ordner darf das Plug-in auch schreiben (Haken „auch schreiben“).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub folder_write: bool,
 }
 
 impl Default for PluginConfig {
@@ -250,6 +257,8 @@ impl Default for PluginConfig {
             author: None,
             net_hosts: Vec::new(),
             source: None,
+            folder: None,
+            folder_write: false,
         }
     }
 }
@@ -629,7 +638,9 @@ fn lenient_favorites<'de, D: Deserializer<'de>>(
 /// wird übergangen. Die Felder werden getrennt gelesen, damit ein kaputter Wert nicht die anderen
 /// kostet: ein `enabled`, das kein Wahrheitswert ist, gilt als eingeschaltet; Rechte mit einem
 /// anderen Wert als `"allowed"`/`"denied"` fallen einzeln weg; ein `author`, der kein Text ist
-/// (oder leer), gilt als unbekannt; aus `net_hosts` zählen nur die Texte.
+/// (oder leer), gilt als unbekannt; aus `net_hosts` zählen nur die Texte; ein `folder`, der kein
+/// absoluter Pfad ist, gilt als nicht gesetzt, ein `folder_write`, das kein Wahrheitswert ist,
+/// als `false`.
 fn lenient_plugins<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<BTreeMap<String, PluginConfig>, D::Error> {
@@ -677,6 +688,15 @@ fn lenient_plugins<'de, D: Deserializer<'de>>(
                 .and_then(serde_json::Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(String::from);
+            let folder = entry
+                .get("folder")
+                .and_then(serde_json::Value::as_str)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute());
+            let folder_write = entry
+                .get("folder_write")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
             Some((
                 id.clone(),
                 PluginConfig {
@@ -685,6 +705,8 @@ fn lenient_plugins<'de, D: Deserializer<'de>>(
                     author,
                     net_hosts,
                     source,
+                    folder,
+                    folder_write,
                 },
             ))
         })

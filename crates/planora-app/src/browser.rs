@@ -15,6 +15,7 @@ use planora_feature::{
     StandardPlane,
 };
 use planora_i18n::tr;
+use planora_plugin_host::runtime::TreeEvent;
 use planora_render::Pick;
 
 /// Zeilenhöhe (Graphit: 24).
@@ -536,6 +537,13 @@ enum Action {
     Ungroup(SketchGroupId),
     /// Abgelegt nach dem Ziehen: in diese Gruppe (`None`: oben in den Ordner „Skizzen“).
     MoveToGroup(GroupItem, Option<SketchGroupId>),
+    /// „Daten entfernen …“ am Knoten eines fehlenden Plug-ins (Kennung); die Rückfrage stellt
+    /// der Arbeitsbereich.
+    RemovePluginData(String),
+    /// Zweig eines Plug-in-Baums auf- oder zuklappen (Schlüssel `PluginTreeNode::fold`).
+    PluginFold(u64),
+    /// Klick, Auge oder Befehl auf einem Plug-in-Knoten (Task 6).
+    PluginTree(crate::plugin_tree::TreeRequest),
 }
 
 /// Angaben einer Skizzenzeile (aus dem Dokument kopiert, damit danach geändert werden darf).
@@ -1072,6 +1080,8 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
                 Folder::Origin => origin(ui, state, read_only, &mut action),
             });
         }
+        // Plug-ins: je Plug-in mit Daten im Dokument ein Knoten unter den Ordnern.
+        ui.add_enabled_ui(!read_only, |ui| plugin_rows(ui, state, &mut action));
     });
     if let Some(a) = action {
         run(state, a);
@@ -1933,6 +1943,173 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
     }
 }
 
+/// Ob der Knoten `node` eines Plug-in-Baums aufgeklappt ist: Wurzeln, solange der Nutzer sie
+/// nicht zugeklappt hat; andere Zweige nur, wenn er sie aufgeklappt hat.
+pub fn plugin_fold_open(state: &AppState, node: &crate::plugin_document::PluginTreeNode) -> bool {
+    if node.root {
+        !state.plugin_tree_closed.contains(&node.fold)
+    } else {
+        state.plugin_tree_open.contains(&node.fold)
+    }
+}
+
+/// Klappt den Zweig mit dem Schlüssel `key` auf oder zu (Wurzeln über `plugin_tree_closed`).
+pub fn toggle_plugin_fold(state: &mut AppState, key: u64) {
+    let root = state.plugin_nodes.iter().any(|n| n.fold == key && n.root);
+    let set = if root {
+        &mut state.plugin_tree_closed
+    } else {
+        &mut state.plugin_tree_open
+    };
+    if !set.remove(&key) {
+        set.insert(key);
+    }
+}
+
+/// Die Knoten der Plug-ins ([`AppState::plugin_nodes`]): je laufendem Plug-in mit Knoten eine
+/// Wurzel mit seinem Namen und darunter seine Knoten (Auge, wenn das Plug-in eine Sichtbarkeit
+/// meldet; Rechtsklick zeigt die Befehle des Knotens; Klick wählt, das Dreieck klappt auf),
+/// danach die grauen Knoten fehlender Plug-ins „{id} (nicht installiert)“ mit dem Rechtsklick
+/// „Daten entfernen …“. Die Wurzel eines Plug-ins startet aufgeklappt (der Nutzer sieht seine
+/// Knoten sofort), tiefere Zweige mit Kindern starten zugeklappt; Zeilen außerhalb des sichtbaren
+/// Bereichs werden nur übersprungen (feste Zeilenhöhe), so wächst der Aufwand mit den
+/// sichtbaren Zeilen.
+fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
+    let weak = ui.visuals().weak_text_color();
+    // Unter einem zugeklappten Knoten stehen die Zeilen mit größerer Tiefe.
+    let mut skip: Option<u16> = None;
+    for node in &state.plugin_nodes {
+        if let Some(d) = skip {
+            if node.depth > d {
+                continue;
+            }
+            skip = None;
+        }
+        let open = plugin_fold_open(state, node);
+        if node.has_children && !open {
+            skip = Some(node.depth);
+        }
+        // Außerhalb des sichtbaren Bereichs: nur den Platz belegen.
+        let cursor = ui.cursor().min;
+        let full = egui::Rect::from_min_size(cursor, vec2(ui.available_width(), ROW_HEIGHT));
+        if !ui.is_rect_visible(full) {
+            ui.allocate_space(full.size());
+            continue;
+        }
+        let color = node.missing.then_some(weak);
+        let eye_lead = if node.visible.is_some() { EYE_W } else { 0.0 };
+        let caret_lead = if node.has_children {
+            CARET + theme::SPACE_1
+        } else {
+            0.0
+        };
+        let indent = f32::from(node.depth) * FOLDER_INDENT;
+        let texture = node
+            .icon
+            .as_ref()
+            .and_then(|p| crate::plugin_tree::icon_texture(ui.ctx(), p));
+        let default_icon = if node.root { Icon::Folder } else { Icon::File };
+        let resp = row_lead(
+            ui,
+            indent,
+            eye_lead + caret_lead,
+            false,
+            &node.label,
+            color,
+            None,
+            None,
+            |p, rect, c| match &texture {
+                Some(t) => {
+                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    // Unverfärbt: das Symbol des Plug-ins behält seine Farben.
+                    p.image(t.id(), rect, uv, egui::Rgba::WHITE.into());
+                }
+                None => paint_source(p, rect, IconSource::Font(default_icon), c),
+            },
+        );
+        let mut folded = false;
+        if node.has_children {
+            let c = egui::pos2(
+                resp.rect.min.x + indent + theme::SPACE_2 + eye_lead + CARET / 2.0,
+                resp.rect.center().y,
+            );
+            // Nur das Dreieck klappt auf und zu; es liegt über der Zeile (ohne eigenen Platz).
+            let hit = egui::Rect::from_center_size(c, vec2(CARET + theme::SPACE_1, ROW_HEIGHT));
+            let caret = ui.interact(
+                hit,
+                ui.scope_id().with(("plugin-caret", node.fold)),
+                Sense::click(),
+            );
+            folded = caret.clicked();
+            let h = CARET / 2.0;
+            let points = if !open {
+                vec![
+                    c + vec2(-h / 2.0, -h),
+                    c + vec2(h / 2.0 + 1.0, 0.0),
+                    c + vec2(-h / 2.0, h),
+                ]
+            } else {
+                vec![
+                    c + vec2(-h, -h / 2.0),
+                    c + vec2(h, -h / 2.0),
+                    c + vec2(0.0, h / 2.0 + 1.0),
+                ]
+            };
+            ui.painter().add(egui::Shape::convex_polygon(
+                points,
+                row_ink(ui, resp.hovered() || caret.hovered()),
+                egui::Stroke::NONE,
+            ));
+        }
+        if folded {
+            *action = Some(Action::PluginFold(node.fold));
+        }
+        if node.missing {
+            resp.context_menu(|ui| {
+                if ui.button(tr!("plugin-data-remove")).clicked() {
+                    *action = Some(Action::RemovePluginData(node.plugin.clone()));
+                    ui.close();
+                }
+            });
+            continue;
+        }
+        let Some(id) = &node.node else {
+            // Wurzel: ein Klick auf die Zeile klappt ebenfalls auf und zu (sie hat keinen Knoten).
+            if resp.clicked() && !folded {
+                *action = Some(Action::PluginFold(node.fold));
+            }
+            continue;
+        };
+        let request = |event| {
+            Action::PluginTree(crate::plugin_tree::TreeRequest {
+                plugin: node.plugin.clone(),
+                node: id.clone(),
+                event,
+            })
+        };
+        if let Some(visible) = node.visible {
+            let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
+            let key = ("eye-plugin", &node.plugin, id);
+            if eye_button(ui, resp.rect, key, &node.label, (!visible, !visible), texts) {
+                *action = Some(request(TreeEvent::SetVisible(!visible)));
+            }
+        }
+        if resp.clicked() && !folded && action.is_none() {
+            *action = Some(request(TreeEvent::Select));
+        }
+        if !node.commands.is_empty() {
+            resp.context_menu(|ui| {
+                for c in &node.commands {
+                    if ui.button(&c.label).clicked() {
+                        *action = Some(request(TreeEvent::Command(c.command.clone())));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    }
+}
+
 /// Ordner „Leinwände“ (Skizzen 9): je Leinwand eine Zeile mit Auge, Status und Kontextmenü
 /// („Leinwand bearbeiten“, „Kalibrieren“, „Umbenennen“, „Löschen“). Doppelklick bearbeitet.
 fn canvases(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
@@ -2183,6 +2360,9 @@ fn run(state: &mut AppState, action: Action) {
         Action::MoveToGroup(item, target) => {
             let _ = state.move_to_sketch_group(item, target);
         }
+        Action::RemovePluginData(id) => state.plugin_data_request = Some(id),
+        Action::PluginFold(key) => toggle_plugin_fold(state, key),
+        Action::PluginTree(r) => state.plugin_tree_events.push(r),
     }
 }
 

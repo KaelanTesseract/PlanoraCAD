@@ -260,8 +260,9 @@ pub struct FileChooser {
     /// Eingabefeld des Ordners (Enter wechselt dorthin).
     pub dir_text: String,
     pub file_name: String,
-    /// Endungen klein und ohne Punkt; beim Speichern genau eine.
-    extensions: Vec<&'static str>,
+    /// Endungen klein und ohne Punkt; beim Speichern höchstens eine (die erste wird ergänzt).
+    /// Leer (nur Auswahl für Plug-ins): alle Dateien, beim Speichern keine Endung.
+    extensions: Vec<String>,
     entries: Vec<Entry>,
     /// Der Ordner hat mehr als [`MAX_ENTRIES`] Einträge.
     pub truncated: bool,
@@ -345,14 +346,31 @@ const FORBIDDEN_CHARS: [char; 9] = [':', '<', '>', '"', '|', '?', '*', '/', '\\'
 impl FileChooser {
     /// Auswahl zum Speichern mit vorgeschlagenem Namen; die Endung wird ergänzt.
     pub fn save(dir: PathBuf, file_name: String, extension: &'static str) -> FileChooser {
-        let mut c = FileChooser::new(ChooserMode::Save, dir, vec![extension]);
+        let mut c = FileChooser::new(ChooserMode::Save, dir, vec![extension.to_string()]);
         c.file_name = file_name;
         c
     }
 
     /// Auswahl zum Öffnen einer vorhandenen Datei mit einer der Endungen.
     pub fn open(dir: PathBuf, extensions: Vec<&'static str>) -> FileChooser {
+        let extensions = extensions.into_iter().map(String::from).collect();
         FileChooser::new(ChooserMode::Open, dir, extensions)
+    }
+
+    /// Auswahl für ein Plug-in: Öffnen oder Speichern mit den Endungen aus seinen Filtern (klein,
+    /// ohne Punkt; ohne Endungen alle Dateien) und beim Speichern dem vorgeschlagenen Namen.
+    /// Beim Speichern wird die erste Endung ergänzt, wenn der Name keine der Endungen hat.
+    pub fn for_plugin(
+        mode: ChooserMode,
+        dir: PathBuf,
+        extensions: Vec<String>,
+        suggested: &str,
+    ) -> FileChooser {
+        let mut c = FileChooser::new(mode, dir, extensions);
+        if mode == ChooserMode::Save {
+            c.file_name = suggested.to_string();
+        }
+        c
     }
 
     /// Auswahl eines Ordners: nur Ordner werden gelistet.
@@ -360,7 +378,7 @@ impl FileChooser {
         FileChooser::new(ChooserMode::Folder, dir, Vec::new())
     }
 
-    fn new(mode: ChooserMode, dir: PathBuf, extensions: Vec<&'static str>) -> FileChooser {
+    fn new(mode: ChooserMode, dir: PathBuf, extensions: Vec<String>) -> FileChooser {
         let mut c = FileChooser {
             mode,
             dir_text: dir.display().to_string(),
@@ -487,9 +505,11 @@ impl FileChooser {
 
     fn matches(&self, name: &str) -> bool {
         let lower = name.to_lowercase();
-        self.extensions
-            .iter()
-            .any(|e| lower.ends_with(&format!(".{e}")))
+        self.extensions.is_empty()
+            || self
+                .extensions
+                .iter()
+                .any(|e| lower.ends_with(&format!(".{e}")))
     }
 
     fn set_dir(&mut self, dir: PathBuf) {
@@ -567,10 +587,9 @@ impl FileChooser {
             }
             ChooserMode::Save => {
                 let name = self.valid_name()?;
-                let name = if self.matches(name) {
-                    name.to_string()
-                } else {
-                    format!("{name}.{}", self.extensions[0])
+                let name = match self.extensions.first() {
+                    Some(ext) if !self.matches(name) => format!("{name}.{ext}"),
+                    _ => name.to_string(),
                 };
                 Some(self.dir.join(name))
             }
