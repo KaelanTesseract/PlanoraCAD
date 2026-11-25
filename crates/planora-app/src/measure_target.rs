@@ -13,6 +13,7 @@ use planora_feature::FeatureId;
 use planora_kernel::{Curve, ProfileLoop, Segment, Solid, Surface, segment_end};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_measure::Element;
+use planora_mesh::Mesh;
 use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect};
 use planora_sketch::ExtractedProfiles;
 use planora_sketch::model::{CurveId, Sketch};
@@ -116,6 +117,45 @@ impl MeasureProfiles {
         let p = Arc::new(sk.profiles());
         self.entries.borrow_mut().insert(id, (key, Arc::clone(&p)));
         p
+    }
+}
+
+/// Ein Körper für die Messung, geteilt: exakter Körper oder volles Netz in Weltlage.
+#[derive(Clone, Debug)]
+pub enum SharedBody {
+    Solid(Arc<Solid>),
+    Mesh(Arc<Mesh>),
+}
+
+/// Geteilte Körper je Index in `AppState::bodies` und Stand der Körperliste
+/// ([`AppState::bodies_revision`]): Solange sich die Körper nicht ändern, liefert
+/// [`to_element`] dieselben `Arc`s (kein Kopieren, und die Zwischenspeicher von
+/// `planora-measure`, die an der Identität hängen, greifen über mehrere Aufrufe).
+#[derive(Debug, Default)]
+pub struct MeasureBodies {
+    entries: RefCell<HashMap<usize, (u64, SharedBody)>>,
+}
+
+impl MeasureBodies {
+    /// Der geteilte Körper `body` von `state`; beim ersten Aufruf je Stand einmal kopiert
+    /// (Netz-Körper: das volle Netz aus dem Dokument, nicht die Vorschau der Ansicht).
+    pub fn get(&self, state: &AppState, body: usize) -> Option<SharedBody> {
+        let rev = state.bodies_revision;
+        let mut entries = self.entries.borrow_mut();
+        // Einträge eines älteren Stands freigeben (sie halten sonst ganze Körper fest).
+        entries.retain(|_, (r, _)| *r == rev);
+        if let Some((_, shared)) = entries.get(&body) {
+            return Some(shared.clone());
+        }
+        let b = state.bodies.get(body)?;
+        let shared = if b.kind == BodyKind::Mesh {
+            let (mesh, place) = state.document.mesh_body(b.source.feature)?;
+            SharedBody::Mesh(Arc::new(mesh.placed(&place)))
+        } else {
+            SharedBody::Solid(Arc::new(b.solid.clone()))
+        };
+        entries.insert(body, (rev, shared.clone()));
+        Some(shared)
     }
 }
 
@@ -667,34 +707,23 @@ pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
     Some(match *t {
         MeasureTarget::Point { at, .. } => Element::Point(at),
         MeasureTarget::Edge(r) => {
-            let solid = solid_of(state, r.body)?;
-            solid.edges.get(r.edge)?;
+            solid_of(state, r.body)?.edges.get(r.edge)?;
             Element::Edge {
-                solid: Arc::new(solid.clone()),
+                solid: shared_solid(state, r.body)?,
                 edge: r.edge,
             }
         }
         MeasureTarget::Face(r) => {
-            let solid = solid_of(state, r.body)?;
-            solid.faces.get(r.face)?;
+            solid_of(state, r.body)?.faces.get(r.face)?;
             Element::Face {
-                solid: Arc::new(solid.clone()),
+                solid: shared_solid(state, r.body)?,
                 face: r.face,
             }
         }
-        MeasureTarget::Body(i) => {
-            let b = state.bodies.get(i)?;
-            if b.kind == BodyKind::Mesh {
-                let (mesh, place) = state.document.mesh_body(b.source.feature)?;
-                Element::MeshBody {
-                    mesh: Arc::new(mesh.placed(&place)),
-                }
-            } else {
-                Element::Body {
-                    solid: Arc::new(b.solid.clone()),
-                }
-            }
-        }
+        MeasureTarget::Body(i) => match state.measure_bodies.get(state, i)? {
+            SharedBody::Solid(solid) => Element::Body { solid },
+            SharedBody::Mesh(mesh) => Element::MeshBody { mesh },
+        },
         MeasureTarget::Plane(id) => {
             let PlaneRect { frame, .. } = state.plane_rect(id)?;
             Element::Plane { frame }
@@ -711,13 +740,22 @@ pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
             };
             let p = profiles.profiles.get(profile)?;
             let frame = *sk.frame();
+            let tol = *sk.tolerance();
             let loops = std::iter::once(&p.outer)
                 .chain(&p.holes)
-                .map(|lp| loop_curves(lp, &frame))
+                .map(|lp| loop_curves(lp, &frame, &tol))
                 .collect::<Option<Vec<_>>>()?;
             Element::Profile { loops, frame }
         }
     })
+}
+
+/// Der geteilte exakte Körper des Körpers `body` (keine Netz-Körper).
+fn shared_solid(state: &AppState, body: usize) -> Option<Arc<Solid>> {
+    match state.measure_bodies.get(state, body)? {
+        SharedBody::Solid(s) => Some(s),
+        SharedBody::Mesh(_) => None,
+    }
 }
 
 /// Der exakte Körper des Körpers `body` (keine Netz-Körper).
@@ -738,9 +776,19 @@ fn sketch_of(state: &AppState, src: SketchSource) -> Option<&Sketch> {
 }
 
 /// Eine Profilschleife (Skizzenkoordinaten) als Kurvenstücke in Weltkoordinaten, je mit
-/// steigendem Parameterbereich: Strecke als `Curve::Line`, Bogen als `Curve::Circle` (wie beim
-/// Extrudieren), Freiformstück als `Curve::Nurbs` (Kontrollpunkte in die Welt gelegt, genau).
-fn loop_curves(lp: &ProfileLoop, frame: &Frame) -> Option<Vec<(Curve, f64, f64)>> {
+/// steigendem Parameterbereich in Schleifenrichtung (das Ende jedes Stücks ist der Anfang des
+/// nächsten): Strecke als `Curve::Line`, Bogen als `Curve::Circle` (Lage wie beim Extrudieren;
+/// im Uhrzeigersinn mit umgedrehtem `y` und `z`, Winkel `-a0 .. -a0 - sweep`), Freiformstück als
+/// `Curve::Nurbs` (Kontrollpunkte in die Welt gelegt, genau). Entartete Stücke (Länge oder
+/// Radius unter `tol.linear`) fallen weg; `None` für eine offene Schleife.
+pub fn loop_curves(
+    lp: &ProfileLoop,
+    frame: &Frame,
+    tol: &Tolerance,
+) -> Option<Vec<(Curve, f64, f64)>> {
+    if !lp.is_closed(tol) {
+        return None;
+    }
     let mut from = lp.start;
     let mut out = Vec::with_capacity(lp.segments.len());
     for seg in &lp.segments {
@@ -749,7 +797,7 @@ fn loop_curves(lp: &ProfileLoop, frame: &Frame) -> Option<Vec<(Curve, f64, f64)>
             Segment::Line { to } => {
                 let (a, b) = (frame.point_2d(from), frame.point_2d(*to));
                 let len = a.distance(b);
-                if len > 0.0 && len.is_finite() {
+                if len > tol.linear && len.is_finite() {
                     out.push((
                         Curve::Line {
                             origin: a,
@@ -763,19 +811,38 @@ fn loop_curves(lp: &ProfileLoop, frame: &Frame) -> Option<Vec<(Curve, f64, f64)>
             &Segment::Arc { center, sweep } => {
                 let rel = from - center;
                 let radius = rel.length();
+                if !(radius.is_finite() && sweep.is_finite())
+                    || radius <= tol.linear
+                    || sweep.abs() <= tol.angular
+                {
+                    from = to;
+                    continue;
+                }
                 let a0 = rel.y.atan2(rel.x);
-                let a1 = a0 + sweep;
-                let circle = Frame {
-                    origin: frame.point_2d(center),
-                    ..*frame
+                let origin = frame.point_2d(center);
+                // Gegen den Uhrzeigersinn: Lage der Skizze, Winkel a0 .. a0 + sweep. Im
+                // Uhrzeigersinn: y und z umgedreht; der Punkt zum Winkel a liegt dort bei −a,
+                // also läuft −a0 .. −a0 − sweep steigend in Schleifenrichtung.
+                let (circle, t0) = if sweep > 0.0 {
+                    (Frame { origin, ..*frame }, a0)
+                } else {
+                    (
+                        Frame {
+                            origin,
+                            x: frame.x,
+                            y: -frame.y,
+                            z: -frame.z,
+                        },
+                        -a0,
+                    )
                 };
                 out.push((
                     Curve::Circle {
                         frame: circle,
                         radius,
                     },
-                    a0.min(a1),
-                    a0.max(a1),
+                    t0,
+                    t0 + sweep.abs(),
                 ));
             }
             Segment::Nurbs { curve } => {

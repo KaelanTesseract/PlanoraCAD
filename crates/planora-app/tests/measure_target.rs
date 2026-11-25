@@ -400,7 +400,7 @@ fn sketch_profile_curve_and_point_are_selectable() {
         panic!("keine Kurve als Element");
     };
     assert!(((t1 - t0) - 10.0).abs() < 1e-9);
-    assert!(c.point(t0).y + 20.0 < 1e-9);
+    assert!((c.point(t0).y + 20.0).abs() < 1e-9);
     let (q, snap) = point_of(pick(&s, on, MeasureFilter::FaceEdgeVertex, CTRL));
     assert_eq!(snap, Some(SnapKind::Mid));
     assert!(q.distance(DVec3::new(-25.0, -20.0, 0.0)) < 1e-9, "{q}");
@@ -411,4 +411,198 @@ fn sketch_profile_curve_and_point_are_selectable() {
     assert!(q.distance(DVec3::new(-20.0, -14.0, 0.0)) < 1e-9, "{q}");
     // Der Körperfilter wählt keine Skizzen.
     assert_eq!(pick(&s, inside, MeasureFilter::Body, NONE), None);
+}
+
+// ---- Nachbesserung 1: Bögen in Schleifenrichtung, geteilte Körper ---------------------------
+
+use planora_app::measure_target::loop_curves;
+use planora_kernel::{ProfileLoop, Segment};
+use planora_math::{Frame, Tolerance};
+
+/// Skizzenebene parallel zu XY bei z = 5.
+const RAISED: Frame = Frame {
+    origin: DVec3::new(0.0, 0.0, 5.0),
+    x: DVec3::X,
+    y: DVec3::Y,
+    z: DVec3::Z,
+};
+
+/// Prüft, dass jedes Stück dort beginnt, wo das vorige endet (auch rundherum), und liefert die
+/// Fläche (Gaußsche Formel über eine feine Abtastung in Schleifenrichtung) und den Umfang.
+fn chain_area_and_length(curves: &[(Curve, f64, f64)]) -> (f64, f64) {
+    for (i, (c, _, t1)) in curves.iter().enumerate() {
+        let (n, n0, _) = &curves[(i + 1) % curves.len()];
+        let gap = c.point(*t1).distance(n.point(*n0));
+        assert!(gap < 1e-9, "Lücke {gap} nach Stück {i}");
+    }
+    let mut pts = Vec::new();
+    for (c, t0, t1) in curves {
+        for k in 0..4000 {
+            pts.push(c.point(t0 + (t1 - t0) * k as f64 / 4000.0));
+        }
+    }
+    let area = 0.5
+        * (0..pts.len())
+            .map(|i| {
+                let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                a.x * b.y - b.x * a.y
+            })
+            .sum::<f64>();
+    let len = curves
+        .iter()
+        .map(|(c, t0, t1)| planora_measure::curve_length(c, *t0, *t1))
+        .sum();
+    (area, len)
+}
+
+#[test]
+fn clockwise_first_arc_keeps_the_loop_direction() {
+    let tol = Tolerance::default();
+    // „D“: Bogen im Uhrzeigersinn von (10,0) über (0,−10) nach (−10,0), dann Strecke zurück.
+    let d = ProfileLoop {
+        start: DVec2::new(10.0, 0.0),
+        segments: vec![
+            Segment::Arc {
+                center: DVec2::ZERO,
+                sweep: -std::f64::consts::PI,
+            },
+            Segment::Line {
+                to: DVec2::new(10.0, 0.0),
+            },
+        ],
+    };
+    let curves = loop_curves(&d, &RAISED, &tol).unwrap();
+    assert_eq!(curves.len(), 2);
+    assert!(curves.iter().all(|(_, t0, t1)| t1 > t0));
+    // Das Bogenstück läuft wirklich über (0,−10).
+    let (arc, a0, a1) = &curves[0];
+    assert!(
+        arc.point(0.5 * (a0 + a1))
+            .distance(DVec3::new(0.0, -10.0, 5.0))
+            < 1e-9
+    );
+    let (area, len) = chain_area_and_length(&curves);
+    // Im Uhrzeigersinn: Fläche negativ, Betrag halbe Kreisfläche 50π.
+    assert!((area + 50.0 * std::f64::consts::PI).abs() < 1e-3, "{area}");
+    assert!(
+        (len - (10.0 * std::f64::consts::PI + 20.0)).abs() < 1e-9,
+        "{len}"
+    );
+    // Offene Schleife: keine Kurven.
+    let open = ProfileLoop {
+        start: DVec2::new(10.0, 0.0),
+        segments: vec![Segment::Arc {
+            center: DVec2::ZERO,
+            sweep: -std::f64::consts::PI,
+        }],
+    };
+    assert!(loop_curves(&open, &RAISED, &tol).is_none());
+    // Bogen mit Radius 0 fällt weg, der Rest bleibt geschlossen.
+    let with_dot = ProfileLoop {
+        start: DVec2::new(10.0, 0.0),
+        segments: vec![
+            Segment::Arc {
+                center: DVec2::new(10.0, 0.0),
+                sweep: 1.0,
+            },
+            Segment::Arc {
+                center: DVec2::ZERO,
+                sweep: -std::f64::consts::PI,
+            },
+            Segment::Line {
+                to: DVec2::new(10.0, 0.0),
+            },
+        ],
+    };
+    assert_eq!(loop_curves(&with_dot, &RAISED, &tol).unwrap().len(), 2);
+}
+
+#[test]
+fn profile_with_clockwise_hole_measures_inside_and_outside() {
+    let tol = Tolerance::default();
+    let pi = std::f64::consts::PI;
+    // Außen: Quadrat −10..10 gegen den Uhrzeigersinn; Loch: Kreis r = 3 aus zwei Bögen im
+    // Uhrzeigersinn, ein Bogen steht vorn.
+    let outer = ProfileLoop::rectangle(DVec2::splat(-10.0), DVec2::splat(10.0));
+    let hole = ProfileLoop {
+        start: DVec2::new(3.0, 0.0),
+        segments: vec![
+            Segment::Arc {
+                center: DVec2::ZERO,
+                sweep: -pi,
+            },
+            Segment::Arc {
+                center: DVec2::ZERO,
+                sweep: -pi,
+            },
+        ],
+    };
+    let outer_c = loop_curves(&outer, &RAISED, &tol).unwrap();
+    let hole_c = loop_curves(&hole, &RAISED, &tol).unwrap();
+    let (a_out, l_out) = chain_area_and_length(&outer_c);
+    let (a_hole, l_hole) = chain_area_and_length(&hole_c);
+    assert!((a_out - 400.0).abs() < 1e-9, "{a_out}");
+    assert!((l_out - 80.0).abs() < 1e-9, "{l_out}");
+    assert!((a_hole + 9.0 * pi).abs() < 1e-3, "{a_hole}");
+    assert!((l_hole - 6.0 * pi).abs() < 1e-9, "{l_hole}");
+    let profile = Element::Profile {
+        loops: vec![outer_c, hole_c],
+        frame: RAISED,
+    };
+    let dist = |p: DVec3| {
+        planora_measure::closest(&Element::Point(p), &profile, &|| false)
+            .unwrap()
+            .distance
+    };
+    // Im Material: 0; über dem Material: Höhe; im Loch: Abstand zum Lochrand; außen: Abstand
+    // zur Kante. (Genau die Lochmitte meidet der Test: Dort trifft der Innen-Strahl von
+    // `planora-measure` die Fuge zweier Bögen auf y = 0, siehe Bericht Nachbesserung 1.)
+    assert!(dist(DVec3::new(6.0, 0.0, 5.0)) < 1e-9);
+    assert!((dist(DVec3::new(6.0, 0.0, 9.0)) - 4.0).abs() < 1e-9);
+    assert!((dist(DVec3::new(0.0, 1.0, 5.0)) - 2.0).abs() < 1e-9);
+    assert!((dist(DVec3::new(-1.0, -1.0, 5.0)) - (3.0 - 2f64.sqrt())).abs() < 1e-9);
+    assert!((dist(DVec3::new(0.0, -12.0, 5.0)) - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn to_element_shares_one_arc_per_unchanged_body() {
+    let mut s = cube();
+    let solid_of = |s: &AppState, t: MeasureTarget| match to_element(s, &t) {
+        Some(Element::Body { solid })
+        | Some(Element::Face { solid, .. })
+        | Some(Element::Edge { solid, .. }) => solid,
+        other => panic!("kein Körper: {other:?}"),
+    };
+    let a = solid_of(&s, MeasureTarget::Body(0));
+    let b = solid_of(&s, MeasureTarget::Body(0));
+    assert!(Arc::ptr_eq(&a, &b));
+    // Fläche und Kante desselben Körpers teilen denselben Körper.
+    let face = s.bodies[0].solid.faces.iter().next().unwrap().0;
+    let edge = s.bodies[0].solid.edges.iter().next().unwrap().0;
+    let f = solid_of(
+        &s,
+        MeasureTarget::Face(planora_render::FaceRef { body: 0, face }),
+    );
+    let e = solid_of(
+        &s,
+        MeasureTarget::Edge(planora_render::EdgeRef { body: 0, edge }),
+    );
+    assert!(Arc::ptr_eq(&a, &f) && Arc::ptr_eq(&a, &e));
+    // Nach einer Änderung des Körpers ein neuer Körper (in neuer Lage).
+    s.move_body(0, DVec3::new(20.0, 0.0, 0.0)).unwrap();
+    let c = solid_of(&s, MeasureTarget::Body(0));
+    assert!(!Arc::ptr_eq(&a, &c));
+    assert!(c.vertices.iter().all(|(_, v)| v.point.x >= 20.0 - 1e-9));
+    // Netz-Körper ebenso.
+    let mut m = AppState::new();
+    m.import_mesh("Würfel", Arc::new(cube_mesh()), 10.0)
+        .unwrap();
+    let mesh_of = |s: &AppState| match to_element(s, &MeasureTarget::Body(0)) {
+        Some(Element::MeshBody { mesh }) => mesh,
+        other => panic!("kein Netz-Körper: {other:?}"),
+    };
+    let (p, q) = (mesh_of(&m), mesh_of(&m));
+    assert!(Arc::ptr_eq(&p, &q));
+    m.refresh();
+    assert!(!Arc::ptr_eq(&p, &mesh_of(&m)));
 }

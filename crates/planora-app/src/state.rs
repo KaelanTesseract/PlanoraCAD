@@ -276,6 +276,11 @@ pub struct AppState {
     pub finished_cache: crate::finished_cache::FinishedSketchCache,
     /// Profile der fertigen Skizzen je Feature für die Auswahl von „Messen“ (Teilprojekt 10a).
     pub measure_profiles: crate::measure_target::MeasureProfiles,
+    /// Geteilte Körper für „Messen“ je Stand der Körperliste (siehe `bodies_revision`).
+    pub measure_bodies: crate::measure_target::MeasureBodies,
+    /// Stand der Körperliste: steigt bei jedem Neuaufbau von `bodies` ([`AppState::refresh`]),
+    /// also bei jeder Änderung von Geometrie oder Lage eines Körpers.
+    pub bodies_revision: u64,
     /// Skizzenraster zeigen (Skizzenfeld, wie Fusions Skizzenpalette); Vorgabe an. Ohne Raster
     /// kein Raster-Fang. Den Stand führt [`crate::workspace::Workspace::sync_sketch_grid`].
     pub sketch_show_grid: bool,
@@ -806,6 +811,8 @@ impl AppState {
             profile_cache: ProfileCache::default(),
             finished_cache: Default::default(),
             measure_profiles: Default::default(),
+            measure_bodies: Default::default(),
+            bodies_revision: 0,
             sketch_show_grid: true,
             sketch_snap_grid: true,
             sketch_grid_changed: false,
@@ -977,6 +984,7 @@ impl AppState {
         self.mesh_reports
             .retain(|id, _| self.document.mesh(*id).is_some());
         self.bodies = bodies;
+        self.bodies_revision += 1;
         let new: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
         let map = |i: usize| -> Option<usize> {
             let mut r = *old.get(i)?;
