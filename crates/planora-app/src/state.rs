@@ -326,6 +326,9 @@ pub struct AppState {
     /// Offenes Fenster „Messen“ (10a): Klicks in der 3D-Ansicht füllen sein aktives Auswahlfeld
     /// statt zu wählen.
     pub measure_pick: Option<crate::measure_dialog::MeasurePick>,
+    /// Anzeige des offenen Fensters „Messen“ in der Ansicht (10a, Task 7); das Fenster legt sie je
+    /// Bild ab, beim Schließen verschwindet sie.
+    pub measure_view: Option<crate::measure_overlay::MeasureView>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
     /// dem Fenster „Verrunden“/„Fase“ gegenseitig aus.
     pub pending_pick: Option<PendingPick>,
@@ -835,6 +838,7 @@ impl AppState {
             chain_marking: true,
             plane_pick: None,
             measure_pick: None,
+            measure_view: None,
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,

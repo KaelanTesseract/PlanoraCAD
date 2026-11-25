@@ -1091,6 +1091,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     sketch_view::plane_strokes(state, &view, &mut strokes);
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
     sketch_view::open_sketch_strokes(state, &view, &mut strokes);
+    // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.
+    if let Some(v) = &state.measure_view {
+        crate::measure_overlay::strokes_of(v, state, &view, &mut strokes);
+    }
     painter.set(
         scene_slot,
         eframe::egui_wgpu::Callback::new_paint_callback(
@@ -1125,6 +1129,18 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(sketch_view::iso_preview_shapes(state, rect));
     // Ecken und Achsen, die ein offener Dialog gewählt hat (Task H3).
     overlay.extend(sketch_view::dialog_mark_shapes(state, rect));
+    // Schilder, Endpunkte und Fangsymbole des Messens: immer obenauf, nie verdeckt (10a).
+    if let Some(v) = &state.measure_view {
+        overlay.extend(crate::measure_overlay::labels_of(
+            painter.ctx(),
+            v,
+            state,
+            rect,
+        ));
+    }
+    if let Some(h) = state.measure_pick.and_then(|p| p.hover) {
+        overlay.extend(crate::measure_overlay::snap_marks(state, &h, rect));
+    }
     // Punkte und Linie des Kalibrierens über allem anderen der Szene.
     overlay.extend(crate::insert::calibrate::shapes(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));

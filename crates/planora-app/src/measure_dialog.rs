@@ -10,8 +10,9 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::jobs::{Job, Poll};
 use crate::measure_format::{SecondaryUnit, ValueKind, copy_text, value_text};
+use crate::measure_overlay::{MeasureView, angle_arc};
 use crate::measure_target::{MeasureFilter, MeasureTarget, to_element};
-use crate::state::AppState;
+use crate::state::{AppState, IncludePick};
 use crate::workspace::Workspace;
 use planora_feature::BodyRef;
 use planora_i18n::{fmt_num, tr};
@@ -173,6 +174,19 @@ enum Action {
 struct Chosen {
     source: Option<BodyRef>,
     element: Element,
+    /// Umriss des Elements für die Anzeige in der Ansicht (einmal beim Wählen gerechnet).
+    paths: Arc<Vec<Vec<DVec3>>>,
+}
+
+impl Chosen {
+    fn new(source: Option<BodyRef>, element: Element) -> Chosen {
+        let paths = Arc::new(crate::measure_overlay::element_paths(&element));
+        Chosen {
+            source,
+            element,
+            paths,
+        }
+    }
 }
 
 /// Offenes Fenster „Messen“.
@@ -434,6 +448,8 @@ impl MeasureDialog {
     /// Das Fenster schließt: die Ansicht wählt wieder normal.
     pub fn finish(state: &mut AppState) {
         state.measure_pick = None;
+        state.measure_view = None;
+        state.set_dialog_marks(Vec::new());
         state.set_hover(None);
     }
 
@@ -488,6 +504,45 @@ impl MeasureDialog {
         self.chosen.get(i)?.as_ref().map(|c| &c.element)
     }
 
+    /// Momentaufnahme für die Anzeige in der Ansicht (Task 7).
+    pub fn view(&self) -> MeasureView {
+        let none: Arc<Vec<Vec<DVec3>>> = Arc::default();
+        let paths = [0, 1].map(|i| {
+            self.chosen[i]
+                .as_ref()
+                .map_or_else(|| none.clone(), |c| c.paths.clone())
+        });
+        let arc = match (&self.result, self.element(0), self.element(1)) {
+            (Some(r), Some(a), Some(b)) => r.closest.and_then(|c| angle_arc(a, b, &c)),
+            _ => None,
+        };
+        MeasureView {
+            sel: self.sel,
+            result: self.result.clone(),
+            precision: self.precision,
+            secondary: self.secondary,
+            hovered: self.hovered_block.zip(self.hovered_value),
+            paths,
+            arc,
+        }
+    }
+
+    /// Legt die Anzeige in den Zustand der Ansicht und markiert die gewählten Flächen und Kanten.
+    fn publish(&self, state: &mut AppState) {
+        state.measure_view = Some(self.view());
+        let marks = self
+            .sel
+            .iter()
+            .flatten()
+            .filter_map(|t| match t {
+                MeasureTarget::Face(r) => Some(IncludePick::Face(r.body, r.face)),
+                MeasureTarget::Edge(r) => Some(IncludePick::Edge(r.body, r.edge)),
+                _ => None,
+            })
+            .collect();
+        state.set_dialog_marks(marks);
+    }
+
     /// Leert die Auswahl `i`.
     fn clear(&mut self, i: usize) {
         self.sel[i] = None;
@@ -516,7 +571,7 @@ impl MeasureDialog {
             .and_then(|b| state.bodies.get(b))
             .map(|b| b.source);
         self.sel[i] = Some(t);
-        self.chosen[i] = Some(Chosen { source, element });
+        self.chosen[i] = Some(Chosen::new(source, element));
         self.active = 1;
         if i == 0 {
             self.warm = None;
@@ -586,7 +641,7 @@ impl MeasureDialog {
             match moved.and_then(|t| to_element(state, &t).map(|e| (t, e))) {
                 Some((t, element)) => {
                     self.sel[i] = Some(t);
-                    self.chosen[i] = Some(Chosen { source, element });
+                    self.chosen[i] = Some(Chosen::new(source, element));
                 }
                 None => {
                     self.clear(i);
@@ -728,7 +783,9 @@ impl MeasureDialog {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
         let keep = open && !close && !esc;
-        if !keep {
+        if keep {
+            self.publish(state);
+        } else {
             MeasureDialog::finish(state);
         }
         keep

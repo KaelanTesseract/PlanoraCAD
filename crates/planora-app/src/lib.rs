@@ -54,6 +54,7 @@ pub mod logo;
 pub mod lost_projections_dialog;
 pub mod measure_dialog;
 pub mod measure_format;
+pub mod measure_overlay;
 pub mod measure_target;
 pub mod mesh_body;
 pub mod msg;
