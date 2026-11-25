@@ -431,6 +431,9 @@ pub(crate) fn own_polyline(curve: &Curve, t0: f64, t1: f64, sehne: f64) -> Vec<(
     at(n)
 }
 
+/// Abstand der Abbruchfragen beim Aufbau großer Seiten (Stücke bzw. Größe eines Baumknotens).
+const CANCEL_EVERY: usize = 1024;
+
 impl<'a> Side<'a> {
     /// Grobstücke eines Elements. `other` = Hülle der anderen Seite (nur für die Ebene nötig).
     pub(crate) fn build(
@@ -473,7 +476,11 @@ impl<'a> Side<'a> {
             }
             Element::MeshBody { mesh } => {
                 side.features.push(Feature::Triangle);
-                for t in mesh.indices.as_chunks::<3>().0 {
+                for (i, t) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+                    // Netz-Körper können Millionen Dreiecke haben: regelmäßig fragen.
+                    if i % CANCEL_EVERY == 0 && cancel() {
+                        return Err(MeasureError::Cancelled);
+                    }
                     let tri = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
                     side.pieces.push(Piece::simplex(&tri, 0, 0.0));
                 }
@@ -489,7 +496,7 @@ impl<'a> Side<'a> {
         if cancel() {
             return Err(MeasureError::Cancelled);
         }
-        side.build_tree();
+        side.build_tree(cancel)?;
         Ok(side)
     }
 
@@ -575,7 +582,7 @@ impl<'a> Side<'a> {
             .extend(data.pieces.iter().map(|p| Piece { feature: fid, ..*p }));
     }
 
-    fn build_tree(&mut self) {
+    fn build_tree(&mut self, cancel: Cancel) -> Result<(), MeasureError> {
         let mut idx: Vec<u32> = (0..self.pieces.len() as u32).collect();
         self.nodes.clear();
         self.nodes.push(Node {
@@ -584,10 +591,19 @@ impl<'a> Side<'a> {
             dev: 0.0,
             kind: NodeKind::Leaf(0),
         });
-        self.fill_node(0, &mut idx);
+        self.fill_node(0, &mut idx, cancel)
     }
 
-    fn fill_node(&mut self, node: usize, idx: &mut [u32]) {
+    fn fill_node(
+        &mut self,
+        node: usize,
+        idx: &mut [u32],
+        cancel: Cancel,
+    ) -> Result<(), MeasureError> {
+        // Große Knoten (Netz-Körper) fragen den Abbruch; kleine sind billig.
+        if idx.len() >= CANCEL_EVERY && cancel() {
+            return Err(MeasureError::Cancelled);
+        }
         let (lo, hi) = bounds(
             idx.iter()
                 .flat_map(|&i| [self.pieces[i as usize].lo, self.pieces[i as usize].hi]),
@@ -623,11 +639,12 @@ impl<'a> Side<'a> {
                 });
             }
             let (left, right) = idx.split_at_mut(mid);
-            self.fill_node(l, left);
-            self.fill_node(l + 1, right);
+            self.fill_node(l, left, cancel)?;
+            self.fill_node(l + 1, right, cancel)?;
             NodeKind::Inner(l as u32, l as u32 + 1)
         };
         self.nodes[node] = Node { lo, hi, dev, kind };
+        Ok(())
     }
 }
 

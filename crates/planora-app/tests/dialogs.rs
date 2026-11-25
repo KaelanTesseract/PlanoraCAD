@@ -847,6 +847,9 @@ fn close_icons_in(shot: &Shot, rect: Rect) -> Vec<Rect> {
                 && rect.expand(2.0).contains(t.rect.center())
                 && t.rect.center().x > rect.right() - 40.0
                 && t.rect.center().y < rect.top() + 48.0
+                // Das Symbol der Kopfzeile ist 16 px groß, das eines Tabs kleiner: Seit dem Menü
+                // „Prüfen“ liegt das × des Tabs unter einem hohen Dialog genau an derselben Stelle.
+                && t.rect.height() > 15.0
         })
         .map(|t| t.rect)
         .collect()

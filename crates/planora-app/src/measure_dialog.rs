@@ -1,0 +1,948 @@
+//! Fenster „Messen“ (Fusion: Prüfen → Messen; Teilprojekt 10a, Spec §5, §6, §8.4, §12.8).
+//!
+//! Zwei Auswahlfelder wie bei den Konstruktionsebenen: Ein Klick in die Ansicht füllt das aktive
+//! Feld ([`MeasurePick::clicked`]), der erste Auswahl 1, der nächste Auswahl 2, jeder weitere
+//! ersetzt Auswahl 2. Die Werte rechnet ein Hintergrund-Auftrag ([`Job`]) auf Kopien nur der
+//! gewählten Elemente; jede neue Auswahl und jeder neue Dokumentstand verwirft ihn und startet
+//! neu. Verschwindet ein gewähltes Element (Neuberechnung, Rückgängig), wird nur diese Auswahl
+//! geleert. Messen ändert das Dokument nie und legt keinen Rückgängig-Schritt an.
+
+use crate::dialog::{Dialog, DialogSize};
+use crate::jobs::{Job, Poll};
+use crate::measure_format::{SecondaryUnit, ValueKind, copy_text, value_text};
+use crate::measure_target::{MeasureFilter, MeasureTarget, to_element};
+use crate::state::AppState;
+use crate::workspace::Workspace;
+use planora_feature::BodyRef;
+use planora_i18n::{fmt_num, tr};
+use planora_kernel::{Curve, Surface};
+use planora_math::{DVec3, TAU};
+use planora_measure::{
+    Center, Closest, Element, MeasureError, angle, circle_pair, closest, curve_length, direction,
+    edge_circle, edge_length, face_area, face_circle, face_radius, loop_length, mesh_area,
+    profile_area, profile_length, warm,
+};
+use planora_project::config::{Config, MAX_MEASURE_PRECISION, MeasureConfig};
+use planora_render::Pick;
+use std::sync::{Arc, Mutex};
+
+/// Wie lange der Hinweis „Kopiert“ neben einem Wert steht (Sekunden).
+const COPIED_SECONDS: f64 = 2.0;
+
+/// Zustand des offenen Fensters „Messen“, den die Ansicht sieht.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeasurePick {
+    /// Auswahlfilter des Fensters.
+    pub filter: MeasureFilter,
+    /// Fangpunkte (nur beim Filter Fläche/Kante/Punkt).
+    pub snap_on: bool,
+    /// Was ein Klick an der Zeigerstelle wählen würde (Überlagerung, Task 7).
+    pub hover: Option<MeasureTarget>,
+    /// Der letzte Klick, den das Fenster noch nicht abgeholt hat.
+    pub clicked: Option<MeasureTarget>,
+}
+
+/// Welcher Wert (für Anzeige, Kopieren und die Überlagerung in der Ansicht).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ValueId {
+    X,
+    Y,
+    Z,
+    Length,
+    Radius,
+    Diameter,
+    Area,
+    LoopLength,
+    CenterX,
+    CenterY,
+    CenterZ,
+    Distance,
+    Angle,
+    CenterDistance,
+    Min,
+    Max,
+    Dx,
+    Dy,
+    Dz,
+}
+
+impl ValueId {
+    /// Anzeigename in der Sprache der Oberfläche.
+    pub fn label(self) -> String {
+        match self {
+            ValueId::X => tr!("measure-value-x"),
+            ValueId::Y => tr!("measure-value-y"),
+            ValueId::Z => tr!("measure-value-z"),
+            ValueId::Length => tr!("measure-value-length"),
+            ValueId::Radius => tr!("measure-value-radius"),
+            ValueId::Diameter => tr!("measure-value-diameter"),
+            ValueId::Area => tr!("measure-value-area"),
+            ValueId::LoopLength => tr!("measure-value-loop-length"),
+            ValueId::CenterX => tr!("measure-value-center-x"),
+            ValueId::CenterY => tr!("measure-value-center-y"),
+            ValueId::CenterZ => tr!("measure-value-center-z"),
+            ValueId::Distance => tr!("measure-value-distance"),
+            ValueId::Angle => tr!("measure-value-angle"),
+            ValueId::CenterDistance => tr!("measure-value-center-distance"),
+            ValueId::Min => tr!("measure-value-min"),
+            ValueId::Max => tr!("measure-value-max"),
+            ValueId::Dx => tr!("measure-value-dx"),
+            ValueId::Dy => tr!("measure-value-dy"),
+            ValueId::Dz => tr!("measure-value-dz"),
+        }
+    }
+
+    /// Art des Werts (Einheit und Umrechnung).
+    pub fn kind(self) -> ValueKind {
+        match self {
+            ValueId::X
+            | ValueId::Y
+            | ValueId::Z
+            | ValueId::CenterX
+            | ValueId::CenterY
+            | ValueId::CenterZ
+            | ValueId::Dx
+            | ValueId::Dy
+            | ValueId::Dz => ValueKind::Coord,
+            ValueId::Area => ValueKind::Area,
+            ValueId::Angle => ValueKind::Angle,
+            _ => ValueKind::Length,
+        }
+    }
+}
+
+/// Ein gemessener Wert, intern in mm, mm² bzw. Bogenmaß. `mm` ist NaN, wenn der Wert sich nicht
+/// messen ließ (eine Freiformfläche ließ sich nicht zerlegen): Anzeige „nicht messbar“.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Value {
+    pub id: ValueId,
+    pub label: String,
+    pub kind: ValueKind,
+    pub mm: f64,
+}
+
+impl Value {
+    fn new(id: ValueId, mm: f64) -> Value {
+        Value {
+            id,
+            label: id.label(),
+            kind: id.kind(),
+            mm,
+        }
+    }
+
+    /// Ließ sich der Wert messen?
+    pub fn measurable(&self) -> bool {
+        self.mm.is_finite()
+    }
+}
+
+/// Ergebnis einer Rechnung: Werte je Auswahl, Werte des Paars, kürzeste Strecke und Winkel.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MeasureResult {
+    pub sel: [Vec<Value>; 2],
+    pub pair: Vec<Value>,
+    pub closest: Option<Closest>,
+    pub angle: Option<f64>,
+}
+
+/// Ende eines Rechenauftrags (für die Tests: wurde ein verworfener Auftrag wirklich
+/// abgebrochen?).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JobEnd {
+    pub generation: u64,
+    pub cancelled: bool,
+}
+
+/// Was die Bedienung im Fenster in diesem Bild ausgelöst hat (die Inhalts-Closure kann je Bild
+/// mehrmals laufen; die Liste wird an ihrem Anfang geleert).
+#[derive(Clone, Debug, PartialEq)]
+enum Action {
+    Activate(usize),
+    Copy {
+        text: String,
+        block: usize,
+        id: ValueId,
+    },
+}
+
+/// Gewähltes Element samt Körperquelle (zum Wiederfinden nach einer Neuberechnung, bei der sich
+/// die Körperindizes verschieben können).
+#[derive(Clone, Debug)]
+struct Chosen {
+    source: Option<BodyRef>,
+    element: Element,
+}
+
+/// Offenes Fenster „Messen“.
+pub struct MeasureDialog {
+    pub filter: MeasureFilter,
+    pub precision: u8,
+    pub secondary: Option<SecondaryUnit>,
+    pub snap: bool,
+    pub xyz_global: bool,
+    pub sel: [Option<MeasureTarget>; 2],
+    /// Feld, das den nächsten Klick bekommt.
+    pub active: usize,
+    job: Option<Job<Option<MeasureResult>>>,
+    pub result: Option<MeasureResult>,
+    /// Wert unter dem Zeiger (die Ansicht hebt ihn hervor, Task 7): Block (0, 1 = Auswahl,
+    /// 2 = Paar) wird über [`MeasureDialog::hovered_block`] geliefert.
+    pub hovered_value: Option<ValueId>,
+    hovered_block: Option<usize>,
+    chosen: [Option<Chosen>; 2],
+    /// Vorwärmen des Grobnetzes von Auswahl 1 (Spec §8.4: die erste Abstandsmessung wird schnell).
+    warm: Option<Job<()>>,
+    /// Dokumentstand, zu dem die Auswahl gehört (Instanz, Körperliste, Änderungszähler).
+    stand: (u64, u64, u64),
+    generation: u64,
+    log: Arc<Mutex<Vec<JobEnd>>>,
+    /// Zuletzt kopierter Wert (Block, Wert, Zeitpunkt) für den Hinweis „Kopiert“.
+    copied: Option<(usize, ValueId, f64)>,
+    config_changed: bool,
+}
+
+/// Stand des Dokuments, zu dem Auswahl und Elemente gehören.
+fn stand(state: &AppState) -> (u64, u64, u64) {
+    (
+        state.instance,
+        state.bodies_revision,
+        state.document.edit_count(),
+    )
+}
+
+/// Körperindex der Auswahl (Flächen, Kanten, Körper).
+fn body_of(t: &MeasureTarget) -> Option<usize> {
+    match t {
+        MeasureTarget::Face(r) => Some(r.body),
+        MeasureTarget::Edge(r) => Some(r.body),
+        MeasureTarget::Body(i) => Some(*i),
+        _ => None,
+    }
+}
+
+/// Dieselbe Auswahl mit dem Körperindex `body`.
+fn with_body(t: MeasureTarget, body: usize) -> MeasureTarget {
+    match t {
+        MeasureTarget::Face(mut r) => {
+            r.body = body;
+            MeasureTarget::Face(r)
+        }
+        MeasureTarget::Edge(mut r) => {
+            r.body = body;
+            MeasureTarget::Edge(r)
+        }
+        MeasureTarget::Body(_) => MeasureTarget::Body(body),
+        other => other,
+    }
+}
+
+/// Kurzer Name der Auswahl im Feld.
+fn describe(t: &MeasureTarget) -> String {
+    match t {
+        MeasureTarget::Point { .. } => tr!("measure-target-point"),
+        MeasureTarget::Edge(_) => tr!("measure-target-edge"),
+        MeasureTarget::Face(_) => tr!("measure-target-face"),
+        MeasureTarget::Body(_) => tr!("measure-target-body"),
+        MeasureTarget::Plane(_) => tr!("measure-target-plane"),
+        MeasureTarget::SketchCurve { .. } => tr!("measure-target-sketch-curve"),
+        MeasureTarget::SketchProfile { .. } => tr!("measure-target-profile"),
+    }
+}
+
+/// Hervorhebung in der Ansicht für eine Auswahl (Flächen und Kanten über `Highlight`; alles
+/// andere zeichnet die Überlagerung).
+pub fn highlight(t: Option<MeasureTarget>) -> Option<Pick> {
+    match t? {
+        MeasureTarget::Face(r) => Some(Pick::Face(r)),
+        MeasureTarget::Edge(r) => Some(Pick::Edge(r)),
+        _ => None,
+    }
+}
+
+/// Voller Kreis (bis auf Rundung eine ganze Umdrehung)?
+fn full_turn(t0: f64, t1: f64) -> bool {
+    (t1 - t0).abs() >= TAU - 1e-9
+}
+
+fn coords(out: &mut Vec<Value>, ids: [ValueId; 3], p: DVec3) {
+    for (id, v) in ids.into_iter().zip([p.x, p.y, p.z]) {
+        out.push(Value::new(id, v));
+    }
+}
+
+const POSITION: [ValueId; 3] = [ValueId::X, ValueId::Y, ValueId::Z];
+const CENTER: [ValueId; 3] = [ValueId::CenterX, ValueId::CenterY, ValueId::CenterZ];
+
+/// Ein einzelner voller Kreis als Profil: Mittelpunkt und Radius.
+fn profile_circle(loops: &[Vec<(Curve, f64, f64)>]) -> Option<(DVec3, f64)> {
+    match loops {
+        [only] => match only.as_slice() {
+            [(Curve::Circle { frame, radius }, t0, t1)] if full_turn(*t0, *t1) => {
+                Some((frame.origin, *radius))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Werte einer Auswahl nach Spec §6 (Tabelle).
+pub fn single_values(e: &Element) -> Vec<Value> {
+    let mut out = Vec::new();
+    match e {
+        Element::Point(p) => coords(&mut out, POSITION, *p),
+        Element::Edge { solid, edge } => {
+            out.push(Value::new(ValueId::Length, edge_length(solid, *edge)));
+            if let Some(c) = edge_circle(solid, *edge) {
+                out.push(Value::new(ValueId::Radius, c.radius));
+                out.push(Value::new(ValueId::Diameter, 2.0 * c.radius));
+                if c.full {
+                    coords(&mut out, CENTER, c.center);
+                }
+            }
+        }
+        Element::Curve { curve, t0, t1 } => {
+            out.push(Value::new(ValueId::Length, curve_length(curve, *t0, *t1)));
+            if let Curve::Circle { frame, radius } = curve {
+                out.push(Value::new(ValueId::Radius, *radius));
+                out.push(Value::new(ValueId::Diameter, 2.0 * radius));
+                if full_turn(*t0, *t1) {
+                    coords(&mut out, CENTER, frame.origin);
+                }
+            }
+        }
+        Element::Face { solid, face } => {
+            // NaN (Zerlegung misslungen) bleibt NaN: „nicht messbar“.
+            let area = face_area(solid, *face);
+            let rim = loop_length(solid, *face);
+            if let Some((r, _, _)) = face_radius(solid, *face) {
+                out.push(Value::new(ValueId::Radius, r));
+                out.push(Value::new(ValueId::Diameter, 2.0 * r));
+                out.push(Value::new(ValueId::Area, area));
+                out.push(Value::new(ValueId::LoopLength, rim));
+            } else {
+                out.push(Value::new(ValueId::Area, area));
+                out.push(Value::new(ValueId::LoopLength, rim));
+                if let Some(c) = face_circle(solid, *face) {
+                    coords(&mut out, CENTER, c.center);
+                }
+            }
+        }
+        Element::Profile { loops, frame } => {
+            out.push(Value::new(ValueId::Area, profile_area(loops, frame)));
+            out.push(Value::new(ValueId::LoopLength, profile_length(loops)));
+            if let Some((c, _)) = profile_circle(loops) {
+                coords(&mut out, CENTER, c);
+            }
+        }
+        Element::MeshBody { mesh } => out.push(Value::new(ValueId::Area, mesh_area(mesh))),
+        Element::Body { .. } | Element::Plane { .. } => {}
+    }
+    out
+}
+
+/// Mittelpunkt (Kreise) bzw. Achse (Zylinder) mit Radius für das Kreispaar (Spec §12.7).
+fn center_of(e: &Element) -> Option<(Center, f64)> {
+    match e {
+        Element::Edge { solid, edge } => {
+            edge_circle(solid, *edge).map(|c| (Center::Point(c.center), c.radius))
+        }
+        Element::Face { solid, face } => match &solid.faces[*face].surface {
+            Surface::Cylinder { .. } => {
+                face_radius(solid, *face).map(|(r, p, d)| (Center::Axis(p, d), r))
+            }
+            _ => face_circle(solid, *face).map(|c| (Center::Point(c.center), c.radius)),
+        },
+        Element::Curve {
+            curve: Curve::Circle { frame, radius },
+            ..
+        } => Some((Center::Point(frame.origin), *radius)),
+        Element::Profile { loops, .. } => profile_circle(loops).map(|(c, r)| (Center::Point(c), r)),
+        _ => None,
+    }
+}
+
+/// Die ganze Rechnung eines Auftrags; `None`, wenn sie abgebrochen wurde.
+pub fn compute(els: &[Option<Element>; 2], cancel: &dyn Fn() -> bool) -> Option<MeasureResult> {
+    let mut r = MeasureResult::default();
+    for (i, e) in els.iter().enumerate() {
+        if let Some(e) = e {
+            r.sel[i] = single_values(e);
+        }
+        if cancel() {
+            return None;
+        }
+    }
+    if let [Some(a), Some(b)] = els {
+        match closest(a, b, cancel) {
+            Ok(c) => {
+                r.closest = Some(c);
+                r.pair.push(Value::new(ValueId::Distance, c.distance));
+            }
+            Err(MeasureError::Cancelled) => return None,
+            Err(MeasureError::Unsupported) => {}
+        }
+        if let (Some(da), Some(db)) = (direction(a), direction(b)) {
+            let w = angle(da, db);
+            r.angle = Some(w);
+            r.pair.push(Value::new(ValueId::Angle, w));
+        }
+        if let (Some(ca), Some(cb)) = (center_of(a), center_of(b)) {
+            let p = circle_pair(ca, cb);
+            r.pair
+                .push(Value::new(ValueId::CenterDistance, p.center_distance));
+            r.pair.push(Value::new(ValueId::Min, p.min));
+            r.pair.push(Value::new(ValueId::Max, p.max));
+        }
+    }
+    if cancel() {
+        return None;
+    }
+    Some(r)
+}
+
+impl MeasureDialog {
+    /// Öffnet das Fenster mit den gemerkten Einstellungen `cfg`; die Ansicht wählt ab jetzt für
+    /// das Fenster.
+    pub fn open(state: &mut AppState, cfg: &MeasureConfig) -> Self {
+        let d = MeasureDialog {
+            filter: MeasureFilter::default(),
+            precision: cfg.precision.min(MAX_MEASURE_PRECISION),
+            secondary: cfg.secondary.as_deref().and_then(SecondaryUnit::from_id),
+            snap: cfg.snap,
+            xyz_global: cfg.xyz == "global",
+            sel: [None, None],
+            active: 0,
+            job: None,
+            result: None,
+            hovered_value: None,
+            hovered_block: None,
+            chosen: [None, None],
+            warm: None,
+            stand: stand(state),
+            generation: 0,
+            log: Arc::default(),
+            copied: None,
+            config_changed: false,
+        };
+        state.measure_pick = Some(d.pick());
+        d
+    }
+
+    /// Das Fenster schließt: die Ansicht wählt wieder normal.
+    pub fn finish(state: &mut AppState) {
+        state.measure_pick = None;
+        state.set_hover(None);
+    }
+
+    fn pick(&self) -> MeasurePick {
+        MeasurePick {
+            filter: self.filter,
+            snap_on: self.snap && self.filter == MeasureFilter::FaceEdgeVertex,
+            hover: None,
+            clicked: None,
+        }
+    }
+
+    /// Die gemerkten Einstellungen (Abschnitt `measure` in `config.json`).
+    pub fn config(&self) -> MeasureConfig {
+        MeasureConfig {
+            precision: self.precision,
+            secondary: self.secondary.map(|s| s.id().to_string()),
+            snap: self.snap,
+            xyz: if self.xyz_global { "global" } else { "none" }.to_string(),
+        }
+    }
+
+    /// Geänderte Einstellungen seit dem letzten Abholen (zum sofortigen Speichern).
+    pub fn take_config_change(&mut self) -> Option<MeasureConfig> {
+        std::mem::take(&mut self.config_changed).then(|| self.config())
+    }
+
+    /// Rechnet gerade ein Auftrag?
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Block des Werts unter dem Zeiger: 0 und 1 = Auswahl, 2 = Ergebnisse des Paars.
+    pub fn hovered_block(&self) -> Option<usize> {
+        self.hovered_block
+    }
+
+    /// Nummer des zuletzt gestarteten Auftrags.
+    #[doc(hidden)]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Wie die bisherigen Aufträge geendet haben (Reihenfolge des Endes).
+    #[doc(hidden)]
+    pub fn job_log(&self) -> Vec<JobEnd> {
+        self.log.lock().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    /// Element der Auswahl `i` (für die Überlagerung).
+    pub fn element(&self, i: usize) -> Option<&Element> {
+        self.chosen.get(i)?.as_ref().map(|c| &c.element)
+    }
+
+    /// Leert die Auswahl `i`.
+    fn clear(&mut self, i: usize) {
+        self.sel[i] = None;
+        self.chosen[i] = None;
+        if i == 0 {
+            self.warm = None;
+        }
+    }
+
+    /// Beide Auswahlen leeren, Feld 1 wird aktiv („Auswahl neu“).
+    pub fn restart_selection(&mut self) {
+        self.clear(0);
+        self.clear(1);
+        self.active = 0;
+        self.restart();
+    }
+
+    /// Übernimmt `t` in das aktive Feld; der erste Klick füllt Auswahl 1, danach ist Auswahl 2
+    /// aktiv (ein dritter Klick ersetzt sie, wie Fusion).
+    pub fn choose(&mut self, state: &AppState, t: MeasureTarget) {
+        let Some(element) = to_element(state, &t) else {
+            return;
+        };
+        let i = self.active.min(1);
+        let source = body_of(&t)
+            .and_then(|b| state.bodies.get(b))
+            .map(|b| b.source);
+        self.sel[i] = Some(t);
+        self.chosen[i] = Some(Chosen { source, element });
+        self.active = 1;
+        if i == 0 {
+            self.warm = None;
+            if self.sel[1].is_none() {
+                self.prewarm();
+            }
+        }
+        self.restart();
+    }
+
+    /// Baut das Grobnetz von Auswahl 1 schon im Hintergrund (nur Flächen und Körper brauchen es).
+    fn prewarm(&mut self) {
+        let Some(c) = &self.chosen[0] else {
+            return;
+        };
+        if !matches!(c.element, Element::Face { .. } | Element::Body { .. }) {
+            return;
+        }
+        let element = c.element.clone();
+        self.warm = Some(Job::spawn(move |p| {
+            let _ = warm(&element, &|| p.is_cancelled());
+        }));
+    }
+
+    /// Verwirft eine laufende Rechnung und startet eine neue für die aktuelle Auswahl.
+    fn restart(&mut self) {
+        // Fallenlassen bricht den alten Auftrag ab.
+        self.job = None;
+        self.result = None;
+        self.hovered_value = None;
+        self.hovered_block = None;
+        if self.chosen.iter().all(Option::is_none) {
+            return;
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        let els = [0, 1].map(|i| self.chosen[i].as_ref().map(|c| c.element.clone()));
+        let log = Arc::clone(&self.log);
+        self.job = Some(Job::spawn(move |p| {
+            let r = compute(&els, &|| p.is_cancelled());
+            if let Ok(mut l) = log.lock() {
+                l.push(JobEnd {
+                    generation,
+                    cancelled: r.is_none(),
+                });
+            }
+            r
+        }));
+    }
+
+    /// Nach einer Neuberechnung: jede Auswahl über ihre Körperquelle wiederfinden; fehlt der
+    /// Körper oder das Element darin, wird nur diese Auswahl geleert.
+    fn revalidate(&mut self, state: &AppState) {
+        for i in 0..2 {
+            let Some(t) = self.sel[i] else {
+                continue;
+            };
+            let source = self.chosen[i].as_ref().and_then(|c| c.source);
+            let moved = match source {
+                Some(src) => state
+                    .bodies
+                    .iter()
+                    .position(|b| b.source == src)
+                    .map(|b| with_body(t, b)),
+                None => Some(t),
+            };
+            match moved.and_then(|t| to_element(state, &t).map(|e| (t, e))) {
+                Some((t, element)) => {
+                    self.sel[i] = Some(t);
+                    self.chosen[i] = Some(Chosen { source, element });
+                }
+                None => {
+                    self.clear(i);
+                    if self.sel[0].is_none() || i == 0 {
+                        self.active = i;
+                    }
+                }
+            }
+        }
+        if self.sel[0].is_some() && self.sel[1].is_none() && self.warm.is_none() {
+            self.prewarm();
+        }
+    }
+
+    /// Abgleich mit dem Zustand: neuer Dokumentstand, Klick in der Ansicht, fertige Rechnung.
+    pub fn sync(&mut self, state: &mut AppState) {
+        if state.measure_pick.is_none() {
+            state.measure_pick = Some(self.pick());
+        }
+        let now = stand(state);
+        if now != self.stand {
+            self.stand = now;
+            if self.sel.iter().any(Option::is_some) {
+                self.warm = None;
+                self.revalidate(state);
+                self.restart();
+            }
+        }
+        if let Some(t) = state.measure_pick.as_mut().and_then(|p| p.clicked.take()) {
+            self.choose(state, t);
+        }
+        if let Some(job) = &self.job {
+            match job.poll() {
+                Poll::Pending => {}
+                Poll::Ready(r) => {
+                    self.job = None;
+                    self.result = r;
+                    self.apply_xyz();
+                }
+                Poll::Lost => self.job = None,
+            }
+        }
+        if self
+            .warm
+            .as_ref()
+            .is_some_and(|w| w.poll() != Poll::Pending)
+        {
+            self.warm = None;
+        }
+    }
+
+    /// ΔX, ΔY, ΔZ zwischen den Endpunkten der kürzesten Strecke stehen genau dann im Ergebnis,
+    /// wenn XYZ-Abstand „Global“ ist.
+    fn apply_xyz(&mut self) {
+        let global = self.xyz_global;
+        let Some(r) = &mut self.result else {
+            return;
+        };
+        r.pair
+            .retain(|v| !matches!(v.id, ValueId::Dx | ValueId::Dy | ValueId::Dz));
+        if global && let Some(c) = r.closest {
+            let d = c.b - c.a;
+            for (id, v) in [ValueId::Dx, ValueId::Dy, ValueId::Dz]
+                .into_iter()
+                .zip([d.x, d.y, d.z])
+            {
+                r.pair.push(Value::new(id, v));
+            }
+        }
+    }
+
+    /// Zeigt das Fenster; `true`, solange es offen bleibt.
+    pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        self.sync(state);
+        let before = self.config();
+        let mut open = true;
+        let (mut esc, mut close) = (false, false);
+        let mut actions: Vec<Action> = Vec::new();
+        let now = ctx.input(|i| i.time);
+        let busy = self.busy();
+        self.hovered_value = None;
+        self.hovered_block = None;
+        Dialog::new(tr!("measure-title"), DialogSize::Normal)
+            .dock_key("measure")
+            .id(egui::Id::unique("measure_dialog"))
+            .open(&mut open)
+            .show_with_footer(
+                ctx,
+                |ui| {
+                    actions.clear();
+                    self.settings_ui(ui);
+                    ui.add_space(6.0);
+                    for i in 0..2 {
+                        self.selection_ui(ui, i, busy, now, &mut actions);
+                        ui.add_space(4.0);
+                    }
+                    if self.sel.iter().all(Option::is_some) {
+                        ui.separator();
+                        ui.strong(tr!("measure-results"));
+                        self.values_ui(ui, 2, busy, now, &mut actions);
+                    }
+                    if crate::dialog::escape_pressed(ui, true) {
+                        esc = true;
+                    }
+                },
+                |ui| {
+                    if ui.button(crate::dialog::close_label()).clicked() {
+                        close = true;
+                    }
+                },
+            );
+        for a in actions {
+            match a {
+                Action::Activate(i) => self.active = i,
+                Action::Copy { text, block, id } => {
+                    ctx.copy_text(text);
+                    self.copied = Some((block, id, now));
+                }
+            }
+        }
+        let after = self.config();
+        if after != before {
+            self.config_changed = true;
+            if after.xyz != before.xyz {
+                self.apply_xyz();
+            }
+        }
+        if let Some(p) = state.measure_pick.as_mut() {
+            p.filter = self.filter;
+            p.snap_on = self.snap && self.filter == MeasureFilter::FaceEdgeVertex;
+        }
+        if self.busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
+        if self
+            .copied
+            .is_some_and(|(_, _, t)| now - t < COPIED_SECONDS)
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        let keep = open && !close && !esc;
+        if !keep {
+            MeasureDialog::finish(state);
+        }
+        keep
+    }
+
+    /// Filter, Genauigkeit, zweite Einheit, „Auswahl neu“, Fangpunkte, XYZ-Abstand.
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("measure_settings")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(tr!("measure-filter"));
+                ui.horizontal(|ui| {
+                    for (f, label) in [
+                        (
+                            MeasureFilter::FaceEdgeVertex,
+                            tr!("measure-filter-face-edge-vertex"),
+                        ),
+                        (MeasureFilter::Body, tr!("measure-filter-body")),
+                    ] {
+                        if ui.selectable_label(self.filter == f, label).clicked() {
+                            self.filter = f;
+                        }
+                    }
+                    ui.add_enabled(
+                        false,
+                        egui::Button::selectable(false, tr!("measure-filter-component")),
+                    )
+                    .on_disabled_hover_text(tr!("measure-needs-components"));
+                });
+                ui.end_row();
+
+                ui.label(tr!("measure-precision"));
+                egui::ComboBox::from_id_salt("measure_precision")
+                    .selected_text(fmt_num(0.0, self.precision as usize))
+                    .show_ui(ui, |ui| {
+                        for p in 0..=MAX_MEASURE_PRECISION {
+                            ui.selectable_value(&mut self.precision, p, fmt_num(0.0, p as usize));
+                        }
+                    });
+                ui.end_row();
+
+                ui.label(tr!("measure-secondary"));
+                let name = |s: Option<SecondaryUnit>| {
+                    s.map_or_else(|| tr!("measure-secondary-none"), |u| u.id().to_string())
+                };
+                egui::ComboBox::from_id_salt("measure_secondary")
+                    .selected_text(name(self.secondary))
+                    .show_ui(ui, |ui| {
+                        for s in [
+                            None,
+                            Some(SecondaryUnit::Mm),
+                            Some(SecondaryUnit::Cm),
+                            Some(SecondaryUnit::M),
+                            Some(SecondaryUnit::In),
+                            Some(SecondaryUnit::Ft),
+                        ] {
+                            ui.selectable_value(&mut self.secondary, s, name(s));
+                        }
+                    });
+                ui.end_row();
+
+                ui.label("");
+                if ui
+                    .add(crate::icons::button(
+                        crate::icons::Icon::Redo,
+                        tr!("measure-restart"),
+                    ))
+                    .clicked()
+                {
+                    // Gleich hier: das Feld zeigt im selben Bild „Auswählen“.
+                    self.restart_selection();
+                }
+                ui.end_row();
+
+                ui.label("");
+                ui.add_enabled(
+                    self.filter == MeasureFilter::FaceEdgeVertex,
+                    egui::Checkbox::new(&mut self.snap, tr!("measure-snap")),
+                );
+                ui.end_row();
+
+                ui.label(tr!("measure-xyz"));
+                let xyz = if self.xyz_global {
+                    tr!("measure-xyz-global")
+                } else {
+                    tr!("measure-xyz-none")
+                };
+                egui::ComboBox::from_id_salt("measure_xyz")
+                    .selected_text(xyz)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.xyz_global, false, tr!("measure-xyz-none"));
+                        for label in [tr!("measure-xyz-component1"), tr!("measure-xyz-component2")]
+                        {
+                            ui.add_enabled(false, egui::Button::selectable(false, label))
+                                .on_disabled_hover_text(tr!("measure-needs-components"));
+                        }
+                        ui.selectable_value(&mut self.xyz_global, true, tr!("measure-xyz-global"));
+                    });
+                ui.end_row();
+            });
+    }
+
+    /// Feld „Auswahl i“ mit seinem Ergebnisblock.
+    fn selection_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        i: usize,
+        busy: bool,
+        now: f64,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.horizontal(|ui| {
+            ui.label(if i == 0 {
+                tr!("measure-selection-1")
+            } else {
+                tr!("measure-selection-2")
+            });
+            let text = self.sel[i]
+                .as_ref()
+                .map_or_else(|| tr!("measure-select"), describe);
+            if ui.selectable_label(self.active == i, text).clicked() {
+                actions.push(Action::Activate(i));
+            }
+        });
+        if self.sel[i].is_some() {
+            self.values_ui(ui, i, busy, now, actions);
+        }
+    }
+
+    /// Werte eines Blocks (0, 1 = Auswahl, 2 = Paar); während der Rechnung „rechnet …“.
+    fn values_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        block: usize,
+        busy: bool,
+        now: f64,
+        actions: &mut Vec<Action>,
+    ) {
+        if busy || self.result.is_none() {
+            if busy {
+                ui.weak(tr!("measure-computing"));
+            }
+            return;
+        }
+        let values = match (&self.result, block) {
+            (Some(r), 0 | 1) => r.sel[block].clone(),
+            (Some(r), _) => r.pair.clone(),
+            (None, _) => Vec::new(),
+        };
+        egui::Grid::new(("measure_values", block))
+            .num_columns(3)
+            .show(ui, |ui| {
+                for v in &values {
+                    ui.label(&v.label);
+                    if v.measurable() {
+                        let text = value_text(v.mm, v.kind, self.precision, self.secondary);
+                        let r = ui
+                            .add(egui::Label::new(text).sense(egui::Sense::click()))
+                            .on_hover_text(tr!("measure-copy-hint"));
+                        if r.hovered() {
+                            self.hovered_value = Some(v.id);
+                            self.hovered_block = Some(block);
+                        }
+                        if r.clicked() {
+                            actions.push(Action::Copy {
+                                text: copy_text(v.mm, v.kind, self.precision),
+                                block,
+                                id: v.id,
+                            });
+                        }
+                        let copied = self.copied.is_some_and(|(b, id, t)| {
+                            b == block && id == v.id && now - t < COPIED_SECONDS
+                        });
+                        if copied {
+                            ui.weak(tr!("measure-copied"));
+                        } else {
+                            ui.label("");
+                        }
+                    } else {
+                        ui.weak(tr!("measure-not-measurable"));
+                        ui.label("");
+                    }
+                    ui.end_row();
+                }
+            });
+    }
+}
+
+/// Fenster „Messen“ des aktiven Tabs zeigen. Startet ein anderer Befehl (ein anderes Fenster,
+/// ein Wahlmodus), endet Messen wie in Fusion. Geänderte Einstellungen werden sofort in
+/// `config.json` geschrieben.
+pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    let Some(mut dialog) = tab.measure_dialog.take() else {
+        return;
+    };
+    let s = &tab.state;
+    let other = tab.dialog_open()
+        || s.pending_pick.is_some()
+        || s.profile_pick.is_some()
+        || s.calibrate.is_some()
+        || s.plane_pick.is_some()
+        || s.edge_picking;
+    if other {
+        MeasureDialog::finish(&mut tab.state);
+        return;
+    }
+    let open = dialog.show(ctx, &mut tab.state);
+    let change = dialog.take_config_change();
+    if open {
+        tab.measure_dialog = Some(dialog);
+    }
+    if let Some(cfg) = change {
+        ws.config.measure = cfg.clone();
+        let _ = Config::update_at(&ws.config_path, |c| c.measure = cfg);
+    }
+}

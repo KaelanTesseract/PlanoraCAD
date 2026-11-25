@@ -190,6 +190,36 @@ pub fn loop_length(solid: &Solid, face: Id<Face>) -> f64 {
         .sum()
 }
 
+/// Fläche eines ebenen Skizzenprofils (Schleifen wie in [`crate::Element::Profile`]: zuerst der
+/// äußere Rand, dann die Löcher) in der Ebene `frame`: Greenscher Satz je Schleife über die
+/// echten Kurven, äußere minus Löcher, unabhängig vom Umlaufsinn der Schleifen.
+pub fn profile_area(loops: &[Vec<(Curve, f64, f64)>], frame: &Frame) -> f64 {
+    let ring = |lp: &Vec<(Curve, f64, f64)>| {
+        lp.iter()
+            .map(|(curve, t0, t1)| {
+                line_integral(curve, *t0, *t1, &|t| {
+                    0.5 * (curve.point(t) - frame.origin)
+                        .cross(curve.tangent(t))
+                        .dot(frame.z)
+                })
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    let mut rings = loops.iter().map(ring);
+    let outer = rings.next().unwrap_or(0.0);
+    outer - rings.sum::<f64>()
+}
+
+/// Randlänge eines Skizzenprofils: Summe der genauen Längen aller Schleifen.
+pub fn profile_length(loops: &[Vec<(Curve, f64, f64)>]) -> f64 {
+    loops
+        .iter()
+        .flatten()
+        .map(|(curve, t0, t1)| curve_length(curve, *t0, *t1))
+        .sum()
+}
+
 // ---------------------------------------------------------------------------------------------
 // Kreise und Radien
 // ---------------------------------------------------------------------------------------------

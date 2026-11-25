@@ -323,6 +323,9 @@ pub struct AppState {
     /// Offenes Fenster einer Konstruktionsebene (Skizzen 6): Klicks in der 3D-Ansicht und im
     /// Ordner „Ursprung“ füllen sein aktives Auswahlfeld statt zu wählen; dazu die Vorschau.
     pub plane_pick: Option<crate::plane_dialog::PlanePick>,
+    /// Offenes Fenster „Messen“ (10a): Klicks in der 3D-Ansicht füllen sein aktives Auswahlfeld
+    /// statt zu wählen.
+    pub measure_pick: Option<crate::measure_dialog::MeasurePick>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
     /// dem Fenster „Verrunden“/„Fase“ gegenseitig aus.
     pub pending_pick: Option<PendingPick>,
@@ -831,6 +834,7 @@ impl AppState {
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
+            measure_pick: None,
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,

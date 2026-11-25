@@ -13,7 +13,7 @@ pub use closest::{closest, warm};
 pub use element::{Cancel, Closest, Element, MeasureError};
 pub use values::{
     Circle, curve_length, edge_circle, edge_length, face_area, face_circle, face_radius,
-    loop_length, mesh_area,
+    loop_length, mesh_area, profile_area, profile_length,
 };
 
 /// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.

@@ -650,3 +650,63 @@ fn profile_line_meets_arc_and_rays_through_vertices() {
     // links außerhalb auf y = 10 (obere Ecken und Kante auf dem Strahl)
     assert_dist(&at(-3.0, 10.0), 5.0);
 }
+
+/// Ebenes Gitter aus `n × n` Quadraten (je zwei Dreiecke) mit Kantenlänge 1 in z = 0.
+fn grid_mesh(n: u32) -> planora_mesh::Mesh {
+    let mut positions = Vec::new();
+    for y in 0..=n {
+        for x in 0..=n {
+            positions.push(DVec3::new(x as f64, y as f64, 0.0));
+        }
+    }
+    let at = |x: u32, y: u32| y * (n + 1) + x;
+    let mut indices = Vec::new();
+    for y in 0..n {
+        for x in 0..n {
+            indices.extend([at(x, y), at(x + 1, y), at(x + 1, y + 1)]);
+            indices.extend([at(x, y), at(x + 1, y + 1), at(x, y + 1)]);
+        }
+    }
+    planora_mesh::Mesh {
+        normals: vec![DVec3::Z; positions.len()],
+        positions,
+        indices,
+        face_ranges: Vec::new(),
+        edge_lines: Vec::new(),
+        inexact_faces: Vec::new(),
+    }
+}
+
+/// Ein großer Netz-Körper fragt den Abbruch schon beim Aufbau seiner Stücke und des Baums
+/// regelmäßig (sonst liefe eine verworfene Messung an Millionen Dreiecken bis zum Ende weiter).
+#[test]
+fn large_mesh_body_polls_cancel_while_building() {
+    let n = 512;
+    let m = Element::MeshBody {
+        mesh: Arc::new(grid_mesh(n)),
+    };
+    let calls = std::cell::Cell::new(0usize);
+    let count = || {
+        calls.set(calls.get() + 1);
+        false
+    };
+    let c = closest(&m, &Element::Point(DVec3::new(100.5, 200.5, 5.0)), &count).unwrap();
+    assert_dist(&c, 5.0);
+    let triangles = (2 * n * n) as usize;
+    assert!(
+        calls.get() >= triangles / 2048,
+        "nur {} Abfragen bei {triangles} Dreiecken",
+        calls.get()
+    );
+    // Abbruch mitten im Aufbau: Ergebnis „abgebrochen“.
+    let calls = std::cell::Cell::new(0usize);
+    let late = || {
+        calls.set(calls.get() + 1);
+        calls.get() > 5
+    };
+    assert_eq!(
+        closest(&m, &Element::Point(DVec3::new(1.0, 1.0, 1.0)), &late),
+        Err(MeasureError::Cancelled)
+    );
+    assert_eq!(calls.get(), 6, "endet beim ersten Ja");
+}

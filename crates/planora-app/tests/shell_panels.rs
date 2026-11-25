@@ -662,7 +662,9 @@ fn first_frame_has_no_jump() {
         } else {
             app_with_box()
         };
-        let size = vec2(1400.0, 900.0);
+        // Messen (10a): Seit dem Menü „Prüfen“ ist das obere Feld bei 1400 schon mit einem Tab so
+        // breit, wie es zwischen den Spalten sein darf; ein zweiter Tab verbreitert es dort nicht.
+        let size = vec2(1500.0, 900.0);
         let (first, _) = run(&c, &mut app, size, vec![], false);
         let (second, _) = run(&c, &mut app, size, vec![], false);
         let (a, b) = (first.fields(true), second.fields(true));

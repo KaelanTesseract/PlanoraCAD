@@ -10,7 +10,7 @@ use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use planora_measure::{
     Circle, curve_length, edge_circle, edge_length, face_area, face_circle, face_radius,
-    loop_length, mesh_area,
+    loop_length, mesh_area, profile_area, profile_length,
 };
 use planora_mesh::{TessellationOptions, tessellate};
 
@@ -445,4 +445,62 @@ fn straight_edge_on_a_freeform_face_is_refined() {
         tag: None,
     });
     close(face_area(&s, face), 20.0);
+}
+
+/// Gerades Profilstück von `a` nach `b` (Parameter = Bogenlänge).
+fn piece(a: DVec3, b: DVec3) -> (Curve, f64, f64) {
+    (
+        Curve::Line {
+            origin: a,
+            dir: (b - a).normalize(),
+        },
+        0.0,
+        a.distance(b),
+    )
+}
+
+/// Skizzenprofil: Fläche = äußere Schleife minus Löcher, gleich wie die Schleifen umlaufen;
+/// Randlänge = alle Schleifen. Auch in einer schrägen Ebene.
+#[test]
+fn profile_area_and_length_with_hole() {
+    let frame = Frame::from_origin_normal(
+        DVec3::new(3.0, -2.0, 7.0),
+        DVec3::new(1.0, 2.0, 2.0).normalize(),
+    );
+    let p = |x: f64, y: f64| frame.point(x, y, 0.0);
+    let q = [p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)];
+    let outer: Vec<_> = (0..4).map(|i| piece(q[i], q[(i + 1) % 4])).collect();
+    let hole_frame = Frame {
+        origin: p(5.0, 5.0),
+        ..frame
+    };
+    // Loch im selben Umlaufsinn wie der Rand (die Fläche darf davon nicht abhängen)
+    let hole = vec![(
+        Curve::Circle {
+            frame: hole_frame,
+            radius: 2.0,
+        },
+        0.0,
+        TAU,
+    )];
+    let loops = vec![outer.clone(), hole];
+    close(profile_area(&loops, &frame), 100.0 - 4.0 * PI);
+    close(profile_length(&loops), 40.0 + 4.0 * PI);
+    // Rand rückwärts: gleiche Fläche
+    let back: Vec<_> = outer
+        .iter()
+        .rev()
+        .map(|(c, t0, t1)| (c.clone(), *t1, *t0))
+        .collect();
+    close(profile_area(&[back], &frame), 100.0);
+    // Kreisprofil
+    let circle = vec![vec![(
+        Curve::Circle {
+            frame: hole_frame,
+            radius: 5.0,
+        },
+        0.0,
+        TAU,
+    )]];
+    close(profile_area(&circle, &frame), 25.0 * PI);
 }
