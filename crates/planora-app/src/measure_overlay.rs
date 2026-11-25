@@ -7,7 +7,7 @@
 //! Linien gehen über [`planora_render::push_stroke`] (mit Tiefenprüfung wie die übrigen Striche
 //! der Ansicht), Schilder, Endpunkte und Fangsymbole liegen als egui-Formen obenauf.
 
-use crate::measure_dialog::{MeasureDialog, MeasureResult, ValueId};
+use crate::measure_dialog::{MeasureResult, ValueId};
 use crate::measure_format::{SecondaryUnit, value_text};
 use crate::measure_target::{MeasureTarget, SnapKind, snap_points};
 use crate::sketch_view::stroke_rgba;
@@ -292,16 +292,6 @@ pub fn strokes_of(
     }
 }
 
-/// Striche des Fensters `d` (siehe [`strokes_of`]).
-pub fn measure_strokes(
-    d: &MeasureDialog,
-    state: &AppState,
-    view: &StrokeView,
-    out: &mut Vec<StrokeVertex>,
-) {
-    strokes_of(&d.view(), state, view, out);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Schilder und Punkte (egui, obenauf)
 // ---------------------------------------------------------------------------------------------
@@ -400,16 +390,6 @@ pub fn labels_of(ctx: &egui::Context, v: &MeasureView, state: &AppState, rect: R
         }
     }
     out
-}
-
-/// Schilder des Fensters `d` (siehe [`labels_of`]).
-pub fn measure_labels(
-    ctx: &egui::Context,
-    d: &MeasureDialog,
-    state: &AppState,
-    rect: Rect,
-) -> Vec<Shape> {
-    labels_of(ctx, &d.view(), state, rect)
 }
 
 /// Fangsymbole beim Überfahren von `hover`: Quadrat = Ende, Kreis = Mitte bzw. Mittelpunkt.

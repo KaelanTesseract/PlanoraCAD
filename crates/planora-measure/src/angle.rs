@@ -1,8 +1,9 @@
 //! Richtungen, Winkel (Spec §12.6) und Kreispaare (Spec §12.7).
 
 use crate::element::Element;
+use crate::values::{edge_circle, face_circle, face_radius};
 use planora_kernel::{Curve, Surface};
-use planora_math::{DVec3, Tolerance};
+use planora_math::{DVec3, TAU, Tolerance};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Richtung eines Elements: Linie (ungerichtet) oder Ebene über ihre Normale.
@@ -92,6 +93,42 @@ fn acute(t: f64) -> f64 {
 pub enum Center {
     Point(DVec3),
     Axis(DVec3, DVec3),
+}
+
+/// Mitte eines Elements mit Radius für das Kreispaar (Spec §12.7): Kreiskante und kreisförmige
+/// Fläche als Punkt, Zylinderfläche als Achse, Skizzenkreis und ein Profil aus genau einem vollen
+/// Kreis als Punkt. Alles andere hat keine.
+pub fn center(e: &Element) -> Option<(Center, f64)> {
+    match e {
+        Element::Edge { solid, edge } => {
+            edge_circle(solid, *edge).map(|c| (Center::Point(c.center), c.radius))
+        }
+        Element::Face { solid, face } => match &solid.faces[*face].surface {
+            Surface::Cylinder { .. } => {
+                face_radius(solid, *face).map(|(r, p, d)| (Center::Axis(p, d), r))
+            }
+            _ => face_circle(solid, *face).map(|c| (Center::Point(c.center), c.radius)),
+        },
+        Element::Curve {
+            curve: Curve::Circle { frame, radius },
+            ..
+        } => Some((Center::Point(frame.origin), *radius)),
+        Element::Profile { loops, .. } => match loops.as_slice() {
+            [only] => match only.as_slice() {
+                [(Curve::Circle { frame, radius }, t0, t1)] if full_turn(*t0, *t1) => {
+                    Some((Center::Point(frame.origin), *radius))
+                }
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Voller Kreis (bis auf Rundung eine ganze Umdrehung)?
+pub fn full_turn(t0: f64, t1: f64) -> bool {
+    (t1 - t0).abs() >= TAU - 1e-9
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

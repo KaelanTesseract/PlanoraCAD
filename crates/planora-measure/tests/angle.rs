@@ -3,7 +3,7 @@
 use planora_kernel::primitives::{make_box, make_cylinder, make_sphere};
 use planora_kernel::{Curve, Edge, Face, Id, Solid, Surface};
 use planora_math::{DVec3, Frame, PI, Tolerance};
-use planora_measure::{Center, Direction, Element, angle, circle_pair, direction};
+use planora_measure::{Center, Direction, Element, angle, center, circle_pair, direction};
 use std::sync::Arc;
 
 fn tol() -> Tolerance {
@@ -259,4 +259,85 @@ fn nearly_parallel_axes_are_treated_as_parallel() {
     );
     assert!((p.min - 5.0).abs() < 1e-8);
     assert!((p.max - 15.0).abs() < 1e-8);
+}
+
+/// Mitte für das Kreispaar (Spec §12.7): Kreiskante und Kreisfläche als Punkt, Zylinderfläche
+/// als Achse, Skizzenkreis und Kreisprofil als Punkt; gerade Kanten und Kreisbögen als Profil
+/// haben keine.
+#[test]
+fn center_of_circles_axes_and_profiles() {
+    let s = Arc::new(make_cylinder(5.0, 10.0, &tol()).unwrap());
+    let side = s
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+        .map(|(id, _)| id)
+        .unwrap();
+    let Some((Center::Axis(p, d), r)) = center(&Element::Face {
+        solid: s.clone(),
+        face: side,
+    }) else {
+        panic!("Zylinder ohne Achse");
+    };
+    close(r, 5.0);
+    assert!(d.cross(DVec3::Z).length() < 1e-12, "{d}");
+    assert!(p.truncate().length() < 1e-9, "{p}");
+    let cap = s
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Plane { frame } if frame.origin.z > 5.0))
+        .map(|(id, _)| id)
+        .unwrap();
+    let Some((Center::Point(c), r)) = center(&Element::Face {
+        solid: s.clone(),
+        face: cap,
+    }) else {
+        panic!("Deckel ohne Mitte");
+    };
+    close(r, 5.0);
+    assert!(c.distance(DVec3::new(0.0, 0.0, 10.0)) < 1e-9, "{c}");
+    let rim = s
+        .edges
+        .iter()
+        .find(|(_, e)| matches!(e.curve, Curve::Circle { .. }))
+        .map(|(id, _)| id)
+        .unwrap();
+    assert!(matches!(
+        center(&Element::Edge {
+            solid: s.clone(),
+            edge: rim,
+        }),
+        Some((Center::Point(_), r)) if (r - 5.0).abs() < 1e-12
+    ));
+    let circle = Curve::Circle {
+        frame: Frame {
+            origin: DVec3::new(1.0, 2.0, 3.0),
+            ..Frame::WORLD
+        },
+        radius: 4.0,
+    };
+    assert_eq!(
+        center(&Element::Curve {
+            curve: circle.clone(),
+            t0: 0.0,
+            t1: 1.0,
+        }),
+        Some((Center::Point(DVec3::new(1.0, 2.0, 3.0)), 4.0))
+    );
+    assert_eq!(
+        center(&Element::Profile {
+            loops: vec![vec![(circle.clone(), 0.0, 2.0 * PI)]],
+            frame: Frame::WORLD,
+        }),
+        Some((Center::Point(DVec3::new(1.0, 2.0, 3.0)), 4.0))
+    );
+    assert_eq!(
+        center(&Element::Profile {
+            loops: vec![vec![(circle, 0.0, PI)]],
+            frame: Frame::WORLD,
+        }),
+        None,
+        "Halbkreis ist kein Kreisprofil"
+    );
+    assert_eq!(center(&edge_along(&cube(), DVec3::X, 0)), None);
 }

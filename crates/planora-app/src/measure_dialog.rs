@@ -16,12 +16,12 @@ use crate::state::{AppState, IncludePick};
 use crate::workspace::Workspace;
 use planora_feature::BodyRef;
 use planora_i18n::{fmt_num, tr};
-use planora_kernel::{Curve, Surface};
-use planora_math::{DVec3, TAU};
+use planora_kernel::Curve;
+use planora_math::DVec3;
 use planora_measure::{
-    Center, Closest, Element, MeasureError, angle, circle_pair, closest, curve_length, direction,
-    edge_circle, edge_length, face_area, face_circle, face_radius, loop_length, mesh_area,
-    profile_area, profile_length, warm,
+    Center, Closest, Element, MeasureError, angle, center, circle_pair, closest, curve_length,
+    direction, edge_circle, edge_length, face_area, face_circle, face_radius, full_turn,
+    loop_length, mesh_area, profile_area, profile_length, warm,
 };
 use planora_project::config::{Config, MAX_MEASURE_PRECISION, MeasureConfig};
 use planora_render::Pick;
@@ -282,11 +282,6 @@ pub fn highlight(t: Option<MeasureTarget>) -> Option<Pick> {
     }
 }
 
-/// Voller Kreis (bis auf Rundung eine ganze Umdrehung)?
-fn full_turn(t0: f64, t1: f64) -> bool {
-    (t1 - t0).abs() >= TAU - 1e-9
-}
-
 fn coords(out: &mut Vec<Value>, ids: [ValueId; 3], p: DVec3) {
     for (id, v) in ids.into_iter().zip([p.x, p.y, p.z]) {
         out.push(Value::new(id, v));
@@ -295,19 +290,6 @@ fn coords(out: &mut Vec<Value>, ids: [ValueId; 3], p: DVec3) {
 
 const POSITION: [ValueId; 3] = [ValueId::X, ValueId::Y, ValueId::Z];
 const CENTER: [ValueId; 3] = [ValueId::CenterX, ValueId::CenterY, ValueId::CenterZ];
-
-/// Ein einzelner voller Kreis als Profil: Mittelpunkt und Radius.
-fn profile_circle(loops: &[Vec<(Curve, f64, f64)>]) -> Option<(DVec3, f64)> {
-    match loops {
-        [only] => match only.as_slice() {
-            [(Curve::Circle { frame, radius }, t0, t1)] if full_turn(*t0, *t1) => {
-                Some((frame.origin, *radius))
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
 
 /// Werte einer Auswahl nach Spec §6 (Tabelle).
 pub fn single_values(e: &Element) -> Vec<Value> {
@@ -354,7 +336,7 @@ pub fn single_values(e: &Element) -> Vec<Value> {
         Element::Profile { loops, frame } => {
             out.push(Value::new(ValueId::Area, profile_area(loops, frame)));
             out.push(Value::new(ValueId::LoopLength, profile_length(loops)));
-            if let Some((c, _)) = profile_circle(loops) {
+            if let Some((Center::Point(c), _)) = center(e) {
                 coords(&mut out, CENTER, c);
             }
         }
@@ -362,27 +344,6 @@ pub fn single_values(e: &Element) -> Vec<Value> {
         Element::Body { .. } | Element::Plane { .. } => {}
     }
     out
-}
-
-/// Mittelpunkt (Kreise) bzw. Achse (Zylinder) mit Radius für das Kreispaar (Spec §12.7).
-fn center_of(e: &Element) -> Option<(Center, f64)> {
-    match e {
-        Element::Edge { solid, edge } => {
-            edge_circle(solid, *edge).map(|c| (Center::Point(c.center), c.radius))
-        }
-        Element::Face { solid, face } => match &solid.faces[*face].surface {
-            Surface::Cylinder { .. } => {
-                face_radius(solid, *face).map(|(r, p, d)| (Center::Axis(p, d), r))
-            }
-            _ => face_circle(solid, *face).map(|c| (Center::Point(c.center), c.radius)),
-        },
-        Element::Curve {
-            curve: Curve::Circle { frame, radius },
-            ..
-        } => Some((Center::Point(frame.origin), *radius)),
-        Element::Profile { loops, .. } => profile_circle(loops).map(|(c, r)| (Center::Point(c), r)),
-        _ => None,
-    }
 }
 
 /// Die ganze Rechnung eines Auftrags; `None`, wenn sie abgebrochen wurde.
@@ -410,7 +371,7 @@ pub fn compute(els: &[Option<Element>; 2], cancel: &dyn Fn() -> bool) -> Option<
             r.angle = Some(w);
             r.pair.push(Value::new(ValueId::Angle, w));
         }
-        if let (Some(ca), Some(cb)) = (center_of(a), center_of(b)) {
+        if let (Some(ca), Some(cb)) = (center(a), center(b)) {
             let p = circle_pair(ca, cb);
             r.pair
                 .push(Value::new(ValueId::CenterDistance, p.center_distance));

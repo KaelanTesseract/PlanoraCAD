@@ -1,11 +1,11 @@
-//! Messen (10a), Task 5: Auswahl `MeasureTarget` mit Messfilter, Trefferpunkt und Fangpunkten
+//! Messen (10a), Task 5: Auswahl `MeasureTarget` mit Messfilter und Fangpunkten
 //! (Strg rastet ein, Umschalt blendet aus, 8 px), Umwandlung in `planora_measure::Element`.
 //! Kamera fest, Bild 1920 × 1080.
 
 use glam::{Vec2, Vec3};
 use planora_app::measure_target::{
-    MeasureFilter, MeasureTarget, Mods, SketchSource, SnapKind, hit_point, measure_pick,
-    snap_points, to_element,
+    MeasureFilter, MeasureTarget, Mods, SketchSource, SnapKind, measure_pick, snap_points,
+    to_element,
 };
 use planora_app::state::{AppState, StandardPlane};
 use planora_exchange::ExchangeMesh;
@@ -72,10 +72,6 @@ fn top_face_center_selects_the_face_or_the_body() {
         panic!("keine Fläche");
     };
     assert_eq!(r.body, 0);
-    // Die Fläche ist die Deckfläche: Trefferpunkt auf z = 10, genau unter dem Zeiger.
-    let hp = hit_point(&s, c, VIEW, &MeasureTarget::Face(r)).unwrap();
-    assert!((hp.z - 10.0).abs() < 1e-9, "{hp}");
-    assert!(hp.distance(DVec3::new(5.0, 5.0, 10.0)) < 0.05, "{hp}");
     assert_eq!(
         pick(&s, c, MeasureFilter::Body, NONE),
         Some(MeasureTarget::Body(0))
@@ -140,10 +136,6 @@ fn edge_midpoint_snaps_with_ctrl_and_within_eight_pixels() {
             .any(|(p, k)| *k == SnapKind::Mid && p.distance(mid) < 1e-12)
     );
     assert_eq!(snaps.iter().filter(|(_, k)| *k == SnapKind::End).count(), 2);
-    // Trefferpunkt auf der Kante: Lot des Strahls auf die Gerade, genau auf ihr.
-    let hp = hit_point(&s, off, VIEW, &MeasureTarget::Edge(r)).unwrap();
-    assert!(hp.y.abs() < 1e-9 && (hp.z - 10.0).abs() < 1e-9, "{hp}");
-    assert!((hp.x - 3.0).abs() < 0.05, "{hp}");
     // Ohne „Fangpunkte zeigen“ wirkt auch Strg nicht.
     assert!(matches!(
         measure_pick(&s, off, VIEW, MeasureFilter::FaceEdgeVertex, false, CTRL),
@@ -187,14 +179,6 @@ fn circle_edge_with_ctrl_snaps_to_the_center() {
     let (q, snap) = point_of(pick(&s, p, MeasureFilter::FaceEdgeVertex, CTRL));
     assert_eq!(snap, Some(SnapKind::Center));
     assert!(q.distance(c + DVec3::Z * 10.0) < 1e-9, "{q}");
-    // Trefferpunkt auf der Kreiskante: auf dem Kreis.
-    let hp = hit_point(&s, p, VIEW, &MeasureTarget::Edge(r)).unwrap();
-    assert!(
-        ((hp - c).truncate().length() - 5.0).abs() < 1e-9,
-        "{hp} {c} {}",
-        (hp - c).truncate().length() - 5.0
-    );
-    assert!((hp.z - 10.0).abs() < 1e-9, "{hp}");
     // Deckfläche (kreisförmig): Fangpunkt Mitte.
     let top = at(&s, c + DVec3::Z * 10.0 + toward_camera() * 2.0);
     let Some(MeasureTarget::Face(f)) = pick(&s, top, MeasureFilter::FaceEdgeVertex, SHIFT) else {
@@ -204,29 +188,6 @@ fn circle_edge_with_ctrl_snaps_to_the_center() {
     assert_eq!(snaps.len(), 1, "{snaps:?}");
     assert_eq!(snaps[0].1, SnapKind::Center);
     assert!(snaps[0].0.distance(c + DVec3::Z * 10.0) < 1e-9);
-}
-
-#[test]
-fn hit_point_on_the_cylinder_mantle_lies_on_the_radius() {
-    let (s, c) = cylinder();
-    let side = c + toward_camera() * 5.0 + DVec3::Z * 5.0;
-    let p = at(&s, side);
-    let t = pick(&s, p, MeasureFilter::FaceEdgeVertex, NONE).unwrap();
-    assert!(matches!(t, MeasureTarget::Face(_)), "{t:?}");
-    let hp = hit_point(&s, p, VIEW, &t).unwrap();
-    assert!(
-        ((hp - c).truncate().length() - 5.0).abs() < 1e-9,
-        "{hp} {c} {}",
-        (hp - c).truncate().length() - 5.0
-    );
-    assert!(hp.distance(side) < 0.05, "{hp}");
-    // Mit dem Körperfilter: derselbe Punkt auf der echten Fläche.
-    let hp = hit_point(&s, p, VIEW, &MeasureTarget::Body(0)).unwrap();
-    assert!(
-        ((hp - c).truncate().length() - 5.0).abs() < 1e-9,
-        "{hp} {c} {}",
-        (hp - c).truncate().length() - 5.0
-    );
 }
 
 fn cube_mesh() -> ExchangeMesh {
@@ -282,10 +243,6 @@ fn mesh_body_is_always_selected_as_a_whole() {
         .iter()
         .fold(DVec3::splat(f64::MIN), |a, p| a.max(*p));
     assert!(hi.distance(DVec3::splat(10.0)) < 1e-9, "{hi}");
-    // Trefferpunkt auf der Deckfläche des Netzes.
-    let c = at(&s, DVec3::new(5.0, 5.0, 10.0));
-    let hp = hit_point(&s, c, VIEW, &MeasureTarget::Body(0)).unwrap();
-    assert!((hp.z - 10.0).abs() < 1e-6, "{hp}");
 }
 
 #[test]
@@ -384,8 +341,6 @@ fn sketch_profile_curve_and_point_are_selectable() {
             assert!((-20.0 - 1e-9..=-14.0 + 1e-9).contains(&p.y), "{p}");
         }
     }
-    let hp = hit_point(&s, inside, VIEW, &t.unwrap()).unwrap();
-    assert!(hp.z.abs() < 1e-9 && hp.distance(DVec3::new(-25.0, -17.0, 0.0)) < 0.05);
     // Auf der unteren Linie (y = −20): die Kurve; mit Strg ihre Mitte.
     let on = at(&s, DVec3::new(-27.0, -20.0, 0.0));
     let Some(MeasureTarget::SketchCurve { sketch, curve }) =

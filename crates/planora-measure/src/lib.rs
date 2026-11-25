@@ -8,7 +8,7 @@ mod exact;
 mod region;
 mod values;
 
-pub use angle::{Center, CirclePair, Direction, angle, circle_pair, direction};
+pub use angle::{Center, CirclePair, Direction, angle, center, circle_pair, direction, full_turn};
 pub use closest::{closest, warm};
 pub use element::{Cancel, Closest, Element, MeasureError};
 pub use values::{
