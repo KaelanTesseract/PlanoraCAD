@@ -887,6 +887,30 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
     }
 }
 
+/// Farbe der Messlinie (hebt sich von Auswahl und Achsfarben ab): dunkel gelb, hell violett.
+pub fn measure_line(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(255, 240, 100)
+    } else {
+        Color32::from_rgb(150, 0, 130)
+    }
+}
+
+/// Farbe der Messauswahl 1 bzw. 2 (die zweite etwas heller).
+pub fn measure_selection(i: usize) -> Color32 {
+    if i == 0 {
+        Color32::from_rgb(255, 140, 26)
+    } else {
+        Color32::from_rgb(255, 205, 140)
+    }
+}
+
+/// Wandelt eine Farbe der Szenen-Palette (Gleitkomma, 0..1) in eine deckende `Color32`.
+pub fn scene_color(c: [f32; 4]) -> Color32 {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgb(byte(c[0]), byte(c[1]), byte(c[2]))
+}
+
 /// Farben des Navigationswürfels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CubeColors {

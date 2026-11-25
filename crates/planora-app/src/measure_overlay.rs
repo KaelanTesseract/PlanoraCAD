@@ -248,20 +248,12 @@ fn arc_points(a: &ArcMark) -> Vec<DVec3> {
 
 /// Farbe der Messlinie (hebt sich von Auswahl und Achsfarben ab).
 pub fn line_color(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(255, 240, 100)
-    } else {
-        Color32::from_rgb(150, 0, 130)
-    }
+    crate::theme::measure_line(dark)
 }
 
 /// Farbe der Auswahl 1 bzw. 2 (die zweite etwas heller – unsere Entscheidung, Spec §7).
 pub fn select_color(i: usize) -> Color32 {
-    if i == 0 {
-        Color32::from_rgb(255, 140, 26)
-    } else {
-        Color32::from_rgb(255, 205, 140)
-    }
+    crate::theme::measure_selection(i)
 }
 
 pub fn axis_color(state: &AppState, id: ValueId) -> Color32 {
@@ -271,8 +263,7 @@ pub fn axis_color(state: &AppState, id: ValueId) -> Color32 {
         ValueId::Dy => p.axis_y,
         _ => p.axis_z,
     };
-    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color32::from_rgb(b(c[0]), b(c[1]), b(c[2]))
+    crate::theme::scene_color(c)
 }
 
 /// Ein Stück der Messung: die Linie, ein Schenkel oder der Bogen.
