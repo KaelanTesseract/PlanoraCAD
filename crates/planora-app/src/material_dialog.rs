@@ -731,7 +731,7 @@ pub fn selection_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
 }
 
 /// Kantenzug des Körpers `b` als Linien im Bildrechteck `rect`.
-fn body_outline(state: &AppState, rect: Rect, b: usize, stroke: Stroke) -> Vec<Shape> {
+pub(crate) fn body_outline(state: &AppState, rect: Rect, b: usize, stroke: Stroke) -> Vec<Shape> {
     let view = glam::Vec2::new(rect.width(), rect.height());
     let paths =
         crate::measure_overlay::target_paths(state, &crate::measure_target::MeasureTarget::Body(b));

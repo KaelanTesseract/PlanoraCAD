@@ -36,10 +36,14 @@ pub fn describe_change(before: &Snapshot, after: &Snapshot) -> String {
 
 /// Material (Material 10b): anderes Standardmaterial „Standardmaterial ändern“, andere Zuweisung
 /// „Material zuweisen“, eine Kopie im Entwurf mit anderem Namen oder anderer Dichte „Material
-/// bearbeiten“, eine fehlende Kopie „Material aus dem Entwurf entfernen“. Reine
-/// Analyseänderungen gehören der Schwerpunkt-Aufgabe (keine Regel hier: Rückfall).
+/// bearbeiten“, eine fehlende Kopie „Material aus dem Entwurf entfernen“. Analysen (Schwerpunkt,
+/// Task 6): neue „Schwerpunkt anlegen“, fehlende „Analyse löschen“, andere Körper „Schwerpunkt
+/// bearbeiten“, anderer Name „Analyse umbenennen“, anderes Auge „Analyse ein- oder ausblenden“.
 fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
     let (b, a) = (&before.materials, &after.materials);
+    if b.analyses != a.analyses {
+        return Some(analyses(&b.analyses, &a.analyses));
+    }
     if b.default != a.default {
         return Some(tr!("undo-material-default"));
     }
@@ -62,6 +66,35 @@ fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
     }
     // Nur eine neue Kopie (etwa beim Ziehen auf den Dokumentknoten ohne Wirkung): Zuweisen.
     (b.in_design.len() != a.in_design.len()).then_some(tr!("undo-material-assign"))
+}
+
+/// Name des Schritts, der die Analysen `b` in `a` verwandelt hat (sie unterscheiden sich).
+fn analyses(
+    b: &[planora_feature::CenterOfMassAnalysis],
+    a: &[planora_feature::CenterOfMassAnalysis],
+) -> String {
+    if a.iter().any(|x| !b.iter().any(|y| y.id == x.id)) {
+        return tr!("undo-analysis-add");
+    }
+    if b.iter().any(|y| !a.iter().any(|x| x.id == y.id)) {
+        return tr!("undo-analysis-delete");
+    }
+    let changed = |f: &dyn Fn(
+        &planora_feature::CenterOfMassAnalysis,
+        &planora_feature::CenterOfMassAnalysis,
+    ) -> bool| {
+        a.iter()
+            .any(|x| b.iter().find(|y| y.id == x.id).is_some_and(|y| f(x, y)))
+    };
+    if changed(&|x, y| x.bodies != y.bodies) {
+        tr!("undo-analysis-edit")
+    } else if changed(&|x, y| x.name != y.name) {
+        tr!("undo-analysis-rename")
+    } else if changed(&|x, y| x.visible != y.visible) {
+        tr!("undo-analysis-visible")
+    } else {
+        fallback()
+    }
 }
 
 /// Parametertabelle (vor allen anderen Regeln: eine Parameteränderung ändert meist auch Felder

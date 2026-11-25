@@ -339,6 +339,8 @@ pub enum Folder {
     Canvases,
     /// Die Konstruktionsebenen (Skizzen 6); nur, wenn es eine gibt (wie Fusion).
     Construction,
+    /// Die Analysen (Schwerpunkt, 10b); nur, wenn es eine gibt (wie Fusion).
+    Analysis,
     /// Die Zeichnungen mit ihren Ansichten.
     Drawings,
     /// Die drei Grundebenen.
@@ -347,11 +349,12 @@ pub enum Folder {
 
 impl Folder {
     /// Alle Ordner in der Reihenfolge des Baums.
-    pub const ALL: [Folder; 6] = [
+    pub const ALL: [Folder; 7] = [
         Folder::Bodies,
         Folder::Sketches,
         Folder::Canvases,
         Folder::Construction,
+        Folder::Analysis,
         Folder::Drawings,
         Folder::Origin,
     ];
@@ -363,6 +366,7 @@ impl Folder {
             Folder::Sketches => tr!("tree-folder-sketches"),
             Folder::Canvases => tr!("tree-folder-canvases"),
             Folder::Construction => tr!("tree-folder-construction"),
+            Folder::Analysis => tr!("tree-folder-analysis"),
             Folder::Drawings => tr!("tree-folder-drawings"),
             Folder::Origin => tr!("tree-folder-origin"),
         }
@@ -377,13 +381,13 @@ impl Folder {
 /// eigenen). Anfangs ist alles offen außer „Ursprung“.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FolderState {
-    open: [bool; 6],
+    open: [bool; 7],
 }
 
 impl Default for FolderState {
     fn default() -> Self {
         FolderState {
-            open: [true, true, true, true, true, false],
+            open: [true, true, true, true, true, true, false],
         }
     }
 }
@@ -525,6 +529,12 @@ enum Action {
     DefaultMaterial(planora_material::Material),
     /// „Physisches Material …“ im Kontextmenü eines Körpers: Körper wählen, Fenster öffnen.
     OpenMaterial(FeatureId, Option<usize>),
+    /// Zeile im Ordner „Analyse“ (10b): wählen, Auge, Bearbeiten, Umbenennen, Löschen.
+    SelectAnalysis(u32),
+    ToggleAnalysis(u32),
+    EditAnalysis(u32),
+    RenameAnalysis(u32),
+    DeleteAnalysis(u32),
     /// Strg-Klick auf eine Körperzeile (R4): Körper in die Mehrfachauswahl oder heraus.
     ToggleBody(FeatureId, usize),
     /// „Eigenschaften“ im Kontextmenü eines Körpers: für die Auswahl, wenn er dazugehört, sonst
@@ -1069,6 +1079,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
         for folder in Folder::ALL {
             if (folder == Folder::Construction && !has_planes(state))
                 || (folder == Folder::Canvases && !state.has_canvases())
+                || (folder == Folder::Analysis && state.document.materials().analyses.is_empty())
             {
                 continue;
             }
@@ -1104,6 +1115,9 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
                 }
                 Folder::Canvases => {
                     ui.add_enabled_ui(!read_only, |ui| canvases(ui, state, &mut action));
+                }
+                Folder::Analysis => {
+                    ui.add_enabled_ui(!read_only, |ui| analyses(ui, state, &mut action));
                 }
                 Folder::Construction => {
                     ui.add_enabled_ui(!read_only, |ui| construction(ui, state, &mut action));
@@ -1152,16 +1166,19 @@ enum TreePrompt {
     DimensionDelete,
     /// Umbenennen einer Skizzengruppe (Skizzen 11b).
     GroupRename,
+    /// Umbenennen einer Schwerpunkt-Analyse (10b).
+    AnalysisRename,
 }
 
 impl TreePrompt {
-    const ALL: [TreePrompt; 6] = [
+    const ALL: [TreePrompt; 7] = [
         TreePrompt::Rename,
         TreePrompt::Delete,
         TreePrompt::DrawingRename,
         TreePrompt::DrawingDelete,
         TreePrompt::DimensionDelete,
         TreePrompt::GroupRename,
+        TreePrompt::AnalysisRename,
     ];
 
     fn is_open(self, state: &AppState) -> bool {
@@ -1172,6 +1189,7 @@ impl TreePrompt {
             TreePrompt::DrawingDelete => state.pending_delete_drawing.is_some(),
             TreePrompt::DimensionDelete => state.pending_delete_dimension.is_some(),
             TreePrompt::GroupRename => state.group_rename_draft.is_some(),
+            TreePrompt::AnalysisRename => state.analysis_rename_draft.is_some(),
         }
     }
 
@@ -1183,12 +1201,13 @@ impl TreePrompt {
             TreePrompt::DrawingDelete => crate::drawing_browser::delete_window(ctx, state),
             TreePrompt::DimensionDelete => crate::dimension_browser::windows(ctx, state),
             TreePrompt::GroupRename => group_rename_window(ctx, state),
+            TreePrompt::AnalysisRename => analysis_rename_window(ctx, state),
         }
     }
 }
 
 /// Welche Rückfragen gerade offen sind (Reihenfolge wie [`TreePrompt::ALL`]).
-type PromptSet = [bool; 6];
+type PromptSet = [bool; 7];
 
 fn open_prompts(state: &AppState) -> PromptSet {
     TreePrompt::ALL.map(|p| p.is_open(state))
@@ -2185,6 +2204,92 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
     }
 }
 
+/// Ordner „Analyse“ (Schwerpunkt, 10b): je Analyse eine Zeile mit Auge, Warnsymbol bei leerer
+/// Körperliste und Kontextmenü („Bearbeiten“, „Umbenennen“, „Löschen“). Doppelklick bearbeitet.
+fn analyses(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
+    let weak = ui.visuals().weak_text_color();
+    let rows: Vec<(u32, String, bool)> = state
+        .document
+        .materials()
+        .analyses
+        .iter()
+        .map(|a| (a.id, a.name.clone(), a.visible))
+        .collect();
+    let chosen = state.selected_analysis_id();
+    let dark = ui.visuals().dark_mode;
+    for (id, name, visible) in rows {
+        let warn = crate::center_of_mass::has_warning(state, id);
+        let color = if warn {
+            Some(error_color(dark))
+        } else if !visible {
+            Some(weak)
+        } else {
+            None
+        };
+        let resp = row_lead(
+            ui,
+            0.0,
+            EYE_W,
+            chosen == Some(id),
+            &name,
+            color,
+            None,
+            None,
+            |p, rect, c| {
+                if warn {
+                    paint_source(p, rect, IconSource::Font(Icon::Warning), c);
+                } else {
+                    crate::center_of_mass::paint_row_glyph(p, rect, dark);
+                }
+            },
+        );
+        let hint = if warn {
+            crate::center_of_mass::row_hint(state, id)
+        } else {
+            format!(
+                "{}\n{}",
+                crate::center_of_mass::row_hint(state, id),
+                tr!("tree-analysis-hint")
+            )
+        };
+        let resp = resp.on_hover_text(hint);
+        let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
+        let eye = (!visible, !visible);
+        if eye_button(ui, resp.rect, ("eye-analysis", id), &name, eye, texts) {
+            *action = Some(Action::ToggleAnalysis(id));
+        }
+        if resp.double_clicked() {
+            *action = Some(Action::EditAnalysis(id));
+        } else if resp.clicked() {
+            *action = Some(Action::SelectAnalysis(id));
+        }
+        resp.context_menu(|ui| {
+            let text = if visible {
+                tr!("tree-hide-item")
+            } else {
+                tr!("tree-show-item")
+            };
+            if ui.button(text).clicked() {
+                *action = Some(Action::ToggleAnalysis(id));
+                ui.close();
+            }
+            if ui.button(tr!("tree-edit")).clicked() {
+                *action = Some(Action::EditAnalysis(id));
+                ui.close();
+            }
+            if ui.button(tr!("tree-rename")).clicked() {
+                *action = Some(Action::RenameAnalysis(id));
+                ui.close();
+            }
+            ui.separator();
+            if ui.button(tr!("tree-delete")).clicked() {
+                *action = Some(Action::DeleteAnalysis(id));
+                ui.close();
+            }
+        });
+    }
+}
+
 /// Ordner „Leinwände“ (Skizzen 9): je Leinwand eine Zeile mit Auge, Status und Kontextmenü
 /// („Leinwand bearbeiten“, „Kalibrieren“, „Umbenennen“, „Löschen“). Doppelklick bearbeitet.
 fn canvases(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
@@ -2339,6 +2444,48 @@ fn run(state: &mut AppState, action: Action) {
         }
         Action::SaveAsDxf(id) => {
             state.open_sketch_dxf(id);
+        }
+        // Offenes Befehlsfenster „Schwerpunkt“: Klicks auf Körper füllen sein Feld.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(_, j) if state.com_pick.is_some() => {
+            if let Some(p) = state.com_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
+        Action::SelectAnalysis(id) => state.select_analysis(id),
+        Action::ToggleAnalysis(id) => {
+            let on = state
+                .document
+                .materials()
+                .analyses
+                .iter()
+                .find(|a| a.id == id)
+                .map(|a| !a.visible);
+            if let Some(on) = on {
+                state.document.set_analysis_visible(id, on);
+            }
+        }
+        Action::EditAnalysis(id) => state.com_edit_request = Some(id),
+        Action::RenameAnalysis(id) => {
+            let name = state
+                .document
+                .materials()
+                .analyses
+                .iter()
+                .find(|a| a.id == id)
+                .map(|a| a.name.clone());
+            if let Some(name) = name {
+                state.analysis_rename_draft = Some((id, name));
+            }
+        }
+        Action::DeleteAnalysis(id) => {
+            state.document.delete_analysis(id);
+            if state
+                .analysis_rename_draft
+                .as_ref()
+                .is_some_and(|d| d.0 == id)
+            {
+                state.analysis_rename_draft = None;
+            }
         }
         Action::AssignMaterial(j, m) => crate::material_dialog::assign_to_body(state, j, &m),
         Action::DefaultMaterial(m) => state.document.set_default_material(&m),
@@ -2573,6 +2720,42 @@ fn group_rename_window(ctx: &egui::Context, state: &mut AppState) {
         let _ = apply_group_rename(state);
     } else if cancel || !open {
         state.group_rename_draft = None;
+    }
+}
+
+/// Kleines Fenster „Umbenennen“ einer Schwerpunkt-Analyse mit Textfeld (10b). Ein leerer Name
+/// ändert nichts.
+fn analysis_rename_window(ctx: &egui::Context, state: &mut AppState) {
+    let field = egui::Id::unique("planora-tree-analysis-rename-field");
+    let Some((_, name)) = state.analysis_rename_draft.as_mut() else {
+        crate::dialog::forget_name_field(ctx, field);
+        return;
+    };
+    let (mut apply, mut cancel) = (false, false);
+    let mut open = true;
+    Dialog::new(tr!("tree-rename"), DialogSize::Prompt)
+        .dock_key("tree_analysis_rename")
+        .open(&mut open)
+        .show(ctx, |ui| {
+            if crate::dialog::name_field(ui, field, name) {
+                apply = true;
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr!("tree-apply")).clicked() {
+                    apply = true;
+                }
+                if ui.button(tr!("common-cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if apply {
+        if let Some((id, name)) = state.analysis_rename_draft.take() {
+            state.document.rename_analysis(id, name);
+        }
+    } else if cancel || !open {
+        state.analysis_rename_draft = None;
     }
 }
 

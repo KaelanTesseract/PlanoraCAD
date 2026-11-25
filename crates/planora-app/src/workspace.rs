@@ -129,6 +129,9 @@ pub struct DocTab {
     /// Fenster „Eigenschaften“ (Rechtsklick auf Körper, 10b). Wie „Physisches Material“ kein
     /// Befehl: Es sperrt Rückgängig nicht und bleibt über Sprünge offen (rechnet neu).
     pub properties_dialog: Option<crate::properties_dialog::PropertiesDialog>,
+    /// Befehlsfenster „Schwerpunkt“ (Prüfen, 10b): wählt Körper in Ansicht und Browser, solange es
+    /// offen ist ([`crate::state::AppState::com_pick`]).
+    pub com_dialog: Option<crate::center_of_mass::CenterOfMassDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -190,6 +193,7 @@ impl DocTab {
             measure_dialog: None,
             material_dialog: None,
             properties_dialog: None,
+            com_dialog: None,
             name,
             path: None,
             store: None,
@@ -890,6 +894,7 @@ impl DocTab {
         self.close_dialogs();
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
         self.measure_dialog = None;
+        self.com_dialog = None;
         self.reload_parameter_dialog();
     }
 

@@ -360,6 +360,22 @@ pub struct AppState {
     pub properties_request: Option<Vec<usize>>,
     /// Masseneigenschaften je Körper, Genauigkeit und Stand, im Hintergrund gerechnet (10b).
     pub mass_cache: crate::mass_cache::MassCache,
+    /// Ergebnis je Schwerpunkt-Analyse (Kennung), je Bild von [`crate::center_of_mass::update`]
+    /// aus dem `mass_cache` und dem Material gerechnet (10b, Task 6).
+    pub com_view: std::collections::BTreeMap<u32, crate::center_of_mass::ComView>,
+    /// Zählt jede Änderung an `com_view` (Messen rechnet die Auswahl dann neu).
+    pub com_version: u64,
+    /// Gewählte Schwerpunkt-Analyse (Klick auf das Symbol oder die Zeile im Ordner „Analyse“);
+    /// gelesen über [`AppState::selected_analysis_id`].
+    selected_analysis: Option<u32>,
+    /// Offenes Befehlsfenster „Schwerpunkt“: Klicks auf Körper in Ansicht und Browser füllen
+    /// dessen Feld „Körper“ statt zu wählen.
+    pub com_pick: Option<crate::center_of_mass::ComPick>,
+    /// Wunsch aus dem Browser, das Fenster „Schwerpunkt“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub com_edit_request: Option<u32>,
+    /// Fenster „Umbenennen“ einer Analyse: Kennung und Entwurf des Namens.
+    pub analysis_rename_draft: Option<(u32, String)>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
     /// dem Fenster „Verrunden“/„Fase“ gegenseitig aus.
     pub pending_pick: Option<PendingPick>,
@@ -1004,6 +1020,12 @@ impl AppState {
             body_pick_menu: None,
             properties_request: None,
             mass_cache: crate::mass_cache::MassCache::default(),
+            com_view: std::collections::BTreeMap::new(),
+            com_version: 0,
+            selected_analysis: None,
+            com_pick: None,
+            com_edit_request: None,
+            analysis_rename_draft: None,
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,
@@ -1591,6 +1613,10 @@ impl AppState {
             Folder::Sketches => v.folders.sketches,
             Folder::Construction => v.folders.planes,
             Folder::Canvases => v.folders.canvases,
+            Folder::Analysis => {
+                let list = &self.document.materials().analyses;
+                !list.is_empty() && list.iter().all(|a| !a.visible)
+            }
             Folder::Origin => v.origin_planes == [false; 3],
             Folder::Drawings => false,
         }
@@ -1607,6 +1633,12 @@ impl AppState {
             Folder::Sketches => v.folders.sketches = !v.folders.sketches,
             Folder::Construction => v.folders.planes = !v.folders.planes,
             Folder::Canvases => v.folders.canvases = !v.folders.canvases,
+            // Das Auge am Ordner blendet alle Analysen aus (oder, sind alle aus, wieder ein).
+            Folder::Analysis => {
+                let hide = !self.is_folder_hidden(Folder::Analysis);
+                self.document.set_all_analyses_visible(!hide);
+                return;
+            }
             Folder::Origin => v.origin_planes = [v.origin_planes == [false; 3]; 3],
             Folder::Drawings => return,
         }
@@ -1657,6 +1689,31 @@ impl AppState {
         self.selected_body = None;
         self.drawing_ui.selected_drawing = None;
         self.selected_origin = Some(p);
+    }
+
+    /// Wählt die Schwerpunkt-Analyse `id` (Klick auf das Symbol oder im Ordner „Analyse“). Alles
+    /// andere ist danach nicht mehr gewählt.
+    pub fn select_analysis(&mut self, id: u32) {
+        self.set_selection(None);
+        self.selected_feature = None;
+        self.selected_body = None;
+        self.drawing_ui.selected_drawing = None;
+        self.selected_analysis = Some(id);
+    }
+
+    /// Die gewählte Analyse, wenn es sie gibt; jede andere Wahl hat Vorrang.
+    pub fn selected_analysis_id(&self) -> Option<u32> {
+        self.selected_analysis.filter(|id| {
+            self.selection.is_none()
+                && self.selected_feature.is_none()
+                && self.selected_body.is_none()
+                && self
+                    .document
+                    .materials()
+                    .analyses
+                    .iter()
+                    .any(|a| a.id == *id)
+        })
     }
 
     /// Die gewählte Grundebene; jede andere Wahl hat Vorrang.
@@ -2630,6 +2687,7 @@ impl AppState {
 
     pub fn set_selection(&mut self, selection: Option<Pick>) {
         self.selected_origin = None;
+        self.selected_analysis = None;
         // Ein einfacher Klick (oder Aufheben) beendet die Mehrfachauswahl (R4).
         self.clear_body_selection_list();
         // Jede Wahl in der Ansicht (auch ihr Aufheben) verdrängt die Skizzengruppe (Skizzen 11b);

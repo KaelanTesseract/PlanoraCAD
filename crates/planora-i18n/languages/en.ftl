@@ -4376,3 +4376,25 @@ properties-copy = Copy to Clipboard
 properties-ok = OK
 properties-not-saved = The accuracy could not be saved to config.json; it applies until you quit.
 properties-pick-body = Select a body first (Ctrl+click selects several).
+
+## Center of Mass command and Analysis folder (10b, task 6)
+menu-inspect-center-of-mass = Center of Mass …
+action-center-of-mass = Center of Mass
+analysis-center-of-mass-name = Center of Mass{ $n }
+analysis-title = Center of Mass
+analysis-bodies = Bodies
+analysis-pick-bodies = Click bodies in the view or in the browser.
+analysis-remove = Remove
+analysis-ok = OK
+analysis-body-gone = (body no longer exists)
+analysis-no-bodies = No bodies left
+tree-folder-analysis = Analysis
+tree-analysis-hint = Center of mass analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
+props-analysis-coords = Coordinates (world)
+props-total-mass = Total mass
+measure-target-center-of-mass = Center of mass
+undo-analysis-add = Create Center of Mass
+undo-analysis-edit = Edit Center of Mass
+undo-analysis-rename = Rename Analysis
+undo-analysis-visible = Show or hide Analysis
+undo-analysis-delete = Delete Analysis

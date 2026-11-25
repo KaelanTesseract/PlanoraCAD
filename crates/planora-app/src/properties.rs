@@ -117,8 +117,42 @@ pub fn show_content(ui: &mut egui::Ui, state: &mut AppState) {
         feature(ui, state, id);
     } else if let Some(p) = state.selected_origin_plane() {
         ui.label(crate::browser::origin_plane_name(p));
+    } else if let Some(id) = state.selected_analysis_id() {
+        analysis(ui, state, id);
     } else {
         ui.weak(tr!("props-nothing-selected"));
+    }
+}
+
+/// Schwerpunkt-Analyse (10b): Name, Koordinaten in der Welt und Gesamtmasse; „rechnet …“,
+/// solange die Rechnung läuft, sonst der Grund, warum es keinen Wert gibt.
+fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
+    use crate::center_of_mass::{ComStatus, analysis_name, coords_text, mass_text};
+    use crate::properties_dialog::{computing, dash};
+    row(
+        ui,
+        &tr!("props-name"),
+        theme::value(analysis_name(state, id)),
+    );
+    let view = state.com_view.get(&id);
+    let (coords, mass) = match view {
+        None => (computing(), computing()),
+        Some(v) => match &v.status {
+            ComStatus::Ready => (v.point.map_or_else(dash, coords_text), mass_text(v)),
+            ComStatus::Pending => (computing(), computing()),
+            ComStatus::NoBodies | ComStatus::Unavailable(_) => (dash(), dash()),
+        },
+    };
+    row(ui, &tr!("props-analysis-coords"), theme::value(coords));
+    row(ui, &tr!("props-total-mass"), theme::value(mass));
+    match view.map(|v| &v.status) {
+        Some(ComStatus::NoBodies) => {
+            ui.weak(tr!("analysis-no-bodies"));
+        }
+        Some(ComStatus::Unavailable(why)) => {
+            ui.weak(why);
+        }
+        _ => {}
     }
 }
 

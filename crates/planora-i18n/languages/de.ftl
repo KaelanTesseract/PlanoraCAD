@@ -4360,3 +4360,25 @@ properties-copy = In Zwischenablage
 properties-ok = OK
 properties-not-saved = Die Genauigkeit konnte nicht in config.json gespeichert werden; sie gilt bis zum Beenden.
 properties-pick-body = Erst einen Körper wählen (Strg-Klick wählt mehrere).
+
+## Befehl „Schwerpunkt“ und Ordner „Analyse“ (10b, Task 6)
+menu-inspect-center-of-mass = Schwerpunkt …
+action-center-of-mass = Schwerpunkt
+analysis-center-of-mass-name = Schwerpunkt{ $n }
+analysis-title = Schwerpunkt
+analysis-bodies = Körper
+analysis-pick-bodies = Körper in der Ansicht oder im Browser anklicken.
+analysis-remove = Entfernen
+analysis-ok = OK
+analysis-body-gone = (Körper nicht mehr vorhanden)
+analysis-no-bodies = Keine Körper mehr vorhanden
+tree-folder-analysis = Analyse
+tree-analysis-hint = Schwerpunkt-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
+props-analysis-coords = Koordinaten (Welt)
+props-total-mass = Gesamtmasse
+measure-target-center-of-mass = Schwerpunkt
+undo-analysis-add = Schwerpunkt anlegen
+undo-analysis-edit = Schwerpunkt bearbeiten
+undo-analysis-rename = Analyse umbenennen
+undo-analysis-visible = Analyse ein- oder ausblenden
+undo-analysis-delete = Analyse löschen

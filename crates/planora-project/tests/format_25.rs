@@ -173,6 +173,78 @@ fn analyses_require_25() {
     );
 }
 
+/// Eine Analyse allein (kein Material, kein Standard) verlangt Format 25; ohne Analyse bleibt das
+/// Dokument im alten Format (Task 6, über die Setter des Dokuments).
+#[test]
+fn analysis_alone_requires_25() {
+    let (mut d, keys) = document();
+    assert_ne!(required_format(&d.snapshot()), 25);
+    let id = d.add_center_of_mass(vec![keys[0], keys[1]]);
+    assert_eq!(id, 1);
+    let s = d.snapshot();
+    assert!(s.materials.assigned.is_empty() && s.materials.default.is_none());
+    assert_eq!(required_format(&s), 25);
+    let text = encode_version(&s).unwrap();
+    assert_eq!(format_of(&text), 25);
+    // Alle Analysen gelöscht: der vergebene Zähler hält das Format 25 (Kennung nie wieder).
+    d.delete_analysis(id);
+    assert_eq!(required_format(&d.snapshot()), 25);
+}
+
+/// Speichern und Laden erhalten Name, Körper, Auge und den Zähler; die nächste Analyse bekommt
+/// eine neue Kennung und den nächsten Namen.
+#[test]
+fn center_of_mass_roundtrip_keeps_name_bodies_eye_and_counter() {
+    let (mut d, keys) = document();
+    let a = d.add_center_of_mass(vec![keys[0]]);
+    let b = d.add_center_of_mass(vec![keys[0], keys[1], keys[1]]);
+    assert_eq!((a, b), (1, 2));
+    d.rename_analysis(a, "Mein Punkt".into());
+    d.set_analysis_visible(b, false);
+    d.edit_center_of_mass(a, vec![keys[1]]);
+    let analyses = &d.materials().analyses;
+    assert_eq!(analyses[0].name, "Mein Punkt");
+    assert_eq!(analyses[1].name, "Schwerpunkt2");
+    assert_eq!(analyses[1].bodies, vec![keys[0], keys[1]], "ohne Doppelte");
+    let text = encode_version(&d.snapshot()).unwrap();
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(back.materials, d.snapshot().materials);
+    assert_eq!(
+        encode_version(&back).unwrap(),
+        text,
+        "zweiter Lauf bytegleich"
+    );
+    let mut loaded = Document::from_snapshot(back, 0.05).unwrap();
+    assert_eq!(loaded.materials().analyses[0].bodies, vec![keys[1]]);
+    assert!(!loaded.materials().analyses[1].visible);
+    // Gelöscht und neu: Kennung 3, nicht wieder 2.
+    loaded.delete_analysis(2);
+    assert_eq!(loaded.add_center_of_mass(vec![keys[0]]), 3);
+    assert_eq!(loaded.materials().analyses[1].name, "Schwerpunkt3");
+}
+
+/// Jede Änderung ist genau ein Schritt (ein Zählerstand mehr), eine Nichtänderung keiner.
+#[test]
+fn analysis_setters_count_one_step_each() {
+    let (mut d, keys) = document();
+    let n0 = d.edit_count();
+    let m0 = d.model_edit_count();
+    let id = d.add_center_of_mass(vec![keys[0]]);
+    assert_eq!(d.edit_count(), n0 + 1);
+    d.edit_center_of_mass(id, vec![keys[0]]);
+    d.rename_analysis(id, "  ".into());
+    d.set_analysis_visible(id, true);
+    d.delete_analysis(99);
+    d.set_all_analyses_visible(true);
+    assert_eq!(d.edit_count(), n0 + 1, "nichts geändert");
+    d.set_analysis_visible(id, false);
+    d.rename_analysis(id, "X".into());
+    d.edit_center_of_mass(id, vec![]);
+    d.delete_analysis(id);
+    assert_eq!(d.edit_count(), n0 + 5);
+    assert_eq!(d.model_edit_count(), m0, "kein Neuaufbau");
+}
+
 #[test]
 fn roundtrip_materials_and_default() {
     let (mut d, keys) = document();

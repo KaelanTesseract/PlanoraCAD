@@ -51,6 +51,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "material_edit",
     // Rechtsklick auf Körper → Eigenschaften (10b)
     "properties",
+    // Prüfen → Schwerpunkt (10b)
+    "center_of_mass",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",
@@ -69,6 +71,7 @@ pub const DIALOG_KEYS: &[&str] = &[
     "sketch_dxf",
     // Skizzengruppe umbenennen (Skizzen 11b)
     "tree_group_rename",
+    "tree_analysis_rename",
     // Baum und Zeichnung
     "tree_rename",
     "tree_delete",

@@ -142,6 +142,9 @@ action_table! {
     /// Fusion „Eigenschaften“: Masse, Volumen, Trägheit … der gewählten Körper; ohne
     /// Vorgabetaste wie in Fusion, belegbar. Auch in alten Versionen (ändert nichts).
     Properties, "pruefen.eigenschaften", "action-properties", All, [];
+    /// Fusion „Schwerpunkt“ (Prüfen): legt eine Analyse für die gewählten Körper an; ohne
+    /// Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung ohne Wirkung.
+    CenterOfMass, "pruefen.schwerpunkt", "action-center-of-mass", All, [];
     /// Fusion „Skizzenebene neu festlegen“ für die gewählte Skizze (sonst ein Hinweis); ohne
     /// Vorgabetaste wie in Fusion, belegbar.
     SketchRedefinePlane, "skizze.ebene_neu", "action-sketch-redefine-plane", Model, [];
