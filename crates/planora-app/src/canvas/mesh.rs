@@ -497,10 +497,12 @@ pub fn paint(
         };
         if !m.mesh.is_empty() {
             let tst = x.to_tst(rect, m.origin, m.built_px_per_mm);
-            // Der Ausschnitt gilt vor der Umrechnung in den Koordinaten des Netzes.
-            let at: ShapeIdx = painter
-                .with_clip_rect(tst.inverse() * rect)
-                .add(Shape::mesh(m.mesh.clone()));
+            // Der Ausschnitt (Bildschirm: Ausschnitt des Painters geschnitten mit `rect`) gilt vor
+            // der Umrechnung in den Koordinaten des Netzes. `set_clip_rect` schneidet nicht mit
+            // dem alten Ausschnitt, anders als `with_clip_rect`.
+            let mut mp = painter.clone();
+            mp.set_clip_rect(tst.inverse() * painter.clip_rect().intersect(rect));
+            let at: ShapeIdx = mp.add(Shape::mesh(m.mesh.clone()));
             painter.ctx().graphics_mut(|g| {
                 g.entry(painter.layer_id()).transform_after_rounding_range(
                     at,

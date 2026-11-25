@@ -456,3 +456,47 @@ fn paint_order_follows_layers_text_above_its_mesh_overlay_last() {
         .unwrap();
     assert!((at.transform_after_tessellation.scaling - 1.0).abs() < 1e-6);
 }
+
+#[test]
+fn mesh_clip_is_screen_clip_and_transform_matches_the_view() {
+    use egui::epaint::Shape;
+    use egui::{Rect, vec2};
+    use planora_app::canvas::mesh::paint;
+    use planora_app::canvas::xform::CanvasXform;
+    let s = two_line_store();
+    let c = LayerCache::build(&s, 4.0);
+    // Maßstab anders als beim Bauen: Skalierung 2, Verschiebung zum Weltpunkt der Ebene.
+    let x = CanvasXform {
+        px_per_mm: 8.0,
+        center_mm: [1.0, 2.0],
+        fit_pending: false,
+    };
+    let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    let screen_clip = Rect::from_min_max(pos2(100.0, 150.0), pos2(500.0, 400.0));
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let painter = ui.painter().with_clip_rect(screen_clip);
+        paint(&painter, &c, &s, &x, rect, &|_| None);
+    });
+    out.textures_delta.clear();
+    let m = c.get("a").unwrap();
+    let cs = out
+        .shapes
+        .iter()
+        .find(|cs| matches!(&cs.shape, Shape::Mesh(sh) if sh.vertices.first().is_some_and(|v| v.color.r() == 255 && v.color.g() == 0)))
+        .unwrap();
+    let want = screen_clip.intersect(rect);
+    let got = cs.clip_rect;
+    for (a, b) in [
+        (got.min.x, want.min.x),
+        (got.min.y, want.min.y),
+        (got.max.x, want.max.x),
+        (got.max.y, want.max.y),
+    ] {
+        assert!((a - b).abs() < 0.01, "{got:?} gegen {want:?}");
+    }
+    let t = cs.transform_after_tessellation;
+    assert!((t.scaling - 2.0).abs() < 1e-6, "{}", t.scaling);
+    let o = x.to_screen(rect, m.origin);
+    assert!((t.translation.x - o.x).abs() < 0.01 && (t.translation.y - o.y).abs() < 0.01);
+}
