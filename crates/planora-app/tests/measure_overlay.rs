@@ -10,11 +10,13 @@ use planora_app::commands;
 use planora_app::keymap::Action;
 use planora_app::measure_dialog::{self, MeasureDialog};
 use planora_app::measure_overlay::{axis_color, labels_of, line_color, snap_marks, strokes_of};
-use planora_app::measure_target::MeasureTarget;
-use planora_app::state::AppState;
+use planora_app::measure_target::{MeasureFilter, MeasureTarget, SketchSource};
+use planora_app::state::{AppState, IncludePick, StandardPlane};
 use planora_app::viewport;
 use planora_app::workspace::Workspace;
-use planora_math::DVec3;
+use planora_feature::SketchPlane;
+use planora_feature::planes::{PlaneBase, PlaneDef};
+use planora_math::{DVec2, DVec3};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_render::StrokeVertex;
@@ -33,6 +35,11 @@ fn temp_config(prefix: &str) -> std::path::PathBuf {
 
 /// Würfel 10 bei x = 0 und der zweite bei x = 25, um `shift` in y und z verschoben.
 fn rig(prefix: &str, shift: DVec3) -> Rig {
+    rig_with(prefix, shift, |_| {})
+}
+
+/// Wie [`rig`], `extra` legt vor dem Öffnen des Fensters noch etwas an.
+fn rig_with(prefix: &str, shift: DVec3, extra: impl FnOnce(&mut AppState)) -> Rig {
     let root = common::temp_root(prefix);
     let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
     ws.config_path = temp_config(prefix);
@@ -53,6 +60,7 @@ fn rig(prefix: &str, shift: DVec3) -> Rig {
         ..planora_render::OrbitCamera::default()
     };
     tab.state.camera.set_viewport(VIEW.x, VIEW.y);
+    extra(&mut tab.state);
     commands::run_action(&mut ws, Action::Measure);
     let ctx = egui::Context::default();
     ctx.set_fonts(planora_app::fonts::definitions());
@@ -518,4 +526,172 @@ fn labels_stay_inside_the_viewport() {
     for r in v {
         assert!(SCREEN.contains_rect(r), "{r:?} liegt außerhalb");
     }
+}
+
+/// Nur das Fenster (ohne Ansicht), mit `hover` als Ziel unter dem Zeiger.
+fn dialog_frame(r: &mut Rig, hover: Option<MeasureTarget>) {
+    if let Some(p) = r.state().measure_pick.as_mut() {
+        p.hover = hover;
+    }
+    r.time += 0.05;
+    let raw = egui::RawInput {
+        screen_rect: Some(SCREEN),
+        time: Some(r.time),
+        ..Default::default()
+    };
+    let ws = &mut r.ws;
+    let out = r
+        .ctx
+        .run_ui(raw, |ui| measure_dialog::show_in_ws(ui.ctx(), ws));
+    out.drop_without_applying_deltas();
+}
+
+fn hover_paths(r: &mut Rig) -> Vec<Vec<DVec3>> {
+    r.state()
+        .measure_view
+        .as_ref()
+        .expect("Anzeige")
+        .hover_paths
+        .to_vec()
+}
+
+fn choose(r: &mut Rig, t: MeasureTarget) {
+    let tab = r.ws.active_tab_mut();
+    tab.measure_dialog
+        .as_mut()
+        .expect("offen")
+        .choose(&tab.state, t);
+}
+
+/// Körper, Konstruktionsebenen und Profile werden unter dem Zeiger und nach dem Wählen
+/// hervorgehoben (Spec §7 „Auswahl 1 und 2 hervorgehoben“, §12.1 „alles andere als
+/// Überlagerung“): exakte Körper über die Szene (alle Flächen markiert) bzw. ihre Kanten,
+/// Netz-Körper als Hüllquader, Ebenen als Rechteck, Profile über ihre Schleifen.
+#[test]
+fn body_plane_and_profile_are_highlighted_on_hover_and_selection() {
+    let mut plane = None;
+    let mut sketch = None;
+    let mut r = rig_with("planora-messen-anz-koerper", DVec3::ZERO, |s| {
+        plane = Some(
+            s.add_plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: -20.0,
+            })
+            .unwrap(),
+        );
+        let id = s
+            .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+            .unwrap();
+        s.open_sketch(id).unwrap();
+        s.session_sketch_mut()
+            .unwrap()
+            .1
+            .add_rectangle(DVec2::new(-30.0, -20.0), DVec2::new(-20.0, -14.0))
+            .unwrap();
+        s.close_sketch();
+        sketch = Some(id);
+    });
+    let (plane, sketch) = (plane.unwrap(), sketch.unwrap());
+    r.frame(vec![]);
+
+    // Körperfilter: Überfahren zeichnet die Kanten des Körpers in der Überfahrfarbe.
+    r.ws.active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .filter = MeasureFilter::Body;
+    let at = r.screen(DVec3::new(5.0, 5.0, 10.0));
+    r.frame(vec![Event::PointerMoved(at)]);
+    r.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(
+        r.state().measure_pick.and_then(|p| p.hover),
+        Some(MeasureTarget::Body(0))
+    );
+    let hover_col = r.state().palette().edge_hover;
+    assert!(
+        !corners(&r.strokes(), hover_col).is_empty(),
+        "Körper unter dem Zeiger hervorgehoben"
+    );
+    // Gewählt: alle Flächen des Körpers markiert.
+    r.click(at);
+    assert_eq!(r.dialog().sel[0], Some(MeasureTarget::Body(0)));
+    let faces = r.state().bodies[0].solid.faces.len();
+    let marked = r
+        .state()
+        .dialog_marks
+        .iter()
+        .filter(|m| matches!(m, IncludePick::Face(0, _)))
+        .count();
+    assert_eq!(marked, faces, "alle Flächen des Körpers markiert");
+
+    // Ebene unter dem Zeiger und gewählt: ihr Rechteck als geschlossener Umriss.
+    let rect = r.state().plane_rect(plane).expect("Ebene");
+    dialog_frame(&mut r, Some(MeasureTarget::Plane(plane)));
+    let paths = hover_paths(&mut r);
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    assert_eq!(paths[0].len(), 5, "geschlossenes Rechteck");
+    for c in rect.corners() {
+        assert!(paths[0].iter().any(|p| p.distance(c) < 1e-9), "Ecke {c}");
+    }
+    choose(&mut r, MeasureTarget::Plane(plane));
+    dialog_frame(&mut r, None);
+    assert!(
+        hover_paths(&mut r).is_empty(),
+        "nichts mehr unter dem Zeiger"
+    );
+    let view = r.state().measure_view.clone().unwrap();
+    assert_eq!(view.sel[1], Some(MeasureTarget::Plane(plane)));
+    assert_eq!(view.paths[1].len(), 1, "Ebene gewählt: Umriss");
+
+    // Profil unter dem Zeiger: seine Schleife (vier Strecken).
+    let profile = MeasureTarget::SketchProfile {
+        sketch: SketchSource::Finished(sketch),
+        profile: 0,
+    };
+    dialog_frame(&mut r, Some(profile));
+    let paths = hover_paths(&mut r);
+    assert_eq!(paths.len(), 4, "{paths:?}");
+    assert!(
+        paths
+            .iter()
+            .flatten()
+            .all(|p| p.z.abs() < 1e-9 && (-30.0 - 1e-9..=-20.0 + 1e-9).contains(&p.x))
+    );
+}
+
+/// Ein Netz-Körper unter dem Zeiger und gewählt: sein Hüllquader (zwölf Kanten).
+#[test]
+fn mesh_body_is_outlined_by_its_box() {
+    let mut r = rig_with("planora-messen-anz-netz", DVec3::ZERO, |s| {
+        let positions = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        let indices = vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
+        s.import_mesh(
+            "Tetra",
+            std::sync::Arc::new(planora_exchange::ExchangeMesh { positions, indices }),
+            10.0,
+        )
+        .unwrap();
+    });
+    let mesh = r
+        .state()
+        .bodies
+        .iter()
+        .position(|b| b.kind == planora_app::state::BodyKind::Mesh)
+        .unwrap();
+    let (lo, hi) = r.state().bodies[mesh].bounds;
+    dialog_frame(&mut r, Some(MeasureTarget::Body(mesh)));
+    let paths = hover_paths(&mut r);
+    assert_eq!(paths.len(), 12, "{paths:?}");
+    for p in paths.iter().flatten() {
+        assert!(p.cmpge(lo - 1e-9).all() && p.cmple(hi + 1e-9).all(), "{p}");
+    }
+    choose(&mut r, MeasureTarget::Body(mesh));
+    dialog_frame(&mut r, None);
+    let view = r.state().measure_view.clone().unwrap();
+    assert_eq!(view.paths[0].len(), 12, "gewählt: Hüllquader");
 }

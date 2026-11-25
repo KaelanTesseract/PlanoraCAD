@@ -9,9 +9,9 @@
 
 use crate::measure_dialog::{MeasureResult, ValueId};
 use crate::measure_format::{SecondaryUnit, value_text};
-use crate::measure_target::{MeasureTarget, SnapKind, snap_points};
+use crate::measure_target::{MeasureTarget, SketchSource, SnapKind, snap_points, to_element};
 use crate::sketch_view::stroke_rgba;
-use crate::state::AppState;
+use crate::state::{AppState, BodyKind};
 use crate::theme::sketch_colors;
 use egui::{Color32, FontId, Pos2, Rect, Shape, Stroke, vec2};
 use planora_kernel::Curve;
@@ -58,6 +58,9 @@ pub struct MeasureView {
     pub hovered: Option<(usize, ValueId)>,
     /// Umrisse der gewählten Elemente.
     pub paths: [Arc<Vec<Vec<DVec3>>>; 2],
+    /// Umriss dessen, was ein Klick wählen würde, wenn die Szene es nicht selbst hervorhebt
+    /// (Körper, Ebene, Profil, Kurve einer fertigen Skizze; Spec §12.1).
+    pub hover_paths: Arc<Vec<Vec<DVec3>>>,
     pub arc: Option<ArcMark>,
 }
 
@@ -76,8 +79,8 @@ fn sample(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
 }
 
 /// Umriss eines Elements als Linienzüge in Weltkoordinaten: Kante und Skizzenkurve je einer, eine
-/// Fläche alle ihre Randkanten, ein Profil seine Schleifen. Punkte, Körper und Ebenen haben keinen
-/// (der Körper ist über die Szene hervorgehoben).
+/// Fläche alle ihre Randkanten, ein Profil seine Schleifen. Punkte, Körper und Ebenen haben hier
+/// keinen (siehe [`target_paths`]).
 pub fn element_paths(e: &Element) -> Vec<Vec<DVec3>> {
     match e {
         Element::Edge { solid, edge } => {
@@ -105,6 +108,75 @@ pub fn element_paths(e: &Element) -> Vec<Vec<DVec3>> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Die zwölf Kanten eines achsparallelen Quaders.
+fn box_paths((lo, hi): (DVec3, DVec3)) -> Vec<Vec<DVec3>> {
+    let c = |i: usize| {
+        DVec3::new(
+            if i & 1 == 0 { lo.x } else { hi.x },
+            if i & 2 == 0 { lo.y } else { hi.y },
+            if i & 4 == 0 { lo.z } else { hi.z },
+        )
+    };
+    let mut out = Vec::with_capacity(12);
+    for i in 0..8 {
+        for bit in [1, 2, 4] {
+            if i & bit == 0 {
+                out.push(vec![c(i), c(i | bit)]);
+            }
+        }
+    }
+    out
+}
+
+/// Umriss einer Messauswahl im jetzigen Stand: exakter Körper über die Kantenlinien seines
+/// Netzes, Netz-Körper als Hüllquader, Ebene als Rechteck, alles andere aus seinem Element
+/// ([`element_paths`]).
+pub fn target_paths(state: &AppState, t: &MeasureTarget) -> Vec<Vec<DVec3>> {
+    match *t {
+        MeasureTarget::Body(i) => match state.bodies.get(i) {
+            Some(b) if b.kind == BodyKind::Mesh => box_paths(b.bounds),
+            Some(b) => b.mesh.edge_lines.iter().map(|l| l.points.clone()).collect(),
+            None => Vec::new(),
+        },
+        MeasureTarget::Plane(id) => state
+            .plane_rect(id)
+            .map(|r| {
+                let c = r.corners();
+                vec![vec![c[0], c[1], c[2], c[3], c[0]]]
+            })
+            .unwrap_or_default(),
+        _ => to_element(state, t)
+            .map(|e| element_paths(&e))
+            .unwrap_or_default(),
+    }
+}
+
+/// Umriss einer gewählten Auswahl `t` mit ihrem Element `e`: ein exakter Körper hat keinen (die
+/// Szene markiert alle seine Flächen), Netz-Körper und Ebene wie [`target_paths`], sonst aus dem
+/// Element.
+pub fn selection_paths(state: &AppState, t: &MeasureTarget, e: &Element) -> Vec<Vec<DVec3>> {
+    match *t {
+        MeasureTarget::Body(i) if !state.is_mesh(i) => Vec::new(),
+        MeasureTarget::Body(_) | MeasureTarget::Plane(_) => target_paths(state, t),
+        _ => element_paths(e),
+    }
+}
+
+/// Bekommt `t` unter dem Zeiger einen Umriss der Überlagerung? Flächen und Kanten hebt die Szene
+/// hervor, Kurven der offenen Skizze die Skizzenansicht, Punkte zeigen ihre Fangsymbole.
+pub fn hover_outlined(t: &MeasureTarget) -> bool {
+    matches!(
+        t,
+        MeasureTarget::Body(_)
+            | MeasureTarget::Plane(_)
+            | MeasureTarget::SketchProfile { .. }
+            | MeasureTarget::SketchCurve {
+                sketch: SketchSource::Finished(_),
+                ..
+            }
+    )
 }
 
 /// Endpunkte einer geraden Kante oder Skizzenkurve.
@@ -285,6 +357,11 @@ pub fn strokes_of(
         for path in v.paths[i].iter() {
             push_stroke(out, view, path, w * ppp, stroke_rgba(select_color(i)), None);
         }
+    }
+    // Was ein Klick wählen würde, in der Überfahrfarbe der Szene.
+    let hover = state.palette().edge_hover;
+    for path in v.hover_paths.iter() {
+        push_stroke(out, view, path, SELECT_WIDTH * ppp, hover, None);
     }
     for p in pieces(v, state) {
         let w = LINE_WIDTH * if hot(v.hovered, p.id) { 2.0 } else { 1.0 };

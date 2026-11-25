@@ -184,8 +184,8 @@ struct Chosen {
 }
 
 impl Chosen {
-    fn new(source: Option<BodyRef>, element: Element) -> Chosen {
-        let paths = Arc::new(crate::measure_overlay::element_paths(&element));
+    fn new(source: Option<BodyRef>, element: Element, paths: Vec<Vec<DVec3>>) -> Chosen {
+        let paths = Arc::new(paths);
         Chosen {
             source,
             element,
@@ -290,7 +290,7 @@ pub struct MeasureDialog {
     warm: Option<Job<()>>,
     /// Dokumentstand, zu dem die Auswahl gehört (Instanz, Körperliste, Änderungszähler, Stand der
     /// offenen Skizze).
-    stand: (u64, u64, u64, Option<u64>),
+    stand: Stand,
     generation: u64,
     log: Arc<Mutex<Vec<JobEnd>>>,
     /// Zuletzt kopierter Wert (Block, Wert, Zeitpunkt) für den Hinweis „Kopiert“.
@@ -298,15 +298,24 @@ pub struct MeasureDialog {
     config_changed: bool,
     /// Nur für die Tests: so lange wartet jeder Auftrag vor dem Rechnen (Abbruch bleibt möglich).
     job_delay: std::time::Duration,
+    /// Umriss dessen, was unter dem Zeiger liegt und nicht die Szene hervorhebt (Körper, Ebene,
+    /// Profil, Kurve einer fertigen Skizze), je Ziel und Dokumentstand einmal gerechnet.
+    hover_paths: Option<HoverPaths>,
     /// Werkzeug der offenen Skizze im letzten Bild (Task 8): Wählt der Benutzer ein anderes
     /// (Taste), endet Messen wie in Fusion.
     sketch_tool: Option<crate::sketch_state::Tool>,
 }
 
+/// Instanz, Körperliste, Änderungszähler des Dokuments, Stand der offenen Skizze.
+type Stand = (u64, u64, u64, Option<u64>);
+
+/// Umriss des Ziels unter dem Zeiger, gerechnet für dieses Ziel und diesen Stand.
+type HoverPaths = (MeasureTarget, Stand, Arc<Vec<Vec<DVec3>>>);
+
 /// Stand des Dokuments, zu dem Auswahl und Elemente gehören. Dazu der Stand der offenen Skizze
 /// (Task 8): Ihr Entwurf ändert sich, ohne dass sich das Dokument ändert; eine Auswahl darin wird
 /// dann neu geprüft und neu gerechnet.
-fn stand(state: &AppState) -> (u64, u64, u64, Option<u64>) {
+fn stand(state: &AppState) -> Stand {
     (
         state.instance,
         state.bodies_revision,
@@ -564,6 +573,7 @@ impl MeasureDialog {
             log: Arc::default(),
             copied: None,
             config_changed: false,
+            hover_paths: None,
             job_delay: std::time::Duration::ZERO,
             sketch_tool: state.sketch_session.as_ref().map(|se| se.tool),
         };
@@ -654,23 +664,47 @@ impl MeasureDialog {
             secondary: self.secondary,
             hovered: self.hovered_block.zip(self.hovered_value),
             paths,
+            hover_paths: self
+                .hover_paths
+                .as_ref()
+                .map_or_else(|| none.clone(), |(_, _, p)| p.clone()),
             arc,
         }
     }
 
-    /// Legt die Anzeige in den Zustand der Ansicht und markiert die gewählten Flächen und Kanten.
-    fn publish(&self, state: &mut AppState) {
+    /// Legt die Anzeige in den Zustand der Ansicht und markiert die gewählten Flächen und Kanten
+    /// (ein exakter Körper: alle seine Flächen). Was unter dem Zeiger liegt und die Szene nicht
+    /// selbst hervorhebt, bekommt seinen Umriss (Spec §12.1).
+    fn publish(&mut self, state: &mut AppState) {
+        let hover = state
+            .measure_pick
+            .and_then(|p| p.hover)
+            .filter(crate::measure_overlay::hover_outlined);
+        self.hover_paths = match hover {
+            None => None,
+            Some(t) => match self.hover_paths.take() {
+                Some((h, st, p)) if h == t && st == self.stand => Some((h, st, p)),
+                _ => Some((
+                    t,
+                    self.stand,
+                    Arc::new(crate::measure_overlay::target_paths(state, &t)),
+                )),
+            },
+        };
         state.measure_view = Some(self.view());
-        let marks = self
-            .sel
-            .iter()
-            .flatten()
-            .filter_map(|t| match t {
-                MeasureTarget::Face(r) => Some(IncludePick::Face(r.body, r.face)),
-                MeasureTarget::Edge(r) => Some(IncludePick::Edge(r.body, r.edge)),
-                _ => None,
-            })
-            .collect();
+        let mut marks = Vec::new();
+        for t in self.sel.iter().flatten() {
+            match *t {
+                MeasureTarget::Face(r) => marks.push(IncludePick::Face(r.body, r.face)),
+                MeasureTarget::Edge(r) => marks.push(IncludePick::Edge(r.body, r.edge)),
+                MeasureTarget::Body(i) if !state.is_mesh(i) => {
+                    if let Some(b) = state.bodies.get(i) {
+                        marks.extend(b.solid.faces.iter().map(|(f, _)| IncludePick::Face(i, f)));
+                    }
+                }
+                _ => {}
+            }
+        }
         state.set_dialog_marks(marks);
     }
 
@@ -684,15 +718,24 @@ impl MeasureDialog {
         }
     }
 
-    /// Übernimmt `element` als Auswahl `i` und rechnet ihre Einzelwerte im Hintergrund.
-    fn set_chosen(&mut self, i: usize, source: Option<BodyRef>, element: Element) {
+    /// Übernimmt `element` (zur Auswahl `t`) als Auswahl `i` und rechnet ihre Einzelwerte im
+    /// Hintergrund.
+    fn set_chosen(
+        &mut self,
+        state: &AppState,
+        i: usize,
+        t: &MeasureTarget,
+        source: Option<BodyRef>,
+        element: Element,
+    ) {
+        let paths = crate::measure_overlay::selection_paths(state, t, &element);
         let el = element.clone();
         let delay = self.job_delay;
         self.values_jobs[i] = Some(Job::spawn(move |p| {
             wait(delay, &|| p.is_cancelled());
             single_values(&el)
         }));
-        self.chosen[i] = Some(Chosen::new(source, element));
+        self.chosen[i] = Some(Chosen::new(source, element, paths));
     }
 
     /// Beide Auswahlen leeren, Feld 1 wird aktiv („Auswahl neu“).
@@ -714,7 +757,7 @@ impl MeasureDialog {
             .and_then(|b| state.bodies.get(b))
             .map(|b| b.source);
         self.sel[i] = Some(t);
-        self.set_chosen(i, source, element);
+        self.set_chosen(state, i, &t, source, element);
         self.active = 1;
         if i == 0 {
             self.warm = None;
@@ -810,7 +853,7 @@ impl MeasureDialog {
                         .as_ref()
                         .is_some_and(|c| same_element(&c.element, &element));
                     if !same {
-                        self.set_chosen(i, source, element);
+                        self.set_chosen(state, i, &t, source, element);
                         if i == 0 {
                             self.warm = None;
                         }
