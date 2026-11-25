@@ -26,11 +26,42 @@ pub fn describe_change(before: &Snapshot, after: &Snapshot) -> String {
         .or_else(|| {
             (before.parts_overrides != after.parts_overrides).then_some(tr!("undo-parts-text"))
         })
+        .or_else(|| materials(before, after))
         .or_else(|| (before.visibility != after.visibility).then_some(tr!("undo-visibility")))
         .or_else(|| {
             (before.sketch_display != after.sketch_display).then_some(tr!("undo-sketch-display"))
         })
         .unwrap_or_else(fallback)
+}
+
+/// Material (Material 10b): anderes Standardmaterial „Standardmaterial ändern“, andere Zuweisung
+/// „Material zuweisen“, eine Kopie im Entwurf mit anderem Namen oder anderer Dichte „Material
+/// bearbeiten“, eine fehlende Kopie „Material aus dem Entwurf entfernen“. Reine
+/// Analyseänderungen gehören der Schwerpunkt-Aufgabe (keine Regel hier: Rückfall).
+fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
+    let (b, a) = (&before.materials, &after.materials);
+    if b.default != a.default {
+        return Some(tr!("undo-material-default"));
+    }
+    if b.assigned != a.assigned {
+        return Some(tr!("undo-material-assign"));
+    }
+    let find =
+        |list: &[planora_material::Material], id: &str| list.iter().find(|m| m.id == id).cloned();
+    if b.in_design
+        .iter()
+        .any(|m| find(&a.in_design, &m.id).is_none())
+    {
+        return Some(tr!("undo-material-remove"));
+    }
+    if b.in_design
+        .iter()
+        .any(|m| find(&a.in_design, &m.id).as_ref() != Some(m))
+    {
+        return Some(tr!("undo-material-edit"));
+    }
+    // Nur eine neue Kopie (etwa beim Ziehen auf den Dokumentknoten ohne Wirkung): Zuweisen.
+    (b.in_design.len() != a.in_design.len()).then_some(tr!("undo-material-assign"))
 }
 
 /// Parametertabelle (vor allen anderen Regeln: eine Parameteränderung ändert meist auch Felder

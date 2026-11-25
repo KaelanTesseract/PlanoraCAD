@@ -12,6 +12,7 @@ pub mod formulas;
 pub mod georef;
 mod include;
 pub mod isoparametric;
+mod materials;
 mod meshes;
 pub mod model;
 mod ops;
@@ -63,6 +64,10 @@ pub use georef::{
 };
 pub use include::{included_pieces, sketch_curve_points};
 pub use isoparametric::IsoDirection;
+pub use materials::{
+    CenterOfMassAnalysis, DocMaterials, MAX_ANALYSES, MAX_ANALYSIS_BODIES, MAX_ASSIGNED,
+    MAX_DENSITY, MAX_DESIGN_MATERIALS, MAX_MATERIAL_TEXT_CHARS, group_of as material_group_of,
+};
 pub use meshes::VisibleMesh;
 pub use model::{
     AxisId, BlendArt, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, Feature, FeatureId,

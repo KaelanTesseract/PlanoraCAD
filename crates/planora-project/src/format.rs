@@ -89,6 +89,11 @@ pub struct VersionFile {
     /// damit alte Dateien Byte für Byte bleiben.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_abschnitte: BTreeMap<String, PluginAbschnittDto>,
+    /// Material und Schwerpunkt-Analysen (ab Format 25, Material 10b). Fehlt im Grundzustand,
+    /// damit alte Dateien Byte für Byte bleiben; Listen schon beim Lesen begrenzt, unbekannte
+    /// Felder werden ignoriert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub materialien: Option<MaterialienDto>,
     /// Bilder der Leinwände (ab Format 19, Skizzen 9): Kennung, Format und Base64 der Datei-Bytes,
     /// in jeder Version erneut (wie `netze`). Leer heißt: fehlt, damit alte Dateien Byte für Byte
     /// bleiben. Steht hinten, weil die Daten lang sind.
@@ -135,6 +140,98 @@ where
     D: serde::Deserializer<'de>,
 {
     de_bounded(d, MAX_FILE_SKETCH_GROUPS, || tr!("proj-l-sketch-groups"))
+}
+
+/// Höchstzahl der Materialien im Entwurf, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_MATERIALS: usize = 1_000;
+/// Höchstzahl der Materialzuweisungen, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_MATERIAL_ASSIGNED: usize = 100_000;
+/// Höchstzahl der Schwerpunkt-Analysen, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_ANALYSES: usize = 10_000;
+
+fn de_materials<'de, D>(d: D) -> Result<Vec<MaterialDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_MATERIALS, || tr!("proj-l-materials"))
+}
+
+fn de_material_assigned<'de, D>(d: D) -> Result<Vec<MaterialZuweisungDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_MATERIAL_ASSIGNED, || {
+        tr!("proj-l-material-assigned")
+    })
+}
+
+fn de_analyses<'de, D>(d: D) -> Result<Vec<AnalyseDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-analyses"))
+}
+
+/// Material und Analysen (ab Format 25). Jede Liste steht nur, wenn sie nicht leer ist.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct MaterialienDto {
+    /// Standardmaterial; fehlt bei Stahl.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standard: Option<String>,
+    /// „In diesem Entwurf“: Kopien der benutzten Materialien.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_materials"
+    )]
+    pub entwurf: Vec<MaterialDto>,
+    /// Zuweisung je Körper, aufsteigend nach Körper.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_material_assigned"
+    )]
+    pub zuweisungen: Vec<MaterialZuweisungDto>,
+    /// Schwerpunkt-Analysen in Listenordnung.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_analyses"
+    )]
+    pub analysen: Vec<AnalyseDto>,
+    /// Nächste Analysekennung; 0 oder fehlend heißt „aus den Kennungen ableiten“.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub naechste_analyse: u64,
+}
+
+/// Kopie eines Materials: Kennung, Dichte in kg/m³ und bei eigenen Materialien der Name. Bei
+/// Bibliotheksmaterialien fehlt der Name (er kommt in der Sprache des Programms aus der
+/// Bibliothek).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MaterialDto {
+    pub kennung: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub dichte: f64,
+}
+
+/// Material eines Körpers: Körper `[Feature, Index]` und Materialkennung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MaterialZuweisungDto {
+    pub koerper: [u64; 2],
+    pub material: String,
+}
+
+/// Eine Schwerpunkt-Analyse.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AnalyseDto {
+    pub kennung: u64,
+    pub name: String,
+    #[serde(default)]
+    pub koerper: Vec<[u64; 2]>,
+    /// Sichtbar; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
 }
 
 /// Höchstzahl der Skizzen-Anzeigeeinträge, die beim Lesen überhaupt angenommen wird.

@@ -1,0 +1,223 @@
+//! Physikalisches Material im Dokument (Material 10b, Aufgabe 3): Zuweisung je Körper,
+//! Standardmaterial, Kopien „In diesem Entwurf“, Rückgängig über Bilder.
+
+use planora_drawing::BodyKey;
+use planora_feature::*;
+use planora_material::{Material, MaterialGroup, builtin};
+use planora_math::DVec3;
+
+fn cube(d: &mut Document, name: &str) -> FeatureId {
+    d.add_feature(
+        name,
+        FeatureKind::Box {
+            size: DVec3::splat(10.0),
+            origin: DVec3::ZERO,
+        },
+    )
+    .unwrap()
+}
+
+fn key(f: FeatureId) -> BodyKey {
+    BodyKey {
+        feature: f.0,
+        index: 0,
+    }
+}
+
+fn lib(id: &str) -> Material {
+    builtin(id).unwrap().clone()
+}
+
+fn user(id: &str, name: &str, density: f64) -> Material {
+    Material {
+        id: id.into(),
+        name: name.into(),
+        group: MaterialGroup::Custom,
+        density,
+        source: None,
+    }
+}
+
+#[test]
+fn body_without_assignment_is_steel() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    assert_eq!(d.body_material(key(a)).id, "steel");
+    assert_eq!(d.default_material().id, "steel");
+    assert!(d.materials().is_default());
+    // Ein Körper, den es nicht gibt, hat ebenfalls den Standard.
+    assert_eq!(
+        d.body_material(BodyKey {
+            feature: 999,
+            index: 7
+        })
+        .id,
+        "steel"
+    );
+}
+
+#[test]
+fn assign_copies_into_design() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    let before = d.edit_count();
+    let model_before = d.model_edit_count();
+    d.assign_material(&[key(a)], &lib("pla"));
+    assert_eq!(d.body_material(key(a)).id, "pla");
+    assert_eq!(d.materials().in_design.len(), 1);
+    assert_eq!(d.materials().in_design[0], lib("pla"));
+    // Ein Schritt, keine Neuberechnung.
+    assert_eq!(d.edit_count(), before + 1);
+    assert_eq!(d.model_edit_count(), model_before);
+    // Dasselbe noch einmal ändert nichts.
+    d.assign_material(&[key(a)], &lib("pla"));
+    assert_eq!(d.edit_count(), before + 1);
+    assert_eq!(d.materials().in_design.len(), 1);
+}
+
+#[test]
+fn assign_then_undo_redo() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    let start = d.snapshot();
+    d.assign_material(&[key(a)], &lib("aluminium-6061"));
+    let assigned = d.snapshot();
+    assert!(!start.same_content(&assigned));
+    // Material zählt nicht zum Modell: Rückgängig nimmt den Weg ohne Neuberechnung.
+    assert!(start.same_model(&assigned));
+    let model = d.model_edit_count();
+    assert_eq!(d.restore(start.clone()).unwrap(), RestoreKind::Annotations);
+    assert_eq!(d.body_material(key(a)).id, "steel");
+    assert!(d.materials().is_default());
+    assert_eq!(d.model_edit_count(), model);
+    assert_eq!(d.restore(assigned).unwrap(), RestoreKind::Annotations);
+    assert_eq!(d.body_material(key(a)).id, "aluminium-6061");
+}
+
+#[test]
+fn edit_design_material_changes_all_bodies() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    let b = cube(&mut d, "B");
+    d.assign_material(&[key(a), key(b)], &user("user-x", "Mein Harz", 1100.0));
+    let n = d.edit_count();
+    d.edit_design_material("user-x", "Mein Harz 2".into(), 1250.0);
+    for k in [key(a), key(b)] {
+        let m = d.body_material(k);
+        assert_eq!((m.name.as_str(), m.density), ("Mein Harz 2", 1250.0));
+    }
+    assert_eq!(d.edit_count(), n + 1);
+    // Gleiche Werte, ungültige Werte, Bibliotheksmaterial: keine Änderung.
+    d.edit_design_material("user-x", "Mein Harz 2".into(), 1250.0);
+    d.edit_design_material("user-x", "x".into(), f64::NAN);
+    d.edit_design_material("user-x", "x".into(), -1.0);
+    d.edit_design_material("user-x", "  ".into(), 5.0);
+    d.assign_material(&[key(a)], &lib("pla"));
+    let n = d.edit_count();
+    d.edit_design_material("pla", "Anders".into(), 5.0);
+    d.edit_design_material("gibt-es-nicht", "Anders".into(), 5.0);
+    assert_eq!(d.edit_count(), n);
+    assert_eq!(d.body_material(key(a)), lib("pla"));
+}
+
+#[test]
+fn cannot_remove_used_material() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    d.assign_material(&[key(a)], &lib("pla"));
+    d.assign_material(&[key(a)], &lib("abs"));
+    let n = d.edit_count();
+    // PLA ist nicht mehr zugewiesen, aber noch in der Liste: entfernbar.
+    assert!(!d.remove_unused_design_material("abs"), "ABS ist benutzt");
+    assert!(
+        !d.remove_unused_design_material("steel"),
+        "nicht in der Liste"
+    );
+    assert_eq!(d.edit_count(), n);
+    assert!(d.remove_unused_design_material("pla"));
+    assert_eq!(d.edit_count(), n + 1);
+    assert_eq!(d.materials().in_design.len(), 1);
+    // Das Standardmaterial zählt als benutzt, auch Stahl.
+    d.set_default_material(&lib("petg"));
+    assert!(!d.remove_unused_design_material("petg"));
+    d.set_default_material(&lib("steel"));
+    assert!(!d.remove_unused_design_material("steel"));
+    assert!(d.remove_unused_design_material("petg"));
+}
+
+#[test]
+fn vanished_body_keeps_assignment_and_new_body_gets_default() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    d.assign_material(&[key(a)], &lib("brass-cuzn37"));
+    d.set_default_material(&lib("pla"));
+    let b = cube(&mut d, "B");
+    d.delete(a).unwrap();
+    // Kein Absturz; die Zuweisung bleibt am alten Schlüssel stehen.
+    assert_eq!(d.materials().assigned.get(&key(a)).unwrap(), "brass-cuzn37");
+    assert_eq!(d.body_material(key(a)).id, "brass-cuzn37");
+    // Der neue Körper hat den Standard.
+    assert_eq!(d.body_material(key(b)).id, "pla");
+    // Auch ein Bild davon baut sich wieder auf.
+    let s = d.snapshot();
+    let back = Document::from_snapshot(s, 0.05).unwrap();
+    assert_eq!(back.body_material(key(a)).id, "brass-cuzn37");
+    assert_eq!(back.body_material(key(b)).id, "pla");
+}
+
+#[test]
+fn foreign_user_material_uses_document_copy() {
+    // Eine Datei mit eigenem Material, dessen Kennung auf diesem Rechner nicht bekannt ist.
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    d.assign_material(&[key(a)], &user("user-fremd-7", "Fremdes Harz", 1234.5));
+    let loaded = Document::from_snapshot(d.snapshot(), 0.05).unwrap();
+    let m = loaded.body_material(key(a));
+    assert_eq!(m.id, "user-fremd-7");
+    assert_eq!(m.display_name(), "Fremdes Harz");
+    assert_eq!(m.density, 1234.5);
+    assert!(builtin("user-fremd-7").is_none());
+}
+
+#[test]
+fn unresolvable_ids_are_rejected_when_building() {
+    let d = Document::new();
+    let mut s = d.snapshot();
+    s.materials.default = Some("gibt-es-nicht".into());
+    assert!(Document::from_snapshot(s, 0.05).is_err());
+    let mut s = d.snapshot();
+    s.materials.assigned.insert(
+        BodyKey {
+            feature: 1,
+            index: 0,
+        },
+        "user-weg".into(),
+    );
+    assert!(Document::from_snapshot(s.clone(), 0.05).is_err());
+    // Auch beim Rückgängig-Weg ohne Neuberechnung bleibt das Dokument dann unverändert.
+    let mut d = Document::new();
+    assert!(d.restore(s).is_err());
+    assert!(d.materials().is_default());
+    // Entwurf: doppelte Kennung, schlechte Dichte.
+    let mut s = Document::new().snapshot();
+    s.materials.in_design = vec![lib("pla"), lib("pla")];
+    assert!(Document::from_snapshot(s, 0.05).is_err());
+    let mut s = Document::new().snapshot();
+    s.materials.in_design = vec![user("user-a", "A", f64::NAN)];
+    assert!(Document::from_snapshot(s, 0.05).is_err());
+}
+
+#[test]
+fn default_material_roundtrip_and_init_without_step() {
+    let mut d = Document::new();
+    let (edits, model) = (d.edit_count(), d.model_edit_count());
+    d.init_default_material(&lib("pla"));
+    assert_eq!(d.default_material().id, "pla");
+    assert_eq!(d.edit_count(), edits, "Anfangszustand ohne Schritt");
+    assert_eq!(d.model_edit_count(), model);
+    d.set_default_material(&lib("pla"));
+    assert_eq!(d.edit_count(), edits, "gleiches Material: keine Änderung");
+    d.set_default_material(&lib("steel"));
+    assert_eq!(d.edit_count(), edits + 1);
+    assert_eq!(d.materials().default, None, "Stahl heißt kein Eintrag");
+}

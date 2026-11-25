@@ -1,0 +1,288 @@
+//! Dateiformat 25 (Material 10b, Aufgabe 3): Material je Körper, Standardmaterial, Kopien im
+//! Entwurf und Schwerpunkt-Analysen. Nur ein Dokument mit solchen Daten wird mit Format 25
+//! geschrieben; alle anderen bleiben bytegleich im alten Format.
+
+use planora_drawing::BodyKey;
+use planora_feature::*;
+use planora_material::{Material, MaterialGroup, builtin};
+use planora_math::DVec3;
+use planora_project::{
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, required_format,
+};
+
+fn format_of(text: &str) -> u64 {
+    let v: serde_json::Value = serde_json::from_str(text).unwrap();
+    v["format"].as_u64().unwrap()
+}
+
+fn lib(id: &str) -> Material {
+    builtin(id).unwrap().clone()
+}
+
+fn user(id: &str, name: &str, density: f64) -> Material {
+    Material {
+        id: id.into(),
+        name: name.into(),
+        group: MaterialGroup::Custom,
+        density,
+        source: None,
+    }
+}
+
+/// Zwei Quader; die Schlüssel ihrer Körper.
+fn document() -> (Document, Vec<BodyKey>) {
+    let mut d = Document::new();
+    let mut keys = vec![];
+    for n in ["A", "B"] {
+        let f = d
+            .add_feature(
+                n,
+                FeatureKind::Box {
+                    size: DVec3::new(40.0, 20.0, 10.0),
+                    origin: DVec3::ZERO,
+                },
+            )
+            .unwrap();
+        keys.push(BodyKey {
+            feature: f.0,
+            index: 0,
+        });
+    }
+    (d, keys)
+}
+
+fn value(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn load_err(v: &serde_json::Value) -> ProjectError {
+    decode_version(&v.to_string(), "x.json").unwrap_err()
+}
+
+#[test]
+fn format_version_is_25() {
+    assert_eq!(FORMAT_VERSION, 25);
+}
+
+/// Jede vorhandene Testdatei (Format <= 24) lädt und wird bytegleich wieder geschrieben.
+#[test]
+fn old_files_stay_old_format_bytewise() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut seen = 0;
+    for dir in [
+        "data",
+        "fixtures",
+        "fixtures_format18",
+        "fixtures_old_smooth",
+        "fixtures_format21",
+        "fixtures_format22",
+        "step_fixtures",
+    ] {
+        let mut entries: Vec<_> = std::fs::read_dir(root.join(dir))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        entries.sort();
+        for p in entries {
+            let name = p.display().to_string();
+            let raw = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+            let text = raw.trim_end_matches('\n');
+            let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(snap.materials.is_default(), "{name}");
+            let back = encode_version(&snap).unwrap();
+            assert_eq!(back, text, "{name}");
+            assert!(format_of(&back) <= 24, "{name}");
+            assert!(!back.contains("\"materialien\""), "{name}");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 17, "{seen}");
+}
+
+#[test]
+fn steel_only_stays_old_format() {
+    let (mut d, _) = document();
+    let plain = encode_version(&d.snapshot()).unwrap();
+    // Standardmaterial Stahl gesetzt (kein Eintrag) und Stahl im Entwurf: weiter altes Format,
+    // Byte für Byte wie ohne Material.
+    d.set_default_material(&lib("steel"));
+    d.init_default_material(&lib("steel"));
+    assert_eq!(d.materials().in_design.len(), 1);
+    let s = d.snapshot();
+    assert!(required_format(&s) <= 24);
+    let text = encode_version(&s).unwrap();
+    assert_eq!(text, plain);
+    assert!(!text.contains("materialien"));
+}
+
+#[test]
+fn assignment_requires_25() {
+    let (mut d, keys) = document();
+    d.assign_material(&[keys[0]], &lib("steel"));
+    let s = d.snapshot();
+    assert_eq!(required_format(&s), 25, "auch eine Zuweisung von Stahl");
+    let text = encode_version(&s).unwrap();
+    assert_eq!(format_of(&text), 25);
+    assert_eq!(
+        decode_version(&text, "x.json").unwrap().materials,
+        s.materials
+    );
+}
+
+#[test]
+fn default_pla_requires_25() {
+    let (mut d, keys) = document();
+    d.init_default_material(&lib("pla"));
+    let s = d.snapshot();
+    assert_eq!(required_format(&s), 25);
+    let text = encode_version(&s).unwrap();
+    assert_eq!(format_of(&text), 25);
+    let loaded = Document::from_snapshot(decode_version(&text, "x.json").unwrap(), 0.05).unwrap();
+    assert_eq!(loaded.default_material().id, "pla");
+    assert_eq!(loaded.body_material(keys[1]).id, "pla");
+}
+
+#[test]
+fn analyses_require_25() {
+    let (d, keys) = document();
+    let mut s = d.snapshot();
+    s.materials.analyses.push(CenterOfMassAnalysis {
+        id: 1,
+        name: "Analyse 1".into(),
+        bodies: vec![keys[0], keys[1]],
+        visible: false,
+    });
+    s.materials.next_analysis = 2;
+    assert_eq!(required_format(&s), 25);
+    let text = encode_version(&s).unwrap();
+    assert_eq!(
+        decode_version(&text, "x.json").unwrap().materials,
+        s.materials
+    );
+    // Auch ein vergebener Zähler ohne Analyse (alle gelöscht) bleibt erhalten.
+    s.materials.analyses.clear();
+    assert_eq!(required_format(&s), 25);
+    let text = encode_version(&s).unwrap();
+    assert_eq!(
+        decode_version(&text, "x.json")
+            .unwrap()
+            .materials
+            .next_analysis,
+        2
+    );
+}
+
+#[test]
+fn roundtrip_materials_and_default() {
+    let (mut d, keys) = document();
+    d.set_default_material(&lib("petg"));
+    d.assign_material(&[keys[0]], &user("user-fremd-1", "Eigenes Harz", 1180.5));
+    d.assign_material(&[keys[1]], &lib("oak"));
+    d.edit_design_material("user-fremd-1", "Eigenes Harz B".into(), 1190.25);
+    let mut s = d.snapshot();
+    s.materials.analyses.push(CenterOfMassAnalysis {
+        id: 3,
+        name: "Schwerpunkt".into(),
+        bodies: vec![keys[1]],
+        visible: true,
+    });
+    s.materials.next_analysis = 4;
+    let text = encode_version(&s).unwrap();
+    assert_eq!(format_of(&text), 25);
+    // Bibliotheksmaterial: Kennung und Dichte, kein Name.
+    let v = value(&text);
+    let entwurf = v["materialien"]["entwurf"].as_array().unwrap();
+    let oak = entwurf.iter().find(|m| m["kennung"] == "oak").unwrap();
+    assert!(oak.get("name").is_none());
+    assert_eq!(oak["dichte"], lib("oak").density);
+    let own = entwurf
+        .iter()
+        .find(|m| m["kennung"] == "user-fremd-1")
+        .unwrap();
+    assert_eq!(own["name"], "Eigenes Harz B");
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(back.materials, s.materials);
+    // Zweiter Durchlauf ist bytegleich.
+    assert_eq!(encode_version(&back).unwrap(), text);
+    // Und das Dokument rechnet damit.
+    let loaded = Document::from_snapshot(back, 0.05).unwrap();
+    assert_eq!(loaded.body_material(keys[0]).density, 1190.25);
+    assert_eq!(loaded.body_material(keys[1]).id, "oak");
+    assert_eq!(loaded.default_material().id, "petg");
+}
+
+#[test]
+fn library_density_in_file_wins_over_library() {
+    // Die Kopie im Dokument gilt, auch wenn die Bibliothek dieses Programms einen anderen Wert hat.
+    let (mut d, keys) = document();
+    d.assign_material(&[keys[0]], &lib("pla"));
+    let text = encode_version(&d.snapshot()).unwrap();
+    let mut v = value(&text);
+    v["materialien"]["entwurf"][0]["dichte"] = serde_json::json!(999.0);
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    let loaded = Document::from_snapshot(snap, 0.05).unwrap();
+    assert_eq!(loaded.body_material(keys[0]).density, 999.0);
+    assert_eq!(
+        loaded.body_material(keys[0]).display_name(),
+        lib("pla").display_name()
+    );
+}
+
+#[test]
+fn unknown_fields_tolerated() {
+    let (mut d, keys) = document();
+    d.assign_material(&[keys[0]], &user("user-z", "Z", 1000.0));
+    let mut v = value(&encode_version(&d.snapshot()).unwrap());
+    v["materialien"]["zukunft"] = serde_json::json!({"x": 1});
+    v["materialien"]["entwurf"][0]["farbe"] = serde_json::json!("rot");
+    v["materialien"]["zuweisungen"][0]["extra"] = serde_json::json!(true);
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    assert_eq!(snap.materials, d.snapshot().materials);
+    // Ein unbekanntes Material ohne Namen zeigt seine Kennung.
+    let mut v = value(&encode_version(&d.snapshot()).unwrap());
+    v["materialien"]["entwurf"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("name");
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    assert_eq!(snap.materials.in_design[0].name, "user-z");
+}
+
+#[test]
+fn material_in_old_format_is_corrupt() {
+    let (mut d, keys) = document();
+    d.assign_material(&[keys[0]], &lib("pla"));
+    let mut v = value(&encode_version(&d.snapshot()).unwrap());
+    v["format"] = serde_json::json!(24);
+    let msg = load_err(&v).to_string();
+    assert!(msg.contains("25"), "{msg}");
+}
+
+#[test]
+fn bad_data_is_corrupt_not_a_panic() {
+    let (mut d, keys) = document();
+    d.assign_material(&[keys[0]], &user("user-z", "Z", 1000.0));
+    let base = value(&encode_version(&d.snapshot()).unwrap());
+    // Körper doppelt zugewiesen.
+    let mut v = base.clone();
+    let z = v["materialien"]["zuweisungen"][0].clone();
+    v["materialien"]["zuweisungen"]
+        .as_array_mut()
+        .unwrap()
+        .push(z);
+    load_err(&v);
+    // Körperindex außerhalb von u32.
+    let mut v = base.clone();
+    v["materialien"]["zuweisungen"][0]["koerper"] = serde_json::json!([1, 5_000_000_000u64]);
+    load_err(&v);
+    // Dichte null (nicht endlich) im Text: serde_json liest `null` nicht als Zahl.
+    let mut v = base.clone();
+    v["materialien"]["entwurf"][0]["dichte"] = serde_json::Value::Null;
+    load_err(&v);
+    // Verweis auf ein unbekanntes Material: Datei lädt, das Dokument aufbauen schlägt sauber fehl.
+    let mut v = base;
+    v["materialien"]["zuweisungen"][0]["material"] = serde_json::json!("user-weg");
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    assert!(Document::from_snapshot(snap, 0.05).is_err());
+}

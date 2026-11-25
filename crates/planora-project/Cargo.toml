@@ -13,6 +13,7 @@ planora-sketch.workspace = true
 planora-feature.workspace = true
 planora-drawing.workspace = true
 planora-exchange.workspace = true
+planora-material.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 planora-i18n.workspace = true
