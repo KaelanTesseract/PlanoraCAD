@@ -3403,6 +3403,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "planora-material"
+version = "0.0.2-dev.5"
+dependencies = [
+ "planora-i18n",
+]
+
+[[package]]
 name = "planora-math"
 version = "0.0.2-dev.5"
 dependencies = [
