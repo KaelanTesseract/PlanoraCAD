@@ -3424,9 +3424,12 @@ name = "planora-measure"
 version = "0.0.2-dev.5"
 dependencies = [
  "earcutr",
+ "planora-exchange",
  "planora-kernel",
+ "planora-material",
  "planora-math",
  "planora-mesh",
+ "planora-step",
 ]
 
 [[package]]

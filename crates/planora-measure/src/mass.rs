@@ -1,0 +1,1137 @@
+//! Genaue Masseneigenschaften eines B-rep-Körpers (Spec §10): Volumen, Fläche, Schwerpunkt,
+//! Trägheitstensor, Hauptachsen und Begrenzungsrahmen.
+//!
+//! Divergenzsatz über die echten Randflächen, relativ zum Bezugspunkt `o` = Mitte des
+//! Begrenzungsrahmens (gegen Auslöschung weit vom Ursprung). Mit `r = p − o` und der äußeren
+//! Normale `n`:
+//! `V = ⅓ ∮ r·n dA`, `∫ rᵢ dV = ½ ∮ rᵢ² nᵢ dA`, `∫ rᵢ² dV = ⅓ ∮ rᵢ³ nᵢ dA`,
+//! `∫ rᵢ rⱼ dV = ½ ∮ rᵢ² rⱼ nᵢ dA`, Fläche `∮ dA`. Jede Fläche wird über ihren Parameterbereich
+//! integriert, `n dA = (Sᵤ × Sᵥ) du dv`; die Ränder laufen bei `same_sense` im Parameterraum gegen
+//! den Uhrzeigersinn (sonst im Uhrzeigersinn), das vorzeichenbehaftete Gebietsintegral ist also
+//! direkt der Fluss nach außen.
+//!
+//! - Ebene: Greenscher Satz über die echten Randkurven, `∬ f du dv = −∮ H du` mit
+//!   `H(u, v) = ∫ f(u, s) ds` (Polynom vom Grad 3, fünf Gauß-Punkte genau); entlang der Kurven
+//!   adaptiv bis 1e-12.
+//! - Zylinder, Kegel, Kugel, Torus: Randpolygon im Parameterraum (wie bei der Fläche aus 10a),
+//!   Stufe 0 über denselben Greenschen Satz mit fester Gauß-Ordnung entlang der Erzeugenden (dort
+//!   ist der Integrand ein Polynom bzw. ein trigonometrisches Polynom), jede feinere Stufe
+//!   ersetzt die Sehnen `a → b` durch `a → m → b` (Zuwachs: das schmale Dreieck `a, m, b`),
+//!   darüber Romberg-Extrapolation.
+//! - Freiformflächen: wie `face_area` aus 10a (Dreiecke an den Knotenlinien zerschnitten, adaptiv
+//!   verfeinert, Sehnenzuwachs, Romberg), mit dem Integranden aus elf Komponenten.
+//!
+//! Abbruch: Jede Fläche wird verfeinert, bis ihr geschätzter Fehler in Volumen, Spur der zweiten
+//! Momente und Fläche unter ihrem Anteil von `tol/10` (relativ zum ganzen Körper) liegt; schafft
+//! eine Fläche das bis zur letzten Stufe nicht, ist `reached` falsch (Wert trotzdem gezeigt).
+
+use crate::element::Cancel;
+use crate::region::triangulate_with;
+use crate::values::{
+    KnotLines, MAX_PANELS, chord_increment_n, loop_samples, pieces, rule, sample_count, simplify,
+    triangle_integral, triangle_rule,
+};
+use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv_indexed, winding};
+use planora_kernel::{Curve, NurbsSurfaceData, Solid, Surface};
+use planora_math::{DMat3, DVec2, DVec3, PI};
+use std::f64::consts::FRAC_PI_2;
+
+/// Komponenten des Integranden: Volumen, drei erste, drei quadratische und drei gemischte zweite
+/// Momente, Fläche.
+const N: usize = 11;
+const VOL: usize = 0;
+const MOM: usize = 1;
+const SEC: usize = 4;
+const MIX: usize = 7;
+const AREA: usize = 10;
+/// Dimension jeder Komponente in Längen (für Maßstäbe): V L³, Momente L⁴, zweite Momente L⁵,
+/// Fläche L².
+const DEGREE: [i32; N] = [3, 4, 4, 4, 5, 5, 5, 5, 5, 5, 2];
+
+/// Höchste Verfeinerungsstufe der Randpolygone (Analytik wie 10a: 8, Freiform: 7).
+const MAX_LEVEL_ANALYTIC: usize = 8;
+const MAX_LEVEL_FREEFORM: usize = 7;
+/// Erste Stufe, auf der Romberg einen Fehler schätzt (zwei extrapolierte Werte ab Stufe 2).
+const MIN_LEVEL: usize = 3;
+
+/// Masseneigenschaften eines Körpers bei Dichte 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyMass {
+    pub volume: f64,
+    pub area: f64,
+    pub centroid: DVec3,
+    /// Volumen-Trägheitstensor (Dichte 1) am Schwerpunkt, Ixy = −∫xy dV
+    pub inertia_cm: DMat3,
+    /// Achsparalleler Begrenzungsrahmen `(min, max)` aus Ecken, Kanten- und Flächenextremen.
+    pub bbox: (DVec3, DVec3),
+    /// Die Zielgenauigkeit wurde auf allen Flächen erreicht (sonst „nicht erreicht“).
+    pub reached: bool,
+}
+
+/// Warum es keine Masseneigenschaften gibt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MassError {
+    /// Abgebrochen (`cancel` lieferte `true`).
+    Cancelled,
+    /// Kein geschlossener Körper: offene Schale, keine Flächen oder kein positives Volumen.
+    NotSolid,
+    /// Eine Fläche ließ sich nicht integrieren (unbekannte Flächenart, Gebiet nicht zerlegbar,
+    /// nicht endliche Zwischenwerte): „–“ mit Grund statt eines falschen Werts.
+    NotMeasurable,
+}
+
+impl BodyMass {
+    /// Trägheitstensor am Punkt `p` (Steiner: `I_cm + V (|d|² E − d dᵀ)`, `d = p − Schwerpunkt`).
+    pub fn inertia_at(&self, p: DVec3) -> DMat3 {
+        let d = p - self.centroid;
+        self.inertia_cm + (DMat3::IDENTITY * d.length_squared() - outer(d)) * self.volume
+    }
+
+    /// Hauptmomente aufsteigend und ihre Einheitsvektoren (Eigenwerte und -vektoren des
+    /// Schwerpunkt-Tensors). Vorzeichen: Die betragsgrößte Komponente ist positiv; bei gleichen
+    /// Momenten eine beliebige orthogonale Basis.
+    pub fn principal(&self) -> ([f64; 3], [DVec3; 3]) {
+        eigen_symmetric(self.inertia_cm)
+    }
+
+    /// Mehrere Körper mit je einer Dichte: Ergebnis und Gesamtmasse. Volumen und Fläche addiert,
+    /// Rahmen vereinigt, Schwerpunkt massengewichtet, Trägheit per Steiner auf den gemeinsamen
+    /// Schwerpunkt. Der Tensor des Ergebnisses ist auf die mittlere Dichte `Masse / Volumen`
+    /// bezogen (wie bei einem Körper Dichte 1): Der Massentensor ist `Tensor · Masse / Volumen`,
+    /// auch für [`BodyMass::inertia_at`] des Ergebnisses.
+    pub fn combine(parts: &[(BodyMass, f64)]) -> (BodyMass, f64) {
+        let mass: f64 = parts.iter().map(|(b, rho)| b.volume * rho).sum();
+        let volume: f64 = parts.iter().map(|(b, _)| b.volume).sum();
+        let area: f64 = parts.iter().map(|(b, _)| b.area).sum();
+        let centroid = if mass != 0.0 {
+            parts
+                .iter()
+                .map(|(b, rho)| b.centroid * (b.volume * rho))
+                .sum::<DVec3>()
+                / mass
+        } else if volume != 0.0 {
+            parts
+                .iter()
+                .map(|(b, _)| b.centroid * b.volume)
+                .sum::<DVec3>()
+                / volume
+        } else {
+            DVec3::ZERO
+        };
+        let tensor: DMat3 = parts
+            .iter()
+            .map(|(b, rho)| b.inertia_at(centroid) * *rho)
+            .fold(DMat3::ZERO, |a, m| a + m);
+        let inertia_cm = if mass != 0.0 && volume != 0.0 {
+            tensor * (volume / mass)
+        } else {
+            DMat3::ZERO
+        };
+        let bbox = parts
+            .iter()
+            .map(|(b, _)| b.bbox)
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .unwrap_or((DVec3::ZERO, DVec3::ZERO));
+        let combined = BodyMass {
+            volume,
+            area,
+            centroid,
+            inertia_cm,
+            bbox,
+            reached: parts.iter().all(|(b, _)| b.reached),
+        };
+        (combined, mass)
+    }
+}
+
+/// `v vᵀ`.
+fn outer(v: DVec3) -> DMat3 {
+    DMat3::from_cols(v * v.x, v * v.y, v * v.z)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ablauf
+// ---------------------------------------------------------------------------------------------
+
+/// Genaue Masseneigenschaften (Dichte 1) mit relativer Zielgenauigkeit `tol`
+/// (`Accuracy::tolerance`). `cancel` wird je Fläche und Stufe gefragt.
+pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMass, MassError> {
+    if cancel() {
+        return Err(MassError::Cancelled);
+    }
+    if solid.faces.is_empty() || !closed(solid) {
+        return Err(MassError::NotSolid);
+    }
+    let tol = if tol.is_finite() && tol > 0.0 {
+        tol
+    } else {
+        1e-8
+    };
+    let geoms: Vec<FaceGeom> = solid
+        .faces
+        .iter()
+        .map(|(id, _)| face_geom(solid, id))
+        .collect();
+    let bbox = bounding_box(solid, &geoms, cancel)?;
+    if !(bbox.0.is_finite() && bbox.1.is_finite()) {
+        return Err(MassError::NotMeasurable);
+    }
+    let o = 0.5 * (bbox.0 + bbox.1);
+    let len = (0.5 * (bbox.1 - bbox.0).length()).max(1e-300);
+    let ctx = Ctx {
+        o,
+        floor: DEGREE.map(|d| 1e-15 * len.powi(d)),
+        weight: DEGREE.map(|d| len.powi(d - 2)),
+        rel: (0.1 * tol).clamp(1e-12, 1e-6),
+    };
+
+    let mut works: Vec<Work> = Vec::with_capacity(geoms.len());
+    for g in &geoms {
+        if cancel() {
+            return Err(MassError::Cancelled);
+        }
+        let mut w = Work::new(g, &ctx);
+        if let Work::Curved(c) = &mut w {
+            while c.level < MIN_LEVEL {
+                if cancel() {
+                    return Err(MassError::Cancelled);
+                }
+                c.advance(&ctx);
+            }
+        }
+        works.push(w);
+    }
+
+    let curved = works
+        .iter()
+        .filter(|w| matches!(w, Work::Curved(_)))
+        .count()
+        .max(1) as f64;
+    let mut reached = true;
+    loop {
+        let total = sum(works.iter().map(Work::best));
+        if !total.iter().all(|x| x.is_finite()) {
+            return Err(MassError::NotMeasurable);
+        }
+        if total[VOL] <= 0.0 {
+            return Err(MassError::NotSolid);
+        }
+        // Anteil jeder Fläche am Fehlerbudget tol/10 (relativ zum ganzen Körper)
+        let share = 0.1 * tol / curved;
+        let budget = [
+            share * total[VOL],
+            share * (total[SEC] + total[SEC + 1] + total[SEC + 2]).abs(),
+            share * works.iter().map(|w| w.best()[AREA].abs()).sum::<f64>(),
+        ];
+        let mut busy = false;
+        for w in &mut works {
+            let Work::Curved(c) = w else { continue };
+            if c.done {
+                continue;
+            }
+            if c.converged(&budget) {
+                c.done = true;
+                continue;
+            }
+            if c.level > c.max_level {
+                c.done = true;
+                reached = false;
+                continue;
+            }
+            if cancel() {
+                return Err(MassError::Cancelled);
+            }
+            c.advance(&ctx);
+            busy = true;
+        }
+        if !busy {
+            break;
+        }
+    }
+
+    let total = sum(works.iter().map(Work::best));
+    let area: f64 = works.iter().map(|w| w.best()[AREA].abs()).sum();
+    let volume = total[VOL];
+    let c = DVec3::new(total[MOM], total[MOM + 1], total[MOM + 2]) / volume;
+    let (sxx, syy, szz) = (total[SEC], total[SEC + 1], total[SEC + 2]);
+    let (sxy, syz, szx) = (total[MIX], total[MIX + 1], total[MIX + 2]);
+    let second = DMat3::from_cols(
+        DVec3::new(sxx, sxy, szx),
+        DVec3::new(sxy, syy, syz),
+        DVec3::new(szx, syz, szz),
+    );
+    let central = second - outer(c) * volume;
+    let tr = central.x_axis.x + central.y_axis.y + central.z_axis.z;
+    let inertia_cm = DMat3::IDENTITY * tr - central;
+    let result = BodyMass {
+        volume,
+        area,
+        centroid: o + c,
+        inertia_cm,
+        bbox,
+        reached,
+    };
+    let finite = [
+        volume,
+        area,
+        result.centroid.x,
+        result.centroid.y,
+        result.centroid.z,
+    ]
+    .iter()
+    .chain(inertia_cm.to_cols_array().iter())
+    .all(|x| x.is_finite());
+    if finite {
+        Ok(result)
+    } else {
+        Err(MassError::NotMeasurable)
+    }
+}
+
+/// Jede Kante gehört genau zweimal zu einem Rand (Nähte zweimal zur selben Fläche).
+fn closed(solid: &Solid) -> bool {
+    let mut uses = vec![0usize; solid.edges.len()];
+    for (_, f) in solid.faces.iter() {
+        for lp in std::iter::once(&f.outer).chain(&f.inner) {
+            for he in &lp.half_edges {
+                match uses.get_mut(he.edge.index()) {
+                    Some(n) => *n += 1,
+                    None => return false,
+                }
+            }
+        }
+    }
+    uses.iter().all(|n| *n == 2 || *n == 0) && uses.contains(&2)
+}
+
+fn sum(it: impl Iterator<Item = [f64; N]>) -> [f64; N] {
+    let mut s = [0.0; N];
+    for v in it {
+        add(&mut s, &v);
+    }
+    s
+}
+
+fn add(acc: &mut [f64; N], v: &[f64; N]) {
+    for i in 0..N {
+        acc[i] += v[i];
+    }
+}
+
+/// Gemeinsame Größen der Rechnung.
+struct Ctx {
+    /// Bezugspunkt (Rahmenmitte).
+    o: DVec3,
+    /// Absolute Untergrenze des Fehlers je Komponente (1e-15 · L^Grad) für die Kurvenintegrale.
+    floor: [f64; N],
+    /// Maßstab je Komponente bezogen auf die Fläche (L^(Grad − 2)) für die Dreiecksverfeinerung.
+    weight: [f64; N],
+    /// Relative Schranke der Dreiecksverfeinerung (8 gegen 5 Punkte).
+    rel: f64,
+}
+
+/// Integrand am Punkt `r` (relativ zu `o`) mit `n = Sᵤ × Sᵥ` (nicht normiert).
+fn integrand(r: DVec3, n: DVec3) -> [f64; N] {
+    let (x, y, z) = (r.x, r.y, r.z);
+    [
+        r.dot(n) / 3.0,
+        0.5 * x * x * n.x,
+        0.5 * y * y * n.y,
+        0.5 * z * z * n.z,
+        x * x * x * n.x / 3.0,
+        y * y * y * n.y / 3.0,
+        z * z * z * n.z / 3.0,
+        0.5 * x * x * y * n.x,
+        0.5 * y * y * z * n.y,
+        0.5 * z * z * x * n.z,
+        n.length(),
+    ]
+}
+
+/// Punkt und `Sᵤ × Sᵥ` der Fläche bei `(u, v)` (Analytik in geschlossener Form).
+fn point_normal(surface: &Surface, u: f64, v: f64) -> (DVec3, DVec3) {
+    let radial = |f: &planora_math::Frame, u: f64| {
+        let (s, c) = u.sin_cos();
+        (f.x * c + f.y * s, f.y * c - f.x * s)
+    };
+    match surface {
+        Surface::Plane { frame } => (
+            frame.origin + frame.x * u + frame.y * v,
+            frame.x.cross(frame.y),
+        ),
+        Surface::Cylinder { frame, radius } => {
+            let (rad, drad) = radial(frame, u);
+            (
+                frame.origin + rad * *radius + frame.z * v,
+                (drad * *radius).cross(frame.z),
+            )
+        }
+        Surface::Cone {
+            frame,
+            radius,
+            slope,
+        } => {
+            let (rad, drad) = radial(frame, u);
+            let rho = radius + slope * v;
+            (
+                frame.origin + rad * rho + frame.z * v,
+                (drad * rho).cross(rad * *slope + frame.z),
+            )
+        }
+        Surface::Sphere { frame, radius } => {
+            let (rad, drad) = radial(frame, u);
+            let (sv, cv) = v.sin_cos();
+            (
+                frame.origin + (rad * cv + frame.z * sv) * *radius,
+                (drad * (radius * cv)).cross((frame.z * cv - rad * sv) * *radius),
+            )
+        }
+        Surface::Torus {
+            frame,
+            major,
+            minor,
+        } => {
+            let (rad, drad) = radial(frame, u);
+            let (sv, cv) = v.sin_cos();
+            let rho = major + minor * cv;
+            (
+                frame.origin + rad * rho + frame.z * (minor * sv),
+                (drad * rho).cross((frame.z * cv - rad * sv) * *minor),
+            )
+        }
+        Surface::Nurbs(d) => {
+            let (u, v) = d.wrap(u, v);
+            let s = d.surface().derivs(u, v, 1);
+            (s[0][0], s[1][0].cross(s[0][1]))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Flächen
+// ---------------------------------------------------------------------------------------------
+
+enum Work<'a> {
+    /// Ebene: genau (Greenscher Satz über die echten Kurven).
+    Exact([f64; N]),
+    Curved(Box<CurvedFace<'a>>),
+}
+
+impl Work<'_> {
+    fn new<'a>(g: &'a FaceGeom, ctx: &Ctx) -> Work<'a> {
+        match &g.surface {
+            Surface::Plane { frame } => Work::Exact(plane_face(g, frame, ctx)),
+            _ => Work::Curved(Box::new(CurvedFace::new(g, ctx))),
+        }
+    }
+
+    fn best(&self) -> [f64; N] {
+        match self {
+            Work::Exact(v) => *v,
+            Work::Curved(c) => c.romberg.best,
+        }
+    }
+}
+
+/// Ebene Fläche: `∬ f du dv = −∮ H du`, `H(u, v) = ∫₀ᵛ f(u, s) ds` in einem Koordinatensystem
+/// am ersten Randpunkt (kleine Zahlen auch weit vom Ursprung). `f` ist in `s` ein Polynom vom
+/// Grad 3, fünf Gauß-Punkte sind genau.
+fn plane_face(g: &FaceGeom, frame: &planora_math::Frame, ctx: &Ctx) -> [f64; N] {
+    let c = g
+        .loops
+        .first()
+        .and_then(|l| l.first())
+        .map(Seg::start)
+        .unwrap_or(frame.origin);
+    let (ex, ey) = (frame.x, frame.y);
+    let n = ex.cross(ey);
+    let base = c - ctx.o;
+    let r5 = rule(5);
+    let h = |u: f64, v: f64| -> [f64; N] {
+        let mut acc = [0.0; N];
+        for (x, w) in r5.x.iter().zip(&r5.w) {
+            let f = integrand(base + ex * u + ey * (v * x), n);
+            for i in 0..N {
+                acc[i] += w * f[i];
+            }
+        }
+        acc.map(|a| a * v)
+    };
+    let mut total = [0.0; N];
+    for seg in g.loops.iter().flatten() {
+        let Seg { curve, t0, t1 } = seg;
+        let part = line_integral_n(curve, *t0, *t1, &ctx.floor, &|t| {
+            let q = curve.point(t) - c;
+            let du = curve.tangent(t).dot(ex);
+            h(q.dot(ex), q.dot(ey)).map(|x| -x * du)
+        });
+        add(&mut total, &part);
+    }
+    total
+}
+
+/// Gauß-Legendre (8 Punkte) über `panels` gleiche Abschnitte: Wert und Integral von |f|.
+fn gauss_n(f: &dyn Fn(f64) -> [f64; N], a: f64, b: f64, panels: usize) -> ([f64; N], [f64; N]) {
+    let r = rule(8);
+    let h = (b - a) / panels as f64;
+    let (mut sum, mut abs) = ([0.0; N], [0.0; N]);
+    for p in 0..panels {
+        let lo = a + h * p as f64;
+        for (x, w) in r.x.iter().zip(&r.w) {
+            let y = f(lo + h * x);
+            for i in 0..N {
+                sum[i] += y[i] * w;
+                abs[i] += (y[i] * w).abs();
+            }
+        }
+    }
+    (sum.map(|s| s * h), abs.map(|s| s * h.abs()))
+}
+
+/// Integral über `[a, b]`; die Abschnitte verdoppeln sich, bis sich jede Komponente um weniger
+/// als 1e-12 von ∫|f| (mindestens `floor`) ändert.
+fn integrate_n(
+    f: &dyn Fn(f64) -> [f64; N],
+    a: f64,
+    b: f64,
+    panels0: usize,
+    floor: &[f64; N],
+) -> [f64; N] {
+    if a == b {
+        return [0.0; N];
+    }
+    let mut n = panels0.max(1);
+    let (mut prev, _) = gauss_n(f, a, b, n);
+    loop {
+        n *= 2;
+        let (cur, abs) = gauss_n(f, a, b, n);
+        let still = (0..N).any(|i| (cur[i] - prev[i]).abs() > 1e-12 * abs[i] + floor[i]);
+        if !still || n >= MAX_PANELS || !cur.iter().all(|x| x.is_finite()) {
+            return cur;
+        }
+        prev = cur;
+    }
+}
+
+/// `∫ g(t) dt` von `t0` nach `t1` (Vorzeichen wechselt mit der Richtung), knotenweise adaptiv.
+fn line_integral_n(
+    curve: &Curve,
+    t0: f64,
+    t1: f64,
+    floor: &[f64; N],
+    g: &dyn Fn(f64) -> [f64; N],
+) -> [f64; N] {
+    let (lo, hi, sign) = if t0 <= t1 {
+        (t0, t1, 1.0)
+    } else {
+        (t1, t0, -1.0)
+    };
+    let mut total = [0.0; N];
+    for (a, b, n) in pieces(curve, lo, hi) {
+        add(&mut total, &integrate_n(g, a, b, n, floor));
+    }
+    total.map(|x| sign * x)
+}
+
+/// Gekrümmte Fläche: Folge der Randpolygone, Romberg darüber.
+struct CurvedFace<'a> {
+    geom: &'a FaceGeom,
+    /// Freiformfläche samt Knotenlinien.
+    nurbs: Option<(&'a NurbsSurfaceData, KnotLines)>,
+    /// Integral über das Gebiet der aktuellen Stufe (vorzeichenbehaftet, gegen den Uhrzeigersinn
+    /// positiv).
+    signed: [f64; N],
+    /// Nächste zu rechnende Stufe.
+    level: usize,
+    max_level: usize,
+    romberg: Romberg,
+    done: bool,
+}
+
+impl<'a> CurvedFace<'a> {
+    fn new(geom: &'a FaceGeom, ctx: &Ctx) -> Self {
+        let nurbs = match &geom.surface {
+            Surface::Nurbs(d) => Some((&**d, KnotLines::new(d))),
+            _ => None,
+        };
+        let max_level = if nurbs.is_some() {
+            MAX_LEVEL_FREEFORM
+        } else {
+            MAX_LEVEL_ANALYTIC
+        };
+        let mut face = CurvedFace {
+            geom,
+            nurbs,
+            signed: [0.0; N],
+            level: 0,
+            max_level,
+            romberg: Romberg::default(),
+            done: false,
+        };
+        face.advance(ctx);
+        face
+    }
+
+    fn freeform(&self) -> bool {
+        self.nurbs.is_some()
+    }
+
+    fn density(&self, ctx: &Ctx, p: DVec2) -> [f64; N] {
+        let (q, n) = point_normal(&self.geom.surface, p.x, p.y);
+        integrand(q - ctx.o, n)
+    }
+
+    /// Randpolygone der Stufe im Parameterraum (mit Index des Abtastpunkts, Polpunkte `None`).
+    fn uv_loops(&self, level: usize) -> Vec<Vec<(DVec2, Option<usize>)>> {
+        let freeform = self.freeform();
+        self.geom
+            .loops
+            .iter()
+            .map(|lp| {
+                let pts = loop_samples(lp, level, freeform);
+                points_to_uv_indexed(&self.geom.surface, self.geom.same_sense, &pts)
+            })
+            .collect()
+    }
+
+    /// Rechnet die nächste Stufe und gibt sie an Romberg.
+    fn advance(&mut self, ctx: &Ctx) {
+        let level = self.level;
+        if level == 0 {
+            self.signed = match &self.nurbs {
+                None => self.green_base(ctx),
+                Some(_) => self.freeform_base(ctx),
+            };
+        } else {
+            let inc = self.increment(ctx, level);
+            add(&mut self.signed, &inc);
+        }
+        self.romberg.push(self.signed);
+        self.level += 1;
+    }
+
+    /// Stufe 0 einer Analytikfläche: `−∮ H du` über die (vereinfachten) Polygone,
+    /// `H(u, v) = ∫ f(u, s) ds` ab dem `v` des ersten Punkts.
+    fn green_base(&self, ctx: &Ctx) -> [f64; N] {
+        let polys: Vec<Vec<DVec2>> = self
+            .uv_loops(0)
+            .into_iter()
+            .map(|l| simplify(&l.into_iter().map(|(p, _)| p).collect::<Vec<_>>()))
+            .collect();
+        let Some(v_ref) = polys.iter().flatten().next().map(|p| p.y) else {
+            return [0.0; N];
+        };
+        // In v trigonometrisch (Kugel, Torus) oder polynomial (Zylinder, Kegel: Grad ≤ 4)
+        let trig_v = matches!(
+            self.geom.surface,
+            Surface::Sphere { .. } | Surface::Torus { .. }
+        );
+        let r16 = rule(16);
+        let r8 = rule(8);
+        let h = |u: f64, v: f64| -> [f64; N] {
+            let len = v - v_ref;
+            let mut acc = [0.0; N];
+            if len == 0.0 {
+                return acc;
+            }
+            let (r, panels) = if trig_v {
+                (r16, (len.abs() / FRAC_PI_2).ceil().max(1.0) as usize)
+            } else {
+                (r8, 1)
+            };
+            let step = len / panels as f64;
+            for p in 0..panels {
+                let lo = v_ref + step * p as f64;
+                for (x, w) in r.x.iter().zip(&r.w) {
+                    let f = self.density(ctx, DVec2::new(u, lo + step * x));
+                    for i in 0..N {
+                        acc[i] += w * f[i];
+                    }
+                }
+            }
+            acc.map(|a| a * step)
+        };
+        let mut total = [0.0; N];
+        for poly in &polys {
+            let n = poly.len();
+            for i in 0..n {
+                let (a, b) = (poly[i], poly[(i + 1) % n]);
+                let du = b.x - a.x;
+                if du == 0.0 {
+                    continue;
+                }
+                // u ist bei allen Analytikflächen ein Winkel: Abschnitte höchstens π/2
+                let span = if trig_v {
+                    du.abs().max((b.y - a.y).abs())
+                } else {
+                    du.abs()
+                };
+                let panels = (span / FRAC_PI_2).ceil().max(1.0) as usize;
+                let mut edge = [0.0; N];
+                for p in 0..panels {
+                    for (x, w) in r16.x.iter().zip(&r16.w) {
+                        let t = (p as f64 + x) / panels as f64;
+                        let y = h(a.x + du * t, a.y + (b.y - a.y) * t);
+                        for k in 0..N {
+                            edge[k] += w * y[k];
+                        }
+                    }
+                }
+                for k in 0..N {
+                    total[k] -= edge[k] * du / panels as f64;
+                }
+            }
+        }
+        total
+    }
+
+    /// Stufe 0 einer Freiformfläche: Dreiecke des Gebiets (wie `nurbs_area`), mit Vorzeichen des
+    /// Umlaufs.
+    fn freeform_base(&self, ctx: &Ctx) -> [f64; N] {
+        let Some((_, lines)) = &self.nurbs else {
+            return [f64::NAN; N];
+        };
+        let base: Vec<Vec<DVec2>> = self
+            .uv_loops(0)
+            .into_iter()
+            .map(|l| l.into_iter().map(|(p, _)| p).collect())
+            .collect();
+        let shoelace = |ring: &[DVec2]| -> f64 {
+            let n = ring.len();
+            (0..n)
+                .map(|i| ring[i].perp_dot(ring[(i + 1) % n]))
+                .sum::<f64>()
+                * 0.5
+        };
+        let orientation = base.iter().map(|r| shoelace(r)).sum::<f64>().signum();
+        let rings: Vec<Vec<DVec2>> = base.iter().map(|p| simplify(p)).collect();
+        let Some(tris) = triangulate_with(&rings, true) else {
+            return [f64::NAN; N];
+        };
+        let f = |p: DVec2| self.density(ctx, p);
+        let done = |fine: &[f64; N], coarse: &[f64; N]| tri_done(ctx, fine, coarse);
+        let mut sum = [0.0; N];
+        for t in tris {
+            add(&mut sum, &triangle_integral(&f, lines, &t, true, &done));
+        }
+        sum.map(|x| orientation * x)
+    }
+
+    /// Zuwachs der Stufe `level ≥ 1`: jede Sehne der vorigen Stufe wird durch zwei ersetzt.
+    fn increment(&self, ctx: &Ctx, level: usize) -> [f64; N] {
+        let freeform = self.freeform();
+        let f = |p: DVec2| self.density(ctx, p);
+        let done = |fine: &[f64; N], coarse: &[f64; N]| tri_done(ctx, fine, coarse);
+        let tri = |t: &[DVec2; 3]| -> [f64; N] {
+            match &self.nurbs {
+                Some((_, lines)) => triangle_integral(&f, lines, t, false, &done),
+                None => {
+                    let twice = (t[1] - t[0]).perp_dot(t[2] - t[0]).abs();
+                    triangle_rule(&f, *t, twice, 5)
+                }
+            }
+        };
+        let mut add_total = [0.0; N];
+        for (lp, uv) in self.geom.loops.iter().zip(self.uv_loops(level)) {
+            let n_pts: usize = lp.iter().map(|s| sample_count(s, level, freeform)).sum();
+            let mut at: Vec<Option<DVec2>> = vec![None; n_pts];
+            for (p, i) in &uv {
+                if let Some(i) = i {
+                    at[*i] = Some(*p);
+                }
+            }
+            let mut off = 0;
+            for s in lp {
+                let n = sample_count(s, level, freeform);
+                for j in 0..n / 2 {
+                    let i1 = off + 2 * j + 1;
+                    let (i0, i2) = (i1 - 1, (i1 + 1) % n_pts);
+                    let (Some(a), Some(m), Some(b)) = (at[i0], at[i1], at[i2]) else {
+                        continue;
+                    };
+                    add(&mut add_total, &chord_increment_n(a, m, b, tri));
+                }
+                off += n;
+            }
+        }
+        add_total
+    }
+
+    /// Geschätzter Fehler (Romberg) in Volumen, Spur der zweiten Momente und Fläche unter dem
+    /// Budget?
+    fn converged(&self, budget: &[f64; 3]) -> bool {
+        let Some(d) = self.romberg.delta else {
+            return false;
+        };
+        d[VOL].abs() <= budget[0]
+            && (d[SEC] + d[SEC + 1] + d[SEC + 2]).abs() <= budget[1]
+            && d[AREA].abs() <= budget[2]
+    }
+}
+
+/// Abbruch der Dreiecksverfeinerung: jede Komponente auf `rel` genau, bezogen auf ihren Betrag
+/// oder (bei Auslöschung im Dreieck) auf Dreiecksfläche · Körpermaß.
+fn tri_done(ctx: &Ctx, fine: &[f64; N], coarse: &[f64; N]) -> bool {
+    let a = fine[AREA].abs();
+    (0..N).all(|i| (fine[i] - coarse[i]).abs() <= ctx.rel * (fine[i].abs() + a * ctx.weight[i]))
+}
+
+/// Romberg-Extrapolation über die Stufen (Fehler des Sehnenpolygons ∝ h², h⁴, …), je Komponente;
+/// wie `romberg` aus 10a, aber schrittweise.
+#[derive(Default)]
+struct Romberg {
+    prev_row: Vec<[f64; N]>,
+    last: Option<[f64; N]>,
+    best: [f64; N],
+    /// Abstand der letzten beiden extrapolierten Werte (ab Stufe 3).
+    delta: Option<[f64; N]>,
+}
+
+impl Romberg {
+    fn push(&mut self, value: [f64; N]) {
+        let k = self.prev_row.len();
+        let mut row = vec![value];
+        for j in 1..=k {
+            let p = 4f64.powi(j as i32);
+            let mut e = [0.0; N];
+            for i in 0..N {
+                e[i] = (p * row[j - 1][i] - self.prev_row[j - 1][i]) / (p - 1.0);
+            }
+            row.push(e);
+        }
+        self.best = row[k];
+        if k >= 2 {
+            if let Some(l) = self.last {
+                let mut d = [0.0; N];
+                for i in 0..N {
+                    d[i] = self.best[i] - l[i];
+                }
+                self.delta = Some(d);
+            }
+            self.last = Some(self.best);
+        }
+        self.prev_row = row;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Begrenzungsrahmen
+// ---------------------------------------------------------------------------------------------
+
+/// Genauer Rahmen: Ecken, Extremstellen der Kanten je Achse und innere Extremstellen der Flächen.
+fn bounding_box(
+    solid: &Solid,
+    geoms: &[FaceGeom],
+    cancel: Cancel,
+) -> Result<(DVec3, DVec3), MassError> {
+    let mut lo = DVec3::INFINITY;
+    let mut hi = DVec3::NEG_INFINITY;
+    let mut take = |p: DVec3| {
+        lo = lo.min(p);
+        hi = hi.max(p);
+    };
+    for (_, v) in solid.vertices.iter() {
+        take(v.point);
+    }
+    for (_, e) in solid.edges.iter() {
+        take(e.curve.point(e.t0));
+        take(e.curve.point(e.t1));
+        for axis in 0..3 {
+            for t in curve_extrema(&e.curve, e.t0.min(e.t1), e.t0.max(e.t1), axis) {
+                take(e.curve.point(t));
+            }
+        }
+    }
+    for g in geoms {
+        if cancel() {
+            return Err(MassError::Cancelled);
+        }
+        for p in face_extrema(g) {
+            take(p);
+        }
+    }
+    if lo.x > hi.x {
+        return Err(MassError::NotSolid);
+    }
+    Ok((lo, hi))
+}
+
+/// Parameter in `[lo, hi]`, an denen die Koordinate `axis` der Kurve extrem ist.
+fn curve_extrema(curve: &Curve, lo: f64, hi: f64, axis: usize) -> Vec<f64> {
+    // t* + kπ im Bereich
+    let periodic = |t0: f64| -> Vec<f64> {
+        let k0 = ((lo - t0) / PI).ceil() as i64;
+        let k1 = ((hi - t0) / PI).floor() as i64;
+        (k0..=k1.min(k0 + 64)).map(|k| t0 + PI * k as f64).collect()
+    };
+    match curve {
+        Curve::Line { .. } => Vec::new(),
+        Curve::Circle { frame, .. } => {
+            let (a, b) = (frame.x[axis], frame.y[axis]);
+            if a == 0.0 && b == 0.0 {
+                Vec::new()
+            } else {
+                periodic(b.atan2(a))
+            }
+        }
+        Curve::Ellipse {
+            frame,
+            major,
+            minor,
+        } => {
+            let (a, b) = (major * frame.x[axis], minor * frame.y[axis]);
+            if a == 0.0 && b == 0.0 {
+                Vec::new()
+            } else {
+                periodic(b.atan2(a))
+            }
+        }
+        Curve::Nurbs(c) => {
+            // Nullstellen der Ableitung: dicht je Knotenabschnitt abtasten, Vorzeichenwechsel
+            // per Intervallhalbierung schärfen.
+            let mut cuts = vec![lo];
+            cuts.extend(
+                c.knots()
+                    .knots()
+                    .iter()
+                    .copied()
+                    .filter(|k| *k > lo && *k < hi),
+            );
+            cuts.push(hi);
+            cuts.dedup();
+            let g = |t: f64| curve.tangent(t)[axis];
+            let mut out = Vec::new();
+            for w in cuts.windows(2) {
+                let m = 16;
+                let mut prev_t = w[0];
+                let mut prev = g(prev_t);
+                for k in 1..=m {
+                    let t = w[0] + (w[1] - w[0]) * k as f64 / m as f64;
+                    let y = g(t);
+                    if prev == 0.0 {
+                        out.push(prev_t);
+                    } else if prev * y < 0.0 {
+                        out.push(bisect(&g, prev_t, t, prev));
+                    }
+                    prev_t = t;
+                    prev = y;
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Nullstelle von `g` in `[a, b]` bei Vorzeichenwechsel (`ga = g(a)`).
+fn bisect(g: &dyn Fn(f64) -> f64, mut a: f64, mut b: f64, mut ga: f64) -> f64 {
+    for _ in 0..200 {
+        let m = 0.5 * (a + b);
+        if m <= a || m >= b {
+            break;
+        }
+        let gm = g(m);
+        if gm == 0.0 {
+            return m;
+        }
+        if (gm < 0.0) == (ga < 0.0) {
+            a = m;
+            ga = gm;
+        } else {
+            b = m;
+        }
+    }
+    0.5 * (a + b)
+}
+
+/// Innere Extremstellen der Fläche (Normale parallel zu einer Achse) und Polpunkte, soweit sie
+/// im beschnittenen Gebiet liegen. Zylinder und Kegel haben keine eigenen: Ihre Extreme liegen auf
+/// Mantellinien und damit am Rand.
+fn face_extrema(g: &FaceGeom) -> Vec<DVec3> {
+    let freeform = matches!(g.surface, Surface::Nurbs(_));
+    let polys: Vec<Vec<(DVec2, Option<usize>)>> = g
+        .loops
+        .iter()
+        .map(|lp| {
+            let pts = loop_samples(lp, 0, freeform);
+            points_to_uv_indexed(&g.surface, g.same_sense, &pts)
+        })
+        .collect();
+    let mut out: Vec<DVec3> = polys
+        .iter()
+        .flatten()
+        .filter(|(_, i)| i.is_none())
+        .map(|(p, _)| g.surface.point(p.x, p.y))
+        .collect();
+    let rings: Vec<Vec<DVec2>> = polys
+        .iter()
+        .map(|l| l.iter().map(|(p, _)| *p).collect())
+        .collect();
+    let inside = |u: f64, v: f64| inside_domain(&g.surface, &rings, DVec2::new(u, v));
+    match &g.surface {
+        Surface::Sphere { frame, .. } | Surface::Torus { frame, .. } => {
+            // Normale radial(u)·cos v + z·sin v = ±eᵢ
+            for axis in 0..3 {
+                let e = DVec3::AXES[axis];
+                let (ex, ey, ez) = (e.dot(frame.x), e.dot(frame.y), e.dot(frame.z));
+                let us = ey.atan2(ex);
+                let vs = ez.atan2(ex.hypot(ey));
+                let mut cands = vec![(us, vs), (us + PI, -vs)];
+                if matches!(g.surface, Surface::Torus { .. }) {
+                    cands.push((us, vs + PI));
+                    cands.push((us + PI, PI - vs));
+                }
+                for (u, v) in cands {
+                    if inside(u, v) {
+                        out.push(g.surface.point(u, v));
+                    }
+                }
+            }
+        }
+        Surface::Nurbs(d) => out.extend(freeform_extrema(d, &rings, &inside)),
+        _ => {}
+    }
+    out
+}
+
+/// Liegt `q` (bis auf Perioden) im Gebiet der Randpolygone?
+fn inside_domain(surface: &Surface, rings: &[Vec<DVec2>], q: DVec2) -> bool {
+    let pu = surface.u_period();
+    let pv = surface.v_period();
+    let shifts = |p: Option<f64>| -> Vec<f64> {
+        match p {
+            Some(p) => (-3..=3).map(|k| k as f64 * p).collect(),
+            None => vec![0.0],
+        }
+    };
+    for su in shifts(pu) {
+        for sv in shifts(pv) {
+            let p = q + DVec2::new(su, sv);
+            let w: i32 = rings
+                .iter()
+                .filter(|r| r.len() >= 3)
+                .map(|r| winding(r, p))
+                .sum();
+            if w != 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Extremstellen einer Freiformfläche: Raster über das Gebiet, von den besten Rasterpunkten je
+/// Achse und Richtung Newton auf `∇(±pᵢ) = 0`.
+fn freeform_extrema(
+    d: &NurbsSurfaceData,
+    rings: &[Vec<DVec2>],
+    inside: &dyn Fn(f64, f64) -> bool,
+) -> Vec<DVec3> {
+    let (lo, hi) = rings.iter().flatten().fold(
+        (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+        |(l, h), p| (l.min(*p), h.max(*p)),
+    );
+    if lo.x >= hi.x || lo.y >= hi.y || !(lo.is_finite() && hi.is_finite()) {
+        return Vec::new();
+    }
+    let grid = 24;
+    let mut pts: Vec<(DVec2, DVec3)> = Vec::new();
+    for i in 0..=grid {
+        for j in 0..=grid {
+            let q = lo + (hi - lo) * DVec2::new(i as f64, j as f64) / grid as f64;
+            if inside(q.x, q.y) {
+                pts.push((q, d.point(q.x, q.y)));
+            }
+        }
+    }
+    let mut out: Vec<DVec3> = Vec::new();
+    for axis in 0..3 {
+        for sign in [1.0, -1.0] {
+            let Some(&(start, p0)) = pts
+                .iter()
+                .max_by(|a, b| (sign * a.1[axis]).total_cmp(&(sign * b.1[axis])))
+            else {
+                continue;
+            };
+            out.push(p0);
+            let mut q = start;
+            for _ in 0..30 {
+                let (u, v) = d.wrap(q.x, q.y);
+                let s = d.surface().derivs(u, v, 2);
+                let gu = sign * s[1][0][axis];
+                let gv = sign * s[0][1][axis];
+                let (huu, huv, hvv) = (
+                    sign * s[2][0][axis],
+                    sign * s[1][1][axis],
+                    sign * s[0][2][axis],
+                );
+                let det = huu * hvv - huv * huv;
+                // Nur bei einem echten Maximum (negativ definit) weiter
+                if det <= 0.0 || huu >= 0.0 || !det.is_finite() {
+                    break;
+                }
+                let step = DVec2::new(-(hvv * gu - huv * gv) / det, -(huu * gv - huv * gu) / det);
+                q += step;
+                if !step.is_finite() || step.length() <= 1e-15 * (1.0 + q.length()) {
+                    break;
+                }
+            }
+            if q.is_finite() && inside(q.x, q.y) {
+                out.push(d.point(q.x, q.y));
+            }
+        }
+    }
+    out
+}
+
+/// Eigenwerte (aufsteigend) und Eigenvektoren einer symmetrischen 3 × 3-Matrix (Jacobi).
+fn eigen_symmetric(m: DMat3) -> ([f64; 3], [DVec3; 3]) {
+    let mut a = [[0.0f64; 3]; 3];
+    for (r, row) in a.iter_mut().enumerate() {
+        for (c, x) in row.iter_mut().enumerate() {
+            *x = 0.5 * (m.col(c)[r] + m.col(r)[c]);
+        }
+    }
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..64 {
+        let off = a[0][1] * a[0][1] + a[0][2] * a[0][2] + a[1][2] * a[1][2];
+        let diag = a[0][0] * a[0][0] + a[1][1] * a[1][1] + a[2][2] * a[2][2];
+        if off <= 1e-36 * diag || off == 0.0 {
+            break;
+        }
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q] == 0.0 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for row in a.iter_mut() {
+                let (kp, kq) = (row[p], row[q]);
+                row[p] = c * kp - s * kq;
+                row[q] = s * kp + c * kq;
+            }
+            let (rp, rq) = (a[p], a[q]);
+            for k in 0..3 {
+                a[p][k] = c * rp[k] - s * rq[k];
+                a[q][k] = s * rp[k] + c * rq[k];
+            }
+            for row in v.iter_mut() {
+                let (kp, kq) = (row[p], row[q]);
+                row[p] = c * kp - s * kq;
+                row[q] = s * kp + c * kq;
+            }
+        }
+    }
+    let mut idx = [0usize, 1, 2];
+    idx.sort_by(|i, j| a[*i][*i].total_cmp(&a[*j][*j]));
+    let values = idx.map(|i| a[i][i]);
+    let vectors = idx.map(|i| {
+        let e = DVec3::new(v[0][i], v[1][i], v[2][i]).normalize_or_zero();
+        let big = (0..3)
+            .max_by(|x, y| e[*x].abs().total_cmp(&e[*y].abs()))
+            .unwrap_or(0);
+        if e[big] < 0.0 { -e } else { e }
+    });
+    (values, vectors)
+}

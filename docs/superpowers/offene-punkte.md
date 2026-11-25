@@ -3635,3 +3635,9 @@ Später:
 - Testlücken: Zoll und Klammerwerte, Fläche in Klammern, negative Winkel, Bogen ohne Vollkreis, Kreis mit Loch, Kegelrichtung, Körperfilter, Tooltip, Strg/Umschalt im Fenster, Abbruch in der Schleife, Skizze beenden bei offenem Messen, nur ebene Skizze getestet; Klemmtest ohne Mutationsprobe; Perf-Test prüft 480 statt 490 Flächen; Warm-Test prüft den Speicher nicht.
 - Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenliste in config.rs und measure_format.rs, `value_text`-Zweige; `axis_color` ohne Doku.
 - `addins_window::install_button_starts_link_install` war einmal rot, dann grün (zeitabhängig, vorbestehend).
+
+## Material 10b (2026-11-25, Zweig feature/material)
+
+- T2 `MassError` hat zusätzlich zu `Cancelled`/`NotSolid` die Variante `NotMeasurable` (Fläche nicht integrierbar, nicht endliche Werte). Grund: Das Fenster soll „–“ mit passendem Grund zeigen (Review-Fokus 3, `non_integrable_face_shows_dash`); „offen/kein Volumen“ wäre dafür der falsche Text.
+- T2 `BodyMass::combine`: Der Tensor des Ergebnisses ist auf die mittlere Dichte Masse/Volumen bezogen (wie ein Körper der Dichte 1), Massentensor = Tensor · Masse / Volumen; so gilt auch `inertia_at` des Ergebnisses.
+- T2 Laufzeit: Im Repo gibt es keine STEP-Probe mit ~500 Flächen (größte: `void_box.step`, 26 Flächen in drei Körpern). Gemessen (Release, ein Kern, „Hoch“): Quader 41 µs, Zylinder 142 µs, Kugel 116 µs; Lochplatte 22 × 22 Bohrungen (490 Flächen) 50 ms; alle STEP-Proben unter 25 ms je Körper. Freiformflächen kosten am meisten (`revolution_extrusion.step` „Profil“, 6 Flächen: 25 ms); ein Teil mit 500 Freiformflächen könnte das 1-s-Ziel verfehlen. Bei einer echten großen STEP-Probe nachmessen.

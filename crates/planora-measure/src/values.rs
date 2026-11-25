@@ -34,9 +34,9 @@ pub struct Circle {
 // ---------------------------------------------------------------------------------------------
 
 /// Gauß-Legendre-Regel auf [0, 1].
-struct Rule {
-    x: Vec<f64>,
-    w: Vec<f64>,
+pub(crate) struct Rule {
+    pub(crate) x: Vec<f64>,
+    pub(crate) w: Vec<f64>,
 }
 
 fn legendre_rule(n: usize) -> Rule {
@@ -67,7 +67,7 @@ fn legendre_rule(n: usize) -> Rule {
     Rule { x, w }
 }
 
-fn rule(n: usize) -> &'static Rule {
+pub(crate) fn rule(n: usize) -> &'static Rule {
     static R5: OnceLock<Rule> = OnceLock::new();
     static R8: OnceLock<Rule> = OnceLock::new();
     static R16: OnceLock<Rule> = OnceLock::new();
@@ -79,7 +79,7 @@ fn rule(n: usize) -> &'static Rule {
 }
 
 /// Höchste Zahl der Abschnitte der adaptiven Integration.
-const MAX_PANELS: usize = 1 << 14;
+pub(crate) const MAX_PANELS: usize = 1 << 14;
 
 /// Gauß-Legendre (8 Punkte) über `panels` gleiche Abschnitte; liefert Wert und Integral von |f|.
 fn gauss(f: &dyn Fn(f64) -> f64, a: f64, b: f64, panels: usize) -> (f64, f64) {
@@ -117,7 +117,7 @@ fn integrate(f: &dyn Fn(f64) -> f64, a: f64, b: f64, panels0: usize) -> f64 {
 
 /// Teilintervalle von `[lo, hi]`, an deren Grenzen die Kurve nicht glatt sein muss (innere
 /// Knoten einer Freiformkurve) samt Startzahl der Abschnitte.
-fn pieces(curve: &Curve, lo: f64, hi: f64) -> Vec<(f64, f64, usize)> {
+pub(crate) fn pieces(curve: &Curve, lo: f64, hi: f64) -> Vec<(f64, f64, usize)> {
     match curve {
         Curve::Nurbs(c) => {
             let (d0, d1) = c.domain();
@@ -353,7 +353,7 @@ fn antiderivative(surface: &Surface) -> Option<Box<dyn Fn(f64) -> f64 + '_>> {
 /// ein Punkt (auf Zylinder und Kegel im Parameterraum gerade). Freiformflächen: gröber (alle
 /// 15°, die Verfeinerung holt es nach) und auch Geraden, die dort im Parameterraum im
 /// Allgemeinen gekrümmt sind.
-fn sample_count(s: &Seg, level: usize, freeform: bool) -> usize {
+pub(crate) fn sample_count(s: &Seg, level: usize, freeform: bool) -> usize {
     let span = (s.t1 - s.t0).abs();
     let per_turn = if freeform { 24.0 } else { 72.0 };
     let base = match &s.curve {
@@ -367,7 +367,7 @@ fn sample_count(s: &Seg, level: usize, freeform: bool) -> usize {
 
 /// Abtastpunkte einer Schleife; `level` verdoppelt die Zahl der Punkte je Stück (die Punkte der
 /// Stufe `k` sind jeweils jeder zweite der Stufe `k + 1`).
-fn loop_samples(lp: &[Seg], level: usize, freeform: bool) -> Vec<DVec3> {
+pub(crate) fn loop_samples(lp: &[Seg], level: usize, freeform: bool) -> Vec<DVec3> {
     let mut pts = Vec::new();
     for s in lp {
         let n = sample_count(s, level, freeform);
@@ -412,10 +412,10 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
             })
             .collect()
     };
-    let density = |p: DVec2| -> f64 {
+    let density = |p: DVec2| -> [f64; 1] {
         let (u, v) = d.wrap(p.x, p.y);
         let s = d.surface().derivs(u, v, 1);
-        s[1][0].cross(s[0][1]).length()
+        [s[1][0].cross(s[0][1]).length()]
     };
     let shoelace = |ring: &[DVec2]| -> f64 {
         let n = ring.len();
@@ -459,7 +459,7 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
                             continue;
                         };
                         add += chord_increment(a, m, b, |t| {
-                            triangle_integral(&density, &lines, t, false)
+                            triangle_integral(&density, &lines, t, false, &area_done)[0]
                         });
                     }
                     off += n;
@@ -476,13 +476,24 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
 /// Dreieck `a, m, b` mit Vorzeichen (`integral` rechnet es). Liegt `m` auf der Sehne (gerader Rand
 /// im Parameterraum), ist nichts zu tun. Ein nicht endlicher Punkt gibt NaN (nicht still 0).
 fn chord_increment(a: DVec2, m: DVec2, b: DVec2, integral: impl FnOnce(&[DVec2; 3]) -> f64) -> f64 {
+    chord_increment_n(a, m, b, |t| [integral(t)])[0]
+}
+
+/// [`chord_increment`] für einen Integranden mit `N` Komponenten.
+pub(crate) fn chord_increment_n<const N: usize>(
+    a: DVec2,
+    m: DVec2,
+    b: DVec2,
+    integral: impl FnOnce(&[DVec2; 3]) -> [f64; N],
+) -> [f64; N] {
     let twice = (m - a).perp_dot(b - a);
     if !twice.is_finite() {
-        f64::NAN
+        [f64::NAN; N]
     } else if twice.abs() > 1e-13 * (b - a).length_squared() {
-        twice.signum() * integral(&[a, m, b])
+        let sign = twice.signum();
+        integral(&[a, m, b]).map(|x| sign * x)
     } else {
-        0.0
+        [0.0; N]
     }
 }
 
@@ -544,24 +555,30 @@ fn green_area(polys: &[Vec<DVec2>], g: &dyn Fn(f64) -> f64) -> f64 {
 /// zerschnitten (dort ist `|Sᵤ × Sᵥ|` nur stetig, innerhalb glatt), je Teil Gauß-Punkte, adaptiv
 /// verfeinert.
 fn nurbs_area(d: &NurbsSurfaceData, rings: &[Vec<DVec2>], lines: &KnotLines) -> f64 {
-    let density = |p: DVec2| -> f64 {
+    let density = |p: DVec2| -> [f64; 1] {
         let (u, v) = d.wrap(p.x, p.y);
         let s = d.surface().derivs(u, v, 1);
-        s[1][0].cross(s[0][1]).length()
+        [s[1][0].cross(s[0][1]).length()]
     };
     let Some(tris) = triangulate_with(rings, true) else {
         return f64::NAN; // Triangulierung misslungen: kein Wert statt eines falschen
     };
     let mut sum = 0.0;
     for t in tris {
-        sum += triangle_integral(&density, lines, &t, true);
+        sum += triangle_integral(&density, lines, &t, true, &area_done)[0];
     }
     sum
 }
 
+/// Abbruch der Verfeinerung für den Flächeninhalt: 8 × 8 und 5 × 5 Punkte stimmen auf 1e-9
+/// (relativ) überein.
+fn area_done(fine: &[f64; 1], coarse: &[f64; 1]) -> bool {
+    (fine[0] - coarse[0]).abs() <= 1e-9 * fine[0].abs()
+}
+
 /// Knotenlinien `u = const` und `v = const` einer Freiformfläche (bei periodischer Richtung
 /// samt Verschiebungen um die Periode, auch die Naht).
-struct KnotLines {
+pub(crate) struct KnotLines {
     u: Vec<f64>,
     v: Vec<f64>,
     period_u: Option<f64>,
@@ -570,7 +587,7 @@ struct KnotLines {
 }
 
 impl KnotLines {
-    fn new(d: &NurbsSurfaceData) -> Self {
+    pub(crate) fn new(d: &NurbsSurfaceData) -> Self {
         let s = d.surface();
         let ((u0, u1), (v0, v1)) = s.domain();
         let distinct = |k: &[f64]| {
@@ -612,7 +629,7 @@ impl KnotLines {
     }
 
     /// Zerlegt das Dreieck an allen Knotenlinien in konvexe Teile.
-    fn cut(&self, t: &[DVec2; 3]) -> Vec<Vec<DVec2>> {
+    pub(crate) fn cut(&self, t: &[DVec2; 3]) -> Vec<Vec<DVec2>> {
         let (lo, hi) = t.iter().fold(
             (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
             |(l, h), p| (l.min(*p), h.max(*p)),
@@ -663,7 +680,7 @@ fn split_polygon(poly: &[DVec2], axis: usize, c: f64) -> (Vec<DVec2>, Vec<DVec2>
 /// Entfernt Punkte, die (bis auf 1e-12 der Länge) auf der Strecke ihrer Nachbarn liegen: Gerade
 /// Ränder im Parameterraum (Isolinien) brauchen keine Zwischenpunkte, und sie erzeugten sonst
 /// Hunderte schmale Dreiecke.
-fn simplify(ring: &[DVec2]) -> Vec<DVec2> {
+pub(crate) fn simplify(ring: &[DVec2]) -> Vec<DVec2> {
     let n = ring.len();
     if n < 4 {
         return ring.to_vec();
@@ -690,28 +707,50 @@ fn simplify(ring: &[DVec2]) -> Vec<DVec2> {
     if out.len() < 3 { ring.to_vec() } else { out }
 }
 
+/// Integrand mit `N` Komponenten auf dem Parametergebiet (Fläche: `N = 1`; Masse: Volumen,
+/// Momente und Fläche zusammen).
+pub(crate) type Density<'a, const N: usize> = &'a dyn Fn(DVec2) -> [f64; N];
+
+/// Abbruch der Verfeinerung eines Dreiecks: `done(fein, grob)`.
+pub(crate) type Done<'a, const N: usize> = &'a dyn Fn(&[f64; N], &[f64; N]) -> bool;
+
 /// `n × n` Gauß-Punkte auf dem Dreieck (Duffy-Abbildung des Quadrats).
 /// `twice_area` wird übergeben (statt aus den Ecken gerechnet), damit die vier Teildreiecke beim
 /// Verfeinern genau ein Viertel haben und schmale Dreiecke keinen Rundungsfehler einschleppen.
-fn triangle_rule(f: &dyn Fn(DVec2) -> f64, t: [DVec2; 3], twice_area: f64, n: usize) -> f64 {
+pub(crate) fn triangle_rule<const N: usize>(
+    f: Density<N>,
+    t: [DVec2; 3],
+    twice_area: f64,
+    n: usize,
+) -> [f64; N] {
     let r = rule(n);
-    let mut sum = 0.0;
+    let mut sum = [0.0; N];
     for (a, wa) in r.x.iter().zip(&r.w) {
         for (b, wb) in r.x.iter().zip(&r.w) {
             let p = t[0] + (t[1] - t[0]) * *a + (t[2] - t[1]) * (a * b);
-            sum += wa * wb * a * f(p);
+            let k = wa * wb * a;
+            let y = f(p);
+            for i in 0..N {
+                sum[i] += k * y[i];
+            }
         }
     }
-    sum * twice_area
+    sum.map(|s| s * twice_area)
 }
 
-/// 8 × 8 Punkte; deren Abstand zur 5 × 5-Regel (die viel gröber ist) dient als Fehlermaß: Unter
-/// 1e-9 (relativ) ist die feine Regel auf glatten Teilen längst auf 1e-12 genau, sonst wird das
-/// Dreieck in vier geteilt.
-fn refine_triangle(f: &dyn Fn(DVec2) -> f64, t: [DVec2; 3], twice_area: f64, depth: usize) -> f64 {
+/// 8 × 8 Punkte; deren Abstand zur 5 × 5-Regel (die viel gröber ist) dient als Fehlermaß
+/// (`done`; für die Fläche: unter 1e-9 relativ ist die feine Regel auf glatten Teilen längst auf
+/// 1e-12 genau), sonst wird das Dreieck in vier geteilt.
+pub(crate) fn refine_triangle<const N: usize>(
+    f: Density<N>,
+    t: [DVec2; 3],
+    twice_area: f64,
+    depth: usize,
+    done: Done<N>,
+) -> [f64; N] {
     let fine = triangle_rule(f, t, twice_area, 8);
     let coarse = triangle_rule(f, t, twice_area, 5);
-    if depth >= 6 || (fine - coarse).abs() <= 1e-9 * fine.abs() {
+    if depth >= 6 || done(&fine, &coarse) {
         return fine;
     }
     let quarter = twice_area * 0.25;
@@ -720,15 +759,21 @@ fn refine_triangle(f: &dyn Fn(DVec2) -> f64, t: [DVec2; 3], twice_area: f64, dep
         (t[1] + t[2]) * 0.5,
         (t[2] + t[0]) * 0.5,
     ];
-    [
+    let parts = [
         [t[0], m[0], m[2]],
         [m[0], t[1], m[1]],
         [m[2], m[1], t[2]],
         [m[0], m[1], m[2]],
     ]
-    .iter()
-    .map(|k| refine_triangle(f, *k, quarter, depth + 1))
-    .sum()
+    .map(|k| refine_triangle(f, k, quarter, depth + 1, done));
+    // Summe in derselben Reihenfolge wie `Iterator::sum` (−0 + a = a)
+    let mut sum = parts[0];
+    for p in &parts[1..] {
+        for i in 0..N {
+            sum[i] += p[i];
+        }
+    }
+    sum
 }
 
 /// Fläche eines Netzes: Summe aller Dreiecke.
@@ -747,25 +792,29 @@ pub fn mesh_area(mesh: &Mesh) -> f64 {
 
 /// Integral über ein Dreieck, an den Knotenlinien zerschnitten. `refine`: jedes Teil adaptiv
 /// verfeinern; sonst reicht ein einzelnes unzerschnittenes (kleines) Dreieck eine Gauß-Regel.
-fn triangle_integral(
-    density: &dyn Fn(DVec2) -> f64,
+pub(crate) fn triangle_integral<const N: usize>(
+    density: Density<N>,
     lines: &KnotLines,
     t: &[DVec2; 3],
     refine: bool,
-) -> f64 {
+    done: Done<N>,
+) -> [f64; N] {
     let pieces = lines.cut(t);
     let single = pieces.len() == 1 && pieces[0].len() == 3;
-    let mut sum = 0.0;
+    let mut sum = [0.0; N];
     for piece in pieces {
         for k in 1..piece.len() - 1 {
             let tri = [piece[0], piece[k], piece[k + 1]];
             let twice_area = (tri[1] - tri[0]).perp_dot(tri[2] - tri[0]).abs();
             if twice_area > 0.0 {
-                sum += if refine || !single {
-                    refine_triangle(density, tri, twice_area, 0)
+                let part = if refine || !single {
+                    refine_triangle(density, tri, twice_area, 0, done)
                 } else {
                     triangle_rule(density, tri, twice_area, 8)
                 };
+                for i in 0..N {
+                    sum[i] += part[i];
+                }
             }
         }
     }
