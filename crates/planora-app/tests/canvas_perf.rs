@@ -95,3 +95,45 @@ fn zoom_step_with_rebuild_under_5ms() {
     assert_eq!(n, 1);
     assert!(dt <= Duration::from_millis(5), "{dt:?}");
 }
+
+/// Ziehen von 200 der 2000 Elemente: je Bild die Programmseite (Fangen, Versatz, Shapes) höchstens
+/// 1 ms; das Netz entsteht einmal bei Beginn.
+#[test]
+#[ignore = "Messtest: nur im Release"]
+fn drag_200_of_2000_under_1ms_per_frame() {
+    use egui::{Pos2, Rect, pos2, vec2};
+    use planora_app::canvas::tool::CanvasViewState;
+    use planora_app::canvas::xform::CanvasXform;
+    let mut s = CanvasStore::default();
+    s.upsert("a", gemischt(2000, Units::Screen)).unwrap();
+    // Fangpunkte wie bei einer Platine: einer je Element.
+    let punkte = (0..2000)
+        .map(|i| [(i % 100) as f64, (i / 100) as f64])
+        .collect();
+    s.set_snap_points("a", punkte);
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+    let mut v = CanvasViewState {
+        xform: CanvasXform {
+            px_per_mm: 10.0,
+            center_mm: [50.0, 10.0],
+            fit_pending: false,
+        },
+        ..Default::default()
+    };
+    let erste: Vec<u64> = (1..=200).collect();
+    v.begin_drag(&s, erste, [0.0, 0.0]);
+    let ctx = egui::Context::default();
+    let mut dt = Duration::ZERO;
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        let painter = ui.painter().clone();
+        let t = Instant::now();
+        for i in 0..100 {
+            let p = pos2(400.0 + 3.7 * i as f32, 300.0 + 1.3 * i as f32);
+            v.drag_frame(&painter, &s, rect, p);
+        }
+        dt = t.elapsed() / 100;
+    })
+    .drop_without_applying_deltas();
+    assert!(v.drag.as_ref().is_some_and(|d| d.offset != [0.0, 0.0]));
+    assert!(dt <= Duration::from_millis(1), "{dt:?}");
+}

@@ -7,22 +7,24 @@
 //! Programm (Klick, Umschalt/Strg, Rahmen wie Fusion), meldet jede Änderung als
 //! `selection-changed`, Esc leert die Auswahl und geht als `escape` hinaus, ein Rechtsklick als
 //! `context`. Bewegungen bekommt das Plug-in nur mit Werkzeug oder `want-hover`; das Aufleuchten
-//! unter dem Zeiger rechnet das Programm allein. Was hinausgeht, sammelt [`CanvasUi::outbox`];
-//! zugestellt wird nach dem Malen ([`crate::plugin_canvas::deliver`]).
+//! unter dem Zeiger rechnet das Programm allein. Ein Druck auf die Auswahl, gezogen, verschiebt
+//! sie im Programm ([`super::drag`]). Zeiger ans Plug-in sind gefangen ([`super::snap`]). Was
+//! hinausgeht, sammelt [`CanvasUi::outbox`]; zugestellt wird nach dem Malen
+//! ([`crate::plugin_canvas::deliver`]).
 
-use super::drag::Drag;
+use super::drag::{DRAG_MIN_PX, Drag, DragMesh};
 use super::index::SpatialIndex;
 use super::input::{self, FrameEvents, ViewKey};
 use super::mesh::LayerCache;
 use super::registry::WsRef;
 use super::select;
-use super::snap::SnapSettings;
+use super::snap::{self, SnapSettings};
 use super::store::CanvasStore;
 use super::xform::CanvasXform;
 use crate::plugin_canvas::CanvasShared;
 use egui::{Event, Pos2, Rect};
 use planora_plugin_host::canvas::CanvasMode;
-use planora_plugin_host::runtime::{CanvasEvent, Modifiers, Pointer, SnapKind, ToolEnd};
+use planora_plugin_host::runtime::{CanvasEvent, Modifiers, Pointer, ToolEnd};
 use std::collections::{BTreeSet, HashMap};
 
 /// Ab so vielen Bildpunkten zwischen Druck und Loslassen ist es ein Rahmen statt eines Klicks.
@@ -53,7 +55,14 @@ pub struct CanvasViewState {
     pub hover: Option<u64>,
     /// Ein Rahmen in Arbeit: Druckpunkt, jetziger Punkt (Bildschirm), Umschalt/Strg beim Druck.
     pub boxing: Option<(Pos2, Pos2, bool)>,
+    /// Das laufende Ziehen der Auswahl ([`super::drag`]).
     pub drag: Option<Drag>,
+    /// Das Netz des laufenden Ziehens, einmal bei Beginn gebaut.
+    pub drag_mesh: Option<DragMesh>,
+    /// Ein Druck auf die Auswahl (Bildschirm, Welt), der noch nicht über der Ziehschwelle ist.
+    pub drag_press: Option<(Pos2, [f64; 2])>,
+    /// `drag-finished` liegt in der `outbox`: der Versatz bleibt bis zur Zustellung stehen.
+    pub drag_sent: bool,
     pub snap: SnapSettings,
     /// Ein linker Druck begann in der Fläche und ist noch nicht losgelassen.
     pub pressed: bool,
@@ -88,9 +97,9 @@ fn route(
         view.index = SpatialIndex::build(store);
     }
     let x = view.xform.clone();
-    // Gefangen wird erst mit Task 11; bis dahin zählt der Punkt selbst.
-    let ohne_fang = |p: [f64; 2]| (p, SnapKind::None);
-    let fe = input::collect_from(events, rect, &x, &ohne_fang, &mut view.pressed);
+    let (tol, s) = (view.snap_tol_mm(), view.snap);
+    let fang = |p: [f64; 2]| snap::snap(p, store, store.grid_mm, tol, s);
+    let fe = input::collect_from(events, rect, &x, &fang, &mut view.pressed);
     let mut out = Vec::new();
     out.extend(input::view_changed(&mut view.last_view, rect, &x));
     let mut discrete = Vec::new();
@@ -106,6 +115,21 @@ fn route(
             free(view, store, rect, &x, e, &mut discrete);
         }
     }
+    if let Some(m) = &fe.last_move
+        && !store.tool
+    {
+        let raw = [m.raw.0, m.raw.1];
+        let now = x.to_screen(rect, raw);
+        // Über der Ziehschwelle wird aus dem Druck auf die Auswahl ein Ziehen.
+        if let Some((at, start)) = view.drag_press
+            && view.pressed
+            && at.distance(now) > DRAG_MIN_PX
+        {
+            let ids = store.selection.iter().copied().collect();
+            view.begin_drag(store, ids, start);
+        }
+        view.drag_to(store, raw);
+    }
     if let (Some(m), Some(b)) = (&fe.last_move, &mut view.boxing) {
         b.1 = x.to_screen(rect, [m.raw.0, m.raw.1]);
     }
@@ -115,7 +139,7 @@ fn route(
         Event::PointerGone => true,
         _ => gone,
     });
-    if store.tool || gone {
+    if store.tool || gone || view.drag.is_some() {
         view.hover = None;
     } else if let Some(m) = &fe.last_move {
         let px = f64::from(x.px_per_mm);
@@ -154,14 +178,29 @@ fn free(
 ) {
     match e {
         CanvasEvent::PointerDown(p) => {
-            let at = x.to_screen(rect, [p.raw.0, p.raw.1]);
+            let raw = [p.raw.0, p.raw.1];
+            let at = x.to_screen(rect, raw);
             view.boxing = Some((at, at, extends(&p)));
+            // Ein Druck auf ein gewähltes Element kann ein Ziehen werden.
+            let px = f64::from(x.px_per_mm);
+            let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
+            view.drag_press = (!extends(&p))
+                .then(|| select::hit(store, &view.index, raw, tol, px))
+                .flatten()
+                .filter(|id| store.selection.contains(id))
+                .map(|_| (at, raw));
         }
         CanvasEvent::PointerUp(p) => {
+            let raw = [p.raw.0, p.raw.1];
+            view.drag_press = None;
+            if view.drag.is_some() && !view.drag_sent {
+                view.drag_to(store, raw);
+                finish(view, out);
+                return;
+            }
             let Some((start, _, extend)) = view.boxing.take() else {
                 return;
             };
-            let raw = [p.raw.0, p.raw.1];
             let now = x.to_screen(rect, raw);
             let px = f64::from(x.px_per_mm);
             let mut sel = store.selection.clone();
@@ -183,6 +222,10 @@ fn free(
             }
             set_selection(store, &sel, out);
         }
+        // Esc und Rechtsklick brechen ein Ziehen ab, ohne etwas zu melden.
+        CanvasEvent::Escape | CanvasEvent::Context(_) if view.cancel_drag() => {
+            view.boxing = None;
+        }
         CanvasEvent::Escape => {
             view.boxing = None;
             set_selection(store, &BTreeSet::new(), out);
@@ -194,6 +237,25 @@ fn free(
         }
         e => out.push(e),
     }
+}
+
+/// Das Loslassen eines Ziehens: mit Versatz geht `drag-finished` hinaus und der Versatz bleibt
+/// bis zur Zustellung gezeichnet; ohne Versatz endet es still.
+fn finish(view: &mut CanvasViewState, out: &mut Vec<CanvasEvent>) {
+    view.boxing = None;
+    let Some(d) = &view.drag else {
+        return;
+    };
+    if d.offset == [0.0, 0.0] {
+        view.finish_drag();
+        return;
+    }
+    out.push(CanvasEvent::DragFinished((
+        d.ids.clone(),
+        d.offset[0],
+        d.offset[1],
+    )));
+    view.drag_sent = true;
 }
 
 /// Setzt die Auswahl; hat sie sich geändert, geht `selection-changed` hinaus.

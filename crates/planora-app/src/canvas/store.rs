@@ -340,7 +340,8 @@ impl CanvasStore {
         true
     }
 
-    /// Die Elemente, die der Nutzer ziehen darf.
+    /// Die Zieh-Ebene des Plug-ins: Elemente, die beim Ziehen der Auswahl mitwandern (etwa
+    /// Luftlinien); gemeldet wird nur die Auswahl ([`super::drag`]).
     pub fn set_drag_layer(&mut self, ids: &[u64]) {
         if self.drag_layer != ids {
             self.drag_layer = ids.to_vec();

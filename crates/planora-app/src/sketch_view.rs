@@ -49,9 +49,9 @@ const HANDLE_GRIP_PX: f32 = 4.5;
 /// Stärke der Farbe eines gedämpften Griffs.
 const HANDLE_GHOST_FADE: f32 = 0.6;
 /// Halbe Größe der Fangzeichen in Pixeln.
-const SNAP_MARK_PX: f32 = 5.0;
+pub(crate) const SNAP_MARK_PX: f32 = 5.0;
 /// Strichstärke der Fangzeichen in Pixeln.
-const SNAP_MARK_WIDTH: f32 = 1.5;
+pub(crate) const SNAP_MARK_WIDTH: f32 = 1.5;
 /// Höchstzahl der Rasterlinien je Bild; darüber zeichnet das Raster nur die gröbere Stufe.
 const GRID_MAX_LINES: f64 = 300.0;
 /// Höchster Übergang zur gröberen Stufe: Die feinen Linien, auf denen der Zeiger rastet, bleiben

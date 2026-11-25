@@ -191,12 +191,16 @@ impl CanvasShared {
 /// Beendet die laufenden Werkzeuge im Tab `tab` mit `end`: `tool = false`, was ihr Arbeitsbereich
 /// noch bekommen sollte, entfällt, und `tool-ended(end)` kommt in die `outbox` des Tabs –
 /// `cancelled` (Rückgängig, Tab-Wechsel) nur lesend, damit der Abbruch nichts hinterlässt.
-/// Zugestellt wird mit [`deliver`].
+/// Zugestellt wird mit [`deliver`]. Ein laufendes Ziehen im Tab bricht still ab (Befehl,
+/// Rückgängig und Tab-Wechsel sind Abbruch wie Esc).
 pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) {
     let ended = ws.plugins.document.canvas.take_tools(tab);
     let Some(i) = ws.tab_index(tab) else {
         return;
     };
+    for v in ws.tabs[i].state.canvas_ui.views.values_mut() {
+        v.cancel_drag();
+    }
     if ended.is_empty() {
         return;
     }
@@ -242,6 +246,9 @@ fn is_running(ws: &Workspace, plugin: &str) -> bool {
 /// ein weiter laufendes Plug-in bekommt `tool-ended(cancelled)` (nur lesend). Die Meldung zum
 /// Fehler schreibt schon der Host; hier kommt keine zweite dazu.
 ///
+/// Danach entfällt jedes zugestellte Ziehen (`drag-finished`): Hat das Plug-in neu geschrieben,
+/// zeigt der Speicher den neuen Stand, sonst springt die Auswahl zurück.
+///
 /// [`PluginHost::canvas_event`]: planora_plugin_host::PluginHost::canvas_event
 pub fn deliver(ws: &mut Workspace) {
     if ws.tabs.iter().all(|t| t.state.canvas_ui.outbox.is_empty()) {
@@ -273,6 +280,13 @@ pub fn deliver(ws: &mut Workspace) {
                         CanvasMode::ReadOnly,
                     ));
                 }
+            }
+        }
+    }
+    for t in &mut ws.tabs {
+        for v in t.state.canvas_ui.views.values_mut() {
+            if v.drag_sent {
+                v.finish_drag();
             }
         }
     }

@@ -30,7 +30,9 @@ use planora::plugin::types::{
     Workspace,
 };
 use planora::plugin::{canvas, document, files, folder, model, net, rights, ui};
-use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units, Writer};
+use planora_plugin_api::draw::{
+    Color, ColorRole, Element, Geometry, Style, Units, Writer, write_ids,
+};
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -85,20 +87,23 @@ const BEFEHLE: [&str; 41] = [
 const PRUEF_BEFEHLE: [&str; 2] = ["fl-werkzeug", "fl-zeichnen"];
 /// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
 /// Zeichenfläche).
-const PRUEF_FAELLE: [&str; 6] = [
+const PRUEF_FAELLE: [&str; 8] = [
     "fl-kaputt",
     "fl-fremd",
     "fl-zehn-mio",
     "fl-endlos-an",
     "fl-langsam-an",
     "fl-fehler-an",
+    "fl-element",
+    "fl-zieh-ebene",
 ];
 
 /// `fl-endlos-an` lief: `on-canvas` kehrt nie zurück.
 static FL_ENDLOS: AtomicBool = AtomicBool::new(false);
 /// `fl-langsam-an` lief: `on-canvas` rechnet je Ereignis 10 ms.
 static FL_LANGSAM: AtomicBool = AtomicBool::new(false);
-/// `fl-fehler-an` lief: das nächste `pointer-down` öffnet eine Transaktion und stürzt ab.
+/// `fl-fehler-an` lief: das nächste `pointer-down` oder `drag-finished` öffnet eine Transaktion
+/// und stürzt ab.
 static FL_FEHLER: AtomicBool = AtomicBool::new(false);
 /// Klicks des laufenden Werkzeugs `fl-werkzeug` (0: kein Werkzeug, 1: läuft, 2: erster Punkt).
 static FL_WERKZEUG: AtomicU32 = AtomicU32::new(0);
@@ -108,6 +113,10 @@ static FL_START: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static FL_ID: AtomicU64 = AtomicU64::new(1);
 /// Die Kennungen der gezeichneten Elemente (ein Knoten je Element in `workspace-tree`).
 static FL_ELEMENTE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+/// Eine verschiebbare Linie: Kennung, Ebene, Anfang, Ende.
+type Verschiebbar = (u64, &'static str, [f64; 2], [f64; 2]);
+/// Verschiebbare Linien: `drag-finished` versetzt sie.
+static FL_LINIEN: Mutex<Vec<Verschiebbar>> = Mutex::new(Vec::new());
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
 static DAUERLAST: AtomicBool = AtomicBool::new(false);
@@ -168,8 +177,14 @@ static SPEICHERN: AtomicBool = AtomicBool::new(false);
 /// Ergebnis eines Ordner-Aufrufs als kurzer Text: `ok` oder der Fehler.
 /// Eine Linie mit neuer Kennung (gemerkt für `workspace-tree`).
 fn linie(a: [f64; 2], b: [f64; 2]) -> Element {
-    let id = FL_ID.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut ids) = FL_ELEMENTE.lock() {
+    linie_mit(FL_ID.fetch_add(1, Ordering::Relaxed), a, b)
+}
+
+/// Eine Linie mit der Kennung `id` (gemerkt für `workspace-tree`).
+fn linie_mit(id: u64, a: [f64; 2], b: [f64; 2]) -> Element {
+    if let Ok(mut ids) = FL_ELEMENTE.lock()
+        && !ids.contains(&id)
+    {
         ids.push(id);
     }
     Element {
@@ -225,6 +240,13 @@ fn flaeche(id: &str) -> Result<(), String> {
             FL_FEHLER.store(true, Ordering::Relaxed);
             Ok(())
         }
+        // Linie 1 von (0, 0) nach (0, 5) in Ebene `a`, verschiebbar.
+        "fl-element" => verschiebbar(1, "a", [0.0, 0.0], [0.0, 5.0]),
+        // Luftlinie 7 in Ebene `luft` als Zieh-Ebene: wandert beim Ziehen mit.
+        "fl-zieh-ebene" => {
+            verschiebbar(7, "luft", [0.0, 0.0], [3.0, 3.0])?;
+            canvas::set_drag_layer("pruef", &write_ids(&[7]))
+        }
         "fl-werkzeug" => {
             canvas::begin_tool("pruef")?;
             FL_WERKZEUG.store(1, Ordering::Relaxed);
@@ -232,6 +254,34 @@ fn flaeche(id: &str) -> Result<(), String> {
         }
         _ => Err(format!("unbekannter Befehl: {id}")),
     }
+}
+
+/// Legt eine verschiebbare Linie mit fester Kennung an (oder setzt sie neu).
+fn verschiebbar(id: u64, ebene: &'static str, a: [f64; 2], b: [f64; 2]) -> Result<(), String> {
+    FL_ID.fetch_max(id + 1, Ordering::Relaxed);
+    if let Ok(mut l) = FL_LINIEN.lock() {
+        l.retain(|e| e.0 != id);
+        l.push((id, ebene, a, b));
+    }
+    canvas::upsert("pruef", ebene, &bytes(&[linie_mit(id, a, b)]))
+}
+
+/// `drag-finished`: versetzt die gezogenen Linien und die Zieh-Ebene (`luft`) als einen Schritt.
+fn gezogen(ids: &[u64], dx: f64, dy: f64) -> Result<(), String> {
+    ui::message(Level::Info, &format!("flaeche gezogen {ids:?} {dx} {dy}"));
+    document::begin("ziehen")?;
+    document::set(&abschnitt(&format!("gezogen {dx} {dy}")))?;
+    if FL_FEHLER.swap(false, Ordering::Relaxed) {
+        panic!("Absturz beim Ziehen");
+    }
+    document::commit()?;
+    let linien = FL_LINIEN.lock().map(|l| l.clone()).unwrap_or_default();
+    for (id, ebene, a, b) in linien {
+        if ids.contains(&id) || ebene == "luft" {
+            verschiebbar(id, ebene, [a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy])?;
+        }
+    }
+    Ok(())
 }
 
 /// Ein Klick des Werkzeugs: der erste setzt den Anfang (Vorschau), der zweite übernimmt die Linie
@@ -1001,6 +1051,7 @@ impl Guest for Faelle {
                 ui::message(Level::Info, "flaeche context");
                 Ok(())
             }
+            CanvasEvent::DragFinished((ids, dx, dy)) => gezogen(&ids, dx, dy),
             CanvasEvent::SelectionChanged(ids) => {
                 ui::message(Level::Info, &format!("flaeche auswahl {ids:?}"));
                 Ok(())

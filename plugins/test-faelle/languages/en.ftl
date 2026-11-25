@@ -72,5 +72,7 @@ fl-zehn-mio-befehl = Ten million
 fl-endlos-an-befehl = Endless events
 fl-langsam-an-befehl = Slow events
 fl-fehler-an-befehl = Crash in tool
+fl-element-befehl = One element
+fl-zieh-ebene-befehl = Drag layer
 pruef-arbeitsbereich = Check
 pruef-gruppe = Check

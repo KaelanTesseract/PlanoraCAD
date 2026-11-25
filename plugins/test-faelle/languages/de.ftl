@@ -72,5 +72,7 @@ fl-zehn-mio-befehl = Zehn Millionen
 fl-endlos-an-befehl = Endlose Ereignisse
 fl-langsam-an-befehl = Langsame Ereignisse
 fl-fehler-an-befehl = Absturz im Werkzeug
+fl-element-befehl = Ein Element
+fl-zieh-ebene-befehl = Zieh-Ebene
 pruef-arbeitsbereich = Prüfen
 pruef-gruppe = Prüfen

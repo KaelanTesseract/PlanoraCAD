@@ -607,3 +607,285 @@ fn scoped_key_ignored_outside_workspace() {
     assert_eq!(scope, None);
     assert!(dispatch::pressed_plugin_in(&mut events, true, &ws.keymap, None).is_empty());
 }
+
+// ---------------------------------------------------------------- Task 11: Ziehen und Fangen
+
+/// Ein Arbeitsbereich mit der verschiebbaren Linie `id` (`fl-element`: Linie 1 von (0, 0) nach
+/// (0, 5)).
+fn mit_element(id: u64) -> Workspace {
+    let mut ws = arbeitsbereich("ziehen");
+    befehl(&mut ws, "fl-element");
+    assert!(lage_von(&ws, id).is_some(), "Element {id} fehlt");
+    nachrichten(&mut ws);
+    ws
+}
+
+/// Wählt das Element `id` (Linie 1) mit einem Klick auf seine Mitte.
+fn waehlen(ws: &mut Workspace, id: u64) {
+    klick(ws, 0.0, 2.5);
+    assert_eq!(auswahl(ws), vec![id]);
+}
+
+/// Ein Bild wie [`eingabe`]; liefert, was dabei ans Plug-in ging.
+fn eingabe_gesehen(ws: &mut Workspace, events: &[Event]) -> Vec<String> {
+    let shared = ws.plugins.document.canvas.clone();
+    let tab = ws.active_tab().id;
+    let ui = &mut ws.active_tab_mut().state.canvas_ui;
+    ui.views.entry(w()).or_default().xform = CanvasXform {
+        px_per_mm: 10.0,
+        center_mm: [0.0, 0.0],
+        fit_pending: false,
+    };
+    tool::frame_input(ui, &shared, tab, w(), rect(), events);
+    let seen = ui.outbox.iter().map(|(_, e, _)| art(e)).collect();
+    plugin_canvas::deliver(ws);
+    seen
+}
+
+/// Die Art eines Ereignisses wie im Vertrag.
+fn art(e: &planora_plugin_host::runtime::CanvasEvent) -> String {
+    use planora_plugin_host::runtime::CanvasEvent as E;
+    match e {
+        E::PointerDown(_) => "pointer-down",
+        E::PointerUp(_) => "pointer-up",
+        E::PointerMove(_) => "pointer-move",
+        E::DragFinished(_) => "drag-finished",
+        E::SelectionChanged(_) => "selection-changed",
+        E::Escape => "escape",
+        E::Context(_) => "context",
+        E::ViewChanged(_) => "view-changed",
+        E::ToolEnded(_) => "tool-ended",
+        E::Key(_) => "key",
+        E::WorkspaceActivated => "workspace-activated",
+        E::WorkspaceDeactivated => "workspace-deactivated",
+    }
+    .to_string()
+}
+
+/// Zieht mit gedrückter linker Taste von `von` nach `nach` in `schritte` Bildern (ein Bild
+/// drücken, `schritte` Bilder bewegen, ein Bild loslassen); liefert, was ans Plug-in ging.
+fn ziehen(ws: &mut Workspace, von: [f64; 2], nach: [f64; 2], schritte: usize) -> Vec<String> {
+    let a = bei(von[0], von[1]);
+    let mut seen = eingabe_gesehen(
+        ws,
+        &[
+            Event::PointerMoved(a),
+            knopf(a, PointerButton::Primary, true),
+        ],
+    );
+    for i in 1..=schritte {
+        let t = i as f64 / schritte as f64;
+        let p = bei(
+            von[0] + (nach[0] - von[0]) * t,
+            von[1] + (nach[1] - von[1]) * t,
+        );
+        seen.extend(eingabe_gesehen(ws, &[Event::PointerMoved(p)]));
+    }
+    let b = bei(nach[0], nach[1]);
+    seen.extend(eingabe_gesehen(
+        ws,
+        &[knopf(b, PointerButton::Primary, false)],
+    ));
+    seen
+}
+
+fn gesehene(seen: &[String], art: &str) -> usize {
+    seen.iter().filter(|s| *s == art).count()
+}
+
+/// Anfang der Linie `id` im Speicher.
+fn lage_von(ws: &Workspace, id: u64) -> Option<[f64; 2]> {
+    let tab = ws.active_tab().id;
+    ws.plugins.document.canvas.with_store(tab, w(), |s| {
+        s.element(id).and_then(|(_, e)| match e.geometry {
+            planora_plugin_api::draw::Geometry::Line { a, .. } => Some(a),
+            _ => None,
+        })
+    })
+}
+
+fn lage(ws: &Workspace, id: u64) -> [f64; 2] {
+    lage_von(ws, id).expect("Element fehlt")
+}
+
+fn ansicht(ws: &Workspace) -> &tool::CanvasViewState {
+    &ws.active_tab().state.canvas_ui.views[&w()]
+}
+
+fn kein_ziehen(ws: &Workspace) -> bool {
+    let v = ansicht(ws);
+    v.drag.is_none() && v.drag_mesh.is_none() && !v.drag_sent && v.drag_press.is_none()
+}
+
+fn esc_taste() -> Event {
+    Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    }
+}
+
+/// Drückt bei `von` und zieht nach `nach`, ohne loszulassen.
+fn ziehen_ohne_loslassen(ws: &mut Workspace, von: [f64; 2], nach: [f64; 2]) -> Vec<String> {
+    let a = bei(von[0], von[1]);
+    let mut seen = eingabe_gesehen(
+        ws,
+        &[
+            Event::PointerMoved(a),
+            knopf(a, PointerButton::Primary, true),
+        ],
+    );
+    seen.extend(eingabe_gesehen(
+        ws,
+        &[Event::PointerMoved(bei(nach[0], nach[1]))],
+    ));
+    seen
+}
+
+#[test]
+fn drag_finished_once_and_one_step() {
+    let mut ws = mit_element(1);
+    waehlen(&mut ws, 1);
+    let seen = ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 5);
+    assert_eq!(gesehene(&seen, "drag-finished"), 1, "{seen:?}");
+    assert_eq!(gesehene(&seen, "pointer-move"), 0, "{seen:?}");
+    // Während des Ziehens nichts außer dem Ende (die Auswahl bleibt, kein Rahmen).
+    assert_eq!(seen, vec!["drag-finished"], "{seen:?}");
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(lage(&ws, 1)[0], 10.0);
+    let msgs = nachrichten(&mut ws);
+    assert!(
+        msgs.iter().any(|m| m.contains("flaeche gezogen [1] 10 0")),
+        "{msgs:?}"
+    );
+    assert!(kein_ziehen(&ws));
+    assert_eq!(auswahl(&ws), vec![1]);
+}
+
+#[test]
+fn drag_offset_stays_until_delivery() {
+    let mut ws = mit_element(1);
+    waehlen(&mut ws, 1);
+    ziehen_ohne_loslassen(&mut ws, [0.0, 0.0], [4.0, 0.0]);
+    let shared = ws.plugins.document.canvas.clone();
+    let tab = ws.active_tab().id;
+    let ui = &mut ws.active_tab_mut().state.canvas_ui;
+    tool::frame_input(
+        ui,
+        &shared,
+        tab,
+        w(),
+        rect(),
+        &[knopf(bei(4.0, 0.0), PointerButton::Primary, false)],
+    );
+    // Losgelassen, noch nicht zugestellt: der Versatz steht und wird gezeichnet.
+    let v = &ui.views[&w()];
+    assert!(v.drag_sent);
+    assert_eq!(v.drag.as_ref().map(|d| d.offset), Some([4.0, 0.0]));
+    plugin_canvas::deliver(&mut ws);
+    assert!(kein_ziehen(&ws));
+    assert_eq!(lage(&ws, 1)[0], 4.0);
+}
+
+#[test]
+fn drag_failure_snaps_back() {
+    let mut ws = mit_element(1);
+    befehl(&mut ws, "fl-fehler-an");
+    waehlen(&mut ws, 1);
+    let seen = ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 5);
+    assert_eq!(gesehene(&seen, "drag-finished"), 1, "{seen:?}");
+    assert_eq!(lage(&ws, 1)[0], 0.0);
+    assert_eq!(schritte(&ws), 0);
+    assert!(abschnitt(&ws).is_none());
+    assert!(kein_ziehen(&ws));
+}
+
+#[test]
+fn plugin_drag_layer_moves_along() {
+    let mut ws = mit_element(1);
+    befehl(&mut ws, "fl-zieh-ebene");
+    waehlen(&mut ws, 1);
+    ziehen_ohne_loslassen(&mut ws, [0.0, 2.0], [3.0, 2.0]);
+    let v = ansicht(&ws);
+    let m = v.drag_mesh.as_ref().expect("kein Zieh-Netz");
+    assert_eq!(m.ids, vec![1, 7]);
+    assert!(!m.moved.is_empty() && !m.dim.is_empty());
+    // Gemeldet werden nur die gewählten; die Zieh-Ebene wandert im Bild mit.
+    assert_eq!(v.drag.as_ref().map(|d| d.ids.clone()), Some(vec![1]));
+    eingabe(
+        &mut ws,
+        &[knopf(bei(3.0, 2.0), PointerButton::Primary, false)],
+    );
+    assert_eq!(lage(&ws, 1)[0], 3.0);
+    assert_eq!(lage(&ws, 7), [3.0, 0.0]);
+    assert_eq!(schritte(&ws), 1);
+}
+
+#[test]
+fn escape_cancels_drag_silently() {
+    let mut ws = mit_element(1);
+    waehlen(&mut ws, 1);
+    let mut seen = ziehen_ohne_loslassen(&mut ws, [0.0, 0.0], [5.0, 0.0]);
+    assert!(ansicht(&ws).drag.is_some());
+    seen.extend(eingabe_gesehen(&mut ws, &[esc_taste()]));
+    seen.extend(eingabe_gesehen(
+        &mut ws,
+        &[
+            Event::PointerMoved(bei(8.0, 0.0)),
+            knopf(bei(8.0, 0.0), PointerButton::Primary, false),
+        ],
+    ));
+    assert_eq!(gesehene(&seen, "drag-finished"), 0, "{seen:?}");
+    // Esc bricht nur das Ziehen ab: kein `escape`, die Auswahl bleibt.
+    assert!(seen.is_empty(), "{seen:?}");
+    assert_eq!(auswahl(&ws), vec![1]);
+    assert_eq!(lage(&ws, 1), [0.0, 0.0]);
+    assert_eq!(schritte(&ws), 0);
+    assert!(kein_ziehen(&ws));
+}
+
+#[test]
+fn command_cancels_drag_silently() {
+    let mut ws = mit_element(1);
+    waehlen(&mut ws, 1);
+    ziehen_ohne_loslassen(&mut ws, [0.0, 0.0], [5.0, 0.0]);
+    assert!(ansicht(&ws).drag.is_some());
+    befehl(&mut ws, "fl-langsam-an");
+    assert!(kein_ziehen(&ws));
+    let seen = eingabe_gesehen(
+        &mut ws,
+        &[knopf(bei(5.0, 0.0), PointerButton::Primary, false)],
+    );
+    assert!(seen.is_empty(), "{seen:?}");
+    assert_eq!(lage(&ws, 1), [0.0, 0.0]);
+}
+
+#[test]
+fn press_on_unselected_boxes_instead_of_dragging() {
+    let mut ws = mit_element(1);
+    // Nicht gewählt: ein Zug ist ein Rahmen, kein Ziehen.
+    let seen = ziehen(&mut ws, [-1.0, -1.0], [2.0, 6.0], 3);
+    assert_eq!(gesehene(&seen, "drag-finished"), 0, "{seen:?}");
+    assert_eq!(auswahl(&ws), vec![1]);
+    assert_eq!(lage(&ws, 1), [0.0, 0.0]);
+}
+
+#[test]
+fn tool_pointer_is_snapped_to_grid() {
+    let mut ws = arbeitsbereich("fang");
+    mit_werkzeug(&mut ws);
+    // Gitter 1 mm (Vorgabe): 1,3/0,8 fängt auf 1/1.
+    klick(&mut ws, 1.3, 0.8);
+    bewege(&mut ws, 4.0, 2.0);
+    let tab = ws.active_tab().id;
+    let ende = ws.plugins.document.canvas.with_store(tab, w(), |s| {
+        let l = s.layers().iter().find(|l| l.info.id == "vorschau").unwrap();
+        l.elements.values().next().map(|e| e.geometry.clone())
+    });
+    assert!(
+        matches!(ende, Some(planora_plugin_api::draw::Geometry::Line { a, .. }) if a == [1.0, 1.0]),
+        "{ende:?}"
+    );
+}

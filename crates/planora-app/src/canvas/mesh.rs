@@ -11,6 +11,7 @@
 use super::role_color;
 use super::store::{CanvasStore, Layer, LayerColor};
 use super::xform::CanvasXform;
+use egui::emath::TSTransform;
 use egui::epaint::{TessellationOptions, Tessellator};
 use egui::layers::ShapeIdx;
 use egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
@@ -95,6 +96,11 @@ impl LayerCache {
             self.dark = dark;
             self.layers.clear();
         }
+    }
+
+    /// Das Thema, für das die Netze gebaut sind.
+    pub fn dark(&self) -> bool {
+        self.dark
     }
 
     /// Wartet ein Neubau wegen des Maßstabs auf die Drosselung? Dann die Zeit bis dahin: Die
@@ -497,19 +503,7 @@ pub fn paint(
         };
         if !m.mesh.is_empty() {
             let tst = x.to_tst(rect, m.origin, m.built_px_per_mm);
-            // Der Ausschnitt (Bildschirm: Ausschnitt des Painters geschnitten mit `rect`) gilt vor
-            // der Umrechnung in den Koordinaten des Netzes. `set_clip_rect` schneidet nicht mit
-            // dem alten Ausschnitt, anders als `with_clip_rect`.
-            let mut mp = painter.clone();
-            mp.set_clip_rect(tst.inverse() * painter.clip_rect().intersect(rect));
-            let at: ShapeIdx = mp.add(Shape::mesh(m.mesh.clone()));
-            painter.ctx().graphics_mut(|g| {
-                g.entry(painter.layer_id()).transform_after_rounding_range(
-                    at,
-                    ShapeIdx(at.0 + 1),
-                    tst,
-                )
-            });
+            add_transformed(painter, rect, m.mesh.clone(), tst);
         }
         for im in m.images.iter() {
             let (a, b) = (
@@ -547,6 +541,21 @@ pub fn paint(
     }
 }
 
+/// Legt ein fertiges Netz (Punkte in Pixeln um seinen Ursprung) mit `tst` auf den Bildschirm,
+/// beschnitten auf `rect`, ohne seine Punkte anzufassen.
+pub(super) fn add_transformed(painter: &Painter, rect: Rect, mesh: Arc<Mesh>, tst: TSTransform) {
+    // Der Ausschnitt (Bildschirm: Ausschnitt des Painters geschnitten mit `rect`) gilt vor der
+    // Umrechnung in den Koordinaten des Netzes. `set_clip_rect` schneidet nicht mit dem alten
+    // Ausschnitt, anders als `with_clip_rect`.
+    let mut mp = painter.clone();
+    mp.set_clip_rect(tst.inverse() * painter.clip_rect().intersect(rect));
+    let at: ShapeIdx = mp.add(Shape::mesh(mesh));
+    painter.ctx().graphics_mut(|g| {
+        g.entry(painter.layer_id())
+            .transform_after_rounding_range(at, ShapeIdx(at.0 + 1), tst)
+    });
+}
+
 /// Zeichnet die Elemente `ids` als Hervorhebung (Rolle `Highlight` für den Zeiger, `Selection`
 /// für die Auswahl) über den Ebenen: ein kleines Netz je Bild, die Ebenen bleiben unberührt. Es
 /// gehört in dieselbe Egui-Ebene wie [`paint`] und wird danach aufgerufen; `view` ist die Ansicht
@@ -579,4 +588,60 @@ pub fn paint_overlay(
     // Das Netz liegt um die Weltmitte; die liegt in der Mitte der Fläche.
     t.mesh.translate(rect.center().to_vec2());
     painter.with_clip_rect(rect).add(Shape::mesh(t.mesh));
+}
+
+/// Die Netze eines Ziehens (Task 11), einmal bei Beginn gebaut, um die Weltmitte `x.center_mm`
+/// beim Maßstab `x.px_per_mm`: `moved` die Elemente `ids` (Auswahl und Zieh-Ebene) in ihrem Stil
+/// und die Auswahl `selected` darüber hervorgehoben; `dim` die Originale gedämpft (Rolle `Muted`,
+/// über ihnen gezeichnet). Schrift und Bilder der Zieh-Ebene stehen nicht im Netz (gewählte
+/// Schrift zeigt die Hervorhebung als Rahmen).
+pub fn drag_meshes(
+    store: &CanvasStore,
+    ids: &[u64],
+    selected: &[u64],
+    x: &CanvasXform,
+    dark: bool,
+) -> (Mesh, Mesh) {
+    let b = x.px_per_mm as f64;
+    let mut moved = Mesh::default();
+    // Je Ebene ein Zerleger (die Farbe der Ebene gilt für alle ihre Elemente).
+    let mut by_layer: Vec<(&Layer, Vec<&Element>)> = Vec::new();
+    for id in ids {
+        if let Some((l, e)) = store.element(*id) {
+            match by_layer.iter_mut().find(|(o, _)| std::ptr::eq(*o, l)) {
+                Some((_, v)) => v.push(e),
+                None => by_layer.push((l, vec![e])),
+            }
+        }
+    }
+    for (l, els) in by_layer {
+        let layer_color = match l.info.color {
+            LayerColor::Role(r) => role_color(r, dark),
+            LayerColor::Rgba(c) => Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]),
+        };
+        let mut t = Tess::new(x.center_mm, b, dark, layer_color, None);
+        for e in els {
+            t.element(e);
+        }
+        moved.append(t.mesh);
+    }
+    let overlay = |list: &[u64], role: ColorRole| {
+        let mut t = Tess::new(
+            x.center_mm,
+            b,
+            dark,
+            Color32::WHITE,
+            Some(Overlay {
+                color: role_color(role, dark),
+            }),
+        );
+        for id in list {
+            if let Some((_, e)) = store.element(*id) {
+                t.element(e);
+            }
+        }
+        t.mesh
+    };
+    moved.append(overlay(selected, ColorRole::Selection));
+    (moved, overlay(ids, ColorRole::Muted))
 }
