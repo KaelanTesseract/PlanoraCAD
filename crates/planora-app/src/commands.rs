@@ -571,6 +571,16 @@ fn sketch_clipboard_action(ws: &mut Workspace, a: Action) {
     ws.sync_sketch_clip_flag();
 }
 
+/// Wie [`run_key`] für eine Aktion, die eine Taste ausgelöst hat: sie beendet vorher ein laufendes
+/// Werkzeug eines Plug-ins (wie ein anderes Werkzeugkürzel in der Skizze,
+/// `tool-ended(switched)`); die Tasten der Fläche selbst ([`Action::ends_canvas_tool`]) nicht.
+pub fn run_key_pressed(ws: &mut Workspace, a: Action) -> MenuRequest {
+    if a.ends_canvas_tool() {
+        crate::plugin_canvas::switch_tools(ws);
+    }
+    run_key(ws, a)
+}
+
 /// Wie [`run_action`], über eine Taste: „Skizze extrudieren“ braucht dann eine gewählte Skizze
 /// mit geschlossenem Profil (sonst ein Hinweis in der Statuszeile und nichts weiter); das Menü
 /// nimmt ohne Wahl die geöffnete oder letzte Skizze.

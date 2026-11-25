@@ -273,15 +273,15 @@ impl Keymap {
     /// Alle Aktionen auf die Voreinstellung, alle Plug-in-Befehle auf ihren Vorschlag (gespeicherte
     /// Belegungen nicht angemeldeter Befehle entfallen).
     pub fn reset_all(&mut self) {
-        let list: Vec<(String, Option<Binding>)> = self
+        let list: Vec<(String, Option<Binding>, Option<String>)> = self
             .plugin_commands
             .iter()
-            .map(|(id, s)| (id.clone(), s.suggested))
+            .map(|(id, s)| (id.clone(), s.suggested, s.scope.clone()))
             .collect();
         let seen = std::mem::take(&mut self.plugin_seen);
         *self = Keymap::defaults();
         self.plugin_seen = seen;
-        self.set_plugin_commands(&list);
+        self.set_plugin_commands_scoped(&list);
     }
 
     // ---- Plug-in-Befehle -----------------------------------------------------------------------
@@ -398,8 +398,12 @@ impl Keymap {
     /// einer mit Arbeitsbereich nur „Überall“ und „Fläche“ (Modell, Skizze und Zeichnung gibt es
     /// dort nicht).
     fn plugin_clashes_action(commands: &BTreeMap<String, PluginSlot>, id: &str, a: Action) -> bool {
-        let scoped = commands.get(id).is_some_and(|s| s.scope.is_some());
-        !scoped || matches!(a.area(), Area::All | Area::Canvas)
+        // Ein nicht angemeldeter Befehl (nur gespeicherte Belegung) behält sie: sein Arbeitsbereich
+        // ist unbekannt, die Anmeldung löst Doppelbelegungen.
+        match commands.get(id) {
+            None => false,
+            Some(s) => s.scope.is_none() || matches!(a.area(), Area::All | Area::Canvas),
+        }
     }
 
     /// Alle, denen `b` schon gehört und die stören, wenn `who` es bekäme (erst Aktionen, dann
@@ -554,6 +558,7 @@ impl Keymap {
                 },
             );
         }
+        self.resolve_stored();
         for (id, suggested, _) in sorted {
             let suggested = suggested.filter(|b| Keymap::plugin_fixed_text(b).is_none());
             let free = suggested.filter(|b| {
@@ -567,6 +572,31 @@ impl Keymap {
             if let Some(slot) = self.plugin_commands.get_mut(&id) {
                 slot.suggested = suggested;
                 slot.initial = initial;
+            }
+        }
+    }
+
+    /// Löst gespeicherte Belegungen der angemeldeten Befehle, die sich jetzt (mit bekanntem
+    /// Arbeitsbereich) stören: eine Aktion, die sie hat, behält sie; unter angemeldeten Befehlen
+    /// der mit der kleineren Id. Der Verlierer verliert sie (Protokoll).
+    fn resolve_stored(&mut self) {
+        let ids: Vec<String> = self.plugin_commands.keys().cloned().collect();
+        for id in ids {
+            let who = Target::Plugin(id.clone());
+            let list = self.plugin.get(&id).cloned().unwrap_or_default();
+            let keep: Vec<Binding> = list
+                .iter()
+                .filter(|b| {
+                    !self.conflicts(&who, b).iter().any(|o| match o {
+                        Target::Builtin(_) => true,
+                        Target::Plugin(p) => *p < id && self.plugin_commands.contains_key(p),
+                    })
+                })
+                .copied()
+                .collect();
+            if keep.len() != list.len() {
+                crate::diag::info("Plug-in key binding dropped: taken by another command");
+                self.plugin.insert(id, keep);
             }
         }
     }
@@ -738,10 +768,12 @@ impl Keymap {
                 }
             }
         }
-        // Zuletzt die Plug-in-Befehle: Eine Taste, die eine Aktion hat (auch ihre Voreinstellung)
-        // oder ein Befehl davor (nach Id), behält der andere; der Befehl verliert sie mit Hinweis.
+        // Zuletzt die Plug-in-Befehle: Eine Taste, die eine Aktion von „Überall“ oder „Fläche“ hat
+        // (auch ihre Voreinstellung), behält die Aktion; der Befehl verliert sie mit Hinweis. Ob
+        // sie mit Aktionen eines Bereichs oder anderen Befehlen stört, hängt vom Arbeitsbereich
+        // des Befehls ab, den erst die Anmeldung kennt: dort wird es gelöst
+        // ([`Keymap::set_plugin_commands_scoped`]).
         for (id, texts) in plugin_entries {
-            let who = Target::Plugin(id.clone());
             let mut list: Vec<Binding> = Vec::new();
             for t in texts {
                 let Some(b) = text::parse_binding(t) else {
@@ -761,11 +793,11 @@ impl Keymap {
                     ));
                     continue;
                 }
-                if let Some(o) = km.conflict_target(&who, &b) {
-                    let other = match o {
-                        Target::Builtin(a) => a.label(),
-                        Target::Plugin(p) => p,
-                    };
+                let definite = Action::ALL.iter().copied().find(|&o| {
+                    matches!(o.area(), Area::All | Area::Canvas) && km.bindings(o).contains(&b)
+                });
+                if let Some(o) = definite {
+                    let other = o.label();
                     notes.push(planora_i18n::tr!(
                         "keymap-note-taken",
                         binding = text::binding_text(&b),

@@ -252,9 +252,12 @@ fn hand_edited_tie_goes_to_the_builtin_and_is_reported() {
         (CMD_A, &["Strg+Umschalt+K"]),
         (CMD_B, &["Strg+Umschalt+K"]),
     ]));
+    // Ob zwei Befehle sich stören, hängt von ihren Arbeitsbereichen ab: erst die Anmeldung löst es.
+    assert!(notes.is_empty(), "{notes:?}");
+    let mut km = km;
+    km.set_plugin_commands(&cmds(&[(CMD_A, None), (CMD_B, None)]));
     assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
     assert!(km.plugin_bindings(CMD_B).is_empty());
-    assert_eq!(notes.len(), 1, "{notes:?}");
 }
 
 // ---- Auslösen --------------------------------------------------------------------------------
@@ -380,6 +383,43 @@ fn scoped_command_ignores_sketch_keys() {
         .expect("R gehört in der Skizze einer Aktion");
     assert_eq!(km.plugin_bindings("p.a1"), &[key_r()]);
     assert_eq!(km.conflict_target(&Target::Builtin(rect), &key_r()), None);
+}
+
+#[test]
+fn stored_scoped_bindings_survive_restart_and_reset() {
+    let two = scoped(&[("p.x.a1", None, Some("p/a")), ("p.x.b1", None, Some("p/b"))]);
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&two);
+    km.set_plugin("p.x.a1", 0, key_r()).unwrap();
+    km.set_plugin("p.x.b1", 0, key_r()).unwrap();
+    // Neustart: gespeichert, geladen (ohne Plug-ins), angemeldet.
+    let stored = km.to_overrides();
+    let (mut km, notes) = Keymap::from_overrides(&stored);
+    assert!(notes.is_empty(), "{notes:?}");
+    // Ohne Plug-in nimmt eine Aktion der Skizze mit R (Tausch, Rücksetzen) die Taste nicht weg.
+    let rect = Action::ALL
+        .iter()
+        .copied()
+        .find(|a| a.area() == Area::Sketch && km.bindings(*a).contains(&key_r()))
+        .unwrap();
+    km.swap(rect, 0, key_r());
+    assert_eq!(km.plugin_bindings("p.x.a1"), &[key_r()]);
+    km.reset(rect);
+    assert_eq!(km.plugin_bindings("p.x.b1"), &[key_r()]);
+    km.sync_plugin_commands(&two);
+    assert_eq!(km.plugin_bindings("p.x.a1"), &[key_r()]);
+    assert_eq!(km.plugin_bindings("p.x.b1"), &[key_r()]);
+    // Auch „Alle zurücksetzen“ behält die Arbeitsbereiche.
+    km.reset_all();
+    assert_eq!(km.plugin_scope("p.x.a1"), Some("p/a"));
+    assert_eq!(km.plugin_scope("p.x.b1"), Some("p/b"));
+    km.set_plugin("p.x.a1", 0, key_r()).unwrap();
+    km.set_plugin("p.x.b1", 0, key_r()).unwrap();
+    let mut ev = vec![press(Key::R, Modifiers::NONE)];
+    assert_eq!(
+        dispatch::pressed_plugin_in(&mut ev, false, &km, Some("p/b")),
+        ["p.x.b1".to_string()]
+    );
 }
 
 #[test]

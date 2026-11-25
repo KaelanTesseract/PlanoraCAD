@@ -13,8 +13,9 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use planora_app::canvas::registry::{WsRef, intern};
 use planora_app::canvas::tool;
 use planora_app::canvas::xform::CanvasXform;
+use planora_app::commands;
 use planora_app::keymap::dispatch;
-use planora_app::keymap::{Binding, KeyChord};
+use planora_app::keymap::{Action, Binding, KeyChord};
 use planora_app::plugins::{self, Plugins};
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, plugin_canvas, plugin_document, theme};
@@ -476,7 +477,11 @@ fn taste(ws: &mut Workspace, key: Key) {
         dispatch::current_area(state),
         dispatch::current_scope(state),
     );
-    let _ = dispatch::pressed_in(&mut events, true, &ws.keymap, area, |_| true);
+    // Wie `PlanoraApp::run_pressed`: die Aktionen in der Reihenfolge der Tabelle.
+    let pressed = dispatch::pressed_in(&mut events, true, &ws.keymap, area, |_| true);
+    for &a in Action::ALL.iter().filter(|a| pressed.contains(a)) {
+        let _ = commands::run_key_pressed(ws, a);
+    }
     let ids = dispatch::pressed_plugin_in(&mut events, true, &ws.keymap, scope.as_deref());
     plugins::run_keys(ws, &ids);
     eingabe(ws, &events);
@@ -513,6 +518,59 @@ fn bound_key_ends_tool() {
         "{nachr:?}"
     );
     assert!(!nachr.iter().any(|m| m.contains("key:")), "{nachr:?}");
+}
+
+#[test]
+fn builtin_key_ends_tool_but_canvas_key_does_not() {
+    let mut ws = arbeitsbereich("taste-aktion");
+    mit_werkzeug(&mut ws);
+    klick(&mut ws, 1.0, 1.0);
+    nachrichten(&mut ws);
+    // F6 (Einpassen) gehört der Fläche: das Werkzeug läuft weiter, die Ansicht passt neu ein.
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w())
+        .or_default()
+        .xform
+        .fit_pending = false;
+    ws.active_tab_mut().state.canvas_ui.active = Some(w());
+    let mut f6 = vec![Event::Key {
+        key: Key::F6,
+        physical_key: Some(Key::F6),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    }];
+    let area = dispatch::current_area(&ws.active_tab().state);
+    let pressed = dispatch::pressed_in(&mut f6, true, &ws.keymap, area, |_| true);
+    assert_eq!(pressed, [Action::CanvasFit]);
+    let _ = commands::run_key_pressed(&mut ws, Action::CanvasFit);
+    assert!(werkzeug_laeuft(&ws));
+    assert!(
+        ws.active_tab().state.canvas_ui.views[&w()]
+            .xform
+            .fit_pending
+    );
+    assert_eq!(letztes_ende(&mut ws), None);
+    // Strg+S (Speichern) ist ein Befehl des Programms: das Werkzeug endet mit `switched`.
+    let mut events = vec![Event::Key {
+        key: Key::S,
+        physical_key: Some(Key::S),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    }];
+    let area = dispatch::current_area(&ws.active_tab().state);
+    let pressed = dispatch::pressed_in(&mut events, true, &ws.keymap, area, |_| true);
+    assert!(pressed.contains(&Action::Save));
+    let _ = commands::run_key_pressed(&mut ws, Action::Save);
+    assert!(!werkzeug_laeuft(&ws));
+    assert_eq!(
+        letztes_ende(&mut ws),
+        Some((ToolEnd::Switched, CanvasMode::Write))
+    );
 }
 
 #[test]

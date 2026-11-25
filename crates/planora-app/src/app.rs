@@ -1441,12 +1441,7 @@ impl PlanoraApp {
     /// Hauptfensters genommen (er soll nicht im neuen Feld landen).
     fn run_pressed(&mut self, ctx: &egui::Context, pressed: &[Action], strip_text: bool) {
         for &a in Action::ALL.iter().filter(|a| pressed.contains(a)) {
-            // Ein Befehl über eine Taste beendet ein laufendes Werkzeug eines Plug-ins (wie ein
-            // anderes Werkzeugkürzel in der Skizze); die Tasten der Fläche selbst nicht.
-            if a.ends_canvas_tool() {
-                crate::plugin_canvas::switch_tools(&mut self.ws);
-            }
-            let request = commands::run_key(&mut self.ws, a);
+            let request = commands::run_key_pressed(&mut self.ws, a);
             if strip_text && matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback) {
                 // Sicherheitshalber: der Text der Taste soll nicht im neuen Textfeld landen.
                 ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
