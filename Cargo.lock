@@ -3321,6 +3321,7 @@ dependencies = [
  "planora-math",
  "planora-measure",
  "planora-mesh",
+ "planora-plugin-api",
  "planora-plugin-host",
  "planora-project",
  "planora-render",

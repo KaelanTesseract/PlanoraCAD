@@ -1194,6 +1194,7 @@ impl Workspace {
             return;
         }
         self.tabs[i].drop_stale_autosave();
+        self.plugins.document.canvas.forget_tab(self.tabs[i].id);
         self.tabs.remove(i);
         if self.tabs.is_empty() {
             self.new_tab();

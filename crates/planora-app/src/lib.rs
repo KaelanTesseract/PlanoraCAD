@@ -64,6 +64,7 @@ pub mod parts_section;
 pub mod places;
 pub mod plane_dialog;
 pub mod plane_grip;
+pub mod plugin_canvas;
 pub mod plugin_catalog;
 pub mod plugin_dialog;
 pub mod plugin_document;

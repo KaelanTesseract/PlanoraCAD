@@ -32,6 +32,7 @@ use planora_feature::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData, Snapshot,
 };
 use planora_i18n::tr;
+use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::runtime::{DocumentEvent, Profile, Section, SketchInfo};
 use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
@@ -101,6 +102,9 @@ pub struct PluginDocument {
     /// Griffe aus dem Datei-Dialog und freigegebene Ordner ([`crate::plugin_files`]), geteilt mit
     /// den Diensten.
     pub files: crate::plugin_files::FilesShared,
+    /// Die Ebenenspeicher der Zeichenflächen je Tab und Arbeitsbereich
+    /// ([`crate::plugin_canvas`]), geteilt mit den Diensten.
+    pub canvas: crate::plugin_canvas::CanvasShared,
 }
 
 impl PluginDocument {
@@ -109,6 +113,7 @@ impl PluginDocument {
         DocServices {
             shared: self.shared.clone(),
             files: self.files.clone(),
+            canvas: self.canvas.clone(),
         }
     }
 
@@ -130,6 +135,7 @@ impl PluginDocument {
 pub struct DocServices {
     shared: Arc<Mutex<Bridge>>,
     files: crate::plugin_files::FilesShared,
+    canvas: crate::plugin_canvas::CanvasShared,
 }
 
 /// Der Abschnitt als Wert für das Plug-in; ein beschädigter ist keiner.
@@ -209,6 +215,10 @@ impl HostServices for DocServices {
 
     fn model_sketches(&mut self, _plugin: &str) -> Result<Vec<SketchInfo>, String> {
         lock(&self.shared).model.sketches()
+    }
+
+    fn canvas(&mut self, plugin: &str, call: CanvasCall) -> Result<(), String> {
+        self.canvas.apply(plugin, call)
     }
 
     fn model_profiles(&mut self, _plugin: &str, sketch: u64) -> Result<Vec<Profile>, String> {
@@ -345,6 +355,7 @@ pub fn publish(ws: &mut Workspace) {
         pending: tab.plugin_pending.clone(),
         blocked: tab.plugin_block(),
     };
+    ws.plugins.document.canvas.set_active_tab(tab.id);
     let wanted = crate::plugin_model::wanted(&ws.plugins.host);
     let mut b = lock(&ws.plugins.document.shared);
     b.active = Some(active);

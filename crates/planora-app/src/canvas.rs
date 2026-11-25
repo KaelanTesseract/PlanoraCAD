@@ -3,6 +3,9 @@
 //! in der Ansicht ([`CanvasDraw`] und [`CanvasTexture`] je Bild) mit einem Zwischenspeicher der
 //! entschlüsselten Bilder und die Auswahl über [`canvas_hit`].
 
+pub mod registry;
+pub mod store;
+
 use crate::jobs::{Job, Poll};
 use crate::state::AppState;
 use egui::{Pos2, Rect, Shape, Stroke};
