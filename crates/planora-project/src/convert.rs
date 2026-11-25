@@ -2980,7 +2980,13 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         });
     }
     // Zähler: nie kleiner als die größte Kennung + 1 (fehlend heißt: aus den Kennungen ableiten).
-    let derived = analyses.iter().map(|a| a.id + 1).max().unwrap_or(0);
+    let mut derived = 0u32;
+    for a in &analyses {
+        let next =
+            a.id.checked_add(1)
+                .ok_or_else(|| bad(tr!("proj-materials-bad-body")))?;
+        derived = derived.max(next);
+    }
     let next_analysis = u32::try_from(d.naechste_analyse)
         .map_err(|_| bad(tr!("proj-materials-bad-body")))?
         .max(derived);

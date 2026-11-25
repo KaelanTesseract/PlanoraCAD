@@ -280,6 +280,12 @@ fn bad_data_is_corrupt_not_a_panic() {
     let mut v = base.clone();
     v["materialien"]["entwurf"][0]["dichte"] = serde_json::Value::Null;
     load_err(&v);
+    // Analysekennung u32::MAX: Zähler würde überlaufen, Datei gilt als beschädigt.
+    let mut v = base.clone();
+    v["materialien"]["analysen"] = serde_json::json!([
+        {"kennung": 4294967295u64, "name": "A", "koerper": []}
+    ]);
+    load_err(&v);
     // Verweis auf ein unbekanntes Material: Datei lädt, das Dokument aufbauen schlägt sauber fehl.
     let mut v = base;
     v["materialien"]["zuweisungen"][0]["material"] = serde_json::json!("user-weg");
