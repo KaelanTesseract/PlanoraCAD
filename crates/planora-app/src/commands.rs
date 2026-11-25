@@ -225,6 +225,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         }
         // Prüfen → Messen: auch in alten Versionen und in der Skizze, in der Zeichnung nicht.
         Action::Measure => app::open_measure(ws),
+        // Bearbeiten → Physisches Material (10b): auch in alten Versionen (nur ansehen).
+        Action::PhysicalMaterial => crate::material_dialog::open(ws),
         Action::SketchRedefinePlane => {
             let state = &mut ws.active_tab_mut().state;
             let sketch = state

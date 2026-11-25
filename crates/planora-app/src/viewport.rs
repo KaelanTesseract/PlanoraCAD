@@ -1000,7 +1000,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Grundebene und Leinwand unter dem Zeiger gelten nur für dieses Bild.
     state.origin_hover = None;
     state.canvas_hover = None;
-    if !sketching && state.calibrate.is_some() {
+    if !sketching && state.material_drag.is_some() {
+        // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
+        // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
+        crate::material_dialog::view_drop(ui, &response, rect, state);
+    } else if !sketching && state.calibrate.is_some() {
         // „Kalibrieren“ (Skizzen 9): zwei Punkte auf der Leinwand, dann der Abstand im Feld;
         // nichts wird gewählt oder hervorgehoben.
         state.set_hover(None);
@@ -1122,6 +1126,16 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             state.sketch_pick_menu =
                                 response.interact_pointer_pos().map(|p| (p.x, p.y));
                         }
+                        // Rechtsklick auf einen Körper (10b): wählen und Menü mit
+                        // „Physisches Material …“.
+                        Some(PlaneClick::View(
+                            h @ (Pick::Face(_) | Pick::Edge(_) | Pick::Vertex { .. }),
+                        )) if !state.edge_picking => {
+                            state.sketch_pick_menu = None;
+                            state.set_selection(Some(h));
+                            state.body_pick_menu =
+                                response.interact_pointer_pos().map(|p| (p.x, p.y));
+                        }
                         _ => state.sketch_pick_menu = None,
                     }
                 }
@@ -1133,6 +1147,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             state.clear_edge_marks();
         }
         sketch_view::show_sketch_pick_menu(ui, state);
+        crate::material_dialog::show_body_pick_menu(ui, state);
     }
 
     // 3D-Szene mit den Leinwänden (je gezeichneter Leinwand ihr Bild, Vertrag mit der GPU).
@@ -1209,6 +1224,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Punkte und Linie des Kalibrierens über allem anderen der Szene.
     overlay.extend(crate::insert::calibrate::shapes(state, rect));
+    // Körper unter dem Zeiger beim Ziehen eines Materials (10b).
+    overlay.extend(crate::material_dialog::drop_outline(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
     sketch_view::paint_insert_grips(&painter, rect, state);

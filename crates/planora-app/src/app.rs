@@ -2432,9 +2432,9 @@ pub(crate) fn menu_bar_measured(
                 let tab = ws.active_tab_mut();
                 drawing_menu(ui, &mut tab.state, &mut tab.drawing_dialog, read_only);
             });
-            ui.add_enabled_ui(!read_only, |ui| {
-                ui.menu_button(tr!("menu-edit"), |ui| edit_menu(ui, ws));
-            });
+            // Bearbeiten ist auch in alten Versionen offen, aber nur „Physisches Material …“
+            // (zum Ansehen) ist dort bedienbar.
+            ui.menu_button(tr!("menu-edit"), |ui| edit_menu_with(ui, ws, read_only));
             ui.add_enabled_ui(!read_only, |ui| {
                 ui.menu_button(tr!("menu-construct"), |ui| construct_menu(ui, ws));
             });
@@ -2925,6 +2925,30 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
 }
 
+/// Menü „Bearbeiten“ (Fusion „Ändern“): in alten Versionen sind alle Einträge gesperrt außer
+/// „Physisches Material …“ (10b; dort nur zum Ansehen), das wie in Fusion unten steht. In der
+/// Zeichnung ist es gesperrt.
+#[doc(hidden)]
+pub fn edit_menu_with(ui: &mut egui::Ui, ws: &mut Workspace, read_only: bool) {
+    ui.add_enabled_ui(!read_only, |ui| edit_menu(ui, ws));
+    ui.separator();
+    let drawing = matches!(
+        ws.active_tab().state.drawing_ui.area,
+        crate::drawing_state::WorkArea::Drawing(_)
+    );
+    let km = &ws.keymap;
+    if ui
+        .add_enabled_ui(!drawing, |ui| {
+            crate::material_dialog::material_entry(ui, km)
+        })
+        .inner
+        .clicked()
+    {
+        commands::run_action(ws, Action::PhysicalMaterial);
+        ui.close();
+    }
+}
+
 /// Menü „Ansicht“: Blickrichtungen, Einpassen, Design, „Tastenkürzel …“ (mit seiner Taste) und
 /// Versionen. Liefert, ob „Tastenkürzel …“ gewählt wurde (das Fenster gehört der App).
 fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> bool {
@@ -3299,6 +3323,9 @@ impl eframe::App for PlanoraApp {
         parameter_dialog::show_in_tab(&ctx, self.ws.active_tab_mut());
         // „Messen“ vor der Ansicht: Esc schließt es, bevor die Ansicht es sieht.
         crate::measure_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Physisches Material“ ebenfalls vor Browser und Ansicht: Es legt die Nutzlast beim
+        // Ziehen ab, die beide im selben Bild lesen.
+        crate::material_dialog::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

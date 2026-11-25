@@ -246,6 +246,8 @@ pub enum Note {
     VerboseNotSaved,
     LanguageNotSaved,
     UnitNotSaved,
+    /// Das Standardmaterial neuer Dokumente (10b) ließ sich nicht speichern.
+    DefaultMaterialNotSaved,
     KeysNotSaved,
     AuthorNotSaved,
     /// Das neue Projektverzeichnis gilt nur bis zum Programmende.
@@ -269,6 +271,7 @@ impl Note {
             Note::VerboseNotSaved => verbose_not_saved(),
             Note::LanguageNotSaved => language_not_saved(),
             Note::UnitNotSaved => unit_not_saved(),
+            Note::DefaultMaterialNotSaved => tr!("settings-default-material-not-saved"),
             Note::KeysNotSaved => settings_ui::keys_not_saved(),
             Note::AuthorNotSaved => author_not_saved(),
             Note::NotSaved => not_saved(),
@@ -597,6 +600,13 @@ impl SettingsWindow {
         let mut chosen_language: Option<Lang> = None;
         let unit = planora_i18n::current_unit();
         let mut chosen_unit: Option<planora_i18n::DisplayUnit> = None;
+        let current_material = ws.config.materials.default_material();
+        let all_materials: Vec<planora_material::Material> = planora_material::library()
+            .iter()
+            .cloned()
+            .chain(ws.config.materials.custom_materials())
+            .collect();
+        let mut chosen_material: Option<String> = None;
         let choosing = self.chooser.is_some();
         // Die Auswahl zeichnet oben (rollt) und in der Fußzeile (wählen, abbrechen).
         let chooser = RefCell::new(self.chooser.as_mut());
@@ -618,6 +628,11 @@ impl SettingsWindow {
                                 (&mut slid, &mut released),
                                 (&language, &mut chosen_language),
                                 (unit, &mut chosen_unit),
+                                DefaultMaterialChoice {
+                                    current: &current_material,
+                                    all: &all_materials,
+                                    chosen: &mut chosen_material,
+                                },
                                 appearance_message.as_ref(),
                             )
                         };
@@ -728,6 +743,15 @@ impl SettingsWindow {
             let written = ws.set_length_unit(chosen);
             self.appearance_message =
                 (!written).then_some(RootMessage::Warning(Note::UnitNotSaved));
+        }
+        // Das Standardmaterial gilt für neue Dokumente und wird sofort gespeichert.
+        if let Some(id) = chosen_material
+            && !locked
+            && id != current_material.id
+        {
+            let written = ws.set_default_material_setting(&id);
+            self.appearance_message =
+                (!written).then_some(RootMessage::Warning(Note::DefaultMaterialNotSaved));
         }
         if check_now && !locked {
             self.check_requested = true;
@@ -901,6 +925,7 @@ fn show_appearance(
         planora_i18n::DisplayUnit,
         &mut Option<planora_i18n::DisplayUnit>,
     ),
+    material: DefaultMaterialChoice<'_>,
     message: Option<&RootMessage>,
 ) {
     let dark = ui.visuals().dark_mode;
@@ -933,6 +958,11 @@ fn show_appearance(
         theme::focus_ring(ui, &r.response);
     });
     ui.add_space(theme::SPACE_1);
+    // Standardmaterial neuer Dokumente (10b): in der schmalen Spalte eine eigene Zeile (die
+    // Spalte „Updates“ daneben ist höher), untereinander in der Zeile der Maßeinheit, damit das
+    // Fenster nicht höher wird.
+    let wide = ui.available_width() > 2.0 * APPEARANCE_COLUMN_W;
+    let mut material = Some(material);
     ui.horizontal(|ui| {
         ui.strong(section_unit());
         let name = |u: planora_i18n::DisplayUnit| match u {
@@ -953,10 +983,48 @@ fn show_appearance(
                 }
             });
         theme::focus_ring(ui, &r.response);
+        if wide && let Some(m) = material.take() {
+            ui.add_space(theme::SPACE_6);
+            default_material_choice(ui, m);
+        }
     });
+    if let Some(m) = material.take() {
+        ui.add_space(theme::SPACE_1);
+        ui.horizontal(|ui| default_material_choice(ui, m));
+    }
     if let Some(m) = message {
         ui.colored_label(m.color(dark), m.text());
     }
+}
+
+/// Beschriftung und Auswahl „Standardmaterial“ (Bibliothek und eigene Materialien).
+fn default_material_choice(ui: &mut egui::Ui, material: DefaultMaterialChoice<'_>) {
+    ui.strong(tr!("settings-default-material"));
+    let r = egui::ComboBox::from_id_salt("planora_settings_default_material")
+        .selected_text(material.current.display_name())
+        .height(DEFAULT_MATERIAL_LIST_H)
+        .show_ui(ui, |ui| {
+            for m in material.all {
+                let r = ui.selectable_label(m.id == material.current.id, m.display_name());
+                if r.clicked() {
+                    *material.chosen = Some(m.id.clone());
+                }
+            }
+        });
+    theme::focus_ring(ui, &r.response);
+    r.response
+        .on_hover_text(tr!("settings-default-material-note"));
+}
+
+/// Höhe der aufgeklappten Liste „Standardmaterial“.
+const DEFAULT_MATERIAL_LIST_H: f32 = 600.0;
+
+/// Auswahl „Standardmaterial“ der Einstellungen: das jetzige, alle wählbaren (Bibliothek und
+/// eigene) und die Wahl dieses Bildes.
+struct DefaultMaterialChoice<'a> {
+    current: &'a planora_material::Material,
+    all: &'a [planora_material::Material],
+    chosen: &'a mut Option<String>,
 }
 
 /// Eine Spalte der Breite `width` (von oben nach unten).

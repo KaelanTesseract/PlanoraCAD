@@ -46,6 +46,9 @@ pub const DIALOG_KEYS: &[&str] = &[
     "plane_three_points",
     // Prüfen → Messen (10a)
     "measure",
+    // Bearbeiten → Physisches Material (10b) und sein Fenster „Kopieren und bearbeiten“
+    "material",
+    "material_edit",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

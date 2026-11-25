@@ -335,6 +335,18 @@ pub struct AppState {
     /// Anzeige des offenen Fensters „Messen“ in der Ansicht (10a, Task 7); das Fenster legt sie je
     /// Bild ab, beim Schließen verschwindet sie.
     pub measure_view: Option<crate::measure_overlay::MeasureView>,
+    /// Ein Material aus dem Fenster „Physisches Material“ wird gerade gezogen (10b, Task 4);
+    /// das Fenster legt es je Bild aus der egui-Nutzlast ab, die Ansicht und der Browser lesen
+    /// es zum Hervorheben und Ablegen.
+    pub material_drag: Option<crate::material_dialog::MaterialDrag>,
+    /// Körper unter dem Zeiger beim Ziehen eines Materials (gilt nur für das laufende Bild).
+    pub material_drop: Option<usize>,
+    /// Wunsch aus dem Rechtsklickmenü eines Körpers, das Fenster „Physisches Material“ zu
+    /// öffnen; der Arbeitsbereich setzt ihn im selben Bild um.
+    pub material_request: bool,
+    /// Rechtsklickmenü auf einem Körper in der 3D-Ansicht (10b): Bildschirmort des Menüs; gilt
+    /// für den gewählten Körper.
+    pub body_pick_menu: Option<(f32, f32)>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
     /// dem Fenster „Verrunden“/„Fase“ gegenseitig aus.
     pub pending_pick: Option<PendingPick>,
@@ -971,6 +983,10 @@ impl AppState {
             plane_pick: None,
             measure_pick: None,
             measure_view: None,
+            material_drag: None,
+            material_drop: None,
+            material_request: false,
+            body_pick_menu: None,
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,

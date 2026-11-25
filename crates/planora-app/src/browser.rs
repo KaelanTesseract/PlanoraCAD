@@ -519,6 +519,12 @@ enum Action {
     ManageLostProjections(FeatureId),
     /// „Als DXF speichern“ dieser Skizze (Skizzen 11b); ändert das Dokument nicht.
     SaveAsDxf(FeatureId),
+    /// Material auf eine Körperzeile gezogen (10b): Index in `bodies` und Material.
+    AssignMaterial(usize, planora_material::Material),
+    /// Material auf den Dokumentknoten gezogen: Standardmaterial des Dokuments.
+    DefaultMaterial(planora_material::Material),
+    /// „Physisches Material …“ im Kontextmenü eines Körpers: Körper wählen, Fenster öffnen.
+    OpenMaterial(FeatureId, Option<usize>),
     /// „Kalibrieren“ dieser Leinwand (Klickmodus in der Ansicht).
     Calibrate(FeatureId),
     /// Strg-Klick auf eine Skizzenzeile: in die Mehrfachwahl oder heraus (Skizzen 11b).
@@ -974,8 +980,10 @@ fn folder_header(ui: &mut egui::Ui, folder: Folder, open: bool) -> egui::Respons
 }
 
 /// Zeile des Dokuments ganz oben (Name des Tabs).
-fn document_row(ui: &mut egui::Ui, name: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+fn document_row(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+    drop_mark(ui, &resp);
     let color = row_ink(ui, true);
     let icon_rect = egui::Rect::from_center_size(
         egui::pos2(
@@ -992,6 +1000,24 @@ fn document_row(ui: &mut egui::Ui, name: &str) {
         theme::label_font(),
         color,
     );
+    resp
+}
+
+/// Rahmen um eine Zeile, über der gerade ein Material aus „Physisches Material“ gezogen wird
+/// (10b); `true`, wenn der Zeiger darüber ist.
+fn drop_mark(ui: &egui::Ui, resp: &egui::Response) -> bool {
+    let over = resp
+        .dnd_hover_payload::<crate::material_dialog::MaterialDrag>()
+        .is_some();
+    if over {
+        ui.painter().rect_stroke(
+            resp.rect,
+            egui::CornerRadius::same(theme::RADIUS_XS),
+            egui::Stroke::new(1.5, theme::accent(ui.visuals().dark_mode)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    over
 }
 
 /// Inhalt eines Ordners, um [`FOLDER_INDENT`] eingerückt.
@@ -1026,8 +1052,14 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
     theme::section_header(ui, &tr!("tree-header"), theme::HEADER_H);
     ui.add_space(theme::SPACE_1);
     let name = state.document_name.clone();
-    document_row(ui, &name);
+    let doc = document_row(ui, &name);
     let mut action = None;
+    // Material auf den Dokumentknoten gezogen: Standardmaterial (10b, wie Fusions
+    // Stammkomponente). Alte Versionen ziehen nicht (das Fenster gibt keine Nutzlast).
+    if !read_only && let Some(p) = doc.dnd_release_payload::<crate::material_dialog::MaterialDrag>()
+    {
+        action = Some(Action::DefaultMaterial(p.material.clone()));
+    }
     indented(ui, |ui| {
         for folder in Folder::ALL {
             if (folder == Folder::Construction && !has_planes(state))
@@ -1083,10 +1115,22 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
         // Plug-ins: je Plug-in mit Daten im Dokument ein Knoten unter den Ordnern.
         ui.add_enabled_ui(!read_only, |ui| plugin_rows(ui, state, &mut action));
     });
+    // Körperzeile unter einem gezogenen Material: die Ansicht hebt den Körper hervor.
+    if let Some(j) = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<usize>(drop_hover_id()))
+    {
+        state.material_drop = Some(j);
+    }
     if let Some(a) = action {
         run(state, a);
     }
     tree_prompts(ui.ctx(), state, before);
+}
+
+/// Körperzeile, über der in diesem Bild ein Material gezogen wird (Index in `bodies`).
+fn drop_hover_id() -> egui::Id {
+    egui::Id::unique("planora-tree-material-drop")
 }
 
 /// Fenster und Rückfragen des Baums: Umbenennen und Löschen von Features, Zeichnungen und
@@ -1280,7 +1324,22 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
         let suppressed = r.suppressed;
         resp.context_menu(|ui| {
             feature_menu(ui, action, target, suppressed, None);
+            ui.separator();
+            let km = crate::keymap::mouse::current(ui.ctx());
+            if crate::material_dialog::material_entry(ui, &km).clicked() {
+                *action = Some(Action::OpenMaterial(r.tip, r.index));
+                ui.close();
+            }
         });
+        // Material aus „Physisches Material“ auf die Zeile gezogen (10b).
+        if let Some(j) = r.index {
+            if drop_mark(ui, &resp) {
+                ui.ctx().data_mut(|d| d.insert_temp(drop_hover_id(), j));
+            }
+            if let Some(p) = resp.dnd_release_payload::<crate::material_dialog::MaterialDrag>() {
+                *action = Some(Action::AssignMaterial(j, p.material.clone()));
+            }
+        }
         // Farbquadrat in der Körperfarbe (wie die Schritte in der Leiste).
         let lead_x = full.min.x + theme::SPACE_2;
         let swatch = egui::Rect::from_center_size(
@@ -2264,6 +2323,15 @@ fn run(state: &mut AppState, action: Action) {
         }
         Action::SaveAsDxf(id) => {
             state.open_sketch_dxf(id);
+        }
+        Action::AssignMaterial(j, m) => crate::material_dialog::assign_to_body(state, j, &m),
+        Action::DefaultMaterial(m) => state.document.set_default_material(&m),
+        Action::OpenMaterial(tip, index) => {
+            // Wie ein Klick auf die Zeile, dann das Fenster (der Arbeitsbereich öffnet es).
+            if index.is_some() && state.selected_body != index {
+                run(state, Action::SelectBody(tip, index));
+            }
+            state.material_request = true;
         }
         // Fehler (offene Skizze, ausgeblendet) stehen in der Meldung.
         Action::Calibrate(id) => {
