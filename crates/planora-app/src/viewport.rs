@@ -1115,7 +1115,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                         // Mehrfachauswahl oder heraus; zählt auch, wenn Strg nur beim Klick
                         // selbst gedrückt war.
                         Some(PlaneClick::View(h))
-                            if click_ctrl(ui) && crate::state::pick_body_of(h).is_some() =>
+                            if !state.edge_picking
+                                && click_ctrl(ui)
+                                && crate::state::pick_body_of(h).is_some() =>
                         {
                             if let Some(b) = crate::state::pick_body_of(h) {
                                 state.toggle_body_selected(b, Some(h));
@@ -1266,10 +1268,6 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     );
 }
 
-/// Eingabe der Ansicht für das Fenster „Messen“ (10a), im Modell und in der offenen Skizze
-/// (Task 8): Was der Zeiger trifft, wird Hover, ein Klick füllt das aktive Auswahlfeld statt zu
-/// wählen. Strg rastet auf den nächsten Fangpunkt ein, Umschalt blendet Fangpunkte aus; beide
-/// zählen auch, wenn sie nur beim Klick selbst gedrückt waren. Ohne offenes Fenster nichts.
 /// Strg (oder Befehl) beim Klick in diesem Bild: gehalten oder nur beim Klickereignis gedrückt.
 fn click_ctrl(ui: &egui::Ui) -> bool {
     let m = ui.input(|i| {
@@ -1281,6 +1279,10 @@ fn click_ctrl(ui: &egui::Ui) -> bool {
     m.command || m.ctrl
 }
 
+/// Eingabe der Ansicht für das Fenster „Messen“ (10a), im Modell und in der offenen Skizze
+/// (Task 8): Was der Zeiger trifft, wird Hover, ein Klick füllt das aktive Auswahlfeld statt zu
+/// wählen. Strg rastet auf den nächsten Fangpunkt ein, Umschalt blendet Fangpunkte aus; beide
+/// zählen auch, wenn sie nur beim Klick selbst gedrückt waren. Ohne offenes Fenster nichts.
 pub(crate) fn measure_input(
     ui: &egui::Ui,
     response: &egui::Response,

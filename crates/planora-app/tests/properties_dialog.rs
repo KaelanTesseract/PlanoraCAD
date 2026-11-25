@@ -334,12 +334,7 @@ impl App {
 
     /// Wählt die Körper `bodies` (erster Klick einfach, die übrigen mit Strg) über den Befehl.
     fn open_for(&mut self, bodies: &[usize]) {
-        let s = self.state();
-        s.selected_body = bodies.first().copied();
-        s.selected_bodies = bodies.to_vec();
-        if let Some(&last) = bodies.last() {
-            s.selected_body = Some(last);
-        }
+        self.state().set_body_selection(bodies.to_vec());
         commands::run_action(self.app.ws_mut(), Action::Properties);
         self.settle(2);
         assert!(self.open(), "Fenster offen");
@@ -815,4 +810,75 @@ fn inside_out_mesh_counts_like_its_solid() {
     assert!((b.volume - 1000.0).abs() < 1e-6);
     assert!(b.inertia_cm.x_axis.x > 0.0);
     assert!((b.centroid - DVec3::splat(5.0)).length() < 1e-9);
+}
+
+impl App {
+    /// Ein Bildpunkt auf einer Kante des Körpers `i`.
+    fn edge_point(&self, i: usize) -> Pos2 {
+        use planora_render::{EdgeRef, Pick};
+        let s = self.st();
+        let (lo, hi) = s.bodies[i].bounds;
+        let c = (lo + hi) * 0.5;
+        let p = s
+            .camera
+            .project(glam::Vec3::new(c.x as f32, c.y as f32, hi.z as f32), VIEW)
+            .expect("im Bild");
+        for r in 0..80 {
+            for dx in -r..=r {
+                for dy in -r..=r {
+                    let q = glam::Vec2::new(p.x + dx as f32, p.y + dy as f32);
+                    if let Some(planora_app::plane_dialog::PlaneClick::View(Pick::Edge(EdgeRef {
+                        body,
+                        ..
+                    }))) = s.view_click_at(q, VIEW)
+                        && body == i
+                    {
+                        return Pos2::new(q.x, q.y);
+                    }
+                }
+            }
+        }
+        panic!("keine Kante von Körper {i} getroffen");
+    }
+}
+
+#[test]
+fn edge_click_in_fillet_ends_the_multi_selection() {
+    let mut a = App::cubes("planora-eig-verrunden");
+    let p0 = a.body_point(0);
+    a.click(p0);
+    let p1 = a.body_point(1);
+    a.ctrl_click(p1);
+    assert_eq!(a.st().body_selection(), vec![0, 1]);
+    commands::run_action(a.app.ws_mut(), Action::Fillet);
+    a.settle(3);
+    assert!(a.st().edge_picking, "Verrunden wählt Kanten");
+    // Einfacher Kantenklick auf Körper 0: nur noch dieser gewählt.
+    let e0 = a.edge_point(0);
+    a.click(e0);
+    assert_eq!(a.st().selected_body, Some(0));
+    assert_eq!(
+        a.st().body_selection(),
+        vec![0],
+        "Mehrfachauswahl verfallen"
+    );
+    // Strg-Klick auf den Körper schaltet während der Kantenwahl keinen Körper um.
+    let p1 = a.body_point(1);
+    a.ctrl_click(p1);
+    assert!(a.st().body_selection().len() <= 1, "kein Umschalten");
+    assert_ne!(a.st().body_selection(), vec![0, 1]);
+}
+
+#[test]
+fn other_selection_paths_let_the_list_expire() {
+    let mut a = App::cubes("planora-eig-verfall");
+    a.state().set_body_selection(vec![0, 1]);
+    assert_eq!(a.st().body_selection(), vec![0, 1]);
+    // Ein anderer Weg setzt `selected_body` (wie Kantenmarkierung, Verlaufsleiste, Import) …
+    a.state().selected_body = Some(0);
+    assert_eq!(a.st().body_selection(), vec![0], "sofort nur dieser");
+    a.settle(1);
+    // … und zurück auf den alten Körper: Die alte Liste lebt nicht wieder auf.
+    a.state().selected_body = Some(1);
+    assert_eq!(a.st().body_selection(), vec![1]);
 }

@@ -203,9 +203,13 @@ pub struct AppState {
     pub bodies: Vec<Body>,
     pub selected_body: Option<usize>,
     /// Per Strg-Klick gewählte Körper (Material 10b, R4: Mehrfachauswahl wie Fusion), in der
-    /// Reihenfolge der Klicks. Gilt nur, solange `selected_body` (der zuletzt geklickte) darin
-    /// steht; gelesen über [`AppState::body_selection`].
+    /// Reihenfolge der Klicks. Gilt nur, solange `selected_body` noch der Körper ist, mit dem
+    /// die Liste gesetzt wurde (`selected_bodies_anchor`); jede andere Wahl lässt sie verfallen.
+    /// Gelesen über [`AppState::body_selection`], gesetzt über
+    /// [`AppState::toggle_body_selected`] bzw. [`AppState::set_body_selection`].
     pub selected_bodies: Vec<usize>,
+    /// `selected_body` beim Setzen von `selected_bodies` (siehe dort).
+    selected_bodies_anchor: Option<usize>,
     pub selection: Option<Pick>,
     pub hover: Option<Pick>,
     pub camera: OrbitCamera,
@@ -938,6 +942,7 @@ impl AppState {
             bodies: Vec::new(),
             selected_body: None,
             selected_bodies: Vec::new(),
+            selected_bodies_anchor: None,
             selection: None,
             hover: None,
             camera: OrbitCamera::default(),
@@ -1175,6 +1180,7 @@ impl AppState {
             .iter()
             .filter_map(|&i| map(i))
             .collect();
+        self.selected_bodies_anchor = self.selected_bodies_anchor.and_then(map);
         self.selection = self.selection.and_then(|p| self.remap_pick(p, map));
         self.hover = self.hover.and_then(|p| self.remap_pick(p, map));
         // Markierungen bleiben nur, wenn jede Kante im selben Körper mit derselben Geometrie
@@ -2625,7 +2631,7 @@ impl AppState {
     pub fn set_selection(&mut self, selection: Option<Pick>) {
         self.selected_origin = None;
         // Ein einfacher Klick (oder Aufheben) beendet die Mehrfachauswahl (R4).
-        self.selected_bodies.clear();
+        self.clear_body_selection_list();
         // Jede Wahl in der Ansicht (auch ihr Aufheben) verdrängt die Skizzengruppe (Skizzen 11b);
         // die Gruppenzeile setzt ihre Wahl erst danach.
         self.browser_group = None;
@@ -2683,6 +2689,8 @@ impl AppState {
                 }
             }
         }
+        // Ein Kantenklick ist eine einfache Wahl: Die Mehrfachauswahl verfällt (R4).
+        self.clear_body_selection_list();
         self.selected_body = Some(e.body);
         self.rebuild_scene();
     }
@@ -3261,12 +3269,12 @@ fn body_edges(solid: &Solid) -> Vec<Id<Edge>> {
         .collect()
 }
 
-/// Index des Körpers, zu dem eine Fläche, Kante oder Ecke gehört (eine Ebene: `None`).
 /// Körper einer Auswahl in der Ansicht (Fläche, Kante oder Ecke), sonst `None`.
 pub fn pick_body_of(p: Pick) -> Option<usize> {
     pick_body(p)
 }
 
+/// Index des Körpers, zu dem eine Fläche, Kante oder Ecke gehört (eine Ebene: `None`).
 fn pick_body(p: Pick) -> Option<usize> {
     match p {
         Pick::Face(FaceRef { body, .. })
@@ -5971,15 +5979,15 @@ impl AppState {
         self.selected_body.or(self.selection.and_then(pick_body))
     }
 
-    /// Die gewählten Körper (R4, Mehrfachauswahl wie Fusion): die Strg-Klick-Liste, wenn der
-    /// gewählte Körper darin steht, sonst nur der gewählte Körper; leer ohne Wahl. Unbekannte
-    /// Indizes zählen nicht.
+    /// Die gewählten Körper (R4, Mehrfachauswahl wie Fusion): die Strg-Klick-Liste, solange
+    /// `selected_body` seit ihrem Setzen unverändert ist, sonst nur der gewählte Körper; leer ohne
+    /// Wahl. Unbekannte Indizes zählen nicht.
     pub fn body_selection(&self) -> Vec<usize> {
         let n = self.bodies.len();
         let Some(b) = self.selected_body.filter(|&b| b < n) else {
             return Vec::new();
         };
-        if self.selected_bodies.contains(&b) {
+        if self.selected_bodies_anchor == Some(b) && self.selected_bodies.contains(&b) {
             let mut list: Vec<usize> = Vec::new();
             for &i in &self.selected_bodies {
                 if i < n && !list.contains(&i) {
@@ -6016,9 +6024,32 @@ impl AppState {
         self.set_selection(pick);
         self.selected_feature = None;
         self.drawing_ui.selected_drawing = None;
-        self.selected_body = list.last().copied();
-        self.selected_bodies = list;
+        self.set_body_selection(list);
         self.rebuild_scene();
+    }
+
+    /// Setzt die Mehrfachauswahl auf `list` (Indizes in `bodies`, Reihenfolge der Klicks);
+    /// `selected_body` wird ihr letzter Körper. Ändert weder die Auswahl der Ansicht noch die
+    /// Szene.
+    pub fn set_body_selection(&mut self, list: Vec<usize>) {
+        self.selected_body = list.last().copied();
+        self.selected_bodies_anchor = self.selected_body;
+        self.selected_bodies = list;
+    }
+
+    /// Verwirft die Strg-Klick-Liste (es bleibt höchstens `selected_body` gewählt).
+    fn clear_body_selection_list(&mut self) {
+        self.selected_bodies.clear();
+        self.selected_bodies_anchor = None;
+    }
+
+    /// Lässt eine Mehrfachauswahl verfallen, deren Körper `selected_body` inzwischen anders
+    /// gesetzt wurde (je Bild vom Arbeitsbereich aufgerufen): Auch wenn `selected_body` später
+    /// wieder auf den alten Körper zurückfällt, lebt die alte Liste nicht wieder auf.
+    pub fn expire_body_selection(&mut self) {
+        if !self.selected_bodies.is_empty() && self.selected_body != self.selected_bodies_anchor {
+            self.clear_body_selection_list();
+        }
     }
 
     /// Warum „Vereinigen“, „Abziehen“ und „Schneiden“ gerade nicht gehen (`None`: sie gehen).
