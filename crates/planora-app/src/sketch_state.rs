@@ -17,7 +17,9 @@ use planora_sketch::blend::{BlendEnd, BlendKind};
 use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, COMB_SCALE_MIN, CombSettings};
 use planora_sketch::constraint::{Axis3, ConstraintId, ConstraintKind, FixToggle, LineOrPoints};
 use planora_sketch::dimension::{DimPick, DimPlan};
-use planora_sketch::model::{CurveId, CurveKind, MAX_SPLINE_POINTS, PointId, Sketch};
+use planora_sketch::model::{
+    CurveId, CurveKind, MAX_SPLINE_POINTS, PointId, Sketch, ValueSnapshot,
+};
 use planora_sketch::offset::{OffsetPlan, OffsetProblem};
 use planora_sketch::shapes::{self, folded_over, sweep_crossed_half_turn};
 use planora_sketch::snap::{SnapHit, SnapIndex};
@@ -512,14 +514,96 @@ fn frame_is_worse(report: &SolveReport, baseline: &SolveReport) -> bool {
             .any(|c| !baseline.conflicting.contains(c))
 }
 
+/// Meldung für einen Zug, der nicht geht, mit dem Bericht `report` des Bilds und dem Bericht
+/// `baseline` beim Greifen (falls bekannt): Ist die Skizze nur deshalb nicht lösbar, weil die
+/// Lage eines Musters nicht geht, nennt sie den Grund (etwa parallele Richtungslinien). War das
+/// schon beim Greifen so, oder gibt es einen Widerspruch, die allgemeine Meldung.
+pub fn drag_blocked_message(report: Option<&SolveReport>, baseline: Option<&SolveReport>) -> Msg {
+    let reason = report
+        .filter(|r| r.status == SolveStatus::NotConverged)
+        .and_then(|r| r.pattern_problem)
+        .filter(|_| baseline.is_none_or(|b| b.pattern_problem.is_none()));
+    match reason {
+        Some(p) => crate::msg!("sketch-drag-blocked-pattern", reason = pattern_reason(p)),
+        None => crate::msg!("sketch-drag-blocked"),
+    }
+}
+
+/// Grund eines Musterproblems als Schlüssel (nicht als fertiger Text): So wechselt eine stehende
+/// Meldung mit der Sprache (Reste von Punkt 8).
+pub fn pattern_reason(p: planora_sketch::pattern::PatternProblem) -> crate::msg::MsgArg {
+    use planora_sketch::pattern::{PATTERN_MAX_CURVES, PATTERN_MAX_INSTANCES, PatternProblem};
+    let m = match p {
+        PatternProblem::TooMany => crate::msg!(
+            "sketch-pattern-too-many",
+            max = PATTERN_MAX_INSTANCES.to_string(),
+            curves = PATTERN_MAX_CURVES.to_string()
+        ),
+        other => Msg::Id(other.key(), Vec::new()),
+    };
+    crate::msg::MsgArg::Msg(Box::new(m))
+}
+
+/// Meldung, wenn eine neue Abhängigkeit `action` die Skizze nicht lösbar macht: Liegt das nur an
+/// der Lage eines Musters, die vorher (`before`) noch ging, nennt sie den Grund (etwa parallele
+/// Richtungslinien), sonst die allgemeine Meldung (Reste der Härtungen, Handtest).
+pub fn apply_unsolved_message(
+    action: impl Into<crate::msg::MsgArg>,
+    report: &SolveReport,
+    before: Option<&SolveReport>,
+) -> Msg {
+    let action = action.into();
+    let reason = Some(report)
+        .filter(|r| r.status == SolveStatus::NotConverged)
+        .and_then(|r| r.pattern_problem)
+        .filter(|_| before.is_none_or(|b| b.pattern_problem.is_none()));
+    match reason {
+        Some(p) => crate::msg!(
+            "sketch-apply-unsolved-pattern",
+            action = action,
+            reason = pattern_reason(p)
+        ),
+        None => crate::msg!("sketch-apply-unsolved", action = action),
+    }
+}
+
 /// Gleichen sich die Werte zweier Stände derselben Skizze bis auf die Toleranz?
 fn same_values(a: &Sketch, b: &Sketch) -> bool {
+    same_vars(a, b.variables())
+}
+
+/// Wie [`same_values`] gegen gesicherte Werte `b`.
+fn same_vars(a: &Sketch, b: &[f64]) -> bool {
     let linear = a.tolerance().linear;
-    a.variables().len() == b.variables().len()
+    a.variables().len() == b.len()
         && a.variables()
             .iter()
-            .zip(b.variables())
+            .zip(b)
             .all(|(x, y)| (x - y).abs() <= linear)
+}
+
+/// Stand vor einem Bild des Kurvenzugs (C12): beim gewöhnlichen Zug nur der Wertestand, sonst die
+/// ganze Skizze (Text drehen, Radius, Rho, Mitnehmen und die Suche am Krümmungsbogen ändern mehr
+/// als Werte).
+enum DragBackup {
+    Full(Box<Sketch>),
+    Values(ValueSnapshot),
+}
+
+impl DragBackup {
+    fn same_as(&self, sk: &Sketch) -> bool {
+        match self {
+            DragBackup::Full(b) => same_values(sk, b),
+            DragBackup::Values(s) => same_vars(sk, s.variables()),
+        }
+    }
+
+    fn restore(self, sk: &mut Sketch) {
+        match self {
+            DragBackup::Full(b) => *sk = *b,
+            DragBackup::Values(s) => sk.restore_values(s),
+        }
+    }
 }
 
 /// Laufender Zug auf dem letzten Punkt des Linienzugs: wird ein tangentialer Bogen.
@@ -2550,7 +2634,8 @@ impl SketchSession {
             plane: None,
         }]) {
             Ok(report) => {
-                self.message = (!status_ok(&report)).then(|| crate::msg!("sketch-drag-blocked"));
+                self.message =
+                    (!status_ok(&report)).then(|| drag_blocked_message(Some(&report), None));
                 self.last_report = Some(report);
             }
             Err(e) => self.message = Some(err(e)),
@@ -2563,7 +2648,18 @@ impl SketchSession {
     /// kein Schritt wird.
     fn curve_drag_to(&mut self, sk: &mut Sketch, drag: &CurveDrag, at: DVec2) {
         self.cursor = Some(at);
-        let before = sk.clone();
+        // Nur Werte ändert allein der gewöhnliche Zug ohne Krümmungsbogen-Suche (C12).
+        let plain = drag.text_rot.is_none()
+            && drag.rim.is_none()
+            && drag.rho.is_none()
+            && !drag.carry
+            && drag.aim.is_none()
+            && sk.only_values_change_when_solving();
+        let before = if plain {
+            DragBackup::Values(sk.value_snapshot())
+        } else {
+            DragBackup::Full(Box::new(sk.clone()))
+        };
         let result = match (drag.rim, drag.rho) {
             _ if drag.text_rot.is_some() => {
                 let Some(grab) = drag.text_rot else { return };
@@ -2571,7 +2667,7 @@ impl SketchSession {
                 if let Err(SketchError::InvalidInput(m)) = &r {
                     // Eine Abhängigkeit hält den Winkel: Die Meldung sagt es, der Text bleibt.
                     self.message = Some(err(m));
-                    *sk = before;
+                    before.restore(sk);
                     return;
                 }
                 r
@@ -2612,16 +2708,19 @@ impl SketchSession {
         };
         match result {
             Ok(report) if !frame_is_worse(&report, &drag.baseline) => {
-                if drag.rho.is_none() && same_values(sk, &before) {
-                    *sk = before;
+                if drag.rho.is_none() && before.same_as(sk) {
+                    before.restore(sk);
                 } else {
                     self.last_report = Some(report);
                 }
                 self.message = None;
             }
-            _ => {
-                *sk = before;
-                self.message = Some(crate::msg!("sketch-drag-blocked"));
+            other => {
+                before.restore(sk);
+                self.message = Some(drag_blocked_message(
+                    other.ok().as_ref(),
+                    Some(&drag.baseline),
+                ));
             }
         }
     }
@@ -2995,9 +3094,10 @@ impl SketchSession {
                             "sketch-apply-conflict",
                             action = action.label_msg()
                         )),
-                        Some(_) => Err(crate::msg!(
-                            "sketch-apply-unsolved",
-                            action = action.label_msg()
+                        Some(_) => Err(apply_unsolved_message(
+                            action.label_msg(),
+                            &report,
+                            before.as_ref(),
                         )),
                         None => {
                             se.warn_if_unsolved();
@@ -3106,7 +3206,11 @@ impl SketchSession {
             Some(SolveStatus::Conflicting) => {
                 Err(crate::msg!("sketch-apply-conflict", action = label.clone()))
             }
-            Some(_) => Err(crate::msg!("sketch-apply-unsolved", action = label.clone())),
+            Some(_) => Err(apply_unsolved_message(
+                label.clone(),
+                &report,
+                before.as_ref(),
+            )),
             None => Ok(()),
         };
         se.guard_length(sk, id, old, &unsolved, direct)?;
@@ -3114,7 +3218,7 @@ impl SketchSession {
         if after.redundant.contains(&id) {
             if dimension {
                 se.make_driven(sk, id)?;
-            } else if after.dof < dof_of(prior) {
+            } else if after.dof < se.dof_of(prior) {
                 se.message = Some(crate::msg!("sketch-redundant-partly"));
             } else {
                 se.message = Some(crate::msg!("sketch-redundant"));
@@ -3761,6 +3865,16 @@ impl SketchSession {
         Self::status_of(&report)
     }
 
+    /// Freiheitsgrade von `sk`, frisch gerechnet (nicht aus einem möglicherweise älteren Bericht):
+    /// aus dem Zwischenspeicher der Statuszeile, wenn er genau zu diesem Stand gehört (dort ebenso
+    /// an einer Kopie gelöst), sonst an einer Kopie (C12).
+    fn dof_of(&self, sk: &Sketch) -> usize {
+        match &self.status_cache {
+            Some((at, r)) if *at == sk.revision() => r.dof,
+            _ => sk.clone().solve().dof,
+        }
+    }
+
     /// Wie [`status`](Self::status), legt aber einen an einer Kopie gelösten Bericht in der
     /// Sitzung ab (siehe [`status_report`](Self::status_report)); für die Anzeige je Bild.
     pub fn status_cached(&mut self, sk: &Sketch) -> (String, Severity) {
@@ -3769,13 +3883,19 @@ impl SketchSession {
     }
 
     /// Text und Schweregrad des Status zum Bericht `report`.
-    fn status_of(report: &SolveReport) -> (String, Severity) {
+    pub fn status_of(report: &SolveReport) -> (String, Severity) {
         match report.status {
             SolveStatus::Conflicting => (
                 tr!("sketch-status-conflict", n = report.conflicting.len()),
                 Severity::Error,
             ),
-            SolveStatus::NotConverged => (tr!("sketch-status-unsolvable"), Severity::Error),
+            SolveStatus::NotConverged => match report.pattern_problem {
+                Some(p) => (
+                    tr!("sketch-status-unsolvable-pattern", reason = p.message()),
+                    Severity::Error,
+                ),
+                None => (tr!("sketch-status-unsolvable"), Severity::Error),
+            },
             SolveStatus::Solved => {
                 let mut text = match report.dof {
                     0 => tr!("sketch-status-solved"),
@@ -4234,11 +4354,6 @@ pub(crate) fn round_center(sk: &Sketch, c: CurveId) -> Option<PointId> {
         | CurveKind::Conic { .. }
         | CurveKind::FixedSpline { .. } => None,
     }
-}
-
-/// Freiheitsgrade von `sk`, frisch gerechnet (nicht aus einem möglicherweise älteren Bericht).
-fn dof_of(sk: &Sketch) -> usize {
-    sk.clone().solve().dof
 }
 
 /// Der Messwert von `kind`, bei einem Winkel mit der Zeigerseite `supplement` (Gegenwinkel

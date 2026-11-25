@@ -238,12 +238,31 @@ pub struct Sketch {
 /// Längen der Listen einer Skizze, siehe [`Sketch::append_mark`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AppendMark {
-    vars: usize,
+    pub(crate) vars: usize,
     points: usize,
     curves: usize,
-    constraints: usize,
+    pub(crate) constraints: usize,
     patterns: usize,
     texts: usize,
+}
+
+/// Wertestand einer Skizze (C12, 2026-11-23): Werte, Stand, Lösungsspeicher und Gruppen der
+/// Schleifenprüfung. Damit lässt sich ein Lauf, der nur Werte ändert, ohne Kopie der ganzen Skizze
+/// zurücknehmen (siehe [`Sketch::value_snapshot`]).
+#[derive(Clone, Debug)]
+pub struct ValueSnapshot {
+    vars: Vec<f64>,
+    revision: u64,
+    pub(crate) solve_cache: SolveCache,
+    cycle_groups: Option<Arc<crate::pattern_cycles::CycleGroups>>,
+    pub(crate) mark: AppendMark,
+}
+
+impl ValueSnapshot {
+    /// Die gesicherten Werte.
+    pub fn variables(&self) -> &[f64] {
+        &self.vars
+    }
 }
 
 /// Quelle eindeutiger Stände: Jede Änderung irgendeiner Skizze bekommt eine neue Nummer, so
@@ -376,6 +395,55 @@ impl Sketch {
         self.touch_structure();
     }
 
+    /// Sichert den Wertestand (C12): günstiger als eine Kopie der Skizze, wenn danach nur Werte
+    /// geändert werden (Ziehen, Lösen).
+    pub fn value_snapshot(&self) -> ValueSnapshot {
+        ValueSnapshot {
+            vars: self.vars.clone(),
+            revision: self.revision,
+            solve_cache: self.solve_cache.clone(),
+            cycle_groups: self.cycle_groups.clone(),
+            mark: self.append_mark(),
+        }
+    }
+
+    /// Setzt den Wertestand `s` zurück: gleiche Werte, gleicher Stand, gleiche gemerkte
+    /// Ergebnisse. Gilt nur, wenn seitdem nur Werte geändert wurden (im Debug-Lauf geprüft an den
+    /// Längen der Listen).
+    pub fn restore_values(&mut self, s: ValueSnapshot) {
+        debug_assert!(
+            {
+                let now = self.append_mark();
+                (
+                    now.vars,
+                    now.points,
+                    now.curves,
+                    now.constraints,
+                    now.patterns,
+                    now.texts,
+                ) == (
+                    s.mark.vars,
+                    s.mark.points,
+                    s.mark.curves,
+                    s.mark.constraints,
+                    s.mark.patterns,
+                    s.mark.texts,
+                )
+            },
+            "restore_values after a structural change"
+        );
+        self.restore_snapshot(s);
+    }
+
+    /// Wie [`restore_values`](Self::restore_values) ohne Prüfung: nach `cut_back` und dem
+    /// Zurückschalten aller Abhängigkeiten ist der Aufbau wieder der alte.
+    pub(crate) fn restore_snapshot(&mut self, s: ValueSnapshot) {
+        self.vars = s.vars;
+        self.revision = s.revision;
+        self.solve_cache = s.solve_cache;
+        self.cycle_groups = s.cycle_groups;
+    }
+
     /// Setzt den Stand auf `r` zurück, nachdem eine gescheiterte Änderung alle Werte wieder
     /// hergestellt hat (gleicher Inhalt, gleicher Stand; siehe `grow_frame_to_fit`).
     pub(crate) fn restore_revision(&mut self, r: u64) {
@@ -443,14 +511,18 @@ impl Sketch {
     pub fn add_point(&mut self, x: f64, y: f64) -> Result<PointId, SketchError> {
         finite(x, || tr!("sketch-err-what-x"))?;
         finite(y, || tr!("sketch-err-what-y"))?;
+        let before = self.revision;
         let (xi, yi) = (self.new_var(x), self.new_var(y));
-        Ok(self.points.push(PointData {
+        let id = self.points.push(PointData {
             x: xi,
             y: yi,
             z: None,
             construction: false,
             alive: true,
-        }))
+        });
+        // Nur angehängt: Die Gruppen der Schleifenprüfung gelten weiter (Reste der Härtungen).
+        self.carry_cycle_groups(before);
+        Ok(id)
     }
 
     /// Neuer 3D-Punkt (Skizzen 10). Er bekommt immer eine z-Variable, auch bei z = 0.
@@ -458,14 +530,18 @@ impl Sketch {
         finite(p.x, || tr!("sketch-err-what-x"))?;
         finite(p.y, || tr!("sketch-err-what-y"))?;
         finite(p.z, || tr!("sketch-err-what-z"))?;
+        let before = self.revision;
         let (xi, yi, zi) = (self.new_var(p.x), self.new_var(p.y), self.new_var(p.z));
-        Ok(self.points.push(PointData {
+        let id = self.points.push(PointData {
             x: xi,
             y: yi,
             z: Some(zi),
             construction: false,
             alive: true,
-        }))
+        });
+        // Nur angehängt: Die Gruppen der Schleifenprüfung gelten weiter (Reste von Punkt 8).
+        self.carry_cycle_groups(before);
+        Ok(id)
     }
 
     /// Lage in der Draufsicht; bei einem 3D-Punkt (x, y).
@@ -614,7 +690,7 @@ impl Sketch {
         {
             return Err(SketchError::Degenerate(tr!("sketch-err-arc-center")));
         }
-        self.with_internal_checked(|s| {
+        self.with_internal_checked(true, |s| {
             let id = s.push_curve(CurveKind::Arc { center, start, end });
             let k = s.push_internal(crate::constraint::ConstraintKind::ArcRadius(id));
             (id, vec![k])
@@ -626,20 +702,65 @@ impl Sketch {
     /// ein Bogen um einen Vorlagenpunkt mit Enden auf einem Exemplar, wie der Fang sie anbietet):
     /// Die Exemplare folgten der Vorlage, die Vorlage wieder dem Bogen, und der Löser liefe nie
     /// zusammen. Dann bleibt die Skizze unverändert.
+    ///
+    /// `appends_only`: `make` hängt nur an (kein Anheben in 3D). Dann genügt zum Zurücknehmen das
+    /// Abschneiden statt einer Kopie der ganzen Skizze (Reste der Härtungen nach Skizzen 5).
     fn with_internal_checked(
         &mut self,
+        appends_only: bool,
         make: impl FnOnce(&mut Sketch) -> (CurveId, Vec<crate::constraint::ConstraintId>),
     ) -> Result<CurveId, SketchError> {
         if self.patterns().next().is_none() {
             return Ok(make(self).0);
         }
-        self.atomically(|s| {
-            let (id, ks) = make(s);
-            if ks.iter().any(|&k| s.check_activation_cycle(k).is_err()) {
-                return Err(SketchError::InvalidInput(tr!("sketch-pattern-cycle-arc")));
+        let refused = || SketchError::InvalidInput(tr!("sketch-pattern-cycle-arc"));
+        if !appends_only {
+            return self.atomically(|s| {
+                let (id, ks) = make(s);
+                if ks.iter().any(|&k| s.check_activation_cycle(k).is_err()) {
+                    return Err(refused());
+                }
+                Ok(id)
+            });
+        }
+        // Die Gruppen der Schleifenprüfung zum jetzigen Stand; `make` führt sie fort (Anhängen und
+        // `push_internal`), statt dass die Prüfung sie neu baut.
+        self.ensure_cycle_groups();
+        let mark = self.append_mark();
+        // `make` leert den Zwischenspeicher ohnehin (neue Struktur); bei Ablehnung kommt er zurück.
+        let (revision, cache) = (self.revision, std::mem::take(&mut self.solve_cache));
+        let (id, ks) = make(self);
+        // Erst proben, dann fortführen: Bei einer Ablehnung bleiben die Gruppen zum alten Stand
+        // unverändert und gelten nach dem Zurücknehmen weiter (Reste von Punkt 8).
+        let sets: Vec<Vec<usize>> = ks
+            .iter()
+            .filter_map(|&k| self.evaluate(k, &self.vars).map(|ev| ev.locals))
+            .collect();
+        let refuse = match self.appended_closes_cycle(revision, &sets) {
+            Some(closes) => {
+                if !closes {
+                    self.follow_appended(revision, &ks);
+                }
+                closes
             }
-            Ok(id)
-        })
+            None => {
+                // Die Abhängigkeiten hängen nicht zusammen: einzeln wie bisher prüfen.
+                self.follow_appended(revision, &ks);
+                let closes = ks.iter().any(|&k| self.check_activation_cycle(k).is_err());
+                if closes {
+                    // Die Gruppen enthalten die abgelehnte Abhängigkeit: verwerfen.
+                    self.cycle_groups = None;
+                }
+                closes
+            }
+        };
+        if refuse {
+            self.cut_back(mark);
+            self.revision = revision;
+            self.solve_cache = cache;
+            return Err(refused());
+        }
+        Ok(id)
     }
 
     /// Ellipse um `center` mit großer Halbachse `major` (Vektor) und kleiner Halbachse `minor`
@@ -702,7 +823,7 @@ impl Sketch {
             return self.add_elliptic_arc3(center, major.extend(0.0), minor, start, end, DVec3::Z);
         }
         self.check_elliptic_arc(center, major, minor, start, end)?;
-        self.with_internal_checked(|s| {
+        self.with_internal_checked(true, |s| {
             let (ax, ay, mi) = (s.new_var(major.x), s.new_var(major.y), s.new_var(minor));
             let (id, k) = s.push_elliptic_arc(center, (ax, ay, None), mi, start, end);
             (id, vec![k])
@@ -1310,7 +1431,7 @@ impl Sketch {
             return Err(SketchError::Degenerate(tr!("sketch-err-arc-center")));
         }
         let lifted = self.check_lift_for_curve(&pts)?;
-        self.with_internal_checked(|s| {
+        self.with_internal_checked(lifted.is_empty(), |s| {
             s.apply_lift(&lifted);
             let id = s.push_curve(CurveKind::Arc { center, start, end });
             s.curves[id].normal = Some(n);
@@ -1363,7 +1484,7 @@ impl Sketch {
             return self.add_ellipse(center, a.truncate(), minor);
         };
         let lifted = self.check_lift_for_curve(&[center])?;
-        self.with_internal_checked(|s| {
+        self.with_internal_checked(lifted.is_empty(), |s| {
             s.apply_lift(&lifted);
             let (ax, ay, az, mi) = (
                 s.new_var(a.x),
@@ -1413,7 +1534,7 @@ impl Sketch {
             return Err(SketchError::Degenerate(tr!("sketch-err-arc-center")));
         }
         let lifted = self.check_lift_for_curve(&pts)?;
-        self.with_internal_checked(|s| {
+        self.with_internal_checked(lifted.is_empty(), |s| {
             s.apply_lift(&lifted);
             let (ax, ay, az, mi) = (
                 s.new_var(a.x),

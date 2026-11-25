@@ -62,8 +62,9 @@ impl std::fmt::Debug for PreviewScratch {
 pub(crate) struct PatternRefresh {
     /// Ein Wert hat sich geändert (dann neuer Stand).
     pub moved: bool,
-    /// Die Lage eines lebenden Musters ging nicht; seine Exemplare stehen noch an der alten Lage.
-    pub failed: bool,
+    /// Die Lage eines lebenden Musters ging nicht (der erste Grund); seine Exemplare stehen noch
+    /// an der alten Lage.
+    pub failed: Option<PatternProblem>,
 }
 
 /// Richtung eines Rechteckmusters: die Achsen der Skizze, eine Linie (folgt ihr) oder, nur als
@@ -231,24 +232,34 @@ pub enum PatternProblem {
 }
 
 impl PatternProblem {
+    /// Id der Meldung in den Sprachdateien. Nur [`PatternProblem::TooMany`] braucht Werte
+    /// (`max` = [`PATTERN_MAX_INSTANCES`], `curves` = [`PATTERN_MAX_CURVES`]). Damit kann die
+    /// Oberfläche den Grund als Schlüssel halten, der mit der Sprache wechselt (Reste von Punkt 8).
+    pub fn key(self) -> &'static str {
+        match self {
+            PatternProblem::Empty => "sketch-pattern-empty",
+            PatternProblem::TooMany => "sketch-pattern-too-many",
+            PatternProblem::ZeroStep => "sketch-pattern-zero-step",
+            PatternProblem::BadDirection => "sketch-pattern-direction",
+            PatternProblem::ParallelDirections => "sketch-pattern-grid-parallel",
+            PatternProblem::InstanceAsSource => "sketch-pattern-instance-source",
+            PatternProblem::Cycle => "sketch-pattern-cycle",
+            PatternProblem::InstanceOnly => "sketch-pattern-instance-only",
+            PatternProblem::FixedSpline => "sketch-fixed-spline-no-copy",
+            PatternProblem::Text => "sketch-text-no-pattern",
+            PatternProblem::NotIn3d => "sketch-err-tool-not-in-3d",
+        }
+    }
+
     /// Meldung für die Oberfläche.
     pub fn message(self) -> String {
         match self {
-            PatternProblem::Empty => tr!("sketch-pattern-empty"),
             PatternProblem::TooMany => tr!(
                 "sketch-pattern-too-many",
                 max = PATTERN_MAX_INSTANCES.to_string(),
                 curves = PATTERN_MAX_CURVES.to_string()
             ),
-            PatternProblem::ZeroStep => tr!("sketch-pattern-zero-step"),
-            PatternProblem::BadDirection => tr!("sketch-pattern-direction"),
-            PatternProblem::ParallelDirections => tr!("sketch-pattern-grid-parallel"),
-            PatternProblem::InstanceAsSource => tr!("sketch-pattern-instance-source"),
-            PatternProblem::Cycle => tr!("sketch-pattern-cycle"),
-            PatternProblem::InstanceOnly => tr!("sketch-pattern-instance-only"),
-            PatternProblem::FixedSpline => tr!("sketch-fixed-spline-no-copy"),
-            PatternProblem::Text => tr!("sketch-text-no-pattern"),
-            PatternProblem::NotIn3d => tr!("sketch-err-tool-not-in-3d"),
+            other => planora_i18n::t(other.key()),
         }
     }
 
@@ -541,14 +552,17 @@ impl Sketch {
     pub(crate) fn refresh_patterns(&mut self) -> PatternRefresh {
         let ids: Vec<PatternId> = self.patterns().map(|(id, _)| id).collect();
         let mut writes: Vec<(usize, f64)> = Vec::new();
-        let mut failed = false;
+        let mut failed = None;
         for id in ids {
             let Some(plan) = self.pattern_plan(id) else {
                 continue;
             };
-            let Ok(lattice) = self.pattern_lattice(&plan) else {
-                failed = true;
-                continue;
+            let lattice = match self.pattern_lattice(&plan) {
+                Ok(lattice) => lattice,
+                Err(problem) => {
+                    failed.get_or_insert(problem);
+                    continue;
+                }
             };
             let lattice: HashMap<[i32; 2], Similarity> = lattice.into_iter().collect();
             let d = &self.patterns[id];
@@ -1096,10 +1110,11 @@ impl Sketch {
         self.patterns[id]
             .instances
             .sort_by_key(|inst| order[&inst.at]);
-        if self.patterns[id].suppressed != suppressed {
-            self.patterns[id].suppressed = suppressed;
-            self.touch_structure();
-        }
+        self.patterns[id].suppressed = suppressed;
+        // Exemplare, Reihenfolge oder Abwahl haben sich womöglich geändert, ohne dass danach eine
+        // Variable dazukam: neuer Stand, sonst gälten fortgeführte Gruppen der Schleifenprüfung
+        // weiter (Prüferfund K1, Reste der Härtungen).
+        self.touch_structure();
         Ok(edit)
     }
 
@@ -1411,6 +1426,7 @@ impl Sketch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::solver::SolveStatus;
     use planora_math::{Frame, Tolerance};
 
     fn plan(sources: Vec<CurveId>, n: u32, spacing: f64) -> PatternPlan {
@@ -1431,6 +1447,83 @@ mod tests {
         let d = &s.patterns[id];
         let k = d.source_points.iter().position(|&x| x == src).unwrap();
         d.instances.iter().find(|i| i.at == at).unwrap().points[k]
+    }
+
+    /// Prüferfund zu den Resten von Punkt 8: Die Ids aus [`PatternProblem::key`] stehen nicht in
+    /// `tr!`, die Quelltextprüfung der Sprachdateien sieht sie also nicht. Jede muss in beiden
+    /// Sprachen einen Text haben.
+    #[test]
+    fn every_pattern_problem_key_has_a_text() {
+        use PatternProblem::*;
+        let all = [
+            Empty,
+            TooMany,
+            ZeroStep,
+            BadDirection,
+            ParallelDirections,
+            InstanceAsSource,
+            Cycle,
+            InstanceOnly,
+            FixedSpline,
+            Text,
+            NotIn3d,
+        ];
+        for lang in [planora_i18n::german(), planora_i18n::english()] {
+            planora_i18n::with_lang(&lang, || {
+                for p in all {
+                    let text = planora_i18n::t(p.key());
+                    assert_ne!(text, p.key(), "{p:?} ohne Text");
+                }
+            });
+        }
+    }
+
+    /// Reste der Härtungen nach Skizzen 5 (2026-11-22): Eine Schleife zwischen Vorlage und
+    /// eigenem Exemplar (hier erzwungen, an der Prüfung vorbei) läuft nie zusammen. Nach den
+    /// Musterrunden ist die Gruppe, die das Exemplar liest, überholt: Sie macht „nicht lösbar“
+    /// und zählt nicht mehr bei den Freiheitsgraden; der freie Punkt daneben zählt weiter.
+    #[test]
+    fn a_stale_pattern_group_does_not_count_its_freedom() {
+        let mut s = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+        let a = s.add_point(0.0, 0.0).unwrap();
+        let b = s.add_point(10.0, 0.0).unwrap();
+        let line = s.add_line(a, b).unwrap();
+        let id = s.add_pattern(&plan(vec![line], 2, 15.0)).unwrap();
+        let free = s.add_point(0.0, 50.0).unwrap();
+        let before = s.solve();
+        assert_eq!(before.status, SolveStatus::Solved);
+        // Linie 4, freier Punkt 2; die Musterwerte stehen fest.
+        assert_eq!(before.dof, 6);
+        // Vorlagenpunkt senkrecht über dem eigenen Exemplar (15 daneben): Jede Runde schiebt den
+        // Punkt hinüber, jede Nachführung das Exemplar wieder 15 weiter. Die Höhe von a bleibt
+        // frei (ein Freiheitsgrad der Gruppe).
+        let q = corner(&s, id, a, [1, 0]);
+        s.push_internal(ConstraintKind::Vertical(
+            crate::constraint::LineOrPoints::Points(a, q),
+        ));
+        let report = s.solve();
+        assert_eq!(report.status, SolveStatus::NotConverged);
+        // Punkt b der Linie (2) und der freie Punkt (2) zählen; die überholte Gruppe um a (ihre
+        // Höhe) nicht.
+        assert_eq!(report.dof, 4, "die überholte Gruppe zählt nicht");
+        assert!(report.free_points.contains(&free));
+        assert!(report.free_points.contains(&b));
+        // Reste von Punkt 8: Passend dazu nennt die Liste den Punkt der überholten Gruppe nicht,
+        // auch nicht sein Exemplar oder die Linie.
+        assert!(
+            !report.free_points.contains(&a),
+            "a gehört zur überholten Gruppe"
+        );
+        assert!(
+            !report.free_points.contains(&q),
+            "Exemplar folgt seiner Vorlage"
+        );
+        // Die Musterrunden liefen bis zur Höchstzahl (jede Runde rechnet die Gruppe neu).
+        assert!(
+            report.group_solves >= PATTERN_ROUNDS,
+            "nur {} Gruppenläufe",
+            report.group_solves
+        );
     }
 
     /// Eine Skizze, die schon ein Muster Q in einer Schleife hält (nur über eine Entwicklerdatei

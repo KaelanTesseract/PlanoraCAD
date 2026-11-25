@@ -1947,7 +1947,7 @@ Stand nach Etappe 6 (Plan `docs/superpowers/plans/2026-10-26-rueckmeldungen.md`)
 **Was geht:** Rückmeldung aus dem Programm (Hilfe → Rückmeldung …, Strg+Umschalt+R) mit Vorschau und Häkchen je Angabe, Bild vom Fenster, Weg über GitHub und Weg ohne Konto über das Webformular auf dennis-guse.de, Absturzbericht mit Rückfrage beim nächsten Start (ohne Benutzername, Projekt als `.pcad.zip`), auflösbarer Fehlerablauf mit `tools/symbolize.ps1` und der `.pdb` am Release, „Ausführliches Protokoll“ unter Einstellungen → Updates, Projekttafel mit Auto-Aufnahme: https://github.com/users/KaelanTesseract/projects/1.
 
 **Was nicht geht:**
-- Abstürze ohne Rust-Meldung (hart beendet, Stromausfall, Absturz im Treiber) schreiben keinen Bericht. Das Programm weist beim nächsten Start nur darauf hin.
+- ~~Abstürze ohne Rust-Meldung schreiben keinen Bericht~~ (2026-11-24, Zweig `fix/punkte-b`): Endet ein Lauf ohne Bericht (`abort`, `__fastfail`, Beenden von außen, Stromausfall), zeigt der nächste Start wie bisher (und wie Fusion) nur den Hinweis „unerwartet beendet“; „Als Rückmeldung öffnen“ hängt jetzt die Mitschrift des Laufs an (`unerwartet-….txt` aus dem Laufmarker: Schritte, Protokoll, Dokument; höchstens einmal je Sekunde erneuert, Startzeit des Laufs in der Mitschrift). Die Mitschrift zählt nicht als Absturzbericht. Entscheidung nach Prüfer: kein SIGABRT-Abfang im Prozess (er bräuchte Speicher und könnte nach einem Heap-Fehler hängen); die Ursachen lassen sich nicht unterscheiden, deshalb kein voller Absturzdialog beim Herunterfahren oder Beenden über den Taskmanager. Grenze: Bei Stromausfall fehlt, was das System noch nicht geschrieben hatte. Funktionsnamen zu harten Abstürzen weiter über `tools/symbolize.ps1` und die `.pdb` des Releases (Entscheidung: kein Ablauf im Ausnahmefilter, der dort Speicher bräuchte).
 - Die Mail an info@dennis-guse.de ist nur der Notweg; das Webformular ist der Weg ohne Konto. Es nimmt höchstens 10 Dateien (je 25 MB, zusammen 30 MB; PNG, JPG, TXT, LOG, ZIP).
 - Ein Link kann keine Dateien mitnehmen. Bild, Bericht und Projekt hängt der Anwender im Browser selbst an.
 - Das Projekt-ZIP für die Rückmeldung wird im Vordergrund geschrieben; bei großen Projekten friert das Fenster kurz ein.
@@ -2220,7 +2220,7 @@ Umgesetzt 2026-11-03 bis 2026-11-06 auf dem Zweig `feature/skizzen-muster` (Spec
 - **Annahme:** Wird die Anzahl kleiner, vergisst das Muster abgewählte Lagen, die außerhalb des Gitters liegen. Anzahl 3 → 2 → 3 bringt eine Abwahl an (2,0) also nicht zurück.
 
 **Bekannte Grenzen der Schleifenprüfung (Task 5)**
-- Eine Schleife zwischen Vorlage und eigenem Exemplar wird je Muster erkannt: Beim Anlegen einer Abhängigkeit, eines Bogens oder Ellipsenbogens wird sie abgelehnt, ebenso beim Ändern eines Musters, bei der Anzahl und beim Abwählen. Beim Auflösen und beim Laden werden die betroffenen Muster mit aufgelöst. Nicht erkannt wird eine Schleife über zwei Muster (A liest Exemplare von B, B liest Exemplare von A). Der Löser hört dann nach `max(PATTERN_ROUNDS, Zahl der Muster + 1)` Runden auf und meldet „nicht lösbar“.
+- Eine Schleife zwischen Vorlage und eigenem Exemplar wird je Muster erkannt: Beim Anlegen einer Abhängigkeit, eines Bogens oder Ellipsenbogens wird sie abgelehnt, ebenso beim Ändern eines Musters, bei der Anzahl und beim Abwählen. Beim Auflösen und beim Laden werden die betroffenen Muster mit aufgelöst. ~~Nicht erkannt wird eine Schleife über zwei Muster (A liest Exemplare von B, B liest Exemplare von A). Der Löser hört dann nach `max(PATTERN_ROUNDS, Zahl der Muster + 1)` Runden auf und meldet „nicht lösbar“.~~ Erledigt in Skizzen 12 (Task 13): Schleifen über mehrere Muster werden abgelehnt (`loop_across_two_patterns_is_refused`).
 - Stutzen, Brechen und Dehnen legen ihre internen Abhängigkeiten (`push_internal` in `edit.rs`) ohne eigene Schleifenprüfung an. Diese Wege lösen vorher die Muster der berührten Kurven auf. Ein erreichbarer Fall mit Schleife ist nicht bekannt.
 
 **Annahmen zur Skizzenbemaßung (Task 8)**
@@ -2269,7 +2269,7 @@ Umgesetzt 2026-11-03 bis 2026-11-06 auf dem Zweig `feature/skizzen-muster` (Spec
 *Grenzen, wie sie jetzt gelten*
 - **Anzahl über Formel oder Parameter:** Sinkt die Anzahl, entfallen die Abhängigkeiten der wegfallenden Exemplare, und die Meldung `sketch-pattern-dropped` nennt die Zahl (Eingabe, Liste, Formel und Parameter gehen denselben Weg). Die Zahl wird aus der Definition der Skizze vor und nach dem Lauf gebildet, darum zählt auch eine Skizze, die vorher im Fehlerzustand war (Anzahl 5 → 0 → 2 nennt die entfallenen).
 - **Teilweise überzählige Abhängigkeit:** Nimmt eine neue Abhängigkeit Freiheitsgrade, ist aber zum Teil schon bestimmt (zum Beispiel Kollinear nach zwei Waagerecht-Abhängigkeiten, 6 → 5), kommt die eigene Meldung `sketch-redundant-partly` statt „überzählig“.
-- **Schleifen:** Ein Bogen zwischen einer Vorlage und ihrem eigenen Exemplar wird beim Zeichnen abgelehnt. Änderungen am Muster (Bearbeiten, Anzahl, Abwählen, Wiedereinschalten einer Abhängigkeit), die ein Muster zur Schleife machen würden, werden abgelehnt, die Skizze bleibt unverändert. Auflösen und die Befehle, die ein Muster implizit auflösen, lösen jedes dadurch zyklische Muster mit auf (Kaskade, Geometrie bleibt). Beim Laden werden Muster in einer Schleife aufgelöst, und eine Meldung nennt die Zahl. Ketten ohne Schleife (jedes Glied hängt am Exemplar des vorigen) löst ein Lauf: Der Löser rechnet bis zu `max(PATTERN_ROUNDS, Zahl der Muster + 1)` Runden, und jede Runde bringt mindestens ein Glied zur Ruhe; in der App lässt sich so auch das Kopfmaß einer Kette aus fünf Mustern ändern. Geht die Lage eines Musters nicht (etwa zwei parallel gewordene Richtungslinien), meldet der Lauf „nicht lösbar“, statt die Exemplare still an der alten Lage zu lassen; in der App wird eine Änderung, die dahin führt, abgelehnt. Bekannte Grenzen: eine Schleife über zwei Muster (A liest B, B liest A) wird nicht erkannt (der Löser hört nach den Runden auf und meldet „nicht lösbar“); `push_internal` in Stutzen, Brechen und Dehnen hat keine eigene Schleifenprüfung.
+- **Schleifen:** Ein Bogen zwischen einer Vorlage und ihrem eigenen Exemplar wird beim Zeichnen abgelehnt. Änderungen am Muster (Bearbeiten, Anzahl, Abwählen, Wiedereinschalten einer Abhängigkeit), die ein Muster zur Schleife machen würden, werden abgelehnt, die Skizze bleibt unverändert. Auflösen und die Befehle, die ein Muster implizit auflösen, lösen jedes dadurch zyklische Muster mit auf (Kaskade, Geometrie bleibt). Beim Laden werden Muster in einer Schleife aufgelöst, und eine Meldung nennt die Zahl. Ketten ohne Schleife (jedes Glied hängt am Exemplar des vorigen) löst ein Lauf: Der Löser rechnet bis zu `max(PATTERN_ROUNDS, Zahl der Muster + 1)` Runden, und jede Runde bringt mindestens ein Glied zur Ruhe; in der App lässt sich so auch das Kopfmaß einer Kette aus fünf Mustern ändern. Geht die Lage eines Musters nicht (etwa zwei parallel gewordene Richtungslinien), meldet der Lauf „nicht lösbar“, statt die Exemplare still an der alten Lage zu lassen; in der App wird eine Änderung, die dahin führt, abgelehnt. Bekannte Grenzen: ~~eine Schleife über zwei Muster (A liest B, B liest A) wird nicht erkannt (der Löser hört nach den Runden auf und meldet „nicht lösbar“)~~ (erledigt in Skizzen 12, Task 13); `push_internal` in Stutzen, Brechen und Dehnen hat keine eigene Schleifenprüfung.
 - **Langloch „Gesamt“:** Die Breite muss um mindestens `max(0,1 % der Länge, 0,02 mm)` unter der Gesamtlänge bleiben (siehe Task 11). Der Weg über Parameter ist nicht geschützt und führt in den Fehlerzustand der Skizze.
 - **Waagerechte und senkrechte Maße** fahren wie andere Längenmaße in Schritten an; klappt die Form trotzdem um, wird mit Meldung abgelehnt.
 - **Leiste:** 20 Werkzeuge brauchen 813 px Höhe und passen bei 1920×1080 ohne Rollen; bei 1400×900 rollt die Leiste (wie vorher schon bei kleineren Fenstern).
@@ -2304,7 +2304,7 @@ Umgesetzt 2026-11-03 bis 2026-11-06 auf dem Zweig `feature/skizzen-muster` (Spec
 - Die neuen Symbole sind nur ohne Fenster geprüft (kein Test in der laufenden App).
 - Aus der letzten Nachprüfung (klein, nicht behoben):
   - Eine abgeschaltete Abhängigkeit nur zwischen Exemplaren mit Zusatzgröße (Punkt auf Spline, Tangente an Ellipse oder Spline) aus einer alten Datei ließe sich wieder einschalten und wirkte dann nicht.
-  - Scheitert das Gitter eines Musters, kommt nur das allgemeine „ließ sich nicht lösen“, ohne den Grund (zum Beispiel parallele Richtungslinien).
+  - ~~Scheitert das Gitter eines Musters, kommt nur das allgemeine „ließ sich nicht lösen“, ohne den Grund (zum Beispiel parallele Richtungslinien).~~ Erledigt 2026-11-22 (ebf48731, Abschnitt „Reste der Härtungen nach Skizzen 5“).
   - Für ein anzeigendes Maß zwischen Exemplaren öffnet das Bemaßen trotzdem das Wertfeld; eine getippte Zahl wird durch den gemessenen Wert ersetzt, die Meldung sagt das.
   - Bei jedem anzeigenden Maß (schon vor Skizzen 5) wird eine getippte Zahl still gespeichert, angezeigt wird der gemessene Wert.
   - Glatt zwischen Spline und elliptischem Bogen wird abgelehnt; ob Fusion es erlaubt, ist nicht geprüft (**Annahme**).
@@ -2994,7 +2994,7 @@ Spec `specs/2026-11-15-skizzen-pruefen-design.md`, Plan `plans/2026-11-15-skizze
 - **Felder in 3D (Task 13, A8):** Kreis „2 Punkte“ und „Mittelpunkt-Durchmesser“, die drei Polygone und die Rechtecke „2 Punkte“, „3 Punkte“ und „Mitte“ haben in der 3D-Skizze die Felder ihrer 2D-Art, gerechnet in der Triadenebene; getippt wird zu `Diameter`, `Radius`, `Distance` und `Angle`. Das umbeschriebene Polygon bekommt in 3D einen `Radius` (am Kreis durch die Seitenmitten, das ist der Abstand Mitte–Seite), weil „Abstand Punkt–Linie“ an 3D-Geometrie nicht gesetzt werden kann. Ein getippter Winkel gilt gegen die erste Achse der Ebene und wird nur dann zum Maß, wenn diese eine Achse der Skizze ist (wie bei der Linie in 3D). Offen: Kreis „2 Tangenten“, Bogen und Langloch haben in 3D weiter keine Felder.
 - **Fusion-Abgleich in 2D (Task 13):** „2 Tangenten“ tippt den Radius (vorher Durchmesser), und die Polygon-Kante hat Länge, Tab zum Winkel, danach die Seitenzahl (vorher Länge und Seitenzahl, ohne Winkel). Ein getippter Kantenwinkel gilt wie bei der Linie gegen die Waagerechte.
 - **Klick auf ein Feld (Task 13, A9, Ruling T13-1):** Die Felder am Zeiger nehmen keine Maus an und verbrauchen keinen Klick: Ein Klick auf die alte Lage eines Feldes wirkt auf die Zeichnung wie jeder Klick und holt dem Feld keinen Fokus (nur die festen Felder der Anordnung nehmen ihn an).
-- **Fokus-Schutz am Bildende (Handtest H1, Ruling H1-5):** egui 0.36.2 gibt den Fokus ungefiltert an accesskit weiter (`context.rs` 2706). Ein Fokus auf ein Widget, das im Bild nicht gezeichnet wurde, brachte die App zum Absturz (`accesskit_consumer` `tree.rs` 71, Fund 7a). `viewport::remember_keyboard_focus` gibt so einen Fokus am Ende jedes Bilds ab und reicht ihn ein Bild später an das Widget weiter, wenn es dann gezeichnet wird. egui 0.37 filtert den Fokus selbst; beim Update die Regel prüfen (dann womöglich überflüssig).
+- **Fokus-Schutz am Bildende (Handtest H1, Ruling H1-5):** egui 0.36.2 gibt den Fokus ungefiltert an accesskit weiter (`context.rs` 2706). Ein Fokus auf ein Widget, das im Bild nicht gezeichnet wurde, brachte die App zum Absturz (`accesskit_consumer` `tree.rs` 71, Fund 7a). `viewport::remember_keyboard_focus` gibt so einen Fokus am Ende jedes Bilds ab und reicht ihn ein Bild später an das Widget weiter, wenn es dann gezeichnet wird. egui 0.37 filtert den Fokus selbst; beim Update die Regel prüfen (dann womöglich überflüssig). (Geprüft in C13: Der Schutz bleibt, sonst hielte ein nicht gezeichnetes Feld die Tastatur.)
 - **Übergangskurve nur in 2D-Skizzen (Ruling H1-1, H1-5):** In einer 3D-Skizze ist jede Kurve eine 3D-Kurve und keine Quelle (`blend_source` → `ThreeD`). Das Untermenü „Ändern“ zeigt die Übergangskurve dort nicht, und die Aktion wirkt nicht (wie Fusion).
 - **Laufende Nummer im Prüfstatus (Task 15, A4, Ruling F5):** Die Spec sagt, die Zeile nenne Art und Nummer „wie der Browser“. Der Browser nummeriert Skizzenelemente aber nicht. Die Zählung ist neu: `Sketch::item_ordinal` zählt die lebenden Elemente derselben Art in Id-Reihenfolge (Kurven je Kurvenart, also „Linie 3“; Punkte; Texte). Ein gelöschtes Element verschiebt die Nummern der späteren.
 - **Skizzenstatus und Schloss (Task 15, A4):** Die Statuszeile steht oben im Skizzenfeld unter den Anzeigeschaltern („Status: Unterbestimmt“ / „Bestimmt“ / „Widerspruch“ rot / „nicht gelöst“ orange); die Freiheitsgrade bleiben im Fußfeld. Das rote Schloss (Phosphor `lock`, MIT; `lock-simple` gehört schon zu „Fixiert“) sitzt links unten am Symbol der Skizze im Baum, nie an der Zeitleiste. Für die offene Skizze folgt es dem Bericht der Sitzung, sonst dem letzten Rechenstand des Features (`Feature::sketch_locked`). Rahmenlinien eines Textes zählen nicht als eigene Kurven der Liste: der Text steht als ein Eintrag da.
@@ -3486,7 +3486,101 @@ Entwurf `specs/2026-11-22-fusion-reste-design.md`, Plan `plans/2026-11-22-fusion
 
 Grenzen und Annahmen:
 - Griffe weiter ohne Fang; unter einem Fenster nicht greifbar (wie in Fusion verdeckt).
-- Maße an Kanten ausgeblendeter Körper bleiben ohne Kante; eine Positionsnummer an einem ausgeblendeten Körper meldet weiter „hat ihr Teil verloren“.
+- ~~Maße an Kanten ausgeblendeter Körper bleiben ohne Kante; eine Positionsnummer an einem ausgeblendeten Körper meldet weiter „hat ihr Teil verloren“~~ erledigt in `fix/fusion-kleinpunkte` (unten).
 - Blattinformationen übernehmen nicht mit Enter (Formular mit vielen Textfeldern).
 - Der Rundungsgriff rechnet den Radius aus dem Abstand zur Ecke im Verhältnis; bei Bögen statt Linien folgt er dem Zeiger nur genähert.
 - **Annahme:** Startlänge der Fase wie der Startradius der Rundung (Fusion nennt keinen Wert).
+
+## Kleinpunkte nach den Fusion-Resten (2026-11-22, Zweig `fix/fusion-kleinpunkte`)
+
+Entwurf `specs/2026-11-22-fusion-kleinpunkte-design.md`. Aus dem Handtest von `fix/fusion-reste`.
+
+- ~~Griff in der Skizze ohne Obergrenze~~ erledigt: Ein Zug über die Grenze bleibt am größten passenden Wert (die Vorschau bleibt); ein getippter Wert, mit dem Rundung oder Fase nicht passt, zeigt am Feld „Wert zu groß“.
+- ~~Gezogener Wert in Zoll mit vielen Stellen~~ erledigt: gerundet in der Anzeigeeinheit (mm 0,01, Zoll 0,001).
+- ~~Wertefelder über der rechten Leiste~~ erledigt: Die Felder am Zeiger wechseln die Seite, wenn sie eine schwebende Leiste (links, rechts, Skizzenleiste) überdecken würden (alle Werkzeuge).
+- ~~Rote Meldungen an ausgeblendeten Körpern~~ erledigt: Positionsnummern und Maße an ausgeblendeten (nicht gelöschten) Körpern ruhen: nicht gezeichnet, nicht verloren, eingeblendet wieder da (`Document::resting_balloons`, `rest_hidden_dimensions`). Gelöscht bleibt verloren.
+- Nebenbefund behoben: Der Export (PDF, DXF, SVG) zeichnete ausgeblendete Körper in die Ansichten, der Bildschirm nicht. Jetzt lassen beide sie weg.
+
+Grenzen und Annahmen:
+- Der Rundungsgriff bleibt so empfindlich wie die Geometrie: Er bleibt unter dem Zeiger auf dem Bogen, an einer rechten Ecke ergibt 1 mm Zug etwa 2,4 mm Radius (wie Fusion).
+- Ebenen-Griffe ohne Fang und mit fester Bildschirmlänge: wie Fusion, kein Umbau.
+- SVG einfügen legt die Mitte der Datei auf den Ursprung und verschiebt dann um X/Y-Abstand; der Handtest-Verdacht „X-Abstand wirkt nicht“ war keiner.
+- Ein Maß ruht nur in Ansichten ohne Schnitt und nur, wenn alle seine Bezüge an vorhandenen Körpern hängen; ein Maß zwischen einem ein- und einem ausgeblendeten Körper ruht ebenfalls.
+- Ruhende Maße und Kreise stehen in den Listen „Maße“ und „Positionen“ neutral als „Körper ausgeblendet“, nicht rot.
+- Maße werden gegen alle Körper aufgelöst und ruhen, wenn ein Bezug gegen die eingeblendeten anders oder gar nicht aufgeht; so springt ein Maß nicht auf einen gleich gebauten Nachbarkörper.
+
+Zurückgestellt (Prüfung 2026-11-22, klein):
+- ~~„Wert zu groß“ erscheint auch, wenn ein Plan aus anderem Grund fehlt (Wert fast 0, Ellipse/Spline ohne Lösung, unpassender Fasenwinkel).~~ Erledigt 2026-11-22 (Zweig `fix/kleinpunkte-18-21-16`): „Wert zu klein“, „Wert zu groß“, „Passt hier nicht“.
+- Der Griffzug sucht die Grenze in jedem Bild neu (bis zu 43 Pläne); einmal je Zug würde reichen.
+- Felder am Zeiger entscheiden die Seite je Zeile mit eigener Breite; verschieden breite Zeilen können sich trennen, nahe der Leiste kann der Block springen.
+- ~~In Schnittansichten ruhen Maße an ausgeblendeten Körpern nicht (bleiben verloren).~~ Erledigt 2026-11-22 (Zweig `fix/kleinpunkte-18-21-16`).
+- Die Maßzahl im Export-Status zählt vor der Rechnung ruhende Maße mit, danach nicht.
+- Der Netz-Hinweis unter der Zeichnung nennt ausgeblendete Netz-Körper, der Export nicht mehr.
+- `resting_balloons` baut die Körperliste zweimal.
+
+## Reste der Härtungen nach Skizzen 5 (2026-11-22)
+
+Kurzentwurf: `specs/2026-11-22-haertung-reste-design.md`. Schließt die drei Grenzen aus Skizzen 12, Task 13 (oben).
+
+- **Gitterfehler beim Lösen:** `SolveReport.pattern_problem` trägt den Grund der letzten Nachführung (etwa `ParallelDirections`). Ein abgelehnter Zug meldet „Das lässt sich nicht dorthin ziehen: …“ mit dem Grund (`sketch_state::drag_blocked_message`), der Status „Nicht lösbar: …“ (`sketch-status-unsolvable-pattern`). Aus dem Handtest: Auch eine abgelehnte neue Abhängigkeit (etwa „Waagerecht“ an der Richtungslinie) nennt den Grund (`apply_unsolved_message`, `sketch-apply-unsolved-pattern`). Handtest bei 1920×1080 bestanden; genau parallel per Maus ist nicht erreichbar, das deckt ein Sitzungstest ab. Die Zugregeln sind unverändert.
+- **Bogen mit Mustern:** `with_internal_checked` kopiert in 2D nicht mehr (`append_mark`/`cut_back`, Stand und Lösungsspeicher zurück). Die Gruppen der Schleifenprüfung werden über `add_point` (`carry_cycle_groups`) und das Anlegen der Kurve (`follow_appended`) fortgeführt statt je Bogen neu gebaut. 200 Bögen bei 3200 Musterkurven (release): 194 ms → 1 ms (`adding_arcs_with_a_pattern_does_not_copy_the_sketch`, `--ignored`). Mit Anheben in 3D bleibt die Kopie (`apply_lift` ändert Vorhandenes); ~~`add_point3` führt die Gruppen nicht fort~~ erledigt (Reste von Punkt 8).
+- **Freiheitsgrade im Sonderfall:** Test `pattern::tests::a_stale_pattern_group_does_not_count_its_freedom` (Schleife per `push_internal` erzwungen, `Vertical` zwischen Vorlage und Exemplar). ~~**Grenze:** `free_points` nennt die Punkte der überholten Gruppe weiter, obwohl ihre Freiheitsgrade nicht zählen.~~ Erledigt (Reste von Punkt 8).
+- **Prüferfunde (frischer Prüfer, 2026-11-22):**
+  - K1 behoben: `sync_pattern` hängte Exemplare an, ohne den Stand zu ändern; fortgeführte Gruppen galten weiter, eine Schleife zum neuen Exemplar wurde angenommen. Jetzt endet `sync_pattern` immer mit `touch_structure` (Test `more_instances_keep_the_loop_check_current`). Dazu prüft `cycle_groups()` im Debug-Lauf jede gespeicherte Gruppe gegen einen Neubau (`CycleGroups::same_as`), so deckt die ganze Testsammlung das Fortführen ab.
+  - W1 behoben: Punktzug und 3D-Zug nennen den Grund ebenfalls (`a_point_drag_that_lays_the_direction_parallel_names_the_reason`).
+  - W2 behoben: Der Grund steht nur bei „nicht lösbar“ und nur, wenn das Muster beim Greifen noch ging; ein Widerspruch wird nicht verdeckt. Meldung in einer Zeile: „Das lässt sich nicht dorthin ziehen: …“.
+  - ~~Zurückgestellt (klein): Der Grund steht als fertiger Text in der Meldung und wechselt bei stehender Meldung nicht die Sprache; kein Rücknahmetest für elliptischen Bogen und die 3D-Bögen; der Freiheitsgrad-Test zeigt das Erreichen von `max_rounds` nicht eigens; nach einer Ablehnung werden die Gruppen verworfen statt zurückgegeben; die Schwelle des Messtests (20 ms) hängt vom Rechner ab.~~ Alle erledigt, siehe „Reste von Punkt 8“ unten.
+- **Nachprüfung 2026-11-22 (alle offenen Punkte gegen ebf48731):** ~~Weiter offen sind die Kopien der Skizze je Bild beim Kurvenzug (`curve_drag_to`), in `solve_holding`/`solve_holding_connected` und für Status und Freiheitsgrade (`sk.clone().solve()` in `sketch_state.rs`).~~ (Erledigt in C12, siehe unten.) Abhängigkeiten, Punkte und Bögen bauen die Gruppen nicht mehr neu.
+
+## Kleinpunkte 18, 21 und 16 (2026-11-22, Zweig `fix/kleinpunkte-18-21-16`)
+
+Kurzentwurf `specs/2026-11-22-kleinpunkte-18-21-16-design.md` (mit Nachtrag).
+
+- **18 Feldgrund:** `GripMisfit` (`sketch_kinds.rs`): unter einem Rundungsschritt „Wert zu klein“, passt ein Schritt „Wert zu groß“, sonst „Passt hier nicht“.
+- **21 Schnittansichten:** `rest_hidden_section_dimensions` schneidet ausgeblendete Körper an der Ebene der Ansicht; ein Maß ruht nach derselben Regel wie ohne Schnitt. Dazu behoben (schon vorher so): Das Ausblenden eines Körpers davor verschob die Herkunft der Schnittflächen späterer Körper, deren Schnittmaße gingen verloren. Jetzt schneidet jeder Körper mit seiner Stelle unter allen exakten Körpern (`compute_section_keyed`, Bildschirm und Export).
+- **16 Ebenen:** Drei Punkte gelten als kollinear, wenn der dritte höchstens `tol.linear` neben der Geraden durch die beiden äußeren liegt. Mittelebene: Unter Sinus 1e-6 und mit einer Schnittgeraden weiter als 1 km von beiden Ursprüngen gilt das Paar als parallel.
+- Zurückgestellt (Prüfer, klein):
+  - Mittelebene gleich orientierter Normalen steht senkrecht auf beiden (Altlast, `a.z - b.z`); nahe der Fern-Grenze springt sie. Fusion-Verhalten nicht geprüft.
+  - Drei Punkte mit Höhe zwischen 1e-12 und 1e-6 mm (bei langen Strecken) gingen früher durch und melden jetzt „kollinear“ (gewollt).
+  - Fase mit zwei Abständen: Der Grund steht am aktiven Feld, auch wenn das andere Feld zu groß ist (Altlast); „Wert zu klein“ auch, wenn ein kleiner Wert aus anderem Grund scheitert.
+  - Ausgeblendete Körper werden an der unverschobenen Ebene geschnitten, auch wenn die Ansicht verschoben rechnen musste (`SECTION_NUDGE_MM`).
+  - Kein Zoll-Test für „Wert zu klein“, kein Exporttest für das Ausblenden eines Körpers davor.
+
+## Reste von Punkt 8 (2026-11-23, Zweig `fix/punkt8-reste`)
+
+Kurzentwurf `specs/2026-11-23-punkt8-reste-design.md`, Plan `plans/2026-11-23-punkt8-reste.md`.
+
+- Grund bei Muster-Ablehnung als Schlüssel (`PatternProblem::key`, `sketch_state::pattern_reason`): stehende Meldungen wechseln mit der Sprache (`the_blocked_reason_follows_the_language`).
+- `add_point3` führt die Gruppen der Schleifenprüfung fort; ein abgelehnter Bogen gibt sie zurück (Probe `appended_closes_cycle` vor dem Fortführen; hängen mehrere interne Abhängigkeiten nicht zusammen, bleibt der alte Weg mit Verwerfen).
+- `free_points`/`free_curves` ohne überholte Mustergruppe (der Bericht trägt intern `free_vars`); der Test prüft auch die Musterrunden bis `PATTERN_ROUNDS`.
+- Rücknahmetests: elliptischer Bogen; 3D-Bögen erreichen die Schleifenprüfung an Mustern nie (Musterpunkte lassen sich nicht heben), geprüft ist diese Ablehnung.
+- Messtest im Vergleich zu 200 Kopien der Skizze (viermal schneller; gemessen 0,9 ms gegen 7,6 ms).
+
+## C12: Löser ohne Kopie je Bild (2026-11-23, Zweig `perf/c12-loeser-kopien`)
+
+- Kurvenzug sichert beim gewöhnlichen Zug nur den Wertestand (`ValueSnapshot`): 200 Sicherungen 0,67 ms statt 32,6 ms (Release, 20 Rechtecke im Muster 10×4).
+- `solve_holding`/`solve_holding_connected` rechnen an Ort und Stelle (Festpunkte anhängen, `cut_back`, Wertestand zurück); bitgleich zum alten Weg (`*_cloning`). Gewinn nur gut 7 %, weil das Lösen selbst überwiegt.
+- Mit Text in der Skizze gilt weiter der Kopie-Weg (Nachführung kann den Aufbau ändern).
+- `dof_of` nimmt den Statusbericht, wenn der Stand passt; `status()` und die einmaligen Kopien beim Zugbeginn und nach dem Löschen bleiben.
+- ~~Offen: Halbieren kopiert, kein Wächter, Probekopie in `text.rs`~~ (2026-11-24, Zweig `fix/punkte-b`): `solve_holding_in_steps` halbiert an Ort und Stelle (ohne Text und ohne Mustermaß; bitgleich zu `solve_holding_in_steps_cloning`, Test `offset_jumps_in_steps_match_the_copy` mit erzwungenem Scheitern); `solve_holding` und `solve_holding_connected` nehmen nach einer Panik alles zurück (`a_panic_while_holding_restores_the_sketch`); `set_text_angle` probiert ohne eigene Kopie (der innere Kopie-Weg mit Text bleibt). Messtest `holding_in_place_is_not_slower_on_a_large_sketch` zählt angeforderte Bytes statt Zeit (wackelte unter WSL). Die Testschalter `panic_in_next_hold_for_tests` und `fail_next_holds_for_tests` sind wie die übrigen `*_for_test`-Hilfen `pub` und `#[doc(hidden)]` (Entscheidung: Plug-ins erreichen die Rust-Schnittstelle nicht, nur die WIT-Welt).
+
+## C13: egui 0.37 (2026-11-23, Zweig `chore/egui-0.37`)
+
+- eframe, egui, egui-wgpu 0.37; `rust-version` 1.95. Unterbau gleich (wgpu 30, winit 0.30, skrifa 0.44, harfrust 0.12): skrifa 0.50 bleibt blockiert, ttf-parser wartet auf winit 0.31 (C14).
+- Umbau: `Id::unique`, `scope_id`, `egui::Role`, `TextEdit::align`, Bild vom Fenster über `ScreenshotCallback` (`ShotInbox`, nur das Bild der jüngsten Anforderung).
+- Parameterfenster: Rollsprung zur neuen Zeile wartet ein Bild (Gummiband misst an den Grenzen des letzten Bilds).
+- Dialograhmen rückt den Inhalt 1 px weiter ein; bei 800 × 600 brechen die Schnellzugriffe im Dateifenster um (Tests angepasst).
+- deny: zbus-Ausnahmen (RUSTSEC-2026-0370/0371/0372) weiter nötig, accesskit_unix nutzt zbus 5. Erlaubnis BSL-1.0 wird nicht mehr gebraucht (Warnung, harmlos).
+- Offen: Unter Ubuntu-Wayland Kopieren/Einfügen prüfen (Zwischenablage jetzt über arboard/wl-clipboard-rs); andere Rollbereiche mit gesetztem Versatz beim Handtest beobachten.
+
+## C15: Schnitte in allgemeiner Lage (2026-11-23, Zweig `feature/c15-allgemeine-lage`, nicht gemergt)
+
+- Kernel: Paare ohne exakten Weg (schräge Zylinder, Kegel und Torus in allgemeiner Lage, Zylinder/Kegel neben der Kugelmitte) rechnet der Freiform-Schnittrechner mit einer exakt als NURBS dargestellten Fläche (`boolean/general.rs`, Bereich aus den Randpunkten der Fläche, Kegel nie über die Spitze). Sieben Fusion-Fälle in `planora-mesh/tests/general_position.rs`; 200 Zufallskörper stimmen im Volumen mit dem Formelmodell.
+- Kernel: Polsprung in `uv.rs` mit Schwelle 1e-4 der Periode (Schleife über die Naht zur Kegelspitze, aus genäherter Kante knapp neben der Naht).
+- Zeichnung: Achsbereich an Freiformkanten genau; ebene Freiformkanten, deren Ebene die Blickrichtung enthält, an der Umkehrstelle geteilt; Freiformkanten tragen beim Zusammenlegen `NURBS_EDGE_TOL` bei. Prüfnetz der Tests: Knicke nur zwischen Flächen, Splitter (Kegelspitze) ausgenommen, flache Körperkanten zählen für (d).
+- Zeichnung, Sichtbarkeit an genäherten Kanten (C15b, Entwurf `specs/2026-11-23-c15-sichtbarkeit-design.md`): Randtreffer auf Nachbarflächen über Freiformkanten und Treffer auf eigenen Flächen zählen bis `√(2·E·NURBS_EDGE_TOL)` nicht; zweiter Strahlsatz mit Kippung 1e-3; an Freiformkanten verdeckt der erste Innentreffer; streift jeder Strahl den Rand einer fremden Fläche davor (steile Schnittkurve auf einer Wand, die man von der Kante sieht), gilt die Stelle als verdeckt, weil die vordere Kante dort gezeichnet wird. Beim Zusammenlegen: Teilung an Umkehrstellen, Übergangssuche dort, wo eine Freiformkante den Gleichheitsabstand (ohne Umrisszuschlag) zu einer anderen Linie über- oder unterschreitet, winzige Freiformstücke unter 1e-4 mm fallen weg. Stand: Zufallsreihe `stage8_merge_series` 26/26, keine Abbrüche in 1400 Ansichten, sieben realistische Fälle (`planora-drawing/tests/c15_general_position.rs`, je Vereinigung, Differenz, Schnitt in allen Ansichten) ohne Fehler.
+- ~~Offen: Netz an Kegelspitzen~~ (2026-11-24, Zweig `fix/punkte-b`): Beschnittene Flächen tauschen die lange Kante eines Splitters (drei Punkte auf einer Geraden, Spitze mit zwei Punkten derselben Mantellinie) mit dem Nachbardreieck (`flip_collinear_slivers`), kein T-Stoß; Test `cones_in_general_position_have_no_sliver_triangles`. Das Prüfnetz der Zeichnungstests behält die Ausnahme für andere Herkünfte (STEP).
+- Entscheidung 2026-11-24 (Prüferpunkt „schmale Berührzonen“): Die Übergangssuche bleibt bei 32 Proben. Eine Suche an den engsten Stellen fand Zonen unter 0,001 mm und widersprach dort der Gegenprüfung der Tests (8·NURBS_EDGE_TOL gegen Polygon); eine übersehene Zone zeichnet nur zwei deckungsgleiche Linien übereinander, ohne sichtbaren Unterschied.
+- Entscheidung 2026-11-24 (Prüferpunkt „andere Fläche umwandeln“): Kein Ausweichweg. Nicht umwandelbar ist nur ein Spindel-/Horntorus, den der Kernel nicht erzeugt und den der Schnittrechner auch als zweite Fläche ablehnt.
+- Offen: Beinahe-Berührungen aus dem 0,5-mm-Raster (Schnittkurve schmiegt sich an einen Randkreis, Splitterfläche dazwischen).
+

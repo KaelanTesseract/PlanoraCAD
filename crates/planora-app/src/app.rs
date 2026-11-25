@@ -57,6 +57,8 @@ use std::time::{Duration, Instant};
 
 /// Wie oft die App ohne Eingaben neu zeichnet, damit die Autosicherung auch im Leerlauf läuft.
 const AUTOSAVE_REPAINT: Duration = Duration::from_secs(30);
+/// Die Mitschrift im Laufmarker wird höchstens so oft erneuert ([`PlanoraApp::run_marker_tick`]).
+pub const RUN_MARKER_EVERY: Duration = Duration::from_secs(1);
 
 /// So lange wartet das Programmende ([`eframe::App::on_exit`]) höchstens auf eine gerade
 /// entstehende Miniatur, damit sie noch gespeichert wird (danach wird nur ihre Marke entfernt).
@@ -140,6 +142,8 @@ pub struct PlanoraApp {
     pub(crate) overview: OverviewState,
     /// Fenster „Rückmeldung“ ([`feedback_dialog`]).
     pub(crate) feedback: FeedbackDialog,
+    /// Ablage für das Bild vom Fenster (Rückruf der Anforderung, egui 0.37).
+    shot_inbox: crate::feedback_shot::ShotInbox,
     /// Öffnet den Rückmeldungsordner: im Programm [`ExplorerOpen`], in Tests eine Nachbildung.
     system_open: Box<dyn SystemOpen>,
     pub(crate) versions_ui: VersionsUi,
@@ -211,6 +215,17 @@ pub struct PlanoraApp {
     /// Laufmarker dieser Instanz ([`crate::crash::start_run`]); [`eframe::App::on_exit`] löscht
     /// ihn.
     run_marker: Option<RunMarker>,
+    /// Wann die Mitschrift zuletzt in den Laufmarker ging ([`PlanoraApp::run_marker_tick`]).
+    run_marker_at: Option<Instant>,
+    /// Programmfenster für das Speichern beim Schließen ([`crate::main_window`]).
+    main_window: Option<planora_project::config::MainWindow>,
+    /// Nur das Programm ([`PlanoraApp::new`]) speichert das Fenster beim Schließen; Tests
+    /// nie (viele Test-Arbeitsbereiche zeigen auf die echte Konfiguration).
+    remember_window: bool,
+    /// Lage und „maximiert“ des gemerkten Fensters, die die ersten Bilder setzen
+    /// ([`crate::main_window::place_step`]), und die Zahl der Versuche.
+    start_place: Option<crate::main_window::Place>,
+    place_tries: u8,
     /// Schriftliste für Skizzentext (Skizzen 8, Spec G4): im Programm ab dem Start im
     /// Hintergrund aufgebaut ([`crate::fonts_library::start`]), in Tests die mitgelieferten
     /// Schriften ([`PlanoraApp::set_font_state`]). Jedes Bild fragt sie ab.
@@ -314,6 +329,10 @@ impl PlanoraApp {
         app.system_open = Box::new(ExplorerOpen);
         app.run_update_startup();
         app.run_marker = marker;
+        app.remember_window = true;
+        // Bis zum ersten Bild gilt der gemerkte Stand (startet das Fenster maximiert, bleibt so
+        // die normale Größe erhalten).
+        app.main_window = app.ws.config.main_window;
         app.catalog_hint.enabled = true;
         app.set_start_finding(finding);
         app
@@ -462,6 +481,7 @@ impl PlanoraApp {
             addins: AddinsWindow::default(),
             overview: OverviewState::default(),
             feedback: FeedbackDialog::default(),
+            shot_inbox: Default::default(),
             system_open: Box::new(NoFolderOpen),
             versions_ui: VersionsUi::default(),
             applied_dark: None,
@@ -495,6 +515,11 @@ impl PlanoraApp {
             // Nur das Programm zeigt den Hinweis (in `new`); Tests schalten ihn bei Bedarf ein.
             catalog_hint: CatalogHintState::default(),
             run_marker: None,
+            run_marker_at: None,
+            main_window: None,
+            remember_window: false,
+            start_place: None,
+            place_tries: 0,
             // Tests hängen nie an Systemschriften (Spec G7); das Programm setzt in `new` den
             // Hintergrund-Start.
             fonts: FontState::Ready(bundled_fonts()),
@@ -541,10 +566,37 @@ impl PlanoraApp {
         self.reverify_gate = Some(gate);
     }
 
+    /// Lage und „maximiert“ des gemerkten Fensters für die ersten Bilder (aus
+    /// [`crate::main_window::at_start`]).
+    pub fn set_start_place(&mut self, place: Option<crate::main_window::Place>) {
+        self.start_place = place;
+        self.place_tries = 0;
+    }
+
     /// Setzt den Laufmarker dieser Instanz (für Tests des Programmendes nach einem Update).
     #[doc(hidden)]
     pub fn set_run_marker(&mut self, marker: Option<RunMarker>) {
         self.run_marker = marker;
+    }
+
+    /// Schreibt höchstens einmal je [`RUN_MARKER_EVERY`] die Mitschrift (Schritte, Protokoll,
+    /// Dokument) in den Laufmarker, damit der nächste Start auch nach einem Ende ohne Bericht
+    /// (`abort`, `__fastfail`, Beenden von außen) einen Bericht schreiben kann. Unverändertes
+    /// schreibt [`RunMarker::refresh`] nicht noch einmal.
+    pub fn run_marker_tick(&mut self, now: Instant) {
+        let Some(marker) = self.run_marker.as_mut() else {
+            return;
+        };
+        if self
+            .run_marker_at
+            .is_some_and(|t| now.saturating_duration_since(t) < RUN_MARKER_EVERY)
+        {
+            return;
+        }
+        if let Some(text) = crate::crash::current_run_snapshot() {
+            marker.refresh(&text);
+            self.run_marker_at = Some(now);
+        }
     }
 
     /// Gibt es das automatische Aktualisieren (für Tests der Entscheidung ohne `cfg`)?
@@ -1268,26 +1320,16 @@ impl PlanoraApp {
     }
 
     /// Bild vom Fenster für die Rückmeldung: anfordern, sobald das Fenster ein Bild lang weg
-    /// war, und das eigene Bild-Ereignis abholen (fremde bleiben unbeachtet).
+    /// war, und das Bild aus der Ablage holen, die der Rückruf füllt.
     fn feedback_shot(&mut self, ctx: &egui::Context) {
-        use crate::feedback_shot::{ShotStep, is_our_shot, shot_user_data};
-        let shots: Vec<_> = ctx.input(|i| {
-            i.raw
-                .events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Screenshot {
-                        user_data, image, ..
-                    } if is_our_shot(user_data) => Some(image.clone()),
-                    _ => None,
-                })
-                .collect()
-        });
-        for img in shots {
+        use crate::feedback_shot::ShotStep;
+        if let Some(img) = self.shot_inbox.take() {
             self.feedback.shot_received(img);
         }
         if self.feedback.shot_tick(std::time::Instant::now()) == ShotStep::RequestScreenshot {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(shot_user_data()));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                self.shot_inbox.request(ctx),
+            ));
         }
     }
 
@@ -3139,6 +3181,26 @@ impl eframe::App for PlanoraApp {
             handle_close_request(ctx, &mut self.ws, &mut self.close_sent);
         }
         self.ws.autosave_tick(Instant::now());
+        self.run_marker_tick(Instant::now());
+        if let Some(place) = self.start_place {
+            let tries = self.place_tries;
+            let (cmds, done) =
+                ctx.input(|i| crate::main_window::place_step(place, i.viewport(), tries));
+            for c in cmds {
+                ctx.send_viewport_cmd(c);
+            }
+            if done {
+                self.start_place = None;
+            } else {
+                self.place_tries += 1;
+                ctx.request_repaint();
+            }
+        }
+        // Erst nach dem Platzieren verfolgen (Zwischenstände zählen nicht).
+        if self.start_place.is_none() {
+            let prev = self.main_window;
+            self.main_window = ctx.input(|i| crate::main_window::track(prev, i.viewport()));
+        }
         ctx.request_repaint_after(AUTOSAVE_REPAINT);
     }
 
@@ -3149,6 +3211,10 @@ impl eframe::App for PlanoraApp {
     fn on_exit(&mut self) {
         // Spec „Speichern“: beim Beenden einmal den letzten Stand der abgedockten Fenster.
         self.ws.detach.save_if_dirty(&self.ws.config_path);
+        // Programmfenster für den nächsten Start (wie Fusion).
+        if let Some(w) = self.main_window.filter(|_| self.remember_window) {
+            crate::main_window::save(&self.ws.config_path, w);
+        }
         self.projects.shutdown(EXIT_WAIT);
         // Sauberes Ende: der Laufmarker geht (ein Absturz lässt ihn liegen).
         if let Some(marker) = self.run_marker.take() {
@@ -3391,7 +3457,7 @@ impl eframe::App for PlanoraApp {
         if self.restart_locked() {
             // Über allem: sperrt die Bedienung, bis der Installer gestartet ist und sich das Programm
             // beendet (oder der Start scheitert und das Programm weiterläuft).
-            egui::Modal::new(egui::Id::new("planora_update_restart"))
+            egui::Modal::new(egui::Id::unique("planora_update_restart"))
                 .show(&ctx, |ui| ui.label(update_install::restart_box()));
         }
 

@@ -26,7 +26,7 @@ use crate::constraint::{ConstraintId, ConstraintKind, SHARED_END_TANGENT_DRIFT};
 use crate::error::SketchError;
 use crate::linalg::{Matrix, analyze_rows, cholesky_solve};
 use crate::model::{CurveId, CurveKind, PointId, Sketch};
-use crate::pattern::PATTERN_ROUNDS;
+use crate::pattern::{PATTERN_ROUNDS, PatternProblem};
 use crate::sparse::{
     Envelope, SparseRows, analyze_rows_sparse, envelope_cholesky_solve, rcm_order,
 };
@@ -158,6 +158,15 @@ const HOLD_POLISH: f64 = 1e-2;
 /// So oft halbiert [`Sketch::solve_holding_in_steps`] den Schritt höchstens.
 const HOLD_HALVINGS: usize = 6;
 
+thread_local! {
+    /// Nur für Tests des Wächters: der nächste Lauf von [`Sketch::solve_holding`] paniken lassen
+    /// ([`Sketch::panic_in_next_hold_for_tests`]).
+    static PANIC_IN_HOLD: Cell<bool> = const { Cell::new(false) };
+    /// Nur für Tests des Halbierens: so viele Läufe von [`Sketch::solve_holding`] scheitern
+    /// ([`Sketch::fail_next_holds_for_tests`]).
+    static FAIL_HOLDS: Cell<u32> = const { Cell::new(0) };
+}
+
 /// Ergebnis eines Solver-Laufs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SolveStatus {
@@ -189,6 +198,12 @@ pub struct SolveReport {
     /// Zahl der Gruppen, die in diesem Lauf tatsächlich gerechnet wurden; die übrigen kamen
     /// unverändert aus dem Zwischenspeicher (siehe Moduldoku).
     pub group_solves: usize,
+    /// Die Lage eines Musters ging nach dem Lösen nicht (dann `NotConverged`): der erste Grund,
+    /// etwa parallele Richtungslinien.
+    pub pattern_problem: Option<PatternProblem>,
+    /// Freie Variablen, aus denen `free_points` und `free_curves` entstanden (intern: damit eine
+    /// überholte Gruppe nach den Musterrunden ihre Punkte wieder herausnehmen kann).
+    pub(crate) free_vars: HashSet<usize>,
 }
 
 /// Weiche Zusatzbedingung `weight·(x[var] − target)` (zum Ziehen).
@@ -580,20 +595,147 @@ impl Sketch {
     }
 
     /// Löst bei festgehaltenen Punkten `hold`, ohne dass sie sich auch nur im letzten Bit bewegen:
-    /// auf einer Kopie mit vorübergehendem `Fixed`. Gelöst: Die Werte werden übernommen, `true`.
-    /// Sonst `false`, und die Skizze bleibt, wie sie ist.
+    /// mit vorübergehendem `Fixed`. Gelöst: Die Werte werden übernommen, `true`. Sonst `false`, und
+    /// die Skizze bleibt, wie sie ist (gleiche Werte, gleicher Stand).
     ///
     /// Die Schranke des Lösers reicht hier nicht: Ein Winkelfehler von 1e-8 ist an einer Linie von
     /// 150 mm schon 1,5e-6 mm Abstand. Darum wird genauer nachgezogen; gelingt das nicht, gilt der
     /// Lauf als gescheitert, statt ein ungenaues Ergebnis als gelöst zu melden.
+    ///
+    /// Rechnet an Ort und Stelle statt auf einer Kopie (C12, 2026-11-23): Die Festpunkte werden
+    /// danach abgeschnitten, abgeschaltete Zeilen und die Toleranz zurückgesetzt und der Wertestand
+    /// ([`ValueSnapshot`](crate::model::ValueSnapshot)) wiederhergestellt. Ergebnis bitgleich zu
+    /// [`solve_holding_cloning`](Self::solve_holding_cloning).
     pub fn solve_holding(&mut self, hold: &[PointId]) -> bool {
-        let mut trial = self.clone();
+        if FAIL_HOLDS.with(|n| {
+            n.get() > 0 && {
+                n.set(n.get() - 1);
+                true
+            }
+        }) {
+            return false;
+        }
+        // Die Nachführung der Texte beim Lösen kann den Aufbau ändern (Stücke neu anlegen, Punkte
+        // heben); das nähme `cut_back` nicht zurück. Mit Texten darum auf der Kopie (Prüferfund).
+        if !self.only_values_change_when_solving() {
+            return self.solve_holding_cloning(hold);
+        }
+        // Der Lösungsspeicher fällt mit dem ersten Festpunkt ohnehin weg: nehmen statt kopieren.
+        let cache = std::mem::take(&mut self.solve_cache);
+        let mut snap = self.value_snapshot();
+        snap.solve_cache = cache;
+        let tol = self.tol;
+        let mut disabled = Vec::new();
+        // Wächter (offener Punkt C12): Auch nach einer Panik im Lauf wird alles zurückgenommen
+        // (Festpunkte, abgeschaltete Zeilen, Toleranz, Wertestand), dann geht die Panik weiter.
+        let enabled = self.enabled_flags(snap.mark.constraints);
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.hold_in_place(hold, &mut disabled)
+        }));
+        let ok = matches!(run, Ok(true));
+        let solved = ok.then(|| self.vars[..snap.mark.vars].to_vec());
+        for id in disabled {
+            self.constraints[id].enabled = true;
+        }
+        self.tol = tol;
+        self.cut_back(snap.mark);
+        if run.is_err() {
+            self.restore_enabled_flags(&enabled);
+        }
+        self.restore_snapshot(snap);
+        if let Some(vars) = solved {
+            self.vars = vars;
+            self.touch_values();
+        }
+        if let Err(p) = run {
+            std::panic::resume_unwind(p);
+        }
+        ok
+    }
+
+    /// Ob die ersten `n` Abhängigkeiten eingeschaltet sind (für den Wächter in
+    /// [`solve_holding`](Self::solve_holding)).
+    fn enabled_flags(&self, n: usize) -> Vec<bool> {
+        self.constraints
+            .iter()
+            .take(n)
+            .map(|(_, c)| c.enabled)
+            .collect()
+    }
+
+    fn restore_enabled_flags(&mut self, flags: &[bool]) {
+        let ids: Vec<ConstraintId> = self
+            .constraints
+            .iter()
+            .take(flags.len())
+            .map(|(id, _)| id)
+            .collect();
+        for (id, &on) in ids.into_iter().zip(flags) {
+            self.constraints[id].enabled = on;
+        }
+    }
+
+    /// Lässt die nächsten `n` Läufe von [`solve_holding`](Self::solve_holding) auf diesem Faden
+    /// scheitern, ohne etwas zu ändern (nur für Tests des Halbierens).
+    #[doc(hidden)]
+    pub fn fail_next_holds_for_tests(n: u32) {
+        FAIL_HOLDS.with(|c| c.set(n));
+    }
+
+    /// Lässt den nächsten Lauf von [`solve_holding`](Self::solve_holding) auf diesem Faden nach
+    /// dem Anhängen der Festpunkte paniken (nur für Tests des Wächters).
+    #[doc(hidden)]
+    pub fn panic_in_next_hold_for_tests() {
+        PANIC_IN_HOLD.with(|p| p.set(true));
+    }
+
+    /// Der Lauf von [`solve_holding`](Self::solve_holding) ohne Aufräumen: hängt Festpunkte an,
+    /// schaltet Zeilen ab (in `disabled` vermerkt) und verschärft die Toleranz.
+    fn hold_in_place(&mut self, hold: &[PointId], disabled: &mut Vec<ConstraintId>) -> bool {
         let mut pins = Vec::with_capacity(hold.len());
         for &p in hold {
             let Ok(at) = self.point_xyz(p) else {
                 return false;
             };
             // Ein 3D-Punkt steht auch in z fest (Skizzen 10).
+            let pin = if self.is_3d_point(p) {
+                ConstraintKind::Fixed3(p, at.x, at.y, at.z)
+            } else {
+                ConstraintKind::Fixed(p, at.x, at.y)
+            };
+            match self.add_constraint(pin) {
+                Ok(id) => pins.push(id),
+                Err(_) => return false,
+            }
+        }
+        let pinned: Vec<(usize, f64)> = self
+            .held_variables(hold)
+            .into_iter()
+            .map(|v| (v, self.vars[v]))
+            .collect();
+        if !self.settle_holding(&pinned) {
+            return false;
+        }
+        self.tol.linear *= HOLD_POLISH;
+        if PANIC_IN_HOLD.with(|p| p.replace(false)) {
+            // Nur in Tests: mitten im Lauf (Festpunkte, Werte und Toleranz geändert).
+            panic!("test panic while holding");
+        }
+        disabled.extend(self.drop_rows_between_held(&pinned, &pins));
+        self.touch_structure();
+        self.settle_holding(&pinned)
+    }
+
+    /// Der alte Weg von [`solve_holding`](Self::solve_holding) auf einer Kopie der Skizze; nur zum
+    /// Vergleichen und Messen (C12).
+    #[doc(hidden)]
+    pub fn solve_holding_cloning(&mut self, hold: &[PointId]) -> bool {
+        let mut trial = self.clone();
+        let mut pins = Vec::with_capacity(hold.len());
+        for &p in hold {
+            let Ok(at) = self.point_xyz(p) else {
+                return false;
+            };
             let pin = if self.is_3d_point(p) {
                 ConstraintKind::Fixed3(p, at.x, at.y, at.z)
             } else {
@@ -627,8 +769,72 @@ impl Sketch {
     /// die Punkte `hold` gehören: Alle anderen Gruppen bleiben, wie sie sind, und ihr Scheitern
     /// zählt nicht (etwa ein Widerspruch an ganz anderer Stelle der Skizze). `false`, wenn eine
     /// der eigenen Gruppen sich bei festen `hold` nicht lösen lässt; dann bleibt die Skizze, wie
-    /// sie ist.
+    /// sie ist. Schaltet die fremden Abhängigkeiten an Ort und Stelle ab und danach wieder an
+    /// (C12, statt Kopie).
     pub(crate) fn solve_holding_connected(&mut self, hold: &[PointId]) -> bool {
+        if !self.only_values_change_when_solving() {
+            return self.solve_holding_connected_cloning(hold);
+        }
+        let other = self.foreign_constraints(hold);
+        let cache = std::mem::take(&mut self.solve_cache);
+        let mut snap = self.value_snapshot();
+        snap.solve_cache = cache;
+        for &id in &other {
+            self.constraints[id].enabled = false;
+        }
+        self.touch_structure();
+        // Wächter wie in `solve_holding`: auch nach einer Panik wieder einschalten.
+        let run =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.solve_holding(hold)));
+        let ok = matches!(run, Ok(true));
+        let solved = ok.then(|| std::mem::take(&mut self.vars));
+        for &id in &other {
+            self.constraints[id].enabled = true;
+        }
+        self.restore_snapshot(snap);
+        if let Some(vars) = solved {
+            self.vars = vars;
+            self.touch_values();
+        }
+        if let Err(p) = run {
+            std::panic::resume_unwind(p);
+        }
+        ok
+    }
+
+    /// [`solve_holding_connected`](Self::solve_holding_connected) für Tests außerhalb der Kiste.
+    #[doc(hidden)]
+    pub fn solve_holding_connected_for_test(&mut self, hold: &[PointId]) -> bool {
+        self.solve_holding_connected(hold)
+    }
+
+    /// Der alte Weg von [`solve_holding_connected`](Self::solve_holding_connected) auf einer Kopie;
+    /// nur zum Vergleichen und Messen (C12).
+    #[doc(hidden)]
+    pub fn solve_holding_connected_cloning(&mut self, hold: &[PointId]) -> bool {
+        let other = self.foreign_constraints(hold);
+        let mut trial = self.clone();
+        for id in other {
+            trial.constraints[id].enabled = false;
+        }
+        trial.touch_structure();
+        if !trial.solve_holding_cloning(hold) {
+            return false;
+        }
+        self.vars = trial.vars;
+        self.touch_values();
+        true
+    }
+
+    /// Ändern Lösen und Ziehen an dieser Skizze nur Werte (C12)? Nicht, sobald sie einen Text hat:
+    /// Dessen Nachführung kann Stücke neu anlegen oder Punkte heben. Dann taugt ein
+    /// [`ValueSnapshot`](crate::model::ValueSnapshot) nicht zum Zurücksetzen.
+    pub fn only_values_change_when_solving(&self) -> bool {
+        self.texts().next().is_none()
+    }
+
+    /// Eingeschaltete Abhängigkeiten außerhalb der Zusammenhangsgruppen von `hold`.
+    fn foreign_constraints(&self, hold: &[PointId]) -> Vec<ConstraintId> {
         let own: HashSet<usize> = hold
             .iter()
             .flat_map(|&p| {
@@ -643,23 +849,11 @@ impl Sketch {
             .filter(|g| g.vars.iter().any(|v| own.contains(v)))
             .flat_map(|g| g.constraints.iter().copied())
             .collect();
-        let other: Vec<ConstraintId> = self
-            .constraints
+        self.constraints
             .iter()
             .filter(|(id, c)| c.alive && c.enabled && !c.driven && !keep.contains(id))
             .map(|(id, _)| id)
-            .collect();
-        let mut trial = self.clone();
-        for id in other {
-            trial.constraints[id].enabled = false;
-        }
-        trial.touch_structure();
-        if !trial.solve_holding(hold) {
-            return false;
-        }
-        self.vars = trial.vars;
-        self.touch_values();
-        true
+            .collect()
     }
 
     /// Wie [`solve_holding`](Self::solve_holding) für das Maß `dim`, das schon den neuen Wert `to`
@@ -675,6 +869,46 @@ impl Sketch {
         if self.solve_holding(hold) {
             return true;
         }
+        // Ohne Kopie (offener Punkt C12), wenn sich beim Halbieren nur Werte ändern: kein Text
+        // und kein Mustermaß (eine neue Anzahl legt Exemplare an oder nimmt sie weg).
+        let pattern_dim = self
+            .constraints
+            .get(dim)
+            .is_some_and(|c| matches!(c.kind, ConstraintKind::PatternValue(..)));
+        if pattern_dim || !self.only_values_change_when_solving() {
+            return self.halves_on_copy(dim, hold, from, to);
+        }
+        let snap = self.value_snapshot();
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.hold_by_halves(dim, hold, from, to, HOLD_HALVINGS)
+        }));
+        if matches!(run, Ok(true)) {
+            return true;
+        }
+        // Gescheitert: Maß wieder auf `to`, Wertestand zurück (gleiche Werte, gleicher Stand).
+        let _ = self.set_constraint_value(dim, to);
+        self.restore_values(snap);
+        if let Err(p) = run {
+            std::panic::resume_unwind(p);
+        }
+        false
+    }
+
+    /// Der alte Weg von [`solve_holding_in_steps`](Self::solve_holding_in_steps) auf einer Kopie;
+    /// für Texte und Mustermaße und zum Vergleichen (C12).
+    #[doc(hidden)]
+    pub fn solve_holding_in_steps_cloning(
+        &mut self,
+        dim: ConstraintId,
+        hold: &[PointId],
+        from: f64,
+        to: f64,
+    ) -> bool {
+        self.solve_holding(hold) || self.halves_on_copy(dim, hold, from, to)
+    }
+
+    /// Das Halbieren von [`solve_holding_in_steps`](Self::solve_holding_in_steps) auf einer Kopie.
+    fn halves_on_copy(&mut self, dim: ConstraintId, hold: &[PointId], from: f64, to: f64) -> bool {
         let mut trial = self.clone();
         if !trial.hold_by_halves(dim, hold, from, to, HOLD_HALVINGS) {
             return false;
@@ -709,7 +943,11 @@ impl Sketch {
 
     /// Schaltet Abhängigkeiten ab, die nur gehaltene Werte lesen: Sie sind schon im Rahmen der
     /// gewöhnlichen Schranke erfüllt, und bewegen darf sie niemand mehr. Die Zeilen `pins` bleiben.
-    fn drop_rows_between_held(&mut self, pinned: &[(usize, f64)], pins: &[ConstraintId]) {
+    fn drop_rows_between_held(
+        &mut self,
+        pinned: &[(usize, f64)],
+        pins: &[ConstraintId],
+    ) -> Vec<ConstraintId> {
         let held: HashSet<usize> = pinned.iter().map(|p| p.0).collect();
         let idle: Vec<ConstraintId> = self
             .constraints
@@ -721,9 +959,10 @@ impl Sketch {
                     .is_some_and(|ev| ev.locals.iter().all(|v| held.contains(v)))
             })
             .collect();
-        for id in idle {
+        for &id in &idle {
             self.constraints[id].enabled = false;
         }
+        idle
     }
 
     /// Löst, setzt `pinned` zurück und löst nach, bis sich nichts mehr rührt: Der Löser kommt nur
@@ -1353,7 +1592,9 @@ impl Sketch {
         let mut rounds = 1;
         loop {
             let refresh = self.refresh_patterns();
-            if refresh.failed && report.status == SolveStatus::Solved {
+            // Die letzte Nachführung entscheidet: Sie steht am Ende jeder Runde.
+            report.pattern_problem = refresh.failed;
+            if refresh.failed.is_some() && report.status == SolveStatus::Solved {
                 report.status = SolveStatus::NotConverged;
             }
             if !(refresh.moved && reads) {
@@ -1373,6 +1614,7 @@ impl Sketch {
                 drag_failed: report.drag_failed || next.drag_failed,
                 iterations: report.iterations.max(next.iterations),
                 group_solves: report.group_solves + next.group_solves,
+                pattern_problem: None,
                 ..next
             };
         }
@@ -1392,6 +1634,10 @@ impl Sketch {
         let (groups, _) = self.build_groups_holding(held, None);
         let mut violated = false;
         let failed_before = report.conflicting.clone();
+        // Variablen überholter Gruppen: Ihre Freiheit zählt nicht, also auch nicht in den Listen.
+        // Alle Variablen der Gruppe, nicht nur die an den jetzigen Werten freien: Der Lauf kann
+        // seine freien Variablen an anderen Werten (aus dem Zwischenspeicher) bestimmt haben.
+        let mut stale_free: Vec<usize> = Vec::new();
         for g in groups.iter().filter(|g| !g.pattern_reads.is_empty()) {
             // Eine Gruppe, die im letzten Lauf schon scheiterte, hat keine Freiheitsgrade
             // beigetragen.
@@ -1413,7 +1659,14 @@ impl Sketch {
             }
             if stale && counted {
                 report.dof = report.dof.saturating_sub(self.analyze(g, &self.vars).dof);
+                stale_free.extend(g.vars.iter().copied());
             }
+        }
+        if stale_free.iter().any(|v| report.free_vars.contains(v)) {
+            for v in &stale_free {
+                report.free_vars.remove(v);
+            }
+            (report.free_points, report.free_curves) = self.free_lists(&report.free_vars);
         }
         if violated && report.status == SolveStatus::Solved {
             report.status = SolveStatus::NotConverged;
@@ -1677,6 +1930,28 @@ impl Sketch {
                 dof += 1;
             }
         }
+        let (free_points, free_curves) = self.free_lists(&free_vars);
+        (
+            SolveReport {
+                drag_failed,
+                status,
+                dof,
+                redundant,
+                conflicting,
+                free_points,
+                free_curves,
+                iterations,
+                group_solves,
+                pattern_problem: None,
+                free_vars,
+            },
+            reads_patterns,
+        )
+    }
+
+    /// Freie Punkte und Kurven zu den freien Variablen `free_vars`; Exemplare gelten als frei,
+    /// wenn ihre Vorlage frei ist (nur für die Farbe).
+    fn free_lists(&self, free_vars: &HashSet<usize>) -> (Vec<PointId>, Vec<CurveId>) {
         let mut free_points: Vec<PointId> = self
             .points()
             .filter(|(_, p)| free_vars.contains(&p.x) || free_vars.contains(&p.y))
@@ -1712,20 +1987,7 @@ impl Sketch {
                 free_curves.push(copy);
             }
         }
-        (
-            SolveReport {
-                drag_failed,
-                status,
-                dof,
-                redundant,
-                conflicting,
-                free_points,
-                free_curves,
-                iterations,
-                group_solves,
-            },
-            reads_patterns,
-        )
+        (free_points, free_curves)
     }
 
     /// Zieht Punkte zu Zielpositionen; harte Abhängigkeiten bleiben erfüllt. Der Solver startet

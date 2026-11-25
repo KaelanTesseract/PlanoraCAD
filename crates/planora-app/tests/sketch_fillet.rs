@@ -7,7 +7,7 @@ use eframe::App as _;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2};
 use planora_app::app::PlanoraApp;
 use planora_app::sketch_input::FieldKind as F;
-use planora_app::sketch_kinds::ToolKind;
+use planora_app::sketch_kinds::{GripMisfit, ToolKind};
 use planora_app::sketch_state::{Item, Snap, Tool};
 use planora_app::state::{AppState, StandardPlane};
 use planora_app::workspace::Workspace;
@@ -1773,4 +1773,165 @@ fn cancel_ends_a_running_grip_drag() {
     let (se, sk) = s.session_sketch_mut().unwrap();
     se.cancel(sk);
     assert!(se.kind_grip.drag.is_none(), "Abbruch beendet den Zug");
+}
+
+#[test]
+fn a_grip_drag_past_the_lines_stops_at_the_largest_fillet() {
+    let ctx = context();
+    let mut s = corner();
+    choose(&mut s, ToolKind::Fillet);
+    play(&ctx, &mut s, vec![vec![]]);
+    raw_click(&ctx, &mut s, v(20.0, 0.0));
+    raw_click(&ctx, &mut s, v(0.0, 20.0));
+    let g = grips(&s);
+    // Weit über die Linien (je 40 mm) hinaus: Der Radius bleibt am größten, der passt.
+    raw_drag(&ctx, &mut s, g[0].at, g[0].at * 30.0);
+    let r = locked(&s, F::Radius).expect("Radius gesetzt");
+    assert!(
+        (39.9..=40.0 + 1e-9).contains(&r),
+        "größter passender Radius, nicht {r}"
+    );
+    let text = &s
+        .sketch_session
+        .as_ref()
+        .unwrap()
+        .input
+        .fields
+        .iter()
+        .find(|f| f.kind == F::Radius)
+        .unwrap()
+        .text;
+    let places = text
+        .split([',', '.'])
+        .nth(1)
+        .map_or(0, |d| d.chars().count());
+    assert!(places <= 2, "höchstens zwei Stellen im Feld: {text:?}");
+    assert_eq!(grips(&s).len(), 1, "die Vorschau bleibt");
+    assert_eq!(stage(&s), 2);
+}
+
+#[test]
+fn a_typed_fillet_radius_that_does_not_fit_says_so() {
+    let ctx = context();
+    let mut s = corner();
+    choose(&mut s, ToolKind::Fillet);
+    play(&ctx, &mut s, vec![vec![]]);
+    raw_click(&ctx, &mut s, v(20.0, 0.0));
+    raw_click(&ctx, &mut s, v(0.0, 20.0));
+    let i = s
+        .sketch_session
+        .as_ref()
+        .unwrap()
+        .input
+        .fields
+        .iter()
+        .position(|f| f.kind == F::Radius)
+        .unwrap();
+    type_in(&mut s, i, "100");
+    play(&ctx, &mut s, vec![vec![]]);
+    let se = s.sketch_session.as_ref().unwrap();
+    assert_eq!(
+        se.kind_grip.over,
+        Some((F::Radius, GripMisfit::TooLarge)),
+        "Hinweis „Wert zu groß“"
+    );
+    type_in(&mut s, i, "10");
+    play(&ctx, &mut s, vec![vec![]]);
+    let se = s.sketch_session.as_ref().unwrap();
+    assert_eq!(se.kind_grip.over, None, "passt wieder");
+}
+
+#[test]
+fn a_typed_fillet_radius_near_zero_is_too_small() {
+    let ctx = context();
+    let mut s = corner();
+    choose(&mut s, ToolKind::Fillet);
+    play(&ctx, &mut s, vec![vec![]]);
+    raw_click(&ctx, &mut s, v(20.0, 0.0));
+    raw_click(&ctx, &mut s, v(0.0, 20.0));
+    let i = s
+        .sketch_session
+        .as_ref()
+        .unwrap()
+        .input
+        .fields
+        .iter()
+        .position(|f| f.kind == F::Radius)
+        .unwrap();
+    type_in(&mut s, i, "0.0000001");
+    play(&ctx, &mut s, vec![vec![]]);
+    let se = s.sketch_session.as_ref().unwrap();
+    assert_eq!(
+        se.kind_grip.over,
+        Some((F::Radius, GripMisfit::TooSmall)),
+        "fast 0 ist nicht zu groß"
+    );
+}
+
+#[test]
+fn a_chamfer_angle_that_never_fits_does_not_say_too_large() {
+    let ctx = context();
+    let mut s = rectangle();
+    chamfer_picks(&mut s, ToolKind::ChamferDistanceAngle, false);
+    play(&ctx, &mut s, vec![vec![]]);
+    type_in(&mut s, 0, "5");
+    type_in(&mut s, 1, "179");
+    play(&ctx, &mut s, vec![vec![]]);
+    let se = s.sketch_session.as_ref().unwrap();
+    assert_eq!(
+        se.kind_grip.over,
+        Some((F::Distance, GripMisfit::NoFit)),
+        "kein Abstand passt zu diesem Winkel"
+    );
+    assert_eq!(GripMisfit::NoFit.message(), t("sketch-grip-no-fit"));
+}
+
+#[test]
+fn a_dragged_value_in_inches_has_three_places() {
+    with_unit(DisplayUnit::Zoll, || {
+        let ctx = context();
+        let mut s = corner();
+        choose(&mut s, ToolKind::Fillet);
+        play(&ctx, &mut s, vec![vec![]]);
+        raw_click(&ctx, &mut s, v(20.0, 0.0));
+        raw_click(&ctx, &mut s, v(0.0, 20.0));
+        let g = grips(&s);
+        raw_drag(&ctx, &mut s, g[0].at, g[0].at * 1.5);
+        let se = s.sketch_session.as_ref().unwrap();
+        let f = se
+            .input
+            .fields
+            .iter()
+            .find(|f| f.kind == F::Radius)
+            .unwrap();
+        let places = f
+            .text
+            .split([',', '.'])
+            .nth(1)
+            .map_or(0, |d| d.chars().filter(char::is_ascii_digit).count());
+        assert!(places <= 3, "Zoll mit höchstens drei Stellen: {:?}", f.text);
+        let r = f.locked.unwrap();
+        assert!(
+            (r / 25.4 * 1000.0 - (r / 25.4 * 1000.0).round()).abs() < 1e-6,
+            "{r}"
+        );
+    });
+}
+
+#[test]
+fn a_rounded_value_in_mm_shows_at_most_two_places() {
+    with_unit(DisplayUnit::Millimeter, || {
+        for i in 1..5000 {
+            let raw = f64::from(i) * 0.0137;
+            for down in [false, true] {
+                let v = planora_app::sketch_kinds::round_grip_value(raw, down);
+                let text = planora_app::formula_field::value_field_text(v, ParamUnit::Length);
+                let places = text
+                    .split([',', '.'])
+                    .nth(1)
+                    .map_or(0, |d| d.chars().count());
+                assert!(places <= 2, "{raw} → {v} → {text:?}");
+            }
+        }
+    });
 }

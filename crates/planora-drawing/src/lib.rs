@@ -51,7 +51,7 @@ pub use pdf::{PdfMeta, pdf_bytes, write_pdf};
 pub use plain_dxf::{
     DxfUnit, PlainDxf, PlainEntity, PlainLayer, plain_dxf_string, write_plain_dxf,
 };
-pub use section::{SectionData, SectionLines, compute_section};
+pub use section::{SectionData, SectionLines, compute_section, compute_section_keyed};
 pub use sheet_frame::{
     CellLabel, PartsSpace, SheetLayout, SheetPen, TitleField, sheet_layout, sheet_layout_with,
 };
@@ -250,7 +250,14 @@ pub fn compute_view_unmerged(
         progress.check()?;
         let s = &strokes[i];
         let body = origin_body(s);
-        let own = edge_faces[body].own_faces(s);
+        let mut own = edge_faces[body].own_faces(s);
+        let neighbors = edge_faces[body].freeform_neighbors(bodies[body].solid, &own);
+        own.extend(neighbors.iter().map(|f| f | visibility::NEIGHBOR_FLAG));
+        if matches!(s.origin, StrokeOrigin::Edge { .. })
+            && matches!(s.curve, planora_kernel::Curve::Nurbs(_))
+        {
+            own.push(visibility::FREEFORM_STROKE);
+        }
         let name = stroke_name(bodies, s);
         // Angepasste Umriss-Splines: Prüfstrahlen vom Punkt des wahren Umrisses.
         let outline = match (&s.origin, &s.curve) {
