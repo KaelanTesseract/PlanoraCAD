@@ -2,15 +2,18 @@
 //!
 //! Zwei Auswahlfelder wie bei den Konstruktionsebenen: Ein Klick in die Ansicht füllt das aktive
 //! Feld ([`MeasurePick::clicked`]), der erste Auswahl 1, der nächste Auswahl 2, jeder weitere
-//! ersetzt Auswahl 2. Die Werte rechnet ein Hintergrund-Auftrag ([`Job`]) auf Kopien nur der
-//! gewählten Elemente; jede neue Auswahl und jeder neue Dokumentstand verwirft ihn und startet
-//! neu. Verschwindet ein gewähltes Element (Neuberechnung, Rückgängig), wird nur diese Auswahl
-//! geleert. Messen ändert das Dokument nie und legt keinen Rückgängig-Schritt an.
+//! ersetzt Auswahl 2. Die Werte rechnen Hintergrund-Aufträge ([`Job`]) auf Kopien nur der
+//! gewählten Elemente: die Einzelwerte je Auswahl einmal (neu nur, wenn sich ihr Element ändert),
+//! die Werte des Paars bei jeder Änderung einer der beiden Auswahlen neu (der alte Auftrag wird
+//! verworfen, sein Ergebnis bleibt bis zum neuen stehen). Ein neuer Dokumentstand prüft die
+//! Auswahl neu; gerechnet wird nur, wenn sich dabei ein Element geändert hat. Verschwindet ein
+//! gewähltes Element (Neuberechnung, Rückgängig), wird nur diese Auswahl geleert. Messen ändert
+//! das Dokument nie und legt keinen Rückgängig-Schritt an.
 
 use crate::dialog::{Dialog, DialogSize};
 use crate::jobs::{Job, Poll};
 use crate::measure_format::{SecondaryUnit, ValueKind, copy_text, value_text};
-use crate::measure_overlay::{MeasureView, angle_arc};
+use crate::measure_overlay::{ArcMark, MeasureView, angle_arc};
 use crate::measure_target::{MeasureFilter, MeasureTarget, PointOrigin, SnapOn, resolve};
 use crate::state::{AppState, IncludePick};
 use crate::workspace::Workspace;
@@ -169,13 +172,15 @@ enum Action {
 }
 
 /// Gewähltes Element samt Körperquelle (zum Wiederfinden nach einer Neuberechnung, bei der sich
-/// die Körperindizes verschieben können).
+/// die Körperindizes verschieben können) und seinen Einzelwerten.
 #[derive(Clone, Debug)]
 struct Chosen {
     source: Option<BodyRef>,
     element: Element,
     /// Umriss des Elements für die Anzeige in der Ansicht (einmal beim Wählen gerechnet).
     paths: Arc<Vec<Vec<DVec3>>>,
+    /// Einzelwerte (Spec §6), einmal je Element gerechnet; `None`, solange sie noch rechnen.
+    values: Option<Vec<Value>>,
 }
 
 impl Chosen {
@@ -185,7 +190,75 @@ impl Chosen {
             source,
             element,
             paths,
+            values: None,
         }
+    }
+}
+
+/// Gleiches Element? Körper über dieselbe geteilte Kopie (`Arc`, solange sich die Körperliste
+/// nicht ändert), alles andere über seine Werte.
+fn same_element(a: &Element, b: &Element) -> bool {
+    use Element as E;
+    match (a, b) {
+        (E::Point(p), E::Point(q)) => p == q,
+        (E::Edge { solid: s, edge: e }, E::Edge { solid: t, edge: f }) => {
+            e == f && Arc::ptr_eq(s, t)
+        }
+        (E::Face { solid: s, face: e }, E::Face { solid: t, face: f }) => {
+            e == f && Arc::ptr_eq(s, t)
+        }
+        (E::Body { solid: s }, E::Body { solid: t }) => Arc::ptr_eq(s, t),
+        (E::MeshBody { mesh: m }, E::MeshBody { mesh: n }) => Arc::ptr_eq(m, n),
+        (E::Plane { frame: f }, E::Plane { frame: g }) => f == g,
+        (
+            E::Curve { curve, t0, t1 },
+            E::Curve {
+                curve: c,
+                t0: u0,
+                t1: u1,
+            },
+        ) => t0 == u0 && t1 == u1 && same_curve(curve, c),
+        (E::Profile { loops, frame }, E::Profile { loops: l, frame: f }) => {
+            frame == f
+                && loops.len() == l.len()
+                && loops.iter().zip(l).all(|(a, b)| {
+                    a.len() == b.len()
+                        && a.iter().zip(b).all(|((c, t0, t1), (d, u0, u1))| {
+                            t0 == u0 && t1 == u1 && same_curve(c, d)
+                        })
+                })
+        }
+        _ => false,
+    }
+}
+
+fn same_curve(a: &Curve, b: &Curve) -> bool {
+    match (a, b) {
+        (Curve::Line { origin: o, dir: d }, Curve::Line { origin: p, dir: e }) => o == p && d == e,
+        (
+            Curve::Circle {
+                frame: f,
+                radius: r,
+            },
+            Curve::Circle {
+                frame: g,
+                radius: q,
+            },
+        ) => f == g && r == q,
+        (
+            Curve::Ellipse {
+                frame: f,
+                major: a1,
+                minor: b1,
+            },
+            Curve::Ellipse {
+                frame: g,
+                major: a2,
+                minor: b2,
+            },
+        ) => f == g && a1 == a2 && b1 == b2,
+        (Curve::Nurbs(n), Curve::Nurbs(m)) => Arc::ptr_eq(n, m) || n == m,
+        _ => false,
     }
 }
 
@@ -199,7 +272,14 @@ pub struct MeasureDialog {
     pub sel: [Option<MeasureTarget>; 2],
     /// Feld, das den nächsten Klick bekommt.
     pub active: usize,
+    /// Rechnung des Paars (Abstand, Winkel, Kreispaar).
     job: Option<Job<Option<MeasureResult>>>,
+    /// Einzelwerte je Auswahl, solange sie rechnen.
+    values_jobs: [Option<Job<Vec<Value>>>; 2],
+    /// Letztes Ergebnis des Paars (bleibt stehen, bis das neue fertig ist) samt Winkelbogen.
+    pair: Option<MeasureResult>,
+    arc: Option<ArcMark>,
+    /// Angezeigtes Ergebnis: Einzelwerte und letztes Paarergebnis.
     pub result: Option<MeasureResult>,
     /// Wert unter dem Zeiger (die Ansicht hebt ihn hervor, Task 7): Block (0, 1 = Auswahl,
     /// 2 = Paar) wird über [`MeasureDialog::hovered_block`] geliefert.
@@ -216,6 +296,8 @@ pub struct MeasureDialog {
     /// Zuletzt kopierter Wert (Block, Wert, Zeitpunkt) für den Hinweis „Kopiert“.
     copied: Option<(usize, ValueId, f64)>,
     config_changed: bool,
+    /// Nur für die Tests: so lange wartet jeder Auftrag vor dem Rechnen (Abbruch bleibt möglich).
+    job_delay: std::time::Duration,
     /// Werkzeug der offenen Skizze im letzten Bild (Task 8): Wählt der Benutzer ein anderes
     /// (Taste), endet Messen wie in Fusion.
     sketch_tool: Option<crate::sketch_state::Tool>,
@@ -384,9 +466,13 @@ pub fn single_values(e: &Element) -> Vec<Value> {
     out
 }
 
-/// Die ganze Rechnung eines Auftrags; `None`, wenn sie abgebrochen wurde.
+/// Die ganze Rechnung für zwei Auswahlen (Einzelwerte und Paar); `None`, wenn sie abgebrochen
+/// wurde.
 pub fn compute(els: &[Option<Element>; 2], cancel: &dyn Fn() -> bool) -> Option<MeasureResult> {
-    let mut r = MeasureResult::default();
+    let mut r = match els {
+        [Some(a), Some(b)] => compute_pair(a, b, cancel)?,
+        _ => MeasureResult::default(),
+    };
     for (i, e) in els.iter().enumerate() {
         if let Some(e) = e {
             r.sel[i] = single_values(e);
@@ -395,32 +481,61 @@ pub fn compute(els: &[Option<Element>; 2], cancel: &dyn Fn() -> bool) -> Option<
             return None;
         }
     }
-    if let [Some(a), Some(b)] = els {
-        match closest(a, b, cancel) {
-            Ok(c) => {
-                r.closest = Some(c);
-                r.pair.push(Value::new(ValueId::Distance, c.distance));
-            }
-            Err(MeasureError::Cancelled) => return None,
-            Err(MeasureError::Unsupported) => {}
+    Some(r)
+}
+
+/// Werte des Paars: kürzester Abstand, Winkel, Kreispaar (`sel` bleibt leer); `None`, wenn die
+/// Rechnung abgebrochen wurde.
+pub fn compute_pair(a: &Element, b: &Element, cancel: &dyn Fn() -> bool) -> Option<MeasureResult> {
+    let mut r = MeasureResult::default();
+    match closest(a, b, cancel) {
+        Ok(c) => {
+            r.closest = Some(c);
+            r.pair.push(Value::new(ValueId::Distance, c.distance));
         }
-        if let (Some(da), Some(db)) = (direction(a), direction(b)) {
-            let w = angle(da, db);
-            r.angle = Some(w);
-            r.pair.push(Value::new(ValueId::Angle, w));
-        }
-        if let (Some(ca), Some(cb)) = (center(a), center(b)) {
-            let p = circle_pair(ca, cb);
-            r.pair
-                .push(Value::new(ValueId::CenterDistance, p.center_distance));
-            r.pair.push(Value::new(ValueId::Min, p.min));
-            r.pair.push(Value::new(ValueId::Max, p.max));
-        }
+        Err(MeasureError::Cancelled) => return None,
+        Err(MeasureError::Unsupported) => {}
+    }
+    if let (Some(da), Some(db)) = (direction(a), direction(b)) {
+        let w = angle(da, db);
+        r.angle = Some(w);
+        r.pair.push(Value::new(ValueId::Angle, w));
+    }
+    if let (Some(ca), Some(cb)) = (center(a), center(b)) {
+        let p = circle_pair(ca, cb);
+        r.pair
+            .push(Value::new(ValueId::CenterDistance, p.center_distance));
+        r.pair.push(Value::new(ValueId::Min, p.min));
+        r.pair.push(Value::new(ValueId::Max, p.max));
     }
     if cancel() {
         return None;
     }
     Some(r)
+}
+
+/// ΔX, ΔY, ΔZ zwischen den Endpunkten der kürzesten Strecke stehen genau dann im Ergebnis,
+/// wenn XYZ-Abstand „Global“ ist (`global`).
+fn apply_xyz(r: &mut MeasureResult, global: bool) {
+    r.pair
+        .retain(|v| !matches!(v.id, ValueId::Dx | ValueId::Dy | ValueId::Dz));
+    if global && let Some(c) = r.closest {
+        let d = c.b - c.a;
+        for (id, v) in [ValueId::Dx, ValueId::Dy, ValueId::Dz]
+            .into_iter()
+            .zip([d.x, d.y, d.z])
+        {
+            r.pair.push(Value::new(id, v));
+        }
+    }
+}
+
+/// Wartet `delay` (Testverzögerung), endet früher bei Abbruch.
+fn wait(delay: std::time::Duration, cancel: &dyn Fn() -> bool) {
+    let end = std::time::Instant::now() + delay;
+    while std::time::Instant::now() < end && !cancel() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 impl MeasureDialog {
@@ -436,6 +551,9 @@ impl MeasureDialog {
             sel: [None, None],
             active: 0,
             job: None,
+            values_jobs: [None, None],
+            pair: None,
+            arc: None,
             result: None,
             hovered_value: None,
             hovered_block: None,
@@ -446,6 +564,7 @@ impl MeasureDialog {
             log: Arc::default(),
             copied: None,
             config_changed: false,
+            job_delay: std::time::Duration::ZERO,
             sketch_tool: state.sketch_session.as_ref().map(|se| se.tool),
         };
         state.measure_pick = Some(d.pick());
@@ -484,9 +603,9 @@ impl MeasureDialog {
         std::mem::take(&mut self.config_changed).then(|| self.config())
     }
 
-    /// Rechnet gerade ein Auftrag?
+    /// Rechnet gerade ein Auftrag (Paar oder Einzelwerte)?
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.values_jobs.iter().any(Option::is_some)
     }
 
     /// Block des Werts unter dem Zeiger: 0 und 1 = Auswahl, 2 = Ergebnisse des Paars.
@@ -494,10 +613,18 @@ impl MeasureDialog {
         self.hovered_block
     }
 
-    /// Nummer des zuletzt gestarteten Auftrags.
+    /// Zahl der Neustarts (jede Änderung einer Auswahl); die Nummer des zuletzt gestarteten
+    /// Paarauftrags.
     #[doc(hidden)]
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Nur für die Tests: jeder Auftrag wartet `delay`, bevor er rechnet (so lässt sich der
+    /// Zustand „rechnet …“ sicher beobachten).
+    #[doc(hidden)]
+    pub fn set_job_delay(&mut self, delay: std::time::Duration) {
+        self.job_delay = delay;
     }
 
     /// Wie die bisherigen Aufträge geendet haben (Reihenfolge des Endes).
@@ -519,10 +646,7 @@ impl MeasureDialog {
                 .as_ref()
                 .map_or_else(|| none.clone(), |c| c.paths.clone())
         });
-        let arc = match (&self.result, self.element(0), self.element(1)) {
-            (Some(r), Some(a), Some(b)) => r.closest.and_then(|c| angle_arc(a, b, &c)),
-            _ => None,
-        };
+        let arc = self.arc;
         MeasureView {
             sel: self.sel,
             result: self.result.clone(),
@@ -554,9 +678,21 @@ impl MeasureDialog {
     fn clear(&mut self, i: usize) {
         self.sel[i] = None;
         self.chosen[i] = None;
+        self.values_jobs[i] = None;
         if i == 0 {
             self.warm = None;
         }
+    }
+
+    /// Übernimmt `element` als Auswahl `i` und rechnet ihre Einzelwerte im Hintergrund.
+    fn set_chosen(&mut self, i: usize, source: Option<BodyRef>, element: Element) {
+        let el = element.clone();
+        let delay = self.job_delay;
+        self.values_jobs[i] = Some(Job::spawn(move |p| {
+            wait(delay, &|| p.is_cancelled());
+            single_values(&el)
+        }));
+        self.chosen[i] = Some(Chosen::new(source, element));
     }
 
     /// Beide Auswahlen leeren, Feld 1 wird aktiv („Auswahl neu“).
@@ -578,7 +714,7 @@ impl MeasureDialog {
             .and_then(|b| state.bodies.get(b))
             .map(|b| b.source);
         self.sel[i] = Some(t);
-        self.chosen[i] = Some(Chosen::new(source, element));
+        self.set_chosen(i, source, element);
         self.active = 1;
         if i == 0 {
             self.warm = None;
@@ -603,22 +739,28 @@ impl MeasureDialog {
         }));
     }
 
-    /// Verwirft eine laufende Rechnung und startet eine neue für die aktuelle Auswahl.
+    /// Eine Auswahl hat sich geändert: Die laufende Paarrechnung wird verworfen und für die
+    /// aktuelle Auswahl neu gestartet. Das alte Paarergebnis bleibt bis zum neuen stehen; fehlt
+    /// eine der beiden Auswahlen, entfällt es sofort.
     fn restart(&mut self) {
         // Fallenlassen bricht den alten Auftrag ab.
         self.job = None;
-        self.result = None;
+        self.generation += 1;
         self.hovered_value = None;
         self.hovered_block = None;
-        if self.chosen.iter().all(Option::is_none) {
+        let (Some(a), Some(b)) = (&self.chosen[0], &self.chosen[1]) else {
+            self.pair = None;
+            self.arc = None;
+            self.compose();
             return;
-        }
-        self.generation += 1;
+        };
+        let (a, b) = (a.element.clone(), b.element.clone());
         let generation = self.generation;
-        let els = [0, 1].map(|i| self.chosen[i].as_ref().map(|c| c.element.clone()));
         let log = Arc::clone(&self.log);
+        let delay = self.job_delay;
         self.job = Some(Job::spawn(move |p| {
-            let r = compute(&els, &|| p.is_cancelled());
+            wait(delay, &|| p.is_cancelled());
+            let r = compute_pair(&a, &b, &|| p.is_cancelled());
             if let Ok(mut l) = log.lock() {
                 l.push(JobEnd {
                     generation,
@@ -627,11 +769,27 @@ impl MeasureDialog {
             }
             r
         }));
+        self.compose();
+    }
+
+    /// Setzt das angezeigte Ergebnis aus den Einzelwerten und dem letzten Paarergebnis zusammen.
+    fn compose(&mut self) {
+        let sel = [0, 1].map(|i| self.chosen[i].as_ref().and_then(|c| c.values.clone()));
+        if sel.iter().all(Option::is_none) && self.pair.is_none() {
+            self.result = None;
+            return;
+        }
+        let mut r = self.pair.clone().unwrap_or_default();
+        r.sel = sel.map(Option::unwrap_or_default);
+        apply_xyz(&mut r, self.xyz_global);
+        self.result = Some(r);
     }
 
     /// Nach einer Neuberechnung: jede Auswahl über ihre Körperquelle wiederfinden; fehlt der
-    /// Körper oder das Element darin, wird nur diese Auswahl geleert.
-    fn revalidate(&mut self, state: &AppState) {
+    /// Körper oder das Element darin, wird nur diese Auswahl geleert. Ein unverändertes Element
+    /// behält seine Werte. `true`, wenn sich mindestens eine Auswahl geändert hat.
+    fn revalidate(&mut self, state: &AppState) -> bool {
+        let mut changed = false;
         for i in 0..2 {
             let Some(t) = self.sel[i] else {
                 continue;
@@ -648,22 +806,33 @@ impl MeasureDialog {
             match moved.and_then(|t| resolve(state, &t)) {
                 Some((t, element)) => {
                     self.sel[i] = Some(t);
-                    self.chosen[i] = Some(Chosen::new(source, element));
+                    let same = self.chosen[i]
+                        .as_ref()
+                        .is_some_and(|c| same_element(&c.element, &element));
+                    if !same {
+                        self.set_chosen(i, source, element);
+                        if i == 0 {
+                            self.warm = None;
+                        }
+                        changed = true;
+                    }
                 }
                 None => {
                     self.clear(i);
                     if self.sel[0].is_none() || i == 0 {
                         self.active = i;
                     }
+                    changed = true;
                 }
             }
         }
-        if self.sel[0].is_some() && self.sel[1].is_none() && self.warm.is_none() {
+        if changed && self.sel[0].is_some() && self.sel[1].is_none() && self.warm.is_none() {
             self.prewarm();
         }
+        changed
     }
 
-    /// Abgleich mit dem Zustand: neuer Dokumentstand, Klick in der Ansicht, fertige Rechnung.
+    /// Abgleich mit dem Zustand: neuer Dokumentstand, Klick in der Ansicht, fertige Rechnungen.
     pub fn sync(&mut self, state: &mut AppState) {
         if state.measure_pick.is_none() {
             state.measure_pick = Some(self.pick());
@@ -671,25 +840,55 @@ impl MeasureDialog {
         let now = stand(state);
         if now != self.stand {
             self.stand = now;
-            if self.sel.iter().any(Option::is_some) {
-                self.warm = None;
-                self.revalidate(state);
+            if self.sel.iter().any(Option::is_some) && self.revalidate(state) {
                 self.restart();
             }
         }
         if let Some(t) = state.measure_pick.as_mut().and_then(|p| p.clicked.take()) {
             self.choose(state, t);
         }
+        let mut fresh = false;
+        for i in 0..2 {
+            let Some(job) = &self.values_jobs[i] else {
+                continue;
+            };
+            match job.poll() {
+                Poll::Pending => {}
+                Poll::Ready(v) => {
+                    self.values_jobs[i] = None;
+                    if let Some(c) = &mut self.chosen[i] {
+                        c.values = Some(v);
+                    }
+                    fresh = true;
+                }
+                Poll::Lost => self.values_jobs[i] = None,
+            }
+        }
         if let Some(job) = &self.job {
             match job.poll() {
                 Poll::Pending => {}
                 Poll::Ready(r) => {
                     self.job = None;
-                    self.result = r;
-                    self.apply_xyz();
+                    if let Some(r) = r {
+                        // Der Auftrag gehört zur jetzigen Auswahl (jede Änderung startet neu).
+                        self.arc = match (r.closest, self.element(0), self.element(1)) {
+                            (Some(c), Some(a), Some(b)) => angle_arc(a, b, &c),
+                            _ => None,
+                        };
+                        self.pair = Some(r);
+                    }
+                    fresh = true;
                 }
-                Poll::Lost => self.job = None,
+                Poll::Lost => {
+                    self.job = None;
+                    self.pair = None;
+                    self.arc = None;
+                    fresh = true;
+                }
             }
+        }
+        if fresh {
+            self.compose();
         }
         if self
             .warm
@@ -697,26 +896,6 @@ impl MeasureDialog {
             .is_some_and(|w| w.poll() != Poll::Pending)
         {
             self.warm = None;
-        }
-    }
-
-    /// ΔX, ΔY, ΔZ zwischen den Endpunkten der kürzesten Strecke stehen genau dann im Ergebnis,
-    /// wenn XYZ-Abstand „Global“ ist.
-    fn apply_xyz(&mut self) {
-        let global = self.xyz_global;
-        let Some(r) = &mut self.result else {
-            return;
-        };
-        r.pair
-            .retain(|v| !matches!(v.id, ValueId::Dx | ValueId::Dy | ValueId::Dz));
-        if global && let Some(c) = r.closest {
-            let d = c.b - c.a;
-            for (id, v) in [ValueId::Dx, ValueId::Dy, ValueId::Dz]
-                .into_iter()
-                .zip([d.x, d.y, d.z])
-            {
-                r.pair.push(Value::new(id, v));
-            }
         }
     }
 
@@ -728,7 +907,6 @@ impl MeasureDialog {
         let (mut esc, mut close) = (false, false);
         let mut actions: Vec<Action> = Vec::new();
         let now = ctx.input(|i| i.time);
-        let busy = self.busy();
         self.hovered_value = None;
         self.hovered_block = None;
         Dialog::new(tr!("measure-title"), DialogSize::Normal)
@@ -742,13 +920,13 @@ impl MeasureDialog {
                     self.settings_ui(ui);
                     ui.add_space(6.0);
                     for i in 0..2 {
-                        self.selection_ui(ui, i, busy, now, &mut actions);
+                        self.selection_ui(ui, i, now, &mut actions);
                         ui.add_space(4.0);
                     }
                     if self.sel.iter().all(Option::is_some) {
                         ui.separator();
                         ui.strong(tr!("measure-results"));
-                        self.values_ui(ui, 2, busy, now, &mut actions);
+                        self.values_ui(ui, 2, now, &mut actions);
                     }
                     if crate::dialog::escape_pressed(ui, true) {
                         esc = true;
@@ -773,7 +951,7 @@ impl MeasureDialog {
         if after != before {
             self.config_changed = true;
             if after.xyz != before.xyz {
-                self.apply_xyz();
+                self.compose();
             }
         }
         if let Some(p) = state.measure_pick.as_mut() {
@@ -896,14 +1074,7 @@ impl MeasureDialog {
     }
 
     /// Feld „Auswahl i“ mit seinem Ergebnisblock.
-    fn selection_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        i: usize,
-        busy: bool,
-        now: f64,
-        actions: &mut Vec<Action>,
-    ) {
+    fn selection_ui(&mut self, ui: &mut egui::Ui, i: usize, now: f64, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             ui.label(if i == 0 {
                 tr!("measure-selection-1")
@@ -918,29 +1089,32 @@ impl MeasureDialog {
             }
         });
         if self.sel[i].is_some() {
-            self.values_ui(ui, i, busy, now, actions);
+            self.values_ui(ui, i, now, actions);
         }
     }
 
-    /// Werte eines Blocks (0, 1 = Auswahl, 2 = Paar); während der Rechnung „rechnet …“.
-    fn values_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        block: usize,
-        busy: bool,
-        now: f64,
-        actions: &mut Vec<Action>,
-    ) {
-        if busy || self.result.is_none() {
-            if busy {
-                ui.weak(tr!("measure-computing"));
-            }
-            return;
+    /// Werte eines Blocks (0, 1 = Auswahl, 2 = Paar); während seiner Rechnung „rechnet …“ (beim
+    /// Paar über dem alten Ergebnis, das bis zum neuen stehen bleibt).
+    fn values_ui(&mut self, ui: &mut egui::Ui, block: usize, now: f64, actions: &mut Vec<Action>) {
+        let (values, computing) = if block < 2 {
+            (
+                self.chosen[block].as_ref().and_then(|c| c.values.clone()),
+                self.values_jobs[block].is_some(),
+            )
+        } else {
+            (
+                self.result
+                    .as_ref()
+                    .filter(|_| self.pair.is_some())
+                    .map(|r| r.pair.clone()),
+                self.job.is_some(),
+            )
+        };
+        if computing {
+            ui.weak(tr!("measure-computing"));
         }
-        let values = match (&self.result, block) {
-            (Some(r), 0 | 1) => r.sel[block].clone(),
-            (Some(r), _) => r.pair.clone(),
-            (None, _) => Vec::new(),
+        let Some(values) = values else {
+            return;
         };
         egui::Grid::new(("measure_values", block))
             .num_columns(3)

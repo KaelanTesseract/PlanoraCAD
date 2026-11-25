@@ -414,6 +414,31 @@ fn editing_the_open_sketch_revalidates_the_selection() {
     assert!(close(r.value(0, ValueId::Length), 50.0));
 }
 
+/// Eine Änderung der offenen Skizze, die keine Auswahl betrifft, startet keine neue Rechnung;
+/// die Werte bleiben stehen.
+#[test]
+fn unrelated_sketch_edit_starts_no_job() {
+    let mut r = Rig::new("planora-messen-skizze-fremd");
+    let (line, circle) = (r.scene.line, r.scene.circle);
+    r.click_where(DVec3::new(6.0, 8.0, 0.0), is_curve(line));
+    r.click_where(DVec3::new(-15.0, 10.0, 0.0), is_curve(circle));
+    r.settle();
+    let generation = r.dialog().generation();
+    let distance = r.value(2, ValueId::Distance);
+    {
+        let (_, sk) = r.state().session_sketch_mut().unwrap();
+        sk.add_point(70.0, 70.0).unwrap();
+    }
+    r.state().observe_sketch(false);
+    r.frame(vec![]);
+    assert!(!r.dialog().busy(), "keine Rechnung gestartet");
+    r.settle();
+    assert_eq!(r.dialog().generation(), generation, "kein neuer Auftrag");
+    assert!(r.sel().iter().all(Option::is_some));
+    assert_eq!(r.value(2, ValueId::Distance), distance);
+    assert!(close(r.value(0, ValueId::Length), 50.0));
+}
+
 /// Ein gewählter Skizzenpunkt folgt, wenn er in der offenen Skizze verschoben wird (Spec §12.8).
 #[test]
 fn moving_a_chosen_sketch_point_updates_its_value() {

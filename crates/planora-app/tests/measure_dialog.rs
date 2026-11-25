@@ -372,6 +372,49 @@ fn third_click_replaces_selection_two_and_restart_clears_both() {
     );
 }
 
+/// Ein Klick, und das Bild direkt danach, in dem das Fenster die neue Auswahl übernimmt.
+fn click_and_look(r: &mut Rig, p: DVec3) -> Frame {
+    let at = screen(&r.ws.active_tab().state, p);
+    let ev = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    r.frame(vec![Event::PointerMoved(at)]);
+    r.frame(vec![ev(true)]);
+    r.frame(vec![ev(false)]);
+    r.frame(vec![])
+}
+
+/// Eine neue Auswahl rechnet nur, was sich geändert hat: Die Werte von Auswahl 1 bleiben stehen,
+/// während Auswahl 2 rechnet, und das alte Paarergebnis bleibt bis zum neuen (mit „rechnet …“).
+#[test]
+fn values_stay_visible_while_the_next_selection_computes() {
+    let mut r = Rig::new("planora-messen-stehen", true);
+    r.ws.active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .set_job_delay(Duration::from_millis(300));
+    r.click_model(top(0.0));
+    r.settle();
+    let f = click_and_look(&mut r, top(25.0));
+    assert!(r.sel()[1].is_some(), "Auswahl 2 übernommen");
+    assert!(f.has("100,000 mm²"), "Werte von Auswahl 1 bleiben stehen");
+    let f = r.settle();
+    assert!(f.has("15,000 mm"), "Abstand");
+    let f = click_and_look(&mut r, top(45.0));
+    assert!(r.dialog().busy(), "rechnet das neue Paar");
+    assert!(f.has("100,000 mm²"), "Werte von Auswahl 1 bleiben stehen");
+    assert!(f.has(&tr("measure-results")));
+    assert!(f.has("15,000 mm"), "altes Paarergebnis bis zum neuen");
+    assert!(f.has(&tr("measure-computing")), "Hinweis „rechnet …“");
+    let f = r.settle();
+    assert!(f.has("35,000 mm"), "neues Paarergebnis");
+    assert!(!f.has("15,000 mm"));
+}
+
 #[test]
 fn clicking_a_value_copies_it_with_its_unit() {
     let mut r = Rig::new("planora-messen-kopieren", false);
