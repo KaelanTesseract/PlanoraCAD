@@ -2037,7 +2037,7 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
             let hit = egui::Rect::from_center_size(c, vec2(CARET + theme::SPACE_1, ROW_HEIGHT));
             let caret = ui.interact(
                 hit,
-                ui.id().with(("plugin-caret", node.fold)),
+                ui.scope_id().with(("plugin-caret", node.fold)),
                 Sense::click(),
             );
             folded = caret.clicked();

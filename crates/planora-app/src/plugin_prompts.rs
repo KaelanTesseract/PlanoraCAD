@@ -121,7 +121,7 @@ pub fn show_ask_folder(
         (DialogSize::Prompt, "planora_plugin_ask")
     };
     Dialog::new(ask_title(plugin), size)
-        .id(egui::Id::new(id))
+        .id(egui::Id::unique(id))
         .fixed()
         .show(ctx, |ui| {
             ui.label(right_text(plugin, Right::FsFolder, &[]));
@@ -199,7 +199,7 @@ pub fn show_file_request(
 ) -> Option<Option<std::path::PathBuf>> {
     let mut result = None;
     Dialog::new(title, DialogSize::File)
-        .id(egui::Id::new("planora_plugin_file"))
+        .id(egui::Id::unique("planora_plugin_file"))
         .fixed()
         .show(ctx, |ui| {
             match request.chooser.show_with(ui, places) {

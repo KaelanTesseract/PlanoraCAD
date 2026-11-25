@@ -307,7 +307,7 @@ pub fn icon_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHan
     let stamp = std::fs::metadata(path)
         .ok()
         .map(|m| (m.len(), m.modified().ok()));
-    let id = egui::Id::new(("plugin-icon", path, stamp));
+    let id = egui::Id::unique(("plugin-icon", path, stamp));
     if let Some(t) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
         return t;
     }

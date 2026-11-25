@@ -718,6 +718,7 @@ fn choice_buttons_table_events() {
             delta: vec2(0.0, -400.0),
             phase: egui::TouchPhase::Move,
             modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
         };
         let ueber = mitte(&seen, "Zeile 6");
         dialog_bild(&ctx, &mut d, vec![Event::PointerMoved(ueber)]);
@@ -1402,9 +1403,9 @@ fn pick_toggle_survives_two_runs_per_frame() {
                         .max_rect(rect)
                         .layer_id(egui::LayerId::new(
                             egui::Order::Middle,
-                            egui::Id::new("lage"),
+                            egui::Id::unique("lage"),
                         ));
-                    let mut inner = egui::Ui::new(ui.ctx().clone(), egui::Id::new("lauf"), lauf);
+                    let mut inner = egui::Ui::new(ui.ctx().clone(), egui::Id::unique("lauf"), lauf);
                     plugin_dialog::content(&mut inner, d, &probe_texte, &env, &mut bad);
                 }
             });

@@ -672,12 +672,7 @@ fn table(
                     }
                     let first = r.cells.first().cloned().unwrap_or_default();
                     resp.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::SelectableLabel,
-                            true,
-                            selected,
-                            &first,
-                        )
+                        egui::WidgetInfo::selected(egui::Role::Button, true, selected, &first)
                     });
                     if resp.clicked() && !selected {
                         *sel = Some(r.id.clone());
