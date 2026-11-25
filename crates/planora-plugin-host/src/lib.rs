@@ -14,6 +14,7 @@
 //! Instanz nur für die Dauer eines Aufrufs gereicht.
 
 mod bindings;
+pub mod canvas;
 mod compat;
 pub mod licenses;
 pub mod manifest;
@@ -27,14 +28,15 @@ pub mod texts;
 
 pub use services::HostServices;
 
+use canvas::{CanvasCall, CanvasMode, CanvasStats};
 use manifest::{Manifest, Right};
 use places::{Found, Places};
 use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
-    CallKind, Command, Dialog, DialogEvent, DocumentEvent, Engine, FieldKind, FileFilter, FileMode,
-    HostCalls, HostInfo, Instance, Level, PluginError, Profile, Registration, RequestResult,
-    Section, SketchInfo, TreeEvent, TreeNode, Workspace,
+    CallKind, CanvasEvent, Command, Dialog, DialogEvent, DocumentEvent, Engine, FieldKind,
+    FileFilter, FileMode, HostCalls, HostInfo, Instance, Level, PluginError, Profile, Registration,
+    RequestResult, Section, SketchInfo, TreeEvent, TreeNode, Workspace,
 };
 use services::{check_rel_path, check_size, check_tree, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1117,6 +1119,24 @@ impl HostCalls for Recorder {
         lock(&self.0).require(Right::ModelRead)?;
         self.with_services(|plugin, s| s.model_profiles(plugin, sketch))
     }
+
+    fn canvas(&mut self, call: CanvasCall) -> Result<(), String> {
+        // Nur angemeldete Arbeitsbereiche; auch in Lese-Aufrufen erlaubt (kein Dokument).
+        if let Some(w) = call.workspace()
+            && !lock(&self.0).workspaces.contains(w)
+        {
+            return Err(unknown_workspace(w));
+        }
+        self.with_services(|plugin, s| s.canvas(plugin, call))
+    }
+}
+
+/// „Arbeitsbereich nicht angemeldet“ (der Name gekürzt).
+fn unknown_workspace(w: &str) -> String {
+    tr!(
+        "plugin-canvas-unknown-workspace",
+        workspace = raw::clip_to(w, 64)
+    )
 }
 
 impl Recorder {
@@ -1182,6 +1202,8 @@ struct Slot {
     texts: Option<PluginTexts>,
     /// So viele `poll` hintereinander reichte das Zustell-Budget nicht ([`MAX_OVERLOADED_POLLS`]).
     overloaded: u8,
+    /// Die Dauern von `on-canvas` der laufenden Instanz (Hinweis „langsames Plug-in“).
+    canvas: CanvasStats,
 }
 
 impl Slot {
@@ -1736,6 +1758,111 @@ impl PluginHost {
         }
     }
 
+    /// Der Eintrag des laufenden Plug-ins `plugin`, wenn es den Arbeitsbereich `workspace`
+    /// angemeldet hat.
+    fn workspace_target(&self, plugin: &str, workspace: &str) -> Result<usize, PluginError> {
+        let i = self
+            .running(plugin)
+            .ok_or_else(|| PluginError::Load(tr!("plugin-not-running")))?;
+        if !self.slots[i].workspaces.iter().any(|w| w.id == workspace) {
+            return Err(PluginError::Load(unknown_workspace(workspace)));
+        }
+        Ok(i)
+    }
+
+    /// Meldet ein Ereignis der Zeichenfläche (`on-canvas`, synchron, Frist: Oberfläche). Das
+    /// Programm fasst die Bewegungen eines Bildes vorher zur letzten zusammen. `ReadOnly` (für
+    /// `tool-ended(cancelled)`) erlaubt keine Änderung am Dokument; eine am Ende offene
+    /// Transaktion wird verworfen. Ein Fehler des Plug-ins wird eine Meldung und kommt zurück,
+    /// ein Ausfall stoppt die Instanz. Braucht das Plug-in über die letzten
+    /// [`canvas::STATS_RING`] Ereignisse im Mittel mehr als [`canvas::SLOW_LIMIT_MS`] (ohne Zeit
+    /// in Diensten), steht einmal je Instanz ein Hinweis im Protokoll.
+    pub fn canvas_event(
+        &mut self,
+        plugin: &str,
+        workspace: &str,
+        e: CanvasEvent,
+        mode: CanvasMode,
+    ) -> Result<(), PluginError> {
+        let i = self.workspace_target(plugin, workspace)?;
+        let mode = match mode {
+            CanvasMode::Write => Mode::Write,
+            CanvasMode::ReadOnly => Mode::Read,
+        };
+        let mut dauer = None;
+        let r = self.invoke(i, mode, |inst| {
+            let dienste = inst.service_time();
+            let start = std::time::Instant::now();
+            let r = inst.on_canvas(workspace, &e);
+            let im_dienst = inst.service_time().saturating_sub(dienste);
+            dauer = Some(start.elapsed().saturating_sub(im_dienst));
+            r
+        });
+        match &r {
+            Err(PluginError::Plugin(text)) => self.outbox.push(HostEvent::Message {
+                plugin: plugin.to_string(),
+                level: Level::Error,
+                text: text.clone(),
+            }),
+            Err(_) => return r,
+            Ok(()) => {}
+        }
+        if let Some(ms) = dauer.and_then(|d| self.slots[i].canvas.record(d)) {
+            let name = active_found(&self.entries[i])
+                .map_or_else(|| plugin.to_string(), |f| f.manifest.name.clone());
+            self.outbox.push(HostEvent::Log {
+                plugin: plugin.to_string(),
+                level: Level::Warning,
+                text: tr!(
+                    "plugin-canvas-slow",
+                    plugin = name,
+                    ms = ms.to_string(),
+                    limit = canvas::SLOW_LIMIT_MS.to_string()
+                ),
+            });
+        }
+        r
+    }
+
+    /// Der Baum eines Arbeitsbereichs (`workspace-tree`, Frist: Oberfläche), geprüft wie
+    /// [`tree`](Self::tree).
+    pub fn workspace_tree(
+        &mut self,
+        plugin: &str,
+        workspace: &str,
+    ) -> Result<Vec<TreeNode>, PluginError> {
+        let i = self.workspace_target(plugin, workspace)?;
+        let nodes = self.invoke(i, Mode::Read, |inst| inst.workspace_tree(workspace))?;
+        if let Err(text) = check_tree(&nodes) {
+            self.outbox.push(HostEvent::Log {
+                plugin: plugin.to_string(),
+                level: Level::Warning,
+                text: text.clone(),
+            });
+            return Err(PluginError::Plugin(text));
+        }
+        Ok(nodes)
+    }
+
+    /// Meldet ein Ereignis eines Knotens im Baum eines Arbeitsbereichs (`on-workspace-tree`,
+    /// Frist: Oberfläche; Auswählen liest nur, wie [`tree_event`](Self::tree_event)).
+    pub fn workspace_tree_event(
+        &mut self,
+        plugin: &str,
+        workspace: &str,
+        node: &str,
+        e: TreeEvent,
+    ) {
+        if let Ok(i) = self.workspace_target(plugin, workspace) {
+            let mode = if e == TreeEvent::Select {
+                Mode::Read
+            } else {
+                Mode::Write
+            };
+            self.call_as(i, mode, |inst| inst.on_workspace_tree(workspace, node, e));
+        }
+    }
+
     /// Das Ergebnis des Datei-Dialogs ([`HostEvent::ChooseFile`]): `Some(griff)` für die gewählte
     /// Datei (das Programm vergibt den Griff und ordnet ihm die Datei zu), `None` für Abbrechen.
     /// Geht beim nächsten `poll` an das Plug-in; andere Generation oder unbekannte Anfrage: still
@@ -2135,6 +2262,7 @@ impl PluginHost {
                 }
                 slot.workspaces = registration.workspaces;
                 slot.texts = Some(texts);
+                slot.canvas = CanvasStats::default();
                 self.entries[i].state = EntryState::Running;
                 self.drain(i);
             }

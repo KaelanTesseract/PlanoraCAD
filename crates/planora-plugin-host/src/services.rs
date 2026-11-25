@@ -1,12 +1,14 @@
 //! Die Dienste des Programms für Plug-ins (Vertrag 0.2): Dokument-Abschnitt, gewählte Dateien,
-//! freigegebener Ordner und Modell lesen. Das Programm setzt [`HostServices`] um und übergibt es
-//! mit [`PluginHost::set_services`](crate::PluginHost::set_services); ohne Dienste antworten die
+//! freigegebener Ordner und Modell lesen; ab 0.3 die Zeichenfläche ([`HostServices::canvas`]).
+//! Das Programm setzt [`HostServices`] um und übergibt es mit
+//! [`PluginHost::set_services`](crate::PluginHost::set_services); ohne Dienste antworten die
 //! Aufrufe mit einem Fehler, und `fs-folder`/`model-read` gelten als nicht verfügbar.
 //!
 //! Der Host ruft die Dienste nur auf dem Oberflächen-Thread auf, synchron aus einem Aufruf des
 //! Plug-ins heraus (nie während `init` im Hintergrund). Vorher prüft er Rechte, Transaktion und
 //! Größen ([`MAX_BYTES`], Pfade); die Zeit in den Diensten zählt nicht zur Frist des Plug-ins.
 
+use crate::canvas::CanvasCall;
 use crate::manifest::Right;
 use crate::runtime::{Profile, Section, SketchInfo, TreeNode};
 use planora_i18n::tr;
@@ -94,6 +96,13 @@ pub trait HostServices: Send {
     }
     /// Die Profile einer Skizze des aktiven Dokuments.
     fn model_profiles(&mut self, _plugin: &str, _sketch: u64) -> Result<Vec<Profile>, String> {
+        Err(unavailable())
+    }
+
+    /// Ein Aufruf an die Zeichenfläche (Vertrag 0.3). Der Host hat die Bytes gelesen und den
+    /// Arbeitsbereich gegen die Anmeldung des Plug-ins geprüft; erlaubt auch in Lese-Aufrufen
+    /// (die Fläche ist ein Zwischenspeicher, kein Dokument).
+    fn canvas(&mut self, _plugin: &str, _call: CanvasCall) -> Result<(), String> {
         Err(unavailable())
     }
 }

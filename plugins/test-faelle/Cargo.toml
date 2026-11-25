@@ -10,3 +10,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wit-bindgen.workspace = true
+planora-plugin-api.workspace = true

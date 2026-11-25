@@ -3,9 +3,9 @@
 //! wasmtime hebt Argumente sonst vollständig in Programmwerte (`String`, `Vec<…>`), bevor der Host
 //! Anzahl und Länge prüfen kann; viele Einträge auf denselben Text im Plug-in werden dabei jeder
 //! für sich kopiert. Die Aufrufe mit Listen und Texten (`log.write`, `ui.*`, `document.set` und
-//! `.begin`, `files.write`, `folder.*`, `net.get`) nehmen deshalb die rohen Gegenstücke
-//! ([`WasmStr`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt und gemessen
-//! wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt.
+//! `.begin`, `files.write`, `folder.*`, `net.get`, ab 0.3 `canvas.*`) nehmen deshalb die rohen
+//! Gegenstücke ([`WasmStr`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt
+//! und gemessen wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt.
 //!
 //! Die Typen passen auf beide Fassungen des Vertrags (wasmtime prüft nach Feldnamen und Form);
 //! nur die Feldart unterscheidet sich (0.3 kennt `preview`).
@@ -14,8 +14,10 @@
 //! [`Begrenzt`].
 
 use crate::bindings::v0_3::planora::plugin::types::{PickKind, Unit};
+use crate::canvas::MAX_LAYERS;
 use crate::runtime::{
-    Column, Dialog, Field, FieldKind, FileFilter, NumberField, OptionItem, Row, Section,
+    Column, Dialog, Field, FieldKind, FileFilter, LayerColor, LayerInfo, NumberField, OptionItem,
+    Row, Section,
 };
 use crate::services::MAX_BYTES;
 use crate::{
@@ -193,6 +195,19 @@ pub struct RawFilter {
     pub extensions: WasmList<WasmStr>,
 }
 
+/// `layer-info` roh (Vertrag 0.3).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawLayer {
+    pub id: WasmStr,
+    #[component(name = "label-key")]
+    pub label_key: WasmStr,
+    pub order: i32,
+    pub visible: bool,
+    pub selectable: bool,
+    pub color: LayerColor,
+}
+
 /// `section` roh.
 #[derive(ComponentType, Lift)]
 #[component(record)]
@@ -327,6 +342,39 @@ pub fn section<S: AsContextMut>(store: &mut S, s: &RawSection) -> Result<Section
         schema: s.schema,
         bytes: bytes(store, &s.bytes, MAX_BYTES)?,
     })
+}
+
+/// Hebt die Ebenen aus `canvas.set-layers`: höchstens [`MAX_LAYERS`], Kennung und Schlüssel je
+/// höchstens [`MAX_COMMAND_STRING`] Bytes – geprüft vor dem Kopieren.
+pub fn lift_layers<S: AsContextMut>(
+    store: &mut S,
+    layers: &WasmList<RawLayer>,
+) -> Result<Vec<LayerInfo>, String> {
+    if layers.len() > MAX_LAYERS {
+        return Err(tr!(
+            "plugin-canvas-too-many-layers",
+            max = MAX_LAYERS.to_string()
+        ));
+    }
+    let too_long = || {
+        tr!(
+            "plugin-command-string-too-long",
+            max = MAX_COMMAND_STRING.to_string()
+        )
+    };
+    let mut out = Vec::with_capacity(layers.len());
+    for i in 0..layers.len() {
+        let l = element(store, layers, i)?;
+        out.push(LayerInfo {
+            id: text(store, &l.id, MAX_COMMAND_STRING, &too_long)?,
+            label_key: text(store, &l.label_key, MAX_COMMAND_STRING, &too_long)?,
+            order: l.order,
+            visible: l.visible,
+            selectable: l.selectable,
+            color: l.color,
+        });
+    }
+    Ok(out)
 }
 
 /// Hebt einen Dialog: höchstens [`MAX_FIELDS`] Felder, [`MAX_OPTIONS`] Einträge,

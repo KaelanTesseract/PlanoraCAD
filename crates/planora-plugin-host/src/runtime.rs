@@ -18,11 +18,12 @@ use crate::bindings::v0_3::planora::plugin::{
     canvas, document, files, folder, i18n, log, model, net, rights, types, ui,
 };
 use crate::bindings::{v0_2, v0_3};
+use crate::canvas::{CanvasCall, MAX_LAYERS};
 use crate::compat::liste;
 use crate::manifest::Manifest;
 use crate::raw::{
     self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawDialog, RawFieldKind, RawFieldKind02, RawFilter,
-    RawKind, RawSection,
+    RawKind, RawLayer, RawSection,
 };
 use crate::rights::MAX_URL_LEN;
 use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
@@ -33,6 +34,7 @@ use crate::{
 };
 use bytes::Bytes;
 use planora_i18n::tr;
+use planora_plugin_api::draw::{self, DrawError, MAX_CALL_BYTES, MAX_WORKSPACE_ELEMENTS};
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,7 +47,9 @@ use tokio::io::AsyncWrite;
 pub use wasmtime::component::Component;
 use wasmtime::component::Resource;
 use wasmtime::component::{HasSelf, Linker, ResourceTable, WasmList, WasmStr};
-use wasmtime::{ResourceLimiter, Store, StoreContextMut, Trap, UpdateDeadline, format_err};
+use wasmtime::{
+    AsContext, ResourceLimiter, Store, StoreContextMut, Trap, UpdateDeadline, format_err,
+};
 use wasmtime_wasi::cli::{IsTerminal, StdoutStream};
 use wasmtime_wasi::clocks::{HostMonotonicClock, HostWallClock};
 use wasmtime_wasi::p2::{DynPollable, OutputStream, Pollable, StreamError, subscribe};
@@ -253,6 +257,13 @@ pub trait HostCalls: Send {
     }
     /// `model.profiles`.
     fn model_profiles(&mut self, _sketch: u64) -> Result<Vec<Profile>, String> {
+        Err(unavailable())
+    }
+
+    // Vertrag 0.3.
+
+    /// Ein Aufruf an die Zeichenfläche, Bytes schon gelesen (`canvas.*`).
+    fn canvas(&mut self, _call: CanvasCall) -> Result<(), String> {
         Err(unavailable())
     }
 }
@@ -564,6 +575,80 @@ impl State {
         self.deadline = now + TICK * kind.ticks() as u32;
         self.hard_deadline = now + kind.max_wall();
     }
+
+    /// Reicht einen Aufruf an die Zeichenfläche weiter (die Zeit zählt nicht zur Frist).
+    fn canvas(&mut self, call: CanvasCall) -> Result<(), String> {
+        self.dienst(|h| h.canvas(call))
+    }
+
+    /// Der Hinweis am Zeiger, jetzt in der Sprache des Plug-ins übersetzt (wie `document.begin`);
+    /// ein leerer Schlüssel nimmt den Hinweis weg, ein unbekannter erscheint als Schlüssel.
+    fn cursor_hint(&mut self, text_key: &str) {
+        let text = (!text_key.is_empty()).then(|| {
+            self.texts
+                .lookup(&self.language, text_key, &[])
+                .unwrap_or_else(|| text_key.to_string())
+        });
+        let _ = self.canvas(CanvasCall::SetCursorHint { text });
+    }
+}
+
+/// Der Fehler zu ungültigen Zeichendaten (`plugin-canvas-bad-bytes`).
+fn zeichendaten(e: DrawError) -> String {
+    tr!("plugin-canvas-bad-bytes", error = e.to_string())
+}
+
+/// Liest Zeichendaten (Elemente, Kennungen oder Punkte) mit `lesen`; vorher die Länge gegen
+/// [`MAX_CALL_BYTES`].
+fn zeichenbytes<T>(
+    bytes: &[u8],
+    lesen: impl FnOnce(&[u8], usize) -> Result<T, DrawError>,
+) -> Result<T, String> {
+    if bytes.len() > MAX_CALL_BYTES {
+        return Err(zeichendaten(DrawError::TooLarge {
+            len: bytes.len(),
+            max: MAX_CALL_BYTES,
+        }));
+    }
+    lesen(bytes, MAX_WORKSPACE_ELEMENTS).map_err(zeichendaten)
+}
+
+/// Prüft die Rasterweite: endlich und größer als 0.
+fn rasterweite(spacing: f64) -> Result<f64, String> {
+    if spacing.is_finite() && spacing > 0.0 {
+        Ok(spacing)
+    } else {
+        Err(tr!("plugin-canvas-bad-grid"))
+    }
+}
+
+/// Prüft die Ebenen (höchstens [`MAX_LAYERS`], Texte höchstens [`MAX_COMMAND_STRING`] Bytes).
+fn ebenen(layers: Vec<LayerInfo>) -> Result<Vec<LayerInfo>, String> {
+    if layers.len() > MAX_LAYERS {
+        return Err(zu_viele_ebenen());
+    }
+    if layers
+        .iter()
+        .any(|l| l.id.len() > MAX_COMMAND_STRING || l.label_key.len() > MAX_COMMAND_STRING)
+    {
+        return Err(zu_lang());
+    }
+    Ok(layers)
+}
+
+fn zu_viele_ebenen() -> String {
+    tr!(
+        "plugin-canvas-too-many-layers",
+        max = MAX_LAYERS.to_string()
+    )
+}
+
+/// „Zeichenkette zu lang“ (höchstens [`MAX_COMMAND_STRING`] Bytes).
+fn zu_lang() -> String {
+    tr!(
+        "plugin-command-string-too-long",
+        max = MAX_COMMAND_STRING.to_string()
+    )
 }
 
 impl types::Host for State {}
@@ -680,62 +765,89 @@ impl net::Host for State {
     }
 }
 
-// Zeichenfläche (0.3): noch ohne Umsetzung; alle Aufrufe melden „nicht verfügbar“ bzw. wirken
-// nicht. Plug-ins Etappe 3 Task 5 schließt sie an.
+// Zeichenfläche (0.3). Diese Fassungen mit fertig gehobenen Werten überschreibt
+// `canvas_roh_binden` mit rohen, die vor dem Kopieren prüfen; sie rechnen gleich.
 impl canvas::Host for State {
     fn upsert(
         &mut self,
-        _workspace: String,
-        _layer: String,
-        _elements: Vec<u8>,
+        workspace: String,
+        layer: String,
+        elements: Vec<u8>,
     ) -> Result<(), String> {
-        Err(unavailable())
+        let elements = zeichenbytes(&elements, draw::read_elements)?;
+        self.canvas(CanvasCall::Upsert {
+            workspace,
+            layer,
+            elements,
+        })
     }
 
-    fn remove(&mut self, _workspace: String, _layer: String, _ids: Vec<u8>) -> Result<(), String> {
-        Err(unavailable())
+    fn remove(&mut self, workspace: String, layer: String, ids: Vec<u8>) -> Result<(), String> {
+        let ids = zeichenbytes(&ids, draw::read_ids)?;
+        self.canvas(CanvasCall::Remove {
+            workspace,
+            layer,
+            ids,
+        })
     }
 
-    fn clear_layer(&mut self, _workspace: String, _layer: String) -> Result<(), String> {
-        Err(unavailable())
+    fn clear_layer(&mut self, workspace: String, layer: String) -> Result<(), String> {
+        self.canvas(CanvasCall::ClearLayer { workspace, layer })
     }
 
-    fn set_layers(&mut self, _workspace: String, _layers: Vec<LayerInfo>) -> Result<(), String> {
-        Err(unavailable())
+    fn set_layers(&mut self, workspace: String, layers: Vec<LayerInfo>) -> Result<(), String> {
+        let layers = ebenen(layers)?;
+        self.canvas(CanvasCall::SetLayers { workspace, layers })
     }
 
     fn set_snap_points(
         &mut self,
-        _workspace: String,
-        _layer: String,
-        _points: Vec<u8>,
+        workspace: String,
+        layer: String,
+        points: Vec<u8>,
     ) -> Result<(), String> {
-        Err(unavailable())
+        let points = zeichenbytes(&points, draw::read_points)?;
+        self.canvas(CanvasCall::SetSnapPoints {
+            workspace,
+            layer,
+            points,
+        })
     }
 
-    fn set_drag_layer(&mut self, _workspace: String, _ids: Vec<u8>) -> Result<(), String> {
-        Err(unavailable())
+    fn set_drag_layer(&mut self, workspace: String, ids: Vec<u8>) -> Result<(), String> {
+        let ids = zeichenbytes(&ids, draw::read_ids)?;
+        self.canvas(CanvasCall::SetDragLayer { workspace, ids })
     }
 
-    fn set_selection(&mut self, _workspace: String, _ids: Vec<u8>) -> Result<(), String> {
-        Err(unavailable())
+    fn set_selection(&mut self, workspace: String, ids: Vec<u8>) -> Result<(), String> {
+        let ids = zeichenbytes(&ids, draw::read_ids)?;
+        self.canvas(CanvasCall::SetSelection { workspace, ids })
     }
 
-    fn set_cursor_hint(&mut self, _text_key: String) {}
-
-    fn fit_view(&mut self, _workspace: String) {}
-
-    fn set_grid(&mut self, _workspace: String, _spacing: f64) -> Result<(), String> {
-        Err(unavailable())
+    fn set_cursor_hint(&mut self, text_key: String) {
+        self.cursor_hint(&text_key);
     }
 
-    fn want_hover(&mut self, _workspace: String, _on: bool) {}
-
-    fn begin_tool(&mut self, _workspace: String) -> Result<(), String> {
-        Err(unavailable())
+    fn fit_view(&mut self, workspace: String) {
+        let _ = self.canvas(CanvasCall::FitView { workspace });
     }
 
-    fn end_tool(&mut self, _workspace: String) {}
+    fn set_grid(&mut self, workspace: String, spacing: f64) -> Result<(), String> {
+        let spacing = rasterweite(spacing)?;
+        self.canvas(CanvasCall::SetGrid { workspace, spacing })
+    }
+
+    fn want_hover(&mut self, workspace: String, on: bool) {
+        let _ = self.canvas(CanvasCall::WantHover { workspace, on });
+    }
+
+    fn begin_tool(&mut self, workspace: String) -> Result<(), String> {
+        self.canvas(CanvasCall::BeginTool { workspace })
+    }
+
+    fn end_tool(&mut self, workspace: String) {
+        let _ = self.canvas(CanvasCall::EndTool { workspace });
+    }
 }
 
 // Vertrag 0.2: dieselben Dienste, die Werte über `compat` gewandelt.
@@ -977,6 +1089,7 @@ impl Engine {
             ApiVersion::V0_3 => {
                 v0_3::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
                     .and_then(|()| roh_binden::<RawFieldKind>(&mut linker, "0.3.0"))
+                    .and_then(|()| canvas_roh_binden(&mut linker))
             }
         }
         .map_err(setup)?;
@@ -1097,6 +1210,7 @@ fn pfad(s: &mut StoreContextMut<'_, State>, rel: &WasmStr) -> Result<String, Str
 /// `ui.open-dialog`, `ui.close-dialog`, `ui.choose-file`, `document.begin`, `document.set`,
 /// `files.write`, `folder.list`, `folder.read`, `folder.write` und `net.get`. Danach rufen sie
 /// dieselben Dienste wie die übrigen (`State` als 0.3-Host). `K` ist die Feldart der Fassung.
+/// Die Zeichenfläche (nur 0.3) bindet [`canvas_roh_binden`].
 fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime::Result<()> {
     let name = |i: &str| format!("planora:plugin/{i}@{version}");
     linker.allow_shadowing(true);
@@ -1239,6 +1353,180 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
             },
         )?;
     }
+    linker.allow_shadowing(false);
+    Ok(())
+}
+
+/// Ein Arbeitsbereich eines Canvas-Aufrufs, höchstens [`MAX_COMMAND_STRING`] Bytes (so lang ist
+/// höchstens ein angemeldeter); ein längerer ist unbekannt, ohne kopiert zu werden.
+fn bereich(s: &mut StoreContextMut<'_, State>, w: &WasmStr) -> Result<String, String> {
+    // Leer heißt hier: zu lang (ungültige Daten melden sich mit eigenem Text).
+    raw::text(s, w, MAX_COMMAND_STRING, &String::new).map_err(|e| {
+        if e.is_empty() {
+            tr!(
+                "plugin-canvas-unknown-workspace",
+                workspace = raw::text_clipped(s, w, 64)
+            )
+        } else {
+            e
+        }
+    })
+}
+
+/// Eine Ebene oder ein Textschlüssel eines Canvas-Aufrufs, höchstens [`MAX_COMMAND_STRING`] Bytes.
+fn kennung(s: &mut StoreContextMut<'_, State>, t: &WasmStr) -> Result<String, String> {
+    raw::text(s, t, MAX_COMMAND_STRING, &zu_lang)
+}
+
+/// Liest Zeichendaten direkt im Speicher des Plug-ins, ohne die Bytes zu kopieren (die Länge prüft
+/// [`zeichenbytes`] vor dem Lesen gegen [`MAX_CALL_BYTES`]).
+fn roh_zeichen<T>(
+    s: &StoreContextMut<'_, State>,
+    bytes: &WasmList<u8>,
+    lesen: impl FnOnce(&[u8], usize) -> Result<T, DrawError>,
+) -> Result<T, String> {
+    zeichenbytes(bytes.as_le_slice(s.as_context()), lesen)
+}
+
+/// Ersetzt die Aufrufe von `canvas` (Vertrag 0.3) durch rohe Fassungen: Texte höchstens
+/// [`MAX_COMMAND_STRING`] Bytes, Bytes höchstens [`MAX_CALL_BYTES`] und direkt im Speicher des
+/// Plug-ins gelesen, Ebenen höchstens [`MAX_LAYERS`] – alles vor dem Kopieren geprüft.
+fn canvas_roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    type S<'a> = StoreContextMut<'a, State>;
+    linker.allow_shadowing(true);
+    let mut i = linker.instance("planora:plugin/canvas@0.3.0")?;
+    i.func_wrap(
+        "upsert",
+        |mut s: S<'_>, (w, l, bytes): (WasmStr, WasmStr, WasmList<u8>)| {
+            let mut r = || {
+                let workspace = bereich(&mut s, &w)?;
+                let layer = kennung(&mut s, &l)?;
+                let elements = roh_zeichen(&s, &bytes, draw::read_elements)?;
+                s.data_mut().canvas(CanvasCall::Upsert {
+                    workspace,
+                    layer,
+                    elements,
+                })
+            };
+            Ok((r(),))
+        },
+    )?;
+    i.func_wrap(
+        "remove",
+        |mut s: S<'_>, (w, l, bytes): (WasmStr, WasmStr, WasmList<u8>)| {
+            let mut r = || {
+                let workspace = bereich(&mut s, &w)?;
+                let layer = kennung(&mut s, &l)?;
+                let ids = roh_zeichen(&s, &bytes, draw::read_ids)?;
+                s.data_mut().canvas(CanvasCall::Remove {
+                    workspace,
+                    layer,
+                    ids,
+                })
+            };
+            Ok((r(),))
+        },
+    )?;
+    i.func_wrap("clear-layer", |mut s: S<'_>, (w, l): (WasmStr, WasmStr)| {
+        let mut r = || {
+            let workspace = bereich(&mut s, &w)?;
+            let layer = kennung(&mut s, &l)?;
+            s.data_mut()
+                .canvas(CanvasCall::ClearLayer { workspace, layer })
+        };
+        Ok((r(),))
+    })?;
+    i.func_wrap(
+        "set-layers",
+        |mut s: S<'_>, (w, layers): (WasmStr, WasmList<RawLayer>)| {
+            let mut r = || {
+                let workspace = bereich(&mut s, &w)?;
+                let layers = raw::lift_layers(&mut s, &layers)?;
+                s.data_mut()
+                    .canvas(CanvasCall::SetLayers { workspace, layers })
+            };
+            Ok((r(),))
+        },
+    )?;
+    i.func_wrap(
+        "set-snap-points",
+        |mut s: S<'_>, (w, l, bytes): (WasmStr, WasmStr, WasmList<u8>)| {
+            let mut r = || {
+                let workspace = bereich(&mut s, &w)?;
+                let layer = kennung(&mut s, &l)?;
+                let points = roh_zeichen(&s, &bytes, draw::read_points)?;
+                s.data_mut().canvas(CanvasCall::SetSnapPoints {
+                    workspace,
+                    layer,
+                    points,
+                })
+            };
+            Ok((r(),))
+        },
+    )?;
+    i.func_wrap(
+        "set-drag-layer",
+        |mut s: S<'_>, (w, bytes): (WasmStr, WasmList<u8>)| {
+            let mut r = || {
+                let workspace = bereich(&mut s, &w)?;
+                let ids = roh_zeichen(&s, &bytes, draw::read_ids)?;
+                s.data_mut()
+                    .canvas(CanvasCall::SetDragLayer { workspace, ids })
+            };
+            Ok((r(),))
+        },
+    )?;
+    i.func_wrap(
+        "set-selection",
+        |mut s: S<'_>, (w, bytes): (WasmStr, WasmList<u8>)| {
+            let mut r = || {
+                let workspace = bereich(&mut s, &w)?;
+                let ids = roh_zeichen(&s, &bytes, draw::read_ids)?;
+                s.data_mut()
+                    .canvas(CanvasCall::SetSelection { workspace, ids })
+            };
+            Ok((r(),))
+        },
+    )?;
+    i.func_wrap("set-cursor-hint", |mut s: S<'_>, (key,): (WasmStr,)| {
+        // Ein längerer Schlüssel hat keine Übersetzung: ohne Wirkung.
+        if let Ok(key) = kennung(&mut s, &key) {
+            s.data_mut().cursor_hint(&key);
+        }
+        Ok(())
+    })?;
+    i.func_wrap("fit-view", |mut s: S<'_>, (w,): (WasmStr,)| {
+        if let Ok(workspace) = bereich(&mut s, &w) {
+            let _ = s.data_mut().canvas(CanvasCall::FitView { workspace });
+        }
+        Ok(())
+    })?;
+    i.func_wrap("set-grid", |mut s: S<'_>, (w, spacing): (WasmStr, f64)| {
+        let mut r = || {
+            let workspace = bereich(&mut s, &w)?;
+            let spacing = rasterweite(spacing)?;
+            s.data_mut()
+                .canvas(CanvasCall::SetGrid { workspace, spacing })
+        };
+        Ok((r(),))
+    })?;
+    i.func_wrap("want-hover", |mut s: S<'_>, (w, on): (WasmStr, bool)| {
+        if let Ok(workspace) = bereich(&mut s, &w) {
+            let _ = s.data_mut().canvas(CanvasCall::WantHover { workspace, on });
+        }
+        Ok(())
+    })?;
+    i.func_wrap("begin-tool", |mut s: S<'_>, (w,): (WasmStr,)| {
+        let r = bereich(&mut s, &w)
+            .and_then(|workspace| s.data_mut().canvas(CanvasCall::BeginTool { workspace }));
+        Ok((r,))
+    })?;
+    i.func_wrap("end-tool", |mut s: S<'_>, (w,): (WasmStr,)| {
+        if let Ok(workspace) = bereich(&mut s, &w) {
+            let _ = s.data_mut().canvas(CanvasCall::EndTool { workspace });
+        }
+        Ok(())
+    })?;
     linker.allow_shadowing(false);
     Ok(())
 }

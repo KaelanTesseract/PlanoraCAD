@@ -2,12 +2,18 @@
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.3; die Zeichenfläche ist noch nicht belegt.
+//! Vertrag 0.3.
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
 //! und die Sprache `x-riesen` in `init`). Sie kosten das Plug-in kaum Speicher: viele Einträge
 //! teilen sich einen Text, der nie freigegeben wird.
+//!
+//! Die Zeichenfläche des Arbeitsbereichs `pruef` (Befehle `fl-…`): Zeichnen, kaputte Bytes,
+//! fremder Arbeitsbereich, ein Kopf mit 10 Mio. Elementen, endlose und langsame Ereignisse, ein
+//! Werkzeug mit Vorschau und einem Schritt beim zweiten Klick und ein Absturz mitten in einer
+//! Transaktion. Ohne Werkzeug zeichnet `pointer-down` ein Echo am Zeiger; `workspace-tree` zeigt
+//! einen Knoten je gezeichnetem Element.
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -20,12 +26,14 @@ wit_bindgen::generate!({
 
 use planora::plugin::types::{
     Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level,
-    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, ToolbarGroup, Unit, Workspace,
+    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, ToolEnd, ToolbarGroup, Unit,
+    Workspace,
 };
-use planora::plugin::{document, files, folder, model, net, rights, ui};
+use planora::plugin::{canvas, document, files, folder, model, net, rights, ui};
+use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units, Writer};
 use std::mem::ManuallyDrop;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
@@ -73,8 +81,33 @@ const BEFEHLE: [&str; 41] = [
     "riesenfehler",
 ];
 
-/// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3).
+/// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3), alle auf der Werkzeugleiste.
 const PRUEF_BEFEHLE: [&str; 2] = ["fl-werkzeug", "fl-zeichnen"];
+/// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
+/// Zeichenfläche).
+const PRUEF_FAELLE: [&str; 6] = [
+    "fl-kaputt",
+    "fl-fremd",
+    "fl-zehn-mio",
+    "fl-endlos-an",
+    "fl-langsam-an",
+    "fl-fehler-an",
+];
+
+/// `fl-endlos-an` lief: `on-canvas` kehrt nie zurück.
+static FL_ENDLOS: AtomicBool = AtomicBool::new(false);
+/// `fl-langsam-an` lief: `on-canvas` rechnet je Ereignis 10 ms.
+static FL_LANGSAM: AtomicBool = AtomicBool::new(false);
+/// `fl-fehler-an` lief: das nächste `pointer-down` öffnet eine Transaktion und stürzt ab.
+static FL_FEHLER: AtomicBool = AtomicBool::new(false);
+/// Klicks des laufenden Werkzeugs `fl-werkzeug` (0: kein Werkzeug, 1: läuft, 2: erster Punkt).
+static FL_WERKZEUG: AtomicU32 = AtomicU32::new(0);
+/// Erster Punkt des Werkzeugs (x, y als Bits).
+static FL_START: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Nächste Kennung eines Elements.
+static FL_ID: AtomicU64 = AtomicU64::new(1);
+/// Die Kennungen der gezeichneten Elemente (ein Knoten je Element in `workspace-tree`).
+static FL_ELEMENTE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
 static DAUERLAST: AtomicBool = AtomicBool::new(false);
@@ -133,6 +166,100 @@ static DIENST_LAST: AtomicBool = AtomicBool::new(false);
 static SPEICHERN: AtomicBool = AtomicBool::new(false);
 
 /// Ergebnis eines Ordner-Aufrufs als kurzer Text: `ok` oder der Fehler.
+/// Eine Linie mit neuer Kennung (gemerkt für `workspace-tree`).
+fn linie(a: [f64; 2], b: [f64; 2]) -> Element {
+    let id = FL_ID.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut ids) = FL_ELEMENTE.lock() {
+        ids.push(id);
+    }
+    Element {
+        id,
+        style: Style {
+            color: Color::Role(ColorRole::Foreground),
+            width: 1.0,
+            width_units: Units::Screen,
+            dashed: false,
+            fill: None,
+        },
+        geometry: Geometry::Line { a, b },
+    }
+}
+
+/// Elemente als Bytes.
+fn bytes(elemente: &[Element]) -> Vec<u8> {
+    Writer::from(elemente).finish()
+}
+
+/// Ein Kopf mit 10 Mio. Elementen und zusammen 16 MiB Bytes (sonst Nullen).
+fn zehn_mio() -> Vec<u8> {
+    let mut b = vec![0u8; 16 << 20];
+    b[..2].copy_from_slice(b"PD");
+    b[2..4].copy_from_slice(&1u16.to_le_bytes());
+    b[4..8].copy_from_slice(&10_000_000u32.to_le_bytes());
+    b
+}
+
+/// Ein Befehl der Zeichenfläche.
+fn flaeche(id: &str) -> Result<(), String> {
+    match id {
+        "fl-zeichnen" => {
+            let e = [
+                linie([0.0, 0.0], [10.0, 0.0]),
+                linie([10.0, 0.0], [10.0, 10.0]),
+                linie([10.0, 10.0], [0.0, 0.0]),
+            ];
+            canvas::upsert("pruef", "a", &bytes(&e))
+        }
+        "fl-kaputt" => canvas::upsert("pruef", "a", b"kaputt"),
+        "fl-fremd" => canvas::upsert("fremd", "a", &bytes(&[linie([0.0, 0.0], [1.0, 1.0])])),
+        "fl-zehn-mio" => canvas::upsert("pruef", "a", &zehn_mio()),
+        "fl-endlos-an" => {
+            FL_ENDLOS.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        "fl-langsam-an" => {
+            FL_LANGSAM.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        "fl-fehler-an" => {
+            FL_FEHLER.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        "fl-werkzeug" => {
+            canvas::begin_tool("pruef")?;
+            FL_WERKZEUG.store(1, Ordering::Relaxed);
+            Ok(())
+        }
+        _ => Err(format!("unbekannter Befehl: {id}")),
+    }
+}
+
+/// Ein Klick des Werkzeugs: der erste setzt den Anfang (Vorschau), der zweite übernimmt die Linie
+/// als einen Schritt und beendet das Werkzeug.
+fn werkzeug_klick(ws: &str, pos: [f64; 2]) -> Result<(), String> {
+    if FL_WERKZEUG.load(Ordering::Relaxed) == 1 {
+        FL_START[0].store(pos[0].to_bits(), Ordering::Relaxed);
+        FL_START[1].store(pos[1].to_bits(), Ordering::Relaxed);
+        FL_WERKZEUG.store(2, Ordering::Relaxed);
+        return canvas::upsert(ws, "vorschau", &bytes(&[linie(pos, pos)]));
+    }
+    document::begin("linie")?;
+    document::set(&abschnitt("linie"))?;
+    document::commit()?;
+    FL_WERKZEUG.store(0, Ordering::Relaxed);
+    canvas::clear_layer(ws, "vorschau")?;
+    canvas::end_tool(ws);
+    Ok(())
+}
+
+/// Der Anfang des Werkzeugs.
+fn werkzeug_start() -> [f64; 2] {
+    [
+        f64::from_bits(FL_START[0].load(Ordering::Relaxed)),
+        f64::from_bits(FL_START[1].load(Ordering::Relaxed)),
+    ]
+}
+
 fn kurz<T>(r: Result<T, String>) -> String {
     match r {
         Ok(_) => "ok".into(),
@@ -334,7 +461,7 @@ impl Guest for Faelle {
                     shortcut: None,
                     workspace: None,
                 })
-                .chain(PRUEF_BEFEHLE.iter().map(|id| Command {
+                .chain(PRUEF_BEFEHLE.iter().chain(&PRUEF_FAELLE).map(|id| Command {
                     id: (*id).into(),
                     label_key: format!("{id}-befehl"),
                     icon: None,
@@ -603,8 +730,7 @@ impl Guest for Faelle {
                 );
                 Ok(())
             }
-            // Nur zum Anmelden da (Arbeitsbereich `pruef`).
-            "fl-werkzeug" | "fl-zeichnen" => Ok(()),
+            fl if fl.starts_with("fl-") => flaeche(fl),
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
     }
@@ -802,15 +928,63 @@ impl Guest for Faelle {
 
     fn shutdown() {}
 
-    fn on_canvas(_workspace: String, _e: CanvasEvent) -> Result<(), String> {
-        Ok(())
+    fn on_canvas(workspace: String, e: CanvasEvent) -> Result<(), String> {
+        if FL_ENDLOS.load(Ordering::Relaxed) {
+            // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
+            let mut n: u64 = 0;
+            loop {
+                n = std::hint::black_box(n.wrapping_add(1));
+            }
+        }
+        if FL_LANGSAM.load(Ordering::Relaxed) {
+            rechnen(10);
+        }
+        let ws = workspace.as_str();
+        match e {
+            CanvasEvent::PointerDown(p) => {
+                let pos = [p.pos.0, p.pos.1];
+                if FL_FEHLER.swap(false, Ordering::Relaxed) {
+                    document::begin("fehler")?;
+                    document::set(&abschnitt("fehler"))?;
+                    panic!("Absturz mitten im Werkzeug");
+                }
+                if FL_WERKZEUG.load(Ordering::Relaxed) > 0 {
+                    return werkzeug_klick(ws, pos);
+                }
+                // Ohne Werkzeug: ein Echo am Zeiger.
+                canvas::upsert(
+                    ws,
+                    "echo",
+                    &bytes(&[linie(pos, [pos[0] + 1.0, pos[1] + 1.0])]),
+                )
+            }
+            CanvasEvent::PointerMove(p) if FL_WERKZEUG.load(Ordering::Relaxed) == 2 => {
+                let e = linie(werkzeug_start(), [p.pos.0, p.pos.1]);
+                canvas::upsert(ws, "vorschau", &bytes(&[e]))
+            }
+            CanvasEvent::ToolEnded(end) => {
+                FL_WERKZEUG.store(0, Ordering::Relaxed);
+                canvas::clear_layer(ws, "vorschau")?;
+                if end == ToolEnd::Cancelled {
+                    // Abgebrochen darf nichts übernommen werden: der Host lehnt ab.
+                    let _ = schreibversuch();
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn workspace_tree(_workspace: String) -> Vec<TreeNode> {
-        Vec::new()
+        let ids = FL_ELEMENTE.lock().map(|v| v.clone()).unwrap_or_default();
+        ids.iter()
+            .map(|id| knoten(&format!("e{id}"), None, &[]))
+            .collect()
     }
 
-    fn on_workspace_tree(_workspace: String, _node: String, _e: TreeEvent) {}
+    fn on_workspace_tree(_workspace: String, node: String, _e: TreeEvent) {
+        ui::message(Level::Info, &format!("knoten {node}"));
+    }
 }
 
 export!(Faelle);

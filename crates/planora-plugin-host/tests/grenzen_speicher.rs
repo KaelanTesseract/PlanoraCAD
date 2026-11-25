@@ -230,3 +230,18 @@ fn huge_registration_is_refused_before_copy() {
     });
     assert!(r.is_err() && s < REST, "{s}");
 }
+
+#[test]
+fn canvas_header_count_checked_before_alloc() {
+    let _g = NACHEINANDER.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut inst, _) = faelle_gestartet();
+    // Kopf mit 10 Mio. Elementen, 16 MiB Bytes: abgelehnt, bevor Platz für die Elemente entsteht.
+    let mut r = Ok(());
+    let s = spitze(|| r = inst.run_command("fl-zehn-mio"));
+    assert!(s < (16 << 20) + REST, "{s}");
+    // Ein Fehler für das Plug-in (die Anzahl passt nicht), kein Ausfall.
+    assert!(
+        matches!(&r, Err(PluginError::Plugin(t)) if t.contains("Zeichenbefehle")),
+        "{r:?}"
+    );
+}
