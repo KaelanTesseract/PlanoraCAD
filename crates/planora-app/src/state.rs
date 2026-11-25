@@ -274,6 +274,8 @@ pub struct AppState {
     /// Abgetastete Kurven und feste Mengen der fertigen Skizzen je Stand (Skizzen 12, Task 12b),
     /// damit nicht jedes Bild jede Kurve neu abtastet.
     pub finished_cache: crate::finished_cache::FinishedSketchCache,
+    /// Profile der fertigen Skizzen je Feature für die Auswahl von „Messen“ (Teilprojekt 10a).
+    pub measure_profiles: crate::measure_target::MeasureProfiles,
     /// Skizzenraster zeigen (Skizzenfeld, wie Fusions Skizzenpalette); Vorgabe an. Ohne Raster
     /// kein Raster-Fang. Den Stand führt [`crate::workspace::Workspace::sync_sketch_grid`].
     pub sketch_show_grid: bool,
@@ -628,8 +630,9 @@ fn sketch_label() -> String {
     tr!("state-sketch-label")
 }
 const PICK_EDGE_PX: f32 = 6.0;
-/// Fangweite für Eckpunkte bei der Punktwahl (Skizzen 6, „Ebene durch drei Punkte“).
-const PICK_VERTEX_PX: f32 = 8.0;
+/// Fangweite für Eckpunkte bei der Punktwahl (Skizzen 6, „Ebene durch drei Punkte“) und für
+/// die Fangpunkte von „Messen“.
+pub const PICK_VERTEX_PX: f32 = 8.0;
 
 /// Was [`AppState::pick_with`] finden darf (Skizzen 6). Ausgeschaltete Flächen verdecken
 /// trotzdem, was hinter ihnen liegt.
@@ -724,6 +727,16 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
     };
+    /// Alles, was „Messen“ wählt (Teilprojekt 10a): Ebenen, Ecken, Kanten, Flächen,
+    /// Skizzenpunkte und -kurven.
+    pub const MEASURE: PickFilter = PickFilter {
+        planes: true,
+        vertices: true,
+        edges: true,
+        faces: true,
+        sketch_points: true,
+        sketch_curves: true,
+    };
 }
 const BODY_GAP_MM: f64 = 10.0;
 /// Mindestgröße des Bereichs, auf den die Ansicht beim Öffnen einer Skizze eingepasst wird.
@@ -792,6 +805,7 @@ impl AppState {
             sketch_request: None,
             profile_cache: ProfileCache::default(),
             finished_cache: Default::default(),
+            measure_profiles: Default::default(),
             sketch_show_grid: true,
             sketch_snap_grid: true,
             sketch_grid_changed: false,
