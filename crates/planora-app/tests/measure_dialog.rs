@@ -1,0 +1,945 @@
+//! Messen (10a), Task 6: Fenster „Messen“, Menü „Prüfen“, Taste I und die Rechnung im
+//! Hintergrund. Echte Klicks und Tasten bei 1920 × 1080: teils mit der ganzen App (Menü, Taste,
+//! alte Version, Schließen, gemerkte Einstellungen), teils mit `Workspace`, Fenster und Ansicht in
+//! einem Bild (Klicks ins Modell).
+
+mod common;
+
+use eframe::App as _;
+use egui::epaint::Shape;
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+use planora_app::app::PlanoraApp;
+use planora_app::commands;
+use planora_app::icons::{self, Icon};
+use planora_app::keymap::Action;
+use planora_app::measure_dialog::{self, MeasureDialog};
+use planora_app::measure_target::MeasureTarget;
+use planora_app::state::AppState;
+use planora_app::viewport;
+use planora_app::workspace::Workspace;
+use planora_exchange::ExchangeMesh;
+use planora_math::DVec3;
+use planora_project::config::Config;
+use planora_project::library::Library;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const SCREEN: Rect = Rect {
+    min: pos2(0.0, 0.0),
+    max: pos2(1920.0, 1080.0),
+};
+const VIEW: glam::Vec2 = glam::Vec2::new(1920.0, 1080.0);
+
+struct Seen {
+    text: String,
+    rect: Rect,
+}
+
+fn texts(out: &egui::FullOutput) -> Vec<Seen> {
+    fn walk(shape: &Shape, v: &mut Vec<Seen>) {
+        match shape {
+            Shape::Vec(s) => s.iter().for_each(|x| walk(x, v)),
+            Shape::Text(t) => v.push(Seen {
+                text: t.galley.text().to_string(),
+                rect: Rect::from_min_size(t.pos, t.galley.size()),
+            }),
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, &mut v);
+    }
+    v
+}
+
+fn copied(out: &egui::FullOutput) -> Vec<String> {
+    out.platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn key(k: Key) -> Vec<Event> {
+    vec![Event::Key {
+        key: k,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]
+}
+
+fn temp_config(prefix: &str) -> std::path::PathBuf {
+    let cfg = common::temp_root(&format!("{prefix}-cfg"));
+    std::fs::create_dir_all(&cfg).unwrap();
+    cfg.join("config.json")
+}
+
+fn workspace(prefix: &str) -> Workspace {
+    let root = common::temp_root(prefix);
+    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    ws.config_path = temp_config(prefix);
+    ws
+}
+
+/// Würfel 10 bei x = 0 und x = 25 (Abstand der Deckflächen 15), dazu optional ein dritter bei
+/// x = 45. Jeder Schritt wird ein eigener Rückgängig-Schritt.
+fn cubes(ws: &mut Workspace, three: bool) {
+    let tab = ws.active_tab_mut();
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    tab.observe_history(false);
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    tab.observe_history(false);
+    let x = tab.state.bodies[1].bounds.0.x;
+    tab.state
+        .move_body(1, DVec3::new(25.0 - x, 0.0, 0.0))
+        .unwrap();
+    tab.observe_history(false);
+    if three {
+        tab.state.create_box(DVec3::splat(10.0)).unwrap();
+        tab.observe_history(false);
+        let x = tab.state.bodies[2].bounds.0.x;
+        tab.state
+            .move_body(2, DVec3::new(45.0 - x, 0.0, 0.0))
+            .unwrap();
+        tab.observe_history(false);
+    }
+    aim(&mut tab.state);
+}
+
+/// Kamera schräg von oben; die Würfel liegen links vom mittigen Fenster.
+fn aim(s: &mut AppState) {
+    s.camera = planora_render::OrbitCamera {
+        target: glam::Vec3::new(125.0, 5.0, 5.0),
+        distance: 160.0,
+        pitch: 1.0,
+        ..planora_render::OrbitCamera::default()
+    };
+    s.camera.set_viewport(VIEW.x, VIEW.y);
+}
+
+fn screen(s: &AppState, p: DVec3) -> Pos2 {
+    let v = s
+        .camera
+        .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
+        .expect("im Bild");
+    pos2(v.x, v.y)
+}
+
+/// Mitte der Deckfläche des Würfels bei `x0`.
+fn top(x0: f64) -> DVec3 {
+    DVec3::new(x0 + 5.0, 5.0, 10.0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fenster und Ansicht in einem Bild (ohne den Rest der App)
+// ---------------------------------------------------------------------------------------------
+
+struct Rig {
+    ctx: egui::Context,
+    ws: Workspace,
+    time: f64,
+}
+
+struct Frame {
+    seen: Vec<Seen>,
+    copied: Vec<String>,
+}
+
+impl Frame {
+    fn has(&self, text: &str) -> bool {
+        self.seen.iter().any(|s| s.text == text)
+    }
+
+    fn at(&self, text: &str) -> Pos2 {
+        self.seen
+            .iter()
+            .filter(|s| s.text == text)
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+            .map(|s| s.rect.center())
+            .unwrap_or_else(|| {
+                let all: Vec<&str> = self.seen.iter().map(|s| s.text.as_str()).collect();
+                panic!("„{text}“ nicht sichtbar: {all:?}")
+            })
+    }
+}
+
+impl Rig {
+    fn new(prefix: &str, three: bool) -> Rig {
+        let mut ws = workspace(prefix);
+        cubes(&mut ws, three);
+        Rig::with(ws)
+    }
+
+    fn with(mut ws: Workspace) -> Rig {
+        commands::run_action(&mut ws, Action::Measure);
+        assert!(ws.active_tab().measure_dialog.is_some(), "Fenster offen");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(planora_app::fonts::definitions());
+        Rig { ctx, ws, time: 0.0 }
+    }
+
+    fn state(&mut self) -> &mut AppState {
+        &mut self.ws.active_tab_mut().state
+    }
+
+    fn dialog(&self) -> &MeasureDialog {
+        self.ws
+            .active_tab()
+            .measure_dialog
+            .as_ref()
+            .expect("Fenster offen")
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Frame {
+        self.time += 0.05;
+        let raw = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            events,
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let ws = &mut self.ws;
+        let out = self.ctx.run_ui(raw, |ui| {
+            measure_dialog::show_in_ws(ui.ctx(), ws);
+            viewport::show_in(ui, &mut ws.active_tab_mut().state, None);
+        });
+        let f = Frame {
+            seen: texts(&out),
+            copied: copied(&out),
+        };
+        out.drop_without_applying_deltas();
+        f
+    }
+
+    fn click(&mut self, at: Pos2) -> Frame {
+        let ev = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![ev(true)]);
+        let f = self.frame(vec![ev(false)]);
+        self.frame(vec![]);
+        f
+    }
+
+    fn click_model(&mut self, p: DVec3) {
+        let at = screen(&self.ws.active_tab().state, p);
+        assert!(at.x < 700.0, "{at:?} nicht neben dem Fenster");
+        self.click(at);
+    }
+
+    /// Klick nahe `p` an einer Stelle, an der der Zeiger `want` trifft (die Vorschau eines
+    /// Netz-Körpers zeigt nur jedes n-te Dreieck; zwischen ihnen trifft der Zeiger nichts).
+    fn click_model_where(&mut self, p: DVec3, want: impl Fn(&MeasureTarget) -> bool) {
+        let c = screen(&self.ws.active_tab().state, p);
+        for dy in -6..=6 {
+            for dx in -6..=6 {
+                let at = c + vec2(dx as f32, dy as f32);
+                self.frame(vec![Event::PointerMoved(at)]);
+                let hover = self.state().measure_pick.and_then(|m| m.hover);
+                if hover.as_ref().is_some_and(&want) {
+                    self.click(at);
+                    return;
+                }
+            }
+        }
+        panic!("nichts Passendes nahe {c:?}");
+    }
+    fn click_text(&mut self, text: &str) -> Frame {
+        let at = self.frame(vec![]).at(text);
+        self.click(at)
+    }
+
+    /// Bilder, bis die Rechnung fertig ist.
+    fn settle(&mut self) -> Frame {
+        let start = Instant::now();
+        loop {
+            let f = self.frame(vec![]);
+            if !self.dialog().busy() {
+                return self.frame(vec![]);
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(120),
+                "rechnet zu lange"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            drop(f);
+        }
+    }
+
+    fn sel(&self) -> [Option<MeasureTarget>; 2] {
+        self.dialog().sel
+    }
+}
+
+fn mm(v: f64) -> String {
+    planora_app::measure_format::value_text(
+        v,
+        planora_app::measure_format::ValueKind::Length,
+        3,
+        None,
+    )
+}
+
+#[test]
+fn two_faces_give_the_distance_and_settings_change_the_text() {
+    let mut r = Rig::new("planora-messen-abstand", false);
+    r.click_model(top(0.0));
+    assert!(
+        matches!(r.sel()[0], Some(MeasureTarget::Face(_))),
+        "{:?}",
+        r.sel()
+    );
+    let f = r.settle();
+    assert!(f.has("100,000 mm²"), "Deckfläche");
+    assert!(f.has("40,000 mm"), "Randlänge");
+    r.click_model(top(25.0));
+    assert!(
+        matches!(r.sel()[1], Some(MeasureTarget::Face(_))),
+        "{:?}",
+        r.sel()
+    );
+    let f = r.settle();
+    assert!(f.has(&tr("measure-results")));
+    assert!(f.has("15,000 mm"), "Abstand");
+    // Genauigkeit 1
+    r.click_text("0,000");
+    let f = r.click_text("0,0");
+    drop(f);
+    let f = r.frame(vec![]);
+    assert_eq!(r.dialog().precision, 1);
+    assert!(f.has("15,0 mm"), "Abstand mit einer Stelle");
+    // zweite Einheit cm
+    r.click_text(&tr("measure-secondary-none"));
+    r.click_text("cm");
+    let f = r.frame(vec![]);
+    assert!(f.has("15,0 mm (1,5 cm)"), "zweite Einheit");
+    // gemerkt
+    let saved = Config::read_from(&r.ws.config_path).unwrap();
+    assert_eq!(saved.measure.precision, 1);
+    assert_eq!(saved.measure.secondary.as_deref(), Some("cm"));
+    assert_eq!(r.ws.config.measure.precision, 1);
+}
+
+#[test]
+fn third_click_replaces_selection_two_and_restart_clears_both() {
+    let mut r = Rig::new("planora-messen-dritter", true);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    let second = r.sel()[1];
+    r.click_model(top(45.0));
+    let sel = r.sel();
+    assert!(sel[0].is_some());
+    assert_ne!(sel[1], second, "Auswahl 2 ersetzt");
+    let f = r.settle();
+    assert!(f.has("35,000 mm"), "Abstand zum dritten Würfel");
+    // Klick auf das Feld „Auswahl 1“ macht es aktiv; der nächste Klick ersetzt Auswahl 1.
+    let field = r
+        .frame(vec![])
+        .seen
+        .iter()
+        .filter(|s| s.text == tr("measure-target-face"))
+        .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+        .map(|s| s.rect.center())
+        .expect("Feld Auswahl 1");
+    r.click(field);
+    assert_eq!(r.dialog().active, 0);
+    r.click_model(top(25.0));
+    assert_eq!(r.sel()[1], sel[1], "Auswahl 2 bleibt");
+    let f = r.settle();
+    assert!(f.has("10,000 mm"), "Würfel 2 zu Würfel 3");
+    // Auswahl neu
+    r.click_text(&tr("measure-restart"));
+    assert_eq!(r.sel(), [None, None]);
+    assert_eq!(r.dialog().active, 0);
+    let f = r.frame(vec![]);
+    assert_eq!(
+        f.seen
+            .iter()
+            .filter(|s| s.text == tr("measure-select"))
+            .count(),
+        2,
+        "beide Felder leer"
+    );
+}
+
+/// Ein Klick, und das Bild direkt danach, in dem das Fenster die neue Auswahl übernimmt.
+fn click_and_look(r: &mut Rig, p: DVec3) -> Frame {
+    let at = screen(&r.ws.active_tab().state, p);
+    let ev = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    r.frame(vec![Event::PointerMoved(at)]);
+    r.frame(vec![ev(true)]);
+    r.frame(vec![ev(false)]);
+    r.frame(vec![])
+}
+
+/// Eine neue Auswahl rechnet nur, was sich geändert hat: Die Werte von Auswahl 1 bleiben stehen,
+/// während Auswahl 2 rechnet, und das alte Paarergebnis bleibt bis zum neuen (mit „rechnet …“).
+#[test]
+fn values_stay_visible_while_the_next_selection_computes() {
+    let mut r = Rig::new("planora-messen-stehen", true);
+    r.ws.active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .set_job_delay(Duration::from_millis(300));
+    r.click_model(top(0.0));
+    r.settle();
+    let f = click_and_look(&mut r, top(25.0));
+    assert!(r.sel()[1].is_some(), "Auswahl 2 übernommen");
+    assert!(f.has("100,000 mm²"), "Werte von Auswahl 1 bleiben stehen");
+    let f = r.settle();
+    assert!(f.has("15,000 mm"), "Abstand");
+    let f = click_and_look(&mut r, top(45.0));
+    assert!(r.dialog().busy(), "rechnet das neue Paar");
+    assert!(f.has("100,000 mm²"), "Werte von Auswahl 1 bleiben stehen");
+    assert!(f.has(&tr("measure-results")));
+    assert!(f.has("15,000 mm"), "altes Paarergebnis bis zum neuen");
+    assert!(f.has(&tr("measure-computing")), "Hinweis „rechnet …“");
+    let f = r.settle();
+    assert!(f.has("35,000 mm"), "neues Paarergebnis");
+    assert!(!f.has("15,000 mm"));
+}
+
+#[test]
+fn clicking_a_value_copies_it_with_its_unit() {
+    let mut r = Rig::new("planora-messen-kopieren", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    let f = r.settle();
+    let at = f.at("15,000 mm");
+    let f = r.click(at);
+    let f2 = r.frame(vec![]);
+    let all: Vec<String> = f.copied.iter().chain(&f2.copied).cloned().collect();
+    assert!(
+        all.iter().any(|t| t == "15,000 mm"),
+        "Zwischenablage: {all:?}"
+    );
+    assert!(f2.has(&tr("measure-copied")), "Hinweis „Kopiert“");
+    // Mit zweiter Einheit wird nur der Hauptwert kopiert.
+    r.click_text(&tr("measure-secondary-none"));
+    r.click_text("cm");
+    let at = r.frame(vec![]).at("15,000 mm (1,500 cm)");
+    let f = r.click(at);
+    let f2 = r.frame(vec![]);
+    let all: Vec<String> = f.copied.iter().chain(&f2.copied).cloned().collect();
+    assert_eq!(all, vec!["15,000 mm".to_string()]);
+}
+
+#[test]
+fn xyz_global_shows_the_deltas() {
+    let mut r = Rig::new("planora-messen-xyz", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    let f = r.settle();
+    assert!(!f.has(&tr("measure-value-dx")));
+    r.click_text(&tr("measure-xyz-none"));
+    r.click_text(&tr("measure-xyz-global"));
+    let f = r.frame(vec![]);
+    assert!(f.has(&tr("measure-value-dx")), "ΔX");
+    assert!(f.has(&mm(15.0)), "ΔX = 15");
+    assert!(r.ws.config.measure.xyz == "global");
+}
+
+/// Lässt sich der Abstand nicht bestimmen (`MeasureError::Unsupported`, etwa ein Profil ohne
+/// Gebiet), steht die Abstandszeile mit „nicht messbar“ da, statt still zu fehlen.
+#[test]
+fn unsupported_distance_is_shown_as_not_measurable() {
+    let r = measure_dialog::compute_pair(
+        &planora_measure::Element::Point(DVec3::ZERO),
+        &planora_measure::Element::Profile {
+            loops: Vec::new(),
+            frame: planora_math::Frame::WORLD,
+        },
+        &|| false,
+    )
+    .expect("nicht abgebrochen");
+    let d = r
+        .pair
+        .iter()
+        .find(|v| v.id == measure_dialog::ValueId::Distance)
+        .expect("Abstandszeile");
+    assert!(!d.measurable(), "{d:?}");
+    assert!(r.closest.is_none());
+}
+
+/// Ein nicht messbarer Wert (NaN, etwa die Fläche einer Freiformfläche, die sich nicht zerlegen
+/// ließ) zeigt im Fenster „nicht messbar“.
+#[test]
+fn not_measurable_value_is_shown_in_the_window() {
+    let mut r = Rig::new("planora-messen-nan", false);
+    r.click_model(top(0.0));
+    let f = r.settle();
+    assert!(f.has("100,000 mm²"));
+    assert!(!f.has(&tr("measure-not-measurable")));
+    r.ws.active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .set_values(
+            0,
+            vec![measure_dialog::Value::new(
+                measure_dialog::ValueId::Area,
+                f64::NAN,
+            )],
+        );
+    let f = r.frame(vec![]);
+    assert!(f.has(&tr("measure-not-measurable")), "„nicht messbar“");
+    assert!(!f.has("100,000 mm²"));
+    assert!(f.has(&tr("measure-value-area")), "Zeile bleibt");
+}
+
+/// Das Testprotokoll der Aufträge wächst nicht ohne Grenze: nur die letzten 64.
+#[test]
+fn job_log_keeps_only_the_last_entries() {
+    let mut r = Rig::new("planora-messen-protokoll", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    r.settle();
+    let t = r.sel()[1].unwrap();
+    for _ in 0..100 {
+        let tab = r.ws.active_tab_mut();
+        tab.measure_dialog.as_mut().unwrap().choose(&tab.state, t);
+    }
+    r.settle();
+    let last = r.dialog().generation();
+    let start = Instant::now();
+    while !r.dialog().job_log().iter().any(|e| e.generation == last) {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "letzter Auftrag fehlt"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Verworfene Aufträge enden womöglich noch etwas später.
+    std::thread::sleep(Duration::from_millis(200));
+    let log = r.dialog().job_log();
+    assert!(log.len() <= 64, "{} Einträge", log.len());
+}
+
+/// Review-Schwerpunkt 3: Rückgängig entfernt Körper B, während die Rechnung läuft oder danach:
+/// nur Auswahl 2 wird leer, Auswahl 1 bleibt, nichts stürzt ab, und Messen hinterlässt keinen
+/// Schritt.
+#[test]
+fn selection_cleared_when_face_disappears() {
+    let mut ws = workspace("planora-messen-weg");
+    let tab = ws.active_tab_mut();
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    tab.observe_history(false);
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    tab.observe_history(false);
+    aim(&mut tab.state);
+    let b = tab.state.bodies[1].bounds.0.x;
+    let mut r = Rig::with(ws);
+    let steps = r.ws.active_tab().history().undo_len();
+    r.click_model(top(0.0));
+    r.click_model(top(b));
+    assert!(r.sel().iter().all(Option::is_some));
+    // Sofort Rückgängig (die Rechnung läuft womöglich noch).
+    commands::run_action(&mut r.ws, Action::Undo);
+    assert_eq!(r.state().bodies.len(), 1, "Körper B weg");
+    let f = r.settle();
+    let sel = r.sel();
+    assert!(matches!(sel[0], Some(MeasureTarget::Face(_))), "{sel:?}");
+    assert_eq!(sel[1], None, "Auswahl 2 leer");
+    assert!(f.has("100,000 mm²"), "Werte von Auswahl 1");
+    assert!(!f.has(&tr("measure-results")));
+    assert_eq!(r.ws.active_tab().history().undo_len(), steps - 1);
+    // Wiederholen bringt B zurück; die leere Auswahl bleibt leer, nichts geht kaputt.
+    commands::run_action(&mut r.ws, Action::Redo);
+    r.settle();
+    assert_eq!(r.sel()[1], None);
+    // B wieder da: neu wählbar, das Paar rechnet wieder.
+    r.click_model(top(b));
+    r.settle();
+    assert!(r.sel().iter().all(Option::is_some));
+}
+
+/// Die Körperindizes verschieben sich (Körper A gelöscht): Auswahl 1 auf A wird leer,
+/// Auswahl 2 auf B folgt ihrem Körper über seine Quelle auf den neuen Index.
+#[test]
+fn selection_follows_its_body_when_indices_shift() {
+    let mut r = Rig::new("planora-messen-index", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    let Some(MeasureTarget::Face(b)) = r.sel()[1] else {
+        panic!("{:?}", r.sel());
+    };
+    assert_eq!(b.body, 1);
+    r.settle();
+    r.state().delete_body(0).unwrap();
+    assert_eq!(r.state().bodies.len(), 1, "A gelöscht");
+    let f = r.settle();
+    let sel = r.sel();
+    assert_eq!(sel[0], None, "A fehlt: Auswahl 1 leer");
+    let Some(MeasureTarget::Face(moved)) = sel[1] else {
+        panic!("{sel:?}");
+    };
+    assert_eq!(moved.body, 0, "neuer Index");
+    assert_eq!(moved.face, b.face);
+    assert!(f.has("100,000 mm²"), "Werte von B");
+    assert_eq!(r.dialog().active, 0, "Feld 1 nimmt den nächsten Klick");
+}
+
+/// Beide Auswahlen verschwinden zugleich (etwa Rückgängig des Imports): Feld 1 wird wieder
+/// aktiv, der nächste Klick füllt Auswahl 1 (Handtest 2026-11-25).
+#[test]
+fn both_selections_vanishing_reactivates_field_one() {
+    let mut r = Rig::new("planora-messen-beide-weg", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    r.settle();
+    r.state().delete_body(1).unwrap();
+    r.state().delete_body(0).unwrap();
+    r.settle();
+    assert_eq!(r.sel(), [None, None], "beide leer");
+    assert_eq!(r.dialog().active, 0, "Feld 1 nimmt den nächsten Klick");
+}
+
+/// Ein gewählter Eckpunkt wird nach einer Feature-Änderung und nach Rückgängig neu gerechnet
+/// (Wert und Ort folgen dem Körper) und verschwindet mit seinem Körper (Spec §12.8).
+#[test]
+fn chosen_corner_follows_changes_and_undo_and_vanishes_with_its_body() {
+    let mut r = Rig::new("planora-messen-ecke", false);
+    // Eine sichtbare Ecke der Deckfläche des zweiten Würfels (x = 25..35).
+    let corners = [(25.0, 0.0), (35.0, 0.0), (25.0, 10.0), (35.0, 10.0)];
+    let corner = corners
+        .into_iter()
+        .map(|(x, y)| DVec3::new(x, y, 10.0))
+        .find(|&c| {
+            let at = screen(&r.ws.active_tab().state, c);
+            r.frame(vec![Event::PointerMoved(at)]);
+            matches!(
+                r.state().measure_pick.and_then(|m| m.hover),
+                Some(MeasureTarget::Point { at, .. }) if at.distance(c) < 1e-9
+            )
+        })
+        .expect("keine Ecke unter dem Zeiger");
+    r.click_model_where(
+        corner,
+        |t| matches!(t, MeasureTarget::Point { at, .. } if at.distance(corner) < 1e-9),
+    );
+    r.settle();
+    let chosen_at = |r: &Rig| match r.sel()[0] {
+        Some(MeasureTarget::Point { at, .. }) => at,
+        other => panic!("Ecke nicht mehr gewählt: {other:?}"),
+    };
+    let x_value = |r: &Rig| {
+        r.dialog().result.as_ref().unwrap().sel[0]
+            .iter()
+            .find(|v| v.id == measure_dialog::ValueId::X)
+            .unwrap()
+            .mm
+    };
+    // Feature-Änderung: das Verschieben des zweiten Würfels wird um 5 länger.
+    r.state().move_body(1, DVec3::new(5.0, 0.0, 0.0)).unwrap();
+    r.ws.active_tab_mut().observe_history(false);
+    let f = r.settle();
+    let moved = corner + DVec3::new(5.0, 0.0, 0.0);
+    assert!(
+        chosen_at(&r).distance(moved) < 1e-9,
+        "Ort folgt: {}",
+        chosen_at(&r)
+    );
+    assert!(
+        (x_value(&r) - moved.x).abs() < 1e-9,
+        "X folgt: {}",
+        x_value(&r)
+    );
+    assert!(f.has(&mm(moved.x)), "Wert im Fenster");
+    // Rückgängig: zurück an den alten Ort.
+    commands::run_action(&mut r.ws, Action::Undo);
+    r.settle();
+    assert!(
+        chosen_at(&r).distance(corner) < 1e-9,
+        "zurück: {}",
+        chosen_at(&r)
+    );
+    assert!((x_value(&r) - corner.x).abs() < 1e-9);
+    // Körper weg: die Ecke gibt es nicht mehr, die Auswahl ist leer.
+    r.state().delete_body(1).unwrap();
+    r.settle();
+    assert_eq!(r.sel()[0], None, "Ecke mit dem Körper verschwunden");
+}
+
+/// Review-Schwerpunkt 5: ein Netz-Körper mit 2 Mio. Dreiecken (die Ansicht zeigt nur eine
+/// Vorschau). Die Messung nutzt das volle Netz; eine neue Auswahl während der Rechnung bricht
+/// den alten Auftrag ab, das Ergebnis gehört zur neuen Auswahl.
+#[test]
+fn mesh_body_measure_uses_full_mesh_and_cancels() {
+    let mut ws = workspace("planora-messen-netz");
+    let n: u32 = 1000;
+    let mut positions = Vec::new();
+    for y in 0..=n {
+        for x in 0..=n {
+            positions.push([x as f32, y as f32, 0.0]);
+        }
+    }
+    let at = |x: u32, y: u32| y * (n + 1) + x;
+    let mut indices = Vec::new();
+    for y in 0..n {
+        for x in 0..n {
+            indices.extend([at(x, y), at(x + 1, y), at(x + 1, y + 1)]);
+            indices.extend([at(x, y), at(x + 1, y + 1), at(x, y + 1)]);
+        }
+    }
+    assert_eq!(indices.len() / 3, 2_000_000);
+    let tab = ws.active_tab_mut();
+    tab.state.display_triangles = 1_000_000;
+    // 1000 Einheiten zu je 0,01 mm: Platte 10 × 10 mm in z = 0.
+    tab.state
+        .import_mesh(
+            "Platte",
+            Arc::new(ExchangeMesh { positions, indices }),
+            0.01,
+        )
+        .unwrap();
+    assert!(tab.state.bodies[0].preview, "Vorschau an");
+    assert_eq!(tab.state.bodies[0].mesh.indices.len() / 3, 1_000_000);
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    // Netz-Körper stehen in der Körperliste hinter den exakten Körpern.
+    let mesh = tab
+        .state
+        .bodies
+        .iter()
+        .position(|b| b.kind == planora_app::state::BodyKind::Mesh)
+        .unwrap();
+    assert_eq!(mesh, 2);
+    let (c1, c2) = (
+        tab.state.bodies[0].bounds.0.x,
+        tab.state.bodies[1].bounds.0.x,
+    );
+    aim(&mut tab.state);
+    let mut r = Rig::with(ws);
+    r.click_model_where(
+        DVec3::new(5.0, 5.0, 0.0),
+        |t| matches!(t, MeasureTarget::Body(i) if *i == mesh),
+    );
+    assert!(
+        matches!(r.sel()[0], Some(MeasureTarget::Body(i)) if i == mesh),
+        "{:?}",
+        r.sel()
+    );
+    let f = r.settle();
+    assert!(f.has("100,000 mm²"), "Fläche aller Dreiecke");
+    r.click_model(top(c1));
+    let g_old = r.dialog().generation();
+    assert!(r.dialog().busy(), "rechnet");
+    r.click_model(top(c2));
+    let g_new = r.dialog().generation();
+    assert!(g_new > g_old);
+    let f = r.settle();
+    // Plattenrand x = 10, z = 0 zur Deckfläche bei x = c2, z = 10.
+    let want = ((c2 - 10.0).powi(2) + 100.0).sqrt();
+    let got = r
+        .dialog()
+        .result
+        .as_ref()
+        .unwrap()
+        .closest
+        .unwrap()
+        .distance;
+    assert!((got - want).abs() < 1e-9, "{got} statt {want}");
+    assert!(f.has(&mm(want)), "Abstand zur neuen Auswahl");
+    let log = r.dialog().job_log();
+    let old = log.iter().position(|e| e.generation == g_old);
+    let new = log.iter().position(|e| e.generation == g_new);
+    let (Some(old), Some(new)) = (old, new) else {
+        panic!("Aufträge fehlen: {log:?}");
+    };
+    assert!(log[old].cancelled, "alter Auftrag abgebrochen: {log:?}");
+    assert!(old < new, "alter Auftrag endet vor dem neuen: {log:?}");
+    assert!(!log[new].cancelled);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Die ganze App
+// ---------------------------------------------------------------------------------------------
+
+struct App {
+    ctx: egui::Context,
+    app: PlanoraApp,
+    time: f64,
+}
+
+impl App {
+    fn new(prefix: &str) -> App {
+        let mut ws = workspace(prefix);
+        cubes(&mut ws, false);
+        App::with(ws)
+    }
+
+    fn with(ws: Workspace) -> App {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(planora_app::fonts::definitions());
+        let mut a = App {
+            ctx,
+            app: PlanoraApp::for_tests(ws),
+            time: 0.0,
+        };
+        a.settle(3);
+        a
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Frame {
+        self.time += 0.05;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+            events,
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let mut f = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        let fr = Frame {
+            seen: texts(&out),
+            copied: copied(&out),
+        };
+        out.drop_without_applying_deltas();
+        fr
+    }
+
+    fn settle(&mut self, n: usize) -> Frame {
+        let mut f = self.frame(vec![]);
+        for _ in 1..n {
+            f = self.frame(vec![]);
+        }
+        f
+    }
+
+    fn click(&mut self, at: Pos2) {
+        let ev = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![ev(true)]);
+        self.frame(vec![ev(false)]);
+        self.settle(3);
+    }
+
+    fn click_text(&mut self, text: &str) {
+        let at = self.settle(2).at(text);
+        self.click(at);
+    }
+
+    fn open(&self) -> bool {
+        self.app.ws().active_tab().measure_dialog.is_some()
+    }
+
+    fn undo_len(&self) -> usize {
+        self.app.ws().active_tab().history().undo_len()
+    }
+}
+
+fn tr(id: &str) -> String {
+    planora_i18n::t(id)
+}
+
+#[test]
+fn key_i_opens_measure_and_esc_closes_without_undo_step() {
+    let mut a = App::new("planora-messen-taste");
+    let steps = a.undo_len();
+    let edits = a.app.ws().active_tab().state.document.edit_count();
+    a.frame(key(Key::I));
+    let f = a.settle(3);
+    assert!(a.open(), "Taste I öffnet");
+    assert!(f.has(&tr("measure-title")), "Titel „Messen“");
+    assert!(f.has(&tr("measure-selection-1")));
+    a.frame(key(Key::Escape));
+    a.settle(3);
+    assert!(!a.open(), "Esc schließt");
+    assert!(a.app.ws().active_tab().state.measure_pick.is_none());
+    assert_eq!(a.undo_len(), steps, "kein Rückgängig-Schritt");
+    assert_eq!(
+        a.app.ws().active_tab().state.document.edit_count(),
+        edits,
+        "Dokument unverändert"
+    );
+}
+
+#[test]
+fn inspect_menu_opens_measure_and_close_button_and_cross_close() {
+    let mut a = App::new("planora-messen-menue");
+    let steps = a.undo_len();
+    a.click_text(&tr("menu-inspect"));
+    a.click_text(&tr("menu-inspect-measure"));
+    assert!(a.open(), "Prüfen → Messen …");
+    // Fuß „Schließen“
+    a.click_text(&planora_app::dialog::close_label());
+    assert!(!a.open(), "Schließen");
+    // ✕ in der Kopfzeile
+    a.frame(key(Key::I));
+    a.settle(3);
+    assert!(a.open());
+    let cross = icons::glyph(Icon::Close).to_string();
+    a.click_text(&cross);
+    assert!(!a.open(), "✕ schließt");
+    assert_eq!(a.undo_len(), steps, "kein Rückgängig-Schritt");
+}
+
+#[test]
+fn measure_works_in_a_read_only_version() {
+    let mut ws = workspace("planora-messen-alt");
+    cubes(&mut ws, false);
+    ws.active_tab_mut().read_only = true;
+    let mut a = App::with(ws);
+    a.frame(key(Key::I));
+    a.settle(3);
+    assert!(a.open(), "Taste I auch in alter Version");
+    a.frame(key(Key::Escape));
+    a.settle(3);
+    assert!(!a.open());
+    a.click_text(&tr("menu-inspect"));
+    a.click_text(&tr("menu-inspect-measure"));
+    assert!(a.open(), "Menü auch in alter Version");
+}
+
+#[test]
+fn settings_are_kept_after_reopening() {
+    let mut a = App::new("planora-messen-merken");
+    a.frame(key(Key::I));
+    a.settle(3);
+    a.click_text("0,000");
+    a.click_text("0,00000");
+    a.click_text(&tr("measure-secondary-none"));
+    a.click_text("in");
+    a.click_text(&tr("measure-snap"));
+    a.click_text(&tr("measure-xyz-none"));
+    a.click_text(&tr("measure-xyz-global"));
+    a.frame(key(Key::Escape));
+    a.settle(3);
+    assert!(!a.open());
+    let saved = Config::read_from(&a.app.ws().config_path).unwrap().measure;
+    assert_eq!(saved.precision, 5);
+    assert_eq!(saved.secondary.as_deref(), Some("in"));
+    assert!(!saved.snap);
+    assert_eq!(saved.xyz, "global");
+    a.frame(key(Key::I));
+    let f = a.settle(3);
+    let d = a.app.ws().active_tab().measure_dialog.as_ref().unwrap();
+    assert_eq!(d.precision, 5);
+    assert!(!d.snap);
+    assert!(d.xyz_global);
+    assert!(f.has("0,00000"), "Genauigkeit angezeigt");
+    assert!(f.has("in"), "zweite Einheit angezeigt");
+    assert!(f.has(&tr("measure-xyz-global")));
+}

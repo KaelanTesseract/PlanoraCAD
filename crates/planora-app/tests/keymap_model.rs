@@ -375,12 +375,11 @@ fn model_defaults_and_conflicts_with_all_actions() {
 #[test]
 fn fusion_keys_without_a_function_are_not_bound() {
     let km = Keymap::defaults();
-    // M Verschieben, H Bohrung, I Messen, Q Drücken/Ziehen, A Erscheinungsbild, 1/2/3
+    // M Verschieben, H Bohrung, Q Drücken/Ziehen, A Erscheinungsbild, 1/2/3
     // Auswahlarten, Strg+B Alles neu berechnen, Strg+C/X/V: gibt es (noch) nicht.
     for c in [
         chord(Key::M, false, false, false),
         chord(Key::H, false, false, false),
-        chord(Key::I, false, false, false),
         chord(Key::Q, false, false, false),
         chord(Key::A, false, false, false),
         chord(Key::Num1, false, false, false),

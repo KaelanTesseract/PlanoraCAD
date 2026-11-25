@@ -2438,6 +2438,8 @@ pub(crate) fn menu_bar_measured(
             ui.add_enabled_ui(!read_only, |ui| {
                 ui.menu_button(tr!("menu-construct"), |ui| construct_menu(ui, ws));
             });
+            // „Prüfen“ ändert nichts: auch in alten Versionen bedienbar.
+            ui.menu_button(tr!("menu-inspect"), |ui| inspect_menu(ui, ws));
             ui.menu_button(tr!("menu-view"), |ui| {
                 if view_menu(ui, ws, shell) {
                     request = MenuRequest::Shortcuts;
@@ -2673,6 +2675,44 @@ pub fn open_plane(ws: &mut Workspace, command: PlaneCommand) {
             CanvasDialog::finish(&mut tab.state);
         }
         tab.plane_dialog = Some(PlaneDialog::new(command));
+    }
+}
+
+/// Öffnet das Fenster „Messen“ (Menü „Prüfen“, Taste I). Eine offene Skizze bleibt offen
+/// (Messen geht auch dort); andere Fenster und Wahlmodi schließen wie beim Öffnen eines
+/// Ebenen-Fensters. In der Zeichnung ohne Wirkung; ein schon offenes Fenster bleibt, wie es ist.
+pub fn open_measure(ws: &mut Workspace) {
+    let cfg = ws.config.measure.clone();
+    let tab = ws.active_tab_mut();
+    if matches!(
+        tab.state.drawing_ui.area,
+        crate::drawing_state::WorkArea::Drawing(_)
+    ) || tab.measure_dialog.is_some()
+    {
+        return;
+    }
+    tab.close_blend_dialog();
+    tab.close_dialogs();
+    tab.state.profile_pick = None;
+    tab.measure_dialog = Some(crate::measure_dialog::MeasureDialog::open(
+        &mut tab.state,
+        &cfg,
+    ));
+}
+
+/// Menü „Prüfen“ (10a): „Messen …“ mit seiner Taste; in der Zeichnung gesperrt.
+#[doc(hidden)]
+pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
+    let drawing = matches!(
+        ws.active_tab().state.drawing_ui.area,
+        crate::drawing_state::WorkArea::Drawing(_)
+    );
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::Measure);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(ui, source, &tr!("menu-inspect-measure"), &keys, !drawing).clicked()
+    {
+        commands::run_action(ws, keymap::Action::Measure);
+        ui.close();
     }
 }
 
@@ -3257,6 +3297,8 @@ impl eframe::App for PlanoraApp {
         // im selben Bild mit einem Ziehen beginnt (sonst ein gemeinsamer Schritt). Ein Fenster
         // schwebt ohnehin über den Feldern.
         parameter_dialog::show_in_tab(&ctx, self.ws.active_tab_mut());
+        // „Messen“ vor der Ansicht: Esc schließt es, bevor die Ansicht es sieht.
+        crate::measure_dialog::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

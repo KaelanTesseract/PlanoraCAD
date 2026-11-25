@@ -34,6 +34,8 @@ planora-exchange.workspace = true
 planora-step.workspace = true
 planora-drawing.workspace = true
 planora-update.workspace = true
+# Genaue Abstände, Einzelwerte und Winkel für „Messen“ (Teilprojekt 10a); eigenes Crate.
+planora-measure = { path = "../planora-measure" }
 # Versionen der Plug-ins (Updates über den Repo-Link).
 semver.workspace = true
 # Plug-ins (WebAssembly, Plug-ins Etappe 1): Fundorte, Laufzeit, Rechte; eigenes Crate.

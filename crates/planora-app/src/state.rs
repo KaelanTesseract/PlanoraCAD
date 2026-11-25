@@ -277,6 +277,13 @@ pub struct AppState {
     /// Abgetastete Kurven und feste Mengen der fertigen Skizzen je Stand (Skizzen 12, Task 12b),
     /// damit nicht jedes Bild jede Kurve neu abtastet.
     pub finished_cache: crate::finished_cache::FinishedSketchCache,
+    /// Profile der fertigen Skizzen je Feature für die Auswahl von „Messen“ (Teilprojekt 10a).
+    pub measure_profiles: crate::measure_target::MeasureProfiles,
+    /// Geteilte Körper für „Messen“ je Stand der Körperliste (siehe `bodies_revision`).
+    pub measure_bodies: crate::measure_target::MeasureBodies,
+    /// Stand der Körperliste: steigt bei jedem Neuaufbau von `bodies` ([`AppState::refresh`]),
+    /// also bei jeder Änderung von Geometrie oder Lage eines Körpers.
+    pub bodies_revision: u64,
     /// Skizzenraster zeigen (Skizzenfeld, wie Fusions Skizzenpalette); Vorgabe an. Ohne Raster
     /// kein Raster-Fang. Den Stand führt [`crate::workspace::Workspace::sync_sketch_grid`].
     pub sketch_show_grid: bool,
@@ -322,6 +329,12 @@ pub struct AppState {
     /// Offenes Fenster einer Konstruktionsebene (Skizzen 6): Klicks in der 3D-Ansicht und im
     /// Ordner „Ursprung“ füllen sein aktives Auswahlfeld statt zu wählen; dazu die Vorschau.
     pub plane_pick: Option<crate::plane_dialog::PlanePick>,
+    /// Offenes Fenster „Messen“ (10a): Klicks in der 3D-Ansicht füllen sein aktives Auswahlfeld
+    /// statt zu wählen.
+    pub measure_pick: Option<crate::measure_dialog::MeasurePick>,
+    /// Anzeige des offenen Fensters „Messen“ in der Ansicht (10a, Task 7); das Fenster legt sie je
+    /// Bild ab, beim Schließen verschwindet sie.
+    pub measure_view: Option<crate::measure_overlay::MeasureView>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
     /// dem Fenster „Verrunden“/„Fase“ gegenseitig aus.
     pub pending_pick: Option<PendingPick>,
@@ -749,8 +762,9 @@ fn sketch_label() -> String {
     tr!("state-sketch-label")
 }
 const PICK_EDGE_PX: f32 = 6.0;
-/// Fangweite für Eckpunkte bei der Punktwahl (Skizzen 6, „Ebene durch drei Punkte“).
-const PICK_VERTEX_PX: f32 = 8.0;
+/// Fangweite für Eckpunkte bei der Punktwahl (Skizzen 6, „Ebene durch drei Punkte“) und für
+/// die Fangpunkte von „Messen“.
+pub const PICK_VERTEX_PX: f32 = 8.0;
 
 /// Was [`AppState::pick_with`] finden darf (Skizzen 6). Ausgeschaltete Flächen verdecken
 /// trotzdem, was hinter ihnen liegt.
@@ -855,6 +869,16 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
     };
+    /// Alles, was „Messen“ wählt (Teilprojekt 10a): Ebenen, Ecken, Kanten, Flächen,
+    /// Skizzenpunkte und -kurven.
+    pub const MEASURE: PickFilter = PickFilter {
+        planes: true,
+        vertices: true,
+        edges: true,
+        faces: true,
+        sketch_points: true,
+        sketch_curves: true,
+    };
 }
 const BODY_GAP_MM: f64 = 10.0;
 /// Mindestgröße des Bereichs, auf den die Ansicht beim Öffnen einer Skizze eingepasst wird.
@@ -923,6 +947,9 @@ impl AppState {
             sketch_request: None,
             profile_cache: ProfileCache::default(),
             finished_cache: Default::default(),
+            measure_profiles: Default::default(),
+            measure_bodies: Default::default(),
+            bodies_revision: 0,
             sketch_show_grid: true,
             sketch_snap_grid: true,
             sketch_grid_changed: false,
@@ -942,6 +969,8 @@ impl AppState {
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
+            measure_pick: None,
+            measure_view: None,
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,
@@ -1101,6 +1130,7 @@ impl AppState {
         self.mesh_reports
             .retain(|id, _| self.document.mesh(*id).is_some());
         self.bodies = bodies;
+        self.bodies_revision += 1;
         let new: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
         let map = |i: usize| -> Option<usize> {
             let mut r = *old.get(i)?;

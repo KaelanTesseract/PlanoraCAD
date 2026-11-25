@@ -3319,6 +3319,7 @@ dependencies = [
  "planora-i18n",
  "planora-kernel",
  "planora-math",
+ "planora-measure",
  "planora-mesh",
  "planora-plugin-host",
  "planora-project",
@@ -3409,6 +3410,16 @@ dependencies = [
  "planora-i18n",
  "robust",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "planora-measure"
+version = "0.0.2-dev.4"
+dependencies = [
+ "earcutr",
+ "planora-kernel",
+ "planora-math",
+ "planora-mesh",
 ]
 
 [[package]]

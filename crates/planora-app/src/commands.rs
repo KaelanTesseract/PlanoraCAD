@@ -223,6 +223,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 track(ws, a);
             }
         }
+        // Prüfen → Messen: auch in alten Versionen und in der Skizze, in der Zeichnung nicht.
+        Action::Measure => app::open_measure(ws),
         Action::SketchRedefinePlane => {
             let state = &mut ws.active_tab_mut().state;
             let sketch = state
