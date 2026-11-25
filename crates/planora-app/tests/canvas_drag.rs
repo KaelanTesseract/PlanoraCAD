@@ -151,3 +151,40 @@ fn drag_mesh_built_once_and_frame_moves() {
     assert!(v.cancel_drag());
     assert!(v.drag.is_none() && v.drag_mesh.is_none());
 }
+
+/// Ein Fangpunkt auf der Ecke des Gezogenen fängt das Ziehen nicht an seiner Ausgangslage fest:
+/// 7 px Zug bei 5 px/mm (Toleranz 1,6 mm) ergeben den Gitterschritt 1 mm, nicht 0.
+#[test]
+fn drag_ignores_own_snap_points() {
+    let mut s = CanvasStore::default();
+    s.upsert(
+        "a",
+        vec![
+            linie(1, [0.0, 0.0], [10.0, 0.0]),
+            linie(2, [0.0, 5.0], [10.0, 5.0]),
+        ],
+    )
+    .unwrap();
+    s.set_snap_points("a", vec![[0.0, 0.0], [10.0, 0.0], [3.0, 5.0]]);
+    let mut v = CanvasViewState {
+        xform: CanvasXform {
+            px_per_mm: 5.0,
+            center_mm: [0.0, 0.0],
+            fit_pending: false,
+        },
+        ..Default::default()
+    };
+    v.begin_drag(&s, vec![1], [0.0, 0.0]);
+    let d = v.drag.as_ref().unwrap();
+    assert_eq!(d.anchor, [0.0, 0.0]);
+    assert_eq!(d.exclude.len(), 2);
+    v.drag_to(&s, [1.4, 0.0]);
+    let d = v.drag.as_ref().unwrap();
+    assert_eq!(d.offset, [1.0, 0.0]);
+    assert_eq!(d.snap, SnapKind::Grid);
+    // Fremde Fangpunkte fangen weiter: der Anker auf 3/5 (Fangpunkt der Linie 2).
+    v.drag_to(&s, [2.6, 4.7]);
+    let d = v.drag.as_ref().unwrap();
+    assert_eq!(d.offset, [3.0, 5.0]);
+    assert_eq!(d.snap, SnapKind::Point);
+}

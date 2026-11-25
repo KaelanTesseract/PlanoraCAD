@@ -6,7 +6,8 @@
 //! `TSTransform` versetzt gezeichnet, die Originale gedämpft darunter
 //! ([`CanvasViewState::drag_frame`]). Gefangen wird der Ankerpunkt (der nächste Eckpunkt der
 //! gezogenen Elemente am Druckpunkt, sonst der Druckpunkt) an Fangpunkten und Gitter
-//! ([`super::snap::snap`]). Während des Ziehens wird das Plug-in nicht aufgerufen.
+//! ([`super::snap::snap`]); Fangpunkte auf den gezogenen Elementen selbst fangen dabei nicht
+//! ([`own_snap_points`]). Während des Ziehens wird das Plug-in nicht aufgerufen.
 //!
 //! Loslassen legt `drag-finished(ids, dx, dy)` in die `outbox`; der Versatz bleibt bis zur
 //! Zustellung im selben Bild gezeichnet, danach leert [`crate::plugin_canvas::deliver`] das
@@ -16,7 +17,7 @@
 
 use super::index::select_bounds;
 use super::mesh;
-use super::snap::{self, SnapSettings};
+use super::snap::{self, SnapExclude, SnapSettings};
 use super::store::CanvasStore;
 use super::tool::CanvasViewState;
 use egui::{Mesh, Painter, Pos2, Rect};
@@ -42,6 +43,9 @@ pub struct Drag {
     pub anchor: [f64; 2],
     /// Wie der versetzte Anker gefangen ist (für die Fangmarke).
     pub snap: SnapKind,
+    /// Fangpunkte auf den gezogenen Elementen (und der Zieh-Ebene) bei Beginn: Sie fangen nicht,
+    /// sonst klebte das Ziehen in 8 px um die Ausgangslage fest.
+    pub exclude: Arc<SnapExclude>,
 }
 
 impl Drag {
@@ -53,7 +57,14 @@ impl Drag {
             offset: [0.0, 0.0],
             anchor,
             snap: SnapKind::None,
+            exclude: Arc::default(),
         }
+    }
+
+    /// Dasselbe Ziehen, ohne die Fangpunkte `exclude`.
+    pub fn excluding(mut self, exclude: SnapExclude) -> Drag {
+        self.exclude = Arc::new(exclude);
+        self
     }
 
     /// Das Ziehen mit dem Zeiger am Weltpunkt `p`: der Versatz so, dass der Anker fängt.
@@ -69,13 +80,14 @@ impl Drag {
             self.anchor[0] + p[0] - self.start[0],
             self.anchor[1] + p[1] - self.start[1],
         ];
-        let (q, kind) = snap::snap(target, store, grid_mm, tol_mm, s);
+        let (q, kind) = snap::snap_excluding(target, store, grid_mm, tol_mm, s, &self.exclude);
         Drag {
             ids: self.ids.clone(),
             start: self.start,
             offset: [q[0] - self.anchor[0], q[1] - self.anchor[1]],
             anchor: self.anchor,
             snap: kind,
+            exclude: self.exclude.clone(),
         }
     }
 }
@@ -123,6 +135,35 @@ fn corners(g: &Geometry, out: &mut Vec<[f64; 2]>) {
     }
 }
 
+/// So nah (mm) muss ein Fangpunkt an einem Eckpunkt liegen, damit er zum Element gehört.
+const OWN_SNAP_EPS_MM: f64 = 1e-6;
+
+/// Die Fangpunkte des Speichers, die auf einem Eckpunkt der Elemente `ids` liegen (höchstens
+/// [`OWN_SNAP_EPS_MM`] entfernt): die eigenen Fangpunkte des Gezogenen.
+pub fn own_snap_points(store: &CanvasStore, ids: &[u64]) -> SnapExclude {
+    let cell = |v: f64| (v / OWN_SNAP_EPS_MM).round() as i64;
+    let mut pts = Vec::new();
+    for id in ids {
+        if let Some((_, e)) = store.element(*id) {
+            corners(&e.geometry, &mut pts);
+        }
+    }
+    let keys: HashSet<(i64, i64)> = pts.iter().map(|p| (cell(p[0]), cell(p[1]))).collect();
+    let mut out = SnapExclude::new();
+    if keys.is_empty() {
+        return out;
+    }
+    for q in store.snap_points() {
+        let (x, y) = (cell(q[0]), cell(q[1]));
+        // Auch die Nachbarzellen: ein Rundungsfehler an der Zellgrenze trennt sonst Gleiches.
+        let near = (-1..=1).any(|dx| (-1..=1).any(|dy| keys.contains(&(x + dx, y + dy))));
+        if near {
+            out.insert(snap::exclude_key(q));
+        }
+    }
+    out
+}
+
 /// Der Ankerpunkt: der nächste Eckpunkt der Elemente `ids` höchstens `tol_mm` vom Druckpunkt
 /// `start`, sonst `start`.
 pub fn anchor_of(store: &CanvasStore, ids: &[u64], start: [f64; 2], tol_mm: f64) -> [f64; 2] {
@@ -167,6 +208,7 @@ impl CanvasViewState {
         let own: HashSet<u64> = ids.iter().copied().collect();
         let mut all = ids.clone();
         all.extend(store.drag_layer.iter().filter(|id| !own.contains(id)));
+        let exclude = own_snap_points(store, &all);
         let (moved, dim) = mesh::drag_meshes(store, &all, &ids, &self.xform, self.cache.dark());
         self.drag_mesh = Some(DragMesh {
             ids: all,
@@ -175,7 +217,7 @@ impl CanvasViewState {
             origin: self.xform.center_mm,
             built_px_per_mm: self.xform.px_per_mm,
         });
-        self.drag = Some(Drag::begin(ids, start, anchor));
+        self.drag = Some(Drag::begin(ids, start, anchor).excluding(exclude));
         self.drag_sent = false;
         self.drag_press = None;
         self.boxing = None;

@@ -122,6 +122,7 @@ fn drag_200_of_2000_under_1ms_per_frame() {
     };
     let erste: Vec<u64> = (1..=200).collect();
     v.begin_drag(&s, erste, [0.0, 0.0]);
+    assert!(v.drag_mesh.as_ref().is_some_and(|m| !m.moved.is_empty()));
     let ctx = egui::Context::default();
     let mut dt = Duration::ZERO;
     ctx.run_ui(egui::RawInput::default(), |ui| {
