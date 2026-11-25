@@ -149,6 +149,9 @@ pub fn update(state: &mut AppState) -> bool {
         .iter()
         .map(|a| (a.id, a.bodies.clone()))
         .collect();
+    // Eine Wahl, deren Analyse es nicht mehr gibt (Rückgängig, Löschen), entfällt, damit eine
+    // neue Analyse mit derselben Kennung nicht sofort gewählt ist.
+    state.forget_gone_analysis_selection();
     if list.is_empty() {
         if !state.com_view.is_empty() {
             state.com_view.clear();

@@ -777,3 +777,76 @@ fn measure_snaps_to_the_symbol_like_a_vertex() {
     let sel = r.ws.active_tab().measure_dialog.as_ref().unwrap().sel;
     assert_eq!(sel[0], Some(MeasureTarget::CenterOfMass(1)));
 }
+
+/// Beim Markieren von Kanten (Verrunden, Fase) gilt der Klick der Kante, nicht dem Symbol.
+#[test]
+fn symbol_does_not_steal_clicks_while_edges_are_picked() {
+    let mut r = Rig::new("planora-schwerpunkt-kantenwahl");
+    r.state().set_body_selection(vec![0, 1]);
+    commands::run_action(&mut r.ws, Action::CenterOfMass);
+    let ok = r.settle(3).at(&tr("analysis-ok"));
+    r.click(ok);
+    r.computed();
+    let at = r.screen(DVec3::new(17.5, 5.0, 5.0));
+    r.state().edge_picking = true;
+    r.click(at);
+    assert_eq!(
+        r.state().selected_analysis_id(),
+        None,
+        "Symbol nicht gewählt"
+    );
+    r.state().edge_picking = false;
+    r.click(at);
+    assert_eq!(r.state().selected_analysis_id(), Some(1), "sonst schon");
+}
+
+/// Nach Rückgängig ist die Wahl der Analyse weg; eine neue mit derselben Kennung ist nicht
+/// gewählt und heißt wieder „Schwerpunkt1“.
+#[test]
+fn undo_forgets_the_selection_and_a_new_analysis_is_not_selected() {
+    let mut a = App::cubes("planora-schwerpunkt-rueckgaengig-wahl");
+    a.make_both();
+    let f = a.settle(2);
+    a.click(*f.glyphs.first().expect("Symbol"));
+    assert_eq!(a.st().selected_analysis_id(), Some(1));
+    commands::run_action(a.app.ws_mut(), Action::Undo);
+    a.settle(3);
+    assert!(a.analyses().is_empty());
+    a.make_both();
+    assert_eq!(a.analyses()[0].name, "Schwerpunkt1");
+    assert_eq!(
+        a.st().selected_analysis_id(),
+        None,
+        "neue Analyse nicht gewählt"
+    );
+}
+
+/// Abbrechen und Esc beenden den Wahlmodus; „Eigenschaften“ aus dem Kontextmenü wählt auch bei
+/// offenem Fenster wirklich.
+#[test]
+fn cancel_and_escape_end_the_pick_mode_and_menus_still_select() {
+    let mut a = App::cubes("planora-schwerpunkt-abbruch");
+    a.open_via_menu(&[0]);
+    assert!(a.st().com_pick.is_some());
+    a.click_text(&tr("common-cancel"));
+    assert!(a.st().com_pick.is_none(), "nach Abbrechen");
+    a.open_via_menu(&[0]);
+    a.frame(vec![Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    a.settle(3);
+    assert!(a.dialog_bodies().is_none());
+    assert!(a.st().com_pick.is_none(), "nach Esc");
+    // Offenes Fenster: der Menüeintrag „Eigenschaften“ wählt den Körper, ohne das Feld zu ändern.
+    a.state().set_body_selection(vec![]);
+    a.open_via_menu(&[]);
+    let name = a.st().bodies[1].name.clone();
+    let row = a.row(&name);
+    a.menu(row, &tr("menu-properties"));
+    assert_eq!(a.dialog_bodies(), Some(vec![]), "Feld unverändert");
+    assert_eq!(a.st().body_selection(), vec![1], "Körper gewählt");
+}

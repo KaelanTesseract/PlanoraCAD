@@ -2404,6 +2404,17 @@ fn plane_menu(
     delete_entry(ui, action, id);
 }
 
+/// Wählt den Körper wie ein Klick auf seine Zeile (ohne den Abfangzweig des offenen
+/// Schwerpunkt-Fensters: Menüeinträge wie „Eigenschaften“ wählen wirklich).
+fn select_body_plain(state: &mut AppState, tip: FeatureId, index: Option<usize>) {
+    state.browser_group = None;
+    state.set_selection(None);
+    state.selected_feature = None;
+    state.drawing_ui.selected_drawing = None;
+    state.selected_body = index;
+    state.select_body(Some(tip));
+}
+
 /// Führt einen Befehl aus einer Zeile aus. Fehler legt `AppState` in `message` ab.
 fn run(state: &mut AppState, action: Action) {
     match action {
@@ -2492,7 +2503,7 @@ fn run(state: &mut AppState, action: Action) {
         Action::OpenMaterial(tip, index) => {
             // Wie ein Klick auf die Zeile, dann das Fenster (der Arbeitsbereich öffnet es).
             if index.is_some_and(|j| !state.body_selection().contains(&j)) {
-                run(state, Action::SelectBody(tip, index));
+                select_body_plain(state, tip, index);
             }
             state.material_request = true;
         }
@@ -2506,7 +2517,7 @@ fn run(state: &mut AppState, action: Action) {
         Action::OpenProperties(tip, index) => {
             // Wie „Physisches Material …“: Gehört der Körper zur Auswahl, gilt das Fenster ihr.
             if index.is_some_and(|j| !state.body_selection().contains(&j)) {
-                run(state, Action::SelectBody(tip, index));
+                select_body_plain(state, tip, index);
             }
             state.properties_request = Some(state.body_selection());
         }
@@ -2545,14 +2556,7 @@ fn run(state: &mut AppState, action: Action) {
             state.drawing_ui.selected_drawing = None;
             state.set_selection(None);
         }
-        Action::SelectBody(tip, index) => {
-            state.browser_group = None;
-            state.set_selection(None);
-            state.selected_feature = None;
-            state.drawing_ui.selected_drawing = None;
-            state.selected_body = index;
-            state.select_body(Some(tip));
-        }
+        Action::SelectBody(tip, index) => select_body_plain(state, tip, index),
         Action::ToggleHidden(j) => {
             let hidden = state.own_body_hidden(j);
             state.set_body_hidden(j, !hidden);

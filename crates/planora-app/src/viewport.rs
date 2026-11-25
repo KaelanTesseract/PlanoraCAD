@@ -1101,7 +1101,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Auswahl (nicht über dem Würfel; dort ist die Ansicht nicht „hovered“)
         match response.hover_pos() {
             // Das Schwerpunkt-Symbol liegt vorn: Ein Klick darauf wählt die Analyse (10b).
-            Some(p) if crate::center_of_mass::glyph_under(state, rect, p).is_some() => {
+            // Beim Markieren von Kanten (Verrunden, Fase) gilt der Klick der Kante.
+            Some(p)
+                if !state.edge_picking
+                    && crate::center_of_mass::glyph_under(state, rect, p).is_some() =>
+            {
                 hover_plane_click(state, None);
                 if let Some(id) = crate::center_of_mass::glyph_under(state, rect, p) {
                     if response.clicked() {

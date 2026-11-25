@@ -289,7 +289,7 @@ impl Document {
 
     /// Legt eine Schwerpunkt-Analyse für `bodies` an (ein Rückgängig-Schritt, kein Neuaufbau).
     /// Der Name ist „Schwerpunkt1“, „Schwerpunkt2“ … (englisch „Center of Mass1“ …) nach der
-    /// laufenden Kennung, die nie wieder vergeben wird. Doppelte Körper zählen einmal. Gibt die
+    /// laufenden Kennung (Löschen gibt sie nicht frei; Rückgängig setzt den Zähler mit zurück). Doppelte Körper zählen einmal. Gibt die
     /// Kennung zurück, bei Überschreiten einer Grenze ([`MAX_ANALYSES`], [`MAX_ANALYSIS_BODIES`],
     /// Zähler voll) `0`, und das Dokument bleibt unverändert.
     pub fn add_center_of_mass(&mut self, bodies: Vec<BodyKey>) -> u32 {

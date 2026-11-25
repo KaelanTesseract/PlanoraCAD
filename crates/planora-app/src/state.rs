@@ -1701,6 +1701,20 @@ impl AppState {
         self.selected_analysis = Some(id);
     }
 
+    /// Leert die Wahl einer Analyse, die es nicht mehr gibt.
+    pub fn forget_gone_analysis_selection(&mut self) {
+        if let Some(id) = self.selected_analysis
+            && !self
+                .document
+                .materials()
+                .analyses
+                .iter()
+                .any(|a| a.id == id)
+        {
+            self.selected_analysis = None;
+        }
+    }
+
     /// Die gewählte Analyse, wenn es sie gibt; jede andere Wahl hat Vorrang.
     pub fn selected_analysis_id(&self) -> Option<u32> {
         self.selected_analysis.filter(|id| {
