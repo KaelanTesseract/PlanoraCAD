@@ -236,26 +236,28 @@ pub enum DrawError {
     TrailingBytes,
 }
 
+// Englisch wie Protokolle (Wächter `no_german_literals`); dieses Crate hat keine Übersetzungen.
+// Zeigt der Host einen solchen Fehler an, gehört der Text in seine Sprachdateien (tr!).
 impl fmt::Display for DrawError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DrawError::Truncated => write!(f, "Die Zeichendaten sind zu kurz."),
-            DrawError::BadMagic => write!(f, "Die Zeichendaten haben die falsche Kennung."),
-            DrawError::BadVersion(v) => write!(f, "Unbekannte Version {v} der Zeichendaten."),
-            DrawError::UnknownKind(k) => write!(f, "Unbekannte Art {k} in den Zeichendaten."),
-            DrawError::BadColor(k) => write!(f, "Ungültige Farbe {k} in den Zeichendaten."),
+            DrawError::Truncated => write!(f, "The drawing data is too short."),
+            DrawError::BadMagic => write!(f, "The drawing data has the wrong magic."),
+            DrawError::BadVersion(v) => write!(f, "Unknown drawing data version {v}."),
+            DrawError::UnknownKind(k) => write!(f, "Unknown element kind {k} in the drawing data."),
+            DrawError::BadColor(k) => write!(f, "Invalid color {k} in the drawing data."),
             DrawError::TooMany { count, max } => {
-                write!(f, "Zu viele Einträge: {count} (höchstens {max}).")
+                write!(f, "Too many entries: {count} (at most {max}).")
             }
             DrawError::TooLarge { len, max } => {
-                write!(f, "Der Aufruf ist zu groß: {len} Bytes (höchstens {max}).")
+                write!(f, "The call is too large: {len} bytes (at most {max}).")
             }
-            DrawError::NotFinite => write!(f, "Ungültige Zahl (nicht endlich oder Radius ≤ 0)."),
-            DrawError::TooFewPoints => write!(f, "Zu wenige Punkte in einer Form."),
-            DrawError::TextTooLong => write!(f, "Ein Text oder Pfad ist zu lang."),
-            DrawError::BadUtf8 => write!(f, "Ein Text ist kein gültiges UTF-8."),
+            DrawError::NotFinite => write!(f, "Invalid number (not finite, or radius ≤ 0)."),
+            DrawError::TooFewPoints => write!(f, "Too few points in a shape."),
+            DrawError::TextTooLong => write!(f, "A text or path is too long."),
+            DrawError::BadUtf8 => write!(f, "A text is not valid UTF-8."),
             DrawError::TrailingBytes => {
-                write!(f, "Nach den Zeichendaten folgen überzählige Bytes.")
+                write!(f, "Extra bytes follow the drawing data.")
             }
         }
     }
