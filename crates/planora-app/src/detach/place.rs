@@ -83,6 +83,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "shortcuts",
     "feedback",
     "update_done",
+    // Beschriebene Dialoge der Plug-ins (`plugin_dialog`), ein Platz für alle
+    "plugin_dialog",
 ];
 
 /// Die abdockbaren Felder (alle Plätze außer den Dialogen).

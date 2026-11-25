@@ -199,6 +199,27 @@ fn dialog_keys_have_no_duplicates_and_all_are_used() {
     }
 }
 
+/// Ein umbenannter Import (`Dialog as Frame`) versteckt die Aufrufe vor dem Scanner; der
+/// Plug-in-Dialog war so lange ohne Kennzeichen.
+#[test]
+fn the_dialog_frame_is_never_imported_under_another_name() {
+    let bad: Vec<_> = sources()
+        .into_iter()
+        .filter(|(_, source)| {
+            // Auch über mehrere Zeilen verteilte `use`-Blöcke; `ExportDialog as …` zählt nicht.
+            let code = strip_comments(source);
+            code.match_indices("Dialog as ").any(|(pos, _)| {
+                !code[..pos]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(bad.is_empty(), "Dialog umbenannt importiert in {bad:?}");
+}
+
 #[test]
 fn the_scanner_reads_marks() {
     let text = "let a = Dialog::new(t, S).dock_key(\"blend\").open(&mut o).show(ctx, f);\n\

@@ -1,7 +1,7 @@
 //! Beschriebene Dialoge der Plug-ins (Plug-ins Etappe 1, Task 6; Bausteine aus Etappe 2,
 //! Task 7): Das Plug-in beschreibt den Dialog (Titel, Felder), das Programm zeichnet ihn im
-//! Dialog-Rahmen der Befehle ([`crate::dialog::Dialog`], mittig im Hauptfenster, nicht
-//! abdockbar) und meldet, was der Nutzer tut. Titel und Beschriftungen sind Text-Schlüssel des
+//! Dialog-Rahmen der Befehle ([`crate::dialog::Dialog`], mittig im Hauptfenster, abdockbar
+//! unter dem Schlüssel `plugin_dialog`, einem Platz für alle Plug-in-Dialoge) und meldet, was der Nutzer tut. Titel und Beschriftungen sind Text-Schlüssel des
 //! Plug-ins und werden in jedem Bild neu übersetzt (ein Sprachwechsel bei offenem Dialog wirkt
 //! sofort).
 //!
@@ -29,7 +29,7 @@
 //! Jede Änderung meldet `changed`, „OK“ meldet `ok` mit allen Werten, „Abbrechen“, Esc und das
 //! Schließen-Symbol melden `cancel`; nach `ok` und `cancel` ist der Dialog zu.
 
-use crate::dialog::{Dialog as Frame, DialogSize, escape_pressed};
+use crate::dialog::{self, DialogSize, escape_pressed};
 use crate::formula_field::{self, FieldInput, FormulaField};
 use crate::theme;
 use planora_feature::{ParamScope, ParamUnit};
@@ -279,7 +279,10 @@ pub fn show(
     let invalid = Cell::new(d.has_invalid_number(env.scope));
     let id = d.window_id();
     let title = texts(&d.spec.title_key);
-    Frame::new(title, DialogSize::Normal)
+    // Voll ausgeschrieben, weil `Dialog` hier die Beschreibung des Plug-ins ist; so findet der
+    // Test `dialog_dock_keys` den Aufruf.
+    dialog::Dialog::new(title, DialogSize::Normal)
+        .dock_key("plugin_dialog")
         .id(id)
         .open(&mut open)
         .show_with_footer(
