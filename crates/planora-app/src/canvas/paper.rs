@@ -47,7 +47,14 @@ pub fn paint_grid(p: &Painter, rect: Rect, x: &CanvasXform, base_mm: f64, col: C
         return;
     }
     let step = grid_step(x.px_per_mm, base_mm);
-    let v = x.visible(vis);
+    // Weltfenster des Ausschnitts mit der Umrechnung von `rect` (nicht von `vis`: dessen Mitte
+    // liegt woanders), damit Indexbereich und gemalte Lage zusammenpassen.
+    let a = x.to_world(rect, vis.left_bottom());
+    let b = x.to_world(rect, vis.right_top());
+    let v = [
+        [a[0].min(b[0]), a[1].min(b[1])],
+        [a[0].max(b[0]), a[1].max(b[1])],
+    ];
     let (i0, i1) = (
         (v[0][0] / step).ceil() as i64,
         (v[1][0] / step).floor() as i64,

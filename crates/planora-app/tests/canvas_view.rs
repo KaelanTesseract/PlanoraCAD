@@ -1,7 +1,9 @@
 //! Ansicht der Zeichenfläche (Plug-ins Etappe 3, Task 7): Umrechnung, Zoom, Gitter, Lineal.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
-use planora_app::canvas::paper::{coords_text, grid_step, ruler_ticks};
+use planora_app::canvas::paper::{
+    coords_text, grid_step, paint_crosshair, paint_grid, ruler_ticks,
+};
 use planora_app::canvas::xform::{CanvasXform, input};
 use planora_app::keymap::{Keymap, mouse};
 use planora_i18n::DisplayUnit;
@@ -200,4 +202,82 @@ fn middle_drag_pans_plain_left_does_not() {
     );
     let l = drag(PointerButton::Primary, Modifiers::NONE);
     assert_eq!(l.center_mm, [10.0, 5.0]);
+}
+
+/// Malt mit `clip` kleiner als `rect` und liefert die gemalten Formen.
+fn painted(clip: Rect, f: impl Fn(&egui::Painter)) -> Vec<egui::epaint::ClippedShape> {
+    let ctx = egui::Context::default();
+    let mut out = Vec::new();
+    ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(rect()),
+            ..Default::default()
+        },
+        |ui| {
+            let layer = egui::LayerId::background();
+            let p = egui::Painter::new(ui.ctx().clone(), layer, clip);
+            f(&p);
+            out = ui
+                .ctx()
+                .graphics_mut(|g| g.entry(layer).all_entries().cloned().collect());
+        },
+    )
+    .drop_without_applying_deltas();
+    out
+}
+
+#[test]
+fn grid_dots_match_clip_when_clip_is_smaller_than_rect() {
+    let x = xf();
+    let r = rect();
+    let clip = Rect::from_min_max(pos2(260.0, 20.0), pos2(380.0, 130.0));
+    let shapes = painted(clip, |p| {
+        paint_grid(p, r, &x, 1.0, egui::Color32::WHITE);
+    });
+    let mut dots = Vec::new();
+    for s in &shapes {
+        if let egui::Shape::Mesh(m) = &s.shape {
+            for q in m.vertices.chunks(4) {
+                dots.push(q.iter().fold(egui::Vec2::ZERO, |a, v| a + v.pos.to_vec2()) / 4.0);
+            }
+        }
+    }
+    let step = grid_step(x.px_per_mm, 1.0);
+    let mut expected = 0;
+    let v = x.visible(r);
+    let (i0, i1) = (
+        (v[0][0] / step).floor() as i64,
+        (v[1][0] / step).ceil() as i64,
+    );
+    let (j0, j1) = (
+        (v[0][1] / step).floor() as i64,
+        (v[1][1] / step).ceil() as i64,
+    );
+    for i in i0..=i1 {
+        for j in j0..=j1 {
+            if clip.contains(x.to_screen(r, [i as f64 * step, j as f64 * step])) {
+                expected += 1;
+            }
+        }
+    }
+    assert!(expected > 0);
+    assert_eq!(dots.len(), expected, "fehlende oder überzählige Punkte");
+    assert!(dots.iter().all(|d| clip.contains(d.to_pos2())));
+}
+
+#[test]
+fn crosshair_spans_rect_through_point() {
+    let r = rect();
+    let at = pos2(120.0, 80.0);
+    let shapes = painted(r, |p| paint_crosshair(p, r, at, egui::Color32::RED));
+    let lines: Vec<[Pos2; 2]> = shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, .. } => Some(*points),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines.contains(&[pos2(0.0, 80.0), pos2(400.0, 80.0)]));
+    assert!(lines.contains(&[pos2(120.0, 0.0), pos2(120.0, 300.0)]));
 }
