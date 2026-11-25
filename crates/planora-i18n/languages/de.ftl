@@ -4230,3 +4230,4 @@ measure-value-max = Max. Abstand
 measure-value-dx = ΔX
 measure-value-dy = ΔY
 measure-value-dz = ΔZ
+canvas-coords = X { $x }   Y { $y } { $unit }

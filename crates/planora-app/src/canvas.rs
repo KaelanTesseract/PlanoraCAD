@@ -3,8 +3,10 @@
 //! in der Ansicht ([`CanvasDraw`] und [`CanvasTexture`] je Bild) mit einem Zwischenspeicher der
 //! entschlüsselten Bilder und die Auswahl über [`canvas_hit`].
 
+pub mod paper;
 pub mod registry;
 pub mod store;
+pub mod xform;
 
 use crate::jobs::{Job, Poll};
 use crate::state::AppState;
@@ -16,6 +18,21 @@ use planora_math::{DVec3, Frame};
 use planora_render::{CanvasDraw, CanvasTexture, Ray, canvas_hit};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// Farbe einer Rolle der Zeichenflächen-Plug-ins im Thema (hell/dunkel).
+pub fn role_color(role: planora_plugin_api::draw::ColorRole, dark: bool) -> egui::Color32 {
+    use planora_plugin_api::draw::ColorRole;
+    let p = crate::theme::palette(dark);
+    match role {
+        ColorRole::Foreground => p.text_primary,
+        ColorRole::Muted => p.text_tertiary,
+        ColorRole::Selection => p.selection,
+        ColorRole::Highlight => p.accent,
+        ColorRole::Grid => p.viewport_grid,
+        ColorRole::Warning => p.warning,
+        ColorRole::Error => p.error,
+    }
+}
 
 /// Längste Kante eines Bildes auf der GPU (größere werden verkleinert, die Datei bleibt).
 pub const GPU_MAX_EDGE: u32 = 4096;
