@@ -112,6 +112,8 @@ pub enum Geometry {
         points: Vec<[f64; 2]>,
         closed: bool,
     },
+    /// Bogen gegen den Uhrzeigersinn von `start_deg` nach `end_deg`. Ist `end == start`, ist der
+    /// Bogen leer (ein Punkt); ist `|end - start| >= 360`, gilt er als voller Kreis.
     Arc {
         center: [f64; 2],
         radius: f64,
@@ -188,7 +190,12 @@ impl Element {
                 };
                 let mut b = bounds_of(&[at(*start_deg), at(*end_deg)]);
                 // Achsenpunkte (0, 90, 180, 270 Grad), die im Bogen liegen
-                let sweep = (end_deg - start_deg).rem_euclid(360.0);
+                // |Ende - Anfang| >= 360 ist der volle Kreis; Ende == Anfang ein Punkt
+                let sweep = if (end_deg - start_deg).abs() >= 360.0 {
+                    360.0
+                } else {
+                    (end_deg - start_deg).rem_euclid(360.0)
+                };
                 for k in 0..4 {
                     let axis = 90.0 * k as f64;
                     if (axis - start_deg).rem_euclid(360.0) <= sweep {
@@ -994,5 +1001,32 @@ mod tests {
         assert!((b[1][1] - 3.0).abs() < 1e-9 && (b[0][0] + 1.0).abs() < 1e-9);
         assert_eq!(els[5].bounds(), [[5.0, 5.0], [5.0, 5.0]]);
         assert_eq!(els[6].bounds(), [[0.0, 0.0], [4.0, 2.0]]);
+    }
+
+    #[test]
+    fn arc_bounds_full_circle_and_empty() {
+        let arc = |start_deg: f64, end_deg: f64| {
+            let e = el(
+                1,
+                Color::Layer,
+                Geometry::Arc {
+                    center: [0.0, 0.0],
+                    radius: 1.0,
+                    start_deg,
+                    end_deg,
+                },
+            );
+            let b = e.bounds();
+            [b[0][0], b[0][1], b[1][0], b[1][1]]
+        };
+        let close = |a: [f64; 4], w: [f64; 4]| a.iter().zip(w).all(|(x, y)| (x - y).abs() < 1e-9);
+        let full = [-1.0, -1.0, 1.0, 1.0];
+        assert!(close(arc(0.0, 360.0), full));
+        assert!(close(arc(90.0, 450.0), full));
+        assert!(close(arc(-180.0, 180.0), full));
+        assert!(close(
+            arc(30.0, 30.0),
+            [0.866_025_403_784_438_6, 0.5, 0.866_025_403_784_438_6, 0.5]
+        ));
     }
 }
