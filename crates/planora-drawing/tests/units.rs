@@ -84,6 +84,7 @@ fn ctx() -> SheetContext {
         doc_name: "Teil".into(),
         index: 1,
         count: 1,
+        material: "–".into(),
     }
 }
 

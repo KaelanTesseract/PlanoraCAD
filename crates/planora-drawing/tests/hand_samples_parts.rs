@@ -242,6 +242,7 @@ fn write_sheet_files(dir: &Path) {
                 doc_name: "Probe".into(),
                 index: 1,
                 count: 1,
+                material: "–".into(),
             };
             let mut texts = resolve_texts(&b.drawing, None, &ctx, main_scale(&b.drawing));
             texts.parts = rows.iter().take(10).cloned().collect();
@@ -317,6 +318,7 @@ fn write_parts_sheets(dir: &Path) {
             doc_name: "Probe".into(),
             index: page as usize,
             count: 2,
+            material: "–".into(),
         };
         let mut texts = resolve_texts(&d, None, &ctx, None);
         texts.parts = page_rows(&all, page, per_page).to_vec();

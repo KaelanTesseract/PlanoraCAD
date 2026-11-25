@@ -3518,6 +3518,8 @@ drawing-parts-sheet-page = { $name } ({ $page })
 drawing-what-part-name = The part name
 drawing-what-qty = The quantity
 drawing-what-material = The material
+# Title block "Material" when the visible bodies have different materials (Material 10b).
+drawing-material-various = various
 drawing-what-note = The remark
 drawing-default-doc-type = Manufacturing drawing
 drawing-default-status = in progress

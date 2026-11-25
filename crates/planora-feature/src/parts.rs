@@ -4,9 +4,10 @@
 use crate::error::FeatureError;
 use crate::model::{BodyRef, Document, FeatureKind};
 use planora_drawing::parts::{
-    BodyKey, MAX_OVERRIDES, PartsCells, PartsRow, RowOverride, resolve_parts, validate_override,
+    BodyKey, MAX_OVERRIDES, PartsCells, PartsRow, RowOverride, resolve_parts_with,
+    validate_override,
 };
-use planora_drawing::sheet_info::DASH;
+use planora_drawing::sheet_info::{DASH, FieldValue};
 use planora_i18n::tr;
 use std::collections::BTreeMap;
 
@@ -121,12 +122,72 @@ impl Document {
     }
 
     /// Texte der Stückliste (Pos., Benennung, Menge, Werkstoff, Bemerkung) mit den
-    /// Überschreibungen; Werkstoff automatisch aus den Projektangaben.
+    /// Überschreibungen. Werkstoff automatisch: die Materialnamen der Körper der Zeile
+    /// ([`Document::row_material`]); eine manuell gesetzte Projektangabe „Werkstoff“ gilt für alle
+    /// Zeilen, die Überschreibung der Zelle gewinnt über alles.
     pub fn parts_cells(&self) -> Vec<PartsCells> {
-        let material = self
-            .project_info()
-            .map_or(DASH, |p| p.material.resolve(DASH));
-        resolve_parts(&self.parts_rows(), &self.parts_overrides, material)
+        let manual = self.manual_project_material();
+        resolve_parts_with(&self.parts_rows(), &self.parts_overrides, |r| {
+            manual.map_or_else(|| self.row_material(&r.keys), str::to_string)
+        })
+    }
+
+    /// Die manuell gesetzte Projektangabe „Werkstoff“ (`None`: automatisch oder keine
+    /// Projektangaben).
+    fn manual_project_material(&self) -> Option<&str> {
+        match self.project_info().map(|p| &p.material) {
+            Some(FieldValue::Text(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Automatischer Werkstoff einer Stücklistenzeile: die verschiedenen Materialnamen ihrer
+    /// Körper (in der Sprache der Oberfläche) in der Reihenfolge der Körper, durch „, “
+    /// getrennt; ohne Körper [`DASH`].
+    pub fn row_material(&self, keys: &[BodyKey]) -> String {
+        let mut names: Vec<String> = Vec::new();
+        for k in keys {
+            let n = self.body_material(*k).display_name();
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        if names.is_empty() {
+            DASH.to_string()
+        } else {
+            names.join(", ")
+        }
+    }
+
+    /// Automatischer Werkstoff des Schriftfelds für die sichtbaren Körper `visible`: der Name,
+    /// wenn alle dasselbe Material haben, sonst „verschieden“; ohne Körper [`DASH`].
+    pub fn sheet_material_auto(&self, visible: &[BodyKey]) -> String {
+        let mut first: Option<String> = None;
+        for k in visible {
+            let n = self.body_material(*k).display_name();
+            match &first {
+                None => first = Some(n),
+                Some(f) if *f != n => return tr!("drawing-material-various"),
+                Some(_) => {}
+            }
+        }
+        first.unwrap_or_else(|| DASH.to_string())
+    }
+
+    /// Kennungen der Körper, die eine Zeichnung zeigt: sichtbare exakte Körper, deren Auge an
+    /// ist (dieselben wie in [`Document::parts_rows`]), in ihrer Reihenfolge.
+    pub fn shown_body_keys(&self) -> Vec<BodyKey> {
+        self.visible_at(self.features().len())
+            .into_iter()
+            .filter(|r| self.body(*r).is_some() && self.body_shown(*r))
+            .map(|r| self.body_key(r))
+            .collect()
+    }
+
+    /// Automatischer Werkstoff des Schriftfelds für alle Zeichnungen des Dokuments
+    /// ([`Document::sheet_material_auto`] der [`Document::shown_body_keys`]).
+    pub fn title_material_auto(&self) -> String {
+        self.sheet_material_auto(&self.shown_body_keys())
     }
 
     /// Pos. der Zeile, die den Körper `key` enthält.

@@ -3501,6 +3501,8 @@ drawing-parts-sheet-page = { $name } ({ $page })
 drawing-what-part-name = Die Benennung
 drawing-what-qty = Die Menge
 drawing-what-material = Der Werkstoff
+# Schriftfeld „Werkstoff“, wenn die sichtbaren Körper verschiedene Materialien haben (Material 10b).
+drawing-material-various = verschieden
 drawing-what-note = Die Bemerkung
 drawing-default-doc-type = Fertigungszeichnung
 drawing-default-status = in Arbeit

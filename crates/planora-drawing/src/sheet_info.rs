@@ -358,6 +358,10 @@ pub struct SheetContext {
     /// Ab 1.
     pub index: usize,
     pub count: usize,
+    /// Automatischer Werkstoff des Schriftfelds: der Materialname, wenn alle sichtbaren Körper
+    /// dasselbe physische Material haben, sonst „verschieden“; ohne Körper [`DASH`]. Eine
+    /// manuelle Projektangabe „Werkstoff“ gewinnt.
+    pub material: String,
 }
 
 /// Die aufgelösten Texte des Schriftfelds.
@@ -475,7 +479,13 @@ pub fn resolve_texts(
     fields.insert(TitleField::Creator, proj(|p| &p.creator, login));
     fields.insert(TitleField::Checked, proj(|p| &p.checked, ""));
     fields.insert(TitleField::Approved, proj(|p| &p.approved, ""));
-    fields.insert(TitleField::Material, proj(|p| &p.material, DASH));
+    // Werkstoff: automatisch aus den Körpern (auch ohne Projektangaben), manuell gewinnt.
+    fields.insert(
+        TitleField::Material,
+        project
+            .map_or(ctx.material.as_str(), |p| p.material.resolve(&ctx.material))
+            .to_string(),
+    );
     fields.insert(TitleField::Weight, pick(info.map(|i| &i.weight), DASH));
     fields.insert(TitleField::Language, language());
 
