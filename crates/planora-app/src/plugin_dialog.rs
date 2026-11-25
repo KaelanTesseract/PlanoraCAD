@@ -77,7 +77,10 @@ pub struct OpenPluginDialog {
 /// Anfangswert eines Felds aus seiner Beschreibung.
 fn initial(kind: &FieldKind) -> Option<FieldValue> {
     match kind {
-        FieldKind::Label | FieldKind::Group(_) | FieldKind::Separator => None,
+        // Die Vorschau (0.3) hat keinen Wert.
+        FieldKind::Label | FieldKind::Group(_) | FieldKind::Separator | FieldKind::Preview(_) => {
+            None
+        }
         FieldKind::Text(s) => Some(FieldValue::Text(s.clone())),
         FieldKind::Number(n) => Some(FieldValue::Number((n.value, n.formula.clone()))),
         FieldKind::Toggle(b) => Some(FieldValue::Toggle(*b)),

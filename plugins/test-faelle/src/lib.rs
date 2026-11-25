@@ -1,13 +1,14 @@
 //! Prüf-Plug-in für die Laufzeit: je ein Befehl für einen Grenzfall (Endlosschleife, Speicherhunger,
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
-//! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen.
+//! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
+//! Vertrag 0.3; die Zeichenfläche ist noch nicht belegt.
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit",
+    path: "../../crates/planora-plugin-api/wit-0.3",
     world: "plugin",
     generate_all,
 });
@@ -254,8 +255,10 @@ impl Guest for Faelle {
                     label_key: format!("{id}-befehl"),
                     icon: None,
                     shortcut: None,
+                    workspace: None,
                 })
                 .collect(),
+            workspaces: Vec::new(),
         })
     }
 
@@ -637,6 +640,16 @@ impl Guest for Faelle {
     }
 
     fn shutdown() {}
+
+    fn on_canvas(_workspace: String, _e: CanvasEvent) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn workspace_tree(_workspace: String) -> Vec<TreeNode> {
+        Vec::new()
+    }
+
+    fn on_workspace_tree(_workspace: String, _node: String, _e: TreeEvent) {}
 }
 
 export!(Faelle);

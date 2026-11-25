@@ -1,16 +1,22 @@
 //! Die Laufzeit der Plug-ins: lädt eine WebAssembly-Komponente, führt ihre Aufrufe aus und hält sie in
 //! Grenzen.
 //!
+//! Zwei Fassungen des Vertrags: 0.3 (`wit-0.3/plugin.wit`) und 0.2 (`wit/plugin.wit`). Die
+//! öffentlichen Typen sind die 0.3-Typen; eine 0.2-Instanz wird über `compat` angeschlossen und
+//! ruft dieselben Programmdienste.
+//!
 //! Abschottung: Das Plug-in sieht nur die Schnittstellen aus `plugin.wit` und ein leeres WASI (keine
 //! Ordner, keine Umgebungsvariablen, kein Netz und keine Sockets, Wanduhr fest auf 0, Monotonuhr auf
 //! 1 ms gerundet; höchstens [`MAX_RESOURCES`] Ressourcen).
 //! Jeder Aufruf hat eine Frist (Epochen-Unterbrechung im 10-ms-Takt), der Arbeitsspeicher ist begrenzt.
 //! Nach einem Ausfall (Absturz, Frist, Speichergrenze) wird die Instanz nicht mehr ausgeführt.
 
-use crate::bindings::Plugin;
-use crate::bindings::planora::plugin::{
-    document, files, folder, i18n, log, model, net, rights, types, ui,
+use crate::bindings::v0_2::planora::plugin as p2;
+use crate::bindings::v0_3::planora::plugin::{
+    canvas, document, files, folder, i18n, log, model, net, rights, types, ui,
 };
+use crate::bindings::{v0_2, v0_3};
+use crate::compat::liste;
 use crate::manifest::Manifest;
 use crate::services::unavailable;
 use crate::texts::PluginTexts;
@@ -34,11 +40,12 @@ use wasmtime_wasi::clocks::{HostMonotonicClock, HostWallClock};
 use wasmtime_wasi::p2::{DynPollable, OutputStream, Pollable, StreamError, subscribe};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-pub use crate::bindings::planora::plugin::types::{
-    Column, Command, Dialog, DialogEvent, DocumentEvent, Field, FieldKind, FieldValue, FileFilter,
-    FileMode, HostInfo, HttpResponse, Level, NumberField, OptionItem, PickKind, Picked, Placement,
-    Profile, Registration, RequestResult, Right, Row, Section, Segment, SketchInfo, TreeEvent,
-    TreeNode, Unit,
+pub use crate::bindings::v0_3::planora::plugin::types::{
+    CanvasEvent, ColorRole, Column, Command, Dialog, DialogEvent, DocumentEvent, Field, FieldKind,
+    FieldValue, FileFilter, FileMode, HostInfo, HttpResponse, KeyEvent, LayerColor, LayerInfo,
+    Level, Modifiers, MouseButton, NumberField, OptionItem, PickKind, Picked, Placement, Pointer,
+    Profile, Registration, RequestResult, Right, Row, Section, Segment, SketchInfo, SnapKind,
+    ToolEnd, ToolbarGroup, TreeEvent, TreeNode, Unit, ViewInfo, Workspace,
 };
 
 /// Länge eines Takts der Epochen-Uhr.
@@ -72,6 +79,34 @@ pub enum PluginError {
     /// Das Plug-in hat selbst einen Fehler gemeldet (Text aus `result::err`); kein Ausfall.
     #[error("{0}")]
     Plugin(String),
+}
+
+/// Die Fassung des Vertrags, mit der eine Instanz gebunden ist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiVersion {
+    /// `planora:plugin@0.2.0`.
+    V0_2,
+    /// `planora:plugin@0.3.0`.
+    V0_3,
+}
+
+impl ApiVersion {
+    /// Die Fassung zu einem `api`-Eintrag des Manifests (`None`: nicht unterstützt).
+    fn parse(api: &str) -> Option<ApiVersion> {
+        match api {
+            "0.2" => Some(ApiVersion::V0_2),
+            "0.3" => Some(ApiVersion::V0_3),
+            _ => None,
+        }
+    }
+
+    /// Die Fassung als Text, wie im Manifest (`"0.2"`, `"0.3"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApiVersion::V0_2 => "0.2",
+            ApiVersion::V0_3 => "0.3",
+        }
+    }
 }
 
 /// Welche Frist ein Aufruf hat.
@@ -604,6 +639,179 @@ impl net::Host for State {
     }
 }
 
+// Zeichenfläche (0.3): noch ohne Umsetzung; alle Aufrufe melden „nicht verfügbar“ bzw. wirken
+// nicht. Plug-ins Etappe 3 Task 5 schließt sie an.
+impl canvas::Host for State {
+    fn upsert(
+        &mut self,
+        _workspace: String,
+        _layer: String,
+        _elements: Vec<u8>,
+    ) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn remove(&mut self, _workspace: String, _layer: String, _ids: Vec<u8>) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn clear_layer(&mut self, _workspace: String, _layer: String) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn set_layers(&mut self, _workspace: String, _layers: Vec<LayerInfo>) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn set_snap_points(
+        &mut self,
+        _workspace: String,
+        _layer: String,
+        _points: Vec<u8>,
+    ) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn set_drag_layer(&mut self, _workspace: String, _ids: Vec<u8>) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn set_selection(&mut self, _workspace: String, _ids: Vec<u8>) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn set_cursor_hint(&mut self, _text_key: String) {}
+
+    fn fit_view(&mut self, _workspace: String) {}
+
+    fn set_grid(&mut self, _workspace: String, _spacing: f64) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn want_hover(&mut self, _workspace: String, _on: bool) {}
+
+    fn begin_tool(&mut self, _workspace: String) -> Result<(), String> {
+        Err(unavailable())
+    }
+
+    fn end_tool(&mut self, _workspace: String) {}
+}
+
+// Vertrag 0.2: dieselben Dienste, die Werte über `compat` gewandelt.
+
+impl p2::types::Host for State {}
+
+impl p2::log::Host for State {
+    fn write(&mut self, level: p2::types::Level, text: String) {
+        log::Host::write(self, level.into(), text);
+    }
+}
+
+impl p2::i18n::Host for State {
+    fn text(&mut self, key: String, args: Vec<(String, String)>) -> String {
+        i18n::Host::text(self, key, args)
+    }
+}
+
+impl p2::ui::Host for State {
+    fn message(&mut self, level: p2::types::Level, text: String) {
+        ui::Host::message(self, level.into(), text);
+    }
+
+    fn open_dialog(&mut self, d: p2::types::Dialog) -> Result<(), String> {
+        ui::Host::open_dialog(self, d.into())
+    }
+
+    fn close_dialog(&mut self, id: String) {
+        ui::Host::close_dialog(self, id);
+    }
+
+    fn choose_file(
+        &mut self,
+        mode: p2::types::FileMode,
+        filters: Vec<p2::types::FileFilter>,
+        suggested: String,
+    ) -> u64 {
+        ui::Host::choose_file(self, mode.into(), liste(filters), suggested)
+    }
+}
+
+impl p2::document::Host for State {
+    fn get(&mut self) -> Option<p2::types::Section> {
+        document::Host::get(self).map(Into::into)
+    }
+
+    fn begin(&mut self, label_key: String) -> Result<(), String> {
+        document::Host::begin(self, label_key)
+    }
+
+    fn set(&mut self, s: p2::types::Section) -> Result<(), String> {
+        document::Host::set(self, s.into())
+    }
+
+    fn remove(&mut self) -> Result<(), String> {
+        document::Host::remove(self)
+    }
+
+    fn commit(&mut self) -> Result<(), String> {
+        document::Host::commit(self)
+    }
+
+    fn rollback(&mut self) {
+        document::Host::rollback(self);
+    }
+}
+
+impl p2::files::Host for State {
+    fn read(&mut self, h: u64) -> Result<Vec<u8>, String> {
+        files::Host::read(self, h)
+    }
+
+    fn write(&mut self, h: u64, bytes: Vec<u8>) -> Result<(), String> {
+        files::Host::write(self, h, bytes)
+    }
+}
+
+impl p2::folder::Host for State {
+    fn list(&mut self, rel: String) -> Result<Vec<String>, String> {
+        folder::Host::list(self, rel)
+    }
+
+    fn read(&mut self, rel: String) -> Result<Vec<u8>, String> {
+        folder::Host::read(self, rel)
+    }
+
+    fn write(&mut self, rel: String, bytes: Vec<u8>) -> Result<(), String> {
+        folder::Host::write(self, rel, bytes)
+    }
+}
+
+impl p2::model::Host for State {
+    fn sketches(&mut self) -> Result<Vec<p2::types::SketchInfo>, String> {
+        model::Host::sketches(self).map(liste)
+    }
+
+    fn profiles(&mut self, sketch: u64) -> Result<Vec<p2::types::Profile>, String> {
+        model::Host::profiles(self, sketch).map(liste)
+    }
+}
+
+impl p2::rights::Host for State {
+    fn request(&mut self, r: p2::types::Right) -> u64 {
+        rights::Host::request(self, r.into())
+    }
+
+    fn granted(&mut self, r: p2::types::Right) -> bool {
+        rights::Host::granted(self, r.into())
+    }
+}
+
+impl p2::net::Host for State {
+    fn get(&mut self, url: String) -> Result<u64, String> {
+        net::Host::get(self, url)
+    }
+}
+
 /// Der Epochen-Taktgeber: erhöht alle 10 ms die Epoche der Engine, bis er fallen gelassen wird.
 struct Ticker {
     stop: Arc<AtomicBool>,
@@ -663,17 +871,19 @@ impl Engine {
         &self.inner
     }
 
-    /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür).
-    pub(crate) fn check_api(manifest: &Manifest) -> Result<(), PluginError> {
-        if manifest.api != planora_plugin_api::API_VERSION {
-            return Err(PluginError::Load(tr!(
+    /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür) und gibt die
+    /// Fassung zurück, mit der die Instanz gebunden wird.
+    pub(crate) fn check_api(manifest: &Manifest) -> Result<ApiVersion, PluginError> {
+        let supported = planora_plugin_api::SUPPORTED_APIS.contains(&manifest.api.as_str());
+        match ApiVersion::parse(&manifest.api) {
+            Some(api) if supported => Ok(api),
+            _ => Err(PluginError::Load(tr!(
                 "plugin-api-mismatch",
                 plugin = &manifest.name,
                 wanted = &manifest.api,
-                have = planora_plugin_api::API_VERSION
-            )));
+                have = planora_plugin_api::SUPPORTED_APIS.join(", ")
+            ))),
         }
-        Ok(())
     }
 
     /// Übersetzt `wasm` und legt eine Instanz an. `languages` sind die Sprachdateien des Pakets
@@ -704,7 +914,7 @@ impl Engine {
         languages: &BTreeMap<String, String>,
         host: Box<dyn HostCalls>,
     ) -> Result<Instance, PluginError> {
-        Self::check_api(manifest)?;
+        let api = Self::check_api(manifest)?;
         let setup = |e: wasmtime::Error| {
             PluginError::Load(tr!(
                 "plugin-setup-failed",
@@ -717,7 +927,16 @@ impl Engine {
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(setup)?;
         clock_with_deadline(&mut linker).map_err(setup)?;
         linker.allow_shadowing(false);
-        Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s).map_err(setup)?;
+        // Je Fassung ein eigener Linker mit genau ihren Schnittstellen.
+        match api {
+            ApiVersion::V0_2 => {
+                v0_2::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
+            }
+            ApiVersion::V0_3 => {
+                v0_3::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
+            }
+        }
+        .map_err(setup)?;
 
         let stdout = Ausgabe::default();
         let stderr = Ausgabe::default();
@@ -751,8 +970,16 @@ impl Engine {
         store.epoch_deadline_callback(|ctx| Ok(frist_verlaengern(ctx.data().deadline)));
         // Auch das Einrichten der Instanz hat eine Frist (ein Start-Abschnitt könnte endlos laufen).
         store.set_epoch_deadline(CallKind::Command.ticks());
-        let plugin = match Plugin::instantiate(&mut store, component, &linker) {
-            Ok(p) => p,
+        let welt = match api {
+            ApiVersion::V0_2 => {
+                v0_2::Plugin::instantiate(&mut store, component, &linker).map(Welt::V2)
+            }
+            ApiVersion::V0_3 => {
+                v0_3::Plugin::instantiate(&mut store, component, &linker).map(Welt::V3)
+            }
+        };
+        let welt = match welt {
+            Ok(w) => w,
             Err(e) => {
                 return Err(match classify(&e, store.data().limits.oom) {
                     PluginError::Trap(_) => setup(e),
@@ -762,7 +989,7 @@ impl Engine {
         };
         Ok(Instance {
             store,
-            plugin,
+            welt,
             dead: false,
             stdout,
             stderr,
@@ -782,11 +1009,17 @@ fn classify(e: &wasmtime::Error, oom: bool) -> PluginError {
     PluginError::Trap(format!("{e:#}"))
 }
 
+/// Die gebundene Welt einer Instanz: Vertrag 0.2 oder 0.3.
+enum Welt {
+    V2(v0_2::Plugin),
+    V3(v0_3::Plugin),
+}
+
 /// Eine laufende Plug-in-Instanz. Nach einem Ausfall ist sie „tot“: jeder weitere Aufruf gibt
 /// `Err(Load(_))` zurück, ohne WebAssembly auszuführen.
 pub struct Instance {
     store: Store<State>,
-    plugin: Plugin,
+    welt: Welt,
     dead: bool,
     stdout: Ausgabe,
     stderr: Ausgabe,
@@ -807,7 +1040,7 @@ impl Instance {
     fn call<T>(
         &mut self,
         kind: CallKind,
-        f: impl FnOnce(&Plugin, &mut Store<State>) -> wasmtime::Result<T>,
+        f: impl FnOnce(&Welt, &mut Store<State>) -> wasmtime::Result<T>,
     ) -> Result<T, PluginError> {
         if self.dead {
             return Err(PluginError::Load(
@@ -816,7 +1049,7 @@ impl Instance {
         }
         self.store.set_epoch_deadline(kind.ticks());
         self.store.data_mut().fristen(kind);
-        let result = f(&self.plugin, &mut self.store);
+        let result = f(&self.welt, &mut self.store);
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
@@ -843,33 +1076,58 @@ impl Instance {
         }
     }
 
-    /// Startet das Plug-in und holt seine Befehle ab (Frist: Befehl).
-    pub fn init(&mut self, info: HostInfo) -> Result<Registration, PluginError> {
+    /// Die Fassung des Vertrags, mit der die Instanz gebunden ist.
+    pub fn api(&self) -> ApiVersion {
+        match self.welt {
+            Welt::V2(_) => ApiVersion::V0_2,
+            Welt::V3(_) => ApiVersion::V0_3,
+        }
+    }
+
+    /// Startet das Plug-in und holt seine Befehle ab (Frist: Befehl). `info.api_version` wird auf
+    /// die Fassung gesetzt, mit der die Instanz gebunden ist.
+    pub fn init(&mut self, mut info: HostInfo) -> Result<Registration, PluginError> {
+        info.api_version = self.api().as_str().to_string();
         self.store.data_mut().language = info.language.clone();
-        self.call(CallKind::Command, |p, s| p.call_init(s, &info))?
-            .map_err(PluginError::Plugin)
+        self.call(CallKind::Command, |w, s| match w {
+            Welt::V2(p) => Ok(p.call_init(s, &info.clone().into())?.map(Into::into)),
+            Welt::V3(p) => p.call_init(s, &info),
+        })?
+        .map_err(PluginError::Plugin)
     }
 
     /// Führt einen Befehl aus (Frist: Befehl).
     pub fn run_command(&mut self, id: &str) -> Result<(), PluginError> {
-        self.call(CallKind::Command, |p, s| p.call_run_command(s, id))?
-            .map_err(PluginError::Plugin)
+        self.call(CallKind::Command, |w, s| match w {
+            Welt::V2(p) => p.call_run_command(s, id),
+            Welt::V3(p) => p.call_run_command(s, id),
+        })?
+        .map_err(PluginError::Plugin)
     }
 
     /// Meldet ein Ereignis eines Dialogs (Frist: Oberfläche).
     pub fn handle_dialog(&mut self, id: &str, ev: DialogEvent) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |p, s| p.call_handle_dialog(s, id, &ev))?
-            .map_err(PluginError::Plugin)
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(p) => p.call_handle_dialog(s, id, &ev.into()),
+            Welt::V3(p) => p.call_handle_dialog(s, id, &ev),
+        })?
+        .map_err(PluginError::Plugin)
     }
 
     /// Liefert das Ergebnis eines Antrags (Recht oder Netzabfrage) ab (Frist: Oberfläche).
     pub fn on_result(&mut self, id: u64, r: RequestResult) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |p, s| p.call_on_result(s, id, &r))
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(p) => p.call_on_result(s, id, &r.into()),
+            Welt::V3(p) => p.call_on_result(s, id, &r),
+        })
     }
 
     /// Meldet ein Ereignis des Dokuments (Frist: Oberfläche).
     pub fn on_document(&mut self, e: DocumentEvent) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |p, s| p.call_on_document(s, e))
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(p) => p.call_on_document(s, e.into()),
+            Welt::V3(p) => p.call_on_document(s, e),
+        })
     }
 
     /// Hebt einen Abschnitt mit älterem Schema auf das aktuelle (Frist: Befehl).
@@ -878,30 +1136,76 @@ impl Instance {
         old_schema: u32,
         bytes: &[u8],
     ) -> Result<Vec<u8>, PluginError> {
-        self.call(CallKind::Command, |p, s| {
-            p.call_section_upgrade(s, old_schema, bytes)
+        self.call(CallKind::Command, |w, s| match w {
+            Welt::V2(p) => p.call_section_upgrade(s, old_schema, bytes),
+            Welt::V3(p) => p.call_section_upgrade(s, old_schema, bytes),
         })?
         .map_err(PluginError::Plugin)
     }
 
     /// Holt den Baum des Plug-ins (Frist: Oberfläche; ungeprüft).
     pub fn tree(&mut self) -> Result<Vec<TreeNode>, PluginError> {
-        self.call(CallKind::Ui, |p, s| p.call_tree(s))
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(p) => p.call_tree(s).map(liste),
+            Welt::V3(p) => p.call_tree(s),
+        })
     }
 
     /// Meldet ein Ereignis eines Baumknotens (Frist: Oberfläche).
     pub fn on_tree(&mut self, node: &str, e: TreeEvent) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |p, s| p.call_on_tree(s, node, &e))
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(p) => p.call_on_tree(s, node, &e.into()),
+            Welt::V3(p) => p.call_on_tree(s, node, &e),
+        })
     }
 
     /// Meldet geänderte Skizzen (Frist: Oberfläche).
     pub fn on_model(&mut self, changed: &[u64]) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |p, s| p.call_on_model(s, changed))
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(p) => p.call_on_model(s, changed),
+            Welt::V3(p) => p.call_on_model(s, changed),
+        })
+    }
+
+    /// Meldet ein Ereignis der Zeichenfläche eines Arbeitsbereichs (Frist: Oberfläche). Bei 0.2
+    /// ohne Wirkung.
+    pub fn on_canvas(&mut self, workspace: &str, e: &CanvasEvent) -> Result<(), PluginError> {
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(_) => Ok(Ok(())),
+            Welt::V3(p) => p.call_on_canvas(s, workspace, e),
+        })?
+        .map_err(PluginError::Plugin)
+    }
+
+    /// Holt den Baum eines Arbeitsbereichs (Frist: Oberfläche; ungeprüft). Bei 0.2 leer.
+    pub fn workspace_tree(&mut self, workspace: &str) -> Result<Vec<TreeNode>, PluginError> {
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(_) => Ok(Vec::new()),
+            Welt::V3(p) => p.call_workspace_tree(s, workspace),
+        })
+    }
+
+    /// Meldet ein Ereignis eines Knotens im Baum eines Arbeitsbereichs (Frist: Oberfläche). Bei
+    /// 0.2 ohne Wirkung.
+    pub fn on_workspace_tree(
+        &mut self,
+        workspace: &str,
+        node: &str,
+        e: TreeEvent,
+    ) -> Result<(), PluginError> {
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(_) => Ok(()),
+            Welt::V3(p) => p.call_on_workspace_tree(s, workspace, node, &e),
+        })
     }
 
     /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.
     pub fn shutdown(&mut self) {
-        if let Err(e) = self.call(CallKind::Ui, |p, s| p.call_shutdown(s)) {
+        let r = self.call(CallKind::Ui, |w, s| match w {
+            Welt::V2(p) => p.call_shutdown(s),
+            Welt::V3(p) => p.call_shutdown(s),
+        });
+        if let Err(e) = r {
             self.store
                 .data_mut()
                 .host
@@ -913,6 +1217,19 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_versions_match_supported_list() {
+        // Jede Fassung aus `SUPPORTED_APIS` hat eine Welt, und die neueste ist `API_VERSION`.
+        for api in planora_plugin_api::SUPPORTED_APIS {
+            assert_eq!(ApiVersion::parse(api).map(ApiVersion::as_str), Some(*api));
+        }
+        assert_eq!(
+            ApiVersion::parse(planora_plugin_api::API_VERSION),
+            Some(ApiVersion::V0_3)
+        );
+        assert_eq!(ApiVersion::parse("0.1"), None);
+    }
 
     #[test]
     fn limiter_sums_memories_and_tables() {

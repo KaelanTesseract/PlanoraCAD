@@ -14,6 +14,7 @@
 //! Instanz nur für die Dauer eines Aufrufs gereicht.
 
 mod bindings;
+mod compat;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
@@ -161,9 +162,11 @@ fn field_strings(kind: &FieldKind) -> Vec<&str> {
         FieldKind::Group((title_key, _, members)) => std::iter::once(title_key.as_str())
             .chain(members.iter().map(String::as_str))
             .collect(),
-        FieldKind::Label | FieldKind::Toggle(_) | FieldKind::Separator | FieldKind::Pick(_) => {
-            Vec::new()
-        }
+        FieldKind::Label
+        | FieldKind::Toggle(_)
+        | FieldKind::Separator
+        | FieldKind::Pick(_)
+        | FieldKind::Preview(_) => Vec::new(),
     }
 }
 
@@ -290,6 +293,7 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
             Some(&c.label_key),
             c.icon.as_ref(),
             c.shortcut.as_ref(),
+            c.workspace.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -2534,6 +2538,7 @@ mod grenzen {
             label_key: "k".into(),
             icon: None,
             shortcut: None,
+            workspace: None,
         }
     }
 
@@ -2541,17 +2546,20 @@ mod grenzen {
     fn registration_is_checked() {
         let ok = Registration {
             commands: (0..MAX_COMMANDS).map(|n| befehl(&n.to_string())).collect(),
+            workspaces: Vec::new(),
         };
         assert!(check_registration(&ok).is_ok());
         let viele = Registration {
             commands: (0..=MAX_COMMANDS).map(|n| befehl(&n.to_string())).collect(),
+            workspaces: Vec::new(),
         };
         assert!(check_registration(&viele).is_err());
         let mut lang = befehl("a");
         lang.shortcut = Some("x".repeat(MAX_COMMAND_STRING + 1));
         assert!(
             check_registration(&Registration {
-                commands: vec![lang]
+                commands: vec![lang],
+                workspaces: Vec::new(),
             })
             .is_err()
         );

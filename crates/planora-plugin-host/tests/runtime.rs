@@ -7,7 +7,7 @@ use planora_plugin_host::manifest::Manifest;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::runtime::{CallKind, Engine, HostCalls, Instance, PluginError};
 use planora_plugin_host::runtime::{
-    Dialog, DialogEvent, FieldValue, HostInfo, Level, RequestResult, Right,
+    CanvasEvent, Dialog, DialogEvent, FieldValue, HostInfo, Level, RequestResult, Right,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -275,18 +275,68 @@ fn sources_match_packages() {
 
 #[test]
 fn api_version_mismatch() {
+    // 0.2 und 0.3 laden, alles andere (auch 0.1 und künftige Fassungen) nicht.
     let engine = Engine::new().unwrap();
-    let (mut m, p) = laden("beispiel-hallo");
-    m.api = "0.3".into();
-    let Err(PluginError::Load(text)) =
-        engine.instantiate(&m, &p.wasm, &p.languages, Box::new(FakeHost::default()))
-    else {
-        panic!("Load erwartet");
-    };
+    for wanted in ["0.1", "0.4", "1.0"] {
+        let (mut m, p) = laden("beispiel-hallo");
+        m.api = wanted.into();
+        let Err(PluginError::Load(text)) =
+            engine.instantiate(&m, &p.wasm, &p.languages, Box::new(FakeHost::default()))
+        else {
+            panic!("Load erwartet");
+        };
+        assert!(text.contains(wanted) && text.contains("0.2, 0.3"), "{text}");
+    }
+}
+
+#[test]
+fn hallo_0_2_full_roundtrip() {
+    // beispiel-hallo (api 0.2): init, Dialog öffnen, ok, Meldung; Felder und Texte wie bisher.
+    let engine = Engine::new().unwrap();
+    let (m, p) = laden("beispiel-hallo");
+    assert_eq!(m.api, "0.2");
+    let (mut inst, host) = instanz(&engine, &m, &p);
+    let reg = inst.init(info("de")).unwrap();
+    assert!(reg.workspaces.is_empty());
+    assert!(reg.commands.iter().all(|c| c.workspace.is_none()));
+    inst.run_command("hallo").unwrap();
+    let d = host.0.lock().unwrap().dialoge[0].clone();
+    assert_eq!(d.fields.len(), 2);
+    inst.handle_dialog(
+        &d.id,
+        DialogEvent::Ok(vec![
+            ("name".into(), FieldValue::Text("Dennis".into())),
+            ("laut".into(), FieldValue::Toggle(false)),
+        ]),
+    )
+    .unwrap();
     assert!(
-        text.contains("braucht PlanoraCAD-Schnittstelle 0.3"),
-        "{text}"
+        host.0
+            .lock()
+            .unwrap()
+            .meldungen
+            .iter()
+            .any(|(_, t)| t.contains("Hallo")),
+        "{:?}",
+        host.0.lock().unwrap().meldungen
     );
+}
+
+#[test]
+fn faelle_0_3_loads() {
+    let engine = Engine::new().unwrap();
+    let (m, p) = laden("test-faelle");
+    assert_eq!(m.api, "0.3");
+    let (mut inst, _h) = instanz(&engine, &m, &p);
+    assert!(inst.init(info("de")).is_ok());
+}
+
+#[test]
+fn zero_two_has_no_canvas() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, _h) = starten("beispiel-hallo", &engine);
+    assert_eq!(inst.on_canvas("x", &CanvasEvent::Escape), Ok(()));
+    assert_eq!(inst.workspace_tree("x"), Ok(vec![]));
 }
 
 #[test]
