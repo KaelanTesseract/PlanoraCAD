@@ -1517,3 +1517,25 @@ fn slow_services_in_on_result_are_stopped() {
     );
     aufraeumen(&p);
 }
+
+#[test]
+fn host_lists_workspaces() {
+    let (h, p) = gestartet("faelle-bereiche", &["test-faelle"]);
+    let w = h.workspaces();
+    assert_eq!(w.len(), 1);
+    assert_eq!(
+        (w[0].plugin.as_str(), w[0].id.as_str()),
+        ("planora.test-faelle", "pruef")
+    );
+    assert_eq!(w[0].toolbar.len(), 1);
+    assert_eq!(w[0].toolbar[0].buttons, ["fl-werkzeug", "fl-zeichnen"]);
+    assert!(
+        h.commands()
+            .iter()
+            .any(|c| c.workspace.as_deref() == Some("pruef"))
+    );
+    let (hallo, p2) = gestartet("hallo-bereiche", &["beispiel-hallo"]);
+    assert!(hallo.workspaces().is_empty());
+    aufraeumen(&p);
+    aufraeumen(&p2);
+}

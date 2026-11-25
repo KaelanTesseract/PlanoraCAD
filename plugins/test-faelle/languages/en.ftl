@@ -64,3 +64,7 @@ riesenfilter-befehl = Huge file filter
 zwei-gb-text-befehl = Text 2 GB long
 riesenbaum-an-befehl = Tree with 200,000 nodes
 riesenfehler-befehl = Huge error message
+fl-werkzeug-befehl = Tool
+fl-zeichnen-befehl = Draw
+pruef-arbeitsbereich = Check
+pruef-gruppe = Check

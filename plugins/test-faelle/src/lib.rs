@@ -20,7 +20,7 @@ wit_bindgen::generate!({
 
 use planora::plugin::types::{
     Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level,
-    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Unit,
+    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, ToolbarGroup, Unit, Workspace,
 };
 use planora::plugin::{document, files, folder, model, net, rights, ui};
 use std::mem::ManuallyDrop;
@@ -72,6 +72,9 @@ const BEFEHLE: [&str; 41] = [
     "riesenbaum-an",
     "riesenfehler",
 ];
+
+/// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3).
+const PRUEF_BEFEHLE: [&str; 2] = ["fl-werkzeug", "fl-zeichnen"];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
 static DAUERLAST: AtomicBool = AtomicBool::new(false);
@@ -331,8 +334,25 @@ impl Guest for Faelle {
                     shortcut: None,
                     workspace: None,
                 })
+                .chain(PRUEF_BEFEHLE.iter().map(|id| Command {
+                    id: (*id).into(),
+                    label_key: format!("{id}-befehl"),
+                    icon: None,
+                    shortcut: None,
+                    workspace: Some("pruef".into()),
+                }))
                 .collect(),
-            workspaces: Vec::new(),
+            workspaces: vec![Workspace {
+                id: "pruef".into(),
+                label_key: "pruef-arbeitsbereich".into(),
+                icon: None,
+                toolbar: vec![ToolbarGroup {
+                    id: "pruefen".into(),
+                    label_key: "pruef-gruppe".into(),
+                    buttons: PRUEF_BEFEHLE.iter().map(|id| (*id).into()).collect(),
+                    more: Vec::new(),
+                }],
+            }],
         })
     }
 
@@ -583,6 +603,8 @@ impl Guest for Faelle {
                 );
                 Ok(())
             }
+            // Nur zum Anmelden da (Arbeitsbereich `pruef`).
+            "fl-werkzeug" | "fl-zeichnen" => Ok(()),
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
     }

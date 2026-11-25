@@ -34,7 +34,7 @@ use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
     CallKind, Command, Dialog, DialogEvent, DocumentEvent, Engine, FieldKind, FileFilter, FileMode,
     HostCalls, HostInfo, Instance, Level, PluginError, Profile, Registration, RequestResult,
-    Section, SketchInfo, TreeEvent, TreeNode,
+    Section, SketchInfo, TreeEvent, TreeNode, Workspace,
 };
 use services::{check_rel_path, check_size, check_tree, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -275,8 +275,28 @@ fn check_file_dialog(filters: &[FileFilter], suggested: &str) -> Result<(), Stri
     Ok(())
 }
 
-/// Prüft die Anmeldung aus `init`: höchstens [`MAX_COMMANDS`] Befehle, jede Zeichenkette
-/// höchstens [`MAX_COMMAND_STRING`] Bytes.
+/// Ist `id` eine gültige Kennung eines Arbeitsbereichs: nicht leer, nur `[a-z0-9-]`?
+fn workspace_id_valid(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Der Fehler „Arbeitsbereich ungültig“ für `id` mit dem Grund `reason`.
+fn workspace_invalid(id: &str, reason: String) -> PluginError {
+    PluginError::Load(tr!(
+        "plugin-workspace-invalid",
+        id = id.to_string(),
+        reason = reason
+    ))
+}
+
+/// Prüft die Anmeldung aus `init`: höchstens [`MAX_COMMANDS`] Befehle und [`MAX_WORKSPACES`]
+/// Arbeitsbereiche, jede Zeichenkette höchstens [`MAX_COMMAND_STRING`] Bytes; Arbeitsbereiche
+/// mit gültiger, eindeutiger Kennung, höchstens [`MAX_TOOLBAR_GROUPS`] Gruppen mit je höchstens
+/// [`MAX_GROUP_BUTTONS`] Knöpfen (sichtbar plus „mehr“), jeder Knopf ein angemeldeter Befehl
+/// dieses Arbeitsbereichs; `command.workspace` nennt einen angemeldeten Arbeitsbereich.
 fn check_registration(r: &Registration) -> Result<(), PluginError> {
     if r.commands.len() > MAX_COMMANDS {
         return Err(PluginError::Load(tr!(
@@ -284,7 +304,14 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
             max = MAX_COMMANDS.to_string()
         )));
     }
-    let too_long = r.commands.iter().any(|c| {
+    if r.workspaces.len() > MAX_WORKSPACES {
+        return Err(PluginError::Load(tr!(
+            "plugin-too-many-workspaces",
+            max = MAX_WORKSPACES.to_string()
+        )));
+    }
+    let too_long = |s: &String| s.len() > MAX_COMMAND_STRING;
+    let commands_long = r.commands.iter().any(|c| {
         [
             Some(&c.id),
             Some(&c.label_key),
@@ -294,13 +321,80 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
         ]
         .into_iter()
         .flatten()
-        .any(|s| s.len() > MAX_COMMAND_STRING)
+        .any(too_long)
     });
-    if too_long {
+    let workspaces_long = r.workspaces.iter().any(|w| {
+        [Some(&w.id), Some(&w.label_key), w.icon.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(too_long)
+            || w.toolbar.iter().any(|g| {
+                too_long(&g.id)
+                    || too_long(&g.label_key)
+                    || g.buttons.iter().chain(&g.more).any(too_long)
+            })
+    });
+    if commands_long || workspaces_long {
         return Err(PluginError::Load(tr!(
             "plugin-command-string-too-long",
             max = MAX_COMMAND_STRING.to_string()
         )));
+    }
+    let mut seen = BTreeSet::new();
+    for w in &r.workspaces {
+        if !workspace_id_valid(&w.id) {
+            return Err(workspace_invalid(&w.id, tr!("plugin-workspace-bad-id")));
+        }
+        if !seen.insert(w.id.as_str()) {
+            return Err(workspace_invalid(&w.id, tr!("plugin-workspace-duplicate")));
+        }
+        if w.toolbar.len() > MAX_TOOLBAR_GROUPS {
+            return Err(workspace_invalid(
+                &w.id,
+                tr!(
+                    "plugin-workspace-too-many-groups",
+                    max = MAX_TOOLBAR_GROUPS.to_string()
+                ),
+            ));
+        }
+        for g in &w.toolbar {
+            if g.buttons.len() + g.more.len() > MAX_GROUP_BUTTONS {
+                return Err(workspace_invalid(
+                    &w.id,
+                    tr!(
+                        "plugin-workspace-too-many-buttons",
+                        max = MAX_GROUP_BUTTONS.to_string()
+                    ),
+                ));
+            }
+            for b in g.buttons.iter().chain(&g.more) {
+                match r.commands.iter().find(|c| &c.id == b) {
+                    None => {
+                        return Err(workspace_invalid(
+                            &w.id,
+                            tr!("plugin-workspace-unknown-command", command = b.clone()),
+                        ));
+                    }
+                    Some(c) if c.workspace.as_deref().is_some_and(|x| x != w.id) => {
+                        return Err(workspace_invalid(
+                            &w.id,
+                            tr!("plugin-workspace-foreign-command", command = b.clone()),
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    for c in &r.commands {
+        if let Some(w) = &c.workspace
+            && !seen.contains(w.as_str())
+        {
+            return Err(workspace_invalid(
+                w,
+                tr!("plugin-workspace-unknown", command = c.id.clone()),
+            ));
+        }
     }
     Ok(())
 }
@@ -381,6 +475,36 @@ pub struct PluginCommand {
     pub plugin: String,
     /// Das vom Plug-in vorgeschlagene Kürzel (Text wie in der Tastenbelegung, noch ungeprüft).
     pub shortcut: Option<String>,
+    /// Der Arbeitsbereich, in dem der Befehl steht (`None`: im Menü des Plug-ins).
+    pub workspace: Option<String>,
+}
+
+/// Ein Arbeitsbereich eines laufenden Plug-ins (Vertrag 0.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginWorkspace {
+    /// Die Kennung des Plug-ins.
+    pub plugin: String,
+    /// Die Kennung des Arbeitsbereichs im Plug-in.
+    pub id: String,
+    /// Die Beschriftung in der eingestellten Sprache.
+    pub label: String,
+    /// Das Symbol des Arbeitsbereichs.
+    pub icon: Option<String>,
+    /// Die Gruppen der Werkzeugleiste.
+    pub toolbar: Vec<PluginToolbarGroup>,
+}
+
+/// Eine Gruppe der Werkzeugleiste eines Arbeitsbereichs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginToolbarGroup {
+    /// Die Kennung der Gruppe.
+    pub id: String,
+    /// Die Beschriftung in der eingestellten Sprache.
+    pub label: String,
+    /// Die sichtbaren Knöpfe (Kennungen der Befehle im Plug-in).
+    pub buttons: Vec<String>,
+    /// Die Knöpfe unter „mehr“ (Kennungen der Befehle im Plug-in).
+    pub more: Vec<String>,
 }
 
 /// Was das Programm für ein Plug-in tun soll.
@@ -476,6 +600,8 @@ struct Mailbox {
     /// Rechte, die der Nutzer in dieser Instanz zurückgenommen hat: die Dienste melden dann
     /// „Recht zurückgenommen“ statt „nicht erteilt“ (bis zur nächsten Antwort).
     revoked: BTreeSet<Right>,
+    /// Die angemeldeten Arbeitsbereiche (nach `init` gesetzt; Prüfung der Canvas-Aufrufe).
+    workspaces: BTreeSet<String>,
 }
 
 /// Darf ein Aufruf das Dokument und Dateien ändern?
@@ -534,6 +660,7 @@ impl Mailbox {
             read_only: false,
             once: BTreeSet::new(),
             revoked: BTreeSet::new(),
+            workspaces: BTreeSet::new(),
         }
     }
 
@@ -1051,6 +1178,7 @@ struct Slot {
     instance: Option<Instance>,
     mailbox: Option<Arc<Mutex<Mailbox>>>,
     commands: Vec<Command>,
+    workspaces: Vec<Workspace>,
     texts: Option<PluginTexts>,
     /// So viele `poll` hintereinander reichte das Zustell-Budget nicht ([`MAX_OVERLOADED_POLLS`]).
     overloaded: u8,
@@ -1825,6 +1953,44 @@ impl PluginHost {
                     label,
                     plugin: e.id.clone(),
                     shortcut: c.shortcut.clone(),
+                    workspace: c.workspace.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Die Arbeitsbereiche aller laufenden Plug-ins (Reihenfolge: Plug-in-Kennung, dann
+    /// Anmeldung) mit Beschriftungen in der eingestellten Sprache.
+    pub fn workspaces(&self) -> Vec<PluginWorkspace> {
+        let mut order: Vec<usize> = (0..self.entries.len())
+            .filter(|&i| self.entries[i].state == EntryState::Running)
+            .collect();
+        order.sort_by(|&a, &b| self.entries[a].id.cmp(&self.entries[b].id));
+        let mut out = Vec::new();
+        for i in order {
+            let (e, s) = (&self.entries[i], &self.slots[i]);
+            let label = |key: &str| {
+                s.texts
+                    .as_ref()
+                    .map_or_else(|| key.to_string(), |t| t.text(&self.language, key, &[]))
+            };
+            for w in &s.workspaces {
+                out.push(PluginWorkspace {
+                    plugin: e.id.clone(),
+                    id: w.id.clone(),
+                    label: label(&w.label_key),
+                    icon: w.icon.clone(),
+                    toolbar: w
+                        .toolbar
+                        .iter()
+                        .map(|g| PluginToolbarGroup {
+                            id: g.id.clone(),
+                            label: label(&g.label_key),
+                            buttons: g.buttons.clone(),
+                            more: g.more.clone(),
+                        })
+                        .collect(),
                 });
             }
         }
@@ -1873,6 +2039,7 @@ impl PluginHost {
             );
         }
         slot.commands.clear();
+        slot.workspaces.clear();
         slot.texts = None;
         slot.generation = 0;
     }
@@ -1959,6 +2126,14 @@ impl PluginHost {
                 let slot = &mut self.slots[i];
                 slot.instance = Some(instance);
                 slot.commands = registration.commands;
+                if let Some(mb) = &slot.mailbox {
+                    lock(mb).workspaces = registration
+                        .workspaces
+                        .iter()
+                        .map(|w| w.id.clone())
+                        .collect();
+                }
+                slot.workspaces = registration.workspaces;
                 slot.texts = Some(texts);
                 self.entries[i].state = EntryState::Running;
                 self.drain(i);
@@ -2079,6 +2254,7 @@ impl PluginHost {
         slot.instance = None;
         slot.mailbox = None;
         slot.commands.clear();
+        slot.workspaces.clear();
         slot.texts = None;
         slot.generation = 0;
         let e = &mut self.entries[i];
@@ -2571,6 +2747,104 @@ mod grenzen {
             })
             .is_err()
         );
+    }
+
+    fn gruppe(id: &str, buttons: &[&str]) -> crate::runtime::ToolbarGroup {
+        crate::runtime::ToolbarGroup {
+            id: id.into(),
+            label_key: "k".into(),
+            buttons: buttons.iter().map(|b| (*b).into()).collect(),
+            more: Vec::new(),
+        }
+    }
+
+    /// Eine Anmeldung mit je einem Arbeitsbereich pro Kennung: Befehl `c-<kennung>` im
+    /// Arbeitsbereich, eine Gruppe mit diesem Knopf.
+    fn anmeldung(ids: &[&str]) -> Registration {
+        let mut commands = Vec::new();
+        let mut workspaces = Vec::new();
+        for id in ids {
+            let cmd = format!("c-{id}");
+            let mut c = befehl(&cmd);
+            c.workspace = Some((*id).into());
+            commands.push(c);
+            workspaces.push(crate::runtime::Workspace {
+                id: (*id).into(),
+                label_key: "k".into(),
+                icon: None,
+                toolbar: vec![gruppe("g", &[&cmd])],
+            });
+        }
+        Registration {
+            commands,
+            workspaces,
+        }
+    }
+
+    fn mit_knopf(id: &str, knopf: &str) -> Registration {
+        let mut r = anmeldung(&[id]);
+        r.workspaces[0].toolbar[0].buttons = vec![knopf.into()];
+        r
+    }
+
+    /// Ein Befehl nennt einen Arbeitsbereich, den es nicht gibt.
+    fn mit_befehl_in(id: &str) -> Registration {
+        let mut r = anmeldung(&["a"]);
+        let mut c = befehl("extra");
+        c.workspace = Some(id.into());
+        r.commands.push(c);
+        r
+    }
+
+    fn mit_gruppen(id: &str, n: usize) -> Registration {
+        let mut r = anmeldung(&[id]);
+        r.workspaces[0].toolbar = (0..n).map(|i| gruppe(&format!("g{i}"), &[])).collect();
+        r
+    }
+
+    fn mit_knoepfen(id: &str, n: usize) -> Registration {
+        let mut r = anmeldung(&[id]);
+        let cmd = format!("c-{id}");
+        r.workspaces[0].toolbar = vec![gruppe("g", &vec![cmd.as_str(); n])];
+        r
+    }
+
+    #[test]
+    fn registration_checks_workspaces() {
+        assert!(check_registration(&anmeldung(&["a", "b"])).is_ok());
+        assert!(check_registration(&anmeldung(&["a-1", "b"])).is_ok());
+        let acht: Vec<String> = (0..MAX_WORKSPACES).map(|n| format!("w{n}")).collect();
+        let acht: Vec<&str> = acht.iter().map(String::as_str).collect();
+        assert!(check_registration(&anmeldung(&acht)).is_ok());
+        assert!(check_registration(&mit_gruppen("a", MAX_TOOLBAR_GROUPS)).is_ok());
+        assert!(check_registration(&mit_knoepfen("a", MAX_GROUP_BUTTONS)).is_ok());
+        let mut fremd = anmeldung(&["a", "b"]);
+        // Ein Knopf von „a“ nennt den Befehl von „b“.
+        fremd.workspaces[0].toolbar[0].buttons = vec!["c-b".into()];
+        let mut mehr = anmeldung(&["a"]);
+        // „mehr“ zählt mit: 32 sichtbar und einer unter „mehr“.
+        mehr.workspaces[0].toolbar[0].buttons = vec!["c-a".into(); MAX_GROUP_BUTTONS];
+        mehr.workspaces[0].toolbar[0].more = vec!["c-a".into()];
+        let mut lang = anmeldung(&["a"]);
+        lang.workspaces[0].label_key = "x".repeat(MAX_COMMAND_STRING + 1);
+        for kaputt in [
+            anmeldung(&["a", "a"]),
+            anmeldung(&[""]),
+            anmeldung(&["Groß"]),
+            anmeldung(&["a", "b", "c", "d", "e", "f", "g", "h", "i"]),
+            mit_knopf("a", "gibt-es-nicht"),
+            mit_befehl_in("c"),
+            mit_gruppen("a", MAX_TOOLBAR_GROUPS + 1),
+            mit_knoepfen("a", MAX_GROUP_BUTTONS + 1),
+            fremd,
+            mehr,
+            lang,
+        ] {
+            assert!(matches!(
+                check_registration(&kaputt),
+                Err(PluginError::Load(_))
+            ));
+        }
     }
 
     #[test]

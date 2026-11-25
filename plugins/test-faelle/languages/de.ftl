@@ -64,3 +64,7 @@ riesenfilter-befehl = Riesiger Dateifilter
 zwei-gb-text-befehl = Text mit 2 GB Länge
 riesenbaum-an-befehl = Baum mit 200 000 Knoten
 riesenfehler-befehl = Riesige Fehlermeldung
+fl-werkzeug-befehl = Werkzeug
+fl-zeichnen-befehl = Zeichnen
+pruef-arbeitsbereich = Prüfen
+pruef-gruppe = Prüfen
