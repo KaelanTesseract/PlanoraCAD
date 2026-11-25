@@ -119,6 +119,9 @@ pub struct DocTab {
     /// Fenster „Parameter“. Es sperrt Rückgängig nicht (Plan P8): nicht in
     /// [`DocTab::dialog_open`], nicht in [`DocTab::close_dialogs`]; nach jedem Sprung lädt es neu.
     pub parameter_dialog: Option<ParameterDialog>,
+    /// Fenster „Messen“ (Prüfen → Messen, 10a). Wie „Parameter“ sperrt es Rückgängig nicht: Es
+    /// ändert nichts; nach einem Sprung leert es nur Auswahlen, deren Element fehlt.
+    pub measure_dialog: Option<crate::measure_dialog::MeasureDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -177,6 +180,7 @@ impl DocTab {
             canvas_dialog: None,
             drawing_dialog: None,
             parameter_dialog: None,
+            measure_dialog: None,
             name,
             path: None,
             store: None,
@@ -875,6 +879,8 @@ impl DocTab {
         (self.history, self.tracker) = fresh_history(&self.state);
         self.reshape_due = true;
         self.close_dialogs();
+        // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
+        self.measure_dialog = None;
         self.reload_parameter_dialog();
     }
 

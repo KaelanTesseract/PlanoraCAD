@@ -499,11 +499,17 @@ pub fn entry(ui: &mut egui::Ui, enabled: bool, widget: impl egui::Widget) -> egu
 /// Schwebendes Feld an fester Stelle `pos`: `Order::Middle` (Dialoge aus `Dialog` liegen
 /// darüber), nicht verschiebbar, ohne Einblenden. Das Feld nimmt Zeigereingaben an, damit Klicks,
 /// Ziehen und Mausrad auf ihm den 3D-Bereich darunter nicht erreichen.
+///
+/// Ohne egui-Einpassen ins Fenster: Die Lage rechnet die Geometrie (`shell::layout`) schon im
+/// Fenster aus. egui passte sonst mit der Größe des vorigen Durchgangs ein; nach dem ersten,
+/// verworfenen Größen-Durchgang (Feld noch so breit wie möglich) schob das das schmalere obere
+/// Feld im ersten Bild nach links (Sprung im zweiten Bild, bei 1920 × 1080).
 pub fn field_area(id: egui::Id, pos: egui::Pos2) -> egui::Area {
     egui::Area::new(id)
         .order(egui::Order::Middle)
         .movable(false)
         .fixed_pos(pos)
+        .constrain(false)
         .fade_in(false)
 }
 
@@ -879,6 +885,30 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_edge_active: rgb(0xa84f00),
         }
     }
+}
+
+/// Farbe der Messlinie (hebt sich von Auswahl und Achsfarben ab): dunkel gelb, hell violett.
+pub fn measure_line(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(255, 240, 100)
+    } else {
+        Color32::from_rgb(150, 0, 130)
+    }
+}
+
+/// Farbe der Messauswahl 1 bzw. 2 (die zweite etwas heller).
+pub fn measure_selection(i: usize) -> Color32 {
+    if i == 0 {
+        Color32::from_rgb(255, 140, 26)
+    } else {
+        Color32::from_rgb(255, 205, 140)
+    }
+}
+
+/// Wandelt eine Farbe der Szenen-Palette (Gleitkomma, 0..1) in eine deckende `Color32`.
+pub fn scene_color(c: [f32; 4]) -> Color32 {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgb(byte(c[0]), byte(c[1]), byte(c[2]))
 }
 
 /// Farben des Navigationswürfels.

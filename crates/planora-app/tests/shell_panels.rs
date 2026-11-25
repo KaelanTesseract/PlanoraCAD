@@ -655,14 +655,21 @@ fn status_beyond_two_lines_is_shortened_and_stays_clear_of_the_free_rect() {
 
 #[test]
 fn first_frame_has_no_jump() {
-    for read_only in [false, true] {
+    // 1920 × 1080 ist die Standardgröße: Dort ist das obere Feld schmaler als der Platz zwischen
+    // den Spalten, ein Sprung im ersten Bild fiele also auf (früher nur bei 1400 geprüft; dort
+    // ist das Feld seit dem Menü „Prüfen“ schon mit einem Tab so breit, wie es sein darf).
+    for (read_only, size) in [
+        (false, vec2(1400.0, 900.0)),
+        (true, vec2(1400.0, 900.0)),
+        (false, vec2(1920.0, 1080.0)),
+        (true, vec2(1920.0, 1080.0)),
+    ] {
         let c = context(true);
         let mut app = if read_only {
             PlanoraApp::for_tests(read_only_ws())
         } else {
             app_with_box()
         };
-        let size = vec2(1400.0, 900.0);
         let (first, _) = run(&c, &mut app, size, vec![], false);
         let (second, _) = run(&c, &mut app, size, vec![], false);
         let (a, b) = (first.fields(true), second.fields(true));
@@ -680,7 +687,12 @@ fn first_frame_has_no_jump() {
         let (next, _) = run(&c, &mut app, size, vec![], false);
         let top = |s: &Shot| fields_of(s, true, size).top;
         assert_eq!(top(&changed), top(&next));
-        assert!(top(&changed).width() > top(&second).width());
+        if size.x > 1400.0 {
+            assert!(top(&changed).width() > top(&second).width(), "{size:?}");
+        } else {
+            // Bei 1400 schon vorher so breit wie erlaubt: bleibt gleich breit.
+            assert!(top(&changed).width() >= top(&second).width(), "{size:?}");
+        }
     }
 }
 

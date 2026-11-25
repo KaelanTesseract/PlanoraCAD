@@ -19,6 +19,7 @@ use planora_project::library::Library;
 const BIG: Vec2 = vec2(1400.0, 900.0);
 const MID: Vec2 = vec2(1100.0, 700.0);
 const SMALL: Vec2 = vec2(800.0, 600.0);
+const FULL: Vec2 = vec2(1920.0, 1080.0);
 
 fn context() -> egui::Context {
     let c = egui::Context::default();
@@ -311,10 +312,11 @@ fn assert_no_scroll(shot: &Shot, top: Rect, what: &str) {
 
 #[test]
 fn small_icon_is_shown_only_when_the_whole_field_fits() {
-    // Großes Fenster: Zeichen da, links vom Menü, 24 Punkte, nichts rollt.
+    // Großes Fenster (1920 × 1080; mit dem Menü „Prüfen“ reicht 1400 nicht mehr): Zeichen da,
+    // links vom Menü, 24 Punkte, nichts rollt.
     let c = context();
     let mut app = new_app();
-    let shot = settle(&c, &mut app, BIG);
+    let shot = settle(&c, &mut app, FULL);
     let top = field(&c, "oben");
     let icon = top_icon(&shot, top).expect("Zeichen im großen Fenster");
     assert!(
@@ -324,7 +326,7 @@ fn small_icon_is_shown_only_when_the_whole_field_fits() {
     );
     assert_eq!(logo::SMALL_SIZE, 24.0);
     assert!(icon.right() <= shot.rect("Datei").unwrap().left());
-    assert_no_scroll(&shot, top, "1400x900");
+    assert_no_scroll(&shot, top, "1920x1080");
 
     // Mittleres und kleines Fenster: kein Zeichen, das Feld wie vor dem Logo, „+“ passt.
     for size in [MID, SMALL] {
@@ -366,11 +368,11 @@ fn icon_rule_is_consistent_around_the_threshold() {
 
     // Im Fenster: mit einem und mit mehreren Tabs. Ist das Zeichen da, rollt nichts; ist es
     // nicht da, ist das Feld wie ohne Logo. Mit mehr Tabs liegt die Grenze höher; je Tabzahl
-    // gibt es genau einen Übergang (erst ohne, dann mit Zeichen). Bis 1800: mit dem Menü „Hilfe“
-    // liegt die Grenze bei vier Tabs über 1600.
+    // gibt es genau einen Übergang (erst ohne, dann mit Zeichen). Bis 2000: mit den Menüs „Hilfe“
+    // und „Prüfen“ liegt die Grenze bei vier Tabs über 1800.
     for tabs in [1usize, 2, 4] {
         let mut shown = Vec::new();
-        for w in (800..=1800).step_by(25) {
+        for w in (800..=2000).step_by(25) {
             let size = vec2(w as f32, 900.0);
             let c = context();
             let mut app = new_app();
@@ -387,7 +389,7 @@ fn icon_rule_is_consistent_around_the_threshold() {
         }
         let changes = shown.windows(2).filter(|p| p[0] != p[1]).count();
         assert!(!shown[0], "{tabs} Tabs: bei 800 kein Zeichen");
-        assert!(*shown.last().unwrap(), "{tabs} Tabs: bei 1800 ein Zeichen");
+        assert!(*shown.last().unwrap(), "{tabs} Tabs: bei 2000 ein Zeichen");
         assert_eq!(changes, 1, "{tabs} Tabs: ein Übergang: {shown:?}");
     }
 }

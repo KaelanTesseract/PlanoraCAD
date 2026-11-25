@@ -44,6 +44,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "plane_tangent",
     "plane_mid",
     "plane_three_points",
+    // Prüfen → Messen (10a)
+    "measure",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

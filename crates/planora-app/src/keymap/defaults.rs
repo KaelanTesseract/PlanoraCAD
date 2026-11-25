@@ -130,6 +130,10 @@ action_table! {
     PlaneThreePoints, "konstruieren.drei_punkte", "action-plane-three-points", Model, [];
     /// Fusion „Tangentialebene“.
     PlaneTangent, "konstruieren.tangentialebene", "action-plane-tangent", Model, [];
+    // Menü „Prüfen“ (10a).
+    /// Fusion „Messen“ (Taste I): im Modell und in der Skizze, in der Zeichnung ohne Wirkung;
+    /// auch in schreibgeschützten Versionen (Messen ändert nichts).
+    Measure, "pruefen.messen", "action-measure", All, [key(Key::I)];
     /// Fusion „Skizzenebene neu festlegen“ für die gewählte Skizze (sonst ein Hinweis); ohne
     /// Vorgabetaste wie in Fusion, belegbar.
     SketchRedefinePlane, "skizze.ebene_neu", "action-sketch-redefine-plane", Model, [];
