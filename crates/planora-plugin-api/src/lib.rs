@@ -7,6 +7,8 @@
 //! Regel: Eine Nebenversion fügt nur hinzu; das Programm lädt jede ältere Nebenversion seiner Reihe
 //! (0.1 bleibt ausgesperrt).
 
+pub mod draw;
+
 /// Die neueste Fassung der Schnittstelle, die dieses Programm spricht (steht als `api` im Manifest).
 pub const API_VERSION: &str = "0.3";
 

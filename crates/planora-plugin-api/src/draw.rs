@@ -1,0 +1,998 @@
+//! Zeichenbefehle als Bytes: das Format hinter `list<u8>` der Schnittstelle `canvas`.
+//!
+//! Alle Zahlen sind little-endian. Jeder Aufruf beginnt mit einem Kopf von 8 Bytes: Kennung
+//! (`PD` Elemente, `PI` Kennungen, `PP` Punkte), `u16` Formatversion, `u32` Anzahl. Der Leser prüft
+//! zuerst die Gesamtgröße, dann die Anzahl gegen Obergrenze **und** gegen die vorhandenen Bytes,
+//! erst danach wird Speicher reserviert; jede innere Länge wird vor dem Lesen gegen die restlichen
+//! Bytes geprüft. Das Modul braucht keine Abhängigkeiten (auch Plug-ins binden es ein). Texte der
+//! Fehler sind deutsch; der Host übersetzt selbst.
+
+use core::fmt;
+
+/// Version des Byteformats.
+pub const FORMAT_VERSION: u16 = 1;
+/// Obergrenze für die Bytes eines einzelnen Aufrufs.
+pub const MAX_CALL_BYTES: usize = 16 << 20;
+/// Obergrenze für die Elemente einer Arbeitsfläche.
+pub const MAX_WORKSPACE_ELEMENTS: usize = 1_000_000;
+/// Obergrenze für die Länge eines Textes in Bytes.
+pub const MAX_TEXT_BYTES: usize = 4 << 10;
+/// Obergrenze für die Länge eines Bildpfads in Bytes.
+pub const MAX_PATH_BYTES: usize = 256;
+/// Kleinste mögliche Größe eines Elements (Kreis); begrenzt die Anzahl nach der Länge.
+pub const MIN_ELEMENT_BYTES: usize = 48;
+
+const HEADER: usize = 8;
+const MAGIC_ELEMENTS: [u8; 2] = *b"PD";
+const MAGIC_IDS: [u8; 2] = *b"PI";
+const MAGIC_POINTS: [u8; 2] = *b"PP";
+
+/// Farbrolle: der Host setzt sie in die Farbe des aktuellen Themas um.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorRole {
+    Foreground,
+    Muted,
+    Selection,
+    Highlight,
+    Grid,
+    Warning,
+    Error,
+}
+
+const ROLES: [ColorRole; 7] = [
+    ColorRole::Foreground,
+    ColorRole::Muted,
+    ColorRole::Selection,
+    ColorRole::Highlight,
+    ColorRole::Grid,
+    ColorRole::Warning,
+    ColorRole::Error,
+];
+
+/// Eine Farbe: Rolle, feste RGBA-Farbe oder die Farbe der Ebene des Elements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Color {
+    Role(ColorRole),
+    Rgba([u8; 4]),
+    Layer,
+}
+
+/// Einheit einer Länge: Weltmaß (mm) oder Bildschirmpunkte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Units {
+    World,
+    Screen,
+}
+
+/// Aussehen eines Elements.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    pub color: Color,
+    pub width: f32,
+    pub width_units: Units,
+    pub dashed: bool,
+    /// Füllung (nur bei Flächen und geschlossenen Formen); `None` = ungefüllt.
+    pub fill: Option<Color>,
+}
+
+/// Ausrichtung eines Textes am Ankerpunkt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+const ALIGNS: [Align; 9] = [
+    Align::TopLeft,
+    Align::Top,
+    Align::TopRight,
+    Align::Left,
+    Align::Center,
+    Align::Right,
+    Align::BottomLeft,
+    Align::Bottom,
+    Align::BottomRight,
+];
+
+/// Die Form eines Elements; Maße in mm, y nach oben, Winkel in Grad gegen den Uhrzeigersinn.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Geometry {
+    Line {
+        a: [f64; 2],
+        b: [f64; 2],
+    },
+    Polyline {
+        points: Vec<[f64; 2]>,
+        closed: bool,
+    },
+    Arc {
+        center: [f64; 2],
+        radius: f64,
+        start_deg: f64,
+        end_deg: f64,
+    },
+    Circle {
+        center: [f64; 2],
+        radius: f64,
+    },
+    Area {
+        outer: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+    },
+    Text {
+        at: [f64; 2],
+        text: String,
+        height: f32,
+        height_units: Units,
+        align: Align,
+        rotation_deg: f32,
+    },
+    Image {
+        path: String,
+        min: [f64; 2],
+        size: [f64; 2],
+    },
+}
+
+/// Ein Zeichenelement; Kennung 0 heißt „nicht wählbar“.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Element {
+    pub id: u64,
+    pub style: Style,
+    pub geometry: Geometry,
+}
+
+fn grow(b: &mut [[f64; 2]; 2], p: [f64; 2]) {
+    for i in 0..2 {
+        b[0][i] = b[0][i].min(p[i]);
+        b[1][i] = b[1][i].max(p[i]);
+    }
+}
+
+fn bounds_of(points: &[[f64; 2]]) -> [[f64; 2]; 2] {
+    let first = points.first().copied().unwrap_or([0.0, 0.0]);
+    let mut b = [first, first];
+    for p in points {
+        grow(&mut b, *p);
+    }
+    b
+}
+
+impl Element {
+    /// Umgebendes Rechteck `[min, max]` in mm. Text und Bildschirmbreiten zählen ohne Rand
+    /// (Text: nur der Ankerpunkt).
+    pub fn bounds(&self) -> [[f64; 2]; 2] {
+        match &self.geometry {
+            Geometry::Line { a, b } => bounds_of(&[*a, *b]),
+            Geometry::Polyline { points, .. } => bounds_of(points),
+            Geometry::Circle { center, radius } => [
+                [center[0] - radius, center[1] - radius],
+                [center[0] + radius, center[1] + radius],
+            ],
+            Geometry::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+            } => {
+                let at = |deg: f64| {
+                    let r = deg.to_radians();
+                    [center[0] + radius * r.cos(), center[1] + radius * r.sin()]
+                };
+                let mut b = bounds_of(&[at(*start_deg), at(*end_deg)]);
+                // Achsenpunkte (0, 90, 180, 270 Grad), die im Bogen liegen
+                let sweep = (end_deg - start_deg).rem_euclid(360.0);
+                for k in 0..4 {
+                    let axis = 90.0 * k as f64;
+                    if (axis - start_deg).rem_euclid(360.0) <= sweep {
+                        grow(&mut b, at(axis));
+                    }
+                }
+                b
+            }
+            Geometry::Area { outer, .. } => bounds_of(outer),
+            Geometry::Text { at, .. } => [*at, *at],
+            Geometry::Image { min, size, .. } => [*min, [min[0] + size[0], min[1] + size[1]]],
+        }
+    }
+}
+
+/// Fehler beim Lesen; die Anzeigetexte sind deutsch, der Host übersetzt selbst.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DrawError {
+    Truncated,
+    BadMagic,
+    BadVersion(u16),
+    UnknownKind(u8),
+    BadColor(u8),
+    TooMany {
+        count: u64,
+        max: usize,
+    },
+    TooLarge {
+        len: usize,
+        max: usize,
+    },
+    /// Nicht endliche Zahl; auch bei Radius ≤ 0.
+    NotFinite,
+    TooFewPoints,
+    /// Text oder Bildpfad über der Obergrenze.
+    TextTooLong,
+    BadUtf8,
+    TrailingBytes,
+}
+
+impl fmt::Display for DrawError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DrawError::Truncated => write!(f, "Die Zeichendaten sind zu kurz."),
+            DrawError::BadMagic => write!(f, "Die Zeichendaten haben die falsche Kennung."),
+            DrawError::BadVersion(v) => write!(f, "Unbekannte Version {v} der Zeichendaten."),
+            DrawError::UnknownKind(k) => write!(f, "Unbekannte Art {k} in den Zeichendaten."),
+            DrawError::BadColor(k) => write!(f, "Ungültige Farbe {k} in den Zeichendaten."),
+            DrawError::TooMany { count, max } => {
+                write!(f, "Zu viele Einträge: {count} (höchstens {max}).")
+            }
+            DrawError::TooLarge { len, max } => {
+                write!(f, "Der Aufruf ist zu groß: {len} Bytes (höchstens {max}).")
+            }
+            DrawError::NotFinite => write!(f, "Ungültige Zahl (nicht endlich oder Radius ≤ 0)."),
+            DrawError::TooFewPoints => write!(f, "Zu wenige Punkte in einer Form."),
+            DrawError::TextTooLong => write!(f, "Ein Text oder Pfad ist zu lang."),
+            DrawError::BadUtf8 => write!(f, "Ein Text ist kein gültiges UTF-8."),
+            DrawError::TrailingBytes => {
+                write!(f, "Nach den Zeichendaten folgen überzählige Bytes.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DrawError {}
+
+// ---------------------------------------------------------------- Schreiben
+
+/// Sammelt Elemente und schreibt sie als Bytes.
+pub struct Writer {
+    body: Vec<u8>,
+    count: u32,
+}
+
+impl Default for Writer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn put_header(out: &mut Vec<u8>, magic: [u8; 2], count: u32) {
+    out.extend(magic);
+    out.extend(FORMAT_VERSION.to_le_bytes());
+    out.extend(count.to_le_bytes());
+}
+
+fn put_f64(out: &mut Vec<u8>, v: f64) {
+    out.extend(v.to_le_bytes());
+}
+
+fn put_f32(out: &mut Vec<u8>, v: f32) {
+    out.extend(v.to_le_bytes());
+}
+
+fn put_u32(out: &mut Vec<u8>, v: usize) {
+    out.extend((v as u32).to_le_bytes());
+}
+
+fn put_pt(out: &mut Vec<u8>, p: [f64; 2]) {
+    put_f64(out, p[0]);
+    put_f64(out, p[1]);
+}
+
+fn put_pts(out: &mut Vec<u8>, pts: &[[f64; 2]]) {
+    put_u32(out, pts.len());
+    for p in pts {
+        put_pt(out, *p);
+    }
+}
+
+/// Farbe als Art (`u8`) und Wert (`u32`); keine Farbe wird als Rolle 0 geschrieben.
+fn put_color(out: &mut Vec<u8>, c: Option<Color>) {
+    let (kind, v) = match c {
+        None => (0u8, 0u32),
+        Some(Color::Layer) => (2, 0),
+        Some(Color::Role(r)) => (0, ROLES.iter().position(|x| *x == r).unwrap_or(0) as u32),
+        Some(Color::Rgba(b)) => (1, u32::from_le_bytes(b)),
+    };
+    out.push(kind);
+    out.extend(v.to_le_bytes());
+}
+
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    put_u32(out, s.len());
+    out.extend(s.as_bytes());
+}
+
+impl Writer {
+    pub fn new() -> Writer {
+        Writer {
+            body: Vec::new(),
+            count: 0,
+        }
+    }
+
+    /// Bequemlichkeit: alle Elemente einer Liste.
+    pub fn from(elements: &[Element]) -> Writer {
+        let mut w = Writer::new();
+        for e in elements {
+            w.push(e);
+        }
+        w
+    }
+
+    pub fn push(&mut self, e: &Element) {
+        let o = &mut self.body;
+        o.extend(e.id.to_le_bytes());
+        o.push(match e.geometry {
+            Geometry::Line { .. } => 1,
+            Geometry::Polyline { .. } => 2,
+            Geometry::Arc { .. } => 3,
+            Geometry::Circle { .. } => 4,
+            Geometry::Area { .. } => 5,
+            Geometry::Text { .. } => 6,
+            Geometry::Image { .. } => 7,
+        });
+        let s = &e.style;
+        put_color(o, Some(s.color));
+        put_f32(o, s.width);
+        o.push(
+            (s.width_units == Units::Screen) as u8
+                | (s.dashed as u8) << 1
+                | (s.fill.is_some() as u8) << 2,
+        );
+        put_color(o, s.fill);
+        match &e.geometry {
+            Geometry::Line { a, b } => {
+                put_pt(o, *a);
+                put_pt(o, *b);
+            }
+            Geometry::Polyline { points, closed } => {
+                o.push(*closed as u8);
+                put_pts(o, points);
+            }
+            Geometry::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+            } => {
+                put_pt(o, *center);
+                put_f64(o, *radius);
+                put_f64(o, *start_deg);
+                put_f64(o, *end_deg);
+            }
+            Geometry::Circle { center, radius } => {
+                put_pt(o, *center);
+                put_f64(o, *radius);
+            }
+            Geometry::Area { outer, holes } => {
+                put_u32(o, 1 + holes.len());
+                put_pts(o, outer);
+                for h in holes {
+                    put_pts(o, h);
+                }
+            }
+            Geometry::Text {
+                at,
+                text,
+                height,
+                height_units,
+                align,
+                rotation_deg,
+            } => {
+                put_pt(o, *at);
+                put_f32(o, *height);
+                o.push((*height_units == Units::Screen) as u8);
+                o.push(ALIGNS.iter().position(|x| x == align).unwrap_or(0) as u8);
+                put_f32(o, *rotation_deg);
+                put_str(o, text);
+            }
+            Geometry::Image { path, min, size } => {
+                put_str(o, path);
+                put_pt(o, *min);
+                put_pt(o, *size);
+            }
+        }
+        self.count += 1;
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER + self.body.len());
+        put_header(&mut out, MAGIC_ELEMENTS, self.count);
+        out.extend(self.body);
+        out
+    }
+}
+
+/// Kennungen als Bytes (`remove`, `set-selection`, `set-drag-layer`).
+pub fn write_ids(ids: &[u64]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEADER + ids.len() * 8);
+    put_header(&mut out, MAGIC_IDS, ids.len() as u32);
+    for id in ids {
+        out.extend(id.to_le_bytes());
+    }
+    out
+}
+
+/// Punkte als Bytes.
+pub fn write_points(p: &[[f64; 2]]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEADER + p.len() * 16);
+    put_header(&mut out, MAGIC_POINTS, p.len() as u32);
+    for q in p {
+        put_pt(&mut out, *q);
+    }
+    out
+}
+
+// ------------------------------------------------------------------ Lesen
+
+struct Reader<'a> {
+    b: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn left(&self) -> usize {
+        self.b.len() - self.pos
+    }
+
+    fn take(&mut self, n: usize) -> Result<&'a [u8], DrawError> {
+        if n > self.left() {
+            return Err(DrawError::Truncated);
+        }
+        let s = &self.b[self.pos..self.pos + n];
+        self.pos += n;
+        Ok(s)
+    }
+
+    fn u8(&mut self) -> Result<u8, DrawError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u32(&mut self) -> Result<u32, DrawError> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+
+    fn u64(&mut self) -> Result<u64, DrawError> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+
+    fn f64(&mut self) -> Result<f64, DrawError> {
+        let v = f64::from_le_bytes(self.take(8)?.try_into().unwrap());
+        if v.is_finite() {
+            Ok(v)
+        } else {
+            Err(DrawError::NotFinite)
+        }
+    }
+
+    fn f32(&mut self) -> Result<f32, DrawError> {
+        let v = f32::from_le_bytes(self.take(4)?.try_into().unwrap());
+        if v.is_finite() {
+            Ok(v)
+        } else {
+            Err(DrawError::NotFinite)
+        }
+    }
+
+    fn pt(&mut self) -> Result<[f64; 2], DrawError> {
+        Ok([self.f64()?, self.f64()?])
+    }
+
+    fn radius(&mut self) -> Result<f64, DrawError> {
+        let r = self.f64()?;
+        if r > 0.0 {
+            Ok(r)
+        } else {
+            Err(DrawError::NotFinite)
+        }
+    }
+
+    /// Punkteliste mit Längenprüfung vor dem Reservieren; `min` = kleinste erlaubte Anzahl.
+    fn pts(&mut self, min: usize) -> Result<Vec<[f64; 2]>, DrawError> {
+        let n = self.u32()? as usize;
+        if n.checked_mul(16).is_none_or(|need| need > self.left()) {
+            return Err(DrawError::Truncated);
+        }
+        let mut v = Vec::with_capacity(n);
+        for _ in 0..n {
+            v.push(self.pt()?);
+        }
+        if n < min {
+            return Err(DrawError::TooFewPoints);
+        }
+        Ok(v)
+    }
+
+    fn string(&mut self, max: usize) -> Result<String, DrawError> {
+        let n = self.u32()? as usize;
+        if n > max {
+            return Err(DrawError::TextTooLong);
+        }
+        let s = self.take(n)?;
+        String::from_utf8(s.to_vec()).map_err(|_| DrawError::BadUtf8)
+    }
+
+    fn color(&mut self) -> Result<Color, DrawError> {
+        let kind = self.u8()?;
+        let raw = self.take(4)?;
+        match kind {
+            0 => ROLES
+                .get(u32::from_le_bytes(raw.try_into().unwrap()) as usize)
+                .map(|r| Color::Role(*r))
+                .ok_or(DrawError::BadColor(raw[0])),
+            1 => Ok(Color::Rgba(raw.try_into().unwrap())),
+            2 => Ok(Color::Layer),
+            k => Err(DrawError::BadColor(k)),
+        }
+    }
+}
+
+/// Prüft Gesamtgröße, Kennung, Version und Anzahl (gegen `max` und die vorhandenen Bytes) und
+/// liefert den Leser hinter dem Kopf und die Anzahl; `min_item` ist die kleinste Größe eines
+/// Eintrags.
+fn check_header(
+    bytes: &[u8],
+    magic: [u8; 2],
+    max: usize,
+    min_item: usize,
+) -> Result<(Reader<'_>, usize), DrawError> {
+    if bytes.len() > MAX_CALL_BYTES {
+        return Err(DrawError::TooLarge {
+            len: bytes.len(),
+            max: MAX_CALL_BYTES,
+        });
+    }
+    let mut r = Reader { b: bytes, pos: 0 };
+    if r.take(2)? != magic {
+        return Err(DrawError::BadMagic);
+    }
+    let version = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
+    if version != FORMAT_VERSION {
+        return Err(DrawError::BadVersion(version));
+    }
+    let count = r.u32()? as u64;
+    let limit = max.min(r.left() / min_item);
+    if count > limit as u64 {
+        return Err(DrawError::TooMany { count, max: limit });
+    }
+    Ok((r, count as usize))
+}
+
+fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
+    let id = r.u64()?;
+    let kind = r.u8()?;
+    if !(1..=7).contains(&kind) {
+        return Err(DrawError::UnknownKind(kind));
+    }
+    let color = r.color()?;
+    let width = r.f32()?;
+    let flags = r.u8()?;
+    let fill = r.color()?;
+    let style = Style {
+        color,
+        width,
+        width_units: if flags & 1 != 0 {
+            Units::Screen
+        } else {
+            Units::World
+        },
+        dashed: flags & 2 != 0,
+        fill: (flags & 4 != 0).then_some(fill),
+    };
+    let geometry = match kind {
+        1 => Geometry::Line {
+            a: r.pt()?,
+            b: r.pt()?,
+        },
+        2 => {
+            let closed = r.u8()? != 0;
+            Geometry::Polyline {
+                points: r.pts(2)?,
+                closed,
+            }
+        }
+        3 => Geometry::Arc {
+            center: r.pt()?,
+            radius: r.radius()?,
+            start_deg: r.f64()?,
+            end_deg: r.f64()?,
+        },
+        4 => Geometry::Circle {
+            center: r.pt()?,
+            radius: r.radius()?,
+        },
+        5 => {
+            let rings = r.u32()? as usize;
+            if rings == 0 {
+                return Err(DrawError::TooFewPoints);
+            }
+            // jeder Ring braucht mindestens 4 + 3 * 16 Bytes
+            if rings.checked_mul(52).is_none_or(|need| need > r.left()) {
+                return Err(DrawError::Truncated);
+            }
+            let outer = r.pts(3)?;
+            let mut holes = Vec::with_capacity(rings - 1);
+            for _ in 1..rings {
+                holes.push(r.pts(3)?);
+            }
+            Geometry::Area { outer, holes }
+        }
+        6 => {
+            let at = r.pt()?;
+            let height = r.f32()?;
+            let height_units = if r.u8()? & 1 != 0 {
+                Units::Screen
+            } else {
+                Units::World
+            };
+            let a = r.u8()?;
+            let align = *ALIGNS.get(a as usize).ok_or(DrawError::UnknownKind(a))?;
+            let rotation_deg = r.f32()?;
+            let text = r.string(MAX_TEXT_BYTES)?;
+            Geometry::Text {
+                at,
+                text,
+                height,
+                height_units,
+                align,
+                rotation_deg,
+            }
+        }
+        _ => {
+            let path = r.string(MAX_PATH_BYTES)?;
+            Geometry::Image {
+                path,
+                min: r.pt()?,
+                size: r.pt()?,
+            }
+        }
+    };
+    Ok(Element {
+        id,
+        style,
+        geometry,
+    })
+}
+
+/// Liest Elemente; `max` ist die Obergrenze für die Anzahl.
+pub fn read_elements(bytes: &[u8], max: usize) -> Result<Vec<Element>, DrawError> {
+    let (mut r, count) = check_header(bytes, MAGIC_ELEMENTS, max, MIN_ELEMENT_BYTES)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(read_element(&mut r)?);
+    }
+    if r.left() != 0 {
+        return Err(DrawError::TrailingBytes);
+    }
+    Ok(out)
+}
+
+/// Liest eine Kennungsliste.
+pub fn read_ids(bytes: &[u8], max: usize) -> Result<Vec<u64>, DrawError> {
+    let (mut r, count) = check_header(bytes, MAGIC_IDS, max, 8)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(r.u64()?);
+    }
+    if r.left() != 0 {
+        return Err(DrawError::TrailingBytes);
+    }
+    Ok(out)
+}
+
+/// Liest eine Punktliste.
+pub fn read_points(bytes: &[u8], max: usize) -> Result<Vec<[f64; 2]>, DrawError> {
+    let (mut r, count) = check_header(bytes, MAGIC_POINTS, max, 16)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(r.pt()?);
+    }
+    if r.left() != 0 {
+        return Err(DrawError::TrailingBytes);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STYLE_AT: usize = HEADER + 8 + 1; // Beginn des Stils im ersten Element
+    const GEO_AT: usize = STYLE_AT + 15; // Beginn der Geometrie
+
+    fn style(color: Color) -> Style {
+        Style {
+            color,
+            width: 1.5,
+            width_units: Units::Screen,
+            dashed: true,
+            fill: Some(Color::Rgba([1, 2, 3, 4])),
+        }
+    }
+
+    fn el(id: u64, color: Color, geometry: Geometry) -> Element {
+        Element {
+            id,
+            style: style(color),
+            geometry,
+        }
+    }
+
+    fn alle_arten() -> Vec<Element> {
+        vec![
+            el(
+                1,
+                Color::Role(ColorRole::Error),
+                Geometry::Line {
+                    a: [0.0, 1.0],
+                    b: [2.0, 3.0],
+                },
+            ),
+            el(
+                2,
+                Color::Rgba([9, 8, 7, 6]),
+                Geometry::Polyline {
+                    points: vec![[0.0, 0.0], [1.0, 1.0], [2.0, 0.5]],
+                    closed: true,
+                },
+            ),
+            el(
+                3,
+                Color::Layer,
+                Geometry::Arc {
+                    center: [1.0, 1.0],
+                    radius: 2.0,
+                    start_deg: 10.0,
+                    end_deg: 200.0,
+                },
+            ),
+            el(
+                4,
+                Color::Role(ColorRole::Grid),
+                Geometry::Circle {
+                    center: [-1.0, 2.0],
+                    radius: 3.5,
+                },
+            ),
+            Element {
+                id: 5,
+                style: Style {
+                    color: Color::Role(ColorRole::Muted),
+                    width: 0.0,
+                    width_units: Units::World,
+                    dashed: false,
+                    fill: None,
+                },
+                geometry: Geometry::Area {
+                    outer: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+                    holes: vec![vec![[1.0, 1.0], [2.0, 1.0], [2.0, 2.0]]],
+                },
+            },
+            el(
+                6,
+                Color::Role(ColorRole::Foreground),
+                Geometry::Text {
+                    at: [5.0, 5.0],
+                    text: "Grüße ☃".into(),
+                    height: 3.0,
+                    height_units: Units::Screen,
+                    align: Align::BottomRight,
+                    rotation_deg: 45.0,
+                },
+            ),
+            el(
+                7,
+                Color::Role(ColorRole::Highlight),
+                Geometry::Image {
+                    path: "bild/a.png".into(),
+                    min: [0.0, 0.0],
+                    size: [4.0, 2.0],
+                },
+            ),
+        ]
+    }
+
+    fn kreis_roh() -> Vec<u8> {
+        Writer::from(&[el(
+            1,
+            Color::Layer,
+            Geometry::Circle {
+                center: [0.0, 0.0],
+                radius: 1.0,
+            },
+        )])
+        .finish()
+    }
+
+    fn polylinie(n: usize) -> Vec<u8> {
+        let points = (0..n).map(|i| [i as f64, 0.0]).collect();
+        Writer::from(&[el(
+            1,
+            Color::Layer,
+            Geometry::Polyline {
+                points,
+                closed: false,
+            },
+        )])
+        .finish()
+    }
+
+    fn text_von(n: usize) -> Vec<u8> {
+        Writer::from(&[el(
+            1,
+            Color::Layer,
+            Geometry::Text {
+                at: [0.0, 0.0],
+                text: "a".repeat(n),
+                height: 1.0,
+                height_units: Units::World,
+                align: Align::Center,
+                rotation_deg: 0.0,
+            },
+        )])
+        .finish()
+    }
+
+    #[test]
+    fn roundtrip_every_kind() {
+        let els = alle_arten();
+        assert_eq!(
+            read_elements(&Writer::from(&els).finish(), 100).unwrap(),
+            els
+        );
+    }
+
+    #[test]
+    fn smallest_element_is_min_element_bytes() {
+        assert_eq!(kreis_roh().len() - HEADER, MIN_ELEMENT_BYTES);
+    }
+
+    #[test]
+    fn header_count_is_checked_before_alloc() {
+        let mut b = Writer::new().finish();
+        b[4..8].copy_from_slice(&10_000_000u32.to_le_bytes());
+        assert!(matches!(
+            read_elements(&b, MAX_WORKSPACE_ELEMENTS),
+            Err(DrawError::TooMany { .. })
+        ));
+        b.extend([0u8; 64]); // 64 Bytes können höchstens 1 Element sein
+        assert!(matches!(
+            read_elements(&b, MAX_WORKSPACE_ELEMENTS),
+            Err(DrawError::TooMany { .. })
+        ));
+    }
+
+    #[test]
+    fn inner_lengths_bounded() {
+        let mut b = polylinie(2);
+        let n_at = GEO_AT + 1;
+        b[n_at..n_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(read_elements(&b, 10), Err(DrawError::Truncated));
+        // Ringzahl einer Fläche
+        let mut a = Writer::from(&[alle_arten()[4].clone()]).finish();
+        a[GEO_AT..GEO_AT + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(read_elements(&a, 10), Err(DrawError::Truncated));
+        // Textlänge
+        let mut t = text_von(3);
+        let l_at = GEO_AT + 16 + 4 + 1 + 1 + 4;
+        t[l_at..l_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(read_elements(&t, 10), Err(DrawError::TextTooLong));
+    }
+
+    #[test]
+    fn too_large_call() {
+        assert!(matches!(
+            read_elements(&vec![0; MAX_CALL_BYTES + 1], 1),
+            Err(DrawError::TooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_bad_values() {
+        let radius_at = GEO_AT + 16;
+        let mut nan = kreis_roh();
+        nan[radius_at..radius_at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        let mut art = kreis_roh();
+        art[HEADER + 8] = 99;
+        let mut null_radius = kreis_roh();
+        null_radius[radius_at..radius_at + 8].copy_from_slice(&0.0f64.to_le_bytes());
+        let mut rest = kreis_roh();
+        rest.push(0);
+        let mut ver = kreis_roh();
+        ver[2..4].copy_from_slice(&2u16.to_le_bytes());
+        let mut magic = kreis_roh();
+        magic[..2].copy_from_slice(b"PI");
+        let mut farbe = kreis_roh();
+        farbe[STYLE_AT] = 7;
+        let mut rolle = kreis_roh();
+        rolle[STYLE_AT] = 0;
+        rolle[STYLE_AT + 1] = 7;
+        let mut utf8 = text_von(2);
+        let l = utf8.len();
+        utf8[l - 2] = 0xff;
+        let mut ausricht = text_von(1);
+        ausricht[GEO_AT + 16 + 4 + 1] = 9;
+        let mut ein_punkt = polylinie(2);
+        let n_at = GEO_AT + 1;
+        ein_punkt[n_at..n_at + 4].copy_from_slice(&1u32.to_le_bytes());
+        let cases = [
+            (nan, DrawError::NotFinite),
+            (art, DrawError::UnknownKind(99)),
+            (null_radius, DrawError::NotFinite),
+            (text_von(MAX_TEXT_BYTES + 1), DrawError::TextTooLong),
+            (rest, DrawError::TrailingBytes),
+            (ver, DrawError::BadVersion(2)),
+            (magic, DrawError::BadMagic),
+            (farbe, DrawError::BadColor(7)),
+            (rolle, DrawError::BadColor(7)),
+            (utf8, DrawError::BadUtf8),
+            (ausricht, DrawError::UnknownKind(9)),
+            (ein_punkt, DrawError::TooFewPoints),
+        ];
+        for (b, e) in cases {
+            assert_eq!(read_elements(&b, 100), Err(e));
+        }
+    }
+
+    #[test]
+    fn text_at_the_limit_is_fine() {
+        let b = text_von(MAX_TEXT_BYTES);
+        assert_eq!(read_elements(&b, 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn every_prefix_fails_cleanly() {
+        let b = Writer::from(&alle_arten()).finish();
+        for n in 0..b.len() {
+            assert!(read_elements(&b[..n], 100).is_err(), "Präfix {n}");
+        }
+    }
+
+    #[test]
+    fn ids_and_points_roundtrip() {
+        assert_eq!(
+            read_ids(&write_ids(&[1, 2, u64::MAX]), 3).unwrap(),
+            [1, 2, u64::MAX]
+        );
+        assert!(read_ids(&write_ids(&[1, 2]), 1).is_err());
+        assert_eq!(
+            read_points(&write_points(&[[0.5, -1.0]]), 1).unwrap(),
+            [[0.5, -1.0]]
+        );
+        let mut b = write_ids(&[1]);
+        b.push(0);
+        assert_eq!(read_ids(&b, 5), Err(DrawError::TrailingBytes));
+        assert_eq!(read_ids(&write_points(&[]), 5), Err(DrawError::BadMagic));
+        assert_eq!(
+            read_points(&write_points(&[[0.0, f64::INFINITY]]), 5),
+            Err(DrawError::NotFinite)
+        );
+    }
+
+    #[test]
+    fn bounds_cover_the_shapes() {
+        let els = alle_arten();
+        assert_eq!(els[0].bounds(), [[0.0, 1.0], [2.0, 3.0]]);
+        assert_eq!(els[3].bounds(), [[-4.5, -1.5], [2.5, 5.5]]);
+        // Bogen 10..200 Grad enthält die Achsenpunkte 90 und 180
+        let b = els[2].bounds();
+        assert!((b[1][1] - 3.0).abs() < 1e-9 && (b[0][0] + 1.0).abs() < 1e-9);
+        assert_eq!(els[5].bounds(), [[5.0, 5.0], [5.0, 5.0]]);
+        assert_eq!(els[6].bounds(), [[0.0, 0.0], [4.0, 2.0]]);
+    }
+}
