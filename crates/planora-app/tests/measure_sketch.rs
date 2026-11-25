@@ -414,6 +414,34 @@ fn editing_the_open_sketch_revalidates_the_selection() {
     assert!(close(r.value(0, ValueId::Length), 50.0));
 }
 
+/// Ein gewählter Skizzenpunkt folgt, wenn er in der offenen Skizze verschoben wird (Spec §12.8).
+#[test]
+fn moving_a_chosen_sketch_point_updates_its_value() {
+    let mut r = Rig::new("planora-messen-skizze-punkt");
+    let point = r.scene.point;
+    let at = DVec3::new(0.0, -35.0, 0.0);
+    r.click_where(
+        at,
+        |t| matches!(t, MeasureTarget::Point { at: q, .. } if q.distance(at) < 1e-9),
+    );
+    r.settle();
+    assert!(close(r.value(0, ValueId::X), 0.0));
+    {
+        let (_, sk) = r.state().session_sketch_mut().unwrap();
+        sk.set_point_xy(point, 3.0, -35.0).unwrap();
+    }
+    r.state().observe_sketch(false);
+    r.settle();
+    let Some(MeasureTarget::Point { at: moved, .. }) = r.sel()[0] else {
+        panic!("Punkt nicht mehr gewählt: {:?}", r.sel());
+    };
+    assert!(
+        moved.distance(DVec3::new(3.0, -35.0, 0.0)) < 1e-9,
+        "{moved}"
+    );
+    assert!(close(r.value(0, ValueId::X), 3.0), "Wert folgt");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Die ganze App: Taste I in der Skizze, Esc schließt nur „Messen“
 // ---------------------------------------------------------------------------------------------

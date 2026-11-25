@@ -59,7 +59,7 @@ fn pick(s: &AppState, p: Vec2, filter: MeasureFilter, mods: Mods) -> Option<Meas
 
 fn point_of(t: Option<MeasureTarget>) -> (DVec3, Option<SnapKind>) {
     match t {
-        Some(MeasureTarget::Point { at, snap }) => (at, snap),
+        Some(MeasureTarget::Point { at, snap, .. }) => (at, snap),
         other => panic!("kein Punkt: {other:?}"),
     }
 }
@@ -560,4 +560,44 @@ fn to_element_shares_one_arc_per_unchanged_body() {
     assert!(Arc::ptr_eq(&p, &q));
     m.refresh();
     assert!(!Arc::ptr_eq(&p, &mesh_of(&m)));
+}
+
+/// Gewählte Punkte merken ihre Herkunft (Spec §12.8): Eckpunkt und Fangpunkt werden nach einer
+/// Änderung neu gerechnet; gibt es die Herkunft nicht mehr, ist die Auswahl weg.
+#[test]
+fn chosen_points_follow_their_origin() {
+    let mut s = cube();
+    let corner = pick(
+        &s,
+        at(&s, DVec3::new(10.0, 0.0, 10.0)) + Vec2::new(3.0, -2.0),
+        MeasureFilter::FaceEdgeVertex,
+        NONE,
+    )
+    .unwrap();
+    let mid = pick(
+        &s,
+        at(&s, DVec3::new(3.0, 0.0, 10.0)),
+        MeasureFilter::FaceEdgeVertex,
+        CTRL,
+    )
+    .unwrap();
+    assert_eq!(point_of(Some(mid)).1, Some(SnapKind::Mid));
+    s.move_body(0, DVec3::new(20.0, 0.0, 0.0)).unwrap();
+    let Some(Element::Point(p)) = to_element(&s, &corner) else {
+        panic!("Eckpunkt fehlt");
+    };
+    assert!(
+        p.distance(DVec3::new(30.0, 0.0, 10.0)) < 1e-9,
+        "Ecke folgt: {p}"
+    );
+    let Some(Element::Point(p)) = to_element(&s, &mid) else {
+        panic!("Kantenmitte fehlt");
+    };
+    assert!(
+        p.distance(DVec3::new(25.0, 0.0, 10.0)) < 1e-9,
+        "Mitte folgt: {p}"
+    );
+    s.delete_body(0).unwrap();
+    assert!(to_element(&s, &corner).is_none(), "Körper weg: Ecke weg");
+    assert!(to_element(&s, &mid).is_none(), "Körper weg: Mitte weg");
 }

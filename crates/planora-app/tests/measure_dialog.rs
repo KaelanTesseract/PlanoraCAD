@@ -476,6 +476,72 @@ fn selection_follows_its_body_when_indices_shift() {
     assert_eq!(r.dialog().active, 0, "Feld 1 nimmt den nächsten Klick");
 }
 
+/// Ein gewählter Eckpunkt wird nach einer Feature-Änderung und nach Rückgängig neu gerechnet
+/// (Wert und Ort folgen dem Körper) und verschwindet mit seinem Körper (Spec §12.8).
+#[test]
+fn chosen_corner_follows_changes_and_undo_and_vanishes_with_its_body() {
+    let mut r = Rig::new("planora-messen-ecke", false);
+    // Eine sichtbare Ecke der Deckfläche des zweiten Würfels (x = 25..35).
+    let corners = [(25.0, 0.0), (35.0, 0.0), (25.0, 10.0), (35.0, 10.0)];
+    let corner = corners
+        .into_iter()
+        .map(|(x, y)| DVec3::new(x, y, 10.0))
+        .find(|&c| {
+            let at = screen(&r.ws.active_tab().state, c);
+            r.frame(vec![Event::PointerMoved(at)]);
+            matches!(
+                r.state().measure_pick.and_then(|m| m.hover),
+                Some(MeasureTarget::Point { at, .. }) if at.distance(c) < 1e-9
+            )
+        })
+        .expect("keine Ecke unter dem Zeiger");
+    r.click_model_where(
+        corner,
+        |t| matches!(t, MeasureTarget::Point { at, .. } if at.distance(corner) < 1e-9),
+    );
+    r.settle();
+    let chosen_at = |r: &Rig| match r.sel()[0] {
+        Some(MeasureTarget::Point { at, .. }) => at,
+        other => panic!("Ecke nicht mehr gewählt: {other:?}"),
+    };
+    let x_value = |r: &Rig| {
+        r.dialog().result.as_ref().unwrap().sel[0]
+            .iter()
+            .find(|v| v.id == measure_dialog::ValueId::X)
+            .unwrap()
+            .mm
+    };
+    // Feature-Änderung: das Verschieben des zweiten Würfels wird um 5 länger.
+    r.state().move_body(1, DVec3::new(5.0, 0.0, 0.0)).unwrap();
+    r.ws.active_tab_mut().observe_history(false);
+    let f = r.settle();
+    let moved = corner + DVec3::new(5.0, 0.0, 0.0);
+    assert!(
+        chosen_at(&r).distance(moved) < 1e-9,
+        "Ort folgt: {}",
+        chosen_at(&r)
+    );
+    assert!(
+        (x_value(&r) - moved.x).abs() < 1e-9,
+        "X folgt: {}",
+        x_value(&r)
+    );
+    assert!(f.has(&mm(moved.x)), "Wert im Fenster");
+    // Rückgängig: zurück an den alten Ort.
+    commands::run_action(&mut r.ws, Action::Undo);
+    r.settle();
+    assert!(
+        chosen_at(&r).distance(corner) < 1e-9,
+        "zurück: {}",
+        chosen_at(&r)
+    );
+    assert!((x_value(&r) - corner.x).abs() < 1e-9);
+    // Körper weg: die Ecke gibt es nicht mehr, die Auswahl ist leer.
+    r.state().delete_body(1).unwrap();
+    r.settle();
+    assert_eq!(r.sel()[0], None, "Ecke mit dem Körper verschwunden");
+}
+
 /// Review-Schwerpunkt 5: ein Netz-Körper mit 2 Mio. Dreiecken (die Ansicht zeigt nur eine
 /// Vorschau). Die Messung nutzt das volle Netz; eine neue Auswahl während der Rechnung bricht
 /// den alten Auftrag ab, das Ergebnis gehört zur neuen Auswahl.

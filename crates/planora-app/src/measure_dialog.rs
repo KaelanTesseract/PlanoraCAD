@@ -11,7 +11,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::jobs::{Job, Poll};
 use crate::measure_format::{SecondaryUnit, ValueKind, copy_text, value_text};
 use crate::measure_overlay::{MeasureView, angle_arc};
-use crate::measure_target::{MeasureFilter, MeasureTarget, to_element};
+use crate::measure_target::{MeasureFilter, MeasureTarget, PointOrigin, SnapOn, resolve};
 use crate::state::{AppState, IncludePick};
 use crate::workspace::Workspace;
 use planora_feature::BodyRef;
@@ -233,18 +233,36 @@ fn stand(state: &AppState) -> (u64, u64, u64, Option<u64>) {
     )
 }
 
-/// Körperindex der Auswahl (Flächen, Kanten, Körper).
+/// Körperindex der Auswahl (Flächen, Kanten, Körper und Punkte auf einem Körper).
 fn body_of(t: &MeasureTarget) -> Option<usize> {
     match t {
         MeasureTarget::Face(r) => Some(r.body),
         MeasureTarget::Edge(r) => Some(r.body),
         MeasureTarget::Body(i) => Some(*i),
+        MeasureTarget::Point {
+            origin: Some(o), ..
+        } => match o {
+            PointOrigin::Vertex { body, .. } => Some(*body),
+            PointOrigin::Snap { on, .. } => body_of(&on.target()),
+            PointOrigin::SketchPoint { .. } => None,
+        },
         _ => None,
     }
 }
 
 /// Dieselbe Auswahl mit dem Körperindex `body`.
 fn with_body(t: MeasureTarget, body: usize) -> MeasureTarget {
+    let on_body = |on: SnapOn| match on {
+        SnapOn::Edge(mut r) => {
+            r.body = body;
+            SnapOn::Edge(r)
+        }
+        SnapOn::Face(mut r) => {
+            r.body = body;
+            SnapOn::Face(r)
+        }
+        other => other,
+    };
     match t {
         MeasureTarget::Face(mut r) => {
             r.body = body;
@@ -255,6 +273,26 @@ fn with_body(t: MeasureTarget, body: usize) -> MeasureTarget {
             MeasureTarget::Edge(r)
         }
         MeasureTarget::Body(_) => MeasureTarget::Body(body),
+        MeasureTarget::Point {
+            at,
+            snap,
+            origin: Some(o),
+        } => {
+            let o = match o {
+                PointOrigin::Vertex { edge, end, .. } => PointOrigin::Vertex { body, edge, end },
+                PointOrigin::Snap { on, kind, nth } => PointOrigin::Snap {
+                    on: on_body(on),
+                    kind,
+                    nth,
+                },
+                other => other,
+            };
+            MeasureTarget::Point {
+                at,
+                snap,
+                origin: Some(o),
+            }
+        }
         other => other,
     }
 }
@@ -532,7 +570,7 @@ impl MeasureDialog {
     /// Übernimmt `t` in das aktive Feld; der erste Klick füllt Auswahl 1, danach ist Auswahl 2
     /// aktiv (ein dritter Klick ersetzt sie, wie Fusion).
     pub fn choose(&mut self, state: &AppState, t: MeasureTarget) {
-        let Some(element) = to_element(state, &t) else {
+        let Some((t, element)) = resolve(state, &t) else {
             return;
         };
         let i = self.active.min(1);
@@ -607,7 +645,7 @@ impl MeasureDialog {
                     .map(|b| with_body(t, b)),
                 None => Some(t),
             };
-            match moved.and_then(|t| to_element(state, &t).map(|e| (t, e))) {
+            match moved.and_then(|t| resolve(state, &t)) {
                 Some((t, element)) => {
                     self.sel[i] = Some(t);
                     self.chosen[i] = Some(Chosen::new(source, element));

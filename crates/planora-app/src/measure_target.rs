@@ -11,13 +11,13 @@ use crate::sketch_state::Item;
 use crate::state::{AppState, BodyKind, PICK_VERTEX_PX, PickFilter};
 use glam::Vec2;
 use planora_feature::FeatureId;
-use planora_kernel::{Curve, ProfileLoop, Segment, Solid, Surface, segment_end};
+use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segment_end};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_measure::Element;
 use planora_mesh::Mesh;
 use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect};
 use planora_sketch::ExtractedProfiles;
-use planora_sketch::model::{CurveId, Sketch};
+use planora_sketch::model::{CurveId, PointId, Sketch};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -54,13 +54,58 @@ pub enum SnapKind {
     Center,
 }
 
+/// Element, dessen Fangpunkt gewählt wurde.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SnapOn {
+    Edge(EdgeRef),
+    Face(FaceRef),
+    SketchCurve {
+        sketch: SketchSource,
+        curve: CurveId,
+    },
+}
+
+impl SnapOn {
+    /// Das Element als Messauswahl.
+    pub fn target(self) -> MeasureTarget {
+        match self {
+            SnapOn::Edge(r) => MeasureTarget::Edge(r),
+            SnapOn::Face(r) => MeasureTarget::Face(r),
+            SnapOn::SketchCurve { sketch, curve } => MeasureTarget::SketchCurve { sketch, curve },
+        }
+    }
+}
+
+/// Woher ein gewählter Punkt stammt (Spec §12.8): Nach einer Änderung wird er daraus neu
+/// gerechnet; gibt es die Herkunft nicht mehr, ist die Auswahl weg.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PointOrigin {
+    /// Eckpunkt: Anfang (`end == false`) oder Ende der Kante `edge` des Körpers `body`.
+    Vertex {
+        body: usize,
+        edge: Id<Edge>,
+        end: bool,
+    },
+    /// Fangpunkt der Art `kind` des Elements `on`; `nth` zählt bei mehreren derselben Art (die
+    /// beiden Enden einer Kante: 0 = Anfang, 1 = Ende).
+    Snap { on: SnapOn, kind: SnapKind, nth: u8 },
+    /// Punkt einer Skizze.
+    SketchPoint {
+        sketch: SketchSource,
+        point: PointId,
+    },
+}
+
 /// Was ein Klick zum Messen gewählt hat.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MeasureTarget {
-    /// Eckpunkt, Skizzenpunkt oder Fangpunkt (`snap` sagt, welcher).
+    /// Eckpunkt, Skizzenpunkt oder Fangpunkt (`snap` sagt, welcher). `at` ist der Ort beim
+    /// Wählen bzw. nach der letzten Neuprüfung; `origin` sagt, woraus er neu gerechnet wird
+    /// (`None`: ein fester Punkt).
     Point {
         at: DVec3,
         snap: Option<SnapKind>,
+        origin: Option<PointOrigin>,
     },
     Edge(EdgeRef),
     Face(FaceRef),
@@ -214,11 +259,15 @@ fn open_sketch_item(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<Me
     let pointer = egui::pos2(cursor.x, cursor.y);
     let map = crate::sketch_view::mapper(rect, state)?;
     match crate::sketch_view::sketch_item_under(se, sk, &map, pointer)? {
-        Item::Point(p) => {
-            let local = sk.point_xyz(p).ok()?;
+        Item::Point(point) => {
+            let origin = PointOrigin::SketchPoint {
+                sketch: SketchSource::Open,
+                point,
+            };
             Some(MeasureTarget::Point {
-                at: sk.frame().point(local.x, local.y, local.z),
+                at: origin_point(state, origin)?,
                 snap: None,
+                origin: Some(origin),
             })
         }
         Item::Curve(curve) => Some(MeasureTarget::SketchCurve {
@@ -264,12 +313,11 @@ fn from_pick(state: &AppState, pick: Pick) -> Option<MeasureTarget> {
         }
         Pick::Face(FaceRef { body, .. }) if mesh(body) => MeasureTarget::Body(body),
         Pick::Vertex { body, edge, end } => {
-            let solid = &state.bodies.get(body)?.solid;
-            let e = solid.edges.get(edge)?;
-            let v = if end { e.end } else { e.start };
+            let origin = PointOrigin::Vertex { body, edge, end };
             MeasureTarget::Point {
-                at: solid.vertices.get(v)?.point,
+                at: origin_point(state, origin)?,
                 snap: None,
+                origin: Some(origin),
             }
         }
         Pick::Edge(r) => MeasureTarget::Edge(r),
@@ -280,11 +328,14 @@ fn from_pick(state: &AppState, pick: Pick) -> Option<MeasureTarget> {
             curve,
         },
         Pick::SketchPoint { sketch, point } => {
-            let sk = state.document.sketch_of(sketch)?;
-            let local = sk.point_xyz(point).ok()?;
+            let origin = PointOrigin::SketchPoint {
+                sketch: SketchSource::Finished(sketch),
+                point,
+            };
             MeasureTarget::Point {
-                at: sk.frame().point(local.x, local.y, local.z),
+                at: origin_point(state, origin)?,
                 snap: None,
+                origin: Some(origin),
             }
         }
     })
@@ -381,18 +432,64 @@ fn snapped(
         return None;
     }
     let reach = if ctrl { f32::INFINITY } else { PICK_VERTEX_PX };
-    snap_points(state, t)
+    snap_candidates(state, t)
         .into_iter()
-        .filter_map(|(p, kind)| {
+        .filter_map(|(p, kind, origin)| {
             let s = state.camera.project(p.as_vec3(), viewport)?;
             let d = s.distance(cursor);
-            (d.is_finite() && d <= reach).then_some((d, p, kind))
+            (d.is_finite() && d <= reach).then_some((d, p, kind, origin))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, at, kind)| MeasureTarget::Point {
+        .map(|(_, at, kind, origin)| MeasureTarget::Point {
             at,
             snap: Some(kind),
+            origin,
         })
+}
+
+/// Die Fangpunkte von `t` wie [`snap_points`], je mit ihrer Herkunft.
+fn snap_candidates(
+    state: &AppState,
+    t: &MeasureTarget,
+) -> Vec<(DVec3, SnapKind, Option<PointOrigin>)> {
+    let on = match *t {
+        MeasureTarget::Edge(r) => Some(SnapOn::Edge(r)),
+        MeasureTarget::Face(r) => Some(SnapOn::Face(r)),
+        MeasureTarget::SketchCurve { sketch, curve } => Some(SnapOn::SketchCurve { sketch, curve }),
+        _ => None,
+    };
+    let mut seen: HashMap<SnapKind, u8> = HashMap::new();
+    snap_points(state, t)
+        .into_iter()
+        .map(|(p, kind)| {
+            let n = seen.entry(kind).or_default();
+            let nth = *n;
+            *n += 1;
+            (p, kind, on.map(|on| PointOrigin::Snap { on, kind, nth }))
+        })
+        .collect()
+}
+
+/// Ort des Punkts mit der Herkunft `origin` im jetzigen Stand; `None`, wenn es sie nicht mehr
+/// gibt (Körper, Kante, Skizze oder Punkt weg).
+pub fn origin_point(state: &AppState, origin: PointOrigin) -> Option<DVec3> {
+    match origin {
+        PointOrigin::Vertex { body, edge, end } => {
+            let solid = solid_of(state, body)?;
+            let e = solid.edges.get(edge)?;
+            let v = if end { e.end } else { e.start };
+            Some(solid.vertices.get(v)?.point)
+        }
+        PointOrigin::Snap { on, .. } => snap_candidates(state, &on.target())
+            .into_iter()
+            .find(|c| c.2 == Some(origin))
+            .map(|c| c.0),
+        PointOrigin::SketchPoint { sketch, point } => {
+            let sk = sketch_of(state, sketch)?;
+            let local = sk.point_xyz(point).ok()?;
+            Some(sk.frame().point(local.x, local.y, local.z))
+        }
+    }
 }
 
 // ---- Fangpunkte -------------------------------------------------------------------------------
@@ -539,12 +636,30 @@ fn ray_plane(o: DVec3, d: DVec3, frame: &Frame) -> Option<f64> {
 
 // ---- Umwandlung -------------------------------------------------------------------------------
 
+/// `t` neu geprüft im jetzigen Stand: die Auswahl (ein Punkt mit seinem neuen Ort) und ihr
+/// Element; `None`, wenn es sie nicht mehr gibt.
+pub fn resolve(state: &AppState, t: &MeasureTarget) -> Option<(MeasureTarget, Element)> {
+    let e = to_element(state, t)?;
+    let t = match (*t, &e) {
+        (MeasureTarget::Point { snap, origin, .. }, Element::Point(at)) => MeasureTarget::Point {
+            at: *at,
+            snap,
+            origin,
+        },
+        (t, _) => t,
+    };
+    Some((t, e))
+}
+
 /// `t` als messbares [`Element`] in Weltkoordinaten (Spec §12.9). Netz-Körper mit dem vollen
 /// Netz (nicht der Vorschau der Ansicht); Skizzenkurven genau über [`Sketch::curve_world`];
 /// Profile als Schleifen genauer Kurvenstücke. `None`, wenn es das Element nicht mehr gibt.
 pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
     Some(match *t {
-        MeasureTarget::Point { at, .. } => Element::Point(at),
+        MeasureTarget::Point { origin, at, .. } => match origin {
+            Some(o) => Element::Point(origin_point(state, o)?),
+            None => Element::Point(at),
+        },
         MeasureTarget::Edge(r) => {
             solid_of(state, r.body)?.edges.get(r.edge)?;
             Element::Edge {
