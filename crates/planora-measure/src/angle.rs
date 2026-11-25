@@ -139,14 +139,22 @@ pub struct CirclePair {
 }
 
 /// Abstand der Mitten (Zylinder: der Achsen) und kleinster/größter Abstand der Kreise:
-/// `min = d − r1 − r2` (auch negativ), `max = d + r1 + r2`.
+/// `min` ist der echte kürzeste Abstand (nie negativ, siehe `circle_gap`), `max = d + r1 + r2`.
 pub fn circle_pair(a: (Center, f64), b: (Center, f64)) -> CirclePair {
     let d = center_distance(a.0, b.0);
     CirclePair {
         center_distance: d,
-        min: d - a.1 - b.1,
+        min: circle_gap(d, a.1, b.1),
         max: d + a.1 + b.1,
     }
+}
+
+/// Kürzester Abstand zweier Kreise, nie negativ: nebeneinander die Lücke außen, ineinander die
+/// Lücke innen, schneidend oder berührend 0.
+fn circle_gap(d: f64, r1: f64, r2: f64) -> f64 {
+    let outside = d - r1 - r2;
+    let inside = (r1 - r2).abs() - d;
+    outside.max(inside).max(0.0)
 }
 
 fn center_distance(a: Center, b: Center) -> f64 {

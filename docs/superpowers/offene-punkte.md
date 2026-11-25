@@ -3567,6 +3567,7 @@ Kurzentwurf `specs/2026-11-23-punkt8-reste-design.md`, Plan `plans/2026-11-23-pu
 ## Messen 10a (2026-11-25, Zweig feature/messen)
 
 Abweichungen von Fusion und von der Spec:
+- „Min. Abstand“ zweier Kreise ist der echte kürzeste Abstand und nie negativ (nach dem Handtest geändert, Spec §12.7 angepasst): vorher galt Mittenabstand − r₁ − r₂, beim Rohr R 20/R 5 also −25 mm statt 15 mm. Bei Zylindern zählt der Achsabstand als Mittenabstand; für gekreuzte Zylinder ist der Wert damit eine Näherung wie vorher. Gegen echtes Fusion nicht verglichen.
 - Erste Messung eines großen Körpers dauert kalt rund 350 ms (frühe Messung 383–433 ms bei 2×490 Flächen, Lochplatte 33 ms); warm höchstens rund 90 ms. Grund: Tessellieren bei Sehne 0,01 ist vorgegeben. Die Rechnung läuft im Hintergrund, das Fenster friert nicht; das Grobnetz von Auswahl 1 wird beim Klick vorgewärmt.
 - Flächeninhalt analytischer Flächen per Green/Romberg statt über Dreiecke (genauer, Spec sah Dreiecke vor).
 - Flächeninhalt knotenreicher Freiformflächen: 20–145 ms (Release) statt unter 20 ms; das Spec-Ziel gilt für einfache Paare. Der Wert erscheint bei großen STEP-Flächen etwas später.

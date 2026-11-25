@@ -216,13 +216,36 @@ fn circle_pair_with_parallel_axes() {
 }
 
 #[test]
-fn overlapping_circles_have_a_negative_minimum() {
-    let a = (Center::Point(DVec3::ZERO), 2.0);
-    let b = (Center::Point(DVec3::new(1.0, 0.0, 0.0)), 3.0);
-    let p = circle_pair(a, b);
-    close(p.center_distance, 1.0);
-    close(p.min, -4.0);
-    close(p.max, 6.0);
+fn min_distance_of_circles_is_never_negative() {
+    // Rohr: Kreis R 5 liegt mittig in Kreis R 20
+    let p = circle_pair(
+        (Center::Point(DVec3::ZERO), 20.0),
+        (Center::Point(DVec3::ZERO), 5.0),
+    );
+    close(p.center_distance, 0.0);
+    close(p.min, 15.0);
+    close(p.max, 25.0);
+    // innen versetzt: 3 - 1 - 1 = 1, auch in umgekehrter Reihenfolge
+    let q = circle_pair(
+        (Center::Point(DVec3::new(1.0, 0.0, 0.0)), 1.0),
+        (Center::Point(DVec3::ZERO), 3.0),
+    );
+    close(q.min, 1.0);
+    close(q.max, 5.0);
+    // innen berührend
+    let t = circle_pair(
+        (Center::Point(DVec3::ZERO), 2.0),
+        (Center::Point(DVec3::new(1.0, 0.0, 0.0)), 3.0),
+    );
+    close(t.min, 0.0);
+    close(t.max, 6.0);
+    // schneidend
+    let x = circle_pair(
+        (Center::Point(DVec3::ZERO), 2.0),
+        (Center::Point(DVec3::new(4.0, 0.0, 0.0)), 3.0),
+    );
+    close(x.min, 0.0);
+    close(x.max, 9.0);
 }
 
 #[test]
