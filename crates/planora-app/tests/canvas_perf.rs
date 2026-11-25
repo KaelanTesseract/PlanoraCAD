@@ -77,6 +77,17 @@ fn upsert_2000_under_5ms() {
 fn zoom_step_with_rebuild_under_5ms() {
     let mut s = CanvasStore::default();
     s.upsert("a", gemischt(2000, Units::Screen)).unwrap();
+    // Eine Weltebene aus Linien (keine Rundungen): bleibt beim Zoomen unberührt.
+    let welt: Vec<Element> = gemischt(1000, Units::World)
+        .into_iter()
+        .filter(|e| matches!(e.geometry, Geometry::Line { .. }))
+        .enumerate()
+        .map(|(k, mut e)| {
+            e.id = 100_000 + k as u64;
+            e
+        })
+        .collect();
+    s.upsert("welt", welt).unwrap();
     let mut c = LayerCache::build(&s, 4.0);
     let t = Instant::now();
     let n = c.update(&s, 8.0, Instant::now() + Duration::from_millis(100));

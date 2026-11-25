@@ -17,6 +17,12 @@ const CHAR_WIDTH: f64 = 0.55;
 /// Text bekommt eine geschätzte Ausdehnung (Texthöhe in Bildschirmpunkten bleibt ein Punkt, der
 /// Host kennt hier den Maßstab nicht).
 pub fn select_bounds(e: &Element) -> [[f64; 2]; 2] {
+    select_bounds_at(e, None)
+}
+
+/// Wie [`select_bounds`]; mit `px_per_mm` bekommt auch Text mit Höhe in Bildschirmpunkten seine
+/// Ausdehnung (Höhe / Maßstab in mm).
+pub fn select_bounds_at(e: &Element, px_per_mm: Option<f64>) -> [[f64; 2]; 2] {
     let Geometry::Text {
         at,
         text,
@@ -28,10 +34,11 @@ pub fn select_bounds(e: &Element) -> [[f64; 2]; 2] {
     else {
         return e.bounds();
     };
-    if *height_units == Units::Screen {
-        return [*at, *at];
-    }
-    let h = *height as f64;
+    let h = match (height_units, px_per_mm) {
+        (Units::World, _) => *height as f64,
+        (Units::Screen, Some(k)) if k > 0.0 => *height as f64 / k,
+        (Units::Screen, _) => return [*at, *at],
+    };
     let w = text.chars().count() as f64 * h * CHAR_WIDTH;
     let (fx, fy) = match align {
         Align::TopLeft => (0.0, 1.0),
@@ -62,6 +69,26 @@ pub fn select_bounds(e: &Element) -> [[f64; 2]; 2] {
     b
 }
 
+/// Halbe Strichbreite in mm, soweit sie in Weltmaß gilt (Bildschirmbreiten deckt die Toleranz des
+/// Aufrufers ab; Text und Bilder haben keinen Strich).
+pub fn half_width(e: &Element) -> f64 {
+    match (&e.geometry, e.style.width_units) {
+        (Geometry::Text { .. } | Geometry::Image { .. }, _) | (_, Units::Screen) => 0.0,
+        _ => e.style.width.max(0.0) as f64 / 2.0,
+    }
+}
+
+/// Ist die Höhe des Textes in Bildschirmpunkten angegeben?
+fn is_screen_text(e: &Element) -> bool {
+    matches!(
+        &e.geometry,
+        Geometry::Text {
+            height_units: Units::Screen,
+            ..
+        }
+    )
+}
+
 /// Schneiden sich die Rechtecke (Rand gehört dazu)?
 pub fn overlaps(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> bool {
     a[0][0] <= b[1][0] && b[0][0] <= a[1][0] && a[0][1] <= b[1][1] && b[0][1] <= a[1][1]
@@ -73,11 +100,18 @@ pub struct SpatialIndex {
     cell_mm: f64,
     cells: HashMap<(i32, i32), Vec<u64>>,
     boxes: HashMap<u64, [[f64; 2]; 2]>,
+    /// Größte halbe Weltstrichbreite: so weit reicht ein Strich über das Rechteck seines Elements.
+    pad_mm: f64,
+    /// Texte mit Höhe in Bildschirmpunkten: ihre Ausdehnung hängt vom Maßstab ab und wird erst
+    /// bei der Abfrage bestimmt (siehe [`SpatialIndex::screen_texts`]).
+    screen_texts: Vec<u64>,
 }
 
 impl SpatialIndex {
     pub fn build(store: &CanvasStore) -> SpatialIndex {
         let mut boxes = HashMap::new();
+        let mut pad_mm = 0.0_f64;
+        let mut screen_texts = Vec::new();
         let mut all: Option<[[f64; 2]; 2]> = None;
         for l in store
             .layers()
@@ -89,6 +123,10 @@ impl SpatialIndex {
                     continue;
                 }
                 let b = select_bounds(e);
+                pad_mm = pad_mm.max(half_width(e));
+                if is_screen_text(e) {
+                    screen_texts.push(*id);
+                }
                 all = Some(match all {
                     None => b,
                     Some(o) => [
@@ -105,6 +143,8 @@ impl SpatialIndex {
             cell_mm,
             cells: HashMap::new(),
             boxes,
+            pad_mm,
+            screen_texts,
         };
         let mut cells: HashMap<(i32, i32), Vec<u64>> = HashMap::new();
         for (id, b) in &idx.boxes {
@@ -153,6 +193,16 @@ impl SpatialIndex {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// So weit reicht ein Weltstrich über das Rechteck seines Elements (mm).
+    pub fn pad_mm(&self) -> f64 {
+        self.pad_mm
+    }
+
+    /// Die Texte mit Höhe in Bildschirmpunkten: Abfragen müssen sie immer prüfen.
+    pub fn screen_texts(&self) -> &[u64] {
+        &self.screen_texts
     }
 
     /// Das Rechteck eines aufgenommenen Elements.

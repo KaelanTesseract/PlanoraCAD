@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 fn style(width_units: Units, fill: bool) -> Style {
     Style {
         color: Color::Role(ColorRole::Foreground),
-        width: 1.0,
+        width: 0.01,
         width_units,
         dashed: false,
         fill: fill.then_some(Color::Layer),
@@ -151,10 +151,10 @@ fn hit_prefers_nearest_then_upper_layer() {
     s.upsert("b", vec![linie(2, 0.2)]).unwrap();
     let i = SpatialIndex::build(&s);
     // Gleich weit von beiden (0,1): die obere Ebene gewinnt.
-    assert_eq!(hit(&s, &i, [5.0, 0.1], 0.5), Some(2));
+    assert_eq!(hit(&s, &i, [5.0, 0.1], 0.5, 4.0), Some(2));
     // Näher an Linie 1.
-    assert_eq!(hit(&s, &i, [5.0, 0.04], 0.5), Some(1));
-    assert_eq!(hit(&s, &i, [5.0, 3.0], 0.5), None);
+    assert_eq!(hit(&s, &i, [5.0, 0.04], 0.5, 4.0), Some(1));
+    assert_eq!(hit(&s, &i, [5.0, 3.0], 0.5, 4.0), None);
 }
 
 #[test]
@@ -183,10 +183,14 @@ fn filled_area_hits_inside_and_circle_outline_only_on_the_line() {
     )
     .unwrap();
     let i = SpatialIndex::build(&s);
-    assert_eq!(hit(&s, &i, [1.0, 1.0], 0.1), Some(1));
-    assert_eq!(hit(&s, &i, [5.0, 5.0], 0.1), None, "im Loch");
-    assert_eq!(hit(&s, &i, [20.0, 0.0], 0.1), None, "Mitte des Kreises");
-    assert_eq!(hit(&s, &i, [23.0, 0.0], 0.1), Some(2));
+    assert_eq!(hit(&s, &i, [1.0, 1.0], 0.1, 4.0), Some(1));
+    assert_eq!(hit(&s, &i, [5.0, 5.0], 0.1, 4.0), None, "im Loch");
+    assert_eq!(
+        hit(&s, &i, [20.0, 0.0], 0.1, 4.0),
+        None,
+        "Mitte des Kreises"
+    );
+    assert_eq!(hit(&s, &i, [23.0, 0.0], 0.1, 4.0), Some(2));
 }
 
 #[test]
@@ -195,10 +199,10 @@ fn window_vs_crossing() {
     s.upsert("a", vec![linie(1, 0.0)]).unwrap();
     let i = SpatialIndex::build(&s);
     let r = [[-1.0, -1.0], [5.0, 1.0]];
-    assert!(in_box(&s, &i, r, BoxMode::Window).is_empty());
-    assert_eq!(in_box(&s, &i, r, BoxMode::Crossing), vec![1]);
+    assert!(in_box(&s, &i, r, BoxMode::Window, 4.0).is_empty());
+    assert_eq!(in_box(&s, &i, r, BoxMode::Crossing, 4.0), vec![1]);
     assert_eq!(
-        in_box(&s, &i, [[-1.0, -1.0], [11.0, 1.0]], BoxMode::Window),
+        in_box(&s, &i, [[-1.0, -1.0], [11.0, 1.0]], BoxMode::Window, 4.0),
         vec![1]
     );
     assert_eq!(box_mode(pos2(10.0, 0.0), pos2(50.0, 0.0)), BoxMode::Window);
@@ -225,9 +229,9 @@ fn crossing_misses_an_outline_around_an_empty_rect() {
     .unwrap();
     let i = SpatialIndex::build(&s);
     // Ein Rahmen ganz im Inneren des ungefüllten Kreises berührt ihn nicht.
-    assert!(in_box(&s, &i, [[-1.0, -1.0], [1.0, 1.0]], BoxMode::Crossing).is_empty());
+    assert!(in_box(&s, &i, [[-1.0, -1.0], [1.0, 1.0]], BoxMode::Crossing, 4.0).is_empty());
     assert_eq!(
-        in_box(&s, &i, [[9.0, -1.0], [11.0, 1.0]], BoxMode::Crossing),
+        in_box(&s, &i, [[9.0, -1.0], [11.0, 1.0]], BoxMode::Crossing, 4.0),
         vec![1]
     );
 }
@@ -259,16 +263,16 @@ fn hidden_and_zero_ids_not_hit() {
     let mut infos: Vec<LayerInfo> = s.layers().iter().map(|l| l.info.clone()).collect();
     let i = SpatialIndex::build(&s);
     assert_eq!(i.len(), 2);
-    assert_eq!(hit(&s, &i, [5.0, 1.0], 0.1), None, "Kennung 0");
-    assert_eq!(hit(&s, &i, [5.0, 0.0], 0.1), Some(1));
+    assert_eq!(hit(&s, &i, [5.0, 1.0], 0.1, 4.0), None, "Kennung 0");
+    assert_eq!(hit(&s, &i, [5.0, 0.0], 0.1, 4.0), Some(1));
     infos[1].visible = false;
     infos[0].selectable = false;
     infos[0].color = LayerColor::Rgba([1, 2, 3, 255]);
     s.set_layers(infos);
     let i = SpatialIndex::build(&s);
     assert!(i.is_empty());
-    assert_eq!(hit(&s, &i, [5.0, 0.0], 0.1), None);
-    assert_eq!(hit(&s, &i, [5.0, 2.0], 0.1), None);
+    assert_eq!(hit(&s, &i, [5.0, 0.0], 0.1, 4.0), None);
+    assert_eq!(hit(&s, &i, [5.0, 2.0], 0.1, 4.0), None);
 }
 
 #[test]
@@ -282,12 +286,108 @@ fn index_query_has_no_duplicates() {
     assert_eq!(i.query([[-1.0, 24.5], [20.0, 25.5]]), vec![25]);
 }
 
+fn kreis(id: u64, x: f64) -> Element {
+    Element {
+        id,
+        style: style(Units::World, false),
+        geometry: Geometry::Circle {
+            center: [x, 0.0],
+            radius: 3.0,
+        },
+    }
+}
+
 #[test]
-fn paint_runs_headless_with_text_overlay_and_transform() {
-    use egui::{Id, Rect, vec2};
-    use planora_app::canvas::mesh::{paint, paint_overlay};
-    use planora_app::canvas::xform::CanvasXform;
-    let mut s = zwei_ebenen();
+fn curve_layer_rebuilds_on_zoom_in_but_not_out() {
+    let mut s = CanvasStore::default();
+    s.upsert("a", vec![kreis(1, 0.0)]).unwrap();
+    let mut c = LayerCache::build(&s, 4.0);
+    assert!(c.get("a").unwrap().curves && !c.get("a").unwrap().screen_units);
+    let t0 = Instant::now();
+    assert_eq!(c.update(&s, 6.0, t0 + ms(100)), 0, "1,5-fach");
+    assert_eq!(c.update(&s, 1.0, t0 + ms(200)), 0, "Verkleinern");
+    assert_eq!(c.update(&s, 12.0, t0 + ms(300)), 1, "3-fach");
+    assert_eq!(c.get("a").unwrap().built_px_per_mm, 12.0);
+    assert_eq!(c.update(&s, 12.0, t0 + ms(400)), 0);
+}
+
+#[test]
+fn throttled_rebuild_reports_the_wait() {
+    let s = zwei_ebenen();
+    let mut c = LayerCache::build(&s, 4.0);
+    let t0 = Instant::now();
+    assert_eq!(c.update(&s, 4.5, t0), 0);
+    assert_eq!(c.pending(), None);
+    assert_eq!(c.update(&s, 8.0, t0), 1);
+    assert_eq!(c.pending(), None);
+    assert_eq!(c.update(&s, 16.0, t0 + ms(10)), 0);
+    assert_eq!(c.pending(), Some(ms(40)));
+    assert_eq!(c.update(&s, 16.0, t0 + ms(60)), 1);
+    assert_eq!(c.pending(), None);
+}
+
+#[test]
+fn screen_height_text_hits_inside_its_body() {
+    use planora_plugin_api::draw::Align;
+    let mut s = CanvasStore::default();
+    s.upsert(
+        "a",
+        vec![Element {
+            id: 1,
+            style: style(Units::World, false),
+            geometry: Geometry::Text {
+                at: [0.0, 0.0],
+                text: "ABCDEFGHIJ".into(),
+                height: 12.0,
+                height_units: Units::Screen,
+                align: Align::BottomLeft,
+                rotation_deg: 0.0,
+            },
+        }],
+    )
+    .unwrap();
+    let i = SpatialIndex::build(&s);
+    // Bei 4 px/mm: 3 mm hoch, etwa 10 * 0,55 * 3 = 16,5 mm breit.
+    assert_eq!(hit(&s, &i, [8.0, 1.5], 0.1, 4.0), Some(1));
+    assert_eq!(hit(&s, &i, [30.0, 1.5], 0.1, 4.0), None);
+    // Bei 40 px/mm ist derselbe Text zehnmal kleiner (0,3 mm hoch).
+    assert_eq!(hit(&s, &i, [8.0, 0.15], 0.01, 40.0), None);
+    assert_eq!(hit(&s, &i, [0.5, 0.15], 0.01, 40.0), Some(1));
+    assert_eq!(
+        in_box(&s, &i, [[-1.0, -1.0], [20.0, 5.0]], BoxMode::Window, 4.0),
+        vec![1]
+    );
+    assert!(in_box(&s, &i, [[-1.0, -1.0], [5.0, 5.0]], BoxMode::Window, 4.0).is_empty());
+    assert_eq!(
+        in_box(&s, &i, [[10.0, 0.0], [12.0, 1.0]], BoxMode::Crossing, 4.0),
+        vec![1]
+    );
+}
+
+#[test]
+fn world_stroke_counts_with_half_its_width() {
+    let mut s = CanvasStore::default();
+    let mut dick = linie(1, 0.0);
+    dick.style.width = 2.0;
+    s.upsert("a", vec![dick]).unwrap();
+    let i = SpatialIndex::build(&s);
+    // Linie y = 0, 2 mm breit: sichtbar bis y = 1.
+    assert_eq!(hit(&s, &i, [5.0, 0.95], 0.05, 4.0), Some(1));
+    assert_eq!(hit(&s, &i, [5.0, 1.2], 0.05, 4.0), None);
+    // Der Rahmen knapp neben dem Strich berührt ihn, ganz drin ist er nicht.
+    let r = [[2.0, 0.9], [4.0, 3.0]];
+    assert_eq!(in_box(&s, &i, r, BoxMode::Crossing, 4.0), vec![1]);
+    assert!(in_box(&s, &i, [[2.0, 1.1], [4.0, 3.0]], BoxMode::Crossing, 4.0).is_empty());
+}
+
+fn two_line_store() -> CanvasStore {
+    let mut s = CanvasStore::default();
+    let mut a = linie(1, 0.0);
+    a.style.color = Color::Rgba([255, 0, 0, 255]);
+    let mut b = linie(2, 5.0);
+    b.style.color = Color::Rgba([0, 255, 0, 255]);
+    s.upsert("a", vec![a]).unwrap();
+    s.upsert("b", vec![b]).unwrap();
     s.upsert(
         "t",
         vec![Element {
@@ -304,16 +404,25 @@ fn paint_runs_headless_with_text_overlay_and_transform() {
         }],
     )
     .unwrap();
+    s
+}
+
+#[test]
+fn paint_order_follows_layers_text_above_its_mesh_overlay_last() {
+    use egui::epaint::Shape;
+    use egui::{Rect, vec2};
+    use planora_app::canvas::mesh::{paint, paint_overlay};
+    use planora_app::canvas::xform::CanvasXform;
+    let s = two_line_store();
     let c = LayerCache::build(&s, 4.0);
     let x = CanvasXform::default();
     let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
     let ctx = egui::Context::default();
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-        let ctx = ui.ctx();
-        paint(ctx, Id::NULL, &c, &s, &x, rect, &|_| None);
+        let painter = ui.painter().clone();
+        paint(&painter, &c, &s, &x, rect, &|_| None);
         paint_overlay(
-            ctx,
-            Id::NULL,
+            &painter,
             &s,
             &[1, 7],
             planora_plugin_api::draw::ColorRole::Selection,
@@ -321,6 +430,29 @@ fn paint_runs_headless_with_text_overlay_and_transform() {
             false,
         );
     });
-    assert!(!out.shapes.is_empty());
     out.textures_delta.clear();
+    // Reihenfolge: Netz a (rot), Netz b (grün), Schrift t, Hervorhebung.
+    let mine: Vec<&Shape> = out
+        .shapes
+        .iter()
+        .map(|cs| &cs.shape)
+        .filter(|sh| matches!(sh, Shape::Mesh(_) | Shape::Text(_)))
+        .collect();
+    let tint = |sh: &Shape| match sh {
+        Shape::Mesh(m) => m.vertices.first().map(|v| v.color.to_array()),
+        _ => None,
+    };
+    assert_eq!(mine.len(), 4, "{}", mine.len());
+    assert_eq!(tint(mine[0]).unwrap()[0], 255);
+    assert_eq!(tint(mine[1]).unwrap()[1], 255);
+    assert!(matches!(mine[2], Shape::Text(_)));
+    assert!(matches!(mine[3], Shape::Mesh(_)));
+    assert_ne!(tint(mine[3]), tint(mine[0]));
+    // Die Umrechnung liegt am Netz, nicht an den Punkten.
+    let at = out
+        .shapes
+        .iter()
+        .find(|cs| matches!(&cs.shape, Shape::Mesh(m) if m.vertices.first().is_some_and(|v| v.color.r() == 255 && v.color.g() == 0)))
+        .unwrap();
+    assert!((at.transform_after_tessellation.scaling - 1.0).abs() < 1e-6);
 }

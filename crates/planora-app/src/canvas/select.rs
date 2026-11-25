@@ -2,7 +2,7 @@
 //! rechnet in Weltmaß (mm) über das Raster [`SpatialIndex`]; Bildschirmmaß kennt nur der Aufrufer
 //! (Toleranz in mm = Pixel / Maßstab).
 
-use super::index::{SpatialIndex, overlaps, select_bounds};
+use super::index::{SpatialIndex, half_width, overlaps, select_bounds_at};
 use super::store::CanvasStore;
 use egui::Pos2;
 use planora_plugin_api::draw::{Element, Geometry};
@@ -108,8 +108,9 @@ fn rect_dist(p: P, r: Rect) -> f64 {
     dx.hypot(dy)
 }
 
-/// Abstand von `p` zur Form des Elements; 0 innerhalb gefüllter Formen.
-fn distance(e: &Element, p: P) -> f64 {
+/// Abstand von `p` zur Form des Elements ohne Strichbreite; 0 innerhalb gefüllter Formen. `k` ist
+/// der Maßstab in Pixeln je mm (für Text mit Bildschirmhöhe).
+fn raw_distance(e: &Element, p: P, k: f64) -> f64 {
     let filled = e.style.fill.is_some();
     match &e.geometry {
         Geometry::Line { a, b } => seg_dist(p, *a, *b),
@@ -155,7 +156,9 @@ fn distance(e: &Element, p: P) -> f64 {
                 })
             }
         }
-        Geometry::Text { .. } | Geometry::Image { .. } => rect_dist(p, select_bounds(e)),
+        Geometry::Text { .. } | Geometry::Image { .. } => {
+            rect_dist(p, select_bounds_at(e, Some(k)))
+        }
     }
 }
 
@@ -201,7 +204,7 @@ fn ring_hits_rect(pts: &[P], closed: bool, r: Rect) -> bool {
 }
 
 /// Berührt die Form des Elements das Rechteck (den Rand, bei gefüllten Formen auch die Fläche)?
-fn touches(e: &Element, r: Rect) -> bool {
+fn touches(e: &Element, r: Rect, k: f64) -> bool {
     let mid = [(r[0][0] + r[1][0]) / 2.0, (r[0][1] + r[1][1]) / 2.0];
     let filled = e.style.fill.is_some();
     match &e.geometry {
@@ -232,7 +235,7 @@ fn touches(e: &Element, r: Rect) -> bool {
                 || holes.iter().any(|h| ring_hits_rect(h, true, r))
                 || in_area(mid, outer, holes)
         }
-        Geometry::Text { .. } | Geometry::Image { .. } => overlaps(select_bounds(e), r),
+        Geometry::Text { .. } | Geometry::Image { .. } => overlaps(select_bounds_at(e, Some(k)), r),
     }
 }
 
@@ -243,17 +246,40 @@ fn lookup(store: &CanvasStore, id: u64) -> Option<(usize, &Element)> {
     Some((at, e))
 }
 
+/// Abstand von `p` zum sichtbaren Element: Abstand zur Form minus halbe Weltstrichbreite.
+fn distance(e: &Element, p: P, k: f64) -> f64 {
+    (raw_distance(e, p, k) - half_width(e)).max(0.0)
+}
+
+/// Kandidaten einer Abfrage: das Raster plus die Texte mit Bildschirmhöhe.
+fn candidates(idx: &SpatialIndex, r: Rect) -> Vec<u64> {
+    let mut ids = idx.query(r);
+    ids.extend_from_slice(idx.screen_texts());
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 /// Das Element, dessen Form `p` am nächsten liegt, höchstens `tol_mm` entfernt. Gleich weit: das
-/// der oberen Ebene (später gezeichnet); gefüllte Flächen treffen innen (Abstand 0).
-pub fn hit(store: &CanvasStore, idx: &SpatialIndex, p: [f64; 2], tol_mm: f64) -> Option<u64> {
+/// der oberen Ebene (später gezeichnet); gefüllte Flächen treffen innen (Abstand 0). Weltstriche
+/// zählen mit ihrer halben Breite, Bildschirmbreiten deckt `tol_mm` ab; `px_per_mm` ist der
+/// Maßstab der Ansicht (für Text mit Höhe in Bildschirmpunkten).
+pub fn hit(
+    store: &CanvasStore,
+    idx: &SpatialIndex,
+    p: [f64; 2],
+    tol_mm: f64,
+    px_per_mm: f64,
+) -> Option<u64> {
     let tol = tol_mm.max(0.0);
-    let q = [[p[0] - tol, p[1] - tol], [p[0] + tol, p[1] + tol]];
+    let reach = tol + idx.pad_mm();
+    let q = [[p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach]];
     let mut best: Option<(f64, usize, u64)> = None;
-    for id in idx.query(q) {
+    for id in candidates(idx, q) {
         let Some((layer, e)) = lookup(store, id) else {
             continue;
         };
-        let d = distance(e, p);
+        let d = distance(e, p, px_per_mm);
         if d > tol {
             continue;
         }
@@ -265,18 +291,25 @@ pub fn hit(store: &CanvasStore, idx: &SpatialIndex, p: [f64; 2], tol_mm: f64) ->
     best.map(|(_, _, id)| id)
 }
 
-/// Die Elemente im Rahmen `r` (min, max): `Window` ganz drin, `Crossing` berührt; aufsteigend.
+/// Die Elemente im Rahmen `r` (min, max): `Window` ganz drin (die Form, ohne Strichbreite),
+/// `Crossing` berührt (mit halber Weltstrichbreite); aufsteigend.
 pub fn in_box(
     store: &CanvasStore,
     idx: &SpatialIndex,
     r: [[f64; 2]; 2],
     mode: BoxMode,
+    px_per_mm: f64,
 ) -> Vec<u64> {
     let r = [
         [r[0][0].min(r[1][0]), r[0][1].min(r[1][1])],
         [r[0][0].max(r[1][0]), r[0][1].max(r[1][1])],
     ];
-    idx.query(r)
+    let pad = idx.pad_mm();
+    let q = [
+        [r[0][0] - pad, r[0][1] - pad],
+        [r[1][0] + pad, r[1][1] + pad],
+    ];
+    candidates(idx, q)
         .into_iter()
         .filter(|id| {
             let Some((_, e)) = lookup(store, *id) else {
@@ -284,13 +317,20 @@ pub fn in_box(
             };
             match mode {
                 BoxMode::Window => {
-                    let b = select_bounds(e);
+                    let b = select_bounds_at(e, Some(px_per_mm));
                     b[0][0] >= r[0][0]
                         && b[1][0] <= r[1][0]
                         && b[0][1] >= r[0][1]
                         && b[1][1] <= r[1][1]
                 }
-                BoxMode::Crossing => touches(e, r),
+                BoxMode::Crossing => {
+                    let h = half_width(e);
+                    touches(
+                        e,
+                        [[r[0][0] - h, r[0][1] - h], [r[1][0] + h, r[1][1] + h]],
+                        px_per_mm,
+                    )
+                }
             }
         })
         .collect()

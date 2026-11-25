@@ -12,7 +12,8 @@ use super::role_color;
 use super::store::{CanvasStore, Layer, LayerColor};
 use super::xform::CanvasXform;
 use egui::epaint::{TessellationOptions, Tessellator};
-use egui::{Align2, Color32, Id, LayerId, Mesh, Order, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use egui::layers::ShapeIdx;
+use egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use planora_math::DVec2;
 use planora_plugin_api::draw::{Align, Color, ColorRole, Element, Geometry, Units};
 use std::collections::HashMap;
@@ -23,6 +24,9 @@ use std::time::{Duration, Instant};
 const REBUILD_INTERVAL: Duration = Duration::from_millis(50);
 /// Bereich des Maßstabs (Faktor auf `built_px_per_mm`), in dem das Netz nur skaliert wird.
 const KEEP_BAND: (f32, f32) = (0.8, 1.25);
+/// Ebenen mit Kreisen und Bögen werden neu gebaut, wenn der Maßstab über das Doppelte des
+/// Baumaßstabs steigt (sonst werden die Rundungen eckig); beim Verkleinern nie.
+const CURVE_RISE: f32 = 2.0;
 /// Erlaubte Abweichung der Rundung in Pixeln.
 const ROUND_TOL_PX: f64 = 0.1;
 /// Strich und Lücke gestrichelter Linien in Pixeln (mindestens, sonst Vielfache der Breite).
@@ -62,6 +66,8 @@ pub struct LayerMesh {
     pub revision: u64,
     /// Strichbreiten oder gestrichelte Linien in Bildschirmpunkten: beim Zoomen neu bauen.
     pub screen_units: bool,
+    /// Die Ebene hat Kreise oder Bögen (Rundung hängt vom Maßstab ab).
+    pub curves: bool,
     pub labels: Arc<Vec<Label>>,
     pub images: Arc<Vec<ImageItem>>,
 }
@@ -71,6 +77,7 @@ pub struct LayerMesh {
 pub struct LayerCache {
     layers: HashMap<String, LayerMesh>,
     last_rebuild: Option<Instant>,
+    pending: Option<Duration>,
     dark: bool,
 }
 
@@ -90,6 +97,13 @@ impl LayerCache {
         }
     }
 
+    /// Wartet ein Neubau wegen des Maßstabs auf die Drosselung? Dann die Zeit bis dahin: Die
+    /// Ansicht ruft damit `request_repaint_after`, sonst bleibt das Bild bis zur nächsten Eingabe
+    /// unscharf.
+    pub fn pending(&self) -> Option<Duration> {
+        self.pending
+    }
+
     /// Bringt die Netze auf den Stand von `store`; liefert die Zahl neu gebauter Ebenen.
     pub fn update(&mut self, store: &CanvasStore, px_per_mm: f32, now: Instant) -> usize {
         self.layers.retain(|id, _| {
@@ -102,11 +116,18 @@ impl LayerCache {
             .last_rebuild
             .is_none_or(|t| now.saturating_duration_since(t) >= REBUILD_INTERVAL);
         let (mut built, mut zoomed) = (0, false);
+        let mut waiting = false;
         for l in store.layers().iter().filter(|l| l.info.visible) {
             let by_zoom = match self.layers.get(&l.info.id) {
                 Some(m) if m.revision == l.revision => {
                     let k = px_per_mm / m.built_px_per_mm;
-                    if !(m.screen_units && zoom_ok && !(KEEP_BAND.0..=KEEP_BAND.1).contains(&k)) {
+                    let due = (m.screen_units && !(KEEP_BAND.0..=KEEP_BAND.1).contains(&k))
+                        || (m.curves && k > CURVE_RISE);
+                    if !due {
+                        continue;
+                    }
+                    if !zoom_ok {
+                        waiting = true;
                         continue;
                     }
                     true
@@ -121,6 +142,11 @@ impl LayerCache {
         if zoomed {
             self.last_rebuild = Some(now);
         }
+        self.pending = waiting.then(|| {
+            self.last_rebuild.map_or(Duration::ZERO, |t| {
+                REBUILD_INTERVAL.saturating_sub(now.saturating_duration_since(t))
+            })
+        });
         built
     }
 
@@ -161,6 +187,7 @@ fn build_layer(l: &Layer, px_per_mm: f32, dark: bool) -> LayerMesh {
         built_px_per_mm: px_per_mm,
         revision: l.revision,
         screen_units: t.screen,
+        curves: t.curves,
         labels: Arc::new(t.labels),
         images: Arc::new(t.images),
     }
@@ -181,6 +208,7 @@ struct Tess {
     layer_color: Color32,
     overlay: Option<Overlay>,
     screen: bool,
+    curves: bool,
     labels: Vec<Label>,
     images: Vec<ImageItem>,
 }
@@ -188,7 +216,17 @@ struct Tess {
 impl Tess {
     fn new(origin: P, b: f64, dark: bool, layer_color: Color32, overlay: Option<Overlay>) -> Tess {
         Tess {
-            tess: Tessellator::new(1.0, TessellationOptions::default(), [1, 1], Vec::new()),
+            tess: Tessellator::new(
+                1.0,
+                // Ohne Kantenglättung: Sie bliebe beim Skalieren des Netzes so breit wie beim Bauen;
+                // die Anwendung glättet über MSAA.
+                TessellationOptions {
+                    feathering: false,
+                    ..TessellationOptions::default()
+                },
+                [1, 1],
+                Vec::new(),
+            ),
             mesh: Mesh::default(),
             origin,
             b,
@@ -196,6 +234,7 @@ impl Tess {
             layer_color,
             overlay,
             screen: false,
+            curves: false,
             labels: Vec::new(),
             images: Vec::new(),
         }
@@ -314,6 +353,7 @@ impl Tess {
                 self.line(pts, *closed, stroke, dashed);
             }
             Geometry::Circle { center, radius } => {
+                self.curves = true;
                 let c = self.pt(*center);
                 let r = (*radius * self.b) as f32;
                 if let Some(f) = fill {
@@ -338,6 +378,7 @@ impl Tess {
                 start_deg,
                 end_deg,
             } => {
+                self.curves = true;
                 let sweep = if (end_deg - start_deg).abs() >= 360.0 {
                     360.0
                 } else {
@@ -436,42 +477,38 @@ fn align2(a: Align) -> Align2 {
     }
 }
 
-/// Zeichnet die Netze aller sichtbaren Ebenen in `rect` (je Ebene eine eigene Egui-Ebene mit
-/// Umrechnung, darüber Schrift und Bilder der Ebene). `images` liefert die Textur zu einem
-/// Bildpfad des Pakets.
+/// Zeichnet die Netze aller sichtbaren Ebenen in `rect`, in der Reihenfolge der Ebenen: je Ebene
+/// erst das Netz, dann Bilder und Schrift der Ebene. Alles geht in dieselbe Egui-Ebene des
+/// `painter`s (so ist die Reihenfolge festgelegt); das Netz wird nach dem Zerlegen mit
+/// `transform_after_rounding_range` auf den Bildschirm gelegt, ohne seine Punkte anzufassen.
+/// `images` liefert die Textur zu einem Bildpfad des Pakets.
 pub fn paint(
-    ctx: &egui::Context,
-    tab: Id,
+    painter: &Painter,
     cache: &LayerCache,
     store: &CanvasStore,
     x: &CanvasXform,
     rect: Rect,
     images: &dyn Fn(&str) -> Option<egui::TextureHandle>,
 ) {
+    let flat = painter.with_clip_rect(rect);
     for l in store.layers().iter().filter(|l| l.info.visible) {
         let Some(m) = cache.get(&l.info.id) else {
             continue;
         };
         if !m.mesh.is_empty() {
-            let lid = LayerId::new(
-                Order::Background,
-                Id::unique((tab, "canvas-mesh", &l.info.id)),
-            );
             let tst = x.to_tst(rect, m.origin, m.built_px_per_mm);
-            ctx.set_transform_layer(lid, tst);
-            // Der Ausschnitt gilt in den Koordinaten der Ebene.
-            ctx.layer_painter(lid)
+            // Der Ausschnitt gilt vor der Umrechnung in den Koordinaten des Netzes.
+            let at: ShapeIdx = painter
                 .with_clip_rect(tst.inverse() * rect)
                 .add(Shape::mesh(m.mesh.clone()));
+            painter.ctx().graphics_mut(|g| {
+                g.entry(painter.layer_id()).transform_after_rounding_range(
+                    at,
+                    ShapeIdx(at.0 + 1),
+                    tst,
+                )
+            });
         }
-        if m.labels.is_empty() && m.images.is_empty() {
-            continue;
-        }
-        let lid = LayerId::new(
-            Order::Background,
-            Id::unique((tab, "canvas-text", &l.info.id)),
-        );
-        let painter = ctx.layer_painter(lid).with_clip_rect(rect);
         for im in m.images.iter() {
             let (a, b) = (
                 x.to_screen(rect, im.min),
@@ -479,7 +516,7 @@ pub fn paint(
             );
             if let Some(t) = images(&im.path) {
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                painter.image(t.id(), Rect::from_two_pos(a, b), uv, Color32::WHITE);
+                flat.image(t.id(), Rect::from_two_pos(a, b), uv, Color32::WHITE);
             }
         }
         for t in m.labels.iter() {
@@ -492,7 +529,7 @@ pub fn paint(
                 continue;
             }
             let galley =
-                painter.layout_no_wrap(t.text.clone(), egui::FontId::proportional(px), t.color);
+                flat.layout_no_wrap(t.text.clone(), egui::FontId::proportional(px), t.color);
             let a = align2(t.align);
             let top_left = at
                 - vec2(
@@ -500,7 +537,7 @@ pub fn paint(
                     a.y().to_factor() * galley.size().y,
                 );
             // Weltwinkel gegen den Uhrzeigersinn, Bildschirm im Uhrzeigersinn.
-            painter.add(
+            flat.add(
                 egui::epaint::TextShape::new(top_left, galley, t.color)
                     .with_angle_and_anchor(-t.rotation_deg.to_radians(), a),
             );
@@ -509,10 +546,11 @@ pub fn paint(
 }
 
 /// Zeichnet die Elemente `ids` als Hervorhebung (Rolle `Highlight` für den Zeiger, `Selection`
-/// für die Auswahl) über den Ebenen; `view` ist die Ansicht und die Fläche: ein kleines Netz je Bild, die Ebenen bleiben unberührt.
+/// für die Auswahl) über den Ebenen: ein kleines Netz je Bild, die Ebenen bleiben unberührt. Es
+/// gehört in dieselbe Egui-Ebene wie [`paint`] und wird danach aufgerufen; `view` ist die Ansicht
+/// und die Fläche.
 pub fn paint_overlay(
-    ctx: &egui::Context,
-    tab: Id,
+    painter: &Painter,
     store: &CanvasStore,
     ids: &[u64],
     role: ColorRole,
@@ -538,11 +576,5 @@ pub fn paint_overlay(
     }
     // Das Netz liegt um die Weltmitte; die liegt in der Mitte der Fläche.
     t.mesh.translate(rect.center().to_vec2());
-    let lid = LayerId::new(
-        Order::Background,
-        Id::unique((tab, "canvas-overlay", role as u8)),
-    );
-    ctx.layer_painter(lid)
-        .with_clip_rect(rect)
-        .add(Shape::mesh(t.mesh));
+    painter.with_clip_rect(rect).add(Shape::mesh(t.mesh));
 }
