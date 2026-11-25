@@ -377,8 +377,14 @@ fn grab_3d(se: &SketchSession, sk: &Sketch, map: &Mapper, pointer: Pos2) -> Opti
 }
 
 /// Was ein Klick im Auswahlwerkzeug am Zeiger `pointer` trifft: ein 2D-Punkt (Fang in der
-/// Draufsicht) vor 3D-Punkten und 3D-Kurven ([`pick_3d`]), diese vor 2D-Kurven.
-fn select_hit(se: &SketchSession, sk: &Sketch, map: &Mapper, pointer: Pos2) -> Option<Item> {
+/// Draufsicht) vor 3D-Punkten und 3D-Kurven ([`pick_3d`]), diese vor 2D-Kurven. Auch der
+/// Treffertest von „Messen“ in der offenen Skizze (10a, Task 8).
+pub(crate) fn sketch_item_under(
+    se: &SketchSession,
+    sk: &Sketch,
+    map: &Mapper,
+    pointer: Pos2,
+) -> Option<Item> {
     let flat = map
         .to_sketch(pointer)
         .zip(map.radius_at(pointer))
@@ -2054,20 +2060,39 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
     state.camera.set_viewport(rect.width(), rect.height());
     // Anzeigeschalter für Wählen und Fang dieses Bilds (Skizzen 12).
     state.sync_sketch_display();
-    // Griffe eines Einfügen-Fensters nehmen den Zeiger vor den Werkzeugen, danach die Triade der
-    // 3D-Skizze (Skizzen 10).
-    if !insert_grips_input(ui, rect, state, response.hover_pos())
+    // Fenster „Messen“ offen (10a, Task 8): Zeiger und Klick gehören ihm, das Werkzeug der Skizze
+    // ruht (es läuft nach dem Schließen weiter); Schwenken bleibt.
+    let measuring = state.measure_pick.is_some();
+    if measuring {
+        let km = crate::keymap::mouse::current(ui.ctx());
+        if crate::keymap::mouse::pan_2d(&km, ui, &response) {
+            let d = response.drag_motion();
+            state.camera.pan(d.x, d.y, rect.height());
+        }
+        viewport::measure_input(ui, &response, rect, state);
+    } else if !insert_grips_input(ui, rect, state, response.hover_pos())
         && !kind_grips_input(ui, rect, state, response.hover_pos())
         && !crate::sketch_triad::input(ui, rect, state, response.hover_pos())
     {
         handle_input(ui, &response, rect, state);
     }
     let pointer = response.hover_pos().or(response.interact_pointer_pos());
-    if crate::sketch_inline::show(ui, rect, state, pointer) {
+    if !measuring && crate::sketch_inline::show(ui, rect, state, pointer) {
         cursor_after_fields(rect, state, pointer);
     }
-    // Was die Anzeige unter dem Zeiger heller zeigt, für Overlay und GPU-Linien gleich.
-    let hover = hovered_item(state, rect, response.hover_pos());
+    // Was die Anzeige unter dem Zeiger heller zeigt, für Overlay und GPU-Linien gleich; beim
+    // Messen die Kurve, die der Klick wählen würde.
+    let hover = if measuring {
+        match state.measure_pick.and_then(|p| p.hover) {
+            Some(crate::measure_target::MeasureTarget::SketchCurve {
+                sketch: crate::measure_target::SketchSource::Open,
+                curve,
+            }) => Some(Item::Curve(curve)),
+            _ => None,
+        }
+    } else {
+        hovered_item(state, rect, response.hover_pos())
+    };
     if let Some(se) = state.sketch_session.as_mut() {
         se.draw_hover = hover;
     }
@@ -3175,7 +3200,7 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
         && se.tool == Tool::Select
         && let Some(item) = pointer
             .filter(|_| at.is_none_or(|at| se.handle_grip_at(&sf.sketch, at, radius).is_none()))
-            .and_then(|p| select_hit(se, &sf.sketch, &map, p))
+            .and_then(|p| sketch_item_under(se, &sf.sketch, &map, p))
             .filter(|&i| is_3d_item(&sf.sketch, i))
     {
         // 3D-Punkt oder 3D-Kurve über den Bildschirmabstand (Skizzen 10); auch dort, wo der
@@ -3983,7 +4008,7 @@ fn hovered_item(state: &AppState, rect: Rect, pointer: Option<Pos2>) -> Option<I
     } else {
         pointer
             .filter(|_| !se.is_dragging())
-            .and_then(|p| select_hit(se, sk, &map, p))
+            .and_then(|p| sketch_item_under(se, sk, &map, p))
     }
 }
 

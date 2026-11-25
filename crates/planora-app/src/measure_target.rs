@@ -7,6 +7,7 @@
 //! [`AppState::pick_with`] mit [`PickFilter::MEASURE`] plus eigenen Treffertests (Körper der
 //! getroffenen Fläche, Profil unter dem Zeiger).
 
+use crate::sketch_state::Item;
 use crate::state::{AppState, BodyKind, PICK_VERTEX_PX, PickFilter};
 use glam::Vec2;
 use planora_feature::FeatureId;
@@ -166,6 +167,10 @@ impl MeasureBodies {
 /// `snap_on`: Ohne Taste wählt ein Klick innerhalb von [`PICK_VERTEX_PX`] eines Fangpunkts des
 /// Elements unter dem Zeiger diesen Punkt; Strg nimmt den nächsten Fangpunkt, egal wie weit;
 /// Umschalt nie einen. Netz-Körper werden immer als ganzer Körper gewählt (Spec §12.3).
+///
+/// Bei offener Skizze (Task 8, Spec §12.1) gehen deren Punkte und Kurven über ihren eigenen
+/// Treffertest ([`crate::sketch_view::sketch_item_under`], wie ein Klick im Auswahlwerkzeug)
+/// allem anderen vor; ihre Profile zählen wie die fertiger Skizzen.
 pub fn measure_pick(
     state: &AppState,
     cursor: Vec2,
@@ -193,17 +198,60 @@ pub fn measure_pick(
             }
         }
         MeasureFilter::FaceEdgeVertex => {
-            let target = state
-                .pick_with(cursor, viewport, PickFilter::MEASURE)
-                .and_then(|p| from_pick(state, p));
-            let target = with_profile(state, cursor, viewport, target);
-            match target {
-                Some(t) if snap_on && !mods.shift => {
-                    Some(snapped(state, cursor, viewport, &t, mods.ctrl).unwrap_or(t))
-                }
-                t => t,
-            }
+            let target = open_sketch_item(state, cursor, viewport)
+                .or_else(|| model_target(state, cursor, viewport));
+            with_snap(state, cursor, viewport, target, snap_on, mods)
         }
+    }
+}
+
+/// Punkt oder Kurve der offenen Skizze unter dem Zeiger (Abhängigkeiten zählen nicht). Die
+/// Abbildung rechnet im Viewport selbst (Ursprung oben links), wie `cursor`.
+fn open_sketch_item(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<MeasureTarget> {
+    let se = state.sketch_session.as_ref()?;
+    let sk = state.session_sketch()?;
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(viewport.x, viewport.y));
+    let pointer = egui::pos2(cursor.x, cursor.y);
+    let map = crate::sketch_view::mapper(rect, state)?;
+    match crate::sketch_view::sketch_item_under(se, sk, &map, pointer)? {
+        Item::Point(p) => {
+            let local = sk.point_xyz(p).ok()?;
+            Some(MeasureTarget::Point {
+                at: sk.frame().point(local.x, local.y, local.z),
+                snap: None,
+            })
+        }
+        Item::Curve(curve) => Some(MeasureTarget::SketchCurve {
+            sketch: SketchSource::Open,
+            curve,
+        }),
+        Item::Constraint(_) => None,
+    }
+}
+
+/// Was der Filter Fläche/Kante/Punkt ohne Fangpunkte trifft: Körper, Ebenen, fertige Skizzen und
+/// ein Profil davor.
+fn model_target(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<MeasureTarget> {
+    let target = state
+        .pick_with(cursor, viewport, PickFilter::MEASURE)
+        .and_then(|p| from_pick(state, p));
+    with_profile(state, cursor, viewport, target)
+}
+
+/// `target` oder ein Fangpunkt seines Elements (nur mit `snap_on` und ohne Umschalt).
+fn with_snap(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    target: Option<MeasureTarget>,
+    snap_on: bool,
+    mods: Mods,
+) -> Option<MeasureTarget> {
+    match target {
+        Some(t) if snap_on && !mods.shift => {
+            Some(snapped(state, cursor, viewport, &t, mods.ctrl).unwrap_or(t))
+        }
+        t => t,
     }
 }
 
@@ -268,11 +316,8 @@ fn with_profile(
         _ => return target,
     };
     match profile_under(state, cursor, viewport) {
-        Some((id, profile, t)) if t <= in_front_of + depth_tolerance(t) => {
-            Some(MeasureTarget::SketchProfile {
-                sketch: SketchSource::Finished(id),
-                profile,
-            })
+        Some((sketch, profile, t)) if t <= in_front_of + depth_tolerance(t) => {
+            Some(MeasureTarget::SketchProfile { sketch, profile })
         }
         _ => target,
     }
@@ -283,23 +328,27 @@ fn depth_tolerance(t: f64) -> f64 {
     1.0e-3 * t.abs() + 0.01
 }
 
-/// Das Profil einer fertigen, sichtbaren Skizze unter dem Zeiger: Feature, Index und
-/// Strahllänge bis zur Skizzenebene; das vorderste gewinnt.
+/// Das Profil einer fertigen, sichtbaren Skizze oder der offenen Skizze (ihr Entwurf, Task 8)
+/// unter dem Zeiger: Quelle, Index und Strahllänge bis zur Skizzenebene; das vorderste gewinnt.
 fn profile_under(
     state: &AppState,
     cursor: Vec2,
     viewport: Vec2,
-) -> Option<(FeatureId, usize, f64)> {
+) -> Option<(SketchSource, usize, f64)> {
     let (o, d) = ray(state, cursor, viewport)?;
     let open = state.open_sketch_id();
-    let mut best: Option<(FeatureId, usize, f64)> = None;
-    for (id, _) in state.sketch_features() {
-        if open == Some(id) || state.is_feature_hidden(id) {
-            continue;
-        }
-        let Some(sk) = state.document.sketch_of(id) else {
-            continue;
-        };
+    let finished = state
+        .sketch_features()
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|&id| open != Some(id) && !state.is_feature_hidden(id))
+        .filter_map(|id| {
+            let sk = state.document.sketch_of(id)?;
+            Some((SketchSource::Finished(id), sk))
+        });
+    let drafted = state.session_sketch().map(|sk| (SketchSource::Open, sk));
+    let mut best: Option<(SketchSource, usize, f64)> = None;
+    for (src, sk) in finished.chain(drafted) {
         let frame = sk.frame();
         let Some(t) = ray_plane(o, d, frame) else {
             continue;
@@ -308,12 +357,12 @@ fn profile_under(
             continue;
         }
         let local = frame.to_local(o + d * t);
-        if let Some(i) = state
-            .measure_profiles
-            .get(id, sk)
-            .profile_at(DVec2::new(local.x, local.y))
-        {
-            best = Some((id, i, t));
+        let profiles = match src {
+            SketchSource::Finished(id) => state.measure_profiles.get(id, sk),
+            SketchSource::Open => state.profile_cache.get(sk),
+        };
+        if let Some(i) = profiles.profile_at(DVec2::new(local.x, local.y)) {
+            best = Some((src, i, t));
         }
     }
     best
@@ -736,7 +785,7 @@ pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
             let sk = sketch_of(state, sketch)?;
             let profiles = match sketch {
                 SketchSource::Finished(id) => state.measure_profiles.get(id, sk),
-                SketchSource::Open => Arc::new(sk.profiles()),
+                SketchSource::Open => state.profile_cache.get(sk),
             };
             let p = profiles.profiles.get(profile)?;
             let frame = *sk.frame();

@@ -208,21 +208,28 @@ pub struct MeasureDialog {
     chosen: [Option<Chosen>; 2],
     /// Vorwärmen des Grobnetzes von Auswahl 1 (Spec §8.4: die erste Abstandsmessung wird schnell).
     warm: Option<Job<()>>,
-    /// Dokumentstand, zu dem die Auswahl gehört (Instanz, Körperliste, Änderungszähler).
-    stand: (u64, u64, u64),
+    /// Dokumentstand, zu dem die Auswahl gehört (Instanz, Körperliste, Änderungszähler, Stand der
+    /// offenen Skizze).
+    stand: (u64, u64, u64, Option<u64>),
     generation: u64,
     log: Arc<Mutex<Vec<JobEnd>>>,
     /// Zuletzt kopierter Wert (Block, Wert, Zeitpunkt) für den Hinweis „Kopiert“.
     copied: Option<(usize, ValueId, f64)>,
     config_changed: bool,
+    /// Werkzeug der offenen Skizze im letzten Bild (Task 8): Wählt der Benutzer ein anderes
+    /// (Taste), endet Messen wie in Fusion.
+    sketch_tool: Option<crate::sketch_state::Tool>,
 }
 
-/// Stand des Dokuments, zu dem Auswahl und Elemente gehören.
-fn stand(state: &AppState) -> (u64, u64, u64) {
+/// Stand des Dokuments, zu dem Auswahl und Elemente gehören. Dazu der Stand der offenen Skizze
+/// (Task 8): Ihr Entwurf ändert sich, ohne dass sich das Dokument ändert; eine Auswahl darin wird
+/// dann neu geprüft und neu gerechnet.
+fn stand(state: &AppState) -> (u64, u64, u64, Option<u64>) {
     (
         state.instance,
         state.bodies_revision,
         state.document.edit_count(),
+        state.session_sketch().map(|sk| sk.revision()),
     )
 }
 
@@ -440,6 +447,7 @@ impl MeasureDialog {
             log: Arc::default(),
             copied: None,
             config_changed: false,
+            sketch_tool: state.sketch_session.as_ref().map(|se| se.tool),
         };
         state.measure_pick = Some(d.pick());
         d
@@ -975,15 +983,19 @@ impl MeasureDialog {
 }
 
 /// Fenster „Messen“ des aktiven Tabs zeigen. Startet ein anderer Befehl (ein anderes Fenster,
-/// ein Wahlmodus), endet Messen wie in Fusion. Geänderte Einstellungen werden sofort in
-/// `config.json` geschrieben.
+/// ein Wahlmodus, ein anderes Werkzeug der offenen Skizze), endet Messen wie in Fusion.
+/// Geänderte Einstellungen werden sofort in `config.json` geschrieben.
 pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
     let Some(mut dialog) = tab.measure_dialog.take() else {
         return;
     };
     let s = &tab.state;
-    let other = tab.dialog_open()
+    let tool = s.sketch_session.as_ref().map(|se| se.tool);
+    let switched = matches!((dialog.sketch_tool, tool), (Some(a), Some(b)) if a != b);
+    dialog.sketch_tool = tool;
+    let other = switched
+        || tab.dialog_open()
         || s.pending_pick.is_some()
         || s.profile_pick.is_some()
         || s.calibrate.is_some()

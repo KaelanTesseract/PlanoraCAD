@@ -964,47 +964,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && grips_busy {
         // Ein Griff des Einfügen-Fensters unter dem Zeiger oder im Zug: kein Klick in die Ansicht.
         hover_plane_click(state, None);
-    } else if !sketching && let Some(pick) = state.measure_pick {
+    } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
-        // Strg rastet auf den nächsten Fangpunkt ein, Umschalt blendet Fangpunkte aus; beide
-        // zählen auch, wenn sie nur beim Klick selbst gedrückt waren.
-        let clicked_mods = ui.input(|i| {
-            i.events.iter().fold(i.modifiers, |m, e| match e {
-                egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
-                _ => m,
-            })
-        });
-        let held = ui.input(|i| i.modifiers);
-        let mods = |m: egui::Modifiers| crate::measure_target::Mods {
-            ctrl: m.command || m.ctrl,
-            shift: m.shift,
-        };
-        let (mut hover, mut clicked) = (None, None);
-        if let Some(p) = response.hover_pos() {
-            let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
-            let viewport = Vec2::new(rect.width(), rect.height());
-            let at = |m| {
-                crate::measure_target::measure_pick(
-                    state,
-                    cursor,
-                    viewport,
-                    pick.filter,
-                    pick.snap_on,
-                    m,
-                )
-            };
-            hover = at(mods(held));
-            if response.clicked() {
-                clicked = at(mods(clicked_mods));
-            }
-        }
-        state.set_hover(crate::measure_dialog::highlight(hover));
-        if let Some(p) = state.measure_pick.as_mut() {
-            p.hover = hover;
-            if clicked.is_some() {
-                p.clicked = clicked;
-            }
-        }
+        measure_input(ui, &response, rect, state);
     } else if !sketching && let Some(filter) = state.plane_pick.map(|p| p.filter) {
         // Fenster einer Konstruktionsebene (Skizzen 6): Ein Klick füllt dessen aktives
         // Auswahlfeld (mit dem Filter des Felds) statt zu wählen.
@@ -1169,6 +1131,58 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         cube_hover.filter(|_| !cube_dragging),
         home_hovered,
     );
+}
+
+/// Eingabe der Ansicht für das Fenster „Messen“ (10a), im Modell und in der offenen Skizze
+/// (Task 8): Was der Zeiger trifft, wird Hover, ein Klick füllt das aktive Auswahlfeld statt zu
+/// wählen. Strg rastet auf den nächsten Fangpunkt ein, Umschalt blendet Fangpunkte aus; beide
+/// zählen auch, wenn sie nur beim Klick selbst gedrückt waren. Ohne offenes Fenster nichts.
+pub(crate) fn measure_input(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    rect: Rect,
+    state: &mut AppState,
+) {
+    let Some(pick) = state.measure_pick else {
+        return;
+    };
+    let clicked_mods = ui.input(|i| {
+        i.events.iter().fold(i.modifiers, |m, e| match e {
+            egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
+            _ => m,
+        })
+    });
+    let held = ui.input(|i| i.modifiers);
+    let mods = |m: egui::Modifiers| crate::measure_target::Mods {
+        ctrl: m.command || m.ctrl,
+        shift: m.shift,
+    };
+    let (mut hover, mut clicked) = (None, None);
+    if let Some(p) = response.hover_pos() {
+        let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
+        let viewport = Vec2::new(rect.width(), rect.height());
+        let at = |m| {
+            crate::measure_target::measure_pick(
+                state,
+                cursor,
+                viewport,
+                pick.filter,
+                pick.snap_on,
+                m,
+            )
+        };
+        hover = at(mods(held));
+        if response.clicked() {
+            clicked = at(mods(clicked_mods));
+        }
+    }
+    state.set_hover(crate::measure_dialog::highlight(hover));
+    if let Some(p) = state.measure_pick.as_mut() {
+        p.hover = hover;
+        if clicked.is_some() {
+            p.clicked = clicked;
+        }
+    }
 }
 
 #[cfg(test)]
