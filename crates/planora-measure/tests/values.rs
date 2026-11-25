@@ -384,3 +384,65 @@ fn cylinder_cut_obliquely_keeps_the_mean_height_area() {
     let side = find_face(&s, |f| matches!(f, Surface::Cylinder { .. }));
     close(face_area(&s, side), TAU * 5.0 * 10.0);
 }
+
+/// Freiformfläche (ebenes B-Spline-Stück mit ungleich verteilten Kontrollpunkten, `x = 2u + 8u²`,
+/// `y = 4v`) mit dem Dreieck (0,0), (10,0), (10,4): Die Diagonale ist im Raum gerade, im
+/// Parameterraum aber die Kurve `v = 0,2u + 0,8u²`. Ohne Verfeinerung der Geraden bliebe die
+/// Fläche um den Sehnenfehler falsch. Referenz: ½ · 10 · 4 = 20.
+#[test]
+fn straight_edge_on_a_freeform_face_is_refined() {
+    use planora_kernel::{Face, HalfEdge, Loop, Vertex};
+    use planora_math::nurbs::NurbsSurface;
+    let xs = [0.0, 1.0, 10.0];
+    let ys = [0.0, 2.0, 4.0];
+    let control: Vec<DVec3> = xs
+        .iter()
+        .flat_map(|x| ys.iter().map(move |y| DVec3::new(*x, *y, 0.0)))
+        .collect();
+    let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let surf = NurbsSurface::new(2, 2, knots.clone(), knots, 3, 3, control, vec![1.0; 9]).unwrap();
+    let surface = Surface::nurbs(surf, false, false).unwrap();
+
+    let mut s = Solid::default();
+    let pts = [
+        DVec3::ZERO,
+        DVec3::new(10.0, 0.0, 0.0),
+        DVec3::new(10.0, 4.0, 0.0),
+    ];
+    let v: Vec<_> = pts
+        .iter()
+        .map(|p| s.vertices.push(Vertex { point: *p }))
+        .collect();
+    let mut half = Vec::new();
+    for i in 0..3 {
+        let (a, b) = (pts[i], pts[(i + 1) % 3]);
+        let e = s.edges.push(Edge {
+            curve: Curve::Line {
+                origin: a,
+                dir: (b - a).normalize(),
+            },
+            t0: 0.0,
+            t1: a.distance(b),
+            start: v[i],
+            end: v[(i + 1) % 3],
+        });
+        half.push(HalfEdge {
+            edge: e,
+            forward: true,
+        });
+    }
+    let face = s.faces.push(Face {
+        surface,
+        same_sense: true,
+        outer: Loop { half_edges: half },
+        inner: vec![],
+        patch: Some(planora_kernel::UvRect {
+            u0: 0.0,
+            u1: 1.0,
+            v0: 0.0,
+            v1: 1.0,
+        }),
+        tag: None,
+    });
+    close(face_area(&s, face), 20.0);
+}

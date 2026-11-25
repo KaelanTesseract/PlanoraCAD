@@ -9,8 +9,8 @@
 //!   Romberg-Verfahren (Sehnenfehler ∝ h²) zur Grenze extrapoliert, bis sich der Wert um weniger
 //!   als 1e-11 (relativ) ändert.
 
-use crate::region::triangulate;
-use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv};
+use crate::region::triangulate_with;
+use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv, points_to_uv_indexed};
 use planora_kernel::{
     Curve, Edge, Face, FaceTag, Id, NurbsSurfaceData, Solid, Surface, nurbs_divisions,
 };
@@ -317,48 +317,135 @@ fn antiderivative(surface: &Surface) -> Option<Box<dyn Fn(f64) -> f64 + '_>> {
     }
 }
 
-/// Abtastpunkte einer Schleife; `level` verdoppelt die Zahl der Punkte je Stück.
-fn loop_samples(lp: &[Seg], level: usize) -> Vec<DVec3> {
+/// Zahl der Abtastpunkte eines Stücks auf Stufe `level`. Analytikflächen: Bögen alle 5°, Geraden
+/// ein Punkt (auf Zylinder und Kegel im Parameterraum gerade). Freiformflächen: gröber (alle
+/// 15°, die Verfeinerung holt es nach) und auch Geraden, die dort im Parameterraum im
+/// Allgemeinen gekrümmt sind.
+fn sample_count(s: &Seg, level: usize, freeform: bool) -> usize {
+    let span = (s.t1 - s.t0).abs();
+    let per_turn = if freeform { 24.0 } else { 72.0 };
+    let base = match &s.curve {
+        Curve::Line { .. } if !freeform => return 1,
+        Curve::Line { .. } => 4,
+        Curve::Nurbs(c) => nurbs_divisions(c, s.t0, s.t1, TAU / per_turn).max(2),
+        _ => ((span / TAU * per_turn).ceil() as usize).max(2),
+    };
+    base << level
+}
+
+/// Abtastpunkte einer Schleife; `level` verdoppelt die Zahl der Punkte je Stück (die Punkte der
+/// Stufe `k` sind jeweils jeder zweite der Stufe `k + 1`).
+fn loop_samples(lp: &[Seg], level: usize, freeform: bool) -> Vec<DVec3> {
     let mut pts = Vec::new();
     for s in lp {
-        let span = (s.t1 - s.t0).abs();
-        let base = match &s.curve {
-            Curve::Line { .. } => 1,
-            Curve::Nurbs(c) => nurbs_divisions(c, s.t0, s.t1, TAU / 72.0).max(2),
-            _ => ((span / TAU * 72.0).ceil() as usize).max(2),
-        };
-        let n = if matches!(s.curve, Curve::Line { .. }) {
-            base
-        } else {
-            base << level
-        };
+        let n = sample_count(s, level, freeform);
         pts.extend((0..n).map(|j| s.at(j as f64 / n as f64)));
     }
     pts
 }
 
 fn curved_area(geom: &FaceGeom) -> f64 {
-    let nurbs = matches!(geom.surface, Surface::Nurbs(_));
-    let polys_at = |level: usize| -> Vec<Vec<DVec2>> {
-        geom.loops
-            .iter()
-            .map(|lp| points_to_uv(&geom.surface, geom.same_sense, &loop_samples(lp, level)))
-            .collect()
+    if let Surface::Nurbs(d) = &geom.surface {
+        return freeform_area(geom, d);
+    }
+    let Some(g) = antiderivative(&geom.surface) else {
+        return 0.0;
     };
     let level_area = |level: usize| -> f64 {
-        let polys = polys_at(level);
-        match (&geom.surface, antiderivative(&geom.surface)) {
-            (_, Some(g)) => green_area(&polys, &*g),
-            (Surface::Nurbs(d), None) => nurbs_area(d, &polys),
-            _ => 0.0,
-        }
+        let polys: Vec<Vec<DVec2>> = geom
+            .loops
+            .iter()
+            .map(|lp| {
+                let pts = loop_samples(lp, level, false);
+                points_to_uv(&geom.surface, geom.same_sense, &pts)
+            })
+            .collect();
+        green_area(&polys, &*g)
     };
-    romberg(if nurbs { 4 } else { 8 }, level_area)
+    romberg(8, 1e-11, level_area)
+}
+
+/// Freiformfläche: Das Gebiet der Stufe 0 wird einmal in Dreiecken integriert (an den
+/// Knotenlinien zerschnitten, Gauß-Punkte, adaptiv). Jede weitere Stufe ersetzt jede Sehne
+/// `a → b` durch `a → m → b`; ihr Zuwachs ist nur das schmale Dreieck `a, m, b` (mit Vorzeichen,
+/// auf dem `|Sᵤ × Sᵥ|` fast konstant ist) und kostet daher fast nichts. Darüber das
+/// Romberg-Verfahren wie bei den Analytikflächen.
+fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
+    let uv_loops = |level: usize| -> Vec<Vec<(DVec2, Option<usize>)>> {
+        geom.loops
+            .iter()
+            .map(|lp| {
+                let pts = loop_samples(lp, level, true);
+                points_to_uv_indexed(&geom.surface, geom.same_sense, &pts)
+            })
+            .collect()
+    };
+    let density = |p: DVec2| -> f64 {
+        let (u, v) = d.wrap(p.x, p.y);
+        let s = d.surface().derivs(u, v, 1);
+        s[1][0].cross(s[0][1]).length()
+    };
+    let shoelace = |ring: &[DVec2]| -> f64 {
+        let n = ring.len();
+        (0..n)
+            .map(|i| ring[i].perp_dot(ring[(i + 1) % n]))
+            .sum::<f64>()
+            * 0.5
+    };
+
+    let base: Vec<Vec<DVec2>> = uv_loops(0)
+        .into_iter()
+        .map(|l| l.into_iter().map(|(p, _)| p).collect())
+        .collect();
+    // Vorzeichen des Umlaufs aller Ränder zusammen (Löcher laufen entgegengesetzt)
+    let orientation = base.iter().map(|r| shoelace(r)).sum::<f64>().signum();
+    let rings: Vec<Vec<DVec2>> = base.iter().map(|p| simplify(p)).collect();
+    let lines = KnotLines::new(d);
+    let a0 = nurbs_area(d, &rings, &lines);
+    if !a0.is_finite() {
+        return f64::NAN;
+    }
+    let signed = std::cell::Cell::new(orientation * a0);
+    let level_area = |level: usize| -> f64 {
+        if level > 0 {
+            let mut add = 0.0;
+            for (lp, uv) in geom.loops.iter().zip(uv_loops(level)) {
+                let n_pts: usize = lp.iter().map(|s| sample_count(s, level, true)).sum();
+                let mut at: Vec<Option<DVec2>> = vec![None; n_pts];
+                for (p, i) in &uv {
+                    if let Some(i) = i {
+                        at[*i] = Some(*p);
+                    }
+                }
+                let mut off = 0;
+                for s in lp {
+                    let n = sample_count(s, level, true);
+                    for j in 0..n / 2 {
+                        let i1 = off + 2 * j + 1;
+                        let (i0, i2) = (i1 - 1, (i1 + 1) % n_pts);
+                        let (Some(a), Some(m), Some(b)) = (at[i0], at[i1], at[i2]) else {
+                            continue;
+                        };
+                        let twice = (m - a).perp_dot(b - a);
+                        // liegt m auf der Sehne (gerader Rand im Parameterraum), ist nichts zu tun
+                        if twice.abs() > 1e-13 * (b - a).length_squared() {
+                            add += twice.signum()
+                                * triangle_integral(&density, &lines, &[a, m, b], false);
+                        }
+                    }
+                    off += n;
+                }
+            }
+            signed.set(signed.get() + add);
+        }
+        orientation * signed.get()
+    };
+    romberg(7, 1e-10, level_area)
 }
 
 /// Romberg-Extrapolation über die Verfeinerungsstufen (Fehler des Sehnenpolygons ∝ h², h²·…).
 /// Ende, sobald sich der extrapolierte Wert um weniger als 1e-11 (relativ) ändert.
-fn romberg(max_level: usize, level: impl Fn(usize) -> f64) -> f64 {
+fn romberg(max_level: usize, tol: f64, level: impl Fn(usize) -> f64) -> f64 {
     let mut prev_row: Vec<f64> = Vec::new();
     let mut last: Option<f64> = None;
     for k in 0..=max_level {
@@ -369,11 +456,11 @@ fn romberg(max_level: usize, level: impl Fn(usize) -> f64) -> f64 {
         }
         let best = row[k];
         if !best.is_finite() {
-            return last.unwrap_or(0.0);
+            return f64::NAN;
         }
         if k >= 2 {
             if let Some(l) = last
-                && (best - l).abs() <= 1e-11 * best.abs()
+                && (best - l).abs() <= tol * best.abs()
             {
                 return best;
             }
@@ -407,22 +494,124 @@ fn green_area(polys: &[Vec<DVec2>], g: &dyn Fn(f64) -> f64) -> f64 {
     total.abs()
 }
 
-/// Freiformfläche: Dreiecke des Parametergebiets, je Dreieck Gauß-Punkte, adaptiv verfeinert.
-fn nurbs_area(d: &NurbsSurfaceData, polys: &[Vec<DVec2>]) -> f64 {
+/// Freiformfläche: Dreiecke des Parametergebiets (vorab vereinfachte Ringe), an den Knotenlinien
+/// zerschnitten (dort ist `|Sᵤ × Sᵥ|` nur stetig, innerhalb glatt), je Teil Gauß-Punkte, adaptiv
+/// verfeinert.
+fn nurbs_area(d: &NurbsSurfaceData, rings: &[Vec<DVec2>], lines: &KnotLines) -> f64 {
     let density = |p: DVec2| -> f64 {
         let (u, v) = d.wrap(p.x, p.y);
         let s = d.surface().derivs(u, v, 1);
         s[1][0].cross(s[0][1]).length()
     };
-    let rings: Vec<Vec<DVec2>> = polys.iter().map(|p| simplify(p)).collect();
-    triangulate(&rings)
-        .into_iter()
-        .map(|t| {
-            let twice_area = (t[1] - t[0]).perp_dot(t[2] - t[0]).abs();
-            let whole = triangle_rule(&density, t, twice_area);
-            refine_triangle(&density, t, twice_area, whole, 0)
-        })
-        .sum()
+    let Some(tris) = triangulate_with(rings, true) else {
+        return f64::NAN; // Triangulierung misslungen: kein Wert statt eines falschen
+    };
+    let mut sum = 0.0;
+    for t in tris {
+        sum += triangle_integral(&density, lines, &t, true);
+    }
+    sum
+}
+
+/// Knotenlinien `u = const` und `v = const` einer Freiformfläche (bei periodischer Richtung
+/// samt Verschiebungen um die Periode, auch die Naht).
+struct KnotLines {
+    u: Vec<f64>,
+    v: Vec<f64>,
+    period_u: Option<f64>,
+    period_v: Option<f64>,
+    start: (f64, f64),
+}
+
+impl KnotLines {
+    fn new(d: &NurbsSurfaceData) -> Self {
+        let s = d.surface();
+        let ((u0, u1), (v0, v1)) = s.domain();
+        let distinct = |k: &[f64]| {
+            let mut out: Vec<f64> = Vec::new();
+            for x in k {
+                if out.last().is_none_or(|l| (x - l).abs() > 1e-12) {
+                    out.push(*x);
+                }
+            }
+            out
+        };
+        KnotLines {
+            u: distinct(s.knots_u().knots()),
+            v: distinct(s.knots_v().knots()),
+            period_u: d.is_periodic_u().then_some(u1 - u0),
+            period_v: d.is_periodic_v().then_some(v1 - v0),
+            start: (u0, v0),
+        }
+    }
+
+    /// Linien der Richtung echt zwischen `lo` und `hi`.
+    fn inside(knots: &[f64], period: Option<f64>, origin: f64, lo: f64, hi: f64) -> Vec<f64> {
+        let mut out = Vec::new();
+        match period {
+            Some(p) if p > 0.0 => {
+                let m0 = ((lo - origin) / p).floor() as i64;
+                let m1 = ((hi - origin) / p).floor() as i64;
+                for m in m0..=m1 {
+                    // die obere Bereichsgrenze ist die untere der nächsten Periode
+                    for k in &knots[..knots.len().saturating_sub(1)] {
+                        out.push(k + m as f64 * p);
+                    }
+                }
+            }
+            _ => out.extend_from_slice(knots),
+        }
+        out.retain(|x| *x > lo && *x < hi);
+        out
+    }
+
+    /// Zerlegt das Dreieck an allen Knotenlinien in konvexe Teile.
+    fn cut(&self, t: &[DVec2; 3]) -> Vec<Vec<DVec2>> {
+        let (lo, hi) = t.iter().fold(
+            (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+            |(l, h), p| (l.min(*p), h.max(*p)),
+        );
+        let mut pieces = vec![t.to_vec()];
+        let axes = [
+            (0, &self.u, self.period_u, self.start.0),
+            (1, &self.v, self.period_v, self.start.1),
+        ];
+        for (axis, knots, period, origin) in axes {
+            for c in Self::inside(knots, period, origin, lo[axis], hi[axis]) {
+                pieces = pieces
+                    .into_iter()
+                    .flat_map(|p| {
+                        let (a, b) = split_polygon(&p, axis, c);
+                        [a, b]
+                    })
+                    .filter(|p| p.len() >= 3)
+                    .collect();
+            }
+        }
+        pieces
+    }
+}
+
+/// Teilt ein konvexes Polygon an der Linie `p[axis] = c` (Sutherland–Hodgman, beide Seiten).
+fn split_polygon(poly: &[DVec2], axis: usize, c: f64) -> (Vec<DVec2>, Vec<DVec2>) {
+    let (mut low, mut high) = (Vec::new(), Vec::new());
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (da, db) = (a[axis] - c, b[axis] - c);
+        if da <= 0.0 {
+            low.push(a);
+        }
+        if da >= 0.0 {
+            high.push(a);
+        }
+        if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
+            let p = a + (b - a) * (da / (da - db));
+            low.push(p);
+            high.push(p);
+        }
+    }
+    (low, high)
 }
 
 /// Entfernt Punkte, die (bis auf 1e-12 der Länge) auf der Strecke ihrer Nachbarn liegen: Gerade
@@ -455,11 +644,11 @@ fn simplify(ring: &[DVec2]) -> Vec<DVec2> {
     if out.len() < 3 { ring.to_vec() } else { out }
 }
 
-/// 5 × 5 Gauß-Punkte auf dem Dreieck (Duffy-Abbildung des Quadrats).
+/// `n × n` Gauß-Punkte auf dem Dreieck (Duffy-Abbildung des Quadrats).
 /// `twice_area` wird übergeben (statt aus den Ecken gerechnet), damit die vier Teildreiecke beim
 /// Verfeinern genau ein Viertel haben und schmale Dreiecke keinen Rundungsfehler einschleppen.
-fn triangle_rule(f: &dyn Fn(DVec2) -> f64, t: [DVec2; 3], twice_area: f64) -> f64 {
-    let r = rule(5);
+fn triangle_rule(f: &dyn Fn(DVec2) -> f64, t: [DVec2; 3], twice_area: f64, n: usize) -> f64 {
+    let r = rule(n);
     let mut sum = 0.0;
     for (a, wa) in r.x.iter().zip(&r.w) {
         for (b, wb) in r.x.iter().zip(&r.w) {
@@ -470,35 +659,30 @@ fn triangle_rule(f: &dyn Fn(DVec2) -> f64, t: [DVec2; 3], twice_area: f64) -> f6
     sum * twice_area
 }
 
-/// Teilt das Dreieck in vier, bis sich der Wert um weniger als 1e-11 (relativ) ändert.
-fn refine_triangle(
-    f: &dyn Fn(DVec2) -> f64,
-    t: [DVec2; 3],
-    twice_area: f64,
-    whole: f64,
-    depth: usize,
-) -> f64 {
+/// 8 × 8 Punkte; deren Abstand zur 5 × 5-Regel (die viel gröber ist) dient als Fehlermaß: Unter
+/// 1e-9 (relativ) ist die feine Regel auf glatten Teilen längst auf 1e-12 genau, sonst wird das
+/// Dreieck in vier geteilt.
+fn refine_triangle(f: &dyn Fn(DVec2) -> f64, t: [DVec2; 3], twice_area: f64, depth: usize) -> f64 {
+    let fine = triangle_rule(f, t, twice_area, 8);
+    let coarse = triangle_rule(f, t, twice_area, 5);
+    if depth >= 6 || (fine - coarse).abs() <= 1e-9 * fine.abs() {
+        return fine;
+    }
     let quarter = twice_area * 0.25;
     let m = [
         (t[0] + t[1]) * 0.5,
         (t[1] + t[2]) * 0.5,
         (t[2] + t[0]) * 0.5,
     ];
-    let kids = [
+    [
         [t[0], m[0], m[2]],
         [m[0], t[1], m[1]],
         [m[2], m[1], t[2]],
         [m[0], m[1], m[2]],
-    ];
-    let parts = kids.map(|k| triangle_rule(f, k, quarter));
-    let sum: f64 = parts.iter().sum();
-    if depth >= 6 || (sum - whole).abs() <= 1e-11 * sum.abs() {
-        return sum;
-    }
-    kids.iter()
-        .zip(parts)
-        .map(|(k, p)| refine_triangle(f, *k, quarter, p, depth + 1))
-        .sum()
+    ]
+    .iter()
+    .map(|k| refine_triangle(f, *k, quarter, depth + 1))
+    .sum()
 }
 
 /// Fläche eines Netzes: Summe aller Dreiecke.
@@ -513,4 +697,31 @@ pub fn mesh_area(mesh: &Mesh) -> f64 {
             0.5 * (b - a).cross(c - a).length()
         })
         .sum()
+}
+
+/// Integral über ein Dreieck, an den Knotenlinien zerschnitten. `refine`: jedes Teil adaptiv
+/// verfeinern; sonst reicht ein einzelnes unzerschnittenes (kleines) Dreieck eine Gauß-Regel.
+fn triangle_integral(
+    density: &dyn Fn(DVec2) -> f64,
+    lines: &KnotLines,
+    t: &[DVec2; 3],
+    refine: bool,
+) -> f64 {
+    let pieces = lines.cut(t);
+    let single = pieces.len() == 1 && pieces[0].len() == 3;
+    let mut sum = 0.0;
+    for piece in pieces {
+        for k in 1..piece.len() - 1 {
+            let tri = [piece[0], piece[k], piece[k + 1]];
+            let twice_area = (tri[1] - tri[0]).perp_dot(tri[2] - tri[0]).abs();
+            if twice_area > 0.0 {
+                sum += if refine || !single {
+                    refine_triangle(density, tri, twice_area, 0)
+                } else {
+                    triangle_rule(density, tri, twice_area, 8)
+                };
+            }
+        }
+    }
+    sum
 }

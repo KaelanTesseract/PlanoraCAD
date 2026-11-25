@@ -242,3 +242,21 @@ fn circle_to_axis_and_skew_axes() {
     close(q.center_distance, 6.0);
     close(q.max, 8.0);
 }
+
+/// Achsen, die nur bis auf Rauschen von 1e-10 rad parallel sind (etwa nach Transformationen):
+/// Die Formel für windschiefe Achsen wäre hier schlecht gestellt.
+#[test]
+fn nearly_parallel_axes_are_treated_as_parallel() {
+    let tilt = DVec3::new(1e-10, -0.5e-10, 1.0).normalize();
+    let p = circle_pair(
+        (Center::Axis(DVec3::ZERO, DVec3::Z), 2.0),
+        (Center::Axis(DVec3::new(10.0, 0.0, 7.0), tilt), 3.0),
+    );
+    assert!(
+        (p.center_distance - 10.0).abs() < 1e-8,
+        "{}",
+        p.center_distance
+    );
+    assert!((p.min - 5.0).abs() < 1e-8);
+    assert!((p.max - 15.0).abs() < 1e-8);
+}

@@ -2,7 +2,7 @@
 
 use crate::element::Element;
 use planora_kernel::{Curve, Surface};
-use planora_math::DVec3;
+use planora_math::{DVec3, Tolerance};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Richtung eines Elements: Linie (ungerichtet) oder Ebene über ihre Normale.
@@ -120,8 +120,10 @@ fn center_distance(a: Center, b: Center) -> f64 {
         }
         (Center::Axis(p, d), Center::Axis(q, e)) => {
             let n = d.cross(e);
-            if n.length() <= 1e-12 * d.length() * e.length() {
-                // parallel: Abstand eines Punkts zur anderen Achse
+            if n.length() <= Tolerance::default().angular * d.length() * e.length() {
+                // parallel (im Rahmen der Winkeltoleranz des Kernels, Rauschen aus Transformationen
+                // liegt darunter): Abstand eines Punkts zur anderen Achse; die Formel für
+                // windschiefe Achsen ist hier schlecht gestellt
                 point_to_line(q, p, d)
             } else {
                 (q - p).dot(n).abs() / n.length()

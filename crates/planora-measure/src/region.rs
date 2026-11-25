@@ -194,6 +194,12 @@ impl<'a> Region<'a> {
 /// Netz). Weicht die Dreiecksfläche von der Ringfläche ab, ersatzweise das Hüllrechteck des Rings
 /// (enthält das Gebiet, die untere Schranke bleibt gültig, nur weniger scharf).
 pub(crate) fn triangulate(rings: &[Vec<DVec2>]) -> Vec<[DVec2; 3]> {
+    triangulate_with(rings, false).unwrap_or_default()
+}
+
+/// Wie [`triangulate`]; mit `strict` meldet ein Fehlschlag `None`, statt das Hüllrechteck zu
+/// liefern (für Rechnungen, die den Flächeninhalt brauchen und keine Schranke).
+pub(crate) fn triangulate_with(rings: &[Vec<DVec2>], strict: bool) -> Option<Vec<[DVec2; 3]>> {
     let n = rings.len();
     let areas: Vec<f64> = rings.iter().map(|r| area(r).abs()).collect();
     // Eltern = kleinster Ring, der den ersten Punkt enthält
@@ -241,6 +247,8 @@ pub(crate) fn triangulate(rings: &[Vec<DVec2>]) -> Vec<[DVec2; 3]> {
             .sum();
         if (got - want).abs() <= 1e-9 * areas[o].max(1e-300) && !tris.is_empty() {
             out.extend(tris);
+        } else if strict {
+            return None;
         } else {
             let (lo, hi) = rings[o].iter().fold(
                 (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
@@ -251,5 +259,5 @@ pub(crate) fn triangulate(rings: &[Vec<DVec2>]) -> Vec<[DVec2; 3]> {
             out.push([a, c, d]);
         }
     }
-    out
+    Some(out)
 }
