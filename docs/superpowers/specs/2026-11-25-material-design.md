@@ -55,7 +55,7 @@ Wo PlanoraCAD bewusst abweicht, steht es in §12.
 
 ## 5. Materialbibliothek
 
-Neue Datei `crates/planora-material/data/materials.toml` (eigenes kleines Crate `planora-material`
+Neue Datei `crates/planora-material/data/materials.txt` (Plan: Textliste statt TOML, keine neue Abhängigkeit) (eigenes kleines Crate `planora-material`
 mit Bibliothek, Einheiten und Typen; kein UI). Je Eintrag: feste Kennung (`steel`, `pla`, …),
 Gruppe, Dichte in kg/m³, Quelle; Namen über `tr!` (de/en, Schlüssel `material-<kennung>`).
 
