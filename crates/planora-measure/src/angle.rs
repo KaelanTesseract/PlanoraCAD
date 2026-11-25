@@ -1,0 +1,135 @@
+//! Richtungen, Winkel (Spec §12.6) und Kreispaare (Spec §12.7).
+
+use crate::element::Element;
+use planora_kernel::{Curve, Surface};
+use planora_math::DVec3;
+use std::f64::consts::{FRAC_PI_2, PI};
+
+/// Richtung eines Elements: Linie (ungerichtet) oder Ebene über ihre Normale.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Direction {
+    Line(DVec3),
+    /// `oriented`: die Normale zeigt nach außen (Fläche eines Körpers); eine Konstruktionsebene
+    /// hat keine Außenseite.
+    Plane {
+        normal: DVec3,
+        oriented: bool,
+    },
+}
+
+/// Richtung eines Elements, falls es eine hat: gerade Kante oder Kurve, ebene Fläche
+/// (Außennormale), Ebene, Zylinder- und Kegelfläche (Achse als Linie).
+pub fn direction(e: &Element) -> Option<Direction> {
+    match e {
+        Element::Edge { solid, edge } => line_of(&solid.edges[*edge].curve),
+        Element::Curve { curve, .. } => line_of(curve),
+        Element::Face { solid, face } => {
+            let f = &solid.faces[*face];
+            match &f.surface {
+                Surface::Plane { frame } => Some(Direction::Plane {
+                    normal: if f.same_sense { frame.z } else { -frame.z },
+                    oriented: true,
+                }),
+                Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
+                    Some(Direction::Line(frame.z))
+                }
+                _ => None,
+            }
+        }
+        Element::Plane { frame } => Some(Direction::Plane {
+            normal: frame.z,
+            oriented: false,
+        }),
+        _ => None,
+    }
+}
+
+fn line_of(curve: &Curve) -> Option<Direction> {
+    match curve {
+        Curve::Line { dir, .. } => Some(Direction::Line(*dir)),
+        _ => None,
+    }
+}
+
+/// Winkel zwischen zwei Richtungen im Bogenmaß (Regeln Spec §12.6):
+/// Linie–Linie 0–90° (spitz), Linie–Ebene 0–90° (90° = senkrecht), Ebene–Ebene 0–180° über die
+/// Außennormalen, bei einer Ebene ohne Außenseite 0–90°.
+pub fn angle(a: Direction, b: Direction) -> f64 {
+    use Direction::{Line, Plane};
+    match (a, b) {
+        (Line(d), Line(e)) => acute(between(d, e)),
+        (Line(d), Plane { normal, .. }) | (Plane { normal, .. }, Line(d)) => {
+            FRAC_PI_2 - acute(between(d, normal))
+        }
+        (
+            Plane {
+                normal: n,
+                oriented: o1,
+            },
+            Plane {
+                normal: m,
+                oriented: o2,
+            },
+        ) => {
+            let t = between(n, m);
+            if o1 && o2 { t } else { acute(t) }
+        }
+    }
+}
+
+/// Winkel zwischen zwei Vektoren, 0 bis π (genau auch nahe 0 und π).
+fn between(a: DVec3, b: DVec3) -> f64 {
+    a.cross(b).length().atan2(a.dot(b))
+}
+
+/// Auf 0 bis π/2 gefaltet.
+fn acute(t: f64) -> f64 {
+    t.min(PI - t)
+}
+
+/// Mitte eines Kreises oder einer Zylinderfläche: Punkt oder Achse (Punkt, Richtung).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Center {
+    Point(DVec3),
+    Axis(DVec3, DVec3),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CirclePair {
+    pub center_distance: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// Abstand der Mitten (Zylinder: der Achsen) und kleinster/größter Abstand der Kreise:
+/// `min = d − r1 − r2` (auch negativ), `max = d + r1 + r2`.
+pub fn circle_pair(a: (Center, f64), b: (Center, f64)) -> CirclePair {
+    let d = center_distance(a.0, b.0);
+    CirclePair {
+        center_distance: d,
+        min: d - a.1 - b.1,
+        max: d + a.1 + b.1,
+    }
+}
+
+fn center_distance(a: Center, b: Center) -> f64 {
+    match (a, b) {
+        (Center::Point(p), Center::Point(q)) => p.distance(q),
+        (Center::Point(p), Center::Axis(o, d)) | (Center::Axis(o, d), Center::Point(p)) => {
+            point_to_line(p, o, d)
+        }
+        (Center::Axis(p, d), Center::Axis(q, e)) => {
+            let n = d.cross(e);
+            if n.length() <= 1e-12 * d.length() * e.length() {
+                // parallel: Abstand eines Punkts zur anderen Achse
+                point_to_line(q, p, d)
+            } else {
+                (q - p).dot(n).abs() / n.length()
+            }
+        }
+    }
+}
+
+fn point_to_line(p: DVec3, o: DVec3, d: DVec3) -> f64 {
+    (p - o).cross(d).length() / d.length()
+}

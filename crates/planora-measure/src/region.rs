@@ -193,7 +193,7 @@ impl<'a> Region<'a> {
 /// Außenrand, seine direkt enthaltenen Ringe sind Löcher (`earcutr`, wie die ebenen Flächen im
 /// Netz). Weicht die Dreiecksfläche von der Ringfläche ab, ersatzweise das Hüllrechteck des Rings
 /// (enthält das Gebiet, die untere Schranke bleibt gültig, nur weniger scharf).
-fn triangulate(rings: &[Vec<DVec2>]) -> Vec<[DVec2; 3]> {
+pub(crate) fn triangulate(rings: &[Vec<DVec2>]) -> Vec<[DVec2; 3]> {
     let n = rings.len();
     let areas: Vec<f64> = rings.iter().map(|r| area(r).abs()).collect();
     // Eltern = kleinster Ring, der den ersten Punkt enthält

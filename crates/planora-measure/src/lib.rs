@@ -1,13 +1,20 @@
 //! Messen (Fusion: Prüfen → Messen): Elemente und genaue Abstände auf der echten Geometrie.
 
+mod angle;
 mod closest;
 mod coarse;
 mod element;
 mod exact;
 mod region;
+mod values;
 
+pub use angle::{Center, CirclePair, Direction, angle, circle_pair, direction};
 pub use closest::{closest, warm};
 pub use element::{Cancel, Closest, Element, MeasureError};
+pub use values::{
+    Circle, curve_length, edge_circle, edge_length, face_area, face_circle, face_radius,
+    loop_length, mesh_area,
+};
 
 /// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.
 #[doc(hidden)]
