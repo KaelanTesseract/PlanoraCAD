@@ -1,6 +1,7 @@
 //! Messtest der Zeichenfläche (nur Release): `cargo test -p planora-app --release --test
-//! canvas_perf -- --ignored`. Task 8 ergänzt den Aufbau der Netze.
+//! canvas_perf -- --ignored`.
 
+use planora_app::canvas::mesh::LayerCache;
 use planora_app::canvas::store::CanvasStore;
 use planora_plugin_api::draw::{
     Align, Color, ColorRole, Element, Geometry, MAX_WORKSPACE_ELEMENTS, Style, Units, Writer,
@@ -9,11 +10,11 @@ use planora_plugin_api::draw::{
 use std::time::{Duration, Instant};
 
 /// `n` Elemente in gemischten Arten.
-fn gemischt(n: u64) -> Vec<Element> {
+fn gemischt(n: u64, width_units: Units) -> Vec<Element> {
     let style = Style {
         color: Color::Role(ColorRole::Foreground),
         width: 0.2,
-        width_units: Units::World,
+        width_units,
         dashed: false,
         fill: None,
     };
@@ -61,10 +62,25 @@ fn gemischt(n: u64) -> Vec<Element> {
 #[test]
 #[ignore = "Messtest: nur im Release"]
 fn upsert_2000_under_5ms() {
-    let b = Writer::from(&gemischt(2000)).finish();
+    let b = Writer::from(&gemischt(2000, Units::World)).finish();
     let t = Instant::now();
     let els = read_elements(&b, MAX_WORKSPACE_ELEMENTS).unwrap();
     let mut s = CanvasStore::default();
     s.upsert("a", els).unwrap();
+    let _cache = LayerCache::build(&s, 4.0);
     assert!(t.elapsed() <= Duration::from_millis(5), "{:?}", t.elapsed());
+}
+
+/// Ein Zoomschritt mit Neubau der einen Ebene mit Bildschirmbreiten (2000 gemischte Elemente).
+#[test]
+#[ignore = "Messtest: nur im Release"]
+fn zoom_step_with_rebuild_under_5ms() {
+    let mut s = CanvasStore::default();
+    s.upsert("a", gemischt(2000, Units::Screen)).unwrap();
+    let mut c = LayerCache::build(&s, 4.0);
+    let t = Instant::now();
+    let n = c.update(&s, 8.0, Instant::now() + Duration::from_millis(100));
+    let dt = t.elapsed();
+    assert_eq!(n, 1);
+    assert!(dt <= Duration::from_millis(5), "{dt:?}");
 }

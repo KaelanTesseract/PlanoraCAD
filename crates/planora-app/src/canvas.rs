@@ -3,8 +3,11 @@
 //! in der Ansicht ([`CanvasDraw`] und [`CanvasTexture`] je Bild) mit einem Zwischenspeicher der
 //! entschlüsselten Bilder und die Auswahl über [`canvas_hit`].
 
+pub mod index;
+pub mod mesh;
 pub mod paper;
 pub mod registry;
+pub mod select;
 pub mod store;
 pub mod xform;
 
