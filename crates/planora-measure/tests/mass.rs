@@ -772,3 +772,76 @@ fn lower_accuracy_is_close_and_reached() {
         );
     }
 }
+
+/// Unerreichbares Ziel (1e-20, unter der Rundung): Der Wert kommt trotzdem, `reached` ist falsch.
+#[test]
+fn unreachable_tolerance_reports_not_reached() {
+    let s = tilted_cut(&make_sphere(7.0, &tol()).unwrap(), 3.0);
+    let m = mass_properties(&s, 1e-20, &never).expect("Wert trotz verfehltem Ziel");
+    assert!(!m.reached, "1e-20 kann nicht erreicht sein");
+    let exact = mass(&s);
+    assert!((m.volume - exact.volume).abs() <= 1e-8 * exact.volume);
+}
+
+/// Gerade Freiformstrecke (rational, also ungleichmäßig im Parameter) von `a` nach `b`.
+fn straight_nurbs(a: DVec2, b: DVec2, mid: f64, w: f64) -> Segment {
+    let m = a + (b - a) * mid;
+    let c = NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            DVec3::new(a.x, a.y, 0.0),
+            DVec3::new(m.x, m.y, 0.0),
+            DVec3::new(b.x, b.y, 0.0),
+        ],
+        vec![1.0, w, 1.0],
+    )
+    .unwrap();
+    Segment::Nurbs { curve: Arc::new(c) }
+}
+
+/// Dünne Platte 100 × 1 × 100, deren große Seiten Freiformflächen sind (Volumen ≪ Fläche · L).
+#[test]
+fn thin_freeform_plate_is_exact_and_reached() {
+    let outer = ProfileLoop {
+        start: DVec2::ZERO,
+        segments: vec![
+            straight_nurbs(DVec2::ZERO, DVec2::new(100.0, 0.0), 0.3, 2.0),
+            Segment::Line {
+                to: DVec2::new(100.0, 1.0),
+            },
+            straight_nurbs(DVec2::new(100.0, 1.0), DVec2::new(0.0, 1.0), 0.6, 0.5),
+            Segment::Line { to: DVec2::ZERO },
+        ],
+    };
+    let profile = Profile {
+        outer,
+        holes: vec![],
+    };
+    let s = extrude(&profile, &Frame::WORLD, 100.0, &tol()).unwrap();
+    assert!(
+        s.faces
+            .iter()
+            .filter(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
+            .count()
+            >= 2,
+        "große Seiten als Freiformflächen"
+    );
+    let m = mass(&s);
+    let v = 10_000.0;
+    rel(m.volume, v, "Volumen");
+    rel(m.area, 2.0 * (10_000.0 + 100.0 + 100.0), "Fläche");
+    vec_near(
+        m.centroid,
+        DVec3::new(50.0, 0.5, 50.0),
+        100.0,
+        "Schwerpunkt",
+    );
+    let (a, b, c) = (100.0f64, 1.0f64, 100.0f64);
+    let want = diag(
+        v * (b * b + c * c) / 12.0,
+        v * (a * a + c * c) / 12.0,
+        v * (a * a + b * b) / 12.0,
+    );
+    tensor_near(m.inertia_cm, want, "Tensor");
+}

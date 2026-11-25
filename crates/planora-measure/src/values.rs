@@ -571,8 +571,8 @@ fn nurbs_area(d: &NurbsSurfaceData, rings: &[Vec<DVec2>], lines: &KnotLines) -> 
 }
 
 /// Abbruch der Verfeinerung für den Flächeninhalt: 8 × 8 und 5 × 5 Punkte stimmen auf 1e-9
-/// (relativ) überein.
-fn area_done(fine: &[f64; 1], coarse: &[f64; 1]) -> bool {
+/// (relativ) überein. Die Tiefengrenze bleibt hier still (wie in 10a).
+fn area_done(fine: &[f64; 1], coarse: &[f64; 1], _last: bool) -> bool {
     (fine[0] - coarse[0]).abs() <= 1e-9 * fine[0].abs()
 }
 
@@ -711,8 +711,10 @@ pub(crate) fn simplify(ring: &[DVec2]) -> Vec<DVec2> {
 /// Momente und Fläche zusammen).
 pub(crate) type Density<'a, const N: usize> = &'a dyn Fn(DVec2) -> [f64; N];
 
-/// Abbruch der Verfeinerung eines Dreiecks: `done(fein, grob)`.
-pub(crate) type Done<'a, const N: usize> = &'a dyn Fn(&[f64; N], &[f64; N]) -> bool;
+/// Abbruch der Verfeinerung eines Dreiecks: `done(fein, grob, letzte)`; `letzte`: Die
+/// Tiefengrenze ist erreicht, es wird nicht weiter geteilt (der Aufrufer kann ein verfehltes Ziel
+/// vermerken).
+pub(crate) type Done<'a, const N: usize> = &'a dyn Fn(&[f64; N], &[f64; N], bool) -> bool;
 
 /// `n × n` Gauß-Punkte auf dem Dreieck (Duffy-Abbildung des Quadrats).
 /// `twice_area` wird übergeben (statt aus den Ecken gerechnet), damit die vier Teildreiecke beim
@@ -750,7 +752,8 @@ pub(crate) fn refine_triangle<const N: usize>(
 ) -> [f64; N] {
     let fine = triangle_rule(f, t, twice_area, 8);
     let coarse = triangle_rule(f, t, twice_area, 5);
-    if depth >= 6 || done(&fine, &coarse) {
+    let last = depth >= 6;
+    if done(&fine, &coarse, last) || last {
         return fine;
     }
     let quarter = twice_area * 0.25;

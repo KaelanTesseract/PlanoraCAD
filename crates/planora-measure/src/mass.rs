@@ -23,7 +23,8 @@
 //!
 //! Abbruch: Jede Fläche wird verfeinert, bis ihr geschätzter Fehler in Volumen, Spur der zweiten
 //! Momente und Fläche unter ihrem Anteil von `tol/10` (relativ zum ganzen Körper) liegt; schafft
-//! eine Fläche das bis zur letzten Stufe nicht, ist `reached` falsch (Wert trotzdem gezeigt).
+//! eine Fläche das bis zur letzten Stufe nicht, oder stößt eine Dreiecksverfeinerung bzw. ein
+//! Kurvenintegral ohne Ziel an ihre Grenze, ist `reached` falsch (Wert trotzdem gezeigt).
 
 use crate::element::Cancel;
 use crate::region::triangulate_with;
@@ -34,6 +35,7 @@ use crate::values::{
 use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv_indexed, winding};
 use planora_kernel::{Curve, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DMat3, DVec2, DVec3, PI};
+use std::cell::Cell;
 use std::f64::consts::FRAC_PI_2;
 
 /// Komponenten des Integranden: Volumen, drei erste, drei quadratische und drei gemischte zweite
@@ -178,25 +180,90 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
     }
     let o = 0.5 * (bbox.0 + bbox.1);
     let len = (0.5 * (bbox.1 - bbox.0).length()).max(1e-300);
-    let ctx = Ctx {
+    let mut ctx = Ctx {
         o,
         floor: DEGREE.map(|d| 1e-15 * len.powi(d)),
         weight: DEGREE.map(|d| len.powi(d - 2)),
         rel: (0.1 * tol).clamp(1e-12, 1e-6),
+        limit: Cell::new(false),
     };
+    let mut run = integrate_body(&geoms, &ctx, tol, cancel)?;
+    // Absolute Schranke der Dreiecksverfeinerung: Summiert höchstens `rel · Fläche · Maßstab`.
+    // Bei dünnen Körpern (Volumen ≪ Fläche · L) wäre das mehr als das Budget; dann mit dem
+    // Maßstab `V / Fläche · L^(Grad − 3)` noch einmal (summiert höchstens `rel · V · L^(Grad − 3)`).
+    let freeform = geoms.iter().any(|g| matches!(g.surface, Surface::Nurbs(_)));
+    if freeform && ctx.rel * run.area * ctx.weight[VOL] > 0.1 * tol * run.total[VOL] {
+        let thick = run.total[VOL] / run.area;
+        ctx.weight = DEGREE.map(|d| thick * len.powi(d - 3));
+        ctx.limit.set(false);
+        run = integrate_body(&geoms, &ctx, tol, cancel)?;
+    }
+    let reached = run.reached && !ctx.limit.get();
+    let (total, area) = (run.total, run.area);
+    let volume = total[VOL];
+    let c = DVec3::new(total[MOM], total[MOM + 1], total[MOM + 2]) / volume;
+    let (sxx, syy, szz) = (total[SEC], total[SEC + 1], total[SEC + 2]);
+    let (sxy, syz, szx) = (total[MIX], total[MIX + 1], total[MIX + 2]);
+    let second = DMat3::from_cols(
+        DVec3::new(sxx, sxy, szx),
+        DVec3::new(sxy, syy, syz),
+        DVec3::new(szx, syz, szz),
+    );
+    let central = second - outer(c) * volume;
+    let tr = central.x_axis.x + central.y_axis.y + central.z_axis.z;
+    let inertia_cm = DMat3::IDENTITY * tr - central;
+    let result = BodyMass {
+        volume,
+        area,
+        centroid: o + c,
+        inertia_cm,
+        bbox,
+        reached,
+    };
+    let finite = [
+        volume,
+        area,
+        result.centroid.x,
+        result.centroid.y,
+        result.centroid.z,
+    ]
+    .iter()
+    .chain(inertia_cm.to_cols_array().iter())
+    .all(|x| x.is_finite());
+    if finite {
+        Ok(result)
+    } else {
+        Err(MassError::NotMeasurable)
+    }
+}
 
+/// Ergebnis eines Durchlaufs über alle Flächen.
+struct Run {
+    total: [f64; N],
+    area: f64,
+    /// Alle Flächen haben ihr Romberg-Ziel vor der letzten Stufe erreicht.
+    reached: bool,
+}
+
+/// Rechnung aller Flächen bis zum Ziel oder zur letzten Stufe.
+fn integrate_body(
+    geoms: &[FaceGeom],
+    ctx: &Ctx,
+    tol: f64,
+    cancel: Cancel,
+) -> Result<Run, MassError> {
     let mut works: Vec<Work> = Vec::with_capacity(geoms.len());
-    for g in &geoms {
+    for g in geoms {
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        let mut w = Work::new(g, &ctx);
+        let mut w = Work::new(g, ctx);
         if let Work::Curved(c) = &mut w {
             while c.level < MIN_LEVEL {
                 if cancel() {
                     return Err(MassError::Cancelled);
                 }
-                c.advance(&ctx);
+                c.advance(ctx);
             }
         }
         works.push(w);
@@ -241,7 +308,7 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
             if cancel() {
                 return Err(MassError::Cancelled);
             }
-            c.advance(&ctx);
+            c.advance(ctx);
             busy = true;
         }
         if !busy {
@@ -249,43 +316,11 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
         }
     }
 
-    let total = sum(works.iter().map(Work::best));
-    let area: f64 = works.iter().map(|w| w.best()[AREA].abs()).sum();
-    let volume = total[VOL];
-    let c = DVec3::new(total[MOM], total[MOM + 1], total[MOM + 2]) / volume;
-    let (sxx, syy, szz) = (total[SEC], total[SEC + 1], total[SEC + 2]);
-    let (sxy, syz, szx) = (total[MIX], total[MIX + 1], total[MIX + 2]);
-    let second = DMat3::from_cols(
-        DVec3::new(sxx, sxy, szx),
-        DVec3::new(sxy, syy, syz),
-        DVec3::new(szx, syz, szz),
-    );
-    let central = second - outer(c) * volume;
-    let tr = central.x_axis.x + central.y_axis.y + central.z_axis.z;
-    let inertia_cm = DMat3::IDENTITY * tr - central;
-    let result = BodyMass {
-        volume,
-        area,
-        centroid: o + c,
-        inertia_cm,
-        bbox,
+    Ok(Run {
+        total: sum(works.iter().map(Work::best)),
+        area: works.iter().map(|w| w.best()[AREA].abs()).sum(),
         reached,
-    };
-    let finite = [
-        volume,
-        area,
-        result.centroid.x,
-        result.centroid.y,
-        result.centroid.z,
-    ]
-    .iter()
-    .chain(inertia_cm.to_cols_array().iter())
-    .all(|x| x.is_finite());
-    if finite {
-        Ok(result)
-    } else {
-        Err(MassError::NotMeasurable)
-    }
+    })
 }
 
 /// Jede Kante gehört genau zweimal zu einem Rand (Nähte zweimal zur selben Fläche).
@@ -324,10 +359,14 @@ struct Ctx {
     o: DVec3,
     /// Absolute Untergrenze des Fehlers je Komponente (1e-15 · L^Grad) für die Kurvenintegrale.
     floor: [f64; N],
-    /// Maßstab je Komponente bezogen auf die Fläche (L^(Grad − 2)) für die Dreiecksverfeinerung.
+    /// Maßstab je Komponente bezogen auf die Fläche (L^(Grad − 2), bei dünnen Körpern
+    /// `V / Fläche · L^(Grad − 3)`) für die Dreiecksverfeinerung.
     weight: [f64; N],
     /// Relative Schranke der Dreiecksverfeinerung (8 gegen 5 Punkte).
     rel: f64,
+    /// Eine Grenze wurde ohne Ziel erreicht (Tiefe der Dreiecksverfeinerung, `MAX_PANELS` eines
+    /// Kurvenintegrals): Das Ergebnis heißt dann „nicht erreicht“.
+    limit: Cell<bool>,
 }
 
 /// Integrand am Punkt `r` (relativ zu `o`) mit `n = Sᵤ × Sᵥ` (nicht normiert).
@@ -460,7 +499,7 @@ fn plane_face(g: &FaceGeom, frame: &planora_math::Frame, ctx: &Ctx) -> [f64; N] 
     let mut total = [0.0; N];
     for seg in g.loops.iter().flatten() {
         let Seg { curve, t0, t1 } = seg;
-        let part = line_integral_n(curve, *t0, *t1, &ctx.floor, &|t| {
+        let part = line_integral_n(curve, *t0, *t1, &ctx.floor, &ctx.limit, &|t| {
             let q = curve.point(t) - c;
             let du = curve.tangent(t).dot(ex);
             h(q.dot(ex), q.dot(ey)).map(|x| -x * du)
@@ -496,6 +535,7 @@ fn integrate_n(
     b: f64,
     panels0: usize,
     floor: &[f64; N],
+    limit: &Cell<bool>,
 ) -> [f64; N] {
     if a == b {
         return [0.0; N];
@@ -507,6 +547,9 @@ fn integrate_n(
         let (cur, abs) = gauss_n(f, a, b, n);
         let still = (0..N).any(|i| (cur[i] - prev[i]).abs() > 1e-12 * abs[i] + floor[i]);
         if !still || n >= MAX_PANELS || !cur.iter().all(|x| x.is_finite()) {
+            if still {
+                limit.set(true);
+            }
             return cur;
         }
         prev = cur;
@@ -519,6 +562,7 @@ fn line_integral_n(
     t0: f64,
     t1: f64,
     floor: &[f64; N],
+    limit: &Cell<bool>,
     g: &dyn Fn(f64) -> [f64; N],
 ) -> [f64; N] {
     let (lo, hi, sign) = if t0 <= t1 {
@@ -528,7 +572,7 @@ fn line_integral_n(
     };
     let mut total = [0.0; N];
     for (a, b, n) in pieces(curve, lo, hi) {
-        add(&mut total, &integrate_n(g, a, b, n, floor));
+        add(&mut total, &integrate_n(g, a, b, n, floor, limit));
     }
     total.map(|x| sign * x)
 }
@@ -709,7 +753,8 @@ impl<'a> CurvedFace<'a> {
             return [f64::NAN; N];
         };
         let f = |p: DVec2| self.density(ctx, p);
-        let done = |fine: &[f64; N], coarse: &[f64; N]| tri_done(ctx, fine, coarse);
+        let done =
+            |fine: &[f64; N], coarse: &[f64; N], last: bool| tri_done(ctx, fine, coarse, last);
         let mut sum = [0.0; N];
         for t in tris {
             add(&mut sum, &triangle_integral(&f, lines, &t, true, &done));
@@ -721,7 +766,8 @@ impl<'a> CurvedFace<'a> {
     fn increment(&self, ctx: &Ctx, level: usize) -> [f64; N] {
         let freeform = self.freeform();
         let f = |p: DVec2| self.density(ctx, p);
-        let done = |fine: &[f64; N], coarse: &[f64; N]| tri_done(ctx, fine, coarse);
+        let done =
+            |fine: &[f64; N], coarse: &[f64; N], last: bool| tri_done(ctx, fine, coarse, last);
         let tri = |t: &[DVec2; 3]| -> [f64; N] {
             match &self.nurbs {
                 Some((_, lines)) => triangle_integral(&f, lines, t, false, &done),
@@ -770,10 +816,16 @@ impl<'a> CurvedFace<'a> {
 }
 
 /// Abbruch der Dreiecksverfeinerung: jede Komponente auf `rel` genau, bezogen auf ihren Betrag
-/// oder (bei Auslöschung im Dreieck) auf Dreiecksfläche · Körpermaß.
-fn tri_done(ctx: &Ctx, fine: &[f64; N], coarse: &[f64; N]) -> bool {
+/// oder (bei Auslöschung im Dreieck) auf Dreiecksfläche · Maßstab (`Ctx::weight`). Verfehlt das
+/// letzte erlaubte Dreieck die Schranke, wird das in `Ctx::limit` vermerkt.
+fn tri_done(ctx: &Ctx, fine: &[f64; N], coarse: &[f64; N], last: bool) -> bool {
     let a = fine[AREA].abs();
-    (0..N).all(|i| (fine[i] - coarse[i]).abs() <= ctx.rel * (fine[i].abs() + a * ctx.weight[i]))
+    let ok = (0..N)
+        .all(|i| (fine[i] - coarse[i]).abs() <= ctx.rel * (fine[i].abs() + a * ctx.weight[i]));
+    if last && !ok {
+        ctx.limit.set(true);
+    }
+    ok
 }
 
 /// Romberg-Extrapolation über die Stufen (Fehler des Sehnenpolygons ∝ h², h⁴, …), je Komponente;
