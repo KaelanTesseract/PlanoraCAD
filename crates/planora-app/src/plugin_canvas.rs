@@ -9,15 +9,23 @@
 //! Ziel eines Aufrufs ist immer der aktive Tab ([`CanvasShared::set_active_tab`], gesetzt von
 //! [`crate::plugin_document::sync`]). Die Speicher sind reiner Zwischenspeicher: nie im
 //! `Snapshot`, nie in der Datei.
+//!
+//! Die Ereignisse der Fläche ans Plug-in (Task 9) sammelt [`crate::canvas::tool`] je Tab in der
+//! `outbox`; [`deliver`] stellt sie zu, [`end_tools`] beendet laufende Werkzeuge (Befehl,
+//! Rückgängig, Tab-Wechsel).
 
-use crate::canvas::registry::{WsRef, intern};
+use crate::canvas::registry::{WsRef, intern, name};
 use crate::canvas::store::{CanvasError, CanvasStore, LayerColor, LayerInfo};
 use crate::msg::Msg;
+use crate::workspace::Workspace;
 use planora_i18n::tr;
 use planora_plugin_api::draw::ColorRole as DrawRole;
-use planora_plugin_host::canvas::CanvasCall;
-use planora_plugin_host::runtime::{ColorRole, LayerColor as HostColor, LayerInfo as HostLayer};
-use std::collections::{BTreeMap, HashMap};
+use planora_plugin_host::EntryState;
+use planora_plugin_host::canvas::{CanvasCall, CanvasMode};
+use planora_plugin_host::runtime::{
+    CanvasEvent, ColorRole, LayerColor as HostColor, LayerInfo as HostLayer, ToolEnd,
+};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Der gemeinsame Stand: der aktive Tab, die Speicher je (Tab, Arbeitsbereich) und der Hinweis am
@@ -86,6 +94,23 @@ impl CanvasShared {
     /// Arbeitet auf dem Speicher von (Tab, Arbeitsbereich); er entsteht bei Bedarf leer.
     pub fn with_store<T>(&self, tab: u64, w: WsRef, f: impl FnOnce(&mut CanvasStore) -> T) -> T {
         f(self.lock().stores.entry((tab, w)).or_default())
+    }
+
+    /// Beendet die laufenden Werkzeuge im Tab `tab` (`tool = false`) und nennt ihre
+    /// Arbeitsbereiche (aufsteigend).
+    pub fn take_tools(&self, tab: u64) -> Vec<WsRef> {
+        let mut b = self.lock();
+        let mut out: Vec<WsRef> = b
+            .stores
+            .iter_mut()
+            .filter(|((t, _), s)| *t == tab && s.tool)
+            .map(|((_, w), s)| {
+                s.tool = false;
+                *w
+            })
+            .collect();
+        out.sort();
+        out
     }
 
     /// Der Hinweis am Zeiger, den `plugin` zuletzt gesetzt hat.
@@ -160,5 +185,85 @@ impl CanvasShared {
             CanvasCall::SetCursorHint { .. } => Ok(()),
         };
         r.map_err(|e| Msg::from(e).text())
+    }
+}
+
+/// Beendet die laufenden Werkzeuge im Tab `tab` mit `end`: `tool = false`, was ihr Arbeitsbereich
+/// noch bekommen sollte, entfällt, und `tool-ended(end)` kommt in die `outbox` des Tabs –
+/// `cancelled` (Rückgängig, Tab-Wechsel) nur lesend, damit der Abbruch nichts hinterlässt.
+/// Zugestellt wird mit [`deliver`].
+pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) {
+    let ended = ws.plugins.document.canvas.take_tools(tab);
+    let Some(i) = ws.tab_index(tab) else {
+        return;
+    };
+    if ended.is_empty() {
+        return;
+    }
+    let mode = if matches!(end, ToolEnd::Cancelled) {
+        CanvasMode::ReadOnly
+    } else {
+        CanvasMode::Write
+    };
+    let outbox = &mut ws.tabs[i].state.canvas_ui.outbox;
+    outbox.retain(|(w, ..)| !ended.contains(w));
+    outbox.extend(
+        ended
+            .into_iter()
+            .map(|w| (w, CanvasEvent::ToolEnded(end), mode)),
+    );
+}
+
+fn is_running(ws: &Workspace, plugin: &str) -> bool {
+    ws.plugins
+        .host
+        .entries()
+        .iter()
+        .any(|e| e.id == plugin && e.state == EntryState::Running)
+}
+
+/// Stellt die `outbox` aller Tabs der Reihe nach zu ([`PluginHost::canvas_event`], im
+/// Oberflächen-Thread), nach dem Malen im selben Bild. Nach jedem Aufruf werden die `commit`s
+/// zu Schritten (ein `commit` = ein Schritt). Die Aufrufe des Plug-ins an die Fläche gehen
+/// dabei an den Tab des Ereignisses (nach einem Tab-Wechsel das Ende im alten Tab).
+///
+/// Scheitert ein Ereignis, während ein Werkzeug läuft (Fehler oder Ausfall des Plug-ins), endet
+/// das Werkzeug ohne Ergebnis: die übrigen Ereignisse dieses Arbeitsbereichs entfallen, und nur
+/// ein weiter laufendes Plug-in bekommt `tool-ended(cancelled)` (nur lesend). Die Meldung zum
+/// Fehler schreibt schon der Host; hier kommt keine zweite dazu.
+///
+/// [`PluginHost::canvas_event`]: planora_plugin_host::PluginHost::canvas_event
+pub fn deliver(ws: &mut Workspace) {
+    if ws.tabs.iter().all(|t| t.state.canvas_ui.outbox.is_empty()) {
+        return;
+    }
+    crate::plugin_document::publish(ws);
+    let shared = ws.plugins.document.canvas.clone();
+    let ids: Vec<u64> = ws.tabs.iter().map(|t| t.id).collect();
+    for tab in ids {
+        let Some(i) = ws.tab_index(tab) else {
+            continue;
+        };
+        let mut queue: VecDeque<_> = std::mem::take(&mut ws.tabs[i].state.canvas_ui.outbox).into();
+        while let Some((w, e, mode)) = queue.pop_front() {
+            let Some((plugin, workspace)) = name(w) else {
+                continue;
+            };
+            let was_end = matches!(e, CanvasEvent::ToolEnded(_));
+            shared.set_active_tab(tab);
+            let r = ws.plugins.host.canvas_event(&plugin, &workspace, e, mode);
+            shared.set_active_tab(ws.active_tab().id);
+            crate::plugin_document::apply_commits(ws);
+            if r.is_err() && shared.with_store(tab, w, |s| std::mem::replace(&mut s.tool, false)) {
+                queue.retain(|(o, ..)| *o != w);
+                if !was_end && is_running(ws, &plugin) {
+                    queue.push_front((
+                        w,
+                        CanvasEvent::ToolEnded(ToolEnd::Cancelled),
+                        CanvasMode::ReadOnly,
+                    ));
+                }
+            }
+        }
     }
 }

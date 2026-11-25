@@ -3,12 +3,16 @@
 //! in der Ansicht ([`CanvasDraw`] und [`CanvasTexture`] je Bild) mit einem Zwischenspeicher der
 //! entschlüsselten Bilder und die Auswahl über [`canvas_hit`].
 
+pub mod drag;
 pub mod index;
+pub mod input;
 pub mod mesh;
 pub mod paper;
 pub mod registry;
 pub mod select;
+pub mod snap;
 pub mod store;
+pub mod tool;
 pub mod xform;
 
 use crate::jobs::{Job, Poll};

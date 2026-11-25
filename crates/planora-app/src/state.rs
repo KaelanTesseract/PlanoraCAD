@@ -381,6 +381,9 @@ pub struct AppState {
     pub canvas_textures: crate::canvas::TextureCache,
     /// Auswählbare Leinwand unter dem Zeiger (nur für dieses Bild, Rahmen in der Ansicht).
     pub canvas_hover: Option<FeatureId>,
+    /// Die Zeichenflächen der Plug-ins in diesem Tab: Ansichten und Ereignisse fürs Plug-in
+    /// ([`crate::canvas::tool`]).
+    pub canvas_ui: crate::canvas::tool::CanvasUi,
     /// Verschieben, das der laufende Zug im Eigenschaftenfenster angelegt hat.
     drag_move: Option<FeatureId>,
     /// Prüfberichte der Netze, einmal je Netz berechnet (Plan P13).
@@ -987,6 +990,7 @@ impl AppState {
             canvas_preview: None,
             canvas_textures: crate::canvas::TextureCache::default(),
             canvas_hover: None,
+            canvas_ui: crate::canvas::tool::CanvasUi::default(),
             drag_move: None,
             mesh_reports: BTreeMap::new(),
             display_triangles: crate::mesh_body::DISPLAY_TRIANGLES,

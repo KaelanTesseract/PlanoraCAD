@@ -959,16 +959,50 @@ impl Guest for Faelle {
                 )
             }
             CanvasEvent::PointerMove(p) if FL_WERKZEUG.load(Ordering::Relaxed) == 2 => {
+                // Die Vorschau ist immer genau die eine Linie zum Zeiger.
+                canvas::clear_layer(ws, "vorschau")?;
                 let e = linie(werkzeug_start(), [p.pos.0, p.pos.1]);
                 canvas::upsert(ws, "vorschau", &bytes(&[e]))
             }
             CanvasEvent::ToolEnded(end) => {
                 FL_WERKZEUG.store(0, Ordering::Relaxed);
                 canvas::clear_layer(ws, "vorschau")?;
-                if end == ToolEnd::Cancelled {
+                let schreiben = if end == ToolEnd::Cancelled {
                     // Abgebrochen darf nichts übernommen werden: der Host lehnt ab.
-                    let _ = schreibversuch();
-                }
+                    schreibversuch()
+                } else {
+                    // Sonst darf das Plug-in sein Ergebnis schreiben; nur prüfen, nichts ändern.
+                    document::begin("probe").map_or_else(
+                        |e| e,
+                        |()| {
+                            document::rollback();
+                            "ok".to_string()
+                        },
+                    )
+                };
+                let grund = match end {
+                    ToolEnd::Escape => "escape",
+                    ToolEnd::Context => "context",
+                    ToolEnd::Switched => "switched",
+                    ToolEnd::Cancelled => "cancelled",
+                };
+                ui::message(
+                    Level::Info,
+                    &format!("flaeche werkzeug-ende {grund}, schreiben: {schreiben}"),
+                );
+                Ok(())
+            }
+            // Was das Programm ohne Werkzeug meldet: als Nachricht, damit Tests es sehen.
+            CanvasEvent::Escape => {
+                ui::message(Level::Info, "flaeche escape");
+                Ok(())
+            }
+            CanvasEvent::Context(_) => {
+                ui::message(Level::Info, "flaeche context");
+                Ok(())
+            }
+            CanvasEvent::SelectionChanged(ids) => {
+                ui::message(Level::Info, &format!("flaeche auswahl {ids:?}"));
                 Ok(())
             }
             _ => Ok(()),

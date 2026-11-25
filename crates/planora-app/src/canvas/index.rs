@@ -105,6 +105,8 @@ pub struct SpatialIndex {
     /// Texte mit Höhe in Bildschirmpunkten: ihre Ausdehnung hängt vom Maßstab ab und wird erst
     /// bei der Abfrage bestimmt (siehe [`SpatialIndex::screen_texts`]).
     screen_texts: Vec<u64>,
+    /// Der Stand des Speichers beim Bau (`CanvasStore::revision`); `None`: nie gebaut.
+    revision: Option<u64>,
 }
 
 impl SpatialIndex {
@@ -145,6 +147,7 @@ impl SpatialIndex {
             boxes,
             pad_mm,
             screen_texts,
+            revision: Some(store.revision),
         };
         let mut cells: HashMap<(i32, i32), Vec<u64>> = HashMap::new();
         for (id, b) in &idx.boxes {
@@ -208,6 +211,11 @@ impl SpatialIndex {
     /// Das Rechteck eines aufgenommenen Elements.
     pub fn bounds(&self, id: u64) -> Option<[[f64; 2]; 2]> {
         self.boxes.get(&id).copied()
+    }
+
+    /// Der Stand des Speichers, aus dem das Raster gebaut ist (neu bauen, wenn er sich ändert).
+    pub fn revision(&self) -> Option<u64> {
+        self.revision
     }
 
     pub fn len(&self) -> usize {

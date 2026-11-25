@@ -34,7 +34,7 @@ use planora_feature::{
 use planora_i18n::tr;
 use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Right;
-use planora_plugin_host::runtime::{DocumentEvent, Profile, Section, SketchInfo};
+use planora_plugin_host::runtime::{DocumentEvent, Profile, Section, SketchInfo, ToolEnd};
 use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -392,6 +392,10 @@ pub fn apply_commits(ws: &mut Workspace) {
 /// Führt einen Befehl eines Plug-ins aus (wie das Menü „Zusatzmodule“): vorher den aktiven Tab
 /// bereitlegen, danach die Schritte anlegen.
 pub fn run_command(ws: &mut Workspace, plugin: &str, command: &str) {
+    // Ein anderer Befehl beendet ein laufendes Werkzeug zuerst (Werkzeugwechsel wie in Fusion).
+    let tab = ws.active_tab().id;
+    crate::plugin_canvas::end_tools(ws, tab, ToolEnd::Switched);
+    crate::plugin_canvas::deliver(ws);
     publish(ws);
     ws.plugins.host.run_command(plugin, command);
     apply_commits(ws);
@@ -416,8 +420,9 @@ fn running(host: &PluginHost) -> Vec<String> {
 /// Ein Durchgang je Bild (vor und nach [`crate::plugins::Plugins::frame`]): Schritte anlegen,
 /// ausstehende Umstellungen nachholen, den aktiven Tab bereitlegen, Ereignisse zustellen
 /// (`opened`/`closed` und `switched` an alle laufenden Plug-ins, `changed-by-undo` an das
-/// betroffene, wenn es läuft), die Baumknoten des aktiven Tabs auffrischen und einen Wunsch
-/// „Daten entfernen …“ zur Rückfrage machen.
+/// betroffene, wenn es läuft; vorher endet ein laufendes Werkzeug der Zeichenfläche nach
+/// Rückgängig oder Tab-Wechsel mit `tool-ended(cancelled)`), die Baumknoten des aktiven Tabs
+/// auffrischen und einen Wunsch „Daten entfernen …“ zur Rückfrage machen.
 pub fn sync(ws: &mut Workspace) {
     apply_commits(ws);
     upgrade_pending(ws);
@@ -429,6 +434,20 @@ pub fn sync(ws: &mut Workspace) {
     if events.is_empty() && seen.is_some_and(|t| t != active) {
         events.push(DocumentEvent::Switched);
     }
+    // Rückgängig, Wiederholen und ein Tab-Wechsel beenden ein laufendes Werkzeug ohne Ergebnis,
+    // bevor `on-document` zugestellt wird.
+    if let Some(old) = seen.filter(|t| *t != active) {
+        crate::plugin_canvas::end_tools(ws, old, ToolEnd::Cancelled);
+    }
+    let jumped: Vec<u64> = ws
+        .tabs
+        .iter_mut()
+        .filter_map(|t| std::mem::take(&mut t.history_jumped).then_some(t.id))
+        .collect();
+    for tab in jumped {
+        crate::plugin_canvas::end_tools(ws, tab, ToolEnd::Cancelled);
+    }
+    crate::plugin_canvas::deliver(ws);
     if !events.is_empty() {
         // Öffnen, Schließen, Wechsel: die Plug-ins lesen das Dokument neu, ihr Baum auch.
         ws.plugins.document.tree.invalidate_tab(active);
