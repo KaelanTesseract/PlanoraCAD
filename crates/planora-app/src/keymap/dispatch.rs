@@ -11,7 +11,7 @@ use crate::state::AppState;
 pub fn current_area(state: &AppState) -> Area {
     if state.sketch_session.is_some() {
         Area::Sketch
-    } else if state.canvas_ui.active.is_some() {
+    } else if state.canvas_workspace().is_some() {
         Area::Canvas
     } else if matches!(state.drawing_ui.area, WorkArea::Drawing(_)) {
         Area::Drawing
@@ -52,7 +52,7 @@ pub fn pressed_if(
 /// Der Arbeitsbereich des Tabs als `"<plug-in>/<arbeitsbereich>"`, wenn eine Plug-in-Fläche die
 /// Arbeitsfläche ist (für Befehle je Arbeitsbereich, [`Keymap::plugin_chords`]).
 pub fn current_scope(state: &AppState) -> Option<String> {
-    let (plugin, workspace) = crate::canvas::registry::name(state.canvas_ui.active?)?;
+    let (plugin, workspace) = crate::canvas::registry::name(state.canvas_workspace()?)?;
     Some(format!("{plugin}/{workspace}"))
 }
 

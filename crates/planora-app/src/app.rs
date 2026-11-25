@@ -2692,7 +2692,7 @@ pub fn open_measure(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
     if matches!(
         tab.state.drawing_ui.area,
-        crate::drawing_state::WorkArea::Drawing(_)
+        crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
     ) || tab.measure_dialog.is_some()
     {
         return;
@@ -2711,7 +2711,7 @@ pub fn open_measure(ws: &mut Workspace) {
 pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     let drawing = matches!(
         ws.active_tab().state.drawing_ui.area,
-        crate::drawing_state::WorkArea::Drawing(_)
+        crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
     );
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::Measure);
     let source = icons::IconSource::Font(icons::Icon::Distance);
@@ -3328,13 +3328,29 @@ impl eframe::App for PlanoraApp {
         // Mausgesten der Ansichten aus der Tastenbelegung (siehe `keymap::mouse`).
         keymap::mouse::set_current(&ctx, &self.ws.keymap);
         self.ws.active_tab_mut().forget_pick_hint();
+        // Die Fläche eines Plug-in-Arbeitsbereichs: Speicher und Bilder kommen vom Plug-in.
+        let shared = self.ws.plugins.document.canvas.clone();
+        let tab_id = self.ws.active_tab().id;
+        let package_dir = self
+            .ws
+            .active_tab()
+            .state
+            .canvas_workspace()
+            .and_then(crate::canvas::registry::name)
+            .and_then(|(p, _)| crate::plugin_tree::package_dir(&self.ws.plugins.host, &p));
+        crate::canvas::view::set_package_dir(&ctx, package_dir);
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let state = &mut self.ws.active_tab_mut().state;
             match state.drawing_ui.area {
                 WorkArea::Model => viewport::show_in(ui, state, Some(free)),
                 WorkArea::Drawing(_) => drawing_view::show_with(ui, state, enabled),
+                WorkArea::Plugin(w) => {
+                    crate::canvas::view::show_in(ui, state, &shared, w, tab_id, enabled);
+                }
             }
         });
+        // Was die Fläche gemeldet hat, geht nach dem Malen an das Plug-in.
+        crate::plugin_canvas::deliver(&mut self.ws);
 
         // Die Felder (Tab-Leiste, Menü) können den aktiven Tab gewechselt haben; ab hier gilt der
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)

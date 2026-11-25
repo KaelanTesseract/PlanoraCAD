@@ -57,6 +57,9 @@ pub enum ShellMode {
     /// Zeichnung: Baum links wie im Modell, Werkzeugfeld unter dem oberen Feld, Ansichtsfeld
     /// rechts, Hinweisfeld unten.
     Drawing,
+    /// Arbeitsbereich eines Plug-ins (Plug-ins Etappe 3): Aufbau wie in der Zeichnung (Baum
+    /// links, Leiste des Plug-ins im Werkzeugfeld), die Fläche füllt das Fenster.
+    Canvas,
     /// Skizze: Werkzeugleiste links, Skizzenfeld rechts, Fußfeld unten.
     Sketch,
 }
@@ -214,7 +217,7 @@ pub fn layout_in_mode(
             r.history = Some(history);
             return r;
         }
-        ShellMode::Drawing => {
+        ShellMode::Drawing | ShellMode::Canvas => {
             let above = r.banner.map_or(r.top.bottom(), |b| b.bottom());
             // So breit wie zwischen den Spalten Platz ist (wie der Hinweis), mindestens 120.
             let side = r.left.width().max(r.right.width());
@@ -228,6 +231,10 @@ pub fn layout_in_mode(
             );
             r.free.min.y = r.free.min.y.max(tool.bottom() + GAP);
             r.tool = Some(tool);
+            // Die Fläche eines Plug-ins hat kein Feld rechts: sie reicht bis zum Rand.
+            if mode == ShellMode::Canvas {
+                r.free.max.x = (content.right() - SHELL_INSET).max(r.free.min.x);
+            }
             return r;
         }
         ShellMode::Sketch => {}

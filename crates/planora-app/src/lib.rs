@@ -121,6 +121,7 @@ pub mod update_dialog;
 pub mod update_install;
 pub mod versions_panel;
 pub mod viewport;
+pub mod workarea_switcher;
 pub mod workspace;
 pub mod zip_store;
 

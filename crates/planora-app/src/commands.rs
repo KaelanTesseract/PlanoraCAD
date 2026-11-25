@@ -185,7 +185,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
             if ws.active_tab().read_only
                 || matches!(
                     ws.active_tab().state.drawing_ui.area,
-                    crate::drawing_state::WorkArea::Drawing(_)
+                    crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
                 )
             {
                 return MenuRequest::None;
@@ -386,9 +386,9 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         // Tasten der Plug-in-Fläche (Bereich „Fläche“): wirken auf die Fläche des aktiven Tabs und
         // tun ohne eine (außerhalb eines Plug-in-Arbeitsbereichs) nichts.
         Action::CanvasToggleGridSnap | Action::CanvasFit => {
-            let ui = &mut ws.active_tab_mut().state.canvas_ui;
-            if let Some(w) = ui.active {
-                let view = ui.views.entry(w).or_default();
+            let state = &mut ws.active_tab_mut().state;
+            if let Some(w) = state.canvas_workspace() {
+                let view = state.canvas_ui.views.entry(w).or_default();
                 if a == Action::CanvasFit {
                     // Passt beim nächsten Bild ein (die Fläche kennt ihr Rechteck).
                     view.xform.fit_pending = true;
@@ -701,7 +701,7 @@ pub fn observe(ws: &mut Workspace) {
     if st.pending_pick.is_some()
         && matches!(
             st.drawing_ui.area,
-            crate::drawing_state::WorkArea::Drawing(_)
+            crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
         )
     {
         st.cancel_pending_pick();

@@ -123,6 +123,8 @@ pub fn mode_of(state: &AppState) -> ShellMode {
         crate::drawing_state::WorkArea::Drawing(_)
     ) {
         ShellMode::Drawing
+    } else if state.canvas_workspace().is_some() {
+        ShellMode::Canvas
     } else {
         ShellMode::Model
     }
@@ -494,7 +496,9 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
         let bottom_w = match stored(ctx, wanted_key) {
             // Das Hinweisfeld der Zeichnung nimmt die ganze Breite, die der Status ihm lässt,
             // mindestens aber [`DRAWING_HINT_MIN_W`].
-            _ if mode == ShellMode::Drawing => bottom_cap.max(DRAWING_HINT_MIN_W),
+            _ if matches!(mode, ShellMode::Drawing | ShellMode::Canvas) => {
+                bottom_cap.max(DRAWING_HINT_MIN_W)
+            }
             Some(wanted) => wanted
                 .min(bottom_cap)
                 .max(stored(ctx, min_key).unwrap_or(0.0)),
@@ -532,6 +536,9 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
         } else {
             left_field(ctx, &rects, app);
         }
+    }
+    if mode_before == ShellMode::Canvas {
+        canvas_tool_field(ctx, &rects, app);
     }
     if rects.strip.is_none() && rects.tool.is_none() {
         if undocked.right {
@@ -727,6 +734,7 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     let reveal = ctx.data(|d| d.get_temp::<(u64, usize)>(revealed_key())) != Some(shown);
     // Platz unter den Tabs für den Rollbalken: der untere Innenrand des Felds.
     let below_tabs = f32::from(frame.inner_margin.bottom);
+    let mut switch = None;
     field(ctx, top_id(), rects.top.min, frame, |ui| {
         ui.set_width(inner.x);
         ui.set_height(inner.y);
@@ -760,6 +768,16 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
             // zur Wunsch- und Mindestbreite des Felds (über `gap`; die Tabs rollen statt dessen).
             // Sie trennen Menü und Tabs selbst (kein Trennstrich).
             history_buttons(ui, &mut app.ws, dark);
+            // Umschalter der Arbeitsbereiche: nur, wenn ein Plug-in Arbeitsbereiche anbietet (und
+            // nicht in der Skizze: sie braucht die 3D-Ansicht).
+            let list = crate::plugin_canvas::running_workspaces(&app.ws);
+            if !list.is_empty() {
+                let free = no_prompt && app.ws.active_tab().state.sketch_session.is_none();
+                let state = &mut app.ws.active_tab_mut().state;
+                switch = ui
+                    .add_enabled_ui(free, |ui| crate::workarea_switcher::show(ui, state, &list))
+                    .inner;
+            }
             // Das Symbol „Neu“ steht fest rechts hinter der rollenden Tab-Leiste: es bleibt immer
             // sichtbar, die Leiste bekommt die übrige Breite.
             let spacing = ui.spacing().item_spacing.x;
@@ -830,6 +848,9 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
             }
         });
     });
+    if let Some(to) = switch {
+        crate::plugin_canvas::switch_area(&mut app.ws, to);
+    }
 }
 
 /// Feature-Baum (mit den Zeichnungen) in einer senkrechten ScrollArea über die ganze Höhe der
@@ -856,6 +877,36 @@ fn left_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
         });
         detach::with_state(ctx, |s| panel_dock_button(ui, Place::Tree, s, rects.left));
     });
+}
+
+/// Werkzeugfeld im Arbeitsbereich eines Plug-ins: die Leiste des Arbeitsbereichs. Ein Befehl läuft
+/// wie aus dem Menü des Plug-ins ([`crate::plugin_document::run_command`]).
+fn canvas_tool_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
+    let (Some(rect), Some(w)) = (rects.tool, app.ws.active_tab().state.canvas_workspace()) else {
+        return;
+    };
+    let Some((plugin, workspace)) = crate::canvas::registry::name(w) else {
+        return;
+    };
+    let Some(space) = app
+        .ws
+        .plugins
+        .host
+        .workspaces()
+        .into_iter()
+        .find(|s| s.plugin == plugin && s.id == workspace)
+    else {
+        return;
+    };
+    let cmds = app.ws.plugins.host.commands();
+    let tab = app.ws.active_tab();
+    let (dark, enabled) = (tab.state.dark, !tab.read_only);
+    let prompt = app.ws.prompt.is_some();
+    if let Some(command) =
+        crate::canvas::toolbar::field(ctx, rect, dark, &space, &cmds, enabled && !prompt)
+    {
+        crate::plugin_document::run_command(&mut app.ws, &plugin, &command);
+    }
 }
 
 /// Der Baum im eigenen Fenster (abgedockt), sonst wie [`left_field`]; das Fenster ist nicht
@@ -1275,6 +1326,13 @@ fn message_color(state: &AppState, p: &theme::Palette) -> egui::Color32 {
 /// (mit Hinweis bei ungenauem Netz in der Warnfarbe, sonst text_secondary).
 fn status_line(state: &AppState, dark: bool) -> (String, egui::Color32) {
     let p = theme::palette(dark);
+    // Über der Fläche eines Plug-ins: Koordinaten und Hinweis am Zeiger.
+    if state.message.is_none()
+        && state.canvas_workspace().is_some()
+        && let Some(t) = &state.canvas_ui.status
+    {
+        return (t.clone(), p.text_secondary);
+    }
     // Ein Wahlmodus ohne Fenster sagt, was zu wählen ist (vor anderen Hinweisen).
     if state.message.is_none() && state.pending_pick.is_some() {
         return (tr!("state-pick-sketch-plane"), p.text_secondary);

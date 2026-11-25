@@ -1025,6 +1025,18 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
     let before = open_prompts(state);
     theme::section_header(ui, &tr!("tree-header"), theme::HEADER_H);
     ui.add_space(theme::SPACE_1);
+    // Im Arbeitsbereich eines Plug-ins zeigt das Feld nur dessen Baum (`plugin_nodes` enthält
+    // dann die Knoten des Arbeitsbereichs).
+    if state.canvas_workspace().is_some() {
+        let mut action = None;
+        indented(ui, |ui| {
+            ui.add_enabled_ui(!read_only, |ui| plugin_rows(ui, state, &mut action));
+        });
+        if let Some(a) = action {
+            run(state, a);
+        }
+        return;
+    }
     let name = state.document_name.clone();
     document_row(ui, &name);
     let mut action = None;
@@ -2083,6 +2095,7 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
         let request = |event| {
             Action::PluginTree(crate::plugin_tree::TreeRequest {
                 plugin: node.plugin.clone(),
+                workspace: node.workspace.clone(),
                 node: id.clone(),
                 event,
             })

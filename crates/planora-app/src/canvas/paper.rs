@@ -93,6 +93,25 @@ pub fn paint_crosshair(p: &Painter, rect: Rect, at: Pos2, col: Color32) {
 /// Striche des waagerechten Lineals: Lage in Pixeln und bei großen Strichen die Beschriftung
 /// (Wert mit Einheit). Die Schritte sind 1/2/5·10ᵏ der Anzeigeeinheit.
 pub fn ruler_ticks(x: &CanvasXform, rect: Rect, unit: DisplayUnit) -> Vec<(f32, Option<String>)> {
+    ticks(x, rect, unit, false)
+}
+
+/// Striche des senkrechten Lineals (gleiche Schritte wie [`ruler_ticks`]): Lage in Pixeln (y) und
+/// bei großen Strichen die Beschriftung.
+pub fn ruler_ticks_vertical(
+    x: &CanvasXform,
+    rect: Rect,
+    unit: DisplayUnit,
+) -> Vec<(f32, Option<String>)> {
+    ticks(x, rect, unit, true)
+}
+
+fn ticks(
+    x: &CanvasXform,
+    rect: Rect,
+    unit: DisplayUnit,
+    vertical: bool,
+) -> Vec<(f32, Option<String>)> {
     let u = unit.mm_per_unit();
     let px_per_unit = x.px_per_mm as f64 * u;
     let major = step_at_least(px_per_unit, RULER_MAJOR_PX);
@@ -108,8 +127,18 @@ pub fn ruler_ticks(x: &CanvasXform, rect: Rect, unit: DisplayUnit) -> Vec<(f32, 
     } else {
         (-major.log10()).ceil().max(0.0) as usize
     };
-    let a = x.to_world(rect, rect.left_top())[0] / u;
-    let b = x.to_world(rect, rect.right_top())[0] / u;
+    // Waagerecht läuft die Welt von links nach rechts, senkrecht von unten nach oben.
+    let (a, b) = if vertical {
+        (
+            x.to_world(rect, rect.left_bottom())[1] / u,
+            x.to_world(rect, rect.left_top())[1] / u,
+        )
+    } else {
+        (
+            x.to_world(rect, rect.left_top())[0] / u,
+            x.to_world(rect, rect.right_top())[0] / u,
+        )
+    };
     let (i0, i1) = ((a / minor).ceil() as i64, (b / minor).floor() as i64);
     let mut out = Vec::new();
     if i1 < i0 || i1 - i0 > RULER_MAX_TICKS {
@@ -117,7 +146,11 @@ pub fn ruler_ticks(x: &CanvasXform, rect: Rect, unit: DisplayUnit) -> Vec<(f32, 
     }
     for i in i0..=i1 {
         let value = i as f64 * minor;
-        let px = x.to_screen(rect, [value * u, 0.0]).x;
+        let px = if vertical {
+            x.to_screen(rect, [0.0, value * u]).y
+        } else {
+            x.to_screen(rect, [value * u, 0.0]).x
+        };
         let label =
             (i % ratio == 0).then(|| format!("{} {}", fmt_num(value, decimals), unit.symbol()));
         out.push((px, label));

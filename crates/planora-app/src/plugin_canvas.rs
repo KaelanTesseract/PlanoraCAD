@@ -16,6 +16,7 @@
 
 use crate::canvas::registry::{WsRef, intern, name};
 use crate::canvas::store::{CanvasError, CanvasStore, LayerColor, LayerInfo};
+use crate::drawing_state::WorkArea;
 use crate::msg::Msg;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
@@ -226,6 +227,81 @@ pub fn switch_tools(ws: &mut Workspace) {
     let tab = ws.active_tab().id;
     end_tools(ws, tab, ToolEnd::Switched);
     deliver(ws);
+}
+
+/// Die Arbeitsbereiche der laufenden Plug-ins als (Griff, Beschriftung) in der Reihenfolge des
+/// Hosts ([`planora_plugin_host::PluginHost::workspaces`]).
+pub fn running_workspaces(ws: &Workspace) -> Vec<(WsRef, String)> {
+    ws.plugins
+        .host
+        .workspaces()
+        .into_iter()
+        .map(|w| (intern(&w.plugin, &w.id), w.label))
+        .collect()
+}
+
+/// Wechselt den Arbeitsbereich des aktiven Tabs auf `to`: ein laufendes Werkzeug endet mit
+/// `tool-ended(switched)`, der alte Plug-in-Arbeitsbereich bekommt `workspace-deactivated`, der
+/// neue `workspace-activated` (zugestellt wie die übrigen Ereignisse der Fläche). Eine Zeichnung
+/// in `to` wird mit [`crate::drawing_state::DrawingUi::show_drawing`] gezeigt.
+pub fn switch_area(ws: &mut Workspace, to: WorkArea) {
+    let tab = ws.active_tab().id;
+    if ws.active_tab().state.drawing_ui.area == to {
+        return;
+    }
+    end_tools(ws, tab, ToolEnd::Switched);
+    let ui = &mut ws.active_tab_mut().state.drawing_ui;
+    match to {
+        WorkArea::Drawing(id) => ui.show_drawing(id),
+        other => ui.area = other,
+    }
+    announce(ws);
+    deliver(ws);
+}
+
+/// Meldet in jedem Tab, dessen Plug-in-Arbeitsbereich sich gegen die letzte Meldung geändert hat,
+/// `workspace-deactivated` (alt) und `workspace-activated` (neu), wenn der Arbeitsbereich noch
+/// läuft.
+fn announce(ws: &mut Workspace) {
+    let alive: Vec<WsRef> = running_workspaces(ws).into_iter().map(|(w, _)| w).collect();
+    for t in &mut ws.tabs {
+        let now = match t.state.drawing_ui.area {
+            WorkArea::Plugin(w) => Some(w),
+            _ => None,
+        };
+        let ui = &mut t.state.canvas_ui;
+        if ui.announced == now {
+            continue;
+        }
+        if let Some(old) = ui.announced.filter(|o| alive.contains(o)) {
+            ui.outbox
+                .push((old, CanvasEvent::WorkspaceDeactivated, CanvasMode::Write));
+        }
+        if let Some(new) = now.filter(|n| alive.contains(n)) {
+            ui.outbox
+                .push((new, CanvasEvent::WorkspaceActivated, CanvasMode::Write));
+        }
+        ui.announced = now;
+    }
+}
+
+/// Je Bild: Ein Arbeitsbereich, den es nicht mehr gibt (Plug-in fehlt, ist abgeschaltet oder
+/// ausgefallen), fällt in jedem Tab auf „Konstruktion“ zurück (Meldung `plugin-workspace-gone`);
+/// danach gehen `workspace-activated` und `workspace-deactivated` an die Plug-ins, wenn der
+/// Bereich auf anderem Weg gewechselt wurde (etwa durch eine Zeichnung im Baum). Zugestellt
+/// wird mit [`deliver`].
+pub fn sync_areas(ws: &mut Workspace) {
+    let alive: Vec<WsRef> = running_workspaces(ws).into_iter().map(|(w, _)| w).collect();
+    for t in &mut ws.tabs {
+        if let WorkArea::Plugin(w) = t.state.drawing_ui.area
+            && !alive.contains(&w)
+        {
+            t.state.drawing_ui.area = WorkArea::Model;
+            let name = name(w).map_or_else(String::new, |(_, ws_id)| ws_id);
+            t.state.message = Some(tr!("plugin-workspace-gone", name = name));
+        }
+    }
+    announce(ws);
 }
 
 fn is_running(ws: &Workspace, plugin: &str) -> bool {

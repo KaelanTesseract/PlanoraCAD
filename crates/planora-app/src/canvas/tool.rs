@@ -43,6 +43,12 @@ pub struct CanvasUi {
     /// (bis Task 12 den Bereich setzt, setzen ihn Tests); bestimmt Bereich und Arbeitsbereich der
     /// Tastenbelegung ([`crate::keymap::dispatch::current_area`]).
     pub active: Option<WsRef>,
+    /// Der Arbeitsbereich, dem zuletzt `workspace-activated` gemeldet wurde
+    /// ([`crate::plugin_canvas::sync_areas`]).
+    pub announced: Option<WsRef>,
+    /// Text für die Statuszeile (Koordinaten, Hinweis am Zeiger), solange der Zeiger über der
+    /// Fläche steht ([`super::view`]).
+    pub status: Option<String>,
 }
 
 /// Die Ansicht einer Fläche im Tab.

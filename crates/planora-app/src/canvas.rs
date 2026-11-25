@@ -13,6 +13,8 @@ pub mod select;
 pub mod snap;
 pub mod store;
 pub mod tool;
+pub mod toolbar;
+pub mod view;
 pub mod xform;
 
 use crate::jobs::{Job, Poll};

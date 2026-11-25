@@ -2,7 +2,7 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use planora_app::canvas::paper::{
-    coords_text, grid_step, paint_crosshair, paint_grid, ruler_ticks,
+    coords_text, grid_step, paint_crosshair, paint_grid, ruler_ticks, ruler_ticks_vertical,
 };
 use planora_app::canvas::xform::{CanvasXform, input};
 use planora_app::keymap::{Keymap, mouse};
@@ -95,6 +95,41 @@ fn ruler_follows_unit() {
             .any(|s| s.contains("mm"))
     );
     assert!(t.iter().any(|(_, s)| s.is_none()));
+}
+
+/// Das senkrechte Lineal nutzt dieselben Schritte wie das waagerechte, läuft aber nach oben.
+#[test]
+fn vertical_ruler_uses_the_same_steps() {
+    let x = xf();
+    let h = ruler_ticks(&x, rect(), DisplayUnit::Millimeter);
+    let v = ruler_ticks_vertical(&x, rect(), DisplayUnit::Millimeter);
+    let labels = |t: &[(f32, Option<String>)]| -> Vec<String> {
+        t.iter().filter_map(|(_, s)| s.clone()).collect()
+    };
+    assert!(!v.is_empty());
+    // Maßstab 2 px/mm, Mitte (10, 5): Beschriftungen stehen auf der y-Achse nach oben größer.
+    let big: Vec<(f32, String)> = v
+        .iter()
+        .filter_map(|(p, s)| s.clone().map(|s| (*p, s)))
+        .collect();
+    assert!(big.windows(2).all(|w| w[0].0 > w[1].0), "{big:?}");
+    // Der Strich bei y = 0 mm liegt 5 mm (10 px) unter der Mitte der Fläche.
+    let null = v.iter().find(|(_, s)| s.as_deref() == Some("0 mm"));
+    assert!(
+        null.is_some_and(|(p, _)| (*p - 160.0).abs() < 1e-3),
+        "{v:?}"
+    );
+    // Gleiche Schrittweite: der Abstand der Beschriftungen in Pixeln stimmt überein.
+    let gap = |t: &[(f32, Option<String>)]| {
+        let p: Vec<f32> = t
+            .iter()
+            .filter(|(_, s)| s.is_some())
+            .map(|(p, _)| *p)
+            .collect();
+        (p[1] - p[0]).abs()
+    };
+    assert!((gap(&h) - gap(&v)).abs() < 1e-3);
+    assert!(!labels(&v).is_empty());
 }
 
 #[test]

@@ -425,6 +425,7 @@ fn running(host: &PluginHost) -> Vec<String> {
 /// auffrischen und einen Wunsch „Daten entfernen …“ zur Rückfrage machen.
 pub fn sync(ws: &mut Workspace) {
     apply_commits(ws);
+    crate::plugin_canvas::sync_areas(ws);
     upgrade_pending(ws);
     publish(ws);
     let active = ws.active_tab().id;
@@ -566,6 +567,8 @@ pub struct NodeCommand {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginTreeNode {
     pub plugin: String,
+    /// Der Arbeitsbereich, zu dessen Baum der Knoten gehört (`None`: Baum im Modellbrowser).
+    pub workspace: Option<String>,
     /// Beschriftung der Zeile (bei einem fehlenden Plug-in „{id} (nicht installiert)“, bei
     /// beschädigten Daten „{Name} (Daten beschädigt)“).
     pub label: String,

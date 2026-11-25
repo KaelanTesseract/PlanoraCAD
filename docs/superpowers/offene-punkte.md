@@ -3638,3 +3638,14 @@ Später:
 - Testlücken: Zoll und Klammerwerte, Fläche in Klammern, negative Winkel, Bogen ohne Vollkreis, Kreis mit Loch, Kegelrichtung, Körperfilter, Tooltip, Strg/Umschalt im Fenster, Abbruch in der Schleife, Skizze beenden bei offenem Messen, nur ebene Skizze getestet; Klemmtest ohne Mutationsprobe; Perf-Test prüft 480 statt 490 Flächen; Warm-Test prüft den Speicher nicht.
 - Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenliste in config.rs und measure_format.rs, `value_text`-Zweige; `axis_color` ohne Doku.
 - `addins_window::install_button_starts_link_install` war einmal rot, dann grün (zeitabhängig, vorbestehend).
+
+## Plug-ins Etappe 3, Task 12: Arbeitsbereich im Programm (2026-11-26, Zweig feature/plugins-etappe-3)
+
+Abweichungen von der Spec und Reste:
+- `WorkArea::Plugin(WsRef)` statt `Plugin { plugin, workspace }` (Spec, Abschnitt Umschalter): `WsRef` ist ein Index in die Namenstabelle der Sitzung (`canvas::registry`), weil `WorkArea` `Copy` bleibt und an vielen Stellen verglichen und kopiert wird. Die Namen kommen über `registry::name`; das Verhalten ist gleich.
+- Der Umschalter („Konstruktion“, „Zeichnung“, Arbeitsbereiche der Plug-ins) steht im oberen Feld nur, wenn mindestens ein Plug-in einen Arbeitsbereich anbietet; ohne bleibt das Feld unverändert. Fusion zeigt ihn immer; ein dauerhafter Umschalter bräuchte neue Breiten im oberen Feld und einen Eintrag „Zeichnung“ mit eigener Auswahl.
+- Symbole: die Knöpfe der Leiste und der Umschalter zeigen das allgemeine Dateisymbol; `PluginCommand` und `PluginWorkspace.icon` werden noch nicht zu Dateien aufgelöst (der Host liefert für Befehle kein Symbol).
+- Die Aufklappliste einer Gruppe nutzt das Phosphor-Symbol des Pfadtrenners statt ▾ (die Schriften der App haben das Zeichen nicht).
+- Der Baum im Arbeitsbereich trägt die Überschrift „Browser“ wie im Modell, nicht den Namen des Arbeitsbereichs; er ruft `workspace-tree` nur für den gezeigten Arbeitsbereich ab (Zwischenspeicher je Tab, Plug-in und Arbeitsbereich).
+- Modellbefehle mit eigener Wahl in der Ansicht („Skizze erstellen“, „Messen“) sind im Plug-in-Arbeitsbereich wie in der Zeichnung gesperrt; „Skizze erstellen“ per Menü kehrt nie in den Arbeitsbereich zurück (eine offene Skizze braucht die 3D-Ansicht und setzt den Bereich auf „Konstruktion“).
+- `workspace-activated` kommt nur beim Wechsel des Bereichs, nicht beim Wechsel des Tabs (der meldet `switched`); die Fläche zeigt bis dahin den letzten Stand dieses Tabs.
