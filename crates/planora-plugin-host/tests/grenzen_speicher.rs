@@ -191,6 +191,13 @@ fn huge_tree_is_refused_before_copy() {
     let mut r = Ok(vec![]);
     let s = spitze(|| r = inst.tree());
     assert!(r.is_err() && s < REST, "{s}");
+    // Ein Ausfall, dessen Grund die Grenze nennt (16 MiB, Teil des Vertrags).
+    let erwartet = planora_i18n::tr!("plugin-tree-too-large-bytes", max = "16");
+    assert!(
+        matches!(&r, Err(PluginError::Trap(t)) if *t == erwartet),
+        "{r:?}"
+    );
+    assert!(erwartet.contains("16 MiB"), "{erwartet}");
 }
 
 #[test]
@@ -201,6 +208,13 @@ fn huge_error_text_is_refused_before_copy() {
     let mut r = Ok(());
     let s = spitze(|| r = inst.run_command("riesenfehler"));
     assert!(r.is_err() && s < REST, "{s}");
+    // Ein Ausfall, dessen Grund die Grenze nennt (1 MiB, Teil des Vertrags).
+    let erwartet = planora_i18n::tr!("plugin-error-text-too-large", max = "1");
+    assert!(
+        matches!(&r, Err(PluginError::Trap(t)) if *t == erwartet),
+        "{r:?}"
+    );
+    assert!(erwartet.contains("1 MiB"), "{erwartet}");
 }
 
 #[test]

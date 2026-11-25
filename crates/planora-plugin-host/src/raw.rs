@@ -547,6 +547,30 @@ pub fn lift_filters<S: AsContextMut>(
 /// Anzahl und Längen im Einzelnen prüft der Host danach auf dem fertigen Wert.
 pub struct Begrenzt<T, const B: usize>(pub T);
 
+/// Das Heben eines [`Begrenzt`] hat seine Grenze (Bytes) überschritten. Der Aufrufer macht daraus
+/// den Grund des Ausfalls, der die Grenze nennt.
+#[derive(Debug)]
+pub struct Zuviel(pub usize);
+
+impl std::fmt::Display for Zuviel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "more than {} bytes from the plug-in", self.0)
+    }
+}
+
+impl std::error::Error for Zuviel {}
+
+/// Macht aus dem erschöpften Brennstoff [`Zuviel`]; andere Fehler (ungültige Daten) bleiben.
+/// wasmtime gibt den Fehler nur als privaten Typ heraus, erkannt wird er an seinem Text (der Test
+/// `huge_tree_is_refused_before_copy` merkt, wenn er sich ändert).
+fn zuviel<const B: usize>(e: wasmtime::Error) -> wasmtime::Error {
+    if format!("{e:#}").contains("fuel allocated for hostcalls has been exhausted") {
+        wasmtime::Error::new(Zuviel(B))
+    } else {
+        e
+    }
+}
+
 impl<T, const B: usize> Begrenzt<T, B> {
     /// Verbraucht alles bis auf `B` (der Hebevorgang hat gerade erst begonnen).
     fn vorab(cx: &mut LiftContext<'_>) -> wasmtime::Result<()> {
@@ -573,7 +597,9 @@ unsafe impl<T: Lift, const B: usize> Lift for Begrenzt<T, B> {
         src: &Self::Lower,
     ) -> wasmtime::Result<Self> {
         Self::vorab(cx)?;
-        T::linear_lift_from_flat(cx, ty, src).map(Begrenzt)
+        T::linear_lift_from_flat(cx, ty, src)
+            .map(Begrenzt)
+            .map_err(zuviel::<B>)
     }
 
     fn linear_lift_from_memory(
@@ -582,7 +608,9 @@ unsafe impl<T: Lift, const B: usize> Lift for Begrenzt<T, B> {
         bytes: &[u8],
     ) -> wasmtime::Result<Self> {
         Self::vorab(cx)?;
-        T::linear_lift_from_memory(cx, ty, bytes).map(Begrenzt)
+        T::linear_lift_from_memory(cx, ty, bytes)
+            .map(Begrenzt)
+            .map_err(zuviel::<B>)
     }
 }
 

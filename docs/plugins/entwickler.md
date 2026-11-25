@@ -279,7 +279,7 @@ fn tree() -> Vec<TreeNode> {
   - `select`: Klick auf die Zeile (darf nur lesen).
   - `set-visible(bool)`: Klick auf das Auge. Das Plug-in merkt sich den Zustand und liefert ihn beim nächsten `tree()` in `visible`.
   - `command(id)`: Befehl aus dem Rechtsklick. Angeboten werden nur Befehle aus `commands`, die das Plug-in in `init` angemeldet hat (Beschriftung aus der Anmeldung). Das Plug-in bekommt **nicht** `run-command`, sondern `on-tree(node, command(id))` und weiß so, an welchem Knoten der Befehl gewählt wurde; Transaktionen gehen hier wie in `run-command`.
-- Grenzen: höchstens 10 000 Knoten, Tiefe 32, Texte (Kennung, Beschriftung, Symbol, Befehl) je 256 Bytes, 32 Befehle je Knoten, Kennungen nicht leer und eindeutig. Ein Baum über den Grenzen wird abgelehnt (keine Knoten).
+- Grenzen: höchstens 10 000 Knoten, Tiefe 32, Texte (Kennung, Beschriftung, Symbol, Befehl) je 256 Bytes, 32 Befehle je Knoten, Kennungen nicht leer und eindeutig. Ein Baum über den Grenzen wird abgelehnt (keine Knoten). Zusammen höchstens 16 MiB (Texte plus Verwaltung im Programm, etwa 128 Bytes je Knoten und 24 je Befehl); einen größeren Baum hebt das Programm gar nicht, es hält das Plug-in an (Ausfall „Der Baum ist größer als 16 MiB“).
 - Ein ausgefallenes oder ausgeschaltetes Plug-in hat keine Wurzel.
 
 ## Dialogbausteine
@@ -392,13 +392,14 @@ Ein Recht muss in der `plugin.toml` stehen und wird dann vom Nutzer erteilt:
 | Ausgabe (stdout/stderr), die zwischen zwei Aufrufen gemerkt wird | 64 KiB |
 | Warteschlange je Plug-in | 1024 Einträge, Ereignisse (Meldungen, Dialoge, Anfragen) zusammen höchstens 8 MiB; darüber wird verworfen (mit einem Hinweis im Protokoll) |
 | Meldung oder Protokolleintrag | 4 KiB, länger wird mit „…“ gekürzt |
-| Dialog (`open-dialog`) | 200 Felder, 1 KiB je Zeichenkette, 200 Einträge je Liste, Tabelle 10 000 Zeilen × 32 Spalten |
+| Dialog (`open-dialog`) | 200 Felder, 1 KiB je Zeichenkette, 200 Einträge je Liste, Tabelle 10 000 Zeilen × 32 Spalten, zusammen 16 MiB |
 | Befehle aus `init` | höchstens 100, jede Zeichenkette höchstens 256 Bytes; sonst startet das Plug-in nicht |
 | Abschnitt im Dokument | 64 MiB je Plug-in, 512 MiB alle zusammen |
 | `files.read/write`, `folder.read/write` | 64 MiB je Aufruf |
 | `folder.list` | 10 000 Einträge |
 | Datei-Griffe | 1024 je Instanz |
-| Baum (`tree`) | 10 000 Knoten, Tiefe 32, 256 Bytes je Text, 32 Befehle je Knoten |
+| Baum (`tree`, `workspace-tree`) | 10 000 Knoten, Tiefe 32, 256 Bytes je Text, 32 Befehle je Knoten; zusammen 16 MiB, darüber Ausfall |
+| Fehlertext eines Exports (`result<_, string>`) | 1 MiB, darüber Ausfall; angezeigt gekürzt auf 4 KiB |
 | `model.profiles` | 1 000 000 Punkte bzw. geschätzt 64 MiB je Aufruf |
 | Gleichzeitige Netzanfragen (`net.get`) | 4; weitere bekommen sofort `failed` |
 | Ressourcen (WASI-Streams, Wartezeiten) | höchstens 4096 gleichzeitig |

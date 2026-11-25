@@ -160,6 +160,11 @@ world plugin {
   import document; import files; import folder; import model; import canvas;
   use types.{host-info, registration, dialog-event, request-id, request-result};
   use types.{document-event, tree-node, tree-event, canvas-event};
+  // Grenzen der Ergebnisse (0.3, gelten auch für 0.2-Plug-ins): ein Fehlertext (`string` in
+  // `result<_, string>`) höchstens 1 MiB, angezeigt gekürzt auf 4 KiB; ein Baum (`tree`,
+  // `workspace-tree`) zusammen höchstens 16 MiB (Texte plus Verwaltung im Programm, etwa
+  // 128 Bytes je Knoten und 24 je Befehl). Darüber hebt das Programm das Ergebnis nicht und hält
+  // das Plug-in an (ein Ausfall).
   export init: func(info: host-info) -> result<registration, string>;
   export run-command: func(id: string) -> result<_, string>;
   export handle-dialog: func(id: string, event: dialog-event) -> result<_, string>;

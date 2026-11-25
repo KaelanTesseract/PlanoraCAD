@@ -1568,8 +1568,10 @@ impl PluginHost {
 
     /// Der Baum des Plug-ins (`tree`, Frist: Oberfläche), geprüft ([`services::MAX_TREE_NODES`]
     /// und die übrigen Grenzen). Ein Baum über den Grenzen ist ein Fehler des Plug-ins
-    /// ([`PluginError::Plugin`], dazu ein Protokolleintrag), kein Ausfall; nur einer über
-    /// [`services::MAX_TREE_BYTES`] wird gar nicht gehoben (ein Ausfall).
+    /// ([`PluginError::Plugin`], dazu ein Protokolleintrag), kein Ausfall. Ausnahme ist die
+    /// Gesamtgrenze [`services::MAX_TREE_BYTES`] (16 MiB, Teil des Vertrags): einen größeren Baum
+    /// hebt das Programm gar nicht; das ist ein Ausfall mit dem Grund „Der Baum ist größer als
+    /// 16 MiB“.
     pub fn tree(&mut self, id: &str) -> Result<Vec<TreeNode>, PluginError> {
         let Some(i) = self.running(id) else {
             return Err(PluginError::Load(tr!("plugin-not-running")));

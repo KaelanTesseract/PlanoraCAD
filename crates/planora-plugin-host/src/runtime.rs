@@ -1043,6 +1043,34 @@ impl Engine {
     }
 }
 
+/// Was ein Export zurückgibt (für den Grund, wenn sein Ergebnis über der Grenze liegt).
+#[derive(Clone, Copy)]
+enum Ergebnis {
+    Anmeldung,
+    Fehlertext,
+    Abschnitt,
+    Baum,
+}
+
+/// Macht aus einem Ergebnis über seiner Grenze ([`raw::Zuviel`]) den Grund des Ausfalls, der die
+/// Grenze nennt (etwa „Der Baum ist größer als 16 MiB.“); andere Fehler bleiben.
+fn zu_gross(was: Ergebnis) -> impl FnOnce(wasmtime::Error) -> wasmtime::Error {
+    move |e| {
+        let Some(raw::Zuviel(bytes)) = e.downcast_ref::<raw::Zuviel>() else {
+            return e;
+        };
+        let max = (bytes >> 20).max(1).to_string();
+        let text = match was {
+            Ergebnis::Baum => tr!("plugin-tree-too-large-bytes", max = max),
+            Ergebnis::Fehlertext => tr!("plugin-error-text-too-large", max = max),
+            Ergebnis::Anmeldung | Ergebnis::Abschnitt => {
+                tr!("plugin-result-too-large", max = max)
+            }
+        };
+        format_err!("{text}")
+    }
+}
+
 /// Ein Fehler des Plug-ins (Text aus `result<_, string>`), gekürzt auf [`MAX_TEXT`].
 fn fehler(text: String) -> PluginError {
     PluginError::Plugin(raw::clip_to(&text, MAX_TEXT))
@@ -1316,7 +1344,9 @@ impl Instance {
                     (&p2::types::HostInfo,),
                     (Begrenzt<Result<p2::types::Registration, String>, INIT_BYTES>,),
                 >(&mut *s, "init")?;
-                let (Begrenzt(r),) = f.call(&mut *s, (&info,))?;
+                let (Begrenzt(r),) = f
+                    .call(&mut *s, (&info,))
+                    .map_err(zu_gross(Ergebnis::Anmeldung))?;
                 Ok(r.map(Into::into))
             }
             Welt::V3(_) => {
@@ -1324,7 +1354,9 @@ impl Instance {
                     (&HostInfo,),
                     (Begrenzt<Result<Registration, String>, INIT_BYTES>,),
                 >(&mut *s, "init")?;
-                let (Begrenzt(r),) = f.call(&mut *s, (&info,))?;
+                let (Begrenzt(r),) = f
+                    .call(&mut *s, (&info,))
+                    .map_err(zu_gross(Ergebnis::Anmeldung))?;
                 Ok(r)
             }
         })?
@@ -1339,7 +1371,9 @@ impl Instance {
                 &mut *s,
                 "run-command",
             )?;
-            let (Begrenzt(r),) = f.call(&mut *s, (id,))?;
+            let (Begrenzt(r),) = f
+                .call(&mut *s, (id,))
+                .map_err(zu_gross(Ergebnis::Fehlertext))?;
             Ok(r)
         })?
         .map_err(fehler)
@@ -1356,14 +1390,16 @@ impl Instance {
                         (&str, &p2::types::DialogEvent),
                         (Begrenzt<Result<(), String>, ERROR_BYTES>,),
                     >(&mut *s, "handle-dialog")?
-                    .call(&mut *s, (id, &ev))?
+                    .call(&mut *s, (id, &ev))
+                    .map_err(zu_gross(Ergebnis::Fehlertext))?
                 }
                 Welt::V3(_) => inst
                     .get_typed_func::<
                         (&str, &DialogEvent),
                         (Begrenzt<Result<(), String>, ERROR_BYTES>,),
                     >(&mut *s, "handle-dialog")?
-                    .call(&mut *s, (id, &ev))?,
+                    .call(&mut *s, (id, &ev))
+                    .map_err(zu_gross(Ergebnis::Fehlertext))?,
             };
             Ok(r)
         })?
@@ -1398,7 +1434,9 @@ impl Instance {
                 (u32, &[u8]),
                 (Begrenzt<Result<Vec<u8>, String>, UPGRADE_BYTES>,),
             >(&mut *s, "section-upgrade")?;
-            let (Begrenzt(r),) = f.call(&mut *s, (old_schema, bytes))?;
+            let (Begrenzt(r),) = f
+                .call(&mut *s, (old_schema, bytes))
+                .map_err(zu_gross(Ergebnis::Abschnitt))?;
             Ok(r)
         })?
         .map_err(fehler)
@@ -1412,7 +1450,7 @@ impl Instance {
             let f = inst.get_typed_func::<(), (Begrenzt<Vec<TreeNode>, MAX_TREE_BYTES>,)>(
                 &mut *s, "tree",
             )?;
-            let (Begrenzt(nodes),) = f.call(&mut *s, ())?;
+            let (Begrenzt(nodes),) = f.call(&mut *s, ()).map_err(zu_gross(Ergebnis::Baum))?;
             Ok(nodes)
         })
     }
@@ -1444,7 +1482,9 @@ impl Instance {
                     (&str, &CanvasEvent),
                     (Begrenzt<Result<(), String>, ERROR_BYTES>,),
                 >(&mut *s, "on-canvas")?;
-                let (Begrenzt(r),) = f.call(&mut *s, (workspace, e))?;
+                let (Begrenzt(r),) = f
+                    .call(&mut *s, (workspace, e))
+                    .map_err(zu_gross(Ergebnis::Fehlertext))?;
                 Ok(r)
             }
         })?
@@ -1463,7 +1503,9 @@ impl Instance {
                         &mut *s,
                         "workspace-tree",
                     )?;
-                let (Begrenzt(nodes),) = f.call(&mut *s, (workspace,))?;
+                let (Begrenzt(nodes),) = f
+                    .call(&mut *s, (workspace,))
+                    .map_err(zu_gross(Ergebnis::Baum))?;
                 Ok(nodes)
             }
         })

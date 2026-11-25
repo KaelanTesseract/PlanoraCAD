@@ -22,8 +22,10 @@ pub const MAX_TREE_DEPTH: usize = 32;
 pub const MAX_TREE_STRING: usize = 256;
 /// Höchstzahl der Befehle je Baumknoten.
 pub const MAX_TREE_COMMANDS: usize = 32;
-/// Größte Datenmenge eines Baums samt Verwaltung der Listen (16 MiB, wie ein Dialog); ein
-/// größerer Baum wird nicht gehoben (ein Ausfall des Plug-ins).
+/// Größte Datenmenge eines Baums (16 MiB, wie ein Dialog; Teil des Vertrags, siehe
+/// `wit-0.3/plugin.wit` und `docs/plugins/entwickler.md`): Texte plus Verwaltung im Programm
+/// (`size_of::<TreeNode>()` je Knoten, `size_of::<String>()` je Befehl). Ein größerer Baum wird
+/// nicht gehoben: ein Ausfall mit dem Grund `plugin-tree-too-large-bytes`.
 pub const MAX_TREE_BYTES: usize = 16 << 20;
 /// Längster relativer Pfad im freigegebenen Ordner (Bytes).
 pub const MAX_PATH: usize = 1 << 10;
@@ -158,7 +160,8 @@ pub fn check_rel_path(rel: &str) -> Result<(), String> {
 
 /// Prüft den Baum eines Plug-ins: höchstens [`MAX_TREE_NODES`] Knoten und [`MAX_TREE_DEPTH`]
 /// Ebenen, Texte höchstens [`MAX_TREE_STRING`] Bytes, höchstens [`MAX_TREE_COMMANDS`] Befehle je
-/// Knoten, Kennungen nicht leer und eindeutig, `parent` nennt einen früheren Knoten.
+/// Knoten, Kennungen nicht leer und eindeutig, `parent` nennt einen früheren Knoten. Die
+/// Gesamtgrenze [`MAX_TREE_BYTES`] gilt schon beim Heben, vor dieser Prüfung.
 pub(crate) fn check_tree(nodes: &[TreeNode]) -> Result<(), String> {
     if nodes.len() > MAX_TREE_NODES {
         return Err(tr!(
