@@ -2108,6 +2108,8 @@ fn show_curve_menu(ui: &egui::Ui, state: &mut AppState) {
         pos2(at.0, at.1),
     )
     .order(egui::Order::Foreground)
+    // An der Zeigerstelle: ins Fenster einpassen (`field_area` tut das nicht, siehe dort).
+    .constrain(true)
     .show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.scope(|ui| {
@@ -2173,6 +2175,8 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
         pos2(at.0, at.1),
     )
     .order(egui::Order::Foreground)
+    // An der Zeigerstelle: ins Fenster einpassen (`field_area` tut das nicht, siehe dort).
+    .constrain(true)
     .show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.scope(|ui| {
