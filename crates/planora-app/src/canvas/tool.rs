@@ -37,6 +37,10 @@ pub struct CanvasUi {
     pub outbox: Vec<(WsRef, CanvasEvent, CanvasMode)>,
     /// Arbeitsbereiche in einem eigenen Fenster (Task 13).
     pub detached: BTreeSet<WsRef>,
+    /// Der Arbeitsbereich eines Plug-ins, dessen Fläche gerade die Arbeitsfläche des Tabs ist
+    /// (bis Task 12 den Bereich setzt, setzen ihn Tests); bestimmt Bereich und Arbeitsbereich der
+    /// Tastenbelegung ([`crate::keymap::dispatch::current_area`]).
+    pub active: Option<WsRef>,
 }
 
 /// Die Ansicht einer Fläche im Tab.

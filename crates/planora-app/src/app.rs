@@ -1430,7 +1430,8 @@ impl PlanoraApp {
         }
         self.run_pressed(ctx, &pressed, true);
         // Plug-in-Befehle: nach den Aktionen (sie nehmen ihre Tasten zuerst), nur angemeldete.
-        let plugin_keys = keymap::dispatch::pressed_plugin(ctx, &self.ws.keymap);
+        let scope = keymap::dispatch::current_scope(&self.ws.active_tab().state);
+        let plugin_keys = keymap::dispatch::pressed_plugin(ctx, &self.ws.keymap, scope.as_deref());
         crate::plugins::run_keys(&mut self.ws, &plugin_keys);
         self.undo_keys(ctx);
     }
@@ -1440,6 +1441,11 @@ impl PlanoraApp {
     /// Hauptfensters genommen (er soll nicht im neuen Feld landen).
     fn run_pressed(&mut self, ctx: &egui::Context, pressed: &[Action], strip_text: bool) {
         for &a in Action::ALL.iter().filter(|a| pressed.contains(a)) {
+            // Ein Befehl über eine Taste beendet ein laufendes Werkzeug eines Plug-ins (wie ein
+            // anderes Werkzeugkürzel in der Skizze); die Tasten der Fläche selbst nicht.
+            if a.ends_canvas_tool() {
+                crate::plugin_canvas::switch_tools(&mut self.ws);
+            }
             let request = commands::run_key(&mut self.ws, a);
             if strip_text && matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback) {
                 // Sicherheitshalber: der Text der Taste soll nicht im neuen Textfeld landen.
@@ -1525,8 +1531,13 @@ impl PlanoraApp {
                 },
             );
             self.run_pressed(ctx, &pressed, false);
-            let plugin_keys =
-                keymap::dispatch::pressed_plugin_in(&mut keys.events, keys.focus, &self.ws.keymap);
+            let scope = keymap::dispatch::current_scope(&self.ws.active_tab().state);
+            let plugin_keys = keymap::dispatch::pressed_plugin_in(
+                &mut keys.events,
+                keys.focus,
+                &self.ws.keymap,
+                scope.as_deref(),
+            );
             crate::plugins::run_keys(&mut self.ws, &plugin_keys);
             let history = !self.windows_open() && !keys.pointer_down;
             if history {

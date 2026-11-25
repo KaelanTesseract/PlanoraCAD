@@ -673,7 +673,7 @@ fn save_failure_keeps_the_value_and_shows_a_hint() {
     // Gelingt das nächste Speichern, ist der Hinweis weg.
     r.ws().config_path = tmp.join("config.json");
     r.click(&add(), 0);
-    r.press(Key::F6, NONE);
+    r.press(Key::F7, NONE);
     assert!(!r.sees(&keys_not_saved()));
     assert!(!r.ws().keys_pending);
 }

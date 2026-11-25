@@ -214,6 +214,16 @@ pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) {
     );
 }
 
+/// Ein Befehl des Programms (etwa über eine Taste) beendet das laufende Werkzeug des aktiven Tabs
+/// wie ein anderes Werkzeugkürzel in der Skizze: `tool-ended(switched)` (schreibend), sofort
+/// zugestellt, damit das Plug-in sein Ergebnis noch vor dem Befehl übernehmen kann. Ohne Werkzeug
+/// tut es nichts.
+pub fn switch_tools(ws: &mut Workspace) {
+    let tab = ws.active_tab().id;
+    end_tools(ws, tab, ToolEnd::Switched);
+    deliver(ws);
+}
+
 fn is_running(ws: &Workspace, plugin: &str) -> bool {
     ws.plugins
         .host

@@ -346,6 +346,12 @@ action_table! {
     DrawingDimension, "zeichnung.mass", "action-drawing-dimension", Drawing, [key(Key::D)];
     /// Werkzeug „Position“ ein/aus (Fusion „Ballon“).
     DrawingBalloon, "zeichnung.position", "action-drawing-balloon", Drawing, [key(Key::B)];
+    // Zeichenfläche eines Plug-in-Arbeitsbereichs (Plug-ins Etappe 3): die Bedienung der Fläche
+    // selbst; Löschen und alles Weitere sind Befehle des Plug-ins.
+    /// Fang auf das Gitter ein/aus (wie in der Skizze).
+    CanvasToggleGridSnap, "flaeche.fang-raster", "action-canvas-toggle-grid-snap", Canvas, [];
+    /// Ansicht einpassen (Fusion „Einpassen“, F6).
+    CanvasFit, "flaeche.einpassen", "action-canvas-fit", Canvas, [key(Key::F6)];
 }
 
 impl Action {
@@ -359,6 +365,13 @@ impl Action {
             Action::ExtrudeSketch | Action::Fillet | Action::CreateSketch
         ) || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || self.sketch_tool().is_some()
+    }
+
+    /// Beendet diese Aktion, über eine Taste ausgelöst, das laufende Werkzeug eines Plug-ins? Ja
+    /// für jeden Befehl des Programms; nein für die Tasten der Fläche selbst (Einpassen, Fang):
+    /// sie wirken mitten im Werkzeug.
+    pub fn ends_canvas_tool(self) -> bool {
+        self.area() != Area::Canvas
     }
 
     /// Das Skizzenwerkzeug, das diese Aktion wählt.

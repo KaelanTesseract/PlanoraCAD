@@ -6,11 +6,13 @@ use super::{Action, Area, Binding, KeyChord, Keymap, ModKey};
 use crate::drawing_state::WorkArea;
 use crate::state::AppState;
 
-/// Bereich der Belegungen für den Tab: Skizze offen → Skizze, Zeichnung offen → Zeichnung,
-/// sonst Modell.
+/// Bereich der Belegungen für den Tab: Skizze offen → Skizze, Fläche eines Plug-ins →
+/// Zeichenfläche, Zeichnung offen → Zeichnung, sonst Modell.
 pub fn current_area(state: &AppState) -> Area {
     if state.sketch_session.is_some() {
         Area::Sketch
+    } else if state.canvas_ui.active.is_some() {
+        Area::Canvas
     } else if matches!(state.drawing_ui.area, WorkArea::Drawing(_)) {
         Area::Drawing
     } else {
@@ -45,6 +47,13 @@ pub fn pressed_if(
     // außer ein Textfeld hat die Tastatur.
     super::clipboard_keys::convert_input(ctx, crate::viewport::typing(ctx), area == Area::Sketch);
     ctx.input_mut(|i| pressed_in(&mut i.events, focus, km, area, want))
+}
+
+/// Der Arbeitsbereich des Tabs als `"<plug-in>/<arbeitsbereich>"`, wenn eine Plug-in-Fläche die
+/// Arbeitsfläche ist (für Befehle je Arbeitsbereich, [`Keymap::plugin_chords`]).
+pub fn current_scope(state: &AppState) -> Option<String> {
+    let (plugin, workspace) = crate::canvas::registry::name(state.canvas_ui.active?)?;
+    Some(format!("{plugin}/{workspace}"))
 }
 
 /// Wie [`pressed_if`] über eine Liste von Ereignissen (etwa die eines abgedockten Fensters,
@@ -86,9 +95,16 @@ pub fn pressed_in(
 /// nehmen. Nur angemeldete Befehle lösen etwas aus; die Taste eines fehlenden Plug-ins bleibt
 /// unverbraucht. Wie bei den Aktionen: Umschalttasten genau, mehr davon zuerst, jede Taste und jeder
 /// Befehl höchstens einmal je Bild; die Leertaste bleibt einem Bedienelement mit Tastaturfokus.
-pub fn pressed_plugin_in(events: &mut Vec<egui::Event>, focus: bool, km: &Keymap) -> Vec<String> {
+/// `scope`: der Arbeitsbereich der Fläche (`"<plug-in>/<arbeitsbereich>"`, [`current_scope`]);
+/// Befehle eines Arbeitsbereichs lösen nur dort etwas aus, die ohne gelten überall.
+pub fn pressed_plugin_in(
+    events: &mut Vec<egui::Event>,
+    focus: bool,
+    km: &Keymap,
+    scope: Option<&str>,
+) -> Vec<String> {
     let mut chords: Vec<(String, KeyChord)> = km
-        .plugin_chords()
+        .plugin_chords(scope)
         .into_iter()
         .filter(|(_, c)| !(focus && c.key == egui::Key::Space))
         .collect();
@@ -105,9 +121,9 @@ pub fn pressed_plugin_in(events: &mut Vec<egui::Event>, focus: bool, km: &Keymap
 }
 
 /// Wie [`pressed_plugin_in`] für die Eingabe des Hauptfensters.
-pub fn pressed_plugin(ctx: &egui::Context, km: &Keymap) -> Vec<String> {
+pub fn pressed_plugin(ctx: &egui::Context, km: &Keymap, scope: Option<&str>) -> Vec<String> {
     let focus = crate::viewport::keyboard_taken(ctx);
-    ctx.input_mut(|i| pressed_plugin_in(&mut i.events, focus, km))
+    ctx.input_mut(|i| pressed_plugin_in(&mut i.events, focus, km, scope))
 }
 
 /// Erkennt „Umschalttaste allein gedrückt und losgelassen“ über die Bilder. Ein Tipp gilt nur,

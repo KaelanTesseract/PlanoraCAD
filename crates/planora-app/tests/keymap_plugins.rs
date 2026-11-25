@@ -270,34 +270,205 @@ fn key_runs_plugin_command() {
         alt: false,
     };
     assert_eq!(
-        km.target_for_key(Area::Model, &k),
+        km.target_for_key(Area::Model, None, &k),
         Some(Target::Plugin(CMD_A.to_string()))
     );
     // Ein Bild: die Taste löst den Befehl aus und wird verbraucht.
     let other = press(Key::F9, Modifiers::NONE);
     let mut events = vec![press(Key::K, CTRL_SHIFT), other.clone()];
-    let out = dispatch::pressed_plugin_in(&mut events, false, &km);
+    let out = dispatch::pressed_plugin_in(&mut events, false, &km, None);
     assert_eq!(out, [CMD_A.to_string()]);
     assert_eq!(events, [other]);
     // Jede Taste höchstens einmal je Bild, auch mit Wiederholungen.
     let mut events = vec![press(Key::K, CTRL_SHIFT), press(Key::K, CTRL_SHIFT)];
     assert_eq!(
-        dispatch::pressed_plugin_in(&mut events, false, &km).len(),
+        dispatch::pressed_plugin_in(&mut events, false, &km, None).len(),
         1
     );
 
     // Die Aktionen gehen vor: ihre Tasten löst der Befehlsweg nicht aus und verbraucht sie nicht.
     let mut events = vec![press(Key::S, Modifiers::COMMAND)];
-    assert!(dispatch::pressed_plugin_in(&mut events, false, &km).is_empty());
+    assert!(dispatch::pressed_plugin_in(&mut events, false, &km, None).is_empty());
     assert_eq!(events.len(), 1);
 
     // Fehlt das Plug-in (Belegung nur gespeichert): nichts läuft, die Taste bleibt unverbraucht.
     let (mut gone, _) = Keymap::from_overrides(&overrides(&[(CMD_A, &["Strg+Umschalt+K"])]));
     gone.set_plugin_commands(&[]);
     let mut events = vec![press(Key::K, CTRL_SHIFT)];
-    assert!(dispatch::pressed_plugin_in(&mut events, false, &gone).is_empty());
+    assert!(dispatch::pressed_plugin_in(&mut events, false, &gone, None).is_empty());
     assert_eq!(events.len(), 1);
-    assert_eq!(gone.target_for_key(Area::Model, &k), None);
+    assert_eq!(gone.target_for_key(Area::Model, None, &k), None);
+}
+
+// ---- Arbeitsbereiche (Plug-ins Etappe 3, Task 10) --------------------------------------------
+
+fn key_r() -> Binding {
+    chord(Key::R, false, false)
+}
+
+fn scoped(
+    list: &[(&str, Option<&str>, Option<&str>)],
+) -> Vec<(String, Option<String>, Option<String>)> {
+    list.iter()
+        .map(|(i, s, w)| (i.to_string(), s.map(str::to_string), w.map(str::to_string)))
+        .collect()
+}
+
+#[test]
+fn scoped_commands_share_keys() {
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&scoped(&[
+        ("p.a1", Some("R"), Some("p/a")),
+        ("p.b1", Some("R"), Some("p/b")),
+    ]));
+    assert_eq!(km.plugin_bindings("p.a1"), &[key_r()]);
+    assert_eq!(km.plugin_bindings("p.b1"), &[key_r()]);
+    assert_eq!(km.plugin_scope("p.a1"), Some("p/a"));
+    assert_eq!(km.plugin_scope("p.b1"), Some("p/b"));
+}
+
+#[test]
+fn global_vs_scoped_conflicts() {
+    // Ein Befehl ohne Arbeitsbereich stört jeden mit; nur einer bekommt R, der spätere (nach Id)
+    // verliert seinen Vorschlag.
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&scoped(&[
+        ("p.a1", Some("R"), Some("p/a")),
+        ("p.g", Some("R"), None),
+    ]));
+    assert_eq!(km.plugin_bindings("p.a1"), &[key_r()]);
+    assert!(km.plugin_bindings("p.g").is_empty());
+    // Zwei im selben Arbeitsbereich stören sich ebenso.
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&scoped(&[
+        ("p.a1", Some("R"), Some("p/a")),
+        ("p.a2", Some("R"), Some("p/a")),
+    ]));
+    assert_eq!(km.plugin_bindings("p.a1"), &[key_r()]);
+    assert!(km.plugin_bindings("p.a2").is_empty());
+}
+
+#[test]
+fn scoped_command_ignores_sketch_keys() {
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&scoped(&[("p.a1", None, Some("p/a"))]));
+    let who = Target::Plugin("p.a1".into());
+    // R ist in der Skizze „Rechteck“ (Bereich Skizze): stört im Arbeitsbereich nicht.
+    assert_eq!(km.conflict_target(&who, &key_r()), None);
+    // Strg+S (Speichern, überall) und F6 (Fläche) stören.
+    assert!(km.conflict_target(&who, &ctrl(Key::S)).is_some());
+    assert_eq!(
+        km.conflict_target(&who, &chord(Key::F6, false, false)),
+        Some(Target::Builtin(Action::CanvasFit))
+    );
+    // Ein Befehl ohne Arbeitsbereich stört die Skizze weiterhin.
+    km.sync_plugin_commands(&scoped(&[("p.g", None, None)]));
+    let global = Target::Plugin("p.g".into());
+    assert!(matches!(
+        km.conflict_target(&global, &key_r()),
+        Some(Target::Builtin(_))
+    ));
+    // Umgekehrt stört ein Befehl mit Arbeitsbereich eine Aktion der Skizze nicht, einer ohne schon.
+    km.sync_plugin_commands(&scoped(&[
+        ("p.a1", Some("R"), Some("p/a")),
+        ("p.g", None, None),
+    ]));
+    let rect = Action::ALL
+        .iter()
+        .copied()
+        .find(|a| a.area() == Area::Sketch && km.bindings(*a).contains(&key_r()))
+        .expect("R gehört in der Skizze einer Aktion");
+    assert_eq!(km.plugin_bindings("p.a1"), &[key_r()]);
+    assert_eq!(km.conflict_target(&Target::Builtin(rect), &key_r()), None);
+}
+
+#[test]
+fn pressed_respects_scope() {
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&scoped(&[
+        ("p.a1", Some("R"), Some("p/a")),
+        ("p.b1", Some("R"), Some("p/b")),
+    ]));
+    let mut ev = vec![press(Key::R, Modifiers::NONE)];
+    assert_eq!(
+        dispatch::pressed_plugin_in(&mut ev, false, &km, Some("p/a")),
+        ["p.a1".to_string()]
+    );
+    assert!(ev.is_empty());
+    let mut ev = vec![press(Key::R, Modifiers::NONE)];
+    assert_eq!(
+        dispatch::pressed_plugin_in(&mut ev, false, &km, Some("p/b")),
+        ["p.b1".to_string()]
+    );
+    // Außerhalb eines Arbeitsbereichs und in einem fremden löst R nichts aus und bleibt liegen.
+    for scope in [None, Some("q/x")] {
+        let mut ev = vec![press(Key::R, Modifiers::NONE)];
+        assert!(dispatch::pressed_plugin_in(&mut ev, false, &km, scope).is_empty());
+        assert_eq!(ev.len(), 1);
+    }
+}
+
+#[test]
+fn canvas_actions_bindable() {
+    assert!(Action::ALL.contains(&Action::CanvasFit));
+    assert_eq!(Action::CanvasFit.area(), Area::Canvas);
+    assert_eq!(Action::CanvasToggleGridSnap.area(), Area::Canvas);
+    assert_eq!(Area::Canvas.label(), "Zeichenfläche");
+    // Befehle des Programms beenden ein Werkzeug, die Tasten der Fläche selbst nicht.
+    assert!(Action::Save.ends_canvas_tool());
+    assert!(!Action::CanvasFit.ends_canvas_tool());
+    // F6 gehört der Fläche und löst dort die Aktion aus, im Modell nicht.
+    let f6 = KeyChord {
+        key: Key::F6,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    };
+    let km = Keymap::defaults();
+    assert_eq!(
+        km.action_for_key(Area::Canvas, &f6),
+        Some(Action::CanvasFit)
+    );
+    assert_eq!(km.action_for_key(Area::Model, &f6), None);
+    // Die Fläche stört sich mit „Überall“, nicht mit Modell, Skizze und Zeichnung.
+    assert!(Keymap::areas_overlap(Area::Canvas, Area::All));
+    assert!(!Keymap::areas_overlap(Area::Canvas, Area::Sketch));
+    // Belegbar: die Aktion ohne Voreinstellung nimmt eine freie Taste an.
+    let mut km = Keymap::defaults();
+    assert!(matches!(
+        km.set(Action::CanvasToggleGridSnap, 0, chord(Key::G, false, false)),
+        planora_app::keymap::SetResult::Ok
+    ));
+    assert_eq!(
+        km.action_for_key(
+            Area::Canvas,
+            &KeyChord {
+                key: Key::G,
+                ctrl: false,
+                shift: false,
+                alt: false
+            }
+        ),
+        Some(Action::CanvasToggleGridSnap)
+    );
+}
+
+#[test]
+fn scoped_binding_swap_keeps_other_workspace() {
+    // Belegt p.b1 die Taste R schon, nimmt der Tausch sie nur dem, der sich stört.
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&scoped(&[
+        ("p.a1", None, Some("p/a")),
+        ("p.b1", Some("R"), Some("p/b")),
+        ("p.g", None, None),
+    ]));
+    km.swap_target(&Target::Plugin("p.a1".into()), 0, key_r());
+    assert_eq!(km.plugin_bindings("p.a1"), &[key_r()]);
+    assert_eq!(km.plugin_bindings("p.b1"), &[key_r()]);
+    km.swap_target(&Target::Plugin("p.g".into()), 0, key_r());
+    assert_eq!(km.plugin_bindings("p.g"), &[key_r()]);
+    assert!(km.plugin_bindings("p.a1").is_empty());
+    assert!(km.plugin_bindings("p.b1").is_empty());
 }
 
 // ---- Mit dem ganzen Programm -----------------------------------------------------------------

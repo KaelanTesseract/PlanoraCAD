@@ -383,6 +383,20 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 state.sketch_grid_changed = true;
             }
         }
+        // Tasten der Plug-in-Fläche (Bereich „Fläche“): wirken auf die Fläche des aktiven Tabs und
+        // tun ohne eine (außerhalb eines Plug-in-Arbeitsbereichs) nichts.
+        Action::CanvasToggleGridSnap | Action::CanvasFit => {
+            let ui = &mut ws.active_tab_mut().state.canvas_ui;
+            if let Some(w) = ui.active {
+                let view = ui.views.entry(w).or_default();
+                if a == Action::CanvasFit {
+                    // Passt beim nächsten Bild ein (die Fläche kennt ihr Rechteck).
+                    view.xform.fit_pending = true;
+                } else {
+                    view.snap.grid = !view.snap.grid;
+                }
+            }
+        }
         Action::SketchSlice => {
             // Wie der Haken: schaltet `SketchDisplay::slice` der geöffneten Skizze um (ein Schritt).
             let state = &mut ws.active_tab_mut().state;

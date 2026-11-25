@@ -27,14 +27,16 @@ pub use defaults::Action;
 
 use std::collections::BTreeMap;
 
-/// Wo eine Belegung gilt: Skizze offen → Skizze, Zeichnung offen → Zeichnung, sonst Modell.
-/// „Überall“ gilt in jedem Bereich.
+/// Wo eine Belegung gilt: Skizze offen → Skizze, Zeichnung offen → Zeichnung, Arbeitsbereich
+/// eines Plug-ins → Zeichenfläche („Fläche“), sonst Modell. „Überall“ gilt in jedem Bereich.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Area {
     All,
     Model,
     Sketch,
     Drawing,
+    /// Die Zeichenfläche im Arbeitsbereich eines Plug-ins.
+    Canvas,
 }
 
 impl Area {
@@ -45,6 +47,7 @@ impl Area {
             Area::Model => planora_i18n::tr!("area-model"),
             Area::Sketch => planora_i18n::tr!("area-sketch"),
             Area::Drawing => planora_i18n::tr!("area-drawing"),
+            Area::Canvas => planora_i18n::tr!("area-canvas"),
         }
     }
 }
@@ -126,7 +129,12 @@ pub enum Target {
 struct PluginSlot {
     suggested: Option<Binding>,
     initial: Vec<Binding>,
+    /// Der Arbeitsbereich (`"<plug-in>/<arbeitsbereich>"`), in dem der Befehl gilt; `None`: überall.
+    scope: Option<String>,
 }
+
+/// Ein gemeldeter Plug-in-Befehl: volle Id, Text des Vorschlags, Arbeitsbereich.
+pub type PluginSeen = (String, Option<String>, Option<String>);
 
 /// Belegungen aller Aktionen; eine Aktion darf mehrere oder keine haben (sie bleibt dann in
 /// der Liste, löst aber nichts aus).
@@ -140,9 +148,9 @@ pub struct Keymap {
     plugin: BTreeMap<String, Vec<Binding>>,
     /// Die gerade angemeldeten Befehle (volle Id); nur diese lösen etwas aus.
     plugin_commands: BTreeMap<String, PluginSlot>,
-    /// Die zuletzt gemeldete Liste (volle Id, Text des Vorschlags), damit
+    /// Die zuletzt gemeldete Liste (volle Id, Text des Vorschlags, Arbeitsbereich), damit
     /// [`Keymap::sync_plugin_commands`] nur bei einer Änderung rechnet.
-    plugin_seen: Vec<(String, Option<String>)>,
+    plugin_seen: Vec<PluginSeen>,
 }
 
 impl Default for Keymap {
@@ -216,9 +224,13 @@ impl Keymap {
                 self.map[o.index()].retain(|x| *x != b);
             }
         }
-        // Plug-in-Befehle gelten überall: sie stören jeden Bereich.
-        for list in self.plugin.values_mut() {
-            list.retain(|x| *x != b);
+        // Plug-in-Befehle ohne Arbeitsbereich gelten überall und stören jeden Bereich; die mit
+        // Arbeitsbereich nur „Überall“ und „Fläche“.
+        let commands = &self.plugin_commands;
+        for (id, list) in self.plugin.iter_mut() {
+            if Keymap::plugin_clashes_action(commands, id, a) {
+                list.retain(|x| *x != b);
+            }
         }
         self.put(a, index, b);
     }
@@ -246,9 +258,12 @@ impl Keymap {
                 self.map[o.index()].retain(|x| x != b);
                 taken.push((*b, o));
             }
-            // Plug-in-Befehle verlieren sie ebenso (wen, steht in [`Keymap::plugin_owners`]).
-            for list in self.plugin.values_mut() {
-                list.retain(|x| x != b);
+            // Plug-in-Befehle verlieren sie ebenso (wen, steht in [`Keymap::conflicts`]).
+            let commands = &self.plugin_commands;
+            for (id, list) in self.plugin.iter_mut() {
+                if Keymap::plugin_clashes_action(commands, id, a) {
+                    list.retain(|x| x != b);
+                }
             }
         }
         self.map[a.index()] = a.default_bindings().to_vec();
@@ -364,28 +379,68 @@ impl Keymap {
             .collect()
     }
 
-    /// Wem `b` schon gehört und stört, wenn `who` es bekäme; die eigenen Belegungen von `who`
-    /// zählen nicht. Plug-in-Befehle gelten überall und stören daher jede Aktion.
+    /// Der Arbeitsbereich (`"<plug-in>/<arbeitsbereich>"`) des angemeldeten Befehls `id`; `None`
+    /// für einen Befehl ohne Arbeitsbereich und für einen nicht angemeldeten (er gilt dann überall,
+    /// stört also im Zweifel).
+    pub fn plugin_scope(&self, id: &str) -> Option<&str> {
+        self.plugin_commands
+            .get(id)
+            .and_then(|s| s.scope.as_deref())
+    }
+
+    /// Stören sich Befehle der Arbeitsbereiche `a` und `b`? Ja, wenn einer überall gilt oder beide
+    /// denselben Arbeitsbereich haben.
+    fn scopes_clash(a: Option<&str>, b: Option<&str>) -> bool {
+        a.is_none() || b.is_none() || a == b
+    }
+
+    /// Stört der Befehl `id` die Aktion `a`? Ein Befehl ohne Arbeitsbereich stört jeden Bereich,
+    /// einer mit Arbeitsbereich nur „Überall“ und „Fläche“ (Modell, Skizze und Zeichnung gibt es
+    /// dort nicht).
+    fn plugin_clashes_action(commands: &BTreeMap<String, PluginSlot>, id: &str, a: Action) -> bool {
+        let scoped = commands.get(id).is_some_and(|s| s.scope.is_some());
+        !scoped || matches!(a.area(), Area::All | Area::Canvas)
+    }
+
+    /// Alle, denen `b` schon gehört und die stören, wenn `who` es bekäme (erst Aktionen, dann
+    /// Befehle); die eigenen Belegungen von `who` zählen nicht. Befehle ohne Arbeitsbereich gelten
+    /// überall und stören daher jede Aktion; einer mit Arbeitsbereich stört nur „Überall“,
+    /// „Fläche“, Befehle ohne Arbeitsbereich und Befehle desselben Arbeitsbereichs, nie Modell,
+    /// Skizze und Zeichnung.
+    pub fn conflicts(&self, who: &Target, b: &Binding) -> Vec<Target> {
+        let (own, own_scope) = match who {
+            Target::Builtin(_) => (None, None),
+            Target::Plugin(id) => (Some(id.as_str()), self.plugin_scope(id)),
+        };
+        let actions = Action::ALL.iter().copied().filter(|&o| {
+            if !self.bindings(o).contains(b) {
+                return false;
+            }
+            match who {
+                Target::Builtin(a) => o != *a && Keymap::areas_overlap(a.area(), o.area()),
+                Target::Plugin(_) => {
+                    own_scope.is_none() || matches!(o.area(), Area::All | Area::Canvas)
+                }
+            }
+        });
+        let plugins = self
+            .plugin
+            .iter()
+            .filter(|(id, list)| Some(id.as_str()) != own && list.contains(b))
+            .filter(|(id, _)| match who {
+                Target::Builtin(a) => Keymap::plugin_clashes_action(&self.plugin_commands, id, *a),
+                Target::Plugin(_) => Keymap::scopes_clash(own_scope, self.plugin_scope(id)),
+            })
+            .map(|(id, _)| id.clone());
+        actions
+            .map(Target::Builtin)
+            .chain(plugins.map(Target::Plugin))
+            .collect()
+    }
+
+    /// Wem `b` schon gehört und stört, wenn `who` es bekäme (der erste aus [`Keymap::conflicts`]).
     pub fn conflict_target(&self, who: &Target, b: &Binding) -> Option<Target> {
-        match who {
-            Target::Builtin(a) => self.conflict_for(*a, b).map(Target::Builtin).or_else(|| {
-                self.plugin_owners(b, None)
-                    .into_iter()
-                    .next()
-                    .map(Target::Plugin)
-            }),
-            Target::Plugin(id) => Action::ALL
-                .iter()
-                .copied()
-                .find(|&o| self.bindings(o).contains(b))
-                .map(Target::Builtin)
-                .or_else(|| {
-                    self.plugin_owners(b, Some(id))
-                        .into_iter()
-                        .next()
-                        .map(Target::Plugin)
-                }),
-        }
+        self.conflicts(who, b).into_iter().next()
     }
 
     /// Setzt die Belegung an Stelle `index` des Befehls `id`; bei einer Doppelbelegung bleibt alles,
@@ -404,12 +459,15 @@ impl Keymap {
         match who {
             Target::Builtin(a) => self.swap(*a, index, b),
             Target::Plugin(id) => {
-                for &o in Action::ALL {
-                    self.map[o.index()].retain(|x| *x != b);
-                }
-                for (other, list) in self.plugin.iter_mut() {
-                    if other != id {
-                        list.retain(|x| *x != b);
+                // Nur wer sich mit `id` stört, verliert die Taste (Arbeitsbereiche teilen sie).
+                for o in self.conflicts(who, &b) {
+                    match o {
+                        Target::Builtin(a) => self.map[a.index()].retain(|x| *x != b),
+                        Target::Plugin(p) => {
+                            if let Some(list) = self.plugin.get_mut(&p) {
+                                list.retain(|x| *x != b);
+                            }
+                        }
                     }
                 }
                 put_in(self.plugin.entry(id.clone()).or_default(), index, b);
@@ -465,12 +523,38 @@ impl Keymap {
     /// Meldet die Befehle der laufenden Plug-ins (volle Id, vorgeschlagene Belegung; schon
     /// gelesen, siehe [`Keymap::suggested_binding`]); nur diese lösen etwas aus. Gespeicherte
     /// Belegungen bleiben unberührt; ein Vorschlag gilt nur für einen Befehl ohne gespeicherten
-    /// Eintrag und nur, wenn weder eine Aktion noch ein anderer Befehl die Taste hat.
+    /// Eintrag und nur, wenn weder eine Aktion noch ein anderer Befehl die Taste hat. Alle Befehle
+    /// gelten überall; mit Arbeitsbereich: [`Keymap::set_plugin_commands_scoped`].
     pub fn set_plugin_commands(&mut self, cmds: &[(String, Option<Binding>)]) {
+        let list: Vec<(String, Option<Binding>, Option<String>)> =
+            cmds.iter().map(|(id, b)| (id.clone(), *b, None)).collect();
+        self.set_plugin_commands_scoped(&list);
+    }
+
+    /// Wie [`Keymap::set_plugin_commands`]; die dritte Stelle ist der Arbeitsbereich
+    /// (`"<plug-in>/<arbeitsbereich>"`), in dem der Befehl allein gilt. Befehle verschiedener
+    /// Arbeitsbereiche dürfen dieselbe Taste vorschlagen und bekommen; ein Vorschlag, der mit einer
+    /// Aktion oder einem zugleich gültigen Befehl stört, entfällt.
+    pub fn set_plugin_commands_scoped(
+        &mut self,
+        cmds: &[(String, Option<Binding>, Option<String>)],
+    ) {
         let mut sorted = cmds.to_vec();
         sorted.sort_by(|a, b| a.0.cmp(&b.0));
         self.plugin_commands.clear();
-        for (id, suggested) in sorted {
+        // Erst alle anmelden (bei der Prüfung der Vorschläge zählt der Arbeitsbereich), dann die
+        // Vorschläge der Reihe nach vergeben.
+        for (id, _, scope) in &sorted {
+            self.plugin_commands.insert(
+                id.clone(),
+                PluginSlot {
+                    suggested: None,
+                    initial: Vec::new(),
+                    scope: scope.clone(),
+                },
+            );
+        }
+        for (id, suggested, _) in sorted {
             let suggested = suggested.filter(|b| Keymap::plugin_fixed_text(b).is_none());
             let free = suggested.filter(|b| {
                 self.conflict_target(&Target::Plugin(id.clone()), b)
@@ -480,31 +564,43 @@ impl Keymap {
             if !self.plugin.contains_key(&id) && !initial.is_empty() {
                 self.plugin.insert(id.clone(), initial.clone());
             }
-            self.plugin_commands
-                .insert(id, PluginSlot { suggested, initial });
+            if let Some(slot) = self.plugin_commands.get_mut(&id) {
+                slot.suggested = suggested;
+                slot.initial = initial;
+            }
         }
     }
 
-    /// Wie [`Keymap::set_plugin_commands`] mit den Rohtexten der Plug-ins, aber nur, wenn sich die
-    /// Liste seit dem letzten Aufruf geändert hat (je Bild aufrufbar). `true`: es wurde gerechnet.
-    pub fn sync_plugin_commands(&mut self, cmds: &[(String, Option<String>)]) -> bool {
+    /// Wie [`Keymap::set_plugin_commands_scoped`] mit den Rohtexten der Plug-ins, aber nur, wenn
+    /// sich die Liste seit dem letzten Aufruf geändert hat (je Bild aufrufbar). `true`: es wurde
+    /// gerechnet.
+    pub fn sync_plugin_commands(&mut self, cmds: &[PluginSeen]) -> bool {
         if self.plugin_seen == cmds {
             return false;
         }
         self.plugin_seen = cmds.to_vec();
-        let list: Vec<(String, Option<Binding>)> = cmds
+        let list: Vec<(String, Option<Binding>, Option<String>)> = cmds
             .iter()
-            .map(|(id, s)| (id.clone(), s.as_deref().and_then(Keymap::suggested_binding)))
+            .map(|(id, s, w)| {
+                (
+                    id.clone(),
+                    s.as_deref().and_then(Keymap::suggested_binding),
+                    w.clone(),
+                )
+            })
             .collect();
-        self.set_plugin_commands(&list);
+        self.set_plugin_commands_scoped(&list);
         true
     }
 
-    /// Die Tasten der angemeldeten Plug-in-Befehle (volle Id, Taste).
-    pub fn plugin_chords(&self) -> Vec<(String, KeyChord)> {
+    /// Die Tasten der angemeldeten Plug-in-Befehle, die im Arbeitsbereich `scope`
+    /// (`"<plug-in>/<arbeitsbereich>"`; `None`: außerhalb eines Plug-in-Arbeitsbereichs) gelten:
+    /// die ohne Arbeitsbereich und die mit genau diesem (volle Id, Taste).
+    pub fn plugin_chords(&self, scope: Option<&str>) -> Vec<(String, KeyChord)> {
         self.plugin_commands
-            .keys()
-            .flat_map(|id| {
+            .iter()
+            .filter(|(_, s)| s.scope.is_none() || s.scope.as_deref() == scope)
+            .flat_map(|(id, _)| {
                 self.plugin_bindings(id)
                     .iter()
                     .filter_map(move |b| match b {
@@ -515,13 +611,19 @@ impl Keymap {
             .collect()
     }
 
-    /// Das Ziel einer Taste im Bereich `area`: erst die Aktionen ([`Keymap::action_for_key`]),
-    /// dann die angemeldeten Plug-in-Befehle (diese gelten überall).
-    pub fn target_for_key(&self, area: Area, chord: &KeyChord) -> Option<Target> {
+    /// Das Ziel einer Taste im Bereich `area` und Arbeitsbereich `scope`: erst die Aktionen
+    /// ([`Keymap::action_for_key`]), dann die angemeldeten Plug-in-Befehle, die dort gelten
+    /// ([`Keymap::plugin_chords`]).
+    pub fn target_for_key(
+        &self,
+        area: Area,
+        scope: Option<&str>,
+        chord: &KeyChord,
+    ) -> Option<Target> {
         self.action_for_key(area, chord)
             .map(Target::Builtin)
             .or_else(|| {
-                self.plugin_chords()
+                self.plugin_chords(scope)
                     .into_iter()
                     .find(|(_, c)| c == chord)
                     .map(|(id, _)| Target::Plugin(id))

@@ -1005,6 +1005,10 @@ impl Guest for Faelle {
                 ui::message(Level::Info, &format!("flaeche auswahl {ids:?}"));
                 Ok(())
             }
+            CanvasEvent::Key(k) => {
+                ui::message(Level::Info, &format!("flaeche key:{}", k.key));
+                Ok(())
+            }
             _ => Ok(()),
         }
     }

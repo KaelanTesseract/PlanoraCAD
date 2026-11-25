@@ -135,6 +135,7 @@ fn defaults_match_the_spec_table_for_existing_actions() {
     assert_eq!(Area::Model.label(), "Modell");
     assert_eq!(Area::Sketch.label(), "Skizze");
     assert_eq!(Area::Drawing.label(), "Zeichnung");
+    assert_eq!(Area::Canvas.label(), "Zeichenfläche");
     assert_eq!(km.text(Action::Redo), "Strg+Y / Strg+Umschalt+Z");
     assert_eq!(km.text(Action::Export), "Strg+Umschalt+E");
     assert_eq!(km.text(Action::FeedbackOpen), "Strg+Umschalt+R");
@@ -144,7 +145,13 @@ fn defaults_match_the_spec_table_for_existing_actions() {
 fn conflict_within_area_and_with_all() {
     let km = Keymap::defaults();
     // Eine Taste, die eine Aktion von „Überall“ schon hat, ist in jedem Bereich belegt.
-    for area in [Area::All, Area::Model, Area::Sketch, Area::Drawing] {
+    for area in [
+        Area::All,
+        Area::Model,
+        Area::Sketch,
+        Area::Drawing,
+        Area::Canvas,
+    ] {
         assert!(Keymap::areas_overlap(area, Area::All), "{area:?}");
         assert!(Keymap::areas_overlap(Area::All, area), "{area:?}");
         assert!(Keymap::areas_overlap(area, area), "{area:?}");

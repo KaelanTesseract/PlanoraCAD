@@ -4,12 +4,14 @@
 //! Reihenfolge vor der zusammengefassten Bewegung hinaus (Spec „Aufrufe je Bild“).
 //!
 //! Was davon das Plug-in bekommt und was die Auswahl des Programms, entscheidet
-//! [`super::tool`]. Andere Tasten als Esc kommen mit der Tastenbelegung der Fläche (Task 10).
+//! [`super::tool`]. Andere Tasten als Esc gehen als `key` ans Plug-in; welche Tasten das sind,
+//! bestimmt der Aufrufer: er reicht nur Ereignisse durch, die kein Befehl und keine Aktion der
+//! Tastenbelegung verbraucht hat und die die Fläche mit Tastaturfokus bekam (Task 10).
 
 use super::xform::CanvasXform;
 use egui::{Event, Key, Pos2, Rect};
 use planora_plugin_host::runtime::{
-    CanvasEvent, Modifiers, MouseButton, Pointer, SnapKind, ViewInfo,
+    CanvasEvent, KeyEvent, Modifiers, MouseButton, Pointer, SnapKind, ViewInfo,
 };
 
 /// Die Eingaben eines Bildes: die nie zusammengefassten in Reihenfolge, dazu die letzte
@@ -101,6 +103,20 @@ pub fn collect_from(
             } => {
                 mods = modifiers_of(*modifiers);
                 fe.discrete.push(CanvasEvent::Escape);
+            }
+            // Jede andere gedrückte Taste (auch wiederholt) geht als `key` hinaus; die Namen sind
+            // die von egui (`Key::name`, z. B. „Q“, „F6“, „ArrowUp“).
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } if *key != Key::Escape => {
+                mods = modifiers_of(*modifiers);
+                fe.discrete.push(CanvasEvent::Key(KeyEvent {
+                    key: key.name().into(),
+                    mods,
+                }));
             }
             _ => {}
         }

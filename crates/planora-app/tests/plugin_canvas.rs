@@ -13,6 +13,8 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use planora_app::canvas::registry::{WsRef, intern};
 use planora_app::canvas::tool;
 use planora_app::canvas::xform::CanvasXform;
+use planora_app::keymap::dispatch;
+use planora_app::keymap::{Binding, KeyChord};
 use planora_app::plugins::{self, Plugins};
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, plugin_canvas, plugin_document, theme};
@@ -455,4 +457,95 @@ fn close_tab_with_tool_cancels_read_only() {
     klick(&mut ws, 1.0, 1.0);
     assert_eq!(schritte(&ws), 0);
     assert_eq!(ebene(&ws, "vorschau"), 1);
+}
+
+/// Eine Taste auf der Fläche wie im Programm: erst Aktionen und Befehle der Tastenbelegung (sie
+/// verbrauchen ihr Ereignis), was übrig bleibt, geht an die Fläche.
+fn taste(ws: &mut Workspace, key: Key) {
+    ws.active_tab_mut().state.canvas_ui.active = Some(w());
+    plugins::sync_keys(ws);
+    let mut events = vec![Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    }];
+    let state = &ws.active_tab().state;
+    let (area, scope) = (
+        dispatch::current_area(state),
+        dispatch::current_scope(state),
+    );
+    let _ = dispatch::pressed_in(&mut events, true, &ws.keymap, area, |_| true);
+    let ids = dispatch::pressed_plugin_in(&mut events, true, &ws.keymap, scope.as_deref());
+    plugins::run_keys(ws, &ids);
+    eingabe(ws, &events);
+}
+
+/// Belegt den Befehl `fl-zeichnen` mit einer Taste (im Arbeitsbereich `pruef`).
+fn belege_zeichnen(ws: &mut Workspace, key: Key) {
+    plugins::sync_keys(ws);
+    let id = format!("{FAELLE}.fl-zeichnen");
+    let b = Binding::Key(KeyChord {
+        key,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    });
+    ws.keymap.set_plugin(&id, 0, b).expect("Taste frei");
+}
+
+#[test]
+fn bound_key_ends_tool() {
+    let mut ws = arbeitsbereich("taste-belegt");
+    belege_zeichnen(&mut ws, Key::W);
+    mit_werkzeug(&mut ws);
+    klick(&mut ws, 1.0, 1.0);
+    nachrichten(&mut ws);
+    taste(&mut ws, Key::W);
+    let nachr = nachrichten(&mut ws);
+    // Der Befehl lief, das Werkzeug endete mit `switched` (schreibend), `key` kam nicht an.
+    assert_eq!(ebene(&ws, "a"), 3);
+    assert!(!werkzeug_laeuft(&ws));
+    let ende = nachr.iter().find(|m| m.contains("werkzeug-ende"));
+    assert!(
+        ende.is_some_and(|m| m.contains("switched") && m.contains("schreiben: ok")),
+        "{nachr:?}"
+    );
+    assert!(!nachr.iter().any(|m| m.contains("key:")), "{nachr:?}");
+}
+
+#[test]
+fn unbound_key_goes_to_plugin() {
+    let mut ws = arbeitsbereich("taste-frei");
+    belege_zeichnen(&mut ws, Key::W);
+    mit_werkzeug(&mut ws);
+    klick(&mut ws, 1.0, 1.0);
+    nachrichten(&mut ws);
+    taste(&mut ws, Key::Q);
+    let nachr = nachrichten(&mut ws);
+    assert!(
+        nachr.iter().any(|m| m.contains("flaeche key:Q")),
+        "{nachr:?}"
+    );
+    // Das Werkzeug läuft weiter, der Befehl lief nicht.
+    assert!(werkzeug_laeuft(&ws));
+    assert_eq!(ebene(&ws, "a"), 0);
+}
+
+#[test]
+fn scoped_key_ignored_outside_workspace() {
+    // Ohne Fläche im Tab (kein Arbeitsbereich aktiv) löst die Taste den Befehl nicht aus.
+    let mut ws = arbeitsbereich("taste-aussen");
+    belege_zeichnen(&mut ws, Key::W);
+    let mut events = vec![Event::Key {
+        key: Key::W,
+        physical_key: Some(Key::W),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    }];
+    let scope = dispatch::current_scope(&ws.active_tab().state);
+    assert_eq!(scope, None);
+    assert!(dispatch::pressed_plugin_in(&mut events, true, &ws.keymap, None).is_empty());
 }
