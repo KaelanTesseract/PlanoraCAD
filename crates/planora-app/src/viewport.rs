@@ -1111,6 +1111,16 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             state.toggle_edge_mark(e, extend);
                         }
                         Some(PlaneClick::Standard(p)) => state.select_origin_plane(p),
+                        // Strg-Klick auf einen Körper (R4, wie Fusion): Körper in die
+                        // Mehrfachauswahl oder heraus; zählt auch, wenn Strg nur beim Klick
+                        // selbst gedrückt war.
+                        Some(PlaneClick::View(h))
+                            if click_ctrl(ui) && crate::state::pick_body_of(h).is_some() =>
+                        {
+                            if let Some(b) = crate::state::pick_body_of(h) {
+                                state.toggle_body_selected(b, Some(h));
+                            }
+                        }
                         Some(PlaneClick::View(h)) => state.set_selection(Some(h)),
                         None => state.set_selection(None),
                     }
@@ -1132,7 +1142,14 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             h @ (Pick::Face(_) | Pick::Edge(_) | Pick::Vertex { .. }),
                         )) if !state.edge_picking => {
                             state.sketch_pick_menu = None;
-                            state.set_selection(Some(h));
+                            // Ein Körper der Mehrfachauswahl behält sie (das Menü gilt ihr).
+                            let multi = state.body_selection();
+                            let keep = multi.len() > 1
+                                && crate::state::pick_body_of(h)
+                                    .is_some_and(|b| multi.contains(&b));
+                            if !keep {
+                                state.set_selection(Some(h));
+                            }
                             state.body_pick_menu =
                                 response.interact_pointer_pos().map(|p| (p.x, p.y));
                         }
@@ -1226,6 +1243,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::insert::calibrate::shapes(state, rect));
     // Körper unter dem Zeiger beim Ziehen eines Materials (10b).
     overlay.extend(crate::material_dialog::drop_outline(state, rect));
+    overlay.extend(crate::material_dialog::selection_outline(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
     sketch_view::paint_insert_grips(&painter, rect, state);
@@ -1252,6 +1270,17 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
 /// (Task 8): Was der Zeiger trifft, wird Hover, ein Klick füllt das aktive Auswahlfeld statt zu
 /// wählen. Strg rastet auf den nächsten Fangpunkt ein, Umschalt blendet Fangpunkte aus; beide
 /// zählen auch, wenn sie nur beim Klick selbst gedrückt waren. Ohne offenes Fenster nichts.
+/// Strg (oder Befehl) beim Klick in diesem Bild: gehalten oder nur beim Klickereignis gedrückt.
+fn click_ctrl(ui: &egui::Ui) -> bool {
+    let m = ui.input(|i| {
+        i.events.iter().fold(i.modifiers, |m, e| match e {
+            egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
+            _ => m,
+        })
+    });
+    m.command || m.ctrl
+}
+
 pub(crate) fn measure_input(
     ui: &egui::Ui,
     response: &egui::Response,

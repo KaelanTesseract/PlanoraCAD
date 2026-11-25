@@ -227,6 +227,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::Measure => app::open_measure(ws),
         // Bearbeiten → Physisches Material (10b): auch in alten Versionen (nur ansehen).
         Action::PhysicalMaterial => crate::material_dialog::open(ws),
+        Action::Properties => crate::properties_dialog::open(ws),
         Action::SketchRedefinePlane => {
             let state = &mut ws.active_tab_mut().state;
             let sketch = state

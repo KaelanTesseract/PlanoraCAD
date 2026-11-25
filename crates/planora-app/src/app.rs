@@ -3326,6 +3326,9 @@ impl eframe::App for PlanoraApp {
         // „Physisches Material“ ebenfalls vor Browser und Ansicht: Es legt die Nutzlast beim
         // Ziehen ab, die beide im selben Bild lesen.
         crate::material_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Eigenschaften“: Wünsche aus Browser und Ansicht des letzten Bilds; setzt auch die
+        // Genauigkeit des Eigenschaftenfelds.
+        crate::properties_dialog::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

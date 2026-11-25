@@ -525,6 +525,11 @@ enum Action {
     DefaultMaterial(planora_material::Material),
     /// „Physisches Material …“ im Kontextmenü eines Körpers: Körper wählen, Fenster öffnen.
     OpenMaterial(FeatureId, Option<usize>),
+    /// Strg-Klick auf eine Körperzeile (R4): Körper in die Mehrfachauswahl oder heraus.
+    ToggleBody(FeatureId, usize),
+    /// „Eigenschaften“ im Kontextmenü eines Körpers: für die Auswahl, wenn er dazugehört, sonst
+    /// den Körper wählen; dann das Fenster.
+    OpenProperties(FeatureId, Option<usize>),
     /// „Kalibrieren“ dieser Leinwand (Klickmodus in der Ansicht).
     Calibrate(FeatureId),
     /// Strg-Klick auf eine Skizzenzeile: in die Mehrfachwahl oder heraus (Skizzen 11b).
@@ -1285,11 +1290,13 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
     prime_status_words(ui);
     let rows = body_rows(state, dark);
+    // Gewählte Körper (mit der Mehrfachauswahl per Strg-Klick, R4).
+    let chosen = state.body_selection();
     if rows.is_empty() {
         ui.weak(empty_text());
     }
     for r in rows {
-        let selected = r.index.is_some_and(|j| state.selected_body == Some(j))
+        let selected = r.index.is_some_and(|j| chosen.contains(&j))
             || state
                 .selected_feature
                 .is_some_and(|f| f == r.target || f == r.tip);
@@ -1318,7 +1325,12 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
         if resp.double_clicked() {
             *action = Some(Action::Edit(r.target));
         } else if resp.clicked() {
-            *action = Some(Action::SelectBody(r.tip, r.index));
+            // Strg-Klick nimmt den Körper in die Auswahl auf oder heraus (R4, wie Fusion).
+            let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+            *action = Some(match r.index {
+                Some(j) if ctrl => Action::ToggleBody(r.tip, j),
+                _ => Action::SelectBody(r.tip, r.index),
+            });
         }
         let target = r.target;
         let suppressed = r.suppressed;
@@ -1328,6 +1340,10 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
             let km = crate::keymap::mouse::current(ui.ctx());
             if crate::material_dialog::material_entry(ui, &km).clicked() {
                 *action = Some(Action::OpenMaterial(r.tip, r.index));
+                ui.close();
+            }
+            if r.index.is_some() && crate::properties_dialog::properties_entry(ui, &km).clicked() {
+                *action = Some(Action::OpenProperties(r.tip, r.index));
                 ui.close();
             }
         });
@@ -2328,10 +2344,24 @@ fn run(state: &mut AppState, action: Action) {
         Action::DefaultMaterial(m) => state.document.set_default_material(&m),
         Action::OpenMaterial(tip, index) => {
             // Wie ein Klick auf die Zeile, dann das Fenster (der Arbeitsbereich öffnet es).
-            if index.is_some() && state.selected_body != index {
+            if index.is_some_and(|j| !state.body_selection().contains(&j)) {
                 run(state, Action::SelectBody(tip, index));
             }
             state.material_request = true;
+        }
+        Action::ToggleBody(tip, j) => {
+            state.browser_group = None;
+            state.toggle_body_selected(j, None);
+            if state.selected_body == Some(j) {
+                state.select_body(Some(tip));
+            }
+        }
+        Action::OpenProperties(tip, index) => {
+            // Wie „Physisches Material …“: Gehört der Körper zur Auswahl, gilt das Fenster ihr.
+            if index.is_some_and(|j| !state.body_selection().contains(&j)) {
+                run(state, Action::SelectBody(tip, index));
+            }
+            state.properties_request = Some(state.body_selection());
         }
         // Fehler (offene Skizze, ausgeblendet) stehen in der Meldung.
         Action::Calibrate(id) => {

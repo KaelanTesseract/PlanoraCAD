@@ -553,18 +553,78 @@ fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
     }
 }
 
-/// Zeilen „Volumen“ und „Oberfläche“.
-fn mass_rows(ui: &mut egui::Ui, mass: &planora_mesh::MassProperties) {
+/// Masseneigenschaften des Körpers `index` aus dem [`crate::mass_cache::MassCache`] (Genauigkeit
+/// der Einstellung) und sein Material.
+fn body_mass(
+    state: &mut AppState,
+    index: usize,
+) -> (crate::mass_cache::MassState, planora_material::Material) {
+    let key = state.document.body_key(state.bodies[index].source);
+    let mut cache = std::mem::take(&mut state.mass_cache);
+    let acc = cache.accuracy;
+    let mass = cache.get(state, key, acc);
+    state.mass_cache = cache;
+    (mass, state.document.body_material(key))
+}
+
+/// Zeilen „Material“, „Masse“, „Volumen“, „Oberfläche“ und „Schwerpunkt“ (10b): genau bei
+/// B-rep-Körpern, „≈“ aus dem Netz, „–“ ohne Wert, „rechnet …“ solange die Rechnung läuft.
+fn mass_rows(
+    ui: &mut egui::Ui,
+    mass: &crate::mass_cache::MassState,
+    material: &planora_material::Material,
+) {
+    use crate::mass_cache::MassState;
+    use crate::properties_dialog::{computing, current_mass_units, dash, fmt3};
+    row(
+        ui,
+        &tr!("props-material"),
+        theme::value(material.display_name()),
+    );
+    let units = current_mass_units();
+    let (approx, m) = match mass {
+        MassState::Exact(m) => ("", Some(m)),
+        MassState::Approx(m) => ("≈ ", Some(m)),
+        _ => ("", None),
+    };
+    let text = |f: &dyn Fn(&planora_measure::BodyMass) -> String| match (mass, m) {
+        (MassState::Pending, _) => computing(),
+        (_, Some(m)) => format!("{approx}{}", f(m)),
+        _ => dash(),
+    };
+    // kg/m³ · mm³ = 10⁻⁹ kg.
+    let mass_text = text(&|m| {
+        let kg = m.volume * material.density * 1e-9;
+        format!("{} {}", fmt3(kg / units.mass_kg), units.mass)
+    });
+    row(ui, &tr!("props-mass"), theme::value(mass_text));
     row(
         ui,
         &tr!("props-volume"),
-        theme::value(format!("≈ {}", planora_i18n::fmt_volume(mass.volume))),
+        theme::value(text(&|m| planora_i18n::fmt_volume(m.volume))),
     );
+    let area = match mass {
+        MassState::Open { area, .. } => format!("≈ {}", planora_i18n::fmt_area(*area)),
+        _ => text(&|m| planora_i18n::fmt_area(m.area)),
+    };
+    row(ui, &tr!("props-surface"), theme::value(area));
     row(
         ui,
-        &tr!("props-surface"),
-        theme::value(format!("≈ {}", planora_i18n::fmt_area(mass.surface_area))),
+        &tr!("props-centroid"),
+        theme::value(text(&|m| triple(m.centroid))),
     );
+    match mass {
+        MassState::Pending => ui
+            .ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30)),
+        MassState::Open { .. } => {
+            ui.weak(tr!("properties-mesh-open"));
+        }
+        MassState::Failed(reason) => {
+            ui.weak(reason);
+        }
+        _ => {}
+    }
 }
 
 /// Maße des gewählten Körpers sowie Angaben zur gewählten Fläche oder Kante. Gelöscht wird
@@ -577,6 +637,7 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
     let mut moved: Option<DVec3> = None;
     let dragging;
     let renamed;
+    let (mass, material) = body_mass(state, index);
     {
         let body = &state.bodies[index];
         ui.label(tr!("props-name"));
@@ -600,12 +661,7 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         }
         let (min, max) = body.bounds;
         let size = max - min;
-        mass_rows(ui, &body.mass);
-        row(
-            ui,
-            &tr!("props-centroid"),
-            theme::value(triple(body.mass.centroid)),
-        );
+        mass_rows(ui, &mass, &material);
         row(ui, &tr!("props-dimensions"), theme::value(times(size)));
         let (faces, edges) = state.kernel.counts(&body.solid);
         row(
@@ -728,6 +784,7 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
     };
     let renamed;
     let mut commit: Option<(FieldKey, String, ParamUnit)>;
+    let (mass, material) = body_mass(state, index);
     {
         let body = &state.bodies[index];
         ui.label(tr!("props-name"));
@@ -735,7 +792,7 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         ui.add_space(6.0);
         let size = body.bounds.1 - body.bounds.0;
         row(ui, &tr!("props-kind"), theme::value(tr!("props-mesh-body")));
-        mass_rows(ui, &body.mass);
+        mass_rows(ui, &mass, &material);
         row(ui, &tr!("props-dimensions"), theme::value(times(size)));
         if let Some(r) = body.mesh_report {
             row(

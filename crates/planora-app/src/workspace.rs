@@ -126,6 +126,9 @@ pub struct DocTab {
     /// nicht, beendet keine anderen Werkzeuge und bleibt über Sprünge offen (es liest das
     /// Dokument je Bild).
     pub material_dialog: Option<crate::material_dialog::MaterialDialog>,
+    /// Fenster „Eigenschaften“ (Rechtsklick auf Körper, 10b). Wie „Physisches Material“ kein
+    /// Befehl: Es sperrt Rückgängig nicht und bleibt über Sprünge offen (rechnet neu).
+    pub properties_dialog: Option<crate::properties_dialog::PropertiesDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -186,6 +189,7 @@ impl DocTab {
             parameter_dialog: None,
             measure_dialog: None,
             material_dialog: None,
+            properties_dialog: None,
             name,
             path: None,
             store: None,

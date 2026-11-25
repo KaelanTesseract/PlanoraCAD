@@ -217,6 +217,22 @@ impl App {
         self.button(at, PointerButton::Primary);
     }
 
+    /// Strg-Klick (Mehrfachauswahl von Körpern, R4).
+    fn ctrl_click(&mut self, at: Pos2) {
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        let ev = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: ctrl,
+        };
+        self.frame(vec![Event::ModifiersChanged(ctrl), Event::PointerMoved(at)]);
+        self.frame(vec![Event::ModifiersChanged(ctrl), ev(true)]);
+        self.frame(vec![Event::ModifiersChanged(ctrl), ev(false)]);
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        self.settle(3);
+    }
+
     fn click_text(&mut self, text: &str) {
         let at = self.settle(2).at(text);
         self.click(at);
@@ -435,13 +451,20 @@ fn drag_pla_onto_body() {
 #[test]
 fn drag_onto_preselected_assigns_all() {
     let mut a = App::new("planora-material-auswahl");
-    // Körper 1 vorab wählen (Klick ins Modell).
+    // Beide Körper vorab wählen: Klick auf Körper 0, Strg-Klick auf Körper 1 (R4).
+    let p0 = a.body_point(0);
+    a.click(p0);
     let p1 = a.body_point(1);
-    a.click(p1);
-    assert_eq!(a.st().selected_body, Some(1));
+    a.ctrl_click(p1);
+    assert_eq!(a.st().selected_body, Some(1), "zuletzt geklickt");
+    assert_eq!(
+        planora_app::material_dialog::selected_bodies(a.st()),
+        vec![0, 1]
+    );
+    let steps = a.undo_len();
     a.open_window();
     a.unfold("material-group-plastics");
-    // Auf den gewählten Körper: die ganze Auswahl.
+    // Auf einen gewählten Körper: die ganze Auswahl, ein Schritt.
     let from = a.settle(2).at(&tr("material-petg"));
     let to = a.body_point(1);
     a.drag_with(from, to, |s| {
@@ -450,18 +473,22 @@ fn drag_onto_preselected_assigns_all() {
     });
     let s = a.st();
     assert_eq!(s.document.body_material(key_of(s, 1)).id, "petg");
-    assert_eq!(s.document.body_material(key_of(s, 0)).id, "steel");
+    assert_eq!(s.document.body_material(key_of(s, 0)).id, "petg");
+    assert_eq!(a.undo_len(), steps + 1, "ein Rückgängig-Schritt");
+    // Nur Körper 1 gewählt: ABS auf Körper 0 (außerhalb der Auswahl) trifft nur diesen.
+    let p1 = a.body_point(1);
+    a.click(p1);
     assert_eq!(
-        planora_app::material_dialog::drop_targets(s, 1),
-        planora_app::material_dialog::selected_bodies(s)
+        planora_app::material_dialog::selected_bodies(a.st()),
+        vec![1]
     );
-    // Auf einen Körper außerhalb der Auswahl: nur dieser.
     let from = a.settle(2).at(&tr("material-abs"));
     let to = a.body_point(0);
     a.drag(from, to);
     let s = a.st();
     assert_eq!(s.document.body_material(key_of(s, 0)).id, "abs");
     assert_eq!(s.document.body_material(key_of(s, 1)).id, "petg");
+    assert_eq!(planora_app::material_dialog::drop_targets(s, 0), vec![0]);
 }
 
 #[test]

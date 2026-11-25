@@ -202,6 +202,10 @@ pub struct AppState {
     /// Sichtbare Körper des Dokuments, abgeleitet mit [`AppState::refresh`].
     pub bodies: Vec<Body>,
     pub selected_body: Option<usize>,
+    /// Per Strg-Klick gewählte Körper (Material 10b, R4: Mehrfachauswahl wie Fusion), in der
+    /// Reihenfolge der Klicks. Gilt nur, solange `selected_body` (der zuletzt geklickte) darin
+    /// steht; gelesen über [`AppState::body_selection`].
+    pub selected_bodies: Vec<usize>,
     pub selection: Option<Pick>,
     pub hover: Option<Pick>,
     pub camera: OrbitCamera,
@@ -347,6 +351,11 @@ pub struct AppState {
     /// Rechtsklickmenü auf einem Körper in der 3D-Ansicht (10b): Bildschirmort des Menüs; gilt
     /// für den gewählten Körper.
     pub body_pick_menu: Option<(f32, f32)>,
+    /// Wunsch aus einem Rechtsklickmenü oder dem Befehl, das Fenster „Eigenschaften“ für diese
+    /// Körper (Indizes in `bodies`) zu öffnen (10b, Task 5); der Arbeitsbereich setzt ihn um.
+    pub properties_request: Option<Vec<usize>>,
+    /// Masseneigenschaften je Körper, Genauigkeit und Stand, im Hintergrund gerechnet (10b).
+    pub mass_cache: crate::mass_cache::MassCache,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
     /// dem Fenster „Verrunden“/„Fase“ gegenseitig aus.
     pub pending_pick: Option<PendingPick>,
@@ -928,6 +937,7 @@ impl AppState {
             document: Document::with_options(chord_tolerance),
             bodies: Vec::new(),
             selected_body: None,
+            selected_bodies: Vec::new(),
             selection: None,
             hover: None,
             camera: OrbitCamera::default(),
@@ -987,6 +997,8 @@ impl AppState {
             material_drop: None,
             material_request: false,
             body_pick_menu: None,
+            properties_request: None,
+            mass_cache: crate::mass_cache::MassCache::default(),
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,
@@ -1158,6 +1170,11 @@ impl AppState {
             new.iter().position(|n| *n == r)
         };
         self.selected_body = self.selected_body.and_then(map);
+        self.selected_bodies = self
+            .selected_bodies
+            .iter()
+            .filter_map(|&i| map(i))
+            .collect();
         self.selection = self.selection.and_then(|p| self.remap_pick(p, map));
         self.hover = self.hover.and_then(|p| self.remap_pick(p, map));
         // Markierungen bleiben nur, wenn jede Kante im selben Körper mit derselben Geometrie
@@ -2607,6 +2624,8 @@ impl AppState {
 
     pub fn set_selection(&mut self, selection: Option<Pick>) {
         self.selected_origin = None;
+        // Ein einfacher Klick (oder Aufheben) beendet die Mehrfachauswahl (R4).
+        self.selected_bodies.clear();
         // Jede Wahl in der Ansicht (auch ihr Aufheben) verdrängt die Skizzengruppe (Skizzen 11b);
         // die Gruppenzeile setzt ihre Wahl erst danach.
         self.browser_group = None;
@@ -3243,6 +3262,11 @@ fn body_edges(solid: &Solid) -> Vec<Id<Edge>> {
 }
 
 /// Index des Körpers, zu dem eine Fläche, Kante oder Ecke gehört (eine Ebene: `None`).
+/// Körper einer Auswahl in der Ansicht (Fläche, Kante oder Ecke), sonst `None`.
+pub fn pick_body_of(p: Pick) -> Option<usize> {
+    pick_body(p)
+}
+
 fn pick_body(p: Pick) -> Option<usize> {
     match p {
         Pick::Face(FaceRef { body, .. })
@@ -5945,6 +5969,56 @@ impl AppState {
     /// gewählte, sonst der Körper der gewählten Fläche oder Kante.
     pub fn chosen_body(&self) -> Option<usize> {
         self.selected_body.or(self.selection.and_then(pick_body))
+    }
+
+    /// Die gewählten Körper (R4, Mehrfachauswahl wie Fusion): die Strg-Klick-Liste, wenn der
+    /// gewählte Körper darin steht, sonst nur der gewählte Körper; leer ohne Wahl. Unbekannte
+    /// Indizes zählen nicht.
+    pub fn body_selection(&self) -> Vec<usize> {
+        let n = self.bodies.len();
+        let Some(b) = self.selected_body.filter(|&b| b < n) else {
+            return Vec::new();
+        };
+        if self.selected_bodies.contains(&b) {
+            let mut list: Vec<usize> = Vec::new();
+            for &i in &self.selected_bodies {
+                if i < n && !list.contains(&i) {
+                    list.push(i);
+                }
+            }
+            list
+        } else {
+            vec![b]
+        }
+    }
+
+    /// Strg-Klick auf den Körper `j` im Browser oder in der Ansicht (R4): nimmt ihn in die Wahl
+    /// auf oder heraus. `pick` ist das in der Ansicht getroffene Element; es wird die Auswahl
+    /// der Ansicht, wenn `j` dazukommt. `selected_body` ist danach der zuletzt geklickte Körper
+    /// (beim Herausnehmen der zuletzt verbliebene), alles Bestehende arbeitet mit ihm weiter.
+    pub fn toggle_body_selected(&mut self, j: usize, pick: Option<Pick>) {
+        if j >= self.bodies.len() {
+            return;
+        }
+        let mut list = self.body_selection();
+        let removed = match list.iter().position(|&i| i == j) {
+            Some(k) => {
+                list.remove(k);
+                true
+            }
+            None => {
+                list.push(j);
+                false
+            }
+        };
+        let pick = pick.filter(|p| !removed && pick_body(*p) == Some(j));
+        // `set_selection` leert die Liste; sie wird danach neu gesetzt.
+        self.set_selection(pick);
+        self.selected_feature = None;
+        self.drawing_ui.selected_drawing = None;
+        self.selected_body = list.last().copied();
+        self.selected_bodies = list;
+        self.rebuild_scene();
     }
 
     /// Warum „Vereinigen“, „Abziehen“ und „Schneiden“ gerade nicht gehen (`None`: sie gehen).

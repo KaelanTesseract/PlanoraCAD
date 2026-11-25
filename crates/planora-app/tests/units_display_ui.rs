@@ -38,6 +38,8 @@ fn property_texts(s: &mut AppState) -> Vec<String> {
             .map(|x| x.text)
             .collect();
         out.drop_without_applying_deltas();
+        // Masse, Volumen und Fläche rechnet der Hintergrund (10b): abwarten.
+        s.mass_cache.settle();
     }
     all
 }
@@ -52,8 +54,9 @@ fn the_properties_of_a_box_show_size_volume_and_area_in_inches() {
         let mut s = inch_box();
         let t = property_texts(&mut s);
         assert!(has(&t, "1,000 × 1,000 × 1,000 in"), "{t:?}");
-        assert!(has(&t, "≈ 1,000 in³"), "{t:?}");
-        assert!(has(&t, "≈ 6,000 in²"), "{t:?}");
+        assert!(has(&t, "1,000 in³"), "{t:?}");
+        assert!(has(&t, "6,000 in²"), "{t:?}");
+        assert!(has(&t, "0,284 lb"), "Masse in Pfund (10b): {t:?}");
         assert!(!t.iter().any(|x| x.contains("mm")), "{t:?}");
         assert!(has(&t, "Position x / y / z (in)"), "{t:?}");
     });
@@ -65,8 +68,8 @@ fn the_properties_of_a_box_stay_in_millimetres_by_default() {
         let mut s = inch_box();
         let t = property_texts(&mut s);
         assert!(has(&t, "25,40 × 25,40 × 25,40 mm"), "{t:?}");
-        assert!(has(&t, "≈ 16387,06 mm³"), "{t:?}");
-        assert!(has(&t, "≈ 3870,96 mm²"), "{t:?}");
+        assert!(has(&t, "16387,06 mm³"), "{t:?}");
+        assert!(has(&t, "3870,96 mm²"), "{t:?}");
         assert!(has(&t, "Position x / y / z in mm"), "{t:?}");
     });
 }
@@ -208,7 +211,7 @@ fn english_properties_in_inches_use_the_dot() {
             let mut s = inch_box();
             let t = property_texts(&mut s);
             assert!(has(&t, "1.000 × 1.000 × 1.000 in"), "{t:?}");
-            assert!(has(&t, "≈ 1.000 in³"), "{t:?}");
+            assert!(has(&t, "1.000 in³"), "{t:?}");
         });
     });
 }

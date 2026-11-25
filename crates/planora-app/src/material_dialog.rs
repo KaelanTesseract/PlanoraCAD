@@ -640,9 +640,9 @@ fn check_edit(
 
 // ---- Ablegen ----------------------------------------------------------------------------------
 
-/// Die gewählten Körper (Indizes in `bodies`).
+/// Die gewählten Körper (Indizes in `bodies`), mit der Mehrfachauswahl per Strg-Klick (R4).
 pub fn selected_bodies(state: &AppState) -> Vec<usize> {
-    state.selected_body.into_iter().collect()
+    state.body_selection()
 }
 
 /// Die Körper, die ein auf `body` abgelegtes Material bekommen: die ganze Auswahl, wenn `body`
@@ -713,8 +713,26 @@ pub fn drop_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
     let Some(b) = state.material_drop else {
         return Vec::new();
     };
+    body_outline(state, rect, b, Stroke::new(2.0, theme::accent(state.dark)))
+}
+
+/// Umrisse der Körper einer Mehrfachauswahl (R4; ein einzelner gewählter Körper zeigt seine
+/// gewählte Fläche wie bisher).
+pub fn selection_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
+    let sel = state.body_selection();
+    if sel.len() < 2 {
+        return Vec::new();
+    }
+    let stroke = Stroke::new(1.5, theme::accent(state.dark));
+    sel.into_iter()
+        .filter(|&b| !state.is_body_hidden(b))
+        .flat_map(|b| body_outline(state, rect, b, stroke))
+        .collect()
+}
+
+/// Kantenzug des Körpers `b` als Linien im Bildrechteck `rect`.
+fn body_outline(state: &AppState, rect: Rect, b: usize, stroke: Stroke) -> Vec<Shape> {
     let view = glam::Vec2::new(rect.width(), rect.height());
-    let color = theme::accent(state.dark);
     let paths =
         crate::measure_overlay::target_paths(state, &crate::measure_target::MeasureTarget::Body(b));
     paths
@@ -729,12 +747,13 @@ pub fn drop_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
                         .map(|v| pos2(rect.left() + v.x, rect.top() + v.y))
                 })
                 .collect::<Option<Vec<_>>>()?;
-            (pts.len() > 1).then(|| Shape::line(pts, Stroke::new(2.0, color)))
+            (pts.len() > 1).then(|| Shape::line(pts, stroke))
         })
         .collect()
 }
 
-/// Rechtsklickmenü auf einem Körper in der Ansicht: „Physisches Material …“.
+/// Rechtsklickmenü auf einem Körper in der Ansicht: „Physisches Material …“ und
+/// „Eigenschaften“ (für die ganze Auswahl).
 pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let Some(at) = state.body_pick_menu else {
         return;
@@ -745,6 +764,7 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     }
     let km = crate::keymap::mouse::current(ui.ctx());
     let mut chosen = false;
+    let mut properties = false;
     let response = theme::field_area(egui::Id::unique("planora-body-pick-menu"), pos2(at.0, at.1))
         .order(egui::Order::Foreground)
         .constrain(true)
@@ -752,6 +772,7 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 theme::menu_style(ui.style_mut());
                 chosen = material_entry(ui, &km).clicked();
+                properties = crate::properties_dialog::properties_entry(ui, &km).clicked();
             });
         });
     let outside = ui.input(|i| i.pointer.primary_pressed())
@@ -762,6 +783,9 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     if chosen {
         state.body_pick_menu = None;
         state.material_request = true;
+    } else if properties {
+        state.body_pick_menu = None;
+        state.properties_request = Some(state.body_selection());
     } else if outside || escape {
         state.body_pick_menu = None;
     }

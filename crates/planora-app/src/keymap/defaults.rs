@@ -138,6 +138,10 @@ action_table! {
     /// Fusion „Physisches Material“: öffnet das Fenster mit der Bibliothek; ohne Vorgabetaste
     /// wie in Fusion, belegbar. Auch in alten Versionen (dort nur zum Ansehen).
     PhysicalMaterial, "bearbeiten.material", "action-physical-material", All, [];
+    // Rechtsklick auf Körper (Fusion „Properties“), Material 10b.
+    /// Fusion „Eigenschaften“: Masse, Volumen, Trägheit … der gewählten Körper; ohne
+    /// Vorgabetaste wie in Fusion, belegbar. Auch in alten Versionen (ändert nichts).
+    Properties, "pruefen.eigenschaften", "action-properties", All, [];
     /// Fusion „Skizzenebene neu festlegen“ für die gewählte Skizze (sonst ein Hinweis); ohne
     /// Vorgabetaste wie in Fusion, belegbar.
     SketchRedefinePlane, "skizze.ebene_neu", "action-sketch-redefine-plane", Model, [];
