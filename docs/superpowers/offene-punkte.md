@@ -1836,7 +1836,7 @@ Entwurf: `docs/superpowers/specs/2026-10-24-tastenkuerzel-design.md` (mit Nachtr
 Hat Fusion für eine neue Funktion ein Kürzel, gilt: **Taste eintragen, sobald die Funktion gebaut wird.** Bis dahin steht sie nur in der folgenden Liste.
 
 ### Fusion-Kürzel ohne Funktion (nicht belegt, Grund: Funktion fehlt)
-- Modell: M Verschieben (kein Verschieben-Werkzeug, nur Positionsfelder), H Bohrung, I Messen, Q Drücken/Ziehen, A Erscheinungsbild, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
+- Modell: M Verschieben (kein Verschieben-Werkzeug, nur Positionsfelder), H Bohrung, Q Drücken/Ziehen, A Erscheinungsbild, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
 - Überall: Strg+C / Strg+X / Strg+V (Kopieren, Ausschneiden, Einfügen), Strg+Umschalt+S (Wiederherstellungs-Sicherung).
 - Skizze: D Bemaßung. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich bleibt ohne Funktion, siehe oben. Der Skizzenmaßstab hat keine Taste.)
 - Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text.
@@ -3564,3 +3564,53 @@ Kurzentwurf `specs/2026-11-23-punkt8-reste-design.md`, Plan `plans/2026-11-23-pu
 - Entscheidung 2026-11-24 (Prüferpunkt „andere Fläche umwandeln“): Kein Ausweichweg. Nicht umwandelbar ist nur ein Spindel-/Horntorus, den der Kernel nicht erzeugt und den der Schnittrechner auch als zweite Fläche ablehnt.
 - Offen: Beinahe-Berührungen aus dem 0,5-mm-Raster (Schnittkurve schmiegt sich an einen Randkreis, Splitterfläche dazwischen).
 
+## Messen 10a (2026-11-25, Zweig feature/messen)
+
+Abweichungen von Fusion und von der Spec:
+- Erste Messung eines großen Körpers dauert kalt rund 350 ms (frühe Messung 383–433 ms bei 2×490 Flächen, Lochplatte 33 ms); warm höchstens rund 90 ms. Grund: Tessellieren bei Sehne 0,01 ist vorgegeben. Die Rechnung läuft im Hintergrund, das Fenster friert nicht; das Grobnetz von Auswahl 1 wird beim Klick vorgewärmt.
+- Flächeninhalt analytischer Flächen per Green/Romberg statt über Dreiecke (genauer, Spec sah Dreiecke vor).
+- Flächeninhalt knotenreicher Freiformflächen: 20–145 ms (Release) statt unter 20 ms; das Spec-Ziel gilt für einfache Paare. Der Wert erscheint bei großen STEP-Flächen etwas später.
+- Abweichung je Teilstück gerichtet gemessen statt pauschaler Sehne; die untere Schranke bleibt garantiert. Sie nimmt an, dass die Abtastung der Freiformteile passt (Faktor ×1,5 bei Sehnenabweichung, ×2 bei Bauchung).
+- Ein Körper ganz in einem anderen misst den Abstand Oberfläche–Oberfläche (größer 0), nicht 0. Fusion misst zwischen Geometrie, nicht Volumen.
+- Face- und Edge-Nummern können nach einer Neuberechnung eine andere Fläche meinen. Fusion folgt der Topologie, wir noch nicht.
+- Kreise und Zylinder, die per STEP als NURBS kommen, werden nicht als Kreis/Radius erkannt.
+- Spec §12.2 (Treffpunkt auf der Fläche) entfällt: Strg wählt den Fangpunkt nach Bildschirmabstand, nicht nach 3D-Nähe.
+- Die Komponentenwahl ist bis Teilprojekt 17 fest eingestellt.
+- „Auswahl neu“ nutzt das Wiederholen-Symbol, weil der Symbolsatz kein Neustart-Symbol hat.
+- Auswahl 2 ist nur in den Umrisslinien heller, die Markierung in der Szene ist gleich.
+- Rundung bei genau .5 geht halb-gerade (12,5 wird „12“); vorbestehend in `fmt_num`.
+- Messen schließt bei anderem Befehl, anderem Wahlmodus oder Werkzeugwechsel. Das ist angenommenes Fusion-Verhalten.
+- Winkelbereiche und ΔXYZ-Regeln sind nach Spec umgesetzt, bis der Handtest sie bestätigt.
+
+Grenzen und Messzeiten:
+- Entartete Richtungen geben 0°/90° ohne Hinweis; unendliche Hüllen ergeben NaN (nur entartete Eingaben).
+- Bei Koordinaten über 1e4 mm liegt die Sehnen-Untergrenze über 0,01 und der Cache greift daneben; die warm-Doku ist dort ungenau.
+- Berührung wird über ein globales Flag zu 0; streifende Berührung bleibt bei etwa 1e-15.
+- Die Randkurven eines Profils gelten als eben; der Hüllquader ungenauer Flächen ist nur geschätzt.
+- Stammfunktionen ohne Betrag (Kegel über die Spitze, Spindeltorus); `rule(n)` fällt still auf 16 zurück.
+- Fußpunkt außerhalb gibt nur den Rand; bei Torus und Innenzylinder können weitere innere Minima fehlen. Kegel-Fuß jenseits der Spitze ungeprüft. Feste 256 Abtastungen bei Ellipse und NURBS.
+- Zuwächse an Freiform-Polen bei schrägem Rand werden übersprungen (Fehler etwa h³ je Stufe).
+- Punkte, Ebenen und Körper haben keinen Umriss, nur Markierung; Schilder können nach dem Klemmen an den Ansichtsrand wieder überlappen.
+- Bei jeder Änderung werden Netzkopie und Elemente im UI-Thread neu gebaut; in der offenen Skizze startet jede Änderung die Messung neu.
+- Beschriftungen bleiben beim Sprachwechsel bis zur nächsten Rechnung alt; Schreibfehler der Konfiguration werden ignoriert.
+- Werte einer verschobenen Auswahl sind beim Ziehen kurz weg; der exakte Punktvergleich löst unnötige Neustarts aus.
+- Nach Wechsel von Auswahl 2 bleibt die alte Paar-Linie samt Schild stehen, bis das neue Ergebnis da ist; Kopieren gibt dann noch den alten Wert.
+
+Im Handtest gegen Fusion zu prüfen:
+- Rundung bei genau .5 (12,5).
+- Schließt Messen in Fusion bei anderem Befehl, Wahlmodus oder Werkzeugwechsel?
+- Auswahl 2 nur in den Umrisslinien heller: reicht das?
+- Alte Paar-Linie nach Wechsel von Auswahl 2 und Wert beim Ziehen einer Auswahl.
+- Face-/Edge-Nummern nach Neuberechnung.
+- Strg-Fang nach Bildschirmabstand statt 3D-Nähe und Hover bei Punkten und Profilen.
+- Winkelbereiche und ΔXYZ-Regeln.
+- Körper ganz in einem anderen: Abstand größer 0 wie in Fusion?
+
+Später:
+- Kanten doppelt (Halbkanten) nach `he.edge` entdoppeln; erste Kurve einer Schleife wird nie umgedreht; Lücken unter `seam_tol` nach Weglassen kurzer Stücke nicht verbunden.
+- `solid_mesh` vernetzt den ganzen Körper auch bei Face-Element; `refine` rechnet dasselbe Lot je Stückpaar neu.
+- Gauß-Legendre steht viermal im Repo (Kandidat für planora-math); `loop_length` summiert in HashMap-Reihenfolge.
+- `MeasureProfiles` löscht Einträge gelöschter Features nie; Profil ohne Tiefe (Kante hinter dem Profil gewinnt); Hover bei Punkten und Profilen ohne Item.
+- Testlücken: Zoll und Klammerwerte, Fläche in Klammern, negative Winkel, Bogen ohne Vollkreis, Kreis mit Loch, Kegelrichtung, Körperfilter, Tooltip, Strg/Umschalt im Fenster, Abbruch in der Schleife, Skizze beenden bei offenem Messen, nur ebene Skizze getestet; Klemmtest ohne Mutationsprobe; Perf-Test prüft 480 statt 490 Flächen; Warm-Test prüft den Speicher nicht.
+- Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenliste in config.rs und measure_format.rs, `value_text`-Zweige; `axis_color` ohne Doku.
+- `addins_window::install_button_starts_link_install` war einmal rot, dann grün (zeitabhängig, vorbestehend).
