@@ -4311,6 +4311,7 @@ material-copy-name = { $name } (Kopie)
 material-name-required = Bitte einen Namen eingeben.
 material-name-taken = Den Namen „{ $name }“ gibt es schon.
 material-density-invalid = Die Dichte muss eine Zahl größer 0 sein, etwa 1,25 oder 1250 kg/m^3.
+material-not-saved = Die eigenen Materialien konnten nicht in config.json gespeichert werden; sie gelten bis zum Beenden.
 material-too-many = Höchstens { $max } eigene Materialien.
 settings-default-material = Standardmaterial
 settings-default-material-note = Gilt für neue Dokumente; offene und gespeicherte Dokumente behalten ihr eigenes.

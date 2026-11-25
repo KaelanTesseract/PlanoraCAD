@@ -2460,9 +2460,6 @@ impl Workspace {
         self.config.drawing_author.as_deref().unwrap_or("")
     }
 
-    /// Setzt den Namen für Zeichnungen (bereinigt wie im Schriftfeld; leer heißt keiner). Er gilt
-    /// sofort für neue Zeichnungen ([`planora_drawing::sheet_info::set_author`]) und wird
-    /// gespeichert wie ein Update-Feld. `true`, wenn geschrieben wurde.
     /// Setzt das Standardmaterial neuer Dokumente (Einstellungen, 10b) und speichert es;
     /// `false`, wenn das Schreiben misslang (dann gilt es für die Sitzung). Offene Dokumente
     /// behalten ihr eigenes Standardmaterial.
@@ -2472,6 +2469,9 @@ impl Workspace {
         Config::update_at(&self.config_path, |c| c.materials.default = id).is_ok()
     }
 
+    /// Setzt den Namen für Zeichnungen (bereinigt wie im Schriftfeld; leer heißt keiner). Er gilt
+    /// sofort für neue Zeichnungen ([`planora_drawing::sheet_info::set_author`]) und wird
+    /// gespeichert wie ein Update-Feld. `true`, wenn geschrieben wurde.
     pub fn set_drawing_author(&mut self, name: &str) -> bool {
         let name = planora_drawing::sheet_info::clean_user(name);
         planora_drawing::sheet_info::set_author(&name);

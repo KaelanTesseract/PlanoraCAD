@@ -4327,6 +4327,7 @@ material-copy-name = { $name } (Copy)
 material-name-required = Please enter a name.
 material-name-taken = The name "{ $name }" already exists.
 material-density-invalid = The density must be a number greater than 0, such as 1.25 or 1250 kg/m^3.
+material-not-saved = The custom materials could not be saved to config.json; they apply until you quit.
 material-too-many = At most { $max } custom materials.
 settings-default-material = Default material
 settings-default-material-note = Applies to new documents; open and saved documents keep their own.

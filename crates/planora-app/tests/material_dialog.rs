@@ -983,3 +983,32 @@ fn window_speaks_english() {
     assert_eq!(names.0, "Physical Material");
     assert_eq!(names.1, "In This Design");
 }
+
+#[test]
+fn failed_write_of_custom_materials_is_reported() {
+    let (mut ws, _) = workspace_with("planora-material-schreibfehler", Config::default());
+    // Der Ordner der Konfiguration ist eine Datei: Schreiben ist unmöglich.
+    let blocker = common::temp_root("planora-material-blockiert");
+    std::fs::write(&blocker, b"x").unwrap();
+    ws.config_path = blocker.join("config.json");
+    cubes(&mut ws);
+    let mut a = App::with(ws);
+    a.open_window();
+    a.unfold("material-group-plastics");
+    copy_pla(&mut a, "Mein PLA", "1,25");
+    // Das Material gilt für die Sitzung, das Fenster sagt, dass es nicht gespeichert ist.
+    assert_eq!(a.ws().config.materials.custom.len(), 1);
+    let d = a.ws().active_tab().material_dialog.as_ref().unwrap();
+    assert!(!d.editing());
+    assert!(d.save_failed(), "Schreibfehler gemerkt");
+    let text = planora_app::material_dialog::save_failed_text();
+    assert!(a.settle(2).has(&text), "Hinweis im Fenster");
+    // Gelingt das Schreiben wieder, verschwindet der Hinweis.
+    a.app.ws_mut().config_path = temp_config("planora-material-schreibfehler-gut");
+    a.unfold("material-group-custom");
+    a.right_click_text("Mein PLA");
+    a.click_text(&tr("material-delete"));
+    let d = a.ws().active_tab().material_dialog.as_ref().unwrap();
+    assert!(!d.save_failed());
+    assert!(!a.settle(2).has(&text));
+}

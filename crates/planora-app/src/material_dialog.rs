@@ -88,6 +88,9 @@ pub struct MaterialDialog {
     edit: Option<EditWindow>,
     /// Alte Version: nur ansehen. Setzt [`show_in_ws`] je Bild.
     read_only: bool,
+    /// Das letzte Schreiben der eigenen Materialien in `config.json` misslang: Sie gelten bis zum
+    /// Beenden, das Fenster zeigt [`save_failed_text`].
+    save_failed: bool,
 }
 
 impl MaterialDialog {
@@ -103,6 +106,11 @@ impl MaterialDialog {
     /// Meldung des Bearbeiten-Fensters (ungültiger Name oder ungültige Dichte).
     pub fn edit_error(&self) -> Option<&str> {
         self.edit.as_ref().and_then(|e| e.error.as_deref())
+    }
+
+    /// Misslang das letzte Speichern der eigenen Materialien?
+    pub fn save_failed(&self) -> bool {
+        self.save_failed
     }
 
     /// Zeigt das Fenster; `true`, solange es offen bleibt. Geänderte eigene Materialien stehen
@@ -125,6 +133,7 @@ impl MaterialDialog {
         let edit_open = self.edit.is_some();
         // Ein Kontextmenü des letzten Bilds: Esc gehört ihm.
         let popup_open = egui::Popup::is_any_open(ctx);
+        let save_failed = self.save_failed;
         let search = &mut self.search;
         Dialog::new(tr!("material-title"), DialogSize::Normal)
             .dock_key("material")
@@ -141,6 +150,10 @@ impl MaterialDialog {
                             .hint_text(tr!("material-search"))
                             .desired_width(f32::INFINITY),
                     );
+                    if save_failed {
+                        let dark = ui.visuals().dark_mode;
+                        ui.colored_label(crate::browser::error_color(dark), save_failed_text());
+                    }
                     ui.add_space(theme::SPACE_1);
                     let needle = search.trim().to_lowercase();
                     let hit = |m: &Material| {
@@ -348,6 +361,11 @@ impl MaterialDialog {
             },
         }
     }
+}
+
+/// Hinweis, wenn die eigenen Materialien nicht in `config.json` geschrieben werden konnten.
+pub fn save_failed_text() -> String {
+    tr!("material-not-saved")
 }
 
 /// Feld der Suche.
@@ -793,18 +811,23 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     };
     dialog.read_only = read_only;
     let keep = dialog.show(ctx, &mut tab.state, &mut cfg);
-    if keep {
-        tab.material_dialog = Some(dialog);
-    } else {
+    if !keep {
         tab.state.material_drag = None;
         tab.state.material_drop = None;
     }
     if cfg != before {
         let (custom, default) = (cfg.custom.clone(), cfg.default.clone());
         ws.config.materials = cfg;
-        let _ = Config::update_at(&ws.config_path, |c| {
+        // Misslingt das Schreiben, gelten die Materialien bis zum Beenden; das Fenster sagt es
+        // (bis zum nächsten gelungenen Schreiben), statt sie still zu verlieren.
+        let written = Config::update_at(&ws.config_path, |c| {
             c.materials.custom = custom;
             c.materials.default = default;
-        });
+        })
+        .is_ok();
+        dialog.save_failed = !written;
+    }
+    if keep {
+        ws.active_tab_mut().material_dialog = Some(dialog);
     }
 }
