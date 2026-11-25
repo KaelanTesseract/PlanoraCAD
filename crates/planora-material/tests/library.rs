@@ -88,3 +88,73 @@ fn accuracy_tolerances() {
     assert_eq!(Accuracy::High.tolerance(), 1e-8);
     assert_eq!(Accuracy::VeryHigh.tolerance(), 1e-10);
 }
+
+/// Alle 52 Werte aus Spec §5 (g/cm³ mal 1000) in der Reihenfolge der Liste.
+#[test]
+fn densities_match_spec() {
+    const SPEC: [(&str, f64); 52] = [
+        ("steel", 7850.0),
+        ("stainless-1-4301", 7900.0),
+        ("cast-iron", 7200.0),
+        ("aluminium-6061", 2700.0),
+        ("aluminium-7075", 2810.0),
+        ("alsi10mg", 2680.0),
+        ("copper", 8960.0),
+        ("brass-cuzn37", 8440.0),
+        ("bronze-cusn8", 8800.0),
+        ("titanium-ti6al4v", 4430.0),
+        ("zinc", 7140.0),
+        ("magnesium-az31", 1770.0),
+        ("lead", 11340.0),
+        ("silver", 10490.0),
+        ("gold", 19320.0),
+        ("pla", 1240.0),
+        ("petg", 1270.0),
+        ("abs", 1040.0),
+        ("asa", 1070.0),
+        ("tpu-95a", 1210.0),
+        ("pa12", 1010.0),
+        ("pa6", 1140.0),
+        ("pc", 1200.0),
+        ("pp", 900.0),
+        ("pe-hd", 950.0),
+        ("pom", 1410.0),
+        ("pmma", 1180.0),
+        ("pvc", 1400.0),
+        ("resin-sla", 1180.0),
+        ("pla-cf", 1290.0),
+        ("petg-cf", 1300.0),
+        ("spruce", 470.0),
+        ("pine", 520.0),
+        ("beech", 720.0),
+        ("oak", 690.0),
+        ("birch", 650.0),
+        ("maple", 650.0),
+        ("balsa", 160.0),
+        ("plywood-birch", 680.0),
+        ("mdf", 750.0),
+        ("chipboard", 650.0),
+        ("osb", 620.0),
+        ("glass", 2500.0),
+        ("concrete", 2400.0),
+        ("granite", 2700.0),
+        ("rubber-nr", 1200.0),
+        ("silicone", 1100.0),
+        ("cork", 240.0),
+        ("cfrp", 1600.0),
+        ("gfrp", 1900.0),
+        ("alumina", 3950.0),
+        ("water", 1000.0),
+    ];
+    let lib = library();
+    assert_eq!(lib.len(), SPEC.len());
+    for (m, (id, density)) in lib.iter().zip(SPEC) {
+        assert_eq!(m.id, id);
+        assert_eq!(m.density, density, "{id}");
+    }
+    let count = |g: MaterialGroup| lib.iter().filter(|m| m.group == g).count();
+    assert_eq!(count(MaterialGroup::Metals), 15);
+    assert_eq!(count(MaterialGroup::Plastics), 16);
+    assert_eq!(count(MaterialGroup::Wood), 11);
+    assert_eq!(count(MaterialGroup::Other), 10);
+}
