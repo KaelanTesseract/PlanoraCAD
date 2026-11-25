@@ -209,6 +209,70 @@ pub struct Config {
         deserialize_with = "lenient_plugins"
     )]
     pub plugins: BTreeMap<String, PluginConfig>,
+    /// Gemerkte Einstellungen des Messen-Fensters. Fehlt der Abschnitt oder ist er unlesbar,
+    /// gelten die Vorgaben; kaputte Einzelwerte fallen einzeln auf ihre Vorgabe zurück.
+    #[serde(default, skip_serializing_if = "MeasureConfig::is_default")]
+    pub measure: MeasureConfig,
+}
+
+/// Höchste Genauigkeit (Nachkommastellen) im Messen-Fenster.
+pub const MAX_MEASURE_PRECISION: u8 = 8;
+
+/// Einstellungen des Messen-Fensters (Prüfen → Messen).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MeasureConfig {
+    /// Nachkommastellen, 0 bis [`MAX_MEASURE_PRECISION`]; Vorgabe 3.
+    pub precision: u8,
+    /// Zweite Einheit: `"mm"`, `"cm"`, `"m"`, `"in"`, `"ft"`; `None` = keine.
+    pub secondary: Option<String>,
+    /// Fangen beim Wählen (Vorgabe an).
+    pub snap: bool,
+    /// Koordinatenachsen: `"none"` oder `"global"`.
+    pub xyz: String,
+}
+
+impl Default for MeasureConfig {
+    fn default() -> Self {
+        MeasureConfig {
+            precision: 3,
+            secondary: None,
+            snap: true,
+            xyz: "none".to_string(),
+        }
+    }
+}
+
+impl MeasureConfig {
+    fn is_default(&self) -> bool {
+        *self == MeasureConfig::default()
+    }
+}
+
+/// Liest jedes Feld einzeln und nachsichtig: ein falscher Typ oder Wert gibt die Vorgabe, eine
+/// unbekannte zweite Einheit gibt `None`; ein Abschnitt, der kein Objekt ist, gibt alle Vorgaben.
+impl<'de> Deserialize<'de> for MeasureConfig {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(d)?;
+        let mut out = MeasureConfig::default();
+        let Some(obj) = value.as_object() else {
+            return Ok(out);
+        };
+        if let Some(n) = obj.get("precision").and_then(serde_json::Value::as_u64) {
+            out.precision = n.min(u64::from(MAX_MEASURE_PRECISION)) as u8;
+        }
+        out.secondary = obj
+            .get("secondary")
+            .and_then(serde_json::Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| matches!(s.as_str(), "mm" | "cm" | "m" | "in" | "ft"));
+        if let Some(b) = obj.get("snap").and_then(serde_json::Value::as_bool) {
+            out.snap = b;
+        }
+        if obj.get("xyz").and_then(serde_json::Value::as_str) == Some("global") {
+            out.xyz = "global".to_string();
+        }
+        Ok(out)
+    }
 }
 
 /// Der gespeicherte Zustand eines Plug-ins: eingeschaltet oder nicht und die dauerhaft
@@ -372,6 +436,7 @@ impl Default for Config {
             show_triad_handles: true,
             detached: BTreeMap::new(),
             plugins: BTreeMap::new(),
+            measure: MeasureConfig::default(),
         }
     }
 }
