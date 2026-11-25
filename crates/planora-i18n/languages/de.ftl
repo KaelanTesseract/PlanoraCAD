@@ -3938,6 +3938,7 @@ plugin-dialog-empty-field-id = Ein Feld des Dialogs hat keine Kennung.
 plugin-dialog-duplicate-field-id = Die Feld-Kennung „{ $id }“ kommt im Dialog doppelt vor.
 plugin-service-unavailable = In dieser Programmversion nicht verfügbar.
 plugin-not-running = Das Plug-in läuft nicht.
+plugin-bad-data = Das Plug-in hat ungültige Daten übergeben.
 plugin-data-too-large = Die Daten sind zu groß (höchstens { $max } MiB).
 plugin-folder-bad-path = Ungültiger Pfad im Ordner: „{ $path }“ (nur relative Pfade ohne „..“).
 plugin-right-missing = Das Recht „{ $right }“ ist nicht erteilt.

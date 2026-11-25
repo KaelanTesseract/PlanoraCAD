@@ -22,6 +22,9 @@ pub const MAX_TREE_DEPTH: usize = 32;
 pub const MAX_TREE_STRING: usize = 256;
 /// Höchstzahl der Befehle je Baumknoten.
 pub const MAX_TREE_COMMANDS: usize = 32;
+/// Größte Datenmenge eines Baums samt Verwaltung der Listen (16 MiB, wie ein Dialog); ein
+/// größerer Baum wird nicht gehoben (ein Ausfall des Plug-ins).
+pub const MAX_TREE_BYTES: usize = 16 << 20;
 /// Längster relativer Pfad im freigegebenen Ordner (Bytes).
 pub const MAX_PATH: usize = 1 << 10;
 

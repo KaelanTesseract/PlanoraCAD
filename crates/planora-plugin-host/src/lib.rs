@@ -19,6 +19,7 @@ pub mod licenses;
 pub mod manifest;
 pub mod package;
 pub mod places;
+mod raw;
 pub mod rights;
 pub mod runtime;
 pub mod services;
@@ -55,23 +56,29 @@ const MAX_MAILBOX_BYTES: usize = 8 << 20;
 /// Höchstens so viele Netzanfragen eines Plug-ins laufen gleichzeitig.
 const MAX_NET: usize = 4;
 /// Längster Text einer Meldung oder eines Protokolleintrags (Bytes); länger wird gekürzt.
-const MAX_TEXT: usize = 4 << 10;
+pub(crate) const MAX_TEXT: usize = 4 << 10;
 /// Höchstzahl der Felder eines Dialogs.
-const MAX_FIELDS: usize = 200;
+pub(crate) const MAX_FIELDS: usize = 200;
 /// Längste Zeichenkette in einem Dialog (Kennungen, Schlüssel, Textwerte; Bytes).
-const MAX_DIALOG_STRING: usize = 1 << 10;
+pub(crate) const MAX_DIALOG_STRING: usize = 1 << 10;
 /// Höchstzahl der Befehle, die ein Plug-in in `init` anmeldet.
-const MAX_COMMANDS: usize = 100;
+pub(crate) const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
-const MAX_COMMAND_STRING: usize = 256;
+pub(crate) const MAX_COMMAND_STRING: usize = 256;
+/// Höchstzahl der Arbeitsbereiche eines Plug-ins (Vertrag 0.3; geprüft in `check_registration`).
+pub(crate) const MAX_WORKSPACES: usize = 8;
+/// Höchstzahl der Gruppen in der Werkzeugleiste eines Arbeitsbereichs.
+pub(crate) const MAX_TOOLBAR_GROUPS: usize = 16;
+/// Höchstzahl der Knöpfe einer Gruppe (sichtbar plus unter „mehr“).
+pub(crate) const MAX_GROUP_BUTTONS: usize = 32;
 /// Höchstzahl der Zeilen einer Tabelle im Dialog.
-const MAX_TABLE_ROWS: usize = 10_000;
+pub(crate) const MAX_TABLE_ROWS: usize = 10_000;
 /// Höchstzahl der Spalten einer Tabelle im Dialog.
-const MAX_TABLE_COLUMNS: usize = 32;
+pub(crate) const MAX_TABLE_COLUMNS: usize = 32;
 /// Höchstzahl der Einträge einer Auswahl oder Knopfreihe im Dialog.
-const MAX_OPTIONS: usize = 200;
+pub(crate) const MAX_OPTIONS: usize = 200;
 /// Höchstzahl der Filter im Datei-Dialog und der Endungen je Filter.
-const MAX_FILE_FILTERS: usize = 16;
+pub(crate) const MAX_FILE_FILTERS: usize = 16;
 /// Höchstzahl der Einträge, die `folder.list` zurückgibt.
 const MAX_FOLDER_ENTRIES: usize = 10_000;
 /// So viele Griffe aus dem Datei-Dialog merkt sich eine Instanz höchstens (die ältesten fallen).
@@ -90,17 +97,7 @@ fn queue_full() -> String {
 
 /// Kürzt `text` auf höchstens [`MAX_TEXT`] Bytes (an einer Zeichengrenze, mit „…“ am Ende).
 fn clip(text: &str) -> String {
-    if text.len() <= MAX_TEXT {
-        return text.to_string();
-    }
-    let ellipsis = '\u{2026}';
-    let mut end = MAX_TEXT - ellipsis.len_utf8();
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let mut out = text[..end].to_string();
-    out.push(ellipsis);
-    out
+    raw::clip_to(text, MAX_TEXT)
 }
 
 /// Ungefähre Größe eines Ereignisses im Postfach (Bytes).
@@ -828,6 +825,13 @@ impl HostCalls for Recorder {
         Ok(request)
     }
 
+    fn choose_file_refused(&mut self, reason: String) -> u64 {
+        let mut mb = lock(&self.0);
+        let request = mb.requests.next();
+        mb.deliver(request, RequestResult::Failed(reason));
+        request
+    }
+
     fn choose_file(&mut self, mode: FileMode, filters: Vec<FileFilter>, suggested: &str) -> u64 {
         let mut mb = lock(&self.0);
         let request = mb.requests.next();
@@ -1541,8 +1545,9 @@ impl PluginHost {
     }
 
     /// Lässt das Plug-in einen Abschnitt mit älterem Schema umschreiben (`section-upgrade`, Frist:
-    /// Befehl). Ein Fehler des Plug-ins und ein zu großes Ergebnis kommen als Text zurück (kein
-    /// Ausfall); ein Ausfall zählt wie sonst und kommt als sein Grund zurück.
+    /// Befehl). Ein Fehler des Plug-ins und ein zu großes Ergebnis (bis 1 MiB über
+    /// [`services::MAX_BYTES`]) kommen als Text zurück (kein Ausfall); ein noch größeres wird nicht
+    /// gehoben und ist wie jeder Ausfall einer, der als sein Grund zurückkommt.
     pub fn upgrade_section(
         &mut self,
         id: &str,
@@ -1563,7 +1568,8 @@ impl PluginHost {
 
     /// Der Baum des Plug-ins (`tree`, Frist: Oberfläche), geprüft ([`services::MAX_TREE_NODES`]
     /// und die übrigen Grenzen). Ein Baum über den Grenzen ist ein Fehler des Plug-ins
-    /// ([`PluginError::Plugin`], dazu ein Protokolleintrag), kein Ausfall.
+    /// ([`PluginError::Plugin`], dazu ein Protokolleintrag), kein Ausfall; nur einer über
+    /// [`services::MAX_TREE_BYTES`] wird gar nicht gehoben (ein Ausfall).
     pub fn tree(&mut self, id: &str) -> Result<Vec<TreeNode>, PluginError> {
         let Some(i) = self.running(id) else {
             return Err(PluginError::Load(tr!("plugin-not-running")));

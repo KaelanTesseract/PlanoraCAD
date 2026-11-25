@@ -9,6 +9,8 @@
 //! Ordner, keine Umgebungsvariablen, kein Netz und keine Sockets, Wanduhr fest auf 0, Monotonuhr auf
 //! 1 ms gerundet; höchstens [`MAX_RESOURCES`] Ressourcen).
 //! Jeder Aufruf hat eine Frist (Epochen-Unterbrechung im 10-ms-Takt), der Arbeitsspeicher ist begrenzt.
+//! Werte aus dem Plug-in werden vor dem Kopieren begrenzt (`raw`): die Aufrufe mit Listen und Texten
+//! heben roh, die Ergebnisse der Exporte über [`Begrenzt`].
 //! Nach einem Ausfall (Absturz, Frist, Speichergrenze) wird die Instanz nicht mehr ausgeführt.
 
 use crate::bindings::v0_2::planora::plugin as p2;
@@ -18,8 +20,17 @@ use crate::bindings::v0_3::planora::plugin::{
 use crate::bindings::{v0_2, v0_3};
 use crate::compat::liste;
 use crate::manifest::Manifest;
-use crate::services::unavailable;
+use crate::raw::{
+    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawDialog, RawFieldKind, RawFieldKind02, RawFilter,
+    RawKind, RawSection,
+};
+use crate::rights::MAX_URL_LEN;
+use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
 use crate::texts::PluginTexts;
+use crate::{
+    MAX_COMMAND_STRING, MAX_COMMANDS, MAX_DIALOG_STRING, MAX_GROUP_BUTTONS, MAX_TEXT,
+    MAX_TOOLBAR_GROUPS, MAX_WORKSPACES,
+};
 use bytes::Bytes;
 use planora_i18n::tr;
 use std::collections::BTreeMap;
@@ -33,7 +44,7 @@ use tokio::io::AsyncWrite;
 /// Eine übersetzte Plug-in-Komponente (aus `places::load_component`).
 pub use wasmtime::component::Component;
 use wasmtime::component::Resource;
-use wasmtime::component::{HasSelf, Linker, ResourceTable};
+use wasmtime::component::{HasSelf, Linker, ResourceTable, WasmList, WasmStr};
 use wasmtime::{ResourceLimiter, Store, StoreContextMut, Trap, UpdateDeadline, format_err};
 use wasmtime_wasi::cli::{IsTerminal, StdoutStream};
 use wasmtime_wasi::clocks::{HostMonotonicClock, HostWallClock};
@@ -60,6 +71,31 @@ const MAX_UI_WALL: Duration = Duration::from_secs(2);
 const MAX_COMMAND_WALL: Duration = Duration::from_secs(30);
 /// Mehr Ausgabe (stdout/stderr) als das merkt sich die Laufzeit zwischen zwei Aufrufen nicht.
 const OUTPUT_CAP: usize = 64 << 10;
+
+/// Fester Rest über einer Grenze, bis zu dem ein Ergebnis noch gehoben wird (1 MiB).
+const REST: usize = 1 << 20;
+/// So viel hebt das Programm höchstens aus einem Fehlertext eines Exports (`result<_, string>`);
+/// danach wird er auf [`MAX_TEXT`] gekürzt. Ein längerer Text ist ein Ausfall.
+const ERROR_BYTES: usize = REST;
+/// So viel hebt das Programm höchstens aus `i18n.text` (Schlüssel und Argumente zusammen).
+const I18N_BYTES: usize = REST;
+/// Die größte gültige Anmeldung (`init`) im Programm: Befehle und Arbeitsbereiche mit allen
+/// Texten an der Grenze, jede Liste mit der Größe ihrer Programmtypen.
+const fn registration_bytes() -> usize {
+    use std::mem::size_of;
+    let text = MAX_COMMAND_STRING;
+    let befehle = MAX_COMMANDS * (size_of::<Command>() + 5 * text);
+    let gruppe =
+        size_of::<ToolbarGroup>() + 2 * text + MAX_GROUP_BUTTONS * (size_of::<String>() + text);
+    let bereich = size_of::<Workspace>() + 3 * text + MAX_TOOLBAR_GROUPS * gruppe;
+    befehle + MAX_WORKSPACES * bereich
+}
+/// So viel hebt das Programm höchstens aus dem Ergebnis von `init` (die größte gültige Anmeldung
+/// plus [`REST`]; die einzelnen Grenzen prüft danach `check_registration`).
+const INIT_BYTES: usize = registration_bytes() + REST;
+/// So viel hebt das Programm höchstens aus `section-upgrade` (ein größeres Ergebnis bis hierhin
+/// kommt als Fehlertext zurück, darüber ist es ein Ausfall).
+const UPGRADE_BYTES: usize = MAX_BYTES + REST;
 
 /// Warum ein Aufruf nicht zum Ergebnis kam (Meldungen in der Sprache des Programms).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -161,6 +197,11 @@ pub trait HostCalls: Send {
     /// Der Datei-Dialog des Programms; das Ergebnis (`file` oder `cancelled`) kommt später in
     /// `on_result` zurück.
     fn choose_file(&mut self, _mode: FileMode, _filters: Vec<FileFilter>, _suggested: &str) -> u64 {
+        0
+    }
+    /// Der Datei-Dialog wird abgelehnt, bevor seine Filter kopiert sind (zu viele oder zu lange):
+    /// das Ergebnis `failed(reason)` kommt später in `on_result` zurück.
+    fn choose_file_refused(&mut self, _reason: String) -> u64 {
         0
     }
     /// `document.get`.
@@ -931,9 +972,11 @@ impl Engine {
         match api {
             ApiVersion::V0_2 => {
                 v0_2::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
+                    .and_then(|()| roh_binden::<RawFieldKind02>(&mut linker, "0.2.0"))
             }
             ApiVersion::V0_3 => {
                 v0_3::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
+                    .and_then(|()| roh_binden::<RawFieldKind>(&mut linker, "0.3.0"))
             }
         }
         .map_err(setup)?;
@@ -967,18 +1010,19 @@ impl Engine {
         };
         let mut store = Store::new(&self.inner, state);
         store.limiter(|s| &mut s.limits);
+        // Die äußerste Schranke für jedes Heben aus dem Plug-in (siehe `raw::HOSTCALL_BYTES`).
+        store.set_hostcall_fuel(raw::HOSTCALL_BYTES);
         store.epoch_deadline_callback(|ctx| Ok(frist_verlaengern(ctx.data().deadline)));
         // Auch das Einrichten der Instanz hat eine Frist (ein Start-Abschnitt könnte endlos laufen).
         store.set_epoch_deadline(CallKind::Command.ticks());
-        let welt = match api {
-            ApiVersion::V0_2 => {
-                v0_2::Plugin::instantiate(&mut store, component, &linker).map(Welt::V2)
-            }
-            ApiVersion::V0_3 => {
-                v0_3::Plugin::instantiate(&mut store, component, &linker).map(Welt::V3)
-            }
-        };
-        let welt = match welt {
+        let welt = linker.instantiate(&mut store, component).and_then(|inst| {
+            let welt = match api {
+                ApiVersion::V0_2 => v0_2::Plugin::new(&mut store, &inst).map(Welt::V2),
+                ApiVersion::V0_3 => v0_3::Plugin::new(&mut store, &inst).map(Welt::V3),
+            };
+            welt.map(|w| (inst, w))
+        });
+        let (inst, welt) = match welt {
             Ok(w) => w,
             Err(e) => {
                 return Err(match classify(&e, store.data().limits.oom) {
@@ -989,6 +1033,7 @@ impl Engine {
         };
         Ok(Instance {
             store,
+            inst,
             welt,
             dead: false,
             stdout,
@@ -996,6 +1041,178 @@ impl Engine {
             _ticker: Arc::clone(&self.ticker),
         })
     }
+}
+
+/// Ein Fehler des Plug-ins (Text aus `result<_, string>`), gekürzt auf [`MAX_TEXT`].
+fn fehler(text: String) -> PluginError {
+    PluginError::Plugin(raw::clip_to(&text, MAX_TEXT))
+}
+
+/// Ein Pfad im freigegebenen Ordner, höchstens [`MAX_PATH`] Bytes; ein längerer ergibt den Fehler
+/// von `check_rel_path` (mit gekürztem Pfad), ohne kopiert zu werden.
+fn pfad(s: &mut StoreContextMut<'_, State>, rel: &WasmStr) -> Result<String, String> {
+    // Leer heißt hier: zu lang (ungültige Daten melden sich mit eigenem Text).
+    raw::text(s, rel, MAX_PATH, &String::new).map_err(|e| {
+        if e.is_empty() {
+            tr!(
+                "plugin-folder-bad-path",
+                path = raw::text_clipped(s, rel, 64)
+            )
+        } else {
+            e
+        }
+    })
+}
+
+/// Ersetzt die Aufrufe mit Listen und Texten aus `add_to_linker` durch rohe Fassungen, die vor dem
+/// Kopieren zählen und messen (siehe `raw`): `log.write`, `i18n.text`, `ui.message`,
+/// `ui.open-dialog`, `ui.close-dialog`, `ui.choose-file`, `document.begin`, `document.set`,
+/// `files.write`, `folder.list`, `folder.read`, `folder.write` und `net.get`. Danach rufen sie
+/// dieselben Dienste wie die übrigen (`State` als 0.3-Host). `K` ist die Feldart der Fassung.
+fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime::Result<()> {
+    let name = |i: &str| format!("planora:plugin/{i}@{version}");
+    linker.allow_shadowing(true);
+    {
+        let mut i = linker.instance(&name("log"))?;
+        i.func_wrap(
+            "write",
+            |mut s: StoreContextMut<'_, State>, (level, text): (Level, WasmStr)| {
+                let text = raw::text_clipped(&mut s, &text, MAX_TEXT);
+                log::Host::write(s.data_mut(), level, text);
+                Ok(())
+            },
+        )?;
+    }
+    {
+        let mut i = linker.instance(&name("i18n"))?;
+        i.func_wrap(
+            "text",
+            |mut s: StoreContextMut<'_, State>,
+             (Begrenzt(key), args): (Begrenzt<String, I18N_BYTES>, Vec<(String, String)>)| {
+                Ok((i18n::Host::text(s.data_mut(), key, args),))
+            },
+        )?;
+    }
+    {
+        let mut i = linker.instance(&name("ui"))?;
+        i.func_wrap(
+            "message",
+            |mut s: StoreContextMut<'_, State>, (level, text): (Level, WasmStr)| {
+                let text = raw::text_clipped(&mut s, &text, MAX_TEXT);
+                ui::Host::message(s.data_mut(), level, text);
+                Ok(())
+            },
+        )?;
+        i.func_wrap(
+            "open-dialog",
+            |mut s: StoreContextMut<'_, State>, (d,): (RawDialog<K>,)| {
+                let mut budget = Budget::new(MAX_DIALOG_BYTES);
+                let r = raw::lift_dialog(&mut s, &d, &mut budget)
+                    .and_then(|d| ui::Host::open_dialog(s.data_mut(), d));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "close-dialog",
+            |mut s: StoreContextMut<'_, State>, (id,): (WasmStr,)| {
+                // Eine längere Kennung hat kein Dialog (`check_dialog`): nichts zu schließen.
+                if let Ok(id) = raw::text(&mut s, &id, MAX_DIALOG_STRING, &String::new) {
+                    ui::Host::close_dialog(s.data_mut(), id);
+                }
+                Ok(())
+            },
+        )?;
+        i.func_wrap(
+            "choose-file",
+            |mut s: StoreContextMut<'_, State>,
+             (mode, filters, suggested): (FileMode, WasmList<RawFilter>, WasmStr)| {
+                let request = match raw::lift_filters(&mut s, &filters, &suggested) {
+                    Ok((filters, suggested)) => {
+                        ui::Host::choose_file(s.data_mut(), mode, filters, suggested)
+                    }
+                    Err(reason) => s.data_mut().host.choose_file_refused(reason),
+                };
+                Ok((request,))
+            },
+        )?;
+    }
+    {
+        let mut i = linker.instance(&name("document"))?;
+        i.func_wrap(
+            "begin",
+            |mut s: StoreContextMut<'_, State>, (label_key,): (WasmStr,)| {
+                let too_long = || {
+                    tr!(
+                        "plugin-command-string-too-long",
+                        max = MAX_COMMAND_STRING.to_string()
+                    )
+                };
+                let r = raw::text(&mut s, &label_key, MAX_COMMAND_STRING, &too_long)
+                    .and_then(|k| document::Host::begin(s.data_mut(), k));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "set",
+            |mut s: StoreContextMut<'_, State>, (section,): (RawSection,)| {
+                let r = raw::section(&mut s, &section)
+                    .and_then(|section| document::Host::set(s.data_mut(), section));
+                Ok((r,))
+            },
+        )?;
+    }
+    {
+        let mut i = linker.instance(&name("files"))?;
+        i.func_wrap(
+            "write",
+            |mut s: StoreContextMut<'_, State>, (h, bytes): (u64, WasmList<u8>)| {
+                let r = raw::bytes(&mut s, &bytes, MAX_BYTES)
+                    .and_then(|bytes| files::Host::write(s.data_mut(), h, bytes));
+                Ok((r,))
+            },
+        )?;
+    }
+    {
+        let mut i = linker.instance(&name("folder"))?;
+        i.func_wrap(
+            "list",
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::list(s.data_mut(), rel));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "read",
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::read(s.data_mut(), rel));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "write",
+            |mut s: StoreContextMut<'_, State>, (rel, bytes): (WasmStr, WasmList<u8>)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| {
+                    let bytes = raw::bytes(&mut s, &bytes, MAX_BYTES)?;
+                    folder::Host::write(s.data_mut(), rel, bytes)
+                });
+                Ok((r,))
+            },
+        )?;
+    }
+    {
+        let mut i = linker.instance(&name("net"))?;
+        i.func_wrap(
+            "get",
+            |mut s: StoreContextMut<'_, State>, (url,): (WasmStr,)| {
+                let too_long = || tr!("plugin-url-too-long", max = MAX_URL_LEN.to_string());
+                let r = raw::text(&mut s, &url, MAX_URL_LEN, &too_long)
+                    .and_then(|url| net::Host::get(s.data_mut(), url));
+                Ok((r,))
+            },
+        )?;
+    }
+    linker.allow_shadowing(false);
+    Ok(())
 }
 
 /// Ordnet einen Fehler der Laufzeit ein. `oom` ist die Fahne der Speichergrenze.
@@ -1019,6 +1236,8 @@ enum Welt {
 /// `Err(Load(_))` zurück, ohne WebAssembly auszuführen.
 pub struct Instance {
     store: Store<State>,
+    /// Die Komponente (für die Exporte, deren Ergebnis [`Begrenzt`] gehoben wird).
+    inst: wasmtime::component::Instance,
     welt: Welt,
     dead: bool,
     stdout: Ausgabe,
@@ -1089,29 +1308,66 @@ impl Instance {
     pub fn init(&mut self, mut info: HostInfo) -> Result<Registration, PluginError> {
         info.api_version = self.api().as_str().to_string();
         self.store.data_mut().language = info.language.clone();
+        let inst = self.inst;
         self.call(CallKind::Command, |w, s| match w {
-            Welt::V2(p) => Ok(p.call_init(s, &info.clone().into())?.map(Into::into)),
-            Welt::V3(p) => p.call_init(s, &info),
+            Welt::V2(_) => {
+                let info: p2::types::HostInfo = info.clone().into();
+                let f = inst.get_typed_func::<
+                    (&p2::types::HostInfo,),
+                    (Begrenzt<Result<p2::types::Registration, String>, INIT_BYTES>,),
+                >(&mut *s, "init")?;
+                let (Begrenzt(r),) = f.call(&mut *s, (&info,))?;
+                Ok(r.map(Into::into))
+            }
+            Welt::V3(_) => {
+                let f = inst.get_typed_func::<
+                    (&HostInfo,),
+                    (Begrenzt<Result<Registration, String>, INIT_BYTES>,),
+                >(&mut *s, "init")?;
+                let (Begrenzt(r),) = f.call(&mut *s, (&info,))?;
+                Ok(r)
+            }
         })?
-        .map_err(PluginError::Plugin)
+        .map_err(fehler)
     }
 
     /// Führt einen Befehl aus (Frist: Befehl).
     pub fn run_command(&mut self, id: &str) -> Result<(), PluginError> {
-        self.call(CallKind::Command, |w, s| match w {
-            Welt::V2(p) => p.call_run_command(s, id),
-            Welt::V3(p) => p.call_run_command(s, id),
+        let inst = self.inst;
+        self.call(CallKind::Command, |_, s| {
+            let f = inst.get_typed_func::<(&str,), (Begrenzt<Result<(), String>, ERROR_BYTES>,)>(
+                &mut *s,
+                "run-command",
+            )?;
+            let (Begrenzt(r),) = f.call(&mut *s, (id,))?;
+            Ok(r)
         })?
-        .map_err(PluginError::Plugin)
+        .map_err(fehler)
     }
 
     /// Meldet ein Ereignis eines Dialogs (Frist: Oberfläche).
     pub fn handle_dialog(&mut self, id: &str, ev: DialogEvent) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(p) => p.call_handle_dialog(s, id, &ev.into()),
-            Welt::V3(p) => p.call_handle_dialog(s, id, &ev),
+        let inst = self.inst;
+        self.call(CallKind::Ui, |w, s| {
+            let (Begrenzt(r),) = match w {
+                Welt::V2(_) => {
+                    let ev: p2::types::DialogEvent = ev.into();
+                    inst.get_typed_func::<
+                        (&str, &p2::types::DialogEvent),
+                        (Begrenzt<Result<(), String>, ERROR_BYTES>,),
+                    >(&mut *s, "handle-dialog")?
+                    .call(&mut *s, (id, &ev))?
+                }
+                Welt::V3(_) => inst
+                    .get_typed_func::<
+                        (&str, &DialogEvent),
+                        (Begrenzt<Result<(), String>, ERROR_BYTES>,),
+                    >(&mut *s, "handle-dialog")?
+                    .call(&mut *s, (id, &ev))?,
+            };
+            Ok(r)
         })?
-        .map_err(PluginError::Plugin)
+        .map_err(fehler)
     }
 
     /// Liefert das Ergebnis eines Antrags (Recht oder Netzabfrage) ab (Frist: Oberfläche).
@@ -1136,18 +1392,28 @@ impl Instance {
         old_schema: u32,
         bytes: &[u8],
     ) -> Result<Vec<u8>, PluginError> {
-        self.call(CallKind::Command, |w, s| match w {
-            Welt::V2(p) => p.call_section_upgrade(s, old_schema, bytes),
-            Welt::V3(p) => p.call_section_upgrade(s, old_schema, bytes),
+        let inst = self.inst;
+        self.call(CallKind::Command, |_, s| {
+            let f = inst.get_typed_func::<
+                (u32, &[u8]),
+                (Begrenzt<Result<Vec<u8>, String>, UPGRADE_BYTES>,),
+            >(&mut *s, "section-upgrade")?;
+            let (Begrenzt(r),) = f.call(&mut *s, (old_schema, bytes))?;
+            Ok(r)
         })?
-        .map_err(PluginError::Plugin)
+        .map_err(fehler)
     }
 
-    /// Holt den Baum des Plug-ins (Frist: Oberfläche; ungeprüft).
+    /// Holt den Baum des Plug-ins (Frist: Oberfläche; ungeprüft bis auf [`MAX_TREE_BYTES`], ein
+    /// größerer Baum ist ein Ausfall). `tree-node` ist in beiden Fassungen gleich.
     pub fn tree(&mut self) -> Result<Vec<TreeNode>, PluginError> {
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(p) => p.call_tree(s).map(liste),
-            Welt::V3(p) => p.call_tree(s),
+        let inst = self.inst;
+        self.call(CallKind::Ui, |_, s| {
+            let f = inst.get_typed_func::<(), (Begrenzt<Vec<TreeNode>, MAX_TREE_BYTES>,)>(
+                &mut *s, "tree",
+            )?;
+            let (Begrenzt(nodes),) = f.call(&mut *s, ())?;
+            Ok(nodes)
         })
     }
 
@@ -1170,18 +1436,36 @@ impl Instance {
     /// Meldet ein Ereignis der Zeichenfläche eines Arbeitsbereichs (Frist: Oberfläche). Bei 0.2
     /// ohne Wirkung.
     pub fn on_canvas(&mut self, workspace: &str, e: &CanvasEvent) -> Result<(), PluginError> {
+        let inst = self.inst;
         self.call(CallKind::Ui, |w, s| match w {
             Welt::V2(_) => Ok(Ok(())),
-            Welt::V3(p) => p.call_on_canvas(s, workspace, e),
+            Welt::V3(_) => {
+                let f = inst.get_typed_func::<
+                    (&str, &CanvasEvent),
+                    (Begrenzt<Result<(), String>, ERROR_BYTES>,),
+                >(&mut *s, "on-canvas")?;
+                let (Begrenzt(r),) = f.call(&mut *s, (workspace, e))?;
+                Ok(r)
+            }
         })?
-        .map_err(PluginError::Plugin)
+        .map_err(fehler)
     }
 
-    /// Holt den Baum eines Arbeitsbereichs (Frist: Oberfläche; ungeprüft). Bei 0.2 leer.
+    /// Holt den Baum eines Arbeitsbereichs (Frist: Oberfläche; ungeprüft bis auf
+    /// [`MAX_TREE_BYTES`] wie [`tree`](Self::tree)). Bei 0.2 leer.
     pub fn workspace_tree(&mut self, workspace: &str) -> Result<Vec<TreeNode>, PluginError> {
+        let inst = self.inst;
         self.call(CallKind::Ui, |w, s| match w {
             Welt::V2(_) => Ok(Vec::new()),
-            Welt::V3(p) => p.call_workspace_tree(s, workspace),
+            Welt::V3(_) => {
+                let f = inst
+                    .get_typed_func::<(&str,), (Begrenzt<Vec<TreeNode>, MAX_TREE_BYTES>,)>(
+                        &mut *s,
+                        "workspace-tree",
+                    )?;
+                let (Begrenzt(nodes),) = f.call(&mut *s, (workspace,))?;
+                Ok(nodes)
+            }
         })
     }
 

@@ -3,6 +3,11 @@
 //! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
 //! Vertrag 0.3; die Zeichenfläche ist noch nicht belegt.
+//!
+//! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
+//! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
+//! und die Sprache `x-riesen` in `init`). Sie kosten das Plug-in kaum Speicher: viele Einträge
+//! teilen sich einen Text, der nie freigegeben wird.
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -18,11 +23,13 @@ use planora::plugin::types::{
     NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Unit,
 };
 use planora::plugin::{document, files, folder, model, net, rights, ui};
+use std::mem::ManuallyDrop;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 34] = [
+const BEFEHLE: [&str; 41] = [
     "endlos",
     "speicher",
     "panik",
@@ -57,12 +64,61 @@ const BEFEHLE: [&str; 34] = [
     "ordner-schreiben",
     "ordner-ausbruch",
     "ordner-verweis",
+    "riesenliste",
+    "riesentext",
+    "riesen-bytes",
+    "riesenfilter",
+    "zwei-gb-text",
+    "riesenbaum-an",
+    "riesenfehler",
 ];
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
 static DAUERLAST: AtomicBool = AtomicBool::new(false);
 /// `riesenbaum` lief: `tree` liefert 10 001 Knoten.
 static RIESE: AtomicBool = AtomicBool::new(false);
+/// `riesenbaum-an` lief: `tree` liefert 200 000 leere Knoten (weit über der Grenze).
+static RIESE_AN: AtomicBool = AtomicBool::new(false);
+
+/// Ein Text aus 100 MiB Nullbytes (gültiges UTF-8), angelegt beim ersten Gebrauch und nie
+/// freigegeben.
+fn nullen() -> &'static str {
+    static NULLEN: OnceLock<&'static str> = OnceLock::new();
+    NULLEN.get_or_init(|| {
+        let bytes: &'static [u8] = vec![0u8; 100 << 20].leak();
+        std::str::from_utf8(bytes).unwrap_or_default()
+    })
+}
+
+/// Ein `String` auf den Speicher von `text`, ohne eigenen Speicher. Darf nie freigegeben werden
+/// (Werte damit stehen in `ManuallyDrop`).
+fn geteilt(text: &'static str) -> String {
+    // SAFETY: `text` lebt ewig; der String wird nie freigegeben oder verändert.
+    unsafe { String::from_raw_parts(text.as_ptr().cast_mut(), text.len(), text.len()) }
+}
+
+/// Ein Dialog mit einer Tabelle von 10 000 Zeilen × 32 Zellen zu je 1 KiB (zusammen über 300 MiB),
+/// alle Zellen auf demselben Text.
+fn riesenliste() -> ManuallyDrop<Dialog> {
+    let zelle = &nullen()[..1 << 10];
+    let columns = (0..32)
+        .map(|i| Column {
+            id: format!("s{i}"),
+            label_key: "s".into(),
+        })
+        .collect();
+    let rows = (0..10_000)
+        .map(|i| Row {
+            id: format!("z{i}"),
+            cells: (0..32).map(|_| geteilt(zelle)).collect(),
+        })
+        .collect();
+    ManuallyDrop::new(Dialog {
+        id: "riesenliste".into(),
+        title_key: "riesenliste".into(),
+        fields: vec![feld("t", FieldKind::Table((columns, rows, None)))],
+    })
+}
 /// `schreibrecht` oder `datei` lief: `on-result` meldet das Ergebnis.
 static MELDEN: AtomicBool = AtomicBool::new(false);
 /// `baum-schreibt` lief: `tree` versucht, das Dokument zu ändern.
@@ -246,7 +302,25 @@ fn rechnen(ms: u64) {
 }
 
 impl Guest for Faelle {
-    fn init(_info: HostInfo) -> Result<Registration, String> {
+    fn init(info: HostInfo) -> Result<Registration, String> {
+        if info.language == "x-riesen" {
+            // 50 000 Befehle mit je 2 KiB Beschriftung (zusammen über 100 MiB) auf demselben Text.
+            // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
+            // Text mehrfach frei).
+            let text = &nullen()[..2 << 10];
+            return Ok(Registration {
+                commands: (0..50_000)
+                    .map(|_| Command {
+                        id: String::new(),
+                        label_key: geteilt(text),
+                        icon: None,
+                        shortcut: None,
+                        workspace: None,
+                    })
+                    .collect(),
+                workspaces: Vec::new(),
+            });
+        }
         Ok(Registration {
             commands: BEFEHLE
                 .iter()
@@ -316,6 +390,59 @@ impl Guest for Faelle {
                 RIESE.store(true, Ordering::Relaxed);
                 Ok(())
             }
+            "riesenbaum-an" => {
+                RIESE_AN.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            "riesenliste" => {
+                let d = riesenliste();
+                ui::open_dialog(&d)
+            }
+            "riesentext" => {
+                planora::plugin::log::write(Level::Info, nullen());
+                ui::message(Level::Info, nullen());
+                Ok(())
+            }
+            "riesen-bytes" => {
+                let bytes = nullen().as_bytes();
+                // SAFETY: wie `geteilt`; der Abschnitt wird nie freigegeben.
+                let s = ManuallyDrop::new(Section {
+                    schema: 1,
+                    bytes: unsafe {
+                        Vec::from_raw_parts(bytes.as_ptr().cast_mut(), bytes.len(), bytes.len())
+                    },
+                });
+                let a = files::write(1, bytes).is_err();
+                let b = document::set(&s).is_err();
+                let c = folder::write("a.bin", bytes).is_err();
+                if a && b && c {
+                    Ok(())
+                } else {
+                    Err("angenommen".into())
+                }
+            }
+            "riesenfilter" => {
+                // Ein Filter mit 2 Mio. Endungen auf demselben Text.
+                let endung = &nullen()[..16];
+                let filter = ManuallyDrop::new(vec![FileFilter {
+                    label_key: "text-dateien".into(),
+                    extensions: (0..2_000_000).map(|_| geteilt(endung)).collect(),
+                }]);
+                ui::choose_file(FileMode::Open, &filter, "a.txt");
+                Ok(())
+            }
+            "zwei-gb-text" => {
+                // Eine Länge von 2³¹ − 1 Bytes an einer gültigen Adresse (mehr erlaubt `str` auf
+                // wasm32 nicht); der Host muss sie ablehnen, ohne zu kopieren.
+                let start = nullen().as_ptr();
+                // SAFETY: nur Zeiger und Länge gehen an den Host; das Plug-in liest den Text nie.
+                let text = unsafe {
+                    std::str::from_utf8_unchecked(std::slice::from_raw_parts(start, (1 << 31) - 1))
+                };
+                ui::message(Level::Info, text);
+                Ok(())
+            }
+            "riesenfehler" => Err(nullen().to_string()),
             "modell" => {
                 let skizzen = model::sketches()?;
                 let mut profile = 0;
@@ -511,6 +638,18 @@ impl Guest for Faelle {
             let mut b = knoten("datei", None, &[]);
             b.label = datei;
             return vec![a, b];
+        }
+        if RIESE_AN.load(Ordering::Relaxed) {
+            return (0..200_000)
+                .map(|_| TreeNode {
+                    id: String::new(),
+                    parent: None,
+                    label: String::new(),
+                    icon: None,
+                    visible: None,
+                    commands: Vec::new(),
+                })
+                .collect();
         }
         if RIESE.load(Ordering::Relaxed) {
             return (0..10_001)
