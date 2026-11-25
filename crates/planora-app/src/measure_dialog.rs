@@ -854,6 +854,7 @@ impl MeasureDialog {
     /// behält seine Werte. `true`, wenn sich mindestens eine Auswahl geändert hat.
     fn revalidate(&mut self, state: &AppState) -> bool {
         let mut changed = false;
+        let mut cleared = false;
         for i in 0..2 {
             let Some(t) = self.sel[i] else {
                 continue;
@@ -883,12 +884,14 @@ impl MeasureDialog {
                 }
                 None => {
                     self.clear(i);
-                    if self.sel[0].is_none() || i == 0 {
-                        self.active = i;
-                    }
+                    cleared = true;
                     changed = true;
                 }
             }
+        }
+        // Eine Auswahl ist weggefallen: das erste leere Feld nimmt den nächsten Klick.
+        if cleared {
+            self.active = if self.sel[0].is_none() { 0 } else { 1 };
         }
         if changed && self.sel[0].is_some() && self.sel[1].is_none() && self.warm.is_none() {
             self.prewarm();

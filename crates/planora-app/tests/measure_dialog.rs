@@ -595,6 +595,21 @@ fn selection_follows_its_body_when_indices_shift() {
     assert_eq!(r.dialog().active, 0, "Feld 1 nimmt den nächsten Klick");
 }
 
+/// Beide Auswahlen verschwinden zugleich (etwa Rückgängig des Imports): Feld 1 wird wieder
+/// aktiv, der nächste Klick füllt Auswahl 1 (Handtest 2026-11-25).
+#[test]
+fn both_selections_vanishing_reactivates_field_one() {
+    let mut r = Rig::new("planora-messen-beide-weg", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    r.settle();
+    r.state().delete_body(1).unwrap();
+    r.state().delete_body(0).unwrap();
+    r.settle();
+    assert_eq!(r.sel(), [None, None], "beide leer");
+    assert_eq!(r.dialog().active, 0, "Feld 1 nimmt den nächsten Klick");
+}
+
 /// Ein gewählter Eckpunkt wird nach einer Feature-Änderung und nach Rückgängig neu gerechnet
 /// (Wert und Ort folgen dem Körper) und verschwindet mit seinem Körper (Spec §12.8).
 #[test]
