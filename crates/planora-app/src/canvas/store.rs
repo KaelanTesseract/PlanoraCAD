@@ -269,10 +269,12 @@ impl CanvasStore {
         self.bump();
     }
 
-    /// Legt die Ebenen fest: Angaben und Reihenfolge (nach `order`, bei Gleichstand wie
-    /// geliefert). Die Elemente genannter Ebenen bleiben; Ebenen, die nicht mehr genannt sind,
-    /// entfallen mit ihren Elementen und Fangpunkten. Eine Kennung doppelt in der Liste zählt nur
-    /// beim ersten Mal.
+    /// Legt die Angaben der genannten Ebenen fest (Name, Reihenfolge, sichtbar, wählbar, Farbe);
+    /// sie stehen danach nach `order` geordnet (bei Gleichstand wie geliefert). Elemente und
+    /// Fangpunkte bleiben, auch die von Ebenen, die nicht genannt sind: diese behalten ihre
+    /// bisherigen Angaben und folgen den genannten in ihrer bisherigen Reihenfolge. Entfernen ist
+    /// Sache von `clear_layer` und `remove`. Eine Kennung doppelt in der Liste zählt nur beim
+    /// ersten Mal.
     pub fn set_layers(&mut self, infos: Vec<LayerInfo>) {
         let mut old: Vec<Option<Layer>> = std::mem::take(&mut self.layers)
             .into_iter()
@@ -297,9 +299,8 @@ impl CanvasStore {
         }
         // Stabil: bei gleicher `order` bleibt die gelieferte Reihenfolge.
         layers.sort_by_key(|l| l.info.order);
-        self.total = layers.iter().map(Layer::len).sum();
+        layers.extend(old.into_iter().flatten());
         self.layers = layers;
-        self.snap.retain(|k, _| seen.contains(k));
         self.rebuild_owner();
         self.prune_selection();
         self.bump();

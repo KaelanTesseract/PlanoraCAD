@@ -162,7 +162,7 @@ fn selection_filters_hidden_and_locked() {
 }
 
 #[test]
-fn set_layers_keeps_elements_orders_and_prunes() {
+fn set_layers_keeps_unlisted_layers_orders_and_prunes() {
     let mut s = CanvasStore::default();
     s.upsert("a", vec![linie(1, 0.0)]).unwrap();
     s.upsert("b", vec![linie(2, 0.0)]).unwrap();
@@ -172,12 +172,27 @@ fn set_layers_keeps_elements_orders_and_prunes() {
     assert_eq!(ids, ["b", "a"]);
     assert_eq!(s.len(), 2);
     assert_eq!(s.selection, BTreeSet::from([2]));
-    // Eine nicht mehr genannte Ebene entfällt samt Elementen.
+    // Eine nicht genannte Ebene behält Elemente, Fangpunkte und Angaben und folgt den genannten.
+    s.set_snap_points("a", vec![[1.0, 2.0]]);
     s.set_layers(vec![info("b", 0, true, true)]);
-    assert_eq!(s.len(), 1);
-    assert!(s.element(1).is_none());
-    // Die Kennung ist wieder frei.
-    s.upsert("b", vec![linie(1, 0.0)]).unwrap();
+    assert_eq!(s.len(), 2);
+    assert!(s.element(1).is_some());
+    assert_eq!(s.snap_points().collect::<Vec<_>>(), [[1.0, 2.0]]);
+    let ids: Vec<_> = s.layers().iter().map(|l| l.info.id.as_str()).collect();
+    assert_eq!(ids, ["b", "a"]);
+    assert_eq!(s.layers()[1].info.order, 5);
+    assert!(!s.layers()[1].info.selectable);
+    // Die Kennung bleibt belegt.
+    assert_eq!(
+        s.upsert("b", vec![linie(1, 0.0)]),
+        Err(CanvasError::DuplicateId(1))
+    );
+    // Genannte stehen vorn, auch mit größerer `order`; nicht genannte behalten ihre Reihenfolge.
+    s.upsert("c", vec![linie(3, 0.0)]).unwrap();
+    s.set_layers(vec![info("c", 99, true, true)]);
+    let ids: Vec<_> = s.layers().iter().map(|l| l.info.id.as_str()).collect();
+    assert_eq!(ids, ["c", "b", "a"]);
+    assert_eq!(s.len(), 3);
 }
 
 #[test]
