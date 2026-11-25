@@ -54,6 +54,9 @@ pub struct CanvasUi {
 /// Die Ansicht einer Fläche im Tab.
 #[derive(Debug, Default)]
 pub struct CanvasViewState {
+    /// Die Fläche hatte im letzten Bild den Tastaturfokus (egui nimmt ihn bei Esc schon vor dem
+    /// Bild weg; Esc soll das Werkzeug trotzdem beenden).
+    pub had_focus: bool,
     pub xform: CanvasXform,
     pub cache: LayerCache,
     pub index: SpatialIndex,

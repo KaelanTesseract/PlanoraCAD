@@ -177,7 +177,7 @@ fn w() -> WsRef {
 
 /// Die Texte der Einträge des Umschalters.
 fn eintraege(r: &Rig) -> Vec<String> {
-    let list = plugin_canvas::running_workspaces(r.ws());
+    let list = plugin_canvas::switcher_spaces(r.ws());
     workarea_switcher::items(&r.ws().active_tab().state, &list)
         .into_iter()
         .map(|i| i.label)
@@ -221,7 +221,7 @@ fn switcher_lists_plugin_workspaces() {
     assert_eq!(&l[..2], ["Konstruktion", "Zeichnung"]);
     assert!(l.contains(&"Prüfen".to_string()), "{l:?}");
     // Ohne Zeichnung im Dokument ist „Zeichnung“ gesperrt und sagt warum.
-    let list = plugin_canvas::running_workspaces(r.ws());
+    let list = plugin_canvas::switcher_spaces(r.ws());
     let items = workarea_switcher::items(&r.ws().active_tab().state, &list);
     assert_eq!(items[0].target, Some(WorkArea::Model));
     assert!(items[0].current);
@@ -503,4 +503,107 @@ fn view_state(r: &Rig) -> &planora_app::canvas::tool::CanvasViewState {
         .views
         .get(&w())
         .expect("Ansicht")
+}
+
+fn esc() -> Event {
+    Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    }
+}
+
+fn werkzeug(r: &Rig) -> bool {
+    let tab = r.ws().active_tab().id;
+    r.ws()
+        .plugins
+        .document
+        .canvas
+        .with_store(tab, w(), |s| s.tool)
+}
+
+fn mit_werkzeug(r: &mut Rig) {
+    wechseln(r, WorkArea::Plugin(w()));
+    plugin_document::run_command(r.ws_mut(), FAELLE, "fl-werkzeug");
+    r.settle();
+    assert!(werkzeug(r));
+}
+
+#[test]
+fn escape_with_canvas_focus_ends_the_tool() {
+    let mut r = rig("esc-fokus");
+    mit_werkzeug(&mut r);
+    // Ein Klick in die Fläche gibt ihr den Tastaturfokus (das Werkzeug läuft weiter).
+    r.click(flaeche(&r).center());
+    assert!(werkzeug(&r));
+    r.frame(vec![esc()]);
+    r.frame(Vec::new());
+    assert!(!werkzeug(&r), "Esc mit Fokus beendet das Werkzeug");
+}
+
+#[test]
+fn escape_without_canvas_focus_does_not_reach_the_tool() {
+    let mut r = rig("esc-ohne");
+    mit_werkzeug(&mut r);
+    // Kein Fokus auf der Fläche (nichts angeklickt), Zeiger über dem Baum.
+    r.frame(vec![Event::PointerMoved(Pos2::new(5.0, 500.0))]);
+    r.frame(vec![esc()]);
+    r.frame(Vec::new());
+    assert!(
+        werkzeug(&r),
+        "Esc ohne Fokus darf das Werkzeug nicht beenden"
+    );
+}
+
+#[test]
+fn escape_while_another_widget_has_focus_does_not_reach_the_tool() {
+    let mut r = rig("esc-fremd");
+    mit_werkzeug(&mut r);
+    r.click(flaeche(&r).center());
+    // Ein anderes Bedienelement (Zeile im Baum, Feld im Dialog) nimmt den Fokus.
+    let other = egui::Id::unique("fremdes-feld");
+    r.ctx.memory_mut(|m| m.request_focus(other));
+    r.frame(Vec::new());
+    r.ctx.memory_mut(|m| m.request_focus(other));
+    r.frame(vec![esc()]);
+    r.frame(Vec::new());
+    assert!(
+        werkzeug(&r),
+        "Esc mit fremdem Fokus darf das Werkzeug nicht beenden"
+    );
+}
+
+#[test]
+fn switcher_item_gets_the_package_icon() {
+    let _r = rig("symbol");
+    let dir = common::temp_root("planora-plugws-icon");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bytes = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut bytes, 2, 2);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .unwrap()
+            .write_image_data(&[255; 16])
+            .unwrap();
+    }
+    std::fs::create_dir_all(dir.join("icons")).unwrap();
+    std::fs::write(dir.join("icons").join("pruef.png"), &bytes).unwrap();
+    // Auflösung: Schlüssel mit und ohne Endung; fremde Pfade nicht.
+    let found = planora_app::plugin_tree::package_image(&dir, "icons/pruef.png").unwrap();
+    assert!(planora_app::plugin_tree::package_image(&dir, "icons/../x").is_none());
+    let space = workarea_switcher::Space {
+        ws: w(),
+        label: "Prüfen".into(),
+        icon: Some(found),
+    };
+    let r = rig("symbol2");
+    let items = workarea_switcher::items(&r.ws().active_tab().state, &[space]);
+    let item = items.last().unwrap();
+    let path = item.icon.as_ref().expect("Symbol im Eintrag");
+    assert!(planora_app::plugin_tree::icon_texture(&egui::Context::default(), path).is_some());
+    assert!(items[0].icon.is_none() && items[1].icon.is_none());
 }

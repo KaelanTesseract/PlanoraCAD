@@ -240,6 +240,28 @@ pub fn running_workspaces(ws: &Workspace) -> Vec<(WsRef, String)> {
         .collect()
 }
 
+/// Die Arbeitsbereiche der laufenden Plug-ins für den Umschalter, mit dem Symbol aus dem Paket
+/// (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`), wenn es eine Datei gibt.
+pub fn switcher_spaces(ws: &Workspace) -> Vec<crate::workarea_switcher::Space> {
+    let host = &ws.plugins.host;
+    host.workspaces()
+        .into_iter()
+        .map(|w| {
+            let icon = w.icon.as_deref().and_then(|key| {
+                let dir = crate::plugin_tree::package_dir(host, &w.plugin)?;
+                crate::plugin_tree::package_image(&dir, &format!("icons/{key}")).or_else(|| {
+                    crate::plugin_tree::package_image(&dir, &format!("icons/{key}.png"))
+                })
+            });
+            crate::workarea_switcher::Space {
+                ws: intern(&w.plugin, &w.id),
+                label: w.label,
+                icon,
+            }
+        })
+        .collect()
+}
+
 /// Wechselt den Arbeitsbereich des aktiven Tabs auf `to`: ein laufendes Werkzeug endet mit
 /// `tool-ended(switched)`, der alte Plug-in-Arbeitsbereich bekommt `workspace-deactivated`, der
 /// neue `workspace-activated` (zugestellt wie die übrigen Ereignisse der Fläche). Eine Zeichnung

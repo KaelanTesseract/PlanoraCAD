@@ -69,21 +69,26 @@ fn fit_bounds(mut b: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
 }
 
 /// Gehört das Ereignis in diesem Bild der Fläche? Zeiger zählen, solange sie über ihr (nicht über
-/// einem Feld oder Fenster) stehen oder ein Druck in ihr begann; Tasten, wenn die Fläche den
-/// Tastaturfokus hat oder ein Werkzeug läuft und kein Textfeld tippt.
+/// einem Feld oder Fenster) stehen oder ein Druck in ihr begann; Tasten nur, wenn die Fläche den
+/// Tastaturfokus hat (Esc auch, wenn egui ihn in diesem Bild wegen Esc losgelassen hat).
 fn belongs(
     ctx: &egui::Context,
     layer: egui::LayerId,
     e: &Event,
     pressed: bool,
-    keys: bool,
+    keys: (bool, bool),
 ) -> bool {
     let over = |p: &Pos2| pressed || ctx.layer_id_at(*p) == Some(layer);
     match e {
         Event::PointerMoved(p) => over(p),
         Event::PointerButton { pos, .. } => over(pos),
         Event::PointerGone => true,
-        Event::Key { .. } => keys,
+        // Esc darf auch kommen, wenn egui den Fokus in diesem Bild wegen Esc gerade losgelassen hat.
+        Event::Key {
+            key: egui::Key::Escape,
+            ..
+        } => keys.0 || keys.1,
+        Event::Key { .. } => keys.0,
         _ => false,
     }
 }
@@ -118,9 +123,8 @@ pub fn show_in(
     let plugin = name(w).map(|(p, _)| p).unwrap_or_default();
 
     // Ansicht: Einpassen (erste Daten, `fit-view`, F6), Zoom und Schwenken.
-    let (asked, bounds, running) = shared.with_store(tab, w, |s| {
-        (std::mem::take(&mut s.fit_pending), s.bounds(), s.tool)
-    });
+    let (asked, bounds) =
+        shared.with_store(tab, w, |s| (std::mem::take(&mut s.fit_pending), s.bounds()));
     let view = state.canvas_ui.views.entry(w).or_default();
     if asked {
         view.xform.fit_pending = true;
@@ -136,7 +140,10 @@ pub fn show_in(
 
     // Eingaben: nur, was dieser Fläche gehört (sonst läse `collect_from` Esc aus allen Ereignissen
     // des Bilds und Zeiger über Feldern und Fenstern).
-    let keys = response.has_focus() || (running && !ctx.egui_wants_keyboard_input());
+    let focus = response.has_focus();
+    let dropped = view.had_focus && !focus && ctx.memory(|m| m.focused().is_none());
+    view.had_focus = focus;
+    let keys = (focus, dropped);
     let pressed = view.pressed;
     let layer = ui.layer_id();
     let events: Vec<Event> = if enabled {

@@ -770,7 +770,7 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
             history_buttons(ui, &mut app.ws, dark);
             // Umschalter der Arbeitsbereiche: nur, wenn ein Plug-in Arbeitsbereiche anbietet (und
             // nicht in der Skizze: sie braucht die 3D-Ansicht).
-            let list = crate::plugin_canvas::running_workspaces(&app.ws);
+            let list = crate::plugin_canvas::switcher_spaces(&app.ws);
             if !list.is_empty() {
                 let free = no_prompt && app.ws.active_tab().state.sketch_session.is_none();
                 let state = &mut app.ws.active_tab_mut().state;

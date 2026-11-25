@@ -11,11 +11,27 @@ use crate::drawing_state::WorkArea;
 use crate::state::AppState;
 use crate::theme;
 use planora_i18n::tr;
+use std::path::PathBuf;
+
+/// Seitenlänge der Symbole.
+const ICON_PX: f32 = 16.0;
+
+/// Ein Arbeitsbereich eines laufenden Plug-ins für die Liste.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Space {
+    pub ws: WsRef,
+    /// Die Beschriftung in der eingestellten Sprache.
+    pub label: String,
+    /// Die Symboldatei aus dem Paket des Plug-ins (schon aufgelöst), sonst keines.
+    pub icon: Option<PathBuf>,
+}
 
 /// Ein Eintrag der Liste.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub label: String,
+    /// Symboldatei des Eintrags (nur Plug-in-Arbeitsbereiche); die Textur lädt [`show`].
+    pub icon: Option<PathBuf>,
     /// Wohin der Eintrag führt; `None`: gesperrt (keine Zeichnung im Dokument).
     pub target: Option<WorkArea>,
     /// Das ist der Arbeitsbereich des Tabs.
@@ -37,34 +53,37 @@ fn drawing_target(state: &AppState) -> Option<WorkArea> {
 
 /// Die Einträge: „Konstruktion“, „Zeichnung“, danach die Arbeitsbereiche der Plug-ins (`list`:
 /// Griff und Beschriftung in der Reihenfolge des Hosts).
-pub fn items(state: &AppState, list: &[(WsRef, String)]) -> Vec<Item> {
+pub fn items(state: &AppState, list: &[Space]) -> Vec<Item> {
     let area = state.drawing_ui.area;
     let drawing = drawing_target(state);
     let mut out = vec![
         Item {
             label: tr!("workarea-design"),
+            icon: None,
             target: Some(WorkArea::Model),
             current: area == WorkArea::Model,
             why: None,
         },
         Item {
             label: tr!("workarea-drawing"),
+            icon: None,
             target: drawing,
             current: matches!(area, WorkArea::Drawing(_)),
             why: drawing.is_none().then(|| tr!("workarea-drawing-none")),
         },
     ];
-    out.extend(list.iter().map(|(w, label)| Item {
-        label: label.clone(),
-        target: Some(WorkArea::Plugin(*w)),
-        current: area == WorkArea::Plugin(*w),
+    out.extend(list.iter().map(|s| Item {
+        label: s.label.clone(),
+        icon: s.icon.clone(),
+        target: Some(WorkArea::Plugin(s.ws)),
+        current: area == WorkArea::Plugin(s.ws),
         why: None,
     }));
     out
 }
 
 /// Die Klappliste. Liefert den gewählten Bereich, wenn er sich vom jetzigen unterscheidet.
-pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[(WsRef, String)]) -> Option<WorkArea> {
+pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[Space]) -> Option<WorkArea> {
     let items = items(state, list);
     let current = items
         .iter()
@@ -82,17 +101,30 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[(WsRef, String)]) -
             })
             .fold(0.0, f32::max)
     });
-    let width = widest + 2.0 * ui.spacing().button_padding.x + ui.spacing().icon_width;
+    let width = widest + 2.0 * ui.spacing().button_padding.x + ui.spacing().icon_width + ICON_PX;
+    let ctx = ui.ctx().clone();
+    let texture = |i: &Item| {
+        i.icon
+            .as_ref()
+            .and_then(|p| crate::plugin_tree::icon_texture(&ctx, p))
+    };
+    let image =
+        |t: &egui::TextureHandle| egui::Image::new(t).fit_to_exact_size(egui::Vec2::splat(ICON_PX));
+    let shown = items.iter().find(|i| i.current).and_then(texture);
     let mut chosen = None;
+    if let Some(t) = &shown {
+        ui.add(image(t));
+    }
     egui::ComboBox::from_id_salt("planora-workarea-switcher")
         .width(width)
         .selected_text(current)
         .show_ui(ui, |ui| {
             for i in &items {
-                let row = ui.add_enabled(
-                    i.target.is_some(),
-                    egui::Button::selectable(i.current, &i.label),
-                );
+                let button = match texture(i) {
+                    Some(t) => egui::Button::selectable(i.current, (image(&t), i.label.clone())),
+                    None => egui::Button::selectable(i.current, i.label.clone()),
+                };
+                let row = ui.add_enabled(i.target.is_some(), button);
                 let row = match &i.why {
                     Some(why) => row.on_disabled_hover_text(why),
                     None => row,
