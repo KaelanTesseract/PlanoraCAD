@@ -139,8 +139,8 @@
       pub fn parse(s: &str) -> Option<CommandPlace>;   // "menu.create", …, "tree.body"
       pub fn id(self) -> &'static str;
   }
-  /// Plätze eines Befehls: ohne Angabe `[MenuAddins]`; unbekannte fallen weg und werden genannt;
-  /// bleibt nichts übrig, gilt `[MenuAddins]`. Doppelte einmal, Reihenfolge wie `ALL`.
+  /// Plätze eines Befehls: ohne Angabe `[MenuAddins]`; ein unbekannter Platz wird genannt und fügt
+  /// `MenuAddins` hinzu (Spec). Doppelte einmal, Reihenfolge wie `ALL`.
   pub fn resolve_places(raw: &[String]) -> (Vec<CommandPlace>, Vec<String>);
   pub const MAX_PLACES: usize = 8;
   ```
@@ -158,6 +158,8 @@
                  (vec![CommandPlace::MenuCreate, CommandPlace::ToolbarCreate], vec![]));
       assert_eq!(resolve_places(&s(&["menu.nirgends"])),
                  (vec![CommandPlace::MenuAddins], vec!["menu.nirgends".into()]));
+      assert_eq!(resolve_places(&s(&["menu.create", "menu.nirgends"])),      // Mischfall
+                 (vec![CommandPlace::MenuCreate, CommandPlace::MenuAddins], vec!["menu.nirgends".into()]));
       for p in CommandPlace::ALL { assert_eq!(CommandPlace::parse(p.id()), Some(p)); }
   }
   #[test] fn commands_carry_places() {   // tests/host.rs, mit laufendem test-faelle
@@ -172,7 +174,7 @@
   #[test] fn too_many_places_refused() { /* 9 Plätze ⇒ check_registration Err(Load) */ }
   ```
 - [ ] **Step 2: Run** `cargo test -p planora-plugin-host command_places; cargo test -p planora-plugin-host --test host` → FAIL.
-- [ ] **Step 3: Implement** Modul, Felder, Prüfung, Log-Hinweis; Schlüssel `plugin-unknown-place`, `plugin-too-many-places` (de/en). `test-faelle` meldet Befehle an: `platz-erstellen` (`["menu.create","toolbar.create"]`), `platz-erstellen-2` (`["menu.create"]`), `platz-koerper` (`["tree.body"]`), `platz-pruefen` (`["toolbar.inspect"]`), `platz-unbekannt` (`["menu.nirgends"]`); alle schreiben bei Ausführung `ui.message(info, "befehl <id>")`. Pakete neu bauen.
+- [ ] **Step 3: Implement** Modul, Felder, Prüfung, Log-Hinweis; Schlüssel `plugin-unknown-place`, `plugin-too-many-places` (de/en). `test-faelle` meldet Befehle an: `platz-erstellen` (`["menu.create","toolbar.create"]`), `platz-erstellen-2` (`["menu.create"]`), `platz-koerper` (`["tree.body"]`), `platz-pruefen` (`["toolbar.inspect"]`), `platz-unbekannt` (`["menu.nirgends"]`); alle schreiben bei Ausführung in `run-command-in` (gemeinsamer Helfer) `ui.message(info, "befehl <id>")`; `run-command` leitet nur dorthin weiter. Pakete neu bauen.
 - [ ] **Step 4: Run** wie Step 2 plus `cargo test -p planora-plugin-host` → PASS.
 - [ ] **Step 5: Commit** `Plug-ins Etappe 4 Task 2: Befehlsplätze in der Anmeldung`.
 
@@ -193,7 +195,7 @@
   pub fn icon_ref(host: &PluginHost, plugin: &str, key: &str) -> Option<IconRef>;
   pub const HI_DPI: f32 = 1.5;
   ```
-  Reihenfolge (erste vorhandene gilt): hell 1×: `k`, `k@2x`; hell 2×: `k@2x`, `k`; dunkel 1×: `k-dark`, `k-dark@2x`, `k`, `k@2x`; dunkel 2×: `k-dark@2x`, `k-dark`, `k@2x`, `k`; zuletzt die Datei `k` ohne Endung (wie heute `icon_file`). Schlüssel mit `/`, `\`, `:`, `.`, `..` oder über 256 Bytes ⇒ `None`.
+  Reihenfolge (erste vorhandene gilt): hell 1×: `k`, `k@2x`; hell 2×: `k@2x`, `k`; dunkel 1×: `k-dark`, `k-dark@2x`, `k`, `k@2x`; dunkel 2×: `k-dark@2x`, `k-dark`, `k@2x`, `k`; zuletzt die Datei `k` ohne Endung (wie heute `icon_file`). Schlüssel: eine Endung `.png` wird abgetrennt, danach ⇒ `None` bei leer, über 256 Bytes oder mit `/`, `\`, `:` oder `.` (also auch `.`/`..`; `stern.png` bleibt gültig).
 - `plugin_tree::load_png` bekommt die Größengrenze als Parameter: 512×512 für Dateinamen mit `@2x`, sonst 256×256; Datei immer ≤ 256 KiB.
 - Baum, Umschalter und Arbeitsbereichs-Baum speichern statt `Option<PathBuf>` ein `Option<IconRef>` und lösen beim Zeichnen mit `state.dark` und `ctx.pixels_per_point()` auf. `icon_file` entfällt zugunsten von `resolve`.
 
@@ -226,13 +228,13 @@
 
 ### Task 4: `run-command-in` mit Arbeitsbereich und Ziel
 
-**Files:** Create `crates/planora-app/tests/common/plugin_rig.rs` (aus `tests/plugin_workspace.rs` gezogen: `orte`, `Rig`, `rig_with`, `raw`, erweitert um weitere Pakete); Modify `crates/planora-plugin-host/src/{lib.rs,runtime.rs}`, `crates/planora-app/src/{plugin_document.rs,plugins.rs,shell_panels.rs,canvas/window.rs,app.rs}`, `crates/planora-app/tests/plugin_workspace.rs` (nutzt `plugin_rig`), `plugins/test-faelle/src/lib.rs`, Pakete; Test `crates/planora-plugin-host/tests/runtime.rs`, `crates/planora-app/tests/plugin_command_context.rs`
+**Files:** Create `crates/planora-app/tests/common/plugin_rig.rs` (aus `tests/plugin_workspace.rs` gezogen: `orte`, `Rig`, `raw`; Einstiege mit den Namen der Task-5-Tests: `rig()` (mit `test-faelle`), `rig_mit(&[Pakete])`, `rig_ohne_plugins()`); Modify `crates/planora-plugin-host/src/{lib.rs,runtime.rs}`, `crates/planora-app/src/{plugin_document.rs,plugins.rs,shell_panels.rs,canvas/window.rs,app.rs}`, `crates/planora-app/tests/plugin_workspace.rs` (nutzt `plugin_rig`), `plugins/test-faelle/src/lib.rs`, Pakete; Test `crates/planora-plugin-host/tests/runtime.rs`, `crates/planora-app/tests/plugin_command_context.rs`
 
 **Interfaces – Produces:**
 - `Instance::run_command_in` (Task 1) mit Umsetzung: V4 ruft `run-command-in` (Frist Befehl, Fehlertext `Begrenzt<_, ERROR_BYTES>`), V2/V3 `run-command(id)`.
 - `PluginHost::run_command_in(&mut self, plugin: &str, command: &str, ctx: CommandContext)`; `PluginHost::run_command(plugin, command)` bleibt als Kurzform mit `CommandContext { workspace: None, target: None }`.
 - `plugin_document::run_command_in(ws: &mut Workspace, plugin: &str, command: &str, ctx: CommandContext)` ersetzt `run_command` (gleicher Ablauf: Werkzeuge beenden, `deliver`, `publish`, Aufruf, `apply_commits`).
-- Aufrufer: `canvas/window.rs` und `shell_panels.rs` (Leiste der Fläche) mit `workspace: Some(<Arbeitsbereich>)`; `plugins::run_keys` mit dem Arbeitsbereich aus `c.workspace`; `Plugins::addins_menu` führt nicht mehr selbst aus, sondern liefert die Wahl: `pub fn addins_menu(&mut self, ui: &mut egui::Ui, manage: bool) -> (MenuRequest, Option<(String, String)>)`; `app.rs` ruft damit `plugin_document::run_command_in(ws, …, CommandContext { workspace: None, target: None })` (damit gilt auch hier ein Befehl = ein Schritt).
+- Aufrufer: `canvas/window.rs` und `shell_panels.rs` (Leiste der Fläche) mit `workspace: Some(<Arbeitsbereich>)`; `plugins::run_keys` mit dem Arbeitsbereich aus `c.workspace`; `Plugins::addins_menu` führt nicht mehr selbst aus, sondern liefert die Wahl: `pub fn addins_menu(&mut self, ui: &mut egui::Ui, manage: bool) -> (MenuRequest, Option<(String, String)>)`; `app.rs` ruft damit `plugin_document::run_command_in(ws, …, CommandContext { workspace: <angemeldeter Command.workspace>, target: None })` (damit gilt auch hier ein Befehl = ein Schritt). Menü, Leiste, Zusatzmodule und Statusknopf reichen den angemeldeten `Command.workspace` als Kontext durch; kein Aktivieren oder Wechseln des Arbeitsbereichs.
 
 **Consumes:** Task 1.
 
@@ -278,7 +280,7 @@
   /// auf `MenuInspect` zurück.
   pub fn effective(place: CommandPlace) -> CommandPlace;
   ```
-- `create_menu` → `MenuCreate`, `insert_menu` → `MenuInsert`, `inspect_menu` → `MenuInspect` und (über `effective`) `ToolbarInspect`; Sperre wie das Menü (`read_only`, offene Skizze bzw. Zeichnung wie die eingebauten Einträge). Gewählt ⇒ `plugin_document::run_command_in(ws, plugin, cmd, CommandContext { workspace: None, target: None })`.
+- `create_menu` → `MenuCreate`, `insert_menu` → `MenuInsert`, `inspect_menu` → `MenuInspect` und (über `effective`) `ToolbarInspect`, **der Rückfall nur für Befehle, die nicht schon `MenuInspect` haben (kein Doppeleintrag; Test `inspect_fallback_no_duplicate`)**; Sperre wie das Menü (`read_only`, offene Skizze bzw. Zeichnung wie die eingebauten Einträge). Gewählt ⇒ `plugin_document::run_command_in(ws, plugin, cmd, CommandContext { workspace: <angemeldeter Command.workspace>, target: None })` (kein Wechsel des Arbeitsbereichs).
 - Körper-Kontextmenü (`browser.rs`, nach Material/Eigenschaften): `TreeBody`-Befehle; ohne `model-read` (`ws.plugins.host.allowed_now(id, Right::ModelRead)`) gesperrt mit `on_disabled_hover_text(tr!("plugin-place-needs-model-read"))`; gewählt ⇒ `Action::PluginCommand(plugin, command, tip)` ⇒ `run_command_in(…, CommandContext { workspace: None, target: Some(tip.0) })`. **Kennung des Körpers = `FeatureId` seiner Spitze (`BodyRow::tip`)**, dieselbe Zahlenart wie `sketch-info.id`.
 - `menu.addins` bleibt `addins_menu` (nur Befehle mit `MenuAddins`).
 
@@ -293,9 +295,10 @@
       for m in [app::insert_menu, app::inspect_menu] { /* ebenso */ }
   }
   #[test] fn builtin_toolbar_unchanged_without_places() {
-      // shell_panels::bottom_buttons(ctx) nach einem Bild: gleiche Beschriftungen und Rechtecke
+      // die Beschriftungen und Rechtecke der Modell-Leiste (Funktion in `shell_panels.rs` beim Bau benennen, `bottom_buttons` ist nur ein Arbeitsname) nach einem Bild: gleiche Beschriftungen und Rechtecke
   }
   #[test] fn placed_commands_at_end_of_create() {
+      let leer = menu_labels(&mut rig_ohne_plugins(), app::create_menu);   // lokal gebildet
       let l = menu_labels(&mut rig(), app::create_menu);
       assert_eq!(&l[..leer.len()], &leer[..]);
       assert_eq!(l.last().unwrap(), "Test-Fälle");          // Untermenü: zwei Befehle an menu.create
@@ -442,7 +445,7 @@
   }
   pub struct ProgressBar { pub plugin: String, pub key: String, pub label: String, pub fraction: Option<f32> }
   ```
-  `StatusLog` liegt in `Plugins`. `HostEvent::Message` kommt ebenfalls in den Verlauf (Stufe aus `Level`, `expires_s: 0`). Die Regel „nur die letzte Meldung je Bild“ (`take_messages().pop()` in `plugins::show`) entfällt: alle Meldungen gehen in den Verlauf, die Statuszeile zeigt `current`.
+  `StatusLog` liegt in `Plugins`. `HostEvent::Message` kommt zusätzlich in den Verlauf (Stufe aus `Level`, `expires_s: 0`), läuft für die Anzeige aber wie heute über `state.message`/`plugin_message` (`take_messages().pop()` bleibt für die Anzeige); `StatusLog::current` zeigt `Status`-Einträge, bei beiden gewinnt die jüngste Meldung; `expires_s: 0` = bis zur nächsten Meldung. Alle Meldungen gehen in den Verlauf.
 - `shell_panels::status_line`: steht eine aktuelle Plug-in-Meldung an, zeigt sie Text in der Farbe der Stufe (Erfolg: `theme::palette(dark).success` oder vorhandene Erfolgsfarbe) und rechts den Knopf; Klick auf die Statuszeile öffnet `egui::Popup` mit dem Verlauf (Liste, Knöpfe bedienbar, solange das Plug-in läuft). Rechts ein `egui::ProgressBar` (ohne Anteil `.animate(true)`) mit Text und „+n“. Knopf ⇒ `run_command_in(ws, plugin, cmd, CommandContext { workspace: aktueller Arbeitsbereich des Tabs, target: None })`.
 
 **Consumes:** Task 1, Task 4.
@@ -561,9 +564,9 @@
   // tests/keymap_dispatch.rs
   #[test] fn canvas_clipboard_keys_are_bindable() { /* CanvasPaste auf Strg+Umschalt+V umbelegt ⇒ Strg+V tut nichts */ }
   ```
-  Task 11 ergänzt im ersten Test denselben Fall für `on-environment`.
+  Der Test deckt auch `init`, `tooltip` und `context-menu` ab (Meldung `ablage-verboten`, kein `ClipboardWrite`). Task 11 ergänzt im ersten Test denselben Fall für `on-environment`.
 - [ ] **Step 2: Run** `cargo test -p planora-plugin-host --test host clipboard; cargo test -p planora-app --test plugin_clipboard --test keymap_dispatch` → FAIL.
-- [ ] **Step 3: Implement** Host, Tasten, Umwandlung, Zustellung. Schlüssel `plugin-clipboard-not-allowed`, `plugin-clipboard-too-large`, `action-canvas-copy`, `action-canvas-cut`, `action-canvas-paste` (de/en). `test-faelle`: `ablage-schreiben` ⇒ `clipboard::write_text("hallo")`; `ablage-riesig`; `on-paste` meldet `format!("eingefuegt {art} {id} {text}")`; `on-copy` ⇒ `write_text("kopiert")`; `on-cut` meldet `"ausgeschnitten"`; `on-settings` und `on-environment` versuchen `write_text` und melden bei `Err` `"ablage-verboten"`. Pakete neu bauen.
+- [ ] **Step 3: Implement** Host, Tasten, Umwandlung, Zustellung. Schlüssel `plugin-clipboard-not-allowed`, `plugin-clipboard-too-large`, `action-canvas-copy`, `action-canvas-cut`, `action-canvas-paste` (de/en). `test-faelle`: `ablage-schreiben` ⇒ `clipboard::write_text("hallo")`; `ablage-riesig`; `on-paste` meldet `format!("eingefuegt {art} {id} {text}")`; `on-copy` ⇒ `write_text("kopiert")`; `on-cut` meldet `"ausgeschnitten"`; `init`, `tooltip`, `context-menu`, `on-settings` und `on-environment` versuchen `write_text` und melden bei `Err` `"ablage-verboten"`. Pakete neu bauen.
 - [ ] **Step 4: Run** wie Step 2 plus `cargo test -p planora-app --test keymap_plugins` (die Skizzen-Zwischenablage-Tests in `keymap_dispatch` bleiben grün) → PASS.
 - [ ] **Step 5: Commit** `Plug-ins Etappe 4 Task 10: Zwischenablage für Plug-ins`.
 
@@ -608,7 +611,7 @@
 **Files:** Modify `plugins/beispiel-flaeche/{plugin.toml,src/lib.rs,languages/de.ftl,languages/en.ftl,icons/}` (neu `flaeche-dark.png`, `flaeche@2x.png`), `crates/planora-plugin-host/tests/data/beispiel-flaeche.*`, `crates/planora-app/tests/beispiel_flaeche.rs`, `docs/plugins/entwickler.md`, `docs/plug-ins.md`, `docs/superpowers/offene-punkte.md`; Test `crates/planora-app/tests/beispiel_flaeche.rs`
 
 **Interfaces – Produces:**
-- `beispiel-flaeche` `api = "0.4"`, `version = "0.2.0"`: `context-menu` mit „Löschen“ und Untermenü „Ebene“ (Befehle zum Verschieben in eine andere Ebene), `tooltip` mit Maßen (`"{b} × {h} mm"` bzw. Länge), Einstellung „Gitterweite“ (`number`, `length`, Vorgabe aus heutigem Wert; `on-settings` ⇒ `canvas::set_grid`), nach „Löschen“ `ui.status(success, …, 5 s, Knopf „Rückgängig“ → Befehl `rueckgaengig`)`, Befehl „Rechteck“ zusätzlich `places: ["menu.create"]` (in Leiste des Arbeitsbereichs bleibt er), `on-copy` schreibt die Auswahl als Text, `on-paste` legt Text als Elemente an (ein Schritt), `on-environment` holt Beschriftungen neu.
+- `beispiel-flaeche` `api = "0.4"`, `version = "0.2.0"`: `context-menu` mit „Löschen“ und Untermenü „Ebene“ (Befehle zum Verschieben in eine andere Ebene), `tooltip` mit Maßen (`"{b} × {h} mm"` bzw. Länge), Einstellung „Gitterweite“ (`number`, `length`, Vorgabe aus heutigem Wert; `on-settings` ⇒ `canvas::set_grid`), nach „Löschen“ `ui.status(success, …, 5 s, Knopf „Rückgängig“ → Befehl `rueckgaengig`)`, Befehl „Rechteck“ zusätzlich `places: ["menu.create"]` (in Leiste des Arbeitsbereichs bleibt er; der Befehl bekommt `ctx.workspace` aus der Anmeldung, die App wechselt den Bereich nicht), `on-copy` schreibt die Auswahl als Text, `on-paste` legt Text als Elemente an (ein Schritt), `on-environment` holt Beschriftungen neu.
 - `beispiel-hallo` bleibt 0.2.0, unverändert (Paket bytegleich).
 - Doku: `entwickler.md` neue Abschnitte „Befehlsplätze“, „Kontextmenü und Tooltips“, „Statuszeile und Fortschritt“, „Einstellungen“, „Zwischenablage“, „Umgebung“, „Symbole (dunkel, @2x)“, „Versionsregel (0.2, 0.3 und 0.4)“ inkl. `run-command-in` (und dass `run-command` bei 0.4 nie gerufen wird) und der Körperkennung (`FeatureId` der Spitze); Grenzen-Tabelle ergänzt. `plug-ins.md` (Nutzer): „Einstellungen …“, Verlauf der Statuszeile, Kopieren/Einfügen auf der Fläche.
 
@@ -621,7 +624,7 @@
   }
   #[test] fn flaeche_tooltip_shows_size() { /* Rechteck 20×10 ⇒ „20 × 10 mm“ */ }
   #[test] fn flaeche_grid_setting_applies_and_persists() { /* Gitterweite 2 ⇒ Raster 2 mm, nach Neustart ebenso */ }
-  #[test] fn flaeche_rectangle_in_create_menu() { /* „Rechteck“ unter Erstellen, Klick ⇒ Arbeitsbereich mit laufendem Werkzeug */ }
+  #[test] fn flaeche_rectangle_in_create_menu() { /* „Rechteck“ unter Erstellen, Klick ⇒ der Befehl meldet `ctx.workspace` = Arbeitsbereich der Anmeldung und startet dort das Werkzeug (kein Bereichswechsel durch die App) */ }
   #[test] fn hallo_still_0_2() { /* Manifest api "0.2", version "0.2.0", Befehl nur unter Zusatzmodule */ }
   ```
 - [ ] **Step 2: Run** `cargo test -p planora-app --test beispiel_flaeche` → FAIL.
