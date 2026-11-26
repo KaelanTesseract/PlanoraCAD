@@ -882,3 +882,51 @@ fn other_selection_paths_let_the_list_expire() {
     a.state().selected_body = Some(1);
     assert_eq!(a.st().body_selection(), vec![1]);
 }
+
+#[test]
+fn accuracy_switch_while_computing_does_not_stay_busy() {
+    // Genauigkeit wechselt, während noch gerechnet wird: der alte Auftrag wird verworfen, und
+    // ohne weitere Nachfrage (nur `busy()` je Bild) meldet der Zwischenspeicher irgendwann
+    // „fertig“ statt für immer neu zeichnen zu lassen.
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(10.0, 20.0, 30.0)).unwrap();
+    let key = key_of(&s, 0);
+    let mut c = MassCache::default();
+    c.delay = Duration::from_millis(100);
+    assert!(c.get(&s, key, Accuracy::High).is_pending());
+    assert!(c.get(&s, key, Accuracy::Low).is_pending());
+    assert_eq!(
+        c.len(),
+        1,
+        "der Auftrag mit der alten Genauigkeit ist verworfen"
+    );
+    let t = Instant::now();
+    while c.busy() {
+        assert!(t.elapsed() < Duration::from_secs(10), "bleibt beschäftigt");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    c.settle();
+    assert!(!c.busy());
+    assert!(matches!(c.get(&s, key, Accuracy::Low), MassState::Exact(_)));
+}
+
+#[test]
+fn nearly_zero_mesh_volume_is_not_measurable() {
+    // Gleiche Schwelle wie planora-mesh (|V| ≤ 1e-12 → Schwerpunkt im Ursprung): kein „≈“-Wert
+    // mit falschem Schwerpunkt, sondern „–“ mit Grund.
+    for v in [0.0, 1e-13, -1e-13, 1e-12] {
+        let p = planora_mesh::MassProperties {
+            volume: v,
+            surface_area: 6.0,
+            centroid: DVec3::ZERO,
+            inertia_cm: planora_math::DMat3::ZERO,
+            bbox: (DVec3::ZERO, DVec3::ONE),
+            closed: true,
+        };
+        assert_eq!(
+            planora_app::mass_cache::mesh_state(&p),
+            MassState::Failed(tr("properties-not-measurable")),
+            "V = {v}"
+        );
+    }
+}

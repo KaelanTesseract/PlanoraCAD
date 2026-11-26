@@ -3676,3 +3676,28 @@ Abweichungen von Fusion und Entscheidungen (Spec §12, ergänzt um das, was die 
 - Keine STEP-Probe mit ~500 Flächen gemessen: Im Repo gibt es keine (größte: `void_box.step`, 26 Flächen in drei Körpern). Freiformflächen kosten am meisten (`revolution_extrusion.step` „Profil“, 6 Flächen: 25 ms); ein Teil mit 500 Freiformflächen könnte das 1-s-Ziel verfehlen. Bei einer echten großen STEP-Probe nachmessen.
 - Der `MassCache` verwirft bei jedem neuen Stand der Körperliste (`bodies_revision`) alle Ergebnisse, auch die unveränderter Körper (einfach und sicher; Quader rechnen in Mikrosekunden). Bei großen STEP-Teilen kann das spürbar werden; dann einen Stand je Körper einführen.
 - Einzelne Plug-in-Tests schlagen unter voller Last manchmal fehl (wackelnd, einzeln wiederholt grün). Das kommt nicht von 10b; vor dem Merge einzeln nachprüfen und benennen.
+
+**Aus dem Schlussreview (bleibt offen)**
+
+- Stückliste und Schriftfeld zeigen in allen Dateien ohne Zuweisung „Stahl“ statt „–“ (kein Eintrag = Stahl). Das ist eine sichtbare Änderung an bestehenden Zeichnungen und PDFs älterer Dateien.
+- Entf bei Mehrfachauswahl (R4) löscht nur den zuletzt geklickten Körper; Fusion löscht alle gewählten.
+- Gemischte Materialien bei gleicher Geometrie ergeben eine Stücklistenzeile „Stahl, PLA“ mit Menge 2; Fusion trennt nach Komponenten.
+- Eine STEP-Schale mit verkehrter Orientierung zeigt „kein geschlossener Körper“ (B-rep: Volumen ≤ 0 heißt `NotSolid`), ein nach innen gekehrtes Netz wird dagegen umgedreht und gemessen.
+- „Dokument gewinnt“ (Schlussreview I1): Wird ein Material gezogen, dessen Kennung schon „In diesem Entwurf“ steht, bleibt die Kopie im Dokument, auch wenn die Bibliothek inzwischen andere Werte hat. Ein Weg, die Kopie bewusst aus der Bibliothek zu erneuern, fehlt noch (Fusion prüfen).
+- Kleinpunkte aus der Triage:
+  - Strg-Liste bleibt bei Direktzuweisung: `selected_body` = Anker (state.rs, Stellen um 2167/2249/6224/6466).
+  - Fehlertexte werden im Rechen-Thread übersetzt (ein Sprachwechsel während der Rechnung zeigt den alten Text bis zur nächsten Rechnung).
+  - Der Zwischenspeicher verwirft bei jeder Modelländerung alles (siehe oben).
+  - Das Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen.
+  - Eine ausgeblendete Analyse bleibt beim Messen als Punkt wählbar (Fusion prüfen).
+  - Das Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol.
+  - In der Zeichnungsansicht aktualisiert das Eigenschaftenfeld die Schwerpunkt-Werte nicht.
+  - `add_center_of_mass` an der Grenze (`MAX_ANALYSES`) ohne Rückmeldung.
+  - Doppelte Namen in einer von Hand bearbeiteten config.json.
+  - Ein Schreibfehler beim Schließen im selben Bild bleibt unsichtbar.
+  - `title_material_auto` ist nicht zwischengespeichert.
+  - Der Schwerpunkt hat keine eigene Fehlerschranke.
+  - Dünne Freiformkörper brauchen doppelte Rechenzeit.
+  - `parse_density` nimmt keinen Exponenten an.
+  - Testlücken: Geometrieänderung → Symbol wandert, Messen nach Löschen, Positivtest Kante unter Symbol, Stückliste nach Zuweisung und Sprachwechsel, Mehrfachauswahl nur schwach getestet.
+- Laufende Aufträge eines Körpers, den kein Bild mehr anfragt (Auswahl gewechselt), rechnen zu Ende, statt abgebrochen zu werden (Schlussreview I2 (c), optional); `busy()` holt ihr Ergebnis ab, das Neuzeichnen endet also.

@@ -2953,8 +2953,9 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             id: m.kennung.clone(),
             name: match (lib, &m.name) {
                 (Some(_), _) => String::new(),
-                (None, Some(n)) => n.clone(),
-                (None, None) => m.kennung.clone(),
+                // Ein leerer Name gilt wie ein fehlender: die Kennung zeigen.
+                (None, Some(n)) if !n.trim().is_empty() => n.clone(),
+                (None, _) => m.kennung.clone(),
             },
             group: lib.map_or(MaterialGroup::Custom, |l| l.group),
             density: m.dichte,
@@ -2971,9 +2972,15 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         }
     }
     let mut analyses = Vec::with_capacity(d.analysen.len());
+    let bad_id = || bad(tr!("proj-materials-bad-analysis-id"));
     for a in &d.analysen {
+        // Kennungen beginnen bei 1 (das Programm vergibt 0 nie).
+        let id = u32::try_from(a.kennung)
+            .ok()
+            .filter(|&id| id != 0)
+            .ok_or_else(bad_id)?;
         analyses.push(CenterOfMassAnalysis {
-            id: u32::try_from(a.kennung).map_err(|_| bad(tr!("proj-materials-bad-body")))?,
+            id,
             name: a.name.clone(),
             bodies: a.koerper.iter().map(|k| body(*k)).collect::<Result<_>>()?,
             visible: !a.aus,
@@ -2982,13 +2989,11 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
     // Zähler: nie kleiner als die größte Kennung + 1 (fehlend heißt: aus den Kennungen ableiten).
     let mut derived = 0u32;
     for a in &analyses {
-        let next =
-            a.id.checked_add(1)
-                .ok_or_else(|| bad(tr!("proj-materials-bad-body")))?;
+        let next = a.id.checked_add(1).ok_or_else(bad_id)?;
         derived = derived.max(next);
     }
     let next_analysis = u32::try_from(d.naechste_analyse)
-        .map_err(|_| bad(tr!("proj-materials-bad-body")))?
+        .map_err(|_| bad_id())?
         .max(derived);
     Ok(DocMaterials {
         in_design,

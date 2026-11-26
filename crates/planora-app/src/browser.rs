@@ -2416,6 +2416,19 @@ fn select_body_plain(state: &mut AppState, tip: FeatureId, index: Option<usize>)
 }
 
 /// Führt einen Befehl aus einer Zeile aus. Fehler legt `AppState` in `message` ab.
+/// Löscht die Analyse `id` (ein Rückgängig-Schritt) und schließt ihr Umbenennen-Fenster;
+/// Kontextmenü „Löschen“ und Taste Entf.
+pub(crate) fn delete_analysis(state: &mut AppState, id: u32) {
+    state.document.delete_analysis(id);
+    if state
+        .analysis_rename_draft
+        .as_ref()
+        .is_some_and(|d| d.0 == id)
+    {
+        state.analysis_rename_draft = None;
+    }
+}
+
 fn run(state: &mut AppState, action: Action) {
     match action {
         Action::ToggleFolder(f) => state.toggle_folder_hidden(f),
@@ -2488,16 +2501,7 @@ fn run(state: &mut AppState, action: Action) {
                 state.analysis_rename_draft = Some((id, name));
             }
         }
-        Action::DeleteAnalysis(id) => {
-            state.document.delete_analysis(id);
-            if state
-                .analysis_rename_draft
-                .as_ref()
-                .is_some_and(|d| d.0 == id)
-            {
-                state.analysis_rename_draft = None;
-            }
-        }
+        Action::DeleteAnalysis(id) => delete_analysis(state, id),
         Action::AssignMaterial(j, m) => crate::material_dialog::assign_to_body(state, j, &m),
         Action::DefaultMaterial(m) => state.document.set_default_material(&m),
         Action::OpenMaterial(tip, index) => {

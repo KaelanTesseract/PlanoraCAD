@@ -129,7 +129,7 @@ fn evaluate(
     // Dichte kg/m³, Volumen mm³: die Gesamtmasse `raw` ist kg · 10⁹.
     let (mass, raw) = BodyMass::combine(&parts);
     if !mass.centroid.is_finite() {
-        return unavailable(tr!("properties-body-gone"));
+        return unavailable(tr!("properties-not-measurable"));
     }
     ComView {
         status: ComStatus::Ready,

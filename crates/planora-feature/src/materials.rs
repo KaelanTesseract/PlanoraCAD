@@ -171,24 +171,21 @@ impl Document {
             .unwrap_or_else(steel)
     }
 
-    /// Nimmt eine Kopie von `m` in „In diesem Entwurf“ auf (ersetzt eine abweichende Kopie
-    /// derselben Kennung). `Some(true)`, wenn sich die Liste geändert hat; `None`, wenn die
-    /// Liste voll ist und `m` fehlt.
+    /// Nimmt eine Kopie von `m` in „In diesem Entwurf“ auf. „Dokument gewinnt“ (Spec §6):
+    /// gibt es schon eine Kopie derselben Kennung, bleibt sie unverändert, auch wenn sie von
+    /// `m` abweicht (im Entwurf bearbeitet, Bibliothek geändert, Datei von einem anderen
+    /// Rechner); so ändern andere Körper ihre Masse nie still. `Some(true)`, wenn sich die
+    /// Liste geändert hat; `None`, wenn die Liste voll ist und `m` fehlt.
     fn put_design_copy(&mut self, m: &Material) -> Option<bool> {
-        let c = design_copy(m);
         let list = &mut self.materials.in_design;
-        match list.iter().position(|x| x.id == c.id) {
-            Some(i) if list[i] == c => Some(false),
-            Some(i) => {
-                list[i] = c;
-                Some(true)
-            }
-            None if list.len() >= MAX_DESIGN_MATERIALS => None,
-            None => {
-                list.push(c);
-                Some(true)
-            }
+        if list.iter().any(|x| x.id == m.id) {
+            return Some(false);
         }
+        if list.len() >= MAX_DESIGN_MATERIALS {
+            return None;
+        }
+        list.push(design_copy(m));
+        Some(true)
     }
 
     /// Weist `m` den Körpern `keys` zu und kopiert es nach „In diesem Entwurf“. Eine

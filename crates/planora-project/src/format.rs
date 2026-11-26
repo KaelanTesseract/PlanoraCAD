@@ -172,6 +172,18 @@ where
     de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-analyses"))
 }
 
+/// Höchstzahl der Körper einer Schwerpunkt-Analyse, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_ANALYSIS_BODIES: usize = planora_feature::MAX_ANALYSIS_BODIES;
+
+fn de_analysis_bodies<'de, D>(d: D) -> Result<Vec<[u64; 2]>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSIS_BODIES, || {
+        tr!("proj-l-material-analysis-bodies")
+    })
+}
+
 /// Material und Analysen (ab Format 25). Jede Liste steht nur, wenn sie nicht leer ist.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct MaterialienDto {
@@ -227,7 +239,7 @@ pub struct MaterialZuweisungDto {
 pub struct AnalyseDto {
     pub kennung: u64,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_analysis_bodies")]
     pub koerper: Vec<[u64; 2]>,
     /// Sichtbar; fehlt, wenn sichtbar.
     #[serde(default, skip_serializing_if = "is_false")]

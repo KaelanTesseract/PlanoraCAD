@@ -221,3 +221,41 @@ fn default_material_roundtrip_and_init_without_step() {
     assert_eq!(d.edit_count(), edits + 1);
     assert_eq!(d.materials().default, None, "Stahl heißt kein Eintrag");
 }
+
+#[test]
+fn dragging_again_keeps_edited_document_copy() {
+    // „Dokument gewinnt“: eine bearbeitete Kopie im Entwurf bleibt, wenn dasselbe Material
+    // aus der Bibliothek noch einmal gezogen wird; andere Körper ändern ihre Masse nicht.
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    let b = cube(&mut d, "B");
+    d.assign_material(&[key(a)], &user("user-x", "Mein Harz", 1100.0));
+    d.edit_design_material("user-x", "Mein Harz 2".into(), 1250.0);
+    d.assign_material(&[key(b)], &user("user-x", "Mein Harz", 1100.0));
+    for k in [key(a), key(b)] {
+        let m = d.body_material(k);
+        assert_eq!((m.name.as_str(), m.density), ("Mein Harz 2", 1250.0));
+    }
+    // Auch als Standardmaterial gezogen bleibt die Kopie.
+    d.set_default_material(&user("user-x", "Mein Harz", 1100.0));
+    assert_eq!(d.default_material().density, 1250.0);
+    assert_eq!(d.body_material(key(a)).density, 1250.0);
+}
+
+#[test]
+fn file_with_other_library_density_keeps_its_copy() {
+    // Eine Datei, deren PLA-Kopie eine andere Dichte hat als die Bibliothek hier.
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    d.assign_material(&[key(a)], &lib("pla"));
+    let mut s = d.snapshot();
+    s.materials.in_design[0].density = 1300.0;
+    let mut loaded = Document::from_snapshot(s, 0.05).unwrap();
+    let n = loaded.edit_count();
+    loaded.assign_material(&[key(a)], &lib("pla"));
+    assert_eq!(loaded.body_material(key(a)).density, 1300.0);
+    assert_eq!(loaded.edit_count(), n, "erneutes Ziehen ändert nichts");
+    loaded.set_default_material(&lib("pla"));
+    assert_eq!(loaded.body_material(key(a)).density, 1300.0);
+    assert_eq!(loaded.default_material().density, 1300.0);
+}

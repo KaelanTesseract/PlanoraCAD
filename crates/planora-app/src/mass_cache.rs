@@ -9,9 +9,11 @@
 //!
 //! B-rep-Körper rechnen genau (`planora_measure::mass_properties`), Netz-Körper aus dem vollen
 //! Netz des Dokuments (`planora_mesh::mass_properties`, „≈“). Ein geschlossenes Netz, dessen
-//! Dreiecke alle nach innen zeigen (negatives Volumen), gilt wie in der B-rep-Rechnung als
-//! derselbe Körper: Volumen und Trägheit werden umgedreht (der Schwerpunkt bleibt richtig, er
-//! ist Moment durch Volumen). Ein offenes Netz liefert nur Fläche und Rahmen ([`MassState::Open`]).
+//! Dreiecke alle nach innen zeigen (negatives Volumen), gilt als derselbe Körper: Volumen und
+//! Trägheit werden umgedreht (der Schwerpunkt bleibt richtig, er ist Moment durch Volumen).
+//! Anders die B-rep-Rechnung: dort meldet eine Schale mit Volumen ≤ 0 „kein geschlossener
+//! Körper“ (`MassError::NotSolid`). Ein offenes Netz liefert nur Fläche und Rahmen
+//! ([`MassState::Open`]).
 
 use crate::jobs::{Job, Poll};
 use crate::state::{AppState, BodyKind};
@@ -97,7 +99,10 @@ impl MassCache {
     pub fn get(&mut self, state: &AppState, key: BodyKey, acc: Accuracy) -> MassState {
         let rev = state.bodies_revision;
         // Ergebnisse eines älteren Stands verwerfen (Fallenlassen bricht ihre Aufträge ab).
-        self.entries.retain(|_, e| e.rev == rev);
+        // Laufende Aufträge desselben Körpers mit anderer Genauigkeit sind verwaist (die
+        // Genauigkeit wurde gewechselt): verwerfen, damit sie nicht weiterrechnen.
+        self.entries
+            .retain(|&(k, a), e| e.rev == rev && !(k == key && a != acc && e.job.is_some()));
         if let Some(e) = self.entries.get_mut(&(key, acc)) {
             poll_entry(e, false);
             return e.result.clone();
@@ -125,9 +130,16 @@ impl MassCache {
         result
     }
 
-    /// Läuft noch eine Rechnung? (Die Oberfläche zeichnet dann bald neu.)
-    pub fn busy(&self) -> bool {
-        self.entries.values().any(|e| e.job.is_some())
+    /// Läuft noch eine Rechnung? (Die Oberfläche zeichnet dann bald neu.) Fragt jeden Auftrag
+    /// nicht wartend ab, damit auch ein fertiger Auftrag, den kein Bild mehr anfragt, nicht
+    /// für immer als laufend gilt.
+    pub fn busy(&mut self) -> bool {
+        let mut busy = false;
+        for e in self.entries.values_mut() {
+            poll_entry(e, false);
+            busy |= e.job.is_some();
+        }
+        busy
     }
 
     /// Wartet, bis alle laufenden Rechnungen fertig sind (Tests und Abläufe ohne Fenster).
@@ -214,7 +226,9 @@ pub fn mesh_state(p: &planora_mesh::MassProperties) -> MassState {
         && p.surface_area.is_finite()
         && p.centroid.is_finite()
         && p.inertia_cm.to_cols_array().iter().all(|x| x.is_finite());
-    if !finite || p.volume == 0.0 {
+    // Gleiche Schwelle wie `planora_mesh::mass_properties`: darunter setzt es den Schwerpunkt
+    // in den Ursprung, ein „≈“-Wert wäre dann falsch.
+    if !finite || p.volume.abs() <= 1e-12 {
         return MassState::Failed(tr!("properties-not-measurable"));
     }
     let sign = p.volume.signum();

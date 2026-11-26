@@ -850,3 +850,72 @@ fn cancel_and_escape_end_the_pick_mode_and_menus_still_select() {
     assert_eq!(a.dialog_bodies(), Some(vec![]), "Feld unverändert");
     assert_eq!(a.st().body_selection(), vec![1], "Körper gewählt");
 }
+
+/// Gesperrt-Zustand der Einträge „Messen“ und „Schwerpunkt“ im Menü „Prüfen“ (über AccessKit).
+fn inspect_entries_disabled(ws: &mut Workspace) -> (bool, bool) {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(planora_app::fonts::definitions());
+    ctx.enable_accesskit();
+    let (measure, com) = (
+        tr("menu-inspect-measure"),
+        tr("menu-inspect-center-of-mass"),
+    );
+    let mut found = (None, None);
+    for _ in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| planora_app::app::inspect_menu(ui, ws));
+        if let Some(u) = out.platform_output.accesskit_update.take() {
+            for (_, n) in &u.nodes {
+                let Some(l) = n.label() else { continue };
+                if l.contains(measure.as_str()) {
+                    found.0 = Some(n.is_disabled());
+                } else if l.contains(com.as_str()) {
+                    found.1 = Some(n.is_disabled());
+                }
+            }
+        }
+        out.drop_without_applying_deltas();
+    }
+    (
+        found.0.expect("Eintrag Messen"),
+        found.1.expect("Eintrag Schwerpunkt"),
+    )
+}
+
+#[test]
+fn inspect_menu_locks_center_of_mass_in_old_versions() {
+    let mut ws = workspace("planora-schwerpunkt-menue-alt");
+    cubes(&mut ws);
+    assert_eq!(inspect_entries_disabled(&mut ws), (false, false));
+    ws.active_tab_mut().read_only = true;
+    // Messen ändert nichts und bleibt (wie bisher); Schwerpunkt legt eine Analyse an: gesperrt.
+    assert_eq!(inspect_entries_disabled(&mut ws), (false, true));
+}
+
+#[test]
+fn delete_key_deletes_the_selected_analysis() {
+    let mut a = App::cubes("planora-schwerpunkt-entf");
+    a.make_both();
+    let row = a.row("Schwerpunkt1");
+    a.click(row);
+    assert_eq!(a.st().selected_analysis_id(), Some(1));
+    let bodies = a.st().bodies.len();
+    let key = |pressed| Event::Key {
+        key: egui::Key::Delete,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    // Maus über die Ansicht, damit die Taste dort ankommt (wie ein Klick vorher).
+    a.frame(vec![Event::PointerMoved(pos2(960.0, 540.0))]);
+    a.frame(vec![key(true)]);
+    a.frame(vec![key(false)]);
+    a.computed();
+    assert!(a.analyses().is_empty(), "Entf löscht die gewählte Analyse");
+    assert_eq!(a.st().bodies.len(), bodies, "kein Körper gelöscht");
+    assert_eq!(a.undo_label().as_deref(), Some("Analyse löschen"));
+}

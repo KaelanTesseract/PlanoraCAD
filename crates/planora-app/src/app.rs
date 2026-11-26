@@ -2700,7 +2700,8 @@ pub fn open_measure(ws: &mut Workspace) {
     ));
 }
 
-/// Menü „Prüfen“ (10a): „Messen …“ mit seiner Taste; in der Zeichnung gesperrt.
+/// Menü „Prüfen“ (10a): „Messen …“ mit seiner Taste; in der Zeichnung gesperrt. „Schwerpunkt“
+/// (10b) ist zusätzlich in alten Versionen gesperrt.
 #[doc(hidden)]
 pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     let drawing = matches!(
@@ -2714,7 +2715,9 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::Measure);
         ui.close();
     }
-    // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“.
+    // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“. Legt eine
+    // Analyse an, ist also in alten Versionen gesperrt wie die anderen Modellbefehle.
+    let read_only = ws.active_tab().read_only;
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CenterOfMass);
     let source = icons::IconSource::Font(icons::Icon::Distance);
     if icons::source_entry_keys(
@@ -2722,7 +2725,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-center-of-mass"),
         &keys,
-        !drawing,
+        !drawing && !read_only,
     )
     .clicked()
     {

@@ -319,6 +319,13 @@ fn unknown_fields_tolerated() {
         .remove("name");
     let snap = decode_version(&v.to_string(), "x.json").unwrap();
     assert_eq!(snap.materials.in_design[0].name, "user-z");
+    // Ein leerer Name gilt wie ein fehlender.
+    for empty in ["", "   "] {
+        let mut v = value(&encode_version(&d.snapshot()).unwrap());
+        v["materialien"]["entwurf"][0]["name"] = serde_json::json!(empty);
+        let snap = decode_version(&v.to_string(), "x.json").unwrap();
+        assert_eq!(snap.materials.in_design[0].name, "user-z", "{empty:?}");
+    }
 }
 
 #[test]
@@ -358,6 +365,40 @@ fn bad_data_is_corrupt_not_a_panic() {
         {"kennung": 4294967295u64, "name": "A", "koerper": []}
     ]);
     load_err(&v);
+    // Pflichtfelder fehlen: Kennung (Material, Analyse), Körper und Material einer Zuweisung.
+    let analysis = serde_json::json!([{"kennung": 1, "name": "A", "koerper": [[1, 0]]}]);
+    let mut with_analysis = base.clone();
+    with_analysis["materialien"]["analysen"] = analysis;
+    for (list, field, from) in [
+        ("entwurf", "kennung", &base),
+        ("zuweisungen", "koerper", &base),
+        ("zuweisungen", "material", &base),
+        ("analysen", "kennung", &with_analysis),
+    ] {
+        let mut v = from.clone();
+        assert!(
+            v["materialien"][list][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(field)
+                .is_some(),
+            "{list}.{field}"
+        );
+        assert!(
+            matches!(load_err(&v), ProjectError::Corrupt { .. }),
+            "{list}.{field} fehlt: beschädigt"
+        );
+    }
+    // Analysekennung 0 vergibt das Programm nie: beschädigt.
+    let mut v = base.clone();
+    v["materialien"]["analysen"] = serde_json::json!([{"kennung": 0, "name": "A", "koerper": []}]);
+    assert!(matches!(load_err(&v), ProjectError::Corrupt { .. }));
+    // Zu viele Körper in einer Analyse: schon beim Lesen begrenzt.
+    let mut v = base.clone();
+    let many = vec![serde_json::json!([1, 0]); MAX_ANALYSIS_BODIES + 1];
+    v["materialien"]["analysen"] =
+        serde_json::json!([{"kennung": 1, "name": "A", "koerper": many}]);
+    assert!(matches!(load_err(&v), ProjectError::Corrupt { .. }));
     // Verweis auf ein unbekanntes Material: Datei lädt, das Dokument aufbauen schlägt sauber fehl.
     let mut v = base;
     v["materialien"]["zuweisungen"][0]["material"] = serde_json::json!("user-weg");
