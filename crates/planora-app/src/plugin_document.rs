@@ -596,7 +596,7 @@ pub struct PluginTreeNode {
     pub has_children: bool,
     /// Symbol aus dem Paket des Plug-ins (`icons/`; die Datei wählt das Zeichnen nach Design und
     /// Maßstab), sonst das Vorgabesymbol.
-    pub icon: Option<crate::plugin_icons::IconRef>,
+    pub icon: Option<crate::plugin_icons::Icon>,
     /// Auge: `Some(sichtbar)`, sonst kein Auge.
     pub visible: Option<bool>,
     /// Befehle des Knotens, die das Plug-in angemeldet hat.

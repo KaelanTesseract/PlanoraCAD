@@ -25,43 +25,75 @@ fn base_key(key: &str) -> Option<&str> {
     ok.then_some(base)
 }
 
-/// Die Dateinamen in der Reihenfolge der Wahl (die erste vorhandene gilt).
-fn candidates(base: &str, dark: bool, pixels_per_point: f32) -> Vec<String> {
-    let hi = pixels_per_point >= HI_DPI;
-    let order: &[&str] = match (dark, hi) {
-        (false, false) => &["", "@2x"],
-        (false, true) => &["@2x", ""],
-        (true, false) => &["-dark", "-dark@2x", "", "@2x"],
-        (true, true) => &["-dark@2x", "-dark", "@2x", ""],
-    };
-    let mut out: Vec<String> = order.iter().map(|s| format!("{base}{s}.png")).collect();
-    // Zuletzt die Datei ohne Endung (wie früher).
-    out.push(base.to_string());
-    out
+/// Dateiendungen der Varianten (vor `.png`): hell 1×, hell 2×, dunkel 1×, dunkel 2×. Dazu kommt als
+/// fünfte Stelle die Datei ohne Endung.
+const SUFFIXES: [&str; 4] = ["", "@2x", "-dark", "-dark@2x"];
+const RAW: usize = 4;
+
+/// Die Stellen von `found` in der Reihenfolge der Wahl (die erste vorhandene gilt).
+fn order(dark: bool, pixels_per_point: f32) -> &'static [usize] {
+    match (dark, pixels_per_point >= HI_DPI) {
+        (false, false) => &[0, 1, RAW],
+        (false, true) => &[1, 0, RAW],
+        (true, false) => &[2, 3, 0, 1, RAW],
+        (true, true) => &[3, 2, 1, 0, RAW],
+    }
+}
+
+/// Ein Symbol mit den vorhandenen Dateien. Die Dateien werden einmal beim Bauen gesucht
+/// ([`Icon::new`]); das Zeichnen wählt nur noch unter ihnen und fasst die Platte nicht an.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Icon {
+    found: [Option<PathBuf>; 5],
+}
+
+impl Icon {
+    /// Sucht die Varianten von `icon` im Ordner; `None` bei ungültigem Schlüssel oder ohne jede
+    /// Datei (dann gilt das Vorgabesymbol, ohne dass später noch gesucht wird).
+    pub fn new(icon: &IconRef) -> Option<Icon> {
+        let base = base_key(&icon.key)?;
+        let file = |n: String| Some(icon.dir.join(n)).filter(|p| p.is_file());
+        let mut found: [Option<PathBuf>; 5] = Default::default();
+        for (i, suffix) in SUFFIXES.iter().enumerate() {
+            found[i] = file(format!("{base}{suffix}.png"));
+        }
+        found[RAW] = file(base.to_string());
+        found.iter().any(Option::is_some).then_some(Icon { found })
+    }
+
+    /// Die Datei für Design und Maßstab und die größte erlaubte Kantenlänge dazu: 512 nur für
+    /// eine gewählte `@2x`-Variante, sonst 256. Ohne Platten-Zugriff.
+    pub fn pick(&self, dark: bool, pixels_per_point: f32) -> Option<(&PathBuf, u32)> {
+        let i = order(dark, pixels_per_point)
+            .iter()
+            .copied()
+            .find(|i| self.found[*i].is_some())?;
+        let max_px = if i == 1 || i == 3 { 512 } else { 256 };
+        self.found[i].as_ref().map(|p| (p, max_px))
+    }
 }
 
 /// Die beste vorhandene Datei für Design und Maßstab; `None` bei ungültigem Schlüssel oder ohne
-/// Datei (dann gilt das Vorgabesymbol).
+/// Datei. Sucht auf der Platte: nicht in jedem Bild aufrufen, dafür [`Icon`] bauen.
 pub fn resolve(icon: &IconRef, dark: bool, pixels_per_point: f32) -> Option<PathBuf> {
-    let base = base_key(&icon.key)?;
-    candidates(base, dark, pixels_per_point)
-        .into_iter()
-        .map(|n| icon.dir.join(n))
-        .find(|p| p.is_file())
+    Icon::new(icon)?
+        .pick(dark, pixels_per_point)
+        .map(|(p, _)| p.clone())
 }
 
-/// Wie [`resolve`], als Textur (gemerkt je Datei und Stand).
-pub fn texture(ctx: &egui::Context, icon: &IconRef, dark: bool) -> Option<egui::TextureHandle> {
-    let file = resolve(icon, dark, ctx.pixels_per_point())?;
-    crate::plugin_tree::icon_texture(ctx, &file)
+/// Die Textur des Symbols für Design und Maßstab des Fensters (gemerkt je Datei und Stand).
+pub fn texture(ctx: &egui::Context, icon: &Icon, dark: bool) -> Option<egui::TextureHandle> {
+    let (file, max_px) = icon.pick(dark, ctx.pixels_per_point())?;
+    crate::plugin_tree::icon_texture(ctx, file, max_px)
 }
 
 /// Das Symbol `key` des laufenden Plug-ins `plugin` (Paketordner aus
-/// [`crate::plugin_tree::package_dir`]); `None` bei ungültigem Schlüssel.
-pub fn icon_ref(host: &PluginHost, plugin: &str, key: &str) -> Option<IconRef> {
+/// [`crate::plugin_tree::package_dir`]), einmal gesucht; `None` bei ungültigem Schlüssel oder
+/// ohne Datei.
+pub fn icon_of(host: &PluginHost, plugin: &str, key: &str) -> Option<Icon> {
     base_key(key)?;
     let dir = crate::plugin_tree::package_dir(host, plugin)?.join("icons");
-    Some(IconRef {
+    Icon::new(&IconRef {
         dir,
         key: key.to_string(),
     })
@@ -168,6 +200,14 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn icon(dir: &std::path::Path, key: &str) -> Icon {
+        Icon::new(&IconRef {
+            dir: dir.to_path_buf(),
+            key: key.into(),
+        })
+        .expect("Symbol")
+    }
+
     #[test]
     fn hi_dpi_allows_512() {
         let dir = tmp_icons(&[]);
@@ -175,16 +215,60 @@ mod tests {
         std::fs::write(dir.join("alt.png"), png(512, 512)).unwrap();
         std::fs::write(dir.join("gross@2x.png"), png(513, 512)).unwrap();
         let ctx = egui::Context::default();
-        let r = |key: &str| IconRef {
-            dir: dir.clone(),
-            key: key.into(),
-        };
         // 512×512 als einfache Datei lädt nicht, als @2x (ab 1,5 Pixel je Punkt) schon.
-        assert!(texture(&ctx, &r("alt"), false).is_none());
+        assert!(texture(&ctx, &icon(&dir, "alt"), false).is_none());
         ctx.set_pixels_per_point(2.0);
-        assert!(texture(&ctx, &r("stern"), false).is_some());
-        assert!(texture(&ctx, &r("gross"), false).is_none());
+        assert!(texture(&ctx, &icon(&dir, "stern"), false).is_some());
+        assert!(texture(&ctx, &icon(&dir, "gross"), false).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn texture_picks_the_variant_by_scale_and_theme() {
+        let dir = tmp_icons(&[]);
+        // k.png 2×2, k@2x.png 4×4: die Größe der Textur zeigt die gewählte Datei.
+        std::fs::write(dir.join("k.png"), png(2, 2)).unwrap();
+        std::fs::write(dir.join("k@2x.png"), png(4, 4)).unwrap();
+        let k = icon(&dir, "k");
+        let ctx = egui::Context::default();
+        let scale = |ctx: &egui::Context, ppp: f32| {
+            ctx.set_pixels_per_point(ppp);
+            // Der Maßstab gilt erst mit dem nächsten Durchlauf.
+            ctx.run_ui(egui::RawInput::default(), |_| {})
+                .textures_delta
+                .clear();
+            assert_eq!(ctx.pixels_per_point(), ppp);
+        };
+        let size = |ctx: &egui::Context, dark| texture(ctx, &k, dark).unwrap().size()[0];
+        assert_eq!(size(&ctx, false), 2);
+        scale(&ctx, 2.0);
+        assert_eq!(size(&ctx, false), 4);
+        // Dunkel 2× ohne -dark-Dateien: die @2x-Datei.
+        assert_eq!(size(&ctx, true), 4);
+        scale(&ctx, 1.0);
+        assert_eq!(size(&ctx, true), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_icon_costs_no_probe_per_frame() {
+        let dir = tmp_icons(&["k.png"]);
+        // Ohne Datei: gar kein Symbol, also nichts, was je Bild gesucht würde.
+        assert!(
+            Icon::new(&IconRef {
+                dir: dir.clone(),
+                key: "fehlt".into()
+            })
+            .is_none()
+        );
+        // Mit Datei: Wählen berührt die Platte nicht (auch nach dem Löschen der Dateien).
+        let k = icon(&dir, "k");
+        std::fs::remove_dir_all(&dir).unwrap();
+        for ppp in [1.0, 2.0] {
+            for dark in [false, true] {
+                assert_eq!(k.pick(dark, ppp).unwrap().0, &dir.join("k.png"));
+            }
+        }
     }
 
     #[test]
@@ -214,7 +298,7 @@ mod tests {
             key: "riesig".into(),
         };
         assert!(resolve(&r, false, 2.0).is_some());
-        assert!(texture(&ctx, &r, false).is_none());
+        assert!(texture(&ctx, &icon(&dir, "riesig"), false).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

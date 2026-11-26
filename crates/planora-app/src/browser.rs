@@ -2110,7 +2110,7 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
             0.0
         };
         let indent = f32::from(node.depth) * FOLDER_INDENT;
-        let dark = ui.visuals().dark_mode;
+        let dark = state.dark;
         let texture = node
             .icon
             .as_ref()

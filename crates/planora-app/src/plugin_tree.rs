@@ -15,7 +15,7 @@ use crate::drawing_state::WorkArea;
 use crate::plugin_document::{
     NodeCommand, PluginTreeNode, installed_entry, publish, removable, tree_nodes,
 };
-use crate::plugin_icons::IconRef;
+use crate::plugin_icons::Icon;
 use crate::workspace::Workspace;
 use planora_plugin_host::runtime::{TreeEvent, TreeNode};
 use planora_plugin_host::{EntryState, PluginHost};
@@ -38,7 +38,7 @@ pub struct TreeRequest {
 #[derive(Debug)]
 struct Fetched {
     nodes: Vec<TreeNode>,
-    icons: Vec<Option<IconRef>>,
+    icons: Vec<Option<Icon>>,
 }
 
 /// Wovon der fertige Knotenbaum eines Tabs abhängt: wenn das gleich bleibt, wird er nicht neu
@@ -364,10 +364,10 @@ fn fold_key(plugin: &str, node: &str) -> u64 {
 /// Löst die Symbolschlüssel der Knoten zu Symbolen im Paket des Plug-ins (`icons/`) auf; welche
 /// Datei gilt (hell/dunkel, 1×/2×), entscheidet erst das Zeichnen. Ohne Datei gilt das
 /// Vorgabesymbol. Kein Netz.
-fn resolve_icons(host: &PluginHost, id: &str, nodes: &[TreeNode]) -> Vec<Option<IconRef>> {
+fn resolve_icons(host: &PluginHost, id: &str, nodes: &[TreeNode]) -> Vec<Option<Icon>> {
     nodes
         .iter()
-        .map(|n| crate::plugin_icons::icon_ref(host, id, n.icon.as_deref()?))
+        .map(|n| crate::plugin_icons::icon_of(host, id, n.icon.as_deref()?))
         .collect()
 }
 
@@ -398,16 +398,16 @@ pub fn package_image(dir: &Path, rel: &str) -> Option<PathBuf> {
 /// Das Symbol der Datei `path` als Textur (PNG, höchstens 256 × 256 Pixel, `@2x`-Dateien 512 ×
 /// 512); gemerkt je Datei.
 /// Ohne lesbare Datei `None` (dann das Vorgabesymbol).
-pub fn icon_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+pub fn icon_texture(ctx: &egui::Context, path: &Path, max_px: u32) -> Option<egui::TextureHandle> {
     // Mit Änderungszeit und Größe: wird die Datei ersetzt (Update des Plug-ins), lädt sie neu.
     let stamp = std::fs::metadata(path)
         .ok()
         .map(|m| (m.len(), m.modified().ok()));
-    let id = egui::Id::unique(("plugin-icon", path, stamp));
+    let id = egui::Id::unique(("plugin-icon", path, max_px, stamp));
     if let Some(t) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
         return t;
     }
-    let tex = load_png(path, max_px(path)).map(|img| {
+    let tex = load_png(path, max_px).map(|img| {
         ctx.load_texture(
             format!("plugin-icon:{}", path.display()),
             img,
@@ -416,14 +416,6 @@ pub fn icon_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHan
     });
     ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
     tex
-}
-
-/// Die größte Kantenlänge eines Symbols: 512 für Dateien mit `@2x` im Namen, sonst 256.
-fn max_px(path: &Path) -> u32 {
-    let hi = path
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().contains("@2x"));
-    if hi { 512 } else { 256 }
 }
 
 /// Liest ein PNG (Grenzen: 256 KiB Datei, `max_px` × `max_px` Pixel).

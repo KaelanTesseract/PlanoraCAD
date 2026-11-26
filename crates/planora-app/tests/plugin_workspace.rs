@@ -631,7 +631,7 @@ fn switcher_item_gets_the_package_icon() {
     let space = workarea_switcher::Space {
         ws: w(),
         label: "Prüfen".into(),
-        icon: Some(sym("pruef")),
+        icon: planora_app::plugin_icons::Icon::new(&sym("pruef")),
     };
     let r = rig("symbol2");
     let items = workarea_switcher::items(&r.ws().active_tab().state, &[space]);

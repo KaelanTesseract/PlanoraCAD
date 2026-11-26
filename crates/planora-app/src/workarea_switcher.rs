@@ -10,7 +10,7 @@
 
 use crate::canvas::registry::WsRef;
 use crate::drawing_state::WorkArea;
-use crate::plugin_icons::IconRef;
+use crate::plugin_icons::Icon;
 use crate::state::AppState;
 use crate::theme;
 use planora_i18n::tr;
@@ -25,7 +25,7 @@ pub struct Space {
     /// Die Beschriftung in der eingestellten Sprache.
     pub label: String,
     /// Das Symbol aus dem Paket des Plug-ins; die Datei wählt [`show`] nach Design und Maßstab.
-    pub icon: Option<IconRef>,
+    pub icon: Option<Icon>,
 }
 
 /// Ein Eintrag der Liste.
@@ -33,7 +33,7 @@ pub struct Space {
 pub struct Item {
     pub label: String,
     /// Symbol des Eintrags (nur Plug-in-Arbeitsbereiche); die Textur lädt [`show`].
-    pub icon: Option<IconRef>,
+    pub icon: Option<Icon>,
     /// Wohin der Eintrag führt; `None`: gesperrt (keine Zeichnung im Dokument).
     pub target: Option<WorkArea>,
     /// Das ist der Arbeitsbereich des Tabs.

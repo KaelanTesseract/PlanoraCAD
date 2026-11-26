@@ -103,7 +103,7 @@ pub(crate) fn image_of(
     path: &str,
 ) -> Option<egui::TextureHandle> {
     let file = crate::plugin_tree::package_image(dir?, path)?;
-    crate::plugin_tree::icon_texture(ctx, &file)
+    crate::plugin_tree::icon_texture(ctx, &file, 256)
 }
 
 /// Zeichnet und bedient die Fläche des Arbeitsbereichs `w` im Tab `tab`. `enabled = false` (alte

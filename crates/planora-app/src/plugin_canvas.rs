@@ -271,7 +271,7 @@ pub fn switcher_spaces(ws: &Workspace) -> Vec<crate::workarea_switcher::Space> {
             let icon = w
                 .icon
                 .as_deref()
-                .and_then(|key| crate::plugin_icons::icon_ref(host, &w.plugin, key));
+                .and_then(|key| crate::plugin_icons::icon_of(host, &w.plugin, key));
             crate::workarea_switcher::Space {
                 ws: intern(&w.plugin, &w.id),
                 label: w.label,
