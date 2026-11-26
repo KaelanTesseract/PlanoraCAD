@@ -128,6 +128,8 @@ pub type NetJob = (String, u64, u64, Job<Result<(u16, Vec<u8>), String>>);
 /// Die Plug-ins des Programms und was sie gerade vom Programm wollen.
 pub struct Plugins {
     pub host: PluginHost,
+    /// Gemerkte Symbole für den Umschalter der Arbeitsbereiche (kein Suchen je Bild).
+    pub icons: crate::plugin_icons::IconCache,
     /// Wartende Rechte-Nachfragen; gezeigt wird nur die vorderste.
     pub prompts: VecDeque<PromptRequest>,
     /// Offene Dialoge der Plug-ins (öffnen, ersetzen, schließen; gezeichnet in [`Plugins::frame`]).
@@ -356,6 +358,7 @@ impl Plugins {
     fn with_host(host: PluginHost) -> Plugins {
         let mut plugins = Plugins {
             host,
+            icons: Default::default(),
             prompts: VecDeque::new(),
             dialogs: Vec::new(),
             dialog_scope: planora_feature::ParamScope::default(),

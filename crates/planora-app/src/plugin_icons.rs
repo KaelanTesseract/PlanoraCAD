@@ -3,7 +3,10 @@
 //! `<name>-dark.png`, `<name>@2x.png`, `<name>-dark@2x.png`. Fehlt eine Variante, gilt die
 //! nächstbeste. Kein Netz.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use planora_plugin_host::PluginHost;
 
@@ -44,7 +47,7 @@ fn order(dark: bool, pixels_per_point: f32) -> &'static [usize] {
 /// ([`Icon::new`]); das Zeichnen wählt nur noch unter ihnen und fasst die Platte nicht an.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Icon {
-    found: [Option<PathBuf>; 5],
+    found: std::sync::Arc<[Option<PathBuf>; 5]>,
 }
 
 impl Icon {
@@ -58,7 +61,9 @@ impl Icon {
             found[i] = file(format!("{base}{suffix}.png"));
         }
         found[RAW] = file(base.to_string());
-        found.iter().any(Option::is_some).then_some(Icon { found })
+        found.iter().any(Option::is_some).then(|| Icon {
+            found: found.into(),
+        })
     }
 
     /// Die Datei für Design und Maßstab und die größte erlaubte Kantenlänge dazu: 512 nur für
@@ -97,6 +102,38 @@ pub fn icon_of(host: &PluginHost, plugin: &str, key: &str) -> Option<Icon> {
         dir,
         key: key.to_string(),
     })
+}
+
+/// Gemerkte Symbole je (Plug-in, Generation, Schlüssel), damit Listen, die in jedem Bild neu
+/// gebaut werden (Umschalter der Arbeitsbereiche), nicht jedes Mal die Platte absuchen. Eine neue
+/// Generation des Plug-ins (Neustart, Update) verwirft seine alten Einträge.
+#[derive(Default)]
+pub struct IconCache {
+    map: Mutex<BTreeMap<(String, u64, String), Option<Icon>>>,
+    probes: AtomicU32,
+}
+
+impl IconCache {
+    /// Das Symbol `key` des laufenden Plug-ins `plugin`; gesucht wird nur beim ersten Mal je
+    /// Generation (auch ein fehlendes Symbol wird gemerkt).
+    pub fn get(&self, host: &PluginHost, plugin: &str, key: &str) -> Option<Icon> {
+        let generation = host.generation(plugin)?;
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let id = (plugin.to_string(), generation, key.to_string());
+        if let Some(hit) = map.get(&id) {
+            return hit.clone();
+        }
+        map.retain(|(p, g, _), _| p != plugin || *g == generation);
+        self.probes.fetch_add(1, Ordering::Relaxed);
+        let icon = icon_of(host, plugin, key);
+        map.insert(id, icon.clone());
+        icon
+    }
+
+    /// Wie oft die Platte abgesucht wurde (für Tests: Wiederholen kostet nichts).
+    pub fn probes(&self) -> u32 {
+        self.probes.load(Ordering::Relaxed)
+    }
 }
 
 #[cfg(test)]

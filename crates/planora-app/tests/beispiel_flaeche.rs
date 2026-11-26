@@ -297,6 +297,14 @@ fn two_workspaces_in_switcher() {
         let icon = s.icon.as_ref().expect("Symbol aus dem Paket");
         assert!(planora_app::plugin_icons::texture(&ctx, icon, false).is_some());
     }
+    // Der Umschalter baut seine Liste in jedem Bild neu: die Platte wird nur beim ersten Mal
+    // abgesucht (je Plug-in, Generation und Schlüssel), nicht in jedem Bild.
+    let probes = ws.plugins.icons.probes();
+    assert!(probes >= 1, "beim ersten Bau gesucht");
+    for _ in 0..5 {
+        assert_eq!(plugin_canvas::switcher_spaces(&ws), spaces);
+    }
+    assert_eq!(ws.plugins.icons.probes(), probes, "kein erneutes Suchen");
 }
 
 #[test]
