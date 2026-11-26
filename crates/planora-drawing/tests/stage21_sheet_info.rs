@@ -31,6 +31,7 @@ fn ctx() -> SheetContext {
         doc_name: "Werkstück".into(),
         index: 2,
         count: 3,
+        material: "–".into(),
     }
 }
 
@@ -126,6 +127,7 @@ fn custom_text_wins_and_reset_restores() {
         doc_name: "Neu".into(),
         index: 1,
         count: 1,
+        material: "–".into(),
     };
     let t = resolve_texts(&d, Some(&p), &c, Some(HALF));
     assert_eq!(t.get(TitleField::Number), "Neu-01");
@@ -502,4 +504,30 @@ fn clean_user_strips_control_characters_and_shortens() {
     assert!(validate_project_info(&p).is_ok());
     // Stamp::now liefert immer etwas, das die Prüfung besteht.
     assert!(validate_project_info(&ProjectInfo::new(&Stamp::now())).is_ok());
+}
+
+/// Material 10b, Aufgabe 7: der automatische Werkstoff des Schriftfelds kommt aus dem Kontext
+/// (Materialien der sichtbaren Körper); eine manuelle Projektangabe gewinnt.
+#[test]
+fn title_material_from_context() {
+    let d = drawing();
+    let c = SheetContext {
+        material: "Stahl".into(),
+        ..ctx()
+    };
+    let mut p = ProjectInfo::new(&stamp());
+    let t = resolve_texts(&d, Some(&p), &c, Some(HALF));
+    assert_eq!(t.get(TitleField::Material), "Stahl");
+    // Auch ohne Projektangaben (ältere Zeichnung) der automatische Wert.
+    let t = resolve_texts(&d, None, &c, Some(HALF));
+    assert_eq!(t.get(TitleField::Material), "Stahl");
+    let various = SheetContext {
+        material: "verschieden".into(),
+        ..ctx()
+    };
+    let t = resolve_texts(&d, Some(&p), &various, Some(HALF));
+    assert_eq!(t.get(TitleField::Material), "verschieden");
+    p.material = FieldValue::Text("S235".into());
+    let t = resolve_texts(&d, Some(&p), &various, Some(HALF));
+    assert_eq!(t.get(TitleField::Material), "S235");
 }

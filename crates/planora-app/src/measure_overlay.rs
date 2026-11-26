@@ -414,8 +414,13 @@ pub fn labels_of(ctx: &egui::Context, v: &MeasureView, state: &AppState, rect: R
     }
     // Gewählte Punkte.
     for (i, t) in v.sel.iter().enumerate() {
-        if let Some(MeasureTarget::Point { at, .. }) = t
-            && let Some(s) = to_screen(state, rect, *at)
+        let at = match t {
+            Some(MeasureTarget::Point { at, .. }) => Some(*at),
+            Some(MeasureTarget::CenterOfMass(id)) => crate::center_of_mass::point_of(state, *id),
+            _ => None,
+        };
+        if let Some(at) = at
+            && let Some(s) = to_screen(state, rect, at)
         {
             out.push(Shape::circle_filled(s, END_DOT, select_color(i)));
         }

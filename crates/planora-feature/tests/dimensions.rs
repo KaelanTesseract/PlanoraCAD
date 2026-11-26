@@ -97,6 +97,7 @@ fn snapshot_with(drawings: Vec<Drawing>, next_drawing: u64) -> Snapshot {
         next_drawing,
         project_info: None,
         parts_overrides: Default::default(),
+        materials: Default::default(),
         visibility: Default::default(),
         sketch_display: Default::default(),
         parameters: Vec::new(),

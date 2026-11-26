@@ -369,6 +369,7 @@ fn sheet_pair(
         doc_name: "Probe".into(),
         index: 1,
         count: 1,
+        material: "–".into(),
     };
     let mut texts = resolve_texts(&b.drawing, None, &ctx, main_scale(&b.drawing));
     if let Some(rows) = parts {
@@ -424,6 +425,7 @@ fn parts_pages(page_count: usize) -> Vec<[SheetModel; 2]> {
                 doc_name: "Probe".into(),
                 index: page as usize,
                 count: page_count,
+                material: "–".into(),
             };
             let mut texts = resolve_texts(&d, None, &ctx, None);
             texts.parts = page_rows(&all, page, per_page).to_vec();

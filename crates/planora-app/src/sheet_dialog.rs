@@ -17,12 +17,12 @@ use crate::msg::Msg;
 use crate::parts_section::{self, PartsDraft};
 use crate::state::AppState;
 use crate::theme;
-use planora_drawing::parts::{MAX_OVERRIDES, resolve_parts, validate_override};
+use planora_drawing::parts::{MAX_OVERRIDES, resolve_parts_with, validate_override};
 use planora_drawing::sheet_frame::TitleField;
 use planora_drawing::sheet_info::{
-    DASH, DEFAULT_TOLERANCE, FieldValue, MAX_FIELD_CHARS, MAX_NOTE_CHARS, MAX_NOTES,
-    MAX_REVISION_CHARS, MAX_REVISIONS, MAX_TITLE_CHARS, NotesValue, ProjectInfo, SheetContext,
-    SheetInfo, Stamp, TitleTexts, default_notes_in, main_scale, resolve_texts, revision_letter,
+    DEFAULT_TOLERANCE, FieldValue, MAX_FIELD_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_REVISION_CHARS,
+    MAX_REVISIONS, MAX_TITLE_CHARS, NotesValue, ProjectInfo, SheetContext, SheetInfo, Stamp,
+    TitleTexts, default_notes_in, main_scale, resolve_texts, revision_letter,
     validate_project_info, validate_sheet_info,
 };
 use planora_drawing::sheet_marks::{field_is_cut, note_is_cut, revision_cell_is_cut};
@@ -330,12 +330,14 @@ impl SheetInfoDialog {
         // Hinweisfeld und Stückliste für die Warnungen.
         let parts_space = drawing_view::parts_space_for(&drawing, parts_rows.len(), false);
         let layout = drawing_view::layout_from_texts(&drawing, &actual, parts_space);
-        // Automatischer Werkstoff: der des Entwurfs der Projektangaben.
-        let parts_auto = resolve_parts(
-            &parts_rows,
-            &BTreeMap::new(),
-            self.project.material.resolve(DASH),
-        );
+        // Automatischer Werkstoff: der des Entwurfs der Projektangaben, wenn er manuell gesetzt
+        // ist, sonst die Materialnamen der Körper der Zeile.
+        let parts_auto = resolve_parts_with(&parts_rows, &BTreeMap::new(), |r| {
+            match &self.project.material {
+                FieldValue::Text(t) => t.clone(),
+                FieldValue::Auto => state.document.row_material(&r.keys),
+            }
+        });
         let kind = drawing.kind;
         let parts_sheet = matches!(kind, DrawingKind::PartsList { .. });
         let note_cut = |s: &str| note_is_cut(s, &layout);

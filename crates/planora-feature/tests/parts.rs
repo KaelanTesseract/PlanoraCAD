@@ -306,17 +306,18 @@ fn overrides_by_key() {
 fn cells_defaults() {
     let mut d = Document::new();
     let a = cube(&mut d, "Platte");
+    // Automatisch: das physische Material des Körpers (ohne Zuweisung Stahl).
     assert_eq!(
-        d.parts_cells(),
-        vec![["1", "Platte", "1", "–", ""].map(String::from)]
+        de(|| d.parts_cells()),
+        vec![["1", "Platte", "1", "Stahl", ""].map(String::from)]
     );
     d.set_project_info(project_with_material(FieldValue::Text("S235".into())))
         .unwrap();
     assert_eq!(d.parts_cells()[0][3], "S235");
-    // Projektangabe automatisch: weiter „–“.
+    // Projektangabe automatisch: wieder das Material des Körpers.
     d.set_project_info(project_with_material(FieldValue::Auto))
         .unwrap();
-    assert_eq!(d.parts_cells()[0][3], "–");
+    assert_eq!(de(|| d.parts_cells())[0][3], "Stahl");
     d.set_project_info(project_with_material(FieldValue::Text("S235".into())))
         .unwrap();
     d.set_parts_override(
@@ -569,4 +570,111 @@ fn hidden_bodies_folder_empties_the_parts_list() {
     d.set_visibility(v);
     assert!(d.parts_rows().is_empty());
     assert_eq!(d.parts_hidden_count(), 3);
+}
+
+// --- Material 10b, Aufgabe 7: Werkstoff aus dem physischen Material der Körper ---
+
+fn lib(id: &str) -> planora_material::Material {
+    planora_material::builtin(id).unwrap().clone()
+}
+
+fn de<R>(f: impl FnOnce() -> R) -> R {
+    planora_i18n::with_lang(&planora_i18n::german(), f)
+}
+
+#[test]
+fn parts_material_per_row() {
+    let mut d = Document::new();
+    let _platte = cube(&mut d, "Platte");
+    let stift = cube(&mut d, "Stift");
+    d.assign_material(&[key(stift)], &lib("pla"));
+    let cells = de(|| d.parts_cells());
+    assert_eq!(cells[0][3], "Stahl");
+    assert_eq!(cells[1][3], "PLA");
+}
+
+#[test]
+fn row_with_mixed_materials_joins() {
+    let mut d = Document::new();
+    let _b1 = cube(&mut d, "Bolzen");
+    let b2 = cube(&mut d, "Bolzen");
+    let b3 = cube(&mut d, "Bolzen");
+    d.assign_material(&[key(b2), key(b3)], &lib("pla"));
+    let cells = de(|| d.parts_cells());
+    assert_eq!(cells.len(), 1);
+    // Jeder Name einmal, in der Reihenfolge der Körper.
+    assert_eq!(cells[0][3], "Stahl, PLA");
+}
+
+#[test]
+fn manual_project_material_wins() {
+    let mut d = Document::new();
+    let _a = cube(&mut d, "Platte");
+    let b = cube(&mut d, "Stift");
+    d.assign_material(&[key(b)], &lib("pla"));
+    d.set_project_info(project_with_material(FieldValue::Text("S235".into())))
+        .unwrap();
+    let cells = de(|| d.parts_cells());
+    assert_eq!(cells[0][3], "S235");
+    assert_eq!(cells[1][3], "S235");
+    // Wieder automatisch: die Materialien der Körper.
+    d.set_project_info(project_with_material(FieldValue::Auto))
+        .unwrap();
+    let cells = de(|| d.parts_cells());
+    assert_eq!(cells[0][3], "Stahl");
+    assert_eq!(cells[1][3], "PLA");
+}
+
+#[test]
+fn cell_override_wins() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "Platte");
+    d.assign_material(&[key(a)], &lib("pla"));
+    d.set_project_info(project_with_material(FieldValue::Text("S235".into())))
+        .unwrap();
+    d.set_parts_override(
+        key(a),
+        RowOverride {
+            material: FieldValue::Text("Alu".into()),
+            ..RowOverride::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(de(|| d.parts_cells())[0][3], "Alu");
+}
+
+#[test]
+fn sheet_material_uniform_and_various() {
+    let mut d = Document::new();
+    // Ohne Körper: Strich.
+    assert_eq!(de(|| d.sheet_material_auto(&[])), "–");
+    let a = cube(&mut d, "Platte");
+    let b = cube(&mut d, "Stift");
+    assert_eq!(de(|| d.sheet_material_auto(&[key(a), key(b)])), "Stahl");
+    assert_eq!(de(|| d.title_material_auto()), "Stahl");
+    d.assign_material(&[key(b)], &lib("pla"));
+    assert_eq!(
+        de(|| d.sheet_material_auto(&[key(a), key(b)])),
+        "verschieden"
+    );
+    assert_eq!(de(|| d.sheet_material_auto(&[key(b)])), "PLA");
+    assert_eq!(de(|| d.title_material_auto()), "verschieden");
+    // Ausgeblendete Körper zählen nicht (die Zeichnung zeigt sie nicht).
+    let mut v = d.visibility().clone();
+    v.bodies.insert(key(a));
+    d.set_visibility(v);
+    assert_eq!(d.shown_body_keys(), vec![key(b)]);
+    assert_eq!(de(|| d.title_material_auto()), "PLA");
+}
+
+#[test]
+fn english_names() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "Platte");
+    let b = cube(&mut d, "Stift");
+    let en = |f: &dyn Fn() -> String| planora_i18n::with_lang(&planora_i18n::english(), f);
+    assert_eq!(en(&|| d.parts_cells()[0][3].clone()), "Steel");
+    assert_eq!(en(&|| d.title_material_auto()), "Steel");
+    d.assign_material(&[key(b)], &lib("pla"));
+    assert_eq!(en(&|| d.sheet_material_auto(&[key(a), key(b)])), "various");
 }

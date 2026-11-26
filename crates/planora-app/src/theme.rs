@@ -896,6 +896,22 @@ pub fn measure_line(dark: bool) -> Color32 {
     }
 }
 
+/// Farben des Schwerpunktsymbols (10b): Tinte für Rand und gefüllte Viertel, helle Fläche für die
+/// übrigen Viertel; hell auf dunkel und umgekehrt.
+pub fn center_of_mass_colors(dark: bool) -> (Color32, Color32) {
+    if dark {
+        (
+            Color32::from_rgb(235, 235, 235),
+            Color32::from_rgb(45, 45, 45),
+        )
+    } else {
+        (
+            Color32::from_rgb(30, 30, 30),
+            Color32::from_rgb(245, 245, 245),
+        )
+    }
+}
+
 /// Farbe der Messauswahl 1 bzw. 2 (die zweite etwas heller).
 pub fn measure_selection(i: usize) -> Color32 {
     if i == 0 {

@@ -860,6 +860,9 @@ pub struct Document {
     /// Eigene Texte der Stücklistenzeilen, nach Körperkennung (Teilprojekt 3c-2); zählt wie die
     /// Zeichnungen zu [`Document::edit_count`], nicht zu [`Document::model_edit_count`].
     pub(crate) parts_overrides: BTreeMap<planora_drawing::BodyKey, planora_drawing::RowOverride>,
+    /// Physikalisches Material (Zuweisung, Standard, Kopien, Analysen); zählt wie die
+    /// Stücklistentexte zu [`Document::edit_count`], nicht zum Modell.
+    pub(crate) materials: crate::materials::DocMaterials,
     /// Was im Browser ausgeblendet ist (zählt nicht zum Modell).
     pub(crate) visibility: crate::visibility::Visibility,
     /// Anzeigeschalter je Skizze (Skizzen 12); nur Abweichungen von der Vorgabe.
@@ -928,6 +931,7 @@ impl Document {
             drawing_edits: 0,
             project_info: None,
             parts_overrides: BTreeMap::new(),
+            materials: Default::default(),
             visibility: crate::visibility::Visibility::default(),
             sketch_display: Default::default(),
             sketch_groups: crate::sketch_groups::SketchGroups::default(),

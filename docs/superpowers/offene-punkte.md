@@ -3635,3 +3635,69 @@ Später:
 - Testlücken: Zoll und Klammerwerte, Fläche in Klammern, negative Winkel, Bogen ohne Vollkreis, Kreis mit Loch, Kegelrichtung, Körperfilter, Tooltip, Strg/Umschalt im Fenster, Abbruch in der Schleife, Skizze beenden bei offenem Messen, nur ebene Skizze getestet; Klemmtest ohne Mutationsprobe; Perf-Test prüft 480 statt 490 Flächen; Warm-Test prüft den Speicher nicht.
 - Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenliste in config.rs und measure_format.rs, `value_text`-Zweige; `axis_color` ohne Doku.
 - `addins_window::install_button_starts_link_install` war einmal rot, dann grün (zeitabhängig, vorbestehend).
+
+## Material 10b (2026-11-25, Zweig feature/material)
+
+Abweichungen von Fusion und Entscheidungen (Spec §12, ergänzt um das, was die Tasks 2 bis 6 dazugebracht haben).
+
+**Abweichungen von Fusion (Spec §12)**
+
+1. Das Material färbt den Körper nicht (Fusion: Physical Material bringt eine Farbe mit). Erscheinungsbild ist ein eigener Schritt nach 10b; sonst ändern sich alle bestehenden Modelle farblich.
+2. Material nur je Körper, dazu ein Standardmaterial je Dokument statt an der Stammkomponente (es gibt noch keine Komponenten).
+3. Netz-Körper bekommen Material und Näherungswerte mit „≈“ (Fusion zeigt für Netzkörper keine physikalischen Werte), damit sich STL-Teile für den 3D-Druck wiegen lassen.
+4. Zuweisen per Ziehen wie in Fusion; zusätzlich öffnet der Rechtsklick „Physisches Material …“ am Körper das Fenster.
+5. Eigene Materialien liegen in `config.json` statt in einer eigenen Bibliotheksdatei; jedes Dokument führt eine Kopie.
+6. Genauigkeit ab Werk „Hoch“ (Fusion: „Niedrig“), weil die genaue Rechnung schnell genug ist.
+7. Startliste und Dichtewerte (Spec §5) sind Claudes Auswahl, jede Dichte mit öffentlicher Quelle in `crates/planora-material/data/materials.txt`.
+8. Der Browser-Ordner „Analyse“ kommt schon in 10b (der Plan sah ihn in 10c vor), weil der Schwerpunkt ihn braucht.
+9. Dateiformat 25 nur bei Bedarf; „kein Eintrag“ gilt als Stahl (bisherige Regel des Projekts). Analysen zählen dabei wie Material (Ruling R2).
+10. Richtigkeit hat Vorrang vor dem Laufzeitziel; Verfehlungen stehen mit Zahlen unter „Laufzeiten und Lücken“.
+
+**Zusätzliche Abweichungen und Entscheidungen aus den Tasks**
+
+- Mehrfachauswahl (R4, T5): Strg-Klick auf einen Körper im Browser oder in der Ansicht nimmt ihn in `AppState::selected_bodies` auf oder heraus. Das ist eine neue App-Funktion, die es bisher nicht gab (Strg war für Körper nirgends belegt, Umschalt-Klick bleibt das Erweitern der Kantenmarkierung). `selected_body` ist der zuletzt geklickte; ein einfacher Klick, Esc und jede andere Wahl in der Ansicht (`set_selection`) beenden die Liste, gelesen wird sie über `AppState::body_selection()`. Eine Mehrfachauswahl zeigt ihre Körper in der Ansicht als Umriss (wie beim Ziehen eines Materials), weil `planora-render` nur eine gewählte Fläche hervorhebt; Fusion färbt die Körper. Das Ablegen eines Materials auf eine Auswahl läuft über `material_dialog::selected_bodies`/`drop_targets` und weist der ganzen Auswahl zu.
+- Einstellung „Standardmaterial“ (T4): Das Einstellungsfenster hat keinen Bereich „Allgemein“; die Auswahl steht unter „Darstellung“ bei Sprache und Maßeinheit (zweispaltig in eigener Zeile, untereinander in der Zeile der Maßeinheit, damit das Fenster bei 1280 px nicht höher wird). Die Liste rollt ab etwa 14 Einträgen; der Eingabetest wählt einen Eintrag ohne Rollen, weil das Mausrad im Testaufbau die Liste nicht rollt.
+- Menü (T4): „Physisches Material …“ steht wie in Fusion unten im Menü „Bearbeiten“ (dort „Ändern“). Damit es in alten Versionen (nur ansehen) erreichbar ist, ist das Menü „Bearbeiten“ dort aufklappbar; alle übrigen Einträge bleiben gesperrt.
+- Kontextmenü (T4, T5): Rechtsklick auf einen Körper im Modell öffnet ein kleines Menü (bisher gab es im Modell keins). „Eigenschaften“ steht wie in Fusion nur im Kontextmenü der Körper (Browser und Ansicht); der Befehl `pruefen.eigenschaften` ist ohne Taste belegbar, aber in keinem Menü. Ohne gewählten Körper zeigt er einen Hinweis.
+- Das kleine Fenster „Kopieren und bearbeiten“/„Material bearbeiten“ hat einen eigenen Andockschlüssel `material_edit` (neben `material`), wie `tree_rename`.
+- Ziehen (T4): Die Fläche unter dem Zeiger leuchtet wie beim Zeigen, dazu wird der ganze Körper als Umriss (Kantenlinien, Netz-Körper als Hüllquader) obenauf gezeichnet; Fusion färbt den ganzen Körper. Grund: keine Änderung an `planora-render`.
+- Schwerpunkt (T6): Solange das Befehlsfenster offen ist, füllen Klicks auf Körper in Ansicht und Browser sein Feld „Körper“ (an/aus) statt zu wählen; das Fenster schließt, wenn ein anderes Fenster oder ein anderer Wahlmodus beginnt (wie Messen). Bei alten Versionen (nur ansehen) legt der Befehl nichts an; die Symbole sind dort sichtbar.
+- Schwerpunkt-Ort (T6): Er rechnet je Bild aus dem `MassCache` und dem Material (Dichte 1 im Cache, Material erst beim Zusammenfassen). Ein Materialwechsel verschiebt das Symbol sofort, eine Geometrieänderung nach der Hintergrundrechnung; bis dahin bleibt der letzte Ort stehen. Ein offenes Netz unter den Körpern gibt „–“ mit Grund und kein Symbol; wegfallende Körper zählen nicht, fallen alle weg, bleibt der Eintrag mit Warnsymbol („Keine Körper mehr vorhanden“).
+- Analysen (T6): Kennungen beginnen bei 1 und werden nach Löschen nicht wieder vergeben (Zähler `next_analysis`); Rückgängig setzt den Zähler mit dem Stand zurück, die Kennung wird dann wieder frei. Der Name „Schwerpunkt<Kennung>“ wird beim Anlegen in der Sprache der Oberfläche fest in das Dokument geschrieben. Das Auge am Ordner „Analyse“ blendet alle Analysen aus (ein Rückgängig-Schritt) oder, sind alle aus, wieder ein; es ist kein eigener Ordnerzustand im Dokument.
+- Fangen beim Messen (T6): Das Symbol (16 px) gewinnt unter dem Zeiger vor allem, was dahinter liegt (Auswahlfilter „Fläche/Kante/Punkt“); `MeasureTarget::CenterOfMass(id)` wird wie ein Eckpunkt gemessen und folgt dem Symbol (`AppState::com_version` gehört zum Messstand).
+- Fehlerfall (T2): `MassError` hat zusätzlich zu `Cancelled`/`NotSolid` die Variante `NotMeasurable` (Fläche nicht integrierbar, nicht endliche Werte), damit das Fenster „–“ mit passendem Grund zeigt (`non_integrable_face_shows_dash`).
+- Zusammenfassen (T2): `BodyMass::combine` bezieht den Tensor des Ergebnisses auf die mittlere Dichte Masse/Volumen (wie ein Körper der Dichte 1), Massentensor = Tensor · Masse / Volumen; so gilt auch `inertia_at` des Ergebnisses.
+- Einheiten (T5): Die App kennt als Dokumenteinheit nur Millimeter und Zoll; `cm` und `m` aus `mass_units` sind gebaut, aber nicht erreichbar. Zahlen im Fenster mit drei Nachkommastellen und Leerzeichen zwischen den Tausendern („6 000,000 mm³“); das Eigenschaftenfeld behält für Volumen und Fläche seine bisherigen zwei Stellen (mm) und zeigt die Masse mit drei.
+- Netz-Körper (T5): Ein geschlossenes, ganz nach innen gekehrtes Netz (negatives Volumen) zählt wie der Körper, den es umschließt (Volumen und Trägheit umgedreht, `inside_out_mesh_counts_like_its_solid`). Ein offenes Netz liefert `MassState::Open { area, bbox }` (≈ Fläche und Welt X / Y / Z, sonst „–“).
+
+**Laufzeiten und Lücken**
+
+- Gemessen (T2, Release, ein Kern, „Hoch“): Quader 41 µs, Zylinder 142 µs, Kugel 116 µs, Lochplatte 22 × 22 Bohrungen (490 Flächen) 50 ms; alle STEP-Proben im Repo unter 25 ms je Körper. Das Ziel (Grundkörper unter 5 ms) ist erreicht.
+- Keine STEP-Probe mit ~500 Flächen gemessen: Im Repo gibt es keine (größte: `void_box.step`, 26 Flächen in drei Körpern). Freiformflächen kosten am meisten (`revolution_extrusion.step` „Profil“, 6 Flächen: 25 ms); ein Teil mit 500 Freiformflächen könnte das 1-s-Ziel verfehlen. Bei einer echten großen STEP-Probe nachmessen.
+- Der `MassCache` verwirft bei jedem neuen Stand der Körperliste (`bodies_revision`) alle Ergebnisse, auch die unveränderter Körper (einfach und sicher; Quader rechnen in Mikrosekunden). Bei großen STEP-Teilen kann das spürbar werden; dann einen Stand je Körper einführen.
+- Einzelne Plug-in-Tests schlagen unter voller Last manchmal fehl (wackelnd, einzeln wiederholt grün). Das kommt nicht von 10b; vor dem Merge einzeln nachprüfen und benennen.
+
+**Aus dem Schlussreview (bleibt offen)**
+
+- Stückliste und Schriftfeld zeigen in allen Dateien ohne Zuweisung „Stahl“ statt „–“ (kein Eintrag = Stahl). Das ist eine sichtbare Änderung an bestehenden Zeichnungen und PDFs älterer Dateien.
+- Entf bei Mehrfachauswahl (R4) löscht nur den zuletzt geklickten Körper; Fusion löscht alle gewählten.
+- Gemischte Materialien bei gleicher Geometrie ergeben eine Stücklistenzeile „Stahl, PLA“ mit Menge 2; Fusion trennt nach Komponenten.
+- Eine STEP-Schale mit verkehrter Orientierung zeigt „kein geschlossener Körper“ (B-rep: Volumen ≤ 0 heißt `NotSolid`), ein nach innen gekehrtes Netz wird dagegen umgedreht und gemessen.
+- „Dokument gewinnt“ (Schlussreview I1): Wird ein Material gezogen, dessen Kennung schon „In diesem Entwurf“ steht, bleibt die Kopie im Dokument, auch wenn die Bibliothek inzwischen andere Werte hat. Ein Weg, die Kopie bewusst aus der Bibliothek zu erneuern, fehlt noch (Fusion prüfen).
+- Kleinpunkte aus der Triage:
+  - Strg-Liste bleibt bei Direktzuweisung: `selected_body` = Anker (state.rs, Stellen um 2167/2249/6224/6466).
+  - Fehlertexte werden im Rechen-Thread übersetzt (ein Sprachwechsel während der Rechnung zeigt den alten Text bis zur nächsten Rechnung).
+  - Der Zwischenspeicher verwirft bei jeder Modelländerung alles (siehe oben).
+  - Das Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen.
+  - Eine ausgeblendete Analyse bleibt beim Messen als Punkt wählbar (Fusion prüfen).
+  - Das Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol.
+  - In der Zeichnungsansicht aktualisiert das Eigenschaftenfeld die Schwerpunkt-Werte nicht.
+  - `add_center_of_mass` an der Grenze (`MAX_ANALYSES`) ohne Rückmeldung.
+  - Doppelte Namen in einer von Hand bearbeiteten config.json.
+  - Ein Schreibfehler beim Schließen im selben Bild bleibt unsichtbar.
+  - `title_material_auto` ist nicht zwischengespeichert.
+  - Der Schwerpunkt hat keine eigene Fehlerschranke.
+  - Dünne Freiformkörper brauchen doppelte Rechenzeit.
+  - `parse_density` nimmt keinen Exponenten an.
+  - Testlücken: Geometrieänderung → Symbol wandert, Messen nach Löschen, Positivtest Kante unter Symbol, Stückliste nach Zuweisung und Sprachwechsel, Mehrfachauswahl nur schwach getestet.
+- Laufende Aufträge eines Körpers, den kein Bild mehr anfragt (Auswahl gewechselt), rechnen zu Ende, statt abgebrochen zu werden (Schlussreview I2 (c), optional); `busy()` holt ihr Ergebnis ab, das Neuzeichnen endet also.

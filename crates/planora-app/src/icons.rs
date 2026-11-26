@@ -192,6 +192,8 @@ pub enum Icon {
     Lock,
     /// Phosphor `sliders-horizontal`: Anzeigeoptionen im Skizzenfeld (Skizzen 12).
     Display,
+    /// Phosphor `drop-half`: Physisches Material (10b).
+    Material,
 }
 
 /// Alle Einträge von [`Icon`].
@@ -286,6 +288,7 @@ pub const ALL: &[Icon] = &[
     Icon::Undock,
     Icon::Lock,
     Icon::Display,
+    Icon::Material,
 ];
 
 /// Symbol, Codepunkt in Phosphor-Light.ttf und Phosphor-Name (Quelle: Phosphor-Light-style.css).
@@ -380,6 +383,7 @@ const TABLE: &[(Icon, char, &str)] = &[
     (Icon::Undock, '\u{e5de}', "arrow-square-out"),
     (Icon::Lock, '\u{e2fa}', "lock"),
     (Icon::Display, '\u{e434}', "sliders-horizontal"),
+    (Icon::Material, '\u{e566}', "drop-half"),
 ];
 
 fn entry(icon: Icon) -> &'static (Icon, char, &'static str) {

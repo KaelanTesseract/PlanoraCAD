@@ -122,6 +122,9 @@ pub enum MeasureTarget {
         sketch: SketchSource,
         profile: usize,
     },
+    /// Das Schwerpunktsymbol der Analyse `id` (Material 10b): ein Punkt wie ein Eckpunkt, dessen
+    /// Ort der Schwerpunkt der Analyse im jetzigen Stand ist.
+    CenterOfMass(u32),
 }
 
 /// Gehaltene Tasten beim Klick: Strg rastet auf den nächsten Fangpunkt ein, Umschalt blendet
@@ -253,6 +256,10 @@ pub fn measure_pick(
             }
         }
         MeasureFilter::FaceEdgeVertex => {
+            // Das Schwerpunktsymbol liegt vorn: Es gewinnt vor allem, was hinter ihm liegt.
+            if let Some(id) = crate::center_of_mass::glyph_at(state, cursor, viewport) {
+                return Some(MeasureTarget::CenterOfMass(id));
+            }
             let target = open_sketch_item(state, cursor, viewport)
                 .or_else(|| model_target(state, cursor, viewport));
             with_snap(state, cursor, viewport, target, snap_on, mods)
@@ -695,6 +702,9 @@ pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
         MeasureTarget::SketchCurve { sketch, curve } => {
             let (curve, t0, t1) = sketch_of(state, sketch)?.curve_world(curve)?;
             Element::Curve { curve, t0, t1 }
+        }
+        MeasureTarget::CenterOfMass(id) => {
+            Element::Point(crate::center_of_mass::point_of(state, id)?)
         }
         MeasureTarget::SketchProfile { sketch, profile } => {
             let sk = sketch_of(state, sketch)?;

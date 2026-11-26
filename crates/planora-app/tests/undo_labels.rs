@@ -693,6 +693,46 @@ fn entry_cases() -> Vec<(String, Case)> {
         "Stücklistentext ändern",
         label(&mut st, set_name_override),
     );
+    // Material 10b: jede Änderung ist ein Schritt mit eigenem Namen.
+    let pla = planora_material::builtin("pla").unwrap().clone();
+    let own = planora_material::Material {
+        id: "user-test".into(),
+        name: "Harz".into(),
+        group: planora_material::MaterialGroup::Custom,
+        density: 1100.0,
+        source: None,
+    };
+    add(
+        "assign_material",
+        "Material zuweisen",
+        label(&mut st, |s| {
+            let key = s.document.parts_rows()[0].keys[0];
+            s.document.assign_material(&[key], &own);
+        }),
+    );
+    add(
+        "edit_design_material",
+        "Material bearbeiten",
+        label(&mut st, |s| {
+            s.document
+                .edit_design_material("user-test", "Harz 2".into(), 1200.0);
+        }),
+    );
+    add(
+        "set_default_material",
+        "Standardmaterial ändern",
+        label(&mut st, |s| s.document.set_default_material(&pla)),
+    );
+    // Das eigene Material ist nach dem Umhängen auf PLA unbenutzt.
+    let key = st.document.parts_rows()[0].keys[0];
+    st.document.assign_material(&[key], &pla);
+    add(
+        "remove_unused_design_material",
+        "Material aus dem Entwurf entfernen",
+        label(&mut st, |s| {
+            assert!(s.document.remove_unused_design_material("user-test"));
+        }),
+    );
     v
 }
 

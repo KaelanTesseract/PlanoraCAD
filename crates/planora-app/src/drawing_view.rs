@@ -657,7 +657,7 @@ fn result_ptrs(
 }
 
 /// Stellung der Zeichnung `id` im Dokument: Platz (ab 1) und Anzahl der Zeichnungen sowie der
-/// Name des Dokuments.
+/// Name des Dokuments und der automatische Werkstoff der sichtbaren Körper.
 pub fn sheet_context(state: &AppState, id: DrawingId) -> Option<SheetContext> {
     let all = state.document.drawings();
     let index = all.iter().position(|d| d.id == id)? + 1;
@@ -665,16 +665,23 @@ pub fn sheet_context(state: &AppState, id: DrawingId) -> Option<SheetContext> {
         doc_name: state.document_name.clone(),
         index,
         count: all.len(),
+        material: state.document.title_material_auto(),
     })
 }
 
 /// Stellung für eine Zeichnung, die (noch) nicht im Dokument steht: einziges Blatt.
 pub fn context_or_single(state: &AppState, id: DrawingId) -> SheetContext {
-    sheet_context(state, id).unwrap_or_else(|| SheetContext {
+    sheet_context(state, id).unwrap_or_else(|| single_context(state))
+}
+
+/// Stellung als einziges Blatt des Dokuments.
+fn single_context(state: &AppState) -> SheetContext {
+    SheetContext {
         doc_name: state.document_name.clone(),
         index: 1,
         count: 1,
-    })
+        material: state.document.title_material_auto(),
+    }
 }
 
 /// Platz der Stückliste auf dem Blatt der Zeichnung: auf einem Stücklistenblatt die ganze
@@ -754,6 +761,8 @@ fn sheet_texts_with(state: &AppState, drawing: &Drawing, cells: &[PartsCells]) -
 struct CellsCache {
     instance: u64,
     edit: u64,
+    /// Sprache der Oberfläche: der automatische Werkstoff nennt die Materialien in ihr.
+    lang: String,
     cells: Arc<Vec<PartsCells>>,
 }
 
@@ -761,9 +770,10 @@ struct CellsCache {
 pub(crate) fn cached_cells(ctx: &egui::Context, state: &AppState) -> Arc<Vec<PartsCells>> {
     let id = egui::Id::unique("planora-parts-cells");
     let edit = state.document.edit_count();
+    let lang = planora_i18n::current().id().to_string();
     if let Some(c) = ctx
         .data(|d| d.get_temp::<CellsCache>(id))
-        .filter(|c| c.instance == state.instance && c.edit == edit)
+        .filter(|c| c.instance == state.instance && c.edit == edit && c.lang == lang)
     {
         return c.cells;
     }
@@ -774,6 +784,7 @@ pub(crate) fn cached_cells(ctx: &egui::Context, state: &AppState) -> Arc<Vec<Par
             CellsCache {
                 instance: state.instance,
                 edit,
+                lang,
                 cells: Arc::clone(&cells),
             },
         )
@@ -829,11 +840,7 @@ pub fn placement_layout(state: &AppState, drawing: &Drawing) -> SheetLayout {
 /// Körper) – für die volle Stückliste (wie [`placement_layout`]).
 pub fn new_sheet_layout(state: &AppState, sheet: Sheet, projection: Projection) -> SheetLayout {
     let blank = Drawing::new(DrawingId(0), String::new(), sheet, projection);
-    let ctx = SheetContext {
-        doc_name: state.document_name.clone(),
-        index: 1,
-        count: 1,
-    };
+    let ctx = single_context(state);
     let texts = resolve_texts(&blank, state.document.project_info(), &ctx, None);
     // Dieselbe Vorgabe wie beim Anlegen (`Document::add_drawing_stamped`).
     let parts = if state.document.visible_bodies().len() > 1 {

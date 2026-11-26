@@ -2432,9 +2432,9 @@ pub(crate) fn menu_bar_measured(
                 let tab = ws.active_tab_mut();
                 drawing_menu(ui, &mut tab.state, &mut tab.drawing_dialog, read_only);
             });
-            ui.add_enabled_ui(!read_only, |ui| {
-                ui.menu_button(tr!("menu-edit"), |ui| edit_menu(ui, ws));
-            });
+            // Bearbeiten ist auch in alten Versionen offen, aber nur „Physisches Material …“
+            // (zum Ansehen) ist dort bedienbar.
+            ui.menu_button(tr!("menu-edit"), |ui| edit_menu_with(ui, ws, read_only));
             ui.add_enabled_ui(!read_only, |ui| {
                 ui.menu_button(tr!("menu-construct"), |ui| construct_menu(ui, ws));
             });
@@ -2700,7 +2700,8 @@ pub fn open_measure(ws: &mut Workspace) {
     ));
 }
 
-/// Menü „Prüfen“ (10a): „Messen …“ mit seiner Taste; in der Zeichnung gesperrt.
+/// Menü „Prüfen“ (10a): „Messen …“ mit seiner Taste; in der Zeichnung gesperrt. „Schwerpunkt“
+/// (10b) ist zusätzlich in alten Versionen gesperrt.
 #[doc(hidden)]
 pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     let drawing = matches!(
@@ -2712,6 +2713,23 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     if icons::source_entry_keys(ui, source, &tr!("menu-inspect-measure"), &keys, !drawing).clicked()
     {
         commands::run_action(ws, keymap::Action::Measure);
+        ui.close();
+    }
+    // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“. Legt eine
+    // Analyse an, ist also in alten Versionen gesperrt wie die anderen Modellbefehle.
+    let read_only = ws.active_tab().read_only;
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CenterOfMass);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-center-of-mass"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::CenterOfMass);
         ui.close();
     }
 }
@@ -2921,6 +2939,30 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::timed("Roll to end of timeline", || {
             let _ = browser::roll_to_end(&mut tab.state);
         });
+        ui.close();
+    }
+}
+
+/// Menü „Bearbeiten“ (Fusion „Ändern“): in alten Versionen sind alle Einträge gesperrt außer
+/// „Physisches Material …“ (10b; dort nur zum Ansehen), das wie in Fusion unten steht. In der
+/// Zeichnung ist es gesperrt.
+#[doc(hidden)]
+pub fn edit_menu_with(ui: &mut egui::Ui, ws: &mut Workspace, read_only: bool) {
+    ui.add_enabled_ui(!read_only, |ui| edit_menu(ui, ws));
+    ui.separator();
+    let drawing = matches!(
+        ws.active_tab().state.drawing_ui.area,
+        crate::drawing_state::WorkArea::Drawing(_)
+    );
+    let km = &ws.keymap;
+    if ui
+        .add_enabled_ui(!drawing, |ui| {
+            crate::material_dialog::material_entry(ui, km)
+        })
+        .inner
+        .clicked()
+    {
+        commands::run_action(ws, Action::PhysicalMaterial);
         ui.close();
     }
 }
@@ -3299,6 +3341,16 @@ impl eframe::App for PlanoraApp {
         parameter_dialog::show_in_tab(&ctx, self.ws.active_tab_mut());
         // „Messen“ vor der Ansicht: Esc schließt es, bevor die Ansicht es sieht.
         crate::measure_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Physisches Material“ ebenfalls vor Browser und Ansicht: Es legt die Nutzlast beim
+        // Ziehen ab, die beide im selben Bild lesen.
+        crate::material_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Eigenschaften“: Wünsche aus Browser und Ansicht des letzten Bilds; setzt auch die
+        // Genauigkeit des Eigenschaftenfelds.
+        // Eine Mehrfachauswahl, deren Körper inzwischen anders gewählt wurde, verfällt (R4).
+        self.ws.active_tab_mut().state.expire_body_selection();
+        crate::properties_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Schwerpunkt“: Wünsche aus dem Browser (Bearbeiten) und das Befehlsfenster.
+        crate::center_of_mass::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

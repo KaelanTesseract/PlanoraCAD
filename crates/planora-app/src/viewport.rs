@@ -877,6 +877,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return;
     }
+    // Schwerpunkt-Symbole (10b): aus Körpern und Material neu rechnen; läuft noch eine Rechnung,
+    // folgt bald ein weiteres Bild.
+    if crate::center_of_mass::update(state) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::viewport_background(state.dark));
     // Freies Rechteck auf den Bereich begrenzen; leer oder zu klein zählt als „kein Feld“.
@@ -1000,7 +1006,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Grundebene und Leinwand unter dem Zeiger gelten nur für dieses Bild.
     state.origin_hover = None;
     state.canvas_hover = None;
-    if !sketching && state.calibrate.is_some() {
+    if !sketching && state.material_drag.is_some() {
+        // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
+        // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
+        crate::material_dialog::view_drop(ui, &response, rect, state);
+    } else if !sketching && state.calibrate.is_some() {
         // „Kalibrieren“ (Skizzen 9): zwei Punkte auf der Leinwand, dann der Abstand im Feld;
         // nichts wird gewählt oder hervorgehoben.
         state.set_hover(None);
@@ -1062,6 +1072,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && grips_busy {
         // Ein Griff des Einfügen-Fensters unter dem Zeiger oder im Zug: kein Klick in die Ansicht.
         hover_plane_click(state, None);
+    } else if !sketching && state.com_pick.is_some() {
+        // Befehlsfenster „Schwerpunkt“ (10b): Ein Klick auf einen Körper nimmt ihn in das Feld
+        // „Körper“ auf oder heraus, statt zu wählen.
+        crate::center_of_mass::pick_input(&response, rect, state);
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
@@ -1086,6 +1100,21 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching {
         // Auswahl (nicht über dem Würfel; dort ist die Ansicht nicht „hovered“)
         match response.hover_pos() {
+            // Das Schwerpunkt-Symbol liegt vorn: Ein Klick darauf wählt die Analyse (10b).
+            // Beim Markieren von Kanten (Verrunden, Fase) gilt der Klick der Kante.
+            Some(p)
+                if !state.edge_picking
+                    && crate::center_of_mass::glyph_under(state, rect, p).is_some() =>
+            {
+                hover_plane_click(state, None);
+                if let Some(id) = crate::center_of_mass::glyph_under(state, rect, p) {
+                    if response.clicked() {
+                        state.select_analysis(id);
+                    }
+                    let tip = crate::center_of_mass::tooltip_text(state, id);
+                    response.clone().on_hover_text(tip);
+                }
+            }
             Some(p) => {
                 let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
                 let viewport = Vec2::new(rect.width(), rect.height());
@@ -1107,6 +1136,18 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             state.toggle_edge_mark(e, extend);
                         }
                         Some(PlaneClick::Standard(p)) => state.select_origin_plane(p),
+                        // Strg-Klick auf einen Körper (R4, wie Fusion): Körper in die
+                        // Mehrfachauswahl oder heraus; zählt auch, wenn Strg nur beim Klick
+                        // selbst gedrückt war.
+                        Some(PlaneClick::View(h))
+                            if !state.edge_picking
+                                && click_ctrl(ui)
+                                && crate::state::pick_body_of(h).is_some() =>
+                        {
+                            if let Some(b) = crate::state::pick_body_of(h) {
+                                state.toggle_body_selected(b, Some(h));
+                            }
+                        }
                         Some(PlaneClick::View(h)) => state.set_selection(Some(h)),
                         None => state.set_selection(None),
                     }
@@ -1122,6 +1163,23 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             state.sketch_pick_menu =
                                 response.interact_pointer_pos().map(|p| (p.x, p.y));
                         }
+                        // Rechtsklick auf einen Körper (10b): wählen und Menü mit
+                        // „Physisches Material …“.
+                        Some(PlaneClick::View(
+                            h @ (Pick::Face(_) | Pick::Edge(_) | Pick::Vertex { .. }),
+                        )) if !state.edge_picking => {
+                            state.sketch_pick_menu = None;
+                            // Ein Körper der Mehrfachauswahl behält sie (das Menü gilt ihr).
+                            let multi = state.body_selection();
+                            let keep = multi.len() > 1
+                                && crate::state::pick_body_of(h)
+                                    .is_some_and(|b| multi.contains(&b));
+                            if !keep {
+                                state.set_selection(Some(h));
+                            }
+                            state.body_pick_menu =
+                                response.interact_pointer_pos().map(|p| (p.x, p.y));
+                        }
                         _ => state.sketch_pick_menu = None,
                     }
                 }
@@ -1133,6 +1191,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             state.clear_edge_marks();
         }
         sketch_view::show_sketch_pick_menu(ui, state);
+        crate::material_dialog::show_body_pick_menu(ui, state);
     }
 
     // 3D-Szene mit den Leinwänden (je gezeichneter Leinwand ihr Bild, Vertrag mit der GPU).
@@ -1209,6 +1268,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Punkte und Linie des Kalibrierens über allem anderen der Szene.
     overlay.extend(crate::insert::calibrate::shapes(state, rect));
+    // Körper unter dem Zeiger beim Ziehen eines Materials (10b).
+    overlay.extend(crate::material_dialog::drop_outline(state, rect));
+    overlay.extend(crate::material_dialog::selection_outline(state, rect));
+    // Körper im Feld des Befehlsfensters „Schwerpunkt“ und die Symbole selbst: ganz vorn (10b).
+    overlay.extend(crate::center_of_mass::pick_outlines(state, rect));
+    overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
     sketch_view::paint_insert_grips(&painter, rect, state);
@@ -1229,6 +1294,17 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         cube_hover.filter(|_| !cube_dragging),
         home_hovered,
     );
+}
+
+/// Strg (oder Befehl) beim Klick in diesem Bild: gehalten oder nur beim Klickereignis gedrückt.
+fn click_ctrl(ui: &egui::Ui) -> bool {
+    let m = ui.input(|i| {
+        i.events.iter().fold(i.modifiers, |m, e| match e {
+            egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
+            _ => m,
+        })
+    });
+    m.command || m.ctrl
 }
 
 /// Eingabe der Ansicht für das Fenster „Messen“ (10a), im Modell und in der offenen Skizze

@@ -46,6 +46,13 @@ pub const DIALOG_KEYS: &[&str] = &[
     "plane_three_points",
     // Prüfen → Messen (10a)
     "measure",
+    // Bearbeiten → Physisches Material (10b) und sein Fenster „Kopieren und bearbeiten“
+    "material",
+    "material_edit",
+    // Rechtsklick auf Körper → Eigenschaften (10b)
+    "properties",
+    // Prüfen → Schwerpunkt (10b)
+    "center_of_mass",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",
@@ -64,6 +71,7 @@ pub const DIALOG_KEYS: &[&str] = &[
     "sketch_dxf",
     // Skizzengruppe umbenennen (Skizzen 11b)
     "tree_group_rename",
+    "tree_analysis_rename",
     // Baum und Zeichnung
     "tree_rename",
     "tree_delete",

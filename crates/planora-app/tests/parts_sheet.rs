@@ -1854,7 +1854,7 @@ fn rows_are_compact_and_the_buttons_stay_in_view() {
         let dy = b.center().y - a.center().y;
         assert!((20.0..=36.0).contains(&dy), "{size:?}: Zeilenhöhe {dy}");
         // Kopf bündig mit den Feldern.
-        for (head, cell) in [("Benennung", "Quader 2"), ("Werkstoff", "–")] {
+        for (head, cell) in [("Benennung", "Quader 2"), ("Werkstoff", "Stahl")] {
             let hr = shot
                 .dlg(head, rect)
                 .into_iter()
