@@ -1463,3 +1463,61 @@ fn invalid_number_in_collapsed_group_blocks_ok() {
         assert_eq!(dialog_klick(&ctx, &mut d, ok), vec![], "OK gesperrt");
     });
 }
+
+// ---- Vorschau im Dialog (Plug-ins Etappe 3, Task 14) ---------------------------------------
+
+#[test]
+fn dialog_shows_preview_once_built() {
+    let (mut ws, ctx) = arbeitsbereich("vorschau", &["test-faelle"]);
+    ws.plugins.host.run_command(FAELLE, "bausteine");
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    let d = &ws.plugins.dialogs[0];
+    let p = d.preview("vorschau").expect("Vorschau gebaut");
+    assert_eq!(p.store.len(), 4);
+    assert_eq!(p.builds, 1, "nicht je Bild neu gebaut");
+    assert!(p.cache.get("vorschau").is_some(), "Netz gezeichnet");
+    assert!(d.preview("name").is_none());
+}
+
+#[test]
+fn preview_follows_dialog_replace() {
+    use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units, Writer};
+    let (mut ws, ctx) = arbeitsbereich("vorschau-ersetzen", &["test-faelle"]);
+    ws.plugins.host.run_command(FAELLE, "bausteine");
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    let linie = |n: u64| Element {
+        id: n,
+        style: Style {
+            color: Color::Role(ColorRole::Foreground),
+            width: 1.0,
+            width_units: Units::Screen,
+            dashed: false,
+            fill: None,
+        },
+        geometry: Geometry::Line {
+            a: [0.0, 0.0],
+            b: [n as f64, 1.0],
+        },
+    };
+    let mut spec = ws.plugins.dialogs[0].spec.clone();
+    let feld = |spec: &mut Dialog, bytes: Vec<u8>| {
+        for f in &mut spec.fields {
+            if f.id == "vorschau" {
+                f.kind = FieldKind::Preview((120, bytes.clone()));
+            }
+        }
+    };
+    // Gleiche Bytes: dieselbe Welt.
+    ws.plugins.dialogs[0].reopen(spec.clone());
+    assert_eq!(ws.plugins.dialogs[0].preview("vorschau").unwrap().builds, 1);
+    // Neue Bytes mit zwei Elementen: neu gebaut.
+    feld(&mut spec, Writer::from(&[linie(1), linie(2)]).finish());
+    ws.plugins.dialogs[0].reopen(spec);
+    bild(&mut ws, &ctx, vec![]);
+    let p = ws.plugins.dialogs[0].preview("vorschau").unwrap();
+    assert_eq!(p.store.len(), 2);
+    assert_eq!(p.builds, 2);
+}

@@ -385,7 +385,29 @@ fn eintraege(ids: &[&str]) -> Vec<OptionItem> {
         .collect()
 }
 
-/// Ein Dialog mit allen Feldarten aus Vertrag 0.2.
+/// Die Zeichenbefehle der Vorschau im Dialog `bausteine`: ein Quadrat aus vier Linien.
+fn vorschau_bytes() -> Vec<u8> {
+    let ecken = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    let els: Vec<Element> = (0..4)
+        .map(|i| Element {
+            id: 0,
+            style: Style {
+                color: Color::Role(ColorRole::Foreground),
+                width: 1.0,
+                width_units: Units::Screen,
+                dashed: false,
+                fill: None,
+            },
+            geometry: Geometry::Line {
+                a: ecken[i],
+                b: ecken[(i + 1) % 4],
+            },
+        })
+        .collect();
+    bytes(&els)
+}
+
+/// Ein Dialog mit allen Feldarten aus Vertrag 0.2 und der Vorschau aus 0.3.
 fn bausteine() -> Dialog {
     let zahl = |value, unit| {
         FieldKind::Number(NumberField {
@@ -425,6 +447,7 @@ fn bausteine() -> Dialog {
                 "seite",
                 FieldKind::Buttons((eintraege(&["l", "r"]), "l".into())),
             ),
+            feld("vorschau", FieldKind::Preview((120, vorschau_bytes()))),
             feld("linie", FieldKind::Separator),
             feld("teile", FieldKind::Table((spalten, zeilen, None))),
             feld(

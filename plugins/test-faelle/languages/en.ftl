@@ -50,6 +50,7 @@ s-wert = Value
 g-mehr = In the model
 b-skizze = Sketch
 b-profil = Profile
+b-vorschau = Preview
 speichern-befehl = Save file
 griff-eins-befehl = Read handle 1
 ordner-recht-befehl = Request folder permission

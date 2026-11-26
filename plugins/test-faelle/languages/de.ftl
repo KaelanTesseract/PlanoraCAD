@@ -50,6 +50,7 @@ s-wert = Wert
 g-mehr = Im Modell
 b-skizze = Skizze
 b-profil = Profil
+b-vorschau = Vorschau
 speichern-befehl = Datei speichern
 griff-eins-befehl = Griff 1 lesen
 ordner-recht-befehl = Ordner-Recht anfragen

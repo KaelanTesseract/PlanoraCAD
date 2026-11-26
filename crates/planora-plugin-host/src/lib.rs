@@ -75,6 +75,10 @@ pub(crate) const MAX_TOOLBAR_GROUPS: usize = 16;
 pub(crate) const MAX_GROUP_BUTTONS: usize = 32;
 /// Höchstzahl der Zeilen einer Tabelle im Dialog.
 pub(crate) const MAX_TABLE_ROWS: usize = 10_000;
+/// Höchstzahl Zeichenelemente in einer Dialog-Vorschau.
+pub const MAX_PREVIEW_ELEMENTS: usize = 100_000;
+/// Größte Höhe einer Dialog-Vorschau in Bildschirmpunkten.
+pub const MAX_PREVIEW_HEIGHT: u32 = 600;
 /// Höchstzahl der Spalten einer Tabelle im Dialog.
 pub(crate) const MAX_TABLE_COLUMNS: usize = 32;
 /// Höchstzahl der Einträge einer Auswahl oder Knopfreihe im Dialog.
@@ -169,7 +173,7 @@ fn field_strings(kind: &FieldKind) -> Vec<&str> {
     }
 }
 
-/// Prüft Tabellen, Auswahlen und Gruppen eines Dialogs: höchstens [`MAX_TABLE_ROWS`] Zeilen,
+/// Prüft Tabellen, Auswahlen, Vorschauen (Höhe `1..=600`, gültige Zeichenbefehle) und Gruppen eines Dialogs: höchstens [`MAX_TABLE_ROWS`] Zeilen,
 /// [`MAX_TABLE_COLUMNS`] Spalten (keine Zeile mit mehr Zellen), [`MAX_OPTIONS`] Einträge; eine
 /// Gruppe nennt nur vorhandene Felder, die keine Gruppen sind, und jedes Feld steht in höchstens
 /// einer Gruppe.
@@ -201,6 +205,17 @@ fn check_dialog_parts(d: &Dialog) -> Result<(), String> {
                     return Err(tr!(
                         "plugin-dialog-too-many-options",
                         max = MAX_OPTIONS.to_string()
+                    ));
+                }
+            }
+            FieldKind::Preview((height, bytes)) => {
+                let ok = (1..=MAX_PREVIEW_HEIGHT).contains(height)
+                    && planora_plugin_api::draw::read_elements(bytes, MAX_PREVIEW_ELEMENTS).is_ok();
+                if !ok {
+                    return Err(tr!(
+                        "plugin-dialog-bad-preview",
+                        id = f.id.as_str(),
+                        max = MAX_PREVIEW_HEIGHT.to_string()
                     ));
                 }
             }
@@ -2634,6 +2649,48 @@ mod grenzen {
         ] {
             assert!(check_dialog(&schlecht).is_err(), "{schlecht:?}");
         }
+    }
+
+    fn vorschau(height: u32, bytes: Vec<u8>) -> Field {
+        mit_art("v", FieldKind::Preview((height, bytes)))
+    }
+
+    fn zeichnung(n: usize) -> Vec<u8> {
+        use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units, Writer};
+        let els: Vec<Element> = (0..n)
+            .map(|i| Element {
+                id: i as u64 + 1,
+                style: Style {
+                    color: Color::Role(ColorRole::Foreground),
+                    width: 1.0,
+                    width_units: Units::Screen,
+                    dashed: false,
+                    fill: None,
+                },
+                geometry: Geometry::Line {
+                    a: [0.0, 0.0],
+                    b: [1.0, 1.0],
+                },
+            })
+            .collect();
+        Writer::from(&els).finish()
+    }
+
+    #[test]
+    fn preview_bytes_are_checked() {
+        assert!(check_dialog(&dialog(vec![vorschau(120, zeichnung(1))])).is_ok());
+        assert!(check_dialog(&dialog(vec![vorschau(120, zeichnung(0))])).is_ok());
+        assert!(check_dialog(&dialog(vec![vorschau(120, vec![1, 2, 3])])).is_err());
+        assert!(check_dialog(&dialog(vec![vorschau(0, zeichnung(0))])).is_err());
+        assert!(check_dialog(&dialog(vec![vorschau(601, zeichnung(0))])).is_err());
+        assert!(check_dialog(&dialog(vec![vorschau(600, zeichnung(0))])).is_ok());
+        // Über den Host-Aufruf: `open-dialog` gibt den Fehler zurück, nichts landet im Postfach.
+        let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
+        assert!(
+            r.open_dialog(dialog(vec![vorschau(120, vec![1, 2, 3])]))
+                .is_err()
+        );
+        assert!(lock(&r.0).events.is_empty());
     }
 
     /// Tabellengrenzen über `open-dialog`: 10 000 Zeilen und 32 Spalten gehen, 10 001 Zeilen

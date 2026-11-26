@@ -8,6 +8,7 @@ pub mod index;
 pub mod input;
 pub mod mesh;
 pub mod paper;
+pub mod preview;
 pub mod registry;
 pub mod select;
 pub mod snap;

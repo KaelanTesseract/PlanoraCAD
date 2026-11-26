@@ -3994,6 +3994,7 @@ plugin-file-dialog-bad = The file dialog has too many or too long filters (at mo
 plugin-dialog-table-too-large = The table in the dialog is too large (at most { $rows } rows and { $columns } columns).
 plugin-dialog-too-many-options = A choice in the dialog has too many entries (at most { $max }).
 plugin-dialog-bad-group = The group names the field “{ $id }”, which does not exist, is a group or is already in a group.
+plugin-dialog-bad-preview = The preview “{ $id }” needs a height from 1 to { $max } and valid draw commands.
 plugin-pick-select = Select
 plugin-pick-one = 1 selected
 plugin-pick-needs-right = Needs the right “Read the model”.
