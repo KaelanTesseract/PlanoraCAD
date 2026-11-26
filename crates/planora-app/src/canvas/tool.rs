@@ -21,6 +21,7 @@ use super::registry::WsRef;
 use super::select;
 use super::snap::{self, SnapSettings};
 use super::store::CanvasStore;
+use super::tooltip::Rest;
 use super::xform::CanvasXform;
 use crate::plugin_canvas::CanvasShared;
 use egui::{Event, Pos2, Rect};
@@ -106,6 +107,11 @@ pub struct CanvasViewState {
     pub context_ask: Option<ContextAsk>,
     /// Das offene Kontextmenü des Plug-ins ([`super::context_menu`]).
     pub menu: Option<CanvasMenu>,
+    /// Ruhe des Zeigers über dem Element unter ihm ([`super::tooltip`]).
+    pub rest: Rest,
+    /// Der Zeiger ruht lange genug über diesem Element, dessen Tooltip noch nicht gefragt ist;
+    /// [`crate::plugin_canvas::deliver`] fragt das Plug-in.
+    pub tooltip_ask: Option<u64>,
 }
 
 /// Verteilt die Eingaben eines Bildes der Fläche `w` im Tab `tab` (Fläche `rect`) auf Plug-in

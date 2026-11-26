@@ -196,6 +196,16 @@ pub(crate) fn check_tree(nodes: &[TreeNode]) -> Result<(), String> {
                 max = MAX_TREE_STRING.to_string()
             ));
         }
+        // Der Tooltip darf länger sein als die übrigen Texte (wie Meldungen: `MAX_TEXT`).
+        if n.tooltip
+            .as_ref()
+            .is_some_and(|t| t.len() > crate::MAX_TEXT)
+        {
+            return Err(tr!(
+                "plugin-tree-string-too-long",
+                max = crate::MAX_TEXT.to_string()
+            ));
+        }
         if n.commands.len() > MAX_TREE_COMMANDS {
             return Err(tr!(
                 "plugin-tree-too-many-commands",
@@ -254,6 +264,12 @@ mod tests {
         let mut befehle = knoten("a", None);
         befehle.commands = vec!["c".into(); MAX_TREE_COMMANDS + 1];
         assert!(check_tree(&[befehle]).is_err());
+        // Der Tooltip darf bis MAX_TEXT lang sein, länger nicht.
+        let mut tip = knoten("a", None);
+        tip.tooltip = Some("x".repeat(crate::MAX_TEXT));
+        assert!(check_tree(&[tip.clone()]).is_ok());
+        tip.tooltip = Some("x".repeat(crate::MAX_TEXT + 1));
+        assert!(check_tree(&[tip]).is_err());
         // Tiefe 32 geht, 33 nicht.
         let mut kette = vec![knoten("0", None)];
         for i in 1..MAX_TREE_DEPTH {

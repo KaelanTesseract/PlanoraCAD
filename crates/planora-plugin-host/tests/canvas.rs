@@ -394,3 +394,19 @@ fn endless_context_menu_hits_deadline() {
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
     assert!(matches!(state(&h, FAELLE), EntryState::Failed(_)));
 }
+
+// Tooltip (Vertrag 0.4, Task 7).
+
+#[test]
+fn tooltip_is_asked_and_clipped() {
+    let (mut h, _) = faelle_mit_diensten();
+    assert_eq!(h.tooltip(FAELLE, "pruef", 1).as_deref(), Some("Maß 10 × 5"));
+    // Ohne Antwort und für einen fremden Arbeitsbereich: kein Tooltip.
+    assert_eq!(h.tooltip(FAELLE, "pruef", 3), None);
+    assert_eq!(h.tooltip(FAELLE, "fremd", 1), None);
+    // 2 KiB vom Plug-in: gekürzt auf höchstens 1 KiB, kein Ausfall.
+    let t = h.tooltip(FAELLE, "pruef", 2).expect("Text");
+    assert!(t.len() <= planora_plugin_host::MAX_TOOLTIP, "{}", t.len());
+    assert!(t.ends_with('\u{2026}'), "{t:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+}

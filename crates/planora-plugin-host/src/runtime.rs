@@ -2143,10 +2143,22 @@ impl Instance {
     }
 
     /// Holt den Tooltip eines Elements der Zeichenfläche (Frist: Oberfläche). Bei 0.2 und 0.3
-    /// keiner.
-    pub fn tooltip(&mut self, _workspace: &str, _id: u64) -> Result<Option<String>, PluginError> {
-        // Platzhalter bis Task 7 (auch bei 0.4 ohne Aufruf des Plug-ins).
-        Ok(None)
+    /// keiner. Die Antwort wird vor dem Kopieren auf [`ERROR_BYTES`] begrenzt; gekürzt wird erst
+    /// der Host ([`crate::PluginHost::tooltip`]).
+    pub fn tooltip(&mut self, workspace: &str, id: u64) -> Result<Option<String>, PluginError> {
+        if !matches!(self.welt, Welt::V4(_)) {
+            return Ok(None);
+        }
+        let inst = self.inst;
+        self.call(CallKind::Ui, |_, s| {
+            let f = inst.get_typed_func::<(&str, u64), (Begrenzt<Option<String>, ERROR_BYTES>,)>(
+                &mut *s, "tooltip",
+            )?;
+            let (Begrenzt(text),) = f
+                .call(&mut *s, (workspace, id))
+                .map_err(zu_gross(Ergebnis::Fehlertext))?;
+            Ok(text)
+        })
     }
 
     /// Meldet geänderte Einstellungen (Frist: Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.

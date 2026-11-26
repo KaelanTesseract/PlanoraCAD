@@ -621,6 +621,8 @@ pub struct PluginTreeNode {
     pub commands: Vec<NodeCommand>,
     /// Schlüssel für Auf- und Zuklappen (aus Plug-in und Knoten, vorab berechnet).
     pub fold: u64,
+    /// Der Tooltip der Zeile (Vertrag 0.4, `tree-node.tooltip`; kein Aufruf des Plug-ins).
+    pub tooltip: Option<String>,
 }
 
 /// Ist das Plug-in installiert (gleich ob es läuft)?

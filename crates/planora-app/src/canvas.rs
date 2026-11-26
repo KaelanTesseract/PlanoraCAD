@@ -16,6 +16,7 @@ pub mod snap;
 pub mod store;
 pub mod tool;
 pub mod toolbar;
+pub mod tooltip;
 pub mod view;
 pub mod window;
 pub mod xform;

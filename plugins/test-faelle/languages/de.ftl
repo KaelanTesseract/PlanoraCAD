@@ -87,3 +87,5 @@ platz-erstellen-2-befehl = Platz Erstellen 2
 platz-koerper-befehl = Platz Körper
 platz-pruefen-befehl = Platz Prüfen
 platz-unbekannt-befehl = Platz unbekannt
+tooltip-neu-befehl = Neuer Tooltip
+baum-tooltip-befehl = Baum mit Tooltip

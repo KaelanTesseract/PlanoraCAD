@@ -74,6 +74,9 @@ pub(crate) const MAX_COMMAND_STRING: usize = 256;
 pub const MAX_MENU_ITEMS: usize = 64;
 /// Höchste Tiefe eines Kontextmenüs: Ebenen `0..MAX_MENU_DEPTH` (Menü, Untermenü, Untermenü).
 pub const MAX_MENU_DEPTH: u8 = 3;
+/// Längster Tooltip eines Elements der Zeichenfläche (Bytes; Vertrag 0.4, `tooltip`); länger wird
+/// gekürzt.
+pub const MAX_TOOLTIP: usize = 1 << 10;
 /// Höchstzahl der Plätze eines Befehls (Vertrag 0.4, `command.places`).
 pub(crate) const MAX_PLACES: usize = 8;
 /// Höchstzahl der Arbeitsbereiche eines Plug-ins (Vertrag 0.3; geprüft in `check_registration`).
@@ -1993,6 +1996,18 @@ impl PluginHost {
             });
         }
         items
+    }
+
+    /// Der Tooltip des Elements `id` der Zeichenfläche (`tooltip`, Frist: Oberfläche, nur lesend),
+    /// gekürzt auf [`MAX_TOOLTIP`] Bytes. Ein Ausfall (Absturz, Frist, zu große Antwort), ein leerer
+    /// Text, ein Plug-in vor 0.4 oder eines, das nicht läuft oder den Arbeitsbereich nicht
+    /// angemeldet hat, ergibt keinen Tooltip.
+    pub fn tooltip(&mut self, plugin: &str, workspace: &str, id: u64) -> Option<String> {
+        let i = self.workspace_target(plugin, workspace).ok()?;
+        let text = self
+            .invoke(i, Mode::Read, |inst| inst.tooltip(workspace, id))
+            .ok()??;
+        (!text.is_empty()).then(|| raw::clip_to(&text, MAX_TOOLTIP))
     }
 
     /// Meldet ein Ereignis eines Knotens im Baum eines Arbeitsbereichs (`on-workspace-tree`,

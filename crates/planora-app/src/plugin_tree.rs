@@ -335,6 +335,7 @@ fn push_nodes(
             has_children: parents.contains(n.id.as_str()),
             icon: icon.clone(),
             visible: n.visible,
+            tooltip: n.tooltip.clone(),
             commands: n
                 .commands
                 .iter()

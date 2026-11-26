@@ -16,6 +16,7 @@
 
 use crate::canvas::registry::{WsRef, intern, name};
 use crate::canvas::store::{CanvasError, CanvasStore, LayerColor, LayerInfo};
+use crate::canvas::tooltip::TooltipCache;
 use crate::drawing_state::WorkArea;
 use crate::msg::Msg;
 use crate::workspace::Workspace;
@@ -37,6 +38,8 @@ pub struct CanvasBridge {
     pub active_tab: Option<u64>,
     pub stores: HashMap<(u64, WsRef), CanvasStore>,
     pub cursor_hint: BTreeMap<String, String>,
+    /// Die Antworten auf `tooltip` je Tab ([`crate::canvas::tooltip`]).
+    pub tooltips: HashMap<u64, TooltipCache>,
 }
 
 /// Der Stand, geteilt zwischen Arbeitsbereich und Diensten.
@@ -88,6 +91,7 @@ impl CanvasShared {
     pub fn forget_tab(&self, tab: u64) {
         let mut b = self.lock();
         b.stores.retain(|(t, _), _| *t != tab);
+        b.tooltips.remove(&tab);
         if b.active_tab == Some(tab) {
             b.active_tab = None;
         }
@@ -115,6 +119,51 @@ impl CanvasShared {
         out
     }
 
+    /// Die gemerkte Antwort auf `tooltip` für das Element `id`: `None` noch nicht gefragt,
+    /// `Some(None)` kein Tooltip.
+    pub fn tooltip_peek(&self, tab: u64, w: WsRef, id: u64) -> Option<Option<String>> {
+        self.lock().tooltips.get(&tab)?.peek(w, id).cloned()
+    }
+
+    /// Antwort auf `tooltip` aus dem Speicher oder über `fetch` (einmal je Kennung bis zum
+    /// Leeren). Der Mutex wird während `fetch` nicht gehalten: das Plug-in darf in seinem Aufruf
+    /// Dienste der Fläche rufen.
+    pub fn tooltip(
+        &self,
+        tab: u64,
+        w: WsRef,
+        id: u64,
+        fetch: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
+        if let Some(answer) = self.tooltip_peek(tab, w, id) {
+            return answer;
+        }
+        let answer = fetch();
+        self.lock()
+            .tooltips
+            .entry(tab)
+            .or_default()
+            .insert(w, id, answer.clone());
+        answer
+    }
+
+    /// Leert die gemerkten Tooltips ganz (die Umgebung hat gewechselt: Design, Einheit, Sprache;
+    /// Task 11 ruft es bei `on-environment`).
+    pub fn clear_tooltips(&self) {
+        self.lock()
+            .tooltips
+            .values_mut()
+            .for_each(TooltipCache::clear);
+    }
+
+    /// Leert die gemerkten Tooltips des Arbeitsbereichs `w` in allen Tabs (Bereichswechsel).
+    pub fn forget_tooltips(&self, w: WsRef) {
+        self.lock()
+            .tooltips
+            .values_mut()
+            .for_each(|c| c.forget_workspace(w));
+    }
+
     /// Der Hinweis am Zeiger, den `plugin` zuletzt gesetzt hat.
     pub fn cursor_hint(&self, plugin: &str) -> Option<String> {
         self.lock().cursor_hint.get(plugin).cloned()
@@ -140,20 +189,36 @@ impl CanvasShared {
                 workspace,
                 layer,
                 elements,
-            } => store!(workspace).upsert(&layer, elements),
+            } => {
+                let ids: Vec<u64> = elements.iter().map(|e| e.id).collect();
+                let w = intern(plugin, &workspace);
+                if let Some(c) = b.tooltips.get_mut(&tab) {
+                    c.forget(w, &ids);
+                }
+                store!(workspace).upsert(&layer, elements)
+            }
             CanvasCall::Remove {
                 workspace,
                 layer,
                 ids,
             } => {
+                if let Some(c) = b.tooltips.get_mut(&tab) {
+                    c.forget(intern(plugin, &workspace), &ids);
+                }
                 store!(workspace).remove(&layer, &ids);
                 Ok(())
             }
             CanvasCall::ClearLayer { workspace, layer } => {
+                if let Some(c) = b.tooltips.get_mut(&tab) {
+                    c.forget_workspace(intern(plugin, &workspace));
+                }
                 store!(workspace).clear_layer(&layer);
                 Ok(())
             }
             CanvasCall::SetLayers { workspace, layers } => {
+                if let Some(c) = b.tooltips.get_mut(&tab) {
+                    c.forget_workspace(intern(plugin, &workspace));
+                }
                 store!(workspace).set_layers(layers.into_iter().map(layer_info).collect())
             }
             CanvasCall::SetSnapPoints {
@@ -294,6 +359,10 @@ pub fn switch_area(ws: &mut Workspace, to: WorkArea) {
     }
     let detached = ws.active_tab().state.canvas_ui.detached.clone();
     end_tools_where(ws, tab, ToolEnd::Switched, |w| !detached.contains(&w));
+    // Die gemerkten Tooltips der Fläche, die man verlässt, gelten nicht weiter.
+    if let WorkArea::Plugin(old) = ws.active_tab().state.drawing_ui.area {
+        ws.plugins.document.canvas.forget_tooltips(old);
+    }
     // Ein offenes Kontextmenü gehört zur Fläche, die man verlässt.
     for v in ws.active_tab_mut().state.canvas_ui.views.values_mut() {
         v.menu = None;
@@ -461,6 +530,49 @@ fn open_context_menu(ws: &mut Workspace, tab: u64, w: WsRef, at: (&str, &str), o
     }
 }
 
+/// Holt die Tooltips, nach denen die Flächen gefragt haben (der Zeiger ruht über einem Element):
+/// `tooltip` je Kennung einmal, die Antwort kommt in den Speicher ([`CanvasShared::tooltip`]) und
+/// steht im nächsten Bild. Ohne Antwort, bei Fehler, Frist oder einem Plug-in vor 0.4 gibt es
+/// keinen Tooltip; gewartet wird nur die Frist der Oberfläche, nie im Zeichnen.
+fn answer_tooltips(ws: &mut Workspace) {
+    let asks: Vec<(u64, WsRef, u64)> = ws
+        .tabs
+        .iter_mut()
+        .flat_map(|t| {
+            let tab = t.id;
+            t.state
+                .canvas_ui
+                .views
+                .iter_mut()
+                .filter_map(move |(w, v)| v.tooltip_ask.take().map(|id| (tab, *w, id)))
+        })
+        .collect();
+    if asks.is_empty() {
+        return;
+    }
+    let shared = ws.plugins.document.canvas.clone();
+    let active = ws.active_tab().id;
+    let mut other = false;
+    for (tab, w, id) in asks {
+        let Some((plugin, workspace)) = name(w) else {
+            continue;
+        };
+        if shared.tooltip_peek(tab, w, id).is_some() {
+            continue;
+        }
+        // Dienste des Plug-ins in diesem Aufruf gehen an den Tab der Fläche.
+        if tab != active {
+            crate::plugin_document::publish_tab(ws, tab);
+            other = true;
+        }
+        let host = &mut ws.plugins.host;
+        shared.tooltip(tab, w, id, || host.tooltip(&plugin, &workspace, id));
+    }
+    if other {
+        crate::plugin_document::publish(ws);
+    }
+}
+
 /// Stellt die `outbox` aller Tabs der Reihe nach zu ([`PluginHost::canvas_event`], im
 /// Oberflächen-Thread), nach dem Malen im selben Bild. Nach jedem Aufruf werden die `commit`s
 /// zu Schritten (ein `commit` = ein Schritt). Die Aufrufe des Plug-ins an die Fläche und an das
@@ -479,6 +591,7 @@ fn open_context_menu(ws: &mut Workspace, tab: u64, w: WsRef, at: (&str, &str), o
 /// [`PluginHost::canvas_event`]: planora_plugin_host::PluginHost::canvas_event
 pub fn deliver(ws: &mut Workspace) {
     run_chosen(ws);
+    answer_tooltips(ws);
     if ws.tabs.iter().all(|t| t.state.canvas_ui.outbox.is_empty()) {
         return;
     }

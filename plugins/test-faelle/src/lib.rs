@@ -39,7 +39,7 @@ use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 48] = [
+const BEFEHLE: [&str; 49] = [
     "endlos",
     "speicher",
     "panik",
@@ -66,6 +66,7 @@ const BEFEHLE: [&str; 48] = [
     "dienst-last",
     "baum-plus",
     "baum-gross",
+    "baum-tooltip",
     "bausteine",
     "vorschau-zwei",
     "vorschau-gleich",
@@ -107,7 +108,7 @@ fn plaetze(id: &str) -> Vec<String> {
 const PRUEF_BEFEHLE: [&str; 3] = ["fl-werkzeug", "fl-zeichnen", "kontext"];
 /// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
 /// Zeichenfläche).
-const PRUEF_FAELLE: [&str; 9] = [
+const PRUEF_FAELLE: [&str; 10] = [
     "fl-kaputt",
     "fl-fremd",
     "fl-zehn-mio",
@@ -117,12 +118,17 @@ const PRUEF_FAELLE: [&str; 9] = [
     "fl-element",
     "fl-zieh-ebene",
     "menue-endlos-an",
+    "tooltip-neu",
 ];
 
 /// `fl-endlos-an` lief: `on-canvas` kehrt nie zurück.
 static FL_ENDLOS: AtomicBool = AtomicBool::new(false);
 /// `menue-endlos-an` lief: `context-menu` kehrt nie zurück.
 static MENUE_ENDLOS: AtomicBool = AtomicBool::new(false);
+/// `tooltip-neu` lief: der Tooltip des Elements 1 nennt die neue Breite.
+static TOOLTIP_NEU: AtomicBool = AtomicBool::new(false);
+/// `baum-tooltip` lief: `tree` zeigt den Knoten `knoten-a` mit Tooltip.
+static BAUM_TOOLTIP: AtomicBool = AtomicBool::new(false);
 /// `fl-langsam-an` lief: `on-canvas` rechnet je Ereignis 10 ms.
 static FL_LANGSAM: AtomicBool = AtomicBool::new(false);
 /// `fl-fehler-an` lief: das nächste `pointer-down` oder `drag-finished` öffnet eine Transaktion
@@ -258,6 +264,11 @@ fn flaeche(id: &str) -> Result<(), String> {
         "menue-endlos-an" => {
             MENUE_ENDLOS.store(true, Ordering::Relaxed);
             Ok(())
+        }
+        // Ändert Element 1 (gleiche Linie, neu geschrieben): der Tooltip nennt danach 20 × 5.
+        "tooltip-neu" => {
+            TOOLTIP_NEU.store(true, Ordering::Relaxed);
+            verschiebbar(1, "a", [0.0, 0.0], [0.0, 5.0])
         }
         "fl-langsam-an" => {
             FL_LANGSAM.store(true, Ordering::Relaxed);
@@ -649,6 +660,10 @@ impl Faelle {
                 GROSS.store(true, Ordering::Relaxed);
                 Ok(())
             }
+            "baum-tooltip" => {
+                BAUM_TOOLTIP.store(true, Ordering::Relaxed);
+                Ok(())
+            }
             "riesenbaum" => {
                 RIESE.store(true, Ordering::Relaxed);
                 Ok(())
@@ -858,7 +873,9 @@ impl Faelle {
                 );
                 Ok(())
             }
-            fl if fl.starts_with("fl-") || fl == "menue-endlos-an" => flaeche(fl),
+            fl if fl.starts_with("fl-") || fl == "menue-endlos-an" || fl == "tooltip-neu" => {
+                flaeche(fl)
+            }
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
     }
@@ -949,6 +966,11 @@ impl Guest for Faelle {
             return (0..10_001)
                 .map(|i| knoten(&format!("k{i}"), None, &[]))
                 .collect();
+        }
+        if BAUM_TOOLTIP.load(Ordering::Relaxed) {
+            let mut a = knoten("knoten-a", None, &[]);
+            a.tooltip = Some("Knoten A".into());
+            return vec![a];
         }
         vec![
             knoten("wurzel", None, &["umbenennen"]),
@@ -1216,10 +1238,20 @@ impl Guest for Faelle {
         ]
     }
 
-    // Vertrag 0.4: Platzhalter bis zu ihrer Task.
+    // Vertrag 0.4: Platzhalter bis zu ihrer Task (`tooltip` ist umgesetzt).
 
-    fn tooltip(_workspace: String, _id: u64) -> Option<String> {
-        None
+    /// Tooltip der Fläche `pruef`: Element 1 nennt sein Maß (nach `tooltip-neu` ein anderes),
+    /// Element 2 einen Text von 2 KiB, sonst keiner.
+    fn tooltip(workspace: String, id: u64) -> Option<String> {
+        if workspace != "pruef" {
+            return None;
+        }
+        match id {
+            1 if TOOLTIP_NEU.load(Ordering::Relaxed) => Some("Maß 20 × 5".into()),
+            1 => Some("Maß 10 × 5".into()),
+            2 => Some("x".repeat(2048)),
+            _ => None,
+        }
     }
 
     fn on_settings(_changed: Vec<String>) {}

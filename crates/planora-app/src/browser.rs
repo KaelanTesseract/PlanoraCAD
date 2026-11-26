@@ -2141,6 +2141,10 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
                 None => paint_source(p, rect, IconSource::Font(default_icon), c),
             },
         );
+        let resp = match &node.tooltip {
+            Some(text) => resp.on_hover_text(text),
+            None => resp,
+        };
         let mut folded = false;
         if node.has_children {
             let c = egui::pos2(

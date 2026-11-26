@@ -14,6 +14,7 @@ use super::context_menu::{self, MenuOutcome};
 use super::registry::{WsRef, name};
 use super::store::CanvasStore;
 use super::tool::{self, CanvasViewState};
+use super::tooltip::RestState;
 use super::xform::{self, CanvasXform};
 use super::{mesh, paper, select, snap};
 use crate::plugin_canvas::CanvasShared;
@@ -243,6 +244,62 @@ pub fn show_in(
                 view.menu = None;
             }
         }
+    }
+    show_tooltip(
+        ui,
+        shared,
+        (tab, w),
+        view,
+        response.id,
+        over,
+        tool || !enabled,
+    );
+}
+
+/// Der Tooltip des Elements unter dem Zeiger (Vertrag 0.4 `tooltip`): erst nach
+/// [`super::tooltip::TOOLTIP_REST`] Sekunden Ruhe, nie mit Werkzeug, Ziehen, Rahmen, offenem Menü oder
+/// gedrückter Taste. Gezeichnet wird nur aus dem Speicher; fehlt die Antwort, wird sie vermerkt
+/// und nach dem Malen geholt ([`crate::plugin_canvas::deliver`]), im Bild wartet nichts.
+fn show_tooltip(
+    ui: &egui::Ui,
+    shared: &CanvasShared,
+    (tab, w): (u64, WsRef),
+    view: &mut CanvasViewState,
+    widget: egui::Id,
+    over: Option<egui::Pos2>,
+    blocked: bool,
+) {
+    let ctx = ui.ctx();
+    let allowed = !blocked
+        && view.menu.is_none()
+        && view.drag.is_none()
+        && view.boxing.is_none()
+        && view.context_ask.is_none()
+        && !view.pressed;
+    let id = view.hover.filter(|_| allowed);
+    let (now, disturbed) = ctx.input(|i| (i.time, i.pointer.any_pressed()));
+    match view.rest.step(over, id, now, disturbed) {
+        RestState::Idle => {}
+        RestState::Waiting(left) => ctx.request_repaint_after_secs(left as f32),
+        RestState::Ripe(id) => match shared.tooltip_peek(tab, w, id) {
+            Some(Some(text)) => {
+                egui::Tooltip::always_open(
+                    ctx.clone(),
+                    ui.layer_id(),
+                    widget.with("tooltip"),
+                    egui::PopupAnchor::Pointer,
+                )
+                .show(|ui| {
+                    ui.set_max_width(ui.spacing().tooltip_width);
+                    ui.add(egui::Label::new(text));
+                });
+            }
+            Some(None) => {}
+            None => {
+                view.tooltip_ask = Some(id);
+                ctx.request_repaint();
+            }
+        },
     }
 }
 
