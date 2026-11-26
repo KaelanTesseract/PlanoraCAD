@@ -1192,7 +1192,7 @@ fn tree_limits() {
 #[test]
 fn api_01_rejected() {
     let p = orte("api-01", &["test-faelle"]);
-    manifest_aendern(&p, "api = \"0.3\"", "api = \"0.1\"");
+    manifest_aendern(&p, "api = \"0.4\"", "api = \"0.1\"");
     let mut h = PluginHost::new(p.clone());
     h.start_all(&BTreeMap::new());
     warten(&mut h, FAELLE);

@@ -246,6 +246,10 @@ fn cache_reused_and_repaired() {
         api_version: "0.2".into(),
         program_version: "0.0.0".into(),
         language: "de".into(),
+        theme: planora_plugin_host::runtime::Theme::Light,
+        unit: planora_plugin_host::runtime::LengthUnit::Mm,
+        decimal: ".".into(),
+        settings: vec![],
     };
     assert_eq!(inst.init(info.clone()).unwrap().commands.len(), 4);
 

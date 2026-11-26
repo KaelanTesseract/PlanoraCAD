@@ -237,6 +237,7 @@ mod tests {
             icon: None,
             visible: None,
             commands: Vec::new(),
+            tooltip: None,
         }
     }
 

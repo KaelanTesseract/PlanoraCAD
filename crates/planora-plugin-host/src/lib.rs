@@ -16,6 +16,7 @@
 mod bindings;
 pub mod canvas;
 mod compat;
+mod compat_0_3;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
@@ -67,6 +68,8 @@ pub(crate) const MAX_DIALOG_STRING: usize = 1 << 10;
 pub(crate) const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
 pub(crate) const MAX_COMMAND_STRING: usize = 256;
+/// Höchstzahl der Plätze eines Befehls (Vertrag 0.4, `command.places`).
+pub(crate) const MAX_PLACES: usize = 8;
 /// Höchstzahl der Arbeitsbereiche eines Plug-ins (Vertrag 0.3; geprüft in `check_registration`).
 pub(crate) const MAX_WORKSPACES: usize = 8;
 /// Höchstzahl der Gruppen in der Werkzeugleiste eines Arbeitsbereichs.
@@ -2234,6 +2237,10 @@ impl PluginHost {
             api_version: planora_plugin_api::API_VERSION.to_string(),
             program_version: env!("CARGO_PKG_VERSION").to_string(),
             language: self.language.clone(),
+            theme: runtime::Theme::Light,
+            unit: runtime::LengthUnit::Mm,
+            decimal: ".".to_string(),
+            settings: Vec::new(),
         };
         let cache = self.places.cache.clone();
         let tx = self.tx.clone();
@@ -2908,6 +2915,7 @@ mod grenzen {
             icon: None,
             shortcut: None,
             workspace: None,
+            places: Vec::new(),
         }
     }
 
@@ -2916,11 +2924,13 @@ mod grenzen {
         let ok = Registration {
             commands: (0..MAX_COMMANDS).map(|n| befehl(&n.to_string())).collect(),
             workspaces: Vec::new(),
+            settings: None,
         };
         assert!(check_registration(&ok).is_ok());
         let viele = Registration {
             commands: (0..=MAX_COMMANDS).map(|n| befehl(&n.to_string())).collect(),
             workspaces: Vec::new(),
+            settings: None,
         };
         assert!(check_registration(&viele).is_err());
         let mut lang = befehl("a");
@@ -2929,6 +2939,7 @@ mod grenzen {
             check_registration(&Registration {
                 commands: vec![lang],
                 workspaces: Vec::new(),
+                settings: None,
             })
             .is_err()
         );
@@ -2963,6 +2974,7 @@ mod grenzen {
         Registration {
             commands,
             workspaces,
+            settings: None,
         }
     }
 

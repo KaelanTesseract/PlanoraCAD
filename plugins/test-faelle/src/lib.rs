@@ -2,7 +2,7 @@
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.3.
+//! Vertrag 0.4 (die neuen Exporte sind bis zu ihrer Task Platzhalter).
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
@@ -19,7 +19,7 @@
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit-0.3",
+    path: "../../crates/planora-plugin-api/wit-0.4",
     world: "plugin",
     generate_all,
 });
@@ -367,6 +367,7 @@ fn knoten(id: &str, parent: Option<&str>, commands: &[&str]) -> TreeNode {
         icon: None,
         visible: Some(true),
         commands: commands.iter().map(|c| (*c).into()).collect(),
+        tooltip: None,
     }
 }
 
@@ -509,21 +510,24 @@ fn rechnen(ms: u64) {
 impl Guest for Faelle {
     fn init(info: HostInfo) -> Result<Registration, String> {
         if info.language == "x-riesen" {
-            // 50 000 Befehle mit je 2 KiB Beschriftung (zusammen über 100 MiB) auf demselben Text.
+            // 200 000 Befehle mit je 2 KiB Beschriftung (zusammen über 400 MiB) auf demselben Text.
             // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
-            // Text mehrfach frei).
+            // Text mehrfach frei). Schon die Liste allein ist größer als die Grenze von `init`
+            // (ab 0.4 mit Plätzen und Einstellungsdialog knapp 20 MiB).
             let text = &nullen()[..2 << 10];
             return Ok(Registration {
-                commands: (0..50_000)
+                commands: (0..200_000)
                     .map(|_| Command {
                         id: String::new(),
                         label_key: geteilt(text),
                         icon: None,
                         shortcut: None,
                         workspace: None,
+                        places: vec![],
                     })
                     .collect(),
                 workspaces: Vec::new(),
+                settings: None,
             });
         }
         Ok(Registration {
@@ -535,6 +539,7 @@ impl Guest for Faelle {
                     icon: None,
                     shortcut: None,
                     workspace: None,
+                    places: vec![],
                 })
                 .chain(PRUEF_BEFEHLE.iter().chain(&PRUEF_FAELLE).map(|id| Command {
                     id: (*id).into(),
@@ -542,6 +547,7 @@ impl Guest for Faelle {
                     icon: None,
                     shortcut: None,
                     workspace: Some("pruef".into()),
+                    places: vec![],
                 }))
                 .collect(),
             workspaces: vec![Workspace {
@@ -555,6 +561,7 @@ impl Guest for Faelle {
                     more: Vec::new(),
                 }],
             }],
+            settings: None,
         })
     }
 
@@ -883,6 +890,7 @@ impl Guest for Faelle {
                     icon: None,
                     visible: None,
                     commands: Vec::new(),
+                    tooltip: None,
                 })
                 .collect();
         }
@@ -1110,6 +1118,36 @@ impl Guest for Faelle {
 
     fn on_workspace_tree(_workspace: String, node: String, _e: TreeEvent) {
         ui::message(Level::Info, &format!("knoten {node}"));
+    }
+
+    // Vertrag 0.4: Platzhalter bis zu ihrer Task.
+
+    fn run_command_in(_id: String, _ctx: CommandContext) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn context_menu(_workspace: String, _at: (f64, f64), _ids: Vec<u64>) -> Vec<MenuItem> {
+        vec![]
+    }
+
+    fn tooltip(_workspace: String, _id: u64) -> Option<String> {
+        None
+    }
+
+    fn on_settings(_changed: Vec<String>) {}
+
+    fn on_environment(_e: Environment) {}
+
+    fn on_paste(_target: ClipTarget, _text: String) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn on_copy(_target: ClipTarget) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn on_cut(_target: ClipTarget) -> Result<(), String> {
+        Ok(())
     }
 }
 

@@ -7,17 +7,16 @@
 //! Gegenstücke ([`WasmStr`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt
 //! und gemessen wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt.
 //!
-//! Die Typen passen auf beide Fassungen des Vertrags (wasmtime prüft nach Feldnamen und Form);
-//! nur die Feldart unterscheidet sich (0.3 kennt `preview`).
+//! Die Typen passen auf alle Fassungen des Vertrags (wasmtime prüft nach Feldnamen und Form);
+//! nur die Feldart unterscheidet sich (ab 0.3 mit `preview`).
 //!
 //! Ergebnisse der Exporte (`init`, `tree`, Fehlertexte) lassen sich so nicht heben: siehe
 //! [`Begrenzt`].
 
-use crate::bindings::v0_3::planora::plugin::types::{PickKind, Unit};
 use crate::canvas::MAX_LAYERS;
 use crate::runtime::{
     Column, Dialog, Field, FieldKind, FileFilter, LayerColor, LayerInfo, NumberField, OptionItem,
-    Row, Section,
+    PickKind, Row, Section, Unit,
 };
 use crate::services::MAX_BYTES;
 use crate::{

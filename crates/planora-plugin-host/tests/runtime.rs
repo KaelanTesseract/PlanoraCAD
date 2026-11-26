@@ -3,11 +3,15 @@
 #[path = "support/source_hash.rs"]
 mod source_hash;
 
+use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Manifest;
 use planora_plugin_host::package::Package;
-use planora_plugin_host::runtime::{CallKind, Engine, HostCalls, Instance, PluginError};
 use planora_plugin_host::runtime::{
-    CanvasEvent, Dialog, DialogEvent, FieldValue, HostInfo, Level, RequestResult, Right,
+    ApiVersion, CallKind, Engine, HostCalls, Instance, PluginError,
+};
+use planora_plugin_host::runtime::{
+    CanvasEvent, CommandContext, Dialog, DialogEvent, FieldValue, HostInfo, LengthUnit, Level,
+    RequestResult, Right, Theme,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,6 +24,8 @@ struct Protokoll {
     dialoge: Vec<Dialog>,
     rechte: Vec<Right>,
     netz: Vec<String>,
+    /// Aufrufe an die Zeichenfläche (nimmt sie an, ohne zu zeichnen).
+    zeichenflaeche: usize,
 }
 
 #[derive(Clone, Default)]
@@ -50,6 +56,10 @@ impl HostCalls for FakeHost {
         self.0.lock().unwrap().netz.push(url.to_string());
         Ok(9)
     }
+    fn canvas(&mut self, _call: CanvasCall) -> Result<(), String> {
+        self.0.lock().unwrap().zeichenflaeche += 1;
+        Ok(())
+    }
 }
 
 fn data(file: &str) -> PathBuf {
@@ -69,6 +79,10 @@ fn info(sprache: &str) -> HostInfo {
         api_version: "0.2".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
+        theme: Theme::Light,
+        unit: LengthUnit::Mm,
+        decimal: ".".into(),
+        settings: vec![],
     }
 }
 
@@ -275,17 +289,19 @@ fn sources_match_packages() {
 
 #[test]
 fn api_version_mismatch() {
-    // 0.2 und 0.3 laden, alles andere (auch 0.1 und künftige Fassungen) nicht.
-    let engine = Engine::new().unwrap();
-    for wanted in ["0.1", "0.4", "1.0"] {
+    // 0.2, 0.3 und 0.4 laden, alles andere (auch 0.1 und künftige Fassungen) nicht.
+    for wanted in ["0.1", "0.5", "1.0"] {
         let (mut m, p) = laden("beispiel-hallo");
         m.api = wanted.into();
-        let Err(PluginError::Load(text)) =
-            engine.instantiate(&m, &p.wasm, &p.languages, Box::new(FakeHost::default()))
-        else {
+        let Err(PluginError::Load(t)) = Engine::new().unwrap().instantiate(
+            &m,
+            &p.wasm,
+            &p.languages,
+            Box::new(FakeHost::default()),
+        ) else {
             panic!("Load erwartet");
         };
-        assert!(text.contains(wanted) && text.contains("0.2, 0.3"), "{text}");
+        assert!(t.contains(wanted) && t.contains("0.2, 0.3, 0.4"), "{t}");
     }
 }
 
@@ -323,12 +339,37 @@ fn hallo_0_2_full_roundtrip() {
 }
 
 #[test]
-fn faelle_0_3_loads() {
-    let engine = Engine::new().unwrap();
-    let (m, p) = laden("test-faelle");
-    assert_eq!(m.api, "0.3");
-    let (mut inst, _h) = instanz(&engine, &m, &p);
-    assert!(inst.init(info("de")).is_ok());
+fn faelle_0_4_loads() {
+    let (i, _) = starten("test-faelle", &Engine::new().unwrap());
+    assert_eq!(i.api(), ApiVersion::V0_4);
+}
+
+#[test]
+fn flaeche_0_3_frozen_still_runs() {
+    // Das eingefrorene 0.3-Paket von beispiel-flaeche läuft weiter und bekommt nichts Neues.
+    let (mut i, host) = starten("beispiel-flaeche-0-3", &Engine::new().unwrap());
+    assert_eq!(i.api(), ApiVersion::V0_3);
+    assert!(i.workspace_tree("flaeche-a").is_ok());
+    assert_eq!(
+        i.on_canvas("flaeche-a", &CanvasEvent::WorkspaceActivated),
+        Ok(())
+    );
+    // Gezeichnet über `canvas@0.3.0` (roh gebunden).
+    assert!(host.0.lock().unwrap().zeichenflaeche > 0);
+    assert_eq!(i.context_menu("flaeche-a", (0.0, 0.0), &[1]), Ok(vec![]));
+    assert_eq!(i.tooltip("flaeche-a", 1), Ok(None));
+}
+
+#[test]
+fn old_worlds_get_nothing_new() {
+    let (mut i, _) = starten("beispiel-hallo", &Engine::new().unwrap());
+    let ctx = CommandContext {
+        workspace: Some("x".into()),
+        target: Some(3),
+    };
+    assert!(i.run_command_in("hallo", &ctx).is_ok()); // 0.2: über run-command
+    assert_eq!(i.on_settings(&["a".into()]), Ok(()));
+    assert!(i.tree().unwrap().iter().all(|n| n.tooltip.is_none()));
 }
 
 #[test]

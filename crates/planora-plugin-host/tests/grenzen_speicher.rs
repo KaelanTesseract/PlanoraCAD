@@ -123,6 +123,10 @@ fn info(sprache: &str) -> HostInfo {
         api_version: "0.3".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
+        theme: planora_plugin_host::runtime::Theme::Light,
+        unit: planora_plugin_host::runtime::LengthUnit::Mm,
+        decimal: ".".into(),
+        settings: vec![],
     }
 }
 
@@ -221,7 +225,7 @@ fn huge_error_text_is_refused_before_copy() {
 fn huge_registration_is_refused_before_copy() {
     let _g = NACHEINANDER.lock().unwrap_or_else(|e| e.into_inner());
     let mut inst = faelle();
-    // 50 000 Befehle mit je 2 KiB Beschriftung.
+    // 200 000 Befehle mit je 2 KiB Beschriftung.
     let mut r = Ok(None);
     let s = spitze(|| {
         r = inst
