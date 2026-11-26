@@ -32,12 +32,14 @@ Die Bedarfsanalyse hat gezeigt: Für Schaltplan und Platine bräuchte die Schnit
 
 **Nicht im Umfang (nur Elektronik, jetzt im Programm):** Lü02, Lü05, Lü07–Lü11, Lü13, Lü14, Lü18, Lü19, Lü21, Lü25–Lü28, Lü31–Lü36, Lü38, Lü39 (bleibt als Pflege in `offene-punkte.md`), Lü43–Lü45, Lü47, Lü49, Lü50, Lü53. Kommen sie später für fremde Plug-ins doch, gehen sie als Nebenversion nach 1.0 (Versionsregel).
 
-## Offene Fragen an Dennis (vor Etappe 4/5)
+## Weitere Entscheidungen von Dennis (2026-11-26, „Ja, alles“)
 
-1. Datum und Uhrzeit für Plug-ins (heute absichtlich 0) – Empfehlung: ja, auf die Sekunde gerundet, ohne eigenes Recht.
-2. Speicher für Hintergrund-Aufgaben – Empfehlung: ein Budget je Plug-in, höchstens 4 GB.
-3. Zwischenablage lesen – Empfehlung: nur beim Befehl „Einfügen“.
-4. Netz-Hosts – Empfehlung: zusätzlich zur Liste im Manifest frei gewählte Hosts, jeder einzeln vom Nutzer freigegeben.
+4. Datum und Uhrzeit für Plug-ins: ja, auf die Sekunde gerundet, ohne eigenes Recht.
+5. Speicher für Hintergrund-Aufgaben: ein Budget je Plug-in, höchstens 4 GB.
+6. Zwischenablage lesen: nur beim Befehl „Einfügen“.
+7. Netz-Hosts: zusätzlich zur Liste im Manifest frei gewählte Hosts, jeder einzeln vom Nutzer freigegeben.
+
+Das Design ist damit freigegeben.
 
 ## Vorgehen je Etappe
 
