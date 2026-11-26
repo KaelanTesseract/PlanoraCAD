@@ -3,10 +3,13 @@
 //!
 //! - „Rechteck“ (Taste R) und „Linie“ (Taste L): Werkzeuge mit zwei Klicks; zwischen den Klicks
 //!   folgt eine Vorschau dem Zeiger (Ebene `vorschau`), der zweite Klick übernimmt das Ergebnis in
-//!   einer Transaktion (ein Rückgängig-Schritt) und beendet das Werkzeug.
+//!   einer Transaktion (ein Rückgängig-Schritt). Wie in Fusion bleibt das Werkzeug danach aktiv
+//!   (die Linie setzt am letzten Endpunkt fort), bis Esc, Rechtsklick oder ein anderer Befehl es
+//!   beendet.
 //! - Wählen und Verschieben macht das Programm (Klick, Rahmen, Ziehen mit Fang); nach dem Ziehen
 //!   meldet es `drag-finished`, das Plug-in verschiebt die Elemente als einen Schritt.
-//! - „Löschen“ (Knopf oder Entf auf der Fläche): die Auswahl als einen Schritt.
+//! - „Löschen“ (Knopf oder Taste Entf, nur in seinem Arbeitsbereich): die Auswahl als einen
+//!   Schritt.
 //! - „Rechteck bearbeiten“: ein Dialog mit Breite, Höhe und Vorschau.
 //! - „2000 Elemente erzeugen“ (unter ▾): Last für Messung und Handtest.
 //!
@@ -46,7 +49,7 @@ const KUERZEL: [&str; 2] = ["a", "b"];
 const BEFEHLE: [(&str, Option<&str>); 5] = [
     ("rechteck", Some("R")),
     ("linie", Some("L")),
-    ("loeschen", None),
+    ("loeschen", Some("Entf")),
     ("bearbeiten", None),
     ("zweitausend", None),
 ];
@@ -319,7 +322,8 @@ fn werkzeug_beginnen(bereich: usize, art: Art) -> Result<(), String> {
 }
 
 /// Ein Klick des Werkzeugs: der erste setzt den Anfang, der zweite übernimmt das Element als
-/// einen Schritt und beendet das Werkzeug.
+/// einen Schritt. Das Werkzeug bleibt aktiv: das Rechteck wartet auf einen neuen ersten Punkt,
+/// die Linie setzt am Endpunkt fort.
 fn werkzeug_klick(bereich: usize, pos: [f64; 2]) -> Result<(), String> {
     let (art, start) = {
         let mut guard = WERKZEUG.lock().map_err(|e| e.to_string())?;
@@ -363,8 +367,17 @@ fn werkzeug_klick(bereich: usize, pos: [f64; 2]) -> Result<(), String> {
         Art::Linie => "schritt-linie",
     };
     speichern(&teile, schritt)?;
-    werkzeug_aufraeumen(bereich)?;
-    canvas::end_tool(BEREICHE[bereich]);
+    let (start, hinweis) = match art {
+        Art::Rechteck => (None, "hinweis-erster-punkt"),
+        Art::Linie => (Some(pos), "hinweis-zweiter-punkt"),
+    };
+    if let Ok(mut w) = WERKZEUG.lock()
+        && let Some(w) = w.as_mut()
+    {
+        w.start = start;
+    }
+    canvas::set_cursor_hint(hinweis);
+    canvas::clear_layer(BEREICHE[bereich], "vorschau")?;
     zeichnen(bereich, &teile)
 }
 
@@ -704,11 +717,6 @@ impl Guest for Flaeche {
                 Ok(())
             }
             CanvasEvent::DragFinished((ids, dx, dy)) => verschieben(bereich, &ids, dx, dy),
-            // Entf ist im Programm fest vergeben und lässt sich keinem Befehl geben; unbelegt
-            // kommt sie als `key` an.
-            CanvasEvent::Key(k) if !werkzeug && (k.key == "Delete" || k.key == "Backspace") => {
-                loeschen(bereich)
-            }
             CanvasEvent::WorkspaceActivated => zeichnen(bereich, &laden()),
             _ => Ok(()),
         }

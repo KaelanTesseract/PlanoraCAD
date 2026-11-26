@@ -293,9 +293,10 @@ impl Keymap {
     }
 
     /// Hinweistext, wenn `b` für einen Plug-in-Befehl nicht in Frage kommt: nur Tasten, und keine,
-    /// die eine Ansicht fest braucht (Eingabe, Entf, Tab, Pfeile an der Verlaufsleiste). `None`:
-    /// in Ordnung.
-    pub fn plugin_fixed_text(b: &Binding) -> Option<String> {
+    /// die eine Ansicht fest braucht (Tab, Pfeile an der Verlaufsleiste; Eingabe und Entf nur bei
+    /// Befehlen ohne Arbeitsbereich, die auch in der Skizze gelten). `scoped`: der Befehl gehört
+    /// zu einem Plug-in-Arbeitsbereich (dort ist nie eine Skizze offen). `None`: in Ordnung.
+    pub fn plugin_fixed_text(b: &Binding, scoped: bool) -> Option<String> {
         let Binding::Key(c) = b else {
             return Some(planora_i18n::tr!(
                 "keymap-plugin-keys-only",
@@ -304,7 +305,9 @@ impl Keymap {
         };
         let plain = !c.ctrl && !c.alt;
         let place = match c.key {
-            egui::Key::Enter | egui::Key::Delete => planora_i18n::tr!("keymap-fixed-sketch"),
+            egui::Key::Enter | egui::Key::Delete if !scoped => {
+                planora_i18n::tr!("keymap-fixed-sketch")
+            }
             egui::Key::Tab if plain => planora_i18n::tr!("keymap-fixed-tab"),
             egui::Key::ArrowLeft | egui::Key::ArrowRight if plain && !c.shift => {
                 planora_i18n::tr!("keymap-fixed-history-bar")
@@ -319,11 +322,12 @@ impl Keymap {
     }
 
     /// Das vorgeschlagene Kürzel eines Plug-ins (Text wie in der Konfiguration, gelesen wie dort).
-    /// Nicht lesbar, keine Taste oder fest belegt: `None` und ein Eintrag im Protokoll, nie ein
-    /// Fehler für das Plug-in.
-    pub fn suggested_binding(text: &str) -> Option<Binding> {
+    /// Nicht lesbar, keine Taste oder fest belegt (`scoped` wie bei
+    /// [`Keymap::plugin_fixed_text`]): `None` und ein Eintrag im Protokoll, nie ein Fehler für das
+    /// Plug-in.
+    pub fn suggested_binding(text: &str, scoped: bool) -> Option<Binding> {
         match text::parse_binding(text) {
-            Some(b) if Keymap::plugin_fixed_text(&b).is_none() => Some(b),
+            Some(b) if Keymap::plugin_fixed_text(&b, scoped).is_none() => Some(b),
             _ => {
                 crate::diag::info("Plug-in shortcut ignored: not usable as a key");
                 None
@@ -560,7 +564,8 @@ impl Keymap {
         }
         self.resolve_stored();
         for (id, suggested, _) in sorted {
-            let suggested = suggested.filter(|b| Keymap::plugin_fixed_text(b).is_none());
+            let scoped = self.plugin_scope(&id).is_some();
+            let suggested = suggested.filter(|b| Keymap::plugin_fixed_text(b, scoped).is_none());
             let free = suggested.filter(|b| {
                 self.conflict_target(&Target::Plugin(id.clone()), b)
                     .is_none()
@@ -578,19 +583,22 @@ impl Keymap {
 
     /// Löst gespeicherte Belegungen der angemeldeten Befehle, die sich jetzt (mit bekanntem
     /// Arbeitsbereich) stören: eine Aktion, die sie hat, behält sie; unter angemeldeten Befehlen
-    /// der mit der kleineren Id. Der Verlierer verliert sie (Protokoll).
+    /// der mit der kleineren Id. Der Verlierer verliert sie (Protokoll). Ebenso fallen Eingabe und
+    /// Entf bei Befehlen ohne Arbeitsbereich weg ([`Keymap::plugin_fixed_text`]).
     fn resolve_stored(&mut self) {
         let ids: Vec<String> = self.plugin_commands.keys().cloned().collect();
         for id in ids {
             let who = Target::Plugin(id.clone());
+            let scoped = self.plugin_scope(&id).is_some();
             let list = self.plugin.get(&id).cloned().unwrap_or_default();
             let keep: Vec<Binding> = list
                 .iter()
                 .filter(|b| {
-                    !self.conflicts(&who, b).iter().any(|o| match o {
-                        Target::Builtin(_) => true,
-                        Target::Plugin(p) => *p < id && self.plugin_commands.contains_key(p),
-                    })
+                    Keymap::plugin_fixed_text(b, scoped).is_none()
+                        && !self.conflicts(&who, b).iter().any(|o| match o {
+                            Target::Builtin(_) => true,
+                            Target::Plugin(p) => *p < id && self.plugin_commands.contains_key(p),
+                        })
                 })
                 .copied()
                 .collect();
@@ -614,7 +622,8 @@ impl Keymap {
             .map(|(id, s, w)| {
                 (
                     id.clone(),
-                    s.as_deref().and_then(Keymap::suggested_binding),
+                    s.as_deref()
+                        .and_then(|t| Keymap::suggested_binding(t, w.is_some())),
                     w.clone(),
                 )
             })
@@ -784,7 +793,9 @@ impl Keymap {
                     ));
                     continue;
                 };
-                if let Some(reason) = Keymap::plugin_fixed_text(&b) {
+                // Ob Eingabe und Entf gehen, hängt vom Arbeitsbereich ab, den erst die Anmeldung
+                // kennt ([`Keymap::resolve_stored`]); hier fallen nur die immer festen Tasten weg.
+                if let Some(reason) = Keymap::plugin_fixed_text(&b, true) {
                     notes.push(planora_i18n::tr!(
                         "keymap-note-fixed",
                         binding = t,

@@ -527,7 +527,8 @@ fn take_plugin(ws: &mut Workspace, state: &mut CaptureState, id: &str, index: us
     if ws.keymap.plugin_bindings(id).get(index) == Some(&b) {
         return;
     }
-    if let Some(text) = Keymap::plugin_fixed_text(&b) {
+    let scoped = ws.keymap.plugin_scope(id).is_some();
+    if let Some(text) = Keymap::plugin_fixed_text(&b, scoped) {
         state.info = Some(text);
         return;
     }

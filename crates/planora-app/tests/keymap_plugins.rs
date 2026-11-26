@@ -115,7 +115,7 @@ fn suggested_key_only_if_free() {
 #[test]
 fn unusable_suggestions_are_ignored() {
     assert_eq!(
-        Keymap::suggested_binding("Strg+Umschalt+K"),
+        Keymap::suggested_binding("Strg+Umschalt+K", false),
         Some(ctrl_shift(Key::K))
     );
     // Nicht lesbar, nur Maus oder Umschalttaste, oder eine feste Taste der Ansichten.
@@ -129,7 +129,7 @@ fn unusable_suggestions_are_ignored() {
         "Eingabe",
         "Mausrad",
     ] {
-        assert_eq!(Keymap::suggested_binding(bad), None, "„{bad}“");
+        assert_eq!(Keymap::suggested_binding(bad, false), None, "„{bad}“");
     }
 }
 
@@ -383,6 +383,43 @@ fn scoped_command_ignores_sketch_keys() {
         .expect("R gehört in der Skizze einer Aktion");
     assert_eq!(km.plugin_bindings("p.a1"), &[key_r()]);
     assert_eq!(km.conflict_target(&Target::Builtin(rect), &key_r()), None);
+}
+
+#[test]
+fn delete_and_enter_only_for_scoped_commands() {
+    let del = chord(Key::Delete, false, false);
+    let enter = chord(Key::Enter, false, false);
+    // Im Arbeitsbereich eines Plug-ins ist nie eine Skizze offen: Entf und Eingabe gehen dort.
+    assert_eq!(Keymap::suggested_binding("Entf", true), Some(del));
+    assert_eq!(Keymap::suggested_binding("Entf", false), None);
+    assert!(Keymap::plugin_fixed_text(&del, true).is_none());
+    assert!(Keymap::plugin_fixed_text(&enter, true).is_none());
+    assert!(Keymap::plugin_fixed_text(&del, false).is_some());
+    assert!(Keymap::plugin_fixed_text(&enter, false).is_some());
+    // Tab und die Pfeile der Verlaufsleiste bleiben für alle fest.
+    assert!(Keymap::plugin_fixed_text(&chord(Key::Tab, false, false), true).is_some());
+    assert!(Keymap::plugin_fixed_text(&chord(Key::ArrowLeft, false, false), true).is_some());
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&scoped(&[("p.x.a1", Some("Entf"), Some("p/a"))]));
+    assert_eq!(km.plugin_bindings("p.x.a1"), &[del]);
+    let mut ev = vec![press(Key::Delete, Modifiers::NONE)];
+    assert_eq!(
+        dispatch::pressed_plugin_in(&mut ev, false, &km, Some("p/a")),
+        ["p.x.a1".to_string()]
+    );
+    // Gespeichert und neu geladen bleibt Entf beim Befehl mit Arbeitsbereich.
+    let (mut km, notes) = Keymap::from_overrides(&km.to_overrides());
+    assert!(notes.is_empty(), "{notes:?}");
+    km.sync_plugin_commands(&scoped(&[("p.x.a1", Some("Entf"), Some("p/a"))]));
+    assert_eq!(km.plugin_bindings("p.x.a1"), &[del]);
+    // Ein Befehl ohne Arbeitsbereich bekommt Entf weder vorgeschlagen noch aus der Datei.
+    let mut km = Keymap::defaults();
+    km.sync_plugin_commands(&scoped(&[("p.x.g", Some("Entf"), None)]));
+    assert!(km.plugin_bindings("p.x.g").is_empty());
+    let stored = overrides(&[("p.x.g", &["Entf"])]);
+    let (mut km, _) = Keymap::from_overrides(&stored);
+    km.sync_plugin_commands(&scoped(&[("p.x.g", None, None)]));
+    assert!(km.plugin_bindings("p.x.g").is_empty());
 }
 
 #[test]

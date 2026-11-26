@@ -18,8 +18,8 @@ use planora_app::canvas::xform::CanvasXform;
 use planora_app::commands;
 use planora_app::detach::{self, Place};
 use planora_app::drawing_state::WorkArea;
-use planora_app::keymap::Action;
 use planora_app::keymap::dispatch;
+use planora_app::keymap::{Action, Binding, KeyChord};
 use planora_app::plugins::{self, Plugins};
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, plugin_canvas, plugin_document, theme, workarea_switcher};
@@ -313,6 +313,11 @@ fn draw_select_move_delete_each_one_step() {
     assert_eq!(ebene(&ws, "rahmen").len(), 1);
     assert_eq!(vorschau_anonym(&ws), 0, "Vorschau geräumt");
     assert_eq!(schritte(&ws), 1);
+    // Wie in Fusion bleibt das Werkzeug aktiv, bis Esc es beendet (ohne Schritt).
+    assert!(werkzeug(&ws));
+    taste(&mut ws, Key::Escape);
+    assert!(!werkzeug(&ws));
+    assert_eq!(schritte(&ws), 1);
     // Wählen mit dem Rahmen von links (nur ganz Umschlossenes).
     rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
     assert_eq!(auswahl(&ws).len(), 1);
@@ -320,7 +325,16 @@ fn draw_select_move_delete_each_one_step() {
     ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 3);
     assert_eq!(schritte(&ws), 2);
     assert_eq!(auswahl(&ws).len(), 1, "bleibt gewählt");
-    // Entf ist fest vergeben und kommt als `key` an: Löschen ist ein Schritt.
+    // Entf gehört dem Befehl „Löschen“ dieses Arbeitsbereichs: ein Schritt.
+    assert_eq!(
+        ws.keymap.plugin_bindings(&format!("{FLAECHE}.loeschen-a")),
+        [Binding::Key(KeyChord {
+            key: Key::Delete,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        })]
+    );
     taste(&mut ws, Key::Delete);
     assert_eq!(ebene(&ws, "rahmen").len(), 0);
     assert_eq!(schritte(&ws), 3);
@@ -329,6 +343,60 @@ fn draw_select_move_delete_each_one_step() {
     }
     assert!(abschnitt(&ws).is_none());
     assert_eq!(gesamt(&ws), 0, "nach Rückgängig neu gezeichnet");
+}
+
+/// Läuft ein Werkzeug auf der gezeigten Fläche?
+fn werkzeug(ws: &Workspace) -> bool {
+    let tab = ws.active_tab().id;
+    ws.plugins
+        .document
+        .canvas
+        .with_store(tab, aktiv(ws), |s| s.tool)
+}
+
+#[test]
+fn line_tool_continues_from_the_last_end() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("linie", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    taste(&mut ws, Key::L);
+    for p in [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]] {
+        klick(&mut ws, p);
+    }
+    // Zwei Linien, je ein Schritt; die zweite beginnt am Ende der ersten.
+    assert_eq!(ebene(&ws, "linien").len(), 2);
+    assert_eq!(schritte(&ws), 2);
+    assert!(werkzeug(&ws));
+    // Ein anderer Befehl beendet das Werkzeug.
+    befehl(&mut ws, "rechteck");
+    taste(&mut ws, Key::Escape);
+    assert!(!werkzeug(&ws));
+    assert_eq!(schritte(&ws), 2);
+}
+
+#[test]
+fn delete_key_is_rebindable() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("umbelegen", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    befehl(&mut ws, "zweitausend");
+    let ganz = |ws: &mut Workspace| rahmen_von_links(ws, [-1.0, -1.0], [5.0, 4.0]);
+    ganz(&mut ws);
+    assert_eq!(auswahl(&ws).len(), 1, "ein Rechteck in der Ecke");
+    let k = Binding::Key(KeyChord {
+        key: Key::K,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    });
+    ws.keymap
+        .set_plugin(&format!("{FLAECHE}.loeschen-a"), 0, k)
+        .expect("K frei");
+    // Entf gehört jetzt niemandem mehr und löscht nichts; K löscht.
+    taste(&mut ws, Key::Delete);
+    assert_eq!(gesamt(&ws), 2000);
+    taste(&mut ws, Key::K);
+    assert_eq!(gesamt(&ws), 1999);
 }
 
 /// Die Elemente ohne Kennung in der Ebene `vorschau`.

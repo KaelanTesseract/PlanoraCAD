@@ -4,8 +4,11 @@
 //! (`PD` Elemente, `PI` Kennungen, `PP` Punkte), `u16` Formatversion, `u32` Anzahl. Der Leser prüft
 //! zuerst die Gesamtgröße, dann die Anzahl gegen Obergrenze **und** gegen die vorhandenen Bytes,
 //! erst danach wird Speicher reserviert; jede innere Länge wird vor dem Lesen gegen die restlichen
-//! Bytes geprüft. Das Modul braucht keine Abhängigkeiten (auch Plug-ins binden es ein). Texte der
-//! Fehler sind deutsch; der Host übersetzt selbst.
+//! Bytes geprüft. Jeder Wert hat genau eine Kodierung: unbekannte Schalter-Bits, Ja/Nein-Bytes
+//! außer 0 und 1, eine Füllfarbe ohne Füll-Bit (dann fünf Nullbytes) und ein Wert ungleich 0 bei
+//! der Farbe der Ebene sind Fehler; Strichbreite (bei Flächen auch 0), Texthöhe, Bildgröße und
+//! Radien müssen größer als 0 sein. Das Modul braucht keine Abhängigkeiten (auch Plug-ins binden
+//! es ein). Die Texte der Fehler sind englisch wie Protokolle; der Host übersetzt selbst.
 
 use core::fmt;
 
@@ -221,7 +224,19 @@ pub enum DrawError {
     BadMagic,
     BadVersion(u16),
     UnknownKind(u8),
-    BadColor(u8),
+    /// Unbekannte Farbart oder Rolle außerhalb der Liste (Art und ganzer Wert).
+    BadColor {
+        kind: u8,
+        value: u32,
+    },
+    /// Unbekannte Bits im Schalter-Byte oder ein Ja/Nein-Byte (geschlossen, Texteinheit) außer
+    /// 0 und 1; der Wert des Bytes.
+    BadFlags(u8),
+    /// Füllfarbe ohne gesetztes Füll-Bit: dann müssen ihre fünf Bytes 0 sein (eine Kodierung).
+    UnusedFill,
+    /// Strichbreite, Texthöhe oder Bildgröße nicht größer als 0 (Strichbreite 0 nur bei Flächen:
+    /// ohne Umriss).
+    NotPositive,
     TooMany {
         count: u64,
         max: usize,
@@ -248,7 +263,22 @@ impl fmt::Display for DrawError {
             DrawError::BadMagic => write!(f, "The drawing data has the wrong magic."),
             DrawError::BadVersion(v) => write!(f, "Unknown drawing data version {v}."),
             DrawError::UnknownKind(k) => write!(f, "Unknown element kind {k} in the drawing data."),
-            DrawError::BadColor(k) => write!(f, "Invalid color {k} in the drawing data."),
+            DrawError::BadColor { kind, value } => {
+                write!(
+                    f,
+                    "Invalid color (kind {kind}, value {value}) in the drawing data."
+                )
+            }
+            DrawError::BadFlags(v) => write!(f, "Invalid switch byte {v} in the drawing data."),
+            DrawError::UnusedFill => {
+                write!(f, "A fill color is given without the fill switch.")
+            }
+            DrawError::NotPositive => {
+                write!(
+                    f,
+                    "A width, text height or image size is not greater than 0."
+                )
+            }
             DrawError::TooMany { count, max } => {
                 write!(f, "Too many entries: {count} (at most {max}).")
             }
@@ -539,18 +569,59 @@ impl<'a> Reader<'a> {
         String::from_utf8(s.to_vec()).map_err(|_| DrawError::BadUtf8)
     }
 
-    fn color(&mut self) -> Result<Color, DrawError> {
-        let kind = self.u8()?;
-        let raw = self.take(4)?;
-        match kind {
-            0 => ROLES
-                .get(u32::from_le_bytes(raw.try_into().unwrap()) as usize)
-                .map(|r| Color::Role(*r))
-                .ok_or(DrawError::BadColor(raw[0])),
-            1 => Ok(Color::Rgba(raw.try_into().unwrap())),
-            2 => Ok(Color::Layer),
-            k => Err(DrawError::BadColor(k)),
+    /// Ein Ja/Nein-Byte: nur 0 oder 1.
+    fn bool(&mut self) -> Result<bool, DrawError> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            v => Err(DrawError::BadFlags(v)),
         }
+    }
+
+    /// Eine Zahl größer als 0 (`f32`: Strichbreite, Texthöhe).
+    fn positive_f32(&mut self) -> Result<f32, DrawError> {
+        let v = self.f32()?;
+        if v > 0.0 {
+            Ok(v)
+        } else {
+            Err(DrawError::NotPositive)
+        }
+    }
+
+    /// Ein Punkt mit beiden Werten größer als 0 (Bildgröße).
+    fn positive_pt(&mut self) -> Result<[f64; 2], DrawError> {
+        let p = self.pt()?;
+        if p[0] > 0.0 && p[1] > 0.0 {
+            Ok(p)
+        } else {
+            Err(DrawError::NotPositive)
+        }
+    }
+
+    /// Farbe als Art und Wert (roh, für die Prüfung der ungenutzten Füllfarbe).
+    fn color_raw(&mut self) -> Result<(u8, u32), DrawError> {
+        let kind = self.u8()?;
+        let value = u32::from_le_bytes(self.take(4)?.try_into().unwrap());
+        Ok((kind, value))
+    }
+
+    fn color(&mut self) -> Result<Color, DrawError> {
+        let (kind, value) = self.color_raw()?;
+        color_of(kind, value)
+    }
+}
+
+/// Farbe aus Art und Wert; die Farbe der Ebene hat den Wert 0.
+fn color_of(kind: u8, value: u32) -> Result<Color, DrawError> {
+    let bad = DrawError::BadColor { kind, value };
+    match kind {
+        0 => ROLES
+            .get(value as usize)
+            .map(|r| Color::Role(*r))
+            .ok_or(bad),
+        1 => Ok(Color::Rgba(value.to_le_bytes())),
+        2 if value == 0 => Ok(Color::Layer),
+        _ => Err(bad),
     }
 }
 
@@ -593,8 +664,22 @@ fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
     }
     let color = r.color()?;
     let width = r.f32()?;
+    // Strichbreite > 0; 0 nur bei Flächen (gefüllt ohne Umriss).
+    if !(width > 0.0 || (width == 0.0 && kind == 5)) {
+        return Err(DrawError::NotPositive);
+    }
     let flags = r.u8()?;
-    let fill = r.color()?;
+    if flags & !7 != 0 {
+        return Err(DrawError::BadFlags(flags));
+    }
+    let (fill_kind, fill_value) = r.color_raw()?;
+    let fill = if flags & 4 != 0 {
+        Some(color_of(fill_kind, fill_value)?)
+    } else if (fill_kind, fill_value) != (0, 0) {
+        return Err(DrawError::UnusedFill);
+    } else {
+        None
+    };
     let style = Style {
         color,
         width,
@@ -604,7 +689,7 @@ fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
             Units::World
         },
         dashed: flags & 2 != 0,
-        fill: (flags & 4 != 0).then_some(fill),
+        fill,
     };
     let geometry = match kind {
         1 => Geometry::Line {
@@ -612,7 +697,7 @@ fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
             b: r.pt()?,
         },
         2 => {
-            let closed = r.u8()? != 0;
+            let closed = r.bool()?;
             Geometry::Polyline {
                 points: r.pts(2)?,
                 closed,
@@ -646,8 +731,8 @@ fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
         }
         6 => {
             let at = r.pt()?;
-            let height = r.f32()?;
-            let height_units = if r.u8()? & 1 != 0 {
+            let height = r.positive_f32()?;
+            let height_units = if r.bool()? {
                 Units::Screen
             } else {
                 Units::World
@@ -670,7 +755,7 @@ fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
             Geometry::Image {
                 path,
                 min: r.pt()?,
-                size: r.pt()?,
+                size: r.positive_pt()?,
             }
         }
     };
@@ -950,8 +1035,8 @@ mod tests {
             (rest, DrawError::TrailingBytes),
             (ver, DrawError::BadVersion(2)),
             (magic, DrawError::BadMagic),
-            (farbe, DrawError::BadColor(7)),
-            (rolle, DrawError::BadColor(7)),
+            (farbe, DrawError::BadColor { kind: 7, value: 0 }),
+            (rolle, DrawError::BadColor { kind: 0, value: 7 }),
             (utf8, DrawError::BadUtf8),
             (ausricht, DrawError::UnknownKind(9)),
             (ein_punkt, DrawError::TooFewPoints),
@@ -959,6 +1044,106 @@ mod tests {
         for (b, e) in cases {
             assert_eq!(read_elements(&b, 100), Err(e));
         }
+    }
+
+    fn bild() -> Vec<u8> {
+        Writer::from(&[el(
+            1,
+            Color::Layer,
+            Geometry::Image {
+                path: "a.png".into(),
+                min: [0.0, 0.0],
+                size: [2.0, 1.0],
+            },
+        )])
+        .finish()
+    }
+
+    /// Setzt ein `f32` an `at`.
+    fn mit_f32(mut b: Vec<u8>, at: usize, v: f32) -> Vec<u8> {
+        b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        b
+    }
+
+    /// Die strengen Regeln von 0.3: eine Kodierung je Wert, Größen größer als 0.
+    #[test]
+    fn rejects_non_canonical_and_non_positive() {
+        let width_at = STYLE_AT + 5;
+        let flags_at = STYLE_AT + 9;
+        let fill_at = STYLE_AT + 10;
+        // Die ganze Rolle steht in der Meldung, nicht nur ihr unteres Byte.
+        let mut rolle = kreis_roh();
+        rolle[STYLE_AT] = 0;
+        rolle[STYLE_AT + 1..STYLE_AT + 5].copy_from_slice(&0x0100_0007u32.to_le_bytes());
+        // Die Farbe der Ebene hat den Wert 0.
+        let mut ebene = kreis_roh();
+        ebene[STYLE_AT + 1] = 1;
+        let mut bits = kreis_roh();
+        bits[flags_at] |= 8;
+        // Füll-Bit aus, aber Bytes einer Füllfarbe stehen da.
+        let mut fuellung = kreis_roh();
+        fuellung[flags_at] &= !4;
+        let mut geschlossen = polylinie(2);
+        geschlossen[GEO_AT] = 2;
+        let mut einheit = text_von(1);
+        einheit[GEO_AT + 16 + 4] = 2;
+        let mut bild_null = bild();
+        let size_at = GEO_AT + 4 + 5 + 16;
+        bild_null[size_at..size_at + 8].copy_from_slice(&0.0f64.to_le_bytes());
+        let mut bild_neg = bild();
+        bild_neg[size_at + 8..size_at + 16].copy_from_slice(&(-1.0f64).to_le_bytes());
+        let cases = [
+            (
+                rolle,
+                DrawError::BadColor {
+                    kind: 0,
+                    value: 0x0100_0007,
+                },
+            ),
+            (ebene, DrawError::BadColor { kind: 2, value: 1 }),
+            (bits, DrawError::BadFlags(15)),
+            (fuellung, DrawError::UnusedFill),
+            (geschlossen, DrawError::BadFlags(2)),
+            (einheit, DrawError::BadFlags(2)),
+            (mit_f32(kreis_roh(), width_at, 0.0), DrawError::NotPositive),
+            (mit_f32(kreis_roh(), width_at, -1.0), DrawError::NotPositive),
+            (
+                mit_f32(kreis_roh(), width_at, f32::NAN),
+                DrawError::NotFinite,
+            ),
+            (
+                mit_f32(text_von(1), GEO_AT + 16, 0.0),
+                DrawError::NotPositive,
+            ),
+            (
+                mit_f32(text_von(1), GEO_AT + 16, f32::NAN),
+                DrawError::NotFinite,
+            ),
+            (bild_null, DrawError::NotPositive),
+            (bild_neg, DrawError::NotPositive),
+        ];
+        for (b, e) in cases {
+            assert_eq!(read_elements(&b, 100), Err(e.clone()), "{e}");
+        }
+        // Gültig: Füll-Bit aus mit Nullbytes (so schreibt es der Writer), Fläche mit Breite 0.
+        let mut ohne = kreis_roh();
+        ohne[flags_at] &= !4;
+        ohne[fill_at..fill_at + 5].fill(0);
+        assert_eq!(read_elements(&ohne, 100).unwrap()[0].style.fill, None);
+        let flaeche = Element {
+            id: 1,
+            style: Style {
+                width: 0.0,
+                fill: None,
+                ..style(Color::Layer)
+            },
+            geometry: Geometry::Area {
+                outer: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+                holes: Vec::new(),
+            },
+        };
+        let b = Writer::from(std::slice::from_ref(&flaeche)).finish();
+        assert_eq!(read_elements(&b, 100), Ok(vec![flaeche]));
     }
 
     #[test]

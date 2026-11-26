@@ -204,7 +204,7 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
 
 - Befehle meldet `init` in `registration.commands` an (höchstens 100). Die volle Kennung eines Befehls ist `<plugin-id>.<befehl-id>`, zum Beispiel `planora.beispiel-hallo.zaehlen`.
 - Jeder Befehl steht unter „Datei → Zusatzmodule“ (hat ein Plug-in mehrere Befehle, in einem Untermenü mit seinem Namen) und lässt sich in den Einstellungen bei den Tastenkürzeln belegen (eine Gruppe je Plug-in). Die Belegung wird unter der vollen Kennung gespeichert und bleibt erhalten, auch wenn das Plug-in eine Zeit lang fehlt („Plug-ins, die gerade nicht laufen“).
-- `shortcut` schlägt ein Kürzel vor, geschrieben wie in der Konfiguration: Umschalttasten mit deutschem Namen (`Strg`, `Umschalt`, `Alt`), dann die Taste, mit `+` getrennt, zum Beispiel `Strg+Umschalt+H`. Das Programm übernimmt den Vorschlag nur, wenn er lesbar und frei ist; ein unbrauchbarer Vorschlag wird still übergangen (nur ein Eintrag im Protokoll), bei Gleichstand behält die eingebaute Aktion die Taste. Enter, Entf, Tab und die Pfeiltasten ohne Strg/Alt sind fest vergeben.
+- `shortcut` schlägt ein Kürzel vor, geschrieben wie in der Konfiguration: Umschalttasten mit deutschem Namen (`Strg`, `Umschalt`, `Alt`), dann die Taste, mit `+` getrennt, zum Beispiel `Strg+Umschalt+H`. Das Programm übernimmt den Vorschlag nur, wenn er lesbar und frei ist; ein unbrauchbarer Vorschlag wird still übergangen (nur ein Eintrag im Protokoll), bei Gleichstand behält die eingebaute Aktion die Taste. Fest vergeben sind Tab ohne Strg/Alt und die Pfeile links/rechts ohne Strg, Alt und Umschalt; Entf und Eingabe nur für Befehle ohne Arbeitsbereich (die auch in der Skizze gelten), ein Befehl mit `workspace` darf sie haben (`Entf`, `Eingabe`).
 - Plug-in-Befehle ohne Arbeitsbereich gelten überall (nicht nur im Modell oder in der Skizze), Befehle mit `workspace` nur in diesem Arbeitsbereich (siehe [Tasten je Arbeitsbereich](#tasten-je-arbeitsbereich)); beides nur als Tasten, nicht als Mausgesten.
 
 ## Daten im Dokument (Abschnitte und Transaktionen)
@@ -431,8 +431,8 @@ Elemente, Kennungen und Punkte gehen als Bytes. In Rust schreibt sie `planora_pl
 | Kennungen (`PI`) | je `u64` |
 | Punkte (`PP`) | je `f64` x, `f64` y |
 | Element (`PD`) | `u64` Kennung, `u8` Art, Farbe, `f32` Strichbreite, `u8` Schalter, Füllfarbe, dann die Form |
-| Farbe | `u8` Art (0 Rolle, 1 RGBA, 2 Farbe der Ebene), `u32` Wert (Rolle: 0 foreground, 1 muted, 2 selection, 3 highlight, 4 grid, 5 warning, 6 error; RGBA wie oben) |
-| Schalter | Bit 0 Breite in Bildschirmpunkten (sonst mm), Bit 1 gestrichelt, Bit 2 gefüllt |
+| Farbe | `u8` Art (0 Rolle, 1 RGBA, 2 Farbe der Ebene), `u32` Wert (Rolle: 0 foreground, 1 muted, 2 selection, 3 highlight, 4 grid, 5 warning, 6 error; RGBA wie oben; Farbe der Ebene: 0) |
+| Schalter | Bit 0 Breite in Bildschirmpunkten (sonst mm), Bit 1 gestrichelt, Bit 2 gefüllt; die übrigen Bits 0. Ohne Bit 2 besteht die Füllfarbe aus fünf Nullbytes |
 | 1 Linie | Punkt a, Punkt b |
 | 2 Linienzug | `u8` geschlossen (0/1), `u32` n, n Punkte (mindestens 2) |
 | 3 Bogen | Mitte, `f64` Radius, `f64` Start, `f64` Ende (Grad; Ende minus Start ab 360 ist ein voller Kreis) |
@@ -441,21 +441,23 @@ Elemente, Kennungen und Punkte gehen als Bytes. In Rust schreibt sie `planora_pl
 | 6 Text | Ankerpunkt, `f32` Höhe, `u8` Einheit (1 Bildschirm), `u8` Ausrichtung (0 oben links bis 8 unten rechts, 4 Mitte), `f32` Drehung, `u32` Länge und UTF-8 (höchstens 4 KiB) |
 | 7 Bild | `u32` Länge und Pfad im Paket (höchstens 256 Bytes, etwa `icons/logo.png`), Punkt min, Größe (mm) |
 
-Das Programm prüft vor dem Kopieren die Länge (höchstens 16 MiB je Aufruf) und die Anzahl gegen die vorhandenen Bytes, danach jede innere Länge; Zahlen müssen endlich sein, Radien größer als 0, und hinter den Daten darf nichts folgen. Ein Arbeitsbereich hält je Tab höchstens 1 000 000 Elemente über alle Ebenen. Was die Prüfung nicht besteht, ändert nichts (ganz oder gar nicht) und kommt als Fehler des Aufrufs zurück.
+Das Programm prüft vor dem Kopieren die Länge (höchstens 16 MiB je Aufruf) und die Anzahl gegen die vorhandenen Bytes, danach jede innere Länge; Zahlen müssen endlich sein, und hinter den Daten darf nichts folgen. Jeder Wert hat genau eine Kodierung: Ja/Nein-Bytes (geschlossen, Texteinheit) sind 0 oder 1, unbekannte Schalter-Bits, eine Füllfarbe ohne Füll-Bit und ein Wert bei der Farbe der Ebene sind Fehler. Strichbreite, Texthöhe, beide Werte der Bildgröße und Radien müssen größer als 0 sein; nur eine Fläche darf die Strichbreite 0 haben (gefüllt ohne Umriss). `Writer` schreibt immer so. Ein Arbeitsbereich hält je Tab höchstens 1 000 000 Elemente über alle Ebenen. Was die Prüfung nicht besteht, ändert nichts (ganz oder gar nicht) und kommt als Fehler des Aufrufs zurück.
 
 ## Werkzeuge und Ziehen
 
 - **Auswahl macht das Programm** wie im Modell: Aufleuchten unter dem Zeiger, Klick, Umschalt/Strg, Rahmen von links (ganz drin) und von rechts (berührt), Esc leert. Das Plug-in bekommt `selection-changed(ids)` und setzt die Auswahl selbst mit `set-selection`.
 - **Ziehen macht das Programm:** Ziehen auf einem gewählten Element verschiebt die Auswahl mit Fang am Gitter und an den Fangpunkten (die gezogenen Elemente selbst ausgenommen). Beim Loslassen kommt `drag-finished(ids, dx, dy)`; das Plug-in schreibt das Ergebnis als einen Rückgängig-Schritt und zeichnet neu. Scheitert der Aufruf, springen die Elemente zurück. `set-drag-layer(workspace, ids)` nennt weitere Elemente, die mitwandern (etwa Verbindungen).
 - **Werkzeuge:** `begin-tool(workspace)` beginnt ein Werkzeug (meist in `run-command`); danach gehen Zeiger und unbelegte Tasten ans Plug-in: `pointer-down`, `pointer-up`, `pointer-move` (höchstens eine je Bild, die letzte; nur während eines Werkzeugs oder mit `want-hover`) und `key`. `pointer.pos` ist der gefangene Punkt, `raw` der ungefangene, `snap` sagt, woran gefangen wurde. Zwischenstände hält das Plug-in selbst und zeigt sie in einer eigenen Ebene (Vorschau, Kennung 0).
-- **Transaktion nur im Aufruf:** Eine Transaktion lebt nur innerhalb eines Aufrufs; was an seinem Ende offen ist, verwirft das Programm. Das Werkzeug schreibt sein Ergebnis im abschließenden Aufruf in **einem** `begin`/`commit` (ein Befehl, ein Rückgängig-Schritt) und beendet sich mit `end-tool`.
+- **Transaktion nur im Aufruf:** Eine Transaktion lebt nur innerhalb eines Aufrufs; was an seinem Ende offen ist, verwirft das Programm. Das Werkzeug schreibt jedes Ergebnis im abschließenden Aufruf in **einem** `begin`/`commit` (ein Ergebnis, ein Rückgängig-Schritt). Wie in Fusion bleibt es danach meist aktiv (die Linie in `beispiel-flaeche` setzt am Endpunkt fort), bis Esc, Rechtsklick oder ein anderer Befehl es beendet; `end-tool` ist nur nötig, wenn das Werkzeug sich selbst beenden will (etwa nach genau einem Ergebnis).
 - **Ende von außen:** Beendet das Programm das Werkzeug, kommt genau ein `tool-ended(grund)`: `escape` (Esc), `context` (Rechtsklick) oder `switched` (anderer Befehl, Taste eines Befehls, anderer Arbeitsbereich); in diesen drei Fällen darf das Plug-in noch schreiben. `cancelled` (Rückgängig, Tab-Wechsel, Fehler) kommt nur lesend: ein Ergebnis darf dann nicht mehr entstehen. Ohne Werkzeug kommen Esc und Rechtsklick als `escape` und `context`.
 
 ## Tasten je Arbeitsbereich
 
 - Ein Befehl mit `workspace` ist nur in diesem Arbeitsbereich aktiv; zwei Arbeitsbereiche dürfen dieselbe Taste für verschiedene Befehle vorschlagen (in `beispiel-flaeche` haben `rechteck-a` und `rechteck-b` beide `R`). Die Konfliktprüfung zählt nur Befehle, die gleichzeitig aktiv sein können.
 - Tasten, die einer Aktion oder einem Befehl gehören, lösen diese auch während eines Werkzeugs aus; ein anderer Befehl beendet das Werkzeug mit `switched` (wie in Fusion). Ausgenommen sind die Aktionen der Fläche selbst („Einpassen“ mit F6 und „Auf Raster fangen“), sie lassen das Werkzeug laufen.
-- Was keiner Aktion und keinem Befehl gehört, kommt als `key(name, umschalttasten)` ans Plug-in, mit den Namen von egui (`"Q"`, `"F6"`, `"Delete"`, `"ArrowUp"`). Entf, Enter, Tab und die Pfeiltasten lassen sich keinem Plug-in-Befehl geben; ein Plug-in, das mit Entf löscht, wertet `key("Delete")` aus.
+- Was keiner Aktion und keinem Befehl gehört, kommt als `key(name, umschalttasten)` ans Plug-in, mit den Namen von egui (`"Q"`, `"F6"`, `"Delete"`, `"ArrowUp"`).
+- Entf und Eingabe darf ein Befehl mit `workspace` vorschlagen und belegt bekommen (in einem Arbeitsbereich ist nie eine Skizze offen); `beispiel-flaeche` schlägt für „Löschen“ `Entf` vor. Befehle ohne Arbeitsbereich bekommen sie nicht. Tab ohne Strg/Alt und die Pfeile links/rechts ohne Strg, Alt und Umschalt bleiben für alle Plug-in-Befehle fest vergeben.
+- `run-command(id)` nennt den Arbeitsbereich nicht. Gibt es einen Befehl in mehreren Arbeitsbereichen, meldet das Plug-in ihn je Bereich mit eigener Kennung an (Muster aus `beispiel-flaeche`: `rechteck-a` und `rechteck-b`, beide mit `R`) und liest den Bereich aus der Kennung. Ein späterer Vertrag kann den Arbeitsbereich zusätzlich mitgeben (nur hinzufügend).
 
 ## Vorschau im Dialog
 
