@@ -12,6 +12,7 @@
 //! hinausgeht, sammelt [`CanvasUi::outbox`]; zugestellt wird nach dem Malen
 //! ([`crate::plugin_canvas::deliver`]).
 
+use super::context_menu::CanvasMenu;
 use super::drag::{DRAG_MIN_PX, Drag, DragMesh};
 use super::index::SpatialIndex;
 use super::input::{self, FrameEvents, ViewKey};
@@ -55,6 +56,21 @@ pub struct CanvasUi {
     /// Text für die Statuszeile (Koordinaten, Hinweis am Zeiger), solange der Zeiger über der
     /// Fläche steht ([`super::view`]).
     pub status: Option<String>,
+    /// Befehle, die im Kontextmenü gewählt wurden: Fläche, Befehl, Ziel (das erste Element unter
+    /// dem Zeiger); [`crate::plugin_canvas::deliver`] führt sie nach dem Malen aus.
+    pub chosen: Vec<(WsRef, String, Option<u64>)>,
+}
+
+/// Eine Anfrage nach dem Kontextmenü: ein Rechtsklick ohne Werkzeug. [`crate::plugin_canvas::deliver`]
+/// stellt sie nach dem Ereignis `context` dem Plug-in (Vertrag 0.4, `context-menu`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextAsk {
+    /// Der Ort des Klicks im Bild.
+    pub screen: Pos2,
+    /// Der Ort des Klicks in der Welt (mm, ungefangen).
+    pub at: [f64; 2],
+    /// Die Treffer unter dem Zeiger, die ausgewählten zuerst.
+    pub ids: Vec<u64>,
 }
 
 /// Die Ansicht einer Fläche im Tab.
@@ -83,6 +99,10 @@ pub struct CanvasViewState {
     pub pressed: bool,
     /// Ausschnitt und Maßstab aus dem letzten `view-changed`.
     pub last_view: Option<ViewKey>,
+    /// Ein Rechtsklick ohne Werkzeug wartet auf das Kontextmenü des Plug-ins.
+    pub context_ask: Option<ContextAsk>,
+    /// Das offene Kontextmenü des Plug-ins ([`super::context_menu`]).
+    pub menu: Option<CanvasMenu>,
 }
 
 /// Verteilt die Eingaben eines Bildes der Fläche `w` im Tab `tab` (Fläche `rect`) auf Plug-in
@@ -121,6 +141,7 @@ fn route(
     for e in fe.discrete {
         if store.tool {
             view.boxing = None;
+            view.menu = None;
             match e {
                 CanvasEvent::Escape => end(store, ToolEnd::Escape, &mut discrete),
                 CanvasEvent::Context(_) => end(store, ToolEnd::Context, &mut discrete),
@@ -248,6 +269,18 @@ fn free(
         }
         CanvasEvent::Context(p) => {
             view.boxing = None;
+            // Ohne Werkzeug fragt das Programm nach dem Kontextmenü: die Treffer unter dem
+            // Zeiger, die ausgewählten zuerst.
+            let raw = [p.raw.0, p.raw.1];
+            let px = f64::from(x.px_per_mm);
+            let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
+            let under = select::hits(store, &view.index, raw, tol, px);
+            view.context_ask = Some(ContextAsk {
+                screen: x.to_screen(rect, raw),
+                at: raw,
+                ids: select::selected_first(under, &store.selection),
+            });
+            view.menu = None;
             out.push(CanvasEvent::Context(p));
         }
         e => out.push(e),

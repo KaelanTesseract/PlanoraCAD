@@ -10,6 +10,7 @@
 //! ([`crate::plugin_canvas::deliver`]). Was sie zeigt, ist der Speicher dieses Tabs; nach einem
 //! Wechsel zeigt sie bis zum nächsten `workspace-activated` den letzten Stand des Tabs.
 
+use super::context_menu::{self, MenuOutcome};
 use super::registry::{WsRef, name};
 use super::store::CanvasStore;
 use super::tool::{self, CanvasViewState};
@@ -189,6 +190,25 @@ pub fn show_in(
         }
         text
     });
+    // Das Kontextmenü des Plug-ins; ein laufendes Werkzeug oder gesperrte Eingaben schließen es.
+    let tool = shared.with_store(tab, w, |s| s.tool);
+    let tool::CanvasUi { views, chosen, .. } = canvas_ui;
+    let view = views.entry(w).or_default();
+    if tool || !enabled {
+        view.menu = None;
+    }
+    if let Some(menu) = &view.menu {
+        let target = menu.target;
+        let labels = |k: &str| menu.labels.get(k).cloned().unwrap_or_else(|| k.to_owned());
+        match context_menu::show(ui, menu, &labels) {
+            MenuOutcome::Open => {}
+            MenuOutcome::Closed => view.menu = None,
+            MenuOutcome::Chosen(command) => {
+                chosen.push((w, command, target));
+                view.menu = None;
+            }
+        }
+    }
 }
 
 /// Malt den Speicher in die Fläche; liefert den gefangenen Weltpunkt unter dem Zeiger `over`.

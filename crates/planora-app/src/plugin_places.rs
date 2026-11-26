@@ -90,7 +90,7 @@ pub fn commands_at(ws: &Workspace, place: CommandPlace) -> Vec<PlacedGroup> {
 }
 
 /// Das Symbol des Befehls aus dem Zwischenspeicher (nie von der Platte je Bild).
-fn icon_of(ws: &Workspace, c: &PluginCommand) -> Option<Icon> {
+pub(crate) fn icon_of(ws: &Workspace, c: &PluginCommand) -> Option<Icon> {
     let key = c.icon.as_deref()?;
     ws.plugins.icons.get(&ws.plugins.host, &c.plugin, key)
 }
@@ -161,7 +161,7 @@ fn paint_icon(
 }
 
 /// Menüeintrag mit Symbol, Beschriftung und rechtsbündig der Taste.
-fn menu_entry(
+pub(crate) fn menu_entry(
     ui: &mut egui::Ui,
     icon: Option<&Icon>,
     label: &str,

@@ -4058,6 +4058,7 @@ plugin-canvas-too-many-elements = Zu viele Elemente in der Zeichenfläche (höch
 plugin-canvas-too-many-snap-points = Zu viele Fangpunkte in der Zeichenfläche (höchstens { $max } je Arbeitsbereich und Tab).
 plugin-canvas-too-many-points = Zu viele Punkte in der Zeichenfläche (Elemente und Fangpunkte zusammen höchstens { $max } je Arbeitsbereich und Tab).
 plugin-canvas-slow = Das Plug-in { $plugin } braucht für Ereignisse der Zeichenfläche im Mittel { $ms } ms (Ziel: höchstens { $limit } ms); die Bedienung kann ruckeln.
+plugin-menu-cut = Das Kontextmenü des Plug-ins wurde gekürzt: höchstens { $max } Einträge in { $depth } Ebenen, nur angemeldete Befehle, keine leeren Untermenüs.
 plugin-error-trap = Das Plug-in ist abgestürzt: { $error }
 plugin-error-timeout = Das Plug-in hat zu lange gebraucht.
 plugin-error-out-of-memory = Das Plug-in braucht mehr Arbeitsspeicher als erlaubt.

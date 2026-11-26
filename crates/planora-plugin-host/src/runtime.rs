@@ -31,8 +31,8 @@ use crate::rights::MAX_URL_LEN;
 use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
 use crate::texts::PluginTexts;
 use crate::{
-    MAX_COMMAND_STRING, MAX_COMMANDS, MAX_DIALOG_STRING, MAX_GROUP_BUTTONS, MAX_PLACES, MAX_TEXT,
-    MAX_TOOLBAR_GROUPS, MAX_WORKSPACES,
+    MAX_COMMAND_STRING, MAX_COMMANDS, MAX_DIALOG_STRING, MAX_GROUP_BUTTONS, MAX_MENU_ITEMS,
+    MAX_PLACES, MAX_TEXT, MAX_TOOLBAR_GROUPS, MAX_WORKSPACES,
 };
 use bytes::Bytes;
 use planora_i18n::tr;
@@ -108,6 +108,10 @@ const INIT_BYTES: usize =
 /// Dasselbe für 0.2- und 0.3-Plug-ins: ohne Plätze und Einstellungen, also wie bisher (die Grenze
 /// der älteren Fassungen wächst nicht mit 0.4).
 const INIT_BYTES_0_3: usize = registration_bytes(size_of::<p3::types::Command>(), 0, 0) + REST;
+/// So viel hebt das Programm höchstens aus `context-menu`: die größte gültige Antwort
+/// ([`MAX_MENU_ITEMS`] Einträge mit Texten an der Grenze) plus [`REST`]; die Einzelheiten prüft
+/// danach `check_menu`.
+const MAX_MENU_BYTES: usize = MAX_MENU_ITEMS * (size_of::<MenuItem>() + MAX_COMMAND_STRING) + REST;
 /// So viel hebt das Programm höchstens aus `section-upgrade` (ein größeres Ergebnis bis hierhin
 /// kommt als Fehlertext zurück, darüber ist es ein Ausfall).
 const UPGRADE_BYTES: usize = MAX_BYTES + REST;
@@ -1389,6 +1393,7 @@ enum Ergebnis {
     Fehlertext,
     Abschnitt,
     Baum,
+    Menue,
 }
 
 /// Macht aus einem Ergebnis über seiner Grenze ([`raw::Zuviel`]) den Grund des Ausfalls, der die
@@ -1402,7 +1407,7 @@ fn zu_gross(was: Ergebnis) -> impl FnOnce(wasmtime::Error) -> wasmtime::Error {
         let text = match was {
             Ergebnis::Baum => tr!("plugin-tree-too-large-bytes", max = max),
             Ergebnis::Fehlertext => tr!("plugin-error-text-too-large", max = max),
-            Ergebnis::Anmeldung | Ergebnis::Abschnitt => {
+            Ergebnis::Anmeldung | Ergebnis::Abschnitt | Ergebnis::Menue => {
                 tr!("plugin-result-too-large", max = max)
             }
         };
@@ -2117,12 +2122,24 @@ impl Instance {
     /// Bei 0.2 und 0.3 leer.
     pub fn context_menu(
         &mut self,
-        _workspace: &str,
-        _at: (f64, f64),
-        _ids: &[u64],
+        workspace: &str,
+        at: (f64, f64),
+        ids: &[u64],
     ) -> Result<Vec<MenuItem>, PluginError> {
-        // Platzhalter bis Task 6 (auch bei 0.4 ohne Aufruf des Plug-ins).
-        Ok(Vec::new())
+        if !matches!(self.welt, Welt::V4(_)) {
+            return Ok(Vec::new());
+        }
+        let inst = self.inst;
+        self.call(CallKind::Ui, |_, s| {
+            let f = inst.get_typed_func::<
+                (&str, (f64, f64), &[u64]),
+                (Begrenzt<Vec<MenuItem>, MAX_MENU_BYTES>,),
+            >(&mut *s, "context-menu")?;
+            let (Begrenzt(items),) = f
+                .call(&mut *s, (workspace, at, ids))
+                .map_err(zu_gross(Ergebnis::Menue))?;
+            Ok(items)
+        })
     }
 
     /// Holt den Tooltip eines Elements der Zeichenfläche (Frist: Oberfläche). Bei 0.2 und 0.3

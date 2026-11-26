@@ -24,7 +24,8 @@ use planora_plugin_api::draw::ColorRole as DrawRole;
 use planora_plugin_host::EntryState;
 use planora_plugin_host::canvas::{CanvasCall, CanvasMode};
 use planora_plugin_host::runtime::{
-    CanvasEvent, ColorRole, LayerColor as HostColor, LayerInfo as HostLayer, ToolEnd,
+    CanvasEvent, ColorRole, CommandContext, LayerColor as HostColor, LayerInfo as HostLayer,
+    MenuKind, ToolEnd,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -365,6 +366,89 @@ fn is_running(ws: &Workspace, plugin: &str) -> bool {
         .any(|e| e.id == plugin && e.state == EntryState::Running)
 }
 
+/// Führt die im Kontextmenü gewählten Befehle des aktiven Tabs aus: mit dem Arbeitsbereich der
+/// Fläche und dem Ziel (dem ersten Element unter dem Zeiger) als Kontext, ein Befehl ein Schritt.
+fn run_chosen(ws: &mut Workspace) {
+    let chosen = std::mem::take(&mut ws.active_tab_mut().state.canvas_ui.chosen);
+    for (w, command, target) in chosen {
+        let Some((plugin, workspace)) = name(w) else {
+            continue;
+        };
+        let ctx = CommandContext {
+            workspace: Some(workspace),
+            target,
+        };
+        crate::plugin_document::run_command_in(ws, &plugin, &command, ctx);
+    }
+}
+
+/// Beantwortet die Anfrage nach dem Kontextmenü, die ein Rechtsklick ohne Werkzeug hinterlassen
+/// hat (`context-menu`, nach dem Ereignis `context`): ein nicht leeres, geprüftes Menü wird das
+/// offene Menü der Fläche, mit der Beschriftung und dem Symbol aus der Anmeldung der Befehle.
+/// Ohne Antwort, bei Fehler, Frist oder einem Plug-in vor 0.4 gibt es kein Menü; gewartet wird
+/// nur die Frist der Oberfläche, und nur im Bild des Klicks. Mit `ok = false` (das Ereignis ist
+/// gescheitert) wird nicht gefragt.
+fn open_context_menu(ws: &mut Workspace, tab: u64, w: WsRef, at: (&str, &str), ok: bool) {
+    let (plugin, workspace) = at;
+    let Some(i) = ws.tab_index(tab) else {
+        return;
+    };
+    let Some(ask) = ws.tabs[i]
+        .state
+        .canvas_ui
+        .views
+        .get_mut(&w)
+        .and_then(|v| v.context_ask.take())
+    else {
+        return;
+    };
+    if !ok {
+        return;
+    }
+    let items =
+        ws.plugins
+            .host
+            .context_menu(plugin, workspace, (ask.at[0], ask.at[1]), ask.ids.clone());
+    if items.is_empty() {
+        return;
+    }
+    let language = planora_i18n::current().id().to_string();
+    let commands = ws.plugins.host.commands();
+    let mut labels = BTreeMap::new();
+    let mut icons = BTreeMap::new();
+    for item in &items {
+        match &item.kind {
+            MenuKind::Command(id) => {
+                if let Some(c) = commands
+                    .iter()
+                    .find(|c| c.plugin == plugin && c.command == *id)
+                {
+                    labels.insert(id.clone(), c.label.clone());
+                    if let Some(icon) = crate::plugin_places::icon_of(ws, c) {
+                        icons.insert(id.clone(), icon);
+                    }
+                }
+            }
+            MenuKind::Submenu(key) => {
+                labels
+                    .entry(key.clone())
+                    .or_insert_with(|| ws.plugins.host.text(plugin, &language, key));
+            }
+            MenuKind::Separator => {}
+        }
+    }
+    let menu = crate::canvas::context_menu::CanvasMenu {
+        screen: ask.screen,
+        target: ask.ids.first().copied(),
+        items,
+        labels,
+        icons,
+    };
+    if let Some(v) = ws.tabs[i].state.canvas_ui.views.get_mut(&w) {
+        v.menu = Some(menu);
+    }
+}
+
 /// Stellt die `outbox` aller Tabs der Reihe nach zu ([`PluginHost::canvas_event`], im
 /// Oberflächen-Thread), nach dem Malen im selben Bild. Nach jedem Aufruf werden die `commit`s
 /// zu Schritten (ein `commit` = ein Schritt). Die Aufrufe des Plug-ins an die Fläche und an das
@@ -382,6 +466,7 @@ fn is_running(ws: &Workspace, plugin: &str) -> bool {
 ///
 /// [`PluginHost::canvas_event`]: planora_plugin_host::PluginHost::canvas_event
 pub fn deliver(ws: &mut Workspace) {
+    run_chosen(ws);
     if ws.tabs.iter().all(|t| t.state.canvas_ui.outbox.is_empty()) {
         return;
     }
@@ -405,8 +490,12 @@ pub fn deliver(ws: &mut Workspace) {
                 continue;
             };
             let was_end = matches!(e, CanvasEvent::ToolEnded(_));
+            let asks_menu = matches!(e, CanvasEvent::Context(_));
             let r = ws.plugins.host.canvas_event(&plugin, &workspace, e, mode);
             crate::plugin_document::apply_commits(ws);
+            if asks_menu {
+                open_context_menu(ws, tab, w, (&plugin, &workspace), r.is_ok());
+            }
             if r.is_err() && shared.with_store(tab, w, |s| std::mem::replace(&mut s.tool, false)) {
                 queue.retain(|(o, ..)| *o != w);
                 if !was_end && is_running(ws, &plugin) {

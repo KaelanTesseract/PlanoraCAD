@@ -3,6 +3,7 @@
 //! in der Ansicht ([`CanvasDraw`] und [`CanvasTexture`] je Bild) mit einem Zwischenspeicher der
 //! entschlüsselten Bilder und die Auswahl über [`canvas_hit`].
 
+pub mod context_menu;
 pub mod drag;
 pub mod index;
 pub mod input;

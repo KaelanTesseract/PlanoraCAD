@@ -70,6 +70,10 @@ pub(crate) const MAX_DIALOG_STRING: usize = 1 << 10;
 pub(crate) const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
 pub(crate) const MAX_COMMAND_STRING: usize = 256;
+/// Höchstzahl der Einträge eines Kontextmenüs der Zeichenfläche (Vertrag 0.4, `context-menu`).
+pub const MAX_MENU_ITEMS: usize = 64;
+/// Höchste Tiefe eines Kontextmenüs: Ebenen `0..MAX_MENU_DEPTH` (Menü, Untermenü, Untermenü).
+pub const MAX_MENU_DEPTH: u8 = 3;
 /// Höchstzahl der Plätze eines Befehls (Vertrag 0.4, `command.places`).
 pub(crate) const MAX_PLACES: usize = 8;
 /// Höchstzahl der Arbeitsbereiche eines Plug-ins (Vertrag 0.3; geprüft in `check_registration`).
@@ -428,6 +432,69 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
         }
     }
     Ok(())
+}
+
+/// Prüft ein Kontextmenü (`context-menu`): kürzt auf höchstens [`MAX_MENU_ITEMS`] Einträge und
+/// entfernt Einträge mit `level` ab [`MAX_MENU_DEPTH`] oder über dem des vorherigen plus 1 (ein
+/// tieferer Eintrag gehört nur unter ein Untermenü), Befehle, die `known` nicht kennt, leere
+/// Untermenüs und doppelte, führende und abschließende Trennlinien. Das Ergebnis und ob etwas
+/// entfallen ist.
+pub fn check_menu(
+    items: Vec<runtime::MenuItem>,
+    known: &dyn Fn(&str) -> bool,
+) -> (Vec<runtime::MenuItem>, bool) {
+    use runtime::MenuKind;
+    let total = items.len();
+    let mut out: Vec<runtime::MenuItem> = Vec::new();
+    for item in items.into_iter().take(MAX_MENU_ITEMS) {
+        if item.level >= MAX_MENU_DEPTH {
+            continue;
+        }
+        match &item.kind {
+            MenuKind::Command(c) if !known(c) => continue,
+            MenuKind::Submenu(k) if k.len() > MAX_COMMAND_STRING => continue,
+            _ => {}
+        }
+        // Die Ebene darf nur unter einem Untermenü um eins steigen.
+        let ok = match out.last() {
+            None => item.level == 0,
+            Some(prev) if matches!(prev.kind, MenuKind::Submenu(_)) => item.level <= prev.level + 1,
+            Some(prev) => item.level <= prev.level,
+        };
+        if ok {
+            out.push(item);
+        }
+    }
+    // Leere Untermenüs und überzählige Trennlinien, bis nichts mehr wegfällt (das Entfernen
+    // einer Trennlinie kann ein Untermenü leeren und umgekehrt).
+    loop {
+        let before = out.len();
+        let mut next: Vec<runtime::MenuItem> = Vec::with_capacity(out.len());
+        for (i, item) in out.iter().enumerate() {
+            let after = out.get(i + 1).map(|n| n.level);
+            let keep = match &item.kind {
+                MenuKind::Command(_) => true,
+                MenuKind::Submenu(_) => after.is_some_and(|l| l > item.level),
+                MenuKind::Separator => {
+                    let first_in_menu = next.last().is_none_or(|p| p.level < item.level);
+                    let doubled = next
+                        .last()
+                        .is_some_and(|p| p.level == item.level && p.kind == MenuKind::Separator);
+                    let last_in_menu = after.is_none_or(|l| l < item.level);
+                    !(first_in_menu || doubled || last_in_menu)
+                }
+            };
+            if keep {
+                next.push(item.clone());
+            }
+        }
+        out = next;
+        if out.len() == before {
+            break;
+        }
+    }
+    let cut = out.len() != total;
+    (out, cut)
 }
 
 /// Der zu speichernde Zustand eines Plug-ins: eingeschaltet oder nicht und die dauerhaft
@@ -1237,6 +1304,8 @@ struct Slot {
     overloaded: u8,
     /// Die Dauern von `on-canvas` der laufenden Instanz (Hinweis „langsames Plug-in“).
     canvas: CanvasStats,
+    /// Der Hinweis „Kontextmenü gekürzt“ stand für die laufende Instanz schon im Protokoll.
+    menu_cut_logged: bool,
 }
 
 impl Slot {
@@ -1890,6 +1959,42 @@ impl PluginHost {
         Ok(nodes)
     }
 
+    /// Das Kontextmenü der Zeichenfläche an `at` für die Treffer `ids` (`context-menu`, Frist:
+    /// Oberfläche, nur lesend), geprüft mit [`check_menu`]. Ein Ausfall (Absturz, Frist, zu große
+    /// Antwort) stoppt die Instanz wie sonst und ergibt kein Menü; ebenso ein Plug-in, das nicht
+    /// läuft oder den Arbeitsbereich nicht angemeldet hat. Wurde gekürzt, steht einmal je Start
+    /// ein Hinweis im Protokoll.
+    pub fn context_menu(
+        &mut self,
+        plugin: &str,
+        workspace: &str,
+        at: (f64, f64),
+        ids: Vec<u64>,
+    ) -> Vec<runtime::MenuItem> {
+        let Ok(i) = self.workspace_target(plugin, workspace) else {
+            return Vec::new();
+        };
+        let Ok(items) = self.invoke(i, Mode::Read, |inst| inst.context_menu(workspace, at, &ids))
+        else {
+            return Vec::new();
+        };
+        let known = |c: &str| self.slots[i].commands.iter().any(|k| k.id == c);
+        let (items, cut) = check_menu(items, &known);
+        if cut && !self.slots[i].menu_cut_logged {
+            self.slots[i].menu_cut_logged = true;
+            self.outbox.push(HostEvent::Log {
+                plugin: plugin.to_string(),
+                level: Level::Warning,
+                text: tr!(
+                    "plugin-menu-cut",
+                    max = MAX_MENU_ITEMS.to_string(),
+                    depth = MAX_MENU_DEPTH.to_string()
+                ),
+            });
+        }
+        items
+    }
+
     /// Meldet ein Ereignis eines Knotens im Baum eines Arbeitsbereichs (`on-workspace-tree`,
     /// Frist: Oberfläche; Auswählen liest nur, wie [`tree_event`](Self::tree_event)).
     pub fn workspace_tree_event(
@@ -2329,6 +2434,7 @@ impl PluginHost {
                 slot.workspaces = registration.workspaces;
                 slot.texts = Some(texts);
                 slot.canvas = CanvasStats::default();
+                slot.menu_cut_logged = false;
                 self.entries[i].state = EntryState::Running;
                 self.drain(i);
             }
@@ -2523,6 +2629,65 @@ mod tests {
 
     fn voll() -> RequestResult {
         RequestResult::Failed(queue_full())
+    }
+
+    #[test]
+    fn menu_is_checked() {
+        use runtime::{MenuItem, MenuKind};
+        let m = |level, kind| MenuItem { level, kind };
+        let (out, cut) = check_menu(
+            vec![
+                m(0, MenuKind::Separator),
+                m(0, MenuKind::Command("a".into())),
+                m(0, MenuKind::Submenu("s".into())),
+                m(1, MenuKind::Command("b".into())),
+                m(3, MenuKind::Command("b".into())),
+                m(0, MenuKind::Command("fremd".into())),
+            ],
+            &|c| c != "fremd",
+        );
+        assert_eq!(out.len(), 3);
+        assert!(cut);
+        let (out, _) = check_menu(
+            (0..100)
+                .map(|_| m(0, MenuKind::Command("a".into())))
+                .collect(),
+            &|_| true,
+        );
+        assert_eq!(out.len(), MAX_MENU_ITEMS);
+        // Leere Untermenüs und doppelte, führende, abschließende Trennlinien fallen weg.
+        let (out, cut) = check_menu(
+            vec![
+                m(0, MenuKind::Command("a".into())),
+                m(0, MenuKind::Separator),
+                m(0, MenuKind::Separator),
+                m(0, MenuKind::Submenu("leer".into())),
+                m(0, MenuKind::Separator),
+                m(0, MenuKind::Submenu("s".into())),
+                m(1, MenuKind::Separator),
+                m(1, MenuKind::Command("b".into())),
+                m(1, MenuKind::Separator),
+                m(0, MenuKind::Separator),
+            ],
+            &|_| true,
+        );
+        assert!(cut);
+        let kinds: Vec<_> = out.iter().map(|i| (i.level, &i.kind)).collect();
+        assert!(
+            matches!(
+                kinds[..],
+                [
+                    (0, MenuKind::Command(_)),
+                    (0, MenuKind::Separator),
+                    (0, MenuKind::Submenu(_)),
+                    (1, MenuKind::Command(_))
+                ]
+            ),
+            "{kinds:?}"
+        );
+        // Ein sauberes Menü bleibt, ohne Hinweis.
+        let (out, cut) = check_menu(vec![m(0, MenuKind::Command("a".into()))], &|_| true);
+        assert_eq!((out.len(), cut), (1, false));
     }
 
     #[test]

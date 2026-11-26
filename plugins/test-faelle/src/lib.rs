@@ -25,7 +25,7 @@ wit_bindgen::generate!({
 });
 
 use planora::plugin::types::{
-    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level,
+    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level, MenuKind,
     NumberField, OptionItem, PickKind, Picked, Right, Row, Section, ToolEnd, ToolbarGroup, Unit,
     Workspace,
 };
@@ -107,7 +107,7 @@ fn plaetze(id: &str) -> Vec<String> {
 const PRUEF_BEFEHLE: [&str; 3] = ["fl-werkzeug", "fl-zeichnen", "kontext"];
 /// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
 /// Zeichenfläche).
-const PRUEF_FAELLE: [&str; 8] = [
+const PRUEF_FAELLE: [&str; 9] = [
     "fl-kaputt",
     "fl-fremd",
     "fl-zehn-mio",
@@ -116,10 +116,13 @@ const PRUEF_FAELLE: [&str; 8] = [
     "fl-fehler-an",
     "fl-element",
     "fl-zieh-ebene",
+    "menue-endlos-an",
 ];
 
 /// `fl-endlos-an` lief: `on-canvas` kehrt nie zurück.
 static FL_ENDLOS: AtomicBool = AtomicBool::new(false);
+/// `menue-endlos-an` lief: `context-menu` kehrt nie zurück.
+static MENUE_ENDLOS: AtomicBool = AtomicBool::new(false);
 /// `fl-langsam-an` lief: `on-canvas` rechnet je Ereignis 10 ms.
 static FL_LANGSAM: AtomicBool = AtomicBool::new(false);
 /// `fl-fehler-an` lief: das nächste `pointer-down` oder `drag-finished` öffnet eine Transaktion
@@ -250,6 +253,10 @@ fn flaeche(id: &str) -> Result<(), String> {
         "fl-zehn-mio" => canvas::upsert("pruef", "a", &zehn_mio()),
         "fl-endlos-an" => {
             FL_ENDLOS.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        "menue-endlos-an" => {
+            MENUE_ENDLOS.store(true, Ordering::Relaxed);
             Ok(())
         }
         "fl-langsam-an" => {
@@ -851,7 +858,7 @@ impl Faelle {
                 );
                 Ok(())
             }
-            fl if fl.starts_with("fl-") => flaeche(fl),
+            fl if fl.starts_with("fl-") || fl == "menue-endlos-an" => flaeche(fl),
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
     }
@@ -1178,11 +1185,38 @@ impl Guest for Faelle {
         Faelle::ausfuehren(id)
     }
 
-    // Vertrag 0.4: Platzhalter bis zu ihrer Task.
-
-    fn context_menu(_workspace: String, _at: (f64, f64), _ids: Vec<u64>) -> Vec<MenuItem> {
-        vec![]
+    /// Kontextmenü der Fläche `pruef`: ohne Treffer (`ids` leer) keines; mit Element 99 ein riesiges
+    /// (1000 Einträge, Ebenen 0 bis 5); sonst ein Befehl, eine Trennlinie und ein Untermenü mit
+    /// dem Befehl `kontext`. Nach `menue-endlos-an` ohne Ende.
+    fn context_menu(workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
+        if MENUE_ENDLOS.load(Ordering::Relaxed) {
+            // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
+            let mut n: u64 = 0;
+            loop {
+                n = std::hint::black_box(n.wrapping_add(1));
+            }
+        }
+        if workspace != "pruef" || ids.is_empty() {
+            return vec![];
+        }
+        let item = |level: u8, kind: MenuKind| MenuItem { level, kind };
+        if ids.contains(&99) {
+            return (0..1000u32)
+                .map(|i| {
+                    let level = (i % 6) as u8;
+                    item(level, MenuKind::Command("fl-zeichnen".into()))
+                })
+                .collect();
+        }
+        vec![
+            item(0, MenuKind::Command("fl-zeichnen".into())),
+            item(0, MenuKind::Separator),
+            item(0, MenuKind::Submenu("menue-ebene".into())),
+            item(1, MenuKind::Command("kontext".into())),
+        ]
     }
+
+    // Vertrag 0.4: Platzhalter bis zu ihrer Task.
 
     fn tooltip(_workspace: String, _id: u64) -> Option<String> {
         None
