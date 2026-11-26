@@ -505,16 +505,20 @@ impl CenterOfMassDialog {
                     }
                 },
                 |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(can_apply, egui::Button::new(tr!("analysis-ok")))
-                            .clicked()
-                        {
-                            ok = true;
-                        }
-                        if ui.button(tr!("common-cancel")).clicked() {
-                            cancel = true;
-                        }
+                    // Eigene Zeile: sonst belegt die Rechts-nach-links-Anordnung die ganze freie Höhe,
+                    // der Dialog stünde riesig da und der Inhalt darüber rollte in einem schmalen Streifen.
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(can_apply, egui::Button::new(tr!("analysis-ok")))
+                                .clicked()
+                            {
+                                ok = true;
+                            }
+                            if ui.button(tr!("common-cancel")).clicked() {
+                                cancel = true;
+                            }
+                        });
                     });
                 },
             );

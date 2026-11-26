@@ -417,6 +417,27 @@ fn right_click_on_body_opens_properties() {
 }
 
 #[test]
+fn window_is_as_tall_as_its_content() {
+    // Handtest 2026-11-26: Die Fußzeile mit OK lag weit unter dem Inhalt, das Fenster war fast
+    // bildschirmhoch und die aufgeklappte Trägheit rollte in einem schmalen Streifen.
+    let mut a = App::block("planora-eig-hoehe");
+    a.open_for(&[0]);
+    let f = a.computed();
+    let last = f.at(&tr("properties-principal"));
+    let ok = f.at(&tr("properties-ok"));
+    assert!(
+        ok.y - last.y < 80.0,
+        "OK direkt unter dem Inhalt: Hauptachsen {last:?}, OK {ok:?}"
+    );
+    // Aufgeklappt: alle neun Werte und OK darunter, nichts abgeschnitten.
+    a.unfold(&planora_i18n::tr!("properties-inertia-cm", unit = "g·mm²"));
+    let f = a.settle(2);
+    let izz = f.at("Izz");
+    let ok = f.at(&tr("properties-ok"));
+    assert!(izz.y < ok.y, "Izz {izz:?} über OK {ok:?}");
+}
+
+#[test]
 fn steel_block_shows_exact_values() {
     let mut a = App::block("planora-eig-quader");
     a.open_for(&[0]);

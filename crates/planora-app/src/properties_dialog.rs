@@ -553,13 +553,17 @@ impl PropertiesDialog {
                     }
                 },
                 |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(tr!("properties-ok")).clicked() {
-                            close = true;
-                        }
-                        if ui.button(tr!("properties-copy")).clicked() {
-                            ui.ctx().copy_text(sheet_text(&sheet));
-                        }
+                    // Eigene Zeile: sonst belegt die Rechts-nach-links-Anordnung die ganze freie Höhe,
+                    // der Dialog stünde riesig da und der Inhalt darüber rollte in einem schmalen Streifen.
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(tr!("properties-ok")).clicked() {
+                                close = true;
+                            }
+                            if ui.button(tr!("properties-copy")).clicked() {
+                                ui.ctx().copy_text(sheet_text(&sheet));
+                            }
+                        });
                     });
                 },
             );
