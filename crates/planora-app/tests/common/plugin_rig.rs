@@ -71,12 +71,68 @@ pub fn rig_pakete(
     screen: Option<super::Screen>,
     config: Config,
 ) -> Rig {
+    rig_angepasst(name, pakete, screen, config, &|_| {})
+}
+
+/// Die App mit `test-faelle`, dessen Manifest `model-read` verlangt; mit `erlaubt` ist es
+/// dauerhaft erlaubt, sonst noch nicht beantwortet (das Recht gilt dann nicht).
+pub fn rig_modellrecht(erlaubt: bool) -> Rig {
+    const ID: &str = "planora.test-faelle";
+    let mut config = Config::default();
+    if erlaubt {
+        config.plugins.insert(
+            ID.to_string(),
+            planora_project::config::PluginConfig {
+                enabled: true,
+                rights: std::collections::BTreeMap::from([(
+                    "model-read".to_string(),
+                    "allowed".to_string(),
+                )]),
+                author: Some("Dennis Guse".to_string()),
+                net_hosts: Vec::new(),
+                source: Some("file".to_string()),
+                folder: None,
+                folder_write: false,
+            },
+        );
+    }
+    rig_angepasst(
+        if erlaubt {
+            "rig-recht"
+        } else {
+            "rig-ohne-recht"
+        },
+        &["test-faelle"],
+        None,
+        config,
+        &|p| {
+            let toml = p.user.join(ID).join("plugin.toml");
+            let text = std::fs::read_to_string(&toml).unwrap();
+            std::fs::write(
+                &toml,
+                text.replace("rights = [\"net\"]", "rights = [\"net\", \"model-read\"]"),
+            )
+            .unwrap();
+        },
+    )
+}
+
+/// Wie [`rig_pakete`]; `tweak` ändert die installierten Pakete vor dem Start.
+pub fn rig_angepasst(
+    name: &str,
+    pakete: &[&str],
+    screen: Option<super::Screen>,
+    config: Config,
+    tweak: &dyn Fn(&Places),
+) -> Rig {
     planora_i18n::set_global(planora_i18n::german());
     let root = super::temp_root(&format!("planora-plugws-{name}"));
     let mut ws = Workspace::new(Some(Library::open(&root.join("projekte")).unwrap()), config);
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     ws.config_path = root.join("cfg").join("config.json");
-    ws.plugins = Plugins::new(orte(&root.join("plugins"), pakete), &ws.config);
+    let orte = orte(&root.join("plugins"), pakete);
+    tweak(&orte);
+    ws.plugins = Plugins::new(orte, &ws.config);
     ws.plugins.host.set_language("de");
     let ctx = screen
         .as_ref()

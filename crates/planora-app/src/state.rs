@@ -395,6 +395,12 @@ pub struct AppState {
     /// Klicks, Augen und Befehle auf Plug-in-Knoten (Auswählen, Sichtbarkeit, Befehl); der
     /// Arbeitsbereich gibt sie je Bild an die Plug-ins ([`crate::plugin_tree::deliver`]).
     pub plugin_tree_events: Vec<crate::plugin_tree::TreeRequest>,
+    /// Befehle der Plug-ins am Platz `tree.body` für das Kontextmenü eines Körpers (je Bild
+    /// aufgefrischt, [`crate::plugin_places::refresh`]).
+    pub plugin_body_commands: Vec<crate::plugin_places::BodyEntry>,
+    /// Gewählte Körper-Befehle; der Arbeitsbereich ruft sie je Bild auf
+    /// ([`crate::plugin_places::deliver`]).
+    pub plugin_body_requests: Vec<crate::plugin_places::BodyRequest>,
     /// Aufgeklappte Zweige der Plug-in-Bäume (Schlüssel `PluginTreeNode::fold`); Zweige mit
     /// Kindern starten zugeklappt. Ausnahme: die Wurzel eines Plug-ins (siehe
     /// `plugin_tree_closed`). Ansicht, nicht Dokument.
@@ -1035,6 +1041,8 @@ impl AppState {
             plugin_nodes: Vec::new(),
             plugin_data_request: None,
             plugin_tree_events: Vec::new(),
+            plugin_body_commands: Vec::new(),
+            plugin_body_requests: Vec::new(),
             plugin_tree_open: std::collections::BTreeSet::new(),
             plugin_tree_closed: std::collections::BTreeSet::new(),
             plugin_message: None,

@@ -33,6 +33,7 @@ use crate::workarea_switcher::Choice;
 use crate::{browser, history_bar, icons, logo, properties, tabs, theme, versions_panel, viewport};
 use planora_i18n::tr;
 use planora_kernel::BoolOp;
+use planora_plugin_host::command_places::CommandPlace;
 
 /// Breite, bis zu der die Tab-Leiste nicht umbricht (sie rollt waagerecht statt dessen).
 const TABS_UNWRAPPED: f32 = 100_000.0;
@@ -1188,6 +1189,9 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     let blend_blocked = app.ws.active_tab().state.blend_blocked();
     let mut command = None;
     let mut create_sketch = false;
+    // Befehle der Plug-ins in der Leiste: gesperrt wie das Feld und bei gesperrtem Dokument.
+    let plugin_enabled = lock.is_none() && crate::plugin_places::lock(&app.ws).is_none();
+    let mut plugin_pick: Option<(String, String)> = None;
     let mut seen: Vec<(String, egui::Rect)> = Vec::new();
     let mut chips_end = 0.0;
     field(ctx, bottom_id(), rects.bottom.min, frame, |ui| {
@@ -1275,6 +1279,16 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                     }
                     for (i, (label, source, cmd, own, action)) in items.into_iter().enumerate() {
                         if i == CreateKind::ALL.len() {
+                            // Plug-in-Knöpfe `toolbar.create` hinter den Erstellen-Knöpfen.
+                            let picked = crate::plugin_places::toolbar_entries(
+                                ui,
+                                &app.ws,
+                                CommandPlace::ToolbarCreate,
+                                plugin_enabled,
+                                dark,
+                                &mut seen,
+                            );
+                            plugin_pick = picked.or(plugin_pick.take());
                             ui.separator();
                         }
                         let reason = lock.clone().or(own);
@@ -1297,6 +1311,16 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                         }
                         seen.push((label.to_owned(), r.rect));
                     }
+                    // Plug-in-Knöpfe `toolbar.modify` hinter Verrunden/Fase.
+                    let picked = crate::plugin_places::toolbar_entries(
+                        ui,
+                        &app.ws,
+                        CommandPlace::ToolbarModify,
+                        plugin_enabled,
+                        dark,
+                        &mut seen,
+                    );
+                    plugin_pick = picked.or(plugin_pick.take());
                 });
             });
         remember_width(ui, bottom_min_key(), chips_end + margin);
@@ -1311,6 +1335,9 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     }
     if create_sketch {
         crate::commands::run_action(&mut app.ws, Action::CreateSketch);
+    }
+    if let Some((plugin, command)) = plugin_pick {
+        crate::plugin_places::run(&mut app.ws, &plugin, &command);
     }
 }
 

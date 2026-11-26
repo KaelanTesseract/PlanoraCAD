@@ -500,6 +500,8 @@ pub fn sync(ws: &mut Workspace) {
     }
     crate::plugin_tree::deliver(ws);
     crate::plugin_tree::refresh(ws);
+    crate::plugin_places::deliver(ws);
+    crate::plugin_places::refresh(ws);
     take_removal_request(ws);
 }
 

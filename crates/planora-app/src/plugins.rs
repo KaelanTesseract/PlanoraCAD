@@ -41,6 +41,7 @@ use crate::state::{ModelPick, ModelPicked, OtherModes};
 use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
+use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
@@ -1448,7 +1449,13 @@ impl Plugins {
         }
         // (Name, Plug-in) → (Befehl, Beschriftung).
         let mut groups: BTreeMap<(String, String), Vec<AddinCommand>> = BTreeMap::new();
-        for c in self.host.commands() {
+        // Nur Befehle, die an `menu.addins` stehen; die anderen Plätze haben ihre eigenen Menüs.
+        for c in self
+            .host
+            .commands()
+            .into_iter()
+            .filter(|c| c.places.contains(&CommandPlace::MenuAddins))
+        {
             groups
                 .entry((self.plugin_name(&c.plugin), c.plugin))
                 .or_default()

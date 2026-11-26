@@ -42,6 +42,7 @@ use crate::{
 };
 use planora_i18n::tr;
 use planora_kernel::BoolOp;
+use planora_plugin_host::command_places::CommandPlace;
 use planora_project::config::WindowState;
 use planora_render::ViewFace;
 use planora_render::gpu::GpuScene;
@@ -2282,6 +2283,13 @@ pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, Action::InsertCanvas);
         ui.close();
     }
+    // Befehle der Plug-ins an `menu.insert`, gesperrt wie die Plug-in-Befehle überhaupt.
+    let enabled = crate::plugin_places::lock(ws).is_none();
+    if let Some((plugin, command)) =
+        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuInsert, enabled)
+    {
+        crate::plugin_places::run(ws, &plugin, &command);
+    }
 }
 
 /// Menüeintrag (gesperrt, wenn nicht `enabled`) mit sichtbarem Tastaturfokus: die Einträge haben
@@ -2773,6 +2781,14 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::CenterOfMass);
         ui.close();
     }
+    // Befehle der Plug-ins an `menu.inspect` (auch die mit `toolbar.inspect`: die Leiste hat
+    // keine Gruppe „Prüfen“); in der Zeichnung gesperrt wie „Messen“.
+    let enabled = !drawing && crate::plugin_places::lock(ws).is_none();
+    if let Some((plugin, command)) =
+        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuInspect, enabled)
+    {
+        crate::plugin_places::run(ws, &plugin, &command);
+    }
 }
 
 /// Menü „Konstruieren“ (Skizzen 6): die fünf Konstruktionsebenen wie in Fusion, mit ihren
@@ -2817,6 +2833,13 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             run_create(ws, *kind);
             ui.close();
         }
+    }
+    // Befehle der Plug-ins an `menu.create` am Ende des Menüs.
+    let enabled = crate::plugin_places::lock(ws).is_none();
+    if let Some((plugin, command)) =
+        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuCreate, enabled)
+    {
+        crate::plugin_places::run(ws, &plugin, &command);
     }
 }
 

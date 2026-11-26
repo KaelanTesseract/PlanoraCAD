@@ -1167,7 +1167,7 @@ impl Guest for Faelle {
     // Vertrag 0.4.
 
     fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
-        if id == "kontext" {
+        if id == "kontext" || id == "platz-koerper" {
             // Meldet, womit der Befehl aufgerufen wurde (Arbeitsbereich und Ziel).
             ui::message(
                 Level::Info,
