@@ -697,7 +697,7 @@ impl ui::Host for State {
         self.host.choose_file(mode, filters, &suggested)
     }
 
-    // Statuszeile und Fortschritt (0.4): bis zu ihrer Umsetzung ohne Wirkung.
+    // Statuszeile und Fortschritt (0.4): Platzhalter bis Task 8, ohne Wirkung.
     fn status(&mut self, _s: Status) {}
 
     fn progress(&mut self, _key: String, _label_key: String, _fraction: Option<f32>) {}
@@ -705,14 +705,14 @@ impl ui::Host for State {
     fn progress_done(&mut self, _key: String) {}
 }
 
-// Einstellungen (0.4): bis zu ihrer Umsetzung ohne gespeicherte Werte.
+// Einstellungen (0.4): Platzhalter bis Task 9, ohne gespeicherte Werte.
 impl settings::Host for State {
     fn get(&mut self, _key: String) -> Option<String> {
         None
     }
 }
 
-// Zwischenablage (0.4): bis zu ihrer Umsetzung nicht verfügbar.
+// Zwischenablage (0.4): Platzhalter bis Task 10, nicht verfügbar.
 impl clipboard::Host for State {
     fn write_text(&mut self, _text: String) -> Result<(), String> {
         Err(unavailable())
@@ -2092,14 +2092,15 @@ impl Instance {
 
     // Neu in 0.4. 0.2 und 0.3 bekommen nichts Neues: ohne Aufruf des Plug-ins `Ok` bzw. leer
     // (`run_command_in` führt dort `run-command` aus). Bei 0.4 sind es bis zur Umsetzung in ihrer
-    // Task Platzhalter ohne Aufruf des Plug-ins.
+    // Task Platzhalter (`run_command_in` führt bis Task 4 ebenfalls `run-command` aus).
 
     /// Führt einen Befehl mit Arbeitsbereich und Ziel aus (Frist: Befehl). Bei 0.2 und 0.3 über
     /// `run-command(id)` ohne den Kontext.
     pub fn run_command_in(&mut self, id: &str, _ctx: &CommandContext) -> Result<(), PluginError> {
         match self.welt {
             Welt::V2(_) | Welt::V3(_) => self.run_command(id),
-            Welt::V4(_) => Ok(()),
+            // Platzhalter bis Task 4 (dann `run-command-in` mit dem Kontext).
+            Welt::V4(_) => self.run_command(id),
         }
     }
 
@@ -2111,40 +2112,47 @@ impl Instance {
         _at: (f64, f64),
         _ids: &[u64],
     ) -> Result<Vec<MenuItem>, PluginError> {
+        // Platzhalter bis Task 6 (auch bei 0.4 ohne Aufruf des Plug-ins).
         Ok(Vec::new())
     }
 
     /// Holt den Tooltip eines Elements der Zeichenfläche (Frist: Oberfläche). Bei 0.2 und 0.3
     /// keiner.
     pub fn tooltip(&mut self, _workspace: &str, _id: u64) -> Result<Option<String>, PluginError> {
+        // Platzhalter bis Task 7 (auch bei 0.4 ohne Aufruf des Plug-ins).
         Ok(None)
     }
 
     /// Meldet geänderte Einstellungen (Frist: Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
     pub fn on_settings(&mut self, _changed: &[String]) -> Result<(), PluginError> {
+        // Platzhalter bis Task 9 (auch bei 0.4 ohne Aufruf des Plug-ins).
         Ok(())
     }
 
     /// Meldet eine geänderte Umgebung (Design, Einheit, Dezimalzeichen, Sprache; Frist:
     /// Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
     pub fn on_environment(&mut self, _e: &Environment) -> Result<(), PluginError> {
+        // Platzhalter bis Task 11 (auch bei 0.4 ohne Aufruf des Plug-ins).
         Ok(())
     }
 
     /// Fügt Text aus der Zwischenablage in `t` ein (Frist: Oberfläche). Bei 0.2 und 0.3 ohne
     /// Wirkung.
     pub fn on_paste(&mut self, _t: &ClipTarget, _text: &str) -> Result<(), PluginError> {
+        // Platzhalter bis Task 10 (auch bei 0.4 ohne Aufruf des Plug-ins).
         Ok(())
     }
 
     /// Kopiert aus `t` in die Zwischenablage (Frist: Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
     pub fn on_copy(&mut self, _t: &ClipTarget) -> Result<(), PluginError> {
+        // Platzhalter bis Task 10 (auch bei 0.4 ohne Aufruf des Plug-ins).
         Ok(())
     }
 
     /// Schneidet aus `t` in die Zwischenablage aus (Frist: Oberfläche). Bei 0.2 und 0.3 ohne
     /// Wirkung.
     pub fn on_cut(&mut self, _t: &ClipTarget) -> Result<(), PluginError> {
+        // Platzhalter bis Task 10 (auch bei 0.4 ohne Aufruf des Plug-ins).
         Ok(())
     }
 

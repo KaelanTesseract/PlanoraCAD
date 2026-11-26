@@ -340,8 +340,17 @@ fn hallo_0_2_full_roundtrip() {
 
 #[test]
 fn faelle_0_4_loads() {
-    let (i, _) = starten("test-faelle", &Engine::new().unwrap());
+    let (mut i, _) = starten("test-faelle", &Engine::new().unwrap());
     assert_eq!(i.api(), ApiVersion::V0_4);
+    // Bis Task 4 läuft ein 0.4-Befehl über `run-command`: der Fehler des Plug-ins kommt an.
+    let ctx = CommandContext {
+        workspace: None,
+        target: None,
+    };
+    assert_eq!(
+        i.run_command_in("fehler", &ctx),
+        Err(PluginError::Plugin("absichtlich".into()))
+    );
 }
 
 #[test]
@@ -362,12 +371,14 @@ fn flaeche_0_3_frozen_still_runs() {
 
 #[test]
 fn old_worlds_get_nothing_new() {
-    let (mut i, _) = starten("beispiel-hallo", &Engine::new().unwrap());
+    let (mut i, host) = starten("beispiel-hallo", &Engine::new().unwrap());
     let ctx = CommandContext {
         workspace: Some("x".into()),
         target: Some(3),
     };
     assert!(i.run_command_in("hallo", &ctx).is_ok()); // 0.2: über run-command
+    // Der Befehl lief wirklich: `hallo` öffnet seinen Dialog.
+    assert_eq!(host.0.lock().unwrap().dialoge.len(), 1);
     assert_eq!(i.on_settings(&["a".into()]), Ok(()));
     assert!(i.tree().unwrap().iter().all(|n| n.tooltip.is_none()));
 }
