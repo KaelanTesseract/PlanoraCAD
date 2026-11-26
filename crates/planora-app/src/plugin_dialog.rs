@@ -53,6 +53,8 @@ pub struct DialogEnv<'a> {
     pub model_read: bool,
     /// Ist im aktiven Tab eine Skizze offen? Dann ist „Im Modell wählen“ gesperrt.
     pub sketch_open: bool,
+    /// Verzeichnis des Pakets des Plug-ins (Quelle der Bilder in Vorschauen).
+    pub package_dir: Option<&'a std::path::PathBuf>,
 }
 
 /// Ein offener Dialog eines Plug-ins mit den Werten seiner Felder.
@@ -504,7 +506,7 @@ fn field(
     match (values.get_mut(id), &f.kind) {
         (None, FieldKind::Preview((height, _))) => {
             match previews.get_mut(id) {
-                Some(p) => preview::show(ui, *height as f32, p),
+                Some(p) => preview::show(ui, *height as f32, p, env.package_dir),
                 None => {
                     ui.label("");
                 }

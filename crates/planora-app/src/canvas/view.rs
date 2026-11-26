@@ -97,7 +97,11 @@ fn belongs(
 }
 
 /// Löst einen Pfad im Paket zu einer Textur auf.
-fn image_of(ctx: &egui::Context, dir: Option<&PathBuf>, path: &str) -> Option<egui::TextureHandle> {
+pub(crate) fn image_of(
+    ctx: &egui::Context,
+    dir: Option<&PathBuf>,
+    path: &str,
+) -> Option<egui::TextureHandle> {
     let file = crate::plugin_tree::package_image(dir?, path)?;
     crate::plugin_tree::icon_texture(ctx, &file)
 }

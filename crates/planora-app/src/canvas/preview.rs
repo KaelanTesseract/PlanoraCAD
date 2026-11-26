@@ -7,10 +7,12 @@
 
 use super::mesh::{self, LayerCache};
 use super::store::CanvasStore;
+use super::view;
 use super::xform::{CanvasXform, DEFAULT_PX_PER_MM};
 use egui::{Sense, Stroke, StrokeKind, Ui, vec2};
 use planora_plugin_api::draw;
 use planora_plugin_host::MAX_PREVIEW_ELEMENTS;
+use std::path::PathBuf;
 use std::time::Instant;
 
 /// Name der einen Ebene in der kleinen Welt.
@@ -52,7 +54,7 @@ impl PreviewCache {
 
 /// Zeichnet die Vorschau, `height` Punkte hoch und so breit wie der Platz. Passt die Ansicht
 /// ein; reagiert auf nichts.
-pub fn show(ui: &mut Ui, height: f32, p: &mut PreviewCache) {
+pub fn show(ui: &mut Ui, height: f32, p: &mut PreviewCache, package_dir: Option<&PathBuf>) {
     let size = vec2(ui.available_width().max(40.0), height.max(1.0));
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(rect) {
@@ -77,5 +79,8 @@ pub fn show(ui: &mut Ui, height: f32, p: &mut PreviewCache) {
     if let Some(wait) = p.cache.pending() {
         ui.ctx().request_repaint_after(wait);
     }
-    mesh::paint(&painter, &p.cache, &p.store, &x, rect, &|_| None);
+    let ctx = ui.ctx().clone();
+    mesh::paint(&painter, &p.cache, &p.store, &x, rect, &|path| {
+        view::image_of(&ctx, package_dir, path)
+    });
 }

@@ -113,6 +113,7 @@ fn dialog_bild(
         scope: &scope,
         model_read: false,
         sketch_open: false,
+        package_dir: None,
     };
     bild_mit(ctx, d, events, &env)
 }
@@ -511,6 +512,7 @@ fn number_with_unit_and_formula() {
                 scope: &scope,
                 model_read: false,
                 sketch_open: false,
+                package_dir: None,
             };
             let mut d = dialog_mit(vec![feld(
                 "breite",
@@ -886,6 +888,7 @@ fn pick_sketch_returns_id() {
             scope: &scope,
             model_read: true,
             sketch_open: false,
+            package_dir: None,
         };
         let mut d = skizzen_feld();
         bild_mit(&ctx, &mut d, vec![], &env);
@@ -1295,6 +1298,7 @@ fn pick_disabled_while_sketch_open() {
             scope: &scope,
             model_read: true,
             sketch_open: true,
+            package_dir: None,
         };
         let mut d = skizzen_feld();
         bild_mit(&ctx, &mut d, vec![], &env);
@@ -1383,6 +1387,7 @@ fn pick_toggle_survives_two_runs_per_frame() {
             scope: &scope,
             model_read: true,
             sketch_open: false,
+            package_dir: None,
         };
         let mut d = skizzen_feld();
         let rect = Rect::from_min_size(Pos2::new(100.0, 100.0), vec2(400.0, 200.0));
@@ -1520,4 +1525,117 @@ fn preview_follows_dialog_replace() {
     let p = ws.plugins.dialogs[0].preview("vorschau").unwrap();
     assert_eq!(p.store.len(), 2);
     assert_eq!(p.builds, 2);
+}
+
+/// Dasselbe Ersetzen über den echten Weg: Das Plug-in öffnet den Dialog mit gleicher id noch
+/// einmal (`HostEvent::OpenDialog` → `reopen`). Gleiche Bytes ändern nichts, neue bauen neu.
+#[test]
+fn preview_follows_plugin_reopen() {
+    let (mut ws, ctx) = arbeitsbereich("vorschau-host", &["test-faelle"]);
+    ws.plugins.host.run_command(FAELLE, "bausteine");
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    let stand = |ws: &Workspace| {
+        let p = ws.plugins.dialogs[0].preview("vorschau").unwrap();
+        (p.store.len(), p.builds, p.revision)
+    };
+    assert_eq!(stand(&ws), (4, 1, 1));
+    // Gleiche Bytes: nichts neu.
+    ws.plugins.host.run_command(FAELLE, "vorschau-gleich");
+    for _ in 0..20 {
+        bild(&mut ws, &ctx, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(ws.plugins.dialogs.len(), 1);
+    assert_eq!(stand(&ws), (4, 1, 1));
+    // Andere Bytes: neu gebaut, genau einmal.
+    ws.plugins.host.run_command(FAELLE, "vorschau-zwei");
+    let start = Instant::now();
+    while stand(&ws).0 != 2 {
+        bild(&mut ws, &ctx, vec![]);
+        assert!(start.elapsed() < Duration::from_secs(30), "kein Ersetzen");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(stand(&ws), (2, 2, 2));
+}
+
+fn png_bytes() -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, 4, 4);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        let mut w = e.write_header().unwrap();
+        w.write_image_data(&[255u8; 64]).unwrap();
+    }
+    out
+}
+
+/// Ob ein Bild mit einer geladenen Textur (nicht der Schrift) gezeichnet wurde.
+fn textur_gezeichnet(shapes: &[egui::epaint::ClippedShape]) -> bool {
+    fn hat(s: &egui::Shape) -> bool {
+        match s {
+            egui::Shape::Mesh(m) => m.texture_id != egui::TextureId::Managed(0),
+            egui::Shape::Vec(v) => v.iter().any(hat),
+            _ => false,
+        }
+    }
+    shapes.iter().any(|c| hat(&c.shape))
+}
+
+/// Ein Bild aus dem Paket in der Vorschau wird gezeichnet; ohne Paketordner nicht.
+#[test]
+fn preview_draws_package_images() {
+    use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units, Writer};
+    let dir = common::temp_root("vorschau-bild");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("bild.png"), png_bytes()).unwrap();
+    let bild_el = Element {
+        id: 0,
+        style: Style {
+            color: Color::Role(ColorRole::Foreground),
+            width: 1.0,
+            width_units: Units::Screen,
+            dashed: false,
+            fill: None,
+        },
+        geometry: Geometry::Image {
+            path: "bild.png".into(),
+            min: [0.0, 0.0],
+            size: [10.0, 10.0],
+        },
+    };
+    let bytes = Writer::from(&[bild_el]).finish();
+    let feld = Field {
+        id: "v".into(),
+        label_key: "k".into(),
+        kind: FieldKind::Preview((120, bytes)),
+    };
+    let scope = ParamScope::default();
+    let lauf = |paket: Option<&PathBuf>| {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![feld.clone()]);
+        let env = DialogEnv {
+            scope: &scope,
+            model_read: false,
+            sketch_open: false,
+            package_dir: paket,
+        };
+        let raw = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let mut gezeichnet = false;
+        for _ in 0..3 {
+            let out = ctx.run_ui(raw(), |ui| {
+                plugin_dialog::show(ui.ctx(), &mut d, &probe_texte, &env);
+            });
+            gezeichnet |= textur_gezeichnet(&out.shapes);
+            out.drop_without_applying_deltas();
+        }
+        gezeichnet
+    };
+    assert!(lauf(Some(&dir)), "Bild fehlt");
+    assert!(!lauf(None), "ohne Paket kein Bild");
 }

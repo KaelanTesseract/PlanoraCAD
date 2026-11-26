@@ -1225,10 +1225,12 @@ impl Plugins {
             let host = &self.host;
             let plugin = d.plugin.clone();
             let texts = |key: &str| host.text(&plugin, &language, key);
+            let dir = crate::plugin_tree::package_dir(host, &plugin);
             let env = plugin_dialog::DialogEnv {
                 scope: &self.dialog_scope,
                 model_read: host.allowed_now(&plugin, Right::ModelRead),
                 sketch_open: self.sketch_open,
+                package_dir: dir.as_ref(),
             };
             if let Some(ev) = plugin_dialog::show(ctx, d, &texts, &env) {
                 events.push((d.plugin.clone(), d.spec.id.clone(), ev));

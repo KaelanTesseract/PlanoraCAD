@@ -31,7 +31,7 @@ use planora::plugin::types::{
 };
 use planora::plugin::{canvas, document, files, folder, model, net, rights, ui};
 use planora_plugin_api::draw::{
-    Color, ColorRole, Element, Geometry, Style, Units, Writer, write_ids,
+    Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
 };
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -39,7 +39,7 @@ use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 41] = [
+const BEFEHLE: [&str; 43] = [
     "endlos",
     "speicher",
     "panik",
@@ -67,6 +67,8 @@ const BEFEHLE: [&str; 41] = [
     "baum-plus",
     "baum-gross",
     "bausteine",
+    "vorschau-zwei",
+    "vorschau-gleich",
     "speichern",
     "griff-eins",
     "ordner-recht",
@@ -781,7 +783,19 @@ impl Guest for Faelle {
                     Err(e) => Err(format!("socket: {e}")),
                 }
             }
-            "bausteine" => ui::open_dialog(&bausteine()),
+            "bausteine" | "vorschau-gleich" => ui::open_dialog(&bausteine()),
+            // Derselbe Dialog noch einmal, die Vorschau mit nur zwei Linien.
+            "vorschau-zwei" => {
+                let mut d = bausteine();
+                for f in &mut d.fields {
+                    if let FieldKind::Preview((_, b)) = &mut f.kind {
+                        let mut els = read_elements(b, 100).unwrap_or_default();
+                        els.truncate(2);
+                        *b = bytes(&els);
+                    }
+                }
+                ui::open_dialog(&d)
+            }
             "langsam-dialog" => ui::open_dialog(&Dialog {
                 id: "langsam".into(),
                 title_key: "langsam-titel".into(),
