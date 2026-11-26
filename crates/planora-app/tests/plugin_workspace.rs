@@ -621,18 +621,23 @@ fn switcher_item_gets_the_package_icon() {
     std::fs::create_dir_all(dir.join("icons")).unwrap();
     std::fs::write(dir.join("icons").join("pruef.png"), &bytes).unwrap();
     // Auflösung: Schlüssel mit und ohne Endung; fremde Pfade nicht.
-    let found = planora_app::plugin_tree::package_image(&dir, "icons/pruef.png").unwrap();
-    assert!(planora_app::plugin_tree::package_image(&dir, "icons/../x").is_none());
+    let icons = dir.join("icons");
+    let sym = |key: &str| planora_app::plugin_icons::IconRef {
+        dir: icons.clone(),
+        key: key.into(),
+    };
+    assert!(planora_app::plugin_icons::resolve(&sym("pruef.png"), false, 1.0).is_some());
+    assert!(planora_app::plugin_icons::resolve(&sym("../x"), false, 1.0).is_none());
     let space = workarea_switcher::Space {
         ws: w(),
         label: "Prüfen".into(),
-        icon: Some(found),
+        icon: Some(sym("pruef")),
     };
     let r = rig("symbol2");
     let items = workarea_switcher::items(&r.ws().active_tab().state, &[space]);
     let item = items.last().unwrap();
-    let path = item.icon.as_ref().expect("Symbol im Eintrag");
-    assert!(planora_app::plugin_tree::icon_texture(&egui::Context::default(), path).is_some());
+    let icon = item.icon.as_ref().expect("Symbol im Eintrag");
+    assert!(planora_app::plugin_icons::texture(&egui::Context::default(), icon, false).is_some());
     assert!(items[0].icon.is_none() && items[1].icon.is_none());
 }
 

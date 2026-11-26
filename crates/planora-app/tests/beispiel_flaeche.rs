@@ -294,8 +294,8 @@ fn two_workspaces_in_switcher() {
     let spaces = plugin_canvas::switcher_spaces(&ws);
     assert_eq!(spaces.len(), 2);
     for s in &spaces {
-        let path = s.icon.as_ref().expect("Symbol aus dem Paket");
-        assert!(planora_app::plugin_tree::icon_texture(&ctx, path).is_some());
+        let icon = s.icon.as_ref().expect("Symbol aus dem Paket");
+        assert!(planora_app::plugin_icons::texture(&ctx, icon, false).is_some());
     }
 }
 

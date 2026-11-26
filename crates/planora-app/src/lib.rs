@@ -72,6 +72,7 @@ pub mod plugin_catalog;
 pub mod plugin_dialog;
 pub mod plugin_document;
 pub mod plugin_files;
+pub mod plugin_icons;
 pub mod plugin_model;
 pub mod plugin_prompts;
 pub mod plugin_repo;

@@ -15,6 +15,7 @@ use crate::drawing_state::WorkArea;
 use crate::plugin_document::{
     NodeCommand, PluginTreeNode, installed_entry, publish, removable, tree_nodes,
 };
+use crate::plugin_icons::IconRef;
 use crate::workspace::Workspace;
 use planora_plugin_host::runtime::{TreeEvent, TreeNode};
 use planora_plugin_host::{EntryState, PluginHost};
@@ -37,7 +38,7 @@ pub struct TreeRequest {
 #[derive(Debug)]
 struct Fetched {
     nodes: Vec<TreeNode>,
-    icons: Vec<Option<PathBuf>>,
+    icons: Vec<Option<IconRef>>,
 }
 
 /// Wovon der fertige Knotenbaum eines Tabs abhängt: wenn das gleich bleibt, wird er nicht neu
@@ -360,22 +361,13 @@ fn fold_key(plugin: &str, node: &str) -> u64 {
     h.finish()
 }
 
-/// Löst die Symbolschlüssel der Knoten zu Dateien im Paket des Plug-ins (`icons/`) auf; ohne
-/// Datei gilt das Vorgabesymbol. Kein Netz.
-fn resolve_icons(host: &PluginHost, id: &str, nodes: &[TreeNode]) -> Vec<Option<PathBuf>> {
-    let dir = installed_entry(host, id)
-        .and_then(|e| e.active.and_then(|a| e.found.get(a)))
-        .map(|f| f.dir.join("icons"));
-    let mut seen: BTreeMap<&str, Option<PathBuf>> = BTreeMap::new();
+/// Löst die Symbolschlüssel der Knoten zu Symbolen im Paket des Plug-ins (`icons/`) auf; welche
+/// Datei gilt (hell/dunkel, 1×/2×), entscheidet erst das Zeichnen. Ohne Datei gilt das
+/// Vorgabesymbol. Kein Netz.
+fn resolve_icons(host: &PluginHost, id: &str, nodes: &[TreeNode]) -> Vec<Option<IconRef>> {
     nodes
         .iter()
-        .map(|n| {
-            let key = n.icon.as_deref()?;
-            let dir = dir.as_ref()?;
-            seen.entry(key)
-                .or_insert_with(|| icon_file(dir, key))
-                .clone()
-        })
+        .map(|n| crate::plugin_icons::icon_ref(host, id, n.icon.as_deref()?))
         .collect()
 }
 
@@ -403,24 +395,8 @@ pub fn package_image(dir: &Path, rel: &str) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
-/// Die Symboldatei zum Schlüssel `key` in `dir` (mit oder ohne `.png`); Schlüssel mit Pfadteilen
-/// werden abgelehnt.
-fn icon_file(dir: &Path, key: &str) -> Option<PathBuf> {
-    let plain = !key.is_empty()
-        && key.len() <= 256
-        && !key.contains(['/', '\\', ':'])
-        && key != "."
-        && key != "..";
-    if !plain {
-        return None;
-    }
-    [key.to_string(), format!("{key}.png")]
-        .into_iter()
-        .map(|n| dir.join(n))
-        .find(|p| p.is_file())
-}
-
-/// Das Symbol der Datei `path` als Textur (PNG, höchstens 256 × 256 Pixel); gemerkt je Datei.
+/// Das Symbol der Datei `path` als Textur (PNG, höchstens 256 × 256 Pixel, `@2x`-Dateien 512 ×
+/// 512); gemerkt je Datei.
 /// Ohne lesbare Datei `None` (dann das Vorgabesymbol).
 pub fn icon_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
     // Mit Änderungszeit und Größe: wird die Datei ersetzt (Update des Plug-ins), lädt sie neu.
@@ -431,7 +407,7 @@ pub fn icon_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHan
     if let Some(t) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
         return t;
     }
-    let tex = load_png(path).map(|img| {
+    let tex = load_png(path, max_px(path)).map(|img| {
         ctx.load_texture(
             format!("plugin-icon:{}", path.display()),
             img,
@@ -442,8 +418,16 @@ pub fn icon_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHan
     tex
 }
 
-/// Liest ein PNG (Grenzen: 256 KiB Datei, 256 × 256 Pixel).
-fn load_png(path: &Path) -> Option<egui::ColorImage> {
+/// Die größte Kantenlänge eines Symbols: 512 für Dateien mit `@2x` im Namen, sonst 256.
+fn max_px(path: &Path) -> u32 {
+    let hi = path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().contains("@2x"));
+    if hi { 512 } else { 256 }
+}
+
+/// Liest ein PNG (Grenzen: 256 KiB Datei, `max_px` × `max_px` Pixel).
+fn load_png(path: &Path, max_px: u32) -> Option<egui::ColorImage> {
     let meta = std::fs::metadata(path).ok()?;
     if meta.len() > 256 * 1024 {
         return None;
@@ -453,7 +437,7 @@ fn load_png(path: &Path) -> Option<egui::ColorImage> {
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = dec.read_info().ok()?;
     let info = reader.info();
-    if info.width > 256 || info.height > 256 {
+    if info.width > max_px || info.height > max_px {
         return None;
     }
     let mut buf = vec![0; reader.output_buffer_size()?];
@@ -485,20 +469,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icon_keys_cannot_leave_the_icons_folder() {
-        let dir = std::env::temp_dir().join(format!("planora-icons-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("stern.png"), b"x").unwrap();
-        std::fs::write(dir.join("roh"), b"x").unwrap();
-        assert_eq!(icon_file(&dir, "stern"), Some(dir.join("stern.png")));
-        assert_eq!(icon_file(&dir, "roh"), Some(dir.join("roh")));
-        for bad in ["", "..", ".", "../stern", "a/b", r"a\b", "c:stern", "fehlt"] {
-            assert_eq!(icon_file(&dir, bad), None, "{bad}");
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn png_icon_loads_within_limits() {
         let dir = std::env::temp_dir().join(format!("planora-png-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -512,9 +482,9 @@ mod tests {
         }
         let ok = dir.join("ok.png");
         std::fs::write(&ok, &bytes).unwrap();
-        assert!(load_png(&ok).is_some());
+        assert!(load_png(&ok, 256).is_some());
         std::fs::write(dir.join("kaputt.png"), b"kein png").unwrap();
-        assert!(load_png(&dir.join("kaputt.png")).is_none());
+        assert!(load_png(&dir.join("kaputt.png"), 256).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

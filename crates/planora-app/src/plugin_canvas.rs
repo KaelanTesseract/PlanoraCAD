@@ -262,18 +262,16 @@ pub fn running_workspaces(ws: &Workspace) -> Vec<(WsRef, String)> {
 }
 
 /// Die Arbeitsbereiche der laufenden Plug-ins für den Umschalter, mit dem Symbol aus dem Paket
-/// (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`), wenn es eine Datei gibt.
+/// (`icons/<Schlüssel>`, Varianten für dunkel und hohe DPI wählt das Zeichnen), wenn es eines gibt.
 pub fn switcher_spaces(ws: &Workspace) -> Vec<crate::workarea_switcher::Space> {
     let host = &ws.plugins.host;
     host.workspaces()
         .into_iter()
         .map(|w| {
-            let icon = w.icon.as_deref().and_then(|key| {
-                let dir = crate::plugin_tree::package_dir(host, &w.plugin)?;
-                crate::plugin_tree::package_image(&dir, &format!("icons/{key}")).or_else(|| {
-                    crate::plugin_tree::package_image(&dir, &format!("icons/{key}.png"))
-                })
-            });
+            let icon = w
+                .icon
+                .as_deref()
+                .and_then(|key| crate::plugin_icons::icon_ref(host, &w.plugin, key));
             crate::workarea_switcher::Space {
                 ws: intern(&w.plugin, &w.id),
                 label: w.label,

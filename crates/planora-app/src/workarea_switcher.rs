@@ -10,10 +10,10 @@
 
 use crate::canvas::registry::WsRef;
 use crate::drawing_state::WorkArea;
+use crate::plugin_icons::IconRef;
 use crate::state::AppState;
 use crate::theme;
 use planora_i18n::tr;
-use std::path::PathBuf;
 
 /// Seitenlänge der Symbole.
 const ICON_PX: f32 = 16.0;
@@ -24,16 +24,16 @@ pub struct Space {
     pub ws: WsRef,
     /// Die Beschriftung in der eingestellten Sprache.
     pub label: String,
-    /// Die Symboldatei aus dem Paket des Plug-ins (schon aufgelöst), sonst keines.
-    pub icon: Option<PathBuf>,
+    /// Das Symbol aus dem Paket des Plug-ins; die Datei wählt [`show`] nach Design und Maßstab.
+    pub icon: Option<IconRef>,
 }
 
 /// Ein Eintrag der Liste.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub label: String,
-    /// Symboldatei des Eintrags (nur Plug-in-Arbeitsbereiche); die Textur lädt [`show`].
-    pub icon: Option<PathBuf>,
+    /// Symbol des Eintrags (nur Plug-in-Arbeitsbereiche); die Textur lädt [`show`].
+    pub icon: Option<IconRef>,
     /// Wohin der Eintrag führt; `None`: gesperrt (keine Zeichnung im Dokument).
     pub target: Option<WorkArea>,
     /// Das ist der Arbeitsbereich des Tabs.
@@ -115,10 +115,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[Space]) -> Option<C
     });
     let width = widest + 2.0 * ui.spacing().button_padding.x + ui.spacing().icon_width + ICON_PX;
     let ctx = ui.ctx().clone();
+    let dark = state.dark;
     let texture = |i: &Item| {
         i.icon
             .as_ref()
-            .and_then(|p| crate::plugin_tree::icon_texture(&ctx, p))
+            .and_then(|r| crate::plugin_icons::texture(&ctx, r, dark))
     };
     let image =
         |t: &egui::TextureHandle| egui::Image::new(t).fit_to_exact_size(egui::Vec2::splat(ICON_PX));

@@ -594,8 +594,9 @@ pub struct PluginTreeNode {
     pub depth: u16,
     /// Der Knoten hat Kinder (die folgenden Zeilen mit größerer Tiefe).
     pub has_children: bool,
-    /// Symboldatei aus dem Paket des Plug-ins (`icons/`), sonst das Vorgabesymbol.
-    pub icon: Option<std::path::PathBuf>,
+    /// Symbol aus dem Paket des Plug-ins (`icons/`; die Datei wählt das Zeichnen nach Design und
+    /// Maßstab), sonst das Vorgabesymbol.
+    pub icon: Option<crate::plugin_icons::IconRef>,
     /// Auge: `Some(sichtbar)`, sonst kein Auge.
     pub visible: Option<bool>,
     /// Befehle des Knotens, die das Plug-in angemeldet hat.

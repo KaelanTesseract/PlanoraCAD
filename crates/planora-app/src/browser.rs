@@ -2110,10 +2110,11 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
             0.0
         };
         let indent = f32::from(node.depth) * FOLDER_INDENT;
+        let dark = ui.visuals().dark_mode;
         let texture = node
             .icon
             .as_ref()
-            .and_then(|p| crate::plugin_tree::icon_texture(ui.ctx(), p));
+            .and_then(|i| crate::plugin_icons::texture(ui.ctx(), i, dark));
         let default_icon = if node.root { Icon::Folder } else { Icon::File };
         let resp = row_lead(
             ui,
