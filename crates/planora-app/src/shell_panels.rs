@@ -25,9 +25,11 @@ use egui::{Vec2, vec2};
 use crate::app::{self, CreateKind, PlanoraApp};
 use crate::detach::{self, DetachState, Head, Place, WindowEvent, WindowSpec};
 use crate::dialog::DockButton;
+use crate::drawing_state::WorkArea;
 use crate::keymap::{self, Action};
 use crate::shell::{self, RightTab, ShellMode, ShellRects};
 use crate::state::AppState;
+use crate::workarea_switcher::Choice;
 use crate::{browser, history_bar, icons, logo, properties, tabs, theme, versions_panel, viewport};
 use planora_i18n::tr;
 use planora_kernel::BoolOp;
@@ -848,8 +850,15 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
             }
         });
     });
-    if let Some(to) = switch {
-        crate::plugin_canvas::switch_area(&mut app.ws, to);
+    match switch {
+        Some(Choice::Area(WorkArea::Plugin(w)))
+            if crate::canvas::window::is_detached(&app.ws.active_tab().state, w) =>
+        {
+            crate::canvas::window::raise(ctx, w);
+        }
+        Some(Choice::Area(to)) => crate::plugin_canvas::switch_area(&mut app.ws, to),
+        Some(Choice::Detach(w)) => crate::canvas::window::detach(ctx, &mut app.ws, w),
+        None => {}
     }
 }
 
@@ -902,10 +911,22 @@ fn canvas_tool_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraA
     let tab = app.ws.active_tab();
     let (dark, enabled) = (tab.state.dark, !tab.read_only);
     let prompt = app.ws.prompt.is_some();
-    if let Some(command) =
-        crate::canvas::toolbar::field(ctx, rect, dark, &space, &cmds, enabled && !prompt)
-    {
-        crate::plugin_document::run_command(&mut app.ws, &plugin, &command);
+    let detachable = detach::can_detach(ctx);
+    match crate::canvas::toolbar::field(
+        ctx,
+        rect,
+        dark,
+        &space,
+        &cmds,
+        (enabled && !prompt, detachable),
+    ) {
+        Some(crate::canvas::toolbar::Pick::Command(command)) => {
+            crate::plugin_document::run_command(&mut app.ws, &plugin, &command);
+        }
+        Some(crate::canvas::toolbar::Pick::Detach) => {
+            crate::canvas::window::detach(ctx, &mut app.ws, w);
+        }
+        None => {}
     }
 }
 

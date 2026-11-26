@@ -26,7 +26,7 @@ use planora_plugin_host::canvas::{CanvasCall, CanvasMode};
 use planora_plugin_host::runtime::{
     CanvasEvent, ColorRole, LayerColor as HostColor, LayerInfo as HostLayer, ToolEnd,
 };
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Der gemeinsame Stand: der aktive Tab, die Speicher je (Tab, Arbeitsbereich) und der Hinweis am
@@ -97,14 +97,14 @@ impl CanvasShared {
         f(self.lock().stores.entry((tab, w)).or_default())
     }
 
-    /// Beendet die laufenden Werkzeuge im Tab `tab` (`tool = false`) und nennt ihre
-    /// Arbeitsbereiche (aufsteigend).
-    pub fn take_tools(&self, tab: u64) -> Vec<WsRef> {
+    /// Beendet die laufenden Werkzeuge der Arbeitsbereiche im Tab `tab`, für die `which` gilt
+    /// (`tool = false`), und nennt ihre Arbeitsbereiche (aufsteigend).
+    pub fn take_tools(&self, tab: u64, which: impl Fn(WsRef) -> bool) -> Vec<WsRef> {
         let mut b = self.lock();
         let mut out: Vec<WsRef> = b
             .stores
             .iter_mut()
-            .filter(|((t, _), s)| *t == tab && s.tool)
+            .filter(|((t, w), s)| *t == tab && s.tool && which(*w))
             .map(|((_, w), s)| {
                 s.tool = false;
                 *w
@@ -195,11 +195,23 @@ impl CanvasShared {
 /// Zugestellt wird mit [`deliver`]. Ein laufendes Ziehen im Tab bricht still ab (Befehl,
 /// Rückgängig und Tab-Wechsel sind Abbruch wie Esc).
 pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) {
-    let ended = ws.plugins.document.canvas.take_tools(tab);
+    end_tools_where(ws, tab, end, |_| true);
+}
+
+/// Wie [`end_tools`], nur für die Arbeitsbereiche, für die `which` gilt (die übrigen, etwa die
+/// Fläche in einem eigenen Fenster, arbeiten weiter).
+pub fn end_tools_where(ws: &mut Workspace, tab: u64, end: ToolEnd, which: impl Fn(WsRef) -> bool) {
+    let ended = ws.plugins.document.canvas.take_tools(tab, &which);
     let Some(i) = ws.tab_index(tab) else {
         return;
     };
-    for v in ws.tabs[i].state.canvas_ui.views.values_mut() {
+    for (_, v) in ws.tabs[i]
+        .state
+        .canvas_ui
+        .views
+        .iter_mut()
+        .filter(|(w, _)| which(**w))
+    {
         v.cancel_drag();
     }
     if ended.is_empty() {
@@ -219,12 +231,12 @@ pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) {
     );
 }
 
-/// Ein Befehl des Programms (etwa über eine Taste) beendet das laufende Werkzeug des aktiven Tabs
-/// wie ein anderes Werkzeugkürzel in der Skizze: `tool-ended(switched)` (schreibend), sofort
-/// zugestellt, damit das Plug-in sein Ergebnis noch vor dem Befehl übernehmen kann. Ohne Werkzeug
-/// tut es nichts.
-pub fn switch_tools(ws: &mut Workspace) {
-    let tab = ws.active_tab().id;
+/// Ein Befehl des Programms (etwa über eine Taste) beendet die laufenden Werkzeuge im Tab `tab`
+/// (dem Tab des Fensters, aus dem die Taste kam, auch einer Fläche im eigenen Fenster) wie ein
+/// anderes Werkzeugkürzel in der Skizze: `tool-ended(switched)` (schreibend), sofort zugestellt,
+/// damit das Plug-in sein Ergebnis noch vor dem Befehl übernehmen kann. Ohne Werkzeug tut es
+/// nichts.
+pub fn switch_tools(ws: &mut Workspace, tab: u64) {
     end_tools(ws, tab, ToolEnd::Switched);
     deliver(ws);
 }
@@ -263,15 +275,17 @@ pub fn switcher_spaces(ws: &Workspace) -> Vec<crate::workarea_switcher::Space> {
 }
 
 /// Wechselt den Arbeitsbereich des aktiven Tabs auf `to`: ein laufendes Werkzeug endet mit
-/// `tool-ended(switched)`, der alte Plug-in-Arbeitsbereich bekommt `workspace-deactivated`, der
-/// neue `workspace-activated` (zugestellt wie die übrigen Ereignisse der Fläche). Eine Zeichnung
-/// in `to` wird mit [`crate::drawing_state::DrawingUi::show_drawing`] gezeigt.
+/// `tool-ended(switched)` (außer in den Flächen in eigenen Fenstern, die bleiben zu sehen), der
+/// alte Plug-in-Arbeitsbereich bekommt `workspace-deactivated`, der neue `workspace-activated`
+/// (zugestellt wie die übrigen Ereignisse der Fläche). Eine Zeichnung in `to` wird mit
+/// [`crate::drawing_state::DrawingUi::show_drawing`] gezeigt.
 pub fn switch_area(ws: &mut Workspace, to: WorkArea) {
     let tab = ws.active_tab().id;
     if ws.active_tab().state.drawing_ui.area == to {
         return;
     }
-    end_tools(ws, tab, ToolEnd::Switched);
+    let detached = ws.active_tab().state.canvas_ui.detached.clone();
+    end_tools_where(ws, tab, ToolEnd::Switched, |w| !detached.contains(&w));
     let ui = &mut ws.active_tab_mut().state.drawing_ui;
     match to {
         WorkArea::Drawing(id) => ui.show_drawing(id),
@@ -281,9 +295,11 @@ pub fn switch_area(ws: &mut Workspace, to: WorkArea) {
     deliver(ws);
 }
 
-/// Meldet in jedem Tab, dessen Plug-in-Arbeitsbereich sich gegen die letzte Meldung geändert hat,
-/// `workspace-deactivated` (alt) und `workspace-activated` (neu), wenn der Arbeitsbereich noch
-/// läuft.
+/// Meldet in jedem Tab, dessen sichtbare Plug-in-Arbeitsbereiche (der Bereich des Hauptfensters
+/// und die Flächen in eigenen Fenstern) sich gegen die letzte Meldung geändert haben,
+/// `workspace-deactivated` (nicht mehr zu sehen) und `workspace-activated` (neu zu sehen), wenn
+/// der Arbeitsbereich noch läuft. Ein Arbeitsbereich, der nur vom Hauptfenster in sein eigenes
+/// Fenster wechselt, bleibt zu sehen und bekommt nichts.
 fn announce(ws: &mut Workspace) {
     let alive: Vec<WsRef> = running_workspaces(ws).into_iter().map(|(w, _)| w).collect();
     for t in &mut ws.tabs {
@@ -292,23 +308,30 @@ fn announce(ws: &mut Workspace) {
             _ => None,
         };
         let ui = &mut t.state.canvas_ui;
-        if ui.announced == now {
+        if ui.announced == now && ui.announced_detached == ui.detached {
             continue;
         }
-        if let Some(old) = ui.announced.filter(|o| alive.contains(o)) {
+        let seen = |main: Option<WsRef>, windows: &BTreeSet<WsRef>| -> BTreeSet<WsRef> {
+            windows.iter().copied().chain(main).collect()
+        };
+        let before = seen(ui.announced, &ui.announced_detached);
+        let after = seen(now, &ui.detached);
+        for old in before.difference(&after).filter(|o| alive.contains(o)) {
             ui.outbox
-                .push((old, CanvasEvent::WorkspaceDeactivated, CanvasMode::Write));
+                .push((*old, CanvasEvent::WorkspaceDeactivated, CanvasMode::Write));
         }
-        if let Some(new) = now.filter(|n| alive.contains(n)) {
+        for new in after.difference(&before).filter(|n| alive.contains(n)) {
             ui.outbox
-                .push((new, CanvasEvent::WorkspaceActivated, CanvasMode::Write));
+                .push((*new, CanvasEvent::WorkspaceActivated, CanvasMode::Write));
         }
         ui.announced = now;
+        ui.announced_detached.clone_from(&ui.detached);
     }
 }
 
 /// Je Bild: Ein Arbeitsbereich, den es nicht mehr gibt (Plug-in fehlt, ist abgeschaltet oder
-/// ausgefallen), fällt in jedem Tab auf „Konstruktion“ zurück (Meldung `plugin-workspace-gone`);
+/// ausgefallen), fällt in jedem Tab auf „Konstruktion“ zurück (Meldung `plugin-workspace-gone`),
+/// sein eigenes Fenster schließt;
 /// danach gehen `workspace-activated` und `workspace-deactivated` an die Plug-ins, wenn der
 /// Bereich auf anderem Weg gewechselt wurde (etwa durch eine Zeichnung im Baum). Zugestellt
 /// wird mit [`deliver`].
@@ -322,6 +345,7 @@ pub fn sync_areas(ws: &mut Workspace) {
             let name = name(w).map_or_else(String::new, |(_, ws_id)| ws_id);
             t.state.message = Some(tr!("plugin-workspace-gone", name = name));
         }
+        t.state.canvas_ui.detached.retain(|w| alive.contains(w));
     }
     announce(ws);
 }
@@ -336,8 +360,10 @@ fn is_running(ws: &Workspace, plugin: &str) -> bool {
 
 /// Stellt die `outbox` aller Tabs der Reihe nach zu ([`PluginHost::canvas_event`], im
 /// Oberflächen-Thread), nach dem Malen im selben Bild. Nach jedem Aufruf werden die `commit`s
-/// zu Schritten (ein `commit` = ein Schritt). Die Aufrufe des Plug-ins an die Fläche gehen
-/// dabei an den Tab des Ereignisses (nach einem Tab-Wechsel das Ende im alten Tab).
+/// zu Schritten (ein `commit` = ein Schritt). Die Aufrufe des Plug-ins an die Fläche und an das
+/// Dokument gehen dabei an den Tab des Ereignisses (nach einem Tab-Wechsel das Ende im alten Tab):
+/// Für die Ereignisse eines Tabs werden die Dienste auf ihn umgestellt
+/// ([`crate::plugin_document::publish_tab`]), danach wieder auf den aktiven.
 ///
 /// Scheitert ein Ereignis, während ein Werkzeug läuft (Fehler oder Ausfall des Plug-ins), endet
 /// das Werkzeug ohne Ergebnis: die übrigen Ereignisse dieses Arbeitsbereichs entfallen, und nur
@@ -352,22 +378,27 @@ pub fn deliver(ws: &mut Workspace) {
     if ws.tabs.iter().all(|t| t.state.canvas_ui.outbox.is_empty()) {
         return;
     }
-    crate::plugin_document::publish(ws);
     let shared = ws.plugins.document.canvas.clone();
+    let active = ws.active_tab().id;
+    let mut other = false;
     let ids: Vec<u64> = ws.tabs.iter().map(|t| t.id).collect();
     for tab in ids {
         let Some(i) = ws.tab_index(tab) else {
             continue;
         };
         let mut queue: VecDeque<_> = std::mem::take(&mut ws.tabs[i].state.canvas_ui.outbox).into();
+        if queue.is_empty() {
+            continue;
+        }
+        // Fläche und Dokument dieses Tabs (ein `commit` schreibt seinen Stand dort selbst fort).
+        crate::plugin_document::publish_tab(ws, tab);
+        other |= tab != active;
         while let Some((w, e, mode)) = queue.pop_front() {
             let Some((plugin, workspace)) = name(w) else {
                 continue;
             };
             let was_end = matches!(e, CanvasEvent::ToolEnded(_));
-            shared.set_active_tab(tab);
             let r = ws.plugins.host.canvas_event(&plugin, &workspace, e, mode);
-            shared.set_active_tab(ws.active_tab().id);
             crate::plugin_document::apply_commits(ws);
             if r.is_err() && shared.with_store(tab, w, |s| std::mem::replace(&mut s.tool, false)) {
                 queue.retain(|(o, ..)| *o != w);
@@ -380,6 +411,10 @@ pub fn deliver(ws: &mut Workspace) {
                 }
             }
         }
+    }
+    // Die Dienste gelten wieder dem aktiven Tab.
+    if other {
+        crate::plugin_document::publish(ws);
     }
     for t in &mut ws.tabs {
         for v in t.state.canvas_ui.views.values_mut() {

@@ -576,7 +576,8 @@ fn sketch_clipboard_action(ws: &mut Workspace, a: Action) {
 /// `tool-ended(switched)`); die Tasten der Fläche selbst ([`Action::ends_canvas_tool`]) nicht.
 pub fn run_key_pressed(ws: &mut Workspace, a: Action) -> MenuRequest {
     if a.ends_canvas_tool() {
-        crate::plugin_canvas::switch_tools(ws);
+        let tab = ws.active_tab().id;
+        crate::plugin_canvas::switch_tools(ws, tab);
     }
     run_key(ws, a)
 }

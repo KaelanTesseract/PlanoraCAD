@@ -4240,3 +4240,5 @@ workarea-switcher-tip = Arbeitsbereich wechseln
 workarea-drawing-none = Es gibt noch keine Zeichnung in diesem Dokument.
 plugin-workspace-gone = Der Arbeitsbereich „{ $name }“ steht nicht mehr zur Verfügung; die Ansicht ist wieder „Konstruktion“.
 canvas-toolbar-more = Weitere Befehle
+canvas-detach = Abdocken
+canvas-window-title = { $name }

@@ -12,6 +12,8 @@ use planora_plugin_host::{PluginCommand, PluginWorkspace};
 
 /// Seitenlänge des Symbols eines Knopfs.
 const ICON_PX: f32 = 18.0;
+/// Größe des Symbols „Abdocken“ am Ende der Leiste.
+const DETACH_ICON_PX: f32 = 16.0;
 /// Mindestbreite eines Knopfs.
 const MIN_W: f32 = 40.0;
 /// Höhe eines Knopfs: Symbol, Abstand und eine Zeile Schrift.
@@ -135,17 +137,27 @@ pub fn show(
     chosen
 }
 
+/// Was im Werkzeugfeld gewählt wurde.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// Ein Befehl (Kennung im Plug-in).
+    Command(String),
+    /// „Abdocken“: die Fläche ins eigene Fenster.
+    Detach,
+}
+
 /// Das Werkzeugfeld des Arbeitsbereichs `w` an `rect` (unter dem oberen Feld, wie in der
-/// Zeichnung): die Leiste in einer waagerechten Rollfläche; die Shell passt die Breite des Felds
-/// an den Inhalt an. Liefert den gewählten Befehl.
+/// Zeichnung): die Leiste in einer waagerechten Rollfläche, rechts (bei `detachable`) das Symbol
+/// „Abdocken“ wie bei den Feldern; die Shell passt die Breite des Felds an den Inhalt an. Liefert
+/// die Wahl. `(enabled, detachable)`: Befehle möglich, eigene Fenster möglich.
 pub fn field(
     ctx: &egui::Context,
     rect: Rect,
     dark: bool,
     w: &PluginWorkspace,
     cmds: &[PluginCommand],
-    enabled: bool,
-) -> Option<String> {
+    (enabled, detachable): (bool, bool),
+) -> Option<Pick> {
     use crate::shell_panels;
     let frame = crate::drawing_view::tool_frame(dark);
     let inner = shell_panels::inner_size(&frame, rect.size());
@@ -173,7 +185,26 @@ pub fn field(
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
             let scroll = theme::scroll_area(&mut child, area, |ui| {
                 ui.spacing_mut().item_spacing.x = theme::SPACE_1;
-                action = show(ui, w, cmds, enabled);
+                ui.horizontal_top(|ui| {
+                    action = show(ui, w, cmds, enabled).map(Pick::Command);
+                    if detachable {
+                        ui.separator();
+                        let saved = ui.style().clone();
+                        theme::frameless(ui.style_mut());
+                        let undock = ui
+                            .add(egui::Button::new(icons::text(
+                                Icon::Undock,
+                                DETACH_ICON_PX,
+                                egui::Color32::PLACEHOLDER,
+                            )))
+                            .on_hover_text(tr!("canvas-detach"));
+                        theme::focus_ring(ui, &undock);
+                        if undock.clicked() {
+                            action = Some(Pick::Detach);
+                        }
+                        ui.set_style(saved);
+                    }
+                });
             });
             let key = shell_panels::drawing_tool_width_key();
             let first = shell_panels::stored(ui.ctx(), key).is_none();

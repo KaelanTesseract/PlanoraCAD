@@ -46,6 +46,8 @@ pub struct CanvasUi {
     /// Der Arbeitsbereich, dem zuletzt `workspace-activated` gemeldet wurde
     /// ([`crate::plugin_canvas::sync_areas`]).
     pub announced: Option<WsRef>,
+    /// Die Flächen in eigenen Fenstern, denen zuletzt `workspace-activated` gemeldet wurde.
+    pub announced_detached: BTreeSet<WsRef>,
     /// Text für die Statuszeile (Koordinaten, Hinweis am Zeiger), solange der Zeiger über der
     /// Fläche steht ([`super::view`]).
     pub status: Option<String>,

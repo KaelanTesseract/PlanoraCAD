@@ -1502,11 +1502,24 @@ impl PlanoraApp {
             if self.ws.prompt.is_some() || keys.typing {
                 continue;
             }
+            // Die Fläche eines Arbeitsbereichs im eigenen Fenster (Task 13): ihre Tasten wirken
+            // wie im Hauptfenster mit dieser Fläche, im Tab des Fensters (Bereich „Fläche“, die
+            // Befehle dieses Arbeitsbereichs, die Werkzeuge dieses Tabs). Ist der Tab inzwischen
+            // nicht mehr der aktive, verfallen sie.
+            let canvas = crate::canvas::window::window_of(ctx, keys.viewport);
+            if canvas.is_some_and(|(tab, _)| tab != self.ws.active_tab().id) {
+                continue;
+            }
+            let main_area = canvas.map(|(_, w)| {
+                let area = &mut self.ws.active_tab_mut().state.drawing_ui.area;
+                std::mem::replace(area, WorkArea::Plugin(w))
+            });
             // Rückfragen des Baums, die ein Kürzel aus dem Baumfenster öffnet (Entf), gehören
             // über das Baumfenster wie die aus seinen Zeilen.
             let from_tree = keys.viewport == tree;
             let before = crate::browser::open_tree_prompts(&self.ws.active_tab().state);
-            let only_all = keys.dialog || self.windows_open() || self.projects.is_open();
+            let only_all =
+                (keys.dialog && canvas.is_none()) || self.windows_open() || self.projects.is_open();
             let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
             let triad_shown = self.triad_shown();
             let pressed = keymap::dispatch::pressed_in(
@@ -1548,6 +1561,13 @@ impl PlanoraApp {
                     if pressed.contains(&a) {
                         commands::run_action(&mut self.ws, a);
                     }
+                }
+            }
+            // Der Bereich des Hauptfensters zurück, außer eine Aktion hat ihn gewechselt.
+            if let (Some((_, w)), Some(main)) = (canvas, main_area) {
+                let area = &mut self.ws.active_tab_mut().state.drawing_ui.area;
+                if *area == WorkArea::Plugin(w) {
+                    *area = main;
                 }
             }
             // Felder: der Rest (feste Tasten der Ansichten wie Esc, Enter, Entf) gehört dem
@@ -3349,6 +3369,8 @@ impl eframe::App for PlanoraApp {
                 }
             }
         });
+        // Die Flächen in eigenen Fenstern (Task 13), gleich danach: ihre Ereignisse gehen mit.
+        crate::canvas::window::show_all(&ctx, &mut self.ws);
         // Was die Fläche gemeldet hat, geht nach dem Malen an das Plug-in.
         crate::plugin_canvas::deliver(&mut self.ws);
 

@@ -41,14 +41,24 @@ fn orte(root: &Path) -> Places {
     p
 }
 
-/// Die ganze App mit laufendem `test-faelle`.
+/// Die ganze App mit laufendem `test-faelle`; mit `screen` auch mit echten Kindfenstern.
 struct Rig {
     app: PlanoraApp,
     ctx: egui::Context,
     root: PathBuf,
+    screen: Option<common::Screen>,
 }
 
 fn rig(name: &str) -> Rig {
+    rig_with(name, None)
+}
+
+/// Wie [`rig`], mit echten Kindfenstern (abgedockte Flächen).
+fn rig_fenster(name: &str) -> Rig {
+    rig_with(name, Some(common::Screen::with_viewports(SIZE.x, SIZE.y)))
+}
+
+fn rig_with(name: &str, screen: Option<common::Screen>) -> Rig {
     planora_i18n::set_global(planora_i18n::german());
     let root = common::temp_root(&format!("planora-plugws-{name}"));
     let mut ws = Workspace::new(
@@ -59,7 +69,9 @@ fn rig(name: &str) -> Rig {
     ws.config_path = root.join("cfg").join("config.json");
     ws.plugins = Plugins::new(orte(&root.join("plugins")), &ws.config);
     ws.plugins.host.set_language("de");
-    let ctx = egui::Context::default();
+    let ctx = screen
+        .as_ref()
+        .map_or_else(egui::Context::default, |s| s.ctx.clone());
     ctx.set_fonts(fonts::definitions());
     theme::apply(&ctx, true);
     let start = Instant::now();
@@ -83,6 +95,7 @@ fn rig(name: &str) -> Rig {
         app: PlanoraApp::for_tests(ws),
         ctx,
         root,
+        screen,
     };
     r.frame(Vec::new());
     r
@@ -106,6 +119,10 @@ impl Shot {
 }
 
 fn texts(out: &egui::FullOutput) -> Shot {
+    texts_of(&out.shapes)
+}
+
+fn texts_of(shapes: &[egui::epaint::ClippedShape]) -> Shot {
     fn walk(shape: &egui::epaint::Shape, s: &mut Vec<(String, Rect)>) {
         match shape {
             egui::epaint::Shape::Vec(v) => v.iter().for_each(|x| walk(x, s)),
@@ -117,7 +134,7 @@ fn texts(out: &egui::FullOutput) -> Shot {
         }
     }
     let mut v = Vec::new();
-    for c in &out.shapes {
+    for c in shapes {
         walk(&c.shape, &mut v);
     }
     Shot(v)
@@ -134,6 +151,11 @@ impl Rig {
 
     fn frame(&mut self, events: Vec<Event>) -> Shot {
         let mut f = eframe::Frame::_new_kittest();
+        if let Some(s) = &mut self.screen {
+            let app = &mut self.app;
+            let (_, shapes) = s.frame_ui_shapes(events, &mut |ui| app.ui(ui, &mut f));
+            return texts_of(&shapes);
+        }
         let out = self.ctx.run_ui(raw(events), |ui| self.app.ui(ui, &mut f));
         let shot = texts(&out);
         out.drop_without_applying_deltas();
@@ -606,4 +628,314 @@ fn switcher_item_gets_the_package_icon() {
     let path = item.icon.as_ref().expect("Symbol im Eintrag");
     assert!(planora_app::plugin_tree::icon_texture(&egui::Context::default(), path).is_some());
     assert!(items[0].icon.is_none() && items[1].icon.is_none());
+}
+
+// -------------------------------------------------------------------------------------------
+// Task 13: die Fläche im eigenen Fenster
+// -------------------------------------------------------------------------------------------
+
+use planora_app::canvas::window as canvas_window;
+use planora_app::detach::{self, Place};
+
+/// Das Fenster der Fläche von `pruef`.
+fn fenster() -> egui::ViewportId {
+    detach::viewport_id(Place::Canvas(w().0))
+}
+
+fn abdocken(r: &mut Rig) {
+    let ctx = r.ctx.clone();
+    canvas_window::detach(&ctx, r.ws_mut(), w());
+    r.settle();
+}
+
+fn abgedockt(r: &Rig) -> bool {
+    canvas_window::is_detached(&r.ws().active_tab().state, w())
+}
+
+fn bildschirm(r: &mut Rig) -> &mut common::Screen {
+    r.screen.as_mut().expect("rig_fenster")
+}
+
+/// Schließt das Fenster wie das Betriebssystem (Schließen-Symbol, Alt+F4).
+fn fenster_x(r: &mut Rig) {
+    bildschirm(r).child_info(fenster(), |i| i.events.push(egui::ViewportEvent::Close));
+    r.settle();
+}
+
+/// Die Mitte des Fensters (Punkte des Fensters; dort liegt die Fläche).
+fn fenstermitte(r: &mut Rig) -> Pos2 {
+    let size = bildschirm(r)
+        .child_builder(fenster())
+        .and_then(|b| b.inner_size)
+        .expect("Fenster offen");
+    (size / 2.0).to_pos2()
+}
+
+/// Ein Linksklick im Fenster, jedes Bild mit der App.
+fn klick_im_fenster(r: &mut Rig, at: Pos2) {
+    let b = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    for e in [Event::PointerMoved(at), b(true), b(false)] {
+        bildschirm(r).queue_child(fenster(), vec![e]);
+        r.frame(Vec::new());
+    }
+    r.frame(Vec::new());
+}
+
+fn taste_im_fenster(r: &mut Rig, key: egui::Key) {
+    let e = |pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    };
+    bildschirm(r).queue_child(fenster(), vec![e(true), e(false)]);
+    r.frame(Vec::new());
+}
+
+fn meldungen(r: &mut Rig) -> Vec<String> {
+    let mut cfg = r.ws().config.clone();
+    r.ws_mut().plugins.update(&mut cfg);
+    r.ws_mut()
+        .plugins
+        .take_messages()
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect()
+}
+
+fn werkzeug_in(r: &Rig, tab: u64) -> bool {
+    r.ws()
+        .plugins
+        .document
+        .canvas
+        .with_store(tab, w(), |s| s.tool)
+}
+
+#[test]
+fn detach_and_dock_with_x() {
+    let mut r = rig_fenster("abdocken");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    abdocken(&mut r);
+    assert!(abgedockt(&r));
+    // Das Hauptfenster zeigt den anderen Bereich (test-faelle hat nur einen Arbeitsbereich).
+    assert_eq!(r.area(), WorkArea::Model);
+    assert!(
+        bildschirm(&mut r).child_runs(fenster()) > 0,
+        "Fenster gezeichnet"
+    );
+    let title = bildschirm(&mut r)
+        .child_builder(fenster())
+        .and_then(|b| b.title)
+        .unwrap_or_default();
+    assert!(title.contains("Prüfen"), "{title}");
+    fenster_x(&mut r);
+    assert!(!abgedockt(&r));
+    let runs = bildschirm(&mut r).child_runs(fenster());
+    r.settle();
+    assert_eq!(bildschirm(&mut r).child_runs(fenster()), runs, "zu");
+}
+
+#[test]
+fn detached_window_runs_while_main_shows_other() {
+    let mut r = rig_fenster("nebenher");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    abdocken(&mut r);
+    plugin_document::run_command(r.ws_mut(), FAELLE, "fl-werkzeug");
+    assert_eq!(ebene(&r, "vorschau"), 0);
+    let at = fenstermitte(&mut r);
+    klick_im_fenster(&mut r, at);
+    // `pointer-down` an das Werkzeug: der erste Punkt zeigt die Vorschau, im Tab der Fläche.
+    assert_eq!(ebene(&r, "vorschau"), 1);
+    assert_eq!(r.area(), WorkArea::Model);
+}
+
+#[test]
+fn detaching_keeps_the_workspace_active_and_its_tool_running() {
+    let mut r = rig_fenster("aktiv-bleibt");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    plugin_document::run_command(r.ws_mut(), FAELLE, "fl-werkzeug");
+    meldungen(&mut r);
+    abdocken(&mut r);
+    let tab = r.ws().active_tab().id;
+    assert!(werkzeug_in(&r, tab), "das Werkzeug läuft im Fenster weiter");
+    // Weder Ende noch Abmeldung: der Arbeitsbereich bleibt zu sehen.
+    let ui = &r.ws().active_tab().state.canvas_ui;
+    assert_eq!(ui.announced, None);
+    assert!(ui.announced_detached.contains(&w()));
+    assert!(
+        !meldungen(&mut r)
+            .iter()
+            .any(|m| m.contains("werkzeug-ende"))
+    );
+    // Andocken beendet das Werkzeug (die Fläche ist nicht mehr zu sehen).
+    canvas_window::dock(r.ws_mut(), w());
+    assert!(!abgedockt(&r));
+    assert!(!werkzeug_in(&r, tab));
+    let msgs = meldungen(&mut r);
+    assert!(
+        msgs.iter().any(|m| m.contains("werkzeug-ende switched")),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn position_is_remembered() {
+    let mut r = rig_fenster("lage");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    let p = Place::Canvas(w().0);
+    assert_eq!(r.ws().detach.get(p), None);
+    abdocken(&mut r);
+    assert!(r.ws().detach.get(p).is_some(), "beim Abdocken gemerkt");
+    let moved = planora_project::config::DetachedWindow {
+        x: 300.0,
+        y: 200.0,
+        width: 640.0,
+        height: 480.0,
+    };
+    r.ws_mut().detach.set(p, moved);
+    fenster_x(&mut r);
+    assert_eq!(r.ws().detach.get(p), Some(moved), "nach dem Andocken");
+    abdocken(&mut r);
+    assert_eq!(
+        r.ws().detach.get(p),
+        Some(moved),
+        "nach erneutem Abdocken gleich"
+    );
+    // Gemerkt unter dem Schlüssel des Arbeitsbereichs.
+    let windows = r.ws().detach.windows().unwrap();
+    assert!(
+        windows.contains_key("canvas:planora.test-faelle/pruef"),
+        "{windows:?}"
+    );
+}
+
+#[test]
+fn keys_in_the_window_reach_its_canvas() {
+    let mut r = rig_fenster("tasten");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    plugin_document::run_command(r.ws_mut(), FAELLE, "fl-zeichnen");
+    abdocken(&mut r);
+    let pending = |r: &Rig| {
+        r.ws()
+            .active_tab()
+            .state
+            .canvas_ui
+            .views
+            .get(&w())
+            .is_some_and(|v| v.xform.fit_pending)
+    };
+    assert!(!pending(&r), "erste Daten schon eingepasst");
+    // F6 (Einpassen, Bereich „Fläche“) im Fenster wirkt auf seine Fläche, obwohl das
+    // Hauptfenster „Konstruktion“ zeigt.
+    taste_im_fenster(&mut r, egui::Key::F6);
+    assert!(pending(&r));
+    assert_eq!(r.area(), WorkArea::Model);
+}
+
+#[test]
+fn a_command_key_in_the_window_ends_its_tool() {
+    let mut r = rig_fenster("tastenende");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    abdocken(&mut r);
+    plugin_document::run_command(r.ws_mut(), FAELLE, "fl-werkzeug");
+    meldungen(&mut r);
+    // „Messen“ (I) ist ein Befehl des Programms: er beendet das Werkzeug des Fensters.
+    taste_im_fenster(&mut r, egui::Key::I);
+    let tab = r.ws().active_tab().id;
+    assert!(!werkzeug_in(&r, tab));
+    let msgs = meldungen(&mut r);
+    assert!(
+        msgs.iter().any(|m| m.contains("werkzeug-ende switched")),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn switch_tools_ends_the_tool_of_the_given_tab() {
+    let mut r = rig("tabwerkzeug");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    plugin_document::run_command(r.ws_mut(), FAELLE, "fl-werkzeug");
+    let a = r.ws().active_tab().id;
+    // Ein zweiter Tab wird aktiv, ohne dass das Werkzeug in A schon endete.
+    r.ws_mut().new_tab();
+    meldungen(&mut r);
+    plugin_canvas::switch_tools(r.ws_mut(), a);
+    assert!(!werkzeug_in(&r, a));
+    let msgs = meldungen(&mut r);
+    assert!(
+        msgs.iter().any(|m| m.contains("werkzeug-ende switched")),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn events_of_another_tab_write_to_its_document() {
+    use planora_plugin_host::canvas::CanvasMode;
+    use planora_plugin_host::runtime::{
+        CanvasEvent, Modifiers as Mods, MouseButton, Pointer, SnapKind,
+    };
+    let mut r = rig("tabdokument");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    plugin_document::run_command(r.ws_mut(), FAELLE, "fl-werkzeug");
+    let a = r.ws().active_tab().id;
+    let b_index = r.ws_mut().new_tab();
+    let zeiger = |x: f64| Pointer {
+        pos: (x, x),
+        raw: (x, x),
+        snap: SnapKind::None,
+        button: MouseButton::Left,
+        mods: Mods::empty(),
+    };
+    // Zwei Klicks des Werkzeugs in Tab A (erster Punkt, dann `commit` der Linie), zugestellt,
+    // während B der aktive Tab ist.
+    let i = r.ws().tab_index(a).unwrap();
+    r.ws_mut().tabs[i].state.canvas_ui.outbox.extend([
+        (
+            w(),
+            CanvasEvent::PointerDown(zeiger(1.0)),
+            CanvasMode::Write,
+        ),
+        (
+            w(),
+            CanvasEvent::PointerDown(zeiger(5.0)),
+            CanvasMode::Write,
+        ),
+    ]);
+    plugin_canvas::deliver(r.ws_mut());
+    let has = |r: &Rig, index: usize| {
+        r.ws().tabs[index]
+            .state
+            .document
+            .plugin_sections()
+            .contains_key(FAELLE)
+    };
+    assert!(has(&r, i), "die Linie steht im Dokument von Tab A");
+    assert!(!has(&r, b_index), "nicht im aktiven Tab B");
+    assert_eq!(r.ws().active, b_index);
+}
+
+#[test]
+fn undock_button_in_the_toolbar_detaches() {
+    let mut r = rig_fenster("leistenknopf");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    let shot = r.settle();
+    let tool = shell_panels::last_layout(&r.ctx)
+        .and_then(|l| l.tool)
+        .expect("Werkzeugfeld");
+    // Das Symbol „Abdocken“ (arrow-square-out) im Werkzeugfeld, nicht das des Baums.
+    let undock = shot
+        .0
+        .iter()
+        .find(|(t, rect)| t == "\u{e5de}" && tool.contains_rect(*rect))
+        .map(|(_, rect)| *rect)
+        .expect("Symbol „Abdocken“ in der Leiste");
+    r.click(undock.center());
+    assert!(abgedockt(&r));
+    assert_eq!(r.area(), WorkArea::Model);
 }

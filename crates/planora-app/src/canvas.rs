@@ -15,6 +15,7 @@ pub mod store;
 pub mod tool;
 pub mod toolbar;
 pub mod view;
+pub mod window;
 pub mod xform;
 
 use crate::jobs::{Job, Poll};

@@ -348,7 +348,16 @@ impl HostServices for DocServices {
 /// Wechsel des Tabs). Offene Transaktionen bleiben; ihr `commit` scheitert, wenn ihr Tab nicht
 /// mehr der aktive ist.
 pub fn publish(ws: &mut Workspace) {
-    let tab = ws.active_tab();
+    let tab = ws.active_tab().id;
+    publish_tab(ws, tab);
+}
+
+/// Wie [`publish`] für den Tab `tab` (die Ereignisse der Fläche eines anderen Tabs,
+/// [`crate::plugin_canvas::deliver`]): Dienste und Fläche gelten diesem Tab, bis wieder
+/// [`publish`] läuft. Einen geschlossenen Tab gibt es nicht mehr; dann der aktive.
+pub fn publish_tab(ws: &mut Workspace, tab: u64) {
+    let i = ws.tab_index(tab).unwrap_or(ws.active);
+    let tab = &ws.tabs[i];
     let active = Active {
         tab: tab.id,
         sections: tab.state.document.plugin_sections().clone(),

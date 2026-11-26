@@ -48,9 +48,12 @@ pub fn set_package_dir(ctx: &egui::Context, dir: Option<PathBuf>) {
     });
 }
 
-/// Die freie Fläche aus dem Layout der Shell dieses Bilds, sonst (ohne Shell, in Tests) die
-/// ganze Fläche `paint`.
+/// Die freie Fläche aus dem Layout der Shell dieses Bilds, sonst (ohne Shell, in Tests, und im
+/// eigenen Fenster: die Felder liegen im Hauptfenster) die ganze Fläche `paint`.
 fn work_rect(ctx: &egui::Context, paint: Rect) -> Rect {
+    if ctx.viewport_id() != egui::ViewportId::ROOT {
+        return paint;
+    }
     crate::shell_panels::last_layout(ctx)
         .filter(|r| r.tool.is_some())
         .map_or(paint, |r| r.free)

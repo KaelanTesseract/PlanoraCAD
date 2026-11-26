@@ -4256,3 +4256,5 @@ workarea-switcher-tip = Switch workspace
 workarea-drawing-none = There is no drawing in this document yet.
 plugin-workspace-gone = The workspace "{ $name }" is no longer available; the view is back to "Design".
 canvas-toolbar-more = More commands
+canvas-detach = Undock
+canvas-window-title = { $name }

@@ -4,7 +4,9 @@
 //! ohne bleiben Modell und Zeichnung wie bisher über Baum und Befehlsfeld erreichbar.
 //!
 //! Der Umschalter ändert den Bereich nicht selbst: [`show`] meldet die Wahl, der Aufrufer
-//! wechselt mit [`crate::plugin_canvas::switch_area`] (Ereignisse an die Plug-ins).
+//! wechselt mit [`crate::plugin_canvas::switch_area`] (Ereignisse an die Plug-ins). Rechtsklick
+//! auf einen Arbeitsbereich bietet „Abdocken“ ([`crate::canvas::window::detach`]); die Wahl eines
+//! abgedockten Arbeitsbereichs holt sein Fenster nach vorn.
 
 use crate::canvas::registry::WsRef;
 use crate::drawing_state::WorkArea;
@@ -82,8 +84,18 @@ pub fn items(state: &AppState, list: &[Space]) -> Vec<Item> {
     out
 }
 
-/// Die Klappliste. Liefert den gewählten Bereich, wenn er sich vom jetzigen unterscheidet.
-pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[Space]) -> Option<WorkArea> {
+/// Was im Umschalter gewählt wurde.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// Ein anderer Bereich (bei einem abgedockten Arbeitsbereich: sein Fenster nach vorn).
+    Area(WorkArea),
+    /// „Abdocken“ im Kontextmenü eines Arbeitsbereichs.
+    Detach(WsRef),
+}
+
+/// Die Klappliste. Liefert den gewählten Bereich, wenn er sich vom jetzigen unterscheidet, oder
+/// „Abdocken“ eines Arbeitsbereichs (nur mit eigenen Fenstern, [`crate::detach::can_detach`]).
+pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[Space]) -> Option<Choice> {
     let items = items(state, list);
     let current = items
         .iter()
@@ -131,7 +143,17 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[Space]) -> Option<W
                 };
                 theme::focus_ring(ui, &row);
                 if row.clicked() && !i.current {
-                    chosen = i.target;
+                    chosen = i.target.map(Choice::Area);
+                }
+                if let Some(WorkArea::Plugin(w)) = i.target
+                    && crate::detach::can_detach(&ctx)
+                {
+                    row.context_menu(|ui| {
+                        if ui.button(tr!("canvas-detach")).clicked() {
+                            chosen = Some(Choice::Detach(w));
+                            ui.close();
+                        }
+                    });
                 }
             }
         })
