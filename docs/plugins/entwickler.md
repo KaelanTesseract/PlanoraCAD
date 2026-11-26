@@ -4,7 +4,7 @@
 
 Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt, unter Windows und Ubuntu gleich. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen (mit Tastenkürzel), Dialoge mit Zahlen, Formeln, Listen und Tabellen öffnen, eigene Daten im Dokument speichern (mit Rückgängig), Knoten im Modellbrowser zeigen, Dateien über den Datei-Dialog lesen und schreiben und mit Erlaubnis des Nutzers Webseiten abrufen, einen Ordner benutzen und Skizzenprofile lesen. Es sieht nur, was die Schnittstelle ihm gibt.
 
-> **Stand der Schnittstelle: 0.2.** Solange die Versionsnummer mit 0 beginnt (0.x), darf die Schnittstelle in jeder neuen Version brechen. Ein Plug-in, das für eine andere Schnittstellenversion gebaut ist, wird nicht geladen; das Programm zeigt dann an, welche Version es braucht und welche es spricht. Plug-ins für 0.1 müssen neu gebaut werden, siehe [0.1-Plug-ins neu bauen](#01-plug-ins-neu-bauen).
+> **Stand der Schnittstelle: 0.3.** Das Programm lädt Plug-ins für 0.2 und 0.3 (siehe [Versionsregel (0.2 und 0.3)](#versionsregel-02-und-03)). Ein Plug-in für eine andere Schnittstellenversion wird nicht geladen; das Programm zeigt dann an, welche Version es braucht und welche es spricht. Plug-ins für 0.1 müssen neu gebaut werden, siehe [0.1-Plug-ins neu bauen](#01-plug-ins-neu-bauen). Neu in 0.3 sind eigene Arbeitsbereiche mit Zeichenfläche, Werkzeugleiste und Baum.
 
 ## Inhalt
 
@@ -20,7 +20,13 @@ Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das Pla
 - [Ordner (Recht `fs-folder`)](#ordner-recht-fs-folder)
 - [Modell lesen (Recht `model-read`)](#modell-lesen-recht-model-read)
 - [Rechte und Anfragen](#rechte-und-anfragen)
+- [Arbeitsbereiche, Leiste und Baum](#arbeitsbereiche-leiste-und-baum)
+- [Zeichenfläche und Zeichenbefehle (Bytes)](#zeichenfläche-und-zeichenbefehle-bytes)
+- [Werkzeuge und Ziehen](#werkzeuge-und-ziehen)
+- [Tasten je Arbeitsbereich](#tasten-je-arbeitsbereich)
+- [Vorschau im Dialog](#vorschau-im-dialog)
 - [Zeitgrenzen und Speichergrenzen](#zeitgrenzen-und-speichergrenzen)
+- [Versionsregel (0.2 und 0.3)](#versionsregel-02-und-03)
 - [0.1-Plug-ins neu bauen](#01-plug-ins-neu-bauen)
 - [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates)
 - [In den Katalog](#in-den-katalog)
@@ -36,7 +42,7 @@ Ein Paket ist eine ZIP-Datei mit der Endung `.pcplugin`:
 | `plugin.toml` | ja | Beschreibung des Plug-ins (siehe unten) |
 | `plugin.wasm` | ja | die WASM-Komponente |
 | `languages/<sprache>.ftl` | nein | Texte je Sprache im Fluent-Format, zum Beispiel `languages/de.ftl` und `languages/en.ftl` |
-| `icons/` | nein | Symbole für Befehle und Baumknoten (PNG) |
+| `icons/` | nein | Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`) |
 | `signature` | nein | Signatur; das Programm prüft sie noch nicht und zeigt „signiert, nicht geprüft“ |
 
 Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge.
@@ -64,7 +70,7 @@ document-schema = 1
 | `id` | ja | Kleinbuchstaben, Ziffern, Punkte und Bindestriche, mindestens ein Punkt, höchstens 64 Zeichen. Das erste Teilstück vor dem ersten Punkt hat keinen Bindestrich. Die Kennung ist dauerhaft: Wer sie ändert, ist für das Programm ein anderes Plug-in (auch die Daten im Dokument und die Tastenbelegungen hängen an ihr). |
 | `name` | ja | Anzeigename, nicht leer |
 | `version` | ja | genau wie bei SemVer, zum Beispiel `1.2.3` oder `1.3.0-beta.1` |
-| `api` | ja | Schnittstellenversion, derzeit `"0.2"` |
+| `api` | ja | Schnittstellenversion: `"0.3"` (aktuell) oder `"0.2"` |
 | `license` | ja | SPDX-Kennung, GPL-3.0-verträglich |
 | `author` | nein | Name des Autors; ändert er sich bei einem Update, fragt das Programm Rechte neu ab |
 | `description` | nein | Kurzbeschreibung |
@@ -77,7 +83,7 @@ document-schema = 1
 
 ## Die Schnittstelle (WIT)
 
-Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `planora:plugin@0.2.0`, Welt `plugin`). Das Plug-in bekommt vom Programm diese Schnittstellen:
+Die Schnittstelle steht in `crates/planora-plugin-api/wit-0.3/plugin.wit` (Paket `planora:plugin@0.3.0`, Welt `plugin`); die Fassung 0.2 liegt unverändert in `crates/planora-plugin-api/wit/plugin.wit`. Das Plug-in bekommt vom Programm diese Schnittstellen:
 
 | Schnittstelle | Funktionen | Recht |
 | --- | --- | --- |
@@ -90,6 +96,7 @@ Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `pl
 | `files` | `read(griff)`, `write(griff, bytes)` für Dateien aus dem Datei-Dialog | – |
 | `folder` | `list(rel)`, `read(rel)`, `write(rel, bytes)` im freigegebenen Ordner | `fs-folder` |
 | `model` | `sketches()`, `profiles(skizze)` | `model-read` |
+| `canvas` (0.3) | `upsert`, `remove`, `clear-layer`, `set-layers`, `set-snap-points`, `set-drag-layer`, `set-selection`, `set-cursor-hint`, `fit-view`, `set-grid`, `want-hover`, `begin-tool`, `end-tool` (siehe [Zeichenfläche](#zeichenfläche-und-zeichenbefehle-bytes)) | – |
 
 Das Plug-in selbst muss diese Funktionen liefern (auch wenn es sie nicht braucht, dann leer):
 
@@ -105,6 +112,9 @@ Das Plug-in selbst muss diese Funktionen liefern (auch wenn es sie nicht braucht
 | `tree()` | das Programm braucht die Baumknoten des aktiven Dokuments | nur lesen |
 | `on-tree(node, event)` | `select`, `set-visible(bool)`, `command(id)` an einem Knoten | `select` nur lesen, sonst alles |
 | `on-model(changed)` | Skizzen des aktiven Dokuments haben sich geändert (höchstens einmal je Bild) | nur lesen |
+| `on-canvas(workspace, event)` (0.3) | Ereignisse der Zeichenfläche eines Arbeitsbereichs (siehe [Werkzeuge und Ziehen](#werkzeuge-und-ziehen)) | alles; `tool-ended(cancelled)` nur lesen |
+| `workspace-tree(workspace)` (0.3) | die Baumknoten eines Arbeitsbereichs | nur lesen |
+| `on-workspace-tree(workspace, node, event)` (0.3) | wie `on-tree`, im Baum des Arbeitsbereichs | `select` nur lesen, sonst alles |
 
 „Nur lesen“ heißt: `document.begin`, `document.set`, `document.remove`, `document.commit`, `files.write` und `folder.write` geben den Fehler „In diesem Aufruf nicht erlaubt (er darf nur lesen).“; alles andere (`document.get`, `model.*`, `folder.list`/`folder.read`, `files.read`, Meldungen, Protokoll, Texte) geht. Die Dienste `document`, `files`, `folder` und `model` gibt es nur während eines Aufrufs aus dem Programm; in `init` und `shutdown` liefert `document.get()` nichts und die übrigen geben einen Fehler.
 
@@ -142,7 +152,7 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
    [dependencies]
    wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
    ```
-4. **WIT-Datei bereitstellen.** Kopiere `crates/planora-plugin-api/wit/plugin.wit` nach `wit/plugin.wit` in dein Projekt, in der Version, für die du baust (für 0.2 beginnt sie mit `package planora:plugin@0.2.0;`).
+4. **WIT-Datei bereitstellen.** Kopiere die WIT-Datei der Version, für die du baust, nach `wit/plugin.wit` in dein Projekt: für 0.3 `crates/planora-plugin-api/wit-0.3/plugin.wit` (beginnt mit `package planora:plugin@0.3.0;`), für 0.2 `crates/planora-plugin-api/wit/plugin.wit`. Wer die Zeichenfläche nutzt, bindet zusätzlich den Crate `planora-plugin-api` ein (Pfad oder Git; er hat keine Abhängigkeiten) und schreibt die Zeichenbefehle mit `planora_plugin_api::draw::Writer`.
 5. **`src/lib.rs` schreiben.** `wit_bindgen::generate!` erzeugt die Bindungen aus der WIT-Datei, dann setzt ein Typ `Guest` um. `generate_all` lässt wit-bindgen auch Bindungen für Schnittstellen aus anderen WIT-Paketen erzeugen, die eine Welt einbindet (ohne die Angabe müsste jede davon unter `with` stehen, sonst bricht der Bau ab). `plugin.wit` braucht heute keine fremden Pakete; die Angabe schadet nicht. Die Typen der Schnittstelle liegen unter `planora::plugin::…`. Das kleinste Plug-in für 0.2:
    ```rust
    // Der erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
@@ -179,7 +189,7 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
 
    export!(Mein);
    ```
-   Den vollständigen Ablauf mit Dialogen, Dokument, Baum, Datei-Dialog und Modell zeigt `plugins/beispiel-hallo/src/lib.rs`.
+   Den vollständigen Ablauf mit Dialogen, Dokument, Baum, Datei-Dialog und Modell zeigt `plugins/beispiel-hallo/src/lib.rs` (Vertrag 0.2). Ein Plug-in für 0.3 liefert zusätzlich `on_canvas`, `workspace_tree` und `on_workspace_tree` (leer, wenn es keinen Arbeitsbereich anmeldet), und `Command` hat das Feld `workspace` (`None`: wie bisher), `Registration` das Feld `workspaces`. Arbeitsbereiche mit Zeichenfläche zeigt `plugins/beispiel-flaeche/src/lib.rs`.
 6. **Texte anlegen.** In `languages/de.ftl` und `languages/en.ftl` stehen die Schlüssel, die du in `label-key`, `title-key`, `document.begin` und `i18n::text` benutzt (siehe `plugins/beispiel-hallo/languages/`). Fehlt der Schlüssel eines Rückgängig-Schritts (`document.begin`), heißt der Schritt „{Name}: {Schlüssel}“.
 7. **`plugin.toml` schreiben** (Felder siehe oben).
 8. **Bauen.**
@@ -195,7 +205,7 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
 - Befehle meldet `init` in `registration.commands` an (höchstens 100). Die volle Kennung eines Befehls ist `<plugin-id>.<befehl-id>`, zum Beispiel `planora.beispiel-hallo.zaehlen`.
 - Jeder Befehl steht unter „Datei → Zusatzmodule“ (hat ein Plug-in mehrere Befehle, in einem Untermenü mit seinem Namen) und lässt sich in den Einstellungen bei den Tastenkürzeln belegen (eine Gruppe je Plug-in). Die Belegung wird unter der vollen Kennung gespeichert und bleibt erhalten, auch wenn das Plug-in eine Zeit lang fehlt („Plug-ins, die gerade nicht laufen“).
 - `shortcut` schlägt ein Kürzel vor, geschrieben wie in der Konfiguration: Umschalttasten mit deutschem Namen (`Strg`, `Umschalt`, `Alt`), dann die Taste, mit `+` getrennt, zum Beispiel `Strg+Umschalt+H`. Das Programm übernimmt den Vorschlag nur, wenn er lesbar und frei ist; ein unbrauchbarer Vorschlag wird still übergangen (nur ein Eintrag im Protokoll), bei Gleichstand behält die eingebaute Aktion die Taste. Enter, Entf, Tab und die Pfeiltasten ohne Strg/Alt sind fest vergeben.
-- Plug-in-Befehle gelten überall (nicht nur im Modell oder in der Skizze) und nur als Tasten, nicht als Mausgesten.
+- Plug-in-Befehle ohne Arbeitsbereich gelten überall (nicht nur im Modell oder in der Skizze), Befehle mit `workspace` nur in diesem Arbeitsbereich (siehe [Tasten je Arbeitsbereich](#tasten-je-arbeitsbereich)); beides nur als Tasten, nicht als Mausgesten.
 
 ## Daten im Dokument (Abschnitte und Transaktionen)
 
@@ -380,11 +390,83 @@ Ein Recht muss in der `plugin.toml` stehen und wird dann vom Nutzer erteilt:
 
 `net.get` erlaubt nur `https`, Port 443, keine Zugangsdaten in der Adresse, keine IP-Adressen und nur Rechner aus `net-hosts`. Weiterleitungen werden Schritt für Schritt geprüft.
 
+## Arbeitsbereiche, Leiste und Baum
+
+Ab 0.3 kann ein Plug-in in `init` eigene **Arbeitsbereiche** anmelden (`registration.workspaces`, höchstens 8). Jeder hat eine Kennung (`[a-z0-9-]`, eindeutig), einen Text-Schlüssel, optional ein Symbol und eine Werkzeugleiste aus Gruppen:
+
+```rust
+Workspace {
+    id: "flaeche-a".into(),
+    label_key: "flaeche-a".into(),          // Schlüssel in languages/*.ftl
+    icon: Some("flaeche".into()),           // icons/flaeche oder icons/flaeche.png im Paket
+    toolbar: vec![ToolbarGroup {
+        id: "zeichnen".into(),
+        label_key: "gruppe-zeichnen".into(),
+        buttons: vec!["rechteck-a".into(), "linie-a".into()], // sichtbare Knöpfe
+        more: vec!["zweitausend-a".into()],                   // unter ▾
+    }],
+}
+```
+
+- Der Umschalter im oberen Feld („Konstruktion“, „Zeichnung“ und die Arbeitsbereiche der laufenden Plug-ins, mit Symbol) erscheint, sobald ein Plug-in einen Arbeitsbereich anbietet. Fehlt das Plug-in, ist es abgeschaltet oder fällt es aus, verschwindet der Eintrag; ein offener Arbeitsbereich fällt auf „Konstruktion“ zurück.
+- Ein Knopf nennt einen angemeldeten Befehl, der zu diesem Arbeitsbereich gehört (`command.workspace` gleich der Kennung) oder zu keinem. Höchstens 16 Gruppen je Leiste und 32 Knöpfe je Gruppe (sichtbar plus ▾); sonst startet das Plug-in nicht.
+- Der Baum des Arbeitsbereichs kommt aus `workspace-tree(workspace)` (gleiche Knoten und Grenzen wie `tree`); Klicks, Augen und Befehle darin kommen als `on-workspace-tree(workspace, node, event)`.
+- Beim Wechsel in einen Arbeitsbereich bekommt das Plug-in `workspace-activated`, beim Verlassen `workspace-deactivated` (über `on-canvas`). Eine abgedockte Fläche (eigenes Fenster, siehe [Plug-ins für Nutzer](../plug-ins.md#arbeitsbereiche-von-plug-ins)) bleibt aktiv, während das Hauptfenster einen anderen Bereich zeigt; beide Flächen sind dann gleichzeitig zu sehen.
+
+## Zeichenfläche und Zeichenbefehle (Bytes)
+
+Jeder Arbeitsbereich hat eine **Zeichenfläche** in Weltkoordinaten: mm, y nach oben, Winkel in Grad gegen den Uhrzeigersinn. Das Programm zeichnet, zoomt, verschiebt, zeigt Gitter, Lineale und Koordinaten; das Plug-in rechnet nie in Bildschirmpunkten.
+
+- **Ebenen** legt `set-layers(workspace, layers)` fest (höchstens 64): Kennung, Text-Schlüssel, Reihenfolge (`order`, kleiner liegt unten), sichtbar, wählbar und Farbe (`role(...)` aus dem Design oder `rgba(u32)`). Elemente landen mit `upsert(workspace, layer, bytes)` in einer Ebene (gleiche Kennung ersetzt); `remove` und `clear-layer` entfernen. Eine Ebene ohne `set-layers` entsteht beim ersten `upsert` mit Vorgaben.
+- **Farbe `rgba(u32)`:** little-endian, `to_le_bytes()` ergibt `[R, G, B, A]` (R im niedrigsten Byte), nicht vormultipliziert. In Rust: `LayerColor::Rgba(u32::from_le_bytes([r, g, b, a]))`. Dieselbe Reihenfolge gilt für RGBA-Farben in den Zeichenbytes (`draw::Color::Rgba([r, g, b, a])`).
+- **Kennungen** (`u64`) sind je Arbeitsbereich eindeutig über alle Ebenen; Kennung 0 heißt „nicht wählbar“ (Vorschau, Beschriftung).
+- Die Ebenen sind nur Zwischenspeicher des Programms, je Tab und Arbeitsbereich; sie stehen nie im Dokument. Nach `on-document` (`opened`, `switched`, `changed-by-undo`) und `workspace-activated` zeichnet das Plug-in aus seinen Daten neu (`clear-layer`/`upsert`). Canvas-Aufrufe sind auch in Lese-Aufrufen erlaubt und gelten für das Tab des Ereignisses.
+- **Fangpunkte** je Ebene: `set-snap-points(workspace, layer, punkte)`; Gitterweite in mm: `set-grid(workspace, weite)`. `fit-view` passt alles ein, `want-hover(workspace, true)` meldet Zeigerbewegungen auch ohne Werkzeug, `set-cursor-hint(schlüssel)` zeigt einen Hinweis am Zeiger (leerer Schlüssel: keiner).
+
+Elemente, Kennungen und Punkte gehen als Bytes. In Rust schreibt sie `planora_plugin_api::draw` (`Writer`, `write_ids`, `write_points`); das Programm liest sie mit derselben Bibliothek. Alle Zahlen sind little-endian.
+
+| Teil | Bytes |
+| --- | --- |
+| Kopf (jeder Aufruf) | 2 Bytes Kennung (`PD` Elemente, `PI` Kennungen, `PP` Punkte), `u16` Formatversion (1), `u32` Anzahl |
+| Kennungen (`PI`) | je `u64` |
+| Punkte (`PP`) | je `f64` x, `f64` y |
+| Element (`PD`) | `u64` Kennung, `u8` Art, Farbe, `f32` Strichbreite, `u8` Schalter, Füllfarbe, dann die Form |
+| Farbe | `u8` Art (0 Rolle, 1 RGBA, 2 Farbe der Ebene), `u32` Wert (Rolle: 0 foreground, 1 muted, 2 selection, 3 highlight, 4 grid, 5 warning, 6 error; RGBA wie oben) |
+| Schalter | Bit 0 Breite in Bildschirmpunkten (sonst mm), Bit 1 gestrichelt, Bit 2 gefüllt |
+| 1 Linie | Punkt a, Punkt b |
+| 2 Linienzug | `u8` geschlossen (0/1), `u32` n, n Punkte (mindestens 2) |
+| 3 Bogen | Mitte, `f64` Radius, `f64` Start, `f64` Ende (Grad; Ende minus Start ab 360 ist ein voller Kreis) |
+| 4 Kreis | Mitte, `f64` Radius |
+| 5 Fläche | `u32` Ringe (außen plus Löcher), je Ring `u32` n und n Punkte (mindestens 3) |
+| 6 Text | Ankerpunkt, `f32` Höhe, `u8` Einheit (1 Bildschirm), `u8` Ausrichtung (0 oben links bis 8 unten rechts, 4 Mitte), `f32` Drehung, `u32` Länge und UTF-8 (höchstens 4 KiB) |
+| 7 Bild | `u32` Länge und Pfad im Paket (höchstens 256 Bytes, etwa `icons/logo.png`), Punkt min, Größe (mm) |
+
+Das Programm prüft vor dem Kopieren die Länge (höchstens 16 MiB je Aufruf) und die Anzahl gegen die vorhandenen Bytes, danach jede innere Länge; Zahlen müssen endlich sein, Radien größer als 0, und hinter den Daten darf nichts folgen. Ein Arbeitsbereich hält je Tab höchstens 1 000 000 Elemente über alle Ebenen. Was die Prüfung nicht besteht, ändert nichts (ganz oder gar nicht) und kommt als Fehler des Aufrufs zurück.
+
+## Werkzeuge und Ziehen
+
+- **Auswahl macht das Programm** wie im Modell: Aufleuchten unter dem Zeiger, Klick, Umschalt/Strg, Rahmen von links (ganz drin) und von rechts (berührt), Esc leert. Das Plug-in bekommt `selection-changed(ids)` und setzt die Auswahl selbst mit `set-selection`.
+- **Ziehen macht das Programm:** Ziehen auf einem gewählten Element verschiebt die Auswahl mit Fang am Gitter und an den Fangpunkten (die gezogenen Elemente selbst ausgenommen). Beim Loslassen kommt `drag-finished(ids, dx, dy)`; das Plug-in schreibt das Ergebnis als einen Rückgängig-Schritt und zeichnet neu. Scheitert der Aufruf, springen die Elemente zurück. `set-drag-layer(workspace, ids)` nennt weitere Elemente, die mitwandern (etwa Verbindungen).
+- **Werkzeuge:** `begin-tool(workspace)` beginnt ein Werkzeug (meist in `run-command`); danach gehen Zeiger und unbelegte Tasten ans Plug-in: `pointer-down`, `pointer-up`, `pointer-move` (höchstens eine je Bild, die letzte; nur während eines Werkzeugs oder mit `want-hover`) und `key`. `pointer.pos` ist der gefangene Punkt, `raw` der ungefangene, `snap` sagt, woran gefangen wurde. Zwischenstände hält das Plug-in selbst und zeigt sie in einer eigenen Ebene (Vorschau, Kennung 0).
+- **Transaktion nur im Aufruf:** Eine Transaktion lebt nur innerhalb eines Aufrufs; was an seinem Ende offen ist, verwirft das Programm. Das Werkzeug schreibt sein Ergebnis im abschließenden Aufruf in **einem** `begin`/`commit` (ein Befehl, ein Rückgängig-Schritt) und beendet sich mit `end-tool`.
+- **Ende von außen:** Beendet das Programm das Werkzeug, kommt genau ein `tool-ended(grund)`: `escape` (Esc), `context` (Rechtsklick) oder `switched` (anderer Befehl, Taste eines Befehls, anderer Arbeitsbereich); in diesen drei Fällen darf das Plug-in noch schreiben. `cancelled` (Rückgängig, Tab-Wechsel, Fehler) kommt nur lesend: ein Ergebnis darf dann nicht mehr entstehen. Ohne Werkzeug kommen Esc und Rechtsklick als `escape` und `context`.
+
+## Tasten je Arbeitsbereich
+
+- Ein Befehl mit `workspace` ist nur in diesem Arbeitsbereich aktiv; zwei Arbeitsbereiche dürfen dieselbe Taste für verschiedene Befehle vorschlagen (in `beispiel-flaeche` haben `rechteck-a` und `rechteck-b` beide `R`). Die Konfliktprüfung zählt nur Befehle, die gleichzeitig aktiv sein können.
+- Tasten, die einer Aktion oder einem Befehl gehören, lösen diese auch während eines Werkzeugs aus; ein anderer Befehl beendet das Werkzeug mit `switched` (wie in Fusion). Ausgenommen sind die Aktionen der Fläche selbst („Einpassen“ mit F6 und „Auf Raster fangen“), sie lassen das Werkzeug laufen.
+- Was keiner Aktion und keinem Befehl gehört, kommt als `key(name, umschalttasten)` ans Plug-in, mit den Namen von egui (`"Q"`, `"F6"`, `"Delete"`, `"ArrowUp"`). Entf, Enter, Tab und die Pfeiltasten lassen sich keinem Plug-in-Befehl geben; ein Plug-in, das mit Entf löscht, wertet `key("Delete")` aus.
+
+## Vorschau im Dialog
+
+Das Dialogfeld `preview((höhe, bytes))` zeigt Zeichenbefehle im selben Byteformat wie die Fläche, eingepasst in die Breite des Dialogs und die Höhe in Punkten (1 bis 600, höchstens 100 000 Elemente; die Bytes zählen zu den 16 MiB des Dialogs). Ohne Wählen, Fang und Ziehen; Bilder aus dem Paket gehen. Eine neue Vorschau (etwa nach `changed` in `handle-dialog`) kommt mit einem erneuten `open-dialog` mit derselben Kennung, das den offenen Dialog ersetzt.
+
 ## Zeitgrenzen und Speichergrenzen
 
 | Grenze | Wert |
 | --- | --- |
-| Rechenzeit von Aufrufen, die die Oberfläche bedienen (`handle-dialog`, `on-result`, `on-document`, `tree`, `on-tree`, `on-model`) | 200 ms |
+| Rechenzeit von Aufrufen, die die Oberfläche bedienen (`handle-dialog`, `on-result`, `on-document`, `tree`, `on-tree`, `on-model`, `on-canvas`, `workspace-tree`, `on-workspace-tree`) | 200 ms |
+| Ereignisse der Zeichenfläche (`on-canvas`), Mittel der letzten 64 | Ziel unter 1 ms; über 8 ms steht einmal ein Hinweis im Protokoll („die Bedienung kann ruckeln“) |
 | Rechenzeit von Befehlen (`run-command`), `init` und `section-upgrade` | 5 s |
 | Wanduhr je Aufruf samt Zeit in Programmdiensten (`document`, `files`, `folder`, `model`) | 2 s (Oberfläche) bzw. 30 s (Befehl, `init`, `section-upgrade`) |
 | Arbeitsspeicher je Plug-in (alle Speicher und Tabellen zusammen) | `memory-mb`, Standard 512 MB, höchstens 2048 MB |
@@ -401,6 +483,11 @@ Ein Recht muss in der `plugin.toml` stehen und wird dann vom Nutzer erteilt:
 | Baum (`tree`, `workspace-tree`) | 10 000 Knoten, Tiefe 32, 256 Bytes je Text, 32 Befehle je Knoten; zusammen 16 MiB, darüber Ausfall |
 | Fehlertext eines Exports (`result<_, string>`) | 1 MiB, darüber Ausfall; angezeigt gekürzt auf 4 KiB |
 | `model.profiles` | 1 000 000 Punkte bzw. geschätzt 64 MiB je Aufruf |
+| Zeichenfläche: Bytes je Aufruf (`upsert`, `remove`, `set-snap-points`, `set-drag-layer`, `set-selection`) | 16 MiB, geprüft vor dem Kopieren |
+| Elemente je Arbeitsbereich und Tab (alle Ebenen) | 1 000 000 |
+| Ebenen je Arbeitsbereich (`set-layers`) | 64 |
+| Arbeitsbereiche, Gruppen, Knöpfe | 8 je Plug-in, 16 Gruppen je Leiste, 32 Knöpfe je Gruppe; sonst startet das Plug-in nicht |
+| Vorschau im Dialog | Höhe 1 bis 600 Punkte, 100 000 Elemente |
 | Gleichzeitige Netzanfragen (`net.get`) | 4; weitere bekommen sofort `failed` |
 | Ressourcen (WASI-Streams, Wartezeiten) | höchstens 4096 gleichzeitig |
 | Zustellungen (`on-result`) je Bild | höchstens 16 und zusammen 200 ms; der Rest kommt im nächsten Bild |
@@ -409,9 +496,17 @@ Die Rechenzeit zählt nur, was das Plug-in selbst rechnet; die Wanduhr deckelt d
 
 WASI-Sockets (`wasi:sockets`) und Namensauflösung sind abgeschaltet: Netz gibt es nur über `net.get`. Zugriff auf Dateien gibt es nur über `files` und `folder`.
 
+## Versionsregel (0.2 und 0.3)
+
+- **Eine Nebenversion fügt nur hinzu:** 0.3 bringt eine neue Schnittstelle (`canvas`), neue Exporte (`on-canvas`, `workspace-tree`, `on-workspace-tree`) und neue Felder (`command.workspace`, `registration.workspaces`, Dialogfeld `preview`); was in 0.2 ging, geht in 0.3 gleich.
+- **Ein Programm lädt jede ältere Nebenversion seiner Reihe:** PlanoraCAD mit Schnittstelle 0.3 lädt Plug-ins für 0.2 und 0.3 (`planora_plugin_api::SUPPORTED_APIS`). 0.1 stammt aus der Zeit vor dieser Regel und bleibt ausgesperrt.
+- `crates/planora-plugin-api/wit/` ist die Fassung 0.2 und eingefroren (sie wird nicht mehr geändert), `wit-0.3/` ist die aktuelle.
+- **1.0 friert ein:** Ab 1.0 fügen Nebenversionen nur noch hinzu; ein Bruch kommt erst mit 2.0.
+- Ein 0.2-Plug-in muss nichts tun. Wer Arbeitsbereiche will, steigt so auf 0.3 um: WIT-Datei aus `wit-0.3/` nehmen, `api = "0.3"` setzen, die drei neuen Exporte ergänzen (notfalls leer), `workspace: None` an jeden `Command` und `workspaces: Vec::new()` an die `Registration`.
+
 ## 0.1-Plug-ins neu bauen
 
-PlanoraCAD lädt nur Plug-ins für genau seine Schnittstelle `0.2`. Ein installiertes 0.1-Plug-in bleibt in der Liste, startet aber nicht („braucht PlanoraCAD-Schnittstelle 0.1“); einen Übergang gibt es nicht. Was in 0.1 ging, geht in 0.2 gleich; neu bauen reicht meist in fünf Schritten:
+PlanoraCAD lädt Plug-ins für 0.2 und 0.3, aber nicht für 0.1. Ein installiertes 0.1-Plug-in bleibt in der Liste, startet aber nicht („braucht PlanoraCAD-Schnittstelle 0.1“); einen Übergang gibt es nicht. Was in 0.1 ging, geht in 0.2 gleich; neu bauen reicht meist in fünf Schritten (danach auf Wunsch weiter auf 0.3, siehe [Versionsregel](#versionsregel-02-und-03)):
 
 1. `wit/plugin.wit` durch die Fassung 0.2 ersetzen (`package planora:plugin@0.2.0;`).
 2. In `plugin.toml` `api = "0.2"` setzen und die Version erhöhen.
@@ -489,3 +584,5 @@ Der zweite Start liegt rund 11 ms über dem Start ohne Plug-ins; das Ziel waren 
 `planora-app.exe` (Release) ist mit der Plug-in-Laufzeit (wasmtime) 61,4 MB groß; ein Release-Bau von `master` zum Vergleich lag nicht vor, ein älterer Release-Bau im Hauptordner (Zweig nicht bekannt) hatte 42,7 MB. Der Release-Bau dieses Zweigs dauerte 207 s (ein Vergleichswert von master fehlt).
 
 Stand 0.2 (Schnittstelle 0.2): `planora-app.exe` (Release) ist 63,9 MB groß.
+
+Stand 0.3 (Schnittstelle 0.3, 2026-11-26, Windows, Release): Die Messtests der Zeichenfläche (`cargo test -p planora-app --release --test canvas_perf -- --ignored`) halten ihre Grenzen: `upsert` von 2000 Elementen samt Prüfung und Zwischenspeicher höchstens 5 ms, ein Zoomschritt mit Neubau bei 2000 Elementen höchstens 5 ms, Ziehen von 200 aus 2000 Elementen höchstens 1 ms je Bild (Programmseite).

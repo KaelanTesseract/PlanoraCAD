@@ -261,7 +261,7 @@ fn call_kinds_have_deadlines() {
 #[test]
 fn sources_match_packages() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-    for name in ["beispiel-hallo", "test-faelle"] {
+    for name in ["beispiel-hallo", "beispiel-flaeche", "test-faelle"] {
         let jetzt = source_hash::source_hash(&root.join(name)).unwrap();
         let gespeichert = std::fs::read_to_string(data(&format!("{name}.quelle-sha256"))).unwrap();
         assert_eq!(

@@ -53,6 +53,9 @@ const ROLES: [ColorRole; 7] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
     Role(ColorRole),
+    /// `[R, G, B, A]`, nicht vormultipliziert. In den Bytes steht sie als `u32` little-endian
+    /// (`u32::from_le_bytes([r, g, b, a])`, R im niedrigsten Byte); genauso liest das Programm
+    /// `layer-color::rgba(u32)` aus `set-layers` (`to_le_bytes` = `[R, G, B, A]`).
     Rgba([u8; 4]),
     Layer,
 }
