@@ -133,6 +133,26 @@ struct PluginSlot {
     scope: Option<String>,
 }
 
+/// Gespeicherte Belegungen eines angemeldeten Befehls, von denen einige gerade ruhen (eine
+/// Aktion oder ein anderer Befehl hat die Taste, oder sie ist ohne Arbeitsbereich fest). Sie
+/// bleiben in der Konfiguration und gelten wieder, sobald der Grund wegfällt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Parked {
+    /// Die ganze gespeicherte Liste (in [`Keymap::plugin`] steht nur der gültige Teil).
+    stored: Vec<Binding>,
+    /// Die ruhenden Belegungen mit Grund.
+    dropped: Vec<(Binding, ParkReason)>,
+}
+
+/// Warum eine gespeicherte Belegung ruht.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ParkReason {
+    /// Eine Aktion oder ein Befehl mit kleinerer Id hat die Taste.
+    Taken(Target),
+    /// Fest belegt (Text des Grunds, [`Keymap::plugin_fixed_text`]).
+    Fixed(String),
+}
+
 /// Ein gemeldeter Plug-in-Befehl: volle Id, Text des Vorschlags, Arbeitsbereich.
 pub type PluginSeen = (String, Option<String>, Option<String>);
 
@@ -151,6 +171,8 @@ pub struct Keymap {
     /// Die zuletzt gemeldete Liste (volle Id, Text des Vorschlags, Arbeitsbereich), damit
     /// [`Keymap::sync_plugin_commands`] nur bei einer Änderung rechnet.
     plugin_seen: Vec<PluginSeen>,
+    /// Gespeicherte Belegungen, die gerade ruhen ([`Keymap::resolve_stored`]), je volle Id.
+    plugin_parked: BTreeMap<String, Parked>,
 }
 
 impl Default for Keymap {
@@ -170,6 +192,7 @@ impl Keymap {
             plugin: BTreeMap::new(),
             plugin_commands: BTreeMap::new(),
             plugin_seen: Vec::new(),
+            plugin_parked: BTreeMap::new(),
         }
     }
 
@@ -179,6 +202,7 @@ impl Keymap {
             plugin: BTreeMap::new(),
             plugin_commands: BTreeMap::new(),
             plugin_seen: Vec::new(),
+            plugin_parked: BTreeMap::new(),
         }
     }
 
@@ -232,6 +256,7 @@ impl Keymap {
                 list.retain(|x| *x != b);
             }
         }
+        self.unpark_binding(&b);
         self.put(a, index, b);
     }
 
@@ -265,6 +290,7 @@ impl Keymap {
                     list.retain(|x| x != b);
                 }
             }
+            self.unpark_binding(b);
         }
         self.map[a.index()] = a.default_bindings().to_vec();
         taken
@@ -457,6 +483,8 @@ impl Keymap {
         if let Some(o) = self.conflict_target(&Target::Plugin(id.to_string()), &b) {
             return Err(o);
         }
+        // Wer die Belegung eines Befehls ändert, entscheidet neu: was ruhte, entfällt.
+        self.plugin_parked.remove(id);
         put_in(self.plugin.entry(id.to_string()).or_default(), index, b);
         Ok(())
     }
@@ -478,6 +506,8 @@ impl Keymap {
                         }
                     }
                 }
+                self.unpark_binding(&b);
+                self.plugin_parked.remove(id);
                 put_in(self.plugin.entry(id.clone()).or_default(), index, b);
             }
         }
@@ -486,6 +516,7 @@ impl Keymap {
     /// Nimmt die Belegung an Stelle `index` des Befehls `id` weg; er bleibt mit „ohne Belegung“
     /// gespeichert.
     pub fn remove_plugin(&mut self, id: &str, index: usize) {
+        self.plugin_parked.remove(id);
         let list = self.plugin.entry(id.to_string()).or_default();
         if index < list.len() {
             list.remove(index);
@@ -515,7 +546,9 @@ impl Keymap {
                 }
                 taken.push((*b, o));
             }
+            self.unpark_binding(b);
         }
+        self.plugin_parked.remove(id);
         let initial_empty = self
             .plugin_commands
             .get(id)
@@ -583,30 +616,104 @@ impl Keymap {
 
     /// Löst gespeicherte Belegungen der angemeldeten Befehle, die sich jetzt (mit bekanntem
     /// Arbeitsbereich) stören: eine Aktion, die sie hat, behält sie; unter angemeldeten Befehlen
-    /// der mit der kleineren Id. Der Verlierer verliert sie (Protokoll). Ebenso fallen Eingabe und
-    /// Entf bei Befehlen ohne Arbeitsbereich weg ([`Keymap::plugin_fixed_text`]).
+    /// der mit der kleineren Id. Ebenso gelten Eingabe und Entf bei Befehlen ohne Arbeitsbereich
+    /// nicht ([`Keymap::plugin_fixed_text`]). Die Belegung des Verlierers ruht nur
+    /// (`plugin_parked`): Sie bleibt in der Konfiguration, gilt wieder, sobald der Grund wegfällt
+    /// (etwa das andere Plug-in entfernt ist), und wird bis dahin als Hinweis gemeldet
+    /// ([`Keymap::parked_notes`]).
     fn resolve_stored(&mut self) {
+        // Erst gilt wieder alles Gespeicherte, auch was zuletzt ruhte; dann wird neu gelöst.
+        for (id, p) in std::mem::take(&mut self.plugin_parked) {
+            self.plugin.insert(id, p.stored);
+        }
         let ids: Vec<String> = self.plugin_commands.keys().cloned().collect();
         for id in ids {
             let who = Target::Plugin(id.clone());
             let scoped = self.plugin_scope(&id).is_some();
             let list = self.plugin.get(&id).cloned().unwrap_or_default();
-            let keep: Vec<Binding> = list
-                .iter()
-                .filter(|b| {
-                    Keymap::plugin_fixed_text(b, scoped).is_none()
-                        && !self.conflicts(&who, b).iter().any(|o| match o {
-                            Target::Builtin(_) => true,
-                            Target::Plugin(p) => *p < id && self.plugin_commands.contains_key(p),
-                        })
-                })
-                .copied()
-                .collect();
-            if keep.len() != list.len() {
-                crate::diag::info("Plug-in key binding dropped: taken by another command");
-                self.plugin.insert(id, keep);
+            let mut keep = Vec::new();
+            let mut dropped = Vec::new();
+            for b in &list {
+                if let Some(reason) = Keymap::plugin_fixed_text(b, scoped) {
+                    crate::diag::info(&format!(
+                        "Plug-in key binding {} of command {id} inactive: fixed key ({reason})",
+                        text::stored_text(b)
+                    ));
+                    dropped.push((*b, ParkReason::Fixed(reason)));
+                    continue;
+                }
+                let winner = self.conflicts(&who, b).into_iter().find(|o| match o {
+                    Target::Builtin(_) => true,
+                    Target::Plugin(p) => *p < id && self.plugin_commands.contains_key(p),
+                });
+                if let Some(o) = winner {
+                    let other = match &o {
+                        Target::Builtin(a) => a.id().to_string(),
+                        Target::Plugin(p) => p.clone(),
+                    };
+                    crate::diag::info(&format!(
+                        "Plug-in key binding {} of command {id} inactive: taken by {other}",
+                        text::stored_text(b)
+                    ));
+                    dropped.push((*b, ParkReason::Taken(o)));
+                    continue;
+                }
+                keep.push(*b);
+            }
+            if !dropped.is_empty() {
+                self.plugin.insert(id.clone(), keep);
+                self.plugin_parked.insert(
+                    id,
+                    Parked {
+                        stored: list,
+                        dropped,
+                    },
+                );
             }
         }
+    }
+
+    /// Nimmt `b` aus den ruhenden Belegungen aller Befehle (eine Aktion oder ein Befehl hat sie
+    /// ausdrücklich bekommen; sie soll später nicht zurückkehren).
+    fn unpark_binding(&mut self, b: &Binding) {
+        for p in self.plugin_parked.values_mut() {
+            p.stored.retain(|x| x != b);
+            p.dropped.retain(|(x, _)| x != b);
+        }
+        self.plugin_parked.retain(|_, p| !p.dropped.is_empty());
+    }
+
+    /// Hinweise auf gespeicherte Belegungen, die gerade ruhen (Taste und Befehl, dazu wer die
+    /// Taste hat oder warum sie fest ist); für die Einstellungen wie die Hinweise vom Laden.
+    pub fn parked_notes(&self) -> Vec<String> {
+        let mut notes: Vec<String> = self
+            .plugin_parked
+            .iter()
+            .flat_map(|(id, p)| {
+                p.dropped.iter().map(move |(b, why)| match why {
+                    ParkReason::Taken(o) => {
+                        let other = match o {
+                            Target::Builtin(a) => a.label(),
+                            Target::Plugin(p) => p.clone(),
+                        };
+                        planora_i18n::tr!(
+                            "keymap-note-plugin-inactive",
+                            binding = text::binding_text(b),
+                            action = id.as_str(),
+                            other = other
+                        )
+                    }
+                    ParkReason::Fixed(reason) => planora_i18n::tr!(
+                        "keymap-note-plugin-inactive-fixed",
+                        binding = text::binding_text(b),
+                        action = id.as_str(),
+                        reason = reason.as_str()
+                    ),
+                })
+            })
+            .collect();
+        cap_notes(&mut notes);
+        notes
     }
 
     /// Wie [`Keymap::set_plugin_commands_scoped`] mit den Rohtexten der Plug-ins, aber nur, wenn
@@ -887,6 +994,8 @@ impl Keymap {
             })
             .collect();
         for (id, list) in &self.plugin {
+            // Ruhende Belegungen bleiben gespeichert (die ganze Liste des Nutzers).
+            let list = self.plugin_parked.get(id).map_or(list, |p| &p.stored);
             if self
                 .plugin_commands
                 .get(id)

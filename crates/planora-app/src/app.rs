@@ -1510,9 +1510,16 @@ impl PlanoraApp {
             if canvas.is_some_and(|(tab, _)| tab != self.ws.active_tab().id) {
                 continue;
             }
+            // Bereich und Arbeitsbereich dieses Fensters ausdrücklich (nicht über den Tab: bei
+            // offener Skizze im Hauptfenster gälten sonst deren Tasten, etwa R oder Esc).
+            let (area, scope) = keymap::dispatch::window_target(
+                &self.ws.active_tab().state,
+                canvas.map(|(_, w)| w),
+            );
             let main_area = canvas.map(|(_, w)| {
-                let area = &mut self.ws.active_tab_mut().state.drawing_ui.area;
-                std::mem::replace(area, WorkArea::Plugin(w))
+                let state = &mut self.ws.active_tab_mut().state;
+                state.canvas_ui.key_window = Some(w);
+                std::mem::replace(&mut state.drawing_ui.area, WorkArea::Plugin(w))
             });
             // Rückfragen des Baums, die ein Kürzel aus dem Baumfenster öffnet (Entf), gehören
             // über das Baumfenster wie die aus seinen Zeilen.
@@ -1520,7 +1527,6 @@ impl PlanoraApp {
             let before = crate::browser::open_tree_prompts(&self.ws.active_tab().state);
             let only_all =
                 (keys.dialog && canvas.is_none()) || self.windows_open() || self.projects.is_open();
-            let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
             let triad_shown = self.triad_shown();
             let pressed = keymap::dispatch::pressed_in(
                 &mut keys.events,
@@ -1539,7 +1545,6 @@ impl PlanoraApp {
                 },
             );
             self.run_pressed(ctx, &pressed, false);
-            let scope = keymap::dispatch::current_scope(&self.ws.active_tab().state);
             let plugin_keys = keymap::dispatch::pressed_plugin_in(
                 &mut keys.events,
                 keys.focus,
@@ -1549,7 +1554,6 @@ impl PlanoraApp {
             crate::plugins::run_keys(&mut self.ws, &plugin_keys);
             let history = !self.windows_open() && !keys.pointer_down;
             if history {
-                let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
                 let pressed = keymap::dispatch::pressed_in(
                     &mut keys.events,
                     keys.focus,
@@ -1563,21 +1567,26 @@ impl PlanoraApp {
                     }
                 }
             }
-            // Der Bereich des Hauptfensters zurück, außer eine Aktion hat ihn gewechselt.
-            if let (Some((_, w)), Some(main)) = (canvas, main_area) {
-                let area = &mut self.ws.active_tab_mut().state.drawing_ui.area;
-                if *area == WorkArea::Plugin(w) {
-                    *area = main;
+            // Der Bereich des Hauptfensters zurück, außer eine Aktion hat ihn gewechselt; im Tab
+            // des Fensters, auch wenn eine Aktion inzwischen einen anderen Tab vorn hat.
+            if let (Some((tab, w)), Some(main)) = (canvas, main_area)
+                && let Some(t) = self.ws.tabs.iter_mut().find(|t| t.id == tab)
+            {
+                t.state.canvas_ui.key_window = None;
+                if t.state.drawing_ui.area == WorkArea::Plugin(w) {
+                    t.state.drawing_ui.area = main;
                 }
             }
             // Felder: der Rest (feste Tasten der Ansichten wie Esc, Enter, Entf) gehört dem
-            // Hauptfenster. Dialoge verwerfen ihn (Esc und Enter haben sie selbst gelesen).
+            // Hauptfenster. Dialoge verwerfen ihn (Esc und Enter haben sie selbst gelesen), das
+            // Fenster einer Fläche auch (Esc hat die Fläche selbst gelesen; im Hauptfenster
+            // träfe er sonst etwa die offene Skizze).
             // Rückgängig und Wiederholen bleiben nur liegen, wenn sie gesperrt waren; dann
             // wirken sie dort ebensowenig.
             if from_tree {
                 crate::browser::mark_tree_hosted(ctx, &self.ws.active_tab().state, before);
             }
-            if !keys.dialog {
+            if !keys.dialog && canvas.is_none() {
                 self.keys_for_main_from_tree |= from_tree && !keys.events.is_empty();
                 self.keys_for_main.append(&mut keys.events);
             }

@@ -459,6 +459,53 @@ fn stored_scoped_bindings_survive_restart_and_reset() {
     );
 }
 
+/// Schlusswelle (Ledger L97): Verliert eine gespeicherte Belegung bei der Anmeldung eine
+/// Doppelbelegung, ruht sie nur: Hinweis mit Taste und Befehl, nicht wirksam, aber weiter in der
+/// Konfiguration; fällt der andere Befehl weg, gilt sie wieder.
+#[test]
+fn conflicting_stored_binding_rests_and_returns() {
+    let stored = overrides(&[("p.x.a0", &["R"]), ("p.x.a1", &["R"])]);
+    let (mut km, notes) = Keymap::from_overrides(&stored);
+    assert!(notes.is_empty(), "{notes:?}");
+    let beide = scoped(&[("p.x.a0", None, Some("p/a")), ("p.x.a1", None, Some("p/a"))]);
+    km.sync_plugin_commands(&beide);
+    // Der Befehl mit der kleineren Id behält R; der andere ruht.
+    assert_eq!(km.plugin_bindings("p.x.a0"), &[key_r()]);
+    assert!(km.plugin_bindings("p.x.a1").is_empty());
+    let mut ev = vec![press(Key::R, Modifiers::NONE)];
+    assert_eq!(
+        dispatch::pressed_plugin_in(&mut ev, false, &km, Some("p/a")),
+        ["p.x.a0".to_string()]
+    );
+    let notes = km.parked_notes();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains('R') && notes[0].contains("p.x.a1") && notes[0].contains("p.x.a0"),
+        "{notes:?}"
+    );
+    // Die Konfiguration behält die Belegung des Nutzers (auch nach Neustart).
+    let out = km.to_overrides();
+    assert_eq!(out.get("p.x.a1"), Some(&vec!["R".to_string()]));
+    // Das andere Plug-in ist weg: R gilt wieder für p.x.a1, kein Hinweis mehr.
+    km.sync_plugin_commands(&scoped(&[("p.x.a1", None, Some("p/a"))]));
+    assert_eq!(km.plugin_bindings("p.x.a1"), &[key_r()]);
+    assert!(km.parked_notes().is_empty());
+    let mut ev = vec![press(Key::R, Modifiers::NONE)];
+    assert_eq!(
+        dispatch::pressed_plugin_in(&mut ev, false, &km, Some("p/a")),
+        ["p.x.a1".to_string()]
+    );
+    // Gibt der Nutzer R ausdrücklich einer Aktion der Fläche, verlieren beide Befehle die Taste
+    // für immer: die ruhende kehrt nicht zurück und steht nicht mehr in der Konfiguration.
+    let (mut km, _) = Keymap::from_overrides(&stored);
+    km.sync_plugin_commands(&beide);
+    km.swap(Action::CanvasFit, 0, key_r());
+    assert!(km.parked_notes().is_empty());
+    km.sync_plugin_commands(&scoped(&[("p.x.a1", None, Some("p/a"))]));
+    assert!(km.plugin_bindings("p.x.a1").is_empty());
+    assert!(km.to_overrides().get("p.x.a1").is_none_or(Vec::is_empty));
+}
+
 #[test]
 fn pressed_respects_scope() {
     let mut km = Keymap::defaults();

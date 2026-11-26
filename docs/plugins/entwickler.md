@@ -49,13 +49,13 @@ Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchst
 
 ## Die Datei `plugin.toml`
 
-So sieht die Datei des Beispiel-Plug-ins aus:
+So sieht die Datei eines Plug-ins für die aktuelle Schnittstelle 0.3 aus (nach dem Beispiel-Plug-in `beispiel-hallo`):
 
 ```toml
 id = "planora.beispiel-hallo"
 name = "Beispiel-Hallo"
 version = "0.2.0"
-api = "0.2"
+api = "0.3"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
 description = "Beispiel-Plug-in: sagt Hallo, zählt im Dokument, importiert Text und liest ein Profil."
@@ -64,6 +64,8 @@ document-schema = 1
 # net-hosts = ["example.org"]   # nur zusammen mit dem Recht "net"
 # memory-mb = 256               # optional
 ```
+
+Ein Plug-in mit `api = "0.2"` lädt weiter unverändert (das mitgelieferte `beispiel-hallo` ist noch so gebaut); es bekommt dann nur die Aufrufe von 0.2, siehe [Versionsregel](#versionsregel-02-und-03).
 
 | Feld | Pflicht | Regel |
 | --- | --- | --- |
@@ -417,11 +419,11 @@ Workspace {
 
 Jeder Arbeitsbereich hat eine **Zeichenfläche** in Weltkoordinaten: mm, y nach oben, Winkel in Grad gegen den Uhrzeigersinn. Das Programm zeichnet, zoomt, verschiebt, zeigt Gitter, Lineale und Koordinaten; das Plug-in rechnet nie in Bildschirmpunkten.
 
-- **Ebenen** legt `set-layers(workspace, layers)` fest (höchstens 64): Kennung, Text-Schlüssel, Reihenfolge (`order`, kleiner liegt unten), sichtbar, wählbar und Farbe (`role(...)` aus dem Design oder `rgba(u32)`). Elemente landen mit `upsert(workspace, layer, bytes)` in einer Ebene (gleiche Kennung ersetzt); `remove` und `clear-layer` entfernen. Eine Ebene ohne `set-layers` entsteht beim ersten `upsert` mit Vorgaben.
+- **Ebenen** legt `set-layers(workspace, layers)` fest (höchstens 64): Kennung, Text-Schlüssel, Reihenfolge (`order`, kleiner liegt unten), sichtbar, wählbar und Farbe (`role(...)` aus dem Design oder `rgba(u32)`). Elemente landen mit `upsert(workspace, layer, bytes)` in einer Ebene (gleiche Kennung ersetzt); `remove` und `clear-layer` entfernen. Eine Ebene ohne `set-layers` entsteht beim ersten `upsert` mit Vorgaben. Auf jedem Weg (`set-layers`, `upsert`, Fangpunkte) gibt es höchstens 64 Ebenen je Arbeitsbereich und Tab; eine weitere lässt den Aufruf scheitern.
 - **Farbe `rgba(u32)`:** little-endian, `to_le_bytes()` ergibt `[R, G, B, A]` (R im niedrigsten Byte), nicht vormultipliziert. In Rust: `LayerColor::Rgba(u32::from_le_bytes([r, g, b, a]))`. Dieselbe Reihenfolge gilt für RGBA-Farben in den Zeichenbytes (`draw::Color::Rgba([r, g, b, a])`).
 - **Kennungen** (`u64`) sind je Arbeitsbereich eindeutig über alle Ebenen; Kennung 0 heißt „nicht wählbar“ (Vorschau, Beschriftung).
 - Die Ebenen sind nur Zwischenspeicher des Programms, je Tab und Arbeitsbereich; sie stehen nie im Dokument. Nach `on-document` (`opened`, `switched`, `changed-by-undo`) und `workspace-activated` zeichnet das Plug-in aus seinen Daten neu (`clear-layer`/`upsert`). Canvas-Aufrufe sind auch in Lese-Aufrufen erlaubt und gelten für das Tab des Ereignisses.
-- **Fangpunkte** je Ebene: `set-snap-points(workspace, layer, punkte)`; Gitterweite in mm: `set-grid(workspace, weite)`. `fit-view` passt alles ein, `want-hover(workspace, true)` meldet Zeigerbewegungen auch ohne Werkzeug, `set-cursor-hint(schlüssel)` zeigt einen Hinweis am Zeiger (leerer Schlüssel: keiner).
+- **Fangpunkte** je Ebene: `set-snap-points(workspace, layer, punkte)` (höchstens 1 000 000 je Arbeitsbereich und Tab über alle Ebenen; eine Ebene neu belegen ersetzt ihre alten Punkte); Gitterweite in mm: `set-grid(workspace, weite)`. `fit-view` passt alles ein, `want-hover(workspace, true)` meldet Zeigerbewegungen auch ohne Werkzeug, `set-cursor-hint(schlüssel)` zeigt einen Hinweis am Zeiger (leerer Schlüssel: keiner).
 
 Elemente, Kennungen und Punkte gehen als Bytes. In Rust schreibt sie `planora_plugin_api::draw` (`Writer`, `write_ids`, `write_points`); das Programm liest sie mit derselben Bibliothek. Alle Zahlen sind little-endian.
 
@@ -441,7 +443,7 @@ Elemente, Kennungen und Punkte gehen als Bytes. In Rust schreibt sie `planora_pl
 | 6 Text | Ankerpunkt, `f32` Höhe, `u8` Einheit (1 Bildschirm), `u8` Ausrichtung (0 oben links bis 8 unten rechts, 4 Mitte), `f32` Drehung, `u32` Länge und UTF-8 (höchstens 4 KiB) |
 | 7 Bild | `u32` Länge und Pfad im Paket (höchstens 256 Bytes, etwa `icons/logo.png`), Punkt min, Größe (mm) |
 
-Das Programm prüft vor dem Kopieren die Länge (höchstens 16 MiB je Aufruf) und die Anzahl gegen die vorhandenen Bytes, danach jede innere Länge; Zahlen müssen endlich sein, und hinter den Daten darf nichts folgen. Jeder Wert hat genau eine Kodierung: Ja/Nein-Bytes (geschlossen, Texteinheit) sind 0 oder 1, unbekannte Schalter-Bits, eine Füllfarbe ohne Füll-Bit und ein Wert bei der Farbe der Ebene sind Fehler. Strichbreite, Texthöhe, beide Werte der Bildgröße und Radien müssen größer als 0 sein; nur eine Fläche darf die Strichbreite 0 haben (gefüllt ohne Umriss). `Writer` schreibt immer so. Ein Arbeitsbereich hält je Tab höchstens 1 000 000 Elemente über alle Ebenen. Was die Prüfung nicht besteht, ändert nichts (ganz oder gar nicht) und kommt als Fehler des Aufrufs zurück.
+Das Programm prüft vor dem Kopieren die Länge (höchstens 16 MiB je Aufruf) und die Anzahl gegen die vorhandenen Bytes, danach jede innere Länge; Zahlen müssen endlich sein, und hinter den Daten darf nichts folgen. Jeder Wert hat genau eine Kodierung: Ja/Nein-Bytes (geschlossen, Texteinheit) sind 0 oder 1, unbekannte Schalter-Bits, eine Füllfarbe ohne Füll-Bit und ein Wert bei der Farbe der Ebene sind Fehler. Strichbreite, Texthöhe, beide Werte der Bildgröße und Radien müssen größer als 0 sein (sonst „nicht größer als 0“, auch bei -0.0). Strichbreite 0 hat genau eine Kodierung: nur eine gefüllte Fläche ohne Umriss (Füll-Bit gesetzt, Weltbreite, nicht gestrichelt) und nur als +0.0. `Writer` prüft beim Schreiben nicht; `Writer::check(&element)` prüft ein Element nach genau diesen Regeln (in Debug-Builds schlägt `Writer::push` bei einem ungültigen Element an). Ein Arbeitsbereich hält je Tab höchstens 1 000 000 Elemente über alle Ebenen und zusammen 4 000 000 Punkte (Stützpunkte der Elemente – Linie 2, Linienzug und Fläche je Punkt, Kreis, Bogen und Text 1, Bild 2 – und Fangpunkte). Was die Prüfung nicht besteht, ändert nichts (ganz oder gar nicht) und kommt als Fehler des Aufrufs zurück.
 
 ## Werkzeuge und Ziehen
 
@@ -487,7 +489,9 @@ Das Dialogfeld `preview((höhe, bytes))` zeigt Zeichenbefehle im selben Byteform
 | `model.profiles` | 1 000 000 Punkte bzw. geschätzt 64 MiB je Aufruf |
 | Zeichenfläche: Bytes je Aufruf (`upsert`, `remove`, `set-snap-points`, `set-drag-layer`, `set-selection`) | 16 MiB, geprüft vor dem Kopieren |
 | Elemente je Arbeitsbereich und Tab (alle Ebenen) | 1 000 000 |
-| Ebenen je Arbeitsbereich (`set-layers`) | 64 |
+| Ebenen je Arbeitsbereich und Tab (`set-layers`, `upsert`, `set-snap-points`) | 64 |
+| Fangpunkte je Arbeitsbereich und Tab (alle Ebenen) | 1 000 000 |
+| Punkte je Arbeitsbereich und Tab (Elemente und Fangpunkte) | 4 000 000 |
 | Arbeitsbereiche, Gruppen, Knöpfe | 8 je Plug-in, 16 Gruppen je Leiste, 32 Knöpfe je Gruppe; sonst startet das Plug-in nicht |
 | Vorschau im Dialog | Höhe 1 bis 600 Punkte, 100 000 Elemente |
 | Gleichzeitige Netzanfragen (`net.get`) | 4; weitere bekommen sofort `failed` |

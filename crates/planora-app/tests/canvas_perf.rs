@@ -110,7 +110,7 @@ fn drag_200_of_2000_under_1ms_per_frame() {
     let punkte = (0..2000)
         .map(|i| [(i % 100) as f64, (i / 100) as f64])
         .collect();
-    s.set_snap_points("a", punkte);
+    s.set_snap_points("a", punkte).unwrap();
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
     let mut v = CanvasViewState {
         xform: CanvasXform {

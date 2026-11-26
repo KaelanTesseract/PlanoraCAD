@@ -3283,8 +3283,12 @@ impl AppState {
 
     /// Der Arbeitsbereich eines Plug-ins, dessen Fläche gerade die Arbeitsfläche des Tabs ist:
     /// der Bereich `WorkArea::Plugin`, sonst (nur Tests) `canvas_ui.active`. Eine offene Skizze
-    /// geht vor.
+    /// geht vor, außer die Tasten kommen gerade aus dem eigenen Fenster einer Fläche
+    /// (`canvas_ui.key_window`): Dann gelten sie dieser Fläche.
     pub fn canvas_workspace(&self) -> Option<crate::canvas::registry::WsRef> {
+        if let Some(w) = self.canvas_ui.key_window {
+            return Some(w);
+        }
         if self.sketch_session.is_some() {
             return None;
         }

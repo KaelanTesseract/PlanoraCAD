@@ -81,11 +81,11 @@ fn hidden_layer_is_not_built_and_comes_back() {
     let mut c = LayerCache::build(&s, 4.0);
     let mut infos: Vec<LayerInfo> = s.layers().iter().map(|l| l.info.clone()).collect();
     infos[0].visible = false;
-    s.set_layers(infos.clone());
+    s.set_layers(infos.clone()).unwrap();
     assert_eq!(c.update(&s, 4.0, Instant::now()), 0);
     assert!(c.get("a").is_none());
     infos[0].visible = true;
-    s.set_layers(infos);
+    s.set_layers(infos).unwrap();
     assert_eq!(c.update(&s, 4.0, Instant::now()), 1);
     assert!(c.get("a").is_some());
 }
@@ -268,7 +268,7 @@ fn hidden_and_zero_ids_not_hit() {
     infos[1].visible = false;
     infos[0].selectable = false;
     infos[0].color = LayerColor::Rgba([1, 2, 3, 255]);
-    s.set_layers(infos);
+    s.set_layers(infos).unwrap();
     let i = SpatialIndex::build(&s);
     assert!(i.is_empty());
     assert_eq!(hit(&s, &i, [5.0, 0.0], 0.1, 4.0), None);

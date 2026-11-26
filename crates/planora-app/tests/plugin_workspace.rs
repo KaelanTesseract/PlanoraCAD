@@ -908,6 +908,100 @@ fn keys_in_the_window_reach_its_canvas() {
     assert_eq!(r.area(), WorkArea::Model);
 }
 
+/// Schlusswelle: Ist im Hauptfenster eine Skizze offen, gehören die Tasten des Fensters trotzdem
+/// der Fläche (Bereich „Fläche“): R startet nicht das Rechteck der Skizze, Entf löscht nichts in
+/// ihr, Esc bricht ihr Werkzeug nicht ab, F6 passt die Fläche ein. Die Befehle des Arbeitsbereichs
+/// ruhen wie die Leiste des Fensters, solange die Skizze offen ist; danach wirkt R wieder.
+#[test]
+fn keys_in_the_window_do_not_reach_the_sketch_of_the_main_window() {
+    use planora_app::keymap::{Binding, KeyChord};
+    use planora_app::sketch_state::{Item, Tool};
+    use planora_feature::{SketchPlane, StandardPlane};
+    let mut r = rig_fenster("tasten-skizze");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    abdocken(&mut r);
+    plugins::sync_keys(r.ws_mut());
+    let id = format!("{FAELLE}.fl-zeichnen");
+    let taste = |key| {
+        Binding::Key(KeyChord {
+            key,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        })
+    };
+    r.ws_mut()
+        .keymap
+        .set_plugin(&id, 0, taste(egui::Key::R))
+        .expect("R ist im Arbeitsbereich frei");
+    // Skizze im Hauptfenster mit einer gewählten Linie und dem Werkzeug Linie.
+    let state = &mut r.ws_mut().active_tab_mut().state;
+    let sketch = state
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    state.open_sketch(sketch).unwrap();
+    let curve = {
+        let (_, sk) = state.session_sketch_mut().unwrap();
+        let a = sk.add_point(-10.0, 0.0).unwrap();
+        let b = sk.add_point(10.0, 0.0).unwrap();
+        sk.add_line(a, b).unwrap()
+    };
+    r.settle();
+    let session = |r: &Rig| {
+        let s = r.ws().active_tab().state.sketch_session.as_ref().unwrap();
+        (s.tool, s.selection.clone())
+    };
+    {
+        let state = &mut r.ws_mut().active_tab_mut().state;
+        let (se, sk) = state.session_sketch_mut().unwrap();
+        se.set_tool(sk, Tool::Line);
+        se.selection = vec![Item::Curve(curve)];
+    }
+    r.settle();
+    let before = session(&r);
+    assert_eq!(before.0, Tool::Line);
+    for key in [egui::Key::R, egui::Key::Delete, egui::Key::Escape] {
+        taste_im_fenster(&mut r, key);
+        r.settle();
+        assert_eq!(session(&r), before, "{key:?} traf die Skizze");
+        let state = &mut r.ws_mut().active_tab_mut().state;
+        let (_, sk) = state.session_sketch_mut().unwrap();
+        assert!(sk.curve(curve).is_some(), "{key:?} löschte in der Skizze");
+    }
+    // Der Befehl des Arbeitsbereichs ruht bei offener Skizze (wie die Leiste des Fensters).
+    assert_eq!(ebene(&r, "a"), 0);
+    // F6 (Bereich „Fläche“) wirkt auf die Fläche des Fensters, auch bei offener Skizze.
+    let pending = |r: &Rig| {
+        r.ws()
+            .active_tab()
+            .state
+            .canvas_ui
+            .views
+            .get(&w())
+            .is_some_and(|v| v.xform.fit_pending)
+    };
+    if let Some(v) = r
+        .ws_mut()
+        .active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .get_mut(&w())
+    {
+        v.xform.fit_pending = false;
+    }
+    taste_im_fenster(&mut r, egui::Key::F6);
+    assert!(pending(&r));
+    assert!(r.ws().active_tab().state.sketch_session.is_some());
+    assert_eq!(r.ws().active_tab().state.canvas_ui.key_window, None);
+    // Skizze zu: R im Fenster führt den Befehl des Arbeitsbereichs aus.
+    r.ws_mut().active_tab_mut().state.close_sketch();
+    r.settle();
+    taste_im_fenster(&mut r, egui::Key::R);
+    r.settle();
+    assert_eq!(ebene(&r, "a"), 3);
+}
+
 #[test]
 fn a_command_key_in_the_window_ends_its_tool() {
     let mut r = rig_fenster("tastenende");

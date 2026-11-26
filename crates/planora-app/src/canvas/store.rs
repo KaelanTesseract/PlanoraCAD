@@ -5,12 +5,41 @@
 //! Zwischenspeicher der Netze bauen nur neu, wenn sich die Nummer ändert. Elemente mit Kennung 0
 //! sind „nicht wählbar“ und liegen ohne Kennung in der Ebene (`anonymous`); alle anderen sind über
 //! ihre Kennung ansprechbar, und eine Kennung gibt es im ganzen Arbeitsbereich nur einmal.
+//!
+//! Grenzen je Arbeitsbereich und Tab (jeder Tab hat seinen eigenen Speicher): höchstens
+//! [`MAX_LAYERS`] Ebenen (auf jedem Weg, der eine anlegt: `upsert`, `set-layers`, Fangpunkte),
+//! [`MAX_WORKSPACE_ELEMENTS`] Elemente, [`MAX_SNAP_POINTS`] Fangpunkte und zusammen
+//! [`MAX_WORKSPACE_POINTS`] Punkte (Punkte der Elemente und Fangpunkte). Was eine Grenze
+//! überschreiten würde, scheitert ganz und ändert nichts.
 
 use crate::msg::Msg;
 use planora_plugin_api::draw::{self, Element};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub use planora_plugin_api::draw::MAX_WORKSPACE_ELEMENTS;
+pub use planora_plugin_host::canvas::MAX_LAYERS;
+
+/// Höchstens so viele Fangpunkte je Arbeitsbereich (über alle Ebenen).
+pub const MAX_SNAP_POINTS: usize = 1_000_000;
+
+/// Höchstens so viele Punkte je Arbeitsbereich: Punkte der Elemente ([`point_count`]) und
+/// Fangpunkte zusammen.
+pub const MAX_WORKSPACE_POINTS: usize = 4_000_000;
+
+/// Die Punkte eines Elements, wie sie im Speicher stehen (Linie 2, Linienzug und Fläche je
+/// Stützpunkt, Kreis, Bogen und Text 1, Bild 2).
+pub fn point_count(e: &Element) -> usize {
+    match &e.geometry {
+        draw::Geometry::Line { .. } | draw::Geometry::Image { .. } => 2,
+        draw::Geometry::Polyline { points, .. } => points.len(),
+        draw::Geometry::Area { outer, holes } => {
+            outer.len() + holes.iter().map(Vec::len).sum::<usize>()
+        }
+        draw::Geometry::Arc { .. }
+        | draw::Geometry::Circle { .. }
+        | draw::Geometry::Text { .. } => 1,
+    }
+}
 
 /// Farbe einer Ebene: Rolle des Themas oder feste Farbe (R, G, B, A).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +108,12 @@ pub enum CanvasError {
     DuplicateId(u64),
     /// Mehr als `max` Elemente im Arbeitsbereich.
     TooMany { max: usize },
+    /// Mehr als `max` Ebenen im Arbeitsbereich.
+    TooManyLayers { max: usize },
+    /// Mehr als `max` Fangpunkte im Arbeitsbereich.
+    TooManySnapPoints { max: usize },
+    /// Mehr als `max` Punkte (Elemente und Fangpunkte) im Arbeitsbereich.
+    TooManyPoints { max: usize },
     /// Die Rasterweite ist keine Zahl größer als 0.
     BadGrid,
 }
@@ -91,6 +126,15 @@ impl From<CanvasError> for Msg {
             }
             CanvasError::TooMany { max } => {
                 crate::msg!("plugin-canvas-too-many-elements", max = max.to_string())
+            }
+            CanvasError::TooManyLayers { max } => {
+                crate::msg!("plugin-canvas-too-many-layers", max = max.to_string())
+            }
+            CanvasError::TooManySnapPoints { max } => {
+                crate::msg!("plugin-canvas-too-many-snap-points", max = max.to_string())
+            }
+            CanvasError::TooManyPoints { max } => {
+                crate::msg!("plugin-canvas-too-many-points", max = max.to_string())
             }
             CanvasError::BadGrid => crate::msg!("plugin-canvas-bad-grid"),
         }
@@ -114,6 +158,10 @@ pub struct CanvasStore {
     /// Beim nächsten Bild alles einpassen.
     pub fit_pending: bool,
     total: usize,
+    /// Punkte aller Elemente ([`point_count`]).
+    points: usize,
+    /// Fangpunkte aller Ebenen.
+    snap_total: usize,
     pub revision: u64,
 }
 
@@ -130,6 +178,8 @@ impl Default for CanvasStore {
             tool: false,
             fit_pending: false,
             total: 0,
+            points: 0,
+            snap_total: 0,
             revision: 0,
         }
     }
@@ -203,6 +253,32 @@ impl CanvasStore {
                 max: MAX_WORKSPACE_ELEMENTS,
             });
         }
+        if at.is_none() && self.layers.len() >= MAX_LAYERS {
+            return Err(CanvasError::TooManyLayers { max: MAX_LAYERS });
+        }
+        // Punkte: je Kennung gilt das letzte Element der Liste; ersetzte verlieren ihre.
+        let mut last: HashMap<u64, usize> = HashMap::new();
+        let mut added = 0usize;
+        for e in &els {
+            if e.id == 0 {
+                added += point_count(e);
+            } else {
+                last.insert(e.id, point_count(e));
+            }
+        }
+        added += last.values().sum::<usize>();
+        let gone: usize = at.map_or(0, |a| {
+            last.keys()
+                .filter_map(|id| self.layers[a].elements.get(id))
+                .map(point_count)
+                .sum()
+        });
+        let points = self.points + added - gone;
+        if points + self.snap_total > MAX_WORKSPACE_POINTS {
+            return Err(CanvasError::TooManyPoints {
+                max: MAX_WORKSPACE_POINTS,
+            });
+        }
         let at = at.unwrap_or_else(|| {
             let order = self
                 .layers
@@ -224,6 +300,7 @@ impl CanvasStore {
         }
         l.revision += 1;
         self.total = total;
+        self.points = points;
         self.bump();
         Ok(())
     }
@@ -236,7 +313,9 @@ impl CanvasStore {
         let mut gone = 0;
         for id in ids {
             if *id != 0 && self.owner.get(id) == Some(&at) {
-                self.layers[at].elements.remove(id);
+                if let Some(e) = self.layers[at].elements.remove(id) {
+                    self.points -= point_count(&e);
+                }
                 self.owner.remove(id);
                 gone += 1;
             }
@@ -262,6 +341,12 @@ impl CanvasStore {
             self.owner.remove(id);
         }
         self.total -= l.len();
+        self.points -= l
+            .elements
+            .values()
+            .chain(&l.anonymous)
+            .map(point_count)
+            .sum::<usize>();
         l.elements.clear();
         l.anonymous.clear();
         l.revision += 1;
@@ -274,8 +359,16 @@ impl CanvasStore {
     /// Fangpunkte bleiben, auch die von Ebenen, die nicht genannt sind: diese behalten ihre
     /// bisherigen Angaben und folgen den genannten in ihrer bisherigen Reihenfolge. Entfernen ist
     /// Sache von `clear_layer` und `remove`. Eine Kennung doppelt in der Liste zählt nur beim
-    /// ersten Mal.
-    pub fn set_layers(&mut self, infos: Vec<LayerInfo>) {
+    /// ersten Mal. Kämen so mehr als [`MAX_LAYERS`] Ebenen zusammen, ändert sich nichts.
+    pub fn set_layers(&mut self, infos: Vec<LayerInfo>) -> Result<(), CanvasError> {
+        let mut named = HashSet::new();
+        let new = infos
+            .iter()
+            .filter(|i| named.insert(i.id.as_str()) && self.index(&i.id).is_none())
+            .count();
+        if self.layers.len() + new > MAX_LAYERS {
+            return Err(CanvasError::TooManyLayers { max: MAX_LAYERS });
+        }
         let mut old: Vec<Option<Layer>> = std::mem::take(&mut self.layers)
             .into_iter()
             .map(Some)
@@ -304,16 +397,36 @@ impl CanvasStore {
         self.rebuild_owner();
         self.prune_selection();
         self.bump();
+        Ok(())
     }
 
-    /// Die Fangpunkte einer Ebene (leer: keine).
-    pub fn set_snap_points(&mut self, layer: &str, p: Vec<[f64; 2]>) {
+    /// Die Fangpunkte einer Ebene (leer: keine). Fangpunkte gibt es für höchstens
+    /// [`MAX_LAYERS`] Ebenen, zusammen höchstens [`MAX_SNAP_POINTS`], und mit den Punkten der
+    /// Elemente höchstens [`MAX_WORKSPACE_POINTS`]; sonst ändert sich nichts.
+    pub fn set_snap_points(&mut self, layer: &str, p: Vec<[f64; 2]>) -> Result<(), CanvasError> {
+        let before = self.snap.get(layer).map_or(0, Vec::len);
+        let snap_total = self.snap_total - before + p.len();
+        if !p.is_empty() && before == 0 && self.snap.len() >= MAX_LAYERS {
+            return Err(CanvasError::TooManyLayers { max: MAX_LAYERS });
+        }
+        if snap_total > MAX_SNAP_POINTS {
+            return Err(CanvasError::TooManySnapPoints {
+                max: MAX_SNAP_POINTS,
+            });
+        }
+        if self.points + snap_total > MAX_WORKSPACE_POINTS {
+            return Err(CanvasError::TooManyPoints {
+                max: MAX_WORKSPACE_POINTS,
+            });
+        }
         if p.is_empty() {
             self.snap.remove(layer);
         } else {
             self.snap.insert(layer.to_string(), p);
         }
+        self.snap_total = snap_total;
         self.bump();
+        Ok(())
     }
 
     /// Die Fangpunkte aller sichtbaren Ebenen.

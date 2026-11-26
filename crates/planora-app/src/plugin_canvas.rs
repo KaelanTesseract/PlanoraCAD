@@ -121,69 +121,78 @@ impl CanvasShared {
 
     /// Setzt einen Aufruf des Plug-ins `plugin` im aktiven Tab um.
     pub fn apply(&self, plugin: &str, call: CanvasCall) -> Result<(), String> {
-        let mut b = self.lock();
+        let mut guard = self.lock();
+        let b = &mut *guard;
         let Some(tab) = b.active_tab else {
             return Err(tr!("plugin-doc-none"));
         };
-        // Der Hinweis gehört zum Plug-in, nicht zu einem Arbeitsbereich.
-        if let CanvasCall::SetCursorHint { text } = call {
-            match text {
-                Some(t) => b.cursor_hint.insert(plugin.to_string(), t),
-                None => b.cursor_hint.remove(plugin),
+        // Der Speicher des Arbeitsbereichs im aktiven Tab (legt ihn beim ersten Mal an).
+        macro_rules! store {
+            ($workspace:expr) => {
+                b.stores
+                    .entry((tab, intern(plugin, &$workspace)))
+                    .or_default()
             };
-            return Ok(());
         }
-        let Some(workspace) = call.workspace().map(str::to_string) else {
-            return Ok(());
-        };
-        let w = intern(plugin, &workspace);
-        let s = b.stores.entry((tab, w)).or_default();
         let r: Result<(), CanvasError> = match call {
             CanvasCall::Upsert {
-                layer, elements, ..
-            } => s.upsert(&layer, elements),
-            CanvasCall::Remove { layer, ids, .. } => {
-                s.remove(&layer, &ids);
+                workspace,
+                layer,
+                elements,
+            } => store!(workspace).upsert(&layer, elements),
+            CanvasCall::Remove {
+                workspace,
+                layer,
+                ids,
+            } => {
+                store!(workspace).remove(&layer, &ids);
                 Ok(())
             }
-            CanvasCall::ClearLayer { layer, .. } => {
-                s.clear_layer(&layer);
+            CanvasCall::ClearLayer { workspace, layer } => {
+                store!(workspace).clear_layer(&layer);
                 Ok(())
             }
-            CanvasCall::SetLayers { layers, .. } => {
-                s.set_layers(layers.into_iter().map(layer_info).collect());
+            CanvasCall::SetLayers { workspace, layers } => {
+                store!(workspace).set_layers(layers.into_iter().map(layer_info).collect())
+            }
+            CanvasCall::SetSnapPoints {
+                workspace,
+                layer,
+                points,
+            } => store!(workspace).set_snap_points(&layer, points),
+            CanvasCall::SetDragLayer { workspace, ids } => {
+                store!(workspace).set_drag_layer(&ids);
                 Ok(())
             }
-            CanvasCall::SetSnapPoints { layer, points, .. } => {
-                s.set_snap_points(&layer, points);
+            CanvasCall::SetSelection { workspace, ids } => {
+                store!(workspace).set_selection(&ids);
                 Ok(())
             }
-            CanvasCall::SetDragLayer { ids, .. } => {
-                s.set_drag_layer(&ids);
+            CanvasCall::FitView { workspace } => {
+                store!(workspace).fit_pending = true;
                 Ok(())
             }
-            CanvasCall::SetSelection { ids, .. } => {
-                s.set_selection(&ids);
+            CanvasCall::SetGrid { workspace, spacing } => store!(workspace).set_grid(spacing),
+            CanvasCall::WantHover { workspace, on } => {
+                store!(workspace).hover = on;
                 Ok(())
             }
-            CanvasCall::FitView { .. } => {
-                s.fit_pending = true;
+            CanvasCall::BeginTool { workspace } => {
+                store!(workspace).tool = true;
                 Ok(())
             }
-            CanvasCall::SetGrid { spacing, .. } => s.set_grid(spacing),
-            CanvasCall::WantHover { on, .. } => {
-                s.hover = on;
+            CanvasCall::EndTool { workspace } => {
+                store!(workspace).tool = false;
                 Ok(())
             }
-            CanvasCall::BeginTool { .. } => {
-                s.tool = true;
+            // Der Hinweis gehört zum Plug-in, nicht zu einem Arbeitsbereich.
+            CanvasCall::SetCursorHint { text } => {
+                match text {
+                    Some(t) => b.cursor_hint.insert(plugin.to_string(), t),
+                    None => b.cursor_hint.remove(plugin),
+                };
                 Ok(())
             }
-            CanvasCall::EndTool { .. } => {
-                s.tool = false;
-                Ok(())
-            }
-            CanvasCall::SetCursorHint { .. } => Ok(()),
         };
         r.map_err(|e| Msg::from(e).text())
     }

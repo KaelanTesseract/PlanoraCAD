@@ -16,7 +16,7 @@ fn an() -> SnapSettings {
 
 fn mit_fangpunkt(p: [f64; 2]) -> CanvasStore {
     let mut s = CanvasStore::default();
-    s.set_snap_points("a", vec![p]);
+    s.set_snap_points("a", vec![p]).unwrap();
     s
 }
 
@@ -76,7 +76,7 @@ fn snap_ignores_hidden_layers() {
         .unwrap();
     let mut info = s.layers()[0].info.clone();
     info.visible = false;
-    s.set_layers(vec![info]);
+    s.set_layers(vec![info]).unwrap();
     assert_eq!(
         snap([10.3, 9.8], &s, 5.0, 1.0, an()),
         ([10.0, 10.0], SnapKind::Grid)
@@ -165,7 +165,8 @@ fn drag_ignores_own_snap_points() {
         ],
     )
     .unwrap();
-    s.set_snap_points("a", vec![[0.0, 0.0], [10.0, 0.0], [3.0, 5.0]]);
+    s.set_snap_points("a", vec![[0.0, 0.0], [10.0, 0.0], [3.0, 5.0]])
+        .unwrap();
     let mut v = CanvasViewState {
         xform: CanvasXform {
             px_per_mm: 5.0,

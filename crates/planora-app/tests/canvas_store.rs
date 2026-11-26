@@ -2,7 +2,8 @@
 
 use planora_app::canvas::registry::{intern, key, name};
 use planora_app::canvas::store::{
-    CanvasError, CanvasStore, LayerColor, LayerInfo, MAX_WORKSPACE_ELEMENTS,
+    CanvasError, CanvasStore, LayerColor, LayerInfo, MAX_LAYERS, MAX_SNAP_POINTS,
+    MAX_WORKSPACE_ELEMENTS, MAX_WORKSPACE_POINTS,
 };
 use planora_app::plugin_canvas::CanvasShared;
 use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units};
@@ -155,7 +156,8 @@ fn selection_filters_hidden_and_locked() {
         info("a", 0, false, true),
         info("b", 1, true, false),
         info("c", 2, true, true),
-    ]);
+    ])
+    .unwrap();
     assert!(s.set_selection(&[1, 2, 3, 99]));
     assert_eq!(s.selection, BTreeSet::from([3]));
     assert!(!s.set_selection(&[3]));
@@ -167,14 +169,15 @@ fn set_layers_keeps_unlisted_layers_orders_and_prunes() {
     s.upsert("a", vec![linie(1, 0.0)]).unwrap();
     s.upsert("b", vec![linie(2, 0.0)]).unwrap();
     s.set_selection(&[1, 2]);
-    s.set_layers(vec![info("b", 0, true, true), info("a", 5, true, false)]);
+    s.set_layers(vec![info("b", 0, true, true), info("a", 5, true, false)])
+        .unwrap();
     let ids: Vec<_> = s.layers().iter().map(|l| l.info.id.as_str()).collect();
     assert_eq!(ids, ["b", "a"]);
     assert_eq!(s.len(), 2);
     assert_eq!(s.selection, BTreeSet::from([2]));
     // Eine nicht genannte Ebene behält Elemente, Fangpunkte und Angaben und folgt den genannten.
-    s.set_snap_points("a", vec![[1.0, 2.0]]);
-    s.set_layers(vec![info("b", 0, true, true)]);
+    s.set_snap_points("a", vec![[1.0, 2.0]]).unwrap();
+    s.set_layers(vec![info("b", 0, true, true)]).unwrap();
     assert_eq!(s.len(), 2);
     assert!(s.element(1).is_some());
     assert_eq!(s.snap_points().collect::<Vec<_>>(), [[1.0, 2.0]]);
@@ -189,7 +192,7 @@ fn set_layers_keeps_unlisted_layers_orders_and_prunes() {
     );
     // Genannte stehen vorn, auch mit größerer `order`; nicht genannte behalten ihre Reihenfolge.
     s.upsert("c", vec![linie(3, 0.0)]).unwrap();
-    s.set_layers(vec![info("c", 99, true, true)]);
+    s.set_layers(vec![info("c", 99, true, true)]).unwrap();
     let ids: Vec<_> = s.layers().iter().map(|l| l.info.id.as_str()).collect();
     assert_eq!(ids, ["c", "b", "a"]);
     assert_eq!(s.len(), 3);
@@ -231,7 +234,8 @@ fn bounds_cover_visible_layers() {
     s.upsert("a", vec![linie(1, 0.0)]).unwrap();
     s.upsert("b", vec![linie(2, 10.0)]).unwrap();
     assert_eq!(s.bounds(), Some([[0.0, 0.0], [11.0, 1.0]]));
-    s.set_layers(vec![info("a", 0, true, true), info("b", 1, false, true)]);
+    s.set_layers(vec![info("a", 0, true, true), info("b", 1, false, true)])
+        .unwrap();
     assert_eq!(s.bounds(), Some([[0.0, 0.0], [1.0, 1.0]]));
 }
 
@@ -300,6 +304,138 @@ fn million_limit_is_reported_through_apply() {
         c.with_store(1, intern("p", "big"), |s| s.len()),
         MAX_WORKSPACE_ELEMENTS
     );
+}
+
+// ---------------------------------------------------------------- Grenzen je Arbeitsbereich
+
+/// Ein Linienzug mit `n` Punkten.
+fn zug(id: u64, n: usize) -> Element {
+    Element {
+        id,
+        style: style(),
+        geometry: Geometry::Polyline {
+            points: (0..n).map(|i| [i as f64, 0.0]).collect(),
+            closed: false,
+        },
+    }
+}
+
+#[test]
+fn layer_limit_on_every_path() {
+    // `upsert` legt unbekannte Ebenen an: höchstens MAX_LAYERS, dann ändert sich nichts.
+    let mut s = CanvasStore::default();
+    for i in 0..MAX_LAYERS {
+        s.upsert(&format!("l{i}"), vec![punkt(i as u64 + 1)])
+            .unwrap();
+    }
+    let rev = s.revision;
+    assert_eq!(
+        s.upsert("zu-viel", vec![punkt(999)]),
+        Err(CanvasError::TooManyLayers { max: MAX_LAYERS })
+    );
+    assert_eq!(s.revision, rev);
+    assert_eq!(s.len(), MAX_LAYERS);
+    // Eine vorhandene Ebene nimmt weiter auf.
+    s.upsert("l0", vec![punkt(1000)]).unwrap();
+    // `set-layers` mit nur einer neuen Ebene darüber hinaus scheitert ganz.
+    assert_eq!(
+        s.set_layers(vec![info("l0", 0, true, true), info("neu", 1, true, true)]),
+        Err(CanvasError::TooManyLayers { max: MAX_LAYERS })
+    );
+    s.set_layers(vec![info("l0", 5, false, true)]).unwrap();
+    // Fangpunkte für mehr als MAX_LAYERS Ebenen.
+    let mut s = CanvasStore::default();
+    for i in 0..MAX_LAYERS {
+        s.set_snap_points(&format!("f{i}"), vec![[0.0, 0.0]])
+            .unwrap();
+    }
+    assert_eq!(
+        s.set_snap_points("zu-viel", vec![[0.0, 0.0]]),
+        Err(CanvasError::TooManyLayers { max: MAX_LAYERS })
+    );
+    assert_eq!(s.snap_points().count(), MAX_LAYERS);
+    // Leeren und Ersetzen einer vorhandenen gehen.
+    s.set_snap_points("f0", vec![[1.0, 1.0], [2.0, 2.0]])
+        .unwrap();
+    s.set_snap_points("f1", Vec::new()).unwrap();
+    s.set_snap_points("neu", vec![[0.0, 0.0]]).unwrap();
+}
+
+#[test]
+fn snap_points_are_limited_per_workspace() {
+    let mut s = CanvasStore::default();
+    let half = vec![[0.0, 0.0]; MAX_SNAP_POINTS / 2];
+    s.set_snap_points("a", half.clone()).unwrap();
+    s.set_snap_points("b", half.clone()).unwrap();
+    assert_eq!(
+        s.set_snap_points("c", vec![[0.0, 0.0]]),
+        Err(CanvasError::TooManySnapPoints {
+            max: MAX_SNAP_POINTS
+        })
+    );
+    // Ersetzen zählt die alten Punkte der Ebene nicht mit.
+    s.set_snap_points("a", half).unwrap();
+    s.set_snap_points("b", Vec::new()).unwrap();
+    s.set_snap_points("c", vec![[0.0, 0.0]; 10]).unwrap();
+    assert_eq!(s.snap_points().count(), MAX_SNAP_POINTS / 2 + 10);
+}
+
+#[test]
+fn points_of_elements_and_snap_share_a_budget() {
+    let mut s = CanvasStore::default();
+    // Linienzüge mit je 100 000 Punkten bis knapp unter die Grenze.
+    let per = 100_000;
+    let n = MAX_WORKSPACE_POINTS / per;
+    for i in 0..n - 1 {
+        s.upsert("a", vec![zug(i as u64 + 1, per)]).unwrap();
+    }
+    // Noch ein Zug passt, dann nicht einmal ein Fangpunkt mehr.
+    s.upsert("a", vec![zug(n as u64, per)]).unwrap();
+    let rev = s.revision;
+    assert_eq!(
+        s.set_snap_points("a", vec![[0.0, 0.0]]),
+        Err(CanvasError::TooManyPoints {
+            max: MAX_WORKSPACE_POINTS
+        })
+    );
+    assert_eq!(
+        s.upsert("a", vec![zug(0, 2)]),
+        Err(CanvasError::TooManyPoints {
+            max: MAX_WORKSPACE_POINTS
+        })
+    );
+    assert_eq!(s.revision, rev);
+    // Ersetzen zählt das alte Element nicht mit; Entfernen und Leeren geben Punkte frei.
+    s.upsert("a", vec![zug(1, per)]).unwrap();
+    assert!(s.upsert("a", vec![zug(1, per + 1)]).is_err());
+    s.remove("a", &[1]);
+    s.set_snap_points("a", vec![[0.0, 0.0]; per]).unwrap();
+    s.clear_layer("a");
+    s.upsert("b", vec![zug(0, MAX_WORKSPACE_POINTS - per)])
+        .unwrap();
+}
+
+#[test]
+fn layer_limit_is_reported_through_apply_per_tab() {
+    let c = CanvasShared::default();
+    c.set_active_tab(1);
+    for i in 0..MAX_LAYERS {
+        c.apply("p", upsert("w", &format!("l{i}"), i as u64 + 1))
+            .unwrap();
+    }
+    let e = c.apply("p", upsert("w", "zu-viel", 999)).unwrap_err();
+    assert!(e.contains(&MAX_LAYERS.to_string()), "{e}");
+    // Ein anderer Tab hat seinen eigenen Speicher und seine eigenen Grenzen.
+    c.set_active_tab(2);
+    c.apply("p", upsert("w", "zu-viel", 999)).unwrap();
+    // Fangpunkte über `apply`.
+    let snap = |n: usize| CanvasCall::SetSnapPoints {
+        workspace: "w".into(),
+        layer: "l".into(),
+        points: vec![[0.0, 0.0]; n],
+    };
+    assert!(c.apply("p", snap(MAX_SNAP_POINTS + 1)).is_err());
+    c.apply("p", snap(MAX_SNAP_POINTS)).unwrap();
 }
 
 #[test]

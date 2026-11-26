@@ -217,7 +217,8 @@ impl Element {
     }
 }
 
-/// Fehler beim Lesen; die Anzeigetexte sind deutsch, der Host übersetzt selbst.
+/// Fehler beim Lesen; die Anzeigetexte ([`fmt::Display`]) sind englisch wie Protokolle, der Host
+/// übersetzt selbst.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DrawError {
     Truncated,
@@ -234,8 +235,9 @@ pub enum DrawError {
     BadFlags(u8),
     /// Füllfarbe ohne gesetztes Füll-Bit: dann müssen ihre fünf Bytes 0 sein (eine Kodierung).
     UnusedFill,
-    /// Strichbreite, Texthöhe oder Bildgröße nicht größer als 0 (Strichbreite 0 nur bei Flächen:
-    /// ohne Umriss).
+    /// Strichbreite, Radius, Texthöhe oder Bildgröße nicht größer als 0. Strichbreite 0 nur bei
+    /// einer gefüllten Fläche ohne Umriss: genau +0.0 (nicht -0.0), Füll-Bit gesetzt, weder
+    /// Bildschirmbreite noch gestrichelt.
     NotPositive,
     TooMany {
         count: u64,
@@ -245,7 +247,7 @@ pub enum DrawError {
         len: usize,
         max: usize,
     },
-    /// Nicht endliche Zahl; auch bei Radius ≤ 0.
+    /// Nicht endliche Zahl.
     NotFinite,
     TooFewPoints,
     /// Text oder Bildpfad über der Obergrenze.
@@ -276,7 +278,7 @@ impl fmt::Display for DrawError {
             DrawError::NotPositive => {
                 write!(
                     f,
-                    "A width, text height or image size is not greater than 0."
+                    "A width, radius, text height or image size is not greater than 0."
                 )
             }
             DrawError::TooMany { count, max } => {
@@ -285,7 +287,7 @@ impl fmt::Display for DrawError {
             DrawError::TooLarge { len, max } => {
                 write!(f, "The call is too large: {len} bytes (at most {max}).")
             }
-            DrawError::NotFinite => write!(f, "Invalid number (not finite, or radius ≤ 0)."),
+            DrawError::NotFinite => write!(f, "Invalid number (not finite)."),
             DrawError::TooFewPoints => write!(f, "Too few points in a shape."),
             DrawError::TextTooLong => write!(f, "A text or path is too long."),
             DrawError::BadUtf8 => write!(f, "A text is not valid UTF-8."),
@@ -376,80 +378,31 @@ impl Writer {
         w
     }
 
+    /// Hängt `e` an. Der Writer prüft nicht: Ein Element, das die Regeln des Lesers verletzt
+    /// (siehe [`Writer::check`]), lässt den ganzen Aufruf im Programm scheitern. In Debug-Builds
+    /// schlägt ein `debug_assert!` an.
     pub fn push(&mut self, e: &Element) {
-        let o = &mut self.body;
-        o.extend(e.id.to_le_bytes());
-        o.push(match e.geometry {
-            Geometry::Line { .. } => 1,
-            Geometry::Polyline { .. } => 2,
-            Geometry::Arc { .. } => 3,
-            Geometry::Circle { .. } => 4,
-            Geometry::Area { .. } => 5,
-            Geometry::Text { .. } => 6,
-            Geometry::Image { .. } => 7,
-        });
-        let s = &e.style;
-        put_color(o, Some(s.color));
-        put_f32(o, s.width);
-        o.push(
-            (s.width_units == Units::Screen) as u8
-                | (s.dashed as u8) << 1
-                | (s.fill.is_some() as u8) << 2,
+        debug_assert!(
+            Writer::check(e).is_ok(),
+            "element breaks the rules of the reader: {:?}",
+            Writer::check(e)
         );
-        put_color(o, s.fill);
-        match &e.geometry {
-            Geometry::Line { a, b } => {
-                put_pt(o, *a);
-                put_pt(o, *b);
-            }
-            Geometry::Polyline { points, closed } => {
-                o.push(*closed as u8);
-                put_pts(o, points);
-            }
-            Geometry::Arc {
-                center,
-                radius,
-                start_deg,
-                end_deg,
-            } => {
-                put_pt(o, *center);
-                put_f64(o, *radius);
-                put_f64(o, *start_deg);
-                put_f64(o, *end_deg);
-            }
-            Geometry::Circle { center, radius } => {
-                put_pt(o, *center);
-                put_f64(o, *radius);
-            }
-            Geometry::Area { outer, holes } => {
-                put_u32(o, 1 + holes.len());
-                put_pts(o, outer);
-                for h in holes {
-                    put_pts(o, h);
-                }
-            }
-            Geometry::Text {
-                at,
-                text,
-                height,
-                height_units,
-                align,
-                rotation_deg,
-            } => {
-                put_pt(o, *at);
-                put_f32(o, *height);
-                o.push((*height_units == Units::Screen) as u8);
-                o.push(ALIGNS.iter().position(|x| x == align).unwrap_or(0) as u8);
-                put_f32(o, *rotation_deg);
-                put_str(o, text);
-            }
-            Geometry::Image { path, min, size } => {
-                put_str(o, path);
-                put_pt(o, *min);
-                put_pt(o, *size);
-            }
-        }
+        encode(&mut self.body, e);
         self.count += 1;
+    }
+
+    /// Prüft `e` nach genau den Regeln des Lesers (endliche Zahlen, Größen größer als 0,
+    /// Strichbreite 0 nur bei gefüllter Fläche, Mindestzahl der Punkte, Längen der Texte): kodiert
+    /// es allein und liest es zurück.
+    pub fn check(e: &Element) -> Result<(), DrawError> {
+        let mut out = Vec::new();
+        encode(&mut out, e);
+        let mut r = Reader { b: &out, pos: 0 };
+        read_element(&mut r)?;
+        if r.left() != 0 {
+            return Err(DrawError::TrailingBytes);
+        }
+        Ok(())
     }
 
     pub fn finish(self) -> Vec<u8> {
@@ -457,6 +410,81 @@ impl Writer {
         put_header(&mut out, MAGIC_ELEMENTS, self.count);
         out.extend(self.body);
         out
+    }
+}
+
+/// Kodiert ein Element (ohne Prüfung) an das Ende von `o`.
+fn encode(o: &mut Vec<u8>, e: &Element) {
+    o.extend(e.id.to_le_bytes());
+    o.push(match e.geometry {
+        Geometry::Line { .. } => 1,
+        Geometry::Polyline { .. } => 2,
+        Geometry::Arc { .. } => 3,
+        Geometry::Circle { .. } => 4,
+        Geometry::Area { .. } => 5,
+        Geometry::Text { .. } => 6,
+        Geometry::Image { .. } => 7,
+    });
+    let s = &e.style;
+    put_color(o, Some(s.color));
+    put_f32(o, s.width);
+    o.push(
+        (s.width_units == Units::Screen) as u8
+            | (s.dashed as u8) << 1
+            | (s.fill.is_some() as u8) << 2,
+    );
+    put_color(o, s.fill);
+    match &e.geometry {
+        Geometry::Line { a, b } => {
+            put_pt(o, *a);
+            put_pt(o, *b);
+        }
+        Geometry::Polyline { points, closed } => {
+            o.push(*closed as u8);
+            put_pts(o, points);
+        }
+        Geometry::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+        } => {
+            put_pt(o, *center);
+            put_f64(o, *radius);
+            put_f64(o, *start_deg);
+            put_f64(o, *end_deg);
+        }
+        Geometry::Circle { center, radius } => {
+            put_pt(o, *center);
+            put_f64(o, *radius);
+        }
+        Geometry::Area { outer, holes } => {
+            put_u32(o, 1 + holes.len());
+            put_pts(o, outer);
+            for h in holes {
+                put_pts(o, h);
+            }
+        }
+        Geometry::Text {
+            at,
+            text,
+            height,
+            height_units,
+            align,
+            rotation_deg,
+        } => {
+            put_pt(o, *at);
+            put_f32(o, *height);
+            o.push((*height_units == Units::Screen) as u8);
+            o.push(ALIGNS.iter().position(|x| x == align).unwrap_or(0) as u8);
+            put_f32(o, *rotation_deg);
+            put_str(o, text);
+        }
+        Geometry::Image { path, min, size } => {
+            put_str(o, path);
+            put_pt(o, *min);
+            put_pt(o, *size);
+        }
     }
 }
 
@@ -535,12 +563,13 @@ impl<'a> Reader<'a> {
         Ok([self.f64()?, self.f64()?])
     }
 
+    /// Ein Radius größer als 0 (wie Strichbreiten; -0.0 ist nicht größer als 0).
     fn radius(&mut self) -> Result<f64, DrawError> {
         let r = self.f64()?;
         if r > 0.0 {
             Ok(r)
         } else {
-            Err(DrawError::NotFinite)
+            Err(DrawError::NotPositive)
         }
     }
 
@@ -656,6 +685,12 @@ fn check_header(
     Ok((r, count as usize))
 }
 
+/// Darf ein Element der Art `kind` mit den Schaltern `flags` die Strichbreite `width` = 0 haben?
+/// Nur eine Fläche (Art 5) mit Füll-Bit, ohne Bildschirmbreite und Strichelung, Breite genau +0.0.
+fn zero_width_ok(width: f32, kind: u8, flags: u8) -> bool {
+    width.to_bits() == 0 && kind == 5 && flags & 4 != 0 && flags & 3 == 0
+}
+
 fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
     let id = r.u64()?;
     let kind = r.u8()?;
@@ -664,13 +699,14 @@ fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
     }
     let color = r.color()?;
     let width = r.f32()?;
-    // Strichbreite > 0; 0 nur bei Flächen (gefüllt ohne Umriss).
-    if !(width > 0.0 || (width == 0.0 && kind == 5)) {
-        return Err(DrawError::NotPositive);
-    }
     let flags = r.u8()?;
     if flags & !7 != 0 {
         return Err(DrawError::BadFlags(flags));
+    }
+    // Strichbreite > 0; 0 nur bei einer gefüllten Fläche ohne Umriss, und dann nur in einer
+    // Kodierung: +0.0 (nicht -0.0), ohne Bildschirmbreite und ohne Strichelung.
+    if !(width > 0.0 || zero_width_ok(width, kind, flags)) {
+        return Err(DrawError::NotPositive);
     }
     let (fill_kind, fill_value) = r.color_raw()?;
     let fill = if flags & 4 != 0 {
@@ -766,10 +802,16 @@ fn read_element(r: &mut Reader) -> Result<Element, DrawError> {
     })
 }
 
+/// Höchstens so viele Elemente reserviert [`read_elements`] im Voraus.
+const RESERVE_ELEMENTS: usize = 4096;
+
 /// Liest Elemente; `max` ist die Obergrenze für die Anzahl.
 pub fn read_elements(bytes: &[u8], max: usize) -> Result<Vec<Element>, DrawError> {
     let (mut r, count) = check_header(bytes, MAGIC_ELEMENTS, max, MIN_ELEMENT_BYTES)?;
-    let mut out = Vec::with_capacity(count);
+    // Ein Element im Speicher ist größer als seine kleinste Kodierung (48 Bytes): nicht schon
+    // vor dem Lesen für die angegebene Anzahl reservieren, sonst kosten 16 MiB Unsinn ein
+    // Vielfaches davon, bevor der erste Fehler auffällt.
+    let mut out = Vec::with_capacity(count.min(RESERVE_ELEMENTS));
     for _ in 0..count {
         out.push(read_element(&mut r)?);
     }
@@ -873,7 +915,7 @@ mod tests {
                     width: 0.0,
                     width_units: Units::World,
                     dashed: false,
-                    fill: None,
+                    fill: Some(Color::Role(ColorRole::Muted)),
                 },
                 geometry: Geometry::Area {
                     outer: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
@@ -916,9 +958,20 @@ mod tests {
         .finish()
     }
 
+    /// Wie `Writer::from(..).finish()`, aber ohne die Prüfung von `push` (für absichtlich
+    /// ungültige Elemente).
+    fn roh(els: &[Element]) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_header(&mut out, MAGIC_ELEMENTS, els.len() as u32);
+        for e in els {
+            encode(&mut out, e);
+        }
+        out
+    }
+
     fn polylinie(n: usize) -> Vec<u8> {
         let points = (0..n).map(|i| [i as f64, 0.0]).collect();
-        Writer::from(&[el(
+        roh(&[el(
             1,
             Color::Layer,
             Geometry::Polyline {
@@ -926,11 +979,10 @@ mod tests {
                 closed: false,
             },
         )])
-        .finish()
     }
 
     fn text_von(n: usize) -> Vec<u8> {
-        Writer::from(&[el(
+        roh(&[el(
             1,
             Color::Layer,
             Geometry::Text {
@@ -942,7 +994,6 @@ mod tests {
                 rotation_deg: 0.0,
             },
         )])
-        .finish()
     }
 
     #[test]
@@ -1030,7 +1081,7 @@ mod tests {
         let cases = [
             (nan, DrawError::NotFinite),
             (art, DrawError::UnknownKind(99)),
-            (null_radius, DrawError::NotFinite),
+            (null_radius, DrawError::NotPositive),
             (text_von(MAX_TEXT_BYTES + 1), DrawError::TextTooLong),
             (rest, DrawError::TrailingBytes),
             (ver, DrawError::BadVersion(2)),
@@ -1130,20 +1181,117 @@ mod tests {
         ohne[flags_at] &= !4;
         ohne[fill_at..fill_at + 5].fill(0);
         assert_eq!(read_elements(&ohne, 100).unwrap()[0].style.fill, None);
-        let flaeche = Element {
+        let flaeche = gefuellt();
+        let b = Writer::from(std::slice::from_ref(&flaeche)).finish();
+        assert_eq!(read_elements(&b, 100), Ok(vec![flaeche]));
+    }
+
+    /// Gefüllte Fläche ohne Umriss (Strichbreite 0, Weltbreite, nicht gestrichelt).
+    fn gefuellt() -> Element {
+        Element {
             id: 1,
             style: Style {
                 width: 0.0,
-                fill: None,
+                width_units: Units::World,
+                dashed: false,
                 ..style(Color::Layer)
             },
             geometry: Geometry::Area {
                 outer: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
                 holes: Vec::new(),
             },
+        }
+    }
+
+    /// Strichbreite 0 hat genau eine Kodierung: +0.0 bei einer gefüllten Fläche ohne
+    /// Bildschirmbreite und Strichelung; -0.0 gilt nirgends; Radien ≤ 0 sind „nicht größer als 0“.
+    #[test]
+    fn zero_width_has_one_encoding() {
+        let width_at = STYLE_AT + 5;
+        let flags_at = STYLE_AT + 9;
+        let gut = Writer::from(&[gefuellt()]).finish();
+        assert!(read_elements(&gut, 1).is_ok());
+        let mut minus = gut.clone();
+        minus[width_at..width_at + 4].copy_from_slice(&(-0.0f32).to_le_bytes());
+        let mut ohne_fuellung = gut.clone();
+        ohne_fuellung[flags_at] &= !4;
+        ohne_fuellung[STYLE_AT + 10..STYLE_AT + 15].fill(0);
+        let mut bildschirm = gut.clone();
+        bildschirm[flags_at] |= 1;
+        let mut gestrichelt = gut.clone();
+        gestrichelt[flags_at] |= 2;
+        let kreis_minus = mit_f32(kreis_roh(), width_at, -0.0);
+        for (name, b) in [
+            ("-0.0", minus),
+            ("ohne Füll-Bit", ohne_fuellung),
+            ("Bildschirmbreite", bildschirm),
+            ("gestrichelt", gestrichelt),
+            ("Kreis -0.0", kreis_minus),
+        ] {
+            assert_eq!(read_elements(&b, 1), Err(DrawError::NotPositive), "{name}");
+        }
+        // Radius -0.0 und negativ: wie Breiten „nicht größer als 0“.
+        let radius_at = GEO_AT + 16;
+        for r in [-0.0f64, -1.0] {
+            let mut b = kreis_roh();
+            b[radius_at..radius_at + 8].copy_from_slice(&r.to_le_bytes());
+            assert_eq!(read_elements(&b, 1), Err(DrawError::NotPositive), "{r}");
+        }
+    }
+
+    /// `Writer::check` prüft wie der Leser; `push` lässt gültige Elemente durch.
+    #[test]
+    fn writer_check_follows_the_reader() {
+        for e in alle_arten() {
+            assert_eq!(Writer::check(&e), Ok(()), "{e:?}");
+        }
+        let schlecht = |f: &dyn Fn(&mut Element)| {
+            let mut e = gefuellt();
+            f(&mut e);
+            Writer::check(&e)
         };
-        let b = Writer::from(std::slice::from_ref(&flaeche)).finish();
-        assert_eq!(read_elements(&b, 100), Ok(vec![flaeche]));
+        assert_eq!(
+            schlecht(&|e| e.style.fill = None),
+            Err(DrawError::NotPositive)
+        );
+        assert_eq!(
+            schlecht(&|e| e.style.width = -0.0),
+            Err(DrawError::NotPositive)
+        );
+        assert_eq!(
+            schlecht(&|e| e.style.width = f32::NAN),
+            Err(DrawError::NotFinite)
+        );
+        assert_eq!(
+            schlecht(&|e| {
+                e.style.width = 1.0;
+                e.geometry = Geometry::Circle {
+                    center: [0.0, 0.0],
+                    radius: 0.0,
+                };
+            }),
+            Err(DrawError::NotPositive)
+        );
+        assert_eq!(
+            schlecht(&|e| {
+                e.style.width = 1.0;
+                e.geometry = Geometry::Polyline {
+                    points: vec![[0.0, 0.0]],
+                    closed: false,
+                };
+            }),
+            Err(DrawError::TooFewPoints)
+        );
+    }
+
+    /// In Debug-Builds schlägt `push` bei einem ungültigen Element an.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "rules of the reader")]
+    fn writer_push_asserts_in_debug() {
+        let mut e = gefuellt();
+        e.style.fill = None;
+        Writer::new().push(&e);
     }
 
     #[test]

@@ -43,6 +43,10 @@ pub struct CanvasUi {
     /// (bis Task 12 den Bereich setzt, setzen ihn Tests); bestimmt Bereich und Arbeitsbereich der
     /// Tastenbelegung ([`crate::keymap::dispatch::current_area`]).
     pub active: Option<WsRef>,
+    /// Die Fläche, aus deren eigenem Fenster die Tasten gerade ausgeführt werden (nur während
+    /// `PlanoraApp::shortcuts_from_children`); [`crate::state::AppState::canvas_workspace`]
+    /// liefert dann sie, auch bei offener Skizze im Hauptfenster.
+    pub key_window: Option<WsRef>,
     /// Der Arbeitsbereich, dem zuletzt `workspace-activated` gemeldet wurde
     /// ([`crate::plugin_canvas::sync_areas`]).
     pub announced: Option<WsRef>,

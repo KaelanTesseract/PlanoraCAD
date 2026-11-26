@@ -574,9 +574,17 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
     let mut click = None;
     theme::section_header(ui, &section(), theme::SUB_HEADER_H);
     ui.add_space(theme::SPACE_2);
-    if !ws.key_notes.is_empty() {
-        ui.colored_label(warning, notes_heading());
-        for n in &ws.key_notes {
+    // Hinweise vom Laden, dann ruhende Belegungen von Plug-in-Befehlen (Doppelbelegung bei der
+    // Anmeldung; sie bleiben gespeichert und gelten wieder, sobald die Taste frei ist).
+    for (heading, notes) in [
+        (notes_heading(), ws.key_notes.clone()),
+        (tr!("keys-notes-plugin-heading"), ws.keymap.parked_notes()),
+    ] {
+        if notes.is_empty() {
+            continue;
+        }
+        ui.colored_label(warning, heading);
+        for n in &notes {
             ui.add(egui::Label::new(egui::RichText::new(n).color(warning)).wrap());
         }
         ui.add_space(theme::SPACE_2);

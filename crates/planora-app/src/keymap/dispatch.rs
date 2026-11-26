@@ -52,8 +52,35 @@ pub fn pressed_if(
 /// Der Arbeitsbereich des Tabs als `"<plug-in>/<arbeitsbereich>"`, wenn eine Plug-in-Fläche die
 /// Arbeitsfläche ist (für Befehle je Arbeitsbereich, [`Keymap::plugin_chords`]).
 pub fn current_scope(state: &AppState) -> Option<String> {
-    let (plugin, workspace) = crate::canvas::registry::name(state.canvas_workspace()?)?;
+    scope_of(state.canvas_workspace()?)
+}
+
+/// Der Arbeitsbereich `w` als `"<plug-in>/<arbeitsbereich>"`.
+pub fn scope_of(w: crate::canvas::registry::WsRef) -> Option<String> {
+    let (plugin, workspace) = crate::canvas::registry::name(w)?;
     Some(format!("{plugin}/{workspace}"))
+}
+
+/// Bereich und Arbeitsbereich der Tasten aus einem abgedockten Fenster. Das eigene Fenster der
+/// Fläche `canvas` hat immer den Bereich „Fläche“, auch wenn im Hauptfenster eine Skizze offen
+/// ist (deren Tasten wie R gelten dort nicht); die Befehle seines Arbeitsbereichs nur, solange die
+/// Fläche bedienbar ist (keine Skizze offen, wie die Leiste des Fensters), sonst nur die Befehle
+/// ohne Arbeitsbereich. Andere Fenster folgen dem Tab ([`current_area`], [`current_scope`]).
+pub fn window_target(
+    state: &AppState,
+    canvas: Option<crate::canvas::registry::WsRef>,
+) -> (Area, Option<String>) {
+    match canvas {
+        Some(w) => (
+            Area::Canvas,
+            state
+                .sketch_session
+                .is_none()
+                .then(|| scope_of(w))
+                .flatten(),
+        ),
+        None => (current_area(state), current_scope(state)),
+    }
 }
 
 /// Wie [`pressed_if`] über eine Liste von Ereignissen (etwa die eines abgedockten Fensters,
