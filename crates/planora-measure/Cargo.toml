@@ -12,5 +12,10 @@ planora-kernel.workspace = true
 planora-mesh.workspace = true
 earcutr.workspace = true
 
+[dev-dependencies]
+planora-material.workspace = true
+planora-step.workspace = true
+planora-exchange.workspace = true
+
 [lints]
 workspace = true

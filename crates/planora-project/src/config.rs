@@ -222,6 +222,179 @@ pub struct Config {
     /// gelten die Vorgaben; kaputte Einzelwerte fallen einzeln auf ihre Vorgabe zurück.
     #[serde(default, skip_serializing_if = "MeasureConfig::is_default")]
     pub measure: MeasureConfig,
+    /// Eigene Materialien, Standardmaterial neuer Dokumente und Genauigkeit der Eigenschaften
+    /// (Material 10b). Nachsichtig gelesen wie `measure`; im Grundzustand nicht geschrieben.
+    #[serde(default, skip_serializing_if = "MaterialConfig::is_default")]
+    pub materials: MaterialConfig,
+}
+
+/// Ein eigenes Material der Bibliothek (Gruppe „Eigene“): Kennung `user-…`, Name, Dichte in
+/// kg/m³.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CustomMaterial {
+    pub id: String,
+    pub name: String,
+    /// Dichte in kg/m³.
+    pub density: f64,
+}
+
+impl CustomMaterial {
+    /// Als Material der Gruppe „Eigene“ (ohne Quelle).
+    pub fn material(&self) -> planora_material::Material {
+        planora_material::Material {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            group: planora_material::MaterialGroup::Custom,
+            density: self.density,
+            source: None,
+        }
+    }
+
+    /// Ein gültiger Eintrag: Kennung `user-…`, Name nicht leer, Dichte endlich, größer null und
+    /// höchstens [`MAX_CUSTOM_DENSITY`], Texte höchstens [`MAX_CUSTOM_TEXT_CHARS`] Zeichen.
+    pub fn is_valid(&self) -> bool {
+        let text_ok = |t: &str| t.chars().count() <= MAX_CUSTOM_TEXT_CHARS;
+        self.id.starts_with("user-")
+            && self.id.len() > "user-".len()
+            && text_ok(&self.id)
+            && !self.name.trim().is_empty()
+            && text_ok(&self.name)
+            && self.density.is_finite()
+            && self.density > 0.0
+            && self.density <= MAX_CUSTOM_DENSITY
+    }
+}
+
+/// Höchstzahl der eigenen Materialien.
+pub const MAX_CUSTOM_MATERIALS: usize = 1_000;
+/// Längste Kennung und längster Name eines eigenen Materials (wie im Dokument).
+pub const MAX_CUSTOM_TEXT_CHARS: usize = 200;
+/// Größte Dichte eines eigenen Materials in kg/m³ (wie im Dokument).
+pub const MAX_CUSTOM_DENSITY: f64 = 1.0e6;
+
+/// Abschnitt `materials`: eigene Materialien, Standardmaterial neuer Dokumente (Kennung, ab Werk
+/// `steel`) und Genauigkeit der Eigenschaften (`low`, `medium`, `high`, `very_high`; ab Werk
+/// `high`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MaterialConfig {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub custom: Vec<CustomMaterial>,
+    pub default: String,
+    pub accuracy: String,
+}
+
+impl Default for MaterialConfig {
+    fn default() -> Self {
+        MaterialConfig {
+            custom: Vec::new(),
+            default: planora_material::DEFAULT_MATERIAL.to_string(),
+            accuracy: "high".to_string(),
+        }
+    }
+}
+
+const ACCURACY_IDS: [(&str, planora_material::Accuracy); 4] = [
+    ("low", planora_material::Accuracy::Low),
+    ("medium", planora_material::Accuracy::Medium),
+    ("high", planora_material::Accuracy::High),
+    ("very_high", planora_material::Accuracy::VeryHigh),
+];
+
+impl MaterialConfig {
+    fn is_default(&self) -> bool {
+        *self == MaterialConfig::default()
+    }
+
+    /// Die eigenen Materialien als Materialien der Gruppe „Eigene“.
+    pub fn custom_materials(&self) -> Vec<planora_material::Material> {
+        self.custom.iter().map(CustomMaterial::material).collect()
+    }
+
+    /// Das eigene Material mit der Kennung `id`.
+    pub fn custom_material(&self, id: &str) -> Option<planora_material::Material> {
+        self.custom
+            .iter()
+            .find(|m| m.id == id)
+            .map(CustomMaterial::material)
+    }
+
+    /// Das Standardmaterial neuer Dokumente: Bibliothek oder eigenes; eine unbekannte Kennung
+    /// (etwa ein gelöschtes eigenes Material) gibt Stahl.
+    pub fn default_material(&self) -> planora_material::Material {
+        planora_material::builtin(&self.default)
+            .cloned()
+            .or_else(|| self.custom_material(&self.default))
+            .or_else(|| planora_material::builtin(planora_material::DEFAULT_MATERIAL).cloned())
+            .expect("steel is part of the built-in library")
+    }
+
+    /// Genauigkeit der Eigenschaften (unbekannt: Hoch).
+    pub fn accuracy(&self) -> planora_material::Accuracy {
+        ACCURACY_IDS
+            .iter()
+            .find(|(id, _)| *id == self.accuracy)
+            .map_or(planora_material::Accuracy::High, |(_, a)| *a)
+    }
+
+    /// Setzt die Genauigkeit (als Kennung).
+    pub fn set_accuracy(&mut self, a: planora_material::Accuracy) {
+        if let Some((id, _)) = ACCURACY_IDS.iter().find(|(_, x)| *x == a) {
+            self.accuracy = (*id).to_string();
+        }
+    }
+}
+
+/// Liest jedes Feld einzeln und nachsichtig: ungültige eigene Materialien (falsche Kennung,
+/// leerer Name, Dichte nicht > 0, doppelte Kennung) fallen einzeln weg, ein falsches
+/// Standardmaterial oder eine unbekannte Genauigkeit geben die Vorgabe; ein Abschnitt, der kein
+/// Objekt ist, gibt alle Vorgaben.
+impl<'de> Deserialize<'de> for MaterialConfig {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(d)?;
+        let mut out = MaterialConfig::default();
+        let Some(obj) = value.as_object() else {
+            return Ok(out);
+        };
+        if let Some(list) = obj.get("custom").and_then(serde_json::Value::as_array) {
+            for v in list {
+                let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
+                let (Some(id), Some(name), Some(density)) = (
+                    text("id"),
+                    text("name"),
+                    v.get("density").and_then(serde_json::Value::as_f64),
+                ) else {
+                    continue;
+                };
+                let m = CustomMaterial {
+                    id: id.to_string(),
+                    name: name.trim().to_string(),
+                    density,
+                };
+                if m.is_valid()
+                    && out.custom.len() < MAX_CUSTOM_MATERIALS
+                    && !out.custom.iter().any(|c| c.id == m.id)
+                {
+                    out.custom.push(m);
+                }
+            }
+        }
+        if let Some(id) = obj
+            .get("default")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().count() <= MAX_CUSTOM_TEXT_CHARS)
+        {
+            out.default = id.to_string();
+        }
+        if let Some(a) = obj
+            .get("accuracy")
+            .and_then(serde_json::Value::as_str)
+            .filter(|a| ACCURACY_IDS.iter().any(|(id, _)| id == a))
+        {
+            out.accuracy = a.to_string();
+        }
+        Ok(out)
+    }
 }
 
 /// Höchste Genauigkeit (Nachkommastellen) im Messen-Fenster.
@@ -522,6 +695,7 @@ impl Default for Config {
             detached: BTreeMap::new(),
             plugins: BTreeMap::new(),
             measure: MeasureConfig::default(),
+            materials: MaterialConfig::default(),
         }
     }
 }

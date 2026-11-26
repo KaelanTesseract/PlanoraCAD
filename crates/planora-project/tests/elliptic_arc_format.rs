@@ -100,8 +100,8 @@ fn without_an_elliptic_arc_the_file_keeps_its_format() {
 
 // Skizzen 10: Format 20 ist jetzt gültig, zu neu ist erst 23.
 #[test]
-fn format_25_is_too_new() {
+fn format_26_is_too_new() {
     let text = encode_version(&document(true, false).snapshot()).unwrap();
-    let e = load(&text.replacen("\"format\": 13", "\"format\": 25", 1)).unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 25, .. }), "{e:?}");
+    let e = load(&text.replacen("\"format\": 13", "\"format\": 26", 1)).unwrap_err();
+    assert!(matches!(e, ProjectError::TooNew { found: 26, .. }), "{e:?}");
 }

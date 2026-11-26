@@ -277,6 +277,7 @@ pub fn snapshot_bytes(s: &Snapshot) -> usize {
     }
     total
         + s.parts_overrides.len() * 256
+        + materials_bytes(&s.materials)
         + s.plugin_sections
             .iter()
             .map(|(id, p)| section_bytes(id, p))
@@ -303,6 +304,20 @@ pub fn step_bytes(before: &Snapshot, after: &Snapshot) -> usize {
         .map(|(id, p)| section_bytes(id, p) - SECTION_BYTES - id.len())
         .sum();
     snapshot_bytes(after) - shared
+}
+
+/// Geschätzte Größe der Materialdaten eines Bildes (Kopien, Zuweisungen, Analysen); im
+/// Grundzustand 0.
+fn materials_bytes(m: &planora_feature::DocMaterials) -> usize {
+    m.in_design
+        .iter()
+        .map(|x| 96 + x.id.len() + x.name.len())
+        .sum::<usize>()
+        + m.assigned.values().map(|id| 48 + id.len()).sum::<usize>()
+        + m.analyses
+            .iter()
+            .map(|a| 64 + a.name.len() + a.bodies.len() * 16)
+            .sum::<usize>()
 }
 
 fn section_bytes(id: &str, p: &PluginSection) -> usize {

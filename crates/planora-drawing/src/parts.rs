@@ -145,9 +145,20 @@ pub fn resolve_parts(
     overrides: &BTreeMap<BodyKey, RowOverride>,
     material_auto: &str,
 ) -> Vec<PartsCells> {
+    resolve_parts_with(rows, overrides, |_| material_auto.to_string())
+}
+
+/// Wie [`resolve_parts`], der automatische Werkstoff aber je Zeile (`material_auto` der Zeile,
+/// etwa die Materialnamen ihrer Körper).
+pub fn resolve_parts_with(
+    rows: &[PartsRow],
+    overrides: &BTreeMap<BodyKey, RowOverride>,
+    material_auto: impl Fn(&PartsRow) -> String,
+) -> Vec<PartsCells> {
     let auto = RowOverride::default();
     rows.iter()
         .map(|r| {
+            let material_auto = material_auto(r);
             let o = r
                 .keys
                 .first()
@@ -158,7 +169,7 @@ pub fn resolve_parts(
                 r.pos.to_string(),
                 o.name.resolve(&r.name).to_string(),
                 o.qty.resolve(&qty).to_string(),
-                o.material.resolve(material_auto).to_string(),
+                o.material.resolve(&material_auto).to_string(),
                 o.note.resolve("").to_string(),
             ]
         })

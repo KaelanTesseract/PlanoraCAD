@@ -311,7 +311,7 @@ pub struct MeasureDialog {
 }
 
 /// Instanz, Körperliste, Änderungszähler des Dokuments, Stand der offenen Skizze.
-type Stand = (u64, u64, u64, Option<u64>);
+type Stand = (u64, u64, u64, Option<u64>, u64);
 
 /// Umriss des Ziels unter dem Zeiger, gerechnet für dieses Ziel und diesen Stand.
 type HoverPaths = (MeasureTarget, Stand, Arc<Vec<Vec<DVec3>>>);
@@ -325,6 +325,8 @@ fn stand(state: &AppState) -> Stand {
         state.bodies_revision,
         state.document.edit_count(),
         state.session_sketch().map(|sk| sk.revision()),
+        // Ein Schwerpunktsymbol wandert, wenn die Hintergrundrechnung fertig wird.
+        state.com_version,
     )
 }
 
@@ -402,6 +404,7 @@ fn describe(t: &MeasureTarget) -> String {
         MeasureTarget::Plane(_) => tr!("measure-target-plane"),
         MeasureTarget::SketchCurve { .. } => tr!("measure-target-sketch-curve"),
         MeasureTarget::SketchProfile { .. } => tr!("measure-target-profile"),
+        MeasureTarget::CenterOfMass(_) => tr!("measure-target-center-of-mass"),
     }
 }
 

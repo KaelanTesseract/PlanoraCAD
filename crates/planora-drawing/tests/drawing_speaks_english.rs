@@ -367,6 +367,7 @@ fn sheet_model(kind: DrawingKind) -> SheetModel {
         doc_name: "Halter".into(),
         index: 1,
         count: 1,
+        material: "–".into(),
     };
     let mut texts = resolve_texts(&d, Some(&project), &ctx, main_scale(&d));
     texts.parts = vec![[

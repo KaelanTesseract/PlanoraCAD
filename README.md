@@ -71,6 +71,10 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
 - Hilfsebenen für Skizzen an jeder Stelle des Bauteils.
 - Messen (Prüfen → Messen, Taste I): Abstände, Winkel, Längen, Flächen und Radien von Flächen, Kanten, Punkten, Ebenen und Körpern, mit Messlinie in der Ansicht.
+- Physisches Material (Bearbeiten → Physisches Material …): Aus einer Bibliothek mit 52 Werkstoffen (Metalle, Kunststoffe und 3D-Druck, Holz, Sonstiges) ziehst du ein Material auf einen Körper. Eigene Materialien legst du als Kopie mit eigener Dichte an. Ohne Zuweisung gilt das Standardmaterial, ab Werk Stahl; du änderst es für neue Dokumente in den Einstellungen, für das offene Dokument durch Ziehen auf den obersten Eintrag im Browser.
+- Eigenschaften (Rechtsklick auf einen Körper): Masse, Volumen, Dichte, Fläche, Begrenzungsrahmen, Schwerpunkt, Trägheitsmomente und Hauptachsen, auch für mehrere Körper zusammen (Strg + Klick). Bei Körpern aus echten Flächen rechnet das Programm genau, bei Netzen nur ungefähr (mit „≈“).
+- Schwerpunkt (Prüfen → Schwerpunkt): Markiert den Schwerpunkt im Modell, legt ihn im Ordner „Analyse“ ab und folgt dem Körper bei Änderungen. Beim Messen lässt er sich als Punkt wählen.
+- Die Stückliste füllt den Werkstoff jeder Zeile aus dem Material der Körper.
 
 **Zeichnungen**
 - Ansichten von vorne, oben, von der Seite und schräg, dazu Schnitte.

@@ -25,14 +25,15 @@ use planora_exchange::{
 };
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
 use planora_feature::{
-    BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CopySource, CopyTarget, CurveSource,
-    EdgeCopy, EdgeRef, FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId,
-    IncludeRef, IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS,
-    MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS,
-    MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS, MAX_TOL_MM, MAX_VIEWS, MeshId, ParamId, ParamUnit,
-    Parameter, PlaneId, ProfileSel, ProjectType, SketchFeature, SketchFormulas, SketchPlane,
-    Snapshot, SnapshotFeature, StandardPlane, StepShape, StepShapeId, SurfaceProjection, VertexRef,
-    Visibility, field_keys, image_hash, step_text_megabytes, step_text_sum_limit, validate_drawing,
+    BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CenterOfMassAnalysis, CopySource,
+    CopyTarget, CurveSource, DocMaterials, EdgeCopy, EdgeRef, FaceRef, FaceTarget, FeatureId,
+    FeatureKind, FieldKey, Formulas, ImageId, IncludeRef, IntersectTarget, IntersectionSpec,
+    MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS,
+    MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS,
+    MAX_TOL_MM, MAX_VIEWS, MeshId, ParamId, ParamUnit, Parameter, PlaneId, ProfileSel, ProjectType,
+    SketchFeature, SketchFormulas, SketchPlane, Snapshot, SnapshotFeature, StandardPlane,
+    StepShape, StepShapeId, SurfaceProjection, VertexRef, Visibility, field_keys, image_hash,
+    step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
     IsoDirection, PluginSection, SectionData, SketchDisplay, SketchGroup, SketchGroupId,
@@ -40,6 +41,7 @@ use planora_feature::{
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id};
+use planora_material::{DEFAULT_MATERIAL, Material, MaterialGroup, builtin};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DQuat, DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::comb::CombSettings;
@@ -55,7 +57,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 24;
+pub const FORMAT_VERSION: u32 = 25;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -66,8 +68,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 24
-/// mit einem Plug-in-Abschnitt (Plug-ins Etappe 2), 23 mit einer vom Grundzustand abweichenden
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 25
+/// mit Material- oder Analysedaten (Zuweisung, Standardmaterial außer Stahl, anderes Material als
+/// Stahl im Entwurf, Schwerpunkt-Analyse; Material 10b), 24 mit einem Plug-in-Abschnitt (Plug-ins Etappe 2), 23 mit einer vom Grundzustand abweichenden
 /// Skizzenanzeige, 22
 /// mit einer Skizzengruppe (oder einer vergebenen Gruppenkennung), einer Höhenformel an einem
 /// Text, einem Drehprofil oder einer Isokurve ([`needs_format_22`]; ein `{Name}`-Verweis im Text
@@ -105,7 +108,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    if !s.plugin_sections.is_empty() {
+    if needs_materials(&s.materials) {
+        25
+    } else if !s.plugin_sections.is_empty() {
         24
     } else if !s.sketch_display.is_empty() {
         23
@@ -2875,6 +2880,130 @@ fn sketch_groups_from(origin: &str, file: &VersionFile) -> Result<SketchGroups> 
     Ok(out)
 }
 
+/// Ob der Stand Material- oder Analysedaten braucht (Format 25): eine Zuweisung, ein
+/// Standardmaterial außer Stahl, ein anderes Material als Stahl im Entwurf oder eine Analyse
+/// (auch ein vergebener Analysezähler). Stahl allein ist „kein Eintrag“.
+fn needs_materials(m: &DocMaterials) -> bool {
+    !m.assigned.is_empty()
+        || m.default.as_deref().is_some_and(|d| d != DEFAULT_MATERIAL)
+        || m.in_design.iter().any(|x| x.id != DEFAULT_MATERIAL)
+        || !m.analyses.is_empty()
+        || m.next_analysis != 0
+}
+
+/// Material und Analysen für die Datei; `None`, wenn der Stand sie nicht braucht (das Feld fehlt
+/// dann, alte Dateien bleiben Byte für Byte).
+fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
+    if !needs_materials(m) {
+        return None;
+    }
+    let key = |k: &BodyKey| [k.feature, u64::from(k.index)];
+    Some(MaterialienDto {
+        standard: m.default.clone(),
+        entwurf: m
+            .in_design
+            .iter()
+            .map(|x| MaterialDto {
+                kennung: x.id.clone(),
+                name: (!x.name.is_empty()).then(|| x.name.clone()),
+                dichte: x.density,
+            })
+            .collect(),
+        zuweisungen: m
+            .assigned
+            .iter()
+            .map(|(k, id)| MaterialZuweisungDto {
+                koerper: key(k),
+                material: id.clone(),
+            })
+            .collect(),
+        analysen: m
+            .analyses
+            .iter()
+            .map(|a| AnalyseDto {
+                kennung: u64::from(a.id),
+                name: a.name.clone(),
+                koerper: a.bodies.iter().map(key).collect(),
+                aus: !a.visible,
+            })
+            .collect(),
+        naechste_analyse: u64::from(m.next_analysis),
+    })
+}
+
+/// Liest Material und Analysen (ab Format 25). Nachsichtig: unbekannte Felder werden überhört,
+/// ein Bibliotheksmaterial übernimmt Gruppe und Quelle aus der Bibliothek, ein unbekanntes ohne
+/// Namen zeigt seine Kennung. Die Dichte der Kopie gilt (die Datei rechnet überall gleich).
+fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
+    let bad = |m: String| ProjectError::corrupt(origin, m);
+    let Some(d) = &file.materialien else {
+        return Ok(DocMaterials::default());
+    };
+    let body = |k: [u64; 2]| body_key_from(k).ok_or_else(|| bad(tr!("proj-materials-bad-body")));
+    let mut in_design = Vec::with_capacity(d.entwurf.len());
+    for m in &d.entwurf {
+        if !m.dichte.is_finite() {
+            return Err(bad(tr!(
+                "proj-materials-bad-density",
+                id = m.kennung.clone()
+            )));
+        }
+        let lib = builtin(&m.kennung);
+        in_design.push(Material {
+            id: m.kennung.clone(),
+            name: match (lib, &m.name) {
+                (Some(_), _) => String::new(),
+                // Ein leerer Name gilt wie ein fehlender: die Kennung zeigen.
+                (None, Some(n)) if !n.trim().is_empty() => n.clone(),
+                (None, _) => m.kennung.clone(),
+            },
+            group: lib.map_or(MaterialGroup::Custom, |l| l.group),
+            density: m.dichte,
+            source: lib.and_then(|l| l.source.clone()),
+        });
+    }
+    let mut assigned = BTreeMap::new();
+    for z in &d.zuweisungen {
+        if assigned
+            .insert(body(z.koerper)?, z.material.clone())
+            .is_some()
+        {
+            return Err(bad(tr!("proj-materials-body-twice")));
+        }
+    }
+    let mut analyses = Vec::with_capacity(d.analysen.len());
+    let bad_id = || bad(tr!("proj-materials-bad-analysis-id"));
+    for a in &d.analysen {
+        // Kennungen beginnen bei 1 (das Programm vergibt 0 nie).
+        let id = u32::try_from(a.kennung)
+            .ok()
+            .filter(|&id| id != 0)
+            .ok_or_else(bad_id)?;
+        analyses.push(CenterOfMassAnalysis {
+            id,
+            name: a.name.clone(),
+            bodies: a.koerper.iter().map(|k| body(*k)).collect::<Result<_>>()?,
+            visible: !a.aus,
+        });
+    }
+    // Zähler: nie kleiner als die größte Kennung + 1 (fehlend heißt: aus den Kennungen ableiten).
+    let mut derived = 0u32;
+    for a in &analyses {
+        let next = a.id.checked_add(1).ok_or_else(bad_id)?;
+        derived = derived.max(next);
+    }
+    let next_analysis = u32::try_from(d.naechste_analyse)
+        .map_err(|_| bad_id())?
+        .max(derived);
+    Ok(DocMaterials {
+        in_design,
+        default: d.standard.clone().filter(|s| s != DEFAULT_MATERIAL),
+        assigned,
+        analyses,
+        next_analysis,
+    })
+}
+
 /// Liest die Anzeigeschalter der Skizzen (ab Format 23): jede Kennung ist eine Skizze der Datei,
 /// kommt nur einmal vor und der Eintrag weicht in mindestens einem Feld von der Vorgabe ab.
 fn sketch_display_from(
@@ -4197,6 +4326,7 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
         naechste_gruppe: s.sketch_groups.next,
         skizzenanzeige: sketch_display_to(&s.sketch_display),
         plugin_abschnitte: plugin_sections_to(s),
+        materialien: materials_to(&s.materials),
         stueckliste: overrides_to(&s.parts_overrides),
         parameter: s.parameters.iter().map(parameter_to).collect(),
         // Der Zähler steht nur mit Parametern in der Datei (ohne fehlt er, alte Dateien bleiben
@@ -4585,6 +4715,17 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    if file.format < 25 && file.materialien.is_some() {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-materials"),
+                format = "25"
+            ),
+        ));
+    }
+    let materials = materials_from(origin, &file)?;
     let plugin_sections = plugin_sections_from(origin, &file)?;
     let visibility = visibility_from(file.sichtbarkeit.as_ref());
     let sketch_display = sketch_display_from(origin, &file)?;
@@ -4681,6 +4822,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         next_drawing,
         project_info,
         parts_overrides,
+        materials,
         visibility,
         sketch_display,
         parameters,

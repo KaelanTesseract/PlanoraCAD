@@ -205,6 +205,7 @@ fn write_all(dir: &PathBuf) {
                     doc_name: "Probe".into(),
                     index: 1,
                     count: 3,
+                    material: "–".into(),
                 };
                 let texts = resolve_texts(&b.drawing, Some(&project), &ctx, main_scale(&b.drawing));
                 let layout = sheet_layout(

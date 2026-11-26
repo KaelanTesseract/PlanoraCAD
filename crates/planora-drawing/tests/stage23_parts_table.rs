@@ -477,6 +477,7 @@ fn doc_type_of_parts_sheet() {
         doc_name: "Projekt".into(),
         index: 2,
         count: 3,
+        material: "–".into(),
     };
     let p = ProjectInfo::new(&stamp);
     let t = resolve_texts(&d, Some(&p), &ctx, None);

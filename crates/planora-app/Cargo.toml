@@ -43,6 +43,7 @@ planora-plugin-host.workspace = true
 # Zeichenbefehle der Plug-ins (Byteformat, Elemente) für die Zeichenfläche (Etappe 3).
 planora-plugin-api.workspace = true
 planora-i18n.workspace = true
+planora-material.workspace = true
 # Schriftliste und Setzen von Skizzentext (Skizzen 8); eigenes Crate, keine neue Fremd-Abhängigkeit.
 planora-text.workspace = true
 planora-style.workspace = true

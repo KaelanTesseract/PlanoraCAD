@@ -122,6 +122,16 @@ pub struct DocTab {
     /// Fenster „Messen“ (Prüfen → Messen, 10a). Wie „Parameter“ sperrt es Rückgängig nicht: Es
     /// ändert nichts; nach einem Sprung leert es nur Auswahlen, deren Element fehlt.
     pub measure_dialog: Option<crate::measure_dialog::MeasureDialog>,
+    /// Fenster „Physisches Material“ (Bearbeiten, 10b). Kein Befehl: Es sperrt Rückgängig
+    /// nicht, beendet keine anderen Werkzeuge und bleibt über Sprünge offen (es liest das
+    /// Dokument je Bild).
+    pub material_dialog: Option<crate::material_dialog::MaterialDialog>,
+    /// Fenster „Eigenschaften“ (Rechtsklick auf Körper, 10b). Wie „Physisches Material“ kein
+    /// Befehl: Es sperrt Rückgängig nicht und bleibt über Sprünge offen (rechnet neu).
+    pub properties_dialog: Option<crate::properties_dialog::PropertiesDialog>,
+    /// Befehlsfenster „Schwerpunkt“ (Prüfen, 10b): wählt Körper in Ansicht und Browser, solange es
+    /// offen ist ([`crate::state::AppState::com_pick`]).
+    pub com_dialog: Option<crate::center_of_mass::CenterOfMassDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -184,6 +194,9 @@ impl DocTab {
             drawing_dialog: None,
             parameter_dialog: None,
             measure_dialog: None,
+            material_dialog: None,
+            properties_dialog: None,
+            com_dialog: None,
             name,
             path: None,
             store: None,
@@ -886,6 +899,7 @@ impl DocTab {
         self.close_dialogs();
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
         self.measure_dialog = None;
+        self.com_dialog = None;
         self.reload_parameter_dialog();
     }
 
@@ -1074,6 +1088,16 @@ fn display_name(path: &NodePath) -> String {
         .unwrap_or_default()
 }
 
+/// Standardmaterial eines neuen Dokuments aus der Einstellung (10b, R3), ohne
+/// Rückgängig-Schritt. Stahl bleibt „kein Eintrag“, damit ein neues Dokument ohne Material im
+/// bisherigen Format bleibt.
+fn init_default_material(state: &mut AppState, config: &Config) {
+    let m = config.materials.default_material();
+    if m.id != planora_material::DEFAULT_MATERIAL {
+        state.document.init_default_material(&m);
+    }
+}
+
 impl Workspace {
     pub fn new(library: Option<Library>, config: Config) -> Workspace {
         let (keymap, key_notes) = Keymap::from_overrides(&config.keys);
@@ -1135,6 +1159,9 @@ impl Workspace {
             .map(|t| t.state.dark)
             .unwrap_or(true);
         let mut state = AppState::new();
+        // Standardmaterial aus der Einstellung (10b), vor dem ersten Bild des Verlaufs: kein
+        // Rückgängig-Schritt, Rückgängig stellt es nicht auf Stahl zurück.
+        init_default_material(&mut state, &self.config);
         state.share_text_memory(&self.text_memory);
         state.dark = dark;
         state.rebuild_scene();
@@ -1407,7 +1434,10 @@ impl Workspace {
             return Err(err(ProjectError::Exists(dir.display().to_string())));
         }
         // derselbe Stand wie beim ersten Speichern eines neuen Tabs; die Sperre endet mit `store`
-        let store = DocStore::create(&dir, &AppState::new().snapshot(), "").map_err(err)?;
+        // Ein neues Dokument: Standardmaterial aus der Einstellung wie bei einem neuen Tab.
+        let mut fresh = AppState::new();
+        init_default_material(&mut fresh, &self.config);
+        let store = DocStore::create(&dir, &fresh.snapshot(), "").map_err(err)?;
         drop(store);
         self.library_revision += 1;
         self.content_revision += 1;
@@ -2448,6 +2478,15 @@ impl Workspace {
     /// Name für Zeichnungen (Einstellungen → Projekte), leer, solange keiner eingetragen ist.
     pub fn drawing_author(&self) -> &str {
         self.config.drawing_author.as_deref().unwrap_or("")
+    }
+
+    /// Setzt das Standardmaterial neuer Dokumente (Einstellungen, 10b) und speichert es;
+    /// `false`, wenn das Schreiben misslang (dann gilt es für die Sitzung). Offene Dokumente
+    /// behalten ihr eigenes Standardmaterial.
+    pub fn set_default_material_setting(&mut self, id: &str) -> bool {
+        self.config.materials.default = id.to_string();
+        let id = id.to_string();
+        Config::update_at(&self.config_path, |c| c.materials.default = id).is_ok()
     }
 
     /// Setzt den Namen für Zeichnungen (bereinigt wie im Schriftfeld; leer heißt keiner). Er gilt

@@ -295,6 +295,7 @@ fn build(s: &Sample) -> Built {
         doc_name: "Probe".into(),
         index: 1,
         count: 1,
+        material: "–".into(),
     };
     let texts = resolve_texts(&d, None, &ctx, main_scale(&d));
     let layout = sheet_layout_with(

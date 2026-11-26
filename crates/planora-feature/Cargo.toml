@@ -15,6 +15,7 @@ planora-sketch.workspace = true
 planora-drawing.workspace = true
 planora-step.workspace = true
 planora-i18n.workspace = true
+planora-material.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
 

@@ -68,6 +68,9 @@ pub struct Snapshot {
     pub project_info: Option<ProjectInfo>,
     /// Eigene Texte der Stücklistenzeilen.
     pub parts_overrides: BTreeMap<BodyKey, RowOverride>,
+    /// Physikalisches Material: Zuweisung je Körper, Standard, Kopien, Analysen (Material 10b);
+    /// zählt nicht zum Modell (keine Neuberechnung).
+    pub materials: crate::materials::DocMaterials,
     /// Was im Browser ausgeblendet ist.
     pub visibility: crate::visibility::Visibility,
     /// Anzeigeschalter je Skizze (Skizzen 12); nur Abweichungen, zählt nicht zum Modell.
@@ -134,6 +137,7 @@ impl Snapshot {
             && self.next_drawing == other.next_drawing
             && self.project_info == other.project_info
             && self.parts_overrides == other.parts_overrides
+            && self.materials == other.materials
             && self.visibility == other.visibility
             && self.sketch_display == other.sketch_display
             && self.sketch_groups == other.sketch_groups
@@ -200,6 +204,7 @@ impl Document {
             next_drawing: self.next_drawing,
             project_info: self.project_info.clone(),
             parts_overrides: self.parts_overrides.clone(),
+            materials: self.materials.clone(),
             visibility: self.pruned_visibility(self.visibility.clone()),
             sketch_display: self.pruned_sketch_display(self.sketch_display.clone()),
             sketch_groups: self.sketch_groups.clone(),
@@ -250,12 +255,14 @@ impl Document {
                 })?;
             }
             crate::parts::check_overrides(&s.parts_overrides)?;
+            crate::materials::check_materials(&s.materials)?;
             Document::check_snapshot_groups(&s)?;
             crate::plugin_sections::check_limits(&s.plugin_sections)?;
             // Als letzte Prüfung: `set_drawings` ändert das Dokument erst, wenn alles stimmt.
             self.set_drawings(s.drawings, s.next_drawing)?;
             self.project_info = s.project_info;
             self.parts_overrides = s.parts_overrides;
+            self.materials = s.materials;
             self.visibility = self.pruned_visibility(s.visibility);
             self.sketch_display = self.pruned_sketch_display(s.sketch_display);
             self.sketch_groups = s.sketch_groups;
@@ -424,7 +431,9 @@ impl Document {
         }
         doc.project_info = s.project_info;
         crate::parts::check_overrides(&s.parts_overrides)?;
+        crate::materials::check_materials(&s.materials)?;
         doc.parts_overrides = s.parts_overrides;
+        doc.materials = s.materials;
         doc.visibility = doc.pruned_visibility(s.visibility);
         doc.sketch_display = doc.pruned_sketch_display(s.sketch_display);
         doc.sketch_groups = s.sketch_groups;

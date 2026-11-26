@@ -28,6 +28,7 @@ planora-text = { path = "crates/planora-text" }
 planora-style = { path = "crates/planora-style" }
 planora-plugin-host = { path = "crates/planora-plugin-host" }
 planora-plugin-api = { path = "crates/planora-plugin-api" }
+planora-material = { path = "crates/planora-material" }
 
 # externe Crates (Lizenzen am 2026-10-09 geprüft: alle MIT und/oder Apache-2.0, earcutr ISC, spade MIT OR Apache-2.0, Roboto-Schrift Apache-2.0)
 glam = "0.34"
