@@ -11,7 +11,7 @@ use planora_plugin_host::runtime::{
 };
 use planora_plugin_host::runtime::{
     CanvasEvent, CommandContext, Dialog, DialogEvent, FieldValue, HostInfo, LengthUnit, Level,
-    RequestResult, Right, Theme,
+    RequestResult, Right, StatusLevel, StatusText, Theme,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -26,13 +26,30 @@ struct Protokoll {
     netz: Vec<String>,
     /// Aufrufe an die Zeichenfläche (nimmt sie an, ohne zu zeichnen).
     zeichenflaeche: usize,
+    /// Warnungen im Protokoll.
+    warnungen: Vec<String>,
+    /// `ui.status`.
+    status: Vec<StatusText>,
+    /// `ui.progress`: Schlüssel, Beschriftung, Anteil.
+    balken: Vec<(String, String, Option<f32>)>,
 }
 
 #[derive(Clone, Default)]
 struct FakeHost(Arc<Mutex<Protokoll>>);
 
 impl HostCalls for FakeHost {
-    fn log(&mut self, _level: Level, _text: &str) {}
+    fn log(&mut self, level: Level, text: &str) {
+        if level == Level::Warning {
+            self.0.lock().unwrap().warnungen.push(text.to_string());
+        }
+    }
+    fn status(&mut self, s: StatusText) {
+        self.0.lock().unwrap().status.push(s);
+    }
+    fn progress(&mut self, key: &str, label: &str, fraction: Option<f32>) {
+        let b = (key.to_string(), label.to_string(), fraction);
+        self.0.lock().unwrap().balken.push(b);
+    }
     fn message(&mut self, level: Level, text: &str) {
         self.0
             .lock()
@@ -422,4 +439,37 @@ fn host_sleep_cannot_outlast_deadline() {
         inst.run_command("fehler"),
         Err(PluginError::Load(_))
     ));
+}
+
+#[test]
+fn status_reaches_host_translated() {
+    let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
+    i.run_command("status-knopf").unwrap();
+    let p = host.0.lock().unwrap();
+    assert_eq!(
+        p.status,
+        [StatusText {
+            level: StatusLevel::Success,
+            text: "Fertig: 3".into(),
+            expires_s: 2,
+            button: Some(("Rückgängig".into(), "status-ziel".into())),
+        }]
+    );
+}
+
+#[test]
+fn progress_fraction_and_key_limits() {
+    let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
+    i.run_command("fortschritt-grenzen").unwrap();
+    let p = host.0.lock().unwrap();
+    // NaN ist unbestimmt, 7 wird 1; der zu lange Schlüssel kommt nicht an.
+    assert_eq!(
+        p.balken,
+        [
+            ("nan".to_string(), "Rechnet".to_string(), None),
+            ("hoch".to_string(), "Rechnet".to_string(), Some(1.0)),
+        ]
+    );
+    assert!(p.status.is_empty(), "{:?}", p.status);
+    assert_eq!(p.warnungen.len(), 2, "{:?}", p.warnungen);
 }

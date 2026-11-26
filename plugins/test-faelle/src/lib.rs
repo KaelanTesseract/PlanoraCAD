@@ -14,6 +14,10 @@
 //! Werkzeug mit Vorschau und einem Schritt beim zweiten Klick und ein Absturz mitten in einer
 //! Transaktion. Ohne Werkzeug zeichnet `pointer-down` ein Echo am Zeiger; `workspace-tree` zeigt
 //! einen Knoten je gezeichnetem Element.
+//!
+//! Statuszeile (Vertrag 0.4): `status-knopf` (Erfolg mit Knopf auf `status-ziel`), `status-viele`
+//! (60 Meldungen in einem Aufruf), `fortschritt`/`fortschritt-fertig` (ein Balken) und
+//! `fortschritt-grenzen` (NaN, zu großer Anteil, zu lange Schlüssel).
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -26,8 +30,8 @@ wit_bindgen::generate!({
 
 use planora::plugin::types::{
     Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level, MenuKind,
-    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, ToolEnd, ToolbarGroup, Unit,
-    Workspace,
+    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status, StatusButton,
+    StatusLevel, ToolEnd, ToolbarGroup, Unit, Workspace,
 };
 use planora::plugin::{canvas, document, files, folder, model, net, rights, ui};
 use planora_plugin_api::draw::{
@@ -39,7 +43,7 @@ use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 49] = [
+const BEFEHLE: [&str; 55] = [
     "endlos",
     "speicher",
     "panik",
@@ -89,6 +93,12 @@ const BEFEHLE: [&str; 49] = [
     "platz-koerper",
     "platz-pruefen",
     "platz-unbekannt",
+    "status-knopf",
+    "status-ziel",
+    "status-viele",
+    "fortschritt",
+    "fortschritt-fertig",
+    "fortschritt-grenzen",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -608,7 +618,7 @@ impl Faelle {
     fn ausfuehren(id: String) -> Result<(), String> {
         match id.as_str() {
             "platz-erstellen" | "platz-erstellen-2" | "platz-koerper" | "platz-pruefen"
-            | "platz-unbekannt" => {
+            | "platz-unbekannt" | "status-ziel" => {
                 ui::message(Level::Info, &format!("befehl {id}"));
                 Ok(())
             }
@@ -871,6 +881,56 @@ impl Faelle {
                     Level::Info,
                     &format!("{variablen} Variablen, Ordner: {ordner}, Zeit: {zeit}"),
                 );
+                Ok(())
+            }
+            "status-knopf" => {
+                // Erfolg mit Argument, 2 s sichtbar, Knopf „Rückgängig“ → `status-ziel`.
+                ui::status(&Status {
+                    level: StatusLevel::Success,
+                    text_key: "status-fertig".into(),
+                    args: vec![("n".into(), "3".into())],
+                    expires: 2,
+                    button: Some(StatusButton {
+                        label_key: "status-rueck".into(),
+                        command: "status-ziel".into(),
+                    }),
+                });
+                Ok(())
+            }
+            "status-viele" => {
+                // 60 Meldungen in einem Aufruf: alle in den Verlauf, die letzte in die Zeile.
+                for n in 1..=60 {
+                    ui::status(&Status {
+                        level: StatusLevel::Info,
+                        text_key: "status-nr".into(),
+                        args: vec![("n".into(), n.to_string())],
+                        expires: 0,
+                        button: None,
+                    });
+                }
+                Ok(())
+            }
+            "fortschritt" => {
+                ui::progress("a", "fortschritt-text", Some(0.5));
+                Ok(())
+            }
+            "fortschritt-fertig" => {
+                ui::progress_done("a");
+                Ok(())
+            }
+            "fortschritt-grenzen" => {
+                // NaN ist unbestimmt, 7 wird 1; ein zu langer Schlüssel kommt nicht an.
+                ui::progress("nan", "fortschritt-text", Some(f32::NAN));
+                ui::progress("hoch", "fortschritt-text", Some(7.0));
+                let lang = "x".repeat(5000);
+                ui::progress(&lang, "fortschritt-text", None);
+                ui::status(&Status {
+                    level: StatusLevel::Warning,
+                    text_key: lang,
+                    args: vec![],
+                    expires: 0,
+                    button: None,
+                });
                 Ok(())
             }
             fl if fl.starts_with("fl-") || fl == "menue-endlos-an" || fl == "tooltip-neu" => {

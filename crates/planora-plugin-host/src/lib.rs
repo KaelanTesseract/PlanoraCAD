@@ -39,7 +39,7 @@ use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
     CallKind, CanvasEvent, Command, CommandContext, Dialog, DialogEvent, DocumentEvent, Engine,
     FieldKind, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level, PluginError, Profile,
-    Registration, RequestResult, Section, SketchInfo, TreeEvent, TreeNode, Workspace,
+    Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent, TreeNode, Workspace,
 };
 use services::{check_rel_path, check_size, check_tree, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,6 +149,15 @@ fn event_size(e: &HostEvent) -> usize {
                     })
                     .sum::<usize>()
         }
+        HostEvent::Status { status, .. } => {
+            status.text.len()
+                + status
+                    .button
+                    .as_ref()
+                    .map_or(0, |(label, command)| label.len() + command.len())
+        }
+        HostEvent::Progress { key, label, .. } => key.len() + label.len(),
+        HostEvent::ProgressDone { key, .. } => key.len(),
         HostEvent::CloseDialog { id, .. } => id.len(),
         HostEvent::Net { url, .. } => url.len(),
         HostEvent::Failed { reason, .. } => reason.len(),
@@ -621,6 +630,18 @@ pub enum HostEvent {
         level: Level,
         text: String,
     },
+    /// Eine Meldung für die Statuszeile (`ui.status`, Vertrag 0.4).
+    Status { plugin: String, status: StatusText },
+    /// Einen Fortschrittsbalken zeigen oder erneuern (`ui.progress`, Vertrag 0.4); `fraction` in
+    /// [0, 1], `None`: unbestimmt.
+    Progress {
+        plugin: String,
+        key: String,
+        label: String,
+        fraction: Option<f32>,
+    },
+    /// Der Balken `key` ist fertig (`ui.progress-done`).
+    ProgressDone { plugin: String, key: String },
     /// Ein Protokolleintrag des Plug-ins (`log.write`, stdout/stderr) fürs Programm-Protokoll.
     Log {
         plugin: String,
@@ -999,6 +1020,32 @@ impl HostCalls for Recorder {
             plugin,
             level,
             text: clip(text),
+        });
+    }
+
+    fn status(&mut self, status: StatusText) {
+        let mut mb = lock(&self.0);
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::Status { plugin, status });
+    }
+
+    fn progress(&mut self, key: &str, label: &str, fraction: Option<f32>) {
+        let mut mb = lock(&self.0);
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::Progress {
+            plugin,
+            key: key.to_string(),
+            label: label.to_string(),
+            fraction,
+        });
+    }
+
+    fn progress_done(&mut self, key: &str) {
+        let mut mb = lock(&self.0);
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::ProgressDone {
+            plugin,
+            key: key.to_string(),
         });
     }
 
@@ -2535,8 +2582,8 @@ impl PluginHost {
     }
 
     /// Nimmt noch nicht abgeholte Nachfragen, Netzanfragen (der aktuellen Generation) und
-    /// Dialoge von Eintrag `i` aus dem Ausgang, weil die Instanz gleich verschwindet. Meldungen,
-    /// Protokoll und Ausfälle bleiben.
+    /// Dialoge und Fortschrittsbalken von Eintrag `i` aus dem Ausgang, weil die Instanz gleich
+    /// verschwindet. Meldungen, Protokoll und Ausfälle bleiben.
     fn retract(&mut self, i: usize) {
         let id = &self.entries[i].id;
         let current = self.slots[i].generation;
@@ -2550,7 +2597,9 @@ impl PluginHost {
             | HostEvent::ChooseFile {
                 plugin, generation, ..
             } => !(plugin == id && *generation == current),
-            HostEvent::OpenDialog { plugin, .. } => plugin != id,
+            HostEvent::OpenDialog { plugin, .. } | HostEvent::Progress { plugin, .. } => {
+                plugin != id
+            }
             _ => true,
         });
     }

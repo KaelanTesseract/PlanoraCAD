@@ -68,6 +68,18 @@ pub use crate::bindings::v0_4::planora::plugin::types::{
     Workspace,
 };
 
+/// Eine Meldung für die Statuszeile (`ui.status`), wie sie beim Programm ankommt: Text und
+/// Knopfbeschriftung schon in der Sprache des Plug-ins übersetzt (je höchstens [`MAX_TEXT`] Bytes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusText {
+    pub level: StatusLevel,
+    pub text: String,
+    /// Ablaufzeit in Sekunden; 0: bis zur nächsten Meldung.
+    pub expires_s: u32,
+    /// Knopf: (Beschriftung, Befehls-Id).
+    pub button: Option<(String, String)>,
+}
+
 /// Länge eines Takts der Epochen-Uhr.
 const TICK: Duration = Duration::from_millis(10);
 /// Frist für Aufrufe, die nur die Oberfläche bedienen (200 ms).
@@ -202,6 +214,13 @@ pub trait HostCalls: Send {
     fn log(&mut self, level: Level, text: &str);
     /// Eine Meldung an den Nutzer.
     fn message(&mut self, level: Level, text: &str);
+    /// Eine Meldung für die Statuszeile (`ui.status`, Vertrag 0.4), Texte schon übersetzt.
+    fn status(&mut self, _s: StatusText) {}
+    /// Ein Fortschrittsbalken (`ui.progress`, Vertrag 0.4): Beschriftung schon übersetzt, Anteil
+    /// in [0, 1] oder `None` (unbestimmt).
+    fn progress(&mut self, _key: &str, _label: &str, _fraction: Option<f32>) {}
+    /// Der Balken `key` ist fertig (`ui.progress-done`, Vertrag 0.4).
+    fn progress_done(&mut self, _key: &str) {}
     /// Ein Dialog soll geöffnet werden.
     fn open_dialog(&mut self, d: Dialog) -> Result<(), String>;
     /// Ein Dialog soll geschlossen werden.
@@ -701,12 +720,38 @@ impl ui::Host for State {
         self.host.choose_file(mode, filters, &suggested)
     }
 
-    // Statuszeile und Fortschritt (0.4): Platzhalter bis Task 8, ohne Wirkung.
-    fn status(&mut self, _s: Status) {}
+    // Statuszeile und Fortschritt (0.4): die Texte in der Sprache des Plug-ins (wie
+    // `i18n.text`), gekürzt auf [`MAX_TEXT`].
+    fn status(&mut self, s: Status) {
+        let text = raw::clip_to(
+            &self.texts.text(&self.language, &s.text_key, &s.args),
+            MAX_TEXT,
+        );
+        let button = s.button.map(|b| {
+            let label = self.texts.text(&self.language, &b.label_key, &[]);
+            (raw::clip_to(&label, MAX_TEXT), b.command)
+        });
+        self.host.status(StatusText {
+            level: s.level,
+            text,
+            expires_s: s.expires,
+            button,
+        });
+    }
 
-    fn progress(&mut self, _key: String, _label_key: String, _fraction: Option<f32>) {}
+    fn progress(&mut self, key: String, label_key: String, fraction: Option<f32>) {
+        let label = raw::clip_to(&self.texts.text(&self.language, &label_key, &[]), MAX_TEXT);
+        self.host.progress(&key, &label, anteil(fraction));
+    }
 
-    fn progress_done(&mut self, _key: String) {}
+    fn progress_done(&mut self, key: String) {
+        self.host.progress_done(&key);
+    }
+}
+
+/// Der Anteil eines Balkens auf [0, 1] begrenzt; `NaN` ist unbestimmt.
+fn anteil(fraction: Option<f32>) -> Option<f32> {
+    fraction.filter(|f| !f.is_nan()).map(|f| f.clamp(0.0, 1.0))
 }
 
 // Einstellungen (0.4): Platzhalter bis Task 9, ohne gespeicherte Werte.
@@ -1319,6 +1364,7 @@ impl Engine {
                 v0_4::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
                     .and_then(|()| roh_binden::<RawFieldKind>(&mut linker, "0.4.0"))
                     .and_then(|()| canvas_roh_binden_at(&mut linker, "0.4.0"))
+                    .and_then(|()| roh_binden_0_4(&mut linker))
             }
         }
         .map_err(setup)?;
@@ -1585,6 +1631,51 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
             },
         )?;
     }
+    linker.allow_shadowing(false);
+    Ok(())
+}
+
+/// Ersetzt die neuen Aufrufe von Vertrag 0.4 (`ui.status`, `ui.progress`, `ui.progress-done`)
+/// durch rohe Fassungen: Schlüssel und Befehle höchstens [`MAX_COMMAND_STRING`] Bytes, die
+/// Argumente einer Meldung mit allen Texten höchstens [`I18N_BYTES`] (wie `i18n.text`) – vor dem
+/// Kopieren geprüft. Ein zu großer Wert kommt nicht an; das Protokoll nennt den Grund.
+fn roh_binden_0_4(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    linker.allow_shadowing(true);
+    let mut i = linker.instance("planora:plugin/ui@0.4.0")?;
+    i.func_wrap(
+        "status",
+        |mut s: StoreContextMut<'_, State>, (st,): (raw::RawStatus,)| {
+            match raw::lift_status(&mut s, &st, I18N_BYTES) {
+                Ok(st) => ui::Host::status(s.data_mut(), st),
+                Err(reason) => s.data_mut().host.log(Level::Warning, &reason),
+            }
+            Ok(())
+        },
+    )?;
+    i.func_wrap(
+        "progress",
+        |mut s: StoreContextMut<'_, State>,
+         (key, label_key, fraction): (WasmStr, WasmStr, Option<f32>)| {
+            let r = raw::text(&mut s, &key, MAX_COMMAND_STRING, &zu_lang).and_then(|key| {
+                raw::text(&mut s, &label_key, MAX_COMMAND_STRING, &zu_lang).map(|l| (key, l))
+            });
+            match r {
+                Ok((key, label_key)) => ui::Host::progress(s.data_mut(), key, label_key, fraction),
+                Err(reason) => s.data_mut().host.log(Level::Warning, &reason),
+            }
+            Ok(())
+        },
+    )?;
+    i.func_wrap(
+        "progress-done",
+        |mut s: StoreContextMut<'_, State>, (key,): (WasmStr,)| {
+            // Ein längerer Schlüssel gehört zu keinem Balken: nichts zu entfernen.
+            if let Ok(key) = raw::text(&mut s, &key, MAX_COMMAND_STRING, &String::new) {
+                ui::Host::progress_done(s.data_mut(), key);
+            }
+            Ok(())
+        },
+    )?;
     linker.allow_shadowing(false);
     Ok(())
 }

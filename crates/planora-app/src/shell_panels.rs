@@ -260,45 +260,132 @@ fn two_row_width(ctx: &egui::Context, text: &str) -> f32 {
     hi.ceil()
 }
 
-/// Zusatz rechts neben dem Text der Statuszeile: der Hinweis auf ein Update (anklickbar: öffnet
-/// die Meldung) oder „Update wird vorbereitet …“.
+/// Was ein Klick auf einen Zusatz der Statuszeile auslöst.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum StatusAction {
+    /// Die Meldung zum Update öffnen.
+    UpdateNotice,
+    /// Der Knopf einer Plug-in-Meldung: den Befehl des Plug-ins ausführen.
+    PluginCommand { plugin: String, command: String },
+}
+
+/// Ein Zusatz rechts neben dem Text der Statuszeile: der Knopf einer Plug-in-Meldung, der
+/// Fortschrittsbalken der Plug-ins (mit „+n“), der Hinweis auf ein Update (anklickbar: öffnet die
+/// Meldung) oder „Update wird vorbereitet …“.
 #[derive(Clone, Debug)]
 pub(crate) struct StatusExtra {
     pub text: String,
-    pub clickable: bool,
+    /// Anklickbar mit dieser Wirkung.
+    pub action: Option<StatusAction>,
+    /// Gesperrt (gedämpft, ohne Wirkung) mit diesem Grund beim Überfahren.
+    pub locked: Option<String>,
+    /// Ein Fortschrittsbalken mit `text` als Beschriftung: Anteil (`None`: unbestimmt).
+    pub progress: Option<Option<f32>>,
 }
 
-/// Zusatz der Statuszeile aus dem Zustand der Meldung ([`crate::update_dialog`]): nach „Jetzt
-/// aktualisieren“ der Stand des Updates ([`crate::update_install::status_text`]; bei
-/// geschlossener Meldung anklickbar, er öffnet sie wieder), sonst solange ein Update vorgemerkt
-/// und die Meldung zu ist „Update verfügbar: <Version>“.
-fn status_extra(app: &PlanoraApp) -> Option<StatusExtra> {
+impl StatusExtra {
+    fn text(text: String, action: Option<StatusAction>) -> StatusExtra {
+        StatusExtra {
+            text,
+            action,
+            locked: None,
+            progress: None,
+        }
+    }
+}
+
+/// Mindestbreite eines Fortschrittsbalkens in der Statuszeile.
+const PROGRESS_W: f32 = 140.0;
+
+/// Zusätze der Statuszeile: der Knopf der aktuellen Plug-in-Meldung und der jüngste Balken der
+/// Plug-ins ([`crate::plugin_status`]), dann der Stand der Meldung zum Update
+/// ([`crate::update_dialog`]): nach „Jetzt aktualisieren“ der Stand des Updates
+/// ([`crate::update_install::status_text`]; bei geschlossener Meldung anklickbar, er öffnet sie
+/// wieder), sonst solange ein Update vorgemerkt und die Meldung zu ist „Update verfügbar: <Version>“.
+fn status_extra(app: &PlanoraApp, now: f64) -> Vec<StatusExtra> {
+    let mut out = Vec::new();
+    let log = &app.ws.plugins.status;
+    if app.ws.active_tab().state.message.is_none()
+        && let Some(e) = log.current(now)
+        && let Some((label, command)) = &e.button
+    {
+        let locked = if log.current_button_enabled(now) {
+            crate::plugin_places::lock(&app.ws)
+        } else {
+            Some(tr!("status-button-stopped"))
+        };
+        out.push(StatusExtra {
+            locked,
+            ..StatusExtra::text(
+                label.clone(),
+                Some(StatusAction::PluginCommand {
+                    plugin: e.plugin.clone(),
+                    command: command.clone(),
+                }),
+            )
+        });
+    }
+    if let Some((bar, n)) = log.shown_progress() {
+        out.push(StatusExtra {
+            progress: Some(bar.fraction),
+            ..StatusExtra::text(bar.label.clone(), None)
+        });
+        if n > 1 {
+            out.push(StatusExtra::text(
+                tr!("status-progress-more", count = n - 1),
+                None,
+            ));
+        }
+    }
     let notice = &app.update_dialog;
     if notice.installing {
         // Erst nach der Rückfrage: solange sie offen ist, startet noch nichts neu.
         let restarting = app.restart_locked();
-        return Some(StatusExtra {
-            text: crate::update_install::status_text(app.installer.state(), restarting),
-            clickable: !notice.open,
-        });
+        out.push(StatusExtra::text(
+            crate::update_install::status_text(app.installer.state(), restarting),
+            (!notice.open).then_some(StatusAction::UpdateNotice),
+        ));
+    } else if let Some(update) = app.pending_notice.as_ref().filter(|_| !notice.open) {
+        out.push(StatusExtra::text(
+            crate::update_dialog::status_hint(&update.latest.version),
+            Some(StatusAction::UpdateNotice),
+        ));
     }
-    let update = app.pending_notice.as_ref().filter(|_| !notice.open)?;
-    Some(StatusExtra {
-        text: crate::update_dialog::status_hint(&update.latest.version),
-        clickable: true,
-    })
+    out
 }
 
-/// Breite des Zusatzes samt Abstand davor (0 ohne Zusatz).
-fn extra_width(ctx: &egui::Context, extra: Option<&StatusExtra>) -> f32 {
-    extra.map_or(0.0, |e| natural_width(ctx, &e.text) + theme::SPACE_3)
+/// Breite eines Zusatzes (ein Balken mindestens [`PROGRESS_W`]).
+fn one_extra_width(ctx: &egui::Context, e: &StatusExtra) -> f32 {
+    let text = natural_width(ctx, &e.text);
+    match e.progress {
+        Some(_) => PROGRESS_W.max(text + 2.0 * theme::SPACE_3),
+        None => text,
+    }
+}
+
+/// Breite der Zusätze samt Abstand davor (0 ohne Zusatz).
+fn extra_width(ctx: &egui::Context, extras: &[StatusExtra]) -> f32 {
+    extras
+        .iter()
+        .map(|e| one_extra_width(ctx, e) + theme::SPACE_3)
+        .sum()
+}
+
+/// Was in einem Textfeld angeklickt wurde.
+#[derive(Default)]
+struct FieldClicks {
+    /// Ein Zusatz mit seiner Wirkung.
+    extra: Option<StatusAction>,
+    /// Der Text (nur mit `history`: er öffnet den Verlauf).
+    text: Option<egui::Response>,
 }
 
 /// Feld mit Text in bis zu zwei Zeilen: mindestens `min_h` hoch, sonst so hoch wie der Text.
 /// `(grow_up, rows)`: höchstens `rows` Zeilen; `grow_up`: die Unterkante von `rect` bleibt fest (Status), sonst die Oberkante (Hinweis).
-/// Wird der Text gekürzt, zeigt er sich beim Überfahren ganz. Ein Zusatz `extra` steht in einer
-/// Zeile rechts neben dem Text, in der Akzentfarbe, wenn er anklickbar ist; liefert, ob er
-/// angeklickt wurde.
+/// Wird der Text gekürzt, zeigt er sich beim Überfahren ganz. Die Zusätze `extras` stehen in
+/// einer Zeile rechts neben dem Text, in der Akzentfarbe, wenn sie anklickbar sind; liefert, was
+/// angeklickt wurde. Mit `history` ist der Text anklickbar (er öffnet den Verlauf der Plug-ins).
+#[allow(clippy::too_many_arguments)]
 fn text_field(
     ctx: &egui::Context,
     id: egui::Id,
@@ -306,14 +393,15 @@ fn text_field(
     min_h: f32,
     (grow_up, rows): (bool, usize),
     dark: bool,
-    (text, color, hover, extra): (String, egui::Color32, Option<String>, Option<StatusExtra>),
-) -> bool {
+    (text, color, hover, extras): (String, egui::Color32, Option<String>, Vec<StatusExtra>),
+    history: bool,
+) -> FieldClicks {
     let frame = bar_frame(dark, min_h);
     let margin = frame.total_margin().sum();
     let inner_w = (rect.width() - margin.x).max(0.0);
-    let extra_w = extra_width(ctx, extra.as_ref());
+    let extra_w = extra_width(ctx, &extras);
     let galley = wrapped(ctx, &text, color, (inner_w - extra_w).max(0.0), rows);
-    let mut clicked = false;
+    let mut clicked = FieldClicks::default();
     let h = min_h.max(galley.size().y + margin.y);
     let y = if grow_up {
         rect.bottom() - h
@@ -330,11 +418,12 @@ fn text_field(
                 .max_rect()
                 .expand2(egui::vec2(margin.x / 2.0, margin.y / 2.0));
             // Für die Statuszeile ist das `status_text_id()`.
-            let response = ui.interact(
-                whole,
-                id.with("text"),
-                egui::Sense::focusable_noninteractive(),
-            );
+            let sense = if history {
+                egui::Sense::click()
+            } else {
+                egui::Sense::focusable_noninteractive()
+            };
+            let response = ui.interact(whole, id.with("text"), sense);
             // Tab-Halt nur zum Vorlesen: der Fokus hier sperrt keine Tasten der Ansicht und ist
             // als Fokusrahmen sichtbar.
             viewport::focus_is_not_typing(ctx, response.id);
@@ -348,35 +437,70 @@ fn text_field(
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, enabled, &label));
             let elided = galley.elided;
             ui.painter().galley(r.min, galley, color);
+            if history {
+                clicked.text = Some(response.clone());
+            }
             if elided {
                 response.on_hover_text(text);
             } else if let Some(h) = hover {
                 response.on_hover_text(h);
             }
-            if let Some(extra) = extra {
+            for extra in extras {
                 ui.add_space(theme::SPACE_3);
-                let p = theme::palette(dark);
-                let (ink, sense) = if extra.clickable {
-                    (p.accent, egui::Sense::click())
-                } else {
-                    (p.text_secondary, egui::Sense::hover())
-                };
-                let response = ui.add(
-                    egui::Label::new(egui::RichText::new(extra.text).color(ink))
-                        .extend()
-                        .selectable(false)
-                        .sense(sense),
-                );
-                if extra.clickable {
-                    theme::focus_ring(ui, &response);
-                    clicked = response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked();
+                if let Some(fraction) = extra.progress {
+                    progress_bar(ui, ctx, &extra, fraction);
+                    continue;
+                }
+                if let Some(action) = extra_label(ui, dark, extra) {
+                    clicked.extra = Some(action);
                 }
             }
         });
     });
     clicked
+}
+
+/// Ein Fortschrittsbalken der Statuszeile mit Beschriftung (ohne Anteil: unbestimmt, bewegt).
+fn progress_bar(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    extra: &StatusExtra,
+    fraction: Option<f32>,
+) {
+    let bar = egui::ProgressBar::new(fraction.unwrap_or(0.0))
+        .desired_width(one_extra_width(ctx, extra))
+        .desired_height(theme::ROW_H)
+        .text(extra.text.clone())
+        .animate(fraction.is_none());
+    ui.add(bar);
+}
+
+/// Ein Zusatz als Text: anklickbar in der Akzentfarbe, gesperrt gedämpft mit dem Grund beim
+/// Überfahren, sonst in `text_secondary`. Liefert die Wirkung eines Klicks.
+fn extra_label(ui: &mut egui::Ui, dark: bool, extra: StatusExtra) -> Option<StatusAction> {
+    let p = theme::palette(dark);
+    let action = extra.action.filter(|_| extra.locked.is_none());
+    let (ink, sense) = match (&action, &extra.locked) {
+        (Some(_), _) => (p.accent, egui::Sense::click()),
+        (None, Some(_)) => (p.text_muted, egui::Sense::hover()),
+        (None, None) => (p.text_secondary, egui::Sense::hover()),
+    };
+    let response = ui.add(
+        egui::Label::new(egui::RichText::new(extra.text).color(ink))
+            .extend()
+            .selectable(false)
+            .sense(sense),
+    );
+    if let Some(reason) = extra.locked {
+        response.on_hover_text(reason);
+        return None;
+    }
+    let action = action?;
+    theme::focus_ring(ui, &response);
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+        .then_some(action)
 }
 
 /// Innenmaß eines Felds mit Rahmen `frame` und Außenmaß `outer` (Rand und Strich abgezogen).
@@ -470,18 +594,19 @@ pub fn undocked_places(ctx: &egui::Context, app: &PlanoraApp) -> shell::Undocked
 /// Viewport-Aufruf des Aufrufers.
 pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
     let content = ctx.content_rect();
+    let now = ctx.input(|i| i.time);
     // Vor der ersten Messung: oben so breit wie möglich.
     let top_w = stored(ctx, top_width_key()).unwrap_or(content.width());
     let layout = |app: &PlanoraApp| {
         // Der Status ist so breit wie sein Text in einer Zeile (die Geometrie begrenzt ihn).
         let tab = app.ws.active_tab();
-        let status = status_line(&tab.state, tab.state.dark);
+        let status = status_line_of(app, now);
         let margin = bar_frame(tab.state.dark, shell::STATUS_H)
             .total_margin()
             .sum()
             .x;
-        // Der Zusatz (Hinweis auf ein Update) steht einzeilig daneben.
-        let extra = extra_width(ctx, status_extra(app).as_ref());
+        // Die Zusätze (Knopf, Balken, Hinweis auf ein Update) stehen einzeilig daneben.
+        let extra = extra_width(ctx, &status_extra(app, now));
         let status_w = natural_width(ctx, &status.0) + extra + margin;
         // Das Befehlsfeld lässt dem Status die Breite, die sein Text in zwei Zeilen braucht
         // (Meldungen und Hinweise bleiben ganz lesbar); reicht der Platz nicht, rollt das Feld.
@@ -566,8 +691,9 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
     let hover = (mode_of(&app.ws.active_tab().state) == ShellMode::Sketch
         && app.ws.active_tab().state.message.is_none())
     .then_some(sketch_keys_hint());
-    let extra = status_extra(app);
-    if text_field(
+    let extra = status_extra(app, now);
+    let history = app.ws.plugins.status.history().next().is_some();
+    let clicks = text_field(
         ctx,
         status_id(),
         rects.status,
@@ -575,8 +701,31 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
         (true, STATUS_ROWS),
         dark,
         (status.0, status.1, hover, extra),
-    ) {
-        app.open_update_notice();
+        history,
+    );
+    // Ein Klick auf den Text zeigt den Verlauf der Plug-in-Meldungen.
+    let mut chosen = clicks.extra;
+    if let Some(text) = &clicks.text {
+        let lock = crate::plugin_places::lock(&app.ws);
+        let log = &app.ws.plugins.status;
+        let shown = egui::Popup::from_toggle_button_response(text)
+            .id(status_history_id())
+            .align(egui::RectAlign::TOP_START)
+            .show(|ui| crate::plugin_status::history_ui(ui, log, dark, lock.as_deref()));
+        if let Some((plugin, command)) = shown.and_then(|r| r.inner) {
+            chosen = Some(StatusAction::PluginCommand { plugin, command });
+        }
+    }
+    // Eine Meldung mit Ablaufzeit verschwindet auch ohne Eingabe.
+    if let Some(at) = app.ws.plugins.status.expires_at(now) {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.0)));
+    }
+    match chosen {
+        Some(StatusAction::UpdateNotice) => app.open_update_notice(),
+        Some(StatusAction::PluginCommand { plugin, command }) => {
+            crate::plugin_status::run_button(&mut app.ws, &plugin, &command);
+        }
+        None => {}
     }
     banner_field(ctx, &rects, app);
     ctx.data_mut(|d| d.insert_temp(layout_key(), rects));
@@ -1371,6 +1520,28 @@ fn message_color(state: &AppState, p: &theme::Palette) -> egui::Color32 {
     }
 }
 
+/// Kennung des Verlaufs der Plug-in-Meldungen über der Statuszeile.
+fn status_history_id() -> egui::Id {
+    egui::Id::unique("planora-status-history")
+}
+
+/// Text und Farbe der Statuszeile wie [`status_line`]; ohne Meldung des Programms steht die
+/// aktuelle Meldung eines Plug-ins ([`crate::plugin_status::StatusLog::current`]) vorn, in der
+/// Farbe ihrer Stufe.
+fn status_line_of(app: &PlanoraApp, now: f64) -> (String, egui::Color32) {
+    let state = &app.ws.active_tab().state;
+    if state.message.is_none()
+        && let Some(e) = app.ws.plugins.status.current(now)
+    {
+        let p = theme::palette(state.dark);
+        return (
+            e.text.clone(),
+            crate::plugin_status::level_color(e.level, p),
+        );
+    }
+    status_line(state, state.dark)
+}
+
 /// Text und Farbe der Statuszeile. Vorrang: letzte Meldung (Fehlerfarbe), Hinweis eines
 /// Wahlmodus ([`crate::state::PendingPick`]), Hinweis `info`
 /// (text_secondary; im Skizzen-Modus hinter der Zeile „Skizzen-Modus: …“, damit diese sichtbar
@@ -1451,7 +1622,8 @@ fn banner_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
         shell::BANNER_LINE_H,
         (false, MAX_ROWS),
         dark,
-        (text, color, None, None),
+        (text, color, None, Vec::new()),
+        false,
     );
 }
 

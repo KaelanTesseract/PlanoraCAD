@@ -3943,6 +3943,10 @@ plugin-stopped = The plug-in { $plugin } stays off until the program is restarte
 plugin-restart = Restart
 plugin-banner-close = Close
 plugin-message = { $plugin }: { $text }
+status-history-title = Plug-in messages
+status-history-empty = No messages yet.
+status-progress-more = +{ $count }
+status-button-stopped = The plug-in is no longer running.
 
 ## Plug-in packages and runtime (planora-exchange zip_read, planora-plugin-host)
 zip-read-bad = The file is not a valid ZIP file.

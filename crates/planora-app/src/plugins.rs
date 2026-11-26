@@ -37,6 +37,7 @@ use crate::plugin_prompts::{self, BannerAction, BannerLine, FolderAsk, UpdateCho
 pub use crate::plugin_prompts::{InstallChoice, InstallOffer};
 use crate::plugin_repo::{self, Fetched};
 pub use crate::plugin_repo::{RepoFetch, check_downloaded};
+use crate::plugin_status::StatusEntry;
 use crate::state::{ModelPick, ModelPicked, OtherModes};
 use crate::theme;
 use crate::workspace::Workspace;
@@ -147,6 +148,13 @@ pub struct Plugins {
     pub fetch: NetFetch,
     /// Meldungen für die Statuszeile, noch nicht an einen Tab gegeben ([`show`]).
     messages: Vec<(Level, String)>,
+    /// Verlauf, Statusmeldungen und Fortschrittsbalken aller Plug-ins (Statuszeile).
+    pub status: crate::plugin_status::StatusLog,
+    /// Die jüngste Meldung des letzten [`Plugins::update`] kam aus `ui.status`: [`show`] nimmt
+    /// dann die ältere `ui.message` aus der Statuszeile (die jüngste gewinnt).
+    status_newest: bool,
+    /// Zeit der Oberfläche im laufenden Bild (Sekunden; Zeitpunkt neuer Meldungen).
+    now: f64,
     /// Die neueste Generation je Plug-in aus seinen Ereignissen: ältere Nachfragen und Aufträge
     /// gehören zu einer beendeten Instanz.
     generations: BTreeMap<String, u64>,
@@ -372,6 +380,9 @@ impl Plugins {
             banners: Vec::new(),
             fetch: default_fetch,
             messages: Vec::new(),
+            status: Default::default(),
+            status_newest: false,
+            now: 0.0,
             generations: BTreeMap::new(),
             install: None,
             reading: None,
@@ -457,9 +468,38 @@ impl Plugins {
                 text,
             } => {
                 let name = self.plugin_name(&plugin);
-                self.messages
-                    .push((level, tr!("plugin-message", plugin = name, text = text)));
+                let text = tr!("plugin-message", plugin = name, text = text);
+                // Angezeigt über `state.message` ([`show`]), dazu in den Verlauf.
+                self.status.push_message(StatusEntry {
+                    plugin,
+                    level: crate::plugin_status::level_of(level),
+                    text: text.clone(),
+                    at: self.now,
+                    expires_s: 0,
+                    button: None,
+                });
+                self.status_newest = false;
+                self.messages.push((level, text));
             }
+            HostEvent::Status { plugin, status } => {
+                let name = self.plugin_name(&plugin);
+                self.status.push(StatusEntry {
+                    text: tr!("plugin-message", plugin = name, text = status.text),
+                    plugin,
+                    level: status.level,
+                    at: self.now,
+                    expires_s: status.expires_s,
+                    button: status.button,
+                });
+                self.status_newest = true;
+            }
+            HostEvent::Progress {
+                plugin,
+                key,
+                label,
+                fraction,
+            } => self.status.progress(&plugin, &key, label, fraction),
+            HostEvent::ProgressDone { plugin, key } => self.status.progress_done(&plugin, &key),
             HostEvent::Log {
                 plugin,
                 level,
@@ -581,9 +621,11 @@ impl Plugins {
         self.net_jobs.retain(|(p, ..)| p != plugin);
         self.file_requests.retain(|r| r.plugin != plugin);
         self.document.files.forget_instance(plugin);
+        self.status.plugin_stopped(plugin);
     }
 
-    /// Nachfragen und Dialoge gelten nur für laufende Plug-ins, Aufträge ebenso.
+    /// Nachfragen und Dialoge gelten nur für laufende Plug-ins, Aufträge ebenso; Balken und
+    /// Knöpfe im Verlauf auch.
     fn prune(&mut self) {
         let running: Vec<String> = self
             .host
@@ -597,6 +639,11 @@ impl Plugins {
         self.dialogs.retain(|d| alive(&d.plugin));
         self.net_jobs.retain(|(p, ..)| alive(p));
         self.file_requests.retain(|r| alive(&r.plugin));
+        for id in self.status.plugins() {
+            if !alive(&id) {
+                self.status.plugin_stopped(&id);
+            }
+        }
     }
 
     /// Fertige Netz-Aufträge an den Host (eine Antwort mit jedem Statuscode ist `Http`).
@@ -1308,6 +1355,7 @@ impl Plugins {
         places: &mut crate::places::Places,
     ) -> bool {
         self.channel = channel_of(config);
+        self.now = ctx.input(|i| i.time);
         let mut changed = self.update(config) | std::mem::take(&mut self.config_dirty);
         let mut acted = changed || !self.messages.is_empty();
         let was_reading = self.is_reading();
@@ -1509,10 +1557,17 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
     crate::plugin_model::watch(ws);
     sync_keys(ws);
+    // Die Anzeige zeigt die jüngste Meldung: `ui.message` über `state.message`, kam danach
+    // noch eine aus `ui.status`, zeigt die Statuszeile diese (crate::plugin_status).
     if let Some((level, last)) = ws.plugins.take_messages().pop() {
         let state = &mut ws.active_tab_mut().state;
         state.plugin_message = Some((last.clone(), level));
         state.message = Some(last);
+    }
+    if std::mem::take(&mut ws.plugins.status_newest) {
+        let state = &mut ws.active_tab_mut().state;
+        state.plugin_message = None;
+        state.message = None;
     }
 }
 
