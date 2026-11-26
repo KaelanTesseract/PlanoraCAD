@@ -22,11 +22,26 @@ pub struct CanvasMenu {
     pub items: Vec<MenuItem>,
     /// Das Ziel der Befehle: das erste Element unter dem Zeiger.
     pub target: Option<u64>,
-    /// Beschriftung eines Befehls (nach seiner Kennung) und eines Untermenüs (nach seinem
-    /// Schlüssel). Trägt eine Kennung beides, gilt die des Befehls.
+    /// Beschriftung eines Befehls nach seiner Kennung.
     pub labels: BTreeMap<String, String>,
+    /// Beschriftung eines Untermenüs nach seinem Schlüssel.
+    pub titles: BTreeMap<String, String>,
+    /// Warum die Befehle gerade gesperrt sind (wie die Plätze der Menüs, `plugin_places::lock`);
+    /// je Bild von der Ansicht aufgefrischt.
+    pub locked: Option<String>,
     /// Das Symbol eines Befehls nach seiner Kennung.
     pub icons: BTreeMap<String, Icon>,
+}
+
+impl CanvasMenu {
+    /// Die Beschriftung eines Eintrags (ohne Eintrag in der Tabelle der Schlüssel selbst).
+    pub fn label(&self, kind: &MenuKind) -> String {
+        match kind {
+            MenuKind::Command(id) => self.labels.get(id).unwrap_or(id).clone(),
+            MenuKind::Submenu(key) => self.titles.get(key).unwrap_or(key).clone(),
+            MenuKind::Separator => String::new(),
+        }
+    }
 }
 
 /// Was ein Bild mit dem Menü ergab.
@@ -52,7 +67,7 @@ fn entries(
     items: &[MenuItem],
     base: u8,
     menu: &CanvasMenu,
-    labels: &dyn Fn(&str) -> String,
+    labels: &dyn Fn(&MenuKind) -> String,
 ) -> Option<String> {
     let mut chosen = None;
     let mut i = 0;
@@ -65,7 +80,18 @@ fn entries(
         match &item.kind {
             MenuKind::Command(id) => {
                 let icon = menu.icons.get(id);
-                if crate::plugin_places::menu_entry(ui, icon, &labels(id), "", true).clicked() {
+                let r = crate::plugin_places::menu_entry(
+                    ui,
+                    icon,
+                    &labels(&item.kind),
+                    "",
+                    menu.locked.is_none(),
+                );
+                let r = match &menu.locked {
+                    Some(why) => r.on_disabled_hover_text(why),
+                    None => r,
+                };
+                if r.clicked() {
                     chosen = Some(id.clone());
                     ui.close();
                 }
@@ -73,12 +99,12 @@ fn entries(
             MenuKind::Separator => {
                 ui.separator();
             }
-            MenuKind::Submenu(key) => {
+            MenuKind::Submenu(_) => {
                 let end = items[i..]
                     .iter()
                     .position(|n| n.level <= base)
                     .map_or(items.len(), |n| i + n);
-                let inner = icons::submenu(ui, labels(key), |ui| {
+                let inner = icons::submenu(ui, labels(&item.kind), |ui| {
                     entries(ui, &items[i..end], base + 1, menu, labels)
                 });
                 if let Some(Some(c)) = inner.inner {
@@ -91,9 +117,13 @@ fn entries(
     chosen
 }
 
-/// Zeichnet das Menü an `menu.screen`. `labels` liefert die Beschriftung eines Befehls (seine
-/// Kennung) oder eines Untermenüs (sein Schlüssel).
-pub fn show(ui: &mut egui::Ui, menu: &CanvasMenu, labels: &dyn Fn(&str) -> String) -> MenuOutcome {
+/// Zeichnet das Menü an `menu.screen`. `labels` liefert die Beschriftung eines Eintrags (Befehl
+/// oder Untermenü); [`CanvasMenu::label`] ist die übliche.
+pub fn show(
+    ui: &mut egui::Ui,
+    menu: &CanvasMenu,
+    labels: &dyn Fn(&MenuKind) -> String,
+) -> MenuOutcome {
     let mut open = true;
     let mut chosen = None;
     let layer = ui.layer_id();

@@ -59,6 +59,9 @@ pub struct CanvasUi {
     /// Befehle, die im Kontextmenü gewählt wurden: Fläche, Befehl, Ziel (das erste Element unter
     /// dem Zeiger); [`crate::plugin_canvas::deliver`] führt sie nach dem Malen aus.
     pub chosen: Vec<(WsRef, String, Option<u64>)>,
+    /// Warum Plug-ins das Dokument gerade nicht ändern dürfen ([`crate::plugin_places::lock`]),
+    /// von [`crate::plugin_canvas::deliver`] je Bild aufgefrischt; sperrt die Menübefehle.
+    pub lock: Option<String>,
 }
 
 /// Eine Anfrage nach dem Kontextmenü: ein Rechtsklick ohne Werkzeug. [`crate::plugin_canvas::deliver`]

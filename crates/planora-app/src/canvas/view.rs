@@ -154,7 +154,7 @@ pub fn show_in(
     let keys = (focus, dropped);
     let pressed = view.pressed;
     let layer = ui.layer_id();
-    let events: Vec<Event> = if enabled {
+    let mut events: Vec<Event> = if enabled {
         // Erst die Ereignisse holen: `layer_id_at` sperrt den Kontext, das darf nicht innerhalb von
         // `ctx.input` geschehen.
         let all = ctx.input(|i| i.events.clone());
@@ -164,6 +164,36 @@ pub fn show_in(
     } else {
         Vec::new()
     };
+    // Ein offenes Kontextmenü schließt beim ersten Esc oder Primärdruck; dieses Ereignis gehört
+    // dann nicht mehr der Fläche (keine Auswahländerung, kein `escape`, kein Rahmen).
+    let menu_open = state
+        .canvas_ui
+        .views
+        .get(&w)
+        .is_some_and(|v| v.menu.is_some());
+    if menu_open {
+        let closes = |e: &Event| {
+            matches!(
+                e,
+                Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                } | Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                }
+            )
+        };
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if esc || events.iter().any(closes) {
+            events.retain(|e| !closes(e));
+            if let Some(v) = state.canvas_ui.views.get_mut(&w) {
+                v.menu = None;
+            }
+        }
+    }
     tool::frame_input(&mut state.canvas_ui, shared, tab, w, rect, &events);
 
     // Malen.
@@ -192,15 +222,20 @@ pub fn show_in(
     });
     // Das Kontextmenü des Plug-ins; ein laufendes Werkzeug oder gesperrte Eingaben schließen es.
     let tool = shared.with_store(tab, w, |s| s.tool);
-    let tool::CanvasUi { views, chosen, .. } = canvas_ui;
+    let tool::CanvasUi {
+        views,
+        chosen,
+        lock,
+        ..
+    } = canvas_ui;
     let view = views.entry(w).or_default();
     if tool || !enabled {
         view.menu = None;
     }
-    if let Some(menu) = &view.menu {
+    if let Some(menu) = &mut view.menu {
+        menu.locked.clone_from(lock);
         let target = menu.target;
-        let labels = |k: &str| menu.labels.get(k).cloned().unwrap_or_else(|| k.to_owned());
-        match context_menu::show(ui, menu, &labels) {
+        match context_menu::show(ui, menu, &|k| menu.label(k)) {
             MenuOutcome::Open => {}
             MenuOutcome::Closed => view.menu = None,
             MenuOutcome::Chosen(command) => {

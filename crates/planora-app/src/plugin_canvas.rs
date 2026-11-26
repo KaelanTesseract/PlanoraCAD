@@ -294,6 +294,10 @@ pub fn switch_area(ws: &mut Workspace, to: WorkArea) {
     }
     let detached = ws.active_tab().state.canvas_ui.detached.clone();
     end_tools_where(ws, tab, ToolEnd::Switched, |w| !detached.contains(&w));
+    // Ein offenes Kontextmenü gehört zur Fläche, die man verlässt.
+    for v in ws.active_tab_mut().state.canvas_ui.views.values_mut() {
+        v.menu = None;
+    }
     let ui = &mut ws.active_tab_mut().state.drawing_ui;
     match to {
         WorkArea::Drawing(id) => ui.show_drawing(id),
@@ -370,6 +374,11 @@ fn is_running(ws: &Workspace, plugin: &str) -> bool {
 /// Fläche und dem Ziel (dem ersten Element unter dem Zeiger) als Kontext, ein Befehl ein Schritt.
 fn run_chosen(ws: &mut Workspace) {
     let chosen = std::mem::take(&mut ws.active_tab_mut().state.canvas_ui.chosen);
+    // Ein Wahlmodus oder eine Skizze seit dem Öffnen sperrt das Dokument: dann läuft nichts.
+    ws.active_tab_mut().state.canvas_ui.lock = crate::plugin_places::lock(ws);
+    if ws.active_tab().state.canvas_ui.lock.is_some() {
+        return;
+    }
     for (w, command, target) in chosen {
         let Some((plugin, workspace)) = name(w) else {
             continue;
@@ -415,6 +424,7 @@ fn open_context_menu(ws: &mut Workspace, tab: u64, w: WsRef, at: (&str, &str), o
     let language = planora_i18n::current().id().to_string();
     let commands = ws.plugins.host.commands();
     let mut labels = BTreeMap::new();
+    let mut titles = BTreeMap::new();
     let mut icons = BTreeMap::new();
     for item in &items {
         match &item.kind {
@@ -430,7 +440,7 @@ fn open_context_menu(ws: &mut Workspace, tab: u64, w: WsRef, at: (&str, &str), o
                 }
             }
             MenuKind::Submenu(key) => {
-                labels
+                titles
                     .entry(key.clone())
                     .or_insert_with(|| ws.plugins.host.text(plugin, &language, key));
             }
@@ -442,6 +452,8 @@ fn open_context_menu(ws: &mut Workspace, tab: u64, w: WsRef, at: (&str, &str), o
         target: ask.ids.first().copied(),
         items,
         labels,
+        titles,
+        locked: crate::plugin_places::lock(ws),
         icons,
     };
     if let Some(v) = ws.tabs[i].state.canvas_ui.views.get_mut(&w) {

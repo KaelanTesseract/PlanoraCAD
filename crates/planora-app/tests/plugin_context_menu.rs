@@ -257,7 +257,7 @@ fn right_click_shows_plugin_menu_with_submenu() {
     assert_eq!(m.target, Some(1));
     assert!(m.screen.distance(bei(0.0, 2.5)) < 1.0, "{:?}", m.screen);
     assert_eq!(m.labels["fl-zeichnen"], "Zeichnen");
-    assert_eq!(m.labels["menue-ebene"], "Ebene");
+    assert_eq!(m.titles["menue-ebene"], "Ebene");
     // Gezeichnet: Befehl und Untermenü stehen da, der Befehl im Untermenü erst nach dem Öffnen.
     let ctx = kontext();
     let shot = setzen(&mut ws, &ctx);
@@ -337,17 +337,167 @@ fn menu_closes_on_escape_and_click_beside() {
     }
 }
 
+fn auswahl(ws: &Workspace) -> Vec<u64> {
+    let tab = ws.active_tab().id;
+    ws.plugins
+        .document
+        .canvas
+        .with_store(tab, w(), |s| s.selection.iter().copied().collect())
+}
+
+fn elemente(ws: &Workspace) -> usize {
+    let tab = ws.active_tab().id;
+    ws.plugins.document.canvas.with_store(tab, w(), |s| s.len())
+}
+
+/// Wählt Element 1 mit einem Klick auf seine Mitte und öffnet das Menü darauf.
+fn gewaehlt_mit_menue(ws: &mut Workspace) {
+    let at = bei(0.0, 2.5);
+    eingabe_in(
+        ws,
+        w(),
+        &[
+            Event::PointerMoved(at),
+            knopf(at, PointerButton::Primary, true),
+            knopf(at, PointerButton::Primary, false),
+        ],
+    );
+    assert_eq!(auswahl(ws), vec![1]);
+    rechtsklick(ws, 0.0, 2.5);
+    assert!(menue(ws).is_some());
+    nachrichten(ws);
+}
+
+#[test]
+fn escape_and_closing_click_only_close_the_menu() {
+    let ctx = kontext();
+    for schliessen in ["esc", "daneben"] {
+        let mut ws = mit_element();
+        gewaehlt_mit_menue(&mut ws);
+        setzen(&mut ws, &ctx);
+        if schliessen == "esc" {
+            let esc = Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            };
+            bild(&mut ws, &ctx, vec![esc]);
+        } else {
+            let weit_weg = Rect::from_center_size(Pos2::new(900.0, 700.0), vec2(2.0, 2.0));
+            klick(&mut ws, &ctx, weit_weg);
+        }
+        assert!(menue(&ws).is_none(), "{schliessen}");
+        assert_eq!(auswahl(&ws), vec![1], "{schliessen}: Auswahl bleibt");
+        assert!(
+            ws.active_tab().state.canvas_ui.outbox.is_empty(),
+            "{schliessen}"
+        );
+        let n = nachrichten(&mut ws);
+        assert!(
+            n.iter().all(|t| !t.contains("escape")),
+            "{schliessen}: {n:?}"
+        );
+        // Der nächste Esc ist wieder der der Fläche und leert die Auswahl.
+        let esc = Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        };
+        eingabe_in(&mut ws, w(), &[esc]);
+        assert!(auswahl(&ws).is_empty(), "{schliessen}");
+    }
+}
+
+#[test]
+fn locked_document_greys_menu_commands() {
+    let mut ws = mit_element();
+    rechtsklick(&mut ws, 0.0, 2.5);
+    let ctx = kontext();
+    setzen(&mut ws, &ctx);
+    let vorher = elemente(&ws);
+    // Ein Wahlmodus oder eine alte Version sperrt das Dokument, während das Menü offen ist.
+    ws.active_tab_mut().read_only = true;
+    let shot = setzen(&mut ws, &ctx);
+    let zeichnen = shot.rect_of("Zeichnen").expect("Eintrag");
+    assert!(menue(&ws).unwrap().locked.is_some());
+    klick(&mut ws, &ctx, zeichnen);
+    assert_eq!(elemente(&ws), vorher, "gesperrt: nichts gezeichnet");
+    // Auch ein schon gewählter Befehl läuft nicht mehr.
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w(), "fl-zeichnen".to_string(), None));
+    plugin_canvas::deliver(&mut ws);
+    assert_eq!(elemente(&ws), vorher);
+    ws.active_tab_mut().read_only = false;
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w(), "fl-zeichnen".to_string(), None));
+    plugin_canvas::deliver(&mut ws);
+    assert!(elemente(&ws) > vorher);
+}
+
+#[test]
+fn mutating_menu_command_is_one_undo_step() {
+    let mut ws = mit_element();
+    let vorher = schritte(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w(), "baum-plus".to_string(), Some(1)));
+    plugin_canvas::deliver(&mut ws);
+    assert_eq!(schritte(&ws), vorher + 1);
+}
+
+#[test]
+fn command_id_and_submenu_key_do_not_collide() {
+    use planora_plugin_host::runtime::MenuItem;
+    let mut ws = mit_element();
+    rechtsklick(&mut ws, 0.0, 2.5);
+    let mut m = menue(&ws).unwrap().clone();
+    m.items = vec![
+        MenuItem {
+            level: 0,
+            kind: MenuKind::Submenu("x".into()),
+        },
+        MenuItem {
+            level: 1,
+            kind: MenuKind::Command("x".into()),
+        },
+    ];
+    m.labels.insert("x".into(), "Befehl-X".into());
+    m.titles.insert("x".into(), "Titel-X".into());
+    assert_eq!(m.label(&m.items[0].kind), "Titel-X");
+    assert_eq!(m.label(&m.items[1].kind), "Befehl-X");
+}
+
+#[test]
+fn switching_the_workspace_closes_the_menu() {
+    let mut ws = mit_element();
+    rechtsklick(&mut ws, 0.0, 2.5);
+    assert!(menue(&ws).is_some());
+    plugin_canvas::switch_area(&mut ws, planora_app::drawing_state::WorkArea::Plugin(w()));
+    assert!(menue(&ws).is_none());
+}
+
 #[test]
 fn show_keeps_the_menu_open_without_input() {
     let mut ws = mit_element();
     rechtsklick(&mut ws, 0.0, 2.5);
     let m = menue(&ws).unwrap().clone();
     let ctx = kontext();
-    let labels = |k: &str| m.labels.get(k).cloned().unwrap_or_else(|| k.to_string());
     let mut outcome = MenuOutcome::Closed;
     for _ in 0..3 {
         ctx.run_ui(raw(Vec::new()), |ui| {
-            outcome = context_menu::show(ui, &m, &labels);
+            outcome = context_menu::show(ui, &m, &|k| m.label(k));
         })
         .drop_without_applying_deltas();
     }
