@@ -39,7 +39,7 @@ use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 43] = [
+const BEFEHLE: [&str; 48] = [
     "endlos",
     "speicher",
     "panik",
@@ -83,7 +83,25 @@ const BEFEHLE: [&str; 43] = [
     "zwei-gb-text",
     "riesenbaum-an",
     "riesenfehler",
+    "platz-erstellen",
+    "platz-erstellen-2",
+    "platz-koerper",
+    "platz-pruefen",
+    "platz-unbekannt",
 ];
+
+/// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
+fn plaetze(id: &str) -> Vec<String> {
+    let liste: &[&str] = match id {
+        "platz-erstellen" => &["menu.create", "toolbar.create"],
+        "platz-erstellen-2" => &["menu.create"],
+        "platz-koerper" => &["tree.body"],
+        "platz-pruefen" => &["toolbar.inspect"],
+        "platz-unbekannt" => &["menu.nirgends"],
+        _ => &[],
+    };
+    liste.iter().map(|p| (*p).into()).collect()
+}
 
 /// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3), alle auf der Werkzeugleiste.
 const PRUEF_BEFEHLE: [&str; 2] = ["fl-werkzeug", "fl-zeichnen"];
@@ -507,8 +525,9 @@ fn rechnen(ms: u64) {
     }
 }
 
-impl Guest for Faelle {
-    fn init(info: HostInfo) -> Result<Registration, String> {
+impl Faelle {
+    /// Die Anmeldung (`init`).
+    fn anmelden(info: HostInfo) -> Result<Registration, String> {
         if info.language == "x-riesen" {
             // 200 000 Befehle mit je 2 KiB Beschriftung (zusammen über 400 MiB) auf demselben Text.
             // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
@@ -539,7 +558,7 @@ impl Guest for Faelle {
                     icon: None,
                     shortcut: None,
                     workspace: None,
-                    places: vec![],
+                    places: plaetze(id),
                 })
                 .chain(PRUEF_BEFEHLE.iter().chain(&PRUEF_FAELLE).map(|id| Command {
                     id: (*id).into(),
@@ -564,9 +583,17 @@ impl Guest for Faelle {
             settings: None,
         })
     }
+}
 
-    fn run_command(id: String) -> Result<(), String> {
+impl Faelle {
+    /// Führt einen Befehl aus; `run-command` und `run-command-in` leiten beide hierher.
+    fn ausfuehren(id: String) -> Result<(), String> {
         match id.as_str() {
+            "platz-erstellen" | "platz-erstellen-2" | "platz-koerper" | "platz-pruefen"
+            | "platz-unbekannt" => {
+                ui::message(Level::Info, &format!("befehl {id}"));
+                Ok(())
+            }
             "endlos" => {
                 // Absichtlich ohne Ende: die Laufzeit muss den Aufruf abbrechen.
                 let mut n: u64 = 0;
@@ -827,6 +854,16 @@ impl Guest for Faelle {
             fl if fl.starts_with("fl-") => flaeche(fl),
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
+    }
+}
+
+impl Guest for Faelle {
+    fn init(info: HostInfo) -> Result<Registration, String> {
+        Faelle::anmelden(info)
+    }
+
+    fn run_command(id: String) -> Result<(), String> {
+        Faelle::ausfuehren(id)
     }
 
     fn on_document(e: DocumentEvent) {
@@ -1122,8 +1159,8 @@ impl Guest for Faelle {
 
     // Vertrag 0.4: Platzhalter bis zu ihrer Task.
 
-    fn run_command_in(_id: String, _ctx: CommandContext) -> Result<(), String> {
-        Ok(())
+    fn run_command_in(id: String, _ctx: CommandContext) -> Result<(), String> {
+        Faelle::ausfuehren(id)
     }
 
     fn context_menu(_workspace: String, _at: (f64, f64), _ids: Vec<u64>) -> Vec<MenuItem> {

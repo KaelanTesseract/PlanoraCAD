@@ -2,6 +2,7 @@
 //! Rechte-Nachfrage und Netz über das Ereignis-Postfach. Die Test-Pakete werden in eigene
 //! Temp-Fundorte installiert.
 
+use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
@@ -1538,4 +1539,64 @@ fn host_lists_workspaces() {
     assert!(hallo.workspaces().is_empty());
     aufraeumen(&p);
     aufraeumen(&p2);
+}
+
+/// Der Befehl `id` von test-faelle.
+fn befehl(h: &PluginHost, id: &str) -> planora_plugin_host::PluginCommand {
+    h.commands()
+        .into_iter()
+        .find(|c| c.full_id == format!("{FAELLE}.{id}"))
+        .unwrap_or_else(|| panic!("Befehl {id} fehlt"))
+}
+
+#[test]
+fn commands_carry_places() {
+    let p = orte("plaetze", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    let events = warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert_eq!(
+        befehl(&h, "platz-erstellen").places,
+        vec![CommandPlace::MenuCreate, CommandPlace::ToolbarCreate]
+    );
+    assert_eq!(
+        befehl(&h, "platz-koerper").places,
+        vec![CommandPlace::TreeBody]
+    );
+    assert_eq!(
+        befehl(&h, "platz-pruefen").places,
+        vec![CommandPlace::ToolbarInspect]
+    );
+    // Ohne Angabe und mit unbekanntem Platz: Menü „Zusatzmodule“.
+    assert_eq!(befehl(&h, "endlos").places, vec![CommandPlace::MenuAddins]);
+    assert_eq!(
+        befehl(&h, "platz-unbekannt").places,
+        vec![CommandPlace::MenuAddins]
+    );
+    let logs: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::Log { plugin, text, .. } if plugin == FAELLE => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        logs.iter().filter(|t| t.contains("menu.nirgends")).count(),
+        1,
+        "{logs:?}"
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn old_commands_stay_in_addins() {
+    let (h, p) = gestartet("plaetze-alt", &["beispiel-hallo"]);
+    let cmds = h.commands();
+    assert!(!cmds.is_empty());
+    assert!(
+        cmds.iter()
+            .all(|c| c.places == vec![CommandPlace::MenuAddins])
+    );
+    aufraeumen(&p);
 }

@@ -15,6 +15,7 @@
 
 mod bindings;
 pub mod canvas;
+pub mod command_places;
 mod compat;
 mod compat_0_3;
 pub mod licenses;
@@ -30,6 +31,7 @@ pub mod texts;
 pub use services::HostServices;
 
 use canvas::{CanvasCall, CanvasMode, CanvasStats};
+use command_places::{CommandPlace, resolve_places};
 use manifest::{Manifest, Right};
 use places::{Found, Places};
 use planora_i18n::tr;
@@ -331,6 +333,15 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
         )));
     }
     let too_long = |s: &String| s.len() > MAX_COMMAND_STRING;
+    if r.commands
+        .iter()
+        .any(|c| c.places.len() > MAX_PLACES || c.places.iter().any(too_long))
+    {
+        return Err(PluginError::Load(tr!(
+            "plugin-too-many-places",
+            max = MAX_PLACES.to_string()
+        )));
+    }
     let commands_long = r.commands.iter().any(|c| {
         [
             Some(&c.id),
@@ -497,6 +508,10 @@ pub struct PluginCommand {
     pub shortcut: Option<String>,
     /// Der Arbeitsbereich, in dem der Befehl steht (`None`: im Menü des Plug-ins).
     pub workspace: Option<String>,
+    /// Die Plätze, an denen der Befehl steht (nie leer; ohne Angabe `[MenuAddins]`).
+    pub places: Vec<CommandPlace>,
+    /// Der Symbolschlüssel, wie angemeldet (ungeprüft).
+    pub icon: Option<String>,
 }
 
 /// Ein Arbeitsbereich eines laufenden Plug-ins (Vertrag 0.3).
@@ -2099,6 +2114,8 @@ impl PluginHost {
                     plugin: e.id.clone(),
                     shortcut: c.shortcut.clone(),
                     workspace: c.workspace.clone(),
+                    places: resolve_places(&c.places).0,
+                    icon: c.icon.clone(),
                 });
             }
         }
@@ -2275,6 +2292,20 @@ impl PluginHost {
                 let slot = &mut self.slots[i];
                 slot.instance = Some(instance);
                 slot.commands = registration.commands;
+                // Unbekannte Plätze: kein Fehler, ein Hinweis im Protokoll je Plug-in-Start.
+                for c in &slot.commands {
+                    for place in resolve_places(&c.places).1 {
+                        self.outbox.push(HostEvent::Log {
+                            plugin: self.entries[i].id.clone(),
+                            level: Level::Warning,
+                            text: tr!(
+                                "plugin-unknown-place",
+                                command = c.id.clone(),
+                                place = place
+                            ),
+                        });
+                    }
+                }
                 if let Some(mb) = &slot.mailbox {
                     lock(mb).workspaces = registration
                         .workspaces
@@ -2943,6 +2974,32 @@ mod grenzen {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn too_many_places_refused() {
+        let mit = |places: Vec<String>| {
+            let mut c = befehl("a");
+            c.places = places;
+            Registration {
+                commands: vec![c],
+                workspaces: Vec::new(),
+                settings: None,
+            }
+        };
+        let acht: Vec<String> = (0..MAX_PLACES).map(|n| format!("menu.x{n}")).collect();
+        assert!(check_registration(&mit(acht.clone())).is_ok());
+        let mut neun = acht;
+        neun.push("menu.create".into());
+        assert!(matches!(
+            check_registration(&mit(neun)),
+            Err(PluginError::Load(_))
+        ));
+        let lang = vec!["x".repeat(MAX_COMMAND_STRING + 1)];
+        assert!(matches!(
+            check_registration(&mit(lang)),
+            Err(PluginError::Load(_))
+        ));
     }
 
     fn gruppe(id: &str, buttons: &[&str]) -> crate::runtime::ToolbarGroup {
