@@ -1225,10 +1225,12 @@ impl Plugins {
             let host = &self.host;
             let plugin = d.plugin.clone();
             let texts = |key: &str| host.text(&plugin, &language, key);
+            let dir = crate::plugin_tree::package_dir(host, &plugin);
             let env = plugin_dialog::DialogEnv {
                 scope: &self.dialog_scope,
                 model_read: host.allowed_now(&plugin, Right::ModelRead),
                 sketch_open: self.sketch_open,
+                package_dir: dir.as_ref(),
             };
             if let Some(ev) = plugin_dialog::show(ctx, d, &texts, &env) {
                 events.push((d.plugin.clone(), d.spec.id.clone(), ev));
@@ -1615,20 +1617,27 @@ fn model_pick_after(ws: &mut Workspace) {
 
 /// Meldet die Befehle der laufenden Plug-ins mit ihrem vorgeschlagenen Kürzel an die
 /// Tastenbelegung ([`crate::keymap::Keymap::sync_plugin_commands`]; rechnet nur bei einer
-/// Änderung). Der Vorschlag steht nie in der Konfiguration, nur was der Nutzer ändert.
+/// Änderung). Der Vorschlag steht nie in der Konfiguration, nur was der Nutzer ändert. Ein Befehl
+/// eines Arbeitsbereichs wird mit `"<plug-in>/<arbeitsbereich>"` angemeldet und gilt nur dort;
+/// zwei Arbeitsbereiche dürfen dieselbe Taste für verschiedene Befehle haben.
 pub fn sync_keys(ws: &mut Workspace) {
-    let cmds: Vec<(String, Option<String>)> = ws
+    let cmds: Vec<crate::keymap::PluginSeen> = ws
         .plugins
         .host
         .commands()
         .into_iter()
-        .map(|c| (c.full_id, c.shortcut))
+        .map(|c| {
+            let scope = c.workspace.map(|w| format!("{}/{w}", c.plugin));
+            (c.full_id, c.shortcut, scope)
+        })
         .collect();
     ws.keymap.sync_plugin_commands(&cmds);
 }
 
 /// Führt die Befehle aus, deren Taste gedrückt wurde (volle Ids aus
 /// [`crate::keymap::dispatch::pressed_plugin_in`]); ein Befehl, den es nicht mehr gibt, tut nichts.
+/// Wie jeder Befehl beendet er ein laufendes Werkzeug mit `tool-ended(switched)`
+/// ([`crate::plugin_document::run_command`]).
 pub fn run_keys(ws: &mut Workspace, ids: &[String]) {
     if ids.is_empty() {
         return;

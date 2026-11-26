@@ -1,0 +1,342 @@
+//! Canvas-Aufrufe und Ereignisse der Zeichenfläche im Host (Plug-ins Etappe 3, Task 5): die
+//! Aufrufe des Plug-ins kommen als `CanvasCall` bei den Diensten an, kaputte Bytes und fremde
+//! Arbeitsbereiche sind Fehler (kein Ausfall), Ereignisse haben die Frist der Oberfläche, ein
+//! langsames Plug-in steht einmal im Protokoll, und ein Lese-Ereignis kann nichts übernehmen.
+
+use planora_plugin_host::canvas::{CanvasCall, CanvasMode};
+use planora_plugin_host::package::Package;
+use planora_plugin_host::places::{self, Places};
+use planora_plugin_host::runtime::{
+    CanvasEvent, Level, Modifiers, MouseButton, PluginError, Pointer, Section, SnapKind, ToolEnd,
+    TreeEvent,
+};
+use planora_plugin_host::{EntryState, HostEvent, HostServices, PluginHost};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const FAELLE: &str = "planora.test-faelle";
+
+/// Löscht den Temp-Fundort am Ende des Tests.
+struct Ort(Places);
+
+impl Drop for Ort {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.0.user.parent().unwrap());
+    }
+}
+
+/// Was die Nachbildung der Dienste mitschreibt.
+#[derive(Default)]
+struct Stand {
+    canvas: Vec<CanvasCall>,
+    dokument: Vec<String>,
+}
+
+/// Die Nachbildung der Programmdienste: schreibt Canvas-Aufrufe und Dokument-Aufrufe mit.
+#[derive(Clone)]
+struct Dienste(Arc<Mutex<Stand>>, #[allow(dead_code)] Arc<Ort>);
+
+impl Dienste {
+    fn calls(&self) -> Vec<CanvasCall> {
+        self.0.lock().unwrap().canvas.clone()
+    }
+
+    fn dokument(&self) -> Vec<String> {
+        self.0.lock().unwrap().dokument.clone()
+    }
+
+    fn doc(&self, plugin: &str, was: &str) {
+        assert_eq!(plugin, FAELLE);
+        self.0.lock().unwrap().dokument.push(was.to_string());
+    }
+}
+
+impl HostServices for Dienste {
+    fn document_get(&mut self, _plugin: &str) -> Option<Section> {
+        None
+    }
+    fn document_begin(
+        &mut self,
+        plugin: &str,
+        label_key: &str,
+        _label: &str,
+    ) -> Result<(), String> {
+        self.doc(plugin, &format!("begin:{label_key}"));
+        Ok(())
+    }
+    fn document_set(&mut self, plugin: &str, _section: Section) -> Result<(), String> {
+        self.doc(plugin, "set");
+        Ok(())
+    }
+    fn document_remove(&mut self, plugin: &str) -> Result<(), String> {
+        self.doc(plugin, "remove");
+        Ok(())
+    }
+    fn document_commit(&mut self, plugin: &str) -> Result<(), String> {
+        self.doc(plugin, "commit");
+        Ok(())
+    }
+    fn document_rollback(&mut self, plugin: &str) {
+        self.doc(plugin, "rollback");
+    }
+    fn files_read(&mut self, _plugin: &str, _handle: u64) -> Result<Vec<u8>, String> {
+        Err("-".into())
+    }
+    fn files_write(&mut self, _plugin: &str, _handle: u64, _bytes: &[u8]) -> Result<(), String> {
+        Err("-".into())
+    }
+    fn canvas(&mut self, plugin: &str, call: CanvasCall) -> Result<(), String> {
+        assert_eq!(plugin, FAELLE);
+        self.0.lock().unwrap().canvas.push(call);
+        Ok(())
+    }
+}
+
+fn state(h: &PluginHost, id: &str) -> EntryState {
+    h.entries()
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap()
+        .state
+        .clone()
+}
+
+/// test-faelle läuft mit der Nachbildung der Dienste (eigener Temp-Fundort je Aufruf).
+fn faelle_mit_diensten() -> (PluginHost, Dienste) {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let root =
+        std::env::temp_dir().join(format!("planora-plugin-canvas-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let p = Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    };
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/test-faelle.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    places::install(&p, &pkg, None).unwrap();
+    let d = Dienste(Arc::default(), Arc::new(Ort(p.clone())));
+    let mut h = PluginHost::new(p);
+    h.set_services(Box::new(d.clone()));
+    h.start_all(&BTreeMap::new());
+    let start = Instant::now();
+    while state(&h, FAELLE) == EntryState::Loading {
+        h.poll();
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    h.poll();
+    (h, d)
+}
+
+fn meldungen(events: &[HostEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::Message { plugin, text, .. } if plugin == FAELLE => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn logs(events: &[HostEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::Log {
+                plugin,
+                level: Level::Warning,
+                text,
+            } if plugin == FAELLE => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn zeiger(x: f64, y: f64) -> Pointer {
+    Pointer {
+        pos: (x, y),
+        raw: (x, y),
+        snap: SnapKind::None,
+        button: MouseButton::Left,
+        mods: Modifiers::empty(),
+    }
+}
+
+#[test]
+fn upsert_reaches_services() {
+    let (mut h, rec) = faelle_mit_diensten();
+    h.run_command(FAELLE, "fl-zeichnen"); // 3 Elemente in Ebene "a"
+    let c = rec.calls();
+    assert!(
+        matches!(&c[..], [CanvasCall::Upsert { workspace, layer, elements }]
+            if workspace == "pruef" && layer == "a" && elements.len() == 3),
+        "{c:?}"
+    );
+    assert!(meldungen(&h.poll()).is_empty());
+}
+
+#[test]
+fn broken_bytes_are_an_error_not_a_failure() {
+    let (mut h, rec) = faelle_mit_diensten();
+    h.run_command(FAELLE, "fl-kaputt");
+    assert!(rec.calls().is_empty());
+    let m = meldungen(&h.poll());
+    assert!(m.iter().any(|t| t.contains("Zeichenbefehle")), "{m:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+}
+
+#[test]
+fn unknown_workspace_refused() {
+    let (mut h, rec) = faelle_mit_diensten();
+    h.run_command(FAELLE, "fl-fremd");
+    assert!(rec.calls().is_empty());
+    let m = meldungen(&h.poll());
+    assert!(m.iter().any(|t| t.contains("fremd")), "{m:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    // Auch Ereignisse für einen Arbeitsbereich, den das Plug-in nicht anmeldet, gehen nicht hin.
+    assert!(matches!(
+        h.canvas_event(FAELLE, "fremd", CanvasEvent::Escape, CanvasMode::Write),
+        Err(PluginError::Load(_))
+    ));
+}
+
+#[test]
+fn pointer_down_echo() {
+    let (mut h, rec) = faelle_mit_diensten();
+    h.canvas_event(
+        FAELLE,
+        "pruef",
+        CanvasEvent::PointerDown(zeiger(1.0, 2.0)),
+        CanvasMode::Write,
+    )
+    .unwrap();
+    let c = rec.calls();
+    assert!(
+        matches!(&c[..], [CanvasCall::Upsert { elements, .. }] if elements[0].bounds()[0] == [1.0, 2.0]),
+        "{c:?}"
+    );
+}
+
+#[test]
+fn canvas_event_deadline() {
+    let (mut h, _) = faelle_mit_diensten();
+    h.run_command(FAELLE, "fl-endlos-an");
+    assert_eq!(
+        h.canvas_event(FAELLE, "pruef", CanvasEvent::Escape, CanvasMode::Write),
+        Err(PluginError::Timeout)
+    );
+    assert!(matches!(state(&h, FAELLE), EntryState::Failed(_)));
+}
+
+#[test]
+fn slow_plugin_logged_once() {
+    let (mut h, _) = faelle_mit_diensten();
+    h.run_command(FAELLE, "fl-langsam-an"); // on-canvas wartet 10 ms
+    for _ in 0..130 {
+        h.canvas_event(
+            FAELLE,
+            "pruef",
+            CanvasEvent::PointerMove(zeiger(0.0, 0.0)),
+            CanvasMode::Write,
+        )
+        .unwrap();
+    }
+    let l = logs(&h.poll());
+    assert_eq!(l.iter().filter(|t| t.contains("8 ms")).count(), 1, "{l:?}");
+    // Die Schwelle ist ein eigenes Argument: der Text nennt sie unabhängig vom Messwert.
+    let text = planora_i18n::tr!("plugin-canvas-slow", plugin = "x", ms = "50", limit = "8");
+    assert!(text.contains("8 ms") && text.contains("50 ms"), "{text}");
+}
+
+#[test]
+fn read_only_event_cannot_commit() {
+    let (mut h, rec) = faelle_mit_diensten();
+    // test-faelle versucht bei `tool-ended` begin/set/commit.
+    h.canvas_event(
+        FAELLE,
+        "pruef",
+        CanvasEvent::ToolEnded(ToolEnd::Cancelled),
+        CanvasMode::ReadOnly,
+    )
+    .unwrap();
+    assert!(rec.dokument().is_empty(), "{:?}", rec.dokument());
+    // Die Fläche selbst darf es auch dann leeren (kein Dokument).
+    assert!(
+        rec.calls()
+            .iter()
+            .any(|c| matches!(c, CanvasCall::ClearLayer { layer, .. } if layer == "vorschau"))
+    );
+}
+
+#[test]
+fn tool_commits_one_step_on_second_click() {
+    let (mut h, rec) = faelle_mit_diensten();
+    h.run_command(FAELLE, "fl-werkzeug");
+    assert!(
+        matches!(&rec.calls()[..], [CanvasCall::BeginTool { workspace }] if workspace == "pruef")
+    );
+    let klick = |h: &mut PluginHost, x| {
+        h.canvas_event(
+            FAELLE,
+            "pruef",
+            CanvasEvent::PointerDown(zeiger(x, 0.0)),
+            CanvasMode::Write,
+        )
+        .unwrap()
+    };
+    klick(&mut h, 0.0);
+    assert!(rec.dokument().is_empty());
+    assert!(
+        rec.calls()
+            .iter()
+            .any(|c| matches!(c, CanvasCall::Upsert { layer, .. } if layer == "vorschau"))
+    );
+    klick(&mut h, 5.0);
+    assert_eq!(rec.dokument(), ["begin:linie", "set", "commit"]);
+    assert!(
+        rec.calls()
+            .iter()
+            .any(|c| matches!(c, CanvasCall::EndTool { .. }))
+    );
+}
+
+#[test]
+fn failure_mid_tool_leaves_nothing() {
+    let (mut h, rec) = faelle_mit_diensten();
+    h.run_command(FAELLE, "fl-fehler-an");
+    let r = h.canvas_event(
+        FAELLE,
+        "pruef",
+        CanvasEvent::PointerDown(zeiger(0.0, 0.0)),
+        CanvasMode::Write,
+    );
+    assert!(matches!(r, Err(PluginError::Trap(_))), "{r:?}");
+    // Die offene Transaktion wird verworfen.
+    assert_eq!(rec.dokument(), ["begin:fehler", "set", "rollback"]);
+    assert!(matches!(state(&h, FAELLE), EntryState::Failed(_)));
+}
+
+#[test]
+fn workspace_tree_one_node_per_element() {
+    let (mut h, _) = faelle_mit_diensten();
+    assert!(h.workspace_tree(FAELLE, "pruef").unwrap().is_empty());
+    h.run_command(FAELLE, "fl-zeichnen");
+    let nodes = h.workspace_tree(FAELLE, "pruef").unwrap();
+    assert_eq!(nodes.len(), 3);
+    h.workspace_tree_event(FAELLE, "pruef", &nodes[0].id, TreeEvent::Select);
+    assert!(
+        meldungen(&h.poll())
+            .iter()
+            .any(|t| t.contains(&nodes[0].id))
+    );
+    assert!(matches!(
+        h.workspace_tree(FAELLE, "fremd"),
+        Err(PluginError::Load(_))
+    ));
+}

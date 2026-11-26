@@ -9,6 +9,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "beispiel-flaeche"
+version = "0.1.0"
+dependencies = [
+ "planora-plugin-api",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "beispiel-hallo"
 version = "0.2.0"
 dependencies = [
@@ -89,6 +97,10 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "planora-plugin-api"
+version = "0.0.2-dev.5"
 
 [[package]]
 name = "prettyplease"
@@ -181,6 +193,7 @@ dependencies = [
 name = "test-faelle"
 version = "0.1.0"
 dependencies = [
+ "planora-plugin-api",
  "wit-bindgen",
 ]
 

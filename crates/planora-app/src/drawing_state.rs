@@ -65,6 +65,10 @@ pub enum WorkArea {
     #[default]
     Model,
     Drawing(DrawingId),
+    /// Arbeitsbereich eines Plug-ins (Plug-ins Etappe 3). Abweichung von der Spec
+    /// (`Plugin { plugin, workspace }`): `WsRef` ist ein Index in die Sitzungstabelle der Namen
+    /// ([`crate::canvas::registry`]), weil `WorkArea` `Copy` bleibt; das Verhalten ist gleich.
+    Plugin(crate::canvas::registry::WsRef),
 }
 
 /// Stand der Linien einer Ansicht.
@@ -228,6 +232,11 @@ impl DrawingUi {
         self.spawned
     }
 
+    /// Die Zeichnung, die zuletzt offen war (auch wenn der Bereich jetzt ein anderer ist).
+    pub fn last_drawing(&self) -> Option<DrawingId> {
+        self.last_drawing
+    }
+
     /// Zahl der Einträge im Zwischenspeicher (für Tests).
     #[doc(hidden)]
     pub fn cached(&self) -> usize {
@@ -276,7 +285,7 @@ impl DrawingUi {
         // Ansicht, Maß und Positionsnummer gehören zur offenen bzw. zuletzt offenen Zeichnung.
         let open = match self.area {
             WorkArea::Drawing(id) => Some(id),
-            WorkArea::Model => self.last_drawing,
+            WorkArea::Model | WorkArea::Plugin(_) => self.last_drawing,
         };
         let Some(drawing) = open.and_then(|id| doc.drawing(id)) else {
             self.selected_view = None;

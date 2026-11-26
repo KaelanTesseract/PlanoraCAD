@@ -1,5 +1,6 @@
-//! Baut aus einem Plug-in-Ordner und seiner `.wasm`-Komponente ein `.pcplugin`-Paket und schreibt
-//! den Quell-Hash daneben. Wird von `tools/build-plugins.ps1`/`.sh` aufgerufen:
+//! Baut aus einem Plug-in-Ordner (`plugin.toml`, `languages/*.ftl`, `icons/*.png`) und seiner
+//! `.wasm`-Komponente ein `.pcplugin`-Paket und schreibt den Quell-Hash daneben. Wird von
+//! `tools/build-plugins.ps1`/`.sh` aufgerufen:
 //!
 //! `cargo run -p planora-plugin-host --example pack -- <plugin-ordner> <komponente.wasm> <ziel-ordner>`
 
@@ -30,6 +31,21 @@ fn run(dir: &Path, wasm: &Path, out_dir: &Path) -> Result<(), String> {
         }
     }
     sprachen.sort();
+    // Symbole (`icons/*.png`) gibt es nicht in jedem Plug-in.
+    let mut symbole = Vec::new();
+    if let Ok(dir) = std::fs::read_dir(dir.join("icons")) {
+        for e in dir {
+            let e = e.map_err(io)?;
+            let file = e.file_name().to_string_lossy().into_owned();
+            if file.ends_with(".png") {
+                symbole.push((
+                    format!("icons/{file}"),
+                    std::fs::read(e.path()).map_err(io)?,
+                ));
+            }
+        }
+    }
+    symbole.sort();
     let mut zip = ZipWriter::new(Vec::new());
     let mut add = |n: &str, d: &[u8]| {
         zip.add_entry(n, &|o| o.write_all(d))
@@ -37,7 +53,7 @@ fn run(dir: &Path, wasm: &Path, out_dir: &Path) -> Result<(), String> {
     };
     add("plugin.toml", &toml)?;
     add("plugin.wasm", &wasm)?;
-    for (n, d) in &sprachen {
+    for (n, d) in sprachen.iter().chain(&symbole) {
         add(n, d)?;
     }
     let bytes = zip.finish().map_err(|e| e.to_string())?;

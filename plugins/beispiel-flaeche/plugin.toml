@@ -1,0 +1,8 @@
+id = "planora.beispiel-flaeche"
+name = "Beispiel-Fläche"
+version = "0.1.0"
+api = "0.3"
+author = "Dennis Guse"
+license = "GPL-3.0-only"
+description = "Beispiel-Plug-in: zwei Arbeitsbereiche mit Zeichenfläche, Rechtecke und Linien zeichnen, wählen, verschieben, löschen und bearbeiten."
+document-schema = 1

@@ -10,6 +10,8 @@
 //! installierten Plug-ins und den beschädigten Daten eines installierten Plug-ins
 //! ([`crate::plugin_document::tree_nodes`]).
 
+use crate::canvas::registry::{WsRef, name};
+use crate::drawing_state::WorkArea;
 use crate::plugin_document::{
     NodeCommand, PluginTreeNode, installed_entry, publish, removable, tree_nodes,
 };
@@ -24,6 +26,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeRequest {
     pub plugin: String,
+    /// Der Arbeitsbereich, zu dessen Baum der Knoten gehört (`None`: der Baum des Plug-ins im
+    /// Modellbrowser).
+    pub workspace: Option<String>,
     pub node: String,
     pub event: TreeEvent,
 }
@@ -41,6 +46,8 @@ struct Fetched {
 struct BuildKey {
     tab: u64,
     version: u64,
+    /// Der Plug-in-Arbeitsbereich des Tabs: zeigt der Browser dessen Baum statt der Plug-in-Bäume.
+    area: Option<WsRef>,
     /// Kennung, Größe des Abschnitts und ob das Plug-in installiert ist (Beschriftung des Knotens).
     missing: Vec<(String, u64, bool)>,
     language: String,
@@ -49,7 +56,8 @@ struct BuildKey {
 /// Zwischenspeicher der Baumknoten (Teil von [`crate::plugin_document::PluginDocument`]).
 #[derive(Default)]
 pub struct PluginTree {
-    cache: BTreeMap<(u64, String), Fetched>,
+    /// Je (Tab, Plug-in, Arbeitsbereich); ohne Arbeitsbereich der Baum des Plug-ins.
+    cache: BTreeMap<(u64, String, Option<String>), Fetched>,
     /// Laufende Plug-ins mit ihrer Generation beim letzten Durchgang (Start und Neustart).
     running: BTreeMap<String, u64>,
     /// Wie oft `tree()` gerufen wurde (für Tests).
@@ -63,7 +71,10 @@ impl PluginTree {
     /// Der Baum von `plugin` im Tab `tab` ist veraltet und wird beim nächsten Durchgang neu
     /// abgefragt (wenn das Tab aktiv ist).
     pub fn invalidate(&mut self, tab: u64, plugin: &str) {
-        if self.cache.remove(&(tab, plugin.to_string())).is_some() {
+        let before = self.cache.len();
+        self.cache
+            .retain(|(t, p, _), _| !(*t == tab && p == plugin));
+        if self.cache.len() != before {
             self.version += 1;
         }
     }
@@ -71,7 +82,7 @@ impl PluginTree {
     /// Alle Bäume des Tabs sind veraltet.
     pub fn invalidate_tab(&mut self, tab: u64) {
         let before = self.cache.len();
-        self.cache.retain(|(t, _), _| *t != tab);
+        self.cache.retain(|(t, ..), _| *t != tab);
         if self.cache.len() != before {
             self.version += 1;
         }
@@ -107,7 +118,13 @@ pub fn deliver(ws: &mut Workspace) {
         }
         publish(ws);
         let select = r.event == TreeEvent::Select;
-        ws.plugins.host.tree_event(&r.plugin, &r.node, r.event);
+        match &r.workspace {
+            Some(w) => ws
+                .plugins
+                .host
+                .workspace_tree_event(&r.plugin, w, &r.node, r.event),
+            None => ws.plugins.host.tree_event(&r.plugin, &r.node, r.event),
+        }
         crate::plugin_document::apply_commits(ws);
         if !select {
             let tab = ws.active_tab().id;
@@ -135,7 +152,7 @@ pub fn refresh(ws: &mut Workspace) {
     // Geschlossene Tabs, nicht mehr laufende und neu gestartete Plug-ins: Knoten fort.
     let before = tree.cache.len();
     let old = std::mem::take(&mut tree.running);
-    tree.cache.retain(|(t, p), _| {
+    tree.cache.retain(|(t, p, _), _| {
         open.contains(t)
             && now
                 .get(p)
@@ -147,7 +164,7 @@ pub fn refresh(ws: &mut Workspace) {
     tree.running = now.clone();
     // Fehlende Bäume des aktiven Tabs abfragen.
     for id in now.keys() {
-        if tree.cache.contains_key(&(tab, id.clone())) {
+        if tree.cache.contains_key(&(tab, id.clone(), None)) {
             continue;
         }
         // Ein Fehler (Grenze verletzt, Ausfall) zeigt keine Knoten; der Zwischenspeicher
@@ -156,8 +173,28 @@ pub fn refresh(ws: &mut Workspace) {
         tree.fetches += 1;
         let icons = resolve_icons(&plugins.host, id, &nodes);
         tree.cache
-            .insert((tab, id.clone()), Fetched { nodes, icons });
+            .insert((tab, id.clone(), None), Fetched { nodes, icons });
         tree.version += 1;
+    }
+    // Der Baum des Arbeitsbereichs, den der Tab zeigt (nur der; die übrigen bleiben ungefragt).
+    let area = match ws.active_tab().state.drawing_ui.area {
+        WorkArea::Plugin(w) => name(w).map(|n| (w, n)),
+        _ => None,
+    };
+    let plugins = &mut ws.plugins;
+    let tree = &mut plugins.document.tree;
+    if let Some((_, (plugin, workspace))) = &area {
+        let key = (tab, plugin.clone(), Some(workspace.clone()));
+        if now.contains_key(plugin) && !tree.cache.contains_key(&key) {
+            let nodes = plugins
+                .host
+                .workspace_tree(plugin, workspace)
+                .unwrap_or_default();
+            tree.fetches += 1;
+            let icons = resolve_icons(&plugins.host, plugin, &nodes);
+            tree.cache.insert(key, Fetched { nodes, icons });
+            tree.version += 1;
+        }
     }
     let sections = ws.active_tab().state.document.plugin_sections();
     // Graue Knoten: Daten fehlender Plug-ins und beschädigte Daten installierter.
@@ -175,14 +212,27 @@ pub fn refresh(ws: &mut Workspace) {
     let key = BuildKey {
         tab,
         version: ws.plugins.document.tree.version,
+        area: area.as_ref().map(|(w, _)| *w),
         missing,
         language: planora_i18n::current().id().to_string(),
     };
     if ws.plugins.document.tree.built.as_ref() == Some(&key) {
         return;
     }
-    let mut rows = roots(&ws.plugins.host, &ws.plugins.document.tree, tab);
-    rows.extend(tree_nodes(&ws.plugins.host, sections));
+    // Im Arbeitsbereich eines Plug-ins zeigt der Browser nur dessen Baum.
+    let rows = match &area {
+        Some((_, (plugin, workspace))) => workspace_rows(
+            &ws.plugins.host,
+            &ws.plugins.document.tree,
+            tab,
+            (plugin, workspace),
+        ),
+        None => {
+            let mut rows = roots(&ws.plugins.host, &ws.plugins.document.tree, tab);
+            rows.extend(tree_nodes(&ws.plugins.host, sections));
+            rows
+        }
+    };
     ws.plugins.document.tree.built = Some(key);
     let state = &mut ws.active_tab_mut().state;
     if state.plugin_nodes != rows {
@@ -199,7 +249,7 @@ fn roots(host: &PluginHost, tree: &PluginTree, tab: u64) -> Vec<PluginTreeNode> 
         if e.state != EntryState::Running {
             continue;
         }
-        let Some(f) = tree.cache.get(&(tab, e.id.clone())) else {
+        let Some(f) = tree.cache.get(&(tab, e.id.clone(), None)) else {
             continue;
         };
         if f.nodes.is_empty() {
@@ -213,47 +263,93 @@ fn roots(host: &PluginHost, tree: &PluginTree, tab: u64) -> Vec<PluginTreeNode> 
             has_children: true,
             ..Default::default()
         });
-        let parents: BTreeSet<&str> = f.nodes.iter().filter_map(|n| n.parent.as_deref()).collect();
-        let mut depth: BTreeMap<&str, u16> = BTreeMap::new();
-        for (n, icon) in f.nodes.iter().zip(&f.icons) {
-            // Ein Kind vor seinem Elternknoten (oder ohne ihn) bräche die Reihenfolge: weglassen.
-            // (Der Host lehnt solche Bäume schon ab; das hier ist die zweite Sicherung.)
-            let d = match n.parent.as_deref() {
-                None => 1,
-                Some(p) => match depth.get(p) {
-                    Some(p) => p + 1,
-                    None => continue,
-                },
-            };
-            depth.insert(&n.id, d);
-            let full = |c: &str| format!("{}.{c}", e.id);
-            rows.push(PluginTreeNode {
-                plugin: e.id.clone(),
-                label: n.label.clone(),
-                node: Some(n.id.clone()),
-                fold: fold_key(&e.id, &n.id),
-                depth: d,
-                has_children: parents.contains(n.id.as_str()),
-                icon: icon.clone(),
-                visible: n.visible,
-                commands: n
-                    .commands
-                    .iter()
-                    .filter_map(|c| {
-                        commands
-                            .iter()
-                            .find(|k| k.full_id == full(c))
-                            .map(|k| NodeCommand {
-                                command: k.command.clone(),
-                                label: k.label.clone(),
-                            })
-                    })
-                    .collect(),
-                ..Default::default()
-            });
-        }
+        push_nodes(&mut rows, e.id.as_str(), (&e.id, None), f, &commands, 1);
     }
     rows
+}
+
+/// Die Zeilen des Baums von `workspace` im Tab `tab`: nur die Knoten des Arbeitsbereichs, ohne
+/// Wurzelzeile, die obersten in Tiefe 0.
+fn workspace_rows(
+    host: &PluginHost,
+    tree: &PluginTree,
+    tab: u64,
+    (plugin, workspace): (&str, &str),
+) -> Vec<PluginTreeNode> {
+    let Some(f) = tree
+        .cache
+        .get(&(tab, plugin.to_string(), Some(workspace.to_string())))
+    else {
+        return Vec::new();
+    };
+    let commands = host.commands();
+    let mut rows = Vec::new();
+    push_nodes(
+        &mut rows,
+        plugin,
+        (plugin, Some(workspace)),
+        f,
+        &commands,
+        0,
+    );
+    rows
+}
+
+/// Hängt die Zeilen der Knoten `f` an `rows`; die obersten Knoten stehen in Tiefe `top`.
+/// `owner` bestimmt den Schlüssel zum Auf- und Zuklappen (Plug-in, Arbeitsbereich).
+fn push_nodes(
+    rows: &mut Vec<PluginTreeNode>,
+    plugin: &str,
+    owner: (&str, Option<&str>),
+    f: &Fetched,
+    commands: &[planora_plugin_host::PluginCommand],
+    top: u16,
+) {
+    let e_id = plugin;
+    let key = match owner.1 {
+        Some(w) => format!("{}/{w}", owner.0),
+        None => owner.0.to_string(),
+    };
+    let parents: BTreeSet<&str> = f.nodes.iter().filter_map(|n| n.parent.as_deref()).collect();
+    let mut depth: BTreeMap<&str, u16> = BTreeMap::new();
+    for (n, icon) in f.nodes.iter().zip(&f.icons) {
+        // Ein Kind vor seinem Elternknoten (oder ohne ihn) bräche die Reihenfolge: weglassen.
+        // (Der Host lehnt solche Bäume schon ab; das hier ist die zweite Sicherung.)
+        let d = match n.parent.as_deref() {
+            None => top,
+            Some(p) => match depth.get(p) {
+                Some(p) => p + 1,
+                None => continue,
+            },
+        };
+        depth.insert(&n.id, d);
+        let full = |c: &str| format!("{e_id}.{c}");
+        rows.push(PluginTreeNode {
+            plugin: e_id.to_string(),
+            workspace: owner.1.map(str::to_string),
+            label: n.label.clone(),
+            node: Some(n.id.clone()),
+            fold: fold_key(&key, &n.id),
+            depth: d,
+            has_children: parents.contains(n.id.as_str()),
+            icon: icon.clone(),
+            visible: n.visible,
+            commands: n
+                .commands
+                .iter()
+                .filter_map(|c| {
+                    commands
+                        .iter()
+                        .find(|k| k.full_id == full(c))
+                        .map(|k| NodeCommand {
+                            command: k.command.clone(),
+                            label: k.label.clone(),
+                        })
+                })
+                .collect(),
+            ..Default::default()
+        });
+    }
 }
 
 /// Schlüssel zum Auf- und Zuklappen eines Knotens (leere Knotenkennung: die Wurzel).
@@ -281,6 +377,30 @@ fn resolve_icons(host: &PluginHost, id: &str, nodes: &[TreeNode]) -> Vec<Option<
                 .clone()
         })
         .collect()
+}
+
+/// Das Verzeichnis des Pakets des laufenden Plug-ins `id` (Quelle der Bilder seiner Fläche).
+pub fn package_dir(host: &PluginHost, id: &str) -> Option<PathBuf> {
+    installed_entry(host, id)
+        .and_then(|e| e.active.and_then(|a| e.found.get(a)))
+        .map(|f| f.dir.clone())
+}
+
+/// Die Bilddatei zum Paketpfad `rel` (mit `/` getrennt, relativ zum Paket) unter `dir`. Pfade
+/// aus dem Paket hinaus (absolut, `..`, `\`, `:`) und überlange Pfade werden abgelehnt; es muss
+/// eine Datei sein.
+pub fn package_image(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let plain = !rel.is_empty()
+        && rel.len() <= 256
+        && !rel.contains(['\\', ':'])
+        && rel
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..");
+    if !plain {
+        return None;
+    }
+    let file = dir.join(rel);
+    file.is_file().then_some(file)
 }
 
 /// Die Symboldatei zum Schlüssel `key` in `dir` (mit oder ohne `.png`); Schlüssel mit Pfadteilen

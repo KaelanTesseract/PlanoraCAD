@@ -1400,7 +1400,7 @@ fn icon_only<'a>(icon: Icon) -> egui::Button<'a> {
 
 /// Rahmen des Werkzeugfelds: wie [`theme::panel_frame`], oben und unten so viel Rand, dass genau
 /// zwei Zeilen ([`theme::ROW_H`] mit Zeilenabstand) in [`shell::TOOL_H`] passen.
-fn tool_frame(dark: bool) -> egui::Frame {
+pub(crate) fn tool_frame(dark: bool) -> egui::Frame {
     let frame = theme::panel_frame(dark);
     let v = ((shell::TOOL_H - 2.0 * frame.stroke.width - 2.0 * theme::ROW_H - theme::SPACE_1)
         / 2.0)

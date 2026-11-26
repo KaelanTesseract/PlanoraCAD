@@ -165,6 +165,9 @@ pub struct DocTab {
     /// Plug-ins, deren Abschnitt Rückgängig oder Wiederholen geändert hat; der Arbeitsbereich
     /// meldet es ihnen (`changed-by-undo`, [`crate::plugin_document::sync`]) und leert die Liste.
     pub(crate) plugin_undone: BTreeSet<String>,
+    /// Rückgängig oder Wiederholen ist gelaufen: ein Werkzeug der Zeichenfläche endet ohne
+    /// Ergebnis ([`crate::plugin_document::sync`] leert die Marke).
+    pub(crate) history_jumped: bool,
     /// Plug-ins, deren Abschnitt beim Öffnen ein älteres Schema hatte, während sie nicht liefen:
     /// Umstellung ausstehend ([`crate::plugin_document::sync`] holt sie nach).
     pub(crate) plugin_pending: BTreeSet<String>,
@@ -209,6 +212,7 @@ impl DocTab {
             last_autosave: Instant::now(),
             reshape_due: true,
             plugin_undone: BTreeSet::new(),
+            history_jumped: false,
             plugin_pending: BTreeSet::new(),
         }
     }
@@ -678,6 +682,7 @@ impl DocTab {
     /// Nach gelungenem Zurückladen: der neue Zählerstand ist kein Schritt; die Fenster des Tabs
     /// halten Kennungen des alten Stands und schließen.
     fn after_jump(&mut self) {
+        self.history_jumped = true;
         self.tracker.reset(self.state.document.edit_count());
         // Ein gemerkter Name (etwa „Kalibrieren“) gälte sonst für den nächsten, fremden Schritt.
         self.state.undo_label_hint = None;
@@ -1221,6 +1226,12 @@ impl Workspace {
             return;
         }
         self.tabs[i].drop_stale_autosave();
+        // Ein laufendes Werkzeug der Zeichenfläche endet ohne Ergebnis, solange der Tab noch da
+        // ist (seine Aufrufe an die Fläche gehen an ihn).
+        let id = self.tabs[i].id;
+        crate::plugin_canvas::end_tools(self, id, planora_plugin_host::runtime::ToolEnd::Cancelled);
+        crate::plugin_canvas::deliver(self);
+        self.plugins.document.canvas.forget_tab(id);
         self.tabs.remove(i);
         if self.tabs.is_empty() {
             self.new_tab();

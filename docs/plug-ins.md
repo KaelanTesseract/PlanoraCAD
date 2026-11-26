@@ -9,6 +9,7 @@ Plug-ins sind kleine Zusatzprogramme, die PlanoraCAD um Befehle erweitern, unter
 - [Plug-in installieren](#plug-in-installieren)
 - [Plug-in benutzen](#plug-in-benutzen)
 - [Tastenkürzel](#tastenkürzel)
+- [Arbeitsbereiche von Plug-ins](#arbeitsbereiche-von-plug-ins)
 - [Plug-ins im Modellbrowser](#plug-ins-im-modellbrowser)
 - [Daten im Dokument](#daten-im-dokument)
 - [Fehlende Plug-ins und „Daten entfernen …“](#fehlende-plug-ins-und-daten-entfernen-)
@@ -51,7 +52,18 @@ Will ein Plug-in eine Datei lesen oder schreiben (Import, Export), öffnet es de
 
 ## Tastenkürzel
 
-Jeder Plug-in-Befehl lässt sich wie ein eingebauter Befehl mit einer Taste belegen: „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“; dort hat jedes Plug-in eine eigene Gruppe. Ein Plug-in kann ein Kürzel vorschlagen; PlanoraCAD übernimmt es nur, wenn die Taste frei ist. Deine Belegung bleibt gespeichert, auch wenn das Plug-in eine Zeit lang fehlt oder ausgeschaltet ist; solche Befehle stehen in der Gruppe „Plug-ins, die gerade nicht laufen“, und die Taste gilt wieder, sobald das Plug-in läuft. Plug-in-Befehle gelten überall, im Modell wie in der Skizze.
+Jeder Plug-in-Befehl lässt sich wie ein eingebauter Befehl mit einer Taste belegen: „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“; dort hat jedes Plug-in eine eigene Gruppe. Ein Plug-in kann ein Kürzel vorschlagen; PlanoraCAD übernimmt es nur, wenn die Taste frei ist. Deine Belegung bleibt gespeichert, auch wenn das Plug-in eine Zeit lang fehlt oder ausgeschaltet ist; solche Befehle stehen in der Gruppe „Plug-ins, die gerade nicht laufen“, und die Taste gilt wieder, sobald das Plug-in läuft. Plug-in-Befehle gelten überall, im Modell wie in der Skizze; gehört ein Befehl zu einem Arbeitsbereich des Plug-ins, gilt seine Taste nur dort (zwei Arbeitsbereiche dürfen dieselbe Taste für verschiedene Befehle nutzen).
+
+## Arbeitsbereiche von Plug-ins
+
+Manche Plug-ins bringen eigene Arbeitsbereiche mit, etwa eine Zeichenfläche für Schaltpläne. Das Beispiel-Plug-in „Beispiel-Fläche“ zeigt das mit „Fläche A“ und „Fläche B“.
+
+- **Umschalter:** Sobald ein Plug-in einen Arbeitsbereich anbietet, steht im oberen Feld der Umschalter „Konstruktion“ / „Zeichnung“ / die Arbeitsbereiche der Plug-ins (mit ihrem Symbol). Jedes Tab merkt sich seinen Bereich.
+- **Leiste und Browser:** Im Arbeitsbereich zeigt die Leiste die Befehle des Plug-ins in Gruppen, weitere hinter dem Pfeil „Weitere Befehle“. Der Browser links zeigt den Baum des Arbeitsbereichs, mit Augen zum Ein- und Ausblenden.
+- **Zeichenfläche:** Zoomen und Verschieben wie im Modell (Mausrad, mittlere Maustaste), **F6** passt alles ein. Wählen wie in Fusion: Klick, Umschalt/Strg, Rahmen von links (ganz drin) oder von rechts (berührt), Esc leert die Auswahl. Gewählte Elemente lassen sich ziehen; was das Plug-in daraus macht, ist ein Rückgängig-Schritt. Unten steht die Lage des Zeigers.
+- **Fangen:** Werkzeuge und Ziehen fangen am Gitter und an den Fangpunkten des Plug-ins (Ecken, Enden); eine Marke zeigt den Fangpunkt. Das Fangen am Gitter schaltet die Aktion „Auf Raster fangen“ ein und aus; sie hat keine feste Taste und lässt sich in den Einstellungen belegen.
+- **Abdocken:** Im Rechtsklick eines Arbeitsbereichs im Umschalter oder mit dem Knopf **Abdocken** in der Leiste kommt die Fläche in ein eigenes Fenster. Das Hauptfenster zeigt dann einen anderen Bereich (einen anderen Arbeitsbereich desselben Plug-ins, sonst „Konstruktion“); beide Flächen sind gleichzeitig zu sehen und zu bedienen. Das Schließen-Symbol des Fensters dockt wieder an. Lage und Größe merkt sich PlanoraCAD, beim nächsten Start öffnet das Fenster wieder dort, wenn der Bildschirm noch da ist.
+- **Fehlt das Plug-in** (nicht installiert, ausgeschaltet oder ausgefallen), verschwindet sein Arbeitsbereich aus dem Umschalter; ein offener Arbeitsbereich wechselt zurück auf „Konstruktion“ mit dem Hinweis „Der Arbeitsbereich „…“ steht nicht mehr zur Verfügung; die Ansicht ist wieder „Konstruktion“.“ Ein abgedocktes Fenster schließt sich. Die Daten des Plug-ins im Dokument bleiben erhalten (siehe [Fehlende Plug-ins](#fehlende-plug-ins-und-daten-entfernen-)).
 
 ## Plug-ins im Modellbrowser
 

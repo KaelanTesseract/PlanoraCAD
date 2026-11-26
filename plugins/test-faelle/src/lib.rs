@@ -1,27 +1,45 @@
 //! Prüf-Plug-in für die Laufzeit: je ein Befehl für einen Grenzfall (Endlosschleife, Speicherhunger,
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
-//! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen.
+//! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
+//! Vertrag 0.3.
+//!
+//! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
+//! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
+//! und die Sprache `x-riesen` in `init`). Sie kosten das Plug-in kaum Speicher: viele Einträge
+//! teilen sich einen Text, der nie freigegeben wird.
+//!
+//! Die Zeichenfläche des Arbeitsbereichs `pruef` (Befehle `fl-…`): Zeichnen, kaputte Bytes,
+//! fremder Arbeitsbereich, ein Kopf mit 10 Mio. Elementen, endlose und langsame Ereignisse, ein
+//! Werkzeug mit Vorschau und einem Schritt beim zweiten Klick und ein Absturz mitten in einer
+//! Transaktion. Ohne Werkzeug zeichnet `pointer-down` ein Echo am Zeiger; `workspace-tree` zeigt
+//! einen Knoten je gezeichnetem Element.
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit",
+    path: "../../crates/planora-plugin-api/wit-0.3",
     world: "plugin",
     generate_all,
 });
 
 use planora::plugin::types::{
     Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level,
-    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Unit,
+    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, ToolEnd, ToolbarGroup, Unit,
+    Workspace,
 };
-use planora::plugin::{document, files, folder, model, net, rights, ui};
-use std::sync::atomic::{AtomicBool, Ordering};
+use planora::plugin::{canvas, document, files, folder, model, net, rights, ui};
+use planora_plugin_api::draw::{
+    Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
+};
+use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 34] = [
+const BEFEHLE: [&str; 43] = [
     "endlos",
     "speicher",
     "panik",
@@ -49,6 +67,8 @@ const BEFEHLE: [&str; 34] = [
     "baum-plus",
     "baum-gross",
     "bausteine",
+    "vorschau-zwei",
+    "vorschau-gleich",
     "speichern",
     "griff-eins",
     "ordner-recht",
@@ -56,12 +76,96 @@ const BEFEHLE: [&str; 34] = [
     "ordner-schreiben",
     "ordner-ausbruch",
     "ordner-verweis",
+    "riesenliste",
+    "riesentext",
+    "riesen-bytes",
+    "riesenfilter",
+    "zwei-gb-text",
+    "riesenbaum-an",
+    "riesenfehler",
 ];
+
+/// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3), alle auf der Werkzeugleiste.
+const PRUEF_BEFEHLE: [&str; 2] = ["fl-werkzeug", "fl-zeichnen"];
+/// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
+/// Zeichenfläche).
+const PRUEF_FAELLE: [&str; 8] = [
+    "fl-kaputt",
+    "fl-fremd",
+    "fl-zehn-mio",
+    "fl-endlos-an",
+    "fl-langsam-an",
+    "fl-fehler-an",
+    "fl-element",
+    "fl-zieh-ebene",
+];
+
+/// `fl-endlos-an` lief: `on-canvas` kehrt nie zurück.
+static FL_ENDLOS: AtomicBool = AtomicBool::new(false);
+/// `fl-langsam-an` lief: `on-canvas` rechnet je Ereignis 10 ms.
+static FL_LANGSAM: AtomicBool = AtomicBool::new(false);
+/// `fl-fehler-an` lief: das nächste `pointer-down` oder `drag-finished` öffnet eine Transaktion
+/// und stürzt ab.
+static FL_FEHLER: AtomicBool = AtomicBool::new(false);
+/// Klicks des laufenden Werkzeugs `fl-werkzeug` (0: kein Werkzeug, 1: läuft, 2: erster Punkt).
+static FL_WERKZEUG: AtomicU32 = AtomicU32::new(0);
+/// Erster Punkt des Werkzeugs (x, y als Bits).
+static FL_START: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Nächste Kennung eines Elements.
+static FL_ID: AtomicU64 = AtomicU64::new(1);
+/// Die Kennungen der gezeichneten Elemente (ein Knoten je Element in `workspace-tree`).
+static FL_ELEMENTE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+/// Eine verschiebbare Linie: Kennung, Ebene, Anfang, Ende.
+type Verschiebbar = (u64, &'static str, [f64; 2], [f64; 2]);
+/// Verschiebbare Linien: `drag-finished` versetzt sie.
+static FL_LINIEN: Mutex<Vec<Verschiebbar>> = Mutex::new(Vec::new());
 
 /// `dauerlast` läuft: jedes `on-result` rechnet ~100 ms und fragt dann wieder ein Recht an.
 static DAUERLAST: AtomicBool = AtomicBool::new(false);
 /// `riesenbaum` lief: `tree` liefert 10 001 Knoten.
 static RIESE: AtomicBool = AtomicBool::new(false);
+/// `riesenbaum-an` lief: `tree` liefert 200 000 leere Knoten (weit über der Grenze).
+static RIESE_AN: AtomicBool = AtomicBool::new(false);
+
+/// Ein Text aus 100 MiB Nullbytes (gültiges UTF-8), angelegt beim ersten Gebrauch und nie
+/// freigegeben.
+fn nullen() -> &'static str {
+    static NULLEN: OnceLock<&'static str> = OnceLock::new();
+    NULLEN.get_or_init(|| {
+        let bytes: &'static [u8] = vec![0u8; 100 << 20].leak();
+        std::str::from_utf8(bytes).unwrap_or_default()
+    })
+}
+
+/// Ein `String` auf den Speicher von `text`, ohne eigenen Speicher. Darf nie freigegeben werden
+/// (Werte damit stehen in `ManuallyDrop`).
+fn geteilt(text: &'static str) -> String {
+    // SAFETY: `text` lebt ewig; der String wird nie freigegeben oder verändert.
+    unsafe { String::from_raw_parts(text.as_ptr().cast_mut(), text.len(), text.len()) }
+}
+
+/// Ein Dialog mit einer Tabelle von 10 000 Zeilen × 32 Zellen zu je 1 KiB (zusammen über 300 MiB),
+/// alle Zellen auf demselben Text.
+fn riesenliste() -> ManuallyDrop<Dialog> {
+    let zelle = &nullen()[..1 << 10];
+    let columns = (0..32)
+        .map(|i| Column {
+            id: format!("s{i}"),
+            label_key: "s".into(),
+        })
+        .collect();
+    let rows = (0..10_000)
+        .map(|i| Row {
+            id: format!("z{i}"),
+            cells: (0..32).map(|_| geteilt(zelle)).collect(),
+        })
+        .collect();
+    ManuallyDrop::new(Dialog {
+        id: "riesenliste".into(),
+        title_key: "riesenliste".into(),
+        fields: vec![feld("t", FieldKind::Table((columns, rows, None)))],
+    })
+}
 /// `schreibrecht` oder `datei` lief: `on-result` meldet das Ergebnis.
 static MELDEN: AtomicBool = AtomicBool::new(false);
 /// `baum-schreibt` lief: `tree` versucht, das Dokument zu ändern.
@@ -73,6 +177,141 @@ static DIENST_LAST: AtomicBool = AtomicBool::new(false);
 static SPEICHERN: AtomicBool = AtomicBool::new(false);
 
 /// Ergebnis eines Ordner-Aufrufs als kurzer Text: `ok` oder der Fehler.
+/// Eine Linie mit neuer Kennung (gemerkt für `workspace-tree`).
+fn linie(a: [f64; 2], b: [f64; 2]) -> Element {
+    linie_mit(FL_ID.fetch_add(1, Ordering::Relaxed), a, b)
+}
+
+/// Eine Linie mit der Kennung `id` (gemerkt für `workspace-tree`).
+fn linie_mit(id: u64, a: [f64; 2], b: [f64; 2]) -> Element {
+    if let Ok(mut ids) = FL_ELEMENTE.lock()
+        && !ids.contains(&id)
+    {
+        ids.push(id);
+    }
+    Element {
+        id,
+        style: Style {
+            color: Color::Role(ColorRole::Foreground),
+            width: 1.0,
+            width_units: Units::Screen,
+            dashed: false,
+            fill: None,
+        },
+        geometry: Geometry::Line { a, b },
+    }
+}
+
+/// Elemente als Bytes.
+fn bytes(elemente: &[Element]) -> Vec<u8> {
+    Writer::from(elemente).finish()
+}
+
+/// Ein Kopf mit 10 Mio. Elementen und zusammen 16 MiB Bytes (sonst Nullen).
+fn zehn_mio() -> Vec<u8> {
+    let mut b = vec![0u8; 16 << 20];
+    b[..2].copy_from_slice(b"PD");
+    b[2..4].copy_from_slice(&1u16.to_le_bytes());
+    b[4..8].copy_from_slice(&10_000_000u32.to_le_bytes());
+    b
+}
+
+/// Ein Befehl der Zeichenfläche.
+fn flaeche(id: &str) -> Result<(), String> {
+    match id {
+        "fl-zeichnen" => {
+            let e = [
+                linie([0.0, 0.0], [10.0, 0.0]),
+                linie([10.0, 0.0], [10.0, 10.0]),
+                linie([10.0, 10.0], [0.0, 0.0]),
+            ];
+            canvas::upsert("pruef", "a", &bytes(&e))
+        }
+        "fl-kaputt" => canvas::upsert("pruef", "a", b"kaputt"),
+        "fl-fremd" => canvas::upsert("fremd", "a", &bytes(&[linie([0.0, 0.0], [1.0, 1.0])])),
+        "fl-zehn-mio" => canvas::upsert("pruef", "a", &zehn_mio()),
+        "fl-endlos-an" => {
+            FL_ENDLOS.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        "fl-langsam-an" => {
+            FL_LANGSAM.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        "fl-fehler-an" => {
+            FL_FEHLER.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        // Linie 1 von (0, 0) nach (0, 5) in Ebene `a`, verschiebbar.
+        "fl-element" => verschiebbar(1, "a", [0.0, 0.0], [0.0, 5.0]),
+        // Luftlinie 7 in Ebene `luft` als Zieh-Ebene: wandert beim Ziehen mit.
+        "fl-zieh-ebene" => {
+            verschiebbar(7, "luft", [0.0, 0.0], [3.0, 3.0])?;
+            canvas::set_drag_layer("pruef", &write_ids(&[7]))
+        }
+        "fl-werkzeug" => {
+            canvas::begin_tool("pruef")?;
+            FL_WERKZEUG.store(1, Ordering::Relaxed);
+            Ok(())
+        }
+        _ => Err(format!("unbekannter Befehl: {id}")),
+    }
+}
+
+/// Legt eine verschiebbare Linie mit fester Kennung an (oder setzt sie neu).
+fn verschiebbar(id: u64, ebene: &'static str, a: [f64; 2], b: [f64; 2]) -> Result<(), String> {
+    FL_ID.fetch_max(id + 1, Ordering::Relaxed);
+    if let Ok(mut l) = FL_LINIEN.lock() {
+        l.retain(|e| e.0 != id);
+        l.push((id, ebene, a, b));
+    }
+    canvas::upsert("pruef", ebene, &bytes(&[linie_mit(id, a, b)]))
+}
+
+/// `drag-finished`: versetzt die gezogenen Linien und die Zieh-Ebene (`luft`) als einen Schritt.
+fn gezogen(ids: &[u64], dx: f64, dy: f64) -> Result<(), String> {
+    ui::message(Level::Info, &format!("flaeche gezogen {ids:?} {dx} {dy}"));
+    document::begin("ziehen")?;
+    document::set(&abschnitt(&format!("gezogen {dx} {dy}")))?;
+    if FL_FEHLER.swap(false, Ordering::Relaxed) {
+        panic!("Absturz beim Ziehen");
+    }
+    document::commit()?;
+    let linien = FL_LINIEN.lock().map(|l| l.clone()).unwrap_or_default();
+    for (id, ebene, a, b) in linien {
+        if ids.contains(&id) || ebene == "luft" {
+            verschiebbar(id, ebene, [a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy])?;
+        }
+    }
+    Ok(())
+}
+
+/// Ein Klick des Werkzeugs: der erste setzt den Anfang (Vorschau), der zweite übernimmt die Linie
+/// als einen Schritt und beendet das Werkzeug.
+fn werkzeug_klick(ws: &str, pos: [f64; 2]) -> Result<(), String> {
+    if FL_WERKZEUG.load(Ordering::Relaxed) == 1 {
+        FL_START[0].store(pos[0].to_bits(), Ordering::Relaxed);
+        FL_START[1].store(pos[1].to_bits(), Ordering::Relaxed);
+        FL_WERKZEUG.store(2, Ordering::Relaxed);
+        return canvas::upsert(ws, "vorschau", &bytes(&[linie(pos, pos)]));
+    }
+    document::begin("linie")?;
+    document::set(&abschnitt("linie"))?;
+    document::commit()?;
+    FL_WERKZEUG.store(0, Ordering::Relaxed);
+    canvas::clear_layer(ws, "vorschau")?;
+    canvas::end_tool(ws);
+    Ok(())
+}
+
+/// Der Anfang des Werkzeugs.
+fn werkzeug_start() -> [f64; 2] {
+    [
+        f64::from_bits(FL_START[0].load(Ordering::Relaxed)),
+        f64::from_bits(FL_START[1].load(Ordering::Relaxed)),
+    ]
+}
+
 fn kurz<T>(r: Result<T, String>) -> String {
     match r {
         Ok(_) => "ok".into(),
@@ -148,7 +387,29 @@ fn eintraege(ids: &[&str]) -> Vec<OptionItem> {
         .collect()
 }
 
-/// Ein Dialog mit allen Feldarten aus Vertrag 0.2.
+/// Die Zeichenbefehle der Vorschau im Dialog `bausteine`: ein Quadrat aus vier Linien.
+fn vorschau_bytes() -> Vec<u8> {
+    let ecken = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    let els: Vec<Element> = (0..4)
+        .map(|i| Element {
+            id: 0,
+            style: Style {
+                color: Color::Role(ColorRole::Foreground),
+                width: 1.0,
+                width_units: Units::Screen,
+                dashed: false,
+                fill: None,
+            },
+            geometry: Geometry::Line {
+                a: ecken[i],
+                b: ecken[(i + 1) % 4],
+            },
+        })
+        .collect();
+    bytes(&els)
+}
+
+/// Ein Dialog mit allen Feldarten aus Vertrag 0.2 und der Vorschau aus 0.3.
 fn bausteine() -> Dialog {
     let zahl = |value, unit| {
         FieldKind::Number(NumberField {
@@ -188,6 +449,7 @@ fn bausteine() -> Dialog {
                 "seite",
                 FieldKind::Buttons((eintraege(&["l", "r"]), "l".into())),
             ),
+            feld("vorschau", FieldKind::Preview((120, vorschau_bytes()))),
             feld("linie", FieldKind::Separator),
             feld("teile", FieldKind::Table((spalten, zeilen, None))),
             feld(
@@ -245,7 +507,25 @@ fn rechnen(ms: u64) {
 }
 
 impl Guest for Faelle {
-    fn init(_info: HostInfo) -> Result<Registration, String> {
+    fn init(info: HostInfo) -> Result<Registration, String> {
+        if info.language == "x-riesen" {
+            // 50 000 Befehle mit je 2 KiB Beschriftung (zusammen über 100 MiB) auf demselben Text.
+            // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
+            // Text mehrfach frei).
+            let text = &nullen()[..2 << 10];
+            return Ok(Registration {
+                commands: (0..50_000)
+                    .map(|_| Command {
+                        id: String::new(),
+                        label_key: geteilt(text),
+                        icon: None,
+                        shortcut: None,
+                        workspace: None,
+                    })
+                    .collect(),
+                workspaces: Vec::new(),
+            });
+        }
         Ok(Registration {
             commands: BEFEHLE
                 .iter()
@@ -254,8 +534,27 @@ impl Guest for Faelle {
                     label_key: format!("{id}-befehl"),
                     icon: None,
                     shortcut: None,
+                    workspace: None,
                 })
+                .chain(PRUEF_BEFEHLE.iter().chain(&PRUEF_FAELLE).map(|id| Command {
+                    id: (*id).into(),
+                    label_key: format!("{id}-befehl"),
+                    icon: None,
+                    shortcut: None,
+                    workspace: Some("pruef".into()),
+                }))
                 .collect(),
+            workspaces: vec![Workspace {
+                id: "pruef".into(),
+                label_key: "pruef-arbeitsbereich".into(),
+                icon: None,
+                toolbar: vec![ToolbarGroup {
+                    id: "pruefen".into(),
+                    label_key: "pruef-gruppe".into(),
+                    buttons: PRUEF_BEFEHLE.iter().map(|id| (*id).into()).collect(),
+                    more: Vec::new(),
+                }],
+            }],
         })
     }
 
@@ -313,6 +612,59 @@ impl Guest for Faelle {
                 RIESE.store(true, Ordering::Relaxed);
                 Ok(())
             }
+            "riesenbaum-an" => {
+                RIESE_AN.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            "riesenliste" => {
+                let d = riesenliste();
+                ui::open_dialog(&d)
+            }
+            "riesentext" => {
+                planora::plugin::log::write(Level::Info, nullen());
+                ui::message(Level::Info, nullen());
+                Ok(())
+            }
+            "riesen-bytes" => {
+                let bytes = nullen().as_bytes();
+                // SAFETY: wie `geteilt`; der Abschnitt wird nie freigegeben.
+                let s = ManuallyDrop::new(Section {
+                    schema: 1,
+                    bytes: unsafe {
+                        Vec::from_raw_parts(bytes.as_ptr().cast_mut(), bytes.len(), bytes.len())
+                    },
+                });
+                let a = files::write(1, bytes).is_err();
+                let b = document::set(&s).is_err();
+                let c = folder::write("a.bin", bytes).is_err();
+                if a && b && c {
+                    Ok(())
+                } else {
+                    Err("angenommen".into())
+                }
+            }
+            "riesenfilter" => {
+                // Ein Filter mit 2 Mio. Endungen auf demselben Text.
+                let endung = &nullen()[..16];
+                let filter = ManuallyDrop::new(vec![FileFilter {
+                    label_key: "text-dateien".into(),
+                    extensions: (0..2_000_000).map(|_| geteilt(endung)).collect(),
+                }]);
+                ui::choose_file(FileMode::Open, &filter, "a.txt");
+                Ok(())
+            }
+            "zwei-gb-text" => {
+                // Eine Länge von 2³¹ − 1 Bytes an einer gültigen Adresse (mehr erlaubt `str` auf
+                // wasm32 nicht); der Host muss sie ablehnen, ohne zu kopieren.
+                let start = nullen().as_ptr();
+                // SAFETY: nur Zeiger und Länge gehen an den Host; das Plug-in liest den Text nie.
+                let text = unsafe {
+                    std::str::from_utf8_unchecked(std::slice::from_raw_parts(start, (1 << 31) - 1))
+                };
+                ui::message(Level::Info, text);
+                Ok(())
+            }
+            "riesenfehler" => Err(nullen().to_string()),
             "modell" => {
                 let skizzen = model::sketches()?;
                 let mut profile = 0;
@@ -431,7 +783,19 @@ impl Guest for Faelle {
                     Err(e) => Err(format!("socket: {e}")),
                 }
             }
-            "bausteine" => ui::open_dialog(&bausteine()),
+            "bausteine" | "vorschau-gleich" => ui::open_dialog(&bausteine()),
+            // Derselbe Dialog noch einmal, die Vorschau mit nur zwei Linien.
+            "vorschau-zwei" => {
+                let mut d = bausteine();
+                for f in &mut d.fields {
+                    if let FieldKind::Preview((_, b)) = &mut f.kind {
+                        let mut els = read_elements(b, 100).unwrap_or_default();
+                        els.truncate(2);
+                        *b = bytes(&els);
+                    }
+                }
+                ui::open_dialog(&d)
+            }
             "langsam-dialog" => ui::open_dialog(&Dialog {
                 id: "langsam".into(),
                 title_key: "langsam-titel".into(),
@@ -453,6 +817,7 @@ impl Guest for Faelle {
                 );
                 Ok(())
             }
+            fl if fl.starts_with("fl-") => flaeche(fl),
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
     }
@@ -508,6 +873,18 @@ impl Guest for Faelle {
             let mut b = knoten("datei", None, &[]);
             b.label = datei;
             return vec![a, b];
+        }
+        if RIESE_AN.load(Ordering::Relaxed) {
+            return (0..200_000)
+                .map(|_| TreeNode {
+                    id: String::new(),
+                    parent: None,
+                    label: String::new(),
+                    icon: None,
+                    visible: None,
+                    commands: Vec::new(),
+                })
+                .collect();
         }
         if RIESE.load(Ordering::Relaxed) {
             return (0..10_001)
@@ -637,6 +1014,103 @@ impl Guest for Faelle {
     }
 
     fn shutdown() {}
+
+    fn on_canvas(workspace: String, e: CanvasEvent) -> Result<(), String> {
+        if FL_ENDLOS.load(Ordering::Relaxed) {
+            // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
+            let mut n: u64 = 0;
+            loop {
+                n = std::hint::black_box(n.wrapping_add(1));
+            }
+        }
+        if FL_LANGSAM.load(Ordering::Relaxed) {
+            rechnen(10);
+        }
+        let ws = workspace.as_str();
+        match e {
+            CanvasEvent::PointerDown(p) => {
+                let pos = [p.pos.0, p.pos.1];
+                if FL_FEHLER.swap(false, Ordering::Relaxed) {
+                    document::begin("fehler")?;
+                    document::set(&abschnitt("fehler"))?;
+                    panic!("Absturz mitten im Werkzeug");
+                }
+                if FL_WERKZEUG.load(Ordering::Relaxed) > 0 {
+                    return werkzeug_klick(ws, pos);
+                }
+                // Ohne Werkzeug: ein Echo am Zeiger.
+                canvas::upsert(
+                    ws,
+                    "echo",
+                    &bytes(&[linie(pos, [pos[0] + 1.0, pos[1] + 1.0])]),
+                )
+            }
+            CanvasEvent::PointerMove(p) if FL_WERKZEUG.load(Ordering::Relaxed) == 2 => {
+                // Die Vorschau ist immer genau die eine Linie zum Zeiger.
+                canvas::clear_layer(ws, "vorschau")?;
+                let e = linie(werkzeug_start(), [p.pos.0, p.pos.1]);
+                canvas::upsert(ws, "vorschau", &bytes(&[e]))
+            }
+            CanvasEvent::ToolEnded(end) => {
+                FL_WERKZEUG.store(0, Ordering::Relaxed);
+                canvas::clear_layer(ws, "vorschau")?;
+                let schreiben = if end == ToolEnd::Cancelled {
+                    // Abgebrochen darf nichts übernommen werden: der Host lehnt ab.
+                    schreibversuch()
+                } else {
+                    // Sonst darf das Plug-in sein Ergebnis schreiben; nur prüfen, nichts ändern.
+                    document::begin("probe").map_or_else(
+                        |e| e,
+                        |()| {
+                            document::rollback();
+                            "ok".to_string()
+                        },
+                    )
+                };
+                let grund = match end {
+                    ToolEnd::Escape => "escape",
+                    ToolEnd::Context => "context",
+                    ToolEnd::Switched => "switched",
+                    ToolEnd::Cancelled => "cancelled",
+                };
+                ui::message(
+                    Level::Info,
+                    &format!("flaeche werkzeug-ende {grund}, schreiben: {schreiben}"),
+                );
+                Ok(())
+            }
+            // Was das Programm ohne Werkzeug meldet: als Nachricht, damit Tests es sehen.
+            CanvasEvent::Escape => {
+                ui::message(Level::Info, "flaeche escape");
+                Ok(())
+            }
+            CanvasEvent::Context(_) => {
+                ui::message(Level::Info, "flaeche context");
+                Ok(())
+            }
+            CanvasEvent::DragFinished((ids, dx, dy)) => gezogen(&ids, dx, dy),
+            CanvasEvent::SelectionChanged(ids) => {
+                ui::message(Level::Info, &format!("flaeche auswahl {ids:?}"));
+                Ok(())
+            }
+            CanvasEvent::Key(k) => {
+                ui::message(Level::Info, &format!("flaeche key:{}", k.key));
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn workspace_tree(_workspace: String) -> Vec<TreeNode> {
+        let ids = FL_ELEMENTE.lock().map(|v| v.clone()).unwrap_or_default();
+        ids.iter()
+            .map(|id| knoten(&format!("e{id}"), None, &[]))
+            .collect()
+    }
+
+    fn on_workspace_tree(_workspace: String, node: String, _e: TreeEvent) {
+        ui::message(Level::Info, &format!("knoten {node}"));
+    }
 }
 
 export!(Faelle);

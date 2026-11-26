@@ -452,7 +452,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
     }
     let open = match state.drawing_ui.area {
         WorkArea::Drawing(id) => Some(id),
-        WorkArea::Model => None,
+        WorkArea::Model | WorkArea::Plugin(_) => None,
     };
     let mut action = None;
     for r in &rows {

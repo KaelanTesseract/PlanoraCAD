@@ -18,6 +18,28 @@ fn place_keys() {
 }
 
 #[test]
+fn canvas_place_key() {
+    let w = crate::canvas::registry::intern("planora.beispiel-flaeche", "flaeche-a");
+    assert_eq!(
+        Place::Canvas(w.0).key(),
+        "canvas:planora.beispiel-flaeche/flaeche-a"
+    );
+    assert!(!Place::Canvas(w.0).is_field());
+    assert!(Place::Tree.is_field());
+    assert!(!Place::Dialog("blend").is_field());
+}
+
+#[test]
+fn unknown_canvas_is_never_saved() {
+    let p = Place::Canvas(u16::MAX);
+    assert_eq!(p.key(), "canvas:?");
+    let mut s = DetachState::default();
+    s.set(p, win());
+    assert_eq!(s.get(p), None);
+    assert!(!s.take_dirty());
+}
+
+#[test]
 fn keys_per_kind_are_listed() {
     for c in crate::plane_dialog::PlaneCommand::ALL {
         assert!(DIALOG_KEYS.contains(&c.dock_key()), "{c:?}");

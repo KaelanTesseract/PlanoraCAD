@@ -1,12 +1,14 @@
 //! Die Dienste des Programms für Plug-ins (Vertrag 0.2): Dokument-Abschnitt, gewählte Dateien,
-//! freigegebener Ordner und Modell lesen. Das Programm setzt [`HostServices`] um und übergibt es
-//! mit [`PluginHost::set_services`](crate::PluginHost::set_services); ohne Dienste antworten die
+//! freigegebener Ordner und Modell lesen; ab 0.3 die Zeichenfläche ([`HostServices::canvas`]).
+//! Das Programm setzt [`HostServices`] um und übergibt es mit
+//! [`PluginHost::set_services`](crate::PluginHost::set_services); ohne Dienste antworten die
 //! Aufrufe mit einem Fehler, und `fs-folder`/`model-read` gelten als nicht verfügbar.
 //!
 //! Der Host ruft die Dienste nur auf dem Oberflächen-Thread auf, synchron aus einem Aufruf des
 //! Plug-ins heraus (nie während `init` im Hintergrund). Vorher prüft er Rechte, Transaktion und
 //! Größen ([`MAX_BYTES`], Pfade); die Zeit in den Diensten zählt nicht zur Frist des Plug-ins.
 
+use crate::canvas::CanvasCall;
 use crate::manifest::Right;
 use crate::runtime::{Profile, Section, SketchInfo, TreeNode};
 use planora_i18n::tr;
@@ -22,6 +24,11 @@ pub const MAX_TREE_DEPTH: usize = 32;
 pub const MAX_TREE_STRING: usize = 256;
 /// Höchstzahl der Befehle je Baumknoten.
 pub const MAX_TREE_COMMANDS: usize = 32;
+/// Größte Datenmenge eines Baums (16 MiB, wie ein Dialog; Teil des Vertrags, siehe
+/// `wit-0.3/plugin.wit` und `docs/plugins/entwickler.md`): Texte plus Verwaltung im Programm
+/// (`size_of::<TreeNode>()` je Knoten, `size_of::<String>()` je Befehl). Ein größerer Baum wird
+/// nicht gehoben: ein Ausfall mit dem Grund `plugin-tree-too-large-bytes`.
+pub const MAX_TREE_BYTES: usize = 16 << 20;
 /// Längster relativer Pfad im freigegebenen Ordner (Bytes).
 pub const MAX_PATH: usize = 1 << 10;
 
@@ -91,6 +98,13 @@ pub trait HostServices: Send {
     fn model_profiles(&mut self, _plugin: &str, _sketch: u64) -> Result<Vec<Profile>, String> {
         Err(unavailable())
     }
+
+    /// Ein Aufruf an die Zeichenfläche (Vertrag 0.3). Der Host hat die Bytes gelesen und den
+    /// Arbeitsbereich gegen die Anmeldung des Plug-ins geprüft; erlaubt auch in Lese-Aufrufen
+    /// (die Fläche ist ein Zwischenspeicher, kein Dokument).
+    fn canvas(&mut self, _plugin: &str, _call: CanvasCall) -> Result<(), String> {
+        Err(unavailable())
+    }
 }
 
 /// „In dieser Programmversion nicht verfügbar.“
@@ -155,7 +169,8 @@ pub fn check_rel_path(rel: &str) -> Result<(), String> {
 
 /// Prüft den Baum eines Plug-ins: höchstens [`MAX_TREE_NODES`] Knoten und [`MAX_TREE_DEPTH`]
 /// Ebenen, Texte höchstens [`MAX_TREE_STRING`] Bytes, höchstens [`MAX_TREE_COMMANDS`] Befehle je
-/// Knoten, Kennungen nicht leer und eindeutig, `parent` nennt einen früheren Knoten.
+/// Knoten, Kennungen nicht leer und eindeutig, `parent` nennt einen früheren Knoten. Die
+/// Gesamtgrenze [`MAX_TREE_BYTES`] gilt schon beim Heben, vor dieser Prüfung.
 pub(crate) fn check_tree(nodes: &[TreeNode]) -> Result<(), String> {
     if nodes.len() > MAX_TREE_NODES {
         return Err(tr!(

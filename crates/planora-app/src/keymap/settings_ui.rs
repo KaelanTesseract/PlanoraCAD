@@ -134,7 +134,7 @@ fn table_height_in(content: egui::Rect) -> f32 {
     table_max_height(h)
 }
 
-const AREA_W: f32 = 80.0;
+const AREA_W: f32 = 92.0;
 const RESET_W: f32 = 100.0;
 
 /// Breite der Spalte „Aktion“: ein Viertel der Tabelle, 140 bis 240 Pixel (das Fenster ist bei
@@ -527,7 +527,8 @@ fn take_plugin(ws: &mut Workspace, state: &mut CaptureState, id: &str, index: us
     if ws.keymap.plugin_bindings(id).get(index) == Some(&b) {
         return;
     }
-    if let Some(text) = Keymap::plugin_fixed_text(&b) {
+    let scoped = ws.keymap.plugin_scope(id).is_some();
+    if let Some(text) = Keymap::plugin_fixed_text(&b, scoped) {
         state.info = Some(text);
         return;
     }
@@ -573,9 +574,17 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
     let mut click = None;
     theme::section_header(ui, &section(), theme::SUB_HEADER_H);
     ui.add_space(theme::SPACE_2);
-    if !ws.key_notes.is_empty() {
-        ui.colored_label(warning, notes_heading());
-        for n in &ws.key_notes {
+    // Hinweise vom Laden, dann ruhende Belegungen von Plug-in-Befehlen (Doppelbelegung bei der
+    // Anmeldung; sie bleiben gespeichert und gelten wieder, sobald die Taste frei ist).
+    for (heading, notes) in [
+        (notes_heading(), ws.key_notes.clone()),
+        (tr!("keys-notes-plugin-heading"), ws.keymap.parked_notes()),
+    ] {
+        if notes.is_empty() {
+            continue;
+        }
+        ui.colored_label(warning, heading);
+        for n in &notes {
             ui.add(egui::Label::new(egui::RichText::new(n).color(warning)).wrap());
         }
         ui.add_space(theme::SPACE_2);
@@ -726,21 +735,14 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
         Some(Click::Swap) => {
             if let Some((a, i, b, _)) = state.pending_conflict.take() {
                 let mut km = ws.keymap.clone();
-                // Alle, die sie verlieren (mit „Überall“ können es mehrere sein).
-                let losers: Vec<Action> = Action::ALL
+                // Alle, die sie verlieren (mit „Überall“ können es mehrere sein), auch Befehle
+                // von Plug-ins, soweit sie sich stören.
+                let names: Vec<String> = km
+                    .conflicts(&Target::Builtin(a), &b)
                     .iter()
-                    .copied()
-                    .filter(|&o| {
-                        o != a
-                            && Keymap::areas_overlap(a.area(), o.area())
-                            && km.bindings(o).contains(&b)
-                    })
+                    .map(|o| target_label(ws, o))
                     .collect();
-                // Auch Plug-in-Befehle, die sie verlieren.
-                let plugin_losers = km.plugin_owners(&b, None);
                 km.swap(a, i, b);
-                let mut names: Vec<String> = losers.iter().map(|o| o.label()).collect();
-                names.extend(plugin_losers.iter().map(|p| plugin_label(ws, p)));
                 state.info = Some(
                     names
                         .iter()
@@ -752,36 +754,11 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
             } else if let Some(c) = state.plugin_conflict.take() {
                 let mut km = ws.keymap.clone();
                 // Alle, die sie verlieren: jede Aktion und jeder andere Befehl mit dieser Taste.
-                let mut names: Vec<String> = Vec::new();
-                if let Target::Plugin(id) = &c.who {
-                    names.extend(
-                        Action::ALL
-                            .iter()
-                            .filter(|&&o| km.bindings(o).contains(&c.binding))
-                            .map(|o| o.label()),
-                    );
-                    names.extend(
-                        km.plugin_owners(&c.binding, Some(id))
-                            .iter()
-                            .map(|p| plugin_label(ws, p)),
-                    );
-                } else if let Target::Builtin(a) = &c.who {
-                    names.extend(
-                        Action::ALL
-                            .iter()
-                            .filter(|&&o| {
-                                o != *a
-                                    && Keymap::areas_overlap(a.area(), o.area())
-                                    && km.bindings(o).contains(&c.binding)
-                            })
-                            .map(|o| o.label()),
-                    );
-                    names.extend(
-                        km.plugin_owners(&c.binding, None)
-                            .iter()
-                            .map(|p| plugin_label(ws, p)),
-                    );
-                }
+                let names: Vec<String> = km
+                    .conflicts(&c.who, &c.binding)
+                    .iter()
+                    .map(|o| target_label(ws, o))
+                    .collect();
                 km.swap_target(&c.who, c.index, c.binding);
                 state.info = Some(
                     names
@@ -890,6 +867,7 @@ impl RowSpec {
 fn plugin_groups(ws: &Workspace, filter: &str) -> Vec<(String, bool, Vec<RowSpec>)> {
     let km = &ws.keymap;
     let running = ws.plugins.host.commands();
+    let workspaces = ws.plugins.host.workspaces();
     let known: Vec<String> = ws
         .plugins
         .host
@@ -919,9 +897,21 @@ fn plugin_groups(ws: &Workspace, filter: &str) -> Vec<(String, bool, Vec<RowSpec
         if !search::matches_plugin(&id, &label, &group, km, filter) {
             continue;
         }
+        // Der Bereich eines Befehls mit Arbeitsbereich ist dessen Name, sonst „Überall“.
+        let area = live
+            .and_then(|c| c.workspace.as_deref().map(|w| (c.plugin.as_str(), w)))
+            .map_or_else(
+                || Area::All.label(),
+                |(plugin, w)| {
+                    workspaces
+                        .iter()
+                        .find(|x| x.plugin == plugin && x.id == w)
+                        .map_or_else(|| w.to_string(), |x| x.label.clone())
+                },
+            );
         groups.entry((missing, group)).or_default().push(RowSpec {
             target: Target::Plugin(id.clone()),
-            area: Area::All.label(),
+            area,
             list: km.plugin_bindings(&id).to_vec(),
             is_default: km.plugin_is_default(&id),
             enabled: live.is_some(),

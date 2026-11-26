@@ -32,8 +32,9 @@ use planora_feature::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData, Snapshot,
 };
 use planora_i18n::tr;
+use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Right;
-use planora_plugin_host::runtime::{DocumentEvent, Profile, Section, SketchInfo};
+use planora_plugin_host::runtime::{DocumentEvent, Profile, Section, SketchInfo, ToolEnd};
 use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -101,6 +102,9 @@ pub struct PluginDocument {
     /// Griffe aus dem Datei-Dialog und freigegebene Ordner ([`crate::plugin_files`]), geteilt mit
     /// den Diensten.
     pub files: crate::plugin_files::FilesShared,
+    /// Die Ebenenspeicher der Zeichenflächen je Tab und Arbeitsbereich
+    /// ([`crate::plugin_canvas`]), geteilt mit den Diensten.
+    pub canvas: crate::plugin_canvas::CanvasShared,
 }
 
 impl PluginDocument {
@@ -109,6 +113,7 @@ impl PluginDocument {
         DocServices {
             shared: self.shared.clone(),
             files: self.files.clone(),
+            canvas: self.canvas.clone(),
         }
     }
 
@@ -130,6 +135,7 @@ impl PluginDocument {
 pub struct DocServices {
     shared: Arc<Mutex<Bridge>>,
     files: crate::plugin_files::FilesShared,
+    canvas: crate::plugin_canvas::CanvasShared,
 }
 
 /// Der Abschnitt als Wert für das Plug-in; ein beschädigter ist keiner.
@@ -209,6 +215,10 @@ impl HostServices for DocServices {
 
     fn model_sketches(&mut self, _plugin: &str) -> Result<Vec<SketchInfo>, String> {
         lock(&self.shared).model.sketches()
+    }
+
+    fn canvas(&mut self, plugin: &str, call: CanvasCall) -> Result<(), String> {
+        self.canvas.apply(plugin, call)
     }
 
     fn model_profiles(&mut self, _plugin: &str, sketch: u64) -> Result<Vec<Profile>, String> {
@@ -338,13 +348,23 @@ impl HostServices for DocServices {
 /// Wechsel des Tabs). Offene Transaktionen bleiben; ihr `commit` scheitert, wenn ihr Tab nicht
 /// mehr der aktive ist.
 pub fn publish(ws: &mut Workspace) {
-    let tab = ws.active_tab();
+    let tab = ws.active_tab().id;
+    publish_tab(ws, tab);
+}
+
+/// Wie [`publish`] für den Tab `tab` (die Ereignisse der Fläche eines anderen Tabs,
+/// [`crate::plugin_canvas::deliver`]): Dienste und Fläche gelten diesem Tab, bis wieder
+/// [`publish`] läuft. Einen geschlossenen Tab gibt es nicht mehr; dann der aktive.
+pub fn publish_tab(ws: &mut Workspace, tab: u64) {
+    let i = ws.tab_index(tab).unwrap_or(ws.active);
+    let tab = &ws.tabs[i];
     let active = Active {
         tab: tab.id,
         sections: tab.state.document.plugin_sections().clone(),
         pending: tab.plugin_pending.clone(),
         blocked: tab.plugin_block(),
     };
+    ws.plugins.document.canvas.set_active_tab(tab.id);
     let wanted = crate::plugin_model::wanted(&ws.plugins.host);
     let mut b = lock(&ws.plugins.document.shared);
     b.active = Some(active);
@@ -381,6 +401,10 @@ pub fn apply_commits(ws: &mut Workspace) {
 /// Führt einen Befehl eines Plug-ins aus (wie das Menü „Zusatzmodule“): vorher den aktiven Tab
 /// bereitlegen, danach die Schritte anlegen.
 pub fn run_command(ws: &mut Workspace, plugin: &str, command: &str) {
+    // Ein anderer Befehl beendet ein laufendes Werkzeug zuerst (Werkzeugwechsel wie in Fusion).
+    let tab = ws.active_tab().id;
+    crate::plugin_canvas::end_tools(ws, tab, ToolEnd::Switched);
+    crate::plugin_canvas::deliver(ws);
     publish(ws);
     ws.plugins.host.run_command(plugin, command);
     apply_commits(ws);
@@ -405,10 +429,12 @@ fn running(host: &PluginHost) -> Vec<String> {
 /// Ein Durchgang je Bild (vor und nach [`crate::plugins::Plugins::frame`]): Schritte anlegen,
 /// ausstehende Umstellungen nachholen, den aktiven Tab bereitlegen, Ereignisse zustellen
 /// (`opened`/`closed` und `switched` an alle laufenden Plug-ins, `changed-by-undo` an das
-/// betroffene, wenn es läuft), die Baumknoten des aktiven Tabs auffrischen und einen Wunsch
-/// „Daten entfernen …“ zur Rückfrage machen.
+/// betroffene, wenn es läuft; vorher endet ein laufendes Werkzeug der Zeichenfläche nach
+/// Rückgängig oder Tab-Wechsel mit `tool-ended(cancelled)`), die Baumknoten des aktiven Tabs
+/// auffrischen und einen Wunsch „Daten entfernen …“ zur Rückfrage machen.
 pub fn sync(ws: &mut Workspace) {
     apply_commits(ws);
+    crate::plugin_canvas::sync_areas(ws);
     upgrade_pending(ws);
     publish(ws);
     let active = ws.active_tab().id;
@@ -418,6 +444,20 @@ pub fn sync(ws: &mut Workspace) {
     if events.is_empty() && seen.is_some_and(|t| t != active) {
         events.push(DocumentEvent::Switched);
     }
+    // Rückgängig, Wiederholen und ein Tab-Wechsel beenden ein laufendes Werkzeug ohne Ergebnis,
+    // bevor `on-document` zugestellt wird.
+    if let Some(old) = seen.filter(|t| *t != active) {
+        crate::plugin_canvas::end_tools(ws, old, ToolEnd::Cancelled);
+    }
+    let jumped: Vec<u64> = ws
+        .tabs
+        .iter_mut()
+        .filter_map(|t| std::mem::take(&mut t.history_jumped).then_some(t.id))
+        .collect();
+    for tab in jumped {
+        crate::plugin_canvas::end_tools(ws, tab, ToolEnd::Cancelled);
+    }
+    crate::plugin_canvas::deliver(ws);
     if !events.is_empty() {
         // Öffnen, Schließen, Wechsel: die Plug-ins lesen das Dokument neu, ihr Baum auch.
         ws.plugins.document.tree.invalidate_tab(active);
@@ -536,6 +576,8 @@ pub struct NodeCommand {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginTreeNode {
     pub plugin: String,
+    /// Der Arbeitsbereich, zu dessen Baum der Knoten gehört (`None`: Baum im Modellbrowser).
+    pub workspace: Option<String>,
     /// Beschriftung der Zeile (bei einem fehlenden Plug-in „{id} (nicht installiert)“, bei
     /// beschädigten Daten „{Name} (Daten beschädigt)“).
     pub label: String,

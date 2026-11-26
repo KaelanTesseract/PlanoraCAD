@@ -29,6 +29,7 @@
 //! Jede Änderung meldet `changed`, „OK“ meldet `ok` mit allen Werten, „Abbrechen“, Esc und das
 //! Schließen-Symbol melden `cancel`; nach `ok` und `cancel` ist der Dialog zu.
 
+use crate::canvas::preview::{self, PreviewCache};
 use crate::dialog::{self, DialogSize, escape_pressed};
 use crate::formula_field::{self, FieldInput, FormulaField};
 use crate::theme;
@@ -52,10 +53,12 @@ pub struct DialogEnv<'a> {
     pub model_read: bool,
     /// Ist im aktiven Tab eine Skizze offen? Dann ist „Im Modell wählen“ gesperrt.
     pub sketch_open: bool,
+    /// Verzeichnis des Pakets des Plug-ins (Quelle der Bilder in Vorschauen).
+    pub package_dir: Option<&'a std::path::PathBuf>,
 }
 
 /// Ein offener Dialog eines Plug-ins mit den Werten seiner Felder.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct OpenPluginDialog {
     /// Kennung des Plug-ins.
     pub plugin: String,
@@ -66,6 +69,8 @@ pub struct OpenPluginDialog {
     /// Getippter Text der Zahlenfelder je Feld-id (auch halbfertig oder eine ungültige Formel);
     /// der Wert in [`OpenPluginDialog::values`] ist der letzte gültige.
     pub number_texts: BTreeMap<String, String>,
+    /// Die kleine Welt je `preview`-Feld; neu gebaut nur, wenn die Bytes wechseln.
+    previews: BTreeMap<String, PreviewCache>,
     /// Das `pick`-Feld, für das gerade im Modell gewählt wird.
     pub picking: Option<String>,
     /// [`OpenPluginDialog::picking`] zu Beginn des Bilds ([`OpenPluginDialog::begin_frame`]):
@@ -77,7 +82,10 @@ pub struct OpenPluginDialog {
 /// Anfangswert eines Felds aus seiner Beschreibung.
 fn initial(kind: &FieldKind) -> Option<FieldValue> {
     match kind {
-        FieldKind::Label | FieldKind::Group(_) | FieldKind::Separator => None,
+        // Die Vorschau (0.3) hat keinen Wert.
+        FieldKind::Label | FieldKind::Group(_) | FieldKind::Separator | FieldKind::Preview(_) => {
+            None
+        }
         FieldKind::Text(s) => Some(FieldValue::Text(s.clone())),
         FieldKind::Number(n) => Some(FieldValue::Number((n.value, n.formula.clone()))),
         FieldKind::Toggle(b) => Some(FieldValue::Toggle(*b)),
@@ -139,6 +147,11 @@ pub fn resolve_number(
 }
 
 impl OpenPluginDialog {
+    /// Die Vorschau des Felds `field_id` (Zwischenspeicher der kleinen Welt).
+    pub fn preview(&self, field_id: &str) -> Option<&PreviewCache> {
+        self.previews.get(field_id)
+    }
+
     /// Frisch geöffnet: die Werte aus der Beschreibung.
     pub fn new(plugin: impl Into<String>, spec: Dialog) -> OpenPluginDialog {
         let mut d = OpenPluginDialog {
@@ -150,6 +163,7 @@ impl OpenPluginDialog {
             },
             values: BTreeMap::new(),
             number_texts: BTreeMap::new(),
+            previews: BTreeMap::new(),
             picking: None,
             picking_at_start: None,
         };
@@ -178,6 +192,23 @@ impl OpenPluginDialog {
             };
             values.insert(f.id.clone(), value);
         }
+        // Vorschauen: gleiche Bytes behalten ihre Welt, andere bauen neu.
+        let mut previews = BTreeMap::new();
+        for f in &spec.fields {
+            let FieldKind::Preview((_, bytes)) = &f.kind else {
+                continue;
+            };
+            let old = self.previews.remove(&f.id);
+            let same = self.spec.fields.iter().any(|o| {
+                o.id == f.id && matches!(&o.kind, FieldKind::Preview((_, b)) if b == bytes)
+            });
+            let p = match old {
+                Some(p) if same => p,
+                old => PreviewCache::new(bytes, old.as_ref()),
+            };
+            previews.insert(f.id.clone(), p);
+        }
+        self.previews = previews;
         let kind = self.pick_kind();
         self.spec = spec;
         self.values = values;
@@ -469,9 +500,19 @@ fn field(
         number_texts,
         picking,
         picking_at_start,
+        previews,
         ..
     } = d;
     match (values.get_mut(id), &f.kind) {
+        (None, FieldKind::Preview((height, _))) => {
+            match previews.get_mut(id) {
+                Some(p) => preview::show(ui, *height as f32, p, env.package_dir),
+                None => {
+                    ui.label("");
+                }
+            }
+            None
+        }
         (Some(FieldValue::Text(t)), _) => {
             let r = theme::text_field(ui, egui::TextEdit::singleline(t).desired_width(width));
             r.changed().then(|| FieldValue::Text(t.clone()))

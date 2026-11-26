@@ -33,9 +33,13 @@ impl DetachState {
         }
     }
 
-    /// Merkt Lage und Größe des abgedockten Platzes.
+    /// Merkt Lage und Größe des abgedockten Platzes (eine Fläche mit unbekanntem Index nicht).
     pub fn set(&mut self, p: Place, w: DetachedWindow) {
-        if self.windows.insert(p.key(), w) != Some(w) {
+        let key = p.key();
+        if key == UNKNOWN_CANVAS {
+            return;
+        }
+        if self.windows.insert(key, w) != Some(w) {
             self.dirty = true;
         }
     }

@@ -7,6 +7,9 @@ pub enum Place {
     Right,
     SketchSide,
     Dialog(&'static str),
+    /// Die Fläche eines Plug-in-Arbeitsbereichs im eigenen Fenster (Plug-ins Etappe 3, Task 13);
+    /// der Index ist der von [`crate::canvas::registry::WsRef`].
+    Canvas(u16),
 }
 
 /// Alle Dialogschlüssel (`Dialog::dock_key`): fest und sprachunabhängig, je Dialog bzw. je
@@ -100,10 +103,14 @@ pub const DIALOG_KEYS: &[&str] = &[
 /// Die abdockbaren Felder (alle Plätze außer den Dialogen).
 pub const FIELDS: [Place; 3] = [Place::Tree, Place::Right, Place::SketchSide];
 
+/// Schlüssel einer Fläche mit unbekanntem Index (nie in `config.json`).
+pub(super) const UNKNOWN_CANVAS: &str = "canvas:?";
+
 impl Place {
-    /// Ein Feld (Baum, rechte Spalte, Skizzenfeld), kein Dialog?
+    /// Ein Feld (Baum, rechte Spalte, Skizzenfeld)? Dialoge und die Fläche eines Arbeitsbereichs
+    /// nicht.
     pub fn is_field(self) -> bool {
-        !matches!(self, Place::Dialog(_))
+        matches!(self, Place::Tree | Place::Right | Place::SketchSide)
     }
 
     /// Schlüssel in `config.json` (`detached`).
@@ -113,6 +120,10 @@ impl Place {
             Place::Right => "right".to_string(),
             Place::SketchSide => "sketch_side".to_string(),
             Place::Dialog(k) => format!("dialog:{k}"),
+            // `canvas:<plug-in>/<arbeitsbereich>`; ein unbekannter Index wird nie gespeichert
+            // ([`DetachState::set`]).
+            Place::Canvas(i) => crate::canvas::registry::key(crate::canvas::registry::WsRef(i))
+                .unwrap_or_else(|| UNKNOWN_CANVAS.to_string()),
         }
     }
 }

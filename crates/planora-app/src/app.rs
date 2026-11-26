@@ -1430,7 +1430,8 @@ impl PlanoraApp {
         }
         self.run_pressed(ctx, &pressed, true);
         // Plug-in-Befehle: nach den Aktionen (sie nehmen ihre Tasten zuerst), nur angemeldete.
-        let plugin_keys = keymap::dispatch::pressed_plugin(ctx, &self.ws.keymap);
+        let scope = keymap::dispatch::current_scope(&self.ws.active_tab().state);
+        let plugin_keys = keymap::dispatch::pressed_plugin(ctx, &self.ws.keymap, scope.as_deref());
         crate::plugins::run_keys(&mut self.ws, &plugin_keys);
         self.undo_keys(ctx);
     }
@@ -1440,7 +1441,7 @@ impl PlanoraApp {
     /// Hauptfensters genommen (er soll nicht im neuen Feld landen).
     fn run_pressed(&mut self, ctx: &egui::Context, pressed: &[Action], strip_text: bool) {
         for &a in Action::ALL.iter().filter(|a| pressed.contains(a)) {
-            let request = commands::run_key(&mut self.ws, a);
+            let request = commands::run_key_pressed(&mut self.ws, a);
             if strip_text && matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback) {
                 // Sicherheitshalber: der Text der Taste soll nicht im neuen Textfeld landen.
                 ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
@@ -1501,12 +1502,31 @@ impl PlanoraApp {
             if self.ws.prompt.is_some() || keys.typing {
                 continue;
             }
+            // Die Fläche eines Arbeitsbereichs im eigenen Fenster (Task 13): ihre Tasten wirken
+            // wie im Hauptfenster mit dieser Fläche, im Tab des Fensters (Bereich „Fläche“, die
+            // Befehle dieses Arbeitsbereichs, die Werkzeuge dieses Tabs). Ist der Tab inzwischen
+            // nicht mehr der aktive, verfallen sie.
+            let canvas = crate::canvas::window::window_of(ctx, keys.viewport);
+            if canvas.is_some_and(|(tab, _)| tab != self.ws.active_tab().id) {
+                continue;
+            }
+            // Bereich und Arbeitsbereich dieses Fensters ausdrücklich (nicht über den Tab: bei
+            // offener Skizze im Hauptfenster gälten sonst deren Tasten, etwa R oder Esc).
+            let (area, scope) = keymap::dispatch::window_target(
+                &self.ws.active_tab().state,
+                canvas.map(|(_, w)| w),
+            );
+            let main_area = canvas.map(|(_, w)| {
+                let state = &mut self.ws.active_tab_mut().state;
+                state.canvas_ui.key_window = Some(w);
+                std::mem::replace(&mut state.drawing_ui.area, WorkArea::Plugin(w))
+            });
             // Rückfragen des Baums, die ein Kürzel aus dem Baumfenster öffnet (Entf), gehören
             // über das Baumfenster wie die aus seinen Zeilen.
             let from_tree = keys.viewport == tree;
             let before = crate::browser::open_tree_prompts(&self.ws.active_tab().state);
-            let only_all = keys.dialog || self.windows_open() || self.projects.is_open();
-            let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
+            let only_all =
+                (keys.dialog && canvas.is_none()) || self.windows_open() || self.projects.is_open();
             let triad_shown = self.triad_shown();
             let pressed = keymap::dispatch::pressed_in(
                 &mut keys.events,
@@ -1525,12 +1545,15 @@ impl PlanoraApp {
                 },
             );
             self.run_pressed(ctx, &pressed, false);
-            let plugin_keys =
-                keymap::dispatch::pressed_plugin_in(&mut keys.events, keys.focus, &self.ws.keymap);
+            let plugin_keys = keymap::dispatch::pressed_plugin_in(
+                &mut keys.events,
+                keys.focus,
+                &self.ws.keymap,
+                scope.as_deref(),
+            );
             crate::plugins::run_keys(&mut self.ws, &plugin_keys);
             let history = !self.windows_open() && !keys.pointer_down;
             if history {
-                let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
                 let pressed = keymap::dispatch::pressed_in(
                     &mut keys.events,
                     keys.focus,
@@ -1544,14 +1567,26 @@ impl PlanoraApp {
                     }
                 }
             }
+            // Der Bereich des Hauptfensters zurück, außer eine Aktion hat ihn gewechselt; im Tab
+            // des Fensters, auch wenn eine Aktion inzwischen einen anderen Tab vorn hat.
+            if let (Some((tab, w)), Some(main)) = (canvas, main_area)
+                && let Some(t) = self.ws.tabs.iter_mut().find(|t| t.id == tab)
+            {
+                t.state.canvas_ui.key_window = None;
+                if t.state.drawing_ui.area == WorkArea::Plugin(w) {
+                    t.state.drawing_ui.area = main;
+                }
+            }
             // Felder: der Rest (feste Tasten der Ansichten wie Esc, Enter, Entf) gehört dem
-            // Hauptfenster. Dialoge verwerfen ihn (Esc und Enter haben sie selbst gelesen).
+            // Hauptfenster. Dialoge verwerfen ihn (Esc und Enter haben sie selbst gelesen), das
+            // Fenster einer Fläche auch (Esc hat die Fläche selbst gelesen; im Hauptfenster
+            // träfe er sonst etwa die offene Skizze).
             // Rückgängig und Wiederholen bleiben nur liegen, wenn sie gesperrt waren; dann
             // wirken sie dort ebensowenig.
             if from_tree {
                 crate::browser::mark_tree_hosted(ctx, &self.ws.active_tab().state, before);
             }
-            if !keys.dialog {
+            if !keys.dialog && canvas.is_none() {
                 self.keys_for_main_from_tree |= from_tree && !keys.events.is_empty();
                 self.keys_for_main.append(&mut keys.events);
             }
@@ -2686,7 +2721,7 @@ pub fn open_measure(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
     if matches!(
         tab.state.drawing_ui.area,
-        crate::drawing_state::WorkArea::Drawing(_)
+        crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
     ) || tab.measure_dialog.is_some()
     {
         return;
@@ -2706,7 +2741,7 @@ pub fn open_measure(ws: &mut Workspace) {
 pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     let drawing = matches!(
         ws.active_tab().state.drawing_ui.area,
-        crate::drawing_state::WorkArea::Drawing(_)
+        crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
     );
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::Measure);
     let source = icons::IconSource::Font(icons::Icon::Distance);
@@ -3360,6 +3395,9 @@ impl eframe::App for PlanoraApp {
         if state.sketch_session.is_some() {
             state.drawing_ui.area = WorkArea::Model;
         }
+        // Welche Plug-in-Flächen in eigenen Fenstern stehen (gemerkt in `config.json`, nur mit
+        // laufendem Plug-in): vor den Feldern (Umschalter) und dem Arbeitsbereich.
+        crate::canvas::window::sync(&ctx, &mut self.ws);
 
         // Zuerst die schwebenden Felder (Menü und Tabs, Baum, Eigenschaften | Versionen, Befehle,
         // Status, Hinweis); sie liefern die freie Fläche zwischen sich. Der Modus folgt aus dem
@@ -3374,13 +3412,31 @@ impl eframe::App for PlanoraApp {
         // Mausgesten der Ansichten aus der Tastenbelegung (siehe `keymap::mouse`).
         keymap::mouse::set_current(&ctx, &self.ws.keymap);
         self.ws.active_tab_mut().forget_pick_hint();
+        // Die Fläche eines Plug-in-Arbeitsbereichs: Speicher und Bilder kommen vom Plug-in.
+        let shared = self.ws.plugins.document.canvas.clone();
+        let tab_id = self.ws.active_tab().id;
+        let package_dir = self
+            .ws
+            .active_tab()
+            .state
+            .canvas_workspace()
+            .and_then(crate::canvas::registry::name)
+            .and_then(|(p, _)| crate::plugin_tree::package_dir(&self.ws.plugins.host, &p));
+        crate::canvas::view::set_package_dir(&ctx, package_dir);
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let state = &mut self.ws.active_tab_mut().state;
             match state.drawing_ui.area {
                 WorkArea::Model => viewport::show_in(ui, state, Some(free)),
                 WorkArea::Drawing(_) => drawing_view::show_with(ui, state, enabled),
+                WorkArea::Plugin(w) => {
+                    crate::canvas::view::show_in(ui, state, &shared, w, tab_id, enabled);
+                }
             }
         });
+        // Die Flächen in eigenen Fenstern (Task 13), gleich danach: ihre Ereignisse gehen mit.
+        crate::canvas::window::show_all(&ctx, &mut self.ws);
+        // Was die Fläche gemeldet hat, geht nach dem Malen an das Plug-in.
+        crate::plugin_canvas::deliver(&mut self.ws);
 
         // Die Felder (Tab-Leiste, Menü) können den aktiven Tab gewechselt haben; ab hier gilt der
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)

@@ -185,7 +185,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
             if ws.active_tab().read_only
                 || matches!(
                     ws.active_tab().state.drawing_ui.area,
-                    crate::drawing_state::WorkArea::Drawing(_)
+                    crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
                 )
             {
                 return MenuRequest::None;
@@ -387,6 +387,20 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 state.sketch_grid_changed = true;
             }
         }
+        // Tasten der Plug-in-Fläche (Bereich „Fläche“): wirken auf die Fläche des aktiven Tabs und
+        // tun ohne eine (außerhalb eines Plug-in-Arbeitsbereichs) nichts.
+        Action::CanvasToggleGridSnap | Action::CanvasFit => {
+            let state = &mut ws.active_tab_mut().state;
+            if let Some(w) = state.canvas_workspace() {
+                let view = state.canvas_ui.views.entry(w).or_default();
+                if a == Action::CanvasFit {
+                    // Passt beim nächsten Bild ein (die Fläche kennt ihr Rechteck).
+                    view.xform.fit_pending = true;
+                } else {
+                    view.snap.grid = !view.snap.grid;
+                }
+            }
+        }
         Action::SketchSlice => {
             // Wie der Haken: schaltet `SketchDisplay::slice` der geöffneten Skizze um (ein Schritt).
             let state = &mut ws.active_tab_mut().state;
@@ -561,6 +575,17 @@ fn sketch_clipboard_action(ws: &mut Workspace, a: Action) {
     ws.sync_sketch_clip_flag();
 }
 
+/// Wie [`run_key`] für eine Aktion, die eine Taste ausgelöst hat: sie beendet vorher ein laufendes
+/// Werkzeug eines Plug-ins (wie ein anderes Werkzeugkürzel in der Skizze,
+/// `tool-ended(switched)`); die Tasten der Fläche selbst ([`Action::ends_canvas_tool`]) nicht.
+pub fn run_key_pressed(ws: &mut Workspace, a: Action) -> MenuRequest {
+    if a.ends_canvas_tool() {
+        let tab = ws.active_tab().id;
+        crate::plugin_canvas::switch_tools(ws, tab);
+    }
+    run_key(ws, a)
+}
+
 /// Wie [`run_action`], über eine Taste: „Skizze extrudieren“ braucht dann eine gewählte Skizze
 /// mit geschlossenem Profil (sonst ein Hinweis in der Statuszeile und nichts weiter); das Menü
 /// nimmt ohne Wahl die geöffnete oder letzte Skizze.
@@ -686,7 +711,7 @@ pub fn observe(ws: &mut Workspace) {
     if st.pending_pick.is_some()
         && matches!(
             st.drawing_ui.area,
-            crate::drawing_state::WorkArea::Drawing(_)
+            crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
         )
     {
         st.cancel_pending_pick();
