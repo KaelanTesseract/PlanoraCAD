@@ -50,21 +50,27 @@ struct Rig {
 }
 
 fn rig(name: &str) -> Rig {
-    rig_with(name, None)
+    rig_with(name, None, Config::default())
 }
 
 /// Wie [`rig`], mit echten Kindfenstern (abgedockte Flächen).
 fn rig_fenster(name: &str) -> Rig {
-    rig_with(name, Some(common::Screen::with_viewports(SIZE.x, SIZE.y)))
+    rig_fenster_mit(name, Config::default())
 }
 
-fn rig_with(name: &str, screen: Option<common::Screen>) -> Rig {
+/// Wie [`rig_fenster`] mit der Konfiguration `config` (wie nach einem Neustart).
+fn rig_fenster_mit(name: &str, config: Config) -> Rig {
+    rig_with(
+        name,
+        Some(common::Screen::with_viewports(SIZE.x, SIZE.y)),
+        config,
+    )
+}
+
+fn rig_with(name: &str, screen: Option<common::Screen>, config: Config) -> Rig {
     planora_i18n::set_global(planora_i18n::german());
     let root = common::temp_root(&format!("planora-plugws-{name}"));
-    let mut ws = Workspace::new(
-        Some(Library::open(&root.join("projekte")).unwrap()),
-        Config::default(),
-    );
+    let mut ws = Workspace::new(Some(Library::open(&root.join("projekte")).unwrap()), config);
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     ws.config_path = root.join("cfg").join("config.json");
     ws.plugins = Plugins::new(orte(&root.join("plugins")), &ws.config);
@@ -774,7 +780,8 @@ fn detaching_keeps_the_workspace_active_and_its_tool_running() {
             .any(|m| m.contains("werkzeug-ende"))
     );
     // Andocken beendet das Werkzeug (die Fläche ist nicht mehr zu sehen).
-    canvas_window::dock(r.ws_mut(), w());
+    let ctx = r.ctx.clone();
+    canvas_window::dock(&ctx, r.ws_mut(), w());
     assert!(!abgedockt(&r));
     assert!(!werkzeug_in(&r, tab));
     let msgs = meldungen(&mut r);
@@ -792,6 +799,7 @@ fn position_is_remembered() {
     assert_eq!(r.ws().detach.get(p), None);
     abdocken(&mut r);
     assert!(r.ws().detach.get(p).is_some(), "beim Abdocken gemerkt");
+    // Das Fenster wurde verschoben: der Eintrag hält Lage und Größe, solange es abgedockt ist.
     let moved = planora_project::config::DetachedWindow {
         x: 300.0,
         y: 200.0,
@@ -799,20 +807,82 @@ fn position_is_remembered() {
         height: 480.0,
     };
     r.ws_mut().detach.set(p, moved);
-    fenster_x(&mut r);
-    assert_eq!(r.ws().detach.get(p), Some(moved), "nach dem Andocken");
-    abdocken(&mut r);
-    assert_eq!(
-        r.ws().detach.get(p),
-        Some(moved),
-        "nach erneutem Abdocken gleich"
-    );
+    r.settle();
+    assert!(abgedockt(&r));
+    assert_eq!(r.ws().detach.get(p), Some(moved));
     // Gemerkt unter dem Schlüssel des Arbeitsbereichs.
     let windows = r.ws().detach.windows().unwrap();
     assert!(
         windows.contains_key("canvas:planora.test-faelle/pruef"),
         "{windows:?}"
     );
+    // Andocken entfernt den Eintrag (wie bei den Feldern).
+    fenster_x(&mut r);
+    assert!(!abgedockt(&r));
+    assert_eq!(r.ws().detach.get(p), None, "nach dem Andocken");
+}
+
+fn fenster_lage() -> planora_project::config::DetachedWindow {
+    planora_project::config::DetachedWindow {
+        x: 200.0,
+        y: 100.0,
+        width: 800.0,
+        height: 600.0,
+    }
+}
+
+#[test]
+fn detached_canvas_reopens_after_restart() {
+    let fehlt = intern("planora.fehlt", "nirgends");
+    let mut config = Config::default();
+    config
+        .detached
+        .insert("canvas:planora.test-faelle/pruef".into(), fenster_lage());
+    // Ein Arbeitsbereich ohne laufendes Plug-in: bleibt zu, sein Eintrag bleibt.
+    config
+        .detached
+        .insert("canvas:planora.fehlt/nirgends".into(), fenster_lage());
+    let mut r = rig_fenster_mit("neustart", config);
+    r.settle();
+    assert!(abgedockt(&r), "öffnet wieder abgedockt");
+    assert!(
+        bildschirm(&mut r).child_runs(fenster()) > 0,
+        "Fenster gezeichnet"
+    );
+    assert_eq!(r.area(), WorkArea::Model);
+    assert!(!canvas_window::is_detached(
+        &r.ws().active_tab().state,
+        fehlt
+    ));
+    let id = detach::viewport_id(Place::Canvas(fehlt.0));
+    assert_eq!(bildschirm(&mut r).child_runs(id), 0, "ohne Plug-in zu");
+    assert_eq!(
+        r.ws().detach.get(Place::Canvas(fehlt.0)),
+        Some(fenster_lage()),
+        "Eintrag bleibt"
+    );
+}
+
+#[test]
+fn off_screen_position_is_replaced_on_detach() {
+    let mut r = rig_fenster("ausserhalb");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    let p = Place::Canvas(w().0);
+    // Gemerkt auf einem Bildschirm, den es nicht mehr gibt: angedockt („Monitor fehlt“).
+    let off = planora_project::config::DetachedWindow {
+        x: -100_000.0,
+        ..fenster_lage()
+    };
+    r.ws_mut().detach.set(p, off);
+    r.settle();
+    assert!(!abgedockt(&r));
+    assert_eq!(r.area(), WorkArea::Plugin(w()));
+    // Abdocken nimmt dann die Stelle der freien Fläche des Hauptfensters.
+    abdocken(&mut r);
+    assert!(abgedockt(&r));
+    let now = r.ws().detach.get(p).expect("gemerkt");
+    assert!(now.x > -1000.0, "{now:?}");
+    assert!(bildschirm(&mut r).child_runs(fenster()) > 0);
 }
 
 #[test]
