@@ -2385,8 +2385,14 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
         let manage = ws.prompt.is_none();
         // Ein Befehl liest den aktiven Tab; sein `commit` wird gleich danach ein Schritt.
         crate::plugin_document::publish(ws);
-        let r = ws.plugins.addins_menu(ui, manage);
-        crate::plugin_document::apply_commits(ws);
+        let (r, choice) = ws.plugins.addins_menu(ui, manage);
+        if let Some((plugin, command, workspace)) = choice {
+            let ctx = planora_plugin_host::runtime::CommandContext {
+                workspace,
+                target: None,
+            };
+            crate::plugin_document::run_command_in(ws, &plugin, &command, ctx);
+        }
         if r != MenuRequest::None {
             request = r;
         }

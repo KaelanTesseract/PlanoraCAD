@@ -45,6 +45,7 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
 use planora_plugin_host::rights::{Answer, Rights, Source};
+use planora_plugin_host::runtime::CommandContext;
 use planora_plugin_host::runtime::{
     DialogEvent, HttpResponse, Level, PickKind, Picked, RequestResult,
 };
@@ -314,6 +315,9 @@ pub fn entry_name(e: &PluginEntry) -> String {
         .or(if e.found.is_empty() { None } else { Some(0) })
         .map_or_else(|| e.id.clone(), |a| e.found[a].manifest.name.clone())
 }
+
+/// Ein Befehl im Menü „Zusatzmodule“: (Befehl, Beschriftung, angemeldeter Arbeitsbereich).
+type AddinCommand = (String, String, Option<String>);
 
 impl Plugins {
     /// Plug-ins aus den Fundorten `places`; startet alle eingeschalteten im Hintergrund (mit der
@@ -1424,7 +1428,15 @@ impl Plugins {
     /// dann die Befehle aller laufenden Plug-ins nach Plug-in-Name; ein Plug-in mit
     /// mehr als einem Befehl bekommt ein Untermenü. Ein gewählter Befehl läuft sofort.
     /// `manage`: „Verwalten …“ ist wählbar (nicht bei offener Rückfrage, wie „Einstellungen“).
-    pub fn addins_menu(&mut self, ui: &mut egui::Ui, manage: bool) -> MenuRequest {
+    ///
+    /// Der Aufruf selbst gehört dem Aufrufer (`plugin_document::run_command_in`: ein Befehl, ein
+    /// Rückgängig-Schritt): geliefert wird die Wahl als (Plug-in, Befehl, angemeldeter
+    /// Arbeitsbereich des Befehls).
+    pub fn addins_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        manage: bool,
+    ) -> (MenuRequest, Option<(String, String, Option<String>)>) {
         let mut request = MenuRequest::None;
         let addins = egui::Button::new(tr!("menu-file-addins-manage"));
         if theme::entry(ui, manage, addins)
@@ -1435,21 +1447,21 @@ impl Plugins {
             ui.close();
         }
         // (Name, Plug-in) → (Befehl, Beschriftung).
-        let mut groups: BTreeMap<(String, String), Vec<(String, String)>> = BTreeMap::new();
+        let mut groups: BTreeMap<(String, String), Vec<AddinCommand>> = BTreeMap::new();
         for c in self.host.commands() {
             groups
                 .entry((self.plugin_name(&c.plugin), c.plugin))
                 .or_default()
-                .push((c.command, c.label));
+                .push((c.command, c.label, c.workspace));
         }
         if !groups.is_empty() {
             ui.separator();
         }
         let mut run = None;
         for ((name, plugin), commands) in &groups {
-            let mut entry = |ui: &mut egui::Ui, (command, label): &(String, String)| {
+            let mut entry = |ui: &mut egui::Ui, (command, label, workspace): &AddinCommand| {
                 if theme::entry(ui, true, egui::Button::new(label)).clicked() {
-                    run = Some((plugin.clone(), command.clone()));
+                    run = Some((plugin.clone(), command.clone(), workspace.clone()));
                     ui.close();
                 }
             };
@@ -1463,10 +1475,7 @@ impl Plugins {
                 });
             }
         }
-        if let Some((plugin, command)) = run {
-            self.host.run_command(&plugin, &command);
-        }
-        request
+        (request, run)
     }
 }
 
@@ -1648,7 +1657,11 @@ pub fn run_keys(ws: &mut Workspace, ids: &[String]) {
     let cmds = ws.plugins.host.commands();
     for id in ids {
         if let Some(c) = cmds.iter().find(|c| c.full_id == *id) {
-            crate::plugin_document::run_command(ws, &c.plugin, &c.command);
+            let ctx = CommandContext {
+                workspace: c.workspace.clone(),
+                target: None,
+            };
+            crate::plugin_document::run_command_in(ws, &c.plugin, &c.command, ctx);
         }
     }
 }

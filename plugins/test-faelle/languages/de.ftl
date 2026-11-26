@@ -69,6 +69,7 @@ riesenbaum-an-befehl = Baum mit 200 000 Knoten
 riesenfehler-befehl = Riesige Fehlermeldung
 fl-werkzeug-befehl = Werkzeug
 fl-zeichnen-befehl = Zeichnen
+kontext-befehl = Kontext
 fl-kaputt-befehl = Kaputte Bytes
 fl-fremd-befehl = Fremder Arbeitsbereich
 fl-zehn-mio-befehl = Zehn Millionen

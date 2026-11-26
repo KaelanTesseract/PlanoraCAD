@@ -1,5 +1,8 @@
 //! Gemeinsame Hilfen der Oberflächentests.
 
+#[allow(dead_code)]
+pub mod plugin_rig;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;

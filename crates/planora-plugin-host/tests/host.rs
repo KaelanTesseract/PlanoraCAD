@@ -1529,7 +1529,10 @@ fn host_lists_workspaces() {
         ("planora.test-faelle", "pruef")
     );
     assert_eq!(w[0].toolbar.len(), 1);
-    assert_eq!(w[0].toolbar[0].buttons, ["fl-werkzeug", "fl-zeichnen"]);
+    assert_eq!(
+        w[0].toolbar[0].buttons,
+        ["fl-werkzeug", "fl-zeichnen", "kontext"]
+    );
     assert!(
         h.commands()
             .iter()

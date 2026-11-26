@@ -921,7 +921,11 @@ fn canvas_tool_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraA
         (enabled && !prompt, detachable),
     ) {
         Some(crate::canvas::toolbar::Pick::Command(command)) => {
-            crate::plugin_document::run_command(&mut app.ws, &plugin, &command);
+            let ctx = planora_plugin_host::runtime::CommandContext {
+                workspace: Some(workspace.clone()),
+                target: None,
+            };
+            crate::plugin_document::run_command_in(&mut app.ws, &plugin, &command, ctx);
         }
         Some(crate::canvas::toolbar::Pick::Detach) => {
             crate::canvas::window::detach(ctx, &mut app.ws, w);

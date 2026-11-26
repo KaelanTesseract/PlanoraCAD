@@ -104,7 +104,7 @@ fn plaetze(id: &str) -> Vec<String> {
 }
 
 /// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3), alle auf der Werkzeugleiste.
-const PRUEF_BEFEHLE: [&str; 2] = ["fl-werkzeug", "fl-zeichnen"];
+const PRUEF_BEFEHLE: [&str; 3] = ["fl-werkzeug", "fl-zeichnen", "kontext"];
 /// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
 /// Zeichenfläche).
 const PRUEF_FAELLE: [&str; 8] = [
@@ -863,7 +863,14 @@ impl Guest for Faelle {
     }
 
     fn run_command(id: String) -> Result<(), String> {
-        Faelle::ausfuehren(id)
+        // Wie ein Aufruf ohne Arbeitsbereich und Ziel.
+        Self::run_command_in(
+            id,
+            CommandContext {
+                workspace: None,
+                target: None,
+            },
+        )
     }
 
     fn on_document(e: DocumentEvent) {
@@ -1157,11 +1164,21 @@ impl Guest for Faelle {
         ui::message(Level::Info, &format!("knoten {node}"));
     }
 
-    // Vertrag 0.4: Platzhalter bis zu ihrer Task.
+    // Vertrag 0.4.
 
-    fn run_command_in(id: String, _ctx: CommandContext) -> Result<(), String> {
+    fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
+        if id == "kontext" {
+            // Meldet, womit der Befehl aufgerufen wurde (Arbeitsbereich und Ziel).
+            ui::message(
+                Level::Info,
+                &format!("kontext {:?} {:?}", ctx.workspace, ctx.target),
+            );
+            return Ok(());
+        }
         Faelle::ausfuehren(id)
     }
+
+    // Vertrag 0.4: Platzhalter bis zu ihrer Task.
 
     fn context_menu(_workspace: String, _at: (f64, f64), _ids: Vec<u64>) -> Vec<MenuItem> {
         vec![]

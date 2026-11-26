@@ -37,9 +37,9 @@ use places::{Found, Places};
 use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
-    CallKind, CanvasEvent, Command, Dialog, DialogEvent, DocumentEvent, Engine, FieldKind,
-    FileFilter, FileMode, HostCalls, HostInfo, Instance, Level, PluginError, Profile, Registration,
-    RequestResult, Section, SketchInfo, TreeEvent, TreeNode, Workspace,
+    CallKind, CanvasEvent, Command, CommandContext, Dialog, DialogEvent, DocumentEvent, Engine,
+    FieldKind, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level, PluginError, Profile,
+    Registration, RequestResult, Section, SketchInfo, TreeEvent, TreeNode, Workspace,
 };
 use services::{check_rel_path, check_size, check_tree, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1708,8 +1708,21 @@ impl PluginHost {
     /// genau verglichen; eine Kennung mit Punkten lässt sich so nicht mit einer anderen
     /// verwechseln).
     pub fn run_command(&mut self, plugin: &str, command: &str) {
+        self.run_command_in(
+            plugin,
+            command,
+            CommandContext {
+                workspace: None,
+                target: None,
+            },
+        );
+    }
+
+    /// Wie [`PluginHost::run_command`], mit Arbeitsbereich und Ziel des Aufrufs (`ctx`). Plug-ins
+    /// vor 0.4 bekommen den Kontext nicht.
+    pub fn run_command_in(&mut self, plugin: &str, command: &str, ctx: CommandContext) {
         if let Some(i) = command_target(&self.entries, &self.slots, plugin, command) {
-            self.call(i, |inst| inst.run_command(command));
+            self.call(i, |inst| inst.run_command_in(command, &ctx));
         }
     }
 

@@ -2091,17 +2091,26 @@ impl Instance {
     }
 
     // Neu in 0.4. 0.2 und 0.3 bekommen nichts Neues: ohne Aufruf des Plug-ins `Ok` bzw. leer
-    // (`run_command_in` führt dort `run-command` aus). Bei 0.4 sind es bis zur Umsetzung in ihrer
-    // Task Platzhalter (`run_command_in` führt bis Task 4 ebenfalls `run-command` aus).
+    // (`run_command_in` führt dort `run-command` aus). Bei 0.4 sind einige bis zur Umsetzung in
+    // ihrer Task Platzhalter.
 
     /// Führt einen Befehl mit Arbeitsbereich und Ziel aus (Frist: Befehl). Bei 0.2 und 0.3 über
     /// `run-command(id)` ohne den Kontext.
-    pub fn run_command_in(&mut self, id: &str, _ctx: &CommandContext) -> Result<(), PluginError> {
-        match self.welt {
-            Welt::V2(_) | Welt::V3(_) => self.run_command(id),
-            // Platzhalter bis Task 4 (dann `run-command-in` mit dem Kontext).
-            Welt::V4(_) => self.run_command(id),
+    pub fn run_command_in(&mut self, id: &str, ctx: &CommandContext) -> Result<(), PluginError> {
+        if !matches!(self.welt, Welt::V4(_)) {
+            return self.run_command(id);
         }
+        let inst = self.inst;
+        self.call(CallKind::Command, |_, s| {
+            let f = inst.get_typed_func::<(&str, &CommandContext), (
+                Begrenzt<Result<(), String>, ERROR_BYTES>,
+            )>(&mut *s, "run-command-in")?;
+            let (Begrenzt(r),) = f
+                .call(&mut *s, (id, ctx))
+                .map_err(zu_gross(Ergebnis::Fehlertext))?;
+            Ok(r)
+        })?
+        .map_err(fehler)
     }
 
     /// Holt das Kontextmenü der Zeichenfläche an `at` für die Treffer `ids` (Frist: Oberfläche).

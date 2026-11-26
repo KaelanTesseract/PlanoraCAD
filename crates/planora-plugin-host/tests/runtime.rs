@@ -342,7 +342,7 @@ fn hallo_0_2_full_roundtrip() {
 fn faelle_0_4_loads() {
     let (mut i, _) = starten("test-faelle", &Engine::new().unwrap());
     assert_eq!(i.api(), ApiVersion::V0_4);
-    // Bis Task 4 läuft ein 0.4-Befehl über `run-command`: der Fehler des Plug-ins kommt an.
+    // Ein 0.4-Befehl läuft über `run-command-in`: der Fehler des Plug-ins kommt an.
     let ctx = CommandContext {
         workspace: None,
         target: None,
@@ -350,6 +350,24 @@ fn faelle_0_4_loads() {
     assert_eq!(
         i.run_command_in("fehler", &ctx),
         Err(PluginError::Plugin("absichtlich".into()))
+    );
+}
+
+#[test]
+fn context_reaches_0_4() {
+    let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
+    let ctx = CommandContext {
+        workspace: Some("pruef".into()),
+        target: Some(42),
+    };
+    i.run_command_in("kontext", &ctx).unwrap();
+    let m = host.0.lock().unwrap();
+    assert!(
+        m.meldungen
+            .iter()
+            .any(|(_, t)| t == "kontext Some(\"pruef\") Some(42)"),
+        "{:?}",
+        m.meldungen
     );
 }
 

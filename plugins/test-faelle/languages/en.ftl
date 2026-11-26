@@ -69,6 +69,7 @@ riesenbaum-an-befehl = Tree with 200,000 nodes
 riesenfehler-befehl = Huge error message
 fl-werkzeug-befehl = Tool
 fl-zeichnen-befehl = Draw
+kontext-befehl = Context
 fl-kaputt-befehl = Broken bytes
 fl-fremd-befehl = Foreign workspace
 fl-zehn-mio-befehl = Ten million
