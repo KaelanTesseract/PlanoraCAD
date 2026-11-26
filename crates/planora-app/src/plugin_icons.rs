@@ -43,12 +43,35 @@ fn order(dark: bool, pixels_per_point: f32) -> &'static [usize] {
     }
 }
 
+/// Geladene Texturen je (Datei, größte Kantenlänge); `None`: nicht ladbar.
+type TextureMemo = BTreeMap<(PathBuf, u32), Option<egui::TextureHandle>>;
+
 /// Ein Symbol mit den vorhandenen Dateien. Die Dateien werden einmal beim Bauen gesucht
 /// ([`Icon::new`]); das Zeichnen wählt nur noch unter ihnen und fasst die Platte nicht an.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Icon {
     found: std::sync::Arc<[Option<PathBuf>; 5]>,
+    /// Die Texturen je gewählter Datei (und Kantenlänge), einmal geladen: ein Treffer fasst die
+    /// Platte nicht an. Das Symbol gilt je Generation des Plug-ins ([`IconCache`]), ein Update
+    /// baut es neu.
+    textures: std::sync::Arc<Mutex<TextureMemo>>,
+    /// Wie oft eine Textur wirklich geladen wurde (für Tests).
+    loads: std::sync::Arc<AtomicU32>,
 }
+
+impl std::fmt::Debug for Icon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Icon").field("found", &self.found).finish()
+    }
+}
+
+impl PartialEq for Icon {
+    fn eq(&self, other: &Self) -> bool {
+        self.found == other.found
+    }
+}
+
+impl Eq for Icon {}
 
 impl Icon {
     /// Sucht die Varianten von `icon` im Ordner; `None` bei ungültigem Schlüssel oder ohne jede
@@ -63,6 +86,8 @@ impl Icon {
         found[RAW] = file(base.to_string());
         found.iter().any(Option::is_some).then(|| Icon {
             found: found.into(),
+            textures: Default::default(),
+            loads: Default::default(),
         })
     }
 
@@ -75,6 +100,11 @@ impl Icon {
             .find(|i| self.found[*i].is_some())?;
         let max_px = if i == 1 || i == 3 { 512 } else { 256 };
         self.found[i].as_ref().map(|p| (p, max_px))
+    }
+
+    /// Wie oft eine Textur dieses Symbols von der Platte geladen oder geprüft wurde.
+    pub fn loads(&self) -> u32 {
+        self.loads.load(Ordering::Relaxed)
     }
 }
 
@@ -89,7 +119,15 @@ pub fn resolve(icon: &IconRef, dark: bool, pixels_per_point: f32) -> Option<Path
 /// Die Textur des Symbols für Design und Maßstab des Fensters (gemerkt je Datei und Stand).
 pub fn texture(ctx: &egui::Context, icon: &Icon, dark: bool) -> Option<egui::TextureHandle> {
     let (file, max_px) = icon.pick(dark, ctx.pixels_per_point())?;
-    crate::plugin_tree::icon_texture(ctx, file, max_px)
+    let key = (file.clone(), max_px);
+    let mut map = icon.textures.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = map.get(&key) {
+        return hit.clone();
+    }
+    icon.loads.fetch_add(1, Ordering::Relaxed);
+    let tex = crate::plugin_tree::icon_texture(ctx, file, max_px);
+    map.insert(key, tex.clone());
+    tex
 }
 
 /// Das Symbol `key` des laufenden Plug-ins `plugin` (Paketordner aus
@@ -285,6 +323,22 @@ mod tests {
         scale(&ctx, 1.0);
         assert_eq!(size(&ctx, true), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn repeated_texture_calls_never_touch_the_disk() {
+        let dir = tmp_icons(&[]);
+        std::fs::write(dir.join("k.png"), png(2, 2)).unwrap();
+        let k = icon(&dir, "k");
+        let ctx = egui::Context::default();
+        for _ in 0..5 {
+            assert!(texture(&ctx, &k, false).is_some());
+        }
+        assert_eq!(k.loads(), 1);
+        // Auch ohne die Datei bleibt die Textur im Symbol.
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(texture(&ctx, &k, false).is_some());
+        assert_eq!(k.loads(), 1);
     }
 
     #[test]

@@ -201,18 +201,24 @@ pub fn menu_entries(
     ui: &mut egui::Ui,
     ws: &Workspace,
     place: CommandPlace,
-    enabled: bool,
+    locked: Option<&str>,
 ) -> Option<(String, String)> {
     let groups = commands_at(ws, place);
     if groups.is_empty() {
         return None;
     }
     ui.separator();
+    let enabled = locked.is_none();
     let mut chosen = None;
     for g in &groups {
         let mut entry = |ui: &mut egui::Ui, c: &PluginCommand| {
             let icon = icon_of(ws, c);
-            if menu_entry(ui, icon.as_ref(), &c.label, &key_hint(ws, c), enabled).clicked() {
+            let r = menu_entry(ui, icon.as_ref(), &c.label, &key_hint(ws, c), enabled);
+            let r = match locked {
+                Some(why) => r.on_disabled_hover_text(why),
+                None => r,
+            };
+            if r.clicked() {
                 chosen = Some((g.plugin.clone(), c.command.clone()));
                 ui.close();
             }
@@ -220,13 +226,16 @@ pub fn menu_entries(
         if let [only] = g.commands.as_slice() {
             entry(ui, only);
         } else {
-            ui.add_enabled_ui(enabled, |ui| {
+            let r = ui.add_enabled_ui(enabled, |ui| {
                 icons::submenu(ui, g.name.clone(), |ui| {
                     for c in &g.commands {
                         entry(ui, c);
                     }
                 });
             });
+            if let Some(why) = locked {
+                r.response.on_disabled_hover_text(why);
+            }
         }
     }
     chosen
@@ -272,7 +281,7 @@ pub fn toolbar_entries(
     ui: &mut egui::Ui,
     ws: &Workspace,
     place: CommandPlace,
-    enabled: bool,
+    locked: Option<&str>,
     dark: bool,
     seen: &mut Vec<(String, egui::Rect)>,
 ) -> Option<(String, String)> {
@@ -281,6 +290,7 @@ pub fn toolbar_entries(
         return None;
     }
     ui.separator();
+    let enabled = locked.is_none();
     let mut chosen = None;
     for g in &groups {
         for c in &g.commands {
@@ -296,10 +306,12 @@ pub fn toolbar_entries(
             } else {
                 format!("{} ({keys})", c.label)
             };
-            let r = if enabled {
-                r.on_hover_text(tip)
-            } else {
-                r.on_disabled_hover_text(tip)
+            let r = match locked {
+                None => r.on_hover_text(tip),
+                Some(why) => r.on_disabled_hover_text(format!(
+                    "{tip}
+{why}"
+                )),
             };
             if r.clicked() {
                 chosen = Some((g.plugin.clone(), c.command.clone()));

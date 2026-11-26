@@ -85,6 +85,39 @@ fn menu_click(r: &mut Rig, menu: MenuFn, label: &str) -> Vec<String> {
     seen
 }
 
+/// Die Texte, die beim Überfahren des Eintrags `label` erscheinen (Hinweis des gesperrten Eintrags).
+fn menu_hover_texts(r: &mut Rig, menu: MenuFn, label: &str) -> Vec<String> {
+    let mut at = None;
+    for _ in 0..2 {
+        let ws = r.app.ws_mut();
+        let out = r
+            .ctx
+            .run_ui(common::plugin_rig::raw(Vec::new()), |ui| menu(ui, ws));
+        at = common::plugin_rig::texts(&out).rect_of(label);
+        out.drop_without_applying_deltas();
+    }
+    let at = at.unwrap_or_else(|| panic!("Eintrag {label}")).center();
+    let mut seen = Vec::new();
+    for i in 0..8 {
+        let ws = r.app.ws_mut();
+        let events = if i == 0 {
+            vec![Event::PointerMoved(at)]
+        } else {
+            Vec::new()
+        };
+        let mut raw = common::plugin_rig::raw(events);
+        raw.time = Some(f64::from(i) * 0.3);
+        let out = r.ctx.run_ui(raw, |ui| menu(ui, ws));
+        seen = common::plugin_rig::texts(&out)
+            .0
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        out.drop_without_applying_deltas();
+    }
+    seen
+}
+
 fn tasten(r: &mut Rig, at: Pos2, button: PointerButton) -> Vec<String> {
     let b = |pressed| Event::PointerButton {
         pos: at,
@@ -239,9 +272,53 @@ fn open_sketch_locks_placed_entries() {
     // Wie der Aufruf aus dem Menü: ein Plug-in ändert bei offener Skizze das Dokument nicht.
     assert!(menu_disabled(&mut r, app::inspect_menu, "Platz Prüfen"));
     assert!(menu_disabled(&mut r, app::create_menu, "Test-Fälle"));
-    // Mit dem Hauptmenü der Leiste: im Skizzen-Modus gibt es sie nicht (Fußfeld der Skizze).
+    // Der Grund steht beim Überfahren, wie bei den eingebauten Einträgen.
+    let hover = menu_hover_texts(&mut r, app::inspect_menu, "Platz Prüfen");
+    let why = planora_i18n::tr!("plugin-doc-sketch-open");
+    assert!(hover.iter().any(|t| t.contains(&why)), "{hover:?}");
     let m = menu_click(&mut r, app::inspect_menu, "Platz Prüfen");
     assert!(!hat(&m, "befehl platz-pruefen"), "{m:?}");
+}
+
+#[test]
+fn addins_menu_keeps_unplaced_and_unknown_commands() {
+    let mut r = rig();
+    let run = |r: &mut Rig, events: Vec<Event>| {
+        let ws = r.app.ws_mut();
+        // Hohes Fenster: das Untermenü hat über 40 Einträge und rollt sonst.
+        let mut raw = common::plugin_rig::raw(events);
+        raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 4000.0)));
+        let out = r.ctx.run_ui(raw, |ui| {
+            ws.plugins.addins_menu(ui, true);
+        });
+        let shot = common::plugin_rig::texts(&out);
+        out.drop_without_applying_deltas();
+        shot
+    };
+    run(&mut r, Vec::new());
+    let at = run(&mut r, Vec::new())
+        .rect_of("Test-Fälle")
+        .expect("Untermenü")
+        .center();
+    let b = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    run(&mut r, vec![Event::PointerMoved(at)]);
+    run(&mut r, vec![b(true)]);
+    run(&mut r, vec![b(false)]);
+    let mut shot = run(&mut r, Vec::new());
+    for _ in 0..3 {
+        shot = run(&mut r, Vec::new());
+    }
+    let names: Vec<&str> = shot.0.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(names.contains(&"Platz unbekannt"), "{names:?}");
+    assert!(names.contains(&"Kontext"), "{names:?}");
+    // Was an anderen Plätzen steht, gehört nicht in dieses Menü.
+    assert!(shot.rect_of("Platz Erstellen").is_none());
+    assert!(shot.rect_of("Platz Körper").is_none());
 }
 
 #[test]

@@ -4285,6 +4285,7 @@ workarea-switcher-tip = Switch workspace
 workarea-drawing-none = There is no drawing in this document yet.
 plugin-workspace-gone = The workspace "{ $name }" is no longer available; the view is back to "Design".
 plugin-place-needs-model-read = This command needs the “read model” right, which the plug-in does not have.
+plugin-place-not-in-drawing = Not available in a drawing.
 canvas-toolbar-more = More commands
 canvas-detach = Undock
 canvas-window-title = { $name }

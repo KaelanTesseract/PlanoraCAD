@@ -2284,9 +2284,9 @@ pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         ui.close();
     }
     // Befehle der Plug-ins an `menu.insert`, gesperrt wie die Plug-in-Befehle überhaupt.
-    let enabled = crate::plugin_places::lock(ws).is_none();
+    let locked = crate::plugin_places::lock(ws);
     if let Some((plugin, command)) =
-        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuInsert, enabled)
+        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuInsert, locked.as_deref())
     {
         crate::plugin_places::run(ws, &plugin, &command);
     }
@@ -2783,9 +2783,10 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
     // Befehle der Plug-ins an `menu.inspect` (auch die mit `toolbar.inspect`: die Leiste hat
     // keine Gruppe „Prüfen“); in der Zeichnung gesperrt wie „Messen“.
-    let enabled = !drawing && crate::plugin_places::lock(ws).is_none();
+    let locked = crate::plugin_places::lock(ws)
+        .or_else(|| drawing.then(|| tr!("plugin-place-not-in-drawing")));
     if let Some((plugin, command)) =
-        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuInspect, enabled)
+        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuInspect, locked.as_deref())
     {
         crate::plugin_places::run(ws, &plugin, &command);
     }
@@ -2835,9 +2836,9 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         }
     }
     // Befehle der Plug-ins an `menu.create` am Ende des Menüs.
-    let enabled = crate::plugin_places::lock(ws).is_none();
+    let locked = crate::plugin_places::lock(ws);
     if let Some((plugin, command)) =
-        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuCreate, enabled)
+        crate::plugin_places::menu_entries(ui, ws, CommandPlace::MenuCreate, locked.as_deref())
     {
         crate::plugin_places::run(ws, &plugin, &command);
     }

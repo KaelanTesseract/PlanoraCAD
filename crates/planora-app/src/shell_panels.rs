@@ -1190,7 +1190,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     let mut command = None;
     let mut create_sketch = false;
     // Befehle der Plug-ins in der Leiste: gesperrt wie das Feld und bei gesperrtem Dokument.
-    let plugin_enabled = lock.is_none() && crate::plugin_places::lock(&app.ws).is_none();
+    let plugin_lock = lock.clone().or_else(|| crate::plugin_places::lock(&app.ws));
     let mut plugin_pick: Option<(String, String)> = None;
     let mut seen: Vec<(String, egui::Rect)> = Vec::new();
     let mut chips_end = 0.0;
@@ -1284,7 +1284,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                                 ui,
                                 &app.ws,
                                 CommandPlace::ToolbarCreate,
-                                plugin_enabled,
+                                plugin_lock.as_deref(),
                                 dark,
                                 &mut seen,
                             );
@@ -1316,7 +1316,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                         ui,
                         &app.ws,
                         CommandPlace::ToolbarModify,
-                        plugin_enabled,
+                        plugin_lock.as_deref(),
                         dark,
                         &mut seen,
                     );

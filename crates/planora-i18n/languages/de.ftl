@@ -4269,6 +4269,7 @@ workarea-switcher-tip = Arbeitsbereich wechseln
 workarea-drawing-none = Es gibt noch keine Zeichnung in diesem Dokument.
 plugin-workspace-gone = Der Arbeitsbereich „{ $name }“ steht nicht mehr zur Verfügung; die Ansicht ist wieder „Konstruktion“.
 plugin-place-needs-model-read = Dieser Befehl braucht das Recht „Modell lesen“, das dem Plug-in fehlt.
+plugin-place-not-in-drawing = Nicht in der Zeichnung verfügbar.
 canvas-toolbar-more = Weitere Befehle
 canvas-detach = Abdocken
 canvas-window-title = { $name }
