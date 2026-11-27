@@ -40,7 +40,9 @@ bytemuck = { version = "1", features = ["derive"] }
 proptest = "1"
 # Die in egui eingebauten Standardschriften (OFL/Ubuntu-Lizenz) sind abgeschaltet;
 # stattdessen wird Roboto (Apache-2.0) mitgeliefert, siehe crates/planora-app/assets/fonts.
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "links", "wayland", "web_screen_reader", "wgpu", "x11"] }
+# "clipboard" bindet die Zwischenablage des Systems an (arboard); ohne das Feature kennt egui
+# nur eine interne Zwischenablage, Kopieren und Einfügen mit anderen Programmen geht dann nicht.
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "links", "wayland", "web_screen_reader", "wgpu", "x11"] }
 egui = { version = "0.37", default-features = false }
 egui-wgpu = "0.37"
 # eframe aktiviert die Standardfunktionen von winit nur über sein Feature "default";
