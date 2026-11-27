@@ -5,11 +5,10 @@
 //! hier nur in den Verlauf; [`StatusLog::current`] zeigt die Einträge aus `ui.status`. Bei beiden
 //! gewinnt die jüngste Meldung: nach einer `ui.message` ist kein Statuseintrag mehr aktuell.
 
-use crate::drawing_state::WorkArea;
 use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
-use planora_plugin_host::runtime::{CommandContext, Level, StatusLevel};
+use planora_plugin_host::runtime::{Level, StatusLevel};
 use std::collections::VecDeque;
 
 /// So viele Meldungen behält der Verlauf (aller Plug-ins zusammen).
@@ -245,24 +244,14 @@ pub fn history_ui(
     chosen
 }
 
-/// Der Knopf einer Meldung: führt den Befehl des Plug-ins aus, mit dem Arbeitsbereich des Tabs,
-/// wenn er diesem Plug-in gehört (ein Befehl, ein Schritt). Ist das Dokument gesperrt, geschieht
-/// nichts (der Knopf ist dann gedämpft).
+/// Der Knopf einer Meldung: führt den Befehl des Plug-ins aus, wie die Menüs mit dem bei der
+/// Anmeldung genannten Arbeitsbereich des Befehls und ohne Ziel (ein Befehl, ein Schritt). Ist
+/// das Dokument gesperrt, geschieht nichts (der Knopf ist dann gedämpft).
 pub fn run_button(ws: &mut Workspace, plugin: &str, command: &str) {
     if crate::plugin_places::lock(ws).is_some() {
         return;
     }
-    let workspace = match ws.active_tab().state.drawing_ui.area {
-        WorkArea::Plugin(w) => crate::canvas::registry::name(w)
-            .filter(|(p, _)| p == plugin)
-            .map(|(_, id)| id),
-        _ => None,
-    };
-    let ctx = CommandContext {
-        workspace,
-        target: None,
-    };
-    crate::plugin_document::run_command_in(ws, plugin, command, ctx);
+    crate::plugin_places::run(ws, plugin, command);
 }
 
 #[cfg(test)]

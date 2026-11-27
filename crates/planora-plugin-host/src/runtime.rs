@@ -2233,8 +2233,7 @@ impl Instance {
     }
 
     // Neu in 0.4. 0.2 und 0.3 bekommen nichts Neues: ohne Aufruf des Plug-ins `Ok` bzw. leer
-    // (`run_command_in` führt dort `run-command` aus). Bei 0.4 sind einige bis zur Umsetzung in
-    // ihrer Task Platzhalter.
+    // (`run_command_in` führt dort `run-command` aus).
 
     /// Führt einen Befehl mit Arbeitsbereich und Ziel aus (Frist: Befehl). Bei 0.2 und 0.3 über
     /// `run-command(id)` ohne den Kontext.
@@ -2312,6 +2311,9 @@ impl Instance {
     /// Meldet eine geänderte Umgebung (Design, Einheit, Dezimalzeichen, Sprache; Frist:
     /// Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
     pub fn on_environment(&mut self, e: &Environment) -> Result<(), PluginError> {
+        // Die Sprache gilt ab jetzt auch für `i18n.text`, `ui.status` und `ui.progress`, bei
+        // jeder Fassung (0.2 und 0.3 bekommen nur diese Sprache, keinen Aufruf).
+        self.store.data_mut().language = e.language.clone();
         if !matches!(self.welt, Welt::V4(_)) {
             return Ok(());
         }

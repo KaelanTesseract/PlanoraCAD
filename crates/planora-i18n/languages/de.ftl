@@ -4045,6 +4045,7 @@ plugin-command-string-too-long = Ein Text eines Befehls ist zu lang (höchstens 
 plugin-too-many-places = Ein Befehl nennt zu viele Plätze oder einen zu langen Platz (höchstens { $max } Plätze).
 plugin-settings-invalid = Der Einstellungsdialog des Plug-ins ist ungültig: höchstens { $max } Felder, Kennungen höchstens { $len } Bytes, keine Vorschau und kein „Im Modell wählen“.
 plugin-settings-too-large = Die Einstellungen sind zu groß (höchstens { $count } Werte, je Wert { $value } Bytes, zusammen { $total } Bytes).
+plugin-hidden-place-mixed = Ein Befehl nennt den Platz „hidden“ zusammen mit einem anderen Platz; „hidden“ muss allein stehen.
 plugin-unknown-place = Der Befehl { $command } nennt den unbekannten Platz { $place }; er steht im Menü „Zusatzmodule“.
 plugin-too-many-workspaces = Das Plug-in meldet zu viele Arbeitsbereiche an (höchstens { $max }).
 plugin-workspace-invalid = Arbeitsbereich „{ $id }“ ist ungültig: { $reason }

@@ -489,7 +489,9 @@ pub fn source_entry_keys(
     if let IconSource::Font(icon) = source {
         return theme::entry(ui, enabled, with_keys(button(icon, label.to_owned())));
     }
-    let id = egui::IdSalt::new(("planora-icon", label));
+    // Die Stelle im Ui gehört in den Salt: zwei Einträge mit gleicher Beschriftung (etwa zweimal
+    // „Löschen“ aus verschiedenen Plug-ins) sollen sich nicht dieselbe Kennung teilen.
+    let id = egui::IdSalt::new(("planora-icon", label, ui.next_auto_id()));
     // Gesperrt zeichnet der Maler blass, auch das Symbol.
     ui.add_enabled(enabled, |ui: &mut egui::Ui| {
         let result = with_keys(egui::Button::new((

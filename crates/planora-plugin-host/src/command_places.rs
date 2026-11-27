@@ -3,7 +3,10 @@
 //! Das Plug-in nennt die Plätze als Zeichenketten; das Programm liest sie hier. Ohne Angabe
 //! (und bei 0.2/0.3-Plug-ins) steht ein Befehl im Menü „Zusatzmodule“ (`menu.addins`). Ein
 //! unbekannter Platz ist kein Fehler: er wird im Protokoll genannt und der Befehl steht
-//! zusätzlich im Menü „Zusatzmodule“, damit er erreichbar bleibt.
+//! zusätzlich im Menü „Zusatzmodule“, damit er erreichbar bleibt. Der Platz `hidden` blendet einen
+//! Befehl nirgends ein (weder Menü noch Tastenbelegung): er ist nur über Kontextmenü, Statusknopf
+//! und `run-command-in` erreichbar, wie in Fusion ein Befehl ohne Control. `hidden` zusammen mit
+//! einem anderen Platz weist die Anmeldung ab.
 
 /// Ein Platz, an dem das Programm einen Plug-in-Befehl einblenden kann.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -24,11 +27,13 @@ pub enum CommandPlace {
     ToolbarInspect,
     /// Kontextmenü eines Körpers im Baum.
     TreeBody,
+    /// Nirgends sichtbar (auch nicht in der Tastenbelegung).
+    Hidden,
 }
 
 impl CommandPlace {
     /// Alle Plätze in fester Reihenfolge.
-    pub const ALL: [CommandPlace; 8] = [
+    pub const ALL: [CommandPlace; 9] = [
         CommandPlace::MenuCreate,
         CommandPlace::MenuInsert,
         CommandPlace::MenuInspect,
@@ -37,6 +42,7 @@ impl CommandPlace {
         CommandPlace::ToolbarModify,
         CommandPlace::ToolbarInspect,
         CommandPlace::TreeBody,
+        CommandPlace::Hidden,
     ];
 
     /// Liest einen Platz aus seiner Kennung (`"menu.create"`, …, `"tree.body"`).
@@ -55,6 +61,7 @@ impl CommandPlace {
             CommandPlace::ToolbarModify => "toolbar.modify",
             CommandPlace::ToolbarInspect => "toolbar.inspect",
             CommandPlace::TreeBody => "tree.body",
+            CommandPlace::Hidden => "hidden",
         }
     }
 }
@@ -114,6 +121,11 @@ mod tests {
         assert_eq!(
             resolve_places(&s(&["menu.addins", "x", "x"])),
             (vec![CommandPlace::MenuAddins], vec!["x".into()])
+        );
+        // `hidden` ist ein bekannter Platz: kein Rückfall auf `menu.addins`.
+        assert_eq!(
+            resolve_places(&s(&["hidden"])),
+            (vec![CommandPlace::Hidden], vec![])
         );
         for p in CommandPlace::ALL {
             assert_eq!(CommandPlace::parse(p.id()), Some(p));

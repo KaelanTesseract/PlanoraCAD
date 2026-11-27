@@ -21,6 +21,16 @@ fn nacheinander() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Setzt die globale Maßeinheit beim Verlassen des Tests (auch bei einer fehlgeschlagenen
+/// Prüfung) auf Millimeter zurück, damit sie kein anderer Test geerbt bekommt.
+struct EinheitZurueck;
+
+impl Drop for EinheitZurueck {
+    fn drop(&mut self) {
+        planora_i18n::set_global_unit(DisplayUnit::Millimeter);
+    }
+}
+
 /// Die Meldungen der Plug-ins in der Statuszeile des aktiven Tabs, über einige Bilder.
 fn meldungen(r: &mut Rig) -> Vec<String> {
     let mut seen: Vec<String> = r
@@ -161,6 +171,7 @@ fn settings_survive_write_states() {
 #[test]
 fn unit_change_sends_no_on_settings() {
     let _g = nacheinander();
+    let _einheit = EinheitZurueck;
     let mut r = gitter_10_mit_ok("einst-einheit");
     leeren(&mut r);
     r.ws_mut().set_length_unit(DisplayUnit::Zoll);

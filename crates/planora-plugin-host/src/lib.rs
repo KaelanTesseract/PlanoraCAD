@@ -43,7 +43,7 @@ use runtime::{
     PluginError, Profile, Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent,
     TreeNode, Workspace,
 };
-use services::{check_rel_path, check_size, check_tree, unavailable};
+use services::{check_rel_path, check_size, check_tree, clip_tooltips, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -363,6 +363,13 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
             "plugin-too-many-places",
             max = MAX_PLACES.to_string()
         )));
+    }
+    // `hidden` steht für sich allein: sonst widerspräche er den anderen Plätzen.
+    if r.commands
+        .iter()
+        .any(|c| c.places.iter().any(|p| p == "hidden") && c.places.iter().any(|p| p != "hidden"))
+    {
+        return Err(PluginError::Load(tr!("plugin-hidden-place-mixed")));
     }
     let commands_long = r.commands.iter().any(|c| {
         [
@@ -1492,7 +1499,6 @@ pub struct PluginHost {
     base: BTreeMap<String, PluginState>,
     outbox: Vec<HostEvent>,
     next_generation: u64,
-    language: String,
     /// Design, Einheit, Dezimalzeichen und Sprache für `host-info` und `on-environment`.
     environment: runtime::Environment,
     /// Die Umgebung hat sich seit der letzten Zustellung geändert.
@@ -1520,7 +1526,6 @@ impl PluginHost {
             base: BTreeMap::new(),
             outbox: Vec::new(),
             next_generation: 1,
-            language: "en".to_string(),
             environment: runtime::Environment {
                 theme: runtime::Theme::Light,
                 unit: runtime::LengthUnit::Mm,
@@ -1606,17 +1611,18 @@ impl PluginHost {
         &self.entries
     }
 
-    /// Die Sprache für Beschriftungen und `host-info` (gilt für später gestartete Instanzen).
+    /// Setzt nur die Sprache der gemerkten Umgebung, ohne `on-environment` auszulösen (Start des
+    /// Programms und Tests). Im laufenden Betrieb gilt [`set_environment`](Self::set_environment):
+    /// nur das erreicht auch laufende Plug-ins.
     pub fn set_language(&mut self, language: &str) {
-        self.language = language.to_string();
+        self.environment.language = language.to_string();
     }
 
     /// Merkt Design, Längeneinheit, Dezimalzeichen und Sprache: für `host-info` später gestarteter
-    /// Instanzen und für [`deliver_environment`](Self::deliver_environment). Gilt auch für die
-    /// Beschriftungen ([`set_language`](Self::set_language)). Mehrere Änderungen vor der
-    /// Zustellung (etwa in einem Bild) werden eine.
+    /// Instanzen und für [`deliver_environment`](Self::deliver_environment). Die Sprache gilt auch
+    /// für die Beschriftungen und, nach der Zustellung, für `i18n`/`ui.status` laufender
+    /// Instanzen. Mehrere Änderungen vor der Zustellung (etwa in einem Bild) werden eine.
     pub fn set_environment(&mut self, e: runtime::Environment) {
-        self.language = e.language.clone();
         if self.environment != e {
             self.environment = e;
             self.environment_changed = true;
@@ -2004,7 +2010,7 @@ impl PluginHost {
         let Some(i) = self.running(id) else {
             return Err(PluginError::Load(tr!("plugin-not-running")));
         };
-        let nodes = self.invoke(i, Mode::Read, |inst| inst.tree())?;
+        let mut nodes = self.invoke(i, Mode::Read, |inst| inst.tree())?;
         if let Err(text) = check_tree(&nodes) {
             self.outbox.push(HostEvent::Log {
                 plugin: id.to_string(),
@@ -2013,6 +2019,7 @@ impl PluginHost {
             });
             return Err(PluginError::Plugin(text));
         }
+        clip_tooltips(&mut nodes);
         Ok(nodes)
     }
 
@@ -2067,12 +2074,19 @@ impl PluginHost {
             CanvasMode::Write => Mode::Write,
             CanvasMode::ReadOnly => Mode::Read,
         };
-        // Aktivieren und Deaktivieren eines Arbeitsbereichs löst nicht der Nutzer mit einem Befehl
-        // aus, sondern das Programm beim Wechseln: kein Schreiben in die Zwischenablage.
+        // Nur eine Handlung des Nutzers (Klick, Taste, Esc, Kontextmenü, Ziehen beendet) erlaubt
+        // das Schreiben in die Zwischenablage. Bewegung, Ansicht, Auswahl, Werkzeugende und
+        // Aktivieren/Deaktivieren kommen ohne Handlung (oder vom Programm): ins Dokument
+        // schreiben bleibt dort erlaubt, in die Zwischenablage nicht.
         let user = mode == Mode::Write
-            && !matches!(
+            && matches!(
                 e,
-                CanvasEvent::WorkspaceActivated | CanvasEvent::WorkspaceDeactivated
+                CanvasEvent::PointerDown(_)
+                    | CanvasEvent::PointerUp(_)
+                    | CanvasEvent::Key(_)
+                    | CanvasEvent::Escape
+                    | CanvasEvent::Context(_)
+                    | CanvasEvent::DragFinished(_)
             );
         let mut dauer = None;
         let r = self.invoke_with(i, mode, user, |inst| {
@@ -2117,7 +2131,7 @@ impl PluginHost {
         workspace: &str,
     ) -> Result<Vec<TreeNode>, PluginError> {
         let i = self.workspace_target(plugin, workspace)?;
-        let nodes = self.invoke(i, Mode::Read, |inst| inst.workspace_tree(workspace))?;
+        let mut nodes = self.invoke(i, Mode::Read, |inst| inst.workspace_tree(workspace))?;
         if let Err(text) = check_tree(&nodes) {
             self.outbox.push(HostEvent::Log {
                 plugin: plugin.to_string(),
@@ -2126,6 +2140,7 @@ impl PluginHost {
             });
             return Err(PluginError::Plugin(text));
         }
+        clip_tooltips(&mut nodes);
         Ok(nodes)
     }
 
@@ -2494,7 +2509,7 @@ impl PluginHost {
             for c in &s.commands {
                 let label = s.texts.as_ref().map_or_else(
                     || c.label_key.clone(),
-                    |t| t.text(&self.language, &c.label_key, &[]),
+                    |t| t.text(&self.environment.language, &c.label_key, &[]),
                 );
                 out.push(PluginCommand {
                     full_id: format!("{}.{}", e.id, c.id),
@@ -2522,9 +2537,10 @@ impl PluginHost {
         for i in order {
             let (e, s) = (&self.entries[i], &self.slots[i]);
             let label = |key: &str| {
-                s.texts
-                    .as_ref()
-                    .map_or_else(|| key.to_string(), |t| t.text(&self.language, key, &[]))
+                s.texts.as_ref().map_or_else(
+                    || key.to_string(),
+                    |t| t.text(&self.environment.language, key, &[]),
+                )
             };
             for w in &s.workspaces {
                 out.push(PluginWorkspace {
@@ -2657,7 +2673,7 @@ impl PluginHost {
         let info = HostInfo {
             api_version: planora_plugin_api::API_VERSION.to_string(),
             program_version: env!("CARGO_PKG_VERSION").to_string(),
-            language: self.language.clone(),
+            language: self.environment.language.clone(),
             theme: self.environment.theme,
             unit: self.environment.unit,
             decimal: self.environment.decimal.clone(),
@@ -3501,6 +3517,27 @@ mod grenzen {
             check_registration(&mit(lang)),
             Err(PluginError::Load(_))
         ));
+    }
+
+    /// `hidden` steht allein; mit einem weiteren Platz weist die Anmeldung ab.
+    #[test]
+    fn hidden_place_must_stand_alone() {
+        let mit = |places: &[&str]| {
+            let mut c = befehl("a");
+            c.places = places.iter().map(|p| (*p).to_string()).collect();
+            Registration {
+                commands: vec![c],
+                workspaces: Vec::new(),
+                settings: None,
+            }
+        };
+        assert!(check_registration(&mit(&["hidden"])).is_ok());
+        for gemischt in [&["hidden", "menu.create"][..], &["menu.nirgends", "hidden"]] {
+            let Err(PluginError::Load(text)) = check_registration(&mit(gemischt)) else {
+                panic!("{gemischt:?} muss abgewiesen werden");
+            };
+            assert!(text.contains("hidden"), "{text}");
+        }
     }
 
     fn gruppe(id: &str, buttons: &[&str]) -> crate::runtime::ToolbarGroup {

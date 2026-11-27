@@ -841,6 +841,33 @@ fn hallo_still_0_2() {
     }
 }
 
+/// Die Hilfsbefehle (Kontextmenü, Statusknopf) tragen den Platz `hidden`: sie stehen unter
+/// keinem Platz und nicht in der Tastenbelegung.
+#[test]
+fn helper_commands_are_hidden() {
+    let ctx = egui::Context::default();
+    let ws = arbeitsbereich("hilfsbefehle", &ctx);
+    let cmds = ws.plugins.host.commands();
+    let hilfs: Vec<_> = cmds
+        .iter()
+        .filter(|c| c.command.starts_with("rueckgaengig-") || c.command.starts_with("ebene-"))
+        .collect();
+    assert!(!hilfs.is_empty());
+    assert!(
+        hilfs.iter().all(|c| c.places == [CommandPlace::Hidden]),
+        "{:?}",
+        hilfs
+            .iter()
+            .map(|c| (&c.command, &c.places))
+            .collect::<Vec<_>>()
+    );
+    // Die Befehle der Leiste bleiben sichtbar.
+    assert!(
+        cmds.iter()
+            .any(|c| c.command == "linie-a" && c.places == [CommandPlace::MenuAddins])
+    );
+}
+
 /// Das gezeigte Rechteck „löschen“ wie im Kontextmenü gewählt.
 fn loeschen_per_menue(ws: &mut Workspace, id: u64) {
     let w = aktiv(ws);

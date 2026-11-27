@@ -167,6 +167,18 @@ pub fn check_rel_path(rel: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Kürzt die Tooltips der Knoten auf [`crate::MAX_TOOLTIP`] Bytes (wie den der Fläche; ein langer
+/// Tooltip ist kein Fehler).
+pub(crate) fn clip_tooltips(nodes: &mut [TreeNode]) {
+    for n in nodes {
+        if let Some(t) = &mut n.tooltip
+            && t.len() > crate::MAX_TOOLTIP
+        {
+            *t = crate::raw::clip_to(t, crate::MAX_TOOLTIP);
+        }
+    }
+}
+
 /// Prüft den Baum eines Plug-ins: höchstens [`MAX_TREE_NODES`] Knoten und [`MAX_TREE_DEPTH`]
 /// Ebenen, Texte höchstens [`MAX_TREE_STRING`] Bytes, höchstens [`MAX_TREE_COMMANDS`] Befehle je
 /// Knoten, Kennungen nicht leer und eindeutig, `parent` nennt einen früheren Knoten. Die
@@ -194,16 +206,6 @@ pub(crate) fn check_tree(nodes: &[TreeNode]) -> Result<(), String> {
             return Err(tr!(
                 "plugin-tree-string-too-long",
                 max = MAX_TREE_STRING.to_string()
-            ));
-        }
-        // Der Tooltip darf länger sein als die übrigen Texte (wie Meldungen: `MAX_TEXT`).
-        if n.tooltip
-            .as_ref()
-            .is_some_and(|t| t.len() > crate::MAX_TEXT)
-        {
-            return Err(tr!(
-                "plugin-tree-string-too-long",
-                max = crate::MAX_TEXT.to_string()
             ));
         }
         if n.commands.len() > MAX_TREE_COMMANDS {
@@ -264,12 +266,15 @@ mod tests {
         let mut befehle = knoten("a", None);
         befehle.commands = vec!["c".into(); MAX_TREE_COMMANDS + 1];
         assert!(check_tree(&[befehle]).is_err());
-        // Der Tooltip darf bis MAX_TEXT lang sein, länger nicht.
-        let mut tip = knoten("a", None);
-        tip.tooltip = Some("x".repeat(crate::MAX_TEXT));
-        assert!(check_tree(&[tip.clone()]).is_ok());
-        tip.tooltip = Some("x".repeat(crate::MAX_TEXT + 1));
-        assert!(check_tree(&[tip]).is_err());
+        // Ein langer Tooltip ist kein Fehler, er wird auf MAX_TOOLTIP gekürzt.
+        let mut tip = vec![knoten("a", None)];
+        tip[0].tooltip = Some("x".repeat(crate::MAX_TEXT + 1));
+        assert!(check_tree(&tip).is_ok());
+        clip_tooltips(&mut tip);
+        assert!(tip[0].tooltip.as_ref().unwrap().len() <= crate::MAX_TOOLTIP);
+        tip[0].tooltip = Some("kurz".into());
+        clip_tooltips(&mut tip);
+        assert_eq!(tip[0].tooltip.as_deref(), Some("kurz"));
         // Tiefe 32 geht, 33 nicht.
         let mut kette = vec![knoten("0", None)];
         for i in 1..MAX_TREE_DEPTH {

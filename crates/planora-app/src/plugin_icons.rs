@@ -21,10 +21,13 @@ pub struct IconRef {
 }
 
 /// Der Schlüssel ohne `.png`-Endung, wenn er gültig ist: nicht leer, höchstens 256 Bytes und
-/// ohne `/`, `\`, `:` oder `.` (so verlässt er den Ordner nicht; auch `.` und `..` fallen weg).
+/// ohne `/`, `\`, `:` oder `.` (so verlässt er den Ordner nicht; auch `.` und `..` fallen weg) und
+/// ohne die Endung `-dark` oder `@2x` (das wären Varianten eines anderen Symbols).
 fn base_key(key: &str) -> Option<&str> {
     let base = key.strip_suffix(".png").unwrap_or(key);
-    let ok = !base.is_empty() && base.len() <= 256 && !base.contains(['/', '\\', ':', '.']);
+    let variant = base.ends_with("-dark") || base.ends_with("@2x");
+    let ok =
+        !base.is_empty() && base.len() <= 256 && !base.contains(['/', '\\', ':', '.']) && !variant;
     ok.then_some(base)
 }
 
@@ -228,7 +231,19 @@ mod tests {
             ),
             Some(dir.join("stern-dark.png"))
         );
-        for bad in ["../x", "a/b", r"a\b", "c:", ".", "..", "", ".png"] {
+        for bad in [
+            "../x",
+            "a/b",
+            r"a\b",
+            "c:",
+            ".",
+            "..",
+            "",
+            ".png",
+            "x-dark",
+            "x@2x.png",
+            "x-dark@2x",
+        ] {
             let bad = IconRef {
                 key: bad.into(),
                 ..r.clone()

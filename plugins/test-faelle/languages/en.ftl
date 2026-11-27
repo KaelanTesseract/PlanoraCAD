@@ -87,6 +87,7 @@ platz-erstellen-2-befehl = Place Create 2
 platz-koerper-befehl = Place Body
 platz-pruefen-befehl = Place Inspect
 platz-unbekannt-befehl = Place unknown
+platz-versteckt-befehl = Place hidden
 tooltip-neu-befehl = New tooltip
 baum-tooltip-befehl = Tree with tooltip
 status-knopf-befehl = Status with button

@@ -1,6 +1,7 @@
 //! Plug-ins Etappe 4, Task 10: Zwischenablage. Strg+V, Strg+C und Strg+X erreichen das Plug-in
-//! der Fläche mit dem Tastaturfokus (`on-paste`, `on-copy`, `on-cut`) oder den vordersten
-//! Plug-in-Dialog ohne Textfeld im Fokus; das Plug-in schreibt mit `clipboard.write-text` in die
+//! der Fläche mit dem Tastaturfokus (`on-paste`, `on-copy`, `on-cut`) oder den zuletzt
+//! angeklickten Plug-in-Dialog (solange seither nicht außerhalb geklickt wurde) ohne Textfeld im
+//! Fokus; das Plug-in schreibt mit `clipboard.write-text` in die
 //! Zwischenablage des Systems (`ctx.copy_text`). Das Test-Plug-in `test-faelle` meldet „eingefuegt
 //! <art> <id> <text>“ und schreibt bei `on-copy` „kopiert“. Konfiguration und Projektordner liegen
 //! in Temp (nie in AppData).

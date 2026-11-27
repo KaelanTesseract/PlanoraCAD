@@ -1809,6 +1809,26 @@ fn meldungen_mit(ev: &[HostEvent], anfang: &str) -> Vec<String> {
         .collect()
 }
 
+/// Ein Sprachwechsel erreicht auch ein laufendes Plug-in: `i18n.text` liefert danach die neue
+/// Sprache.
+#[test]
+fn language_change_reaches_running_plugin() {
+    let (mut h, _p) = gestartet("umgebung-sprache", &["test-faelle"]);
+    h.poll();
+    h.set_environment(umgebung(Theme::Light, LengthUnit::Mm, "de"));
+    assert!(h.deliver_environment());
+    assert_eq!(
+        meldungen_mit(&h.poll(), "sprachtext"),
+        ["sprachtext Umgebung zeigen"]
+    );
+    h.set_environment(umgebung(Theme::Light, LengthUnit::Mm, "en"));
+    assert!(h.deliver_environment());
+    assert_eq!(
+        meldungen_mit(&h.poll(), "sprachtext"),
+        ["sprachtext umgebung-befehl"]
+    );
+}
+
 /// Mehrere Änderungen vor der Zustellung werden eine Meldung mit dem letzten Stand.
 #[test]
 fn environment_once_per_frame() {

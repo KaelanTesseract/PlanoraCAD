@@ -19,7 +19,7 @@
 //! Knopf „Rückgängig“; Kopieren schreibt die Auswahl als Text, Einfügen legt Elemente aus Text an;
 //! bei einer neuen Umgebung (Einheit, Design, Sprache) holt das Plug-in seine Beschriftungen neu.
 //!
-//! Die Daten stehen im Abschnitt des Dokuments (Schema 1, eigene kleine Bytes); Ebenen, Auswahl
+//! Die Daten stehen im Abschnitt des Dokuments (Schema 2, eigene kleine Bytes); Ebenen, Auswahl
 //! und Ansicht nicht. Nach `on-document` und `workspace-activated` zeichnet das Plug-in neu. Der
 //! Baum eines Arbeitsbereichs zeigt die Ebenen „Rahmen“ und „Linien“ mit Auge und darunter je
 //! Element einen Knoten.
@@ -67,6 +67,9 @@ const BEFEHLE: [(&str, Option<&str>); 8] = [
     ("ebene-rahmen", None),
     ("ebene-linien", None),
 ];
+
+/// Die Befehle nur für Kontextmenü und Statusknopf: sie stehen an keinem Platz.
+const HILFSBEFEHLE: [&str; 3] = ["rueckgaengig", "ebene-rahmen", "ebene-linien"];
 
 /// Die Gitterweite in mm, wenn keine Einstellung gespeichert ist (der Wert der Fläche bisher).
 const GITTER_VORGABE: f64 = 1.0;
@@ -900,9 +903,12 @@ impl Guest for Flaeche {
                     shortcut: taste.map(Into::into),
                     workspace: Some((*ws).into()),
                     // „Rechteck“ steht zusätzlich im Menü „Erstellen“ (und bleibt in der Leiste des
-                    // Arbeitsbereichs); die anderen wie bisher unter „Zusatzmodule“.
+                    // Arbeitsbereichs); die Hilfsbefehle für Kontextmenü und Statusknopf sind
+                    // nirgends sichtbar (`hidden`); die anderen wie bisher unter „Zusatzmodule“.
                     places: if name == "rechteck" {
                         vec!["menu.create".into()]
+                    } else if HILFSBEFEHLE.contains(&name) {
+                        vec!["hidden".into()]
                     } else {
                         Vec::new()
                     },

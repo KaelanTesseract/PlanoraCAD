@@ -628,6 +628,8 @@ impl Plugins {
                 .retain(|r| r.plugin != plugin || r.generation >= generation);
             // Griffe und ein Ordner „Nur diesmal“ gehörten der alten Instanz.
             self.document.files.forget_instance(plugin);
+            // Die Antworten der alten Instanz auf `tooltip` gelten nicht mehr.
+            self.document.canvas.forget_plugin_tooltips(plugin);
         }
     }
 
@@ -639,6 +641,7 @@ impl Plugins {
         self.net_jobs.retain(|(p, ..)| p != plugin);
         self.file_requests.retain(|r| r.plugin != plugin);
         self.document.files.forget_instance(plugin);
+        self.document.canvas.forget_plugin_tooltips(plugin);
         self.status.plugin_stopped(plugin);
     }
 
@@ -1604,11 +1607,13 @@ impl Plugins {
     ///
     /// Der Aufruf selbst gehört dem Aufrufer (`plugin_document::run_command_in`: ein Befehl, ein
     /// Rückgängig-Schritt): geliefert wird die Wahl als (Plug-in, Befehl, angemeldeter
-    /// Arbeitsbereich des Befehls).
+    /// Arbeitsbereich des Befehls). `locked` ist der Grund einer Sperre des Dokuments (wie bei den
+    /// Befehlen an den anderen Plätzen: die Einträge sind dann gedämpft).
     pub fn addins_menu(
         &mut self,
         ui: &mut egui::Ui,
         manage: bool,
+        locked: Option<&str>,
     ) -> (MenuRequest, Option<(String, String, Option<String>)>) {
         let mut request = MenuRequest::None;
         let addins = egui::Button::new(tr!("menu-file-addins-manage"));
@@ -1639,7 +1644,12 @@ impl Plugins {
         let mut run = None;
         for ((name, plugin), commands) in &groups {
             let mut entry = |ui: &mut egui::Ui, (command, label, workspace): &AddinCommand| {
-                if theme::entry(ui, true, egui::Button::new(label)).clicked() {
+                let r = theme::entry(ui, locked.is_none(), egui::Button::new(label));
+                let r = match locked {
+                    Some(why) => r.on_disabled_hover_text(why),
+                    None => r,
+                };
+                if r.clicked() {
                     run = Some((plugin.clone(), command.clone(), workspace.clone()));
                     ui.close();
                 }
@@ -1647,11 +1657,16 @@ impl Plugins {
             if let [only] = commands.as_slice() {
                 entry(ui, only);
             } else {
-                crate::icons::submenu(ui, name.clone(), |ui| {
-                    for c in commands {
-                        entry(ui, c);
-                    }
+                let r = ui.add_enabled_ui(locked.is_none(), |ui| {
+                    crate::icons::submenu(ui, name.clone(), |ui| {
+                        for c in commands {
+                            entry(ui, c);
+                        }
+                    });
                 });
+                if let Some(why) = locked {
+                    r.response.on_disabled_hover_text(why);
+                }
             }
         }
         (request, run)
@@ -1855,6 +1870,8 @@ pub fn sync_keys(ws: &mut Workspace) {
         .host
         .commands()
         .into_iter()
+        // Ein Befehl am Platz `hidden` steht auch nicht in der Tastenbelegung.
+        .filter(|c| !c.places.contains(&CommandPlace::Hidden))
         .map(|c| {
             let scope = c.workspace.map(|w| format!("{}/{w}", c.plugin));
             (c.full_id, c.shortcut, scope)

@@ -91,6 +91,7 @@ Kleinere Plug-ins (eigene und fremde) sollen sich bedienen lassen wie eingebaute
 - **Einstellungen und Einheit:** Werte werden in mm/Grad gespeichert, der Dialog zeigt die Anzeigeeinheit; ein Einheitenwechsel ändert keine Werte und löst kein `on-settings` aus.
 - **Tooltip-Zwischenspeicher:** wird auch bei `on-environment` (Sprache, Einheit, Design) geleert.
 - **Plätze:** `menu.create`, `menu.insert`, `menu.inspect` sind die vorhandenen Menüs Erstellen, Einfügen, Prüfen; `toolbar.*` die vorhandenen Gruppen der Modell-Werkzeugleiste. Fehlt eine Gruppe in der Leiste, fällt der Platz auf das gleichnamige Menü zurück. Ohne Plug-in-Befehle entsteht nirgends ein neuer Eintrag oder eine Trennlinie (Test: Menü und Leiste ohne Plug-ins unverändert).
+- **Platz `hidden`:** Ein Befehl mit `places = ["hidden"]` erscheint nirgends (weder Menü noch Tastenbelegung) und ist nur über Kontextmenü, Statusknopf und `run-command-in` erreichbar, wie in Fusion ein Befehl ohne Control. `hidden` zusammen mit einem anderen Platz weist die Anmeldung ab. Ältere Hosts gibt es für 0.4 nicht, 0.4 ist noch nicht ausgeliefert.
 - **Konfiguration:** `settings` ist ein zusätzliches Feld in `config.json`, kein neues Dokumentformat. Der bekannte Punkt „`config.json` verliert unbekannte Felder“ (offene-punkte) darf die Plug-in-Einstellungen nicht treffen: Test, dass sie ein Schreiben durch eine ältere Feldliste überstehen, soweit der Code das zulässt; sonst Vermerk.
 
 ## Beispiel und Tests

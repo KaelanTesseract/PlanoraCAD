@@ -289,7 +289,7 @@ fn addins_menu_keeps_unplaced_and_unknown_commands() {
         let mut raw = common::plugin_rig::raw(events);
         raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 4000.0)));
         let out = r.ctx.run_ui(raw, |ui| {
-            ws.plugins.addins_menu(ui, true);
+            ws.plugins.addins_menu(ui, true, None);
         });
         let shot = common::plugin_rig::texts(&out);
         out.drop_without_applying_deltas();
@@ -319,6 +319,52 @@ fn addins_menu_keeps_unplaced_and_unknown_commands() {
     // Was an anderen Plätzen steht, gehört nicht in dieses Menü.
     assert!(shot.rect_of("Platz Erstellen").is_none());
     assert!(shot.rect_of("Platz Körper").is_none());
+    // Auch ein versteckter Befehl nicht.
+    assert!(shot.rect_of("Platz versteckt").is_none(), "{names:?}");
+}
+
+/// Der Platz `hidden`: der Befehl steht in keinem Menü und nicht in der Tastenbelegung, ist aber
+/// über `run_command_in` (Kontextmenü, Statusknopf) ausführbar.
+#[test]
+fn hidden_command_is_nowhere_but_runs() {
+    let mut r = rig();
+    r.settle();
+    for menu in [
+        app::inspect_menu as MenuFn,
+        app::create_menu,
+        app::insert_menu,
+    ] {
+        let labels = menu_labels(&mut r, menu);
+        assert!(!hat(&labels, "Platz versteckt"), "{labels:?}");
+    }
+    let ids = r.ws().keymap.plugin_ids();
+    assert!(
+        ids.iter().any(|i| i.ends_with(".platz-erstellen")),
+        "Gegenprobe: {ids:?}"
+    );
+    assert!(
+        !ids.iter().any(|i| i.ends_with(".platz-versteckt")),
+        "{ids:?}"
+    );
+    let ctx = planora_plugin_host::runtime::CommandContext {
+        workspace: None,
+        target: None,
+    };
+    planora_app::plugin_document::run_command_in(
+        r.ws_mut(),
+        "planora.test-faelle",
+        "platz-versteckt",
+        ctx,
+    );
+    r.settle();
+    let texte: Vec<String> = r
+        .ws()
+        .plugins
+        .status
+        .history()
+        .map(|e| e.text.clone())
+        .collect();
+    assert!(hat(&texte, "befehl platz-versteckt"), "{texte:?}");
 }
 
 #[test]

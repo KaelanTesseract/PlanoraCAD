@@ -206,6 +206,23 @@ fn unknown_workspace_refused() {
     ));
 }
 
+/// Bewegung und Auswahländerung sind keine Handlung des Nutzers: Schreiben in die Zwischenablage
+/// ist dort „nicht erlaubt“.
+#[test]
+fn clipboard_write_refused_outside_user_events() {
+    let (mut h, _rec) = faelle_mit_diensten();
+    h.poll();
+    for e in [
+        CanvasEvent::PointerMove(zeiger(-1.0, 0.0)),
+        CanvasEvent::SelectionChanged(vec![1]),
+    ] {
+        h.canvas_event(FAELLE, "pruef", e, CanvasMode::Write)
+            .unwrap();
+        let m = meldungen(&h.poll());
+        assert!(m.iter().any(|t| t.contains("ablage-verboten")), "{m:?}");
+    }
+}
+
 #[test]
 fn pointer_down_echo() {
     let (mut h, rec) = faelle_mit_diensten();

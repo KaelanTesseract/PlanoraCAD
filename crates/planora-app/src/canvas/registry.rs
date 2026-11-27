@@ -33,6 +33,16 @@ pub fn intern(plugin: &str, workspace: &str) -> WsRef {
     WsRef(i)
 }
 
+/// Die Griffe aller Arbeitsbereiche von `plugin`.
+pub fn refs_of(plugin: &str) -> Vec<WsRef> {
+    lock()
+        .iter()
+        .enumerate()
+        .filter(|(_, (p, _))| p == plugin)
+        .map(|(i, _)| WsRef(i as u16))
+        .collect()
+}
+
 /// (Plug-in, Arbeitsbereich) zum Griff.
 pub fn name(r: WsRef) -> Option<(String, String)> {
     lock().get(r.0 as usize).cloned()

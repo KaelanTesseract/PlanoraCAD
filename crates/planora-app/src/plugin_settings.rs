@@ -66,6 +66,9 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     };
     let id = egui::Id::unique(("planora_plugin_settings", &s.plugin));
     let event = plugin_dialog::show_as(ctx, &mut s.dialog, &texts, &env, "plugin_settings", id);
+    // Der Einstellungsdialog hat keinen Empfänger für Strg+C/X/V: gesammelte Ereignisse
+    // würden sich sonst über die Bilder anhäufen.
+    s.dialog.clip_events.clear();
     match event {
         Some(DialogEvent::Ok(values)) => {
             if let Err(e) = ws.plugins.host.apply_settings(&s.plugin, &values) {

@@ -48,7 +48,7 @@ use planora::plugin::types::{
     StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Workspace,
 };
 use planora::plugin::{
-    canvas, clipboard, document, files, folder, model, net, rights, settings, ui,
+    canvas, clipboard, document, files, folder, i18n, model, net, rights, settings, ui,
 };
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
@@ -95,7 +95,7 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
-const BEFEHLE: [&str; 59] = [
+const BEFEHLE: [&str; 60] = [
     "endlos",
     "speicher",
     "panik",
@@ -145,6 +145,7 @@ const BEFEHLE: [&str; 59] = [
     "platz-koerper",
     "platz-pruefen",
     "platz-unbekannt",
+    "platz-versteckt",
     "status-knopf",
     "status-ziel",
     "status-viele",
@@ -165,6 +166,7 @@ fn plaetze(id: &str) -> Vec<String> {
         "platz-koerper" => &["tree.body"],
         "platz-pruefen" => &["toolbar.inspect"],
         "platz-unbekannt" => &["menu.nirgends"],
+        "platz-versteckt" => &["hidden"],
         _ => &[],
     };
     liste.iter().map(|p| (*p).into()).collect()
@@ -698,7 +700,7 @@ impl Faelle {
     fn ausfuehren(id: String) -> Result<(), String> {
         match id.as_str() {
             "platz-erstellen" | "platz-erstellen-2" | "platz-koerper" | "platz-pruefen"
-            | "platz-unbekannt" | "status-ziel" => {
+            | "platz-unbekannt" | "platz-versteckt" | "status-ziel" => {
                 ui::message(Level::Info, &format!("befehl {id}"));
                 Ok(())
             }
@@ -1313,6 +1315,12 @@ impl Guest for Faelle {
                     &bytes(&[linie(pos, [pos[0] + 1.0, pos[1] + 1.0])]),
                 )
             }
+            // Eine Bewegung links vom Ursprung probiert die Zwischenablage (Bewegung ist kein
+            // Nutzeraufruf: „ablage-verboten“).
+            CanvasEvent::PointerMove(p) if p.pos.0 < 0.0 => {
+                ablage_versuch();
+                Ok(())
+            }
             CanvasEvent::PointerMove(p) if FL_WERKZEUG.load(Ordering::Relaxed) == 2 => {
                 // Die Vorschau ist immer genau die eine Linie zum Zeiger.
                 canvas::clear_layer(ws, "vorschau")?;
@@ -1358,6 +1366,7 @@ impl Guest for Faelle {
             }
             CanvasEvent::DragFinished((ids, dx, dy)) => gezogen(&ids, dx, dy),
             CanvasEvent::SelectionChanged(ids) => {
+                ablage_versuch();
                 ui::message(Level::Info, &format!("flaeche auswahl {ids:?}"));
                 Ok(())
             }
@@ -1448,9 +1457,14 @@ impl Guest for Faelle {
     }
 
     fn on_environment(e: Environment) {
-        // Zuerst der Schreibversuch: die Meldung mit der Umgebung kommt zuletzt (die Statuszeile
+        // Zuerst der Schreibversuch und der Text in der Sprache der Umgebung (der Wechsel muss
+        // `i18n.text` erreichen); die Meldung mit der Umgebung kommt zuletzt (die Statuszeile
         // zeigt die jüngste).
         ablage_versuch();
+        ui::message(
+            Level::Info,
+            &format!("sprachtext {}", i18n::text("umgebung-befehl", &[])),
+        );
         ui::message(
             Level::Info,
             &umgebung_text("umgebung", e.theme, e.unit, &e.decimal, &e.language),

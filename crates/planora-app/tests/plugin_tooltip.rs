@@ -242,6 +242,19 @@ fn clear_forgets_answers() {
     assert_eq!(gefragt(&ws, 1), None);
 }
 
+/// Stoppt das Plug-in, gelten seine gemerkten Antworten nicht mehr (auch nicht für eine neue
+/// Instanz).
+#[test]
+fn stopping_the_plugin_forgets_its_tooltips() {
+    let mut ws = mit_flaeche("stopp", "fl-element");
+    let ctx = kontext();
+    bild(&mut ws, &ctx, 1.0, vec![Event::PointerMoved(bei(0.0, 2.5))]);
+    warten(&mut ws, &ctx, 1.1, 1.8);
+    assert!(gefragt(&ws, 1).is_some());
+    ws.plugins.set_enabled("planora.test-faelle", false);
+    assert_eq!(gefragt(&ws, 1), None);
+}
+
 #[test]
 fn no_tooltip_while_tool_runs() {
     let mut ws = mit_flaeche("werkzeug", "fl-element");

@@ -22,16 +22,6 @@ pub struct TooltipCache {
 }
 
 impl TooltipCache {
-    /// Antwort aus dem Speicher oder über `fetch` (genau einmal je Kennung bis zum Leeren).
-    pub fn get_or_fetch(
-        &mut self,
-        w: WsRef,
-        id: u64,
-        fetch: impl FnOnce() -> Option<String>,
-    ) -> Option<String> {
-        self.answers.entry((w, id)).or_insert_with(fetch).clone()
-    }
-
     /// Die gemerkte Antwort: `None` noch nicht gefragt, `Some(None)` kein Tooltip.
     pub fn peek(&self, w: WsRef, id: u64) -> Option<&Option<String>> {
         self.answers.get(&(w, id))
@@ -118,30 +108,17 @@ mod tests {
     }
 
     #[test]
-    fn tooltip_asked_once_per_id() {
+    fn answer_is_remembered_until_forgotten() {
         let mut c = TooltipCache::default();
-        let mut n = 0;
-        for _ in 0..3 {
-            c.get_or_fetch(w(), 1, || {
-                n += 1;
-                Some("a".into())
-            });
-        }
-        c.get_or_fetch(w(), 2, || {
-            n += 1;
-            None
-        });
-        c.get_or_fetch(w(), 2, || {
-            n += 1;
-            None
-        });
-        assert_eq!(n, 2);
+        assert!(c.peek(w(), 1).is_none());
+        c.insert(w(), 1, Some("a".into()));
+        // Auch „kein Tooltip“ ist eine Antwort und wird nicht erneut gefragt.
+        c.insert(w(), 2, None);
+        assert_eq!(c.peek(w(), 1), Some(&Some("a".to_string())));
+        assert_eq!(c.peek(w(), 2), Some(&None));
         c.forget(w(), &[1]);
-        c.get_or_fetch(w(), 1, || {
-            n += 1;
-            None
-        });
-        assert_eq!(n, 3);
+        assert!(c.peek(w(), 1).is_none());
+        assert!(c.peek(w(), 2).is_some());
     }
 
     #[test]

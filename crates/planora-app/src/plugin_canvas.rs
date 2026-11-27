@@ -164,6 +164,14 @@ impl CanvasShared {
             .for_each(|c| c.forget_workspace(w));
     }
 
+    /// Leert die gemerkten Tooltips aller Arbeitsbereiche von `plugin` (es wurde gestoppt oder
+    /// hat eine neue Instanz).
+    pub fn forget_plugin_tooltips(&self, plugin: &str) {
+        for w in crate::canvas::registry::refs_of(plugin) {
+            self.forget_tooltips(w);
+        }
+    }
+
     /// Der Hinweis am Zeiger, den `plugin` zuletzt gesetzt hat.
     pub fn cursor_hint(&self, plugin: &str) -> Option<String> {
         self.lock().cursor_hint.get(plugin).cloned()
