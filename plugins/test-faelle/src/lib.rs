@@ -19,6 +19,10 @@
 //! (60 Meldungen in einem Aufruf), `fortschritt`/`fortschritt-fertig` (ein Balken) und
 //! `fortschritt-grenzen` (NaN, zu großer Anteil, zu lange Schlüssel), `status-riesig` (ein
 //! Argument über der Grenze).
+//!
+//! Einstellungen (Vertrag 0.4): ein Einstellungsdialog `einstellungen` (Zahl `gitter`, Länge,
+//! Vorgabe 5; Text `name`), `on-settings` meldet die geänderten Kennungen als
+//! „einstellungen [..]“, der Befehl `einstellung-lesen` meldet `settings.get("gitter")`.
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -34,7 +38,7 @@ use planora::plugin::types::{
     NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status, StatusButton,
     StatusLevel, ToolEnd, ToolbarGroup, Unit, Workspace,
 };
-use planora::plugin::{canvas, document, files, folder, model, net, rights, ui};
+use planora::plugin::{canvas, document, files, folder, model, net, rights, settings, ui};
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
 };
@@ -44,7 +48,7 @@ use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 56] = [
+const BEFEHLE: [&str; 57] = [
     "endlos",
     "speicher",
     "panik",
@@ -101,6 +105,7 @@ const BEFEHLE: [&str; 56] = [
     "fortschritt-fertig",
     "fortschritt-grenzen",
     "status-riesig",
+    "einstellung-lesen",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -562,7 +567,7 @@ impl Faelle {
             // 200 000 Befehle mit je 2 KiB Beschriftung (zusammen über 400 MiB) auf demselben Text.
             // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
             // Text mehrfach frei). Schon die Liste allein ist größer als die Grenze von `init`
-            // (ab 0.4 mit Plätzen und Einstellungsdialog knapp 20 MiB).
+            // (ab 0.4 mit Plätzen und Einstellungsdialog rund 4 MiB).
             let text = &nullen()[..2 << 10];
             return Ok(Registration {
                 commands: (0..200_000)
@@ -610,8 +615,32 @@ impl Faelle {
                     more: Vec::new(),
                 }],
             }],
-            settings: None,
+            settings: Some(einstellungsdialog()),
         })
+    }
+}
+
+/// Der Einstellungsdialog (Vertrag 0.4): Gitterweite als Länge (Vorgabe 5 mm) und ein Name.
+fn einstellungsdialog() -> Dialog {
+    Dialog {
+        id: "einstellungen".into(),
+        title_key: "einstellungen-titel".into(),
+        fields: vec![
+            Field {
+                id: "gitter".into(),
+                label_key: "einstellung-gitter".into(),
+                kind: FieldKind::Number(NumberField {
+                    value: 5.0,
+                    unit: Unit::Length,
+                    formula: String::new(),
+                }),
+            },
+            Field {
+                id: "name".into(),
+                label_key: "einstellung-name".into(),
+                kind: FieldKind::Text(String::new()),
+            },
+        ],
     }
 }
 
@@ -933,6 +962,13 @@ impl Faelle {
                     expires: 0,
                     button: None,
                 });
+                Ok(())
+            }
+            "einstellung-lesen" => {
+                ui::message(
+                    Level::Info,
+                    &format!("einstellung {:?}", settings::get("gitter")),
+                );
                 Ok(())
             }
             "status-riesig" => {
@@ -1327,7 +1363,9 @@ impl Guest for Faelle {
         }
     }
 
-    fn on_settings(_changed: Vec<String>) {}
+    fn on_settings(changed: Vec<String>) {
+        ui::message(Level::Info, &format!("einstellungen {changed:?}"));
+    }
 
     fn on_environment(_e: Environment) {}
 

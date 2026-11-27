@@ -26,6 +26,7 @@ mod raw;
 pub mod rights;
 pub mod runtime;
 pub mod services;
+pub mod settings;
 pub mod texts;
 
 pub use services::HostServices;
@@ -38,8 +39,9 @@ use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
     CallKind, CanvasEvent, Command, CommandContext, Dialog, DialogEvent, DocumentEvent, Engine,
-    FieldKind, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level, PluginError, Profile,
-    Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent, TreeNode, Workspace,
+    FieldKind, FieldValue, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level, PluginError,
+    Profile, Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent, TreeNode,
+    Workspace,
 };
 use services::{check_rel_path, check_size, check_tree, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -443,6 +445,11 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
             ));
         }
     }
+    if let Some(d) = &r.settings {
+        check_dialog(d)
+            .and_then(|()| settings::check_settings_dialog(d))
+            .map_err(PluginError::Load)?;
+    }
     Ok(())
 }
 
@@ -528,6 +535,9 @@ pub struct PluginState {
     /// Herkunft beim Speichern ([`Source::to_config`]); `None`: unbekannt (Rechte werden neu
     /// gefragt).
     pub source: Option<String>,
+    /// Die Einstellungen des Plug-ins (Feld-Kennung → Wert als Text, siehe [`settings`]); auch
+    /// Kennungen, die sein Dialog nicht kennt.
+    pub settings: BTreeMap<String, String>,
 }
 
 impl Default for PluginState {
@@ -538,6 +548,7 @@ impl Default for PluginState {
             author: None,
             net_hosts: Vec::new(),
             source: None,
+            settings: BTreeMap::new(),
         }
     }
 }
@@ -728,6 +739,8 @@ struct Mailbox {
     revoked: BTreeSet<Right>,
     /// Die angemeldeten Arbeitsbereiche (nach `init` gesetzt; Prüfung der Canvas-Aufrufe).
     workspaces: BTreeSet<String>,
+    /// Die Einstellungen des Plug-ins (für `settings.get`; nach „OK“ im Dialog erneuert).
+    settings: BTreeMap<String, String>,
 }
 
 /// Darf ein Aufruf das Dokument und Dateien ändern?
@@ -787,6 +800,7 @@ impl Mailbox {
             once: BTreeSet::new(),
             revoked: BTreeSet::new(),
             workspaces: BTreeSet::new(),
+            settings: BTreeMap::new(),
         }
     }
 
@@ -1047,6 +1061,10 @@ impl HostCalls for Recorder {
             plugin,
             key: key.to_string(),
         });
+    }
+
+    fn settings_get(&self, key: &str) -> Option<String> {
+        lock(&self.0).settings.get(key).cloned()
     }
 
     fn open_dialog(&mut self, d: Dialog) -> Result<(), String> {
@@ -1356,6 +1374,11 @@ struct Slot {
     canvas: CanvasStats,
     /// Der Hinweis „Kontextmenü gekürzt“ stand für die laufende Instanz schon im Protokoll.
     menu_cut_logged: bool,
+    /// Der Einstellungsdialog der laufenden Instanz (`registration.settings`).
+    settings_dialog: Option<Dialog>,
+    /// Die Einstellungen des Plug-ins (aus der Konfiguration, nach „OK“ im Dialog erneuert);
+    /// bleiben über Neustarts und Ausschalten erhalten.
+    settings: BTreeMap<String, String>,
 }
 
 impl Slot {
@@ -1662,15 +1685,15 @@ impl PluginHost {
         }
     }
 
-    /// Übernimmt Schalter und Rechte für Eintrag `i` aus `states`. Die Rechte nur nach
-    /// [`Rights::carry_over_from`] gegen den aktiven Fundort (gespeicherter Autor, Rechner und
-    /// Herkunft);
-    /// ohne startbaren Fundort keine.
+    /// Übernimmt Schalter, Einstellungen und Rechte für Eintrag `i` aus `states`. Die Rechte
+    /// nur nach [`Rights::carry_over_from`] gegen den aktiven Fundort (gespeicherter Autor,
+    /// Rechner und Herkunft); ohne startbaren Fundort keine.
     fn apply_state(&mut self, i: usize, states: &BTreeMap<String, PluginState>) {
         let Some(c) = states.get(&self.entries[i].id) else {
             return;
         };
         self.slots[i].enabled = c.enabled;
+        self.slots[i].settings = c.settings.clone();
         let Some(found) = active_found(&self.entries[i]) else {
             return;
         };
@@ -1704,7 +1727,8 @@ impl PluginHost {
     }
 
     /// Der zu speichernde Zustand: der Stand aus `start_all`/`rescan`, darüber der aktuelle jedes
-    /// gefundenen Plug-ins. Plug-ins in Voreinstellung (an, keine Rechte) fehlen.
+    /// gefundenen Plug-ins. Plug-ins in Voreinstellung (an, keine Rechte, keine Einstellungen)
+    /// fehlen.
     pub fn plugin_states(&self) -> BTreeMap<String, PluginState> {
         let mut out = self.base.clone();
         for (e, s) in self.entries.iter().zip(&self.slots) {
@@ -1744,8 +1768,9 @@ impl PluginHost {
                 author,
                 net_hosts,
                 source,
+                settings: s.settings.clone(),
             };
-            if c.enabled && c.rights.is_empty() {
+            if c.enabled && c.rights.is_empty() && c.settings.is_empty() {
                 out.remove(&e.id);
             } else {
                 out.insert(e.id.clone(), c);
@@ -2057,6 +2082,66 @@ impl PluginHost {
         (!text.is_empty()).then(|| raw::clip_to(&text, MAX_TOOLTIP))
     }
 
+    /// Der Einstellungsdialog des laufenden Plug-ins `id` (`registration.settings`, nur 0.4),
+    /// vorbelegt mit den gespeicherten Werten; `None` ohne Einstellungen oder wenn es nicht läuft.
+    pub fn settings_dialog(&self, id: &str) -> Option<Dialog> {
+        let i = self.running(id)?;
+        let d = self.slots[i].settings_dialog.as_ref()?;
+        Some(settings::prefill(d, &self.slots[i].settings))
+    }
+
+    /// Hat das laufende Plug-in `id` einen Einstellungsdialog (ohne ihn zu bauen)?
+    pub fn has_settings(&self, id: &str) -> bool {
+        self.running(id)
+            .is_some_and(|i| self.slots[i].settings_dialog.is_some())
+    }
+
+    /// Die gespeicherten Einstellungen von `id` (leer bei einem unbekannten Plug-in).
+    pub fn settings(&self, id: &str) -> BTreeMap<String, String> {
+        self.index(id)
+            .map(|i| self.slots[i].settings.clone())
+            .unwrap_or_default()
+    }
+
+    /// Übernimmt die Werte des Einstellungsdialogs nach „OK“: mit den gespeicherten
+    /// zusammengeführt ([`settings::merge`], unbekannte Kennungen bleiben), geprüft
+    /// ([`settings::check_settings`]), im Zustand gemerkt ([`HostEvent::Changed`]); läuft das
+    /// Plug-in, meldet `on-settings` die geänderten Kennungen (nur 0.4, nur lesend, Frist:
+    /// Oberfläche). Geändert ist, was anders ist als der gespeicherte Wert oder, ohne ihn, als
+    /// die Vorgabe des Dialogs; ohne Änderung kein `on-settings`. Über der Grenze bleibt alles,
+    /// wie es war.
+    pub fn apply_settings(
+        &mut self,
+        id: &str,
+        values: &[(String, FieldValue)],
+    ) -> Result<(), String> {
+        let i = self.index(id).ok_or_else(|| tr!("plugin-not-running"))?;
+        let new = settings::values_to_settings(values);
+        let stored = &self.slots[i].settings;
+        let (merged, _) = settings::merge(stored, new.clone());
+        settings::check_settings(&merged)?;
+        // Was das Plug-in bisher sah: die Vorgaben seines Dialogs, darüber die gespeicherten Werte.
+        let mut shown = self.slots[i]
+            .settings_dialog
+            .as_ref()
+            .map(settings::defaults)
+            .unwrap_or_default();
+        shown.extend(stored.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let (_, changed) = settings::merge(&shown, new);
+        if merged == *stored {
+            return Ok(());
+        }
+        if let Some(mb) = &self.slots[i].mailbox {
+            lock(mb).settings = merged.clone();
+        }
+        self.slots[i].settings = merged;
+        self.outbox.push(HostEvent::Changed);
+        if !changed.is_empty() && self.entries[i].state == EntryState::Running {
+            self.call_as(i, Mode::Read, |inst| inst.on_settings(&changed));
+        }
+        Ok(())
+    }
+
     /// Meldet ein Ereignis eines Knotens im Baum eines Arbeitsbereichs (`on-workspace-tree`,
     /// Frist: Oberfläche; Auswählen liest nur, wie [`tree_event`](Self::tree_event)).
     pub fn workspace_tree_event(
@@ -2171,17 +2256,19 @@ impl PluginHost {
 
     /// Vergisst den gespeicherten Stand von `id` ganz (nach „Entfernen“ und vor einer
     /// Neuinstallation): kein Eintrag mehr im Stand aus der Konfiguration, ein noch gefundenes
-    /// Plug-in dieser Kennung (etwa das mitgelieferte unter dem entfernten) hat keine Rechte mehr
-    /// und ist eingeschaltet. Meldet [`HostEvent::Changed`].
+    /// Plug-in dieser Kennung (etwa das mitgelieferte unter dem entfernten) hat keine Rechte und
+    /// keine Einstellungen mehr und ist eingeschaltet. Meldet [`HostEvent::Changed`].
     pub fn forget_state(&mut self, id: &str) {
         self.base.remove(id);
         if let Some(i) = self.index(id) {
             self.entries[i].rights = Rights::default();
             self.slots[i].enabled = true;
+            self.slots[i].settings.clear();
             if let Some(mb) = &self.slots[i].mailbox {
                 let mut mb = lock(mb);
                 mb.rights = Rights::default();
                 mb.once.clear();
+                mb.settings.clear();
             }
         }
         self.outbox.push(HostEvent::Changed);
@@ -2382,6 +2469,7 @@ impl PluginHost {
         }
         slot.commands.clear();
         slot.workspaces.clear();
+        slot.settings_dialog = None;
         slot.texts = None;
         slot.generation = 0;
     }
@@ -2424,6 +2512,19 @@ impl PluginHost {
         )));
         // Auch `rights.request` in `init` kennt schon die Rechte, die die Dienste umsetzen.
         lock(&mailbox).offered = self.offered();
+        // Einstellungen über der Grenze (etwa von Hand in `config.json`) kommen nicht an.
+        let settings = match settings::check_settings(&self.slots[i].settings) {
+            Ok(()) => self.slots[i].settings.clone(),
+            Err(reason) => {
+                self.outbox.push(HostEvent::Log {
+                    plugin: self.entries[i].id.clone(),
+                    level: Level::Warning,
+                    text: reason,
+                });
+                BTreeMap::new()
+            }
+        };
+        lock(&mailbox).settings = settings.clone();
         let slot = &mut self.slots[i];
         slot.generation = generation;
         slot.overloaded = 0;
@@ -2437,7 +2538,7 @@ impl PluginHost {
             theme: runtime::Theme::Light,
             unit: runtime::LengthUnit::Mm,
             decimal: ".".to_string(),
-            settings: Vec::new(),
+            settings: settings.into_iter().collect(),
         };
         let cache = self.places.cache.clone();
         let tx = self.tx.clone();
@@ -2494,6 +2595,7 @@ impl PluginHost {
                         .collect();
                 }
                 slot.workspaces = registration.workspaces;
+                slot.settings_dialog = registration.settings;
                 slot.texts = Some(texts);
                 slot.canvas = CanvasStats::default();
                 slot.menu_cut_logged = false;
@@ -2619,6 +2721,7 @@ impl PluginHost {
         slot.mailbox = None;
         slot.commands.clear();
         slot.workspaces.clear();
+        slot.settings_dialog = None;
         slot.texts = None;
         slot.generation = 0;
         let e = &mut self.entries[i];

@@ -29,6 +29,7 @@ use crate::raw::{
 };
 use crate::rights::MAX_URL_LEN;
 use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
+use crate::settings::{MAX_SETTING_VALUE, MAX_SETTINGS};
 use crate::texts::PluginTexts;
 use crate::{
     MAX_COMMAND_STRING, MAX_COMMANDS, MAX_DIALOG_STRING, MAX_GROUP_BUTTONS, MAX_MENU_ITEMS,
@@ -112,11 +113,20 @@ const fn registration_bytes(befehl: usize, plaetze: usize, einstellungen: usize)
     let bereich = size_of::<Workspace>() + 3 * text + MAX_TOOLBAR_GROUPS * gruppe;
     befehle + MAX_WORKSPACES * bereich + einstellungen
 }
+/// Die größte Datenmenge des Einstellungsdialogs in der Anmeldung, aus den Grenzen der
+/// Einstellungen: [`MAX_SETTINGS`] Felder (Größe des Programmtyps), je Feld Kennung und
+/// Beschriftung an der Grenze eines Dialogtexts ([`MAX_DIALOG_STRING`]) und bis
+/// [`MAX_SETTING_VALUE`] Bytes weitere Texte (Vorgabe, Einträge, Zellen), dazu Kennung und Titel
+/// (zusammen gut 1,2 MiB statt der vollen [`MAX_DIALOG_BYTES`] eines Dialogs).
+const SETTINGS_DIALOG_BYTES: usize = MAX_SETTINGS
+    * (size_of::<Field>() + 2 * MAX_DIALOG_STRING + MAX_SETTING_VALUE)
+    + 2 * MAX_DIALOG_STRING;
 /// So viel hebt das Programm höchstens aus dem Ergebnis von `init` eines 0.4-Plug-ins (die größte
 /// gültige Anmeldung mit [`MAX_PLACES`] Plätzen je Befehl und einem Einstellungsdialog bis
-/// [`MAX_DIALOG_BYTES`], plus [`REST`]; die einzelnen Grenzen prüft danach `check_registration`).
+/// [`SETTINGS_DIALOG_BYTES`], plus [`REST`]; die einzelnen Grenzen prüft danach
+/// `check_registration`).
 const INIT_BYTES: usize =
-    registration_bytes(size_of::<Command>(), MAX_PLACES, MAX_DIALOG_BYTES) + REST;
+    registration_bytes(size_of::<Command>(), MAX_PLACES, SETTINGS_DIALOG_BYTES) + REST;
 /// Dasselbe für 0.2- und 0.3-Plug-ins: ohne Plätze und Einstellungen, also wie bisher (die Grenze
 /// der älteren Fassungen wächst nicht mit 0.4).
 const INIT_BYTES_0_3: usize = registration_bytes(size_of::<p3::types::Command>(), 0, 0) + REST;
@@ -221,6 +231,10 @@ pub trait HostCalls: Send {
     fn progress(&mut self, _key: &str, _label: &str, _fraction: Option<f32>) {}
     /// Der Balken `key` ist fertig (`ui.progress-done`, Vertrag 0.4).
     fn progress_done(&mut self, _key: &str) {}
+    /// Der gespeicherte Wert der Einstellung `key` (`settings.get`, Vertrag 0.4).
+    fn settings_get(&self, _key: &str) -> Option<String> {
+        None
+    }
     /// Ein Dialog soll geöffnet werden.
     fn open_dialog(&mut self, d: Dialog) -> Result<(), String>;
     /// Ein Dialog soll geschlossen werden.
@@ -754,10 +768,11 @@ fn anteil(fraction: Option<f32>) -> Option<f32> {
     fraction.filter(|f| !f.is_nan()).map(|f| f.clamp(0.0, 1.0))
 }
 
-// Einstellungen (0.4): Platzhalter bis Task 9, ohne gespeicherte Werte.
+// Einstellungen (0.4): der gespeicherte Wert aus dem Postfach. Gebunden ist die rohe Fassung
+// (`roh_binden_0_4`), die den Schlüssel vor dem Kopieren begrenzt.
 impl settings::Host for State {
-    fn get(&mut self, _key: String) -> Option<String> {
-        None
+    fn get(&mut self, key: String) -> Option<String> {
+        self.dienst(|h| h.settings_get(&key))
     }
 }
 
@@ -1635,10 +1650,11 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
     Ok(())
 }
 
-/// Ersetzt die neuen Aufrufe von Vertrag 0.4 (`ui.status`, `ui.progress`, `ui.progress-done`)
-/// durch rohe Fassungen: Schlüssel und Befehle höchstens [`MAX_COMMAND_STRING`] Bytes, die
-/// Argumente einer Meldung mit allen Texten höchstens [`I18N_BYTES`] (wie `i18n.text`) – vor dem
-/// Kopieren geprüft. Ein zu großer Wert kommt nicht an; das Protokoll nennt den Grund.
+/// Ersetzt die neuen Aufrufe von Vertrag 0.4 (`ui.status`, `ui.progress`, `ui.progress-done`,
+/// `settings.get`) durch rohe Fassungen: Schlüssel und Befehle höchstens [`MAX_COMMAND_STRING`]
+/// Bytes, die Argumente einer Meldung mit allen Texten höchstens [`I18N_BYTES`] (wie `i18n.text`)
+/// – vor dem Kopieren geprüft. Ein zu großer Wert kommt nicht an; das Protokoll nennt den Grund.
+/// Ein zu langer Schlüssel in `settings.get` gehört zu keiner Einstellung (`none`).
 fn roh_binden_0_4(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     linker.allow_shadowing(true);
     let mut i = linker.instance("planora:plugin/ui@0.4.0")?;
@@ -1674,6 +1690,17 @@ fn roh_binden_0_4(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 ui::Host::progress_done(s.data_mut(), key);
             }
             Ok(())
+        },
+    )?;
+    let mut i = linker.instance("planora:plugin/settings@0.4.0")?;
+    i.func_wrap(
+        "get",
+        |mut s: StoreContextMut<'_, State>, (key,): (WasmStr,)| {
+            // Schlüssel sind höchstens so lang (`settings::check_settings`).
+            let value = raw::text(&mut s, &key, MAX_COMMAND_STRING, &String::new)
+                .ok()
+                .and_then(|key| settings::Host::get(s.data_mut(), key));
+            Ok((value,))
         },
     )?;
     linker.allow_shadowing(false);
@@ -2253,9 +2280,14 @@ impl Instance {
     }
 
     /// Meldet geänderte Einstellungen (Frist: Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
-    pub fn on_settings(&mut self, _changed: &[String]) -> Result<(), PluginError> {
-        // Platzhalter bis Task 9 (auch bei 0.4 ohne Aufruf des Plug-ins).
-        Ok(())
+    pub fn on_settings(&mut self, changed: &[String]) -> Result<(), PluginError> {
+        if !matches!(self.welt, Welt::V4(_)) {
+            return Ok(());
+        }
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V4(p) => p.call_on_settings(s, changed),
+            Welt::V2(_) | Welt::V3(_) => Ok(()),
+        })
     }
 
     /// Meldet eine geänderte Umgebung (Design, Einheit, Dezimalzeichen, Sprache; Frist:
@@ -2323,8 +2355,21 @@ mod tests {
         // 0.2 und 0.3 behalten ihre Grenze (unter 3 MiB); nur 0.4 bekommt Plätze und den
         // Einstellungsdialog dazu.
         const { assert!(INIT_BYTES_0_3 < 3 << 20) };
-        const { assert!(INIT_BYTES > INIT_BYTES_0_3 + MAX_DIALOG_BYTES) };
+        const { assert!(INIT_BYTES > INIT_BYTES_0_3 + SETTINGS_DIALOG_BYTES) };
         const { assert!(INIT_BYTES < raw::HOSTCALL_BYTES) };
+    }
+
+    #[test]
+    fn settings_dialog_has_its_own_small_budget() {
+        // Der Einstellungsdialog hebt nicht die volle Grenze eines Dialogs (16 MiB), sondern
+        // höchstens 200 Felder mit Texten an der Grenze (unter 2 MiB).
+        const { assert!(SETTINGS_DIALOG_BYTES < 2 << 20) };
+        const {
+            assert!(
+                SETTINGS_DIALOG_BYTES >= MAX_SETTINGS * (MAX_SETTING_VALUE + 2 * MAX_DIALOG_STRING)
+            )
+        };
+        const { assert!(INIT_BYTES < INIT_BYTES_0_3 + MAX_DIALOG_BYTES) };
     }
 
     #[test]

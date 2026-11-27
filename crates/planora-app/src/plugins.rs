@@ -137,6 +137,9 @@ pub struct Plugins {
     pub prompts: VecDeque<PromptRequest>,
     /// Offene Dialoge der Plug-ins (öffnen, ersetzen, schließen; gezeichnet in [`Plugins::frame`]).
     pub dialogs: Vec<OpenPluginDialog>,
+    /// Der offene Einstellungsdialog eines Plug-ins (aus dem Fenster „Zusatzmodule“; gezeichnet
+    /// in [`show`], siehe [`crate::plugin_settings`]).
+    pub settings: Option<crate::plugin_settings::SettingsDialog>,
     /// Parameter des aktiven Dokuments für die Formeln der Dialoge (legt [`show`] in jedem Bild
     /// mit offenem Dialog bereit).
     pub dialog_scope: planora_feature::ParamScope,
@@ -226,6 +229,7 @@ pub fn states_from_config(config: &Config) -> BTreeMap<String, PluginState> {
                     author: c.author.clone(),
                     net_hosts: c.net_hosts.clone(),
                     source: c.source.clone(),
+                    settings: c.settings.clone(),
                 },
             )
         })
@@ -263,7 +267,8 @@ fn load_folders(config: &Config, files: &FilesShared) {
     }
 }
 
-/// Schreibt den Zustand des Hosts nach `config.plugins` (Plug-ins mit Vorgabewerten fallen weg),
+/// Schreibt den Zustand des Hosts nach `config.plugins` (Plug-ins mit Vorgabewerten fallen weg;
+/// die Einstellungen, auch ausgeschalteter Plug-ins, bleiben),
 /// mit dem freigegebenen Ordner, solange `fs-folder` erlaubt ist; ein gespeicherter Ordner ohne
 /// Erlaubnis fällt auch aus `files` weg.
 pub fn write_states(host: &PluginHost, files: &FilesShared, config: &mut Config) {
@@ -290,6 +295,7 @@ pub fn write_states(host: &PluginHost, files: &FilesShared, config: &mut Config)
                     source: s.source,
                     folder: grant.as_ref().map(|g| g.root.clone()),
                     folder_write: grant.is_some_and(|g| g.write),
+                    settings: s.settings,
                 },
             )
         })
@@ -373,6 +379,7 @@ impl Plugins {
             host,
             icons: Default::default(),
             prompts: VecDeque::new(),
+            settings: None,
             dialogs: Vec::new(),
             dialog_scope: planora_feature::ParamScope::default(),
             sketch_open: false,
@@ -1553,6 +1560,7 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         ws.try_persist_config();
     }
     model_pick_after(ws);
+    crate::plugin_settings::show(ctx, ws);
     crate::plugin_document::sync(ws);
     // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
     crate::plugin_model::watch(ws);

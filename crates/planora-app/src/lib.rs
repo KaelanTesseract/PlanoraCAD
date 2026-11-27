@@ -77,6 +77,7 @@ pub mod plugin_model;
 pub mod plugin_places;
 pub mod plugin_prompts;
 pub mod plugin_repo;
+pub mod plugin_settings;
 pub mod plugin_status;
 pub mod plugin_tree;
 pub mod plugins;

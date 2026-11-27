@@ -93,6 +93,7 @@ pub fn rig_modellrecht(erlaubt: bool) -> Rig {
                 source: Some("file".to_string()),
                 folder: None,
                 folder_write: false,
+                settings: Default::default(),
             },
         );
     }

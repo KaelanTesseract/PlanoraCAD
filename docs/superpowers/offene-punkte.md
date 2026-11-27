@@ -3744,3 +3744,11 @@ Abweichungen von Fusion und Entscheidungen (Spec §12, ergänzt um das, was die 
   - `parse_density` nimmt keinen Exponenten an.
   - Testlücken: Geometrieänderung → Symbol wandert, Messen nach Löschen, Positivtest Kante unter Symbol, Stückliste nach Zuweisung und Sprachwechsel, Mehrfachauswahl nur schwach getestet.
 - Laufende Aufträge eines Körpers, den kein Bild mehr anfragt (Auswahl gewechselt), rechnen zu Ende, statt abgebrochen zu werden (Schlussreview I2 (c), optional); `busy()` holt ihr Ergebnis ab, das Neuzeichnen endet also.
+
+## Plug-ins Etappe 4, Task 9: Einstellungen eines Plug-ins (2026-11-27, Zweig feature/plugins-1-0)
+
+- **Ältere Programmversionen verlieren die Plug-in-Einstellungen.** Die Einstellungen stehen in `config.json` unter `plugins[id].settings`. Ein älterer Programmstand kennt das Feld nicht und schreibt es beim Speichern der Konfiguration nicht zurück (bekannter Punkt „Felder in `config.json`, die dieses Programm nicht kennt, gehen beim Schreiben verloren“, siehe oben). Wer zwischen einer älteren und dieser Version wechselt, verliert die Einstellungen seiner Plug-ins. Diese Version behält sie: beim Speichern über den Host (auch für ausgeschaltete Plug-ins, Test `settings_survive_write_states`) und beim Schreiben einzelner Felder (`Config::update_at`, etwa Maßeinheit). Gegen eine ältere Feldliste lässt sich das im Code nicht prüfen.
+- Kennungen, die der Einstellungsdialog nicht (mehr) hat, bleiben in `settings` stehen; sie fallen erst weg, wenn das Plug-in entfernt wird.
+- „Geändert“ für `on-settings` heißt: anders als der gespeicherte Wert oder, ohne ihn, als die Vorgabe des Dialogs. Ein erstes „OK“ ohne Änderung speichert die Vorgaben, meldet aber nichts.
+- Der Einstellungsdialog hebt beim `init` höchstens rund 1,2 MiB (200 Felder mit Texten an der Grenze) statt der 16 MiB eines Dialogs; Feld-Kennungen höchstens 256 Bytes, weil sie Schlüssel der Einstellungen werden.
+- Einstellungen über der Grenze (etwa von Hand in `config.json`) kommen beim Start nicht an (`host-info.settings` leer, Hinweis im Protokoll), bleiben aber in der Datei.

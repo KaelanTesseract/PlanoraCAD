@@ -100,3 +100,7 @@ status-rueck = Undo
 status-nr = No. { $n }
 fortschritt-text = Computing
 status-riesig-befehl = Huge status message
+einstellung-lesen-befehl = Read setting
+einstellungen-titel = Test cases settings
+einstellung-gitter = Grid spacing
+einstellung-name = Name

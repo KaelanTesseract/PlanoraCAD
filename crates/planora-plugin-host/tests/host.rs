@@ -354,6 +354,7 @@ fn saved_rights_from_config() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            settings: BTreeMap::new(),
         },
     )]);
     h.start_all(&config);
@@ -497,6 +498,7 @@ fn mit_netzrecht(name: &str, bundled_too: bool) -> (PluginHost, Places) {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            settings: BTreeMap::new(),
         },
     )]));
     warten(&mut h, FAELLE);
@@ -641,6 +643,7 @@ fn saved_rights_need_same_author_and_hosts() {
         author: author.map(str::to_string),
         net_hosts: hosts.iter().map(|h| h.to_string()).collect(),
         source: source.map(str::to_string),
+        settings: BTreeMap::new(),
     };
     let faelle = |author: Option<&str>, hosts: &[&str]| faelle_von(author, hosts, Some("file"));
     let cases = [
@@ -1601,5 +1604,90 @@ fn old_commands_stay_in_addins() {
         cmds.iter()
             .all(|c| c.places == vec![CommandPlace::MenuAddins])
     );
+    aufraeumen(&p);
+}
+
+/// Plug-ins Etappe 4, Task 9: Einstellungen kommen beim Start an (`host-info.settings`,
+/// `settings.get`), „OK“ meldet geänderte Kennungen (`on-settings`), unbekannte bleiben.
+#[test]
+fn settings_reach_plugin_and_survive() {
+    use planora_plugin_host::runtime::{FieldKind, FieldValue};
+    let p = orte("einstellungen", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    let gespeichert = BTreeMap::from([
+        ("gitter".to_string(), "7".to_string()),
+        ("alt".to_string(), "x".to_string()),
+    ]);
+    h.start_all(&BTreeMap::from([(
+        FAELLE.to_string(),
+        PluginState {
+            settings: gespeichert.clone(),
+            ..Default::default()
+        },
+    )]));
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    // Der Dialog ist mit dem gespeicherten Wert vorbelegt.
+    let d = h.settings_dialog(FAELLE).expect("Einstellungsdialog");
+    assert!(matches!(&d.fields[0].kind, FieldKind::Number(n) if n.value == 7.0));
+    h.run_command(FAELLE, "einstellung-lesen");
+    let m = meldungen(&h.poll());
+    assert!(
+        m.iter().any(|(_, t)| t == "einstellung Some(\"7\")"),
+        "{m:?}"
+    );
+    // Gleicher Wert und die Vorgabe (leerer Name): nichts geändert, kein `on-settings`; der
+    // Name wird trotzdem gemerkt.
+    let werte = |g: f64| {
+        vec![
+            ("gitter".to_string(), FieldValue::Number((g, String::new()))),
+            ("name".to_string(), FieldValue::Text(String::new())),
+        ]
+    };
+    h.apply_settings(FAELLE, &werte(7.0)).unwrap();
+    assert!(meldungen(&h.poll()).is_empty());
+    assert_eq!(h.settings(FAELLE)["name"], "");
+    h.apply_settings(FAELLE, &werte(10.0)).unwrap();
+    let m = meldungen(&h.poll());
+    assert!(
+        m.iter().any(|(_, t)| t == "einstellungen [\"gitter\"]"),
+        "{m:?}"
+    );
+    h.run_command(FAELLE, "einstellung-lesen");
+    let m = meldungen(&h.poll());
+    assert!(
+        m.iter().any(|(_, t)| t == "einstellung Some(\"10\")"),
+        "{m:?}"
+    );
+    // Über der Grenze: abgelehnt, alles bleibt.
+    let riesig = vec![("name".to_string(), FieldValue::Text("x".repeat(5000)))];
+    assert!(h.apply_settings(FAELLE, &riesig).is_err());
+    assert_eq!(h.settings(FAELLE)["gitter"], "10");
+    // Ausgeschaltet bleiben die Einstellungen im Zustand, auch die unbekannte Kennung.
+    h.set_enabled(FAELLE, false);
+    let s = &h.plugin_states()[FAELLE];
+    assert_eq!(s.settings["gitter"], "10");
+    assert_eq!(s.settings["alt"], "x");
+    assert!(h.settings_dialog(FAELLE).is_none());
+    aufraeumen(&p);
+}
+
+/// Ein eingeschaltetes Plug-in ohne Rechte, aber mit Einstellungen, fällt beim Speichern nicht
+/// als „Vorgabe“ weg.
+#[test]
+fn settings_alone_are_saved() {
+    let p = orte("einstellungen-allein", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::from([(
+        FAELLE.to_string(),
+        PluginState {
+            settings: BTreeMap::from([("gitter".to_string(), "3".to_string())]),
+            ..Default::default()
+        },
+    )]));
+    warten(&mut h, FAELLE);
+    let s = h.plugin_states();
+    assert_eq!(s[FAELLE].settings["gitter"], "3");
+    assert!(s[FAELLE].enabled);
     aufraeumen(&p);
 }

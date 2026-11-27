@@ -514,6 +514,7 @@ fn installiert_010(name: &str, owner: &str) -> H {
             source: Some(link(owner)),
             folder: None,
             folder_write: false,
+            settings: Default::default(),
         },
     );
     let h = harness(

@@ -296,6 +296,20 @@ pub fn show(
     texts: &dyn Fn(&str) -> String,
     env: &DialogEnv<'_>,
 ) -> Option<DialogEvent> {
+    let id = d.window_id();
+    show_as(ctx, d, texts, env, "plugin_dialog", id)
+}
+
+/// Wie [`show`], abdockbar unter `dock_key` (aus `detach::DIALOG_KEYS`) und mit der Fenster-Id
+/// `id` (etwa der Einstellungsdialog, [`crate::plugin_settings`]).
+pub fn show_as(
+    ctx: &egui::Context,
+    d: &mut OpenPluginDialog,
+    texts: &dyn Fn(&str) -> String,
+    env: &DialogEnv<'_>,
+    dock_key: &'static str,
+    id: egui::Id,
+) -> Option<DialogEvent> {
     // Ohne Recht (etwa gerade zurückgenommen) oder bei offener Skizze kein Wahlmodus.
     if !env.model_read || env.sketch_open {
         d.picking = None;
@@ -308,12 +322,11 @@ pub fn show(
     // Beide Teile (Inhalt und Fußzeile) brauchen sie: Zellen statt zweier `&mut`.
     let cancel = Cell::new(false);
     let invalid = Cell::new(d.has_invalid_number(env.scope));
-    let id = d.window_id();
     let title = texts(&d.spec.title_key);
     // Voll ausgeschrieben, weil `Dialog` hier die Beschreibung des Plug-ins ist; so findet der
-    // Test `dialog_dock_keys` den Aufruf.
+    // Test `dialog_dock_keys` den Aufruf (der Schlüssel steht beim Aufrufer).
     dialog::Dialog::new(title, DialogSize::Normal)
-        .dock_key("plugin_dialog")
+        .dock_key(dock_key)
         .id(id)
         .open(&mut open)
         .show_with_footer(

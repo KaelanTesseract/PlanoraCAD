@@ -100,3 +100,7 @@ status-rueck = Rückgängig
 status-nr = Nr. { $n }
 fortschritt-text = Rechnet
 status-riesig-befehl = Riesige Statusmeldung
+einstellung-lesen-befehl = Einstellung lesen
+einstellungen-titel = Einstellungen Testfälle
+einstellung-gitter = Gitterweite
+einstellung-name = Name
