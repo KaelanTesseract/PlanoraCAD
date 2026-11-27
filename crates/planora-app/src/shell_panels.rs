@@ -707,7 +707,10 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
     );
     // Solange der Zeiger auf der Statuszeile liegt, läuft die Meldung des Plug-ins nicht ab: ihr
     // Knopf verschwindet nicht unter dem Zeiger (Handtest F3).
-    app.ws.plugins.status.hover(now, clicks.hovered);
+    // Gehalten wird nur, was die Zeile gerade zeigt (nicht eine Meldung hinter einem Hinweis
+    // des Programms).
+    let shown = plugin_status_shown(app, now).is_some();
+    app.ws.plugins.status.hover(now, clicks.hovered && shown);
     // Ein Klick auf den Text zeigt den Verlauf der Plug-in-Meldungen.
     let mut chosen = clicks.extra;
     if let Some(text) = &clicks.text {

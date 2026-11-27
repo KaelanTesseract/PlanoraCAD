@@ -339,22 +339,18 @@ pub enum Clip {
 /// die Zwischenablage schreiben und wie bei einem Ereignis der Fläche das Dokument ändern (ein
 /// Schritt). Nur Vertrag 0.4: frühere Plug-ins bekommen nichts.
 pub fn clipboard(ws: &mut Workspace, clip: Clip) {
-    let state = &ws.active_tab().state;
-    // Eine Fläche im eigenen Fenster hat der Aufrufer schon als fokussiert erkannt.
-    let canvas = ws.clip_canvas.or_else(|| {
-        state
-            .canvas_workspace()
-            .filter(|w| state.canvas_ui.views.get(w).is_some_and(|v| v.had_focus))
-    });
-    if let Some(w) = canvas {
+    // Eine Fläche im eigenen Fenster hat der Aufrufer schon als fokussiert erkannt; sonst die
+    // gezeigte Fläche (ob die Taste ihr gehört, entscheidet der Verteiler: Fokus der Fläche oder
+    // kein anderer Fokus, [`crate::keymap::clipboard_keys::canvas_clip_free`]).
+    if let Some(w) = ws.clip_canvas.or_else(|| clip_target(ws)) {
         clipboard_to(ws, w, clip);
     }
 }
 
-/// Die Fläche, für die „Bearbeiten → Kopieren, Ausschneiden, Einfügen“ gelten: die gezeigte
-/// Fläche des aktiven Tabs, wenn ihr Plug-in läuft und die Zwischenablage kennt (Vertrag 0.4);
-/// den Tastaturfokus braucht das Menü nicht (Handtest F6).
-pub fn menu_clip_target(ws: &Workspace) -> Option<WsRef> {
+/// Die Fläche, für die Kopieren, Ausschneiden und Einfügen gelten (Tasten und Menü
+/// „Bearbeiten“): die gezeigte Fläche des aktiven Tabs, wenn ihr Plug-in läuft und die
+/// Zwischenablage kennt (Vertrag 0.4); ihren Tastaturfokus braucht es nicht (Handtest F6).
+pub fn clip_target(ws: &Workspace) -> Option<WsRef> {
     let w = ws.active_tab().state.canvas_workspace()?;
     let (plugin, _) = name(w)?;
     ws.plugins.has_clipboard(&plugin).then_some(w)
@@ -373,11 +369,16 @@ const MENU_PASTE_FRAMES: u8 = 10;
 
 /// Nimmt den angefragten Text von „Bearbeiten → Einfügen“ aus der Eingabe dieses Bilds und fügt
 /// ihn in die Fläche ein (ein Schritt); vor den Tasten, damit er nicht noch einmal als Strg+V
-/// zählt. Kommt keiner, wartet es höchstens [`MENU_PASTE_FRAMES`] Bilder.
+/// zählt. Genommen wird nur das erste `Event::Paste` nach der Anfrage, und nur, solange niemand
+/// tippt (sonst gehört es dem Textfeld, und die Anfrage verfällt). Kommt keines, wartet es
+/// höchstens [`MENU_PASTE_FRAMES`] Bilder; eine leere Zwischenablage meldet nichts.
 pub fn take_menu_paste(ctx: &egui::Context, ws: &mut Workspace) {
     let Some((w, left)) = ws.menu_paste.take() else {
         return;
     };
+    if crate::viewport::typing(ctx) {
+        return;
+    }
     let text = ctx.input_mut(|i| {
         let at = i
             .events

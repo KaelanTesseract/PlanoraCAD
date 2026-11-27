@@ -1373,6 +1373,31 @@ impl PlanoraApp {
         if ctx.current_pass_index() != 0 {
             return;
         }
+        // Diagnose für den Handtest (F6): Kommt Strg+C/X/V als `Event::Copy`/`Cut`/`Paste`, steht
+        // im Protokoll, wie die Lage war und ob die Tasten dort ankamen (Skizze oder Fläche).
+        let clip = clip_events(ctx);
+        let lage = (!clip.is_empty()).then(|| {
+            format!(
+                "Zwischenablage {}: canvas_focus={} typing={} dialog_focus={} windows_open={}",
+                clip.join("+"),
+                keymap::clipboard_keys::canvas_focus(ctx),
+                viewport::typing(ctx),
+                keymap::clipboard_keys::dialog_focus(ctx),
+                self.windows_open(),
+            )
+        });
+        self.shortcut_keys(ctx);
+        if let Some(lage) = lage {
+            let zugestellt = clip_events(ctx).is_empty() && !clip_keys_left(ctx);
+            crate::diag::info(&format!(
+                "{lage} zugestellt={}",
+                if zugestellt { "ja" } else { "nein" }
+            ));
+        }
+    }
+
+    /// Die Tastenkürzel des Hauptfensters ([`PlanoraApp::shortcuts`] ohne die Diagnose).
+    fn shortcut_keys(&mut self, ctx: &egui::Context) {
         // Skizzen 10: Alt allein und Pfeil hoch gehalten (die Triade der 3D-Skizze); der Verfolger
         // muss jedes Bild sehen, auch wenn sonst gesperrt ist.
         self.triad_keys(ctx);
@@ -1381,6 +1406,10 @@ impl PlanoraApp {
         keymap::clipboard_keys::set_sketch_open(
             ctx,
             self.ws.active_tab().state.sketch_session.is_some(),
+        );
+        keymap::clipboard_keys::set_canvas_clip(
+            ctx,
+            crate::plugin_canvas::clip_target(&self.ws).is_some(),
         );
         // Der Text für „Bearbeiten → Einfügen“ einer Plug-in-Fläche, vor den Tasten (er soll
         // nicht noch einmal als Strg+V zählen).
@@ -2875,6 +2904,38 @@ pub(crate) fn run_blend(ws: &mut Workspace, chamfer: bool) {
     }
 }
 
+/// Die Ereignisse der Zwischenablage in der Eingabe dieses Bilds (`copy`, `cut`, `paste`).
+fn clip_events(ctx: &egui::Context) -> Vec<&'static str> {
+    ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Copy => Some("copy"),
+                egui::Event::Cut => Some("cut"),
+                egui::Event::Paste(_) => Some("paste"),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Liegt noch ein umgewandeltes, von keiner Aktion genommenes Strg+C/X/V in der Eingabe?
+fn clip_keys_left(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::Key {
+                    key: egui::Key::C | egui::Key::X | egui::Key::V,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command
+            )
+        })
+    })
+}
+
 /// Text des Menüeintrags „Rückgängig“: mit Aktionsnamen „Rückgängig: Quader anlegen“, ohne
 /// Schritt nur „Rückgängig“.
 pub fn undo_menu_text(label: Option<&str>) -> String {
@@ -2931,7 +2992,7 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     let tab = ws.active_tab();
     let sketch_open = tab.state.sketch_session.is_some() && !tab.read_only;
     let canvas = (!sketch_open)
-        .then(|| crate::plugin_canvas::menu_clip_target(ws))
+        .then(|| crate::plugin_canvas::clip_target(ws))
         .flatten();
     let canvas_lock = canvas.and_then(|_| crate::plugin_places::lock(ws));
     for (sketch_action, canvas_action, label) in [

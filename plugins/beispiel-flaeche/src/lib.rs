@@ -570,6 +570,14 @@ fn rueckgaengig(bereich: usize) -> Result<(), String> {
         })
         .unwrap_or_default();
     if zurueck.is_empty() {
+        // Sichtbar machen, dass der Knopf nichts tut (alter Knopf, Strg+Z, Tabwechsel).
+        ui::status(&Status {
+            level: StatusLevel::Info,
+            text_key: "status-nichts-zurueck".into(),
+            args: Vec::new(),
+            expires: 5,
+            button: None,
+        });
         return Ok(());
     }
     let mut id = naechste_id(&teile);

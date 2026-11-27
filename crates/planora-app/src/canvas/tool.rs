@@ -130,6 +130,25 @@ pub fn frame_input(
     outbox.extend(out.into_iter().map(|e| (w, e, CanvasMode::Write)));
 }
 
+/// Das Element unter dem Zeiger `over` (Aufleuchten und Tooltip), je Bild neu gerechnet, auch
+/// ohne Bewegung: ohne Zeiger frei auf der Fläche (`None`: verlassen, Fenster, Menü oder Feld
+/// darüber) keines, ebenso mit Werkzeug und beim Ziehen. Die Fläche sieht keine Bewegung über
+/// einem Fenster; ginge es zu, läge sonst ein Element von vorher „unter dem Zeiger“, und sein
+/// Tooltip erschiene fern von ihm (Handtest F5).
+pub fn hover_at(view: &mut CanvasViewState, store: &CanvasStore, rect: Rect, over: Option<Pos2>) {
+    let Some(p) = over.filter(|_| !store.tool && view.drag.is_none()) else {
+        view.hover = None;
+        return;
+    };
+    if view.index.revision() != Some(store.revision) {
+        view.index = SpatialIndex::build(store);
+    }
+    let px = f64::from(view.xform.px_per_mm);
+    let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
+    let at = view.xform.to_world(rect, p);
+    view.hover = select::hit(store, &view.index, at, tol, px);
+}
+
 /// Die Regeln aus der Moduldoku für ein Bild; liefert die Ereignisse fürs Plug-in.
 fn route(
     view: &mut CanvasViewState,
@@ -178,19 +197,7 @@ fn route(
     if let (Some(m), Some(b)) = (&fe.last_move, &mut view.boxing) {
         b.1 = x.to_screen(rect, [m.raw.0, m.raw.1]);
     }
-    // Aufleuchten: nur ohne Werkzeug und solange der Zeiger über der Fläche ist.
-    let gone = events.iter().fold(false, |gone, e| match e {
-        Event::PointerMoved(p) => !rect.contains(*p),
-        Event::PointerGone => true,
-        _ => gone,
-    });
-    if store.tool || gone || view.drag.is_some() {
-        view.hover = None;
-    } else if let Some(m) = &fe.last_move {
-        let px = f64::from(x.px_per_mm);
-        let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
-        view.hover = select::hit(store, &view.index, [m.raw.0, m.raw.1], tol, px);
-    }
+    // Das Aufleuchten rechnet die Ansicht je Bild nach dem Malen ([`hover_at`]).
     let wants_moves = store.tool || store.hover;
     out.extend(input::outgoing(
         FrameEvents {

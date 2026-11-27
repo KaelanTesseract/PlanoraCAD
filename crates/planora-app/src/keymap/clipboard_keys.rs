@@ -210,3 +210,40 @@ pub fn canvas_focus(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<u64>(id))
         .is_some_and(|f| f + 1 >= frame)
 }
+
+fn canvas_clip_id() -> egui::Id {
+    egui::Id::unique("planora-clip-canvas-shown")
+}
+
+fn canvas_widget_id(viewport: egui::ViewportId) -> egui::Id {
+    egui::Id::unique(("planora-clip-canvas-widget", viewport))
+}
+
+/// Merkt, ob der aktive Tab im Hauptfenster eine Fläche zeigt, deren Plug-in die Zwischenablage
+/// kennt ([`crate::plugin_canvas::clip_target`]; die App setzt es je Bild).
+pub fn set_canvas_clip(ctx: &egui::Context, shown: bool) {
+    ctx.data_mut(|d| d.insert_temp(canvas_clip_id(), shown));
+}
+
+/// Merkt die Kennung der Fläche, die in diesem Fenster gezeichnet wird (für
+/// [`canvas_clip_free`]: ihr eigener Fokus zählt nicht als fremder).
+pub fn note_canvas_widget(ctx: &egui::Context, id: egui::Id) {
+    let key = canvas_widget_id(ctx.viewport_id());
+    ctx.data_mut(|d| d.insert_temp(key, id));
+}
+
+/// Gehört Strg+C/X/V der gezeigten Fläche, auch ohne ihren egui-Fokus? Ja, wenn sie die
+/// Zwischenablage kennt ([`set_canvas_clip`]), niemand tippt und kein anderes Element den
+/// Fokus hat. Esc oder ein Klick auf ein Menü nehmen der Fläche den Fokus (Handtest F6); die
+/// Tasten sollen danach trotzdem wirken, wie in Fusion.
+pub fn canvas_clip_free(ctx: &egui::Context) -> bool {
+    let shown = ctx
+        .data(|d| d.get_temp::<bool>(canvas_clip_id()))
+        .unwrap_or(false);
+    if !shown || crate::viewport::typing(ctx) {
+        return false;
+    }
+    let canvas = ctx.data(|d| d.get_temp::<egui::Id>(canvas_widget_id(ctx.viewport_id())));
+    ctx.memory(|m| m.focused())
+        .is_none_or(|f| Some(f) == canvas)
+}

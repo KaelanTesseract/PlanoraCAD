@@ -33,6 +33,7 @@ rueckgaengig-befehl = Undo Delete
 status-geloescht-eins = 1 element deleted
 status-geloescht = { $n } elements deleted
 status-rueckgaengig = Undo
+status-nichts-zurueck = Nothing to restore
 tooltip-rechteck = { $b } × { $h } { $einheit }
 tooltip-linie = Length { $l } { $einheit }
 einstellungen-titel = Example Canvas Settings

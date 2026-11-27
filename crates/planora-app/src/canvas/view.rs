@@ -127,6 +127,7 @@ pub fn show_in(
     // Die Fläche kann den Fokus haben, liest aber keinen Text: die Tasten der Belegung (auch
     // Strg+C/X/V für das Plug-in) gelten dann.
     crate::viewport::focus_is_not_typing(&ctx, response.id);
+    crate::keymap::clipboard_keys::note_canvas_widget(&ctx, response.id);
     if response.clicked() || response.drag_started() || response.secondary_clicked() {
         response.request_focus();
     }
@@ -263,11 +264,7 @@ pub fn show_in(
     );
 }
 
-/// Das Element unter dem Zeiger in diesem Bild (Aufleuchten und Tooltip): ohne Zeiger frei auf
-/// der Fläche (`over`) keines, sonst neu gerechnet, auch ohne Bewegung. Die Fläche sieht keine
-/// Bewegung über einem Fenster, Menü oder Feld; geht das zu, läge sonst ein Element von vorher
-/// „unter dem Zeiger“, und sein Tooltip erschiene fern von ihm (Handtest F5). Mit Werkzeug und
-/// beim Ziehen leuchtet nichts auf (wie in [`super::tool`]).
+/// Das Element unter dem Zeiger in diesem Bild ([`tool::hover_at`]).
 fn refresh_hover(
     state: &mut AppState,
     shared: &CanvasShared,
@@ -276,23 +273,7 @@ fn refresh_hover(
     over: Option<Pos2>,
 ) {
     let view = state.canvas_ui.views.entry(w).or_default();
-    let Some(p) = over else {
-        view.hover = None;
-        return;
-    };
-    shared.with_store(tab, w, |store| {
-        if store.tool || view.drag.is_some() {
-            view.hover = None;
-            return;
-        }
-        if view.index.revision() != Some(store.revision) {
-            view.index = super::index::SpatialIndex::build(store);
-        }
-        let px = f64::from(view.xform.px_per_mm);
-        let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
-        let at = view.xform.to_world(rect, p);
-        view.hover = select::hit(store, &view.index, at, tol, px);
-    });
+    shared.with_store(tab, w, |store| tool::hover_at(view, store, rect, over));
 }
 
 /// Der Tooltip des Elements unter dem Zeiger (Vertrag 0.4 `tooltip`): erst nach
@@ -316,17 +297,22 @@ fn show_tooltip(
         && view.context_ask.is_none()
         && !view.pressed;
     let id = view.hover.filter(|_| allowed);
-    // Ein Druck und jede Änderung der Fläche blenden aus; danach wartet die Ruhe von vorn.
+    // Ein Druck blendet aus, ebenso eine Änderung genau des gezeigten Elements (`upsert` oder
+    // `remove` vergessen seine Antwort); danach wartet die Ruhe von vorn. Ein Wechsel des
+    // Treffers beginnt in `step` ohnehin neu; Änderungen anderer Elemente stören nicht.
     let changed = view
         .rest
-        .note_revision(shared.with_store(tab, w, |s| s.revision));
+        .shown()
+        .is_some_and(|s| id == Some(s) && shared.tooltip_peek(tab, w, s).is_none());
     let (now, pressed) = ctx.input(|i| (i.time, i.pointer.any_pressed()));
     let disturbed = pressed || changed;
+    let mut shown = None;
     match view.rest.step(over, id, now, disturbed) {
         RestState::Idle => {}
         RestState::Waiting(left) => ctx.request_repaint_after_secs(left as f32),
         RestState::Ripe(id) => match shared.tooltip_peek(tab, w, id) {
             Some(Some(text)) => {
+                shown = Some(id);
                 egui::Tooltip::always_open(
                     ctx.clone(),
                     ui.layer_id(),
@@ -345,6 +331,7 @@ fn show_tooltip(
             }
         },
     }
+    view.rest.set_shown(shown);
 }
 
 /// Malt den Speicher in die Fläche; liefert den gefangenen Weltpunkt unter dem Zeiger `over`.

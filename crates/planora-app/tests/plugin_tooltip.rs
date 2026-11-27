@@ -234,6 +234,21 @@ fn upsert_clears_cached_tooltip() {
     assert!(shot.rect_of("Maß 10 × 5").is_none(), "{:?}", shot.0);
 }
 
+/// Handtest F5 (Fixrunde 2): Eine Änderung eines anderen Elements stört den gezeigten Tooltip
+/// nicht; nur ein Wechsel des Treffers oder eine Änderung genau dieses Elements.
+#[test]
+fn change_of_another_element_keeps_tooltip() {
+    let mut ws = mit_flaeche("anderes", "fl-element");
+    let ctx = kontext();
+    bild(&mut ws, &ctx, 1.0, vec![Event::PointerMoved(bei(0.0, 2.5))]);
+    let shot = warten(&mut ws, &ctx, 1.1, 1.8);
+    assert!(shot.rect_of("Maß 10 × 5").is_some(), "{:?}", shot.0);
+    // Linie 7 in einer anderen Ebene, fern vom Zeiger.
+    befehl(&mut ws, "fl-zieh-ebene");
+    let shot = warten(&mut ws, &ctx, 1.9, 2.0);
+    assert!(shot.rect_of("Maß 10 × 5").is_some(), "{:?}", shot.0);
+}
+
 #[test]
 fn clear_forgets_answers() {
     let mut ws = mit_flaeche("leeren", "fl-element");

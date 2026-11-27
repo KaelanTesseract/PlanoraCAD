@@ -33,6 +33,7 @@ rueckgaengig-befehl = Löschen rückgängig
 status-geloescht-eins = 1 Element gelöscht
 status-geloescht = { $n } Elemente gelöscht
 status-rueckgaengig = Rückgängig
+status-nichts-zurueck = Nichts zum Zurückholen
 tooltip-rechteck = { $b } × { $h } { $einheit }
 tooltip-linie = Länge { $l } { $einheit }
 einstellungen-titel = Einstellungen Beispiel-Fläche

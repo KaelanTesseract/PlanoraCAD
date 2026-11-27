@@ -99,12 +99,17 @@ fn paste_without_canvas_focus_sends_nothing() {
     r.ws_mut().active_tab_mut().state.message = None;
     kuerzel(&mut r, vec![Event::Paste("abc".into())]);
     assert_eq!(meldung(&r), None);
-    // Fläche aktiv, aber ohne Fokus (nichts angeklickt).
+    // Fläche aktiv, aber ohne Fokus (nichts angeklickt): seit Fixrunde 2 bekommt die gezeigte
+    // Fläche eines 0.4-Plug-ins Strg+V trotzdem, solange kein anderes Element den Fokus hat.
     let mut r = rig("einfuegen-ohne-fokus");
     wechseln(&mut r, WorkArea::Plugin(w()));
     r.ws_mut().active_tab_mut().state.message = None;
     kuerzel(&mut r, vec![Event::Paste("abc".into())]);
-    assert_eq!(meldung(&r), None);
+    assert!(
+        meldung(&r).is_some_and(|m| m.ends_with("eingefuegt canvas pruef abc")),
+        "{:?}",
+        meldung(&r)
+    );
     // Ein anderes Bedienelement (Textfeld) hat die Tastatur.
     let mut r = rig("einfuegen-feld");
     fokus_auf_flaeche(&mut r);
@@ -309,4 +314,46 @@ fn paste_into_detached_dialog() {
         "{:?}",
         meldung(&r)
     );
+}
+
+/// Handtest F6 (Fixrunde 2): Esc nimmt der Fläche den egui-Fokus. Strg+C (`Event::Copy`) geht
+/// trotzdem an die gezeigte Fläche, solange kein anderes Element den Fokus hat.
+#[test]
+fn copy_after_escape_still_reaches_canvas() {
+    let mut r = rig("kopieren-nach-esc");
+    fokus_auf_flaeche(&mut r);
+    for pressed in [true, false] {
+        bild(
+            &mut r,
+            vec![Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            }],
+        );
+    }
+    r.settle();
+    assert!(
+        !r.ws().active_tab().state.canvas_ui.views[&w()].had_focus,
+        "Esc nimmt den Fokus"
+    );
+    let copied = kuerzel(&mut r, vec![Event::Copy]);
+    assert_eq!(copied, ["kopiert"]);
+}
+
+/// Handtest F6 (Fixrunde 2): Hat ein Textfeld den Fokus, gehört ihm `Event::Copy`; die Fläche
+/// bekommt nichts.
+#[test]
+fn focused_text_field_keeps_copy() {
+    let mut r = rig("kopieren-textfeld");
+    fokus_auf_flaeche(&mut r);
+    let other = egui::Id::unique("fremdes-textfeld");
+    r.ctx.memory_mut(|m| m.request_focus(other));
+    r.frame(Vec::new());
+    r.ctx.memory_mut(|m| m.request_focus(other));
+    let copied = kuerzel(&mut r, vec![Event::Copy]);
+    assert!(copied.is_empty(), "{copied:?}");
+    assert_eq!(meldung(&r), None);
 }

@@ -1523,3 +1523,72 @@ fn f6_edit_menu_clipboard_entries_on_canvas() {
     nachrichten(a.ws_mut());
     assert_eq!(schritte(a.ws()), vorher + 2);
 }
+
+// -------------------------------------------------------------------------------------------
+// Fixrunde 2 zur Handtest-Fixwelle
+// -------------------------------------------------------------------------------------------
+
+/// F3 sichtbar: Tut „Rückgängig“ nichts (hier nach Strg+Z), meldet das Beispiel es.
+#[test]
+fn f3_empty_undo_button_says_nothing_to_restore() {
+    let mut ws = mit_rechteck("knopf-leer");
+    let id = ebene(&ws, "rahmen")[0];
+    loeschen_per_menue(&mut ws, id);
+    rueckgaengig(&mut ws);
+    nachrichten(&mut ws);
+    status_knopf(&mut ws);
+    let m = ws
+        .plugins
+        .status
+        .history()
+        .next()
+        .cloned()
+        .expect("Meldung");
+    assert!(m.text.ends_with("Nichts zum Zurückholen"), "{m:?}");
+    assert!(m.button.is_none());
+}
+
+/// Minor 1: Der Zeiger auf der Statuszeile hält nur eine Meldung, die die Zeile gerade zeigt;
+/// hinter einer Meldung des Programms läuft sie ab.
+#[test]
+fn f3_hidden_status_is_not_held() {
+    let mut a = app_mit_rechteck("halten-verdeckt");
+    loeschen_ueber_kontextmenue(&mut a);
+    a.ws_mut().active_tab_mut().state.message = Some("Hinweis des Programms".into());
+    let seen = a.ruhe(2);
+    let feld = common::find(&seen, "Hinweis des Programms")
+        .unwrap_or_else(|| panic!("{}", common::join(&seen)))
+        .rect
+        .center();
+    a.bild(vec![Event::PointerMoved(feld)]);
+    for _ in 0..7 {
+        a.screen.advance(1.0);
+        a.bild(Vec::new());
+    }
+    a.ws_mut().active_tab_mut().state.message = None;
+    let seen = a.ruhe(1);
+    assert!(
+        !seen.iter().any(|x| x.text.ends_with("1 Element gelöscht")),
+        "abgelaufen: {}",
+        common::join(&seen)
+    );
+}
+
+/// Minor 6: „Bearbeiten → Einfügen“ nimmt das `Event::Paste` nicht, während ein Textfeld tippt.
+#[test]
+fn f6_menu_paste_leaves_paste_to_text_field() {
+    let mut a = app_mit_rechteck("menue-einfuegen-tippen");
+    let w = aktiv(a.ws());
+    let ctx = a.screen.ctx.clone();
+    plugin_canvas::request_menu_paste(&ctx, a.ws_mut(), w);
+    let feld = egui::Id::unique("fremdes-textfeld-menue");
+    ctx.memory_mut(|m| m.request_focus(feld));
+    a.bild(Vec::new());
+    ctx.memory_mut(|m| m.request_focus(feld));
+    let vorher = schritte(a.ws());
+    a.bild(vec![Event::Paste("rechteck 40 0 41 1".into())]);
+    a.ruhe(2);
+    assert_eq!(schritte(a.ws()), vorher, "nichts eingefügt");
+    assert_eq!(gesamt(a.ws()), 1);
+    assert!(a.ws().menu_paste.is_none(), "die Anfrage verfällt");
+}
