@@ -1627,9 +1627,10 @@ impl PluginHost {
     /// Meldet die gemerkte Umgebung (`on-environment`, Frist: Oberfläche) an jede laufende
     /// 0.4-Instanz, wenn sie sich seit der letzten Zustellung geändert hat; sonst nichts. `true`,
     /// wenn sie zugestellt wurde (auch ohne laufendes Plug-in: die Zwischenspeicher des Programms
-    /// sind dann trotzdem veraltet). Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
+    /// sind dann trotzdem veraltet) und wenn eine zuvor ladende Instanz sie jetzt nachgeholt hat. Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
     pub fn deliver_environment(&mut self) -> bool {
         let changed = std::mem::take(&mut self.environment_changed);
+        let mut delivered = false;
         let e = self.environment.clone();
         for i in 0..self.entries.len() {
             // Nur laufende Instanzen; eine ladende holt es nach, sobald sie läuft (ihre
@@ -1639,9 +1640,12 @@ impl PluginHost {
             {
                 self.slots[i].env_seen = self.env_generation;
                 self.call_as(i, Mode::Read, |inst| inst.on_environment(&e));
+                delivered = true;
             }
         }
-        changed
+        // Auch eine späte Zustellung (die Instanz lud bei der Änderung noch) zählt: die
+        // Zwischenspeicher des Programms müssen dann ebenfalls leer.
+        changed || delivered
     }
 
     /// Übernimmt den gespeicherten Zustand und startet alle eingeschalteten Plug-ins im

@@ -1,4 +1,6 @@
 //! Plug-ins Etappe 3, Task 15: das Beispiel-Plug-in `beispiel-flaeche` (Vertrag 0.3) im Programm.
+//! (Plug-ins Etappe 4, Task 12: das Paket ist jetzt Vertrag 0.4 – Kontextmenü, Tooltip, Einstellung,
+//! Statuszeile, Menü „Erstellen“, Zwischenablage; `beispiel-hallo` bleibt 0.2.)
 //! Zwei Arbeitsbereiche „Fläche A“ und „Fläche B“ mit Symbol aus dem Paket; Zeichnen, Wählen,
 //! Verschieben und Löschen sind je ein Schritt; beide Flächen gleichzeitig zu sehen (eine im
 //! Hauptfenster, eine abgedockt); `beispiel-hallo` (Vertrag 0.2) läuft daneben weiter.
@@ -20,13 +22,19 @@ use planora_app::detach::{self, Place};
 use planora_app::drawing_state::WorkArea;
 use planora_app::keymap::dispatch;
 use planora_app::keymap::{Action, Binding, KeyChord};
+use planora_app::plugin_canvas::Clip;
 use planora_app::plugins::{self, Plugins};
 use planora_app::workspace::Workspace;
-use planora_app::{fonts, plugin_canvas, plugin_document, theme, workarea_switcher};
+use planora_app::{
+    fonts, plugin_canvas, plugin_document, plugin_places as app_places, plugin_status, theme,
+    workarea_switcher,
+};
 use planora_feature::SectionData;
 use planora_plugin_host::EntryState;
+use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
+use planora_plugin_host::runtime::{FieldValue, MenuKind};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use std::path::{Path, PathBuf};
@@ -62,12 +70,14 @@ fn raw(events: Vec<Event>) -> egui::RawInput {
 
 /// Ein Arbeitsbereich (Programm ohne Oberfläche) mit beiden laufenden Plug-ins.
 fn arbeitsbereich(name: &str, ctx: &egui::Context) -> Workspace {
+    arbeitsbereich_mit(name, ctx, Config::default())
+}
+
+/// Wie [`arbeitsbereich`], mit der gespeicherten Konfiguration `config` (Neustart).
+fn arbeitsbereich_mit(name: &str, ctx: &egui::Context, config: Config) -> Workspace {
     planora_i18n::set_global(planora_i18n::german());
     let root = common::temp_root(&format!("planora-bflaeche-{name}"));
-    let mut ws = Workspace::new(
-        Some(Library::open(&root.join("projekte")).unwrap()),
-        Config::default(),
-    );
+    let mut ws = Workspace::new(Some(Library::open(&root.join("projekte")).unwrap()), config);
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     ws.config_path = root.join("cfg").join("config.json");
     ws.plugins = Plugins::new(orte(&root.join("plugins")), &ws.config);
@@ -544,4 +554,289 @@ fn both_canvases_visible_at_once() {
     assert!(gebaut(&a, "flaeche-a"), "Hauptfenster zeichnet Fläche A");
     assert!(gebaut(&a, "flaeche-b"), "Fenster zeichnet Fläche B");
     assert_eq!(bereich(a.ws()), "flaeche-a");
+}
+
+// -------------------------------------------------------------------------------------------
+// Vertrag 0.4 (Plug-ins Etappe 4, Task 12)
+// -------------------------------------------------------------------------------------------
+
+/// Die Nachrichten und Statusmeldungen der Plug-ins ankommen lassen.
+fn nachrichten(ws: &mut Workspace) -> Vec<String> {
+    ws.plugins.update(&mut ws.config);
+    ws.plugins
+        .take_messages()
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect()
+}
+
+/// Zeichnet in „Fläche A“ ein Rechteck von (0, 0) nach (20, 10) (ein Schritt) und beendet das
+/// Werkzeug.
+fn mit_rechteck(name: &str) -> Workspace {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich(name, &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    taste(&mut ws, Key::R);
+    klick(&mut ws, [0.0, 0.0]);
+    klick(&mut ws, [20.0, 10.0]);
+    taste(&mut ws, Key::Escape);
+    assert_eq!(gesamt(&ws), 1);
+    assert_eq!(schritte(&ws), 1);
+    ws
+}
+
+fn rechtsklick(ws: &mut Workspace, p: [f64; 2]) {
+    let at = bei(p);
+    let taste = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    eingabe(ws, &[Event::PointerMoved(at), taste(true), taste(false)]);
+}
+
+/// Ein Kontextmenü als Ziel und Einträge: (Ebene, „c:<Befehl>“ | „s:<Schlüssel>“ | „-“).
+type Menue = (Option<u64>, Vec<(u8, String)>);
+
+/// Das offene Kontextmenü der gezeigten Fläche.
+fn menue(ws: &Workspace) -> Option<Menue> {
+    let m = ws
+        .active_tab()
+        .state
+        .canvas_ui
+        .views
+        .get(&aktiv(ws))?
+        .menu
+        .as_ref()?;
+    let items = m
+        .items
+        .iter()
+        .map(|i| {
+            let t = match &i.kind {
+                MenuKind::Command(c) => format!("c:{c}"),
+                MenuKind::Separator => "-".to_string(),
+                MenuKind::Submenu(k) => format!("s:{k}"),
+            };
+            (i.level, t)
+        })
+        .collect();
+    Some((m.target, items))
+}
+
+#[test]
+fn flaeche_0_4_context_menu_deletes_with_undo_button() {
+    let mut ws = mit_rechteck("kontextmenue");
+    let id = ebene(&ws, "rahmen")[0];
+    // Rechtsklick auf die untere Kante: „Löschen“ und das Untermenü „Ebene“ (mit der anderen
+    // Ebene), Ziel ist das Element unter dem Zeiger.
+    rechtsklick(&mut ws, [10.0, 0.0]);
+    let (ziel, items) = menue(&ws).expect("Kontextmenü");
+    assert_eq!(ziel, Some(id));
+    assert_eq!(
+        items,
+        vec![
+            (0, "c:loeschen-a".to_string()),
+            (0, "s:menue-ebene".to_string()),
+            (1, "c:ebene-linien-a".to_string()),
+        ]
+    );
+    // „Löschen“ wählen: das Element ist weg, ein Schritt mehr.
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w, "loeschen-a".to_string(), ziel));
+    plugin_canvas::deliver(&mut ws);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 0);
+    assert_eq!(schritte(&ws), 2);
+    // Die Statuszeile meldet den Erfolg mit dem Knopf „Rückgängig“.
+    let meldung = ws
+        .plugins
+        .status
+        .history()
+        .next()
+        .cloned()
+        .expect("Statusmeldung");
+    assert!(meldung.text.ends_with("1 Element gelöscht"), "{meldung:?}");
+    assert_eq!(meldung.expires_s, 5);
+    let (beschriftung, befehl) = meldung.button.expect("Knopf");
+    assert_eq!(beschriftung, "Rückgängig");
+    // Der Knopf holt das Element zurück (auch ein Schritt).
+    plugin_status::run_button(&mut ws, FLAECHE, &befehl);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1);
+    assert_eq!(ebene(&ws, "rahmen").len(), 1);
+    assert_eq!(schritte(&ws), 3);
+}
+
+#[test]
+fn flaeche_context_menu_moves_to_other_layer() {
+    let mut ws = mit_rechteck("ebene");
+    let id = ebene(&ws, "rahmen")[0];
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w, "ebene-linien-a".to_string(), Some(id)));
+    plugin_canvas::deliver(&mut ws);
+    nachrichten(&mut ws);
+    assert!(ebene(&ws, "rahmen").is_empty());
+    assert_eq!(ebene(&ws, "linien"), vec![id]);
+    assert_eq!(schritte(&ws), 2);
+    // Rückgängig bringt es zurück.
+    rueckgaengig(&mut ws);
+    assert_eq!(ebene(&ws, "rahmen"), vec![id]);
+}
+
+#[test]
+fn flaeche_tooltip_shows_size() {
+    let mut ws = mit_rechteck("tooltip");
+    let id = ebene(&ws, "rahmen")[0];
+    assert_eq!(
+        ws.plugins.host.tooltip(FLAECHE, "flaeche-a", id).as_deref(),
+        Some("20 × 10 mm")
+    );
+    assert_eq!(
+        ws.plugins.host.tooltip(FLAECHE, "flaeche-a", id + 100),
+        None
+    );
+    // Der Baumknoten bringt denselben Tooltip mit.
+    let baum = ws
+        .plugins
+        .host
+        .workspace_tree(FLAECHE, "flaeche-a")
+        .unwrap();
+    let knoten = baum.iter().find(|n| n.id == format!("e{id}")).unwrap();
+    assert_eq!(knoten.tooltip.as_deref(), Some("20 × 10 mm"));
+}
+
+/// Das Raster der Fläche `name` im aktiven Tab (mm).
+fn raster(ws: &Workspace, name: &str) -> f64 {
+    let tab = ws.active_tab().id;
+    ws.plugins
+        .document
+        .canvas
+        .with_store(tab, bereich_ref(name), |s| s.grid_mm)
+}
+
+#[test]
+fn flaeche_grid_setting_applies_and_persists() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("gitter", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    assert_eq!(raster(&ws, "flaeche-a"), 1.0, "Vorgabe wie bisher");
+    // „Gitterweite“ 2 mm im Einstellungsdialog (wie nach „OK“).
+    assert!(ws.plugins.host.has_settings(FLAECHE));
+    ws.plugins
+        .host
+        .apply_settings(
+            FLAECHE,
+            &[(
+                "gitter".to_string(),
+                FieldValue::Number((2.0, String::new())),
+            )],
+        )
+        .unwrap();
+    nachrichten(&mut ws);
+    assert_eq!(raster(&ws, "flaeche-a"), 2.0);
+    assert_eq!(raster(&ws, "flaeche-b"), 2.0);
+    assert!(plugins::persist(&mut ws));
+    let config = Config::read_from(&ws.config_path).expect("config.json");
+    assert_eq!(config.plugins[FLAECHE].settings["gitter"], "2");
+    drop(ws);
+    // Nach dem Neustart gilt sie wieder.
+    let mut ws = arbeitsbereich_mit("gitter-neu", &ctx, config);
+    wechseln(&mut ws, "flaeche-a");
+    nachrichten(&mut ws);
+    assert_eq!(raster(&ws, "flaeche-a"), 2.0);
+}
+
+#[test]
+fn flaeche_rectangle_in_create_menu() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("erstellen", &ctx);
+    // „Rechteck“ steht unter „Erstellen“ (je Arbeitsbereich einmal) und bleibt in der Leiste.
+    let gruppen = app_places::commands_at(&ws, CommandPlace::MenuCreate);
+    let eigene: Vec<_> = gruppen.iter().filter(|g| g.plugin == FLAECHE).collect();
+    assert_eq!(eigene.len(), 1, "{gruppen:?}");
+    let ids: Vec<&str> = eigene[0]
+        .commands
+        .iter()
+        .map(|c| c.command.as_str())
+        .collect();
+    assert_eq!(ids, ["rechteck-a", "rechteck-b"]);
+    assert!(eigene[0].commands.iter().all(|c| c.label == "Rechteck"));
+    // Die Wahl führt den Befehl mit dem Arbeitsbereich der Anmeldung aus; die App wechselt den
+    // Bereich nicht, das Werkzeug startet dort.
+    assert_eq!(ws.active_tab().state.drawing_ui.area, WorkArea::Model);
+    app_places::run(&mut ws, FLAECHE, "rechteck-b");
+    nachrichten(&mut ws);
+    assert_eq!(ws.active_tab().state.drawing_ui.area, WorkArea::Model);
+    let tab = ws.active_tab().id;
+    let laeuft = |name: &str| {
+        ws.plugins
+            .document
+            .canvas
+            .with_store(tab, bereich_ref(name), |s| s.tool)
+    };
+    assert!(laeuft("flaeche-b"));
+    assert!(!laeuft("flaeche-a"));
+}
+
+#[test]
+fn flaeche_paste_is_one_step() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("einfuegen", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w)
+        .or_default()
+        .had_focus = true;
+    plugin_canvas::clipboard(
+        &mut ws,
+        Clip::Paste("rechteck 0 0 4 2\nunsinn\nlinie 1 1 5 5\n".into()),
+    );
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 2);
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(auswahl(&ws).len(), 2, "das Eingefügte ist gewählt");
+    rueckgaengig(&mut ws);
+    assert_eq!(gesamt(&ws), 0);
+}
+
+#[test]
+fn hallo_still_0_2() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(pkg.manifest.api, "0.2");
+    assert_eq!(pkg.manifest.version.to_string(), "0.2.0");
+    // Der Befehl steht nur unter „Zusatzmodule“.
+    let ctx = egui::Context::default();
+    let ws = arbeitsbereich("hallo-02", &ctx);
+    let hat_hallo = |place| {
+        app_places::commands_at(&ws, place)
+            .iter()
+            .any(|g| g.plugin == HALLO)
+    };
+    assert!(hat_hallo(CommandPlace::MenuAddins));
+    for place in [
+        CommandPlace::MenuCreate,
+        CommandPlace::MenuInsert,
+        CommandPlace::MenuInspect,
+        CommandPlace::ToolbarCreate,
+        CommandPlace::ToolbarModify,
+        CommandPlace::ToolbarInspect,
+        CommandPlace::TreeBody,
+    ] {
+        assert!(!hat_hallo(place), "{place:?}");
+    }
 }

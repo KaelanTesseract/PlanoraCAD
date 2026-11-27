@@ -3752,3 +3752,15 @@ Abweichungen von Fusion und Entscheidungen (Spec §12, ergänzt um das, was die 
 - „Geändert“ für `on-settings` heißt: anders als der gespeicherte Wert oder, ohne ihn, als die Vorgabe des Dialogs. Ein erstes „OK“ ohne Änderung speichert die Vorgaben, meldet aber nichts.
 - Der Einstellungsdialog hebt beim `init` höchstens rund 1,2 MiB (200 Felder mit Texten an der Grenze) statt der 16 MiB eines Dialogs; Feld-Kennungen höchstens 256 Bytes, weil sie Schlüssel der Einstellungen werden.
 - Einstellungen über der Grenze (etwa von Hand in `config.json`) kommen beim Start nicht an (`host-info.settings` leer, Hinweis im Protokoll), bleiben aber in der Datei.
+
+## Plug-ins Etappe 4 (2026-11-27, Zweig feature/plugins-1-0)
+
+Nur, was Nutzer oder Plug-in-Entwickler spüren; Entwicklerinterna stehen in den Berichten zu den Tasks.
+
+- **Offenes Kontextmenü und Bereichswechsel:** Ein offenes Kontextmenü auf einer Plug-in-Fläche überlebt einen Wechsel des Arbeitsbereichs, und zwei Einträge mit gleicher Beschriftung teilen sich die Bedienkennung (`IdSalt(label)`). Beides ist unauffällig, aber nicht gelöst.
+- **Abgelehnte Einstellung:** Wird eine Eingabe im Einstellungsdialog abgelehnt (zu groß), schließt der Dialog und die Eingabe geht verloren; es gibt keine Fehlermeldung am Feld. Genauer als der Satz zu Task 9: Ältere Programmstände verlieren die Einstellungen erst beim nächsten Speichern ihrer Konfiguration, nicht beim Lesen.
+- **Symbole:** Die Grenze für `@2x`-Dateien (512 × 512 Pixel) prüft das Programm nach dem Dateinamen; Schlüssel, die selbst auf `-dark` oder `@2x` enden, sind erlaubt und können mit einer Variante eines anderen Symbols zusammenfallen.
+- **Tooltips:** Hängt der Tooltip eines Elements von mehr ab als vom Element selbst, bleibt die gemerkte Antwort stehen, bis sich das Element oder die Umgebung ändert; nach einem `upsert` kann der Tooltip ein Bild lang flackern.
+- **Zwischenablage:** Die Prüfung des Schreibens (erlaubt/abgelehnt) läuft über das Test-Plug-in, nicht für jeden Aufrufer einzeln.
+- **Beispiel-Fläche 0.4:** „Rückgängig“ in der Statuszeile legt die zuletzt gelöschten Elemente neu an (das Plug-in kann den Rückgängig-Verlauf des Programms nicht auslösen); ein zweites „Löschen“ vergisst die früheren Elemente.
+- **Handtest steht aus:** Etappe 4 wurde ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go), ebenso steht die WSL-Prüfung (Ubuntu) beim Controller.

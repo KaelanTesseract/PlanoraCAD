@@ -1861,8 +1861,13 @@ fn environment_change_while_loading_is_delivered() {
     // Die Instanz lädt noch (der Zustand wechselt erst in `poll`).
     assert_eq!(state(&h, FAELLE), EntryState::Loading);
     h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    // Eine Zustellung noch während des Ladens verbraucht die Änderung, erreicht die Instanz aber
+    // nicht.
+    assert!(h.deliver_environment());
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
     let ev = warten(&mut h, FAELLE);
     assert_eq!(meldungen_mit(&ev, "start"), ["start light mm , de"]);
+    // Die späte Zustellung meldet sich als Änderung (die Zwischenspeicher der App leeren sich).
     assert!(h.deliver_environment());
     let ev = h.poll();
     assert_eq!(meldungen_mit(&ev, "umgebung"), ["umgebung dark inch , de"]);
