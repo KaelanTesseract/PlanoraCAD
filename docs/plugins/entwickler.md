@@ -49,25 +49,25 @@ Ein Paket ist eine ZIP-Datei mit der Endung `.pcplugin`:
 | `plugin.toml` | ja | Beschreibung des Plug-ins (siehe unten) |
 | `plugin.wasm` | ja | die WASM-Komponente |
 | `languages/<sprache>.ftl` | nein | Texte je Sprache im Fluent-Format, zum Beispiel `languages/de.ftl` und `languages/en.ftl` |
-| `icons/` | nein | Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`) |
+| `icons/` | nein | Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`); ab 0.4 auch dunkel und `@2x`, siehe [Symbole (dunkel, @2x)](#symbole-dunkel-2x) |
 | `signature` | nein | Signatur; das Programm prüft sie noch nicht und zeigt „signiert, nicht geprüft“ |
 
 Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge.
 
 ## Die Datei `plugin.toml`
 
-So sieht die Datei eines Plug-ins für die Schnittstelle 0.4 aus (das Beispiel-Plug-in `beispiel-hallo` ist bei 0.2 geblieben, `beispiel-flaeche` nutzt 0.4):
+So sieht die Datei eines Plug-ins für die Schnittstelle 0.4 aus (so steht sie in `beispiel-flaeche`; das Beispiel-Plug-in `beispiel-hallo` ist bei 0.2 geblieben):
 
 ```toml
-id = "planora.beispiel-hallo"
-name = "Beispiel-Hallo"
+id = "planora.beispiel-flaeche"
+name = "Beispiel-Fläche"
 version = "0.2.0"
 api = "0.4"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
-description = "Beispiel-Plug-in: sagt Hallo, zählt im Dokument, importiert Text und liest ein Profil."
-rights = ["model-read"]
-document-schema = 1
+description = "Beispiel-Plug-in: zwei Arbeitsbereiche mit Zeichenfläche, Rechtecke und Linien zeichnen, wählen, verschieben, löschen und bearbeiten; Kontextmenü, Tooltips, Einstellung, Statuszeile und Zwischenablage."
+document-schema = 2
+# rights = ["model-read"]       # nur, was das Plug-in braucht
 # net-hosts = ["example.org"]   # nur zusammen mit dem Recht "net"
 # memory-mb = 256               # optional
 ```
@@ -475,7 +475,7 @@ Das Programm prüft vor dem Kopieren die Länge (höchstens 16 MiB je Aufruf) un
 - Tasten, die einer Aktion oder einem Befehl gehören, lösen diese auch während eines Werkzeugs aus; ein anderer Befehl beendet das Werkzeug mit `switched` (wie in Fusion). Ausgenommen sind die Aktionen der Fläche selbst („Einpassen“ mit F6 und „Auf Raster fangen“), sie lassen das Werkzeug laufen.
 - Was keiner Aktion und keinem Befehl gehört, kommt als `key(name, umschalttasten)` ans Plug-in, mit den Namen von egui (`"Q"`, `"F6"`, `"Delete"`, `"ArrowUp"`).
 - Entf und Eingabe darf ein Befehl mit `workspace` vorschlagen und belegt bekommen (in einem Arbeitsbereich ist nie eine Skizze offen); `beispiel-flaeche` schlägt für „Löschen“ `Entf` vor. Befehle ohne Arbeitsbereich bekommen sie nicht. Tab ohne Strg/Alt und die Pfeile links/rechts ohne Strg, Alt und Umschalt bleiben für alle Plug-in-Befehle fest vergeben.
-- `run-command(id)` nennt den Arbeitsbereich nicht. Gibt es einen Befehl in mehreren Arbeitsbereichen, meldet das Plug-in ihn je Bereich mit eigener Kennung an (Muster aus `beispiel-flaeche`: `rechteck-a` und `rechteck-b`, beide mit `R`) und liest den Bereich aus der Kennung. Ein späterer Vertrag kann den Arbeitsbereich zusätzlich mitgeben (nur hinzufügend).
+- `run-command(id)` (0.2 und 0.3) nennt den Arbeitsbereich nicht; ab 0.4 gibt `run-command-in(id, ctx)` ihn mit (siehe [Befehlsplätze](#befehlsplätze)). Gibt es einen Befehl in mehreren Arbeitsbereichen, meldet das Plug-in ihn je Bereich mit eigener Kennung an (Muster aus `beispiel-flaeche`: `rechteck-a` und `rechteck-b`, beide mit `R`) und liest den Bereich aus der Kennung. Die Kennung je Bereich bleibt auch bei 0.4 möglich (so macht es `beispiel-flaeche`).
 
 ## Vorschau im Dialog
 

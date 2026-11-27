@@ -1871,7 +1871,7 @@ fn environment_change_while_loading_is_delivered() {
     assert!(h.deliver_environment());
     let ev = h.poll();
     assert_eq!(meldungen_mit(&ev, "umgebung"), ["umgebung dark inch , de"]);
-    h.deliver_environment();
+    assert!(!h.deliver_environment(), "nichts Neues");
     assert!(meldungen_mit(&h.poll(), "umgebung").is_empty());
     aufraeumen(&p);
 }

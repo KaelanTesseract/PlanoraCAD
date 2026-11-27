@@ -45,8 +45,10 @@ use planora_plugin_api::draw::{
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Schema der Daten im Dokument (steht auch als `document-schema` im Manifest).
-const SCHEMA: u32 = 1;
+/// Schema der Daten im Dokument (steht auch als `document-schema` im Manifest). Schema 2 kennt im
+/// Art-Byte die Ebene (Bit 1); Schema 1 hat dieselben Bytes ohne dieses Bit. Ein älteres Plug-in
+/// (0.1.0, Schema 1) kann Schema 2 nicht lesen und lässt die Daten darum unberührt (nur lesbar).
+const SCHEMA: u32 = 2;
 
 /// Die Arbeitsbereiche; der Index ist die Nummer des Bereichs in den Daten.
 const BEREICHE: [&str; 2] = ["flaeche-a", "flaeche-b"];
@@ -126,7 +128,13 @@ static AUSWAHL: Mutex<[Vec<u64>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
 static SICHTBAR: Mutex<[[bool; 2]; 2]> = Mutex::new([[true; 2]; 2]);
 static DIALOG: Mutex<Option<Bearbeiten>> = Mutex::new(None);
 /// Was „Löschen“ zuletzt entfernt hat, je Bereich (für „Rückgängig“ in der Statuszeile).
-static GELOESCHT: Mutex<[Vec<Teil>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
+/// Dazu der Stand der Daten gleich nach dem Löschen: „Rückgängig“ gilt nur, solange das Dokument
+/// noch so aussieht (kein anderer Schritt, kein Rückgängig, kein anderes Tab dazwischen).
+type Geloescht = (Vec<u8>, Vec<Teil>);
+static GELOESCHT: Mutex<[Geloescht; 2]> =
+    Mutex::new([(Vec::new(), Vec::new()), (Vec::new(), Vec::new())]);
+/// Das Dezimalzeichen des Programms (aus `host-info` und `on-environment`).
+static DEZIMAL: Mutex<String> = Mutex::new(String::new());
 /// Zeigt das Programm Längen in Zoll (aus `host-info` und `on-environment`)?
 static ZOLL: AtomicBool = AtomicBool::new(false);
 
@@ -485,57 +493,88 @@ fn ziele(bereich: usize, ziel: Option<u64>) -> Vec<u64> {
     }
 }
 
-/// Löscht die Elemente `ids` des Bereichs als einen Schritt, merkt sie für „Rückgängig“ und meldet
-/// den Erfolg in der Statuszeile (mit dem Knopf „Rückgängig“).
-fn loeschen(bereich: usize, ids: &[u64]) -> Result<(), String> {
+/// Wie die Elemente verschwinden: „Löschen“ oder „Ausschneiden“ (Namen des Schritts und Text der
+/// Statuszeile).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Weg {
+    Loeschen,
+    Ausschneiden,
+}
+
+/// Entfernt die Elemente `ids` des Bereichs als einen Schritt, merkt sie für „Rückgängig“ und
+/// meldet den Erfolg in der Statuszeile (mit dem Knopf „Rückgängig“).
+fn entfernen(bereich: usize, ids: &[u64], weg_art: Weg) -> Result<(), String> {
     let (weg, bleibt): (Vec<Teil>, Vec<Teil>) = laden()
         .into_iter()
         .partition(|t| t.bereich == bereich && ids.contains(&t.id));
     if weg.is_empty() {
         return Ok(());
     }
-    speichern(&bleibt, "schritt-loeschen")?;
+    let (schritt, eins, viele) = match weg_art {
+        Weg::Loeschen => (
+            "schritt-loeschen",
+            "status-geloescht-eins",
+            "status-geloescht",
+        ),
+        Weg::Ausschneiden => (
+            "schritt-ausschneiden",
+            "status-ausgeschnitten-eins",
+            "status-ausgeschnitten",
+        ),
+    };
+    speichern(&bleibt, schritt)?;
     if let Ok(mut a) = AUSWAHL.lock() {
         a[bereich].retain(|id| !ids.contains(id));
     }
     let n = weg.len();
     if let Ok(mut g) = GELOESCHT.lock() {
-        g[bereich] = weg;
+        g[bereich] = (kodieren(&bleibt), weg);
     }
     ui::status(&Status {
         level: StatusLevel::Success,
         // Die Argumente sind Texte: die Mehrzahl wählt das Plug-in selbst.
-        text_key: if n == 1 {
-            "status-geloescht-eins"
-        } else {
-            "status-geloescht"
-        }
-        .into(),
+        text_key: if n == 1 { eins } else { viele }.into(),
         args: vec![("n".into(), n.to_string())],
         expires: 5,
         button: Some(StatusButton {
             label_key: "status-rueckgaengig".into(),
+            // Befehle müssen angemeldet sein; darum keine Nummer im Befehl, sondern der Stand der
+            // Daten (siehe `Geloescht`).
             command: format!("rueckgaengig-{}", KUERZEL[bereich]),
         }),
     });
     zeichnen(bereich, &bleibt)
 }
 
-/// Holt die zuletzt gelöschten Elemente zurück (ein Schritt). Eine Kennung, die inzwischen
-/// vergeben ist, bekommt eine neue.
+/// Löscht die Elemente `ids` (ein Schritt).
+fn loeschen(bereich: usize, ids: &[u64]) -> Result<(), String> {
+    entfernen(bereich, ids, Weg::Loeschen)
+}
+
+/// Holt die zuletzt gelöschten Elemente zurück (ein Schritt), aber nur, wenn die Daten noch so
+/// sind wie nach dem Löschen; sonst tut es nichts (ein alter Knopf, Tabwechsel, Rückgängig).
+/// Eine Kennung, die inzwischen vergeben ist, bekommt eine neue.
 fn rueckgaengig(bereich: usize) -> Result<(), String> {
+    let mut teile = laden();
     let zurueck = GELOESCHT
         .lock()
-        .map(|mut g| std::mem::take(&mut g[bereich]))
+        .map(|mut g| {
+            if g[bereich].0 == kodieren(&teile) {
+                std::mem::take(&mut g[bereich].1)
+            } else {
+                Vec::new()
+            }
+        })
         .unwrap_or_default();
     if zurueck.is_empty() {
         return Ok(());
     }
-    let mut teile = laden();
+    let mut id = naechste_id(&teile);
     let mut ids = Vec::new();
     for mut t in zurueck {
         if teile.iter().any(|x| x.id == t.id) {
-            t.id = naechste_id(&teile);
+            t.id = id;
+            id += 1;
         }
         ids.push(t.id);
         teile.push(t);
@@ -626,6 +665,13 @@ fn einstellungen() -> Dialog {
     }
 }
 
+/// Merkt das Dezimalzeichen des Programms.
+fn dezimal_merken(zeichen: &str) {
+    if let Ok(mut d) = DEZIMAL.lock() {
+        *d = zeichen.to_string();
+    }
+}
+
 /// Eine Länge für den Tooltip: in der Einheit des Programms, auf zwei Stellen gerundet.
 fn laengentext(mm: f64) -> String {
     let v = if ZOLL.load(Ordering::Relaxed) {
@@ -633,7 +679,11 @@ fn laengentext(mm: f64) -> String {
     } else {
         mm
     };
-    format!("{}", (v * 100.0).round() / 100.0)
+    let text = format!("{}", (v * 100.0).round() / 100.0);
+    match DEZIMAL.lock() {
+        Ok(d) if !d.is_empty() => text.replace('.', &d),
+        _ => text,
+    }
 }
 
 /// Der Tooltip eines Elements: Breite × Höhe beim Rechteck, die Länge bei der Linie.
@@ -691,6 +741,7 @@ const MAX_ZEILEN: usize = 10_000;
 /// wählt sie; ein Schritt.
 fn einfuegen(bereich: usize, text: &str) -> Result<(), String> {
     let mut teile = laden();
+    let mut id = naechste_id(&teile);
     let mut ids = Vec::new();
     for zeile in text.lines().take(MAX_ZEILEN) {
         let mut w = zeile.split_whitespace();
@@ -703,16 +754,25 @@ fn einfuegen(bereich: usize, text: &str) -> Result<(), String> {
         if v.len() != 4 || !v.iter().all(|x| x.is_finite()) {
             continue;
         }
-        let id = naechste_id(&teile);
+        // Ein Rechteck hat `a` unten links und `b` oben rechts, egal in welcher Reihenfolge der Text
+        // die Ecken nennt.
+        let (a, b) = match art {
+            Art::Rechteck => (
+                [v[0].min(v[2]), v[1].min(v[3])],
+                [v[0].max(v[2]), v[1].max(v[3])],
+            ),
+            Art::Linie => ([v[0], v[1]], [v[2], v[3]]),
+        };
         ids.push(id);
         teile.push(Teil {
             id,
             bereich,
             art,
             ebene: art.ebene(),
-            a: [v[0], v[1]],
-            b: [v[2], v[3]],
+            a,
+            b,
         });
+        id += 1;
     }
     if ids.is_empty() {
         return Ok(());
@@ -827,6 +887,7 @@ fn bearbeiten_ok(b: &Bearbeiten) -> Result<(), String> {
 impl Guest for Flaeche {
     fn init(info: HostInfo) -> Result<Registration, String> {
         ZOLL.store(info.unit == LengthUnit::Inch, Ordering::Relaxed);
+        dezimal_merken(&info.decimal);
         let mut commands = Vec::new();
         let mut workspaces = Vec::new();
         for (ws, k) in BEREICHE.iter().zip(KUERZEL) {
@@ -962,15 +1023,22 @@ impl Guest for Flaeche {
                 if let Ok(mut a) = AUSWAHL.lock() {
                     *a = [Vec::new(), Vec::new()];
                 }
+                // Was gelöscht wurde, gehört zum Tab und zum Stand vor dem Rückgängig.
+                if let Ok(mut g) = GELOESCHT.lock() {
+                    *g = [(Vec::new(), Vec::new()), (Vec::new(), Vec::new())];
+                }
                 alles_zeichnen();
             }
             DocumentEvent::Closed => {}
         }
     }
 
-    fn section_upgrade(_old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-        // Es gibt nur Schema 1; ein älteres kann es nicht geben.
-        Ok(bytes)
+    fn section_upgrade(old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        // Schema 1 hat dieselben Bytes (nur ohne das Ebenen-Bit, das als „von Haus aus“ gilt).
+        match old_schema {
+            1 => Ok(bytes),
+            n => Err(format!("unbekanntes Schema {n}")),
+        }
     }
 
     fn tree() -> Vec<TreeNode> {
@@ -1120,6 +1188,7 @@ impl Guest for Flaeche {
     fn on_environment(e: Environment) {
         // Einheit und Sprache haben sich geändert: Beschriftungen (Ebenen) neu holen.
         ZOLL.store(e.unit == LengthUnit::Inch, Ordering::Relaxed);
+        dezimal_merken(&e.decimal);
         alles_zeichnen();
     }
 
@@ -1150,7 +1219,7 @@ impl Guest for Flaeche {
             return Ok(());
         }
         clipboard::write_text(&als_text(bereich, &ids))?;
-        loeschen(bereich, &ids)
+        entfernen(bereich, &ids, Weg::Ausschneiden)
     }
 }
 

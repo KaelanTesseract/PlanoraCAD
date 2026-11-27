@@ -40,3 +40,6 @@ einstellung-gitter = Gitterweite
 schritt-ebene = Ebene wechseln
 schritt-rueckgaengig = Löschen rückgängig
 schritt-einfuegen = Einfügen
+schritt-ausschneiden = Ausschneiden
+status-ausgeschnitten-eins = 1 Element ausgeschnitten
+status-ausgeschnitten = { $n } Elemente ausgeschnitten

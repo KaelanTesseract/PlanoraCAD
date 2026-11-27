@@ -34,7 +34,7 @@ use planora_plugin_host::EntryState;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
-use planora_plugin_host::runtime::{FieldValue, MenuKind};
+use planora_plugin_host::runtime::{Environment, FieldValue, LengthUnit, MenuKind, Theme};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use std::path::{Path, PathBuf};
@@ -839,4 +839,213 @@ fn hallo_still_0_2() {
     ] {
         assert!(!hat_hallo(place), "{place:?}");
     }
+}
+
+/// Das gezeigte Rechteck „löschen“ wie im Kontextmenü gewählt.
+fn loeschen_per_menue(ws: &mut Workspace, id: u64) {
+    let w = aktiv(ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w, "loeschen-a".to_string(), Some(id)));
+    plugin_canvas::deliver(ws);
+    nachrichten(ws);
+}
+
+/// Der Knopf „Rückgängig“ der jüngsten Meldung.
+fn status_knopf(ws: &mut Workspace) {
+    let (_, befehl) = ws
+        .plugins
+        .status
+        .history()
+        .find_map(|m| m.button.clone())
+        .expect("Knopf");
+    plugin_status::run_button(ws, FLAECHE, &befehl);
+    nachrichten(ws);
+}
+
+#[test]
+fn flaeche_section_is_schema_2_and_upgrades_from_1() {
+    let ws = mit_rechteck("schema");
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FLAECHE)
+        .unwrap();
+    assert_eq!(s.schema, 2);
+    // Schema 1 hat dieselben Bytes: die Umstellung gibt sie unverändert zurück.
+    let mut ws = ws;
+    let bytes = vec![1, 2, 3];
+    assert_eq!(
+        ws.plugins.host.upgrade_section(FLAECHE, 1, bytes.clone()),
+        Ok(bytes)
+    );
+    assert!(ws.plugins.host.upgrade_section(FLAECHE, 0, vec![]).is_err());
+    // Das Paket 0.3 (document-schema 1) sieht Schema 2 als neuer: der Abschnitt bleibt für es
+    // nur lesbar, es überschreibt ihn nicht (Regel des Programms, `newer_schema_read_only`).
+    let lesen = |name: &str| {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../planora-plugin-host/tests/data/{name}.pcplugin"));
+        Package::read(&std::fs::read(file).unwrap())
+            .unwrap()
+            .manifest
+            .document_schema
+    };
+    assert_eq!(lesen("beispiel-flaeche"), Some(2));
+    assert_eq!(lesen("beispiel-flaeche-0-3"), Some(1));
+}
+
+#[test]
+fn flaeche_undo_button_after_ctrl_z_makes_no_duplicate() {
+    let mut ws = mit_rechteck("knopf-strg-z");
+    let id = ebene(&ws, "rahmen")[0];
+    loeschen_per_menue(&mut ws, id);
+    assert_eq!(gesamt(&ws), 0);
+    rueckgaengig(&mut ws);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1);
+    let schritte_vorher = schritte(&ws);
+    status_knopf(&mut ws);
+    assert_eq!(gesamt(&ws), 1, "kein Duplikat");
+    assert_eq!(schritte(&ws), schritte_vorher);
+}
+
+#[test]
+fn flaeche_undo_button_after_tab_switch_inserts_nothing() {
+    let mut ws = mit_rechteck("knopf-tab");
+    let id = ebene(&ws, "rahmen")[0];
+    loeschen_per_menue(&mut ws, id);
+    ws.new_tab();
+    // Das Programm meldet den Wechsel des Tabs (`switched`).
+    plugin_document::sync(&mut ws);
+    nachrichten(&mut ws);
+    status_knopf(&mut ws);
+    assert_eq!(gesamt(&ws), 0, "nichts im anderen Tab");
+    assert_eq!(schritte(&ws), 0);
+    ws.activate(0);
+    plugin_document::sync(&mut ws);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 0, "auch nicht zurück im ersten");
+}
+
+#[test]
+fn flaeche_old_undo_button_does_nothing_after_other_steps() {
+    let mut ws = mit_rechteck("knopf-alt");
+    let id = ebene(&ws, "rahmen")[0];
+    loeschen_per_menue(&mut ws, id);
+    let alt = ws.plugins.status.history().next().cloned().unwrap();
+    // Danach ein anderer Schritt: ein Rechteck wird eingefügt.
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w)
+        .or_default()
+        .had_focus = true;
+    plugin_canvas::clipboard(&mut ws, Clip::Paste("rechteck 0 0 1 1".into()));
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1);
+    let (_, befehl) = alt.button.unwrap();
+    plugin_status::run_button(&mut ws, FLAECHE, &befehl);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1, "der alte Knopf tut nichts");
+}
+
+/// Der Text, den die Plug-ins nach Kopieren oder Ausschneiden in die Zwischenablage gelegt haben.
+fn zwischenablage(ws: &mut Workspace) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let out = ctx.run_ui(raw(Vec::new()), |ui| plugins::show(ui.ctx(), ws));
+    let texte = out
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    out.drop_without_applying_deltas();
+    texte
+}
+
+fn fokus(ws: &mut Workspace) {
+    let w = aktiv(ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w)
+        .or_default()
+        .had_focus = true;
+}
+
+#[test]
+fn flaeche_copy_and_cut_write_text() {
+    let mut ws = mit_rechteck("kopieren");
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    assert_eq!(auswahl(&ws).len(), 1);
+    fokus(&mut ws);
+    plugin_canvas::clipboard(&mut ws, Clip::Copy);
+    assert_eq!(zwischenablage(&mut ws), ["rechteck 0 0 20 10\n"]);
+    assert_eq!(gesamt(&ws), 1, "Kopieren ändert nichts");
+    // Ausschneiden: derselbe Text, die Elemente sind weg; Schritt und Meldung heißen „Ausschneiden“.
+    plugin_canvas::clipboard(&mut ws, Clip::Cut);
+    nachrichten(&mut ws);
+    assert_eq!(zwischenablage(&mut ws), ["rechteck 0 0 20 10\n"]);
+    assert_eq!(gesamt(&ws), 0);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Ausschneiden")
+    );
+    let m = ws.plugins.status.history().next().cloned().unwrap();
+    assert!(m.text.ends_with("1 Element ausgeschnitten"), "{m:?}");
+}
+
+#[test]
+fn flaeche_line_tooltip_and_decimal_comma() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("linie-tooltip", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    fokus(&mut ws);
+    plugin_canvas::clipboard(
+        &mut ws,
+        Clip::Paste("linie 0 0 3 4\nrechteck 4 2.5 0 0\n".into()),
+    );
+    nachrichten(&mut ws);
+    let ids = ebene(&ws, "linien");
+    assert_eq!(ids.len(), 1);
+    assert_eq!(
+        ws.plugins
+            .host
+            .tooltip(FLAECHE, "flaeche-a", ids[0])
+            .as_deref(),
+        Some("Länge 5 mm")
+    );
+    // Auf Deutsch mit Komma, sobald das Programm es meldet.
+    ws.plugins.host.set_environment(Environment {
+        theme: Theme::Dark,
+        unit: LengthUnit::Mm,
+        decimal: ",".into(),
+        language: "de".into(),
+    });
+    ws.plugins.host.deliver_environment();
+    nachrichten(&mut ws);
+    let rahmen = ebene(&ws, "rahmen");
+    assert_eq!(
+        ws.plugins
+            .host
+            .tooltip(FLAECHE, "flaeche-a", rahmen[0])
+            .as_deref(),
+        Some("4 × 2,5 mm")
+    );
+    // Das Rechteck mit umgekehrten Ecken ist normalisiert: `a` unten links.
+    let bytes = abschnitt(&ws).unwrap();
+    let f = |von: usize| f64::from_le_bytes(bytes[von..von + 8].try_into().unwrap());
+    let zeile = |n: usize| 4 + n * 42;
+    let rechteck = (0..2).map(zeile).find(|z| bytes[z + 9] == 0).unwrap();
+    assert_eq!((f(rechteck + 10), f(rechteck + 18)), (0.0, 0.0));
+    assert_eq!((f(rechteck + 26), f(rechteck + 34)), (4.0, 2.5));
 }

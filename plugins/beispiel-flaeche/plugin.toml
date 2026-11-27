@@ -5,4 +5,4 @@ api = "0.4"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
 description = "Beispiel-Plug-in: zwei Arbeitsbereiche mit Zeichenfläche, Rechtecke und Linien zeichnen, wählen, verschieben, löschen und bearbeiten; Kontextmenü, Tooltips, Einstellung, Statuszeile und Zwischenablage."
-document-schema = 1
+document-schema = 2

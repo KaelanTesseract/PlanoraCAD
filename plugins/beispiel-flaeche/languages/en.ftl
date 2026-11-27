@@ -40,3 +40,6 @@ einstellung-gitter = Grid Spacing
 schritt-ebene = Change Layer
 schritt-rueckgaengig = Undo Delete
 schritt-einfuegen = Paste
+schritt-ausschneiden = Cut
+status-ausgeschnitten-eins = 1 element cut
+status-ausgeschnitten = { $n } elements cut
