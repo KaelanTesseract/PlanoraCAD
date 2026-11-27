@@ -613,6 +613,13 @@ pub fn lift_status<S: AsContextMut>(
             max = MAX_COMMAND_STRING.to_string()
         )
     };
+    // Ein Argument über der ganzen Grenze: dieselbe Meldung wie ein volles Budget.
+    let too_large = || {
+        tr!(
+            "plugin-data-too-large",
+            max = (max >> 20).max(1).to_string()
+        )
+    };
     let mut budget = Budget::new(max);
     let text_key = text_in(
         store,
@@ -624,8 +631,8 @@ pub fn lift_status<S: AsContextMut>(
     let mut args = reserve::<(String, String)>(&mut budget, s.args.len())?;
     for i in 0..s.args.len() {
         let (name, value) = element(store, &s.args, i)?;
-        let name = text_in(store, &name, max, &too_long, &mut budget)?;
-        let value = text_in(store, &value, max, &too_long, &mut budget)?;
+        let name = text_in(store, &name, max, &too_large, &mut budget)?;
+        let value = text_in(store, &value, max, &too_large, &mut budget)?;
         args.push((name, value));
     }
     let button = match &s.button {

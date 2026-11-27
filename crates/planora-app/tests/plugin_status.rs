@@ -140,15 +140,68 @@ fn stopped_plugin_locks_history_buttons() {
         log.history_with_buttons().all(|(_, an)| !an),
         "Knopf gesperrt"
     );
-    // Die Statuszeile zeigt den Knopf nicht mehr bedienbar: ein Klick führt nichts aus.
-    if let Some((_, at)) = in_status(&r, &shot)
+    // Die Statuszeile zeigt den Knopf gesperrt: ein Klick führt nichts aus.
+    let (_, at) = in_status(&r, &shot)
         .into_iter()
         .find(|(t, _)| t == "Rückgängig")
-    {
-        let m = klick_mit_meldungen(&mut r, at.center());
-        assert!(
-            !m.iter().any(|t| t.ends_with("befehl status-ziel")),
-            "{m:?}"
-        );
-    }
+        .unwrap_or_else(|| panic!("gesperrter Knopf fehlt: {:?}", shot.0));
+    let m = klick_mit_meldungen(&mut r, at.center());
+    assert!(
+        !m.iter().any(|t| t.ends_with("befehl status-ziel")),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn status_never_clears_program_message() {
+    let mut r = rig();
+    r.ws_mut().active_tab_mut().state.message = Some("Speichern misslang".into());
+    befehl(&mut r, "status-knopf");
+    let shot = r.settle();
+    assert_eq!(
+        r.ws().active_tab().state.message.as_deref(),
+        Some("Speichern misslang")
+    );
+    let status = in_status(&r, &shot);
+    assert!(
+        status.iter().any(|(t, _)| t == "Speichern misslang"),
+        "{status:?}"
+    );
+    assert!(
+        !status.iter().any(|(t, _)| t.ends_with("Fertig: 3")),
+        "{status:?}"
+    );
+    // Die Meldung steht trotzdem im Verlauf.
+    assert!(r.ws().plugins.status.history().next().is_some());
+}
+
+#[test]
+fn status_yields_to_pick_mode_hint() {
+    let mut r = rig();
+    befehl(&mut r, "status-knopf");
+    r.settle();
+    // „Skizze erstellen“ ohne Vorauswahl wartet auf die Wahl einer Ebene.
+    r.ws_mut()
+        .active_tab_mut()
+        .state
+        .start_create_sketch()
+        .expect("Skizze erstellen");
+    assert!(r.ws().active_tab().state.pending_pick.is_some());
+    let shot = r.settle();
+    let status = in_status(&r, &shot);
+    assert!(
+        !status.iter().any(|(t, _)| t.ends_with("Fertig: 3")),
+        "{status:?}"
+    );
+    assert!(!status.iter().any(|(t, _)| t == "Rückgängig"), "{status:?}");
+    // Ohne Wahlmodus ist die Meldung (noch nicht abgelaufen) wieder da.
+    r.ws_mut().active_tab_mut().state.cancel_pending_pick();
+    let shot = r.settle();
+    assert!(
+        in_status(&r, &shot)
+            .iter()
+            .any(|(t, _)| t.ends_with("Fertig: 3")),
+        "{:?}",
+        shot.0
+    );
 }

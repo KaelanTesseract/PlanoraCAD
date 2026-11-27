@@ -99,3 +99,4 @@ status-fertig = Fertig: { $n }
 status-rueck = Rückgängig
 status-nr = Nr. { $n }
 fortschritt-text = Rechnet
+status-riesig-befehl = Riesige Statusmeldung

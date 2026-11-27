@@ -99,3 +99,4 @@ status-fertig = Done: { $n }
 status-rueck = Undo
 status-nr = No. { $n }
 fortschritt-text = Computing
+status-riesig-befehl = Huge status message

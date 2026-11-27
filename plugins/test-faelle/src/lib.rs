@@ -17,7 +17,8 @@
 //!
 //! Statuszeile (Vertrag 0.4): `status-knopf` (Erfolg mit Knopf auf `status-ziel`), `status-viele`
 //! (60 Meldungen in einem Aufruf), `fortschritt`/`fortschritt-fertig` (ein Balken) und
-//! `fortschritt-grenzen` (NaN, zu großer Anteil, zu lange Schlüssel).
+//! `fortschritt-grenzen` (NaN, zu großer Anteil, zu lange Schlüssel), `status-riesig` (ein
+//! Argument über der Grenze).
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -43,7 +44,7 @@ use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 55] = [
+const BEFEHLE: [&str; 56] = [
     "endlos",
     "speicher",
     "panik",
@@ -99,6 +100,7 @@ const BEFEHLE: [&str; 55] = [
     "fortschritt",
     "fortschritt-fertig",
     "fortschritt-grenzen",
+    "status-riesig",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -928,6 +930,17 @@ impl Faelle {
                     level: StatusLevel::Warning,
                     text_key: lang,
                     args: vec![],
+                    expires: 0,
+                    button: None,
+                });
+                Ok(())
+            }
+            "status-riesig" => {
+                // Ein Argument über der Grenze von `i18n.text` (1 MiB): kommt nicht an.
+                ui::status(&Status {
+                    level: StatusLevel::Info,
+                    text_key: "status-nr".into(),
+                    args: vec![("n".into(), "x".repeat(2 << 20))],
                     expires: 0,
                     button: None,
                 });

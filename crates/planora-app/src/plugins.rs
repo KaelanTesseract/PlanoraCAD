@@ -1564,10 +1564,18 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         state.plugin_message = Some((last.clone(), level));
         state.message = Some(last);
     }
+    // Nur eine Meldung eines Plug-ins weicht; eine Meldung des Programms bleibt stehen (sie geht
+    // jeder Plug-in-Meldung vor).
     if std::mem::take(&mut ws.plugins.status_newest) {
         let state = &mut ws.active_tab_mut().state;
-        state.plugin_message = None;
-        state.message = None;
+        let from_plugin = matches!(
+            (&state.message, &state.plugin_message),
+            (Some(m), Some((t, _))) if m == t
+        );
+        if from_plugin {
+            state.plugin_message = None;
+            state.message = None;
+        }
     }
 }
 

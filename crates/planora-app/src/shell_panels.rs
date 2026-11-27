@@ -305,8 +305,7 @@ const PROGRESS_W: f32 = 140.0;
 fn status_extra(app: &PlanoraApp, now: f64) -> Vec<StatusExtra> {
     let mut out = Vec::new();
     let log = &app.ws.plugins.status;
-    if app.ws.active_tab().state.message.is_none()
-        && let Some(e) = log.current(now)
+    if let Some(e) = plugin_status_shown(app, now)
         && let Some((label, command)) = &e.button
     {
         let locked = if log.current_button_enabled(now) {
@@ -1525,14 +1524,30 @@ fn status_history_id() -> egui::Id {
     egui::Id::unique("planora-status-history")
 }
 
-/// Text und Farbe der Statuszeile wie [`status_line`]; ohne Meldung des Programms steht die
-/// aktuelle Meldung eines Plug-ins ([`crate::plugin_status::StatusLog::current`]) vorn, in der
-/// Farbe ihrer Stufe.
+/// Die aktuelle Meldung eines Plug-ins ([`crate::plugin_status::StatusLog::current`]), wenn die
+/// Statuszeile sie zeigt: Meldungen und Hinweise des Programms gehen vor (letzte Meldung,
+/// Wahlmodus, Kalibrieren, Hinweis `info`, Skizzen-Modus, erstes Feature mit Fehler). Vor
+/// Koordinaten der Fläche und Körperzahl steht sie.
+fn plugin_status_shown(app: &PlanoraApp, now: f64) -> Option<&crate::plugin_status::StatusEntry> {
+    let state = &app.ws.active_tab().state;
+    let program = state.message.is_some()
+        || state.pending_pick.is_some()
+        || state.calibrate.is_some()
+        || state.info.is_some()
+        || state.session_sketch().is_some()
+        || browser::status_text(state).is_some();
+    if program {
+        return None;
+    }
+    app.ws.plugins.status.current(now)
+}
+
+/// Text und Farbe der Statuszeile wie [`status_line`]; ohne Meldung und Hinweis des Programms
+/// steht die aktuelle Meldung eines Plug-ins vorn ([`plugin_status_shown`]), in der Farbe ihrer
+/// Stufe.
 fn status_line_of(app: &PlanoraApp, now: f64) -> (String, egui::Color32) {
     let state = &app.ws.active_tab().state;
-    if state.message.is_none()
-        && let Some(e) = app.ws.plugins.status.current(now)
-    {
+    if let Some(e) = plugin_status_shown(app, now) {
         let p = theme::palette(state.dark);
         return (
             e.text.clone(),

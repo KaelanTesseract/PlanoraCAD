@@ -473,3 +473,15 @@ fn progress_fraction_and_key_limits() {
     assert!(p.status.is_empty(), "{:?}", p.status);
     assert_eq!(p.warnungen.len(), 2, "{:?}", p.warnungen);
 }
+
+#[test]
+fn status_args_over_budget_are_refused() {
+    let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
+    i.run_command("status-riesig").unwrap();
+    let p = host.0.lock().unwrap();
+    // Das Argument (2 MiB) liegt über der Grenze von `i18n.text`: keine Meldung, eine Warnung
+    // mit der Grenze der Daten (nicht der Länge eines Schlüssels).
+    assert!(p.status.is_empty(), "{:?}", p.status);
+    assert_eq!(p.warnungen.len(), 1, "{:?}", p.warnungen);
+    assert!(p.warnungen[0].contains("MiB"), "{:?}", p.warnungen);
+}
