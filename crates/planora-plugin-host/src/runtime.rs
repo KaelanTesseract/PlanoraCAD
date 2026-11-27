@@ -2311,9 +2311,14 @@ impl Instance {
 
     /// Meldet eine geänderte Umgebung (Design, Einheit, Dezimalzeichen, Sprache; Frist:
     /// Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
-    pub fn on_environment(&mut self, _e: &Environment) -> Result<(), PluginError> {
-        // Platzhalter bis Task 11 (auch bei 0.4 ohne Aufruf des Plug-ins).
-        Ok(())
+    pub fn on_environment(&mut self, e: &Environment) -> Result<(), PluginError> {
+        if !matches!(self.welt, Welt::V4(_)) {
+            return Ok(());
+        }
+        self.call(CallKind::Ui, |w, s| match w {
+            Welt::V4(p) => p.call_on_environment(s, e),
+            Welt::V2(_) | Welt::V3(_) => Ok(()),
+        })
     }
 
     /// Fügt Text aus der Zwischenablage in `t` ein (Frist: Oberfläche). Bei 0.2 und 0.3 ohne

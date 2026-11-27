@@ -1490,6 +1490,10 @@ pub struct PluginHost {
     outbox: Vec<HostEvent>,
     next_generation: u64,
     language: String,
+    /// Design, Einheit, Dezimalzeichen und Sprache für `host-info` und `on-environment`.
+    environment: runtime::Environment,
+    /// Die Umgebung hat sich seit der letzten Zustellung geändert.
+    environment_changed: bool,
     tx: Sender<Loaded>,
     rx: Receiver<Loaded>,
     /// Die Dienste des Programms ([`set_services`](Self::set_services)).
@@ -1512,6 +1516,13 @@ impl PluginHost {
             outbox: Vec::new(),
             next_generation: 1,
             language: "en".to_string(),
+            environment: runtime::Environment {
+                theme: runtime::Theme::Light,
+                unit: runtime::LengthUnit::Mm,
+                decimal: ".".to_string(),
+                language: "en".to_string(),
+            },
+            environment_changed: false,
             tx,
             rx,
             services: None,
@@ -1594,11 +1605,44 @@ impl PluginHost {
         self.language = language.to_string();
     }
 
+    /// Merkt Design, Längeneinheit, Dezimalzeichen und Sprache: für `host-info` später gestarteter
+    /// Instanzen und für [`deliver_environment`](Self::deliver_environment). Gilt auch für die
+    /// Beschriftungen ([`set_language`](Self::set_language)). Mehrere Änderungen vor der
+    /// Zustellung (etwa in einem Bild) werden eine.
+    pub fn set_environment(&mut self, e: runtime::Environment) {
+        self.language = e.language.clone();
+        if self.environment != e {
+            self.environment = e;
+            self.environment_changed = true;
+        }
+    }
+
+    /// Meldet die gemerkte Umgebung (`on-environment`, Frist: Oberfläche) an jede laufende
+    /// 0.4-Instanz, wenn sie sich seit der letzten Zustellung geändert hat; sonst nichts. `true`,
+    /// wenn sie zugestellt wurde (auch ohne laufendes Plug-in: die Zwischenspeicher des Programms
+    /// sind dann trotzdem veraltet). Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
+    pub fn deliver_environment(&mut self) -> bool {
+        if !std::mem::take(&mut self.environment_changed) {
+            return false;
+        }
+        let e = self.environment.clone();
+        for i in 0..self.entries.len() {
+            if self.entries[i].state == EntryState::Running {
+                self.call_as(i, Mode::Read, |inst| inst.on_environment(&e));
+            }
+        }
+        true
+    }
+
     /// Übernimmt den gespeicherten Zustand und startet alle eingeschalteten Plug-ins im
     /// Hintergrund. Danach räumt ein Hintergrund-Thread den Zwischenspeicher auf
     /// ([`places::prune_cache`]: Einträge, die keinem gefundenen Plug-in mehr gehören).
     pub fn start_all(&mut self, states: &BTreeMap<String, PluginState>) {
         self.base = states.clone();
+        // Neu gestartete Instanzen bekommen die Umgebung schon mit `host-info`.
+        if self.slots.iter().all(|s| s.instance.is_none()) {
+            self.environment_changed = false;
+        }
         for i in 0..self.entries.len() {
             self.apply_state(i, states);
             if self.slots[i].enabled && self.entries[i].state == EntryState::Off {
@@ -2602,9 +2646,9 @@ impl PluginHost {
             api_version: planora_plugin_api::API_VERSION.to_string(),
             program_version: env!("CARGO_PKG_VERSION").to_string(),
             language: self.language.clone(),
-            theme: runtime::Theme::Light,
-            unit: runtime::LengthUnit::Mm,
-            decimal: ".".to_string(),
+            theme: self.environment.theme,
+            unit: self.environment.unit,
+            decimal: self.environment.decimal.clone(),
             settings: settings.into_iter().collect(),
         };
         let cache = self.places.cache.clone();

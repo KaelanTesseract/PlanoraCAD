@@ -8,8 +8,8 @@ use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
 use planora_plugin_host::rights::{Answer, Grant};
 use planora_plugin_host::runtime::{
-    DocumentEvent, FileMode, HttpResponse, Level, Placement, PluginError, Profile, RequestResult,
-    Section, Segment, SketchInfo, TreeEvent,
+    DocumentEvent, Environment, FileMode, HttpResponse, LengthUnit, Level, Placement, PluginError,
+    Profile, RequestResult, Section, Segment, SketchInfo, Theme, TreeEvent,
 };
 use planora_plugin_host::{EntryState, HostEvent, HostServices, PluginHost, PluginState};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1757,6 +1757,23 @@ fn clipboard_write_only_when_user_triggered() {
         !ev.iter()
             .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
     );
+    // `on-environment` ebenso.
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Mm, "en"));
+    assert!(h.deliver_environment());
+    let ev = h.poll();
+    assert_eq!(
+        meldungen(&ev)
+            .iter()
+            .filter(|(_, t)| t.contains("ablage-verboten"))
+            .count(),
+        1,
+        "{:?}",
+        meldungen(&ev)
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
     aufraeumen(&p);
 }
 
@@ -1771,5 +1788,64 @@ fn giant_clipboard_refused() {
     );
     let m = meldungen(&ev);
     assert!(m.iter().any(|(_, t)| t.contains("ablage-fehler")), "{m:?}");
+    aufraeumen(&p);
+}
+
+fn umgebung(theme: Theme, unit: LengthUnit, language: &str) -> Environment {
+    Environment {
+        theme,
+        unit,
+        decimal: if language == "de" { "," } else { "." }.to_string(),
+        language: language.to_string(),
+    }
+}
+
+/// Meldungstexte, die mit `anfang` beginnen.
+fn meldungen_mit(ev: &[HostEvent], anfang: &str) -> Vec<String> {
+    meldungen(ev)
+        .into_iter()
+        .map(|(_, t)| t)
+        .filter(|t| t.starts_with(anfang))
+        .collect()
+}
+
+/// Mehrere Änderungen vor der Zustellung werden eine Meldung mit dem letzten Stand.
+#[test]
+fn environment_once_per_frame() {
+    let (mut h, p) = gestartet("umgebung-einmal", &["test-faelle"]);
+    h.poll();
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Mm, "de"));
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    assert!(h.deliver_environment());
+    let ev = h.poll();
+    assert_eq!(meldungen_mit(&ev, "umgebung"), ["umgebung dark inch , de"]);
+    // Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
+    assert!(
+        meldungen(&ev)
+            .iter()
+            .any(|(_, t)| t.contains("ablage-verboten"))
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    assert!(!h.deliver_environment());
+    // Derselbe Stand noch einmal ändert nichts.
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    assert!(!h.deliver_environment());
+    aufraeumen(&p);
+}
+
+/// Eine vor dem Start gesetzte Umgebung steht ab dem ersten `init` in `host-info`.
+#[test]
+fn host_info_carries_environment() {
+    let p = orte("umgebung-start", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    h.start_all(&BTreeMap::new());
+    let ev = warten(&mut h, FAELLE);
+    assert_eq!(meldungen_mit(&ev, "start"), ["start dark inch , de"]);
+    // Der Start brauchte keine Zustellung mehr.
+    assert!(!h.deliver_environment());
     aufraeumen(&p);
 }

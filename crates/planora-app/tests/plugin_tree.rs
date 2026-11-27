@@ -284,6 +284,10 @@ fn plugin_root_starts_open_and_stays_closed() {
 #[test]
 fn plugin_message_keeps_its_level() {
     let (mut ws, ctx, _root) = arbeitsbereich("meldungsstufe");
+    // Die Meldungen aus `init` (Schreibversuch, Umgebung) stehen noch in der Statuszeile.
+    let state = &mut ws.active_tab_mut().state;
+    state.plugin_message = None;
+    state.message = None;
     plugin_document::run_command(&mut ws, FAELLE, "fehler");
     let start = Instant::now();
     while ws.active_tab().state.plugin_message.is_none() && start.elapsed().as_secs() < 30 {

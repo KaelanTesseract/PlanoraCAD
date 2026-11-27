@@ -347,7 +347,8 @@ impl Plugins {
     pub fn new(places: Places, config: &Config) -> Plugins {
         let catalog_dir = places.cache.join("katalog");
         let mut host = PluginHost::new(places);
-        host.set_language(planora_i18n::current().id());
+        // Umgebung vor dem Start: `host-info` stimmt ab dem ersten `init`.
+        host.set_environment(environment(config.dark()));
         let states = states_from_config(config);
         host.start_all(&states);
         // Ohne Pfade (siehe `diag`): fehlt im Protokoll ein Plug-in, steht hier, was der Start sah.
@@ -1657,10 +1658,32 @@ impl Plugins {
     }
 }
 
+/// Die Umgebung für Plug-ins (`host-info`, `on-environment`): Design (`dark`), Längeneinheit und
+/// Sprache samt Dezimalzeichen des Programms.
+pub fn environment(dark: bool) -> planora_plugin_host::runtime::Environment {
+    use planora_plugin_host::runtime::{Environment, LengthUnit, Theme};
+    let lang = planora_i18n::current();
+    Environment {
+        theme: if dark { Theme::Dark } else { Theme::Light },
+        unit: match planora_i18n::current_unit() {
+            planora_i18n::DisplayUnit::Millimeter => LengthUnit::Mm,
+            planora_i18n::DisplayUnit::Zoll => LengthUnit::Inch,
+        },
+        decimal: lang.decimal().to_string(),
+        language: lang.id().to_string(),
+    }
+}
+
 /// Ein Bild der Plug-ins im Programm ([`Plugins::frame`]): Meldungen in die Statuszeile des
 /// aktiven Tabs (der Arbeitsbereich hat immer einen), geänderter Zustand wird gleich gespeichert
 /// ([`Workspace::try_persist_config`]; misslingt das, später mit dem nächsten Schreiben).
 pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
+    // Umgebung (Design, Einheit, Sprache) höchstens einmal je Bild melden; die Tooltips und die
+    // Baumknoten der Plug-ins können danach anders lauten.
+    if ws.plugins.host.deliver_environment() {
+        ws.plugins.document.canvas.clear_tooltips();
+        ws.plugins.document.tree.invalidate_all();
+    }
     // Dokument-Dienste: vorher den aktiven Tab bereitlegen und Ereignisse zustellen, danach die
     // übernommenen `commit`s als Schritte anlegen (crate::plugin_document).
     crate::plugin_document::sync(ws);

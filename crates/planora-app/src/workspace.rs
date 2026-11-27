@@ -2082,6 +2082,9 @@ impl Workspace {
     /// [`Workspace::set_dark`] berührt dies die Konfiguration.
     pub fn set_theme(&mut self, dark: bool) -> bool {
         self.set_dark(dark);
+        self.plugins
+            .host
+            .set_environment(crate::plugins::environment(dark));
         let name = if dark { THEME_DARK } else { THEME_LIGHT };
         self.config.theme = Some(name.to_string());
         let transparency = self
@@ -2144,6 +2147,10 @@ impl Workspace {
     /// kommt beim nächsten gelungenen Schreiben mit ([`Workspace::length_unit_pending`]).
     pub fn set_length_unit(&mut self, unit: planora_i18n::DisplayUnit) -> bool {
         planora_i18n::set_global_unit(unit);
+        let dark = self.active_tab().state.dark;
+        self.plugins
+            .host
+            .set_environment(crate::plugins::environment(dark));
         // Parameter im Text (Skizzen 11b): Längen stehen in der Anzeigeeinheit im Text.
         for t in &mut self.tabs {
             t.reshape_due = true;
@@ -2329,7 +2336,10 @@ impl Workspace {
     pub fn set_language(&mut self, lang: &planora_i18n::Lang) -> bool {
         planora_i18n::set_global(lang.clone());
         // Beschriftungen der Plug-in-Befehle und `host-info` später gestarteter Plug-ins.
-        self.plugins.host.set_language(lang.id());
+        let dark = self.active_tab().state.dark;
+        self.plugins
+            .host
+            .set_environment(crate::plugins::environment(dark));
         // Parameter im Text (Skizzen 11b): Das Dezimalzeichen im Text folgt der Sprache.
         for t in &mut self.tabs {
             t.reshape_due = true;

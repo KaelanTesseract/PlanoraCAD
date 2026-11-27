@@ -28,6 +28,10 @@
 //! abgewiesen); `on-paste` meldet „eingefuegt <art> <id> <text>“, `on-copy` schreibt „kopiert“,
 //! `on-cut` meldet „ausgeschnitten“. `init`, `tooltip`, `context-menu`, `on-settings` und
 //! `on-environment` versuchen zu schreiben und melden „ablage-verboten“, wenn das scheitert.
+//!
+//! Umgebung (Vertrag 0.4): `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
+//! `on-environment` „umgebung <design> <einheit> <dezimalzeichen> <sprache>“ (`light`/`dark`,
+//! `mm`/`inch`).
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -39,9 +43,9 @@ wit_bindgen::generate!({
 });
 
 use planora::plugin::types::{
-    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level, MenuKind,
-    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status, StatusButton,
-    StatusLevel, ToolEnd, ToolbarGroup, Unit, Workspace,
+    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, LengthUnit, Level,
+    MenuKind, NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status, StatusButton,
+    StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Workspace,
 };
 use planora::plugin::{
     canvas, clipboard, document, files, folder, model, net, rights, settings, ui,
@@ -61,6 +65,26 @@ fn ablage_versuch() {
     if clipboard::write_text("verboten").is_err() {
         ui::message(Level::Info, "ablage-verboten");
     }
+}
+
+/// „<wort> <design> <einheit> <dezimalzeichen> <sprache>“ (Design und Einheit klein), für `init`
+/// („start“) und `on-environment` („umgebung“).
+fn umgebung_text(
+    wort: &str,
+    theme: Theme,
+    unit: LengthUnit,
+    decimal: &str,
+    language: &str,
+) -> String {
+    let theme = match theme {
+        Theme::Light => "light",
+        Theme::Dark => "dark",
+    };
+    let unit = match unit {
+        LengthUnit::Mm => "mm",
+        LengthUnit::Inch => "inch",
+    };
+    format!("{wort} {theme} {unit} {decimal} {language}")
 }
 
 /// Art („canvas“ oder „dialog“) und Kennung eines Ziels der Zwischenablage.
@@ -1031,6 +1055,16 @@ impl Faelle {
 impl Guest for Faelle {
     fn init(info: HostInfo) -> Result<Registration, String> {
         ablage_versuch();
+        ui::message(
+            Level::Info,
+            &umgebung_text(
+                "start",
+                info.theme,
+                info.unit,
+                &info.decimal,
+                &info.language,
+            ),
+        );
         Faelle::anmelden(info)
     }
 
@@ -1408,12 +1442,19 @@ impl Guest for Faelle {
     }
 
     fn on_settings(changed: Vec<String>) {
-        ui::message(Level::Info, &format!("einstellungen {changed:?}"));
+        // Zuerst der Schreibversuch: die Statuszeile zeigt die jüngste Meldung.
         ablage_versuch();
+        ui::message(Level::Info, &format!("einstellungen {changed:?}"));
     }
 
-    fn on_environment(_e: Environment) {
+    fn on_environment(e: Environment) {
+        // Zuerst der Schreibversuch: die Meldung mit der Umgebung kommt zuletzt (die Statuszeile
+        // zeigt die jüngste).
         ablage_versuch();
+        ui::message(
+            Level::Info,
+            &umgebung_text("umgebung", e.theme, e.unit, &e.decimal, &e.language),
+        );
     }
 
     /// Meldet Art und Kennung des Ziels und den Text.

@@ -80,6 +80,14 @@ impl PluginTree {
         }
     }
 
+    /// Alle Bäume aller Tabs sind veraltet (die Umgebung hat gewechselt: Beschriftungen).
+    pub fn invalidate_all(&mut self) {
+        if !self.cache.is_empty() {
+            self.cache.clear();
+            self.version += 1;
+        }
+    }
+
     /// Alle Bäume des Tabs sind veraltet.
     pub fn invalidate_tab(&mut self, tab: u64) {
         let before = self.cache.len();
