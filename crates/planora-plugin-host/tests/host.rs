@@ -1845,7 +1845,28 @@ fn host_info_carries_environment() {
     h.start_all(&BTreeMap::new());
     let ev = warten(&mut h, FAELLE);
     assert_eq!(meldungen_mit(&ev, "start"), ["start dark inch , de"]);
-    // Der Start brauchte keine Zustellung mehr.
-    assert!(!h.deliver_environment());
+    // Der Start brauchte keine Zustellung mehr: keine Meldung `umgebung`.
+    h.deliver_environment();
+    assert!(meldungen_mit(&h.poll(), "umgebung").is_empty());
+    aufraeumen(&p);
+}
+
+/// Eine Änderung zwischen Start und „läuft“ erreicht die Instanz doch (genau einmal).
+#[test]
+fn environment_change_while_loading_is_delivered() {
+    let p = orte("umgebung-laden", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.set_environment(umgebung(Theme::Light, LengthUnit::Mm, "de"));
+    h.start_all(&BTreeMap::new());
+    // Die Instanz lädt noch (der Zustand wechselt erst in `poll`).
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    let ev = warten(&mut h, FAELLE);
+    assert_eq!(meldungen_mit(&ev, "start"), ["start light mm , de"]);
+    assert!(h.deliver_environment());
+    let ev = h.poll();
+    assert_eq!(meldungen_mit(&ev, "umgebung"), ["umgebung dark inch , de"]);
+    h.deliver_environment();
+    assert!(meldungen_mit(&h.poll(), "umgebung").is_empty());
     aufraeumen(&p);
 }

@@ -186,7 +186,10 @@ fn zero_three_gets_no_environment() {
     let ctx = kontext();
     ws.set_theme(false);
     ws.set_language(&planora_i18n::english());
-    frame(&mut ws, &ctx, 1.0);
+    // Kein Aufruf, also auch keine Meldung (weder in der Statuszeile noch im Postfach).
+    assert_eq!(frame(&mut ws, &ctx, 1.0), None);
+    assert_eq!(frame(&mut ws, &ctx, 2.0), None);
+    assert!(ws.plugins.take_messages().is_empty());
     let e = ws
         .plugins
         .host

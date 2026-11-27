@@ -1412,6 +1412,9 @@ struct Slot {
     /// Die Einstellungen des Plug-ins (aus der Konfiguration, nach „OK“ im Dialog erneuert);
     /// bleiben über Neustarts und Ausschalten erhalten.
     settings: BTreeMap<String, String>,
+    /// Die Umgebung ([`PluginHost::env_generation`]), die die laufende (oder ladende) Instanz
+    /// kennt: mit `host-info` beim Start oder durch `on-environment`.
+    env_seen: u64,
 }
 
 impl Slot {
@@ -1494,6 +1497,8 @@ pub struct PluginHost {
     environment: runtime::Environment,
     /// Die Umgebung hat sich seit der letzten Zustellung geändert.
     environment_changed: bool,
+    /// Wächst mit jeder Änderung der Umgebung; Instanzen merken sich den Stand ([`Slot::env_seen`]).
+    env_generation: u64,
     tx: Sender<Loaded>,
     rx: Receiver<Loaded>,
     /// Die Dienste des Programms ([`set_services`](Self::set_services)).
@@ -1523,6 +1528,7 @@ impl PluginHost {
                 language: "en".to_string(),
             },
             environment_changed: false,
+            env_generation: 0,
             tx,
             rx,
             services: None,
@@ -1614,6 +1620,7 @@ impl PluginHost {
         if self.environment != e {
             self.environment = e;
             self.environment_changed = true;
+            self.env_generation += 1;
         }
     }
 
@@ -1622,16 +1629,19 @@ impl PluginHost {
     /// wenn sie zugestellt wurde (auch ohne laufendes Plug-in: die Zwischenspeicher des Programms
     /// sind dann trotzdem veraltet). Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
     pub fn deliver_environment(&mut self) -> bool {
-        if !std::mem::take(&mut self.environment_changed) {
-            return false;
-        }
+        let changed = std::mem::take(&mut self.environment_changed);
         let e = self.environment.clone();
         for i in 0..self.entries.len() {
-            if self.entries[i].state == EntryState::Running {
+            // Nur laufende Instanzen; eine ladende holt es nach, sobald sie läuft (ihre
+            // `host-info` kennt den Stand vom Start).
+            if self.entries[i].state == EntryState::Running
+                && self.slots[i].env_seen != self.env_generation
+            {
+                self.slots[i].env_seen = self.env_generation;
                 self.call_as(i, Mode::Read, |inst| inst.on_environment(&e));
             }
         }
-        true
+        changed
     }
 
     /// Übernimmt den gespeicherten Zustand und startet alle eingeschalteten Plug-ins im
@@ -1639,10 +1649,6 @@ impl PluginHost {
     /// ([`places::prune_cache`]: Einträge, die keinem gefundenen Plug-in mehr gehören).
     pub fn start_all(&mut self, states: &BTreeMap<String, PluginState>) {
         self.base = states.clone();
-        // Neu gestartete Instanzen bekommen die Umgebung schon mit `host-info`.
-        if self.slots.iter().all(|s| s.instance.is_none()) {
-            self.environment_changed = false;
-        }
         for i in 0..self.entries.len() {
             self.apply_state(i, states);
             if self.slots[i].enabled && self.entries[i].state == EntryState::Off {
@@ -2642,6 +2648,7 @@ impl PluginHost {
         slot.mailbox = Some(Arc::clone(&mailbox));
         self.entries[i].state = EntryState::Loading;
 
+        self.slots[i].env_seen = self.env_generation;
         let info = HostInfo {
             api_version: planora_plugin_api::API_VERSION.to_string(),
             program_version: env!("CARGO_PKG_VERSION").to_string(),
