@@ -171,20 +171,42 @@ pub fn take_paste_text(ctx: &egui::Context) -> Option<String> {
     text
 }
 
-fn canvas_focus_id() -> egui::Id {
-    egui::Id::unique("planora-clip-canvas-focus")
+fn canvas_focus_id(viewport: egui::ViewportId) -> egui::Id {
+    egui::Id::unique(("planora-clip-canvas-focus", viewport))
+}
+
+fn dialog_focus_id() -> egui::Id {
+    egui::Id::unique("planora-clip-dialog-focus")
+}
+
+/// Merkt, ob ein Plug-in-Dialog im Hauptfenster den Fokus für Kopieren, Ausschneiden und
+/// Einfügen hat (die App setzt es je Bild, [`crate::plugins::Plugins`]); dann bleiben die
+/// Ereignisse unverändert für ihn ([`convert_input`] der Verteiler wandelt sie nicht).
+pub fn set_dialog_focus(ctx: &egui::Context, focus: bool) {
+    ctx.data_mut(|d| d.insert_temp(dialog_focus_id(), focus));
+}
+
+/// Hat ein Plug-in-Dialog den Fokus für die Zwischenablage ([`set_dialog_focus`])?
+pub fn dialog_focus(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(dialog_focus_id()))
+        .unwrap_or(false)
 }
 
 /// Merkt, dass eine Plug-in-Fläche in diesem Bild den Tastaturfokus hat (die Fläche meldet es beim
 /// Zeichnen); dann gehört Strg+C/X/V ihr und keinem Plug-in-Dialog ([`canvas_focus`]).
+///
+/// Je Fenster: die Bildnummer zählt je Fenster.
 pub fn note_canvas_focus(ctx: &egui::Context) {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data_mut(|d| d.insert_temp(canvas_focus_id(), frame));
+    let id = canvas_focus_id(ctx.viewport_id());
+    ctx.data_mut(|d| d.insert_temp(id, frame));
 }
 
-/// Hatte eine Plug-in-Fläche im letzten oder diesem Bild den Tastaturfokus?
+/// Hatte eine Plug-in-Fläche im Fenster, in dem gerade gezeichnet wird, im letzten oder diesem
+/// Bild den Tastaturfokus?
 pub fn canvas_focus(ctx: &egui::Context) -> bool {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data(|d| d.get_temp::<u64>(canvas_focus_id()))
+    let id = canvas_focus_id(ctx.viewport_id());
+    ctx.data(|d| d.get_temp::<u64>(id))
         .is_some_and(|f| f + 1 >= frame)
 }

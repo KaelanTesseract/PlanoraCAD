@@ -145,9 +145,9 @@ pub struct Plugins {
     pub dialog_scope: planora_feature::ParamScope,
     /// Im aktiven Tab ist eine Skizze offen: „Im Modell wählen“ ist dann gesperrt.
     pub sketch_open: bool,
-    /// Der Plug-in-Dialog (Plug-in, Dialog-Id), dem Kopieren, Ausschneiden und Einfügen gehören:
-    /// der vorderste im Hauptfenster, solange kein Textfeld und keine Plug-in-Fläche die Tastatur
-    /// hat (von [`Plugins::show_dialogs`] je Bild gesetzt, [`crate::plugin_canvas::clipboard`]).
+    /// Der Plug-in-Dialog (Plug-in, Dialog-Id) im Hauptfenster, in den der Nutzer zuletzt geklickt
+    /// hat: ihm gehören Kopieren, Ausschneiden und Einfügen, solange kein Textfeld und keine
+    /// Plug-in-Fläche die Tastatur hat (von `show_dialogs` je Bild nachgeführt).
     pub dialog_focus: Option<(String, String)>,
     /// Texte, die Plug-ins in die Zwischenablage des Systems schreiben wollen (`ctx.copy_text` in
     /// [`Plugins::frame`]).
@@ -1331,28 +1331,79 @@ impl Plugins {
             // übrigen Dialoge weg.
             self.host.dialog_event(&plugin, &id, ev);
         }
-        self.dialog_clipboard(ctx) || acted
+        // Abgedockte Dialoge haben ihre Ereignisse im eigenen Fenster genommen.
+        let detached: Vec<(String, String, Vec<egui::Event>)> = self
+            .dialogs
+            .iter_mut()
+            .filter(|d| !d.clip_events.is_empty())
+            .map(|d| {
+                (
+                    d.plugin.clone(),
+                    d.spec.id.clone(),
+                    std::mem::take(&mut d.clip_events),
+                )
+            })
+            .collect();
+        let sent = !detached.is_empty();
+        for (plugin, id, list) in detached {
+            for e in list {
+                self.send_clip(&plugin, &id, e);
+            }
+        }
+        self.dialog_clipboard(ctx) || acted || sent
     }
 
-    /// Der vorderste Plug-in-Dialog im Hauptfenster hat den Fokus für die Zwischenablage, solange
-    /// kein Textfeld und keine Plug-in-Fläche die Tastatur hat; ihm gehören dann `Copy`, `Cut` und
-    /// `Paste(text)` des Fensters (`on-copy`, `on-cut`, `on-paste`). Felder im Dialog behalten ihr
-    /// eigenes Kopieren und Einfügen. `true`, wenn etwas gemeldet wurde.
+    /// Der Plug-in-Dialog im Hauptfenster, in den der Nutzer zuletzt geklickt hat (ohne dass seither
+    /// außerhalb geklickt wurde), hat den Fokus für die Zwischenablage, solange kein Textfeld und
+    /// keine Plug-in-Fläche die Tastatur hat; ihm gehören dann `Copy`, `Cut` und `Paste(text)` des
+    /// Fensters (`on-copy`, `on-cut`, `on-paste`). Ein Klick auf die 3D-Ansicht, den Baum oder ein
+    /// Feld nimmt ihm den Fokus. Felder im Dialog behalten ihr eigenes Kopieren und Einfügen;
+    /// abgedockte Dialoge nehmen die Ereignisse ihres Fensters selbst
+    /// ([`plugin_dialog::OpenPluginDialog::clip_events`]). `true`, wenn etwas gemeldet wurde.
     fn dialog_clipboard(&mut self, ctx: &egui::Context) -> bool {
-        self.dialog_focus = None;
-        if crate::viewport::typing(ctx) || crate::keymap::clipboard_keys::canvas_focus(ctx) {
-            return false;
+        // Wo der Nutzer zuletzt hineingedrückt hat.
+        let presses: Vec<egui::Pos2> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::PointerButton {
+                        pos, pressed: true, ..
+                    } => Some(*pos),
+                    _ => None,
+                })
+                .collect()
+        });
+        for pos in presses {
+            let layer = ctx.layer_id_at(pos);
+            self.dialog_focus = self
+                .dialogs
+                .iter()
+                .find(|d| {
+                    let id = d.window_id();
+                    layer == Some(egui::LayerId::new(egui::Order::Foreground, id))
+                        && !crate::dialog::shown_detached(ctx, id)
+                })
+                .map(|d| (d.plugin.clone(), d.spec.id.clone()));
         }
-        let top = ctx.memory(|m| m.areas().top_layer_id(egui::Order::Foreground));
-        let Some(d) = self.dialogs.iter().find(|d| {
-            let id = d.window_id();
-            top == Some(egui::LayerId::new(egui::Order::Foreground, id))
-                && !crate::dialog::shown_detached(ctx, id)
-        }) else {
+        // Ein geschlossener Dialog hat keinen Fokus mehr.
+        if let Some((plugin, id)) = &self.dialog_focus
+            && !self
+                .dialogs
+                .iter()
+                .any(|d| &d.plugin == plugin && &d.spec.id == id)
+        {
+            self.dialog_focus = None;
+        }
+        let typing = crate::viewport::typing(ctx);
+        let focus = if typing || crate::keymap::clipboard_keys::canvas_focus(ctx) {
+            None
+        } else {
+            self.dialog_focus.clone()
+        };
+        crate::keymap::clipboard_keys::set_dialog_focus(ctx, focus.is_some());
+        let Some((plugin, id)) = focus else {
             return false;
         };
-        let (plugin, id) = (d.plugin.clone(), d.spec.id.clone());
-        self.dialog_focus = Some((plugin.clone(), id.clone()));
         // Die Ereignisse des Fensters; was dem Dialog gehört, geht aus der Eingabe, damit es
         // niemand ein zweites Mal liest.
         let taken: Vec<egui::Event> = ctx.input_mut(|i| {
@@ -1367,15 +1418,20 @@ impl Plugins {
         });
         let acted = !taken.is_empty();
         for e in taken {
-            let target = || planora_plugin_host::runtime::ClipTarget::Dialog(id.clone());
-            match e {
-                egui::Event::Copy => self.host.copy(&plugin, target()),
-                egui::Event::Cut => self.host.cut(&plugin, target()),
-                egui::Event::Paste(text) => self.host.paste(&plugin, target(), &text),
-                _ => {}
-            }
+            self.send_clip(&plugin, &id, e);
         }
         acted
+    }
+
+    /// Schickt ein Ereignis der Zwischenablage an den Dialog `id` von `plugin`.
+    fn send_clip(&mut self, plugin: &str, id: &str, e: egui::Event) {
+        let target = || planora_plugin_host::runtime::ClipTarget::Dialog(id.to_string());
+        match e {
+            egui::Event::Copy => self.host.copy(plugin, target()),
+            egui::Event::Cut => self.host.cut(plugin, target()),
+            egui::Event::Paste(text) => self.host.paste(plugin, target(), &text),
+            _ => {}
+        }
     }
 
     /// Was gerade ein Dialog im Modell wählt (Skizze oder Profil).

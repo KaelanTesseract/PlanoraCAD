@@ -1429,6 +1429,8 @@ impl PlanoraApp {
             // Tab gehört der Triade, nicht dem Wechsel des Fokus (wie bei der Skizzenbemaßung).
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
+        // Der Text von Strg+V für `CanvasPaste` (nur dieses Bild).
+        self.ws.paste_text = keymap::clipboard_keys::take_paste_text(ctx);
         self.run_pressed(ctx, &pressed, true);
         // Plug-in-Befehle: nach den Aktionen (sie nehmen ihre Tasten zuerst), nur angemeldete.
         let scope = keymap::dispatch::current_scope(&self.ws.active_tab().state);
@@ -1441,8 +1443,6 @@ impl PlanoraApp {
     /// eine davon ein Fenster mit Textfeld, wird der Text der Taste aus der Eingabe des
     /// Hauptfensters genommen (er soll nicht im neuen Feld landen).
     fn run_pressed(&mut self, ctx: &egui::Context, pressed: &[Action], strip_text: bool) {
-        // Der Text von Strg+V für `CanvasPaste` (nur dieses Bild).
-        self.ws.paste_text = keymap::clipboard_keys::take_paste_text(ctx);
         for &a in Action::ALL.iter().filter(|a| pressed.contains(a)) {
             let request = commands::run_key_pressed(&mut self.ws, a);
             if strip_text && matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback) {
@@ -1547,7 +1547,12 @@ impl PlanoraApp {
                         && !(only_all && a.area() != keymap::Area::All)
                 },
             );
+            // Strg+C/X/V einer Fläche im eigenen Fenster gehen an genau diese Fläche.
+            self.ws.paste_text = keys.paste.take();
+            self.ws.clip_canvas = canvas.map(|(_, w)| w);
             self.run_pressed(ctx, &pressed, false);
+            self.ws.clip_canvas = None;
+            self.ws.paste_text = None;
             let plugin_keys = keymap::dispatch::pressed_plugin_in(
                 &mut keys.events,
                 keys.focus,

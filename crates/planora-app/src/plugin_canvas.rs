@@ -326,26 +326,23 @@ pub enum Clip {
 }
 
 /// Schickt Kopieren, Ausschneiden oder Einfügen an das Plug-in der Fläche, die im aktiven Tab den
-/// Tastaturfokus hat (`had_focus`), sonst an den Plug-in-Dialog, der ihn hat
-/// ([`crate::plugins::Plugins::dialog_focus`]); ohne beide tut es nichts. Das Plug-in darf dabei in
+/// Tastaturfokus hat (`had_focus`) oder die im eigenen Fenster ([`Workspace::clip_canvas`]); ohne
+/// sie tut es nichts (Dialoge siehe [`crate::plugins::Plugins`]). Das Plug-in darf dabei in
 /// die Zwischenablage schreiben und wie bei einem Ereignis der Fläche das Dokument ändern (ein
 /// Schritt). Nur Vertrag 0.4: frühere Plug-ins bekommen nichts.
 pub fn clipboard(ws: &mut Workspace, clip: Clip) {
     let tab = ws.active_tab().id;
     let state = &ws.active_tab().state;
-    let canvas = state
-        .canvas_workspace()
-        .filter(|w| state.canvas_ui.views.get(w).is_some_and(|v| v.had_focus));
-    let (plugin, target) = match (canvas, &ws.plugins.dialog_focus) {
-        (Some(w), _) => {
-            let Some((plugin, workspace)) = name(w) else {
-                return;
-            };
-            (plugin, ClipTarget::Canvas(workspace))
-        }
-        (None, Some((plugin, id))) => (plugin.clone(), ClipTarget::Dialog(id.clone())),
-        (None, None) => return,
+    // Eine Fläche im eigenen Fenster hat der Aufrufer schon als fokussiert erkannt.
+    let canvas = ws.clip_canvas.or_else(|| {
+        state
+            .canvas_workspace()
+            .filter(|w| state.canvas_ui.views.get(w).is_some_and(|v| v.had_focus))
+    });
+    let Some((plugin, workspace)) = canvas.and_then(name) else {
+        return;
     };
+    let target = ClipTarget::Canvas(workspace);
     crate::plugin_document::publish_tab(ws, tab);
     match clip {
         Clip::Copy => ws.plugins.host.copy(&plugin, target),

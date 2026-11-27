@@ -7,8 +7,8 @@
 
 mod common;
 
-use common::plugin_rig::{Rig, raw, rig_mit, rig_with};
-use egui::{Event, Modifiers, Rect};
+use common::plugin_rig::{Rig, SIZE, raw, rig_mit, rig_with};
+use egui::{Event, Modifiers, Pos2, Rect};
 use planora_app::canvas::registry::{WsRef, intern};
 use planora_app::drawing_state::WorkArea;
 use planora_app::{plugin_canvas, plugin_document, shell_panels};
@@ -156,8 +156,57 @@ fn paste_into_plugin_dialog() {
     r.settle();
     assert!(!r.ws().plugins.dialogs.is_empty(), "Dialog offen");
     r.ws_mut().active_tab_mut().state.message = None;
+    // Ohne Klick in den Dialog hat er den Fokus nicht.
+    kuerzel(&mut r, vec![Event::Paste("abc".into())]);
+    assert_eq!(meldung(&r), None, "ungeklickter Dialog bekommt nichts");
+    // Ein Klick in den Dialog gibt ihm den Fokus.
+    r.click(dialogmitte(&r));
+    r.ws_mut().active_tab_mut().state.message = None;
     kuerzel(&mut r, vec![Event::Paste("abc".into())]);
     // Die Statuszeile nennt das Plug-in vor seiner Meldung.
+    assert!(
+        meldung(&r).is_some_and(|m| m.ends_with("eingefuegt dialog bausteine abc")),
+        "{:?}",
+        meldung(&r)
+    );
+}
+
+/// Ein Punkt im Fenster des Dialogs `bausteine` (seine Titelzeile).
+fn dialogmitte(r: &Rig) -> Pos2 {
+    let id = r.ws().plugins.dialogs[0].window_id();
+    let rect = r.ctx.memory(|m| m.area_rect(id)).expect("Dialog gezeigt");
+    rect.min + egui::vec2(rect.width() / 2.0, 10.0)
+}
+
+#[test]
+fn click_outside_the_dialog_takes_its_focus() {
+    let mut r = rig("einfuegen-dialog-aus");
+    plugin_document::run_command(r.ws_mut(), FAELLE, "bausteine");
+    r.settle();
+    r.click(dialogmitte(&r));
+    // Ein Klick auf die 3D-Ansicht (weit weg vom Dialog) nimmt ihm den Fokus.
+    r.click(Pos2::new(SIZE.x - 20.0, SIZE.y - 200.0));
+    r.ws_mut().active_tab_mut().state.message = None;
+    kuerzel(&mut r, vec![Event::Paste("abc".into())]);
+    kuerzel(&mut r, vec![Event::Copy]);
+    assert_eq!(meldung(&r), None);
+}
+
+#[test]
+fn dialog_with_focus_beats_the_open_sketch() {
+    let mut r = rig("einfuegen-dialog-skizze");
+    plugin_document::run_command(r.ws_mut(), FAELLE, "bausteine");
+    r.settle();
+    let state = &mut r.ws_mut().active_tab_mut().state;
+    let id = state
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_feature::StandardPlane::XY,
+        ))
+        .unwrap();
+    state.open_sketch(id).unwrap();
+    r.click(dialogmitte(&r));
+    r.ws_mut().active_tab_mut().state.message = None;
+    kuerzel(&mut r, vec![Event::Paste("abc".into())]);
     assert!(
         meldung(&r).is_some_and(|m| m.ends_with("eingefuegt dialog bausteine abc")),
         "{:?}",
@@ -177,4 +226,86 @@ fn zero_three_gets_no_paste() {
     assert_eq!(meldung(&r), None);
     let e = r.ws().plugins.host.entries().iter().find(|e| e.id == ALT);
     assert!(e.is_some_and(|e| e.state == EntryState::Running));
+}
+
+// ---- Abgedockte Fenster ---------------------------------------------------------------------
+
+fn lage() -> planora_project::config::DetachedWindow {
+    planora_project::config::DetachedWindow {
+        x: 200.0,
+        y: 100.0,
+        width: 800.0,
+        height: 600.0,
+    }
+}
+
+fn rig_fenster(name: &str, key: &str) -> Rig {
+    let mut config = Config::default();
+    config.detached.insert(key.into(), lage());
+    rig_with(
+        name,
+        Some(common::Screen::with_viewports(SIZE.x, SIZE.y)),
+        config,
+    )
+}
+
+fn kind(r: &mut Rig, id: egui::ViewportId, events: Vec<Event>) {
+    let screen = r.screen.as_mut().expect("mit Fenstern");
+    let mut all = vec![Event::ModifiersChanged(Modifiers::COMMAND)];
+    all.extend(events);
+    screen.queue_child(id, all);
+    for _ in 0..3 {
+        r.frame(Vec::new());
+    }
+}
+
+#[test]
+fn paste_into_detached_canvas() {
+    let mut r = rig_fenster("fenster-flaeche", "canvas:planora.test-faelle/pruef");
+    r.settle();
+    let id = planora_app::detach::viewport_id(planora_app::detach::Place::Canvas(w().0));
+    assert!(r.screen.as_mut().unwrap().child_runs(id) > 0, "abgedockt");
+    // Klick in die Fläche im Fenster gibt ihr den Fokus.
+    let size = r
+        .screen
+        .as_mut()
+        .unwrap()
+        .child_builder(id)
+        .and_then(|b| b.inner_size)
+        .expect("Fenster offen");
+    let at = (size / 2.0).to_pos2();
+    let b = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    for e in [Event::PointerMoved(at), b(true), b(false)] {
+        r.screen.as_mut().unwrap().queue_child(id, vec![e]);
+        r.frame(Vec::new());
+    }
+    r.settle();
+    r.ws_mut().active_tab_mut().state.message = None;
+    kind(&mut r, id, vec![Event::Paste("abc".into())]);
+    assert!(
+        meldung(&r).is_some_and(|m| m.ends_with("eingefuegt canvas pruef abc")),
+        "{:?}",
+        meldung(&r)
+    );
+}
+
+#[test]
+fn paste_into_detached_dialog() {
+    let mut r = rig_fenster("fenster-dialog", "dialog:plugin_dialog");
+    plugin_document::run_command(r.ws_mut(), FAELLE, "bausteine");
+    r.settle();
+    let id = planora_app::detach::viewport_id(planora_app::detach::Place::Dialog("plugin_dialog"));
+    assert!(r.screen.as_mut().unwrap().child_runs(id) > 0, "abgedockt");
+    r.ws_mut().active_tab_mut().state.message = None;
+    kind(&mut r, id, vec![Event::Paste("abc".into())]);
+    assert!(
+        meldung(&r).is_some_and(|m| m.ends_with("eingefuegt dialog bausteine abc")),
+        "{:?}",
+        meldung(&r)
+    );
 }

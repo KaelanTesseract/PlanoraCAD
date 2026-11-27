@@ -1087,10 +1087,16 @@ impl HostCalls for Recorder {
             return Err(tr!("plugin-clipboard-too-large"));
         }
         let plugin = mb.plugin.clone();
-        mb.event(HostEvent::ClipboardWrite {
+        let e = HostEvent::ClipboardWrite {
             plugin,
             text: text.to_string(),
-        });
+        };
+        // Wie bei einem Dialog: passt der Text nicht mehr ins Postfach, ist das ein Fehler für das
+        // Plug-in (statt dass das Schreiben still verloren geht).
+        if mb.events_full() || !mb.fits(event_size(&e)) {
+            return Err(queue_full());
+        }
+        mb.event(e);
         Ok(())
     }
 
@@ -2006,7 +2012,13 @@ impl PluginHost {
             CanvasMode::Write => Mode::Write,
             CanvasMode::ReadOnly => Mode::Read,
         };
-        let user = mode == Mode::Write;
+        // Aktivieren und Deaktivieren eines Arbeitsbereichs löst nicht der Nutzer mit einem Befehl
+        // aus, sondern das Programm beim Wechseln: kein Schreiben in die Zwischenablage.
+        let user = mode == Mode::Write
+            && !matches!(
+                e,
+                CanvasEvent::WorkspaceActivated | CanvasEvent::WorkspaceDeactivated
+            );
         let mut dauer = None;
         let r = self.invoke_with(i, mode, user, |inst| {
             let dienste = inst.service_time();

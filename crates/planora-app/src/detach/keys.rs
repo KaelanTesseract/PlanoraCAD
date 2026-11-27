@@ -20,6 +20,8 @@ pub struct ChildKeys {
     pub pointer_down: bool,
     /// Die gedrückten Tasten (`Event::Key` mit `pressed`).
     pub events: Vec<egui::Event>,
+    /// Der Text von Strg+V in diesem Fenster (für `CanvasPaste` einer Fläche im Fenster).
+    pub paste: Option<String>,
 }
 
 pub(super) fn child_keys_id() -> egui::Id {
@@ -40,11 +42,15 @@ pub(super) fn collect_keys(ctx: &egui::Context, dialog: bool) {
     }
     // Strg+C/X/V sind für egui `Copy`/`Cut`/`Paste`: zu Tasten machen (Skizzen 11b), außer ein
     // Feld im Fenster hat die Tastatur; der Riegel für Strg+V liegt je Fenster.
+    // Auch die Fläche eines Plug-ins im eigenen Fenster, solange sie den Fokus hat.
+    // (Die Fläche meldet ihren Fokus je Fenster beim Zeichnen.)
+    let canvas_here = crate::keymap::clipboard_keys::canvas_focus(ctx);
     crate::keymap::clipboard_keys::convert_input(
         ctx,
         crate::viewport::typing(ctx),
-        crate::keymap::clipboard_keys::sketch_open(ctx),
+        crate::keymap::clipboard_keys::sketch_open(ctx) || canvas_here,
     );
+    let paste = crate::keymap::clipboard_keys::take_paste_text(ctx);
     // Klick oder Taste im Fenster: Das Hauptfenster gibt seinen Tastaturfokus ab, wie es
     // angedockt ein Klick daneben täte (egui zählt einen Klick in einem anderen Fenster nicht
     // als „daneben“); sonst behielte ein Feld dort alle weitergereichten Tasten.
@@ -78,6 +84,7 @@ pub(super) fn collect_keys(ctx: &egui::Context, dialog: bool) {
         focus: crate::viewport::keyboard_taken(ctx),
         pointer_down: ctx.input(|i| i.pointer.any_down()),
         events,
+        paste,
     };
     ctx.data_mut(|d| {
         d.get_temp_mut_or_default::<Vec<ChildKeys>>(child_keys_id())

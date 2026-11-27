@@ -45,11 +45,12 @@ pub fn pressed_if(
     let focus = crate::viewport::keyboard_taken(ctx);
     // Strg+C/X/V kommen von egui als `Copy`/`Cut`/`Paste`: erst zu Tasten machen (Skizzen 11b,
     // Plug-in-Fläche), außer ein Textfeld hat die Tastatur.
-    super::clipboard_keys::convert_input(
-        ctx,
-        crate::viewport::typing(ctx),
-        area == Area::Sketch || area == Area::Canvas,
-    );
+    // Nur wandeln, wo die Tasten gebraucht werden: in der Skizze und in der Fläche mit Fokus. Hat ein
+    // Plug-in-Dialog den Fokus für die Zwischenablage, bleiben die Ereignisse für ihn.
+    let convert = !super::clipboard_keys::dialog_focus(ctx)
+        && (area == Area::Sketch
+            || (area == Area::Canvas && super::clipboard_keys::canvas_focus(ctx)));
+    super::clipboard_keys::convert_input(ctx, crate::viewport::typing(ctx), convert);
     ctx.input_mut(|i| pressed_in(&mut i.events, focus, km, area, want))
 }
 

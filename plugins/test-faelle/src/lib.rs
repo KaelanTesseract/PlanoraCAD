@@ -1257,6 +1257,11 @@ impl Guest for Faelle {
         }
         let ws = workspace.as_str();
         match e {
+            // Kein Nutzeraufruf: schreiben darf es hier nicht (meldet „ablage-verboten“).
+            CanvasEvent::WorkspaceActivated | CanvasEvent::WorkspaceDeactivated => {
+                ablage_versuch();
+                Ok(())
+            }
             CanvasEvent::PointerDown(p) => {
                 let pos = [p.pos.0, p.pos.1];
                 if FL_FEHLER.swap(false, Ordering::Relaxed) {

@@ -77,6 +77,9 @@ pub struct OpenPluginDialog {
     /// Ein Klick auf den Wahlknopf entscheidet danach, nicht nach dem Stand eines früheren
     /// Laufs der Closure im selben Bild (abgedockt läuft sie evtl. mehrmals).
     picking_at_start: Option<String>,
+    /// `Copy`, `Cut` und `Paste` aus dem eigenen Fenster des abgedockten Dialogs (kein Textfeld hat
+    /// dort die Tastatur); [`crate::plugins::Plugins`] schickt sie an das Plug-in.
+    pub clip_events: Vec<egui::Event>,
 }
 
 /// Anfangswert eines Felds aus seiner Beschreibung.
@@ -166,6 +169,7 @@ impl OpenPluginDialog {
             previews: BTreeMap::new(),
             picking: None,
             picking_at_start: None,
+            clip_events: Vec::new(),
         };
         d.reopen(spec);
         d
@@ -334,6 +338,24 @@ pub fn show_as(
             |ui| {
                 // Läuft die Closure mehrmals je Bild, beginnt jeder Lauf frisch.
                 let mut bad = false;
+                // Im eigenen Fenster gehören `Copy`, `Cut` und `Paste` dem Dialog (das Fenster
+                // bekommt sie nur mit Fokus), außer ein Textfeld darin hat die Tastatur.
+                if ui.ctx().viewport_id() != egui::ViewportId::ROOT
+                    && !crate::viewport::typing(ui.ctx())
+                {
+                    let mine: Vec<egui::Event> = ui.ctx().input_mut(|i| {
+                        let (mine, rest) =
+                            std::mem::take(&mut i.events).into_iter().partition(|e| {
+                                matches!(
+                                    e,
+                                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+                                )
+                            });
+                        i.events = rest;
+                        mine
+                    });
+                    d.clip_events.extend(mine);
+                }
                 if let Some(changed) = content(ui, d, texts, env, &mut bad) {
                     event = Some(DialogEvent::Changed(changed));
                 }

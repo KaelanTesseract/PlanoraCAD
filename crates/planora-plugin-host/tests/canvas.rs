@@ -410,3 +410,28 @@ fn tooltip_is_asked_and_clipped() {
     assert!(t.ends_with('\u{2026}'), "{t:?}");
     assert_eq!(state(&h, FAELLE), EntryState::Running);
 }
+
+/// Plug-ins Etappe 4, Task 10 (Fix): Aktivieren und Deaktivieren eines Arbeitsbereichs ist kein
+/// Nutzeraufruf, das Plug-in darf dabei nicht in die Zwischenablage schreiben.
+#[test]
+fn workspace_switch_is_not_a_user_call() {
+    let (mut h, _rec) = faelle_mit_diensten();
+    h.poll();
+    for e in [
+        CanvasEvent::WorkspaceActivated,
+        CanvasEvent::WorkspaceDeactivated,
+    ] {
+        h.canvas_event(FAELLE, "pruef", e, CanvasMode::Write)
+            .unwrap();
+        let ev = h.poll();
+        assert!(
+            !ev.iter()
+                .any(|e| matches!(e, planora_plugin_host::HostEvent::ClipboardWrite { .. }))
+        );
+        assert!(
+            meldungen(&ev).iter().any(|t| t.contains("ablage-verboten")),
+            "{:?}",
+            meldungen(&ev)
+        );
+    }
+}

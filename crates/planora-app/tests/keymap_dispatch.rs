@@ -978,6 +978,8 @@ fn canvas_frame(km: &Keymap, events: Vec<Event>, held: Modifiers) -> Vec<Action>
     };
     let mut got = Vec::new();
     let out = ctx.run_ui(raw, |ui| {
+        // Die Fläche hat den Tastaturfokus (sonst bleiben die Ereignisse unverändert).
+        planora_app::keymap::clipboard_keys::note_canvas_focus(ui.ctx());
         got = dispatch::pressed(ui.ctx(), km, Area::Canvas)
     });
     out.drop_without_applying_deltas();
