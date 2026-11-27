@@ -1376,22 +1376,26 @@ impl PlanoraApp {
         // Diagnose für den Handtest (F6): Kommt Strg+C/X/V als `Event::Copy`/`Cut`/`Paste`, steht
         // im Protokoll, wie die Lage war und ob die Tasten dort ankamen (Skizze oder Fläche).
         let clip = clip_events(ctx);
+        let (typing, dialog) = (
+            viewport::typing(ctx),
+            keymap::clipboard_keys::dialog_focus(ctx),
+        );
         let lage = (!clip.is_empty()).then(|| {
             format!(
-                "Zwischenablage {}: canvas_focus={} typing={} dialog_focus={} windows_open={}",
+                "Zwischenablage {}: canvas_focus={} canvas_clip_free={} typing={typing}                  dialog_focus={dialog} windows_open={} fokus={:?}",
                 clip.join("+"),
                 keymap::clipboard_keys::canvas_focus(ctx),
-                viewport::typing(ctx),
-                keymap::clipboard_keys::dialog_focus(ctx),
+                keymap::clipboard_keys::canvas_clip_free(ctx),
                 self.windows_open(),
+                ctx.memory(|m| m.focused()),
             )
         });
         self.shortcut_keys(ctx);
         if let Some(lage) = lage {
-            let zugestellt = clip_events(ctx).is_empty() && !clip_keys_left(ctx);
+            let genommen = clip_events(ctx).is_empty() && !clip_keys_left(ctx);
             crate::diag::info(&format!(
-                "{lage} zugestellt={}",
-                if zugestellt { "ja" } else { "nein" }
+                "{lage} ziel={}",
+                clip_ziel(genommen, typing, dialog)
             ));
         }
     }
@@ -2917,6 +2921,17 @@ fn clip_events(ctx: &egui::Context) -> Vec<&'static str> {
             })
             .collect()
     })
+}
+
+/// Wohin Strg+C/X/V ging (Diagnosezeile): an Skizze oder Fläche (`programm`), sonst ans
+/// fokussierte Textfeld, an den Plug-in-Dialog mit Fokus oder an niemanden.
+fn clip_ziel(genommen: bool, typing: bool, dialog: bool) -> &'static str {
+    match (genommen, typing, dialog) {
+        (true, _, _) => "programm",
+        (false, true, _) => "textfeld",
+        (false, false, true) => "dialog",
+        (false, false, false) => "keins",
+    }
 }
 
 /// Liegt noch ein umgewandeltes, von keiner Aktion genommenes Strg+C/X/V in der Eingabe?

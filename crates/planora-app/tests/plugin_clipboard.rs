@@ -93,7 +93,7 @@ fn paste_on_canvas_reaches_plugin() {
 }
 
 #[test]
-fn paste_without_canvas_focus_sends_nothing() {
+fn paste_without_canvas_focus_reaches_shown_canvas_only() {
     // Modell aktiv.
     let mut r = rig("einfuegen-modell");
     r.ws_mut().active_tab_mut().state.message = None;
@@ -343,17 +343,58 @@ fn copy_after_escape_still_reaches_canvas() {
     assert_eq!(copied, ["kopiert"]);
 }
 
-/// Handtest F6 (Fixrunde 2): Hat ein Textfeld den Fokus, gehört ihm `Event::Copy`; die Fläche
-/// bekommt nichts.
+/// Handtest F6 (Fixrunde 2): Hat ein echtes Textfeld (`TextEdit`) den Fokus, gehört ihm
+/// `Event::Copy`; die Fläche bekommt nichts.
 #[test]
 fn focused_text_field_keeps_copy() {
+    use eframe::App as _;
     let mut r = rig("kopieren-textfeld");
     fokus_auf_flaeche(&mut r);
-    let other = egui::Id::unique("fremdes-textfeld");
-    r.ctx.memory_mut(|m| m.request_focus(other));
-    r.frame(Vec::new());
-    r.ctx.memory_mut(|m| m.request_focus(other));
-    let copied = kuerzel(&mut r, vec![Event::Copy]);
-    assert!(copied.is_empty(), "{copied:?}");
+    let feld_id = egui::Id::unique("test-textfeld");
+    let mut text = String::from("abc");
+    let mut copied = Vec::new();
+    let mut fokus_beim_kopieren = false;
+    // Die App mit einem Textfeld darüber, das den Fokus hat.
+    for (i, events) in [
+        Vec::new(),
+        Vec::new(),
+        vec![Event::ModifiersChanged(Modifiers::COMMAND)],
+        vec![Event::Copy],
+        vec![Event::ModifiersChanged(Modifiers::default())],
+        Vec::new(),
+        Vec::new(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut f = eframe::Frame::_new_kittest();
+        let app = &mut r.app;
+        let text = &mut text;
+        let out = r.ctx.run_ui(raw(events), |ui| {
+            app.ui(ui, &mut f);
+            egui::Area::new(egui::Id::unique("test-textfeld-bereich"))
+                .fixed_pos(Pos2::new(600.0, 300.0))
+                .order(egui::Order::Foreground)
+                .show(ui.ctx(), |ui| {
+                    let r = ui.add(egui::TextEdit::singleline(text).id(feld_id));
+                    // Das Programm gibt den Fokus nicht von selbst an ein fremdes Feld zurück;
+                    // der Test hält ihn, wie ein Nutzer, der hineingeklickt hat.
+                    r.request_focus();
+                    if i == 3 {
+                        fokus_beim_kopieren = r.has_focus();
+                    }
+                });
+        });
+        copied.extend(out.platform_output.commands.iter().filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        }));
+        out.drop_without_applying_deltas();
+    }
+    assert!(
+        r.ctx.memory(|m| m.has_focus(feld_id)),
+        "das Textfeld hat den Fokus"
+    );
+    assert!(!copied.iter().any(|t| t == "kopiert"), "{copied:?}");
     assert_eq!(meldung(&r), None);
 }
