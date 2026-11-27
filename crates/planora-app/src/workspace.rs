@@ -1057,6 +1057,10 @@ pub struct Workspace {
     /// Die Fläche im eigenen Fenster, deren Strg+C/X/V gerade ausgeführt wird (sonst die des
     /// aktiven Tabs mit Tastaturfokus, [`crate::plugin_canvas::clipboard`]).
     pub clip_canvas: Option<crate::canvas::registry::WsRef>,
+    /// „Bearbeiten → Einfügen“ in einer Plug-in-Fläche wartet auf den Text der
+    /// Systemzwischenablage (`RequestPaste`): Fläche und wie viele Bilder noch
+    /// ([`crate::plugin_canvas::take_menu_paste`]).
+    pub menu_paste: Option<(crate::canvas::registry::WsRef, u8)>,
     pub prompt: Option<Prompt>,
     pub quit: bool,
     /// Die Rückfrage zum Beenden kommt vom Neustart für ein Update (die App setzt das); sie
@@ -1133,6 +1137,7 @@ impl Workspace {
             sketch_clipboard: None,
             paste_text: None,
             clip_canvas: None,
+            menu_paste: None,
             prompt: None,
             quit: false,
             quit_for_update: false,

@@ -226,7 +226,10 @@ fn upsert_clears_cached_tooltip() {
     // Das Plug-in ändert Element 1: die Antwort wird vergessen und neu geholt.
     befehl(&mut ws, "tooltip-neu");
     assert_eq!(gefragt(&ws, 1), None);
-    let shot = warten(&mut ws, &ctx, 1.9, 2.3);
+    // Die Änderung blendet aus; nach neuer Ruhe (0,5 s) kommt der neue Text (Handtest F5).
+    let shot = warten(&mut ws, &ctx, 1.9, 2.0);
+    assert!(shot.rect_of("Maß 10 × 5").is_none(), "{:?}", shot.0);
+    let shot = warten(&mut ws, &ctx, 2.1, 2.7);
     assert!(shot.rect_of("Maß 20 × 5").is_some(), "{:?}", shot.0);
     assert!(shot.rect_of("Maß 10 × 5").is_none(), "{:?}", shot.0);
 }

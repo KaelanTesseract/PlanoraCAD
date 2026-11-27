@@ -17,6 +17,10 @@ pub const HISTORY: usize = 50;
 /// So viele Balken hat ein Plug-in höchstens; ein weiterer verdrängt seinen ältesten.
 pub const MAX_BARS: usize = 16;
 
+/// So lange (Sekunden) bleibt eine Meldung nach dem Verlassen der Statuszeile mindestens stehen
+/// ([`StatusLog::hover`]).
+pub const HOLD_S: f64 = 1.0;
+
 /// Eine Meldung im Verlauf (Text schon übersetzt und mit dem Namen des Plug-ins).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusEntry {
@@ -50,6 +54,12 @@ struct Eintrag {
     meldung: bool,
     /// Das Plug-in lief nicht mehr: der Knopf ist gesperrt.
     gesperrt: bool,
+    /// Der Zeiger lag im letzten Bild auf der Statuszeile: die Meldung läuft nicht ab
+    /// ([`StatusLog::hover`]).
+    gehalten: bool,
+    /// Bis dahin läuft die Meldung nicht ab, auch wenn ihre Zeit um ist (der Zeiger hat die
+    /// Statuszeile eben verlassen).
+    gehalten_bis: f64,
 }
 
 /// Verlauf und Balken aller Plug-ins.
@@ -77,6 +87,8 @@ impl StatusLog {
             e,
             meldung,
             gesperrt: false,
+            gehalten: false,
+            gehalten_bis: f64::NEG_INFINITY,
         });
         while self.eintraege.len() > HISTORY {
             self.eintraege.pop_front();
@@ -84,18 +96,42 @@ impl StatusLog {
     }
 
     /// Die Meldung für die Statuszeile zur Zeit `now`: die jüngste, solange nicht abgelaufen
-    /// (`expires_s == 0`: bis zur nächsten).
+    /// (`expires_s == 0`: bis zur nächsten) oder gehalten ([`StatusLog::hover`]).
     pub fn current(&self, now: f64) -> Option<&StatusEntry> {
         let last = self.eintraege.back()?;
-        let laeuft = last.e.expires_s == 0 || now < last.e.at + f64::from(last.e.expires_s);
+        let laeuft = last.e.expires_s == 0 || last.gehalten || now < Self::ende(last);
         (!last.meldung && laeuft).then_some(&last.e)
     }
 
-    /// Wann die aktuelle Meldung abläuft (`None`: nie oder keine).
+    /// Ablauf eines Eintrags mit Ablaufzeit: seine Zeit oder das Halten, was später kommt.
+    fn ende(x: &Eintrag) -> f64 {
+        (x.e.at + f64::from(x.e.expires_s)).max(x.gehalten_bis)
+    }
+
+    /// Wann die aktuelle Meldung abläuft (`None`: nie, gehalten oder keine).
     pub fn expires_at(&self, now: f64) -> Option<f64> {
-        self.current(now)
-            .filter(|e| e.expires_s > 0)
-            .map(|e| e.at + f64::from(e.expires_s))
+        self.current(now)?;
+        self.eintraege
+            .back()
+            .filter(|x| x.e.expires_s > 0 && !x.gehalten)
+            .map(Self::ende)
+    }
+
+    /// Liegt der Zeiger zur Zeit `now` auf der Statuszeile (`on`)? Solange er dort liegt, läuft
+    /// die aktuelle Meldung nicht ab (auch ohne neues Bild, bis zum nächsten), danach frühestens
+    /// nach [`HOLD_S`]. Sonst verschwände ihr Knopf unter dem ruhenden Zeiger, und ein Klick ginge
+    /// ins Leere (Handtest F3).
+    pub fn hover(&mut self, now: f64, on: bool) {
+        let alive = self.current(now).is_some();
+        let Some(last) = self.eintraege.back_mut() else {
+            return;
+        };
+        if on && alive {
+            last.gehalten = true;
+        } else if last.gehalten {
+            last.gehalten = false;
+            last.gehalten_bis = now + HOLD_S;
+        }
     }
 
     /// Der Verlauf, jüngste zuerst.
@@ -278,6 +314,27 @@ mod tests {
         assert_eq!(l.history().count(), 1);
         l.push(entry("b", 3.0, 0));
         assert_eq!(l.current(1e6).unwrap().text, "b");
+    }
+
+    #[test]
+    fn hover_keeps_status_while_pointer_is_on_it() {
+        let mut l = StatusLog::default();
+        l.push(entry("a", 1.0, 5));
+        // Der Zeiger liegt ab 5,5 s auf der Zeile: die Meldung bleibt, auch lange ohne Bild.
+        l.hover(5.5, true);
+        assert!(l.current(60.0).is_some());
+        assert_eq!(l.expires_at(60.0), None);
+        // Er geht bei 61 s: noch HOLD_S stehen, dann weg.
+        l.hover(61.0, false);
+        assert_eq!(l.expires_at(61.0), Some(61.0 + HOLD_S));
+        assert!(l.current(61.0 + HOLD_S).is_none());
+        // Abgelaufenes kommt durch den Zeiger nicht wieder.
+        l.hover(70.0, true);
+        assert!(l.current(70.0).is_none());
+        // Eine neue Meldung ist nicht gehalten.
+        l.hover(71.0, true);
+        l.push(entry("b", 72.0, 5));
+        assert!(l.current(78.0).is_none());
     }
 
     #[test]

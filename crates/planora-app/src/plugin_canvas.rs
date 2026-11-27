@@ -339,7 +339,6 @@ pub enum Clip {
 /// die Zwischenablage schreiben und wie bei einem Ereignis der Fläche das Dokument ändern (ein
 /// Schritt). Nur Vertrag 0.4: frühere Plug-ins bekommen nichts.
 pub fn clipboard(ws: &mut Workspace, clip: Clip) {
-    let tab = ws.active_tab().id;
     let state = &ws.active_tab().state;
     // Eine Fläche im eigenen Fenster hat der Aufrufer schon als fokussiert erkannt.
     let canvas = ws.clip_canvas.or_else(|| {
@@ -347,7 +346,60 @@ pub fn clipboard(ws: &mut Workspace, clip: Clip) {
             .canvas_workspace()
             .filter(|w| state.canvas_ui.views.get(w).is_some_and(|v| v.had_focus))
     });
-    let Some((plugin, workspace)) = canvas.and_then(name) else {
+    if let Some(w) = canvas {
+        clipboard_to(ws, w, clip);
+    }
+}
+
+/// Die Fläche, für die „Bearbeiten → Kopieren, Ausschneiden, Einfügen“ gelten: die gezeigte
+/// Fläche des aktiven Tabs, wenn ihr Plug-in läuft und die Zwischenablage kennt (Vertrag 0.4);
+/// den Tastaturfokus braucht das Menü nicht (Handtest F6).
+pub fn menu_clip_target(ws: &Workspace) -> Option<WsRef> {
+    let w = ws.active_tab().state.canvas_workspace()?;
+    let (plugin, _) = name(w)?;
+    ws.plugins.has_clipboard(&plugin).then_some(w)
+}
+
+/// „Bearbeiten → Einfügen“ in der Fläche `w`: fragt den Text der Systemzwischenablage an; er
+/// kommt in einem der nächsten Bilder als `Event::Paste` ([`take_menu_paste`]).
+pub fn request_menu_paste(ctx: &egui::Context, ws: &mut Workspace, w: WsRef) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    ws.menu_paste = Some((w, MENU_PASTE_FRAMES));
+}
+
+/// So viele Bilder wartet „Bearbeiten → Einfügen“ auf den Text (leere Zwischenablage: es kommt
+/// keiner).
+const MENU_PASTE_FRAMES: u8 = 10;
+
+/// Nimmt den angefragten Text von „Bearbeiten → Einfügen“ aus der Eingabe dieses Bilds und fügt
+/// ihn in die Fläche ein (ein Schritt); vor den Tasten, damit er nicht noch einmal als Strg+V
+/// zählt. Kommt keiner, wartet es höchstens [`MENU_PASTE_FRAMES`] Bilder.
+pub fn take_menu_paste(ctx: &egui::Context, ws: &mut Workspace) {
+    let Some((w, left)) = ws.menu_paste.take() else {
+        return;
+    };
+    let text = ctx.input_mut(|i| {
+        let at = i
+            .events
+            .iter()
+            .position(|e| matches!(e, egui::Event::Paste(_)))?;
+        match i.events.remove(at) {
+            egui::Event::Paste(t) => Some(t),
+            _ => None,
+        }
+    });
+    match text {
+        Some(t) => clipboard_to(ws, w, Clip::Paste(t)),
+        None if left > 1 => ws.menu_paste = Some((w, left - 1)),
+        None => {}
+    }
+}
+
+/// Schickt Kopieren, Ausschneiden oder Einfügen an das Plug-in der Fläche `w` im aktiven Tab
+/// (Tasten und Menü „Bearbeiten“ gehen beide hierher).
+pub fn clipboard_to(ws: &mut Workspace, w: WsRef, clip: Clip) {
+    let tab = ws.active_tab().id;
+    let Some((plugin, workspace)) = name(w) else {
         return;
     };
     let target = ClipTarget::Canvas(workspace);

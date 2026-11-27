@@ -1382,6 +1382,9 @@ impl PlanoraApp {
             ctx,
             self.ws.active_tab().state.sketch_session.is_some(),
         );
+        // Der Text für „Bearbeiten → Einfügen“ einer Plug-in-Fläche, vor den Tasten (er soll
+        // nicht noch einmal als Strg+V zählen).
+        crate::plugin_canvas::take_menu_paste(ctx, &mut self.ws);
         if self.ws.prompt.is_some() {
             return;
         }
@@ -2921,24 +2924,71 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         ui.close();
     }
     ui.separator();
-    // Kopieren, Ausschneiden, Einfügen der Skizze (Skizzen 11b): ohne offene Skizze gedämpft.
+    // Kopieren, Ausschneiden, Einfügen der Skizze (Skizzen 11b) oder der gezeigten Fläche eines
+    // Plug-ins mit Zwischenablage (Vertrag 0.4, Handtest F6); sonst gedämpft. Die Fläche braucht
+    // dafür keinen Tastaturfokus; Ausschneiden und Einfügen ändern das Dokument und sind
+    // gesperrt, solange Plug-ins es nicht ändern dürfen.
     let tab = ws.active_tab();
     let sketch_open = tab.state.sketch_session.is_some() && !tab.read_only;
-    for (action, label) in [
-        (Action::SketchCopy, tr!("action-sketch-copy")),
-        (Action::SketchCut, tr!("action-sketch-cut")),
-        (Action::SketchPaste, tr!("action-sketch-paste")),
+    let canvas = (!sketch_open)
+        .then(|| crate::plugin_canvas::menu_clip_target(ws))
+        .flatten();
+    let canvas_lock = canvas.and_then(|_| crate::plugin_places::lock(ws));
+    for (sketch_action, canvas_action, label) in [
+        (
+            Action::SketchCopy,
+            Action::CanvasCopy,
+            tr!("action-sketch-copy"),
+        ),
+        (
+            Action::SketchCut,
+            Action::CanvasCut,
+            tr!("action-sketch-cut"),
+        ),
+        (
+            Action::SketchPaste,
+            Action::CanvasPaste,
+            tr!("action-sketch-paste"),
+        ),
     ] {
+        let action = if canvas.is_some() {
+            canvas_action
+        } else {
+            sketch_action
+        };
         let keys = keymap::shortcut_hint(&ws.keymap, action);
         let mut button = egui::Button::new(label);
         if !keys.is_empty() {
             button = button.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
         }
-        if entry(ui, sketch_open, button)
-            .on_disabled_hover_text(tr!("sketch-clip-needs-sketch"))
+        let changes = action != Action::CanvasCopy;
+        let (enabled, why) = match canvas {
+            Some(_) if changes && canvas_lock.is_some() => {
+                (false, canvas_lock.clone().unwrap_or_default())
+            }
+            Some(_) => (true, String::new()),
+            None => (sketch_open, tr!("sketch-clip-needs-sketch")),
+        };
+        if entry(ui, enabled, button)
+            .on_disabled_hover_text(why)
             .clicked()
         {
-            commands::run_action(ws, action);
+            match canvas {
+                Some(w) if action == Action::CanvasPaste => {
+                    crate::plugin_canvas::request_menu_paste(ui.ctx(), ws, w);
+                }
+                Some(w) => {
+                    let clip = if action == Action::CanvasCopy {
+                        crate::plugin_canvas::Clip::Copy
+                    } else {
+                        crate::plugin_canvas::Clip::Cut
+                    };
+                    crate::plugin_canvas::clipboard_to(ws, w, clip);
+                }
+                None => {
+                    commands::run_action(ws, action);
+                }
+            }
             ui.close();
         }
     }

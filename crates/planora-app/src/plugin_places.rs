@@ -3,7 +3,8 @@
 //! im Baum. Ohne Plug-in-Befehle an einem Platz ändert sich dort nichts (keine Trennlinie, kein
 //! Eintrag). Jeder Aufruf läuft über [`crate::plugin_document::run_command_in`] (ein Befehl,
 //! ein Rückgängig-Schritt) und reicht den angemeldeten Arbeitsbereich des Befehls durch; der
-//! Arbeitsbereich wird nicht gewechselt.
+//! Arbeitsbereich wird nicht gewechselt. Ein Befehl mit Arbeitsbereich steht nur da, solange sein
+//! Arbeitsbereich gezeigt wird (wie in Fusion).
 
 use crate::icons::{self, Icon as FontIcon, IconSource};
 use crate::keymap::{Binding, text};
@@ -67,16 +68,33 @@ fn at(c: &PluginCommand, place: CommandPlace) -> bool {
     }
 }
 
-/// Die Plug-in-Befehle an `place`, gruppiert nach Plug-in, in Anmeldereihenfolge.
+/// Gehört der Befehl zum gezeigten Arbeitsbereich? Ein Befehl ohne Arbeitsbereich gilt überall;
+/// einer mit Arbeitsbereich nur, solange dieser die Arbeitsfläche des aktiven Tabs ist (wie in
+/// Fusion gehören Menüs und Leisten zum aktiven Arbeitsbereich, Handtest F1/F2).
+fn in_shown_workspace(c: &PluginCommand, shown: Option<&(String, String)>) -> bool {
+    match &c.workspace {
+        None => true,
+        Some(w) => shown.is_some_and(|(p, s)| *p == c.plugin && s == w),
+    }
+}
+
+/// Der Plug-in-Arbeitsbereich, den der aktive Tab zeigt: (Plug-in, Arbeitsbereich).
+fn shown_workspace(ws: &Workspace) -> Option<(String, String)> {
+    match ws.active_tab().state.drawing_ui.area {
+        crate::drawing_state::WorkArea::Plugin(w) => crate::canvas::registry::name(w),
+        _ => None,
+    }
+}
+
+/// Die Plug-in-Befehle an `place`, gruppiert nach Plug-in, in Anmeldereihenfolge; Befehle eines
+/// anderen als des gezeigten Arbeitsbereichs fehlen ([`in_shown_workspace`]); das Menü
+/// „Zusatzmodule“ bleibt, wie es ist (dort stehen alle).
 pub fn commands_at(ws: &Workspace, place: CommandPlace) -> Vec<PlacedGroup> {
     let mut groups: Vec<PlacedGroup> = Vec::new();
-    for c in ws
-        .plugins
-        .host
-        .commands()
-        .into_iter()
-        .filter(|c| at(c, place))
-    {
+    let shown = shown_workspace(ws);
+    for c in ws.plugins.host.commands().into_iter().filter(|c| {
+        at(c, place) && (place == CommandPlace::MenuAddins || in_shown_workspace(c, shown.as_ref()))
+    }) {
         match groups.iter_mut().find(|g| g.plugin == c.plugin) {
             Some(g) => g.commands.push(c),
             None => groups.push(PlacedGroup {

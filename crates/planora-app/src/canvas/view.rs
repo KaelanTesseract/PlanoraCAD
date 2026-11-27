@@ -208,6 +208,7 @@ pub fn show_in(
     painter.rect_filled(paint, 0, theme::viewport_background(dark));
     let pointer = ctx.input(|i| i.pointer.latest_pos());
     let over = pointer.filter(|p| rect.contains(*p) && ctx.layer_id_at(*p) == Some(layer));
+    refresh_hover(state, shared, (tab, w), rect, over);
     let dir = ctx.data(|d| d.get_temp::<PathBuf>(package_dir_id()));
     let canvas_ui = &mut state.canvas_ui;
     let view = canvas_ui.views.entry(w).or_default();
@@ -262,6 +263,38 @@ pub fn show_in(
     );
 }
 
+/// Das Element unter dem Zeiger in diesem Bild (Aufleuchten und Tooltip): ohne Zeiger frei auf
+/// der Fläche (`over`) keines, sonst neu gerechnet, auch ohne Bewegung. Die Fläche sieht keine
+/// Bewegung über einem Fenster, Menü oder Feld; geht das zu, läge sonst ein Element von vorher
+/// „unter dem Zeiger“, und sein Tooltip erschiene fern von ihm (Handtest F5). Mit Werkzeug und
+/// beim Ziehen leuchtet nichts auf (wie in [`super::tool`]).
+fn refresh_hover(
+    state: &mut AppState,
+    shared: &CanvasShared,
+    (tab, w): (u64, WsRef),
+    rect: Rect,
+    over: Option<Pos2>,
+) {
+    let view = state.canvas_ui.views.entry(w).or_default();
+    let Some(p) = over else {
+        view.hover = None;
+        return;
+    };
+    shared.with_store(tab, w, |store| {
+        if store.tool || view.drag.is_some() {
+            view.hover = None;
+            return;
+        }
+        if view.index.revision() != Some(store.revision) {
+            view.index = super::index::SpatialIndex::build(store);
+        }
+        let px = f64::from(view.xform.px_per_mm);
+        let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
+        let at = view.xform.to_world(rect, p);
+        view.hover = select::hit(store, &view.index, at, tol, px);
+    });
+}
+
 /// Der Tooltip des Elements unter dem Zeiger (Vertrag 0.4 `tooltip`): erst nach
 /// [`super::tooltip::TOOLTIP_REST`] Sekunden Ruhe, nie mit Werkzeug, Ziehen, Rahmen, offenem Menü oder
 /// gedrückter Taste. Gezeichnet wird nur aus dem Speicher; fehlt die Antwort, wird sie vermerkt
@@ -283,7 +316,12 @@ fn show_tooltip(
         && view.context_ask.is_none()
         && !view.pressed;
     let id = view.hover.filter(|_| allowed);
-    let (now, disturbed) = ctx.input(|i| (i.time, i.pointer.any_pressed()));
+    // Ein Druck und jede Änderung der Fläche blenden aus; danach wartet die Ruhe von vorn.
+    let changed = view
+        .rest
+        .note_revision(shared.with_store(tab, w, |s| s.revision));
+    let (now, pressed) = ctx.input(|i| (i.time, i.pointer.any_pressed()));
+    let disturbed = pressed || changed;
     match view.rest.step(over, id, now, disturbed) {
         RestState::Idle => {}
         RestState::Waiting(left) => ctx.request_repaint_after_secs(left as f32),

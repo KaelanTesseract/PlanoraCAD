@@ -453,6 +453,15 @@ impl Plugins {
         self.entry(id).map_or_else(|| id.to_string(), entry_name)
     }
 
+    /// Läuft `id` und kennt die Zwischenablage (`on-copy`, `on-cut`, `on-paste`, ab Vertrag 0.4)?
+    pub fn has_clipboard(&self, id: &str) -> bool {
+        self.entry(id).is_some_and(|e| {
+            e.state == EntryState::Running
+                && e.active
+                    .is_some_and(|a| !matches!(e.found[a].manifest.api.as_str(), "0.2" | "0.3"))
+        })
+    }
+
     fn entry(&self, id: &str) -> Option<&PluginEntry> {
         self.host.entries().iter().find(|e| e.id == id)
     }
@@ -1726,8 +1735,8 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         state.plugin_message = Some((last.clone(), level));
         state.message = Some(last);
     }
-    // Nur eine Meldung eines Plug-ins weicht; eine Meldung des Programms bleibt stehen (sie geht
-    // jeder Plug-in-Meldung vor).
+    // Eine Meldung eines Plug-ins und ein reiner Hinweis weichen; eine Meldung des Programms
+    // bleibt stehen (sie geht jeder Plug-in-Meldung vor).
     if std::mem::take(&mut ws.plugins.status_newest) {
         let state = &mut ws.active_tab_mut().state;
         let from_plugin = matches!(
@@ -1738,6 +1747,10 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
             state.plugin_message = None;
             state.message = None;
         }
+        // Ein reiner Hinweis des Programms (`info`, etwa „Rückgängig: …“) weicht der jüngeren
+        // Meldung ebenso (Handtest F4); Wahlmodus, Skizze und Fehler gehen weiter vor.
+        state.info = None;
+        state.info_outlives_step = false;
     }
 }
 

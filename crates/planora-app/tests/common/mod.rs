@@ -440,6 +440,28 @@ impl Screen {
         (seen, shapes)
     }
 
+    /// Lässt die Zeit des nächsten Bilds um `dt` Sekunden (zusätzlich zum Schritt) weiterlaufen.
+    pub fn advance(&mut self, dt: f64) {
+        self.time += dt;
+    }
+
+    /// Ein eigenes Bild mit diesen Eingaben (Zeit wie [`Screen::frame_ui_shapes`]); liefert die
+    /// ganze Ausgabe (etwa die Befehle an die Plattform).
+    pub fn frame_ui_output(
+        &mut self,
+        events: Vec<egui::Event>,
+        f: &mut dyn FnMut(&mut egui::Ui),
+    ) -> egui::FullOutput {
+        self.time += 0.05;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            events,
+            time: Some(self.time),
+            ..Default::default()
+        };
+        self.ctx.run_ui(raw, |ui| f(ui))
+    }
+
     /// `n` Bilder ohne Ereignisse; liefert die Texte des letzten.
     pub fn settle(&mut self, n: usize, f: &mut dyn FnMut(&egui::Context)) -> Vec<Seen> {
         let mut seen = Vec::new();

@@ -57,6 +57,8 @@ pub struct Rest {
     at: Option<(Pos2, u64)>,
     /// Zeit (Sekunden seit Programmstart) des Beginns.
     since: f64,
+    /// Stand der Fläche im letzten Bild ([`Rest::note_revision`]).
+    revision: Option<u64>,
 }
 
 /// Der Stand der Ruhe nach einem Bild.
@@ -71,6 +73,12 @@ pub enum RestState {
 }
 
 impl Rest {
+    /// Merkt den Stand der Fläche; `true`, wenn er sich seit dem letzten Bild geändert hat (dann
+    /// beginnt die Ruhe von vorn: ein Tooltip zeigt nie einen veralteten Stand).
+    pub fn note_revision(&mut self, revision: u64) -> bool {
+        self.revision.replace(revision) != Some(revision)
+    }
+
     /// Ein Bild: `pointer` ist der Zeigerort auf der Fläche, `id` das Element darunter (nur, wenn
     /// Tooltips erlaubt sind), `now` die Zeit, `disturbed` ein Druck in diesem Bild (danach beginnt
     /// die Ruhe von vorn).

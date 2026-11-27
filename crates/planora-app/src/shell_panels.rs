@@ -377,6 +377,8 @@ struct FieldClicks {
     extra: Option<StatusAction>,
     /// Der Text (nur mit `history`: er öffnet den Verlauf).
     text: Option<egui::Response>,
+    /// Der Zeiger liegt auf dem Feld (auch auf einem Zusatz).
+    hovered: bool,
 }
 
 /// Feld mit Text in bis zu zwei Zeilen: mindestens `min_h` hoch, sonst so hoch wie der Text.
@@ -423,6 +425,7 @@ fn text_field(
                 egui::Sense::focusable_noninteractive()
             };
             let response = ui.interact(whole, id.with("text"), sense);
+            clicked.hovered = ui.rect_contains_pointer(whole);
             // Tab-Halt nur zum Vorlesen: der Fokus hier sperrt keine Tasten der Ansicht und ist
             // als Fokusrahmen sichtbar.
             viewport::focus_is_not_typing(ctx, response.id);
@@ -702,6 +705,9 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
         (status.0, status.1, hover, extra),
         history,
     );
+    // Solange der Zeiger auf der Statuszeile liegt, läuft die Meldung des Plug-ins nicht ab: ihr
+    // Knopf verschwindet nicht unter dem Zeiger (Handtest F3).
+    app.ws.plugins.status.hover(now, clicks.hovered);
     // Ein Klick auf den Text zeigt den Verlauf der Plug-in-Meldungen.
     let mut chosen = clicks.extra;
     if let Some(text) = &clicks.text {
