@@ -145,6 +145,13 @@ pub struct Plugins {
     pub dialog_scope: planora_feature::ParamScope,
     /// Im aktiven Tab ist eine Skizze offen: „Im Modell wählen“ ist dann gesperrt.
     pub sketch_open: bool,
+    /// Der Plug-in-Dialog (Plug-in, Dialog-Id), dem Kopieren, Ausschneiden und Einfügen gehören:
+    /// der vorderste im Hauptfenster, solange kein Textfeld und keine Plug-in-Fläche die Tastatur
+    /// hat (von [`Plugins::show_dialogs`] je Bild gesetzt, [`crate::plugin_canvas::clipboard`]).
+    pub dialog_focus: Option<(String, String)>,
+    /// Texte, die Plug-ins in die Zwischenablage des Systems schreiben wollen (`ctx.copy_text` in
+    /// [`Plugins::frame`]).
+    clipboard_out: Vec<String>,
     pub net_jobs: Vec<NetJob>,
     pub banners: Vec<FailureBanner>,
     /// Der Netzweg (Vorgabe [`default_fetch`]).
@@ -383,6 +390,8 @@ impl Plugins {
             dialogs: Vec::new(),
             dialog_scope: planora_feature::ParamScope::default(),
             sketch_open: false,
+            dialog_focus: None,
+            clipboard_out: Vec::new(),
             net_jobs: Vec::new(),
             banners: Vec::new(),
             fetch: default_fetch,
@@ -507,6 +516,7 @@ impl Plugins {
                 fraction,
             } => self.status.progress(&plugin, &key, label, fraction),
             HostEvent::ProgressDone { plugin, key } => self.status.progress_done(&plugin, &key),
+            HostEvent::ClipboardWrite { text, .. } => self.clipboard_out.push(text),
             HostEvent::Log {
                 plugin,
                 level,
@@ -1321,6 +1331,50 @@ impl Plugins {
             // übrigen Dialoge weg.
             self.host.dialog_event(&plugin, &id, ev);
         }
+        self.dialog_clipboard(ctx) || acted
+    }
+
+    /// Der vorderste Plug-in-Dialog im Hauptfenster hat den Fokus für die Zwischenablage, solange
+    /// kein Textfeld und keine Plug-in-Fläche die Tastatur hat; ihm gehören dann `Copy`, `Cut` und
+    /// `Paste(text)` des Fensters (`on-copy`, `on-cut`, `on-paste`). Felder im Dialog behalten ihr
+    /// eigenes Kopieren und Einfügen. `true`, wenn etwas gemeldet wurde.
+    fn dialog_clipboard(&mut self, ctx: &egui::Context) -> bool {
+        self.dialog_focus = None;
+        if crate::viewport::typing(ctx) || crate::keymap::clipboard_keys::canvas_focus(ctx) {
+            return false;
+        }
+        let top = ctx.memory(|m| m.areas().top_layer_id(egui::Order::Foreground));
+        let Some(d) = self.dialogs.iter().find(|d| {
+            let id = d.window_id();
+            top == Some(egui::LayerId::new(egui::Order::Foreground, id))
+                && !crate::dialog::shown_detached(ctx, id)
+        }) else {
+            return false;
+        };
+        let (plugin, id) = (d.plugin.clone(), d.spec.id.clone());
+        self.dialog_focus = Some((plugin.clone(), id.clone()));
+        // Die Ereignisse des Fensters; was dem Dialog gehört, geht aus der Eingabe, damit es
+        // niemand ein zweites Mal liest.
+        let taken: Vec<egui::Event> = ctx.input_mut(|i| {
+            let (mine, rest) = std::mem::take(&mut i.events).into_iter().partition(|e| {
+                matches!(
+                    e,
+                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+                )
+            });
+            i.events = rest;
+            mine
+        });
+        let acted = !taken.is_empty();
+        for e in taken {
+            let target = || planora_plugin_host::runtime::ClipTarget::Dialog(id.clone());
+            match e {
+                egui::Event::Copy => self.host.copy(&plugin, target()),
+                egui::Event::Cut => self.host.cut(&plugin, target()),
+                egui::Event::Paste(text) => self.host.paste(&plugin, target(), &text),
+                _ => {}
+            }
+        }
         acted
     }
 
@@ -1364,6 +1418,12 @@ impl Plugins {
         self.channel = channel_of(config);
         self.now = ctx.input(|i| i.time);
         let mut changed = self.update(config) | std::mem::take(&mut self.config_dirty);
+        // Was Plug-ins nach einem Befehl, Ereignis, Kopieren oder Ausschneiden in die
+        // Zwischenablage geschrieben haben (der jüngste Text gilt).
+        if let Some(text) = self.clipboard_out.pop() {
+            ctx.copy_text(text);
+        }
+        self.clipboard_out.clear();
         let mut acted = changed || !self.messages.is_empty();
         let was_reading = self.is_reading();
         self.poll_reading();

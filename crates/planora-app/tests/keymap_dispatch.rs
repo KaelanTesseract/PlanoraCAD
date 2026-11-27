@@ -963,3 +963,66 @@ fn only_exactly_ctrl_c_x_v_become_the_sketch_keys() {
     let (got, _) = ctx_frame(Area::Sketch, vec![release(Key::V, ctrl_shift)], ctrl_shift);
     assert!(got.is_empty(), "{got:?}");
 }
+
+// ---- Plug-ins Etappe 4, Task 10: Zwischenablage der Fläche ------------------------------------
+
+/// Ein Bild in der Fläche eines Plug-ins mit der Tastenbelegung `km`.
+fn canvas_frame(km: &Keymap, events: Vec<Event>, held: Modifiers) -> Vec<Action> {
+    let ctx = egui::Context::default();
+    let mut all = vec![Event::ModifiersChanged(held)];
+    all.extend(events);
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+        events: all,
+        ..Default::default()
+    };
+    let mut got = Vec::new();
+    let out = ctx.run_ui(raw, |ui| {
+        got = dispatch::pressed(ui.ctx(), km, Area::Canvas)
+    });
+    out.drop_without_applying_deltas();
+    got
+}
+
+#[test]
+fn canvas_clipboard_keys_are_bindable() {
+    // Vorgabe: Strg+C/X/V gehören der Fläche.
+    let km = Keymap::defaults();
+    assert_eq!(
+        canvas_frame(&km, vec![Event::Copy], Modifiers::COMMAND),
+        vec![Action::CanvasCopy]
+    );
+    assert_eq!(
+        canvas_frame(&km, vec![Event::Cut], Modifiers::COMMAND),
+        vec![Action::CanvasCut]
+    );
+    assert_eq!(
+        canvas_frame(&km, vec![Event::Paste("abc".into())], Modifiers::COMMAND),
+        vec![Action::CanvasPaste]
+    );
+    // CanvasPaste auf Strg+Umschalt+V umgelegt: Strg+V tut nichts mehr.
+    let mut km = Keymap::defaults();
+    assert_eq!(
+        km.set(
+            Action::CanvasPaste,
+            0,
+            Binding::Key(chord(Key::V, true, true, false))
+        ),
+        SetResult::Ok
+    );
+    assert!(canvas_frame(&km, vec![Event::Paste("abc".into())], Modifiers::COMMAND).is_empty());
+    let ctrl_shift = Modifiers {
+        shift: true,
+        ..Modifiers::COMMAND
+    };
+    assert_eq!(
+        canvas_frame(&km, vec![key(Key::V, ctrl_shift)], ctrl_shift),
+        vec![Action::CanvasPaste]
+    );
+    // Die Skizze behält ihre eigenen Tasten.
+    assert_eq!(
+        Action::SketchPaste.area(),
+        Area::Sketch,
+        "eigene Aktion je Bereich"
+    );
+}

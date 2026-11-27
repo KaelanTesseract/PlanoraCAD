@@ -1,0 +1,180 @@
+//! Plug-ins Etappe 4, Task 10: Zwischenablage. Strg+V, Strg+C und Strg+X erreichen das Plug-in
+//! der Fläche mit dem Tastaturfokus (`on-paste`, `on-copy`, `on-cut`) oder den vordersten
+//! Plug-in-Dialog ohne Textfeld im Fokus; das Plug-in schreibt mit `clipboard.write-text` in die
+//! Zwischenablage des Systems (`ctx.copy_text`). Das Test-Plug-in `test-faelle` meldet „eingefuegt
+//! <art> <id> <text>“ und schreibt bei `on-copy` „kopiert“. Konfiguration und Projektordner liegen
+//! in Temp (nie in AppData).
+
+mod common;
+
+use common::plugin_rig::{Rig, raw, rig_mit, rig_with};
+use egui::{Event, Modifiers, Rect};
+use planora_app::canvas::registry::{WsRef, intern};
+use planora_app::drawing_state::WorkArea;
+use planora_app::{plugin_canvas, plugin_document, shell_panels};
+use planora_plugin_host::EntryState;
+use planora_project::config::Config;
+
+const FAELLE: &str = "planora.test-faelle";
+const ALT: &str = "planora.beispiel-flaeche";
+
+fn rig(name: &str) -> Rig {
+    rig_with(name, None, Config::default())
+}
+
+fn w() -> WsRef {
+    intern(FAELLE, "pruef")
+}
+
+fn wechseln(r: &mut Rig, to: WorkArea) {
+    plugin_canvas::switch_area(r.ws_mut(), to);
+    r.settle();
+}
+
+fn flaeche(r: &Rig) -> Rect {
+    shell_panels::last_layout(&r.ctx).expect("Layout").free
+}
+
+/// Ein Bild mit Strg gehalten (wie beim Kürzel); gibt zurück, was ins Systemfenster zu kopieren war.
+fn bild(r: &mut Rig, mut events: Vec<Event>) -> Vec<String> {
+    use eframe::App as _;
+    let mut f = eframe::Frame::_new_kittest();
+    if !events.is_empty() {
+        events.insert(0, Event::ModifiersChanged(Modifiers::COMMAND));
+    }
+    let input = raw(events);
+    let app = &mut r.app;
+    let out = r.ctx.run_ui(input, |ui| app.ui(ui, &mut f));
+    let copied = out
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    out.drop_without_applying_deltas();
+    copied
+}
+
+/// Das Kürzel, danach noch ein paar Bilder; alles, was ins Systemfenster zu kopieren war.
+fn kuerzel(r: &mut Rig, events: Vec<Event>) -> Vec<String> {
+    let mut copied = bild(r, events);
+    for _ in 0..3 {
+        copied.extend(bild(r, Vec::new()));
+    }
+    copied
+}
+
+/// Die jüngste Meldung des Plug-ins in der Statuszeile.
+fn meldung(r: &Rig) -> Option<String> {
+    r.ws().active_tab().state.message.clone()
+}
+
+fn fokus_auf_flaeche(r: &mut Rig) {
+    wechseln(r, WorkArea::Plugin(w()));
+    r.click(flaeche(r).center());
+    r.ws_mut().active_tab_mut().state.message = None;
+    assert!(r.ws().active_tab().state.canvas_ui.views[&w()].had_focus);
+}
+
+#[test]
+fn paste_on_canvas_reaches_plugin() {
+    let mut r = rig("einfuegen-flaeche");
+    fokus_auf_flaeche(&mut r);
+    kuerzel(&mut r, vec![Event::Paste("abc".into())]);
+    assert!(
+        meldung(&r).is_some_and(|m| m.ends_with("eingefuegt canvas pruef abc")),
+        "{:?}",
+        meldung(&r)
+    );
+}
+
+#[test]
+fn paste_without_canvas_focus_sends_nothing() {
+    // Modell aktiv.
+    let mut r = rig("einfuegen-modell");
+    r.ws_mut().active_tab_mut().state.message = None;
+    kuerzel(&mut r, vec![Event::Paste("abc".into())]);
+    assert_eq!(meldung(&r), None);
+    // Fläche aktiv, aber ohne Fokus (nichts angeklickt).
+    let mut r = rig("einfuegen-ohne-fokus");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    r.ws_mut().active_tab_mut().state.message = None;
+    kuerzel(&mut r, vec![Event::Paste("abc".into())]);
+    assert_eq!(meldung(&r), None);
+    // Ein anderes Bedienelement (Textfeld) hat die Tastatur.
+    let mut r = rig("einfuegen-feld");
+    fokus_auf_flaeche(&mut r);
+    let other = egui::Id::unique("fremdes-feld");
+    r.ctx.memory_mut(|m| m.request_focus(other));
+    r.frame(Vec::new());
+    r.ctx.memory_mut(|m| m.request_focus(other));
+    kuerzel(&mut r, vec![Event::Paste("abc".into())]);
+    assert_eq!(meldung(&r), None);
+    // Leere Zwischenablage (nur das Loslassen von V): nichts einzufügen.
+    let mut r = rig("einfuegen-leer");
+    fokus_auf_flaeche(&mut r);
+    kuerzel(
+        &mut r,
+        vec![Event::Key {
+            key: egui::Key::V,
+            physical_key: Some(egui::Key::V),
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }],
+    );
+    assert_eq!(meldung(&r), None);
+}
+
+#[test]
+fn copy_writes_system_clipboard() {
+    let mut r = rig("kopieren");
+    fokus_auf_flaeche(&mut r);
+    let copied = kuerzel(&mut r, vec![Event::Copy]);
+    assert_eq!(copied, ["kopiert"]);
+}
+
+#[test]
+fn cut_reaches_plugin() {
+    let mut r = rig("ausschneiden");
+    fokus_auf_flaeche(&mut r);
+    kuerzel(&mut r, vec![Event::Cut]);
+    assert!(
+        meldung(&r).is_some_and(|m| m.ends_with("ausgeschnitten")),
+        "{:?}",
+        meldung(&r)
+    );
+}
+
+#[test]
+fn paste_into_plugin_dialog() {
+    let mut r = rig("einfuegen-dialog");
+    plugin_document::run_command(r.ws_mut(), FAELLE, "bausteine");
+    r.settle();
+    assert!(!r.ws().plugins.dialogs.is_empty(), "Dialog offen");
+    r.ws_mut().active_tab_mut().state.message = None;
+    kuerzel(&mut r, vec![Event::Paste("abc".into())]);
+    // Die Statuszeile nennt das Plug-in vor seiner Meldung.
+    assert!(
+        meldung(&r).is_some_and(|m| m.ends_with("eingefuegt dialog bausteine abc")),
+        "{:?}",
+        meldung(&r)
+    );
+}
+
+#[test]
+fn zero_three_gets_no_paste() {
+    let mut r = rig_mit(&["beispiel-flaeche-0-3"]);
+    let w = intern(ALT, "flaeche-a");
+    wechseln(&mut r, WorkArea::Plugin(w));
+    r.click(flaeche(&r).center());
+    r.ws_mut().active_tab_mut().state.message = None;
+    let copied = kuerzel(&mut r, vec![Event::Paste("abc".into())]);
+    assert!(copied.is_empty());
+    assert_eq!(meldung(&r), None);
+    let e = r.ws().plugins.host.entries().iter().find(|e| e.id == ALT);
+    assert!(e.is_some_and(|e| e.state == EntryState::Running));
+}

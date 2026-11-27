@@ -1691,3 +1691,85 @@ fn settings_alone_are_saved() {
     assert!(s[FAELLE].enabled);
     aufraeumen(&p);
 }
+
+/// Plug-ins Etappe 4, Task 10: Die Zwischenablage beschreibt nur ein vom Nutzer ausgelöster Aufruf
+/// (hier ein Befehl); `init`, `tooltip`, `context-menu` und `on-settings` werden abgewiesen.
+#[test]
+fn clipboard_write_only_when_user_triggered() {
+    use planora_plugin_host::runtime::FieldValue;
+    let p = orte("ablage", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    let start = warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    // `init` darf nicht schreiben.
+    assert!(
+        meldungen(&start)
+            .iter()
+            .any(|(_, t)| t.contains("ablage-verboten")),
+        "{:?}",
+        meldungen(&start)
+    );
+    assert!(
+        !start
+            .iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    // Ein Befehl darf.
+    h.run_command(FAELLE, "ablage-schreiben");
+    let ev = h.poll();
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { text, .. } if text == "hallo")),
+        "{ev:?}"
+    );
+    // `on-settings` ist kein Nutzeraufruf.
+    h.apply_settings(
+        FAELLE,
+        &[(
+            "gitter".to_string(),
+            FieldValue::Number((7.0, String::new())),
+        )],
+    )
+    .unwrap();
+    let ev = h.poll();
+    assert!(
+        meldungen(&ev)
+            .iter()
+            .any(|(_, t)| t.contains("ablage-verboten")),
+        "{:?}",
+        meldungen(&ev)
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    // `tooltip` und `context-menu` ebenso.
+    let _ = h.tooltip(FAELLE, "pruef", 1);
+    let _ = h.context_menu(FAELLE, "pruef", (0.0, 0.0), vec![1]);
+    let ev = h.poll();
+    let n = meldungen(&ev)
+        .iter()
+        .filter(|(_, t)| t.contains("ablage-verboten"))
+        .count();
+    assert_eq!(n, 2, "{:?}", meldungen(&ev));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn giant_clipboard_refused() {
+    let (mut h, p) = gestartet("ablage-riesig", &["test-faelle"]);
+    h.run_command(FAELLE, "ablage-riesig");
+    let ev = h.poll();
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    let m = meldungen(&ev);
+    assert!(m.iter().any(|(_, t)| t.contains("ablage-fehler")), "{m:?}");
+    aufraeumen(&p);
+}

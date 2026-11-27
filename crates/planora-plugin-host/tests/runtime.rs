@@ -238,6 +238,8 @@ fn plugin_error_is_not_failure() {
 fn instance_unusable_after_trap() {
     let engine = Engine::new().unwrap();
     let (mut inst, host) = starten("test-faelle", &engine);
+    // `init` meldet noch „ablage-verboten“ (Task 10): hier zählt nur, was danach kommt.
+    host.0.lock().unwrap().meldungen.clear();
     assert!(matches!(
         inst.run_command("panik"),
         Err(PluginError::Trap(_))
@@ -262,6 +264,8 @@ fn instance_unusable_after_trap() {
 fn wasi_is_empty() {
     let engine = Engine::new().unwrap();
     let (mut inst, host) = starten("test-faelle", &engine);
+    // `init` meldet noch „ablage-verboten“ (Task 10): hier zählt nur, was danach kommt.
+    host.0.lock().unwrap().meldungen.clear();
     inst.run_command("umgebung").unwrap();
     assert_eq!(
         host.0.lock().unwrap().meldungen,

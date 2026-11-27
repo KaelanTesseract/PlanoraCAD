@@ -25,8 +25,8 @@ use planora_plugin_api::draw::ColorRole as DrawRole;
 use planora_plugin_host::EntryState;
 use planora_plugin_host::canvas::{CanvasCall, CanvasMode};
 use planora_plugin_host::runtime::{
-    CanvasEvent, ColorRole, CommandContext, LayerColor as HostColor, LayerInfo as HostLayer,
-    MenuKind, ToolEnd,
+    CanvasEvent, ClipTarget, ColorRole, CommandContext, LayerColor as HostColor,
+    LayerInfo as HostLayer, MenuKind, ToolEnd,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -314,6 +314,45 @@ pub fn end_tools_where(ws: &mut Workspace, tab: u64, end: ToolEnd, which: impl F
 pub fn switch_tools(ws: &mut Workspace, tab: u64) {
     end_tools(ws, tab, ToolEnd::Switched);
     deliver(ws);
+}
+
+/// Was Strg+C, Strg+X und Strg+V an ein Plug-in schicken (`on-copy`, `on-cut`, `on-paste`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Clip {
+    Copy,
+    Cut,
+    /// Der Text der Systemzwischenablage.
+    Paste(String),
+}
+
+/// Schickt Kopieren, Ausschneiden oder Einfügen an das Plug-in der Fläche, die im aktiven Tab den
+/// Tastaturfokus hat (`had_focus`), sonst an den Plug-in-Dialog, der ihn hat
+/// ([`crate::plugins::Plugins::dialog_focus`]); ohne beide tut es nichts. Das Plug-in darf dabei in
+/// die Zwischenablage schreiben und wie bei einem Ereignis der Fläche das Dokument ändern (ein
+/// Schritt). Nur Vertrag 0.4: frühere Plug-ins bekommen nichts.
+pub fn clipboard(ws: &mut Workspace, clip: Clip) {
+    let tab = ws.active_tab().id;
+    let state = &ws.active_tab().state;
+    let canvas = state
+        .canvas_workspace()
+        .filter(|w| state.canvas_ui.views.get(w).is_some_and(|v| v.had_focus));
+    let (plugin, target) = match (canvas, &ws.plugins.dialog_focus) {
+        (Some(w), _) => {
+            let Some((plugin, workspace)) = name(w) else {
+                return;
+            };
+            (plugin, ClipTarget::Canvas(workspace))
+        }
+        (None, Some((plugin, id))) => (plugin.clone(), ClipTarget::Dialog(id.clone())),
+        (None, None) => return,
+    };
+    crate::plugin_document::publish_tab(ws, tab);
+    match clip {
+        Clip::Copy => ws.plugins.host.copy(&plugin, target),
+        Clip::Cut => ws.plugins.host.cut(&plugin, target),
+        Clip::Paste(text) => ws.plugins.host.paste(&plugin, target, &text),
+    }
+    crate::plugin_document::apply_commits(ws);
 }
 
 /// Die Arbeitsbereiche der laufenden Plug-ins als (Griff, Beschriftung) in der Reihenfolge des

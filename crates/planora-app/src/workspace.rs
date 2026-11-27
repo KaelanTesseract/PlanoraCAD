@@ -1051,6 +1051,9 @@ pub struct Workspace {
     /// Die Zwischenablage der Skizze (Skizzen 11b, Task 3): über Tabs und Dokumente, solange das
     /// Programm läuft (**Annahme**: nicht in der Systemzwischenablage).
     pub sketch_clipboard: Option<planora_feature::FeatureClip>,
+    /// Der Text, den Strg+V in diesem Bild geliefert hat (für `CanvasPaste`; die App setzt ihn vor
+    /// den Aktionen, [`crate::keymap::clipboard_keys::take_paste_text`]).
+    pub paste_text: Option<String>,
     pub prompt: Option<Prompt>,
     pub quit: bool,
     /// Die Rückfrage zum Beenden kommt vom Neustart für ein Update (die App setzt das); sie
@@ -1125,6 +1128,7 @@ impl Workspace {
             catalog_hint_pending: false,
             last_command: Default::default(),
             sketch_clipboard: None,
+            paste_text: None,
             prompt: None,
             quit: false,
             quit_for_update: false,

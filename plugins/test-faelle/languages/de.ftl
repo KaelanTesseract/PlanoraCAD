@@ -104,3 +104,5 @@ einstellung-lesen-befehl = Einstellung lesen
 einstellungen-titel = Einstellungen Testfälle
 einstellung-gitter = Gitterweite
 einstellung-name = Name
+ablage-schreiben-befehl = Ablage schreiben
+ablage-riesig-befehl = Riesige Ablage

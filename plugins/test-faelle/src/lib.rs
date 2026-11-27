@@ -2,7 +2,7 @@
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.4 (die neuen Exporte sind bis zu ihrer Task Platzhalter).
+//! Vertrag 0.4.
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
@@ -24,6 +24,11 @@
 //! Vorgabe 5; Text `name`), `on-settings` meldet die geänderten Kennungen als
 //! „einstellungen [..]“, der Befehl `einstellung-lesen` meldet `settings.get("gitter")`.
 
+//! Zwischenablage (Vertrag 0.4): `ablage-schreiben` schreibt „hallo“, `ablage-riesig` 2 MiB (wird
+//! abgewiesen); `on-paste` meldet „eingefuegt <art> <id> <text>“, `on-copy` schreibt „kopiert“,
+//! `on-cut` meldet „ausgeschnitten“. `init`, `tooltip`, `context-menu`, `on-settings` und
+//! `on-environment` versuchen zu schreiben und melden „ablage-verboten“, wenn das scheitert.
+
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
 
@@ -38,7 +43,9 @@ use planora::plugin::types::{
     NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status, StatusButton,
     StatusLevel, ToolEnd, ToolbarGroup, Unit, Workspace,
 };
-use planora::plugin::{canvas, document, files, folder, model, net, rights, settings, ui};
+use planora::plugin::{
+    canvas, clipboard, document, files, folder, model, net, rights, settings, ui,
+};
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
 };
@@ -48,7 +55,23 @@ use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 57] = [
+/// Versucht in die Zwischenablage zu schreiben und meldet `ablage-verboten`, wenn das scheitert
+/// (in `init`, `tooltip`, `context-menu`, `on-settings` und `on-environment` darf es das nicht).
+fn ablage_versuch() {
+    if clipboard::write_text("verboten").is_err() {
+        ui::message(Level::Info, "ablage-verboten");
+    }
+}
+
+/// Art („canvas“ oder „dialog“) und Kennung eines Ziels der Zwischenablage.
+fn ziel(t: &ClipTarget) -> (&'static str, &str) {
+    match t {
+        ClipTarget::Canvas(id) => ("canvas", id),
+        ClipTarget::Dialog(id) => ("dialog", id),
+    }
+}
+
+const BEFEHLE: [&str; 59] = [
     "endlos",
     "speicher",
     "panik",
@@ -106,6 +129,8 @@ const BEFEHLE: [&str; 57] = [
     "fortschritt-grenzen",
     "status-riesig",
     "einstellung-lesen",
+    "ablage-schreiben",
+    "ablage-riesig",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -971,6 +996,19 @@ impl Faelle {
                 );
                 Ok(())
             }
+            "ablage-schreiben" => {
+                if let Err(e) = clipboard::write_text("hallo") {
+                    ui::message(Level::Error, &format!("ablage-fehler {e}"));
+                }
+                Ok(())
+            }
+            "ablage-riesig" => {
+                // 2 MiB: über der Grenze von `clipboard.write-text` (1 MiB), kommt nicht an.
+                if let Err(e) = clipboard::write_text(&"x".repeat(2 << 20)) {
+                    ui::message(Level::Error, &format!("ablage-fehler {e}"));
+                }
+                Ok(())
+            }
             "status-riesig" => {
                 // Ein Argument über der Grenze von `i18n.text` (1 MiB): kommt nicht an.
                 ui::status(&Status {
@@ -992,6 +1030,7 @@ impl Faelle {
 
 impl Guest for Faelle {
     fn init(info: HostInfo) -> Result<Registration, String> {
+        ablage_versuch();
         Faelle::anmelden(info)
     }
 
@@ -1320,6 +1359,7 @@ impl Guest for Faelle {
     /// (1000 Einträge, Ebenen 0 bis 5); sonst ein Befehl, eine Trennlinie und ein Untermenü mit
     /// dem Befehl `kontext`. Nach `menue-endlos-an` ohne Ende.
     fn context_menu(workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
+        ablage_versuch();
         if MENUE_ENDLOS.load(Ordering::Relaxed) {
             // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
             let mut n: u64 = 0;
@@ -1347,11 +1387,10 @@ impl Guest for Faelle {
         ]
     }
 
-    // Vertrag 0.4: Platzhalter bis zu ihrer Task (`tooltip` ist umgesetzt).
-
     /// Tooltip der Fläche `pruef`: Element 1 nennt sein Maß (nach `tooltip-neu` ein anderes),
     /// Element 2 einen Text von 2 KiB, sonst keiner.
     fn tooltip(workspace: String, id: u64) -> Option<String> {
+        ablage_versuch();
         if workspace != "pruef" {
             return None;
         }
@@ -1365,19 +1404,26 @@ impl Guest for Faelle {
 
     fn on_settings(changed: Vec<String>) {
         ui::message(Level::Info, &format!("einstellungen {changed:?}"));
+        ablage_versuch();
     }
 
-    fn on_environment(_e: Environment) {}
+    fn on_environment(_e: Environment) {
+        ablage_versuch();
+    }
 
-    fn on_paste(_target: ClipTarget, _text: String) -> Result<(), String> {
+    /// Meldet Art und Kennung des Ziels und den Text.
+    fn on_paste(target: ClipTarget, text: String) -> Result<(), String> {
+        let (art, id) = ziel(&target);
+        ui::message(Level::Info, &format!("eingefuegt {art} {id} {text}"));
         Ok(())
     }
 
     fn on_copy(_target: ClipTarget) -> Result<(), String> {
-        Ok(())
+        clipboard::write_text("kopiert")
     }
 
     fn on_cut(_target: ClipTarget) -> Result<(), String> {
+        ui::message(Level::Info, "ausgeschnitten");
         Ok(())
     }
 }

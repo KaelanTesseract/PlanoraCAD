@@ -104,3 +104,5 @@ einstellung-lesen-befehl = Read setting
 einstellungen-titel = Test cases settings
 einstellung-gitter = Grid spacing
 einstellung-name = Name
+ablage-schreiben-befehl = Write clipboard
+ablage-riesig-befehl = Huge clipboard

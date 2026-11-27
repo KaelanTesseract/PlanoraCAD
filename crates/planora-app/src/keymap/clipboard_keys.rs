@@ -19,9 +19,13 @@
 use egui::{Event, Key, Modifiers};
 
 /// Merkt je Fenster, ob seit dem letzten Loslassen von V ein `Event::Paste` kam.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PasteLatch {
     pub paste_seen: bool,
+    /// Der Text des letzten zur Taste umgewandelten `Event::Paste` in diesem Bild (Plug-in-
+    /// Flächen lesen ihn mit [`take_paste_text`]); `text_frame` ist das Bild dazu.
+    pub text: Option<String>,
+    text_frame: u64,
 }
 
 /// Strg gehalten (unter Windows und Linux `ctrl` und `command`, in Tests oft nur `command`)?
@@ -76,8 +80,9 @@ pub fn clipboard_events_as_keys_with(
         match e {
             Event::Copy if ctrl => out.push(press(Key::C, held)),
             Event::Cut if ctrl => out.push(press(Key::X, held)),
-            Event::Paste(_) if ctrl => {
+            Event::Paste(text) if ctrl => {
                 latch.paste_seen = true;
+                latch.text = Some(text);
                 out.push(press(Key::V, held));
             }
             Event::Key {
@@ -126,18 +131,60 @@ pub fn sketch_open(ctx: &egui::Context) -> bool {
 /// Wie [`clipboard_events_as_keys_with`] für die Eingabe des Fensters, in dem gerade gezeichnet
 /// wird; der Riegel liegt je Fenster im Kontext (temporär). Ohne offene Skizze (`sketch_open`)
 /// bleiben alle Ereignisse unverändert (Strg+C in markiertem Text einer Beschriftung gehört egui).
-pub fn convert_input(ctx: &egui::Context, typing: bool, sketch_open: bool) {
+pub fn convert_input(ctx: &egui::Context, typing: bool, convert: bool) {
     let id = latch_id(ctx.viewport_id());
     let mut latch = ctx
         .data(|d| d.get_temp::<PasteLatch>(id))
         .unwrap_or_default();
-    if sketch_open {
+    // Ein Text aus einem früheren Bild ist verfallen.
+    let frame = ctx.cumulative_frame_nr();
+    if latch.text_frame != frame {
+        latch.text = None;
+    }
+    if convert {
+        let had = latch.text.is_some();
         ctx.input_mut(|i| {
             let held = i.modifiers;
             clipboard_events_as_keys_with(&mut i.events, typing, &mut latch, held);
         });
+        if latch.text.is_some() && !had {
+            latch.text_frame = frame;
+        }
     } else {
         latch.paste_seen = false;
     }
     ctx.data_mut(|d| d.insert_temp(id, latch));
+}
+
+/// Der Text des in diesem Bild zur Taste Strg+V umgewandelten `Event::Paste` (einmal; `None`
+/// ohne Text, etwa bei leerer Systemzwischenablage). Für das Einfügen in eine Plug-in-Fläche
+/// ([`Action::CanvasPaste`](super::Action::CanvasPaste)).
+pub fn take_paste_text(ctx: &egui::Context) -> Option<String> {
+    let id = latch_id(ctx.viewport_id());
+    let frame = ctx.cumulative_frame_nr();
+    let mut latch = ctx.data(|d| d.get_temp::<PasteLatch>(id))?;
+    if latch.text_frame != frame {
+        return None;
+    }
+    let text = latch.text.take();
+    ctx.data_mut(|d| d.insert_temp(id, latch));
+    text
+}
+
+fn canvas_focus_id() -> egui::Id {
+    egui::Id::unique("planora-clip-canvas-focus")
+}
+
+/// Merkt, dass eine Plug-in-Fläche in diesem Bild den Tastaturfokus hat (die Fläche meldet es beim
+/// Zeichnen); dann gehört Strg+C/X/V ihr und keinem Plug-in-Dialog ([`canvas_focus`]).
+pub fn note_canvas_focus(ctx: &egui::Context) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(canvas_focus_id(), frame));
+}
+
+/// Hatte eine Plug-in-Fläche im letzten oder diesem Bild den Tastaturfokus?
+pub fn canvas_focus(ctx: &egui::Context) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<u64>(canvas_focus_id()))
+        .is_some_and(|f| f + 1 >= frame)
 }

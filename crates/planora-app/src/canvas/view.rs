@@ -124,6 +124,9 @@ pub fn show_in(
     let rect = work_rect(&ctx, paint);
     let id = ui.scope_id().with(("plugin-canvas", w));
     let response = ui.interact(paint, id, Sense::click_and_drag());
+    // Die Fläche kann den Fokus haben, liest aber keinen Text: die Tasten der Belegung (auch
+    // Strg+C/X/V für das Plug-in) gelten dann.
+    crate::viewport::focus_is_not_typing(&ctx, response.id);
     if response.clicked() || response.drag_started() || response.secondary_clicked() {
         response.request_focus();
     }
@@ -152,6 +155,9 @@ pub fn show_in(
     let focus = response.has_focus();
     let dropped = view.had_focus && !focus && ctx.memory(|m| m.focused().is_none());
     view.had_focus = focus;
+    if focus {
+        crate::keymap::clipboard_keys::note_canvas_focus(&ctx);
+    }
     let keys = (focus, dropped);
     let pressed = view.pressed;
     let layer = ui.layer_id();

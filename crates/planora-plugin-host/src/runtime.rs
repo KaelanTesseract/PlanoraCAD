@@ -32,8 +32,8 @@ use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
 use crate::settings::{MAX_SETTING_VALUE, MAX_SETTINGS};
 use crate::texts::PluginTexts;
 use crate::{
-    MAX_COMMAND_STRING, MAX_COMMANDS, MAX_DIALOG_STRING, MAX_GROUP_BUTTONS, MAX_MENU_ITEMS,
-    MAX_PLACES, MAX_TEXT, MAX_TOOLBAR_GROUPS, MAX_WORKSPACES,
+    MAX_CLIPBOARD, MAX_COMMAND_STRING, MAX_COMMANDS, MAX_DIALOG_STRING, MAX_GROUP_BUTTONS,
+    MAX_MENU_ITEMS, MAX_PLACES, MAX_TEXT, MAX_TOOLBAR_GROUPS, MAX_WORKSPACES,
 };
 use bytes::Bytes;
 use planora_i18n::tr;
@@ -231,6 +231,11 @@ pub trait HostCalls: Send {
     fn progress(&mut self, _key: &str, _label: &str, _fraction: Option<f32>) {}
     /// Der Balken `key` ist fertig (`ui.progress-done`, Vertrag 0.4).
     fn progress_done(&mut self, _key: &str) {}
+    /// `clipboard.write-text` (Vertrag 0.4); ohne Umsetzung nicht verfügbar. Länge und
+    /// Nutzeraufruf prüft der Host.
+    fn clipboard_write(&mut self, _text: &str) -> Result<(), String> {
+        Err(unavailable())
+    }
     /// Der gespeicherte Wert der Einstellung `key` (`settings.get`, Vertrag 0.4).
     fn settings_get(&self, _key: &str) -> Option<String> {
         None
@@ -776,10 +781,11 @@ impl settings::Host for State {
     }
 }
 
-// Zwischenablage (0.4): Platzhalter bis Task 10, nicht verfügbar.
+// Zwischenablage (0.4): nur schreiben. Gebunden ist die rohe Fassung (`roh_binden_0_4`), die den
+// Text vor dem Kopieren auf [`MAX_CLIPBOARD`] prüft.
 impl clipboard::Host for State {
-    fn write_text(&mut self, _text: String) -> Result<(), String> {
-        Err(unavailable())
+    fn write_text(&mut self, text: String) -> Result<(), String> {
+        self.dienst(|h| h.clipboard_write(&text))
     }
 }
 
@@ -1651,7 +1657,7 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
 }
 
 /// Ersetzt die neuen Aufrufe von Vertrag 0.4 (`ui.status`, `ui.progress`, `ui.progress-done`,
-/// `settings.get`) durch rohe Fassungen: Schlüssel und Befehle höchstens [`MAX_COMMAND_STRING`]
+/// `settings.get`, `clipboard.write-text`) durch rohe Fassungen: Schlüssel und Befehle höchstens [`MAX_COMMAND_STRING`]
 /// Bytes, die Argumente einer Meldung mit allen Texten höchstens [`I18N_BYTES`] (wie `i18n.text`)
 /// – vor dem Kopieren geprüft. Ein zu großer Wert kommt nicht an; das Protokoll nennt den Grund.
 /// Ein zu langer Schlüssel in `settings.get` gehört zu keiner Einstellung (`none`).
@@ -1701,6 +1707,19 @@ fn roh_binden_0_4(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 .ok()
                 .and_then(|key| settings::Host::get(s.data_mut(), key));
             Ok((value,))
+        },
+    )?;
+    let mut i = linker.instance("planora:plugin/clipboard@0.4.0")?;
+    i.func_wrap(
+        "write-text",
+        |mut s: StoreContextMut<'_, State>, (text,): (WasmStr,)| {
+            // Zu langer Text: abgewiesen, ohne kopiert zu werden.
+            let r = match raw::text(&mut s, &text, MAX_CLIPBOARD, &String::new) {
+                Ok(text) => clipboard::Host::write_text(s.data_mut(), text),
+                Err(reason) if reason.is_empty() => Err(tr!("plugin-clipboard-too-large")),
+                Err(reason) => Err(reason),
+            };
+            Ok((r,))
         },
     )?;
     linker.allow_shadowing(false);
@@ -2299,22 +2318,50 @@ impl Instance {
 
     /// Fügt Text aus der Zwischenablage in `t` ein (Frist: Oberfläche). Bei 0.2 und 0.3 ohne
     /// Wirkung.
-    pub fn on_paste(&mut self, _t: &ClipTarget, _text: &str) -> Result<(), PluginError> {
-        // Platzhalter bis Task 10 (auch bei 0.4 ohne Aufruf des Plug-ins).
-        Ok(())
+    pub fn on_paste(&mut self, t: &ClipTarget, text: &str) -> Result<(), PluginError> {
+        if !matches!(self.welt, Welt::V4(_)) {
+            return Ok(());
+        }
+        let inst = self.inst;
+        self.call(CallKind::Ui, |_, s| {
+            let f = inst.get_typed_func::<(&ClipTarget, &str), (
+                Begrenzt<Result<(), String>, ERROR_BYTES>,
+            )>(&mut *s, "on-paste")?;
+            let (Begrenzt(r),) = f
+                .call(&mut *s, (t, text))
+                .map_err(zu_gross(Ergebnis::Fehlertext))?;
+            Ok(r)
+        })?
+        .map_err(fehler)
     }
 
     /// Kopiert aus `t` in die Zwischenablage (Frist: Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
-    pub fn on_copy(&mut self, _t: &ClipTarget) -> Result<(), PluginError> {
-        // Platzhalter bis Task 10 (auch bei 0.4 ohne Aufruf des Plug-ins).
-        Ok(())
+    pub fn on_copy(&mut self, t: &ClipTarget) -> Result<(), PluginError> {
+        self.zwischenablage(t, "on-copy")
     }
 
     /// Schneidet aus `t` in die Zwischenablage aus (Frist: Oberfläche). Bei 0.2 und 0.3 ohne
     /// Wirkung.
-    pub fn on_cut(&mut self, _t: &ClipTarget) -> Result<(), PluginError> {
-        // Platzhalter bis Task 10 (auch bei 0.4 ohne Aufruf des Plug-ins).
-        Ok(())
+    pub fn on_cut(&mut self, t: &ClipTarget) -> Result<(), PluginError> {
+        self.zwischenablage(t, "on-cut")
+    }
+
+    fn zwischenablage(&mut self, t: &ClipTarget, name: &'static str) -> Result<(), PluginError> {
+        if !matches!(self.welt, Welt::V4(_)) {
+            return Ok(());
+        }
+        let inst = self.inst;
+        self.call(CallKind::Ui, |_, s| {
+            let f = inst
+                .get_typed_func::<(&ClipTarget,), (Begrenzt<Result<(), String>, ERROR_BYTES>,)>(
+                    &mut *s, name,
+                )?;
+            let (Begrenzt(r),) = f
+                .call(&mut *s, (t,))
+                .map_err(zu_gross(Ergebnis::Fehlertext))?;
+            Ok(r)
+        })?
+        .map_err(fehler)
     }
 
     /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.

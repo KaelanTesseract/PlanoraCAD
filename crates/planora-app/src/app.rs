@@ -1441,6 +1441,8 @@ impl PlanoraApp {
     /// eine davon ein Fenster mit Textfeld, wird der Text der Taste aus der Eingabe des
     /// Hauptfensters genommen (er soll nicht im neuen Feld landen).
     fn run_pressed(&mut self, ctx: &egui::Context, pressed: &[Action], strip_text: bool) {
+        // Der Text von Strg+V für `CanvasPaste` (nur dieses Bild).
+        self.ws.paste_text = keymap::clipboard_keys::take_paste_text(ctx);
         for &a in Action::ALL.iter().filter(|a| pressed.contains(a)) {
             let request = commands::run_key_pressed(&mut self.ws, a);
             if strip_text && matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback) {

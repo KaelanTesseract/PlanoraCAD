@@ -38,10 +38,10 @@ use places::{Found, Places};
 use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
-    CallKind, CanvasEvent, Command, CommandContext, Dialog, DialogEvent, DocumentEvent, Engine,
-    FieldKind, FieldValue, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level, PluginError,
-    Profile, Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent, TreeNode,
-    Workspace,
+    CallKind, CanvasEvent, ClipTarget, Command, CommandContext, Dialog, DialogEvent, DocumentEvent,
+    Engine, FieldKind, FieldValue, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level,
+    PluginError, Profile, Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent,
+    TreeNode, Workspace,
 };
 use services::{check_rel_path, check_size, check_tree, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,6 +79,9 @@ pub const MAX_MENU_DEPTH: u8 = 3;
 /// Längster Tooltip eines Elements der Zeichenfläche (Bytes; Vertrag 0.4, `tooltip`); länger wird
 /// gekürzt.
 pub const MAX_TOOLTIP: usize = 1 << 10;
+/// Höchstens so viele Bytes darf `clipboard.write-text` schreiben (1 MiB); mehr wird vor dem
+/// Kopieren abgewiesen.
+pub const MAX_CLIPBOARD: usize = 1 << 20;
 /// Höchstzahl der Plätze eines Befehls (Vertrag 0.4, `command.places`).
 pub(crate) const MAX_PLACES: usize = 8;
 /// Höchstzahl der Arbeitsbereiche eines Plug-ins (Vertrag 0.3; geprüft in `check_registration`).
@@ -160,6 +163,7 @@ fn event_size(e: &HostEvent) -> usize {
         }
         HostEvent::Progress { key, label, .. } => key.len() + label.len(),
         HostEvent::ProgressDone { key, .. } => key.len(),
+        HostEvent::ClipboardWrite { text, .. } => text.len(),
         HostEvent::CloseDialog { id, .. } => id.len(),
         HostEvent::Net { url, .. } => url.len(),
         HostEvent::Failed { reason, .. } => reason.len(),
@@ -653,6 +657,9 @@ pub enum HostEvent {
     },
     /// Der Balken `key` ist fertig (`ui.progress-done`).
     ProgressDone { plugin: String, key: String },
+    /// Text in die Zwischenablage des Systems schreiben (`clipboard.write-text`, Vertrag 0.4);
+    /// nur aus einem Aufruf, den der Nutzer ausgelöst hat.
+    ClipboardWrite { plugin: String, text: String },
     /// Ein Protokolleintrag des Plug-ins (`log.write`, stdout/stderr) fürs Programm-Protokoll.
     Log {
         plugin: String,
@@ -731,6 +738,9 @@ struct Mailbox {
     /// Der laufende Aufruf darf nur lesen (`tree`, `section-upgrade`, `on-document`, `on-model`,
     /// `on-tree(select)`): kein `document.begin/set/remove/commit`, kein `files.write`/`folder.write`.
     read_only: bool,
+    /// Der laufende Aufruf kommt vom Nutzer (Befehl, Ereignis der Fläche oder eines Dialogs,
+    /// Einfügen, Kopieren, Ausschneiden): nur dann darf `clipboard.write-text` schreiben.
+    user_call: bool,
     /// Rechte, für die „Nur diesmal“ gewählt wurde: gelten für die synchronen Dienste
     /// (`folder.*`, `model.*`) bis zum Ende dieser Instanz, werden nie gespeichert.
     once: BTreeSet<Right>,
@@ -797,6 +807,7 @@ impl Mailbox {
             file_open: None,
             handles: std::collections::VecDeque::new(),
             read_only: false,
+            user_call: false,
             once: BTreeSet::new(),
             revoked: BTreeSet::new(),
             workspaces: BTreeSet::new(),
@@ -1065,6 +1076,22 @@ impl HostCalls for Recorder {
 
     fn settings_get(&self, key: &str) -> Option<String> {
         lock(&self.0).settings.get(key).cloned()
+    }
+
+    fn clipboard_write(&mut self, text: &str) -> Result<(), String> {
+        let mut mb = lock(&self.0);
+        if !mb.user_call {
+            return Err(tr!("plugin-clipboard-not-allowed"));
+        }
+        if text.len() > MAX_CLIPBOARD {
+            return Err(tr!("plugin-clipboard-too-large"));
+        }
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::ClipboardWrite {
+            plugin,
+            text: text.to_string(),
+        });
+        Ok(())
     }
 
     fn open_dialog(&mut self, d: Dialog) -> Result<(), String> {
@@ -1866,14 +1893,14 @@ impl PluginHost {
     /// vor 0.4 bekommen den Kontext nicht.
     pub fn run_command_in(&mut self, plugin: &str, command: &str, ctx: CommandContext) {
         if let Some(i) = command_target(&self.entries, &self.slots, plugin, command) {
-            self.call(i, |inst| inst.run_command_in(command, &ctx));
+            self.call_user(i, Mode::Write, |inst| inst.run_command_in(command, &ctx));
         }
     }
 
     /// Meldet ein Ereignis eines Dialogs an sein Plug-in.
     pub fn dialog_event(&mut self, plugin: &str, dialog: &str, ev: DialogEvent) {
         if let Some(i) = self.running(plugin) {
-            self.call(i, |inst| inst.handle_dialog(dialog, ev));
+            self.call_user(i, Mode::Write, |inst| inst.handle_dialog(dialog, ev));
         }
     }
 
@@ -1979,8 +2006,9 @@ impl PluginHost {
             CanvasMode::Write => Mode::Write,
             CanvasMode::ReadOnly => Mode::Read,
         };
+        let user = mode == Mode::Write;
         let mut dauer = None;
-        let r = self.invoke(i, mode, |inst| {
+        let r = self.invoke_with(i, mode, user, |inst| {
             let dienste = inst.service_time();
             let start = std::time::Instant::now();
             let r = inst.on_canvas(workspace, &e);
@@ -2068,6 +2096,33 @@ impl PluginHost {
             });
         }
         items
+    }
+
+    /// Fügt `text` (aus der Zwischenablage) in `target` ein (`on-paste`, nur Vertrag 0.4, Frist:
+    /// Oberfläche). Das Programm ruft das nur, wenn der Nutzer Einfügen ausgelöst hat; Text über
+    /// [`MAX_CLIPBOARD`] wird nicht gesendet. Das Plug-in darf dabei in die Zwischenablage schreiben.
+    pub fn paste(&mut self, plugin: &str, target: ClipTarget, text: &str) {
+        if text.len() > MAX_CLIPBOARD {
+            return;
+        }
+        if let Some(i) = self.running(plugin) {
+            self.call_user(i, Mode::Write, |inst| inst.on_paste(&target, text));
+        }
+    }
+
+    /// Kopiert aus `target` (`on-copy`, nur Vertrag 0.4): das Plug-in schreibt mit
+    /// `clipboard.write-text` in die Zwischenablage.
+    pub fn copy(&mut self, plugin: &str, target: ClipTarget) {
+        if let Some(i) = self.running(plugin) {
+            self.call_user(i, Mode::Write, |inst| inst.on_copy(&target));
+        }
+    }
+
+    /// Schneidet aus `target` aus (`on-cut`, nur Vertrag 0.4).
+    pub fn cut(&mut self, plugin: &str, target: ClipTarget) {
+        if let Some(i) = self.running(plugin) {
+            self.call_user(i, Mode::Write, |inst| inst.on_cut(&target));
+        }
     }
 
     /// Der Tooltip des Elements `id` der Zeichenfläche (`tooltip`, Frist: Oberfläche, nur lesend),
@@ -2623,7 +2678,28 @@ impl PluginHost {
         mode: Mode,
         f: impl FnOnce(&mut Instance) -> Result<(), PluginError>,
     ) -> bool {
-        match self.invoke(i, mode, f) {
+        self.call_with(i, mode, false, f)
+    }
+
+    /// Wie [`call_as`](Self::call_as), für einen Aufruf, den der Nutzer ausgelöst hat
+    /// (`clipboard.write-text` ist erlaubt).
+    fn call_user(
+        &mut self,
+        i: usize,
+        mode: Mode,
+        f: impl FnOnce(&mut Instance) -> Result<(), PluginError>,
+    ) -> bool {
+        self.call_with(i, mode, true, f)
+    }
+
+    fn call_with(
+        &mut self,
+        i: usize,
+        mode: Mode,
+        user: bool,
+        f: impl FnOnce(&mut Instance) -> Result<(), PluginError>,
+    ) -> bool {
+        match self.invoke_with(i, mode, user, f) {
             Ok(()) => true,
             Err(PluginError::Plugin(text)) => {
                 self.outbox.push(HostEvent::Message {
@@ -2647,6 +2723,16 @@ impl PluginHost {
         mode: Mode,
         f: impl FnOnce(&mut Instance) -> Result<T, PluginError>,
     ) -> Result<T, PluginError> {
+        self.invoke_with(i, mode, false, f)
+    }
+
+    fn invoke_with<T>(
+        &mut self,
+        i: usize,
+        mode: Mode,
+        user: bool,
+        f: impl FnOnce(&mut Instance) -> Result<T, PluginError>,
+    ) -> Result<T, PluginError> {
         let offered = self.offered();
         let mailbox = self.slots[i].mailbox.clone();
         if let Some(mb) = &mailbox {
@@ -2661,6 +2747,7 @@ impl PluginHost {
             let mut mb = lock(mb);
             mb.services = self.services.clone();
             mb.read_only = mode == Mode::Read;
+            mb.user_call = user;
         }
         let result = f(inst);
         if let Some(mb) = &mailbox {
@@ -2668,6 +2755,7 @@ impl PluginHost {
                 let mut mb = lock(mb);
                 mb.services = None;
                 mb.read_only = false;
+                mb.user_call = false;
                 (mb.plugin.clone(), mb.transaction.take().is_some())
             };
             if let (true, Some(s)) = (open, &self.services) {
