@@ -1228,3 +1228,84 @@ fn state_moves_for_changes_that_are_not_yet_a_step() {
     let c = stand(&mut ws).unwrap();
     assert!(c.model >= b.model);
 }
+
+/// Wie [`warten`], sammelt aber die Meldungen jedes Bildes (der Statuszeile des aktiven Tabs).
+fn warten_mit_meldungen(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
+    let start = Instant::now();
+    let mut seen = Vec::new();
+    loop {
+        ws.active_tab_mut().state.message = None;
+        bild(ws, ctx);
+        seen.extend(ws.active_tab().state.message.clone());
+        let busy = ws
+            .plugins
+            .host
+            .entries()
+            .iter()
+            .any(|e| e.state == EntryState::Loading);
+        if !busy {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    seen.extend(meldungen(ws, ctx));
+    seen
+}
+
+fn recovered_zahl(seen: &[String]) -> usize {
+    seen.iter()
+        .filter(|m| m.contains("dokument recovered"))
+        .count()
+}
+
+#[test]
+fn restart_after_failure_sends_recovered() {
+    let (mut ws, ctx, _root) = arbeitsbereich("recovered", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "panik");
+    assert!(matches!(state(&ws), EntryState::Failed(_)));
+    ws.plugins.restart(FAELLE);
+    let seen = warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    assert_eq!(recovered_zahl(&seen), 1, "{seen:?}");
+    // Genau einmal: weitere Bilder liefern nichts nach.
+    assert_eq!(recovered_zahl(&meldungen(&mut ws, &ctx)), 0);
+}
+
+#[test]
+fn plain_enable_sends_no_recovered() {
+    let (mut ws, ctx, _root) = arbeitsbereich("recovered-ein", None);
+    meldungen(&mut ws, &ctx);
+    // Abschalten und Einschalten.
+    ws.plugins.set_enabled(FAELLE, false);
+    ws.plugins.set_enabled(FAELLE, true);
+    let seen = warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    assert_eq!(recovered_zahl(&seen), 0, "{seen:?}");
+    // „Neu starten“ eines laufenden (nicht ausgefallenen) Plug-ins.
+    ws.plugins.restart(FAELLE);
+    let seen = warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    assert_eq!(recovered_zahl(&seen), 0, "{seen:?}");
+}
+
+#[test]
+fn no_document_no_recovered() {
+    let (mut ws, ctx, _root) = arbeitsbereich("recovered-leer", None);
+    plugin_document::run_command(&mut ws, FAELLE, "panik");
+    ws.plugins.restart(FAELLE);
+    // Die neue Instanz läuft, aber das Programm hat noch kein Bild gezeichnet; ohne Tab
+    // verfällt der Merker.
+    let start = Instant::now();
+    while state(&ws) != EntryState::Running {
+        let _ = ws.plugins.host.poll();
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let tabs = std::mem::take(&mut ws.tabs);
+    plugin_document::deliver_recovered(&mut ws);
+    ws.tabs = tabs;
+    let seen = warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(recovered_zahl(&seen), 0, "{seen:?}");
+}

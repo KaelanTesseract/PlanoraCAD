@@ -1731,6 +1731,12 @@ struct Slot {
     /// Die Umgebung ([`PluginHost::env_generation`]), die die laufende (oder ladende) Instanz
     /// kennt: mit `host-info` beim Start oder durch `on-environment`.
     env_seen: u64,
+    /// „Neu starten“ eines ausgefallenen Plug-ins: Die ladende Instanz bekommt nach `init`
+    /// `on-document(recovered)` (nur dann; Update, Abschalten/Einschalten und Programmstart nicht).
+    restarted_after_failure: bool,
+    /// Die Instanz nach einem Ausfall läuft wieder; das Programm holt das Ereignis
+    /// ([`PluginHost::take_recovered`]).
+    recovered_pending: bool,
 }
 
 impl Slot {
@@ -2915,8 +2921,26 @@ impl PluginHost {
         {
             return;
         }
+        let nach_ausfall = matches!(self.entries[i].state, EntryState::Failed(_));
         self.stop_instance(i);
         self.start(i);
+        // Erst nach `start`: `stop_instance` hat die Merker gelöscht. Nur eine wirklich ladende
+        // Instanz bekommt `recovered`.
+        self.slots[i].restarted_after_failure =
+            nach_ausfall && self.entries[i].state == EntryState::Loading;
+    }
+
+    /// Die Plug-ins, die nach „Neu starten“ eines Ausfalls wieder laufen und `on-document(recovered)`
+    /// noch bekommen sollen; der Merker ist danach gelöscht. Das Programm liefert das Ereignis
+    /// nur, wenn ein Dokument offen ist, und vor jedem anderen Dokument-Ereignis.
+    pub fn take_recovered(&mut self) -> Vec<String> {
+        let mut ids = Vec::new();
+        for (slot, e) in self.slots.iter_mut().zip(&self.entries) {
+            if std::mem::take(&mut slot.recovered_pending) && e.state == EntryState::Running {
+                ids.push(e.id.clone());
+            }
+        }
+        ids
     }
 
     /// Entfernt das vom Nutzer installierte Plug-in `id` samt seinem Datenordner: erst endet die
@@ -3101,6 +3125,8 @@ impl PluginHost {
         slot.settings_dialog = None;
         slot.texts = None;
         slot.generation = 0;
+        slot.restarted_after_failure = false;
+        slot.recovered_pending = false;
     }
 
     /// Startet Eintrag `i` im Hintergrund: Dateien lesen, übersetzen (mit Zwischenspeicher),
@@ -3240,6 +3266,7 @@ impl PluginHost {
                 slot.texts = Some(texts);
                 slot.canvas = CanvasStats::default();
                 slot.menu_cut_logged = false;
+                slot.recovered_pending = std::mem::take(&mut slot.restarted_after_failure);
                 self.entries[i].state = EntryState::Running;
                 self.drain(i);
             }
@@ -3450,6 +3477,8 @@ impl PluginHost {
         slot.settings_dialog = None;
         slot.texts = None;
         slot.generation = 0;
+        slot.restarted_after_failure = false;
+        slot.recovered_pending = false;
         let e = &mut self.entries[i];
         e.failures = e.failures.saturating_add(1);
         e.state = if e.failures >= MAX_FAILURES {

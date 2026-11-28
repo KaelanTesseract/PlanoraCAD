@@ -592,6 +592,21 @@ fn running(host: &PluginHost) -> Vec<String> {
         .collect()
 }
 
+/// Liefert `on-document(recovered)` an Plug-ins, die nach „Neu starten“ eines Ausfalls wieder
+/// laufen, wenn ein Dokument offen ist (vor jedem anderen Dokument-Ereignis). Ohne Dokument
+/// verfällt der Merker.
+pub fn deliver_recovered(ws: &mut Workspace) {
+    let ids = ws.plugins.host.take_recovered();
+    if ws.tabs.is_empty() {
+        return;
+    }
+    for id in ids {
+        ws.plugins
+            .host
+            .deliver_document_event(&id, DocumentEvent::Recovered);
+    }
+}
+
 /// Ein Durchgang je Bild (vor und nach [`crate::plugins::Plugins::frame`]): Schritte anlegen,
 /// ausstehende Umstellungen nachholen, den aktiven Tab bereitlegen, Ereignisse zustellen
 /// (`opened`/`closed` und `switched` an alle laufenden Plug-ins, `changed-by-undo` an das
@@ -604,6 +619,7 @@ pub fn sync(ws: &mut Workspace) {
     crate::plugin_canvas::sync_areas(ws);
     upgrade_pending(ws);
     publish(ws);
+    deliver_recovered(ws);
     let active = ws.active_tab().id;
     let mut events = std::mem::take(&mut ws.plugins.document.events);
     let seen = ws.plugins.document.seen_tab.replace(active);
