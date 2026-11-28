@@ -551,6 +551,9 @@ fn shown(e: &PluginEntry) -> Option<usize> {
 
 /// Zustandstext eines Eintrags (kaputte Ordner mit ihrem Problem).
 fn entry_state_text(e: &PluginEntry) -> String {
+    if matches!(e.state, EntryState::Incompatible { .. }) {
+        return state_text(&e.state);
+    }
     match shown(e).map(|i| (&e.found[i].problem, e.active)) {
         Some((Some(problem), None)) => tr!("plugin-state-broken", problem = problem.as_str()),
         _ => state_text(&e.state),
@@ -594,7 +597,10 @@ fn show_list(
                         let mut on = enabled;
                         let toggle = ui
                             .add_enabled(
-                                e.state != EntryState::Stopped,
+                                !matches!(
+                                    e.state,
+                                    EntryState::Stopped | EntryState::Incompatible { .. }
+                                ),
                                 egui::Checkbox::without_text(&mut on),
                             )
                             .on_hover_text(tr!("plugin-settings-enabled-hint"));
@@ -659,6 +665,17 @@ fn show_details(
                     }
                     ui.label(entry_state_text(e));
                 });
+                // Fremde Fassung der Schnittstelle: die Meldung statt der Einstellungen.
+                if let EntryState::Incompatible { api } = &e.state
+                    && let Some(text) = planora_plugin_host::places::api_incompatible(api)
+                {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(text).color(theme::palette(dark).warning),
+                        )
+                        .wrap(),
+                    );
+                }
                 // Einstellungen des laufenden Plug-ins (Vertrag 0.4, `registration.settings`).
                 if plugins.host.has_settings(&e.id) && ui.button(settings_label()).clicked() {
                     actions.push(Action::Settings(e.id.clone()));
@@ -1142,6 +1159,15 @@ fn show_catalog_details(
                         }
                     } else if installed {
                         ui.add_enabled(false, egui::Button::new(tr!("catalog-installed")));
+                    } else if let Some(text) = plugins.catalog.incompatible_text(&e.id) {
+                        // Das Paket war für eine andere Fassung der Schnittstelle gebaut.
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(text)
+                                    .color(theme::palette(ui.visuals().dark_mode).warning),
+                            )
+                            .wrap(),
+                        );
                     } else {
                         let install = egui::Button::new(tr!("catalog-install"));
                         if ui.add_enabled(enabled && !busy, install).clicked() {

@@ -1194,17 +1194,49 @@ fn tree_limits() {
 }
 
 #[test]
-fn old_api_rejected() {
-    // Ein Plug-in für eine ältere Fassung (hier 0.4) lädt nicht.
+fn installed_0_4_plugin_is_listed_as_incompatible() {
+    // Ein Plug-in für eine ältere Fassung (hier 0.4) bleibt in der Liste, wird aber nicht
+    // übersetzt und nicht gestartet: kein Ausfall-Ereignis.
     let p = orte("api-alt", &["test-faelle"]);
     manifest_aendern(&p, "api = \"0.5\"", "api = \"0.4\"");
     let mut h = PluginHost::new(p.clone());
+    assert_eq!(
+        state(&h, FAELLE),
+        EntryState::Incompatible { api: "0.4".into() }
+    );
     h.start_all(&BTreeMap::new());
-    warten(&mut h, FAELLE);
-    let EntryState::Failed(reason) = state(&h, FAELLE) else {
-        panic!("Ausfall erwartet: {:?}", state(&h, FAELLE));
-    };
-    assert!(reason.contains("0.4") && reason.contains("0.5"), "{reason}");
+    let mut events = h.poll();
+    h.set_enabled(FAELLE, true);
+    h.restart(FAELLE);
+    events.extend(h.poll());
+    assert_eq!(ausfaelle(&events), 0, "{events:?}");
+    assert_eq!(
+        state(&h, FAELLE),
+        EntryState::Incompatible { api: "0.4".into() }
+    );
+    assert!(h.commands().is_empty());
+    // Nach dem Durchsuchen bleibt es dabei.
+    h.rescan(&BTreeMap::new());
+    assert_eq!(
+        state(&h, FAELLE),
+        EntryState::Incompatible { api: "0.4".into() }
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn install_rejects_old_api_package() {
+    let p = orte("api-alt-install", &[]);
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/test-faelle.pcplugin");
+    let mut pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    pkg.manifest.api = "0.4".into();
+    let err = places::install(&p, &pkg, None).unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("0.4") && text.contains("0.5"), "{text}");
+    assert!(
+        !p.user.exists() || std::fs::read_dir(&p.user).unwrap().next().is_none(),
+        "nichts im Plug-in-Ordner"
+    );
     aufraeumen(&p);
 }
 

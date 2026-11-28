@@ -674,6 +674,43 @@ fn window_shows_list_and_details_with_rights() {
     );
 }
 
+/// Ein Plug-in für eine ältere Fassung der Schnittstelle steht in der Liste; die Details zeigen
+/// die Meldung statt der Einstellungen, es startet nicht.
+#[test]
+fn addins_shows_incompatible_message() {
+    let places = orte("api-alt", &[], &["test-faelle"]);
+    let toml = places.user.join(FAELLE).join("plugin.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    assert!(text.contains("api = \"0.5\""), "{text}");
+    std::fs::write(&toml, text.replace("api = \"0.5\"", "api = \"0.4\"")).unwrap();
+    let mut h = harness("api-alt", places, Config::default());
+    assert_eq!(
+        entry_state(&h, FAELLE),
+        Some(EntryState::Incompatible { api: "0.4".into() })
+    );
+    bild(&mut h, vec![]);
+    let seen = waehlen(&mut h, FAELLE);
+    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.5. \
+                   Bitte eine neue Fassung des Plug-ins installieren.";
+    assert!(
+        seen.iter().any(|s| s.text.contains(message)),
+        "Meldung fehlt: {}",
+        join(&seen)
+    );
+    assert!(
+        !has(&seen, &planora_app::addins_window::settings_label()),
+        "{}",
+        join(&seen)
+    );
+    // Der Schalter lässt sich nicht einschalten: es bleibt unverträglich.
+    schalten(&mut h, FAELLE);
+    bild(&mut h, vec![]);
+    assert_eq!(
+        entry_state(&h, FAELLE),
+        Some(EntryState::Incompatible { api: "0.4".into() })
+    );
+}
+
 /// Ein Plug-in-Ordner, der da ist, sich aber nicht lesen lässt, steht als Hinweis im Fenster
 /// (sonst hieße es nur „Keine Plug-ins gefunden.“).
 #[test]
@@ -1433,11 +1470,59 @@ fn update_shows_update_button() {
     assert_eq!(h.ws.plugins.update_dialog.as_deref(), Some(HALLO));
 }
 
+/// Der Katalog kennt das `api` erst nach dem Herunterladen: ein Paket für eine andere Fassung
+/// wird abgelehnt, die Katalogzeile zeigt danach die Meldung statt „Installieren“.
+#[test]
+fn catalog_row_shows_incompatible_after_download() {
+    let _g = netz_anfang();
+    let owner = "kat-alt";
+    katalog_release(1, &hallo_eintrag(owner));
+    let alt = paket_mit_api("0.3.0", "0.4");
+    let name = "hallo.pcplugin";
+    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v0.3.0/{name}");
+    antwort(&pkg_url, Ok((200, alt.clone())));
+    let sum_url = format!("{pkg_url}.sha256");
+    let summe = format!(
+        "{}  {name}
+",
+        planora_update::sha256::hex_digest(&alt)
+    );
+    antwort(&sum_url, Ok((200, summe.into_bytes())));
+    let json = format!(
+        "[{{\"tag_name\":\"v0.3.0\",\"draft\":false,\"prerelease\":false,\"body\":\"Neu\",\n         \"assets\":[{{\"name\":\"{name}\",\"browser_download_url\":\"{pkg_url}\",\"size\":{}}},\n         {{\"name\":\"{name}.sha256\",\"browser_download_url\":\"{sum_url}\",\"size\":80}}]}}]",
+        alt.len()
+    );
+    antwort(
+        &format!("https://api.github.com/repos/{owner}/hallo/releases?per_page=100"),
+        Ok((200, json.into_bytes())),
+    );
+    let mut h = katalog_harness("kat-alt", leere_orte("kat-alt"));
+    h.w.select_catalog(HALLO);
+    let seen = bild(&mut h, vec![]);
+    klick(&mut h, &seen, "Installieren");
+    katalog_warten(&mut h);
+    let seen = bild(&mut h, vec![]);
+    assert!(h.ws.plugins.install.is_none(), "kein Installationsdialog");
+    assert!(entry_state(&h, HALLO).is_none(), "nichts installiert");
+    assert!(
+        seen.iter()
+            .any(|s| s.text.contains("für die Schnittstelle 0.4 gebaut")),
+        "{}",
+        join(&seen)
+    );
+    assert!(!has(&seen, "Installieren"), "{}", join(&seen));
+}
+
 /// Ein Paket aus dem Wasm von beispiel-hallo mit der Version `version`.
 fn paket_version(version: &str) -> Vec<u8> {
+    paket_mit_api(version, "0.5")
+}
+
+/// Wie [`paket_version`], mit der Schnittstellenfassung `api` im Manifest.
+fn paket_mit_api(version: &str, api: &str) -> Vec<u8> {
     let hallo = paket("beispiel-hallo");
     let toml = format!(
-        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"0.5\"\n\
+        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"{api}\"\n\
          author = \"Dennis Guse\"\nlicense = \"GPL-3.0-only\"\ndescription = \"Test\"\n"
     );
     let mut zip = planora_exchange::ZipWriter::new(Vec::new());

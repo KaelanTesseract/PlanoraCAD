@@ -575,6 +575,9 @@ pub enum EntryState {
     Failed(String),
     /// Zu oft ausgefallen: bleibt bis zum Programmneustart aus.
     Stopped,
+    /// Das Manifest nennt eine Fassung der Schnittstelle (`api`), die dieses Programm nicht lädt.
+    /// Wird nie übersetzt oder gestartet, bleibt aber in der Liste (mit Meldung statt Einstellungen).
+    Incompatible { api: String },
 }
 
 /// Ein Plug-in mit allen Fundorten seiner Kennung.
@@ -1444,12 +1447,20 @@ fn scan_entries(places: &Places) -> Vec<PluginEntry> {
             let active = places::pick_active(&found);
             let state = match active {
                 Some(_) => EntryState::Off,
-                None => EntryState::Failed(
-                    found
-                        .iter()
-                        .find_map(|f| f.problem.clone())
-                        .unwrap_or_default(),
-                ),
+                None => match found
+                    .iter()
+                    .find(|f| places::api_incompatible(&f.manifest.api).is_some())
+                {
+                    Some(f) => EntryState::Incompatible {
+                        api: f.manifest.api.clone(),
+                    },
+                    None => EntryState::Failed(
+                        found
+                            .iter()
+                            .find_map(|f| f.problem.clone())
+                            .unwrap_or_default(),
+                    ),
+                },
             };
             PluginEntry {
                 id,
@@ -1749,7 +1760,9 @@ impl PluginHost {
                     };
                     if unchanged {
                         entry.failures = before.failures;
-                        entry.state = before.state;
+                        if entry.active.is_some() {
+                            entry.state = before.state;
+                        }
                     } else if entry.active.is_some() {
                         // Ein anderer Stand (Ordner oder Version) beginnt ohne Ausfälle.
                         entry.state = EntryState::Off;

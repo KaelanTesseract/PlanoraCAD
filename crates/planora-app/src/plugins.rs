@@ -821,6 +821,15 @@ impl Plugins {
         self.offer_install_from(package, source, None);
     }
 
+    /// Lehnt ein Paket mit fremdem `api` ab: Meldung in [`Plugins::note`], `true`.
+    fn reject_incompatible(&mut self, package: &Package) -> bool {
+        let Some(text) = plugin_places::api_incompatible(&package.manifest.api) else {
+            return false;
+        };
+        self.note = Some(text);
+        true
+    }
+
     /// Wie [`Plugins::offer_install`], mit der Herkunft `provenance` (über den Repo-Link geholt):
     /// Rechte bleiben nur bei gleicher Herkunft ([`Source`]).
     pub fn offer_install_from(
@@ -829,6 +838,10 @@ impl Plugins {
         source: Option<String>,
         provenance: Option<Provenance>,
     ) {
+        // Fremde Fassung der Schnittstelle: gar nicht erst anbieten.
+        if self.reject_incompatible(&package) {
+            return;
+        }
         let new_source = provenance
             .as_ref()
             .map_or(Source::File, |p| Source::link(&p.link));
@@ -1006,6 +1019,16 @@ impl Plugins {
         self.fetching = None;
         match result {
             Ok(f) => {
+                if self.fetch_from_catalog
+                    && let Some(text) = plugin_places::api_incompatible(&f.package.manifest.api)
+                {
+                    // Der Katalog kennt das `api` erst jetzt: die Zeile merkt sich die Ablehnung.
+                    self.catalog.mark_incompatible(
+                        &f.package.manifest.id,
+                        &f.package.manifest.version.to_string(),
+                        text,
+                    );
+                }
                 let link = f.link.web_url();
                 let provenance = Provenance {
                     link: link.clone(),
