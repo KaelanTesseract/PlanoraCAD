@@ -2,9 +2,10 @@
 //! Fäden, Schlange, Abbruch, Speicherbudget, verbotene Aufrufe, Dateigriffe und das Ende des
 //! Plug-ins. test-faelle startet Jobs mit dem Befehl `job`; das Ziel des Aufrufs wählt den Fall
 //! (1 echo, 2 zaehlen 100, 3 endlos, 4 panik, 5 speicher 100, 6 ui-verboten, 7 datei, 8 echo mit
-//! `watch section`, 9 riesig, 13 anhaengen und auf den Abbruch warten, 14 anhaengen und endlos).
+//! `watch section`, 9 riesig, 13 anhaengen und auf den Abbruch warten, 14 anhaengen und endlos,
+//! 15 echo mit 64 MiB Eingabe).
 
-use planora_plugin_host::jobs::{CANCEL_GRACE, MAX_QUEUED, MAX_RUNNING};
+use planora_plugin_host::jobs::{CANCEL_GRACE, MAX_JOB_INPUT, MAX_QUEUED, MAX_RUNNING};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
 use planora_plugin_host::runtime::{Area, CommandContext, Level, Watch};
@@ -28,6 +29,7 @@ const BEOBACHTET: u64 = 8;
 const RIESIG: u64 = 9;
 const ANHAENGEN: u64 = 13;
 const ANHAENGEN_ENDLOS: u64 = 14;
+const GROSSE_EINGABE: u64 = 15;
 
 /// test-faelle in eigenen Temp-Fundorten; `manifest` ersetzt eine Zeile im installierten
 /// `plugin.toml` (etwa für `memory-mb`).
@@ -661,5 +663,39 @@ fn cancel_wins_over_result_not_yet_polled() {
     h.cancel_job(FAELLE, 1);
     let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(10));
     assert_eq!(jobs[0].outcome, JobOutcome::Cancelled);
+    aufraeumen(&p);
+}
+
+/// Die Eingaben aller wartenden und laufenden Jobs eines Plug-ins zusammen höchstens
+/// [`MAX_JOB_INPUT`] (256 MiB): darüber gibt `job.start` `too-many-jobs`.
+#[test]
+fn job_inputs_together_are_capped() {
+    assert_eq!(MAX_JOB_INPUT, 256 << 20);
+    let (mut h, p) = gestartet("eingaben");
+    // Vier laufende Jobs ohne Eingabe belegen die Plätze, die großen warten.
+    for _ in 0..MAX_RUNNING {
+        job(&mut h, ENDLOS);
+    }
+    let mut events = Vec::new();
+    for _ in 0..4 {
+        job(&mut h, GROSSE_EINGABE);
+        events.extend(h.poll());
+    }
+    assert_eq!(job_balken(&events).len(), 8, "{events:?}");
+    assert!(meldungen(&events).iter().all(|(l, _)| *l != Level::Error), "{events:?}");
+    // 4 × 64 MiB sind voll: der fünfte große wird abgewiesen.
+    job(&mut h, GROSSE_EINGABE);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Error, "too-many-jobs".to_string())]
+    );
+    // Ein wartender großer abgebrochen: seine Eingabe ist frei, der nächste große passt.
+    h.cancel_job(FAELLE, 8);
+    let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(5));
+    assert_eq!((jobs[0].id, &jobs[0].outcome), (8, &JobOutcome::Cancelled));
+    job(&mut h, GROSSE_EINGABE);
+    assert_eq!(job_balken(&h.poll()), [(9, true)]);
+    h.set_enabled(FAELLE, false);
+    h.poll();
     aufraeumen(&p);
 }

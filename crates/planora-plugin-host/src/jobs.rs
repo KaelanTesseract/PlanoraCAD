@@ -39,6 +39,9 @@ use std::time::{Duration, Instant};
 pub const MAX_RUNNING: usize = 4;
 /// Höchstens so viele Jobs eines Plug-ins warten auf einen Platz.
 pub const MAX_QUEUED: usize = 16;
+/// Die Eingaben aller wartenden und laufenden Jobs eines Plug-ins zusammen höchstens so viele
+/// Bytes (256 MiB); sie liegen im Speicher des Programms, außerhalb von `memory-mb`.
+pub const MAX_JOB_INPUT: usize = 256 << 20;
 /// So lange darf ein abgebrochener Job noch selbst enden, dann endet er hart.
 pub const CANCEL_GRACE: Duration = Duration::from_secs(2);
 /// Feste Kennung: Der Aufruf ist in einer Job-Instanz nicht erlaubt.
@@ -151,6 +154,8 @@ struct Meta {
 
 struct Laufend {
     id: u64,
+    /// Bytes der Eingabe (zählen bis zum Abholen des Endes zu [`MAX_JOB_INPUT`]).
+    eingabe: usize,
     signal: Arc<JobSignal>,
     faden: Option<JoinHandle<()>>,
     meta: Meta,
@@ -208,6 +213,12 @@ impl Jobs {
         if inner.laufend.len() + inner.wartend.len() >= MAX_RUNNING + MAX_QUEUED {
             return Err(TOO_MANY_JOBS.to_string());
         }
+        // Die Eingaben liegen im Programm (nicht auf `memory-mb`): zusammen gedeckelt.
+        let belegt: usize = inner.laufend.iter().map(|l| l.eingabe).sum::<usize>()
+            + inner.wartend.iter().map(|w| w.input.len()).sum::<usize>();
+        if belegt.saturating_add(js.input.len()) > MAX_JOB_INPUT {
+            return Err(TOO_MANY_JOBS.to_string());
+        }
         inner.last_id += 1;
         let w = Wartend {
             id: inner.last_id,
@@ -237,12 +248,14 @@ impl Jobs {
         let tx = self.tx.clone();
         let sig = Arc::clone(&signal);
         let (id, kind, input, language) = (w.id, w.kind, w.input, w.language);
+        let eingabe = input.len();
         let spawned = std::thread::Builder::new()
             .name(format!("plugin-job-{}-{id}", self.plugin()))
             .spawn(move || ausfuehren(&basis, id, &kind, input, &language, &sig, &tx));
         match spawned {
             Ok(faden) => inner.laufend.push(Laufend {
                 id,
+                eingabe,
                 signal,
                 faden: Some(faden),
                 meta: w.meta,

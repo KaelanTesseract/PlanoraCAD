@@ -364,13 +364,14 @@ Regeln:
 1. **Starten:** `job.start(kind, input, label-key, label-args, watch)` nur in schreibenden Aufrufen der Hauptinstanz. `kind` wählt im Plug-in, was gerechnet wird; `input` höchstens 64 MiB; `label-key` mit Argumenten ist der Text des Balkens in der Statuszeile. `watch` ungleich `none` ohne offenes Dokument gibt `no-document`.
 2. **Eigene Instanz:** Jeder Job läuft in einer eigenen Instanz desselben Moduls in einem eigenen Faden, mit frischem Speicher und **ohne `init`**; statische Daten der Hauptinstanz sieht er nicht. Was der Job braucht, steckt in `input` (Dateigriffe des Plug-ins gelten auch im Job, nur lesend).
 3. **Was ein Job darf:** `log`, `i18n`, `job-ctx`, `files` nur lesend, `data` (lesen und schreiben) und die Uhren. Alles andere (`ui`, `document`, `canvas`, `model`, `net`, `folder`, `clipboard`, `settings`, `rights`, `job.start`) gibt den Fehler `not-in-job`; Funktionen ohne Ergebnis werden übergangen und protokolliert.
-4. **Grenzen:** höchstens 4 Jobs gleichzeitig je Plug-in, weitere warten in einer Schlange (höchstens 16, sonst `too-many-jobs` beim Start). Ergebnis höchstens 64 MiB. Für `run-job` gibt es keine 5-s-Grenze.
+4. **Grenzen:** höchstens 4 Jobs gleichzeitig je Plug-in, weitere warten in einer Schlange (höchstens 16, sonst `too-many-jobs` beim Start). Die Eingaben aller wartenden und laufenden Jobs eines Plug-ins zusammen höchstens 256 MiB (sie liegen bis zum Ende des Jobs im Programm, außerhalb von `memory-mb`); darüber ebenfalls `too-many-jobs`. Ergebnis höchstens 64 MiB. Für `run-job` gibt es keine 5-s-Grenze.
 5. **Abbrechen:** Der Knopf „Abbrechen“ in der Statuszeile (er gilt dem gezeigten, jüngsten Job) oder `job.cancel(id)` setzt das Merkmal, das `job-ctx.cancelled()` liefert. Ist der Job nach **2 s** nicht zurück, beendet das Programm seine Instanz hart. Ergebnis: `cancelled`.
 6. **Ergebnis:** `on-job(id, outcome)` kommt in der Hauptinstanz, in der Reihenfolge, in der die Jobs enden, mit den Diensten des aktiven Tabs; es ist ein schreibender Aufruf (Grenzen wie ein Befehl). Ein `commit` darin wird ein **eigener** Rückgängig-Schritt. `done(bytes)`: das Ergebnis; `failed(text)`: `run-job` gab einen Fehler; `cancelled`; `crashed(text)`: Falle, Speicher voll („Speicher voll“) oder harter Abbruch – **kein Ausfall** des Plug-ins, es läuft weiter; `stale`: siehe 7.
 7. **Veraltet:** Mit `watch = section` bzw. `document` merkt sich das Programm beim Start den [Stand](#kennung-und-stand-des-dokuments). Unmittelbar vor `on-job` (nicht beim Ende des Jobs) prüft es: Ist das Dokument des Jobs nicht das aktive Tab, oder ist der Zähler `section` bzw. `model` weitergelaufen, wird aus `done` ein `stale`, und das Programm schreibt nichts. Ein Wechsel weg und zurück vor der Zustellung macht nichts veraltet. Mit `watch = none` kommt immer `done`. Rechne bei `stale` neu, wenn es passt (`beispiel-flaeche` startet höchstens dreimal neu und meldet dann „Ergebnis veraltet“).
 8. **Offener langer Schritt:** `on-job` wartet, solange das Plug-in einen [langen Schritt](#lange-schritte) offen hat.
 9. **Ende des Plug-ins** (Ausfall, Neu starten, Abschalten, Entfernen, Update, Programmende): alle Jobs enden hart; für sie kommt kein `on-job` mehr.
 10. **Speicher:** Job-Instanzen zählen zum selben `memory-mb` wie die Hauptinstanz. Reicht das Budget schon beim Anlegen nicht, endet der Job mit `crashed` („Speicher voll“).
+    **Achtung:** Hauptinstanz und Jobs teilen sich ein Konto. Bemiss `memory-mb` mit den Jobs im Blick (bis zu 4 laufen gleichzeitig, jeder mit eigenem Speicher samt Eingabe): Belegen die Jobs das Budget, und die Hauptinstanz braucht dann mehr, als übrig ist, ist das für die Hauptinstanz ein **Ausfall** (wie jeder Speicherüberlauf dort), nicht nur ein `crashed` eines Jobs.
 
 ## Knoten im Modellbrowser
 
@@ -697,6 +698,7 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | Eigener Datenordner (`data` und `cache` zusammen, samt Zwischendateien) | `data-mb`, Standard 1024 MB, höchstens 16384 MB; darüber `data-full` |
 | `folder.list` | 10 000 Einträge |
 | Jobs je Plug-in | 4 gleichzeitig, weitere in einer Schlange bis 16; darüber `too-many-jobs` |
+| Eingaben aller wartenden und laufenden Jobs eines Plug-ins | 256 MiB zusammen; darüber `too-many-jobs` |
 | Eingabe (`job.start`) und Ergebnis (`run-job`) eines Jobs | je 64 MiB |
 | Abbruch eines Jobs | Merkmal sofort (`job-ctx.cancelled`), harter Abbruch nach 2 s |
 | Datei-Griffe | 1024 je Instanz |
@@ -733,7 +735,7 @@ Neue Fehler aus 0.5 kommen als feste Kennungen (nicht übersetzt), damit das Plu
 | Kennung | Wann |
 | --- | --- |
 | `not-in-job` | eine Job-Instanz ruft eine Schnittstelle, die ein Job nicht hat (`ui`, `document`, `canvas`, `model`, `net`, `folder`, `clipboard`, `settings`, `rights`, `job.start`) |
-| `too-many-jobs` | `job.start`, wenn 4 Jobs laufen und 16 warten |
+| `too-many-jobs` | `job.start`, wenn 4 Jobs laufen und 16 warten oder die Eingaben aller wartenden und laufenden Jobs zusammen 256 MiB überschritten |
 | `no-document` | `job.start` mit `watch` ungleich `none`, ohne offenes Dokument |
 | `transaction-open` | `document.begin` oder `begin-long`, während schon ein Schritt offen ist |
 | `data-full` | `data.write` oder `data.append` über `data-mb` |

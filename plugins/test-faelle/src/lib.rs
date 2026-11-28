@@ -55,7 +55,7 @@
 //! mit `watch document` – ihr `on-job` schreibt bei `done` das Ergebnis als Abschnitt in einem
 //! Schritt „Fertig: <n>“ (`begin("job-fertig", n)`; scheitert das, „job <id> schreiben <fehler>“).
 //! 13 `anhaengen` (hängt „halb“ an `cache/job.bin` an und wartet ohne `finish` auf den Abbruch),
-//! 14 `anhaengen-endlos` (dasselbe, fragt `cancelled` aber nie ab).
+//! 14 `anhaengen-endlos` (dasselbe, fragt `cancelled` aber nie ab), 15 `echo` mit 64 MiB Eingabe.
 //! Gestartet meldet „job-gestartet <id>“, ein Fehler beim Start kommt als Fehler des Befehls.
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
@@ -511,6 +511,7 @@ fn job_starten(fall: u64) -> Result<(), String> {
         12 => ("echo", b"7".to_vec(), Watch::Document),
         13 => ("anhaengen", Vec::new(), Watch::None),
         14 => ("anhaengen-endlos", Vec::new(), Watch::None),
+        15 => ("echo", vec![0u8; 64 << 20], Watch::None),
         _ => return Err(format!("unbekannter job {fall}")),
     };
     let id = job::start(
