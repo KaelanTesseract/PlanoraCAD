@@ -109,7 +109,7 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
-const BEFEHLE: [&str; 85] = [
+const BEFEHLE: [&str; 86] = [
     "endlos",
     "speicher",
     "panik",
@@ -195,6 +195,7 @@ const BEFEHLE: [&str; 85] = [
     "lang-setzen-b",
     "lang-ende",
     "lang-weg",
+    "stand",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -938,6 +939,15 @@ impl Faelle {
                     Level::Info,
                     &format!("{n}: write {schreiben} | append {anhaengen} | read {lesen}"),
                 );
+                Ok(())
+            }
+            "stand" => {
+                // Meldet Kennung und Stand des aktiven Dokuments (`document.state`).
+                let text = match document::state() {
+                    Some(s) => format!("stand {} {} {}", s.doc, s.section, s.model),
+                    None => "stand keins".to_string(),
+                };
+                ui::message(Level::Info, &text);
                 Ok(())
             }
             "uhr" => {

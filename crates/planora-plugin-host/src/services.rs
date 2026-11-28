@@ -32,6 +32,16 @@ pub const MAX_TREE_BYTES: usize = 16 << 20;
 /// Längster relativer Pfad im freigegebenen Ordner (Bytes).
 pub const MAX_PATH: usize = 1 << 10;
 
+/// Kennung und Stand des aktiven Dokuments (`document.state`). Die Zahlen gelten nur in dieser
+/// Sitzung: `doc` kennzeichnet das Dokument (den Tab), `section` zählt die Änderungen am Abschnitt
+/// des Plug-ins, `model` die Änderungen am Dokument überhaupt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DocState {
+    pub doc: u64,
+    pub section: u64,
+    pub model: u64,
+}
+
 /// Was das Programm den Plug-ins bereitstellt. Jeder Aufruf nennt die Kennung des Plug-ins.
 ///
 /// Dokument: `document_begin` merkt sich den aktiven Tab; `set`/`remove` ändern nur innerhalb der
@@ -51,6 +61,11 @@ pub trait HostServices: Send {
     /// Der Abschnitt des Plug-ins im aktiven Dokument (in einer Transaktion mit deren Änderungen);
     /// `None` ohne Dokument, ohne Abschnitt oder bei einem beschädigten Abschnitt.
     fn document_get(&mut self, plugin: &str) -> Option<Section>;
+    /// Kennung und Stand des aktiven Dokuments für dieses Plug-in; `None` ohne Dokument. Muss zum
+    /// Zeitpunkt des Aufrufs stimmen, auch nach einem `commit` im selben Aufruf.
+    fn document_state(&mut self, _plugin: &str) -> Option<DocState> {
+        None
+    }
     /// Beginnt eine Transaktion im aktiven Tab. `label_key` ist der Schlüssel des Plug-ins,
     /// `label` der fertige Name des Rückgängig-Schritts (beim Aufruf übersetzt; ohne Übersetzung
     /// „{Name}: {Schlüssel}“, bei leerem Schlüssel der Name des Plug-ins). Fehler ohne offenes

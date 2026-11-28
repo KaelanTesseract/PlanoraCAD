@@ -231,6 +231,10 @@ pub trait HostCalls: Send {
     fn document_get(&mut self) -> Option<Section> {
         None
     }
+    /// `document.state`: Kennung und Stand des aktiven Dokuments.
+    fn document_state(&mut self) -> Option<DocState> {
+        None
+    }
     /// `document.begin`; `text` ist die Übersetzung von `label_key` in der Sprache des Plug-ins
     /// (`None`, wenn seine Sprachdateien den Schlüssel nicht kennen), mit den Argumenten eingesetzt.
     /// `long` (`document.begin-long`): Der Schritt bleibt über das Ende des Aufrufs offen.
@@ -951,7 +955,7 @@ impl document::Host for State {
     }
 
     fn state(&mut self) -> Option<DocState> {
-        None
+        self.dienst(|h| h.document_state())
     }
 }
 

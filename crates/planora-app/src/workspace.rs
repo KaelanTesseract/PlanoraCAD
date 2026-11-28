@@ -171,6 +171,13 @@ pub struct DocTab {
     /// Plug-ins, deren Abschnitt beim Öffnen ein älteres Schema hatte, während sie nicht liefen:
     /// Umstellung ausstehend ([`crate::plugin_document::sync`] holt sie nach).
     pub(crate) plugin_pending: BTreeSet<String>,
+    /// Zählt jede Änderung am Dokument dieses Tabs in dieser Sitzung (Eintrag in den Verlauf,
+    /// Rückgängig, Wiederholen, Neusetzen und Ersetzen des Stands) für `document.state`. Ein
+    /// Wechsel des Tabs ändert nichts.
+    pub model_rev: u64,
+    /// Zählt je Plug-in die Änderungen an dessen Abschnitt (nur wenn er sich dabei wirklich
+    /// ändert, auch bei eigenen Commits) für `document.state`.
+    pub section_revs: std::collections::HashMap<String, u64>,
 }
 
 impl DocTab {
@@ -214,7 +221,28 @@ impl DocTab {
             plugin_undone: BTreeSet::new(),
             history_jumped: false,
             plugin_pending: BTreeSet::new(),
+            model_rev: 0,
+            section_revs: std::collections::HashMap::new(),
         }
+    }
+
+    /// Zählt eine Änderung des Dokuments: `model_rev` immer, `section_revs` für jedes Plug-in, dessen
+    /// Abschnitt jetzt anders ist als in `before`. Liefert diese Plug-ins. Die einzige Stelle, an
+    /// der die Zähler wachsen; aufgerufen nach jedem Eintrag in den Verlauf, nach Rückgängig und
+    /// Wiederholen und nach dem Ersetzen des Stands.
+    fn count_change(&mut self, before: &PluginSections) -> Vec<String> {
+        self.model_rev += 1;
+        let now = self.state.document.plugin_sections();
+        let changed: Vec<String> = before
+            .keys()
+            .chain(now.keys())
+            .filter(|id| before.get(*id) != now.get(*id))
+            .cloned()
+            .collect();
+        for id in &changed {
+            *self.section_revs.entry(id.clone()).or_insert(0) += 1;
+        }
+        changed
     }
 
     /// Gibt dem Tab die Schriftliste und setzt, wenn fällig, seine Texte neu (Spec G4). Am Ende
@@ -267,6 +295,8 @@ impl DocTab {
         let snapshot = self.state.snapshot();
         let bytes = snapshot_bytes(&snapshot);
         self.history.replace_current(snapshot, bytes);
+        // Die Texte sind neu gesetzt: eine Änderung des Dokuments, nicht der Abschnitte.
+        self.model_rev += 1;
         crate::diag::info("Texts reshaped with the fonts of this computer");
         true
     }
@@ -393,7 +423,9 @@ impl DocTab {
         let label = name(self);
         crate::diag::step(&crate::diag::in_english(|| name(self)));
         let bytes = step_bytes(self.history.current(), &after);
+        let before = self.history.current().plugin_sections.clone();
         self.history.record(after, bytes, label);
+        self.count_change(&before);
     }
 
     /// Warum ein Plug-in das Dokument dieses Tabs gerade nicht ändern darf (`None`: es darf):
@@ -438,7 +470,9 @@ impl DocTab {
         }
         crate::diag::step(&label);
         let bytes = step_bytes(self.history.current(), &after);
+        let before = self.history.current().plugin_sections.clone();
         self.history.record(after, bytes, label);
+        self.count_change(&before);
         Ok(())
     }
 
@@ -488,6 +522,7 @@ impl DocTab {
         self.tracker.reset(self.state.document.edit_count());
         self.state.undo_label_hint = None;
         let after = self.state.snapshot();
+        let before = self.history.current().plugin_sections.clone();
         if base {
             let bytes = snapshot_bytes(&after);
             self.history.replace_current(after, bytes);
@@ -499,18 +534,14 @@ impl DocTab {
             let bytes = step_bytes(self.history.current(), &after);
             self.history.record(after, bytes, label);
         }
+        self.count_change(&before);
         Ok(())
     }
 
     /// Merkt die Plug-ins, deren Abschnitt sich zwischen `before` und dem jetzigen Stand
     /// unterscheidet (nach Rückgängig oder Wiederholen).
     fn note_plugin_changes(&mut self, before: &PluginSections) {
-        let now = self.state.document.plugin_sections();
-        let ids = before.keys().chain(now.keys());
-        let changed: Vec<String> = ids
-            .filter(|id| before.get(*id) != now.get(*id))
-            .cloned()
-            .collect();
+        let changed = self.count_change(before);
         self.plugin_undone.extend(changed);
     }
 
@@ -892,9 +923,11 @@ impl DocTab {
     pub fn replace_state(&mut self, state: AppState) {
         // Die gemerkten Werte des Werkzeugs „Text“ gehören zum Programmlauf, nicht zum Stand.
         let memory = self.state.text_memory_share().clone();
+        let before = self.state.document.plugin_sections().clone();
         self.state = state;
         self.state.share_text_memory(&memory);
         (self.history, self.tracker) = fresh_history(&self.state);
+        self.count_change(&before);
         self.reshape_due = true;
         self.close_dialogs();
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.

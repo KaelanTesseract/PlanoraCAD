@@ -37,8 +37,8 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::runtime::{
     CommandContext, DocumentEvent, Profile, Section, SketchInfo, ToolEnd,
 };
-use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
-use std::collections::{BTreeMap, BTreeSet};
+use planora_plugin_host::{DocState, EntryState, HostServices, PluginEntry, PluginHost};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Die Abschnitte eines Dokuments (Kennung → Abschnitt).
@@ -52,6 +52,10 @@ struct Active {
     pending: BTreeSet<String>,
     /// Warum sich der Tab gerade nicht ändern lässt (alte Version, offene Skizze, …).
     blocked: Option<String>,
+    /// Zähler des Tabs für `document.state` ([`DocTab::model_rev`](crate::workspace::DocTab)).
+    model_rev: u64,
+    /// Zähler der Abschnitte je Plug-in (`DocTab::section_revs`).
+    section_revs: HashMap<String, u64>,
 }
 
 /// Eine offene Transaktion eines Plug-ins.
@@ -302,6 +306,16 @@ impl HostServices for DocServices {
         active.sections.get(plugin).and_then(|s| as_section(s))
     }
 
+    fn document_state(&mut self, plugin: &str) -> Option<DocState> {
+        let b = lock(&self.shared);
+        let active = b.active.as_ref()?;
+        Some(DocState {
+            doc: active.tab,
+            section: active.section_revs.get(plugin).copied().unwrap_or(0),
+            model: active.model_rev,
+        })
+    }
+
     fn document_begin(
         &mut self,
         plugin: &str,
@@ -368,12 +382,20 @@ impl HostServices for DocServices {
         let Some(section) = open.change else {
             return Ok(());
         };
+        // Der Stand gilt sofort, auch bevor der Arbeitsbereich den Schritt anlegt
+        // ([`apply_commits`]); der Tab zählt dort gleich (nur bei geändertem Abschnitt), und das
+        // nächste `publish` übernimmt dann seine Zähler.
+        let changed = active.sections.get(plugin).map(|s| &**s) != section.as_ref();
         match &section {
             Some(s) => active
                 .sections
                 .insert(plugin.to_string(), Arc::new(s.clone())),
             None => active.sections.remove(plugin),
         };
+        if changed {
+            active.model_rev += 1;
+            *active.section_revs.entry(plugin.to_string()).or_insert(0) += 1;
+        }
         b.done.push(Commit {
             tab: open.tab,
             plugin: plugin.to_string(),
@@ -485,6 +507,8 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
         sections: tab.state.document.plugin_sections().clone(),
         pending: tab.plugin_pending.clone(),
         blocked: tab.plugin_block(),
+        model_rev: tab.model_rev,
+        section_revs: tab.section_revs.clone(),
     };
     ws.plugins.document.canvas.set_active_tab(tab.id);
     let wanted = crate::plugin_model::wanted(&ws.plugins.host);

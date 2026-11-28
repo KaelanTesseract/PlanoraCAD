@@ -18,7 +18,7 @@ use planora_feature::{PluginSection, SectionData};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
 use planora_plugin_host::runtime::Section;
-use planora_plugin_host::{EntryState, HostServices};
+use planora_plugin_host::{DocState, EntryState, HostServices};
 use planora_project::config::Config;
 use planora_project::docstore::{DocStore, LockMode};
 use planora_project::library::{Library, NodePath};
@@ -1113,4 +1113,96 @@ fn plugin_failure_drops_long_step() {
     ws.plugins.host.set_enabled(FAELLE, false);
     assert_eq!(plugin_sicht(&mut ws), None);
     assert_eq!(schritte(&ws), 0);
+}
+
+/// Kennung und Stand des aktiven Tabs für `FAELLE`, wie das Plug-in sie sieht.
+fn stand(ws: &mut Workspace) -> Option<DocState> {
+    ws.plugins.document.services().document_state(FAELLE)
+}
+
+#[test]
+fn state_counts_section_and_model() {
+    use planora_math::DVec3;
+    let (mut ws, ctx, _root) = arbeitsbereich("stand", None);
+    let doc = ws.active_tab().id;
+    let base = stand(&mut ws).unwrap();
+    assert_eq!(base.doc, doc);
+    // Commit des Plug-ins: Abschnitt und Dokument +1; im selben Aufruf (vor dem Schritt im
+    // Arbeitsbereich) schon sichtbar.
+    let mut services = ws.plugins.document.services();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt", false)
+        .unwrap();
+    services
+        .document_set(
+            FAELLE,
+            Section {
+                schema: 1,
+                bytes: b"a".to_vec(),
+            },
+        )
+        .unwrap();
+    services.document_commit(FAELLE).unwrap();
+    let s1 = services.document_state(FAELLE).unwrap();
+    assert_eq!((s1.section, s1.model), (base.section + 1, base.model + 1));
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(stand(&mut ws), Some(s1), "der Tab zählt gleich");
+    // Ein Commit ohne Änderung zählt nicht.
+    plugin_document::run_command(&mut ws, FAELLE, "leer-commit");
+    assert_eq!(stand(&mut ws), Some(s1));
+    // Körper anlegen: nur das Dokument zählt.
+    ws.active_tab_mut()
+        .state
+        .create_box(DVec3::splat(10.0))
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    plugin_document::publish(&mut ws);
+    let s2 = stand(&mut ws).unwrap();
+    assert_eq!((s2.section, s2.model), (s1.section, s1.model + 1));
+    // Rückgängig des Körpers: nur das Dokument; Rückgängig des Commits: auch der Abschnitt.
+    ws.active_tab_mut().undo().unwrap();
+    plugin_document::publish(&mut ws);
+    let s3 = stand(&mut ws).unwrap();
+    assert_eq!((s3.section, s3.model), (s2.section, s2.model + 1));
+    ws.active_tab_mut().undo().unwrap();
+    plugin_document::publish(&mut ws);
+    let s4 = stand(&mut ws).unwrap();
+    assert_eq!((s4.section, s4.model), (s3.section + 1, s3.model + 1));
+    ws.active_tab_mut().redo().unwrap();
+    plugin_document::publish(&mut ws);
+    let s5 = stand(&mut ws).unwrap();
+    assert_eq!((s5.section, s5.model), (s4.section + 1, s4.model + 1));
+    // Das Plug-in meldet denselben Stand.
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "stand");
+    let seen = meldungen(&mut ws, &ctx);
+    let want = format!("stand {} {} {}", s5.doc, s5.section, s5.model);
+    assert!(seen.iter().any(|m| m.contains(&want)), "{want}: {seen:?}");
+}
+
+#[test]
+fn state_differs_per_tab_and_survives_switch() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("stand-tabs", None);
+    zwei_tabs(&mut ws);
+    ws.activate(0);
+    let a = stand(&mut ws).unwrap();
+    ws.activate(1);
+    let b = stand(&mut ws).unwrap();
+    assert_ne!(a.doc, b.doc);
+    assert_eq!(a.doc, ws.tabs[0].id);
+    assert_eq!(b.doc, ws.tabs[1].id);
+    // Hin und zurück ändert nichts.
+    ws.activate(0);
+    assert_eq!(stand(&mut ws), Some(a));
+    ws.activate(1);
+    assert_eq!(stand(&mut ws), Some(b));
+}
+
+#[test]
+fn no_document_no_state() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("stand-leer", None);
+    // Ohne bereitgelegten Tab (noch kein `publish`) gibt es keinen Stand.
+    let mut services = planora_app::plugin_document::PluginDocument::default().services();
+    assert_eq!(services.document_state(FAELLE), None);
+    let _ = &mut ws;
 }

@@ -29,7 +29,7 @@ pub mod settings;
 pub mod stuecke;
 pub mod texts;
 
-pub use services::HostServices;
+pub use services::{DocState, HostServices};
 
 use canvas::{CanvasCall, CanvasMode, CanvasStats};
 use command_places::{CommandPlace, resolve_places};
@@ -1223,6 +1223,18 @@ impl HostCalls for Recorder {
         self.with_services(|plugin, s| Ok(s.document_get(plugin)))
             .ok()
             .flatten()
+    }
+
+    fn document_state(&mut self) -> Option<runtime::DocState> {
+        // Lesend: auch in lesenden Aufrufen erlaubt.
+        self.with_services(|plugin, s| Ok(s.document_state(plugin)))
+            .ok()
+            .flatten()
+            .map(|d| runtime::DocState {
+                doc: d.doc,
+                section: d.section,
+                model: d.model,
+            })
     }
 
     fn document_begin(
