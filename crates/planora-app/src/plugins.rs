@@ -633,8 +633,9 @@ impl Plugins {
                 .retain(|(p, g, _, _)| p != plugin || *g >= generation);
             self.file_requests
                 .retain(|r| r.plugin != plugin || r.generation >= generation);
-            // Griffe und ein Ordner „Nur diesmal“ gehörten der alten Instanz.
-            self.document.files.forget_instance(plugin);
+            // Griffe und ein Ordner „Nur diesmal“ gehörten der alten Instanz; offene Anhänge
+            // nur, wenn sie einer älteren Generation gehören (die neue kann schon angehängt haben).
+            self.document.files.forget_older(plugin, generation);
             // Die Antworten der alten Instanz auf `tooltip` gelten nicht mehr.
             self.document.canvas.forget_plugin_tooltips(plugin);
         }

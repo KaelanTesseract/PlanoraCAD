@@ -672,3 +672,64 @@ fn folder_chunks_need_write_grant() {
     assert_eq!(std::fs::read(daten.join("neu.txt")).unwrap(), b"stueck");
     assert_eq!(namen(&daten), ["a.txt", "neu.txt"]);
 }
+
+/// Eine neue Instanz hängt im Ordner an, bevor ihr erstes Ereignis (Datei-Dialog, Nachfrage,
+/// Netz) das Programm erreicht: das späte Aufräumen der alten Instanz darf ihren Anhang nicht
+/// verwerfen (sonst fehlte dem Ziel nach `finish` der erste Teil).
+#[test]
+fn late_generation_event_keeps_live_append() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-generation");
+    let daten = root.join("daten");
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    ws.plugins.restart(FAELLE);
+    warten(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    hat(&befehl(&mut ws, &ctx, "ordner-teil-1"), "teil ok");
+    // Das erste Ereignis der neuen Instanz kommt erst jetzt an.
+    hat(
+        &waehlen(&mut ws, &ctx, "datei", None),
+        "ergebnis: cancelled",
+    );
+    hat(&befehl(&mut ws, &ctx, "ordner-teil-2"), "teile fertig");
+    assert_eq!(
+        std::fs::read(daten.join("teil.txt")).unwrap(),
+        b"teil1 teil2"
+    );
+    assert_eq!(namen(&daten), ["teil.txt"]);
+}
+
+/// Anhänge gehören einer Generation: ein spätes `forget_older` derselben lässt sie stehen, eine
+/// neuere Instanz (`chunk_instance`) oder das Ende der Instanz verwirft sie.
+#[test]
+fn appends_belong_to_their_generation() {
+    use planora_app::plugin_files::FilesShared;
+    let root = common::temp_root("planora-plugfiles-generation");
+    std::fs::create_dir_all(&root).unwrap();
+    let ziel = root.join("z.txt");
+    std::fs::write(&ziel, "alt").unwrap();
+    let f = FilesShared::default();
+    let h = f.register("p", ziel.clone(), FileMode::Save);
+    f.chunk_instance("p", 5);
+    f.append("p", h, b"a").unwrap();
+    // Das erste Ereignis derselben Instanz kommt spät: nichts wird verworfen.
+    f.forget_older("p", 5);
+    let h = f.register("p", ziel.clone(), FileMode::Save);
+    f.chunk_instance("p", 5);
+    f.append("p", h, b"b").unwrap();
+    f.finish("p", h).unwrap();
+    assert_eq!(std::fs::read(&ziel).unwrap(), b"ab");
+    // Eine neuere Instanz verwirft den Anhang der alten.
+    f.chunk_instance("p", 5);
+    f.append("p", h, b"x").unwrap();
+    f.chunk_instance("p", 6);
+    assert_eq!(f.finish("p", h), Err("not-appending".to_string()));
+    // Ebenso ein spätes `forget_older` mit neuerer Generation und das Ende der Instanz.
+    f.append("p", h, b"y").unwrap();
+    f.forget_older("p", 7);
+    let h = f.register("p", ziel.clone(), FileMode::Save);
+    f.chunk_instance("p", 7);
+    f.append("p", h, b"z").unwrap();
+    f.forget_instance("p");
+    assert_eq!(std::fs::read(&ziel).unwrap(), b"ab");
+    assert_eq!(namen(&root), ["z.txt"]);
+}

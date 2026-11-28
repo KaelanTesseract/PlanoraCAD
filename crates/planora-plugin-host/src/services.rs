@@ -99,6 +99,11 @@ pub trait HostServices: Send {
     }
     /// Verwirft die Zwischendatei des Griffs.
     fn files_abort(&mut self, _plugin: &str, _handle: u64) {}
+    /// Vor jedem `append`/`finish`/`abort` (Datei und Ordner): die rufende Instanz von `plugin`
+    /// hat die Generation `generation` (wächst mit jedem Start). Das Programm ordnet seine offenen
+    /// Anhänge so der Instanz zu: Anhänge einer älteren Generation verwirft es, die der laufenden
+    /// nie (auch nicht, wenn ein Ereignis der neuen Instanz erst später ankommt).
+    fn chunk_instance(&mut self, _plugin: &str, _generation: u64) {}
 
     /// Listet einen Unterordner des freigegebenen Ordners. Der Host prüft den Pfad vor (relativ,
     /// ohne `..`, ohne Windows-Gerätenamen, siehe `check_rel_path`); das Programm muss den Pfad

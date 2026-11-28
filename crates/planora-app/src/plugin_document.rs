@@ -396,6 +396,10 @@ impl HostServices for DocServices {
     fn folder_abort(&mut self, plugin: &str, rel: &str) {
         self.files.folder_abort(plugin, rel);
     }
+
+    fn chunk_instance(&mut self, plugin: &str, generation: u64) {
+        self.files.chunk_instance(plugin, generation);
+    }
 }
 
 /// Legt den aktiven Tab für die Dienste bereit (vor jedem Aufruf der Plug-ins und nach jedem

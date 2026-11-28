@@ -1305,19 +1305,19 @@ impl HostCalls for Recorder {
         self.writable()?;
         self.own_handle(handle)?;
         check_size(bytes.len())?;
-        self.with_services(|plugin, s| s.files_append(plugin, handle, bytes))
+        self.with_chunk_services(|plugin, s| s.files_append(plugin, handle, bytes))
     }
 
     fn files_finish(&mut self, handle: u64) -> Result<(), String> {
         self.writable()?;
         self.own_handle(handle)?;
-        self.with_services(|plugin, s| s.files_finish(plugin, handle))
+        self.with_chunk_services(|plugin, s| s.files_finish(plugin, handle))
     }
 
     fn files_abort(&mut self, handle: u64) {
         // Verwerfen ist auch in Lese-Aufrufen erlaubt (es ändert kein Ziel).
         if self.own_handle(handle).is_ok() {
-            let _ = self.with_services(|plugin, s| {
+            let _ = self.with_chunk_services(|plugin, s| {
                 s.files_abort(plugin, handle);
                 Ok(())
             });
@@ -1373,20 +1373,20 @@ impl HostCalls for Recorder {
         check_file_path(rel)?;
         lock(&self.0).require(Right::FsFolder)?;
         check_size(bytes.len())?;
-        self.with_services(|plugin, s| s.folder_append(plugin, rel, bytes))
+        self.with_chunk_services(|plugin, s| s.folder_append(plugin, rel, bytes))
     }
 
     fn folder_finish(&mut self, rel: &str) -> Result<(), String> {
         self.writable()?;
         check_file_path(rel)?;
         lock(&self.0).require(Right::FsFolder)?;
-        self.with_services(|plugin, s| s.folder_finish(plugin, rel))
+        self.with_chunk_services(|plugin, s| s.folder_finish(plugin, rel))
     }
 
     fn folder_abort(&mut self, rel: &str) {
         // Ohne Recht gibt es keinen Anhang; verwerfen auch in Lese-Aufrufen.
         if check_file_path(rel).is_ok() && lock(&self.0).require(Right::FsFolder).is_ok() {
-            let _ = self.with_services(|plugin, s| {
+            let _ = self.with_chunk_services(|plugin, s| {
                 s.folder_abort(plugin, rel);
                 Ok(())
             });
@@ -1446,6 +1446,20 @@ impl Recorder {
         let services = services.ok_or_else(unavailable)?;
         let mut s = lock(&services);
         f(&plugin, &mut **s)
+    }
+
+    /// Wie [`Self::with_services`] für `append`/`finish`/`abort` (auch im Ordner): meldet dem
+    /// Programm vorher die Instanz ([`HostServices::chunk_instance`]), damit seine offenen
+    /// Anhänge zur laufenden Instanz gehören und nur die älterer Instanzen verworfen werden.
+    fn with_chunk_services<T>(
+        &self,
+        f: impl FnOnce(&str, &mut dyn HostServices) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let generation = lock(&self.0).generation;
+        self.with_services(|plugin, s| {
+            s.chunk_instance(plugin, generation);
+            f(plugin, s)
+        })
     }
 
     /// Fehler, wenn der laufende Aufruf nur lesen darf.

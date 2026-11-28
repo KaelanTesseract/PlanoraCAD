@@ -65,8 +65,31 @@ struct State {
     /// Griffe je Plug-in in der Reihenfolge der Vergabe.
     handles: BTreeMap<String, VecDeque<Chosen>>,
     folders: BTreeMap<String, FolderGrant>,
-    /// Offene Zwischendateien aus `append` je Plug-in (seiner laufenden Instanz).
+    /// Offene Zwischendateien aus `append` je Plug-in. Während eines Aufrufs ist der Eintrag
+    /// herausgenommen (die Dateiarbeit läuft ohne Sperre, siehe [`FilesShared::anhaenge`]).
     anhaenge: BTreeMap<String, Anhaenge>,
+    /// Die Generation der Instanz, der die offenen Anhänge gehören (aus `chunk_instance`).
+    generationen: BTreeMap<String, u64>,
+    /// Zählt je Plug-in, wie oft seine Anhänge verworfen wurden: ein während eines Aufrufs
+    /// herausgenommener Eintrag kommt danach nur zurück, wenn sich der Zähler nicht geändert hat.
+    epochen: BTreeMap<String, u64>,
+}
+
+impl State {
+    /// Vergisst die Griffe und einen nur für diese Instanz gewählten Ordner.
+    fn forget_handles(&mut self, plugin: &str) {
+        self.handles.remove(plugin);
+        if self.folders.get(plugin).is_some_and(|f| !f.saved) {
+            self.folders.remove(plugin);
+        }
+    }
+
+    /// Nimmt die offenen Anhänge von `plugin` heraus (zum Verwerfen außerhalb der Sperre).
+    fn take_anhaenge(&mut self, plugin: &str) -> Option<Anhaenge> {
+        *self.epochen.entry(plugin.to_string()).or_default() += 1;
+        self.generationen.remove(plugin);
+        self.anhaenge.remove(plugin)
+    }
 }
 
 /// Der gemeinsame Stand von Programm und Diensten (Griffe, Ordner).
@@ -95,13 +118,52 @@ impl FilesShared {
     /// Vergisst die Griffe und einen nur für diese Instanz gewählten Ordner und löscht ihre offenen
     /// Zwischendateien aus `append` (die Instanz ist fort; die Ziele bleiben unverändert).
     pub fn forget_instance(&self, plugin: &str) {
-        let mut s = self.lock();
-        if let Some(mut a) = s.anhaenge.remove(plugin) {
+        let verworfen = {
+            let mut s = self.lock();
+            s.forget_handles(plugin);
+            s.take_anhaenge(plugin)
+        };
+        // Löschen außerhalb der Sperre.
+        if let Some(mut a) = verworfen {
             a.abort_all();
         }
-        s.handles.remove(plugin);
-        if s.folders.get(plugin).is_some_and(|f| !f.saved) {
-            s.folders.remove(plugin);
+    }
+
+    /// Wie [`Self::forget_instance`], wenn das erste Ereignis der Instanz `generation` ankommt
+    /// (es kann später kommen als ihre ersten Aufrufe): Anhänge verwirft es nur, wenn sie einer
+    /// älteren Generation gehören – die der laufenden Instanz bleiben.
+    pub fn forget_older(&self, plugin: &str, generation: u64) {
+        let verworfen = {
+            let mut s = self.lock();
+            s.forget_handles(plugin);
+            let alt = s.generationen.get(plugin).is_some_and(|g| *g < generation);
+            if alt { s.take_anhaenge(plugin) } else { None }
+        };
+        if let Some(mut a) = verworfen {
+            a.abort_all();
+        }
+    }
+
+    /// Vor jedem `append`/`finish`/`abort`: die rufende Instanz hat die Generation `generation`.
+    /// Gehören die offenen Anhänge einer älteren, werden sie verworfen.
+    pub fn chunk_instance(&self, plugin: &str, generation: u64) {
+        let verworfen = {
+            let mut s = self.lock();
+            match s.generationen.get(plugin).copied() {
+                Some(g) if g >= generation => None,
+                Some(_) => {
+                    let a = s.take_anhaenge(plugin);
+                    s.generationen.insert(plugin.to_string(), generation);
+                    a
+                }
+                None => {
+                    s.generationen.insert(plugin.to_string(), generation);
+                    None
+                }
+            }
+        };
+        if let Some(mut a) = verworfen {
+            a.abort_all();
         }
     }
 
@@ -170,9 +232,30 @@ impl FilesShared {
         Ok(c.path)
     }
 
-    /// Ein Aufruf auf die offenen Anhänge von `plugin`.
+    /// Ein Aufruf auf die offenen Anhänge von `plugin`. Die Dateiarbeit (bis 64 MiB schreiben,
+    /// `sync_all`, umbenennen) läuft ohne die Sperre: der Eintrag wird herausgenommen und danach
+    /// zurückgelegt – außer er wurde inzwischen verworfen (dann wird auch er verworfen).
     fn anhaenge<T>(&self, plugin: &str, f: impl FnOnce(&mut Anhaenge) -> T) -> T {
-        f(self.lock().anhaenge.entry(plugin.to_string()).or_default())
+        let (mut a, epoche) = {
+            let mut s = self.lock();
+            let a = s.anhaenge.remove(plugin).unwrap_or_default();
+            (a, s.epochen.get(plugin).copied().unwrap_or(0))
+        };
+        let r = f(&mut a);
+        let uebrig = {
+            let mut s = self.lock();
+            if s.epochen.get(plugin).copied().unwrap_or(0) == epoche
+                && !s.anhaenge.contains_key(plugin)
+            {
+                s.anhaenge.insert(plugin.to_string(), a);
+                None
+            } else {
+                Some(a)
+            }
+        };
+        // Verworfen während des Aufrufs: `Drop` löscht die Zwischendateien (außerhalb der Sperre).
+        drop(uebrig);
+        r
     }
 
     /// `files.append`: an die Zwischendatei neben der gewählten Datei (nur „Speichern“).

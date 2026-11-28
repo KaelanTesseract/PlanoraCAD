@@ -33,7 +33,8 @@
 //! schreiben; `stueck-lesen` liest den zuletzt gewählten Griff in 1-MiB-Stücken und meldet
 //! „gelesen <Bytes> <FNV-1a-64>“; `stueck-rand` liest über das Ende hinaus; `stueck-schreiben-<n>`
 //! schreibt n MiB in Stücken und dann `finish`; `stueck-halb` hängt zweimal an, ohne `finish`;
-//! `stueck-fertig` ruft nur `finish`; `ordner-stuecke` probiert alle fünf Aufrufe im Ordner.
+//! `stueck-fertig` ruft nur `finish`; `ordner-stuecke` probiert alle fünf Aufrufe im Ordner;
+//! `ordner-teil-1` hängt „teil1 “ an `teil.txt` an, `ordner-teil-2` „teil2“ und schließt ab.
 //!
 //! Umgebung (Vertrag 0.4): `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
 //! `on-environment` „umgebung <design> <einheit> <dezimalzeichen> <sprache>“ (`light`/`dark`,
@@ -101,7 +102,7 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
-const BEFEHLE: [&str; 67] = [
+const BEFEHLE: [&str; 69] = [
     "endlos",
     "speicher",
     "panik",
@@ -169,6 +170,8 @@ const BEFEHLE: [&str; 67] = [
     "stueck-halb",
     "stueck-fertig",
     "ordner-stuecke",
+    "ordner-teil-1",
+    "ordner-teil-2",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -830,6 +833,17 @@ impl Faelle {
                         "ordner-stuecke: size {groesse} | read {lesen} | append {anhaengen} | finish {fertig}"
                     ),
                 );
+                Ok(())
+            }
+            "ordner-teil-1" => {
+                folder::append("teil.txt", b"teil1 ")?;
+                ui::message(Level::Info, "teil ok");
+                Ok(())
+            }
+            "ordner-teil-2" => {
+                folder::append("teil.txt", b"teil2")?;
+                folder::finish("teil.txt")?;
+                ui::message(Level::Info, "teile fertig");
                 Ok(())
             }
             "uhr" => {
