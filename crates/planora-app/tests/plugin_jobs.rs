@@ -354,3 +354,95 @@ fn only_done_turns_stale() {
         assert_eq!(job_outcome(&j, Some(s(9, 9, 9))), o);
     }
 }
+
+/// Ein Bild wie in eframe (`logic`, dann `ui`, mit laufender Uhr). Gibt zurück, wie lange die App
+/// bis zum nächsten Bild ohne Eingabe warten will, und was das Bild an Text zeichnete.
+fn bild_wie_eframe(r: &mut Rig, uhr: Instant) -> (Duration, Shot) {
+    use eframe::App as _;
+    let mut f = eframe::Frame::_new_kittest();
+    let mut raw = common::plugin_rig::raw(Vec::new());
+    raw.time = Some(uhr.elapsed().as_secs_f64());
+    let app = &mut r.app;
+    let out = r.ctx.run_ui(raw, |ui| {
+        app.logic(ui.ctx(), &mut f);
+        app.ui(ui, &mut f);
+    });
+    let d = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    let shot = common::plugin_rig::texts(&out);
+    out.drop_without_applying_deltas();
+    (d, shot)
+}
+
+/// Handtest Etappe 5 („Raster füllen“ in `beispiel-flaeche`): Ohne Eingabe zeichnet eframe nur,
+/// wenn die App ein Bild verlangt. Ein Job, der im Hintergrund endet, muss ohne Mausbewegung
+/// zugestellt **und gezeichnet** werden: Nach dem Bild, in dem `poll` das Ende abholt und
+/// `deliver_jobs` das Ergebnis zustellt (beides erst nach Zeichenfläche und Statuszeile), muss
+/// noch ein Bild folgen.
+#[test]
+fn finished_job_is_drawn_without_input() {
+    let mut r = common::plugin_rig::rig_pakete(
+        "jobs-ohne-eingabe",
+        &["beispiel-flaeche"],
+        None,
+        Config::default(),
+    );
+    let flaeche = planora_app::canvas::registry::intern("planora.beispiel-flaeche", "flaeche-a");
+    planora_app::plugin_canvas::switch_area(
+        r.ws_mut(),
+        planora_app::drawing_state::WorkArea::Plugin(flaeche),
+    );
+    let uhr = Instant::now();
+    // Die Bilder des Aufbaus abklingen lassen (Leerlauf: die App wartet nur auf die Autosicherung).
+    let ruhig = |d: Duration| d >= Duration::from_secs(1);
+    let start = Instant::now();
+    loop {
+        let (d, _) = bild_wie_eframe(&mut r, uhr);
+        if ruhig(d) {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "kommt nicht zur Ruhe"
+        );
+        std::thread::sleep(d.min(Duration::from_millis(50)));
+    }
+    plugin_document::run_command(r.ws_mut(), "planora.beispiel-flaeche", "raster-a");
+    // Wie die Ereignisschleife: ein Bild nach dem Start (der Klick im Menü), danach nur, wenn
+    // die App eins verlangt hat.
+    let mut bilder_danach = None;
+    let mut letztes;
+    let start = Instant::now();
+    loop {
+        let vorher = schritte(&r);
+        let (d, shot) = bild_wie_eframe(&mut r, uhr);
+        letztes = shot.0;
+        if schritte(&r) > vorher {
+            bilder_danach = Some(0);
+        } else if let Some(n) = &mut bilder_danach {
+            *n += 1;
+        }
+        if ruhig(d) {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "Bilder enden nicht"
+        );
+        std::thread::sleep(d.min(Duration::from_millis(50)));
+    }
+    assert_eq!(
+        label(&r).as_deref(),
+        Some("Raster füllen: 400 Rechtecke"),
+        "ohne Eingabe nicht zugestellt (wartend: {})",
+        r.ws().plugins.waiting_jobs()
+    );
+    assert!(
+        bilder_danach.is_some_and(|n| n >= 1),
+        "nach der Zustellung kam ohne Eingabe kein Bild mehr"
+    );
+    assert!(r.ws().plugins.status.shown_progress().is_none());
+    assert!(
+        !letztes.iter().any(|(t, _)| t == "Abbrechen"),
+        "das letzte Bild zeigt noch den Balken: {letztes:?}"
+    );
+}

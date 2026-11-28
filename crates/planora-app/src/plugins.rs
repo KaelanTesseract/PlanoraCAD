@@ -228,6 +228,10 @@ pub struct Plugins {
     /// Fertige Jobs in der Reihenfolge ihres Endes, noch nicht an `on-job` zugestellt
     /// ([`deliver_jobs`]; zurückgestellt, solange ihr Plug-in einen langen Schritt offen hat).
     finished_jobs: VecDeque<FinishedJob>,
+    /// Seit dem letzten Bild kam Fortschritt oder das Ende eines Jobs (der Balken in der
+    /// Statuszeile änderte sich). Die Statuszeile ist dann schon gezeichnet ([`show`] läuft nach
+    /// den Feldern): ohne neues Bild bliebe der alte Balken bis zur nächsten Eingabe stehen.
+    jobs_moved: bool,
 }
 
 impl Default for Plugins {
@@ -440,6 +444,7 @@ impl Plugins {
             file_requests: VecDeque::new(),
             folder_ask: FolderAsk::default(),
             finished_jobs: VecDeque::new(),
+            jobs_moved: false,
         };
         let services = plugins.document.services();
         plugins.host.set_services(Box::new(services));
@@ -643,10 +648,15 @@ impl Plugins {
                 label,
                 fraction,
                 queued,
-            } => self
-                .status
-                .job_progress(&plugin, id, label, fraction, queued),
-            HostEvent::JobEnded { plugin, id } => self.status.job_ended(&plugin, id),
+            } => {
+                self.status
+                    .job_progress(&plugin, id, label, fraction, queued);
+                self.jobs_moved = true;
+            }
+            HostEvent::JobEnded { plugin, id } => {
+                self.status.job_ended(&plugin, id);
+                self.jobs_moved = true;
+            }
         }
         false
     }
@@ -1717,6 +1727,8 @@ impl Plugins {
             Some(BannerAction::CloseUpdates) => self.notice = false,
             None => {}
         }
+        // Ein geänderter Balken (Fortschritt, Ende) zeigt sich erst im nächsten Bild.
+        acted |= std::mem::take(&mut self.jobs_moved);
         // Antworten und Ergebnisse erreichen das Plug-in erst beim nächsten `poll`.
         if acted {
             ctx.request_repaint();
@@ -1858,8 +1870,14 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         ws.try_persist_config();
     }
     // Fertige Jobs gleich nach `poll` (in `frame`) zustellen; zurückgestellte bald erneut.
+    let waiting = ws.plugins.waiting_jobs();
     if deliver_jobs(ws) {
         ctx.request_repaint_after(Duration::from_millis(100));
+    }
+    // Ein zugestelltes Ergebnis ändert Dokument und Verlauf nach der Zeichenfläche: erst das
+    // nächste Bild zeigt es (sonst erst nach der nächsten Eingabe, Handtest Etappe 5).
+    if ws.plugins.waiting_jobs() < waiting {
+        ctx.request_repaint();
     }
     model_pick_after(ws);
     crate::plugin_settings::show(ctx, ws);
