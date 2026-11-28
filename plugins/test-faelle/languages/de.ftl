@@ -107,3 +107,4 @@ einstellung-gitter = Gitterweite
 einstellung-name = Name
 ablage-schreiben-befehl = Ablage schreiben
 ablage-riesig-befehl = Riesige Ablage
+schritt-zug = Rechteck { $n } verschieben

@@ -286,12 +286,12 @@ fn commit_after_tab_switch_fails() {
     let mut services = ws.plugins.document.services();
     ws.activate(0);
     services
-        .document_begin(FAELLE, "schritt", "Schritt")
+        .document_begin(FAELLE, "schritt", "Schritt", false)
         .unwrap();
     // Eine zweite Transaktion desselben Plug-ins: Fehler statt Überschreiben.
     assert!(
         services
-            .document_begin(FAELLE, "schritt", "Schritt")
+            .document_begin(FAELLE, "schritt", "Schritt", false)
             .is_err()
     );
     let neu = Section {
@@ -309,7 +309,7 @@ fn commit_after_tab_switch_fails() {
     assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"eins".to_vec())));
     // Ein geschlossener Tab: ebenso.
     services
-        .document_begin(FAELLE, "schritt", "Schritt")
+        .document_begin(FAELLE, "schritt", "Schritt", false)
         .unwrap();
     services.document_set(FAELLE, neu).unwrap();
     ws.close_tab(0);
@@ -452,7 +452,7 @@ fn newer_schema_read_only() {
     assert_eq!(ws.active_tab().history().undo_len(), 0);
     let mut services = ws.plugins.document.services();
     services
-        .document_begin(FAELLE, "schritt", "Schritt")
+        .document_begin(FAELLE, "schritt", "Schritt", false)
         .unwrap();
     let e = services
         .document_set(
@@ -525,7 +525,7 @@ fn oeffnen_ohne_plugin(ws: &mut Workspace, doc: &NodePath) {
     plugin_document::publish(ws);
     assert_eq!(services.document_get(FAELLE), None);
     services
-        .document_begin(FAELLE, "schritt", "Schritt")
+        .document_begin(FAELLE, "schritt", "Schritt", false)
         .unwrap();
     let e = services
         .document_set(
@@ -865,4 +865,252 @@ fn orte_von(root: &Path) -> Places {
         user: root.join("benutzer"),
         cache: root.join("cache"),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plug-ins Etappe 5, Task 7: Schritt-Text mit Werten und langer Schritt (Lü40).
+
+/// Die Zahl der Rückgängig-Schritte im aktiven Tab.
+fn schritte(ws: &Workspace) -> usize {
+    ws.active_tab().history().undo_len()
+}
+
+/// Der Abschnitt, wie ihn das Plug-in über `document.get` sieht (mit offenen Änderungen).
+fn plugin_sicht(ws: &mut Workspace) -> Option<Vec<u8>> {
+    plugin_document::publish(ws);
+    ws.plugins
+        .document
+        .services()
+        .document_get(FAELLE)
+        .map(|s| s.bytes)
+}
+
+/// Strg+Z bzw. Strg+Y wie über Taste, Menü oder Verlaufsknopf.
+fn verlauf(ws: &mut Workspace, undo: bool) {
+    let a = if undo {
+        planora_app::keymap::Action::Undo
+    } else {
+        planora_app::keymap::Action::Redo
+    };
+    planora_app::commands::run_action(ws, a);
+}
+
+fn abbruch_gemeldet(ws: &mut Workspace, ctx: &egui::Context) {
+    let seen = meldungen(ws, ctx);
+    assert!(
+        seen.iter().any(|m| m.contains("dokument abbruch")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn label_has_arguments() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("schritt-text", None);
+    plugin_document::run_command(&mut ws, FAELLE, "schritt-wert");
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Rechteck 3 verschieben")
+    );
+}
+
+#[test]
+fn long_step_spans_calls_and_is_one_undo_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang", None);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    // Zwischen den Aufrufen: das Dokument ist unverändert, das Plug-in sieht seinen Stand.
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(schritte(&ws), 0);
+    assert_eq!(plugin_sicht(&mut ws), Some(b"a".to_vec()));
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-b");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(schritte(&ws), 1, "genau ein Schritt");
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Rechteck 1 verschieben")
+    );
+    // Danach ist kein Schritt mehr offen: `lang-setzen-a` scheitert, nichts ändert sich.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(schritte(&ws), 1);
+    // `rollback` verwirft einen langen Schritt ohne Spur.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-weg");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(plugin_sicht(&mut ws), Some(b"b".to_vec()));
+    assert_eq!(schritte(&ws), 1);
+}
+
+#[test]
+fn undo_cancels_long_step_without_trace() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-rueck", None);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    assert_eq!(schritte(&ws), 1);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert_eq!(plugin_sicht(&mut ws), Some(b"a".to_vec()));
+    // Strg+Z bricht den offenen Schritt ab und nimmt zusätzlich nichts zurück (wie Fusion).
+    verlauf(&mut ws, true);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(plugin_sicht(&mut ws), Some(b"b".to_vec()));
+    assert_eq!(
+        schritte(&ws),
+        1,
+        "nichts zurückgenommen, kein neuer Schritt"
+    );
+    assert_eq!(ws.active_tab().history().redo_len(), 0);
+    abbruch_gemeldet(&mut ws, &ctx);
+    // Das Plug-in hat keinen Schritt mehr offen: `lang-ende` ändert nichts.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    // Ohne offenen Schritt nimmt Strg+Z wieder zurück.
+    verlauf(&mut ws, true);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    meldungen(&mut ws, &ctx);
+    // Wiederholen bricht ebenso nur ab.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    verlauf(&mut ws, false);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(ws.active_tab().history().redo_len(), 1);
+    abbruch_gemeldet(&mut ws, &ctx);
+}
+
+#[test]
+fn tab_switch_and_sketch_cancel_long_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-tab", None);
+    meldungen(&mut ws, &ctx);
+    // Tab-Wechsel.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    ws.new_tab();
+    ws.activate(1);
+    abbruch_gemeldet(&mut ws, &ctx);
+    ws.activate(0);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(schritte(&ws), 0);
+    // Tab schließen.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    ws.close_tab(0);
+    abbruch_gemeldet(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(schritte(&ws), 0);
+    // Skizze öffnen.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    let s = &mut ws.active_tab_mut().state;
+    let id = s
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_app::state::StandardPlane::XY,
+        ))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    abbruch_gemeldet(&mut ws, &ctx);
+    ws.active_tab_mut().state.close_sketch();
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_ne!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Rechteck 1 verschieben")
+    );
+}
+
+#[test]
+fn begin_while_long_open_fails() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-doppelt", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    let seen = meldungen(&mut ws, &ctx);
+    assert!(
+        seen.iter().any(|m| m.contains("transaction-open")),
+        "{seen:?}"
+    );
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    let seen = meldungen(&mut ws, &ctx);
+    assert!(
+        seen.iter().any(|m| m.contains("transaction-open")),
+        "{seen:?}"
+    );
+    assert_eq!(schritte(&ws), 0);
+    // Der lange Schritt ist noch offen und geht zu Ende.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"a".to_vec())));
+    assert_eq!(schritte(&ws), 1);
+}
+
+#[test]
+fn save_with_open_long_step_saves_committed_state() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-speichern", None);
+    let mut st = ProjectsUi::default();
+    let p = create_project(&mut ws, &mut st, "P").unwrap();
+    let doc = ws.save_as(&p, "Teil", "").unwrap();
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    ws.save_active("mit offenem Schritt", None).unwrap();
+    meldungen(&mut ws, &ctx);
+    let dir = ws.library.as_ref().unwrap().document_dir(&doc).unwrap();
+    let (info, _) = planora_project::docstore::peek(&dir).unwrap();
+    let newest = info.versions.iter().map(|v| v.number).max().unwrap();
+    let snap = planora_project::docstore::read_version(&dir, newest).unwrap();
+    match &snap.plugin_sections.get(FAELLE).unwrap().data {
+        SectionData::Loaded { bytes, .. } => assert_eq!(bytes.to_vec(), b"b".to_vec()),
+        SectionData::Damaged { .. } => panic!("beschädigt"),
+    }
+    // Der Schritt bleibt offen und geht danach zu Ende.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"a".to_vec())));
+}
+
+#[test]
+fn plugin_failure_drops_long_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-ausfall", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert_eq!(plugin_sicht(&mut ws), Some(b"a".to_vec()));
+    plugin_document::run_command(&mut ws, FAELLE, "panik");
+    assert_ne!(state(&ws), EntryState::Running);
+    // Der Schritt ist im Programm verworfen: kein offener Stand, kein Schritt.
+    assert_eq!(plugin_sicht(&mut ws), None);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(schritte(&ws), 0);
+    let mut services = ws.plugins.document.services();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt", false)
+        .unwrap();
+    services.document_rollback(FAELLE);
+    // Neu gestartet hat die neue Instanz keinen offenen Schritt.
+    ws.plugins.host.restart(FAELLE);
+    warten(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(schritte(&ws), 0);
+    // Abschalten mit offenem Schritt verwirft ihn ebenso.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert_eq!(plugin_sicht(&mut ws), Some(b"a".to_vec()));
+    ws.plugins.host.set_enabled(FAELLE, false);
+    assert_eq!(plugin_sicht(&mut ws), None);
+    assert_eq!(schritte(&ws), 0);
 }

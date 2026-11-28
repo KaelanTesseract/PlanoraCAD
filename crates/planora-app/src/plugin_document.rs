@@ -60,6 +60,9 @@ struct Open {
     label: String,
     /// `None`: noch nichts geändert; `Some(None)`: entfernen; `Some(Some(s))`: setzen.
     change: Option<Option<PluginSection>>,
+    /// Ein langer Schritt (`begin-long`): offen über das Ende des Aufrufs hinaus, bis `commit`,
+    /// `rollback` oder [`cancel_long_steps`](PluginDocument::cancel_long_steps).
+    long: bool,
 }
 
 /// Ein übernommenes `commit`, das der Arbeitsbereich als Schritt anlegt.
@@ -98,6 +101,8 @@ pub(crate) fn with_model<T>(
 pub struct PluginDocument {
     shared: Arc<Mutex<Bridge>>,
     events: Vec<DocumentEvent>,
+    /// Plug-ins, deren langer Schritt verworfen wurde: `step-cancelled` in [`sync`].
+    cancelled: Vec<String>,
     seen_tab: Option<u64>,
     /// Zwischenspeicher der Baumknoten je (Tab, Plug-in) ([`crate::plugin_tree`]).
     pub tree: crate::plugin_tree::PluginTree,
@@ -130,6 +135,61 @@ impl PluginDocument {
     /// [`sync`].
     pub fn queue(&mut self, e: DocumentEvent) {
         self.events.push(e);
+    }
+
+    /// Verwirft die offenen langen Schritte (`begin-long`) im Tab `tab` (`None`: in allen Tabs)
+    /// und liefert die betroffenen Plug-ins. Ihre Änderungen lagen noch nicht im Dokument; es
+    /// bleibt kein Schritt zurück. Dem Host sagt es [`cancel_long_steps`] (die freie Funktion).
+    pub fn cancel_long_steps(&mut self, tab: Option<u64>) -> Vec<String> {
+        let mut b = lock(&self.shared);
+        let ids: Vec<String> = b
+            .open
+            .iter()
+            .filter(|(_, o)| o.long && tab.is_none_or(|t| o.tab == t))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            b.open.remove(id);
+        }
+        ids
+    }
+
+    /// Die Tabs der offenen langen Schritte.
+    fn long_step_tabs(&self) -> Vec<u64> {
+        lock(&self.shared)
+            .open
+            .values()
+            .filter(|o| o.long)
+            .map(|o| o.tab)
+            .collect()
+    }
+}
+
+/// Verwirft die offenen langen Schritte im Tab `tab` (`None`: in allen) wie in Fusion, wo ein
+/// offener Befehl abbricht: bei Rückgängig, Wiederholen, Tab-Wechsel, Tab schließen, Skizze
+/// öffnen und Dokument neu laden. Der Host vergisst den Schritt sofort; die Plug-ins bekommen
+/// `on-document(step-cancelled)` im nächsten [`sync`]. `true`, wenn einer verworfen wurde.
+pub fn cancel_long_steps(ws: &mut Workspace, tab: Option<u64>) -> bool {
+    let ids = ws.plugins.document.cancel_long_steps(tab);
+    for id in &ids {
+        ws.plugins.host.long_step_cancelled(id);
+    }
+    let any = !ids.is_empty();
+    ws.plugins.document.cancelled.extend(ids);
+    any
+}
+
+/// Verwirft lange Schritte, deren Tab nicht mehr der aktive ist (gewechselt, geschlossen, auch
+/// über Öffnen oder ein neues Tab) oder in dem eine Skizze offen ist. Läuft vor jedem Aufruf der
+/// Plug-ins ([`publish`]) und in jedem Bild ([`sync`]): kein Plug-in schreibt so in einen Tab,
+/// den der Nutzer verlassen hat.
+fn cancel_stale_long_steps(ws: &mut Workspace) {
+    let active = ws.active_tab();
+    let (active, sketch) = (active.id, active.in_sketch());
+    for tab in ws.plugins.document.long_step_tabs() {
+        if tab != active || sketch {
+            cancel_long_steps(ws, Some(tab));
+        }
     }
 }
 
@@ -247,10 +307,11 @@ impl HostServices for DocServices {
         plugin: &str,
         _label_key: &str,
         label: &str,
+        long: bool,
     ) -> Result<(), String> {
         let mut b = lock(&self.shared);
         if b.open.contains_key(plugin) {
-            return Err(tr!("plugin-transaction-open"));
+            return Err(planora_plugin_host::TRANSACTION_OPEN.to_string());
         }
         let Some(active) = &b.active else {
             return Err(tr!("plugin-doc-none"));
@@ -265,6 +326,7 @@ impl HostServices for DocServices {
                 tab,
                 label: label.to_string(),
                 change: None,
+                long,
             },
         );
         Ok(())
@@ -404,8 +466,10 @@ impl HostServices for DocServices {
 
 /// Legt den aktiven Tab für die Dienste bereit (vor jedem Aufruf der Plug-ins und nach jedem
 /// Wechsel des Tabs). Offene Transaktionen bleiben; ihr `commit` scheitert, wenn ihr Tab nicht
-/// mehr der aktive ist.
+/// mehr der aktive ist. Lange Schritte eines verlassenen Tabs oder bei offener Skizze verwirft es
+/// vorher ([`cancel_long_steps`]).
 pub fn publish(ws: &mut Workspace) {
+    cancel_stale_long_steps(ws);
     let tab = ws.active_tab().id;
     publish_tab(ws, tab);
 }
@@ -501,7 +565,8 @@ fn running(host: &PluginHost) -> Vec<String> {
 /// Ein Durchgang je Bild (vor und nach [`crate::plugins::Plugins::frame`]): Schritte anlegen,
 /// ausstehende Umstellungen nachholen, den aktiven Tab bereitlegen, Ereignisse zustellen
 /// (`opened`/`closed` und `switched` an alle laufenden Plug-ins, `changed-by-undo` an das
-/// betroffene, wenn es läuft; vorher endet ein laufendes Werkzeug der Zeichenfläche nach
+/// betroffene, wenn es läuft; `step-cancelled` an Plug-ins, deren langer Schritt verworfen
+/// wurde ([`cancel_long_steps`]); vorher endet ein laufendes Werkzeug der Zeichenfläche nach
 /// Rückgängig oder Tab-Wechsel mit `tool-ended(cancelled)`), die Baumknoten des aktiven Tabs
 /// auffrischen und einen Wunsch „Daten entfernen …“ zur Rückfrage machen.
 pub fn sync(ws: &mut Workspace) {
@@ -538,6 +603,14 @@ pub fn sync(ws: &mut Workspace) {
             for id in &ids {
                 ws.plugins.host.deliver_document_event(id, e);
             }
+        }
+    }
+    // Verworfene lange Schritte nach Öffnen, Schließen und Wechsel, die sie ausgelöst haben.
+    for id in std::mem::take(&mut ws.plugins.document.cancelled) {
+        if is_running(&ws.plugins.host, &id) {
+            ws.plugins
+                .host
+                .deliver_document_event(&id, DocumentEvent::StepCancelled);
         }
     }
     let mut undone = Vec::new();

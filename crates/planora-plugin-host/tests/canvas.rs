@@ -63,6 +63,7 @@ impl HostServices for Dienste {
         plugin: &str,
         label_key: &str,
         _label: &str,
+        _long: bool,
     ) -> Result<(), String> {
         self.doc(plugin, &format!("begin:{label_key}"));
         Ok(())

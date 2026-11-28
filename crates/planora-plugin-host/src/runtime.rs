@@ -232,8 +232,14 @@ pub trait HostCalls: Send {
         None
     }
     /// `document.begin`; `text` ist die Übersetzung von `label_key` in der Sprache des Plug-ins
-    /// (`None`, wenn seine Sprachdateien den Schlüssel nicht kennen).
-    fn document_begin(&mut self, _label_key: &str, _text: Option<String>) -> Result<(), String> {
+    /// (`None`, wenn seine Sprachdateien den Schlüssel nicht kennen), mit den Argumenten eingesetzt.
+    /// `long` (`document.begin-long`): Der Schritt bleibt über das Ende des Aufrufs offen.
+    fn document_begin(
+        &mut self,
+        _label_key: &str,
+        _text: Option<String>,
+        _long: bool,
+    ) -> Result<(), String> {
         Err(unavailable())
     }
     /// `document.set`.
@@ -895,20 +901,32 @@ impl clipboard::Host for State {
     }
 }
 
+impl State {
+    /// `document.begin`/`begin-long`: Der Text des Schritts wird mit den Argumenten übersetzt wie
+    /// bei `i18n.text`, solange das Plug-in läuft; kennen die Sprachdateien den Schlüssel nicht,
+    /// gilt die Regel des Hosts (Name des Plug-ins und Schlüssel).
+    fn begin_step(
+        &mut self,
+        label_key: String,
+        args: Vec<(String, String)>,
+        long: bool,
+    ) -> Result<(), String> {
+        let text = if label_key.is_empty() {
+            None
+        } else {
+            self.texts.lookup(&self.language, &label_key, &args)
+        };
+        self.dienst(|h| h.document_begin(&label_key, text, long))
+    }
+}
+
 impl document::Host for State {
     fn get(&mut self) -> Option<Section> {
         self.dienst(|h| h.document_get())
     }
 
-    // Die Argumente (`args`) kommen mit Task 7; bis dahin wie in 0.4.
-    fn begin(&mut self, label_key: String, _args: Vec<(String, String)>) -> Result<(), String> {
-        // Der Text des Schritts wird jetzt übersetzt, solange das Plug-in läuft.
-        let text = if label_key.is_empty() {
-            None
-        } else {
-            self.texts.lookup(&self.language, &label_key, &[])
-        };
-        self.dienst(|h| h.document_begin(&label_key, text))
+    fn begin(&mut self, label_key: String, args: Vec<(String, String)>) -> Result<(), String> {
+        self.begin_step(label_key, args, false)
     }
 
     fn set(&mut self, s: Section) -> Result<(), String> {
@@ -927,13 +945,9 @@ impl document::Host for State {
         self.dienst(|h| h.document_rollback());
     }
 
-    // Neu in 0.5, noch ohne Umsetzung (Platzhalter bis zu den späteren Tasks).
-    fn begin_long(
-        &mut self,
-        _label_key: String,
-        _args: Vec<(String, String)>,
-    ) -> Result<(), String> {
-        Err(unavailable())
+    // Ein langer Schritt bleibt über das Ende des Aufrufs hinaus offen (0.5).
+    fn begin_long(&mut self, label_key: String, args: Vec<(String, String)>) -> Result<(), String> {
+        self.begin_step(label_key, args, true)
     }
 
     fn state(&mut self) -> Option<DocState> {
@@ -1486,23 +1500,23 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     }
     {
         let mut i = linker.instance(&name("document"))?;
-        // Die Argumente (0.5) liest das Programm noch nicht (kommt mit Task 7): sie bleiben im
-        // Speicher des Plug-ins, ohne kopiert zu werden.
+        // Schlüssel und Argumente des Schritt-Texts: geprüft vor dem Kopieren (wie `i18n.text`).
         i.func_wrap(
             "begin",
             |mut s: StoreContextMut<'_, State>,
-             (label_key, _args): (WasmStr, WasmList<(WasmStr, WasmStr)>)| {
-                let r = raw::text(&mut s, &label_key, MAX_COMMAND_STRING, &zu_lang)
-                    .and_then(|k| document::Host::begin(s.data_mut(), k, Vec::new()));
+             (label_key, args): (WasmStr, WasmList<(WasmStr, WasmStr)>)| {
+                let r = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)
+                    .and_then(|(k, a)| document::Host::begin(s.data_mut(), k, a));
                 Ok((r,))
             },
         )?;
-        // Noch ohne Umsetzung (Platzhalter): nichts wird gelesen.
         i.func_wrap(
             "begin-long",
-            |_s: StoreContextMut<'_, State>,
-             (_label_key, _args): (WasmStr, WasmList<(WasmStr, WasmStr)>)| {
-                Ok((Err::<(), String>(unavailable()),))
+            |mut s: StoreContextMut<'_, State>,
+             (label_key, args): (WasmStr, WasmList<(WasmStr, WasmStr)>)| {
+                let r = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)
+                    .and_then(|(k, a)| document::Host::begin_long(s.data_mut(), k, a));
+                Ok((r,))
             },
         )?;
         i.func_wrap(

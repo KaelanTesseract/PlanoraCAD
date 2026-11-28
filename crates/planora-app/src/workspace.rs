@@ -554,7 +554,7 @@ impl DocTab {
 
     /// Ist eine Skizze offen? Dann wirken Rückgängig und Wiederholen nur auf ihren Verlauf
     /// (R10), der Dokumentverlauf ruht.
-    fn in_sketch(&self) -> bool {
+    pub(crate) fn in_sketch(&self) -> bool {
         self.state.sketch_session.is_some()
     }
 
@@ -1628,6 +1628,8 @@ impl Workspace {
             Ok(mut state) => {
                 state.dark = self.tabs[i].state.dark;
                 state.rebuild_scene();
+                // Neu geladen: ein offener langer Schritt gehört zum alten Stand.
+                crate::plugin_document::cancel_long_steps(self, Some(tab));
                 let t = &mut self.tabs[i];
                 t.replace_state(state);
                 t.based_on = a.based_on.or(t.based_on);
@@ -1792,8 +1794,11 @@ impl Workspace {
             &mut snapshot,
             &mut notes,
         );
-        let tab = &mut self.tabs[target];
         let mut state = AppState::from_snapshot(snapshot)?;
+        // Neu geladen: ein offener langer Schritt gehört zum alten Stand.
+        let id = self.tabs[target].id;
+        crate::plugin_document::cancel_long_steps(self, Some(id));
+        let tab = &mut self.tabs[target];
         state.dark = tab.state.dark;
         state.rebuild_scene();
         tab.replace_state(state);

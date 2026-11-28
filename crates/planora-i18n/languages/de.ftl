@@ -3999,7 +3999,6 @@ plugin-ask-folder-hint = Erst einen Ordner wählen.
 plugin-folder-granted = Ordner: { $path }
 plugin-folder-access-write = lesen und schreiben
 plugin-folder-access-read = nur lesen
-plugin-transaction-open = Es ist schon eine Transaktion offen.
 plugin-transaction-not-open = Keine Transaktion offen (zuerst document.begin).
 plugin-file-bad-handle = Unbekannter Datei-Griff.
 plugin-file-dialog-busy = Es ist schon ein Datei-Dialog offen.

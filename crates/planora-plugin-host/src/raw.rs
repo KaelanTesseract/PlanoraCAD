@@ -608,6 +608,39 @@ pub fn lift_status<S: AsContextMut>(
     })
 }
 
+/// Hebt Schlüssel und Argumente eines Schritt-Texts (`document.begin`/`begin-long`): der
+/// Schlüssel höchstens [`MAX_COMMAND_STRING`] Bytes, die Argumente (Namen und Werte) zusammen mit
+/// dem Schlüssel höchstens `max` Bytes (wie `i18n.text`) – gezählt vor dem Kopieren.
+pub fn lift_label<S: AsContextMut>(
+    store: &mut S,
+    key: &WasmStr,
+    args: &WasmList<(WasmStr, WasmStr)>,
+    max: usize,
+) -> Result<(String, Vec<(String, String)>), String> {
+    let too_long = || {
+        tr!(
+            "plugin-command-string-too-long",
+            max = MAX_COMMAND_STRING.to_string()
+        )
+    };
+    let too_large = || {
+        tr!(
+            "plugin-data-too-large",
+            max = (max >> 20).max(1).to_string()
+        )
+    };
+    let mut budget = Budget::new(max);
+    let key = text_in(store, key, MAX_COMMAND_STRING, &too_long, &mut budget)?;
+    let mut list = reserve::<(String, String)>(&mut budget, args.len())?;
+    for i in 0..args.len() {
+        let (name, value) = element(store, args, i)?;
+        let name = text_in(store, &name, max, &too_large, &mut budget)?;
+        let value = text_in(store, &value, max, &too_large, &mut budget)?;
+        list.push((name, value));
+    }
+    Ok((key, list))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Ergebnisse der Exporte.
 

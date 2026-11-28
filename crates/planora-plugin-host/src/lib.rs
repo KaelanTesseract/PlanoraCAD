@@ -72,6 +72,18 @@ pub(crate) const MAX_DIALOG_STRING: usize = 1 << 10;
 pub(crate) const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
 pub(crate) const MAX_COMMAND_STRING: usize = 256;
+/// Fehlertext von `document.begin`/`begin-long`, wenn schon ein Schritt offen ist (feste Kennung).
+pub const TRANSACTION_OPEN: &str = "transaction-open";
+
+/// Die offene Transaktion einer Instanz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Transaction {
+    /// Hat `set`/`remove` schon etwas geändert?
+    changed: bool,
+    /// Ein langer Schritt (`begin-long`): bleibt über das Ende des Aufrufs offen.
+    long: bool,
+}
+
 /// Höchstzahl der Einträge eines Kontextmenüs der Zeichenfläche (Vertrag 0.4, `context-menu`).
 pub const MAX_MENU_ITEMS: usize = 64;
 /// Höchste Tiefe eines Kontextmenüs: Ebenen `0..MAX_MENU_DEPTH` (Menü, Untermenü, Untermenü).
@@ -738,8 +750,8 @@ struct Mailbox {
     services: Option<Services>,
     /// Rechte, die die Dienste umsetzen (`fs-folder`, `model-read`; vor jedem Aufruf erneuert).
     offered: BTreeSet<Right>,
-    /// Die offene Transaktion: `Some(geändert)`; höchstens eine je Instanz.
-    transaction: Option<bool>,
+    /// Die offene Transaktion; höchstens eine je Instanz.
+    transaction: Option<Transaction>,
     /// Der offene Datei-Dialog (Kennung der Anfrage); höchstens einer je Instanz.
     file_open: Option<u64>,
     /// Griffe aus dem Datei-Dialog, die dieser Instanz gehören, in der Reihenfolge der Vergabe
@@ -1213,10 +1225,15 @@ impl HostCalls for Recorder {
             .flatten()
     }
 
-    fn document_begin(&mut self, label_key: &str, text: Option<String>) -> Result<(), String> {
+    fn document_begin(
+        &mut self,
+        label_key: &str,
+        text: Option<String>,
+        long: bool,
+    ) -> Result<(), String> {
         self.writable()?;
         if lock(&self.0).transaction.is_some() {
-            return Err(tr!("plugin-transaction-open"));
+            return Err(TRANSACTION_OPEN.to_string());
         }
         if label_key.len() > MAX_COMMAND_STRING {
             return Err(tr!(
@@ -1232,8 +1249,11 @@ impl HostCalls for Recorder {
                 None => format!("{name}: {label_key}"),
             }
         };
-        self.with_services(|plugin, s| s.document_begin(plugin, label_key, &label))?;
-        lock(&self.0).transaction = Some(false);
+        self.with_services(|plugin, s| s.document_begin(plugin, label_key, &label, long))?;
+        lock(&self.0).transaction = Some(Transaction {
+            changed: false,
+            long,
+        });
         Ok(())
     }
 
@@ -1242,7 +1262,7 @@ impl HostCalls for Recorder {
         self.in_transaction()?;
         check_size(section.bytes.len())?;
         self.with_services(|plugin, s| s.document_set(plugin, section))?;
-        lock(&self.0).transaction = Some(true);
+        self.mark_changed();
         Ok(())
     }
 
@@ -1250,7 +1270,7 @@ impl HostCalls for Recorder {
         self.writable()?;
         self.in_transaction()?;
         self.with_services(|plugin, s| s.document_remove(plugin))?;
-        lock(&self.0).transaction = Some(true);
+        self.mark_changed();
         Ok(())
     }
 
@@ -1258,7 +1278,7 @@ impl HostCalls for Recorder {
         self.writable()?;
         self.in_transaction()?;
         // Die Transaktion endet in jedem Fall; ein gescheitertes `commit` hat nichts geändert.
-        let changed = lock(&self.0).transaction.take() == Some(true);
+        let changed = lock(&self.0).transaction.take().is_some_and(|t| t.changed);
         self.with_services(|plugin, s| {
             if changed {
                 s.document_commit(plugin)
@@ -1560,6 +1580,13 @@ impl Recorder {
             return Err(tr!("plugin-call-read-only"));
         }
         Ok(())
+    }
+
+    /// Die offene Transaktion hat jetzt eine Änderung.
+    fn mark_changed(&self) {
+        if let Some(t) = lock(&self.0).transaction.as_mut() {
+            t.changed = true;
+        }
     }
 
     /// Fehler, wenn keine Transaktion offen ist.
@@ -2837,6 +2864,7 @@ impl PluginHost {
     /// Beendet die Instanz (falls eine läuft) und vergisst ihr Postfach; ein noch ladender Start
     /// wird beim Abholen verworfen (seine Generation stimmt dann nicht mehr).
     fn stop_instance(&mut self, i: usize) {
+        self.end_long_step(i);
         self.retract(i);
         let slot = &mut self.slots[i];
         if let Some(mut inst) = slot.instance.take() {
@@ -2910,6 +2938,8 @@ impl PluginHost {
             }
         };
         lock(&mailbox).settings = settings.clone();
+        // Ein altes Postfach (ohne `stop_instance`) nimmt seinen langen Schritt mit.
+        self.end_long_step(i);
         let slot = &mut self.slots[i];
         slot.generation = generation;
         slot.overloaded = 0;
@@ -3087,13 +3117,20 @@ impl PluginHost {
             mb.user_call = user;
         }
         let result = f(inst);
+        // Ein Ausfall beendet die Instanz: dann endet auch ein langer Schritt.
+        let failed = matches!(&result, Err(e) if !matches!(e, PluginError::Plugin(_)));
         if let Some(mb) = &mailbox {
             let (plugin, open) = {
                 let mut mb = lock(mb);
                 mb.services = None;
                 mb.read_only = false;
                 mb.user_call = false;
-                (mb.plugin.clone(), mb.transaction.take().is_some())
+                // Ein langer Schritt (`begin-long`) bleibt über das Ende des Aufrufs offen.
+                let ends = mb.transaction.is_some_and(|t| !t.long || failed);
+                if ends {
+                    mb.transaction = None;
+                }
+                (mb.plugin.clone(), ends)
             };
             if let (true, Some(s)) = (open, &self.services) {
                 lock(s).document_rollback(&plugin);
@@ -3131,6 +3168,45 @@ impl PluginHost {
         });
     }
 
+    /// Die Instanz von Eintrag `i` endet (Ausfall, Neustart, Abschalten, Entfernen, Update): Ein
+    /// offener langer Schritt wird im Programm verworfen (`rollback`). Die alte Instanz bekommt
+    /// nichts mehr (kein `step-cancelled`).
+    fn end_long_step(&mut self, i: usize) {
+        let Some(mb) = &self.slots[i].mailbox else {
+            return;
+        };
+        let (plugin, open) = {
+            let mut mb = lock(mb);
+            (mb.plugin.clone(), mb.transaction.take().is_some())
+        };
+        if let (true, Some(s)) = (open, &self.services) {
+            lock(s).document_rollback(&plugin);
+        }
+    }
+
+    /// Das Programm hat den offenen langen Schritt von `id` verworfen (Rückgängig, Wiederholen,
+    /// Tab-Wechsel, …; siehe `cancel_long_steps` in der App): Die Instanz vergisst ihn, `set`,
+    /// `commit` und `rollback` wirken danach nicht mehr auf ihn. `step-cancelled` stellt das
+    /// Programm danach mit [`deliver_document_event`](Self::deliver_document_event) zu.
+    pub fn long_step_cancelled(&mut self, id: &str) {
+        let Some(i) = self.index(id) else {
+            return;
+        };
+        if let Some(mb) = &self.slots[i].mailbox {
+            let mut mb = lock(mb);
+            if mb.transaction.is_some_and(|t| t.long) {
+                mb.transaction = None;
+            }
+        }
+    }
+
+    /// Hat `id` gerade einen langen Schritt offen?
+    pub fn has_long_step(&self, id: &str) -> bool {
+        self.index(id)
+            .and_then(|i| self.slots[i].mailbox.as_ref())
+            .is_some_and(|mb| lock(mb).transaction.is_some_and(|t| t.long))
+    }
+
     /// Holt die Ereignisse aus dem Postfach von Eintrag `i`.
     fn drain(&mut self, i: usize) {
         if let Some(mb) = &self.slots[i].mailbox {
@@ -3140,6 +3216,7 @@ impl PluginHost {
 
     /// Ein Ausfall: Instanz weg, Zähler hoch, genau ein [`HostEvent::Failed`].
     fn fail(&mut self, i: usize, reason: String) {
+        self.end_long_step(i);
         self.retract(i);
         let slot = &mut self.slots[i];
         slot.instance = None;
@@ -3561,7 +3638,7 @@ mod grenzen {
         use crate::runtime::Section;
         let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
         assert_eq!(r.document_get(), None);
-        assert!(r.document_begin("x", None).is_err());
+        assert!(r.document_begin("x", None, false).is_err());
         assert!(lock(&r.0).transaction.is_none());
         let s = Section {
             schema: 1,
@@ -3610,7 +3687,7 @@ mod grenzen {
         fn document_get(&mut self, _: &str) -> Option<crate::runtime::Section> {
             None
         }
-        fn document_begin(&mut self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        fn document_begin(&mut self, _: &str, _: &str, _: &str, _: bool) -> Result<(), String> {
             Ok(())
         }
         fn document_set(&mut self, _: &str, _: crate::runtime::Section) -> Result<(), String> {
@@ -3706,7 +3783,7 @@ mod grenzen {
         lock(&r.0).read_only = true;
         lock(&r.0).add_handle(3);
         let verboten = Err(tr!("plugin-call-read-only"));
-        assert_eq!(r.document_begin("x", None), verboten);
+        assert_eq!(r.document_begin("x", None, false), verboten);
         let s = Section {
             schema: 1,
             bytes: Vec::new(),
@@ -3729,7 +3806,7 @@ mod grenzen {
         r.files_abort(3);
         r.folder_abort("a.txt");
         lock(&r.0).read_only = false;
-        assert!(r.document_begin("x", None).is_ok());
+        assert!(r.document_begin("x", None, false).is_ok());
     }
 
     /// Eigener Datenordner (0.5): ohne Recht; in Lese-Aufrufen nur lesen; ohne Ordner (vor dem

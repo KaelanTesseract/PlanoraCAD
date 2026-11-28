@@ -1137,7 +1137,7 @@ impl planora_plugin_host::HostServices for NurModell {
     fn document_get(&mut self, _: &str) -> Option<planora_plugin_host::runtime::Section> {
         None
     }
-    fn document_begin(&mut self, _: &str, _: &str, _: &str) -> Result<(), String> {
+    fn document_begin(&mut self, _: &str, _: &str, _: &str, _: bool) -> Result<(), String> {
         Err("kein Dokument".into())
     }
     fn document_set(

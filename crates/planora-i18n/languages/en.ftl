@@ -4016,7 +4016,6 @@ plugin-ask-folder-hint = Choose a folder first.
 plugin-folder-granted = Folder: { $path }
 plugin-folder-access-write = read and write
 plugin-folder-access-read = read only
-plugin-transaction-open = A transaction is already open.
 plugin-transaction-not-open = No transaction open (call document.begin first).
 plugin-file-bad-handle = Unknown file handle.
 plugin-file-dialog-busy = A file dialog is already open.

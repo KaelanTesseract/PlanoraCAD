@@ -37,8 +37,10 @@ pub const MAX_PATH: usize = 1 << 10;
 /// Dokument: `document_begin` merkt sich den aktiven Tab; `set`/`remove` ändern nur innerhalb der
 /// Transaktion, `commit` macht daraus genau einen Rückgängig-Schritt, `rollback` verwirft. Der Host
 /// sorgt dafür, dass `set`/`remove`/`commit` nur in einer offenen Transaktion ankommen, dass eine
-/// beim Ende des Aufrufs offene Transaktion zurückgerollt wird und dass ein `commit` ohne Änderung
-/// als `rollback` ankommt (kein Schritt).
+/// beim Ende des Aufrufs offene Transaktion zurückgerollt wird (außer einem langen Schritt aus
+/// `begin-long`), dass ein langer Schritt beim Ende der Instanz (Ausfall, Neustart, Abschalten,
+/// Entfernen, Update) mit `rollback` verworfen wird und dass ein `commit` ohne Änderung als
+/// `rollback` ankommt (kein Schritt).
 pub trait HostServices: Send {
     /// Setzt das Programm das Recht um (`fs-folder`, `model-read`)? `net` setzt der Host selbst um,
     /// `model-write` gilt unabhängig davon als nicht verfügbar.
@@ -52,8 +54,15 @@ pub trait HostServices: Send {
     /// Beginnt eine Transaktion im aktiven Tab. `label_key` ist der Schlüssel des Plug-ins,
     /// `label` der fertige Name des Rückgängig-Schritts (beim Aufruf übersetzt; ohne Übersetzung
     /// „{Name}: {Schlüssel}“, bei leerem Schlüssel der Name des Plug-ins). Fehler ohne offenes
-    /// Dokument.
-    fn document_begin(&mut self, plugin: &str, label_key: &str, label: &str) -> Result<(), String>;
+    /// Dokument. `long` (`begin-long`): Die Transaktion bleibt über das Ende des Aufrufs offen,
+    /// bis `commit`/`rollback` des Plug-ins oder bis das Programm sie verwirft.
+    fn document_begin(
+        &mut self,
+        plugin: &str,
+        label_key: &str,
+        label: &str,
+        long: bool,
+    ) -> Result<(), String>;
     /// Setzt den Abschnitt (höchstens [`MAX_BYTES`], vom Host geprüft).
     fn document_set(&mut self, plugin: &str, section: Section) -> Result<(), String>;
     /// Entfernt den Abschnitt.

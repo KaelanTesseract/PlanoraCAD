@@ -109,7 +109,7 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
-const BEFEHLE: [&str; 79] = [
+const BEFEHLE: [&str; 85] = [
     "endlos",
     "speicher",
     "panik",
@@ -189,6 +189,12 @@ const BEFEHLE: [&str; 79] = [
     "daten-ausbruch-4",
     "daten-ausbruch-5",
     "daten-ausbruch-6",
+    "schritt-wert",
+    "lang-beginn",
+    "lang-setzen-a",
+    "lang-setzen-b",
+    "lang-ende",
+    "lang-weg",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -987,6 +993,21 @@ impl Faelle {
                 panic!("Absturz mit offener Transaktion")
             }
             "ohne-begin" => document::set(&abschnitt("z")),
+            // Schritt-Text mit Werten (0.5): „Rechteck 3 verschieben“.
+            "schritt-wert" => {
+                document::begin("schritt-zug", &[("n".into(), "3".into())])?;
+                document::set(&abschnitt("w"))?;
+                document::commit()
+            }
+            // Langer Schritt (0.5) über mehrere Aufrufe: beginnen, setzen, beenden, verwerfen.
+            "lang-beginn" => document::begin_long("schritt-zug", &[("n".into(), "1".into())]),
+            "lang-setzen-a" => document::set(&abschnitt("a")),
+            "lang-setzen-b" => document::set(&abschnitt("b")),
+            "lang-ende" => document::commit(),
+            "lang-weg" => {
+                document::rollback();
+                Ok(())
+            }
             "baum-plus" => plus(),
             "baum-gross" => {
                 GROSS.store(true, Ordering::Relaxed);
@@ -1316,7 +1337,8 @@ impl Guest for Faelle {
             DocumentEvent::Switched => "switched",
             DocumentEvent::ChangedByUndo => "changed-by-undo",
             DocumentEvent::Closed => "closed",
-            DocumentEvent::StepCancelled => "step-cancelled",
+            // Ein langer Schritt wurde vom Programm verworfen.
+            DocumentEvent::StepCancelled => "abbruch",
             DocumentEvent::Recovered => "recovered",
         };
         ui::message(
