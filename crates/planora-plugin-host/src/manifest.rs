@@ -63,6 +63,7 @@ pub enum ManifestError {
     HostsWithoutNet,
     BadHost(String),
     BadMemory(u32),
+    BadData(u32),
     Empty(&'static str),
 }
 
@@ -79,6 +80,9 @@ impl std::fmt::Display for ManifestError {
             ManifestError::BadMemory(m) => {
                 tr!("plugin-manifest-bad-memory", value = m.to_string())
             }
+            ManifestError::BadData(m) => {
+                tr!("plugin-manifest-bad-data", value = m.to_string())
+            }
             ManifestError::Empty(field) => tr!("plugin-manifest-empty", field = *field),
         };
         f.write_str(&text)
@@ -91,6 +95,11 @@ impl std::error::Error for ManifestError {}
 const DEFAULT_MEMORY_MB: u32 = 512;
 /// Größter erlaubter Arbeitsspeicher (in MiB).
 const MAX_MEMORY_MB: u32 = 4096;
+/// Platz im eigenen Datenordner, wenn das Manifest nichts angibt (in MiB, Daten und
+/// Zwischenspeicher zusammen).
+const DEFAULT_DATA_MB: u32 = 1024;
+/// Größter erlaubter Platz im eigenen Datenordner (in MiB).
+const MAX_DATA_MB: u32 = 16384;
 /// Längste Kennung.
 const MAX_ID_LEN: usize = 64;
 
@@ -107,6 +116,9 @@ pub struct Manifest {
     pub rights: BTreeSet<Right>,
     pub net_hosts: Vec<String>,
     pub memory_mb: u32,
+    /// Platz im eigenen Datenordner (`data-mb`, Vertrag 0.5): Daten, Zwischenspeicher und offene
+    /// Zwischendateien zusammen, in MiB.
+    pub data_mb: u32,
     /// Schema der Daten, die das Plug-in im Dokument ablegt (`document-schema`, Vertrag 0.2).
     /// Ein älteres Schema im Dokument stellt das Plug-in beim Öffnen um (`section-upgrade`), ein
     /// neueres macht den Abschnitt nur lesbar; ohne Angabe prüft das Programm das Schema nicht.
@@ -131,12 +143,18 @@ struct Raw {
     net_hosts: Vec<String>,
     #[serde(default = "default_memory")]
     memory_mb: u32,
+    #[serde(default = "default_data")]
+    data_mb: u32,
     #[serde(default)]
     document_schema: Option<u32>,
 }
 
 fn default_memory() -> u32 {
     DEFAULT_MEMORY_MB
+}
+
+fn default_data() -> u32 {
+    DEFAULT_DATA_MB
 }
 
 /// Muster `^[a-z0-9]+(\.[a-z0-9-]+)+$`, höchstens 64 Zeichen.
@@ -218,6 +236,9 @@ impl Manifest {
         if raw.memory_mb == 0 || raw.memory_mb > MAX_MEMORY_MB {
             return Err(ManifestError::BadMemory(raw.memory_mb));
         }
+        if raw.data_mb == 0 || raw.data_mb > MAX_DATA_MB {
+            return Err(ManifestError::BadData(raw.data_mb));
+        }
         Ok(Manifest {
             id: raw.id,
             name: raw.name,
@@ -229,6 +250,7 @@ impl Manifest {
             rights,
             net_hosts: raw.net_hosts,
             memory_mb: raw.memory_mb,
+            data_mb: raw.data_mb,
             document_schema: raw.document_schema,
         })
     }

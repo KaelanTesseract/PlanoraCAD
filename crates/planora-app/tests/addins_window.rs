@@ -1985,3 +1985,70 @@ fn long_name_truncated_in_list() {
         window
     );
 }
+
+/// Bilder, bis keine Belegung eines Datenordners mehr gezählt wird (höchstens 60 s).
+fn zaehlen_warten(h: &mut H) -> Vec<Seen> {
+    let start = Instant::now();
+    while h.ws.plugins.is_counting_usage() {
+        assert!(start.elapsed() < Duration::from_secs(60), "zählt zu lange");
+        bild(h, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    bild(h, vec![]);
+    bild(h, vec![])
+}
+
+/// Plug-ins Etappe 5, Task 6: die Details zeigen die im Hintergrund gezählte Belegung des eigenen
+/// Datenordners (nicht je Bild neu gezählt); „Zwischenspeicher leeren“ leert nur den
+/// Zwischenspeicher und zählt neu; Entfernen löscht den Datenordner.
+#[test]
+fn addins_shows_usage_and_clears_cache() {
+    let places = orte("belegung", &[], &["test-faelle"]);
+    let ordner = places.data().join(FAELLE);
+    std::fs::create_dir_all(ordner.join("data/sub")).unwrap();
+    std::fs::create_dir_all(ordner.join("cache")).unwrap();
+    std::fs::write(ordner.join("data/sub/a.bin"), vec![1u8; 2_000_000]).unwrap();
+    std::fs::write(ordner.join("cache/c.bin"), vec![2u8; 300_000]).unwrap();
+    let mut h = harness("belegung", places, Config::default());
+    waehlen(&mut h, FAELLE);
+    let seen = zaehlen_warten(&mut h);
+    let vorher = "Daten: 2,0 MB · Zwischenspeicher: 0,3 MB";
+    assert!(has(&seen, vorher), "{}", join(&seen));
+    assert_eq!(h.ws.plugins.data_usage(FAELLE), Some((2_000_000, 300_000)));
+    // Zwischengespeichert: weitere Bilder zählen nicht neu.
+    std::fs::write(ordner.join("data/b.bin"), vec![3u8; 1_000_000]).unwrap();
+    for _ in 0..5 {
+        bild(&mut h, vec![]);
+        assert!(!h.ws.plugins.is_counting_usage());
+    }
+    assert!(has(&bild(&mut h, vec![]), vorher));
+    // „Zwischenspeicher leeren“: Daten bleiben, neu gezählt.
+    let seen = bild(&mut h, vec![]);
+    klick(&mut h, &seen, "Zwischenspeicher leeren");
+    let seen = zaehlen_warten(&mut h);
+    assert!(
+        has(&seen, "Daten: 3,0 MB · Zwischenspeicher: unter 0,1 MB"),
+        "{}",
+        join(&seen)
+    );
+    assert!(!ordner.join("cache/c.bin").exists());
+    assert!(ordner.join("cache").is_dir());
+    assert!(ordner.join("data/sub/a.bin").is_file());
+    assert_eq!(h.ws.plugins.note, None);
+    // Englisch.
+    planora_i18n::with_lang(&planora_i18n::english(), || {
+        assert_eq!(
+            planora_app::addins_window::usage_text(12_000_000, 0),
+            "Data: 12.0 MB · Cache: under 0.1 MB"
+        );
+        assert_eq!(
+            planora_app::addins_window::clear_cache_label(),
+            "Clear cache"
+        );
+    });
+    // Entfernen löscht den Datenordner.
+    let mut config = h.ws.config.clone();
+    assert!(h.ws.plugins.remove(FAELLE, &mut config));
+    assert!(!ordner.exists());
+    assert_eq!(h.ws.plugins.data_usage(FAELLE), None);
+}

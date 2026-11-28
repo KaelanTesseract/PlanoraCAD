@@ -306,6 +306,50 @@ pub trait HostCalls: Send {
     fn folder_write(&mut self, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
         Err(unavailable())
     }
+    /// `data.list` (Vertrag 0.5, eigener Datenordner; kein Recht nötig).
+    fn data_list(&mut self, _a: Area, _rel: &str) -> Result<Vec<String>, String> {
+        Err(unavailable())
+    }
+    /// `data.size`.
+    fn data_size(&mut self, _a: Area, _rel: &str) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `data.read`.
+    fn data_read(&mut self, _a: Area, _rel: &str) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `data.read-at`.
+    fn data_read_at(
+        &mut self,
+        _a: Area,
+        _rel: &str,
+        _offset: u64,
+        _len: u32,
+    ) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `data.write`.
+    fn data_write(&mut self, _a: Area, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `data.append`.
+    fn data_append(&mut self, _a: Area, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `data.finish`.
+    fn data_finish(&mut self, _a: Area, _rel: &str) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `data.abort`.
+    fn data_abort(&mut self, _a: Area, _rel: &str) {}
+    /// `data.remove`.
+    fn data_remove(&mut self, _a: Area, _rel: &str) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `data.usage`.
+    fn data_usage(&mut self) -> u64 {
+        0
+    }
     /// `model.sketches`.
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
         Err(unavailable())
@@ -961,50 +1005,46 @@ impl folder::Host for State {
     }
 }
 
-// Eigener Datenordner (0.5), noch ohne Umsetzung (Platzhalter).
+// Eigener Datenordner (0.5): an den Host weitergereicht (die Zeit zählt nicht zur Frist).
 impl data::Host for State {
-    fn list(&mut self, _a: Area, _rel: String) -> Result<Vec<String>, String> {
-        Err(unavailable())
+    fn list(&mut self, a: Area, rel: String) -> Result<Vec<String>, String> {
+        self.dienst(|h| h.data_list(a, &rel))
     }
 
-    fn size(&mut self, _a: Area, _rel: String) -> Result<u64, String> {
-        Err(unavailable())
+    fn size(&mut self, a: Area, rel: String) -> Result<u64, String> {
+        self.dienst(|h| h.data_size(a, &rel))
     }
 
-    fn read(&mut self, _a: Area, _rel: String) -> Result<Vec<u8>, String> {
-        Err(unavailable())
+    fn read(&mut self, a: Area, rel: String) -> Result<Vec<u8>, String> {
+        self.dienst(|h| h.data_read(a, &rel))
     }
 
-    fn read_at(
-        &mut self,
-        _a: Area,
-        _rel: String,
-        _offset: u64,
-        _len: u32,
-    ) -> Result<Vec<u8>, String> {
-        Err(unavailable())
+    fn read_at(&mut self, a: Area, rel: String, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        self.dienst(|h| h.data_read_at(a, &rel, offset, len))
     }
 
-    fn write(&mut self, _a: Area, _rel: String, _bytes: Vec<u8>) -> Result<(), String> {
-        Err(unavailable())
+    fn write(&mut self, a: Area, rel: String, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|h| h.data_write(a, &rel, &bytes))
     }
 
-    fn append(&mut self, _a: Area, _rel: String, _bytes: Vec<u8>) -> Result<(), String> {
-        Err(unavailable())
+    fn append(&mut self, a: Area, rel: String, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|h| h.data_append(a, &rel, &bytes))
     }
 
-    fn finish(&mut self, _a: Area, _rel: String) -> Result<(), String> {
-        Err(unavailable())
+    fn finish(&mut self, a: Area, rel: String) -> Result<(), String> {
+        self.dienst(|h| h.data_finish(a, &rel))
     }
 
-    fn abort(&mut self, _a: Area, _rel: String) {}
+    fn abort(&mut self, a: Area, rel: String) {
+        self.dienst(|h| h.data_abort(a, &rel))
+    }
 
-    fn remove(&mut self, _a: Area, _rel: String) -> Result<(), String> {
-        Err(unavailable())
+    fn remove(&mut self, a: Area, rel: String) -> Result<(), String> {
+        self.dienst(|h| h.data_remove(a, &rel))
     }
 
     fn usage(&mut self) -> u64 {
-        0
+        self.dienst(|h| h.data_usage())
     }
 }
 

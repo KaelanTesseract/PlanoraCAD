@@ -1,0 +1,453 @@
+//! Eigener Datenordner je Plug-in (Plug-ins Etappe 5, Task 6): `data.*` ohne Recht, Grenze
+//! `data-mb` samt Zwischendateien, kein Ausbruch, Aufräumen beim Start, Entfernen und Update.
+//! Alles in Temp-Fundorten (die Datenordner liegen neben `user`, nie im echten Profil).
+
+use planora_plugin_host::data::{self, DATA_FULL, Datenordner};
+use planora_plugin_host::manifest::Manifest;
+use planora_plugin_host::package::Package;
+use planora_plugin_host::places::{self, Places};
+use planora_plugin_host::runtime::{Area, Level};
+use planora_plugin_host::{EntryState, HostEvent, PluginHost};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const FAELLE: &str = "planora.test-faelle";
+
+fn wurzel(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("planora-data-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+fn paket() -> Package {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/test-faelle.pcplugin");
+    Package::read(&std::fs::read(file).unwrap()).unwrap()
+}
+
+fn orte(name: &str) -> Places {
+    let root = wurzel(name);
+    let p = Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    };
+    places::install(&p, &paket(), None).unwrap();
+    p
+}
+
+fn state(h: &PluginHost) -> EntryState {
+    h.entries()
+        .iter()
+        .find(|e| e.id == FAELLE)
+        .unwrap()
+        .state
+        .clone()
+}
+
+fn warten(h: &mut PluginHost) {
+    let start = Instant::now();
+    loop {
+        h.poll();
+        if state(h) != EntryState::Loading {
+            assert_eq!(state(h), EntryState::Running);
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn gestartet(p: &Places) -> PluginHost {
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    warten(&mut h);
+    h
+}
+
+/// Führt `befehl` aus und gibt die Meldungen von test-faelle zurück.
+fn befehl(h: &mut PluginHost, befehl: &str) -> Vec<(Level, String)> {
+    h.run_command(FAELLE, befehl);
+    h.poll()
+        .into_iter()
+        .filter_map(|e| match e {
+            HostEvent::Message {
+                plugin,
+                level,
+                text,
+            } if plugin == FAELLE => Some((level, text)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn eine(m: Vec<(Level, String)>) -> String {
+    assert_eq!(m.len(), 1, "{m:?}");
+    m.into_iter().next().unwrap().1
+}
+
+fn daten(p: &Places) -> PathBuf {
+    p.data().join(FAELLE)
+}
+
+fn manifest_aendern(p: &Places, zusatz: &str) {
+    let toml = p.user.join(FAELLE).join("plugin.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, format!("{text}{zusatz}\n")).unwrap();
+}
+
+/// Alle Dateinamen unter `dir` (rekursiv, relativ, sortiert).
+fn dateien(dir: &Path) -> Vec<String> {
+    fn gehen(base: &Path, dir: &Path, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let m = std::fs::symlink_metadata(e.path()).unwrap();
+            if m.is_dir() && !m.file_type().is_symlink() {
+                gehen(base, &e.path(), out);
+            } else {
+                let rel = e.path().strip_prefix(base).unwrap().to_path_buf();
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    gehen(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+/// Legt in `dir` einen Verweis `name` auf den Ordner `target` an: Windows eine Junction
+/// (`mklink /J`, braucht keine Rechte), sonst einen symbolischen Link.
+fn junction(dir: &Path, name: &str, target: &Path) {
+    #[cfg(windows)]
+    {
+        // `mklink` liest „/“ als Schalter: nur „\“ als Trenner.
+        let link: PathBuf = dir.join(name).components().collect();
+        let target: PathBuf = target.components().collect();
+        let out = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink /J: {out:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, dir.join(name)).unwrap();
+}
+
+/// Ein symbolischer Link auf den Ordner `target`; unter Windows nur mit Entwicklermodus oder
+/// Rechten (sonst `false`, der Fall wird übersprungen).
+fn symlink(dir: &Path, name: &str, target: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(target, dir.join(name)).is_ok()
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, dir.join(name)).is_ok()
+    }
+}
+
+#[test]
+fn data_mb_in_manifest() {
+    const M: &str =
+        "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.5\"\nlicense = \"MIT\"\n";
+    assert_eq!(Manifest::parse(M).unwrap().data_mb, 1024);
+    assert_eq!(
+        Manifest::parse(&format!("{M}data-mb = 16384\n"))
+            .unwrap()
+            .data_mb,
+        16384
+    );
+    for bad in [0, 16385] {
+        let e = Manifest::parse(&format!("{M}data-mb = {bad}\n")).unwrap_err();
+        assert!(e.to_string().contains("data-mb"), "{e}");
+    }
+}
+
+#[test]
+fn data_root_is_sibling_of_plugin_folder() {
+    let p = Places::from_env(
+        Path::new("C:/Programme/PlanoraCAD/planora-cad.exe"),
+        &|k| (k == "APPDATA").then(|| "C:/Nutzer/x/AppData/Roaming".into()),
+        true,
+    );
+    assert_eq!(
+        p.data(),
+        Path::new("C:/Nutzer/x/AppData/Roaming/PlanoraCAD/plugin-data")
+    );
+    let l = Places::from_env(
+        Path::new("/usr/bin/planora-cad"),
+        &|k| (k == "XDG_DATA_HOME").then(|| "/home/x/.local/share".into()),
+        false,
+    );
+    assert_eq!(
+        l.data(),
+        Path::new("/home/x/.local/share/planora-cad/plugin-data")
+    );
+}
+
+#[test]
+fn data_survives_restart() {
+    let p = orte("neustart");
+    let mut h = gestartet(&p);
+    assert_eq!(
+        eine(befehl(&mut h, "daten-schreiben")),
+        "daten-schreiben ok"
+    );
+    assert!(daten(&p).join("data/sub/a.txt").is_file());
+    assert!(daten(&p).join("cache/c.bin").is_file());
+    h.restart(FAELLE);
+    warten(&mut h);
+    assert_eq!(
+        eine(befehl(&mut h, "daten-lesen")),
+        "daten-lesen daten bleiben | sub/ | cache 100"
+    );
+    // Auch über einen neuen Host (Programmneustart).
+    drop(h);
+    let mut h = gestartet(&p);
+    assert_eq!(
+        eine(befehl(&mut h, "daten-lesen")),
+        "daten-lesen daten bleiben | sub/ | cache 100"
+    );
+}
+
+/// Review Focus 4: kein Ausbruch über `..`, absolute Pfade, Laufwerk, `\\?\`, Gerätenamen,
+/// Verknüpfungen und Junctions; außerhalb entsteht nichts.
+#[test]
+fn data_paths_cannot_escape() {
+    // Direkt am Datenordner.
+    let root = wurzel("ausbruch");
+    let draussen = root.join("draussen");
+    std::fs::create_dir_all(&draussen).unwrap();
+    std::fs::write(draussen.join("geheim.txt"), "geheim").unwrap();
+    let d = Datenordner::in_root(&root.join("plugin-data"), "a.b", 1);
+    let bereich = root.join("plugin-data/a.b/data");
+    assert!(bereich.is_dir() && root.join("plugin-data/a.b/cache").is_dir());
+    junction(&bereich, "junction", &draussen);
+    let mit_link = symlink(&bereich, "link", &draussen);
+    let pfade = [
+        "../x",
+        "/x",
+        "C:/x",
+        r"\\?\C:\x",
+        "con",
+        "nul.txt",
+        "a/../../x",
+        "x.planora-part",
+    ];
+    let mut verweise = vec!["junction/neu.txt", "junction/geheim.txt", "junction"];
+    if mit_link {
+        verweise.extend(["link/neu.txt", "link/geheim.txt", "link"]);
+    }
+    let faelle = pfade
+        .iter()
+        .flat_map(|r| [(Area::Data, *r), (Area::Cache, *r)])
+        .chain(verweise.iter().map(|r| (Area::Data, *r)));
+    // Verweise nur im Bereich `data` (im Zwischenspeicher wäre `junction/` ein neuer Ordner).
+    for (a, rel) in faelle {
+        assert!(d.write(a, rel, b"raus").is_err(), "write {rel}");
+        assert!(d.append(a, rel, b"raus").is_err(), "append {rel}");
+        assert!(d.finish(a, rel).is_err(), "finish {rel}");
+        assert!(d.read(a, rel).is_err(), "read {rel}");
+        assert!(d.read_at(a, rel, 0, 4).is_err(), "read-at {rel}");
+        assert!(d.size(a, rel).is_err(), "size {rel}");
+        assert!(d.remove(a, rel).is_err(), "remove {rel}");
+        d.abort(a, rel);
+    }
+    assert!(d.list(Area::Data, "junction").is_err());
+    // Verweise fehlen in der Liste.
+    assert_eq!(d.list(Area::Data, "").unwrap(), Vec::<String>::new());
+    assert_eq!(dateien(&draussen), ["geheim.txt"]);
+    assert_eq!(
+        std::fs::read_to_string(draussen.join("geheim.txt")).unwrap(),
+        "geheim"
+    );
+    assert!(!root.join("x").exists() && !root.join("plugin-data/x").exists());
+    // Ein Verweis anstelle des Bereichs selbst gilt auch nicht.
+    let d2 = Datenordner::in_root(&root.join("plugin-data"), "c.d", 1);
+    let cache2 = root.join("plugin-data/c.d/cache");
+    std::fs::remove_dir(&cache2).unwrap();
+    junction(&root.join("plugin-data/c.d"), "cache", &draussen);
+    assert!(d2.write(Area::Cache, "neu.txt", b"raus").is_err());
+    assert!(d2.read(Area::Cache, "geheim.txt").is_err());
+    assert!(d2.clear_cache().is_err());
+    assert_eq!(dateien(&draussen), ["geheim.txt"]);
+
+    // Über das Plug-in (dieselben Pfade aus `data.*`).
+    let p = orte("ausbruch-plugin");
+    let mut h = gestartet(&p);
+    let bereich = daten(&p).join("data");
+    let draussen = p.user.parent().unwrap().join("draussen");
+    std::fs::create_dir_all(&draussen).unwrap();
+    junction(&bereich, "verweis", &draussen);
+    for n in 1..=6 {
+        let m = eine(befehl(&mut h, &format!("daten-ausbruch-{n}")));
+        assert!(m.starts_with(&format!("daten-ausbruch-{n}: ")), "{m}");
+        for teil in ["write ok", "append ok", "read ok"] {
+            assert!(!m.contains(teil), "{m}");
+        }
+    }
+    assert_eq!(dateien(&draussen), Vec::<String>::new());
+    assert!(!p.user.parent().unwrap().join("aussen.txt").exists());
+    assert!(!daten(&p).join("aussen.txt").exists());
+}
+
+#[test]
+fn data_mb_limit_counts_parts() {
+    let root = wurzel("grenze");
+    let d = Datenordner::in_root(&root, "a.b", 1);
+    d.write(Area::Data, "a.bin", &vec![1u8; 512 << 10]).unwrap();
+    // Zwischendatei mit 300 KiB: zählt mit.
+    d.append(Area::Cache, "t.bin", &vec![2u8; 300 << 10])
+        .unwrap();
+    assert_eq!(d.usage(), (812u64) << 10);
+    assert_eq!(
+        d.append(Area::Data, "b.bin", &vec![3u8; 300 << 10]),
+        Err(DATA_FULL.to_string())
+    );
+    assert_eq!(
+        d.write(Area::Data, "c.bin", &vec![3u8; 300 << 10]),
+        Err(DATA_FULL.to_string())
+    );
+    // Der abgelehnte Aufruf lässt den offenen Anhang gültig.
+    d.abort(Area::Cache, "t.bin");
+    assert_eq!(d.usage(), 512 << 10);
+    assert_eq!(
+        d.append(Area::Data, "b.bin", &vec![3u8; 600 << 10]),
+        Err(DATA_FULL.to_string())
+    );
+    // Ersetzen zählt die alte Datei nicht doppelt.
+    d.write(Area::Data, "a.bin", &vec![1u8; 1000 << 10])
+        .unwrap();
+    d.append(Area::Data, "b.bin", &vec![3u8; 24 << 10]).unwrap();
+    d.finish(Area::Data, "b.bin").unwrap();
+    assert_eq!(d.usage(), 1 << 20);
+    assert_eq!(d.write(Area::Data, "c", b"x"), Err(DATA_FULL.to_string()));
+    assert_eq!(dateien(&root.join("a.b")), ["data/a.bin", "data/b.bin"]);
+
+    // Über das Plug-in mit `data-mb = 1`: schreibt bis „data-full“.
+    let p = orte("grenze-plugin");
+    manifest_aendern(&p, "data-mb = 1");
+    let mut h = gestartet(&p);
+    let m = eine(befehl(&mut h, "daten-voll"));
+    assert_eq!(
+        m,
+        format!(
+            "daten-voll 4 {DATA_FULL} | append {DATA_FULL} | usage {}",
+            1 << 20
+        )
+    );
+}
+
+#[test]
+fn leftover_parts_are_swept_on_start() {
+    let p = orte("fegen");
+    let bereich = daten(&p);
+    std::fs::create_dir_all(bereich.join("data/tief")).unwrap();
+    std::fs::create_dir_all(bereich.join("cache")).unwrap();
+    std::fs::write(bereich.join("data/x.planora-part"), "rest").unwrap();
+    std::fs::write(bereich.join("data/tief/y.txt.123-4.planora-part"), "rest").unwrap();
+    std::fs::write(bereich.join("cache/z.planora-part"), "rest").unwrap();
+    std::fs::write(bereich.join("data/bleibt.txt"), "1").unwrap();
+    let mut h = gestartet(&p);
+    assert_eq!(dateien(&bereich), ["data/bleibt.txt"]);
+    // Eine offene Zwischendatei verschwindet, wenn die Instanz endet (Neustart, Abschalten);
+    // das Ziel bleibt unverändert.
+    std::fs::write(bereich.join("data/halb.txt"), "alt").unwrap();
+    assert_eq!(eine(befehl(&mut h, "daten-halb")), "daten-halb ok");
+    assert!(bereich.join("data/halb.txt.planora-part").is_file());
+    h.restart(FAELLE);
+    assert!(!bereich.join("data/halb.txt.planora-part").exists());
+    warten(&mut h);
+    assert_eq!(eine(befehl(&mut h, "daten-halb")), "daten-halb ok");
+    h.set_enabled(FAELLE, false);
+    assert!(!bereich.join("data/halb.txt.planora-part").exists());
+    assert_eq!(
+        std::fs::read_to_string(bereich.join("data/halb.txt")).unwrap(),
+        "alt"
+    );
+    // Direkt: `sweep_parts` lässt Verweise in Ruhe.
+    let root = wurzel("fegen-direkt");
+    let draussen = root.join("draussen");
+    std::fs::create_dir_all(&draussen).unwrap();
+    std::fs::write(draussen.join("fremd.planora-part"), "fremd").unwrap();
+    let d = Datenordner::in_root(&root.join("pd"), "a.b", 1);
+    junction(&root.join("pd/a.b/data"), "j", &draussen);
+    d.sweep_parts();
+    assert!(draussen.join("fremd.planora-part").is_file());
+}
+
+#[test]
+fn clear_cache_keeps_data() {
+    let root = wurzel("leeren");
+    let d = Datenordner::in_root(&root, "a.b", 16);
+    d.write(Area::Data, "d/a.txt", b"daten").unwrap();
+    d.write(Area::Cache, "c/b.txt", b"cache").unwrap();
+    d.write(Area::Cache, "c.txt", b"cache").unwrap();
+    d.append(Area::Cache, "offen.bin", b"teil").unwrap();
+    assert_eq!(data::usage_in(&root, "a.b"), (5, 14));
+    d.clear_cache().unwrap();
+    assert_eq!(data::usage_in(&root, "a.b"), (5, 0));
+    assert_eq!(d.list(Area::Cache, "").unwrap(), Vec::<String>::new());
+    assert_eq!(d.read(Area::Data, "d/a.txt").unwrap(), b"daten");
+    // Der verworfene Anhang ist fort; ein neuer beginnt von vorn.
+    assert_eq!(
+        d.finish(Area::Cache, "offen.bin"),
+        Err("not-appending".into())
+    );
+    d.write(Area::Cache, "neu.txt", b"x").unwrap();
+    // Ohne Instanz (Verwaltung): dieselbe Wirkung.
+    data::clear_cache_in(&root, "a.b").unwrap();
+    assert_eq!(data::usage_in(&root, "a.b"), (5, 0));
+    assert!(root.join("a.b/cache").is_dir());
+    // Ein Verweis im Zwischenspeicher wird nur entfernt, nicht verfolgt.
+    let draussen = root.join("draussen");
+    std::fs::create_dir_all(&draussen).unwrap();
+    std::fs::write(draussen.join("x.txt"), "x").unwrap();
+    junction(&root.join("a.b/cache"), "j", &draussen);
+    data::clear_cache_in(&root, "a.b").unwrap();
+    assert!(draussen.join("x.txt").is_file());
+    assert_eq!(dateien(&root.join("a.b")), ["data/d/a.txt"]);
+    // Ein fehlender Datenordner ist kein Fehler.
+    assert_eq!(data::usage_in(&root, "x.y"), (0, 0));
+    data::clear_cache_in(&root, "x.y").unwrap();
+}
+
+#[test]
+fn remove_deletes_data_update_keeps_it() {
+    let p = orte("entfernen");
+    let mut h = gestartet(&p);
+    assert_eq!(
+        eine(befehl(&mut h, "daten-schreiben")),
+        "daten-schreiben ok"
+    );
+    // Update (dasselbe Paket neu installiert): der Datenordner bleibt.
+    places::install(&p, &paket(), None).unwrap();
+    h.rescan(&BTreeMap::new());
+    h.replaced(FAELLE, None);
+    warten(&mut h);
+    assert_eq!(
+        eine(befehl(&mut h, "daten-lesen")),
+        "daten-lesen daten bleiben | sub/ | cache 100"
+    );
+    // Mit offener Zwischendatei entfernen: Instanz endet, Plug-in und Datenordner sind fort.
+    assert_eq!(eine(befehl(&mut h, "daten-halb")), "daten-halb ok");
+    h.uninstall(FAELLE).unwrap();
+    assert!(!p.user.join(FAELLE).exists());
+    assert!(!daten(&p).exists(), "{:?}", dateien(&daten(&p)));
+    h.rescan(&BTreeMap::new());
+    assert!(h.entries().iter().all(|e| e.id != FAELLE));
+    // Nicht installiert: ein Fehler, nichts gelöscht.
+    std::fs::create_dir_all(p.data().join("x.y/data")).unwrap();
+    assert!(h.uninstall("x.y").is_err());
+    assert!(p.data().join("x.y/data").is_dir());
+    // Ohne Ordner ist `delete_all_in` kein Fehler.
+    data::delete_all_in(&p.data(), "nie.da").unwrap();
+}

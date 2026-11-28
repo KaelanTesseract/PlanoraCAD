@@ -76,6 +76,22 @@ impl Places {
             }
         }
     }
+
+    /// Die eigenen Datenordner der Plug-ins (`plugin-data`, Vertrag 0.5): Geschwister des
+    /// Plug-in-Ordners [`Places::user`], damit `scan` ihn nie als Plug-in sieht. Darunter je
+    /// Plug-in `<id>/data` und `<id>/cache`.
+    pub fn data(&self) -> PathBuf {
+        self.user
+            .parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+            .join("plugin-data")
+    }
+}
+
+/// Die Wurzel der eigenen Datenordner dieses Programms: `<Profil>\PlanoraCAD\plugin-data`
+/// (Windows, Roaming), unter Linux neben dem Plug-in-Ordner (siehe [`Places::data`]).
+pub fn plugin_data_root() -> PathBuf {
+    Places::system().data()
 }
 
 /// Woher ein Plug-in kommt.
@@ -128,6 +144,7 @@ fn placeholder(dir_name: &str) -> Manifest {
         rights: Default::default(),
         net_hosts: Vec::new(),
         memory_mb: 0,
+        data_mb: 0,
         document_schema: None,
     }
 }

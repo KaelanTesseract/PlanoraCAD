@@ -36,6 +36,13 @@
 //! `stueck-fertig` ruft nur `finish`; `ordner-stuecke` probiert alle fünf Aufrufe im Ordner;
 //! `ordner-teil-1` hängt „teil1 “ an `teil.txt` an, `ordner-teil-2` „teil2“ und schließt ab.
 //!
+//! Eigener Datenordner (Vertrag 0.5): `daten-schreiben` schreibt `sub/a.txt` (Daten) und `c.bin`
+//! (Zwischenspeicher), `daten-lesen` meldet „daten-lesen <Text> | <Namen> | cache <Größe>“,
+//! `daten-voll` schreibt 256-KiB-Dateien bis zum Fehler und meldet „daten-voll <Anzahl> <Fehler> |
+//! append <…> | usage <Bytes>“, `daten-halb` hängt zweimal an `halb.txt` an, ohne `finish`;
+//! `daten-ausbruch-1` … `-6` versuchen `write`, `append` und `read` mit Pfaden nach draußen
+//! (`..`, absolut, Laufwerk, `\\?\`, Gerätename, Verweis `verweis/`).
+//!
 //! Umgebung (Vertrag 0.4): `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
 //! `on-environment` „umgebung <design> <einheit> <dezimalzeichen> <sprache>“ (`light`/`dark`,
 //! `mm`/`inch`).
@@ -50,12 +57,12 @@ wit_bindgen::generate!({
 });
 
 use planora::plugin::types::{
-    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, LengthUnit, Level,
-    MenuKind, NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status, StatusButton,
-    StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Workspace,
+    Area, Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, LengthUnit,
+    Level, MenuKind, NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status,
+    StatusButton, StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Workspace,
 };
 use planora::plugin::{
-    canvas, clipboard, document, files, folder, i18n, model, net, rights, settings, ui,
+    canvas, clipboard, data, document, files, folder, i18n, model, net, rights, settings, ui,
 };
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
@@ -102,7 +109,7 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
-const BEFEHLE: [&str; 69] = [
+const BEFEHLE: [&str; 79] = [
     "endlos",
     "speicher",
     "panik",
@@ -172,6 +179,16 @@ const BEFEHLE: [&str; 69] = [
     "ordner-stuecke",
     "ordner-teil-1",
     "ordner-teil-2",
+    "daten-schreiben",
+    "daten-lesen",
+    "daten-voll",
+    "daten-halb",
+    "daten-ausbruch-1",
+    "daten-ausbruch-2",
+    "daten-ausbruch-3",
+    "daten-ausbruch-4",
+    "daten-ausbruch-5",
+    "daten-ausbruch-6",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -844,6 +861,77 @@ impl Faelle {
                 folder::append("teil.txt", b"teil2")?;
                 folder::finish("teil.txt")?;
                 ui::message(Level::Info, "teile fertig");
+                Ok(())
+            }
+            "daten-schreiben" => {
+                data::write(Area::Data, "sub/a.txt", b"daten bleiben")?;
+                data::write(Area::Cache, "c.bin", &[7u8; 100])?;
+                ui::message(Level::Info, "daten-schreiben ok");
+                Ok(())
+            }
+            "daten-lesen" => {
+                let text = match data::read(Area::Data, "sub/a.txt") {
+                    Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+                    Err(e) => e,
+                };
+                let namen = data::list(Area::Data, "").map_or_else(|e| e, |n| n.join(","));
+                let cache = data::size(Area::Cache, "c.bin").map_or_else(|e| e, |n| n.to_string());
+                ui::message(
+                    Level::Info,
+                    &format!("daten-lesen {text} | {namen} | cache {cache}"),
+                );
+                Ok(())
+            }
+            "daten-voll" => {
+                // Schreibt 256-KiB-Dateien, bis der Platz (data-mb) nicht mehr reicht.
+                // Puffer zur Laufzeit (ein Feld fester Größe landete im Paket).
+                let block = vec![1u8; 256 << 10];
+                let mut n = 0u32;
+                let fehler = loop {
+                    match data::write(Area::Data, &format!("voll/{n}.bin"), &block) {
+                        Ok(()) => n += 1,
+                        Err(e) => break e,
+                    }
+                    if n > 100_000 {
+                        break "kein Ende".into();
+                    }
+                };
+                let anhang = kurz(data::append(Area::Cache, "gross.bin", &vec![2u8; 1 << 20]));
+                data::abort(Area::Cache, "gross.bin");
+                ui::message(
+                    Level::Info,
+                    &format!(
+                        "daten-voll {n} {fehler} | append {anhang} | usage {}",
+                        data::usage()
+                    ),
+                );
+                Ok(())
+            }
+            "daten-halb" => {
+                data::append(Area::Data, "halb.txt", b"teil1 ")?;
+                data::append(Area::Data, "halb.txt", b"teil2")?;
+                ui::message(Level::Info, "daten-halb ok");
+                Ok(())
+            }
+            n if n.starts_with("daten-ausbruch-") => {
+                // Pfade, die aus dem Datenordner führen würden; `verweis` legt der Test als
+                // Junction oder symbolischen Link nach draußen an.
+                let pfad = match n {
+                    "daten-ausbruch-1" => "../aussen.txt",
+                    "daten-ausbruch-2" => "/aussen.txt",
+                    "daten-ausbruch-3" => "C:/aussen.txt",
+                    "daten-ausbruch-4" => r"\\?\C:\aussen.txt",
+                    "daten-ausbruch-5" => "con",
+                    _ => "verweis/aussen.txt",
+                };
+                let schreiben = kurz(data::write(Area::Data, pfad, b"raus"));
+                let anhaengen = kurz(data::append(Area::Data, pfad, b"raus"));
+                data::abort(Area::Data, pfad);
+                let lesen = kurz(data::read(Area::Data, pfad));
+                ui::message(
+                    Level::Info,
+                    &format!("{n}: write {schreiben} | append {anhaengen} | read {lesen}"),
+                );
                 Ok(())
             }
             "uhr" => {

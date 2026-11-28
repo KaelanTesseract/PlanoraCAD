@@ -43,6 +43,7 @@ use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
 use planora_plugin_host::command_places::CommandPlace;
+use planora_plugin_host::data;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
@@ -126,6 +127,9 @@ pub struct FailureBanner {
 }
 
 /// Ein laufender Netz-Auftrag: Plug-in, Generation, Anfrage und der Auftrag selbst.
+/// Zählung der Belegung eines Datenordners: Plug-in und (Fehler beim Leeren, (Daten, Zwischenspeicher)).
+type UsageJob = (String, Job<(Option<String>, (u64, u64))>);
+
 pub type NetJob = (String, u64, u64, Job<Result<(u16, Vec<u8>), String>>);
 
 /// Die Plug-ins des Programms und was sie gerade vom Programm wollen.
@@ -172,6 +176,11 @@ pub struct Plugins {
     pub install: Option<InstallOffer>,
     /// Ein Paket wird gerade gelesen ([`Plugins::read_package`]): Paket und Pfad oder ein Fehler.
     reading: Option<Job<Result<(Package, PathBuf), String>>>,
+    /// Belegung der eigenen Datenordner (Daten, Zwischenspeicher) je Plug-in, im Hintergrund
+    /// gezählt ([`Plugins::request_usage`]); die Verwaltung zeigt nur diesen Stand.
+    data_usage: BTreeMap<String, (u64, u64)>,
+    /// Laufende Zählungen (nach „Zwischenspeicher leeren“ mit dessen Fehler).
+    usage_jobs: Vec<UsageJob>,
     /// Hinweis im Fenster „Zusatzmodule“ (Lesen, Installieren, Entfernen oder
     /// Speichern misslang); die nächste Handlung dort leert ihn.
     pub note: Option<String>,
@@ -403,6 +412,8 @@ impl Plugins {
             generations: BTreeMap::new(),
             install: None,
             reading: None,
+            data_usage: BTreeMap::new(),
+            usage_jobs: Vec::new(),
             note: None,
             repo_fetch: default_repo_fetch,
             link_text: String::new(),
@@ -947,10 +958,13 @@ impl Plugins {
     /// [`Plugins::note`]), wenn es misslang.
     pub fn remove(&mut self, id: &str, config: &mut Config) -> bool {
         self.note = None;
-        if let Err(e) = plugin_places::uninstall(self.host.places(), id) {
+        // Beendet die Instanz und löscht auch den eigenen Datenordner (ein Update behält ihn).
+        if let Err(e) = self.host.uninstall(id) {
             self.note = Some(tr!("plugin-remove-failed", error = e.to_string()));
             return false;
         }
+        self.data_usage.remove(id);
+        self.usage_jobs.retain(|(p, _)| p != id);
         config.plugins.remove(id);
         self.host.forget_state(id);
         self.document.files.clear_folder(id);
@@ -1296,6 +1310,74 @@ impl Plugins {
         })
     }
 
+    /// Zählt die Belegung des Datenordners von `id` im Hintergrund (eine laufende Zählung
+    /// für `id` genügt); das Ergebnis steht danach in [`Plugins::data_usage`].
+    pub fn request_usage(&mut self, id: &str) {
+        if self.usage_jobs.iter().any(|(p, _)| p == id) {
+            return;
+        }
+        let root = self.host.places().data();
+        let plugin = id.to_string();
+        let job = Job::spawn(move |_| (None, data::usage_in(&root, &plugin)));
+        self.usage_jobs.push((id.to_string(), job));
+    }
+
+    /// „Zwischenspeicher leeren“: im Hintergrund leeren (läuft das Plug-in, über seinen
+    /// Datenordner, der dann auch offene Anhänge darin verwirft), dann neu zählen. Ein Fehler
+    /// steht danach in [`Plugins::note`].
+    pub fn clear_cache(&mut self, id: &str) {
+        // Eine ältere Zählung käme zu spät und mit dem alten Stand.
+        self.usage_jobs.retain(|(p, _)| p != id);
+        let root = self.host.places().data();
+        let running = self.host.data_folder(id);
+        let plugin = id.to_string();
+        let job = Job::spawn(move |_| {
+            let cleared = match running {
+                Some(d) => d.clear_cache(),
+                None => data::clear_cache_in(&root, &plugin),
+            };
+            (cleared.err(), data::usage_in(&root, &plugin))
+        });
+        self.usage_jobs.push((id.to_string(), job));
+    }
+
+    /// Die zuletzt gezählte Belegung (Daten, Zwischenspeicher) des Datenordners von `id`.
+    pub fn data_usage(&self, id: &str) -> Option<(u64, u64)> {
+        self.data_usage.get(id).copied()
+    }
+
+    /// Läuft noch eine Zählung der Belegung?
+    pub fn is_counting_usage(&self) -> bool {
+        !self.usage_jobs.is_empty()
+    }
+
+    /// Holt fertige Zählungen ab; `true`, wenn eine fertig wurde.
+    fn poll_usage(&mut self) -> bool {
+        let mut done = false;
+        let mut i = 0;
+        while i < self.usage_jobs.len() {
+            let (id, job) = &self.usage_jobs[i];
+            let result = match job.poll() {
+                Poll::Pending => {
+                    i += 1;
+                    continue;
+                }
+                Poll::Ready(r) => Some(r),
+                Poll::Lost => None,
+            };
+            let id = id.clone();
+            self.usage_jobs.remove(i);
+            done = true;
+            if let Some((error, usage)) = result {
+                if let Some(e) = error {
+                    self.note = Some(tr!("plugin-data-clear-failed", error = e));
+                }
+                self.data_usage.insert(id, usage);
+            }
+        }
+        done
+    }
+
     /// Holt ein fertig gelesenes Paket ab und bietet es an (Fehler in [`Plugins::note`]).
     fn poll_reading(&mut self) {
         let Some(job) = &self.reading else {
@@ -1523,6 +1605,7 @@ impl Plugins {
         self.poll_fetching();
         acted |= was_fetching && !self.is_fetching();
         acted |= self.poll_checks();
+        acted |= self.poll_usage();
         acted |= self.catalog.poll();
         if let Some(offer) = &self.install
             && let Some(choice) = plugin_prompts::show_install(ctx, offer, prompt_open)
@@ -1622,6 +1705,7 @@ impl Plugins {
             || self.is_reading()
             || self.is_fetching()
             || self.is_checking()
+            || self.is_counting_usage()
             || self.catalog.is_loading()
         {
             ctx.request_repaint_after(Duration::from_millis(50));

@@ -16,6 +16,7 @@
 mod bindings;
 pub mod canvas;
 pub mod command_places;
+pub mod data;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
@@ -37,10 +38,10 @@ use places::{Found, Places};
 use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
-    CallKind, CanvasEvent, ClipTarget, Command, CommandContext, Dialog, DialogEvent, DocumentEvent,
-    Engine, FieldKind, FieldValue, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level,
-    PluginError, Profile, Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent,
-    TreeNode, Workspace,
+    Area, CallKind, CanvasEvent, ClipTarget, Command, CommandContext, Dialog, DialogEvent,
+    DocumentEvent, Engine, FieldKind, FieldValue, FileFilter, FileMode, HostCalls, HostInfo,
+    Instance, Level, PluginError, Profile, Registration, RequestResult, Section, SketchInfo,
+    StatusText, TreeEvent, TreeNode, Workspace,
 };
 use services::{check_rel_path, check_size, check_tree, clip_tooltips, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -760,6 +761,9 @@ struct Mailbox {
     workspaces: BTreeSet<String>,
     /// Die Einstellungen des Plug-ins (für `settings.get`; nach „OK“ im Dialog erneuert).
     settings: BTreeMap<String, String>,
+    /// Der eigene Datenordner dieser Instanz (Vertrag 0.5; im Start-Thread vor `init` gesetzt,
+    /// am Ende der Instanz mit [`data::Datenordner::abort_all`] abgeräumt).
+    data: Option<Arc<data::Datenordner>>,
 }
 
 /// Darf ein Aufruf das Dokument und Dateien ändern?
@@ -821,6 +825,7 @@ impl Mailbox {
             revoked: BTreeSet::new(),
             workspaces: BTreeSet::new(),
             settings: BTreeMap::new(),
+            data: None,
         }
     }
 
@@ -1393,6 +1398,87 @@ impl HostCalls for Recorder {
         }
     }
 
+    // Eigener Datenordner (Vertrag 0.5): kein Recht, keine Nachfrage. Lesen auch in
+    // Lese-Aufrufen, Schreiben nur in schreibenden. Die Plattenarbeit läuft ohne Sperre des
+    // Postfachs (der Ordner wird vorher herausgenommen).
+
+    fn data_list(&mut self, a: Area, rel: &str) -> Result<Vec<String>, String> {
+        check_rel_path(rel)?;
+        let names = self.data()?.list(a, rel)?;
+        if names.len() > MAX_FOLDER_ENTRIES {
+            return Err(tr!(
+                "plugin-folder-too-many-entries",
+                max = MAX_FOLDER_ENTRIES.to_string()
+            ));
+        }
+        Ok(names)
+    }
+
+    fn data_size(&mut self, a: Area, rel: &str) -> Result<u64, String> {
+        check_file_path(rel)?;
+        self.data()?.size(a, rel)
+    }
+
+    fn data_read(&mut self, a: Area, rel: &str) -> Result<Vec<u8>, String> {
+        check_file_path(rel)?;
+        let bytes = self.data()?.read(a, rel)?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn data_read_at(
+        &mut self,
+        a: Area,
+        rel: &str,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        check_file_path(rel)?;
+        check_size(len as usize)?;
+        let bytes = self.data()?.read_at(a, rel, offset, len)?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn data_write(&mut self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        check_size(bytes.len())?;
+        self.data()?.write(a, rel, bytes)
+    }
+
+    fn data_append(&mut self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        check_size(bytes.len())?;
+        self.data()?.append(a, rel, bytes)
+    }
+
+    fn data_finish(&mut self, a: Area, rel: &str) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        self.data()?.finish(a, rel)
+    }
+
+    fn data_abort(&mut self, a: Area, rel: &str) {
+        // Verwerfen ist auch in Lese-Aufrufen erlaubt (es ändert kein Ziel).
+        if check_file_path(rel).is_ok()
+            && let Ok(d) = self.data()
+        {
+            d.abort(a, rel);
+        }
+    }
+
+    fn data_remove(&mut self, a: Area, rel: &str) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        self.data()?.remove(a, rel)
+    }
+
+    fn data_usage(&mut self) -> u64 {
+        self.data().map_or(0, |d| d.usage())
+    }
+
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
         lock(&self.0).require(Right::ModelRead)?;
         self.with_services(|plugin, s| s.model_sketches(plugin))
@@ -1460,6 +1546,12 @@ impl Recorder {
             s.chunk_instance(plugin, generation);
             f(plugin, s)
         })
+    }
+
+    /// Der eigene Datenordner dieser Instanz (aus dem Postfach genommen, damit keine Sperre über
+    /// der Plattenarbeit liegt).
+    fn data(&self) -> Result<Arc<data::Datenordner>, String> {
+        lock(&self.0).data.clone().ok_or_else(unavailable)
     }
 
     /// Fehler, wenn der laufende Aufruf nur lesen darf.
@@ -2585,6 +2677,52 @@ impl PluginHost {
         self.start(i);
     }
 
+    /// Entfernt das vom Nutzer installierte Plug-in `id` samt seinem Datenordner: erst endet die
+    /// laufende Instanz (ihre offenen Anhänge werden verworfen), dann werden der Ordner des
+    /// Plug-ins ([`places::uninstall`]) und sein Datenordner ([`data::delete_all_in`]) gelöscht.
+    /// Misslingt das Löschen des Plug-ins, startet es wieder. Ein Datenordner, der sich nicht
+    /// löschen lässt, ist nur ein Hinweis im Protokoll. Danach die Fundorte neu durchsuchen
+    /// ([`Self::rescan`]). Ein Update ([`places::install`]) behält den Datenordner.
+    pub fn uninstall(&mut self, id: &str) -> std::io::Result<()> {
+        let user = self.index(id).filter(|&i| {
+            self.entries[i]
+                .found
+                .iter()
+                .any(|f| f.origin == places::Origin::User)
+        });
+        if let Some(i) = user {
+            let lief = self.slots[i].generation != 0;
+            if lief {
+                self.stop_instance(i);
+                self.entries[i].state = EntryState::Off;
+            }
+            if let Err(e) = places::uninstall(&self.places, id) {
+                if lief {
+                    self.start(i);
+                }
+                return Err(e);
+            }
+        } else {
+            places::uninstall(&self.places, id)?;
+        }
+        if let Err(e) = data::delete_all_in(&self.places.data(), id) {
+            self.outbox.push(HostEvent::Log {
+                plugin: id.to_string(),
+                level: Level::Warning,
+                text: tr!("plugin-data-delete-failed", error = e),
+            });
+        }
+        Ok(())
+    }
+
+    /// Der Datenordner der laufenden Instanz von `id` (für „Zwischenspeicher leeren“ in der
+    /// Verwaltung: so verwirft er auch offene Anhänge im Zwischenspeicher); ohne Instanz `None`.
+    pub fn data_folder(&self, id: &str) -> Option<Arc<data::Datenordner>> {
+        let i = self.index(id)?;
+        let mb = self.slots[i].mailbox.as_ref()?;
+        lock(mb).data.clone()
+    }
+
     /// Schaltet ein Plug-in ein (startet es) oder aus (beendet es). Ein zu oft ausgefallenes
     /// Plug-in bleibt bis zum Programmneustart aus.
     pub fn set_enabled(&mut self, id: &str, on: bool) {
@@ -2705,6 +2843,7 @@ impl PluginHost {
             inst.shutdown();
         }
         if let Some(mb) = slot.mailbox.take() {
+            end_data(&mb);
             // Protokoll aus `shutdown` noch weitergeben, alles andere verfällt.
             let events = lock(&mb).take_events();
             self.outbox.extend(
@@ -2788,10 +2927,16 @@ impl PluginHost {
             settings: settings.into_iter().collect(),
         };
         let cache = self.places.cache.clone();
+        let data_root = self.places.data();
         let tx = self.tx.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("plugin-start-{}", manifest.id))
             .spawn(move || {
+                // Je Instanz ein neuer Datenordner (eigene Anhänge); Reste früherer Läufe weg,
+                // bevor `init` ihn benutzen kann. Plattenarbeit hier, nicht im Oberflächen-Thread.
+                let d = data::Datenordner::in_root(&data_root, &manifest.id, manifest.data_mb);
+                d.sweep_parts();
+                lock(&mailbox).data = Some(Arc::new(d));
                 let result = start_instance(&engine, &cache, &dir, &manifest, info, mailbox);
                 let _ = tx.send(Loaded { generation, result });
             });
@@ -2998,7 +3143,9 @@ impl PluginHost {
         self.retract(i);
         let slot = &mut self.slots[i];
         slot.instance = None;
-        slot.mailbox = None;
+        if let Some(mb) = slot.mailbox.take() {
+            end_data(&mb);
+        }
         slot.commands.clear();
         slot.workspaces.clear();
         slot.settings_dialog = None;
@@ -3019,13 +3166,26 @@ impl PluginHost {
 }
 
 impl Drop for PluginHost {
-    /// Beendet alle laufenden Instanzen (`shutdown`, Frist: Oberfläche).
+    /// Beendet alle laufenden Instanzen (`shutdown`, Frist: Oberfläche) und verwirft ihre offenen
+    /// Anhänge im Datenordner.
     fn drop(&mut self) {
         for slot in &mut self.slots {
             if let Some(inst) = slot.instance.as_mut() {
                 inst.shutdown();
             }
+            if let Some(mb) = &slot.mailbox {
+                end_data(mb);
+            }
         }
+    }
+}
+
+/// Die Instanz zum Postfach `mb` endet: ihr Datenordner verwirft die offenen Anhänge (die Ziele
+/// bleiben unverändert). Das Postfach ist dabei nicht gesperrt.
+fn end_data(mb: &Arc<Mutex<Mailbox>>) {
+    let d = lock(mb).data.take();
+    if let Some(d) = d {
+        d.abort_all();
     }
 }
 
@@ -3570,6 +3730,53 @@ mod grenzen {
         r.folder_abort("a.txt");
         lock(&r.0).read_only = false;
         assert!(r.document_begin("x", None).is_ok());
+    }
+
+    /// Eigener Datenordner (0.5): ohne Recht; in Lese-Aufrufen nur lesen; ohne Ordner (vor dem
+    /// Start) nicht verfügbar.
+    #[test]
+    fn data_calls_without_right_and_read_only() {
+        let root = std::env::temp_dir().join(format!("planora-data-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let manifest = mailbox().manifest;
+        let mut r = Recorder(Arc::new(Mutex::new(Mailbox::new(
+            "a.b".into(),
+            1,
+            manifest,
+            Rights::default(),
+        ))));
+        assert_eq!(r.data_write(Area::Data, "a.txt", b"x"), Err(unavailable()));
+        assert_eq!(r.data_usage(), 0);
+        lock(&r.0).data = Some(Arc::new(data::Datenordner::in_root(&root, "a.b", 1)));
+        assert_eq!(r.data_write(Area::Data, "a.txt", b"daten"), Ok(()));
+        assert_eq!(r.data_append(Area::Cache, "b.txt", b"teil"), Ok(()));
+        lock(&r.0).read_only = true;
+        let verboten = Err(tr!("plugin-call-read-only"));
+        assert_eq!(r.data_write(Area::Data, "a.txt", b"x"), verboten);
+        assert_eq!(r.data_append(Area::Data, "a.txt", b"x"), verboten);
+        assert_eq!(r.data_finish(Area::Cache, "b.txt"), verboten);
+        assert_eq!(r.data_remove(Area::Data, "a.txt"), verboten);
+        assert_eq!(r.data_read(Area::Data, "a.txt"), Ok(b"daten".to_vec()));
+        assert_eq!(
+            r.data_read_at(Area::Data, "a.txt", 1, 2),
+            Ok(b"at".to_vec())
+        );
+        assert_eq!(r.data_size(Area::Data, "a.txt"), Ok(5));
+        assert_eq!(r.data_list(Area::Data, ""), Ok(vec!["a.txt".to_string()]));
+        assert_eq!(
+            r.data_list(Area::Cache, ""),
+            Ok(Vec::new()),
+            "Zwischendatei unsichtbar"
+        );
+        assert_eq!(r.data_usage(), 9);
+        r.data_abort(Area::Cache, "b.txt");
+        assert_eq!(r.data_usage(), 5);
+        assert!(r.data_read(Area::Data, "").is_err());
+        assert!(r.data_read(Area::Data, "../a.txt").is_err());
+        lock(&r.0).read_only = false;
+        assert_eq!(r.data_remove(Area::Data, "a.txt"), Ok(()));
+        assert_eq!(r.data_usage(), 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Die Stück-Aufrufe (0.5): fremder Griff, zu großes Stück, ungültiger Pfad scheitern im Host.

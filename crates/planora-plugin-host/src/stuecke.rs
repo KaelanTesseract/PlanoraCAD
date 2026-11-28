@@ -152,6 +152,20 @@ impl Anhaenge {
         }
     }
 
+    /// Verwirft alle Anhänge, deren Ziel `dir` ist oder darunter liegt (Löschen eines Ordners,
+    /// Leeren des Zwischenspeichers).
+    pub fn abort_under(&mut self, dir: &Path) {
+        let ziele: Vec<PathBuf> = self
+            .offen
+            .keys()
+            .filter(|z| z.starts_with(dir))
+            .cloned()
+            .collect();
+        for z in ziele {
+            self.abort(&z);
+        }
+    }
+
     /// Bytes in allen offenen Zwischendateien.
     pub fn bytes_pending(&self) -> u64 {
         self.offen.values().map(|a| a.len).sum()
