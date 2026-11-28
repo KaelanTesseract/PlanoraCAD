@@ -353,19 +353,21 @@ impl Datenordner {
         self.reservieren(neu, alt)?;
         // Die Zwischendatei zählt nicht (die Reservierung steht für sie); Umbenennen und Abrechnen
         // geschehen zusammen unter der Sperre, damit ein Neuzählen nie dazwischen fällt.
-        let r = zwischendatei(&p, bytes).and_then(|tmp| {
-            let mut st = self.stand();
-            let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-            let r = umbenennen(&tmp, &p);
-            if r.is_ok() {
-                st.belegt = st.belegt.saturating_add(neu).saturating_sub(alt);
+        // Die Reservierung wird auf jedem Weg genau einmal frei.
+        let tmp = match zwischendatei(&p, bytes) {
+            Ok(tmp) => tmp,
+            Err(e) => {
+                self.abrechnen(neu, 0, 0);
+                return Err(e);
             }
-            st.reserviert = st.reserviert.saturating_sub(neu);
-            r
-        });
-        if r.is_err() {
-            self.abrechnen(neu, 0, 0);
+        };
+        let mut st = self.stand();
+        let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+        let r = umbenennen(&tmp, &p);
+        if r.is_ok() {
+            st.belegt = st.belegt.saturating_add(neu).saturating_sub(alt);
         }
+        st.reserviert = st.reserviert.saturating_sub(neu);
         r
     }
 }

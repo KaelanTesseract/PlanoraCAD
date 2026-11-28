@@ -185,6 +185,7 @@ fn job_result_arrives() {
         jobs,
         [FinishedJob {
             plugin: FAELLE.into(),
+            generation: h.generation(FAELLE).unwrap(),
             id: 1,
             watch: Watch::None,
             started: None,
@@ -548,5 +549,67 @@ fn plugin_end_kills_jobs_without_result() {
     let t = Instant::now();
     drop(h);
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    aufraeumen(&p);
+}
+
+/// Ein zurückgehaltenes Ergebnis geht nie an eine neue Instanz (sie kennt die Id nicht und
+/// vergibt dieselben Ids von vorn).
+#[test]
+fn held_result_never_reaches_new_instance() {
+    let (mut h, p) = gestartet("neue-generation");
+    job(&mut h, ECHO);
+    let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(30));
+    let alt = jobs.into_iter().next().unwrap();
+    assert_eq!(Some(alt.generation), h.generation(FAELLE));
+    h.restart(FAELLE);
+    let start = Instant::now();
+    while state(&h) != EntryState::Running {
+        h.poll();
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.poll();
+    assert_ne!(Some(alt.generation), h.generation(FAELLE));
+    h.deliver_job(alt.clone(), alt.outcome.clone());
+    assert!(
+        meldungen(&h.poll()).is_empty(),
+        "on-job an der neuen Instanz"
+    );
+    // Die neue Instanz bekommt ihre eigenen Ergebnisse (Id wieder 1).
+    job(&mut h, ECHO);
+    let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(30));
+    assert_eq!(jobs[0].id, 1);
+    h.deliver_job(jobs[0].clone(), jobs[0].outcome.clone());
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "job 1 done abc".to_string())]
+    );
+    aufraeumen(&p);
+}
+
+/// `job.start` nur in schreibenden Aufrufen: der Tooltip (ein lesender) wird abgewiesen.
+#[test]
+fn job_start_refused_in_read_only_call() {
+    let (mut h, p) = gestartet("nur-lesen");
+    let text = h.tooltip(FAELLE, "pruef", 4).unwrap();
+    assert!(text.starts_with("job ") && text != "job ok", "{text}");
+    assert!(job_balken(&h.poll()).is_empty());
+    assert!(h.take_finished_jobs().is_empty());
+    aufraeumen(&p);
+}
+
+/// Solange Jobs laufen, hat der Host Arbeit (die App zeichnet weiter und ruft `poll`).
+#[test]
+fn running_jobs_keep_host_pending() {
+    let (mut h, p) = gestartet("arbeit");
+    h.poll();
+    assert!(!h.has_pending());
+    job(&mut h, ZAEHLEN);
+    h.poll();
+    assert!(h.has_pending());
+    let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(30));
+    assert_eq!(jobs[0].outcome, JobOutcome::Done(b"gezaehlt 100".to_vec()));
+    h.poll();
+    assert!(!h.has_pending());
     aufraeumen(&p);
 }

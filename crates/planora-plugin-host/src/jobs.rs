@@ -100,6 +100,8 @@ impl JobOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FinishedJob {
     pub plugin: String,
+    /// Die Instanz (Generation), die den Job gestartet hat; nur sie bekommt `on-job`.
+    pub generation: u64,
     pub id: u64,
     pub watch: Watch,
     pub started: Option<DocState>,
@@ -111,6 +113,8 @@ pub(crate) struct Basis {
     pub engine: Arc<Engine>,
     pub component: Component,
     pub manifest: Manifest,
+    /// Die Generation der Instanz (für [`FinishedJob::generation`]).
+    pub generation: u64,
     pub languages: BTreeMap<String, String>,
     pub konto: Arc<Speicherkonto>,
     pub data: Option<Arc<Datenordner>>,
@@ -245,6 +249,7 @@ impl Jobs {
             }),
             Err(e) => inner.fertig.push(FinishedJob {
                 plugin: self.plugin().to_string(),
+                generation: self.basis.generation,
                 id,
                 watch: w.meta.watch,
                 started: w.meta.started,
@@ -272,6 +277,7 @@ impl Jobs {
             let plugin = self.plugin().to_string();
             inner.fertig.push(FinishedJob {
                 plugin,
+                generation: self.basis.generation,
                 id,
                 watch: w.meta.watch,
                 started: w.meta.started,
@@ -310,6 +316,7 @@ impl Jobs {
                     fortschritt.retain(|(i, _)| *i != id);
                     out.push(Meldung::Ende(FinishedJob {
                         plugin: self.plugin().to_string(),
+                        generation: self.basis.generation,
                         id,
                         watch: l.meta.watch,
                         started: l.meta.started,
@@ -354,6 +361,14 @@ impl Jobs {
                 .map(Meldung::Ende),
         );
         out
+    }
+
+    /// Gibt es laufende, wartende oder ohne Faden beendete Jobs, oder liegt eine Nachricht
+    /// eines Fadens bereit? Dann muss das Programm weiter `poll` rufen.
+    pub fn busy(&self) -> bool {
+        let inner = lock(&self.inner);
+        !inner.ende
+            && (!inner.laufend.is_empty() || !inner.wartend.is_empty() || !inner.fertig.is_empty())
     }
 
     /// Das Plug-in endet: alle Jobs hart beenden, die Schlange leeren, Ergebnisse verwerfen.
@@ -418,6 +433,13 @@ fn ausfuehren(
     signal: &Arc<JobSignal>,
     tx: &Sender<Nachricht>,
 ) {
+    // Endet der Faden mit einer Panik (ein Fehler im Programm), meldet der Wächter das Ende
+    // trotzdem: sonst bliebe der Platz belegt und der Balken stehen.
+    let mut waechter = Waechter {
+        tx: tx.clone(),
+        id,
+        gemeldet: false,
+    };
     let host = JobHost {
         basis: Arc::clone(basis),
         signal: Arc::clone(signal),
@@ -440,7 +462,26 @@ fn ausfuehren(
             inst.run_job(kind, &input)
         });
     let outcome = ausgang(r, signal);
+    waechter.gemeldet = true;
     let _ = tx.send(Nachricht::Ende { id, outcome });
+}
+
+/// Meldet das Ende eines Jobs, dessen Faden ohne Ergebnis abbricht (Panik).
+struct Waechter {
+    tx: Sender<Nachricht>,
+    id: u64,
+    gemeldet: bool,
+}
+
+impl Drop for Waechter {
+    fn drop(&mut self) {
+        if !self.gemeldet {
+            let _ = self.tx.send(Nachricht::Ende {
+                id: self.id,
+                outcome: JobOutcome::Crashed(tr!("plugin-job-panicked")),
+            });
+        }
+    }
 }
 
 /// Ordnet den Ausgang eines Jobs ein. Abgebrochen ist abgebrochen, gleich wie er endete.
@@ -487,7 +528,12 @@ impl JobHost {
     fn ignoriert(&self, call: &str) {
         self.protokoll(
             Level::Warning,
-            &format!("{call} in job {}: {NOT_IN_JOB}", self.id),
+            &tr!(
+                "plugin-job-call-ignored",
+                call = call,
+                job = self.id.to_string(),
+                code = NOT_IN_JOB
+            ),
         );
     }
 
@@ -497,7 +543,16 @@ impl JobHost {
     }
 
     /// Die Dateien für Jobs, wenn der Griff dem Plug-in gehört.
+    /// Fehler, wenn der Job hart beendet ist (dann keine Platten- und Dateiarbeit mehr).
+    fn lebt(&self) -> Result<(), String> {
+        if self.signal.killed() {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
     fn griff(&self, h: u64) -> Result<Arc<dyn JobFiles>, String> {
+        self.lebt()?;
         let eigen = self
             .basis
             .mailbox
@@ -510,6 +565,7 @@ impl JobHost {
     }
 
     fn data(&self) -> Result<&Datenordner, String> {
+        self.lebt()?;
         self.basis.data.as_deref().ok_or_else(unavailable)
     }
 
@@ -829,6 +885,27 @@ mod tests {
         );
         s.kill();
         assert!(s.should_stop());
+    }
+
+    #[test]
+    fn panicking_thread_still_reports_its_end() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let faden = std::thread::spawn(move || {
+            let _w = Waechter {
+                tx,
+                id: 7,
+                gemeldet: false,
+            };
+            panic!("Fehler im Programm");
+        });
+        assert!(faden.join().is_err());
+        match rx.try_recv() {
+            Ok(Nachricht::Ende {
+                id: 7,
+                outcome: JobOutcome::Crashed(_),
+            }) => {}
+            _ => panic!("kein Ende gemeldet"),
+        }
     }
 
     #[test]

@@ -1898,6 +1898,11 @@ impl PluginHost {
         let Some(i) = self.running(&job.plugin) else {
             return;
         };
+        // Nur die Instanz, die ihn gestartet hat: eine neue kennt die Id nicht (und vergibt
+        // dieselben Ids von vorn).
+        if self.slots[i].generation != job.generation {
+            return;
+        }
         let outcome = outcome.to_wit();
         self.call_as(i, Mode::Write, |inst| inst.on_job(job.id, &outcome));
     }
@@ -1964,7 +1969,7 @@ impl PluginHost {
             self.outbox.push(HostEvent::Log {
                 plugin: id,
                 level: Level::Warning,
-                text: "Job threads did not end in time; their results are dropped.".to_string(),
+                text: tr!("plugin-job-threads-left"),
             });
         }
     }
@@ -2124,11 +2129,15 @@ impl PluginHost {
     /// Programm bald wieder zeichnen, auch wenn sonst nichts geschieht.
     pub fn has_pending(&self) -> bool {
         !self.outbox.is_empty()
+            || !self.finished.is_empty()
             || self.slots.iter().any(|s| {
                 s.instance.is_some()
-                    && s.mailbox
-                        .as_ref()
-                        .is_some_and(|mb| !lock(mb).deliveries.is_empty())
+                    && s.mailbox.as_ref().is_some_and(|mb| {
+                        let mb = lock(mb);
+                        // Laufende und wartende Jobs: ihr Fortschritt, Nachrücken und Ende kommen
+                        // nur über `poll`.
+                        !mb.deliveries.is_empty() || mb.jobs.as_ref().is_some_and(|j| j.busy())
+                    })
             })
     }
 
@@ -3515,6 +3524,7 @@ fn start_instance(
         engine: Arc::clone(engine),
         component: component.clone(),
         manifest: manifest.clone(),
+        generation: lock(&mailbox).generation,
         languages: languages.clone(),
         konto: instance.konto(),
         data,

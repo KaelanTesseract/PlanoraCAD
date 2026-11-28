@@ -1822,6 +1822,11 @@ impl Guest for Faelle {
             1 if TOOLTIP_NEU.load(Ordering::Relaxed) => Some("Maß 20 × 5".into()),
             1 => Some("Maß 10 × 5".into()),
             2 => Some("x".repeat(2048)),
+            // Ein lesender Aufruf darf keinen Job starten.
+            4 => Some(format!(
+                "job {}",
+                kurz(job::start("echo", b"", "job-text", &[], Watch::None))
+            )),
             _ => None,
         }
     }

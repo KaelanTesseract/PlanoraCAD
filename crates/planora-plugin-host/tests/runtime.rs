@@ -6,7 +6,9 @@ mod source_hash;
 use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Manifest;
 use planora_plugin_host::package::Package;
-use planora_plugin_host::runtime::{CallKind, Engine, HostCalls, Instance, PluginError};
+use planora_plugin_host::runtime::{
+    CallKind, Engine, HostCalls, Instance, JobSignal, PluginError, Speicherkonto,
+};
 use planora_plugin_host::runtime::{
     CanvasEvent, CommandContext, Dialog, DialogEvent, FieldValue, HostInfo, LengthUnit, Level,
     RequestResult, Right, StatusLevel, StatusText, Theme,
@@ -516,4 +518,43 @@ fn account_counts_growth_and_limit_is_shared_sum() {
         inst.run_command("speicher-80").unwrap_err(),
         PluginError::OutOfMemory
     );
+}
+
+/// Eine Job-Instanz bucht schon ihren Anfangsspeicher auf das Konto des Plug-ins: passt er nicht,
+/// ist das `OutOfMemory` (der Host macht daraus `crashed` „Speicher voll“), und nichts bleibt
+/// gebucht. Mit Platz läuft `run-job` und gibt beim Ende alles zurück.
+#[test]
+fn job_initial_memory_comes_from_account() {
+    let engine = Engine::new().unwrap();
+    let (m, p) = laden("test-faelle");
+    let component = engine.compile(&m, &p.wasm).unwrap();
+    let voll = Speicherkonto::new(1);
+    let r = engine.instantiate_job(
+        &m,
+        &component,
+        &p.languages,
+        "de",
+        std::sync::Arc::clone(&voll),
+        Box::new(FakeHost::default()),
+        JobSignal::new(),
+    );
+    assert_eq!(r.err(), Some(PluginError::OutOfMemory));
+    assert_eq!(voll.belegt(), 0);
+
+    let konto = Speicherkonto::new(512);
+    let mut job = engine
+        .instantiate_job(
+            &m,
+            &component,
+            &p.languages,
+            "de",
+            std::sync::Arc::clone(&konto),
+            Box::new(FakeHost::default()),
+            JobSignal::new(),
+        )
+        .unwrap();
+    assert!(konto.belegt() > 1 << 20);
+    assert_eq!(job.run_job("echo", b"abc"), Ok(Ok(b"abc".to_vec())));
+    drop(job);
+    assert_eq!(konto.belegt(), 0);
 }

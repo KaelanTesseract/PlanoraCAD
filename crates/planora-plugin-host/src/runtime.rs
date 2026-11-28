@@ -675,6 +675,8 @@ impl Grenzen {
     }
 
     fn deny(&mut self) -> wasmtime::Result<bool> {
+        // Ein abgewiesenes Wachstum ist nicht gebucht: nichts zum Zurückbuchen.
+        self.offen = None;
         self.oom = true;
         Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
     }
@@ -1443,15 +1445,20 @@ impl Engine {
         languages: &BTreeMap<String, String>,
         host: Box<dyn HostCalls>,
     ) -> Result<Instance, PluginError> {
+        let component = self.compile(manifest, wasm)?;
+        self.instantiate_component(manifest, &component, languages, host)
+    }
+
+    /// Übersetzt `wasm` (ohne Zwischenspeicher; der Host nimmt `places::load_component`).
+    pub fn compile(&self, manifest: &Manifest, wasm: &[u8]) -> Result<Component, PluginError> {
         Self::check_api(manifest)?;
-        let component = Component::new(&self.inner, wasm).map_err(|e| {
+        Component::new(&self.inner, wasm).map_err(|e| {
             PluginError::Load(tr!(
                 "plugin-load-failed",
                 plugin = &manifest.name,
                 error = format!("{e:#}")
             ))
-        })?;
-        self.instantiate_component(manifest, &component, languages, host)
+        })
     }
 
     /// Legt eine Instanz aus einer schon übersetzten Komponente an (siehe `places::load_component`).
@@ -2592,6 +2599,11 @@ mod tests {
         assert!(g.table_growing(0, 1000, None).unwrap());
         assert!(g.table_grow_failed(format_err!("voll")).is_err());
         assert_eq!((konto.belegt(), g.table_bytes), (1 << 20, 0));
+        // Abgewiesen und danach gescheitert: das frühere, gelungene Wachstum bleibt gebucht.
+        assert!(g.memory_growing(1 << 20, 2 << 20, None).unwrap());
+        assert!(g.memory_growing(2 << 20, 64 << 20, None).is_err());
+        assert!(g.memory_grow_failed(format_err!("mmap")).is_err());
+        assert_eq!((konto.belegt(), g.memory_bytes), (2 << 20, 2 << 20));
         drop(g);
         assert_eq!(konto.belegt(), 0);
     }
