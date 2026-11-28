@@ -1373,35 +1373,6 @@ impl PlanoraApp {
         if ctx.current_pass_index() != 0 {
             return;
         }
-        // Diagnose für den Handtest (F6): Kommt Strg+C/X/V als `Event::Copy`/`Cut`/`Paste`, steht
-        // im Protokoll, wie die Lage war und ob die Tasten dort ankamen (Skizze oder Fläche).
-        let clip = clip_events(ctx);
-        let (typing, dialog) = (
-            viewport::typing(ctx),
-            keymap::clipboard_keys::dialog_focus(ctx),
-        );
-        let lage = (!clip.is_empty()).then(|| {
-            format!(
-                "Zwischenablage {}: canvas_focus={} canvas_clip_free={} typing={typing}                  dialog_focus={dialog} windows_open={} fokus={:?}",
-                clip.join("+"),
-                keymap::clipboard_keys::canvas_focus(ctx),
-                keymap::clipboard_keys::canvas_clip_free(ctx),
-                self.windows_open(),
-                ctx.memory(|m| m.focused()),
-            )
-        });
-        self.shortcut_keys(ctx);
-        if let Some(lage) = lage {
-            let genommen = clip_events(ctx).is_empty() && !clip_keys_left(ctx);
-            crate::diag::info(&format!(
-                "{lage} ziel={}",
-                clip_ziel(genommen, typing, dialog)
-            ));
-        }
-    }
-
-    /// Die Tastenkürzel des Hauptfensters ([`PlanoraApp::shortcuts`] ohne die Diagnose).
-    fn shortcut_keys(&mut self, ctx: &egui::Context) {
         // Skizzen 10: Alt allein und Pfeil hoch gehalten (die Triade der 3D-Skizze); der Verfolger
         // muss jedes Bild sehen, auch wenn sonst gesperrt ist.
         self.triad_keys(ctx);
@@ -2906,49 +2877,6 @@ pub(crate) fn run_blend(ws: &mut Workspace, chamfer: bool) {
     } else {
         commands::run_action(ws, Action::Fillet);
     }
-}
-
-/// Die Ereignisse der Zwischenablage in der Eingabe dieses Bilds (`copy`, `cut`, `paste`).
-fn clip_events(ctx: &egui::Context) -> Vec<&'static str> {
-    ctx.input(|i| {
-        i.events
-            .iter()
-            .filter_map(|e| match e {
-                egui::Event::Copy => Some("copy"),
-                egui::Event::Cut => Some("cut"),
-                egui::Event::Paste(_) => Some("paste"),
-                _ => None,
-            })
-            .collect()
-    })
-}
-
-/// Wohin Strg+C/X/V ging (Diagnosezeile): an Skizze oder Fläche (`programm`), sonst ans
-/// fokussierte Textfeld, an den Plug-in-Dialog mit Fokus oder an niemanden.
-fn clip_ziel(genommen: bool, typing: bool, dialog: bool) -> &'static str {
-    match (genommen, typing, dialog) {
-        (true, _, _) => "programm",
-        (false, true, _) => "textfeld",
-        (false, false, true) => "dialog",
-        (false, false, false) => "keins",
-    }
-}
-
-/// Liegt noch ein umgewandeltes, von keiner Aktion genommenes Strg+C/X/V in der Eingabe?
-fn clip_keys_left(ctx: &egui::Context) -> bool {
-    ctx.input(|i| {
-        i.events.iter().any(|e| {
-            matches!(
-                e,
-                egui::Event::Key {
-                    key: egui::Key::C | egui::Key::X | egui::Key::V,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } if modifiers.command
-            )
-        })
-    })
 }
 
 /// Text des Menüeintrags „Rückgängig“: mit Aktionsnamen „Rückgängig: Quader anlegen“, ohne
