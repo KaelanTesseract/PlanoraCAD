@@ -4081,6 +4081,7 @@ plugin-canvas-duplicate-id = The id { $id } already belongs to an element in ano
 plugin-canvas-too-many-elements = Too many elements on the canvas (at most { $max }).
 plugin-canvas-too-many-snap-points = Too many snap points on the canvas (at most { $max } per workspace and tab).
 plugin-canvas-too-many-points = Too many points on the canvas (elements and snap points together at most { $max } per workspace and tab).
+plugin-canvas-too-much-text = Too much text on the canvas (texts and image paths together at most { $max } bytes per workspace and tab).
 plugin-canvas-slow = The plug-in { $plugin } needs { $ms } ms on average for canvas events (target: at most { $limit } ms); the program may stutter.
 plugin-menu-cut = The plug-in's context menu was shortened: at most { $max } entries in { $depth } levels, registered commands only, no empty submenus.
 plugin-error-trap = The plug-in crashed: { $error }

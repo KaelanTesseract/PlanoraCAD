@@ -4064,6 +4064,7 @@ plugin-canvas-duplicate-id = Die Kennung { $id } gehört schon einem Element in 
 plugin-canvas-too-many-elements = Zu viele Elemente in der Zeichenfläche (höchstens { $max }).
 plugin-canvas-too-many-snap-points = Zu viele Fangpunkte in der Zeichenfläche (höchstens { $max } je Arbeitsbereich und Tab).
 plugin-canvas-too-many-points = Zu viele Punkte in der Zeichenfläche (Elemente und Fangpunkte zusammen höchstens { $max } je Arbeitsbereich und Tab).
+plugin-canvas-too-much-text = Zu viel Text in der Zeichenfläche (Texte und Bildpfade zusammen höchstens { $max } Bytes je Arbeitsbereich und Tab).
 plugin-canvas-slow = Das Plug-in { $plugin } braucht für Ereignisse der Zeichenfläche im Mittel { $ms } ms (Ziel: höchstens { $limit } ms); die Bedienung kann ruckeln.
 plugin-menu-cut = Das Kontextmenü des Plug-ins wurde gekürzt: höchstens { $max } Einträge in { $depth } Ebenen, nur angemeldete Befehle, keine leeren Untermenüs.
 plugin-error-trap = Das Plug-in ist abgestürzt: { $error }

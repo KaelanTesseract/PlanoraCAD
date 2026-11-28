@@ -3,7 +3,7 @@
 use planora_app::canvas::registry::{intern, key, name};
 use planora_app::canvas::store::{
     CanvasError, CanvasStore, LayerColor, LayerInfo, MAX_LAYERS, MAX_SNAP_POINTS,
-    MAX_WORKSPACE_ELEMENTS, MAX_WORKSPACE_POINTS,
+    MAX_WORKSPACE_ELEMENTS, MAX_WORKSPACE_POINTS, MAX_WORKSPACE_TEXT_BYTES,
 };
 use planora_app::plugin_canvas::CanvasShared;
 use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units};
@@ -413,6 +413,132 @@ fn points_of_elements_and_snap_share_a_budget() {
     s.clear_layer("a");
     s.upsert("b", vec![zug(0, MAX_WORKSPACE_POINTS - per)])
         .unwrap();
+}
+
+fn text(id: u64, bytes: usize) -> Element {
+    Element {
+        id,
+        style: style(),
+        geometry: Geometry::Text {
+            at: [0.0, 0.0],
+            text: "a".repeat(bytes),
+            height: 1.0,
+            height_units: Units::Screen,
+            align: planora_plugin_api::draw::Align::Left,
+            rotation_deg: 0.0,
+        },
+    }
+}
+
+fn bild(id: u64, path_bytes: usize) -> Element {
+    Element {
+        id,
+        style: style(),
+        geometry: Geometry::Image {
+            path: "p".repeat(path_bytes),
+            min: [0.0, 0.0],
+            size: [1.0, 1.0],
+        },
+    }
+}
+
+const TEXT_MAX: usize = planora_plugin_api::draw::MAX_TEXT_BYTES;
+
+/// Füllt die Ebene "a" mit Texten zu je 4 KiB bis genau an die Grenze; liefert die Anzahl.
+fn fill_text(s: &mut CanvasStore) -> u64 {
+    let n = (MAX_WORKSPACE_TEXT_BYTES / TEXT_MAX) as u64;
+    for i in 1..=n {
+        s.upsert("a", vec![text(i, TEXT_MAX)]).unwrap();
+    }
+    n
+}
+
+#[test]
+fn text_bytes_are_limited_per_workspace() {
+    let mut s = CanvasStore::default();
+    let n = fill_text(&mut s);
+    // 17 000 Texte zu 4 KiB passen nicht: der Text nach der Grenze scheitert ganz.
+    let rev = s.revision;
+    assert_eq!(
+        s.upsert("a", vec![text(n + 1, 1)]),
+        Err(CanvasError::TooMuchText {
+            max: MAX_WORKSPACE_TEXT_BYTES
+        })
+    );
+    assert_eq!(s.revision, rev);
+    assert_eq!(s.len(), n as usize);
+    assert!(s.element(n + 1).is_none());
+    // Ersetzen durch einen größeren Text scheitert, durch einen kleineren gelingt.
+    assert!(s.upsert("a", vec![text(1, TEXT_MAX + 1)]).is_err());
+    s.upsert("a", vec![text(1, 10)]).unwrap();
+    s.upsert("a", vec![text(n + 1, TEXT_MAX - 10)]).unwrap();
+    // Ein anderer Tab hat sein eigenes Budget.
+    let mut other = CanvasStore::default();
+    other.upsert("a", vec![text(1, TEXT_MAX)]).unwrap();
+}
+
+#[test]
+fn removing_text_frees_budget() {
+    let mut s = CanvasStore::default();
+    let n = fill_text(&mut s);
+    assert!(s.upsert("a", vec![text(n + 1, TEXT_MAX)]).is_err());
+    s.remove("a", &[1]);
+    s.upsert("a", vec![text(n + 1, TEXT_MAX)]).unwrap();
+    // Leeren der Ebene gibt alles frei (auch Texte ohne Kennung).
+    assert!(s.upsert("a", vec![text(0, 1)]).is_err());
+    s.clear_layer("a");
+    s.upsert("a", vec![text(0, TEXT_MAX); n as usize]).unwrap();
+    assert!(s.upsert("a", vec![text(0, 1)]).is_err());
+    s.clear_layer("a");
+    s.upsert("b", vec![text(7, MAX_WORKSPACE_TEXT_BYTES + 1)])
+        .unwrap_err();
+    s.upsert("b", vec![text(7, TEXT_MAX)]).unwrap();
+}
+
+#[test]
+fn image_paths_count_too() {
+    let mut s = CanvasStore::default();
+    let per = planora_plugin_api::draw::MAX_PATH_BYTES;
+    let n = (MAX_WORKSPACE_TEXT_BYTES / per) as u64;
+    for i in 1..=n {
+        s.upsert("a", vec![bild(i, per)]).unwrap();
+    }
+    assert_eq!(
+        s.upsert("a", vec![bild(n + 1, 1)]),
+        Err(CanvasError::TooMuchText {
+            max: MAX_WORKSPACE_TEXT_BYTES
+        })
+    );
+    // Texte und Bildpfade teilen sich das Budget.
+    assert!(s.upsert("a", vec![text(0, 1)]).is_err());
+    s.remove("a", &[1]);
+    s.upsert("a", vec![text(0, per)]).unwrap();
+}
+
+#[test]
+fn too_much_text_is_reported_through_apply() {
+    let c = CanvasShared::default();
+    c.set_active_tab(1);
+    let n = MAX_WORKSPACE_TEXT_BYTES / TEXT_MAX;
+    let els: Vec<Element> = (1..=n as u64).map(|i| text(i, TEXT_MAX)).collect();
+    c.apply(
+        "p",
+        CanvasCall::Upsert {
+            workspace: "w".into(),
+            layer: "l".into(),
+            elements: els,
+        },
+    )
+    .unwrap();
+    let r = c.apply(
+        "p",
+        CanvasCall::Upsert {
+            workspace: "w".into(),
+            layer: "l".into(),
+            elements: vec![text(n as u64 + 1, 1)],
+        },
+    );
+    assert!(r.is_err());
 }
 
 #[test]
