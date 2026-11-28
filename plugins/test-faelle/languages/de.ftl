@@ -109,3 +109,5 @@ ablage-schreiben-befehl = Ablage schreiben
 ablage-riesig-befehl = Riesige Ablage
 schritt-zug = Rechteck { $n } verschieben
 stand-befehl = Stand melden
+job-befehl = Job starten
+job-text = Rechnet { $art }

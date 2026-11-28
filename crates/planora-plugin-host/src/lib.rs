@@ -12,11 +12,16 @@
 //! Oberflächen-Thread aus (nicht in `init`). Die Dienste gehören dem `PluginHost`
 //! ([`PluginHost::set_services`], geteilt als `Arc<Mutex<Box<dyn HostServices>>>`) und werden der
 //! Instanz nur für die Dauer eines Aufrufs gereicht.
+//!
+//! Zweite Ausnahme (Vertrag 0.5): Hintergrund-Aufgaben laufen in eigenen Instanzen und Fäden
+//! ([`jobs`]); ihr Fortschritt und Ende kommen über [`PluginHost::poll`] heraus, ihr Ergebnis stellt
+//! das Programm mit [`PluginHost::deliver_job`] zu.
 
 mod bindings;
 pub mod canvas;
 pub mod command_places;
 pub mod data;
+pub mod jobs;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
@@ -29,6 +34,7 @@ pub mod settings;
 pub mod stuecke;
 pub mod texts;
 
+pub use jobs::{FinishedJob, JobFiles, JobOutcome, JobStart};
 pub use services::{DocState, HostServices};
 
 use canvas::{CanvasCall, CanvasMode, CanvasStats};
@@ -174,6 +180,8 @@ fn event_size(e: &HostEvent) -> usize {
                     .map_or(0, |(label, command)| label.len() + command.len())
         }
         HostEvent::Progress { key, label, .. } => key.len() + label.len(),
+        HostEvent::JobProgress { label, .. } => label.len(),
+        HostEvent::JobEnded { .. } => 0,
         HostEvent::ProgressDone { key, .. } => key.len(),
         HostEvent::ClipboardWrite { text, .. } => text.len(),
         HostEvent::CloseDialog { id, .. } => id.len(),
@@ -715,6 +723,17 @@ pub enum HostEvent {
         filters: Vec<FileFilter>,
         suggested: String,
     },
+    /// Der Balken eines Jobs (Vertrag 0.5) zeigen oder erneuern: beim Start (`queued`: er wartet
+    /// noch auf einen Platz), wenn er zu laufen beginnt und bei `job-ctx.progress`.
+    JobProgress {
+        plugin: String,
+        id: u64,
+        label: String,
+        fraction: Option<f32>,
+        queued: bool,
+    },
+    /// Der Job ist zu Ende (auch hart beendet mit dem Plug-in): sein Balken verschwindet.
+    JobEnded { plugin: String, id: u64 },
     /// Das Plug-in ist ausgefallen (je Ausfall genau einmal).
     Failed { plugin: String, reason: String },
     /// Etwas Gespeichertes hat sich geändert: [`PluginHost::plugin_states`] neu speichern.
@@ -776,6 +795,11 @@ struct Mailbox {
     /// Der eigene Datenordner dieser Instanz (Vertrag 0.5; im Start-Thread vor `init` gesetzt,
     /// am Ende der Instanz mit [`data::Datenordner::abort_all`] abgeräumt).
     data: Option<Arc<data::Datenordner>>,
+    /// Die Hintergrund-Aufgaben dieser Instanz (Vertrag 0.5; im Start-Thread vor `init` gesetzt,
+    /// am Ende der Instanz mit [`jobs::Jobs::kill_all`] beendet).
+    jobs: Option<Arc<jobs::Jobs>>,
+    /// Der laufende Aufruf ist ein schreibender vom Oberflächen-Thread (nur dann `job.start`).
+    writable_call: bool,
 }
 
 /// Darf ein Aufruf das Dokument und Dateien ändern?
@@ -838,6 +862,8 @@ impl Mailbox {
             workspaces: BTreeSet::new(),
             settings: BTreeMap::new(),
             data: None,
+            jobs: None,
+            writable_call: false,
         }
     }
 
@@ -1511,6 +1537,59 @@ impl HostCalls for Recorder {
         self.data().map_or(0, |d| d.usage())
     }
 
+    // Hintergrund-Aufgaben (0.5): nur aus schreibenden Aufrufen; `watch` braucht ein Dokument.
+
+    fn job_start(
+        &mut self,
+        kind: String,
+        input: Vec<u8>,
+        label: String,
+        watch: runtime::Watch,
+        language: &str,
+    ) -> Result<runtime::JobId, String> {
+        let (jobs, schreibend) = {
+            let mb = lock(&self.0);
+            (mb.jobs.clone(), mb.writable_call)
+        };
+        if !schreibend {
+            return Err(tr!("plugin-call-read-only"));
+        }
+        let jobs = jobs.ok_or_else(unavailable)?;
+        check_size(input.len())?;
+        let started = self
+            .with_services(|plugin, s| Ok(s.document_state(plugin)))
+            .ok()
+            .flatten();
+        if watch != runtime::Watch::None && started.is_none() {
+            return Err(jobs::NO_DOCUMENT.to_string());
+        }
+        let start = JobStart {
+            kind,
+            input,
+            label: label.clone(),
+            watch,
+            started,
+        };
+        let (id, queued) = jobs.start(start, language)?;
+        let mut mb = lock(&self.0);
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::JobProgress {
+            plugin,
+            id,
+            label,
+            fraction: None,
+            queued,
+        });
+        Ok(id)
+    }
+
+    fn job_cancel(&mut self, id: runtime::JobId) {
+        let jobs = lock(&self.0).jobs.clone();
+        if let Some(j) = jobs {
+            j.cancel(id);
+        }
+    }
+
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
         lock(&self.0).require(Right::ModelRead)?;
         self.with_services(|plugin, s| s.model_sketches(plugin))
@@ -1747,6 +1826,10 @@ pub struct PluginHost {
     rx: Receiver<Loaded>,
     /// Die Dienste des Programms ([`set_services`](Self::set_services)).
     services: Option<Services>,
+    /// Lesender Zugriff der Jobs auf Dateigriffe ([`set_job_files`](Self::set_job_files)).
+    job_files: jobs::SharedJobFiles,
+    /// Fertige Jobs, in der Reihenfolge ihres Endes ([`take_finished_jobs`](Self::take_finished_jobs)).
+    finished: Vec<FinishedJob>,
 }
 
 impl PluginHost {
@@ -1775,6 +1858,114 @@ impl PluginHost {
             tx,
             rx,
             services: None,
+            job_files: Arc::new(Mutex::new(None)),
+            finished: Vec::new(),
+        }
+    }
+
+    /// Übergibt den lesenden Zugriff der Jobs auf die Dateigriffe der Plug-ins (gilt auch für
+    /// schon laufende Instanzen).
+    pub fn set_job_files(&mut self, files: Arc<dyn JobFiles>) {
+        *lock(&self.job_files) = Some(files);
+    }
+
+    /// Bricht den Job `id` von `plugin` ab (unbekannt: nichts). Wartet er noch, endet er sofort
+    /// mit `cancelled`; läuft er, sieht er das Merkmal und endet spätestens nach
+    /// [`jobs::CANCEL_GRACE`] hart.
+    pub fn cancel_job(&mut self, plugin: &str, id: u64) {
+        let Some(i) = self.running(plugin) else {
+            return;
+        };
+        let jobs = self.slots[i]
+            .mailbox
+            .as_ref()
+            .and_then(|mb| lock(mb).jobs.clone());
+        if let Some(j) = jobs {
+            j.cancel(id);
+        }
+    }
+
+    /// Fertige Jobs (Reihenfolge des Endes); die App stellt sie in Task 10 zu.
+    pub fn take_finished_jobs(&mut self) -> Vec<FinishedJob> {
+        std::mem::take(&mut self.finished)
+    }
+
+    /// Ruft `on-job` als schreibenden Aufruf (Grenzen wie ein Befehl) mit den Diensten des
+    /// Programms ([`set_services`](Self::set_services), also des aktiven Tabs) – derselbe Weg
+    /// wie [`run_command_in`](Self::run_command_in). `outcome` hat das Programm entschieden
+    /// (etwa `stale`). Läuft das Plug-in nicht mehr, geschieht nichts.
+    pub fn deliver_job(&mut self, job: FinishedJob, outcome: JobOutcome) {
+        let Some(i) = self.running(&job.plugin) else {
+            return;
+        };
+        let outcome = outcome.to_wit();
+        self.call_as(i, Mode::Write, |inst| inst.on_job(job.id, &outcome));
+    }
+
+    /// Holt Fortschritt und Ende der Jobs von Eintrag `i` ab (und das Protokoll ihrer Fäden).
+    fn poll_jobs(&mut self, i: usize) {
+        let Some(mb) = self.slots[i].mailbox.clone() else {
+            return;
+        };
+        if self.slots[i].instance.is_none() {
+            return;
+        }
+        let jobs = lock(&mb).jobs.clone();
+        let Some(jobs) = jobs else {
+            return;
+        };
+        let plugin = self.entries[i].id.clone();
+        for m in jobs.poll() {
+            match m {
+                jobs::Meldung::Fortschritt {
+                    id,
+                    label,
+                    fraction,
+                    queued,
+                } => self.outbox.push(HostEvent::JobProgress {
+                    plugin: plugin.clone(),
+                    id,
+                    label,
+                    fraction,
+                    queued,
+                }),
+                jobs::Meldung::Ende(f) => {
+                    self.outbox.push(HostEvent::JobEnded {
+                        plugin: plugin.clone(),
+                        id: f.id,
+                    });
+                    self.finished.push(f);
+                }
+            }
+        }
+        self.drain(i);
+    }
+
+    /// Die Instanz von Eintrag `i` endet: alle Jobs hart beenden, ohne Ergebnis (auch schon
+    /// fertige, noch nicht zugestellte verfallen); ihre Balken verschwinden.
+    fn end_jobs(&mut self, i: usize) {
+        let jobs = self.slots[i]
+            .mailbox
+            .as_ref()
+            .and_then(|mb| lock(mb).jobs.take());
+        let id = self.entries[i].id.clone();
+        self.finished.retain(|f| f.plugin != id);
+        let Some(jobs) = jobs else {
+            return;
+        };
+        let (ids, alle) = jobs.kill_all();
+        for job in ids {
+            self.outbox.push(HostEvent::JobEnded {
+                plugin: id.clone(),
+                id: job,
+            });
+        }
+        if !alle {
+            self.outbox.push(HostEvent::Log {
+                plugin: id,
+                level: Level::Warning,
+                text: "Job threads did not end in time; their results are dropped.".to_string(),
+            });
         }
     }
 
@@ -2125,6 +2316,9 @@ impl PluginHost {
     pub fn poll(&mut self) -> Vec<HostEvent> {
         while let Ok(loaded) = self.rx.try_recv() {
             self.finish_start(loaded);
+        }
+        for i in 0..self.slots.len() {
+            self.poll_jobs(i);
         }
         for i in 0..self.slots.len() {
             let Some(mb) = self.slots[i].mailbox.clone() else {
@@ -2878,6 +3072,7 @@ impl PluginHost {
     fn stop_instance(&mut self, i: usize) {
         self.end_long_step(i);
         self.retract(i);
+        self.end_jobs(i);
         let slot = &mut self.slots[i];
         if let Some(mut inst) = slot.instance.take() {
             inst.shutdown();
@@ -2950,8 +3145,9 @@ impl PluginHost {
             }
         };
         lock(&mailbox).settings = settings.clone();
-        // Ein altes Postfach (ohne `stop_instance`) nimmt seinen langen Schritt mit.
+        // Ein altes Postfach (ohne `stop_instance`) nimmt seinen langen Schritt und seine Jobs mit.
         self.end_long_step(i);
+        self.end_jobs(i);
         let slot = &mut self.slots[i];
         slot.generation = generation;
         slot.overloaded = 0;
@@ -2970,6 +3166,7 @@ impl PluginHost {
         };
         let cache = self.places.cache.clone();
         let data_root = self.places.data();
+        let job_files = Arc::clone(&self.job_files);
         let tx = self.tx.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("plugin-start-{}", manifest.id))
@@ -2979,7 +3176,8 @@ impl PluginHost {
                 let d = data::Datenordner::in_root(&data_root, &manifest.id, manifest.data_mb);
                 d.sweep_parts();
                 lock(&mailbox).data = Some(Arc::new(d));
-                let result = start_instance(&engine, &cache, &dir, &manifest, info, mailbox);
+                let result =
+                    start_instance(&engine, &cache, &dir, &manifest, info, mailbox, job_files);
                 let _ = tx.send(Loaded { generation, result });
             });
         if let Err(e) = spawned {
@@ -3126,6 +3324,7 @@ impl PluginHost {
             let mut mb = lock(mb);
             mb.services = self.services.clone();
             mb.read_only = mode == Mode::Read;
+            mb.writable_call = mode == Mode::Write;
             mb.user_call = user;
         }
         let result = f(inst);
@@ -3136,6 +3335,7 @@ impl PluginHost {
                 let mut mb = lock(mb);
                 mb.services = None;
                 mb.read_only = false;
+                mb.writable_call = false;
                 mb.user_call = false;
                 // Ein langer Schritt (`begin-long`) bleibt über das Ende des Aufrufs offen.
                 let ends = mb.transaction.is_some_and(|t| !t.long || failed);
@@ -3173,9 +3373,9 @@ impl PluginHost {
             | HostEvent::ChooseFile {
                 plugin, generation, ..
             } => !(plugin == id && *generation == current),
-            HostEvent::OpenDialog { plugin, .. } | HostEvent::Progress { plugin, .. } => {
-                plugin != id
-            }
+            HostEvent::OpenDialog { plugin, .. }
+            | HostEvent::Progress { plugin, .. }
+            | HostEvent::JobProgress { plugin, .. } => plugin != id,
             _ => true,
         });
     }
@@ -3230,6 +3430,7 @@ impl PluginHost {
     fn fail(&mut self, i: usize, reason: String) {
         self.end_long_step(i);
         self.retract(i);
+        self.end_jobs(i);
         let slot = &mut self.slots[i];
         slot.instance = None;
         if let Some(mb) = slot.mailbox.take() {
@@ -3259,6 +3460,11 @@ impl Drop for PluginHost {
     /// Anhänge im Datenordner.
     fn drop(&mut self) {
         for slot in &mut self.slots {
+            // Jobs zuerst: sie schreiben vielleicht noch in den Datenordner.
+            let jobs = slot.mailbox.as_ref().and_then(|mb| lock(mb).jobs.take());
+            if let Some(j) = jobs {
+                j.kill_all();
+            }
             if let Some(inst) = slot.instance.as_mut() {
                 inst.shutdown();
             }
@@ -3280,12 +3486,13 @@ fn end_data(mb: &Arc<Mutex<Mailbox>>) {
 
 /// Im Hintergrund-Thread: Dateien lesen, Komponente laden, Instanz anlegen, `init`.
 fn start_instance(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     cache: &std::path::Path,
     dir: &std::path::Path,
     manifest: &Manifest,
     info: HostInfo,
     mailbox: Arc<Mutex<Mailbox>>,
+    job_files: jobs::SharedJobFiles,
 ) -> Started {
     Engine::check_api(manifest)?;
     let (wasm, languages) = places::read_files(dir).map_err(|e| {
@@ -3300,8 +3507,21 @@ fn start_instance(
         manifest,
         &component,
         &languages,
-        Box::new(Recorder(mailbox)),
+        Box::new(Recorder(Arc::clone(&mailbox))),
     )?;
+    // Die Jobs dieser Instanz: dieselbe Komponente, dasselbe Speicherkonto, derselbe Datenordner.
+    let data = lock(&mailbox).data.clone();
+    let basis = jobs::Basis {
+        engine: Arc::clone(engine),
+        component: component.clone(),
+        manifest: manifest.clone(),
+        languages: languages.clone(),
+        konto: instance.konto(),
+        data,
+        files: job_files,
+        mailbox: Arc::downgrade(&mailbox),
+    };
+    lock(&mailbox).jobs = Some(Arc::new(jobs::Jobs::new(basis)));
     let registration = instance.init(info)?;
     if let Err(e) = check_registration(&registration) {
         instance.shutdown();

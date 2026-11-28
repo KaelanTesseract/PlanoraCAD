@@ -109,3 +109,5 @@ ablage-schreiben-befehl = Write clipboard
 ablage-riesig-befehl = Huge clipboard
 schritt-zug = Move rectangle { $n }
 stand-befehl = Report state
+job-befehl = Start job
+job-text = Computing { $art }

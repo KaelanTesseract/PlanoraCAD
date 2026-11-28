@@ -46,6 +46,14 @@
 //! Umgebung (Vertrag 0.4): `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
 //! `on-environment` „umgebung <design> <einheit> <dezimalzeichen> <sprache>“ (`light`/`dark`,
 //! `mm`/`inch`).
+//!
+//! Hintergrund-Aufgaben (Vertrag 0.5): Befehl `job`; das Ziel des Aufrufs (`target`) wählt den Fall
+//! (Befehle haben keine Argumente, und mehr als 100 Befehle nimmt der Host nicht an): 1 `echo`
+//! „abc“, 2 `zaehlen` 100, 3 `endlos`, 4 `panik`, 5 `speicher` 100 MiB, 6 `ui-verboten`, 7 `datei`
+//! (der zuletzt gewählte Griff), 8 `echo` mit `watch section`, 9 `riesig` (64 MiB + 1 Byte).
+//! Gestartet meldet „job-gestartet <id>“, ein Fehler beim Start kommt als Fehler des Befehls.
+//! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
+//! `crashed <grund>`, `stale`).
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -59,10 +67,11 @@ wit_bindgen::generate!({
 use planora::plugin::types::{
     Area, Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, LengthUnit,
     Level, MenuKind, NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status,
-    StatusButton, StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Workspace,
+    StatusButton, StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Watch, Workspace,
 };
 use planora::plugin::{
-    canvas, clipboard, data, document, files, folder, i18n, model, net, rights, settings, ui,
+    canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, model, net, rights,
+    settings, ui,
 };
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
@@ -109,7 +118,7 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
-const BEFEHLE: [&str; 86] = [
+const BEFEHLE: [&str; 87] = [
     "endlos",
     "speicher",
     "panik",
@@ -196,6 +205,7 @@ const BEFEHLE: [&str; 86] = [
     "lang-ende",
     "lang-weg",
     "stand",
+    "job",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -476,6 +486,93 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
 /// Das Muster von `stueck-schreiben`: Byte i ist `i % 251`.
 fn muster(start: u64, len: usize) -> Vec<u8> {
     (0..len as u64).map(|i| ((start + i) % 251) as u8).collect()
+}
+
+/// Startet den Job-Fall `fall` (siehe Modulbeschreibung).
+fn job_starten(fall: u64) -> Result<(), String> {
+    let griff = GRIFF.load(Ordering::Relaxed).to_string();
+    let (art, eingabe, watch): (&str, Vec<u8>, Watch) = match fall {
+        1 => ("echo", b"abc".to_vec(), Watch::None),
+        2 => ("zaehlen", b"100".to_vec(), Watch::None),
+        3 => ("endlos", Vec::new(), Watch::None),
+        4 => ("panik", Vec::new(), Watch::None),
+        5 => ("speicher", b"100".to_vec(), Watch::None),
+        6 => ("ui-verboten", Vec::new(), Watch::None),
+        7 => ("datei", griff.into_bytes(), Watch::None),
+        8 => ("echo", b"abschnitt".to_vec(), Watch::Section),
+        9 => ("riesig", Vec::new(), Watch::None),
+        _ => return Err(format!("unbekannter job {fall}")),
+    };
+    let id = job::start(art, &eingabe, "job-text", &[("art".into(), art.into())], watch)?;
+    ui::message(Level::Info, &format!("job-gestartet {id}"));
+    Ok(())
+}
+
+/// `run-job`: die Arten der Test-Jobs.
+fn job_rechnen(kind: &str, input: Vec<u8>) -> Result<Vec<u8>, String> {
+    let zahl = || -> Result<u64, String> {
+        String::from_utf8_lossy(&input)
+            .parse()
+            .map_err(|_| "keine zahl".to_string())
+    };
+    match kind {
+        "echo" => Ok(input.clone()),
+        "zaehlen" => {
+            let n = zahl()?;
+            for i in 0..n {
+                if job_ctx::cancelled() {
+                    return Err("abgebrochen".into());
+                }
+                job_ctx::progress(Some(i as f32 / n as f32));
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(format!("gezaehlt {n}").into_bytes())
+        }
+        "endlos" => {
+            // Fragt `cancelled` nie ab: nur der harte Abbruch beendet ihn.
+            let mut x = 0u64;
+            loop {
+                x = std::hint::black_box(x.wrapping_add(1));
+            }
+        }
+        "panik" => panic!("job-panik"),
+        "speicher" => {
+            let n = zahl()?;
+            let mut bloecke: Vec<Vec<u8>> = Vec::new();
+            for _ in 0..n {
+                bloecke.push(vec![1u8; 1 << 20]);
+            }
+            std::hint::black_box(&bloecke);
+            Ok(format!("speicher-ok {n}").into_bytes())
+        }
+        "ui-verboten" => {
+            ui::message(Level::Info, "aus dem job");
+            let get = document::get().is_some();
+            let begin = kurz(document::begin("x", &[]));
+            let start = kurz(job::start("echo", b"", "x", &[], Watch::None));
+            let ordner = kurz(folder::list(""));
+            let modell = kurz(model::sketches());
+            Ok(format!(
+                "get {get} | begin {begin} | start {start} | ordner {ordner} | modell {modell}"
+            )
+            .into_bytes())
+        }
+        "datei" => {
+            let h = zahl()?;
+            let size = files::size(h)?;
+            let teil = files::read_at(h, 1, 2)?;
+            let alles = files::read(h)?;
+            let schreiben = kurz(files::write(h, b"x"));
+            Ok(format!(
+                "size {size} teil {} alles {} | schreiben {schreiben}",
+                String::from_utf8_lossy(&teil),
+                String::from_utf8_lossy(&alles)
+            )
+            .into_bytes())
+        }
+        "riesig" => Ok(vec![7u8; (64 << 20) + 1]),
+        _ => Err(format!("unbekannte art {kind}")),
+    }
 }
 
 fn kurz<T>(r: Result<T, String>) -> String {
@@ -1662,6 +1759,9 @@ impl Guest for Faelle {
     // Vertrag 0.4.
 
     fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
+        if id == "job" {
+            return job_starten(ctx.target.unwrap_or(0));
+        }
         if id == "kontext" || id == "platz-koerper" {
             // Meldet, womit der Befehl aufgerufen wurde (Arbeitsbereich und Ziel).
             ui::message(
@@ -1757,12 +1857,24 @@ impl Guest for Faelle {
         Ok(())
     }
 
-    // Hintergrund-Aufgaben (0.5): noch keine.
-    fn run_job(_kind: String, _input: Vec<u8>) -> Result<Vec<u8>, String> {
-        Err("unbekannt".into())
+    // Hintergrund-Aufgaben (0.5): läuft in einer eigenen Instanz (eigener Speicher, kein `init`).
+    fn run_job(kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+        job_rechnen(&kind, input)
     }
 
-    fn on_job(_id: JobId, _outcome: JobOutcome) {}
+    fn on_job(id: JobId, outcome: JobOutcome) {
+        let text = match outcome {
+            JobOutcome::Done(b) => {
+                let t = String::from_utf8_lossy(&b[..b.len().min(200)]).into_owned();
+                format!("done {t}")
+            }
+            JobOutcome::Failed(e) => format!("failed {e}"),
+            JobOutcome::Cancelled => "cancelled".into(),
+            JobOutcome::Crashed(e) => format!("crashed {e}"),
+            JobOutcome::Stale => "stale".into(),
+        };
+        ui::message(Level::Info, &format!("job {id} {text}"));
+    }
 }
 
 export!(Faelle);

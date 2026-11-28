@@ -10,6 +10,13 @@
 //! Werte aus dem Plug-in werden vor dem Kopieren begrenzt (`raw`): die Aufrufe mit Listen und Texten
 //! heben roh, die Ergebnisse der Exporte über [`Begrenzt`].
 //! Nach einem Ausfall (Absturz, Frist, Speichergrenze) wird die Instanz nicht mehr ausgeführt.
+//!
+//! Hintergrund-Aufgaben (0.5): [`Engine::instantiate_job`] legt aus derselben übersetzten Komponente
+//! eine eigene Instanz an (eigener `Store`, eigener Speicher auf dem gemeinsamen
+//! [`Speicherkonto`], kein `init`); [`Instance::run_job`] ruft dort `run-job` ohne Frist. Der Rückruf
+//! der Epochen-Frist prüft alle [`JOB_TICKS`] Takte das [`JobSignal`]: hart beendet oder
+//! [`crate::jobs::CANCEL_GRACE`] nach dem Abbruch ist der Aufruf zu Ende (`Trap::Interrupt`). Jeder
+//! `Store` hat seine eigene Frist; die Jobs berühren die der Hauptinstanz nicht.
 
 use crate::bindings::v0_5;
 use crate::bindings::v0_5::planora::plugin::{
@@ -90,6 +97,10 @@ const MAX_UI_WALL: Duration = Duration::from_secs(2);
 const MAX_COMMAND_WALL: Duration = Duration::from_secs(30);
 /// Mehr Ausgabe (stdout/stderr) als das merkt sich die Laufzeit zwischen zwei Aufrufen nicht.
 const OUTPUT_CAP: usize = 64 << 10;
+/// So oft (in Takten zu 10 ms) prüft ein Job, ob er abgebrochen oder hart beendet ist.
+pub const JOB_TICKS: u64 = 2;
+/// „Keine Frist“ für `run-job`: so weit in der Zukunft liegt sie (zehn Jahre).
+const OHNE_FRIST: Duration = Duration::from_secs(10 * 365 * 24 * 3600);
 
 /// Fester Rest über einer Grenze, bis zu dem ein Ergebnis noch gehoben wird (1 MiB).
 const REST: usize = 1 << 20;
@@ -131,6 +142,9 @@ const MAX_MENU_BYTES: usize = MAX_MENU_ITEMS * (size_of::<MenuItem>() + MAX_COMM
 /// So viel hebt das Programm höchstens aus `section-upgrade` (ein größeres Ergebnis bis hierhin
 /// kommt als Fehlertext zurück, darüber ist es ein Ausfall).
 const UPGRADE_BYTES: usize = MAX_BYTES + REST;
+/// So viel hebt das Programm höchstens aus dem Ergebnis von `run-job`; über [`MAX_BYTES`] ist es
+/// ein Absturz des Jobs.
+const JOB_BYTES: usize = MAX_BYTES + REST;
 
 /// Warum ein Aufruf nicht zum Ergebnis kam (Meldungen in der Sprache des Programms).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -372,6 +386,79 @@ pub trait HostCalls: Send {
     /// Ein Aufruf an die Zeichenfläche, Bytes schon gelesen (`canvas.*`).
     fn canvas(&mut self, _call: CanvasCall) -> Result<(), String> {
         Err(unavailable())
+    }
+
+    /// `job.start` (Vertrag 0.5): `label` ist schon in der Sprache des Plug-ins übersetzt,
+    /// `language` die Sprache der Instanz (gilt auch für die Job-Instanz).
+    fn job_start(
+        &mut self,
+        _kind: String,
+        _input: Vec<u8>,
+        _label: String,
+        _watch: Watch,
+        _language: &str,
+    ) -> Result<JobId, String> {
+        Err(unavailable())
+    }
+    /// `job.cancel`.
+    fn job_cancel(&mut self, _id: JobId) {}
+    /// `job-ctx.progress` (nur in einer Job-Instanz; sonst ohne Wirkung), Anteil schon begrenzt.
+    fn job_progress(&mut self, _fraction: Option<f32>) {}
+    /// `job-ctx.cancelled` (außerhalb eines Jobs immer `false`).
+    fn job_cancelled(&mut self) -> bool {
+        false
+    }
+}
+
+/// Das Merkmal eines laufenden Jobs, geteilt zwischen dem Host und dem Faden des Jobs: abgebrochen
+/// (seit wann) und hart beendet.
+#[derive(Default)]
+pub struct JobSignal {
+    abbruch: Mutex<Option<std::time::Instant>>,
+    hart: AtomicBool,
+}
+
+impl JobSignal {
+    pub fn new() -> Arc<JobSignal> {
+        Arc::new(JobSignal::default())
+    }
+
+    /// Bricht ab: `job-ctx.cancelled` meldet es; ist der Job nach
+    /// [`crate::jobs::CANCEL_GRACE`] nicht zurück, endet er hart. Ein zweiter Abbruch verlängert
+    /// nichts.
+    pub fn cancel(&self) {
+        let mut a = self.abbruch.lock().unwrap_or_else(|e| e.into_inner());
+        a.get_or_insert_with(std::time::Instant::now);
+    }
+
+    /// Beendet den Job hart (beim nächsten Prüfen, spätestens nach [`JOB_TICKS`] Takten).
+    pub fn kill(&self) {
+        self.hart.store(true, Ordering::Release);
+    }
+
+    /// Wurde abgebrochen oder hart beendet?
+    pub fn cancelled(&self) -> bool {
+        self.killed()
+            || self
+                .abbruch
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+    }
+
+    /// Wurde hart beendet?
+    pub fn killed(&self) -> bool {
+        self.hart.load(Ordering::Acquire)
+    }
+
+    /// Muss der Job jetzt enden (hart beendet oder die Gnadenfrist nach dem Abbruch ist um)?
+    pub fn should_stop(&self) -> bool {
+        self.killed()
+            || self
+                .abbruch
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some_and(|t| t.elapsed() >= crate::jobs::CANCEL_GRACE)
     }
 }
 
@@ -667,12 +754,25 @@ impl ResourceLimiter for Grenzen {
 }
 
 /// Eine Wartezeit des Plug-ins (`wasi:clocks/monotonic-clock.subscribe-*`), die in die Frist passt.
-struct Warten(std::time::Instant);
+/// In einem Job endet sie früher, wenn der Job enden muss (die Epochen-Frist greift nur in
+/// WebAssembly-Code, nie, während der Host wartet).
+struct Warten(std::time::Instant, Option<Arc<JobSignal>>);
 
 #[async_trait::async_trait]
 impl Pollable for Warten {
     async fn ready(&mut self) {
-        tokio::time::sleep_until(tokio::time::Instant::from_std(self.0)).await;
+        let Some(signal) = &self.1 else {
+            tokio::time::sleep_until(tokio::time::Instant::from_std(self.0)).await;
+            return;
+        };
+        loop {
+            let now = std::time::Instant::now();
+            if signal.should_stop() || now >= self.0 {
+                return;
+            }
+            let bis = self.0.min(now + TICK * JOB_TICKS as u32);
+            tokio::time::sleep_until(tokio::time::Instant::from_std(bis)).await;
+        }
     }
 }
 
@@ -684,7 +784,7 @@ fn warten(state: &mut State, wait: Duration) -> wasmtime::Result<(Resource<DynPo
     if wait > state.deadline.saturating_duration_since(now) {
         return Err(Trap::Interrupt.into());
     }
-    let r = state.table.push(Warten(now + wait))?;
+    let r = state.table.push(Warten(now + wait, state.job.clone()))?;
     Ok((subscribe(&mut state.table, r)?,))
 }
 
@@ -711,6 +811,21 @@ fn clock_with_deadline(linker: &mut Linker<State>) -> wasmtime::Result<()> {
 /// Rückruf, wenn die Epochen-Frist abläuft: Steht die Frist (`State::deadline`, um die Zeit in
 /// Programmdiensten verlängert) noch aus, läuft das Plug-in um die restlichen Takte weiter, sonst
 /// bricht der Aufruf mit `Trap::Interrupt` ab.
+/// Der Rückruf der Epochen-Frist für den Zustand `s`: In einem Job zuerst das [`JobSignal`], und
+/// höchstens [`JOB_TICKS`] Takte bis zum nächsten Prüfen.
+fn frist(s: &State) -> UpdateDeadline {
+    let Some(signal) = &s.job else {
+        return frist_verlaengern(s.deadline);
+    };
+    if signal.should_stop() {
+        return UpdateDeadline::Interrupt;
+    }
+    match frist_verlaengern(s.deadline) {
+        UpdateDeadline::Continue(n) => UpdateDeadline::Continue(n.min(JOB_TICKS)),
+        other => other,
+    }
+}
+
 fn frist_verlaengern(deadline: std::time::Instant) -> UpdateDeadline {
     let rest = deadline.saturating_duration_since(std::time::Instant::now());
     if rest.is_zero() {
@@ -749,6 +864,8 @@ struct State {
     service_time: Duration,
     texts: PluginTexts,
     language: String,
+    /// Nur in einer Job-Instanz: ihr Merkmal (Abbruch, hartes Ende).
+    job: Option<Arc<JobSignal>>,
 }
 
 impl WasiView for State {
@@ -1098,27 +1215,38 @@ impl data::Host for State {
     }
 }
 
-// Hintergrund-Aufgaben (0.5), noch ohne Umsetzung (Platzhalter).
+// Hintergrund-Aufgaben (0.5): an den Host weitergereicht. Gebunden ist für `start` die rohe
+// Fassung (`roh_binden`), die Art, Eingabe und Text vor dem Kopieren begrenzt.
 impl job::Host for State {
     fn start(
         &mut self,
-        _kind: String,
-        _input: Vec<u8>,
-        _label_key: String,
-        _label_args: Vec<(String, String)>,
-        _watch: Watch,
+        kind: String,
+        input: Vec<u8>,
+        label_key: String,
+        label_args: Vec<(String, String)>,
+        watch: Watch,
     ) -> Result<JobId, String> {
-        Err(unavailable())
+        // Der Text der Statuszeile in der Sprache des Plug-ins (wie `ui.progress`).
+        let label = raw::clip_to(
+            &self.texts.text(&self.language, &label_key, &label_args),
+            MAX_TEXT,
+        );
+        let language = self.language.clone();
+        self.dienst(|h| h.job_start(kind, input, label, watch, &language))
     }
 
-    fn cancel(&mut self, _id: JobId) {}
+    fn cancel(&mut self, id: JobId) {
+        self.host.job_cancel(id);
+    }
 }
 
 impl job_ctx::Host for State {
-    fn progress(&mut self, _fraction: Option<f32>) {}
+    fn progress(&mut self, fraction: Option<f32>) {
+        self.host.job_progress(anteil(fraction));
+    }
 
     fn cancelled(&mut self) -> bool {
-        false
+        self.host.job_cancelled()
     }
 }
 
@@ -1334,6 +1462,38 @@ impl Engine {
         languages: &BTreeMap<String, String>,
         host: Box<dyn HostCalls>,
     ) -> Result<Instance, PluginError> {
+        let konto = Speicherkonto::new(manifest.memory_mb);
+        self.anlegen(manifest, component, languages, host, konto, None)
+    }
+
+    /// Legt eine Job-Instanz an: dieselbe übersetzte Komponente, eigener `Store` mit frischem
+    /// Speicher, gebucht auf `konto` (das Konto der Hauptinstanz, [`Instance::konto`]); kein `init`.
+    /// Passt schon der Anfangsspeicher nicht ins Budget, ist das [`PluginError::OutOfMemory`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn instantiate_job(
+        &self,
+        manifest: &Manifest,
+        component: &Component,
+        languages: &BTreeMap<String, String>,
+        language: &str,
+        konto: Arc<Speicherkonto>,
+        host: Box<dyn HostCalls>,
+        signal: Arc<JobSignal>,
+    ) -> Result<Instance, PluginError> {
+        let mut inst = self.anlegen(manifest, component, languages, host, konto, Some(signal))?;
+        inst.store.data_mut().language = language.to_string();
+        Ok(inst)
+    }
+
+    fn anlegen(
+        &self,
+        manifest: &Manifest,
+        component: &Component,
+        languages: &BTreeMap<String, String>,
+        host: Box<dyn HostCalls>,
+        konto: Arc<Speicherkonto>,
+        job: Option<Arc<JobSignal>>,
+    ) -> Result<Instance, PluginError> {
         Self::check_api(manifest)?;
         let setup = |e: wasmtime::Error| {
             PluginError::Load(tr!(
@@ -1371,19 +1531,20 @@ impl Engine {
             host,
             wasi,
             table: resource_table(),
-            limits: Grenzen::new(Speicherkonto::new(manifest.memory_mb)),
+            limits: Grenzen::new(konto),
             start,
             deadline: start + TICK * CallKind::Command.ticks() as u32,
             hard_deadline: start + CallKind::Command.max_wall(),
             service_time: Duration::ZERO,
             texts: PluginTexts::new(languages),
             language: "en".to_string(),
+            job,
         };
         let mut store = Store::new(&self.inner, state);
         store.limiter(|s| &mut s.limits);
         // Die äußerste Schranke für jedes Heben aus dem Plug-in (siehe `raw::HOSTCALL_BYTES`).
         store.set_hostcall_fuel(raw::HOSTCALL_BYTES);
-        store.epoch_deadline_callback(|ctx| Ok(frist_verlaengern(ctx.data().deadline)));
+        store.epoch_deadline_callback(|ctx| Ok(frist(ctx.data())));
         // Auch das Einrichten der Instanz hat eine Frist (ein Start-Abschnitt könnte endlos laufen).
         store.set_epoch_deadline(CallKind::Command.ticks());
         let welt = linker
@@ -1663,6 +1824,35 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 let too_long = || tr!("plugin-url-too-long", max = MAX_URL_LEN.to_string());
                 let r = raw::text(&mut s, &url, MAX_URL_LEN, &too_long)
                     .and_then(|url| net::Host::get(s.data_mut(), url));
+                Ok((r,))
+            },
+        )?;
+    }
+    {
+        // `job.start` (0.5): Art höchstens `MAX_COMMAND_STRING`, Eingabe höchstens `MAX_BYTES`,
+        // Text wie `document.begin` – alles vor dem Kopieren geprüft.
+        let mut i = linker.instance(&name("job"))?;
+        i.func_wrap(
+            "start",
+            |mut s: StoreContextMut<'_, State>,
+             (kind, input, label_key, args, watch): (
+                WasmStr,
+                WasmList<u8>,
+                WasmStr,
+                WasmList<(WasmStr, WasmStr)>,
+                Watch,
+            )| {
+                let too_long = || {
+                    tr!(
+                        "plugin-command-string-too-long",
+                        max = MAX_COMMAND_STRING.to_string()
+                    )
+                };
+                let r = raw::text(&mut s, &kind, MAX_COMMAND_STRING, &too_long).and_then(|kind| {
+                    let input = raw::bytes(&mut s, &input, MAX_BYTES)?;
+                    let (k, a) = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)?;
+                    job::Host::start(s.data_mut(), kind, input, k, a, watch)
+                });
                 Ok((r,))
             },
         )?;
@@ -2242,6 +2432,48 @@ impl Instance {
             Ok(r)
         })?
         .map_err(fehler)
+    }
+
+    /// Ruft `run-job` in einer Job-Instanz ([`Engine::instantiate_job`]) ohne Frist; enden kann
+    /// der Aufruf nur selbst oder über sein [`JobSignal`] (dann `PluginError::Timeout`). Das
+    /// Ergebnis wird vor dem Kopieren auf [`JOB_BYTES`] begrenzt (größer: ein Absturz).
+    pub fn run_job(
+        &mut self,
+        kind: &str,
+        input: &[u8],
+    ) -> Result<Result<Vec<u8>, String>, PluginError> {
+        if self.dead {
+            return Err(PluginError::Load(tr!("plugin-not-running")));
+        }
+        let now = std::time::Instant::now();
+        let fern = now
+            .checked_add(OHNE_FRIST)
+            .unwrap_or(now + MAX_COMMAND_WALL);
+        let state = self.store.data_mut();
+        state.deadline = fern;
+        state.hard_deadline = fern;
+        self.store.set_epoch_deadline(JOB_TICKS);
+        let inst = self.inst;
+        let s = &mut self.store;
+        let result = inst
+            .get_typed_func::<(&str, &[u8]), (Begrenzt<Result<Vec<u8>, String>, JOB_BYTES>,)>(
+                &mut *s, "run-job",
+            )
+            .and_then(|f| {
+                f.call(&mut *s, (kind, input))
+                    .map_err(zu_gross(Ergebnis::Abschnitt))
+            })
+            .map(|(Begrenzt(r),)| r);
+        self.forward_output();
+        result.map_err(|e| {
+            self.dead = true;
+            classify(&e, self.store.data().limits.oom)
+        })
+    }
+
+    /// Stellt das Ergebnis eines Jobs zu (`on-job`, Frist: Befehl).
+    pub fn on_job(&mut self, id: JobId, outcome: &JobOutcome) -> Result<(), PluginError> {
+        self.call(CallKind::Command, |p, s| p.call_on_job(s, id, outcome))
     }
 
     /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.
