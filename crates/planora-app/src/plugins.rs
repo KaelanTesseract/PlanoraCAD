@@ -453,13 +453,11 @@ impl Plugins {
         self.entry(id).map_or_else(|| id.to_string(), entry_name)
     }
 
-    /// Läuft `id` und kennt die Zwischenablage (`on-copy`, `on-cut`, `on-paste`, ab Vertrag 0.4)?
+    /// Läuft `id`? Dann kennt es die Zwischenablage (`on-copy`, `on-cut`, `on-paste`; jedes
+    /// Plug-in des Vertrags 0.5).
     pub fn has_clipboard(&self, id: &str) -> bool {
-        self.entry(id).is_some_and(|e| {
-            e.state == EntryState::Running
-                && e.active
-                    .is_some_and(|a| !matches!(e.found[a].manifest.api.as_str(), "0.2" | "0.3"))
-        })
+        self.entry(id)
+            .is_some_and(|e| e.state == EntryState::Running)
     }
 
     fn entry(&self, id: &str) -> Option<&PluginEntry> {

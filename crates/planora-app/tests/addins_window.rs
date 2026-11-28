@@ -1437,7 +1437,7 @@ fn update_shows_update_button() {
 fn paket_version(version: &str) -> Vec<u8> {
     let hallo = paket("beispiel-hallo");
     let toml = format!(
-        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"0.2\"\n\
+        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"0.5\"\n\
          author = \"Dennis Guse\"\nlicense = \"GPL-3.0-only\"\ndescription = \"Test\"\n"
     );
     let mut zip = planora_exchange::ZipWriter::new(Vec::new());

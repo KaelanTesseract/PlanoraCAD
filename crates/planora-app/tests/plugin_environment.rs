@@ -177,26 +177,3 @@ fn environment_clears_tooltips() {
     frame(&mut ws, &ctx, 3.0);
     assert_eq!(gefragt(&ws), None);
 }
-
-#[test]
-fn zero_three_gets_no_environment() {
-    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
-    let id = "planora.beispiel-flaeche";
-    let mut ws = arbeitsbereich("alt", "beispiel-flaeche-0-3", id);
-    let ctx = kontext();
-    ws.set_theme(false);
-    ws.set_language(&planora_i18n::english());
-    // Kein Aufruf, also auch keine Meldung (weder in der Statuszeile noch im Postfach).
-    assert_eq!(frame(&mut ws, &ctx, 1.0), None);
-    assert_eq!(frame(&mut ws, &ctx, 2.0), None);
-    assert!(ws.plugins.take_messages().is_empty());
-    let e = ws
-        .plugins
-        .host
-        .entries()
-        .iter()
-        .find(|e| e.id == id)
-        .unwrap();
-    assert_eq!(e.state, EntryState::Running);
-    assert_eq!(e.failures, 0);
-}

@@ -2929,7 +2929,7 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
     ui.separator();
     // Kopieren, Ausschneiden, Einfügen der Skizze (Skizzen 11b) oder der gezeigten Fläche eines
-    // Plug-ins mit Zwischenablage (Vertrag 0.4, Handtest F6); sonst gedämpft. Die Fläche braucht
+    // Plug-ins mit Zwischenablage (Handtest F6); sonst gedämpft. Die Fläche braucht
     // dafür keinen Tastaturfokus; Ausschneiden und Einfügen ändern das Dokument und sind
     // gesperrt, solange Plug-ins es nicht ändern dürfen.
     let tab = ws.active_tab();

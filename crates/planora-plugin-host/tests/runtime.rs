@@ -6,9 +6,7 @@ mod source_hash;
 use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Manifest;
 use planora_plugin_host::package::Package;
-use planora_plugin_host::runtime::{
-    ApiVersion, CallKind, Engine, HostCalls, Instance, PluginError,
-};
+use planora_plugin_host::runtime::{CallKind, Engine, HostCalls, Instance, PluginError};
 use planora_plugin_host::runtime::{
     CanvasEvent, CommandContext, Dialog, DialogEvent, FieldValue, HostInfo, LengthUnit, Level,
     RequestResult, Right, StatusLevel, StatusText, Theme,
@@ -93,7 +91,7 @@ fn laden(name: &str) -> (Manifest, Package) {
 
 fn info(sprache: &str) -> HostInfo {
     HostInfo {
-        api_version: "0.2".into(),
+        api_version: "0.5".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
         theme: Theme::Light,
@@ -310,8 +308,8 @@ fn sources_match_packages() {
 
 #[test]
 fn api_version_mismatch() {
-    // 0.2, 0.3 und 0.4 laden, alles andere (auch 0.1 und künftige Fassungen) nicht.
-    for wanted in ["0.1", "0.5", "1.0"] {
+    // Nur 0.5 lädt; ältere Fassungen (0.1 bis 0.4) und künftige nicht.
+    for wanted in ["0.1", "0.2", "0.3", "0.4", "0.6", "1.0"] {
         let (mut m, p) = laden("beispiel-hallo");
         m.api = wanted.into();
         let Err(PluginError::Load(t)) = Engine::new().unwrap().instantiate(
@@ -322,21 +320,42 @@ fn api_version_mismatch() {
         ) else {
             panic!("Load erwartet");
         };
-        assert!(t.contains(wanted) && t.contains("0.2, 0.3, 0.4"), "{t}");
+        assert!(t.contains(wanted) && t.contains("0.5"), "{t}");
     }
 }
 
 #[test]
-fn hallo_0_2_full_roundtrip() {
-    // beispiel-hallo (api 0.2): init, Dialog öffnen, ok, Meldung; Felder und Texte wie bisher.
+fn only_api_0_5_is_supported() {
+    assert_eq!(planora_plugin_api::API_VERSION, "0.5");
+    assert_eq!(planora_plugin_api::SUPPORTED_APIS, &["0.5"]);
+}
+
+#[test]
+fn examples_are_0_5() {
+    // Pakete und Quellen der Beispiele sprechen 0.5.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    for name in ["beispiel-hallo", "beispiel-flaeche", "test-faelle"] {
+        let (m, _) = laden(name);
+        assert_eq!(m.api, "0.5", "{name}");
+        let toml = std::fs::read_to_string(root.join(name).join("plugin.toml")).unwrap();
+        assert!(toml.contains("api = \"0.5\""), "{name}: {toml}");
+    }
+}
+
+#[test]
+fn hallo_runs_on_0_5() {
+    // beispiel-hallo: init, Befehl über `run-command-in`, Dialog, ok, Meldung wie bisher.
     let engine = Engine::new().unwrap();
     let (m, p) = laden("beispiel-hallo");
-    assert_eq!(m.api, "0.2");
     let (mut inst, host) = instanz(&engine, &m, &p);
     let reg = inst.init(info("de")).unwrap();
     assert!(reg.workspaces.is_empty());
     assert!(reg.commands.iter().all(|c| c.workspace.is_none()));
-    inst.run_command("hallo").unwrap();
+    let ctx = CommandContext {
+        workspace: None,
+        target: None,
+    };
+    inst.run_command_in("hallo", &ctx).unwrap();
     let d = host.0.lock().unwrap().dialoge[0].clone();
     assert_eq!(d.fields.len(), 2);
     inst.handle_dialog(
@@ -347,23 +366,19 @@ fn hallo_0_2_full_roundtrip() {
         ]),
     )
     .unwrap();
-    assert!(
-        host.0
-            .lock()
-            .unwrap()
-            .meldungen
-            .iter()
-            .any(|(_, t)| t.contains("Hallo")),
-        "{:?}",
-        host.0.lock().unwrap().meldungen
+    assert_eq!(
+        host.0.lock().unwrap().meldungen,
+        vec![(Level::Info, "Hallo, Dennis!".to_string())]
     );
+    // Ohne Zeichenfläche und Arbeitsbereiche: nichts zu tun, kein Fehler.
+    assert_eq!(inst.on_canvas("x", &CanvasEvent::Escape), Ok(()));
+    assert_eq!(inst.workspace_tree("x"), Ok(vec![]));
 }
 
 #[test]
-fn faelle_0_4_loads() {
+fn faelle_runs_commands_in() {
     let (mut i, _) = starten("test-faelle", &Engine::new().unwrap());
-    assert_eq!(i.api(), ApiVersion::V0_4);
-    // Ein 0.4-Befehl läuft über `run-command-in`: der Fehler des Plug-ins kommt an.
+    // Ein Befehl läuft über `run-command-in`: der Fehler des Plug-ins kommt an.
     let ctx = CommandContext {
         workspace: None,
         target: None,
@@ -375,7 +390,7 @@ fn faelle_0_4_loads() {
 }
 
 #[test]
-fn context_reaches_0_4() {
+fn context_reaches_plugin() {
     let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
     let ctx = CommandContext {
         workspace: Some("pruef".into()),
@@ -390,44 +405,6 @@ fn context_reaches_0_4() {
         "{:?}",
         m.meldungen
     );
-}
-
-#[test]
-fn flaeche_0_3_frozen_still_runs() {
-    // Das eingefrorene 0.3-Paket von beispiel-flaeche läuft weiter und bekommt nichts Neues.
-    let (mut i, host) = starten("beispiel-flaeche-0-3", &Engine::new().unwrap());
-    assert_eq!(i.api(), ApiVersion::V0_3);
-    assert!(i.workspace_tree("flaeche-a").is_ok());
-    assert_eq!(
-        i.on_canvas("flaeche-a", &CanvasEvent::WorkspaceActivated),
-        Ok(())
-    );
-    // Gezeichnet über `canvas@0.3.0` (roh gebunden).
-    assert!(host.0.lock().unwrap().zeichenflaeche > 0);
-    assert_eq!(i.context_menu("flaeche-a", (0.0, 0.0), &[1]), Ok(vec![]));
-    assert_eq!(i.tooltip("flaeche-a", 1), Ok(None));
-}
-
-#[test]
-fn old_worlds_get_nothing_new() {
-    let (mut i, host) = starten("beispiel-hallo", &Engine::new().unwrap());
-    let ctx = CommandContext {
-        workspace: Some("x".into()),
-        target: Some(3),
-    };
-    assert!(i.run_command_in("hallo", &ctx).is_ok()); // 0.2: über run-command
-    // Der Befehl lief wirklich: `hallo` öffnet seinen Dialog.
-    assert_eq!(host.0.lock().unwrap().dialoge.len(), 1);
-    assert_eq!(i.on_settings(&["a".into()]), Ok(()));
-    assert!(i.tree().unwrap().iter().all(|n| n.tooltip.is_none()));
-}
-
-#[test]
-fn zero_two_has_no_canvas() {
-    let engine = Engine::new().unwrap();
-    let (mut inst, _h) = starten("beispiel-hallo", &engine);
-    assert_eq!(inst.on_canvas("x", &CanvasEvent::Escape), Ok(()));
-    assert_eq!(inst.workspace_tree("x"), Ok(vec![]));
 }
 
 #[test]

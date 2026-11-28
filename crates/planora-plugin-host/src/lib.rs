@@ -7,7 +7,7 @@
 //! Aufruf des Plug-ins wartet und keiner ruft in das Plug-in zurück: Ergebnisse (Rechte, Netz)
 //! gehen erst beim nächsten `poll` als `on-result` an das Plug-in.
 //!
-//! Ausnahme (Vertrag 0.2): Dokument, gewählte Dateien, Ordner und Modell fragt das Plug-in
+//! Ausnahme: Dokument, gewählte Dateien, Ordner und Modell fragt das Plug-in
 //! synchron über die [`HostServices`] des Programms ab, aber nur während eines Aufrufs vom
 //! Oberflächen-Thread aus (nicht in `init`). Die Dienste gehören dem `PluginHost`
 //! ([`PluginHost::set_services`], geteilt als `Arc<Mutex<Box<dyn HostServices>>>`) und werden der
@@ -16,8 +16,6 @@
 mod bindings;
 pub mod canvas;
 pub mod command_places;
-mod compat;
-mod compat_0_3;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
@@ -1631,7 +1629,7 @@ impl PluginHost {
     }
 
     /// Meldet die gemerkte Umgebung (`on-environment`, Frist: Oberfläche) an jede laufende
-    /// 0.4-Instanz, wenn sie sich seit der letzten Zustellung geändert hat; sonst nichts. `true`,
+    /// Instanz, wenn sie sich seit der letzten Zustellung geändert hat; sonst nichts. `true`,
     /// wenn sie zugestellt wurde (auch ohne laufendes Plug-in: die Zwischenspeicher des Programms
     /// sind dann trotzdem veraltet) und wenn eine zuvor ladende Instanz sie jetzt nachgeholt hat.
     /// Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
@@ -1956,8 +1954,7 @@ impl PluginHost {
         );
     }
 
-    /// Wie [`PluginHost::run_command`], mit Arbeitsbereich und Ziel des Aufrufs (`ctx`). Plug-ins
-    /// vor 0.4 bekommen den Kontext nicht.
+    /// Wie [`PluginHost::run_command`], mit Arbeitsbereich und Ziel des Aufrufs (`ctx`).
     pub fn run_command_in(&mut self, plugin: &str, command: &str, ctx: CommandContext) {
         if let Some(i) = command_target(&self.entries, &self.slots, plugin, command) {
             self.call_user(i, Mode::Write, |inst| inst.run_command_in(command, &ctx));
@@ -2180,7 +2177,7 @@ impl PluginHost {
         items
     }
 
-    /// Fügt `text` (aus der Zwischenablage) in `target` ein (`on-paste`, nur Vertrag 0.4, Frist:
+    /// Fügt `text` (aus der Zwischenablage) in `target` ein (`on-paste`, Frist:
     /// Oberfläche). Das Programm ruft das nur, wenn der Nutzer Einfügen ausgelöst hat; Text über
     /// [`MAX_CLIPBOARD`] wird nicht gesendet. Das Plug-in darf dabei in die Zwischenablage schreiben.
     pub fn paste(&mut self, plugin: &str, target: ClipTarget, text: &str) {
@@ -2192,7 +2189,7 @@ impl PluginHost {
         }
     }
 
-    /// Kopiert aus `target` (`on-copy`, nur Vertrag 0.4): das Plug-in schreibt mit
+    /// Kopiert aus `target` (`on-copy`): das Plug-in schreibt mit
     /// `clipboard.write-text` in die Zwischenablage.
     pub fn copy(&mut self, plugin: &str, target: ClipTarget) {
         if let Some(i) = self.running(plugin) {
@@ -2200,7 +2197,7 @@ impl PluginHost {
         }
     }
 
-    /// Schneidet aus `target` aus (`on-cut`, nur Vertrag 0.4).
+    /// Schneidet aus `target` aus (`on-cut`).
     pub fn cut(&mut self, plugin: &str, target: ClipTarget) {
         if let Some(i) = self.running(plugin) {
             self.call_user(i, Mode::Write, |inst| inst.on_cut(&target));
@@ -2209,7 +2206,7 @@ impl PluginHost {
 
     /// Der Tooltip des Elements `id` der Zeichenfläche (`tooltip`, Frist: Oberfläche, nur lesend),
     /// gekürzt auf [`MAX_TOOLTIP`] Bytes. Ein Ausfall (Absturz, Frist, zu große Antwort), ein leerer
-    /// Text, ein Plug-in vor 0.4 oder eines, das nicht läuft oder den Arbeitsbereich nicht
+    /// Text oder ein Plug-in, das nicht läuft oder den Arbeitsbereich nicht
     /// angemeldet hat, ergibt keinen Tooltip.
     pub fn tooltip(&mut self, plugin: &str, workspace: &str, id: u64) -> Option<String> {
         let i = self.workspace_target(plugin, workspace).ok()?;
@@ -2219,7 +2216,7 @@ impl PluginHost {
         (!text.is_empty()).then(|| raw::clip_to(&text, MAX_TOOLTIP))
     }
 
-    /// Der Einstellungsdialog des laufenden Plug-ins `id` (`registration.settings`, nur 0.4),
+    /// Der Einstellungsdialog des laufenden Plug-ins `id` (`registration.settings`),
     /// vorbelegt mit den gespeicherten Werten; `None` ohne Einstellungen oder wenn es nicht läuft.
     pub fn settings_dialog(&self, id: &str) -> Option<Dialog> {
         let i = self.running(id)?;
@@ -2243,7 +2240,7 @@ impl PluginHost {
     /// Übernimmt die Werte des Einstellungsdialogs nach „OK“: mit den gespeicherten
     /// zusammengeführt ([`settings::merge`], unbekannte Kennungen bleiben), geprüft
     /// ([`settings::check_settings`]), im Zustand gemerkt ([`HostEvent::Changed`]); läuft das
-    /// Plug-in, meldet `on-settings` die geänderten Kennungen (nur 0.4, nur lesend, Frist:
+    /// Plug-in, meldet `on-settings` die geänderten Kennungen (nur lesend, Frist:
     /// Oberfläche). Geändert ist, was anders ist als der gespeicherte Wert oder, ohne ihn, als
     /// die Vorgabe des Dialogs; ohne Änderung kein `on-settings`. Über der Grenze bleibt alles,
     /// wie es war.
@@ -2959,7 +2956,7 @@ mod tests {
 
     pub(super) fn mailbox() -> Mailbox {
         let manifest = Manifest::parse(
-            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.2\"\nauthor = \"x\"\n\
+            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.5\"\nauthor = \"x\"\n\
              license = \"MIT\"\ndescription = \"d\"\nrights = [\"net\"]\nnet-hosts = [\"example.org\"]\n",
         )
         .unwrap();
@@ -3369,7 +3366,7 @@ mod grenzen {
     /// Ein Recorder mit erteiltem `fs-folder` und dem Ordner-Dienst `n`.
     fn mit_ordner(n: usize) -> Recorder {
         let manifest = Manifest::parse(
-            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.2\"\nauthor = \"x\"\n\
+            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.5\"\nauthor = \"x\"\n\
              license = \"MIT\"\ndescription = \"d\"\nrights = [\"fs-folder\"]\n",
         )
         .unwrap();

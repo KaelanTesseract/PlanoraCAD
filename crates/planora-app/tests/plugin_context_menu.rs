@@ -29,7 +29,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
-const FLAECHE: &str = "planora.beispiel-flaeche";
 
 fn orte(root: &Path, paket: &str) -> Places {
     let p = Places {
@@ -595,14 +594,4 @@ fn endless_context_menu_counts_as_failure() {
             assert_eq!(state, EntryState::Stopped);
         }
     }
-}
-
-#[test]
-fn zero_three_gets_no_menu() {
-    let mut ws = arbeitsbereich_mit("alt", "beispiel-flaeche-0-3", FLAECHE);
-    let w = intern(FLAECHE, "flaeche-a");
-    rechtsklick_in(&mut ws, w, 0.0, 0.0);
-    assert!(menue_von(&ws, w).is_none());
-    let v = &ws.active_tab().state.canvas_ui.views[&w];
-    assert!(v.context_ask.is_none());
 }

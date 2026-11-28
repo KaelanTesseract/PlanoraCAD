@@ -337,7 +337,7 @@ pub enum Clip {
 /// Tastaturfokus hat (`had_focus`) oder die im eigenen Fenster ([`Workspace::clip_canvas`]); ohne
 /// sie tut es nichts (Dialoge siehe [`crate::plugins::Plugins`]). Das Plug-in darf dabei in
 /// die Zwischenablage schreiben und wie bei einem Ereignis der Fläche das Dokument ändern (ein
-/// Schritt). Nur Vertrag 0.4: frühere Plug-ins bekommen nichts.
+/// Schritt).
 pub fn clipboard(ws: &mut Workspace, clip: Clip) {
     // Eine Fläche im eigenen Fenster hat der Aufrufer schon als fokussiert erkannt; sonst die
     // gezeigte Fläche (ob die Taste ihr gehört, entscheidet der Verteiler: Fokus der Fläche oder
@@ -349,7 +349,7 @@ pub fn clipboard(ws: &mut Workspace, clip: Clip) {
 
 /// Die Fläche, für die Kopieren, Ausschneiden und Einfügen gelten (Tasten und Menü
 /// „Bearbeiten“): die gezeigte Fläche des aktiven Tabs, wenn ihr Plug-in läuft und die
-/// Zwischenablage kennt (Vertrag 0.4); ihren Tastaturfokus braucht es nicht (Handtest F6).
+/// Zwischenablage kennt; ihren Tastaturfokus braucht es nicht (Handtest F6).
 pub fn clip_target(ws: &Workspace) -> Option<WsRef> {
     let w = ws.active_tab().state.canvas_workspace()?;
     let (plugin, _) = name(w)?;
@@ -560,9 +560,9 @@ fn run_chosen(ws: &mut Workspace) {
 /// Beantwortet die Anfrage nach dem Kontextmenü, die ein Rechtsklick ohne Werkzeug hinterlassen
 /// hat (`context-menu`, nach dem Ereignis `context`): ein nicht leeres, geprüftes Menü wird das
 /// offene Menü der Fläche, mit der Beschriftung und dem Symbol aus der Anmeldung der Befehle.
-/// Ohne Antwort, bei Fehler, Frist oder einem Plug-in vor 0.4 gibt es kein Menü; gewartet wird
-/// nur die Frist der Oberfläche, und nur im Bild des Klicks. Mit `ok = false` (das Ereignis ist
-/// gescheitert) wird nicht gefragt.
+/// Ohne Antwort, bei Fehler oder Frist gibt es kein Menü; gewartet wird nur die Frist der
+/// Oberfläche, und nur im Bild des Klicks. Mit `ok = false` (das Ereignis ist gescheitert) wird
+/// nicht gefragt.
 fn open_context_menu(ws: &mut Workspace, tab: u64, w: WsRef, at: (&str, &str), ok: bool) {
     let (plugin, workspace) = at;
     let Some(i) = ws.tab_index(tab) else {
@@ -629,8 +629,8 @@ fn open_context_menu(ws: &mut Workspace, tab: u64, w: WsRef, at: (&str, &str), o
 
 /// Holt die Tooltips, nach denen die Flächen gefragt haben (der Zeiger ruht über einem Element):
 /// `tooltip` je Kennung einmal, die Antwort kommt in den Speicher ([`CanvasShared::tooltip`]) und
-/// steht im nächsten Bild. Ohne Antwort, bei Fehler, Frist oder einem Plug-in vor 0.4 gibt es
-/// keinen Tooltip; gewartet wird nur die Frist der Oberfläche, nie im Zeichnen.
+/// steht im nächsten Bild. Ohne Antwort, bei Fehler oder Frist gibt es keinen Tooltip; gewartet
+/// wird nur die Frist der Oberfläche, nie im Zeichnen.
 fn answer_tooltips(ws: &mut Workspace) {
     let asks: Vec<(u64, WsRef, u64)> = ws
         .tabs

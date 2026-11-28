@@ -401,8 +401,8 @@ pub fn apply_commits(ws: &mut Workspace) {
 }
 
 /// Führt einen Befehl eines Plug-ins aus (wie das Menü „Zusatzmodule“): vorher den aktiven Tab
-/// bereitlegen, danach die Schritte anlegen. `ctx` nennt Arbeitsbereich und Ziel des Aufrufs
-/// (Plug-ins vor 0.4 bekommen ihn nicht); der Aufruf wechselt keinen Arbeitsbereich.
+/// bereitlegen, danach die Schritte anlegen. `ctx` nennt Arbeitsbereich und Ziel des Aufrufs;
+/// der Aufruf wechselt keinen Arbeitsbereich.
 pub fn run_command_in(ws: &mut Workspace, plugin: &str, command: &str, ctx: CommandContext) {
     // Ein anderer Befehl beendet ein laufendes Werkzeug zuerst (Werkzeugwechsel wie in Fusion).
     let tab = ws.active_tab().id;

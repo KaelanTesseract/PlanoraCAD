@@ -37,7 +37,7 @@
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit-0.4",
+    path: "../../crates/planora-plugin-api/wit",
     world: "plugin",
     generate_all,
 });
@@ -375,7 +375,7 @@ fn verschiebbar(id: u64, ebene: &'static str, a: [f64; 2], b: [f64; 2]) -> Resul
 /// `drag-finished`: versetzt die gezogenen Linien und die Zieh-Ebene (`luft`) als einen Schritt.
 fn gezogen(ids: &[u64], dx: f64, dy: f64) -> Result<(), String> {
     ui::message(Level::Info, &format!("flaeche gezogen {ids:?} {dx} {dy}"));
-    document::begin("ziehen")?;
+    document::begin("ziehen", &[])?;
     document::set(&abschnitt(&format!("gezogen {dx} {dy}")))?;
     if FL_FEHLER.swap(false, Ordering::Relaxed) {
         panic!("Absturz beim Ziehen");
@@ -399,7 +399,7 @@ fn werkzeug_klick(ws: &str, pos: [f64; 2]) -> Result<(), String> {
         FL_WERKZEUG.store(2, Ordering::Relaxed);
         return canvas::upsert(ws, "vorschau", &bytes(&[linie(pos, pos)]));
     }
-    document::begin("linie")?;
+    document::begin("linie", &[])?;
     document::set(&abschnitt("linie"))?;
     document::commit()?;
     FL_WERKZEUG.store(0, Ordering::Relaxed);
@@ -437,7 +437,7 @@ fn plus() -> Result<(), String> {
     let n = document::get()
         .and_then(|s| s.bytes.first().copied())
         .unwrap_or(0);
-    document::begin("schritt")?;
+    document::begin("schritt", &[])?;
     document::set(&Section {
         schema: 1,
         bytes: vec![n.wrapping_add(1)],
@@ -447,7 +447,7 @@ fn plus() -> Result<(), String> {
 
 /// Versucht eine Änderung (`begin`, `set`, `commit`) und beschreibt das Ergebnis.
 fn schreibversuch() -> String {
-    let r = document::begin("versuch")
+    let r = document::begin("versuch", &[])
         .and_then(|()| document::set(&abschnitt("w")))
         .and_then(|()| document::commit());
     match r {
@@ -727,22 +727,22 @@ impl Faelle {
             "panik" => panic!("absichtlicher Absturz"),
             "fehler" => Err("absichtlich".to_string()),
             "transaktion" => {
-                document::begin("schritt")?;
+                document::begin("schritt", &[])?;
                 document::set(&abschnitt("a"))?;
                 document::set(&abschnitt("b"))?;
                 document::commit()
             }
             "leer-commit" => {
-                document::begin("leer")?;
+                document::begin("leer", &[])?;
                 document::commit()
             }
             "offen" => {
                 // Ohne `commit`: das Programm rollt nach dem Aufruf zurück.
-                document::begin("offen")?;
+                document::begin("offen", &[])?;
                 document::set(&abschnitt("x"))
             }
             "offen-panik" => {
-                document::begin("panik")?;
+                document::begin("panik", &[])?;
                 document::set(&abschnitt("y"))?;
                 panic!("Absturz mit offener Transaktion")
             }
@@ -1070,23 +1070,14 @@ impl Guest for Faelle {
         Faelle::anmelden(info)
     }
 
-    fn run_command(id: String) -> Result<(), String> {
-        // Wie ein Aufruf ohne Arbeitsbereich und Ziel.
-        Self::run_command_in(
-            id,
-            CommandContext {
-                workspace: None,
-                target: None,
-            },
-        )
-    }
-
     fn on_document(e: DocumentEvent) {
         let name = match e {
             DocumentEvent::Opened => "opened",
             DocumentEvent::Switched => "switched",
             DocumentEvent::ChangedByUndo => "changed-by-undo",
             DocumentEvent::Closed => "closed",
+            DocumentEvent::StepCancelled => "step-cancelled",
+            DocumentEvent::Recovered => "recovered",
         };
         ui::message(
             Level::Info,
@@ -1177,7 +1168,7 @@ impl Guest for Faelle {
             return;
         }
         if node == "offen-endlos" {
-            let _ = document::begin("endlos");
+            let _ = document::begin("endlos", &[]);
             let _ = document::set(&abschnitt("e"));
             let mut n: u64 = 0;
             loop {
@@ -1301,7 +1292,7 @@ impl Guest for Faelle {
             CanvasEvent::PointerDown(p) => {
                 let pos = [p.pos.0, p.pos.1];
                 if FL_FEHLER.swap(false, Ordering::Relaxed) {
-                    document::begin("fehler")?;
+                    document::begin("fehler", &[])?;
                     document::set(&abschnitt("fehler"))?;
                     panic!("Absturz mitten im Werkzeug");
                 }
@@ -1335,7 +1326,7 @@ impl Guest for Faelle {
                     schreibversuch()
                 } else {
                     // Sonst darf das Plug-in sein Ergebnis schreiben; nur prüfen, nichts ändern.
-                    document::begin("probe").map_or_else(
+                    document::begin("probe", &[]).map_or_else(
                         |e| e,
                         |()| {
                             document::rollback();
@@ -1486,6 +1477,13 @@ impl Guest for Faelle {
         ui::message(Level::Info, "ausgeschnitten");
         Ok(())
     }
+
+    // Hintergrund-Aufgaben (0.5): noch keine.
+    fn run_job(_kind: String, _input: Vec<u8>) -> Result<Vec<u8>, String> {
+        Err("unbekannt".into())
+    }
+
+    fn on_job(_id: JobId, _outcome: JobOutcome) {}
 }
 
 export!(Faelle);

@@ -1,4 +1,4 @@
-//! Beispiel-Plug-in (Vertrag 0.4): zwei Arbeitsbereiche mit Zeichenfläche, „Fläche A“ und
+//! Beispiel-Plug-in (Vertrag 0.5): zwei Arbeitsbereiche mit Zeichenfläche, „Fläche A“ und
 //! „Fläche B“. Es zeigt die Bausteine der Zeichenfläche an kleinen Befehlen:
 //!
 //! - „Rechteck“ (Taste R) und „Linie“ (Taste L): Werkzeuge mit zwei Klicks; zwischen den Klicks
@@ -28,7 +28,7 @@
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit-0.4",
+    path: "../../crates/planora-plugin-api/wit",
     world: "plugin",
     generate_all,
 });
@@ -226,7 +226,7 @@ fn laden() -> Vec<Teil> {
 
 /// Schreibt alle Elemente als einen Rückgängig-Schritt `schritt` (ohne Elemente: kein Abschnitt).
 fn speichern(teile: &[Teil], schritt: &str) -> Result<(), String> {
-    document::begin(schritt)?;
+    document::begin(schritt, &[])?;
     let r = if teile.is_empty() {
         document::remove()
     } else {
@@ -949,17 +949,6 @@ impl Guest for Flaeche {
         })
     }
 
-    fn run_command(id: String) -> Result<(), String> {
-        // Bei 0.4 ruft das Programm nur `run-command-in`; der Vollständigkeit halber ohne Kontext.
-        Flaeche::run_command_in(
-            id,
-            CommandContext {
-                workspace: None,
-                target: None,
-            },
-        )
-    }
-
     fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
         let (name, k) = id.rsplit_once('-').ok_or("unbekannter Befehl")?;
         // Der Arbeitsbereich der Anmeldung (das Programm wechselt ihn nicht); sonst nach dem Kürzel.
@@ -1032,7 +1021,11 @@ impl Guest for Flaeche {
 
     fn on_document(e: DocumentEvent) {
         match e {
-            DocumentEvent::Opened | DocumentEvent::Switched | DocumentEvent::ChangedByUndo => {
+            DocumentEvent::Opened
+            | DocumentEvent::Switched
+            | DocumentEvent::ChangedByUndo
+            | DocumentEvent::StepCancelled
+            | DocumentEvent::Recovered => {
                 // Die Auswahl gehört zum Tab (oder nennt nach Rückgängig Verschwundenes).
                 if let Ok(mut a) = AUSWAHL.lock() {
                     *a = [Vec::new(), Vec::new()];
@@ -1235,6 +1228,13 @@ impl Guest for Flaeche {
         clipboard::write_text(&als_text(bereich, &ids))?;
         entfernen(bereich, &ids, Weg::Ausschneiden)
     }
+
+    // Hintergrund-Aufgaben (0.5): noch keine.
+    fn run_job(_kind: String, _input: Vec<u8>) -> Result<Vec<u8>, String> {
+        Err("unbekannt".into())
+    }
+
+    fn on_job(_id: JobId, _outcome: JobOutcome) {}
 }
 
 export!(Flaeche);

@@ -1,5 +1,5 @@
-//! Die Dienste des Programms für Plug-ins (Vertrag 0.2): Dokument-Abschnitt, gewählte Dateien,
-//! freigegebener Ordner und Modell lesen; ab 0.3 die Zeichenfläche ([`HostServices::canvas`]).
+//! Die Dienste des Programms für Plug-ins: Dokument-Abschnitt, gewählte Dateien,
+//! freigegebener Ordner und Modell lesen, die Zeichenfläche ([`HostServices::canvas`]).
 //! Das Programm setzt [`HostServices`] um und übergibt es mit
 //! [`PluginHost::set_services`](crate::PluginHost::set_services); ohne Dienste antworten die
 //! Aufrufe mit einem Fehler, und `fs-folder`/`model-read` gelten als nicht verfügbar.
@@ -25,7 +25,7 @@ pub const MAX_TREE_STRING: usize = 256;
 /// Höchstzahl der Befehle je Baumknoten.
 pub const MAX_TREE_COMMANDS: usize = 32;
 /// Größte Datenmenge eines Baums (16 MiB, wie ein Dialog; Teil des Vertrags, siehe
-/// `wit-0.3/plugin.wit` und `docs/plugins/entwickler.md`): Texte plus Verwaltung im Programm
+/// `wit/plugin.wit` und `docs/plugins/entwickler.md`): Texte plus Verwaltung im Programm
 /// (`size_of::<TreeNode>()` je Knoten, `size_of::<String>()` je Befehl). Ein größerer Baum wird
 /// nicht gehoben: ein Ausfall mit dem Grund `plugin-tree-too-large-bytes`.
 pub const MAX_TREE_BYTES: usize = 16 << 20;

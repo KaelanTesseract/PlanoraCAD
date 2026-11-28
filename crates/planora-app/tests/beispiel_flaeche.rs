@@ -1,9 +1,9 @@
 //! Plug-ins Etappe 3, Task 15: das Beispiel-Plug-in `beispiel-flaeche` (Vertrag 0.3) im Programm.
 //! (Plug-ins Etappe 4, Task 12: das Paket ist jetzt Vertrag 0.4 – Kontextmenü, Tooltip, Einstellung,
-//! Statuszeile, Menü „Erstellen“, Zwischenablage; `beispiel-hallo` bleibt 0.2.)
+//! Statuszeile, Menü „Erstellen“, Zwischenablage. Plug-ins Etappe 5: beide Pakete sind Vertrag 0.5.)
 //! Zwei Arbeitsbereiche „Fläche A“ und „Fläche B“ mit Symbol aus dem Paket; Zeichnen, Wählen,
 //! Verschieben und Löschen sind je ein Schritt; beide Flächen gleichzeitig zu sehen (eine im
-//! Hauptfenster, eine abgedockt); `beispiel-hallo` (Vertrag 0.2) läuft daneben weiter.
+//! Hauptfenster, eine abgedockt); `beispiel-hallo` läuft daneben weiter.
 //!
 //! Beide Pakete kommen aus `planora-plugin-host/tests/data`; Konfiguration und Projektordner
 //! liegen in Temp (nie in AppData).
@@ -814,11 +814,11 @@ fn flaeche_paste_is_one_step() {
 }
 
 #[test]
-fn hallo_still_0_2() {
+fn hallo_is_0_5_in_addins_only() {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
     let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(pkg.manifest.api, "0.2");
+    assert_eq!(pkg.manifest.api, "0.5");
     assert_eq!(pkg.manifest.version.to_string(), "0.2.0");
     // Der Befehl steht nur unter „Zusatzmodule“.
     let ctx = egui::Context::default();
@@ -911,8 +911,6 @@ fn flaeche_section_is_schema_2_and_upgrades_from_1() {
         Ok(bytes)
     );
     assert!(ws.plugins.host.upgrade_section(FLAECHE, 0, vec![]).is_err());
-    // Das Paket 0.3 (document-schema 1) sieht Schema 2 als neuer: der Abschnitt bleibt für es
-    // nur lesbar, es überschreibt ihn nicht (Regel des Programms, `newer_schema_read_only`).
     let lesen = |name: &str| {
         let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../planora-plugin-host/tests/data/{name}.pcplugin"));
@@ -922,7 +920,6 @@ fn flaeche_section_is_schema_2_and_upgrades_from_1() {
             .document_schema
     };
     assert_eq!(lesen("beispiel-flaeche"), Some(2));
-    assert_eq!(lesen("beispiel-flaeche-0-3"), Some(1));
 }
 
 #[test]

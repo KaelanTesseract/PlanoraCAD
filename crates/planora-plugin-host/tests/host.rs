@@ -915,7 +915,7 @@ fn replace_from_other_source_drops_rights() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Etappe 2, Task 3: Vertrag 0.2 (Dokument, Baum, Modell, Dateien) mit einer Nachbildung der
+// Etappe 2, Task 3: Dokument, Baum, Modell und Dateien mit einer Nachbildung der
 // `HostServices` des Programms.
 // ---------------------------------------------------------------------------------------------
 
@@ -1194,19 +1194,17 @@ fn tree_limits() {
 }
 
 #[test]
-fn api_01_rejected() {
-    let p = orte("api-01", &["test-faelle"]);
-    manifest_aendern(&p, "api = \"0.4\"", "api = \"0.1\"");
+fn old_api_rejected() {
+    // Ein Plug-in für eine ältere Fassung (hier 0.4) lädt nicht.
+    let p = orte("api-alt", &["test-faelle"]);
+    manifest_aendern(&p, "api = \"0.5\"", "api = \"0.4\"");
     let mut h = PluginHost::new(p.clone());
     h.start_all(&BTreeMap::new());
     warten(&mut h, FAELLE);
     let EntryState::Failed(reason) = state(&h, FAELLE) else {
         panic!("Ausfall erwartet: {:?}", state(&h, FAELLE));
     };
-    assert!(
-        reason.contains("0.1") && reason.contains("0.2, 0.3"),
-        "{reason}"
-    );
+    assert!(reason.contains("0.4") && reason.contains("0.5"), "{reason}");
     aufraeumen(&p);
 }
 
