@@ -252,6 +252,32 @@ fn result_waits_for_open_long_step() {
     assert_eq!(label(&r).as_deref(), Some("Rechteck 1 verschieben"));
 }
 
+/// Ist das aktive Tab für Plug-ins gesperrt (hier: eine Skizze offen), wartet das Ergebnis, statt
+/// im gescheiterten `document.begin` verloren zu gehen; nach dem Schließen kommt es an.
+#[test]
+fn result_waits_while_tab_is_blocked() {
+    let mut r = neu("skizze-offen");
+    job(&mut r, OHNE);
+    let state = &mut r.ws_mut().active_tab_mut().state;
+    let sk = state
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_app::state::StandardPlane::XY,
+        ))
+        .unwrap();
+    state.open_sketch(sk).unwrap();
+    bis_fertig(&mut r, 1);
+    for _ in 0..5 {
+        r.frame(Vec::new());
+    }
+    assert!(!gemeldet(&r, "job 1"), "{:?}", verlauf(&r));
+    assert_eq!(r.ws().plugins.waiting_jobs(), 1, "zurückgestellt");
+    r.ws_mut().active_tab_mut().state.close_sketch();
+    bis_gemeldet(&mut r, "job 1 done 3");
+    assert!(!gemeldet(&r, "schreiben"), "{:?}", verlauf(&r));
+    assert_eq!(abschnitt(&r), Some(b"3".to_vec()));
+    assert_eq!(label(&r).as_deref(), Some("Fertig: 3"));
+}
+
 #[test]
 fn watch_none_always_done() {
     let mut r = neu("ohne-watch");

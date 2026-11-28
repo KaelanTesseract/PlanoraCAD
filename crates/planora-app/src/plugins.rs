@@ -1922,13 +1922,19 @@ pub fn job_outcome(job: &FinishedJob, now: Option<DocState>) -> JobOutcome {
 
 /// Stellt die fertigen Jobs zu (jedes Bild nach `poll`, in der Reihenfolge ihres Endes): hat ihr
 /// Plug-in einen langen Schritt offen, wartet der Job (und jeder spätere desselben Plug-ins) bis
-/// zu einem späteren Bild. Sonst prüft es den Stand **jetzt** ([`job_outcome`]) und ruft `on-job`
-/// mit den Diensten des aktiven Tabs; ein `commit` darin wird ein eigener Rückgängig-Schritt.
-/// `true`, wenn Jobs zurückgestellt bleiben (dann bald noch einmal versuchen).
+/// zu einem späteren Bild. Ist das aktive Tab für Plug-ins gesperrt (eine Skizze offen, ein
+/// Wahlmodus, eine alte Version, ein Export – `DocTab::plugin_block`), warten alle: ein
+/// `document.begin` in `on-job` schlüge fehl, und das Ergebnis ginge verloren. Sonst prüft es den
+/// Stand **jetzt** ([`job_outcome`]) und ruft `on-job` mit den Diensten des aktiven Tabs; ein
+/// `commit` darin wird ein eigener Rückgängig-Schritt. `true`, wenn Jobs zurückgestellt bleiben
+/// (dann bald noch einmal versuchen).
 pub fn deliver_jobs(ws: &mut Workspace) -> bool {
     use planora_plugin_host::HostServices as _;
     if ws.plugins.finished_jobs.is_empty() {
         return false;
+    }
+    if ws.active_tab().plugin_block().is_some() {
+        return true;
     }
     let jobs = std::mem::take(&mut ws.plugins.finished_jobs);
     let mut held: VecDeque<FinishedJob> = VecDeque::new();
