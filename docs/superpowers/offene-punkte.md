@@ -3789,7 +3789,7 @@ Abweichungen von der Spec (begründet, im Ledger der Etappe angenommen):
 - **`deliver_job(job, outcome)` ohne Dienste-Parameter:** die App setzt die Dienste vorher mit `set_services` (wie bei `run_command_in`).
 - **Harter Abbruch über Epoch-Callback je Job:** nach 2 s beendet ein Epoch-Callback die Job-Instanz; das Ende eines Plug-ins wartet höchstens 1 s auf die Fäden.
 - **Datenordner im Host statt hinter `HostServices`**, Dateigriffe für Jobs über `JobFiles`: Jobs laufen in eigenen Fäden ohne die Dienste des aktiven Tabs.
-- **Ziehen in `beispiel-flaeche`:** Die Zeichenfläche meldet beim Ziehen keine Zwischenstände (nur `drag-finished`, Esc mitten im Ziehen behandelt das Programm still). Das Beispiel öffnet den langen Schritt darum erst beim Loslassen (`begin-long`, ein `set`, `commit`); Zwischenstände im Dokument zeigt es nicht. Für echte Zwischenstände bräuchte der Vertrag ein Ereignis wie `drag-moved` (Etappe 6 prüfen).
+- **Ziehen in `beispiel-flaeche`:** Die Zeichenfläche meldet keine Zwischenstände *während* eines Ziehens (nur `drag-finished`; Esc mitten im Ziehen behandelt das Programm still). „Ziehen als langer Schritt mit Zwischenständen“ zeigt das Beispiel darum wie „Verschieben“ in Fusion über den Befehl „Rechtecke verschieben“: `begin-long`, je Ziehen ein `set`, Eingabe/„Verschieben beenden“ `commit`, Esc/„Verschieben abbrechen“ `rollback` (ohne Vertragsänderung). Freies Ziehen bleibt ein einzelner Schritt. Zwischenstände innerhalb einer Geste bräuchten ein Ereignis wie `drag-moved` (Etappe 6 prüfen).
 - **Fläche-Fehler übersetzt:** `too-much-text` kommt wie alle Fehler der Zeichenfläche als übersetzte Meldung (`plugin-canvas-too-much-text`), nicht als rohe Kennung.
 
 Zurückgestellte Kleinigkeiten aus den Reviews:

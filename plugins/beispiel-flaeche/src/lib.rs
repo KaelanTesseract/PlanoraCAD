@@ -27,7 +27,10 @@
 //!   Der Job achtet auf den Abschnitt (`watch = section`): hat sich das Dokument inzwischen
 //!   geändert, kommt `stale`, und das Plug-in startet höchstens dreimal neu, danach meldet die
 //!   Statuszeile „Ergebnis veraltet“.
-//! - Ziehen der Auswahl ist ein langer Schritt (`begin-long` … `commit`), siehe [`verschieben`].
+//! - „Rechtecke verschieben“ ist ein langer Schritt wie „Verschieben“ in Fusion (`begin-long`, je
+//!   Ziehen ein Zwischenstand mit `set`, Eingabe bzw. „Verschieben beenden“ `commit`, Esc bzw.
+//!   „Verschieben abbrechen“ `rollback`), siehe [`verschieben_beginnen`]; freies Ziehen bleibt ein
+//!   einzelner Schritt.
 //! - „Rechtecke importieren“ liest eine Textdatei (Zeilen wie beim Kopieren) in Stücken zu 1 MiB
 //!   (`files.size`, `files.read-at`); „Rechtecke exportieren“ schreibt stückweise (`files.append`,
 //!   `files.finish`) mit der Kopfzeile `# PlanoraCAD beispiel-flaeche <UTC-Zeit ISO 8601>`.
@@ -76,7 +79,7 @@ const BEREICHE: [&str; 2] = ["flaeche-a", "flaeche-b"];
 const KUERZEL: [&str; 2] = ["a", "b"];
 
 /// Die Befehle je Bereich und ihr vorgeschlagenes Tastenkürzel.
-const BEFEHLE: [(&str, Option<&str>); 11] = [
+const BEFEHLE: [(&str, Option<&str>); 14] = [
     ("rechteck", Some("R")),
     ("linie", Some("L")),
     ("loeschen", Some("Entf")),
@@ -90,6 +93,10 @@ const BEFEHLE: [(&str, Option<&str>); 11] = [
     ("raster", None),
     ("importieren", None),
     ("exportieren", None),
+    // „Rechtecke verschieben“ als langer Schritt (wie „Verschieben“ in Fusion).
+    ("verschieben", None),
+    ("verschieben-fertig", None),
+    ("verschieben-abbrechen", None),
 ];
 
 /// Die Befehle nur für Kontextmenü und Statusknopf: sie stehen an keinem Platz.
@@ -498,17 +505,11 @@ fn werkzeug_aufraeumen(bereich: usize) -> Result<(), String> {
 
 // ---------------------------------------------------------------- Ändern
 
-/// `drag-finished`: verschiebt die gezogenen Elemente als einen langen Schritt (Vertrag 0.5).
-///
-/// Ein langer Schritt beginnt mit `begin-long`, nimmt beliebig viele Zwischenstände mit `set` auf
-/// (auch über mehrere Aufrufe) und endet mit `commit` als *ein* Rückgängig-Schritt oder mit
-/// `rollback` ohne Spur. Die Zeichenfläche des Programms zieht die Auswahl aber selbst (mit Fang)
-/// und meldet nur das Loslassen: Zwischenstände während des Ziehens und Esc mitten im Ziehen
-/// erreichen das Plug-in nicht (Esc bricht das Ziehen im Programm ab, ohne Meldung, und hinterlässt
-/// darum nichts). Der Schritt beginnt hier deshalb erst beim Loslassen und hat genau einen Stand.
-/// Bricht das Programm einen offenen langen Schritt ab (Strg+Z, anderes Tab, Skizze), kommt
-/// `step-cancelled`.
+/// `drag-finished`: verschiebt die gezogenen Elemente. Ohne den Befehl „Rechtecke verschieben“
+/// ist das ein eigener Schritt (`begin`/`commit`); mit offenem Befehl ein Zwischenstand im
+/// langen Schritt (nur `set`, siehe [`verschieben_beginnen`]).
 fn verschieben(bereich: usize, ids: &[u64], dx: f64, dy: f64) -> Result<(), String> {
+    // Im offenen langen Schritt liefert `document.get` schon den Stand mit den Zwischenständen.
     let mut teile = laden();
     let mut bewegt = false;
     for t in teile
@@ -520,14 +521,59 @@ fn verschieben(bereich: usize, ids: &[u64], dx: f64, dy: f64) -> Result<(), Stri
         bewegt = true;
     }
     if bewegt {
-        document::begin_long("schritt-verschieben", &[])?;
-        if let Err(e) = schreiben(&teile) {
-            document::rollback();
-            return Err(e);
+        if verschieben_offen() == Some(bereich) {
+            schreiben(&teile)?;
+        } else {
+            speichern(&teile, "schritt-verschieben")?;
         }
-        document::commit()?;
     }
     zeichnen(bereich, &teile)
+}
+
+/// Der Bereich, in dem „Rechtecke verschieben“ gerade offen ist.
+static VERSCHIEBEN: Mutex<Option<usize>> = Mutex::new(None);
+
+fn verschieben_offen() -> Option<usize> {
+    VERSCHIEBEN.lock().ok().and_then(|v| *v)
+}
+
+fn verschieben_setzen(bereich: Option<usize>) {
+    if let Ok(mut v) = VERSCHIEBEN.lock() {
+        *v = bereich;
+    }
+}
+
+/// „Rechtecke verschieben“ (wie der Befehl „Verschieben“ in Fusion): öffnet einen langen Schritt
+/// (`begin-long`). Jedes Ziehen der Auswahl ist danach ein Zwischenstand (`set`), den die Fläche
+/// sofort zeigt; Eingabe oder „Verschieben beenden“ übernimmt alles als **einen**
+/// Rückgängig-Schritt (`commit`), Esc oder „Verschieben abbrechen“ verwirft es (`rollback`).
+/// Strg+Z, ein anderes Tab oder eine Skizze brechen ab (`step-cancelled`).
+fn verschieben_beginnen(bereich: usize) -> Result<(), String> {
+    if verschieben_offen().is_some() {
+        return Ok(());
+    }
+    document::begin_long("schritt-rechtecke-verschieben", &[])?;
+    verschieben_setzen(Some(bereich));
+    canvas::set_cursor_hint("hinweis-verschieben");
+    Ok(())
+}
+
+/// Beendet „Rechtecke verschieben“: `true` übernimmt (`commit`), `false` verwirft (`rollback`).
+fn verschieben_beenden(bereich: usize, uebernehmen: bool) -> Result<(), String> {
+    if verschieben_offen() != Some(bereich) {
+        return Ok(());
+    }
+    verschieben_setzen(None);
+    canvas::set_cursor_hint("");
+    let r = if uebernehmen {
+        document::commit()
+    } else {
+        document::rollback();
+        Ok(())
+    };
+    // Nach `rollback` gilt wieder der Stand vor dem Befehl.
+    zeichnen(bereich, &laden())?;
+    r
 }
 
 /// Die Elemente, auf die ein Befehl wirkt: die Auswahl; zeigt `ziel` (Treffer des Rechtsklicks)
@@ -1329,8 +1375,13 @@ impl Guest for Flaeche {
                     ToolbarGroup {
                         id: "aendern".into(),
                         label_key: "gruppe-aendern".into(),
-                        buttons: vec![id("loeschen"), id("bearbeiten")],
-                        more: vec![id("importieren"), id("exportieren")],
+                        buttons: vec![id("loeschen"), id("bearbeiten"), id("verschieben")],
+                        more: vec![
+                            id("verschieben-fertig"),
+                            id("verschieben-abbrechen"),
+                            id("importieren"),
+                            id("exportieren"),
+                        ],
                     },
                 ],
             });
@@ -1359,6 +1410,9 @@ impl Guest for Flaeche {
             "zweitausend" => zweitausend(bereich),
             "rueckgaengig" => rueckgaengig(bereich),
             "raster" => raster_starten(bereich),
+            "verschieben" => verschieben_beginnen(bereich),
+            "verschieben-fertig" => verschieben_beenden(bereich, true),
+            "verschieben-abbrechen" => verschieben_beenden(bereich, false),
             "importieren" => datei_waehlen(Anfrage::Importieren(bereich)),
             "exportieren" => datei_waehlen(Anfrage::Exportieren(bereich)),
             _ => match name
@@ -1445,6 +1499,12 @@ impl Guest for Flaeche {
                 // Fläche und Auswahl neu aus dem Abschnitt: nach `recovered` (neue Instanz nach
                 // einem Ausfall) kennt das Plug-in nur das Dokument; `zeichnen` gibt dem Programm
                 // auch die (leere) Auswahl zurück.
+                // Ein offenes „Rechtecke verschieben“ hat das Programm verworfen (`step-cancelled`)
+                // oder es gehört zu einem anderen Stand: der Befehl endet ohne Spur.
+                if verschieben_offen().is_some() {
+                    verschieben_setzen(None);
+                    canvas::set_cursor_hint("");
+                }
                 // Die Auswahl gehört zum Tab (oder nennt nach Rückgängig Verschwundenes).
                 if let Ok(mut a) = AUSWAHL.lock() {
                     *a = [Vec::new(), Vec::new()];
@@ -1498,6 +1558,14 @@ impl Guest for Flaeche {
                 Ok(())
             }
             CanvasEvent::DragFinished((ids, dx, dy)) => verschieben(bereich, &ids, dx, dy),
+            // Im offenen „Rechtecke verschieben“: Eingabe übernimmt, Esc verwirft (Esc mitten im
+            // Ziehen bricht nur das Ziehen ab und kommt nicht hier an).
+            CanvasEvent::Key(k) if k.key == "Enter" && verschieben_offen() == Some(bereich) => {
+                verschieben_beenden(bereich, true)
+            }
+            CanvasEvent::Escape if verschieben_offen() == Some(bereich) => {
+                verschieben_beenden(bereich, false)
+            }
             CanvasEvent::WorkspaceActivated => zeichnen(bereich, &laden()),
             _ => Ok(()),
         }

@@ -1715,42 +1715,130 @@ fn raster_cancel_leaves_nothing() {
     );
 }
 
-#[test]
-fn drag_is_one_long_step_and_esc_cancels() {
-    let mut ws = mit_rechteck("ziehen-lang");
+/// Die linke untere Ecke (x) des ersten Elements im Abschnitt (Schema 2: Anzahl, dann je Element
+/// Kennung, Bereich, Art, vier f64).
+fn erstes_x(ws: &Workspace) -> f64 {
+    let b = abschnitt(ws).expect("Abschnitt");
+    f64::from_le_bytes(b[14..22].try_into().unwrap())
+}
+
+/// Liegt auf der Fläche ein Rechteck mit der linken unteren Ecke bei `x`? Die Fläche zeigt, was
+/// das Plug-in zuletzt gezeichnet hat (im offenen langen Schritt: den Zwischenstand).
+fn gezeichnet_bei(ws: &Workspace, x: f64) -> bool {
+    let tab = ws.active_tab().id;
+    ws.plugins.document.canvas.with_store(tab, aktiv(ws), |s| {
+        s.layers().iter().any(|l| {
+            l.elements.values().any(|e| match &e.geometry {
+                planora_plugin_api::draw::Geometry::Polyline { points, .. } => {
+                    points.first().is_some_and(|p| (p[0] - x).abs() < 1e-9)
+                }
+                _ => false,
+            })
+        })
+    })
+}
+
+/// Startet „Rechtecke verschieben“ mit dem gewählten Rechteck aus [`mit_rechteck`].
+fn verschieben_starten(name: &str) -> (Workspace, Option<Vec<u8>>) {
+    let mut ws = mit_rechteck(name);
     rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
     assert_eq!(auswahl(&ws).len(), 1);
     let vorher = abschnitt(&ws);
-    // Esc mitten im Ziehen: kein Schritt, nichts geändert, kein offener Schritt.
-    let a = bei([0.0, 0.0]);
-    eingabe(&mut ws, &[Event::PointerMoved(a), knopf(a, true)]);
-    bewege(&mut ws, [3.0, 0.0]);
-    bewege(&mut ws, [7.0, 0.0]);
-    eingabe(
-        &mut ws,
-        &[Event::Key {
-            key: Key::Escape,
-            physical_key: Some(Key::Escape),
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::default(),
-        }],
+    befehl(&mut ws, "verschieben");
+    nachrichten(&mut ws);
+    assert!(
+        ws.plugins.host.has_long_step(FLAECHE),
+        "langer Schritt offen"
     );
-    eingabe(&mut ws, &[knopf(bei([7.0, 0.0]), false)]);
+    (ws, vorher)
+}
+
+#[test]
+fn move_mode_two_drags_are_one_long_step() {
+    let (mut ws, vorher) = verschieben_starten("verschieben-zwei");
+    // Erstes Ziehen: ein Zwischenstand, noch kein Schritt, das Dokument unverändert.
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
     nachrichten(&mut ws);
     assert_eq!(schritte(&ws), 1);
-    assert_eq!(abschnitt(&ws), vorher);
+    assert_eq!(abschnitt(&ws), vorher, "noch nicht übernommen");
+    assert!(ws.plugins.host.has_long_step(FLAECHE));
+    // Das Plug-in zeichnet den Zwischenstand (aus `document.get` im offenen Schritt) …
+    assert!(gezeichnet_bei(&ws, 10.0));
+    // … und das zweite Ziehen setzt dort an.
+    rahmen_von_links(&mut ws, [9.0, -1.0], [31.0, 11.0]);
+    ziehen(&mut ws, [10.0, 0.0], [20.0, 0.0], 4);
+    nachrichten(&mut ws);
+    assert_eq!(schritte(&ws), 1);
+    assert!(gezeichnet_bei(&ws, 20.0));
+    // Eingabe übernimmt beides als genau einen Schritt.
+    taste(&mut ws, Key::Enter);
+    nachrichten(&mut ws);
     assert!(!ws.plugins.host.has_long_step(FLAECHE));
-    // Ganz gezogen: genau ein Schritt „Verschieben“, danach ist kein Schritt mehr offen.
+    assert_eq!(schritte(&ws), 2);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Rechtecke verschieben")
+    );
+    assert_eq!(erstes_x(&ws), 20.0);
+    rueckgaengig(&mut ws);
+    assert_eq!(abschnitt(&ws), vorher);
+}
+
+#[test]
+fn move_mode_escape_leaves_nothing() {
+    let (mut ws, vorher) = verschieben_starten("verschieben-esc");
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    nachrichten(&mut ws);
+    assert!(gezeichnet_bei(&ws, 10.0));
+    // Esc außerhalb einer Geste verwirft den ganzen Befehl.
+    taste(&mut ws, Key::Escape);
+    nachrichten(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FLAECHE));
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws), vorher);
+    assert!(gezeichnet_bei(&ws, 0.0), "zurück an der alten Stelle");
+    // „Verschieben abbrechen“ ebenso.
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    befehl(&mut ws, "verschieben");
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    befehl(&mut ws, "verschieben-abbrechen");
+    nachrichten(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FLAECHE));
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws), vorher);
+}
+
+#[test]
+fn move_mode_ctrl_z_cancels_then_drag_is_normal_step() {
+    let (mut ws, vorher) = verschieben_starten("verschieben-strg-z");
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    nachrichten(&mut ws);
+    // Strg+Z bricht den offenen Befehl ab und nimmt nichts zurück (wie Fusion).
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    nachrichten(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FLAECHE));
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws), vorher);
+    assert!(gezeichnet_bei(&ws, 0.0), "Fläche aus dem Abschnitt neu");
+    // Das Plug-in hat den Befehl verlassen: freies Ziehen ist wieder ein eigener Schritt.
     rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
     ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
     nachrichten(&mut ws);
     assert_eq!(schritte(&ws), 2);
     assert_eq!(ws.active_tab().undo_label().as_deref(), Some("Verschieben"));
+    assert_eq!(erstes_x(&ws), 10.0);
+}
+
+#[test]
+fn free_drag_is_one_normal_step() {
+    let mut ws = mit_rechteck("ziehen-frei");
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    nachrichten(&mut ws);
+    assert_eq!(schritte(&ws), 2);
     assert!(!ws.plugins.host.has_long_step(FLAECHE));
-    assert_ne!(abschnitt(&ws), vorher);
-    rueckgaengig(&mut ws);
-    assert_eq!(abschnitt(&ws), vorher);
+    assert_eq!(erstes_x(&ws), 10.0);
 }
 
 /// Startet den Datei-Dialog mit dem Befehl `name` und wählt `path`.
