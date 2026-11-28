@@ -71,6 +71,34 @@ pub trait HostServices: Send {
     fn files_read(&mut self, plugin: &str, handle: u64) -> Result<Vec<u8>, String>;
     /// Schreibt die Datei hinter einem Griff (höchstens [`MAX_BYTES`]).
     fn files_write(&mut self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String>;
+    /// Die Größe der Datei hinter einem Griff (Vertrag 0.5).
+    fn files_size(&mut self, _plugin: &str, _handle: u64) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// Liest höchstens `len` Bytes ab `offset` (`len` ≤ [`MAX_BYTES`], vom Host geprüft); am Ende
+    /// kürzer, dahinter leer (siehe [`crate::stuecke::read_at`]).
+    fn files_read_at(
+        &mut self,
+        _plugin: &str,
+        _handle: u64,
+        _offset: u64,
+        _len: u32,
+    ) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// Hängt an die Zwischendatei des Griffs an (nur Griffe aus „Speichern“, nur in schreibenden
+    /// Aufrufen – das prüft der Host; je Aufruf höchstens [`MAX_BYTES`]). Das Ziel bleibt
+    /// unverändert bis `files_finish`; endet die Instanz vorher, löscht das Programm die
+    /// Zwischendatei ([`crate::stuecke::Anhaenge`]).
+    fn files_append(&mut self, _plugin: &str, _handle: u64, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Ersetzt das Ziel atomar durch die Zwischendatei; ohne `append` der Fehler `not-appending`.
+    fn files_finish(&mut self, _plugin: &str, _handle: u64) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Verwirft die Zwischendatei des Griffs.
+    fn files_abort(&mut self, _plugin: &str, _handle: u64) {}
 
     /// Listet einen Unterordner des freigegebenen Ordners. Der Host prüft den Pfad vor (relativ,
     /// ohne `..`, ohne Windows-Gerätenamen, siehe `check_rel_path`); das Programm muss den Pfad
@@ -89,6 +117,31 @@ pub trait HostServices: Send {
     fn folder_write(&mut self, _plugin: &str, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
         Err(unavailable())
     }
+    /// Die Größe einer Datei im freigegebenen Ordner (Vertrag 0.5; kanonisieren und prüfen wie bei
+    /// `folder_list`).
+    fn folder_size(&mut self, _plugin: &str, _rel: &str) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// Liest einen Ausschnitt einer Datei im freigegebenen Ordner (wie `files_read_at`).
+    fn folder_read_at(
+        &mut self,
+        _plugin: &str,
+        _rel: &str,
+        _offset: u64,
+        _len: u32,
+    ) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// Hängt an die Zwischendatei von `rel` an (nur mit Schreib-Freigabe; wie `files_append`).
+    fn folder_append(&mut self, _plugin: &str, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Ersetzt `rel` atomar durch seine Zwischendatei (nur mit Schreib-Freigabe).
+    fn folder_finish(&mut self, _plugin: &str, _rel: &str) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Verwirft die Zwischendatei von `rel`.
+    fn folder_abort(&mut self, _plugin: &str, _rel: &str) {}
 
     /// Die Skizzen des aktiven Dokuments.
     fn model_sketches(&mut self, _plugin: &str) -> Result<Vec<SketchInfo>, String> {

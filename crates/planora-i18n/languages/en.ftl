@@ -4004,6 +4004,7 @@ plugin-folder-not-dir = “{ $path }” is not a folder.
 plugin-folder-read-only = The plug-in may not write to this folder.
 plugin-file-failed = The file access failed: { $error }
 plugin-file-read-only = This file was chosen for opening, not for saving.
+plugin-file-append-too-large = The file would be too large (at most { $max } GiB).
 plugin-file-open-title = { $plugin }: Open file
 plugin-file-save-title = { $plugin }: Save file
 plugin-ask-folder-choose = Choose folder…

@@ -25,6 +25,7 @@ pub mod rights;
 pub mod runtime;
 pub mod services;
 pub mod settings;
+pub mod stuecke;
 pub mod texts;
 
 pub use services::HostServices;
@@ -1287,6 +1288,42 @@ impl HostCalls for Recorder {
         self.with_services(|plugin, s| s.files_write(plugin, handle, bytes))
     }
 
+    fn files_size(&mut self, handle: u64) -> Result<u64, String> {
+        self.own_handle(handle)?;
+        self.with_services(|plugin, s| s.files_size(plugin, handle))
+    }
+
+    fn files_read_at(&mut self, handle: u64, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        self.own_handle(handle)?;
+        check_size(len as usize)?;
+        let bytes = self.with_services(|plugin, s| s.files_read_at(plugin, handle, offset, len))?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn files_append(&mut self, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
+        self.own_handle(handle)?;
+        check_size(bytes.len())?;
+        self.with_services(|plugin, s| s.files_append(plugin, handle, bytes))
+    }
+
+    fn files_finish(&mut self, handle: u64) -> Result<(), String> {
+        self.writable()?;
+        self.own_handle(handle)?;
+        self.with_services(|plugin, s| s.files_finish(plugin, handle))
+    }
+
+    fn files_abort(&mut self, handle: u64) {
+        // Verwerfen ist auch in Lese-Aufrufen erlaubt (es ändert kein Ziel).
+        if self.own_handle(handle).is_ok() {
+            let _ = self.with_services(|plugin, s| {
+                s.files_abort(plugin, handle);
+                Ok(())
+            });
+        }
+    }
+
     fn folder_list(&mut self, rel: &str) -> Result<Vec<String>, String> {
         check_rel_path(rel)?;
         lock(&self.0).require(Right::FsFolder)?;
@@ -1310,13 +1347,50 @@ impl HostCalls for Recorder {
 
     fn folder_write(&mut self, rel: &str, bytes: &[u8]) -> Result<(), String> {
         self.writable()?;
-        check_rel_path(rel)?;
-        if rel.is_empty() {
-            return Err(tr!("plugin-folder-bad-path", path = rel));
-        }
+        check_file_path(rel)?;
         lock(&self.0).require(Right::FsFolder)?;
         check_size(bytes.len())?;
         self.with_services(|plugin, s| s.folder_write(plugin, rel, bytes))
+    }
+
+    fn folder_size(&mut self, rel: &str) -> Result<u64, String> {
+        check_rel_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        self.with_services(|plugin, s| s.folder_size(plugin, rel))
+    }
+
+    fn folder_read_at(&mut self, rel: &str, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        check_rel_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        check_size(len as usize)?;
+        let bytes = self.with_services(|plugin, s| s.folder_read_at(plugin, rel, offset, len))?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn folder_append(&mut self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        check_size(bytes.len())?;
+        self.with_services(|plugin, s| s.folder_append(plugin, rel, bytes))
+    }
+
+    fn folder_finish(&mut self, rel: &str) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        self.with_services(|plugin, s| s.folder_finish(plugin, rel))
+    }
+
+    fn folder_abort(&mut self, rel: &str) {
+        // Ohne Recht gibt es keinen Anhang; verwerfen auch in Lese-Aufrufen.
+        if check_file_path(rel).is_ok() && lock(&self.0).require(Right::FsFolder).is_ok() {
+            let _ = self.with_services(|plugin, s| {
+                s.folder_abort(plugin, rel);
+                Ok(())
+            });
+        }
     }
 
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
@@ -1338,6 +1412,16 @@ impl HostCalls for Recorder {
         }
         self.with_services(|plugin, s| s.canvas(plugin, call))
     }
+}
+
+/// Prüft den Pfad einer Datei im Ordner: wie [`check_rel_path`], aber nicht leer (der Ordner
+/// selbst ist keine Datei).
+fn check_file_path(rel: &str) -> Result<(), String> {
+    check_rel_path(rel)?;
+    if rel.is_empty() {
+        return Err(tr!("plugin-folder-bad-path", path = rel));
+    }
+    Ok(())
 }
 
 /// „Arbeitsbereich nicht angemeldet“ (der Name gekürzt).
@@ -3374,6 +3458,36 @@ mod grenzen {
         fn folder_list(&mut self, _: &str, _: &str) -> Result<Vec<String>, String> {
             Ok(vec!["a".to_string(); self.0])
         }
+        fn files_size(&mut self, _: &str, _: u64) -> Result<u64, String> {
+            Ok(10)
+        }
+        fn files_read_at(&mut self, _: &str, _: u64, _: u64, len: u32) -> Result<Vec<u8>, String> {
+            Ok(vec![0; len as usize])
+        }
+        fn files_append(&mut self, _: &str, _: u64, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn files_finish(&mut self, _: &str, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn folder_size(&mut self, _: &str, _: &str) -> Result<u64, String> {
+            Ok(10)
+        }
+        fn folder_read_at(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: u64,
+            len: u32,
+        ) -> Result<Vec<u8>, String> {
+            Ok(vec![0; len as usize])
+        }
+        fn folder_append(&mut self, _: &str, _: &str, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn folder_finish(&mut self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
     }
 
     /// Ein Recorder mit erteiltem `fs-folder` und dem Ordner-Dienst `n`.
@@ -3428,10 +3542,49 @@ mod grenzen {
         assert_eq!(r.document_commit(), verboten);
         assert_eq!(r.files_write(3, b"x"), verboten);
         assert_eq!(r.folder_write("a.txt", b"x"), verboten);
+        assert_eq!(r.files_append(3, b"x"), verboten);
+        assert_eq!(r.files_finish(3), verboten);
+        assert_eq!(r.folder_append("a.txt", b"x"), verboten);
+        assert_eq!(r.folder_finish("a.txt"), verboten);
         assert!(r.folder_list("").is_ok());
         assert!(r.files_read(3).is_ok());
+        assert_eq!(r.files_size(3), Ok(10));
+        assert_eq!(r.files_read_at(3, 0, 4).map(|b| b.len()), Ok(4));
+        assert_eq!(r.folder_size("a.txt"), Ok(10));
+        assert_eq!(r.folder_read_at("a.txt", 0, 4).map(|b| b.len()), Ok(4));
+        r.files_abort(3);
+        r.folder_abort("a.txt");
         lock(&r.0).read_only = false;
         assert!(r.document_begin("x", None).is_ok());
+    }
+
+    /// Die Stück-Aufrufe (0.5): fremder Griff, zu großes Stück, ungültiger Pfad scheitern im Host.
+    #[test]
+    fn chunk_calls_are_checked() {
+        use crate::services::MAX_BYTES;
+        let mut r = mit_ordner(1);
+        lock(&r.0).add_handle(3);
+        let griff = Some(tr!("plugin-file-bad-handle"));
+        assert_eq!(r.files_size(4).err(), griff);
+        assert_eq!(r.files_read_at(4, 0, 1).err(), griff);
+        assert_eq!(r.files_append(4, b"x").err(), griff);
+        assert_eq!(r.files_finish(4).err(), griff);
+        let zu_gross = Err(tr!("plugin-data-too-large", max = "64"));
+        assert_eq!(r.files_read_at(3, 0, MAX_BYTES as u32 + 1), zu_gross);
+        assert_eq!(r.folder_read_at("a.txt", 0, MAX_BYTES as u32 + 1), zu_gross);
+        assert_eq!(
+            r.files_read_at(3, 0, MAX_BYTES as u32).map(|b| b.len()),
+            Ok(MAX_BYTES)
+        );
+        assert!(r.folder_size("../a").is_err());
+        assert!(r.folder_read_at("nul", 0, 1).is_err());
+        let leer = Err(tr!("plugin-folder-bad-path", path = ""));
+        assert_eq!(r.folder_append("", b"x"), leer);
+        assert_eq!(r.folder_finish(""), leer);
+        assert!(r.files_append(3, b"x").is_ok());
+        assert!(r.files_finish(3).is_ok());
+        assert!(r.folder_append("a.txt", b"x").is_ok());
+        assert!(r.folder_finish("a.txt").is_ok());
     }
 
     #[test]

@@ -495,3 +495,180 @@ fn filter_extensions_plain() {
     };
     assert_eq!(extensions(&[f]), ["txt", "csv", "step", "my_ext-2"]);
 }
+
+// ---- Plug-ins Etappe 5, Task 5: Dateien und Ordner in Stücken ----
+
+/// FNV-1a mit 64 Bit, wie in `test-faelle`.
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Die Namen im Ordner, sortiert.
+fn namen(dir: &Path) -> Vec<String> {
+    let mut n: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    n.sort();
+    n
+}
+
+/// Wählt `path` mit `stueck-ziel` zum Speichern (ohne zu schreiben).
+fn ziel_waehlen(ws: &mut Workspace, ctx: &egui::Context, path: &Path) {
+    hat(
+        &waehlen(ws, ctx, "stueck-ziel", Some(path.to_path_buf())),
+        "ziel ",
+    );
+}
+
+#[test]
+fn read_large_file_in_chunks() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-lesen");
+    let gross = root.join("daten").join("gross.txt");
+    // 70 MiB, kein einfaches Muster (ein vertauschtes Stück fiele auf).
+    let mut x: u32 = 1;
+    let bytes: Vec<u8> = (0..70usize << 20)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    std::fs::write(&gross, &bytes).unwrap();
+    // Am Stück scheitert es (über 64 MiB) …
+    let zu_gross = planora_i18n::tr!("plugin-data-too-large", max = "64");
+    hat(&waehlen(&mut ws, &ctx, "datei", Some(gross)), &zu_gross);
+    // … in Stücken nicht.
+    hat(
+        &befehl(&mut ws, &ctx, "stueck-lesen"),
+        &format!("gelesen 73400320 {:016x}", fnv(&bytes)),
+    );
+}
+
+#[test]
+fn read_at_past_end_is_short_then_empty() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-rand");
+    let a = root.join("daten").join("a.txt");
+    std::fs::write(&a, "0123456789").unwrap();
+    hat(
+        &waehlen(&mut ws, &ctx, "datei", Some(a)),
+        "datei 1: 10 Bytes",
+    );
+    hat(&befehl(&mut ws, &ctx, "stueck-rand"), "rand 2 0");
+}
+
+#[test]
+fn append_then_finish_replaces_target_atomically() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-fertig");
+    let daten = root.join("daten");
+    let b = daten.join("b.txt");
+    std::fs::write(&b, "alt").unwrap();
+    ziel_waehlen(&mut ws, &ctx, &b);
+    hat(&befehl(&mut ws, &ctx, "stueck-halb"), "halb ok");
+    // Bis `finish` bleibt das Ziel, wie es war; die Zwischendatei liegt daneben.
+    assert_eq!(std::fs::read(&b).unwrap(), b"alt");
+    assert_eq!(namen(&daten), ["b.txt", "b.txt.planora-part"]);
+    hat(&befehl(&mut ws, &ctx, "stueck-fertig"), "fertig ok");
+    assert_eq!(std::fs::read(&b).unwrap(), b"teil1 teil2");
+    assert_eq!(namen(&daten), ["b.txt"]);
+    // Mehrere MiB in Stücken.
+    hat(
+        &befehl(&mut ws, &ctx, "stueck-schreiben-3"),
+        "geschrieben 3145728",
+    );
+    let neu = std::fs::read(&b).unwrap();
+    assert_eq!(neu.len(), 3 << 20);
+    assert!(neu.iter().enumerate().all(|(i, v)| *v == (i % 251) as u8));
+    assert_eq!(namen(&daten), ["b.txt"]);
+}
+
+#[test]
+fn instance_end_mid_append_keeps_target() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-ende");
+    let daten = root.join("daten");
+    let b = daten.join("b.txt");
+    std::fs::write(&b, "alt").unwrap();
+    let pruefen = |daten: &Path| {
+        assert_eq!(std::fs::read(daten.join("b.txt")).unwrap(), b"alt");
+        assert_eq!(namen(daten), ["b.txt"]);
+    };
+    // Neustart.
+    ziel_waehlen(&mut ws, &ctx, &b);
+    hat(&befehl(&mut ws, &ctx, "stueck-halb"), "halb ok");
+    assert!(daten.join("b.txt.planora-part").exists());
+    ws.plugins.restart(FAELLE);
+    warten(&mut ws, &ctx);
+    pruefen(&daten);
+    // Ausfall.
+    ziel_waehlen(&mut ws, &ctx, &b);
+    hat(&befehl(&mut ws, &ctx, "stueck-halb"), "halb ok");
+    plugin_document::run_command(&mut ws, FAELLE, "panik");
+    meldungen(&mut ws, &ctx);
+    assert!(matches!(state(&ws), EntryState::Failed(_)));
+    pruefen(&daten);
+    // Abschalten.
+    ws.plugins.restart(FAELLE);
+    warten(&mut ws, &ctx);
+    ziel_waehlen(&mut ws, &ctx, &b);
+    hat(&befehl(&mut ws, &ctx, "stueck-halb"), "halb ok");
+    ws.plugins.set_enabled(FAELLE, false);
+    bild(&mut ws, &ctx);
+    pruefen(&daten);
+}
+
+#[test]
+fn finish_without_append_fails() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-ohne");
+    let b = root.join("daten").join("b.txt");
+    std::fs::write(&b, "alt").unwrap();
+    ziel_waehlen(&mut ws, &ctx, &b);
+    hat(&befehl(&mut ws, &ctx, "stueck-fertig"), "not-appending");
+    assert_eq!(std::fs::read(&b).unwrap(), b"alt");
+}
+
+#[test]
+fn append_needs_save_handle() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-offen");
+    let daten = root.join("daten");
+    let a = daten.join("a.txt");
+    std::fs::write(&a, "alt").unwrap();
+    hat(
+        &waehlen(&mut ws, &ctx, "datei", Some(a.clone())),
+        "datei 1: 3 Bytes",
+    );
+    hat(
+        &befehl(&mut ws, &ctx, "stueck-halb"),
+        &planora_i18n::tr!("plugin-file-read-only"),
+    );
+    assert_eq!(std::fs::read(&a).unwrap(), b"alt");
+    assert_eq!(namen(&daten), ["a.txt"]);
+}
+
+#[test]
+fn folder_chunks_need_write_grant() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-ordner");
+    let daten = root.join("daten");
+    std::fs::write(daten.join("a.txt"), "12345").unwrap();
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, false);
+    let nur_lesen = planora_i18n::tr!("plugin-folder-read-only");
+    hat(
+        &befehl(&mut ws, &ctx, "ordner-stuecke"),
+        &format!("ordner-stuecke: size 5 | read 234 | append {nur_lesen} | finish {nur_lesen}"),
+    );
+    assert_eq!(namen(&daten), ["a.txt"]);
+    // Mit „auch schreiben“.
+    ws.plugins.revoke(FAELLE, Right::FsFolder);
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    hat(
+        &befehl(&mut ws, &ctx, "ordner-stuecke"),
+        "ordner-stuecke: size 5 | read 234 | append ok | finish ok",
+    );
+    assert_eq!(std::fs::read(daten.join("neu.txt")).unwrap(), b"stueck");
+    assert_eq!(namen(&daten), ["a.txt", "neu.txt"]);
+}

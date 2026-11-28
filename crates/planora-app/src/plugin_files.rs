@@ -16,12 +16,18 @@
 //! Ordners wird abgelehnt, auch wenn er innerhalb bliebe) und das Ziel danach noch einmal
 //! kanonisiert und gegen den Ordner geprüft.
 //!
+//! **In Stücken (Vertrag 0.5).** `size`/`read-at` lesen große Dateien in Ausschnitten;
+//! `append` schreibt in `<Ziel>.planora-part` neben dem Ziel, `finish` ersetzt das Ziel atomar
+//! ([`planora_plugin_host::stuecke`]). Die offenen Zwischendateien gehören der Instanz: endet sie,
+//! löscht [`FilesShared::forget_instance`] sie, und das Ziel bleibt, wie es war.
+//!
 //! [`HostEvent::ChooseFile`]: planora_plugin_host::HostEvent::ChooseFile
 
 use crate::file_chooser::{ChooserMode, FileChooser};
 use planora_i18n::tr;
 use planora_plugin_host::runtime::{FileFilter, FileMode};
 use planora_plugin_host::services::{MAX_BYTES, check_rel_path, check_size};
+use planora_plugin_host::stuecke::{self, Anhaenge};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::Read;
@@ -59,6 +65,8 @@ struct State {
     /// Griffe je Plug-in in der Reihenfolge der Vergabe.
     handles: BTreeMap<String, VecDeque<Chosen>>,
     folders: BTreeMap<String, FolderGrant>,
+    /// Offene Zwischendateien aus `append` je Plug-in (seiner laufenden Instanz).
+    anhaenge: BTreeMap<String, Anhaenge>,
 }
 
 /// Der gemeinsame Stand von Programm und Diensten (Griffe, Ordner).
@@ -84,10 +92,13 @@ impl FilesShared {
         handle
     }
 
-    /// Vergisst die Griffe und einen nur für diese Instanz gewählten Ordner (die Instanz ist
-    /// fort).
+    /// Vergisst die Griffe und einen nur für diese Instanz gewählten Ordner und löscht ihre offenen
+    /// Zwischendateien aus `append` (die Instanz ist fort; die Ziele bleiben unverändert).
     pub fn forget_instance(&self, plugin: &str) {
         let mut s = self.lock();
+        if let Some(mut a) = s.anhaenge.remove(plugin) {
+            a.abort_all();
+        }
         s.handles.remove(plugin);
         if s.folders.get(plugin).is_some_and(|f| !f.saved) {
             s.folders.remove(plugin);
@@ -134,6 +145,55 @@ impl FilesShared {
         write_atomic(&c.path, bytes)
     }
 
+    /// `files.size`.
+    pub fn size(&self, plugin: &str, handle: u64) -> Result<u64, String> {
+        stuecke::size(&self.chosen(plugin, handle)?.path)
+    }
+
+    /// `files.read-at`: ein Ausschnitt (am Ende kürzer, dahinter leer).
+    pub fn read_at(
+        &self,
+        plugin: &str,
+        handle: u64,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        stuecke::read_at(&self.chosen(plugin, handle)?.path, offset, len)
+    }
+
+    /// Der Pfad hinter einem Griff aus „Speichern“ (sonst ein Fehler).
+    fn save_path(&self, plugin: &str, handle: u64) -> Result<PathBuf, String> {
+        let c = self.chosen(plugin, handle)?;
+        if c.mode != FileMode::Save {
+            return Err(tr!("plugin-file-read-only"));
+        }
+        Ok(c.path)
+    }
+
+    /// Ein Aufruf auf die offenen Anhänge von `plugin`.
+    fn anhaenge<T>(&self, plugin: &str, f: impl FnOnce(&mut Anhaenge) -> T) -> T {
+        f(self.lock().anhaenge.entry(plugin.to_string()).or_default())
+    }
+
+    /// `files.append`: an die Zwischendatei neben der gewählten Datei (nur „Speichern“).
+    pub fn append(&self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        let ziel = self.save_path(plugin, handle)?;
+        self.anhaenge(plugin, |a| a.append(&ziel, bytes))
+    }
+
+    /// `files.finish`: ersetzt die gewählte Datei atomar.
+    pub fn finish(&self, plugin: &str, handle: u64) -> Result<(), String> {
+        let ziel = self.save_path(plugin, handle)?;
+        self.anhaenge(plugin, |a| a.finish(&ziel))
+    }
+
+    /// `files.abort`: verwirft die Zwischendatei.
+    pub fn abort(&self, plugin: &str, handle: u64) {
+        if let Ok(c) = self.chosen(plugin, handle) {
+            self.anhaenge(plugin, |a| a.abort(&c.path));
+        }
+    }
+
     fn grant(&self, plugin: &str) -> Result<FolderGrant, String> {
         self.folder(plugin).ok_or_else(|| tr!("plugin-folder-none"))
     }
@@ -158,6 +218,55 @@ impl FilesShared {
         }
         check_size(bytes.len())?;
         write_atomic(&folder_target(&g.root, rel, Use::Write)?, bytes)
+    }
+
+    /// `folder.size`: die Größe einer Datei im Ordner.
+    pub fn folder_size(&self, plugin: &str, rel: &str) -> Result<u64, String> {
+        let g = self.grant(plugin)?;
+        stuecke::size(&folder_target(&g.root, rel, Use::Read)?)
+    }
+
+    /// `folder.read-at`: ein Ausschnitt einer Datei im Ordner.
+    pub fn folder_read_at(
+        &self,
+        plugin: &str,
+        rel: &str,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        let g = self.grant(plugin)?;
+        stuecke::read_at(&folder_target(&g.root, rel, Use::Read)?, offset, len)
+    }
+
+    /// Das Ziel einer Schreibaktion im Ordner (nur mit „auch schreiben“).
+    fn folder_write_target(&self, plugin: &str, rel: &str) -> Result<PathBuf, String> {
+        let g = self.grant(plugin)?;
+        if !g.write {
+            return Err(tr!("plugin-folder-read-only"));
+        }
+        folder_target(&g.root, rel, Use::Write)
+    }
+
+    /// `folder.append`: an die Zwischendatei neben `rel` (nur mit „auch schreiben“).
+    pub fn folder_append(&self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        let ziel = self.folder_write_target(plugin, rel)?;
+        self.anhaenge(plugin, |a| a.append(&ziel, bytes))
+    }
+
+    /// `folder.finish`: ersetzt `rel` atomar.
+    pub fn folder_finish(&self, plugin: &str, rel: &str) -> Result<(), String> {
+        let ziel = self.folder_write_target(plugin, rel)?;
+        self.anhaenge(plugin, |a| a.finish(&ziel))
+    }
+
+    /// `folder.abort`: verwirft die Zwischendatei von `rel`.
+    pub fn folder_abort(&self, plugin: &str, rel: &str) {
+        let Ok(g) = self.grant(plugin) else {
+            return;
+        };
+        if let Ok(ziel) = folder_target(&g.root, rel, Use::Write) {
+            self.anhaenge(plugin, |a| a.abort(&ziel));
+        }
     }
 }
 

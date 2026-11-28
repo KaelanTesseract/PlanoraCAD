@@ -344,6 +344,58 @@ impl HostServices for DocServices {
     fn folder_write(&mut self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.folder_write(plugin, rel, bytes)
     }
+
+    fn files_size(&mut self, plugin: &str, handle: u64) -> Result<u64, String> {
+        self.files.size(plugin, handle)
+    }
+
+    fn files_read_at(
+        &mut self,
+        plugin: &str,
+        handle: u64,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.files.read_at(plugin, handle, offset, len)
+    }
+
+    fn files_append(&mut self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.files.append(plugin, handle, bytes)
+    }
+
+    fn files_finish(&mut self, plugin: &str, handle: u64) -> Result<(), String> {
+        self.files.finish(plugin, handle)
+    }
+
+    fn files_abort(&mut self, plugin: &str, handle: u64) {
+        self.files.abort(plugin, handle);
+    }
+
+    fn folder_size(&mut self, plugin: &str, rel: &str) -> Result<u64, String> {
+        self.files.folder_size(plugin, rel)
+    }
+
+    fn folder_read_at(
+        &mut self,
+        plugin: &str,
+        rel: &str,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.files.folder_read_at(plugin, rel, offset, len)
+    }
+
+    fn folder_append(&mut self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.files.folder_append(plugin, rel, bytes)
+    }
+
+    fn folder_finish(&mut self, plugin: &str, rel: &str) -> Result<(), String> {
+        self.files.folder_finish(plugin, rel)
+    }
+
+    fn folder_abort(&mut self, plugin: &str, rel: &str) {
+        self.files.folder_abort(plugin, rel);
+    }
 }
 
 /// Legt den aktiven Tab für die Dienste bereit (vor jedem Aufruf der Plug-ins und nach jedem

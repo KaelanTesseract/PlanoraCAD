@@ -29,6 +29,12 @@
 //! `on-cut` meldet „ausgeschnitten“. `init`, `tooltip`, `context-menu`, `on-settings` und
 //! `on-environment` versuchen zu schreiben und melden „ablage-verboten“, wenn das scheitert.
 //!
+//! Dateien in Stücken (Vertrag 0.5): `stueck-ziel` wählt eine Datei zum Speichern, ohne zu
+//! schreiben; `stueck-lesen` liest den zuletzt gewählten Griff in 1-MiB-Stücken und meldet
+//! „gelesen <Bytes> <FNV-1a-64>“; `stueck-rand` liest über das Ende hinaus; `stueck-schreiben-<n>`
+//! schreibt n MiB in Stücken und dann `finish`; `stueck-halb` hängt zweimal an, ohne `finish`;
+//! `stueck-fertig` ruft nur `finish`; `ordner-stuecke` probiert alle fünf Aufrufe im Ordner.
+//!
 //! Umgebung (Vertrag 0.4): `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
 //! `on-environment` „umgebung <design> <einheit> <dezimalzeichen> <sprache>“ (`light`/`dark`,
 //! `mm`/`inch`).
@@ -95,7 +101,7 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
-const BEFEHLE: [&str; 60] = [
+const BEFEHLE: [&str; 67] = [
     "endlos",
     "speicher",
     "panik",
@@ -156,6 +162,13 @@ const BEFEHLE: [&str; 60] = [
     "einstellung-lesen",
     "ablage-schreiben",
     "ablage-riesig",
+    "stueck-ziel",
+    "stueck-lesen",
+    "stueck-rand",
+    "stueck-schreiben-3",
+    "stueck-halb",
+    "stueck-fertig",
+    "ordner-stuecke",
 ];
 
 /// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
@@ -414,6 +427,28 @@ fn werkzeug_start() -> [f64; 2] {
         f64::from_bits(FL_START[0].load(Ordering::Relaxed)),
         f64::from_bits(FL_START[1].load(Ordering::Relaxed)),
     ]
+}
+
+/// Der zuletzt aus dem Datei-Dialog erhaltene Griff (für `stueck-*`).
+static GRIFF: AtomicU64 = AtomicU64::new(0);
+/// `stueck-ziel` lief: `on-result` merkt sich den Griff nur und meldet „ziel <Griff>“.
+static STUECK_ZIEL: AtomicBool = AtomicBool::new(false);
+
+/// Anfang von FNV-1a mit 64 Bit.
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// FNV-1a mit 64 Bit, fortgesetzt ab `h` (Anfang: [`FNV_START`]).
+fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Das Muster von `stueck-schreiben`: Byte i ist `i % 251`.
+fn muster(start: u64, len: usize) -> Vec<u8> {
+    (0..len as u64).map(|i| ((start + i) % 251) as u8).collect()
 }
 
 fn kurz<T>(r: Result<T, String>) -> String {
@@ -718,6 +753,84 @@ impl Faelle {
                     blöcke.push(vec![1u8; 1 << 20]);
                     std::hint::black_box(&blöcke);
                 }
+            }
+            "stueck-ziel" => {
+                STUECK_ZIEL.store(true, Ordering::Relaxed);
+                ui::choose_file(FileMode::Save, &[], "b.txt");
+                Ok(())
+            }
+            "stueck-lesen" => {
+                let h = GRIFF.load(Ordering::Relaxed);
+                let groesse = files::size(h)?;
+                let (mut pos, mut hash) = (0u64, FNV_START);
+                loop {
+                    let teil = files::read_at(h, pos, 1 << 20)?;
+                    if teil.is_empty() {
+                        break;
+                    }
+                    pos += teil.len() as u64;
+                    hash = fnv(hash, &teil);
+                }
+                if pos != groesse {
+                    return Err(format!("size {groesse} ≠ gelesen {pos}"));
+                }
+                ui::message(Level::Info, &format!("gelesen {pos} {hash:016x}"));
+                Ok(())
+            }
+            "stueck-rand" => {
+                let h = GRIFF.load(Ordering::Relaxed);
+                let a = files::read_at(h, 8, 5)?;
+                let b = files::read_at(h, 10, 5)?;
+                ui::message(Level::Info, &format!("rand {} {}", a.len(), b.len()));
+                Ok(())
+            }
+            n if n.starts_with("stueck-schreiben-") => {
+                let n: usize = n["stueck-schreiben-".len()..]
+                    .parse()
+                    .map_err(|_| format!("ungültige Größe: {n}"))?;
+                let h = GRIFF.load(Ordering::Relaxed);
+                for i in 0..n {
+                    let teil = muster((i as u64) << 20, 1 << 20);
+                    if let Err(e) = files::append(h, &teil) {
+                        files::abort(h);
+                        return Err(e);
+                    }
+                }
+                files::finish(h)?;
+                ui::message(Level::Info, &format!("geschrieben {}", n << 20));
+                Ok(())
+            }
+            "stueck-halb" => {
+                let h = GRIFF.load(Ordering::Relaxed);
+                files::append(h, b"teil1 ")?;
+                files::append(h, b"teil2")?;
+                ui::message(Level::Info, "halb ok");
+                Ok(())
+            }
+            "stueck-fertig" => {
+                files::finish(GRIFF.load(Ordering::Relaxed))?;
+                ui::message(Level::Info, "fertig ok");
+                Ok(())
+            }
+            "ordner-stuecke" => {
+                let groesse = match folder::size("a.txt") {
+                    Ok(n) => n.to_string(),
+                    Err(e) => e,
+                };
+                let lesen = match folder::read_at("a.txt", 1, 3) {
+                    Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+                    Err(e) => e,
+                };
+                let anhaengen = kurz(folder::append("neu.txt", b"stueck"));
+                let fertig = kurz(folder::finish("neu.txt"));
+                folder::abort("neu.txt");
+                ui::message(
+                    Level::Info,
+                    &format!(
+                        "ordner-stuecke: size {groesse} | read {lesen} | append {anhaengen} | finish {fertig}"
+                    ),
+                );
+                Ok(())
             }
             "uhr" => {
                 // Meldet die Wanduhr (WASI) in ganzen Sekunden seit 1970 und ob Bruchteile dabei sind.
@@ -1257,6 +1370,13 @@ impl Guest for Faelle {
     }
 
     fn on_result(_id: u64, result: RequestResult) {
+        if let RequestResult::File(h) = result {
+            GRIFF.store(h, Ordering::Relaxed);
+            if STUECK_ZIEL.swap(false, Ordering::Relaxed) {
+                ui::message(Level::Info, &format!("ziel {h}"));
+                return;
+            }
+        }
         if SPEICHERN.load(Ordering::Relaxed)
             && let RequestResult::File(h) = result
         {

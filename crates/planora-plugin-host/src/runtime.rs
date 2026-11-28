@@ -258,6 +258,42 @@ pub trait HostCalls: Send {
     fn files_write(&mut self, _handle: u64, _bytes: &[u8]) -> Result<(), String> {
         Err(unavailable())
     }
+    /// `files.size` (Vertrag 0.5).
+    fn files_size(&mut self, _handle: u64) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `files.read-at` (Vertrag 0.5).
+    fn files_read_at(&mut self, _handle: u64, _offset: u64, _len: u32) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `files.append` (Vertrag 0.5).
+    fn files_append(&mut self, _handle: u64, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `files.finish` (Vertrag 0.5).
+    fn files_finish(&mut self, _handle: u64) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `files.abort` (Vertrag 0.5).
+    fn files_abort(&mut self, _handle: u64) {}
+    /// `folder.size` (Vertrag 0.5).
+    fn folder_size(&mut self, _rel: &str) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `folder.read-at` (Vertrag 0.5).
+    fn folder_read_at(&mut self, _rel: &str, _offset: u64, _len: u32) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `folder.append` (Vertrag 0.5).
+    fn folder_append(&mut self, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `folder.finish` (Vertrag 0.5).
+    fn folder_finish(&mut self, _rel: &str) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `folder.abort` (Vertrag 0.5).
+    fn folder_abort(&mut self, _rel: &str) {}
     /// `folder.list`.
     fn folder_list(&mut self, _rel: &str) -> Result<Vec<String>, String> {
         Err(unavailable())
@@ -870,24 +906,25 @@ impl files::Host for State {
         self.dienst(|host| host.files_write(h, &bytes))
     }
 
-    // Neu in 0.5, noch ohne Umsetzung (Platzhalter).
-    fn size(&mut self, _h: u64) -> Result<u64, String> {
-        Err(unavailable())
+    fn size(&mut self, h: u64) -> Result<u64, String> {
+        self.dienst(|host| host.files_size(h))
     }
 
-    fn read_at(&mut self, _h: u64, _offset: u64, _len: u32) -> Result<Vec<u8>, String> {
-        Err(unavailable())
+    fn read_at(&mut self, h: u64, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        self.dienst(|host| host.files_read_at(h, offset, len))
     }
 
-    fn append(&mut self, _h: u64, _bytes: Vec<u8>) -> Result<(), String> {
-        Err(unavailable())
+    fn append(&mut self, h: u64, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|host| host.files_append(h, &bytes))
     }
 
-    fn finish(&mut self, _h: u64) -> Result<(), String> {
-        Err(unavailable())
+    fn finish(&mut self, h: u64) -> Result<(), String> {
+        self.dienst(|host| host.files_finish(h))
     }
 
-    fn abort(&mut self, _h: u64) {}
+    fn abort(&mut self, h: u64) {
+        self.dienst(|host| host.files_abort(h))
+    }
 }
 
 impl folder::Host for State {
@@ -903,24 +940,25 @@ impl folder::Host for State {
         self.dienst(|h| h.folder_write(&rel, &bytes))
     }
 
-    // Neu in 0.5, noch ohne Umsetzung (Platzhalter).
-    fn size(&mut self, _rel: String) -> Result<u64, String> {
-        Err(unavailable())
+    fn size(&mut self, rel: String) -> Result<u64, String> {
+        self.dienst(|h| h.folder_size(&rel))
     }
 
-    fn read_at(&mut self, _rel: String, _offset: u64, _len: u32) -> Result<Vec<u8>, String> {
-        Err(unavailable())
+    fn read_at(&mut self, rel: String, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        self.dienst(|h| h.folder_read_at(&rel, offset, len))
     }
 
-    fn append(&mut self, _rel: String, _bytes: Vec<u8>) -> Result<(), String> {
-        Err(unavailable())
+    fn append(&mut self, rel: String, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|h| h.folder_append(&rel, &bytes))
     }
 
-    fn finish(&mut self, _rel: String) -> Result<(), String> {
-        Err(unavailable())
+    fn finish(&mut self, rel: String) -> Result<(), String> {
+        self.dienst(|h| h.folder_finish(&rel))
     }
 
-    fn abort(&mut self, _rel: String) {}
+    fn abort(&mut self, rel: String) {
+        self.dienst(|h| h.folder_abort(&rel))
+    }
 }
 
 // Eigener Datenordner (0.5), noch ohne Umsetzung (Platzhalter).
@@ -1335,8 +1373,8 @@ fn pfad(s: &mut StoreContextMut<'_, State>, rel: &WasmStr) -> Result<String, Str
 /// Ersetzt die Aufrufe mit Listen und Texten aus `add_to_linker` durch rohe Fassungen, die vor dem
 /// Kopieren zählen und messen (siehe `raw`): `log.write`, `i18n.text`, `ui.message`,
 /// `ui.open-dialog`, `ui.close-dialog`, `ui.choose-file`, `document.begin`,
-/// `document.begin-long`, `document.set`, `files.write`, `folder.list`, `folder.read`,
-/// `folder.write` und `net.get`. Danach rufen sie dieselben Dienste wie die übrigen (`State` als
+/// `document.begin-long`, `document.set`, `files.write`, `files.append`, `folder.*` und
+/// `net.get`. Danach rufen sie dieselben Dienste wie die übrigen (`State` als
 /// Host; wasmtime prüft nach Namen und Form). Dazu kommen [`roh_binden_canvas`] und
 /// [`roh_binden_ui`].
 fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
@@ -1446,6 +1484,15 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 Ok((r,))
             },
         )?;
+        // Ein Stück höchstens `MAX_BYTES`, geprüft vor dem Kopieren (wie `write`).
+        i.func_wrap(
+            "append",
+            |mut s: StoreContextMut<'_, State>, (h, bytes): (u64, WasmList<u8>)| {
+                let r = raw::bytes(&mut s, &bytes, MAX_BYTES)
+                    .and_then(|bytes| files::Host::append(s.data_mut(), h, bytes));
+                Ok((r,))
+            },
+        )?;
     }
     {
         let mut i = linker.instance(&name("folder"))?;
@@ -1471,6 +1518,50 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                     folder::Host::write(s.data_mut(), rel, bytes)
                 });
                 Ok((r,))
+            },
+        )?;
+        // Die Stück-Aufrufe (0.5): Pfad höchstens `MAX_PATH`, ein Stück höchstens `MAX_BYTES`,
+        // beides vor dem Kopieren geprüft.
+        i.func_wrap(
+            "size",
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::size(s.data_mut(), rel));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "read-at",
+            |mut s: StoreContextMut<'_, State>, (rel, offset, len): (WasmStr, u64, u32)| {
+                let r = pfad(&mut s, &rel)
+                    .and_then(|rel| folder::Host::read_at(s.data_mut(), rel, offset, len));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "append",
+            |mut s: StoreContextMut<'_, State>, (rel, bytes): (WasmStr, WasmList<u8>)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| {
+                    let bytes = raw::bytes(&mut s, &bytes, MAX_BYTES)?;
+                    folder::Host::append(s.data_mut(), rel, bytes)
+                });
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "finish",
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::finish(s.data_mut(), rel));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "abort",
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+                // Ein zu langer Pfad gehört zu keinem Anhang: nichts zu verwerfen.
+                if let Ok(rel) = pfad(&mut s, &rel) {
+                    folder::Host::abort(s.data_mut(), rel);
+                }
+                Ok(())
             },
         )?;
     }
