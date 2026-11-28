@@ -503,7 +503,13 @@ fn job_starten(fall: u64) -> Result<(), String> {
         9 => ("riesig", Vec::new(), Watch::None),
         _ => return Err(format!("unbekannter job {fall}")),
     };
-    let id = job::start(art, &eingabe, "job-text", &[("art".into(), art.into())], watch)?;
+    let id = job::start(
+        art,
+        &eingabe,
+        "job-text",
+        &[("art".into(), art.into())],
+        watch,
+    )?;
     ui::message(Level::Info, &format!("job-gestartet {id}"));
     Ok(())
 }

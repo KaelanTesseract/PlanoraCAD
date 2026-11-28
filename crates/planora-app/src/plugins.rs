@@ -437,6 +437,10 @@ impl Plugins {
         };
         let services = plugins.document.services();
         plugins.host.set_services(Box::new(services));
+        // Jobs lesen Dateigriffe über denselben Stand (aus ihren eigenen Fäden).
+        plugins
+            .host
+            .set_job_files(std::sync::Arc::new(plugins.document.files.clone()));
         plugins.refresh_provenance();
         plugins
     }
@@ -623,6 +627,8 @@ impl Plugins {
                 write_states(&self.host, &self.document.files, config);
                 return true;
             }
+            // Balken und Abbrechen in der Statuszeile, Zustellung der Ergebnisse: Task 10.
+            HostEvent::JobProgress { .. } | HostEvent::JobEnded { .. } => {}
         }
         false
     }

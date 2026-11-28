@@ -25,6 +25,7 @@
 
 use crate::file_chooser::{ChooserMode, FileChooser};
 use planora_i18n::tr;
+use planora_plugin_host::JobFiles;
 use planora_plugin_host::runtime::{FileFilter, FileMode};
 use planora_plugin_host::services::{MAX_BYTES, check_rel_path, check_size};
 use planora_plugin_host::stuecke::{self, Anhaenge};
@@ -95,6 +96,23 @@ impl State {
 /// Der gemeinsame Stand von Programm und Diensten (Griffe, Ordner).
 #[derive(Clone, Default)]
 pub struct FilesShared(Arc<Mutex<State>>);
+
+/// Hintergrund-Aufgaben (Vertrag 0.5) lesen die Griffe ihres Plug-ins aus ihren eigenen Fäden:
+/// dieselben Prüfungen wie `files.read`/`size`/`read-at`, nur lesend. Der Stand ist kurz gesperrt,
+/// gelesen wird ohne Sperre.
+impl JobFiles for FilesShared {
+    fn size(&self, plugin: &str, h: u64) -> Result<u64, String> {
+        FilesShared::size(self, plugin, h)
+    }
+
+    fn read_at(&self, plugin: &str, h: u64, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        FilesShared::read_at(self, plugin, h, offset, len)
+    }
+
+    fn read(&self, plugin: &str, h: u64) -> Result<Vec<u8>, String> {
+        FilesShared::read(self, plugin, h)
+    }
+}
 
 impl FilesShared {
     fn lock(&self) -> MutexGuard<'_, State> {

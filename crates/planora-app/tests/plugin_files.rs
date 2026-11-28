@@ -733,3 +733,40 @@ fn appends_belong_to_their_generation() {
     assert_eq!(std::fs::read(&ziel).unwrap(), b"ab");
     assert_eq!(namen(&root), ["z.txt"]);
 }
+
+/// Ein Job liest den Griff aus dem Datei-Dialog über `FilesShared` (nur lesen).
+#[test]
+fn job_reads_chosen_file() {
+    let (mut ws, ctx, root) = arbeitsbereich("job-datei");
+    let a = root.join("daten").join("a.txt");
+    std::fs::write(&a, "hallo").unwrap();
+    plugin_document::run_command(&mut ws, FAELLE, "datei");
+    bild(&mut ws, &ctx);
+    ws.plugins.finish_file(Some(a));
+    hat(&meldungen(&mut ws, &ctx), "datei 1: 5 Bytes");
+    // Fall 7: `datei` mit dem zuletzt gewählten Griff.
+    ws.plugins.host.run_command_in(
+        FAELLE,
+        "job",
+        planora_plugin_host::runtime::CommandContext {
+            workspace: None,
+            target: Some(7),
+        },
+    );
+    let start = Instant::now();
+    let jobs = loop {
+        bild(&mut ws, &ctx);
+        let jobs = ws.plugins.host.take_finished_jobs();
+        if !jobs.is_empty() {
+            break jobs;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "Job kam nicht");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(
+        jobs[0].outcome,
+        planora_plugin_host::JobOutcome::Done(
+            b"size 5 teil al alles hallo | schreiben not-in-job".to_vec()
+        )
+    );
+}
