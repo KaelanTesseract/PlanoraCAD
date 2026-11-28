@@ -2,12 +2,12 @@
 //! Fäden, Schlange, Abbruch, Speicherbudget, verbotene Aufrufe, Dateigriffe und das Ende des
 //! Plug-ins. test-faelle startet Jobs mit dem Befehl `job`; das Ziel des Aufrufs wählt den Fall
 //! (1 echo, 2 zaehlen 100, 3 endlos, 4 panik, 5 speicher 100, 6 ui-verboten, 7 datei, 8 echo mit
-//! `watch section`, 9 riesig).
+//! `watch section`, 9 riesig, 13 anhaengen und auf den Abbruch warten, 14 anhaengen und endlos).
 
 use planora_plugin_host::jobs::{CANCEL_GRACE, MAX_QUEUED, MAX_RUNNING};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
-use planora_plugin_host::runtime::{CommandContext, Level, Watch};
+use planora_plugin_host::runtime::{Area, CommandContext, Level, Watch};
 use planora_plugin_host::{EntryState, FinishedJob, HostEvent, JobFiles, JobOutcome, PluginHost};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -26,6 +26,8 @@ const UI_VERBOTEN: u64 = 6;
 const DATEI: u64 = 7;
 const BEOBACHTET: u64 = 8;
 const RIESIG: u64 = 9;
+const ANHAENGEN: u64 = 13;
+const ANHAENGEN_ENDLOS: u64 = 14;
 
 /// test-faelle in eigenen Temp-Fundorten; `manifest` ersetzt eine Zeile im installierten
 /// `plugin.toml` (etwa für `memory-mb`).
@@ -612,4 +614,38 @@ fn running_jobs_keep_host_pending() {
     h.poll();
     assert!(!h.has_pending());
     aufraeumen(&p);
+}
+
+/// Endet ein Job mitten in `data.append` (abgebrochen oder hart beendet), verfällt seine
+/// Zwischendatei: das nächste `append` auf dasselbe Ziel beginnt neu, die Belegung zählt die
+/// halben Bytes nicht mehr.
+#[test]
+fn ended_job_drops_its_open_append() {
+    for (fall, name) in [(ANHAENGEN, "anhang-abbruch"), (ANHAENGEN_ENDLOS, "anhang-hart")] {
+        let (mut h, p) = gestartet(name);
+        let d = h.data_folder(FAELLE).unwrap();
+        let part = p.data().join(FAELLE).join("cache/job.bin.planora-part");
+        job(&mut h, fall);
+        h.poll();
+        let start = Instant::now();
+        while d.bytes_pending() == 0 {
+            assert!(start.elapsed() < Duration::from_secs(30), "kein append");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(part.exists());
+        let belegt = d.usage();
+        h.cancel_job(FAELLE, 1);
+        let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(10));
+        assert_eq!(jobs[0].outcome, JobOutcome::Cancelled, "{name}");
+        assert!(!part.exists(), "{name}: Zwischendatei liegt noch");
+        assert_eq!(d.bytes_pending(), 0, "{name}");
+        assert_eq!(d.usage(), belegt - 4, "{name}");
+        // Die Hauptinstanz schreibt dasselbe Ziel neu: ohne die halben Bytes des Jobs.
+        d.append(Area::Cache, "job.bin", b"neu").unwrap();
+        d.finish(Area::Cache, "job.bin").unwrap();
+        assert_eq!(d.read(Area::Cache, "job.bin").unwrap(), b"neu", "{name}");
+        assert_eq!(d.usage(), belegt - 4 + 3, "{name}");
+        drop(d);
+        aufraeumen(&p);
+    }
 }

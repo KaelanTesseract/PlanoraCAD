@@ -16,15 +16,26 @@ pub const PART_SUFFIX: &str = ".planora-part";
 /// Feste Kennung: `finish` ohne vorheriges `append`.
 const NOT_APPENDING: &str = "not-appending";
 
+/// Wer einen Anhang begonnen hat: `None` die Hauptinstanz, `Some(id)` der Job `id` derselben
+/// Instanz. Endet ein Job, verfallen seine offenen Anhänge ([`Anhaenge::abort_owned`]).
+pub type Besitzer = Option<u64>;
+
 /// Eine offene Zwischendatei.
 struct Anhang {
-    /// `None`, nachdem ein Schreiben misslang: weitere `append`/`finish` scheitern bis `abort`.
+    /// `None`, nachdem ein Schreiben misslang: weitere `append`/`finish` scheitern bis `abort`
+    /// (außer [`Self::fest`]).
     file: Option<File>,
+    /// Die Zwischendatei ist vollständig, fest geschrieben und geschlossen, nur das Umbenennen
+    /// in `finish` misslang (etwa weil das Ziel unter Windows in einem anderen Programm offen
+    /// ist): ein weiteres `finish` versucht es erneut, ein `append` öffnet sie wieder.
+    fest: bool,
     /// Bisher geschriebene Bytes.
     len: u64,
+    /// Wer den Anhang begonnen hat; nur er setzt ihn fort, schließt ihn ab oder verwirft ihn.
+    besitzer: Besitzer,
 }
 
-/// Offene Zwischendateien einer Instanz, Schlüssel = endgültiges Ziel.
+/// Offene Zwischendateien einer Instanz (und ihrer Jobs), Schlüssel = endgültiges Ziel.
 #[derive(Default)]
 pub struct Anhaenge {
     offen: HashMap<PathBuf, Anhang>,
@@ -47,12 +58,26 @@ impl Anhaenge {
     /// (ein Rest gleichen Namens, etwa nach einem Absturz, wird vorher entfernt – auch ein
     /// Verweis, ohne ihm zu folgen). Höchstens [`MAX_APPEND_FILE`] insgesamt.
     pub fn append(&mut self, ziel: &Path, bytes: &[u8]) -> Result<(), String> {
-        self.append_bis(ziel, bytes, MAX_APPEND_FILE)
+        self.append_als(ziel, bytes, None)
     }
 
-    fn append_bis(&mut self, ziel: &Path, bytes: &[u8], max: u64) -> Result<(), String> {
+    /// Wie [`Self::append`], begonnen oder fortgesetzt von `besitzer`. Einen Anhang eines
+    /// anderen Besitzers setzt es nicht fort (Fehler „belegt“): sonst würden zwei Schreiber
+    /// unbemerkt ineinander schreiben.
+    pub fn append_als(&mut self, ziel: &Path, bytes: &[u8], besitzer: Besitzer) -> Result<(), String> {
+        self.append_bis(ziel, bytes, MAX_APPEND_FILE, besitzer)
+    }
+
+    fn append_bis(
+        &mut self,
+        ziel: &Path,
+        bytes: &[u8],
+        max: u64,
+        besitzer: Besitzer,
+    ) -> Result<(), String> {
         use std::io::Write;
         check_size(bytes.len())?;
+        self.eigen(ziel, besitzer)?;
         if !self.offen.contains_key(ziel) {
             let part = part_path(ziel);
             match std::fs::remove_file(&part) {
@@ -70,10 +95,21 @@ impl Anhaenge {
                 Anhang {
                     file: Some(file),
                     len: 0,
+                    fest: false,
+                    besitzer,
                 },
             );
         }
         let a = self.offen.get_mut(ziel).expect("eben angelegt");
+        if a.file.is_none() && a.fest {
+            // Nach gescheitertem Umbenennen: an die heile Zwischendatei weiter anhängen.
+            let file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(part_path(ziel))
+                .map_err(|e| failed(&e))?;
+            a.file = Some(file);
+            a.fest = false;
+        }
         let Some(file) = a.file.as_mut() else {
             return Err(planora_i18n::tr!(
                 "plugin-file-failed",
@@ -102,28 +138,48 @@ impl Anhaenge {
     }
 
     /// Schreibt die Zwischendatei fest (`sync_all`) und ersetzt damit `ziel` atomar. Ohne
-    /// vorheriges `append` der Fehler `not-appending`. Danach ist der Anhang in jedem Fall
-    /// beendet (nach einem Fehler ist die Zwischendatei gelöscht, das Ziel unverändert).
+    /// vorheriges `append` der Fehler `not-appending`. Misslingt nur das Umbenennen (das Ziel ist
+    /// etwa in einem anderen Programm offen), bleiben Zwischendatei und Anhang stehen: ein
+    /// späteres `finish` versucht es erneut, `abort` oder das Ende der Instanz verwirft sie. Nach
+    /// jedem anderen Fehler ist der Anhang beendet und die Zwischendatei gelöscht. Das Ziel
+    /// bleibt bei jedem Fehler unverändert.
     pub fn finish(&mut self, ziel: &Path) -> Result<(), String> {
+        self.finish_als(ziel, None)
+    }
+
+    /// Wie [`Self::finish`] für den Anhang von `besitzer` (ein fremder: Fehler „belegt“).
+    pub fn finish_als(&mut self, ziel: &Path, besitzer: Besitzer) -> Result<(), String> {
+        self.eigen(ziel, besitzer)?;
         let a = self
             .offen
             .remove(ziel)
             .ok_or_else(|| NOT_APPENDING.to_string())?;
         let part = part_path(ziel);
-        let Some(file) = a.file else {
-            let _ = std::fs::remove_file(&part);
-            return Err(planora_i18n::tr!(
-                "plugin-file-failed",
-                error = NOT_APPENDING
-            ));
-        };
-        if let Err(e) = file.sync_all() {
-            drop(file);
-            let _ = std::fs::remove_file(&part);
-            return Err(failed(&e));
+        let Anhang {
+            file,
+            len,
+            fest,
+            besitzer,
+        } = a;
+        match file {
+            Some(file) => {
+                if let Err(e) = file.sync_all() {
+                    drop(file);
+                    let _ = std::fs::remove_file(&part);
+                    return Err(failed(&e));
+                }
+                // Unter Windows lässt sich eine offene Datei nicht umbenennen.
+                drop(file);
+            }
+            None if fest => {}
+            None => {
+                let _ = std::fs::remove_file(&part);
+                return Err(planora_i18n::tr!(
+                    "plugin-file-failed",
+                    error = NOT_APPENDING
+                ));
+            }
         }
-        // Unter Windows lässt sich eine offene Datei nicht umbenennen.
-        drop(file);
         let mut last = None;
         for _ in 0..5 {
             match std::fs::rename(&part, ziel) {
@@ -132,7 +188,16 @@ impl Anhaenge {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let _ = std::fs::remove_file(&part);
+        // Die Zwischendatei ist heil: stehen lassen für einen neuen Versuch.
+        self.offen.insert(
+            ziel.to_path_buf(),
+            Anhang {
+                file: None,
+                len,
+                fest: true,
+                besitzer,
+            },
+        );
         Err(last.map_or_else(|| NOT_APPENDING.to_string(), |e| failed(&e)))
     }
 
@@ -141,6 +206,35 @@ impl Anhaenge {
         if let Some(a) = self.offen.remove(ziel) {
             drop(a.file);
             let _ = std::fs::remove_file(part_path(ziel));
+        }
+    }
+
+    /// Wie [`Self::abort`] für den Anhang von `besitzer`; einen fremden lässt es stehen.
+    pub fn abort_als(&mut self, ziel: &Path, besitzer: Besitzer) {
+        if self.eigen(ziel, besitzer).is_ok() {
+            self.abort(ziel);
+        }
+    }
+
+    /// Verwirft alle offenen Anhänge des Jobs `job` (er ist zu Ende, gleich wie: fertig,
+    /// abgebrochen, abgestürzt oder hart beendet).
+    pub fn abort_owned(&mut self, job: u64) {
+        let ziele: Vec<PathBuf> = self
+            .offen
+            .iter()
+            .filter(|(_, a)| a.besitzer == Some(job))
+            .map(|(z, _)| z.clone())
+            .collect();
+        for z in ziele {
+            self.abort(&z);
+        }
+    }
+
+    /// Fehler, wenn an `ziel` ein Anhang eines anderen Besitzers offen ist.
+    fn eigen(&self, ziel: &Path, besitzer: Besitzer) -> Result<(), String> {
+        match self.offen.get(ziel) {
+            Some(a) if a.besitzer != besitzer => Err(planora_i18n::tr!("plugin-file-append-busy")),
+            _ => Ok(()),
         }
     }
 
@@ -300,14 +394,63 @@ mod tests {
         let d = ordner("grenze");
         let ziel = d.join("z.bin");
         let mut a = Anhaenge::default();
-        a.append_bis(&ziel, &[1; 6], 8).unwrap();
-        assert!(a.append_bis(&ziel, &[2; 3], 8).is_err());
+        a.append_bis(&ziel, &[1; 6], 8, None).unwrap();
+        assert!(a.append_bis(&ziel, &[2; 3], 8, None).is_err());
         // Der abgelehnte Teil ist nicht geschrieben; der Anhang bleibt gültig.
-        a.append_bis(&ziel, &[3; 2], 8).unwrap();
+        a.append_bis(&ziel, &[3; 2], 8, None).unwrap();
         a.finish(&ziel).unwrap();
         assert_eq!(std::fs::read(&ziel).unwrap(), [1, 1, 1, 1, 1, 1, 3, 3]);
         assert_eq!(MAX_APPEND_FILE, 16 << 30);
         assert!(a.append(&ziel, &vec![0; MAX_BYTES + 1]).is_err());
         assert!(!part_path(&ziel).exists());
+    }
+
+    #[test]
+    fn owner_end_drops_only_its_own_appends() {
+        let d = ordner("besitzer");
+        let job = d.join("job.bin");
+        let haupt = d.join("haupt.bin");
+        let mut a = Anhaenge::default();
+        a.append_als(&job, b"halb", Some(7)).unwrap();
+        a.append_als(&haupt, b"ganz", None).unwrap();
+        // Ein anderer Besitzer setzt einen fremden Anhang weder fort noch schließt er ihn ab.
+        assert!(a.append_als(&job, b"x", None).is_err());
+        assert!(a.append_als(&job, b"x", Some(8)).is_err());
+        assert!(a.finish_als(&job, None).is_err());
+        a.abort_als(&job, Some(8));
+        assert!(a.is_open(&job));
+        // Endet der Job 7, verfällt nur sein Anhang.
+        a.abort_owned(7);
+        assert!(!a.is_open(&job));
+        assert!(!part_path(&job).exists());
+        assert!(a.is_open(&haupt));
+        assert_eq!(a.bytes_pending(), 4);
+        // Das nächste `append` beginnt neu und setzt die halbe Datei nicht fort.
+        a.append_als(&job, b"neu", None).unwrap();
+        a.finish(&job).unwrap();
+        assert_eq!(std::fs::read(&job).unwrap(), b"neu");
+        a.finish(&haupt).unwrap();
+        assert_eq!(std::fs::read(&haupt).unwrap(), b"ganz");
+    }
+
+    #[test]
+    fn failed_rename_keeps_part_for_retry() {
+        let d = ordner("umbenennen");
+        let ziel = d.join("z.bin");
+        let mut a = Anhaenge::default();
+        a.append(&ziel, b"teil eins ").unwrap();
+        // Ein Ordner (nicht leer) am Ziel: das Umbenennen scheitert auf jedem System.
+        std::fs::create_dir_all(ziel.join("drin")).unwrap();
+        assert!(a.finish(&ziel).is_err());
+        assert!(a.is_open(&ziel));
+        assert!(part_path(&ziel).exists());
+        assert_eq!(a.bytes_pending(), 10);
+        // Weiter anhängen geht, ein späteres `finish` gelingt.
+        a.append(&ziel, b"teil zwei").unwrap();
+        std::fs::remove_dir_all(&ziel).unwrap();
+        a.finish(&ziel).unwrap();
+        assert_eq!(std::fs::read(&ziel).unwrap(), b"teil eins teil zwei");
+        assert!(!part_path(&ziel).exists());
+        assert_eq!(a.bytes_pending(), 0);
     }
 }

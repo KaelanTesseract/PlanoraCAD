@@ -463,6 +463,7 @@ files::finish(griff)?;                 // ersetzt das Ziel atomar
 
 - `size(griff)` und `read-at(griff, offset, len)`: höchstens 64 MiB je Aufruf; am Dateiende kürzer, danach leer.
 - `append(griff, bytes)` schreibt an eine Zwischendatei `<ziel>.planora-part` neben dem Ziel (höchstens 64 MiB je Aufruf, die ganze Datei höchstens 16 GiB); `finish(griff)` benennt sie atomar in das Ziel um. Bis `finish` bleibt das Ziel unverändert. `abort(griff)` oder das Ende der Instanz (Ausfall, Neustart, Abschalten, Programmende) löscht die Zwischendatei; eine halbe Datei am Ziel gibt es nie. `finish` oder `abort` ohne vorheriges `append` gibt `not-appending`.
+- Misslingt in `finish` nur das Umbenennen (unter Windows etwa, weil das Ziel in einem anderen Programm offen ist), bleiben Zwischendatei und Anhang stehen: Ein späteres `finish` versucht es erneut, weiteres `append` hängt an. Erst `abort` oder das Ende der Instanz verwirft sie.
 - `append` und `finish` nur mit einem Griff aus „Speichern“ und nur in schreibenden Aufrufen; Jobs lesen nur.
 - Nach einem harten Absturz des Programms kann neben dem Ziel eine `.planora-part`-Datei liegen bleiben; das Ziel selbst bleibt heil, das nächste `append` auf dasselbe Ziel überschreibt sie.
 - `files.write` bleibt für ganze Dateien bis 64 MiB (atomar).
@@ -499,7 +500,7 @@ let vorschau = data::read(Area::Cache, "raster-1234.bin");      // darf fehlen
 - Pfade wie beim [Ordner](#ordner-recht-fs-folder): `/` als Trenner, kein `..`, keine absoluten Pfade, Laufwerksbuchstaben oder Gerätenamen, keine Verknüpfungen oder Junctions; ein Ausbruch gibt „Der Pfad liegt außerhalb des eigenen Datenordners.“.
 - Obergrenze: `data-mb` aus der `plugin.toml` (Standard 1024, höchstens 16384) für beide Bereiche zusammen; geprüft bei jedem `write` und `append`, darüber `data-full`.
 - Zwischendateien heißen `<ziel>.planora-part`; übrig gebliebene löscht das Programm beim Start des Plug-ins.
-- Auch Jobs dürfen lesen und schreiben (etwa einen Zwischenspeicher füllen).
+- Auch Jobs dürfen lesen und schreiben (etwa einen Zwischenspeicher füllen). Einen Anhang (`append` bis `finish`) setzt nur fort, wer ihn begonnen hat: die Hauptinstanz oder genau dieser Job; für alle anderen gibt `append` und `finish` den Fehler „An diese Datei schreibt gerade ein anderer Teil des Plug-ins …“, `abort` lässt ihn stehen. Endet ein Job (fertig, abgebrochen, abgestürzt oder hart beendet), verfallen seine nicht abgeschlossenen Anhänge samt Zwischendatei; sie zählen dann auch nicht mehr zur Belegung. Schließe einen Anhang im Job also immer mit `finish` ab.
 - Ein **Update** behält Daten und Zwischenspeicher; **Entfernen** des Plug-ins löscht beides.
 - In den Details des Plug-ins (Fenster „Zusatzmodule“) stehen „Daten: … · Zwischenspeicher: …“ und der Knopf „Zwischenspeicher leeren“.
 

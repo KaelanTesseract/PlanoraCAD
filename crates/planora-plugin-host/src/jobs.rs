@@ -437,6 +437,7 @@ fn ausfuehren(
     // trotzdem: sonst bliebe der Platz belegt und der Balken stehen.
     let mut waechter = Waechter {
         tx: tx.clone(),
+        data: basis.data.clone(),
         id,
         gemeldet: false,
     };
@@ -462,20 +463,35 @@ fn ausfuehren(
             inst.run_job(kind, &input)
         });
     let outcome = ausgang(r, signal);
+    // Die Job-Instanz ist fort: was sie angehängt und nicht abgeschlossen hat, verfällt (vor der
+    // Meldung, damit ein danach gestarteter Schreiber nie an die halbe Datei anhängt).
+    waechter.anhaenge_verwerfen();
     waechter.gemeldet = true;
     let _ = tx.send(Nachricht::Ende { id, outcome });
 }
 
-/// Meldet das Ende eines Jobs, dessen Faden ohne Ergebnis abbricht (Panik).
+/// Meldet das Ende eines Jobs, dessen Faden ohne Ergebnis abbricht (Panik), und verwirft dabei
+/// seine offenen Anhänge.
 struct Waechter {
     tx: Sender<Nachricht>,
+    data: Option<Arc<Datenordner>>,
     id: u64,
     gemeldet: bool,
+}
+
+impl Waechter {
+    /// Verwirft die offenen Anhänge dieses Jobs im Datenordner (gleich wie er endete).
+    fn anhaenge_verwerfen(&self) {
+        if let Some(d) = &self.data {
+            d.abort_owned(self.id);
+        }
+    }
 }
 
 impl Drop for Waechter {
     fn drop(&mut self) {
         if !self.gemeldet {
+            self.anhaenge_verwerfen();
             let _ = self.tx.send(Nachricht::Ende {
                 id: self.id,
                 outcome: JobOutcome::Crashed(tr!("plugin-job-panicked")),
@@ -791,19 +807,19 @@ impl HostCalls for JobHost {
     fn data_append(&mut self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
         check_file_path(rel)?;
         check_size(bytes.len())?;
-        self.data()?.append(a, rel, bytes)
+        self.data()?.append_als(a, rel, bytes, Some(self.id))
     }
 
     fn data_finish(&mut self, a: Area, rel: &str) -> Result<(), String> {
         check_file_path(rel)?;
-        self.data()?.finish(a, rel)
+        self.data()?.finish_als(a, rel, Some(self.id))
     }
 
     fn data_abort(&mut self, a: Area, rel: &str) {
         if check_file_path(rel).is_ok()
             && let Ok(d) = self.data()
         {
-            d.abort(a, rel);
+            d.abort_als(a, rel, Some(self.id));
         }
     }
 
@@ -893,6 +909,7 @@ mod tests {
         let faden = std::thread::spawn(move || {
             let _w = Waechter {
                 tx,
+                data: None,
                 id: 7,
                 gemeldet: false,
             };

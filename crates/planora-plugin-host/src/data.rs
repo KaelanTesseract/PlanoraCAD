@@ -16,7 +16,7 @@
 
 use crate::runtime::Area;
 use crate::services::{MAX_BYTES, check_rel_path, check_size};
-use crate::stuecke::{self, Anhaenge, PART_SUFFIX};
+use crate::stuecke::{self, Anhaenge, Besitzer, PART_SUFFIX};
 use planora_i18n::tr;
 use std::fs;
 use std::io::Read;
@@ -414,22 +414,40 @@ fn umbenennen(tmp: &Path, p: &Path) -> Result<(), String> {
 impl Datenordner {
     /// Hängt `bytes` an die Zwischendatei von `rel` an (siehe [`Anhaenge::append`]).
     pub fn append(&self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.append_als(a, rel, bytes, None)
+    }
+
+    /// Wie [`Self::append`] für `besitzer` (die Hauptinstanz oder einen ihrer Jobs, siehe
+    /// [`Anhaenge::append_als`]).
+    pub fn append_als(
+        &self,
+        a: Area,
+        rel: &str,
+        bytes: &[u8],
+        besitzer: Besitzer,
+    ) -> Result<(), String> {
         check_size(bytes.len())?;
         let p = self.ziel(a, rel, Use::Write)?;
         let neu = bytes.len() as u64;
         self.reservieren(neu, 0)?;
-        self.mit_anhaengen(neu, |an| (an.append(&p, bytes), 0))
+        self.mit_anhaengen(neu, |an| (an.append_als(&p, bytes, besitzer), 0))
     }
 
     /// Ersetzt das Ziel `rel` atomar durch seine Zwischendatei.
     pub fn finish(&self, a: Area, rel: &str) -> Result<(), String> {
+        self.finish_als(a, rel, None)
+    }
+
+    /// Wie [`Self::finish`] für `besitzer`.
+    pub fn finish_als(&self, a: Area, rel: &str, besitzer: Besitzer) -> Result<(), String> {
         let p = self.ziel(a, rel, Use::Target)?;
         // Geglückt: Die Zwischendatei (schon gezählt) ist jetzt das Ziel, das alte Ziel ist fort.
-        // Gescheitert: Der Anhang ist verworfen (das rechnet `mit_anhaengen` ab).
+        // Gescheitert: Der Anhang ist verworfen oder bleibt für einen neuen Versuch stehen (das
+        // rechnet `mit_anhaengen` über die offenen Bytes ab).
         self.mit_anhaengen(0, |an| {
             let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
             let vor = an.bytes_pending();
-            let r = an.finish(&p);
+            let r = an.finish_als(&p, besitzer);
             let fertig = vor.saturating_sub(an.bytes_pending());
             let korrektur = if r.is_ok() {
                 i64::try_from(fertig).unwrap_or(i64::MAX) - i64::try_from(alt).unwrap_or(i64::MAX)
@@ -442,9 +460,20 @@ impl Datenordner {
 
     /// Verwirft den Anhang an `rel` (ohne Anhang oder bei ungültigem Pfad: nichts).
     pub fn abort(&self, a: Area, rel: &str) {
+        self.abort_als(a, rel, None);
+    }
+
+    /// Wie [`Self::abort`] für `besitzer` (einen fremden Anhang lässt es stehen).
+    pub fn abort_als(&self, a: Area, rel: &str, besitzer: Besitzer) {
         if let Ok(p) = self.ziel(a, rel, Use::Target) {
-            self.mit_anhaengen(0, |an| (an.abort(&p), 0));
+            self.mit_anhaengen(0, |an| (an.abort_als(&p, besitzer), 0));
         }
+    }
+
+    /// Der Job `job` ist zu Ende: seine offenen Anhänge verfallen samt Zwischendatei, ihre
+    /// Bytes zählen nicht mehr zur Belegung.
+    pub fn abort_owned(&self, job: u64) {
+        self.mit_anhaengen(0, |an| (an.abort_owned(job), 0));
     }
 
     /// Löscht die Datei oder den Ordner `rel` (samt Inhalt; Verweise darin werden nur entfernt,

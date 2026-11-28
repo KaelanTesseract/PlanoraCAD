@@ -54,6 +54,8 @@
 //! schreibende Fälle: 10 `echo` „3“ ohne `watch`, 11 `echo` „5“ mit `watch section`, 12 `echo` „7“
 //! mit `watch document` – ihr `on-job` schreibt bei `done` das Ergebnis als Abschnitt in einem
 //! Schritt „Fertig: <n>“ (`begin("job-fertig", n)`; scheitert das, „job <id> schreiben <fehler>“).
+//! 13 `anhaengen` (hängt „halb“ an `cache/job.bin` an und wartet ohne `finish` auf den Abbruch),
+//! 14 `anhaengen-endlos` (dasselbe, fragt `cancelled` aber nie ab).
 //! Gestartet meldet „job-gestartet <id>“, ein Fehler beim Start kommt als Fehler des Befehls.
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
@@ -507,6 +509,8 @@ fn job_starten(fall: u64) -> Result<(), String> {
         10 => ("echo", b"3".to_vec(), Watch::None),
         11 => ("echo", b"5".to_vec(), Watch::Section),
         12 => ("echo", b"7".to_vec(), Watch::Document),
+        13 => ("anhaengen", Vec::new(), Watch::None),
+        14 => ("anhaengen-endlos", Vec::new(), Watch::None),
         _ => return Err(format!("unbekannter job {fall}")),
     };
     let id = job::start(
@@ -616,6 +620,22 @@ fn job_rechnen(kind: &str, input: Vec<u8>) -> Result<Vec<u8>, String> {
             .into_bytes())
         }
         "riesig" => Ok(vec![7u8; (64 << 20) + 1]),
+        "anhaengen" => {
+            // Beginnt eine Datei im Zwischenspeicher und wartet auf den Abbruch, ohne `finish`.
+            data::append(Area::Cache, "job.bin", b"halb")?;
+            while !job_ctx::cancelled() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err("abgebrochen".into())
+        }
+        "anhaengen-endlos" => {
+            // Wie `anhaengen`, fragt `cancelled` aber nie ab: nur der harte Abbruch beendet ihn.
+            data::append(Area::Cache, "job.bin", b"halb")?;
+            let mut x = 0u64;
+            loop {
+                x = std::hint::black_box(x.wrapping_add(1));
+            }
+        }
         _ => Err(format!("unbekannte art {kind}")),
     }
 }
