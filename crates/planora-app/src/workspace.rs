@@ -178,6 +178,11 @@ pub struct DocTab {
     /// Zählt je Plug-in die Änderungen an dessen Abschnitt (nur wenn er sich dabei wirklich
     /// ändert, auch bei eigenen Commits) für `document.state`.
     pub section_revs: std::collections::HashMap<String, u64>,
+    /// Änderungszähler des Dokuments beim letzten Zählen von `model_rev` (siehe
+    /// [`DocTab::sync_rev`]).
+    counted_edits: u64,
+    /// Die Abschnitte beim letzten Zählen von `section_revs`.
+    counted_sections: PluginSections,
 }
 
 impl DocTab {
@@ -223,7 +228,40 @@ impl DocTab {
             plugin_pending: BTreeSet::new(),
             model_rev: 0,
             section_revs: std::collections::HashMap::new(),
+            counted_edits: edits,
+            counted_sections: PluginSections::new(),
         }
+    }
+
+    /// Zählt Änderungen, die noch kein Schritt sind (Geste, offenes Eingabefeld): Die Plug-ins
+    /// sehen sie schon, also muss `document.state` sie auch zeigen. Läuft vor jedem Bereitlegen des
+    /// Tabs. Ein Zähler mehr als nötig schadet nie, ein fehlender schon.
+    pub(crate) fn sync_rev(&mut self) {
+        let edits = self.state.document.edit_count();
+        let sections = self.state.document.plugin_sections();
+        let changed: Vec<String> = self
+            .counted_sections
+            .keys()
+            .chain(sections.keys())
+            .filter(|id| self.counted_sections.get(*id) != sections.get(*id))
+            .cloned()
+            .collect();
+        if edits == self.counted_edits && changed.is_empty() {
+            return;
+        }
+        self.model_rev += 1;
+        for id in changed {
+            *self.section_revs.entry(id).or_insert(0) += 1;
+        }
+        self.counted_edits = edits;
+        self.counted_sections = self.state.document.plugin_sections().clone();
+    }
+
+    /// Ein übernommenes `commit` ist im Tab gescheitert oder blieb ohne Änderung, der Dienst hat
+    /// es aber schon gezählt: Der Tab zählt nach, damit die Zähler nie rückwärts laufen.
+    pub(crate) fn count_lost_commit(&mut self, plugin: &str) {
+        self.model_rev += 1;
+        *self.section_revs.entry(plugin.to_string()).or_insert(0) += 1;
     }
 
     /// Zählt eine Änderung des Dokuments: `model_rev` immer, `section_revs` für jedes Plug-in, dessen
@@ -242,6 +280,8 @@ impl DocTab {
         for id in &changed {
             *self.section_revs.entry(id.clone()).or_insert(0) += 1;
         }
+        self.counted_edits = self.state.document.edit_count();
+        self.counted_sections = self.state.document.plugin_sections().clone();
         changed
     }
 

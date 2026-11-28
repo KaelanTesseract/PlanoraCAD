@@ -108,4 +108,4 @@ einstellung-name = Name
 ablage-schreiben-befehl = Write clipboard
 ablage-riesig-befehl = Huge clipboard
 schritt-zug = Move rectangle { $n }
-stand-befehl = stand-befehl
+stand-befehl = Report state

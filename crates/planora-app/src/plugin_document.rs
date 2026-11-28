@@ -501,6 +501,7 @@ pub fn publish(ws: &mut Workspace) {
 /// [`publish`] läuft. Einen geschlossenen Tab gibt es nicht mehr; dann der aktive.
 pub fn publish_tab(ws: &mut Workspace, tab: u64) {
     let i = ws.tab_index(tab).unwrap_or(ws.active);
+    ws.tabs[i].sync_rev();
     let tab = &ws.tabs[i];
     let active = Active {
         tab: tab.id,
@@ -535,8 +536,13 @@ pub fn apply_commits(ws: &mut Workspace) {
             continue;
         };
         let tab = &mut ws.tabs[i];
+        let counted = tab.model_rev;
         if let Err(e) = tab.apply_plugin_change(&c.plugin, c.section, c.label, false) {
             tab.state.message = Some(e);
+        }
+        if tab.model_rev == counted {
+            // Der Dienst hat den Commit schon gezählt, der Tab nicht: nachzählen.
+            tab.count_lost_commit(&c.plugin);
         }
         // Der Baum hängt vom Abschnitt ab: neu abfragen.
         ws.plugins.document.tree.invalidate(c.tab, &c.plugin);

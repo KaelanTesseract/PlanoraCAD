@@ -1206,3 +1206,25 @@ fn no_document_no_state() {
     assert_eq!(services.document_state(FAELLE), None);
     let _ = &mut ws;
 }
+
+#[test]
+fn state_moves_for_changes_that_are_not_yet_a_step() {
+    use planora_math::DVec3;
+    let (mut ws, _ctx, _root) = arbeitsbereich("stand-geste", None);
+    plugin_document::publish(&mut ws);
+    let a = stand(&mut ws).unwrap();
+    // Eine Änderung ohne Schritt (Geste läuft): Plug-ins sehen sie schon, der Stand muss sich
+    // bewegen.
+    ws.active_tab_mut()
+        .state
+        .create_box(DVec3::splat(10.0))
+        .unwrap();
+    plugin_document::publish(&mut ws);
+    let b = stand(&mut ws).unwrap();
+    assert!(b.model > a.model, "{a:?} -> {b:?}");
+    // Entsteht danach der Schritt, läuft der Zähler nie rückwärts.
+    ws.active_tab_mut().observe_history(false);
+    plugin_document::publish(&mut ws);
+    let c = stand(&mut ws).unwrap();
+    assert!(c.model >= b.model);
+}
