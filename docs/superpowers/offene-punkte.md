@@ -3778,3 +3778,33 @@ Nur, was Nutzer oder Plug-in-Entwickler spüren; Entwicklerinterna stehen in den
 - **Fläche im eigenen Fenster:** Die Befehle einer abgedockten Fläche fehlen in den Menüs des Hauptfensters (`shown_workspace` prüft nur `drawing_ui.area`). In Fusion gibt es keine abgedockten Arbeitsbereiche; vorerst so gelassen.
 - **Hinweis aus einem anderen Fenster:** Ein reiner Hinweis (`info`) des aktiven Tabs weicht auch einer Plug-in-Meldung, die aus einer Fläche in einem anderen Fenster kommt.
 - **F6, Systemzwischenablage erledigt:** Eigentliche Ursache war das fehlende eframe-Feature `clipboard` (seit der Umstellung auf Roboto, `default-features = false`); das ganze Programm kannte nur eine interne Zwischenablage. Wieder eingeschaltet (`Cargo.toml`). Handtest 2026-11-28: Text aus Windows wird als Rechteck eingefügt, Strg+C legt das Rechteck als Text in die Windows-Zwischenablage. Die Diagnosezeile im Protokoll ist wieder entfernt.
+
+## Plug-ins Etappe 5 (2026-11-28, Zweig feature/plugins-etappe-5)
+
+Abweichungen von der Spec (begründet, im Ledger der Etappe angenommen):
+
+- **Zwischendatei von `write`:** heißt `<ziel>.<pid>-<n>.planora-part` statt `<ziel>.planora-part`; nur `append` nutzt `<ziel>.planora-part`. Der feste Zusatz `.planora-part` bleibt, das Aufräumen beim Start findet beide.
+- **Größen über `mb_text`:** die Anzeige „Daten: … · Zwischenspeicher: …“ formatiert über die vorhandene Hilfe `export_dialog::mb_text`.
+- **test-faelle am Befehlslimit (100):** ein Befehl `job`, der Fall kommt über `CommandContext.target` (1–12) statt je Fall ein eigener Befehl.
+- **`deliver_job(job, outcome)` ohne Dienste-Parameter:** die App setzt die Dienste vorher mit `set_services` (wie bei `run_command_in`).
+- **Harter Abbruch über Epoch-Callback je Job:** nach 2 s beendet ein Epoch-Callback die Job-Instanz; das Ende eines Plug-ins wartet höchstens 1 s auf die Fäden.
+- **Datenordner im Host statt hinter `HostServices`**, Dateigriffe für Jobs über `JobFiles`: Jobs laufen in eigenen Fäden ohne die Dienste des aktiven Tabs.
+- **Ziehen in `beispiel-flaeche`:** Die Zeichenfläche meldet beim Ziehen keine Zwischenstände (nur `drag-finished`, Esc mitten im Ziehen behandelt das Programm still). Das Beispiel öffnet den langen Schritt darum erst beim Loslassen (`begin-long`, ein `set`, `commit`); Zwischenstände im Dokument zeigt es nicht. Für echte Zwischenstände bräuchte der Vertrag ein Ereignis wie `drag-moved` (Etappe 6 prüfen).
+- **Fläche-Fehler übersetzt:** `too-much-text` kommt wie alle Fehler der Zeichenfläche als übersetzte Meldung (`plugin-canvas-too-much-text`), nicht als rohe Kennung.
+
+Zurückgestellte Kleinigkeiten aus den Reviews:
+
+- T2: Katalog-Merker nach Kennung statt (Kennung, Fassung); nach Installation aus Datei nicht geleert; der Katalogtest prüft die ganze Seite auf „Installieren“.
+- T4: Test `too_much_text…apply` prüft nur `is_err`; ein Kommentar nennt noch 17000.
+- T5: kein Verzeichnis-fsync nach dem Umbenennen (Unix); Groß/Klein-Schlüssel bei neuer Datei; leere `.planora-part` nach abgelehntem erstem `append`; kein Test für eine Verknüpfung `<rel>.planora-part`.
+- T5: `anhaenge()` verliert den Eintrag bei Panik in `f`; der `append`-Pfad ist fest, zwei Plug-ins auf demselben Ziel teilen ihn.
+- T6: Entfernen kann mit dem ladenden Start-Faden kollidieren; eine mitgelieferte Kopie gleicher Kennung teilt den Datenordner (Entfernen löscht auch ihre Daten); `delete_all_in` läuft im UI-Faden; nach `data-full` bleiben leere Ordner; die Anzeige der Belegung kann veraltet sein (`usage_for` nicht zurückgesetzt); TOCTOU-Kommentar fehlt.
+- T7: `publish_tab` (Fläche eines anderen Tabs) ruft `cancel_stale_long_steps` nicht (dann `commit`-Fehler statt `step-cancelled`); `has_long_step` nur für Tests und Zustellung; `end_long_step` ohne Dienste; ein gesperrtes Tab bricht einen langen Schritt nicht ab (nur Doku).
+- T7: Skizze öffnen bricht den langen Schritt erst beim nächsten `publish`/`sync` ab; Strg+Y bricht ebenfalls nur ab.
+- T8: Test `no_document_no_state` schwach; kein Test für `replace_state`/Texte; `section_revs` wird je `publish` geklont; die Prüfung auf verlorenen Commit vergleicht `model_rev` statt `section_rev`; `counted_sections` startet leer.
+- T9: Doku-Kommentar zu „greift/lebt“ verrutscht; eine Panik nach dem Abbruch meldet `crashed` statt `cancelled`; keine direkten Tests für die Review-Funde 2 und 5.
+- T10: zurückgestellte Ergebnisse bei offenem langem Schritt ohne Obergrenze; kein Test für gehaltene Jobs nach dem Ende des Plug-ins; der Balken verschwindet, während ein Ergebnis noch wartet; ein Ergebnis geht bei offener Skizze verloren (halten, solange `plugin_block`?); eine lange Kommentarzeile.
+- T11: die Doku von `sync` erwähnt `recovered` nicht; kein Test für Reihenfolge oder einen zweiten Absturz in `Loading`.
+- T12: `beispiel-flaeche` exportiert unter „Rechtecke exportieren“ alle Elemente des Bereichs (auch Linien); der Name folgt der Spec. „Auswahl neu aufbauen“ nach `opened`/`switched`/`recovered` heißt: leere Auswahl, an das Programm zurückgegeben (das Plug-in kann die Auswahl des Programms nicht lesen). Kein eigener Test für `recovered` in `beispiel-flaeche` (die Regel prüft `plugin_document.rs` mit test-faelle).
+- **Katalog:** Das Hallo-Plug-in des Katalogs (0.2) muss vor dem nächsten Release auf 0.5 neu gebaut werden (Session „PlanoraCAD Plugin-Pläne“).
+- **Handtest steht aus:** Etappe 5 ist ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go); die Ubuntu-Prüfung macht der Controller.

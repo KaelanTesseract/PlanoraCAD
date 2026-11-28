@@ -17,8 +17,11 @@ Plug-ins sind kleine Zusatzprogramme, die PlanoraCAD um Befehle erweitern, unter
 - [Plug-ins im Modellbrowser](#plug-ins-im-modellbrowser)
 - [Daten im Dokument](#daten-im-dokument)
 - [Fehlende Plug-ins und „Daten entfernen …“](#fehlende-plug-ins-und-daten-entfernen-)
+- [Aufgaben im Hintergrund](#aufgaben-im-hintergrund)
+- [Eigener Datenordner und „Zwischenspeicher leeren“](#eigener-datenordner-und-zwischenspeicher-leeren)
 - [Rechte](#rechte)
 - [Updates](#updates)
+- [Ältere Plug-ins](#ältere-plug-ins)
 - [Wenn ein Plug-in ausfällt](#wenn-ein-plug-in-ausfällt)
 - [Plug-in entfernen](#plug-in-entfernen)
 
@@ -79,7 +82,7 @@ Auf der Fläche eines Plug-in-Arbeitsbereichs kann ein Rechtsklick auf ein Eleme
 
 ## Statuszeile und Verlauf
 
-Plug-ins melden Erfolg, Hinweise und Fehler in der Statuszeile, manche mit einem Knopf (etwa „Rückgängig“ nach „Löschen“) und einer Ablaufzeit; lange Arbeit zeigt ein Plug-in als Fortschrittsbalken. Hinweise von PlanoraCAD selbst (etwa „Erste Fläche wählen“) haben Vorrang. Die Statuszeile öffnet den **Verlauf** der letzten 50 Meldungen aller Plug-ins; Knöpfe alter Meldungen funktionieren dort weiter, solange das Plug-in läuft und das Dokument nicht gesperrt ist.
+Plug-ins melden Erfolg, Hinweise und Fehler in der Statuszeile, manche mit einem Knopf (etwa „Rückgängig“ nach „Löschen“) und einer Ablaufzeit; lange Arbeit zeigt ein Plug-in als Fortschrittsbalken (bei Aufgaben im Hintergrund mit **Abbrechen**, siehe unten). Hinweise von PlanoraCAD selbst (etwa „Erste Fläche wählen“) haben Vorrang. Die Statuszeile öffnet den **Verlauf** der letzten 50 Meldungen aller Plug-ins; Knöpfe alter Meldungen funktionieren dort weiter, solange das Plug-in läuft und das Dokument nicht gesperrt ist.
 
 ## Kopieren und Einfügen auf der Fläche
 
@@ -93,7 +96,8 @@ Ein Plug-in kann Knoten im Modellbrowser zeigen. Sie stehen unter einem eigenen 
 
 Manche Plug-ins speichern eigene Daten im Dokument (zum Beispiel eine Platine). Diese Daten gehören zum Dokument wie Skizzen und Körper:
 
-- Jede Änderung durch einen Plug-in-Befehl ist **ein** Rückgängig-Schritt mit dem Text, den das Plug-in dafür angibt; **Rückgängig** und **Wiederholen** nehmen Modell und Plug-in-Daten immer gemeinsam zurück.
+- Jede Änderung durch einen Plug-in-Befehl ist **ein** Rückgängig-Schritt mit dem Text, den das Plug-in dafür angibt (auch mit Werten, etwa „Raster füllen: 400 Rechtecke“); **Rückgängig** und **Wiederholen** nehmen Modell und Plug-in-Daten immer gemeinsam zurück.
+- Manche Befehle bleiben über mehrere Klicks offen und werden trotzdem **ein** Schritt (etwa ein Ziehen). Drückst du währenddessen **Strg+Z** (oder **Strg+Y**), wechselst oder schließt du das Tab, öffnest du eine Skizze oder lädt das Dokument neu, bricht PlanoraCAD den offenen Befehl ab, wie Fusion: Es bleibt nichts davon, und Strg+Z nimmt dabei keinen älteren Schritt zurück. Speicherst du währenddessen, wird der Stand ohne den offenen Befehl gespeichert.
 - Speichern, Versionen und Autosicherung enthalten die Daten. In der `.pcad`-Datei liegen sie im Ordner `plugin-daten`; gleiche Daten liegen dort nur einmal, auch über viele Versionen. Dateien ohne Plug-in-Daten bleiben genau wie bisher.
 - Je Plug-in höchstens 64 MiB, alle zusammen höchstens 512 MiB je Dokument.
 - Stammen die Daten von einer älteren Version des Plug-ins, stellt das Plug-in sie beim Öffnen um; das Dokument gilt dann als geändert. Läuft das Plug-in beim Öffnen noch nicht, passiert das, sobald es läuft (Rückgängig-Schritt „Daten von … umgestellt“). Stammen die Daten von einer neueren Version oder lässt sich das Umstellen nicht machen, kann das Plug-in sie nur lesen; sie bleiben unverändert erhalten, und ein Hinweis sagt es dir.
@@ -104,6 +108,18 @@ Manche Plug-ins speichern eigene Daten im Dokument (zum Beispiel eine Platine). 
 Öffnest du ein Dokument mit Daten eines Plug-ins, das bei dir nicht installiert ist, sagt PlanoraCAD: „Diese Datei enthält Daten von „…“ (nicht installiert). Sie bleiben erhalten.“ Du kannst das Dokument ganz normal bearbeiten und speichern; die fremden Daten bleiben Byte für Byte unverändert. Im Modellbrowser steht dafür ein grauer Knoten „{Kennung} (nicht installiert)“.
 
 Brauchst du die Daten nicht mehr, wähle im Rechtsklick dieses Knotens **Daten entfernen …**. PlanoraCAD fragt mit Name und Größe nach. Das Entfernen ist ein normaler Rückgängig-Schritt, und frühere Versionen des Dokuments behalten die Daten. Bei einem installierten Plug-in gibt es diesen Befehl nur, wenn seine Daten beschädigt sind: Dann steht im Modellbrowser ein grauer Knoten „{Name} (Daten beschädigt)“ mit demselben Rechtsklick, denn auch das Plug-in kann mit diesen Daten nichts anfangen.
+
+## Aufgaben im Hintergrund
+
+Lange Rechnungen (etwa „Raster füllen“ in „Beispiel-Fläche“) laufen im Hintergrund; du arbeitest währenddessen weiter, die Oberfläche ruckelt nicht. Die Statuszeile zeigt einen Balken mit dem Text der Aufgabe und, wenn mehrere laufen oder warten, ihre Zahl. **Abbrechen** rechts daneben bricht die gezeigte (jüngste) Aufgabe ab; danach zeigt die Statuszeile die nächste. Eine abgebrochene Aufgabe hinterlässt nichts im Dokument.
+
+Ist die Aufgabe fertig, wird ihr Ergebnis **ein** eigener Rückgängig-Schritt. Hast du das Dokument inzwischen geändert oder ein anderes Tab gewählt, passt das Ergebnis oft nicht mehr: Dann schreibt PlanoraCAD nichts, und das Plug-in rechnet neu oder meldet es (bei „Beispiel-Fläche“ nach drei Versuchen „Raster füllen: Ergebnis veraltet“). Solange ein Befehl über mehrere Klicks offen ist (siehe oben), wartet das Ergebnis, bis er fertig ist. Stürzt eine Aufgabe ab, meldet das Plug-in es; das Plug-in selbst läuft weiter. Schaltest du das Plug-in aus, entfernst oder aktualisierst du es oder fällt es aus, enden seine Aufgaben ohne Ergebnis.
+
+## Eigener Datenordner und „Zwischenspeicher leeren“
+
+Jedes Plug-in darf ohne Nachfrage einen eigenen Ordner benutzen, für Einstellungen und Vorlagen (**Daten**) und für Zwischenergebnisse (**Zwischenspeicher**), etwa die zuletzt benutzte Gitterweite und eine Vorschau bei „Beispiel-Fläche“. Er liegt unter Windows in `%APPDATA%\PlanoraCAD\plugin-data\<Kennung>`, unter Ubuntu in `~/.local/share/planora-cad/plugin-data/<Kennung>`. Aus diesem Ordner kommt das Plug-in nicht heraus, und es darf nur so viel ablegen, wie es in seiner Beschreibung angibt (Standard 1 GB).
+
+Im Fenster **Zusatzmodule** stehen beim gewählten Plug-in „Daten: … · Zwischenspeicher: …“ und der Knopf **Zwischenspeicher leeren**. Das Leeren geht auch, während das Plug-in läuft; es rechnet Fehlendes dann neu. Ein **Update** behält Daten und Zwischenspeicher, **Entfernen** löscht beides.
 
 ## Rechte
 
@@ -122,10 +138,14 @@ Ein neu installiertes Plug-in darf nichts. Braucht es ein Recht, fragt PlanoraCA
 
 Für Plug-ins, die du über einen Repo-Link installiert hast, sucht PlanoraCAD beim Start (höchstens einmal am Tag) nach neuen Versionen; dabei holt es nur die Liste der Veröffentlichungen. Gibt es welche, erscheint ein Hinweis mit **Anzeigen**; er öffnet das Fenster **Zusatzmodule**. Dort findest du beim gewählten Plug-in **Nach Updates suchen** und **Aktualisieren auf …**. Erst wenn du **Aktualisieren auf …** wählst, lädt PlanoraCAD das neue Paket („Wird geholt …“) und zeigt dann die Änderungen und neu verlangte Rechte. Deine Rechte bleiben erhalten, solange Autor, Herkunft (derselbe Repo-Link) und die erlaubten Internet-Adressen gleich bleiben; sonst fragt PlanoraCAD neu. Eine ältere oder gleiche Version spielt PlanoraCAD nie als Update ein.
 
+## Ältere Plug-ins
+
+Diese Version von PlanoraCAD lädt nur Plug-ins für die Schnittstelle 0.5. Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.5. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
+
 ## Wenn ein Plug-in ausfällt
 
-Hängt ein Plug-in, braucht es zu lange oder zu viel Speicher oder hält es die Oberfläche mehrere Bilder hintereinander mit zu viel Arbeit auf, hält PlanoraCAD es an und zeigt eine Meldung. PlanoraCAD selbst läuft weiter. Mit **Neu starten** startest du das Plug-in wieder. Fällt es mehrmals aus, bleibt es bis zum nächsten Programmstart aus.
+Hängt ein Plug-in, braucht es zu lange oder zu viel Speicher oder hält es die Oberfläche mehrere Bilder hintereinander mit zu viel Arbeit auf, hält PlanoraCAD es an und zeigt eine Meldung. PlanoraCAD selbst läuft weiter. Mit **Neu starten** startest du das Plug-in wieder; ist ein Dokument offen, baut es seinen Stand daraus neu auf. Ein Befehl, der gerade offen war, und laufende Aufgaben im Hintergrund sind dabei verworfen; das Dokument selbst bleibt unberührt. Fällt es mehrmals aus, bleibt es bis zum nächsten Programmstart aus.
 
 ## Plug-in entfernen
 
-Im Fenster **Zusatzmodule** das Plug-in wählen und **Entfernen** drücken. Plug-ins im Programmordner (mitgeliefert) kannst du ausschalten, aber nicht entfernen.
+Im Fenster **Zusatzmodule** das Plug-in wählen und **Entfernen** drücken; sein eigener Datenordner wird dabei mit gelöscht. Plug-ins im Programmordner (mitgeliefert) kannst du ausschalten, aber nicht entfernen.

@@ -1,8 +1,8 @@
 //! Prüf-Plug-in für die Laufzeit: je ein Befehl für einen Grenzfall (Endlosschleife, Speicherhunger,
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
-//! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
+//! Socket), dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.4.
+//! Vertrag 0.5.
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
@@ -15,39 +15,39 @@
 //! Transaktion. Ohne Werkzeug zeichnet `pointer-down` ein Echo am Zeiger; `workspace-tree` zeigt
 //! einen Knoten je gezeichnetem Element.
 //!
-//! Statuszeile (Vertrag 0.4): `status-knopf` (Erfolg mit Knopf auf `status-ziel`), `status-viele`
+//! Statuszeile: `status-knopf` (Erfolg mit Knopf auf `status-ziel`), `status-viele`
 //! (60 Meldungen in einem Aufruf), `fortschritt`/`fortschritt-fertig` (ein Balken) und
 //! `fortschritt-grenzen` (NaN, zu großer Anteil, zu lange Schlüssel), `status-riesig` (ein
 //! Argument über der Grenze).
 //!
-//! Einstellungen (Vertrag 0.4): ein Einstellungsdialog `einstellungen` (Zahl `gitter`, Länge,
+//! Einstellungen: ein Einstellungsdialog `einstellungen` (Zahl `gitter`, Länge,
 //! Vorgabe 5; Text `name`), `on-settings` meldet die geänderten Kennungen als
 //! „einstellungen [..]“, der Befehl `einstellung-lesen` meldet `settings.get("gitter")`.
 
-//! Zwischenablage (Vertrag 0.4): `ablage-schreiben` schreibt „hallo“, `ablage-riesig` 2 MiB (wird
+//! Zwischenablage: `ablage-schreiben` schreibt „hallo“, `ablage-riesig` 2 MiB (wird
 //! abgewiesen); `on-paste` meldet „eingefuegt <art> <id> <text>“, `on-copy` schreibt „kopiert“,
 //! `on-cut` meldet „ausgeschnitten“. `init`, `tooltip`, `context-menu`, `on-settings` und
 //! `on-environment` versuchen zu schreiben und melden „ablage-verboten“, wenn das scheitert.
 //!
-//! Dateien in Stücken (Vertrag 0.5): `stueck-ziel` wählt eine Datei zum Speichern, ohne zu
+//! Dateien in Stücken: `stueck-ziel` wählt eine Datei zum Speichern, ohne zu
 //! schreiben; `stueck-lesen` liest den zuletzt gewählten Griff in 1-MiB-Stücken und meldet
 //! „gelesen <Bytes> <FNV-1a-64>“; `stueck-rand` liest über das Ende hinaus; `stueck-schreiben-<n>`
 //! schreibt n MiB in Stücken und dann `finish`; `stueck-halb` hängt zweimal an, ohne `finish`;
 //! `stueck-fertig` ruft nur `finish`; `ordner-stuecke` probiert alle fünf Aufrufe im Ordner;
 //! `ordner-teil-1` hängt „teil1 “ an `teil.txt` an, `ordner-teil-2` „teil2“ und schließt ab.
 //!
-//! Eigener Datenordner (Vertrag 0.5): `daten-schreiben` schreibt `sub/a.txt` (Daten) und `c.bin`
+//! Eigener Datenordner: `daten-schreiben` schreibt `sub/a.txt` (Daten) und `c.bin`
 //! (Zwischenspeicher), `daten-lesen` meldet „daten-lesen <Text> | <Namen> | cache <Größe>“,
 //! `daten-voll` schreibt 256-KiB-Dateien bis zum Fehler und meldet „daten-voll <Anzahl> <Fehler> |
 //! append <…> | usage <Bytes>“, `daten-halb` hängt zweimal an `halb.txt` an, ohne `finish`;
 //! `daten-ausbruch-1` … `-6` versuchen `write`, `append` und `read` mit Pfaden nach draußen
 //! (`..`, absolut, Laufwerk, `\\?\`, Gerätename, Verweis `verweis/`).
 //!
-//! Umgebung (Vertrag 0.4): `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
+//! Umgebung: `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
 //! `on-environment` „umgebung <design> <einheit> <dezimalzeichen> <sprache>“ (`light`/`dark`,
 //! `mm`/`inch`).
 //!
-//! Hintergrund-Aufgaben (Vertrag 0.5): Befehl `job`; das Ziel des Aufrufs (`target`) wählt den Fall
+//! Hintergrund-Aufgaben: Befehl `job`; das Ziel des Aufrufs (`target`) wählt den Fall
 //! (Befehle haben keine Argumente, und mehr als 100 Befehle nimmt der Host nicht an): 1 `echo`
 //! „abc“, 2 `zaehlen` 100, 3 `endlos`, 4 `panik`, 5 `speicher` 100 MiB, 6 `ui-verboten`, 7 `datei`
 //! (der zuletzt gewählte Griff), 8 `echo` mit `watch section`, 9 `riesig` (64 MiB + 1 Byte);
@@ -211,7 +211,7 @@ const BEFEHLE: [&str; 87] = [
     "job",
 ];
 
-/// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
+/// Die Plätze der Befehle `platz-*` (`command.places`).
 fn plaetze(id: &str) -> Vec<String> {
     let liste: &[&str] = match id {
         "platz-erstellen" => &["menu.create", "toolbar.create"],
@@ -225,7 +225,7 @@ fn plaetze(id: &str) -> Vec<String> {
     liste.iter().map(|p| (*p).into()).collect()
 }
 
-/// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3), alle auf der Werkzeugleiste.
+/// Befehle im Arbeitsbereich `pruef`, alle auf der Werkzeugleiste.
 const PRUEF_BEFEHLE: [&str; 3] = ["fl-werkzeug", "fl-zeichnen", "kontext"];
 /// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
 /// Zeichenfläche).
@@ -718,7 +718,7 @@ fn vorschau_bytes() -> Vec<u8> {
     bytes(&els)
 }
 
-/// Ein Dialog mit allen Feldarten aus Vertrag 0.2 und der Vorschau aus 0.3.
+/// Ein Dialog mit allen Feldarten und der Vorschau.
 fn bausteine() -> Dialog {
     let zahl = |value, unit| {
         FieldKind::Number(NumberField {
@@ -822,7 +822,7 @@ impl Faelle {
             // 200 000 Befehle mit je 2 KiB Beschriftung (zusammen über 400 MiB) auf demselben Text.
             // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
             // Text mehrfach frei). Schon die Liste allein ist größer als die Grenze von `init`
-            // (ab 0.4 mit Plätzen und Einstellungsdialog rund 4 MiB).
+            // (mit Plätzen und Einstellungsdialog rund 4 MiB).
             let text = &nullen()[..2 << 10];
             return Ok(Registration {
                 commands: (0..200_000)
@@ -875,7 +875,7 @@ impl Faelle {
     }
 }
 
-/// Der Einstellungsdialog (Vertrag 0.4): Gitterweite als Länge (Vorgabe 5 mm) und ein Name.
+/// Der Einstellungsdialog: Gitterweite als Länge (Vorgabe 5 mm) und ein Name.
 fn einstellungsdialog() -> Dialog {
     Dialog {
         id: "einstellungen".into(),
@@ -1801,7 +1801,7 @@ impl Guest for Faelle {
         ui::message(Level::Info, &format!("knoten {node}"));
     }
 
-    // Vertrag 0.4.
+    // Befehle, Kontextmenü, Tooltip, Einstellungen, Umgebung, Zwischenablage.
 
     fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
         if id == "job" {

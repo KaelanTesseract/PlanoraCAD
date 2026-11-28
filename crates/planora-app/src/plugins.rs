@@ -474,8 +474,9 @@ impl Plugins {
         self.entry(id).map_or_else(|| id.to_string(), entry_name)
     }
 
-    /// Läuft `id`? Dann kennt es die Zwischenablage (`on-copy`, `on-cut`, `on-paste`; jedes
-    /// Plug-in des Vertrags 0.5).
+    /// Nimmt `id` die Zwischenablage an (`on-copy`, `on-cut`, `on-paste`)? Jedes Plug-in des
+    /// Vertrags 0.5 exportiert sie, darum zählt nur, ob es **läuft** (`Running`); ein geladenes,
+    /// angehaltenes, ausgefallenes oder abgeschaltetes Plug-in bekommt nichts.
     pub fn has_clipboard(&self, id: &str) -> bool {
         self.entry(id)
             .is_some_and(|e| e.state == EntryState::Running)
