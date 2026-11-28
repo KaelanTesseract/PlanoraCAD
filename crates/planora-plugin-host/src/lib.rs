@@ -1737,6 +1737,9 @@ struct Slot {
     /// Die Instanz nach einem Ausfall läuft wieder; das Programm holt das Ereignis
     /// ([`PluginHost::take_recovered`]).
     recovered_pending: bool,
+    /// Der Start-Faden der jüngsten Instanz (Entfernen wartet im Hintergrund auf ihn, damit er den
+    /// Datenordner nicht hinterher wieder anlegt).
+    starter: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Slot {
@@ -1836,6 +1839,8 @@ pub struct PluginHost {
     job_files: jobs::SharedJobFiles,
     /// Fertige Jobs, in der Reihenfolge ihres Endes ([`take_finished_jobs`](Self::take_finished_jobs)).
     finished: Vec<FinishedJob>,
+    /// Datenordner entfernter Plug-ins, die im Hintergrund gelöscht werden ([`Self::uninstall`]).
+    deletions: Vec<(String, std::thread::JoinHandle<Result<(), String>>)>,
 }
 
 impl PluginHost {
@@ -1866,6 +1871,7 @@ impl PluginHost {
             services: None,
             job_files: Arc::new(Mutex::new(None)),
             finished: Vec::new(),
+            deletions: Vec::new(),
         }
     }
 
@@ -2136,6 +2142,7 @@ impl PluginHost {
     pub fn has_pending(&self) -> bool {
         !self.outbox.is_empty()
             || !self.finished.is_empty()
+            || !self.deletions.is_empty()
             || self.slots.iter().any(|s| {
                 s.instance.is_some()
                     && s.mailbox.as_ref().is_some_and(|mb| {
@@ -2329,6 +2336,7 @@ impl PluginHost {
     /// Arbeit liegen, weil die Zeit nicht reichte, oder dauert ein Bild 2 s oder länger, fällt das
     /// Plug-in nach so vielen Bildern aus („zu viel Arbeit“).
     pub fn poll(&mut self) -> Vec<HostEvent> {
+        self.poll_deletions(None);
         while let Ok(loaded) = self.rx.try_recv() {
             self.finish_start(loaded);
         }
@@ -2944,11 +2952,13 @@ impl PluginHost {
     }
 
     /// Entfernt das vom Nutzer installierte Plug-in `id` samt seinem Datenordner: erst endet die
-    /// laufende Instanz (ihre offenen Anhänge werden verworfen), dann werden der Ordner des
-    /// Plug-ins ([`places::uninstall`]) und sein Datenordner ([`data::delete_all_in`]) gelöscht.
-    /// Misslingt das Löschen des Plug-ins, startet es wieder. Ein Datenordner, der sich nicht
-    /// löschen lässt, ist nur ein Hinweis im Protokoll. Danach die Fundorte neu durchsuchen
-    /// ([`Self::rescan`]). Ein Update ([`places::install`]) behält den Datenordner.
+    /// laufende Instanz (ihre offenen Anhänge werden verworfen), dann wird der Ordner des
+    /// Plug-ins gelöscht ([`places::uninstall`]). Der Datenordner ([`data::delete_all_in`]) geht
+    /// im Hintergrund (er kann groß sein), nachdem ein noch ladender Start-Faden zu Ende ist;
+    /// [`Self::has_pending`] bleibt so lange wahr. Misslingt das Löschen des Plug-ins, startet es
+    /// wieder. Ein Datenordner, der sich nicht löschen lässt, ist nur ein Hinweis im Protokoll
+    /// (aus [`Self::poll`]). Danach die Fundorte neu durchsuchen ([`Self::rescan`]). Ein Update
+    /// ([`places::install`]) behält den Datenordner.
     pub fn uninstall(&mut self, id: &str) -> std::io::Result<()> {
         let user = self.index(id).filter(|&i| {
             self.entries[i]
@@ -2956,9 +2966,13 @@ impl PluginHost {
                 .iter()
                 .any(|f| f.origin == places::Origin::User)
         });
+        let mut postfach = None;
+        let mut starter = None;
         if let Some(i) = user {
             let lief = self.slots[i].generation != 0;
             if lief {
+                postfach = self.slots[i].mailbox.clone();
+                starter = self.slots[i].starter.take();
                 self.stop_instance(i);
                 self.entries[i].state = EntryState::Off;
             }
@@ -2971,14 +2985,58 @@ impl PluginHost {
         } else {
             places::uninstall(&self.places, id)?;
         }
-        if let Err(e) = data::delete_all_in(&self.places.data(), id) {
+        let root = self.places.data();
+        let plugin = id.to_string();
+        let spawned = std::thread::Builder::new()
+            .name(format!("plugin-remove-{id}"))
+            .spawn(move || {
+                // Ein noch ladender Start legt den Datenordner an und ruft `init`: erst sein Ende
+                // abwarten, dann den Ordner aus dem Postfach nehmen (ein verspätetes `shutdown`
+                // schreibt so nichts mehr), dann löschen.
+                if let Some(s) = starter {
+                    let _ = s.join();
+                }
+                if let Some(mb) = &postfach {
+                    end_data(mb);
+                }
+                data::delete_all_in(&root, &plugin)
+            });
+        match spawned {
+            Ok(h) => self.deletions.push((id.to_string(), h)),
+            // Ohne Faden gleich hier löschen.
+            Err(_) => {
+                let r = data::delete_all_in(&self.places.data(), id);
+                self.deletion_done(id, r);
+            }
+        }
+        Ok(())
+    }
+
+    /// Meldet einen gescheiterten Löschversuch eines Datenordners im Protokoll.
+    fn deletion_done(&mut self, id: &str, r: Result<(), String>) {
+        if let Err(e) = r {
             self.outbox.push(HostEvent::Log {
                 plugin: id.to_string(),
                 level: Level::Warning,
                 text: tr!("plugin-data-delete-failed", error = e),
             });
         }
-        Ok(())
+    }
+
+    /// Holt fertige Löschungen ab; mit `warten` wartet es auf die Löschung dieses Plug-ins (vor
+    /// einem neuen Start desselben Plug-ins, damit das Löschen den neuen Ordner nicht trifft).
+    fn poll_deletions(&mut self, warten: Option<&str>) {
+        let mut k = 0;
+        while k < self.deletions.len() {
+            let (id, h) = &self.deletions[k];
+            if !h.is_finished() && warten != Some(id.as_str()) {
+                k += 1;
+                continue;
+            }
+            let (id, h) = self.deletions.remove(k);
+            let r = h.join().unwrap_or_else(|_| Err("panic".to_string()));
+            self.deletion_done(&id, r);
+        }
     }
 
     /// Der Datenordner der laufenden Instanz von `id` (für „Zwischenspeicher leeren“ in der
@@ -3132,6 +3190,10 @@ impl PluginHost {
     /// Startet Eintrag `i` im Hintergrund: Dateien lesen, übersetzen (mit Zwischenspeicher),
     /// Instanz anlegen, `init`.
     fn start(&mut self, i: usize) {
+        // Wird der Datenordner dieses Plug-ins noch gelöscht (eben entfernt, gleich wieder
+        // installiert), erst das abwarten.
+        let id = self.entries[i].id.clone();
+        self.poll_deletions(Some(&id));
         if self.entries[i].failures >= MAX_FAILURES {
             self.entries[i].state = EntryState::Stopped;
             return;
@@ -3215,8 +3277,9 @@ impl PluginHost {
                     start_instance(&engine, &cache, &dir, &manifest, info, mailbox, job_files);
                 let _ = tx.send(Loaded { generation, result });
             });
-        if let Err(e) = spawned {
-            self.fail(i, tr!("plugin-start-thread-failed", error = e.to_string()));
+        match spawned {
+            Ok(h) => self.slots[i].starter = Some(h),
+            Err(e) => self.fail(i, tr!("plugin-start-thread-failed", error = e.to_string())),
         }
     }
 

@@ -2049,6 +2049,13 @@ fn addins_shows_usage_and_clears_cache() {
     // Entfernen löscht den Datenordner.
     let mut config = h.ws.config.clone();
     assert!(h.ws.plugins.remove(FAELLE, &mut config));
+    // Der Datenordner geht im Hintergrund; `poll` holt das Ende ab.
+    let start = std::time::Instant::now();
+    while h.ws.plugins.host.has_pending() {
+        h.ws.plugins.host.poll();
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert!(!ordner.exists());
     assert_eq!(h.ws.plugins.data_usage(FAELLE), None);
 }

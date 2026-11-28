@@ -87,6 +87,19 @@ fn eine(m: Vec<(Level, String)>) -> String {
     m.into_iter().next().unwrap().1
 }
 
+/// Ruft `poll`, bis der Host nichts mehr vorhat (etwa das Löschen eines Datenordners im
+/// Hintergrund); gibt die Ereignisse zurück.
+fn bis_ruhig(h: &mut PluginHost) -> Vec<HostEvent> {
+    let start = Instant::now();
+    let mut events = h.poll();
+    while h.has_pending() {
+        assert!(start.elapsed() < Duration::from_secs(60), "Host wird nicht ruhig");
+        std::thread::sleep(Duration::from_millis(10));
+        events.extend(h.poll());
+    }
+    events
+}
+
 fn daten(p: &Places) -> PathBuf {
     p.data().join(FAELLE)
 }
@@ -441,6 +454,8 @@ fn remove_deletes_data_update_keeps_it() {
     assert_eq!(eine(befehl(&mut h, "daten-halb")), "daten-halb ok");
     h.uninstall(FAELLE).unwrap();
     assert!(!p.user.join(FAELLE).exists());
+    // Der Datenordner geht im Hintergrund.
+    bis_ruhig(&mut h);
     assert!(!daten(&p).exists(), "{:?}", dateien(&daten(&p)));
     h.rescan(&BTreeMap::new());
     assert!(h.entries().iter().all(|e| e.id != FAELLE));
@@ -540,4 +555,20 @@ fn part_names_ignore_case() {
     }
     d.sweep_parts();
     assert_eq!(dateien(&root.join("a.b")), ["data/z.txt"]);
+}
+
+/// Entfernen, während das Plug-in noch lädt: Der Start-Faden legt den Datenordner nicht hinterher
+/// wieder an (das Löschen wartet im Hintergrund auf ihn).
+#[test]
+fn remove_while_loading_leaves_no_data_folder() {
+    let p = orte("entfernen-beim-laden");
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    assert_eq!(state(&h), EntryState::Loading);
+    h.uninstall(FAELLE).unwrap();
+    bis_ruhig(&mut h);
+    // Auch ein verspäteter Start-Faden hätte jetzt längst geschrieben.
+    std::thread::sleep(Duration::from_millis(300));
+    bis_ruhig(&mut h);
+    assert!(!daten(&p).exists(), "{:?}", dateien(&daten(&p)));
 }
