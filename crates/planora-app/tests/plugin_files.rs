@@ -753,20 +753,12 @@ fn job_reads_chosen_file() {
             target: Some(7),
         },
     );
+    // Das Ergebnis stellt die App im Bild zu (Task 10): `on-job` meldet es.
+    let want = "job 1 done size 5 teil al alles hallo | schreiben not-in-job";
     let start = Instant::now();
-    let jobs = loop {
+    while !ws.plugins.status.history().any(|e| e.text.ends_with(want)) {
         bild(&mut ws, &ctx);
-        let jobs = ws.plugins.host.take_finished_jobs();
-        if !jobs.is_empty() {
-            break jobs;
-        }
         assert!(start.elapsed() < Duration::from_secs(30), "Job kam nicht");
         std::thread::sleep(Duration::from_millis(10));
-    };
-    assert_eq!(
-        jobs[0].outcome,
-        planora_plugin_host::JobOutcome::Done(
-            b"size 5 teil al alles hallo | schreiben not-in-job".to_vec()
-        )
-    );
+    }
 }

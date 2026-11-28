@@ -48,11 +48,13 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
 use planora_plugin_host::rights::{Answer, Rights, Source};
-use planora_plugin_host::runtime::CommandContext;
+use planora_plugin_host::runtime::{CommandContext, Watch};
 use planora_plugin_host::runtime::{
     DialogEvent, HttpResponse, Level, PickKind, Picked, RequestResult,
 };
-use planora_plugin_host::{EntryState, HostEvent, PluginEntry, PluginHost, PluginState};
+use planora_plugin_host::{
+    DocState, EntryState, FinishedJob, HostEvent, JobOutcome, PluginEntry, PluginHost, PluginState,
+};
 use planora_project::config::{Config, PluginConfig};
 use planora_update::Channel;
 use planora_update::catalog::CatalogEntry;
@@ -223,6 +225,9 @@ pub struct Plugins {
     pub file_requests: VecDeque<FileRequest>,
     /// Stand der Nachfrage zu `fs-folder` (gewählter Ordner, Haken „auch schreiben“).
     pub folder_ask: FolderAsk,
+    /// Fertige Jobs in der Reihenfolge ihres Endes, noch nicht an `on-job` zugestellt
+    /// ([`deliver_jobs`]; zurückgestellt, solange ihr Plug-in einen langen Schritt offen hat).
+    finished_jobs: VecDeque<FinishedJob>,
 }
 
 impl Default for Plugins {
@@ -434,6 +439,7 @@ impl Plugins {
             document: Default::default(),
             file_requests: VecDeque::new(),
             folder_ask: FolderAsk::default(),
+            finished_jobs: VecDeque::new(),
         };
         let services = plugins.document.services();
         plugins.host.set_services(Box::new(services));
@@ -494,6 +500,8 @@ impl Plugins {
         for event in self.host.poll() {
             changed |= self.handle(event, config);
         }
+        // Fertige Jobs gehen erst in [`deliver_jobs`] an das Plug-in (mit Zugriff auf die Tabs).
+        self.finished_jobs.extend(self.host.take_finished_jobs());
         self.poll_net();
         self.prune();
         changed
@@ -627,10 +635,24 @@ impl Plugins {
                 write_states(&self.host, &self.document.files, config);
                 return true;
             }
-            // Balken und Abbrechen in der Statuszeile, Zustellung der Ergebnisse: Task 10.
-            HostEvent::JobProgress { .. } | HostEvent::JobEnded { .. } => {}
+            // Balken mit „Abbrechen“ in der Statuszeile; das Ergebnis stellt [`deliver_jobs`] zu.
+            HostEvent::JobProgress {
+                plugin,
+                id,
+                label,
+                fraction,
+                queued,
+            } => self
+                .status
+                .job_progress(&plugin, id, label, fraction, queued),
+            HostEvent::JobEnded { plugin, id } => self.status.job_ended(&plugin, id),
         }
         false
+    }
+
+    /// Wie viele fertige Jobs noch auf die Zustellung warten.
+    pub fn waiting_jobs(&self) -> usize {
+        self.finished_jobs.len()
     }
 
     /// Die neueste Generation (Instanz) des Plug-ins `id` aus seinen Ereignissen; 0 ohne Ereignis.
@@ -1834,6 +1856,10 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         ws.plugins_pending = true;
         ws.try_persist_config();
     }
+    // Fertige Jobs gleich nach `poll` (in `frame`) zustellen; zurückgestellte bald erneut.
+    if deliver_jobs(ws) {
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
     model_pick_after(ws);
     crate::plugin_settings::show(ctx, ws);
     crate::plugin_document::sync(ws);
@@ -1864,6 +1890,63 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         state.info = None;
         state.info_outlives_step = false;
     }
+}
+
+/// Der Ausgang, den das Plug-in für `job` bekommt, wenn `now` der Stand des aktiven Tabs bei der
+/// Zustellung ist (ohne Dokument `None`). Nur `done` wird zu `stale`: bei `watch section` ein
+/// anderes aktives Dokument oder ein anderer Zähler des eigenen Abschnitts, bei `watch document`
+/// ein anderes aktives Dokument oder ein anderer Zähler des Dokuments; `watch none` bleibt `done`.
+/// Ein Tab-Wechsel hin und zurück ändert keinen Zähler.
+pub fn job_outcome(job: &FinishedJob, now: Option<DocState>) -> JobOutcome {
+    if !matches!(job.outcome, JobOutcome::Done(_)) {
+        return job.outcome.clone();
+    }
+    let same = |a: &DocState, b: &DocState| match job.watch {
+        Watch::None => true,
+        Watch::Section => a.doc == b.doc && a.section == b.section,
+        Watch::Document => a.doc == b.doc && a.model == b.model,
+    };
+    let fresh = match (job.watch, job.started, now) {
+        (Watch::None, _, _) => true,
+        (_, Some(a), Some(b)) => same(&a, &b),
+        // Ohne Dokument beim Start oder jetzt: nichts, worauf das Ergebnis noch passt.
+        _ => false,
+    };
+    if fresh {
+        job.outcome.clone()
+    } else {
+        JobOutcome::Stale
+    }
+}
+
+/// Stellt die fertigen Jobs zu (jedes Bild nach `poll`, in der Reihenfolge ihres Endes): hat ihr
+/// Plug-in einen langen Schritt offen, wartet der Job (und jeder spätere desselben Plug-ins) bis
+/// zu einem späteren Bild. Sonst prüft es den Stand **jetzt** ([`job_outcome`]) und ruft `on-job`
+/// mit den Diensten des aktiven Tabs; ein `commit` darin wird ein eigener Rückgängig-Schritt.
+/// `true`, wenn Jobs zurückgestellt bleiben (dann bald noch einmal versuchen).
+pub fn deliver_jobs(ws: &mut Workspace) -> bool {
+    use planora_plugin_host::HostServices as _;
+    if ws.plugins.finished_jobs.is_empty() {
+        return false;
+    }
+    let jobs = std::mem::take(&mut ws.plugins.finished_jobs);
+    let mut held: VecDeque<FinishedJob> = VecDeque::new();
+    for job in jobs {
+        // Neu nach jeder Zustellung: ein `on-job` kann selbst einen langen Schritt beginnen.
+        if held.iter().any(|h| h.plugin == job.plugin) || ws.plugins.host.has_long_step(&job.plugin)
+        {
+            held.push_back(job);
+            continue;
+        }
+        crate::plugin_document::publish(ws);
+        let now = ws.plugins.document.services().document_state(&job.plugin);
+        let outcome = job_outcome(&job, now);
+        ws.plugins.host.deliver_job(job, outcome);
+        crate::plugin_document::apply_commits(ws);
+    }
+    // Während der Zustellung kam nichts hinzu (`poll` läuft nur in `Plugins::update`).
+    ws.plugins.finished_jobs = held;
+    !ws.plugins.finished_jobs.is_empty()
 }
 
 /// Was im Tab `tab` außer „Im Modell wählen“ läuft ([`OtherModes`]).

@@ -50,7 +50,10 @@
 //! Hintergrund-Aufgaben (Vertrag 0.5): Befehl `job`; das Ziel des Aufrufs (`target`) wählt den Fall
 //! (Befehle haben keine Argumente, und mehr als 100 Befehle nimmt der Host nicht an): 1 `echo`
 //! „abc“, 2 `zaehlen` 100, 3 `endlos`, 4 `panik`, 5 `speicher` 100 MiB, 6 `ui-verboten`, 7 `datei`
-//! (der zuletzt gewählte Griff), 8 `echo` mit `watch section`, 9 `riesig` (64 MiB + 1 Byte).
+//! (der zuletzt gewählte Griff), 8 `echo` mit `watch section`, 9 `riesig` (64 MiB + 1 Byte);
+//! schreibende Fälle: 10 `echo` „3“ ohne `watch`, 11 `echo` „5“ mit `watch section`, 12 `echo` „7“
+//! mit `watch document` – ihr `on-job` schreibt bei `done` das Ergebnis als Abschnitt in einem
+//! Schritt „Fertig: <n>“ (`begin("job-fertig", n)`; scheitert das, „job <id> schreiben <fehler>“).
 //! Gestartet meldet „job-gestartet <id>“, ein Fehler beim Start kommt als Fehler des Befehls.
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
@@ -501,6 +504,9 @@ fn job_starten(fall: u64) -> Result<(), String> {
         7 => ("datei", griff.into_bytes(), Watch::None),
         8 => ("echo", b"abschnitt".to_vec(), Watch::Section),
         9 => ("riesig", Vec::new(), Watch::None),
+        10 => ("echo", b"3".to_vec(), Watch::None),
+        11 => ("echo", b"5".to_vec(), Watch::Section),
+        12 => ("echo", b"7".to_vec(), Watch::Document),
         _ => return Err(format!("unbekannter job {fall}")),
     };
     let id = job::start(
@@ -510,8 +516,41 @@ fn job_starten(fall: u64) -> Result<(), String> {
         &[("art".into(), art.into())],
         watch,
     )?;
+    if (10..=12).contains(&fall)
+        && let Ok(mut v) = JOB_SCHREIBT.lock()
+    {
+        v.push(id);
+    }
     ui::message(Level::Info, &format!("job-gestartet {id}"));
     Ok(())
+}
+
+/// Jobs der schreibenden Fälle (10 bis 12), deren `on-job` noch aussteht.
+static JOB_SCHREIBT: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+/// `on-job` eines schreibenden Falls: ein `done` kommt als Abschnitt in einen Schritt
+/// „Fertig: <n>“; andere Ausgänge schreiben nichts.
+fn job_schreiben(id: u64, outcome: &JobOutcome) {
+    let schreibt = JOB_SCHREIBT
+        .lock()
+        .map(|mut v| {
+            let i = v.iter().position(|x| *x == id);
+            i.map(|i| v.remove(i)).is_some()
+        })
+        .unwrap_or(false);
+    let JobOutcome::Done(b) = outcome else {
+        return;
+    };
+    if !schreibt {
+        return;
+    }
+    let n = String::from_utf8_lossy(b).into_owned();
+    let r = document::begin("job-fertig", &[("n".into(), n.clone())])
+        .and_then(|()| document::set(&abschnitt(&n)))
+        .and_then(|()| document::commit());
+    if let Err(e) = r {
+        ui::message(Level::Warning, &format!("job {id} schreiben {e}"));
+    }
 }
 
 /// `run-job`: die Arten der Test-Jobs.
@@ -1874,6 +1913,7 @@ impl Guest for Faelle {
     }
 
     fn on_job(id: JobId, outcome: JobOutcome) {
+        job_schreiben(id, &outcome);
         let text = match outcome {
             JobOutcome::Done(b) => {
                 let t = String::from_utf8_lossy(&b[..b.len().min(200)]).into_owned();

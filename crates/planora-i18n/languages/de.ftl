@@ -3929,6 +3929,7 @@ plugin-message = { $plugin }: { $text }
 status-history-title = Meldungen der Plug-ins
 status-history-empty = Noch keine Meldungen.
 status-progress-more = +{ $count }
+status-cancel-job = Abbrechen
 status-button-stopped = Das Plug-in läuft nicht mehr.
 
 ## Plug-in-Pakete und -Laufzeit (planora-exchange zip_read, planora-plugin-host)
