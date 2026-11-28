@@ -623,7 +623,10 @@ fn running_jobs_keep_host_pending() {
 /// halben Bytes nicht mehr.
 #[test]
 fn ended_job_drops_its_open_append() {
-    for (fall, name) in [(ANHAENGEN, "anhang-abbruch"), (ANHAENGEN_ENDLOS, "anhang-hart")] {
+    for (fall, name) in [
+        (ANHAENGEN, "anhang-abbruch"),
+        (ANHAENGEN_ENDLOS, "anhang-hart"),
+    ] {
         let (mut h, p) = gestartet(name);
         let d = h.data_folder(FAELLE).unwrap();
         let part = p.data().join(FAELLE).join("cache/job.bin.planora-part");
@@ -682,7 +685,10 @@ fn job_inputs_together_are_capped() {
         events.extend(h.poll());
     }
     assert_eq!(job_balken(&events).len(), 8, "{events:?}");
-    assert!(meldungen(&events).iter().all(|(l, _)| *l != Level::Error), "{events:?}");
+    assert!(
+        meldungen(&events).iter().all(|(l, _)| *l != Level::Error),
+        "{events:?}"
+    );
     // 4 × 64 MiB sind voll: der fünfte große wird abgewiesen.
     job(&mut h, GROSSE_EINGABE);
     assert_eq!(

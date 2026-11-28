@@ -93,7 +93,10 @@ fn bis_ruhig(h: &mut PluginHost) -> Vec<HostEvent> {
     let start = Instant::now();
     let mut events = h.poll();
     while h.has_pending() {
-        assert!(start.elapsed() < Duration::from_secs(60), "Host wird nicht ruhig");
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "Host wird nicht ruhig"
+        );
         std::thread::sleep(Duration::from_millis(10));
         events.extend(h.poll());
     }

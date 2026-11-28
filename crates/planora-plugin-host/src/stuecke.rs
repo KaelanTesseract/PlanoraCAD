@@ -64,7 +64,12 @@ impl Anhaenge {
     /// Wie [`Self::append`], begonnen oder fortgesetzt von `besitzer`. Einen Anhang eines
     /// anderen Besitzers setzt es nicht fort (Fehler „belegt“): sonst würden zwei Schreiber
     /// unbemerkt ineinander schreiben.
-    pub fn append_als(&mut self, ziel: &Path, bytes: &[u8], besitzer: Besitzer) -> Result<(), String> {
+    pub fn append_als(
+        &mut self,
+        ziel: &Path,
+        bytes: &[u8],
+        besitzer: Besitzer,
+    ) -> Result<(), String> {
         self.append_bis(ziel, bytes, MAX_APPEND_FILE, besitzer)
     }
 
