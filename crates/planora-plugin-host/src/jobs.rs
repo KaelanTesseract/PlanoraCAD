@@ -314,6 +314,13 @@ impl Jobs {
                         let _ = f.join();
                     }
                     fortschritt.retain(|(i, _)| *i != id);
+                    // „Abbrechen“ kam nach dem Ende des Fadens, aber vor diesem Abholen: es gilt
+                    // der Abbruch (wie in [`ausgang`]), das Ergebnis verfällt.
+                    let outcome = if l.signal.cancelled() {
+                        JobOutcome::Cancelled
+                    } else {
+                        outcome
+                    };
                     out.push(Meldung::Ende(FinishedJob {
                         plugin: self.plugin().to_string(),
                         generation: self.basis.generation,

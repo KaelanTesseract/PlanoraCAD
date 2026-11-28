@@ -649,3 +649,17 @@ fn ended_job_drops_its_open_append() {
         aufraeumen(&p);
     }
 }
+
+/// „Abbrechen“ nach dem Ende des Fadens, aber bevor `poll` sein Ergebnis abgeholt hat: es gilt
+/// der Abbruch, das Ergebnis verfällt.
+#[test]
+fn cancel_wins_over_result_not_yet_polled() {
+    let (mut h, p) = gestartet("abbruch-rennen");
+    job(&mut h, ECHO);
+    // Kein `poll`: der Faden schickt sein `done` und endet, das Ergebnis liegt bereit.
+    std::thread::sleep(Duration::from_secs(1));
+    h.cancel_job(FAELLE, 1);
+    let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(10));
+    assert_eq!(jobs[0].outcome, JobOutcome::Cancelled);
+    aufraeumen(&p);
+}
