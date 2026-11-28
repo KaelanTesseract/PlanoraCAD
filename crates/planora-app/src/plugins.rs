@@ -37,14 +37,17 @@ use crate::plugin_prompts::{self, BannerAction, BannerLine, FolderAsk, UpdateCho
 pub use crate::plugin_prompts::{InstallChoice, InstallOffer};
 use crate::plugin_repo::{self, Fetched};
 pub use crate::plugin_repo::{RepoFetch, check_downloaded};
+use crate::plugin_status::StatusEntry;
 use crate::state::{ModelPick, ModelPicked, OtherModes};
 use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
+use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
 use planora_plugin_host::rights::{Answer, Rights, Source};
+use planora_plugin_host::runtime::CommandContext;
 use planora_plugin_host::runtime::{
     DialogEvent, HttpResponse, Level, PickKind, Picked, RequestResult,
 };
@@ -128,21 +131,40 @@ pub type NetJob = (String, u64, u64, Job<Result<(u16, Vec<u8>), String>>);
 /// Die Plug-ins des Programms und was sie gerade vom Programm wollen.
 pub struct Plugins {
     pub host: PluginHost,
+    /// Gemerkte Symbole für den Umschalter der Arbeitsbereiche (kein Suchen je Bild).
+    pub icons: crate::plugin_icons::IconCache,
     /// Wartende Rechte-Nachfragen; gezeigt wird nur die vorderste.
     pub prompts: VecDeque<PromptRequest>,
     /// Offene Dialoge der Plug-ins (öffnen, ersetzen, schließen; gezeichnet in [`Plugins::frame`]).
     pub dialogs: Vec<OpenPluginDialog>,
+    /// Der offene Einstellungsdialog eines Plug-ins (aus dem Fenster „Zusatzmodule“; gezeichnet
+    /// in [`show`], siehe [`crate::plugin_settings`]).
+    pub settings: Option<crate::plugin_settings::SettingsDialog>,
     /// Parameter des aktiven Dokuments für die Formeln der Dialoge (legt [`show`] in jedem Bild
     /// mit offenem Dialog bereit).
     pub dialog_scope: planora_feature::ParamScope,
     /// Im aktiven Tab ist eine Skizze offen: „Im Modell wählen“ ist dann gesperrt.
     pub sketch_open: bool,
+    /// Der Plug-in-Dialog (Plug-in, Dialog-Id) im Hauptfenster, in den der Nutzer zuletzt geklickt
+    /// hat: ihm gehören Kopieren, Ausschneiden und Einfügen, solange kein Textfeld und keine
+    /// Plug-in-Fläche die Tastatur hat (von `show_dialogs` je Bild nachgeführt).
+    pub dialog_focus: Option<(String, String)>,
+    /// Texte, die Plug-ins in die Zwischenablage des Systems schreiben wollen (`ctx.copy_text` in
+    /// [`Plugins::frame`]).
+    clipboard_out: Vec<String>,
     pub net_jobs: Vec<NetJob>,
     pub banners: Vec<FailureBanner>,
     /// Der Netzweg (Vorgabe [`default_fetch`]).
     pub fetch: NetFetch,
     /// Meldungen für die Statuszeile, noch nicht an einen Tab gegeben ([`show`]).
     messages: Vec<(Level, String)>,
+    /// Verlauf, Statusmeldungen und Fortschrittsbalken aller Plug-ins (Statuszeile).
+    pub status: crate::plugin_status::StatusLog,
+    /// Die jüngste Meldung des letzten [`Plugins::update`] kam aus `ui.status`: [`show`] nimmt
+    /// dann die ältere `ui.message` aus der Statuszeile (die jüngste gewinnt).
+    status_newest: bool,
+    /// Zeit der Oberfläche im laufenden Bild (Sekunden; Zeitpunkt neuer Meldungen).
+    now: f64,
     /// Die neueste Generation je Plug-in aus seinen Ereignissen: ältere Nachfragen und Aufträge
     /// gehören zu einer beendeten Instanz.
     generations: BTreeMap<String, u64>,
@@ -214,6 +236,7 @@ pub fn states_from_config(config: &Config) -> BTreeMap<String, PluginState> {
                     author: c.author.clone(),
                     net_hosts: c.net_hosts.clone(),
                     source: c.source.clone(),
+                    settings: c.settings.clone(),
                 },
             )
         })
@@ -251,7 +274,8 @@ fn load_folders(config: &Config, files: &FilesShared) {
     }
 }
 
-/// Schreibt den Zustand des Hosts nach `config.plugins` (Plug-ins mit Vorgabewerten fallen weg),
+/// Schreibt den Zustand des Hosts nach `config.plugins` (Plug-ins mit Vorgabewerten fallen weg;
+/// die Einstellungen, auch ausgeschalteter Plug-ins, bleiben),
 /// mit dem freigegebenen Ordner, solange `fs-folder` erlaubt ist; ein gespeicherter Ordner ohne
 /// Erlaubnis fällt auch aus `files` weg.
 pub fn write_states(host: &PluginHost, files: &FilesShared, config: &mut Config) {
@@ -278,6 +302,7 @@ pub fn write_states(host: &PluginHost, files: &FilesShared, config: &mut Config)
                     source: s.source,
                     folder: grant.as_ref().map(|g| g.root.clone()),
                     folder_write: grant.is_some_and(|g| g.write),
+                    settings: s.settings,
                 },
             )
         })
@@ -313,13 +338,17 @@ pub fn entry_name(e: &PluginEntry) -> String {
         .map_or_else(|| e.id.clone(), |a| e.found[a].manifest.name.clone())
 }
 
+/// Ein Befehl im Menü „Zusatzmodule“: (Befehl, Beschriftung, angemeldeter Arbeitsbereich).
+type AddinCommand = (String, String, Option<String>);
+
 impl Plugins {
     /// Plug-ins aus den Fundorten `places`; startet alle eingeschalteten im Hintergrund (mit der
     /// Sprache des Programms und dem Stand aus `config.plugins`).
     pub fn new(places: Places, config: &Config) -> Plugins {
         let catalog_dir = places.cache.join("katalog");
         let mut host = PluginHost::new(places);
-        host.set_language(planora_i18n::current().id());
+        // Umgebung vor dem Start: `host-info` stimmt ab dem ersten `init`.
+        host.set_environment(environment(config.dark()));
         let states = states_from_config(config);
         host.start_all(&states);
         // Ohne Pfade (siehe `diag`): fehlt im Protokoll ein Plug-in, steht hier, was der Start sah.
@@ -356,14 +385,21 @@ impl Plugins {
     fn with_host(host: PluginHost) -> Plugins {
         let mut plugins = Plugins {
             host,
+            icons: Default::default(),
             prompts: VecDeque::new(),
+            settings: None,
             dialogs: Vec::new(),
             dialog_scope: planora_feature::ParamScope::default(),
             sketch_open: false,
+            dialog_focus: None,
+            clipboard_out: Vec::new(),
             net_jobs: Vec::new(),
             banners: Vec::new(),
             fetch: default_fetch,
             messages: Vec::new(),
+            status: Default::default(),
+            status_newest: false,
+            now: 0.0,
             generations: BTreeMap::new(),
             install: None,
             reading: None,
@@ -417,6 +453,15 @@ impl Plugins {
         self.entry(id).map_or_else(|| id.to_string(), entry_name)
     }
 
+    /// Läuft `id` und kennt die Zwischenablage (`on-copy`, `on-cut`, `on-paste`, ab Vertrag 0.4)?
+    pub fn has_clipboard(&self, id: &str) -> bool {
+        self.entry(id).is_some_and(|e| {
+            e.state == EntryState::Running
+                && e.active
+                    .is_some_and(|a| !matches!(e.found[a].manifest.api.as_str(), "0.2" | "0.3"))
+        })
+    }
+
     fn entry(&self, id: &str) -> Option<&PluginEntry> {
         self.host.entries().iter().find(|e| e.id == id)
     }
@@ -449,9 +494,39 @@ impl Plugins {
                 text,
             } => {
                 let name = self.plugin_name(&plugin);
-                self.messages
-                    .push((level, tr!("plugin-message", plugin = name, text = text)));
+                let text = tr!("plugin-message", plugin = name, text = text);
+                // Angezeigt über `state.message` ([`show`]), dazu in den Verlauf.
+                self.status.push_message(StatusEntry {
+                    plugin,
+                    level: crate::plugin_status::level_of(level),
+                    text: text.clone(),
+                    at: self.now,
+                    expires_s: 0,
+                    button: None,
+                });
+                self.status_newest = false;
+                self.messages.push((level, text));
             }
+            HostEvent::Status { plugin, status } => {
+                let name = self.plugin_name(&plugin);
+                self.status.push(StatusEntry {
+                    text: tr!("plugin-message", plugin = name, text = status.text),
+                    plugin,
+                    level: status.level,
+                    at: self.now,
+                    expires_s: status.expires_s,
+                    button: status.button,
+                });
+                self.status_newest = true;
+            }
+            HostEvent::Progress {
+                plugin,
+                key,
+                label,
+                fraction,
+            } => self.status.progress(&plugin, &key, label, fraction),
+            HostEvent::ProgressDone { plugin, key } => self.status.progress_done(&plugin, &key),
+            HostEvent::ClipboardWrite { text, .. } => self.clipboard_out.push(text),
             HostEvent::Log {
                 plugin,
                 level,
@@ -562,6 +637,8 @@ impl Plugins {
                 .retain(|r| r.plugin != plugin || r.generation >= generation);
             // Griffe und ein Ordner „Nur diesmal“ gehörten der alten Instanz.
             self.document.files.forget_instance(plugin);
+            // Die Antworten der alten Instanz auf `tooltip` gelten nicht mehr.
+            self.document.canvas.forget_plugin_tooltips(plugin);
         }
     }
 
@@ -573,9 +650,12 @@ impl Plugins {
         self.net_jobs.retain(|(p, ..)| p != plugin);
         self.file_requests.retain(|r| r.plugin != plugin);
         self.document.files.forget_instance(plugin);
+        self.document.canvas.forget_plugin_tooltips(plugin);
+        self.status.plugin_stopped(plugin);
     }
 
-    /// Nachfragen und Dialoge gelten nur für laufende Plug-ins, Aufträge ebenso.
+    /// Nachfragen und Dialoge gelten nur für laufende Plug-ins, Aufträge ebenso; Balken und
+    /// Knöpfe im Verlauf auch.
     fn prune(&mut self) {
         let running: Vec<String> = self
             .host
@@ -589,6 +669,11 @@ impl Plugins {
         self.dialogs.retain(|d| alive(&d.plugin));
         self.net_jobs.retain(|(p, ..)| alive(p));
         self.file_requests.retain(|r| alive(&r.plugin));
+        for id in self.status.plugins() {
+            if !alive(&id) {
+                self.status.plugin_stopped(&id);
+            }
+        }
     }
 
     /// Fertige Netz-Aufträge an den Host (eine Antwort mit jedem Statuscode ist `Http`).
@@ -1259,7 +1344,107 @@ impl Plugins {
             // übrigen Dialoge weg.
             self.host.dialog_event(&plugin, &id, ev);
         }
+        // Abgedockte Dialoge haben ihre Ereignisse im eigenen Fenster genommen.
+        let detached: Vec<(String, String, Vec<egui::Event>)> = self
+            .dialogs
+            .iter_mut()
+            .filter(|d| !d.clip_events.is_empty())
+            .map(|d| {
+                (
+                    d.plugin.clone(),
+                    d.spec.id.clone(),
+                    std::mem::take(&mut d.clip_events),
+                )
+            })
+            .collect();
+        let sent = !detached.is_empty();
+        for (plugin, id, list) in detached {
+            for e in list {
+                self.send_clip(&plugin, &id, e);
+            }
+        }
+        self.dialog_clipboard(ctx) || acted || sent
+    }
+
+    /// Der Plug-in-Dialog im Hauptfenster, in den der Nutzer zuletzt geklickt hat (ohne dass seither
+    /// außerhalb geklickt wurde), hat den Fokus für die Zwischenablage, solange kein Textfeld und
+    /// keine Plug-in-Fläche die Tastatur hat; ihm gehören dann `Copy`, `Cut` und `Paste(text)` des
+    /// Fensters (`on-copy`, `on-cut`, `on-paste`). Ein Klick auf die 3D-Ansicht, den Baum oder ein
+    /// Feld nimmt ihm den Fokus. Felder im Dialog behalten ihr eigenes Kopieren und Einfügen;
+    /// abgedockte Dialoge nehmen die Ereignisse ihres Fensters selbst
+    /// ([`plugin_dialog::OpenPluginDialog::clip_events`]). `true`, wenn etwas gemeldet wurde.
+    fn dialog_clipboard(&mut self, ctx: &egui::Context) -> bool {
+        // Wo der Nutzer zuletzt hineingedrückt hat.
+        let presses: Vec<egui::Pos2> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::PointerButton {
+                        pos, pressed: true, ..
+                    } => Some(*pos),
+                    _ => None,
+                })
+                .collect()
+        });
+        for pos in presses {
+            let layer = ctx.layer_id_at(pos);
+            self.dialog_focus = self
+                .dialogs
+                .iter()
+                .find(|d| {
+                    let id = d.window_id();
+                    layer == Some(egui::LayerId::new(egui::Order::Foreground, id))
+                        && !crate::dialog::shown_detached(ctx, id)
+                })
+                .map(|d| (d.plugin.clone(), d.spec.id.clone()));
+        }
+        // Ein geschlossener Dialog hat keinen Fokus mehr.
+        if let Some((plugin, id)) = &self.dialog_focus
+            && !self
+                .dialogs
+                .iter()
+                .any(|d| &d.plugin == plugin && &d.spec.id == id)
+        {
+            self.dialog_focus = None;
+        }
+        let typing = crate::viewport::typing(ctx);
+        let focus = if typing || crate::keymap::clipboard_keys::canvas_focus(ctx) {
+            None
+        } else {
+            self.dialog_focus.clone()
+        };
+        crate::keymap::clipboard_keys::set_dialog_focus(ctx, focus.is_some());
+        let Some((plugin, id)) = focus else {
+            return false;
+        };
+        // Die Ereignisse des Fensters; was dem Dialog gehört, geht aus der Eingabe, damit es
+        // niemand ein zweites Mal liest.
+        let taken: Vec<egui::Event> = ctx.input_mut(|i| {
+            let (mine, rest) = std::mem::take(&mut i.events).into_iter().partition(|e| {
+                matches!(
+                    e,
+                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+                )
+            });
+            i.events = rest;
+            mine
+        });
+        let acted = !taken.is_empty();
+        for e in taken {
+            self.send_clip(&plugin, &id, e);
+        }
         acted
+    }
+
+    /// Schickt ein Ereignis der Zwischenablage an den Dialog `id` von `plugin`.
+    fn send_clip(&mut self, plugin: &str, id: &str, e: egui::Event) {
+        let target = || planora_plugin_host::runtime::ClipTarget::Dialog(id.to_string());
+        match e {
+            egui::Event::Copy => self.host.copy(plugin, target()),
+            egui::Event::Cut => self.host.cut(plugin, target()),
+            egui::Event::Paste(text) => self.host.paste(plugin, target(), &text),
+            _ => {}
+        }
     }
 
     /// Was gerade ein Dialog im Modell wählt (Skizze oder Profil).
@@ -1300,7 +1485,14 @@ impl Plugins {
         places: &mut crate::places::Places,
     ) -> bool {
         self.channel = channel_of(config);
+        self.now = ctx.input(|i| i.time);
         let mut changed = self.update(config) | std::mem::take(&mut self.config_dirty);
+        // Was Plug-ins nach einem Befehl, Ereignis, Kopieren oder Ausschneiden in die
+        // Zwischenablage geschrieben haben (der jüngste Text gilt).
+        if let Some(text) = self.clipboard_out.pop() {
+            ctx.copy_text(text);
+        }
+        self.clipboard_out.clear();
         let mut acted = changed || !self.messages.is_empty();
         let was_reading = self.is_reading();
         self.poll_reading();
@@ -1421,7 +1613,17 @@ impl Plugins {
     /// dann die Befehle aller laufenden Plug-ins nach Plug-in-Name; ein Plug-in mit
     /// mehr als einem Befehl bekommt ein Untermenü. Ein gewählter Befehl läuft sofort.
     /// `manage`: „Verwalten …“ ist wählbar (nicht bei offener Rückfrage, wie „Einstellungen“).
-    pub fn addins_menu(&mut self, ui: &mut egui::Ui, manage: bool) -> MenuRequest {
+    ///
+    /// Der Aufruf selbst gehört dem Aufrufer (`plugin_document::run_command_in`: ein Befehl, ein
+    /// Rückgängig-Schritt): geliefert wird die Wahl als (Plug-in, Befehl, angemeldeter
+    /// Arbeitsbereich des Befehls). `locked` ist der Grund einer Sperre des Dokuments (wie bei den
+    /// Befehlen an den anderen Plätzen: die Einträge sind dann gedämpft).
+    pub fn addins_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        manage: bool,
+        locked: Option<&str>,
+    ) -> (MenuRequest, Option<(String, String, Option<String>)>) {
         let mut request = MenuRequest::None;
         let addins = egui::Button::new(tr!("menu-file-addins-manage"));
         if theme::entry(ui, manage, addins)
@@ -1432,38 +1634,67 @@ impl Plugins {
             ui.close();
         }
         // (Name, Plug-in) → (Befehl, Beschriftung).
-        let mut groups: BTreeMap<(String, String), Vec<(String, String)>> = BTreeMap::new();
-        for c in self.host.commands() {
+        let mut groups: BTreeMap<(String, String), Vec<AddinCommand>> = BTreeMap::new();
+        // Nur Befehle, die an `menu.addins` stehen; die anderen Plätze haben ihre eigenen Menüs.
+        for c in self
+            .host
+            .commands()
+            .into_iter()
+            .filter(|c| c.places.contains(&CommandPlace::MenuAddins))
+        {
             groups
                 .entry((self.plugin_name(&c.plugin), c.plugin))
                 .or_default()
-                .push((c.command, c.label));
+                .push((c.command, c.label, c.workspace));
         }
         if !groups.is_empty() {
             ui.separator();
         }
         let mut run = None;
         for ((name, plugin), commands) in &groups {
-            let mut entry = |ui: &mut egui::Ui, (command, label): &(String, String)| {
-                if theme::entry(ui, true, egui::Button::new(label)).clicked() {
-                    run = Some((plugin.clone(), command.clone()));
+            let mut entry = |ui: &mut egui::Ui, (command, label, workspace): &AddinCommand| {
+                let r = theme::entry(ui, locked.is_none(), egui::Button::new(label));
+                let r = match locked {
+                    Some(why) => r.on_disabled_hover_text(why),
+                    None => r,
+                };
+                if r.clicked() {
+                    run = Some((plugin.clone(), command.clone(), workspace.clone()));
                     ui.close();
                 }
             };
             if let [only] = commands.as_slice() {
                 entry(ui, only);
             } else {
-                crate::icons::submenu(ui, name.clone(), |ui| {
-                    for c in commands {
-                        entry(ui, c);
-                    }
+                let r = ui.add_enabled_ui(locked.is_none(), |ui| {
+                    crate::icons::submenu(ui, name.clone(), |ui| {
+                        for c in commands {
+                            entry(ui, c);
+                        }
+                    });
                 });
+                if let Some(why) = locked {
+                    r.response.on_disabled_hover_text(why);
+                }
             }
         }
-        if let Some((plugin, command)) = run {
-            self.host.run_command(&plugin, &command);
-        }
-        request
+        (request, run)
+    }
+}
+
+/// Die Umgebung für Plug-ins (`host-info`, `on-environment`): Design (`dark`), Längeneinheit und
+/// Sprache samt Dezimalzeichen des Programms.
+pub fn environment(dark: bool) -> planora_plugin_host::runtime::Environment {
+    use planora_plugin_host::runtime::{Environment, LengthUnit, Theme};
+    let lang = planora_i18n::current();
+    Environment {
+        theme: if dark { Theme::Dark } else { Theme::Light },
+        unit: match planora_i18n::current_unit() {
+            planora_i18n::DisplayUnit::Millimeter => LengthUnit::Mm,
+            planora_i18n::DisplayUnit::Zoll => LengthUnit::Inch,
+        },
+        decimal: lang.decimal().to_string(),
+        language: lang.id().to_string(),
     }
 }
 
@@ -1471,6 +1702,12 @@ impl Plugins {
 /// aktiven Tabs (der Arbeitsbereich hat immer einen), geänderter Zustand wird gleich gespeichert
 /// ([`Workspace::try_persist_config`]; misslingt das, später mit dem nächsten Schreiben).
 pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
+    // Umgebung (Design, Einheit, Sprache) höchstens einmal je Bild melden; die Tooltips und die
+    // Baumknoten der Plug-ins können danach anders lauten.
+    if ws.plugins.host.deliver_environment() {
+        ws.plugins.document.canvas.clear_tooltips();
+        ws.plugins.document.tree.invalidate_all();
+    }
     // Dokument-Dienste: vorher den aktiven Tab bereitlegen und Ereignisse zustellen, danach die
     // übernommenen `commit`s als Schritte anlegen (crate::plugin_document).
     crate::plugin_document::sync(ws);
@@ -1486,14 +1723,34 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         ws.try_persist_config();
     }
     model_pick_after(ws);
+    crate::plugin_settings::show(ctx, ws);
     crate::plugin_document::sync(ws);
     // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
     crate::plugin_model::watch(ws);
     sync_keys(ws);
+    // Die Anzeige zeigt die jüngste Meldung: `ui.message` über `state.message`, kam danach
+    // noch eine aus `ui.status`, zeigt die Statuszeile diese (crate::plugin_status).
     if let Some((level, last)) = ws.plugins.take_messages().pop() {
         let state = &mut ws.active_tab_mut().state;
         state.plugin_message = Some((last.clone(), level));
         state.message = Some(last);
+    }
+    // Eine Meldung eines Plug-ins und ein reiner Hinweis weichen; eine Meldung des Programms
+    // bleibt stehen (sie geht jeder Plug-in-Meldung vor).
+    if std::mem::take(&mut ws.plugins.status_newest) {
+        let state = &mut ws.active_tab_mut().state;
+        let from_plugin = matches!(
+            (&state.message, &state.plugin_message),
+            (Some(m), Some((t, _))) if m == t
+        );
+        if from_plugin {
+            state.plugin_message = None;
+            state.message = None;
+        }
+        // Ein reiner Hinweis des Programms (`info`, etwa „Rückgängig: …“) weicht der jüngeren
+        // Meldung ebenso (Handtest F4); Wahlmodus, Skizze und Fehler gehen weiter vor.
+        state.info = None;
+        state.info_outlives_step = false;
     }
 }
 
@@ -1626,6 +1883,8 @@ pub fn sync_keys(ws: &mut Workspace) {
         .host
         .commands()
         .into_iter()
+        // Ein Befehl am Platz `hidden` steht auch nicht in der Tastenbelegung.
+        .filter(|c| !c.places.contains(&CommandPlace::Hidden))
         .map(|c| {
             let scope = c.workspace.map(|w| format!("{}/{w}", c.plugin));
             (c.full_id, c.shortcut, scope)
@@ -1645,7 +1904,11 @@ pub fn run_keys(ws: &mut Workspace, ids: &[String]) {
     let cmds = ws.plugins.host.commands();
     for id in ids {
         if let Some(c) = cmds.iter().find(|c| c.full_id == *id) {
-            crate::plugin_document::run_command(ws, &c.plugin, &c.command);
+            let ctx = CommandContext {
+                workspace: c.workspace.clone(),
+                target: None,
+            };
+            crate::plugin_document::run_command_in(ws, &c.plugin, &c.command, ctx);
         }
     }
 }

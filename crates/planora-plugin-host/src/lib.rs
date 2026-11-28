@@ -15,7 +15,9 @@
 
 mod bindings;
 pub mod canvas;
+pub mod command_places;
 mod compat;
+mod compat_0_3;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
@@ -24,21 +26,24 @@ mod raw;
 pub mod rights;
 pub mod runtime;
 pub mod services;
+pub mod settings;
 pub mod texts;
 
 pub use services::HostServices;
 
 use canvas::{CanvasCall, CanvasMode, CanvasStats};
+use command_places::{CommandPlace, resolve_places};
 use manifest::{Manifest, Right};
 use places::{Found, Places};
 use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
-    CallKind, CanvasEvent, Command, Dialog, DialogEvent, DocumentEvent, Engine, FieldKind,
-    FileFilter, FileMode, HostCalls, HostInfo, Instance, Level, PluginError, Profile, Registration,
-    RequestResult, Section, SketchInfo, TreeEvent, TreeNode, Workspace,
+    CallKind, CanvasEvent, ClipTarget, Command, CommandContext, Dialog, DialogEvent, DocumentEvent,
+    Engine, FieldKind, FieldValue, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level,
+    PluginError, Profile, Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent,
+    TreeNode, Workspace,
 };
-use services::{check_rel_path, check_size, check_tree, unavailable};
+use services::{check_rel_path, check_size, check_tree, clip_tooltips, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -67,6 +72,18 @@ pub(crate) const MAX_DIALOG_STRING: usize = 1 << 10;
 pub(crate) const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
 pub(crate) const MAX_COMMAND_STRING: usize = 256;
+/// Höchstzahl der Einträge eines Kontextmenüs der Zeichenfläche (Vertrag 0.4, `context-menu`).
+pub const MAX_MENU_ITEMS: usize = 64;
+/// Höchste Tiefe eines Kontextmenüs: Ebenen `0..MAX_MENU_DEPTH` (Menü, Untermenü, Untermenü).
+pub const MAX_MENU_DEPTH: u8 = 3;
+/// Längster Tooltip eines Elements der Zeichenfläche (Bytes; Vertrag 0.4, `tooltip`); länger wird
+/// gekürzt.
+pub const MAX_TOOLTIP: usize = 1 << 10;
+/// Höchstens so viele Bytes darf `clipboard.write-text` schreiben (1 MiB); mehr wird vor dem
+/// Kopieren abgewiesen.
+pub const MAX_CLIPBOARD: usize = 1 << 20;
+/// Höchstzahl der Plätze eines Befehls (Vertrag 0.4, `command.places`).
+pub(crate) const MAX_PLACES: usize = 8;
 /// Höchstzahl der Arbeitsbereiche eines Plug-ins (Vertrag 0.3; geprüft in `check_registration`).
 pub(crate) const MAX_WORKSPACES: usize = 8;
 /// Höchstzahl der Gruppen in der Werkzeugleiste eines Arbeitsbereichs.
@@ -137,6 +154,16 @@ fn event_size(e: &HostEvent) -> usize {
                     })
                     .sum::<usize>()
         }
+        HostEvent::Status { status, .. } => {
+            status.text.len()
+                + status
+                    .button
+                    .as_ref()
+                    .map_or(0, |(label, command)| label.len() + command.len())
+        }
+        HostEvent::Progress { key, label, .. } => key.len() + label.len(),
+        HostEvent::ProgressDone { key, .. } => key.len(),
+        HostEvent::ClipboardWrite { text, .. } => text.len(),
         HostEvent::CloseDialog { id, .. } => id.len(),
         HostEvent::Net { url, .. } => url.len(),
         HostEvent::Failed { reason, .. } => reason.len(),
@@ -328,6 +355,22 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
         )));
     }
     let too_long = |s: &String| s.len() > MAX_COMMAND_STRING;
+    if r.commands
+        .iter()
+        .any(|c| c.places.len() > MAX_PLACES || c.places.iter().any(too_long))
+    {
+        return Err(PluginError::Load(tr!(
+            "plugin-too-many-places",
+            max = MAX_PLACES.to_string()
+        )));
+    }
+    // `hidden` steht für sich allein: sonst widerspräche er den anderen Plätzen.
+    if r.commands
+        .iter()
+        .any(|c| c.places.iter().any(|p| p == "hidden") && c.places.iter().any(|p| p != "hidden"))
+    {
+        return Err(PluginError::Load(tr!("plugin-hidden-place-mixed")));
+    }
     let commands_long = r.commands.iter().any(|c| {
         [
             Some(&c.id),
@@ -413,7 +456,75 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
             ));
         }
     }
+    if let Some(d) = &r.settings {
+        check_dialog(d)
+            .and_then(|()| settings::check_settings_dialog(d))
+            .map_err(PluginError::Load)?;
+    }
     Ok(())
+}
+
+/// Prüft ein Kontextmenü (`context-menu`): kürzt auf höchstens [`MAX_MENU_ITEMS`] Einträge und
+/// entfernt Einträge mit `level` ab [`MAX_MENU_DEPTH`] oder über dem des vorherigen plus 1 (ein
+/// tieferer Eintrag gehört nur unter ein Untermenü), Befehle, die `known` nicht kennt, leere
+/// Untermenüs und doppelte, führende und abschließende Trennlinien. Das Ergebnis und ob etwas
+/// entfallen ist.
+pub fn check_menu(
+    items: Vec<runtime::MenuItem>,
+    known: &dyn Fn(&str) -> bool,
+) -> (Vec<runtime::MenuItem>, bool) {
+    use runtime::MenuKind;
+    let total = items.len();
+    let mut out: Vec<runtime::MenuItem> = Vec::new();
+    for item in items.into_iter().take(MAX_MENU_ITEMS) {
+        if item.level >= MAX_MENU_DEPTH {
+            continue;
+        }
+        match &item.kind {
+            MenuKind::Command(c) if !known(c) => continue,
+            MenuKind::Submenu(k) if k.len() > MAX_COMMAND_STRING => continue,
+            _ => {}
+        }
+        // Die Ebene darf nur unter einem Untermenü um eins steigen.
+        let ok = match out.last() {
+            None => item.level == 0,
+            Some(prev) if matches!(prev.kind, MenuKind::Submenu(_)) => item.level <= prev.level + 1,
+            Some(prev) => item.level <= prev.level,
+        };
+        if ok {
+            out.push(item);
+        }
+    }
+    // Leere Untermenüs und überzählige Trennlinien, bis nichts mehr wegfällt (das Entfernen
+    // einer Trennlinie kann ein Untermenü leeren und umgekehrt).
+    loop {
+        let before = out.len();
+        let mut next: Vec<runtime::MenuItem> = Vec::with_capacity(out.len());
+        for (i, item) in out.iter().enumerate() {
+            let after = out.get(i + 1).map(|n| n.level);
+            let keep = match &item.kind {
+                MenuKind::Command(_) => true,
+                MenuKind::Submenu(_) => after.is_some_and(|l| l > item.level),
+                MenuKind::Separator => {
+                    let first_in_menu = next.last().is_none_or(|p| p.level < item.level);
+                    let doubled = next
+                        .last()
+                        .is_some_and(|p| p.level == item.level && p.kind == MenuKind::Separator);
+                    let last_in_menu = after.is_none_or(|l| l < item.level);
+                    !(first_in_menu || doubled || last_in_menu)
+                }
+            };
+            if keep {
+                next.push(item.clone());
+            }
+        }
+        out = next;
+        if out.len() == before {
+            break;
+        }
+    }
+    let cut = out.len() != total;
+    (out, cut)
 }
 
 /// Der zu speichernde Zustand eines Plug-ins: eingeschaltet oder nicht und die dauerhaft
@@ -435,6 +546,9 @@ pub struct PluginState {
     /// Herkunft beim Speichern ([`Source::to_config`]); `None`: unbekannt (Rechte werden neu
     /// gefragt).
     pub source: Option<String>,
+    /// Die Einstellungen des Plug-ins (Feld-Kennung → Wert als Text, siehe [`settings`]); auch
+    /// Kennungen, die sein Dialog nicht kennt.
+    pub settings: BTreeMap<String, String>,
 }
 
 impl Default for PluginState {
@@ -445,6 +559,7 @@ impl Default for PluginState {
             author: None,
             net_hosts: Vec::new(),
             source: None,
+            settings: BTreeMap::new(),
         }
     }
 }
@@ -494,6 +609,10 @@ pub struct PluginCommand {
     pub shortcut: Option<String>,
     /// Der Arbeitsbereich, in dem der Befehl steht (`None`: im Menü des Plug-ins).
     pub workspace: Option<String>,
+    /// Die Plätze, an denen der Befehl steht (nie leer; ohne Angabe `[MenuAddins]`).
+    pub places: Vec<CommandPlace>,
+    /// Der Symbolschlüssel, wie angemeldet (ungeprüft).
+    pub icon: Option<String>,
 }
 
 /// Ein Arbeitsbereich eines laufenden Plug-ins (Vertrag 0.3).
@@ -533,6 +652,21 @@ pub enum HostEvent {
         level: Level,
         text: String,
     },
+    /// Eine Meldung für die Statuszeile (`ui.status`, Vertrag 0.4).
+    Status { plugin: String, status: StatusText },
+    /// Einen Fortschrittsbalken zeigen oder erneuern (`ui.progress`, Vertrag 0.4); `fraction` in
+    /// [0, 1], `None`: unbestimmt.
+    Progress {
+        plugin: String,
+        key: String,
+        label: String,
+        fraction: Option<f32>,
+    },
+    /// Der Balken `key` ist fertig (`ui.progress-done`).
+    ProgressDone { plugin: String, key: String },
+    /// Text in die Zwischenablage des Systems schreiben (`clipboard.write-text`, Vertrag 0.4);
+    /// nur aus einem Aufruf, den der Nutzer ausgelöst hat.
+    ClipboardWrite { plugin: String, text: String },
     /// Ein Protokolleintrag des Plug-ins (`log.write`, stdout/stderr) fürs Programm-Protokoll.
     Log {
         plugin: String,
@@ -611,6 +745,9 @@ struct Mailbox {
     /// Der laufende Aufruf darf nur lesen (`tree`, `section-upgrade`, `on-document`, `on-model`,
     /// `on-tree(select)`): kein `document.begin/set/remove/commit`, kein `files.write`/`folder.write`.
     read_only: bool,
+    /// Der laufende Aufruf kommt vom Nutzer (Befehl, Ereignis der Fläche oder eines Dialogs,
+    /// Einfügen, Kopieren, Ausschneiden): nur dann darf `clipboard.write-text` schreiben.
+    user_call: bool,
     /// Rechte, für die „Nur diesmal“ gewählt wurde: gelten für die synchronen Dienste
     /// (`folder.*`, `model.*`) bis zum Ende dieser Instanz, werden nie gespeichert.
     once: BTreeSet<Right>,
@@ -619,6 +756,8 @@ struct Mailbox {
     revoked: BTreeSet<Right>,
     /// Die angemeldeten Arbeitsbereiche (nach `init` gesetzt; Prüfung der Canvas-Aufrufe).
     workspaces: BTreeSet<String>,
+    /// Die Einstellungen des Plug-ins (für `settings.get`; nach „OK“ im Dialog erneuert).
+    settings: BTreeMap<String, String>,
 }
 
 /// Darf ein Aufruf das Dokument und Dateien ändern?
@@ -675,9 +814,11 @@ impl Mailbox {
             file_open: None,
             handles: std::collections::VecDeque::new(),
             read_only: false,
+            user_call: false,
             once: BTreeSet::new(),
             revoked: BTreeSet::new(),
             workspaces: BTreeSet::new(),
+            settings: BTreeMap::new(),
         }
     }
 
@@ -912,6 +1053,58 @@ impl HostCalls for Recorder {
             level,
             text: clip(text),
         });
+    }
+
+    fn status(&mut self, status: StatusText) {
+        let mut mb = lock(&self.0);
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::Status { plugin, status });
+    }
+
+    fn progress(&mut self, key: &str, label: &str, fraction: Option<f32>) {
+        let mut mb = lock(&self.0);
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::Progress {
+            plugin,
+            key: key.to_string(),
+            label: label.to_string(),
+            fraction,
+        });
+    }
+
+    fn progress_done(&mut self, key: &str) {
+        let mut mb = lock(&self.0);
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::ProgressDone {
+            plugin,
+            key: key.to_string(),
+        });
+    }
+
+    fn settings_get(&self, key: &str) -> Option<String> {
+        lock(&self.0).settings.get(key).cloned()
+    }
+
+    fn clipboard_write(&mut self, text: &str) -> Result<(), String> {
+        let mut mb = lock(&self.0);
+        if !mb.user_call {
+            return Err(tr!("plugin-clipboard-not-allowed"));
+        }
+        if text.len() > MAX_CLIPBOARD {
+            return Err(tr!("plugin-clipboard-too-large"));
+        }
+        let plugin = mb.plugin.clone();
+        let e = HostEvent::ClipboardWrite {
+            plugin,
+            text: text.to_string(),
+        };
+        // Wie bei einem Dialog: passt der Text nicht mehr ins Postfach, ist das ein Fehler für das
+        // Plug-in (statt dass das Schreiben still verloren geht).
+        if mb.events_full() || !mb.fits(event_size(&e)) {
+            return Err(queue_full());
+        }
+        mb.event(e);
+        Ok(())
     }
 
     fn open_dialog(&mut self, d: Dialog) -> Result<(), String> {
@@ -1219,6 +1412,16 @@ struct Slot {
     overloaded: u8,
     /// Die Dauern von `on-canvas` der laufenden Instanz (Hinweis „langsames Plug-in“).
     canvas: CanvasStats,
+    /// Der Hinweis „Kontextmenü gekürzt“ stand für die laufende Instanz schon im Protokoll.
+    menu_cut_logged: bool,
+    /// Der Einstellungsdialog der laufenden Instanz (`registration.settings`).
+    settings_dialog: Option<Dialog>,
+    /// Die Einstellungen des Plug-ins (aus der Konfiguration, nach „OK“ im Dialog erneuert);
+    /// bleiben über Neustarts und Ausschalten erhalten.
+    settings: BTreeMap<String, String>,
+    /// Die Umgebung ([`PluginHost::env_generation`]), die die laufende (oder ladende) Instanz
+    /// kennt: mit `host-info` beim Start oder durch `on-environment`.
+    env_seen: u64,
 }
 
 impl Slot {
@@ -1296,7 +1499,12 @@ pub struct PluginHost {
     base: BTreeMap<String, PluginState>,
     outbox: Vec<HostEvent>,
     next_generation: u64,
-    language: String,
+    /// Design, Einheit, Dezimalzeichen und Sprache für `host-info` und `on-environment`.
+    environment: runtime::Environment,
+    /// Die Umgebung hat sich seit der letzten Zustellung geändert.
+    environment_changed: bool,
+    /// Wächst mit jeder Änderung der Umgebung; Instanzen merken sich den Stand ([`Slot::env_seen`]).
+    env_generation: u64,
     tx: Sender<Loaded>,
     rx: Receiver<Loaded>,
     /// Die Dienste des Programms ([`set_services`](Self::set_services)).
@@ -1318,7 +1526,14 @@ impl PluginHost {
             base: BTreeMap::new(),
             outbox: Vec::new(),
             next_generation: 1,
-            language: "en".to_string(),
+            environment: runtime::Environment {
+                theme: runtime::Theme::Light,
+                unit: runtime::LengthUnit::Mm,
+                decimal: ".".to_string(),
+                language: "en".to_string(),
+            },
+            environment_changed: false,
+            env_generation: 0,
             tx,
             rx,
             services: None,
@@ -1396,9 +1611,48 @@ impl PluginHost {
         &self.entries
     }
 
-    /// Die Sprache für Beschriftungen und `host-info` (gilt für später gestartete Instanzen).
+    /// Setzt nur die Sprache der gemerkten Umgebung, ohne `on-environment` auszulösen (Start des
+    /// Programms und Tests). Im laufenden Betrieb gilt [`set_environment`](Self::set_environment):
+    /// nur das erreicht auch laufende Plug-ins.
     pub fn set_language(&mut self, language: &str) {
-        self.language = language.to_string();
+        self.environment.language = language.to_string();
+    }
+
+    /// Merkt Design, Längeneinheit, Dezimalzeichen und Sprache: für `host-info` später gestarteter
+    /// Instanzen und für [`deliver_environment`](Self::deliver_environment). Die Sprache gilt auch
+    /// für die Beschriftungen und, nach der Zustellung, für `i18n`/`ui.status` laufender
+    /// Instanzen. Mehrere Änderungen vor der Zustellung (etwa in einem Bild) werden eine.
+    pub fn set_environment(&mut self, e: runtime::Environment) {
+        if self.environment != e {
+            self.environment = e;
+            self.environment_changed = true;
+            self.env_generation += 1;
+        }
+    }
+
+    /// Meldet die gemerkte Umgebung (`on-environment`, Frist: Oberfläche) an jede laufende
+    /// 0.4-Instanz, wenn sie sich seit der letzten Zustellung geändert hat; sonst nichts. `true`,
+    /// wenn sie zugestellt wurde (auch ohne laufendes Plug-in: die Zwischenspeicher des Programms
+    /// sind dann trotzdem veraltet) und wenn eine zuvor ladende Instanz sie jetzt nachgeholt hat.
+    /// Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
+    pub fn deliver_environment(&mut self) -> bool {
+        let changed = std::mem::take(&mut self.environment_changed);
+        let mut delivered = false;
+        let e = self.environment.clone();
+        for i in 0..self.entries.len() {
+            // Nur laufende Instanzen; eine ladende holt es nach, sobald sie läuft (ihre
+            // `host-info` kennt den Stand vom Start).
+            if self.entries[i].state == EntryState::Running
+                && self.slots[i].env_seen != self.env_generation
+            {
+                self.slots[i].env_seen = self.env_generation;
+                self.call_as(i, Mode::Read, |inst| inst.on_environment(&e));
+                delivered = true;
+            }
+        }
+        // Auch eine späte Zustellung (die Instanz lud bei der Änderung noch) zählt: die
+        // Zwischenspeicher des Programms müssen dann ebenfalls leer.
+        changed || delivered
     }
 
     /// Übernimmt den gespeicherten Zustand und startet alle eingeschalteten Plug-ins im
@@ -1525,15 +1779,15 @@ impl PluginHost {
         }
     }
 
-    /// Übernimmt Schalter und Rechte für Eintrag `i` aus `states`. Die Rechte nur nach
-    /// [`Rights::carry_over_from`] gegen den aktiven Fundort (gespeicherter Autor, Rechner und
-    /// Herkunft);
-    /// ohne startbaren Fundort keine.
+    /// Übernimmt Schalter, Einstellungen und Rechte für Eintrag `i` aus `states`. Die Rechte
+    /// nur nach [`Rights::carry_over_from`] gegen den aktiven Fundort (gespeicherter Autor,
+    /// Rechner und Herkunft); ohne startbaren Fundort keine.
     fn apply_state(&mut self, i: usize, states: &BTreeMap<String, PluginState>) {
         let Some(c) = states.get(&self.entries[i].id) else {
             return;
         };
         self.slots[i].enabled = c.enabled;
+        self.slots[i].settings = c.settings.clone();
         let Some(found) = active_found(&self.entries[i]) else {
             return;
         };
@@ -1567,7 +1821,8 @@ impl PluginHost {
     }
 
     /// Der zu speichernde Zustand: der Stand aus `start_all`/`rescan`, darüber der aktuelle jedes
-    /// gefundenen Plug-ins. Plug-ins in Voreinstellung (an, keine Rechte) fehlen.
+    /// gefundenen Plug-ins. Plug-ins in Voreinstellung (an, keine Rechte, keine Einstellungen)
+    /// fehlen.
     pub fn plugin_states(&self) -> BTreeMap<String, PluginState> {
         let mut out = self.base.clone();
         for (e, s) in self.entries.iter().zip(&self.slots) {
@@ -1607,8 +1862,9 @@ impl PluginHost {
                 author,
                 net_hosts,
                 source,
+                settings: s.settings.clone(),
             };
-            if c.enabled && c.rights.is_empty() {
+            if c.enabled && c.rights.is_empty() && c.settings.is_empty() {
                 out.remove(&e.id);
             } else {
                 out.insert(e.id.clone(), c);
@@ -1690,15 +1946,28 @@ impl PluginHost {
     /// genau verglichen; eine Kennung mit Punkten lässt sich so nicht mit einer anderen
     /// verwechseln).
     pub fn run_command(&mut self, plugin: &str, command: &str) {
+        self.run_command_in(
+            plugin,
+            command,
+            CommandContext {
+                workspace: None,
+                target: None,
+            },
+        );
+    }
+
+    /// Wie [`PluginHost::run_command`], mit Arbeitsbereich und Ziel des Aufrufs (`ctx`). Plug-ins
+    /// vor 0.4 bekommen den Kontext nicht.
+    pub fn run_command_in(&mut self, plugin: &str, command: &str, ctx: CommandContext) {
         if let Some(i) = command_target(&self.entries, &self.slots, plugin, command) {
-            self.call(i, |inst| inst.run_command(command));
+            self.call_user(i, Mode::Write, |inst| inst.run_command_in(command, &ctx));
         }
     }
 
     /// Meldet ein Ereignis eines Dialogs an sein Plug-in.
     pub fn dialog_event(&mut self, plugin: &str, dialog: &str, ev: DialogEvent) {
         if let Some(i) = self.running(plugin) {
-            self.call(i, |inst| inst.handle_dialog(dialog, ev));
+            self.call_user(i, Mode::Write, |inst| inst.handle_dialog(dialog, ev));
         }
     }
 
@@ -1741,7 +2010,7 @@ impl PluginHost {
         let Some(i) = self.running(id) else {
             return Err(PluginError::Load(tr!("plugin-not-running")));
         };
-        let nodes = self.invoke(i, Mode::Read, |inst| inst.tree())?;
+        let mut nodes = self.invoke(i, Mode::Read, |inst| inst.tree())?;
         if let Err(text) = check_tree(&nodes) {
             self.outbox.push(HostEvent::Log {
                 plugin: id.to_string(),
@@ -1750,6 +2019,7 @@ impl PluginHost {
             });
             return Err(PluginError::Plugin(text));
         }
+        clip_tooltips(&mut nodes);
         Ok(nodes)
     }
 
@@ -1804,8 +2074,22 @@ impl PluginHost {
             CanvasMode::Write => Mode::Write,
             CanvasMode::ReadOnly => Mode::Read,
         };
+        // Nur eine Handlung des Nutzers (Klick, Taste, Esc, Kontextmenü, Ziehen beendet) erlaubt
+        // das Schreiben in die Zwischenablage. Bewegung, Ansicht, Auswahl, Werkzeugende und
+        // Aktivieren/Deaktivieren kommen ohne Handlung (oder vom Programm): ins Dokument
+        // schreiben bleibt dort erlaubt, in die Zwischenablage nicht.
+        let user = mode == Mode::Write
+            && matches!(
+                e,
+                CanvasEvent::PointerDown(_)
+                    | CanvasEvent::PointerUp(_)
+                    | CanvasEvent::Key(_)
+                    | CanvasEvent::Escape
+                    | CanvasEvent::Context(_)
+                    | CanvasEvent::DragFinished(_)
+            );
         let mut dauer = None;
-        let r = self.invoke(i, mode, |inst| {
+        let r = self.invoke_with(i, mode, user, |inst| {
             let dienste = inst.service_time();
             let start = std::time::Instant::now();
             let r = inst.on_canvas(workspace, &e);
@@ -1847,7 +2131,7 @@ impl PluginHost {
         workspace: &str,
     ) -> Result<Vec<TreeNode>, PluginError> {
         let i = self.workspace_target(plugin, workspace)?;
-        let nodes = self.invoke(i, Mode::Read, |inst| inst.workspace_tree(workspace))?;
+        let mut nodes = self.invoke(i, Mode::Read, |inst| inst.workspace_tree(workspace))?;
         if let Err(text) = check_tree(&nodes) {
             self.outbox.push(HostEvent::Log {
                 plugin: plugin.to_string(),
@@ -1856,7 +2140,143 @@ impl PluginHost {
             });
             return Err(PluginError::Plugin(text));
         }
+        clip_tooltips(&mut nodes);
         Ok(nodes)
+    }
+
+    /// Das Kontextmenü der Zeichenfläche an `at` für die Treffer `ids` (`context-menu`, Frist:
+    /// Oberfläche, nur lesend), geprüft mit [`check_menu`]. Ein Ausfall (Absturz, Frist, zu große
+    /// Antwort) stoppt die Instanz wie sonst und ergibt kein Menü; ebenso ein Plug-in, das nicht
+    /// läuft oder den Arbeitsbereich nicht angemeldet hat. Wurde gekürzt, steht einmal je Start
+    /// ein Hinweis im Protokoll.
+    pub fn context_menu(
+        &mut self,
+        plugin: &str,
+        workspace: &str,
+        at: (f64, f64),
+        ids: Vec<u64>,
+    ) -> Vec<runtime::MenuItem> {
+        let Ok(i) = self.workspace_target(plugin, workspace) else {
+            return Vec::new();
+        };
+        let Ok(items) = self.invoke(i, Mode::Read, |inst| inst.context_menu(workspace, at, &ids))
+        else {
+            return Vec::new();
+        };
+        let known = |c: &str| self.slots[i].commands.iter().any(|k| k.id == c);
+        let (items, cut) = check_menu(items, &known);
+        if cut && !self.slots[i].menu_cut_logged {
+            self.slots[i].menu_cut_logged = true;
+            self.outbox.push(HostEvent::Log {
+                plugin: plugin.to_string(),
+                level: Level::Warning,
+                text: tr!(
+                    "plugin-menu-cut",
+                    max = MAX_MENU_ITEMS.to_string(),
+                    depth = MAX_MENU_DEPTH.to_string()
+                ),
+            });
+        }
+        items
+    }
+
+    /// Fügt `text` (aus der Zwischenablage) in `target` ein (`on-paste`, nur Vertrag 0.4, Frist:
+    /// Oberfläche). Das Programm ruft das nur, wenn der Nutzer Einfügen ausgelöst hat; Text über
+    /// [`MAX_CLIPBOARD`] wird nicht gesendet. Das Plug-in darf dabei in die Zwischenablage schreiben.
+    pub fn paste(&mut self, plugin: &str, target: ClipTarget, text: &str) {
+        if text.len() > MAX_CLIPBOARD {
+            return;
+        }
+        if let Some(i) = self.running(plugin) {
+            self.call_user(i, Mode::Write, |inst| inst.on_paste(&target, text));
+        }
+    }
+
+    /// Kopiert aus `target` (`on-copy`, nur Vertrag 0.4): das Plug-in schreibt mit
+    /// `clipboard.write-text` in die Zwischenablage.
+    pub fn copy(&mut self, plugin: &str, target: ClipTarget) {
+        if let Some(i) = self.running(plugin) {
+            self.call_user(i, Mode::Write, |inst| inst.on_copy(&target));
+        }
+    }
+
+    /// Schneidet aus `target` aus (`on-cut`, nur Vertrag 0.4).
+    pub fn cut(&mut self, plugin: &str, target: ClipTarget) {
+        if let Some(i) = self.running(plugin) {
+            self.call_user(i, Mode::Write, |inst| inst.on_cut(&target));
+        }
+    }
+
+    /// Der Tooltip des Elements `id` der Zeichenfläche (`tooltip`, Frist: Oberfläche, nur lesend),
+    /// gekürzt auf [`MAX_TOOLTIP`] Bytes. Ein Ausfall (Absturz, Frist, zu große Antwort), ein leerer
+    /// Text, ein Plug-in vor 0.4 oder eines, das nicht läuft oder den Arbeitsbereich nicht
+    /// angemeldet hat, ergibt keinen Tooltip.
+    pub fn tooltip(&mut self, plugin: &str, workspace: &str, id: u64) -> Option<String> {
+        let i = self.workspace_target(plugin, workspace).ok()?;
+        let text = self
+            .invoke(i, Mode::Read, |inst| inst.tooltip(workspace, id))
+            .ok()??;
+        (!text.is_empty()).then(|| raw::clip_to(&text, MAX_TOOLTIP))
+    }
+
+    /// Der Einstellungsdialog des laufenden Plug-ins `id` (`registration.settings`, nur 0.4),
+    /// vorbelegt mit den gespeicherten Werten; `None` ohne Einstellungen oder wenn es nicht läuft.
+    pub fn settings_dialog(&self, id: &str) -> Option<Dialog> {
+        let i = self.running(id)?;
+        let d = self.slots[i].settings_dialog.as_ref()?;
+        Some(settings::prefill(d, &self.slots[i].settings))
+    }
+
+    /// Hat das laufende Plug-in `id` einen Einstellungsdialog (ohne ihn zu bauen)?
+    pub fn has_settings(&self, id: &str) -> bool {
+        self.running(id)
+            .is_some_and(|i| self.slots[i].settings_dialog.is_some())
+    }
+
+    /// Die gespeicherten Einstellungen von `id` (leer bei einem unbekannten Plug-in).
+    pub fn settings(&self, id: &str) -> BTreeMap<String, String> {
+        self.index(id)
+            .map(|i| self.slots[i].settings.clone())
+            .unwrap_or_default()
+    }
+
+    /// Übernimmt die Werte des Einstellungsdialogs nach „OK“: mit den gespeicherten
+    /// zusammengeführt ([`settings::merge`], unbekannte Kennungen bleiben), geprüft
+    /// ([`settings::check_settings`]), im Zustand gemerkt ([`HostEvent::Changed`]); läuft das
+    /// Plug-in, meldet `on-settings` die geänderten Kennungen (nur 0.4, nur lesend, Frist:
+    /// Oberfläche). Geändert ist, was anders ist als der gespeicherte Wert oder, ohne ihn, als
+    /// die Vorgabe des Dialogs; ohne Änderung kein `on-settings`. Über der Grenze bleibt alles,
+    /// wie es war.
+    pub fn apply_settings(
+        &mut self,
+        id: &str,
+        values: &[(String, FieldValue)],
+    ) -> Result<(), String> {
+        let i = self.index(id).ok_or_else(|| tr!("plugin-not-running"))?;
+        let new = settings::values_to_settings(values);
+        let stored = &self.slots[i].settings;
+        let (merged, _) = settings::merge(stored, new.clone());
+        settings::check_settings(&merged)?;
+        // Was das Plug-in bisher sah: die Vorgaben seines Dialogs, darüber die gespeicherten Werte.
+        let mut shown = self.slots[i]
+            .settings_dialog
+            .as_ref()
+            .map(settings::defaults)
+            .unwrap_or_default();
+        shown.extend(stored.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let (_, changed) = settings::merge(&shown, new);
+        if merged == *stored {
+            return Ok(());
+        }
+        if let Some(mb) = &self.slots[i].mailbox {
+            lock(mb).settings = merged.clone();
+        }
+        self.slots[i].settings = merged;
+        self.outbox.push(HostEvent::Changed);
+        if !changed.is_empty() && self.entries[i].state == EntryState::Running {
+            self.call_as(i, Mode::Read, |inst| inst.on_settings(&changed));
+        }
+        Ok(())
     }
 
     /// Meldet ein Ereignis eines Knotens im Baum eines Arbeitsbereichs (`on-workspace-tree`,
@@ -1973,17 +2393,19 @@ impl PluginHost {
 
     /// Vergisst den gespeicherten Stand von `id` ganz (nach „Entfernen“ und vor einer
     /// Neuinstallation): kein Eintrag mehr im Stand aus der Konfiguration, ein noch gefundenes
-    /// Plug-in dieser Kennung (etwa das mitgelieferte unter dem entfernten) hat keine Rechte mehr
-    /// und ist eingeschaltet. Meldet [`HostEvent::Changed`].
+    /// Plug-in dieser Kennung (etwa das mitgelieferte unter dem entfernten) hat keine Rechte und
+    /// keine Einstellungen mehr und ist eingeschaltet. Meldet [`HostEvent::Changed`].
     pub fn forget_state(&mut self, id: &str) {
         self.base.remove(id);
         if let Some(i) = self.index(id) {
             self.entries[i].rights = Rights::default();
             self.slots[i].enabled = true;
+            self.slots[i].settings.clear();
             if let Some(mb) = &self.slots[i].mailbox {
                 let mut mb = lock(mb);
                 mb.rights = Rights::default();
                 mb.once.clear();
+                mb.settings.clear();
             }
         }
         self.outbox.push(HostEvent::Changed);
@@ -2087,7 +2509,7 @@ impl PluginHost {
             for c in &s.commands {
                 let label = s.texts.as_ref().map_or_else(
                     || c.label_key.clone(),
-                    |t| t.text(&self.language, &c.label_key, &[]),
+                    |t| t.text(&self.environment.language, &c.label_key, &[]),
                 );
                 out.push(PluginCommand {
                     full_id: format!("{}.{}", e.id, c.id),
@@ -2096,6 +2518,8 @@ impl PluginHost {
                     plugin: e.id.clone(),
                     shortcut: c.shortcut.clone(),
                     workspace: c.workspace.clone(),
+                    places: resolve_places(&c.places).0,
+                    icon: c.icon.clone(),
                 });
             }
         }
@@ -2113,9 +2537,10 @@ impl PluginHost {
         for i in order {
             let (e, s) = (&self.entries[i], &self.slots[i]);
             let label = |key: &str| {
-                s.texts
-                    .as_ref()
-                    .map_or_else(|| key.to_string(), |t| t.text(&self.language, key, &[]))
+                s.texts.as_ref().map_or_else(
+                    || key.to_string(),
+                    |t| t.text(&self.environment.language, key, &[]),
+                )
             };
             for w in &s.workspaces {
                 out.push(PluginWorkspace {
@@ -2182,6 +2607,7 @@ impl PluginHost {
         }
         slot.commands.clear();
         slot.workspaces.clear();
+        slot.settings_dialog = None;
         slot.texts = None;
         slot.generation = 0;
     }
@@ -2224,16 +2650,34 @@ impl PluginHost {
         )));
         // Auch `rights.request` in `init` kennt schon die Rechte, die die Dienste umsetzen.
         lock(&mailbox).offered = self.offered();
+        // Einstellungen über der Grenze (etwa von Hand in `config.json`) kommen nicht an.
+        let settings = match settings::check_settings(&self.slots[i].settings) {
+            Ok(()) => self.slots[i].settings.clone(),
+            Err(reason) => {
+                self.outbox.push(HostEvent::Log {
+                    plugin: self.entries[i].id.clone(),
+                    level: Level::Warning,
+                    text: reason,
+                });
+                BTreeMap::new()
+            }
+        };
+        lock(&mailbox).settings = settings.clone();
         let slot = &mut self.slots[i];
         slot.generation = generation;
         slot.overloaded = 0;
         slot.mailbox = Some(Arc::clone(&mailbox));
         self.entries[i].state = EntryState::Loading;
 
+        self.slots[i].env_seen = self.env_generation;
         let info = HostInfo {
             api_version: planora_plugin_api::API_VERSION.to_string(),
             program_version: env!("CARGO_PKG_VERSION").to_string(),
-            language: self.language.clone(),
+            language: self.environment.language.clone(),
+            theme: self.environment.theme,
+            unit: self.environment.unit,
+            decimal: self.environment.decimal.clone(),
+            settings: settings.into_iter().collect(),
         };
         let cache = self.places.cache.clone();
         let tx = self.tx.clone();
@@ -2268,6 +2712,20 @@ impl PluginHost {
                 let slot = &mut self.slots[i];
                 slot.instance = Some(instance);
                 slot.commands = registration.commands;
+                // Unbekannte Plätze: kein Fehler, ein Hinweis im Protokoll je Plug-in-Start.
+                for c in &slot.commands {
+                    for place in resolve_places(&c.places).1 {
+                        self.outbox.push(HostEvent::Log {
+                            plugin: self.entries[i].id.clone(),
+                            level: Level::Warning,
+                            text: tr!(
+                                "plugin-unknown-place",
+                                command = c.id.clone(),
+                                place = place
+                            ),
+                        });
+                    }
+                }
                 if let Some(mb) = &slot.mailbox {
                     lock(mb).workspaces = registration
                         .workspaces
@@ -2276,8 +2734,10 @@ impl PluginHost {
                         .collect();
                 }
                 slot.workspaces = registration.workspaces;
+                slot.settings_dialog = registration.settings;
                 slot.texts = Some(texts);
                 slot.canvas = CanvasStats::default();
+                slot.menu_cut_logged = false;
                 self.entries[i].state = EntryState::Running;
                 self.drain(i);
             }
@@ -2302,7 +2762,28 @@ impl PluginHost {
         mode: Mode,
         f: impl FnOnce(&mut Instance) -> Result<(), PluginError>,
     ) -> bool {
-        match self.invoke(i, mode, f) {
+        self.call_with(i, mode, false, f)
+    }
+
+    /// Wie [`call_as`](Self::call_as), für einen Aufruf, den der Nutzer ausgelöst hat
+    /// (`clipboard.write-text` ist erlaubt).
+    fn call_user(
+        &mut self,
+        i: usize,
+        mode: Mode,
+        f: impl FnOnce(&mut Instance) -> Result<(), PluginError>,
+    ) -> bool {
+        self.call_with(i, mode, true, f)
+    }
+
+    fn call_with(
+        &mut self,
+        i: usize,
+        mode: Mode,
+        user: bool,
+        f: impl FnOnce(&mut Instance) -> Result<(), PluginError>,
+    ) -> bool {
+        match self.invoke_with(i, mode, user, f) {
             Ok(()) => true,
             Err(PluginError::Plugin(text)) => {
                 self.outbox.push(HostEvent::Message {
@@ -2326,6 +2807,16 @@ impl PluginHost {
         mode: Mode,
         f: impl FnOnce(&mut Instance) -> Result<T, PluginError>,
     ) -> Result<T, PluginError> {
+        self.invoke_with(i, mode, false, f)
+    }
+
+    fn invoke_with<T>(
+        &mut self,
+        i: usize,
+        mode: Mode,
+        user: bool,
+        f: impl FnOnce(&mut Instance) -> Result<T, PluginError>,
+    ) -> Result<T, PluginError> {
         let offered = self.offered();
         let mailbox = self.slots[i].mailbox.clone();
         if let Some(mb) = &mailbox {
@@ -2340,6 +2831,7 @@ impl PluginHost {
             let mut mb = lock(mb);
             mb.services = self.services.clone();
             mb.read_only = mode == Mode::Read;
+            mb.user_call = user;
         }
         let result = f(inst);
         if let Some(mb) = &mailbox {
@@ -2347,6 +2839,7 @@ impl PluginHost {
                 let mut mb = lock(mb);
                 mb.services = None;
                 mb.read_only = false;
+                mb.user_call = false;
                 (mb.plugin.clone(), mb.transaction.take().is_some())
             };
             if let (true, Some(s)) = (open, &self.services) {
@@ -2363,8 +2856,8 @@ impl PluginHost {
     }
 
     /// Nimmt noch nicht abgeholte Nachfragen, Netzanfragen (der aktuellen Generation) und
-    /// Dialoge von Eintrag `i` aus dem Ausgang, weil die Instanz gleich verschwindet. Meldungen,
-    /// Protokoll und Ausfälle bleiben.
+    /// Dialoge und Fortschrittsbalken von Eintrag `i` aus dem Ausgang, weil die Instanz gleich
+    /// verschwindet. Meldungen, Protokoll und Ausfälle bleiben.
     fn retract(&mut self, i: usize) {
         let id = &self.entries[i].id;
         let current = self.slots[i].generation;
@@ -2378,7 +2871,9 @@ impl PluginHost {
             | HostEvent::ChooseFile {
                 plugin, generation, ..
             } => !(plugin == id && *generation == current),
-            HostEvent::OpenDialog { plugin, .. } => plugin != id,
+            HostEvent::OpenDialog { plugin, .. } | HostEvent::Progress { plugin, .. } => {
+                plugin != id
+            }
             _ => true,
         });
     }
@@ -2398,6 +2893,7 @@ impl PluginHost {
         slot.mailbox = None;
         slot.commands.clear();
         slot.workspaces.clear();
+        slot.settings_dialog = None;
         slot.texts = None;
         slot.generation = 0;
         let e = &mut self.entries[i];
@@ -2472,6 +2968,65 @@ mod tests {
 
     fn voll() -> RequestResult {
         RequestResult::Failed(queue_full())
+    }
+
+    #[test]
+    fn menu_is_checked() {
+        use runtime::{MenuItem, MenuKind};
+        let m = |level, kind| MenuItem { level, kind };
+        let (out, cut) = check_menu(
+            vec![
+                m(0, MenuKind::Separator),
+                m(0, MenuKind::Command("a".into())),
+                m(0, MenuKind::Submenu("s".into())),
+                m(1, MenuKind::Command("b".into())),
+                m(3, MenuKind::Command("b".into())),
+                m(0, MenuKind::Command("fremd".into())),
+            ],
+            &|c| c != "fremd",
+        );
+        assert_eq!(out.len(), 3);
+        assert!(cut);
+        let (out, _) = check_menu(
+            (0..100)
+                .map(|_| m(0, MenuKind::Command("a".into())))
+                .collect(),
+            &|_| true,
+        );
+        assert_eq!(out.len(), MAX_MENU_ITEMS);
+        // Leere Untermenüs und doppelte, führende, abschließende Trennlinien fallen weg.
+        let (out, cut) = check_menu(
+            vec![
+                m(0, MenuKind::Command("a".into())),
+                m(0, MenuKind::Separator),
+                m(0, MenuKind::Separator),
+                m(0, MenuKind::Submenu("leer".into())),
+                m(0, MenuKind::Separator),
+                m(0, MenuKind::Submenu("s".into())),
+                m(1, MenuKind::Separator),
+                m(1, MenuKind::Command("b".into())),
+                m(1, MenuKind::Separator),
+                m(0, MenuKind::Separator),
+            ],
+            &|_| true,
+        );
+        assert!(cut);
+        let kinds: Vec<_> = out.iter().map(|i| (i.level, &i.kind)).collect();
+        assert!(
+            matches!(
+                kinds[..],
+                [
+                    (0, MenuKind::Command(_)),
+                    (0, MenuKind::Separator),
+                    (0, MenuKind::Submenu(_)),
+                    (1, MenuKind::Command(_))
+                ]
+            ),
+            "{kinds:?}"
+        );
+        // Ein sauberes Menü bleibt, ohne Hinweis.
+        let (out, cut) = check_menu(vec![m(0, MenuKind::Command("a".into()))], &|_| true);
+        assert_eq!((out.len(), cut), (1, false));
     }
 
     #[test]
@@ -2908,6 +3463,7 @@ mod grenzen {
             icon: None,
             shortcut: None,
             workspace: None,
+            places: Vec::new(),
         }
     }
 
@@ -2916,11 +3472,13 @@ mod grenzen {
         let ok = Registration {
             commands: (0..MAX_COMMANDS).map(|n| befehl(&n.to_string())).collect(),
             workspaces: Vec::new(),
+            settings: None,
         };
         assert!(check_registration(&ok).is_ok());
         let viele = Registration {
             commands: (0..=MAX_COMMANDS).map(|n| befehl(&n.to_string())).collect(),
             workspaces: Vec::new(),
+            settings: None,
         };
         assert!(check_registration(&viele).is_err());
         let mut lang = befehl("a");
@@ -2929,9 +3487,57 @@ mod grenzen {
             check_registration(&Registration {
                 commands: vec![lang],
                 workspaces: Vec::new(),
+                settings: None,
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn too_many_places_refused() {
+        let mit = |places: Vec<String>| {
+            let mut c = befehl("a");
+            c.places = places;
+            Registration {
+                commands: vec![c],
+                workspaces: Vec::new(),
+                settings: None,
+            }
+        };
+        let acht: Vec<String> = (0..MAX_PLACES).map(|n| format!("menu.x{n}")).collect();
+        assert!(check_registration(&mit(acht.clone())).is_ok());
+        let mut neun = acht;
+        neun.push("menu.create".into());
+        assert!(matches!(
+            check_registration(&mit(neun)),
+            Err(PluginError::Load(_))
+        ));
+        let lang = vec!["x".repeat(MAX_COMMAND_STRING + 1)];
+        assert!(matches!(
+            check_registration(&mit(lang)),
+            Err(PluginError::Load(_))
+        ));
+    }
+
+    /// `hidden` steht allein; mit einem weiteren Platz weist die Anmeldung ab.
+    #[test]
+    fn hidden_place_must_stand_alone() {
+        let mit = |places: &[&str]| {
+            let mut c = befehl("a");
+            c.places = places.iter().map(|p| (*p).to_string()).collect();
+            Registration {
+                commands: vec![c],
+                workspaces: Vec::new(),
+                settings: None,
+            }
+        };
+        assert!(check_registration(&mit(&["hidden"])).is_ok());
+        for gemischt in [&["hidden", "menu.create"][..], &["menu.nirgends", "hidden"]] {
+            let Err(PluginError::Load(text)) = check_registration(&mit(gemischt)) else {
+                panic!("{gemischt:?} muss abgewiesen werden");
+            };
+            assert!(text.contains("hidden"), "{text}");
+        }
     }
 
     fn gruppe(id: &str, buttons: &[&str]) -> crate::runtime::ToolbarGroup {
@@ -2963,6 +3569,7 @@ mod grenzen {
         Registration {
             commands,
             workspaces,
+            settings: None,
         }
     }
 

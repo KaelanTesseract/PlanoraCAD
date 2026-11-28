@@ -2,7 +2,7 @@
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.3.
+//! Vertrag 0.4.
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
@@ -14,22 +14,42 @@
 //! Werkzeug mit Vorschau und einem Schritt beim zweiten Klick und ein Absturz mitten in einer
 //! Transaktion. Ohne Werkzeug zeichnet `pointer-down` ein Echo am Zeiger; `workspace-tree` zeigt
 //! einen Knoten je gezeichnetem Element.
+//!
+//! Statuszeile (Vertrag 0.4): `status-knopf` (Erfolg mit Knopf auf `status-ziel`), `status-viele`
+//! (60 Meldungen in einem Aufruf), `fortschritt`/`fortschritt-fertig` (ein Balken) und
+//! `fortschritt-grenzen` (NaN, zu großer Anteil, zu lange Schlüssel), `status-riesig` (ein
+//! Argument über der Grenze).
+//!
+//! Einstellungen (Vertrag 0.4): ein Einstellungsdialog `einstellungen` (Zahl `gitter`, Länge,
+//! Vorgabe 5; Text `name`), `on-settings` meldet die geänderten Kennungen als
+//! „einstellungen [..]“, der Befehl `einstellung-lesen` meldet `settings.get("gitter")`.
+
+//! Zwischenablage (Vertrag 0.4): `ablage-schreiben` schreibt „hallo“, `ablage-riesig` 2 MiB (wird
+//! abgewiesen); `on-paste` meldet „eingefuegt <art> <id> <text>“, `on-copy` schreibt „kopiert“,
+//! `on-cut` meldet „ausgeschnitten“. `init`, `tooltip`, `context-menu`, `on-settings` und
+//! `on-environment` versuchen zu schreiben und melden „ablage-verboten“, wenn das scheitert.
+//!
+//! Umgebung (Vertrag 0.4): `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
+//! `on-environment` „umgebung <design> <einheit> <dezimalzeichen> <sprache>“ (`light`/`dark`,
+//! `mm`/`inch`).
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit-0.3",
+    path: "../../crates/planora-plugin-api/wit-0.4",
     world: "plugin",
     generate_all,
 });
 
 use planora::plugin::types::{
-    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, Level,
-    NumberField, OptionItem, PickKind, Picked, Right, Row, Section, ToolEnd, ToolbarGroup, Unit,
-    Workspace,
+    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, LengthUnit, Level,
+    MenuKind, NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status, StatusButton,
+    StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Workspace,
 };
-use planora::plugin::{canvas, document, files, folder, model, net, rights, ui};
+use planora::plugin::{
+    canvas, clipboard, document, files, folder, i18n, model, net, rights, settings, ui,
+};
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
 };
@@ -39,7 +59,43 @@ use std::sync::{Mutex, OnceLock};
 
 struct Faelle;
 
-const BEFEHLE: [&str; 43] = [
+/// Versucht in die Zwischenablage zu schreiben und meldet `ablage-verboten`, wenn das scheitert
+/// (in `init`, `tooltip`, `context-menu`, `on-settings` und `on-environment` darf es das nicht).
+fn ablage_versuch() {
+    if clipboard::write_text("verboten").is_err() {
+        ui::message(Level::Info, "ablage-verboten");
+    }
+}
+
+/// „<wort> <design> <einheit> <dezimalzeichen> <sprache>“ (Design und Einheit klein), für `init`
+/// („start“) und `on-environment` („umgebung“).
+fn umgebung_text(
+    wort: &str,
+    theme: Theme,
+    unit: LengthUnit,
+    decimal: &str,
+    language: &str,
+) -> String {
+    let theme = match theme {
+        Theme::Light => "light",
+        Theme::Dark => "dark",
+    };
+    let unit = match unit {
+        LengthUnit::Mm => "mm",
+        LengthUnit::Inch => "inch",
+    };
+    format!("{wort} {theme} {unit} {decimal} {language}")
+}
+
+/// Art („canvas“ oder „dialog“) und Kennung eines Ziels der Zwischenablage.
+fn ziel(t: &ClipTarget) -> (&'static str, &str) {
+    match t {
+        ClipTarget::Canvas(id) => ("canvas", id),
+        ClipTarget::Dialog(id) => ("dialog", id),
+    }
+}
+
+const BEFEHLE: [&str; 60] = [
     "endlos",
     "speicher",
     "panik",
@@ -66,6 +122,7 @@ const BEFEHLE: [&str; 43] = [
     "dienst-last",
     "baum-plus",
     "baum-gross",
+    "baum-tooltip",
     "bausteine",
     "vorschau-zwei",
     "vorschau-gleich",
@@ -83,13 +140,43 @@ const BEFEHLE: [&str; 43] = [
     "zwei-gb-text",
     "riesenbaum-an",
     "riesenfehler",
+    "platz-erstellen",
+    "platz-erstellen-2",
+    "platz-koerper",
+    "platz-pruefen",
+    "platz-unbekannt",
+    "platz-versteckt",
+    "status-knopf",
+    "status-ziel",
+    "status-viele",
+    "fortschritt",
+    "fortschritt-fertig",
+    "fortschritt-grenzen",
+    "status-riesig",
+    "einstellung-lesen",
+    "ablage-schreiben",
+    "ablage-riesig",
 ];
 
+/// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
+fn plaetze(id: &str) -> Vec<String> {
+    let liste: &[&str] = match id {
+        "platz-erstellen" => &["menu.create", "toolbar.create"],
+        "platz-erstellen-2" => &["menu.create"],
+        "platz-koerper" => &["tree.body"],
+        "platz-pruefen" => &["toolbar.inspect"],
+        "platz-unbekannt" => &["menu.nirgends"],
+        "platz-versteckt" => &["hidden"],
+        _ => &[],
+    };
+    liste.iter().map(|p| (*p).into()).collect()
+}
+
 /// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3), alle auf der Werkzeugleiste.
-const PRUEF_BEFEHLE: [&str; 2] = ["fl-werkzeug", "fl-zeichnen"];
+const PRUEF_BEFEHLE: [&str; 3] = ["fl-werkzeug", "fl-zeichnen", "kontext"];
 /// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
 /// Zeichenfläche).
-const PRUEF_FAELLE: [&str; 8] = [
+const PRUEF_FAELLE: [&str; 10] = [
     "fl-kaputt",
     "fl-fremd",
     "fl-zehn-mio",
@@ -98,10 +185,18 @@ const PRUEF_FAELLE: [&str; 8] = [
     "fl-fehler-an",
     "fl-element",
     "fl-zieh-ebene",
+    "menue-endlos-an",
+    "tooltip-neu",
 ];
 
 /// `fl-endlos-an` lief: `on-canvas` kehrt nie zurück.
 static FL_ENDLOS: AtomicBool = AtomicBool::new(false);
+/// `menue-endlos-an` lief: `context-menu` kehrt nie zurück.
+static MENUE_ENDLOS: AtomicBool = AtomicBool::new(false);
+/// `tooltip-neu` lief: der Tooltip des Elements 1 nennt die neue Breite.
+static TOOLTIP_NEU: AtomicBool = AtomicBool::new(false);
+/// `baum-tooltip` lief: `tree` zeigt den Knoten `knoten-a` mit Tooltip.
+static BAUM_TOOLTIP: AtomicBool = AtomicBool::new(false);
 /// `fl-langsam-an` lief: `on-canvas` rechnet je Ereignis 10 ms.
 static FL_LANGSAM: AtomicBool = AtomicBool::new(false);
 /// `fl-fehler-an` lief: das nächste `pointer-down` oder `drag-finished` öffnet eine Transaktion
@@ -233,6 +328,15 @@ fn flaeche(id: &str) -> Result<(), String> {
         "fl-endlos-an" => {
             FL_ENDLOS.store(true, Ordering::Relaxed);
             Ok(())
+        }
+        "menue-endlos-an" => {
+            MENUE_ENDLOS.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        // Ändert Element 1 (gleiche Linie, neu geschrieben): der Tooltip nennt danach 20 × 5.
+        "tooltip-neu" => {
+            TOOLTIP_NEU.store(true, Ordering::Relaxed);
+            verschiebbar(1, "a", [0.0, 0.0], [0.0, 5.0])
         }
         "fl-langsam-an" => {
             FL_LANGSAM.store(true, Ordering::Relaxed);
@@ -367,6 +471,7 @@ fn knoten(id: &str, parent: Option<&str>, commands: &[&str]) -> TreeNode {
         icon: None,
         visible: Some(true),
         commands: commands.iter().map(|c| (*c).into()).collect(),
+        tooltip: None,
     }
 }
 
@@ -506,24 +611,28 @@ fn rechnen(ms: u64) {
     }
 }
 
-impl Guest for Faelle {
-    fn init(info: HostInfo) -> Result<Registration, String> {
+impl Faelle {
+    /// Die Anmeldung (`init`).
+    fn anmelden(info: HostInfo) -> Result<Registration, String> {
         if info.language == "x-riesen" {
-            // 50 000 Befehle mit je 2 KiB Beschriftung (zusammen über 100 MiB) auf demselben Text.
+            // 200 000 Befehle mit je 2 KiB Beschriftung (zusammen über 400 MiB) auf demselben Text.
             // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
-            // Text mehrfach frei).
+            // Text mehrfach frei). Schon die Liste allein ist größer als die Grenze von `init`
+            // (ab 0.4 mit Plätzen und Einstellungsdialog rund 4 MiB).
             let text = &nullen()[..2 << 10];
             return Ok(Registration {
-                commands: (0..50_000)
+                commands: (0..200_000)
                     .map(|_| Command {
                         id: String::new(),
                         label_key: geteilt(text),
                         icon: None,
                         shortcut: None,
                         workspace: None,
+                        places: vec![],
                     })
                     .collect(),
                 workspaces: Vec::new(),
+                settings: None,
             });
         }
         Ok(Registration {
@@ -535,6 +644,7 @@ impl Guest for Faelle {
                     icon: None,
                     shortcut: None,
                     workspace: None,
+                    places: plaetze(id),
                 })
                 .chain(PRUEF_BEFEHLE.iter().chain(&PRUEF_FAELLE).map(|id| Command {
                     id: (*id).into(),
@@ -542,6 +652,7 @@ impl Guest for Faelle {
                     icon: None,
                     shortcut: None,
                     workspace: Some("pruef".into()),
+                    places: vec![],
                 }))
                 .collect(),
             workspaces: vec![Workspace {
@@ -555,11 +666,44 @@ impl Guest for Faelle {
                     more: Vec::new(),
                 }],
             }],
+            settings: Some(einstellungsdialog()),
         })
     }
+}
 
-    fn run_command(id: String) -> Result<(), String> {
+/// Der Einstellungsdialog (Vertrag 0.4): Gitterweite als Länge (Vorgabe 5 mm) und ein Name.
+fn einstellungsdialog() -> Dialog {
+    Dialog {
+        id: "einstellungen".into(),
+        title_key: "einstellungen-titel".into(),
+        fields: vec![
+            Field {
+                id: "gitter".into(),
+                label_key: "einstellung-gitter".into(),
+                kind: FieldKind::Number(NumberField {
+                    value: 5.0,
+                    unit: Unit::Length,
+                    formula: String::new(),
+                }),
+            },
+            Field {
+                id: "name".into(),
+                label_key: "einstellung-name".into(),
+                kind: FieldKind::Text(String::new()),
+            },
+        ],
+    }
+}
+
+impl Faelle {
+    /// Führt einen Befehl aus; `run-command` und `run-command-in` leiten beide hierher.
+    fn ausfuehren(id: String) -> Result<(), String> {
         match id.as_str() {
+            "platz-erstellen" | "platz-erstellen-2" | "platz-koerper" | "platz-pruefen"
+            | "platz-unbekannt" | "platz-versteckt" | "status-ziel" => {
+                ui::message(Level::Info, &format!("befehl {id}"));
+                Ok(())
+            }
             "endlos" => {
                 // Absichtlich ohne Ende: die Laufzeit muss den Aufruf abbrechen.
                 let mut n: u64 = 0;
@@ -606,6 +750,10 @@ impl Guest for Faelle {
             "baum-plus" => plus(),
             "baum-gross" => {
                 GROSS.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            "baum-tooltip" => {
+                BAUM_TOOLTIP.store(true, Ordering::Relaxed);
                 Ok(())
             }
             "riesenbaum" => {
@@ -817,9 +965,120 @@ impl Guest for Faelle {
                 );
                 Ok(())
             }
-            fl if fl.starts_with("fl-") => flaeche(fl),
+            "status-knopf" => {
+                // Erfolg mit Argument, 2 s sichtbar, Knopf „Rückgängig“ → `status-ziel`.
+                ui::status(&Status {
+                    level: StatusLevel::Success,
+                    text_key: "status-fertig".into(),
+                    args: vec![("n".into(), "3".into())],
+                    expires: 2,
+                    button: Some(StatusButton {
+                        label_key: "status-rueck".into(),
+                        command: "status-ziel".into(),
+                    }),
+                });
+                Ok(())
+            }
+            "status-viele" => {
+                // 60 Meldungen in einem Aufruf: alle in den Verlauf, die letzte in die Zeile.
+                for n in 1..=60 {
+                    ui::status(&Status {
+                        level: StatusLevel::Info,
+                        text_key: "status-nr".into(),
+                        args: vec![("n".into(), n.to_string())],
+                        expires: 0,
+                        button: None,
+                    });
+                }
+                Ok(())
+            }
+            "fortschritt" => {
+                ui::progress("a", "fortschritt-text", Some(0.5));
+                Ok(())
+            }
+            "fortschritt-fertig" => {
+                ui::progress_done("a");
+                Ok(())
+            }
+            "fortschritt-grenzen" => {
+                // NaN ist unbestimmt, 7 wird 1; ein zu langer Schlüssel kommt nicht an.
+                ui::progress("nan", "fortschritt-text", Some(f32::NAN));
+                ui::progress("hoch", "fortschritt-text", Some(7.0));
+                let lang = "x".repeat(5000);
+                ui::progress(&lang, "fortschritt-text", None);
+                ui::status(&Status {
+                    level: StatusLevel::Warning,
+                    text_key: lang,
+                    args: vec![],
+                    expires: 0,
+                    button: None,
+                });
+                Ok(())
+            }
+            "einstellung-lesen" => {
+                ui::message(
+                    Level::Info,
+                    &format!("einstellung {:?}", settings::get("gitter")),
+                );
+                Ok(())
+            }
+            "ablage-schreiben" => {
+                if let Err(e) = clipboard::write_text("hallo") {
+                    ui::message(Level::Error, &format!("ablage-fehler {e}"));
+                }
+                Ok(())
+            }
+            "ablage-riesig" => {
+                // 2 MiB: über der Grenze von `clipboard.write-text` (1 MiB), kommt nicht an.
+                if let Err(e) = clipboard::write_text(&"x".repeat(2 << 20)) {
+                    ui::message(Level::Error, &format!("ablage-fehler {e}"));
+                }
+                Ok(())
+            }
+            "status-riesig" => {
+                // Ein Argument über der Grenze von `i18n.text` (1 MiB): kommt nicht an.
+                ui::status(&Status {
+                    level: StatusLevel::Info,
+                    text_key: "status-nr".into(),
+                    args: vec![("n".into(), "x".repeat(2 << 20))],
+                    expires: 0,
+                    button: None,
+                });
+                Ok(())
+            }
+            fl if fl.starts_with("fl-") || fl == "menue-endlos-an" || fl == "tooltip-neu" => {
+                flaeche(fl)
+            }
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
+    }
+}
+
+impl Guest for Faelle {
+    fn init(info: HostInfo) -> Result<Registration, String> {
+        ablage_versuch();
+        ui::message(
+            Level::Info,
+            &umgebung_text(
+                "start",
+                info.theme,
+                info.unit,
+                &info.decimal,
+                &info.language,
+            ),
+        );
+        Faelle::anmelden(info)
+    }
+
+    fn run_command(id: String) -> Result<(), String> {
+        // Wie ein Aufruf ohne Arbeitsbereich und Ziel.
+        Self::run_command_in(
+            id,
+            CommandContext {
+                workspace: None,
+                target: None,
+            },
+        )
     }
 
     fn on_document(e: DocumentEvent) {
@@ -883,6 +1142,7 @@ impl Guest for Faelle {
                     icon: None,
                     visible: None,
                     commands: Vec::new(),
+                    tooltip: None,
                 })
                 .collect();
         }
@@ -890,6 +1150,11 @@ impl Guest for Faelle {
             return (0..10_001)
                 .map(|i| knoten(&format!("k{i}"), None, &[]))
                 .collect();
+        }
+        if BAUM_TOOLTIP.load(Ordering::Relaxed) {
+            let mut a = knoten("knoten-a", None, &[]);
+            a.tooltip = Some("Knoten A".into());
+            return vec![a];
         }
         vec![
             knoten("wurzel", None, &["umbenennen"]),
@@ -1028,6 +1293,11 @@ impl Guest for Faelle {
         }
         let ws = workspace.as_str();
         match e {
+            // Kein Nutzeraufruf: schreiben darf es hier nicht (meldet „ablage-verboten“).
+            CanvasEvent::WorkspaceActivated | CanvasEvent::WorkspaceDeactivated => {
+                ablage_versuch();
+                Ok(())
+            }
             CanvasEvent::PointerDown(p) => {
                 let pos = [p.pos.0, p.pos.1];
                 if FL_FEHLER.swap(false, Ordering::Relaxed) {
@@ -1044,6 +1314,12 @@ impl Guest for Faelle {
                     "echo",
                     &bytes(&[linie(pos, [pos[0] + 1.0, pos[1] + 1.0])]),
                 )
+            }
+            // Eine Bewegung links vom Ursprung probiert die Zwischenablage (Bewegung ist kein
+            // Nutzeraufruf: „ablage-verboten“).
+            CanvasEvent::PointerMove(p) if p.pos.0 < 0.0 => {
+                ablage_versuch();
+                Ok(())
             }
             CanvasEvent::PointerMove(p) if FL_WERKZEUG.load(Ordering::Relaxed) == 2 => {
                 // Die Vorschau ist immer genau die eine Linie zum Zeiger.
@@ -1090,6 +1366,7 @@ impl Guest for Faelle {
             }
             CanvasEvent::DragFinished((ids, dx, dy)) => gezogen(&ids, dx, dy),
             CanvasEvent::SelectionChanged(ids) => {
+                ablage_versuch();
                 ui::message(Level::Info, &format!("flaeche auswahl {ids:?}"));
                 Ok(())
             }
@@ -1110,6 +1387,104 @@ impl Guest for Faelle {
 
     fn on_workspace_tree(_workspace: String, node: String, _e: TreeEvent) {
         ui::message(Level::Info, &format!("knoten {node}"));
+    }
+
+    // Vertrag 0.4.
+
+    fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
+        if id == "kontext" || id == "platz-koerper" {
+            // Meldet, womit der Befehl aufgerufen wurde (Arbeitsbereich und Ziel).
+            ui::message(
+                Level::Info,
+                &format!("kontext {:?} {:?}", ctx.workspace, ctx.target),
+            );
+            return Ok(());
+        }
+        Faelle::ausfuehren(id)
+    }
+
+    /// Kontextmenü der Fläche `pruef`: ohne Treffer (`ids` leer) keines; mit Element 99 ein riesiges
+    /// (1000 Einträge, Ebenen 0 bis 5); sonst ein Befehl, eine Trennlinie und ein Untermenü mit
+    /// dem Befehl `kontext`. Nach `menue-endlos-an` ohne Ende.
+    fn context_menu(workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
+        ablage_versuch();
+        if MENUE_ENDLOS.load(Ordering::Relaxed) {
+            // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
+            let mut n: u64 = 0;
+            loop {
+                n = std::hint::black_box(n.wrapping_add(1));
+            }
+        }
+        if workspace != "pruef" || ids.is_empty() {
+            return vec![];
+        }
+        let item = |level: u8, kind: MenuKind| MenuItem { level, kind };
+        if ids.contains(&99) {
+            return (0..1000u32)
+                .map(|i| {
+                    let level = (i % 6) as u8;
+                    item(level, MenuKind::Command("fl-zeichnen".into()))
+                })
+                .collect();
+        }
+        vec![
+            item(0, MenuKind::Command("fl-zeichnen".into())),
+            item(0, MenuKind::Separator),
+            item(0, MenuKind::Submenu("menue-ebene".into())),
+            item(1, MenuKind::Command("kontext".into())),
+        ]
+    }
+
+    /// Tooltip der Fläche `pruef`: Element 1 nennt sein Maß (nach `tooltip-neu` ein anderes),
+    /// Element 2 einen Text von 2 KiB, sonst keiner.
+    fn tooltip(workspace: String, id: u64) -> Option<String> {
+        ablage_versuch();
+        if workspace != "pruef" {
+            return None;
+        }
+        match id {
+            1 if TOOLTIP_NEU.load(Ordering::Relaxed) => Some("Maß 20 × 5".into()),
+            1 => Some("Maß 10 × 5".into()),
+            2 => Some("x".repeat(2048)),
+            _ => None,
+        }
+    }
+
+    fn on_settings(changed: Vec<String>) {
+        // Zuerst der Schreibversuch: die Statuszeile zeigt die jüngste Meldung.
+        ablage_versuch();
+        ui::message(Level::Info, &format!("einstellungen {changed:?}"));
+    }
+
+    fn on_environment(e: Environment) {
+        // Zuerst der Schreibversuch und der Text in der Sprache der Umgebung (der Wechsel muss
+        // `i18n.text` erreichen); die Meldung mit der Umgebung kommt zuletzt (die Statuszeile
+        // zeigt die jüngste).
+        ablage_versuch();
+        ui::message(
+            Level::Info,
+            &format!("sprachtext {}", i18n::text("umgebung-befehl", &[])),
+        );
+        ui::message(
+            Level::Info,
+            &umgebung_text("umgebung", e.theme, e.unit, &e.decimal, &e.language),
+        );
+    }
+
+    /// Meldet Art und Kennung des Ziels und den Text.
+    fn on_paste(target: ClipTarget, text: String) -> Result<(), String> {
+        let (art, id) = ziel(&target);
+        ui::message(Level::Info, &format!("eingefuegt {art} {id} {text}"));
+        Ok(())
+    }
+
+    fn on_copy(_target: ClipTarget) -> Result<(), String> {
+        clipboard::write_text("kopiert")
+    }
+
+    fn on_cut(_target: ClipTarget) -> Result<(), String> {
+        ui::message(Level::Info, "ausgeschnitten");
+        Ok(())
     }
 }
 

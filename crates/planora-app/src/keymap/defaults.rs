@@ -363,6 +363,14 @@ action_table! {
     CanvasToggleGridSnap, "flaeche.fang-raster", "action-canvas-toggle-grid-snap", Canvas, [];
     /// Ansicht einpassen (Fusion „Einpassen“, F6).
     CanvasFit, "flaeche.einpassen", "action-canvas-fit", Canvas, [key(Key::F6)];
+    // Zwischenablage der Plug-in-Fläche (Etappe 4): Kopieren, Ausschneiden und Einfügen gehen als
+    // `on-copy`, `on-cut` und `on-paste` an das Plug-in der Fläche, die den Tastaturfokus hat.
+    /// Kopieren: das Plug-in schreibt in die Zwischenablage (`on-copy`).
+    CanvasCopy, "flaeche.kopieren", "action-canvas-copy", Canvas, [ctrl(Key::C)];
+    /// Ausschneiden (`on-cut`).
+    CanvasCut, "flaeche.ausschneiden", "action-canvas-cut", Canvas, [ctrl(Key::X)];
+    /// Einfügen: der Text der Systemzwischenablage geht an das Plug-in (`on-paste`).
+    CanvasPaste, "flaeche.einfuegen", "action-canvas-paste", Canvas, [ctrl(Key::V)];
 }
 
 impl Action {

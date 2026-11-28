@@ -19,9 +19,13 @@
 use egui::{Event, Key, Modifiers};
 
 /// Merkt je Fenster, ob seit dem letzten Loslassen von V ein `Event::Paste` kam.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PasteLatch {
     pub paste_seen: bool,
+    /// Der Text des letzten zur Taste umgewandelten `Event::Paste` in diesem Bild (Plug-in-
+    /// Flächen lesen ihn mit [`take_paste_text`]); `text_frame` ist das Bild dazu.
+    pub text: Option<String>,
+    text_frame: u64,
 }
 
 /// Strg gehalten (unter Windows und Linux `ctrl` und `command`, in Tests oft nur `command`)?
@@ -76,8 +80,9 @@ pub fn clipboard_events_as_keys_with(
         match e {
             Event::Copy if ctrl => out.push(press(Key::C, held)),
             Event::Cut if ctrl => out.push(press(Key::X, held)),
-            Event::Paste(_) if ctrl => {
+            Event::Paste(text) if ctrl => {
                 latch.paste_seen = true;
+                latch.text = Some(text);
                 out.push(press(Key::V, held));
             }
             Event::Key {
@@ -126,18 +131,119 @@ pub fn sketch_open(ctx: &egui::Context) -> bool {
 /// Wie [`clipboard_events_as_keys_with`] für die Eingabe des Fensters, in dem gerade gezeichnet
 /// wird; der Riegel liegt je Fenster im Kontext (temporär). Ohne offene Skizze (`sketch_open`)
 /// bleiben alle Ereignisse unverändert (Strg+C in markiertem Text einer Beschriftung gehört egui).
-pub fn convert_input(ctx: &egui::Context, typing: bool, sketch_open: bool) {
+pub fn convert_input(ctx: &egui::Context, typing: bool, convert: bool) {
     let id = latch_id(ctx.viewport_id());
     let mut latch = ctx
         .data(|d| d.get_temp::<PasteLatch>(id))
         .unwrap_or_default();
-    if sketch_open {
+    // Ein Text aus einem früheren Bild ist verfallen.
+    let frame = ctx.cumulative_frame_nr();
+    if latch.text_frame != frame {
+        latch.text = None;
+    }
+    if convert {
+        let had = latch.text.is_some();
         ctx.input_mut(|i| {
             let held = i.modifiers;
             clipboard_events_as_keys_with(&mut i.events, typing, &mut latch, held);
         });
+        if latch.text.is_some() && !had {
+            latch.text_frame = frame;
+        }
     } else {
         latch.paste_seen = false;
     }
     ctx.data_mut(|d| d.insert_temp(id, latch));
+}
+
+/// Der Text des in diesem Bild zur Taste Strg+V umgewandelten `Event::Paste` (einmal; `None`
+/// ohne Text, etwa bei leerer Systemzwischenablage). Für das Einfügen in eine Plug-in-Fläche
+/// ([`Action::CanvasPaste`](super::Action::CanvasPaste)).
+pub fn take_paste_text(ctx: &egui::Context) -> Option<String> {
+    let id = latch_id(ctx.viewport_id());
+    let frame = ctx.cumulative_frame_nr();
+    let mut latch = ctx.data(|d| d.get_temp::<PasteLatch>(id))?;
+    if latch.text_frame != frame {
+        return None;
+    }
+    let text = latch.text.take();
+    ctx.data_mut(|d| d.insert_temp(id, latch));
+    text
+}
+
+fn canvas_focus_id(viewport: egui::ViewportId) -> egui::Id {
+    egui::Id::unique(("planora-clip-canvas-focus", viewport))
+}
+
+fn dialog_focus_id() -> egui::Id {
+    egui::Id::unique("planora-clip-dialog-focus")
+}
+
+/// Merkt, ob ein Plug-in-Dialog im Hauptfenster den Fokus für Kopieren, Ausschneiden und
+/// Einfügen hat (die App setzt es je Bild, [`crate::plugins::Plugins`]); dann bleiben die
+/// Ereignisse unverändert für ihn ([`convert_input`] der Verteiler wandelt sie nicht).
+pub fn set_dialog_focus(ctx: &egui::Context, focus: bool) {
+    ctx.data_mut(|d| d.insert_temp(dialog_focus_id(), focus));
+}
+
+/// Hat ein Plug-in-Dialog den Fokus für die Zwischenablage ([`set_dialog_focus`])?
+pub fn dialog_focus(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(dialog_focus_id()))
+        .unwrap_or(false)
+}
+
+/// Merkt, dass eine Plug-in-Fläche in diesem Bild den Tastaturfokus hat (die Fläche meldet es beim
+/// Zeichnen); dann gehört Strg+C/X/V ihr und keinem Plug-in-Dialog ([`canvas_focus`]).
+///
+/// Je Fenster: die Bildnummer zählt je Fenster.
+pub fn note_canvas_focus(ctx: &egui::Context) {
+    let frame = ctx.cumulative_frame_nr();
+    let id = canvas_focus_id(ctx.viewport_id());
+    ctx.data_mut(|d| d.insert_temp(id, frame));
+}
+
+/// Hatte eine Plug-in-Fläche im Fenster, in dem gerade gezeichnet wird, im letzten oder diesem
+/// Bild den Tastaturfokus?
+pub fn canvas_focus(ctx: &egui::Context) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    let id = canvas_focus_id(ctx.viewport_id());
+    ctx.data(|d| d.get_temp::<u64>(id))
+        .is_some_and(|f| f + 1 >= frame)
+}
+
+fn canvas_clip_id() -> egui::Id {
+    egui::Id::unique("planora-clip-canvas-shown")
+}
+
+fn canvas_widget_id(viewport: egui::ViewportId) -> egui::Id {
+    egui::Id::unique(("planora-clip-canvas-widget", viewport))
+}
+
+/// Merkt, ob der aktive Tab im Hauptfenster eine Fläche zeigt, deren Plug-in die Zwischenablage
+/// kennt ([`crate::plugin_canvas::clip_target`]; die App setzt es je Bild).
+pub fn set_canvas_clip(ctx: &egui::Context, shown: bool) {
+    ctx.data_mut(|d| d.insert_temp(canvas_clip_id(), shown));
+}
+
+/// Merkt die Kennung der Fläche, die in diesem Fenster gezeichnet wird (für
+/// [`canvas_clip_free`]: ihr eigener Fokus zählt nicht als fremder).
+pub fn note_canvas_widget(ctx: &egui::Context, id: egui::Id) {
+    let key = canvas_widget_id(ctx.viewport_id());
+    ctx.data_mut(|d| d.insert_temp(key, id));
+}
+
+/// Gehört Strg+C/X/V der gezeigten Fläche, auch ohne ihren egui-Fokus? Ja, wenn sie die
+/// Zwischenablage kennt ([`set_canvas_clip`]), niemand tippt und kein anderes Element den
+/// Fokus hat. Esc oder ein Klick auf ein Menü nehmen der Fläche den Fokus (Handtest F6); die
+/// Tasten sollen danach trotzdem wirken, wie in Fusion.
+pub fn canvas_clip_free(ctx: &egui::Context) -> bool {
+    let shown = ctx
+        .data(|d| d.get_temp::<bool>(canvas_clip_id()))
+        .unwrap_or(false);
+    if !shown || crate::viewport::typing(ctx) {
+        return false;
+    }
+    let canvas = ctx.data(|d| d.get_temp::<egui::Id>(canvas_widget_id(ctx.viewport_id())));
+    ctx.memory(|m| m.focused())
+        .is_none_or(|f| Some(f) == canvas)
 }

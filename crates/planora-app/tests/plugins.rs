@@ -446,6 +446,7 @@ fn late_net_result_dropped() {
             source: Some("file".to_string()),
             folder: None,
             folder_write: false,
+            settings: Default::default(),
         },
     );
     let (mut ws, ctx) = arbeitsbereich("netz-spaet", &["test-faelle"], config);

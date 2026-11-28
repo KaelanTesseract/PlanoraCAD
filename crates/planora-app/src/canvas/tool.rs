@@ -12,6 +12,7 @@
 //! hinausgeht, sammelt [`CanvasUi::outbox`]; zugestellt wird nach dem Malen
 //! ([`crate::plugin_canvas::deliver`]).
 
+use super::context_menu::CanvasMenu;
 use super::drag::{DRAG_MIN_PX, Drag, DragMesh};
 use super::index::SpatialIndex;
 use super::input::{self, FrameEvents, ViewKey};
@@ -20,6 +21,7 @@ use super::registry::WsRef;
 use super::select;
 use super::snap::{self, SnapSettings};
 use super::store::CanvasStore;
+use super::tooltip::Rest;
 use super::xform::CanvasXform;
 use crate::plugin_canvas::CanvasShared;
 use egui::{Event, Pos2, Rect};
@@ -55,6 +57,24 @@ pub struct CanvasUi {
     /// Text für die Statuszeile (Koordinaten, Hinweis am Zeiger), solange der Zeiger über der
     /// Fläche steht ([`super::view`]).
     pub status: Option<String>,
+    /// Befehle, die im Kontextmenü gewählt wurden: Fläche, Befehl, Ziel (das erste Element unter
+    /// dem Zeiger); [`crate::plugin_canvas::deliver`] führt sie nach dem Malen aus.
+    pub chosen: Vec<(WsRef, String, Option<u64>)>,
+    /// Warum Plug-ins das Dokument gerade nicht ändern dürfen ([`crate::plugin_places::lock`]),
+    /// von [`crate::plugin_canvas::deliver`] je Bild aufgefrischt; sperrt die Menübefehle.
+    pub lock: Option<String>,
+}
+
+/// Eine Anfrage nach dem Kontextmenü: ein Rechtsklick ohne Werkzeug. [`crate::plugin_canvas::deliver`]
+/// stellt sie nach dem Ereignis `context` dem Plug-in (Vertrag 0.4, `context-menu`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextAsk {
+    /// Der Ort des Klicks im Bild.
+    pub screen: Pos2,
+    /// Der Ort des Klicks in der Welt (mm, ungefangen).
+    pub at: [f64; 2],
+    /// Die Treffer unter dem Zeiger, die ausgewählten zuerst.
+    pub ids: Vec<u64>,
 }
 
 /// Die Ansicht einer Fläche im Tab.
@@ -83,6 +103,15 @@ pub struct CanvasViewState {
     pub pressed: bool,
     /// Ausschnitt und Maßstab aus dem letzten `view-changed`.
     pub last_view: Option<ViewKey>,
+    /// Ein Rechtsklick ohne Werkzeug wartet auf das Kontextmenü des Plug-ins.
+    pub context_ask: Option<ContextAsk>,
+    /// Das offene Kontextmenü des Plug-ins ([`super::context_menu`]).
+    pub menu: Option<CanvasMenu>,
+    /// Ruhe des Zeigers über dem Element unter ihm ([`super::tooltip`]).
+    pub rest: Rest,
+    /// Der Zeiger ruht lange genug über diesem Element, dessen Tooltip noch nicht gefragt ist;
+    /// [`crate::plugin_canvas::deliver`] fragt das Plug-in.
+    pub tooltip_ask: Option<u64>,
 }
 
 /// Verteilt die Eingaben eines Bildes der Fläche `w` im Tab `tab` (Fläche `rect`) auf Plug-in
@@ -99,6 +128,25 @@ pub fn frame_input(
     let view = views.entry(w).or_default();
     let out = shared.with_store(tab, w, |store| route(view, store, rect, events));
     outbox.extend(out.into_iter().map(|e| (w, e, CanvasMode::Write)));
+}
+
+/// Das Element unter dem Zeiger `over` (Aufleuchten und Tooltip), je Bild neu gerechnet, auch
+/// ohne Bewegung: ohne Zeiger frei auf der Fläche (`None`: verlassen, Fenster, Menü oder Feld
+/// darüber) keines, ebenso mit Werkzeug und beim Ziehen. Die Fläche sieht keine Bewegung über
+/// einem Fenster; ginge es zu, läge sonst ein Element von vorher „unter dem Zeiger“, und sein
+/// Tooltip erschiene fern von ihm (Handtest F5).
+pub fn hover_at(view: &mut CanvasViewState, store: &CanvasStore, rect: Rect, over: Option<Pos2>) {
+    let Some(p) = over.filter(|_| !store.tool && view.drag.is_none()) else {
+        view.hover = None;
+        return;
+    };
+    if view.index.revision() != Some(store.revision) {
+        view.index = SpatialIndex::build(store);
+    }
+    let px = f64::from(view.xform.px_per_mm);
+    let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
+    let at = view.xform.to_world(rect, p);
+    view.hover = select::hit(store, &view.index, at, tol, px);
 }
 
 /// Die Regeln aus der Moduldoku für ein Bild; liefert die Ereignisse fürs Plug-in.
@@ -121,6 +169,7 @@ fn route(
     for e in fe.discrete {
         if store.tool {
             view.boxing = None;
+            view.menu = None;
             match e {
                 CanvasEvent::Escape => end(store, ToolEnd::Escape, &mut discrete),
                 CanvasEvent::Context(_) => end(store, ToolEnd::Context, &mut discrete),
@@ -148,19 +197,7 @@ fn route(
     if let (Some(m), Some(b)) = (&fe.last_move, &mut view.boxing) {
         b.1 = x.to_screen(rect, [m.raw.0, m.raw.1]);
     }
-    // Aufleuchten: nur ohne Werkzeug und solange der Zeiger über der Fläche ist.
-    let gone = events.iter().fold(false, |gone, e| match e {
-        Event::PointerMoved(p) => !rect.contains(*p),
-        Event::PointerGone => true,
-        _ => gone,
-    });
-    if store.tool || gone || view.drag.is_some() {
-        view.hover = None;
-    } else if let Some(m) = &fe.last_move {
-        let px = f64::from(x.px_per_mm);
-        let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
-        view.hover = select::hit(store, &view.index, [m.raw.0, m.raw.1], tol, px);
-    }
+    // Das Aufleuchten rechnet die Ansicht je Bild nach dem Malen ([`hover_at`]).
     let wants_moves = store.tool || store.hover;
     out.extend(input::outgoing(
         FrameEvents {
@@ -248,6 +285,18 @@ fn free(
         }
         CanvasEvent::Context(p) => {
             view.boxing = None;
+            // Ohne Werkzeug fragt das Programm nach dem Kontextmenü: die Treffer unter dem
+            // Zeiger, die ausgewählten zuerst.
+            let raw = [p.raw.0, p.raw.1];
+            let px = f64::from(x.px_per_mm);
+            let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
+            let under = select::hits(store, &view.index, raw, tol, px);
+            view.context_ask = Some(ContextAsk {
+                screen: x.to_screen(rect, raw),
+                at: raw,
+                ids: select::selected_first(under, &store.selection),
+            });
+            view.menu = None;
             out.push(CanvasEvent::Context(p));
         }
         e => out.push(e),

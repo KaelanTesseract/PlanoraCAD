@@ -6,7 +6,6 @@ use super::index::{SpatialIndex, half_width, overlaps, select_bounds_at};
 use super::store::CanvasStore;
 use egui::Pos2;
 use planora_plugin_api::draw::{Element, Geometry};
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 type P = [f64; 2];
@@ -271,24 +270,41 @@ pub fn hit(
     tol_mm: f64,
     px_per_mm: f64,
 ) -> Option<u64> {
+    hits(store, idx, p, tol_mm, px_per_mm).into_iter().next()
+}
+
+/// Alle Elemente unter `p` (wie [`hit`]), das nächste zuerst: nach Abstand, bei gleichem Abstand
+/// das der oberen Ebene, dann das mit der größeren Kennung.
+pub fn hits(
+    store: &CanvasStore,
+    idx: &SpatialIndex,
+    p: [f64; 2],
+    tol_mm: f64,
+    px_per_mm: f64,
+) -> Vec<u64> {
     let tol = tol_mm.max(0.0);
     let reach = tol + idx.pad_mm();
     let q = [[p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach]];
-    let mut best: Option<(f64, usize, u64)> = None;
+    let mut found: Vec<(f64, usize, u64)> = Vec::new();
     for id in candidates(idx, q) {
         let Some((layer, e)) = lookup(store, id) else {
             continue;
         };
         let d = distance(e, p, px_per_mm);
-        if d > tol {
-            continue;
-        }
-        let key = |d: f64, l: usize, i: u64| (d, Reverse(l), Reverse(i));
-        if best.is_none_or(|(bd, bl, bi)| key(d, layer, id) < key(bd, bl, bi)) {
-            best = Some((d, layer, id));
+        if d <= tol {
+            found.push((d, layer, id));
         }
     }
-    best.map(|(_, _, id)| id)
+    found.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)).then(b.2.cmp(&a.2)));
+    found.into_iter().map(|(_, _, id)| id).collect()
+}
+
+/// Die Treffer mit den ausgewählten zuerst (jede Gruppe in ihrer Reihenfolge).
+pub fn selected_first(hits: Vec<u64>, selection: &BTreeSet<u64>) -> Vec<u64> {
+    let (mut chosen, rest): (Vec<u64>, Vec<u64>) =
+        hits.into_iter().partition(|id| selection.contains(id));
+    chosen.extend(rest);
+    chosen
 }
 
 /// Die Elemente im Rahmen `r` (min, max): `Window` ganz drin (die Form, ohne Strichbreite),

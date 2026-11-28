@@ -430,6 +430,7 @@ fn toggle_off_stops_and_saves() {
             source: Some("file".to_string()),
             folder: None,
             folder_write: false,
+            settings: Default::default(),
         }),
         "gleich gespeichert"
     );
@@ -459,6 +460,7 @@ fn revoke_returns_to_ask() {
             source: Some("file".to_string()),
             folder: None,
             folder_write: false,
+            settings: Default::default(),
         },
     );
     let mut h = harness(
@@ -507,6 +509,7 @@ fn denied_right_shown() {
             source: Some("file".to_string()),
             folder: None,
             folder_write: false,
+            settings: Default::default(),
         },
     );
     let mut h = harness(
@@ -616,6 +619,7 @@ fn window_shows_list_and_details_with_rights() {
             source: Some("file".to_string()),
             folder: None,
             folder_write: false,
+            settings: Default::default(),
         },
     );
     let places = orte("fenster", &["beispiel-hallo"], &["test-faelle"]);
@@ -733,6 +737,7 @@ fn netz_erlaubt() -> Config {
             source: Some("file".to_string()),
             folder: None,
             folder_write: false,
+            settings: Default::default(),
         },
     );
     config

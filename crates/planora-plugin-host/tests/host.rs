@@ -2,13 +2,14 @@
 //! Rechte-Nachfrage und Netz über das Ereignis-Postfach. Die Test-Pakete werden in eigene
 //! Temp-Fundorte installiert.
 
+use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
 use planora_plugin_host::rights::{Answer, Grant};
 use planora_plugin_host::runtime::{
-    DocumentEvent, FileMode, HttpResponse, Level, Placement, PluginError, Profile, RequestResult,
-    Section, Segment, SketchInfo, TreeEvent,
+    DocumentEvent, Environment, FileMode, HttpResponse, LengthUnit, Level, Placement, PluginError,
+    Profile, RequestResult, Section, Segment, SketchInfo, Theme, TreeEvent,
 };
 use planora_plugin_host::{EntryState, HostEvent, HostServices, PluginHost, PluginState};
 use std::collections::{BTreeMap, BTreeSet};
@@ -353,6 +354,7 @@ fn saved_rights_from_config() {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            settings: BTreeMap::new(),
         },
     )]);
     h.start_all(&config);
@@ -496,6 +498,7 @@ fn mit_netzrecht(name: &str, bundled_too: bool) -> (PluginHost, Places) {
             author: Some("Dennis Guse".to_string()),
             net_hosts: vec!["example.org".to_string()],
             source: Some("file".to_string()),
+            settings: BTreeMap::new(),
         },
     )]));
     warten(&mut h, FAELLE);
@@ -640,6 +643,7 @@ fn saved_rights_need_same_author_and_hosts() {
         author: author.map(str::to_string),
         net_hosts: hosts.iter().map(|h| h.to_string()).collect(),
         source: source.map(str::to_string),
+        settings: BTreeMap::new(),
     };
     let faelle = |author: Option<&str>, hosts: &[&str]| faelle_von(author, hosts, Some("file"));
     let cases = [
@@ -1192,7 +1196,7 @@ fn tree_limits() {
 #[test]
 fn api_01_rejected() {
     let p = orte("api-01", &["test-faelle"]);
-    manifest_aendern(&p, "api = \"0.3\"", "api = \"0.1\"");
+    manifest_aendern(&p, "api = \"0.4\"", "api = \"0.1\"");
     let mut h = PluginHost::new(p.clone());
     h.start_all(&BTreeMap::new());
     warten(&mut h, FAELLE);
@@ -1528,7 +1532,10 @@ fn host_lists_workspaces() {
         ("planora.test-faelle", "pruef")
     );
     assert_eq!(w[0].toolbar.len(), 1);
-    assert_eq!(w[0].toolbar[0].buttons, ["fl-werkzeug", "fl-zeichnen"]);
+    assert_eq!(
+        w[0].toolbar[0].buttons,
+        ["fl-werkzeug", "fl-zeichnen", "kontext"]
+    );
     assert!(
         h.commands()
             .iter()
@@ -1538,4 +1545,353 @@ fn host_lists_workspaces() {
     assert!(hallo.workspaces().is_empty());
     aufraeumen(&p);
     aufraeumen(&p2);
+}
+
+/// Der Befehl `id` von test-faelle.
+fn befehl(h: &PluginHost, id: &str) -> planora_plugin_host::PluginCommand {
+    h.commands()
+        .into_iter()
+        .find(|c| c.full_id == format!("{FAELLE}.{id}"))
+        .unwrap_or_else(|| panic!("Befehl {id} fehlt"))
+}
+
+#[test]
+fn commands_carry_places() {
+    let p = orte("plaetze", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    let events = warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert_eq!(
+        befehl(&h, "platz-erstellen").places,
+        vec![CommandPlace::MenuCreate, CommandPlace::ToolbarCreate]
+    );
+    assert_eq!(
+        befehl(&h, "platz-koerper").places,
+        vec![CommandPlace::TreeBody]
+    );
+    assert_eq!(
+        befehl(&h, "platz-pruefen").places,
+        vec![CommandPlace::ToolbarInspect]
+    );
+    // Ohne Angabe und mit unbekanntem Platz: Menü „Zusatzmodule“.
+    assert_eq!(befehl(&h, "endlos").places, vec![CommandPlace::MenuAddins]);
+    assert_eq!(
+        befehl(&h, "platz-unbekannt").places,
+        vec![CommandPlace::MenuAddins]
+    );
+    let logs: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::Log { plugin, text, .. } if plugin == FAELLE => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        logs.iter().filter(|t| t.contains("menu.nirgends")).count(),
+        1,
+        "{logs:?}"
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn old_commands_stay_in_addins() {
+    let (h, p) = gestartet("plaetze-alt", &["beispiel-hallo"]);
+    let cmds = h.commands();
+    assert!(!cmds.is_empty());
+    assert!(
+        cmds.iter()
+            .all(|c| c.places == vec![CommandPlace::MenuAddins])
+    );
+    aufraeumen(&p);
+}
+
+/// Plug-ins Etappe 4, Task 9: Einstellungen kommen beim Start an (`host-info.settings`,
+/// `settings.get`), „OK“ meldet geänderte Kennungen (`on-settings`), unbekannte bleiben.
+#[test]
+fn settings_reach_plugin_and_survive() {
+    use planora_plugin_host::runtime::{FieldKind, FieldValue};
+    let p = orte("einstellungen", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    let gespeichert = BTreeMap::from([
+        ("gitter".to_string(), "7".to_string()),
+        ("alt".to_string(), "x".to_string()),
+    ]);
+    h.start_all(&BTreeMap::from([(
+        FAELLE.to_string(),
+        PluginState {
+            settings: gespeichert.clone(),
+            ..Default::default()
+        },
+    )]));
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    // Der Dialog ist mit dem gespeicherten Wert vorbelegt.
+    let d = h.settings_dialog(FAELLE).expect("Einstellungsdialog");
+    assert!(matches!(&d.fields[0].kind, FieldKind::Number(n) if n.value == 7.0));
+    h.run_command(FAELLE, "einstellung-lesen");
+    let m = meldungen(&h.poll());
+    assert!(
+        m.iter().any(|(_, t)| t == "einstellung Some(\"7\")"),
+        "{m:?}"
+    );
+    // Gleicher Wert und die Vorgabe (leerer Name): nichts geändert, kein `on-settings`; der
+    // Name wird trotzdem gemerkt.
+    let werte = |g: f64| {
+        vec![
+            ("gitter".to_string(), FieldValue::Number((g, String::new()))),
+            ("name".to_string(), FieldValue::Text(String::new())),
+        ]
+    };
+    h.apply_settings(FAELLE, &werte(7.0)).unwrap();
+    assert!(meldungen(&h.poll()).is_empty());
+    assert_eq!(h.settings(FAELLE)["name"], "");
+    h.apply_settings(FAELLE, &werte(10.0)).unwrap();
+    let m = meldungen(&h.poll());
+    assert!(
+        m.iter().any(|(_, t)| t == "einstellungen [\"gitter\"]"),
+        "{m:?}"
+    );
+    h.run_command(FAELLE, "einstellung-lesen");
+    let m = meldungen(&h.poll());
+    assert!(
+        m.iter().any(|(_, t)| t == "einstellung Some(\"10\")"),
+        "{m:?}"
+    );
+    // Über der Grenze: abgelehnt, alles bleibt.
+    let riesig = vec![("name".to_string(), FieldValue::Text("x".repeat(5000)))];
+    assert!(h.apply_settings(FAELLE, &riesig).is_err());
+    assert_eq!(h.settings(FAELLE)["gitter"], "10");
+    // Ausgeschaltet bleiben die Einstellungen im Zustand, auch die unbekannte Kennung.
+    h.set_enabled(FAELLE, false);
+    let s = &h.plugin_states()[FAELLE];
+    assert_eq!(s.settings["gitter"], "10");
+    assert_eq!(s.settings["alt"], "x");
+    assert!(h.settings_dialog(FAELLE).is_none());
+    aufraeumen(&p);
+}
+
+/// Ein eingeschaltetes Plug-in ohne Rechte, aber mit Einstellungen, fällt beim Speichern nicht
+/// als „Vorgabe“ weg.
+#[test]
+fn settings_alone_are_saved() {
+    let p = orte("einstellungen-allein", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::from([(
+        FAELLE.to_string(),
+        PluginState {
+            settings: BTreeMap::from([("gitter".to_string(), "3".to_string())]),
+            ..Default::default()
+        },
+    )]));
+    warten(&mut h, FAELLE);
+    let s = h.plugin_states();
+    assert_eq!(s[FAELLE].settings["gitter"], "3");
+    assert!(s[FAELLE].enabled);
+    aufraeumen(&p);
+}
+
+/// Plug-ins Etappe 4, Task 10: Die Zwischenablage beschreibt nur ein vom Nutzer ausgelöster Aufruf
+/// (hier ein Befehl); `init`, `tooltip`, `context-menu` und `on-settings` werden abgewiesen.
+#[test]
+fn clipboard_write_only_when_user_triggered() {
+    use planora_plugin_host::runtime::FieldValue;
+    let p = orte("ablage", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    let start = warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    // `init` darf nicht schreiben.
+    assert!(
+        meldungen(&start)
+            .iter()
+            .any(|(_, t)| t.contains("ablage-verboten")),
+        "{:?}",
+        meldungen(&start)
+    );
+    assert!(
+        !start
+            .iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    // Ein Befehl darf.
+    h.run_command(FAELLE, "ablage-schreiben");
+    let ev = h.poll();
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { text, .. } if text == "hallo")),
+        "{ev:?}"
+    );
+    // `on-settings` ist kein Nutzeraufruf.
+    h.apply_settings(
+        FAELLE,
+        &[(
+            "gitter".to_string(),
+            FieldValue::Number((7.0, String::new())),
+        )],
+    )
+    .unwrap();
+    let ev = h.poll();
+    assert!(
+        meldungen(&ev)
+            .iter()
+            .any(|(_, t)| t.contains("ablage-verboten")),
+        "{:?}",
+        meldungen(&ev)
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    // `tooltip` und `context-menu` ebenso.
+    let _ = h.tooltip(FAELLE, "pruef", 1);
+    let _ = h.context_menu(FAELLE, "pruef", (0.0, 0.0), vec![1]);
+    let ev = h.poll();
+    let n = meldungen(&ev)
+        .iter()
+        .filter(|(_, t)| t.contains("ablage-verboten"))
+        .count();
+    assert_eq!(n, 2, "{:?}", meldungen(&ev));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    // `on-environment` ebenso.
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Mm, "en"));
+    assert!(h.deliver_environment());
+    let ev = h.poll();
+    assert_eq!(
+        meldungen(&ev)
+            .iter()
+            .filter(|(_, t)| t.contains("ablage-verboten"))
+            .count(),
+        1,
+        "{:?}",
+        meldungen(&ev)
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn giant_clipboard_refused() {
+    let (mut h, p) = gestartet("ablage-riesig", &["test-faelle"]);
+    h.run_command(FAELLE, "ablage-riesig");
+    let ev = h.poll();
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    let m = meldungen(&ev);
+    assert!(m.iter().any(|(_, t)| t.contains("ablage-fehler")), "{m:?}");
+    aufraeumen(&p);
+}
+
+fn umgebung(theme: Theme, unit: LengthUnit, language: &str) -> Environment {
+    Environment {
+        theme,
+        unit,
+        decimal: if language == "de" { "," } else { "." }.to_string(),
+        language: language.to_string(),
+    }
+}
+
+/// Meldungstexte, die mit `anfang` beginnen.
+fn meldungen_mit(ev: &[HostEvent], anfang: &str) -> Vec<String> {
+    meldungen(ev)
+        .into_iter()
+        .map(|(_, t)| t)
+        .filter(|t| t.starts_with(anfang))
+        .collect()
+}
+
+/// Ein Sprachwechsel erreicht auch ein laufendes Plug-in: `i18n.text` liefert danach die neue
+/// Sprache.
+#[test]
+fn language_change_reaches_running_plugin() {
+    let (mut h, _p) = gestartet("umgebung-sprache", &["test-faelle"]);
+    h.poll();
+    h.set_environment(umgebung(Theme::Light, LengthUnit::Mm, "de"));
+    assert!(h.deliver_environment());
+    assert_eq!(
+        meldungen_mit(&h.poll(), "sprachtext"),
+        ["sprachtext Umgebung zeigen"]
+    );
+    h.set_environment(umgebung(Theme::Light, LengthUnit::Mm, "en"));
+    assert!(h.deliver_environment());
+    assert_eq!(
+        meldungen_mit(&h.poll(), "sprachtext"),
+        ["sprachtext umgebung-befehl"]
+    );
+}
+
+/// Mehrere Änderungen vor der Zustellung werden eine Meldung mit dem letzten Stand.
+#[test]
+fn environment_once_per_frame() {
+    let (mut h, p) = gestartet("umgebung-einmal", &["test-faelle"]);
+    h.poll();
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Mm, "de"));
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    assert!(h.deliver_environment());
+    let ev = h.poll();
+    assert_eq!(meldungen_mit(&ev, "umgebung"), ["umgebung dark inch , de"]);
+    // Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
+    assert!(
+        meldungen(&ev)
+            .iter()
+            .any(|(_, t)| t.contains("ablage-verboten"))
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
+    );
+    assert!(!h.deliver_environment());
+    // Derselbe Stand noch einmal ändert nichts.
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    assert!(!h.deliver_environment());
+    aufraeumen(&p);
+}
+
+/// Eine vor dem Start gesetzte Umgebung steht ab dem ersten `init` in `host-info`.
+#[test]
+fn host_info_carries_environment() {
+    let p = orte("umgebung-start", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    h.start_all(&BTreeMap::new());
+    let ev = warten(&mut h, FAELLE);
+    assert_eq!(meldungen_mit(&ev, "start"), ["start dark inch , de"]);
+    // Der Start brauchte keine Zustellung mehr: keine Meldung `umgebung`.
+    h.deliver_environment();
+    assert!(meldungen_mit(&h.poll(), "umgebung").is_empty());
+    aufraeumen(&p);
+}
+
+/// Eine Änderung zwischen Start und „läuft“ erreicht die Instanz doch (genau einmal).
+#[test]
+fn environment_change_while_loading_is_delivered() {
+    let p = orte("umgebung-laden", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.set_environment(umgebung(Theme::Light, LengthUnit::Mm, "de"));
+    h.start_all(&BTreeMap::new());
+    // Die Instanz lädt noch (der Zustand wechselt erst in `poll`).
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    h.set_environment(umgebung(Theme::Dark, LengthUnit::Inch, "de"));
+    // Eine Zustellung noch während des Ladens verbraucht die Änderung, erreicht die Instanz aber
+    // nicht.
+    assert!(h.deliver_environment());
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    let ev = warten(&mut h, FAELLE);
+    assert_eq!(meldungen_mit(&ev, "start"), ["start light mm , de"]);
+    // Die späte Zustellung meldet sich als Änderung (die Zwischenspeicher der App leeren sich).
+    assert!(h.deliver_environment());
+    let ev = h.poll();
+    assert_eq!(meldungen_mit(&ev, "umgebung"), ["umgebung dark inch , de"]);
+    assert!(!h.deliver_environment(), "nichts Neues");
+    assert!(meldungen_mit(&h.poll(), "umgebung").is_empty());
+    aufraeumen(&p);
 }

@@ -7,17 +7,16 @@
 //! Gegenstücke ([`WasmStr`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt
 //! und gemessen wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt.
 //!
-//! Die Typen passen auf beide Fassungen des Vertrags (wasmtime prüft nach Feldnamen und Form);
-//! nur die Feldart unterscheidet sich (0.3 kennt `preview`).
+//! Die Typen passen auf alle Fassungen des Vertrags (wasmtime prüft nach Feldnamen und Form);
+//! nur die Feldart unterscheidet sich (ab 0.3 mit `preview`).
 //!
 //! Ergebnisse der Exporte (`init`, `tree`, Fehlertexte) lassen sich so nicht heben: siehe
 //! [`Begrenzt`].
 
-use crate::bindings::v0_3::planora::plugin::types::{PickKind, Unit};
 use crate::canvas::MAX_LAYERS;
 use crate::runtime::{
     Column, Dialog, Field, FieldKind, FileFilter, LayerColor, LayerInfo, NumberField, OptionItem,
-    Row, Section,
+    PickKind, Row, Section, Status, StatusButton, StatusLevel, Unit,
 };
 use crate::services::MAX_BYTES;
 use crate::{
@@ -214,6 +213,27 @@ pub struct RawLayer {
 pub struct RawSection {
     pub schema: u32,
     pub bytes: WasmList<u8>,
+}
+
+/// `status-button` roh (Vertrag 0.4).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawStatusButton {
+    #[component(name = "label-key")]
+    pub label_key: WasmStr,
+    pub command: WasmStr,
+}
+
+/// `status` roh (Vertrag 0.4).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawStatus {
+    pub level: StatusLevel,
+    #[component(name = "text-key")]
+    pub text_key: WasmStr,
+    pub args: WasmList<(WasmStr, WasmStr)>,
+    pub expires: u32,
+    pub button: Option<RawStatusButton>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -577,6 +597,70 @@ pub fn lift_filters<S: AsContextMut>(
         });
     }
     Ok((out, suggested))
+}
+
+/// Hebt eine Meldung aus `ui.status`: Schlüssel und Befehl je höchstens [`MAX_COMMAND_STRING`]
+/// Bytes, die Argumente (Namen und Werte) zusammen mit allen Texten höchstens `max` Bytes (wie
+/// `i18n.text`) – gezählt vor dem Kopieren.
+pub fn lift_status<S: AsContextMut>(
+    store: &mut S,
+    s: &RawStatus,
+    max: usize,
+) -> Result<Status, String> {
+    let too_long = || {
+        tr!(
+            "plugin-command-string-too-long",
+            max = MAX_COMMAND_STRING.to_string()
+        )
+    };
+    // Ein Argument über der ganzen Grenze: dieselbe Meldung wie ein volles Budget.
+    let too_large = || {
+        tr!(
+            "plugin-data-too-large",
+            max = (max >> 20).max(1).to_string()
+        )
+    };
+    let mut budget = Budget::new(max);
+    let text_key = text_in(
+        store,
+        &s.text_key,
+        MAX_COMMAND_STRING,
+        &too_long,
+        &mut budget,
+    )?;
+    let mut args = reserve::<(String, String)>(&mut budget, s.args.len())?;
+    for i in 0..s.args.len() {
+        let (name, value) = element(store, &s.args, i)?;
+        let name = text_in(store, &name, max, &too_large, &mut budget)?;
+        let value = text_in(store, &value, max, &too_large, &mut budget)?;
+        args.push((name, value));
+    }
+    let button = match &s.button {
+        None => None,
+        Some(b) => Some(StatusButton {
+            label_key: text_in(
+                store,
+                &b.label_key,
+                MAX_COMMAND_STRING,
+                &too_long,
+                &mut budget,
+            )?,
+            command: text_in(
+                store,
+                &b.command,
+                MAX_COMMAND_STRING,
+                &too_long,
+                &mut budget,
+            )?,
+        }),
+    };
+    Ok(Status {
+        level: s.level,
+        text_key,
+        args,
+        expires: s.expires,
+        button,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------

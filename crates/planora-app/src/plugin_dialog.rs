@@ -77,6 +77,9 @@ pub struct OpenPluginDialog {
     /// Ein Klick auf den Wahlknopf entscheidet danach, nicht nach dem Stand eines früheren
     /// Laufs der Closure im selben Bild (abgedockt läuft sie evtl. mehrmals).
     picking_at_start: Option<String>,
+    /// `Copy`, `Cut` und `Paste` aus dem eigenen Fenster des abgedockten Dialogs (kein Textfeld hat
+    /// dort die Tastatur); [`crate::plugins::Plugins`] schickt sie an das Plug-in.
+    pub clip_events: Vec<egui::Event>,
 }
 
 /// Anfangswert eines Felds aus seiner Beschreibung.
@@ -166,6 +169,7 @@ impl OpenPluginDialog {
             previews: BTreeMap::new(),
             picking: None,
             picking_at_start: None,
+            clip_events: Vec::new(),
         };
         d.reopen(spec);
         d
@@ -296,6 +300,20 @@ pub fn show(
     texts: &dyn Fn(&str) -> String,
     env: &DialogEnv<'_>,
 ) -> Option<DialogEvent> {
+    let id = d.window_id();
+    show_as(ctx, d, texts, env, "plugin_dialog", id)
+}
+
+/// Wie [`show`], abdockbar unter `dock_key` (aus `detach::DIALOG_KEYS`) und mit der Fenster-Id
+/// `id` (etwa der Einstellungsdialog, [`crate::plugin_settings`]).
+pub fn show_as(
+    ctx: &egui::Context,
+    d: &mut OpenPluginDialog,
+    texts: &dyn Fn(&str) -> String,
+    env: &DialogEnv<'_>,
+    dock_key: &'static str,
+    id: egui::Id,
+) -> Option<DialogEvent> {
     // Ohne Recht (etwa gerade zurückgenommen) oder bei offener Skizze kein Wahlmodus.
     if !env.model_read || env.sketch_open {
         d.picking = None;
@@ -308,12 +326,11 @@ pub fn show(
     // Beide Teile (Inhalt und Fußzeile) brauchen sie: Zellen statt zweier `&mut`.
     let cancel = Cell::new(false);
     let invalid = Cell::new(d.has_invalid_number(env.scope));
-    let id = d.window_id();
     let title = texts(&d.spec.title_key);
     // Voll ausgeschrieben, weil `Dialog` hier die Beschreibung des Plug-ins ist; so findet der
-    // Test `dialog_dock_keys` den Aufruf.
+    // Test `dialog_dock_keys` den Aufruf (der Schlüssel steht beim Aufrufer).
     dialog::Dialog::new(title, DialogSize::Normal)
-        .dock_key("plugin_dialog")
+        .dock_key(dock_key)
         .id(id)
         .open(&mut open)
         .show_with_footer(
@@ -321,6 +338,24 @@ pub fn show(
             |ui| {
                 // Läuft die Closure mehrmals je Bild, beginnt jeder Lauf frisch.
                 let mut bad = false;
+                // Im eigenen Fenster gehören `Copy`, `Cut` und `Paste` dem Dialog (das Fenster
+                // bekommt sie nur mit Fokus), außer ein Textfeld darin hat die Tastatur.
+                if ui.ctx().viewport_id() != egui::ViewportId::ROOT
+                    && !crate::viewport::typing(ui.ctx())
+                {
+                    let mine: Vec<egui::Event> = ui.ctx().input_mut(|i| {
+                        let (mine, rest) =
+                            std::mem::take(&mut i.events).into_iter().partition(|e| {
+                                matches!(
+                                    e,
+                                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+                                )
+                            });
+                        i.events = rest;
+                        mine
+                    });
+                    d.clip_events.extend(mine);
+                }
                 if let Some(changed) = content(ui, d, texts, env, &mut bad) {
                     event = Some(DialogEvent::Changed(changed));
                 }

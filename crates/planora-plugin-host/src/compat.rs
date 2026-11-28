@@ -1,7 +1,8 @@
 //! Umwandlungen zwischen den Typen der Verträge 0.2 und 0.3.
 //!
-//! 0.3 fügt nur hinzu: Jeder 0.2-Wert hat ein 0.3-Gegenstück. Die Laufzeit arbeitet überall mit den
-//! 0.3-Typen; ein 0.2-Plug-in wird über diese Umwandlungen an denselben Code angeschlossen.
+//! 0.3 fügt nur hinzu: Jeder 0.2-Wert hat ein 0.3-Gegenstück. Die Laufzeit arbeitet mit den
+//! 0.4-Typen; ein 0.2-Plug-in wird über diese Umwandlungen und dann über `compat_0_3` an denselben
+//! Code angeschlossen.
 //! Richtung 0.2 → 0.3 für alles, was vom Plug-in kommt (Dialoge, Anmeldung, Baum), Richtung
 //! 0.3 → 0.2 für alles, was das Programm hineinreicht; die gemeinsamen Werte beider Richtungen
 //! (`HostInfo`, Dialog-Ereignisse, Ergebnisse, Dokument, Modell, Baum-Ereignisse) gehen in beide.

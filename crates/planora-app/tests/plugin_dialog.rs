@@ -1187,6 +1187,7 @@ fn modellrecht_arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
             source: Some("file".to_string()),
             folder: None,
             folder_write: false,
+            settings: Default::default(),
         },
     );
     let mut ws = Workspace::new(None, config.clone());

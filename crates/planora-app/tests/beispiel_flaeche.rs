@@ -1,4 +1,6 @@
 //! Plug-ins Etappe 3, Task 15: das Beispiel-Plug-in `beispiel-flaeche` (Vertrag 0.3) im Programm.
+//! (Plug-ins Etappe 4, Task 12: das Paket ist jetzt Vertrag 0.4 – Kontextmenü, Tooltip, Einstellung,
+//! Statuszeile, Menü „Erstellen“, Zwischenablage; `beispiel-hallo` bleibt 0.2.)
 //! Zwei Arbeitsbereiche „Fläche A“ und „Fläche B“ mit Symbol aus dem Paket; Zeichnen, Wählen,
 //! Verschieben und Löschen sind je ein Schritt; beide Flächen gleichzeitig zu sehen (eine im
 //! Hauptfenster, eine abgedockt); `beispiel-hallo` (Vertrag 0.2) läuft daneben weiter.
@@ -10,7 +12,7 @@ mod common;
 
 use eframe::App as _;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
-use planora_app::app::PlanoraApp;
+use planora_app::app::{self, PlanoraApp};
 use planora_app::canvas::registry::{WsRef, intern};
 use planora_app::canvas::tool;
 use planora_app::canvas::window as canvas_window;
@@ -20,13 +22,19 @@ use planora_app::detach::{self, Place};
 use planora_app::drawing_state::WorkArea;
 use planora_app::keymap::dispatch;
 use planora_app::keymap::{Action, Binding, KeyChord};
+use planora_app::plugin_canvas::Clip;
 use planora_app::plugins::{self, Plugins};
 use planora_app::workspace::Workspace;
-use planora_app::{fonts, plugin_canvas, plugin_document, theme, workarea_switcher};
+use planora_app::{
+    fonts, plugin_canvas, plugin_document, plugin_places as app_places, plugin_status, theme,
+    workarea_switcher,
+};
 use planora_feature::SectionData;
 use planora_plugin_host::EntryState;
+use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
+use planora_plugin_host::runtime::{Environment, FieldValue, LengthUnit, MenuKind, Theme};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use std::path::{Path, PathBuf};
@@ -62,12 +70,14 @@ fn raw(events: Vec<Event>) -> egui::RawInput {
 
 /// Ein Arbeitsbereich (Programm ohne Oberfläche) mit beiden laufenden Plug-ins.
 fn arbeitsbereich(name: &str, ctx: &egui::Context) -> Workspace {
+    arbeitsbereich_mit(name, ctx, Config::default())
+}
+
+/// Wie [`arbeitsbereich`], mit der gespeicherten Konfiguration `config` (Neustart).
+fn arbeitsbereich_mit(name: &str, ctx: &egui::Context, config: Config) -> Workspace {
     planora_i18n::set_global(planora_i18n::german());
     let root = common::temp_root(&format!("planora-bflaeche-{name}"));
-    let mut ws = Workspace::new(
-        Some(Library::open(&root.join("projekte")).unwrap()),
-        Config::default(),
-    );
+    let mut ws = Workspace::new(Some(Library::open(&root.join("projekte")).unwrap()), config);
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     ws.config_path = root.join("cfg").join("config.json");
     ws.plugins = Plugins::new(orte(&root.join("plugins")), &ws.config);
@@ -294,9 +304,17 @@ fn two_workspaces_in_switcher() {
     let spaces = plugin_canvas::switcher_spaces(&ws);
     assert_eq!(spaces.len(), 2);
     for s in &spaces {
-        let path = s.icon.as_ref().expect("Symbol aus dem Paket");
-        assert!(planora_app::plugin_tree::icon_texture(&ctx, path).is_some());
+        let icon = s.icon.as_ref().expect("Symbol aus dem Paket");
+        assert!(planora_app::plugin_icons::texture(&ctx, icon, false).is_some());
     }
+    // Der Umschalter baut seine Liste in jedem Bild neu: die Platte wird nur beim ersten Mal
+    // abgesucht (je Plug-in, Generation und Schlüssel), nicht in jedem Bild.
+    let probes = ws.plugins.icons.probes();
+    assert!(probes >= 1, "beim ersten Bau gesucht");
+    for _ in 0..5 {
+        assert_eq!(plugin_canvas::switcher_spaces(&ws), spaces);
+    }
+    assert_eq!(ws.plugins.icons.probes(), probes, "kein erneutes Suchen");
 }
 
 #[test]
@@ -536,4 +554,1041 @@ fn both_canvases_visible_at_once() {
     assert!(gebaut(&a, "flaeche-a"), "Hauptfenster zeichnet Fläche A");
     assert!(gebaut(&a, "flaeche-b"), "Fenster zeichnet Fläche B");
     assert_eq!(bereich(a.ws()), "flaeche-a");
+}
+
+// -------------------------------------------------------------------------------------------
+// Vertrag 0.4 (Plug-ins Etappe 4, Task 12)
+// -------------------------------------------------------------------------------------------
+
+/// Die Nachrichten und Statusmeldungen der Plug-ins ankommen lassen.
+fn nachrichten(ws: &mut Workspace) -> Vec<String> {
+    ws.plugins.update(&mut ws.config);
+    ws.plugins
+        .take_messages()
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect()
+}
+
+/// Zeichnet in „Fläche A“ ein Rechteck von (0, 0) nach (20, 10) (ein Schritt) und beendet das
+/// Werkzeug.
+fn mit_rechteck(name: &str) -> Workspace {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich(name, &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    taste(&mut ws, Key::R);
+    klick(&mut ws, [0.0, 0.0]);
+    klick(&mut ws, [20.0, 10.0]);
+    taste(&mut ws, Key::Escape);
+    assert_eq!(gesamt(&ws), 1);
+    assert_eq!(schritte(&ws), 1);
+    ws
+}
+
+fn rechtsklick(ws: &mut Workspace, p: [f64; 2]) {
+    let at = bei(p);
+    let taste = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    eingabe(ws, &[Event::PointerMoved(at), taste(true), taste(false)]);
+}
+
+/// Ein Kontextmenü als Ziel und Einträge: (Ebene, „c:<Befehl>“ | „s:<Schlüssel>“ | „-“).
+type Menue = (Option<u64>, Vec<(u8, String)>);
+
+/// Das offene Kontextmenü der gezeigten Fläche.
+fn menue(ws: &Workspace) -> Option<Menue> {
+    let m = ws
+        .active_tab()
+        .state
+        .canvas_ui
+        .views
+        .get(&aktiv(ws))?
+        .menu
+        .as_ref()?;
+    let items = m
+        .items
+        .iter()
+        .map(|i| {
+            let t = match &i.kind {
+                MenuKind::Command(c) => format!("c:{c}"),
+                MenuKind::Separator => "-".to_string(),
+                MenuKind::Submenu(k) => format!("s:{k}"),
+            };
+            (i.level, t)
+        })
+        .collect();
+    Some((m.target, items))
+}
+
+#[test]
+fn flaeche_0_4_context_menu_deletes_with_undo_button() {
+    let mut ws = mit_rechteck("kontextmenue");
+    let id = ebene(&ws, "rahmen")[0];
+    // Rechtsklick auf die untere Kante: „Löschen“ und das Untermenü „Ebene“ (mit der anderen
+    // Ebene), Ziel ist das Element unter dem Zeiger.
+    rechtsklick(&mut ws, [10.0, 0.0]);
+    let (ziel, items) = menue(&ws).expect("Kontextmenü");
+    assert_eq!(ziel, Some(id));
+    assert_eq!(
+        items,
+        vec![
+            (0, "c:loeschen-a".to_string()),
+            (0, "s:menue-ebene".to_string()),
+            (1, "c:ebene-linien-a".to_string()),
+        ]
+    );
+    // „Löschen“ wählen: das Element ist weg, ein Schritt mehr.
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w, "loeschen-a".to_string(), ziel));
+    plugin_canvas::deliver(&mut ws);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 0);
+    assert_eq!(schritte(&ws), 2);
+    // Die Statuszeile meldet den Erfolg mit dem Knopf „Rückgängig“.
+    let meldung = ws
+        .plugins
+        .status
+        .history()
+        .next()
+        .cloned()
+        .expect("Statusmeldung");
+    assert!(meldung.text.ends_with("1 Element gelöscht"), "{meldung:?}");
+    assert_eq!(meldung.expires_s, 5);
+    let (beschriftung, befehl) = meldung.button.expect("Knopf");
+    assert_eq!(beschriftung, "Rückgängig");
+    // Der Knopf holt das Element zurück (auch ein Schritt).
+    plugin_status::run_button(&mut ws, FLAECHE, &befehl);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1);
+    assert_eq!(ebene(&ws, "rahmen").len(), 1);
+    assert_eq!(schritte(&ws), 3);
+}
+
+#[test]
+fn flaeche_context_menu_moves_to_other_layer() {
+    let mut ws = mit_rechteck("ebene");
+    let id = ebene(&ws, "rahmen")[0];
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w, "ebene-linien-a".to_string(), Some(id)));
+    plugin_canvas::deliver(&mut ws);
+    nachrichten(&mut ws);
+    assert!(ebene(&ws, "rahmen").is_empty());
+    assert_eq!(ebene(&ws, "linien"), vec![id]);
+    assert_eq!(schritte(&ws), 2);
+    // Rückgängig bringt es zurück.
+    rueckgaengig(&mut ws);
+    assert_eq!(ebene(&ws, "rahmen"), vec![id]);
+}
+
+#[test]
+fn flaeche_tooltip_shows_size() {
+    let mut ws = mit_rechteck("tooltip");
+    let id = ebene(&ws, "rahmen")[0];
+    assert_eq!(
+        ws.plugins.host.tooltip(FLAECHE, "flaeche-a", id).as_deref(),
+        Some("20 × 10 mm")
+    );
+    assert_eq!(
+        ws.plugins.host.tooltip(FLAECHE, "flaeche-a", id + 100),
+        None
+    );
+    // Der Baumknoten bringt denselben Tooltip mit.
+    let baum = ws
+        .plugins
+        .host
+        .workspace_tree(FLAECHE, "flaeche-a")
+        .unwrap();
+    let knoten = baum.iter().find(|n| n.id == format!("e{id}")).unwrap();
+    assert_eq!(knoten.tooltip.as_deref(), Some("20 × 10 mm"));
+}
+
+/// Das Raster der Fläche `name` im aktiven Tab (mm).
+fn raster(ws: &Workspace, name: &str) -> f64 {
+    let tab = ws.active_tab().id;
+    ws.plugins
+        .document
+        .canvas
+        .with_store(tab, bereich_ref(name), |s| s.grid_mm)
+}
+
+#[test]
+fn flaeche_grid_setting_applies_and_persists() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("gitter", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    assert_eq!(raster(&ws, "flaeche-a"), 1.0, "Vorgabe wie bisher");
+    // „Gitterweite“ 2 mm im Einstellungsdialog (wie nach „OK“).
+    assert!(ws.plugins.host.has_settings(FLAECHE));
+    ws.plugins
+        .host
+        .apply_settings(
+            FLAECHE,
+            &[(
+                "gitter".to_string(),
+                FieldValue::Number((2.0, String::new())),
+            )],
+        )
+        .unwrap();
+    nachrichten(&mut ws);
+    assert_eq!(raster(&ws, "flaeche-a"), 2.0);
+    assert_eq!(raster(&ws, "flaeche-b"), 2.0);
+    assert!(plugins::persist(&mut ws));
+    let config = Config::read_from(&ws.config_path).expect("config.json");
+    assert_eq!(config.plugins[FLAECHE].settings["gitter"], "2");
+    drop(ws);
+    // Nach dem Neustart gilt sie wieder.
+    let mut ws = arbeitsbereich_mit("gitter-neu", &ctx, config);
+    wechseln(&mut ws, "flaeche-a");
+    nachrichten(&mut ws);
+    assert_eq!(raster(&ws, "flaeche-a"), 2.0);
+}
+
+#[test]
+fn flaeche_rectangle_in_create_menu() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("erstellen", &ctx);
+    // „Rechteck“ steht unter „Erstellen“ nur im eigenen Arbeitsbereich (Handtest F1) und bleibt
+    // in der Leiste.
+    wechseln(&mut ws, "flaeche-b");
+    let gruppen = app_places::commands_at(&ws, CommandPlace::MenuCreate);
+    let eigene: Vec<_> = gruppen.iter().filter(|g| g.plugin == FLAECHE).collect();
+    assert_eq!(eigene.len(), 1, "{gruppen:?}");
+    let ids: Vec<&str> = eigene[0]
+        .commands
+        .iter()
+        .map(|c| c.command.as_str())
+        .collect();
+    assert_eq!(ids, ["rechteck-b"]);
+    assert!(eigene[0].commands.iter().all(|c| c.label == "Rechteck"));
+    // Die Wahl führt den Befehl mit dem Arbeitsbereich der Anmeldung aus; das Werkzeug startet
+    // dort.
+    app_places::run(&mut ws, FLAECHE, "rechteck-b");
+    nachrichten(&mut ws);
+    assert_eq!(bereich(&ws), "flaeche-b");
+    let tab = ws.active_tab().id;
+    let laeuft = |name: &str| {
+        ws.plugins
+            .document
+            .canvas
+            .with_store(tab, bereich_ref(name), |s| s.tool)
+    };
+    assert!(laeuft("flaeche-b"));
+    assert!(!laeuft("flaeche-a"));
+}
+
+#[test]
+fn flaeche_paste_is_one_step() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("einfuegen", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w)
+        .or_default()
+        .had_focus = true;
+    plugin_canvas::clipboard(
+        &mut ws,
+        Clip::Paste("rechteck 0 0 4 2\nunsinn\nlinie 1 1 5 5\n".into()),
+    );
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 2);
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(auswahl(&ws).len(), 2, "das Eingefügte ist gewählt");
+    rueckgaengig(&mut ws);
+    assert_eq!(gesamt(&ws), 0);
+}
+
+#[test]
+fn hallo_still_0_2() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(pkg.manifest.api, "0.2");
+    assert_eq!(pkg.manifest.version.to_string(), "0.2.0");
+    // Der Befehl steht nur unter „Zusatzmodule“.
+    let ctx = egui::Context::default();
+    let ws = arbeitsbereich("hallo-02", &ctx);
+    let hat_hallo = |place| {
+        app_places::commands_at(&ws, place)
+            .iter()
+            .any(|g| g.plugin == HALLO)
+    };
+    assert!(hat_hallo(CommandPlace::MenuAddins));
+    for place in [
+        CommandPlace::MenuCreate,
+        CommandPlace::MenuInsert,
+        CommandPlace::MenuInspect,
+        CommandPlace::ToolbarCreate,
+        CommandPlace::ToolbarModify,
+        CommandPlace::ToolbarInspect,
+        CommandPlace::TreeBody,
+    ] {
+        assert!(!hat_hallo(place), "{place:?}");
+    }
+}
+
+/// Die Hilfsbefehle (Kontextmenü, Statusknopf) tragen den Platz `hidden`: sie stehen unter
+/// keinem Platz und nicht in der Tastenbelegung.
+#[test]
+fn helper_commands_are_hidden() {
+    let ctx = egui::Context::default();
+    let ws = arbeitsbereich("hilfsbefehle", &ctx);
+    let cmds = ws.plugins.host.commands();
+    let hilfs: Vec<_> = cmds
+        .iter()
+        .filter(|c| c.command.starts_with("rueckgaengig-") || c.command.starts_with("ebene-"))
+        .collect();
+    assert!(!hilfs.is_empty());
+    assert!(
+        hilfs.iter().all(|c| c.places == [CommandPlace::Hidden]),
+        "{:?}",
+        hilfs
+            .iter()
+            .map(|c| (&c.command, &c.places))
+            .collect::<Vec<_>>()
+    );
+    // Die Befehle der Leiste bleiben sichtbar.
+    assert!(
+        cmds.iter()
+            .any(|c| c.command == "linie-a" && c.places == [CommandPlace::MenuAddins])
+    );
+}
+
+/// Das gezeigte Rechteck „löschen“ wie im Kontextmenü gewählt.
+fn loeschen_per_menue(ws: &mut Workspace, id: u64) {
+    let w = aktiv(ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .chosen
+        .push((w, "loeschen-a".to_string(), Some(id)));
+    plugin_canvas::deliver(ws);
+    nachrichten(ws);
+}
+
+/// Der Knopf „Rückgängig“ der jüngsten Meldung.
+fn status_knopf(ws: &mut Workspace) {
+    let (_, befehl) = ws
+        .plugins
+        .status
+        .history()
+        .find_map(|m| m.button.clone())
+        .expect("Knopf");
+    plugin_status::run_button(ws, FLAECHE, &befehl);
+    nachrichten(ws);
+}
+
+#[test]
+fn flaeche_section_is_schema_2_and_upgrades_from_1() {
+    let ws = mit_rechteck("schema");
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FLAECHE)
+        .unwrap();
+    assert_eq!(s.schema, 2);
+    // Schema 1 hat dieselben Bytes: die Umstellung gibt sie unverändert zurück.
+    let mut ws = ws;
+    let bytes = vec![1, 2, 3];
+    assert_eq!(
+        ws.plugins.host.upgrade_section(FLAECHE, 1, bytes.clone()),
+        Ok(bytes)
+    );
+    assert!(ws.plugins.host.upgrade_section(FLAECHE, 0, vec![]).is_err());
+    // Das Paket 0.3 (document-schema 1) sieht Schema 2 als neuer: der Abschnitt bleibt für es
+    // nur lesbar, es überschreibt ihn nicht (Regel des Programms, `newer_schema_read_only`).
+    let lesen = |name: &str| {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../planora-plugin-host/tests/data/{name}.pcplugin"));
+        Package::read(&std::fs::read(file).unwrap())
+            .unwrap()
+            .manifest
+            .document_schema
+    };
+    assert_eq!(lesen("beispiel-flaeche"), Some(2));
+    assert_eq!(lesen("beispiel-flaeche-0-3"), Some(1));
+}
+
+#[test]
+fn flaeche_undo_button_after_ctrl_z_makes_no_duplicate() {
+    let mut ws = mit_rechteck("knopf-strg-z");
+    let id = ebene(&ws, "rahmen")[0];
+    loeschen_per_menue(&mut ws, id);
+    assert_eq!(gesamt(&ws), 0);
+    rueckgaengig(&mut ws);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1);
+    let schritte_vorher = schritte(&ws);
+    status_knopf(&mut ws);
+    assert_eq!(gesamt(&ws), 1, "kein Duplikat");
+    assert_eq!(schritte(&ws), schritte_vorher);
+}
+
+#[test]
+fn flaeche_undo_button_after_tab_switch_inserts_nothing() {
+    let mut ws = mit_rechteck("knopf-tab");
+    let id = ebene(&ws, "rahmen")[0];
+    loeschen_per_menue(&mut ws, id);
+    ws.new_tab();
+    // Das Programm meldet den Wechsel des Tabs (`switched`).
+    plugin_document::sync(&mut ws);
+    nachrichten(&mut ws);
+    status_knopf(&mut ws);
+    assert_eq!(gesamt(&ws), 0, "nichts im anderen Tab");
+    assert_eq!(schritte(&ws), 0);
+    ws.activate(0);
+    plugin_document::sync(&mut ws);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 0, "auch nicht zurück im ersten");
+}
+
+#[test]
+fn flaeche_old_undo_button_does_nothing_after_other_steps() {
+    let mut ws = mit_rechteck("knopf-alt");
+    let id = ebene(&ws, "rahmen")[0];
+    loeschen_per_menue(&mut ws, id);
+    let alt = ws.plugins.status.history().next().cloned().unwrap();
+    // Danach ein anderer Schritt: ein Rechteck wird eingefügt.
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w)
+        .or_default()
+        .had_focus = true;
+    plugin_canvas::clipboard(&mut ws, Clip::Paste("rechteck 0 0 1 1".into()));
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1);
+    let (_, befehl) = alt.button.unwrap();
+    plugin_status::run_button(&mut ws, FLAECHE, &befehl);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1, "der alte Knopf tut nichts");
+}
+
+/// Der Text, den die Plug-ins nach Kopieren oder Ausschneiden in die Zwischenablage gelegt haben.
+fn zwischenablage(ws: &mut Workspace) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let out = ctx.run_ui(raw(Vec::new()), |ui| plugins::show(ui.ctx(), ws));
+    let texte = out
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    out.drop_without_applying_deltas();
+    texte
+}
+
+fn fokus(ws: &mut Workspace) {
+    let w = aktiv(ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w)
+        .or_default()
+        .had_focus = true;
+}
+
+#[test]
+fn flaeche_copy_and_cut_write_text() {
+    let mut ws = mit_rechteck("kopieren");
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    assert_eq!(auswahl(&ws).len(), 1);
+    fokus(&mut ws);
+    plugin_canvas::clipboard(&mut ws, Clip::Copy);
+    assert_eq!(zwischenablage(&mut ws), ["rechteck 0 0 20 10\n"]);
+    assert_eq!(gesamt(&ws), 1, "Kopieren ändert nichts");
+    // Ausschneiden: derselbe Text, die Elemente sind weg; Schritt und Meldung heißen „Ausschneiden“.
+    plugin_canvas::clipboard(&mut ws, Clip::Cut);
+    nachrichten(&mut ws);
+    assert_eq!(zwischenablage(&mut ws), ["rechteck 0 0 20 10\n"]);
+    assert_eq!(gesamt(&ws), 0);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Ausschneiden")
+    );
+    let m = ws.plugins.status.history().next().cloned().unwrap();
+    assert!(m.text.ends_with("1 Element ausgeschnitten"), "{m:?}");
+}
+
+#[test]
+fn flaeche_line_tooltip_and_decimal_comma() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("linie-tooltip", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    fokus(&mut ws);
+    plugin_canvas::clipboard(
+        &mut ws,
+        Clip::Paste("linie 0 0 3 4\nrechteck 4 2.5 0 0\n".into()),
+    );
+    nachrichten(&mut ws);
+    let ids = ebene(&ws, "linien");
+    assert_eq!(ids.len(), 1);
+    assert_eq!(
+        ws.plugins
+            .host
+            .tooltip(FLAECHE, "flaeche-a", ids[0])
+            .as_deref(),
+        Some("Länge 5 mm")
+    );
+    // Auf Deutsch mit Komma, sobald das Programm es meldet.
+    ws.plugins.host.set_environment(Environment {
+        theme: Theme::Dark,
+        unit: LengthUnit::Mm,
+        decimal: ",".into(),
+        language: "de".into(),
+    });
+    ws.plugins.host.deliver_environment();
+    nachrichten(&mut ws);
+    let rahmen = ebene(&ws, "rahmen");
+    assert_eq!(
+        ws.plugins
+            .host
+            .tooltip(FLAECHE, "flaeche-a", rahmen[0])
+            .as_deref(),
+        Some("4 × 2,5 mm")
+    );
+    // Das Rechteck mit umgekehrten Ecken ist normalisiert: `a` unten links.
+    let bytes = abschnitt(&ws).unwrap();
+    let f = |von: usize| f64::from_le_bytes(bytes[von..von + 8].try_into().unwrap());
+    let zeile = |n: usize| 4 + n * 42;
+    let rechteck = (0..2).map(zeile).find(|z| bytes[z + 9] == 0).unwrap();
+    assert_eq!((f(rechteck + 10), f(rechteck + 18)), (0.0, 0.0));
+    assert_eq!((f(rechteck + 26), f(rechteck + 34)), (4.0, 2.5));
+}
+
+// -------------------------------------------------------------------------------------------
+// Handtest Etappe 4 (2026-11-27): Funde F1 bis F6, möglichst über den echten Weg durch die App
+// -------------------------------------------------------------------------------------------
+
+impl App {
+    /// Ein Bild der ganzen App mit diesen Eingaben; liefert die Texte im Bild.
+    fn bild(&mut self, events: Vec<Event>) -> Vec<common::Seen> {
+        let mut f = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        self.screen
+            .frame_ui_shapes(events, &mut |ui| app.ui(ui, &mut f))
+            .0
+    }
+
+    /// Ein Bild der ganzen App; liefert die ganze Ausgabe (Befehle an die Plattform).
+    fn bild_ausgabe(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        let mut f = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        self.screen
+            .frame_ui_output(events, &mut |ui| app.ui(ui, &mut f))
+    }
+
+    /// Der Bildpunkt des Weltpunkts `p` (mm) auf der gezeigten Fläche.
+    fn punkt(&self, p: [f64; 2]) -> Pos2 {
+        let rect = planora_app::shell_panels::last_layout(&self.screen.ctx)
+            .expect("Layout")
+            .free;
+        let w = aktiv(self.ws());
+        self.ws().active_tab().state.canvas_ui.views[&w]
+            .xform
+            .to_screen(rect, p)
+    }
+
+    /// Ein Klick mit `button` an `at` in drei Bildern (Bewegen, Drücken, Loslassen).
+    fn klick_mit(&mut self, at: Pos2, button: PointerButton) -> Vec<common::Seen> {
+        let b = |pressed| Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        self.bild(vec![Event::PointerMoved(at)]);
+        self.bild(vec![b(true)]);
+        self.bild(vec![b(false)])
+    }
+
+    /// `n` Bilder ohne Eingabe; liefert die Texte des letzten.
+    fn ruhe(&mut self, n: usize) -> Vec<common::Seen> {
+        let mut seen = Vec::new();
+        for _ in 0..n {
+            seen = self.bild(Vec::new());
+        }
+        seen
+    }
+
+    /// Strg gedrückt, `event` (so liefert winit Strg+C/X/V), Strg los, danach ein paar Bilder;
+    /// liefert, was ins Systemfenster zu kopieren war.
+    fn kuerzel(&mut self, event: Event) -> Vec<String> {
+        let mut copied = Vec::new();
+        for events in [
+            vec![Event::ModifiersChanged(Modifiers::COMMAND)],
+            vec![event],
+            vec![Event::ModifiersChanged(Modifiers::default())],
+            Vec::new(),
+            Vec::new(),
+        ] {
+            let out = self.bild_ausgabe(events);
+            copied.extend(kopiert(&out));
+            out.drop_without_applying_deltas();
+        }
+        copied
+    }
+}
+
+/// Was eine Ausgabe ins Systemfenster kopieren lässt.
+fn kopiert(out: &egui::FullOutput) -> Vec<String> {
+    out.platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Die ganze App in „Fläche A“ mit einem Rechteck von (0, 0) nach (20, 10) (ein Schritt, Werkzeug
+/// beendet); die Fläche ist eingeschwungen.
+fn app_mit_rechteck(name: &str) -> App {
+    let mut a = App::neu(name);
+    wechseln(a.ws_mut(), "flaeche-a");
+    a.ruhe(5);
+    {
+        let ws = a.ws_mut();
+        taste(ws, Key::R);
+        klick(ws, [0.0, 0.0]);
+        klick(ws, [20.0, 10.0]);
+        taste(ws, Key::Escape);
+        ws.active_tab_mut().state.canvas_ui.active = None;
+    }
+    a.ruhe(5);
+    assert_eq!(gesamt(a.ws()), 1, "Rechteck gezeichnet");
+    assert_eq!(schritte(a.ws()), 1);
+    a
+}
+
+/// Rechtsklick auf die untere Kante und „Löschen“ im Kontextmenü (über die Oberfläche).
+fn loeschen_ueber_kontextmenue(a: &mut App) {
+    let kante = a.punkt([10.0, 0.0]);
+    a.klick_mit(kante, PointerButton::Secondary);
+    let seen = a.ruhe(3);
+    assert!(menue(a.ws()).is_some(), "Kontextmenü offen");
+    // Das Menü liegt über allem: der letzte Text „Löschen“ im Bild (der erste ist die Leiste).
+    let loeschen = seen
+        .iter()
+        .rfind(|x| x.text == "Löschen")
+        .unwrap_or_else(|| panic!("Löschen: {}", common::join(&seen)))
+        .rect
+        .center();
+    a.klick_mit(loeschen, PointerButton::Primary);
+    a.ruhe(3);
+    assert_eq!(gesamt(a.ws()), 0, "gelöscht");
+}
+
+/// Die Befehle von `beispiel-flaeche` unter „Erstellen“ im gezeigten Bereich.
+fn erstellen(ws: &Workspace) -> Vec<String> {
+    app_places::commands_at(ws, CommandPlace::MenuCreate)
+        .into_iter()
+        .filter(|g| g.plugin == FLAECHE)
+        .flat_map(|g| g.commands)
+        .map(|c| c.command)
+        .collect()
+}
+
+/// F1 und F2: Ein Befehl mit Arbeitsbereich steht an seinen Plätzen nur, solange dieser
+/// Arbeitsbereich aktiv ist (wie in Fusion gehören Menüs und Leisten zum aktiven Arbeitsbereich).
+#[test]
+fn f1_workspace_commands_only_in_their_workspace() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("f1-plaetze", &ctx);
+    assert_eq!(ws.active_tab().state.drawing_ui.area, WorkArea::Model);
+    assert!(erstellen(&ws).is_empty(), "in Konstruktion kein Rechteck");
+    wechseln(&mut ws, "flaeche-a");
+    assert_eq!(erstellen(&ws), ["rechteck-a"]);
+    wechseln(&mut ws, "flaeche-b");
+    assert_eq!(erstellen(&ws), ["rechteck-b"]);
+    // Befehle ohne Arbeitsbereich (beispiel-hallo) bleiben überall.
+    let hallo = |ws: &Workspace| {
+        app_places::commands_at(ws, CommandPlace::MenuAddins)
+            .iter()
+            .any(|g| g.plugin == HALLO)
+    };
+    assert!(hallo(&ws));
+    plugin_canvas::switch_area(&mut ws, WorkArea::Model);
+    assert!(hallo(&ws));
+}
+
+/// F3: Der Knopf „Rückgängig“ in der Statuszeile verschwindet nicht unter dem Zeiger. Im
+/// Handtest lief die Meldung (5 s) ab, während der Zeiger auf dem Knopf lag: der Klick ging ins
+/// Leere, die Meldung verschwand, das Rechteck kam nicht zurück.
+#[test]
+fn f3_status_button_stays_while_pointer_rests_on_it() {
+    let mut a = app_mit_rechteck("f3-knopf");
+    loeschen_ueber_kontextmenue(&mut a);
+    let seen = a.ruhe(1);
+    let knopf = common::find(&seen, "Rückgängig")
+        .unwrap_or_else(|| panic!("Knopf: {}", common::join(&seen)))
+        .rect
+        .center();
+    // Der Zeiger kommt über die Fläche zum Knopf und liest dort länger als die Ablaufzeit.
+    let start = a.punkt([10.0, 0.0]);
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        a.bild(vec![Event::PointerMoved(start + (knopf - start) * t)]);
+    }
+    for _ in 0..7 {
+        a.screen.advance(1.0);
+        a.bild(Vec::new());
+    }
+    let seen = a.ruhe(1);
+    assert!(
+        common::find(&seen, "Rückgängig").is_some(),
+        "Knopf noch da: {}",
+        common::join(&seen)
+    );
+    a.klick_mit(knopf, PointerButton::Primary);
+    a.ruhe(3);
+    assert_eq!(gesamt(a.ws()), 1, "der Knopf holt das Rechteck zurück");
+    assert_eq!(schritte(a.ws()), 3);
+    // Weg vom Feld läuft die Meldung ab.
+    let weg = a.punkt([-30.0, -30.0]);
+    a.bild(vec![Event::PointerMoved(weg)]);
+    for _ in 0..7 {
+        a.screen.advance(1.0);
+        a.bild(Vec::new());
+    }
+    let seen = a.ruhe(1);
+    assert!(
+        common::find(&seen, "Rückgängig").is_none(),
+        "abgelaufen: {}",
+        common::join(&seen)
+    );
+}
+
+/// F4: Ein reiner Hinweis des Programms („Rückgängig: …“) weicht einer jüngeren Meldung eines
+/// Plug-ins; die jüngste gewinnt.
+#[test]
+fn f4_younger_plugin_status_beats_undo_hint() {
+    let mut a = app_mit_rechteck("f4-hinweis");
+    // Strg+Z über die Tastenbelegung: die Statuszeile zeigt „Rückgängig: …“.
+    let _ = commands::run_key_pressed(a.ws_mut(), Action::Undo);
+    let seen = a.ruhe(3);
+    assert!(
+        seen.iter().any(|x| x.text.starts_with("Rückgängig: ")),
+        "{}",
+        common::join(&seen)
+    );
+    let _ = commands::run_key_pressed(a.ws_mut(), Action::Redo);
+    a.ruhe(3);
+    assert_eq!(gesamt(a.ws()), 1);
+    loeschen_ueber_kontextmenue(&mut a);
+    let seen = a.ruhe(2);
+    assert!(
+        seen.iter().any(|x| x.text.ends_with("1 Element gelöscht")),
+        "die Meldung des Plug-ins steht vorn: {}",
+        common::join(&seen)
+    );
+    // Ein jüngerer Hinweis des Programms gewinnt wieder (der Zeiger steht über der Fläche, die
+    // Zeile zeigt dann die Koordinaten; die Meldung des Plug-ins ist nicht mehr vorn).
+    let _ = commands::run_key_pressed(a.ws_mut(), Action::Undo);
+    let seen = a.ruhe(2);
+    assert!(
+        a.ws()
+            .active_tab()
+            .state
+            .info
+            .as_deref()
+            .is_some_and(|i| i.starts_with("Rückgängig: ")),
+        "{:?}",
+        a.ws().active_tab().state.info
+    );
+    assert!(
+        !seen.iter().any(|x| x.text.ends_with("1 Element gelöscht")),
+        "{}",
+        common::join(&seen)
+    );
+}
+
+/// Steht ein Tooltip mit `text` im Bild?
+fn tooltip_da(seen: &[common::Seen], text: &str) -> bool {
+    common::find(seen, text).is_some()
+}
+
+/// F5: Der Tooltip erscheint nur, solange der Treffer unter dem Zeiger genau dieses Element
+/// ist. Im Handtest stand er nach dem Statusknopf (im Verlauf) und nach dem Schließen des
+/// Einstellungsdialogs am Zeiger fern vom Element: der Zeiger lag auf einem Fenster über der
+/// Fläche, das dann verschwand (kein Zeigerereignis der Fläche), und das Programm hielt das
+/// Element von vorher unter dem Zeiger fest. Hier ist das Fenster das Kontextmenü.
+#[test]
+fn f5_tooltip_only_over_its_element() {
+    let mut a = app_mit_rechteck("f5-tooltip");
+    let kante = a.punkt([10.0, 0.0]);
+    a.bild(vec![Event::PointerMoved(kante)]);
+    let seen = a.ruhe(20);
+    assert!(tooltip_da(&seen, "20 × 10 mm"), "{}", common::join(&seen));
+    // Rechtsklick: das Menü liegt über der Fläche; der Zeiger geht auf einen Eintrag fern vom
+    // Element (die Fläche sieht diese Bewegung nicht).
+    a.klick_mit(kante, PointerButton::Secondary);
+    let seen = a.ruhe(3);
+    assert!(menue(a.ws()).is_some(), "Kontextmenü offen");
+    assert!(!tooltip_da(&seen, "20 × 10 mm"), "mit Menü kein Tooltip");
+    let eintrag = seen
+        .iter()
+        .rfind(|x| x.text == "Löschen")
+        .unwrap_or_else(|| panic!("Löschen: {}", common::join(&seen)))
+        .rect;
+    let auf_menue = Pos2::new(eintrag.right() + 10.0, eintrag.center().y);
+    assert!(auf_menue.distance(kante) > 20.0, "fern vom Element");
+    a.bild(vec![Event::PointerMoved(auf_menue)]);
+    a.ruhe(3);
+    // Esc schließt das Menü; der Zeiger liegt still über leerer Fläche: kein Tooltip.
+    for pressed in [true, false] {
+        a.bild(vec![Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }]);
+    }
+    let seen = a.ruhe(20);
+    assert!(menue(a.ws()).is_none(), "Menü zu");
+    assert!(
+        !tooltip_da(&seen, "20 × 10 mm"),
+        "der Zeiger liegt nicht über dem Element: {}",
+        common::join(&seen)
+    );
+    // Zurück über dem Element erscheint er wieder; ein Klick blendet ihn aus.
+    a.bild(vec![Event::PointerMoved(kante)]);
+    let seen = a.ruhe(20);
+    assert!(tooltip_da(&seen, "20 × 10 mm"));
+    let b = |pressed| Event::PointerButton {
+        pos: kante,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    a.bild(vec![b(true)]);
+    let seen = a.bild(vec![b(false)]);
+    assert!(!tooltip_da(&seen, "20 × 10 mm"), "nach dem Klick weg");
+}
+
+/// Das Menü „Bearbeiten“ zweimal gezeichnet; liefert (Text, gesperrt) seiner Einträge.
+fn bearbeiten(ws: &mut Workspace) -> Vec<(String, bool)> {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut found = Vec::new();
+    for _ in 0..2 {
+        let mut out = ctx.run_ui(raw(Vec::new()), |ui| app::edit_menu(ui, ws));
+        found.clear();
+        if let Some(u) = out.platform_output.accesskit_update.take() {
+            for (_, n) in &u.nodes {
+                if let Some(l) = n.label() {
+                    found.push((l.to_string(), n.is_disabled()));
+                }
+            }
+        }
+        out.drop_without_applying_deltas();
+    }
+    found
+}
+
+/// Der Eintrag `label` im Menü „Bearbeiten“: `Some(gesperrt)`.
+fn bearbeiten_eintrag(ws: &mut Workspace, label: &str) -> Option<bool> {
+    bearbeiten(ws)
+        .into_iter()
+        .find(|(l, _)| l == label || l.starts_with(&format!("{label} ")))
+        .map(|(_, g)| g)
+}
+
+/// Klickt den Eintrag `label` im Menü „Bearbeiten“; liefert die Ausgabe des Klickbilds.
+fn bearbeiten_klick(ws: &mut Workspace, label: &str) -> egui::FullOutput {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    let mut at = None;
+    for _ in 0..2 {
+        let out = ctx.run_ui(raw(Vec::new()), |ui| app::edit_menu(ui, ws));
+        at = common::plugin_rig::texts(&out).rect_of(label);
+        out.drop_without_applying_deltas();
+    }
+    let at = at.unwrap_or_else(|| panic!("Eintrag {label}")).center();
+    let b = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    for events in [vec![Event::PointerMoved(at)], vec![b(true)]] {
+        ctx.run_ui(raw(events), |ui| app::edit_menu(ui, ws))
+            .drop_without_applying_deltas();
+    }
+    ctx.run_ui(raw(vec![b(false)]), |ui| app::edit_menu(ui, ws))
+}
+
+/// F6: Strg+C kommt unter Windows als `Event::Copy` (kein Tastenereignis); auf der Fläche mit
+/// Fokus erreicht es `on-copy`, der Text landet in der Zwischenablage.
+#[test]
+fn f6_copy_event_on_canvas_reaches_plugin() {
+    let mut a = app_mit_rechteck("f6-kopieren");
+    // Klick auf die Kante wählt das Rechteck und gibt der Fläche den Fokus.
+    let kante = a.punkt([10.0, 0.0]);
+    a.klick_mit(kante, PointerButton::Primary);
+    a.ruhe(3);
+    assert_eq!(auswahl(a.ws()).len(), 1, "gewählt");
+    assert_eq!(a.kuerzel(Event::Copy), ["rechteck 0 0 20 10\n"]);
+    assert_eq!(schritte(a.ws()), 1, "Kopieren ist kein Schritt");
+}
+
+/// F6: `Event::Paste` auf der Fläche mit Fokus ist ein Rückgängig-Schritt.
+#[test]
+fn f6_paste_event_on_canvas_is_one_step() {
+    let mut a = app_mit_rechteck("f6-einfuegen");
+    let leer = a.punkt([-30.0, -30.0]);
+    a.klick_mit(leer, PointerButton::Primary);
+    a.ruhe(2);
+    a.kuerzel(Event::Paste("rechteck 30 0 34 2\nlinie 0 20 5 25\n".into()));
+    a.ruhe(2);
+    assert_eq!(gesamt(a.ws()), 3);
+    assert_eq!(schritte(a.ws()), 2, "ein Schritt fürs Einfügen");
+    rueckgaengig(a.ws_mut());
+    assert_eq!(gesamt(a.ws()), 1);
+}
+
+/// F6: Bearbeiten → Kopieren, Ausschneiden, Einfügen sind in einer Fläche eines 0.4-Plug-ins
+/// aktiv und gehen denselben Weg wie die Tasten; im Modell ohne Skizze bleiben sie gesperrt.
+#[test]
+fn f6_edit_menu_clipboard_entries_on_canvas() {
+    let mut a = app_mit_rechteck("f6-menue");
+    // Konstruktion ohne Skizze: gesperrt.
+    plugin_canvas::switch_area(a.ws_mut(), WorkArea::Model);
+    assert_eq!(bearbeiten_eintrag(a.ws_mut(), "Kopieren"), Some(true));
+    wechseln(a.ws_mut(), "flaeche-a");
+    a.ruhe(3);
+    for label in ["Kopieren", "Ausschneiden", "Einfügen"] {
+        assert_eq!(
+            bearbeiten_eintrag(a.ws_mut(), label),
+            Some(false),
+            "{label} aktiv: {:?}",
+            bearbeiten(a.ws_mut())
+        );
+    }
+    // Kopieren über das Menü (ohne Fokus der Fläche): die Auswahl kommt in die Zwischenablage.
+    rahmen_von_links(a.ws_mut(), [-1.0, -1.0], [21.0, 11.0]);
+    assert_eq!(auswahl(a.ws()).len(), 1);
+    for v in a
+        .ws_mut()
+        .active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .values_mut()
+    {
+        v.had_focus = false;
+    }
+    bearbeiten_klick(a.ws_mut(), "Kopieren").drop_without_applying_deltas();
+    assert_eq!(zwischenablage(a.ws_mut()), ["rechteck 0 0 20 10\n"]);
+    // Einfügen über das Menü holt den Text der Systemzwischenablage (`RequestPaste`); er kommt
+    // im nächsten Bild als `Event::Paste` und wird ein Schritt in der Fläche.
+    let out = bearbeiten_klick(a.ws_mut(), "Einfügen");
+    let gefragt = out
+        .viewport_output
+        .values()
+        .any(|v| v.commands.contains(&egui::ViewportCommand::RequestPaste));
+    out.drop_without_applying_deltas();
+    assert!(gefragt, "RequestPaste");
+    let vorher = schritte(a.ws());
+    a.bild(vec![Event::Paste("rechteck 40 0 41 1".into())]);
+    a.ruhe(2);
+    assert_eq!(gesamt(a.ws()), 2);
+    assert_eq!(schritte(a.ws()), vorher + 1);
+    // Ausschneiden über das Menü: ein Schritt, das Gewählte ist weg.
+    bearbeiten_klick(a.ws_mut(), "Ausschneiden").drop_without_applying_deltas();
+    nachrichten(a.ws_mut());
+    assert_eq!(schritte(a.ws()), vorher + 2);
+}
+
+// -------------------------------------------------------------------------------------------
+// Fixrunde 2 zur Handtest-Fixwelle
+// -------------------------------------------------------------------------------------------
+
+/// F3 sichtbar: Tut „Rückgängig“ nichts (hier nach Strg+Z), meldet das Beispiel es.
+#[test]
+fn f3_empty_undo_button_says_nothing_to_restore() {
+    let mut ws = mit_rechteck("knopf-leer");
+    let id = ebene(&ws, "rahmen")[0];
+    loeschen_per_menue(&mut ws, id);
+    rueckgaengig(&mut ws);
+    nachrichten(&mut ws);
+    status_knopf(&mut ws);
+    let m = ws
+        .plugins
+        .status
+        .history()
+        .next()
+        .cloned()
+        .expect("Meldung");
+    assert!(m.text.ends_with("Nichts zum Zurückholen"), "{m:?}");
+    assert!(m.button.is_none());
+}
+
+/// Minor 1: Der Zeiger auf der Statuszeile hält nur eine Meldung, die die Zeile gerade zeigt;
+/// hinter einer Meldung des Programms läuft sie ab.
+#[test]
+fn f3_hidden_status_is_not_held() {
+    let mut a = app_mit_rechteck("halten-verdeckt");
+    loeschen_ueber_kontextmenue(&mut a);
+    a.ws_mut().active_tab_mut().state.message = Some("Hinweis des Programms".into());
+    let seen = a.ruhe(2);
+    let feld = common::find(&seen, "Hinweis des Programms")
+        .unwrap_or_else(|| panic!("{}", common::join(&seen)))
+        .rect
+        .center();
+    a.bild(vec![Event::PointerMoved(feld)]);
+    for _ in 0..7 {
+        a.screen.advance(1.0);
+        a.bild(Vec::new());
+    }
+    a.ws_mut().active_tab_mut().state.message = None;
+    let seen = a.ruhe(1);
+    assert!(
+        !seen.iter().any(|x| x.text.ends_with("1 Element gelöscht")),
+        "abgelaufen: {}",
+        common::join(&seen)
+    );
+}
+
+/// Minor 6: „Bearbeiten → Einfügen“ nimmt das `Event::Paste` nicht, während ein Textfeld tippt.
+#[test]
+fn f6_menu_paste_leaves_paste_to_text_field() {
+    let mut a = app_mit_rechteck("menue-einfuegen-tippen");
+    let w = aktiv(a.ws());
+    let ctx = a.screen.ctx.clone();
+    plugin_canvas::request_menu_paste(&ctx, a.ws_mut(), w);
+    let feld = egui::Id::unique("fremdes-textfeld-menue");
+    ctx.memory_mut(|m| m.request_focus(feld));
+    a.bild(Vec::new());
+    ctx.memory_mut(|m| m.request_focus(feld));
+    let vorher = schritte(a.ws());
+    a.bild(vec![Event::Paste("rechteck 40 0 41 1".into())]);
+    a.ruhe(2);
+    assert_eq!(schritte(a.ws()), vorher, "nichts eingefügt");
+    assert_eq!(gesamt(a.ws()), 1);
+    assert!(a.ws().menu_paste.is_none(), "die Anfrage verfällt");
 }

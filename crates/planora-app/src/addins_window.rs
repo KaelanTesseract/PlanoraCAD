@@ -58,6 +58,10 @@ pub fn update_to_label(version: &str) -> String {
 pub fn remove_plugin_label() -> String {
     tr!("plugin-settings-remove")
 }
+/// Knopf „Einstellungen …“ beim gewählten, laufenden Plug-in mit Einstellungsdialog.
+pub fn settings_label() -> String {
+    tr!("addins-settings")
+}
 /// Knopf „Zurücknehmen“ eines entschiedenen Rechts.
 pub fn revoke_label() -> String {
     tr!("plugin-right-revoke")
@@ -98,6 +102,8 @@ enum Action {
     Enable(String, bool),
     Revoke(String, Right),
     Remove(String),
+    /// „Einstellungen …“ (öffnet den Einstellungsdialog des Plug-ins).
+    Settings(String),
     Install,
     /// „Holen“ mit dem Text im Feld „Repo-Link“.
     Fetch,
@@ -403,6 +409,7 @@ impl AddinsWindow {
                 let name = ws.plugins.plugin_name(&id);
                 ws.prompt = Some(Prompt::RemovePlugin { id, name });
             }
+            Action::Settings(id) => crate::plugin_settings::open(ws, &id),
             Action::Install => self.start_choosing(),
             Action::Fetch => {
                 let text = ws.plugins.link_text.clone();
@@ -652,6 +659,10 @@ fn show_details(
                     }
                     ui.label(entry_state_text(e));
                 });
+                // Einstellungen des laufenden Plug-ins (Vertrag 0.4, `registration.settings`).
+                if plugins.host.has_settings(&e.id) && ui.button(settings_label()).clicked() {
+                    actions.push(Action::Settings(e.id.clone()));
+                }
                 ui.label(tr!("plugin-settings-author", author = m.author.as_str()));
                 ui.label(tr!("plugin-settings-license", license = m.license.as_str()));
                 if !license_ok(&m.license) {

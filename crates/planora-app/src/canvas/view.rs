@@ -10,9 +10,11 @@
 //! ([`crate::plugin_canvas::deliver`]). Was sie zeigt, ist der Speicher dieses Tabs; nach einem
 //! Wechsel zeigt sie bis zum nächsten `workspace-activated` den letzten Stand des Tabs.
 
+use super::context_menu::{self, MenuOutcome};
 use super::registry::{WsRef, name};
 use super::store::CanvasStore;
 use super::tool::{self, CanvasViewState};
+use super::tooltip::RestState;
 use super::xform::{self, CanvasXform};
 use super::{mesh, paper, select, snap};
 use crate::plugin_canvas::CanvasShared;
@@ -103,7 +105,7 @@ pub(crate) fn image_of(
     path: &str,
 ) -> Option<egui::TextureHandle> {
     let file = crate::plugin_tree::package_image(dir?, path)?;
-    crate::plugin_tree::icon_texture(ctx, &file)
+    crate::plugin_tree::icon_texture(ctx, &file, 256)
 }
 
 /// Zeichnet und bedient die Fläche des Arbeitsbereichs `w` im Tab `tab`. `enabled = false` (alte
@@ -122,6 +124,10 @@ pub fn show_in(
     let rect = work_rect(&ctx, paint);
     let id = ui.scope_id().with(("plugin-canvas", w));
     let response = ui.interact(paint, id, Sense::click_and_drag());
+    // Die Fläche kann den Fokus haben, liest aber keinen Text: die Tasten der Belegung (auch
+    // Strg+C/X/V für das Plug-in) gelten dann.
+    crate::viewport::focus_is_not_typing(&ctx, response.id);
+    crate::keymap::clipboard_keys::note_canvas_widget(&ctx, response.id);
     if response.clicked() || response.drag_started() || response.secondary_clicked() {
         response.request_focus();
     }
@@ -150,10 +156,13 @@ pub fn show_in(
     let focus = response.has_focus();
     let dropped = view.had_focus && !focus && ctx.memory(|m| m.focused().is_none());
     view.had_focus = focus;
+    if focus {
+        crate::keymap::clipboard_keys::note_canvas_focus(&ctx);
+    }
     let keys = (focus, dropped);
     let pressed = view.pressed;
     let layer = ui.layer_id();
-    let events: Vec<Event> = if enabled {
+    let mut events: Vec<Event> = if enabled {
         // Erst die Ereignisse holen: `layer_id_at` sperrt den Kontext, das darf nicht innerhalb von
         // `ctx.input` geschehen.
         let all = ctx.input(|i| i.events.clone());
@@ -163,6 +172,36 @@ pub fn show_in(
     } else {
         Vec::new()
     };
+    // Ein offenes Kontextmenü schließt beim ersten Esc oder Primärdruck; dieses Ereignis gehört
+    // dann nicht mehr der Fläche (keine Auswahländerung, kein `escape`, kein Rahmen).
+    let menu_open = state
+        .canvas_ui
+        .views
+        .get(&w)
+        .is_some_and(|v| v.menu.is_some());
+    if menu_open {
+        let closes = |e: &Event| {
+            matches!(
+                e,
+                Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                } | Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                }
+            )
+        };
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if esc || events.iter().any(closes) {
+            events.retain(|e| !closes(e));
+            if let Some(v) = state.canvas_ui.views.get_mut(&w) {
+                v.menu = None;
+            }
+        }
+    }
     tool::frame_input(&mut state.canvas_ui, shared, tab, w, rect, &events);
 
     // Malen.
@@ -170,6 +209,7 @@ pub fn show_in(
     painter.rect_filled(paint, 0, theme::viewport_background(dark));
     let pointer = ctx.input(|i| i.pointer.latest_pos());
     let over = pointer.filter(|p| rect.contains(*p) && ctx.layer_id_at(*p) == Some(layer));
+    refresh_hover(state, shared, (tab, w), rect, over);
     let dir = ctx.data(|d| d.get_temp::<PathBuf>(package_dir_id()));
     let canvas_ui = &mut state.canvas_ui;
     let view = canvas_ui.views.entry(w).or_default();
@@ -189,6 +229,109 @@ pub fn show_in(
         }
         text
     });
+    // Das Kontextmenü des Plug-ins; ein laufendes Werkzeug oder gesperrte Eingaben schließen es.
+    let tool = shared.with_store(tab, w, |s| s.tool);
+    let tool::CanvasUi {
+        views,
+        chosen,
+        lock,
+        ..
+    } = canvas_ui;
+    let view = views.entry(w).or_default();
+    if tool || !enabled {
+        view.menu = None;
+    }
+    if let Some(menu) = &mut view.menu {
+        menu.locked.clone_from(lock);
+        let target = menu.target;
+        match context_menu::show(ui, menu, &|k| menu.label(k)) {
+            MenuOutcome::Open => {}
+            MenuOutcome::Closed => view.menu = None,
+            MenuOutcome::Chosen(command) => {
+                chosen.push((w, command, target));
+                view.menu = None;
+            }
+        }
+    }
+    show_tooltip(
+        ui,
+        shared,
+        (tab, w),
+        view,
+        response.id,
+        over,
+        tool || !enabled,
+    );
+}
+
+/// Das Element unter dem Zeiger in diesem Bild ([`tool::hover_at`]).
+fn refresh_hover(
+    state: &mut AppState,
+    shared: &CanvasShared,
+    (tab, w): (u64, WsRef),
+    rect: Rect,
+    over: Option<Pos2>,
+) {
+    let view = state.canvas_ui.views.entry(w).or_default();
+    shared.with_store(tab, w, |store| tool::hover_at(view, store, rect, over));
+}
+
+/// Der Tooltip des Elements unter dem Zeiger (Vertrag 0.4 `tooltip`): erst nach
+/// [`super::tooltip::TOOLTIP_REST`] Sekunden Ruhe, nie mit Werkzeug, Ziehen, Rahmen, offenem Menü oder
+/// gedrückter Taste. Gezeichnet wird nur aus dem Speicher; fehlt die Antwort, wird sie vermerkt
+/// und nach dem Malen geholt ([`crate::plugin_canvas::deliver`]), im Bild wartet nichts.
+fn show_tooltip(
+    ui: &egui::Ui,
+    shared: &CanvasShared,
+    (tab, w): (u64, WsRef),
+    view: &mut CanvasViewState,
+    widget: egui::Id,
+    over: Option<egui::Pos2>,
+    blocked: bool,
+) {
+    let ctx = ui.ctx();
+    let allowed = !blocked
+        && view.menu.is_none()
+        && view.drag.is_none()
+        && view.boxing.is_none()
+        && view.context_ask.is_none()
+        && !view.pressed;
+    let id = view.hover.filter(|_| allowed);
+    // Ein Druck blendet aus, ebenso eine Änderung genau des gezeigten Elements (`upsert` oder
+    // `remove` vergessen seine Antwort); danach wartet die Ruhe von vorn. Ein Wechsel des
+    // Treffers beginnt in `step` ohnehin neu; Änderungen anderer Elemente stören nicht.
+    let changed = view
+        .rest
+        .shown()
+        .is_some_and(|s| id == Some(s) && shared.tooltip_peek(tab, w, s).is_none());
+    let (now, pressed) = ctx.input(|i| (i.time, i.pointer.any_pressed()));
+    let disturbed = pressed || changed;
+    let mut shown = None;
+    match view.rest.step(over, id, now, disturbed) {
+        RestState::Idle => {}
+        RestState::Waiting(left) => ctx.request_repaint_after_secs(left as f32),
+        RestState::Ripe(id) => match shared.tooltip_peek(tab, w, id) {
+            Some(Some(text)) => {
+                shown = Some(id);
+                egui::Tooltip::always_open(
+                    ctx.clone(),
+                    ui.layer_id(),
+                    widget.with("tooltip"),
+                    egui::PopupAnchor::Pointer,
+                )
+                .show(|ui| {
+                    ui.set_max_width(ui.spacing().tooltip_width);
+                    ui.add(egui::Label::new(text));
+                });
+            }
+            Some(None) => {}
+            None => {
+                view.tooltip_ask = Some(id);
+                ctx.request_repaint();
+            }
+        },
+    }
+    view.rest.set_shown(shown);
 }
 
 /// Malt den Speicher in die Fläche; liefert den gefangenen Weltpunkt unter dem Zeiger `over`.

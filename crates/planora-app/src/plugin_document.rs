@@ -34,7 +34,9 @@ use planora_feature::{
 use planora_i18n::tr;
 use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Right;
-use planora_plugin_host::runtime::{DocumentEvent, Profile, Section, SketchInfo, ToolEnd};
+use planora_plugin_host::runtime::{
+    CommandContext, DocumentEvent, Profile, Section, SketchInfo, ToolEnd,
+};
 use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -399,15 +401,29 @@ pub fn apply_commits(ws: &mut Workspace) {
 }
 
 /// Führt einen Befehl eines Plug-ins aus (wie das Menü „Zusatzmodule“): vorher den aktiven Tab
-/// bereitlegen, danach die Schritte anlegen.
-pub fn run_command(ws: &mut Workspace, plugin: &str, command: &str) {
+/// bereitlegen, danach die Schritte anlegen. `ctx` nennt Arbeitsbereich und Ziel des Aufrufs
+/// (Plug-ins vor 0.4 bekommen ihn nicht); der Aufruf wechselt keinen Arbeitsbereich.
+pub fn run_command_in(ws: &mut Workspace, plugin: &str, command: &str, ctx: CommandContext) {
     // Ein anderer Befehl beendet ein laufendes Werkzeug zuerst (Werkzeugwechsel wie in Fusion).
     let tab = ws.active_tab().id;
     crate::plugin_canvas::end_tools(ws, tab, ToolEnd::Switched);
     crate::plugin_canvas::deliver(ws);
     publish(ws);
-    ws.plugins.host.run_command(plugin, command);
+    ws.plugins.host.run_command_in(plugin, command, ctx);
     apply_commits(ws);
+}
+
+/// Wie [`run_command_in`] ohne Arbeitsbereich und Ziel.
+pub fn run_command(ws: &mut Workspace, plugin: &str, command: &str) {
+    run_command_in(
+        ws,
+        plugin,
+        command,
+        CommandContext {
+            workspace: None,
+            target: None,
+        },
+    );
 }
 
 /// Läuft das Plug-in?
@@ -484,6 +500,8 @@ pub fn sync(ws: &mut Workspace) {
     }
     crate::plugin_tree::deliver(ws);
     crate::plugin_tree::refresh(ws);
+    crate::plugin_places::deliver(ws);
+    crate::plugin_places::refresh(ws);
     take_removal_request(ws);
 }
 
@@ -594,14 +612,17 @@ pub struct PluginTreeNode {
     pub depth: u16,
     /// Der Knoten hat Kinder (die folgenden Zeilen mit größerer Tiefe).
     pub has_children: bool,
-    /// Symboldatei aus dem Paket des Plug-ins (`icons/`), sonst das Vorgabesymbol.
-    pub icon: Option<std::path::PathBuf>,
+    /// Symbol aus dem Paket des Plug-ins (`icons/`; die Datei wählt das Zeichnen nach Design und
+    /// Maßstab), sonst das Vorgabesymbol.
+    pub icon: Option<crate::plugin_icons::Icon>,
     /// Auge: `Some(sichtbar)`, sonst kein Auge.
     pub visible: Option<bool>,
     /// Befehle des Knotens, die das Plug-in angemeldet hat.
     pub commands: Vec<NodeCommand>,
     /// Schlüssel für Auf- und Zuklappen (aus Plug-in und Knoten, vorab berechnet).
     pub fold: u64,
+    /// Der Tooltip der Zeile (Vertrag 0.4, `tree-node.tooltip`; kein Aufruf des Plug-ins).
+    pub tooltip: Option<String>,
 }
 
 /// Ist das Plug-in installiert (gleich ob es läuft)?

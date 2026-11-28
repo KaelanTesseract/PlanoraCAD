@@ -10,6 +10,10 @@ Plug-ins sind kleine Zusatzprogramme, die PlanoraCAD um Befehle erweitern, unter
 - [Plug-in benutzen](#plug-in-benutzen)
 - [Tastenkürzel](#tastenkürzel)
 - [Arbeitsbereiche von Plug-ins](#arbeitsbereiche-von-plug-ins)
+- [Einstellungen eines Plug-ins](#einstellungen-eines-plug-ins)
+- [Rechtsklick und Tooltips auf der Fläche](#rechtsklick-und-tooltips-auf-der-fläche)
+- [Statuszeile und Verlauf](#statuszeile-und-verlauf)
+- [Kopieren und Einfügen auf der Fläche](#kopieren-und-einfügen-auf-der-fläche)
 - [Plug-ins im Modellbrowser](#plug-ins-im-modellbrowser)
 - [Daten im Dokument](#daten-im-dokument)
 - [Fehlende Plug-ins und „Daten entfernen …“](#fehlende-plug-ins-und-daten-entfernen-)
@@ -64,6 +68,22 @@ Manche Plug-ins bringen eigene Arbeitsbereiche mit, etwa eine Zeichenfläche fü
 - **Fangen:** Werkzeuge und Ziehen fangen am Gitter und an den Fangpunkten des Plug-ins (Ecken, Enden); eine Marke zeigt den Fangpunkt. Das Fangen am Gitter schaltet die Aktion „Auf Raster fangen“ ein und aus; sie hat keine feste Taste und lässt sich in den Einstellungen belegen.
 - **Abdocken:** Im Rechtsklick eines Arbeitsbereichs im Umschalter oder mit dem Knopf **Abdocken** in der Leiste kommt die Fläche in ein eigenes Fenster. Das Hauptfenster zeigt dann einen anderen Bereich (einen anderen Arbeitsbereich desselben Plug-ins, sonst „Konstruktion“); beide Flächen sind gleichzeitig zu sehen und zu bedienen. Das Schließen-Symbol des Fensters dockt wieder an. Lage und Größe merkt sich PlanoraCAD, beim nächsten Start öffnet das Fenster wieder dort, wenn der Bildschirm noch da ist.
 - **Fehlt das Plug-in** (nicht installiert, ausgeschaltet oder ausgefallen), verschwindet sein Arbeitsbereich aus dem Umschalter; ein offener Arbeitsbereich wechselt zurück auf „Konstruktion“ mit dem Hinweis „Der Arbeitsbereich „…“ steht nicht mehr zur Verfügung; die Ansicht ist wieder „Konstruktion“.“ Ein abgedocktes Fenster schließt sich. Die Daten des Plug-ins im Dokument bleiben erhalten (siehe [Fehlende Plug-ins](#fehlende-plug-ins-und-daten-entfernen-)).
+
+## Einstellungen eines Plug-ins
+
+Hat ein Plug-in Einstellungen, steht im Fenster **Zusatzmodule** (Plug-in gewählt) der Knopf **Einstellungen …**. Er öffnet den Dialog des Plug-ins; mit **OK** werden die Werte gespeichert (in deiner Konfiguration, getrennt von den Dokumenten) und das Plug-in erfährt, was sich geändert hat. **Abbrechen** ändert nichts. Die Werte bleiben nach einem Neustart und auch dann erhalten, wenn du das Plug-in ausschaltest. Längen stehen im Dialog in deiner Einheit (mm oder Zoll); ein Wechsel der Einheit ändert die gespeicherten Werte nicht. Das Beispiel-Plug-in „Beispiel-Fläche“ hat die Einstellung „Gitterweite“ (Raster der Flächen).
+
+## Rechtsklick und Tooltips auf der Fläche
+
+Auf der Fläche eines Plug-in-Arbeitsbereichs kann ein Rechtsklick auf ein Element ein Menü des Plug-ins öffnen (bei „Beispiel-Fläche“: „Löschen“ und das Untermenü „Ebene“). Mit einem laufenden Werkzeug beendet der Rechtsklick nur das Werkzeug. Ruht der Zeiger eine halbe Sekunde auf einem Element, zeigt ein Tooltip seine Angaben (etwa die Maße). Auch Plug-ins können ihre Befehle in die Menüs „Erstellen“, „Einfügen“ und „Prüfen“ legen; sie stehen dort am Ende, getrennt durch eine Linie.
+
+## Statuszeile und Verlauf
+
+Plug-ins melden Erfolg, Hinweise und Fehler in der Statuszeile, manche mit einem Knopf (etwa „Rückgängig“ nach „Löschen“) und einer Ablaufzeit; lange Arbeit zeigt ein Plug-in als Fortschrittsbalken. Hinweise von PlanoraCAD selbst (etwa „Erste Fläche wählen“) haben Vorrang. Die Statuszeile öffnet den **Verlauf** der letzten 50 Meldungen aller Plug-ins; Knöpfe alter Meldungen funktionieren dort weiter, solange das Plug-in läuft und das Dokument nicht gesperrt ist.
+
+## Kopieren und Einfügen auf der Fläche
+
+**Strg+C**, **Strg+X** und **Strg+V** gelten für die Fläche (oder den Dialog) eines Plug-ins, wenn sie gerade den Tastaturfokus hat (Klick hinein genügt); das Plug-in legt dann die Auswahl als Text in die Zwischenablage bzw. erzeugt aus dem Text Elemente (ein Rückgängig-Schritt). Ein Plug-in schreibt nur dann in die Zwischenablage, wenn du es gerade ausgelöst hast, und liest sie nie von sich aus. Die Tasten lassen sich in den Einstellungen umbelegen.
 
 ## Plug-ins im Modellbrowser
 

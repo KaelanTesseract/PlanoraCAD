@@ -4,7 +4,7 @@
 
 Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt, unter Windows und Ubuntu gleich. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen (mit Tastenkürzel), Dialoge mit Zahlen, Formeln, Listen und Tabellen öffnen, eigene Daten im Dokument speichern (mit Rückgängig), Knoten im Modellbrowser zeigen, Dateien über den Datei-Dialog lesen und schreiben und mit Erlaubnis des Nutzers Webseiten abrufen, einen Ordner benutzen und Skizzenprofile lesen. Es sieht nur, was die Schnittstelle ihm gibt.
 
-> **Stand der Schnittstelle: 0.3.** Das Programm lädt Plug-ins für 0.2 und 0.3 (siehe [Versionsregel (0.2 und 0.3)](#versionsregel-02-und-03)). Ein Plug-in für eine andere Schnittstellenversion wird nicht geladen; das Programm zeigt dann an, welche Version es braucht und welche es spricht. Plug-ins für 0.1 müssen neu gebaut werden, siehe [0.1-Plug-ins neu bauen](#01-plug-ins-neu-bauen). Neu in 0.3 sind eigene Arbeitsbereiche mit Zeichenfläche, Werkzeugleiste und Baum.
+> **Stand der Schnittstelle: 0.4.** Das Programm lädt Plug-ins für 0.2, 0.3 und 0.4 (siehe [Versionsregel (0.2, 0.3 und 0.4)](#versionsregel-02-03-und-04)). Ein Plug-in für eine andere Schnittstellenversion wird nicht geladen; das Programm zeigt dann an, welche Version es braucht und welche es spricht. Plug-ins für 0.1 müssen neu gebaut werden, siehe [0.1-Plug-ins neu bauen](#01-plug-ins-neu-bauen). Neu in 0.3 sind eigene Arbeitsbereiche mit Zeichenfläche, Werkzeugleiste und Baum. Neu in 0.4 sind Befehlsplätze (Menüs, Leiste, Körper im Baum), Kontextmenü und Tooltips auf der Fläche, Statuszeile mit Fortschritt, Einstellungen, Zwischenablage, Umgebung (Design, Einheit) und Symbole für dunkles Design und hohe Auflösung.
 
 ## Inhalt
 
@@ -25,8 +25,15 @@ Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das Pla
 - [Werkzeuge und Ziehen](#werkzeuge-und-ziehen)
 - [Tasten je Arbeitsbereich](#tasten-je-arbeitsbereich)
 - [Vorschau im Dialog](#vorschau-im-dialog)
+- [Befehlsplätze](#befehlsplätze)
+- [Kontextmenü und Tooltips](#kontextmenü-und-tooltips)
+- [Statuszeile und Fortschritt](#statuszeile-und-fortschritt)
+- [Einstellungen](#einstellungen)
+- [Zwischenablage](#zwischenablage)
+- [Umgebung](#umgebung)
+- [Symbole (dunkel, @2x)](#symbole-dunkel-2x)
 - [Zeitgrenzen und Speichergrenzen](#zeitgrenzen-und-speichergrenzen)
-- [Versionsregel (0.2 und 0.3)](#versionsregel-02-und-03)
+- [Versionsregel (0.2, 0.3 und 0.4)](#versionsregel-02-03-und-04)
 - [0.1-Plug-ins neu bauen](#01-plug-ins-neu-bauen)
 - [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates)
 - [In den Katalog](#in-den-katalog)
@@ -42,37 +49,37 @@ Ein Paket ist eine ZIP-Datei mit der Endung `.pcplugin`:
 | `plugin.toml` | ja | Beschreibung des Plug-ins (siehe unten) |
 | `plugin.wasm` | ja | die WASM-Komponente |
 | `languages/<sprache>.ftl` | nein | Texte je Sprache im Fluent-Format, zum Beispiel `languages/de.ftl` und `languages/en.ftl` |
-| `icons/` | nein | Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`) |
+| `icons/` | nein | Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`); ab 0.4 auch dunkel und `@2x`, siehe [Symbole (dunkel, @2x)](#symbole-dunkel-2x) |
 | `signature` | nein | Signatur; das Programm prüft sie noch nicht und zeigt „signiert, nicht geprüft“ |
 
 Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge.
 
 ## Die Datei `plugin.toml`
 
-So sieht die Datei eines Plug-ins für die aktuelle Schnittstelle 0.3 aus (nach dem Beispiel-Plug-in `beispiel-hallo`):
+So sieht die Datei eines Plug-ins für die Schnittstelle 0.4 aus (so steht sie in `beispiel-flaeche`; das Beispiel-Plug-in `beispiel-hallo` ist bei 0.2 geblieben):
 
 ```toml
-id = "planora.beispiel-hallo"
-name = "Beispiel-Hallo"
+id = "planora.beispiel-flaeche"
+name = "Beispiel-Fläche"
 version = "0.2.0"
-api = "0.3"
+api = "0.4"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
-description = "Beispiel-Plug-in: sagt Hallo, zählt im Dokument, importiert Text und liest ein Profil."
-rights = ["model-read"]
-document-schema = 1
+description = "Beispiel-Plug-in: zwei Arbeitsbereiche mit Zeichenfläche, Rechtecke und Linien zeichnen, wählen, verschieben, löschen und bearbeiten; Kontextmenü, Tooltips, Einstellung, Statuszeile und Zwischenablage."
+document-schema = 2
+# rights = ["model-read"]       # nur, was das Plug-in braucht
 # net-hosts = ["example.org"]   # nur zusammen mit dem Recht "net"
 # memory-mb = 256               # optional
 ```
 
-Ein Plug-in mit `api = "0.2"` lädt weiter unverändert (das mitgelieferte `beispiel-hallo` ist noch so gebaut); es bekommt dann nur die Aufrufe von 0.2, siehe [Versionsregel](#versionsregel-02-und-03).
+Ein Plug-in mit `api = "0.2"` lädt weiter unverändert (das mitgelieferte `beispiel-hallo` ist noch so gebaut); es bekommt dann nur die Aufrufe von 0.2, siehe [Versionsregel](#versionsregel-02-03-und-04).
 
 | Feld | Pflicht | Regel |
 | --- | --- | --- |
 | `id` | ja | Kleinbuchstaben, Ziffern, Punkte und Bindestriche, mindestens ein Punkt, höchstens 64 Zeichen. Das erste Teilstück vor dem ersten Punkt hat keinen Bindestrich. Die Kennung ist dauerhaft: Wer sie ändert, ist für das Programm ein anderes Plug-in (auch die Daten im Dokument und die Tastenbelegungen hängen an ihr). |
 | `name` | ja | Anzeigename, nicht leer |
 | `version` | ja | genau wie bei SemVer, zum Beispiel `1.2.3` oder `1.3.0-beta.1` |
-| `api` | ja | Schnittstellenversion: `"0.3"` (aktuell) oder `"0.2"` |
+| `api` | ja | Schnittstellenversion: `"0.4"` (aktuell), `"0.3"` oder `"0.2"` |
 | `license` | ja | SPDX-Kennung, GPL-3.0-verträglich |
 | `author` | nein | Name des Autors; ändert er sich bei einem Update, fragt das Programm Rechte neu ab |
 | `description` | nein | Kurzbeschreibung |
@@ -85,7 +92,7 @@ Ein Plug-in mit `api = "0.2"` lädt weiter unverändert (das mitgelieferte `beis
 
 ## Die Schnittstelle (WIT)
 
-Die Schnittstelle steht in `crates/planora-plugin-api/wit-0.3/plugin.wit` (Paket `planora:plugin@0.3.0`, Welt `plugin`); die Fassung 0.2 liegt unverändert in `crates/planora-plugin-api/wit/plugin.wit`. Das Plug-in bekommt vom Programm diese Schnittstellen:
+Die Schnittstelle steht in `crates/planora-plugin-api/wit-0.4/plugin.wit` (Paket `planora:plugin@0.4.0`, Welt `plugin`); die Fassungen 0.3 (`wit-0.3/`) und 0.2 (`wit/`) liegen unverändert daneben. Das Plug-in bekommt vom Programm diese Schnittstellen:
 
 | Schnittstelle | Funktionen | Recht |
 | --- | --- | --- |
@@ -99,6 +106,9 @@ Die Schnittstelle steht in `crates/planora-plugin-api/wit-0.3/plugin.wit` (Paket
 | `folder` | `list(rel)`, `read(rel)`, `write(rel, bytes)` im freigegebenen Ordner | `fs-folder` |
 | `model` | `sketches()`, `profiles(skizze)` | `model-read` |
 | `canvas` (0.3) | `upsert`, `remove`, `clear-layer`, `set-layers`, `set-snap-points`, `set-drag-layer`, `set-selection`, `set-cursor-hint`, `fit-view`, `set-grid`, `want-hover`, `begin-tool`, `end-tool` (siehe [Zeichenfläche](#zeichenfläche-und-zeichenbefehle-bytes)) | – |
+| `ui` (0.4, zusätzlich) | `status(status)`, `progress(key, label-key, fraction)`, `progress-done(key)` (siehe [Statuszeile und Fortschritt](#statuszeile-und-fortschritt)) | – |
+| `settings` (0.4) | `get(key) -> option<string>`: der gespeicherte Wert einer Einstellung (siehe [Einstellungen](#einstellungen)) | – |
+| `clipboard` (0.4) | `write-text(text)`: nur schreiben, nur in einem vom Nutzer ausgelösten Aufruf (siehe [Zwischenablage](#zwischenablage)) | – |
 
 Das Plug-in selbst muss diese Funktionen liefern (auch wenn es sie nicht braucht, dann leer):
 
@@ -117,6 +127,12 @@ Das Plug-in selbst muss diese Funktionen liefern (auch wenn es sie nicht braucht
 | `on-canvas(workspace, event)` (0.3) | Ereignisse der Zeichenfläche eines Arbeitsbereichs (siehe [Werkzeuge und Ziehen](#werkzeuge-und-ziehen)) | alles; `tool-ended(cancelled)` nur lesen |
 | `workspace-tree(workspace)` (0.3) | die Baumknoten eines Arbeitsbereichs | nur lesen |
 | `on-workspace-tree(workspace, node, event)` (0.3) | wie `on-tree`, im Baum des Arbeitsbereichs | `select` nur lesen, sonst alles |
+| `run-command-in(id, ctx)` (0.4) | der Nutzer wählt einen Befehl; `ctx` nennt Arbeitsbereich und Ziel (siehe [Befehlsplätze](#befehlsplätze)). Bei 0.4 wird `run-command` nie gerufen | alles |
+| `context-menu(workspace, at, ids)` (0.4) | Rechtsklick auf der Fläche ohne Werkzeug: das Menü an dieser Stelle | nur lesen |
+| `tooltip(workspace, id)` (0.4) | der Zeiger ruht auf einem Element | nur lesen |
+| `on-settings(changed)` (0.4) | Einstellungen wurden mit „OK“ geändert | nur lesen |
+| `on-environment(e)` (0.4) | Design, Einheit, Dezimalzeichen oder Sprache haben gewechselt | nur lesen |
+| `on-paste(target, text)`, `on-copy(target)`, `on-cut(target)` (0.4) | Einfügen, Kopieren, Ausschneiden bei Fokus auf Fläche oder Dialog | alles |
 
 „Nur lesen“ heißt: `document.begin`, `document.set`, `document.remove`, `document.commit`, `files.write` und `folder.write` geben den Fehler „In diesem Aufruf nicht erlaubt (er darf nur lesen).“; alles andere (`document.get`, `model.*`, `folder.list`/`folder.read`, `files.read`, Meldungen, Protokoll, Texte) geht. Die Dienste `document`, `files`, `folder` und `model` gibt es nur während eines Aufrufs aus dem Programm; in `init` und `shutdown` liefert `document.get()` nichts und die übrigen geben einen Fehler.
 
@@ -459,19 +475,69 @@ Das Programm prüft vor dem Kopieren die Länge (höchstens 16 MiB je Aufruf) un
 - Tasten, die einer Aktion oder einem Befehl gehören, lösen diese auch während eines Werkzeugs aus; ein anderer Befehl beendet das Werkzeug mit `switched` (wie in Fusion). Ausgenommen sind die Aktionen der Fläche selbst („Einpassen“ mit F6 und „Auf Raster fangen“), sie lassen das Werkzeug laufen.
 - Was keiner Aktion und keinem Befehl gehört, kommt als `key(name, umschalttasten)` ans Plug-in, mit den Namen von egui (`"Q"`, `"F6"`, `"Delete"`, `"ArrowUp"`).
 - Entf und Eingabe darf ein Befehl mit `workspace` vorschlagen und belegt bekommen (in einem Arbeitsbereich ist nie eine Skizze offen); `beispiel-flaeche` schlägt für „Löschen“ `Entf` vor. Befehle ohne Arbeitsbereich bekommen sie nicht. Tab ohne Strg/Alt und die Pfeile links/rechts ohne Strg, Alt und Umschalt bleiben für alle Plug-in-Befehle fest vergeben.
-- `run-command(id)` nennt den Arbeitsbereich nicht. Gibt es einen Befehl in mehreren Arbeitsbereichen, meldet das Plug-in ihn je Bereich mit eigener Kennung an (Muster aus `beispiel-flaeche`: `rechteck-a` und `rechteck-b`, beide mit `R`) und liest den Bereich aus der Kennung. Ein späterer Vertrag kann den Arbeitsbereich zusätzlich mitgeben (nur hinzufügend).
+- `run-command(id)` (0.2 und 0.3) nennt den Arbeitsbereich nicht; ab 0.4 gibt `run-command-in(id, ctx)` ihn mit (siehe [Befehlsplätze](#befehlsplätze)). Gibt es einen Befehl in mehreren Arbeitsbereichen, meldet das Plug-in ihn je Bereich mit eigener Kennung an (Muster aus `beispiel-flaeche`: `rechteck-a` und `rechteck-b`, beide mit `R`) und liest den Bereich aus der Kennung. Die Kennung je Bereich bleibt auch bei 0.4 möglich (so macht es `beispiel-flaeche`).
 
 ## Vorschau im Dialog
 
 Das Dialogfeld `preview((höhe, bytes))` zeigt Zeichenbefehle im selben Byteformat wie die Fläche, eingepasst in die Breite des Dialogs und die Höhe in Punkten (1 bis 600, höchstens 100 000 Elemente; die Bytes zählen zu den 16 MiB des Dialogs). Ohne Wählen, Fang und Ziehen; Bilder aus dem Paket gehen. Eine neue Vorschau (etwa nach `changed` in `handle-dialog`) kommt mit einem erneuten `open-dialog` mit derselben Kennung, das den offenen Dialog ersetzt.
 
+## Befehlsplätze
+
+Ab 0.4 hat jeder Befehl in `registration.commands` das Feld `places`: eine Liste fester Plätze, an denen er steht. Fehlt die Angabe (leere Liste), steht er wie bisher unter „Datei → Zusatzmodule“.
+
+| Platz | Wo |
+| --- | --- |
+| `menu.create`, `menu.insert`, `menu.inspect` | am Ende der Menüs „Erstellen“, „Einfügen“, „Prüfen“, hinter einer Trennlinie; hat das Plug-in mehrere Befehle dort, in einem Untermenü mit seinem Namen |
+| `menu.addins` | „Datei → Zusatzmodule“ (Vorgabe) |
+| `toolbar.create`, `toolbar.modify`, `toolbar.inspect` | die Gruppen der Modell-Werkzeugleiste; es gibt keine Gruppe „Prüfen“, darum fällt `toolbar.inspect` auf das Menü „Prüfen“ zurück (ohne Doppeleintrag, wenn der Befehl schon `menu.inspect` hat) |
+| `tree.body` | im Rechtsklick auf einen Körper im Baum; braucht das Recht `model-read` |
+| `hidden` | nirgends: weder in einem Menü noch in der Tastenbelegung. Der Befehl ist nur über Kontextmenü, Knopf der Statuszeile und `run-command-in` erreichbar (wie in Fusion ein Befehl ohne Control). `hidden` muss allein stehen: zusammen mit einem anderen Platz weist das Programm die Anmeldung ab |
+
+Ein unbekannter Platz steht stattdessen unter `menu.addins` (ein Hinweis im Protokoll); höchstens 8 Plätze je Befehl. Menüs und Leiste bleiben unverändert, solange kein Plug-in dort einen Befehl hat. **Ein Befehl mit `workspace` steht an seinen Plätzen (Menüs, Leiste, `tree.body`) nur, solange sein Arbeitsbereich gezeigt wird**, wie in Fusion Menüs und Leisten zum aktiven Arbeitsbereich gehören; in „Konstruktion“ fehlt er dort. Befehle ohne `workspace` stehen überall. „Datei → Zusatzmodule“ und die Tastenbelegung bleiben davon unberührt. Alle Aufrufer außer dem Rechtsklick geben `ctx.workspace` (den bei der Anmeldung genannten Arbeitsbereich des Befehls) mit, der Knopf der Statuszeile ebenso; `ctx.target` ist dort `None`. Auch ein Befehl an `tree.body`, der aus einem Menü oder von einem Statusknopf kommt, hat kein Ziel: der Körper kommt nur aus dem Rechtsklick im Baum. Bei offener Skizze oder gesperrtem Dokument sind die Einträge gesperrt.
+
+**`run-command-in(id, ctx)`** ersetzt bei 0.4 `run-command(id)` (der Export bleibt im Vertrag, wird aber nie gerufen; ein 0.2- oder 0.3-Plug-in bekommt weiter `run-command`). `ctx.workspace` ist der Arbeitsbereich, den der Befehl bei der Anmeldung (`command.workspace`) trägt; das Programm wechselt den Arbeitsbereich dabei nicht. Aus dem Kontextmenü der Fläche kommt zusätzlich `ctx.target` (das Element unter dem Zeiger); bei `tree.body` ist `ctx.target` die **Körperkennung**, und das ist die `FeatureId` der Spitze des Körpers (es gibt keine eigene Plug-in-Kennung für Körper; sie wechselt, wenn der Körper ein neues Feature bekommt). Menü, Leiste, Tastenkürzel, Zusatzmodule, Kontextmenü und der Knopf der Statuszeile rufen alle `run-command-in`; ein Befehl ist ein Rückgängig-Schritt.
+
+## Kontextmenü und Tooltips
+
+**Kontextmenü.** Ein Rechtsklick auf der Fläche eines Arbeitsbereichs ohne laufendes Werkzeug ruft `context-menu(workspace, at, ids)`: `at` ist der Ort in Weltkoordinaten (mm), `ids` sind die Elemente unter dem Zeiger (das erste ist das Ziel). Die Antwort ist eine flache Liste von `menu-item { level, kind }`; `kind` ist `command(id)`, `separator` oder `submenu(titel-schlüssel)`, Kinder eines Untermenüs folgen mit `level + 1`. Eine leere Antwort zeigt kein Menü. Mit laufendem Werkzeug beendet der Rechtsklick nur das Werkzeug (`tool-ended(context)`), und ein Plug-in vor 0.4 bekommt gar kein Menü. Gewählt wird `run-command-in(befehl, { workspace, target })`.
+
+Grenzen: höchstens 64 Einträge und Tiefe 3 (mehr wird abgeschnitten), 200 ms Rechenzeit (die Oberfläche wartet); ein Fehler oder eine gerissene Frist zählt als Ausfall (drei Ausfälle: das Plug-in bleibt bis zum Neustart aus), dann gibt es kein Menü.
+
+**Tooltips.** Ruht der Zeiger 500 ms auf einem Element (ohne Werkzeug und ohne offenes Kontextmenü; das Element muss in diesem Bild unter dem Zeiger liegen, ein Fenster oder Menü darüber, ein Klick, ein anderer Treffer und eine Änderung genau dieses Elements blenden aus und lassen von vorn warten; Änderungen anderer Elemente stören nicht), ruft das Programm `tooltip(workspace, id) -> option<string>` und zeigt die Antwort (höchstens 1 KiB, länger wird gekürzt). Die Antwort bleibt im Zwischenspeicher, bis sich das Element ändert (`upsert`, `remove`), der Arbeitsbereich wechselt oder die Umgebung (siehe [Umgebung](#umgebung)). Ein Baumknoten bringt seinen Tooltip selbst mit (`tree-node.tooltip`, ohne Aufruf).
+
+## Statuszeile und Fortschritt
+
+`ui.status(status)` zeigt eine Meldung in der Statuszeile: `level` (`info`, `warning`, `error`, `success`), `text-key` mit `args` (aus den `.ftl`-Dateien des Plug-ins), `expires` in Sekunden (0: bis zur nächsten Meldung) und optional ein Knopf `{ label-key, command }`, der den Befehl des Plug-ins ausführt (wie die anderen Aufrufer über `run-command-in`; bei gesperrtem Dokument ist er gedämpft). Die jüngste Meldung gewinnt; Hinweise des Programms zu Wahlmodus, Skizze und Fehlern haben Vorrang und werden nie von einer Plug-in-Meldung gelöscht. Ein reiner Hinweis wie „Rückgängig: …“ oder „Wiederholen: …“ weicht dagegen einer jüngeren Plug-in-Meldung. Solange der Zeiger auf der Statuszeile liegt und sie die Meldung zeigt, läuft die Meldung nicht ab (danach frühestens nach einer Sekunde), damit ihr Knopf nicht unter dem Zeiger verschwindet. Alle Meldungen, auch die von `ui.message`, stehen im Verlauf (die letzten 50 aller Plug-ins), den die Statuszeile öffnet.
+
+`ui.progress(key, label-key, fraction)` zeigt einen Balken (`fraction` von 0 bis 1, `none`: unbestimmt), `ui.progress-done(key)` nimmt ihn weg; höchstens 16 Balken je Plug-in. Ein Plug-in, das ausfällt, verliert seine Balken und Knöpfe. Abbrechen laufender Arbeit gibt es nicht.
+
+## Einstellungen
+
+Ein Plug-in meldet in `registration.settings` einen Dialog (`dialog`, dieselben Bausteine wie bei [Dialogbausteine](#dialogbausteine)); dann steht im Fenster „Zusatzmodule“ der Knopf **Einstellungen …**. Mit „OK“ speichert das Programm die Werte in `config.json` (`plugins.<id>.settings`, Kennung → Text) und ruft `on-settings(changed)` mit den Kennungen, die sich geändert haben (nur wenn sich etwas geändert hat; „geändert“ heißt anders als der gespeicherte Wert, ohne gespeicherten Wert anders als die Vorgabe des Dialogs). Gelesen wird mit `settings.get(key)` und in `host-info.settings` (beim Start). Zahlen stehen immer in mm bzw. Grad, auch wenn der Dialog in Zoll zeigt; ein Wechsel der Einheit ändert keine Werte und löst kein `on-settings` aus. Werte zu Kennungen, die der Dialog nicht mehr kennt, bleiben gespeichert.
+
+Grenzen: 200 Felder, 4 KiB je Wert, 64 KiB alle Einstellungen eines Plug-ins; Feldkennungen höchstens 256 Bytes. Der Einstellungsdialog hat ein eigenes, kleines Budget von rund 1,2 MiB (nicht die 16 MiB eines normalen Dialogs): Ist er größer, **fällt das Plug-in beim Start (`init`) mit „zu groß“ aus**, statt dass nur der Dialog fehlt. Wird eine Eingabe abgelehnt (zu groß), schließt der Dialog, und die Eingabe geht verloren.
+
+## Zwischenablage
+
+`clipboard.write-text(text)` schreibt Text in die Zwischenablage des Systems (höchstens 1 MiB). Es gibt keinen Lesezugriff. **Schreiben geht nur in einem Aufruf, den der Nutzer ausgelöst hat:** Befehl (Menü, Leiste, Taste, Knopf der Statuszeile, Kontextmenü), Dialogereignis, `on-paste`, `on-copy` und `on-cut` sowie diese Ereignisse der Zeichenfläche: `pointer-down`, `pointer-up`, `key`, `escape`, `context` und `drag-finished`. In `init`, `tooltip`, `context-menu`, `on-settings`, `on-environment`, `on-document`, `workspace-activated`, `workspace-deactivated` und in den Flächen-Ereignissen `pointer-move`, `view-changed`, `selection-changed` und `tool-ended` (dort darf das Plug-in ins Dokument schreiben, aber nicht in die Zwischenablage) und in jedem anderen Aufruf ohne Nutzerhandlung gibt es den Fehler „nicht erlaubt“.
+
+Gelesen wird nur über Ereignisse: Strg+V ruft `on-paste(target, text)`, Strg+C `on-copy(target)`, Strg+X `on-cut(target)`, und zwar nur bei dem Plug-in, dessen Fläche oder Dialog gerade den Tastaturfokus hat (`target` ist `canvas(arbeitsbereich)` oder `dialog(id)`; eine abgedockte Fläche zählt, sobald ihr Fenster den Fokus hat). Die gezeigte Fläche eines 0.4-Plug-ins bekommt die Tasten auch ohne eigenen Fokus (etwa nach Esc), solange niemand tippt, kein Plug-in-Dialog den Fokus hat und kein anderes Bedienelement ihn hat. Sonst tut es nichts. Die Tasten sind die üblichen und in den Einstellungen belegbar. Dazu stehen in „Bearbeiten“ **Kopieren**, **Ausschneiden** und **Einfügen**; sie gelten in der gezeigten Fläche eines 0.4-Plug-ins ohne Tastaturfokus und führen dieselben Ereignisse aus (Einfügen holt dafür den Text der Systemzwischenablage; Ausschneiden und Einfügen sind bei gesperrtem Dokument gedämpft). Die Ereignisse dürfen wie ein Befehl das Dokument ändern (ein Rückgängig-Schritt).
+
+## Umgebung
+
+`host-info` enthält ab 0.4 zusätzlich `theme` (`light`/`dark`), `unit` (`mm`/`inch`, der Typ heißt `length-unit`, weil `unit` schon die Einheit der Dialogzahlen ist), `decimal` (das Dezimalzeichen) und `settings`. Ändert sich eines davon oder die Sprache, ruft das Programm `on-environment(e)` (höchstens einmal je Bild, mehrere Änderungen werden eine; eine Instanz, die zu dem Zeitpunkt noch lädt, bekommt es nach, sobald sie läuft) und leert seine Zwischenspeicher für Tooltips. Das Plug-in holt dann seine Beschriftungen und Anzeigen neu; Dialogzahlen rechnet das Programm selbst um.
+
+## Symbole (dunkel, @2x)
+
+Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaeche")`) nennt sie ohne `.png`. Es gibt vier Varianten: `<name>.png`, `<name>-dark.png`, `<name>@2x.png` und `<name>-dark@2x.png`. Das Programm wählt nach Design und Auflösung (die `@2x`-Dateien ab 1,5 Pixel je Punkt) die beste vorhandene; fehlt eine Variante, gilt die nächstbeste, und mit nur `<name>.png` ändert sich nichts gegenüber 0.3. Grenzen: PNG, 256 KiB je Datei, 256 × 256 Pixel (`@2x` bis 512 × 512), kein SVG; der Schlüssel darf kein `/`, `\`, `:` oder `.` (außer dem `.png` am Ende) enthalten, nicht selbst auf `-dark` oder `@2x` enden (das wären Varianten eines anderen Symbols) und ist höchstens 256 Bytes lang. Gegenüber 0.2 und 0.3 ist die Ablehnung solcher Schlüssel (mit Punkt, Pfadteilen oder Variantenendung) eine Verhaltensänderung: sie wurden dort früher ungeprüft durchgereicht. Die Symbole gelten in Menüs, Leiste, Umschalter, Baum und Kontextmenü; das Programm sucht die Dateien einmal je Plug-in und Version, nicht in jedem Bild.
+
 ## Zeitgrenzen und Speichergrenzen
 
 | Grenze | Wert |
 | --- | --- |
-| Rechenzeit von Aufrufen, die die Oberfläche bedienen (`handle-dialog`, `on-result`, `on-document`, `tree`, `on-tree`, `on-model`, `on-canvas`, `workspace-tree`, `on-workspace-tree`) | 200 ms |
+| Rechenzeit von Aufrufen, die die Oberfläche bedienen (`handle-dialog`, `on-result`, `on-document`, `tree`, `on-tree`, `on-model`, `on-canvas`, `workspace-tree`, `on-workspace-tree`, 0.4: `context-menu`, `tooltip`, `on-settings`, `on-environment`) | 200 ms |
 | Ereignisse der Zeichenfläche (`on-canvas`), Mittel der letzten 64 | Ziel unter 1 ms; über 8 ms steht einmal ein Hinweis im Protokoll („die Bedienung kann ruckeln“) |
-| Rechenzeit von Befehlen (`run-command`), `init` und `section-upgrade` | 5 s |
+| Rechenzeit von Befehlen (`run-command`, `run-command-in`, `on-paste`, `on-copy`, `on-cut`), `init` und `section-upgrade` | 5 s |
 | Wanduhr je Aufruf samt Zeit in Programmdiensten (`document`, `files`, `folder`, `model`) | 2 s (Oberfläche) bzw. 30 s (Befehl, `init`, `section-upgrade`) |
 | Arbeitsspeicher je Plug-in (alle Speicher und Tabellen zusammen) | `memory-mb`, Standard 512 MB, höchstens 2048 MB |
 | Instanzen, Speicher, Tabellen je Plug-in | höchstens 32, 8, 8 |
@@ -494,6 +560,13 @@ Das Dialogfeld `preview((höhe, bytes))` zeigt Zeichenbefehle im selben Byteform
 | Punkte je Arbeitsbereich und Tab (Elemente und Fangpunkte) | 4 000 000 |
 | Arbeitsbereiche, Gruppen, Knöpfe | 8 je Plug-in, 16 Gruppen je Leiste, 32 Knöpfe je Gruppe; sonst startet das Plug-in nicht |
 | Vorschau im Dialog | Höhe 1 bis 600 Punkte, 100 000 Elemente |
+| Plätze je Befehl (`places`) | 8 |
+| Kontextmenü (`context-menu`) | 64 Einträge, Tiefe 3 |
+| Tooltip (`tooltip`, `tree-node.tooltip`) | 1 KiB, länger wird gekürzt; erscheint nach 500 ms Ruhe |
+| Statuszeile | Verlauf 50 Meldungen (alle Plug-ins), 16 Balken je Plug-in |
+| Einstellungen | 200 Felder, 4 KiB je Wert, 64 KiB zusammen; der Dialog selbst rund 1,2 MiB beim `init`, sonst Ausfall |
+| Zwischenablage (`clipboard.write-text`) | 1 MiB je Aufruf, nur in einem vom Nutzer ausgelösten Aufruf |
+| Symbole | PNG, 256 KiB, 256 × 256 Pixel (`@2x` 512 × 512) |
 | Gleichzeitige Netzanfragen (`net.get`) | 4; weitere bekommen sofort `failed` |
 | Ressourcen (WASI-Streams, Wartezeiten) | höchstens 4096 gleichzeitig |
 | Zustellungen (`on-result`) je Bild | höchstens 16 und zusammen 200 ms; der Rest kommt im nächsten Bild |
@@ -502,17 +575,19 @@ Die Rechenzeit zählt nur, was das Plug-in selbst rechnet; die Wanduhr deckelt d
 
 WASI-Sockets (`wasi:sockets`) und Namensauflösung sind abgeschaltet: Netz gibt es nur über `net.get`. Zugriff auf Dateien gibt es nur über `files` und `folder`.
 
-## Versionsregel (0.2 und 0.3)
+## Versionsregel (0.2, 0.3 und 0.4)
 
-- **Eine Nebenversion fügt nur hinzu:** 0.3 bringt eine neue Schnittstelle (`canvas`), neue Exporte (`on-canvas`, `workspace-tree`, `on-workspace-tree`) und neue Felder (`command.workspace`, `registration.workspaces`, Dialogfeld `preview`); was in 0.2 ging, geht in 0.3 gleich.
-- **Ein Programm lädt jede ältere Nebenversion seiner Reihe:** PlanoraCAD mit Schnittstelle 0.3 lädt Plug-ins für 0.2 und 0.3 (`planora_plugin_api::SUPPORTED_APIS`). 0.1 stammt aus der Zeit vor dieser Regel und bleibt ausgesperrt.
-- `crates/planora-plugin-api/wit/` ist die Fassung 0.2 und eingefroren (sie wird nicht mehr geändert), `wit-0.3/` ist die aktuelle.
+- **Eine Nebenversion fügt nur hinzu:** 0.3 bringt eine neue Schnittstelle (`canvas`), neue Exporte (`on-canvas`, `workspace-tree`, `on-workspace-tree`) und neue Felder (`command.workspace`, `registration.workspaces`, Dialogfeld `preview`). 0.4 bringt die Schnittstellen `settings` und `clipboard`, neue Aufrufe in `ui` (`status`, `progress`, `progress-done`), neue Exporte (`run-command-in`, `context-menu`, `tooltip`, `on-settings`, `on-environment`, `on-paste`, `on-copy`, `on-cut`) und neue Felder (`command.places`, `tree-node.tooltip`, `registration.settings`, `host-info.theme/unit/decimal/settings`); was in 0.2 oder 0.3 ging, geht in 0.4 gleich.
+- **Ein Programm lädt jede ältere Nebenversion seiner Reihe:** PlanoraCAD mit Schnittstelle 0.4 lädt Plug-ins für 0.2, 0.3 und 0.4 (`planora_plugin_api::SUPPORTED_APIS`). 0.1 stammt aus der Zeit vor dieser Regel und bleibt ausgesperrt.
+- **Neue Exporte und Ereignisse gehen nur an 0.4-Plug-ins:** Ein 0.2- oder 0.3-Plug-in bekommt weiter `run-command`, kein Kontextmenü, keinen Tooltip, keine Umgebung, keine Zwischenablage und keine Plätze (es steht unter „Zusatzmodule“). Der Nachweis ist das eingefrorene 0.3-Paket `beispiel-flaeche-0-3.pcplugin` in den Testdaten (`crates/planora-plugin-host/tests/data/`).
+- `crates/planora-plugin-api/wit/` ist die Fassung 0.2 und `wit-0.3/` die Fassung 0.3, beide eingefroren (sie werden nicht mehr geändert); `wit-0.4/` ist die aktuelle.
 - **1.0 friert ein:** Ab 1.0 fügen Nebenversionen nur noch hinzu; ein Bruch kommt erst mit 2.0.
 - Ein 0.2-Plug-in muss nichts tun. Wer Arbeitsbereiche will, steigt so auf 0.3 um: WIT-Datei aus `wit-0.3/` nehmen, `api = "0.3"` setzen, die drei neuen Exporte ergänzen (notfalls leer), `workspace: None` an jeden `Command` und `workspaces: Vec::new()` an die `Registration`.
+- Auf 0.4 steigt ein 0.3-Plug-in so um: WIT-Datei aus `wit-0.4/` nehmen, `api = "0.4"` setzen, `places: Vec::new()` an jeden `Command`, `settings: None` an die `Registration`, `tooltip: None` an jeden `TreeNode` und die acht neuen Exporte ergänzen (`run-command-in` ruft einfach den bisherigen Befehlscode mit `ctx.workspace`, die anderen dürfen leer sein: `context-menu` liefert eine leere Liste, `tooltip` `None`). Das Beispiel ist `plugins/beispiel-flaeche` (0.4); `beispiel-hallo` bleibt bei 0.2.
 
 ## 0.1-Plug-ins neu bauen
 
-PlanoraCAD lädt Plug-ins für 0.2 und 0.3, aber nicht für 0.1. Ein installiertes 0.1-Plug-in bleibt in der Liste, startet aber nicht („braucht PlanoraCAD-Schnittstelle 0.1“); einen Übergang gibt es nicht. Was in 0.1 ging, geht in 0.2 gleich; neu bauen reicht meist in fünf Schritten (danach auf Wunsch weiter auf 0.3, siehe [Versionsregel](#versionsregel-02-und-03)):
+PlanoraCAD lädt Plug-ins für 0.2, 0.3 und 0.4, aber nicht für 0.1. Ein installiertes 0.1-Plug-in bleibt in der Liste, startet aber nicht („braucht PlanoraCAD-Schnittstelle 0.1“); einen Übergang gibt es nicht. Was in 0.1 ging, geht in 0.2 gleich; neu bauen reicht meist in fünf Schritten (danach auf Wunsch weiter auf 0.3, siehe [Versionsregel](#versionsregel-02-03-und-04)):
 
 1. `wit/plugin.wit` durch die Fassung 0.2 ersetzen (`package planora:plugin@0.2.0;`).
 2. In `plugin.toml` `api = "0.2"` setzen und die Version erhöhen.
@@ -592,3 +667,5 @@ Der zweite Start liegt rund 11 ms über dem Start ohne Plug-ins; das Ziel waren 
 Stand 0.2 (Schnittstelle 0.2): `planora-app.exe` (Release) ist 63,9 MB groß.
 
 Stand 0.3 (Schnittstelle 0.3, 2026-11-26, Windows, Release): Die Messtests der Zeichenfläche (`cargo test -p planora-app --release --test canvas_perf -- --ignored`) halten ihre Grenzen: `upsert` von 2000 Elementen samt Prüfung und Zwischenspeicher höchstens 5 ms, ein Zoomschritt mit Neubau bei 2000 Elementen höchstens 5 ms, Ziehen von 200 aus 2000 Elementen höchstens 1 ms je Bild (Programmseite).
+
+Stand 0.4 (Schnittstelle 0.4, 2026-11-27, Windows, Release): Die Messtests halten ihre Grenzen: `canvas_perf` (`upsert_2000_under_5ms`, `zoom_step_with_rebuild_under_5ms`, `drag_200_of_2000_under_1ms_per_frame`) und `app_perf_timing` laufen grün (`cargo test -p planora-app --release --test canvas_perf --test app_perf_timing -- --ignored`).

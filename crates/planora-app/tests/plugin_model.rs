@@ -79,6 +79,7 @@ fn arbeitsbereich(name: &str, recht: Recht) -> (Workspace, egui::Context) {
                 source: Some("file".to_string()),
                 folder: None,
                 folder_write: false,
+                settings: Default::default(),
             },
         );
     }

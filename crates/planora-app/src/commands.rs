@@ -401,6 +401,14 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 }
             }
         }
+        Action::CanvasCopy => crate::plugin_canvas::clipboard(ws, crate::plugin_canvas::Clip::Copy),
+        Action::CanvasCut => crate::plugin_canvas::clipboard(ws, crate::plugin_canvas::Clip::Cut),
+        Action::CanvasPaste => {
+            // Ohne Text (leere Systemzwischenablage) gibt es nichts einzufügen.
+            if let Some(text) = ws.paste_text.take() {
+                crate::plugin_canvas::clipboard(ws, crate::plugin_canvas::Clip::Paste(text));
+            }
+        }
         Action::SketchSlice => {
             // Wie der Haken: schaltet `SketchDisplay::slice` der geöffneten Skizze um (ein Schritt).
             let state = &mut ws.active_tab_mut().state;

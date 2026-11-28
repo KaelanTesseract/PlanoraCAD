@@ -565,6 +565,8 @@ enum Action {
     PluginFold(u64),
     /// Klick, Auge oder Befehl auf einem Plug-in-Knoten (Task 6).
     PluginTree(crate::plugin_tree::TreeRequest),
+    /// Befehl eines Plug-ins im Kontextmenü eines Körpers (Plug-in, Befehl, Spitze des Körpers).
+    PluginCommand(String, String, FeatureId),
 }
 
 /// Angaben einer Skizzenzeile (aus dem Dokument kopiert, damit danach geändert werden darf).
@@ -1377,6 +1379,11 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
                 *action = Some(Action::OpenProperties(r.tip, r.index));
                 ui.close();
             }
+            // Befehle der Plug-ins an `tree.body` (Ziel: die Spitze dieses Körpers).
+            if let Some((plugin, command)) = crate::plugin_places::body_menu(ui, state) {
+                *action = Some(Action::PluginCommand(plugin, command, r.tip));
+                ui.close();
+            }
         });
         // Material aus „Physisches Material“ auf die Zeile gezogen (10b).
         if let Some(j) = r.index {
@@ -2110,10 +2117,11 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
             0.0
         };
         let indent = f32::from(node.depth) * FOLDER_INDENT;
+        let dark = state.dark;
         let texture = node
             .icon
             .as_ref()
-            .and_then(|p| crate::plugin_tree::icon_texture(ui.ctx(), p));
+            .and_then(|i| crate::plugin_icons::texture(ui.ctx(), i, dark));
         let default_icon = if node.root { Icon::Folder } else { Icon::File };
         let resp = row_lead(
             ui,
@@ -2133,6 +2141,10 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
                 None => paint_source(p, rect, IconSource::Font(default_icon), c),
             },
         );
+        let resp = match &node.tooltip {
+            Some(text) => resp.on_hover_text(text),
+            None => resp,
+        };
         let mut folded = false;
         if node.has_children {
             let c = egui::pos2(
@@ -2629,6 +2641,7 @@ fn run(state: &mut AppState, action: Action) {
         Action::RemovePluginData(id) => state.plugin_data_request = Some(id),
         Action::PluginFold(key) => toggle_plugin_fold(state, key),
         Action::PluginTree(r) => state.plugin_tree_events.push(r),
+        Action::PluginCommand(p, c, tip) => state.plugin_body_requests.push((p, c, tip)),
     }
 }
 

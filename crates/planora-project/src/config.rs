@@ -484,6 +484,11 @@ pub struct PluginConfig {
     /// Im Ordner darf das Plug-in auch schreiben (Haken „auch schreiben“).
     #[serde(default, skip_serializing_if = "is_false")]
     pub folder_write: bool,
+    /// Die Einstellungen des Plug-ins (Plug-ins Etappe 4): Feld-Kennung seines
+    /// Einstellungsdialogs → Wert als Text (Zahlen in mm bzw. Grad). Auch Kennungen, die der
+    /// Dialog nicht mehr hat, bleiben stehen. Leer nicht geschrieben.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, String>,
 }
 
 impl Default for PluginConfig {
@@ -496,6 +501,7 @@ impl Default for PluginConfig {
             source: None,
             folder: None,
             folder_write: false,
+            settings: BTreeMap::new(),
         }
     }
 }
@@ -879,7 +885,7 @@ fn lenient_favorites<'de, D: Deserializer<'de>>(
 /// anderen Wert als `"allowed"`/`"denied"` fallen einzeln weg; ein `author`, der kein Text ist
 /// (oder leer), gilt als unbekannt; aus `net_hosts` zählen nur die Texte; ein `folder`, der kein
 /// absoluter Pfad ist, gilt als nicht gesetzt, ein `folder_write`, das kein Wahrheitswert ist,
-/// als `false`.
+/// als `false`; aus `settings` zählen nur Einträge mit Text als Wert.
 fn lenient_plugins<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<BTreeMap<String, PluginConfig>, D::Error> {
@@ -936,6 +942,15 @@ fn lenient_plugins<'de, D: Deserializer<'de>>(
                 .get("folder_write")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
+            let settings = entry
+                .get("settings")
+                .and_then(serde_json::Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
             Some((
                 id.clone(),
                 PluginConfig {
@@ -946,6 +961,7 @@ fn lenient_plugins<'de, D: Deserializer<'de>>(
                     source,
                     folder,
                     folder_write,
+                    settings,
                 },
             ))
         })
@@ -1053,5 +1069,46 @@ impl Config {
         let text =
             serde_json::to_string_pretty(self).map_err(|e| ProjectError::Invalid(e.to_string()))?;
         atomic_write_unique(path, text.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_settings_not_written() {
+        let json = serde_json::to_string(&PluginConfig::default()).unwrap();
+        assert!(!json.contains("settings"), "{json}");
+    }
+
+    #[test]
+    fn settings_roundtrip_in_config() {
+        let mut c = Config::default();
+        c.plugins.insert(
+            "a.b".to_string(),
+            PluginConfig {
+                settings: BTreeMap::from([("gitter".to_string(), "5".to_string())]),
+                ..Default::default()
+            },
+        );
+        let json = serde_json::to_string(&c).unwrap();
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
+        assert_eq!(back.plugins["a.b"].settings["gitter"], "5");
+    }
+
+    #[test]
+    fn settings_read_leniently() {
+        // Ein Wert, der kein Text ist, fällt einzeln weg; der Rest des Eintrags bleibt.
+        let json =
+            r#"{"root":null,"plugins":{"a.b":{"enabled":false,"settings":{"x":"1","y":2}}}}"#;
+        let c: Config = serde_json::from_str(json).unwrap();
+        let p = &c.plugins["a.b"];
+        assert!(!p.enabled);
+        assert_eq!(
+            p.settings,
+            BTreeMap::from([("x".to_string(), "1".to_string())])
+        );
     }
 }

@@ -293,7 +293,11 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace, w: WsRef) {
         return;
     }
     if let Some(c) = command {
-        crate::plugin_document::run_command(ws, &plugin, &c);
+        let ctx = planora_plugin_host::runtime::CommandContext {
+            workspace: Some(id.clone()),
+            target: None,
+        };
+        crate::plugin_document::run_command_in(ws, &plugin, &c, ctx);
     }
 }
 

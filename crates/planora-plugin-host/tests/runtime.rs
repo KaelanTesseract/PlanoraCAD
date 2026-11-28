@@ -3,11 +3,15 @@
 #[path = "support/source_hash.rs"]
 mod source_hash;
 
+use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Manifest;
 use planora_plugin_host::package::Package;
-use planora_plugin_host::runtime::{CallKind, Engine, HostCalls, Instance, PluginError};
 use planora_plugin_host::runtime::{
-    CanvasEvent, Dialog, DialogEvent, FieldValue, HostInfo, Level, RequestResult, Right,
+    ApiVersion, CallKind, Engine, HostCalls, Instance, PluginError,
+};
+use planora_plugin_host::runtime::{
+    CanvasEvent, CommandContext, Dialog, DialogEvent, FieldValue, HostInfo, LengthUnit, Level,
+    RequestResult, Right, StatusLevel, StatusText, Theme,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,13 +24,32 @@ struct Protokoll {
     dialoge: Vec<Dialog>,
     rechte: Vec<Right>,
     netz: Vec<String>,
+    /// Aufrufe an die Zeichenfläche (nimmt sie an, ohne zu zeichnen).
+    zeichenflaeche: usize,
+    /// Warnungen im Protokoll.
+    warnungen: Vec<String>,
+    /// `ui.status`.
+    status: Vec<StatusText>,
+    /// `ui.progress`: Schlüssel, Beschriftung, Anteil.
+    balken: Vec<(String, String, Option<f32>)>,
 }
 
 #[derive(Clone, Default)]
 struct FakeHost(Arc<Mutex<Protokoll>>);
 
 impl HostCalls for FakeHost {
-    fn log(&mut self, _level: Level, _text: &str) {}
+    fn log(&mut self, level: Level, text: &str) {
+        if level == Level::Warning {
+            self.0.lock().unwrap().warnungen.push(text.to_string());
+        }
+    }
+    fn status(&mut self, s: StatusText) {
+        self.0.lock().unwrap().status.push(s);
+    }
+    fn progress(&mut self, key: &str, label: &str, fraction: Option<f32>) {
+        let b = (key.to_string(), label.to_string(), fraction);
+        self.0.lock().unwrap().balken.push(b);
+    }
     fn message(&mut self, level: Level, text: &str) {
         self.0
             .lock()
@@ -50,6 +73,10 @@ impl HostCalls for FakeHost {
         self.0.lock().unwrap().netz.push(url.to_string());
         Ok(9)
     }
+    fn canvas(&mut self, _call: CanvasCall) -> Result<(), String> {
+        self.0.lock().unwrap().zeichenflaeche += 1;
+        Ok(())
+    }
 }
 
 fn data(file: &str) -> PathBuf {
@@ -69,6 +96,10 @@ fn info(sprache: &str) -> HostInfo {
         api_version: "0.2".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
+        theme: Theme::Light,
+        unit: LengthUnit::Mm,
+        decimal: ".".into(),
+        settings: vec![],
     }
 }
 
@@ -207,6 +238,8 @@ fn plugin_error_is_not_failure() {
 fn instance_unusable_after_trap() {
     let engine = Engine::new().unwrap();
     let (mut inst, host) = starten("test-faelle", &engine);
+    // `init` meldet noch „ablage-verboten“ (Task 10): hier zählt nur, was danach kommt.
+    host.0.lock().unwrap().meldungen.clear();
     assert!(matches!(
         inst.run_command("panik"),
         Err(PluginError::Trap(_))
@@ -231,6 +264,8 @@ fn instance_unusable_after_trap() {
 fn wasi_is_empty() {
     let engine = Engine::new().unwrap();
     let (mut inst, host) = starten("test-faelle", &engine);
+    // `init` meldet noch „ablage-verboten“ (Task 10): hier zählt nur, was danach kommt.
+    host.0.lock().unwrap().meldungen.clear();
     inst.run_command("umgebung").unwrap();
     assert_eq!(
         host.0.lock().unwrap().meldungen,
@@ -275,17 +310,19 @@ fn sources_match_packages() {
 
 #[test]
 fn api_version_mismatch() {
-    // 0.2 und 0.3 laden, alles andere (auch 0.1 und künftige Fassungen) nicht.
-    let engine = Engine::new().unwrap();
-    for wanted in ["0.1", "0.4", "1.0"] {
+    // 0.2, 0.3 und 0.4 laden, alles andere (auch 0.1 und künftige Fassungen) nicht.
+    for wanted in ["0.1", "0.5", "1.0"] {
         let (mut m, p) = laden("beispiel-hallo");
         m.api = wanted.into();
-        let Err(PluginError::Load(text)) =
-            engine.instantiate(&m, &p.wasm, &p.languages, Box::new(FakeHost::default()))
-        else {
+        let Err(PluginError::Load(t)) = Engine::new().unwrap().instantiate(
+            &m,
+            &p.wasm,
+            &p.languages,
+            Box::new(FakeHost::default()),
+        ) else {
             panic!("Load erwartet");
         };
-        assert!(text.contains(wanted) && text.contains("0.2, 0.3"), "{text}");
+        assert!(t.contains(wanted) && t.contains("0.2, 0.3, 0.4"), "{t}");
     }
 }
 
@@ -323,12 +360,66 @@ fn hallo_0_2_full_roundtrip() {
 }
 
 #[test]
-fn faelle_0_3_loads() {
-    let engine = Engine::new().unwrap();
-    let (m, p) = laden("test-faelle");
-    assert_eq!(m.api, "0.3");
-    let (mut inst, _h) = instanz(&engine, &m, &p);
-    assert!(inst.init(info("de")).is_ok());
+fn faelle_0_4_loads() {
+    let (mut i, _) = starten("test-faelle", &Engine::new().unwrap());
+    assert_eq!(i.api(), ApiVersion::V0_4);
+    // Ein 0.4-Befehl läuft über `run-command-in`: der Fehler des Plug-ins kommt an.
+    let ctx = CommandContext {
+        workspace: None,
+        target: None,
+    };
+    assert_eq!(
+        i.run_command_in("fehler", &ctx),
+        Err(PluginError::Plugin("absichtlich".into()))
+    );
+}
+
+#[test]
+fn context_reaches_0_4() {
+    let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
+    let ctx = CommandContext {
+        workspace: Some("pruef".into()),
+        target: Some(42),
+    };
+    i.run_command_in("kontext", &ctx).unwrap();
+    let m = host.0.lock().unwrap();
+    assert!(
+        m.meldungen
+            .iter()
+            .any(|(_, t)| t == "kontext Some(\"pruef\") Some(42)"),
+        "{:?}",
+        m.meldungen
+    );
+}
+
+#[test]
+fn flaeche_0_3_frozen_still_runs() {
+    // Das eingefrorene 0.3-Paket von beispiel-flaeche läuft weiter und bekommt nichts Neues.
+    let (mut i, host) = starten("beispiel-flaeche-0-3", &Engine::new().unwrap());
+    assert_eq!(i.api(), ApiVersion::V0_3);
+    assert!(i.workspace_tree("flaeche-a").is_ok());
+    assert_eq!(
+        i.on_canvas("flaeche-a", &CanvasEvent::WorkspaceActivated),
+        Ok(())
+    );
+    // Gezeichnet über `canvas@0.3.0` (roh gebunden).
+    assert!(host.0.lock().unwrap().zeichenflaeche > 0);
+    assert_eq!(i.context_menu("flaeche-a", (0.0, 0.0), &[1]), Ok(vec![]));
+    assert_eq!(i.tooltip("flaeche-a", 1), Ok(None));
+}
+
+#[test]
+fn old_worlds_get_nothing_new() {
+    let (mut i, host) = starten("beispiel-hallo", &Engine::new().unwrap());
+    let ctx = CommandContext {
+        workspace: Some("x".into()),
+        target: Some(3),
+    };
+    assert!(i.run_command_in("hallo", &ctx).is_ok()); // 0.2: über run-command
+    // Der Befehl lief wirklich: `hallo` öffnet seinen Dialog.
+    assert_eq!(host.0.lock().unwrap().dialoge.len(), 1);
+    assert_eq!(i.on_settings(&["a".into()]), Ok(()));
+    assert!(i.tree().unwrap().iter().all(|n| n.tooltip.is_none()));
 }
 
 #[test]
@@ -352,4 +443,49 @@ fn host_sleep_cannot_outlast_deadline() {
         inst.run_command("fehler"),
         Err(PluginError::Load(_))
     ));
+}
+
+#[test]
+fn status_reaches_host_translated() {
+    let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
+    i.run_command("status-knopf").unwrap();
+    let p = host.0.lock().unwrap();
+    assert_eq!(
+        p.status,
+        [StatusText {
+            level: StatusLevel::Success,
+            text: "Fertig: 3".into(),
+            expires_s: 2,
+            button: Some(("Rückgängig".into(), "status-ziel".into())),
+        }]
+    );
+}
+
+#[test]
+fn progress_fraction_and_key_limits() {
+    let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
+    i.run_command("fortschritt-grenzen").unwrap();
+    let p = host.0.lock().unwrap();
+    // NaN ist unbestimmt, 7 wird 1; der zu lange Schlüssel kommt nicht an.
+    assert_eq!(
+        p.balken,
+        [
+            ("nan".to_string(), "Rechnet".to_string(), None),
+            ("hoch".to_string(), "Rechnet".to_string(), Some(1.0)),
+        ]
+    );
+    assert!(p.status.is_empty(), "{:?}", p.status);
+    assert_eq!(p.warnungen.len(), 2, "{:?}", p.warnungen);
+}
+
+#[test]
+fn status_args_over_budget_are_refused() {
+    let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
+    i.run_command("status-riesig").unwrap();
+    let p = host.0.lock().unwrap();
+    // Das Argument (2 MiB) liegt über der Grenze von `i18n.text`: keine Meldung, eine Warnung
+    // mit der Grenze der Daten (nicht der Länge eines Schlüssels).
+    assert!(p.status.is_empty(), "{:?}", p.status);
+    assert_eq!(p.warnungen.len(), 1, "{:?}", p.warnungen);
+    assert!(p.warnungen[0].contains("MiB"), "{:?}", p.warnungen);
 }

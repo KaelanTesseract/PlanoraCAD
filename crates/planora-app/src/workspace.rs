@@ -1051,6 +1051,16 @@ pub struct Workspace {
     /// Die Zwischenablage der Skizze (Skizzen 11b, Task 3): über Tabs und Dokumente, solange das
     /// Programm läuft (**Annahme**: nicht in der Systemzwischenablage).
     pub sketch_clipboard: Option<planora_feature::FeatureClip>,
+    /// Der Text, den Strg+V in diesem Bild geliefert hat (für `CanvasPaste`; die App setzt ihn vor
+    /// den Aktionen, [`crate::keymap::clipboard_keys::take_paste_text`]).
+    pub paste_text: Option<String>,
+    /// Die Fläche im eigenen Fenster, deren Strg+C/X/V gerade ausgeführt wird (sonst die des
+    /// aktiven Tabs mit Tastaturfokus, [`crate::plugin_canvas::clipboard`]).
+    pub clip_canvas: Option<crate::canvas::registry::WsRef>,
+    /// „Bearbeiten → Einfügen“ in einer Plug-in-Fläche wartet auf den Text der
+    /// Systemzwischenablage (`RequestPaste`): Fläche und wie viele Bilder noch
+    /// ([`crate::plugin_canvas::take_menu_paste`]).
+    pub menu_paste: Option<(crate::canvas::registry::WsRef, u8)>,
     pub prompt: Option<Prompt>,
     pub quit: bool,
     /// Die Rückfrage zum Beenden kommt vom Neustart für ein Update (die App setzt das); sie
@@ -1125,6 +1135,9 @@ impl Workspace {
             catalog_hint_pending: false,
             last_command: Default::default(),
             sketch_clipboard: None,
+            paste_text: None,
+            clip_canvas: None,
+            menu_paste: None,
             prompt: None,
             quit: false,
             quit_for_update: false,
@@ -2074,6 +2087,9 @@ impl Workspace {
     /// [`Workspace::set_dark`] berührt dies die Konfiguration.
     pub fn set_theme(&mut self, dark: bool) -> bool {
         self.set_dark(dark);
+        self.plugins
+            .host
+            .set_environment(crate::plugins::environment(dark));
         let name = if dark { THEME_DARK } else { THEME_LIGHT };
         self.config.theme = Some(name.to_string());
         let transparency = self
@@ -2136,6 +2152,10 @@ impl Workspace {
     /// kommt beim nächsten gelungenen Schreiben mit ([`Workspace::length_unit_pending`]).
     pub fn set_length_unit(&mut self, unit: planora_i18n::DisplayUnit) -> bool {
         planora_i18n::set_global_unit(unit);
+        let dark = self.active_tab().state.dark;
+        self.plugins
+            .host
+            .set_environment(crate::plugins::environment(dark));
         // Parameter im Text (Skizzen 11b): Längen stehen in der Anzeigeeinheit im Text.
         for t in &mut self.tabs {
             t.reshape_due = true;
@@ -2321,7 +2341,10 @@ impl Workspace {
     pub fn set_language(&mut self, lang: &planora_i18n::Lang) -> bool {
         planora_i18n::set_global(lang.clone());
         // Beschriftungen der Plug-in-Befehle und `host-info` später gestarteter Plug-ins.
-        self.plugins.host.set_language(lang.id());
+        let dark = self.active_tab().state.dark;
+        self.plugins
+            .host
+            .set_environment(crate::plugins::environment(dark));
         // Parameter im Text (Skizzen 11b): Das Dezimalzeichen im Text folgt der Sprache.
         for t in &mut self.tabs {
             t.reshape_due = true;

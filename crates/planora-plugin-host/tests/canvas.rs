@@ -206,6 +206,23 @@ fn unknown_workspace_refused() {
     ));
 }
 
+/// Bewegung und Auswahländerung sind keine Handlung des Nutzers: Schreiben in die Zwischenablage
+/// ist dort „nicht erlaubt“.
+#[test]
+fn clipboard_write_refused_outside_user_events() {
+    let (mut h, _rec) = faelle_mit_diensten();
+    h.poll();
+    for e in [
+        CanvasEvent::PointerMove(zeiger(-1.0, 0.0)),
+        CanvasEvent::SelectionChanged(vec![1]),
+    ] {
+        h.canvas_event(FAELLE, "pruef", e, CanvasMode::Write)
+            .unwrap();
+        let m = meldungen(&h.poll());
+        assert!(m.iter().any(|t| t.contains("ablage-verboten")), "{m:?}");
+    }
+}
+
 #[test]
 fn pointer_down_echo() {
     let (mut h, rec) = faelle_mit_diensten();
@@ -339,4 +356,99 @@ fn workspace_tree_one_node_per_element() {
         h.workspace_tree(FAELLE, "fremd"),
         Err(PluginError::Load(_))
     ));
+}
+
+// Kontextmenü (Vertrag 0.4, Task 6).
+
+#[test]
+fn context_menu_is_asked_and_checked() {
+    use planora_plugin_host::runtime::MenuKind;
+    let (mut h, _) = faelle_mit_diensten();
+    // Ohne Treffer: kein Menü.
+    assert!(
+        h.context_menu(FAELLE, "pruef", (0.0, 0.0), vec![])
+            .is_empty()
+    );
+    // Mit Treffer: Befehl, Trennlinie, Untermenü mit Befehl.
+    let m = h.context_menu(FAELLE, "pruef", (0.0, 0.0), vec![1]);
+    let kinds: Vec<_> = m.iter().map(|i| (i.level, i.kind.clone())).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (0, MenuKind::Command("fl-zeichnen".into())),
+            (0, MenuKind::Separator),
+            (0, MenuKind::Submenu("menue-ebene".into())),
+            (1, MenuKind::Command("kontext".into())),
+        ]
+    );
+    // Ein fremder Arbeitsbereich fragt das Plug-in gar nicht erst.
+    assert!(
+        h.context_menu(FAELLE, "fremd", (0.0, 0.0), vec![1])
+            .is_empty()
+    );
+    // 1000 Einträge der Tiefe 5: höchstens 64, ein Hinweis im Protokoll, kein Ausfall.
+    let m = h.context_menu(FAELLE, "pruef", (0.0, 0.0), vec![99]);
+    assert!(!m.is_empty() && m.len() <= planora_plugin_host::MAX_MENU_ITEMS);
+    assert!(
+        m.iter()
+            .all(|i| i.level < planora_plugin_host::MAX_MENU_DEPTH)
+    );
+    let _ = h.context_menu(FAELLE, "pruef", (0.0, 0.0), vec![99]);
+    let l = logs(&h.poll());
+    assert_eq!(l.len(), 1, "{l:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+}
+
+#[test]
+fn endless_context_menu_hits_deadline() {
+    let (mut h, _) = faelle_mit_diensten();
+    h.run_command(FAELLE, "menue-endlos-an");
+    let t = Instant::now();
+    assert!(
+        h.context_menu(FAELLE, "pruef", (0.0, 0.0), vec![1])
+            .is_empty()
+    );
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(matches!(state(&h, FAELLE), EntryState::Failed(_)));
+}
+
+// Tooltip (Vertrag 0.4, Task 7).
+
+#[test]
+fn tooltip_is_asked_and_clipped() {
+    let (mut h, _) = faelle_mit_diensten();
+    assert_eq!(h.tooltip(FAELLE, "pruef", 1).as_deref(), Some("Maß 10 × 5"));
+    // Ohne Antwort und für einen fremden Arbeitsbereich: kein Tooltip.
+    assert_eq!(h.tooltip(FAELLE, "pruef", 3), None);
+    assert_eq!(h.tooltip(FAELLE, "fremd", 1), None);
+    // 2 KiB vom Plug-in: gekürzt auf höchstens 1 KiB, kein Ausfall.
+    let t = h.tooltip(FAELLE, "pruef", 2).expect("Text");
+    assert!(t.len() <= planora_plugin_host::MAX_TOOLTIP, "{}", t.len());
+    assert!(t.ends_with('\u{2026}'), "{t:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+}
+
+/// Plug-ins Etappe 4, Task 10 (Fix): Aktivieren und Deaktivieren eines Arbeitsbereichs ist kein
+/// Nutzeraufruf, das Plug-in darf dabei nicht in die Zwischenablage schreiben.
+#[test]
+fn workspace_switch_is_not_a_user_call() {
+    let (mut h, _rec) = faelle_mit_diensten();
+    h.poll();
+    for e in [
+        CanvasEvent::WorkspaceActivated,
+        CanvasEvent::WorkspaceDeactivated,
+    ] {
+        h.canvas_event(FAELLE, "pruef", e, CanvasMode::Write)
+            .unwrap();
+        let ev = h.poll();
+        assert!(
+            !ev.iter()
+                .any(|e| matches!(e, planora_plugin_host::HostEvent::ClipboardWrite { .. }))
+        );
+        assert!(
+            meldungen(&ev).iter().any(|t| t.contains("ablage-verboten")),
+            "{:?}",
+            meldungen(&ev)
+        );
+    }
 }

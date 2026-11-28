@@ -419,11 +419,18 @@ fn hover_highlights_without_plugin_call() {
         rect(),
         &[Event::PointerMoved(bei(5.0, 0.0))],
     );
-    assert!(ui.views[&w()].hover.is_some());
     // Kein `pointer-move` ans Plug-in: es hat weder Werkzeug noch `want-hover`.
     assert!(ui.outbox.is_empty(), "{:?}", ui.outbox);
-    bewege(&mut ws, 50.0, 50.0);
-    assert_eq!(ws.active_tab().state.canvas_ui.views[&w()].hover, None);
+    // Das Aufleuchten rechnet die Ansicht je Bild aus dem Zeigerort (`tool::hover_at`).
+    let mut hover = |p: Option<Pos2>| {
+        let view = ui.views.get_mut(&w()).unwrap();
+        shared.with_store(tab, w(), |s| tool::hover_at(view, s, rect(), p));
+        view.hover
+    };
+    assert!(hover(Some(bei(5.0, 0.0))).is_some());
+    assert_eq!(hover(Some(bei(50.0, 50.0))), None);
+    // Ohne Zeiger frei auf der Fläche leuchtet nichts.
+    assert_eq!(hover(None), None);
 }
 
 #[test]
