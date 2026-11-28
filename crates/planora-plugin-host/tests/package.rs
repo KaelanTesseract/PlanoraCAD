@@ -83,7 +83,7 @@ fn manifest_rejects() {
         (changed("example.org", "0177.0x1"), "0177.0x1"),
         (changed("example.org", "example.0X1"), "example.0X1"),
         (format!("{MANIFEST}memory-mb = 0\n"), "memory-mb"),
-        (format!("{MANIFEST}memory-mb = 2049\n"), "memory-mb"),
+        (format!("{MANIFEST}memory-mb = 4097\n"), "memory-mb"),
         (changed("GPL-3.0-only", ""), "license"),
         ("kein toml [".to_string(), "plugin.toml"),
     ];
@@ -101,9 +101,9 @@ fn manifest_rejects() {
             .unwrap_or_else(|e| panic!("{host}: {e}"));
         assert_eq!(m.net_hosts, [host]);
     }
-    // Obergrenze gilt, 2048 ist erlaubt.
-    let m = Manifest::parse(&format!("{MANIFEST}memory-mb = 2048\n")).unwrap();
-    assert_eq!(m.memory_mb, 2048);
+    // Obergrenze gilt, 4096 ist erlaubt.
+    let m = Manifest::parse(&format!("{MANIFEST}memory-mb = 4096\n")).unwrap();
+    assert_eq!(m.memory_mb, 4096);
 }
 
 /// Ein Eintrag für [`zip_file`].
@@ -340,4 +340,11 @@ fn unpack_writes_only_known() {
     let dir = work("ohne-signatur");
     Package::read(&data).unwrap().unpack_to(&dir).unwrap();
     assert_eq!(listing(&dir), vec!["plugin.toml", "plugin.wasm"]);
+}
+
+#[test]
+fn memory_mb_up_to_4096() {
+    let m = Manifest::parse(&format!("{MANIFEST}memory-mb = 4096\n")).unwrap();
+    assert_eq!(m.memory_mb, 4096);
+    assert!(Manifest::parse(&format!("{MANIFEST}memory-mb = 4097\n")).is_err());
 }

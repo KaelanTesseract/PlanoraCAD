@@ -3,12 +3,11 @@
 //! wasmtime hebt Argumente sonst vollständig in Programmwerte (`String`, `Vec<…>`), bevor der Host
 //! Anzahl und Länge prüfen kann; viele Einträge auf denselben Text im Plug-in werden dabei jeder
 //! für sich kopiert. Die Aufrufe mit Listen und Texten (`log.write`, `ui.*`, `document.set` und
-//! `.begin`, `files.write`, `folder.*`, `net.get`, ab 0.3 `canvas.*`) nehmen deshalb die rohen
+//! `.begin`, `files.write`, `folder.*`, `net.get`, `canvas.*`) nehmen deshalb die rohen
 //! Gegenstücke ([`WasmStr`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt
 //! und gemessen wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt.
 //!
-//! Die Typen passen auf alle Fassungen des Vertrags (wasmtime prüft nach Feldnamen und Form);
-//! nur die Feldart unterscheidet sich (ab 0.3 mit `preview`).
+//! Die Typen passen auf den Vertrag 0.5 (wasmtime prüft nach Feldnamen und Form).
 //!
 //! Ergebnisse der Exporte (`init`, `tree`, Fehlertexte) lassen sich so nicht heben: siehe
 //! [`Begrenzt`].
@@ -83,7 +82,7 @@ pub struct RawNumber {
     pub formula: WasmStr,
 }
 
-/// `field-kind` roh (Vertrag 0.3, mit `preview`).
+/// `field-kind` roh.
 #[derive(ComponentType, Lift)]
 #[component(variant)]
 pub enum RawFieldKind {
@@ -111,78 +110,24 @@ pub enum RawFieldKind {
     Preview((u32, WasmList<u8>)),
 }
 
-/// `field-kind` roh (Vertrag 0.2, ohne `preview`).
-#[derive(ComponentType, Lift)]
-#[component(variant)]
-pub enum RawFieldKind02 {
-    #[component(name = "label")]
-    Label,
-    #[component(name = "text")]
-    Text(WasmStr),
-    #[component(name = "number")]
-    Number(RawNumber),
-    #[component(name = "toggle")]
-    Toggle(bool),
-    #[component(name = "choice")]
-    Choice((WasmList<RawOption>, WasmStr)),
-    #[component(name = "buttons")]
-    Buttons((WasmList<RawOption>, WasmStr)),
-    #[component(name = "table")]
-    Table((WasmList<RawColumn>, WasmList<RawRow>, Option<WasmStr>)),
-    #[component(name = "group")]
-    Group((WasmStr, bool, WasmList<WasmStr>)),
-    #[component(name = "separator")]
-    Separator,
-    #[component(name = "pick")]
-    Pick(PickKind),
-}
-
-/// Die Feldart einer Fassung, als 0.3-Feldart.
-pub trait RawKind: ComponentType + Lift + 'static {
-    fn into_kind(self) -> RawFieldKind;
-}
-
-impl RawKind for RawFieldKind {
-    fn into_kind(self) -> RawFieldKind {
-        self
-    }
-}
-
-impl RawKind for RawFieldKind02 {
-    fn into_kind(self) -> RawFieldKind {
-        match self {
-            Self::Label => RawFieldKind::Label,
-            Self::Text(t) => RawFieldKind::Text(t),
-            Self::Number(n) => RawFieldKind::Number(n),
-            Self::Toggle(b) => RawFieldKind::Toggle(b),
-            Self::Choice(c) => RawFieldKind::Choice(c),
-            Self::Buttons(c) => RawFieldKind::Buttons(c),
-            Self::Table(t) => RawFieldKind::Table(t),
-            Self::Group(g) => RawFieldKind::Group(g),
-            Self::Separator => RawFieldKind::Separator,
-            Self::Pick(p) => RawFieldKind::Pick(p),
-        }
-    }
-}
-
 /// `field` roh.
 #[derive(ComponentType, Lift)]
 #[component(record)]
-pub struct RawField<K> {
+pub struct RawField {
     pub id: WasmStr,
     #[component(name = "label-key")]
     pub label_key: WasmStr,
-    pub kind: K,
+    pub kind: RawFieldKind,
 }
 
 /// `dialog` roh.
 #[derive(ComponentType, Lift)]
 #[component(record)]
-pub struct RawDialog<K> {
+pub struct RawDialog {
     pub id: WasmStr,
     #[component(name = "title-key")]
     pub title_key: WasmStr,
-    pub fields: WasmList<RawField<K>>,
+    pub fields: WasmList<RawField>,
 }
 
 /// `file-filter` roh.
@@ -194,7 +139,7 @@ pub struct RawFilter {
     pub extensions: WasmList<WasmStr>,
 }
 
-/// `layer-info` roh (Vertrag 0.3).
+/// `layer-info` roh.
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub struct RawLayer {
@@ -402,9 +347,9 @@ pub fn lift_layers<S: AsContextMut>(
 /// Text höchstens [`MAX_DIALOG_STRING`] Bytes und alles zusammen höchstens das Budget – alles
 /// geprüft, bevor kopiert wird. Die übrigen Regeln (Kennungen, Gruppen) prüft danach
 /// `check_dialog` auf dem fertigen Dialog.
-pub fn lift_dialog<S: AsContextMut, K: RawKind>(
+pub fn lift_dialog<S: AsContextMut>(
     store: &mut S,
-    d: &RawDialog<K>,
+    d: &RawDialog,
     budget: &mut Budget,
 ) -> Result<Dialog, String> {
     let too_long = || {
@@ -430,7 +375,7 @@ pub fn lift_dialog<S: AsContextMut, K: RawKind>(
         fields.push(Field {
             id: text_in(store, &f.id, MAX_DIALOG_STRING, &too_long, budget)?,
             label_key: text_in(store, &f.label_key, MAX_DIALOG_STRING, &too_long, budget)?,
-            kind: lift_kind(store, f.kind.into_kind(), budget)?,
+            kind: lift_kind(store, f.kind, budget)?,
         });
     }
     Ok(Dialog {
@@ -661,6 +606,39 @@ pub fn lift_status<S: AsContextMut>(
         expires: s.expires,
         button,
     })
+}
+
+/// Hebt Schlüssel und Argumente eines Schritt-Texts (`document.begin`/`begin-long`): der
+/// Schlüssel höchstens [`MAX_COMMAND_STRING`] Bytes, die Argumente (Namen und Werte) zusammen mit
+/// dem Schlüssel höchstens `max` Bytes (wie `i18n.text`) – gezählt vor dem Kopieren.
+pub fn lift_label<S: AsContextMut>(
+    store: &mut S,
+    key: &WasmStr,
+    args: &WasmList<(WasmStr, WasmStr)>,
+    max: usize,
+) -> Result<(String, Vec<(String, String)>), String> {
+    let too_long = || {
+        tr!(
+            "plugin-command-string-too-long",
+            max = MAX_COMMAND_STRING.to_string()
+        )
+    };
+    let too_large = || {
+        tr!(
+            "plugin-data-too-large",
+            max = (max >> 20).max(1).to_string()
+        )
+    };
+    let mut budget = Budget::new(max);
+    let key = text_in(store, key, MAX_COMMAND_STRING, &too_long, &mut budget)?;
+    let mut list = reserve::<(String, String)>(&mut budget, args.len())?;
+    for i in 0..args.len() {
+        let (name, value) = element(store, args, i)?;
+        let name = text_in(store, &name, max, &too_large, &mut budget)?;
+        let value = text_in(store, &value, max, &too_large, &mut budget)?;
+        list.push((name, value));
+    }
+    Ok((key, list))
 }
 
 // ---------------------------------------------------------------------------------------------

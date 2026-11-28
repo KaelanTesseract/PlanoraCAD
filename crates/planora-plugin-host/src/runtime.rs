@@ -1,10 +1,7 @@
 //! Die Laufzeit der Plug-ins: lädt eine WebAssembly-Komponente, führt ihre Aufrufe aus und hält sie in
 //! Grenzen.
 //!
-//! Drei Fassungen des Vertrags: 0.4 (`wit-0.4/plugin.wit`), 0.3 (`wit-0.3/plugin.wit`) und 0.2
-//! (`wit/plugin.wit`). Die öffentlichen Typen sind die 0.4-Typen; eine 0.3-Instanz wird über
-//! `compat_0_3` angeschlossen, eine 0.2-Instanz über `compat` und dann `compat_0_3`, und beide
-//! rufen dieselben Programmdienste.
+//! Eine Fassung des Vertrags: 0.5 (`wit/plugin.wit`); die öffentlichen Typen sind die 0.5-Typen.
 //!
 //! Abschottung: Das Plug-in sieht nur die Schnittstellen aus `plugin.wit` und ein leeres WASI (keine
 //! Ordner, keine Umgebungsvariablen, kein Netz und keine Sockets, Wanduhr fest auf 0, Monotonuhr auf
@@ -13,19 +10,23 @@
 //! Werte aus dem Plug-in werden vor dem Kopieren begrenzt (`raw`): die Aufrufe mit Listen und Texten
 //! heben roh, die Ergebnisse der Exporte über [`Begrenzt`].
 //! Nach einem Ausfall (Absturz, Frist, Speichergrenze) wird die Instanz nicht mehr ausgeführt.
+//!
+//! Hintergrund-Aufgaben (0.5): [`Engine::instantiate_job`] legt aus derselben übersetzten Komponente
+//! eine eigene Instanz an (eigener `Store`, eigener Speicher auf dem gemeinsamen
+//! [`Speicherkonto`], kein `init`); [`Instance::run_job`] ruft dort `run-job` ohne Frist. Der Rückruf
+//! der Epochen-Frist prüft alle [`JOB_TICKS`] Takte das [`JobSignal`]: hart beendet oder
+//! [`crate::jobs::CANCEL_GRACE`] nach dem Abbruch ist der Aufruf zu Ende (`Trap::Interrupt`). Jeder
+//! `Store` hat seine eigene Frist; die Jobs berühren die der Hauptinstanz nicht.
 
-use crate::bindings::v0_2::planora::plugin as p2;
-use crate::bindings::v0_3::planora::plugin as p3;
-use crate::bindings::v0_4::planora::plugin::{
-    canvas, clipboard, document, files, folder, i18n, log, model, net, rights, settings, types, ui,
+use crate::bindings::v0_5;
+use crate::bindings::v0_5::planora::plugin::{
+    canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, log, model, net, rights,
+    settings, types, ui,
 };
-use crate::bindings::{v0_2, v0_3, v0_4};
 use crate::canvas::{CanvasCall, MAX_LAYERS};
-use crate::compat::liste;
 use crate::manifest::Manifest;
 use crate::raw::{
-    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawDialog, RawFieldKind, RawFieldKind02, RawFilter,
-    RawKind, RawLayer, RawSection,
+    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawDialog, RawFilter, RawLayer, RawSection,
 };
 use crate::rights::MAX_URL_LEN;
 use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
@@ -41,7 +42,7 @@ use planora_plugin_api::draw::{self, DrawError, MAX_CALL_BYTES, MAX_WORKSPACE_EL
 use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::thread::JoinHandle;
@@ -59,15 +60,18 @@ use wasmtime_wasi::clocks::{HostMonotonicClock, HostWallClock};
 use wasmtime_wasi::p2::{DynPollable, OutputStream, Pollable, StreamError, subscribe};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-pub use crate::bindings::v0_4::planora::plugin::types::{
-    CanvasEvent, ClipTarget, ColorRole, Column, Command, CommandContext, Dialog, DialogEvent,
-    DocumentEvent, Environment, Field, FieldKind, FieldValue, FileFilter, FileMode, HostInfo,
-    HttpResponse, KeyEvent, LayerColor, LayerInfo, LengthUnit, Level, MenuItem, MenuKind,
-    Modifiers, MouseButton, NumberField, OptionItem, PickKind, Picked, Placement, Pointer, Profile,
-    Registration, RequestResult, Right, Row, Section, Segment, SketchInfo, SnapKind, Status,
-    StatusButton, StatusLevel, Theme, ToolEnd, ToolbarGroup, TreeEvent, TreeNode, Unit, ViewInfo,
-    Workspace,
+pub use crate::bindings::v0_5::planora::plugin::types::{
+    Area, CanvasEvent, ClipTarget, ColorRole, Column, Command, CommandContext, Dialog, DialogEvent,
+    DocState, DocumentEvent, Environment, Field, FieldKind, FieldValue, FileFilter, FileMode,
+    HostInfo, HttpResponse, JobId, JobOutcome, KeyEvent, LayerColor, LayerInfo, LengthUnit, Level,
+    MenuItem, MenuKind, Modifiers, MouseButton, NumberField, OptionItem, PickKind, Picked,
+    Placement, Pointer, Profile, Registration, RequestResult, Right, Row, Section, Segment,
+    SketchInfo, SnapKind, Status, StatusButton, StatusLevel, Theme, ToolEnd, ToolbarGroup,
+    TreeEvent, TreeNode, Unit, ViewInfo, Watch, Workspace,
 };
+
+/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@0.5.0`).
+const VERTRAG: &str = "0.5.0";
 
 /// Eine Meldung für die Statuszeile (`ui.status`), wie sie beim Programm ankommt: Text und
 /// Knopfbeschriftung schon in der Sprache des Plug-ins übersetzt (je höchstens [`MAX_TEXT`] Bytes).
@@ -93,6 +97,10 @@ const MAX_UI_WALL: Duration = Duration::from_secs(2);
 const MAX_COMMAND_WALL: Duration = Duration::from_secs(30);
 /// Mehr Ausgabe (stdout/stderr) als das merkt sich die Laufzeit zwischen zwei Aufrufen nicht.
 const OUTPUT_CAP: usize = 64 << 10;
+/// So oft (in Takten zu 10 ms) prüft ein Job, ob er abgebrochen oder hart beendet ist.
+pub const JOB_TICKS: u64 = 2;
+/// „Keine Frist“ für `run-job`: so weit in der Zukunft liegt sie (zehn Jahre).
+const OHNE_FRIST: Duration = Duration::from_secs(10 * 365 * 24 * 3600);
 
 /// Fester Rest über einer Grenze, bis zu dem ein Ergebnis noch gehoben wird (1 MiB).
 const REST: usize = 1 << 20;
@@ -121,15 +129,12 @@ const fn registration_bytes(befehl: usize, plaetze: usize, einstellungen: usize)
 const SETTINGS_DIALOG_BYTES: usize = MAX_SETTINGS
     * (size_of::<Field>() + 2 * MAX_DIALOG_STRING + MAX_SETTING_VALUE)
     + 2 * MAX_DIALOG_STRING;
-/// So viel hebt das Programm höchstens aus dem Ergebnis von `init` eines 0.4-Plug-ins (die größte
+/// So viel hebt das Programm höchstens aus dem Ergebnis von `init` (die größte
 /// gültige Anmeldung mit [`MAX_PLACES`] Plätzen je Befehl und einem Einstellungsdialog bis
 /// [`SETTINGS_DIALOG_BYTES`], plus [`REST`]; die einzelnen Grenzen prüft danach
 /// `check_registration`).
 const INIT_BYTES: usize =
     registration_bytes(size_of::<Command>(), MAX_PLACES, SETTINGS_DIALOG_BYTES) + REST;
-/// Dasselbe für 0.2- und 0.3-Plug-ins: ohne Plätze und Einstellungen, also wie bisher (die Grenze
-/// der älteren Fassungen wächst nicht mit 0.4).
-const INIT_BYTES_0_3: usize = registration_bytes(size_of::<p3::types::Command>(), 0, 0) + REST;
 /// So viel hebt das Programm höchstens aus `context-menu`: die größte gültige Antwort
 /// ([`MAX_MENU_ITEMS`] Einträge mit Texten an der Grenze) plus [`REST`]; die Einzelheiten prüft
 /// danach `check_menu`.
@@ -137,6 +142,9 @@ const MAX_MENU_BYTES: usize = MAX_MENU_ITEMS * (size_of::<MenuItem>() + MAX_COMM
 /// So viel hebt das Programm höchstens aus `section-upgrade` (ein größeres Ergebnis bis hierhin
 /// kommt als Fehlertext zurück, darüber ist es ein Ausfall).
 const UPGRADE_BYTES: usize = MAX_BYTES + REST;
+/// So viel hebt das Programm höchstens aus dem Ergebnis von `run-job`; über [`MAX_BYTES`] ist es
+/// ein Absturz des Jobs.
+const JOB_BYTES: usize = MAX_BYTES + REST;
 
 /// Warum ein Aufruf nicht zum Ergebnis kam (Meldungen in der Sprache des Programms).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -156,38 +164,6 @@ pub enum PluginError {
     /// Das Plug-in hat selbst einen Fehler gemeldet (Text aus `result::err`); kein Ausfall.
     #[error("{0}")]
     Plugin(String),
-}
-
-/// Die Fassung des Vertrags, mit der eine Instanz gebunden ist.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ApiVersion {
-    /// `planora:plugin@0.2.0`.
-    V0_2,
-    /// `planora:plugin@0.3.0`.
-    V0_3,
-    /// `planora:plugin@0.4.0`.
-    V0_4,
-}
-
-impl ApiVersion {
-    /// Die Fassung zu einem `api`-Eintrag des Manifests (`None`: nicht unterstützt).
-    fn parse(api: &str) -> Option<ApiVersion> {
-        match api {
-            "0.2" => Some(ApiVersion::V0_2),
-            "0.3" => Some(ApiVersion::V0_3),
-            "0.4" => Some(ApiVersion::V0_4),
-            _ => None,
-        }
-    }
-
-    /// Die Fassung als Text, wie im Manifest (`"0.2"`, `"0.3"`, `"0.4"`).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ApiVersion::V0_2 => "0.2",
-            ApiVersion::V0_3 => "0.3",
-            ApiVersion::V0_4 => "0.4",
-        }
-    }
 }
 
 /// Welche Frist ein Aufruf hat.
@@ -251,7 +227,7 @@ pub trait HostCalls: Send {
     /// Eine HTTP-Abfrage; das Ergebnis kommt später in `on_result` zurück.
     fn net_get(&mut self, url: &str) -> Result<u64, String>;
 
-    // Vertrag 0.2. Ohne Umsetzung antworten die synchronen Aufrufe mit einem Fehler, und
+    // Ohne Umsetzung antworten die synchronen Aufrufe mit einem Fehler, und
     // `choose_file` gibt die Kennung 0 zurück (es kommt nie ein Ergebnis). Die Zeit in den
     // synchronen Aufrufen zählt nicht zur Frist des Plug-ins.
 
@@ -269,9 +245,19 @@ pub trait HostCalls: Send {
     fn document_get(&mut self) -> Option<Section> {
         None
     }
+    /// `document.state`: Kennung und Stand des aktiven Dokuments.
+    fn document_state(&mut self) -> Option<DocState> {
+        None
+    }
     /// `document.begin`; `text` ist die Übersetzung von `label_key` in der Sprache des Plug-ins
-    /// (`None`, wenn seine Sprachdateien den Schlüssel nicht kennen).
-    fn document_begin(&mut self, _label_key: &str, _text: Option<String>) -> Result<(), String> {
+    /// (`None`, wenn seine Sprachdateien den Schlüssel nicht kennen), mit den Argumenten eingesetzt.
+    /// `long` (`document.begin-long`): Der Schritt bleibt über das Ende des Aufrufs offen.
+    fn document_begin(
+        &mut self,
+        _label_key: &str,
+        _text: Option<String>,
+        _long: bool,
+    ) -> Result<(), String> {
         Err(unavailable())
     }
     /// `document.set`.
@@ -296,6 +282,42 @@ pub trait HostCalls: Send {
     fn files_write(&mut self, _handle: u64, _bytes: &[u8]) -> Result<(), String> {
         Err(unavailable())
     }
+    /// `files.size` (Vertrag 0.5).
+    fn files_size(&mut self, _handle: u64) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `files.read-at` (Vertrag 0.5).
+    fn files_read_at(&mut self, _handle: u64, _offset: u64, _len: u32) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `files.append` (Vertrag 0.5).
+    fn files_append(&mut self, _handle: u64, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `files.finish` (Vertrag 0.5).
+    fn files_finish(&mut self, _handle: u64) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `files.abort` (Vertrag 0.5).
+    fn files_abort(&mut self, _handle: u64) {}
+    /// `folder.size` (Vertrag 0.5).
+    fn folder_size(&mut self, _rel: &str) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `folder.read-at` (Vertrag 0.5).
+    fn folder_read_at(&mut self, _rel: &str, _offset: u64, _len: u32) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `folder.append` (Vertrag 0.5).
+    fn folder_append(&mut self, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `folder.finish` (Vertrag 0.5).
+    fn folder_finish(&mut self, _rel: &str) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `folder.abort` (Vertrag 0.5).
+    fn folder_abort(&mut self, _rel: &str) {}
     /// `folder.list`.
     fn folder_list(&mut self, _rel: &str) -> Result<Vec<String>, String> {
         Err(unavailable())
@@ -308,6 +330,50 @@ pub trait HostCalls: Send {
     fn folder_write(&mut self, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
         Err(unavailable())
     }
+    /// `data.list` (Vertrag 0.5, eigener Datenordner; kein Recht nötig).
+    fn data_list(&mut self, _a: Area, _rel: &str) -> Result<Vec<String>, String> {
+        Err(unavailable())
+    }
+    /// `data.size`.
+    fn data_size(&mut self, _a: Area, _rel: &str) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `data.read`.
+    fn data_read(&mut self, _a: Area, _rel: &str) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `data.read-at`.
+    fn data_read_at(
+        &mut self,
+        _a: Area,
+        _rel: &str,
+        _offset: u64,
+        _len: u32,
+    ) -> Result<Vec<u8>, String> {
+        Err(unavailable())
+    }
+    /// `data.write`.
+    fn data_write(&mut self, _a: Area, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `data.append`.
+    fn data_append(&mut self, _a: Area, _rel: &str, _bytes: &[u8]) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `data.finish`.
+    fn data_finish(&mut self, _a: Area, _rel: &str) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `data.abort`.
+    fn data_abort(&mut self, _a: Area, _rel: &str) {}
+    /// `data.remove`.
+    fn data_remove(&mut self, _a: Area, _rel: &str) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `data.usage`.
+    fn data_usage(&mut self) -> u64 {
+        0
+    }
     /// `model.sketches`.
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
         Err(unavailable())
@@ -317,11 +383,82 @@ pub trait HostCalls: Send {
         Err(unavailable())
     }
 
-    // Vertrag 0.3.
-
     /// Ein Aufruf an die Zeichenfläche, Bytes schon gelesen (`canvas.*`).
     fn canvas(&mut self, _call: CanvasCall) -> Result<(), String> {
         Err(unavailable())
+    }
+
+    /// `job.start` (Vertrag 0.5): `label` ist schon in der Sprache des Plug-ins übersetzt,
+    /// `language` die Sprache der Instanz (gilt auch für die Job-Instanz).
+    fn job_start(
+        &mut self,
+        _kind: String,
+        _input: Vec<u8>,
+        _label: String,
+        _watch: Watch,
+        _language: &str,
+    ) -> Result<JobId, String> {
+        Err(unavailable())
+    }
+    /// `job.cancel`.
+    fn job_cancel(&mut self, _id: JobId) {}
+    /// `job-ctx.progress` (nur in einer Job-Instanz; sonst ohne Wirkung), Anteil schon begrenzt.
+    fn job_progress(&mut self, _fraction: Option<f32>) {}
+    /// `job-ctx.cancelled` (außerhalb eines Jobs immer `false`).
+    fn job_cancelled(&mut self) -> bool {
+        false
+    }
+}
+
+/// Das Merkmal eines laufenden Jobs, geteilt zwischen dem Host und dem Faden des Jobs: abgebrochen
+/// (seit wann) und hart beendet.
+#[derive(Default)]
+pub struct JobSignal {
+    abbruch: Mutex<Option<std::time::Instant>>,
+    hart: AtomicBool,
+}
+
+impl JobSignal {
+    pub fn new() -> Arc<JobSignal> {
+        Arc::new(JobSignal::default())
+    }
+
+    /// Bricht ab: `job-ctx.cancelled` meldet es; ist der Job nach
+    /// [`crate::jobs::CANCEL_GRACE`] nicht zurück, endet er hart. Ein zweiter Abbruch verlängert
+    /// nichts.
+    pub fn cancel(&self) {
+        let mut a = self.abbruch.lock().unwrap_or_else(|e| e.into_inner());
+        a.get_or_insert_with(std::time::Instant::now);
+    }
+
+    /// Beendet den Job hart (beim nächsten Prüfen, spätestens nach [`JOB_TICKS`] Takten).
+    pub fn kill(&self) {
+        self.hart.store(true, Ordering::Release);
+    }
+
+    /// Wurde abgebrochen oder hart beendet?
+    pub fn cancelled(&self) -> bool {
+        self.killed()
+            || self
+                .abbruch
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+    }
+
+    /// Wurde hart beendet?
+    pub fn killed(&self) -> bool {
+        self.hart.load(Ordering::Acquire)
+    }
+
+    /// Muss der Job jetzt enden (hart beendet oder die Gnadenfrist nach dem Abbruch ist um)?
+    pub fn should_stop(&self) -> bool {
+        self.killed()
+            || self
+                .abbruch
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some_and(|t| t.elapsed() >= crate::jobs::CANCEL_GRACE)
     }
 }
 
@@ -397,16 +534,20 @@ impl Pollable for Ausgabe {
     async fn ready(&mut self) {}
 }
 
-/// Die Wanduhr des Plug-ins steht fest auf 0 (1970), damit es keine Uhrzeit erfährt.
-struct FesteWanduhr;
+/// Die Wanduhr des Plug-ins: die echte Zeit (UTC) seit der UNIX-Epoche, auf ganze Sekunden
+/// abgeschnitten (die Auflösung ist 1 s, eine feinere Uhr verriete zu viel).
+struct Wanduhr;
 
-impl HostWallClock for FesteWanduhr {
+impl HostWallClock for Wanduhr {
     fn resolution(&self) -> Duration {
         Duration::from_secs(1)
     }
 
     fn now(&self) -> Duration {
-        Duration::ZERO
+        let seit = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or(Duration::ZERO);
+        Duration::from_secs(seit.as_secs())
     }
 }
 
@@ -426,36 +567,134 @@ impl HostMonotonicClock for GrobeMonotonuhr {
 }
 
 /// Bytes, die ein Tabellenelement für die Speichergrenze zählt (ein Zeiger plus Verwaltung).
-const TABLE_ELEMENT_BYTES: usize = 16;
+const TABLE_ELEMENT_BYTES: u64 = 16;
 /// Höchstzahl der Kern-Instanzen, Speicher und Tabellen eines Plug-ins (eine Rust-Komponente braucht
 /// wenige; viel mehr deutet auf ein präpariertes Paket hin).
 const MAX_INSTANCES: usize = 32;
 const MAX_MEMORIES: usize = 8;
 const MAX_TABLES: usize = 8;
 
-/// Die Ressourcengrenze eines Plug-ins: der Arbeitsspeicher gilt für das ganze Plug-in, also für alle
-/// linearen Speicher zusammen plus die Tabellen (je Element [`TABLE_ELEMENT_BYTES`] Bytes). Wird ein
-/// Wachstum verweigert, merkt sich `oom` das, und der Aufruf bricht mit einem Trap ab.
-struct Grenzen {
-    limit: usize,
-    memory_bytes: usize,
-    table_bytes: usize,
-    oom: bool,
+/// Das gemeinsame Speicherkonto eines Plug-ins: alle Instanzen desselben Plug-ins (Hauptinstanz und
+/// später die Job-Instanzen, auch auf anderen Threads) buchen ihren Speicher auf dieses eine Konto.
+/// Die Grenze (`memory-mb`) gilt für die Summe. Gerechnet wird in `u64`.
+pub struct Speicherkonto {
+    grenze: u64,
+    belegt: AtomicU64,
 }
 
-impl Grenzen {
-    fn new(memory_mb: u32) -> Grenzen {
-        Grenzen {
-            limit: (memory_mb as usize) << 20,
-            memory_bytes: 0,
-            table_bytes: 0,
-            oom: false,
+impl Speicherkonto {
+    /// Legt ein leeres Konto mit der Grenze `memory_mb` MiB an.
+    pub fn new(memory_mb: u32) -> Arc<Speicherkonto> {
+        Arc::new(Speicherkonto {
+            grenze: u64::from(memory_mb) << 20,
+            belegt: AtomicU64::new(0),
+        })
+    }
+
+    /// Bucht `delta` Bytes, wenn die Summe die Grenze nicht überschreitet; sonst `false` und
+    /// nichts gebucht. Atomar (Vergleichen-und-Tauschen), auch bei mehreren Threads.
+    fn buchen(&self, delta: u64) -> bool {
+        let mut alt = self.belegt.load(Ordering::Acquire);
+        loop {
+            let Some(neu) = alt.checked_add(delta).filter(|n| *n <= self.grenze) else {
+                return false;
+            };
+            match self
+                .belegt
+                .compare_exchange_weak(alt, neu, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return true,
+                Err(jetzt) => alt = jetzt,
+            }
         }
     }
 
+    /// Gibt `delta` Bytes zurück (nie unter 0).
+    fn freigeben(&self, delta: u64) {
+        let _ = self
+            .belegt
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |b| {
+                debug_assert!(b >= delta, "mehr freigegeben als gebucht");
+                Some(b.saturating_sub(delta))
+            });
+    }
+
+    /// Die zurzeit gebuchten Bytes.
+    pub fn belegt(&self) -> u64 {
+        self.belegt.load(Ordering::Acquire)
+    }
+}
+
+/// Die Ressourcengrenze einer Instanz: Sie bucht den Speicher (alle linearen Speicher, auch den
+/// Anfangsspeicher, plus die Tabellen mit je [`TABLE_ELEMENT_BYTES`] Bytes je Element) auf das
+/// gemeinsame [`Speicherkonto`] des Plug-ins und gibt beim Drop alles zurück. Wird ein Wachstum
+/// verweigert, merkt sich `oom` das, und der Aufruf bricht mit einem Trap ab.
+struct Grenzen {
+    konto: Arc<Speicherkonto>,
+    /// Was diese Instanz selbst auf dem Konto hat.
+    memory_bytes: u64,
+    table_bytes: u64,
+    oom: bool,
+    /// Das zuletzt gebuchte Wachstum (Speicher oder Tabelle, alt, neu): scheitert es danach in
+    /// wasmtime (`*_grow_failed`), wird es zurückgebucht.
+    offen: Option<(Wachstum, u64, u64)>,
+}
+
+/// Was zuletzt gewachsen ist (für das Zurückbuchen eines gescheiterten Wachstums).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wachstum {
+    Speicher,
+    Tabelle,
+}
+
+impl Grenzen {
+    fn new(konto: Arc<Speicherkonto>) -> Grenzen {
+        Grenzen {
+            konto,
+            memory_bytes: 0,
+            table_bytes: 0,
+            oom: false,
+            offen: None,
+        }
+    }
+
+    /// Bucht das gescheiterte Wachstum `art` zurück (das Konto und der eigene Stand wie vorher).
+    fn zurueckbuchen(&mut self, art: Wachstum) {
+        let Some((a, alt, neu)) = self.offen.take() else {
+            return;
+        };
+        if a != art {
+            return;
+        }
+        self.umbuchen(neu, alt);
+        let stand = match art {
+            Wachstum::Speicher => &mut self.memory_bytes,
+            Wachstum::Tabelle => &mut self.table_bytes,
+        };
+        *stand = stand.saturating_sub(neu).saturating_add(alt);
+    }
+
     fn deny(&mut self) -> wasmtime::Result<bool> {
+        // Ein abgewiesenes Wachstum ist nicht gebucht: nichts zum Zurückbuchen.
+        self.offen = None;
         self.oom = true;
         Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
+    }
+
+    /// Bucht den Wechsel von `alt` auf `neu` Bytes; `false`, wenn das Konto voll ist.
+    fn umbuchen(&self, alt: u64, neu: u64) -> bool {
+        if neu >= alt {
+            self.konto.buchen(neu - alt)
+        } else {
+            self.konto.freigeben(alt - neu);
+            true
+        }
+    }
+}
+
+impl Drop for Grenzen {
+    fn drop(&mut self) {
+        self.konto.freigeben(self.memory_bytes + self.table_bytes);
     }
 }
 
@@ -466,18 +705,17 @@ impl ResourceLimiter for Grenzen {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let neu = self
-            .memory_bytes
-            .saturating_sub(current)
-            .saturating_add(desired);
-        if neu.saturating_add(self.table_bytes) > self.limit {
+        let (alt, neu) = (current as u64, desired as u64);
+        if !self.umbuchen(alt, neu) {
             return self.deny();
         }
-        self.memory_bytes = neu;
+        self.memory_bytes = self.memory_bytes.saturating_sub(alt).saturating_add(neu);
+        self.offen = Some((Wachstum::Speicher, alt, neu));
         Ok(true)
     }
 
     fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.zurueckbuchen(Wachstum::Speicher);
         self.oom = true;
         Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
     }
@@ -488,19 +726,18 @@ impl ResourceLimiter for Grenzen {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let alt = current.saturating_mul(TABLE_ELEMENT_BYTES);
-        let neu = self
-            .table_bytes
-            .saturating_sub(alt)
-            .saturating_add(desired.saturating_mul(TABLE_ELEMENT_BYTES));
-        if neu.saturating_add(self.memory_bytes) > self.limit {
+        let alt = (current as u64).saturating_mul(TABLE_ELEMENT_BYTES);
+        let neu = (desired as u64).saturating_mul(TABLE_ELEMENT_BYTES);
+        if !self.umbuchen(alt, neu) {
             return self.deny();
         }
-        self.table_bytes = neu;
+        self.table_bytes = self.table_bytes.saturating_sub(alt).saturating_add(neu);
+        self.offen = Some((Wachstum::Tabelle, alt, neu));
         Ok(true)
     }
 
     fn table_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.zurueckbuchen(Wachstum::Tabelle);
         self.oom = true;
         Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
     }
@@ -519,12 +756,25 @@ impl ResourceLimiter for Grenzen {
 }
 
 /// Eine Wartezeit des Plug-ins (`wasi:clocks/monotonic-clock.subscribe-*`), die in die Frist passt.
-struct Warten(std::time::Instant);
+/// In einem Job endet sie früher, wenn der Job enden muss (die Epochen-Frist greift nur in
+/// WebAssembly-Code, nie, während der Host wartet).
+struct Warten(std::time::Instant, Option<Arc<JobSignal>>);
 
 #[async_trait::async_trait]
 impl Pollable for Warten {
     async fn ready(&mut self) {
-        tokio::time::sleep_until(tokio::time::Instant::from_std(self.0)).await;
+        let Some(signal) = &self.1 else {
+            tokio::time::sleep_until(tokio::time::Instant::from_std(self.0)).await;
+            return;
+        };
+        loop {
+            let now = std::time::Instant::now();
+            if signal.should_stop() || now >= self.0 {
+                return;
+            }
+            let bis = self.0.min(now + TICK * JOB_TICKS as u32);
+            tokio::time::sleep_until(tokio::time::Instant::from_std(bis)).await;
+        }
     }
 }
 
@@ -536,7 +786,7 @@ fn warten(state: &mut State, wait: Duration) -> wasmtime::Result<(Resource<DynPo
     if wait > state.deadline.saturating_duration_since(now) {
         return Err(Trap::Interrupt.into());
     }
-    let r = state.table.push(Warten(now + wait))?;
+    let r = state.table.push(Warten(now + wait, state.job.clone()))?;
     Ok((subscribe(&mut state.table, r)?,))
 }
 
@@ -563,6 +813,21 @@ fn clock_with_deadline(linker: &mut Linker<State>) -> wasmtime::Result<()> {
 /// Rückruf, wenn die Epochen-Frist abläuft: Steht die Frist (`State::deadline`, um die Zeit in
 /// Programmdiensten verlängert) noch aus, läuft das Plug-in um die restlichen Takte weiter, sonst
 /// bricht der Aufruf mit `Trap::Interrupt` ab.
+/// Der Rückruf der Epochen-Frist für den Zustand `s`: In einem Job zuerst das [`JobSignal`], und
+/// höchstens [`JOB_TICKS`] Takte bis zum nächsten Prüfen.
+fn frist(s: &State) -> UpdateDeadline {
+    let Some(signal) = &s.job else {
+        return frist_verlaengern(s.deadline);
+    };
+    if signal.should_stop() {
+        return UpdateDeadline::Interrupt;
+    }
+    match frist_verlaengern(s.deadline) {
+        UpdateDeadline::Continue(n) => UpdateDeadline::Continue(n.min(JOB_TICKS)),
+        other => other,
+    }
+}
+
 fn frist_verlaengern(deadline: std::time::Instant) -> UpdateDeadline {
     let rest = deadline.saturating_duration_since(std::time::Instant::now());
     if rest.is_zero() {
@@ -601,6 +866,8 @@ struct State {
     service_time: Duration,
     texts: PluginTexts,
     language: String,
+    /// Nur in einer Job-Instanz: ihr Merkmal (Abbruch, hartes Ende).
+    job: Option<Arc<JobSignal>>,
 }
 
 impl WasiView for State {
@@ -774,18 +1041,37 @@ fn anteil(fraction: Option<f32>) -> Option<f32> {
 }
 
 // Einstellungen (0.4): der gespeicherte Wert aus dem Postfach. Gebunden ist die rohe Fassung
-// (`roh_binden_0_4`), die den Schlüssel vor dem Kopieren begrenzt.
+// (`roh_binden_ui`), die den Schlüssel vor dem Kopieren begrenzt.
 impl settings::Host for State {
     fn get(&mut self, key: String) -> Option<String> {
         self.dienst(|h| h.settings_get(&key))
     }
 }
 
-// Zwischenablage (0.4): nur schreiben. Gebunden ist die rohe Fassung (`roh_binden_0_4`), die den
+// Zwischenablage (0.4): nur schreiben. Gebunden ist die rohe Fassung (`roh_binden_ui`), die den
 // Text vor dem Kopieren auf [`MAX_CLIPBOARD`] prüft.
 impl clipboard::Host for State {
     fn write_text(&mut self, text: String) -> Result<(), String> {
         self.dienst(|h| h.clipboard_write(&text))
+    }
+}
+
+impl State {
+    /// `document.begin`/`begin-long`: Der Text des Schritts wird mit den Argumenten übersetzt wie
+    /// bei `i18n.text`, solange das Plug-in läuft; kennen die Sprachdateien den Schlüssel nicht,
+    /// gilt die Regel des Hosts (Name des Plug-ins und Schlüssel).
+    fn begin_step(
+        &mut self,
+        label_key: String,
+        args: Vec<(String, String)>,
+        long: bool,
+    ) -> Result<(), String> {
+        let text = if label_key.is_empty() {
+            None
+        } else {
+            self.texts.lookup(&self.language, &label_key, &args)
+        };
+        self.dienst(|h| h.document_begin(&label_key, text, long))
     }
 }
 
@@ -794,14 +1080,8 @@ impl document::Host for State {
         self.dienst(|h| h.document_get())
     }
 
-    fn begin(&mut self, label_key: String) -> Result<(), String> {
-        // Der Text des Schritts wird jetzt übersetzt, solange das Plug-in läuft.
-        let text = if label_key.is_empty() {
-            None
-        } else {
-            self.texts.lookup(&self.language, &label_key, &[])
-        };
-        self.dienst(|h| h.document_begin(&label_key, text))
+    fn begin(&mut self, label_key: String, args: Vec<(String, String)>) -> Result<(), String> {
+        self.begin_step(label_key, args, false)
     }
 
     fn set(&mut self, s: Section) -> Result<(), String> {
@@ -819,6 +1099,15 @@ impl document::Host for State {
     fn rollback(&mut self) {
         self.dienst(|h| h.document_rollback());
     }
+
+    // Ein langer Schritt bleibt über das Ende des Aufrufs hinaus offen (0.5).
+    fn begin_long(&mut self, label_key: String, args: Vec<(String, String)>) -> Result<(), String> {
+        self.begin_step(label_key, args, true)
+    }
+
+    fn state(&mut self) -> Option<DocState> {
+        self.dienst(|h| h.document_state())
+    }
 }
 
 impl files::Host for State {
@@ -828,6 +1117,26 @@ impl files::Host for State {
 
     fn write(&mut self, h: u64, bytes: Vec<u8>) -> Result<(), String> {
         self.dienst(|host| host.files_write(h, &bytes))
+    }
+
+    fn size(&mut self, h: u64) -> Result<u64, String> {
+        self.dienst(|host| host.files_size(h))
+    }
+
+    fn read_at(&mut self, h: u64, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        self.dienst(|host| host.files_read_at(h, offset, len))
+    }
+
+    fn append(&mut self, h: u64, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|host| host.files_append(h, &bytes))
+    }
+
+    fn finish(&mut self, h: u64) -> Result<(), String> {
+        self.dienst(|host| host.files_finish(h))
+    }
+
+    fn abort(&mut self, h: u64) {
+        self.dienst(|host| host.files_abort(h))
     }
 }
 
@@ -842,6 +1151,104 @@ impl folder::Host for State {
 
     fn write(&mut self, rel: String, bytes: Vec<u8>) -> Result<(), String> {
         self.dienst(|h| h.folder_write(&rel, &bytes))
+    }
+
+    fn size(&mut self, rel: String) -> Result<u64, String> {
+        self.dienst(|h| h.folder_size(&rel))
+    }
+
+    fn read_at(&mut self, rel: String, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        self.dienst(|h| h.folder_read_at(&rel, offset, len))
+    }
+
+    fn append(&mut self, rel: String, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|h| h.folder_append(&rel, &bytes))
+    }
+
+    fn finish(&mut self, rel: String) -> Result<(), String> {
+        self.dienst(|h| h.folder_finish(&rel))
+    }
+
+    fn abort(&mut self, rel: String) {
+        self.dienst(|h| h.folder_abort(&rel))
+    }
+}
+
+// Eigener Datenordner (0.5): an den Host weitergereicht (die Zeit zählt nicht zur Frist).
+impl data::Host for State {
+    fn list(&mut self, a: Area, rel: String) -> Result<Vec<String>, String> {
+        self.dienst(|h| h.data_list(a, &rel))
+    }
+
+    fn size(&mut self, a: Area, rel: String) -> Result<u64, String> {
+        self.dienst(|h| h.data_size(a, &rel))
+    }
+
+    fn read(&mut self, a: Area, rel: String) -> Result<Vec<u8>, String> {
+        self.dienst(|h| h.data_read(a, &rel))
+    }
+
+    fn read_at(&mut self, a: Area, rel: String, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        self.dienst(|h| h.data_read_at(a, &rel, offset, len))
+    }
+
+    fn write(&mut self, a: Area, rel: String, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|h| h.data_write(a, &rel, &bytes))
+    }
+
+    fn append(&mut self, a: Area, rel: String, bytes: Vec<u8>) -> Result<(), String> {
+        self.dienst(|h| h.data_append(a, &rel, &bytes))
+    }
+
+    fn finish(&mut self, a: Area, rel: String) -> Result<(), String> {
+        self.dienst(|h| h.data_finish(a, &rel))
+    }
+
+    fn abort(&mut self, a: Area, rel: String) {
+        self.dienst(|h| h.data_abort(a, &rel))
+    }
+
+    fn remove(&mut self, a: Area, rel: String) -> Result<(), String> {
+        self.dienst(|h| h.data_remove(a, &rel))
+    }
+
+    fn usage(&mut self) -> u64 {
+        self.dienst(|h| h.data_usage())
+    }
+}
+
+// Hintergrund-Aufgaben (0.5): an den Host weitergereicht. Gebunden ist für `start` die rohe
+// Fassung (`roh_binden`), die Art, Eingabe und Text vor dem Kopieren begrenzt.
+impl job::Host for State {
+    fn start(
+        &mut self,
+        kind: String,
+        input: Vec<u8>,
+        label_key: String,
+        label_args: Vec<(String, String)>,
+        watch: Watch,
+    ) -> Result<JobId, String> {
+        // Der Text der Statuszeile in der Sprache des Plug-ins (wie `ui.progress`).
+        let label = raw::clip_to(
+            &self.texts.text(&self.language, &label_key, &label_args),
+            MAX_TEXT,
+        );
+        let language = self.language.clone();
+        self.dienst(|h| h.job_start(kind, input, label, watch, &language))
+    }
+
+    fn cancel(&mut self, id: JobId) {
+        self.host.job_cancel(id);
+    }
+}
+
+impl job_ctx::Host for State {
+    fn progress(&mut self, fraction: Option<f32>) {
+        self.host.job_progress(anteil(fraction));
+    }
+
+    fn cancelled(&mut self) -> bool {
+        self.host.job_cancelled()
     }
 }
 
@@ -871,8 +1278,8 @@ impl net::Host for State {
     }
 }
 
-// Zeichenfläche (ab 0.3). Diese Fassungen mit fertig gehobenen Werten überschreibt
-// `canvas_roh_binden_at` mit rohen, die vor dem Kopieren prüfen; sie rechnen gleich.
+// Zeichenfläche (0.3). Diese Fassungen mit fertig gehobenen Werten überschreibt
+// `roh_binden_canvas` mit rohen, die vor dem Kopieren prüfen; sie rechnen gleich.
 impl canvas::Host for State {
     fn upsert(
         &mut self,
@@ -956,305 +1363,6 @@ impl canvas::Host for State {
     }
 }
 
-// Vertrag 0.3: dieselben Dienste, die Werte über `compat_0_3` gewandelt (Spiegel der
-// 0.4-Umsetzung).
-
-impl p3::types::Host for State {}
-
-impl p3::log::Host for State {
-    fn write(&mut self, level: p3::types::Level, text: String) {
-        log::Host::write(self, level.into(), text);
-    }
-}
-
-impl p3::i18n::Host for State {
-    fn text(&mut self, key: String, args: Vec<(String, String)>) -> String {
-        i18n::Host::text(self, key, args)
-    }
-}
-
-impl p3::ui::Host for State {
-    fn message(&mut self, level: p3::types::Level, text: String) {
-        ui::Host::message(self, level.into(), text);
-    }
-
-    fn open_dialog(&mut self, d: p3::types::Dialog) -> Result<(), String> {
-        ui::Host::open_dialog(self, d.into())
-    }
-
-    fn close_dialog(&mut self, id: String) {
-        ui::Host::close_dialog(self, id);
-    }
-
-    fn choose_file(
-        &mut self,
-        mode: p3::types::FileMode,
-        filters: Vec<p3::types::FileFilter>,
-        suggested: String,
-    ) -> u64 {
-        ui::Host::choose_file(self, mode.into(), liste(filters), suggested)
-    }
-}
-
-impl p3::document::Host for State {
-    fn get(&mut self) -> Option<p3::types::Section> {
-        document::Host::get(self).map(Into::into)
-    }
-
-    fn begin(&mut self, label_key: String) -> Result<(), String> {
-        document::Host::begin(self, label_key)
-    }
-
-    fn set(&mut self, s: p3::types::Section) -> Result<(), String> {
-        document::Host::set(self, s.into())
-    }
-
-    fn remove(&mut self) -> Result<(), String> {
-        document::Host::remove(self)
-    }
-
-    fn commit(&mut self) -> Result<(), String> {
-        document::Host::commit(self)
-    }
-
-    fn rollback(&mut self) {
-        document::Host::rollback(self);
-    }
-}
-
-impl p3::files::Host for State {
-    fn read(&mut self, h: u64) -> Result<Vec<u8>, String> {
-        files::Host::read(self, h)
-    }
-
-    fn write(&mut self, h: u64, bytes: Vec<u8>) -> Result<(), String> {
-        files::Host::write(self, h, bytes)
-    }
-}
-
-impl p3::folder::Host for State {
-    fn list(&mut self, rel: String) -> Result<Vec<String>, String> {
-        folder::Host::list(self, rel)
-    }
-
-    fn read(&mut self, rel: String) -> Result<Vec<u8>, String> {
-        folder::Host::read(self, rel)
-    }
-
-    fn write(&mut self, rel: String, bytes: Vec<u8>) -> Result<(), String> {
-        folder::Host::write(self, rel, bytes)
-    }
-}
-
-impl p3::model::Host for State {
-    fn sketches(&mut self) -> Result<Vec<p3::types::SketchInfo>, String> {
-        model::Host::sketches(self).map(liste)
-    }
-
-    fn profiles(&mut self, sketch: u64) -> Result<Vec<p3::types::Profile>, String> {
-        model::Host::profiles(self, sketch).map(liste)
-    }
-}
-
-impl p3::rights::Host for State {
-    fn request(&mut self, r: p3::types::Right) -> u64 {
-        rights::Host::request(self, r.into())
-    }
-
-    fn granted(&mut self, r: p3::types::Right) -> bool {
-        rights::Host::granted(self, r.into())
-    }
-}
-
-impl p3::net::Host for State {
-    fn get(&mut self, url: String) -> Result<u64, String> {
-        net::Host::get(self, url)
-    }
-}
-
-impl p3::canvas::Host for State {
-    fn upsert(
-        &mut self,
-        workspace: String,
-        layer: String,
-        elements: Vec<u8>,
-    ) -> Result<(), String> {
-        canvas::Host::upsert(self, workspace, layer, elements)
-    }
-
-    fn remove(&mut self, workspace: String, layer: String, ids: Vec<u8>) -> Result<(), String> {
-        canvas::Host::remove(self, workspace, layer, ids)
-    }
-
-    fn clear_layer(&mut self, workspace: String, layer: String) -> Result<(), String> {
-        canvas::Host::clear_layer(self, workspace, layer)
-    }
-
-    fn set_layers(
-        &mut self,
-        workspace: String,
-        layers: Vec<p3::types::LayerInfo>,
-    ) -> Result<(), String> {
-        canvas::Host::set_layers(self, workspace, liste(layers))
-    }
-
-    fn set_snap_points(
-        &mut self,
-        workspace: String,
-        layer: String,
-        points: Vec<u8>,
-    ) -> Result<(), String> {
-        canvas::Host::set_snap_points(self, workspace, layer, points)
-    }
-
-    fn set_drag_layer(&mut self, workspace: String, ids: Vec<u8>) -> Result<(), String> {
-        canvas::Host::set_drag_layer(self, workspace, ids)
-    }
-
-    fn set_selection(&mut self, workspace: String, ids: Vec<u8>) -> Result<(), String> {
-        canvas::Host::set_selection(self, workspace, ids)
-    }
-
-    fn set_cursor_hint(&mut self, text_key: String) {
-        canvas::Host::set_cursor_hint(self, text_key);
-    }
-
-    fn fit_view(&mut self, workspace: String) {
-        canvas::Host::fit_view(self, workspace);
-    }
-
-    fn set_grid(&mut self, workspace: String, spacing: f64) -> Result<(), String> {
-        canvas::Host::set_grid(self, workspace, spacing)
-    }
-
-    fn want_hover(&mut self, workspace: String, on: bool) {
-        canvas::Host::want_hover(self, workspace, on);
-    }
-
-    fn begin_tool(&mut self, workspace: String) -> Result<(), String> {
-        canvas::Host::begin_tool(self, workspace)
-    }
-
-    fn end_tool(&mut self, workspace: String) {
-        canvas::Host::end_tool(self, workspace);
-    }
-}
-
-// Vertrag 0.2: dieselben Dienste, die Werte über `compat` gewandelt (Spiegel der 0.3-Spiegel).
-
-impl p2::types::Host for State {}
-
-impl p2::log::Host for State {
-    fn write(&mut self, level: p2::types::Level, text: String) {
-        p3::log::Host::write(self, level.into(), text);
-    }
-}
-
-impl p2::i18n::Host for State {
-    fn text(&mut self, key: String, args: Vec<(String, String)>) -> String {
-        p3::i18n::Host::text(self, key, args)
-    }
-}
-
-impl p2::ui::Host for State {
-    fn message(&mut self, level: p2::types::Level, text: String) {
-        p3::ui::Host::message(self, level.into(), text);
-    }
-
-    fn open_dialog(&mut self, d: p2::types::Dialog) -> Result<(), String> {
-        p3::ui::Host::open_dialog(self, d.into())
-    }
-
-    fn close_dialog(&mut self, id: String) {
-        p3::ui::Host::close_dialog(self, id);
-    }
-
-    fn choose_file(
-        &mut self,
-        mode: p2::types::FileMode,
-        filters: Vec<p2::types::FileFilter>,
-        suggested: String,
-    ) -> u64 {
-        p3::ui::Host::choose_file(self, mode.into(), liste(filters), suggested)
-    }
-}
-
-impl p2::document::Host for State {
-    fn get(&mut self) -> Option<p2::types::Section> {
-        p3::document::Host::get(self).map(Into::into)
-    }
-
-    fn begin(&mut self, label_key: String) -> Result<(), String> {
-        p3::document::Host::begin(self, label_key)
-    }
-
-    fn set(&mut self, s: p2::types::Section) -> Result<(), String> {
-        p3::document::Host::set(self, s.into())
-    }
-
-    fn remove(&mut self) -> Result<(), String> {
-        p3::document::Host::remove(self)
-    }
-
-    fn commit(&mut self) -> Result<(), String> {
-        p3::document::Host::commit(self)
-    }
-
-    fn rollback(&mut self) {
-        p3::document::Host::rollback(self);
-    }
-}
-
-impl p2::files::Host for State {
-    fn read(&mut self, h: u64) -> Result<Vec<u8>, String> {
-        p3::files::Host::read(self, h)
-    }
-
-    fn write(&mut self, h: u64, bytes: Vec<u8>) -> Result<(), String> {
-        p3::files::Host::write(self, h, bytes)
-    }
-}
-
-impl p2::folder::Host for State {
-    fn list(&mut self, rel: String) -> Result<Vec<String>, String> {
-        p3::folder::Host::list(self, rel)
-    }
-
-    fn read(&mut self, rel: String) -> Result<Vec<u8>, String> {
-        p3::folder::Host::read(self, rel)
-    }
-
-    fn write(&mut self, rel: String, bytes: Vec<u8>) -> Result<(), String> {
-        p3::folder::Host::write(self, rel, bytes)
-    }
-}
-
-impl p2::model::Host for State {
-    fn sketches(&mut self) -> Result<Vec<p2::types::SketchInfo>, String> {
-        p3::model::Host::sketches(self).map(liste)
-    }
-
-    fn profiles(&mut self, sketch: u64) -> Result<Vec<p2::types::Profile>, String> {
-        p3::model::Host::profiles(self, sketch).map(liste)
-    }
-}
-
-impl p2::rights::Host for State {
-    fn request(&mut self, r: p2::types::Right) -> u64 {
-        p3::rights::Host::request(self, r.into())
-    }
-
-    fn granted(&mut self, r: p2::types::Right) -> bool {
-        p3::rights::Host::granted(self, r.into())
-    }
-}
-
-impl p2::net::Host for State {
-    fn get(&mut self, url: String) -> Result<u64, String> {
-        p3::net::Host::get(self, url)
-    }
-}
-
 /// Der Epochen-Taktgeber: erhöht alle 10 ms die Epoche der Engine, bis er fallen gelassen wird.
 struct Ticker {
     stop: Arc<AtomicBool>,
@@ -1314,19 +1422,18 @@ impl Engine {
         &self.inner
     }
 
-    /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür) und gibt die
-    /// Fassung zurück, mit der die Instanz gebunden wird.
-    pub(crate) fn check_api(manifest: &Manifest) -> Result<ApiVersion, PluginError> {
-        let supported = planora_plugin_api::SUPPORTED_APIS.contains(&manifest.api.as_str());
-        match ApiVersion::parse(&manifest.api) {
-            Some(api) if supported => Ok(api),
-            _ => Err(PluginError::Load(tr!(
-                "plugin-api-mismatch",
-                plugin = &manifest.name,
-                wanted = &manifest.api,
-                have = planora_plugin_api::SUPPORTED_APIS.join(", ")
-            ))),
+    /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür): nur
+    /// [`planora_plugin_api::SUPPORTED_APIS`] (0.5) lädt.
+    pub(crate) fn check_api(manifest: &Manifest) -> Result<(), PluginError> {
+        if planora_plugin_api::SUPPORTED_APIS.contains(&manifest.api.as_str()) {
+            return Ok(());
         }
+        Err(PluginError::Load(tr!(
+            "plugin-api-mismatch",
+            plugin = &manifest.name,
+            wanted = &manifest.api,
+            have = planora_plugin_api::SUPPORTED_APIS.join(", ")
+        )))
     }
 
     /// Übersetzt `wasm` und legt eine Instanz an. `languages` sind die Sprachdateien des Pakets
@@ -1338,15 +1445,20 @@ impl Engine {
         languages: &BTreeMap<String, String>,
         host: Box<dyn HostCalls>,
     ) -> Result<Instance, PluginError> {
+        let component = self.compile(manifest, wasm)?;
+        self.instantiate_component(manifest, &component, languages, host)
+    }
+
+    /// Übersetzt `wasm` (ohne Zwischenspeicher; der Host nimmt `places::load_component`).
+    pub fn compile(&self, manifest: &Manifest, wasm: &[u8]) -> Result<Component, PluginError> {
         Self::check_api(manifest)?;
-        let component = Component::new(&self.inner, wasm).map_err(|e| {
+        Component::new(&self.inner, wasm).map_err(|e| {
             PluginError::Load(tr!(
                 "plugin-load-failed",
                 plugin = &manifest.name,
                 error = format!("{e:#}")
             ))
-        })?;
-        self.instantiate_component(manifest, &component, languages, host)
+        })
     }
 
     /// Legt eine Instanz aus einer schon übersetzten Komponente an (siehe `places::load_component`).
@@ -1357,7 +1469,39 @@ impl Engine {
         languages: &BTreeMap<String, String>,
         host: Box<dyn HostCalls>,
     ) -> Result<Instance, PluginError> {
-        let api = Self::check_api(manifest)?;
+        let konto = Speicherkonto::new(manifest.memory_mb);
+        self.anlegen(manifest, component, languages, host, konto, None)
+    }
+
+    /// Legt eine Job-Instanz an: dieselbe übersetzte Komponente, eigener `Store` mit frischem
+    /// Speicher, gebucht auf `konto` (das Konto der Hauptinstanz, [`Instance::konto`]); kein `init`.
+    /// Passt schon der Anfangsspeicher nicht ins Budget, ist das [`PluginError::OutOfMemory`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn instantiate_job(
+        &self,
+        manifest: &Manifest,
+        component: &Component,
+        languages: &BTreeMap<String, String>,
+        language: &str,
+        konto: Arc<Speicherkonto>,
+        host: Box<dyn HostCalls>,
+        signal: Arc<JobSignal>,
+    ) -> Result<Instance, PluginError> {
+        let mut inst = self.anlegen(manifest, component, languages, host, konto, Some(signal))?;
+        inst.store.data_mut().language = language.to_string();
+        Ok(inst)
+    }
+
+    fn anlegen(
+        &self,
+        manifest: &Manifest,
+        component: &Component,
+        languages: &BTreeMap<String, String>,
+        host: Box<dyn HostCalls>,
+        konto: Arc<Speicherkonto>,
+        job: Option<Arc<JobSignal>>,
+    ) -> Result<Instance, PluginError> {
+        Self::check_api(manifest)?;
         let setup = |e: wasmtime::Error| {
             PluginError::Load(tr!(
                 "plugin-setup-failed",
@@ -1370,25 +1514,10 @@ impl Engine {
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(setup)?;
         clock_with_deadline(&mut linker).map_err(setup)?;
         linker.allow_shadowing(false);
-        // Je Fassung ein eigener Linker mit genau ihren Schnittstellen.
-        match api {
-            ApiVersion::V0_2 => {
-                v0_2::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
-                    .and_then(|()| roh_binden::<RawFieldKind02>(&mut linker, "0.2.0"))
-            }
-            ApiVersion::V0_3 => {
-                v0_3::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
-                    .and_then(|()| roh_binden::<RawFieldKind>(&mut linker, "0.3.0"))
-                    .and_then(|()| canvas_roh_binden_at(&mut linker, "0.3.0"))
-            }
-            ApiVersion::V0_4 => {
-                v0_4::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
-                    .and_then(|()| roh_binden::<RawFieldKind>(&mut linker, "0.4.0"))
-                    .and_then(|()| canvas_roh_binden_at(&mut linker, "0.4.0"))
-                    .and_then(|()| roh_binden_0_4(&mut linker))
-            }
-        }
-        .map_err(setup)?;
+        // Die Schnittstellen des Vertrags, die mit Listen und Texten danach roh.
+        v0_5::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
+            .and_then(|()| roh_binden(&mut linker))
+            .map_err(setup)?;
 
         let stdout = Ausgabe::default();
         let stderr = Ausgabe::default();
@@ -1397,7 +1526,7 @@ impl Engine {
         let wasi = WasiCtxBuilder::new()
             .stdout(stdout.clone())
             .stderr(stderr.clone())
-            .wall_clock(FesteWanduhr)
+            .wall_clock(Wanduhr)
             .monotonic_clock(GrobeMonotonuhr(start))
             // Keine Sockets und keine Namensauflösung (wasi:sockets): `create-tcp-socket` und
             // `create-udp-socket` geben `access-denied` zurück, ohne ein OS-Socket anzulegen.
@@ -1409,30 +1538,26 @@ impl Engine {
             host,
             wasi,
             table: resource_table(),
-            limits: Grenzen::new(manifest.memory_mb),
+            limits: Grenzen::new(konto),
             start,
             deadline: start + TICK * CallKind::Command.ticks() as u32,
             hard_deadline: start + CallKind::Command.max_wall(),
             service_time: Duration::ZERO,
             texts: PluginTexts::new(languages),
             language: "en".to_string(),
+            job,
         };
         let mut store = Store::new(&self.inner, state);
         store.limiter(|s| &mut s.limits);
         // Die äußerste Schranke für jedes Heben aus dem Plug-in (siehe `raw::HOSTCALL_BYTES`).
         store.set_hostcall_fuel(raw::HOSTCALL_BYTES);
-        store.epoch_deadline_callback(|ctx| Ok(frist_verlaengern(ctx.data().deadline)));
+        store.epoch_deadline_callback(|ctx| Ok(frist(ctx.data())));
         // Auch das Einrichten der Instanz hat eine Frist (ein Start-Abschnitt könnte endlos laufen).
         store.set_epoch_deadline(CallKind::Command.ticks());
-        let welt = linker.instantiate(&mut store, component).and_then(|inst| {
-            let welt = match api {
-                ApiVersion::V0_2 => v0_2::Plugin::new(&mut store, &inst).map(Welt::V2),
-                ApiVersion::V0_3 => v0_3::Plugin::new(&mut store, &inst).map(Welt::V3),
-                ApiVersion::V0_4 => v0_4::Plugin::new(&mut store, &inst).map(Welt::V4),
-            };
-            welt.map(|w| (inst, w))
-        });
-        let (inst, welt) = match welt {
+        let welt = linker
+            .instantiate(&mut store, component)
+            .and_then(|inst| v0_5::Plugin::new(&mut store, &inst).map(|w| (inst, w)));
+        let (inst, plugin) = match welt {
             Ok(w) => w,
             Err(e) => {
                 return Err(match classify(&e, store.data().limits.oom) {
@@ -1444,7 +1569,7 @@ impl Engine {
         Ok(Instance {
             store,
             inst,
-            welt,
+            plugin,
             dead: false,
             stdout,
             stderr,
@@ -1505,13 +1630,13 @@ fn pfad(s: &mut StoreContextMut<'_, State>, rel: &WasmStr) -> Result<String, Str
 
 /// Ersetzt die Aufrufe mit Listen und Texten aus `add_to_linker` durch rohe Fassungen, die vor dem
 /// Kopieren zählen und messen (siehe `raw`): `log.write`, `i18n.text`, `ui.message`,
-/// `ui.open-dialog`, `ui.close-dialog`, `ui.choose-file`, `document.begin`, `document.set`,
-/// `files.write`, `folder.list`, `folder.read`, `folder.write` und `net.get`. Danach rufen sie
-/// dieselben Dienste wie die übrigen (`State` als 0.4-Host; die Typen passen auf jede Fassung, weil
-/// wasmtime nach Namen und Form prüft). `K` ist die Feldart der Fassung. Die Zeichenfläche (ab 0.3)
-/// bindet [`canvas_roh_binden_at`].
-fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime::Result<()> {
-    let name = |i: &str| format!("planora:plugin/{i}@{version}");
+/// `ui.open-dialog`, `ui.close-dialog`, `ui.choose-file`, `document.begin`,
+/// `document.begin-long`, `document.set`, `files.write`, `files.append`, `folder.*` und
+/// `net.get`. Danach rufen sie dieselben Dienste wie die übrigen (`State` als
+/// Host; wasmtime prüft nach Namen und Form). Dazu kommen [`roh_binden_canvas`] und
+/// [`roh_binden_ui`].
+fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    let name = |i: &str| format!("planora:plugin/{i}@{VERTRAG}");
     linker.allow_shadowing(true);
     {
         let mut i = linker.instance(&name("log"))?;
@@ -1546,7 +1671,7 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
         )?;
         i.func_wrap(
             "open-dialog",
-            |mut s: StoreContextMut<'_, State>, (d,): (RawDialog<K>,)| {
+            |mut s: StoreContextMut<'_, State>, (d,): (RawDialog,)| {
                 let mut budget = Budget::new(MAX_DIALOG_BYTES);
                 let r = raw::lift_dialog(&mut s, &d, &mut budget)
                     .and_then(|d| ui::Host::open_dialog(s.data_mut(), d));
@@ -1579,17 +1704,22 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
     }
     {
         let mut i = linker.instance(&name("document"))?;
+        // Schlüssel und Argumente des Schritt-Texts: geprüft vor dem Kopieren (wie `i18n.text`).
         i.func_wrap(
             "begin",
-            |mut s: StoreContextMut<'_, State>, (label_key,): (WasmStr,)| {
-                let too_long = || {
-                    tr!(
-                        "plugin-command-string-too-long",
-                        max = MAX_COMMAND_STRING.to_string()
-                    )
-                };
-                let r = raw::text(&mut s, &label_key, MAX_COMMAND_STRING, &too_long)
-                    .and_then(|k| document::Host::begin(s.data_mut(), k));
+            |mut s: StoreContextMut<'_, State>,
+             (label_key, args): (WasmStr, WasmList<(WasmStr, WasmStr)>)| {
+                let r = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)
+                    .and_then(|(k, a)| document::Host::begin(s.data_mut(), k, a));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "begin-long",
+            |mut s: StoreContextMut<'_, State>,
+             (label_key, args): (WasmStr, WasmList<(WasmStr, WasmStr)>)| {
+                let r = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)
+                    .and_then(|(k, a)| document::Host::begin_long(s.data_mut(), k, a));
                 Ok((r,))
             },
         )?;
@@ -1609,6 +1739,15 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
             |mut s: StoreContextMut<'_, State>, (h, bytes): (u64, WasmList<u8>)| {
                 let r = raw::bytes(&mut s, &bytes, MAX_BYTES)
                     .and_then(|bytes| files::Host::write(s.data_mut(), h, bytes));
+                Ok((r,))
+            },
+        )?;
+        // Ein Stück höchstens `MAX_BYTES`, geprüft vor dem Kopieren (wie `write`).
+        i.func_wrap(
+            "append",
+            |mut s: StoreContextMut<'_, State>, (h, bytes): (u64, WasmList<u8>)| {
+                let r = raw::bytes(&mut s, &bytes, MAX_BYTES)
+                    .and_then(|bytes| files::Host::append(s.data_mut(), h, bytes));
                 Ok((r,))
             },
         )?;
@@ -1639,6 +1778,50 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
                 Ok((r,))
             },
         )?;
+        // Die Stück-Aufrufe (0.5): Pfad höchstens `MAX_PATH`, ein Stück höchstens `MAX_BYTES`,
+        // beides vor dem Kopieren geprüft.
+        i.func_wrap(
+            "size",
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::size(s.data_mut(), rel));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "read-at",
+            |mut s: StoreContextMut<'_, State>, (rel, offset, len): (WasmStr, u64, u32)| {
+                let r = pfad(&mut s, &rel)
+                    .and_then(|rel| folder::Host::read_at(s.data_mut(), rel, offset, len));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "append",
+            |mut s: StoreContextMut<'_, State>, (rel, bytes): (WasmStr, WasmList<u8>)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| {
+                    let bytes = raw::bytes(&mut s, &bytes, MAX_BYTES)?;
+                    folder::Host::append(s.data_mut(), rel, bytes)
+                });
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "finish",
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+                let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::finish(s.data_mut(), rel));
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "abort",
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+                // Ein zu langer Pfad gehört zu keinem Anhang: nichts zu verwerfen.
+                if let Ok(rel) = pfad(&mut s, &rel) {
+                    folder::Host::abort(s.data_mut(), rel);
+                }
+                Ok(())
+            },
+        )?;
     }
     {
         let mut i = linker.instance(&name("net"))?;
@@ -1652,18 +1835,49 @@ fn roh_binden<K: RawKind>(linker: &mut Linker<State>, version: &str) -> wasmtime
             },
         )?;
     }
+    {
+        // `job.start` (0.5): Art höchstens `MAX_COMMAND_STRING`, Eingabe höchstens `MAX_BYTES`,
+        // Text wie `document.begin` – alles vor dem Kopieren geprüft.
+        let mut i = linker.instance(&name("job"))?;
+        i.func_wrap(
+            "start",
+            |mut s: StoreContextMut<'_, State>,
+             (kind, input, label_key, args, watch): (
+                WasmStr,
+                WasmList<u8>,
+                WasmStr,
+                WasmList<(WasmStr, WasmStr)>,
+                Watch,
+            )| {
+                let too_long = || {
+                    tr!(
+                        "plugin-command-string-too-long",
+                        max = MAX_COMMAND_STRING.to_string()
+                    )
+                };
+                let r = raw::text(&mut s, &kind, MAX_COMMAND_STRING, &too_long).and_then(|kind| {
+                    let input = raw::bytes(&mut s, &input, MAX_BYTES)?;
+                    let (k, a) = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)?;
+                    job::Host::start(s.data_mut(), kind, input, k, a, watch)
+                });
+                Ok((r,))
+            },
+        )?;
+    }
     linker.allow_shadowing(false);
-    Ok(())
+    roh_binden_canvas(linker)?;
+    roh_binden_ui(linker)
 }
 
-/// Ersetzt die neuen Aufrufe von Vertrag 0.4 (`ui.status`, `ui.progress`, `ui.progress-done`,
+/// Ersetzt die Aufrufe aus Vertrag 0.4 (`ui.status`, `ui.progress`, `ui.progress-done`,
 /// `settings.get`, `clipboard.write-text`) durch rohe Fassungen: Schlüssel und Befehle höchstens [`MAX_COMMAND_STRING`]
 /// Bytes, die Argumente einer Meldung mit allen Texten höchstens [`I18N_BYTES`] (wie `i18n.text`)
 /// – vor dem Kopieren geprüft. Ein zu großer Wert kommt nicht an; das Protokoll nennt den Grund.
 /// Ein zu langer Schlüssel in `settings.get` gehört zu keiner Einstellung (`none`).
-fn roh_binden_0_4(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+fn roh_binden_ui(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    let name = |i: &str| format!("planora:plugin/{i}@{VERTRAG}");
     linker.allow_shadowing(true);
-    let mut i = linker.instance("planora:plugin/ui@0.4.0")?;
+    let mut i = linker.instance(&name("ui"))?;
     i.func_wrap(
         "status",
         |mut s: StoreContextMut<'_, State>, (st,): (raw::RawStatus,)| {
@@ -1698,7 +1912,7 @@ fn roh_binden_0_4(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             Ok(())
         },
     )?;
-    let mut i = linker.instance("planora:plugin/settings@0.4.0")?;
+    let mut i = linker.instance(&name("settings"))?;
     i.func_wrap(
         "get",
         |mut s: StoreContextMut<'_, State>, (key,): (WasmStr,)| {
@@ -1709,7 +1923,7 @@ fn roh_binden_0_4(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             Ok((value,))
         },
     )?;
-    let mut i = linker.instance("planora:plugin/clipboard@0.4.0")?;
+    let mut i = linker.instance(&name("clipboard"))?;
     i.func_wrap(
         "write-text",
         |mut s: StoreContextMut<'_, State>, (text,): (WasmStr,)| {
@@ -1757,14 +1971,13 @@ fn roh_zeichen<T>(
     zeichenbytes(bytes.as_le_slice(s.as_context()), lesen)
 }
 
-/// Ersetzt die Aufrufe von `canvas` (ab Vertrag 0.3; `version` wie `"0.3.0"`) durch rohe
-/// Fassungen: Texte höchstens [`MAX_COMMAND_STRING`] Bytes, Bytes höchstens [`MAX_CALL_BYTES`] und
+/// Ersetzt die Aufrufe von `canvas` durch rohe Fassungen: Texte höchstens [`MAX_COMMAND_STRING`] Bytes, Bytes höchstens [`MAX_CALL_BYTES`] und
 /// direkt im Speicher des Plug-ins gelesen, Ebenen höchstens [`MAX_LAYERS`] – alles vor dem
 /// Kopieren geprüft.
-fn canvas_roh_binden_at(linker: &mut Linker<State>, version: &str) -> wasmtime::Result<()> {
+fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     type S<'a> = StoreContextMut<'a, State>;
     linker.allow_shadowing(true);
-    let mut i = linker.instance(&format!("planora:plugin/canvas@{version}"))?;
+    let mut i = linker.instance(&format!("planora:plugin/canvas@{VERTRAG}"))?;
     i.func_wrap(
         "upsert",
         |mut s: S<'_>, (w, l, bytes): (WasmStr, WasmStr, WasmList<u8>)| {
@@ -1912,22 +2125,14 @@ fn classify(e: &wasmtime::Error, oom: bool) -> PluginError {
     PluginError::Trap(format!("{e:#}"))
 }
 
-/// Die gebundene Welt einer Instanz: Vertrag 0.2, 0.3 oder 0.4.
-// Je Instanz genau eine Welt; die Größe der Fälle spielt keine Rolle.
-#[allow(clippy::large_enum_variant)]
-enum Welt {
-    V2(v0_2::Plugin),
-    V3(v0_3::Plugin),
-    V4(v0_4::Plugin),
-}
-
 /// Eine laufende Plug-in-Instanz. Nach einem Ausfall ist sie „tot“: jeder weitere Aufruf gibt
 /// `Err(Load(_))` zurück, ohne WebAssembly auszuführen.
 pub struct Instance {
     store: Store<State>,
     /// Die Komponente (für die Exporte, deren Ergebnis [`Begrenzt`] gehoben wird).
     inst: wasmtime::component::Instance,
-    welt: Welt,
+    /// Die Exporte der Welt (0.5).
+    plugin: v0_5::Plugin,
     dead: bool,
     stdout: Ausgabe,
     stderr: Ausgabe,
@@ -1944,11 +2149,17 @@ const _: () = {
 };
 
 impl Instance {
+    /// Das Speicherkonto dieser Instanz (für die Job-Instanzen desselben Plug-ins, die darauf
+    /// mitbuchen).
+    pub fn konto(&self) -> Arc<Speicherkonto> {
+        Arc::clone(&self.store.data().limits.konto)
+    }
+
     /// Führt einen Aufruf mit Frist aus und ordnet den Ausgang ein.
     fn call<T>(
         &mut self,
         kind: CallKind,
-        f: impl FnOnce(&Welt, &mut Store<State>) -> wasmtime::Result<T>,
+        f: impl FnOnce(&v0_5::Plugin, &mut Store<State>) -> wasmtime::Result<T>,
     ) -> Result<T, PluginError> {
         if self.dead {
             return Err(PluginError::Load(
@@ -1957,7 +2168,7 @@ impl Instance {
         }
         self.store.set_epoch_deadline(kind.ticks());
         self.store.data_mut().fristen(kind);
-        let result = f(&self.welt, &mut self.store);
+        let result = f(&self.plugin, &mut self.store);
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
@@ -1984,97 +2195,46 @@ impl Instance {
         }
     }
 
-    /// Die Fassung des Vertrags, mit der die Instanz gebunden ist.
-    pub fn api(&self) -> ApiVersion {
-        match self.welt {
-            Welt::V2(_) => ApiVersion::V0_2,
-            Welt::V3(_) => ApiVersion::V0_3,
-            Welt::V4(_) => ApiVersion::V0_4,
-        }
-    }
-
     /// Startet das Plug-in und holt seine Befehle ab (Frist: Befehl). `info.api_version` wird auf
-    /// die Fassung gesetzt, mit der die Instanz gebunden ist.
+    /// die Fassung des Vertrags gesetzt ([`planora_plugin_api::API_VERSION`]).
     pub fn init(&mut self, mut info: HostInfo) -> Result<Registration, PluginError> {
-        info.api_version = self.api().as_str().to_string();
+        info.api_version = planora_plugin_api::API_VERSION.to_string();
         self.store.data_mut().language = info.language.clone();
         let inst = self.inst;
-        self.call(CallKind::Command, |w, s| match w {
-            Welt::V2(_) => {
-                let info = p2::types::HostInfo::from(p3::types::HostInfo::from(info.clone()));
-                let f = inst.get_typed_func::<
-                    (&p2::types::HostInfo,),
-                    (Begrenzt<Result<p2::types::Registration, String>, INIT_BYTES_0_3>,),
-                >(&mut *s, "init")?;
-                let (Begrenzt(r),) = f
-                    .call(&mut *s, (&info,))
-                    .map_err(zu_gross(Ergebnis::Anmeldung))?;
-                Ok(r.map(|r| p3::types::Registration::from(r).into()))
-            }
-            Welt::V3(_) => {
-                let info = p3::types::HostInfo::from(info.clone());
-                let f = inst.get_typed_func::<
-                    (&p3::types::HostInfo,),
-                    (Begrenzt<Result<p3::types::Registration, String>, INIT_BYTES_0_3>,),
-                >(&mut *s, "init")?;
-                let (Begrenzt(r),) = f
-                    .call(&mut *s, (&info,))
-                    .map_err(zu_gross(Ergebnis::Anmeldung))?;
-                Ok(r.map(Into::into))
-            }
-            Welt::V4(_) => {
-                let f = inst.get_typed_func::<
-                    (&HostInfo,),
-                    (Begrenzt<Result<Registration, String>, INIT_BYTES>,),
-                >(&mut *s, "init")?;
-                let (Begrenzt(r),) = f
-                    .call(&mut *s, (&info,))
-                    .map_err(zu_gross(Ergebnis::Anmeldung))?;
-                Ok(r)
-            }
-        })?
-        .map_err(fehler)
-    }
-
-    /// Führt einen Befehl aus (Frist: Befehl).
-    pub fn run_command(&mut self, id: &str) -> Result<(), PluginError> {
-        let inst = self.inst;
         self.call(CallKind::Command, |_, s| {
-            let f = inst.get_typed_func::<(&str,), (Begrenzt<Result<(), String>, ERROR_BYTES>,)>(
-                &mut *s,
-                "run-command",
-            )?;
+            let f = inst.get_typed_func::<
+                (&HostInfo,),
+                (Begrenzt<Result<Registration, String>, INIT_BYTES>,),
+            >(&mut *s, "init")?;
             let (Begrenzt(r),) = f
-                .call(&mut *s, (id,))
-                .map_err(zu_gross(Ergebnis::Fehlertext))?;
+                .call(&mut *s, (&info,))
+                .map_err(zu_gross(Ergebnis::Anmeldung))?;
             Ok(r)
         })?
         .map_err(fehler)
     }
 
+    /// Führt einen Befehl ohne Arbeitsbereich und Ziel aus (Frist: Befehl); wie
+    /// [`run_command_in`](Self::run_command_in) mit leerem Kontext.
+    pub fn run_command(&mut self, id: &str) -> Result<(), PluginError> {
+        let ctx = CommandContext {
+            workspace: None,
+            target: None,
+        };
+        self.run_command_in(id, &ctx)
+    }
+
     /// Meldet ein Ereignis eines Dialogs (Frist: Oberfläche).
     pub fn handle_dialog(&mut self, id: &str, ev: DialogEvent) -> Result<(), PluginError> {
         let inst = self.inst;
-        self.call(CallKind::Ui, |w, s| {
-            let (Begrenzt(r),) = match w {
-                Welt::V2(_) => {
-                    let ev = p2::types::DialogEvent::from(p3::types::DialogEvent::from(ev));
-                    inst.get_typed_func::<
-                        (&str, &p2::types::DialogEvent),
-                        (Begrenzt<Result<(), String>, ERROR_BYTES>,),
-                    >(&mut *s, "handle-dialog")?
-                    .call(&mut *s, (id, &ev))
-                    .map_err(zu_gross(Ergebnis::Fehlertext))?
-                }
-                // `dialog-event` ist in 0.3 und 0.4 gleich.
-                Welt::V3(_) | Welt::V4(_) => inst
-                    .get_typed_func::<
-                        (&str, &DialogEvent),
-                        (Begrenzt<Result<(), String>, ERROR_BYTES>,),
-                    >(&mut *s, "handle-dialog")?
-                    .call(&mut *s, (id, &ev))
-                    .map_err(zu_gross(Ergebnis::Fehlertext))?,
-            };
+        self.call(CallKind::Ui, |_, s| {
+            let (Begrenzt(r),) = inst
+                .get_typed_func::<(&str, &DialogEvent), (Begrenzt<Result<(), String>, ERROR_BYTES>,)>(
+                    &mut *s,
+                    "handle-dialog",
+                )?
+                .call(&mut *s, (id, &ev))
+                .map_err(zu_gross(Ergebnis::Fehlertext))?;
             Ok(r)
         })?
         .map_err(fehler)
@@ -2082,23 +2242,12 @@ impl Instance {
 
     /// Liefert das Ergebnis eines Antrags (Recht oder Netzabfrage) ab (Frist: Oberfläche).
     pub fn on_result(&mut self, id: u64, r: RequestResult) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(p) => {
-                let r = p2::types::RequestResult::from(p3::types::RequestResult::from(r));
-                p.call_on_result(s, id, &r)
-            }
-            Welt::V3(p) => p.call_on_result(s, id, &r.into()),
-            Welt::V4(p) => p.call_on_result(s, id, &r),
-        })
+        self.call(CallKind::Ui, |p, s| p.call_on_result(s, id, &r))
     }
 
     /// Meldet ein Ereignis des Dokuments (Frist: Oberfläche).
     pub fn on_document(&mut self, e: DocumentEvent) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(p) => p.call_on_document(s, p3::types::DocumentEvent::from(e).into()),
-            Welt::V3(p) => p.call_on_document(s, e.into()),
-            Welt::V4(p) => p.call_on_document(s, e),
-        })
+        self.call(CallKind::Ui, |p, s| p.call_on_document(s, e))
     }
 
     /// Hebt einen Abschnitt mit älterem Schema auf das aktuelle (Frist: Befehl).
@@ -2122,125 +2271,74 @@ impl Instance {
     }
 
     /// Holt den Baum des Plug-ins (Frist: Oberfläche; ungeprüft bis auf [`MAX_TREE_BYTES`], ein
-    /// größerer Baum ist ein Ausfall). `tree-node` ist in 0.2 und 0.3 gleich; 0.4 hat dazu den
-    /// Tooltip.
+    /// größerer Baum ist ein Ausfall).
     pub fn tree(&mut self) -> Result<Vec<TreeNode>, PluginError> {
         let inst = self.inst;
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(_) | Welt::V3(_) => {
-                let f = inst
-                    .get_typed_func::<(), (Begrenzt<Vec<p3::types::TreeNode>, MAX_TREE_BYTES>,)>(
-                        &mut *s, "tree",
-                    )?;
-                let (Begrenzt(nodes),) = f.call(&mut *s, ()).map_err(zu_gross(Ergebnis::Baum))?;
-                Ok(liste(nodes))
-            }
-            Welt::V4(_) => {
-                let f = inst.get_typed_func::<(), (Begrenzt<Vec<TreeNode>, MAX_TREE_BYTES>,)>(
-                    &mut *s, "tree",
-                )?;
-                let (Begrenzt(nodes),) = f.call(&mut *s, ()).map_err(zu_gross(Ergebnis::Baum))?;
-                Ok(nodes)
-            }
+        self.call(CallKind::Ui, |_, s| {
+            let f = inst.get_typed_func::<(), (Begrenzt<Vec<TreeNode>, MAX_TREE_BYTES>,)>(
+                &mut *s, "tree",
+            )?;
+            let (Begrenzt(nodes),) = f.call(&mut *s, ()).map_err(zu_gross(Ergebnis::Baum))?;
+            Ok(nodes)
         })
     }
 
     /// Meldet ein Ereignis eines Baumknotens (Frist: Oberfläche).
     pub fn on_tree(&mut self, node: &str, e: TreeEvent) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(p) => {
-                let e = p2::types::TreeEvent::from(p3::types::TreeEvent::from(e));
-                p.call_on_tree(s, node, &e)
-            }
-            Welt::V3(p) => p.call_on_tree(s, node, &e.into()),
-            Welt::V4(p) => p.call_on_tree(s, node, &e),
-        })
+        self.call(CallKind::Ui, |p, s| p.call_on_tree(s, node, &e))
     }
 
     /// Meldet geänderte Skizzen (Frist: Oberfläche).
     pub fn on_model(&mut self, changed: &[u64]) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(p) => p.call_on_model(s, changed),
-            Welt::V3(p) => p.call_on_model(s, changed),
-            Welt::V4(p) => p.call_on_model(s, changed),
-        })
+        self.call(CallKind::Ui, |p, s| p.call_on_model(s, changed))
     }
 
-    /// Meldet ein Ereignis der Zeichenfläche eines Arbeitsbereichs (Frist: Oberfläche). Bei 0.2
-    /// ohne Wirkung.
+    /// Meldet ein Ereignis der Zeichenfläche eines Arbeitsbereichs (Frist: Oberfläche).
     pub fn on_canvas(&mut self, workspace: &str, e: &CanvasEvent) -> Result<(), PluginError> {
         let inst = self.inst;
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(_) => Ok(Ok(())),
-            // `canvas-event` ist in 0.3 und 0.4 gleich.
-            Welt::V3(_) | Welt::V4(_) => {
-                let f = inst.get_typed_func::<
-                    (&str, &CanvasEvent),
-                    (Begrenzt<Result<(), String>, ERROR_BYTES>,),
-                >(&mut *s, "on-canvas")?;
-                let (Begrenzt(r),) = f
-                    .call(&mut *s, (workspace, e))
-                    .map_err(zu_gross(Ergebnis::Fehlertext))?;
-                Ok(r)
-            }
+        self.call(CallKind::Ui, |_, s| {
+            let f = inst.get_typed_func::<
+                (&str, &CanvasEvent),
+                (Begrenzt<Result<(), String>, ERROR_BYTES>,),
+            >(&mut *s, "on-canvas")?;
+            let (Begrenzt(r),) = f
+                .call(&mut *s, (workspace, e))
+                .map_err(zu_gross(Ergebnis::Fehlertext))?;
+            Ok(r)
         })?
         .map_err(fehler)
     }
 
     /// Holt den Baum eines Arbeitsbereichs (Frist: Oberfläche; ungeprüft bis auf
-    /// [`MAX_TREE_BYTES`] wie [`tree`](Self::tree)). Bei 0.2 leer.
+    /// [`MAX_TREE_BYTES`] wie [`tree`](Self::tree)).
     pub fn workspace_tree(&mut self, workspace: &str) -> Result<Vec<TreeNode>, PluginError> {
         let inst = self.inst;
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(_) => Ok(Vec::new()),
-            Welt::V3(_) => {
-                let f = inst.get_typed_func::<
-                    (&str,),
-                    (Begrenzt<Vec<p3::types::TreeNode>, MAX_TREE_BYTES>,),
-                >(&mut *s, "workspace-tree")?;
-                let (Begrenzt(nodes),) = f
-                    .call(&mut *s, (workspace,))
-                    .map_err(zu_gross(Ergebnis::Baum))?;
-                Ok(liste(nodes))
-            }
-            Welt::V4(_) => {
-                let f = inst
-                    .get_typed_func::<(&str,), (Begrenzt<Vec<TreeNode>, MAX_TREE_BYTES>,)>(
-                        &mut *s,
-                        "workspace-tree",
-                    )?;
-                let (Begrenzt(nodes),) = f
-                    .call(&mut *s, (workspace,))
-                    .map_err(zu_gross(Ergebnis::Baum))?;
-                Ok(nodes)
-            }
+        self.call(CallKind::Ui, |_, s| {
+            let f = inst.get_typed_func::<(&str,), (Begrenzt<Vec<TreeNode>, MAX_TREE_BYTES>,)>(
+                &mut *s,
+                "workspace-tree",
+            )?;
+            let (Begrenzt(nodes),) = f
+                .call(&mut *s, (workspace,))
+                .map_err(zu_gross(Ergebnis::Baum))?;
+            Ok(nodes)
         })
     }
 
-    /// Meldet ein Ereignis eines Knotens im Baum eines Arbeitsbereichs (Frist: Oberfläche). Bei
-    /// 0.2 ohne Wirkung.
+    /// Meldet ein Ereignis eines Knotens im Baum eines Arbeitsbereichs (Frist: Oberfläche).
     pub fn on_workspace_tree(
         &mut self,
         workspace: &str,
         node: &str,
         e: TreeEvent,
     ) -> Result<(), PluginError> {
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(_) => Ok(()),
-            Welt::V3(p) => p.call_on_workspace_tree(s, workspace, node, &e.into()),
-            Welt::V4(p) => p.call_on_workspace_tree(s, workspace, node, &e),
+        self.call(CallKind::Ui, |p, s| {
+            p.call_on_workspace_tree(s, workspace, node, &e)
         })
     }
 
-    // Neu in 0.4. 0.2 und 0.3 bekommen nichts Neues: ohne Aufruf des Plug-ins `Ok` bzw. leer
-    // (`run_command_in` führt dort `run-command` aus).
-
-    /// Führt einen Befehl mit Arbeitsbereich und Ziel aus (Frist: Befehl). Bei 0.2 und 0.3 über
-    /// `run-command(id)` ohne den Kontext.
+    /// Führt einen Befehl mit Arbeitsbereich und Ziel aus (Frist: Befehl).
     pub fn run_command_in(&mut self, id: &str, ctx: &CommandContext) -> Result<(), PluginError> {
-        if !matches!(self.welt, Welt::V4(_)) {
-            return self.run_command(id);
-        }
         let inst = self.inst;
         self.call(CallKind::Command, |_, s| {
             let f = inst.get_typed_func::<(&str, &CommandContext), (
@@ -2255,16 +2353,12 @@ impl Instance {
     }
 
     /// Holt das Kontextmenü der Zeichenfläche an `at` für die Treffer `ids` (Frist: Oberfläche).
-    /// Bei 0.2 und 0.3 leer.
     pub fn context_menu(
         &mut self,
         workspace: &str,
         at: (f64, f64),
         ids: &[u64],
     ) -> Result<Vec<MenuItem>, PluginError> {
-        if !matches!(self.welt, Welt::V4(_)) {
-            return Ok(Vec::new());
-        }
         let inst = self.inst;
         self.call(CallKind::Ui, |_, s| {
             let f = inst.get_typed_func::<
@@ -2278,13 +2372,10 @@ impl Instance {
         })
     }
 
-    /// Holt den Tooltip eines Elements der Zeichenfläche (Frist: Oberfläche). Bei 0.2 und 0.3
-    /// keiner. Die Antwort wird vor dem Kopieren auf [`ERROR_BYTES`] begrenzt; gekürzt wird erst
-    /// der Host ([`crate::PluginHost::tooltip`]).
+    /// Holt den Tooltip eines Elements der Zeichenfläche (Frist: Oberfläche). Die Antwort wird vor
+    /// dem Kopieren auf [`ERROR_BYTES`] begrenzt; gekürzt wird erst der Host
+    /// ([`crate::PluginHost::tooltip`]).
     pub fn tooltip(&mut self, workspace: &str, id: u64) -> Result<Option<String>, PluginError> {
-        if !matches!(self.welt, Welt::V4(_)) {
-            return Ok(None);
-        }
         let inst = self.inst;
         self.call(CallKind::Ui, |_, s| {
             let f = inst.get_typed_func::<(&str, u64), (Begrenzt<Option<String>, ERROR_BYTES>,)>(
@@ -2297,38 +2388,21 @@ impl Instance {
         })
     }
 
-    /// Meldet geänderte Einstellungen (Frist: Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
+    /// Meldet geänderte Einstellungen (Frist: Oberfläche).
     pub fn on_settings(&mut self, changed: &[String]) -> Result<(), PluginError> {
-        if !matches!(self.welt, Welt::V4(_)) {
-            return Ok(());
-        }
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V4(p) => p.call_on_settings(s, changed),
-            Welt::V2(_) | Welt::V3(_) => Ok(()),
-        })
+        self.call(CallKind::Ui, |p, s| p.call_on_settings(s, changed))
     }
 
     /// Meldet eine geänderte Umgebung (Design, Einheit, Dezimalzeichen, Sprache; Frist:
-    /// Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
+    /// Oberfläche).
     pub fn on_environment(&mut self, e: &Environment) -> Result<(), PluginError> {
-        // Die Sprache gilt ab jetzt auch für `i18n.text`, `ui.status` und `ui.progress`, bei
-        // jeder Fassung (0.2 und 0.3 bekommen nur diese Sprache, keinen Aufruf).
+        // Die Sprache gilt ab jetzt auch für `i18n.text`, `ui.status` und `ui.progress`.
         self.store.data_mut().language = e.language.clone();
-        if !matches!(self.welt, Welt::V4(_)) {
-            return Ok(());
-        }
-        self.call(CallKind::Ui, |w, s| match w {
-            Welt::V4(p) => p.call_on_environment(s, e),
-            Welt::V2(_) | Welt::V3(_) => Ok(()),
-        })
+        self.call(CallKind::Ui, |p, s| p.call_on_environment(s, e))
     }
 
-    /// Fügt Text aus der Zwischenablage in `t` ein (Frist: Oberfläche). Bei 0.2 und 0.3 ohne
-    /// Wirkung.
+    /// Fügt Text aus der Zwischenablage in `t` ein (Frist: Oberfläche).
     pub fn on_paste(&mut self, t: &ClipTarget, text: &str) -> Result<(), PluginError> {
-        if !matches!(self.welt, Welt::V4(_)) {
-            return Ok(());
-        }
         let inst = self.inst;
         self.call(CallKind::Ui, |_, s| {
             let f = inst.get_typed_func::<(&ClipTarget, &str), (
@@ -2342,21 +2416,17 @@ impl Instance {
         .map_err(fehler)
     }
 
-    /// Kopiert aus `t` in die Zwischenablage (Frist: Oberfläche). Bei 0.2 und 0.3 ohne Wirkung.
+    /// Kopiert aus `t` in die Zwischenablage (Frist: Oberfläche).
     pub fn on_copy(&mut self, t: &ClipTarget) -> Result<(), PluginError> {
         self.zwischenablage(t, "on-copy")
     }
 
-    /// Schneidet aus `t` in die Zwischenablage aus (Frist: Oberfläche). Bei 0.2 und 0.3 ohne
-    /// Wirkung.
+    /// Schneidet aus `t` in die Zwischenablage aus (Frist: Oberfläche).
     pub fn on_cut(&mut self, t: &ClipTarget) -> Result<(), PluginError> {
         self.zwischenablage(t, "on-cut")
     }
 
     fn zwischenablage(&mut self, t: &ClipTarget, name: &'static str) -> Result<(), PluginError> {
-        if !matches!(self.welt, Welt::V4(_)) {
-            return Ok(());
-        }
         let inst = self.inst;
         self.call(CallKind::Ui, |_, s| {
             let f = inst
@@ -2371,13 +2441,51 @@ impl Instance {
         .map_err(fehler)
     }
 
+    /// Ruft `run-job` in einer Job-Instanz ([`Engine::instantiate_job`]) ohne Frist; enden kann
+    /// der Aufruf nur selbst oder über sein [`JobSignal`] (dann `PluginError::Timeout`). Das
+    /// Ergebnis wird vor dem Kopieren auf [`JOB_BYTES`] begrenzt (größer: ein Absturz).
+    pub fn run_job(
+        &mut self,
+        kind: &str,
+        input: &[u8],
+    ) -> Result<Result<Vec<u8>, String>, PluginError> {
+        if self.dead {
+            return Err(PluginError::Load(tr!("plugin-not-running")));
+        }
+        let now = std::time::Instant::now();
+        let fern = now
+            .checked_add(OHNE_FRIST)
+            .unwrap_or(now + MAX_COMMAND_WALL);
+        let state = self.store.data_mut();
+        state.deadline = fern;
+        state.hard_deadline = fern;
+        self.store.set_epoch_deadline(JOB_TICKS);
+        let inst = self.inst;
+        let s = &mut self.store;
+        let result = inst
+            .get_typed_func::<(&str, &[u8]), (Begrenzt<Result<Vec<u8>, String>, JOB_BYTES>,)>(
+                &mut *s, "run-job",
+            )
+            .and_then(|f| {
+                f.call(&mut *s, (kind, input))
+                    .map_err(zu_gross(Ergebnis::Abschnitt))
+            })
+            .map(|(Begrenzt(r),)| r);
+        self.forward_output();
+        result.map_err(|e| {
+            self.dead = true;
+            classify(&e, self.store.data().limits.oom)
+        })
+    }
+
+    /// Stellt das Ergebnis eines Jobs zu (`on-job`, Frist: Befehl).
+    pub fn on_job(&mut self, id: JobId, outcome: &JobOutcome) -> Result<(), PluginError> {
+        self.call(CallKind::Command, |p, s| p.call_on_job(s, id, outcome))
+    }
+
     /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.
     pub fn shutdown(&mut self) {
-        let r = self.call(CallKind::Ui, |w, s| match w {
-            Welt::V2(p) => p.call_shutdown(s),
-            Welt::V3(p) => p.call_shutdown(s),
-            Welt::V4(p) => p.call_shutdown(s),
-        });
+        let r = self.call(CallKind::Ui, |p, s| p.call_shutdown(s));
         if let Err(e) = r {
             self.store
                 .data_mut()
@@ -2392,24 +2500,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn api_versions_match_supported_list() {
-        // Jede Fassung aus `SUPPORTED_APIS` hat eine Welt, und die neueste ist `API_VERSION`.
-        for api in planora_plugin_api::SUPPORTED_APIS {
-            assert_eq!(ApiVersion::parse(api).map(ApiVersion::as_str), Some(*api));
-        }
-        assert_eq!(
-            ApiVersion::parse(planora_plugin_api::API_VERSION),
-            Some(ApiVersion::V0_4)
-        );
-        assert_eq!(ApiVersion::parse("0.1"), None);
-    }
-
-    #[test]
-    fn init_budget_grows_only_for_0_4() {
-        // 0.2 und 0.3 behalten ihre Grenze (unter 3 MiB); nur 0.4 bekommt Plätze und den
-        // Einstellungsdialog dazu.
-        const { assert!(INIT_BYTES_0_3 < 3 << 20) };
-        const { assert!(INIT_BYTES > INIT_BYTES_0_3 + SETTINGS_DIALOG_BYTES) };
+    fn init_budget_holds_places_and_settings() {
+        // Die Anmeldung trägt Plätze und den Einstellungsdialog und bleibt unter der äußersten
+        // Schranke für jedes Heben.
+        const {
+            assert!(
+                INIT_BYTES > registration_bytes(size_of::<Command>(), 0, 0) + SETTINGS_DIALOG_BYTES
+            )
+        };
         const { assert!(INIT_BYTES < raw::HOSTCALL_BYTES) };
     }
 
@@ -2423,12 +2521,19 @@ mod tests {
                 SETTINGS_DIALOG_BYTES >= MAX_SETTINGS * (MAX_SETTING_VALUE + 2 * MAX_DIALOG_STRING)
             )
         };
-        const { assert!(INIT_BYTES < INIT_BYTES_0_3 + MAX_DIALOG_BYTES) };
+        const {
+            assert!(
+                INIT_BYTES
+                    < registration_bytes(size_of::<Command>(), MAX_PLACES, 0)
+                        + REST
+                        + MAX_DIALOG_BYTES
+            )
+        };
     }
 
     #[test]
     fn limiter_sums_memories_and_tables() {
-        let mut g = Grenzen::new(1); // 1 MiB
+        let mut g = Grenzen::new(Speicherkonto::new(1)); // 1 MiB
         assert!(g.memory_growing(0, 400 << 10, None).unwrap());
         // Ein zweiter Speicher zählt mit.
         assert!(g.memory_growing(0, 400 << 10, None).unwrap());
@@ -2437,7 +2542,7 @@ mod tests {
         assert!(!g.oom);
         // 220 KiB Tabelle passen nicht mehr (400 + 420 + 220 > 1024 KiB).
         assert!(
-            g.table_growing(0, (220 << 10) / TABLE_ELEMENT_BYTES, None)
+            g.table_growing(0, (220usize << 10) / TABLE_ELEMENT_BYTES as usize, None)
                 .is_err()
         );
         assert!(g.oom);
@@ -2445,7 +2550,7 @@ mod tests {
 
     #[test]
     fn limiter_denies_huge_table() {
-        let mut g = Grenzen::new(64);
+        let mut g = Grenzen::new(Speicherkonto::new(64));
         assert!(g.table_growing(0, 10_000, None).unwrap());
         assert!(g.table_growing(10_000, 100_000_000, None).is_err());
         assert!(g.oom);
@@ -2466,8 +2571,46 @@ mod tests {
     }
 
     #[test]
+    fn two_limiters_share_one_account() {
+        let konto = Speicherkonto::new(1); // 1 MiB für beide zusammen
+        let mut a = Grenzen::new(Arc::clone(&konto));
+        let mut b = Grenzen::new(Arc::clone(&konto));
+        assert!(a.memory_growing(0, 600 << 10, None).unwrap());
+        // Die Summe ginge über die Grenze: der zweite wird abgewiesen, nichts gebucht.
+        assert!(b.memory_growing(0, 600 << 10, None).is_err());
+        assert!(b.oom && !a.oom);
+        assert_eq!(konto.belegt(), 600 << 10);
+        assert!(b.memory_growing(0, 424 << 10, None).unwrap());
+        assert_eq!(konto.belegt(), 1 << 20);
+        drop(a);
+        assert_eq!(konto.belegt(), 424 << 10);
+        drop(b);
+        assert_eq!(konto.belegt(), 0);
+    }
+
+    #[test]
+    fn failed_grow_gives_booking_back() {
+        let konto = Speicherkonto::new(4);
+        let mut g = Grenzen::new(Arc::clone(&konto));
+        assert!(g.memory_growing(0, 1 << 20, None).unwrap());
+        assert!(g.memory_growing(1 << 20, 3 << 20, None).unwrap());
+        assert!(g.memory_grow_failed(format_err!("mmap")).is_err());
+        assert_eq!((konto.belegt(), g.memory_bytes), (1 << 20, 1 << 20));
+        assert!(g.table_growing(0, 1000, None).unwrap());
+        assert!(g.table_grow_failed(format_err!("voll")).is_err());
+        assert_eq!((konto.belegt(), g.table_bytes), (1 << 20, 0));
+        // Abgewiesen und danach gescheitert: das frühere, gelungene Wachstum bleibt gebucht.
+        assert!(g.memory_growing(1 << 20, 2 << 20, None).unwrap());
+        assert!(g.memory_growing(2 << 20, 64 << 20, None).is_err());
+        assert!(g.memory_grow_failed(format_err!("mmap")).is_err());
+        assert_eq!((konto.belegt(), g.memory_bytes), (2 << 20, 2 << 20));
+        drop(g);
+        assert_eq!(konto.belegt(), 0);
+    }
+
+    #[test]
     fn limiter_caps_counts() {
-        let g = Grenzen::new(64);
+        let g = Grenzen::new(Speicherkonto::new(64));
         assert_eq!((g.instances(), g.memories(), g.tables()), (32, 8, 8));
     }
 }

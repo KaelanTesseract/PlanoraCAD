@@ -915,7 +915,7 @@ fn replace_from_other_source_drops_rights() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Etappe 2, Task 3: Vertrag 0.2 (Dokument, Baum, Modell, Dateien) mit einer Nachbildung der
+// Etappe 2, Task 3: Dokument, Baum, Modell und Dateien mit einer Nachbildung der
 // `HostServices` des Programms.
 // ---------------------------------------------------------------------------------------------
 
@@ -967,9 +967,16 @@ impl HostServices for Dienste {
             bytes: b"alt".to_vec(),
         })
     }
-    fn document_begin(&mut self, plugin: &str, label_key: &str, label: &str) -> Result<(), String> {
+    fn document_begin(
+        &mut self,
+        plugin: &str,
+        label_key: &str,
+        label: &str,
+        long: bool,
+    ) -> Result<(), String> {
         self.0.lock().unwrap().namen.push(label.to_string());
-        self.merken(plugin, format!("begin:{label_key}"));
+        let art = if long { "begin-long" } else { "begin" };
+        self.merken(plugin, format!("{art}:{label_key}"));
         Ok(())
     }
     fn document_set(&mut self, plugin: &str, section: Section) -> Result<(), String> {
@@ -1121,6 +1128,52 @@ fn open_transaction_rolled_back_on_trap() {
     aufraeumen(&p);
 }
 
+/// Etappe 5, Task 7: Der Schritt-Text bekommt die Argumente; ein langer Schritt bleibt über das
+/// Ende des Aufrufs offen, ein zweites `begin` scheitert mit `transaction-open`, und nach dem
+/// Verwerfen durch das Programm wirkt nichts mehr auf ihn.
+#[test]
+fn long_step_survives_calls() {
+    let d = Dienste::default();
+    let p = orte("tx-lang", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.set_language("de");
+    h.set_services(Box::new(d.clone()));
+    h.start_all(&BTreeMap::new());
+    warten(&mut h, FAELLE);
+    h.run_command(FAELLE, "schritt-wert");
+    h.run_command(FAELLE, "lang-beginn");
+    assert!(h.has_long_step(FAELLE));
+    h.run_command(FAELLE, "lang-setzen-a");
+    h.run_command(FAELLE, "lang-beginn");
+    let m = meldungen(&h.poll());
+    assert!(
+        m.iter().any(|(_, t)| t.contains("transaction-open")),
+        "{m:?}"
+    );
+    h.run_command(FAELLE, "lang-ende");
+    assert!(!h.has_long_step(FAELLE));
+    assert_eq!(
+        d.0.lock().unwrap().namen,
+        ["Rechteck 3 verschieben", "Rechteck 1 verschieben"]
+    );
+    assert_eq!(
+        d.aufrufe()[3..],
+        ["begin-long:schritt-zug", "set:1:a", "commit"]
+    );
+    // Vom Programm verworfen: `set` danach scheitert ohne Aufruf der Dienste.
+    h.run_command(FAELLE, "lang-beginn");
+    h.long_step_cancelled(FAELLE);
+    assert!(!h.has_long_step(FAELLE));
+    let n = d.aufrufe().len();
+    h.run_command(FAELLE, "lang-setzen-a");
+    assert_eq!(d.aufrufe().len(), n);
+    // Ende der Instanz mit offenem Schritt: das Programm bekommt `rollback`.
+    h.run_command(FAELLE, "lang-beginn");
+    h.restart(FAELLE);
+    assert_eq!(d.aufrufe().last().map(String::as_str), Some("rollback"));
+    aufraeumen(&p);
+}
+
 #[test]
 fn set_outside_transaction_err() {
     let d = Dienste::default();
@@ -1194,18 +1247,48 @@ fn tree_limits() {
 }
 
 #[test]
-fn api_01_rejected() {
-    let p = orte("api-01", &["test-faelle"]);
-    manifest_aendern(&p, "api = \"0.4\"", "api = \"0.1\"");
+fn installed_0_4_plugin_is_listed_as_incompatible() {
+    // Ein Plug-in für eine ältere Fassung (hier 0.4) bleibt in der Liste, wird aber nicht
+    // übersetzt und nicht gestartet: kein Ausfall-Ereignis.
+    let p = orte("api-alt", &["test-faelle"]);
+    manifest_aendern(&p, "api = \"0.5\"", "api = \"0.4\"");
     let mut h = PluginHost::new(p.clone());
+    assert_eq!(
+        state(&h, FAELLE),
+        EntryState::Incompatible { api: "0.4".into() }
+    );
     h.start_all(&BTreeMap::new());
-    warten(&mut h, FAELLE);
-    let EntryState::Failed(reason) = state(&h, FAELLE) else {
-        panic!("Ausfall erwartet: {:?}", state(&h, FAELLE));
-    };
+    let mut events = h.poll();
+    h.set_enabled(FAELLE, true);
+    h.restart(FAELLE);
+    events.extend(h.poll());
+    assert_eq!(ausfaelle(&events), 0, "{events:?}");
+    assert_eq!(
+        state(&h, FAELLE),
+        EntryState::Incompatible { api: "0.4".into() }
+    );
+    assert!(h.commands().is_empty());
+    // Nach dem Durchsuchen bleibt es dabei.
+    h.rescan(&BTreeMap::new());
+    assert_eq!(
+        state(&h, FAELLE),
+        EntryState::Incompatible { api: "0.4".into() }
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn install_rejects_old_api_package() {
+    let p = orte("api-alt-install", &[]);
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/test-faelle.pcplugin");
+    let mut pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    pkg.manifest.api = "0.4".into();
+    let err = places::install(&p, &pkg, None).unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("0.4") && text.contains("0.5"), "{text}");
     assert!(
-        reason.contains("0.1") && reason.contains("0.2, 0.3"),
-        "{reason}"
+        !p.user.exists() || std::fs::read_dir(&p.user).unwrap().next().is_none(),
+        "nichts im Plug-in-Ordner"
     );
     aufraeumen(&p);
 }

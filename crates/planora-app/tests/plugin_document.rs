@@ -18,7 +18,7 @@ use planora_feature::{PluginSection, SectionData};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
 use planora_plugin_host::runtime::Section;
-use planora_plugin_host::{EntryState, HostServices};
+use planora_plugin_host::{DocState, EntryState, HostServices};
 use planora_project::config::Config;
 use planora_project::docstore::{DocStore, LockMode};
 use planora_project::library::{Library, NodePath};
@@ -286,12 +286,12 @@ fn commit_after_tab_switch_fails() {
     let mut services = ws.plugins.document.services();
     ws.activate(0);
     services
-        .document_begin(FAELLE, "schritt", "Schritt")
+        .document_begin(FAELLE, "schritt", "Schritt", false)
         .unwrap();
     // Eine zweite Transaktion desselben Plug-ins: Fehler statt Überschreiben.
     assert!(
         services
-            .document_begin(FAELLE, "schritt", "Schritt")
+            .document_begin(FAELLE, "schritt", "Schritt", false)
             .is_err()
     );
     let neu = Section {
@@ -309,7 +309,7 @@ fn commit_after_tab_switch_fails() {
     assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"eins".to_vec())));
     // Ein geschlossener Tab: ebenso.
     services
-        .document_begin(FAELLE, "schritt", "Schritt")
+        .document_begin(FAELLE, "schritt", "Schritt", false)
         .unwrap();
     services.document_set(FAELLE, neu).unwrap();
     ws.close_tab(0);
@@ -452,7 +452,7 @@ fn newer_schema_read_only() {
     assert_eq!(ws.active_tab().history().undo_len(), 0);
     let mut services = ws.plugins.document.services();
     services
-        .document_begin(FAELLE, "schritt", "Schritt")
+        .document_begin(FAELLE, "schritt", "Schritt", false)
         .unwrap();
     let e = services
         .document_set(
@@ -525,7 +525,7 @@ fn oeffnen_ohne_plugin(ws: &mut Workspace, doc: &NodePath) {
     plugin_document::publish(ws);
     assert_eq!(services.document_get(FAELLE), None);
     services
-        .document_begin(FAELLE, "schritt", "Schritt")
+        .document_begin(FAELLE, "schritt", "Schritt", false)
         .unwrap();
     let e = services
         .document_set(
@@ -865,4 +865,447 @@ fn orte_von(root: &Path) -> Places {
         user: root.join("benutzer"),
         cache: root.join("cache"),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plug-ins Etappe 5, Task 7: Schritt-Text mit Werten und langer Schritt (Lü40).
+
+/// Die Zahl der Rückgängig-Schritte im aktiven Tab.
+fn schritte(ws: &Workspace) -> usize {
+    ws.active_tab().history().undo_len()
+}
+
+/// Der Abschnitt, wie ihn das Plug-in über `document.get` sieht (mit offenen Änderungen).
+fn plugin_sicht(ws: &mut Workspace) -> Option<Vec<u8>> {
+    plugin_document::publish(ws);
+    ws.plugins
+        .document
+        .services()
+        .document_get(FAELLE)
+        .map(|s| s.bytes)
+}
+
+/// Strg+Z bzw. Strg+Y wie über Taste, Menü oder Verlaufsknopf.
+fn verlauf(ws: &mut Workspace, undo: bool) {
+    let a = if undo {
+        planora_app::keymap::Action::Undo
+    } else {
+        planora_app::keymap::Action::Redo
+    };
+    planora_app::commands::run_action(ws, a);
+}
+
+fn abbruch_gemeldet(ws: &mut Workspace, ctx: &egui::Context) {
+    let seen = meldungen(ws, ctx);
+    assert!(
+        seen.iter().any(|m| m.contains("dokument abbruch")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn label_has_arguments() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("schritt-text", None);
+    plugin_document::run_command(&mut ws, FAELLE, "schritt-wert");
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Rechteck 3 verschieben")
+    );
+}
+
+#[test]
+fn long_step_spans_calls_and_is_one_undo_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang", None);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    // Zwischen den Aufrufen: das Dokument ist unverändert, das Plug-in sieht seinen Stand.
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(schritte(&ws), 0);
+    assert_eq!(plugin_sicht(&mut ws), Some(b"a".to_vec()));
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-b");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(schritte(&ws), 1, "genau ein Schritt");
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Rechteck 1 verschieben")
+    );
+    // Danach ist kein Schritt mehr offen: `lang-setzen-a` scheitert, nichts ändert sich.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(schritte(&ws), 1);
+    // `rollback` verwirft einen langen Schritt ohne Spur.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-weg");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(plugin_sicht(&mut ws), Some(b"b".to_vec()));
+    assert_eq!(schritte(&ws), 1);
+}
+
+#[test]
+fn undo_cancels_long_step_without_trace() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-rueck", None);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    assert_eq!(schritte(&ws), 1);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert_eq!(plugin_sicht(&mut ws), Some(b"a".to_vec()));
+    // Strg+Z bricht den offenen Schritt ab und nimmt zusätzlich nichts zurück (wie Fusion).
+    verlauf(&mut ws, true);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    assert_eq!(plugin_sicht(&mut ws), Some(b"b".to_vec()));
+    assert_eq!(
+        schritte(&ws),
+        1,
+        "nichts zurückgenommen, kein neuer Schritt"
+    );
+    assert_eq!(ws.active_tab().history().redo_len(), 0);
+    abbruch_gemeldet(&mut ws, &ctx);
+    // Das Plug-in hat keinen Schritt mehr offen: `lang-ende` ändert nichts.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    // Ohne offenen Schritt nimmt Strg+Z wieder zurück.
+    verlauf(&mut ws, true);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    meldungen(&mut ws, &ctx);
+    // Wiederholen bricht ebenso nur ab.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    verlauf(&mut ws, false);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(ws.active_tab().history().redo_len(), 1);
+    abbruch_gemeldet(&mut ws, &ctx);
+}
+
+#[test]
+fn tab_switch_and_sketch_cancel_long_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-tab", None);
+    meldungen(&mut ws, &ctx);
+    // Tab-Wechsel.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    ws.new_tab();
+    ws.activate(1);
+    abbruch_gemeldet(&mut ws, &ctx);
+    ws.activate(0);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(schritte(&ws), 0);
+    // Tab schließen.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    ws.close_tab(0);
+    abbruch_gemeldet(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(schritte(&ws), 0);
+    // Skizze öffnen.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    let s = &mut ws.active_tab_mut().state;
+    let id = s
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_app::state::StandardPlane::XY,
+        ))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    abbruch_gemeldet(&mut ws, &ctx);
+    ws.active_tab_mut().state.close_sketch();
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_ne!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Rechteck 1 verschieben")
+    );
+}
+
+#[test]
+fn begin_while_long_open_fails() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-doppelt", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    let seen = meldungen(&mut ws, &ctx);
+    assert!(
+        seen.iter().any(|m| m.contains("transaction-open")),
+        "{seen:?}"
+    );
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    let seen = meldungen(&mut ws, &ctx);
+    assert!(
+        seen.iter().any(|m| m.contains("transaction-open")),
+        "{seen:?}"
+    );
+    assert_eq!(schritte(&ws), 0);
+    // Der lange Schritt ist noch offen und geht zu Ende.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"a".to_vec())));
+    assert_eq!(schritte(&ws), 1);
+}
+
+#[test]
+fn save_with_open_long_step_saves_committed_state() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-speichern", None);
+    let mut st = ProjectsUi::default();
+    let p = create_project(&mut ws, &mut st, "P").unwrap();
+    let doc = ws.save_as(&p, "Teil", "").unwrap();
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    ws.save_active("mit offenem Schritt", None).unwrap();
+    meldungen(&mut ws, &ctx);
+    let dir = ws.library.as_ref().unwrap().document_dir(&doc).unwrap();
+    let (info, _) = planora_project::docstore::peek(&dir).unwrap();
+    let newest = info.versions.iter().map(|v| v.number).max().unwrap();
+    let snap = planora_project::docstore::read_version(&dir, newest).unwrap();
+    match &snap.plugin_sections.get(FAELLE).unwrap().data {
+        SectionData::Loaded { bytes, .. } => assert_eq!(bytes.to_vec(), b"b".to_vec()),
+        SectionData::Damaged { .. } => panic!("beschädigt"),
+    }
+    // Der Schritt bleibt offen und geht danach zu Ende.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"a".to_vec())));
+}
+
+#[test]
+fn plugin_failure_drops_long_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-ausfall", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert_eq!(plugin_sicht(&mut ws), Some(b"a".to_vec()));
+    plugin_document::run_command(&mut ws, FAELLE, "panik");
+    assert_ne!(state(&ws), EntryState::Running);
+    // Der Schritt ist im Programm verworfen: kein offener Stand, kein Schritt.
+    assert_eq!(plugin_sicht(&mut ws), None);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    assert_eq!(schritte(&ws), 0);
+    let mut services = ws.plugins.document.services();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt", false)
+        .unwrap();
+    services.document_rollback(FAELLE);
+    // Neu gestartet hat die neue Instanz keinen offenen Schritt.
+    ws.plugins.host.restart(FAELLE);
+    warten(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-ende");
+    meldungen(&mut ws, &ctx);
+    assert_eq!(schritte(&ws), 0);
+    // Abschalten mit offenem Schritt verwirft ihn ebenso.
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert_eq!(plugin_sicht(&mut ws), Some(b"a".to_vec()));
+    ws.plugins.host.set_enabled(FAELLE, false);
+    assert_eq!(plugin_sicht(&mut ws), None);
+    assert_eq!(schritte(&ws), 0);
+}
+
+/// Kennung und Stand des aktiven Tabs für `FAELLE`, wie das Plug-in sie sieht.
+fn stand(ws: &mut Workspace) -> Option<DocState> {
+    ws.plugins.document.services().document_state(FAELLE)
+}
+
+#[test]
+fn state_counts_section_and_model() {
+    use planora_math::DVec3;
+    let (mut ws, ctx, _root) = arbeitsbereich("stand", None);
+    let doc = ws.active_tab().id;
+    let base = stand(&mut ws).unwrap();
+    assert_eq!(base.doc, doc);
+    // Commit des Plug-ins: Abschnitt und Dokument +1; im selben Aufruf (vor dem Schritt im
+    // Arbeitsbereich) schon sichtbar.
+    let mut services = ws.plugins.document.services();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt", false)
+        .unwrap();
+    services
+        .document_set(
+            FAELLE,
+            Section {
+                schema: 1,
+                bytes: b"a".to_vec(),
+            },
+        )
+        .unwrap();
+    services.document_commit(FAELLE).unwrap();
+    let s1 = services.document_state(FAELLE).unwrap();
+    assert_eq!((s1.section, s1.model), (base.section + 1, base.model + 1));
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(stand(&mut ws), Some(s1), "der Tab zählt gleich");
+    // Ein Commit ohne Änderung zählt nicht.
+    plugin_document::run_command(&mut ws, FAELLE, "leer-commit");
+    assert_eq!(stand(&mut ws), Some(s1));
+    // Körper anlegen: nur das Dokument zählt.
+    ws.active_tab_mut()
+        .state
+        .create_box(DVec3::splat(10.0))
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    plugin_document::publish(&mut ws);
+    let s2 = stand(&mut ws).unwrap();
+    assert_eq!((s2.section, s2.model), (s1.section, s1.model + 1));
+    // Rückgängig des Körpers: nur das Dokument; Rückgängig des Commits: auch der Abschnitt.
+    ws.active_tab_mut().undo().unwrap();
+    plugin_document::publish(&mut ws);
+    let s3 = stand(&mut ws).unwrap();
+    assert_eq!((s3.section, s3.model), (s2.section, s2.model + 1));
+    ws.active_tab_mut().undo().unwrap();
+    plugin_document::publish(&mut ws);
+    let s4 = stand(&mut ws).unwrap();
+    assert_eq!((s4.section, s4.model), (s3.section + 1, s3.model + 1));
+    ws.active_tab_mut().redo().unwrap();
+    plugin_document::publish(&mut ws);
+    let s5 = stand(&mut ws).unwrap();
+    assert_eq!((s5.section, s5.model), (s4.section + 1, s4.model + 1));
+    // Das Plug-in meldet denselben Stand.
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "stand");
+    let seen = meldungen(&mut ws, &ctx);
+    let want = format!("stand {} {} {}", s5.doc, s5.section, s5.model);
+    assert!(seen.iter().any(|m| m.contains(&want)), "{want}: {seen:?}");
+}
+
+#[test]
+fn state_differs_per_tab_and_survives_switch() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("stand-tabs", None);
+    zwei_tabs(&mut ws);
+    ws.activate(0);
+    let a = stand(&mut ws).unwrap();
+    ws.activate(1);
+    let b = stand(&mut ws).unwrap();
+    assert_ne!(a.doc, b.doc);
+    assert_eq!(a.doc, ws.tabs[0].id);
+    assert_eq!(b.doc, ws.tabs[1].id);
+    // Hin und zurück ändert nichts.
+    ws.activate(0);
+    assert_eq!(stand(&mut ws), Some(a));
+    ws.activate(1);
+    assert_eq!(stand(&mut ws), Some(b));
+}
+
+#[test]
+fn no_document_no_state() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("stand-leer", None);
+    // Ohne bereitgelegten Tab (noch kein `publish`) gibt es keinen Stand.
+    let mut services = planora_app::plugin_document::PluginDocument::default().services();
+    assert_eq!(services.document_state(FAELLE), None);
+    let _ = &mut ws;
+}
+
+#[test]
+fn state_moves_for_changes_that_are_not_yet_a_step() {
+    use planora_math::DVec3;
+    let (mut ws, _ctx, _root) = arbeitsbereich("stand-geste", None);
+    plugin_document::publish(&mut ws);
+    let a = stand(&mut ws).unwrap();
+    // Eine Änderung ohne Schritt (Geste läuft): Plug-ins sehen sie schon, der Stand muss sich
+    // bewegen.
+    ws.active_tab_mut()
+        .state
+        .create_box(DVec3::splat(10.0))
+        .unwrap();
+    plugin_document::publish(&mut ws);
+    let b = stand(&mut ws).unwrap();
+    assert!(b.model > a.model, "{a:?} -> {b:?}");
+    // Entsteht danach der Schritt, läuft der Zähler nie rückwärts.
+    ws.active_tab_mut().observe_history(false);
+    plugin_document::publish(&mut ws);
+    let c = stand(&mut ws).unwrap();
+    assert!(c.model >= b.model);
+}
+
+/// Wie [`warten`], sammelt aber die Meldungen jedes Bildes (der Statuszeile des aktiven Tabs).
+fn warten_mit_meldungen(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
+    let start = Instant::now();
+    let mut seen = Vec::new();
+    loop {
+        ws.active_tab_mut().state.message = None;
+        bild(ws, ctx);
+        seen.extend(ws.active_tab().state.message.clone());
+        let busy = ws
+            .plugins
+            .host
+            .entries()
+            .iter()
+            .any(|e| e.state == EntryState::Loading);
+        if !busy {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    seen.extend(meldungen(ws, ctx));
+    seen
+}
+
+fn recovered_zahl(seen: &[String]) -> usize {
+    seen.iter()
+        .filter(|m| m.contains("dokument recovered"))
+        .count()
+}
+
+#[test]
+fn restart_after_failure_sends_recovered() {
+    let (mut ws, ctx, _root) = arbeitsbereich("recovered", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "panik");
+    assert!(matches!(state(&ws), EntryState::Failed(_)));
+    ws.plugins.restart(FAELLE);
+    let seen = warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    assert_eq!(recovered_zahl(&seen), 1, "{seen:?}");
+    // Genau einmal: weitere Bilder liefern nichts nach.
+    assert_eq!(recovered_zahl(&meldungen(&mut ws, &ctx)), 0);
+}
+
+#[test]
+fn plain_enable_sends_no_recovered() {
+    let (mut ws, ctx, _root) = arbeitsbereich("recovered-ein", None);
+    meldungen(&mut ws, &ctx);
+    // Abschalten und Einschalten.
+    ws.plugins.set_enabled(FAELLE, false);
+    ws.plugins.set_enabled(FAELLE, true);
+    let seen = warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    assert_eq!(recovered_zahl(&seen), 0, "{seen:?}");
+    // „Neu starten“ eines laufenden (nicht ausgefallenen) Plug-ins.
+    ws.plugins.restart(FAELLE);
+    let seen = warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    assert_eq!(recovered_zahl(&seen), 0, "{seen:?}");
+}
+
+#[test]
+fn no_document_no_recovered() {
+    let (mut ws, ctx, _root) = arbeitsbereich("recovered-leer", None);
+    plugin_document::run_command(&mut ws, FAELLE, "panik");
+    ws.plugins.restart(FAELLE);
+    // Die neue Instanz läuft, aber das Programm hat noch kein Bild gezeichnet; ohne Tab
+    // verfällt der Merker.
+    let start = Instant::now();
+    while state(&ws) != EntryState::Running {
+        let _ = ws.plugins.host.poll();
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let tabs = std::mem::take(&mut ws.tabs);
+    plugin_document::deliver_recovered(&mut ws);
+    ws.tabs = tabs;
+    let seen = warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(recovered_zahl(&seen), 0, "{seen:?}");
 }

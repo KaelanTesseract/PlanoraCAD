@@ -171,6 +171,18 @@ pub struct DocTab {
     /// Plug-ins, deren Abschnitt beim Öffnen ein älteres Schema hatte, während sie nicht liefen:
     /// Umstellung ausstehend ([`crate::plugin_document::sync`] holt sie nach).
     pub(crate) plugin_pending: BTreeSet<String>,
+    /// Zählt jede Änderung am Dokument dieses Tabs in dieser Sitzung (Eintrag in den Verlauf,
+    /// Rückgängig, Wiederholen, Neusetzen und Ersetzen des Stands) für `document.state`. Ein
+    /// Wechsel des Tabs ändert nichts.
+    pub model_rev: u64,
+    /// Zählt je Plug-in die Änderungen an dessen Abschnitt (nur wenn er sich dabei wirklich
+    /// ändert, auch bei eigenen Commits) für `document.state`.
+    pub section_revs: std::collections::HashMap<String, u64>,
+    /// Änderungszähler des Dokuments beim letzten Zählen von `model_rev` (siehe
+    /// [`DocTab::sync_rev`]).
+    counted_edits: u64,
+    /// Die Abschnitte beim letzten Zählen von `section_revs`.
+    counted_sections: PluginSections,
 }
 
 impl DocTab {
@@ -214,7 +226,63 @@ impl DocTab {
             plugin_undone: BTreeSet::new(),
             history_jumped: false,
             plugin_pending: BTreeSet::new(),
+            model_rev: 0,
+            section_revs: std::collections::HashMap::new(),
+            counted_edits: edits,
+            counted_sections: PluginSections::new(),
         }
+    }
+
+    /// Zählt Änderungen, die noch kein Schritt sind (Geste, offenes Eingabefeld): Die Plug-ins
+    /// sehen sie schon, also muss `document.state` sie auch zeigen. Läuft vor jedem Bereitlegen des
+    /// Tabs. Ein Zähler mehr als nötig schadet nie, ein fehlender schon.
+    pub(crate) fn sync_rev(&mut self) {
+        let edits = self.state.document.edit_count();
+        let sections = self.state.document.plugin_sections();
+        let changed: Vec<String> = self
+            .counted_sections
+            .keys()
+            .chain(sections.keys())
+            .filter(|id| self.counted_sections.get(*id) != sections.get(*id))
+            .cloned()
+            .collect();
+        if edits == self.counted_edits && changed.is_empty() {
+            return;
+        }
+        self.model_rev += 1;
+        for id in changed {
+            *self.section_revs.entry(id).or_insert(0) += 1;
+        }
+        self.counted_edits = edits;
+        self.counted_sections = self.state.document.plugin_sections().clone();
+    }
+
+    /// Ein übernommenes `commit` ist im Tab gescheitert oder blieb ohne Änderung, der Dienst hat
+    /// es aber schon gezählt: Der Tab zählt nach, damit die Zähler nie rückwärts laufen.
+    pub(crate) fn count_lost_commit(&mut self, plugin: &str) {
+        self.model_rev += 1;
+        *self.section_revs.entry(plugin.to_string()).or_insert(0) += 1;
+    }
+
+    /// Zählt eine Änderung des Dokuments: `model_rev` immer, `section_revs` für jedes Plug-in, dessen
+    /// Abschnitt jetzt anders ist als in `before`. Liefert diese Plug-ins. Die einzige Stelle, an
+    /// der die Zähler wachsen; aufgerufen nach jedem Eintrag in den Verlauf, nach Rückgängig und
+    /// Wiederholen und nach dem Ersetzen des Stands.
+    fn count_change(&mut self, before: &PluginSections) -> Vec<String> {
+        self.model_rev += 1;
+        let now = self.state.document.plugin_sections();
+        let changed: Vec<String> = before
+            .keys()
+            .chain(now.keys())
+            .filter(|id| before.get(*id) != now.get(*id))
+            .cloned()
+            .collect();
+        for id in &changed {
+            *self.section_revs.entry(id.clone()).or_insert(0) += 1;
+        }
+        self.counted_edits = self.state.document.edit_count();
+        self.counted_sections = self.state.document.plugin_sections().clone();
+        changed
     }
 
     /// Gibt dem Tab die Schriftliste und setzt, wenn fällig, seine Texte neu (Spec G4). Am Ende
@@ -267,6 +335,8 @@ impl DocTab {
         let snapshot = self.state.snapshot();
         let bytes = snapshot_bytes(&snapshot);
         self.history.replace_current(snapshot, bytes);
+        // Die Texte sind neu gesetzt: eine Änderung des Dokuments, nicht der Abschnitte.
+        self.model_rev += 1;
         crate::diag::info("Texts reshaped with the fonts of this computer");
         true
     }
@@ -393,7 +463,9 @@ impl DocTab {
         let label = name(self);
         crate::diag::step(&crate::diag::in_english(|| name(self)));
         let bytes = step_bytes(self.history.current(), &after);
+        let before = self.history.current().plugin_sections.clone();
         self.history.record(after, bytes, label);
+        self.count_change(&before);
     }
 
     /// Warum ein Plug-in das Dokument dieses Tabs gerade nicht ändern darf (`None`: es darf):
@@ -438,7 +510,9 @@ impl DocTab {
         }
         crate::diag::step(&label);
         let bytes = step_bytes(self.history.current(), &after);
+        let before = self.history.current().plugin_sections.clone();
         self.history.record(after, bytes, label);
+        self.count_change(&before);
         Ok(())
     }
 
@@ -488,6 +562,7 @@ impl DocTab {
         self.tracker.reset(self.state.document.edit_count());
         self.state.undo_label_hint = None;
         let after = self.state.snapshot();
+        let before = self.history.current().plugin_sections.clone();
         if base {
             let bytes = snapshot_bytes(&after);
             self.history.replace_current(after, bytes);
@@ -499,18 +574,14 @@ impl DocTab {
             let bytes = step_bytes(self.history.current(), &after);
             self.history.record(after, bytes, label);
         }
+        self.count_change(&before);
         Ok(())
     }
 
     /// Merkt die Plug-ins, deren Abschnitt sich zwischen `before` und dem jetzigen Stand
     /// unterscheidet (nach Rückgängig oder Wiederholen).
     fn note_plugin_changes(&mut self, before: &PluginSections) {
-        let now = self.state.document.plugin_sections();
-        let ids = before.keys().chain(now.keys());
-        let changed: Vec<String> = ids
-            .filter(|id| before.get(*id) != now.get(*id))
-            .cloned()
-            .collect();
+        let changed = self.count_change(before);
         self.plugin_undone.extend(changed);
     }
 
@@ -554,7 +625,7 @@ impl DocTab {
 
     /// Ist eine Skizze offen? Dann wirken Rückgängig und Wiederholen nur auf ihren Verlauf
     /// (R10), der Dokumentverlauf ruht.
-    fn in_sketch(&self) -> bool {
+    pub(crate) fn in_sketch(&self) -> bool {
         self.state.sketch_session.is_some()
     }
 
@@ -892,9 +963,11 @@ impl DocTab {
     pub fn replace_state(&mut self, state: AppState) {
         // Die gemerkten Werte des Werkzeugs „Text“ gehören zum Programmlauf, nicht zum Stand.
         let memory = self.state.text_memory_share().clone();
+        let before = self.state.document.plugin_sections().clone();
         self.state = state;
         self.state.share_text_memory(&memory);
         (self.history, self.tracker) = fresh_history(&self.state);
+        self.count_change(&before);
         self.reshape_due = true;
         self.close_dialogs();
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
@@ -1628,6 +1701,8 @@ impl Workspace {
             Ok(mut state) => {
                 state.dark = self.tabs[i].state.dark;
                 state.rebuild_scene();
+                // Neu geladen: ein offener langer Schritt gehört zum alten Stand.
+                crate::plugin_document::cancel_long_steps(self, Some(tab));
                 let t = &mut self.tabs[i];
                 t.replace_state(state);
                 t.based_on = a.based_on.or(t.based_on);
@@ -1792,8 +1867,11 @@ impl Workspace {
             &mut snapshot,
             &mut notes,
         );
-        let tab = &mut self.tabs[target];
         let mut state = AppState::from_snapshot(snapshot)?;
+        // Neu geladen: ein offener langer Schritt gehört zum alten Stand.
+        let id = self.tabs[target].id;
+        crate::plugin_document::cancel_long_steps(self, Some(id));
+        let tab = &mut self.tabs[target];
         state.dark = tab.state.dark;
         state.rebuild_scene();
         tab.replace_state(state);

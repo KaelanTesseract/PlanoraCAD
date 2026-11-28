@@ -7,17 +7,21 @@
 //! Aufruf des Plug-ins wartet und keiner ruft in das Plug-in zurück: Ergebnisse (Rechte, Netz)
 //! gehen erst beim nächsten `poll` als `on-result` an das Plug-in.
 //!
-//! Ausnahme (Vertrag 0.2): Dokument, gewählte Dateien, Ordner und Modell fragt das Plug-in
+//! Ausnahme: Dokument, gewählte Dateien, Ordner und Modell fragt das Plug-in
 //! synchron über die [`HostServices`] des Programms ab, aber nur während eines Aufrufs vom
 //! Oberflächen-Thread aus (nicht in `init`). Die Dienste gehören dem `PluginHost`
 //! ([`PluginHost::set_services`], geteilt als `Arc<Mutex<Box<dyn HostServices>>>`) und werden der
 //! Instanz nur für die Dauer eines Aufrufs gereicht.
+//!
+//! Zweite Ausnahme (Vertrag 0.5): Hintergrund-Aufgaben laufen in eigenen Instanzen und Fäden
+//! ([`jobs`]); ihr Fortschritt und Ende kommen über [`PluginHost::poll`] heraus, ihr Ergebnis stellt
+//! das Programm mit [`PluginHost::deliver_job`] zu.
 
 mod bindings;
 pub mod canvas;
 pub mod command_places;
-mod compat;
-mod compat_0_3;
+pub mod data;
+pub mod jobs;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
@@ -27,9 +31,11 @@ pub mod rights;
 pub mod runtime;
 pub mod services;
 pub mod settings;
+pub mod stuecke;
 pub mod texts;
 
-pub use services::HostServices;
+pub use jobs::{FinishedJob, JobFiles, JobOutcome, JobStart};
+pub use services::{DocState, HostServices};
 
 use canvas::{CanvasCall, CanvasMode, CanvasStats};
 use command_places::{CommandPlace, resolve_places};
@@ -38,10 +44,10 @@ use places::{Found, Places};
 use planora_i18n::tr;
 use rights::{Answer, Grant, Pending, Requests, Rights, Source, check_net_url};
 use runtime::{
-    CallKind, CanvasEvent, ClipTarget, Command, CommandContext, Dialog, DialogEvent, DocumentEvent,
-    Engine, FieldKind, FieldValue, FileFilter, FileMode, HostCalls, HostInfo, Instance, Level,
-    PluginError, Profile, Registration, RequestResult, Section, SketchInfo, StatusText, TreeEvent,
-    TreeNode, Workspace,
+    Area, CallKind, CanvasEvent, ClipTarget, Command, CommandContext, Dialog, DialogEvent,
+    DocumentEvent, Engine, FieldKind, FieldValue, FileFilter, FileMode, HostCalls, HostInfo,
+    Instance, Level, PluginError, Profile, Registration, RequestResult, Section, SketchInfo,
+    StatusText, TreeEvent, TreeNode, Workspace,
 };
 use services::{check_rel_path, check_size, check_tree, clip_tooltips, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +78,18 @@ pub(crate) const MAX_DIALOG_STRING: usize = 1 << 10;
 pub(crate) const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
 pub(crate) const MAX_COMMAND_STRING: usize = 256;
+/// Fehlertext von `document.begin`/`begin-long`, wenn schon ein Schritt offen ist (feste Kennung).
+pub const TRANSACTION_OPEN: &str = "transaction-open";
+
+/// Die offene Transaktion einer Instanz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Transaction {
+    /// Hat `set`/`remove` schon etwas geändert?
+    changed: bool,
+    /// Ein langer Schritt (`begin-long`): bleibt über das Ende des Aufrufs offen.
+    long: bool,
+}
+
 /// Höchstzahl der Einträge eines Kontextmenüs der Zeichenfläche (Vertrag 0.4, `context-menu`).
 pub const MAX_MENU_ITEMS: usize = 64;
 /// Höchste Tiefe eines Kontextmenüs: Ebenen `0..MAX_MENU_DEPTH` (Menü, Untermenü, Untermenü).
@@ -162,6 +180,8 @@ fn event_size(e: &HostEvent) -> usize {
                     .map_or(0, |(label, command)| label.len() + command.len())
         }
         HostEvent::Progress { key, label, .. } => key.len() + label.len(),
+        HostEvent::JobProgress { label, .. } => label.len(),
+        HostEvent::JobEnded { .. } => 0,
         HostEvent::ProgressDone { key, .. } => key.len(),
         HostEvent::ClipboardWrite { text, .. } => text.len(),
         HostEvent::CloseDialog { id, .. } => id.len(),
@@ -577,6 +597,9 @@ pub enum EntryState {
     Failed(String),
     /// Zu oft ausgefallen: bleibt bis zum Programmneustart aus.
     Stopped,
+    /// Das Manifest nennt eine Fassung der Schnittstelle (`api`), die dieses Programm nicht lädt.
+    /// Wird nie übersetzt oder gestartet, bleibt aber in der Liste (mit Meldung statt Einstellungen).
+    Incompatible { api: String },
 }
 
 /// Ein Plug-in mit allen Fundorten seiner Kennung.
@@ -700,6 +723,17 @@ pub enum HostEvent {
         filters: Vec<FileFilter>,
         suggested: String,
     },
+    /// Der Balken eines Jobs (Vertrag 0.5) zeigen oder erneuern: beim Start (`queued`: er wartet
+    /// noch auf einen Platz), wenn er zu laufen beginnt und bei `job-ctx.progress`.
+    JobProgress {
+        plugin: String,
+        id: u64,
+        label: String,
+        fraction: Option<f32>,
+        queued: bool,
+    },
+    /// Der Job ist zu Ende (auch hart beendet mit dem Plug-in): sein Balken verschwindet.
+    JobEnded { plugin: String, id: u64 },
     /// Das Plug-in ist ausgefallen (je Ausfall genau einmal).
     Failed { plugin: String, reason: String },
     /// Etwas Gespeichertes hat sich geändert: [`PluginHost::plugin_states`] neu speichern.
@@ -735,8 +769,8 @@ struct Mailbox {
     services: Option<Services>,
     /// Rechte, die die Dienste umsetzen (`fs-folder`, `model-read`; vor jedem Aufruf erneuert).
     offered: BTreeSet<Right>,
-    /// Die offene Transaktion: `Some(geändert)`; höchstens eine je Instanz.
-    transaction: Option<bool>,
+    /// Die offene Transaktion; höchstens eine je Instanz.
+    transaction: Option<Transaction>,
     /// Der offene Datei-Dialog (Kennung der Anfrage); höchstens einer je Instanz.
     file_open: Option<u64>,
     /// Griffe aus dem Datei-Dialog, die dieser Instanz gehören, in der Reihenfolge der Vergabe
@@ -758,6 +792,14 @@ struct Mailbox {
     workspaces: BTreeSet<String>,
     /// Die Einstellungen des Plug-ins (für `settings.get`; nach „OK“ im Dialog erneuert).
     settings: BTreeMap<String, String>,
+    /// Der eigene Datenordner dieser Instanz (Vertrag 0.5; im Start-Thread vor `init` gesetzt,
+    /// am Ende der Instanz mit [`data::Datenordner::abort_all`] abgeräumt).
+    data: Option<Arc<data::Datenordner>>,
+    /// Die Hintergrund-Aufgaben dieser Instanz (Vertrag 0.5; im Start-Thread vor `init` gesetzt,
+    /// am Ende der Instanz mit [`jobs::Jobs::kill_all`] beendet).
+    jobs: Option<Arc<jobs::Jobs>>,
+    /// Der laufende Aufruf ist ein schreibender vom Oberflächen-Thread (nur dann `job.start`).
+    writable_call: bool,
 }
 
 /// Darf ein Aufruf das Dokument und Dateien ändern?
@@ -819,6 +861,9 @@ impl Mailbox {
             revoked: BTreeSet::new(),
             workspaces: BTreeSet::new(),
             settings: BTreeMap::new(),
+            data: None,
+            jobs: None,
+            writable_call: false,
         }
     }
 
@@ -1206,10 +1251,27 @@ impl HostCalls for Recorder {
             .flatten()
     }
 
-    fn document_begin(&mut self, label_key: &str, text: Option<String>) -> Result<(), String> {
+    fn document_state(&mut self) -> Option<runtime::DocState> {
+        // Lesend: auch in lesenden Aufrufen erlaubt.
+        self.with_services(|plugin, s| Ok(s.document_state(plugin)))
+            .ok()
+            .flatten()
+            .map(|d| runtime::DocState {
+                doc: d.doc,
+                section: d.section,
+                model: d.model,
+            })
+    }
+
+    fn document_begin(
+        &mut self,
+        label_key: &str,
+        text: Option<String>,
+        long: bool,
+    ) -> Result<(), String> {
         self.writable()?;
         if lock(&self.0).transaction.is_some() {
-            return Err(tr!("plugin-transaction-open"));
+            return Err(TRANSACTION_OPEN.to_string());
         }
         if label_key.len() > MAX_COMMAND_STRING {
             return Err(tr!(
@@ -1225,8 +1287,11 @@ impl HostCalls for Recorder {
                 None => format!("{name}: {label_key}"),
             }
         };
-        self.with_services(|plugin, s| s.document_begin(plugin, label_key, &label))?;
-        lock(&self.0).transaction = Some(false);
+        self.with_services(|plugin, s| s.document_begin(plugin, label_key, &label, long))?;
+        lock(&self.0).transaction = Some(Transaction {
+            changed: false,
+            long,
+        });
         Ok(())
     }
 
@@ -1235,7 +1300,7 @@ impl HostCalls for Recorder {
         self.in_transaction()?;
         check_size(section.bytes.len())?;
         self.with_services(|plugin, s| s.document_set(plugin, section))?;
-        lock(&self.0).transaction = Some(true);
+        self.mark_changed();
         Ok(())
     }
 
@@ -1243,7 +1308,7 @@ impl HostCalls for Recorder {
         self.writable()?;
         self.in_transaction()?;
         self.with_services(|plugin, s| s.document_remove(plugin))?;
-        lock(&self.0).transaction = Some(true);
+        self.mark_changed();
         Ok(())
     }
 
@@ -1251,7 +1316,7 @@ impl HostCalls for Recorder {
         self.writable()?;
         self.in_transaction()?;
         // Die Transaktion endet in jedem Fall; ein gescheitertes `commit` hat nichts geändert.
-        let changed = lock(&self.0).transaction.take() == Some(true);
+        let changed = lock(&self.0).transaction.take().is_some_and(|t| t.changed);
         self.with_services(|plugin, s| {
             if changed {
                 s.document_commit(plugin)
@@ -1286,6 +1351,42 @@ impl HostCalls for Recorder {
         self.with_services(|plugin, s| s.files_write(plugin, handle, bytes))
     }
 
+    fn files_size(&mut self, handle: u64) -> Result<u64, String> {
+        self.own_handle(handle)?;
+        self.with_services(|plugin, s| s.files_size(plugin, handle))
+    }
+
+    fn files_read_at(&mut self, handle: u64, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        self.own_handle(handle)?;
+        check_size(len as usize)?;
+        let bytes = self.with_services(|plugin, s| s.files_read_at(plugin, handle, offset, len))?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn files_append(&mut self, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
+        self.own_handle(handle)?;
+        check_size(bytes.len())?;
+        self.with_chunk_services(|plugin, s| s.files_append(plugin, handle, bytes))
+    }
+
+    fn files_finish(&mut self, handle: u64) -> Result<(), String> {
+        self.writable()?;
+        self.own_handle(handle)?;
+        self.with_chunk_services(|plugin, s| s.files_finish(plugin, handle))
+    }
+
+    fn files_abort(&mut self, handle: u64) {
+        // Verwerfen ist auch in Lese-Aufrufen erlaubt (es ändert kein Ziel).
+        if self.own_handle(handle).is_ok() {
+            let _ = self.with_chunk_services(|plugin, s| {
+                s.files_abort(plugin, handle);
+                Ok(())
+            });
+        }
+    }
+
     fn folder_list(&mut self, rel: &str) -> Result<Vec<String>, String> {
         check_rel_path(rel)?;
         lock(&self.0).require(Right::FsFolder)?;
@@ -1309,13 +1410,184 @@ impl HostCalls for Recorder {
 
     fn folder_write(&mut self, rel: &str, bytes: &[u8]) -> Result<(), String> {
         self.writable()?;
-        check_rel_path(rel)?;
-        if rel.is_empty() {
-            return Err(tr!("plugin-folder-bad-path", path = rel));
-        }
+        check_file_path(rel)?;
         lock(&self.0).require(Right::FsFolder)?;
         check_size(bytes.len())?;
         self.with_services(|plugin, s| s.folder_write(plugin, rel, bytes))
+    }
+
+    fn folder_size(&mut self, rel: &str) -> Result<u64, String> {
+        check_rel_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        self.with_services(|plugin, s| s.folder_size(plugin, rel))
+    }
+
+    fn folder_read_at(&mut self, rel: &str, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        check_rel_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        check_size(len as usize)?;
+        let bytes = self.with_services(|plugin, s| s.folder_read_at(plugin, rel, offset, len))?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn folder_append(&mut self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        check_size(bytes.len())?;
+        self.with_chunk_services(|plugin, s| s.folder_append(plugin, rel, bytes))
+    }
+
+    fn folder_finish(&mut self, rel: &str) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        lock(&self.0).require(Right::FsFolder)?;
+        self.with_chunk_services(|plugin, s| s.folder_finish(plugin, rel))
+    }
+
+    fn folder_abort(&mut self, rel: &str) {
+        // Ohne Recht gibt es keinen Anhang; verwerfen auch in Lese-Aufrufen.
+        if check_file_path(rel).is_ok() && lock(&self.0).require(Right::FsFolder).is_ok() {
+            let _ = self.with_chunk_services(|plugin, s| {
+                s.folder_abort(plugin, rel);
+                Ok(())
+            });
+        }
+    }
+
+    // Eigener Datenordner (Vertrag 0.5): kein Recht, keine Nachfrage. Lesen auch in
+    // Lese-Aufrufen, Schreiben nur in schreibenden. Die Plattenarbeit läuft ohne Sperre des
+    // Postfachs (der Ordner wird vorher herausgenommen).
+
+    fn data_list(&mut self, a: Area, rel: &str) -> Result<Vec<String>, String> {
+        check_rel_path(rel)?;
+        let names = self.data()?.list(a, rel)?;
+        if names.len() > MAX_FOLDER_ENTRIES {
+            return Err(tr!(
+                "plugin-folder-too-many-entries",
+                max = MAX_FOLDER_ENTRIES.to_string()
+            ));
+        }
+        Ok(names)
+    }
+
+    fn data_size(&mut self, a: Area, rel: &str) -> Result<u64, String> {
+        check_file_path(rel)?;
+        self.data()?.size(a, rel)
+    }
+
+    fn data_read(&mut self, a: Area, rel: &str) -> Result<Vec<u8>, String> {
+        check_file_path(rel)?;
+        let bytes = self.data()?.read(a, rel)?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn data_read_at(
+        &mut self,
+        a: Area,
+        rel: &str,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        check_file_path(rel)?;
+        check_size(len as usize)?;
+        let bytes = self.data()?.read_at(a, rel, offset, len)?;
+        check_size(bytes.len())?;
+        Ok(bytes)
+    }
+
+    fn data_write(&mut self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        check_size(bytes.len())?;
+        self.data()?.write(a, rel, bytes)
+    }
+
+    fn data_append(&mut self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        check_size(bytes.len())?;
+        self.data()?.append(a, rel, bytes)
+    }
+
+    fn data_finish(&mut self, a: Area, rel: &str) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        self.data()?.finish(a, rel)
+    }
+
+    fn data_abort(&mut self, a: Area, rel: &str) {
+        // Verwerfen ist auch in Lese-Aufrufen erlaubt (es ändert kein Ziel).
+        if check_file_path(rel).is_ok()
+            && let Ok(d) = self.data()
+        {
+            d.abort(a, rel);
+        }
+    }
+
+    fn data_remove(&mut self, a: Area, rel: &str) -> Result<(), String> {
+        self.writable()?;
+        check_file_path(rel)?;
+        self.data()?.remove(a, rel)
+    }
+
+    fn data_usage(&mut self) -> u64 {
+        self.data().map_or(0, |d| d.usage())
+    }
+
+    // Hintergrund-Aufgaben (0.5): nur aus schreibenden Aufrufen; `watch` braucht ein Dokument.
+
+    fn job_start(
+        &mut self,
+        kind: String,
+        input: Vec<u8>,
+        label: String,
+        watch: runtime::Watch,
+        language: &str,
+    ) -> Result<runtime::JobId, String> {
+        let (jobs, schreibend) = {
+            let mb = lock(&self.0);
+            (mb.jobs.clone(), mb.writable_call)
+        };
+        if !schreibend {
+            return Err(tr!("plugin-call-read-only"));
+        }
+        let jobs = jobs.ok_or_else(unavailable)?;
+        check_size(input.len())?;
+        let started = self
+            .with_services(|plugin, s| Ok(s.document_state(plugin)))
+            .ok()
+            .flatten();
+        if watch != runtime::Watch::None && started.is_none() {
+            return Err(jobs::NO_DOCUMENT.to_string());
+        }
+        let start = JobStart {
+            kind,
+            input,
+            label: label.clone(),
+            watch,
+            started,
+        };
+        let (id, queued) = jobs.start(start, language)?;
+        let mut mb = lock(&self.0);
+        let plugin = mb.plugin.clone();
+        mb.event(HostEvent::JobProgress {
+            plugin,
+            id,
+            label,
+            fraction: None,
+            queued,
+        });
+        Ok(id)
+    }
+
+    fn job_cancel(&mut self, id: runtime::JobId) {
+        let jobs = lock(&self.0).jobs.clone();
+        if let Some(j) = jobs {
+            j.cancel(id);
+        }
     }
 
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
@@ -1337,6 +1609,16 @@ impl HostCalls for Recorder {
         }
         self.with_services(|plugin, s| s.canvas(plugin, call))
     }
+}
+
+/// Prüft den Pfad einer Datei im Ordner: wie [`check_rel_path`], aber nicht leer (der Ordner
+/// selbst ist keine Datei).
+fn check_file_path(rel: &str) -> Result<(), String> {
+    check_rel_path(rel)?;
+    if rel.is_empty() {
+        return Err(tr!("plugin-folder-bad-path", path = rel));
+    }
+    Ok(())
 }
 
 /// „Arbeitsbereich nicht angemeldet“ (der Name gekürzt).
@@ -1363,12 +1645,39 @@ impl Recorder {
         f(&plugin, &mut **s)
     }
 
+    /// Wie [`Self::with_services`] für `append`/`finish`/`abort` (auch im Ordner): meldet dem
+    /// Programm vorher die Instanz ([`HostServices::chunk_instance`]), damit seine offenen
+    /// Anhänge zur laufenden Instanz gehören und nur die älterer Instanzen verworfen werden.
+    fn with_chunk_services<T>(
+        &self,
+        f: impl FnOnce(&str, &mut dyn HostServices) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let generation = lock(&self.0).generation;
+        self.with_services(|plugin, s| {
+            s.chunk_instance(plugin, generation);
+            f(plugin, s)
+        })
+    }
+
+    /// Der eigene Datenordner dieser Instanz (aus dem Postfach genommen, damit keine Sperre über
+    /// der Plattenarbeit liegt).
+    fn data(&self) -> Result<Arc<data::Datenordner>, String> {
+        lock(&self.0).data.clone().ok_or_else(unavailable)
+    }
+
     /// Fehler, wenn der laufende Aufruf nur lesen darf.
     fn writable(&self) -> Result<(), String> {
         if lock(&self.0).read_only {
             return Err(tr!("plugin-call-read-only"));
         }
         Ok(())
+    }
+
+    /// Die offene Transaktion hat jetzt eine Änderung.
+    fn mark_changed(&self) {
+        if let Some(t) = lock(&self.0).transaction.as_mut() {
+            t.changed = true;
+        }
     }
 
     /// Fehler, wenn keine Transaktion offen ist.
@@ -1422,6 +1731,15 @@ struct Slot {
     /// Die Umgebung ([`PluginHost::env_generation`]), die die laufende (oder ladende) Instanz
     /// kennt: mit `host-info` beim Start oder durch `on-environment`.
     env_seen: u64,
+    /// „Neu starten“ eines ausgefallenen Plug-ins: Die ladende Instanz bekommt nach `init`
+    /// `on-document(recovered)` (nur dann; Update, Abschalten/Einschalten und Programmstart nicht).
+    restarted_after_failure: bool,
+    /// Die Instanz nach einem Ausfall läuft wieder; das Programm holt das Ereignis
+    /// ([`PluginHost::take_recovered`]).
+    recovered_pending: bool,
+    /// Der Start-Faden der jüngsten Instanz (Entfernen wartet im Hintergrund auf ihn, damit er den
+    /// Datenordner nicht hinterher wieder anlegt).
+    starter: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Slot {
@@ -1446,12 +1764,20 @@ fn scan_entries(places: &Places) -> Vec<PluginEntry> {
             let active = places::pick_active(&found);
             let state = match active {
                 Some(_) => EntryState::Off,
-                None => EntryState::Failed(
-                    found
-                        .iter()
-                        .find_map(|f| f.problem.clone())
-                        .unwrap_or_default(),
-                ),
+                None => match found
+                    .iter()
+                    .find(|f| places::api_incompatible(&f.manifest.api).is_some())
+                {
+                    Some(f) => EntryState::Incompatible {
+                        api: f.manifest.api.clone(),
+                    },
+                    None => EntryState::Failed(
+                        found
+                            .iter()
+                            .find_map(|f| f.problem.clone())
+                            .unwrap_or_default(),
+                    ),
+                },
             };
             PluginEntry {
                 id,
@@ -1509,6 +1835,12 @@ pub struct PluginHost {
     rx: Receiver<Loaded>,
     /// Die Dienste des Programms ([`set_services`](Self::set_services)).
     services: Option<Services>,
+    /// Lesender Zugriff der Jobs auf Dateigriffe ([`set_job_files`](Self::set_job_files)).
+    job_files: jobs::SharedJobFiles,
+    /// Fertige Jobs, in der Reihenfolge ihres Endes ([`take_finished_jobs`](Self::take_finished_jobs)).
+    finished: Vec<FinishedJob>,
+    /// Datenordner entfernter Plug-ins, die im Hintergrund gelöscht werden ([`Self::uninstall`]).
+    deletions: Vec<(String, std::thread::JoinHandle<Result<(), String>>)>,
 }
 
 impl PluginHost {
@@ -1537,6 +1869,120 @@ impl PluginHost {
             tx,
             rx,
             services: None,
+            job_files: Arc::new(Mutex::new(None)),
+            finished: Vec::new(),
+            deletions: Vec::new(),
+        }
+    }
+
+    /// Übergibt den lesenden Zugriff der Jobs auf die Dateigriffe der Plug-ins (gilt auch für
+    /// schon laufende Instanzen).
+    pub fn set_job_files(&mut self, files: Arc<dyn JobFiles>) {
+        *lock(&self.job_files) = Some(files);
+    }
+
+    /// Bricht den Job `id` von `plugin` ab (unbekannt: nichts). Wartet er noch, endet er sofort
+    /// mit `cancelled`; läuft er, sieht er das Merkmal und endet spätestens nach
+    /// [`jobs::CANCEL_GRACE`] hart.
+    pub fn cancel_job(&mut self, plugin: &str, id: u64) {
+        let Some(i) = self.running(plugin) else {
+            return;
+        };
+        let jobs = self.slots[i]
+            .mailbox
+            .as_ref()
+            .and_then(|mb| lock(mb).jobs.clone());
+        if let Some(j) = jobs {
+            j.cancel(id);
+        }
+    }
+
+    /// Fertige Jobs (Reihenfolge des Endes); die App stellt sie in Task 10 zu.
+    pub fn take_finished_jobs(&mut self) -> Vec<FinishedJob> {
+        std::mem::take(&mut self.finished)
+    }
+
+    /// Ruft `on-job` als schreibenden Aufruf (Grenzen wie ein Befehl) mit den Diensten des
+    /// Programms ([`set_services`](Self::set_services), also des aktiven Tabs) – derselbe Weg
+    /// wie [`run_command_in`](Self::run_command_in). `outcome` hat das Programm entschieden
+    /// (etwa `stale`). Läuft das Plug-in nicht mehr, geschieht nichts.
+    pub fn deliver_job(&mut self, job: FinishedJob, outcome: JobOutcome) {
+        let Some(i) = self.running(&job.plugin) else {
+            return;
+        };
+        // Nur die Instanz, die ihn gestartet hat: eine neue kennt die Id nicht (und vergibt
+        // dieselben Ids von vorn).
+        if self.slots[i].generation != job.generation {
+            return;
+        }
+        let outcome = outcome.to_wit();
+        self.call_as(i, Mode::Write, |inst| inst.on_job(job.id, &outcome));
+    }
+
+    /// Holt Fortschritt und Ende der Jobs von Eintrag `i` ab (und das Protokoll ihrer Fäden).
+    fn poll_jobs(&mut self, i: usize) {
+        let Some(mb) = self.slots[i].mailbox.clone() else {
+            return;
+        };
+        if self.slots[i].instance.is_none() {
+            return;
+        }
+        let jobs = lock(&mb).jobs.clone();
+        let Some(jobs) = jobs else {
+            return;
+        };
+        let plugin = self.entries[i].id.clone();
+        for m in jobs.poll() {
+            match m {
+                jobs::Meldung::Fortschritt {
+                    id,
+                    label,
+                    fraction,
+                    queued,
+                } => self.outbox.push(HostEvent::JobProgress {
+                    plugin: plugin.clone(),
+                    id,
+                    label,
+                    fraction,
+                    queued,
+                }),
+                jobs::Meldung::Ende(f) => {
+                    self.outbox.push(HostEvent::JobEnded {
+                        plugin: plugin.clone(),
+                        id: f.id,
+                    });
+                    self.finished.push(f);
+                }
+            }
+        }
+        self.drain(i);
+    }
+
+    /// Die Instanz von Eintrag `i` endet: alle Jobs hart beenden, ohne Ergebnis (auch schon
+    /// fertige, noch nicht zugestellte verfallen); ihre Balken verschwinden.
+    fn end_jobs(&mut self, i: usize) {
+        let jobs = self.slots[i]
+            .mailbox
+            .as_ref()
+            .and_then(|mb| lock(mb).jobs.take());
+        let id = self.entries[i].id.clone();
+        self.finished.retain(|f| f.plugin != id);
+        let Some(jobs) = jobs else {
+            return;
+        };
+        let (ids, alle) = jobs.kill_all();
+        for job in ids {
+            self.outbox.push(HostEvent::JobEnded {
+                plugin: id.clone(),
+                id: job,
+            });
+        }
+        if !alle {
+            self.outbox.push(HostEvent::Log {
+                plugin: id,
+                level: Level::Warning,
+                text: tr!("plugin-job-threads-left"),
+            });
         }
     }
 
@@ -1631,7 +2077,7 @@ impl PluginHost {
     }
 
     /// Meldet die gemerkte Umgebung (`on-environment`, Frist: Oberfläche) an jede laufende
-    /// 0.4-Instanz, wenn sie sich seit der letzten Zustellung geändert hat; sonst nichts. `true`,
+    /// Instanz, wenn sie sich seit der letzten Zustellung geändert hat; sonst nichts. `true`,
     /// wenn sie zugestellt wurde (auch ohne laufendes Plug-in: die Zwischenspeicher des Programms
     /// sind dann trotzdem veraltet) und wenn eine zuvor ladende Instanz sie jetzt nachgeholt hat.
     /// Kein Nutzeraufruf: die Zwischenablage bleibt gesperrt.
@@ -1695,11 +2141,16 @@ impl PluginHost {
     /// Programm bald wieder zeichnen, auch wenn sonst nichts geschieht.
     pub fn has_pending(&self) -> bool {
         !self.outbox.is_empty()
+            || !self.finished.is_empty()
+            || !self.deletions.is_empty()
             || self.slots.iter().any(|s| {
                 s.instance.is_some()
-                    && s.mailbox
-                        .as_ref()
-                        .is_some_and(|mb| !lock(mb).deliveries.is_empty())
+                    && s.mailbox.as_ref().is_some_and(|mb| {
+                        let mb = lock(mb);
+                        // Laufende und wartende Jobs: ihr Fortschritt, Nachrücken und Ende kommen
+                        // nur über `poll`.
+                        !mb.deliveries.is_empty() || mb.jobs.as_ref().is_some_and(|j| j.busy())
+                    })
             })
     }
 
@@ -1751,7 +2202,9 @@ impl PluginHost {
                     };
                     if unchanged {
                         entry.failures = before.failures;
-                        entry.state = before.state;
+                        if entry.active.is_some() {
+                            entry.state = before.state;
+                        }
                     } else if entry.active.is_some() {
                         // Ein anderer Stand (Ordner oder Version) beginnt ohne Ausfälle.
                         entry.state = EntryState::Off;
@@ -1883,8 +2336,12 @@ impl PluginHost {
     /// Arbeit liegen, weil die Zeit nicht reichte, oder dauert ein Bild 2 s oder länger, fällt das
     /// Plug-in nach so vielen Bildern aus („zu viel Arbeit“).
     pub fn poll(&mut self) -> Vec<HostEvent> {
+        self.poll_deletions(None);
         while let Ok(loaded) = self.rx.try_recv() {
             self.finish_start(loaded);
+        }
+        for i in 0..self.slots.len() {
+            self.poll_jobs(i);
         }
         for i in 0..self.slots.len() {
             let Some(mb) = self.slots[i].mailbox.clone() else {
@@ -1956,8 +2413,7 @@ impl PluginHost {
         );
     }
 
-    /// Wie [`PluginHost::run_command`], mit Arbeitsbereich und Ziel des Aufrufs (`ctx`). Plug-ins
-    /// vor 0.4 bekommen den Kontext nicht.
+    /// Wie [`PluginHost::run_command`], mit Arbeitsbereich und Ziel des Aufrufs (`ctx`).
     pub fn run_command_in(&mut self, plugin: &str, command: &str, ctx: CommandContext) {
         if let Some(i) = command_target(&self.entries, &self.slots, plugin, command) {
             self.call_user(i, Mode::Write, |inst| inst.run_command_in(command, &ctx));
@@ -2180,7 +2636,7 @@ impl PluginHost {
         items
     }
 
-    /// Fügt `text` (aus der Zwischenablage) in `target` ein (`on-paste`, nur Vertrag 0.4, Frist:
+    /// Fügt `text` (aus der Zwischenablage) in `target` ein (`on-paste`, Frist:
     /// Oberfläche). Das Programm ruft das nur, wenn der Nutzer Einfügen ausgelöst hat; Text über
     /// [`MAX_CLIPBOARD`] wird nicht gesendet. Das Plug-in darf dabei in die Zwischenablage schreiben.
     pub fn paste(&mut self, plugin: &str, target: ClipTarget, text: &str) {
@@ -2192,7 +2648,7 @@ impl PluginHost {
         }
     }
 
-    /// Kopiert aus `target` (`on-copy`, nur Vertrag 0.4): das Plug-in schreibt mit
+    /// Kopiert aus `target` (`on-copy`): das Plug-in schreibt mit
     /// `clipboard.write-text` in die Zwischenablage.
     pub fn copy(&mut self, plugin: &str, target: ClipTarget) {
         if let Some(i) = self.running(plugin) {
@@ -2200,7 +2656,7 @@ impl PluginHost {
         }
     }
 
-    /// Schneidet aus `target` aus (`on-cut`, nur Vertrag 0.4).
+    /// Schneidet aus `target` aus (`on-cut`).
     pub fn cut(&mut self, plugin: &str, target: ClipTarget) {
         if let Some(i) = self.running(plugin) {
             self.call_user(i, Mode::Write, |inst| inst.on_cut(&target));
@@ -2209,7 +2665,7 @@ impl PluginHost {
 
     /// Der Tooltip des Elements `id` der Zeichenfläche (`tooltip`, Frist: Oberfläche, nur lesend),
     /// gekürzt auf [`MAX_TOOLTIP`] Bytes. Ein Ausfall (Absturz, Frist, zu große Antwort), ein leerer
-    /// Text, ein Plug-in vor 0.4 oder eines, das nicht läuft oder den Arbeitsbereich nicht
+    /// Text oder ein Plug-in, das nicht läuft oder den Arbeitsbereich nicht
     /// angemeldet hat, ergibt keinen Tooltip.
     pub fn tooltip(&mut self, plugin: &str, workspace: &str, id: u64) -> Option<String> {
         let i = self.workspace_target(plugin, workspace).ok()?;
@@ -2219,7 +2675,7 @@ impl PluginHost {
         (!text.is_empty()).then(|| raw::clip_to(&text, MAX_TOOLTIP))
     }
 
-    /// Der Einstellungsdialog des laufenden Plug-ins `id` (`registration.settings`, nur 0.4),
+    /// Der Einstellungsdialog des laufenden Plug-ins `id` (`registration.settings`),
     /// vorbelegt mit den gespeicherten Werten; `None` ohne Einstellungen oder wenn es nicht läuft.
     pub fn settings_dialog(&self, id: &str) -> Option<Dialog> {
         let i = self.running(id)?;
@@ -2243,7 +2699,7 @@ impl PluginHost {
     /// Übernimmt die Werte des Einstellungsdialogs nach „OK“: mit den gespeicherten
     /// zusammengeführt ([`settings::merge`], unbekannte Kennungen bleiben), geprüft
     /// ([`settings::check_settings`]), im Zustand gemerkt ([`HostEvent::Changed`]); läuft das
-    /// Plug-in, meldet `on-settings` die geänderten Kennungen (nur 0.4, nur lesend, Frist:
+    /// Plug-in, meldet `on-settings` die geänderten Kennungen (nur lesend, Frist:
     /// Oberfläche). Geändert ist, was anders ist als der gespeicherte Wert oder, ohne ihn, als
     /// die Vorgabe des Dialogs; ohne Änderung kein `on-settings`. Über der Grenze bleibt alles,
     /// wie es war.
@@ -2473,8 +2929,122 @@ impl PluginHost {
         {
             return;
         }
+        let nach_ausfall = matches!(self.entries[i].state, EntryState::Failed(_));
         self.stop_instance(i);
         self.start(i);
+        // Erst nach `start`: `stop_instance` hat die Merker gelöscht. Nur eine wirklich ladende
+        // Instanz bekommt `recovered`.
+        self.slots[i].restarted_after_failure =
+            nach_ausfall && self.entries[i].state == EntryState::Loading;
+    }
+
+    /// Die Plug-ins, die nach „Neu starten“ eines Ausfalls wieder laufen und `on-document(recovered)`
+    /// noch bekommen sollen; der Merker ist danach gelöscht. Das Programm liefert das Ereignis
+    /// nur, wenn ein Dokument offen ist, und vor jedem anderen Dokument-Ereignis.
+    pub fn take_recovered(&mut self) -> Vec<String> {
+        let mut ids = Vec::new();
+        for (slot, e) in self.slots.iter_mut().zip(&self.entries) {
+            if std::mem::take(&mut slot.recovered_pending) && e.state == EntryState::Running {
+                ids.push(e.id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Entfernt das vom Nutzer installierte Plug-in `id` samt seinem Datenordner: erst endet die
+    /// laufende Instanz (ihre offenen Anhänge werden verworfen), dann wird der Ordner des
+    /// Plug-ins gelöscht ([`places::uninstall`]). Der Datenordner ([`data::delete_all_in`]) geht
+    /// im Hintergrund (er kann groß sein), nachdem ein noch ladender Start-Faden zu Ende ist;
+    /// [`Self::has_pending`] bleibt so lange wahr. Misslingt das Löschen des Plug-ins, startet es
+    /// wieder. Ein Datenordner, der sich nicht löschen lässt, ist nur ein Hinweis im Protokoll
+    /// (aus [`Self::poll`]). Danach die Fundorte neu durchsuchen ([`Self::rescan`]). Ein Update
+    /// ([`places::install`]) behält den Datenordner.
+    pub fn uninstall(&mut self, id: &str) -> std::io::Result<()> {
+        let user = self.index(id).filter(|&i| {
+            self.entries[i]
+                .found
+                .iter()
+                .any(|f| f.origin == places::Origin::User)
+        });
+        let mut postfach = None;
+        let mut starter = None;
+        if let Some(i) = user {
+            let lief = self.slots[i].generation != 0;
+            if lief {
+                postfach = self.slots[i].mailbox.clone();
+                starter = self.slots[i].starter.take();
+                self.stop_instance(i);
+                self.entries[i].state = EntryState::Off;
+            }
+            if let Err(e) = places::uninstall(&self.places, id) {
+                if lief {
+                    self.start(i);
+                }
+                return Err(e);
+            }
+        } else {
+            places::uninstall(&self.places, id)?;
+        }
+        let root = self.places.data();
+        let plugin = id.to_string();
+        let spawned = std::thread::Builder::new()
+            .name(format!("plugin-remove-{id}"))
+            .spawn(move || {
+                // Ein noch ladender Start legt den Datenordner an und ruft `init`: erst sein Ende
+                // abwarten, dann den Ordner aus dem Postfach nehmen (ein verspätetes `shutdown`
+                // schreibt so nichts mehr), dann löschen.
+                if let Some(s) = starter {
+                    let _ = s.join();
+                }
+                if let Some(mb) = &postfach {
+                    end_data(mb);
+                }
+                data::delete_all_in(&root, &plugin)
+            });
+        match spawned {
+            Ok(h) => self.deletions.push((id.to_string(), h)),
+            // Ohne Faden gleich hier löschen.
+            Err(_) => {
+                let r = data::delete_all_in(&self.places.data(), id);
+                self.deletion_done(id, r);
+            }
+        }
+        Ok(())
+    }
+
+    /// Meldet einen gescheiterten Löschversuch eines Datenordners im Protokoll.
+    fn deletion_done(&mut self, id: &str, r: Result<(), String>) {
+        if let Err(e) = r {
+            self.outbox.push(HostEvent::Log {
+                plugin: id.to_string(),
+                level: Level::Warning,
+                text: tr!("plugin-data-delete-failed", error = e),
+            });
+        }
+    }
+
+    /// Holt fertige Löschungen ab; mit `warten` wartet es auf die Löschung dieses Plug-ins (vor
+    /// einem neuen Start desselben Plug-ins, damit das Löschen den neuen Ordner nicht trifft).
+    fn poll_deletions(&mut self, warten: Option<&str>) {
+        let mut k = 0;
+        while k < self.deletions.len() {
+            let (id, h) = &self.deletions[k];
+            if !h.is_finished() && warten != Some(id.as_str()) {
+                k += 1;
+                continue;
+            }
+            let (id, h) = self.deletions.remove(k);
+            let r = h.join().unwrap_or_else(|_| Err("panic".to_string()));
+            self.deletion_done(&id, r);
+        }
+    }
+
+    /// Der Datenordner der laufenden Instanz von `id` (für „Zwischenspeicher leeren“ in der
+    /// Verwaltung: so verwirft er auch offene Anhänge im Zwischenspeicher); ohne Instanz `None`.
+    pub fn data_folder(&self, id: &str) -> Option<Arc<data::Datenordner>> {
+        let i = self.index(id)?;
+        let mb = self.slots[i].mailbox.as_ref()?;
+        lock(mb).data.clone()
     }
 
     /// Schaltet ein Plug-in ein (startet es) oder aus (beendet es). Ein zu oft ausgefallenes
@@ -2591,12 +3161,15 @@ impl PluginHost {
     /// Beendet die Instanz (falls eine läuft) und vergisst ihr Postfach; ein noch ladender Start
     /// wird beim Abholen verworfen (seine Generation stimmt dann nicht mehr).
     fn stop_instance(&mut self, i: usize) {
+        self.end_long_step(i);
         self.retract(i);
+        self.end_jobs(i);
         let slot = &mut self.slots[i];
         if let Some(mut inst) = slot.instance.take() {
             inst.shutdown();
         }
         if let Some(mb) = slot.mailbox.take() {
+            end_data(&mb);
             // Protokoll aus `shutdown` noch weitergeben, alles andere verfällt.
             let events = lock(&mb).take_events();
             self.outbox.extend(
@@ -2610,11 +3183,17 @@ impl PluginHost {
         slot.settings_dialog = None;
         slot.texts = None;
         slot.generation = 0;
+        slot.restarted_after_failure = false;
+        slot.recovered_pending = false;
     }
 
     /// Startet Eintrag `i` im Hintergrund: Dateien lesen, übersetzen (mit Zwischenspeicher),
     /// Instanz anlegen, `init`.
     fn start(&mut self, i: usize) {
+        // Wird der Datenordner dieses Plug-ins noch gelöscht (eben entfernt, gleich wieder
+        // installiert), erst das abwarten.
+        let id = self.entries[i].id.clone();
+        self.poll_deletions(Some(&id));
         if self.entries[i].failures >= MAX_FAILURES {
             self.entries[i].state = EntryState::Stopped;
             return;
@@ -2663,6 +3242,9 @@ impl PluginHost {
             }
         };
         lock(&mailbox).settings = settings.clone();
+        // Ein altes Postfach (ohne `stop_instance`) nimmt seinen langen Schritt und seine Jobs mit.
+        self.end_long_step(i);
+        self.end_jobs(i);
         let slot = &mut self.slots[i];
         slot.generation = generation;
         slot.overloaded = 0;
@@ -2680,15 +3262,24 @@ impl PluginHost {
             settings: settings.into_iter().collect(),
         };
         let cache = self.places.cache.clone();
+        let data_root = self.places.data();
+        let job_files = Arc::clone(&self.job_files);
         let tx = self.tx.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("plugin-start-{}", manifest.id))
             .spawn(move || {
-                let result = start_instance(&engine, &cache, &dir, &manifest, info, mailbox);
+                // Je Instanz ein neuer Datenordner (eigene Anhänge); Reste früherer Läufe weg,
+                // bevor `init` ihn benutzen kann. Plattenarbeit hier, nicht im Oberflächen-Thread.
+                let d = data::Datenordner::in_root(&data_root, &manifest.id, manifest.data_mb);
+                d.sweep_parts();
+                lock(&mailbox).data = Some(Arc::new(d));
+                let result =
+                    start_instance(&engine, &cache, &dir, &manifest, info, mailbox, job_files);
                 let _ = tx.send(Loaded { generation, result });
             });
-        if let Err(e) = spawned {
-            self.fail(i, tr!("plugin-start-thread-failed", error = e.to_string()));
+        match spawned {
+            Ok(h) => self.slots[i].starter = Some(h),
+            Err(e) => self.fail(i, tr!("plugin-start-thread-failed", error = e.to_string())),
         }
     }
 
@@ -2738,6 +3329,7 @@ impl PluginHost {
                 slot.texts = Some(texts);
                 slot.canvas = CanvasStats::default();
                 slot.menu_cut_logged = false;
+                slot.recovered_pending = std::mem::take(&mut slot.restarted_after_failure);
                 self.entries[i].state = EntryState::Running;
                 self.drain(i);
             }
@@ -2831,16 +3423,25 @@ impl PluginHost {
             let mut mb = lock(mb);
             mb.services = self.services.clone();
             mb.read_only = mode == Mode::Read;
+            mb.writable_call = mode == Mode::Write;
             mb.user_call = user;
         }
         let result = f(inst);
+        // Ein Ausfall beendet die Instanz: dann endet auch ein langer Schritt.
+        let failed = matches!(&result, Err(e) if !matches!(e, PluginError::Plugin(_)));
         if let Some(mb) = &mailbox {
             let (plugin, open) = {
                 let mut mb = lock(mb);
                 mb.services = None;
                 mb.read_only = false;
+                mb.writable_call = false;
                 mb.user_call = false;
-                (mb.plugin.clone(), mb.transaction.take().is_some())
+                // Ein langer Schritt (`begin-long`) bleibt über das Ende des Aufrufs offen.
+                let ends = mb.transaction.is_some_and(|t| !t.long || failed);
+                if ends {
+                    mb.transaction = None;
+                }
+                (mb.plugin.clone(), ends)
             };
             if let (true, Some(s)) = (open, &self.services) {
                 lock(s).document_rollback(&plugin);
@@ -2871,11 +3472,50 @@ impl PluginHost {
             | HostEvent::ChooseFile {
                 plugin, generation, ..
             } => !(plugin == id && *generation == current),
-            HostEvent::OpenDialog { plugin, .. } | HostEvent::Progress { plugin, .. } => {
-                plugin != id
-            }
+            HostEvent::OpenDialog { plugin, .. }
+            | HostEvent::Progress { plugin, .. }
+            | HostEvent::JobProgress { plugin, .. } => plugin != id,
             _ => true,
         });
+    }
+
+    /// Die Instanz von Eintrag `i` endet (Ausfall, Neustart, Abschalten, Entfernen, Update): Ein
+    /// offener langer Schritt wird im Programm verworfen (`rollback`). Die alte Instanz bekommt
+    /// nichts mehr (kein `step-cancelled`).
+    fn end_long_step(&mut self, i: usize) {
+        let Some(mb) = &self.slots[i].mailbox else {
+            return;
+        };
+        let (plugin, open) = {
+            let mut mb = lock(mb);
+            (mb.plugin.clone(), mb.transaction.take().is_some())
+        };
+        if let (true, Some(s)) = (open, &self.services) {
+            lock(s).document_rollback(&plugin);
+        }
+    }
+
+    /// Das Programm hat den offenen langen Schritt von `id` verworfen (Rückgängig, Wiederholen,
+    /// Tab-Wechsel, …; siehe `cancel_long_steps` in der App): Die Instanz vergisst ihn, `set`,
+    /// `commit` und `rollback` wirken danach nicht mehr auf ihn. `step-cancelled` stellt das
+    /// Programm danach mit [`deliver_document_event`](Self::deliver_document_event) zu.
+    pub fn long_step_cancelled(&mut self, id: &str) {
+        let Some(i) = self.index(id) else {
+            return;
+        };
+        if let Some(mb) = &self.slots[i].mailbox {
+            let mut mb = lock(mb);
+            if mb.transaction.is_some_and(|t| t.long) {
+                mb.transaction = None;
+            }
+        }
+    }
+
+    /// Hat `id` gerade einen langen Schritt offen?
+    pub fn has_long_step(&self, id: &str) -> bool {
+        self.index(id)
+            .and_then(|i| self.slots[i].mailbox.as_ref())
+            .is_some_and(|mb| lock(mb).transaction.is_some_and(|t| t.long))
     }
 
     /// Holt die Ereignisse aus dem Postfach von Eintrag `i`.
@@ -2887,15 +3527,21 @@ impl PluginHost {
 
     /// Ein Ausfall: Instanz weg, Zähler hoch, genau ein [`HostEvent::Failed`].
     fn fail(&mut self, i: usize, reason: String) {
+        self.end_long_step(i);
         self.retract(i);
+        self.end_jobs(i);
         let slot = &mut self.slots[i];
         slot.instance = None;
-        slot.mailbox = None;
+        if let Some(mb) = slot.mailbox.take() {
+            end_data(&mb);
+        }
         slot.commands.clear();
         slot.workspaces.clear();
         slot.settings_dialog = None;
         slot.texts = None;
         slot.generation = 0;
+        slot.restarted_after_failure = false;
+        slot.recovered_pending = false;
         let e = &mut self.entries[i];
         e.failures = e.failures.saturating_add(1);
         e.state = if e.failures >= MAX_FAILURES {
@@ -2911,24 +3557,43 @@ impl PluginHost {
 }
 
 impl Drop for PluginHost {
-    /// Beendet alle laufenden Instanzen (`shutdown`, Frist: Oberfläche).
+    /// Beendet alle laufenden Instanzen (`shutdown`, Frist: Oberfläche) und verwirft ihre offenen
+    /// Anhänge im Datenordner.
     fn drop(&mut self) {
         for slot in &mut self.slots {
+            // Jobs zuerst: sie schreiben vielleicht noch in den Datenordner.
+            let jobs = slot.mailbox.as_ref().and_then(|mb| lock(mb).jobs.take());
+            if let Some(j) = jobs {
+                j.kill_all();
+            }
             if let Some(inst) = slot.instance.as_mut() {
                 inst.shutdown();
+            }
+            if let Some(mb) = &slot.mailbox {
+                end_data(mb);
             }
         }
     }
 }
 
+/// Die Instanz zum Postfach `mb` endet: ihr Datenordner verwirft die offenen Anhänge (die Ziele
+/// bleiben unverändert). Das Postfach ist dabei nicht gesperrt.
+fn end_data(mb: &Arc<Mutex<Mailbox>>) {
+    let d = lock(mb).data.take();
+    if let Some(d) = d {
+        d.abort_all();
+    }
+}
+
 /// Im Hintergrund-Thread: Dateien lesen, Komponente laden, Instanz anlegen, `init`.
 fn start_instance(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     cache: &std::path::Path,
     dir: &std::path::Path,
     manifest: &Manifest,
     info: HostInfo,
     mailbox: Arc<Mutex<Mailbox>>,
+    job_files: jobs::SharedJobFiles,
 ) -> Started {
     Engine::check_api(manifest)?;
     let (wasm, languages) = places::read_files(dir).map_err(|e| {
@@ -2943,8 +3608,22 @@ fn start_instance(
         manifest,
         &component,
         &languages,
-        Box::new(Recorder(mailbox)),
+        Box::new(Recorder(Arc::clone(&mailbox))),
     )?;
+    // Die Jobs dieser Instanz: dieselbe Komponente, dasselbe Speicherkonto, derselbe Datenordner.
+    let data = lock(&mailbox).data.clone();
+    let basis = jobs::Basis {
+        engine: Arc::clone(engine),
+        component: component.clone(),
+        manifest: manifest.clone(),
+        generation: lock(&mailbox).generation,
+        languages: languages.clone(),
+        konto: instance.konto(),
+        data,
+        files: job_files,
+        mailbox: Arc::downgrade(&mailbox),
+    };
+    lock(&mailbox).jobs = Some(Arc::new(jobs::Jobs::new(basis)));
     let registration = instance.init(info)?;
     if let Err(e) = check_registration(&registration) {
         instance.shutdown();
@@ -2959,7 +3638,7 @@ mod tests {
 
     pub(super) fn mailbox() -> Mailbox {
         let manifest = Manifest::parse(
-            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.2\"\nauthor = \"x\"\n\
+            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.5\"\nauthor = \"x\"\n\
              license = \"MIT\"\ndescription = \"d\"\nrights = [\"net\"]\nnet-hosts = [\"example.org\"]\n",
         )
         .unwrap();
@@ -3293,7 +3972,7 @@ mod grenzen {
         use crate::runtime::Section;
         let mut r = Recorder(Arc::new(Mutex::new(mailbox())));
         assert_eq!(r.document_get(), None);
-        assert!(r.document_begin("x", None).is_err());
+        assert!(r.document_begin("x", None, false).is_err());
         assert!(lock(&r.0).transaction.is_none());
         let s = Section {
             schema: 1,
@@ -3342,7 +4021,7 @@ mod grenzen {
         fn document_get(&mut self, _: &str) -> Option<crate::runtime::Section> {
             None
         }
-        fn document_begin(&mut self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        fn document_begin(&mut self, _: &str, _: &str, _: &str, _: bool) -> Result<(), String> {
             Ok(())
         }
         fn document_set(&mut self, _: &str, _: crate::runtime::Section) -> Result<(), String> {
@@ -3364,12 +4043,42 @@ mod grenzen {
         fn folder_list(&mut self, _: &str, _: &str) -> Result<Vec<String>, String> {
             Ok(vec!["a".to_string(); self.0])
         }
+        fn files_size(&mut self, _: &str, _: u64) -> Result<u64, String> {
+            Ok(10)
+        }
+        fn files_read_at(&mut self, _: &str, _: u64, _: u64, len: u32) -> Result<Vec<u8>, String> {
+            Ok(vec![0; len as usize])
+        }
+        fn files_append(&mut self, _: &str, _: u64, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn files_finish(&mut self, _: &str, _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn folder_size(&mut self, _: &str, _: &str) -> Result<u64, String> {
+            Ok(10)
+        }
+        fn folder_read_at(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: u64,
+            len: u32,
+        ) -> Result<Vec<u8>, String> {
+            Ok(vec![0; len as usize])
+        }
+        fn folder_append(&mut self, _: &str, _: &str, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn folder_finish(&mut self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
     }
 
     /// Ein Recorder mit erteiltem `fs-folder` und dem Ordner-Dienst `n`.
     fn mit_ordner(n: usize) -> Recorder {
         let manifest = Manifest::parse(
-            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.2\"\nauthor = \"x\"\n\
+            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.5\"\nauthor = \"x\"\n\
              license = \"MIT\"\ndescription = \"d\"\nrights = [\"fs-folder\"]\n",
         )
         .unwrap();
@@ -3408,7 +4117,7 @@ mod grenzen {
         lock(&r.0).read_only = true;
         lock(&r.0).add_handle(3);
         let verboten = Err(tr!("plugin-call-read-only"));
-        assert_eq!(r.document_begin("x", None), verboten);
+        assert_eq!(r.document_begin("x", None, false), verboten);
         let s = Section {
             schema: 1,
             bytes: Vec::new(),
@@ -3418,10 +4127,96 @@ mod grenzen {
         assert_eq!(r.document_commit(), verboten);
         assert_eq!(r.files_write(3, b"x"), verboten);
         assert_eq!(r.folder_write("a.txt", b"x"), verboten);
+        assert_eq!(r.files_append(3, b"x"), verboten);
+        assert_eq!(r.files_finish(3), verboten);
+        assert_eq!(r.folder_append("a.txt", b"x"), verboten);
+        assert_eq!(r.folder_finish("a.txt"), verboten);
         assert!(r.folder_list("").is_ok());
         assert!(r.files_read(3).is_ok());
+        assert_eq!(r.files_size(3), Ok(10));
+        assert_eq!(r.files_read_at(3, 0, 4).map(|b| b.len()), Ok(4));
+        assert_eq!(r.folder_size("a.txt"), Ok(10));
+        assert_eq!(r.folder_read_at("a.txt", 0, 4).map(|b| b.len()), Ok(4));
+        r.files_abort(3);
+        r.folder_abort("a.txt");
         lock(&r.0).read_only = false;
-        assert!(r.document_begin("x", None).is_ok());
+        assert!(r.document_begin("x", None, false).is_ok());
+    }
+
+    /// Eigener Datenordner (0.5): ohne Recht; in Lese-Aufrufen nur lesen; ohne Ordner (vor dem
+    /// Start) nicht verfügbar.
+    #[test]
+    fn data_calls_without_right_and_read_only() {
+        let root = std::env::temp_dir().join(format!("planora-data-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let manifest = mailbox().manifest;
+        let mut r = Recorder(Arc::new(Mutex::new(Mailbox::new(
+            "a.b".into(),
+            1,
+            manifest,
+            Rights::default(),
+        ))));
+        assert_eq!(r.data_write(Area::Data, "a.txt", b"x"), Err(unavailable()));
+        assert_eq!(r.data_usage(), 0);
+        lock(&r.0).data = Some(Arc::new(data::Datenordner::in_root(&root, "a.b", 1)));
+        assert_eq!(r.data_write(Area::Data, "a.txt", b"daten"), Ok(()));
+        assert_eq!(r.data_append(Area::Cache, "b.txt", b"teil"), Ok(()));
+        lock(&r.0).read_only = true;
+        let verboten = Err(tr!("plugin-call-read-only"));
+        assert_eq!(r.data_write(Area::Data, "a.txt", b"x"), verboten);
+        assert_eq!(r.data_append(Area::Data, "a.txt", b"x"), verboten);
+        assert_eq!(r.data_finish(Area::Cache, "b.txt"), verboten);
+        assert_eq!(r.data_remove(Area::Data, "a.txt"), verboten);
+        assert_eq!(r.data_read(Area::Data, "a.txt"), Ok(b"daten".to_vec()));
+        assert_eq!(
+            r.data_read_at(Area::Data, "a.txt", 1, 2),
+            Ok(b"at".to_vec())
+        );
+        assert_eq!(r.data_size(Area::Data, "a.txt"), Ok(5));
+        assert_eq!(r.data_list(Area::Data, ""), Ok(vec!["a.txt".to_string()]));
+        assert_eq!(
+            r.data_list(Area::Cache, ""),
+            Ok(Vec::new()),
+            "Zwischendatei unsichtbar"
+        );
+        assert_eq!(r.data_usage(), 9);
+        r.data_abort(Area::Cache, "b.txt");
+        assert_eq!(r.data_usage(), 5);
+        assert!(r.data_read(Area::Data, "").is_err());
+        assert!(r.data_read(Area::Data, "../a.txt").is_err());
+        lock(&r.0).read_only = false;
+        assert_eq!(r.data_remove(Area::Data, "a.txt"), Ok(()));
+        assert_eq!(r.data_usage(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Die Stück-Aufrufe (0.5): fremder Griff, zu großes Stück, ungültiger Pfad scheitern im Host.
+    #[test]
+    fn chunk_calls_are_checked() {
+        use crate::services::MAX_BYTES;
+        let mut r = mit_ordner(1);
+        lock(&r.0).add_handle(3);
+        let griff = Some(tr!("plugin-file-bad-handle"));
+        assert_eq!(r.files_size(4).err(), griff);
+        assert_eq!(r.files_read_at(4, 0, 1).err(), griff);
+        assert_eq!(r.files_append(4, b"x").err(), griff);
+        assert_eq!(r.files_finish(4).err(), griff);
+        let zu_gross = Err(tr!("plugin-data-too-large", max = "64"));
+        assert_eq!(r.files_read_at(3, 0, MAX_BYTES as u32 + 1), zu_gross);
+        assert_eq!(r.folder_read_at("a.txt", 0, MAX_BYTES as u32 + 1), zu_gross);
+        assert_eq!(
+            r.files_read_at(3, 0, MAX_BYTES as u32).map(|b| b.len()),
+            Ok(MAX_BYTES)
+        );
+        assert!(r.folder_size("../a").is_err());
+        assert!(r.folder_read_at("nul", 0, 1).is_err());
+        let leer = Err(tr!("plugin-folder-bad-path", path = ""));
+        assert_eq!(r.folder_append("", b"x"), leer);
+        assert_eq!(r.folder_finish(""), leer);
+        assert!(r.files_append(3, b"x").is_ok());
+        assert!(r.files_finish(3).is_ok());
+        assert!(r.folder_append("a.txt", b"x").is_ok());
+        assert!(r.folder_finish("a.txt").is_ok());
     }
 
     #[test]

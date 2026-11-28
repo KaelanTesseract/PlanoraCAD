@@ -1,14 +1,28 @@
-package planora:plugin@0.2.0;
+package planora:plugin@0.5.0;
 
 interface types {
   type request-id = u64;
   enum level { info, warning, error }
   enum right { net, fs-folder, model-read, model-write }
-  record command { id: string, label-key: string, icon: option<string>, shortcut: option<string> }
-  record registration { commands: list<command> }
-  record host-info { api-version: string, program-version: string, language: string }
+  // `workspace`: der Arbeitsbereich, in dem der Befehl steht (`none`: wie bisher im Menü des Plug-ins).
+  // `places`: feste Plätze in Menü, Werkzeugleiste und Baum (`menu.create`, `menu.insert`,
+  // `menu.inspect`, `menu.addins`, `toolbar.create`, `toolbar.modify`, `toolbar.inspect`,
+  // `tree.body`); leer heißt `menu.addins`.
+  record command { id: string, label-key: string, icon: option<string>, shortcut: option<string>, workspace: option<string>, places: list<string> }
+  // Arbeitsbereiche: eigene Werkzeugleiste aus Gruppen; `buttons` und `more` sind Befehlskennungen.
+  record toolbar-group { id: string, label-key: string, buttons: list<string>, more: list<string> }
+  record workspace { id: string, label-key: string, icon: option<string>, toolbar: list<toolbar-group> }
+  // `settings`: der Einstellungsdialog des Plug-ins (`none`: keine Einstellungen).
+  record registration { commands: list<command>, workspaces: list<workspace>, settings: option<dialog> }
+  // Design und Längeneinheit des Programms; `unit` ist schon die Feldeinheit, darum `length-unit`.
+  enum theme { light, dark }
+  enum length-unit { mm, inch }
+  // `decimal`: das Dezimalzeichen; `settings`: die gespeicherten Einstellungen (Kennung, Wert).
+  record host-info { api-version: string, program-version: string, language: string, theme: theme, unit: length-unit, decimal: string, settings: list<tuple<string, string>> }
+  // Die Umgebung, wenn sich Design, Einheit, Dezimalzeichen oder Sprache ändern.
+  record environment { theme: theme, unit: length-unit, decimal: string, language: string }
 
-  // Dialogbausteine (0.2). Zahlen in mm bzw. Grad, dazu der Formeltext.
+  // Dialogbausteine. Zahlen in mm bzw. Grad, dazu der Formeltext.
   enum unit { none, length, angle }
   record number-field { value: f64, unit: unit, formula: string }
   record option-item { id: string, label-key: string }
@@ -28,6 +42,8 @@ interface types {
     group(tuple<string, bool, list<string>>),
     separator,
     pick(pick-kind),
+    // Vorschau: Höhe in Punkten, Zeichenbytes.
+    preview(tuple<u32, list<u8>>),
   }
   record field { id: string, label-key: string, kind: field-kind }
   record dialog { id: string, title-key: string, fields: list<field> }
@@ -42,7 +58,7 @@ interface types {
   }
   variant dialog-event { changed(tuple<string, field-value>), ok(list<tuple<string, field-value>>), cancel }
 
-  // Baum (0.2): flache Liste in Anzeigereihenfolge; `parent` verweist auf einen früheren Knoten.
+  // Baum: flache Liste in Anzeigereihenfolge; `parent` verweist auf einen früheren Knoten.
   record tree-node {
     id: string,
     parent: option<string>,
@@ -50,21 +66,28 @@ interface types {
     icon: option<string>,
     visible: option<bool>,
     commands: list<string>,
+    // Tooltip des Knotens.
+    tooltip: option<string>,
   }
   variant tree-event { select, set-visible(bool), command(string) }
 
-  // Datei-Dialog (0.2).
+  // Datei-Dialog.
   enum file-mode { open, save }
   record file-filter { label-key: string, extensions: list<string> }
 
   record http-response { status: u16, body: list<u8> }
   variant request-result { granted, denied, http(http-response), failed(string), file(u64), cancelled }
 
-  // Dokument (0.2): der Abschnitt des Plug-ins im aktiven Dokument.
+  // Dokument: der Abschnitt des Plug-ins im aktiven Dokument.
   record section { schema: u32, bytes: list<u8> }
-  enum document-event { opened, switched, changed-by-undo, closed }
+  // `step-cancelled` und `recovered`: ein langer Schritt wurde verworfen bzw. das Plug-in
+  // nach einem Ausfall neu gestartet.
+  enum document-event { opened, switched, changed-by-undo, closed, step-cancelled, recovered }
+  // Kennung und Stand des aktiven Dokuments: `section` zählt Änderungen am eigenen
+  // Abschnitt, `model` jede Änderung am Dokument.
+  record doc-state { doc: u64, section: u64, model: u64 }
 
-  // Modell lesen (0.2): mm, Skizzenkoordinaten.
+  // Modell lesen: mm, Skizzenkoordinaten.
   record placement { origin: tuple<f64, f64, f64>, x-dir: tuple<f64, f64, f64>, normal: tuple<f64, f64, f64> }
   record sketch-info { id: u64, name: string, plane: placement }
   // `line`: x1, y1, x2, y2; `arc`: Mitte x, y, Radius, Start- und Endwinkel (Grad), gegen den
@@ -75,49 +98,171 @@ interface types {
     polyline(list<tuple<f64, f64>>),
   }
   record profile { outer: list<segment>, holes: list<list<segment>> }
+
+  // Zeichenfläche: Ebenen, Farben als Rolle aus dem Design oder RGBA.
+  enum color-role { foreground, muted, selection, highlight, grid, warning, error }
+  variant layer-color { role(color-role), rgba(u32) }
+  record layer-info { id: string, label-key: string, order: s32, visible: bool, selectable: bool, color: layer-color }
+  // Eingaben: `pos` in Weltkoordinaten (mm) nach dem Fangen, `raw` ohne Fangen.
+  flags modifiers { shift, ctrl, alt }
+  enum mouse-button { none, left, middle, right }
+  enum snap-kind { none, grid, point }
+  record pointer { pos: tuple<f64, f64>, raw: tuple<f64, f64>, snap: snap-kind, button: mouse-button, mods: modifiers }
+  record key-event { key: string, mods: modifiers }
+  record view-info { min: tuple<f64, f64>, max: tuple<f64, f64>, px-per-mm: f64 }
+  enum tool-end { escape, context, switched, cancelled }
+  // `escape` und `context` kommen nur ohne laufendes Werkzeug; mit Werkzeug endet es mit genau
+  // einem `tool-ended`.
+  variant canvas-event {
+    pointer-move(pointer), pointer-down(pointer), pointer-up(pointer), key(key-event), escape,
+    context(pointer), selection-changed(list<u64>), drag-finished(tuple<list<u64>, f64, f64>),
+    tool-ended(tool-end), workspace-activated, workspace-deactivated, view-changed(view-info),
+  }
+
+  // Aufruf eines Befehls: Arbeitsbereich und Ziel (Körper-Kennung bei `tree.body`).
+  record command-context { workspace: option<string>, target: option<u64> }
+  // Kontextmenü: flach, Kinder folgen mit `level + 1`; `submenu` trägt den Titel-Schlüssel.
+  variant menu-kind { command(string), separator, submenu(string) }
+  record menu-item { level: u8, kind: menu-kind }
+  // Statuszeile: `expires` in Sekunden (0: bis zur nächsten Meldung).
+  enum status-level { info, warning, error, success }
+  record status-button { label-key: string, command: string }
+  record status { level: status-level, text-key: string, args: list<tuple<string, string>>, expires: u32, button: option<status-button> }
+  // Ziel der Zwischenablage: eine Zeichenfläche (Arbeitsbereich) oder ein Dialog (Kennung).
+  variant clip-target { canvas(string), dialog(string) }
+
+  // Hintergrund-Aufgaben: Kennung, worauf ein Ergebnis achtet, und wie ein Job endete.
+  type job-id = u64;
+  enum watch { none, section, document }
+  variant job-outcome { done(list<u8>), failed(string), cancelled, crashed(string), stale }
+  // Eigener Datenordner: bleibende Daten oder Zwischenspeicher.
+  enum area { data, cache }
 }
 interface log { use types.{level}; write: func(level: level, text: string); }
 interface i18n { text: func(key: string, args: list<tuple<string, string>>) -> string; }
 interface ui {
-  use types.{level, dialog, file-mode, file-filter, request-id};
+  // `status` heißt hier anders, weil der Aufruf `status` den Namen trägt.
+  use types.{level, dialog, file-mode, file-filter, request-id, status as status-message};
   message: func(level: level, text: string);
   open-dialog: func(d: dialog) -> result<_, string>;
   close-dialog: func(id: string);
   choose-file: func(mode: file-mode, filters: list<file-filter>, suggested: string) -> request-id;
+  // Statuszeile und Fortschritt. `fraction` von 0 bis 1, `none`: unbestimmt.
+  status: func(s: status-message);
+  progress: func(key: string, label-key: string, fraction: option<f32>);
+  progress-done: func(key: string);
 }
 interface rights { use types.{right, request-id}; request: func(r: right) -> request-id; granted: func(r: right) -> bool; }
 interface net { use types.{request-id}; get: func(url: string) -> result<request-id, string>; }
 interface document {
-  use types.{section};
+  use types.{section, doc-state};
   get: func() -> option<section>;
-  begin: func(label-key: string) -> result<_, string>;
+  // `args`: Argumente für den Text des Schritts.
+  begin: func(label-key: string, args: list<tuple<string, string>>) -> result<_, string>;
+  // Ein Schritt über mehrere Aufrufe.
+  begin-long: func(label-key: string, args: list<tuple<string, string>>) -> result<_, string>;
   set: func(s: section) -> result<_, string>;
   remove: func() -> result<_, string>;
   commit: func() -> result<_, string>;
   rollback: func();
+  // Kennung und Stand des aktiven Dokuments (`none`: kein Dokument offen).
+  state: func() -> option<doc-state>;
 }
+// Dateien aus dem Datei-Dialog; stückweise lesen und anhängen.
 interface files {
   read: func(h: u64) -> result<list<u8>, string>;
   write: func(h: u64, bytes: list<u8>) -> result<_, string>;
+  size: func(h: u64) -> result<u64, string>;
+  read-at: func(h: u64, offset: u64, len: u32) -> result<list<u8>, string>;
+  append: func(h: u64, bytes: list<u8>) -> result<_, string>;
+  finish: func(h: u64) -> result<_, string>;
+  abort: func(h: u64);
 }
+// Der freigegebene Ordner; stückweise lesen und anhängen.
 interface folder {
   %list: func(rel: string) -> result<list<string>, string>;
   read: func(rel: string) -> result<list<u8>, string>;
   write: func(rel: string, bytes: list<u8>) -> result<_, string>;
+  size: func(rel: string) -> result<u64, string>;
+  read-at: func(rel: string, offset: u64, len: u32) -> result<list<u8>, string>;
+  append: func(rel: string, bytes: list<u8>) -> result<_, string>;
+  finish: func(rel: string) -> result<_, string>;
+  abort: func(rel: string);
+}
+// Der eigene Datenordner des Plug-ins, ohne Recht.
+interface data {
+  use types.{area};
+  %list: func(a: area, rel: string) -> result<list<string>, string>;
+  size: func(a: area, rel: string) -> result<u64, string>;
+  read: func(a: area, rel: string) -> result<list<u8>, string>;
+  read-at: func(a: area, rel: string, offset: u64, len: u32) -> result<list<u8>, string>;
+  write: func(a: area, rel: string, bytes: list<u8>) -> result<_, string>;
+  append: func(a: area, rel: string, bytes: list<u8>) -> result<_, string>;
+  finish: func(a: area, rel: string) -> result<_, string>;
+  abort: func(a: area, rel: string);
+  remove: func(a: area, rel: string) -> result<_, string>;
+  usage: func() -> u64;
+}
+// Hintergrund-Aufgaben: starten und abbrechen; das Ergebnis kommt über `on-job`.
+interface job {
+  use types.{job-id, watch};
+  start: func(kind: string, input: list<u8>, label-key: string, label-args: list<tuple<string, string>>, watch: watch) -> result<job-id, string>;
+  cancel: func(id: job-id);
+}
+// Innerhalb eines Jobs: Fortschritt melden und Abbruch erfragen.
+interface job-ctx {
+  progress: func(fraction: option<f32>);
+  cancelled: func() -> bool;
 }
 interface model {
   use types.{sketch-info, profile};
   sketches: func() -> result<list<sketch-info>, string>;
   profiles: func(sketch: u64) -> result<list<profile>, string>;
 }
+// Zeichenfläche eines Arbeitsbereichs. Elemente, Fangpunkte und Kennungen gehen als Bytes
+// (Format in `draw`).
+interface canvas {
+  use types.{layer-info};
+  upsert: func(workspace: string, layer: string, elements: list<u8>) -> result<_, string>;
+  remove: func(workspace: string, layer: string, ids: list<u8>) -> result<_, string>;
+  clear-layer: func(workspace: string, layer: string) -> result<_, string>;
+  set-layers: func(workspace: string, layers: list<layer-info>) -> result<_, string>;
+  set-snap-points: func(workspace: string, layer: string, points: list<u8>) -> result<_, string>;
+  set-drag-layer: func(workspace: string, ids: list<u8>) -> result<_, string>;
+  set-selection: func(workspace: string, ids: list<u8>) -> result<_, string>;
+  set-cursor-hint: func(text-key: string);
+  fit-view: func(workspace: string);
+  set-grid: func(workspace: string, spacing: f64) -> result<_, string>;
+  want-hover: func(workspace: string, on: bool);
+  begin-tool: func(workspace: string) -> result<_, string>;
+  end-tool: func(workspace: string);
+}
+
+// Eigene Einstellungen des Plug-ins: der gespeicherte Wert zu einer Feldkennung.
+interface settings {
+  get: func(key: string) -> option<string>;
+}
+// Zwischenablage: nur schreiben, und nur während eines Aufrufs, den der Nutzer ausgelöst hat.
+// Gelesen wird nur über `on-paste`.
+interface clipboard {
+  write-text: func(text: string) -> result<_, string>;
+}
 
 world plugin {
   import log; import i18n; import ui; import rights; import net;
-  import document; import files; import folder; import model;
+  import document; import files; import folder; import model; import canvas;
+  import settings; import clipboard;
+  import data; import job; import job-ctx;
   use types.{host-info, registration, dialog-event, request-id, request-result};
-  use types.{document-event, tree-node, tree-event};
+  use types.{document-event, tree-node, tree-event, canvas-event};
+  use types.{command-context, menu-item, environment, clip-target};
+  use types.{job-id, job-outcome};
+  // Grenzen der Ergebnisse: ein Fehlertext (`string` in
+  // `result<_, string>`) höchstens 1 MiB, angezeigt gekürzt auf 4 KiB; ein Baum (`tree`,
+  // `workspace-tree`) zusammen höchstens 16 MiB (Texte plus Verwaltung im Programm, etwa
+  // 128 Bytes je Knoten und 24 je Befehl). Darüber hebt das Programm das Ergebnis nicht und hält
+  // das Plug-in an (ein Ausfall).
   export init: func(info: host-info) -> result<registration, string>;
-  export run-command: func(id: string) -> result<_, string>;
   export handle-dialog: func(id: string, event: dialog-event) -> result<_, string>;
   export on-result: func(id: request-id, %result: request-result);
   export shutdown: func();
@@ -126,4 +271,20 @@ world plugin {
   export tree: func() -> list<tree-node>;
   export on-tree: func(node: string, e: tree-event);
   export on-model: func(changed: list<u64>);
+  export on-canvas: func(workspace: string, e: canvas-event) -> result<_, string>;
+  export workspace-tree: func(workspace: string) -> list<tree-node>;
+  export on-workspace-tree: func(workspace: string, node: string, e: tree-event);
+  // Befehle kommen nur über `run-command-in`.
+  export run-command-in: func(id: string, ctx: command-context) -> result<_, string>;
+  export context-menu: func(workspace: string, at: tuple<f64, f64>, ids: list<u64>) -> list<menu-item>;
+  export tooltip: func(workspace: string, id: u64) -> option<string>;
+  export on-settings: func(changed: list<string>);
+  export on-environment: func(e: environment);
+  export on-paste: func(target: clip-target, text: string) -> result<_, string>;
+  export on-copy: func(target: clip-target) -> result<_, string>;
+  export on-cut: func(target: clip-target) -> result<_, string>;
+  // Hintergrund-Aufgaben: `run-job` läuft in einer eigenen Instanz, `on-job` bekommt das
+  // Ergebnis in der Hauptinstanz.
+  export run-job: func(kind: string, input: list<u8>) -> result<list<u8>, string>;
+  export on-job: func(id: job-id, outcome: job-outcome);
 }

@@ -76,6 +76,22 @@ impl Places {
             }
         }
     }
+
+    /// Die eigenen Datenordner der Plug-ins (`plugin-data`, Vertrag 0.5): Geschwister des
+    /// Plug-in-Ordners [`Places::user`], damit `scan` ihn nie als Plug-in sieht. Darunter je
+    /// Plug-in `<id>/data` und `<id>/cache`.
+    pub fn data(&self) -> PathBuf {
+        self.user
+            .parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+            .join("plugin-data")
+    }
+}
+
+/// Die Wurzel der eigenen Datenordner dieses Programms: `<Profil>\PlanoraCAD\plugin-data`
+/// (Windows, Roaming), unter Linux neben dem Plug-in-Ordner (siehe [`Places::data`]).
+pub fn plugin_data_root() -> PathBuf {
+    Places::system().data()
 }
 
 /// Woher ein Plug-in kommt.
@@ -128,8 +144,22 @@ fn placeholder(dir_name: &str) -> Manifest {
         rights: Default::default(),
         net_hosts: Vec::new(),
         memory_mb: 0,
+        data_mb: 0,
         document_schema: None,
     }
+}
+
+/// Ist `api` keine unterstützte Fassung des Vertrags, die Meldung für Verwaltung und Installation
+/// (Schlüssel `plugin-api-incompatible`); sonst `None`. Die einzige Stelle für diesen Text.
+pub fn api_incompatible(api: &str) -> Option<String> {
+    if planora_plugin_api::SUPPORTED_APIS.contains(&api) {
+        return None;
+    }
+    Some(tr!(
+        "plugin-api-incompatible",
+        api = api,
+        needed = planora_plugin_api::API_VERSION
+    ))
 }
 
 /// Liest einen Plug-in-Ordner ein (nur das Manifest; `plugin.wasm` muss da sein).
@@ -159,7 +189,9 @@ fn examine(dir: &Path, origin: Origin) -> Found {
         Ok(m) => m,
         Err(e) => return broken(e.to_string()),
     };
-    let problem = if manifest.id != dir_name {
+    let problem = if let Some(text) = api_incompatible(&manifest.api) {
+        Some(text)
+    } else if manifest.id != dir_name {
         Some(tr!(
             "plugin-dir-id-mismatch",
             dir = dir_name,
@@ -305,6 +337,10 @@ fn install_with(
     provenance: Option<&Provenance>,
     remove_old: &dyn Fn(&Path) -> io::Result<()>,
 ) -> io::Result<PathBuf> {
+    // Vor dem Kopieren ablehnen: ein Paket mit fremdem `api` hinterlässt nichts im Plug-in-Ordner.
+    if let Some(text) = api_incompatible(&pkg.manifest.api) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, text));
+    }
     let id = &pkg.manifest.id;
     std::fs::create_dir_all(&places.user)?;
     let target = places.user.join(id);

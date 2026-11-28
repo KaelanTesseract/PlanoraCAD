@@ -43,15 +43,18 @@ use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
 use planora_plugin_host::command_places::CommandPlace;
+use planora_plugin_host::data;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
 use planora_plugin_host::rights::{Answer, Rights, Source};
-use planora_plugin_host::runtime::CommandContext;
+use planora_plugin_host::runtime::{CommandContext, Watch};
 use planora_plugin_host::runtime::{
     DialogEvent, HttpResponse, Level, PickKind, Picked, RequestResult,
 };
-use planora_plugin_host::{EntryState, HostEvent, PluginEntry, PluginHost, PluginState};
+use planora_plugin_host::{
+    DocState, EntryState, FinishedJob, HostEvent, JobOutcome, PluginEntry, PluginHost, PluginState,
+};
 use planora_project::config::{Config, PluginConfig};
 use planora_update::Channel;
 use planora_update::catalog::CatalogEntry;
@@ -126,6 +129,9 @@ pub struct FailureBanner {
 }
 
 /// Ein laufender Netz-Auftrag: Plug-in, Generation, Anfrage und der Auftrag selbst.
+/// Zählung der Belegung eines Datenordners: Plug-in und (Fehler beim Leeren, (Daten, Zwischenspeicher)).
+type UsageJob = (String, Job<(Option<String>, (u64, u64))>);
+
 pub type NetJob = (String, u64, u64, Job<Result<(u16, Vec<u8>), String>>);
 
 /// Die Plug-ins des Programms und was sie gerade vom Programm wollen.
@@ -172,6 +178,11 @@ pub struct Plugins {
     pub install: Option<InstallOffer>,
     /// Ein Paket wird gerade gelesen ([`Plugins::read_package`]): Paket und Pfad oder ein Fehler.
     reading: Option<Job<Result<(Package, PathBuf), String>>>,
+    /// Belegung der eigenen Datenordner (Daten, Zwischenspeicher) je Plug-in, im Hintergrund
+    /// gezählt ([`Plugins::request_usage`]); die Verwaltung zeigt nur diesen Stand.
+    data_usage: BTreeMap<String, (u64, u64)>,
+    /// Laufende Zählungen (nach „Zwischenspeicher leeren“ mit dessen Fehler).
+    usage_jobs: Vec<UsageJob>,
     /// Hinweis im Fenster „Zusatzmodule“ (Lesen, Installieren, Entfernen oder
     /// Speichern misslang); die nächste Handlung dort leert ihn.
     pub note: Option<String>,
@@ -214,6 +225,13 @@ pub struct Plugins {
     pub file_requests: VecDeque<FileRequest>,
     /// Stand der Nachfrage zu `fs-folder` (gewählter Ordner, Haken „auch schreiben“).
     pub folder_ask: FolderAsk,
+    /// Fertige Jobs in der Reihenfolge ihres Endes, noch nicht an `on-job` zugestellt
+    /// ([`deliver_jobs`]; zurückgestellt, solange ihr Plug-in einen langen Schritt offen hat).
+    finished_jobs: VecDeque<FinishedJob>,
+    /// Seit dem letzten Bild kam Fortschritt oder das Ende eines Jobs (der Balken in der
+    /// Statuszeile änderte sich). Die Statuszeile ist dann schon gezeichnet ([`show`] läuft nach
+    /// den Feldern): ohne neues Bild bliebe der alte Balken bis zur nächsten Eingabe stehen.
+    jobs_moved: bool,
 }
 
 impl Default for Plugins {
@@ -403,6 +421,8 @@ impl Plugins {
             generations: BTreeMap::new(),
             install: None,
             reading: None,
+            data_usage: BTreeMap::new(),
+            usage_jobs: Vec::new(),
             note: None,
             repo_fetch: default_repo_fetch,
             link_text: String::new(),
@@ -423,9 +443,15 @@ impl Plugins {
             document: Default::default(),
             file_requests: VecDeque::new(),
             folder_ask: FolderAsk::default(),
+            finished_jobs: VecDeque::new(),
+            jobs_moved: false,
         };
         let services = plugins.document.services();
         plugins.host.set_services(Box::new(services));
+        // Jobs lesen Dateigriffe über denselben Stand (aus ihren eigenen Fäden).
+        plugins
+            .host
+            .set_job_files(std::sync::Arc::new(plugins.document.files.clone()));
         plugins.refresh_provenance();
         plugins
     }
@@ -453,13 +479,12 @@ impl Plugins {
         self.entry(id).map_or_else(|| id.to_string(), entry_name)
     }
 
-    /// Läuft `id` und kennt die Zwischenablage (`on-copy`, `on-cut`, `on-paste`, ab Vertrag 0.4)?
+    /// Nimmt `id` die Zwischenablage an (`on-copy`, `on-cut`, `on-paste`)? Jedes Plug-in des
+    /// Vertrags 0.5 exportiert sie, darum zählt nur, ob es **läuft** (`Running`); ein geladenes,
+    /// angehaltenes, ausgefallenes oder abgeschaltetes Plug-in bekommt nichts.
     pub fn has_clipboard(&self, id: &str) -> bool {
-        self.entry(id).is_some_and(|e| {
-            e.state == EntryState::Running
-                && e.active
-                    .is_some_and(|a| !matches!(e.found[a].manifest.api.as_str(), "0.2" | "0.3"))
-        })
+        self.entry(id)
+            .is_some_and(|e| e.state == EntryState::Running)
     }
 
     fn entry(&self, id: &str) -> Option<&PluginEntry> {
@@ -481,6 +506,8 @@ impl Plugins {
         for event in self.host.poll() {
             changed |= self.handle(event, config);
         }
+        // Fertige Jobs gehen erst in [`deliver_jobs`] an das Plug-in (mit Zugriff auf die Tabs).
+        self.finished_jobs.extend(self.host.take_finished_jobs());
         self.poll_net();
         self.prune();
         changed
@@ -614,8 +641,29 @@ impl Plugins {
                 write_states(&self.host, &self.document.files, config);
                 return true;
             }
+            // Balken mit „Abbrechen“ in der Statuszeile; das Ergebnis stellt [`deliver_jobs`] zu.
+            HostEvent::JobProgress {
+                plugin,
+                id,
+                label,
+                fraction,
+                queued,
+            } => {
+                self.status
+                    .job_progress(&plugin, id, label, fraction, queued);
+                self.jobs_moved = true;
+            }
+            HostEvent::JobEnded { plugin, id } => {
+                self.status.job_ended(&plugin, id);
+                self.jobs_moved = true;
+            }
         }
         false
+    }
+
+    /// Wie viele fertige Jobs noch auf die Zustellung warten.
+    pub fn waiting_jobs(&self) -> usize {
+        self.finished_jobs.len()
     }
 
     /// Die neueste Generation (Instanz) des Plug-ins `id` aus seinen Ereignissen; 0 ohne Ereignis.
@@ -635,8 +683,9 @@ impl Plugins {
                 .retain(|(p, g, _, _)| p != plugin || *g >= generation);
             self.file_requests
                 .retain(|r| r.plugin != plugin || r.generation >= generation);
-            // Griffe und ein Ordner „Nur diesmal“ gehörten der alten Instanz.
-            self.document.files.forget_instance(plugin);
+            // Griffe und ein Ordner „Nur diesmal“ gehörten der alten Instanz; offene Anhänge
+            // nur, wenn sie einer älteren Generation gehören (die neue kann schon angehängt haben).
+            self.document.files.forget_older(plugin, generation);
             // Die Antworten der alten Instanz auf `tooltip` gelten nicht mehr.
             self.document.canvas.forget_plugin_tooltips(plugin);
         }
@@ -823,6 +872,15 @@ impl Plugins {
         self.offer_install_from(package, source, None);
     }
 
+    /// Lehnt ein Paket mit fremdem `api` ab: Meldung in [`Plugins::note`], `true`.
+    fn reject_incompatible(&mut self, package: &Package) -> bool {
+        let Some(text) = plugin_places::api_incompatible(&package.manifest.api) else {
+            return false;
+        };
+        self.note = Some(text);
+        true
+    }
+
     /// Wie [`Plugins::offer_install`], mit der Herkunft `provenance` (über den Repo-Link geholt):
     /// Rechte bleiben nur bei gleicher Herkunft ([`Source`]).
     pub fn offer_install_from(
@@ -831,6 +889,10 @@ impl Plugins {
         source: Option<String>,
         provenance: Option<Provenance>,
     ) {
+        // Fremde Fassung der Schnittstelle: gar nicht erst anbieten.
+        if self.reject_incompatible(&package) {
+            return;
+        }
         let new_source = provenance
             .as_ref()
             .map_or(Source::File, |p| Source::link(&p.link));
@@ -935,10 +997,13 @@ impl Plugins {
     /// [`Plugins::note`]), wenn es misslang.
     pub fn remove(&mut self, id: &str, config: &mut Config) -> bool {
         self.note = None;
-        if let Err(e) = plugin_places::uninstall(self.host.places(), id) {
+        // Beendet die Instanz und löscht auch den eigenen Datenordner (ein Update behält ihn).
+        if let Err(e) = self.host.uninstall(id) {
             self.note = Some(tr!("plugin-remove-failed", error = e.to_string()));
             return false;
         }
+        self.data_usage.remove(id);
+        self.usage_jobs.retain(|(p, _)| p != id);
         config.plugins.remove(id);
         self.host.forget_state(id);
         self.document.files.clear_folder(id);
@@ -1008,6 +1073,16 @@ impl Plugins {
         self.fetching = None;
         match result {
             Ok(f) => {
+                if self.fetch_from_catalog
+                    && let Some(text) = plugin_places::api_incompatible(&f.package.manifest.api)
+                {
+                    // Der Katalog kennt das `api` erst jetzt: die Zeile merkt sich die Ablehnung.
+                    self.catalog.mark_incompatible(
+                        &f.package.manifest.id,
+                        &f.package.manifest.version.to_string(),
+                        text,
+                    );
+                }
                 let link = f.link.web_url();
                 let provenance = Provenance {
                     link: link.clone(),
@@ -1274,6 +1349,74 @@ impl Plugins {
         })
     }
 
+    /// Zählt die Belegung des Datenordners von `id` im Hintergrund (eine laufende Zählung
+    /// für `id` genügt); das Ergebnis steht danach in [`Plugins::data_usage`].
+    pub fn request_usage(&mut self, id: &str) {
+        if self.usage_jobs.iter().any(|(p, _)| p == id) {
+            return;
+        }
+        let root = self.host.places().data();
+        let plugin = id.to_string();
+        let job = Job::spawn(move |_| (None, data::usage_in(&root, &plugin)));
+        self.usage_jobs.push((id.to_string(), job));
+    }
+
+    /// „Zwischenspeicher leeren“: im Hintergrund leeren (läuft das Plug-in, über seinen
+    /// Datenordner, der dann auch offene Anhänge darin verwirft), dann neu zählen. Ein Fehler
+    /// steht danach in [`Plugins::note`].
+    pub fn clear_cache(&mut self, id: &str) {
+        // Eine ältere Zählung käme zu spät und mit dem alten Stand.
+        self.usage_jobs.retain(|(p, _)| p != id);
+        let root = self.host.places().data();
+        let running = self.host.data_folder(id);
+        let plugin = id.to_string();
+        let job = Job::spawn(move |_| {
+            let cleared = match running {
+                Some(d) => d.clear_cache(),
+                None => data::clear_cache_in(&root, &plugin),
+            };
+            (cleared.err(), data::usage_in(&root, &plugin))
+        });
+        self.usage_jobs.push((id.to_string(), job));
+    }
+
+    /// Die zuletzt gezählte Belegung (Daten, Zwischenspeicher) des Datenordners von `id`.
+    pub fn data_usage(&self, id: &str) -> Option<(u64, u64)> {
+        self.data_usage.get(id).copied()
+    }
+
+    /// Läuft noch eine Zählung der Belegung?
+    pub fn is_counting_usage(&self) -> bool {
+        !self.usage_jobs.is_empty()
+    }
+
+    /// Holt fertige Zählungen ab; `true`, wenn eine fertig wurde.
+    fn poll_usage(&mut self) -> bool {
+        let mut done = false;
+        let mut i = 0;
+        while i < self.usage_jobs.len() {
+            let (id, job) = &self.usage_jobs[i];
+            let result = match job.poll() {
+                Poll::Pending => {
+                    i += 1;
+                    continue;
+                }
+                Poll::Ready(r) => Some(r),
+                Poll::Lost => None,
+            };
+            let id = id.clone();
+            self.usage_jobs.remove(i);
+            done = true;
+            if let Some((error, usage)) = result {
+                if let Some(e) = error {
+                    self.note = Some(tr!("plugin-data-clear-failed", error = e));
+                }
+                self.data_usage.insert(id, usage);
+            }
+        }
+        done
+    }
+
     /// Holt ein fertig gelesenes Paket ab und bietet es an (Fehler in [`Plugins::note`]).
     fn poll_reading(&mut self) {
         let Some(job) = &self.reading else {
@@ -1501,6 +1644,7 @@ impl Plugins {
         self.poll_fetching();
         acted |= was_fetching && !self.is_fetching();
         acted |= self.poll_checks();
+        acted |= self.poll_usage();
         acted |= self.catalog.poll();
         if let Some(offer) = &self.install
             && let Some(choice) = plugin_prompts::show_install(ctx, offer, prompt_open)
@@ -1583,6 +1727,8 @@ impl Plugins {
             Some(BannerAction::CloseUpdates) => self.notice = false,
             None => {}
         }
+        // Ein geänderter Balken (Fortschritt, Ende) zeigt sich erst im nächsten Bild.
+        acted |= std::mem::take(&mut self.jobs_moved);
         // Antworten und Ergebnisse erreichen das Plug-in erst beim nächsten `poll`.
         if acted {
             ctx.request_repaint();
@@ -1600,6 +1746,7 @@ impl Plugins {
             || self.is_reading()
             || self.is_fetching()
             || self.is_checking()
+            || self.is_counting_usage()
             || self.catalog.is_loading()
         {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -1722,6 +1869,16 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         ws.plugins_pending = true;
         ws.try_persist_config();
     }
+    // Fertige Jobs gleich nach `poll` (in `frame`) zustellen; zurückgestellte bald erneut.
+    let waiting = ws.plugins.waiting_jobs();
+    if deliver_jobs(ws) {
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+    // Ein zugestelltes Ergebnis ändert Dokument und Verlauf nach der Zeichenfläche: erst das
+    // nächste Bild zeigt es (sonst erst nach der nächsten Eingabe, Handtest Etappe 5).
+    if ws.plugins.waiting_jobs() < waiting {
+        ctx.request_repaint();
+    }
     model_pick_after(ws);
     crate::plugin_settings::show(ctx, ws);
     crate::plugin_document::sync(ws);
@@ -1752,6 +1909,69 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         state.info = None;
         state.info_outlives_step = false;
     }
+}
+
+/// Der Ausgang, den das Plug-in für `job` bekommt, wenn `now` der Stand des aktiven Tabs bei der
+/// Zustellung ist (ohne Dokument `None`). Nur `done` wird zu `stale`: bei `watch section` ein
+/// anderes aktives Dokument oder ein anderer Zähler des eigenen Abschnitts, bei `watch document`
+/// ein anderes aktives Dokument oder ein anderer Zähler des Dokuments; `watch none` bleibt `done`.
+/// Ein Tab-Wechsel hin und zurück ändert keinen Zähler.
+pub fn job_outcome(job: &FinishedJob, now: Option<DocState>) -> JobOutcome {
+    if !matches!(job.outcome, JobOutcome::Done(_)) {
+        return job.outcome.clone();
+    }
+    let same = |a: &DocState, b: &DocState| match job.watch {
+        Watch::None => true,
+        Watch::Section => a.doc == b.doc && a.section == b.section,
+        Watch::Document => a.doc == b.doc && a.model == b.model,
+    };
+    let fresh = match (job.watch, job.started, now) {
+        (Watch::None, _, _) => true,
+        (_, Some(a), Some(b)) => same(&a, &b),
+        // Ohne Dokument beim Start oder jetzt: nichts, worauf das Ergebnis noch passt.
+        _ => false,
+    };
+    if fresh {
+        job.outcome.clone()
+    } else {
+        JobOutcome::Stale
+    }
+}
+
+/// Stellt die fertigen Jobs zu (jedes Bild nach `poll`, in der Reihenfolge ihres Endes): hat ihr
+/// Plug-in einen langen Schritt offen, wartet der Job (und jeder spätere desselben Plug-ins) bis
+/// zu einem späteren Bild. Ist das aktive Tab für Plug-ins gesperrt (eine Skizze offen, ein
+/// Wahlmodus, eine alte Version, ein Export – `DocTab::plugin_block`), warten alle: ein
+/// `document.begin` in `on-job` schlüge fehl, und das Ergebnis ginge verloren. Sonst prüft es den
+/// Stand **jetzt** ([`job_outcome`]) und ruft `on-job` mit den Diensten des aktiven Tabs; ein
+/// `commit` darin wird ein eigener Rückgängig-Schritt. `true`, wenn Jobs zurückgestellt bleiben
+/// (dann bald noch einmal versuchen).
+pub fn deliver_jobs(ws: &mut Workspace) -> bool {
+    use planora_plugin_host::HostServices as _;
+    if ws.plugins.finished_jobs.is_empty() {
+        return false;
+    }
+    if ws.active_tab().plugin_block().is_some() {
+        return true;
+    }
+    let jobs = std::mem::take(&mut ws.plugins.finished_jobs);
+    let mut held: VecDeque<FinishedJob> = VecDeque::new();
+    for job in jobs {
+        // Neu nach jeder Zustellung: ein `on-job` kann selbst einen langen Schritt beginnen.
+        if held.iter().any(|h| h.plugin == job.plugin) || ws.plugins.host.has_long_step(&job.plugin)
+        {
+            held.push_back(job);
+            continue;
+        }
+        crate::plugin_document::publish(ws);
+        let now = ws.plugins.document.services().document_state(&job.plugin);
+        let outcome = job_outcome(&job, now);
+        ws.plugins.host.deliver_job(job, outcome);
+        crate::plugin_document::apply_commits(ws);
+    }
+    // Während der Zustellung kam nichts hinzu (`poll` läuft nur in `Plugins::update`).
+    ws.plugins.finished_jobs = held;
+    !ws.plugins.finished_jobs.is_empty()
 }
 
 /// Was im Tab `tab` außer „Im Modell wählen“ läuft ([`OtherModes`]).

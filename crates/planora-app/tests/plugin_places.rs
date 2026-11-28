@@ -151,24 +151,24 @@ fn leiste(r: &mut Rig) -> Vec<(String, Rect)> {
 
 #[test]
 fn builtin_menus_unchanged_without_places() {
-    // Ein Plug-in ohne Plätze (beispiel-flaeche) ändert die Menüs nicht.
+    // Ein Plug-in ohne Plätze (beispiel-hallo) ändert die Menüs nicht.
     for menu in [
         app::create_menu as MenuFn,
         app::insert_menu as MenuFn,
         app::inspect_menu as MenuFn,
     ] {
         let leer = menu_labels(&mut rig_ohne_plugins(), menu);
-        let alt = menu_labels(&mut rig_mit(&["beispiel-flaeche-0-3"]), menu);
+        let hallo = menu_labels(&mut rig_mit(&["beispiel-hallo"]), menu);
         assert!(!leer.is_empty());
-        assert_eq!(leer, alt);
+        assert_eq!(leer, hallo);
     }
 }
 
 #[test]
 fn builtin_toolbar_unchanged_without_places() {
     let mut leer = rig_ohne_plugins();
-    let mut alt = rig_mit(&["beispiel-flaeche-0-3"]);
-    assert_eq!(leiste(&mut leer), leiste(&mut alt));
+    let mut hallo = rig_mit(&["beispiel-hallo"]);
+    assert_eq!(leiste(&mut leer), leiste(&mut hallo));
 }
 
 #[test]

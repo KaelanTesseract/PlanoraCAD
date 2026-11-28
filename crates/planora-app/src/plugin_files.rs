@@ -16,12 +16,19 @@
 //! Ordners wird abgelehnt, auch wenn er innerhalb bliebe) und das Ziel danach noch einmal
 //! kanonisiert und gegen den Ordner geprüft.
 //!
+//! **In Stücken (Vertrag 0.5).** `size`/`read-at` lesen große Dateien in Ausschnitten;
+//! `append` schreibt in `<Ziel>.planora-part` neben dem Ziel, `finish` ersetzt das Ziel atomar
+//! ([`planora_plugin_host::stuecke`]). Die offenen Zwischendateien gehören der Instanz: endet sie,
+//! löscht [`FilesShared::forget_instance`] sie, und das Ziel bleibt, wie es war.
+//!
 //! [`HostEvent::ChooseFile`]: planora_plugin_host::HostEvent::ChooseFile
 
 use crate::file_chooser::{ChooserMode, FileChooser};
 use planora_i18n::tr;
+use planora_plugin_host::JobFiles;
 use planora_plugin_host::runtime::{FileFilter, FileMode};
 use planora_plugin_host::services::{MAX_BYTES, check_rel_path, check_size};
+use planora_plugin_host::stuecke::{self, Anhaenge};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::Read;
@@ -59,11 +66,53 @@ struct State {
     /// Griffe je Plug-in in der Reihenfolge der Vergabe.
     handles: BTreeMap<String, VecDeque<Chosen>>,
     folders: BTreeMap<String, FolderGrant>,
+    /// Offene Zwischendateien aus `append` je Plug-in. Während eines Aufrufs ist der Eintrag
+    /// herausgenommen (die Dateiarbeit läuft ohne Sperre, siehe [`FilesShared::anhaenge`]).
+    anhaenge: BTreeMap<String, Anhaenge>,
+    /// Die Generation der Instanz, der die offenen Anhänge gehören (aus `chunk_instance`).
+    generationen: BTreeMap<String, u64>,
+    /// Zählt je Plug-in, wie oft seine Anhänge verworfen wurden: ein während eines Aufrufs
+    /// herausgenommener Eintrag kommt danach nur zurück, wenn sich der Zähler nicht geändert hat.
+    epochen: BTreeMap<String, u64>,
+}
+
+impl State {
+    /// Vergisst die Griffe und einen nur für diese Instanz gewählten Ordner.
+    fn forget_handles(&mut self, plugin: &str) {
+        self.handles.remove(plugin);
+        if self.folders.get(plugin).is_some_and(|f| !f.saved) {
+            self.folders.remove(plugin);
+        }
+    }
+
+    /// Nimmt die offenen Anhänge von `plugin` heraus (zum Verwerfen außerhalb der Sperre).
+    fn take_anhaenge(&mut self, plugin: &str) -> Option<Anhaenge> {
+        *self.epochen.entry(plugin.to_string()).or_default() += 1;
+        self.generationen.remove(plugin);
+        self.anhaenge.remove(plugin)
+    }
 }
 
 /// Der gemeinsame Stand von Programm und Diensten (Griffe, Ordner).
 #[derive(Clone, Default)]
 pub struct FilesShared(Arc<Mutex<State>>);
+
+/// Hintergrund-Aufgaben (Vertrag 0.5) lesen die Griffe ihres Plug-ins aus ihren eigenen Fäden:
+/// dieselben Prüfungen wie `files.read`/`size`/`read-at`, nur lesend. Der Stand ist kurz gesperrt,
+/// gelesen wird ohne Sperre.
+impl JobFiles for FilesShared {
+    fn size(&self, plugin: &str, h: u64) -> Result<u64, String> {
+        FilesShared::size(self, plugin, h)
+    }
+
+    fn read_at(&self, plugin: &str, h: u64, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+        FilesShared::read_at(self, plugin, h, offset, len)
+    }
+
+    fn read(&self, plugin: &str, h: u64) -> Result<Vec<u8>, String> {
+        FilesShared::read(self, plugin, h)
+    }
+}
 
 impl FilesShared {
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -84,13 +133,55 @@ impl FilesShared {
         handle
     }
 
-    /// Vergisst die Griffe und einen nur für diese Instanz gewählten Ordner (die Instanz ist
-    /// fort).
+    /// Vergisst die Griffe und einen nur für diese Instanz gewählten Ordner und löscht ihre offenen
+    /// Zwischendateien aus `append` (die Instanz ist fort; die Ziele bleiben unverändert).
     pub fn forget_instance(&self, plugin: &str) {
-        let mut s = self.lock();
-        s.handles.remove(plugin);
-        if s.folders.get(plugin).is_some_and(|f| !f.saved) {
-            s.folders.remove(plugin);
+        let verworfen = {
+            let mut s = self.lock();
+            s.forget_handles(plugin);
+            s.take_anhaenge(plugin)
+        };
+        // Löschen außerhalb der Sperre.
+        if let Some(mut a) = verworfen {
+            a.abort_all();
+        }
+    }
+
+    /// Wie [`Self::forget_instance`], wenn das erste Ereignis der Instanz `generation` ankommt
+    /// (es kann später kommen als ihre ersten Aufrufe): Anhänge verwirft es nur, wenn sie einer
+    /// älteren Generation gehören – die der laufenden Instanz bleiben.
+    pub fn forget_older(&self, plugin: &str, generation: u64) {
+        let verworfen = {
+            let mut s = self.lock();
+            s.forget_handles(plugin);
+            let alt = s.generationen.get(plugin).is_some_and(|g| *g < generation);
+            if alt { s.take_anhaenge(plugin) } else { None }
+        };
+        if let Some(mut a) = verworfen {
+            a.abort_all();
+        }
+    }
+
+    /// Vor jedem `append`/`finish`/`abort`: die rufende Instanz hat die Generation `generation`.
+    /// Gehören die offenen Anhänge einer älteren, werden sie verworfen.
+    pub fn chunk_instance(&self, plugin: &str, generation: u64) {
+        let verworfen = {
+            let mut s = self.lock();
+            match s.generationen.get(plugin).copied() {
+                Some(g) if g >= generation => None,
+                Some(_) => {
+                    let a = s.take_anhaenge(plugin);
+                    s.generationen.insert(plugin.to_string(), generation);
+                    a
+                }
+                None => {
+                    s.generationen.insert(plugin.to_string(), generation);
+                    None
+                }
+            }
+        };
+        if let Some(mut a) = verworfen {
+            a.abort_all();
         }
     }
 
@@ -134,6 +225,76 @@ impl FilesShared {
         write_atomic(&c.path, bytes)
     }
 
+    /// `files.size`.
+    pub fn size(&self, plugin: &str, handle: u64) -> Result<u64, String> {
+        stuecke::size(&self.chosen(plugin, handle)?.path)
+    }
+
+    /// `files.read-at`: ein Ausschnitt (am Ende kürzer, dahinter leer).
+    pub fn read_at(
+        &self,
+        plugin: &str,
+        handle: u64,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        stuecke::read_at(&self.chosen(plugin, handle)?.path, offset, len)
+    }
+
+    /// Der Pfad hinter einem Griff aus „Speichern“ (sonst ein Fehler).
+    fn save_path(&self, plugin: &str, handle: u64) -> Result<PathBuf, String> {
+        let c = self.chosen(plugin, handle)?;
+        if c.mode != FileMode::Save {
+            return Err(tr!("plugin-file-read-only"));
+        }
+        Ok(c.path)
+    }
+
+    /// Ein Aufruf auf die offenen Anhänge von `plugin`. Die Dateiarbeit (bis 64 MiB schreiben,
+    /// `sync_all`, umbenennen) läuft ohne die Sperre: der Eintrag wird herausgenommen und danach
+    /// zurückgelegt – außer er wurde inzwischen verworfen (dann wird auch er verworfen).
+    fn anhaenge<T>(&self, plugin: &str, f: impl FnOnce(&mut Anhaenge) -> T) -> T {
+        let (mut a, epoche) = {
+            let mut s = self.lock();
+            let a = s.anhaenge.remove(plugin).unwrap_or_default();
+            (a, s.epochen.get(plugin).copied().unwrap_or(0))
+        };
+        let r = f(&mut a);
+        let uebrig = {
+            let mut s = self.lock();
+            if s.epochen.get(plugin).copied().unwrap_or(0) == epoche
+                && !s.anhaenge.contains_key(plugin)
+            {
+                s.anhaenge.insert(plugin.to_string(), a);
+                None
+            } else {
+                Some(a)
+            }
+        };
+        // Verworfen während des Aufrufs: `Drop` löscht die Zwischendateien (außerhalb der Sperre).
+        drop(uebrig);
+        r
+    }
+
+    /// `files.append`: an die Zwischendatei neben der gewählten Datei (nur „Speichern“).
+    pub fn append(&self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        let ziel = self.save_path(plugin, handle)?;
+        self.anhaenge(plugin, |a| a.append(&ziel, bytes))
+    }
+
+    /// `files.finish`: ersetzt die gewählte Datei atomar.
+    pub fn finish(&self, plugin: &str, handle: u64) -> Result<(), String> {
+        let ziel = self.save_path(plugin, handle)?;
+        self.anhaenge(plugin, |a| a.finish(&ziel))
+    }
+
+    /// `files.abort`: verwirft die Zwischendatei.
+    pub fn abort(&self, plugin: &str, handle: u64) {
+        if let Ok(c) = self.chosen(plugin, handle) {
+            self.anhaenge(plugin, |a| a.abort(&c.path));
+        }
+    }
+
     fn grant(&self, plugin: &str) -> Result<FolderGrant, String> {
         self.folder(plugin).ok_or_else(|| tr!("plugin-folder-none"))
     }
@@ -158,6 +319,55 @@ impl FilesShared {
         }
         check_size(bytes.len())?;
         write_atomic(&folder_target(&g.root, rel, Use::Write)?, bytes)
+    }
+
+    /// `folder.size`: die Größe einer Datei im Ordner.
+    pub fn folder_size(&self, plugin: &str, rel: &str) -> Result<u64, String> {
+        let g = self.grant(plugin)?;
+        stuecke::size(&folder_target(&g.root, rel, Use::Read)?)
+    }
+
+    /// `folder.read-at`: ein Ausschnitt einer Datei im Ordner.
+    pub fn folder_read_at(
+        &self,
+        plugin: &str,
+        rel: &str,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        let g = self.grant(plugin)?;
+        stuecke::read_at(&folder_target(&g.root, rel, Use::Read)?, offset, len)
+    }
+
+    /// Das Ziel einer Schreibaktion im Ordner (nur mit „auch schreiben“).
+    fn folder_write_target(&self, plugin: &str, rel: &str) -> Result<PathBuf, String> {
+        let g = self.grant(plugin)?;
+        if !g.write {
+            return Err(tr!("plugin-folder-read-only"));
+        }
+        folder_target(&g.root, rel, Use::Write)
+    }
+
+    /// `folder.append`: an die Zwischendatei neben `rel` (nur mit „auch schreiben“).
+    pub fn folder_append(&self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        let ziel = self.folder_write_target(plugin, rel)?;
+        self.anhaenge(plugin, |a| a.append(&ziel, bytes))
+    }
+
+    /// `folder.finish`: ersetzt `rel` atomar.
+    pub fn folder_finish(&self, plugin: &str, rel: &str) -> Result<(), String> {
+        let ziel = self.folder_write_target(plugin, rel)?;
+        self.anhaenge(plugin, |a| a.finish(&ziel))
+    }
+
+    /// `folder.abort`: verwirft die Zwischendatei von `rel`.
+    pub fn folder_abort(&self, plugin: &str, rel: &str) {
+        let Ok(g) = self.grant(plugin) else {
+            return;
+        };
+        if let Ok(ziel) = folder_target(&g.root, rel, Use::Write) {
+            self.anhaenge(plugin, |a| a.abort(&ziel));
+        }
     }
 }
 

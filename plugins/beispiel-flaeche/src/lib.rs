@@ -1,4 +1,4 @@
-//! Beispiel-Plug-in (Vertrag 0.4): zwei Arbeitsbereiche mit Zeichenfläche, „Fläche A“ und
+//! Beispiel-Plug-in (Vertrag 0.5): zwei Arbeitsbereiche mit Zeichenfläche, „Fläche A“ und
 //! „Fläche B“. Es zeigt die Bausteine der Zeichenfläche an kleinen Befehlen:
 //!
 //! - „Rechteck“ (Taste R) und „Linie“ (Taste L): Werkzeuge mit zwei Klicks; zwischen den Klicks
@@ -19,6 +19,27 @@
 //! Knopf „Rückgängig“; Kopieren schreibt die Auswahl als Text, Einfügen legt Elemente aus Text an;
 //! bei einer neuen Umgebung (Einheit, Design, Sprache) holt das Plug-in seine Beschriftungen neu.
 //!
+//! Neu mit 0.5:
+//!
+//! - „Raster füllen“ (Menü „Erstellen“) rechnet 20 × 20 Rechtecke in einem Hintergrund-Job
+//!   (`job.start`, `run-job`): langsam mit Absicht, mit Fortschritt und „Abbrechen“ in der
+//!   Statuszeile. Das Ergebnis kommt in `on-job` als ein Schritt „Raster füllen: N Rechtecke“.
+//!   Der Job achtet auf den Abschnitt (`watch = section`): hat sich das Dokument inzwischen
+//!   geändert, kommt `stale`, und das Plug-in startet höchstens dreimal neu, danach meldet die
+//!   Statuszeile „Ergebnis veraltet“.
+//! - „Rechtecke verschieben“ ist ein langer Schritt wie „Verschieben“ in Fusion (`begin-long`, je
+//!   Ziehen ein Zwischenstand mit `set`, Eingabe bzw. „Verschieben beenden“ `commit`, Esc bzw.
+//!   „Verschieben abbrechen“ `rollback`), siehe [`verschieben_beginnen`]; freies Ziehen bleibt ein
+//!   einzelner Schritt.
+//! - „Rechtecke importieren“ liest eine Textdatei (Zeilen wie beim Kopieren) in Stücken zu 1 MiB
+//!   (`files.size`, `files.read-at`); „Rechtecke exportieren“ schreibt stückweise (`files.append`,
+//!   `files.finish`) mit der Kopfzeile `# PlanoraCAD beispiel-flaeche <UTC-Zeit ISO 8601>`.
+//! - Der eigene Datenordner: die zuletzt benutzte Gitterweite in `data/einstellungen.txt`, die
+//!   berechneten Raster als Vorschau im Zwischenspeicher (`cache/raster-<schlüssel>.bin`; ein
+//!   zweites „Raster füllen“ mit derselben Eingabe ist darum sofort fertig).
+//! - Nach `recovered` (Neustart nach einem Ausfall), `opened` und `switched` baut das Plug-in
+//!   Fläche und Auswahl aus dem Abschnitt neu auf (die Auswahl ist danach leer).
+//!
 //! Die Daten stehen im Abschnitt des Dokuments (Schema 2, eigene kleine Bytes); Ebenen, Auswahl
 //! und Ansicht nicht. Nach `on-document` und `workspace-activated` zeichnet das Plug-in neu. Der
 //! Baum eines Arbeitsbereichs zeigt die Ebenen „Rahmen“ und „Linien“ mit Auge und darunter je
@@ -28,17 +49,19 @@
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit-0.4",
+    path: "../../crates/planora-plugin-api/wit",
     world: "plugin",
     generate_all,
 });
 
 use planora::plugin::types::{
-    ColorRole as Rolle, Command, Dialog, Field, FieldKind, FieldValue, LayerColor, LayerInfo,
-    LengthUnit, Level, MenuKind, MouseButton, NumberField, Section, Status, StatusButton,
-    StatusLevel, ToolbarGroup, Unit, Workspace,
+    Area, ColorRole as Rolle, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode,
+    LayerColor, LayerInfo, LengthUnit, Level, MenuKind, MouseButton, NumberField, Section, Status,
+    StatusButton, StatusLevel, ToolbarGroup, Unit, Watch, Workspace,
 };
-use planora::plugin::{canvas, clipboard, document, i18n, log, settings, ui};
+use planora::plugin::{
+    canvas, clipboard, data, document, files, i18n, job, job_ctx, log, settings, ui,
+};
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, write_ids, write_points,
 };
@@ -56,7 +79,7 @@ const BEREICHE: [&str; 2] = ["flaeche-a", "flaeche-b"];
 const KUERZEL: [&str; 2] = ["a", "b"];
 
 /// Die Befehle je Bereich und ihr vorgeschlagenes Tastenkürzel.
-const BEFEHLE: [(&str, Option<&str>); 8] = [
+const BEFEHLE: [(&str, Option<&str>); 14] = [
     ("rechteck", Some("R")),
     ("linie", Some("L")),
     ("loeschen", Some("Entf")),
@@ -66,6 +89,14 @@ const BEFEHLE: [(&str, Option<&str>); 8] = [
     ("rueckgaengig", None),
     ("ebene-rahmen", None),
     ("ebene-linien", None),
+    // Vertrag 0.5: Hintergrund-Job und Dateien in Stücken.
+    ("raster", None),
+    ("importieren", None),
+    ("exportieren", None),
+    // „Rechtecke verschieben“ als langer Schritt (wie „Verschieben“ in Fusion).
+    ("verschieben", None),
+    ("verschieben-fertig", None),
+    ("verschieben-abbrechen", None),
 ];
 
 /// Die Befehle nur für Kontextmenü und Statusknopf: sie stehen an keinem Platz.
@@ -226,20 +257,29 @@ fn laden() -> Vec<Teil> {
 
 /// Schreibt alle Elemente als einen Rückgängig-Schritt `schritt` (ohne Elemente: kein Abschnitt).
 fn speichern(teile: &[Teil], schritt: &str) -> Result<(), String> {
-    document::begin(schritt)?;
-    let r = if teile.is_empty() {
+    speichern_mit(teile, schritt, &[])
+}
+
+/// Wie [`speichern`], mit Argumenten für den Text des Schritts (Vertrag 0.5).
+fn speichern_mit(teile: &[Teil], schritt: &str, args: &[(String, String)]) -> Result<(), String> {
+    document::begin(schritt, args)?;
+    if let Err(e) = schreiben(teile) {
+        document::rollback();
+        return Err(e);
+    }
+    document::commit()
+}
+
+/// Setzt den Abschnitt in einem offenen Schritt (ohne Elemente: kein Abschnitt).
+fn schreiben(teile: &[Teil]) -> Result<(), String> {
+    if teile.is_empty() {
         document::remove()
     } else {
         document::set(&Section {
             schema: SCHEMA,
             bytes: kodieren(teile),
         })
-    };
-    if let Err(e) = r {
-        document::rollback();
-        return Err(e);
     }
-    document::commit()
 }
 
 fn naechste_id(teile: &[Teil]) -> u64 {
@@ -465,8 +505,11 @@ fn werkzeug_aufraeumen(bereich: usize) -> Result<(), String> {
 
 // ---------------------------------------------------------------- Ändern
 
-/// `drag-finished`: verschiebt die gezogenen Elemente als einen Schritt.
+/// `drag-finished`: verschiebt die gezogenen Elemente. Ohne den Befehl „Rechtecke verschieben“
+/// ist das ein eigener Schritt (`begin`/`commit`); mit offenem Befehl ein Zwischenstand im
+/// langen Schritt (nur `set`, siehe [`verschieben_beginnen`]).
 fn verschieben(bereich: usize, ids: &[u64], dx: f64, dy: f64) -> Result<(), String> {
+    // Im offenen langen Schritt liefert `document.get` schon den Stand mit den Zwischenständen.
     let mut teile = laden();
     let mut bewegt = false;
     for t in teile
@@ -478,9 +521,59 @@ fn verschieben(bereich: usize, ids: &[u64], dx: f64, dy: f64) -> Result<(), Stri
         bewegt = true;
     }
     if bewegt {
-        speichern(&teile, "schritt-verschieben")?;
+        if verschieben_offen() == Some(bereich) {
+            schreiben(&teile)?;
+        } else {
+            speichern(&teile, "schritt-verschieben")?;
+        }
     }
     zeichnen(bereich, &teile)
+}
+
+/// Der Bereich, in dem „Rechtecke verschieben“ gerade offen ist.
+static VERSCHIEBEN: Mutex<Option<usize>> = Mutex::new(None);
+
+fn verschieben_offen() -> Option<usize> {
+    VERSCHIEBEN.lock().ok().and_then(|v| *v)
+}
+
+fn verschieben_setzen(bereich: Option<usize>) {
+    if let Ok(mut v) = VERSCHIEBEN.lock() {
+        *v = bereich;
+    }
+}
+
+/// „Rechtecke verschieben“ (wie der Befehl „Verschieben“ in Fusion): öffnet einen langen Schritt
+/// (`begin-long`). Jedes Ziehen der Auswahl ist danach ein Zwischenstand (`set`), den die Fläche
+/// sofort zeigt; Eingabe oder „Verschieben beenden“ übernimmt alles als **einen**
+/// Rückgängig-Schritt (`commit`), Esc oder „Verschieben abbrechen“ verwirft es (`rollback`).
+/// Strg+Z, ein anderes Tab oder eine Skizze brechen ab (`step-cancelled`).
+fn verschieben_beginnen(bereich: usize) -> Result<(), String> {
+    if verschieben_offen().is_some() {
+        return Ok(());
+    }
+    document::begin_long("schritt-rechtecke-verschieben", &[])?;
+    verschieben_setzen(Some(bereich));
+    canvas::set_cursor_hint("hinweis-verschieben");
+    Ok(())
+}
+
+/// Beendet „Rechtecke verschieben“: `true` übernimmt (`commit`), `false` verwirft (`rollback`).
+fn verschieben_beenden(bereich: usize, uebernehmen: bool) -> Result<(), String> {
+    if verschieben_offen() != Some(bereich) {
+        return Ok(());
+    }
+    verschieben_setzen(None);
+    canvas::set_cursor_hint("");
+    let r = if uebernehmen {
+        document::commit()
+    } else {
+        document::rollback();
+        Ok(())
+    };
+    // Nach `rollback` gilt wieder der Stand vor dem Befehl.
+    zeichnen(bereich, &laden())?;
+    r
 }
 
 /// Die Elemente, auf die ein Befehl wirkt: die Auswahl; zeigt `ziel` (Treffer des Rechtsklicks)
@@ -644,12 +737,38 @@ fn zweitausend(bereich: usize) -> Result<(), String> {
 
 // ---------------------------------------------------------------- Einstellungen, Tooltip
 
-/// Die Gitterweite aus der Einstellung (mm); ohne gültigen Wert die Vorgabe.
+/// Die Gitterweite aus der Einstellung (mm); ohne gültigen Wert die zuletzt benutzte aus dem
+/// Datenordner, sonst die Vorgabe.
 fn gitter() -> f64 {
+    let gueltig = |x: &f64| x.is_finite() && *x > 0.0;
     settings::get("gitter")
         .and_then(|t| t.trim().parse::<f64>().ok())
-        .filter(|x| x.is_finite() && *x > 0.0)
+        .filter(gueltig)
+        .or_else(|| gitter_gemerkt().filter(gueltig))
         .unwrap_or(GITTER_VORGABE)
+}
+
+/// Die Datei im eigenen Datenordner (Bereich `data`) mit der zuletzt benutzten Gitterweite.
+const EINSTELLUNGEN: &str = "einstellungen.txt";
+
+/// Die zuletzt benutzte Gitterweite aus `data/einstellungen.txt` (Zeile `gitter=<mm>`).
+fn gitter_gemerkt() -> Option<f64> {
+    let bytes = data::read(Area::Data, EINSTELLUNGEN).ok()?;
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .find_map(|z| z.strip_prefix("gitter="))
+        .and_then(|w| w.trim().parse().ok())
+}
+
+/// Merkt die Gitterweite `w` im Datenordner (bleibt über Updates des Plug-ins hinweg).
+fn gitter_merken(w: f64) {
+    if let Err(e) = data::write(
+        Area::Data,
+        EINSTELLUNGEN,
+        format!("gitter={w}\n").as_bytes(),
+    ) {
+        log::write(Level::Warning, &e);
+    }
 }
 
 /// Setzt das Raster des Bereichs auf die Gitterweite.
@@ -726,54 +845,73 @@ fn tooltip_text(t: &Teil) -> String {
 
 // ---------------------------------------------------------------- Zwischenablage
 
-/// Die Elemente `ids` als Text: je Zeile `rechteck|linie x1 y1 x2 y2` (mm).
-fn als_text(bereich: usize, ids: &[u64]) -> String {
-    let mut out = String::new();
-    for t in laden()
-        .iter()
-        .filter(|t| t.bereich == bereich && ids.contains(&t.id))
-    {
-        let art = match t.art {
-            Art::Rechteck => "rechteck",
-            Art::Linie => "linie",
-        };
-        out.push_str(&format!(
-            "{art} {} {} {} {}\n",
-            t.a[0], t.a[1], t.b[0], t.b[1]
-        ));
-    }
-    out
+/// Ein Element als Textzeile `rechteck|linie x1 y1 x2 y2` (mm, mit Zeilenende).
+fn zeile(t: &Teil) -> String {
+    let art = match t.art {
+        Art::Rechteck => "rechteck",
+        Art::Linie => "linie",
+    };
+    format!("{art} {} {} {} {}\n", t.a[0], t.a[1], t.b[0], t.b[1])
 }
 
-/// So viele Zeilen liest „Einfügen“ höchstens.
+/// Die Elemente `ids` als Text: je Zeile eine [`zeile`].
+fn als_text(bereich: usize, ids: &[u64]) -> String {
+    laden()
+        .iter()
+        .filter(|t| t.bereich == bereich && ids.contains(&t.id))
+        .map(zeile)
+        .collect()
+}
+
+/// So viele Zeilen liest „Einfügen“ höchstens (und so viele Elemente „Importieren“).
 const MAX_ZEILEN: usize = 10_000;
 
-/// Legt die Elemente aus `text` an (Zeilen wie in [`als_text`], andere werden übersprungen) und
+/// Ein Element aus einer Zeile wie in [`zeile`]: Art und die zwei Punkte (sonst `None`).
+fn zeile_lesen(zeile: &str) -> Option<(Art, [f64; 2], [f64; 2])> {
+    let mut w = zeile.split_whitespace();
+    let art = match w.next() {
+        Some("rechteck") => Art::Rechteck,
+        Some("linie") => Art::Linie,
+        _ => return None,
+    };
+    let v: Vec<f64> = w.filter_map(|x| x.parse().ok()).collect();
+    if v.len() != 4 || !v.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    // Ein Rechteck hat `a` unten links und `b` oben rechts, egal in welcher Reihenfolge der Text
+    // die Ecken nennt.
+    Some(match art {
+        Art::Rechteck => (
+            art,
+            [v[0].min(v[2]), v[1].min(v[3])],
+            [v[0].max(v[2]), v[1].max(v[3])],
+        ),
+        Art::Linie => (art, [v[0], v[1]], [v[2], v[3]]),
+    })
+}
+
+/// Legt die Elemente aus `text` an (Zeilen wie in [`zeile`], andere werden übersprungen) und
 /// wählt sie; ein Schritt.
 fn einfuegen(bereich: usize, text: &str) -> Result<(), String> {
+    let neu: Vec<_> = text
+        .lines()
+        .take(MAX_ZEILEN)
+        .filter_map(zeile_lesen)
+        .collect();
+    anlegen(bereich, &neu, "schritt-einfuegen", &[])
+}
+
+/// Legt die Elemente `neu` im Bereich an und wählt sie; ein Schritt `schritt` (ohne Elemente
+/// keiner).
+fn anlegen(
+    bereich: usize,
+    neu: &[(Art, [f64; 2], [f64; 2])],
+    schritt: &str,
+    args: &[(String, String)],
+) -> Result<(), String> {
     let mut teile = laden();
-    let mut id = naechste_id(&teile);
     let mut ids = Vec::new();
-    for zeile in text.lines().take(MAX_ZEILEN) {
-        let mut w = zeile.split_whitespace();
-        let art = match w.next() {
-            Some("rechteck") => Art::Rechteck,
-            Some("linie") => Art::Linie,
-            _ => continue,
-        };
-        let v: Vec<f64> = w.filter_map(|x| x.parse().ok()).collect();
-        if v.len() != 4 || !v.iter().all(|x| x.is_finite()) {
-            continue;
-        }
-        // Ein Rechteck hat `a` unten links und `b` oben rechts, egal in welcher Reihenfolge der Text
-        // die Ecken nennt.
-        let (a, b) = match art {
-            Art::Rechteck => (
-                [v[0].min(v[2]), v[1].min(v[3])],
-                [v[0].max(v[2]), v[1].max(v[3])],
-            ),
-            Art::Linie => ([v[0], v[1]], [v[2], v[3]]),
-        };
+    for (id, &(art, a, b)) in (naechste_id(&teile)..).zip(neu) {
         ids.push(id);
         teile.push(Teil {
             id,
@@ -783,12 +921,11 @@ fn einfuegen(bereich: usize, text: &str) -> Result<(), String> {
             a,
             b,
         });
-        id += 1;
     }
     if ids.is_empty() {
         return Ok(());
     }
-    speichern(&teile, "schritt-einfuegen")?;
+    speichern_mit(&teile, schritt, args)?;
     if let Ok(mut a) = AUSWAHL.lock() {
         a[bereich] = ids;
     }
@@ -801,6 +938,308 @@ fn ziel_bereich(target: &ClipTarget) -> Option<usize> {
         ClipTarget::Canvas(ws) => bereich_von(ws),
         ClipTarget::Dialog(_) => None,
     }
+}
+
+// ---------------------------------------------------------------- Raster füllen (Job, 0.5)
+
+/// So viele Zellen hat das Raster je Richtung (20 × 20 = 400 Rechtecke).
+const RASTER_ZELLEN: u32 = 20;
+/// Eine Zelle ist so viele Gitterweiten groß.
+const RASTER_GITTER: f64 = 5.0;
+/// So oft startet „Raster füllen“ nach einem veralteten Ergebnis (`stale`) höchstens neu.
+const MAX_NEUSTARTS: u32 = 3;
+/// Höchstens so viele Rechtecke rechnet ein Job (Schutz vor unsinniger Eingabe).
+const MAX_RASTER: usize = 10_000;
+
+/// Ein laufender Job „Raster füllen“: sein Bereich und wie oft er schon neu gestartet wurde.
+struct Auftrag {
+    id: JobId,
+    bereich: usize,
+    neustarts: u32,
+}
+
+/// Die laufenden Jobs der Hauptinstanz (die Job-Instanz hat eigene, leere statische Daten).
+static AUFTRAEGE: Mutex<Vec<Auftrag>> = Mutex::new(Vec::new());
+
+/// Die Eingabe des Jobs: Grenzen `x0 y0 x1 y1` und Zellweite (mm), je als f64 (LE).
+fn raster_eingabe() -> Vec<u8> {
+    let zelle = RASTER_GITTER * gitter();
+    let ende = zelle * f64::from(RASTER_ZELLEN);
+    [0.0, 0.0, ende, ende, zelle]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect()
+}
+
+/// Bytes als f64 (LE); ein Rest unter 8 Bytes fällt weg.
+fn zahlen(bytes: &[u8]) -> Vec<f64> {
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| f64::from_le_bytes(*c))
+        .collect()
+}
+
+/// FNV-1a mit 64 Bit: der Schlüssel der Vorschau im Zwischenspeicher.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// „Raster füllen“: merkt die Gitterweite und startet den Job.
+fn raster_starten(bereich: usize) -> Result<(), String> {
+    gitter_merken(gitter());
+    raster_job(bereich, 0)
+}
+
+/// Startet den Job `raster` für den Bereich; `watch = section`: ändert sich der Abschnitt (oder
+/// das aktive Dokument), bevor das Ergebnis zugestellt wird, kommt `stale` statt `done`.
+fn raster_job(bereich: usize, neustarts: u32) -> Result<(), String> {
+    let id = job::start(
+        "raster",
+        &raster_eingabe(),
+        "raster-job",
+        &[],
+        Watch::Section,
+    )?;
+    if let Ok(mut a) = AUFTRAEGE.lock() {
+        a.push(Auftrag {
+            id,
+            bereich,
+            neustarts,
+        });
+    }
+    Ok(())
+}
+
+/// `run-job("raster")` in der Job-Instanz: rechnet die Rechtecke (je vier f64: unten links, oben
+/// rechts) Zeile für Zeile, langsam mit Absicht, meldet den Fortschritt und fragt den Abbruch ab.
+/// Das Ergebnis liegt danach als Vorschau im Zwischenspeicher; dieselbe Eingabe kommt beim
+/// nächsten Mal von dort.
+fn raster_rechnen(eingabe: &[u8]) -> Result<Vec<u8>, String> {
+    let [x0, y0, x1, y1, zelle] = zahlen(eingabe)[..] else {
+        return Err("Eingabe: fünf Zahlen erwartet".into());
+    };
+    if !(zelle.is_finite() && zelle > 0.0) {
+        return Err("Eingabe: Zellweite".into());
+    }
+    let nx = ((x1 - x0) / zelle).floor();
+    let ny = ((y1 - y0) / zelle).floor();
+    if !(nx >= 0.0 && ny >= 0.0 && nx * ny <= MAX_RASTER as f64) {
+        return Err("Eingabe: zu viele Zellen".into());
+    }
+    let (nx, ny) = (nx as u32, ny as u32);
+    let vorschau = format!("raster-{:016x}.bin", fnv(eingabe));
+    if let Ok(b) = data::read(Area::Cache, &vorschau)
+        && b.len() == (nx * ny) as usize * 32
+    {
+        job_ctx::progress(Some(1.0));
+        return Ok(b);
+    }
+    let rand = zelle * 0.1;
+    let mut out = Vec::with_capacity((nx * ny) as usize * 32);
+    for j in 0..ny {
+        if job_ctx::cancelled() {
+            return Err("abgebrochen".into());
+        }
+        job_ctx::progress(Some(j as f32 / ny as f32));
+        // Langsam mit Absicht: das Beispiel zeigt Fortschritt und „Abbrechen“.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let y = y0 + f64::from(j) * zelle;
+        for i in 0..nx {
+            let x = x0 + f64::from(i) * zelle;
+            for v in [x + rand, y + rand, x + zelle - rand, y + zelle - rand] {
+                out.extend(v.to_le_bytes());
+            }
+        }
+    }
+    // Der Zwischenspeicher darf fehlen (voll, geleert): dann rechnet der nächste Job neu.
+    if let Err(e) = data::write(Area::Cache, &vorschau, &out) {
+        log::write(Level::Warning, &e);
+    }
+    job_ctx::progress(Some(1.0));
+    Ok(out)
+}
+
+/// `on-job` in der Hauptinstanz: `done` wird ein Schritt „Raster füllen: N Rechtecke“; `stale`
+/// startet höchstens [`MAX_NEUSTARTS`]-mal neu (mit der Eingabe von jetzt), danach meldet die
+/// Statuszeile „Ergebnis veraltet“; ein abgebrochener Job hinterlässt nichts.
+fn raster_fertig(id: JobId, outcome: JobOutcome) {
+    let auftrag = AUFTRAEGE.lock().ok().and_then(|mut a| {
+        let i = a.iter().position(|x| x.id == id)?;
+        Some(a.remove(i))
+    });
+    let Some(a) = auftrag else {
+        return;
+    };
+    let r = match outcome {
+        JobOutcome::Done(bytes) => {
+            let neu: Vec<_> = zahlen(&bytes)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|r| (Art::Rechteck, [r[0], r[1]], [r[2], r[3]]))
+                .collect();
+            let n = neu.len().to_string();
+            anlegen(a.bereich, &neu, "raster-fertig", &[("n".into(), n)])
+        }
+        JobOutcome::Stale if a.neustarts < MAX_NEUSTARTS => raster_job(a.bereich, a.neustarts + 1),
+        JobOutcome::Stale => {
+            melden(StatusLevel::Warning, "raster-veraltet", Vec::new());
+            Ok(())
+        }
+        JobOutcome::Cancelled => Ok(()),
+        JobOutcome::Failed(e) | JobOutcome::Crashed(e) => Err(e),
+    };
+    if let Err(e) = r {
+        melden(
+            StatusLevel::Error,
+            "raster-fehler",
+            vec![("fehler".into(), e)],
+        );
+    }
+}
+
+/// Eine Meldung in der Statuszeile (ohne Knopf, 8 s).
+fn melden(level: StatusLevel, key: &str, args: Vec<(String, String)>) {
+    ui::status(&Status {
+        level,
+        text_key: key.into(),
+        args,
+        expires: 8,
+        button: None,
+    });
+}
+
+// ---------------------------------------------------------------- Importieren, Exportieren (0.5)
+
+/// Stückgröße beim Lesen und Schreiben der Dateien.
+const STUECK: u32 = 1 << 20;
+/// Länger darf eine Zeile beim Importieren nicht werden.
+const MAX_ZEILE: usize = 16 << 20;
+
+/// Wofür ein Datei-Dialog offen ist.
+#[derive(Clone, Copy)]
+enum Anfrage {
+    Importieren(usize),
+    Exportieren(usize),
+}
+
+/// Die offenen Datei-Dialoge (Kennung aus `ui.choose-file`).
+static ANFRAGEN: Mutex<Vec<(u64, Anfrage)>> = Mutex::new(Vec::new());
+
+/// Öffnet den Datei-Dialog (Textdateien); die Wahl kommt über `on-result`.
+fn datei_waehlen(anfrage: Anfrage) -> Result<(), String> {
+    let filter = [FileFilter {
+        label_key: "filter-text".into(),
+        extensions: vec!["txt".into()],
+    }];
+    let id = match anfrage {
+        Anfrage::Importieren(_) => ui::choose_file(FileMode::Open, &filter, ""),
+        Anfrage::Exportieren(_) => ui::choose_file(FileMode::Save, &filter, "rechtecke.txt"),
+    };
+    if let Ok(mut a) = ANFRAGEN.lock() {
+        a.push((id, anfrage));
+    }
+    Ok(())
+}
+
+/// Liest die Datei `h` in Stücken zu 1 MiB (`files.read-at`) und legt ihre Elemente als einen
+/// Schritt „Importieren“ an. Eine Zeile kann über einer Stückgrenze liegen: ausgewertet werden
+/// nur ganze Zeilen, der Rest wartet auf das nächste Stück.
+fn importieren(bereich: usize, h: u64) -> Result<(), String> {
+    let groesse = files::size(h)?;
+    let mut neu = Vec::new();
+    let mut rest: Vec<u8> = Vec::new();
+    let mut pos = 0u64;
+    while pos < groesse && neu.len() < MAX_ZEILEN {
+        let stueck = files::read_at(h, pos, STUECK)?;
+        if stueck.is_empty() {
+            break;
+        }
+        pos += stueck.len() as u64;
+        rest.extend_from_slice(&stueck);
+        if let Some(ende) = rest.iter().rposition(|b| *b == b'\n') {
+            zeilen_lesen(&rest[..=ende], &mut neu);
+            rest.drain(..=ende);
+        } else if rest.len() > MAX_ZEILE {
+            return Err(text("import-zeile-zu-lang"));
+        }
+    }
+    zeilen_lesen(&rest, &mut neu);
+    neu.truncate(MAX_ZEILEN);
+    anlegen(bereich, &neu, "schritt-importieren", &[])
+}
+
+/// Die Elemente aus ganzen Zeilen (Kommentare `#` und Unbekanntes werden übersprungen).
+fn zeilen_lesen(bytes: &[u8], neu: &mut Vec<(Art, [f64; 2], [f64; 2])>) {
+    neu.extend(
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .filter_map(zeile_lesen),
+    );
+}
+
+/// Schreibt die Elemente des Bereichs in die Datei `h`: Kopfzeile mit der Zeit (UTC), dann je
+/// Element eine Zeile; in Stücken (`files.append`) in eine Zwischendatei neben dem Ziel, die
+/// `files.finish` an seine Stelle setzt. Bei einem Fehler bleibt das Ziel, wie es war
+/// (`files.abort`). Kein Schritt: das Dokument ändert sich nicht.
+fn exportieren(bereich: usize, h: u64) -> Result<(), String> {
+    let teile = laden();
+    let eigene: Vec<&Teil> = teile.iter().filter(|t| t.bereich == bereich).collect();
+    let schreiben = || -> Result<(), String> {
+        let mut puffer = format!("# PlanoraCAD beispiel-flaeche {}\n", utc_jetzt()).into_bytes();
+        for t in &eigene {
+            puffer.extend_from_slice(zeile(t).as_bytes());
+            if puffer.len() >= STUECK as usize {
+                files::append(h, &puffer)?;
+                puffer.clear();
+            }
+        }
+        files::append(h, &puffer)?;
+        files::finish(h)
+    };
+    if let Err(e) = schreiben() {
+        files::abort(h);
+        return Err(e);
+    }
+    melden(
+        StatusLevel::Success,
+        "status-exportiert",
+        vec![("n".into(), eigene.len().to_string())],
+    );
+    Ok(())
+}
+
+/// Die Zeit jetzt als `JJJJ-MM-TTThh:mm:ssZ` (UTC; die Wanduhr des Programms hat ganze Sekunden).
+fn utc_jetzt() -> String {
+    let s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let (j, m, t) = datum((s / 86_400) as i64);
+    let rest = s % 86_400;
+    format!(
+        "{j:04}-{m:02}-{t:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
+/// Das Datum (Jahr, Monat, Tag) zu Tagen seit 1970-01-01 im gregorianischen Kalender (Verfahren
+/// „civil from days“ von H. Hinnant; ohne Bibliothek für Datum und Zeit).
+fn datum(tage: i64) -> (i64, i64, i64) {
+    let z = tage + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let t = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, t)
 }
 
 // ---------------------------------------------------------------- Dialog
@@ -913,7 +1352,7 @@ impl Guest for Flaeche {
                     // „Rechteck“ steht zusätzlich im Menü „Erstellen“ (und bleibt in der Leiste des
                     // Arbeitsbereichs); die Hilfsbefehle für Kontextmenü und Statusknopf sind
                     // nirgends sichtbar (`hidden`); die anderen wie bisher unter „Zusatzmodule“.
-                    places: if name == "rechteck" {
+                    places: if name == "rechteck" || name == "raster" {
                         vec!["menu.create".into()]
                     } else if HILFSBEFEHLE.contains(&name) {
                         vec!["hidden".into()]
@@ -931,13 +1370,18 @@ impl Guest for Flaeche {
                         id: "zeichnen".into(),
                         label_key: "gruppe-zeichnen".into(),
                         buttons: vec![id("rechteck"), id("linie")],
-                        more: vec![id("zweitausend")],
+                        more: vec![id("zweitausend"), id("raster")],
                     },
                     ToolbarGroup {
                         id: "aendern".into(),
                         label_key: "gruppe-aendern".into(),
-                        buttons: vec![id("loeschen"), id("bearbeiten")],
-                        more: Vec::new(),
+                        buttons: vec![id("loeschen"), id("bearbeiten"), id("verschieben")],
+                        more: vec![
+                            id("verschieben-fertig"),
+                            id("verschieben-abbrechen"),
+                            id("importieren"),
+                            id("exportieren"),
+                        ],
                     },
                 ],
             });
@@ -947,17 +1391,6 @@ impl Guest for Flaeche {
             workspaces,
             settings: Some(einstellungen()),
         })
-    }
-
-    fn run_command(id: String) -> Result<(), String> {
-        // Bei 0.4 ruft das Programm nur `run-command-in`; der Vollständigkeit halber ohne Kontext.
-        Flaeche::run_command_in(
-            id,
-            CommandContext {
-                workspace: None,
-                target: None,
-            },
-        )
     }
 
     fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
@@ -976,6 +1409,12 @@ impl Guest for Flaeche {
             "bearbeiten" => bearbeiten(bereich),
             "zweitausend" => zweitausend(bereich),
             "rueckgaengig" => rueckgaengig(bereich),
+            "raster" => raster_starten(bereich),
+            "verschieben" => verschieben_beginnen(bereich),
+            "verschieben-fertig" => verschieben_beenden(bereich, true),
+            "verschieben-abbrechen" => verschieben_beenden(bereich, false),
+            "importieren" => datei_waehlen(Anfrage::Importieren(bereich)),
+            "exportieren" => datei_waehlen(Anfrage::Exportieren(bereich)),
             _ => match name
                 .strip_prefix("ebene-")
                 .and_then(|e| EBENEN.iter().position(|x| *x == e))
@@ -1026,13 +1465,46 @@ impl Guest for Flaeche {
         }
     }
 
-    fn on_result(_id: u64, _result: RequestResult) {}
+    fn on_result(id: u64, result: RequestResult) {
+        let anfrage = ANFRAGEN.lock().ok().and_then(|mut a| {
+            let i = a.iter().position(|(x, _)| *x == id)?;
+            Some(a.remove(i).1)
+        });
+        // Abgebrochen (oder fremd): nichts zu tun.
+        let (Some(anfrage), RequestResult::File(h)) = (anfrage, result) else {
+            return;
+        };
+        let r = match anfrage {
+            Anfrage::Importieren(b) => importieren(b, h),
+            Anfrage::Exportieren(b) => exportieren(b, h),
+        };
+        if let Err(e) = r {
+            melden(
+                StatusLevel::Error,
+                "datei-fehler",
+                vec![("fehler".into(), e)],
+            );
+        }
+    }
 
     fn shutdown() {}
 
     fn on_document(e: DocumentEvent) {
         match e {
-            DocumentEvent::Opened | DocumentEvent::Switched | DocumentEvent::ChangedByUndo => {
+            DocumentEvent::Opened
+            | DocumentEvent::Switched
+            | DocumentEvent::ChangedByUndo
+            | DocumentEvent::StepCancelled
+            | DocumentEvent::Recovered => {
+                // Fläche und Auswahl neu aus dem Abschnitt: nach `recovered` (neue Instanz nach
+                // einem Ausfall) kennt das Plug-in nur das Dokument; `zeichnen` gibt dem Programm
+                // auch die (leere) Auswahl zurück.
+                // Ein offenes „Rechtecke verschieben“ hat das Programm verworfen (`step-cancelled`)
+                // oder es gehört zu einem anderen Stand: der Befehl endet ohne Spur.
+                if verschieben_offen().is_some() {
+                    verschieben_setzen(None);
+                    canvas::set_cursor_hint("");
+                }
                 // Die Auswahl gehört zum Tab (oder nennt nach Rückgängig Verschwundenes).
                 if let Ok(mut a) = AUSWAHL.lock() {
                     *a = [Vec::new(), Vec::new()];
@@ -1086,6 +1558,14 @@ impl Guest for Flaeche {
                 Ok(())
             }
             CanvasEvent::DragFinished((ids, dx, dy)) => verschieben(bereich, &ids, dx, dy),
+            // Im offenen „Rechtecke verschieben“: Eingabe übernimmt, Esc verwirft (Esc mitten im
+            // Ziehen bricht nur das Ziehen ab und kommt nicht hier an).
+            CanvasEvent::Key(k) if k.key == "Enter" && verschieben_offen() == Some(bereich) => {
+                verschieben_beenden(bereich, true)
+            }
+            CanvasEvent::Escape if verschieben_offen() == Some(bereich) => {
+                verschieben_beenden(bereich, false)
+            }
             CanvasEvent::WorkspaceActivated => zeichnen(bereich, &laden()),
             _ => Ok(()),
         }
@@ -1193,6 +1673,7 @@ impl Guest for Flaeche {
 
     fn on_settings(changed: Vec<String>) {
         if changed.iter().any(|k| k == "gitter") {
+            gitter_merken(gitter());
             for b in 0..BEREICHE.len() {
                 gitter_anwenden(b);
             }
@@ -1234,6 +1715,19 @@ impl Guest for Flaeche {
         }
         clipboard::write_text(&als_text(bereich, &ids))?;
         entfernen(bereich, &ids, Weg::Ausschneiden)
+    }
+
+    // Hintergrund-Aufgaben (0.5): `run-job` läuft in einer eigenen Instanz ohne `init` und ohne
+    // Oberfläche; das Ergebnis kommt über `on-job` in die Hauptinstanz.
+    fn run_job(kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+        match kind.as_str() {
+            "raster" => raster_rechnen(&input),
+            _ => Err(format!("unbekannter Job: {kind}")),
+        }
+    }
+
+    fn on_job(id: JobId, outcome: JobOutcome) {
+        raster_fertig(id, outcome);
     }
 }
 

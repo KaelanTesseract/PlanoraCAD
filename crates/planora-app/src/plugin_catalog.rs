@@ -135,6 +135,9 @@ pub struct Catalog {
     job: Option<(Job<Outcome>, u64)>,
     /// Zeitpunkt des letzten Versuchs (Sekunden seit 1970).
     last_attempt: Option<u64>,
+    /// Abgelehnte Pakete (Kennung, Fassung) → Meldung; nur für diese Sitzung, geleert, wenn ein
+    /// frischer Katalog ankommt.
+    rejected: BTreeMap<(String, String), String>,
 }
 
 impl Catalog {
@@ -147,7 +150,23 @@ impl Catalog {
             state,
             job: None,
             last_attempt: None,
+            rejected: BTreeMap::new(),
         }
+    }
+
+    /// Merkt, dass das Paket `id` in der Fassung `version` nach dem Herunterladen abgelehnt wurde
+    /// (fremde Fassung der Schnittstelle); die Katalogzeile zeigt dann `text` statt „Installieren“.
+    pub fn mark_incompatible(&mut self, id: &str, version: &str, text: String) {
+        self.rejected
+            .insert((id.to_string(), version.to_string()), text);
+    }
+
+    /// Die Meldung zu einem abgelehnten Paket des Eintrags `id` (gleich welche Fassung).
+    pub fn incompatible_text(&self, id: &str) -> Option<&str> {
+        self.rejected
+            .iter()
+            .find(|((i, _), _)| i == id)
+            .map(|(_, t)| t.as_str())
     }
 
     /// Der letzte Zustand (auch während des Holens).
@@ -228,6 +247,7 @@ impl Catalog {
                 if let Some(e) = cache_error {
                     diag::warn(&format!("Plug-in catalog: cache not written: {e}"));
                 }
+                self.rejected.clear();
                 self.state = CatalogState::Ready {
                     entries,
                     symbols,

@@ -1,8 +1,8 @@
 id = "planora.beispiel-flaeche"
 name = "Beispiel-Fläche"
-version = "0.2.0"
-api = "0.4"
+version = "0.3.0"
+api = "0.5"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
-description = "Beispiel-Plug-in: zwei Arbeitsbereiche mit Zeichenfläche, Rechtecke und Linien zeichnen, wählen, verschieben, löschen und bearbeiten; Kontextmenü, Tooltips, Einstellung, Statuszeile und Zwischenablage."
+description = "Beispiel-Plug-in: zwei Arbeitsbereiche mit Zeichenfläche, Rechtecke und Linien zeichnen, wählen, verschieben, löschen und bearbeiten; Kontextmenü, Tooltips, Einstellung, Statuszeile und Zwischenablage; Hintergrund-Job „Raster füllen“, Import und Export in Stücken, eigener Datenordner."
 document-schema = 2

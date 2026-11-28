@@ -327,6 +327,7 @@ pub fn state_text(state: &EntryState) -> String {
         EntryState::Running => tr!("plugin-state-running"),
         EntryState::Failed(reason) => tr!("plugin-state-failed", reason = reason.as_str()),
         EntryState::Stopped => tr!("plugin-state-stopped"),
+        EntryState::Incompatible { api } => tr!("plugin-state-incompatible", api = api.as_str()),
     }
 }
 

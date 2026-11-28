@@ -1,8 +1,8 @@
 //! Prüf-Plug-in für die Laufzeit: je ein Befehl für einen Grenzfall (Endlosschleife, Speicherhunger,
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
-//! Socket), ab Vertrag 0.2 dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
+//! Socket), dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.4.
+//! Vertrag 0.5.
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
@@ -15,40 +15,68 @@
 //! Transaktion. Ohne Werkzeug zeichnet `pointer-down` ein Echo am Zeiger; `workspace-tree` zeigt
 //! einen Knoten je gezeichnetem Element.
 //!
-//! Statuszeile (Vertrag 0.4): `status-knopf` (Erfolg mit Knopf auf `status-ziel`), `status-viele`
+//! Statuszeile: `status-knopf` (Erfolg mit Knopf auf `status-ziel`), `status-viele`
 //! (60 Meldungen in einem Aufruf), `fortschritt`/`fortschritt-fertig` (ein Balken) und
 //! `fortschritt-grenzen` (NaN, zu großer Anteil, zu lange Schlüssel), `status-riesig` (ein
 //! Argument über der Grenze).
 //!
-//! Einstellungen (Vertrag 0.4): ein Einstellungsdialog `einstellungen` (Zahl `gitter`, Länge,
+//! Einstellungen: ein Einstellungsdialog `einstellungen` (Zahl `gitter`, Länge,
 //! Vorgabe 5; Text `name`), `on-settings` meldet die geänderten Kennungen als
 //! „einstellungen [..]“, der Befehl `einstellung-lesen` meldet `settings.get("gitter")`.
 
-//! Zwischenablage (Vertrag 0.4): `ablage-schreiben` schreibt „hallo“, `ablage-riesig` 2 MiB (wird
+//! Zwischenablage: `ablage-schreiben` schreibt „hallo“, `ablage-riesig` 2 MiB (wird
 //! abgewiesen); `on-paste` meldet „eingefuegt <art> <id> <text>“, `on-copy` schreibt „kopiert“,
 //! `on-cut` meldet „ausgeschnitten“. `init`, `tooltip`, `context-menu`, `on-settings` und
 //! `on-environment` versuchen zu schreiben und melden „ablage-verboten“, wenn das scheitert.
 //!
-//! Umgebung (Vertrag 0.4): `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
+//! Dateien in Stücken: `stueck-ziel` wählt eine Datei zum Speichern, ohne zu
+//! schreiben; `stueck-lesen` liest den zuletzt gewählten Griff in 1-MiB-Stücken und meldet
+//! „gelesen <Bytes> <FNV-1a-64>“; `stueck-rand` liest über das Ende hinaus; `stueck-schreiben-<n>`
+//! schreibt n MiB in Stücken und dann `finish`; `stueck-halb` hängt zweimal an, ohne `finish`;
+//! `stueck-fertig` ruft nur `finish`; `ordner-stuecke` probiert alle fünf Aufrufe im Ordner;
+//! `ordner-teil-1` hängt „teil1 “ an `teil.txt` an, `ordner-teil-2` „teil2“ und schließt ab.
+//!
+//! Eigener Datenordner: `daten-schreiben` schreibt `sub/a.txt` (Daten) und `c.bin`
+//! (Zwischenspeicher), `daten-lesen` meldet „daten-lesen <Text> | <Namen> | cache <Größe>“,
+//! `daten-voll` schreibt 256-KiB-Dateien bis zum Fehler und meldet „daten-voll <Anzahl> <Fehler> |
+//! append <…> | usage <Bytes>“, `daten-halb` hängt zweimal an `halb.txt` an, ohne `finish`;
+//! `daten-ausbruch-1` … `-6` versuchen `write`, `append` und `read` mit Pfaden nach draußen
+//! (`..`, absolut, Laufwerk, `\\?\`, Gerätename, Verweis `verweis/`).
+//!
+//! Umgebung: `init` meldet „start <design> <einheit> <dezimalzeichen> <sprache>“,
 //! `on-environment` „umgebung <design> <einheit> <dezimalzeichen> <sprache>“ (`light`/`dark`,
 //! `mm`/`inch`).
+//!
+//! Hintergrund-Aufgaben: Befehl `job`; das Ziel des Aufrufs (`target`) wählt den Fall
+//! (Befehle haben keine Argumente, und mehr als 100 Befehle nimmt der Host nicht an): 1 `echo`
+//! „abc“, 2 `zaehlen` 100, 3 `endlos`, 4 `panik`, 5 `speicher` 100 MiB, 6 `ui-verboten`, 7 `datei`
+//! (der zuletzt gewählte Griff), 8 `echo` mit `watch section`, 9 `riesig` (64 MiB + 1 Byte);
+//! schreibende Fälle: 10 `echo` „3“ ohne `watch`, 11 `echo` „5“ mit `watch section`, 12 `echo` „7“
+//! mit `watch document` – ihr `on-job` schreibt bei `done` das Ergebnis als Abschnitt in einem
+//! Schritt „Fertig: <n>“ (`begin("job-fertig", n)`; scheitert das, „job <id> schreiben <fehler>“).
+//! 13 `anhaengen` (hängt „halb“ an `cache/job.bin` an und wartet ohne `finish` auf den Abbruch),
+//! 14 `anhaengen-endlos` (dasselbe, fragt `cancelled` aber nie ab), 15 `echo` mit 64 MiB Eingabe.
+//! Gestartet meldet „job-gestartet <id>“, ein Fehler beim Start kommt als Fehler des Befehls.
+//! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
+//! `crashed <grund>`, `stale`).
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit-0.4",
+    path: "../../crates/planora-plugin-api/wit",
     world: "plugin",
     generate_all,
 });
 
 use planora::plugin::types::{
-    Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, LengthUnit, Level,
-    MenuKind, NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status, StatusButton,
-    StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Workspace,
+    Area, Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, LengthUnit,
+    Level, MenuKind, NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status,
+    StatusButton, StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Watch, Workspace,
 };
 use planora::plugin::{
-    canvas, clipboard, document, files, folder, i18n, model, net, rights, settings, ui,
+    canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, model, net, rights,
+    settings, ui,
 };
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
@@ -95,7 +123,7 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
-const BEFEHLE: [&str; 60] = [
+const BEFEHLE: [&str; 87] = [
     "endlos",
     "speicher",
     "panik",
@@ -156,9 +184,36 @@ const BEFEHLE: [&str; 60] = [
     "einstellung-lesen",
     "ablage-schreiben",
     "ablage-riesig",
+    "stueck-ziel",
+    "stueck-lesen",
+    "stueck-rand",
+    "stueck-schreiben-3",
+    "stueck-halb",
+    "stueck-fertig",
+    "ordner-stuecke",
+    "ordner-teil-1",
+    "ordner-teil-2",
+    "daten-schreiben",
+    "daten-lesen",
+    "daten-voll",
+    "daten-halb",
+    "daten-ausbruch-1",
+    "daten-ausbruch-2",
+    "daten-ausbruch-3",
+    "daten-ausbruch-4",
+    "daten-ausbruch-5",
+    "daten-ausbruch-6",
+    "schritt-wert",
+    "lang-beginn",
+    "lang-setzen-a",
+    "lang-setzen-b",
+    "lang-ende",
+    "lang-weg",
+    "stand",
+    "job",
 ];
 
-/// Die Plätze der Befehle `platz-*` (Vertrag 0.4, `command.places`).
+/// Die Plätze der Befehle `platz-*` (`command.places`).
 fn plaetze(id: &str) -> Vec<String> {
     let liste: &[&str] = match id {
         "platz-erstellen" => &["menu.create", "toolbar.create"],
@@ -172,7 +227,7 @@ fn plaetze(id: &str) -> Vec<String> {
     liste.iter().map(|p| (*p).into()).collect()
 }
 
-/// Befehle im Arbeitsbereich `pruef` (Vertrag 0.3), alle auf der Werkzeugleiste.
+/// Befehle im Arbeitsbereich `pruef`, alle auf der Werkzeugleiste.
 const PRUEF_BEFEHLE: [&str; 3] = ["fl-werkzeug", "fl-zeichnen", "kontext"];
 /// Weitere Befehle im Arbeitsbereich `pruef`, nicht auf der Werkzeugleiste (Grenzfälle der
 /// Zeichenfläche).
@@ -375,7 +430,7 @@ fn verschiebbar(id: u64, ebene: &'static str, a: [f64; 2], b: [f64; 2]) -> Resul
 /// `drag-finished`: versetzt die gezogenen Linien und die Zieh-Ebene (`luft`) als einen Schritt.
 fn gezogen(ids: &[u64], dx: f64, dy: f64) -> Result<(), String> {
     ui::message(Level::Info, &format!("flaeche gezogen {ids:?} {dx} {dy}"));
-    document::begin("ziehen")?;
+    document::begin("ziehen", &[])?;
     document::set(&abschnitt(&format!("gezogen {dx} {dy}")))?;
     if FL_FEHLER.swap(false, Ordering::Relaxed) {
         panic!("Absturz beim Ziehen");
@@ -399,7 +454,7 @@ fn werkzeug_klick(ws: &str, pos: [f64; 2]) -> Result<(), String> {
         FL_WERKZEUG.store(2, Ordering::Relaxed);
         return canvas::upsert(ws, "vorschau", &bytes(&[linie(pos, pos)]));
     }
-    document::begin("linie")?;
+    document::begin("linie", &[])?;
     document::set(&abschnitt("linie"))?;
     document::commit()?;
     FL_WERKZEUG.store(0, Ordering::Relaxed);
@@ -414,6 +469,176 @@ fn werkzeug_start() -> [f64; 2] {
         f64::from_bits(FL_START[0].load(Ordering::Relaxed)),
         f64::from_bits(FL_START[1].load(Ordering::Relaxed)),
     ]
+}
+
+/// Der zuletzt aus dem Datei-Dialog erhaltene Griff (für `stueck-*`).
+static GRIFF: AtomicU64 = AtomicU64::new(0);
+/// `stueck-ziel` lief: `on-result` merkt sich den Griff nur und meldet „ziel <Griff>“.
+static STUECK_ZIEL: AtomicBool = AtomicBool::new(false);
+
+/// Anfang von FNV-1a mit 64 Bit.
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// FNV-1a mit 64 Bit, fortgesetzt ab `h` (Anfang: [`FNV_START`]).
+fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Das Muster von `stueck-schreiben`: Byte i ist `i % 251`.
+fn muster(start: u64, len: usize) -> Vec<u8> {
+    (0..len as u64).map(|i| ((start + i) % 251) as u8).collect()
+}
+
+/// Startet den Job-Fall `fall` (siehe Modulbeschreibung).
+fn job_starten(fall: u64) -> Result<(), String> {
+    let griff = GRIFF.load(Ordering::Relaxed).to_string();
+    let (art, eingabe, watch): (&str, Vec<u8>, Watch) = match fall {
+        1 => ("echo", b"abc".to_vec(), Watch::None),
+        2 => ("zaehlen", b"100".to_vec(), Watch::None),
+        3 => ("endlos", Vec::new(), Watch::None),
+        4 => ("panik", Vec::new(), Watch::None),
+        5 => ("speicher", b"100".to_vec(), Watch::None),
+        6 => ("ui-verboten", Vec::new(), Watch::None),
+        7 => ("datei", griff.into_bytes(), Watch::None),
+        8 => ("echo", b"abschnitt".to_vec(), Watch::Section),
+        9 => ("riesig", Vec::new(), Watch::None),
+        10 => ("echo", b"3".to_vec(), Watch::None),
+        11 => ("echo", b"5".to_vec(), Watch::Section),
+        12 => ("echo", b"7".to_vec(), Watch::Document),
+        13 => ("anhaengen", Vec::new(), Watch::None),
+        14 => ("anhaengen-endlos", Vec::new(), Watch::None),
+        15 => ("echo", vec![0u8; 64 << 20], Watch::None),
+        _ => return Err(format!("unbekannter job {fall}")),
+    };
+    let id = job::start(
+        art,
+        &eingabe,
+        "job-text",
+        &[("art".into(), art.into())],
+        watch,
+    )?;
+    if (10..=12).contains(&fall)
+        && let Ok(mut v) = JOB_SCHREIBT.lock()
+    {
+        v.push(id);
+    }
+    ui::message(Level::Info, &format!("job-gestartet {id}"));
+    Ok(())
+}
+
+/// Jobs der schreibenden Fälle (10 bis 12), deren `on-job` noch aussteht.
+static JOB_SCHREIBT: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+/// `on-job` eines schreibenden Falls: ein `done` kommt als Abschnitt in einen Schritt
+/// „Fertig: <n>“; andere Ausgänge schreiben nichts.
+fn job_schreiben(id: u64, outcome: &JobOutcome) {
+    let schreibt = JOB_SCHREIBT
+        .lock()
+        .map(|mut v| {
+            let i = v.iter().position(|x| *x == id);
+            i.map(|i| v.remove(i)).is_some()
+        })
+        .unwrap_or(false);
+    let JobOutcome::Done(b) = outcome else {
+        return;
+    };
+    if !schreibt {
+        return;
+    }
+    let n = String::from_utf8_lossy(b).into_owned();
+    let r = document::begin("job-fertig", &[("n".into(), n.clone())])
+        .and_then(|()| document::set(&abschnitt(&n)))
+        .and_then(|()| document::commit());
+    if let Err(e) = r {
+        ui::message(Level::Warning, &format!("job {id} schreiben {e}"));
+    }
+}
+
+/// `run-job`: die Arten der Test-Jobs.
+fn job_rechnen(kind: &str, input: Vec<u8>) -> Result<Vec<u8>, String> {
+    let zahl = || -> Result<u64, String> {
+        String::from_utf8_lossy(&input)
+            .parse()
+            .map_err(|_| "keine zahl".to_string())
+    };
+    match kind {
+        "echo" => Ok(input.clone()),
+        "zaehlen" => {
+            let n = zahl()?;
+            for i in 0..n {
+                if job_ctx::cancelled() {
+                    return Err("abgebrochen".into());
+                }
+                job_ctx::progress(Some(i as f32 / n as f32));
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(format!("gezaehlt {n}").into_bytes())
+        }
+        "endlos" => {
+            // Fragt `cancelled` nie ab: nur der harte Abbruch beendet ihn.
+            let mut x = 0u64;
+            loop {
+                x = std::hint::black_box(x.wrapping_add(1));
+            }
+        }
+        "panik" => panic!("job-panik"),
+        "speicher" => {
+            let n = zahl()?;
+            let mut bloecke: Vec<Vec<u8>> = Vec::new();
+            for _ in 0..n {
+                bloecke.push(vec![1u8; 1 << 20]);
+            }
+            std::hint::black_box(&bloecke);
+            Ok(format!("speicher-ok {n}").into_bytes())
+        }
+        "ui-verboten" => {
+            ui::message(Level::Info, "aus dem job");
+            let get = document::get().is_some();
+            let begin = kurz(document::begin("x", &[]));
+            let start = kurz(job::start("echo", b"", "x", &[], Watch::None));
+            let ordner = kurz(folder::list(""));
+            let modell = kurz(model::sketches());
+            Ok(format!(
+                "get {get} | begin {begin} | start {start} | ordner {ordner} | modell {modell}"
+            )
+            .into_bytes())
+        }
+        "datei" => {
+            let h = zahl()?;
+            let size = files::size(h)?;
+            let teil = files::read_at(h, 1, 2)?;
+            let alles = files::read(h)?;
+            let schreiben = kurz(files::write(h, b"x"));
+            Ok(format!(
+                "size {size} teil {} alles {} | schreiben {schreiben}",
+                String::from_utf8_lossy(&teil),
+                String::from_utf8_lossy(&alles)
+            )
+            .into_bytes())
+        }
+        "riesig" => Ok(vec![7u8; (64 << 20) + 1]),
+        "anhaengen" => {
+            // Beginnt eine Datei im Zwischenspeicher und wartet auf den Abbruch, ohne `finish`.
+            data::append(Area::Cache, "job.bin", b"halb")?;
+            while !job_ctx::cancelled() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err("abgebrochen".into())
+        }
+        "anhaengen-endlos" => {
+            // Wie `anhaengen`, fragt `cancelled` aber nie ab: nur der harte Abbruch beendet ihn.
+            data::append(Area::Cache, "job.bin", b"halb")?;
+            let mut x = 0u64;
+            loop {
+                x = std::hint::black_box(x.wrapping_add(1));
+            }
+        }
+        _ => Err(format!("unbekannte art {kind}")),
+    }
 }
 
 fn kurz<T>(r: Result<T, String>) -> String {
@@ -437,7 +662,7 @@ fn plus() -> Result<(), String> {
     let n = document::get()
         .and_then(|s| s.bytes.first().copied())
         .unwrap_or(0);
-    document::begin("schritt")?;
+    document::begin("schritt", &[])?;
     document::set(&Section {
         schema: 1,
         bytes: vec![n.wrapping_add(1)],
@@ -447,7 +672,7 @@ fn plus() -> Result<(), String> {
 
 /// Versucht eine Änderung (`begin`, `set`, `commit`) und beschreibt das Ergebnis.
 fn schreibversuch() -> String {
-    let r = document::begin("versuch")
+    let r = document::begin("versuch", &[])
         .and_then(|()| document::set(&abschnitt("w")))
         .and_then(|()| document::commit());
     match r {
@@ -514,7 +739,7 @@ fn vorschau_bytes() -> Vec<u8> {
     bytes(&els)
 }
 
-/// Ein Dialog mit allen Feldarten aus Vertrag 0.2 und der Vorschau aus 0.3.
+/// Ein Dialog mit allen Feldarten und der Vorschau.
 fn bausteine() -> Dialog {
     let zahl = |value, unit| {
         FieldKind::Number(NumberField {
@@ -618,7 +843,7 @@ impl Faelle {
             // 200 000 Befehle mit je 2 KiB Beschriftung (zusammen über 400 MiB) auf demselben Text.
             // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
             // Text mehrfach frei). Schon die Liste allein ist größer als die Grenze von `init`
-            // (ab 0.4 mit Plätzen und Einstellungsdialog rund 4 MiB).
+            // (mit Plätzen und Einstellungsdialog rund 4 MiB).
             let text = &nullen()[..2 << 10];
             return Ok(Registration {
                 commands: (0..200_000)
@@ -671,7 +896,7 @@ impl Faelle {
     }
 }
 
-/// Der Einstellungsdialog (Vertrag 0.4): Gitterweite als Länge (Vorgabe 5 mm) und ein Name.
+/// Der Einstellungsdialog: Gitterweite als Länge (Vorgabe 5 mm) und ein Name.
 fn einstellungsdialog() -> Dialog {
     Dialog {
         id: "einstellungen".into(),
@@ -719,6 +944,200 @@ impl Faelle {
                     std::hint::black_box(&blöcke);
                 }
             }
+            "stueck-ziel" => {
+                STUECK_ZIEL.store(true, Ordering::Relaxed);
+                ui::choose_file(FileMode::Save, &[], "b.txt");
+                Ok(())
+            }
+            "stueck-lesen" => {
+                let h = GRIFF.load(Ordering::Relaxed);
+                let groesse = files::size(h)?;
+                let (mut pos, mut hash) = (0u64, FNV_START);
+                loop {
+                    let teil = files::read_at(h, pos, 1 << 20)?;
+                    if teil.is_empty() {
+                        break;
+                    }
+                    pos += teil.len() as u64;
+                    hash = fnv(hash, &teil);
+                }
+                if pos != groesse {
+                    return Err(format!("size {groesse} ≠ gelesen {pos}"));
+                }
+                ui::message(Level::Info, &format!("gelesen {pos} {hash:016x}"));
+                Ok(())
+            }
+            "stueck-rand" => {
+                let h = GRIFF.load(Ordering::Relaxed);
+                let a = files::read_at(h, 8, 5)?;
+                let b = files::read_at(h, 10, 5)?;
+                ui::message(Level::Info, &format!("rand {} {}", a.len(), b.len()));
+                Ok(())
+            }
+            n if n.starts_with("stueck-schreiben-") => {
+                let n: usize = n["stueck-schreiben-".len()..]
+                    .parse()
+                    .map_err(|_| format!("ungültige Größe: {n}"))?;
+                let h = GRIFF.load(Ordering::Relaxed);
+                for i in 0..n {
+                    let teil = muster((i as u64) << 20, 1 << 20);
+                    if let Err(e) = files::append(h, &teil) {
+                        files::abort(h);
+                        return Err(e);
+                    }
+                }
+                files::finish(h)?;
+                ui::message(Level::Info, &format!("geschrieben {}", n << 20));
+                Ok(())
+            }
+            "stueck-halb" => {
+                let h = GRIFF.load(Ordering::Relaxed);
+                files::append(h, b"teil1 ")?;
+                files::append(h, b"teil2")?;
+                ui::message(Level::Info, "halb ok");
+                Ok(())
+            }
+            "stueck-fertig" => {
+                files::finish(GRIFF.load(Ordering::Relaxed))?;
+                ui::message(Level::Info, "fertig ok");
+                Ok(())
+            }
+            "ordner-stuecke" => {
+                let groesse = match folder::size("a.txt") {
+                    Ok(n) => n.to_string(),
+                    Err(e) => e,
+                };
+                let lesen = match folder::read_at("a.txt", 1, 3) {
+                    Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+                    Err(e) => e,
+                };
+                let anhaengen = kurz(folder::append("neu.txt", b"stueck"));
+                let fertig = kurz(folder::finish("neu.txt"));
+                folder::abort("neu.txt");
+                ui::message(
+                    Level::Info,
+                    &format!(
+                        "ordner-stuecke: size {groesse} | read {lesen} | append {anhaengen} | finish {fertig}"
+                    ),
+                );
+                Ok(())
+            }
+            "ordner-teil-1" => {
+                folder::append("teil.txt", b"teil1 ")?;
+                ui::message(Level::Info, "teil ok");
+                Ok(())
+            }
+            "ordner-teil-2" => {
+                folder::append("teil.txt", b"teil2")?;
+                folder::finish("teil.txt")?;
+                ui::message(Level::Info, "teile fertig");
+                Ok(())
+            }
+            "daten-schreiben" => {
+                data::write(Area::Data, "sub/a.txt", b"daten bleiben")?;
+                data::write(Area::Cache, "c.bin", &[7u8; 100])?;
+                ui::message(Level::Info, "daten-schreiben ok");
+                Ok(())
+            }
+            "daten-lesen" => {
+                let text = match data::read(Area::Data, "sub/a.txt") {
+                    Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+                    Err(e) => e,
+                };
+                let namen = data::list(Area::Data, "").map_or_else(|e| e, |n| n.join(","));
+                let cache = data::size(Area::Cache, "c.bin").map_or_else(|e| e, |n| n.to_string());
+                ui::message(
+                    Level::Info,
+                    &format!("daten-lesen {text} | {namen} | cache {cache}"),
+                );
+                Ok(())
+            }
+            "daten-voll" => {
+                // Schreibt 256-KiB-Dateien, bis der Platz (data-mb) nicht mehr reicht.
+                // Puffer zur Laufzeit (ein Feld fester Größe landete im Paket).
+                let block = vec![1u8; 256 << 10];
+                let mut n = 0u32;
+                let fehler = loop {
+                    match data::write(Area::Data, &format!("voll/{n}.bin"), &block) {
+                        Ok(()) => n += 1,
+                        Err(e) => break e,
+                    }
+                    if n > 100_000 {
+                        break "kein Ende".into();
+                    }
+                };
+                let anhang = kurz(data::append(Area::Cache, "gross.bin", &vec![2u8; 1 << 20]));
+                data::abort(Area::Cache, "gross.bin");
+                ui::message(
+                    Level::Info,
+                    &format!(
+                        "daten-voll {n} {fehler} | append {anhang} | usage {}",
+                        data::usage()
+                    ),
+                );
+                Ok(())
+            }
+            "daten-halb" => {
+                data::append(Area::Data, "halb.txt", b"teil1 ")?;
+                data::append(Area::Data, "halb.txt", b"teil2")?;
+                ui::message(Level::Info, "daten-halb ok");
+                Ok(())
+            }
+            n if n.starts_with("daten-ausbruch-") => {
+                // Pfade, die aus dem Datenordner führen würden; `verweis` legt der Test als
+                // Junction oder symbolischen Link nach draußen an.
+                let pfad = match n {
+                    "daten-ausbruch-1" => "../aussen.txt",
+                    "daten-ausbruch-2" => "/aussen.txt",
+                    "daten-ausbruch-3" => "C:/aussen.txt",
+                    "daten-ausbruch-4" => r"\\?\C:\aussen.txt",
+                    "daten-ausbruch-5" => "con",
+                    _ => "verweis/aussen.txt",
+                };
+                let schreiben = kurz(data::write(Area::Data, pfad, b"raus"));
+                let anhaengen = kurz(data::append(Area::Data, pfad, b"raus"));
+                data::abort(Area::Data, pfad);
+                let lesen = kurz(data::read(Area::Data, pfad));
+                ui::message(
+                    Level::Info,
+                    &format!("{n}: write {schreiben} | append {anhaengen} | read {lesen}"),
+                );
+                Ok(())
+            }
+            "stand" => {
+                // Meldet Kennung und Stand des aktiven Dokuments (`document.state`).
+                let text = match document::state() {
+                    Some(s) => format!("stand {} {} {}", s.doc, s.section, s.model),
+                    None => "stand keins".to_string(),
+                };
+                ui::message(Level::Info, &text);
+                Ok(())
+            }
+            "uhr" => {
+                // Meldet die Wanduhr (WASI) in ganzen Sekunden seit 1970 und ob Bruchteile dabei sind.
+                let d = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?;
+                ui::message(
+                    Level::Info,
+                    &format!("uhr {} {}", d.as_secs(), d.subsec_nanos()),
+                );
+                Ok(())
+            }
+            // `speicher-<mb>`: belegt so viele MiB (Befehle haben keine Argumente, darum steht die
+            // Größe in der Kennung) und meldet danach `speicher-ok <mb>`.
+            mb if mb.starts_with("speicher-") => {
+                let n: usize = mb["speicher-".len()..]
+                    .parse()
+                    .map_err(|_| format!("ungültige Größe: {mb}"))?;
+                let mut bloecke: Vec<Vec<u8>> = Vec::new();
+                for _ in 0..n {
+                    bloecke.push(vec![1u8; 1 << 20]);
+                }
+                std::hint::black_box(&bloecke);
+                ui::message(Level::Info, &format!("speicher-ok {n}"));
+                Ok(())
+            }
             "schlafen" => {
                 // Wartet praktisch ewig: die Wartezeit muss an der Frist scheitern, nicht den Aufruf blockieren.
                 std::thread::sleep(std::time::Duration::from_secs(3600));
@@ -727,26 +1146,41 @@ impl Faelle {
             "panik" => panic!("absichtlicher Absturz"),
             "fehler" => Err("absichtlich".to_string()),
             "transaktion" => {
-                document::begin("schritt")?;
+                document::begin("schritt", &[])?;
                 document::set(&abschnitt("a"))?;
                 document::set(&abschnitt("b"))?;
                 document::commit()
             }
             "leer-commit" => {
-                document::begin("leer")?;
+                document::begin("leer", &[])?;
                 document::commit()
             }
             "offen" => {
                 // Ohne `commit`: das Programm rollt nach dem Aufruf zurück.
-                document::begin("offen")?;
+                document::begin("offen", &[])?;
                 document::set(&abschnitt("x"))
             }
             "offen-panik" => {
-                document::begin("panik")?;
+                document::begin("panik", &[])?;
                 document::set(&abschnitt("y"))?;
                 panic!("Absturz mit offener Transaktion")
             }
             "ohne-begin" => document::set(&abschnitt("z")),
+            // Schritt-Text mit Werten (0.5): „Rechteck 3 verschieben“.
+            "schritt-wert" => {
+                document::begin("schritt-zug", &[("n".into(), "3".into())])?;
+                document::set(&abschnitt("w"))?;
+                document::commit()
+            }
+            // Langer Schritt (0.5) über mehrere Aufrufe: beginnen, setzen, beenden, verwerfen.
+            "lang-beginn" => document::begin_long("schritt-zug", &[("n".into(), "1".into())]),
+            "lang-setzen-a" => document::set(&abschnitt("a")),
+            "lang-setzen-b" => document::set(&abschnitt("b")),
+            "lang-ende" => document::commit(),
+            "lang-weg" => {
+                document::rollback();
+                Ok(())
+            }
             "baum-plus" => plus(),
             "baum-gross" => {
                 GROSS.store(true, Ordering::Relaxed);
@@ -1070,23 +1504,15 @@ impl Guest for Faelle {
         Faelle::anmelden(info)
     }
 
-    fn run_command(id: String) -> Result<(), String> {
-        // Wie ein Aufruf ohne Arbeitsbereich und Ziel.
-        Self::run_command_in(
-            id,
-            CommandContext {
-                workspace: None,
-                target: None,
-            },
-        )
-    }
-
     fn on_document(e: DocumentEvent) {
         let name = match e {
             DocumentEvent::Opened => "opened",
             DocumentEvent::Switched => "switched",
             DocumentEvent::ChangedByUndo => "changed-by-undo",
             DocumentEvent::Closed => "closed",
+            // Ein langer Schritt wurde vom Programm verworfen.
+            DocumentEvent::StepCancelled => "abbruch",
+            DocumentEvent::Recovered => "recovered",
         };
         ui::message(
             Level::Info,
@@ -1177,7 +1603,7 @@ impl Guest for Faelle {
             return;
         }
         if node == "offen-endlos" {
-            let _ = document::begin("endlos");
+            let _ = document::begin("endlos", &[]);
             let _ = document::set(&abschnitt("e"));
             let mut n: u64 = 0;
             loop {
@@ -1241,6 +1667,13 @@ impl Guest for Faelle {
     }
 
     fn on_result(_id: u64, result: RequestResult) {
+        if let RequestResult::File(h) = result {
+            GRIFF.store(h, Ordering::Relaxed);
+            if STUECK_ZIEL.swap(false, Ordering::Relaxed) {
+                ui::message(Level::Info, &format!("ziel {h}"));
+                return;
+            }
+        }
         if SPEICHERN.load(Ordering::Relaxed)
             && let RequestResult::File(h) = result
         {
@@ -1301,7 +1734,7 @@ impl Guest for Faelle {
             CanvasEvent::PointerDown(p) => {
                 let pos = [p.pos.0, p.pos.1];
                 if FL_FEHLER.swap(false, Ordering::Relaxed) {
-                    document::begin("fehler")?;
+                    document::begin("fehler", &[])?;
                     document::set(&abschnitt("fehler"))?;
                     panic!("Absturz mitten im Werkzeug");
                 }
@@ -1335,7 +1768,7 @@ impl Guest for Faelle {
                     schreibversuch()
                 } else {
                     // Sonst darf das Plug-in sein Ergebnis schreiben; nur prüfen, nichts ändern.
-                    document::begin("probe").map_or_else(
+                    document::begin("probe", &[]).map_or_else(
                         |e| e,
                         |()| {
                             document::rollback();
@@ -1389,9 +1822,12 @@ impl Guest for Faelle {
         ui::message(Level::Info, &format!("knoten {node}"));
     }
 
-    // Vertrag 0.4.
+    // Befehle, Kontextmenü, Tooltip, Einstellungen, Umgebung, Zwischenablage.
 
     fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
+        if id == "job" {
+            return job_starten(ctx.target.unwrap_or(0));
+        }
         if id == "kontext" || id == "platz-koerper" {
             // Meldet, womit der Befehl aufgerufen wurde (Arbeitsbereich und Ziel).
             ui::message(
@@ -1446,6 +1882,11 @@ impl Guest for Faelle {
             1 if TOOLTIP_NEU.load(Ordering::Relaxed) => Some("Maß 20 × 5".into()),
             1 => Some("Maß 10 × 5".into()),
             2 => Some("x".repeat(2048)),
+            // Ein lesender Aufruf darf keinen Job starten.
+            4 => Some(format!(
+                "job {}",
+                kurz(job::start("echo", b"", "job-text", &[], Watch::None))
+            )),
             _ => None,
         }
     }
@@ -1485,6 +1926,26 @@ impl Guest for Faelle {
     fn on_cut(_target: ClipTarget) -> Result<(), String> {
         ui::message(Level::Info, "ausgeschnitten");
         Ok(())
+    }
+
+    // Hintergrund-Aufgaben (0.5): läuft in einer eigenen Instanz (eigener Speicher, kein `init`).
+    fn run_job(kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+        job_rechnen(&kind, input)
+    }
+
+    fn on_job(id: JobId, outcome: JobOutcome) {
+        job_schreiben(id, &outcome);
+        let text = match outcome {
+            JobOutcome::Done(b) => {
+                let t = String::from_utf8_lossy(&b[..b.len().min(200)]).into_owned();
+                format!("done {t}")
+            }
+            JobOutcome::Failed(e) => format!("failed {e}"),
+            JobOutcome::Cancelled => "cancelled".into(),
+            JobOutcome::Crashed(e) => format!("crashed {e}"),
+            JobOutcome::Stale => "stale".into(),
+        };
+        ui::message(Level::Info, &format!("job {id} {text}"));
     }
 }
 

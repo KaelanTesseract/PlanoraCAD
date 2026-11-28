@@ -8,16 +8,14 @@
 
 mod common;
 
-use common::plugin_rig::{Rig, SIZE, raw, rig_mit, rig_with};
+use common::plugin_rig::{Rig, SIZE, raw, rig_with};
 use egui::{Event, Modifiers, Pos2, Rect};
 use planora_app::canvas::registry::{WsRef, intern};
 use planora_app::drawing_state::WorkArea;
 use planora_app::{plugin_canvas, plugin_document, shell_panels};
-use planora_plugin_host::EntryState;
 use planora_project::config::Config;
 
 const FAELLE: &str = "planora.test-faelle";
-const ALT: &str = "planora.beispiel-flaeche";
 
 fn rig(name: &str) -> Rig {
     rig_with(name, None, Config::default())
@@ -218,20 +216,6 @@ fn dialog_with_focus_beats_the_open_sketch() {
         "{:?}",
         meldung(&r)
     );
-}
-
-#[test]
-fn zero_three_gets_no_paste() {
-    let mut r = rig_mit(&["beispiel-flaeche-0-3"]);
-    let w = intern(ALT, "flaeche-a");
-    wechseln(&mut r, WorkArea::Plugin(w));
-    r.click(flaeche(&r).center());
-    r.ws_mut().active_tab_mut().state.message = None;
-    let copied = kuerzel(&mut r, vec![Event::Paste("abc".into())]);
-    assert!(copied.is_empty());
-    assert_eq!(meldung(&r), None);
-    let e = r.ws().plugins.host.entries().iter().find(|e| e.id == ALT);
-    assert!(e.is_some_and(|e| e.state == EntryState::Running));
 }
 
 // ---- Abgedockte Fenster ---------------------------------------------------------------------

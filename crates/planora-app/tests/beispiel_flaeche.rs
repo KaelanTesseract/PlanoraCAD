@@ -1,9 +1,9 @@
 //! Plug-ins Etappe 3, Task 15: das Beispiel-Plug-in `beispiel-flaeche` (Vertrag 0.3) im Programm.
 //! (Plug-ins Etappe 4, Task 12: das Paket ist jetzt Vertrag 0.4 – Kontextmenü, Tooltip, Einstellung,
-//! Statuszeile, Menü „Erstellen“, Zwischenablage; `beispiel-hallo` bleibt 0.2.)
+//! Statuszeile, Menü „Erstellen“, Zwischenablage. Plug-ins Etappe 5: beide Pakete sind Vertrag 0.5.)
 //! Zwei Arbeitsbereiche „Fläche A“ und „Fläche B“ mit Symbol aus dem Paket; Zeichnen, Wählen,
 //! Verschieben und Löschen sind je ein Schritt; beide Flächen gleichzeitig zu sehen (eine im
-//! Hauptfenster, eine abgedockt); `beispiel-hallo` (Vertrag 0.2) läuft daneben weiter.
+//! Hauptfenster, eine abgedockt); `beispiel-hallo` läuft daneben weiter.
 //!
 //! Beide Pakete kommen aus `planora-plugin-host/tests/data`; Konfiguration und Projektordner
 //! liegen in Temp (nie in AppData).
@@ -770,8 +770,13 @@ fn flaeche_rectangle_in_create_menu() {
         .iter()
         .map(|c| c.command.as_str())
         .collect();
-    assert_eq!(ids, ["rechteck-b"]);
-    assert!(eigene[0].commands.iter().all(|c| c.label == "Rechteck"));
+    assert_eq!(ids, ["rechteck-b", "raster-b"]);
+    let labels: Vec<&str> = eigene[0]
+        .commands
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Rechteck", "Raster füllen"]);
     // Die Wahl führt den Befehl mit dem Arbeitsbereich der Anmeldung aus; das Werkzeug startet
     // dort.
     app_places::run(&mut ws, FLAECHE, "rechteck-b");
@@ -814,11 +819,11 @@ fn flaeche_paste_is_one_step() {
 }
 
 #[test]
-fn hallo_still_0_2() {
+fn hallo_is_0_5_in_addins_only() {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
     let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(pkg.manifest.api, "0.2");
+    assert_eq!(pkg.manifest.api, "0.5");
     assert_eq!(pkg.manifest.version.to_string(), "0.2.0");
     // Der Befehl steht nur unter „Zusatzmodule“.
     let ctx = egui::Context::default();
@@ -911,8 +916,6 @@ fn flaeche_section_is_schema_2_and_upgrades_from_1() {
         Ok(bytes)
     );
     assert!(ws.plugins.host.upgrade_section(FLAECHE, 0, vec![]).is_err());
-    // Das Paket 0.3 (document-schema 1) sieht Schema 2 als neuer: der Abschnitt bleibt für es
-    // nur lesbar, es überschreibt ihn nicht (Regel des Programms, `newer_schema_read_only`).
     let lesen = |name: &str| {
         let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../planora-plugin-host/tests/data/{name}.pcplugin"));
@@ -922,7 +925,6 @@ fn flaeche_section_is_schema_2_and_upgrades_from_1() {
             .document_schema
     };
     assert_eq!(lesen("beispiel-flaeche"), Some(2));
-    assert_eq!(lesen("beispiel-flaeche-0-3"), Some(1));
 }
 
 #[test]
@@ -1221,9 +1223,9 @@ fn f1_workspace_commands_only_in_their_workspace() {
     assert_eq!(ws.active_tab().state.drawing_ui.area, WorkArea::Model);
     assert!(erstellen(&ws).is_empty(), "in Konstruktion kein Rechteck");
     wechseln(&mut ws, "flaeche-a");
-    assert_eq!(erstellen(&ws), ["rechteck-a"]);
+    assert_eq!(erstellen(&ws), ["rechteck-a", "raster-a"]);
     wechseln(&mut ws, "flaeche-b");
-    assert_eq!(erstellen(&ws), ["rechteck-b"]);
+    assert_eq!(erstellen(&ws), ["rechteck-b", "raster-b"]);
     // Befehle ohne Arbeitsbereich (beispiel-hallo) bleiben überall.
     let hallo = |ws: &Workspace| {
         app_places::commands_at(ws, CommandPlace::MenuAddins)
@@ -1591,4 +1593,419 @@ fn f6_menu_paste_leaves_paste_to_text_field() {
     assert_eq!(schritte(a.ws()), vorher, "nichts eingefügt");
     assert_eq!(gesamt(a.ws()), 1);
     assert!(a.ws().menu_paste.is_none(), "die Anfrage verfällt");
+}
+
+// ---------------------------------------------------------------- Vertrag 0.5 (Etappe 5, Task 12)
+
+/// Ein Bild wie im Programm (Plug-ins, Jobs, Dokument).
+fn bild(ws: &mut Workspace, ctx: &egui::Context) {
+    ctx.run_ui(raw(Vec::new()), |ui| plugins::show(ui.ctx(), ws))
+        .drop_without_applying_deltas();
+}
+
+/// Bilder, bis `fertig` gilt (höchstens 30 s).
+fn bilder_bis(
+    ws: &mut Workspace,
+    ctx: &egui::Context,
+    was: &str,
+    fertig: impl Fn(&Workspace) -> bool,
+) {
+    let start = Instant::now();
+    while !fertig(ws) {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "{was} bleibt aus"
+        );
+        bild(ws, ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Der Testordner des Arbeitsbereichs (`<root>/cfg/config.json`).
+fn wurzel(ws: &Workspace) -> PathBuf {
+    ws.config_path
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+/// Der eigene Datenordner von `beispiel-flaeche` (`data` oder `cache`).
+fn datenordner(ws: &Workspace, bereich: &str) -> PathBuf {
+    wurzel(ws)
+        .join("plugins")
+        .join("plugin-data")
+        .join(FLAECHE)
+        .join(bereich)
+}
+
+fn dateien(dir: &Path) -> Vec<String> {
+    let mut n: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    n.sort();
+    n
+}
+
+fn kein_job(ws: &Workspace) -> bool {
+    ws.plugins.status.shown_progress().is_none() && ws.plugins.waiting_jobs() == 0
+}
+
+#[test]
+fn raster_job_adds_one_step() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("raster", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    befehl(&mut ws, "raster");
+    bild(&mut ws, &ctx);
+    // Der Job rechnet im Hintergrund: Balken in der Statuszeile, noch kein Schritt.
+    assert!(ws.plugins.status.shown_progress().is_some(), "Balken");
+    assert_eq!(schritte(&ws), 0);
+    bilder_bis(&mut ws, &ctx, "Ergebnis", |ws| schritte(ws) == 1);
+    assert_eq!(ebene(&ws, "rahmen").len(), 400);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Raster füllen: 400 Rechtecke")
+    );
+    bilder_bis(&mut ws, &ctx, "Ende des Balkens", kein_job);
+    // Die zuletzt benutzte Gitterweite steht im Datenordner, die Vorschau im Zwischenspeicher.
+    assert_eq!(
+        std::fs::read_to_string(datenordner(&ws, "data").join("einstellungen.txt")).unwrap(),
+        "gitter=1\n"
+    );
+    let cache = dateien(&datenordner(&ws, "cache"));
+    assert_eq!(cache.len(), 1, "{cache:?}");
+    assert!(cache[0].starts_with("raster-") && cache[0].ends_with(".bin"));
+    // Ein zweites Mal kommt aus dem Zwischenspeicher: wieder genau ein Schritt.
+    befehl(&mut ws, "raster");
+    bilder_bis(&mut ws, &ctx, "zweites Ergebnis", |ws| schritte(ws) == 2);
+    assert_eq!(ebene(&ws, "rahmen").len(), 800);
+    rueckgaengig(&mut ws);
+    assert_eq!(ebene(&ws, "rahmen").len(), 400);
+}
+
+#[test]
+fn raster_cancel_leaves_nothing() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("raster-abbruch", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    befehl(&mut ws, "raster");
+    bild(&mut ws, &ctx);
+    let id = ws
+        .plugins
+        .status
+        .shown_progress()
+        .and_then(|(bar, _)| bar.cancellable)
+        .expect("Balken mit Abbrechen");
+    ws.plugins.host.cancel_job(FLAECHE, id);
+    bilder_bis(&mut ws, &ctx, "Ende des Jobs", kein_job);
+    for _ in 0..10 {
+        bild(&mut ws, &ctx);
+    }
+    assert_eq!(schritte(&ws), 0);
+    assert!(abschnitt(&ws).is_none());
+    assert_eq!(gesamt(&ws), 0);
+    assert!(
+        dateien(&datenordner(&ws, "cache")).is_empty(),
+        "keine halbe Vorschau"
+    );
+}
+
+/// Die linke untere Ecke (x) des ersten Elements im Abschnitt (Schema 2: Anzahl, dann je Element
+/// Kennung, Bereich, Art, vier f64).
+fn erstes_x(ws: &Workspace) -> f64 {
+    let b = abschnitt(ws).expect("Abschnitt");
+    f64::from_le_bytes(b[14..22].try_into().unwrap())
+}
+
+/// Liegt auf der Fläche ein Rechteck mit der linken unteren Ecke bei `x`? Die Fläche zeigt, was
+/// das Plug-in zuletzt gezeichnet hat (im offenen langen Schritt: den Zwischenstand).
+fn gezeichnet_bei(ws: &Workspace, x: f64) -> bool {
+    let tab = ws.active_tab().id;
+    ws.plugins.document.canvas.with_store(tab, aktiv(ws), |s| {
+        s.layers().iter().any(|l| {
+            l.elements.values().any(|e| match &e.geometry {
+                planora_plugin_api::draw::Geometry::Polyline { points, .. } => {
+                    points.first().is_some_and(|p| (p[0] - x).abs() < 1e-9)
+                }
+                _ => false,
+            })
+        })
+    })
+}
+
+/// Startet „Rechtecke verschieben“ mit dem gewählten Rechteck aus [`mit_rechteck`].
+fn verschieben_starten(name: &str) -> (Workspace, Option<Vec<u8>>) {
+    let mut ws = mit_rechteck(name);
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    assert_eq!(auswahl(&ws).len(), 1);
+    let vorher = abschnitt(&ws);
+    befehl(&mut ws, "verschieben");
+    nachrichten(&mut ws);
+    assert!(
+        ws.plugins.host.has_long_step(FLAECHE),
+        "langer Schritt offen"
+    );
+    (ws, vorher)
+}
+
+#[test]
+fn move_mode_two_drags_are_one_long_step() {
+    let (mut ws, vorher) = verschieben_starten("verschieben-zwei");
+    // Erstes Ziehen: ein Zwischenstand, noch kein Schritt, das Dokument unverändert.
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    nachrichten(&mut ws);
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws), vorher, "noch nicht übernommen");
+    assert!(ws.plugins.host.has_long_step(FLAECHE));
+    // Das Plug-in zeichnet den Zwischenstand (aus `document.get` im offenen Schritt) …
+    assert!(gezeichnet_bei(&ws, 10.0));
+    // … und das zweite Ziehen setzt dort an.
+    rahmen_von_links(&mut ws, [9.0, -1.0], [31.0, 11.0]);
+    ziehen(&mut ws, [10.0, 0.0], [20.0, 0.0], 4);
+    nachrichten(&mut ws);
+    assert_eq!(schritte(&ws), 1);
+    assert!(gezeichnet_bei(&ws, 20.0));
+    // Eingabe übernimmt beides als genau einen Schritt.
+    taste(&mut ws, Key::Enter);
+    nachrichten(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FLAECHE));
+    assert_eq!(schritte(&ws), 2);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Rechtecke verschieben")
+    );
+    assert_eq!(erstes_x(&ws), 20.0);
+    rueckgaengig(&mut ws);
+    assert_eq!(abschnitt(&ws), vorher);
+}
+
+#[test]
+fn move_mode_escape_leaves_nothing() {
+    let (mut ws, vorher) = verschieben_starten("verschieben-esc");
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    nachrichten(&mut ws);
+    assert!(gezeichnet_bei(&ws, 10.0));
+    // Esc außerhalb einer Geste verwirft den ganzen Befehl.
+    taste(&mut ws, Key::Escape);
+    nachrichten(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FLAECHE));
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws), vorher);
+    assert!(gezeichnet_bei(&ws, 0.0), "zurück an der alten Stelle");
+    // „Verschieben abbrechen“ ebenso.
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    befehl(&mut ws, "verschieben");
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    befehl(&mut ws, "verschieben-abbrechen");
+    nachrichten(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FLAECHE));
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws), vorher);
+}
+
+#[test]
+fn move_mode_ctrl_z_cancels_then_drag_is_normal_step() {
+    let (mut ws, vorher) = verschieben_starten("verschieben-strg-z");
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    nachrichten(&mut ws);
+    // Strg+Z bricht den offenen Befehl ab und nimmt nichts zurück (wie Fusion).
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    nachrichten(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FLAECHE));
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(abschnitt(&ws), vorher);
+    assert!(gezeichnet_bei(&ws, 0.0), "Fläche aus dem Abschnitt neu");
+    // Das Plug-in hat den Befehl verlassen: freies Ziehen ist wieder ein eigener Schritt.
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    nachrichten(&mut ws);
+    assert_eq!(schritte(&ws), 2);
+    assert_eq!(ws.active_tab().undo_label().as_deref(), Some("Verschieben"));
+    assert_eq!(erstes_x(&ws), 10.0);
+}
+
+#[test]
+fn free_drag_is_one_normal_step() {
+    let mut ws = mit_rechteck("ziehen-frei");
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    ziehen(&mut ws, [0.0, 0.0], [10.0, 0.0], 4);
+    nachrichten(&mut ws);
+    assert_eq!(schritte(&ws), 2);
+    assert!(!ws.plugins.host.has_long_step(FLAECHE));
+    assert_eq!(erstes_x(&ws), 10.0);
+}
+
+/// Startet den Datei-Dialog mit dem Befehl `name` und wählt `path`.
+fn datei_befehl(ws: &mut Workspace, ctx: &egui::Context, name: &str, path: &Path) {
+    befehl(ws, name);
+    bild(ws, ctx);
+    assert!(ws.plugins.file_request().is_some(), "kein Datei-Dialog");
+    ws.plugins.finish_file(Some(path.to_path_buf()));
+    for _ in 0..4 {
+        bild(ws, ctx);
+    }
+}
+
+/// Die Zeilen mit Elementen (ohne Kommentare).
+fn elementzeilen(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|z| !z.starts_with('#') && !z.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn import_export_roundtrip_in_chunks() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("import-export", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    let ordner = wurzel(&ws).join("daten");
+    std::fs::create_dir_all(&ordner).unwrap();
+    // Gut 3 MiB: 1000 Rechtecke, jedes mit einer langen Kommentarzeile dahinter; manche Zeilen
+    // liegen über einer 1-MiB-Grenze.
+    let mut text = String::from("# PlanoraCAD beispiel-flaeche 2026-01-01T00:00:00Z\n");
+    let fuell = "x".repeat(3200);
+    for i in 0..1000u32 {
+        let (x, y) = (f64::from(i % 40) * 6.0, f64::from(i / 40) * 6.0);
+        text.push_str(&format!("rechteck {x} {y} {} {}\n", x + 3.5, y + 2.25));
+        text.push_str(&format!("# {i} {fuell}\n"));
+    }
+    assert!(text.len() > 3 << 20);
+    let ein = ordner.join("ein.txt");
+    std::fs::write(&ein, &text).unwrap();
+    datei_befehl(&mut ws, &ctx, "importieren", &ein);
+    assert_eq!(ebene(&ws, "rahmen").len(), 1000);
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(ws.active_tab().undo_label().as_deref(), Some("Importieren"));
+    // Exportieren schreibt stückweise in eine Zwischendatei und ersetzt dann das Ziel.
+    let aus = ordner.join("aus.txt");
+    std::fs::write(&aus, "alt").unwrap();
+    datei_befehl(&mut ws, &ctx, "exportieren", &aus);
+    let geschrieben = std::fs::read_to_string(&aus).unwrap();
+    assert_eq!(elementzeilen(&geschrieben), elementzeilen(&text));
+    assert_eq!(
+        dateien(&ordner),
+        ["aus.txt", "ein.txt"],
+        "keine Zwischendatei"
+    );
+    assert_eq!(schritte(&ws), 1, "Exportieren ist kein Schritt");
+    // Zurück in „Fläche B“: dieselben Elemente.
+    wechseln(&mut ws, "flaeche-b");
+    datei_befehl(&mut ws, &ctx, "importieren", &aus);
+    assert_eq!(ebene(&ws, "rahmen").len(), 1000);
+    assert_eq!(schritte(&ws), 2);
+}
+
+/// Tage seit 1970-01-01 zu einem Datum (gregorianisch).
+fn tage(j: i64, m: i64, t: i64) -> i64 {
+    let j = if m <= 2 { j - 1 } else { j };
+    let era = j.div_euclid(400);
+    let yoe = j - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + t - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[test]
+fn export_header_has_utc_time() {
+    let ctx = egui::Context::default();
+    let mut ws = mit_rechteck("export-kopf");
+    let ordner = wurzel(&ws).join("daten");
+    std::fs::create_dir_all(&ordner).unwrap();
+    let aus = ordner.join("kopf.txt");
+    datei_befehl(&mut ws, &ctx, "exportieren", &aus);
+    let text = std::fs::read_to_string(&aus).unwrap();
+    let mut zeilen = text.lines();
+    let kopf = zeilen.next().unwrap();
+    let zeit = kopf
+        .strip_prefix("# PlanoraCAD beispiel-flaeche ")
+        .unwrap_or_else(|| panic!("Kopf: {kopf}"));
+    // `JJJJ-MM-TTThh:mm:ssZ`
+    let b = zeit.as_bytes();
+    assert_eq!(b.len(), 20, "{zeit}");
+    let trenner = [
+        (4, b'-'),
+        (7, b'-'),
+        (10, b'T'),
+        (13, b':'),
+        (16, b':'),
+        (19, b'Z'),
+    ];
+    assert!(trenner.iter().all(|(i, c)| b[*i] == *c), "{zeit}");
+    let zahl = |r: std::ops::Range<usize>| zeit[r].parse::<i64>().unwrap();
+    let sekunden = tage(zahl(0..4), zahl(5..7), zahl(8..10)) * 86_400
+        + zahl(11..13) * 3600
+        + zahl(14..16) * 60
+        + zahl(17..19);
+    let jetzt = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!((jetzt - sekunden).abs() < 120, "{zeit} statt {jetzt}");
+    assert_eq!(zeilen.collect::<Vec<_>>(), ["rechteck 0 0 20 10"]);
+}
+
+/// Ändert sich der Abschnitt, während „Raster füllen“ rechnet, kommt `stale`: das Plug-in startet
+/// höchstens dreimal neu und meldet dann „Ergebnis veraltet“, ohne etwas zu schreiben.
+#[test]
+fn raster_restarts_on_stale_then_gives_up() {
+    let ctx = egui::Context::default();
+    let mut ws = arbeitsbereich("raster-veraltet", &ctx);
+    wechseln(&mut ws, "flaeche-a");
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w)
+        .or_default()
+        .had_focus = true;
+    befehl(&mut ws, "raster");
+    let veraltet = |ws: &Workspace| {
+        ws.plugins
+            .status
+            .history()
+            .filter(|e| e.text.ends_with("Raster füllen: Ergebnis veraltet"))
+            .count()
+    };
+    // Vor jedem Bild ein neues Element: jeder Job (auch jeder Neustart, der sofort aus dem
+    // Zwischenspeicher kommt) findet bei der Zustellung einen geänderten Abschnitt.
+    let mut eingefuegt = 0;
+    let start = Instant::now();
+    while veraltet(&ws) == 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "keine Meldung: {} {:?}",
+            ebene(&ws, "rahmen").len(),
+            ws.plugins
+                .status
+                .history()
+                .map(|e| e.text.clone())
+                .collect::<Vec<_>>()
+        );
+        plugin_canvas::clipboard(
+            &mut ws,
+            Clip::Paste(format!("rechteck {eingefuegt} 0 {} 1", eingefuegt + 1)),
+        );
+        eingefuegt += 1;
+        bild(&mut ws, &ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Danach kein weiterer Neustart und nichts vom Raster.
+    bilder_bis(&mut ws, &ctx, "Ruhe", kein_job);
+    for _ in 0..10 {
+        bild(&mut ws, &ctx);
+    }
+    assert_eq!(veraltet(&ws), 1);
+    assert_eq!(ebene(&ws, "rahmen").len(), eingefuegt);
+    assert_ne!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Raster füllen: 400 Rechtecke")
+    );
 }

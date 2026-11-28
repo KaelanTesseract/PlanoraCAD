@@ -1,4 +1,4 @@
-//! Beispiel-Plug-in (Vertrag 0.2). Es zeigt die Bausteine der Schnittstelle an kleinen Befehlen:
+//! Beispiel-Plug-in (Vertrag 0.5), bewusst klein. Es zeigt die Bausteine der Schnittstelle an kleinen Befehlen:
 //!
 //! - „Hallo sagen“: ein Dialog mit Text und Haken, der Gruß kommt als Meldung.
 //! - „Hallo zählen“: ein Zähler im Dokument (eine Transaktion = ein Rückgängig-Schritt); der
@@ -40,6 +40,8 @@ fn befehl(id: &str, label_key: &str) -> Command {
         label_key: label_key.into(),
         icon: None,
         shortcut: None,
+        workspace: None,
+        places: Vec::new(),
     }
 }
 
@@ -55,7 +57,7 @@ fn zaehler() -> u32 {
 /// Erhöht den Zähler um eins: eine Transaktion, also genau ein Rückgängig-Schritt „Hallo zählen“.
 fn zaehlen() -> Result<(), String> {
     let n = zaehler().saturating_add(1);
-    document::begin("hallo-zaehlen-schritt")?;
+    document::begin("hallo-zaehlen-schritt", &[])?;
     document::set(&Section {
         schema: SCHEMA,
         bytes: n.to_le_bytes().to_vec(),
@@ -125,10 +127,12 @@ impl Guest for Hallo {
                 befehl("text-importieren", "hallo-import-befehl"),
                 befehl("profil-lesen", "hallo-profil-befehl"),
             ],
+            workspaces: Vec::new(),
+            settings: None,
         })
     }
 
-    fn run_command(id: String) -> Result<(), String> {
+    fn run_command_in(id: String, _ctx: CommandContext) -> Result<(), String> {
         match id.as_str() {
             "hallo" => gruss_dialog(),
             "zaehlen" => zaehlen(),
@@ -255,6 +259,7 @@ impl Guest for Hallo {
             icon: None,
             visible: None,
             commands: vec!["zaehlen".into()],
+            tooltip: None,
         }]
     }
 
@@ -270,6 +275,48 @@ impl Guest for Hallo {
     }
 
     fn on_model(_changed: Vec<u64>) {}
+
+    // Was das Beispiel nicht nutzt: keine Zeichenfläche, keine Arbeitsbereiche, keine
+    // Einstellungen, keine Zwischenablage und keine Hintergrund-Aufgaben.
+    fn on_canvas(_workspace: String, _e: CanvasEvent) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn workspace_tree(_workspace: String) -> Vec<TreeNode> {
+        Vec::new()
+    }
+
+    fn on_workspace_tree(_workspace: String, _node: String, _e: TreeEvent) {}
+
+    fn context_menu(_workspace: String, _at: (f64, f64), _ids: Vec<u64>) -> Vec<MenuItem> {
+        Vec::new()
+    }
+
+    fn tooltip(_workspace: String, _id: u64) -> Option<String> {
+        None
+    }
+
+    fn on_settings(_changed: Vec<String>) {}
+
+    fn on_environment(_e: Environment) {}
+
+    fn on_paste(_target: ClipTarget, _text: String) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn on_copy(_target: ClipTarget) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn on_cut(_target: ClipTarget) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn run_job(_kind: String, _input: Vec<u8>) -> Result<Vec<u8>, String> {
+        Err("unbekannt".into())
+    }
+
+    fn on_job(_id: JobId, _outcome: JobOutcome) {}
 }
 
 export!(Hallo);

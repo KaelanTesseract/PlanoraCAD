@@ -9,7 +9,8 @@
 //! Grenzen je Arbeitsbereich und Tab (jeder Tab hat seinen eigenen Speicher): höchstens
 //! [`MAX_LAYERS`] Ebenen (auf jedem Weg, der eine anlegt: `upsert`, `set-layers`, Fangpunkte),
 //! [`MAX_WORKSPACE_ELEMENTS`] Elemente, [`MAX_SNAP_POINTS`] Fangpunkte und zusammen
-//! [`MAX_WORKSPACE_POINTS`] Punkte (Punkte der Elemente und Fangpunkte). Was eine Grenze
+//! [`MAX_WORKSPACE_POINTS`] Punkte (Punkte der Elemente und Fangpunkte) und
+//! [`MAX_WORKSPACE_TEXT_BYTES`] Bytes an Texten und Bildpfaden. Was eine Grenze
 //! überschreiten würde, scheitert ganz und ändert nichts.
 
 use crate::msg::Msg;
@@ -25,6 +26,19 @@ pub const MAX_SNAP_POINTS: usize = 1_000_000;
 /// Höchstens so viele Punkte je Arbeitsbereich: Punkte der Elemente ([`point_count`]) und
 /// Fangpunkte zusammen.
 pub const MAX_WORKSPACE_POINTS: usize = 4_000_000;
+
+/// Höchstens so viele Bytes an Texten und Bildpfaden je Arbeitsbereich und Tab ([`text_bytes`]).
+pub const MAX_WORKSPACE_TEXT_BYTES: usize = 64 << 20;
+
+/// Die Bytes eines Elements, die gegen [`MAX_WORKSPACE_TEXT_BYTES`] zählen: Länge von Text oder
+/// Bildpfad, sonst 0.
+pub fn text_bytes(e: &Element) -> usize {
+    match &e.geometry {
+        draw::Geometry::Text { text, .. } => text.len(),
+        draw::Geometry::Image { path, .. } => path.len(),
+        _ => 0,
+    }
+}
 
 /// Die Punkte eines Elements, wie sie im Speicher stehen (Linie 2, Linienzug und Fläche je
 /// Stützpunkt, Kreis, Bogen und Text 1, Bild 2).
@@ -114,6 +128,8 @@ pub enum CanvasError {
     TooManySnapPoints { max: usize },
     /// Mehr als `max` Punkte (Elemente und Fangpunkte) im Arbeitsbereich.
     TooManyPoints { max: usize },
+    /// Mehr als `max` Bytes an Texten und Bildpfaden im Arbeitsbereich.
+    TooMuchText { max: usize },
     /// Die Rasterweite ist keine Zahl größer als 0.
     BadGrid,
 }
@@ -135,6 +151,9 @@ impl From<CanvasError> for Msg {
             }
             CanvasError::TooManyPoints { max } => {
                 crate::msg!("plugin-canvas-too-many-points", max = max.to_string())
+            }
+            CanvasError::TooMuchText { max } => {
+                crate::msg!("plugin-canvas-too-much-text", max = max.to_string())
             }
             CanvasError::BadGrid => crate::msg!("plugin-canvas-bad-grid"),
         }
@@ -160,6 +179,8 @@ pub struct CanvasStore {
     total: usize,
     /// Punkte aller Elemente ([`point_count`]).
     points: usize,
+    /// Bytes der Texte und Bildpfade aller Elemente ([`text_bytes`]).
+    text: usize,
     /// Fangpunkte aller Ebenen.
     snap_total: usize,
     pub revision: u64,
@@ -179,6 +200,7 @@ impl Default for CanvasStore {
             fit_pending: false,
             total: 0,
             points: 0,
+            text: 0,
             snap_total: 0,
             revision: 0,
         }
@@ -279,6 +301,30 @@ impl CanvasStore {
                 max: MAX_WORKSPACE_POINTS,
             });
         }
+        // Text-Bytes: wie bei den Punkten; ersetzte Elemente geben ihre Bytes zurück.
+        let mut last_text: HashMap<u64, usize> = HashMap::new();
+        let mut added_text = 0usize;
+        for e in &els {
+            if e.id == 0 {
+                added_text += text_bytes(e);
+            } else {
+                last_text.insert(e.id, text_bytes(e));
+            }
+        }
+        added_text += last_text.values().sum::<usize>();
+        let gone_text: usize = at.map_or(0, |a| {
+            last_text
+                .keys()
+                .filter_map(|id| self.layers[a].elements.get(id))
+                .map(text_bytes)
+                .sum()
+        });
+        let text = self.text + added_text - gone_text;
+        if text > MAX_WORKSPACE_TEXT_BYTES {
+            return Err(CanvasError::TooMuchText {
+                max: MAX_WORKSPACE_TEXT_BYTES,
+            });
+        }
         let at = at.unwrap_or_else(|| {
             let order = self
                 .layers
@@ -301,6 +347,7 @@ impl CanvasStore {
         l.revision += 1;
         self.total = total;
         self.points = points;
+        self.text = text;
         self.bump();
         Ok(())
     }
@@ -315,6 +362,7 @@ impl CanvasStore {
             if *id != 0 && self.owner.get(id) == Some(&at) {
                 if let Some(e) = self.layers[at].elements.remove(id) {
                     self.points -= point_count(&e);
+                    self.text -= text_bytes(&e);
                 }
                 self.owner.remove(id);
                 gone += 1;
@@ -346,6 +394,12 @@ impl CanvasStore {
             .values()
             .chain(&l.anonymous)
             .map(point_count)
+            .sum::<usize>();
+        self.text -= l
+            .elements
+            .values()
+            .chain(&l.anonymous)
+            .map(text_bytes)
             .sum::<usize>();
         l.elements.clear();
         l.anonymous.clear();

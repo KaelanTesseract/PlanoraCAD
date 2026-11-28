@@ -1749,6 +1749,12 @@ pub(crate) fn redo_active(ws: &mut Workspace) {
 }
 
 fn history_step(ws: &mut Workspace, undo: bool) {
+    // Wie in Fusion bricht Rückgängig (und Wiederholen) einen offenen Befehl ab: ein offener
+    // langer Schritt eines Plug-ins wird verworfen, und der Verlauf bleibt diesmal unberührt.
+    let active = ws.active_tab().id;
+    if crate::plugin_document::cancel_long_steps(ws, Some(active)) {
+        return;
+    }
     let tab = ws.active_tab_mut();
     let blocked = if undo {
         tab.undo_blocked()
@@ -2929,7 +2935,7 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
     ui.separator();
     // Kopieren, Ausschneiden, Einfügen der Skizze (Skizzen 11b) oder der gezeigten Fläche eines
-    // Plug-ins mit Zwischenablage (Vertrag 0.4, Handtest F6); sonst gedämpft. Die Fläche braucht
+    // Plug-ins mit Zwischenablage (Handtest F6); sonst gedämpft. Die Fläche braucht
     // dafür keinen Tastaturfokus; Ausschneiden und Einfügen ändern das Dokument und sind
     // gesperrt, solange Plug-ins es nicht ändern dürfen.
     let tab = ws.active_tab();

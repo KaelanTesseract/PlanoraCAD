@@ -120,7 +120,7 @@ impl HostCalls for StillerHost {
 
 fn info(sprache: &str) -> HostInfo {
     HostInfo {
-        api_version: "0.3".into(),
+        api_version: "0.5".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
         theme: planora_plugin_host::runtime::Theme::Light,

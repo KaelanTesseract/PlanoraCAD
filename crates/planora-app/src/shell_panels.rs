@@ -267,10 +267,12 @@ pub(crate) enum StatusAction {
     UpdateNotice,
     /// Der Knopf einer Plug-in-Meldung: den Befehl des Plug-ins ausführen.
     PluginCommand { plugin: String, command: String },
+    /// „Abbrechen“ neben dem Balken eines Jobs: den gezeigten Job abbrechen.
+    CancelJob { plugin: String, id: u64 },
 }
 
 /// Ein Zusatz rechts neben dem Text der Statuszeile: der Knopf einer Plug-in-Meldung, der
-/// Fortschrittsbalken der Plug-ins (mit „+n“), der Hinweis auf ein Update (anklickbar: öffnet die
+/// Fortschrittsbalken der Plug-ins (bei einem Job mit „Abbrechen“, dann „+n“), der Hinweis auf ein Update (anklickbar: öffnet die
 /// Meldung) oder „Update wird vorbereitet …“.
 #[derive(Clone, Debug)]
 pub(crate) struct StatusExtra {
@@ -329,6 +331,16 @@ fn status_extra(app: &PlanoraApp, now: f64) -> Vec<StatusExtra> {
             progress: Some(bar.fraction),
             ..StatusExtra::text(bar.label.clone(), None)
         });
+        // Ein Job lässt sich abbrechen (nur der gezeigte; „Alle abbrechen“ gibt es nicht).
+        if let Some(id) = bar.cancellable {
+            out.push(StatusExtra::text(
+                tr!("status-cancel-job"),
+                Some(StatusAction::CancelJob {
+                    plugin: bar.plugin.clone(),
+                    id,
+                }),
+            ));
+        }
         if n > 1 {
             out.push(StatusExtra::text(
                 tr!("status-progress-more", count = n - 1),
@@ -733,6 +745,7 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
         Some(StatusAction::PluginCommand { plugin, command }) => {
             crate::plugin_status::run_button(&mut app.ws, &plugin, &command);
         }
+        Some(StatusAction::CancelJob { plugin, id }) => app.ws.plugins.host.cancel_job(&plugin, id),
         None => {}
     }
     banner_field(ctx, &rects, app);

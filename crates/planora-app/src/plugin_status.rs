@@ -1,5 +1,7 @@
 //! Statuszeile der Plug-ins (Plug-ins Etappe 4, Lü20): Meldungen mit Ablaufzeit und Knopf, der
 //! Verlauf der letzten [`HISTORY`] Meldungen aller Plug-ins und die Fortschrittsbalken.
+//! Hintergrund-Aufgaben (Plug-ins Etappe 5, Lü01) zeigen ihren Balken auf demselben Weg (Schlüssel
+//! `job:<id>`, mit „Abbrechen“); wartende Jobs zählen in „+n“ mit.
 //!
 //! `ui.message` läuft für die Anzeige weiter über `state.message` (crate::plugins::show) und kommt
 //! hier nur in den Verlauf; [`StatusLog::current`] zeigt die Einträge aus `ui.status`. Bei beiden
@@ -44,6 +46,11 @@ pub struct ProgressBar {
     pub label: String,
     /// Anteil von 0 bis 1; `None`: unbestimmt.
     pub fraction: Option<f32>,
+    /// Der Balken eines Jobs mit dieser Id: daneben steht „Abbrechen“.
+    pub cancellable: Option<u64>,
+    /// Der Job wartet noch auf einen Platz (zählt mit, wird aber nicht gezeigt, solange ein
+    /// laufender Balken da ist).
+    pub queued: bool,
 }
 
 /// Ein Eintrag des Verlaufs mit seiner Herkunft.
@@ -159,17 +166,21 @@ impl StatusLog {
     /// Zeigt oder erneuert den Balken `key` des Plug-ins (ein neuer ist der jüngste; mehr als
     /// [`MAX_BARS`] je Plug-in: der älteste fällt weg).
     pub fn progress(&mut self, plugin: &str, key: &str, label: String, fraction: Option<f32>) {
+        // Nur die eigenen Balken des Plug-ins (ein Schlüssel `job:1` aus `ui.progress` trifft
+        // keinen Job-Balken).
         if let Some(b) = self
             .balken
             .iter_mut()
-            .find(|b| b.plugin == plugin && b.key == key)
+            .find(|b| b.plugin == plugin && b.key == key && b.cancellable.is_none())
         {
             b.label = label;
             b.fraction = fraction;
             return;
         }
-        if self.balken.iter().filter(|b| b.plugin == plugin).count() >= MAX_BARS
-            && let Some(i) = self.balken.iter().position(|b| b.plugin == plugin)
+        // Job-Balken zählen nicht mit: deren Zahl begrenzt schon der Host (laufend und wartend).
+        let eigene = |b: &ProgressBar| b.plugin == plugin && b.cancellable.is_none();
+        if self.balken.iter().filter(|b| eigene(b)).count() >= MAX_BARS
+            && let Some(i) = self.balken.iter().position(eigene)
         {
             self.balken.remove(i);
         }
@@ -178,18 +189,63 @@ impl StatusLog {
             key: key.to_string(),
             label,
             fraction,
+            cancellable: None,
+            queued: false,
         });
     }
 
     /// Nimmt den Balken `key` des Plug-ins weg.
     pub fn progress_done(&mut self, plugin: &str, key: &str) {
         self.balken
-            .retain(|b| !(b.plugin == plugin && b.key == key));
+            .retain(|b| !(b.plugin == plugin && b.key == key && b.cancellable.is_none()));
     }
 
-    /// Der jüngste Balken und die Zahl aller Balken.
+    /// Zeigt oder erneuert den Balken des Jobs `id` (Schlüssel `job:<id>`, mit „Abbrechen“);
+    /// `queued`: er wartet noch. Ein neuer ist der jüngste, Erneuern ändert die Reihenfolge nicht.
+    pub fn job_progress(
+        &mut self,
+        plugin: &str,
+        id: u64,
+        label: String,
+        fraction: Option<f32>,
+        queued: bool,
+    ) {
+        if let Some(b) = self
+            .balken
+            .iter_mut()
+            .find(|b| b.plugin == plugin && b.cancellable == Some(id))
+        {
+            b.label = label;
+            b.fraction = fraction;
+            b.queued = queued;
+            return;
+        }
+        self.balken.push(ProgressBar {
+            plugin: plugin.to_string(),
+            key: format!("job:{id}"),
+            label,
+            fraction,
+            cancellable: Some(id),
+            queued,
+        });
+    }
+
+    /// Der Job `id` ist zu Ende: sein Balken verschwindet.
+    pub fn job_ended(&mut self, plugin: &str, id: u64) {
+        self.balken
+            .retain(|b| !(b.plugin == plugin && b.cancellable == Some(id)));
+    }
+
+    /// Der gezeigte Balken und die Zahl aller Balken (wartende Jobs zählen mit). Gezeigt wird
+    /// der jüngste, der nicht wartet; warten alle, der jüngste.
     pub fn shown_progress(&self) -> Option<(&ProgressBar, usize)> {
-        self.balken.last().map(|b| (b, self.balken.len()))
+        let shown = self
+            .balken
+            .iter()
+            .rev()
+            .find(|b| !b.queued)
+            .or_else(|| self.balken.last())?;
+        Some((shown, self.balken.len()))
     }
 
     /// Ein Plug-in läuft nicht mehr: Balken weg, Knöpfe im Verlauf gesperrt.
@@ -401,5 +457,59 @@ mod tests {
         assert!(!l.current_button_enabled(1.0));
         assert!(l.history_with_buttons().all(|(_, an)| !an));
         assert!(l.plugins().is_empty());
+    }
+
+    #[test]
+    fn job_bar_with_cancel_and_queued_counted() {
+        let mut l = StatusLog::default();
+        l.progress("p", "job:1", "Eigener".into(), Some(0.25));
+        l.job_progress("p", 1, "Job 1".into(), None, false);
+        l.job_progress("p", 2, "Job 2".into(), None, true);
+        // Der wartende zählt mit, gezeigt wird der jüngste laufende.
+        let (b, n) = l.shown_progress().unwrap();
+        assert_eq!((b.key.as_str(), b.cancellable, n), ("job:1", Some(1), 3));
+        assert_eq!(b.label, "Job 1");
+        // Er beginnt zu laufen: jetzt ist er der gezeigte.
+        l.job_progress("p", 2, "Job 2".into(), Some(0.5), false);
+        let (b, n) = l.shown_progress().unwrap();
+        assert_eq!((b.cancellable, b.fraction, n), (Some(2), Some(0.5), 3));
+        // Das Ende nimmt nur den Job-Balken weg, nicht den gleichnamigen aus `ui.progress`.
+        l.job_ended("p", 2);
+        l.job_ended("p", 1);
+        let (b, n) = l.shown_progress().unwrap();
+        assert_eq!((b.label.as_str(), b.cancellable, n), ("Eigener", None, 1));
+        // `progress_done` mit dem Schlüssel eines Jobs trifft keinen Job-Balken.
+        l.job_progress("p", 3, "Job 3".into(), None, false);
+        l.progress_done("p", "job:1");
+        let (b, n) = l.shown_progress().unwrap();
+        assert_eq!((b.cancellable, n), (Some(3), 1));
+    }
+
+    #[test]
+    fn only_queued_jobs_show_newest() {
+        let mut l = StatusLog::default();
+        l.job_progress("p", 5, "A".into(), None, true);
+        l.job_progress("p", 6, "B".into(), None, true);
+        let (b, n) = l.shown_progress().unwrap();
+        assert_eq!((b.cancellable, n), (Some(6), 2));
+    }
+
+    #[test]
+    fn job_bars_do_not_push_out_progress_bars() {
+        let mut l = StatusLog::default();
+        l.progress("p", "eigen", "E".into(), None);
+        for id in 0..20 {
+            l.job_progress("p", id, String::new(), None, id >= 4);
+        }
+        for i in 0..MAX_BARS - 1 {
+            l.progress("p", &i.to_string(), String::new(), None);
+        }
+        assert!(l.balken.iter().any(|b| b.key == "eigen"));
+        assert_eq!(
+            l.balken.iter().filter(|b| b.cancellable.is_some()).count(),
+            20
+        );
+        l.plugin_stopped("p");
+        assert!(l.shown_progress().is_none());
     }
 }

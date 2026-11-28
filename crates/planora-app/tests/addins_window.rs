@@ -674,6 +674,43 @@ fn window_shows_list_and_details_with_rights() {
     );
 }
 
+/// Ein Plug-in für eine ältere Fassung der Schnittstelle steht in der Liste; die Details zeigen
+/// die Meldung statt der Einstellungen, es startet nicht.
+#[test]
+fn addins_shows_incompatible_message() {
+    let places = orte("api-alt", &[], &["test-faelle"]);
+    let toml = places.user.join(FAELLE).join("plugin.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    assert!(text.contains("api = \"0.5\""), "{text}");
+    std::fs::write(&toml, text.replace("api = \"0.5\"", "api = \"0.4\"")).unwrap();
+    let mut h = harness("api-alt", places, Config::default());
+    assert_eq!(
+        entry_state(&h, FAELLE),
+        Some(EntryState::Incompatible { api: "0.4".into() })
+    );
+    bild(&mut h, vec![]);
+    let seen = waehlen(&mut h, FAELLE);
+    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.5. \
+                   Bitte eine neue Fassung des Plug-ins installieren.";
+    assert!(
+        seen.iter().any(|s| s.text.contains(message)),
+        "Meldung fehlt: {}",
+        join(&seen)
+    );
+    assert!(
+        !has(&seen, &planora_app::addins_window::settings_label()),
+        "{}",
+        join(&seen)
+    );
+    // Der Schalter lässt sich nicht einschalten: es bleibt unverträglich.
+    schalten(&mut h, FAELLE);
+    bild(&mut h, vec![]);
+    assert_eq!(
+        entry_state(&h, FAELLE),
+        Some(EntryState::Incompatible { api: "0.4".into() })
+    );
+}
+
 /// Ein Plug-in-Ordner, der da ist, sich aber nicht lesen lässt, steht als Hinweis im Fenster
 /// (sonst hieße es nur „Keine Plug-ins gefunden.“).
 #[test]
@@ -1433,11 +1470,59 @@ fn update_shows_update_button() {
     assert_eq!(h.ws.plugins.update_dialog.as_deref(), Some(HALLO));
 }
 
+/// Der Katalog kennt das `api` erst nach dem Herunterladen: ein Paket für eine andere Fassung
+/// wird abgelehnt, die Katalogzeile zeigt danach die Meldung statt „Installieren“.
+#[test]
+fn catalog_row_shows_incompatible_after_download() {
+    let _g = netz_anfang();
+    let owner = "kat-alt";
+    katalog_release(1, &hallo_eintrag(owner));
+    let alt = paket_mit_api("0.3.0", "0.4");
+    let name = "hallo.pcplugin";
+    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v0.3.0/{name}");
+    antwort(&pkg_url, Ok((200, alt.clone())));
+    let sum_url = format!("{pkg_url}.sha256");
+    let summe = format!(
+        "{}  {name}
+",
+        planora_update::sha256::hex_digest(&alt)
+    );
+    antwort(&sum_url, Ok((200, summe.into_bytes())));
+    let json = format!(
+        "[{{\"tag_name\":\"v0.3.0\",\"draft\":false,\"prerelease\":false,\"body\":\"Neu\",\n         \"assets\":[{{\"name\":\"{name}\",\"browser_download_url\":\"{pkg_url}\",\"size\":{}}},\n         {{\"name\":\"{name}.sha256\",\"browser_download_url\":\"{sum_url}\",\"size\":80}}]}}]",
+        alt.len()
+    );
+    antwort(
+        &format!("https://api.github.com/repos/{owner}/hallo/releases?per_page=100"),
+        Ok((200, json.into_bytes())),
+    );
+    let mut h = katalog_harness("kat-alt", leere_orte("kat-alt"));
+    h.w.select_catalog(HALLO);
+    let seen = bild(&mut h, vec![]);
+    klick(&mut h, &seen, "Installieren");
+    katalog_warten(&mut h);
+    let seen = bild(&mut h, vec![]);
+    assert!(h.ws.plugins.install.is_none(), "kein Installationsdialog");
+    assert!(entry_state(&h, HALLO).is_none(), "nichts installiert");
+    assert!(
+        seen.iter()
+            .any(|s| s.text.contains("für die Schnittstelle 0.4 gebaut")),
+        "{}",
+        join(&seen)
+    );
+    assert!(!has(&seen, "Installieren"), "{}", join(&seen));
+}
+
 /// Ein Paket aus dem Wasm von beispiel-hallo mit der Version `version`.
 fn paket_version(version: &str) -> Vec<u8> {
+    paket_mit_api(version, "0.5")
+}
+
+/// Wie [`paket_version`], mit der Schnittstellenfassung `api` im Manifest.
+fn paket_mit_api(version: &str, api: &str) -> Vec<u8> {
     let hallo = paket("beispiel-hallo");
     let toml = format!(
-        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"0.2\"\n\
+        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"{api}\"\n\
          author = \"Dennis Guse\"\nlicense = \"GPL-3.0-only\"\ndescription = \"Test\"\n"
     );
     let mut zip = planora_exchange::ZipWriter::new(Vec::new());
@@ -1899,4 +1984,78 @@ fn long_name_truncated_in_list() {
         category.rect,
         window
     );
+}
+
+/// Bilder, bis keine Belegung eines Datenordners mehr gezählt wird (höchstens 60 s).
+fn zaehlen_warten(h: &mut H) -> Vec<Seen> {
+    let start = Instant::now();
+    while h.ws.plugins.is_counting_usage() {
+        assert!(start.elapsed() < Duration::from_secs(60), "zählt zu lange");
+        bild(h, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    bild(h, vec![]);
+    bild(h, vec![])
+}
+
+/// Plug-ins Etappe 5, Task 6: die Details zeigen die im Hintergrund gezählte Belegung des eigenen
+/// Datenordners (nicht je Bild neu gezählt); „Zwischenspeicher leeren“ leert nur den
+/// Zwischenspeicher und zählt neu; Entfernen löscht den Datenordner.
+#[test]
+fn addins_shows_usage_and_clears_cache() {
+    let places = orte("belegung", &[], &["test-faelle"]);
+    let ordner = places.data().join(FAELLE);
+    std::fs::create_dir_all(ordner.join("data/sub")).unwrap();
+    std::fs::create_dir_all(ordner.join("cache")).unwrap();
+    std::fs::write(ordner.join("data/sub/a.bin"), vec![1u8; 2_000_000]).unwrap();
+    std::fs::write(ordner.join("cache/c.bin"), vec![2u8; 300_000]).unwrap();
+    let mut h = harness("belegung", places, Config::default());
+    waehlen(&mut h, FAELLE);
+    let seen = zaehlen_warten(&mut h);
+    let vorher = "Daten: 2,0 MB · Zwischenspeicher: 0,3 MB";
+    assert!(has(&seen, vorher), "{}", join(&seen));
+    assert_eq!(h.ws.plugins.data_usage(FAELLE), Some((2_000_000, 300_000)));
+    // Zwischengespeichert: weitere Bilder zählen nicht neu.
+    std::fs::write(ordner.join("data/b.bin"), vec![3u8; 1_000_000]).unwrap();
+    for _ in 0..5 {
+        bild(&mut h, vec![]);
+        assert!(!h.ws.plugins.is_counting_usage());
+    }
+    assert!(has(&bild(&mut h, vec![]), vorher));
+    // „Zwischenspeicher leeren“: Daten bleiben, neu gezählt.
+    let seen = bild(&mut h, vec![]);
+    klick(&mut h, &seen, "Zwischenspeicher leeren");
+    let seen = zaehlen_warten(&mut h);
+    assert!(
+        has(&seen, "Daten: 3,0 MB · Zwischenspeicher: unter 0,1 MB"),
+        "{}",
+        join(&seen)
+    );
+    assert!(!ordner.join("cache/c.bin").exists());
+    assert!(ordner.join("cache").is_dir());
+    assert!(ordner.join("data/sub/a.bin").is_file());
+    assert_eq!(h.ws.plugins.note, None);
+    // Englisch.
+    planora_i18n::with_lang(&planora_i18n::english(), || {
+        assert_eq!(
+            planora_app::addins_window::usage_text(12_000_000, 0),
+            "Data: 12.0 MB · Cache: under 0.1 MB"
+        );
+        assert_eq!(
+            planora_app::addins_window::clear_cache_label(),
+            "Clear cache"
+        );
+    });
+    // Entfernen löscht den Datenordner.
+    let mut config = h.ws.config.clone();
+    assert!(h.ws.plugins.remove(FAELLE, &mut config));
+    // Der Datenordner geht im Hintergrund; `poll` holt das Ende ab.
+    let start = std::time::Instant::now();
+    while h.ws.plugins.host.has_pending() {
+        h.ws.plugins.host.poll();
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!ordner.exists());
+    assert_eq!(h.ws.plugins.data_usage(FAELLE), None);
 }

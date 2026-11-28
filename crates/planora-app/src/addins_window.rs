@@ -66,6 +66,18 @@ pub fn settings_label() -> String {
 pub fn revoke_label() -> String {
     tr!("plugin-right-revoke")
 }
+/// Knopf „Zwischenspeicher leeren“ (eigener Datenordner des Plug-ins).
+pub fn clear_cache_label() -> String {
+    tr!("plugin-clear-cache")
+}
+/// Zeile „Daten: 12,0 MB · Zwischenspeicher: 300,0 MB“ (Größen wie bei den Daten im Dokument).
+pub fn usage_text(data: u64, cache: u64) -> String {
+    tr!(
+        "plugin-data-usage",
+        data = crate::export_dialog::mb_text(data),
+        cache = crate::export_dialog::mb_text(cache)
+    )
+}
 /// Zeile eines nicht aktiven Fundorts: „installiert 0.1.0: überdeckt von Version 0.2.0“.
 pub fn shadowed_text(origin: Origin, version: &str, active: &str) -> String {
     tr!(
@@ -120,6 +132,8 @@ enum Action {
     CatalogInstall(String),
     /// „Erneut versuchen“: den Katalog sofort neu holen.
     CatalogRetry,
+    /// „Zwischenspeicher leeren“ im eigenen Datenordner des Plug-ins.
+    ClearCache(String),
 }
 
 /// Zustand des Fensters (gehört der App wie die Einstellungen).
@@ -143,6 +157,9 @@ pub struct AddinsWindow {
     catalog_selected: Option<String>,
     /// Die gelesenen Symbole des Katalogs (Texturen), je Stand des Katalogs neu aufgebaut.
     symbols: SymbolCache,
+    /// Für dieses Plug-in wurde seit dem Öffnen der Details die Belegung des Datenordners
+    /// angefordert (gezählt wird im Hintergrund, nicht je Bild).
+    usage_for: Option<String>,
     /// Rechteck des Fensters im letzten Bild (Layouttests).
     pub last_rect: Option<egui::Rect>,
     /// Rechteck des Schalters je Plug-in im letzten Bild (Tests klicken darauf).
@@ -161,6 +178,7 @@ impl AddinsWindow {
         self.chooser = None;
         self.tab = tab;
         self.catalog_requested = false;
+        self.usage_for = None;
     }
 
     /// Der gezeigte Reiter.
@@ -290,6 +308,14 @@ impl AddinsWindow {
         let mut category = self.category.clone();
         let catalog_selected = self.catalog_selected.clone();
         let selected = self.selected_in(&ws.plugins);
+        // Details eines Plug-ins neu gezeigt: seine Belegung einmal im Hintergrund zählen.
+        if tab == AddinsTab::Installed
+            && let Some(id) = &selected
+            && self.usage_for.as_ref() != Some(id)
+        {
+            ws.plugins.request_usage(id);
+            self.usage_for = Some(id.clone());
+        }
         let mut link_text = ws.plugins.link_text.clone();
         let choosing = self.chooser.is_some();
         let folder = folder_state(&ws.plugins);
@@ -440,6 +466,7 @@ impl AddinsWindow {
                 let fetch = ws.plugins.repo_fetch;
                 ws.plugins.catalog.request(fetch, now_unix(), true);
             }
+            Action::ClearCache(id) => ws.plugins.clear_cache(&id),
         }
     }
 }
@@ -551,6 +578,9 @@ fn shown(e: &PluginEntry) -> Option<usize> {
 
 /// Zustandstext eines Eintrags (kaputte Ordner mit ihrem Problem).
 fn entry_state_text(e: &PluginEntry) -> String {
+    if matches!(e.state, EntryState::Incompatible { .. }) {
+        return state_text(&e.state);
+    }
     match shown(e).map(|i| (&e.found[i].problem, e.active)) {
         Some((Some(problem), None)) => tr!("plugin-state-broken", problem = problem.as_str()),
         _ => state_text(&e.state),
@@ -594,7 +624,10 @@ fn show_list(
                         let mut on = enabled;
                         let toggle = ui
                             .add_enabled(
-                                e.state != EntryState::Stopped,
+                                !matches!(
+                                    e.state,
+                                    EntryState::Stopped | EntryState::Incompatible { .. }
+                                ),
                                 egui::Checkbox::without_text(&mut on),
                             )
                             .on_hover_text(tr!("plugin-settings-enabled-hint"));
@@ -659,6 +692,17 @@ fn show_details(
                     }
                     ui.label(entry_state_text(e));
                 });
+                // Fremde Fassung der Schnittstelle: die Meldung statt der Einstellungen.
+                if let EntryState::Incompatible { api } = &e.state
+                    && let Some(text) = planora_plugin_host::places::api_incompatible(api)
+                {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(text).color(theme::palette(dark).warning),
+                        )
+                        .wrap(),
+                    );
+                }
                 // Einstellungen des laufenden Plug-ins (Vertrag 0.4, `registration.settings`).
                 if plugins.host.has_settings(&e.id) && ui.button(settings_label()).clicked() {
                     actions.push(Action::Settings(e.id.clone()));
@@ -709,6 +753,16 @@ fn show_details(
                         }
                     }
                 }
+                // Eigener Datenordner: zuletzt gezählte Belegung und „Zwischenspeicher leeren“.
+                ui.add_space(theme::SPACE_2);
+                ui.horizontal(|ui| {
+                    if let Some((data, cache)) = plugins.data_usage(&e.id) {
+                        ui.label(usage_text(data, cache));
+                    }
+                    if ui.button(clear_cache_label()).clicked() {
+                        actions.push(Action::ClearCache(e.id.clone()));
+                    }
+                });
                 if let Some(source) = plugins.source_link(&e.id) {
                     ui.add_space(theme::SPACE_2);
                     ui.add(
@@ -1142,6 +1196,15 @@ fn show_catalog_details(
                         }
                     } else if installed {
                         ui.add_enabled(false, egui::Button::new(tr!("catalog-installed")));
+                    } else if let Some(text) = plugins.catalog.incompatible_text(&e.id) {
+                        // Das Paket war für eine andere Fassung der Schnittstelle gebaut.
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(text)
+                                    .color(theme::palette(ui.visuals().dark_mode).warning),
+                            )
+                            .wrap(),
+                        );
                     } else {
                         let install = egui::Button::new(tr!("catalog-install"));
                         if ui.add_enabled(enabled && !busy, install).clicked() {

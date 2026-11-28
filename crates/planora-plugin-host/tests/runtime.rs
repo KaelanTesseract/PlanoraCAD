@@ -7,7 +7,7 @@ use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Manifest;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::runtime::{
-    ApiVersion, CallKind, Engine, HostCalls, Instance, PluginError,
+    CallKind, Engine, HostCalls, Instance, JobSignal, PluginError, Speicherkonto,
 };
 use planora_plugin_host::runtime::{
     CanvasEvent, CommandContext, Dialog, DialogEvent, FieldValue, HostInfo, LengthUnit, Level,
@@ -93,7 +93,7 @@ fn laden(name: &str) -> (Manifest, Package) {
 
 fn info(sprache: &str) -> HostInfo {
     HostInfo {
-        api_version: "0.2".into(),
+        api_version: "0.5".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
         theme: Theme::Light,
@@ -267,13 +267,14 @@ fn wasi_is_empty() {
     // `init` meldet noch „ablage-verboten“ (Task 10): hier zählt nur, was danach kommt.
     host.0.lock().unwrap().meldungen.clear();
     inst.run_command("umgebung").unwrap();
-    assert_eq!(
-        host.0.lock().unwrap().meldungen,
-        vec![(
-            Level::Info,
-            "0 Variablen, Ordner: Fehler, Zeit: 0".to_string()
-        )]
-    );
+    let meldungen = host.0.lock().unwrap().meldungen.clone();
+    assert_eq!(meldungen.len(), 1);
+    // Die Zeit ist seit Etappe 5 die echte Uhr (siehe `wall_clock_is_real_and_whole_seconds`).
+    let rest = meldungen[0]
+        .1
+        .strip_prefix("0 Variablen, Ordner: Fehler, Zeit: ")
+        .expect("Umgebung leer");
+    assert!(rest.parse::<u64>().unwrap() > 1_700_000_000);
 }
 
 #[test]
@@ -310,8 +311,8 @@ fn sources_match_packages() {
 
 #[test]
 fn api_version_mismatch() {
-    // 0.2, 0.3 und 0.4 laden, alles andere (auch 0.1 und künftige Fassungen) nicht.
-    for wanted in ["0.1", "0.5", "1.0"] {
+    // Nur 0.5 lädt; ältere Fassungen (0.1 bis 0.4) und künftige nicht.
+    for wanted in ["0.1", "0.2", "0.3", "0.4", "0.6", "1.0"] {
         let (mut m, p) = laden("beispiel-hallo");
         m.api = wanted.into();
         let Err(PluginError::Load(t)) = Engine::new().unwrap().instantiate(
@@ -322,21 +323,42 @@ fn api_version_mismatch() {
         ) else {
             panic!("Load erwartet");
         };
-        assert!(t.contains(wanted) && t.contains("0.2, 0.3, 0.4"), "{t}");
+        assert!(t.contains(wanted) && t.contains("0.5"), "{t}");
     }
 }
 
 #[test]
-fn hallo_0_2_full_roundtrip() {
-    // beispiel-hallo (api 0.2): init, Dialog öffnen, ok, Meldung; Felder und Texte wie bisher.
+fn only_api_0_5_is_supported() {
+    assert_eq!(planora_plugin_api::API_VERSION, "0.5");
+    assert_eq!(planora_plugin_api::SUPPORTED_APIS, &["0.5"]);
+}
+
+#[test]
+fn examples_are_0_5() {
+    // Pakete und Quellen der Beispiele sprechen 0.5.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    for name in ["beispiel-hallo", "beispiel-flaeche", "test-faelle"] {
+        let (m, _) = laden(name);
+        assert_eq!(m.api, "0.5", "{name}");
+        let toml = std::fs::read_to_string(root.join(name).join("plugin.toml")).unwrap();
+        assert!(toml.contains("api = \"0.5\""), "{name}: {toml}");
+    }
+}
+
+#[test]
+fn hallo_runs_on_0_5() {
+    // beispiel-hallo: init, Befehl über `run-command-in`, Dialog, ok, Meldung wie bisher.
     let engine = Engine::new().unwrap();
     let (m, p) = laden("beispiel-hallo");
-    assert_eq!(m.api, "0.2");
     let (mut inst, host) = instanz(&engine, &m, &p);
     let reg = inst.init(info("de")).unwrap();
     assert!(reg.workspaces.is_empty());
     assert!(reg.commands.iter().all(|c| c.workspace.is_none()));
-    inst.run_command("hallo").unwrap();
+    let ctx = CommandContext {
+        workspace: None,
+        target: None,
+    };
+    inst.run_command_in("hallo", &ctx).unwrap();
     let d = host.0.lock().unwrap().dialoge[0].clone();
     assert_eq!(d.fields.len(), 2);
     inst.handle_dialog(
@@ -347,23 +369,19 @@ fn hallo_0_2_full_roundtrip() {
         ]),
     )
     .unwrap();
-    assert!(
-        host.0
-            .lock()
-            .unwrap()
-            .meldungen
-            .iter()
-            .any(|(_, t)| t.contains("Hallo")),
-        "{:?}",
-        host.0.lock().unwrap().meldungen
+    assert_eq!(
+        host.0.lock().unwrap().meldungen,
+        vec![(Level::Info, "Hallo, Dennis!".to_string())]
     );
+    // Ohne Zeichenfläche und Arbeitsbereiche: nichts zu tun, kein Fehler.
+    assert_eq!(inst.on_canvas("x", &CanvasEvent::Escape), Ok(()));
+    assert_eq!(inst.workspace_tree("x"), Ok(vec![]));
 }
 
 #[test]
-fn faelle_0_4_loads() {
+fn faelle_runs_commands_in() {
     let (mut i, _) = starten("test-faelle", &Engine::new().unwrap());
-    assert_eq!(i.api(), ApiVersion::V0_4);
-    // Ein 0.4-Befehl läuft über `run-command-in`: der Fehler des Plug-ins kommt an.
+    // Ein Befehl läuft über `run-command-in`: der Fehler des Plug-ins kommt an.
     let ctx = CommandContext {
         workspace: None,
         target: None,
@@ -375,7 +393,7 @@ fn faelle_0_4_loads() {
 }
 
 #[test]
-fn context_reaches_0_4() {
+fn context_reaches_plugin() {
     let (mut i, host) = starten("test-faelle", &Engine::new().unwrap());
     let ctx = CommandContext {
         workspace: Some("pruef".into()),
@@ -390,44 +408,6 @@ fn context_reaches_0_4() {
         "{:?}",
         m.meldungen
     );
-}
-
-#[test]
-fn flaeche_0_3_frozen_still_runs() {
-    // Das eingefrorene 0.3-Paket von beispiel-flaeche läuft weiter und bekommt nichts Neues.
-    let (mut i, host) = starten("beispiel-flaeche-0-3", &Engine::new().unwrap());
-    assert_eq!(i.api(), ApiVersion::V0_3);
-    assert!(i.workspace_tree("flaeche-a").is_ok());
-    assert_eq!(
-        i.on_canvas("flaeche-a", &CanvasEvent::WorkspaceActivated),
-        Ok(())
-    );
-    // Gezeichnet über `canvas@0.3.0` (roh gebunden).
-    assert!(host.0.lock().unwrap().zeichenflaeche > 0);
-    assert_eq!(i.context_menu("flaeche-a", (0.0, 0.0), &[1]), Ok(vec![]));
-    assert_eq!(i.tooltip("flaeche-a", 1), Ok(None));
-}
-
-#[test]
-fn old_worlds_get_nothing_new() {
-    let (mut i, host) = starten("beispiel-hallo", &Engine::new().unwrap());
-    let ctx = CommandContext {
-        workspace: Some("x".into()),
-        target: Some(3),
-    };
-    assert!(i.run_command_in("hallo", &ctx).is_ok()); // 0.2: über run-command
-    // Der Befehl lief wirklich: `hallo` öffnet seinen Dialog.
-    assert_eq!(host.0.lock().unwrap().dialoge.len(), 1);
-    assert_eq!(i.on_settings(&["a".into()]), Ok(()));
-    assert!(i.tree().unwrap().iter().all(|n| n.tooltip.is_none()));
-}
-
-#[test]
-fn zero_two_has_no_canvas() {
-    let engine = Engine::new().unwrap();
-    let (mut inst, _h) = starten("beispiel-hallo", &engine);
-    assert_eq!(inst.on_canvas("x", &CanvasEvent::Escape), Ok(()));
-    assert_eq!(inst.workspace_tree("x"), Ok(vec![]));
 }
 
 #[test]
@@ -488,4 +468,93 @@ fn status_args_over_budget_are_refused() {
     assert!(p.status.is_empty(), "{:?}", p.status);
     assert_eq!(p.warnungen.len(), 1, "{:?}", p.warnungen);
     assert!(p.warnungen[0].contains("MiB"), "{:?}", p.warnungen);
+}
+
+#[test]
+fn wall_clock_is_real_and_whole_seconds() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    inst.run_command("uhr").unwrap();
+    let text = host.0.lock().unwrap().meldungen.last().unwrap().1.clone();
+    let mut teile = text.split(' ');
+    assert_eq!(teile.next(), Some("uhr"));
+    let sekunden: u64 = teile.next().unwrap().parse().unwrap();
+    let nanos: u32 = teile.next().unwrap().parse().unwrap();
+    let jetzt = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(sekunden.abs_diff(jetzt) <= 5, "{sekunden} vs {jetzt}");
+    assert_eq!(nanos, 0, "nur ganze Sekunden");
+}
+
+#[test]
+fn account_counts_initial_memory_and_releases_on_drop() {
+    let engine = Engine::new().unwrap();
+    let (inst, _host) = starten("test-faelle", &engine);
+    let konto = inst.konto();
+    assert!(konto.belegt() > 0, "der Anfangsspeicher ist gebucht");
+    drop(inst);
+    assert_eq!(konto.belegt(), 0, "beim Ende der Instanz zurückgegeben");
+}
+
+#[test]
+fn account_counts_growth_and_limit_is_shared_sum() {
+    let engine = Engine::new().unwrap();
+    let (m, p) = laden("test-faelle");
+    let mut m = m;
+    m.memory_mb = 64;
+    let (mut inst, host) = instanz(&engine, &m, &p);
+    inst.init(info("de")).unwrap();
+    let vorher = inst.konto().belegt();
+    inst.run_command("speicher-16").unwrap();
+    assert_eq!(
+        host.0.lock().unwrap().meldungen.last().unwrap().1,
+        "speicher-ok 16"
+    );
+    assert!(inst.konto().belegt() >= vorher + (16 << 20));
+    // Mehr als das Konto fasst: Grenze erreicht.
+    assert_eq!(
+        inst.run_command("speicher-80").unwrap_err(),
+        PluginError::OutOfMemory
+    );
+}
+
+/// Eine Job-Instanz bucht schon ihren Anfangsspeicher auf das Konto des Plug-ins: passt er nicht,
+/// ist das `OutOfMemory` (der Host macht daraus `crashed` „Speicher voll“), und nichts bleibt
+/// gebucht. Mit Platz läuft `run-job` und gibt beim Ende alles zurück.
+#[test]
+fn job_initial_memory_comes_from_account() {
+    let engine = Engine::new().unwrap();
+    let (m, p) = laden("test-faelle");
+    let component = engine.compile(&m, &p.wasm).unwrap();
+    let voll = Speicherkonto::new(1);
+    let r = engine.instantiate_job(
+        &m,
+        &component,
+        &p.languages,
+        "de",
+        std::sync::Arc::clone(&voll),
+        Box::new(FakeHost::default()),
+        JobSignal::new(),
+    );
+    assert_eq!(r.err(), Some(PluginError::OutOfMemory));
+    assert_eq!(voll.belegt(), 0);
+
+    let konto = Speicherkonto::new(512);
+    let mut job = engine
+        .instantiate_job(
+            &m,
+            &component,
+            &p.languages,
+            "de",
+            std::sync::Arc::clone(&konto),
+            Box::new(FakeHost::default()),
+            JobSignal::new(),
+        )
+        .unwrap();
+    assert!(konto.belegt() > 1 << 20);
+    assert_eq!(job.run_job("echo", b"abc"), Ok(Ok(b"abc".to_vec())));
+    drop(job);
+    assert_eq!(konto.belegt(), 0);
 }

@@ -37,8 +37,8 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::runtime::{
     CommandContext, DocumentEvent, Profile, Section, SketchInfo, ToolEnd,
 };
-use planora_plugin_host::{EntryState, HostServices, PluginEntry, PluginHost};
-use std::collections::{BTreeMap, BTreeSet};
+use planora_plugin_host::{DocState, EntryState, HostServices, PluginEntry, PluginHost};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Die Abschnitte eines Dokuments (Kennung → Abschnitt).
@@ -52,6 +52,10 @@ struct Active {
     pending: BTreeSet<String>,
     /// Warum sich der Tab gerade nicht ändern lässt (alte Version, offene Skizze, …).
     blocked: Option<String>,
+    /// Zähler des Tabs für `document.state` ([`DocTab::model_rev`](crate::workspace::DocTab)).
+    model_rev: u64,
+    /// Zähler der Abschnitte je Plug-in (`DocTab::section_revs`).
+    section_revs: HashMap<String, u64>,
 }
 
 /// Eine offene Transaktion eines Plug-ins.
@@ -60,6 +64,9 @@ struct Open {
     label: String,
     /// `None`: noch nichts geändert; `Some(None)`: entfernen; `Some(Some(s))`: setzen.
     change: Option<Option<PluginSection>>,
+    /// Ein langer Schritt (`begin-long`): offen über das Ende des Aufrufs hinaus, bis `commit`,
+    /// `rollback` oder [`cancel_long_steps`](PluginDocument::cancel_long_steps).
+    long: bool,
 }
 
 /// Ein übernommenes `commit`, das der Arbeitsbereich als Schritt anlegt.
@@ -98,6 +105,8 @@ pub(crate) fn with_model<T>(
 pub struct PluginDocument {
     shared: Arc<Mutex<Bridge>>,
     events: Vec<DocumentEvent>,
+    /// Plug-ins, deren langer Schritt verworfen wurde: `step-cancelled` in [`sync`].
+    cancelled: Vec<String>,
     seen_tab: Option<u64>,
     /// Zwischenspeicher der Baumknoten je (Tab, Plug-in) ([`crate::plugin_tree`]).
     pub tree: crate::plugin_tree::PluginTree,
@@ -130,6 +139,61 @@ impl PluginDocument {
     /// [`sync`].
     pub fn queue(&mut self, e: DocumentEvent) {
         self.events.push(e);
+    }
+
+    /// Verwirft die offenen langen Schritte (`begin-long`) im Tab `tab` (`None`: in allen Tabs)
+    /// und liefert die betroffenen Plug-ins. Ihre Änderungen lagen noch nicht im Dokument; es
+    /// bleibt kein Schritt zurück. Dem Host sagt es [`cancel_long_steps`] (die freie Funktion).
+    pub fn cancel_long_steps(&mut self, tab: Option<u64>) -> Vec<String> {
+        let mut b = lock(&self.shared);
+        let ids: Vec<String> = b
+            .open
+            .iter()
+            .filter(|(_, o)| o.long && tab.is_none_or(|t| o.tab == t))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            b.open.remove(id);
+        }
+        ids
+    }
+
+    /// Die Tabs der offenen langen Schritte.
+    fn long_step_tabs(&self) -> Vec<u64> {
+        lock(&self.shared)
+            .open
+            .values()
+            .filter(|o| o.long)
+            .map(|o| o.tab)
+            .collect()
+    }
+}
+
+/// Verwirft die offenen langen Schritte im Tab `tab` (`None`: in allen) wie in Fusion, wo ein
+/// offener Befehl abbricht: bei Rückgängig, Wiederholen, Tab-Wechsel, Tab schließen, Skizze
+/// öffnen und Dokument neu laden. Der Host vergisst den Schritt sofort; die Plug-ins bekommen
+/// `on-document(step-cancelled)` im nächsten [`sync`]. `true`, wenn einer verworfen wurde.
+pub fn cancel_long_steps(ws: &mut Workspace, tab: Option<u64>) -> bool {
+    let ids = ws.plugins.document.cancel_long_steps(tab);
+    for id in &ids {
+        ws.plugins.host.long_step_cancelled(id);
+    }
+    let any = !ids.is_empty();
+    ws.plugins.document.cancelled.extend(ids);
+    any
+}
+
+/// Verwirft lange Schritte, deren Tab nicht mehr der aktive ist (gewechselt, geschlossen, auch
+/// über Öffnen oder ein neues Tab) oder in dem eine Skizze offen ist. Läuft vor jedem Aufruf der
+/// Plug-ins ([`publish`]) und in jedem Bild ([`sync`]): kein Plug-in schreibt so in einen Tab,
+/// den der Nutzer verlassen hat.
+fn cancel_stale_long_steps(ws: &mut Workspace) {
+    let active = ws.active_tab();
+    let (active, sketch) = (active.id, active.in_sketch());
+    for tab in ws.plugins.document.long_step_tabs() {
+        if tab != active || sketch {
+            cancel_long_steps(ws, Some(tab));
+        }
     }
 }
 
@@ -242,15 +306,26 @@ impl HostServices for DocServices {
         active.sections.get(plugin).and_then(|s| as_section(s))
     }
 
+    fn document_state(&mut self, plugin: &str) -> Option<DocState> {
+        let b = lock(&self.shared);
+        let active = b.active.as_ref()?;
+        Some(DocState {
+            doc: active.tab,
+            section: active.section_revs.get(plugin).copied().unwrap_or(0),
+            model: active.model_rev,
+        })
+    }
+
     fn document_begin(
         &mut self,
         plugin: &str,
         _label_key: &str,
         label: &str,
+        long: bool,
     ) -> Result<(), String> {
         let mut b = lock(&self.shared);
         if b.open.contains_key(plugin) {
-            return Err(tr!("plugin-transaction-open"));
+            return Err(planora_plugin_host::TRANSACTION_OPEN.to_string());
         }
         let Some(active) = &b.active else {
             return Err(tr!("plugin-doc-none"));
@@ -265,6 +340,7 @@ impl HostServices for DocServices {
                 tab,
                 label: label.to_string(),
                 change: None,
+                long,
             },
         );
         Ok(())
@@ -306,12 +382,20 @@ impl HostServices for DocServices {
         let Some(section) = open.change else {
             return Ok(());
         };
+        // Der Stand gilt sofort, auch bevor der Arbeitsbereich den Schritt anlegt
+        // ([`apply_commits`]); der Tab zählt dort gleich (nur bei geändertem Abschnitt), und das
+        // nächste `publish` übernimmt dann seine Zähler.
+        let changed = active.sections.get(plugin).map(|s| &**s) != section.as_ref();
         match &section {
             Some(s) => active
                 .sections
                 .insert(plugin.to_string(), Arc::new(s.clone())),
             None => active.sections.remove(plugin),
         };
+        if changed {
+            active.model_rev += 1;
+            *active.section_revs.entry(plugin.to_string()).or_insert(0) += 1;
+        }
         b.done.push(Commit {
             tab: open.tab,
             plugin: plugin.to_string(),
@@ -344,12 +428,70 @@ impl HostServices for DocServices {
     fn folder_write(&mut self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.folder_write(plugin, rel, bytes)
     }
+
+    fn files_size(&mut self, plugin: &str, handle: u64) -> Result<u64, String> {
+        self.files.size(plugin, handle)
+    }
+
+    fn files_read_at(
+        &mut self,
+        plugin: &str,
+        handle: u64,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.files.read_at(plugin, handle, offset, len)
+    }
+
+    fn files_append(&mut self, plugin: &str, handle: u64, bytes: &[u8]) -> Result<(), String> {
+        self.files.append(plugin, handle, bytes)
+    }
+
+    fn files_finish(&mut self, plugin: &str, handle: u64) -> Result<(), String> {
+        self.files.finish(plugin, handle)
+    }
+
+    fn files_abort(&mut self, plugin: &str, handle: u64) {
+        self.files.abort(plugin, handle);
+    }
+
+    fn folder_size(&mut self, plugin: &str, rel: &str) -> Result<u64, String> {
+        self.files.folder_size(plugin, rel)
+    }
+
+    fn folder_read_at(
+        &mut self,
+        plugin: &str,
+        rel: &str,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, String> {
+        self.files.folder_read_at(plugin, rel, offset, len)
+    }
+
+    fn folder_append(&mut self, plugin: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.files.folder_append(plugin, rel, bytes)
+    }
+
+    fn folder_finish(&mut self, plugin: &str, rel: &str) -> Result<(), String> {
+        self.files.folder_finish(plugin, rel)
+    }
+
+    fn folder_abort(&mut self, plugin: &str, rel: &str) {
+        self.files.folder_abort(plugin, rel);
+    }
+
+    fn chunk_instance(&mut self, plugin: &str, generation: u64) {
+        self.files.chunk_instance(plugin, generation);
+    }
 }
 
 /// Legt den aktiven Tab für die Dienste bereit (vor jedem Aufruf der Plug-ins und nach jedem
 /// Wechsel des Tabs). Offene Transaktionen bleiben; ihr `commit` scheitert, wenn ihr Tab nicht
-/// mehr der aktive ist.
+/// mehr der aktive ist. Lange Schritte eines verlassenen Tabs oder bei offener Skizze verwirft es
+/// vorher ([`cancel_long_steps`]).
 pub fn publish(ws: &mut Workspace) {
+    cancel_stale_long_steps(ws);
     let tab = ws.active_tab().id;
     publish_tab(ws, tab);
 }
@@ -359,12 +501,15 @@ pub fn publish(ws: &mut Workspace) {
 /// [`publish`] läuft. Einen geschlossenen Tab gibt es nicht mehr; dann der aktive.
 pub fn publish_tab(ws: &mut Workspace, tab: u64) {
     let i = ws.tab_index(tab).unwrap_or(ws.active);
+    ws.tabs[i].sync_rev();
     let tab = &ws.tabs[i];
     let active = Active {
         tab: tab.id,
         sections: tab.state.document.plugin_sections().clone(),
         pending: tab.plugin_pending.clone(),
         blocked: tab.plugin_block(),
+        model_rev: tab.model_rev,
+        section_revs: tab.section_revs.clone(),
     };
     ws.plugins.document.canvas.set_active_tab(tab.id);
     let wanted = crate::plugin_model::wanted(&ws.plugins.host);
@@ -391,8 +536,13 @@ pub fn apply_commits(ws: &mut Workspace) {
             continue;
         };
         let tab = &mut ws.tabs[i];
+        let counted = tab.model_rev;
         if let Err(e) = tab.apply_plugin_change(&c.plugin, c.section, c.label, false) {
             tab.state.message = Some(e);
+        }
+        if tab.model_rev == counted {
+            // Der Dienst hat den Commit schon gezählt, der Tab nicht: nachzählen.
+            tab.count_lost_commit(&c.plugin);
         }
         // Der Baum hängt vom Abschnitt ab: neu abfragen.
         ws.plugins.document.tree.invalidate(c.tab, &c.plugin);
@@ -401,8 +551,8 @@ pub fn apply_commits(ws: &mut Workspace) {
 }
 
 /// Führt einen Befehl eines Plug-ins aus (wie das Menü „Zusatzmodule“): vorher den aktiven Tab
-/// bereitlegen, danach die Schritte anlegen. `ctx` nennt Arbeitsbereich und Ziel des Aufrufs
-/// (Plug-ins vor 0.4 bekommen ihn nicht); der Aufruf wechselt keinen Arbeitsbereich.
+/// bereitlegen, danach die Schritte anlegen. `ctx` nennt Arbeitsbereich und Ziel des Aufrufs;
+/// der Aufruf wechselt keinen Arbeitsbereich.
 pub fn run_command_in(ws: &mut Workspace, plugin: &str, command: &str, ctx: CommandContext) {
     // Ein anderer Befehl beendet ein laufendes Werkzeug zuerst (Werkzeugwechsel wie in Fusion).
     let tab = ws.active_tab().id;
@@ -442,10 +592,26 @@ fn running(host: &PluginHost) -> Vec<String> {
         .collect()
 }
 
+/// Liefert `on-document(recovered)` an Plug-ins, die nach „Neu starten“ eines Ausfalls wieder
+/// laufen, wenn ein Dokument offen ist (vor jedem anderen Dokument-Ereignis). Ohne Dokument
+/// verfällt der Merker.
+pub fn deliver_recovered(ws: &mut Workspace) {
+    let ids = ws.plugins.host.take_recovered();
+    if ws.tabs.is_empty() {
+        return;
+    }
+    for id in ids {
+        ws.plugins
+            .host
+            .deliver_document_event(&id, DocumentEvent::Recovered);
+    }
+}
+
 /// Ein Durchgang je Bild (vor und nach [`crate::plugins::Plugins::frame`]): Schritte anlegen,
 /// ausstehende Umstellungen nachholen, den aktiven Tab bereitlegen, Ereignisse zustellen
 /// (`opened`/`closed` und `switched` an alle laufenden Plug-ins, `changed-by-undo` an das
-/// betroffene, wenn es läuft; vorher endet ein laufendes Werkzeug der Zeichenfläche nach
+/// betroffene, wenn es läuft; `step-cancelled` an Plug-ins, deren langer Schritt verworfen
+/// wurde ([`cancel_long_steps`]); vorher endet ein laufendes Werkzeug der Zeichenfläche nach
 /// Rückgängig oder Tab-Wechsel mit `tool-ended(cancelled)`), die Baumknoten des aktiven Tabs
 /// auffrischen und einen Wunsch „Daten entfernen …“ zur Rückfrage machen.
 pub fn sync(ws: &mut Workspace) {
@@ -453,6 +619,7 @@ pub fn sync(ws: &mut Workspace) {
     crate::plugin_canvas::sync_areas(ws);
     upgrade_pending(ws);
     publish(ws);
+    deliver_recovered(ws);
     let active = ws.active_tab().id;
     let mut events = std::mem::take(&mut ws.plugins.document.events);
     let seen = ws.plugins.document.seen_tab.replace(active);
@@ -482,6 +649,14 @@ pub fn sync(ws: &mut Workspace) {
             for id in &ids {
                 ws.plugins.host.deliver_document_event(id, e);
             }
+        }
+    }
+    // Verworfene lange Schritte nach Öffnen, Schließen und Wechsel, die sie ausgelöst haben.
+    for id in std::mem::take(&mut ws.plugins.document.cancelled) {
+        if is_running(&ws.plugins.host, &id) {
+            ws.plugins
+                .host
+                .deliver_document_event(&id, DocumentEvent::StepCancelled);
         }
     }
     let mut undone = Vec::new();
