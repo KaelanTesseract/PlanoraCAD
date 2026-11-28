@@ -265,13 +265,14 @@ fn wasi_is_empty() {
     // `init` meldet noch „ablage-verboten“ (Task 10): hier zählt nur, was danach kommt.
     host.0.lock().unwrap().meldungen.clear();
     inst.run_command("umgebung").unwrap();
-    assert_eq!(
-        host.0.lock().unwrap().meldungen,
-        vec![(
-            Level::Info,
-            "0 Variablen, Ordner: Fehler, Zeit: 0".to_string()
-        )]
-    );
+    let meldungen = host.0.lock().unwrap().meldungen.clone();
+    assert_eq!(meldungen.len(), 1);
+    // Die Zeit ist seit Etappe 5 die echte Uhr (siehe `wall_clock_is_real_and_whole_seconds`).
+    let rest = meldungen[0]
+        .1
+        .strip_prefix("0 Variablen, Ordner: Fehler, Zeit: ")
+        .expect("Umgebung leer");
+    assert!(rest.parse::<u64>().unwrap() > 1_700_000_000);
 }
 
 #[test]
@@ -465,4 +466,54 @@ fn status_args_over_budget_are_refused() {
     assert!(p.status.is_empty(), "{:?}", p.status);
     assert_eq!(p.warnungen.len(), 1, "{:?}", p.warnungen);
     assert!(p.warnungen[0].contains("MiB"), "{:?}", p.warnungen);
+}
+
+#[test]
+fn wall_clock_is_real_and_whole_seconds() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    inst.run_command("uhr").unwrap();
+    let text = host.0.lock().unwrap().meldungen.last().unwrap().1.clone();
+    let mut teile = text.split(' ');
+    assert_eq!(teile.next(), Some("uhr"));
+    let sekunden: u64 = teile.next().unwrap().parse().unwrap();
+    let nanos: u32 = teile.next().unwrap().parse().unwrap();
+    let jetzt = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(sekunden.abs_diff(jetzt) <= 5, "{sekunden} vs {jetzt}");
+    assert_eq!(nanos, 0, "nur ganze Sekunden");
+}
+
+#[test]
+fn account_counts_initial_memory_and_releases_on_drop() {
+    let engine = Engine::new().unwrap();
+    let (inst, _host) = starten("test-faelle", &engine);
+    let konto = inst.konto();
+    assert!(konto.belegt() > 0, "der Anfangsspeicher ist gebucht");
+    drop(inst);
+    assert_eq!(konto.belegt(), 0, "beim Ende der Instanz zurückgegeben");
+}
+
+#[test]
+fn account_counts_growth_and_limit_is_shared_sum() {
+    let engine = Engine::new().unwrap();
+    let (m, p) = laden("test-faelle");
+    let mut m = m;
+    m.memory_mb = 64;
+    let (mut inst, host) = instanz(&engine, &m, &p);
+    inst.init(info("de")).unwrap();
+    let vorher = inst.konto().belegt();
+    inst.run_command("speicher-16").unwrap();
+    assert_eq!(
+        host.0.lock().unwrap().meldungen.last().unwrap().1,
+        "speicher-ok 16"
+    );
+    assert!(inst.konto().belegt() >= vorher + (16 << 20));
+    // Mehr als das Konto fasst: Grenze erreicht.
+    assert_eq!(
+        inst.run_command("speicher-80").unwrap_err(),
+        PluginError::OutOfMemory
+    );
 }

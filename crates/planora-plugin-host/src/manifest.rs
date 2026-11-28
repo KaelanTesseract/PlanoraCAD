@@ -90,7 +90,7 @@ impl std::error::Error for ManifestError {}
 /// Der Arbeitsspeicher, wenn das Manifest nichts angibt (in MiB).
 const DEFAULT_MEMORY_MB: u32 = 512;
 /// Größter erlaubter Arbeitsspeicher (in MiB).
-const MAX_MEMORY_MB: u32 = 2048;
+const MAX_MEMORY_MB: u32 = 4096;
 /// Längste Kennung.
 const MAX_ID_LEN: usize = 64;
 

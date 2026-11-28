@@ -35,7 +35,7 @@ use planora_plugin_api::draw::{self, DrawError, MAX_CALL_BYTES, MAX_WORKSPACE_EL
 use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::thread::JoinHandle;
@@ -357,16 +357,20 @@ impl Pollable for Ausgabe {
     async fn ready(&mut self) {}
 }
 
-/// Die Wanduhr des Plug-ins steht fest auf 0 (1970), damit es keine Uhrzeit erfährt.
-struct FesteWanduhr;
+/// Die Wanduhr des Plug-ins: die echte Zeit (UTC) seit der UNIX-Epoche, auf ganze Sekunden
+/// abgeschnitten (die Auflösung ist 1 s, eine feinere Uhr verriete zu viel).
+struct Wanduhr;
 
-impl HostWallClock for FesteWanduhr {
+impl HostWallClock for Wanduhr {
     fn resolution(&self) -> Duration {
         Duration::from_secs(1)
     }
 
     fn now(&self) -> Duration {
-        Duration::ZERO
+        let seit = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or(Duration::ZERO);
+        Duration::from_secs(seit.as_secs())
     }
 }
 
@@ -386,27 +390,79 @@ impl HostMonotonicClock for GrobeMonotonuhr {
 }
 
 /// Bytes, die ein Tabellenelement für die Speichergrenze zählt (ein Zeiger plus Verwaltung).
-const TABLE_ELEMENT_BYTES: usize = 16;
+const TABLE_ELEMENT_BYTES: u64 = 16;
 /// Höchstzahl der Kern-Instanzen, Speicher und Tabellen eines Plug-ins (eine Rust-Komponente braucht
 /// wenige; viel mehr deutet auf ein präpariertes Paket hin).
 const MAX_INSTANCES: usize = 32;
 const MAX_MEMORIES: usize = 8;
 const MAX_TABLES: usize = 8;
 
-/// Die Ressourcengrenze eines Plug-ins: der Arbeitsspeicher gilt für das ganze Plug-in, also für alle
-/// linearen Speicher zusammen plus die Tabellen (je Element [`TABLE_ELEMENT_BYTES`] Bytes). Wird ein
-/// Wachstum verweigert, merkt sich `oom` das, und der Aufruf bricht mit einem Trap ab.
+/// Das gemeinsame Speicherkonto eines Plug-ins: alle Instanzen desselben Plug-ins (Hauptinstanz und
+/// später die Job-Instanzen, auch auf anderen Threads) buchen ihren Speicher auf dieses eine Konto.
+/// Die Grenze (`memory-mb`) gilt für die Summe. Gerechnet wird in `u64`.
+pub struct Speicherkonto {
+    grenze: u64,
+    belegt: AtomicU64,
+}
+
+impl Speicherkonto {
+    /// Legt ein leeres Konto mit der Grenze `memory_mb` MiB an.
+    pub fn new(memory_mb: u32) -> Arc<Speicherkonto> {
+        Arc::new(Speicherkonto {
+            grenze: u64::from(memory_mb) << 20,
+            belegt: AtomicU64::new(0),
+        })
+    }
+
+    /// Bucht `delta` Bytes, wenn die Summe die Grenze nicht überschreitet; sonst `false` und
+    /// nichts gebucht. Atomar (Vergleichen-und-Tauschen), auch bei mehreren Threads.
+    fn buchen(&self, delta: u64) -> bool {
+        let mut alt = self.belegt.load(Ordering::Acquire);
+        loop {
+            let Some(neu) = alt.checked_add(delta).filter(|n| *n <= self.grenze) else {
+                return false;
+            };
+            match self
+                .belegt
+                .compare_exchange_weak(alt, neu, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return true,
+                Err(jetzt) => alt = jetzt,
+            }
+        }
+    }
+
+    /// Gibt `delta` Bytes zurück (nie unter 0).
+    fn freigeben(&self, delta: u64) {
+        let _ = self
+            .belegt
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |b| {
+                Some(b.saturating_sub(delta))
+            });
+    }
+
+    /// Die zurzeit gebuchten Bytes.
+    pub fn belegt(&self) -> u64 {
+        self.belegt.load(Ordering::Acquire)
+    }
+}
+
+/// Die Ressourcengrenze einer Instanz: Sie bucht den Speicher (alle linearen Speicher, auch den
+/// Anfangsspeicher, plus die Tabellen mit je [`TABLE_ELEMENT_BYTES`] Bytes je Element) auf das
+/// gemeinsame [`Speicherkonto`] des Plug-ins und gibt beim Drop alles zurück. Wird ein Wachstum
+/// verweigert, merkt sich `oom` das, und der Aufruf bricht mit einem Trap ab.
 struct Grenzen {
-    limit: usize,
-    memory_bytes: usize,
-    table_bytes: usize,
+    konto: Arc<Speicherkonto>,
+    /// Was diese Instanz selbst auf dem Konto hat.
+    memory_bytes: u64,
+    table_bytes: u64,
     oom: bool,
 }
 
 impl Grenzen {
-    fn new(memory_mb: u32) -> Grenzen {
+    fn new(konto: Arc<Speicherkonto>) -> Grenzen {
         Grenzen {
-            limit: (memory_mb as usize) << 20,
+            konto,
             memory_bytes: 0,
             table_bytes: 0,
             oom: false,
@@ -417,6 +473,22 @@ impl Grenzen {
         self.oom = true;
         Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
     }
+
+    /// Bucht den Wechsel von `alt` auf `neu` Bytes; `false`, wenn das Konto voll ist.
+    fn umbuchen(&self, alt: u64, neu: u64) -> bool {
+        if neu >= alt {
+            self.konto.buchen(neu - alt)
+        } else {
+            self.konto.freigeben(alt - neu);
+            true
+        }
+    }
+}
+
+impl Drop for Grenzen {
+    fn drop(&mut self) {
+        self.konto.freigeben(self.memory_bytes + self.table_bytes);
+    }
 }
 
 impl ResourceLimiter for Grenzen {
@@ -426,14 +498,11 @@ impl ResourceLimiter for Grenzen {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let neu = self
-            .memory_bytes
-            .saturating_sub(current)
-            .saturating_add(desired);
-        if neu.saturating_add(self.table_bytes) > self.limit {
+        let (alt, neu) = (current as u64, desired as u64);
+        if !self.umbuchen(alt, neu) {
             return self.deny();
         }
-        self.memory_bytes = neu;
+        self.memory_bytes = self.memory_bytes.saturating_sub(alt).saturating_add(neu);
         Ok(true)
     }
 
@@ -448,15 +517,12 @@ impl ResourceLimiter for Grenzen {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let alt = current.saturating_mul(TABLE_ELEMENT_BYTES);
-        let neu = self
-            .table_bytes
-            .saturating_sub(alt)
-            .saturating_add(desired.saturating_mul(TABLE_ELEMENT_BYTES));
-        if neu.saturating_add(self.memory_bytes) > self.limit {
+        let alt = (current as u64).saturating_mul(TABLE_ELEMENT_BYTES);
+        let neu = (desired as u64).saturating_mul(TABLE_ELEMENT_BYTES);
+        if !self.umbuchen(alt, neu) {
             return self.deny();
         }
-        self.table_bytes = neu;
+        self.table_bytes = self.table_bytes.saturating_sub(alt).saturating_add(neu);
         Ok(true)
     }
 
@@ -1165,7 +1231,7 @@ impl Engine {
         let wasi = WasiCtxBuilder::new()
             .stdout(stdout.clone())
             .stderr(stderr.clone())
-            .wall_clock(FesteWanduhr)
+            .wall_clock(Wanduhr)
             .monotonic_clock(GrobeMonotonuhr(start))
             // Keine Sockets und keine Namensauflösung (wasi:sockets): `create-tcp-socket` und
             // `create-udp-socket` geben `access-denied` zurück, ohne ein OS-Socket anzulegen.
@@ -1177,7 +1243,7 @@ impl Engine {
             host,
             wasi,
             table: resource_table(),
-            limits: Grenzen::new(manifest.memory_mb),
+            limits: Grenzen::new(Speicherkonto::new(manifest.memory_mb)),
             start,
             deadline: start + TICK * CallKind::Command.ticks() as u32,
             hard_deadline: start + CallKind::Command.max_wall(),
@@ -1705,6 +1771,12 @@ const _: () = {
 };
 
 impl Instance {
+    /// Das Speicherkonto dieser Instanz (für die Job-Instanzen desselben Plug-ins, die darauf
+    /// mitbuchen).
+    pub fn konto(&self) -> Arc<Speicherkonto> {
+        Arc::clone(&self.store.data().limits.konto)
+    }
+
     /// Führt einen Aufruf mit Frist aus und ordnet den Ausgang ein.
     fn call<T>(
         &mut self,
@@ -2041,7 +2113,7 @@ mod tests {
 
     #[test]
     fn limiter_sums_memories_and_tables() {
-        let mut g = Grenzen::new(1); // 1 MiB
+        let mut g = Grenzen::new(Speicherkonto::new(1)); // 1 MiB
         assert!(g.memory_growing(0, 400 << 10, None).unwrap());
         // Ein zweiter Speicher zählt mit.
         assert!(g.memory_growing(0, 400 << 10, None).unwrap());
@@ -2050,7 +2122,7 @@ mod tests {
         assert!(!g.oom);
         // 220 KiB Tabelle passen nicht mehr (400 + 420 + 220 > 1024 KiB).
         assert!(
-            g.table_growing(0, (220 << 10) / TABLE_ELEMENT_BYTES, None)
+            g.table_growing(0, (220usize << 10) / TABLE_ELEMENT_BYTES as usize, None)
                 .is_err()
         );
         assert!(g.oom);
@@ -2058,7 +2130,7 @@ mod tests {
 
     #[test]
     fn limiter_denies_huge_table() {
-        let mut g = Grenzen::new(64);
+        let mut g = Grenzen::new(Speicherkonto::new(64));
         assert!(g.table_growing(0, 10_000, None).unwrap());
         assert!(g.table_growing(10_000, 100_000_000, None).is_err());
         assert!(g.oom);
@@ -2080,7 +2152,7 @@ mod tests {
 
     #[test]
     fn limiter_caps_counts() {
-        let g = Grenzen::new(64);
+        let g = Grenzen::new(Speicherkonto::new(64));
         assert_eq!((g.instances(), g.memories(), g.tables()), (32, 8, 8));
     }
 }

@@ -85,7 +85,7 @@ Ein Plug-in mit `api = "0.2"` lädt weiter unverändert (das mitgelieferte `beis
 | `description` | nein | Kurzbeschreibung |
 | `rights` | nein | Liste aus `net`, `fs-folder`, `model-read`, `model-write` |
 | `net-hosts` | nur mit `net` | Rechnernamen, die das Plug-in abrufen darf (nur der Name, ohne `https://`, Pfad oder Port; keine IP-Adressen, auch nicht als Zahl wie `2130706433` oder `0x7f000001`) |
-| `memory-mb` | nein | Arbeitsspeicher für das ganze Plug-in, 1 bis 2048, Standard 512 |
+| `memory-mb` | nein | Arbeitsspeicher für das ganze Plug-in, 1 bis 4096, Standard 512; gilt zusammen für die Hauptinstanz und alle Job-Instanzen |
 | `document-schema` | nein | Schema der Daten, die das Plug-in im Dokument ablegt (`document.set`). Älteres Schema im Dokument: beim Öffnen `section-upgrade` (läuft das Plug-in dann noch nicht, sobald es läuft); neueres oder gescheitertes Umstellen: Abschnitt nur lesbar. Ohne Angabe prüft das Programm das Schema nicht. Siehe [Schema und Umstellen](#schema-und-umstellen) |
 
 `net` ohne `net-hosts` und `net-hosts` ohne `net` werden abgelehnt. Die Rechte hier beschreiben, was das Plug-in braucht; erteilt werden sie erst vom Nutzer (siehe [Rechte und Anfragen](#rechte-und-anfragen)).
@@ -539,7 +539,7 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | Ereignisse der Zeichenfläche (`on-canvas`), Mittel der letzten 64 | Ziel unter 1 ms; über 8 ms steht einmal ein Hinweis im Protokoll („die Bedienung kann ruckeln“) |
 | Rechenzeit von Befehlen (`run-command`, `run-command-in`, `on-paste`, `on-copy`, `on-cut`), `init` und `section-upgrade` | 5 s |
 | Wanduhr je Aufruf samt Zeit in Programmdiensten (`document`, `files`, `folder`, `model`) | 2 s (Oberfläche) bzw. 30 s (Befehl, `init`, `section-upgrade`) |
-| Arbeitsspeicher je Plug-in (alle Speicher und Tabellen zusammen) | `memory-mb`, Standard 512 MB, höchstens 2048 MB |
+| Arbeitsspeicher je Plug-in (alle Speicher und Tabellen zusammen) | `memory-mb`, Standard 512 MB, höchstens 4096 MB; ein gemeinsames Konto für die Hauptinstanz und alle Job-Instanzen |
 | Instanzen, Speicher, Tabellen je Plug-in | höchstens 32, 8, 8 |
 | Ausgabe (stdout/stderr), die zwischen zwei Aufrufen gemerkt wird | 64 KiB |
 | Warteschlange je Plug-in | 1024 Einträge, Ereignisse (Meldungen, Dialoge, Anfragen) zusammen höchstens 8 MiB; darüber wird verworfen (mit einem Hinweis im Protokoll) |

@@ -719,6 +719,31 @@ impl Faelle {
                     std::hint::black_box(&blöcke);
                 }
             }
+            "uhr" => {
+                // Meldet die Wanduhr (WASI) in ganzen Sekunden seit 1970 und ob Bruchteile dabei sind.
+                let d = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?;
+                ui::message(
+                    Level::Info,
+                    &format!("uhr {} {}", d.as_secs(), d.subsec_nanos()),
+                );
+                Ok(())
+            }
+            // `speicher-<mb>`: belegt so viele MiB (Befehle haben keine Argumente, darum steht die
+            // Größe in der Kennung) und meldet danach `speicher-ok <mb>`.
+            mb if mb.starts_with("speicher-") => {
+                let n: usize = mb["speicher-".len()..]
+                    .parse()
+                    .map_err(|_| format!("ungültige Größe: {mb}"))?;
+                let mut bloecke: Vec<Vec<u8>> = Vec::new();
+                for _ in 0..n {
+                    bloecke.push(vec![1u8; 1 << 20]);
+                }
+                std::hint::black_box(&bloecke);
+                ui::message(Level::Info, &format!("speicher-ok {n}"));
+                Ok(())
+            }
             "schlafen" => {
                 // Wartet praktisch ewig: die Wartezeit muss an der Frist scheitern, nicht den Aufruf blockieren.
                 std::thread::sleep(std::time::Duration::from_secs(3600));
