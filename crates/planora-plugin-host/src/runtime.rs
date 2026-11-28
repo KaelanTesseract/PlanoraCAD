@@ -527,6 +527,7 @@ impl Speicherkonto {
         let _ = self
             .belegt
             .try_update(Ordering::AcqRel, Ordering::Acquire, |b| {
+                debug_assert!(b >= delta, "mehr freigegeben als gebucht");
                 Some(b.saturating_sub(delta))
             });
     }
@@ -547,6 +548,16 @@ struct Grenzen {
     memory_bytes: u64,
     table_bytes: u64,
     oom: bool,
+    /// Das zuletzt gebuchte Wachstum (Speicher oder Tabelle, alt, neu): scheitert es danach in
+    /// wasmtime (`*_grow_failed`), wird es zurückgebucht.
+    offen: Option<(Wachstum, u64, u64)>,
+}
+
+/// Was zuletzt gewachsen ist (für das Zurückbuchen eines gescheiterten Wachstums).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wachstum {
+    Speicher,
+    Tabelle,
 }
 
 impl Grenzen {
@@ -556,7 +567,24 @@ impl Grenzen {
             memory_bytes: 0,
             table_bytes: 0,
             oom: false,
+            offen: None,
         }
+    }
+
+    /// Bucht das gescheiterte Wachstum `art` zurück (das Konto und der eigene Stand wie vorher).
+    fn zurueckbuchen(&mut self, art: Wachstum) {
+        let Some((a, alt, neu)) = self.offen.take() else {
+            return;
+        };
+        if a != art {
+            return;
+        }
+        self.umbuchen(neu, alt);
+        let stand = match art {
+            Wachstum::Speicher => &mut self.memory_bytes,
+            Wachstum::Tabelle => &mut self.table_bytes,
+        };
+        *stand = stand.saturating_sub(neu).saturating_add(alt);
     }
 
     fn deny(&mut self) -> wasmtime::Result<bool> {
@@ -593,10 +621,12 @@ impl ResourceLimiter for Grenzen {
             return self.deny();
         }
         self.memory_bytes = self.memory_bytes.saturating_sub(alt).saturating_add(neu);
+        self.offen = Some((Wachstum::Speicher, alt, neu));
         Ok(true)
     }
 
     fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.zurueckbuchen(Wachstum::Speicher);
         self.oom = true;
         Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
     }
@@ -613,10 +643,12 @@ impl ResourceLimiter for Grenzen {
             return self.deny();
         }
         self.table_bytes = self.table_bytes.saturating_sub(alt).saturating_add(neu);
+        self.offen = Some((Wachstum::Tabelle, alt, neu));
         Ok(true)
     }
 
     fn table_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.zurueckbuchen(Wachstum::Tabelle);
         self.oom = true;
         Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
     }
@@ -2297,6 +2329,39 @@ mod tests {
             t.push(0u8).unwrap();
         }
         assert!(t.push(0u8).is_err(), "voll: ein Fehler, der zum Trap wird");
+    }
+
+    #[test]
+    fn two_limiters_share_one_account() {
+        let konto = Speicherkonto::new(1); // 1 MiB für beide zusammen
+        let mut a = Grenzen::new(Arc::clone(&konto));
+        let mut b = Grenzen::new(Arc::clone(&konto));
+        assert!(a.memory_growing(0, 600 << 10, None).unwrap());
+        // Die Summe ginge über die Grenze: der zweite wird abgewiesen, nichts gebucht.
+        assert!(b.memory_growing(0, 600 << 10, None).is_err());
+        assert!(b.oom && !a.oom);
+        assert_eq!(konto.belegt(), 600 << 10);
+        assert!(b.memory_growing(0, 424 << 10, None).unwrap());
+        assert_eq!(konto.belegt(), 1 << 20);
+        drop(a);
+        assert_eq!(konto.belegt(), 424 << 10);
+        drop(b);
+        assert_eq!(konto.belegt(), 0);
+    }
+
+    #[test]
+    fn failed_grow_gives_booking_back() {
+        let konto = Speicherkonto::new(4);
+        let mut g = Grenzen::new(Arc::clone(&konto));
+        assert!(g.memory_growing(0, 1 << 20, None).unwrap());
+        assert!(g.memory_growing(1 << 20, 3 << 20, None).unwrap());
+        assert!(g.memory_grow_failed(format_err!("mmap")).is_err());
+        assert_eq!((konto.belegt(), g.memory_bytes), (1 << 20, 1 << 20));
+        assert!(g.table_growing(0, 1000, None).unwrap());
+        assert!(g.table_grow_failed(format_err!("voll")).is_err());
+        assert_eq!((konto.belegt(), g.table_bytes), (1 << 20, 0));
+        drop(g);
+        assert_eq!(konto.belegt(), 0);
     }
 
     #[test]

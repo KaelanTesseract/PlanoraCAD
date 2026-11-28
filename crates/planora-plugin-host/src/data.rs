@@ -7,7 +7,12 @@
 //! jeder Teil darunter ohne Folgen gelesen (kein Verweis, keine Junction) und das Ergebnis muss
 //! unter dem Bereich liegen. Zwischendateien (`*.planora-part`) sind für das Plug-in unsichtbar.
 //!
-//! Alle Zugriffe laufen ohne Sperre des Hosts; die eigene Sperre schützt nur die offenen Anhänge.
+//! Alle Zugriffe laufen ohne Sperre des Hosts; eigene Sperren schützen die offenen Anhänge und den
+//! Zähler der Belegung. Der Zähler wird beim Anlegen einmal von der Platte gezählt und danach bei
+//! jedem Schreiben fortgeschrieben (Schreiben bleibt billig). Wer schreibt, reserviert die Bytes
+//! vorher unter der Sperre (auch mehrere Jobs gleichzeitig kommen so nie gemeinsam über die
+//! Grenze) und rechnet danach ab. Im Zweifel zählt der Zähler zu viel (etwa wenn der Nutzer von
+//! außen löscht); bevor er `data-full` meldet, zählt er die Platte neu.
 
 use crate::runtime::Area;
 use crate::services::{MAX_BYTES, check_rel_path, check_size};
@@ -37,6 +42,17 @@ pub struct Datenordner {
     /// Grenze in Bytes (`data-mb` · 1 MiB).
     grenze: u64,
     anhaenge: Mutex<Anhaenge>,
+    /// Belegung und laufende Reservierungen.
+    stand: Mutex<Stand>,
+}
+
+/// Der Zähler der Belegung eines Datenordners.
+#[derive(Default)]
+struct Stand {
+    /// Belegte Bytes: Dateien in beiden Bereichen (ohne Zwischendateien) plus offene Anhänge.
+    belegt: u64,
+    /// Für laufende `write`/`append` reservierte Bytes.
+    reserviert: u64,
 }
 
 /// Wofür ein Pfad aufgelöst wird.
@@ -62,9 +78,11 @@ fn is_link(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
-/// Ist `name` eine Zwischendatei?
+/// Ist `name` eine Zwischendatei? Ohne Rücksicht auf Groß- und Kleinschreibung (Windows und macOS
+/// unterscheiden sie in Namen nicht).
 fn is_part(name: &str) -> bool {
-    name.ends_with(PART_SUFFIX)
+    let (n, s) = (name.as_bytes(), PART_SUFFIX.as_bytes());
+    n.len() >= s.len() && n[n.len() - s.len()..].eq_ignore_ascii_case(s)
 }
 
 /// Der Ordner eines Plug-ins unter `root`.
@@ -85,11 +103,81 @@ impl Datenordner {
             wurzel: plugin_dir(root, plugin),
             grenze: u64::from(data_mb) << 20,
             anhaenge: Mutex::new(Anhaenge::default()),
+            stand: Mutex::new(Stand::default()),
         };
         // Ein Fehler hier zeigt sich beim ersten Zugriff (der legt die Ordner erneut an).
         let _ = d.bereich(Area::Data);
         let _ = d.bereich(Area::Cache);
+        d.neu_zaehlen();
         d
+    }
+
+    fn stand(&self) -> std::sync::MutexGuard<'_, Stand> {
+        self.stand.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Die Belegung von der Platte gezählt: Dateien ohne Zwischendateien plus offene Anhänge.
+    /// Sperrt kurz die Anhänge (Reihenfolge immer Stand vor Anhängen).
+    fn zaehlen(&self) -> u64 {
+        let dateien = groesse_ohne_teile(&self.wurzel.join(DATA_DIR))
+            .saturating_add(groesse_ohne_teile(&self.wurzel.join(CACHE_DIR)));
+        dateien.saturating_add(self.anhaenge().bytes_pending())
+    }
+
+    /// Setzt den Zähler auf die gezählte Belegung (nach Löschen und Leeren).
+    fn neu_zaehlen(&self) {
+        let mut st = self.stand();
+        st.belegt = self.zaehlen();
+    }
+
+    /// Reserviert `neu` Bytes (abzüglich `frei`, etwa der ersetzten Datei) oder meldet
+    /// [`DATA_FULL`]; vorher wird einmal neu gezählt, falls der Zähler zu viel hat.
+    fn reservieren(&self, neu: u64, frei: u64) -> Result<(), String> {
+        let grenze = self.grenze;
+        let passt = |st: &Stand| {
+            st.belegt
+                .saturating_sub(frei)
+                .saturating_add(st.reserviert)
+                .saturating_add(neu)
+                <= grenze
+        };
+        let mut st = self.stand();
+        if !passt(&st) {
+            st.belegt = self.zaehlen();
+            if !passt(&st) {
+                return Err(DATA_FULL.to_string());
+            }
+        }
+        st.reserviert = st.reserviert.saturating_add(neu);
+        Ok(())
+    }
+
+    /// Arbeitet an den offenen Anhängen und rechnet unter derselben Sperre ab: die Änderung der
+    /// offenen Bytes geht in die Belegung, die Reservierung `reserviert` wird frei. Ein Neuzählen
+    /// fällt so nie zwischen Anhängen und Abrechnen (es sperrt den Stand zuerst). `f` gibt dazu
+    /// eine Korrektur in Bytes zurück (nach `finish`: die Zwischendatei bleibt als Ziel gezählt,
+    /// das alte Ziel ist fort).
+    fn mit_anhaengen<T>(&self, reserviert: u64, f: impl FnOnce(&mut Anhaenge) -> (T, i64)) -> T {
+        let mut st = self.stand();
+        let mut an = self.anhaenge();
+        let vor = an.bytes_pending();
+        let (r, korrektur) = f(&mut an);
+        let nach = an.bytes_pending();
+        st.reserviert = st.reserviert.saturating_sub(reserviert);
+        st.belegt = st
+            .belegt
+            .saturating_add(nach.saturating_sub(vor))
+            .saturating_sub(vor.saturating_sub(nach))
+            .saturating_add_signed(korrektur);
+        r
+    }
+
+    /// Gibt die Reservierung `reserviert` frei und schreibt die Belegung um `plus` und `minus`
+    /// fort.
+    fn abrechnen(&self, reserviert: u64, plus: u64, minus: u64) {
+        let mut st = self.stand();
+        st.reserviert = st.reserviert.saturating_sub(reserviert);
+        st.belegt = st.belegt.saturating_add(plus).saturating_sub(minus);
     }
 
     /// Die Grenze in Bytes.
@@ -255,72 +343,105 @@ impl Datenordner {
         stuecke::read_at(&p, off, len)
     }
 
-    /// Fehler [`DATA_FULL`], wenn `neu` Bytes mehr (abzüglich `frei`, etwa der ersetzten Datei)
-    /// die Grenze überschreiten. Gezählt wird bei jedem Aufruf neu, samt Zwischendateien.
-    fn platz(&self, neu: u64, frei: u64) -> Result<(), String> {
-        let belegt = self.usage().saturating_sub(frei);
-        if belegt.saturating_add(neu) > self.grenze {
-            return Err(DATA_FULL.to_string());
-        }
-        Ok(())
-    }
-
     /// Schreibt die Datei `rel` atomar (Zwischendatei neben dem Ziel, dann umbenennen); fehlende
-    /// Unterordner werden angelegt.
+    /// Unterordner werden angelegt. Die Bytes sind vorher reserviert (`data-mb`).
     pub fn write(&self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
-        use std::io::Write;
         check_size(bytes.len())?;
         let p = self.ziel(a, rel, Use::Write)?;
         let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-        self.platz(bytes.len() as u64, alt)?;
-        let n = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut tmp = p.as_os_str().to_owned();
-        tmp.push(format!(".{}-{n}{PART_SUFFIX}", std::process::id()));
-        let tmp = PathBuf::from(tmp);
-        let written = (|| -> std::io::Result<()> {
-            let mut f = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)?;
-            f.write_all(bytes)?;
-            f.sync_all()
-        })();
-        if let Err(e) = written {
-            if e.kind() != std::io::ErrorKind::AlreadyExists {
-                let _ = fs::remove_file(&tmp);
+        let neu = bytes.len() as u64;
+        self.reservieren(neu, alt)?;
+        // Die Zwischendatei zählt nicht (die Reservierung steht für sie); Umbenennen und Abrechnen
+        // geschehen zusammen unter der Sperre, damit ein Neuzählen nie dazwischen fällt.
+        let r = zwischendatei(&p, bytes).and_then(|tmp| {
+            let mut st = self.stand();
+            let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            let r = umbenennen(&tmp, &p);
+            if r.is_ok() {
+                st.belegt = st.belegt.saturating_add(neu).saturating_sub(alt);
             }
-            return Err(failed(&e));
+            st.reserviert = st.reserviert.saturating_sub(neu);
+            r
+        });
+        if r.is_err() {
+            self.abrechnen(neu, 0, 0);
         }
-        let mut last = None;
-        for _ in 0..5 {
-            match fs::rename(&tmp, &p) {
-                Ok(()) => return Ok(()),
-                Err(e) => last = Some(e),
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let _ = fs::remove_file(&tmp);
-        Err(last.map_or_else(|| tr!("plugin-data-missing", error = ""), |e| failed(&e)))
+        r
     }
+}
 
+/// Schreibt `bytes` in eine neue Zwischendatei neben `p`.
+fn zwischendatei(p: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    let n = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut tmp = p.as_os_str().to_owned();
+    tmp.push(format!(".{}-{n}{PART_SUFFIX}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let written = (|| -> std::io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            let _ = fs::remove_file(&tmp);
+        }
+        return Err(failed(&e));
+    }
+    Ok(tmp)
+}
+
+/// Ersetzt `p` durch die Zwischendatei `tmp` (unter Windows mit kurzen Wiederholungen, falls ein
+/// Leser das Ziel gerade offen hat); scheitert es, ist die Zwischendatei fort.
+fn umbenennen(tmp: &Path, p: &Path) -> Result<(), String> {
+    let mut last = None;
+    for _ in 0..5 {
+        match fs::rename(tmp, p) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = fs::remove_file(tmp);
+    Err(last.map_or_else(|| tr!("plugin-data-missing", error = ""), |e| failed(&e)))
+}
+
+impl Datenordner {
     /// Hängt `bytes` an die Zwischendatei von `rel` an (siehe [`Anhaenge::append`]).
     pub fn append(&self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
         check_size(bytes.len())?;
         let p = self.ziel(a, rel, Use::Write)?;
-        self.platz(bytes.len() as u64, 0)?;
-        self.anhaenge().append(&p, bytes)
+        let neu = bytes.len() as u64;
+        self.reservieren(neu, 0)?;
+        self.mit_anhaengen(neu, |an| (an.append(&p, bytes), 0))
     }
 
     /// Ersetzt das Ziel `rel` atomar durch seine Zwischendatei.
     pub fn finish(&self, a: Area, rel: &str) -> Result<(), String> {
         let p = self.ziel(a, rel, Use::Target)?;
-        self.anhaenge().finish(&p)
+        // Geglückt: Die Zwischendatei (schon gezählt) ist jetzt das Ziel, das alte Ziel ist fort.
+        // Gescheitert: Der Anhang ist verworfen (das rechnet `mit_anhaengen` ab).
+        self.mit_anhaengen(0, |an| {
+            let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            let vor = an.bytes_pending();
+            let r = an.finish(&p);
+            let fertig = vor.saturating_sub(an.bytes_pending());
+            let korrektur = if r.is_ok() {
+                i64::try_from(fertig).unwrap_or(i64::MAX) - i64::try_from(alt).unwrap_or(i64::MAX)
+            } else {
+                0
+            };
+            (r, korrektur)
+        })
     }
 
     /// Verwirft den Anhang an `rel` (ohne Anhang oder bei ungültigem Pfad: nichts).
     pub fn abort(&self, a: Area, rel: &str) {
         if let Ok(p) = self.ziel(a, rel, Use::Target) {
-            self.anhaenge().abort(&p);
+            self.mit_anhaengen(0, |an| (an.abort(&p), 0));
         }
     }
 
@@ -334,19 +455,23 @@ impl Datenordner {
         } else {
             fs::remove_file(&p)
         };
+        self.neu_zaehlen();
         r.map_err(|e| failed(&e))
     }
 
-    /// Belegter Platz in Bytes: Daten, Zwischenspeicher und offene Zwischendateien.
+    /// Belegter Platz in Bytes: Daten, Zwischenspeicher und offene Zwischendateien (der Zähler,
+    /// ohne die Platte zu lesen).
     pub fn usage(&self) -> u64 {
-        groesse(&self.wurzel.join(DATA_DIR)) + groesse(&self.wurzel.join(CACHE_DIR))
+        self.stand().belegt
     }
 
     /// Leert den Zwischenspeicher (offene Anhänge darin werden verworfen); die Daten bleiben.
     pub fn clear_cache(&self) -> Result<(), String> {
         let dir = self.bereich(Area::Cache)?;
         self.anhaenge().abort_under(&dir);
-        leeren(&dir)
+        let r = leeren(&dir);
+        self.neu_zaehlen();
+        r
     }
 
     /// Löscht übrig gebliebene Zwischendateien (`*.planora-part`) in beiden Bereichen; beim Start
@@ -361,7 +486,7 @@ impl Datenordner {
 
     /// Verwirft alle offenen Anhänge (die Instanz endet).
     pub fn abort_all(&self) {
-        self.anhaenge().abort_all();
+        self.mit_anhaengen(0, |an| (an.abort_all(), 0));
     }
 
     /// Bytes in offenen Zwischendateien dieser Instanz.
@@ -372,6 +497,16 @@ impl Datenordner {
 
 /// Summe der Dateigrößen unter `dir` (ohne Verweisen zu folgen; fehlend: 0).
 fn groesse(dir: &Path) -> u64 {
+    groesse_mit(dir, true)
+}
+
+/// Wie [`groesse`], ohne Zwischendateien (die offenen zählt der Zähler über die Anhänge, die von
+/// laufenden `write` über ihre Reservierung).
+fn groesse_ohne_teile(dir: &Path) -> u64 {
+    groesse_mit(dir, false)
+}
+
+fn groesse_mit(dir: &Path, teile: bool) -> u64 {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
@@ -383,8 +518,11 @@ fn groesse(dir: &Path) -> u64 {
         if is_link(&m) {
             continue;
         }
+        let teil = !teile && entry.file_name().to_str().is_some_and(is_part);
         sum = sum.saturating_add(if m.is_dir() {
-            groesse(&entry.path())
+            groesse_mit(&entry.path(), teile)
+        } else if teil {
+            0
         } else {
             m.len()
         });

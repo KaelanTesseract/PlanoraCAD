@@ -451,3 +451,93 @@ fn remove_deletes_data_update_keeps_it() {
     // Ohne Ordner ist `delete_all_in` kein Fehler.
     data::delete_all_in(&p.data(), "nie.da").unwrap();
 }
+
+// Task 9 (Nachträge aus Task 6): Zähler statt Neuzählen, Reservierung, Namen der Zwischendateien.
+
+/// Mehrere Schreiber gleichzeitig (wie Jobs): zusammen nie über `data-mb`, und der Zähler stimmt
+/// danach mit der Platte überein.
+#[test]
+fn concurrent_writes_stay_under_limit() {
+    let root = wurzel("gleichzeitig");
+    let d = std::sync::Arc::new(Datenordner::in_root(&root, "a.b", 1));
+    let faeden: Vec<_> = (0..8)
+        .map(|n| {
+            let d = std::sync::Arc::clone(&d);
+            std::thread::spawn(move || {
+                d.write(Area::Data, &format!("f{n}.bin"), &vec![1u8; 300 << 10])
+                    .is_ok()
+            })
+        })
+        .collect();
+    let gut = faeden
+        .into_iter()
+        .map(|f| f.join().unwrap())
+        .filter(|ok| *ok)
+        .count();
+    // 1 MiB fasst drei Dateien zu 300 KiB, nie vier.
+    assert_eq!(gut, 3);
+    assert_eq!(d.usage(), 3 * (300 << 10));
+    assert_eq!(data::usage_in(&root, "a.b"), (3 * (300 << 10), 0));
+}
+
+/// Der Zähler folgt Ersetzen, Anhängen, Abschließen, Verwerfen und Löschen, ohne die Platte neu zu
+/// lesen; was von außen gelöscht wurde, zählt er vor `data-full` neu (von außen Geschriebenes
+/// sieht er erst beim nächsten Neuzählen).
+#[test]
+fn usage_counter_follows_writes() {
+    let root = wurzel("zaehler");
+    std::fs::create_dir_all(root.join("a.b/data")).unwrap();
+    std::fs::write(root.join("a.b/data/alt.bin"), vec![0u8; 100 << 10]).unwrap();
+    let d = Datenordner::in_root(&root, "a.b", 1);
+    assert_eq!(d.usage(), 100 << 10);
+    d.write(Area::Data, "alt.bin", &vec![1u8; 50 << 10])
+        .unwrap();
+    assert_eq!(d.usage(), 50 << 10);
+    d.append(Area::Cache, "t.bin", &vec![2u8; 10 << 10])
+        .unwrap();
+    d.append(Area::Cache, "t.bin", &vec![2u8; 10 << 10])
+        .unwrap();
+    assert_eq!(d.usage(), 70 << 10);
+    d.finish(Area::Cache, "t.bin").unwrap();
+    assert_eq!(d.usage(), 70 << 10);
+    d.append(Area::Data, "alt.bin", &vec![3u8; 5 << 10])
+        .unwrap();
+    d.finish(Area::Data, "alt.bin").unwrap();
+    assert_eq!(d.usage(), 25 << 10);
+    d.append(Area::Data, "weg.bin", &vec![3u8; 5 << 10])
+        .unwrap();
+    d.abort(Area::Data, "weg.bin");
+    assert_eq!(d.usage(), 25 << 10);
+    d.remove(Area::Cache, "t.bin").unwrap();
+    assert_eq!(d.usage(), 5 << 10);
+    // Von außen gelöscht: der Zähler hat zu viel, zählt aber vor dem Ablehnen neu.
+    std::fs::write(root.join("a.b/data/fremd.bin"), vec![0u8; 900 << 10]).unwrap();
+    let d2 = Datenordner::in_root(&root, "a.b", 1);
+    assert_eq!(d2.usage(), 905 << 10);
+    assert_eq!(
+        d2.write(Area::Data, "neu.bin", &vec![1u8; 200 << 10]),
+        Err(DATA_FULL.to_string())
+    );
+    std::fs::remove_file(root.join("a.b/data/fremd.bin")).unwrap();
+    d2.write(Area::Data, "neu.bin", &vec![1u8; 200 << 10])
+        .unwrap();
+    assert_eq!(d2.usage(), 205 << 10);
+}
+
+/// Zwischendateien sind auch mit anderer Schreibweise der Endung für das Plug-in unsichtbar und
+/// nicht beschreibbar.
+#[test]
+fn part_names_ignore_case() {
+    let root = wurzel("teil-gross");
+    let d = Datenordner::in_root(&root, "a.b", 1);
+    std::fs::write(root.join("a.b/data/x.PLANORA-PART"), "rest").unwrap();
+    std::fs::write(root.join("a.b/data/y.Planora-Part"), "rest").unwrap();
+    d.write(Area::Data, "z.txt", b"z").unwrap();
+    assert_eq!(d.list(Area::Data, "").unwrap(), ["z.txt"]);
+    for name in ["x.PLANORA-PART", "neu.Planora-part"] {
+        assert!(d.write(Area::Data, name, b"x").is_err(), "{name}");
+        assert!(d.read(Area::Data, name).is_err(), "{name}");
+    }
+    d.sweep_parts();
+    assert_eq!(dateien(&root.join("a.b")), ["data/z.txt"]);
+}
