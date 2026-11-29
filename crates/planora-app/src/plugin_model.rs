@@ -134,11 +134,39 @@ struct Reported {
 /// der Körper und die Feature-Liste (ein anderes Dokument im selben Tab hat eine andere).
 type DocKey = (u64, u64, usize, usize);
 
+/// Stand der sichtbaren Körper je Ersteller (Festlegung 2): je Körper Feature, Index und
+/// Ergebnisstand ([`Document::result_version`]).
+type BodyStand = BTreeMap<u64, Vec<(u64, usize, u64)>>;
+
+/// Die sichtbaren Körper nach Ersteller-Kennung ([`Document::body_creator`]), mit ihrem
+/// Ergebnisstand. Verrechnete Körper stehen nicht mehr unter ihrem eigenen Ersteller; der
+/// Zielkörper behält seinen Ersteller und bekommt einen neuen Stand.
+fn body_stand(doc: &Document) -> BodyStand {
+    let mut out = BodyStand::new();
+    let refs = doc
+        .visible_bodies()
+        .into_iter()
+        .map(|v| v.body)
+        .chain(doc.visible_meshes().into_iter().map(|v| v.body));
+    for r in refs {
+        out.entry(doc.body_creator(r).0).or_default().push((
+            r.feature.0,
+            r.index,
+            doc.result_version(r.feature),
+        ));
+    }
+    out
+}
+
 /// Die Skizzen des aktiven Tabs für die Dienste, dazu der zuletzt gemeldete Stand.
 pub(crate) struct ModelCache {
     tab: Option<u64>,
     doc: Option<DocKey>,
     entries: Vec<Entry>,
+    /// Die Körper des Dokuments, nach Ersteller.
+    bodies: BodyStand,
+    /// Der zuletzt gemeldete Stand der Körper ([`ModelCache::changes`]).
+    reported_bodies: BodyStand,
     /// Tab des zuletzt gemeldeten Stands und dieser Stand je Skizze ([`watch`]).
     watched: Option<u64>,
     reported: BTreeMap<u64, Reported>,
@@ -152,6 +180,8 @@ impl Default for ModelCache {
             tab: None,
             doc: None,
             entries: Vec::new(),
+            bodies: BodyStand::new(),
+            reported_bodies: BodyStand::new(),
             watched: None,
             reported: BTreeMap::new(),
             point_limit: MAX_PROFILE_POINTS,
@@ -177,6 +207,7 @@ impl ModelCache {
             self.entries.clear();
             self.tab = Some(tab);
         }
+        self.bodies = body_stand(doc);
         let mut old: HashMap<u64, Entry> = self.entries.drain(..).map(|e| (e.info.id, e)).collect();
         for f in doc.features() {
             let FeatureKind::Sketch(sf) = &f.kind else {
@@ -312,7 +343,19 @@ impl ModelCache {
         if same_tab {
             changed.extend(old.keys());
         }
+        // Körper: die Kennung ist die des Erstellers. Neu, im Stand geändert oder als eigener
+        // Körper weggefallen (gelöscht, unterdrückt, verrechnet) zählt als Änderung.
+        let before = std::mem::replace(&mut self.reported_bodies, self.bodies.clone());
+        if same_tab {
+            for (creator, stand) in &self.bodies {
+                if before.get(creator) != Some(stand) {
+                    changed.push(*creator);
+                }
+            }
+            changed.extend(before.keys().filter(|c| !self.bodies.contains_key(c)));
+        }
         changed.sort_unstable();
+        changed.dedup();
         changed
     }
 }
@@ -357,7 +400,8 @@ fn output_size(p: &[Profile]) -> (usize, usize) {
     (points, bytes)
 }
 
-/// Einmal je Bild nach dem Bereitlegen des aktiven Tabs: geänderte Skizzen an die Plug-ins
+/// Einmal je Bild nach dem Bereitlegen des aktiven Tabs: geänderte Skizzen und Körper (Kennung
+/// des Erstellers) an die Plug-ins
 /// melden, die das Modell jetzt lesen dürfen (`on-model`, höchstens einmal je Bild).
 pub fn watch(ws: &mut Workspace) {
     let host = &ws.plugins.host;
@@ -372,6 +416,7 @@ pub fn watch(ws: &mut Workspace) {
             // Niemand liest: beim nächsten Leser beginnt die Grundlage neu.
             model.watched = None;
             model.reported.clear();
+            model.reported_bodies.clear();
             Vec::new()
         } else {
             model.changes()

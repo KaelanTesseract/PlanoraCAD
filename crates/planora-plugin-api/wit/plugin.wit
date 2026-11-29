@@ -134,7 +134,8 @@ interface types {
     tool-ended(tool-end), workspace-activated, workspace-deactivated, view-changed(view-info),
   }
 
-  // Aufruf eines Befehls: Arbeitsbereich und Ziel (Körper-Kennung bei `tree.body`).
+  // Aufruf eines Befehls: Arbeitsbereich und Ziel (Körper-Kennung bei `tree.body`: die Kennung des
+  // Features, das den Körper angelegt hat, wie in `bodies`).
   record command-context { workspace: option<string>, target: option<u64> }
   // Kontextmenü: flach, Kinder folgen mit `level + 1`; `submenu` trägt den Titel-Schlüssel.
   variant menu-kind { command(string), separator, submenu(string) }

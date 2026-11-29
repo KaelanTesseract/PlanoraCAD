@@ -44,7 +44,7 @@ pub struct BodyEntry {
     pub locked: Option<String>,
 }
 
-/// Wunsch aus dem Kontextmenü eines Körpers: Plug-in, Befehl und Körper (Spitze).
+/// Wunsch aus dem Kontextmenü eines Körpers: Plug-in, Befehl und Körper (sein Ersteller).
 pub type BodyRequest = (String, String, FeatureId);
 
 /// Die Plätze der Leiste, die es gibt: `ToolbarInspect` hat keine Gruppe „Prüfen“ und fällt auf
@@ -413,11 +413,11 @@ pub fn body_menu(ui: &mut egui::Ui, state: &AppState) -> Option<(String, String)
 }
 
 /// Gibt die Wünsche aus dem Kontextmenü eines Körpers an die Plug-ins. Ein Befehl, der nicht mehr
-/// angemeldet oder inzwischen gesperrt ist, entfällt. Das Ziel ist die Kennung der Spitze des
-/// Körpers (dieselbe Zahlenart wie `sketch-info.id`).
+/// angemeldet oder inzwischen gesperrt ist, entfällt. Das Ziel ist die Kennung des Erstellers des
+/// Körpers (des Features, das ihn angelegt hat; dieselbe Zahlenart wie `sketch-info.id`).
 pub fn deliver(ws: &mut Workspace) {
     let requests = std::mem::take(&mut ws.active_tab_mut().state.plugin_body_requests);
-    for (plugin, command, tip) in requests {
+    for (plugin, command, creator) in requests {
         refresh(ws);
         let ok = ws
             .active_tab()
@@ -430,7 +430,7 @@ pub fn deliver(ws: &mut Workspace) {
         }
         let ctx = CommandContext {
             workspace: None,
-            target: Some(tip.0),
+            target: Some(creator.0),
         };
         crate::plugin_document::run_command_in(ws, &plugin, &command, ctx);
     }

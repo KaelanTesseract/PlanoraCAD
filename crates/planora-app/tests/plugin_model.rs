@@ -14,8 +14,12 @@ use planora_app::plugins::{self, Plugins};
 use planora_app::state::{ModelPicked, StandardPlane};
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, theme};
-use planora_feature::{FeatureId, SketchPlane};
+use planora_feature::{
+    ExtrudeDirection, FeatureId, NewPluginBody, NewRecipe, PluginBodyOp, SketchPlane,
+};
+use planora_kernel::{Profile as KProfile, ProfileLoop};
 use planora_math::DVec2;
+use planora_math::Frame;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
@@ -780,4 +784,69 @@ fn host_grenzen_der_koerper_wie_im_programm() {
     );
     assert_eq!(planora_plugin_host::MAX_BODY_NOTE_CHARS, pb::MAX_NOTE_CHARS);
     assert_eq!(planora_plugin_host::MAX_BODY_PARAMS, pb::MAX_PARAMS_BYTES);
+}
+
+/// Legt einen Plug-in-Körper des Plug-ins „planora.anderes“ direkt im Dokument an.
+fn plugin_koerper(ws: &mut Workspace) -> FeatureId {
+    let s = &mut ws.active_tab_mut().state;
+    let id = FeatureId(s.document.next_id());
+    let profil = KProfile {
+        outer: ProfileLoop::polygon(&[
+            DVec2::new(0.0, 0.0),
+            DVec2::new(10.0, 0.0),
+            DVec2::new(10.0, 10.0),
+            DVec2::new(0.0, 10.0),
+        ])
+        .unwrap(),
+        holes: Vec::new(),
+    };
+    s.document
+        .apply_plugin_bodies(
+            "planora.anderes",
+            "Anderes",
+            vec![PluginBodyOp::Insert {
+                id,
+                name: "Körper".into(),
+                body: NewPluginBody {
+                    recipe: NewRecipe::Extrude {
+                        frame: Frame::WORLD,
+                        profile: profil,
+                        depth: 4.0,
+                        direction: ExtrudeDirection::OneSide,
+                    },
+                    color: None,
+                    folder: None,
+                    note: None,
+                    params: b"x".to_vec().into(),
+                },
+            }],
+        )
+        .unwrap();
+    s.refresh();
+    id
+}
+
+/// Körper werden unter der Kennung ihres Erstellers gemeldet: neu, gelöscht, nichts sonst.
+#[test]
+fn on_model_meldet_geloeschten_koerper() {
+    let (mut ws, ctx) = arbeitsbereich("koerper", Recht::Erlaubt);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    let id = plugin_koerper(&mut ws);
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].starts_with(&format!("modell [{}]", id.0)),
+        "neu: {m:?}"
+    );
+    // Nichts geändert: keine Meldung.
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+    // Der Nutzer löscht den Körper: er meldet sich unter seiner Kennung.
+    ws.active_tab_mut().state.delete_feature(id).unwrap();
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].starts_with(&format!("modell [{}]", id.0)),
+        "gelöscht: {m:?}"
+    );
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
 }

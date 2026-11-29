@@ -565,7 +565,7 @@ enum Action {
     PluginFold(u64),
     /// Klick, Auge oder Befehl auf einem Plug-in-Knoten (Task 6).
     PluginTree(crate::plugin_tree::TreeRequest),
-    /// Befehl eines Plug-ins im Kontextmenü eines Körpers (Plug-in, Befehl, Spitze des Körpers).
+    /// Befehl eines Plug-ins im Kontextmenü eines Körpers (Plug-in, Befehl, Ersteller des Körpers).
     PluginCommand(String, String, FeatureId),
 }
 
@@ -593,6 +593,9 @@ struct BodyRow {
     /// Ursprung des Körpers (das Feature, das ihn erzeugt hat): Ziel von Bearbeiten,
     /// Umbenennen, Unterdrücken und Löschen.
     target: FeatureId,
+    /// Das Feature, das den Körper angelegt hat ([`planora_feature::Document::body_creator`],
+    /// folgt auch Booleschen Operationen): die Körper-Kennung der Plug-ins (Festlegung 2).
+    creator: FeatureId,
     /// Index in `bodies`, wenn der Körper sichtbar ist.
     index: Option<usize>,
     name: String,
@@ -656,6 +659,7 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             rows.push(BodyRow {
                 tip,
                 target,
+                creator: doc.body_creator(r),
                 index,
                 name,
                 icon,
@@ -1379,9 +1383,9 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
                 *action = Some(Action::OpenProperties(r.tip, r.index));
                 ui.close();
             }
-            // Befehle der Plug-ins an `tree.body` (Ziel: die Spitze dieses Körpers).
+            // Befehle der Plug-ins an `tree.body` (Ziel: das Feature, das den Körper angelegt hat).
             if let Some((plugin, command)) = crate::plugin_places::body_menu(ui, state) {
-                *action = Some(Action::PluginCommand(plugin, command, r.tip));
+                *action = Some(Action::PluginCommand(plugin, command, r.creator));
                 ui.close();
             }
         });
@@ -2641,7 +2645,7 @@ fn run(state: &mut AppState, action: Action) {
         Action::RemovePluginData(id) => state.plugin_data_request = Some(id),
         Action::PluginFold(key) => toggle_plugin_fold(state, key),
         Action::PluginTree(r) => state.plugin_tree_events.push(r),
-        Action::PluginCommand(p, c, tip) => state.plugin_body_requests.push((p, c, tip)),
+        Action::PluginCommand(p, c, creator) => state.plugin_body_requests.push((p, c, creator)),
     }
 }
 

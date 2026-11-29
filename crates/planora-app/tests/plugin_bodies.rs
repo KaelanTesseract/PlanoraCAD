@@ -37,6 +37,12 @@ const FAELLE: &str = "planora.test-faelle";
 /// Arbeitsbereich mit laufendem `test-faelle` (`model-write` im Manifest und dauerhaft erlaubt)
 /// und den echten Diensten des Programms.
 fn arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
+    arbeitsbereich_mit(name, false)
+}
+
+/// Wie [`arbeitsbereich`]; mit `lesen` hat `test-faelle` auch `model-read` und meldet
+/// `on-model` („modell [...]“).
+fn arbeitsbereich_mit(name: &str, lesen: bool) -> (Workspace, egui::Context) {
     planora_i18n::set_global(planora_i18n::german());
     let root = common::temp_root(&format!("planora-plugin-bodies-{name}"));
     let p = Places {
@@ -52,18 +58,27 @@ fn arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
     let text = std::fs::read_to_string(&toml).unwrap();
     std::fs::write(
         &toml,
-        text.replace("rights = [\"net\"]", "rights = [\"net\", \"model-write\"]"),
+        text.replace(
+            "rights = [\"net\"]",
+            if lesen {
+                "rights = [\"net\", \"model-write\", \"model-read\"]"
+            } else {
+                "rights = [\"net\", \"model-write\"]"
+            },
+        ),
     )
     .unwrap();
+    let mut rechte =
+        std::collections::BTreeMap::from([("model-write".to_string(), "allowed".to_string())]);
+    if lesen {
+        rechte.insert("model-read".to_string(), "allowed".to_string());
+    }
     let mut config = Config::default();
     config.plugins.insert(
         FAELLE.to_string(),
         planora_project::config::PluginConfig {
             enabled: true,
-            rights: std::collections::BTreeMap::from([(
-                "model-write".to_string(),
-                "allowed".to_string(),
-            )]),
+            rights: rechte,
             author: Some("Dennis Guse".to_string()),
             net_hosts: Vec::new(),
             source: Some("file".to_string()),
@@ -659,4 +674,120 @@ fn step_summengrenze_sofort() {
         .unwrap_err();
     assert!(e.starts_with("invalid-recipe: "), "{e}");
     d.document_rollback(FAELLE);
+}
+
+/// Die Kennungen aus der letzten Meldung „modell [a, b]“ (`on-model`); leer, wenn keine kam.
+fn modell(meldungen: &[String]) -> Vec<u64> {
+    let Some(m) = meldungen.iter().rev().find(|m| m.starts_with("modell [")) else {
+        return Vec::new();
+    };
+    let inner = &m["modell [".len()..m.find(']').unwrap()];
+    inner
+        .split(',')
+        .filter(|t| !t.trim().is_empty())
+        .map(|t| t.trim().parse().unwrap())
+        .collect()
+}
+
+/// Ein Körper des Nutzers (Quader) mit festem Ursprung und Größe.
+fn nutzer_quader(ws: &mut Workspace, origin: DVec3, size: DVec3) -> FeatureId {
+    let t = ws.active_tab_mut();
+    let id = t
+        .state
+        .add_feature(None, FeatureKind::Box { size, origin })
+        .unwrap();
+    t.observe_history(false);
+    id
+}
+
+/// Index des Körpers des Features `id` in der Ansicht.
+fn koerper_index(ws: &Workspace, id: FeatureId) -> usize {
+    ws.active_tab()
+        .state
+        .bodies
+        .iter()
+        .position(|b| b.source.feature == id)
+        .unwrap_or_else(|| panic!("Körper {id:?} nicht in der Ansicht"))
+}
+
+#[test]
+fn verrechneter_koerper_ist_weg() {
+    let (mut ws, ctx) = arbeitsbereich_mit("verrechnet", true);
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    assert_eq!(modell(&m), vec![id], "neu: on-model nennt ihn");
+    // Der Quader des Nutzers ragt in den Plug-in-Körper (z 2 bis 4 liegt in beiden).
+    let ziel = nutzer_quader(
+        &mut ws,
+        DVec3::new(-5.0, -5.0, 2.0),
+        DVec3::new(20.0, 20.0, 10.0),
+    );
+    let _ = bild_meldungen(&mut ws, &ctx);
+    let (a, b) = (koerper_index(&ws, ziel), koerper_index(&ws, FeatureId(id)));
+    ws.active_tab_mut()
+        .state
+        .add_boolean(a, b, planora_kernel::BoolOp::Difference)
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let m = bild_meldungen(&mut ws, &ctx);
+    let gemeldet = modell(&m);
+    assert!(
+        gemeldet.contains(&id),
+        "der verrechnete Körper wird gemeldet: {m:?}"
+    );
+    assert!(
+        gemeldet.contains(&ziel.0),
+        "der Zielkörper hat einen neuen Stand: {m:?}"
+    );
+    // Er ist kein eigener Körper mehr.
+    let m = fall(&mut ws, &ctx, "koerper-eigene", 0);
+    assert!(kennungen(&m, "eigene").is_empty(), "keine eigenen: {m:?}");
+    for name in ["koerper-ersetzen", "koerper-entfernen"] {
+        let m = fall(&mut ws, &ctx, name, id);
+        assert!(m.iter().any(|t| t == "unknown-body"), "{name}: {m:?}");
+    }
+    // Der Zielkörper bleibt ein Körper des Nutzers.
+    let s = &ws.active_tab().state;
+    assert!(s.document.plugin_body(ziel).is_none());
+    assert_eq!(s.document.bodies_of_creator(ziel).len(), 1);
+    assert!(s.document.bodies_of_creator(FeatureId(id)).is_empty());
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen", ziel.0);
+    assert!(m.iter().any(|t| t == "unknown-body"), "{m:?}");
+}
+
+#[test]
+fn verschobener_koerper_bleibt_eigen() {
+    let (mut ws, ctx) = arbeitsbereich_mit("verschoben", true);
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    plugin_document::publish(&mut ws);
+    let vorher = ws
+        .plugins
+        .document
+        .services()
+        .bodies_own(FAELLE)
+        .unwrap()
+        .remove(0);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    verschieben(&mut ws, id);
+    let m = bild_meldungen(&mut ws, &ctx);
+    assert_eq!(modell(&m), vec![id], "Form geändert: {m:?}");
+    let m = fall(&mut ws, &ctx, "koerper-eigene", 0);
+    assert_eq!(kennungen(&m, "eigene"), vec![id], "weiter eigen");
+    plugin_document::publish(&mut ws);
+    let nachher = ws
+        .plugins
+        .document
+        .services()
+        .bodies_own(FAELLE)
+        .unwrap()
+        .remove(0);
+    assert_eq!(nachher.id, id, "dieselbe Kennung");
+    assert!(
+        (nachher.min.0 - vorher.min.0 - 1.0).abs() < 1e-6
+            && (nachher.max.0 - vorher.max.0 - 1.0).abs() < 1e-6,
+        "die Hülle ist um 1 mm in x verschoben: {:?} -> {:?}",
+        (vorher.min, vorher.max),
+        (nachher.min, nachher.max)
+    );
 }
