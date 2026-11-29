@@ -2,7 +2,7 @@
 # Programm (die Wurzel schließt `sdk/` aus) und hat ein eigenes Cargo.lock und eine eigene deny.toml.
 [workspace]
 resolver = "3"
-members = ["planora-plugin-draw", "planora-plugin", "planora-plugin-package"]
+members = ["planora-plugin-draw", "planora-plugin", "planora-plugin-package", "cargo-planora"]
 
 [workspace.package]
 version = "0.6.0"

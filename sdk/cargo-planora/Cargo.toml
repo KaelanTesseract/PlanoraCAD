@@ -1,0 +1,26 @@
+[package]
+name = "cargo-planora"
+description = "Der Cargo-Befehl für PlanoraCAD-Plug-ins: anlegen, bauen, packen und prüfen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+name = "cargo_planora"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cargo-planora"
+path = "src/main.rs"
+
+[dependencies]
+planora-plugin = { path = "../planora-plugin" }
+planora-plugin-package = { path = "../planora-plugin-package" }
+serde_json = "1"
+sys-locale.workspace = true
+
+[lints]
+workspace = true
