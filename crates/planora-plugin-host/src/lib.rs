@@ -1617,6 +1617,11 @@ impl HostCalls for Recorder {
         self.with_services(|plugin, s| s.model_profiles(plugin, sketch))
     }
 
+    fn model_profile(&mut self, sketch: u64, key: &str) -> Result<Option<Profile>, String> {
+        lock(&self.0).require(Right::ModelRead)?;
+        self.with_services(|plugin, s| s.model_profile(plugin, sketch, key))
+    }
+
     fn model_bodies(&mut self) -> Result<Vec<BodyInfo>, String> {
         lock(&self.0).require(Right::ModelRead)?;
         self.with_services(|plugin, s| s.model_bodies(plugin))

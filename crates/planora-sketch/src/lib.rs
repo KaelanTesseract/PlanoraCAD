@@ -74,7 +74,9 @@ pub use pattern::{
     CircularMode, PatternData, PatternDir, PatternId, PatternInstance, PatternKind, PatternPlan,
     PatternProblem, PatternSlot,
 };
-pub use profile::{ExtractedProfiles, PieceRef, ProfileRef, RejectedLoop};
+pub use profile::{
+    ExtractedProfiles, PieceRef, ProfileRef, RejectedLoop, parse_profile_key, profile_key,
+};
 pub use profile_ref::LegacyMigration;
 pub use shapes::{ArcSlotIds, CenterRectIds, PolygonIds, SlotIds, SlotStyle};
 pub use snap::{AlignHit, Snap, SnapHit, SnapIndex};

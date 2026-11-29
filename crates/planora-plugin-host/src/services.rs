@@ -183,6 +183,17 @@ pub trait HostServices: Send {
         Err(unavailable())
     }
 
+    /// Das Profil mit der Kennung `key` (Vertrag 0.6, `model.profile`); `None`, wenn es verloren
+    /// ist oder die Kennung nicht lesbar ist (eine Warnung für das Plug-in, kein Fehler).
+    fn model_profile(
+        &mut self,
+        _plugin: &str,
+        _sketch: u64,
+        _key: &str,
+    ) -> Result<Option<Profile>, String> {
+        Err(unavailable())
+    }
+
     /// Die Körper des aktiven Dokuments, je Ersteller einer (Vertrag 0.6, `model.bodies`).
     fn model_bodies(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
         Err(unavailable())

@@ -1178,3 +1178,68 @@ fn lesen_braucht_model_read() {
     let _ = bild_meldungen(&mut ws, &ctx);
     assert!(ws.active_tab().state.plugin_highlight.is_empty());
 }
+
+/// Profil-Kennungen (Etappe 6, Task 9): `key` ist gefüllt und `model.profile` findet das Profil
+/// nach einer Maßänderung wieder; ein verlorenes Profil ist `Ok(None)`.
+#[test]
+fn profil_uebersteht_mass_aenderung() {
+    let (mut ws, _ctx) = arbeitsbereich("profil-mass", Recht::Erlaubt);
+    let mut ids = None;
+    let id = skizze(&mut ws, xy(), |sk| {
+        ids = Some(
+            sk.add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(20.0, 10.0))
+                .unwrap(),
+        );
+    });
+    let ids = ids.unwrap();
+    let p = profile(&mut ws, id);
+    assert_eq!(p.len(), 1);
+    let key = p[0].key.clone();
+    assert!(key.starts_with("p1:"), "{key}");
+    // Breite ändern: die rechte Kante wandert von x = 20 nach x = 30
+    aendern(&mut ws, id, |sk| {
+        sk.set_point_xy(ids.points[1], 30.0, 0.0).unwrap();
+        sk.set_point_xy(ids.points[2], 30.0, 10.0).unwrap();
+    });
+    let mut d = dienste(&mut ws);
+    let found = d
+        .model_profile(FAELLE, id.0, &key)
+        .unwrap()
+        .expect("gefunden");
+    let xs: Vec<f64> = found
+        .outer
+        .iter()
+        .flat_map(|s| match s {
+            Segment::Line((a, _, c, _)) => vec![*a, *c],
+            _ => vec![],
+        })
+        .collect();
+    assert!(xs.iter().any(|x| nah(*x, 30.0)), "{xs:?}");
+    assert!(!xs.iter().any(|x| nah(*x, 20.0)), "{xs:?}");
+    // der heutige Schlüssel zeigt wieder auf dasselbe Profil
+    let again = d.model_profile(FAELLE, id.0, &found.key).unwrap().unwrap();
+    assert_eq!(again, found);
+}
+
+#[test]
+fn verlorenes_profil_ist_none() {
+    let (mut ws, _ctx) = arbeitsbereich("profil-weg", Recht::Erlaubt);
+    let mut lines = None;
+    let id = skizze(&mut ws, xy(), |sk| {
+        lines = Some(
+            sk.add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(20.0, 10.0))
+                .unwrap()
+                .lines,
+        );
+    });
+    let key = profile(&mut ws, id)[0].key.clone();
+    aendern(&mut ws, id, |sk| {
+        sk.remove_curve(lines.unwrap()[0]).unwrap()
+    });
+    let mut d = dienste(&mut ws);
+    assert_eq!(d.model_profile(FAELLE, id.0, &key), Ok(None));
+    // kaputte Kennung ist ebenfalls keine Fehlermeldung
+    assert_eq!(d.model_profile(FAELLE, id.0, "kaputt"), Ok(None));
+    // unbekannte Skizze ist ein Fehler wie bei `profiles`
+    assert!(d.model_profile(FAELLE, 999_999, &key).is_err());
+}

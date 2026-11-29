@@ -409,7 +409,7 @@ pub trait HostCalls: Send {
     }
     /// `model.highlight` (Vertrag 0.6): ersetzt die Hervorhebung des Plug-ins.
     fn model_highlight(&mut self, _bodies: &[u64]) {}
-    /// `model.profile` (Vertrag 0.6; Platzhalter bis Task 9).
+    /// `model.profile` (Vertrag 0.6).
     fn model_profile(&mut self, _sketch: u64, _key: &str) -> Result<Option<Profile>, String> {
         Err(unavailable())
     }

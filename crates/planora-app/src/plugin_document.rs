@@ -436,6 +436,15 @@ impl HostServices for DocServices {
         lock(&self.shared).model.profiles(sketch)
     }
 
+    fn model_profile(
+        &mut self,
+        _plugin: &str,
+        sketch: u64,
+        key: &str,
+    ) -> Result<Option<Profile>, String> {
+        lock(&self.shared).model.profile(sketch, key)
+    }
+
     fn model_bodies(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
         let mut b = lock(&self.shared);
         if !b.model.has_document() {

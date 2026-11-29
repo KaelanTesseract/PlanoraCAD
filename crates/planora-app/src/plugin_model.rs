@@ -48,6 +48,7 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::rights::Grant;
 use planora_plugin_host::runtime::{BodyInfo, Placement, Profile, Segment, SketchInfo};
 use planora_sketch::model::Sketch;
+use planora_sketch::{parse_profile_key, profile_key};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
@@ -535,6 +536,38 @@ impl ModelCache {
         Ok(p.as_ref().clone())
     }
 
+    /// `model.profile`: das Profil, auf das die Kennung heute zeigt (Wiederfinden wie bei den
+    /// Extrusionsprofilen). Verloren oder unlesbare Kennung ist `Ok(None)`, eine unbekannte
+    /// Skizze ein Fehler wie bei `model.profiles`.
+    pub(crate) fn profile(&mut self, sketch: u64, key: &str) -> Result<Option<Profile>, String> {
+        let Some(e) = self.entries.iter_mut().find(|e| e.info.id == sketch) else {
+            return Err(tr!("plugin-model-no-sketch", id = sketch.to_string()));
+        };
+        let Some(sk) = e.sketch.as_ref() else {
+            return Err(tr!("plugin-model-not-built", name = e.info.name.clone()));
+        };
+        let Some(r) = parse_profile_key(key) else {
+            return Ok(None);
+        };
+        let Some(i) = sk.profiles().find(&r) else {
+            return Ok(None);
+        };
+        let Some(p) = e.profiles().and_then(|all| all.get(i).cloned()) else {
+            return Ok(None);
+        };
+        let one = std::slice::from_ref(&p);
+        let (points, bytes) = output_size(one);
+        if points > self.point_limit || bytes > MAX_PROFILE_BYTES {
+            return Err(tr!(
+                "plugin-model-too-big",
+                name = e.info.name.clone(),
+                points = points.to_string(),
+                max = self.point_limit.to_string()
+            ));
+        }
+        Ok(Some(p))
+    }
+
     /// Die seit dem letzten Aufruf geänderten Skizzen (neu, geändert, gelöscht). Im ersten
     /// Aufruf und nach einem Tab-Wechsel nur die Grundlage (Schlüssel, nichts umgerechnet),
     /// keine Änderung. Danach: anderer Name oder andere Ebene ist eine Änderung ohne Umrechnen;
@@ -680,6 +713,10 @@ fn solids_overlap(
 /// Punkte und geschätzte Bytes einer Antwort von `model.profiles`.
 fn output_size(p: &[Profile]) -> (usize, usize) {
     let (mut points, mut bytes) = (0usize, 0usize);
+    // die Kennung zählt zur Antwort
+    for p in p {
+        bytes = bytes.saturating_add(8 + p.key.len());
+    }
     for l in p
         .iter()
         .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
@@ -730,14 +767,14 @@ pub fn watch(ws: &mut Workspace) {
 
 /// Die Profile einer gebauten Skizze für Plug-ins (Reihenfolge wie [`Sketch::profiles`]).
 fn sketch_profiles(sk: &Sketch) -> Vec<Profile> {
-    sk.profiles()
-        .profiles
+    let ex = sk.profiles();
+    ex.profiles
         .iter()
-        .map(|p| Profile {
+        .zip(&ex.refs)
+        .map(|(p, r)| Profile {
             outer: convert_loop(&p.outer, true),
             holes: p.holes.iter().map(|h| convert_loop(h, false)).collect(),
-            // Platzhalter bis Task 9: der stabile Profilschlüssel.
-            key: String::new(),
+            key: profile_key(r),
         })
         .collect()
 }
