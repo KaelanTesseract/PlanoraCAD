@@ -762,3 +762,22 @@ fn denied_right_no_cache() {
     // Die Dienste selbst (ohne Rechteprüfung des Hosts) haben nichts bereitliegen.
     assert!(dienste(&mut ws).model_sketches(FAELLE).is_err());
 }
+
+/// Die Grenzen, die der Plug-in-Host vor dem Kopieren prüft, sind dieselben wie im Programm
+/// (`planora_feature::plugin_bodies`): sonst lehnte der Host ab, was das Programm nähme, oder
+/// kopierte mehr, als es nimmt.
+#[test]
+fn host_grenzen_der_koerper_wie_im_programm() {
+    use planora_feature::plugin_bodies as pb;
+    assert_eq!(
+        planora_plugin_host::MAX_RECIPE_POINTS,
+        pb::MAX_PROFILE_POINTS
+    );
+    assert_eq!(planora_plugin_host::MAX_BODY_NAME_CHARS, pb::MAX_NAME_CHARS);
+    assert_eq!(
+        planora_plugin_host::MAX_BODY_FOLDER_CHARS,
+        pb::MAX_FOLDER_CHARS
+    );
+    assert_eq!(planora_plugin_host::MAX_BODY_NOTE_CHARS, pb::MAX_NOTE_CHARS);
+    assert_eq!(planora_plugin_host::MAX_BODY_PARAMS, pb::MAX_PARAMS_BYTES);
+}

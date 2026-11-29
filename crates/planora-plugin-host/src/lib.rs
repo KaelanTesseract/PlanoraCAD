@@ -91,6 +91,12 @@ pub const MAX_BODY_PARAMS: usize = 1 << 20;
 /// Höchstens so viele Punkte je Profil einer Bauanleitung (wie `MAX_PROFILE_POINTS` des Programms:
 /// Linie 2, Bogen 1, Polylinie je Punkt); gezählt vor dem Kopieren.
 pub const MAX_RECIPE_POINTS: usize = 1_000_000;
+/// Zeichen im Namen eines Plug-in-Körpers (wie `plugin_bodies::MAX_NAME_CHARS` des Programms).
+pub const MAX_BODY_NAME_CHARS: usize = 200;
+/// Zeichen im Ordnernamen eines Plug-in-Körpers (wie `plugin_bodies::MAX_FOLDER_CHARS`).
+pub const MAX_BODY_FOLDER_CHARS: usize = 200;
+/// Zeichen der Bemerkung eines Plug-in-Körpers (wie `plugin_bodies::MAX_NOTE_CHARS`).
+pub const MAX_BODY_NOTE_CHARS: usize = 1000;
 
 /// Die offene Transaktion einer Instanz.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1617,7 +1623,7 @@ impl HostCalls for Recorder {
         props: BodyProps,
         params: Vec<u8>,
     ) -> Result<u64, String> {
-        self.body_write(true, params.len())?;
+        self.body_write(params.len())?;
         let id = self.with_services(|plugin, s| s.bodies_insert(plugin, recipe, props, params))?;
         self.mark_changed();
         Ok(id)
@@ -1630,21 +1636,23 @@ impl HostCalls for Recorder {
         props: BodyProps,
         params: Vec<u8>,
     ) -> Result<(), String> {
-        self.body_write(true, params.len())?;
+        self.body_write(params.len())?;
         self.with_services(|plugin, s| s.bodies_replace(plugin, body, recipe, props, params))?;
         self.mark_changed();
         Ok(())
     }
 
     fn bodies_remove(&mut self, body: u64) -> Result<(), String> {
-        self.body_write(true, 0)?;
+        self.body_write(0)?;
         self.with_services(|plugin, s| s.bodies_remove(plugin, body))?;
         self.mark_changed();
         Ok(())
     }
 
     fn bodies_own(&mut self) -> Result<Vec<BodyInfo>, String> {
-        self.body_write(false, 0)?;
+        // `own` schreibt nichts: auch in Lese-Aufrufen (z. B. `on-model`, wo das Plug-in erfährt,
+        // dass der Nutzer einen seiner Körper gelöscht hat), nur mit dem Recht `model-write`.
+        lock(&self.0).require(Right::ModelWrite)?;
         self.with_services(|plugin, s| s.bodies_own(plugin))
     }
 
@@ -1721,16 +1729,17 @@ impl Recorder {
         Ok(())
     }
 
-    /// Prüft einen Aufruf von `bodies` (Vertrag 0.6) vor dem Dienst: schreibender Aufruf, Recht
-    /// `model-write`, mit `step` ein offener Schritt ([`NO_TRANSACTION`]) und `params` höchstens
-    /// [`MAX_BODY_PARAMS`] ([`PARAMS_TOO_LARGE`]).
-    fn body_write(&self, step: bool, params: usize) -> Result<(), String> {
+    /// Prüft einen ändernden Aufruf von `bodies` (Vertrag 0.6: `insert`, `replace`, `remove`) vor
+    /// dem Dienst: schreibender Aufruf, Recht `model-write`, ein offener Schritt
+    /// ([`NO_TRANSACTION`]) und `params` höchstens [`MAX_BODY_PARAMS`] ([`PARAMS_TOO_LARGE`]).
+    fn body_write(&self, params: usize) -> Result<(), String> {
         self.writable()?;
         let mb = lock(&self.0);
         mb.require(Right::ModelWrite)?;
-        if step && mb.transaction.is_none() {
+        if mb.transaction.is_none() {
             return Err(NO_TRANSACTION.to_string());
         }
+        // Rückfall für Wege ohne rohes Heben; `raw::lift_body` prüft schon vor dem Kopieren.
         if params > MAX_BODY_PARAMS {
             return Err(PARAMS_TOO_LARGE.to_string());
         }
@@ -4340,11 +4349,16 @@ mod grenzen {
         assert!(lock(&aufrufe).is_empty());
 
         let (mut r, aufrufe) = mit_koerpern(true);
-        // Nur lesen: nichts, auch `own` nicht.
+        // Nur lesen: nichts ändern; `own` schreibt nichts und geht auch hier (`on-model`).
         lock(&r.0).read_only = true;
         let verboten = Some(tr!("plugin-call-read-only"));
+        assert_eq!(
+            r.bodies_insert(quader(), name(), Vec::new()).err(),
+            verboten
+        );
         assert_eq!(r.bodies_remove(1).err(), verboten);
-        assert_eq!(r.bodies_own().err(), verboten);
+        assert_eq!(r.bodies_own().map(|v| v.len()), Ok(0));
+        assert_eq!(*lock(&aufrufe), ["own"]);
         lock(&r.0).read_only = false;
         // Ohne Schritt: `no-transaction`; `own` geht.
         let ohne = Some(NO_TRANSACTION.to_string());
@@ -4355,7 +4369,7 @@ mod grenzen {
         );
         assert_eq!(r.bodies_remove(1).err(), ohne);
         assert_eq!(r.bodies_own().map(|v| v.len()), Ok(0));
-        assert_eq!(*lock(&aufrufe), ["own"]);
+        assert_eq!(*lock(&aufrufe), ["own", "own"]);
         // Im Schritt: `params` über 1 MiB ohne Dienst, genau 1 MiB geht.
         r.document_begin("x", None, false).unwrap();
         assert_eq!(
@@ -4374,7 +4388,10 @@ mod grenzen {
             Err("not-owner".to_string())
         );
         assert_eq!(r.bodies_remove(7), Ok(()));
-        assert_eq!(*lock(&aufrufe), ["own", "insert", "replace", "remove"]);
+        assert_eq!(
+            *lock(&aufrufe),
+            ["own", "own", "insert", "replace", "remove"]
+        );
     }
 
     /// Eigener Datenordner (0.5): ohne Recht; in Lese-Aufrufen nur lesen; ohne Ordner (vor dem

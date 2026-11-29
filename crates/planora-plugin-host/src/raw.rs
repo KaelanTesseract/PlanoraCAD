@@ -22,8 +22,9 @@ use crate::runtime::{
 };
 use crate::services::MAX_BYTES;
 use crate::{
-    MAX_BODY_PARAMS, MAX_COMMAND_STRING, MAX_DIALOG_STRING, MAX_FIELDS, MAX_FILE_FILTERS,
-    MAX_OPTIONS, MAX_RECIPE_POINTS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, PARAMS_TOO_LARGE,
+    MAX_BODY_FOLDER_CHARS, MAX_BODY_NAME_CHARS, MAX_BODY_NOTE_CHARS, MAX_BODY_PARAMS,
+    MAX_COMMAND_STRING, MAX_DIALOG_STRING, MAX_FIELDS, MAX_FILE_FILTERS, MAX_OPTIONS,
+    MAX_RECIPE_POINTS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, PARAMS_TOO_LARGE,
 };
 use planora_i18n::tr;
 use std::mem::size_of;
@@ -730,12 +731,6 @@ pub fn lift_label<S: AsContextMut>(
 // ---------------------------------------------------------------------------------------------
 // Körper (Vertrag 0.6, `bodies.insert`/`replace`).
 
-/// Zeichen im Namen eines Körpers (wie das Programm, `plugin_bodies::MAX_NAME_CHARS`).
-const MAX_BODY_NAME_CHARS: usize = 200;
-/// Zeichen im Ordnernamen eines Körpers.
-const MAX_BODY_FOLDER_CHARS: usize = 200;
-/// Zeichen der Bemerkung eines Körpers.
-const MAX_BODY_NOTE_CHARS: usize = 1000;
 /// Ein Zeichen hat in UTF-8 höchstens so viele Bytes: ein Text mit mehr als `4 × n` Bytes hat
 /// sicher mehr als `n` Zeichen. So prüft der Host die Länge vor dem Kopieren, die Zeichen zählt
 /// danach das Programm (`check_props`).
