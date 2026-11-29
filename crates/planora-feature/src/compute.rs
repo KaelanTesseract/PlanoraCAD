@@ -216,7 +216,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
 
 /// Alle Eckpunkte des Ergebniskörpers liegen im Bereich ±[`MAX_COORD_MM`] (deckt auch
 /// verschobene und aus Skizzen erzeugte Körper ab).
-fn check_extent(solid: &Solid) -> Result<(), FeatureError> {
+pub(crate) fn check_extent(solid: &Solid) -> Result<(), FeatureError> {
     if solid
         .vertices
         .iter()

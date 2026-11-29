@@ -187,3 +187,33 @@ fn a_profile_on_both_sides_of_the_axis_is_named_as_such() {
         other => panic!("erwartet: beide Seiten, erhalten: {other:?}"),
     }
 }
+
+#[test]
+fn revolve_chain_gleich_revolve_input() {
+    // Beide Seiten der Achse, schiefe Achse in einer verschobenen Ebene
+    for (side, a, b) in [
+        (1.0, DVec2::new(0.0, -1.0), DVec2::new(0.0, 6.0)),
+        (-1.0, DVec2::new(0.0, -1.0), DVec2::new(0.0, 6.0)),
+    ] {
+        let frame = Frame {
+            origin: DVec3::new(1.0, 2.0, 3.0),
+            ..Frame::WORLD
+        };
+        let mut s = Sketch::new(frame, "S", Tolerance::default());
+        let pa = s.add_point(a.x, a.y).unwrap();
+        let pb = s.add_point(b.x, b.y).unwrap();
+        let axis = s.add_line(pa, pb).unwrap();
+        s.set_construction(axis, true).unwrap();
+        s.add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(side * 3.0, 5.0))
+            .unwrap();
+        let e = s.profiles();
+        let p = &e.profiles[0];
+        let (chain_a, frame_a) = s.revolve_input(p, axis).unwrap();
+        let (chain_b, frame_b) =
+            planora_sketch::solid::revolve_chain(p, a, b, s.frame(), s.tolerance().linear).unwrap();
+        assert_eq!(chain_a.start, chain_b.start);
+        assert_eq!(chain_a.segments.len(), chain_b.segments.len());
+        assert_eq!(format!("{chain_a:?}"), format!("{chain_b:?}"));
+        assert_eq!(format!("{frame_a:?}"), format!("{frame_b:?}"));
+    }
+}

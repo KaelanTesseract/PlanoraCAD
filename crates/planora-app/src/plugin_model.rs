@@ -55,9 +55,9 @@ pub const CHORD_TOL: f64 = 0.01;
 const MAX_DEPTH: u32 = 18;
 /// Höchstens so viele Punkte je Polylinie (Schutz vor entarteten Kurven).
 const MAX_POINTS: usize = 200_000;
-/// Höchstens so viele Punkte je Antwort von `model.profiles` (Linie 2, Bogen 1, Polylinie je
-/// Punkt), sonst ein Fehler statt der Daten.
-pub const MAX_PROFILE_POINTS: usize = 1_000_000;
+/// Höchstens so viele Punkte je Antwort von `model.profiles`; die Grenze gehört `planora-feature`
+/// (eine Quelle für App, Projekt und Host).
+pub use planora_feature::plugin_bodies::MAX_PROFILE_POINTS;
 /// Höchstens so viele Bytes je Antwort von `model.profiles` (geschätzt).
 pub const MAX_PROFILE_BYTES: usize = 64 * 1024 * 1024;
 
