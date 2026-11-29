@@ -15,14 +15,19 @@ use planora_app::plugin_document;
 use planora_app::plugins::{self, Plugins};
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, theme};
-use planora_feature::{ExtrudeDirection, FeatureId, NewPluginBody, NewRecipe, PluginBodyOp};
+use planora_feature::{
+    BodyRef, ExtrudeDirection, FeatureId, FeatureKind, NewPluginBody, NewRecipe, PluginBodyOp,
+};
 use planora_kernel::{Profile as KProfile, ProfileLoop};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
-use planora_plugin_host::runtime::CommandContext;
-use planora_plugin_host::{EntryState, HostEvent};
+use planora_plugin_host::runtime::{
+    BodyProps, BodyRecipe, CommandContext, ExtrudeDirection as WitDirection, ExtrudeRecipe,
+    Placement, Pose, Profile, Segment, StepRecipe,
+};
+use planora_plugin_host::{EntryState, HostEvent, HostServices};
 use planora_project::config::Config;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -418,16 +423,240 @@ fn bearbeiten_schritt_heisst_name_bearbeiten() {
     let m = fall(&mut ws, &ctx, "koerper-ersetzen", id);
     assert!(m.is_empty(), "{m:?}");
     assert_eq!(schritte(&ws), 2);
+    // Der Name kommt aus dem `replace` („Deckel“), nicht aus dem alten Körper („Quader“).
     assert_eq!(
         ws.active_tab().undo_label().as_deref(),
-        Some("Quader bearbeiten")
+        Some("Deckel bearbeiten")
     );
-    let b = ws
+    let doc = &ws.active_tab().state.document;
+    assert_eq!(doc.feature(FeatureId(id)).unwrap().name, "Deckel");
+    assert_eq!(&*doc.plugin_body(FeatureId(id)).unwrap().params, b"neu");
+}
+
+/// Ein Verschieben des Nutzers am Körper `id` (hängt an ihm, Features des Nutzers).
+fn verschieben(ws: &mut Workspace, id: u64) -> FeatureId {
+    let t = ws.active_tab_mut();
+    let m = t
+        .state
+        .add_feature(
+            Some("Verschieben"),
+            FeatureKind::Move {
+                body: BodyRef {
+                    feature: FeatureId(id),
+                    index: 0,
+                },
+                delta: DVec3::X,
+            },
+        )
+        .unwrap();
+    t.observe_history(false);
+    m
+}
+
+#[test]
+fn entfernen_mit_nutzerfeature_ist_in_use() {
+    let (mut ws, ctx) = arbeitsbereich("in-use");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    verschieben(&mut ws, id);
+    let verlauf = schritte(&ws);
+    let m = fall(&mut ws, &ctx, "koerper-entfernen", id);
+    assert!(
+        m.iter()
+            .any(|t| t.starts_with("in-use: ") && t.contains("Verschieben")),
+        "{m:?}"
+    );
+    assert_eq!(koerper(&ws).len(), 1, "der Körper bleibt");
+    assert_eq!(schritte(&ws), verlauf, "kein Schritt");
+    // Ersetzen bleibt erlaubt (Bezüge folgen dem Körper).
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen", id);
+    assert!(m.is_empty(), "{m:?}");
+    assert_eq!(schritte(&ws), verlauf + 1);
+}
+
+#[test]
+fn eigenes_entfernen_ende_zu_ende() {
+    let (mut ws, ctx) = arbeitsbereich("entfernen");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    let m = fall(&mut ws, &ctx, "koerper-entfernen", id);
+    assert!(m.is_empty(), "{m:?}");
+    assert!(koerper(&ws).is_empty(), "entfernt");
+    assert!(
+        ws.active_tab().state.bodies.is_empty(),
+        "nicht mehr in der Ansicht"
+    );
+    assert_eq!(schritte(&ws), 2);
+    // Strg+Z bringt ihn zurück.
+    rueckgaengig(&mut ws);
+    assert_eq!(koerper(&ws), vec![(id, FAELLE.to_string())]);
+    // Nach `commit` kennt der Dienst den Körper sofort nicht mehr (zweiter Schritt im selben
+    // Aufruf, noch vor dem Anlegen).
+    plugin_document::publish(&mut ws);
+    let mut d = ws.plugins.document.services();
+    d.document_begin(FAELLE, "k", "K", false).unwrap();
+    d.bodies_remove(FAELLE, id).unwrap();
+    d.document_commit(FAELLE).unwrap();
+    d.document_begin(FAELLE, "k", "K", false).unwrap();
+    assert_eq!(d.bodies_remove(FAELLE, id).unwrap_err(), "unknown-body");
+    d.document_rollback(FAELLE);
+    plugin_document::apply_commits(&mut ws);
+    assert!(koerper(&ws).is_empty());
+}
+
+fn wit_quader(dicke: f64) -> BodyRecipe {
+    BodyRecipe::Extrude(ExtrudeRecipe {
+        plane: Placement {
+            origin: (0.0, 0.0, 0.0),
+            x_dir: (1.0, 0.0, 0.0),
+            normal: (0.0, 0.0, 1.0),
+        },
+        profile: Profile {
+            outer: vec![Segment::Polyline(vec![
+                (0.0, 0.0),
+                (10.0, 0.0),
+                (10.0, 10.0),
+                (0.0, 10.0),
+                (0.0, 0.0),
+            ])],
+            holes: Vec::new(),
+            key: "q".into(),
+        },
+        depth: dicke,
+        direction: WitDirection::OneSide,
+    })
+}
+
+fn props(name: &str) -> BodyProps {
+    BodyProps {
+        name: name.into(),
+        color: None,
+        folder: None,
+        note: None,
+    }
+}
+
+#[test]
+fn ersetzen_und_entfernen_eines_eingefuegten_im_selben_schritt() {
+    let (mut ws, _ctx) = arbeitsbereich("im-schritt");
+    plugin_document::publish(&mut ws);
+    let mut d = ws.plugins.document.services();
+    d.document_begin(FAELLE, "k", "K", false).unwrap();
+    let a = d
+        .bodies_insert(FAELLE, wit_quader(5.0), props("A"), Vec::new())
+        .unwrap();
+    let b = d
+        .bodies_insert(FAELLE, wit_quader(3.0), props("B"), Vec::new())
+        .unwrap();
+    assert_eq!(b, a + 1);
+    d.bodies_replace(FAELLE, a, wit_quader(8.0), props("A2"), b"x".to_vec())
+        .unwrap();
+    d.bodies_remove(FAELLE, b).unwrap();
+    assert_eq!(d.bodies_remove(FAELLE, b).unwrap_err(), "unknown-body");
+    d.document_commit(FAELLE).unwrap();
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(koerper(&ws), vec![(a, FAELLE.to_string())]);
+    let doc = &ws.active_tab().state.document;
+    assert_eq!(doc.feature(FeatureId(a)).unwrap().name, "A2");
+    assert_eq!(&*doc.plugin_body(FeatureId(a)).unwrap().params, b"x");
+    assert_eq!(schritte(&ws), 1, "ein Schritt");
+}
+
+#[test]
+fn commit_prueft_ziele_erneut() {
+    let (mut ws, ctx) = arbeitsbereich("ziele-erneut");
+    let m = fall(&mut ws, &ctx, "koerper-zwei", 0);
+    let ids = kennungen(&m, "koerper");
+    // Langer Schritt entfernt `ids[0]`; der Nutzer löscht den Körper vorher selbst.
+    plugin_document::publish(&mut ws);
+    let mut d = ws.plugins.document.services();
+    d.document_begin(FAELLE, "k", "K", true).unwrap();
+    d.bodies_remove(FAELLE, ids[0]).unwrap();
+    let t = ws.active_tab_mut();
+    t.state.delete_feature(FeatureId(ids[0])).unwrap();
+    t.observe_history(false);
+    let verlauf = schritte(&ws);
+    plugin_document::publish(&mut ws);
+    assert_eq!(d.document_commit(FAELLE).unwrap_err(), "unknown-body");
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(schritte(&ws), verlauf, "nichts angelegt");
+    // Langer Schritt ersetzt und entfernt `ids[1]`; der Nutzer hängt ein Feature daran.
+    d.document_begin(FAELLE, "k", "K", true).unwrap();
+    d.bodies_remove(FAELLE, ids[1]).unwrap();
+    verschieben(&mut ws, ids[1]);
+    let verlauf = schritte(&ws);
+    plugin_document::publish(&mut ws);
+    let e = d.document_commit(FAELLE).unwrap_err();
+    assert!(e.starts_with("in-use: "), "{e}");
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(schritte(&ws), verlauf);
+    assert_eq!(koerper(&ws), vec![(ids[1], FAELLE.to_string())]);
+}
+
+#[test]
+fn step_summengrenze_sofort() {
+    let (mut ws, _ctx) = arbeitsbereich("step-summe");
+    let a = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/test-faelle/src/quader.step"),
+    )
+    .unwrap();
+    let step = || {
+        BodyRecipe::Step(StepRecipe {
+            bytes: a.clone(),
+            pose: Pose {
+                r0: (1.0, 0.0, 0.0, 0.0),
+                r1: (0.0, 1.0, 0.0, 0.0),
+                r2: (0.0, 0.0, 1.0, 0.0),
+            },
+        })
+    };
+    // Die Dienste laufen hier im Test-Faden: die Grenze gilt für sie. Keine Form passt.
+    plugin_document::publish(&mut ws);
+    let mut d = ws.plugins.document.services();
+    {
+        let _grenze = planora_feature::limit_step_text_sum_for_tests(1);
+        d.document_begin(FAELLE, "k", "K", false).unwrap();
+        let e = d
+            .bodies_insert(FAELLE, step(), props("A"), Vec::new())
+            .unwrap_err();
+        assert!(e.starts_with("invalid-recipe: "), "{e}");
+        // Andere Körper gehen weiter.
+        d.bodies_insert(FAELLE, wit_quader(5.0), props("Q"), Vec::new())
+            .unwrap();
+        d.document_rollback(FAELLE);
+    }
+    // Ohne Grenze angelegt; dann genau so groß wie die Tabelle: dieselbe Form passt noch (sie
+    // zählt nicht doppelt), im Schritt wie gegen die Tabelle.
+    d.document_begin(FAELLE, "k", "K", false).unwrap();
+    d.bodies_insert(FAELLE, step(), props("A"), Vec::new())
+        .unwrap();
+    d.document_commit(FAELLE).unwrap();
+    plugin_document::apply_commits(&mut ws);
+    let groesse: usize = ws
         .active_tab()
         .state
         .document
-        .plugin_body(FeatureId(id))
-        .unwrap()
-        .clone();
-    assert_eq!(&*b.params, b"neu");
+        .step_shape_table()
+        .iter()
+        .map(|s| s.text().len())
+        .sum();
+    let _grenze = planora_feature::limit_step_text_sum_for_tests(groesse);
+    plugin_document::publish(&mut ws);
+    d.document_begin(FAELLE, "k", "K", false).unwrap();
+    d.bodies_insert(FAELLE, step(), props("B"), Vec::new())
+        .unwrap();
+    d.bodies_insert(FAELLE, step(), props("C"), Vec::new())
+        .unwrap();
+    d.document_commit(FAELLE).unwrap();
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(koerper(&ws).len(), 3);
+    assert_eq!(ws.active_tab().state.document.step_shape_table().len(), 1);
+    // Eine Grenze unter der Tabelle lehnt jede neue STEP-Anleitung ab.
+    let _enger = planora_feature::limit_step_text_sum_for_tests(groesse - 1);
+    d.document_begin(FAELLE, "k", "K", false).unwrap();
+    let e = d
+        .bodies_insert(FAELLE, step(), props("D"), Vec::new())
+        .unwrap_err();
+    assert!(e.starts_with("invalid-recipe: "), "{e}");
+    d.document_rollback(FAELLE);
 }

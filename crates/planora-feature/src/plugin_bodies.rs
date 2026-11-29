@@ -500,6 +500,41 @@ fn recipe_refusal(e: RecipeError) -> FeatureError {
     }
 }
 
+/// Die STEP-Form einer Anleitung (`None` für andere Arten).
+pub fn recipe_shape(recipe: &NewRecipe) -> Option<Arc<StepShape>> {
+    match recipe {
+        NewRecipe::Step { shape, .. } => Some(Arc::clone(shape)),
+        _ => None,
+    }
+}
+
+/// Summengrenze der STEP-Texte ([`step_text_sum_limit`]): die Formen der Tabelle `known` und die
+/// neuen `new`; eine neue Form, die es schon gibt (gleicher Text und gleiche Genauigkeit), zählt
+/// nicht noch einmal. Dieselbe Prüfung wie beim Anlegen ([`Document::apply_plugin_bodies`]).
+pub fn check_step_total(
+    known: &[Arc<StepShape>],
+    new: &[Arc<StepShape>],
+) -> Result<(), RecipeError> {
+    let mut pending: Vec<&Arc<StepShape>> = Vec::new();
+    for shape in new {
+        let seen = known.iter().any(|s| same_shape(s, shape))
+            || pending.iter().any(|s| same_shape(s, shape));
+        if !seen {
+            pending.push(shape);
+        }
+    }
+    let total = step_text_sum(known.iter().chain(pending));
+    let limit = step_text_sum_limit();
+    if total > limit {
+        return Err(invalid(tr!(
+            "feature-step-total-size",
+            size = crate::expr::display_number(&step_text_megabytes(total)),
+            limit = crate::expr::display_number(&step_text_megabytes(limit))
+        )));
+    }
+    Ok(())
+}
+
 /// Dieselbe Form (Text und Genauigkeit)? Dann teilen sich die Körper eine Kennung der Tabelle.
 fn same_shape(a: &StepShape, b: &StepShape) -> bool {
     a.text() == b.text()
@@ -790,7 +825,7 @@ impl Document {
         // In diesem Schritt eingefügt: gehört `owner`, das Plug-in darf es im selben Schritt
         // ersetzen oder entfernen (es gibt noch keine Nutzer).
         let mut inserted: Vec<FeatureId> = Vec::new();
-        let mut pending: Vec<Arc<StepShape>> = Vec::new();
+        let mut new_shapes: Vec<Arc<StepShape>> = Vec::new();
         for op in ops {
             match op {
                 PluginBodyOp::Insert { id, name, body } => {
@@ -800,7 +835,7 @@ impl Document {
                     next = next.saturating_add(1);
                     inserted.push(*id);
                     self.check_new_body(name, body)?;
-                    self.note_pending_shape(&body.recipe, &mut pending);
+                    new_shapes.extend(recipe_shape(&body.recipe));
                 }
                 PluginBodyOp::Replace { id, name, body } => {
                     if removed.contains(id) {
@@ -810,7 +845,7 @@ impl Document {
                         self.owned_plugin_body(*id, owner)?;
                     }
                     self.check_new_body(name, body)?;
-                    self.note_pending_shape(&body.recipe, &mut pending);
+                    new_shapes.extend(recipe_shape(&body.recipe));
                 }
                 PluginBodyOp::Remove { id } => {
                     if removed.contains(id) {
@@ -821,47 +856,38 @@ impl Document {
                         continue;
                     }
                     self.owned_plugin_body(*id, owner)?;
-                    let users: Vec<String> = self
-                        .dependents(*id)
-                        .into_iter()
-                        .filter_map(|d| self.feature(d).map(|f| f.name.clone()))
-                        .collect();
-                    if !users.is_empty() {
-                        return Err(refuse_with(
-                            "in-use",
-                            tr!("feature-plugin-body-in-use", users = users.join(", ")),
-                        ));
+                    if let Some(e) = self.plugin_body_in_use(*id) {
+                        return Err(FeatureError::PluginBody(e));
                     }
                     removed.push(*id);
                 }
             }
         }
         // Nie mehr STEP-Text halten, als sich speichern lässt.
-        let total = step_text_sum(self.step_shapes.values().chain(pending.iter()));
-        let limit = step_text_sum_limit();
-        if total > limit {
-            return Err(refuse_with(
-                "invalid-recipe",
-                tr!(
-                    "feature-step-total-size",
-                    size = crate::expr::display_number(&step_text_megabytes(total)),
-                    limit = crate::expr::display_number(&step_text_megabytes(limit))
-                ),
-            ));
-        }
+        let known: Vec<Arc<StepShape>> = self.step_shapes.values().cloned().collect();
+        check_step_total(&known, &new_shapes).map_err(recipe_refusal)?;
         Ok(())
     }
 
-    /// Merkt eine STEP-Form, die noch in keiner Tabelle steht, für die Summengrenze.
-    fn note_pending_shape(&self, recipe: &NewRecipe, pending: &mut Vec<Arc<StepShape>>) {
-        let NewRecipe::Step { shape, .. } = recipe else {
-            return;
-        };
-        let known = self.step_shapes.values().any(|s| same_shape(s, shape))
-            || pending.iter().any(|s| same_shape(s, shape));
-        if !known {
-            pending.push(Arc::clone(shape));
-        }
+    /// `in-use: <Namen>`, wenn Features des Nutzers am Plug-in-Körper `id` hängen (dann lässt er
+    /// sich nicht entfernen); sonst `None`. Der Text ist der feste Fehler des Vertrags.
+    pub fn plugin_body_in_use(&self, id: FeatureId) -> Option<String> {
+        let users: Vec<String> = self
+            .dependents(id)
+            .into_iter()
+            .filter_map(|d| self.feature(d).map(|f| f.name.clone()))
+            .collect();
+        (!users.is_empty()).then(|| {
+            format!(
+                "in-use: {}",
+                tr!("feature-plugin-body-in-use", users = users.join(", "))
+            )
+        })
+    }
+
+    /// Die Formen der STEP-Tabelle (für [`check_step_total`] außerhalb des Dokuments).
+    pub fn step_shape_table(&self) -> Vec<Arc<StepShape>> {
+        self.step_shapes.values().cloned().collect()
     }
 
     /// Zweiter Teil von [`Document::apply_plugin_bodies`]: ändert das Dokument; liefert die

@@ -532,9 +532,12 @@ impl DocTab {
         if !bodies.is_empty() {
             if let Err(e) = doc.apply_plugin_bodies(plugin, owner_name, bodies) {
                 // Alles oder nichts: auch der Abschnitt geht auf den Stand vor dem Schritt.
+                // Scheitert auch das, bleibt der Grund der Körper die Meldung; der Zähler der
+                // offenen Änderung folgt dem Dokument, wie es jetzt ist.
                 if changed_section {
                     let back = self.history.current().clone();
-                    self.state.restore_document(back)?;
+                    let _ = self.state.restore_document(back);
+                    self.tracker.reset(self.state.document.edit_count());
                 }
                 return Err(e.to_string());
             }

@@ -70,9 +70,9 @@
 //! im Befehl `koerper` (die 100 Befehle sind voll): Fall = Ziel % 100, Körper-Kennung = Ziel /
 //! 100. 5 `koerper-einfuegen` (Quader 10 × 10 × 5 mit Löchern in einem Schritt, meldet
 //! „koerper <id>“), 6 `koerper-zwei` (zwei Quader in einem Schritt, meldet „koerper <a> <b>“),
-//! 7 `koerper-ersetzen` und 8 `koerper-entfernen` (`ersetzen` mit leerem `label-key`, Quader 8 mm
-//! dick), 9 `koerper-rollback` (`insert`, dann `rollback`), 10 `koerper-ungueltig` (Dicke 0),
-//! 11 `koerper-drehen-loch` (Drehung mit Löchern), 12 `koerper-step-zweimal` (zwei Körper aus
+//! 7 `koerper-ersetzen` und 8 `koerper-entfernen` (`ersetzen` mit leerem `label-key`, Quader
+//! „Deckel“ 8 mm dick), 9 `koerper-rollback` (`insert`, dann `rollback`), 10
+//! `koerper-ungueltig` (Dicke 0), 11 `koerper-drehen-loch` (Drehung mit Löchern), 12 `koerper-step-zweimal` (zwei Körper aus
 //! denselben STEP-Bytes, `quader.step`, meldet „koerper <a> <b>“), 13 `koerper-lang`
 //! (`begin-long` und `insert`, ohne `commit`, meldet „koerper <id>“; beenden mit `lang-ende`),
 //! 14 `koerper-eigene` (meldet „eigene <Kennungen>“).
@@ -663,7 +663,7 @@ fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
             bodies::replace(
                 ziel.unwrap_or(0),
                 &quader(8.0),
-                &eigenschaften_voll("Quader"),
+                &eigenschaften_voll("Deckel"),
                 b"neu",
             )?;
             document::commit()

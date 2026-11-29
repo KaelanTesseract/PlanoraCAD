@@ -3813,3 +3813,9 @@ Zurückgestellte Kleinigkeiten aus den Reviews:
 - Abschlussprüfung (Fixwelle): Der Datenordner eines entfernten Plug-ins wird im Hintergrund gelöscht, nach dem Ende eines noch ladenden Start-Fadens; ein erneuter Start desselben Plug-ins wartet auf das Löschen. Ein reproduzierbarer Test für das Wettrennen mit dem Start-Faden fehlt (der Test `remove_while_loading_leaves_no_data_folder` deckt nur den Ablauf ab).
 - **Katalog:** Das Hallo-Plug-in des Katalogs (0.2) muss vor dem nächsten Release auf 0.5 neu gebaut werden (Session „PlanoraCAD Plugin-Pläne“).
 - **Handtest steht aus:** Etappe 5 ist ohne Handtest in der Oberfläche geprüft (kein GUI-Lauf ohne Dennis' Go); die Ubuntu-Prüfung macht der Controller.
+
+## Plug-ins Etappe 6, Task 6: Körper im Schritt schreiben (2026-11-29, Zweig feature/plugins-etappe-6)
+
+- **Späte Fehler nach `commit = Ok`:** Die Dienste prüfen beim `insert`/`replace`/`remove` und noch einmal beim `commit` alles, was sie aus dem Stand des Tabs sehen (Kennungen ab `begin`, Ziel vorhanden und eigen, `in-use`, Summengrenze der STEP-Texte). Übrig bleiben Fälle, in denen sich der Tab zwischen `commit` und dem Anlegen des Schritts im selben Bild ändert: `plugin_block` greift erst beim Anlegen (z. B. ein Export beginnt) oder `restore_document` scheitert. Dann legt das Programm nichts an und zeigt den Grund in der Statuszeile; das Plug-in hat `commit = Ok` gesehen. Folgt im selben Aufruf ein zweiter Schritt, stimmen dessen vorgezogene Kennungen danach nicht; er scheitert beim Anlegen ebenso mit Meldung. Beheben ließe es sich nur mit einem synchronen Anlegen innerhalb von `commit` (der Dienst hält das Dokument nicht).
+- **`bodies.own` zeigt den Stand vor dem Aufruf:** Körper des offenen Schritts und eines `commit` im selben Aufruf fehlen bis zum nächsten Aufruf.
+- **test-faelle ist bei 100 Befehlen:** Die Körper-Fälle stehen im Befehl `koerper` (Ziel = Kennung · 100 + Fall); weitere Fälle ebenso über das Ziel.
