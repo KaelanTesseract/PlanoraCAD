@@ -179,7 +179,11 @@ fn failure_event_once_per_failure() {
     h.run_command("planora.test-faelle", "panik");
     let events = h.poll();
     assert_eq!(ausfaelle(&events), 1, "{events:?}");
-    let Some(HostEvent::Failed { plugin, reason }) = events
+    let Some(HostEvent::Failed {
+        plugin,
+        reason,
+        kind,
+    }) = events
         .iter()
         .find(|e| matches!(e, HostEvent::Failed { .. }))
     else {
@@ -187,6 +191,8 @@ fn failure_event_once_per_failure() {
     };
     assert_eq!(plugin, FAELLE);
     assert!(!reason.is_empty());
+    // Eine Panik ist ein Trap: Absturz.
+    assert_eq!(*kind, planora_plugin_host::FailKind::Crash);
     assert_eq!(ausfaelle(&h.poll()), 0);
     // Weitere Befehle an das ausgefallene Plug-in tun nichts.
     h.run_command("planora.test-faelle", "panik");
@@ -780,7 +786,7 @@ fn endless_work_in_on_result_is_stopped() {
     let reason = planora_i18n::tr!("plugin-too-much-work");
     assert_eq!(state(&h, FAELLE), EntryState::Failed(reason.clone()));
     assert!(events.iter().any(
-        |e| matches!(e, HostEvent::Failed { plugin, reason: r } if plugin == FAELLE && *r == reason)
+        |e| matches!(e, HostEvent::Failed { plugin, reason: r, kind: planora_plugin_host::FailKind::Timeout } if plugin == FAELLE && *r == reason)
     ));
     assert_eq!(failures(&h, FAELLE), 1);
     aufraeumen(&p);

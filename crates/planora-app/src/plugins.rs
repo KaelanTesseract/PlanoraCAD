@@ -33,6 +33,7 @@ use crate::plugin_catalog::Catalog;
 use crate::plugin_dialog;
 pub use crate::plugin_dialog::OpenPluginDialog;
 use crate::plugin_files::{FileRequest, FilesShared, FolderGrant};
+use crate::plugin_log::LogKind;
 use crate::plugin_prompts::{self, BannerAction, BannerLine, FolderAsk, UpdateChoice, UpdateView};
 pub use crate::plugin_prompts::{InstallChoice, InstallOffer};
 use crate::plugin_repo::{self, Fetched};
@@ -54,7 +55,8 @@ use planora_plugin_host::runtime::{
     DialogEvent, HttpResponse, Level, PickKind, Picked, RequestResult,
 };
 use planora_plugin_host::{
-    DocState, EntryState, FinishedJob, HostEvent, JobOutcome, PluginEntry, PluginHost, PluginState,
+    DocState, EntryState, FailKind, FinishedJob, HostEvent, JobOutcome, PluginEntry, PluginHost,
+    PluginState,
 };
 use planora_project::config::{Config, PluginConfig};
 use planora_update::Channel;
@@ -238,6 +240,10 @@ pub struct Plugins {
     dev_failures: Vec<(PathBuf, String)>,
     /// Dateiüberwachung der Entwicklungs-Plug-ins („Bei Änderung neu laden“).
     dev_watch: crate::plugin_watch::DevWatch,
+    /// Das Protokoll je Plug-in (Zustandsschlüssel; nur im Speicher, Task 14).
+    pub log: crate::plugin_log::PluginLog,
+    /// Die offenen Protokollfenster, je Plug-in eins ([`crate::plugin_log_window`]).
+    pub log_windows: Vec<crate::plugin_log_window::LogWindow>,
 }
 
 impl Default for Plugins {
@@ -357,6 +363,15 @@ fn aborted() -> String {
     )
 }
 
+/// Die Antwort auf eine Rechte-Nachfrage im Protokoll („erlaubt“, „nur diesmal“, „abgelehnt“).
+pub fn answer_text(a: Answer) -> String {
+    match a {
+        Answer::Allow => tr!("plugin-log-answer-allow"),
+        Answer::Once => tr!("plugin-log-answer-once"),
+        Answer::Deny => tr!("plugin-log-answer-deny"),
+    }
+}
+
 /// Der Anzeigename eines Plug-ins (aus dem Manifest des aktiven Fundorts, sonst die Kennung).
 pub fn entry_name(e: &PluginEntry) -> String {
     e.active
@@ -460,6 +475,8 @@ impl Plugins {
             jobs_moved: false,
             dev_failures: Vec::new(),
             dev_watch: crate::plugin_watch::DevWatch::new(),
+            log: crate::plugin_log::PluginLog::default(),
+            log_windows: Vec::new(),
         };
         let services = plugins.document.services();
         plugins.host.set_services(Box::new(services));
@@ -548,6 +565,10 @@ impl Plugins {
                 level,
                 text,
             } => {
+                // Fehlermeldungen des Plug-ins stehen auch in seinem Protokoll.
+                if level == Level::Error {
+                    self.log_push(&plugin, level, LogKind::Error, text.clone());
+                }
                 let name = self.plugin_name(&plugin);
                 let text = tr!("plugin-message", plugin = name, text = text);
                 // Angezeigt über `state.message` ([`show`]), dazu in den Verlauf.
@@ -586,14 +607,7 @@ impl Plugins {
                 plugin,
                 level,
                 text,
-            } => {
-                let line = format!("Plug-in {plugin}: {text}");
-                match level {
-                    Level::Info => diag::info(&line),
-                    Level::Warning => diag::warn(&line),
-                    Level::Error => diag::fehler(&line),
-                }
-            }
+            } => self.log_push(&plugin, level, LogKind::Plugin, text),
             HostEvent::OpenDialog { plugin, dialog } => {
                 match self
                     .dialogs
@@ -654,8 +668,21 @@ impl Plugins {
                 let job = Job::spawn(move |_| fetch(&url));
                 self.net_jobs.push((plugin, generation, request, job));
             }
-            HostEvent::Failed { plugin, reason } => {
-                diag::warn(&format!("Plug-in {plugin} failed: {reason}"));
+            HostEvent::Failed {
+                plugin,
+                reason,
+                kind,
+            } => {
+                let kind = match kind {
+                    FailKind::Timeout => LogKind::Timeout,
+                    FailKind::Crash => LogKind::Crash,
+                    FailKind::Error => LogKind::Error,
+                };
+                // Abstürze schreibt `log_push` in die Protokolldatei, die übrigen wie bisher hier.
+                if !kind.to_diag() {
+                    diag::warn(&format!("Plug-in {plugin} failed: {reason}"));
+                }
+                self.log_push(&plugin, Level::Error, kind, reason);
                 self.forget(&plugin);
                 let stopped = self
                     .entry(&plugin)
@@ -719,6 +746,31 @@ impl Plugins {
             // Die Antworten der alten Instanz auf `tooltip` gelten nicht mehr.
             self.document.canvas.forget_plugin_tooltips(plugin);
         }
+    }
+
+    /// Ein Eintrag im Protokoll des Plug-ins `id` (unter seinem Zustandsschlüssel); Einträge
+    /// des Plug-ins, Abstürze und Aufrufstapel gehen dazu in die Protokolldatei.
+    pub fn log_push(&mut self, id: &str, level: Level, kind: LogKind, text: String) {
+        if kind.to_diag() {
+            let line = match kind {
+                LogKind::Crash => format!("Plug-in {id} crashed: {text}"),
+                LogKind::Trace => format!("Plug-in {id} stack: {text}"),
+                _ => format!("Plug-in {id}: {text}"),
+            };
+            match level {
+                Level::Info => diag::info(&line),
+                Level::Warning => diag::warn(&line),
+                Level::Error => diag::fehler(&line),
+            }
+        }
+        let key = self.host.state_key(id);
+        self.log.push(&key, level, kind, text);
+    }
+
+    /// Protokolliert eine Rechte-Entscheidung (Recht und Antwort).
+    fn log_right(&mut self, id: &str, right: Right, answer: &str) {
+        let text = tr!("plugin-log-right", right = right.id(), answer = answer);
+        self.log_push(id, Level::Info, LogKind::Right, text);
     }
 
     /// Vergisst Nachfragen, Dialoge und Netz-Aufträge des Plug-ins `plugin` (seine Instanz ist
@@ -791,6 +843,7 @@ impl Plugins {
             return;
         }
         if let Some(p) = self.prompts.pop_front() {
+            self.log_right(&p.plugin, p.right, &answer_text(a));
             self.host.answer(&p.plugin, p.generation, p.request, a);
         }
     }
@@ -823,6 +876,7 @@ impl Plugins {
         }
         self.folder_ask = FolderAsk::default();
         if let Some(p) = self.prompts.pop_front() {
+            self.log_right(&p.plugin, p.right, &answer_text(a));
             self.host.answer(&p.plugin, p.generation, p.request, a);
         }
     }
@@ -833,6 +887,7 @@ impl Plugins {
         if right == Right::FsFolder {
             self.document.files.clear_folder(&self.host.state_key(id));
         }
+        self.log_right(id, right, &tr!("plugin-log-answer-revoke"));
         self.host.revoke(id, right);
     }
 
@@ -1956,6 +2011,7 @@ impl Plugins {
         }
         // Nach der Nachfrage: deren Esc (Ablehnen) bricht nicht zugleich einen Dialog ab.
         acted |= self.show_dialogs(ctx);
+        acted |= crate::plugin_log_window::show(ctx, self);
         let names: Vec<String> = self
             .banners
             .iter()

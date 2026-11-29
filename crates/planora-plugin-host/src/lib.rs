@@ -606,6 +606,28 @@ impl Default for PluginState {
     }
 }
 
+/// Art eines Ausfalls ([`HostEvent::Failed`]): das Protokoll je Plug-in trennt danach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailKind {
+    /// Frist überschritten (auch: zu viel Arbeit je Bild über mehrere Bilder).
+    Timeout,
+    /// Abgestürzt: WebAssembly-Trap oder zu viel Arbeitsspeicher.
+    Crash,
+    /// Sonst ein Fehler (nicht ladbar, Start-Thread, Engine).
+    Error,
+}
+
+impl FailKind {
+    /// Die Art zu einem Fehler der Laufzeit.
+    pub fn of(e: &PluginError) -> FailKind {
+        match e {
+            PluginError::Timeout => FailKind::Timeout,
+            PluginError::Trap(_) | PluginError::OutOfMemory => FailKind::Crash,
+            PluginError::Load(_) | PluginError::Plugin(_) => FailKind::Error,
+        }
+    }
+}
+
 /// Zustand eines Plug-ins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryState {
@@ -779,8 +801,12 @@ pub enum HostEvent {
     },
     /// Der Job ist zu Ende (auch hart beendet mit dem Plug-in): sein Balken verschwindet.
     JobEnded { plugin: String, id: u64 },
-    /// Das Plug-in ist ausgefallen (je Ausfall genau einmal).
-    Failed { plugin: String, reason: String },
+    /// Das Plug-in ist ausgefallen (je Ausfall genau einmal); `kind` sagt, wie.
+    Failed {
+        plugin: String,
+        reason: String,
+        kind: FailKind,
+    },
     /// Etwas Gespeichertes hat sich geändert: [`PluginHost::plugin_states`] neu speichern.
     Changed,
 }
@@ -2625,7 +2651,7 @@ impl PluginHost {
                 0
             };
             if slot.overloaded >= MAX_OVERLOADED_POLLS {
-                self.fail(i, tr!("plugin-too-much-work"));
+                self.fail(i, FailKind::Timeout, tr!("plugin-too-much-work"));
             }
         }
         std::mem::take(&mut self.outbox)
@@ -3538,6 +3564,7 @@ impl PluginHost {
                 self.outbox.push(HostEvent::Failed {
                     plugin: self.entries[i].id.clone(),
                     reason,
+                    kind: FailKind::Error,
                 });
                 return;
             }
@@ -3615,7 +3642,11 @@ impl PluginHost {
             });
         match spawned {
             Ok(h) => self.slots[i].starter = Some(h),
-            Err(e) => self.fail(i, tr!("plugin-start-thread-failed", error = e.to_string())),
+            Err(e) => self.fail(
+                i,
+                FailKind::Error,
+                tr!("plugin-start-thread-failed", error = e.to_string()),
+            ),
         }
     }
 
@@ -3671,7 +3702,7 @@ impl PluginHost {
             }
             Err(e) => {
                 self.drain(i);
-                self.fail(i, e.to_string());
+                self.fail(i, FailKind::of(&e), e.to_string());
             }
         }
     }
@@ -3787,7 +3818,7 @@ impl PluginHost {
         if let Err(e) = &result
             && !matches!(e, PluginError::Plugin(_))
         {
-            self.fail(i, e.to_string());
+            self.fail(i, FailKind::of(e), e.to_string());
         }
         result
     }
@@ -3862,7 +3893,7 @@ impl PluginHost {
     }
 
     /// Ein Ausfall: Instanz weg, Zähler hoch, genau ein [`HostEvent::Failed`].
-    fn fail(&mut self, i: usize, reason: String) {
+    fn fail(&mut self, i: usize, kind: FailKind, reason: String) {
         self.end_long_step(i);
         self.retract(i);
         self.end_jobs(i);
@@ -3888,6 +3919,7 @@ impl PluginHost {
         self.outbox.push(HostEvent::Failed {
             plugin: e.id.clone(),
             reason,
+            kind,
         });
     }
 }

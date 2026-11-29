@@ -142,6 +142,8 @@ enum Action {
     Remove(String),
     /// „Einstellungen …“ (öffnet den Einstellungsdialog des Plug-ins).
     Settings(String),
+    /// „Protokoll …“ (öffnet das Protokoll zum Zustandsschlüssel).
+    Log(String),
     Install,
     /// „Holen“ mit dem Text im Feld „Repo-Link“.
     Fetch,
@@ -520,6 +522,7 @@ impl AddinsWindow {
                 ws.prompt = Some(Prompt::RemovePlugin { id, name });
             }
             Action::Settings(id) => crate::plugin_settings::open(ws, &id),
+            Action::Log(key) => crate::plugin_log_window::open(&mut ws.plugins, &key),
             Action::Install => self.start_choosing(),
             Action::Fetch => {
                 let text = ws.plugins.link_text.clone();
@@ -934,9 +937,20 @@ fn show_details(
                     );
                 }
                 // Einstellungen des laufenden Plug-ins (Vertrag 0.4, `registration.settings`).
-                if plugins.host.has_settings(&e.id) && ui.button(settings_label()).clicked() {
-                    actions.push(Action::Settings(e.id.clone()));
-                }
+                ui.horizontal(|ui| {
+                    if plugins.host.has_settings(&e.id) && ui.button(settings_label()).clicked() {
+                        actions.push(Action::Settings(e.id.clone()));
+                    }
+                    // Das Protokoll gibt es immer, auch ohne Entwicklermodus; es gehört zur
+                    // laufenden Fassung (`dev/<id>` getrennt von `<id>`).
+                    if ui
+                        .button(crate::plugin_log_window::open_label())
+                        .on_hover_text(tr!("plugin-log-open-hint"))
+                        .clicked()
+                    {
+                        actions.push(Action::Log(e.state_key()));
+                    }
+                });
                 ui.label(tr!("plugin-settings-author", author = m.author.as_str()));
                 ui.label(tr!("plugin-settings-license", license = m.license.as_str()));
                 if !license_ok(&m.license) {

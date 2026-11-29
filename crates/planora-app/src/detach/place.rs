@@ -100,6 +100,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "plugin_dialog",
     // Einstellungsdialog eines Plug-ins (`plugin_settings`, Plug-ins Etappe 4)
     "plugin_settings",
+    // Protokoll je Plug-in (`plugin_log_window`, Plug-ins Etappe 7)
+    "plugin_log",
 ];
 
 /// Die abdockbaren Felder (alle Plätze außer den Dialogen).
