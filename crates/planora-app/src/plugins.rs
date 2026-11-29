@@ -500,7 +500,7 @@ impl Plugins {
             .is_some_and(|e| e.state == EntryState::Running)
     }
 
-    fn entry(&self, id: &str) -> Option<&PluginEntry> {
+    pub fn entry(&self, id: &str) -> Option<&PluginEntry> {
         self.host.entries().iter().find(|e| e.id == id)
     }
 

@@ -550,8 +550,8 @@ fn step_button(
                 match texture {
                     Some(t) => {
                         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                        let tint = egui::Color32::WHITE.gamma_multiply(ink.a() as f32 / 255.0);
-                        painter.image(t.id(), icon_rect, uv, tint);
+                        let tint = egui::Rgba::from_white_alpha(f32::from(ink.a()) / 255.0);
+                        painter.image(t.id(), icon_rect, uv, tint.into());
                     }
                     None => icons::paint_plugin_icon(painter, icon_rect, ink),
                 }

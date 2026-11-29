@@ -814,6 +814,38 @@ fn nutzername_gewinnt_bei_replace() {
 }
 
 #[test]
+fn nutzerbemerkung_gewinnt_bei_replace_und_vorgabe_gibt_die_farbe_frei() {
+    let mut d = Document::new();
+    let mut anfang = plugin_box(10.0, 10.0);
+    anfang.color = Some(0xFF00_00FF);
+    anfang.note = Some("vom Plug-in".into());
+    let id = insert(&mut d, "Quader", anfang);
+    // Der Nutzer schreibt eine Bemerkung: das Merkmal ist gesetzt, die übrigen nicht.
+    d.set_plugin_body_look(id, Some(0xFF00_00FF), None, Some("meine".into()))
+        .unwrap();
+    let u = d.plugin_body(id).unwrap().user_set;
+    assert!(u.note && !u.color && !u.folder);
+    let mut body = plugin_box(12.0, 12.0);
+    body.note = Some("neu vom Plug-in".into());
+    replace(&mut d, id, "X", body);
+    assert_eq!(d.plugin_body(id).unwrap().note.as_deref(), Some("meine"));
+    // Eine gewählte Farbe gilt als gesetzt; „Vorgabe“ (None) gibt sie wieder frei: das nächste
+    // `replace` bringt die Farbe des Plug-ins zurück.
+    d.set_plugin_body_look(id, Some(0x0000_FFFF), None, Some("meine".into()))
+        .unwrap();
+    assert!(d.plugin_body(id).unwrap().user_set.color);
+    d.set_plugin_body_look(id, None, None, Some("meine".into()))
+        .unwrap();
+    let b = d.plugin_body(id).unwrap();
+    assert_eq!(b.color, None);
+    assert!(!b.user_set.color, "Vorgabe löscht das Merkmal");
+    let mut body = plugin_box(12.0, 12.0);
+    body.color = Some(0x00FF_00FF);
+    replace(&mut d, id, "X", body);
+    assert_eq!(d.plugin_body(id).unwrap().color, Some(0x00FF_00FF));
+}
+
+#[test]
 fn fremder_besitzer_und_unbekannt() {
     let mut d = Document::new();
     let id = insert(&mut d, "Quader", plugin_box(10.0, 10.0));

@@ -737,16 +737,19 @@ fn plugin_look_fields(
     ) {
         edit = Some(LookEdit::Folder(f));
     }
-    if let Some(n) = text(
-        ui,
-        "plugin-look-note",
-        tr!("props-plugin-note"),
-        b.note.as_deref().unwrap_or_default(),
-        planora_feature::MAX_NOTE_CHARS,
-    ) {
+    // Ein Netz kommt nicht in die Stückliste: dort hat die Bemerkung keinen Platz.
+    if !matches!(b.recipe, planora_feature::PluginRecipe::Mesh { .. })
+        && let Some(n) = text(
+            ui,
+            "plugin-look-note",
+            tr!("props-plugin-note"),
+            b.note.as_deref().unwrap_or_default(),
+            planora_feature::MAX_NOTE_CHARS,
+        )
+    {
         edit = Some(LookEdit::Note(n));
     }
-    if b.user_set.color || b.user_set.folder {
+    if b.user_set.color || b.user_set.folder || b.user_set.note {
         ui.weak(tr!("props-plugin-user-set"));
     }
     edit

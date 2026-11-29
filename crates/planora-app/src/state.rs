@@ -2717,7 +2717,9 @@ impl AppState {
             .map(|b| {
                 let doc = &self.document;
                 let c = doc.plugin_body(doc.body_creator(b.source))?.color?;
-                let rgba = crate::plugin_look::rgba(c);
+                // Die Szene zeichnet Körper deckend: der Alphawert des Plug-ins gilt nicht.
+                let mut rgba = crate::plugin_look::rgba(c);
+                rgba[3] = 1.0;
                 Some(if dim { Palette::dim_color(rgba) } else { rgba })
             })
             .collect()

@@ -70,6 +70,7 @@ fn body(recipe: PluginRecipe) -> PluginBody {
             name: true,
             color: false,
             folder: true,
+            note: true,
         },
         params: Arc::from(&b"{\"a\":[1,2,3]}"[..]),
     }
@@ -269,7 +270,8 @@ fn plugin_koerper_rundreise() {
             UserSet {
                 name: true,
                 color: false,
-                folder: true
+                folder: true,
+                note: true
             }
         );
         assert_eq!(b.color, Some(0x11_22_33_ff));

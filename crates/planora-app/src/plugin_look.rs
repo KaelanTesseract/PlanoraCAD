@@ -84,10 +84,11 @@ pub fn refresh_owners(ws: &mut Workspace) {
             .entries()
             .iter()
             .any(|e| e.id == id && e.state == EntryState::Running);
-        let name = match ws.plugins.plugin_name(&id) {
-            n if n == id => None,
-            n => Some(n),
-        };
+        let name = ws
+            .plugins
+            .entry(&id)
+            .is_some()
+            .then(|| ws.plugins.plugin_name(&id));
         let icon = if running {
             ws.plugins.icons.get(&ws.plugins.host, &id, PLUGIN_ICON_KEY)
         } else {

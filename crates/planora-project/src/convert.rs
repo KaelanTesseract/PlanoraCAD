@@ -1813,6 +1813,7 @@ fn plugin_body_to(b: &PluginBody, forms: &BTreeMap<StepShapeId, u64>) -> Result<
             name: b.user_set.name,
             farbe: b.user_set.color,
             ordner: b.user_set.folder,
+            bemerkung: b.user_set.note,
         },
         params: base64::encode(&b.params),
     })
@@ -1981,6 +1982,7 @@ fn plugin_body_from(origin: &str, name: &str, d: &PluginKoerperDto) -> Result<Pl
             name: d.vom_nutzer.name,
             color: d.vom_nutzer.farbe,
             folder: d.vom_nutzer.ordner,
+            note: d.vom_nutzer.bemerkung,
         },
         params: Arc::from(params),
     })

@@ -1461,3 +1461,75 @@ fn art_und_symbol_folgen_der_bauanleitung() {
         s.plugin_owners
     );
 }
+
+#[test]
+fn nutzerbemerkung_gewinnt_bei_replace() {
+    let (mut ws, ctx) = arbeitsbereich("nutzerbemerkung");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = FeatureId(kennungen(&m, "koerper")[0]);
+    let b = |ws: &Workspace| {
+        ws.active_tab()
+            .state
+            .document
+            .plugin_body(id)
+            .unwrap()
+            .clone()
+    };
+    assert!(!b(&ws).user_set.note);
+    apply_look(
+        &mut ws.active_tab_mut().state,
+        id,
+        LookEdit::Note("Meine Bemerkung".into()),
+    )
+    .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert!(b(&ws).user_set.note, "Merkmal der Bemerkung gesetzt");
+    // Das Plug-in ersetzt den Körper mit der Bemerkung „neu“: die des Nutzers bleibt.
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen-ordner", id.0);
+    assert!(m.is_empty(), "{m:?}");
+    assert_eq!(b(&ws).note.as_deref(), Some("Meine Bemerkung"));
+    assert_eq!(
+        ws.active_tab().state.document.parts_cells()[0][4],
+        "Meine Bemerkung"
+    );
+}
+
+#[test]
+fn vorgabe_bringt_die_farbe_des_plugins_zurueck() {
+    let (mut ws, ctx) = arbeitsbereich("vorgabe");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = FeatureId(kennungen(&m, "koerper")[0]);
+    let b = |ws: &Workspace| {
+        ws.active_tab()
+            .state
+            .document
+            .plugin_body(id)
+            .unwrap()
+            .clone()
+    };
+    apply_look(
+        &mut ws.active_tab_mut().state,
+        id,
+        LookEdit::Color(Some(0x0000_ffff)),
+    )
+    .unwrap();
+    assert!(b(&ws).user_set.color);
+    // „Vorgabe“: keine Farbe, das Merkmal fällt, die Ansicht zeigt die Vorgabe der Palette.
+    apply_look(&mut ws.active_tab_mut().state, id, LookEdit::Color(None)).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert_eq!(b(&ws).color, None);
+    assert!(!b(&ws).user_set.color);
+    let i = koerper_index_von_ersteller(&ws, id);
+    let vorgabe = ws.active_tab().state.palette().face_base;
+    assert!(szene_farben(&ws)[i].iter().all(|c| *c == vorgabe));
+    // Das nächste `replace` bringt die Farbe des Plug-ins (grün) zurück.
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen-ordner", id.0);
+    assert!(m.is_empty(), "{m:?}");
+    assert_eq!(b(&ws).color, Some(0x00ff_00ff));
+    let i = koerper_index_von_ersteller(&ws, id);
+    assert!(
+        szene_farben(&ws)[i]
+            .iter()
+            .all(|c| *c == [0.0, 1.0, 0.0, 1.0])
+    );
+}

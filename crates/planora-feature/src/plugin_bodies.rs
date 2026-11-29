@@ -80,6 +80,7 @@ pub struct UserSet {
     pub name: bool,
     pub color: bool,
     pub folder: bool,
+    pub note: bool,
 }
 
 /// Was ein Plug-in-Körper im Dokument speichert (ohne Namen: der steht am Feature).
@@ -609,7 +610,9 @@ impl Document {
         let mut changed = false;
         if b.color != color {
             b.color = color;
-            b.user_set.color = true;
+            // „Vorgabe“ (`None`) heißt: wieder der Wert des Plug-ins, das nächste `replace` bringt
+            // dessen Farbe zurück; nur eine gewählte Farbe gilt als vom Nutzer gesetzt.
+            b.user_set.color = color.is_some();
             changed = true;
         }
         if b.folder != folder {
@@ -619,6 +622,7 @@ impl Document {
         }
         if b.note != note {
             b.note = note;
+            b.user_set.note = true;
             changed = true;
         }
         if changed {
@@ -934,7 +938,11 @@ impl Document {
                         } else {
                             body.folder
                         },
-                        note: body.note,
+                        note: if old.user_set.note {
+                            old.note
+                        } else {
+                            body.note
+                        },
                         user_set: old.user_set,
                         params: body.params,
                     }));

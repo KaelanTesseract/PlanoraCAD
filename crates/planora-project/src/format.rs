@@ -1773,11 +1773,13 @@ pub struct NutzerDto {
     pub farbe: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub ordner: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bemerkung: bool,
 }
 
 impl NutzerDto {
     fn is_empty(&self) -> bool {
-        !(self.name || self.farbe || self.ordner)
+        !(self.name || self.farbe || self.ordner || self.bemerkung)
     }
 }
 
