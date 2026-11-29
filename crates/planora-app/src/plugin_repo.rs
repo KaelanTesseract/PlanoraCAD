@@ -103,7 +103,9 @@ pub fn fetch_package(
 ) -> Result<Package, String> {
     let unusable = |e: String| tr!("plugin-link-package", error = e);
     if release.package.size > MAX_PACKAGE {
-        return Err(unusable(PackageError::TooLarge.to_string()));
+        return Err(unusable(planora_plugin_host::texts::coded(
+            &PackageError::TooLarge,
+        )));
     }
     let data = get(fetch, &release.package.url, MAX_PACKAGE, PACKAGE_TIMEOUT)?;
     if let Some(sum) = &release.sha256 {
@@ -114,7 +116,7 @@ pub fn fetch_package(
             return Err(tr!("plugin-link-checksum"));
         }
     }
-    let pkg = Package::read(&data).map_err(|e| unusable(e.to_string()))?;
+    let pkg = Package::read(&data).map_err(|e| unusable(planora_plugin_host::texts::coded(&e)))?;
     check_downloaded(&pkg, release, installed_id)?;
     Ok(pkg)
 }

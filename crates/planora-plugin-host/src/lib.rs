@@ -22,9 +22,6 @@ pub mod canvas;
 pub mod command_places;
 pub mod data;
 pub mod jobs;
-pub mod licenses;
-pub mod manifest;
-pub mod package;
 pub mod places;
 mod raw;
 pub mod rights;
@@ -34,7 +31,10 @@ pub mod settings;
 pub mod stuecke;
 pub mod texts;
 
+// Manifest, Paket und Lizenzliste liegen in der Paket-Crate (auch für `cargo-planora`); hier bleiben
+// die alten Pfade `planora_plugin_host::manifest::…` erhalten.
 pub use jobs::{FinishedJob, JobFiles, JobOutcome, JobStart};
+pub use planora_plugin_package::{licenses, manifest, package};
 pub use services::{DocState, HostServices};
 
 use canvas::{CanvasCall, CanvasMode, CanvasStats};

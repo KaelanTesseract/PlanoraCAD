@@ -1,0 +1,40 @@
+# Prüfung des SDK-Arbeitsbereichs: `cargo deny --manifest-path sdk/Cargo.toml check`.
+# Wie die deny.toml des Programms, aber ohne GPL in der Liste: die SDK-Crates für Plug-in-Autoren
+# sollen nur freizügige Abhängigkeiten haben. GPL-3.0-only gilt nur für die ausdrücklich genannten
+# eigenen Crates.
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unicode-3.0",
+    "0BSD",
+    "CC0-1.0",
+    "BSL-1.0",
+]
+confidence-threshold = 0.9
+exceptions = [
+    { name = "planora-plugin-package", allow = ["GPL-3.0-only"] },
+    # cargo-planora kommt mit Task 7 dazu.
+    { name = "cargo-planora", allow = ["GPL-3.0-only"] },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

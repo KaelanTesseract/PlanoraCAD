@@ -5,8 +5,27 @@
 
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
+use planora_plugin_package::Coded;
 use std::collections::BTreeMap;
 use unic_langid::LanguageIdentifier;
+
+/// Der Text zu einem Fehler der Paket-Crate in der Sprache des Programms: Die Kennung ist der
+/// Schlüssel mit dem Präfix `plugin-` (`manifest-bad-id` → `plugin-manifest-bad-id`), nur die
+/// `zip-read-*` haben keinen Präfix. Die Werte kommen als benannte Platzhalter dazu.
+pub fn coded(e: &dyn Coded) -> String {
+    let code = e.code();
+    let key = if code.starts_with("zip-read-") {
+        code.to_string()
+    } else {
+        format!("plugin-{code}")
+    };
+    let args = e.args();
+    let args: Vec<(&str, planora_i18n::Arg)> = args
+        .iter()
+        .map(|(name, value)| (*name, planora_i18n::Arg::from(value.as_str())))
+        .collect();
+    planora_i18n::t_args(&key, &args)
+}
 
 /// Die Texte aller Sprachen eines Plug-ins.
 pub struct PluginTexts {

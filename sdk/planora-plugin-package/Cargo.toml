@@ -1,0 +1,18 @@
+[package]
+name = "planora-plugin-package"
+description = "Manifest, Paketformat, ZIP-Leser und Lizenzliste der PlanoraCAD-Plug-ins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+miniz_oxide.workspace = true
+semver.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

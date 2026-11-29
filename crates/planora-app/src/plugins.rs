@@ -335,10 +335,12 @@ fn read_package_file(path: &Path) -> Result<Package, String> {
         .map_err(|e| failed(e.to_string()))?
         .len();
     if size > MAX_PACKAGE {
-        return Err(failed(PackageError::TooLarge.to_string()));
+        return Err(failed(planora_plugin_host::texts::coded(
+            &PackageError::TooLarge,
+        )));
     }
     let data = std::fs::read(path).map_err(|e| failed(e.to_string()))?;
-    Package::read(&data).map_err(|e| failed(e.to_string()))
+    Package::read(&data).map_err(|e| failed(planora_plugin_host::texts::coded(&e)))
 }
 
 /// Fehlertext, wenn ein Auftrag zum Repo-Link verloren ging.

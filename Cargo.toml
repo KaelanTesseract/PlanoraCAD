@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Eigene Arbeitsbereiche mit eigenem Cargo.lock: das SDK und die Beispiel-Plug-ins.
+exclude = ["sdk", "plugins"]
 
 [workspace.package]
 version = "0.0.2-dev.5"
@@ -28,6 +30,7 @@ planora-text = { path = "crates/planora-text" }
 planora-style = { path = "crates/planora-style" }
 planora-plugin-host = { path = "crates/planora-plugin-host" }
 planora-plugin-api = { path = "crates/planora-plugin-api" }
+planora-plugin-package = { path = "sdk/planora-plugin-package" }
 planora-material = { path = "crates/planora-material" }
 
 # externe Crates (Lizenzen am 2026-10-09 geprüft: alle MIT und/oder Apache-2.0, earcutr ISC, spade MIT OR Apache-2.0, Roboto-Schrift Apache-2.0)

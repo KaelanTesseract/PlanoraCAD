@@ -2,7 +2,7 @@
 //!
 //! Unbekannte Schlüssel werden bewusst nicht abgelehnt, damit neuere Pakete lesbar bleiben.
 
-use planora_i18n::tr;
+use crate::code::Coded;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -43,8 +43,8 @@ impl Right {
     }
 
     /// Setzt der Host das Recht ohne Programmdienste um? Nur `net`. `fs-folder`, `model-read` und
-    /// `model-write` sind erst mit [`HostServices`](crate::HostServices), die sie anbieten,
-    /// verfügbar ([`PluginHost::right_available`](crate::PluginHost::right_available)).
+    /// `model-write` sind erst mit Programmdiensten (`HostServices` des Hosts), die sie anbieten,
+    /// verfügbar (`PluginHost::right_available`).
     /// Ein nicht verfügbares Recht lehnt der Host ohne Nachfrage ab, der Installationsdialog zeigt
     /// es als „noch nicht verfügbar“.
     pub fn available(self) -> bool {
@@ -52,7 +52,7 @@ impl Right {
     }
 }
 
-/// Warum ein Manifest nicht gelesen wurde (Meldungen in der Sprache des Programms).
+/// Warum ein Manifest nicht gelesen wurde. Die Kennung und die Werte stehen in [`Coded`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
     Toml(String),
@@ -67,25 +67,42 @@ pub enum ManifestError {
     Empty(&'static str),
 }
 
+impl Coded for ManifestError {
+    fn code(&self) -> &'static str {
+        match self {
+            ManifestError::Toml(_) => "manifest-toml",
+            ManifestError::BadId(_) => "manifest-bad-id",
+            ManifestError::BadVersion(_) => "manifest-bad-version",
+            ManifestError::UnknownRight(_) => "manifest-unknown-right",
+            ManifestError::NetWithoutHosts => "manifest-net-without-hosts",
+            ManifestError::HostsWithoutNet => "manifest-hosts-without-net",
+            ManifestError::BadHost(_) => "manifest-bad-host",
+            ManifestError::BadMemory(_) => "manifest-bad-memory",
+            ManifestError::BadData(_) => "manifest-bad-data",
+            ManifestError::Empty(_) => "manifest-empty",
+        }
+    }
+
+    fn args(&self) -> Vec<(&'static str, String)> {
+        match self {
+            ManifestError::Toml(e) => vec![("error", e.clone())],
+            ManifestError::BadId(id) => vec![("id", id.clone())],
+            ManifestError::BadVersion(v) => vec![("version", v.clone())],
+            ManifestError::UnknownRight(r) => vec![("right", r.clone())],
+            ManifestError::NetWithoutHosts | ManifestError::HostsWithoutNet => Vec::new(),
+            ManifestError::BadHost(h) => vec![("host", h.clone())],
+            ManifestError::BadMemory(m) | ManifestError::BadData(m) => {
+                vec![("value", m.to_string())]
+            }
+            ManifestError::Empty(field) => vec![("field", (*field).to_string())],
+        }
+    }
+}
+
+/// Nur fürs Protokoll (Kennung und Werte); Nutzer sehen den übersetzten Text.
 impl std::fmt::Display for ManifestError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let text = match self {
-            ManifestError::Toml(e) => tr!("plugin-manifest-toml", error = e),
-            ManifestError::BadId(id) => tr!("plugin-manifest-bad-id", id = id),
-            ManifestError::BadVersion(v) => tr!("plugin-manifest-bad-version", version = v),
-            ManifestError::UnknownRight(r) => tr!("plugin-manifest-unknown-right", right = r),
-            ManifestError::NetWithoutHosts => tr!("plugin-manifest-net-without-hosts"),
-            ManifestError::HostsWithoutNet => tr!("plugin-manifest-hosts-without-net"),
-            ManifestError::BadHost(h) => tr!("plugin-manifest-bad-host", host = h),
-            ManifestError::BadMemory(m) => {
-                tr!("plugin-manifest-bad-memory", value = m.to_string())
-            }
-            ManifestError::BadData(m) => {
-                tr!("plugin-manifest-bad-data", value = m.to_string())
-            }
-            ManifestError::Empty(field) => tr!("plugin-manifest-empty", field = *field),
-        };
-        f.write_str(&text)
+        crate::code::log_form(self, f)
     }
 }
 

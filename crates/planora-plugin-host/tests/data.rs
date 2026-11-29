@@ -183,7 +183,10 @@ fn data_mb_in_manifest() {
     );
     for bad in [0, 16385] {
         let e = Manifest::parse(&format!("{M}data-mb = {bad}\n")).unwrap_err();
-        assert!(e.to_string().contains("data-mb"), "{e}");
+        assert!(
+            planora_plugin_host::texts::coded(&e).contains("data-mb"),
+            "{e}"
+        );
     }
 }
 

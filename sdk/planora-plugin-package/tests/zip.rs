@@ -1,9 +1,8 @@
-//! ZIP-Leser (Plug-ins Etappe 1, Task 1): gespeicherte und deflate-Einträge, Schutz vor
+//! ZIP-Leser (Plug-ins Etappe 1, Task 1; seit Etappe 7 in der Paket-Crate): gespeicherte und deflate-Einträge, Schutz vor
 //! präparierten Dateien.
 
-use planora_exchange::ZipWriter;
-use planora_exchange::crc32;
-use planora_exchange::zip_read::{ZipRead, ZipReadError, ZipReadLimits};
+use planora_plugin_package::zip::crc32;
+use planora_plugin_package::{ZipRead, ZipReadError, ZipReadLimits, write_zip};
 
 fn limits() -> ZipReadLimits {
     ZipReadLimits {
@@ -85,12 +84,8 @@ fn zip_file(items: &[ZipItem]) -> Vec<u8> {
 }
 
 #[test]
-fn stored_entries_from_zip_writer_roundtrip() {
-    let mut w = ZipWriter::new(Vec::new());
-    w.add_entry("a.txt", &|o| o.write_all(b"Hallo")).unwrap();
-    w.add_entry("ordner/b.bin", &|o| o.write_all(&[1, 2, 3]))
-        .unwrap();
-    let data = w.finish().unwrap();
+fn entries_from_write_zip_roundtrip() {
+    let data = write_zip(&[("a.txt", b"Hallo"), ("ordner/b.bin", &[1, 2, 3])]);
     let mut z = ZipRead::open(&data, &limits()).unwrap();
     assert_eq!(z.len(), 2);
     assert_eq!(z.name(0), "a.txt");

@@ -1,6 +1,6 @@
 //! Kleiner ZIP-Leser für Pakete und Downloads: liest das Inhaltsverzeichnis am Ende der Datei
 //! und entpackt gewählte Einträge (gespeichert oder deflate, über `miniz_oxide`). Kein ZIP64,
-//! keine Verschlüsselung. Vorhaben 2 stellt `planora-eda-lib` auf diesen Leser um.
+//! keine Verschlüsselung.
 //!
 //! Schutz vor präparierten Dateien: höchstens [`ZipReadLimits::max_entries`] Einträge, jeder
 //! Eintrag höchstens [`ZipReadLimits::max_entry`] Bytes, alle zusammen höchstens
@@ -8,8 +8,7 @@
 //! entpackt (eine Dekompressionsbombe, die mehr liefert, als sie angibt, bricht ab) und über
 //! seine CRC32 geprüft. Namen mit `..`, absolute Pfade und Laufwerksbuchstaben werden abgelehnt.
 
-use crate::zip::crc32;
-use planora_i18n::tr;
+use crate::code::Coded;
 use std::fmt;
 
 /// Grenzen beim Lesen.
@@ -23,7 +22,7 @@ pub struct ZipReadLimits {
     pub max_total: u64,
 }
 
-/// Warum eine ZIP-Datei nicht gelesen wurde (Meldungen in der Sprache des Programms).
+/// Warum eine ZIP-Datei nicht gelesen wurde (feste Kennung und Werte, siehe [`Coded`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ZipReadError {
     BadZip,
@@ -35,24 +34,38 @@ pub enum ZipReadError {
     Method { name: String, method: u16 },
 }
 
+impl Coded for ZipReadError {
+    fn code(&self) -> &'static str {
+        match self {
+            ZipReadError::BadZip => "zip-read-bad",
+            ZipReadError::Zip64 => "zip-read-zip64",
+            ZipReadError::TooManyEntries { .. } => "zip-read-too-many",
+            ZipReadError::TooLarge { .. } => "zip-read-too-large",
+            ZipReadError::UnsafePath(_) => "zip-read-unsafe-path",
+            ZipReadError::Encrypted(_) => "zip-read-encrypted",
+            ZipReadError::Method { .. } => "zip-read-method",
+        }
+    }
+
+    fn args(&self) -> Vec<(&'static str, String)> {
+        match self {
+            ZipReadError::BadZip | ZipReadError::Zip64 => Vec::new(),
+            ZipReadError::TooManyEntries { max } => vec![("max", max.to_string())],
+            ZipReadError::TooLarge { max_mib } => vec![("max_mib", max_mib.to_string())],
+            ZipReadError::UnsafePath(name) | ZipReadError::Encrypted(name) => {
+                vec![("name", name.clone())]
+            }
+            ZipReadError::Method { name, method } => {
+                vec![("name", name.clone()), ("method", method.to_string())]
+            }
+        }
+    }
+}
+
+/// Nur fürs Protokoll (Kennung und Werte); Nutzer sehen den übersetzten Text.
 impl fmt::Display for ZipReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let text = match self {
-            ZipReadError::BadZip => tr!("zip-read-bad"),
-            ZipReadError::Zip64 => tr!("zip-read-zip64"),
-            ZipReadError::TooManyEntries { max } => {
-                tr!("zip-read-too-many", max = max.to_string())
-            }
-            ZipReadError::TooLarge { max_mib } => {
-                tr!("zip-read-too-large", max_mib = max_mib.to_string())
-            }
-            ZipReadError::UnsafePath(name) => tr!("zip-read-unsafe-path", name = name),
-            ZipReadError::Encrypted(name) => tr!("zip-read-encrypted", name = name),
-            ZipReadError::Method { name, method } => {
-                tr!("zip-read-method", name = name, method = method.to_string())
-            }
-        };
-        f.write_str(&text)
+        crate::code::log_form(self, f)
     }
 }
 
@@ -275,6 +288,105 @@ impl<'a> ZipRead<'a> {
         self.unpacked += out.len() as u64;
         Ok(out)
     }
+}
+
+/// Erzeugerpolynom der CRC-32 nach IEEE 802.3 (wie ZIP), bitweise gespiegelt.
+const CRC_POLY: u32 = 0xEDB8_8320;
+const CRC_TABLE: [u32; 256] = crc_table();
+
+const fn crc_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 {
+                CRC_POLY ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+            k += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+}
+
+/// CRC-32 eines Bytefelds (wie in ZIP).
+pub fn crc32(bytes: &[u8]) -> u32 {
+    let mut c = u32::MAX;
+    for &b in bytes {
+        c = CRC_TABLE[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8);
+    }
+    !c
+}
+
+/// 1.1.1980 im DOS-Format (Jahr 0 ab 1980, Monat 1, Tag 1).
+const DOS_DATE: u16 = (1 << 5) | 1;
+
+/// Packt Einträge zu einer ZIP-Datei: deflate über `miniz_oxide`, feste Zeit 1.1.1980 00:00, die
+/// Einträge in der übergebenen Reihenfolge, ohne ZIP64. Gleiche Eingabe gibt gleiche Bytes. Das
+/// ist der Schreiber für `cargo planora pack` und für Tests.
+///
+/// # Panics
+/// Bei mehr als 65535 Einträgen, Namen über 65535 Bytes oder Paketen über 4 GiB (das ZIP-Format
+/// ohne ZIP64 kann sie nicht fassen).
+pub fn write_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    assert!(entries.len() <= usize::from(u16::MAX), "zu viele Einträge");
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let name_len = u16::try_from(name.len()).expect("Name zu lang");
+        let packed = miniz_oxide::deflate::compress_to_vec(data, 6);
+        let crc = crc32(data);
+        let offset = u32::try_from(out.len()).expect("Paket zu groß");
+        let size = u32::try_from(data.len()).expect("Eintrag zu groß");
+        let packed_len = u32::try_from(packed.len()).expect("Eintrag zu groß");
+        let head = |signature: u32, is_central: bool| {
+            let mut h = Vec::new();
+            h.extend_from_slice(&signature.to_le_bytes());
+            if is_central {
+                h.extend_from_slice(&20u16.to_le_bytes()); // erzeugt mit Version
+            }
+            h.extend_from_slice(&20u16.to_le_bytes()); // nötige Version
+            h.extend_from_slice(&0u16.to_le_bytes()); // Flags
+            h.extend_from_slice(&8u16.to_le_bytes()); // Methode deflate
+            h.extend_from_slice(&0u16.to_le_bytes()); // Zeit 00:00
+            h.extend_from_slice(&DOS_DATE.to_le_bytes());
+            h.extend_from_slice(&crc.to_le_bytes());
+            h.extend_from_slice(&packed_len.to_le_bytes());
+            h.extend_from_slice(&size.to_le_bytes());
+            h.extend_from_slice(&name_len.to_le_bytes());
+            h.extend_from_slice(&0u16.to_le_bytes()); // Zusatzfeld
+            if is_central {
+                h.extend_from_slice(&[0u8; 6]); // Kommentar, Datei-Nr., innere Attribute
+                h.extend_from_slice(&0u32.to_le_bytes()); // äußere Attribute
+                h.extend_from_slice(&offset.to_le_bytes());
+            }
+            h.extend_from_slice(name.as_bytes());
+            h
+        };
+        out.extend(head(LOCAL_SIG, false));
+        out.extend(&packed);
+        central.extend(head(CENTRAL_SIG, true));
+    }
+    let dir_at = u32::try_from(out.len()).expect("Paket zu groß");
+    let count = entries.len() as u16;
+    out.extend(&central);
+    out.extend_from_slice(&EOCD_SIG.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]); // Datenträgernummern
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(central.len())
+            .expect("Paket zu groß")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(&dir_at.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // Kommentar
+    out
 }
 
 #[cfg(test)]

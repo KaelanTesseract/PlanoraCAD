@@ -3487,6 +3487,7 @@ dependencies = [
  "planora-exchange",
  "planora-i18n",
  "planora-plugin-api",
+ "planora-plugin-package",
  "semver",
  "serde",
  "serde_json",
@@ -3497,6 +3498,16 @@ dependencies = [
  "unic-langid",
  "wasmtime",
  "wasmtime-wasi",
+]
+
+[[package]]
+name = "planora-plugin-package"
+version = "0.6.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "semver",
+ "serde",
+ "toml",
 ]
 
 [[package]]

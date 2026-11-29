@@ -152,7 +152,7 @@ fn placeholder(dir_name: &str) -> Manifest {
 /// Ist `api` keine unterstützte Fassung des Vertrags, die Meldung für Verwaltung und Installation
 /// (Schlüssel `plugin-api-incompatible`); sonst `None`. Die einzige Stelle für diesen Text.
 pub fn api_incompatible(api: &str) -> Option<String> {
-    if planora_plugin_api::SUPPORTED_APIS.contains(&api) {
+    if planora_plugin_package::api_supported(api) {
         return None;
     }
     Some(tr!(
@@ -187,7 +187,7 @@ fn examine(dir: &Path, origin: Origin) -> Found {
     };
     let manifest = match Manifest::parse(&text) {
         Ok(m) => m,
-        Err(e) => return broken(e.to_string()),
+        Err(e) => return broken(crate::texts::coded(&e)),
     };
     let problem = if let Some(text) = api_incompatible(&manifest.api) {
         Some(text)

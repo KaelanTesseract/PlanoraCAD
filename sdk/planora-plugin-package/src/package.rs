@@ -2,9 +2,9 @@
 //! `icons/<name>`, `signature`. Gelesen wird mit den Grenzen des ZIP-Lesers; unbekannte Einträge
 //! werden übergangen.
 
+use crate::code::Coded;
 use crate::manifest::{Manifest, ManifestError};
-use planora_exchange::zip_read::{ZipRead, ZipReadError, ZipReadLimits};
-use planora_i18n::tr;
+use crate::zip::{ZipRead, ZipReadError, ZipReadLimits};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
@@ -29,20 +29,60 @@ pub enum Signature {
     Present,
 }
 
-/// Warum ein Paket nicht gelesen wurde (Meldungen in der Sprache des Programms).
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// Warum ein Paket nicht gelesen wurde. `Manifest` und `Zip` reichen Kennung und Werte des
+/// inneren Fehlers durch.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageError {
-    #[error("{}", tr!("plugin-package-too-large", max_mib = (MAX_PACKAGE >> 20).to_string()))]
     TooLarge,
-    #[error("{}", tr!("plugin-package-zip", error = .0.to_string()))]
-    Zip(#[from] ZipReadError),
-    #[error("{}", tr!("plugin-package-missing", file = .0))]
+    Zip(ZipReadError),
     Missing(String),
-    #[error("{0}")]
-    Manifest(#[from] ManifestError),
-    #[error("{}", tr!("plugin-package-not-utf8", file = .0))]
+    Manifest(ManifestError),
     NotUtf8(String),
 }
+
+impl From<ZipReadError> for PackageError {
+    fn from(e: ZipReadError) -> Self {
+        PackageError::Zip(e)
+    }
+}
+
+impl From<ManifestError> for PackageError {
+    fn from(e: ManifestError) -> Self {
+        PackageError::Manifest(e)
+    }
+}
+
+impl Coded for PackageError {
+    fn code(&self) -> &'static str {
+        match self {
+            PackageError::TooLarge => "package-too-large",
+            PackageError::Zip(e) => e.code(),
+            PackageError::Missing(_) => "package-missing",
+            PackageError::Manifest(e) => e.code(),
+            PackageError::NotUtf8(_) => "package-not-utf8",
+        }
+    }
+
+    fn args(&self) -> Vec<(&'static str, String)> {
+        match self {
+            PackageError::TooLarge => vec![("max_mib", (MAX_PACKAGE >> 20).to_string())],
+            PackageError::Zip(e) => e.args(),
+            PackageError::Missing(file) | PackageError::NotUtf8(file) => {
+                vec![("file", file.clone())]
+            }
+            PackageError::Manifest(e) => e.args(),
+        }
+    }
+}
+
+/// Nur fürs Protokoll (Kennung und Werte); Nutzer sehen den übersetzten Text.
+impl std::fmt::Display for PackageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        crate::code::log_form(self, f)
+    }
+}
+
+impl std::error::Error for PackageError {}
 
 /// Der Inhalt eines gelesenen Pakets.
 #[derive(Clone, Debug)]

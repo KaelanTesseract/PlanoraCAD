@@ -1,0 +1,21 @@
+# Das SDK für Plug-ins und die Entwicklerwerkzeuge. Eigener Arbeitsbereich: gehört nicht zum
+# Programm (die Wurzel schließt `sdk/` aus) und hat ein eigenes Cargo.lock und eine eigene deny.toml.
+[workspace]
+resolver = "3"
+members = ["planora-plugin-package"]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Dennis Guse"]
+publish = false
+
+[workspace.dependencies]
+miniz_oxide = "=0.9.1"
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1.1"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

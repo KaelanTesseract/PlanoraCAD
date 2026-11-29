@@ -1,6 +1,12 @@
 //! Lizenzen von Plug-ins: welche SPDX-Ausdrücke zu PlanoraCAD (GPL-3.0) passen. Die Liste ist
-//! genau die `allow`-Liste aus `deny.toml` (ein Test hält beide gleich); der Installationsdialog
+//! genau die `allow`-Liste aus `deny.toml` (ein Test im Host hält beide gleich); der Installationsdialog
 //! zeigt bei einer anderen Lizenz nur einen Hinweis, er verbietet nichts.
+
+/// Kennung, wenn `licenses.toml` eines Pakets nicht gelesen werden kann (Wert: `error`). Der Text
+/// dazu kommt mit der Lizenzliste des Pakets.
+pub const CODE_LICENSES_BAD: &str = "licenses-bad";
+/// Kennung, wenn `licenses.toml` zu groß ist (Wert: `max_mib`).
+pub const CODE_LICENSES_TOO_LARGE: &str = "licenses-too-large";
 
 /// Die GPL-verträglichen Lizenzen (wie `[licenses] allow` in `deny.toml`).
 pub const GPL_COMPATIBLE: &[&str] = &[
@@ -88,20 +94,6 @@ fn compatible(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn license_list_matches_deny_toml() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deny.toml");
-        let text = std::fs::read_to_string(path).unwrap();
-        let table: toml::Table = toml::from_str(&text).unwrap();
-        let allow: Vec<&str> = table["licenses"]["allow"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap())
-            .collect();
-        assert_eq!(allow, GPL_COMPATIBLE);
-    }
 
     #[test]
     fn license_expressions() {

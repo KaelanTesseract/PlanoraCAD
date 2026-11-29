@@ -1547,7 +1547,7 @@ impl Engine {
     /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür): nur
     /// [`planora_plugin_api::SUPPORTED_APIS`] (0.6) lädt.
     pub(crate) fn check_api(manifest: &Manifest) -> Result<(), PluginError> {
-        if planora_plugin_api::SUPPORTED_APIS.contains(&manifest.api.as_str()) {
+        if planora_plugin_package::api_supported(&manifest.api) {
             return Ok(());
         }
         Err(PluginError::Load(tr!(
