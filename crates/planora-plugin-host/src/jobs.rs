@@ -45,12 +45,8 @@ pub const MAX_QUEUED: usize = 16;
 pub const MAX_JOB_INPUT: usize = 256 << 20;
 /// So lange darf ein abgebrochener Job noch selbst enden, dann endet er hart.
 pub const CANCEL_GRACE: Duration = Duration::from_secs(2);
-/// Feste Kennung: Der Aufruf ist in einer Job-Instanz nicht erlaubt.
-pub const NOT_IN_JOB: &str = "not-in-job";
-/// Feste Kennung: Es laufen und warten schon [`MAX_RUNNING`] + [`MAX_QUEUED`] Jobs.
-pub const TOO_MANY_JOBS: &str = "too-many-jobs";
-/// Feste Kennung: `watch` ungleich `none`, aber kein Dokument offen.
-pub const NO_DOCUMENT: &str = "no-document";
+// Die festen Kennungen stehen in `codes`; hier bleibt der alte Pfad.
+pub use crate::codes::{NO_DOCUMENT, NOT_IN_JOB, TOO_MANY_JOBS};
 /// So lange wartet das Ende des Plug-ins höchstens auf die Fäden seiner Jobs (sie enden nach dem
 /// harten Abbruch binnen weniger Takte; wer in einem langen Programmdienst steckt, endet allein).
 const KILL_WAIT: Duration = Duration::from_secs(1);

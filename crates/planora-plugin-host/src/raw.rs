@@ -743,7 +743,7 @@ const MESH_INDEX_BYTES: usize = 4;
 /// „Die Bauanleitung taugt nicht“ mit Begründung (feste Kennung `invalid-recipe`, wie das
 /// Programm).
 fn invalid_recipe(m: String) -> String {
-    format!("invalid-recipe: {m}")
+    crate::codes::with_text(crate::codes::INVALID_RECIPE, &m)
 }
 
 /// Ein Text der Eigenschaften ist zu lang (derselbe Text wie beim Programm).

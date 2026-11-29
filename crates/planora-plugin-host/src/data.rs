@@ -24,8 +24,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Feste Kennung: Schreiben über die Grenze `data-mb`.
-pub const DATA_FULL: &str = "data-full";
+// Die feste Kennung steht in `codes`; hier bleibt der alte Pfad.
+pub use crate::codes::DATA_FULL;
 /// Name des Bereichs für dauerhafte Daten.
 const DATA_DIR: &str = "data";
 /// Name des Bereichs für den Zwischenspeicher.

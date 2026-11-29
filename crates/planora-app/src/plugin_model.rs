@@ -33,6 +33,7 @@
 //! meldet kein `on-model` (die Plug-ins bekommen `on-document(switched)`).
 
 use crate::workspace::Workspace;
+use planora_feature::plugin_codes::UNKNOWN_BODY;
 use planora_feature::{BodyExtent, Document, FeatureId, FeatureKind, extent_of};
 use planora_i18n::tr;
 use planora_kernel::boolean::{BoolOp, BooleanError};
@@ -222,9 +223,6 @@ fn hulls_apart(a: &BodyExtent, b: &BodyExtent) -> bool {
 
 /// Relative Zielgenauigkeit des Volumens einer Überschneidung.
 const INTERFERENCE_TOL: f64 = 1e-6;
-
-/// Fehler: unbekannte Körper-Kennung.
-const UNKNOWN_BODY: &str = "unknown-body";
 
 /// Die Skizzen des aktiven Tabs für die Dienste, dazu der zuletzt gemeldete Stand.
 pub(crate) struct ModelCache {
@@ -672,7 +670,7 @@ fn measure_error(e: MeasureError) -> String {
 
 /// Fehler mit fester Kennung `unsupported: <Text>` (wie bei `bodies`).
 fn unsupported(text: String) -> String {
-    format!("unsupported: {text}")
+    planora_plugin_host::codes::with_text(planora_feature::plugin_codes::UNSUPPORTED, &text)
 }
 
 /// Eine Überschneidungsrechnung ([`solids_overlap`]; für Prüfungen austauschbar).

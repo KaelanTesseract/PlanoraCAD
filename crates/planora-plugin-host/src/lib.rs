@@ -19,6 +19,7 @@
 
 mod bindings;
 pub mod canvas;
+pub mod codes;
 pub mod command_places;
 pub mod data;
 pub mod jobs;
@@ -33,8 +34,11 @@ pub mod texts;
 
 // Manifest, Paket und Lizenzliste liegen in der Paket-Crate (auch für `cargo-planora`); hier bleiben
 // die alten Pfade `planora_plugin_host::manifest::…` erhalten.
+// Die festen Kennungen stehen in `codes`; hier bleiben die alten Pfade.
+pub use codes::{NO_TRANSACTION, PARAMS_TOO_LARGE, STEP_TOO_LARGE, TRANSACTION_OPEN, with_text};
 pub use jobs::{FinishedJob, JobFiles, JobOutcome, JobStart};
 pub use planora_plugin_package::{licenses, manifest, package};
+pub use raw::MAX_DIALOG_BYTES;
 pub use services::{DocState, HostServices};
 
 use canvas::{CanvasCall, CanvasMode, CanvasStats};
@@ -79,18 +83,8 @@ pub(crate) const MAX_DIALOG_STRING: usize = 1 << 10;
 pub(crate) const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
 pub(crate) const MAX_COMMAND_STRING: usize = 256;
-/// Fehlertext von `document.begin`/`begin-long`, wenn schon ein Schritt offen ist (feste Kennung).
-pub const TRANSACTION_OPEN: &str = "transaction-open";
-/// Fehlertext von `bodies.insert`/`replace`/`remove` ohne offenen Schritt (feste Kennung).
-pub const NO_TRANSACTION: &str = "no-transaction";
-/// Fehlertext von `bodies.insert`/`replace`, wenn `params` größer als [`MAX_BODY_PARAMS`] ist
-/// (feste Kennung).
-pub const PARAMS_TOO_LARGE: &str = "params-too-large";
 /// Größte Länge von `params` eines Plug-in-Körpers (1 MiB; das Programm liest sie nie).
 pub const MAX_BODY_PARAMS: usize = 1 << 20;
-/// Fehlertext von `bodies.insert`/`replace`, wenn der offene Schritt sein Byte-Budget
-/// [`MAX_STEP_BODY_BYTES`] überschritte (feste Kennung).
-pub const STEP_TOO_LARGE: &str = "step-too-large";
 /// Byte-Budget eines offenen Schritts für Körperdaten (256 MiB; wie
 /// `plugin_bodies::MAX_STEP_BODY_BYTES` des Programms): Summe aus `params`, Netz (12 Bytes je
 /// Punkt, 4 je Index), Profilpunkten (8 Bytes je Koordinate) und STEP-Text aller `insert` und

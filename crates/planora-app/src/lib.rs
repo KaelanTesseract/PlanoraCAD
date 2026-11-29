@@ -70,6 +70,7 @@ pub mod plane_grip;
 pub mod plugin_bodies;
 pub mod plugin_canvas;
 pub mod plugin_catalog;
+pub mod plugin_contract;
 pub mod plugin_dialog;
 pub mod plugin_document;
 pub mod plugin_files;

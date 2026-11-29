@@ -23,6 +23,7 @@ mod parts_sheets;
 pub mod plane_rect;
 pub mod planes;
 pub mod plugin_bodies;
+pub mod plugin_codes;
 mod plugin_sections;
 pub mod recompute;
 pub mod refs;

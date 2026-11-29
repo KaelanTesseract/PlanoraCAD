@@ -8,6 +8,7 @@ use crate::MeshId;
 use crate::compute::{check_extent, check_mesh_extent};
 use crate::error::FeatureError;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
+use crate::plugin_codes as codes;
 use crate::step_bodies::{
     StepShape, StepShapeId, step_text_megabytes, step_text_sum, step_text_sum_limit,
 };
@@ -526,8 +527,8 @@ fn refuse_with(key: &str, text: impl std::fmt::Display) -> FeatureError {
 
 fn recipe_refusal(e: RecipeError) -> FeatureError {
     match e {
-        RecipeError::Unsupported(m) => refuse_with("unsupported", m),
-        RecipeError::Invalid(m) => refuse_with("invalid-recipe", m),
+        RecipeError::Unsupported(m) => refuse_with(codes::UNSUPPORTED, m),
+        RecipeError::Invalid(m) => refuse_with(codes::INVALID_RECIPE, m),
     }
 }
 
@@ -674,15 +675,17 @@ impl Document {
     /// Prüft, dass `id` ein Plug-in-Körper von `owner` ist, der noch als eigener Körper besteht
     /// (nicht in einen anderen Körper verrechnet).
     fn owned_plugin_body(&self, id: FeatureId, owner: &str) -> Result<&PluginBody, FeatureError> {
-        let f = self.feature(id).ok_or_else(|| refuse("unknown-body"))?;
+        let f = self
+            .feature(id)
+            .ok_or_else(|| refuse(codes::UNKNOWN_BODY))?;
         let FeatureKind::PluginBody(b) = &f.kind else {
-            return Err(refuse("unknown-body"));
+            return Err(refuse(codes::UNKNOWN_BODY));
         };
         if b.owner != owner {
-            return Err(refuse("not-owner"));
+            return Err(refuse(codes::NOT_OWNER));
         }
         if !self.plugin_body_stands(id) {
-            return Err(refuse("unknown-body"));
+            return Err(refuse(codes::UNKNOWN_BODY));
         }
         Ok(b)
     }
@@ -705,7 +708,7 @@ impl Document {
     /// Prüft Namen, Ordner, Bemerkung, Werte und baut das Rezept zur Probe (Herkunft 0).
     fn check_new_body(&self, name: &str, body: &NewPluginBody) -> Result<(), FeatureError> {
         if body.params.len() > MAX_PARAMS_BYTES {
-            return Err(refuse("params-too-large"));
+            return Err(refuse(codes::PARAMS_TOO_LARGE));
         }
         check_props(
             name,
@@ -804,7 +807,7 @@ impl Document {
             return Ok(());
         }
         if ops.len() > MAX_BODY_OPS {
-            return Err(refuse("too-many-bodies"));
+            return Err(refuse(codes::TOO_MANY_BODIES));
         }
         self.check_plugin_ops(owner, &ops)?;
         let backup = (self.snapshot(), self.counters());
@@ -816,7 +819,7 @@ impl Document {
             let f = self.feature(*id)?;
             match &f.status {
                 FeatureStatus::Error(m) | FeatureStatus::Skipped(m) => {
-                    Some(refuse_with("invalid-recipe", m))
+                    Some(refuse_with(codes::INVALID_RECIPE, m))
                 }
                 _ => None,
             }
@@ -874,7 +877,7 @@ impl Document {
             match op {
                 PluginBodyOp::Insert { id, name, body } => {
                     if id.0 != next {
-                        return Err(refuse("document-changed"));
+                        return Err(refuse(codes::DOCUMENT_CHANGED));
                     }
                     next = next.saturating_add(1);
                     inserted.push(*id);
@@ -883,7 +886,7 @@ impl Document {
                 }
                 PluginBodyOp::Replace { id, name, body } => {
                     if removed.contains(id) {
-                        return Err(refuse("unknown-body"));
+                        return Err(refuse(codes::UNKNOWN_BODY));
                     }
                     if !inserted.contains(id) {
                         self.owned_plugin_body(*id, owner)?;
@@ -893,7 +896,7 @@ impl Document {
                 }
                 PluginBodyOp::Remove { id } => {
                     if removed.contains(id) {
-                        return Err(refuse("unknown-body"));
+                        return Err(refuse(codes::UNKNOWN_BODY));
                     }
                     if inserted.contains(id) {
                         removed.push(*id);
@@ -923,7 +926,8 @@ impl Document {
             .collect();
         (!users.is_empty()).then(|| {
             format!(
-                "in-use: {}",
+                "{}: {}",
+                codes::IN_USE,
                 tr!("feature-plugin-body-in-use", users = users.join(", "))
             )
         })
@@ -961,7 +965,9 @@ impl Document {
                     touched.push(self.add_feature(name, kind)?);
                 }
                 PluginBodyOp::Replace { id, name, body } => {
-                    let idx = self.index_of(id).ok_or_else(|| refuse("unknown-body"))?;
+                    let idx = self
+                        .index_of(id)
+                        .ok_or_else(|| refuse(codes::UNKNOWN_BODY))?;
                     let old = self.owned_plugin_body(id, owner)?.clone();
                     let recipe = self.store_recipe(body.recipe)?;
                     // Die Lage des Nutzers bleibt (Ruling 20), solange es ein Netz bleibt.
