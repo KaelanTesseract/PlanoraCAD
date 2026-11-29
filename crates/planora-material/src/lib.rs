@@ -10,7 +10,7 @@ pub use appearance::{
     Appearance, AppearanceGroup, DEFAULT_COLOR, DEFAULT_GLOSS, Gloss, appearance_library,
     builtin_appearance, color_rgba, format_color, parse_color,
 };
-pub use library::{DEFAULT_MATERIAL, Material, MaterialGroup, builtin, library};
+pub use library::{Material, MaterialGroup, builtin, library};
 pub use units::{LengthUnit, MassUnits, mass_units, parse_density};
 
 /// Genauigkeit der Eigenschaftsberechnung (relativer Fehler, siehe [`Accuracy::tolerance`]).

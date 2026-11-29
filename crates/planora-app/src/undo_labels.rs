@@ -34,9 +34,10 @@ pub fn describe_change(before: &Snapshot, after: &Snapshot) -> String {
         .unwrap_or_else(fallback)
 }
 
-/// Material (Material 10b): anderes Standardmaterial „Standardmaterial ändern“, andere Zuweisung
-/// „Material zuweisen“, eine Kopie im Entwurf mit anderem Namen oder anderer Dichte „Material
-/// bearbeiten“, eine fehlende Kopie „Material aus dem Entwurf entfernen“. Analysen (Schwerpunkt,
+/// Material (Material 10b): anderes Standardmaterial „Standardmaterial ändern“, weggenommenes
+/// „Standardmaterial entfernen“, nur weggenommene Zuweisungen „Material entfernen“
+/// (Erscheinungsbild, Spec §9), andere Zuweisung „Material zuweisen“, eine Kopie im Entwurf mit
+/// anderem Namen oder anderer Dichte „Material bearbeiten“, eine fehlende Kopie „Material aus dem Entwurf entfernen“. Analysen (Schwerpunkt,
 /// Task 6): neue „Schwerpunkt anlegen“, fehlende „Analyse löschen“, andere Körper „Schwerpunkt
 /// bearbeiten“, anderer Name „Analyse umbenennen“, anderes Auge „Analyse ein- oder ausblenden“.
 fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
@@ -45,9 +46,20 @@ fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
         return Some(analyses(&b.analyses, &a.analyses));
     }
     if b.default != a.default {
+        if a.default.is_none() {
+            return Some(tr!("undo-material-default-remove"));
+        }
         return Some(tr!("undo-material-default"));
     }
     if b.assigned != a.assigned {
+        // Nur Einträge weg, keiner neu oder geändert: „Material entfernen“.
+        let only_removed = a.assigned.len() < b.assigned.len()
+            && a.assigned
+                .iter()
+                .all(|(k, id)| b.assigned.get(k) == Some(id));
+        if only_removed {
+            return Some(tr!("undo-material-unassign"));
+        }
         return Some(tr!("undo-material-assign"));
     }
     let find =

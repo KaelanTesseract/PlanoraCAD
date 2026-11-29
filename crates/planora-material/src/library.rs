@@ -4,9 +4,6 @@ use std::sync::OnceLock;
 
 use crate::appearance::{Gloss, parse_color};
 
-/// Kennung des Standardmaterials (Stahl).
-pub const DEFAULT_MATERIAL: &str = "steel";
-
 /// Die Liste der eingebauten Materialien, eingebettet in das Programm.
 const DATA: &str = include_str!("../data/materials.txt");
 

@@ -529,6 +529,8 @@ enum Action {
     DefaultMaterial(planora_material::Material),
     /// „Physisches Material …“ im Kontextmenü eines Körpers: Körper wählen, Fenster öffnen.
     OpenMaterial(FeatureId, Option<usize>),
+    /// „Material entfernen“ bzw. „Standardmaterial entfernen“ (Spec §6).
+    RemoveMaterial(crate::material_dialog::MaterialRemoval),
     /// Zeile im Ordner „Analyse“ (10b): wählen, Auge, Bearbeiten, Umbenennen, Löschen.
     SelectAnalysis(u32),
     ToggleAnalysis(u32),
@@ -1024,8 +1026,9 @@ fn folder_header(ui: &mut egui::Ui, folder: Folder, open: bool) -> egui::Respons
 
 /// Zeile des Dokuments ganz oben (Name des Tabs).
 fn document_row(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    // Klickbar für das Rechtsklickmenü („Standardmaterial entfernen“).
     let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
     drop_mark(ui, &resp);
     let color = row_ink(ui, true);
     let icon_rect = egui::Rect::from_center_size(
@@ -1115,6 +1118,20 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
     {
         action = Some(Action::DefaultMaterial(p.material.clone()));
     }
+    // Rechtsklick auf den Dokumentknoten: „Standardmaterial entfernen“ (Spec §6), gesperrt ohne
+    // gesetztes Standardmaterial und in alten Versionen.
+    doc.context_menu(|ui| {
+        let can = !read_only && state.document.materials().default.is_some();
+        if ui
+            .add_enabled(can, egui::Button::new(tr!("menu-remove-default-material")))
+            .clicked()
+        {
+            action = Some(Action::RemoveMaterial(
+                crate::material_dialog::MaterialRemoval::Default,
+            ));
+            ui.close();
+        }
+    });
     indented(ui, |ui| {
         for folder in Folder::ALL {
             if (folder == Folder::Construction && !has_planes(state))
@@ -1599,6 +1616,15 @@ fn body_row(
         if crate::material_dialog::material_entry(ui, &km).clicked() {
             *action = Some(Action::OpenMaterial(r.tip, r.index));
             ui.close();
+        }
+        if let Some(j) = r.index {
+            let keys = crate::material_dialog::removal_targets(state, j);
+            if crate::material_dialog::remove_entry(ui, state, &keys) {
+                *action = Some(Action::RemoveMaterial(
+                    crate::material_dialog::MaterialRemoval::Bodies(keys),
+                ));
+                ui.close();
+            }
         }
         if r.index.is_some() && crate::properties_dialog::properties_entry(ui, &km).clicked() {
             *action = Some(Action::OpenProperties(r.tip, r.index));
@@ -2753,6 +2779,7 @@ fn run(state: &mut AppState, action: Action) {
         Action::DeleteAnalysis(id) => delete_analysis(state, id),
         Action::AssignMaterial(j, m) => crate::material_dialog::assign_to_body(state, j, &m),
         Action::DefaultMaterial(m) => state.document.set_default_material(&m),
+        Action::RemoveMaterial(r) => state.material_removal = Some(r),
         Action::OpenMaterial(tip, index) => {
             // Wie ein Klick auf die Zeile, dann das Fenster (der Arbeitsbereich öffnet es).
             if index.is_some_and(|j| !state.body_selection().contains(&j)) {

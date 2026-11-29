@@ -365,6 +365,9 @@ pub struct AppState {
     /// Wunsch aus dem Rechtsklickmenü eines Körpers, das Fenster „Physisches Material“ zu
     /// öffnen; der Arbeitsbereich setzt ihn im selben Bild um.
     pub material_request: bool,
+    /// Wunsch aus einem Rechtsklickmenü, Material oder Standardmaterial zu entfernen
+    /// (Erscheinungsbild, Spec §6); der Arbeitsbereich setzt ihn um, außer in alten Versionen.
+    pub material_removal: Option<crate::material_dialog::MaterialRemoval>,
     /// Rechtsklickmenü auf einem Körper in der 3D-Ansicht (10b): Bildschirmort des Menüs; gilt
     /// für den gewählten Körper.
     pub body_pick_menu: Option<(f32, f32)>,
@@ -1063,6 +1066,7 @@ impl AppState {
             material_drag: None,
             material_drop: None,
             material_request: false,
+            material_removal: None,
             body_pick_menu: None,
             properties_request: None,
             mass_cache: crate::mass_cache::MassCache::default(),

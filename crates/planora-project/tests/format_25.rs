@@ -66,9 +66,10 @@ fn format_version_is_26() {
     assert_eq!(FORMAT_VERSION, 26);
 }
 
-/// Jede vorhandene Testdatei (Format <= 24) lädt und wird bytegleich wieder geschrieben.
+/// Jede vorhandene Testdatei (Format <= 24) lädt ohne Material (kein Eintrag heißt kein
+/// Material) und wird bytegleich wieder geschrieben.
 #[test]
-fn old_files_stay_old_format_bytewise() {
+fn old_files_stay_bytewise() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut seen = 0;
     for dir in [
@@ -103,19 +104,55 @@ fn old_files_stay_old_format_bytewise() {
 }
 
 #[test]
-fn steel_only_stays_old_format() {
-    let (mut d, _) = document();
+fn steel_default_is_saved_when_set() {
+    let (mut d, keys) = document();
     let plain = encode_version(&d.snapshot()).unwrap();
-    // Standardmaterial Stahl gesetzt (kein Eintrag) und Stahl im Entwurf: weiter altes Format,
-    // Byte für Byte wie ohne Material.
+    // Ohne Material bleibt das Dokument im alten Format.
+    assert!(required_format(&d.snapshot()) <= 24);
+    assert!(!plain.contains("materialien"));
+    // Bewusst gesetztes Stahl ist jetzt ein Eintrag (Spec §6): Format 25 mit Standard „steel“.
     d.set_default_material(&lib("steel"));
-    d.init_default_material(&lib("steel"));
-    assert_eq!(d.materials().in_design.len(), 1);
     let s = d.snapshot();
-    assert!(required_format(&s) <= 24);
+    assert_eq!(required_format(&s), 25);
     let text = encode_version(&s).unwrap();
-    assert_eq!(text, plain);
-    assert!(!text.contains("materialien"));
+    assert_eq!(format_of(&text), 25);
+    assert_eq!(value(&text)["materialien"]["standard"], "steel");
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(back.materials, s.materials);
+    let loaded = Document::from_snapshot(back, 0.05).unwrap();
+    assert_eq!(loaded.default_material().unwrap().id, "steel");
+    assert_eq!(loaded.body_material(keys[1]).unwrap().id, "steel");
+    // Nach „Standardmaterial entfernen“ bleibt nur die (unbenutzte) Kopie im Entwurf: auch sie
+    // wird gespeichert, ohne Standard.
+    d.clear_default_material();
+    let text = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(format_of(&text), 25);
+    assert!(value(&text)["materialien"].get("standard").is_none());
+}
+
+#[test]
+fn format25_unassigned_bodies_have_no_material() {
+    // Eine Format-25-Datei (10b) mit Zuweisung an A, ohne Standard: B war dort still Stahl und
+    // hat jetzt kein Material (Spec §6, bewusst hingenommen).
+    let (mut d, keys) = document();
+    d.assign_material(&[keys[0]], &lib("pla"));
+    let mut v = value(&encode_version(&d.snapshot()).unwrap());
+    assert_eq!(v["format"], 25);
+    v["materialien"].as_object_mut().unwrap().remove("standard");
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    assert_eq!(
+        snap.materials.default, None,
+        "fehlender Standard heißt keiner"
+    );
+    let loaded = Document::from_snapshot(snap, 0.05).unwrap();
+    assert_eq!(loaded.body_material(keys[0]).unwrap().id, "pla");
+    assert_eq!(loaded.body_material(keys[1]), None);
+    assert_eq!(loaded.default_material(), None);
+    // Ein Standard „steel“ in der Datei bleibt Stahl.
+    v["materialien"]["standard"] = serde_json::json!("steel");
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    let loaded = Document::from_snapshot(snap, 0.05).unwrap();
+    assert_eq!(loaded.body_material(keys[1]).unwrap().id, "steel");
 }
 
 #[test]
@@ -141,8 +178,8 @@ fn default_pla_requires_25() {
     let text = encode_version(&s).unwrap();
     assert_eq!(format_of(&text), 25);
     let loaded = Document::from_snapshot(decode_version(&text, "x.json").unwrap(), 0.05).unwrap();
-    assert_eq!(loaded.default_material().id, "pla");
-    assert_eq!(loaded.body_material(keys[1]).id, "pla");
+    assert_eq!(loaded.default_material().unwrap().id, "pla");
+    assert_eq!(loaded.body_material(keys[1]).unwrap().id, "pla");
 }
 
 #[test]
@@ -281,9 +318,9 @@ fn roundtrip_materials_and_default() {
     assert_eq!(encode_version(&back).unwrap(), text);
     // Und das Dokument rechnet damit.
     let loaded = Document::from_snapshot(back, 0.05).unwrap();
-    assert_eq!(loaded.body_material(keys[0]).density, 1190.25);
-    assert_eq!(loaded.body_material(keys[1]).id, "oak");
-    assert_eq!(loaded.default_material().id, "petg");
+    assert_eq!(loaded.body_material(keys[0]).unwrap().density, 1190.25);
+    assert_eq!(loaded.body_material(keys[1]).unwrap().id, "oak");
+    assert_eq!(loaded.default_material().unwrap().id, "petg");
 }
 
 #[test]
@@ -296,9 +333,9 @@ fn library_density_in_file_wins_over_library() {
     v["materialien"]["entwurf"][0]["dichte"] = serde_json::json!(999.0);
     let snap = decode_version(&v.to_string(), "x.json").unwrap();
     let loaded = Document::from_snapshot(snap, 0.05).unwrap();
-    assert_eq!(loaded.body_material(keys[0]).density, 999.0);
+    assert_eq!(loaded.body_material(keys[0]).unwrap().density, 999.0);
     assert_eq!(
-        loaded.body_material(keys[0]).display_name(),
+        loaded.body_material(keys[0]).unwrap().display_name(),
         lib("pla").display_name()
     );
 }

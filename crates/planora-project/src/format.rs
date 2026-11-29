@@ -187,7 +187,7 @@ where
 /// Material und Analysen (ab Format 25). Jede Liste steht nur, wenn sie nicht leer ist.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct MaterialienDto {
-    /// Standardmaterial; fehlt bei Stahl.
+    /// Bewusst gesetztes Standardmaterial (auch Stahl); fehlt es, gibt es keines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standard: Option<String>,
     /// „In diesem Entwurf“: Kopien der benutzten Materialien.

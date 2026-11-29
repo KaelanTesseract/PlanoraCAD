@@ -595,11 +595,14 @@ fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
 }
 
 /// Masseneigenschaften des Körpers `index` aus dem [`crate::mass_cache::MassCache`] (Genauigkeit
-/// der Einstellung) und sein Material.
+/// der Einstellung) und sein Material (`None`: keines, Spec §6).
 fn body_mass(
     state: &mut AppState,
     index: usize,
-) -> (crate::mass_cache::MassState, planora_material::Material) {
+) -> (
+    crate::mass_cache::MassState,
+    Option<planora_material::Material>,
+) {
     let key = state.document.body_key(state.bodies[index].source);
     let mut cache = std::mem::take(&mut state.mass_cache);
     let acc = cache.accuracy;
@@ -610,17 +613,19 @@ fn body_mass(
 
 /// Zeilen „Material“, „Masse“, „Volumen“, „Oberfläche“ und „Schwerpunkt“ (10b): genau bei
 /// B-rep-Körpern, „≈“ aus dem Netz, „–“ ohne Wert, „rechnet …“ solange die Rechnung läuft.
+/// Ohne Material (Spec §6) Material und Masse „–“ mit Hinweis „Kein Material zugewiesen“;
+/// Volumen, Oberfläche und der geometrische Mittelpunkt bleiben.
 fn mass_rows(
     ui: &mut egui::Ui,
     mass: &crate::mass_cache::MassState,
-    material: &planora_material::Material,
+    material: Option<&planora_material::Material>,
 ) {
     use crate::mass_cache::MassState;
     use crate::properties_dialog::{computing, current_mass_units, dash, fmt3};
     row(
         ui,
         &tr!("props-material"),
-        theme::value(material.display_name()),
+        theme::value(material.map_or_else(dash, |m| m.display_name())),
     );
     let units = current_mass_units();
     let (approx, m) = match mass {
@@ -634,10 +639,14 @@ fn mass_rows(
         _ => dash(),
     };
     // kg/m³ · mm³ = 10⁻⁹ kg.
-    let mass_text = text(&|m| {
-        let kg = m.volume * material.density * 1e-9;
-        format!("{} {}", fmt3(kg / units.mass_kg), units.mass)
-    });
+    let mass_text = match material {
+        Some(material) => text(&|m| {
+            let kg = m.volume * material.density * 1e-9;
+            format!("{} {}", fmt3(kg / units.mass_kg), units.mass)
+        }),
+        None if matches!(mass, MassState::Pending) => computing(),
+        None => dash(),
+    };
     row(ui, &tr!("props-mass"), theme::value(mass_text));
     row(
         ui,
@@ -665,6 +674,11 @@ fn mass_rows(
             ui.weak(reason);
         }
         _ => {}
+    }
+    // Der Hinweis hängt nur am Material, nicht an der Rechnung: er steht von Anfang an da, so
+    // springt das Feld nicht, wenn die Rechnung fertig wird.
+    if material.is_none() {
+        ui.weak(tr!("properties-no-material"));
     }
 }
 
@@ -790,7 +804,7 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         }
         let (min, max) = body.bounds;
         let size = max - min;
-        mass_rows(ui, &mass, &material);
+        mass_rows(ui, &mass, material.as_ref());
         row(ui, &tr!("props-dimensions"), theme::value(times(size)));
         let (faces, edges) = state.kernel.counts(&body.solid);
         row(
@@ -928,7 +942,7 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         ui.add_space(6.0);
         let size = body.bounds.1 - body.bounds.0;
         row(ui, &tr!("props-kind"), theme::value(tr!("props-mesh-body")));
-        mass_rows(ui, &mass, &material);
+        mass_rows(ui, &mass, material.as_ref());
         row(ui, &tr!("props-dimensions"), theme::value(times(size)));
         if let Some(r) = body.mesh_report {
             row(

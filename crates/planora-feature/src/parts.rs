@@ -180,11 +180,15 @@ impl Document {
 
     /// Automatischer Werkstoff einer Stücklistenzeile: die verschiedenen Materialnamen ihrer
     /// Körper (in der Sprache der Oberfläche) in der Reihenfolge der Körper, durch „, “
-    /// getrennt; ohne Körper [`DASH`].
+    /// getrennt; Körper ohne Material zählen nicht (Spec §6). Ohne Körper oder ohne jedes
+    /// Material [`DASH`].
     pub fn row_material(&self, keys: &[BodyKey]) -> String {
         let mut names: Vec<String> = Vec::new();
         for k in keys {
-            let n = self.body_material(*k).display_name();
+            let Some(m) = self.body_material(*k) else {
+                continue;
+            };
+            let n = m.display_name();
             if !names.contains(&n) {
                 names.push(n);
             }
@@ -197,11 +201,15 @@ impl Document {
     }
 
     /// Automatischer Werkstoff des Schriftfelds für die sichtbaren Körper `visible`: der Name,
-    /// wenn alle dasselbe Material haben, sonst „verschieden“; ohne Körper [`DASH`].
+    /// wenn alle Körper mit Material dasselbe haben, sonst „verschieden“; ohne Körper oder wenn
+    /// keiner ein Material hat [`DASH`] (Spec §6).
     pub fn sheet_material_auto(&self, visible: &[BodyKey]) -> String {
         let mut first: Option<String> = None;
         for k in visible {
-            let n = self.body_material(*k).display_name();
+            let Some(m) = self.body_material(*k) else {
+                continue;
+            };
+            let n = m.display_name();
             match &first {
                 None => first = Some(n),
                 Some(f) if *f != n => return tr!("drawing-material-various"),

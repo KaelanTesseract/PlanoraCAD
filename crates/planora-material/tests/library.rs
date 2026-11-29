@@ -1,13 +1,12 @@
 //! Prüfungen der eingebauten Materialbibliothek.
 
-use planora_material::{Accuracy, DEFAULT_MATERIAL, MaterialGroup, builtin, library};
+use planora_material::{Accuracy, MaterialGroup, builtin, library};
 
 #[test]
 fn library_has_all_spec_materials() {
     assert_eq!(library().len(), 52);
     assert_eq!(builtin("pla").unwrap().density, 1240.0);
     assert_eq!(builtin("steel").unwrap().density, 7850.0);
-    assert_eq!(builtin(DEFAULT_MATERIAL).unwrap().id, "steel");
     for g in [
         MaterialGroup::Metals,
         MaterialGroup::Plastics,

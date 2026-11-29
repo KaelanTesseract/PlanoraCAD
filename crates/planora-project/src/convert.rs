@@ -42,7 +42,7 @@ use planora_feature::{
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
-use planora_material::{DEFAULT_MATERIAL, Material, MaterialGroup, builtin};
+use planora_material::{Material, MaterialGroup, builtin};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DQuat, DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::comb::CombSettings;
@@ -3197,15 +3197,11 @@ fn sketch_groups_from(origin: &str, file: &VersionFile) -> Result<SketchGroups> 
     Ok(out)
 }
 
-/// Ob der Stand Material- oder Analysedaten braucht (Format 25): eine Zuweisung, ein
-/// Standardmaterial außer Stahl, ein anderes Material als Stahl im Entwurf oder eine Analyse
-/// (auch ein vergebener Analysezähler). Stahl allein ist „kein Eintrag“.
+/// Ob der Stand Material- oder Analysedaten braucht (Format 25): eine Zuweisung, ein bewusst
+/// gesetztes Standardmaterial (auch Stahl, Spec §6), eine Kopie im Entwurf oder eine Analyse
+/// (auch ein vergebener Analysezähler). „Kein Eintrag“ heißt kein Material.
 fn needs_materials(m: &DocMaterials) -> bool {
-    !m.assigned.is_empty()
-        || m.default.as_deref().is_some_and(|d| d != DEFAULT_MATERIAL)
-        || m.in_design.iter().any(|x| x.id != DEFAULT_MATERIAL)
-        || !m.analyses.is_empty()
-        || m.next_analysis != 0
+    !m.is_default()
 }
 
 /// Material und Analysen für die Datei; `None`, wenn der Stand sie nicht braucht (das Feld fehlt
@@ -3317,7 +3313,8 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         .max(derived);
     Ok(DocMaterials {
         in_design,
-        default: d.standard.clone().filter(|s| s != DEFAULT_MATERIAL),
+        // Fehlender Standard heißt keiner (nicht mehr Stahl).
+        default: d.standard.clone(),
         assigned,
         analyses,
         next_analysis,

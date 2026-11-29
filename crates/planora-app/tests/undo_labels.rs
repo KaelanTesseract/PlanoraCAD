@@ -735,6 +735,20 @@ fn entry_cases() -> Vec<(String, Case)> {
             assert!(s.document.remove_unused_design_material("user-test"));
         }),
     );
+    // Erscheinungsbild T2: Zuweisung und Standardmaterial entfernen (Spec §6, §9).
+    add(
+        "remove_material",
+        "Material entfernen",
+        label(&mut st, |s| {
+            let key = s.document.parts_rows()[0].keys[0];
+            s.document.remove_material(&[key]);
+        }),
+    );
+    add(
+        "clear_default_material",
+        "Standardmaterial entfernen",
+        label(&mut st, |s| s.document.clear_default_material()),
+    );
     v
 }
 

@@ -8,6 +8,10 @@
 //! verschiebt das Symbol sofort (assoziativ). Fällt ein Körper weg, zählt nur der Rest; fallen
 //! alle weg, bleibt der Eintrag mit Warnsymbol („Keine Körper mehr vorhanden“).
 //!
+//! Ohne Material (Erscheinungsbild, Spec §6): Haben alle Körper keines, steht das Symbol im
+//! geometrischen Mittelpunkt (gleiche Dichte), ohne Masse; gemischt gibt es kein Symbol, der
+//! Eintrag zeigt das Warnsymbol mit „Material fehlt bei: <Namen>“.
+//!
 //! Das Befehlsfenster hat ein Feld „Körper“: Solange es offen ist, nehmen Klicks auf Körper in
 //! Ansicht und Browser den Körper in das Feld auf oder heraus ([`ComPick`]), statt zu wählen. Die
 //! Vorauswahl kommt aus der Körperauswahl.
@@ -47,8 +51,8 @@ pub struct ComView {
     pub status: ComStatus,
     /// Gemeinsamer Schwerpunkt in Weltkoordinaten (mm); bei `Pending` der letzte bekannte.
     pub point: Option<DVec3>,
-    /// Gesamtmasse in kg.
-    pub mass_kg: f64,
+    /// Gesamtmasse in kg; `None` ohne Material (geometrischer Mittelpunkt).
+    pub mass_kg: Option<f64>,
     /// Mindestens ein Körper kam aus dem Netz („≈“).
     pub approx: bool,
 }
@@ -93,7 +97,7 @@ fn evaluate(
         return ComView {
             status: ComStatus::NoBodies,
             point: None,
-            mass_kg: 0.0,
+            mass_kg: None,
             approx: false,
         };
     }
@@ -102,29 +106,48 @@ fn evaluate(
         return ComView {
             status: ComStatus::Pending,
             point: last,
-            mass_kg: old.map_or(0.0, |o| o.mass_kg),
+            mass_kg: old.and_then(|o| o.mass_kg),
             approx: old.is_some_and(|o| o.approx),
         };
     }
     let unavailable = |why: String| ComView {
         status: ComStatus::Unavailable(why),
         point: None,
-        mass_kg: 0.0,
+        mass_kg: None,
         approx: false,
     };
     let mut parts: Vec<(BodyMass, f64)> = Vec::new();
     let mut approx = false;
+    // Körper ohne Material (Namen für die Warnung); sie zählen mit Dichte 1.
+    let mut missing: Vec<String> = Vec::new();
     for (s, &k) in states.iter().zip(&present) {
+        let density = match state.document.body_material(k) {
+            Some(m) => m.density,
+            None => {
+                if let Some(i) = body_index(state, k) {
+                    missing.push(state.bodies[i].name.clone());
+                }
+                1.0
+            }
+        };
         match s {
-            MassState::Exact(b) => parts.push((*b, state.document.body_material(k).density)),
+            MassState::Exact(b) => parts.push((*b, density)),
             MassState::Approx(b) => {
                 approx = true;
-                parts.push((*b, state.document.body_material(k).density));
+                parts.push((*b, density));
             }
             MassState::Open { .. } => return unavailable(tr!("properties-mesh-open")),
             MassState::Failed(why) => return unavailable(why.clone()),
             MassState::Pending => {}
         }
+    }
+    // Gemischt: kein Symbol, Warnung mit den Körpern ohne Material.
+    let none = missing.len() == present.len();
+    if !missing.is_empty() && !none {
+        return unavailable(tr!(
+            "properties-material-missing",
+            names = missing.join(", ")
+        ));
     }
     // Dichte kg/m³, Volumen mm³: die Gesamtmasse `raw` ist kg · 10⁹.
     let (mass, raw) = BodyMass::combine(&parts);
@@ -134,7 +157,8 @@ fn evaluate(
     ComView {
         status: ComStatus::Ready,
         point: Some(mass.centroid),
-        mass_kg: raw * 1e-9,
+        // Ohne Material gleiche Dichte: geometrischer Mittelpunkt, keine Masse.
+        mass_kg: (!none).then_some(raw * 1e-9),
         approx,
     }
 }
@@ -217,12 +241,15 @@ pub fn coords_text(p: DVec3) -> String {
     )
 }
 
-/// Gesamtmasse mit Einheit („≈ “ bei Netzkörpern).
+/// Gesamtmasse mit Einheit („≈ “ bei Netzkörpern); „–“ ohne Material.
 pub fn mass_text(v: &ComView) -> String {
-    use crate::properties_dialog::{current_mass_units, fmt3};
+    use crate::properties_dialog::{current_mass_units, dash, fmt3};
+    let Some(kg) = v.mass_kg else {
+        return dash();
+    };
     let u = current_mass_units();
     let approx = if v.approx { "\u{2248} " } else { "" };
-    format!("{approx}{} {}", fmt3(v.mass_kg / u.mass_kg), u.mass)
+    format!("{approx}{} {}", fmt3(kg / u.mass_kg), u.mass)
 }
 
 /// Tooltip des Symbols: die Koordinaten.

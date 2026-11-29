@@ -371,11 +371,13 @@ fn edit_menu_opens_window_and_esc_cross_and_close_close_it() {
     assert!(f.has(&tr("material-in-design")));
     assert!(f.has(&tr("material-library")));
     assert!(f.has(&tr("material-group-metals")));
+    // Ab Werk kein Material (Spec §6): „In diesem Entwurf“ ist leer, kein stilles Stahl (die
+    // Gruppen der Bibliothek sind zugeklappt).
     assert!(
-        f.has(&tr("material-steel")),
-        "Stahl unter „In diesem Entwurf“"
+        !f.has(&tr("material-steel")),
+        "kein Stahl unter „In diesem Entwurf“"
     );
-    assert!(f.has("7,850 g/cm³"));
+    assert!(!f.has("7,850 g/cm³"));
     // Esc
     a.frame(vec![key(Key::Escape, Modifiers::NONE)]);
     a.settle(3);
@@ -424,8 +426,8 @@ fn drag_pla_onto_body() {
         assert!(s.material_drag.is_some());
     });
     let s = a.st();
-    assert_eq!(s.document.body_material(key_of(s, 0)).id, "pla");
-    assert_eq!(s.document.body_material(key_of(s, 1)).id, "steel");
+    assert_eq!(s.document.body_material(key_of(s, 0)).unwrap().id, "pla");
+    assert_eq!(s.document.body_material(key_of(s, 1)), None);
     assert!(s.material_drag.is_none() && s.material_drop.is_none());
     assert_eq!(a.undo_len(), steps + 1, "ein Rückgängig-Schritt");
     assert_eq!(
@@ -445,7 +447,7 @@ fn drag_pla_onto_body() {
     // Rückgängig nimmt die Zuweisung zurück.
     a.app.ws_mut().active_tab_mut().undo().unwrap();
     let s = a.st();
-    assert_eq!(s.document.body_material(key_of(s, 0)).id, "steel");
+    assert_eq!(s.document.body_material(key_of(s, 0)), None);
 }
 
 #[test]
@@ -472,8 +474,8 @@ fn drag_onto_preselected_assigns_all() {
         assert_eq!(s.material_drop, Some(1), "Ziel hervorgehoben");
     });
     let s = a.st();
-    assert_eq!(s.document.body_material(key_of(s, 1)).id, "petg");
-    assert_eq!(s.document.body_material(key_of(s, 0)).id, "petg");
+    assert_eq!(s.document.body_material(key_of(s, 1)).unwrap().id, "petg");
+    assert_eq!(s.document.body_material(key_of(s, 0)).unwrap().id, "petg");
     assert_eq!(a.undo_len(), steps + 1, "ein Rückgängig-Schritt");
     // Nur Körper 1 gewählt: ABS auf Körper 0 (außerhalb der Auswahl) trifft nur diesen.
     let p1 = a.body_point(1);
@@ -486,8 +488,8 @@ fn drag_onto_preselected_assigns_all() {
     let to = a.body_point(0);
     a.drag(from, to);
     let s = a.st();
-    assert_eq!(s.document.body_material(key_of(s, 0)).id, "abs");
-    assert_eq!(s.document.body_material(key_of(s, 1)).id, "petg");
+    assert_eq!(s.document.body_material(key_of(s, 0)).unwrap().id, "abs");
+    assert_eq!(s.document.body_material(key_of(s, 1)).unwrap().id, "petg");
     assert_eq!(planora_app::material_dialog::drop_targets(s, 0), vec![0]);
 }
 
@@ -503,8 +505,8 @@ fn drag_onto_browser_body_row() {
         assert_eq!(s.material_drop, Some(1), "Zeile hebt den Körper hervor");
     });
     let s = a.st();
-    assert_eq!(s.document.body_material(key_of(s, 1)).id, "beech");
-    assert_eq!(s.document.body_material(key_of(s, 0)).id, "steel");
+    assert_eq!(s.document.body_material(key_of(s, 1)).unwrap().id, "beech");
+    assert_eq!(s.document.body_material(key_of(s, 0)), None);
 }
 
 #[test]
@@ -518,8 +520,8 @@ fn drag_onto_document_node_sets_default() {
     let to = a.settle(1).at(&doc);
     a.drag(from, to);
     let s = a.st();
-    assert_eq!(s.document.default_material().id, "petg");
-    assert_eq!(s.document.body_material(key_of(s, 0)).id, "petg");
+    assert_eq!(s.document.default_material().unwrap().id, "petg");
+    assert_eq!(s.document.body_material(key_of(s, 0)).unwrap().id, "petg");
     assert_eq!(a.undo_len(), steps + 1);
     assert_eq!(
         a.ws().active_tab().undo_label().as_deref(),
@@ -715,7 +717,7 @@ fn deleting_library_material_keeps_document_copy() {
     let to = a.body_point(0);
     a.drag(from, to);
     let k0 = key_of(a.st(), 0);
-    assert_eq!(a.st().document.body_material(k0).id, "user-test1");
+    assert_eq!(a.st().document.body_material(k0).unwrap().id, "user-test1");
     // In der Bibliothek umbenennen: das Dokument behält Name und Dichte seiner Kopie.
     a.right_click_text("Mein Harz");
     a.click_text(&tr("material-edit"));
@@ -724,7 +726,7 @@ fn deleting_library_material_keeps_document_copy() {
     a.click_text(&tr("common-ok"));
     assert_eq!(a.ws().config.materials.custom[0].name, "Harz neu");
     assert_eq!(a.ws().config.materials.custom[0].density, 1500.0);
-    let m = a.st().document.body_material(k0);
+    let m = a.st().document.body_material(k0).unwrap();
     assert_eq!((m.name.as_str(), m.density), ("Mein Harz", 1100.0));
     // Löschen: aus der Bibliothek und config.json weg, das Dokument rechnet gleich.
     a.right_click_text("Harz neu");
@@ -732,7 +734,7 @@ fn deleting_library_material_keeps_document_copy() {
     assert!(a.ws().config.materials.custom.is_empty());
     let cfg = Config::load_from(&a.ws().config_path);
     assert!(cfg.materials.custom.is_empty());
-    let m = a.st().document.body_material(k0);
+    let m = a.st().document.body_material(k0).unwrap();
     assert_eq!((m.id.as_str(), m.density), ("user-test1", 1100.0));
     let f = a.settle(2);
     assert!(f.has("Mein Harz"), "„In diesem Entwurf“ zeigt die Kopie");
@@ -764,7 +766,7 @@ fn design_entries_edit_and_remove() {
     a.click_text(&tr("material-edit"));
     a.replace_field(&tr("material-density"), "1,2");
     a.click_text(&tr("common-ok"));
-    assert_eq!(a.st().document.body_material(k0).density, 1200.0);
+    assert_eq!(a.st().document.body_material(k0).unwrap().density, 1200.0);
     assert_eq!(a.ws().config.materials.custom[0].density, 1100.0);
     assert_eq!(a.undo_len(), steps + 1);
     assert_eq!(
@@ -800,11 +802,11 @@ fn design_entries_edit_and_remove() {
     a.frame(vec![key(Key::Escape, Modifiers::NONE)]);
     a.settle(2);
     assert!(a.open(), "Esc bei offenem Menü lässt das Fenster offen");
-    // Stahl aus „In diesem Entwurf“ auf den Körper: jetzt ist das Harz unbenutzt.
-    let from = upper_of(&a.settle(2), &tr("material-steel"));
-    let to = a.body_point(0);
-    a.drag(from, to);
-    assert_eq!(a.st().document.body_material(k0).id, "steel");
+    // „Material entfernen“ am Körper (Spec §6; ohne Standardmaterial gibt es kein Stahl in
+    // „In diesem Entwurf“ mehr): jetzt ist das Harz unbenutzt.
+    a.state().document.remove_material(&[k0]);
+    a.settle(2);
+    assert_eq!(a.st().document.body_material(k0), None);
     let at = upper_of(&a.settle(2), "Mein Harz");
     a.button(at, PointerButton::Secondary);
     a.click_text(&tr("material-remove-from-design"));
@@ -843,7 +845,7 @@ fn read_only_version_cannot_assign() {
     a.drag(from, to);
     let s = a.st();
     assert_eq!(s.document.edit_count(), edits, "Dokument unverändert");
-    assert_eq!(s.document.body_material(key_of(s, 0)).id, "steel");
+    assert_eq!(s.document.body_material(key_of(s, 0)), None);
     // Kopieren und bearbeiten ist gesperrt.
     a.right_click_text(&pla());
     a.click_text(&tr("material-copy-edit"));
@@ -880,10 +882,18 @@ fn body_context_menus_open_the_window() {
 #[test]
 fn new_document_takes_default_from_settings() {
     let mut cfg = Config::default();
-    cfg.materials.default = "pla".into();
+    cfg.materials.default = Some("pla".into());
     let (mut ws, root) = workspace_with("planora-material-neu", cfg);
     // Der erste Tab entsteht schon mit der Einstellung.
-    assert_eq!(ws.active_tab().state.document.default_material().id, "pla");
+    assert_eq!(
+        ws.active_tab()
+            .state
+            .document
+            .default_material()
+            .unwrap()
+            .id,
+        "pla"
+    );
     assert_eq!(
         ws.active_tab().history().undo_len(),
         0,
@@ -892,14 +902,15 @@ fn new_document_takes_default_from_settings() {
     let i = ws.new_tab();
     ws.activate(i);
     let tab = ws.active_tab_mut();
-    assert_eq!(tab.state.document.default_material().id, "pla");
+    assert_eq!(tab.state.document.default_material().unwrap().id, "pla");
     assert_eq!(tab.history().undo_len(), 0);
-    // Ein Schritt und Rückgängig stellen nicht auf Stahl zurück.
+    // Ein Schritt und Rückgängig nehmen das Standardmaterial nicht weg.
     tab.state.create_box(DVec3::splat(10.0)).unwrap();
     tab.observe_history(false);
     tab.undo().unwrap();
-    assert_eq!(tab.state.document.default_material().id, "pla");
-    // Gespeichert mit PLA; geöffnet mit Einstellung Stahl bleibt PLA (die Datei gewinnt).
+    assert_eq!(tab.state.document.default_material().unwrap().id, "pla");
+    // Gespeichert mit PLA; geöffnet mit Einstellung „Kein Material“ bleibt PLA (die Datei
+    // gewinnt).
     let p = ws.library.as_ref().unwrap().create_project("P").unwrap();
     ws.save_as(&p, "Teil", "").unwrap();
     let path = ws.active_tab().path.clone().unwrap();
@@ -908,10 +919,19 @@ fn new_document_takes_default_from_settings() {
     let mut ws2 = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
     ws2.config_path = temp_config("planora-material-neu-2");
     let r = ws2.open_document(&path, LockMode::Acquire).unwrap();
-    assert_eq!(ws2.tabs[r.tab].state.document.default_material().id, "pla");
-    // Und umgekehrt: eine Datei mit Stahl bleibt Stahl, auch wenn die Einstellung PLA sagt.
+    assert_eq!(
+        ws2.tabs[r.tab]
+            .state
+            .document
+            .default_material()
+            .unwrap()
+            .id,
+        "pla"
+    );
+    // Und umgekehrt: eine Datei mit bewusst gesetztem Stahl bleibt Stahl (jetzt gespeichert),
+    // auch wenn die Einstellung PLA sagt.
     let mut cfg = Config::default();
-    cfg.materials.default = "pla".into();
+    cfg.materials.default = Some("pla".into());
     ws2.config = cfg;
     ws2.activate(0);
     let steel_tab = ws2.new_tab();
@@ -926,15 +946,21 @@ fn new_document_takes_default_from_settings() {
     let idx = ws2.tabs.len() - 1;
     ws2.close_tab(idx);
     let mut c3 = Config::default();
-    c3.materials.default = "pla".into();
+    c3.materials.default = Some("pla".into());
     let mut ws3 = Workspace::new(Some(Library::open(&root).unwrap()), c3);
     ws3.config_path = temp_config("planora-material-neu-3");
     let r = ws3.open_document(&steel_path, LockMode::Acquire).unwrap();
     assert_eq!(
-        ws3.tabs[r.tab].state.document.default_material().id,
+        ws3.tabs[r.tab]
+            .state
+            .document
+            .default_material()
+            .unwrap()
+            .id,
         "steel"
     );
-    // Ein neues Dokument mit Stahl bleibt ohne Materialdaten (altes Format bleibt möglich).
+    // Ein neues Dokument mit „Kein Material“ (ab Werk) bleibt ohne Materialdaten (altes Format
+    // bleibt möglich).
     let (ws4, _) = workspace_with("planora-material-neu-4", Config::default());
     assert!(ws4.active_tab().state.document.materials().is_default());
 }
@@ -948,29 +974,125 @@ fn settings_choose_default_material() {
     }
     let f = a.settle(3);
     assert!(f.has(&tr("settings-default-material")));
-    let steel = tr("material-steel");
-    // Die Auswahl zeigt Stahl; aufklappen und ein anderes wählen.
+    // Ab Werk „Kein Material“ (Spec §6); aufklappen und ein Material wählen.
+    let none = tr("material-none");
+    assert_eq!(none, "Kein Material");
     let at = f
         .seen
         .iter()
-        .filter(|s| s.text == steel)
+        .filter(|s| s.text == none)
         .map(|s| s.rect.center())
         .next()
-        .expect("Stahl in der Auswahl");
+        .expect("„Kein Material“ in der Auswahl");
     a.click(at);
+    let f = a.settle(2);
+    // „Kein Material“ steht oben, über dem ersten Material der Liste.
+    let first = tr("material-aluminium-6061");
+    let tops: Vec<f32> = f
+        .seen
+        .iter()
+        .filter(|s| s.text == none)
+        .map(|s| s.rect.top())
+        .collect();
+    assert!(tops.len() >= 2, "Anzeige und Eintrag");
+    assert!(
+        tops.iter().any(|&t| t < f.at(&first).y),
+        "„Kein Material“ oben in der Liste"
+    );
     // Ein Eintrag ohne Rollen der Liste (Aluminium 6061).
-    a.click_text(&tr("material-aluminium-6061"));
-    assert_eq!(a.ws().config.materials.default, "aluminium-6061");
+    a.click_text(&first);
+    assert_eq!(
+        a.ws().config.materials.default.as_deref(),
+        Some("aluminium-6061")
+    );
     let cfg = Config::load_from(&a.ws().config_path);
-    assert_eq!(cfg.materials.default, "aluminium-6061");
+    assert_eq!(cfg.materials.default.as_deref(), Some("aluminium-6061"));
     // Ein neues Dokument übernimmt es.
     let i = a.app.ws_mut().new_tab();
     assert_eq!(
-        a.ws().tabs[i].state.document.default_material().id,
+        a.ws().tabs[i].state.document.default_material().unwrap().id,
         "aluminium-6061"
     );
-    // Das schon offene Dokument behält sein Standardmaterial.
-    assert_eq!(a.ws().tabs[0].state.document.default_material().id, "steel");
+    // Das schon offene Dokument behält sein Standardmaterial (keines).
+    assert_eq!(a.ws().tabs[0].state.document.default_material(), None);
+    // Zurück auf „Kein Material“: nichts mehr gespeichert, neue Dokumente ohne Material.
+    a.app.ws_mut().activate(0);
+    let at = a.settle(2).at(&first);
+    a.click(at);
+    a.settle(2);
+    let at = a
+        .settle(1)
+        .seen
+        .iter()
+        .filter(|s| s.text == none)
+        .map(|s| s.rect.center())
+        .next()
+        .expect("„Kein Material“ in der offenen Liste");
+    a.click(at);
+    assert_eq!(a.ws().config.materials.default, None);
+    assert_eq!(
+        Config::load_from(&a.ws().config_path).materials.default,
+        None
+    );
+    let i = a.app.ws_mut().new_tab();
+    assert_eq!(a.ws().tabs[i].state.document.default_material(), None);
+}
+
+#[test]
+fn context_menus_remove_material_and_default() {
+    // Spec §6: Rechtsklick auf einen Körper → „Material entfernen“; Rechtsklick auf den
+    // Dokumentknoten → „Standardmaterial entfernen“. Je ein Rückgängig-Schritt mit Namen.
+    let mut a = App::new("planora-material-entfernen");
+    let pla = planora_material::builtin("pla").unwrap().clone();
+    let (k0, k1) = (key_of(a.st(), 0), key_of(a.st(), 1));
+    a.state().document.assign_material(&[k0, k1], &pla);
+    a.settle(2);
+    // Browser: Körperzeile.
+    let steps = a.undo_len();
+    let name = a.st().bodies[0].name.clone();
+    let at = a.row(&name);
+    a.button(at, PointerButton::Secondary);
+    a.click_text(&tr("menu-remove-material"));
+    a.settle(2);
+    assert_eq!(a.st().document.body_material(k0), None);
+    assert_eq!(a.st().document.body_material(k1).unwrap().id, "pla");
+    assert_eq!(a.undo_len(), steps + 1, "ein Schritt");
+    assert_eq!(
+        a.ws().active_tab().undo_label().as_deref(),
+        Some("Material entfernen")
+    );
+    // Ansicht: Rechtsklick auf den Körper.
+    let p = a.body_point(1);
+    a.button(p, PointerButton::Secondary);
+    a.click_text(&tr("menu-remove-material"));
+    a.settle(2);
+    assert_eq!(a.st().document.body_material(k1), None);
+    assert_eq!(a.undo_len(), steps + 2);
+    // Dokumentknoten: erst bewusst ein Standardmaterial setzen, dann entfernen.
+    let steel = planora_material::builtin("steel").unwrap().clone();
+    a.state().document.set_default_material(&steel);
+    a.settle(2);
+    assert_eq!(
+        a.ws().active_tab().undo_label().as_deref(),
+        Some("Standardmaterial ändern")
+    );
+    assert_eq!(a.st().document.body_material(k0).unwrap().id, "steel");
+    let steps = a.undo_len();
+    let doc = a.ws().active_tab().name.clone();
+    let at = a.settle(1).at(&doc);
+    a.button(at, PointerButton::Secondary);
+    a.click_text(&tr("menu-remove-default-material"));
+    a.settle(2);
+    assert_eq!(a.st().document.default_material(), None);
+    assert_eq!(a.st().document.body_material(k0), None);
+    assert_eq!(a.undo_len(), steps + 1);
+    assert_eq!(
+        a.ws().active_tab().undo_label().as_deref(),
+        Some("Standardmaterial entfernen")
+    );
+    // Rückgängig bringt Stahl zurück.
+    a.app.ws_mut().active_tab_mut().undo().unwrap();
+    assert_eq!(a.st().document.body_material(k0).unwrap().id, "steel");
 }
 
 #[test]
