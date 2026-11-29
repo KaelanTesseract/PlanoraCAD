@@ -19,7 +19,7 @@ use crate::plane_dialog::PlaneDialog;
 use crate::state::{AppState, redo_failed, undo_failed};
 use crate::step_import_dialog::StepImportDialog;
 use crate::undo_labels::describe_change;
-use planora_feature::{FeatureId, PluginSection, Snapshot};
+use planora_feature::{FeatureId, PluginBodyOp, PluginSection, Snapshot};
 use planora_i18n::tr;
 use planora_plugin_host::runtime::DocumentEvent;
 use planora_project::config::{
@@ -476,15 +476,40 @@ impl DocTab {
             .or_else(|| self.in_sketch().then(|| tr!("plugin-doc-sketch-open")))
     }
 
-    /// Übernimmt die Änderung eines Plug-ins an seinem Abschnitt (`None`: entfernen) als genau
-    /// einen Rückgängig-Schritt namens `label`. Eine offene Änderung wird vorher ihr eigener
-    /// Schritt. `force` entfernt auch beschädigte oder gesperrte Abschnitte („Daten entfernen …“
-    /// für ein fehlendes Plug-in oder beschädigte Daten eines installierten Plug-ins). Bei Fehler
-    /// bleibt das Dokument unverändert.
-    pub(crate) fn apply_plugin_change(
+    /// Übernimmt das `commit` eines Plug-ins als genau einen Rückgängig-Schritt namens `label`:
+    /// seinen Abschnitt (`None`: unverändert, `Some(None)`: entfernen) und seine Körper
+    /// ([`planora_feature::Document::apply_plugin_bodies`], `owner_name` ist der Name des
+    /// Plug-ins). Eine offene Änderung wird vorher ihr eigener Schritt. Bei Fehler bleibt das
+    /// Dokument unverändert (alles oder nichts).
+    pub(crate) fn apply_plugin_commit(
         &mut self,
         plugin: &str,
-        section: Option<PluginSection>,
+        owner_name: &str,
+        section: Option<Option<PluginSection>>,
+        bodies: Vec<PluginBodyOp>,
+        label: String,
+    ) -> Result<(), String> {
+        self.apply_plugin_step(plugin, owner_name, section, bodies, label, false)
+    }
+
+    /// Entfernt die Daten von `plugin` als einen Rückgängig-Schritt, auch beschädigte oder
+    /// gesperrte Abschnitte („Daten entfernen …“ für ein fehlendes Plug-in oder beschädigte
+    /// Daten eines installierten Plug-ins).
+    pub(crate) fn discard_plugin_data(
+        &mut self,
+        plugin: &str,
+        label: String,
+    ) -> Result<(), String> {
+        self.apply_plugin_step(plugin, plugin, Some(None), Vec::new(), label, true)
+    }
+
+    /// Gemeinsamer Weg von [`Self::apply_plugin_commit`] und [`Self::discard_plugin_data`].
+    fn apply_plugin_step(
+        &mut self,
+        plugin: &str,
+        owner_name: &str,
+        section: Option<Option<PluginSection>>,
+        bodies: Vec<PluginBodyOp>,
         label: String,
         force: bool,
     ) -> Result<(), String> {
@@ -493,14 +518,28 @@ impl DocTab {
         }
         self.observe_history(false);
         let doc = &mut self.state.document;
+        let changed_section = section.is_some();
         match section {
-            Some(s) => doc
+            Some(Some(s)) => doc
                 .set_plugin_section(plugin, s)
                 .map_err(|e| e.to_string())?,
-            None if force => doc.discard_plugin_section(plugin),
-            None => doc
+            Some(None) if force => doc.discard_plugin_section(plugin),
+            Some(None) => doc
                 .remove_plugin_section(plugin)
                 .map_err(|e| e.to_string())?,
+            None => {}
+        }
+        if !bodies.is_empty() {
+            if let Err(e) = doc.apply_plugin_bodies(plugin, owner_name, bodies) {
+                // Alles oder nichts: auch der Abschnitt geht auf den Stand vor dem Schritt.
+                if changed_section {
+                    let back = self.history.current().clone();
+                    self.state.restore_document(back)?;
+                }
+                return Err(e.to_string());
+            }
+            // Körperliste, Netze und Szene aus dem neuen Stand.
+            self.state.refresh();
         }
         self.tracker.reset(self.state.document.edit_count());
         self.state.undo_label_hint = None;

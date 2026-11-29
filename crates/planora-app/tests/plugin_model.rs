@@ -537,9 +537,9 @@ fn no_right_no_data() {
     let alle = bild_meldungen(&mut ws, &ctx);
     assert!(!alle.iter().any(|m| m.starts_with("skizzen:")), "{alle:?}");
     assert!(!alle.is_empty(), "ein Fehler kommt zurück");
-    // Das Programm setzt `model-read` jetzt um, `model-write` weiter nicht.
+    // Das Programm setzt `model-read` um, seit Etappe 6 auch `model-write`.
     assert!(ws.plugins.host.right_available(Right::ModelRead));
-    assert!(!ws.plugins.host.right_available(Right::ModelWrite));
+    assert!(ws.plugins.host.right_available(Right::ModelWrite));
     assert!(!ws.plugins.host.granted(FAELLE, Right::ModelRead));
 }
 

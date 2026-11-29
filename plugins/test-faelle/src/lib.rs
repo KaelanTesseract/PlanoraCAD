@@ -66,6 +66,16 @@
 //! Schritt Extrusion mit Löchern, STEP und Netz einfügen, die erste durch eine Drehung ersetzen,
 //! die zweite entfernen, `own`; meldet „koerper <a> <b> <c> eigene <n>“). `on-edit-body` meldet
 //! „bearbeiten <body> <Länge von params>“.
+//! Körper im Programm (Etappe 6, Task 6; Name, Farbe, Ordner und Bemerkung gesetzt), ebenfalls
+//! im Befehl `koerper` (die 100 Befehle sind voll): Fall = Ziel % 100, Körper-Kennung = Ziel /
+//! 100. 5 `koerper-einfuegen` (Quader 10 × 10 × 5 mit Löchern in einem Schritt, meldet
+//! „koerper <id>“), 6 `koerper-zwei` (zwei Quader in einem Schritt, meldet „koerper <a> <b>“),
+//! 7 `koerper-ersetzen` und 8 `koerper-entfernen` (`ersetzen` mit leerem `label-key`, Quader 8 mm
+//! dick), 9 `koerper-rollback` (`insert`, dann `rollback`), 10 `koerper-ungueltig` (Dicke 0),
+//! 11 `koerper-drehen-loch` (Drehung mit Löchern), 12 `koerper-step-zweimal` (zwei Körper aus
+//! denselben STEP-Bytes, `quader.step`, meldet „koerper <a> <b>“), 13 `koerper-lang`
+//! (`begin-long` und `insert`, ohne `commit`, meldet „koerper <id>“; beenden mit `lang-ende`),
+//! 14 `koerper-eigene` (meldet „eigene <Kennungen>“).
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
 
@@ -603,6 +613,111 @@ fn eigenschaften(name: &str) -> BodyProps {
     }
 }
 
+/// Name `name`, rot, im Ordner „Teile“, mit Bemerkung (die Fälle von Task 6, Ruling 9).
+fn eigenschaften_voll(name: &str) -> BodyProps {
+    BodyProps {
+        note: Some("Prüfkörper aus Test-Fälle".into()),
+        ..eigenschaften(name)
+    }
+}
+
+/// Ein Quader 10 × 10 mit den Löchern aus [`profil`], `dicke` mm dick.
+fn quader(dicke: f64) -> BodyRecipe {
+    BodyRecipe::Extrude(ExtrudeRecipe {
+        plane: xy_ebene(),
+        profile: profil(),
+        depth: dicke,
+        direction: ExtrudeDirection::OneSide,
+    })
+}
+
+/// Ein Quader 10 × 20 × 30 als STEP (dieselben Bytes bei jedem Aufruf).
+fn step_quader() -> BodyRecipe {
+    BodyRecipe::Step(StepRecipe {
+        bytes: include_bytes!("quader.step").to_vec(),
+        pose: ohne_lage(),
+    })
+}
+
+/// Die Körper-Fälle 5 bis 14 von Task 6 (siehe Modulbeschreibung); `ziel` ist die Kennung des
+/// Körpers für `ersetzen` und `entfernen`.
+fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
+    match id {
+        "koerper-einfuegen" => {
+            document::begin("koerper", &[])?;
+            let a = bodies::insert(&quader(5.0), &eigenschaften_voll("Quader"), b"q")?;
+            document::commit()?;
+            ui::message(Level::Info, &format!("koerper {a}"));
+            Ok(())
+        }
+        "koerper-zwei" => {
+            document::begin("koerper", &[])?;
+            let a = bodies::insert(&quader(5.0), &eigenschaften_voll("Quader"), b"")?;
+            let b = bodies::insert(&quader(3.0), &eigenschaften_voll("Platte"), b"")?;
+            document::commit()?;
+            ui::message(Level::Info, &format!("koerper {a} {b}"));
+            Ok(())
+        }
+        "koerper-ersetzen" => {
+            document::begin("", &[])?;
+            bodies::replace(
+                ziel.unwrap_or(0),
+                &quader(8.0),
+                &eigenschaften_voll("Quader"),
+                b"neu",
+            )?;
+            document::commit()
+        }
+        "koerper-entfernen" => {
+            document::begin("koerper-weg", &[])?;
+            bodies::remove(ziel.unwrap_or(0))?;
+            document::commit()
+        }
+        "koerper-rollback" => {
+            document::begin("koerper", &[])?;
+            bodies::insert(&quader(5.0), &eigenschaften_voll("Quader"), b"")?;
+            document::rollback();
+            Ok(())
+        }
+        "koerper-ungueltig" => {
+            document::begin("koerper", &[])?;
+            bodies::insert(&quader(0.0), &eigenschaften_voll("Flach"), b"")?;
+            document::commit()
+        }
+        "koerper-drehen-loch" => {
+            document::begin("koerper", &[])?;
+            let drehung = BodyRecipe::Revolve(RevolveRecipe {
+                plane: xy_ebene(),
+                profile: profil(),
+                axis: (-1.0, 0.0, -1.0, 1.0),
+                angle: 360.0,
+            });
+            bodies::insert(&drehung, &eigenschaften_voll("Walze"), b"")?;
+            document::commit()
+        }
+        "koerper-step-zweimal" => {
+            document::begin("koerper", &[])?;
+            let a = bodies::insert(&step_quader(), &eigenschaften_voll("Teil"), b"")?;
+            let b = bodies::insert(&step_quader(), &eigenschaften_voll("Teil"), b"")?;
+            document::commit()?;
+            ui::message(Level::Info, &format!("koerper {a} {b}"));
+            Ok(())
+        }
+        "koerper-lang" => {
+            document::begin_long("koerper", &[])?;
+            let a = bodies::insert(&quader(5.0), &eigenschaften_voll("Quader"), b"")?;
+            ui::message(Level::Info, &format!("koerper {a}"));
+            Ok(())
+        }
+        "koerper-eigene" => {
+            let ids: Vec<String> = bodies::own()?.iter().map(|b| b.id.to_string()).collect();
+            ui::message(Level::Info, &format!("eigene {}", ids.join(" ")));
+            Ok(())
+        }
+        _ => Err(format!("unbekannter koerper-befehl {id}")),
+    }
+}
+
 /// Die Körper-Fälle des Befehls `koerper` (siehe Modulbeschreibung).
 fn koerper_fall(fall: u64) -> Result<(), String> {
     match fall {
@@ -645,7 +760,22 @@ fn koerper_fall(fall: u64) -> Result<(), String> {
             ui::message(Level::Info, &format!("koerper {a} {b} {c} eigene {n}"));
             Ok(())
         }
-        _ => Err(format!("unbekannter koerper-fall {fall}")),
+        n => {
+            let name = match n % 100 {
+                5 => "koerper-einfuegen",
+                6 => "koerper-zwei",
+                7 => "koerper-ersetzen",
+                8 => "koerper-entfernen",
+                9 => "koerper-rollback",
+                10 => "koerper-ungueltig",
+                11 => "koerper-drehen-loch",
+                12 => "koerper-step-zweimal",
+                13 => "koerper-lang",
+                14 => "koerper-eigene",
+                _ => return Err(format!("unbekannter koerper-fall {fall}")),
+            };
+            koerper_befehl(name, Some(n / 100))
+        }
     }
 }
 

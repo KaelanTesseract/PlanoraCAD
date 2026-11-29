@@ -1,0 +1,433 @@
+//! Plug-ins Etappe 6, Task 6: Körper im Schritt schreiben. `bodies.insert`/`replace`/`remove`
+//! sammeln im offenen Schritt; `commit` legt alles als genau einen Rückgängig-Schritt an,
+//! `rollback` und ein verworfener langer Schritt hinterlassen nichts. Fehler der Anleitung kommen
+//! sofort (`invalid-recipe: …`, `unsupported: …`), fremde Körper sind tabu (`not-owner`), ein
+//! Feature des Nutzers zwischen `insert` und `commit` lässt `commit` scheitern
+//! (`document-changed`).
+//!
+//! Das Test-Plug-in `test-faelle` wird in Temp-Fundorte installiert, mit `model-write` erlaubt;
+//! Konfiguration liegt in Temp (nie in AppData).
+
+mod common;
+
+use egui::{Pos2, Rect, vec2};
+use planora_app::plugin_document;
+use planora_app::plugins::{self, Plugins};
+use planora_app::workspace::Workspace;
+use planora_app::{fonts, theme};
+use planora_feature::{ExtrudeDirection, FeatureId, NewPluginBody, NewRecipe, PluginBodyOp};
+use planora_kernel::{Profile as KProfile, ProfileLoop};
+use planora_math::{DVec2, DVec3, Frame};
+use planora_plugin_host::manifest::Right;
+use planora_plugin_host::package::Package;
+use planora_plugin_host::places::{self as plugin_places, Places};
+use planora_plugin_host::runtime::CommandContext;
+use planora_plugin_host::{EntryState, HostEvent};
+use planora_project::config::Config;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const FAELLE: &str = "planora.test-faelle";
+
+/// Arbeitsbereich mit laufendem `test-faelle` (`model-write` im Manifest und dauerhaft erlaubt)
+/// und den echten Diensten des Programms.
+fn arbeitsbereich(name: &str) -> (Workspace, egui::Context) {
+    planora_i18n::set_global(planora_i18n::german());
+    let root = common::temp_root(&format!("planora-plugin-bodies-{name}"));
+    let p = Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    };
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/test-faelle.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    plugin_places::install(&p, &pkg, None).unwrap();
+    let toml = p.user.join(FAELLE).join("plugin.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        text.replace("rights = [\"net\"]", "rights = [\"net\", \"model-write\"]"),
+    )
+    .unwrap();
+    let mut config = Config::default();
+    config.plugins.insert(
+        FAELLE.to_string(),
+        planora_project::config::PluginConfig {
+            enabled: true,
+            rights: std::collections::BTreeMap::from([(
+                "model-write".to_string(),
+                "allowed".to_string(),
+            )]),
+            author: Some("Dennis Guse".to_string()),
+            net_hosts: Vec::new(),
+            source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
+            settings: Default::default(),
+        },
+    );
+    let mut ws = Workspace::new(None, config.clone());
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    ws.config_path = root.join("cfg").join("config.json");
+    ws.plugins = Plugins::new(p, &config);
+    ws.plugins.host.set_language("de");
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    theme::apply(&ctx, true);
+    warten(&mut ws, &ctx);
+    assert!(laeuft(&ws), "test-faelle läuft");
+    assert!(ws.plugins.host.granted(FAELLE, Right::ModelWrite));
+    // Was beim Start kam (etwa „start …“), stört die Prüfungen nicht.
+    let _ = bild_meldungen(&mut ws, &ctx);
+    (ws, ctx)
+}
+
+fn laeuft(ws: &Workspace) -> bool {
+    ws.plugins
+        .host
+        .entries()
+        .iter()
+        .any(|e| e.id == FAELLE && e.state == EntryState::Running)
+}
+
+/// Bilder, bis kein Plug-in mehr lädt.
+fn warten(ws: &mut Workspace, ctx: &egui::Context) {
+    let start = Instant::now();
+    loop {
+        bild(ws, ctx);
+        let busy = ws
+            .plugins
+            .host
+            .entries()
+            .iter()
+            .any(|e| e.state == EntryState::Loading);
+        if !busy {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Ein Bild der Plug-ins ([`plugins::show`]).
+fn bild(ws: &mut Workspace, ctx: &egui::Context) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| plugins::show(ui.ctx(), ws));
+    out.drop_without_applying_deltas();
+}
+
+/// Die wartenden Meldungen der Plug-ins direkt aus dem Host, ein Bild und die Statuszeile.
+fn bild_meldungen(ws: &mut Workspace, ctx: &egui::Context) -> Vec<String> {
+    let mut seen = abholen(ws);
+    ws.active_tab_mut().state.message = None;
+    bild(ws, ctx);
+    seen.extend(ws.active_tab().state.message.clone());
+    seen.extend(abholen(ws));
+    seen
+}
+
+fn abholen(ws: &mut Workspace) -> Vec<String> {
+    ws.plugins
+        .host
+        .poll()
+        .into_iter()
+        .filter_map(|e| match e {
+            HostEvent::Message { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Führt den Befehl `id` (Ziel `target`) aus und liefert die Meldungen danach.
+fn befehl(ws: &mut Workspace, ctx: &egui::Context, id: &str, target: Option<u64>) -> Vec<String> {
+    plugin_document::run_command_in(
+        ws,
+        FAELLE,
+        id,
+        CommandContext {
+            workspace: None,
+            target,
+        },
+    );
+    bild_meldungen(ws, ctx)
+}
+
+/// Ein Körper-Fall von `test-faelle` (Befehl `koerper`, Ziel = Kennung · 100 + Fall).
+fn fall(ws: &mut Workspace, ctx: &egui::Context, name: &str, kennung: u64) -> Vec<String> {
+    let n = match name {
+        "koerper-einfuegen" => 5,
+        "koerper-zwei" => 6,
+        "koerper-ersetzen" => 7,
+        "koerper-entfernen" => 8,
+        "koerper-rollback" => 9,
+        "koerper-ungueltig" => 10,
+        "koerper-drehen-loch" => 11,
+        "koerper-step-zweimal" => 12,
+        "koerper-lang" => 13,
+        "koerper-eigene" => 14,
+        _ => panic!("unbekannter Fall {name}"),
+    };
+    befehl(ws, ctx, "koerper", Some(kennung * 100 + n))
+}
+
+/// Die Kennungen aus der Meldung „<wort> <a> <b> …“.
+fn kennungen(meldungen: &[String], wort: &str) -> Vec<u64> {
+    let m = meldungen
+        .iter()
+        .find_map(|m| m.strip_prefix(&format!("{wort} ")))
+        .unwrap_or_else(|| panic!("keine Meldung „{wort} …“: {meldungen:?}"));
+    m.split_whitespace().map(|t| t.parse().unwrap()).collect()
+}
+
+/// Die Plug-in-Körper des aktiven Tabs (Kennung, Besitzer).
+fn koerper(ws: &Workspace) -> Vec<(u64, String)> {
+    ws.active_tab()
+        .state
+        .document
+        .plugin_bodies()
+        .into_iter()
+        .map(|(id, b)| (id.0, b.owner.clone()))
+        .collect()
+}
+
+fn schritte(ws: &Workspace) -> usize {
+    ws.active_tab().history().undo_len()
+}
+
+/// Strg+Z wie über Taste, Menü oder Verlaufsknopf.
+fn rueckgaengig(ws: &mut Workspace) {
+    planora_app::commands::run_action(ws, planora_app::keymap::Action::Undo);
+}
+
+/// Nichts vom Plug-in übrig: kein Feature, keine Form, kein Netz, kein Körper in der Ansicht,
+/// der Verlauf wie vorher.
+fn nichts_uebrig(ws: &Workspace, verlauf: usize) {
+    let s = &ws.active_tab().state;
+    assert!(koerper(ws).is_empty(), "kein Plug-in-Körper");
+    assert!(s.document.features().is_empty(), "kein Feature");
+    let snap = s.document.snapshot();
+    assert!(snap.step_shapes.is_empty(), "keine Form");
+    assert!(snap.meshes.is_empty(), "kein Netz");
+    assert!(s.bodies.is_empty(), "kein Körper in der Ansicht");
+    assert_eq!(schritte(ws), verlauf, "Verlauf unverändert");
+}
+
+#[test]
+fn einfuegen_ist_ein_rueckgaengig_schritt() {
+    let (mut ws, ctx) = arbeitsbereich("einfuegen");
+    let vorher = schritte(&ws);
+    let m = fall(&mut ws, &ctx, "koerper-zwei", 0);
+    let ids = kennungen(&m, "koerper");
+    assert_eq!(ids.len(), 2);
+    assert_eq!(
+        koerper(&ws),
+        ids.iter()
+            .map(|i| (*i, FAELLE.to_string()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(schritte(&ws), vorher + 1, "genau ein Schritt");
+    assert_eq!(
+        ws.active_tab().state.bodies.len(),
+        2,
+        "beide in der Ansicht"
+    );
+    let b = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_body(FeatureId(ids[0]))
+        .unwrap()
+        .clone();
+    assert_eq!(b.owner_name, "Test-Fälle");
+    assert_eq!(b.color, Some(0xff00_00ff));
+    assert_eq!(b.folder.as_deref(), Some("Teile"));
+    assert_eq!(b.note.as_deref(), Some("Prüfkörper aus Test-Fälle"));
+    rueckgaengig(&mut ws);
+    nichts_uebrig(&ws, vorher);
+}
+
+#[test]
+fn rollback_verwirft_koerper() {
+    let (mut ws, ctx) = arbeitsbereich("rollback");
+    let m = fall(&mut ws, &ctx, "koerper-rollback", 0);
+    nichts_uebrig(&ws, 0);
+    assert!(m.is_empty(), "kein Fehler: {m:?}");
+}
+
+#[test]
+fn ungueltige_anleitung_sofort() {
+    let (mut ws, ctx) = arbeitsbereich("ungueltig");
+    let m = fall(&mut ws, &ctx, "koerper-ungueltig", 0);
+    assert!(m.iter().any(|t| t.starts_with("invalid-recipe: ")), "{m:?}");
+    nichts_uebrig(&ws, 0);
+    let m = fall(&mut ws, &ctx, "koerper-drehen-loch", 0);
+    assert!(m.iter().any(|t| t.starts_with("unsupported: ")), "{m:?}");
+    nichts_uebrig(&ws, 0);
+}
+
+#[test]
+fn step_zweimal_eine_form_in_der_app() {
+    let (mut ws, ctx) = arbeitsbereich("step-zweimal");
+    let m = fall(&mut ws, &ctx, "koerper-step-zweimal", 0);
+    assert_eq!(kennungen(&m, "koerper").len(), 2, "{m:?}");
+    assert_eq!(koerper(&ws).len(), 2);
+    let snap = ws.active_tab().state.document.snapshot();
+    assert_eq!(snap.step_shapes.len(), 1, "eine Form für beide Körper");
+    assert_eq!(ws.active_tab().state.bodies.len(), 2);
+    assert_eq!(schritte(&ws), 1);
+}
+
+/// Ein Körper des Plug-ins „planora.anderes“ direkt im Dokument (ohne Verlauf).
+fn fremder_koerper(ws: &mut Workspace) -> u64 {
+    let s = &mut ws.active_tab_mut().state;
+    let id = s.document.next_id();
+    let profil = KProfile {
+        outer: ProfileLoop::polygon(&[
+            DVec2::new(0.0, 0.0),
+            DVec2::new(10.0, 0.0),
+            DVec2::new(10.0, 10.0),
+            DVec2::new(0.0, 10.0),
+        ])
+        .unwrap(),
+        holes: Vec::new(),
+    };
+    s.document
+        .apply_plugin_bodies(
+            "planora.anderes",
+            "Anderes",
+            vec![PluginBodyOp::Insert {
+                id: FeatureId(id),
+                name: "Fremd".into(),
+                body: NewPluginBody {
+                    recipe: NewRecipe::Extrude {
+                        frame: Frame::WORLD,
+                        profile: profil,
+                        depth: 4.0,
+                        direction: ExtrudeDirection::OneSide,
+                    },
+                    color: None,
+                    folder: None,
+                    note: None,
+                    params: b"fremd".to_vec().into(),
+                },
+            }],
+        )
+        .unwrap();
+    s.refresh();
+    id
+}
+
+#[test]
+fn fremden_koerper_ersetzen_abgelehnt() {
+    let (mut ws, ctx) = arbeitsbereich("fremd");
+    let id = fremder_koerper(&mut ws);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    let vorher = ws.active_tab().state.document.snapshot();
+    let verlauf = schritte(&ws);
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen", id);
+    assert!(m.iter().any(|t| t == "not-owner"), "{m:?}");
+    let m = fall(&mut ws, &ctx, "koerper-entfernen", id);
+    assert!(m.iter().any(|t| t == "not-owner"), "{m:?}");
+    // Eine unbekannte Kennung.
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen", id + 100);
+    assert!(m.iter().any(|t| t == "unknown-body"), "{m:?}");
+    let s = &ws.active_tab().state;
+    assert!(
+        s.document.snapshot().same_content(&vorher),
+        "nichts geändert"
+    );
+    assert_eq!(schritte(&ws), verlauf);
+    let b = s.document.plugin_body(FeatureId(id)).unwrap();
+    assert_eq!(b.owner, "planora.anderes");
+    assert_eq!(&*b.params, b"fremd");
+}
+
+#[test]
+fn eigene_koerper() {
+    let (mut ws, ctx) = arbeitsbereich("eigene");
+    let fremd = fremder_koerper(&mut ws);
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let ids = kennungen(&m, "koerper");
+    assert_eq!(ids.len(), 1);
+    assert_ne!(ids[0], fremd);
+    let m = fall(&mut ws, &ctx, "koerper-eigene", 0);
+    assert_eq!(kennungen(&m, "eigene"), ids, "genau der eigene Körper");
+}
+
+#[test]
+fn langer_schritt_verwirft_koerper() {
+    let (mut ws, ctx) = arbeitsbereich("lang");
+    // Strg+Z bricht den Schritt ab; seine Körper kommen nie ins Dokument.
+    let m = fall(&mut ws, &ctx, "koerper-lang", 0);
+    assert_eq!(kennungen(&m, "koerper").len(), 1, "{m:?}");
+    nichts_uebrig(&ws, 0);
+    rueckgaengig(&mut ws);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    let _ = befehl(&mut ws, &ctx, "lang-ende", None);
+    nichts_uebrig(&ws, 0);
+    // Tab-Wechsel.
+    let _ = fall(&mut ws, &ctx, "koerper-lang", 0);
+    ws.new_tab();
+    ws.activate(1);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    ws.activate(0);
+    let _ = befehl(&mut ws, &ctx, "lang-ende", None);
+    nichts_uebrig(&ws, 0);
+    // Das Plug-in stürzt ab und wird neu gestartet.
+    let _ = fall(&mut ws, &ctx, "koerper-lang", 0);
+    let _ = befehl(&mut ws, &ctx, "panik", None);
+    assert!(!laeuft(&ws), "abgestürzt");
+    nichts_uebrig(&ws, 0);
+    ws.plugins.restart(FAELLE);
+    warten(&mut ws, &ctx);
+    assert!(laeuft(&ws));
+    let _ = befehl(&mut ws, &ctx, "lang-ende", None);
+    nichts_uebrig(&ws, 0);
+}
+
+#[test]
+fn commit_nach_fremder_aenderung_lehnt_ab() {
+    let (mut ws, ctx) = arbeitsbereich("fremde-aenderung");
+    let m = fall(&mut ws, &ctx, "koerper-lang", 0);
+    assert_eq!(kennungen(&m, "koerper").len(), 1, "{m:?}");
+    let quader = ws
+        .active_tab_mut()
+        .state
+        .create_box(DVec3::new(5.0, 5.0, 5.0))
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let verlauf = schritte(&ws);
+    let m = befehl(&mut ws, &ctx, "lang-ende", None);
+    assert!(m.iter().any(|t| t == "document-changed"), "{m:?}");
+    let s = &ws.active_tab().state;
+    assert!(koerper(&ws).is_empty(), "kein Plug-in-Körper");
+    let ids: Vec<FeatureId> = s.document.features().iter().map(|f| f.id).collect();
+    assert_eq!(ids, vec![quader], "nur der Quader des Nutzers");
+    assert_eq!(schritte(&ws), verlauf, "kein Schritt dazu");
+}
+
+#[test]
+fn bearbeiten_schritt_heisst_name_bearbeiten() {
+    let (mut ws, ctx) = arbeitsbereich("bearbeiten");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen", id);
+    assert!(m.is_empty(), "{m:?}");
+    assert_eq!(schritte(&ws), 2);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Quader bearbeiten")
+    );
+    let b = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_body(FeatureId(id))
+        .unwrap()
+        .clone();
+    assert_eq!(&*b.params, b"neu");
+}

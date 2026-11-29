@@ -1,6 +1,7 @@
 //! Feature-Baum von PlanoraCAD: Datenmodell, stabile Verweise auf Flächen und Kanten,
 //! Berechnung und Neuberechnung mit Zwischenspeicher, Änderungsoperationen, Netz-Körper und STEP-Körper.
 
+mod body_extent;
 pub mod canvas;
 pub mod clipboard;
 mod compute;
@@ -36,6 +37,7 @@ pub mod surface_project;
 pub mod text_refs;
 mod visibility;
 
+pub use body_extent::BodyExtent;
 pub use canvas::{
     CanvasBase, CanvasFeature, CanvasImage, ImageId, MAX_CANVAS_OPACITY, MAX_CANVAS_SCALE,
     MIN_CANVAS_SCALE, image_hash,

@@ -1144,3 +1144,82 @@ fn abgelehnter_schritt_nach_der_pruefung_hinterlaesst_nichts() {
     );
     d.check_invariants().unwrap();
 }
+
+/// Ersetzen und Entfernen eines Körpers, den derselbe Schritt erst einfügt (Task 6: die Kennung
+/// gilt ab `insert`).
+#[test]
+fn ersetzen_und_entfernen_im_selben_schritt() {
+    let mut d = Document::new();
+    let a = FeatureId(d.next_id());
+    let b = FeatureId(d.next_id() + 1);
+    let ops = vec![
+        PluginBodyOp::Insert {
+            id: a,
+            name: "A".into(),
+            body: plugin_box(10.0, 5.0),
+        },
+        PluginBodyOp::Insert {
+            id: b,
+            name: "B".into(),
+            body: plugin_box(4.0, 4.0),
+        },
+        PluginBodyOp::Replace {
+            id: a,
+            name: "A2".into(),
+            body: plugin_box(10.0, 8.0),
+        },
+        PluginBodyOp::Remove { id: b },
+    ];
+    d.apply_plugin_bodies("a", "Alpha", ops).unwrap();
+    assert_eq!(d.feature(a).unwrap().name, "A2");
+    assert!((doc_volume(&d, a) - 800.0).abs() < 1e-6);
+    assert!(d.feature(b).is_none(), "im Schritt entfernt");
+    // Zweimal entfernen bleibt unbekannt.
+    let c = FeatureId(d.next_id());
+    let ops = vec![
+        PluginBodyOp::Insert {
+            id: c,
+            name: "C".into(),
+            body: plugin_box(4.0, 4.0),
+        },
+        PluginBodyOp::Remove { id: c },
+        PluginBodyOp::Remove { id: c },
+    ];
+    assert_eq!(
+        refusal(d.apply_plugin_bodies("a", "Alpha", ops)),
+        "unknown-body"
+    );
+    assert!(d.feature(c).is_none());
+    d.check_invariants().unwrap();
+}
+
+/// Hülle und Volumen je Ersteller (Ruling 6): Quader 10 × 10 × 5; ein Netz ohne Volumen.
+#[test]
+fn huelle_und_volumen_je_ersteller() {
+    let mut d = Document::new();
+    let a = insert(&mut d, "Quader", plugin_box(10.0, 5.0));
+    let e = d.creator_extent(a).unwrap();
+    assert!((e.min - DVec3::ZERO).length() < 1e-9, "{e:?}");
+    assert!(
+        (e.max - DVec3::new(10.0, 10.0, 5.0)).length() < 1e-9,
+        "{e:?}"
+    );
+    assert!((e.volume.unwrap() - 500.0).abs() < 1e-6, "{e:?}");
+    let mesh = ExchangeMesh {
+        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+        indices: vec![0, 1, 2],
+    };
+    let n = insert(
+        &mut d,
+        "Netz",
+        new_body(NewRecipe::Mesh {
+            mesh: Arc::new(mesh),
+            rotation: DQuat::IDENTITY,
+            offset: DVec3::new(0.0, 0.0, 7.0),
+        }),
+    );
+    let e = d.creator_extent(n).unwrap();
+    assert_eq!(e.volume, None);
+    assert!((e.max - DVec3::new(1.0, 2.0, 7.0)).length() < 1e-6, "{e:?}");
+    assert!(d.creator_extent(FeatureId(999)).is_none());
+}

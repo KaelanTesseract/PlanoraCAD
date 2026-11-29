@@ -602,13 +602,25 @@ impl Document {
         if b.owner != owner {
             return Err(refuse("not-owner"));
         }
-        // Ein Netz-Körper hat keinen Kernel-Körper; ein fehlerhafter, unterdrückter oder
-        // zurückgerollter Körper gehört dem Plug-in weiter, es darf ihn reparieren.
-        let has_solid = !matches!(b.recipe, PluginRecipe::Mesh { .. });
-        if has_solid && f.status == FeatureStatus::Ok && self.bodies_of_creator(id).is_empty() {
+        if !self.plugin_body_stands(id) {
             return Err(refuse("unknown-body"));
         }
         Ok(b)
+    }
+
+    /// Besteht der Plug-in-Körper `id` noch als eigener Körper (nicht in einen anderen Körper
+    /// verrechnet)? Ein Netz-Körper hat keinen Kernel-Körper; ein fehlerhafter, unterdrückter oder
+    /// zurückgerollter Körper gehört dem Plug-in weiter, es darf ihn reparieren (Ruling 11).
+    /// `false` für fehlende Features und andere Arten.
+    pub fn plugin_body_stands(&self, id: FeatureId) -> bool {
+        let Some(f) = self.feature(id) else {
+            return false;
+        };
+        let FeatureKind::PluginBody(b) = &f.kind else {
+            return false;
+        };
+        let has_solid = !matches!(b.recipe, PluginRecipe::Mesh { .. });
+        !(has_solid && f.status == FeatureStatus::Ok && self.bodies_of_creator(id).is_empty())
     }
 
     /// Prüft Namen, Ordner, Bemerkung, Werte und baut das Rezept zur Probe (Herkunft 0).
@@ -775,6 +787,9 @@ impl Document {
     fn check_plugin_ops(&self, owner: &str, ops: &[PluginBodyOp]) -> Result<(), FeatureError> {
         let mut next = self.next_id;
         let mut removed: Vec<FeatureId> = Vec::new();
+        // In diesem Schritt eingefügt: gehört `owner`, das Plug-in darf es im selben Schritt
+        // ersetzen oder entfernen (es gibt noch keine Nutzer).
+        let mut inserted: Vec<FeatureId> = Vec::new();
         let mut pending: Vec<Arc<StepShape>> = Vec::new();
         for op in ops {
             match op {
@@ -783,6 +798,7 @@ impl Document {
                         return Err(refuse("document-changed"));
                     }
                     next = next.saturating_add(1);
+                    inserted.push(*id);
                     self.check_new_body(name, body)?;
                     self.note_pending_shape(&body.recipe, &mut pending);
                 }
@@ -790,13 +806,19 @@ impl Document {
                     if removed.contains(id) {
                         return Err(refuse("unknown-body"));
                     }
-                    self.owned_plugin_body(*id, owner)?;
+                    if !inserted.contains(id) {
+                        self.owned_plugin_body(*id, owner)?;
+                    }
                     self.check_new_body(name, body)?;
                     self.note_pending_shape(&body.recipe, &mut pending);
                 }
                 PluginBodyOp::Remove { id } => {
                     if removed.contains(id) {
                         return Err(refuse("unknown-body"));
+                    }
+                    if inserted.contains(id) {
+                        removed.push(*id);
+                        continue;
                     }
                     self.owned_plugin_body(*id, owner)?;
                     let users: Vec<String> = self

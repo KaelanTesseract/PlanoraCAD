@@ -313,41 +313,26 @@ fn install_shows_license_hint() {
     assert!(!seen.iter().any(|s| s.text.starts_with("Quelle:")));
 }
 
-/// Rechte, die diese Version noch nicht umsetzt, zeigt der Dialog als „noch nicht verfügbar“.
+/// Alle Rechte setzt diese Version um (`model-write` seit Etappe 6): Der Dialog zeigt keines als
+/// „noch nicht verfügbar“, sondern fragt beim ersten Gebrauch.
 #[test]
-fn install_shows_unavailable_rights() {
+fn install_shows_rights_as_available() {
     let mut h = harness(
         "nicht-verfuegbar",
         orte("nicht-verfuegbar", &[], &[]),
         Config::default(),
     );
     let mut pkg = paket("test-faelle");
-    pkg.manifest.rights.insert(Right::ModelWrite);
+    pkg.manifest.rights = [Right::ModelWrite].into();
+    pkg.manifest.net_hosts.clear();
     h.ws.plugins.offer_install(pkg, None);
     let seen = bild(&mut h, vec![]);
-    assert!(
-        has(&seen, "in dieser Version noch nicht verfügbar"),
-        "{}",
-        join(&seen)
-    );
+    assert!(!has(&seen, "in dieser Version noch nicht verfügbar"));
     assert!(
         has(&seen, "wird beim ersten Gebrauch gefragt"),
         "{}",
         join(&seen)
     );
-    // Nur ein nicht verfügbares Recht (`model-write`; `fs-folder` und `model-read` setzt das
-    // Programm seit Etappe 2 um): kein Hinweis aufs Nachfragen.
-    let mut pkg = paket("test-faelle");
-    pkg.manifest.rights = [Right::ModelWrite].into();
-    pkg.manifest.net_hosts.clear();
-    h.ws.plugins.offer_install(pkg, None);
-    let seen = bild(&mut h, vec![]);
-    assert!(
-        has(&seen, "in dieser Version noch nicht verfügbar"),
-        "{}",
-        join(&seen)
-    );
-    assert!(!has(&seen, "Das Programm fragt beim ersten Gebrauch nach."));
     // `fs-folder` gilt im Programm als verfügbar (die Dienste bieten es an).
     let mut pkg = paket("test-faelle");
     pkg.manifest.rights = [Right::FsFolder].into();

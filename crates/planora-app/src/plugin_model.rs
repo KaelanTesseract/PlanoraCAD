@@ -322,13 +322,17 @@ impl ModelCache {
 /// zählt mit: Nach „Nur diesmal“ oder „Erlauben“ liest das Plug-in womöglich gleich in
 /// `on-result`, ohne dass vorher ein Tab bereitgelegt wird.
 pub(crate) fn wanted(host: &PluginHost) -> bool {
+    wanted_right(host, Right::ModelRead)
+}
+
+/// Wie [`wanted`] für ein beliebiges Recht (`model-write`: die Angaben für `bodies.own`).
+pub(crate) fn wanted_right(host: &PluginHost, right: Right) -> bool {
     host.entries().iter().any(|e| {
         e.state == planora_plugin_host::EntryState::Running
             && e.active
                 .and_then(|a| e.found.get(a))
-                .is_some_and(|f| f.manifest.rights.contains(&Right::ModelRead))
-            && (e.rights.state(Right::ModelRead) != Some(Grant::Denied)
-                || host.allowed_now(&e.id, Right::ModelRead))
+                .is_some_and(|f| f.manifest.rights.contains(&right))
+            && (e.rights.state(right) != Some(Grant::Denied) || host.allowed_now(&e.id, right))
     })
 }
 

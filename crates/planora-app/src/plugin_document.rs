@@ -29,13 +29,15 @@
 
 use crate::workspace::{Prompt, Workspace};
 use planora_feature::{
-    MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData, Snapshot,
+    FeatureId, MAX_BODY_OPS, MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginBodyOp,
+    PluginSection, SectionData, Snapshot,
 };
 use planora_i18n::tr;
 use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::runtime::{
-    CommandContext, DocumentEvent, Profile, Section, SketchInfo, ToolEnd,
+    BodyInfo, BodyProps, BodyRecipe, CommandContext, DocumentEvent, Profile, Section, SketchInfo,
+    ToolEnd,
 };
 use planora_plugin_host::{DocState, EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -43,6 +45,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Die Abschnitte eines Dokuments (Kennung → Abschnitt).
 type Sections = BTreeMap<String, Arc<PluginSection>>;
+
+/// Hülle und Volumen der Plug-in-Körper je (Tab, Kennung) mit dem Stand, aus dem sie stammen
+/// (Kennung und Ergebnisstand jedes ihrer Körper).
+type OwnCache = HashMap<(u64, u64), (Vec<(u64, u64)>, BodyInfo)>;
 
 /// Der aktive Tab, wie ihn die Plug-ins sehen.
 struct Active {
@@ -56,6 +62,14 @@ struct Active {
     model_rev: u64,
     /// Zähler der Abschnitte je Plug-in (`DocTab::section_revs`).
     section_revs: HashMap<String, u64>,
+    /// Die nächste freie Feature-Kennung des Tabs ([`planora_feature::Document::next_id`]):
+    /// `begin` reserviert ab hier die Kennungen der eingefügten Körper.
+    next_id: u64,
+    /// Die Plug-in-Körper des Tabs, die ihr Besitzer noch ersetzen oder entfernen kann
+    /// (Kennung, Besitzer; verrechnete fehlen, Ruling 1).
+    plugin_bodies: Vec<(u64, String)>,
+    /// Die sichtbaren Plug-in-Körper für `bodies.own` (nur, wenn ein Plug-in schreiben darf).
+    own: Vec<BodyInfo>,
 }
 
 /// Eine offene Transaktion eines Plug-ins.
@@ -67,6 +81,22 @@ struct Open {
     /// Ein langer Schritt (`begin-long`): offen über das Ende des Aufrufs hinaus, bis `commit`,
     /// `rollback` oder [`cancel_long_steps`](PluginDocument::cancel_long_steps).
     long: bool,
+    /// Die Körper-Änderungen des Schritts (`bodies.*`); sie verfallen mit dem Schritt.
+    bodies: Vec<PluginBodyOp>,
+    /// `next_id` des Tabs bei `begin`: Das n-te `insert` bekommt `first_id + n`.
+    first_id: u64,
+    /// `begin` ohne `label-key` (Name des Schritts dann aus dem Plug-in-Namen).
+    label_key_empty: bool,
+}
+
+impl Open {
+    /// Zahl der Einfügungen im Schritt.
+    fn inserts(&self) -> u64 {
+        self.bodies
+            .iter()
+            .filter(|op| matches!(op, PluginBodyOp::Insert { .. }))
+            .count() as u64
+    }
 }
 
 /// Ein übernommenes `commit`, das der Arbeitsbereich als Schritt anlegt.
@@ -74,7 +104,10 @@ struct Commit {
     tab: u64,
     plugin: String,
     label: String,
-    section: Option<PluginSection>,
+    /// `None`: Abschnitt unverändert; `Some(None)`: entfernen; `Some(Some(s))`: setzen.
+    section: Option<Option<PluginSection>>,
+    bodies: Vec<PluginBodyOp>,
+    label_key_empty: bool,
 }
 
 #[derive(Default)]
@@ -116,6 +149,9 @@ pub struct PluginDocument {
     /// Die Ebenenspeicher der Zeichenflächen je Tab und Arbeitsbereich
     /// ([`crate::plugin_canvas`]), geteilt mit den Diensten.
     pub canvas: crate::plugin_canvas::CanvasShared,
+    /// Hülle und Volumen der Plug-in-Körper je (Tab, Kennung) mit dem Stand, aus dem sie
+    /// stammen (Ergebnisstände ihrer Körper): Vernetzt wird nur nach einer Änderung.
+    own_cache: OwnCache,
 }
 
 impl PluginDocument {
@@ -272,11 +308,55 @@ impl Bridge {
     }
 }
 
+/// Die offene Transaktion von `plugin` mit Platz für eine weitere Körper-Änderung (höchstens
+/// [`MAX_BODY_OPS`] je Schritt, sonst `too-many-bodies`).
+fn body_room<'a>(b: &'a mut Bridge, plugin: &str) -> Result<&'a mut Open, String> {
+    let open = b.open_mut(plugin)?;
+    if open.bodies.len() >= MAX_BODY_OPS {
+        return Err("too-many-bodies".to_string());
+    }
+    Ok(open)
+}
+
+/// Wie [`body_room`] für `replace` und `remove` von `body`: ein Plug-in-Körper des Tabs (sonst
+/// `unknown-body`) von `plugin` (sonst `not-owner`) oder ein `insert` dieses Schritts; im Schritt
+/// schon entfernt ist er unbekannt.
+fn own_target<'a>(b: &'a mut Bridge, plugin: &str, body: u64) -> Result<&'a mut Open, String> {
+    let owner = b.active.as_ref().and_then(|a| {
+        a.plugin_bodies
+            .iter()
+            .find(|(id, _)| *id == body)
+            .map(|(_, o)| o.clone())
+    });
+    let open = body_room(b, plugin)?;
+    let mut inserted = false;
+    for op in &open.bodies {
+        match op {
+            PluginBodyOp::Remove { id } if id.0 == body => {
+                return Err("unknown-body".to_string());
+            }
+            PluginBodyOp::Insert { id, .. } if id.0 == body => inserted = true,
+            _ => {}
+        }
+    }
+    if !inserted {
+        match owner {
+            None => return Err("unknown-body".to_string()),
+            Some(o) if o != plugin => return Err("not-owner".to_string()),
+            Some(_) => {}
+        }
+    }
+    Ok(open)
+}
+
 impl HostServices for DocServices {
-    /// `fs-folder` ([`crate::plugin_files`]) und `model-read` ([`crate::plugin_model`]) setzt das
-    /// Programm um; `model-write` nicht.
+    /// `fs-folder` ([`crate::plugin_files`]), `model-read` ([`crate::plugin_model`]) und
+    /// `model-write` ([`crate::plugin_bodies`]) setzt das Programm um.
     fn offers(&self, right: Right) -> bool {
-        matches!(right, Right::FsFolder | Right::ModelRead)
+        matches!(
+            right,
+            Right::FsFolder | Right::ModelRead | Right::ModelWrite
+        )
     }
 
     fn model_sketches(&mut self, _plugin: &str) -> Result<Vec<SketchInfo>, String> {
@@ -319,7 +399,7 @@ impl HostServices for DocServices {
     fn document_begin(
         &mut self,
         plugin: &str,
-        _label_key: &str,
+        label_key: &str,
         label: &str,
         long: bool,
     ) -> Result<(), String> {
@@ -333,7 +413,7 @@ impl HostServices for DocServices {
         if let Some(why) = &active.blocked {
             return Err(why.clone());
         }
-        let tab = active.tab;
+        let (tab, first_id) = (active.tab, active.next_id);
         b.open.insert(
             plugin.to_string(),
             Open {
@@ -341,6 +421,9 @@ impl HostServices for DocServices {
                 label: label.to_string(),
                 change: None,
                 long,
+                bodies: Vec::new(),
+                first_id,
+                label_key_empty: label_key.is_empty(),
             },
         );
         Ok(())
@@ -379,34 +462,122 @@ impl HostServices for DocServices {
         if let Some(why) = &active.blocked {
             return Err(why.clone());
         }
-        let Some(section) = open.change else {
+        if !open.bodies.is_empty() && active.next_id != open.first_id {
+            // Seit `begin` kam ein Feature dazu: Die reservierten Kennungen stimmen nicht mehr,
+            // nichts wird angelegt.
+            return Err("document-changed".to_string());
+        }
+        if open.change.is_none() && open.bodies.is_empty() {
             return Ok(());
-        };
+        }
         // Der Stand gilt sofort, auch bevor der Arbeitsbereich den Schritt anlegt
         // ([`apply_commits`]); der Tab zählt dort gleich (nur bei geändertem Abschnitt), und das
         // nächste `publish` übernimmt dann seine Zähler.
-        let changed = active.sections.get(plugin).map(|s| &**s) != section.as_ref();
-        match &section {
-            Some(s) => active
-                .sections
-                .insert(plugin.to_string(), Arc::new(s.clone())),
-            None => active.sections.remove(plugin),
-        };
+        let mut changed = !open.bodies.is_empty();
+        if let Some(section) = &open.change {
+            let differs = active.sections.get(plugin).map(|s| &**s) != section.as_ref();
+            match section {
+                Some(s) => active
+                    .sections
+                    .insert(plugin.to_string(), Arc::new(s.clone())),
+                None => active.sections.remove(plugin),
+            };
+            if differs {
+                *active.section_revs.entry(plugin.to_string()).or_insert(0) += 1;
+                changed = true;
+            }
+        }
         if changed {
             active.model_rev += 1;
-            *active.section_revs.entry(plugin.to_string()).or_insert(0) += 1;
+        }
+        // Die Körper eines nächsten Schritts im selben Aufruf bekommen Kennungen hinter diesen.
+        active.next_id += open.inserts();
+        for op in &open.bodies {
+            match op {
+                PluginBodyOp::Insert { id, .. } => {
+                    active.plugin_bodies.push((id.0, plugin.to_string()));
+                }
+                PluginBodyOp::Remove { id } => active.plugin_bodies.retain(|(b, _)| *b != id.0),
+                PluginBodyOp::Replace { .. } => {}
+            }
         }
         b.done.push(Commit {
             tab: open.tab,
             plugin: plugin.to_string(),
             label: open.label,
-            section,
+            section: open.change,
+            bodies: open.bodies,
+            label_key_empty: open.label_key_empty,
         });
         Ok(())
     }
 
     fn document_rollback(&mut self, plugin: &str) {
+        // Die Körper des Schritts liegen in `Open` und verfallen mit ihm.
         lock(&self.shared).open.remove(plugin);
+    }
+
+    fn bodies_insert(
+        &mut self,
+        plugin: &str,
+        recipe: BodyRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        body_room(&mut lock(&self.shared), plugin)?;
+        // Gebaut wird ohne Sperre (STEP lesen kann dauern).
+        let (name, body) = crate::plugin_bodies::check_body(recipe, props, params)?;
+        let mut b = lock(&self.shared);
+        let open = body_room(&mut b, plugin)?;
+        let id = open.first_id.saturating_add(open.inserts());
+        open.bodies.push(PluginBodyOp::Insert {
+            id: FeatureId(id),
+            name,
+            body,
+        });
+        Ok(id)
+    }
+
+    fn bodies_replace(
+        &mut self,
+        plugin: &str,
+        body: u64,
+        recipe: BodyRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        own_target(&mut lock(&self.shared), plugin, body)?;
+        let (name, new) = crate::plugin_bodies::check_body(recipe, props, params)?;
+        let mut b = lock(&self.shared);
+        own_target(&mut b, plugin, body)?
+            .bodies
+            .push(PluginBodyOp::Replace {
+                id: FeatureId(body),
+                name,
+                body: new,
+            });
+        Ok(())
+    }
+
+    fn bodies_remove(&mut self, plugin: &str, body: u64) -> Result<(), String> {
+        let mut b = lock(&self.shared);
+        own_target(&mut b, plugin, body)?
+            .bodies
+            .push(PluginBodyOp::Remove {
+                id: FeatureId(body),
+            });
+        Ok(())
+    }
+
+    fn bodies_own(&mut self, plugin: &str) -> Result<Vec<BodyInfo>, String> {
+        let b = lock(&self.shared);
+        let active = b.active.as_ref().ok_or_else(|| tr!("plugin-doc-none"))?;
+        Ok(active
+            .own
+            .iter()
+            .filter(|i| i.owner.as_deref() == Some(plugin))
+            .cloned()
+            .collect())
     }
 
     fn files_read(&mut self, plugin: &str, handle: u64) -> Result<Vec<u8>, String> {
@@ -503,13 +674,33 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
     let i = ws.tab_index(tab).unwrap_or(ws.active);
     ws.tabs[i].sync_rev();
     let tab = &ws.tabs[i];
+    let doc = &tab.state.document;
+    let plugin_bodies: Vec<(u64, String)> = doc
+        .plugin_bodies()
+        .into_iter()
+        .filter(|(id, _)| doc.plugin_body_stands(*id))
+        .map(|(id, b)| (id.0, b.owner.clone()))
+        .collect();
+    let own = if crate::plugin_model::wanted_right(&ws.plugins.host, Right::ModelWrite) {
+        own_infos(
+            &mut ws.plugins.document.own_cache,
+            tab.id,
+            doc,
+            &plugin_bodies,
+        )
+    } else {
+        Vec::new()
+    };
     let active = Active {
         tab: tab.id,
-        sections: tab.state.document.plugin_sections().clone(),
+        sections: doc.plugin_sections().clone(),
         pending: tab.plugin_pending.clone(),
         blocked: tab.plugin_block(),
         model_rev: tab.model_rev,
         section_revs: tab.section_revs.clone(),
+        next_id: doc.next_id(),
+        plugin_bodies,
+        own,
     };
     ws.plugins.document.canvas.set_active_tab(tab.id);
     let wanted = crate::plugin_model::wanted(&ws.plugins.host);
@@ -521,6 +712,52 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
     } else {
         b.model.clear();
     }
+}
+
+/// Die Angaben für `bodies.own` im Tab `tab`: die sichtbaren Körper aus `bodies`
+/// ([`crate::plugin_bodies::body_info`]). Hülle und Volumen kommen aus `cache`, solange sich die
+/// Ergebnisstände ihrer Körper nicht geändert haben; Einträge anderer Körper des Tabs fallen weg.
+fn own_infos(
+    cache: &mut OwnCache,
+    tab: u64,
+    doc: &planora_feature::Document,
+    bodies: &[(u64, String)],
+) -> Vec<BodyInfo> {
+    cache.retain(|(t, id), _| *t != tab || bodies.iter().any(|(b, _)| b == id));
+    let mut out = Vec::new();
+    for (id, _) in bodies {
+        let creator = FeatureId(*id);
+        let key: Vec<(u64, u64)> = doc
+            .bodies_of_creator(creator)
+            .into_iter()
+            .map(|r| (r.feature.0, doc.result_version(r.feature)))
+            .collect();
+        let name = doc.feature(creator).map(|f| f.name.clone());
+        let cached = cache
+            .get(&(tab, *id))
+            .filter(|(k, _)| *k == key)
+            .map(|(_, info)| info.clone());
+        let info = match cached {
+            Some(info) => Some(info),
+            None => {
+                let info = crate::plugin_bodies::body_info(doc, creator);
+                match &info {
+                    Some(i) => {
+                        cache.insert((tab, *id), (key, i.clone()));
+                    }
+                    None => {
+                        cache.remove(&(tab, *id));
+                    }
+                }
+                info
+            }
+        };
+        if let (Some(mut info), Some(name)) = (info, name) {
+            info.name = name;
+            out.push(info);
+        }
+    }
+    out
 }
 
 /// Macht aus jedem übernommenen `commit` genau einen Rückgängig-Schritt im Tab aus `begin`,
@@ -535,9 +772,14 @@ pub fn apply_commits(ws: &mut Workspace) {
         let Some(i) = ws.tab_index(c.tab) else {
             continue;
         };
+        let owner_name = installed_entry(&ws.plugins.host, &c.plugin)
+            .and_then(|e| e.active.or(Some(0)).and_then(|a| e.found.get(a)))
+            .map_or_else(|| c.plugin.clone(), |f| f.manifest.name.clone());
         let tab = &mut ws.tabs[i];
         let counted = tab.model_rev;
-        if let Err(e) = tab.apply_plugin_change(&c.plugin, c.section, c.label, false) {
+        let label = step_label(&tab.state.document, &c);
+        if let Err(e) = tab.apply_plugin_commit(&c.plugin, &owner_name, c.section, c.bodies, label)
+        {
             tab.state.message = Some(e);
         }
         if tab.model_rev == counted {
@@ -548,6 +790,24 @@ pub fn apply_commits(ws: &mut Workspace) {
         ws.plugins.document.tree.invalidate(c.tab, &c.plugin);
     }
     publish(ws);
+}
+
+/// Der Name des Schritts: der aus `begin`; ohne `label-key` und bei genau einem `replace`
+/// „<Name> bearbeiten“ (wie Fusion „Extrusion1 bearbeiten“) mit dem Namen des Körpers.
+fn step_label(doc: &planora_feature::Document, c: &Commit) -> String {
+    if c.label_key_empty
+        && c.section.is_none()
+        && let [PluginBodyOp::Replace { id, name, .. }] = c.bodies.as_slice()
+    {
+        // Ein vom Nutzer gesetzter Name bleibt beim Ersetzen (Festlegung 4).
+        let keeps = doc.plugin_body(*id).is_some_and(|b| b.user_set.name);
+        let name = match doc.feature(*id) {
+            Some(f) if keeps => f.name.clone(),
+            _ => name.clone(),
+        };
+        return tr!("plugin-body-edit-step", name = name);
+    }
+    c.label.clone()
 }
 
 /// Führt einen Befehl eines Plug-ins aus (wie das Menü „Zusatzmodule“): vorher den aktiven Tab
@@ -879,7 +1139,7 @@ pub fn remove_data(ws: &mut Workspace, tab: u64, id: &str) {
     }
     let label = tr!("plugin-data-remove-step", id = id.to_string());
     let t = &mut ws.tabs[i];
-    if let Err(e) = t.apply_plugin_change(id, None, label, true) {
+    if let Err(e) = t.discard_plugin_data(id, label) {
         t.state.message = Some(e);
     }
     // Der Baum hängt vom Abschnitt ab: neu abfragen (wie in `apply_commits`).
