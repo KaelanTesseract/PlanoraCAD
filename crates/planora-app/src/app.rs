@@ -3544,6 +3544,8 @@ impl eframe::App for PlanoraApp {
             // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag.
             commands::track(&mut self.ws, Action::ExtrudeSketch);
         }
+        // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).
+        crate::plugin_bodies::deliver_edits(&mut self.ws);
         let dir = self.ws.exchange_dir.clone();
         let tab = self.ws.active_tab_mut();
         if let Some(id) = tab.state.edit_request.take() {

@@ -4511,3 +4511,4 @@ action-canvas-cut = Cut (plug-in canvas)
 action-canvas-paste = Paste (plug-in canvas)
 plugin-clipboard-not-allowed = Only a call you triggered may write to the clipboard.
 plugin-clipboard-too-large = The text for the clipboard is too large (1 MiB at most).
+plugin-body-owner-missing = The body comes from the plug-in "{ $name }", which is not running. Editing works again once the plug-in runs.

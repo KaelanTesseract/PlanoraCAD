@@ -4495,3 +4495,4 @@ action-canvas-cut = Ausschneiden (Plug-in-Fläche)
 action-canvas-paste = Einfügen (Plug-in-Fläche)
 plugin-clipboard-not-allowed = In die Zwischenablage darf nur ein Aufruf schreiben, den du ausgelöst hast.
 plugin-clipboard-too-large = Der Text für die Zwischenablage ist zu groß (höchstens 1 MiB).
+plugin-body-owner-missing = Der Körper stammt vom Plug-in „{ $name }“, das nicht läuft – Bearbeiten geht erst wieder mit dem Plug-in.

@@ -191,6 +191,7 @@ fn fall(ws: &mut Workspace, ctx: &egui::Context, name: &str, kennung: u64) -> Ve
         "koerper-eigene" => 14,
         "profil-key" => 21,
         "profil-wieder" => 22,
+        "koerper-dialog" => 23,
         _ => panic!("unbekannter Fall {name}"),
     };
     befehl(ws, ctx, "koerper", Some(kennung * 100 + n))
@@ -830,4 +831,187 @@ fn plugin_findet_gemerktes_profil_wieder() {
     let _ = bild_meldungen(&mut ws, &ctx);
     let m = fall(&mut ws, &ctx, "profil-wieder", 0);
     assert!(m.contains(&"profil weg".to_string()), "{m:?}");
+}
+
+// ---- Task 11: Bearbeiten über das Plug-in ---------------------------------------------------
+
+/// Doppelklick im Baum, in der Leiste oder „Bearbeiten“ im Menü: `browser::edit`, dann liefert
+/// die App im Bild die Wünsche ([`plugin_bodies::deliver_edits`]); danach die Meldungen.
+fn bearbeiten(ws: &mut Workspace, ctx: &egui::Context, id: FeatureId) -> Vec<String> {
+    planora_app::browser::edit(&mut ws.active_tab_mut().state, id);
+    planora_app::plugin_bodies::deliver_edits(ws);
+    bild_meldungen(ws, ctx)
+}
+
+fn namen_im_verlauf(ws: &Workspace) -> Vec<String> {
+    ws.plugins
+        .status
+        .history()
+        .map(|e| e.text.clone())
+        .collect()
+}
+
+#[test]
+fn doppelklick_ruft_on_edit_body() {
+    let (mut ws, ctx) = arbeitsbereich("edit-ruf");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    assert_eq!(schritte(&ws), 1);
+    planora_app::browser::edit(&mut ws.active_tab_mut().state, FeatureId(id));
+    assert_eq!(
+        ws.active_tab().state.plugin_edit_requests,
+        vec![FeatureId(id)],
+        "eingereiht statt edit_request"
+    );
+    assert!(ws.active_tab().state.edit_request.is_none());
+    planora_app::plugin_bodies::deliver_edits(&mut ws);
+    assert!(ws.active_tab().state.plugin_edit_requests.is_empty());
+    let m = bild_meldungen(&mut ws, &ctx);
+    // `koerper-einfuegen` speichert params „q“ (1 Byte).
+    assert!(m.contains(&format!("bearbeiten {id} 1")), "{m:?}");
+    assert_eq!(schritte(&ws), 1, "ohne commit kein Schritt");
+}
+
+#[test]
+fn doppelklick_auf_verschobenen_koerper() {
+    let (mut ws, ctx) = arbeitsbereich("edit-verschoben");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    let mv = verschieben(&mut ws, id);
+    let doc = &ws.active_tab().state.document;
+    let r = BodyRef {
+        feature: mv,
+        index: 0,
+    };
+    assert_eq!(doc.body_creator(r), FeatureId(id), "Ersteller des Körpers");
+    let ziel = doc.naming_origin(r).feature;
+    // Die Körperzeile bearbeitet über den Ersteller, nicht über das Verschieben.
+    let ersteller = planora_app::browser::body_edit_id(doc, doc.body_creator(r), ziel);
+    assert_eq!(ersteller, FeatureId(id));
+    let vorher = schritte(&ws);
+    let m = bearbeiten(&mut ws, &ctx, ersteller);
+    assert!(m.contains(&format!("bearbeiten {id} 1")), "{m:?}");
+    assert_eq!(schritte(&ws), vorher);
+}
+
+#[test]
+fn ohne_plugin_meldung_in_der_statuszeile() {
+    let (mut ws, ctx) = arbeitsbereich("edit-ohne");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    ws.plugins.host.set_enabled(FAELLE, false);
+    bild(&mut ws, &ctx);
+    assert!(!laeuft(&ws));
+    let schritte_vorher = schritte(&ws);
+    let (features, edits) = {
+        let d = &ws.active_tab().state.document;
+        (d.features().len(), d.edit_count())
+    };
+    let m = bearbeiten(&mut ws, &ctx, FeatureId(id));
+    assert!(
+        !m.iter().any(|x| x.starts_with("bearbeiten")),
+        "kein Aufruf: {m:?}"
+    );
+    let text = planora_i18n::tr!(
+        "plugin-body-owner-missing",
+        name = ws.plugins.plugin_name(FAELLE)
+    );
+    assert!(text.contains("nicht läuft"), "{text}");
+    assert_eq!(
+        namen_im_verlauf(&ws).first(),
+        Some(&text),
+        "Statuszeile: {:?}",
+        namen_im_verlauf(&ws)
+    );
+    let warnung = ws.plugins.status.history().next().unwrap();
+    assert_eq!(
+        warnung.level,
+        planora_plugin_host::runtime::StatusLevel::Warning
+    );
+    assert_eq!(schritte(&ws), schritte_vorher);
+    let d = &ws.active_tab().state.document;
+    assert_eq!(d.features().len(), features);
+    assert_eq!(d.edit_count(), edits, "Dokument unverändert");
+    assert_eq!(&*d.plugin_body(FeatureId(id)).unwrap().params, b"q");
+}
+
+#[test]
+fn bearbeiten_bei_offener_skizze_schliesst_sie_zuerst() {
+    let (mut ws, ctx) = arbeitsbereich("edit-skizze");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    let s = &mut ws.active_tab_mut().state;
+    let skizze = s
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_app::state::StandardPlane::XY,
+        ))
+        .unwrap();
+    s.open_sketch(skizze).unwrap();
+    assert_eq!(s.open_sketch_id(), Some(skizze));
+    planora_app::browser::edit(s, FeatureId(id));
+    assert_eq!(s.open_sketch_id(), None, "Skizze zuerst beendet");
+    assert_eq!(s.plugin_edit_requests, vec![FeatureId(id)]);
+    planora_app::plugin_bodies::deliver_edits(&mut ws);
+    let m = bild_meldungen(&mut ws, &ctx);
+    assert!(m.contains(&format!("bearbeiten {id} 1")), "{m:?}");
+}
+
+/// Der Dialog des Plug-ins nach „Bearbeiten“ eines `koerper-dialog`-Körpers.
+fn dialog_offen(ws: &mut Workspace, ctx: &egui::Context) -> u64 {
+    let m = fall(ws, ctx, "koerper-dialog", 0);
+    let id = kennungen(&m, "koerper")[0];
+    // Ohne `bild_meldungen`: das holt die Ereignisse (auch „Dialog öffnen“) vorher ab.
+    ws.active_tab_mut().state.message = None;
+    planora_app::browser::edit(&mut ws.active_tab_mut().state, FeatureId(id));
+    planora_app::plugin_bodies::deliver_edits(ws);
+    bild(ws, ctx);
+    let m = ws.active_tab().state.message.clone().unwrap_or_default();
+    assert!(m.contains(&format!("bearbeiten {id} 6")), "{m:?}");
+    assert_eq!(ws.plugins.dialogs.len(), 1, "Dialog des Plug-ins offen");
+    assert_eq!(ws.plugins.dialogs[0].spec.id, "bearbeiten");
+    id
+}
+
+#[test]
+fn bearbeiten_abbrechen_hinterlaesst_nichts() {
+    let (mut ws, ctx) = arbeitsbereich("edit-abbruch");
+    let id = dialog_offen(&mut ws, &ctx);
+    let vorher = schritte(&ws);
+    let edits = ws.active_tab().state.document.edit_count();
+    ws.plugins.host.dialog_event(
+        FAELLE,
+        "bearbeiten",
+        planora_plugin_host::runtime::DialogEvent::Cancel,
+    );
+    plugin_document::apply_commits(&mut ws);
+    let m = bild_meldungen(&mut ws, &ctx);
+    assert!(m.contains(&"abgebrochen".to_string()), "{m:?}");
+    assert_eq!(schritte(&ws), vorher, "kein Schritt ohne commit");
+    assert_eq!(ws.active_tab().state.document.edit_count(), edits);
+    let doc = &ws.active_tab().state.document;
+    assert_eq!(doc.feature(FeatureId(id)).unwrap().name, "Quader");
+    assert_eq!(&*doc.plugin_body(FeatureId(id)).unwrap().params, b"dialog");
+}
+
+#[test]
+fn bearbeiten_ok_ersetzt_den_koerper_als_ein_schritt() {
+    let (mut ws, ctx) = arbeitsbereich("edit-ok");
+    let id = dialog_offen(&mut ws, &ctx);
+    let vorher = schritte(&ws);
+    ws.plugins.host.dialog_event(
+        FAELLE,
+        "bearbeiten",
+        planora_plugin_host::runtime::DialogEvent::Ok(vec![]),
+    );
+    plugin_document::apply_commits(&mut ws);
+    let m = bild_meldungen(&mut ws, &ctx);
+    assert!(m.contains(&"bearbeitet".to_string()), "{m:?}");
+    assert_eq!(schritte(&ws), vorher + 1, "ein Rückgängig-Schritt");
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Deckel bearbeiten")
+    );
+    rueckgaengig(&mut ws);
+    let doc = &ws.active_tab().state.document;
+    assert_eq!(doc.feature(FeatureId(id)).unwrap().name, "Quader");
 }

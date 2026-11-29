@@ -768,6 +768,14 @@ fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
             ui::message(Level::Info, &format!("key {}", p.key));
             Ok(())
         }
+        "koerper-dialog" => {
+            // Ein Körper, dessen Bearbeiten (`on-edit-body`) einen Dialog öffnet.
+            document::begin("koerper", &[])?;
+            let a = bodies::insert(&quader(5.0), &eigenschaften_voll("Quader"), b"dialog")?;
+            document::commit()?;
+            ui::message(Level::Info, &format!("koerper {a}"));
+            Ok(())
+        }
         "profil-wieder" => {
             // Sucht das gemerkte Profil wieder (Warnung statt Fehler, wenn es fehlt).
             let key = String::from_utf8_lossy(&data::read(Area::Data, "profil-key.txt")?)
@@ -862,6 +870,7 @@ fn koerper_fall(fall: u64) -> Result<(), String> {
                 20 => "koerper-hervor-fest",
                 21 => "profil-key",
                 22 => "profil-wieder",
+                23 => "koerper-dialog",
                 _ => return Err(format!("unbekannter koerper-fall {fall}")),
             };
             koerper_befehl(name, Some(n / 100))
@@ -991,6 +1000,9 @@ fn kurz<T>(r: Result<T, String>) -> String {
         Err(e) => e,
     }
 }
+
+/// Der Körper, den der Dialog „bearbeiten“ ersetzt (Etappe 6, Task 11).
+static EDIT_KOERPER: AtomicU64 = AtomicU64::new(0);
 
 /// `baum-plus` lief: `tree` zeigt den Zähler des Abschnitts (ohne Abschnitt keinen Knoten).
 static ZAEHLER: AtomicBool = AtomicBool::new(false);
@@ -1981,6 +1993,22 @@ impl Guest for Faelle {
     }
 
     fn handle_dialog(id: String, event: DialogEvent) -> Result<(), String> {
+        if id == "bearbeiten" {
+            if matches!(event, DialogEvent::Ok(_)) {
+                document::begin("", &[])?;
+                bodies::replace(
+                    EDIT_KOERPER.load(Ordering::Relaxed),
+                    &quader(8.0),
+                    &eigenschaften_voll("Deckel"),
+                    b"dialog",
+                )?;
+                document::commit()?;
+                ui::message(Level::Info, "bearbeitet");
+            } else if matches!(event, DialogEvent::Cancel) {
+                ui::message(Level::Info, "abgebrochen");
+            }
+            return Ok(());
+        }
         if id == "bausteine" {
             let text = match &event {
                 DialogEvent::Changed((f, v)) => format!("changed {f}: {}", wert(v)),
@@ -2293,6 +2321,16 @@ impl Guest for Faelle {
 
     fn on_edit_body(body: u64, params: Vec<u8>) -> Result<(), String> {
         ui::message(Level::Info, &format!("bearbeiten {body} {}", params.len()));
+        if params == b"dialog" {
+            // Bearbeiten mit Dialog: „OK“ ersetzt den Körper (ohne Beschriftung des Schritts),
+            // „Abbrechen“ hinterlässt nichts.
+            EDIT_KOERPER.store(body, Ordering::Relaxed);
+            return ui::open_dialog(&Dialog {
+                id: "bearbeiten".into(),
+                title_key: "bearbeiten-titel".into(),
+                fields: vec![],
+            });
+        }
         Ok(())
     }
 }

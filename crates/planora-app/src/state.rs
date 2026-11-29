@@ -328,6 +328,9 @@ pub struct AppState {
     pub rename_drawing_draft: Option<(planora_drawing::DrawingId, String)>,
     /// Wunsch aus dem Feature-Baum, den Bearbeiten-Dialog für dieses Feature zu öffnen.
     pub edit_request: Option<FeatureId>,
+    /// Plug-in-Körper, die der Nutzer bearbeiten will (Doppelklick, „Bearbeiten“): die App ruft
+    /// `on-edit-body` beim Besitzer ([`crate::plugin_bodies::deliver_edits`]).
+    pub plugin_edit_requests: Vec<FeatureId>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
@@ -1040,6 +1043,7 @@ impl AppState {
             pending_delete_drawing: None,
             rename_drawing_draft: None,
             edit_request: None,
+            plugin_edit_requests: Vec::new(),
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
             edge_picking: false,
@@ -1899,6 +1903,7 @@ impl AppState {
         self.group_rename_draft = None;
         self.rename_drawing_draft = None;
         self.edit_request = None;
+        self.plugin_edit_requests.clear();
         self.sketch_request = None;
         self.dimension_dialog = None;
         self.sheet_dialog = None;
@@ -5070,6 +5075,10 @@ impl AppState {
             .is_some_and(|id| gone(&self.document, id))
         {
             self.edit_request = None;
+        }
+        {
+            let doc = &self.document;
+            self.plugin_edit_requests.retain(|id| !gone(doc, id));
         }
         if self
             .rename_draft

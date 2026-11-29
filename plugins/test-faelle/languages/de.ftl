@@ -112,3 +112,4 @@ stand-befehl = Stand melden
 job-befehl = Job starten
 job-text = Rechnet { $art }
 job-fertig = Fertig: { $n }
+bearbeiten-titel = Körper bearbeiten

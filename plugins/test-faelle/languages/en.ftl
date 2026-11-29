@@ -112,3 +112,4 @@ stand-befehl = Report state
 job-befehl = Start job
 job-text = Computing { $art }
 job-fertig = Done: { $n }
+bearbeiten-titel = bearbeiten-titel

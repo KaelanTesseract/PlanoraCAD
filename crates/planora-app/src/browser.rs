@@ -1359,8 +1359,10 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
         );
         let full = resp.rect;
         let resp = resp.on_hover_text(reason.unwrap_or_else(|| tr!("tree-body-hint")));
+        // Ein Plug-in-Körper: Bearbeiten geht an den Ersteller (die Kennung der Plug-ins).
+        let edit_id = body_edit_id(&state.document, r.creator, r.target);
         if resp.double_clicked() {
-            *action = Some(Action::Edit(r.target));
+            *action = Some(Action::Edit(edit_id));
         } else if resp.clicked() {
             // Strg-Klick nimmt den Körper in die Auswahl auf oder heraus (R4, wie Fusion).
             let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
@@ -1369,7 +1371,7 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
                 _ => Action::SelectBody(r.tip, r.index),
             });
         }
-        let target = r.target;
+        let target = edit_id;
         let suppressed = r.suppressed;
         resp.context_menu(|ui| {
             feature_menu(ui, action, target, suppressed, None);
@@ -2649,6 +2651,20 @@ fn run(state: &mut AppState, action: Action) {
     }
 }
 
+/// Das Ziel von „Bearbeiten“ für eine Körperzeile: ein Plug-in-Körper (er besteht als eigener
+/// Körper) geht an seinen Ersteller, auch nach Verschieben, sonst an den Ursprung der Zeile.
+pub fn body_edit_id(
+    doc: &planora_feature::Document,
+    creator: FeatureId,
+    target: FeatureId,
+) -> FeatureId {
+    if doc.plugin_body_stands(creator) {
+        creator
+    } else {
+        target
+    }
+}
+
 /// „Bearbeiten“ (Doppelklick im Baum oder in der Verlaufsleiste): wählt das Feature `id`; eine
 /// Skizze wird zum Bearbeiten geöffnet, sonst wird der Dialog angefordert (`edit_request`, eine
 /// offene Skizze wird vorher beendet). Nicht gesperrt, auch nicht bei zurückgesetzten Körpern.
@@ -2664,6 +2680,12 @@ pub fn edit(state: &mut AppState, id: FeatureId) {
     if sketch {
         if state.open_sketch_id() != Some(id) {
             let _ = state.open_sketch(id);
+        }
+    } else if state.document.plugin_body(id).is_some() {
+        // Ein Plug-in-Körper wird über sein Plug-in bearbeitet (`on-edit-body`): die App reiht
+        // ihn ein ([`crate::plugin_bodies::deliver_edits`]); eine offene Skizze endet vorher.
+        if state.try_close_sketch().is_ok() && !state.plugin_edit_requests.contains(&id) {
+            state.plugin_edit_requests.push(id);
         }
     } else if state.is_canvas(id) {
         // Leinwand bearbeiten ist gesperrt, solange eine Skizze offen ist (sie bleibt offen).

@@ -474,6 +474,19 @@ impl Plugins {
         parse_repo_link(&self.provenance.get(id)?.link).ok()
     }
 
+    /// Eine Warnung des Programms zu `plugin` in der Statuszeile (und im Verlauf der Meldungen).
+    pub fn warn(&mut self, plugin: &str, text: String) {
+        self.status.push(StatusEntry {
+            plugin: plugin.to_string(),
+            level: planora_plugin_host::runtime::StatusLevel::Warning,
+            text,
+            at: self.now,
+            expires_s: 10,
+            button: None,
+        });
+        self.status_newest = true;
+    }
+
     /// Der Anzeigename des Plug-ins `id` (die Kennung, wenn es unbekannt ist).
     pub fn plugin_name(&self, id: &str) -> String {
         self.entry(id).map_or_else(|| id.to_string(), entry_name)

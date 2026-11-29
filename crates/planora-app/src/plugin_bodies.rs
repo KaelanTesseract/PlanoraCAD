@@ -254,3 +254,33 @@ pub fn body_info(doc: &Document, creator: FeatureId) -> Option<BodyInfo> {
         volume: extent.volume,
     })
 }
+
+/// Gibt die „Bearbeiten“-Wünsche des aktiven Tabs ([`crate::state::AppState::plugin_edit_requests`])
+/// an die Besitzer der Körper: je Kennung `on-edit-body(body, params)` mit den gespeicherten
+/// Werten. Läuft der Besitzer nicht (nicht installiert, aus, ausgefallen, lädt), steht eine
+/// Warnung in der Statuszeile („Bearbeiten geht erst wieder mit dem Plug-in“) und nichts
+/// ändert sich. Was das Plug-in dabei schreibt, wird gleich danach übernommen.
+pub fn deliver_edits(ws: &mut crate::workspace::Workspace) {
+    let ids = std::mem::take(&mut ws.active_tab_mut().state.plugin_edit_requests);
+    for id in ids {
+        let Some(body) = ws.active_tab().state.document.plugin_body(id) else {
+            continue;
+        };
+        let (owner, owner_name, params) = (
+            body.owner.clone(),
+            body.owner_name.clone(),
+            body.params.to_vec(),
+        );
+        crate::plugin_document::publish(ws);
+        if !ws.plugins.host.edit_body(&owner, id.0, params) {
+            // Der Name des Plug-ins, wenn es noch installiert ist, sonst der gespeicherte.
+            let name = match ws.plugins.plugin_name(&owner) {
+                n if n == owner => owner_name,
+                n => n,
+            };
+            ws.plugins
+                .warn(&owner, tr!("plugin-body-owner-missing", name = name));
+        }
+        crate::plugin_document::apply_commits(ws);
+    }
+}
