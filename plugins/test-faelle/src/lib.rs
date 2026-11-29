@@ -87,34 +87,29 @@
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
 
-// Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
+// `ui::choose_file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
 
-wit_bindgen::generate!({
-    path: "../../sdk/planora-plugin/wit",
-    world: "plugin",
-    generate_all,
-});
-
-use planora::plugin::types::{
-    Area, BodyProps, BodyRecipe, Column, Command, Dialog, ExtrudeDirection, ExtrudeRecipe, Field,
-    FieldKind, FieldValue, FileFilter, FileMode, LengthUnit, Level, MenuKind, MeshRecipe,
-    NumberField, OptionItem, PickKind, Picked, Placement, Pose, Profile, RevolveRecipe, Right, Row,
-    Section, Segment, Status, StatusButton, StatusLevel, StepRecipe, Theme, ToolEnd, ToolbarGroup,
-    Unit, Watch, Workspace,
-};
-use planora::plugin::{
-    bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, model, net,
-    rights, settings, ui,
-};
-use planora_plugin_api::draw::{
+use planora_plugin::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
+};
+// Die Grenzfälle mit Riesenwerten (`riesentext`, `riesen-bytes`, `riesenliste`, `riesenfilter`,
+// `zwei-gb-text`) rufen die Bindung von `wit-bindgen` unmittelbar: Zeiger und Länge gehen
+// unverändert an den Host.
+use planora_plugin::raw::planora::plugin as roh;
+use planora_plugin::types::*;
+use planora_plugin::{
+    Plugin, bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, model,
+    net, rights, settings, ui,
 };
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-struct Faelle;
+/// Das Plug-in; sein Zustand steht in `static`s. Öffentlich wie die Beispiele, sonst gälte es auf
+/// dem Host-Ziel (ohne `export!` der Bindung) samt allen Fällen als ungenutzt.
+#[derive(Default)]
+pub struct Faelle;
 
 /// Versucht in die Zwischenablage zu schreiben und meldet `ablage-verboten`, wenn das scheitert
 /// (in `init`, `tooltip`, `context-menu`, `on-settings` und `on-environment` darf es das nicht).
@@ -792,8 +787,8 @@ fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
         }
         "profil-wieder" => {
             // Sucht das gemerkte Profil wieder (Warnung statt Fehler, wenn es fehlt).
-            let key = String::from_utf8_lossy(&data::read(Area::Data, "profil-key.txt")?)
-                .into_owned();
+            let key =
+                String::from_utf8_lossy(&data::read(Area::Data, "profil-key.txt")?).into_owned();
             let skizzen = model::sketches()?;
             let s = skizzen.first().ok_or("keine Skizze")?;
             let text = match model::profile(s.id, &key)? {
@@ -1572,11 +1567,11 @@ impl Faelle {
             }
             "riesenliste" => {
                 let d = riesenliste();
-                ui::open_dialog(&d)
+                roh::ui::open_dialog(&d)
             }
             "riesentext" => {
-                planora::plugin::log::write(Level::Info, nullen());
-                ui::message(Level::Info, nullen());
+                roh::log::write(Level::Info, nullen());
+                roh::ui::message(Level::Info, nullen());
                 Ok(())
             }
             "riesen-bytes" => {
@@ -1588,9 +1583,9 @@ impl Faelle {
                         Vec::from_raw_parts(bytes.as_ptr().cast_mut(), bytes.len(), bytes.len())
                     },
                 });
-                let a = files::write(1, bytes).is_err();
-                let b = document::set(&s).is_err();
-                let c = folder::write("a.bin", bytes).is_err();
+                let a = roh::files::write(1, bytes).is_err();
+                let b = roh::document::set(&s).is_err();
+                let c = roh::folder::write("a.bin", bytes).is_err();
                 if a && b && c {
                     Ok(())
                 } else {
@@ -1604,7 +1599,7 @@ impl Faelle {
                     label_key: "text-dateien".into(),
                     extensions: (0..2_000_000).map(|_| geteilt(endung)).collect(),
                 }]);
-                ui::choose_file(FileMode::Open, &filter, "a.txt");
+                roh::ui::choose_file(FileMode::Open, &filter, "a.txt");
                 Ok(())
             }
             "zwei-gb-text" => {
@@ -1615,7 +1610,7 @@ impl Faelle {
                 let text = unsafe {
                     std::str::from_utf8_unchecked(std::slice::from_raw_parts(start, (1 << 31) - 1))
                 };
-                ui::message(Level::Info, text);
+                roh::ui::message(Level::Info, text);
                 Ok(())
             }
             "riesenfehler" => Err(nullen().to_string()),
@@ -1855,8 +1850,8 @@ impl Faelle {
     }
 }
 
-impl Guest for Faelle {
-    fn init(info: HostInfo) -> Result<Registration, String> {
+impl Plugin for Faelle {
+    fn init(&mut self, info: HostInfo) -> Result<Registration, String> {
         ablage_versuch();
         ui::message(
             Level::Info,
@@ -1871,7 +1866,7 @@ impl Guest for Faelle {
         Faelle::anmelden(info)
     }
 
-    fn on_document(e: DocumentEvent) {
+    fn on_document(&mut self, e: DocumentEvent) {
         let name = match e {
             DocumentEvent::Opened => "opened",
             DocumentEvent::Switched => "switched",
@@ -1887,7 +1882,7 @@ impl Guest for Faelle {
         );
     }
 
-    fn section_upgrade(old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn section_upgrade(&mut self, old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         if old_schema == 0 {
             return Err("Schema 0 kenne ich nicht".into());
         }
@@ -1897,7 +1892,7 @@ impl Guest for Faelle {
         Ok([format!("v{old_schema}:").into_bytes(), bytes].concat())
     }
 
-    fn tree() -> Vec<TreeNode> {
+    fn tree(&mut self) -> Vec<TreeNode> {
         if GROSS.load(Ordering::Relaxed) {
             return (0..10_000)
                 .map(|i| knoten(&format!("g{i}"), None, &[]))
@@ -1955,7 +1950,7 @@ impl Guest for Faelle {
         ]
     }
 
-    fn on_tree(node: String, e: TreeEvent) {
+    fn on_tree(&mut self, node: String, e: TreeEvent) {
         if node == "lesen" {
             // Drei Lesezugriffe; ihre Zeit im Programm zählt nicht zur Frist.
             let n = (0..3).filter(|_| document::get().is_some()).count();
@@ -2000,14 +1995,14 @@ impl Guest for Faelle {
         ui::message(Level::Info, &format!("baum {node}: {was}"));
     }
 
-    fn on_model(changed: Vec<u64>) {
+    fn on_model(&mut self, changed: Vec<u64>) {
         ui::message(
             Level::Info,
             &format!("modell {changed:?}, schreiben: {}", schreibversuch()),
         );
     }
 
-    fn handle_dialog(id: String, event: DialogEvent) -> Result<(), String> {
+    fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<(), String> {
         if id == "bearbeiten" {
             if matches!(event, DialogEvent::Ok(_)) {
                 document::begin("", &[])?;
@@ -2049,7 +2044,7 @@ impl Guest for Faelle {
         Ok(())
     }
 
-    fn on_result(_id: u64, result: RequestResult) {
+    fn on_result(&mut self, _id: u64, result: RequestResult) {
         if let RequestResult::File(h) = result {
             GRIFF.store(h, Ordering::Relaxed);
             if STUECK_ZIEL.swap(false, Ordering::Relaxed) {
@@ -2094,9 +2089,9 @@ impl Guest for Faelle {
         }
     }
 
-    fn shutdown() {}
+    fn shutdown(&mut self) {}
 
-    fn on_canvas(workspace: String, e: CanvasEvent) -> Result<(), String> {
+    fn on_canvas(&mut self, workspace: String, e: CanvasEvent) -> Result<(), String> {
         if FL_ENDLOS.load(Ordering::Relaxed) {
             // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
             let mut n: u64 = 0;
@@ -2194,20 +2189,20 @@ impl Guest for Faelle {
         }
     }
 
-    fn workspace_tree(_workspace: String) -> Vec<TreeNode> {
+    fn workspace_tree(&mut self, _workspace: String) -> Vec<TreeNode> {
         let ids = FL_ELEMENTE.lock().map(|v| v.clone()).unwrap_or_default();
         ids.iter()
             .map(|id| knoten(&format!("e{id}"), None, &[]))
             .collect()
     }
 
-    fn on_workspace_tree(_workspace: String, node: String, _e: TreeEvent) {
+    fn on_workspace_tree(&mut self, _workspace: String, node: String, _e: TreeEvent) {
         ui::message(Level::Info, &format!("knoten {node}"));
     }
 
     // Befehle, Kontextmenü, Tooltip, Einstellungen, Umgebung, Zwischenablage.
 
-    fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
+    fn run_command_in(&mut self, id: String, ctx: CommandContext) -> Result<(), String> {
         if id == "job" {
             return job_starten(ctx.target.unwrap_or(0));
         }
@@ -2228,7 +2223,7 @@ impl Guest for Faelle {
     /// Kontextmenü der Fläche `pruef`: ohne Treffer (`ids` leer) keines; mit Element 99 ein riesiges
     /// (1000 Einträge, Ebenen 0 bis 5); sonst ein Befehl, eine Trennlinie und ein Untermenü mit
     /// dem Befehl `kontext`. Nach `menue-endlos-an` ohne Ende.
-    fn context_menu(workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
+    fn context_menu(&mut self, workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
         ablage_versuch();
         if MENUE_ENDLOS.load(Ordering::Relaxed) {
             // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
@@ -2259,7 +2254,7 @@ impl Guest for Faelle {
 
     /// Tooltip der Fläche `pruef`: Element 1 nennt sein Maß (nach `tooltip-neu` ein anderes),
     /// Element 2 einen Text von 2 KiB, sonst keiner.
-    fn tooltip(workspace: String, id: u64) -> Option<String> {
+    fn tooltip(&mut self, workspace: String, id: u64) -> Option<String> {
         ablage_versuch();
         if workspace != "pruef" {
             return None;
@@ -2277,13 +2272,13 @@ impl Guest for Faelle {
         }
     }
 
-    fn on_settings(changed: Vec<String>) {
+    fn on_settings(&mut self, changed: Vec<String>) {
         // Zuerst der Schreibversuch: die Statuszeile zeigt die jüngste Meldung.
         ablage_versuch();
         ui::message(Level::Info, &format!("einstellungen {changed:?}"));
     }
 
-    fn on_environment(e: Environment) {
+    fn on_environment(&mut self, e: Environment) {
         // Zuerst der Schreibversuch und der Text in der Sprache der Umgebung (der Wechsel muss
         // `i18n.text` erreichen); die Meldung mit der Umgebung kommt zuletzt (die Statuszeile
         // zeigt die jüngste).
@@ -2299,27 +2294,27 @@ impl Guest for Faelle {
     }
 
     /// Meldet Art und Kennung des Ziels und den Text.
-    fn on_paste(target: ClipTarget, text: String) -> Result<(), String> {
+    fn on_paste(&mut self, target: ClipTarget, text: String) -> Result<(), String> {
         let (art, id) = ziel(&target);
         ui::message(Level::Info, &format!("eingefuegt {art} {id} {text}"));
         Ok(())
     }
 
-    fn on_copy(_target: ClipTarget) -> Result<(), String> {
+    fn on_copy(&mut self, _target: ClipTarget) -> Result<(), String> {
         clipboard::write_text("kopiert")
     }
 
-    fn on_cut(_target: ClipTarget) -> Result<(), String> {
+    fn on_cut(&mut self, _target: ClipTarget) -> Result<(), String> {
         ui::message(Level::Info, "ausgeschnitten");
         Ok(())
     }
 
     // Hintergrund-Aufgaben (0.5): läuft in einer eigenen Instanz (eigener Speicher, kein `init`).
-    fn run_job(kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn run_job(&mut self, kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
         job_rechnen(&kind, input)
     }
 
-    fn on_job(id: JobId, outcome: JobOutcome) {
+    fn on_job(&mut self, id: JobId, outcome: JobOutcome) {
         job_schreiben(id, &outcome);
         let text = match outcome {
             JobOutcome::Done(b) => {
@@ -2334,7 +2329,7 @@ impl Guest for Faelle {
         ui::message(Level::Info, &format!("job {id} {text}"));
     }
 
-    fn on_edit_body(body: u64, params: Vec<u8>) -> Result<(), String> {
+    fn on_edit_body(&mut self, body: u64, params: Vec<u8>) -> Result<(), String> {
         ui::message(Level::Info, &format!("bearbeiten {body} {}", params.len()));
         if params == b"dialog" {
             // Bearbeiten mit Dialog: „OK“ ersetzt den Körper (ohne Beschriftung des Schritts),
@@ -2350,4 +2345,4 @@ impl Guest for Faelle {
     }
 }
 
-export!(Faelle);
+planora_plugin::export!(Faelle);

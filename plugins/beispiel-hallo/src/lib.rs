@@ -24,8 +24,8 @@ static DATEI_ANFRAGE: AtomicU64 = AtomicU64::new(0);
 /// Kennung der offenen Rechte-Anfrage von „Profil lesen“ (0 = keine).
 static RECHT_ANFRAGE: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Default)]
 /// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können).
+#[derive(Default)]
 pub struct Hallo;
 
 fn befehl(id: &str, label_key: &str) -> Command {

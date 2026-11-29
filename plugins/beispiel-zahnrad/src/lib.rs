@@ -29,7 +29,7 @@ use planora_plugin::types::{
     Placement, Profile, Registration, RequestResult, Right, Segment, Status, StatusLevel,
     TreeEvent, TreeNode, Unit,
 };
-use planora_plugin::{Plugin, bodies, document, i18n, model, rights, tr, ui};
+use planora_plugin::{Plugin, bodies, document, model, rights, tr, ui};
 use std::f64::consts::PI;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -350,12 +350,10 @@ fn eigenschaften(w: &Werte) -> BodyProps {
         name: tr!("zahnrad-name"),
         color: None,
         folder: Some(tr!("zahnrad-ordner")),
-        note: Some(i18n::text(
+        note: Some(tr!(
             "zahnrad-bemerkung",
-            &[
-                ("z".to_string(), w.zaehne.to_string()),
-                ("m".to_string(), zahl_text(w.modul)),
-            ],
+            z = w.zaehne,
+            m = zahl_text(w.modul)
         )),
     }
 }
@@ -604,8 +602,8 @@ fn oeffnen(dialog: &str) -> Result<(), String> {
 
 // ---------------------------------------------------------------- Vertrag
 
-#[derive(Default)]
 /// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können).
+#[derive(Default)]
 pub struct Zahnrad;
 
 impl Plugin for Zahnrad {

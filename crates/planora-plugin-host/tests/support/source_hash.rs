@@ -1,6 +1,7 @@
 //! Der Quell-Hash eines Beispiel-Plug-ins: SHA-256 über die sortierten Pfade und Inhalte aller
-//! Dateien unter `plugins/<name>/` ohne `target/`. Wird vom Paket-Werkzeug (`examples/pack.rs`) und
-//! vom Test `sources_match_packages` gemeinsam benutzt, damit beide gleich rechnen.
+//! Dateien im Ordner des Plug-ins ohne `target/`, dazu die SDK-Quellen und die Arbeitsbereiche
+//! ([`SDK_QUELLEN`]). Wird vom Werkzeug `examples/source_hash.rs` und vom Test
+//! `sources_match_packages` gemeinsam benutzt, damit beide gleich rechnen.
 //!
 //! Zeilenenden (`\r`) werden nicht mitgezählt, damit Windows und Linux denselben Hash ergeben.
 
@@ -33,8 +34,13 @@ fn collect(
     Ok(())
 }
 
-/// Die SDK-Quellen, die zum Hash zählen (Pfade relativ zum Repo).
-const SDK_QUELLEN: [&str; 5] = [
+/// Die SDK-Quellen und Arbeitsbereiche, die zum Hash zählen (Pfade relativ zum Repo): eine
+/// Änderung am SDK, an den Abhängigkeiten oder am Bauprofil verlangt ein neues Packen.
+const SDK_QUELLEN: [&str; 9] = [
+    "plugins/Cargo.lock",
+    "plugins/Cargo.toml",
+    "sdk/Cargo.lock",
+    "sdk/Cargo.toml",
     "sdk/planora-plugin/Cargo.toml",
     "sdk/planora-plugin/src",
     "sdk/planora-plugin/wit",
@@ -42,10 +48,10 @@ const SDK_QUELLEN: [&str; 5] = [
     "sdk/planora-plugin-draw/src",
 ];
 
-/// Der Hash des Plug-ins `plugins/<name>/` im Repo `repo` als kleingeschriebene Hexzeichen.
-pub fn source_hash(repo: &Path, name: &str) -> io::Result<String> {
+/// Der Hash des Plug-ins im Ordner `plugin` (Repo `repo`) als kleingeschriebene Hexzeichen.
+pub fn source_hash(repo: &Path, plugin: &Path) -> io::Result<String> {
     let mut files = Vec::new();
-    collect(&repo.join("plugins").join(name), "", &mut files)?;
+    collect(plugin, "", &mut files)?;
     for rel in SDK_QUELLEN {
         let pfad = repo.join(rel);
         if pfad.is_dir() {

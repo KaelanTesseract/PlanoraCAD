@@ -303,7 +303,7 @@ fn sources_match_packages() {
         "beispiel-zahnrad",
         "test-faelle",
     ] {
-        let jetzt = source_hash::source_hash(&root.join(".."), name).unwrap();
+        let jetzt = source_hash::source_hash(&root.join(".."), &root.join(name)).unwrap();
         let gespeichert = std::fs::read_to_string(data(&format!("{name}.quelle-sha256"))).unwrap();
         assert_eq!(
             jetzt,

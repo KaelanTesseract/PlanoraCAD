@@ -1,5 +1,6 @@
-//! Schreibt den Quell-Hash eines Beispiel-Plug-ins nach `<ziel-ordner>/<name>.quelle-sha256`. Das
-//! Paket selbst baut `cargo planora pack`. Wird von `tools/build-plugins.ps1`/`.sh` aufgerufen:
+//! Schreibt den Quell-Hash eines Beispiel-Plug-ins nach `<ziel-ordner>/<name>.quelle-sha256`
+//! (`<name>` ist der Name des Plug-in-Ordners; gerechnet wird über genau den übergebenen Ordner).
+//! Das Paket selbst baut `cargo planora pack`. Wird von `tools/build-plugins.ps1`/`.sh` aufgerufen:
 //!
 //! `cargo run -p planora-plugin-host --example source_hash -- <plugin-ordner> <ziel-ordner>`
 
@@ -17,7 +18,7 @@ fn run(dir: &Path, out_dir: &Path) -> Result<(), String> {
         .to_string();
     // Die Wurzel des Repos: dieses Beispiel liegt in `crates/planora-plugin-host/`.
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let hash = source_hash::source_hash(&repo, &name).map_err(io)?;
+    let hash = source_hash::source_hash(&repo, dir).map_err(io)?;
     std::fs::create_dir_all(out_dir).map_err(io)?;
     std::fs::write(
         out_dir.join(format!("{name}.quelle-sha256")),

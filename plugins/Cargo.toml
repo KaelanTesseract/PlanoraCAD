@@ -1,5 +1,6 @@
-# Die Beispiel-Plug-ins. Eigener Arbeitsbereich: gehört nicht zum Programm und wird nur für
-# wasm32-wasip2 gebaut (tools/build-plugins.ps1 bzw. .sh).
+# Die Beispiel-Plug-ins und das Prüf-Plug-in. Eigener Arbeitsbereich: gehört nicht zum Programm.
+# Gebaut wird für wasm32-wasip2 (tools/build-plugins.ps1 bzw. .sh); `cargo test` läuft nativ mit
+# dem Test-Host des SDK.
 [workspace]
 resolver = "3"
 members = ["beispiel-hallo", "beispiel-flaeche", "beispiel-zahnrad", "test-faelle"]
@@ -7,12 +8,6 @@ members = ["beispiel-hallo", "beispiel-flaeche", "beispiel-zahnrad", "test-faell
 [workspace.dependencies]
 # Das SDK für Plug-ins (Hülle, Importe, Zeichenfläche, Test-Host hinter dem Feature `test-host`).
 planora-plugin = { path = "../sdk/planora-plugin" }
-# Nur noch für test-faelle (bis Task 10b, dann über das SDK).
-# wit-bindgen (Plug-in-Seite des Vertrags), am 2026-11-19 geprüft: Apache-2.0 WITH LLVM-exception OR
-# Apache-2.0 OR MIT; Unterpakete siehe cargo deny (Aufruf im Ordner plugins/ mit --config ../deny.toml).
-wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
-# Das Byteformat der Zeichenfläche (`draw`), aus dem Programm; ohne weitere Abhängigkeiten.
-planora-plugin-api = { path = "../crates/planora-plugin-api" }
 
 [profile.release]
 opt-level = "s"

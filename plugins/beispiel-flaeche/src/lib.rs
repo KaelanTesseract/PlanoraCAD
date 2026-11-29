@@ -165,8 +165,8 @@ static DEZIMAL: Mutex<String> = Mutex::new(String::new());
 /// Zeigt das Programm Längen in Zoll (aus `host-info` und `on-environment`)?
 static ZOLL: AtomicBool = AtomicBool::new(false);
 
-#[derive(Default)]
 /// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können).
+#[derive(Default)]
 pub struct Flaeche;
 
 /// Bereich zur Kennung eines Arbeitsbereichs.
