@@ -16,6 +16,12 @@ use crate::runtime::{BodyInfo, BodyProps, BodyRecipe, Profile, Section, SketchIn
 use planora_i18n::tr;
 use std::collections::BTreeMap;
 
+/// Höchste Länge einer Profil-Kennung (`model.profile`) in Bytes; längere Kennungen sind
+/// verloren (`None`), ohne das Programm zu fragen. Gleicher Wert wie
+/// `planora_sketch::MAX_PROFILE_KEY_BYTES` (das Programm prüft die Gleichheit beim Übersetzen).
+/// Der Text ist beim Heben schon kopiert; das ist durch den Speicher des Aufrufs begrenzt.
+pub const MAX_PROFILE_KEY_BYTES: usize = 1_000_000;
+
 /// Größte Datenmenge je Abschnitt und je Aufruf von `files`/`folder` (64 MiB).
 pub const MAX_BYTES: usize = 64 << 20;
 /// Höchstzahl der Knoten im Baum eines Plug-ins.

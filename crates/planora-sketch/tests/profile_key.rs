@@ -72,3 +72,26 @@ fn schluessel_unabhaengig_von_der_reihenfolge() {
     r.outer.reverse();
     assert_eq!(profile_key(&r), before);
 }
+
+#[test]
+fn zu_lange_kennung_wird_abgelehnt() {
+    let mut s = sketch();
+    circle(&mut s, 0.0, 0.0, 1.0);
+    let key = profile_key(&s.profiles().refs[0]);
+    assert!(parse_profile_key(&key).is_some());
+    // wohlgeformt, aber mit viel zu vielen Stücken
+    let piece = key
+        .strip_prefix("p1:")
+        .unwrap()
+        .split('|')
+        .next()
+        .unwrap()
+        .to_string();
+    let viele = vec![piece.clone(); planora_sketch::MAX_PROFILE_KEY_PIECES].join(",");
+    assert!(parse_profile_key(&format!("p1:{viele}|")).is_none());
+    // wohlgeformt, aber über der Byte-Grenze
+    let gross =
+        vec![piece.clone(); planora_sketch::MAX_PROFILE_KEY_BYTES / piece.len() + 1].join(",");
+    assert!(gross.len() > planora_sketch::MAX_PROFILE_KEY_BYTES);
+    assert!(parse_profile_key(&format!("p1:{gross}|")).is_none());
+}

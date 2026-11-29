@@ -546,6 +546,11 @@ impl ModelCache {
         let Some(sk) = e.sketch.as_ref() else {
             return Err(tr!("plugin-model-not-built", name = e.info.name.clone()));
         };
+        // dieselbe Grenze wie im Host
+        const _: () = assert!(
+            planora_sketch::MAX_PROFILE_KEY_BYTES
+                == planora_plugin_host::services::MAX_PROFILE_KEY_BYTES
+        );
         let Some(r) = parse_profile_key(key) else {
             return Ok(None);
         };
@@ -768,6 +773,7 @@ pub fn watch(ws: &mut Workspace) {
 /// Die Profile einer gebauten Skizze für Plug-ins (Reihenfolge wie [`Sketch::profiles`]).
 fn sketch_profiles(sk: &Sketch) -> Vec<Profile> {
     let ex = sk.profiles();
+    debug_assert_eq!(ex.profiles.len(), ex.refs.len());
     ex.profiles
         .iter()
         .zip(&ex.refs)

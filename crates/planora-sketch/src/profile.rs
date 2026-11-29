@@ -917,6 +917,12 @@ impl Sketch {
 
 /// Präfix und Fassung der Text-Kennung eines Profils.
 const KEY_PREFIX: &str = "p1:";
+/// Höchstens so viele Stücke (äußerer Rand und Löcher zusammen) in einer Kennung.
+pub const MAX_PROFILE_KEY_PIECES: usize = 10_000;
+/// Höchste Länge einer Kennung in Bytes (ein Stück braucht höchstens etwa 90 Zeichen); längere
+/// Texte werden vor dem Zerlegen abgelehnt. Das Programm und der Host nutzen dieselbe Grenze
+/// (`planora_plugin_host::services::MAX_PROFILE_KEY_BYTES` hat denselben Wert).
+pub const MAX_PROFILE_KEY_BYTES: usize = 1_000_000;
 
 fn piece_key(p: &PieceRef) -> String {
     format!(
@@ -985,8 +991,15 @@ fn parse_pieces(s: &str) -> Option<Vec<PieceRef>> {
 /// Umkehrung von [`profile_key`] (die Stücke in der sortierten Reihenfolge der Kennung);
 /// `None` bei fremdem Präfix oder kaputtem Text.
 pub fn parse_profile_key(key: &str) -> Option<ProfileRef> {
+    if key.len() > MAX_PROFILE_KEY_BYTES {
+        return None;
+    }
     let rest = key.strip_prefix(KEY_PREFIX)?;
     let (outer, holes) = rest.split_once('|')?;
+    // Stücke zählen, bevor etwas angelegt wird
+    if outer.matches(',').count() + holes.matches(',').count() + 2 > MAX_PROFILE_KEY_PIECES {
+        return None;
+    }
     let outer = parse_pieces(outer)?;
     if outer.is_empty() {
         return None;

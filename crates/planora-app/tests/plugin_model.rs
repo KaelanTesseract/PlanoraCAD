@@ -1243,3 +1243,15 @@ fn verlorenes_profil_ist_none() {
     // unbekannte Skizze ist ein Fehler wie bei `profiles`
     assert!(d.model_profile(FAELLE, 999_999, &key).is_err());
 }
+
+#[test]
+fn riesige_kennung_ist_none() {
+    let (mut ws, _ctx) = arbeitsbereich("profil-riesig", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| kreis(sk, (0.0, 0.0), 1.0));
+    let key = profile(&mut ws, id)[0].key.clone();
+    let piece = key.strip_prefix("p1:").unwrap().split('|').next().unwrap();
+    let riesig = format!("p1:{}|", vec![piece; 20_000].join(","));
+    let mut d = dienste(&mut ws);
+    assert_eq!(d.model_profile(FAELLE, id.0, &riesig), Ok(None));
+    assert!(d.model_profile(FAELLE, id.0, &key).unwrap().is_some());
+}

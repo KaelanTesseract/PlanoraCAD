@@ -1339,6 +1339,9 @@ impl model::Host for State {
     }
 
     fn profile(&mut self, sketch: u64, key: String) -> Result<Option<Profile>, String> {
+        if key.len() > crate::services::MAX_PROFILE_KEY_BYTES {
+            return Ok(None);
+        }
         self.dienst(|h| h.model_profile(sketch, &key))
     }
 }
