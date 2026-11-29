@@ -80,7 +80,10 @@
 //! und 17 `koerper-ueberschneidung` (aus den ersten zwei Körpern der Liste, melden „abstand <mm>“
 //! bzw. „ueberschneidung <mm³>“ oder „… fehler <text>“), 18 `koerper-hervor` (hebt alle Körper
 //! hervor, meldet „hervor <Anzahl>“), 19 `koerper-hervor-aus` (leere Liste), 20 `koerper-hervor-fest` (hebt die Kennung aus
-//! dem Ziel hervor, meldet „hervor-fest ok“ oder den Fehler von `bodies`).
+//! dem Ziel hervor, meldet „hervor-fest ok“ oder den Fehler von `bodies`), 24
+//! `koerper-ersetzen-ordner` (wie `koerper-ersetzen`, aber grün, Ordner „Neu“ und Bemerkung
+//! „neu“: Task 12 prüft, dass eine Nutzerfarbe das `replace` übersteht, ein unveränderter
+//! Ordner aber den neuen Wert bekommt).
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
 
@@ -673,6 +676,17 @@ fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
             )?;
             document::commit()
         }
+        "koerper-ersetzen-ordner" => {
+            document::begin("", &[])?;
+            let props = BodyProps {
+                name: "Deckel".into(),
+                color: Some(0x00ff_00ff),
+                folder: Some("Neu".into()),
+                note: Some("neu".into()),
+            };
+            bodies::replace(ziel.unwrap_or(0), &quader(8.0), &props, b"neu")?;
+            document::commit()
+        }
         "koerper-entfernen" => {
             document::begin("koerper-weg", &[])?;
             bodies::remove(ziel.unwrap_or(0))?;
@@ -871,6 +885,7 @@ fn koerper_fall(fall: u64) -> Result<(), String> {
                 21 => "profil-key",
                 22 => "profil-wieder",
                 23 => "koerper-dialog",
+                24 => "koerper-ersetzen-ordner",
                 _ => return Err(format!("unbekannter koerper-fall {fall}")),
             };
             koerper_befehl(name, Some(n / 100))

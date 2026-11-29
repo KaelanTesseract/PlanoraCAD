@@ -33,6 +33,9 @@ pub struct StepView {
     pub id: FeatureId,
     pub name: String,
     pub icon: FeatureIcon,
+    /// Kennung des Plug-ins, wenn der Schritt ein Plug-in-Körper ist: die Leiste zeigt dann das
+    /// Symbol des Plug-ins statt des Körpersymbols.
+    pub plugin: Option<String>,
     pub state: StepState,
     /// Der Schritt liegt auch in der Kette eines anderen Körpers (etwa eine zweimal extrudierte
     /// Skizze).
@@ -114,6 +117,10 @@ pub fn steps(state: &AppState, tip: FeatureId) -> Vec<StepView> {
                 id: f.id,
                 name: f.name.clone(),
                 icon: FeatureIcon::of(&f.kind),
+                plugin: match &f.kind {
+                    FeatureKind::PluginBody(b) => Some(b.owner.clone()),
+                    _ => None,
+                },
                 state,
                 shared: others.contains(&f.id),
             }

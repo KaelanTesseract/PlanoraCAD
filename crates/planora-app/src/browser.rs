@@ -563,6 +563,8 @@ enum Action {
     RemovePluginData(String),
     /// Zweig eines Plug-in-Baums auf- oder zuklappen (Schlüssel `PluginTreeNode::fold`).
     PluginFold(u64),
+    /// Klappt den Unterordner (Besitzer, Name) der Plug-in-Körper um.
+    PluginBodyFolder(String, String),
     /// Klick, Auge oder Befehl auf einem Plug-in-Knoten (Task 6).
     PluginTree(crate::plugin_tree::TreeRequest),
     /// Befehl eines Plug-ins im Kontextmenü eines Körpers (Plug-in, Befehl, Ersteller des Körpers).
@@ -608,6 +610,19 @@ struct BodyRow {
     own_hidden: bool,
     suppressed: bool,
     status: FeatureStatus,
+    /// Angaben eines Plug-in-Körpers (Ordner, Hinweis); `None` bei Körpern des Nutzers.
+    plugin: Option<RowPlugin>,
+}
+
+/// Was die Zeile eines Plug-in-Körpers über sein Plug-in weiß.
+#[derive(Clone, Debug, PartialEq)]
+struct RowPlugin {
+    /// Kennung des Plug-ins, dem der Körper gehört.
+    owner: String,
+    /// Der Unterordner unter „Körper“ (`props.folder`).
+    folder: Option<String>,
+    /// Hinweis (Tooltip), wenn das Plug-in nicht läuft; `None`, solange es läuft.
+    hint: Option<String>,
 }
 
 /// Die Körperzeilen in der Reihenfolge des Entstehens (erster Körperschritt, wie die Farbe): je
@@ -656,10 +671,16 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             } else {
                 tip_feature.status.clone()
             };
+            let creator = doc.body_creator(r);
+            let plugin = doc.plugin_body(creator).map(|b| RowPlugin {
+                owner: b.owner.clone(),
+                folder: crate::plugin_look::folder_of(b).map(str::to_string),
+                hint: crate::plugin_look::missing_hint(state, b),
+            });
             rows.push(BodyRow {
                 tip,
                 target,
-                creator: doc.body_creator(r),
+                creator,
                 index,
                 name,
                 icon,
@@ -669,6 +690,7 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
                 own_hidden: index.is_some_and(|j| state.own_body_hidden(j)),
                 suppressed,
                 status,
+                plugin,
             });
         };
         let mut shown = false;
@@ -1321,6 +1343,149 @@ fn prime_status_words(ui: &egui::Ui) {
     }
 }
 
+/// Ein Eintrag unter „Körper“: eine Zeile oder ein Unterordner eines Plug-ins.
+enum TreeEntry {
+    Row(BodyRow),
+    /// Unterordner `name` des Plug-ins `owner` (`props.folder`) mit seinen Körperzeilen.
+    Folder {
+        owner: String,
+        name: String,
+        rows: Vec<BodyRow>,
+    },
+}
+
+/// Ordnet die Körperzeilen: Plug-in-Körper mit Ordner stehen in einem Unterordner je (Besitzer,
+/// Ordnername); der Unterordner steht an der Stelle seines ersten Körpers, die übrigen Zeilen
+/// behalten ihre Reihenfolge.
+fn group_body_rows(rows: Vec<BodyRow>) -> Vec<TreeEntry> {
+    let mut out: Vec<TreeEntry> = Vec::new();
+    for r in rows {
+        let key = r
+            .plugin
+            .as_ref()
+            .and_then(|p| p.folder.clone().map(|f| (p.owner.clone(), f)));
+        let Some((owner, name)) = key else {
+            out.push(TreeEntry::Row(r));
+            continue;
+        };
+        let known = out.iter_mut().find_map(|e| match e {
+            TreeEntry::Folder {
+                owner: o,
+                name: n,
+                rows,
+            } if *o == owner && *n == name => Some(rows),
+            _ => None,
+        });
+        match known {
+            Some(rows) => rows.push(r),
+            None => out.push(TreeEntry::Folder {
+                owner,
+                name,
+                rows: vec![r],
+            }),
+        }
+    }
+    out
+}
+
+/// Ein Eintrag der Körperliste für Tests ([`body_tree`]).
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum BodyTreeEntry {
+    Row(BodyTreeRow),
+    Folder {
+        owner: String,
+        name: String,
+        rows: Vec<BodyTreeRow>,
+    },
+}
+
+/// Eine Körperzeile für Tests: Name, Ersteller, Hinweis (Tooltip) ohne laufendes Plug-in.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct BodyTreeRow {
+    pub name: String,
+    pub creator: FeatureId,
+    pub hint: Option<String>,
+}
+
+/// Die Körperliste, wie der Baum sie zeigt (mit den Unterordnern der Plug-ins), ohne Oberfläche.
+#[doc(hidden)]
+pub fn body_tree(state: &AppState) -> Vec<BodyTreeEntry> {
+    let plain = |r: BodyRow| BodyTreeRow {
+        hint: r.plugin.and_then(|p| p.hint),
+        name: r.name,
+        creator: r.creator,
+    };
+    group_body_rows(body_rows(state, state.dark))
+        .into_iter()
+        .map(|e| match e {
+            TreeEntry::Row(r) => BodyTreeEntry::Row(plain(r)),
+            TreeEntry::Folder { owner, name, rows } => BodyTreeEntry::Folder {
+                owner,
+                name,
+                rows: rows.into_iter().map(plain).collect(),
+            },
+        })
+        .collect()
+}
+
+/// Kopf eines Unterordners der Plug-in-Körper (Dreieck, Ordnersymbol, Name); `true` bei einem
+/// Klick (klappt ihn um). Der Tooltip nennt das Plug-in.
+fn body_folder_header(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    owner: &str,
+    name: &str,
+    open: bool,
+) -> bool {
+    let resp = row_lead(
+        ui,
+        0.0,
+        CARET + theme::SPACE_1,
+        false,
+        name,
+        None,
+        None,
+        None,
+        |p, rect, c| paint_source(p, rect, IconSource::Font(Icon::Folder), c),
+    );
+    let c = egui::pos2(
+        resp.rect.min.x + theme::SPACE_2 + CARET / 2.0,
+        resp.rect.center().y,
+    );
+    let h = CARET / 2.0;
+    let points = if open {
+        vec![
+            c + vec2(-h, -h / 2.0),
+            c + vec2(h, -h / 2.0),
+            c + vec2(0.0, h / 2.0 + 1.0),
+        ]
+    } else {
+        vec![
+            c + vec2(-h / 2.0, -h),
+            c + vec2(h / 2.0 + 1.0, 0.0),
+            c + vec2(-h / 2.0, h),
+        ]
+    };
+    ui.painter().add(egui::Shape::convex_polygon(
+        points,
+        row_ink(ui, resp.hovered()),
+        egui::Stroke::NONE,
+    ));
+    let plugin = state
+        .plugin_owners
+        .get(owner)
+        .and_then(|o| o.name.clone())
+        .unwrap_or_else(|| owner.to_string());
+    resp.on_hover_text(tr!(
+        "tree-plugin-body-folder-hint",
+        name = name,
+        plugin = plugin
+    ))
+    .clicked()
+}
+
 /// Ordner „Körper“: je Körper Auge, Farbquadrat, Symbol, Name und Status.
 fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     let dark = ui.visuals().dark_mode;
@@ -1332,99 +1497,147 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     if rows.is_empty() {
         ui.weak(empty_text());
     }
-    for r in rows {
-        let selected = r.index.is_some_and(|j| chosen.contains(&j))
-            || state
-                .selected_feature
-                .is_some_and(|f| f == r.target || f == r.tip);
-        let (status, mut color, reason) = if r.locked {
-            (Some(rolled_back()), Some(weak), Some(rolled_back_hint()))
-        } else {
-            status_view(&r.status, weak, row_error(ui))
-        };
-        if r.hidden && color.is_none() {
-            color = Some(weak);
+    for entry in group_body_rows(rows) {
+        match entry {
+            TreeEntry::Row(r) => body_row(ui, state, action, r, &chosen, weak),
+            // Unterordner eines Plug-ins: Kopfzeile mit Dreieck, darunter seine Körper.
+            TreeEntry::Folder { owner, name, rows } => {
+                let key = (owner.clone(), name.clone());
+                let open = !state.plugin_body_folders_closed.contains(&key);
+                if body_folder_header(ui, state, &owner, &name, open) {
+                    *action = Some(Action::PluginBodyFolder(owner, name));
+                }
+                if open {
+                    indented(ui, |ui| {
+                        for r in rows {
+                            body_row(ui, state, action, r, &chosen, weak);
+                        }
+                    });
+                }
+            }
         }
-        let icon = r.icon;
-        let resp = row_lead(
-            ui,
-            0.0,
-            EYE_W + SWATCH + theme::SPACE_1,
-            selected,
-            &r.name,
-            color,
-            status.as_deref().zip(color),
-            None,
-            |p, rect, c| paint_feature_icon(p, rect, icon, c),
+    }
+}
+
+/// Eine Körperzeile mit Auge, Farbquadrat, Symbol, Name und Status; ein Plug-in-Körper ohne
+/// laufendes Plug-in trägt rechts ein Hinweis-Zeichen und den Hinweis im Tooltip.
+fn body_row(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    r: BodyRow,
+    chosen: &[usize],
+    weak: Color32,
+) {
+    let selected = r.index.is_some_and(|j| chosen.contains(&j))
+        || state
+            .selected_feature
+            .is_some_and(|f| f == r.target || f == r.tip);
+    let (status, mut color, reason) = if r.locked {
+        (Some(rolled_back()), Some(weak), Some(rolled_back_hint()))
+    } else {
+        status_view(&r.status, weak, row_error(ui))
+    };
+    if r.hidden && color.is_none() {
+        color = Some(weak);
+    }
+    let icon = r.icon;
+    let resp = row_lead(
+        ui,
+        0.0,
+        EYE_W + SWATCH + theme::SPACE_1,
+        selected,
+        &r.name,
+        color,
+        status.as_deref().zip(color),
+        None,
+        |p, rect, c| paint_feature_icon(p, rect, icon, c),
+    );
+    let full = resp.rect;
+    let hint = r.plugin.as_ref().and_then(|p| p.hint.clone());
+    if hint.is_some() {
+        // Hinweis-Zeichen am rechten Rand der Zeile (ohne eigenen Platz).
+        let rect = egui::Rect::from_center_size(
+            egui::pos2(
+                full.max.x - theme::SPACE_2 - ICON_SIZE / 2.0,
+                full.center().y,
+            ),
+            vec2(ICON_SIZE, ICON_SIZE),
         );
-        let full = resp.rect;
-        let resp = resp.on_hover_text(reason.unwrap_or_else(|| tr!("tree-body-hint")));
-        // Ein Plug-in-Körper: Bearbeiten geht an den Ersteller (die Kennung der Plug-ins).
-        let edit_id = body_edit_id(&state.document, r.creator, r.target);
-        if resp.double_clicked() {
-            *action = Some(Action::Edit(edit_id));
-        } else if resp.clicked() {
-            // Strg-Klick nimmt den Körper in die Auswahl auf oder heraus (R4, wie Fusion).
-            let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
-            *action = Some(match r.index {
-                Some(j) if ctrl => Action::ToggleBody(r.tip, j),
-                _ => Action::SelectBody(r.tip, r.index),
-            });
-        }
-        let target = r.target;
-        let suppressed = r.suppressed;
-        resp.context_menu(|ui| {
-            feature_menu(ui, action, target, suppressed, None);
-            // Nur „Bearbeiten“ geht an den Ersteller (Plug-in-Körper); Umbenennen,
-            // Unterdrücken und Löschen bleiben beim Ursprung der Zeile.
-            if matches!(action, Some(Action::Edit(t)) if *t == target) {
-                *action = Some(Action::Edit(edit_id));
-            }
-            ui.separator();
-            let km = crate::keymap::mouse::current(ui.ctx());
-            if crate::material_dialog::material_entry(ui, &km).clicked() {
-                *action = Some(Action::OpenMaterial(r.tip, r.index));
-                ui.close();
-            }
-            if r.index.is_some() && crate::properties_dialog::properties_entry(ui, &km).clicked() {
-                *action = Some(Action::OpenProperties(r.tip, r.index));
-                ui.close();
-            }
-            // Befehle der Plug-ins an `tree.body` (Ziel: das Feature, das den Körper angelegt hat).
-            if let Some((plugin, command)) = crate::plugin_places::body_menu(ui, state) {
-                *action = Some(Action::PluginCommand(plugin, command, r.creator));
-                ui.close();
-            }
+        let warn = theme::palette(ui.visuals().dark_mode).warning;
+        paint_source(ui.painter(), rect, IconSource::Font(Icon::Warning), warn);
+    }
+    let resp = resp.on_hover_text(match (reason, hint) {
+        (Some(a), Some(b)) => format!("{a}\n{b}"),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => tr!("tree-body-hint"),
+    });
+    // Ein Plug-in-Körper: Bearbeiten geht an den Ersteller (die Kennung der Plug-ins).
+    let edit_id = body_edit_id(&state.document, r.creator, r.target);
+    if resp.double_clicked() {
+        *action = Some(Action::Edit(edit_id));
+    } else if resp.clicked() {
+        // Strg-Klick nimmt den Körper in die Auswahl auf oder heraus (R4, wie Fusion).
+        let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+        *action = Some(match r.index {
+            Some(j) if ctrl => Action::ToggleBody(r.tip, j),
+            _ => Action::SelectBody(r.tip, r.index),
         });
-        // Material aus „Physisches Material“ auf die Zeile gezogen (10b).
-        if let Some(j) = r.index {
-            if drop_mark(ui, &resp) {
-                ui.ctx().data_mut(|d| d.insert_temp(drop_hover_id(), j));
-            }
-            if let Some(p) = resp.dnd_release_payload::<crate::material_dialog::MaterialDrag>() {
-                *action = Some(Action::AssignMaterial(j, p.material.clone()));
-            }
+    }
+    let target = r.target;
+    let suppressed = r.suppressed;
+    resp.context_menu(|ui| {
+        feature_menu(ui, action, target, suppressed, None);
+        // Nur „Bearbeiten“ geht an den Ersteller (Plug-in-Körper); Umbenennen,
+        // Unterdrücken und Löschen bleiben beim Ursprung der Zeile.
+        if matches!(action, Some(Action::Edit(t)) if *t == target) {
+            *action = Some(Action::Edit(edit_id));
         }
-        // Farbquadrat in der Körperfarbe (wie die Schritte in der Leiste).
-        let lead_x = full.min.x + theme::SPACE_2;
-        let swatch = egui::Rect::from_center_size(
-            egui::pos2(lead_x + EYE_W + SWATCH / 2.0, full.center().y),
-            vec2(SWATCH, SWATCH),
-        );
-        let ink = if r.locked || r.hidden {
-            r.color.gamma_multiply(theme::HISTORY_DIM_ALPHA)
-        } else {
-            r.color
-        };
-        ui.painter()
-            .rect_filled(swatch, egui::CornerRadius::same(2), ink);
-        // Auge: nur für sichtbare Körper (sonst gibt es nichts aus- oder einzublenden).
-        if let Some(j) = r.index {
-            let texts = (tr!("tree-show-body"), tr!("tree-hide-body"));
-            let eye = (r.own_hidden, r.hidden);
-            if eye_button(ui, full, ("eye", r.tip, j), &r.name, eye, texts) {
-                *action = Some(Action::ToggleHidden(j));
-            }
+        ui.separator();
+        let km = crate::keymap::mouse::current(ui.ctx());
+        if crate::material_dialog::material_entry(ui, &km).clicked() {
+            *action = Some(Action::OpenMaterial(r.tip, r.index));
+            ui.close();
+        }
+        if r.index.is_some() && crate::properties_dialog::properties_entry(ui, &km).clicked() {
+            *action = Some(Action::OpenProperties(r.tip, r.index));
+            ui.close();
+        }
+        // Befehle der Plug-ins an `tree.body` (Ziel: das Feature, das den Körper angelegt hat).
+        if let Some((plugin, command)) = crate::plugin_places::body_menu(ui, state) {
+            *action = Some(Action::PluginCommand(plugin, command, r.creator));
+            ui.close();
+        }
+    });
+    // Material aus „Physisches Material“ auf die Zeile gezogen (10b).
+    if let Some(j) = r.index {
+        if drop_mark(ui, &resp) {
+            ui.ctx().data_mut(|d| d.insert_temp(drop_hover_id(), j));
+        }
+        if let Some(p) = resp.dnd_release_payload::<crate::material_dialog::MaterialDrag>() {
+            *action = Some(Action::AssignMaterial(j, p.material.clone()));
+        }
+    }
+    // Farbquadrat in der Körperfarbe (wie die Schritte in der Leiste).
+    let lead_x = full.min.x + theme::SPACE_2;
+    let swatch = egui::Rect::from_center_size(
+        egui::pos2(lead_x + EYE_W + SWATCH / 2.0, full.center().y),
+        vec2(SWATCH, SWATCH),
+    );
+    let ink = if r.locked || r.hidden {
+        r.color.gamma_multiply(theme::HISTORY_DIM_ALPHA)
+    } else {
+        r.color
+    };
+    ui.painter()
+        .rect_filled(swatch, egui::CornerRadius::same(2), ink);
+    // Auge: nur für sichtbare Körper (sonst gibt es nichts aus- oder einzublenden).
+    if let Some(j) = r.index {
+        let texts = (tr!("tree-show-body"), tr!("tree-hide-body"));
+        let eye = (r.own_hidden, r.hidden);
+        if eye_button(ui, full, ("eye", r.tip, j), &r.name, eye, texts) {
+            *action = Some(Action::ToggleHidden(j));
         }
     }
 }
@@ -2651,6 +2864,12 @@ fn run(state: &mut AppState, action: Action) {
         }
         Action::RemovePluginData(id) => state.plugin_data_request = Some(id),
         Action::PluginFold(key) => toggle_plugin_fold(state, key),
+        Action::PluginBodyFolder(owner, name) => {
+            let key = (owner, name);
+            if !state.plugin_body_folders_closed.remove(&key) {
+                state.plugin_body_folders_closed.insert(key);
+            }
+        }
         Action::PluginTree(r) => state.plugin_tree_events.push(r),
         Action::PluginCommand(p, c, creator) => state.plugin_body_requests.push((p, c, creator)),
     }

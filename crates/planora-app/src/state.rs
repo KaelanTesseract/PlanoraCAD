@@ -18,14 +18,14 @@ use planora_mesh::{
 };
 use planora_render::{
     EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
-    build_scene_marked, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced, slice_cuts,
+    build_scene_styled, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced, slice_cuts,
 };
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::helpers::Included;
 use planora_sketch::model::{CurveId, PointId, Sketch};
 use planora_sketch::{ExtractedProfiles, ProfileRef, plane_of_face};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -336,6 +336,13 @@ pub struct AppState {
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
     /// ihre Flächen gehen als Markierung in die Szene ([`AppState::plugin_marks`]).
     pub plugin_highlight: Vec<FeatureId>,
+    /// Besitzer der Plug-in-Körper des Dokuments: läuft das Plug-in, welches Symbol hat es (vom
+    /// Arbeitsbereich je Bild aufgefrischt, [`crate::plugin_look::refresh_owners`]). Ohne Eintrag
+    /// gilt ein Besitzer als nicht laufend.
+    pub plugin_owners: BTreeMap<String, crate::plugin_look::OwnerState>,
+    /// Zugeklappte Unterordner der Plug-in-Körper im Baum (Besitzer, Ordnername); sie starten
+    /// aufgeklappt.
+    pub plugin_body_folders_closed: BTreeSet<(String, String)>,
     /// Klicks auf Kanten markieren statt zu wählen (solange das Fenster offen ist).
     pub edge_picking: bool,
     /// Ein Klick markiert die ganze Tangentenkette.
@@ -1046,6 +1053,8 @@ impl AppState {
             plugin_edit_requests: Vec::new(),
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
+            plugin_owners: BTreeMap::new(),
+            plugin_body_folders_closed: BTreeSet::new(),
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
@@ -2697,6 +2706,23 @@ impl AppState {
         out
     }
 
+    /// Die Farbe je Körper für die Szene: die Farbe des Plug-ins, das den Körper angelegt hat
+    /// ([`planora_feature::PluginBody::color`], folgt Verschieben und Verrechnen über
+    /// [`Document::body_creator`]); `None` heißt die Vorgabe. Im Skizzen-Modus gedämpft wie die
+    /// übrigen Flächenfarben.
+    fn body_base_colors(&self) -> Vec<Option<[f32; 4]>> {
+        let dim = self.sketch_session.is_some();
+        self.bodies
+            .iter()
+            .map(|b| {
+                let doc = &self.document;
+                let c = doc.plugin_body(doc.body_creator(b.source))?.color?;
+                let rgba = crate::plugin_look::rgba(c);
+                Some(if dim { Palette::dim_color(rgba) } else { rgba })
+            })
+            .collect()
+    }
+
     pub fn rebuild_scene(&mut self) {
         // Ausgeblendete Körper behalten ihren Platz (die Indizes der Auswahl bleiben gültig),
         // tragen aber kein Netz bei.
@@ -2725,10 +2751,12 @@ impl AppState {
             _ => None,
         }));
         marked.extend(self.plugin_marks());
-        self.scene = Arc::new(build_scene_marked(
+        let base = self.body_base_colors();
+        self.scene = Arc::new(build_scene_styled(
             &meshes,
             &highlight,
             &marked,
+            &base,
             &self.scene_palette(),
         ));
         self.scene_version = next_scene_version();
@@ -6026,6 +6054,8 @@ fn body_kind(doc: &Document, r: BodyRef) -> BodyKind {
         Some(FeatureKind::Revolve { .. }) => BodyKind::Revolution,
         Some(FeatureKind::MeshBody { .. }) => BodyKind::Mesh,
         Some(FeatureKind::StepBody { .. }) => BodyKind::Step,
+        // Plug-in-Körper: die Art ihrer Bauanleitung, wie das Symbol in `icons::FeatureIcon::of`.
+        Some(FeatureKind::PluginBody(b)) => crate::plugin_look::recipe_kind(&b.recipe),
         _ => BodyKind::Combined,
     }
 }

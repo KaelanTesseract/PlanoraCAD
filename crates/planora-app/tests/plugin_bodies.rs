@@ -192,6 +192,7 @@ fn fall(ws: &mut Workspace, ctx: &egui::Context, name: &str, kennung: u64) -> Ve
         "profil-key" => 21,
         "profil-wieder" => 22,
         "koerper-dialog" => 23,
+        "koerper-ersetzen-ordner" => 24,
         _ => panic!("unbekannter Fall {name}"),
     };
     befehl(ws, ctx, "koerper", Some(kennung * 100 + n))
@@ -1071,4 +1072,392 @@ fn nutzerkoerper_bearbeiten_bleibt_normal() {
     planora_app::browser::edit(s, q);
     assert_eq!(s.edit_request, Some(q), "normaler Dialog");
     assert!(s.plugin_edit_requests.is_empty());
+}
+
+// ---- Anzeige (Etappe 6, Task 12) -------------------------------------------------------------
+
+use planora_app::browser::{BodyTreeEntry, body_tree};
+use planora_app::plugin_look::{LookEdit, apply_look};
+
+/// Die Farben der Eckpunkte jedes Körpers in der Szene, in der Reihenfolge der Körper.
+fn szene_farben(ws: &Workspace) -> Vec<Vec<[f32; 4]>> {
+    let s = &ws.active_tab().state;
+    let mut start = 0;
+    s.bodies
+        .iter()
+        .map(|b| {
+            let n = b.mesh.positions.len();
+            let farben = s.scene.face_vertices[start..start + n]
+                .iter()
+                .map(|v| v.color)
+                .collect();
+            start += n;
+            farben
+        })
+        .collect()
+}
+
+/// Index des (sichtbaren) Körpers, den `creator` angelegt hat (auch nach einem Verschieben).
+fn koerper_index_von_ersteller(ws: &Workspace, creator: FeatureId) -> usize {
+    let s = &ws.active_tab().state;
+    s.bodies
+        .iter()
+        .position(|b| s.document.body_creator(b.source) == creator)
+        .expect("Körper des Erstellers")
+}
+
+#[test]
+fn farbe_des_koerpers_in_der_szene() {
+    let (mut ws, ctx) = arbeitsbereich("farbe-szene");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = FeatureId(kennungen(&m, "koerper")[0]);
+    let nutzer = nutzer_quader(
+        &mut ws,
+        DVec3::new(50.0, 0.0, 0.0),
+        DVec3::new(5.0, 5.0, 5.0),
+    );
+    let _ = bild_meldungen(&mut ws, &ctx);
+    let (p, n) = (koerper_index(&ws, id), koerper_index(&ws, nutzer));
+    let farben = szene_farben(&ws);
+    // Der Körper des Plug-ins ist rot (`0xff0000ff`), der des Nutzers hat die Vorgabe.
+    let rot = [1.0, 0.0, 0.0, 1.0];
+    assert!(!farben[p].is_empty());
+    assert!(farben[p].iter().all(|c| *c == rot), "Plug-in-Körper rot");
+    let vorgabe = ws.active_tab().state.palette().face_base;
+    assert!(
+        farben[n].iter().all(|c| *c == vorgabe),
+        "Nutzerkörper Vorgabe"
+    );
+    // Ein Verschieben ändert die Farbe nicht (folgt dem Ersteller).
+    verschieben(&mut ws, id.0);
+    let farben = szene_farben(&ws);
+    let p = koerper_index_von_ersteller(&ws, id);
+    assert!(farben[p].iter().all(|c| *c == rot), "verschoben bleibt rot");
+}
+
+#[test]
+fn gleicher_ordner_ein_unterordner() {
+    let (mut ws, ctx) = arbeitsbereich("ordner");
+    let m = fall(&mut ws, &ctx, "koerper-zwei", 0);
+    let ids = kennungen(&m, "koerper");
+    assert_eq!(ids.len(), 2);
+    nutzer_quader(
+        &mut ws,
+        DVec3::new(50.0, 0.0, 0.0),
+        DVec3::new(5.0, 5.0, 5.0),
+    );
+    let _ = bild_meldungen(&mut ws, &ctx);
+    let baum = body_tree(&ws.active_tab().state);
+    let ordner: Vec<&BodyTreeEntry> = baum
+        .iter()
+        .filter(|e| matches!(e, BodyTreeEntry::Folder { .. }))
+        .collect();
+    assert_eq!(ordner.len(), 1, "ein Unterordner: {baum:?}");
+    let BodyTreeEntry::Folder { owner, name, rows } = ordner[0] else {
+        unreachable!()
+    };
+    assert_eq!((owner.as_str(), name.as_str()), (FAELLE, "Teile"));
+    let namen: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(namen, ["Quader", "Platte"]);
+    assert_eq!(rows[0].creator.0, ids[0]);
+    // Der Körper des Nutzers steht als gewöhnliche Zeile daneben.
+    assert_eq!(baum.len(), 2, "{baum:?}");
+    assert!(
+        baum.iter()
+            .any(|e| matches!(e, BodyTreeEntry::Row(r) if r.hint.is_none()))
+    );
+}
+
+#[test]
+fn hinweis_ohne_plugin() {
+    let (mut ws, ctx) = arbeitsbereich("hinweis");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = FeatureId(kennungen(&m, "koerper")[0]);
+    let hinweis = |ws: &Workspace| {
+        let baum = body_tree(&ws.active_tab().state);
+        let rows: Vec<_> = baum
+            .iter()
+            .flat_map(|e| match e {
+                BodyTreeEntry::Row(r) => vec![r.clone()],
+                BodyTreeEntry::Folder { rows, .. } => rows.clone(),
+            })
+            .filter(|r| r.creator == id)
+            .collect();
+        assert_eq!(rows.len(), 1, "eine Zeile: {baum:?}");
+        rows[0].hint.clone()
+    };
+    assert_eq!(hinweis(&ws), None, "das Plug-in läuft");
+    // Abgeschaltet: Hinweis mit dem Namen des Plug-ins.
+    ws.plugins.host.set_enabled(FAELLE, false);
+    bild(&mut ws, &ctx);
+    assert!(!laeuft(&ws));
+    let name = ws.plugins.plugin_name(FAELLE);
+    let erwartet = planora_i18n::tr!("plugin-body-owner-missing-tooltip", name = name.clone());
+    assert!(
+        erwartet.contains(&name) && erwartet.contains("läuft nicht"),
+        "{erwartet}"
+    );
+    assert_eq!(hinweis(&ws), Some(erwartet));
+    // Wieder an (gleiche Kennung): der Hinweis verschwindet.
+    ws.plugins.host.set_enabled(FAELLE, true);
+    warten(&mut ws, &ctx);
+    assert!(laeuft(&ws));
+    bild(&mut ws, &ctx);
+    assert_eq!(hinweis(&ws), None, "das Plug-in läuft wieder");
+}
+
+#[test]
+fn nutzerfarbe_gewinnt_bei_replace() {
+    let (mut ws, ctx) = arbeitsbereich("nutzerfarbe");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = FeatureId(kennungen(&m, "koerper")[0]);
+    let b = |ws: &Workspace| {
+        ws.active_tab()
+            .state
+            .document
+            .plugin_body(id)
+            .unwrap()
+            .clone()
+    };
+    let blau = [0.0, 0.0, 1.0, 1.0];
+    let vorher = b(&ws);
+    assert_eq!(vorher.color, Some(0xff00_00ff));
+    assert!(!vorher.user_set.color && !vorher.user_set.folder);
+    let verlauf = schritte(&ws);
+    // Der Nutzer färbt den Körper blau: ein Rückgängig-Schritt, das Merkmal ist gesetzt.
+    apply_look(
+        &mut ws.active_tab_mut().state,
+        id,
+        LookEdit::Color(Some(0x0000_ffff)),
+    )
+    .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert_eq!(schritte(&ws), verlauf + 1, "ein Schritt");
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Plug-in-Körper: Aussehen ändern")
+    );
+    assert_eq!(b(&ws).color, Some(0x0000_ffff));
+    assert!(b(&ws).user_set.color);
+    assert!(!b(&ws).user_set.folder, "der Ordner blieb unberührt");
+    let i = koerper_index_von_ersteller(&ws, id);
+    assert!(szene_farben(&ws)[i].iter().all(|c| *c == blau));
+    // Das Plug-in ersetzt den Körper mit Grün und dem Ordner „Neu“: die Nutzerfarbe bleibt, der
+    // Ordner (vom Nutzer nicht angefasst) wird der neue.
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen-ordner", id.0);
+    assert!(m.is_empty(), "{m:?}");
+    let nach = b(&ws);
+    assert_eq!(nach.color, Some(0x0000_ffff), "Nutzerfarbe bleibt");
+    assert_eq!(nach.folder.as_deref(), Some("Neu"), "neuer Ordner gilt");
+    assert_eq!(nach.note.as_deref(), Some("neu"));
+    let i = koerper_index_von_ersteller(&ws, id);
+    assert!(szene_farben(&ws)[i].iter().all(|c| *c == blau));
+    // Ändert der Nutzer nun den Ordner, übersteht auch er das nächste `replace`.
+    apply_look(
+        &mut ws.active_tab_mut().state,
+        id,
+        LookEdit::Folder("Mein Ordner".into()),
+    )
+    .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert!(b(&ws).user_set.folder);
+    let m = fall(&mut ws, &ctx, "koerper-ersetzen-ordner", id.0);
+    assert!(m.is_empty(), "{m:?}");
+    assert_eq!(b(&ws).folder.as_deref(), Some("Mein Ordner"));
+    // Dasselbe `replace` noch einmal ändert nichts und macht keinen neuen Schritt.
+    assert_eq!(schritte(&ws), verlauf + 3, "Farbe, replace, Ordner");
+    // Rückgängig nimmt jede Änderung des Nutzers einzeln zurück.
+    rueckgaengig(&mut ws); // der Ordner des Nutzers
+    assert!(!b(&ws).user_set.folder, "Merkmal des Ordners zurück");
+    assert_eq!(b(&ws).folder.as_deref(), Some("Neu"));
+    assert!(b(&ws).user_set.color, "Farbe des Nutzers noch gesetzt");
+    rueckgaengig(&mut ws); // das erste replace
+    assert_eq!(b(&ws).folder.as_deref(), Some("Teile"));
+    assert_eq!(b(&ws).color, Some(0x0000_ffff), "Nutzerfarbe bleibt");
+    rueckgaengig(&mut ws); // die Farbe des Nutzers
+    assert_eq!(b(&ws).color, Some(0xff00_00ff));
+    assert!(!b(&ws).user_set.color);
+    assert_eq!(schritte(&ws), verlauf);
+}
+
+#[test]
+fn bemerkung_in_der_stueckliste() {
+    use planora_drawing::sheet_info::FieldValue;
+    use planora_drawing::{BodyKey, RowOverride};
+    let (mut ws, ctx) = arbeitsbereich("stueckliste");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = FeatureId(kennungen(&m, "koerper")[0]);
+    let zelle = |ws: &Workspace| ws.active_tab().state.document.parts_cells()[0][4].clone();
+    // Die Bemerkung des Plug-ins füllt die Spalte.
+    assert_eq!(zelle(&ws), "Prüfkörper aus Test-Fälle");
+    // Ein eigener Text des Nutzers gewinnt; wieder „Auto“ zeigt die Bemerkung wieder.
+    let key = BodyKey {
+        feature: id.0,
+        index: 0,
+    };
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_parts_override(
+            key,
+            RowOverride {
+                note: FieldValue::Text("Eigener Text".into()),
+                ..RowOverride::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(zelle(&ws), "Eigener Text");
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_parts_override(key, RowOverride::default())
+        .unwrap();
+    assert_eq!(zelle(&ws), "Prüfkörper aus Test-Fälle");
+    // Eine lange Bemerkung wird ganz gespeichert (1000 Zeichen), in der Liste aber gekürzt.
+    let lang = format!("{}Ende", "x".repeat(996));
+    assert_eq!(lang.chars().count(), 1000);
+    apply_look(
+        &mut ws.active_tab_mut().state,
+        id,
+        LookEdit::Note(lang.clone()),
+    )
+    .unwrap();
+    let gespeichert = |ws: &Workspace| {
+        ws.active_tab()
+            .state
+            .document
+            .plugin_body(id)
+            .unwrap()
+            .note
+            .clone()
+    };
+    assert_eq!(gespeichert(&ws).as_deref(), Some(lang.as_str()));
+    let z = zelle(&ws);
+    assert_eq!(
+        z.chars().count(),
+        planora_drawing::parts::MAX_PARTS_NOTE_CHARS
+    );
+    assert!(z.ends_with('…') && z.starts_with("xxxx"), "{z}");
+    // Mehr als 1000 Zeichen lehnt `apply_look` ab, die Bemerkung bleibt.
+    let zu_lang = "y".repeat(1001);
+    assert!(apply_look(&mut ws.active_tab_mut().state, id, LookEdit::Note(zu_lang)).is_err());
+    assert_eq!(gespeichert(&ws).as_deref(), Some(lang.as_str()));
+    // Ohne Bemerkung bleibt die Zelle leer.
+    apply_look(
+        &mut ws.active_tab_mut().state,
+        id,
+        LookEdit::Note(String::new()),
+    )
+    .unwrap();
+    assert_eq!(zelle(&ws), "");
+}
+
+#[test]
+fn dokument_ohne_plugin_oeffnen_rechnen_speichern() {
+    use planora_app::state::AppState;
+    use planora_feature::FeatureStatus;
+    use planora_project::{decode_version, encode_version};
+    let (mut ws, ctx) = arbeitsbereich("ohne-plugin");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = FeatureId(kennungen(&m, "koerper")[0]);
+    let text = encode_version(&ws.active_tab().state.snapshot()).unwrap();
+    // Öffnen ohne Plug-in: ein Zustand, der nichts von Plug-ins weiß.
+    let mut s = AppState::from_snapshot(decode_version(&text, "x.json").unwrap()).unwrap();
+    assert!(s.plugin_owners.is_empty());
+    let alle_ok = |s: &AppState| {
+        s.document
+            .features()
+            .iter()
+            .all(|f| f.status == FeatureStatus::Ok)
+    };
+    assert!(alle_ok(&s));
+    assert_eq!(s.bodies.len(), 1);
+    // Der Hinweis steht (das Plug-in läuft nicht), der Körper ist unverändert da.
+    let baum = body_tree(&s);
+    let hinweis = baum.iter().find_map(|e| match e {
+        BodyTreeEntry::Folder { rows, .. } => rows.first().and_then(|r| r.hint.clone()),
+        BodyTreeEntry::Row(r) => r.hint.clone(),
+    });
+    assert!(
+        hinweis.is_some_and(|h| h.contains("läuft nicht")),
+        "{baum:?}"
+    );
+    // Verschieben und eine Bohrung (Zylinder abziehen) rechnen ohne das Plug-in.
+    s.add_feature(
+        Some("Verschieben"),
+        FeatureKind::Move {
+            body: BodyRef {
+                feature: id,
+                index: 0,
+            },
+            delta: DVec3::X,
+        },
+    )
+    .unwrap();
+    assert!(alle_ok(&s), "nach dem Verschieben");
+    let zyl = s
+        .add_feature(
+            Some("Bohrung"),
+            FeatureKind::Cylinder {
+                radius: 1.0,
+                height: 20.0,
+                origin: DVec3::new(6.0, 5.0, -5.0),
+            },
+        )
+        .unwrap();
+    let a = s
+        .bodies
+        .iter()
+        .position(|b| s.document.body_creator(b.source) == id)
+        .unwrap();
+    let b = s
+        .bodies
+        .iter()
+        .position(|b| b.source.feature == zyl)
+        .unwrap();
+    s.add_boolean(a, b, planora_kernel::BoolOp::Difference)
+        .unwrap();
+    assert!(alle_ok(&s), "nach der Bohrung");
+    // Speichern, wieder öffnen: alles Ok, `params` und Eigenschaften unverändert.
+    let neu = encode_version(&s.snapshot()).unwrap();
+    let s2 = AppState::from_snapshot(decode_version(&neu, "y.json").unwrap()).unwrap();
+    assert!(alle_ok(&s2), "nach dem erneuten Öffnen");
+    let alt = ws.active_tab().state.document.plugin_body(id).unwrap();
+    let nach = s2.document.plugin_body(id).unwrap();
+    assert_eq!(&*nach.params, &*alt.params);
+    assert_eq!(&*nach.params, b"q");
+    assert_eq!(nach, alt, "Körper bis auf das Letzte gleich");
+    assert_eq!(s2.document.feature(id).unwrap().name, "Quader");
+}
+
+#[test]
+fn art_und_symbol_folgen_der_bauanleitung() {
+    use planora_app::history_bar::steps;
+    use planora_app::icons::FeatureIcon;
+    use planora_app::state::BodyKind;
+    let (mut ws, ctx) = arbeitsbereich("art");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = FeatureId(kennungen(&m, "koerper")[0]);
+    let s = &ws.active_tab().state;
+    // Eine Extrusion: Art „Extrusion“ (nicht „Vereinigt“) und dasselbe Symbol in Baum und Verlauf.
+    let i = koerper_index(&ws, id);
+    assert_eq!(s.bodies[i].kind, BodyKind::Extrusion);
+    let feature = s.document.feature(id).unwrap();
+    assert_eq!(
+        FeatureIcon::of(&feature.kind),
+        FeatureIcon::Body(BodyKind::Extrusion)
+    );
+    // Der Verlauf zeigt den Eintrag mit dem Namen des Features und nennt das Plug-in.
+    let schritte = steps(s, id);
+    let eintrag = schritte.iter().find(|v| v.id == id).expect("Schritt");
+    assert_eq!(eintrag.name, "Quader");
+    assert_eq!(eintrag.plugin.as_deref(), Some(FAELLE));
+    // Das Plug-in bringt kein Symbol mit: die App zeichnet das allgemeine Plug-in-Symbol.
+    assert!(
+        s.plugin_owners
+            .get(FAELLE)
+            .is_some_and(|o| o.running && o.icon.is_none()),
+        "{:?}",
+        s.plugin_owners
+    );
 }

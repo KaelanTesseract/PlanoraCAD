@@ -2,10 +2,10 @@
 //! Zelltexte und die Texte, die der Nutzer pro Zeile überschrieben hat.
 
 use crate::error::FeatureError;
-use crate::model::{BodyRef, Document, FeatureKind};
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use planora_drawing::parts::{
-    BodyKey, MAX_OVERRIDES, PartsCells, PartsRow, RowOverride, resolve_parts_with,
-    validate_override,
+    BodyKey, MAX_OVERRIDES, MAX_PARTS_NOTE_CHARS, PartsCells, PartsRow, RowOverride,
+    resolve_parts_with, validate_override,
 };
 use planora_drawing::sheet_info::{DASH, FieldValue};
 use planora_i18n::tr;
@@ -127,9 +127,46 @@ impl Document {
     /// Zeilen, die Überschreibung der Zelle gewinnt über alles.
     pub fn parts_cells(&self) -> Vec<PartsCells> {
         let manual = self.manual_project_material();
-        resolve_parts_with(&self.parts_rows(), &self.parts_overrides, |r| {
+        let rows = self.parts_rows();
+        let mut cells = resolve_parts_with(&rows, &self.parts_overrides, |r| {
             manual.map_or_else(|| self.row_material(&r.keys), str::to_string)
-        })
+        });
+        // Die Bemerkung eines Plug-in-Körpers füllt die Spalte, solange der Nutzer dort keinen
+        // eigenen Text gesetzt hat (Auto).
+        for (row, cell) in rows.iter().zip(cells.iter_mut()) {
+            let own = row
+                .keys
+                .first()
+                .and_then(|k| self.parts_overrides.get(k))
+                .is_some_and(|o| o.note != FieldValue::Auto);
+            if !own {
+                cell[4] = self.auto_parts_note(&row.keys);
+            }
+        }
+        cells
+    }
+
+    /// Automatische Bemerkung einer Stücklistenzeile: die Bemerkung des ersten Plug-in-Körpers
+    /// der Zeile, der eine hat, in einer Zeile und auf [`MAX_PARTS_NOTE_CHARS`] Zeichen gekürzt
+    /// (gespeichert sind bis zu [`crate::MAX_NOTE_CHARS`]); sonst leer.
+    pub fn auto_parts_note(&self, keys: &[BodyKey]) -> String {
+        let Some(note) = keys.iter().find_map(|k| {
+            self.plugin_body(FeatureId(k.feature))
+                .and_then(|b| b.note.as_deref())
+                .filter(|n| !n.trim().is_empty())
+        }) else {
+            return String::new();
+        };
+        let line: String = note
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let line = line.trim();
+        if line.chars().count() <= MAX_PARTS_NOTE_CHARS {
+            return line.to_string();
+        }
+        let cut: String = line.chars().take(MAX_PARTS_NOTE_CHARS - 1).collect();
+        format!("{}…", cut.trim_end())
     }
 
     /// Die manuell gesetzte Projektangabe „Werkstoff“ (`None`: automatisch oder keine

@@ -74,6 +74,7 @@ pub mod plugin_dialog;
 pub mod plugin_document;
 pub mod plugin_files;
 pub mod plugin_icons;
+pub mod plugin_look;
 pub mod plugin_model;
 pub mod plugin_places;
 pub mod plugin_prompts;

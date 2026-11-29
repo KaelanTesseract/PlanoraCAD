@@ -1122,6 +1122,7 @@ pub fn sync(ws: &mut Workspace) {
     crate::plugin_tree::refresh(ws);
     crate::plugin_places::deliver(ws);
     crate::plugin_places::refresh(ws);
+    crate::plugin_look::refresh_owners(ws);
     take_removal_request(ws);
 }
 

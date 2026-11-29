@@ -101,10 +101,7 @@ impl Palette {
     /// Gedämpfte Farben für den Hintergrund des Skizzen-Modus: Flächen- und Kantenfarben zu
     /// [`DIM_AMOUNT`] in Richtung Mittelgrau gemischt, Raster und Achsen bleiben.
     pub fn dimmed(&self) -> Palette {
-        let mix = |c: [f32; 4]| {
-            let m = |v: f32| (DIM_GREY + (v - DIM_GREY) * (1.0 - DIM_AMOUNT)).clamp(0.0, 1.0);
-            [m(c[0]), m(c[1]), m(c[2]), c[3]]
-        };
+        let mix = Self::dim_color;
         Palette {
             face_base: mix(self.face_base),
             face_hover: mix(self.face_hover),
@@ -114,6 +111,14 @@ impl Palette {
             edge_selected: mix(self.edge_selected),
             ..*self
         }
+    }
+}
+
+impl Palette {
+    /// Eine Farbe so gedämpft wie in [`Palette::dimmed`] (für Körperfarben im Skizzen-Modus).
+    pub fn dim_color(c: [f32; 4]) -> [f32; 4] {
+        let m = |v: f32| (DIM_GREY + (v - DIM_GREY) * (1.0 - DIM_AMOUNT)).clamp(0.0, 1.0);
+        [m(c[0]), m(c[1]), m(c[2]), c[3]]
     }
 }
 
@@ -163,6 +168,19 @@ pub fn build_scene_marked(
     marked: &[Pick],
     palette: &Palette,
 ) -> SceneData {
+    build_scene_styled(meshes, highlight, marked, &[], palette)
+}
+
+/// Wie [`build_scene_marked`]; `base[body]` ersetzt `palette.face_base` (sRGB, RGBA) für diesen
+/// Körper, ein fehlender oder leerer Eintrag heißt: Vorgabe. Auswahl, Markierung und Hover gehen
+/// weiter vor.
+pub fn build_scene_styled(
+    meshes: &[&Mesh],
+    highlight: &Highlight,
+    marked: &[Pick],
+    base: &[Option<[f32; 4]>],
+    palette: &Palette,
+) -> SceneData {
     let mut scene = SceneData::default();
 
     for (body, mesh) in meshes.iter().enumerate() {
@@ -176,6 +194,11 @@ pub fn build_scene_marked(
             eprintln!("Warning: scene too large, body {} is not drawn", body + 1);
             continue;
         };
+        let face_base = base
+            .get(body)
+            .copied()
+            .flatten()
+            .unwrap_or(palette.face_base);
         scene.face_vertices.extend(
             mesh.positions
                 .iter()
@@ -183,7 +206,7 @@ pub fn build_scene_marked(
                 .map(|(p, n)| FaceVertex {
                     position: p3(*p),
                     normal: p3(*n),
-                    color: palette.face_base,
+                    color: face_base,
                 }),
         );
         for range in &mesh.face_ranges {
@@ -232,4 +255,74 @@ pub fn build_scene_marked(
     }
 
     scene
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planora_kernel::{AnalyticKernel, Kernel};
+    use planora_math::DVec3;
+    use planora_mesh::{TessellationOptions, tessellate};
+
+    fn box_mesh() -> Mesh {
+        let solid = AnalyticKernel::default()
+            .make_box(DVec3::new(2.0, 3.0, 4.0))
+            .unwrap();
+        tessellate(&solid, &TessellationOptions::default()).unwrap()
+    }
+
+    /// Körper 0 bekommt seine eigene Farbe, Körper 1 (kein Eintrag) die Vorgabe; Auswahl geht vor.
+    #[test]
+    fn farbe_des_koerpers_in_der_szene() {
+        let (a, b) = (box_mesh(), box_mesh());
+        let palette = Palette::dark();
+        let rot = [1.0, 0.0, 0.0, 1.0];
+        let scene = build_scene_styled(
+            &[&a, &b],
+            &Highlight::default(),
+            &[],
+            &[Some(rot)],
+            &palette,
+        );
+        let n = a.positions.len();
+        assert_eq!(scene.face_vertices.len(), n + b.positions.len());
+        assert!(scene.face_vertices[..n].iter().all(|v| v.color == rot));
+        assert!(
+            scene.face_vertices[n..]
+                .iter()
+                .all(|v| v.color == palette.face_base)
+        );
+        // Ein `None`-Eintrag heißt ebenfalls Vorgabe.
+        let leer = build_scene_styled(&[&a], &Highlight::default(), &[], &[None], &palette);
+        assert!(
+            leer.face_vertices
+                .iter()
+                .all(|v| v.color == palette.face_base)
+        );
+        // Eine gewählte Fläche behält die Auswahlfarbe, der Rest die Körperfarbe.
+        let face = a.face_ranges[0].face;
+        let hl = Highlight {
+            hover: None,
+            selected: Some(Pick::Face(FaceRef { body: 0, face })),
+        };
+        let gewaehlt = build_scene_styled(&[&a], &hl, &[], &[Some(rot)], &palette);
+        assert!(
+            gewaehlt
+                .face_vertices
+                .iter()
+                .any(|v| v.color == palette.face_selected)
+        );
+        assert!(gewaehlt.face_vertices.iter().any(|v| v.color == rot));
+        // Ohne Körperfarben ist alles wie `build_scene_marked`.
+        let plain = build_scene_marked(&[&a, &b], &Highlight::default(), &[], &palette);
+        let styled = build_scene_styled(&[&a, &b], &Highlight::default(), &[], &[], &palette);
+        assert_eq!(plain.face_vertices.len(), styled.face_vertices.len());
+        assert!(
+            plain
+                .face_vertices
+                .iter()
+                .zip(&styled.face_vertices)
+                .all(|(p, s)| p.color == s.color)
+        );
+    }
 }

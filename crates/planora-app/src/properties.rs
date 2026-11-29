@@ -479,7 +479,8 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             .step_shape(*shape)
             .map_or_else(Vec::new, |s| step_rows(state, s, tr!("props-faces"))),
         FeatureKind::Plane(pf) => crate::plane_dialog::property_rows(state, &pf.def),
-        // Plug-in-Körper: Eigenschaftenzeilen kommen mit der Oberfläche (Etappe 6, Task 12).
+        // Plug-in-Körper: Plug-in, Farbe, Ordner und Bemerkung sind Felder, keine Zeilen
+        // ([`plugin_look_fields`]).
         FeatureKind::PluginBody(_) => Vec::new(),
         // Träger, Bild und die Werte des Fensters.
         FeatureKind::Canvas(c) => {
@@ -565,6 +566,7 @@ fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
     if let Some(shape) = state.document.step_body(id).cloned() {
         step_warning(ui, &shape);
     }
+    let look = plugin_look_fields(ui, state, id);
     ui.add_space(8.0);
     let edit = ui
         .button(if sketch {
@@ -575,6 +577,9 @@ fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
         .clicked();
     if let Some(name) = renamed {
         let _ = state.rename_feature(id, &name);
+    }
+    if let Some(edit) = look {
+        let _ = crate::plugin_look::apply_look(state, id, edit);
     }
     if edit {
         if sketch {
@@ -663,6 +668,98 @@ fn mass_rows(
     }
 }
 
+/// Felder eines Plug-in-Körpers (`creator`, die Kennung des Features, das ihn angelegt hat):
+/// das Plug-in, die Farbe (Farbwahl und „Vorgabe“), der Ordner und die Bemerkung. Liefert die
+/// Änderung des Nutzers; die Aufrufer wenden sie nach dem Zeichnen an
+/// ([`crate::plugin_look::apply_look`], ein Rückgängig-Schritt). Texte gelten beim Verlassen des
+/// Felds (Enter oder Klick daneben), Esc verwirft sie; die Farbe gilt sofort, ein Zug in der
+/// Farbwahl bleibt ein Schritt. Für andere Körper und Features: keine Felder.
+fn plugin_look_fields(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    creator: FeatureId,
+) -> Option<crate::plugin_look::LookEdit> {
+    use crate::plugin_look::{LookEdit, color_u32, color32, owner_name};
+    let b = state.document.plugin_body(creator)?;
+    let mut edit = None;
+    row(
+        ui,
+        &tr!("props-plugin-owner"),
+        theme::value(owner_name(state, b)),
+    );
+    // Farbe: ohne eigene Farbe zeigt die Wahl die Vorgabe der Ansicht.
+    let default = {
+        let [r, g, bl, a] = state.palette().face_base;
+        egui::Color32::from_rgba_unmultiplied(
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (bl * 255.0).round() as u8,
+            (a * 255.0).round() as u8,
+        )
+    };
+    ui.horizontal(|ui| {
+        ui.label(tr!("props-plugin-color"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let reset = ui.add_enabled(
+                b.color.is_some(),
+                egui::Button::new(tr!("props-plugin-color-default")),
+            );
+            if reset.clicked() {
+                edit = Some(LookEdit::Color(None));
+            }
+            let mut c = b.color.map_or(default, color32);
+            let picked = egui::color_picker::color_edit_button_srgba(
+                ui,
+                &mut c,
+                egui::color_picker::Alpha::Opaque,
+            );
+            if picked.changed() {
+                edit = Some(LookEdit::Color(Some(color_u32(c))));
+            }
+        });
+    });
+    let text = |ui: &mut egui::Ui, key: &'static str, label: String, current: &str, max: usize| {
+        ui.label(label);
+        let id = egui::Id::unique((key, creator));
+        let mut draft = ui
+            .data(|d| d.get_temp::<String>(id))
+            .unwrap_or_else(|| current.to_string());
+        let response =
+            theme::text_field(ui, egui::TextEdit::singleline(&mut draft).char_limit(max));
+        if response.changed() {
+            ui.data_mut(|d| d.insert_temp(id, draft.clone()));
+        }
+        if response.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(id));
+            let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            return (!cancelled && draft != current).then_some(draft);
+        }
+        None
+    };
+    if let Some(f) = text(
+        ui,
+        "plugin-look-folder",
+        tr!("props-plugin-folder"),
+        b.folder.as_deref().unwrap_or_default(),
+        planora_feature::MAX_FOLDER_CHARS,
+    ) {
+        edit = Some(LookEdit::Folder(f));
+    }
+    if let Some(n) = text(
+        ui,
+        "plugin-look-note",
+        tr!("props-plugin-note"),
+        b.note.as_deref().unwrap_or_default(),
+        planora_feature::MAX_NOTE_CHARS,
+    ) {
+        edit = Some(LookEdit::Note(n));
+    }
+    if b.user_set.color || b.user_set.folder {
+        ui.weak(tr!("props-plugin-user-set"));
+    }
+    edit
+}
+
 /// Maße des gewählten Körpers sowie Angaben zur gewählten Fläche oder Kante. Gelöscht wird
 /// über das Feature im Feature-Baum.
 fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
@@ -670,6 +767,7 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         mesh_body(ui, state, index);
         return;
     }
+    let look;
     let mut moved: Option<DVec3> = None;
     let dragging;
     let renamed;
@@ -705,6 +803,9 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
             &tr!("props-faces-edges"),
             theme::value(format!("{faces} / {edges}")),
         );
+        // Ein Plug-in-Körper: Plug-in, Farbe, Ordner und Bemerkung.
+        let creator = state.document.body_creator(body.source);
+        look = plugin_look_fields(ui, state, creator).map(|e| (creator, e));
         ui.add_space(theme::SPACE_1);
         // Lage der unteren Ecke der Hülle; Änderungen verschieben den Körper.
         // Die Felder zeigen die Anzeigeeinheit (Schritt beim Ziehen 0,5 mm bzw. 0,02 in).
@@ -794,6 +895,9 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
     if let (Some(name), Some(id)) = (renamed, state.naming_feature(index)) {
         let _ = state.rename_feature(id, &name);
     }
+    if let Some((creator, edit)) = look {
+        let _ = crate::plugin_look::apply_look(state, creator, edit);
+    }
     // Während des Ziehens erweitert jedes Bild das Verschieben desselben Zugs.
     match (moved, dragging) {
         (Some(delta), true) => {
@@ -819,6 +923,7 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         return;
     };
     let renamed;
+    let look;
     let mut commit: Option<(FieldKey, String, ParamUnit)>;
     let (mass, material) = body_mass(state, index);
     {
@@ -846,6 +951,9 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
                 }),
             );
         }
+        // Ein Netz eines Plug-ins: Plug-in, Farbe, Ordner und Bemerkung.
+        let creator = state.document.body_creator(body.source);
+        look = plugin_look_fields(ui, state, creator).map(|e| (creator, e));
         ui.add_space(theme::SPACE_1);
         // Position und Maßstab sind Formelfelder (P10, Tippen statt Ziehen), die Drehung bleibt
         // ein Ziehfeld.
@@ -874,6 +982,9 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
     }
     if let (Some(name), Some(id)) = (renamed, state.naming_feature(index)) {
         let _ = state.rename_feature(id, &name);
+    }
+    if let Some((creator, edit)) = look {
+        let _ = crate::plugin_look::apply_look(state, creator, edit);
     }
     // Die Drehung wird nur neu gebildet, wenn ein Winkel geändert wurde (sonst bliebe sie durch
     // das Hin- und Zurückrechnen nicht bitgleich).
