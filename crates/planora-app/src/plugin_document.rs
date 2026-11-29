@@ -645,7 +645,8 @@ impl HostServices for DocServices {
                 PluginBodyOp::Replace { .. } => {}
             }
         }
-        active.step_shapes.extend(fresh);
+        // Eine Form, die die Tabelle schon kennt, kommt nicht doppelt hinein (T6).
+        planora_feature::merge_step_shapes(&mut active.step_shapes, fresh);
         b.done.push(Commit {
             tab: open.tab,
             plugin: plugin.to_string(),

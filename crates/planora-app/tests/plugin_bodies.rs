@@ -1660,3 +1660,39 @@ fn plugin_netz_verschieben_rueckgaengig_replace_behaelt_lage() {
         matches!(b.recipe, planora_feature::PluginRecipe::Mesh { offset, .. } if offset.z == 40.0)
     );
 }
+
+/// Deferred T6: Dieselbe STEP-Form in sieben Schritten eines Aufrufs zählt in der Tabelle der
+/// Dienste nur einmal; kein falsches `invalid-recipe: … MB`.
+#[test]
+fn dieselbe_step_form_in_sieben_schritten() {
+    let (mut ws, _ctx) = arbeitsbereich("step-sieben");
+    let a = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/test-faelle/src/quader.step"),
+    )
+    .unwrap();
+    let step = || {
+        BodyRecipe::Step(StepRecipe {
+            bytes: a.clone(),
+            pose: Pose {
+                r0: (1.0, 0.0, 0.0, 0.0),
+                r1: (0.0, 1.0, 0.0, 0.0),
+                r2: (0.0, 0.0, 1.0, 0.0),
+            },
+        })
+    };
+    let probe = planora_feature::step_shape_from_bytes(&a).unwrap();
+    // Platz für drei Formen dieser Größe: Doppelt gezählt schlüge der fünfte Schritt fehl.
+    let _grenze = planora_feature::limit_step_text_sum_for_tests(3 * probe.text().len());
+    plugin_document::publish(&mut ws);
+    let mut d = ws.plugins.document.services();
+    for i in 0..7 {
+        d.document_begin(FAELLE, "k", "K", false).unwrap();
+        d.bodies_insert(FAELLE, step(), props(&format!("S{i}")), Vec::new())
+            .unwrap_or_else(|e| panic!("Schritt {i}: {e}"));
+        d.document_commit(FAELLE)
+            .unwrap_or_else(|e| panic!("Schritt {i}: {e}"));
+    }
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(koerper(&ws).len(), 7);
+    assert_eq!(ws.active_tab().state.document.step_shape_table().len(), 1);
+}

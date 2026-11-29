@@ -562,6 +562,16 @@ pub fn check_step_total(
     Ok(())
 }
 
+/// Nimmt die Formen `new` in `known` auf, jede höchstens einmal (eine schon bekannte Form zählt
+/// wie in [`check_step_total`] nicht noch einmal).
+pub fn merge_step_shapes(known: &mut Vec<Arc<StepShape>>, new: Vec<Arc<StepShape>>) {
+    for shape in new {
+        if !known.iter().any(|s| same_shape(s, &shape)) {
+            known.push(shape);
+        }
+    }
+}
+
 /// Dieselbe Form (Text und Genauigkeit)? Dann teilen sich die Körper eine Kennung der Tabelle.
 fn same_shape(a: &StepShape, b: &StepShape) -> bool {
     a.text() == b.text()
