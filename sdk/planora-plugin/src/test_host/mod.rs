@@ -211,6 +211,9 @@ pub(crate) struct Zustand {
     pub(crate) dokument: Option<Dokument>,
     pub(crate) naechstes_dokument: u64,
     pub(crate) transaktion: Option<Transaktion>,
+    /// Stehen die Programmdienste bereit (Dokument, Dateien, Ordner)? Während `init` nicht, wie
+    /// im Programm.
+    pub(crate) dienste: bool,
 }
 
 /// Index eines Rechts in [`Zustand::rechte`].
@@ -245,6 +248,14 @@ impl Zustand {
             return Ok(());
         }
         Err(texte::t("recht-fehlt", &[("right", recht_name(r))]))
+    }
+
+    /// Fehler, wenn die Programmdienste fehlen (während `init`), mit dem Text des Programms.
+    pub(crate) fn dienste_noetig(&self) -> Result<()> {
+        if !self.dienste {
+            return Err(texte::t("dienst-fehlt", &[]));
+        }
+        Ok(())
     }
 
     /// Fehler, wenn der laufende Aufruf nur lesen darf.
@@ -522,6 +533,7 @@ impl TestHost {
             dokument: Some(Dokument::neu(1)),
             naechstes_dokument: 2,
             transaktion: None,
+            dienste: false,
         };
         TestHost {
             zustand: Some(Box::new(zustand)),
@@ -628,7 +640,10 @@ impl TestHost {
         };
         // `init` ist im Programm nicht schreibgeschützt (etwa für den eigenen Datenordner) und
         // kein Aufruf des Nutzers.
+        // Während `init` fehlen wie im Programm die Programmdienste (Dokument, Dateien, Ordner).
+        self.z_mut().dienste = false;
         let r = self.aufruf(SCHREIBEN, |p| p.init(info));
+        self.z_mut().dienste = true;
         match &r {
             Ok(reg) => {
                 self.gestartet = true;

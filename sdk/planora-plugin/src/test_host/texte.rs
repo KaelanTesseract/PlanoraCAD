@@ -91,6 +91,12 @@ const TABELLE: &[(&str, &str, &str)] = &[
         "The right “{right}” is not granted",
     ),
     (
+        // Wie `plugin-service-unavailable` des Programms.
+        "dienst-fehlt",
+        "In dieser Programmversion nicht verfügbar.",
+        "Not available in this version of the program.",
+    ),
+    (
         "nur-lesen",
         "Dieser Aufruf darf nur lesen",
         "This call may only read",

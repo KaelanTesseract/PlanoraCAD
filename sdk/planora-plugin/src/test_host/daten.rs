@@ -289,12 +289,14 @@ impl Zustand {
     pub(crate) fn ordner_liste(&self, rel: &str) -> Result<Vec<String>> {
         pfad_pruefen(rel)?;
         self.recht_noetig(Right::FsFolder)?;
+        self.dienste_noetig()?;
         liste(&self.ordner_pfad(rel))
     }
 
     pub(crate) fn ordner_lesen(&self, rel: &str) -> Result<Vec<u8>> {
         pfad_pruefen(rel)?;
         self.recht_noetig(Right::FsFolder)?;
+        self.dienste_noetig()?;
         lesen(&self.ordner_pfad(rel))
     }
 
@@ -302,6 +304,7 @@ impl Zustand {
         self.schreibbar()?;
         datei_pfad(rel)?;
         self.recht_noetig(Right::FsFolder)?;
+        self.dienste_noetig()?;
         groesse_pruefen(bytes.len())?;
         schreiben(&self.ordner_pfad(rel), bytes)
     }
@@ -309,12 +312,14 @@ impl Zustand {
     pub(crate) fn ordner_groesse(&self, rel: &str) -> Result<u64> {
         pfad_pruefen(rel)?;
         self.recht_noetig(Right::FsFolder)?;
+        self.dienste_noetig()?;
         groesse(&self.ordner_pfad(rel))
     }
 
     pub(crate) fn ordner_lesen_ab(&self, rel: &str, offset: u64, len: u32) -> Result<Vec<u8>> {
         pfad_pruefen(rel)?;
         self.recht_noetig(Right::FsFolder)?;
+        self.dienste_noetig()?;
         lesen_ab(&self.ordner_pfad(rel), offset, len)
     }
 
@@ -322,6 +327,7 @@ impl Zustand {
         self.schreibbar()?;
         datei_pfad(rel)?;
         self.recht_noetig(Right::FsFolder)?;
+        self.dienste_noetig()?;
         groesse_pruefen(bytes.len())?;
         self.anhang(format!("folder/{rel}"), bytes)
     }
@@ -330,6 +336,7 @@ impl Zustand {
         self.schreibbar()?;
         datei_pfad(rel)?;
         self.recht_noetig(Right::FsFolder)?;
+        self.dienste_noetig()?;
         let bytes = self.anhang_nehmen(&format!("folder/{rel}"))?;
         schreiben(&self.ordner_pfad(rel), &bytes)
     }
@@ -349,12 +356,14 @@ impl Zustand {
 
     pub(crate) fn datei_lesen(&self, h: u64) -> Result<Vec<u8>> {
         let d = self.datei(h)?;
+        self.dienste_noetig()?;
         groesse_pruefen(d.bytes.len())?;
         Ok(d.bytes.clone())
     }
 
     pub(crate) fn datei_lesen_ab(&self, h: u64, offset: u64, len: u32) -> Result<Vec<u8>> {
         let d = self.datei(h)?;
+        self.dienste_noetig()?;
         groesse_pruefen(len as usize)?;
         Ok(ausschnitt(&d.bytes, offset, len))
     }
@@ -362,6 +371,7 @@ impl Zustand {
     pub(crate) fn datei_schreiben(&mut self, h: u64, bytes: &[u8]) -> Result<()> {
         self.schreibbar()?;
         self.datei(h)?;
+        self.dienste_noetig()?;
         groesse_pruefen(bytes.len())?;
         if let Some(d) = self.dateien.get_mut(&h) {
             d.bytes = bytes.to_vec();
@@ -372,6 +382,7 @@ impl Zustand {
     pub(crate) fn datei_anhaengen(&mut self, h: u64, bytes: &[u8]) -> Result<()> {
         self.schreibbar()?;
         self.datei(h)?;
+        self.dienste_noetig()?;
         groesse_pruefen(bytes.len())?;
         self.anhang(griff_ziel(h), bytes)
     }
@@ -379,6 +390,7 @@ impl Zustand {
     pub(crate) fn datei_abschliessen(&mut self, h: u64) -> Result<()> {
         self.schreibbar()?;
         self.datei(h)?;
+        self.dienste_noetig()?;
         let bytes = self.anhang_nehmen(&griff_ziel(h))?;
         if let Some(d) = self.dateien.get_mut(&h) {
             d.bytes = bytes;

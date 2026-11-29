@@ -25,6 +25,10 @@ fn gleich(a: Option<&Section>, b: Option<&Section>) -> bool {
 impl Zustand {
     /// `document.state`.
     pub(crate) fn zustand_dokument(&self) -> Option<DocState> {
+        // Ohne Programmdienste (während `init`) wie im Programm: kein Dokument.
+        if !self.dienste {
+            return None;
+        }
         self.dokument.as_ref().map(|d| DocState {
             doc: d.id,
             section: d.section_rev,
@@ -34,6 +38,9 @@ impl Zustand {
 
     /// `document.get`: im offenen Schritt der neue Stand.
     pub(crate) fn abschnitt_lesen(&self) -> Option<Section> {
+        if !self.dienste {
+            return None;
+        }
         let d = self.dokument.as_ref()?;
         if let Some(tr) = &self.transaktion
             && tr.dokument == d.id
@@ -55,6 +62,7 @@ impl Zustand {
         if self.transaktion.is_some() {
             return Err(kennung("transaction-open").to_string());
         }
+        self.dienste_noetig()?;
         let Some(d) = &self.dokument else {
             return Err(t("kein-dokument", &[]));
         };
@@ -78,6 +86,9 @@ impl Zustand {
         let Some(tr) = self.transaktion.as_mut() else {
             return Err(t("kein-schritt", &[]));
         };
+        if !self.dienste {
+            return Err(t("dienst-fehlt", &[]));
+        }
         if let Some(s) = s {
             let max = grenze_usize("max-section-bytes").min(grenze_usize("max-bytes"));
             if s.bytes.len() > max {
@@ -94,6 +105,7 @@ impl Zustand {
         let Some(tr) = self.transaktion.take() else {
             return Err(t("kein-schritt", &[]));
         };
+        self.dienste_noetig()?;
         let Some(d) = self.dokument.as_mut().filter(|d| d.id == tr.dokument) else {
             return Err(t("dokument-gewechselt", &[]));
         };

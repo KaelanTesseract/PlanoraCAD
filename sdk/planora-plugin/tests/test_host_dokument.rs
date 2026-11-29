@@ -194,3 +194,43 @@ fn lesende_aufrufe_schreiben_nicht_und_ohne_dokument_kein_schritt() {
     host.run_command("voll", ctx()).unwrap();
     assert_eq!(host.section().unwrap().bytes, vec![1]);
 }
+
+/// Ein Plug-in, das in `init` das Dokument anfasst (im Programm fehlen dort die Dienste).
+#[derive(Default)]
+struct DokumentImInit {
+    begin: Option<String>,
+    get_leer: bool,
+    state_leer: bool,
+}
+
+impl Plugin for DokumentImInit {
+    fn init(&mut self, _info: HostInfo) -> Result<Registration> {
+        self.begin = Some(kurz(document::begin("x", &[])));
+        self.get_leer = document::get().is_none();
+        self.state_leer = document::state().is_none();
+        Ok(Registration {
+            commands: Vec::new(),
+            workspaces: Vec::new(),
+            settings: None,
+        })
+    }
+}
+
+#[test]
+fn dokument_in_init_wie_im_programm() {
+    let mut host = TestHost::new();
+    host.start(DokumentImInit::default()).unwrap();
+    let p = host.plugin::<DokumentImInit>().unwrap();
+    // Der Text von `plugin-service-unavailable` des Programms (de oder en nach Systemsprache).
+    let begin = p.begin.as_deref().unwrap();
+    assert!(
+        begin == "In dieser Programmversion nicht verfügbar."
+            || begin == "Not available in this version of the program.",
+        "{begin}"
+    );
+    // `get` und `state` haben keinen Fehlerweg: Ohne Dienste melden sie wie im Programm `none`.
+    assert!(p.get_leer);
+    assert!(p.state_leer);
+    // Nach dem Start gibt es das Dokument.
+    assert!(host.document_state().is_some());
+}
