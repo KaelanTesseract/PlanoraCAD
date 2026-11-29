@@ -186,7 +186,7 @@ impl Guest for Hallo {
                         continue;
                     }
                     match wert {
-                        FieldValue::Picked(Picked::Profile((sketch, index))) => {
+                        FieldValue::Picked(Picked::Profile((sketch, index, _key))) => {
                             profil_melden(sketch, index);
                         }
                         _ => ui::message(Level::Info, &i18n::text("hallo-profil-keins", &[])),
@@ -317,6 +317,11 @@ impl Guest for Hallo {
     }
 
     fn on_job(_id: JobId, _outcome: JobOutcome) {}
+
+    // Körper (0.6): dieses Plug-in legt keine an.
+    fn on_edit_body(_body: u64, _params: Vec<u8>) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 export!(Hallo);

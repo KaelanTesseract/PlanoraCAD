@@ -1607,7 +1607,7 @@ impl Plugins {
                 return;
             }
             ModelPicked::Sketch(id) => Picked::Sketch(id.0),
-            ModelPicked::Profile(id, i) => Picked::Profile((id.0, i as u32)),
+            ModelPicked::Profile(id, i) => Picked::Profile((id.0, i as u32, String::new())),
         };
         if let Some(ev) = d.finish_pick(picked) {
             let (plugin, id) = (d.plugin.clone(), d.spec.id.clone());

@@ -23,8 +23,9 @@ use crate::canvas::CanvasCall;
 use crate::data::Datenordner;
 use crate::manifest::Manifest;
 use crate::runtime::{
-    self, Area, Component, Dialog, Engine, FileFilter, FileMode, HostCalls, JobId, JobSignal,
-    Level, PluginError, Profile, Right, Section, SketchInfo, Speicherkonto, StatusText, Watch,
+    self, Area, BodyInfo, BodyProps, BodyRecipe, Component, Dialog, Engine, FileFilter, FileMode,
+    HostCalls, JobId, JobSignal, Level, PluginError, Profile, Right, Section, SketchInfo,
+    Speicherkonto, StatusText, Watch,
 };
 use crate::services::{DocState, MAX_BYTES, check_rel_path, check_size, unavailable};
 use crate::{HostEvent, MAX_FOLDER_ENTRIES, Mailbox, check_file_path, clip, lock};
@@ -857,6 +858,55 @@ impl HostCalls for JobHost {
     }
 
     fn model_profiles(&mut self, _sketch: u64) -> Result<Vec<Profile>, String> {
+        self.verboten()
+    }
+
+    // Körper (Vertrag 0.6): im Job nicht erlaubt.
+
+    fn model_bodies(&mut self) -> Result<Vec<BodyInfo>, String> {
+        self.verboten()
+    }
+
+    fn model_distance(&mut self, _a: u64, _b: u64) -> Result<f64, String> {
+        self.verboten()
+    }
+
+    fn model_interference(&mut self, _a: u64, _b: u64) -> Result<f64, String> {
+        self.verboten()
+    }
+
+    fn model_highlight(&mut self, _bodies: &[u64]) {
+        self.ignoriert("model.highlight");
+    }
+
+    fn model_profile(&mut self, _sketch: u64, _key: &str) -> Result<Option<Profile>, String> {
+        self.verboten()
+    }
+
+    fn bodies_insert(
+        &mut self,
+        _recipe: &BodyRecipe,
+        _props: &BodyProps,
+        _params: &[u8],
+    ) -> Result<u64, String> {
+        self.verboten()
+    }
+
+    fn bodies_replace(
+        &mut self,
+        _body: u64,
+        _recipe: &BodyRecipe,
+        _props: &BodyProps,
+        _params: &[u8],
+    ) -> Result<(), String> {
+        self.verboten()
+    }
+
+    fn bodies_remove(&mut self, _body: u64) -> Result<(), String> {
+        self.verboten()
+    }
+
+    fn bodies_own(&mut self) -> Result<Vec<BodyInfo>, String> {
         self.verboten()
     }
 

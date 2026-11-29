@@ -806,7 +806,8 @@ fn wert(v: &FieldValue) -> String {
         FieldValue::Table(r) => format!("table {}", r.as_deref().unwrap_or("-")),
         FieldValue::Picked(Picked::None) => "picked none".into(),
         FieldValue::Picked(Picked::Sketch(s)) => format!("picked sketch {s}"),
-        FieldValue::Picked(Picked::Profile((s, i))) => {
+        FieldValue::Picked(Picked::Body(b)) => format!("picked body {b}"),
+        FieldValue::Picked(Picked::Profile((s, i, _key))) => {
             format!("picked profile {s} {i} ({})", profil_lesen(*s, *i))
         }
     }
@@ -1946,6 +1947,11 @@ impl Guest for Faelle {
             JobOutcome::Stale => "stale".into(),
         };
         ui::message(Level::Info, &format!("job {id} {text}"));
+    }
+
+    // Körper (0.6): Platzhalter bis zu den Körper-Aufgaben.
+    fn on_edit_body(_body: u64, _params: Vec<u8>) -> Result<(), String> {
+        Ok(())
     }
 }
 

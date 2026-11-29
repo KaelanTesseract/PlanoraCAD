@@ -18,10 +18,10 @@
 //! [`crate::jobs::CANCEL_GRACE`] nach dem Abbruch ist der Aufruf zu Ende (`Trap::Interrupt`). Jeder
 //! `Store` hat seine eigene Frist; die Jobs berühren die der Hauptinstanz nicht.
 
-use crate::bindings::v0_5;
-use crate::bindings::v0_5::planora::plugin::{
-    canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, log, model, net, rights,
-    settings, types, ui,
+use crate::bindings::v0_6;
+use crate::bindings::v0_6::planora::plugin::{
+    bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, log, model, net,
+    rights, settings, types, ui,
 };
 use crate::canvas::{CanvasCall, MAX_LAYERS};
 use crate::manifest::Manifest;
@@ -60,18 +60,19 @@ use wasmtime_wasi::clocks::{HostMonotonicClock, HostWallClock};
 use wasmtime_wasi::p2::{DynPollable, OutputStream, Pollable, StreamError, subscribe};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-pub use crate::bindings::v0_5::planora::plugin::types::{
-    Area, CanvasEvent, ClipTarget, ColorRole, Column, Command, CommandContext, Dialog, DialogEvent,
-    DocState, DocumentEvent, Environment, Field, FieldKind, FieldValue, FileFilter, FileMode,
-    HostInfo, HttpResponse, JobId, JobOutcome, KeyEvent, LayerColor, LayerInfo, LengthUnit, Level,
-    MenuItem, MenuKind, Modifiers, MouseButton, NumberField, OptionItem, PickKind, Picked,
-    Placement, Pointer, Profile, Registration, RequestResult, Right, Row, Section, Segment,
-    SketchInfo, SnapKind, Status, StatusButton, StatusLevel, Theme, ToolEnd, ToolbarGroup,
-    TreeEvent, TreeNode, Unit, ViewInfo, Watch, Workspace,
+pub use crate::bindings::v0_6::planora::plugin::types::{
+    Area, BodyInfo, BodyProps, BodyRecipe, CanvasEvent, ClipTarget, ColorRole, Column, Command,
+    CommandContext, Dialog, DialogEvent, DocState, DocumentEvent, Environment, ExtrudeDirection,
+    ExtrudeRecipe, Field, FieldKind, FieldValue, FileFilter, FileMode, HostInfo, HttpResponse,
+    JobId, JobOutcome, KeyEvent, LayerColor, LayerInfo, LengthUnit, Level, MenuItem, MenuKind,
+    MeshRecipe, Modifiers, MouseButton, NumberField, OptionItem, PickKind, Picked, Placement,
+    Pointer, Pose, Profile, Registration, RequestResult, RevolveRecipe, Right, Row, Section,
+    Segment, SketchInfo, SnapKind, Status, StatusButton, StatusLevel, StepRecipe, Theme, ToolEnd,
+    ToolbarGroup, TreeEvent, TreeNode, Unit, ViewInfo, Watch, Workspace,
 };
 
-/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@0.5.0`).
-const VERTRAG: &str = "0.5.0";
+/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@0.6.0`).
+const VERTRAG: &str = "0.6.0";
 
 /// Eine Meldung für die Statuszeile (`ui.status`), wie sie beim Programm ankommt: Text und
 /// Knopfbeschriftung schon in der Sprache des Plug-ins übersetzt (je höchstens [`MAX_TEXT`] Bytes).
@@ -380,6 +381,51 @@ pub trait HostCalls: Send {
     }
     /// `model.profiles`.
     fn model_profiles(&mut self, _sketch: u64) -> Result<Vec<Profile>, String> {
+        Err(unavailable())
+    }
+    /// `model.bodies` (Vertrag 0.6; Platzhalter bis Task 8).
+    fn model_bodies(&mut self) -> Result<Vec<BodyInfo>, String> {
+        Err(unavailable())
+    }
+    /// `model.distance` (Vertrag 0.6; Platzhalter bis Task 8).
+    fn model_distance(&mut self, _a: u64, _b: u64) -> Result<f64, String> {
+        Err(unavailable())
+    }
+    /// `model.interference` (Vertrag 0.6; Platzhalter bis Task 8).
+    fn model_interference(&mut self, _a: u64, _b: u64) -> Result<f64, String> {
+        Err(unavailable())
+    }
+    /// `model.highlight` (Vertrag 0.6; Platzhalter bis Task 9: tut nichts).
+    fn model_highlight(&mut self, _bodies: &[u64]) {}
+    /// `model.profile` (Vertrag 0.6; Platzhalter bis Task 9).
+    fn model_profile(&mut self, _sketch: u64, _key: &str) -> Result<Option<Profile>, String> {
+        Err(unavailable())
+    }
+    /// `bodies.insert` (Vertrag 0.6; Platzhalter bis Task 5).
+    fn bodies_insert(
+        &mut self,
+        _recipe: &BodyRecipe,
+        _props: &BodyProps,
+        _params: &[u8],
+    ) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `bodies.replace` (Vertrag 0.6; Platzhalter bis Task 5).
+    fn bodies_replace(
+        &mut self,
+        _body: u64,
+        _recipe: &BodyRecipe,
+        _props: &BodyProps,
+        _params: &[u8],
+    ) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `bodies.remove` (Vertrag 0.6; Platzhalter bis Task 5).
+    fn bodies_remove(&mut self, _body: u64) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `bodies.own` (Vertrag 0.6; Platzhalter bis Task 5).
+    fn bodies_own(&mut self) -> Result<Vec<BodyInfo>, String> {
         Err(unavailable())
     }
 
@@ -1260,6 +1306,55 @@ impl model::Host for State {
     fn profiles(&mut self, sketch: u64) -> Result<Vec<Profile>, String> {
         self.dienst(|h| h.model_profiles(sketch))
     }
+
+    fn bodies(&mut self) -> Result<Vec<BodyInfo>, String> {
+        self.dienst(|h| h.model_bodies())
+    }
+
+    fn distance(&mut self, a: u64, b: u64) -> Result<f64, String> {
+        self.dienst(|h| h.model_distance(a, b))
+    }
+
+    fn interference(&mut self, a: u64, b: u64) -> Result<f64, String> {
+        self.dienst(|h| h.model_interference(a, b))
+    }
+
+    fn highlight(&mut self, bodies: Vec<u64>) {
+        self.dienst(|h| h.model_highlight(&bodies))
+    }
+
+    fn profile(&mut self, sketch: u64, key: String) -> Result<Option<Profile>, String> {
+        self.dienst(|h| h.model_profile(sketch, &key))
+    }
+}
+
+impl bodies::Host for State {
+    fn insert(
+        &mut self,
+        recipe: BodyRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        self.dienst(|h| h.bodies_insert(&recipe, &props, &params))
+    }
+
+    fn replace(
+        &mut self,
+        body: u64,
+        recipe: BodyRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        self.dienst(|h| h.bodies_replace(body, &recipe, &props, &params))
+    }
+
+    fn remove(&mut self, body: u64) -> Result<(), String> {
+        self.dienst(|h| h.bodies_remove(body))
+    }
+
+    fn own(&mut self) -> Result<Vec<BodyInfo>, String> {
+        self.dienst(|h| h.bodies_own())
+    }
 }
 
 impl rights::Host for State {
@@ -1515,7 +1610,7 @@ impl Engine {
         clock_with_deadline(&mut linker).map_err(setup)?;
         linker.allow_shadowing(false);
         // Die Schnittstellen des Vertrags, die mit Listen und Texten danach roh.
-        v0_5::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
+        v0_6::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
             .and_then(|()| roh_binden(&mut linker))
             .map_err(setup)?;
 
@@ -1556,7 +1651,7 @@ impl Engine {
         store.set_epoch_deadline(CallKind::Command.ticks());
         let welt = linker
             .instantiate(&mut store, component)
-            .and_then(|inst| v0_5::Plugin::new(&mut store, &inst).map(|w| (inst, w)));
+            .and_then(|inst| v0_6::Plugin::new(&mut store, &inst).map(|w| (inst, w)));
         let (inst, plugin) = match welt {
             Ok(w) => w,
             Err(e) => {
@@ -2132,7 +2227,7 @@ pub struct Instance {
     /// Die Komponente (für die Exporte, deren Ergebnis [`Begrenzt`] gehoben wird).
     inst: wasmtime::component::Instance,
     /// Die Exporte der Welt (0.5).
-    plugin: v0_5::Plugin,
+    plugin: v0_6::Plugin,
     dead: bool,
     stdout: Ausgabe,
     stderr: Ausgabe,
@@ -2159,7 +2254,7 @@ impl Instance {
     fn call<T>(
         &mut self,
         kind: CallKind,
-        f: impl FnOnce(&v0_5::Plugin, &mut Store<State>) -> wasmtime::Result<T>,
+        f: impl FnOnce(&v0_6::Plugin, &mut Store<State>) -> wasmtime::Result<T>,
     ) -> Result<T, PluginError> {
         if self.dead {
             return Err(PluginError::Load(
@@ -2481,6 +2576,23 @@ impl Instance {
     /// Stellt das Ergebnis eines Jobs zu (`on-job`, Frist: Befehl).
     pub fn on_job(&mut self, id: JobId, outcome: &JobOutcome) -> Result<(), PluginError> {
         self.call(CallKind::Command, |p, s| p.call_on_job(s, id, outcome))
+    }
+
+    /// Ein Körper des Plug-ins wird bearbeitet (`on-edit-body`, Vertrag 0.6; Frist: Befehl).
+    pub fn on_edit_body(&mut self, body: u64, params: &[u8]) -> Result<(), PluginError> {
+        let inst = self.inst;
+        self.call(CallKind::Command, |_, s| {
+            let f = inst
+                .get_typed_func::<(u64, &[u8]), (Begrenzt<Result<(), String>, ERROR_BYTES>,)>(
+                    &mut *s,
+                    "on-edit-body",
+                )?;
+            let (Begrenzt(r),) = f
+                .call(&mut *s, (body, params))
+                .map_err(zu_gross(Ergebnis::Fehlertext))?;
+            Ok(r)
+        })?
+        .map_err(fehler)
     }
 
     /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.

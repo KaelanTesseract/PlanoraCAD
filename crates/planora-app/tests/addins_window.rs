@@ -681,8 +681,8 @@ fn addins_shows_incompatible_message() {
     let places = orte("api-alt", &[], &["test-faelle"]);
     let toml = places.user.join(FAELLE).join("plugin.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
-    assert!(text.contains("api = \"0.5\""), "{text}");
-    std::fs::write(&toml, text.replace("api = \"0.5\"", "api = \"0.4\"")).unwrap();
+    assert!(text.contains("api = \"0.6\""), "{text}");
+    std::fs::write(&toml, text.replace("api = \"0.6\"", "api = \"0.4\"")).unwrap();
     let mut h = harness("api-alt", places, Config::default());
     assert_eq!(
         entry_state(&h, FAELLE),
@@ -690,7 +690,7 @@ fn addins_shows_incompatible_message() {
     );
     bild(&mut h, vec![]);
     let seen = waehlen(&mut h, FAELLE);
-    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.5. \
+    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.6. \
                    Bitte eine neue Fassung des Plug-ins installieren.";
     assert!(
         seen.iter().any(|s| s.text.contains(message)),
@@ -1515,7 +1515,7 @@ fn catalog_row_shows_incompatible_after_download() {
 
 /// Ein Paket aus dem Wasm von beispiel-hallo mit der Version `version`.
 fn paket_version(version: &str) -> Vec<u8> {
-    paket_mit_api(version, "0.5")
+    paket_mit_api(version, "0.6")
 }
 
 /// Wie [`paket_version`], mit der Schnittstellenfassung `api` im Manifest.

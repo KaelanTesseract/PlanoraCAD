@@ -4032,6 +4032,7 @@ plugin-pick-needs-right = Needs the right “Read the model”.
 plugin-pick-finish-sketch = Finish the sketch first.
 plugin-pick-sketch-hint = Select a sketch in the view (Esc cancels).
 plugin-pick-profile-hint = Select a profile in the view (Esc cancels).
+plugin-pick-body-hint = Select a body in the view (Esc cancels).
 plugin-tree-too-many-nodes = The tree has too many nodes (at most { $max }).
 plugin-tree-too-deep = The tree is too deep (at most { $max } levels).
 plugin-tree-string-too-long = A text in the tree is too long (at most { $max } bytes).

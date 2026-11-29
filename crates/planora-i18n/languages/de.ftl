@@ -4015,6 +4015,7 @@ plugin-pick-needs-right = Braucht das Recht „Modell lesen“.
 plugin-pick-finish-sketch = Erst die Skizze beenden.
 plugin-pick-sketch-hint = Skizze in der Ansicht wählen (Esc bricht ab).
 plugin-pick-profile-hint = Profil in der Ansicht wählen (Esc bricht ab).
+plugin-pick-body-hint = Körper in der Ansicht wählen (Esc bricht ab).
 plugin-tree-too-many-nodes = Der Baum hat zu viele Knoten (höchstens { $max }).
 plugin-tree-too-deep = Der Baum ist zu tief (höchstens { $max } Ebenen).
 plugin-tree-string-too-long = Ein Text im Baum ist zu lang (höchstens { $max } Bytes).

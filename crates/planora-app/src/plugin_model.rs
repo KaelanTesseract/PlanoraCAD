@@ -389,6 +389,8 @@ fn sketch_profiles(sk: &Sketch) -> Vec<Profile> {
         .map(|p| Profile {
             outer: convert_loop(&p.outer, true),
             holes: p.holes.iter().map(|h| convert_loop(h, false)).collect(),
+            // Platzhalter bis Task 9: der stabile Profilschlüssel.
+            key: String::new(),
         })
         .collect()
 }
