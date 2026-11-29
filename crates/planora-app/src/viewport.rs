@@ -1243,6 +1243,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(50));
     }
+    // Material zugewiesen, entfernt oder rückgängig: Farbe und Glanz neu (Erscheinungsbild §8).
+    state.sync_scene_styles();
     let cam = state.camera;
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
@@ -1263,6 +1265,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             ViewportCallback {
                 view_proj: cam.view_proj().to_cols_array_2d(),
                 light_dir: cam.light_dir().to_array(),
+                eye: cam.eye().to_array(),
                 scene: state.scene.clone(),
                 scene_version: state.scene_version,
                 // Raster und Achsen folgen der Kamera: je Bild neu, ohne die Szene anzufassen.

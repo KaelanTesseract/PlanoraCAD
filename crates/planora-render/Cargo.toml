@@ -13,6 +13,7 @@ planora-mesh.workspace = true
 planora-feature.workspace = true
 planora-sketch.workspace = true
 planora-i18n.workspace = true
+planora-material.workspace = true
 glam = { workspace = true, features = ["bytemuck"] }
 bytemuck.workspace = true
 egui.workspace = true

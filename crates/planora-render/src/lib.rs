@@ -19,8 +19,8 @@ pub use pick::{
     pick_vertex, pick_vertex_sliced,
 };
 pub use scene::{
-    EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Palette, Pick, SceneData, build_scene,
-    build_scene_marked, build_scene_styled,
+    BodyStyle, EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Look, Palette, Pick, SceneData,
+    build_scene, build_scene_marked, build_scene_styled, gloss_value,
 };
 pub use stroke::{
     FACE_SLOPE_SCALE, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex, StrokeView,

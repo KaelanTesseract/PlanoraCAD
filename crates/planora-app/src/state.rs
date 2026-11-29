@@ -17,7 +17,7 @@ use planora_mesh::{
     MassProperties, Mesh, TessellationOptions, is_watertight, mass_properties, tessellate,
 };
 use planora_render::{
-    EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
+    BodyStyle, EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
     build_scene_styled, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced, slice_cuts,
 };
 use planora_sketch::constraint::ConstraintKind;
@@ -215,6 +215,9 @@ pub struct AppState {
     pub camera: OrbitCamera,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
+    /// Stand der Material-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
+    /// Entfernen, Rückgängig), baut [`AppState::sync_scene_styles`] die Szene neu.
+    scene_materials: planora_feature::DocMaterials,
     pub dark: bool,
     pub kernel: AnalyticKernel,
     pub chord_tolerance: f64,
@@ -1009,6 +1012,7 @@ impl AppState {
             camera: OrbitCamera::default(),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
+            scene_materials: planora_feature::DocMaterials::default(),
             dark: true,
             kernel: AnalyticKernel::default(),
             chord_tolerance,
@@ -2710,23 +2714,48 @@ impl AppState {
         out
     }
 
-    /// Die Farbe je Körper für die Szene: die Farbe des Plug-ins, das den Körper angelegt hat
-    /// ([`planora_feature::PluginBody::color`], folgt Verschieben und Verrechnen über
-    /// [`Document::body_creator`]); `None` heißt die Vorgabe. Im Skizzen-Modus gedämpft wie die
-    /// übrigen Flächenfarben.
-    fn body_base_colors(&self) -> Vec<Option<[f32; 4]>> {
+    /// Das Aussehen je Körper für die Szene (Erscheinungsbild §8): die Farbe des Plug-ins, das
+    /// den Körper angelegt hat ([`planora_feature::PluginBody::color`], folgt Verschieben und
+    /// Verrechnen über [`Document::body_creator`], ohne Glanz wie bisher), sonst Farbe und Glanz
+    /// des Materials ([`Document::body_material`]), sonst die Vorgabe (`None`: graublau ohne
+    /// Glanz). Im Skizzen-Modus gedämpft wie die übrigen Flächenfarben. Körper- und Flächen-
+    /// Überschreibungen kommen mit Task 4 dazu ([`BodyStyle::layered`]).
+    fn body_styles(&self) -> Vec<BodyStyle> {
         let dim = self.sketch_session.is_some();
+        let doc = &self.document;
         self.bodies
             .iter()
             .map(|b| {
-                let doc = &self.document;
-                let c = doc.plugin_body(doc.body_creator(b.source))?.color?;
-                // Die Szene zeichnet Körper deckend: der Alphawert des Plug-ins gilt nicht.
-                let mut rgba = crate::plugin_look::rgba(c);
-                rgba[3] = 1.0;
-                Some(if dim { Palette::dim_color(rgba) } else { rgba })
+                let plugin = doc
+                    .plugin_body(doc.body_creator(b.source))
+                    .and_then(|p| p.color)
+                    .map(|c| {
+                        // Die Szene zeichnet Körper deckend: der Alphawert des Plug-ins gilt nicht.
+                        let mut rgba = crate::plugin_look::rgba(c);
+                        rgba[3] = 1.0;
+                        (rgba, 0.0)
+                    });
+                let material = plugin.or_else(|| {
+                    doc.body_material(doc.body_key(b.source)).map(|m| {
+                        (
+                            planora_material::color_rgba(m.color),
+                            planora_render::gloss_value(m.gloss),
+                        )
+                    })
+                });
+                let style = BodyStyle::layered(material, None, Vec::new());
+                if dim { style.dimmed() } else { style }
             })
             .collect()
+    }
+
+    /// Baut die Szene neu, wenn sich die Material-Daten des Dokuments seit dem letzten Bau
+    /// geändert haben (je Bild vom Viewport aufgerufen; Zuweisen und Entfernen bauen die Szene
+    /// nicht selbst).
+    pub fn sync_scene_styles(&mut self) {
+        if *self.document.materials() != self.scene_materials {
+            self.rebuild_scene();
+        }
     }
 
     pub fn rebuild_scene(&mut self) {
@@ -2757,12 +2786,13 @@ impl AppState {
             _ => None,
         }));
         marked.extend(self.plugin_marks());
-        let base = self.body_base_colors();
+        let styles = self.body_styles();
+        self.scene_materials = self.document.materials().clone();
         self.scene = Arc::new(build_scene_styled(
             &meshes,
             &highlight,
             &marked,
-            &base,
+            &styles,
             &self.scene_palette(),
         ));
         self.scene_version = next_scene_version();

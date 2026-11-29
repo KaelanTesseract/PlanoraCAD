@@ -3530,6 +3530,7 @@ dependencies = [
  "planora-feature",
  "planora-i18n",
  "planora-kernel",
+ "planora-material",
  "planora-math",
  "planora-mesh",
  "planora-sketch",
