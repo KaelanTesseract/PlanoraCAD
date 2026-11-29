@@ -758,6 +758,29 @@ fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
             ui::message(Level::Info, &format!("hervor {}", ids.len()));
             Ok(())
         }
+        "profil-key" => {
+            // Merkt die Kennung des ersten Profils der ersten Skizze im Datenordner.
+            let skizzen = model::sketches()?;
+            let s = skizzen.first().ok_or("keine Skizze")?;
+            let profile = model::profiles(s.id)?;
+            let p = profile.first().ok_or("kein Profil")?;
+            data::write(Area::Data, "profil-key.txt", p.key.as_bytes())?;
+            ui::message(Level::Info, &format!("key {}", p.key));
+            Ok(())
+        }
+        "profil-wieder" => {
+            // Sucht das gemerkte Profil wieder (Warnung statt Fehler, wenn es fehlt).
+            let key = String::from_utf8_lossy(&data::read(Area::Data, "profil-key.txt")?)
+                .into_owned();
+            let skizzen = model::sketches()?;
+            let s = skizzen.first().ok_or("keine Skizze")?;
+            let text = match model::profile(s.id, &key)? {
+                Some(_) => "profil da",
+                None => "profil weg",
+            };
+            ui::message(Level::Info, text);
+            Ok(())
+        }
         "koerper-hervor-fest" => {
             // Eine feste Kennung (das Ziel) hervorheben, dann `bodies` fragen: ohne Recht
             // ohne Wirkung, und `bodies` nennt den Rechtefehler.
@@ -837,6 +860,8 @@ fn koerper_fall(fall: u64) -> Result<(), String> {
                 18 => "koerper-hervor",
                 19 => "koerper-hervor-aus",
                 20 => "koerper-hervor-fest",
+                21 => "profil-key",
+                22 => "profil-wieder",
                 _ => return Err(format!("unbekannter koerper-fall {fall}")),
             };
             koerper_befehl(name, Some(n / 100))

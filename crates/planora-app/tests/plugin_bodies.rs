@@ -189,6 +189,8 @@ fn fall(ws: &mut Workspace, ctx: &egui::Context, name: &str, kennung: u64) -> Ve
         "koerper-step-zweimal" => 12,
         "koerper-lang" => 13,
         "koerper-eigene" => 14,
+        "profil-key" => 21,
+        "profil-wieder" => 22,
         _ => panic!("unbekannter Fall {name}"),
     };
     befehl(ws, ctx, "koerper", Some(kennung * 100 + n))
@@ -790,4 +792,42 @@ fn verschobener_koerper_bleibt_eigen() {
         (vorher.min, vorher.max),
         (nachher.min, nachher.max)
     );
+}
+
+/// Das Plug-in merkt die Kennung des ersten Profils (Datenordner) und findet es wieder; ist die
+/// Kurve gelöscht, meldet es `profil weg` (Warnung, kein Fehler).
+#[test]
+fn plugin_findet_gemerktes_profil_wieder() {
+    let (mut ws, ctx) = arbeitsbereich_mit("profil-wieder", true);
+    let s = &mut ws.active_tab_mut().state;
+    let id = s
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_app::state::StandardPlane::XY,
+        ))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    let lines = s
+        .session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(20.0, 10.0))
+        .unwrap()
+        .lines;
+    s.close_sketch();
+    let _ = bild_meldungen(&mut ws, &ctx);
+    let m = fall(&mut ws, &ctx, "profil-key", 0);
+    assert!(m.iter().any(|x| x.starts_with("key p1:")), "{m:?}");
+    let m = fall(&mut ws, &ctx, "profil-wieder", 0);
+    assert!(m.contains(&"profil da".to_string()), "{m:?}");
+    let s = &mut ws.active_tab_mut().state;
+    s.open_sketch(id).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .remove_curve(lines[1])
+        .unwrap();
+    s.close_sketch();
+    let _ = bild_meldungen(&mut ws, &ctx);
+    let m = fall(&mut ws, &ctx, "profil-wieder", 0);
+    assert!(m.contains(&"profil weg".to_string()), "{m:?}");
 }
