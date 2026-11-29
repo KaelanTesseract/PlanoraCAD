@@ -986,7 +986,51 @@ fn ueberschneidung_volumen() {
     );
     // Ein Netz-Körper hat kein Volumen: Fehler.
     let e = s.model_interference(FAELLE, a.0, netz.0).unwrap_err();
+    assert!(e.starts_with("unsupported: "), "{e}");
     assert!(e.contains("Netz-Körper"), "{e}");
+}
+
+/// Berührende, gekrümmte Körper: Scheitert die Überschneidungsrechnung des Kerns (etwa bei
+/// einer Berührung), antwortet `distance` trotzdem mit dem Wert von `closest`.
+#[test]
+fn abstand_bei_beruehrenden_gekruemmten_koerpern() {
+    let (mut ws, _ctx) = arbeitsbereich("abstand-rund", Recht::Erlaubt);
+    let quader = nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    // Zylinder (Radius 2, Höhe 5) auf der Oberseite des Quaders, Mantel berührt die Kante x = 10.
+    let t = ws.active_tab_mut();
+    let zyl = t
+        .state
+        .add_feature(
+            None,
+            planora_feature::FeatureKind::Cylinder {
+                radius: 2.0,
+                height: 5.0,
+                origin: DVec3::new(12.0, 5.0, 0.0),
+            },
+        )
+        .unwrap();
+    t.observe_history(false);
+    let mut s = dienste(&mut ws);
+    let d = s.model_distance(FAELLE, quader.0, zyl.0).unwrap();
+    assert!(d.abs() < 1e-6, "berührend: {d}");
+    // Mit Spalt von 1 mm.
+    drop(s);
+    let t = ws.active_tab_mut();
+    let weit = t
+        .state
+        .add_feature(
+            None,
+            planora_feature::FeatureKind::Cylinder {
+                radius: 2.0,
+                height: 5.0,
+                origin: DVec3::new(13.0, 5.0, 0.0),
+            },
+        )
+        .unwrap();
+    t.observe_history(false);
+    let mut s = dienste(&mut ws);
+    let d = s.model_distance(FAELLE, quader.0, weit.0).unwrap();
+    assert!((d - 1.0).abs() < 1e-6, "Spalt: {d}");
 }
 
 #[test]
@@ -1119,6 +1163,18 @@ fn lesen_braucht_model_read() {
     );
     let m = koerper_fall(&mut ws, &ctx, 18);
     assert!(!m.iter().any(|t| t.starts_with("hervor ")), "{m:?}");
+    // `highlight` mit einer gültigen Kennung erreicht die Rechteprüfung des Hosts: ohne Recht
+    // ohne Wirkung; das folgende `bodies` meldet den Rechtefehler.
+    let id = ws.active_tab().state.bodies[0].source.feature.0;
+    let m = koerper_fall(&mut ws, &ctx, id * 100 + 20);
+    let fest = m
+        .iter()
+        .find(|t| t.starts_with("hervor-fest "))
+        .unwrap_or_else(|| panic!("{m:?}"));
+    assert!(
+        fest.contains("model-read") && !fest.ends_with(" ok"),
+        "Rechtefehler erwartet: {fest}"
+    );
     let _ = bild_meldungen(&mut ws, &ctx);
     assert!(ws.active_tab().state.plugin_highlight.is_empty());
 }

@@ -79,7 +79,8 @@
 //! 15 `koerper-liste` (meldet „liste <id> <name> <besitzer|-> <volumen|->; …“), 16 `koerper-abstand`
 //! und 17 `koerper-ueberschneidung` (aus den ersten zwei Körpern der Liste, melden „abstand <mm>“
 //! bzw. „ueberschneidung <mm³>“ oder „… fehler <text>“), 18 `koerper-hervor` (hebt alle Körper
-//! hervor, meldet „hervor <Anzahl>“), 19 `koerper-hervor-aus` (leere Liste).
+//! hervor, meldet „hervor <Anzahl>“), 19 `koerper-hervor-aus` (leere Liste), 20 `koerper-hervor-fest` (hebt die Kennung aus
+//! dem Ziel hervor, meldet „hervor-fest ok“ oder den Fehler von `bodies`).
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
 
@@ -757,6 +758,16 @@ fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
             ui::message(Level::Info, &format!("hervor {}", ids.len()));
             Ok(())
         }
+        "koerper-hervor-fest" => {
+            // Eine feste Kennung (das Ziel) hervorheben, dann `bodies` fragen: ohne Recht
+            // ohne Wirkung, und `bodies` nennt den Rechtefehler.
+            model::highlight(&[ziel.unwrap_or(0)]);
+            ui::message(
+                Level::Info,
+                &format!("hervor-fest {}", kurz(model::bodies())),
+            );
+            Ok(())
+        }
         "koerper-hervor-aus" => {
             model::highlight(&[]);
             ui::message(Level::Info, "hervor 0");
@@ -825,6 +836,7 @@ fn koerper_fall(fall: u64) -> Result<(), String> {
                 17 => "koerper-ueberschneidung",
                 18 => "koerper-hervor",
                 19 => "koerper-hervor-aus",
+                20 => "koerper-hervor-fest",
                 _ => return Err(format!("unbekannter koerper-fall {fall}")),
             };
             koerper_befehl(name, Some(n / 100))

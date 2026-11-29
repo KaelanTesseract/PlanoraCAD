@@ -426,6 +426,17 @@ impl ModelCache {
         b: u64,
         cancel: &dyn Fn() -> bool,
     ) -> Result<f64, String> {
+        self.distance_with(a, b, cancel, &solids_overlap)
+    }
+
+    /// [`ModelCache::distance`] mit austauschbarer Überschneidungsrechnung (für Prüfungen).
+    fn distance_with(
+        &mut self,
+        a: u64,
+        b: u64,
+        cancel: &dyn Fn() -> bool,
+        overlap: OverlapFn,
+    ) -> Result<f64, String> {
         let (sa, sb) = (self.side(a)?, self.side(b)?);
         if a == b {
             return Ok(0.0);
@@ -433,7 +444,13 @@ impl ModelCache {
         let meshes = !sa.meshes.is_empty() || !sb.meshes.is_empty();
         if !hulls_apart(&sa.extent, &sb.extent)
             && !meshes
-            && solids_overlap(&sa.solids, &sb.solids, cancel)? > 0.0
+            && match overlap(&sa.solids, &sb.solids, cancel) {
+                Ok(v) => v > 0.0,
+                // Abbruch bleibt ein Fehler; sonst ist die Überschneidung unbekannt, und
+                // `closest` entscheidet (Berührung gibt dort 0).
+                Err(Overlap::Cancelled) => return Err(tr!("plugin-model-cancelled")),
+                Err(Overlap::Failed(_)) => false,
+            }
         {
             return Ok(0.0);
         }
@@ -457,18 +474,21 @@ impl ModelCache {
     ) -> Result<f64, String> {
         let (sa, sb) = (self.side(a)?, self.side(b)?);
         if !sa.meshes.is_empty() || !sb.meshes.is_empty() {
-            return Err(tr!("plugin-body-mesh-no-volume"));
+            return Err(unsupported(tr!("plugin-body-mesh-no-volume")));
         }
         if a == b {
             return sa
                 .extent
                 .volume
-                .ok_or_else(|| tr!("plugin-body-mesh-no-volume"));
+                .ok_or_else(|| unsupported(tr!("plugin-body-mesh-no-volume")));
         }
         if hulls_apart(&sa.extent, &sb.extent) {
             return Ok(0.0);
         }
-        solids_overlap(&sa.solids, &sb.solids, cancel)
+        solids_overlap(&sa.solids, &sb.solids, cancel).map_err(|e| match e {
+            Overlap::Cancelled => tr!("plugin-model-cancelled"),
+            Overlap::Failed(m) => unsupported(m),
+        })
     }
 
     /// Leert den Speicher (kein Plug-in liest das Modell); die Punktgrenze bleibt.
@@ -608,8 +628,23 @@ pub(crate) fn wanted_right(host: &PluginHost, right: Right) -> bool {
 fn measure_error(e: MeasureError) -> String {
     match e {
         MeasureError::Cancelled => tr!("plugin-model-cancelled"),
-        MeasureError::Unsupported => tr!("plugin-model-not-measurable"),
+        MeasureError::Unsupported => unsupported(tr!("plugin-model-not-measurable")),
     }
+}
+
+/// Fehler mit fester Kennung `unsupported: <Text>` (wie bei `bodies`).
+fn unsupported(text: String) -> String {
+    format!("unsupported: {text}")
+}
+
+/// Eine Überschneidungsrechnung ([`solids_overlap`]; für Prüfungen austauschbar).
+type OverlapFn<'a> =
+    &'a dyn Fn(&[Arc<Solid>], &[Arc<Solid>], &dyn Fn() -> bool) -> Result<f64, Overlap>;
+
+/// Warum die Überschneidung nicht berechnet ist.
+enum Overlap {
+    Cancelled,
+    Failed(String),
 }
 
 /// Das Volumen des gemeinsamen Raums aller Körper von `a` mit allen von `b` (mm³).
@@ -617,25 +652,25 @@ fn solids_overlap(
     a: &[Arc<Solid>],
     b: &[Arc<Solid>],
     cancel: &dyn Fn() -> bool,
-) -> Result<f64, String> {
+) -> Result<f64, Overlap> {
     let kernel = AnalyticKernel::default();
     let mut sum = 0.0;
     for sa in a {
         for sb in b {
             if cancel() {
-                return Err(tr!("plugin-model-cancelled"));
+                return Err(Overlap::Cancelled);
             }
             match kernel.boolean(sa, sb, BoolOp::Intersection) {
                 Ok(common) => {
                     let m = planora_measure::mass_properties(&common, INTERFERENCE_TOL, cancel)
                         .map_err(|e| match e {
-                            MassError::Cancelled => tr!("plugin-model-cancelled"),
-                            _ => tr!("plugin-model-not-measurable"),
+                            MassError::Cancelled => Overlap::Cancelled,
+                            _ => Overlap::Failed(tr!("plugin-model-not-measurable")),
                         })?;
                     sum += m.volume.abs();
                 }
                 Err(BooleanError::EmptyResult) => {}
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(Overlap::Failed(e.to_string())),
             }
         }
     }
@@ -967,5 +1002,29 @@ mod tests {
             c.entries[0].key.name, "Neu",
             "nach einer Änderung abgeglichen"
         );
+    }
+    /// Scheitert die Überschneidungsrechnung des Kerns bei einer Berührung, antwortet `distance`
+    /// mit dem Wert von `closest` (hier 0); nur ein Abbruch bleibt ein Fehler.
+    #[test]
+    fn distance_continues_when_overlap_fails() {
+        let mut s = AppState::new();
+        let box_at = |x: f64| FeatureKind::Box {
+            size: DVec3::new(10.0, 10.0, 5.0),
+            origin: DVec3::new(x, 0.0, 0.0),
+        };
+        let a = s.add_feature(None, box_at(0.0)).unwrap();
+        let b = s.add_feature(None, box_at(10.0)).unwrap();
+        let mut c = ModelCache::default();
+        c.refresh(1, &s.document);
+        let never = || false;
+        let failing = |_: &[Arc<Solid>], _: &[Arc<Solid>], _: &dyn Fn() -> bool| {
+            Err(Overlap::Failed("mehrdeutige Berührung".into()))
+        };
+        let d = c.distance_with(a.0, b.0, &never, &failing).unwrap();
+        assert!(d.abs() < 1e-6, "berührend trotz Kernfehler: {d}");
+        let cancelled =
+            |_: &[Arc<Solid>], _: &[Arc<Solid>], _: &dyn Fn() -> bool| Err(Overlap::Cancelled);
+        let e = c.distance_with(a.0, b.0, &never, &cancelled).unwrap_err();
+        assert_eq!(e, tr!("plugin-model-cancelled"));
     }
 }
