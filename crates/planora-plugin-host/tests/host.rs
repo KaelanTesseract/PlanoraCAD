@@ -8,8 +8,9 @@ use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
 use planora_plugin_host::rights::{Answer, Grant};
 use planora_plugin_host::runtime::{
-    DocumentEvent, Environment, FileMode, HttpResponse, LengthUnit, Level, Placement, PluginError,
-    Profile, RequestResult, Section, Segment, SketchInfo, Theme, TreeEvent,
+    BodyInfo, BodyProps, BodyRecipe, CommandContext, DocumentEvent, Environment, FileMode,
+    HttpResponse, LengthUnit, Level, Placement, PluginError, Profile, RequestResult, Section,
+    Segment, SketchInfo, Theme, TreeEvent,
 };
 use planora_plugin_host::{EntryState, HostEvent, HostServices, PluginHost, PluginState};
 use std::collections::{BTreeMap, BTreeSet};
@@ -930,6 +931,8 @@ struct DiensteStand {
     angebot: BTreeSet<Right>,
     /// So lange braucht jeder Aufruf (eine langsame Platte).
     verzoegerung: Duration,
+    /// Eingefügte Körper (Kennungen ab 101).
+    koerper: u64,
 }
 
 #[derive(Clone, Default)]
@@ -1035,6 +1038,88 @@ impl HostServices for Dienste {
             key: String::new(),
         }])
     }
+    fn bodies_insert(
+        &mut self,
+        plugin: &str,
+        recipe: BodyRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        let text = format!(
+            "insert:{}:{}:{}",
+            anleitung(&recipe),
+            merkmale(&props),
+            params.len()
+        );
+        self.merken(plugin, text);
+        let mut s = self.0.lock().unwrap();
+        s.koerper += 1;
+        Ok(100 + s.koerper)
+    }
+    fn bodies_replace(
+        &mut self,
+        plugin: &str,
+        body: u64,
+        recipe: BodyRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        let text = format!(
+            "replace:{body}:{}:{}:{}",
+            anleitung(&recipe),
+            merkmale(&props),
+            params.len()
+        );
+        self.merken(plugin, text);
+        Ok(())
+    }
+    fn bodies_remove(&mut self, plugin: &str, body: u64) -> Result<(), String> {
+        self.merken(plugin, format!("remove-body:{body}"));
+        Ok(())
+    }
+    fn bodies_own(&mut self, plugin: &str) -> Result<Vec<BodyInfo>, String> {
+        self.merken(plugin, "own".into());
+        Ok(vec![BodyInfo {
+            id: 101,
+            name: "Quader".into(),
+            owner: Some(plugin.into()),
+            min: (0.0, 0.0, 0.0),
+            max: (10.0, 10.0, 5.0),
+            volume: Some(500.0),
+        }])
+    }
+}
+
+/// Kurzform eines Profils: Segmente außen, je Loch die Segmente, Punkte der Polylinien, Schlüssel.
+fn profil_text(p: &Profile) -> String {
+    let punkte = |segs: &[Segment]| -> usize {
+        segs.iter()
+            .map(|s| match s {
+                Segment::Polyline(v) => v.len(),
+                _ => 0,
+            })
+            .sum()
+    };
+    let loecher: Vec<String> = p.holes.iter().map(|h| h.len().to_string()).collect();
+    let alle = punkte(&p.outer) + p.holes.iter().map(|h| punkte(h)).sum::<usize>();
+    format!("{}/{}/{alle}/{}", p.outer.len(), loecher.join("+"), p.key)
+}
+
+/// Kurzform einer Bauanleitung, wie sie beim Programm ankommt.
+fn anleitung(r: &BodyRecipe) -> String {
+    match r {
+        BodyRecipe::Extrude(e) => format!("extrude {} {}", profil_text(&e.profile), e.depth),
+        BodyRecipe::Revolve(d) => format!("revolve {} {}", profil_text(&d.profile), d.angle),
+        BodyRecipe::Step(s) => {
+            format!("step {} {}", String::from_utf8_lossy(&s.bytes), s.pose.r2.2)
+        }
+        BodyRecipe::Mesh(m) => format!("mesh {} {:?} {}", m.points.len(), m.indices, m.points[1].0),
+    }
+}
+
+/// Kurzform der Eigenschaften.
+fn merkmale(p: &BodyProps) -> String {
+    format!("{} {:?} {:?} {:?}", p.name, p.color, p.folder, p.note)
 }
 
 /// Startet test-faelle mit den Rechten `rechte` im Manifest und der Nachbildung `d`.
@@ -1338,19 +1423,192 @@ fn model_read_needs_right() {
     aufraeumen(&p);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Körper schreiben (Vertrag 0.6, Recht `model-write`). test-faelle: Befehl `koerper`, das Ziel
+// wählt den Fall.
+
+const MIT_SCHREIBEN: &str = "rights = [\"net\", \"model-write\"]";
+const KOERPER_RECHT: u64 = 1;
+const KOERPER_OHNE_SCHRITT: u64 = 2;
+const KOERPER_GROSS: u64 = 3;
+const KOERPER_EINFUEGEN: u64 = 4;
+
+/// Ruft den Körper-Fall `fall` von test-faelle auf.
+fn koerper(h: &mut PluginHost, fall: u64) {
+    h.run_command_in(
+        FAELLE,
+        "koerper",
+        CommandContext {
+            workspace: None,
+            target: Some(fall),
+        },
+    );
+}
+
+/// Startet test-faelle mit `model-write` im Manifest und Diensten, die es anbieten; der Nutzer
+/// erlaubt es auf die erste Nachfrage.
+fn mit_schreibrecht(name: &str, d: &Dienste) -> (PluginHost, Places) {
+    let (mut h, p) = mit_diensten(name, MIT_SCHREIBEN, d);
+    koerper(&mut h, KOERPER_RECHT);
+    let a = asks(&h.poll());
+    assert_eq!(a.len(), 1, "{a:?}");
+    h.answer(FAELLE, a[0].2, a[0].0, Answer::Allow);
+    h.poll();
+    assert!(h.granted(FAELLE, Right::ModelWrite));
+    (h, p)
+}
+
+/// Aufrufe der Körper-Dienste.
+fn koerper_aufrufe(d: &Dienste) -> Vec<String> {
+    d.aufrufe()
+        .into_iter()
+        .filter(|a| {
+            ["insert:", "replace:", "remove-body:", "own"]
+                .iter()
+                .any(|k| a.starts_with(k))
+        })
+        .collect()
+}
+
 #[test]
-fn model_write_still_denied() {
-    let d = Dienste::mit_angebot(&[Right::ModelRead, Right::ModelWrite, Right::FsFolder]);
-    let (mut h, p) = mit_diensten("schreiben", "rights = [\"net\", \"model-write\"]", &d);
+fn model_write_wird_angeboten_und_gefragt() {
+    // Ohne Dienst, der `model-write` anbietet: ohne Nachfrage abgelehnt.
+    let ohne = Dienste::mit_angebot(&[Right::ModelRead, Right::FsFolder]);
+    let (mut h, p) = mit_diensten("schreiben-ohne", MIT_SCHREIBEN, &ohne);
     assert!(!h.right_available(Right::ModelWrite));
-    h.run_command(FAELLE, "schreibrecht");
+    koerper(&mut h, KOERPER_RECHT);
     let events = h.poll();
     assert!(asks(&events).is_empty(), "{events:?}");
-    // Die Ablehnung kommt ohne Nachfrage im selben `poll` als `on-result` an.
     assert_eq!(
         meldungen(&events),
         [(Level::Info, "ergebnis: denied".to_string())]
     );
+    drop(h);
+    aufraeumen(&p);
+
+    // Mit Angebot: verfügbar, die erste Anfrage fragt den Nutzer.
+    let d = Dienste::mit_angebot(&[Right::ModelWrite]);
+    let (mut h, p) = mit_diensten("schreiben", MIT_SCHREIBEN, &d);
+    assert!(h.right_available(Right::ModelWrite));
+    koerper(&mut h, KOERPER_RECHT);
+    let a = asks(&h.poll());
+    assert_eq!(a.len(), 1, "{a:?}");
+    assert_eq!(a[0].1, Right::ModelWrite);
+    assert!(!h.granted(FAELLE, Right::ModelWrite), "noch nicht erlaubt");
+    h.answer(FAELLE, a[0].2, a[0].0, Answer::Allow);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "ergebnis: granted".to_string())]
+    );
+    assert!(h.granted(FAELLE, Right::ModelWrite));
+    assert!(h.allowed_now(FAELLE, Right::ModelWrite));
+    // Erlaubt: die nächste Anfrage fragt nicht mehr.
+    koerper(&mut h, KOERPER_RECHT);
+    let events = h.poll();
+    assert!(asks(&events).is_empty(), "{events:?}");
+    assert_eq!(
+        meldungen(&events),
+        [(Level::Info, "ergebnis: granted".to_string())]
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn ohne_recht_kein_koerper() {
+    let d = Dienste::mit_angebot(&[Right::ModelWrite]);
+    let (mut h, p) = mit_diensten("koerper-ohne-recht", MIT_SCHREIBEN, &d);
+    // Das Recht wird vor dem offenen Schritt geprüft.
+    koerper(&mut h, KOERPER_OHNE_SCHRITT);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(
+            Level::Error,
+            planora_i18n::tr!("plugin-right-missing", right = "model-write")
+        )]
+    );
+    assert!(koerper_aufrufe(&d).is_empty(), "{:?}", d.aufrufe());
+    aufraeumen(&p);
+}
+
+#[test]
+fn koerper_ohne_schritt_ist_no_transaction() {
+    let d = Dienste::mit_angebot(&[Right::ModelWrite]);
+    let (mut h, p) = mit_schreibrecht("koerper-ohne-schritt", &d);
+    koerper(&mut h, KOERPER_OHNE_SCHRITT);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Error, "no-transaction".to_string())]
+    );
+    assert_eq!(planora_plugin_host::NO_TRANSACTION, "no-transaction");
+    assert!(koerper_aufrufe(&d).is_empty(), "{:?}", d.aufrufe());
+    aufraeumen(&p);
+}
+
+#[test]
+fn params_ueber_1_mib() {
+    let d = Dienste::mit_angebot(&[Right::ModelWrite]);
+    let (mut h, p) = mit_schreibrecht("koerper-gross", &d);
+    koerper(&mut h, KOERPER_GROSS);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Error, "params-too-large".to_string())]
+    );
+    assert_eq!(planora_plugin_host::PARAMS_TOO_LARGE, "params-too-large");
+    // Der Dienst wird nicht gerufen; der offene Schritt wird zurückgerollt.
+    assert_eq!(d.aufrufe(), ["begin:koerper", "rollback"]);
+    aufraeumen(&p);
+}
+
+/// Bauanleitung und Eigenschaften kommen roh gehoben vollständig beim Programm an; Ersetzen,
+/// Entfernen und `own` gehen an die Dienste; der Schritt endet mit `commit`.
+#[test]
+fn koerper_kommen_beim_programm_an() {
+    let d = Dienste::mit_angebot(&[Right::ModelWrite]);
+    let (mut h, p) = mit_schreibrecht("koerper-einfuegen", &d);
+    koerper(&mut h, KOERPER_EINFUEGEN);
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "koerper 101 102 103 eigene 1".to_string())]
+    );
+    let teile = "Some(4278190335) Some(\"Teile\") None";
+    assert_eq!(
+        d.aufrufe(),
+        [
+            "begin:koerper".to_string(),
+            format!("insert:extrude 4/1+1/4/quadrat 5:Quader {teile}:3"),
+            format!("insert:step ISO-10303-21; 1:Teil {teile}:0"),
+            format!("insert:mesh 3 [0, 1, 2] 1:Netz {teile}:0"),
+            format!("replace:101:revolve 4/1+1/4/quadrat 360:Walze {teile}:2"),
+            "remove-body:102".to_string(),
+            "own".to_string(),
+            "commit".to_string(),
+        ]
+    );
+    aufraeumen(&p);
+}
+
+#[test]
+fn edit_body_nur_bei_laufendem_plugin() {
+    let p = orte("bearbeiten", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    // Nicht geladen (noch nicht gestartet) und unbekannt.
+    assert!(!h.edit_body(FAELLE, 5, vec![1, 2, 3]));
+    assert!(!h.edit_body("planora.unbekannt", 5, vec![1, 2, 3]));
+    h.start_all(&BTreeMap::new());
+    // Lädt noch.
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    assert!(!h.edit_body(FAELLE, 5, vec![1, 2, 3]));
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert!(h.edit_body(FAELLE, 5, vec![1, 2, 3]));
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "bearbeiten 5 3".to_string())]
+    );
+    // Ausgeschaltet: nicht mehr.
+    h.set_enabled(FAELLE, false);
+    assert!(!h.edit_body(FAELLE, 5, Vec::new()));
+    assert!(meldungen(&h.poll()).is_empty());
     aufraeumen(&p);
 }
 

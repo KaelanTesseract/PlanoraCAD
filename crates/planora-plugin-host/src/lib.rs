@@ -49,6 +49,7 @@ use runtime::{
     Instance, Level, PluginError, Profile, Registration, RequestResult, Section, SketchInfo,
     StatusText, TreeEvent, TreeNode, Workspace,
 };
+use runtime::{BodyInfo, BodyProps, BodyRecipe};
 use services::{check_rel_path, check_size, check_tree, clip_tooltips, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -80,6 +81,16 @@ pub(crate) const MAX_COMMANDS: usize = 100;
 pub(crate) const MAX_COMMAND_STRING: usize = 256;
 /// Fehlertext von `document.begin`/`begin-long`, wenn schon ein Schritt offen ist (feste Kennung).
 pub const TRANSACTION_OPEN: &str = "transaction-open";
+/// Fehlertext von `bodies.insert`/`replace`/`remove` ohne offenen Schritt (feste Kennung).
+pub const NO_TRANSACTION: &str = "no-transaction";
+/// Fehlertext von `bodies.insert`/`replace`, wenn `params` größer als [`MAX_BODY_PARAMS`] ist
+/// (feste Kennung).
+pub const PARAMS_TOO_LARGE: &str = "params-too-large";
+/// Größte Länge von `params` eines Plug-in-Körpers (1 MiB; das Programm liest sie nie).
+pub const MAX_BODY_PARAMS: usize = 1 << 20;
+/// Höchstens so viele Punkte je Profil einer Bauanleitung (wie `MAX_PROFILE_POINTS` des Programms:
+/// Linie 2, Bogen 1, Polylinie je Punkt); gezählt vor dem Kopieren.
+pub const MAX_RECIPE_POINTS: usize = 1_000_000;
 
 /// Die offene Transaktion einer Instanz.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -880,7 +891,7 @@ impl Mailbox {
 
     /// Setzt diese Programmversion das Recht um (selbst oder über die Dienste)?
     fn available(&self, right: Right) -> bool {
-        right.available() || (right != Right::ModelWrite && self.offered.contains(&right))
+        right.available() || self.offered.contains(&right)
     }
 
     /// Entscheidung über ein Recht (Manifest, Verfügbarkeit, gespeicherte Antwort).
@@ -1600,6 +1611,43 @@ impl HostCalls for Recorder {
         self.with_services(|plugin, s| s.model_profiles(plugin, sketch))
     }
 
+    fn bodies_insert(
+        &mut self,
+        recipe: BodyRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        self.body_write(true, params.len())?;
+        let id = self.with_services(|plugin, s| s.bodies_insert(plugin, recipe, props, params))?;
+        self.mark_changed();
+        Ok(id)
+    }
+
+    fn bodies_replace(
+        &mut self,
+        body: u64,
+        recipe: BodyRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        self.body_write(true, params.len())?;
+        self.with_services(|plugin, s| s.bodies_replace(plugin, body, recipe, props, params))?;
+        self.mark_changed();
+        Ok(())
+    }
+
+    fn bodies_remove(&mut self, body: u64) -> Result<(), String> {
+        self.body_write(true, 0)?;
+        self.with_services(|plugin, s| s.bodies_remove(plugin, body))?;
+        self.mark_changed();
+        Ok(())
+    }
+
+    fn bodies_own(&mut self) -> Result<Vec<BodyInfo>, String> {
+        self.body_write(false, 0)?;
+        self.with_services(|plugin, s| s.bodies_own(plugin))
+    }
+
     fn canvas(&mut self, call: CanvasCall) -> Result<(), String> {
         // Nur angemeldete Arbeitsbereiche; auch in Lese-Aufrufen erlaubt (kein Dokument).
         if let Some(w) = call.workspace()
@@ -1669,6 +1717,22 @@ impl Recorder {
     fn writable(&self) -> Result<(), String> {
         if lock(&self.0).read_only {
             return Err(tr!("plugin-call-read-only"));
+        }
+        Ok(())
+    }
+
+    /// Prüft einen Aufruf von `bodies` (Vertrag 0.6) vor dem Dienst: schreibender Aufruf, Recht
+    /// `model-write`, mit `step` ein offener Schritt ([`NO_TRANSACTION`]) und `params` höchstens
+    /// [`MAX_BODY_PARAMS`] ([`PARAMS_TOO_LARGE`]).
+    fn body_write(&self, step: bool, params: usize) -> Result<(), String> {
+        self.writable()?;
+        let mb = lock(&self.0);
+        mb.require(Right::ModelWrite)?;
+        if step && mb.transaction.is_none() {
+            return Err(NO_TRANSACTION.to_string());
+        }
+        if params > MAX_BODY_PARAMS {
+            return Err(PARAMS_TOO_LARGE.to_string());
         }
         Ok(())
     }
@@ -1987,16 +2051,16 @@ impl PluginHost {
     }
 
     /// Übergibt die Dienste des Programms (Dokument, Dateien, Ordner, Modell). Sie gelten ab dem
-    /// nächsten Aufruf eines Plug-ins; erst mit ihnen sind `fs-folder` und `model-read`
-    /// verfügbar, soweit sie sie anbieten ([`HostServices::offers`]).
+    /// nächsten Aufruf eines Plug-ins; erst mit ihnen sind `fs-folder`, `model-read` und
+    /// `model-write` verfügbar, soweit sie sie anbieten ([`HostServices::offers`]).
     pub fn set_services(&mut self, services: Box<dyn HostServices>) {
         self.services = Some(Arc::new(Mutex::new(services)));
     }
 
-    /// Setzt diese Programmversion das Recht um? `net` immer, `fs-folder` und `model-read` nur
-    /// mit Diensten, die sie anbieten, `model-write` nie.
+    /// Setzt diese Programmversion das Recht um? `net` immer, `fs-folder`, `model-read` und
+    /// `model-write` nur mit Diensten, die sie anbieten.
     pub fn right_available(&self, right: Right) -> bool {
-        right.available() || (right != Right::ModelWrite && self.offered().contains(&right))
+        right.available() || self.offered().contains(&right)
     }
 
     /// Ist `right` für das Plug-in `id` erteilt (im Manifest genannt, von dieser Programmversion
@@ -2015,8 +2079,9 @@ impl PluginHost {
     }
 
     /// Darf die laufende Instanz von `id` `right` jetzt nutzen: dauerhaft erlaubt oder „Nur
-    /// diesmal“ (bei `fs-folder`/`model-read` bis zum Ende der Instanz)? Für das Programm:
-    /// `on-model` geht nur an Plug-ins, die das Modell lesen dürfen. Nicht laufend: `false`.
+    /// diesmal“ (bei `fs-folder`/`model-read`/`model-write` bis zum Ende der Instanz)? Für das
+    /// Programm: `on-model` geht nur an Plug-ins, die das Modell lesen dürfen. Nicht laufend:
+    /// `false`.
     pub fn allowed_now(&self, id: &str, right: Right) -> bool {
         let Some(i) = self.running(id) else {
             return false;
@@ -2041,7 +2106,7 @@ impl PluginHost {
             return BTreeSet::new();
         };
         let s = lock(s);
-        [Right::FsFolder, Right::ModelRead]
+        [Right::FsFolder, Right::ModelRead, Right::ModelWrite]
             .into_iter()
             .filter(|r| s.offers(*r))
             .collect()
@@ -2490,6 +2555,19 @@ impl PluginHost {
             };
             self.call_as(i, mode, |inst| inst.on_tree(node, e));
         }
+    }
+
+    /// Ruft `on-edit-body` beim laufenden Plug-in `plugin` (schreibender Aufruf, Frist: Befehl):
+    /// der Nutzer will den Körper `body` bearbeiten, `params` sind die gespeicherten Werte des
+    /// Plug-ins. `false`, wenn es nicht läuft (nicht installiert, aus, ausgefallen, lädt); dann
+    /// meldet das Programm, dass Bearbeiten erst wieder mit dem Plug-in geht. Ein Fehler des
+    /// Plug-ins kommt wie bei einem Befehl als Meldung.
+    pub fn edit_body(&mut self, plugin: &str, body: u64, params: Vec<u8>) -> bool {
+        let Some(i) = self.running(plugin) else {
+            return false;
+        };
+        self.call_user(i, Mode::Write, |inst| inst.on_edit_body(body, &params));
+        true
     }
 
     /// Meldet geänderte Skizzen (`on-model`, Frist: Oberfläche).
@@ -4141,6 +4219,162 @@ mod grenzen {
         r.folder_abort("a.txt");
         lock(&r.0).read_only = false;
         assert!(r.document_begin("x", None, false).is_ok());
+    }
+
+    /// Körper-Dienst, der seine Aufrufe zählt.
+    struct Koerper(Arc<Mutex<Vec<&'static str>>>);
+
+    impl HostServices for Koerper {
+        fn offers(&self, right: Right) -> bool {
+            right == Right::ModelWrite
+        }
+        fn document_get(&mut self, _: &str) -> Option<crate::runtime::Section> {
+            None
+        }
+        fn document_begin(&mut self, _: &str, _: &str, _: &str, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_set(&mut self, _: &str, _: crate::runtime::Section) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_remove(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_commit(&mut self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_rollback(&mut self, _: &str) {}
+        fn files_read(&mut self, _: &str, _: u64) -> Result<Vec<u8>, String> {
+            Ok(Vec::new())
+        }
+        fn files_write(&mut self, _: &str, _: u64, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn bodies_insert(
+            &mut self,
+            _: &str,
+            _: BodyRecipe,
+            _: BodyProps,
+            _: Vec<u8>,
+        ) -> Result<u64, String> {
+            lock(&self.0).push("insert");
+            Ok(7)
+        }
+        fn bodies_replace(
+            &mut self,
+            _: &str,
+            _: u64,
+            _: BodyRecipe,
+            _: BodyProps,
+            _: Vec<u8>,
+        ) -> Result<(), String> {
+            lock(&self.0).push("replace");
+            Err("not-owner".into())
+        }
+        fn bodies_remove(&mut self, _: &str, _: u64) -> Result<(), String> {
+            lock(&self.0).push("remove");
+            Ok(())
+        }
+        fn bodies_own(&mut self, _: &str) -> Result<Vec<BodyInfo>, String> {
+            lock(&self.0).push("own");
+            Ok(Vec::new())
+        }
+    }
+
+    /// Ein Recorder mit `model-write` im Manifest und dem Körper-Dienst; `erlaubt`: dauerhaft
+    /// erlaubt.
+    fn mit_koerpern(erlaubt: bool) -> (Recorder, Arc<Mutex<Vec<&'static str>>>) {
+        let manifest = Manifest::parse(
+            "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.6\"\nauthor = \"x\"\n\
+             license = \"MIT\"\ndescription = \"d\"\nrights = [\"model-write\"]\n",
+        )
+        .unwrap();
+        let mut rights = Rights::default();
+        if erlaubt {
+            rights.answer(Right::ModelWrite, Answer::Allow);
+        }
+        let mut mb = Mailbox::new("a.b".into(), 1, manifest, rights);
+        mb.offered = [Right::ModelWrite].into();
+        let aufrufe = Arc::new(Mutex::new(Vec::new()));
+        let services: Box<dyn HostServices> = Box::new(Koerper(aufrufe.clone()));
+        mb.services = Some(Arc::new(Mutex::new(services)));
+        (Recorder(Arc::new(Mutex::new(mb))), aufrufe)
+    }
+
+    fn quader() -> BodyRecipe {
+        use crate::runtime::{ExtrudeDirection, ExtrudeRecipe, Placement};
+        BodyRecipe::Extrude(ExtrudeRecipe {
+            plane: Placement {
+                origin: (0.0, 0.0, 0.0),
+                x_dir: (1.0, 0.0, 0.0),
+                normal: (0.0, 0.0, 1.0),
+            },
+            profile: Profile {
+                outer: Vec::new(),
+                holes: Vec::new(),
+                key: String::new(),
+            },
+            depth: 1.0,
+            direction: ExtrudeDirection::OneSide,
+        })
+    }
+
+    fn name() -> BodyProps {
+        BodyProps {
+            name: "K".into(),
+            color: None,
+            folder: None,
+            note: None,
+        }
+    }
+
+    /// `bodies.*` im Recorder: Recht, schreibender Aufruf, offener Schritt (nicht für `own`),
+    /// `params` höchstens 1 MiB; erst dann der Dienst, dessen Fehlertext unverändert durchgeht.
+    #[test]
+    fn body_calls_are_gated() {
+        // Ohne Recht: kein Dienst.
+        let (mut r, aufrufe) = mit_koerpern(false);
+        let fehlt = Some(tr!("plugin-right-missing", right = "model-write"));
+        assert_eq!(r.bodies_insert(quader(), name(), Vec::new()).err(), fehlt);
+        assert_eq!(r.bodies_own().err(), fehlt);
+        assert!(lock(&aufrufe).is_empty());
+
+        let (mut r, aufrufe) = mit_koerpern(true);
+        // Nur lesen: nichts, auch `own` nicht.
+        lock(&r.0).read_only = true;
+        let verboten = Some(tr!("plugin-call-read-only"));
+        assert_eq!(r.bodies_remove(1).err(), verboten);
+        assert_eq!(r.bodies_own().err(), verboten);
+        lock(&r.0).read_only = false;
+        // Ohne Schritt: `no-transaction`; `own` geht.
+        let ohne = Some(NO_TRANSACTION.to_string());
+        assert_eq!(r.bodies_insert(quader(), name(), Vec::new()).err(), ohne);
+        assert_eq!(
+            r.bodies_replace(1, quader(), name(), Vec::new()).err(),
+            ohne
+        );
+        assert_eq!(r.bodies_remove(1).err(), ohne);
+        assert_eq!(r.bodies_own().map(|v| v.len()), Ok(0));
+        assert_eq!(*lock(&aufrufe), ["own"]);
+        // Im Schritt: `params` über 1 MiB ohne Dienst, genau 1 MiB geht.
+        r.document_begin("x", None, false).unwrap();
+        assert_eq!(
+            r.bodies_insert(quader(), name(), vec![0; MAX_BODY_PARAMS + 1]),
+            Err(PARAMS_TOO_LARGE.to_string())
+        );
+        assert_eq!(lock(&r.0).transaction.map(|t| t.changed), Some(false));
+        assert_eq!(
+            r.bodies_insert(quader(), name(), vec![0; MAX_BODY_PARAMS]),
+            Ok(7)
+        );
+        assert_eq!(lock(&r.0).transaction.map(|t| t.changed), Some(true));
+        // Der Fehlertext des Programms kommt unverändert an.
+        assert_eq!(
+            r.bodies_replace(7, quader(), name(), Vec::new()),
+            Err("not-owner".to_string())
+        );
+        assert_eq!(r.bodies_remove(7), Ok(()));
+        assert_eq!(*lock(&aufrufe), ["own", "insert", "replace", "remove"]);
     }
 
     /// Eigener Datenordner (0.5): ohne Recht; in Lese-Aufrufen nur lesen; ohne Ordner (vor dem

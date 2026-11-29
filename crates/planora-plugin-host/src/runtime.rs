@@ -26,7 +26,8 @@ use crate::bindings::v0_6::planora::plugin::{
 use crate::canvas::{CanvasCall, MAX_LAYERS};
 use crate::manifest::Manifest;
 use crate::raw::{
-    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawDialog, RawFilter, RawLayer, RawSection,
+    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawBodyProps, RawBodyRecipe, RawDialog, RawFilter,
+    RawLayer, RawSection,
 };
 use crate::rights::MAX_URL_LEN;
 use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
@@ -401,30 +402,31 @@ pub trait HostCalls: Send {
     fn model_profile(&mut self, _sketch: u64, _key: &str) -> Result<Option<Profile>, String> {
         Err(unavailable())
     }
-    /// `bodies.insert` (Vertrag 0.6; Platzhalter bis Task 5).
+    /// `bodies.insert` (Vertrag 0.6): Bauanleitung und Werte schon roh gehoben und begrenzt
+    /// (`raw::lift_body`); die Werte gehen ohne Kopie an das Programm.
     fn bodies_insert(
         &mut self,
-        _recipe: &BodyRecipe,
-        _props: &BodyProps,
-        _params: &[u8],
+        _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
     ) -> Result<u64, String> {
         Err(unavailable())
     }
-    /// `bodies.replace` (Vertrag 0.6; Platzhalter bis Task 5).
+    /// `bodies.replace` (Vertrag 0.6), gehoben wie `bodies.insert`.
     fn bodies_replace(
         &mut self,
         _body: u64,
-        _recipe: &BodyRecipe,
-        _props: &BodyProps,
-        _params: &[u8],
+        _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
     ) -> Result<(), String> {
         Err(unavailable())
     }
-    /// `bodies.remove` (Vertrag 0.6; Platzhalter bis Task 5).
+    /// `bodies.remove` (Vertrag 0.6).
     fn bodies_remove(&mut self, _body: u64) -> Result<(), String> {
         Err(unavailable())
     }
-    /// `bodies.own` (Vertrag 0.6; Platzhalter bis Task 5).
+    /// `bodies.own` (Vertrag 0.6).
     fn bodies_own(&mut self) -> Result<Vec<BodyInfo>, String> {
         Err(unavailable())
     }
@@ -1335,7 +1337,7 @@ impl bodies::Host for State {
         props: BodyProps,
         params: Vec<u8>,
     ) -> Result<u64, String> {
-        self.dienst(|h| h.bodies_insert(&recipe, &props, &params))
+        self.dienst(|h| h.bodies_insert(recipe, props, params))
     }
 
     fn replace(
@@ -1345,7 +1347,7 @@ impl bodies::Host for State {
         props: BodyProps,
         params: Vec<u8>,
     ) -> Result<(), String> {
-        self.dienst(|h| h.bodies_replace(body, &recipe, &props, &params))
+        self.dienst(|h| h.bodies_replace(body, recipe, props, params))
     }
 
     fn remove(&mut self, body: u64) -> Result<(), String> {
@@ -1726,10 +1728,10 @@ fn pfad(s: &mut StoreContextMut<'_, State>, rel: &WasmStr) -> Result<String, Str
 /// Ersetzt die Aufrufe mit Listen und Texten aus `add_to_linker` durch rohe Fassungen, die vor dem
 /// Kopieren zählen und messen (siehe `raw`): `log.write`, `i18n.text`, `ui.message`,
 /// `ui.open-dialog`, `ui.close-dialog`, `ui.choose-file`, `document.begin`,
-/// `document.begin-long`, `document.set`, `files.write`, `files.append`, `folder.*` und
-/// `net.get`. Danach rufen sie dieselben Dienste wie die übrigen (`State` als
-/// Host; wasmtime prüft nach Namen und Form). Dazu kommen [`roh_binden_canvas`] und
-/// [`roh_binden_ui`].
+/// `document.begin-long`, `document.set`, `files.write`, `files.append`, `folder.*`,
+/// `net.get`, `job.start` und `bodies.insert`/`replace`. Danach rufen sie dieselben Dienste wie
+/// die übrigen (`State` als Host; wasmtime prüft nach Namen und Form). Dazu kommen
+/// [`roh_binden_canvas`] und [`roh_binden_ui`].
 fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     let name = |i: &str| format!("planora:plugin/{i}@{VERTRAG}");
     linker.allow_shadowing(true);
@@ -1955,6 +1957,35 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                     let (k, a) = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)?;
                     job::Host::start(s.data_mut(), kind, input, k, a, watch)
                 });
+                Ok((r,))
+            },
+        )?;
+    }
+    {
+        // `bodies.insert`/`replace` (0.6): `params`, Texte, STEP-Bytes, Netz und Profilpunkte vor
+        // dem Kopieren begrenzt (`raw::lift_body`).
+        let mut i = linker.instance(&name("bodies"))?;
+        i.func_wrap(
+            "insert",
+            |mut s: StoreContextMut<'_, State>,
+             (recipe, props, params): (RawBodyRecipe, RawBodyProps, WasmList<u8>)| {
+                let r = raw::lift_body(&mut s, &recipe, &props, &params).and_then(
+                    |(recipe, props, params)| {
+                        bodies::Host::insert(s.data_mut(), recipe, props, params)
+                    },
+                );
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "replace",
+            |mut s: StoreContextMut<'_, State>,
+             (body, recipe, props, params): (u64, RawBodyRecipe, RawBodyProps, WasmList<u8>)| {
+                let r = raw::lift_body(&mut s, &recipe, &props, &params).and_then(
+                    |(recipe, props, params)| {
+                        bodies::Host::replace(s.data_mut(), body, recipe, props, params)
+                    },
+                );
                 Ok((r,))
             },
         )?;

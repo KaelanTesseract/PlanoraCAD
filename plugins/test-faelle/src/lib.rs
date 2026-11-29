@@ -2,7 +2,7 @@
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.5.
+//! Vertrag 0.6.
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
@@ -57,6 +57,15 @@
 //! 13 `anhaengen` (hängt „halb“ an `cache/job.bin` an und wartet ohne `finish` auf den Abbruch),
 //! 14 `anhaengen-endlos` (dasselbe, fragt `cancelled` aber nie ab), 15 `echo` mit 64 MiB Eingabe.
 //! Gestartet meldet „job-gestartet <id>“, ein Fehler beim Start kommt als Fehler des Befehls.
+//! 16 `koerper` versucht `bodies.insert` und `bodies.own` und meldet „insert <fehler> | own <fehler>“.
+//!
+//! Körper (Vertrag 0.6, Recht `model-write`): Befehl `koerper`, das Ziel wählt den Fall (mehr als
+//! 100 Befehle nimmt der Host nicht an): 1 `koerper-recht` (`rights.request(model-write)`,
+//! `on-result` meldet „ergebnis: …“), 2 `koerper-ohne-schritt` (`insert` ohne `begin`), 3
+//! `koerper-gross` (`insert` mit `params` 1 MiB + 1 im Schritt), 4 `koerper-einfuegen` (in einem
+//! Schritt Extrusion mit Löchern, STEP und Netz einfügen, die erste durch eine Drehung ersetzen,
+//! die zweite entfernen, `own`; meldet „koerper <a> <b> <c> eigene <n>“). `on-edit-body` meldet
+//! „bearbeiten <body> <Länge von params>“.
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
 
@@ -70,13 +79,15 @@ wit_bindgen::generate!({
 });
 
 use planora::plugin::types::{
-    Area, Column, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode, LengthUnit,
-    Level, MenuKind, NumberField, OptionItem, PickKind, Picked, Right, Row, Section, Status,
-    StatusButton, StatusLevel, Theme, ToolEnd, ToolbarGroup, Unit, Watch, Workspace,
+    Area, BodyProps, BodyRecipe, Column, Command, Dialog, ExtrudeDirection, ExtrudeRecipe, Field,
+    FieldKind, FieldValue, FileFilter, FileMode, LengthUnit, Level, MenuKind, MeshRecipe,
+    NumberField, OptionItem, PickKind, Picked, Placement, Pose, Profile, RevolveRecipe, Right, Row,
+    Section, Segment, Status, StatusButton, StatusLevel, StepRecipe, Theme, ToolEnd, ToolbarGroup,
+    Unit, Watch, Workspace,
 };
 use planora::plugin::{
-    canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, model, net, rights,
-    settings, ui,
+    bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, model, net,
+    rights, settings, ui,
 };
 use planora_plugin_api::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
@@ -143,7 +154,7 @@ const BEFEHLE: [&str; 87] = [
     "riesenbaum",
     "modell",
     "modell-recht",
-    "schreibrecht",
+    "koerper",
     "datei",
     "fremder-griff",
     "baum-schreibt",
@@ -512,6 +523,7 @@ fn job_starten(fall: u64) -> Result<(), String> {
         13 => ("anhaengen", Vec::new(), Watch::None),
         14 => ("anhaengen-endlos", Vec::new(), Watch::None),
         15 => ("echo", vec![0u8; 64 << 20], Watch::None),
+        16 => ("koerper", Vec::new(), Watch::None),
         _ => return Err(format!("unbekannter job {fall}")),
     };
     let id = job::start(
@@ -528,6 +540,113 @@ fn job_starten(fall: u64) -> Result<(), String> {
     }
     ui::message(Level::Info, &format!("job-gestartet {id}"));
     Ok(())
+}
+
+/// Die xy-Ebene im Ursprung.
+fn xy_ebene() -> Placement {
+    Placement {
+        origin: (0.0, 0.0, 0.0),
+        x_dir: (1.0, 0.0, 0.0),
+        normal: (0.0, 0.0, 1.0),
+    }
+}
+
+/// Keine Drehung, keine Verschiebung.
+fn ohne_lage() -> Pose {
+    Pose {
+        r0: (1.0, 0.0, 0.0, 0.0),
+        r1: (0.0, 1.0, 0.0, 0.0),
+        r2: (0.0, 0.0, 1.0, 0.0),
+    }
+}
+
+/// Ein Quadrat 10 × 10 (vier Linien) mit einem dreieckigen Loch (Polylinie, 4 Punkte) und einem
+/// Kreis als Loch (ein Bogen).
+fn profil() -> Profile {
+    Profile {
+        outer: vec![
+            Segment::Line((0.0, 0.0, 10.0, 0.0)),
+            Segment::Line((10.0, 0.0, 10.0, 10.0)),
+            Segment::Line((10.0, 10.0, 0.0, 10.0)),
+            Segment::Line((0.0, 10.0, 0.0, 0.0)),
+        ],
+        holes: vec![
+            vec![Segment::Polyline(vec![
+                (2.0, 2.0),
+                (4.0, 2.0),
+                (3.0, 4.0),
+                (2.0, 2.0),
+            ])],
+            vec![Segment::Arc((7.0, 7.0, 1.0, 0.0, 360.0, true))],
+        ],
+        key: "quadrat".into(),
+    }
+}
+
+/// Eine Extrusion des [`profil`] um 5 mm.
+fn extrusion() -> BodyRecipe {
+    BodyRecipe::Extrude(ExtrudeRecipe {
+        plane: xy_ebene(),
+        profile: profil(),
+        depth: 5.0,
+        direction: ExtrudeDirection::OneSide,
+    })
+}
+
+/// Name `name`, rot, im Ordner „Teile“, ohne Bemerkung.
+fn eigenschaften(name: &str) -> BodyProps {
+    BodyProps {
+        name: name.into(),
+        color: Some(0xff00_00ff),
+        folder: Some("Teile".into()),
+        note: None,
+    }
+}
+
+/// Die Körper-Fälle des Befehls `koerper` (siehe Modulbeschreibung).
+fn koerper_fall(fall: u64) -> Result<(), String> {
+    match fall {
+        1 => {
+            MELDEN.store(true, Ordering::Relaxed);
+            rights::request(Right::ModelWrite);
+            Ok(())
+        }
+        2 => bodies::insert(&extrusion(), &eigenschaften("Ohne"), b"").map(|_| ()),
+        3 => {
+            document::begin("koerper", &[])?;
+            let params = vec![0u8; (1 << 20) + 1];
+            bodies::insert(&extrusion(), &eigenschaften("Gross"), &params)?;
+            document::commit()
+        }
+        4 => {
+            document::begin("koerper", &[])?;
+            let a = bodies::insert(&extrusion(), &eigenschaften("Quader"), b"abc")?;
+            let step = BodyRecipe::Step(StepRecipe {
+                bytes: b"ISO-10303-21;".to_vec(),
+                pose: ohne_lage(),
+            });
+            let b = bodies::insert(&step, &eigenschaften("Teil"), b"")?;
+            let netz = BodyRecipe::Mesh(MeshRecipe {
+                points: vec![(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+                indices: vec![0, 1, 2],
+                pose: ohne_lage(),
+            });
+            let c = bodies::insert(&netz, &eigenschaften("Netz"), b"")?;
+            let drehung = BodyRecipe::Revolve(RevolveRecipe {
+                plane: xy_ebene(),
+                profile: profil(),
+                axis: (-1.0, 0.0, -1.0, 1.0),
+                angle: 360.0,
+            });
+            bodies::replace(a, &drehung, &eigenschaften("Walze"), b"xy")?;
+            bodies::remove(b)?;
+            let n = bodies::own()?.len();
+            document::commit()?;
+            ui::message(Level::Info, &format!("koerper {a} {b} {c} eigene {n}"));
+            Ok(())
+        }
+        _ => Err(format!("unbekannter koerper-fall {fall}")),
+    }
 }
 
 /// Jobs der schreibenden Fälle (10 bis 12), deren `on-job` noch aussteht.
@@ -621,6 +740,11 @@ fn job_rechnen(kind: &str, input: Vec<u8>) -> Result<Vec<u8>, String> {
             .into_bytes())
         }
         "riesig" => Ok(vec![7u8; (64 << 20) + 1]),
+        "koerper" => {
+            let insert = kurz(bodies::insert(&extrusion(), &eigenschaften("Job"), b""));
+            let own = kurz(bodies::own());
+            Ok(format!("insert {insert} | own {own}").into_bytes())
+        }
         "anhaengen" => {
             // Beginnt eine Datei im Zwischenspeicher und wartet auf den Abbruch, ohne `finish`.
             data::append(Area::Cache, "job.bin", b"halb")?;
@@ -1269,11 +1393,6 @@ impl Faelle {
                 rights::request(Right::ModelRead);
                 Ok(())
             }
-            "schreibrecht" => {
-                MELDEN.store(true, Ordering::Relaxed);
-                rights::request(Right::ModelWrite);
-                Ok(())
-            }
             "datei" => {
                 MELDEN.store(true, Ordering::Relaxed);
                 ui::choose_file(
@@ -1829,6 +1948,9 @@ impl Guest for Faelle {
         if id == "job" {
             return job_starten(ctx.target.unwrap_or(0));
         }
+        if id == "koerper" {
+            return koerper_fall(ctx.target.unwrap_or(0));
+        }
         if id == "kontext" || id == "platz-koerper" {
             // Meldet, womit der Befehl aufgerufen wurde (Arbeitsbereich und Ziel).
             ui::message(
@@ -1949,8 +2071,8 @@ impl Guest for Faelle {
         ui::message(Level::Info, &format!("job {id} {text}"));
     }
 
-    // Körper (0.6): Platzhalter bis zu den Körper-Aufgaben.
-    fn on_edit_body(_body: u64, _params: Vec<u8>) -> Result<(), String> {
+    fn on_edit_body(body: u64, params: Vec<u8>) -> Result<(), String> {
+        ui::message(Level::Info, &format!("bearbeiten {body} {}", params.len()));
         Ok(())
     }
 }

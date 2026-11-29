@@ -885,9 +885,9 @@ impl HostCalls for JobHost {
 
     fn bodies_insert(
         &mut self,
-        _recipe: &BodyRecipe,
-        _props: &BodyProps,
-        _params: &[u8],
+        _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
     ) -> Result<u64, String> {
         self.verboten()
     }
@@ -895,9 +895,9 @@ impl HostCalls for JobHost {
     fn bodies_replace(
         &mut self,
         _body: u64,
-        _recipe: &BodyRecipe,
-        _props: &BodyProps,
-        _params: &[u8],
+        _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
     ) -> Result<(), String> {
         self.verboten()
     }

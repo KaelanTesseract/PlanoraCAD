@@ -1,8 +1,10 @@
 //! Die Dienste des Programms für Plug-ins: Dokument-Abschnitt, gewählte Dateien,
-//! freigegebener Ordner und Modell lesen, die Zeichenfläche ([`HostServices::canvas`]).
+//! freigegebener Ordner, Modell lesen, Körper schreiben (`bodies`, Vertrag 0.6) und die
+//! Zeichenfläche ([`HostServices::canvas`]).
 //! Das Programm setzt [`HostServices`] um und übergibt es mit
 //! [`PluginHost::set_services`](crate::PluginHost::set_services); ohne Dienste antworten die
-//! Aufrufe mit einem Fehler, und `fs-folder`/`model-read` gelten als nicht verfügbar.
+//! Aufrufe mit einem Fehler, und `fs-folder`/`model-read`/`model-write` gelten als nicht
+//! verfügbar.
 //!
 //! Der Host ruft die Dienste nur auf dem Oberflächen-Thread auf, synchron aus einem Aufruf des
 //! Plug-ins heraus (nie während `init` im Hintergrund). Vorher prüft er Rechte, Transaktion und
@@ -10,7 +12,7 @@
 
 use crate::canvas::CanvasCall;
 use crate::manifest::Right;
-use crate::runtime::{Profile, Section, SketchInfo, TreeNode};
+use crate::runtime::{BodyInfo, BodyProps, BodyRecipe, Profile, Section, SketchInfo, TreeNode};
 use planora_i18n::tr;
 use std::collections::BTreeMap;
 
@@ -52,8 +54,8 @@ pub struct DocState {
 /// Entfernen, Update) mit `rollback` verworfen wird und dass ein `commit` ohne Änderung als
 /// `rollback` ankommt (kein Schritt).
 pub trait HostServices: Send {
-    /// Setzt das Programm das Recht um (`fs-folder`, `model-read`)? `net` setzt der Host selbst um,
-    /// `model-write` gilt unabhängig davon als nicht verfügbar.
+    /// Setzt das Programm das Recht um (`fs-folder`, `model-read`, `model-write`)? `net` setzt der
+    /// Host selbst um.
     fn offers(&self, _right: Right) -> bool {
         false
     }
@@ -178,6 +180,44 @@ pub trait HostServices: Send {
     }
     /// Die Profile einer Skizze des aktiven Dokuments.
     fn model_profiles(&mut self, _plugin: &str, _sketch: u64) -> Result<Vec<Profile>, String> {
+        Err(unavailable())
+    }
+
+    // Körper schreiben (Vertrag 0.6, `bodies`). Der Host hat vorher geprüft: schreibender Aufruf,
+    // Recht `model-write`, offener Schritt (nicht bei `own`), `params` höchstens 1 MiB und die
+    // Grenzen der Bauanleitung vor dem Kopieren. Die Fehlertexte des Programms (`not-owner`,
+    // `unknown-body`, `in-use: …`, `invalid-recipe: …`, `unsupported: …`, `params-too-large`,
+    // `too-many-bodies`, `document-changed`) gibt der Host unverändert an das Plug-in weiter.
+    // Die Änderungen gehören zum offenen Schritt: `commit` macht daraus einen Rückgängig-Schritt,
+    // `rollback` verwirft sie.
+
+    /// Fügt einen Körper ein; liefert seine Kennung (die Kennung des Features).
+    fn bodies_insert(
+        &mut self,
+        _plugin: &str,
+        _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// Ersetzt Bauanleitung, Eigenschaften und Werte eines eigenen Körpers (Kennung bleibt).
+    fn bodies_replace(
+        &mut self,
+        _plugin: &str,
+        _body: u64,
+        _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Entfernt einen eigenen Körper.
+    fn bodies_remove(&mut self, _plugin: &str, _body: u64) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Die eigenen Körper des Plug-ins im aktiven Dokument.
+    fn bodies_own(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
         Err(unavailable())
     }
 

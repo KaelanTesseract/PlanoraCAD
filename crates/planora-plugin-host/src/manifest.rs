@@ -42,9 +42,9 @@ impl Right {
         .find(|r| r.id() == id)
     }
 
-    /// Setzt der Host das Recht ohne Programmdienste um? Nur `net`. `fs-folder` und `model-read`
-    /// sind erst mit [`HostServices`](crate::HostServices), die sie anbieten, verfügbar
-    /// ([`PluginHost::right_available`](crate::PluginHost::right_available)); `model-write` nie.
+    /// Setzt der Host das Recht ohne Programmdienste um? Nur `net`. `fs-folder`, `model-read` und
+    /// `model-write` sind erst mit [`HostServices`](crate::HostServices), die sie anbieten,
+    /// verfügbar ([`PluginHost::right_available`](crate::PluginHost::right_available)).
     /// Ein nicht verfügbares Recht lehnt der Host ohne Nachfrage ab, der Installationsdialog zeigt
     /// es als „noch nicht verfügbar“.
     pub fn available(self) -> bool {
