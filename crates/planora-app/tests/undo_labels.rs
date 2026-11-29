@@ -701,6 +701,8 @@ fn entry_cases() -> Vec<(String, Case)> {
         group: planora_material::MaterialGroup::Custom,
         density: 1100.0,
         source: None,
+        color: planora_material::DEFAULT_COLOR,
+        gloss: planora_material::DEFAULT_GLOSS,
     };
     add(
         "assign_material",

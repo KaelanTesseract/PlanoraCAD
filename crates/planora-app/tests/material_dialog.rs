@@ -695,6 +695,8 @@ fn with_custom(prefix: &str) -> App {
         id: "user-test1".into(),
         name: "Mein Harz".into(),
         density: 1100.0,
+        color: [0x9a, 0xa3, 0xad],
+        gloss: planora_material::Gloss::Satin,
     });
     let (mut ws, _) = workspace_with(prefix, cfg);
     let path = ws.config_path.clone();

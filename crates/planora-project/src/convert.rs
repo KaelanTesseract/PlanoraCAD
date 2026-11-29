@@ -3277,6 +3277,9 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             group: lib.map_or(MaterialGroup::Custom, |l| l.group),
             density: m.dichte,
             source: lib.and_then(|l| l.source.clone()),
+            // Ruling R1: Farbe und Glanz stehen (bis Format 26) nicht in der Datei.
+            color: lib.map_or(planora_material::DEFAULT_COLOR, |l| l.color),
+            gloss: lib.map_or(planora_material::DEFAULT_GLOSS, |l| l.gloss),
         });
     }
     let mut assigned = BTreeMap::new();

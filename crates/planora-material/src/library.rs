@@ -2,6 +2,8 @@
 
 use std::sync::OnceLock;
 
+use crate::appearance::{Gloss, parse_color};
+
 /// Kennung des Standardmaterials (Stahl).
 pub const DEFAULT_MATERIAL: &str = "steel";
 
@@ -57,6 +59,10 @@ pub struct Material {
     pub density: f64,
     /// Kurze öffentliche Quelle der Dichte (nur Bibliothek).
     pub source: Option<String>,
+    /// Farbe (sRGB) für die Darstellung.
+    pub color: [u8; 3],
+    /// Glanzstufe für die Darstellung.
+    pub gloss: Gloss,
 }
 
 impl Material {
@@ -91,17 +97,19 @@ pub fn builtin(id: &str) -> Option<&'static Material> {
     library().iter().find(|m| m.id == id)
 }
 
-/// Liest `kennung;gruppe;dichte;quelle` je Zeile. Die Daten sind eingebettet und werden durch
+/// Liest `kennung;gruppe;dichte;#farbe;glanz;quelle` je Zeile. Die Daten sind eingebettet und werden durch
 /// Tests geprüft, deshalb ist ein Formfehler ein Programmierfehler.
 fn parse(text: &str) -> Vec<Material> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(|line| {
-            let mut parts = line.splitn(4, ';').map(str::trim);
+            let mut parts = line.splitn(6, ';').map(str::trim);
             let id = parts.next().unwrap_or_default();
             let group = parts.next().unwrap_or_default();
             let density = parts.next().unwrap_or_default();
+            let color = parts.next().unwrap_or_default();
+            let gloss = parts.next().unwrap_or_default();
             let source = parts.next().unwrap_or_default();
             Material {
                 id: id.to_string(),
@@ -112,6 +120,10 @@ fn parse(text: &str) -> Vec<Material> {
                     .parse()
                     .unwrap_or_else(|_| panic!("materials.txt: Dichte {density:?} bei {id}")),
                 source: (!source.is_empty()).then(|| source.to_string()),
+                color: parse_color(color)
+                    .unwrap_or_else(|| panic!("materials.txt: Farbe {color:?} bei {id}")),
+                gloss: Gloss::from_id(gloss)
+                    .unwrap_or_else(|| panic!("materials.txt: Glanz {gloss:?} bei {id}")),
             }
         })
         .collect()

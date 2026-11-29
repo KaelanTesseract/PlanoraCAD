@@ -74,6 +74,8 @@ fn display_name_of_custom_material_is_its_name() {
         group: MaterialGroup::Custom,
         density: 1250.0,
         source: None,
+        color: planora_material::DEFAULT_COLOR,
+        gloss: planora_material::DEFAULT_GLOSS,
     };
     assert_eq!(m.display_name(), "Mein Zeug");
     assert!(!m.is_builtin());

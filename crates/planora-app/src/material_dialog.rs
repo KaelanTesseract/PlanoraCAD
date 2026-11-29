@@ -67,6 +67,9 @@ struct EditWindow {
     target: EditTarget,
     name: String,
     density: String,
+    /// Farbe und Glanz des Ausgangsmaterials (Kopie übernimmt sie; Felder dafür folgen später).
+    color: [u8; 3],
+    gloss: planora_material::Gloss,
     error: Option<String>,
 }
 
@@ -234,6 +237,8 @@ impl MaterialDialog {
                     target: EditTarget::Copy,
                     name,
                     density: density_text(&m),
+                    color: m.color,
+                    gloss: m.gloss,
                     error: None,
                 });
             }
@@ -242,6 +247,8 @@ impl MaterialDialog {
                     target: EditTarget::Library(m.id.clone()),
                     name: m.name.clone(),
                     density: density_text(&m),
+                    color: m.color,
+                    gloss: m.gloss,
                     error: None,
                 });
             }
@@ -250,6 +257,8 @@ impl MaterialDialog {
                     target: EditTarget::Design(m.id.clone()),
                     name: m.display_name(),
                     density: density_text(&m),
+                    color: m.color,
+                    gloss: m.gloss,
                     error: None,
                 });
             }
@@ -348,6 +357,8 @@ impl MaterialDialog {
                     id: format!("user-{}", planora_project::fsutil::new_id()),
                     name,
                     density,
+                    color: edit.color,
+                    gloss: edit.gloss,
                 }),
                 EditTarget::Library(id) => {
                     if let Some(c) = cfg.custom.iter_mut().find(|c| c.id == id) {

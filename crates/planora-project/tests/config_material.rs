@@ -50,6 +50,8 @@ fn materials_survive_the_round_trip() {
             id: "user-abc".into(),
             name: "Mein PLA".into(),
             density: 1250.0,
+            color: [0x12, 0x34, 0x56],
+            gloss: planora_material::Gloss::Matte,
         });
         c.materials.default = "user-abc".into();
         c.materials.accuracy = "very_high".into();
@@ -59,6 +61,8 @@ fn materials_survive_the_round_trip() {
     assert_eq!(c.materials.custom.len(), 1);
     assert_eq!(c.materials.custom[0].name, "Mein PLA");
     assert_eq!(c.materials.custom[0].density, 1250.0);
+    assert_eq!(c.materials.custom[0].color, [0x12, 0x34, 0x56]);
+    assert_eq!(c.materials.custom[0].gloss, planora_material::Gloss::Matte);
     assert_eq!(c.materials.accuracy(), Accuracy::VeryHigh);
     let m = c.materials.default_material();
     assert_eq!(m.id, "user-abc");
@@ -113,5 +117,29 @@ fn section_that_is_no_object_gives_defaults() {
     let c = Config::load_from(&p);
     assert_eq!(c.materials, MaterialConfig::default());
     assert_eq!(c.root, Some(PathBuf::from("D:/P")));
+    cleanup(&p);
+}
+
+#[test]
+fn missing_or_broken_color_and_gloss_fall_back_to_grey_satin() {
+    let p = temp_file("farbe");
+    std::fs::write(
+        &p,
+        r##"{ "root": "D:/P", "materials": { "custom": [
+            { "id": "user-1", "name": "Alt", "density": 900 },
+            { "id": "user-2", "name": "Kaputt", "density": 900, "color": "rot", "gloss": "nass" },
+            { "id": "user-3", "name": "Gut", "density": 900, "color": "#FF8000", "gloss": "glaenzend" }
+        ] } }"##,
+    )
+    .unwrap();
+    let c = Config::load_from(&p);
+    let m = &c.materials.custom;
+    assert_eq!(m.len(), 3);
+    for old in &m[..2] {
+        assert_eq!(old.color, [0x9a, 0xa3, 0xad]);
+        assert_eq!(old.gloss, planora_material::Gloss::Satin);
+    }
+    assert_eq!(m[2].color, [0xff, 0x80, 0x00]);
+    assert_eq!(m[2].gloss, planora_material::Gloss::Glossy);
     cleanup(&p);
 }

@@ -236,6 +236,26 @@ pub struct CustomMaterial {
     pub name: String,
     /// Dichte in kg/m³.
     pub density: f64,
+    /// Farbe als `#rrggbb`; fehlt sie in der Datei, gilt Grau `#9aa3ad`.
+    #[serde(serialize_with = "serialize_color")]
+    pub color: [u8; 3],
+    /// Glanzstufe (`matt|seidig|glaenzend`); fehlt sie, gilt seidig.
+    #[serde(serialize_with = "serialize_gloss")]
+    pub gloss: planora_material::Gloss,
+}
+
+fn serialize_color<S: serde::Serializer>(
+    c: &[u8; 3],
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    s.serialize_str(&planora_material::format_color(*c))
+}
+
+fn serialize_gloss<S: serde::Serializer>(
+    g: &planora_material::Gloss,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    s.serialize_str(g.id())
 }
 
 impl CustomMaterial {
@@ -247,6 +267,8 @@ impl CustomMaterial {
             group: planora_material::MaterialGroup::Custom,
             density: self.density,
             source: None,
+            color: self.color,
+            gloss: self.gloss,
         }
     }
 
@@ -369,6 +391,12 @@ impl<'de> Deserialize<'de> for MaterialConfig {
                     id: id.to_string(),
                     name: name.trim().to_string(),
                     density,
+                    color: text("color")
+                        .and_then(planora_material::parse_color)
+                        .unwrap_or(planora_material::DEFAULT_COLOR),
+                    gloss: text("gloss")
+                        .and_then(planora_material::Gloss::from_id)
+                        .unwrap_or(planora_material::DEFAULT_GLOSS),
                 };
                 if m.is_valid()
                     && out.custom.len() < MAX_CUSTOM_MATERIALS

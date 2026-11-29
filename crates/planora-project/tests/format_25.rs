@@ -26,6 +26,8 @@ fn user(id: &str, name: &str, density: f64) -> Material {
         group: MaterialGroup::Custom,
         density,
         source: None,
+        color: planora_material::DEFAULT_COLOR,
+        gloss: planora_material::DEFAULT_GLOSS,
     }
 }
 
