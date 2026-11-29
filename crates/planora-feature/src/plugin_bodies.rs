@@ -430,6 +430,18 @@ pub enum PluginBodyOp {
     },
 }
 
+/// Zähler eines Dokuments vor einem Schritt ([`Document::apply_plugin_bodies`]).
+#[derive(Clone, Copy)]
+struct PluginCounters {
+    edits: u64,
+    drawing_edits: u64,
+    next_id: u64,
+    next_mesh: u64,
+    next_step_shape: u64,
+    next_drawing: u64,
+    marker: usize,
+}
+
 /// Feste Fehlerkennungen des Vertrags (ohne Text).
 fn refuse(key: &str) -> FeatureError {
     FeatureError::PluginBody(key.to_string())
@@ -659,13 +671,10 @@ impl Document {
             return Err(refuse("too-many-bodies"));
         }
         self.check_plugin_ops(owner, &ops)?;
-        let backup = self.snapshot();
+        let backup = (self.snapshot(), self.counters());
         let touched = match self.run_plugin_ops(owner, owner_name, ops) {
             Ok(touched) => touched,
-            Err(e) => {
-                self.undo_plugin_ops(backup);
-                return Err(e);
-            }
+            Err(e) => return Err(self.undo_plugin_ops(backup, e)),
         };
         let refused = touched.iter().find_map(|id| {
             let f = self.feature(*id)?;
@@ -677,16 +686,44 @@ impl Document {
             }
         });
         if let Some(e) = refused {
-            self.undo_plugin_ops(backup);
-            return Err(e);
+            return Err(self.undo_plugin_ops(backup, e));
         }
         Ok(())
     }
 
-    fn undo_plugin_ops(&mut self, backup: crate::Snapshot) {
-        // Das Bild stammt aus diesem Dokument: Es lässt sich immer zurückholen.
-        let _ = self.restore(backup);
+    /// Zähler, die eine Rücknahme wiederherstellen muss (wie `add_step_bodies`).
+    fn counters(&self) -> PluginCounters {
+        PluginCounters {
+            edits: self.edits,
+            drawing_edits: self.drawing_edits,
+            next_id: self.next_id,
+            next_mesh: self.next_mesh,
+            next_step_shape: self.next_step_shape,
+            next_drawing: self.next_drawing,
+            marker: self.marker,
+        }
+    }
+
+    /// Nimmt einen Schritt zurück und liefert `refusal`; schlägt das Zurückholen selbst fehl,
+    /// dessen Fehler. `restore` zählt Änderungen und Kennungen weiter; hier kommen sie auf den
+    /// alten Stand zurück, damit ein abgelehnter Schritt nichts hinterlässt.
+    fn undo_plugin_ops(
+        &mut self,
+        (image, counters): (crate::Snapshot, PluginCounters),
+        refusal: FeatureError,
+    ) -> FeatureError {
+        if let Err(e) = self.restore(image) {
+            return e;
+        }
+        self.edits = counters.edits;
+        self.drawing_edits = counters.drawing_edits;
+        self.next_id = counters.next_id;
+        self.next_mesh = counters.next_mesh;
+        self.next_step_shape = counters.next_step_shape;
+        self.next_drawing = counters.next_drawing;
+        self.marker = counters.marker;
         self.hidden_by_group.clear();
+        refusal
     }
 
     /// Prüfung ohne Änderung (erster Teil von [`Document::apply_plugin_bodies`]).

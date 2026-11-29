@@ -1082,3 +1082,65 @@ fn ergebnisstand_ist_lesbar() {
     assert!(d.result_version(id) > v1, "neuer Körper, neuer Stand");
     assert_eq!(d.result_version(FeatureId(99)), 0);
 }
+
+#[test]
+fn abgelehnter_schritt_nach_der_pruefung_hinterlaesst_nichts() {
+    // Die Form liegt bei x = -1e9, die Lage verschiebt sie um +1e9 + 5: Der gebaute Körper liegt
+    // im Bereich (Probe besteht), die Lage selbst nicht (`check_parameters`). Der Körper endet
+    // mit Fehlerstatus, der Schritt wird zurückgenommen.
+    let k = kernel();
+    let b = k.make_box(DVec3::new(10.0, 20.0, 30.0)).unwrap();
+    let far = k
+        .transform(&b, &DMat4::from_translation(DVec3::new(-1e9, 0.0, 0.0)))
+        .unwrap();
+    let mut out = Vec::new();
+    write_step(
+        &[StepBody {
+            name: "F".into(),
+            solid: &far,
+        }],
+        &StepOptions::new("t.step"),
+        &mut out,
+        &planora_exchange::Progress::new(),
+    )
+    .unwrap();
+    let evil = new_body(NewRecipe::Step {
+        shape: step_shape_from_bytes(&out).unwrap(),
+        rotation: DQuat::IDENTITY,
+        offset: DVec3::new(1e9 + 5.0, 0.0, 0.0),
+    });
+    let mut d = Document::new();
+    let keep = insert(&mut d, "Vorher", plugin_box(5.0, 5.0));
+    let (n, next, marker, edits) = (d.features().len(), d.next_id(), d.marker(), d.edit_count());
+    let ops = vec![
+        insert_op(&d, "Gut", plugin_box(3.0, 3.0)),
+        PluginBodyOp::Insert {
+            id: FeatureId(next + 1),
+            name: "Böse".into(),
+            body: evil,
+        },
+    ];
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", ops));
+    assert!(e.starts_with("invalid-recipe"), "{e}");
+    assert_eq!(d.features().len(), n);
+    assert_eq!(d.next_id(), next);
+    assert_eq!(d.marker(), marker);
+    assert_eq!(d.edit_count(), edits, "keine Änderung gezählt");
+    assert!(d.step_shape(StepShapeId(1)).is_none());
+    assert_eq!(status(&d, keep), FeatureStatus::Ok);
+    // Die Formkennung ist wieder frei.
+    let again = insert(
+        &mut d,
+        "Form",
+        new_body(NewRecipe::Step {
+            shape: step_shape_from_bytes(&step_bytes(1)).unwrap(),
+            rotation: DQuat::IDENTITY,
+            offset: DVec3::ZERO,
+        }),
+    );
+    assert_eq!(
+        d.feature(again).unwrap().kind.step_shape_ref(),
+        Some(StepShapeId(1))
+    );
+    d.check_invariants().unwrap();
+}
