@@ -9,12 +9,13 @@ publish.workspace = true
 authors.workspace = true
 
 [features]
-# Der Test-Host für Plug-ins auf dem Rechner des Entwicklers (kommt mit Task 4). Ohne das Feature
-# fehlt auf dem Host-Ziel jeder Aufruf der Importe (Panik mit Hinweis).
-test-host = []
+# Der Test-Host für Plug-ins auf dem Rechner des Entwicklers (`cargo test` ohne PlanoraCAD). Ohne
+# das Feature endet auf dem Host-Ziel jeder Aufruf der Importe mit einer Panik und einem Hinweis.
+test-host = ["dep:sys-locale"]
 
 [dependencies]
 planora-plugin-draw = { path = "../planora-plugin-draw" }
+sys-locale = { workspace = true, optional = true }
 wit-bindgen.workspace = true
 
 [dev-dependencies]

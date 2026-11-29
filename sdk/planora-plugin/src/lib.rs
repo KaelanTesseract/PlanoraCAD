@@ -20,12 +20,20 @@
 //! Die Importe (Meldungen, Dokument, Modell, Zeichenfläche, …) stehen als Module mit den Namen der
 //! WIT-Schnittstellen bereit ([`log`], [`ui`], [`document`], …). Auf `wasm32` rufen sie das
 //! Programm; auf dem Rechner des Entwicklers gehen die Aufrufe an den Test-Host (Feature
-//! `test-host`), ohne das Feature endet jeder Aufruf mit einer Panik und einem Hinweis.
+//! `test-host`, siehe `test_host::TestHost`), ohne das Feature endet jeder Aufruf mit einer Panik
+//! und einem Hinweis.
 
 mod huelle;
 mod imports;
 pub mod limits;
 mod plugin;
+#[cfg(feature = "test-host")]
+pub mod test_host;
+/// Ohne Feature `test-host` bleibt vom Test-Host nur das Merkmal der Importe (für `imports`).
+#[cfg(not(feature = "test-host"))]
+mod test_host {
+    pub(crate) mod calls;
+}
 mod text;
 
 pub use huelle::{Huelle, Instanz};
