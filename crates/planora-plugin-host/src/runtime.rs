@@ -73,7 +73,7 @@ pub use crate::bindings::v0_6::planora::plugin::types::{
 };
 
 /// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@0.6.0`).
-const VERTRAG: &str = "0.6.0";
+pub const VERTRAG: &str = "0.6.0";
 
 /// Eine Meldung für die Statuszeile (`ui.status`), wie sie beim Programm ankommt: Text und
 /// Knopfbeschriftung schon in der Sprache des Plug-ins übersetzt (je höchstens [`MAX_TEXT`] Bytes).

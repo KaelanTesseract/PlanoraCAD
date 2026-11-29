@@ -12,7 +12,7 @@
 
 use super::texte::t;
 use super::{
-    Dokument, MAX_COMMAND_STRING, Schritt, Transaktion, Zustand, grenze_usize, kennung, koerper,
+    Dokument, Schritt, Transaktion, Zustand, grenze_usize, kennung, koerper, max_befehlstext,
 };
 use crate::Result;
 use crate::types::{DocState, DocumentEvent, Section};
@@ -66,8 +66,8 @@ impl Zustand {
         if self.transaktion.is_some() {
             return Err(kennung("transaction-open").to_string());
         }
-        if label_key.len() > MAX_COMMAND_STRING {
-            let max = MAX_COMMAND_STRING.to_string();
+        if label_key.len() > max_befehlstext() {
+            let max = max_befehlstext().to_string();
             return Err(t("befehlstext-lang", &[("max", &max)]));
         }
         self.dienste_noetig()?;

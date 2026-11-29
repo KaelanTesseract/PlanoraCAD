@@ -515,6 +515,8 @@ fn netz_wartet_auf_antwort_und_recht() {
 fn freigegebener_ordner_braucht_recht() {
     let mut host = gestartet();
     host.run_command("ordner", ctx()).unwrap();
+    // Lesen und Schreiben scheitern beide (die Schleife prüft nicht ins Leere).
+    assert_eq!(probe(&host).results.len(), 2, "{:?}", probe(&host).results);
     for r in &probe(&host).results {
         assert!(
             text_ist(

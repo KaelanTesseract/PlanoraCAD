@@ -1,7 +1,7 @@
 //! Treiber des Tests für Dialoge, Baum und die übrigen Ereignisse des Programms (Umgebung,
 //! Zwischenablage, Kontextmenü, Tooltip, Beenden), wie der Nutzer sie auslöst.
 
-use super::{LESEN, MAX_COMMAND_STRING, NUTZER, SCHREIBEN, TestHost, grenze_usize, texte};
+use super::{LESEN, NUTZER, SCHREIBEN, TestHost, grenze_usize, kuerzen, max_befehlstext, texte};
 use crate::Result;
 use crate::types::{
     ClipTarget, Dialog, DialogEvent, Environment, FieldKind, FieldValue, LengthUnit, Level,
@@ -329,25 +329,11 @@ impl TestHost {
         let z = self.z_mut();
         z.transaktion = None;
         z.jobs.clear();
+        z.jobs_fertig.clear();
         self.aufruf(LESEN, |p| p.shutdown());
         self.gestartet = false;
         self.z_mut().arbeitsbereiche.clear();
     }
-}
-
-/// Kürzt `text` auf höchstens `max` Bytes mit „…“ am Ende (wie das Programm).
-fn kuerzen(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_string();
-    }
-    let punkte = '\u{2026}';
-    let mut ende = max.saturating_sub(punkte.len_utf8());
-    while !text.is_char_boundary(ende) {
-        ende -= 1;
-    }
-    let mut out = text[..ende].to_string();
-    out.push(punkte);
-    out
 }
 
 /// Prüft ein Kontextmenü wie das Programm; das Ergebnis und ob etwas entfallen ist.
@@ -361,7 +347,7 @@ fn menue_pruefen(items: Vec<MenuItem>, bekannt: &dyn Fn(&str) -> bool) -> (Vec<M
         }
         match &item.kind {
             MenuKind::Command(c) if !bekannt(c) => continue,
-            MenuKind::Submenu(k) if k.len() > MAX_COMMAND_STRING => continue,
+            MenuKind::Submenu(k) if k.len() > max_befehlstext() => continue,
             _ => {}
         }
         // Die Ebene darf nur unter einem Untermenü um eins steigen.

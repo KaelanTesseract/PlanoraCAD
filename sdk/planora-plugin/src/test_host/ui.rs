@@ -69,6 +69,7 @@ impl Zustand {
         if dialog_bytes(d) > max {
             return Err(t("dialog-gross", &[("max", &max.to_string())]));
         }
+        super::pruefen::dialog(d)?;
         let i = self.dialoge.iter().position(|o| o.id == d.id);
         let mut alt = i.map(|i| std::mem::take(&mut self.dialog_werte[i].werte));
         let mut werte = BTreeMap::new();
@@ -104,14 +105,20 @@ impl Zustand {
     }
 
     /// `ui.choose-file`: Antwort aus [`super::TestHost::answer_file`] nach dem Aufruf; ohne
-    /// Antwort wartet die Anfrage. Ein zweiter Datei-Dialog, solange einer offen ist, scheitert.
+    /// Antwort wartet die Anfrage. Zu viele oder zu lange Filter und ein zweiter Datei-Dialog,
+    /// solange einer offen ist, scheitern (wie im Programm über `on-result`).
     pub(crate) fn datei_waehlen(
         &mut self,
         _mode: FileMode,
-        _filters: &[FileFilter],
-        _suggested: &str,
+        filters: &[FileFilter],
+        suggested: &str,
     ) -> RequestId {
         let id = self.anfrage();
+        if let Err(text) = super::pruefen::datei_dialog(filters, suggested) {
+            self.zustellungen
+                .push_back((id, RequestResult::Failed(text)));
+            return id;
+        }
         if self.datei_offen.is_some() {
             let e = RequestResult::Failed(t("datei-dialog-offen", &[]));
             self.zustellungen.push_back((id, e));
@@ -130,6 +137,10 @@ impl Zustand {
             Some(bytes) => {
                 self.naechster_griff += 1;
                 let h = self.naechster_griff;
+                // Wie im Programm: über `max-file-handles` fällt der älteste Griff.
+                while self.dateien.len() >= grenze_usize("max-file-handles") {
+                    self.dateien.pop_first();
+                }
                 self.dateien.insert(h, Datei { bytes });
                 RequestResult::File(h)
             }
@@ -165,12 +176,25 @@ impl Zustand {
         }
         let id = self.anfrage();
         match self.recht(Right::Net) {
-            Some(true) => self.netz_offen.push((id, url.to_string())),
+            Some(true) => self.netz_senden(id, url.to_string()),
             Some(false) => self.zustellungen.push_back((id, RequestResult::Denied)),
             None => self.wartend.push(Wartend::Netz(id, url.to_string())),
         }
-        self.netz_beantworten();
         Ok(id)
+    }
+
+    /// Eine erlaubte Anfrage geht ab: wie im Programm höchstens `max-net` gleichzeitig (eine
+    /// weitere endet mit `failed`). Beantwortet wird sie erst nach dem Ende des Aufrufs
+    /// ([`Self::netz_beantworten`]), wie im Programm, das erst nach dem Aufruf sendet.
+    pub(crate) fn netz_senden(&mut self, id: RequestId, url: String) {
+        let max = grenze_usize("max-net");
+        if self.netz_offen.len() >= max {
+            let text = t("netz-viele", &[("max", &max.to_string())]);
+            self.zustellungen
+                .push_back((id, RequestResult::Failed(text)));
+            return;
+        }
+        self.netz_offen.push((id, url));
     }
 
     /// Beantwortet die erlaubten Netzanfragen, für die der Test eine Antwort gesetzt hat.

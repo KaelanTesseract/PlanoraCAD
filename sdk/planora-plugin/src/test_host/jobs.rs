@@ -13,7 +13,7 @@
 
 use super::calls::Calls;
 use super::texte::t;
-use super::{MAX_COMMAND_STRING, SCHREIBEN, TestHost, Zustand, grenze_usize, kennung};
+use super::{SCHREIBEN, TestHost, Zustand, grenze_usize, kennung, max_befehlstext};
 use crate::Result;
 use crate::draw;
 use crate::types::{
@@ -35,15 +35,21 @@ pub(crate) struct Job {
     abbruch_nach: Option<u32>,
 }
 
+/// Ein gelaufener Job, dessen `on-job` noch aussteht.
+pub(crate) struct FertigerJob {
+    id: JobId,
+    watch: Watch,
+    start: Option<DocState>,
+    ausgang: JobOutcome,
+}
+
 /// Der laufende Job (während `run-job`).
 pub(crate) struct JobLauf {
-    id: JobId,
+    pub(crate) id: JobId,
     abfragen: u32,
     abbruch_nach: Option<u32>,
     /// Das Abbruch-Merkmal ist gesetzt.
     pub(crate) abgebrochen: bool,
-    /// Ziele der Anhänge des Jobs (verfallen mit seiner Instanz).
-    pub(crate) anhaenge: Vec<String>,
 }
 
 /// Der Anteil auf [0, 1] begrenzt; `NaN` ist unbestimmt.
@@ -66,16 +72,16 @@ impl Zustand {
         watch: Watch,
     ) -> Result<JobId> {
         // Vor dem Kopieren: Art und Eingabe.
-        if kind.len() > MAX_COMMAND_STRING {
-            let max = MAX_COMMAND_STRING.to_string();
+        if kind.len() > max_befehlstext() {
+            let max = max_befehlstext().to_string();
             return Err(t("befehlstext-lang", &[("max", &max)]));
         }
         let max_bytes = grenze_usize("max-bytes");
         if input.len() > max_bytes {
             return Err(t("zu-gross", &[("max", &max_bytes.to_string())]));
         }
-        if label_key.len() > MAX_COMMAND_STRING {
-            let max = MAX_COMMAND_STRING.to_string();
+        if label_key.len() > max_befehlstext() {
+            let max = max_befehlstext().to_string();
             return Err(t("befehlstext-lang", &[("max", &max)]));
         }
         // Nur aus schreibenden Aufrufen; `init` gehört im Programm nicht dazu.
@@ -146,14 +152,26 @@ impl TestHost {
         &self.z().job_fortschritt
     }
 
-    /// Lässt den nächsten wartenden Job laufen und stellt `on-job` zu; `false`, wenn keiner
-    /// laufen darf (keiner wartet oder ein langer Schritt ist offen).
+    /// Ein Schritt der Jobs wie im Programm (`deliver_jobs`): Ist ein Job fertig und kein langer
+    /// Schritt offen, bekommt das Plug-in `on-job` (mit dem Stand des Dokuments **jetzt**);
+    /// sonst läuft der nächste wartende Job (`run-job`), auch bei offenem langem Schritt – nur
+    /// sein `on-job` wartet, bis der Schritt endet. `false`, wenn nichts zu tun ist.
     pub(crate) fn job_laufen(&mut self) -> bool {
         let z = self.z_mut();
-        if z.transaktion.as_ref().is_some_and(|t| t.lang) {
-            return false;
+        let lang = z.transaktion.as_ref().is_some_and(|t| t.lang);
+        if !lang && let Some(fertig) = z.jobs_fertig.pop_front() {
+            // Nur `done` wird zu `stale`.
+            let ausgang = match fertig.ausgang {
+                JobOutcome::Done(_) if !self.job_frisch(fertig.watch, fertig.start) => {
+                    JobOutcome::Stale
+                }
+                a => a,
+            };
+            let id = fertig.id;
+            self.aufruf(SCHREIBEN, |p| p.on_job(id, ausgang));
+            return true;
         }
-        let Some(job) = z.jobs.pop_front() else {
+        let Some(job) = self.z_mut().jobs.pop_front() else {
             return false;
         };
         let ausgang = if job.abgebrochen {
@@ -161,13 +179,12 @@ impl TestHost {
         } else {
             self.job_ausfuehren(&job)
         };
-        // Nur `done` wird zu `stale`.
-        let ausgang = match ausgang {
-            JobOutcome::Done(_) if !self.job_frisch(&job) => JobOutcome::Stale,
-            a => a,
-        };
-        let id = job.id;
-        self.aufruf(SCHREIBEN, |p| p.on_job(id, ausgang));
+        self.z_mut().jobs_fertig.push_back(FertigerJob {
+            id: job.id,
+            watch: job.watch,
+            start: job.start,
+            ausgang,
+        });
         true
     }
 
@@ -183,7 +200,6 @@ impl TestHost {
             abfragen: 0,
             abbruch_nach: job.abbruch_nach,
             abgebrochen: job.abbruch_nach == Some(0),
-            anhaenge: Vec::new(),
         });
         let (kind, input) = (job.kind.clone(), job.input.clone());
         let r = super::aufruf_in(&mut self.zustand, &mut *instanz, SCHREIBEN, |p| {
@@ -203,10 +219,10 @@ impl TestHost {
         }
     }
 
-    /// Passt das Ergebnis noch zum Dokument (`watch`)?
-    fn job_frisch(&self, job: &Job) -> bool {
+    /// Passt das Ergebnis noch zum Dokument (`watch`, Stand beim Start `start`)?
+    fn job_frisch(&self, watch: Watch, start: Option<DocState>) -> bool {
         let jetzt = self.z().zustand_dokument();
-        match (job.watch, job.start, jetzt) {
+        match (watch, start, jetzt) {
             (Watch::None, _, _) => true,
             (Watch::Section, Some(a), Some(b)) => a.doc == b.doc && a.section == b.section,
             (Watch::Document, Some(a), Some(b)) => a.doc == b.doc && a.model == b.model,
@@ -225,22 +241,6 @@ impl ImJob<'_> {
             .as_mut()
             .expect("ImJob nur während eines Jobs")
     }
-
-    /// Merkt das Ziel eines Anhangs des Jobs (es verfällt am Ende des Jobs).
-    fn anhang(&mut self, ziel: String) {
-        let l = self.lauf();
-        if !l.anhaenge.contains(&ziel) {
-            l.anhaenge.push(ziel);
-        }
-    }
-}
-
-fn daten_ziel(a: Area, rel: &str) -> String {
-    let bereich = match a {
-        Area::Data => "data",
-        Area::Cache => "cache",
-    };
-    format!("{bereich}/{rel}")
 }
 
 impl Calls for ImJob<'_> {
@@ -378,9 +378,8 @@ impl Calls for ImJob<'_> {
         self.0.data_write(a, rel, bytes)
     }
     fn data_append(&mut self, a: Area, rel: &str, bytes: &[u8]) -> Result<()> {
-        self.0.data_append(a, rel, bytes)?;
-        self.anhang(daten_ziel(a, rel));
-        Ok(())
+        // Der Anhang gehört dem Job (verfällt mit seinem Ende).
+        self.0.data_append(a, rel, bytes)
     }
     fn data_finish(&mut self, a: Area, rel: &str) -> Result<()> {
         self.0.data_finish(a, rel)

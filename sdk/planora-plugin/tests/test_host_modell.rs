@@ -400,7 +400,8 @@ fn abstand_vom_test_gesetzt() {
     let mut host = gestartet();
     let a = host.add_body(None, "a");
     let b = host.add_body(None, "b");
-    let c = host.add_body(None, "c");
+    // Ein dritter Körper ohne gesetzte Werte.
+    host.add_body(None, "c");
     // Ohne `model-read`: Fehler; `highlight` tut nichts.
     host.run_command("messen", ctx(Some(a))).unwrap();
     assert!(recht_fehlt(&p(&host).results[0], "model-read"));
@@ -427,7 +428,6 @@ fn abstand_vom_test_gesetzt() {
         "{:?}",
         p(&host).results
     );
-    let _ = c;
 }
 
 #[test]

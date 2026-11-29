@@ -7,7 +7,7 @@
 //! `MAX_WORKSPACE_ELEMENTS` Elemente und `max-layers` Ebenen.
 
 use super::texte::t;
-use super::{MAX_COMMAND_STRING, TestHost, Zustand, grenze_usize};
+use super::{TestHost, Zustand, grenze_usize, max_befehlstext};
 use crate::Result;
 use crate::draw::{self, DrawError, Element};
 use crate::types::{CanvasEvent, ColorRole, LayerColor, LayerInfo, ToolEnd};
@@ -245,29 +245,29 @@ pub(crate) fn zeichenbytes<T>(
     lesen(bytes, draw::MAX_WORKSPACE_ELEMENTS).map_err(fehler)
 }
 
-/// Höchstens `max-layers` Ebenen, Kennung und Schlüssel höchstens `MAX_COMMAND_STRING` Bytes.
+/// Höchstens `max-layers` Ebenen, Kennung und Schlüssel höchstens `max-command-string` Bytes.
 pub(crate) fn ebenen_pruefen(layers: &[LayerInfo]) -> Result<()> {
     if layers.len() > grenze_usize("max-layers") {
         return Err(zu_viele_ebenen());
     }
     if layers
         .iter()
-        .any(|l| l.id.len() > MAX_COMMAND_STRING || l.label_key.len() > MAX_COMMAND_STRING)
+        .any(|l| l.id.len() > max_befehlstext() || l.label_key.len() > max_befehlstext())
     {
-        let max = MAX_COMMAND_STRING.to_string();
+        let max = max_befehlstext().to_string();
         return Err(t("befehlstext-lang", &[("max", &max)]));
     }
     Ok(())
 }
 
 /// Die Texte eines Aufrufs vor allem anderen (im Programm vor dem Kopieren): ein Arbeitsbereich
-/// über `MAX_COMMAND_STRING` Bytes ist unbekannt, eine längere Ebene zu lang.
+/// über `max-command-string` Bytes ist unbekannt, eine längere Ebene zu lang.
 pub(crate) fn texte_pruefen(workspace: &str, layer: Option<&str>) -> Result<()> {
-    if workspace.len() > MAX_COMMAND_STRING {
+    if workspace.len() > max_befehlstext() {
         return Err(unbekannt(workspace));
     }
-    if layer.is_some_and(|l| l.len() > MAX_COMMAND_STRING) {
-        let max = MAX_COMMAND_STRING.to_string();
+    if layer.is_some_and(|l| l.len() > max_befehlstext()) {
+        let max = max_befehlstext().to_string();
         return Err(t("befehlstext-lang", &[("max", &max)]));
     }
     Ok(())
@@ -386,7 +386,7 @@ impl Zustand {
     /// Plug-in, nicht zu einem Arbeitsbereich, braucht aber die Programmdienste.
     pub(crate) fn flaeche_hinweis(&mut self, text_key: &str) {
         // Ein längerer Schlüssel hat keine Übersetzung: ohne Wirkung.
-        if text_key.len() > MAX_COMMAND_STRING || self.dienste_noetig().is_err() {
+        if text_key.len() > max_befehlstext() || self.dienste_noetig().is_err() {
             return;
         }
         self.zeigerhinweis = (!text_key.is_empty()).then(|| {

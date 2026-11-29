@@ -290,6 +290,126 @@ const TABELLE: &[(&str, &str, &str)] = &[
         "TestHost: no sketch {id} in the document",
     ),
     (
+        "tabelle-gross",
+        "Die Tabelle im Dialog ist zu groß (höchstens {rows} Zeilen und {columns} Spalten)",
+        "The table in the dialog is too large (at most {rows} rows and {columns} columns)",
+    ),
+    (
+        "auswahl-viele",
+        "Eine Auswahl im Dialog hat zu viele Einträge (höchstens {max})",
+        "A choice in the dialog has too many entries (at most {max})",
+    ),
+    (
+        "vorschau-falsch",
+        "Die Vorschau „{id}“ braucht eine Höhe von 1 bis {max} und gültige Zeichenbefehle",
+        "The preview “{id}” needs a height from 1 to {max} and valid draw commands",
+    ),
+    (
+        "gruppe-falsch",
+        "Die Gruppe nennt das Feld „{id}“, das es nicht gibt, das eine Gruppe ist oder schon in einer Gruppe steht",
+        "The group names the field “{id}”, which does not exist, is a group or is already in a group",
+    ),
+    (
+        "felder-viele",
+        "Der Dialog hat zu viele Felder (höchstens {max})",
+        "The dialog has too many fields (at most {max})",
+    ),
+    (
+        "dialogtext-lang",
+        "Ein Text im Dialog ist zu lang (höchstens {max} Bytes)",
+        "A text in the dialog is too long (at most {max} bytes)",
+    ),
+    (
+        "feld-ohne-kennung",
+        "Ein Feld des Dialogs hat keine Kennung",
+        "A field of the dialog has no ID",
+    ),
+    (
+        "feld-doppelt",
+        "Die Feld-Kennung „{id}“ kommt im Dialog doppelt vor",
+        "The field ID “{id}” appears twice in the dialog",
+    ),
+    (
+        "datei-dialog-falsch",
+        "Der Datei-Dialog hat zu viele oder zu lange Filter (höchstens {max})",
+        "The file dialog has too many or too long filters (at most {max})",
+    ),
+    (
+        "befehle-viele",
+        "Das Plug-in meldet zu viele Befehle an (höchstens {max})",
+        "The plug-in registers too many commands (at most {max})",
+    ),
+    (
+        "arbeitsbereiche-viele",
+        "Das Plug-in meldet zu viele Arbeitsbereiche an (höchstens {max})",
+        "The plug-in registers too many workspaces (at most {max})",
+    ),
+    (
+        "plaetze-viele",
+        "Ein Befehl nennt zu viele Plätze oder einen zu langen Platz (höchstens {max} Plätze)",
+        "A command names too many places or a place that is too long (at most {max} places)",
+    ),
+    (
+        "hidden-gemischt",
+        "Ein Befehl nennt den Platz „hidden“ zusammen mit einem anderen Platz; „hidden“ muss allein stehen",
+        "A command names the place \"hidden\" together with another place; \"hidden\" must stand alone",
+    ),
+    (
+        "arbeitsbereich-falsch",
+        "Arbeitsbereich „{id}“ ist ungültig: {reason}",
+        "Workspace \"{id}\" is invalid: {reason}",
+    ),
+    (
+        "arbeitsbereich-kennung",
+        "Die Kennung muss aus Kleinbuchstaben, Ziffern und Bindestrichen bestehen und darf nicht leer sein",
+        "The id must consist of lowercase letters, digits and hyphens and must not be empty",
+    ),
+    (
+        "arbeitsbereich-doppelt",
+        "Die Kennung kommt mehrfach vor",
+        "The id appears more than once",
+    ),
+    (
+        "arbeitsbereich-gruppen",
+        "Zu viele Gruppen in der Werkzeugleiste (höchstens {max})",
+        "Too many toolbar groups (at most {max})",
+    ),
+    (
+        "arbeitsbereich-knoepfe",
+        "Zu viele Knöpfe in einer Gruppe (höchstens {max})",
+        "Too many buttons in a group (at most {max})",
+    ),
+    (
+        "knopf-unbekannt",
+        "Der Knopf „{command}“ nennt keinen angemeldeten Befehl",
+        "The button \"{command}\" names no registered command",
+    ),
+    (
+        "knopf-fremd",
+        "Der Befehl „{command}“ gehört zu einem anderen Arbeitsbereich",
+        "The command \"{command}\" belongs to another workspace",
+    ),
+    (
+        "befehl-bereich-unbekannt",
+        "Der Befehl „{command}“ nennt einen Arbeitsbereich, den das Plug-in nicht anmeldet",
+        "The command \"{command}\" names a workspace the plug-in does not register",
+    ),
+    (
+        "einstellungsdialog-falsch",
+        "Der Einstellungsdialog des Plug-ins ist ungültig: höchstens {max} Felder, Kennungen höchstens {len} Bytes, keine Vorschau und kein „Im Modell wählen“",
+        "The plug-in's settings dialog is invalid: at most {max} fields, IDs at most {len} bytes, no preview and no “select in model”",
+    ),
+    (
+        "netz-viele",
+        "Zu viele gleichzeitige Anfragen (höchstens {max})",
+        "Too many simultaneous requests (at most {max})",
+    ),
+    (
+        "anhang-belegt",
+        "An diese Datei schreibt gerade ein anderer Teil des Plug-ins (Hauptinstanz oder ein anderer Job)",
+        "Another part of the plug-in (the main instance or another job) is currently writing to this file",
+    ),
+    (
         "einfuegen-gross",
         "TestHost: der Text ist länger als {max} Bytes; das Programm schickt ihn nicht",
         "TestHost: the text is longer than {max} bytes; the program does not send it",
@@ -701,8 +821,11 @@ mod tests {
 
     #[test]
     fn eigene_texte_kennen_jeden_schluessel() {
+        let mut schluessel = std::collections::BTreeSet::new();
         for (k, de, en) in TABELLE {
             assert!(!de.is_empty() && !en.is_empty(), "{k}");
+            // Ein doppelter Schlüssel verdeckte den zweiten Text.
+            assert!(schluessel.insert(*k), "doppelt: {k}");
         }
         assert!(t("dialog-fehlt", &[("id", "x")]).contains('x'));
     }

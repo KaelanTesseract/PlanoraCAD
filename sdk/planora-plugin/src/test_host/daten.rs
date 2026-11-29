@@ -5,11 +5,18 @@
 //! hält der Test-Host im Speicher; sie zählen beim Datenordner zur Belegung.
 
 use super::texte::t;
-use super::{Datei, MAX_FOLDER_ENTRIES, Zustand, grenze, grenze_usize, kennung};
+use super::{Datei, Zustand, grenze, grenze_usize, kennung};
 use crate::Result;
-use crate::types::{Area, Right};
+use crate::types::{Area, JobId, Right};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Ein offener Anhang: wer ihn begann (`None` die Hauptinstanz, sonst der Job) und die Bytes.
+/// Nur der Besitzer setzt ihn fort, schließt ihn ab oder verwirft ihn (wie im Programm).
+pub(crate) struct Anhang {
+    pub(crate) besitzer: Option<JobId>,
+    pub(crate) bytes: Vec<u8>,
+}
 
 /// Windows-Gerätenamen, die als Dateiname auf ein Gerät zeigen (wie im Programm).
 const GERAETE: [&str; 30] = [
@@ -90,10 +97,10 @@ fn zwischendatei(name: &str) -> bool {
     n.len() >= s.len() && n[n.len() - s.len()..].eq_ignore_ascii_case(s)
 }
 
-/// Fehler bei mehr als [`MAX_FOLDER_ENTRIES`] Einträgen (wie im Programm).
+/// Fehler bei mehr als `max-folder-entries` Einträgen (wie im Programm).
 fn eintraege_pruefen(namen: &[String]) -> Result<()> {
-    if namen.len() > MAX_FOLDER_ENTRIES {
-        let max = MAX_FOLDER_ENTRIES.to_string();
+    if namen.len() > grenze_usize("max-folder-entries") {
+        let max = grenze("max-folder-entries").to_string();
         return Err(t("zu-viele-eintraege", &[("max", &max)]));
     }
     Ok(())
@@ -183,6 +190,27 @@ impl Zustand {
         self.bereich(a).join(rel)
     }
 
+    /// Wer gerade schreibt: der laufende Job oder die Hauptinstanz (`None`).
+    fn besitzer(&self) -> Option<JobId> {
+        self.job_lauf.as_ref().map(|l| l.id)
+    }
+
+    /// Fehler, wenn an `ziel` ein Anhang eines anderen Besitzers offen ist (wie im Programm:
+    /// sonst schrieben zwei unbemerkt ineinander).
+    fn anhang_eigen(&self, ziel: &str) -> Result<()> {
+        match self.anhaenge.get(ziel) {
+            Some(a) if a.besitzer != self.besitzer() => Err(t("anhang-belegt", &[])),
+            _ => Ok(()),
+        }
+    }
+
+    /// `abort`: verwirft den eigenen Anhang an `ziel`; einen fremden lässt es stehen.
+    pub(crate) fn anhang_verwerfen(&mut self, ziel: &str) {
+        if self.anhang_eigen(ziel).is_ok() {
+            self.anhaenge.remove(ziel);
+        }
+    }
+
     fn daten_ziel(a: Area, rel: &str) -> String {
         format!("{}/{rel}", bereich_name(a))
     }
@@ -193,7 +221,7 @@ impl Zustand {
             .anhaenge
             .iter()
             .filter(|(k, _)| k.starts_with("data/") || k.starts_with("cache/"))
-            .map(|(_, v)| v.len() as u64)
+            .map(|(_, a)| a.bytes.len() as u64)
             .sum();
         belegung(&self.data) + belegung(&self.cache) + offen
     }
@@ -208,29 +236,37 @@ impl Zustand {
 
     /// Anhängen an ein Ziel mit Prüfung der größten Datei aus `append`.
     fn anhang(&mut self, ziel: String, bytes: &[u8]) -> Result<()> {
+        self.anhang_eigen(&ziel)?;
         let max = grenze("max-append-file");
-        let bisher = self.anhaenge.get(&ziel).map_or(0, |v| v.len() as u64);
+        let bisher = self.anhaenge.get(&ziel).map_or(0, |a| a.bytes.len() as u64);
         if bisher + bytes.len() as u64 > max {
             return Err(t("zu-gross", &[("max", &max.to_string())]));
         }
+        let besitzer = self.besitzer();
         self.anhaenge
             .entry(ziel)
-            .or_default()
+            .or_insert_with(|| Anhang {
+                besitzer,
+                bytes: Vec::new(),
+            })
+            .bytes
             .extend_from_slice(bytes);
         Ok(())
     }
 
-    /// Der fertige Anhang eines Ziels, sonst `not-appending`.
+    /// Der fertige eigene Anhang eines Ziels; ein fremder ist belegt, keiner `not-appending`.
     fn anhang_nehmen(&mut self, ziel: &str) -> Result<Vec<u8>> {
+        self.anhang_eigen(ziel)?;
         self.anhaenge
             .remove(ziel)
+            .map(|a| a.bytes)
             .ok_or_else(|| kennung("not-appending").to_string())
     }
 
     // data
 
     /// `data.list`: wie im Programm ohne Zwischendateien (`*.planora-part`) und höchstens
-    /// [`MAX_FOLDER_ENTRIES`] Einträge.
+    /// `max-folder-entries` Einträge.
     pub(crate) fn daten_liste(&self, a: Area, rel: &str) -> Result<Vec<String>> {
         pfad_pruefen(rel)?;
         let mut namen = liste(&self.daten_pfad(a, rel))?;
@@ -287,7 +323,7 @@ impl Zustand {
 
     pub(crate) fn daten_verwerfen(&mut self, a: Area, rel: &str) {
         if datei_pfad(rel).is_ok() {
-            self.anhaenge.remove(&Self::daten_ziel(a, rel));
+            self.anhang_verwerfen(&Self::daten_ziel(a, rel));
         }
     }
 
@@ -369,7 +405,7 @@ impl Zustand {
 
     pub(crate) fn ordner_verwerfen(&mut self, rel: &str) {
         if datei_pfad(rel).is_ok() && self.recht_noetig(Right::FsFolder).is_ok() {
-            self.anhaenge.remove(&format!("folder/{rel}"));
+            self.anhang_verwerfen(&format!("folder/{rel}"));
         }
     }
 

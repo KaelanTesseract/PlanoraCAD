@@ -41,6 +41,7 @@ Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das Pla
 - [Symbole (dunkel, @2x)](#symbole-dunkel-2x)
 - [Zeitgrenzen und Speichergrenzen](#zeitgrenzen-und-speichergrenzen)
 - [Fehlerkennungen](#fehlerkennungen)
+- [Test-Host: nicht nachgebildet](#test-host-nicht-nachgebildet)
 - [Ältere Plug-ins](#ältere-plug-ins)
 - [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates)
 - [In den Katalog](#in-den-katalog)
@@ -839,6 +840,28 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `document-changed` | beim `commit`: das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht mehr stimmen (nur Schritte mit `insert`) |
 
 Die übrigen Fehler sind Texte für den Nutzer in seiner Sprache (etwa „Kein Dokument offen.“). Auch eine zu volle Zeichenfläche meldet sich mit einem übersetzten Text („Zu viel Text in der Zeichenfläche …“), wie alle Fehler der Fläche.
+
+## Test-Host: nicht nachgebildet
+
+Mit dem Feature `test-host` von `planora-plugin` laufen die Tests eines Plug-ins mit `cargo test` auf dem eigenen Rechner, ohne PlanoraCAD. Der Test-Host prüft dieselben Grenzen und meldet dieselben festen Fehlerkennungen wie das Programm (beide stehen in `planora_plugin::limits`; ein Test im Programm hält die Tabelle gleich). Was er nicht oder anders nachbildet, steht in `planora_plugin::test_host::NOT_EMULATED` und hier:
+
+- Manifest (plugin.toml): wird nicht gelesen; Rechte, net-hosts und die Namen der Befehlsplätze prüft der Test-Host nicht, data-mb setzt der Test (TestHost::with_data_mb, Vorgabe data-mb aus planora_plugin::limits)
+- Netz: keine Verbindung; Antworten gibt der Test (TestHost::answer_net) und sie kommen nach dem Aufruf, der fragte; geprüft werden Länge, https und höchstens max-net gleichzeitige Anfragen, nicht net-hosts, Port und Zugangsdaten
+- Fluent: Nachrichten, Terme, Textwerte, Variablen und Auswahl; Pluralregeln nur wie im Deutschen und Englischen (one bei genau 1), keine Funktionen (NUMBER, DATETIME)
+- Dialoge: max-dialog-bytes zählt der Test-Host über die Längen der Texte, Zellen und Vorschaubytes, das Programm über die Kopie in seinen Speicher (mit Verwaltungsbytes je Eintrag); die übrigen Grenzen je Feld, Auswahl, Tabelle, Vorschau und Datei-Dialog prüft er wie das Programm
+- Zahlenfelder: Formeln und Einheiten werden nicht ausgewertet
+- Kürzen auf max-text: Meldungen und Protokolleinträge ja, Fehlertexte des Plug-ins und übersetzte Status- und Knopftexte nicht (der Test-Host übersetzt die Statuszeile nicht)
+- Byte-Budget der Argumente von Texten (Status, Schritte, i18n.text: Schlüssel und Werte zusammen 1 MiB): das Programm zählt die Kopie aus dem Speicher des Plug-ins, nativ nicht nachzubilden
+- Postfach des Programms: Größe der Warteschlange, Byte-Grenzen und Fristen der Aufrufe
+- Ausfälle: Absturz, Frist, Speichergrenze und Neustart des Plug-ins
+- Mehrere Dokumente (Tabs): es gibt ein Dokument; Öffnen, Wechseln und Schließen per TestHost::document_event
+- Wiederherstellen (Redo) und Abschnitte anderer Plug-ins (max-sections-total-bytes)
+- Daten- und freigegebener Ordner: Verweise und Junctions, Groß- und Kleinschreibung der Dateisysteme, Zwischendateien auf der Platte (Anhänge hält der Test-Host im Speicher)
+- Jobs: laufen nacheinander und synchron nach dem Aufruf, der sie startete, nie gleichzeitig mit dem Plug-in; bei offenem langem Schritt läuft der Job, nur on-job wartet bis zum Ende des Schritts (wie im Programm); die Job-Instanz ist frisch (ohne init), teilt aber die statischen Variablen des Prozesses; Abbruch des Nutzers über TestHost::cancel_job_after; crashed (Absturz, Speicher, harte Frist) kommt nur bei einem zu großen Ergebnis
+- Modell: Skizzen, Profile, Körper, Hüllen, Abstände und Überschneidungen setzt der Test (add_sketch, add_profile, add_body, set_hull, set_distance, set_interference); ohne gesetzten Wert sind distance und interference unsupported; on-model nur über TestHost::model_changed; model.profile findet nur die gleiche Kennung (kein Wiederfinden); Grenzen der Ausgabe (Punkte, Bytes) und Abbruch an der Frist
+- Körper: was nur der Kern weiß (Selbstschnitt und Lage der Schleifen im Profil, Gültigkeit des gebauten Körpers, Ausdehnung gedrehter Körper, STEP lesen und dessen Ausdehnung) prüft der Test-Host nicht; geprüft werden wie im Programm Segmente, Lücken und geschlossene Kontur, Wertebereich, Toleranz von Tiefe und Achse, Netz und die Ecken extrudierter Körper. Nicht nachgebildet sind außerdem die Summengrenze der STEP-Texte, in-use (Features des Nutzers auf dem Körper), die Hülle eines eingefügten Körpers (Nullhülle ohne Volumen) und die Bauanleitung von Körpern aus TestHost::add_body
+- Zeichenfläche: Punkte, Fangpunkte und Textbytes je Arbeitsbereich; Darstellung, Fangen, Treffer, Ziehen, Raster, Hover und Einpassen; Tooltips im Zwischenspeicher; Hinweis auf langsame Ereignisse
+- Einfügen über max-clipboard: das Programm schickt nichts an das Plug-in, TestHost::paste gibt dem Test einen Fehler zurück
 
 ## Ältere Plug-ins
 

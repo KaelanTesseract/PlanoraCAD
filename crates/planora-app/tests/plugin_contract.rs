@@ -15,23 +15,128 @@ fn read(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
-/// Alle `.rs`-Dateien eines Ordners (nicht rekursiv), die `keep` annimmt, sortiert.
+/// Alle `.rs`-Dateien eines Ordners und seiner Unterordner, deren Dateiname `keep` annimmt,
+/// sortiert.
 fn files(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .map(|e| e.expect("Eintrag").path())
-        .filter(|p| {
-            p.extension().is_some_and(|x| x == "rs")
-                && p.file_name().and_then(|n| n.to_str()).is_some_and(&keep)
-        })
-        .collect();
+    fn walk(dir: &Path, keep: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let p = e.expect("Eintrag").path();
+            if p.is_dir() {
+                walk(&p, keep, out);
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(keep)
+            {
+                out.push(p);
+            }
+        }
+    }
+    let mut v = Vec::new();
+    walk(dir, &keep, &mut v);
     v.sort();
     v
 }
 
-/// Der Teil einer Quelldatei vor dem ersten `#[cfg(test)]` (die Testmodule stehen am Ende).
-fn production(src: &str) -> &str {
-    src.find("#[cfg(test)]").map_or(src, |i| &src[..i])
+/// Länge des Literals am Anfang von `s` (Zeichenkette, rohe Zeichenkette, Zeichen) oder des
+/// Zeilenkommentars; `None`, wenn dort keins beginnt.
+fn literal_len(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    if s.starts_with("//") {
+        return Some(s.find('\n').unwrap_or(s.len()));
+    }
+    if b.first() == Some(&b'"') {
+        let mut i = 1;
+        while i < b.len() {
+            match b[i] {
+                b'\\' => i += 2,
+                b'"' => return Some(i + 1),
+                _ => i += 1,
+            }
+        }
+        return Some(b.len());
+    }
+    if b.first() == Some(&b'r') {
+        let hashes = b[1..].iter().take_while(|c| **c == b'#').count();
+        if b.get(1 + hashes) == Some(&b'"') {
+            let end = format!("\"{}", "#".repeat(hashes));
+            let start = 2 + hashes;
+            return Some(
+                s[start..]
+                    .find(&end)
+                    .map_or(s.len(), |i| start + i + end.len()),
+            );
+        }
+    }
+    if b.first() == Some(&b'\'') {
+        // Ein Zeichen ('x', '\n', '\''), keine Lebensdauer ('a).
+        let rest = &s[1..];
+        let c = rest.chars().next()?;
+        let n = if c == '\\' {
+            rest[1..].find('\'').map(|i| i + 2)?
+        } else {
+            c.len_utf8()
+        };
+        if rest[n..].starts_with('\'') {
+            return Some(n + 2);
+        }
+    }
+    None
+}
+
+/// Das Ende des Elements, das bei `start` beginnt: hinter der schließenden Klammer seines
+/// Blocks oder hinter dem `;`, wenn es keinen Block hat.
+fn item_end(src: &str, start: usize) -> usize {
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < src.len() {
+        let rest = &src[i..];
+        if let Some(n) = literal_len(rest) {
+            i += n;
+            continue;
+        }
+        let c = rest.chars().next().expect("Zeichen");
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            ';' if depth == 0 => return i + 1,
+            _ => {}
+        }
+        i += c.len_utf8();
+    }
+    src.len()
+}
+
+/// Eine Quelldatei ohne alle Elemente unter `#[cfg(test)]` (Testmodule, Testfunktionen, Importe
+/// nur für Tests), gleich wo sie stehen. Die Zeilen bleiben gleich gezählt (die Meldungen nennen
+/// Zeilennummern).
+fn production(src: &str) -> String {
+    const MARK: &str = "#[cfg(test)]";
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find(MARK) {
+        out.push_str(&rest[..i]);
+        let end = item_end(rest, i + MARK.len());
+        out.extend(rest[i..end].chars().filter(|c| *c == '\n'));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn production_nimmt_jeden_testblock_heraus() {
+    let src = "a\n#[cfg(test)]\nmod t { fn f() { let s = \"}\"; let c = '}'; } }\nb\n\
+               #[cfg(test)]\nuse x::y;\nc\n#[cfg(test)]\nfn g<'a>(x: &'a str) { r#\"{\"#; }\nd\n";
+    let p = production(src);
+    assert_eq!(
+        p.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>(),
+        ["a", "b", "c", "d"]
+    );
+    assert_eq!(p.lines().count(), src.lines().count());
 }
 
 fn kebab(name: &str) -> String {
@@ -85,7 +190,8 @@ fn limits_sind_eindeutig_und_kebab() {
     names.dedup();
     assert_eq!(names.len(), n, "doppelter Name in LIMITS");
     for (name, value) in LIMITS {
-        assert!(name.starts_with("max-"), "{name}");
+        // Grenzen heißen `max-…`; dazu die Vorgabe `data-mb` des Manifests.
+        assert!(name.starts_with("max-") || *name == "data-mb", "{name}");
         assert!(
             name.chars().all(|c| c.is_ascii_lowercase() || c == '-'),
             "{name}"

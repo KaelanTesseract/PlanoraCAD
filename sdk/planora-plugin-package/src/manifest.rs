@@ -114,7 +114,7 @@ const DEFAULT_MEMORY_MB: u32 = 512;
 const MAX_MEMORY_MB: u32 = 4096;
 /// Platz im eigenen Datenordner, wenn das Manifest nichts angibt (in MiB, Daten und
 /// Zwischenspeicher zusammen).
-const DEFAULT_DATA_MB: u32 = 1024;
+pub const DEFAULT_DATA_MB: u32 = 1024;
 /// Größter erlaubter Platz im eigenen Datenordner (in MiB).
 const MAX_DATA_MB: u32 = 16384;
 /// Längste Kennung.

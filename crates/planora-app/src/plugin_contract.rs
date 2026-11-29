@@ -29,7 +29,8 @@ pub const CODES: &[&str] = &[
 ];
 
 /// Alle Grenzen des Plug-in-Vertrags: Name in kebab-case der Konstante (`MAX_BODY_PARAMS` wird
-/// `max-body-params`) und Wert (Bytes, Zeichen oder Anzahl, je nach Grenze).
+/// `max-body-params`) und Wert (Bytes, Zeichen oder Anzahl, je nach Grenze). Dazu die Vorgabe
+/// `data-mb` des Manifests, die der Test-Host ebenso nachbildet.
 pub const LIMITS: &[(&str, u64)] = &[
     // Host: Zeichenfläche
     ("max-layers", planora_plugin_host::canvas::MAX_LAYERS as u64),
@@ -78,7 +79,48 @@ pub const LIMITS: &[(&str, u64)] = &[
         "max-preview-height",
         planora_plugin_host::MAX_PREVIEW_HEIGHT as u64,
     ),
+    // Host: Texte, Anmeldung, Netz, Griffe
+    ("max-text", planora_plugin_host::MAX_TEXT as u64),
+    ("max-commands", planora_plugin_host::MAX_COMMANDS as u64),
+    (
+        "max-command-string",
+        planora_plugin_host::MAX_COMMAND_STRING as u64,
+    ),
+    ("max-places", planora_plugin_host::MAX_PLACES as u64),
+    ("max-workspaces", planora_plugin_host::MAX_WORKSPACES as u64),
+    (
+        "max-toolbar-groups",
+        planora_plugin_host::MAX_TOOLBAR_GROUPS as u64,
+    ),
+    (
+        "max-group-buttons",
+        planora_plugin_host::MAX_GROUP_BUTTONS as u64,
+    ),
+    ("max-net", planora_plugin_host::MAX_NET as u64),
+    (
+        "max-file-handles",
+        planora_plugin_host::MAX_FILE_HANDLES as u64,
+    ),
+    (
+        "max-folder-entries",
+        planora_plugin_host::MAX_FOLDER_ENTRIES as u64,
+    ),
     // Host: Dialoge, Adressen, Dienste
+    ("max-fields", planora_plugin_host::MAX_FIELDS as u64),
+    (
+        "max-dialog-string",
+        planora_plugin_host::MAX_DIALOG_STRING as u64,
+    ),
+    ("max-table-rows", planora_plugin_host::MAX_TABLE_ROWS as u64),
+    (
+        "max-table-columns",
+        planora_plugin_host::MAX_TABLE_COLUMNS as u64,
+    ),
+    ("max-options", planora_plugin_host::MAX_OPTIONS as u64),
+    (
+        "max-file-filters",
+        planora_plugin_host::MAX_FILE_FILTERS as u64,
+    ),
     (
         "max-dialog-bytes",
         planora_plugin_host::MAX_DIALOG_BYTES as u64,
@@ -143,5 +185,10 @@ pub const LIMITS: &[(&str, u64)] = &[
     (
         "max-entries",
         planora_plugin_host::package::MAX_ENTRIES as u64,
+    ),
+    // Manifest: eine Vorgabe, keine Grenze (Platz im eigenen Datenordner ohne `data-mb`, MiB)
+    (
+        "data-mb",
+        planora_plugin_host::manifest::DEFAULT_DATA_MB as u64,
     ),
 ];

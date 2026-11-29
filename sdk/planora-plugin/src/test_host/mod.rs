@@ -32,6 +32,7 @@ mod flaeche;
 mod jobs;
 mod koerper;
 mod modell;
+mod pruefen;
 mod texte;
 mod treiber;
 mod ui;
@@ -58,39 +59,34 @@ pub use crate::types::Status as StatusMessage;
 
 /// Was der Test-Host nicht wie das Programm nachbildet (die Doku nennt die Liste).
 pub const NOT_EMULATED: &[&str] = &[
-    "Manifest (plugin.toml): wird nicht gelesen; Rechte, net-hosts und Befehlsplätze prüft der Test-Host nicht, data-mb setzt der Test (TestHost::with_data_mb, Vorgabe 1024)",
-    "Netz: keine Verbindung; Antworten gibt der Test (TestHost::answer_net); geprüft werden nur Länge und https, nicht net-hosts, Port, Zugangsdaten und höchstens 4 gleichzeitige Anfragen",
+    "Manifest (plugin.toml): wird nicht gelesen; Rechte, net-hosts und die Namen der Befehlsplätze prüft der Test-Host nicht, data-mb setzt der Test (TestHost::with_data_mb, Vorgabe data-mb aus planora_plugin::limits)",
+    "Netz: keine Verbindung; Antworten gibt der Test (TestHost::answer_net) und sie kommen nach dem Aufruf, der fragte; geprüft werden Länge, https und höchstens max-net gleichzeitige Anfragen, nicht net-hosts, Port und Zugangsdaten",
     "Fluent: Nachrichten, Terme, Textwerte, Variablen und Auswahl; Pluralregeln nur wie im Deutschen und Englischen (one bei genau 1), keine Funktionen (NUMBER, DATETIME)",
-    "Dialoge: geprüft wird nur die Gesamtgröße (max-dialog-bytes); die Grenzen je Feld, Auswahl, Tabelle und Datei-Dialog folgen mit dem Gleichheitstest (Task 6)",
+    "Dialoge: max-dialog-bytes zählt der Test-Host über die Längen der Texte, Zellen und Vorschaubytes, das Programm über die Kopie in seinen Speicher (mit Verwaltungsbytes je Eintrag); die übrigen Grenzen je Feld, Auswahl, Tabelle, Vorschau und Datei-Dialog prüft er wie das Programm",
     "Zahlenfelder: Formeln und Einheiten werden nicht ausgewertet",
-    "Kürzen langer Meldungen, Protokolleinträge und Statustexte (4 KiB)",
+    "Kürzen auf max-text: Meldungen und Protokolleinträge ja, Fehlertexte des Plug-ins und übersetzte Status- und Knopftexte nicht (der Test-Host übersetzt die Statuszeile nicht)",
+    "Byte-Budget der Argumente von Texten (Status, Schritte, i18n.text: Schlüssel und Werte zusammen 1 MiB): das Programm zählt die Kopie aus dem Speicher des Plug-ins, nativ nicht nachzubilden",
     "Postfach des Programms: Größe der Warteschlange, Byte-Grenzen und Fristen der Aufrufe",
     "Ausfälle: Absturz, Frist, Speichergrenze und Neustart des Plug-ins",
     "Mehrere Dokumente (Tabs): es gibt ein Dokument; Öffnen, Wechseln und Schließen per TestHost::document_event",
     "Wiederherstellen (Redo) und Abschnitte anderer Plug-ins (max-sections-total-bytes)",
     "Daten- und freigegebener Ordner: Verweise und Junctions, Groß- und Kleinschreibung der Dateisysteme, Zwischendateien auf der Platte (Anhänge hält der Test-Host im Speicher)",
-    "Jobs: laufen nacheinander und synchron nach dem Aufruf, der sie startete, nie gleichzeitig mit dem Plug-in; die Job-Instanz ist frisch (ohne init), teilt aber die statischen Variablen des Prozesses; Abbruch des Nutzers über TestHost::cancel_job_after; crashed (Absturz, Speicher, harte Frist) kommt nur bei einem zu großen Ergebnis",
+    "Jobs: laufen nacheinander und synchron nach dem Aufruf, der sie startete, nie gleichzeitig mit dem Plug-in; bei offenem langem Schritt läuft der Job, nur on-job wartet bis zum Ende des Schritts (wie im Programm); die Job-Instanz ist frisch (ohne init), teilt aber die statischen Variablen des Prozesses; Abbruch des Nutzers über TestHost::cancel_job_after; crashed (Absturz, Speicher, harte Frist) kommt nur bei einem zu großen Ergebnis",
     "Modell: Skizzen, Profile, Körper, Hüllen, Abstände und Überschneidungen setzt der Test (add_sketch, add_profile, add_body, set_hull, set_distance, set_interference); ohne gesetzten Wert sind distance und interference unsupported; on-model nur über TestHost::model_changed; model.profile findet nur die gleiche Kennung (kein Wiederfinden); Grenzen der Ausgabe (Punkte, Bytes) und Abbruch an der Frist",
     "Körper: was nur der Kern weiß (Selbstschnitt und Lage der Schleifen im Profil, Gültigkeit des gebauten Körpers, Ausdehnung gedrehter Körper, STEP lesen und dessen Ausdehnung) prüft der Test-Host nicht; geprüft werden wie im Programm Segmente, Lücken und geschlossene Kontur, Wertebereich, Toleranz von Tiefe und Achse, Netz und die Ecken extrudierter Körper. Nicht nachgebildet sind außerdem die Summengrenze der STEP-Texte, in-use (Features des Nutzers auf dem Körper), die Hülle eines eingefügten Körpers (Nullhülle ohne Volumen) und die Bauanleitung von Körpern aus TestHost::add_body",
     "Zeichenfläche: Punkte, Fangpunkte und Textbytes je Arbeitsbereich; Darstellung, Fangen, Treffer, Ziehen, Raster, Hover und Einpassen; Tooltips im Zwischenspeicher; Hinweis auf langsame Ereignisse",
-    "Grenzen, die planora_plugin::limits erst mit Task 6 kennt: der Test-Host nutzt eigene Werte für Texte von Befehlen, Schritten, Ebenen, Arbeitsbereichen, Statustexten und Jobarten (256 Bytes) und Einträge einer Ordnerliste (10 000); übrige wie MAX_TEXT, MAX_FIELDS, MAX_OPTIONS, MAX_TABLE_*, MAX_FILE_FILTERS, MAX_NET und das Byte-Budget der Argumente von Texten (I18N_BYTES) prüft er nicht",
+    "Einfügen über max-clipboard: das Programm schickt nichts an das Plug-in, TestHost::paste gibt dem Test einen Fehler zurück",
 ];
 
 /// Höchstens so viele Ergebnisse (`on-result`) stellt der Test-Host nacheinander zu; mehr deutet
 /// auf ein Plug-in, das in `on-result` endlos neu fragt.
 const MAX_ZUSTELLUNGEN: usize = 10_000;
 
-/// Platz im eigenen Datenordner, wenn der Test nichts setzt: die Vorgabe von `data-mb` im
-/// Manifest (MB).
-const DATA_MB_VORGABE: u32 = 1024;
-
-/// Höchstens so viele Bytes hat ein Text eines Befehls (Schlüssel eines Schritts, Art eines Jobs,
-/// Ebenen, Untermenüs) im Programm. Eigener Wert, bis `limits` ihn kennt (Task 6, Ruling 20).
-pub(crate) const MAX_COMMAND_STRING: usize = 256;
-
-/// Höchstens so viele Einträge liefert eine Ordnerliste (`data.list`, `folder.list`) im
-/// Programm. Eigener Wert, bis `limits` ihn kennt (Task 6, Ruling 20).
-pub(crate) const MAX_FOLDER_ENTRIES: usize = 10_000;
+/// Höchstens so viele Bytes hat ein Text eines Befehls (Kennung, Schlüssel eines Schritts, Art
+/// eines Jobs, Ebenen, Untermenüs, Arbeitsbereiche) im Programm (`max-command-string`).
+pub(crate) fn max_befehlstext() -> usize {
+    grenze_usize("max-command-string")
+}
 
 /// Die Kennung des Plug-ins, wenn der Test keine setzt (Besitzer seiner Körper).
 const PLUGIN_ID_VORGABE: &str = "test.plugin";
@@ -107,6 +103,21 @@ pub(crate) fn grenze(name: &str) -> u64 {
 /// Eine Grenze aus [`crate::limits::LIMITS`] als `usize`.
 pub(crate) fn grenze_usize(name: &str) -> usize {
     usize::try_from(grenze(name)).unwrap_or(usize::MAX)
+}
+
+/// Kürzt `text` auf höchstens `max` Bytes mit „…“ am Ende (wie das Programm).
+pub(crate) fn kuerzen(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let punkte = '\u{2026}';
+    let mut ende = max.saturating_sub(punkte.len_utf8());
+    while !text.is_char_boundary(ende) {
+        ende -= 1;
+    }
+    let mut out = text[..ende].to_string();
+    out.push(punkte);
+    out
 }
 
 /// Eine feste Fehlerkennung aus [`crate::limits::CODES`].
@@ -241,8 +252,9 @@ pub(crate) struct Zustand {
     pub(crate) cache: PathBuf,
     pub(crate) folder: PathBuf,
     pub(crate) data_grenze: u64,
-    /// Offene Anhänge (`append` bis `finish`) je Ziel (`data/…`, `cache/…`, `folder/…`, Griff).
-    pub(crate) anhaenge: BTreeMap<String, Vec<u8>>,
+    /// Offene Anhänge (`append` bis `finish`) je Ziel (`data/…`, `cache/…`, `folder/…`, Griff),
+    /// mit ihrem Besitzer (Hauptinstanz oder Job) wie im Programm.
+    pub(crate) anhaenge: BTreeMap<String, daten::Anhang>,
     // Dokument
     pub(crate) dokument: Option<Dokument>,
     pub(crate) naechstes_dokument: u64,
@@ -269,6 +281,9 @@ pub(crate) struct Zustand {
     pub(crate) job_lauf: Option<jobs::JobLauf>,
     /// Der Job, dessen Aufruf eben endete.
     pub(crate) job_ende: Option<jobs::JobLauf>,
+    /// Gelaufene Jobs, deren `on-job` noch aussteht (es wartet, solange ein langer Schritt
+    /// offen ist).
+    pub(crate) jobs_fertig: VecDeque<jobs::FertigerJob>,
     pub(crate) job_fortschritt: Vec<Option<f32>>,
 }
 
@@ -322,6 +337,14 @@ impl Zustand {
         Ok(())
     }
 
+    /// Ein zu langer Text eines Befehls in einem Aufruf ohne Ergebnis: eine Warnung im Protokoll
+    /// (wie im Programm).
+    fn befehlstext_zu_lang(&mut self) {
+        let max = max_befehlstext().to_string();
+        let text = texte::t("befehlstext-lang", &[("max", &max)]);
+        self.protokoll.push((Level::Warning, text));
+    }
+
     /// Eine neue Kennung für eine Anfrage.
     pub(crate) fn anfrage(&mut self) -> RequestId {
         self.naechste_anfrage += 1;
@@ -336,13 +359,11 @@ impl Zustand {
     }
 
     /// Ende eines Aufrufs: Ein kurzer Schritt ohne `commit` wird verworfen, ein langer bleibt
-    /// offen (wie im Programm). Endet ein Job, verfallen seine offenen Anhänge.
+    /// offen (wie im Programm). Endet ein Job, verfallen seine offenen Anhänge (nur seine).
     fn aufruf_ende(&mut self) {
         self.aufruf = None;
         if let Some(lauf) = self.job_lauf.take() {
-            for ziel in &lauf.anhaenge {
-                self.anhaenge.remove(ziel);
-            }
+            self.anhaenge.retain(|_, a| a.besitzer != Some(lauf.id));
             self.job_ende = Some(lauf);
             return;
         }
@@ -626,7 +647,7 @@ impl TestHost {
             cache: wurzel.join("cache"),
             folder: wurzel.join("folder"),
             wurzel,
-            data_grenze: u64::from(DATA_MB_VORGABE) << 20,
+            data_grenze: grenze("data-mb") << 20,
             anhaenge: BTreeMap::new(),
             dokument: Some(Dokument::neu(1)),
             naechstes_dokument: 2,
@@ -643,6 +664,7 @@ impl TestHost {
             abbruch_nach: None,
             job_lauf: None,
             job_ende: None,
+            jobs_fertig: VecDeque::new(),
             job_fortschritt: Vec::new(),
         };
         TestHost {
@@ -709,6 +731,8 @@ impl TestHost {
             return;
         }
         for _ in 0..MAX_ZUSTELLUNGEN {
+            // Antworten auf Netzanfragen kommen erst nach dem Aufruf, der sie stellte.
+            self.z_mut().netz_beantworten();
             if let Some((id, result)) = self.z_mut().zustellungen.pop_front() {
                 self.aufruf(SCHREIBEN, |p| p.on_result(id, result));
                 continue;
@@ -751,6 +775,8 @@ impl TestHost {
         self.z_mut().dienste = false;
         let r = self.aufruf(SCHREIBEN, |p| p.init(info));
         self.z_mut().dienste = true;
+        // Die Anmeldung prüft das Programm nach `init`; eine ungültige lädt das Plug-in nicht.
+        let r = r.and_then(|reg| pruefen::anmeldung(&reg).map(|()| reg));
         match &r {
             Ok(reg) => {
                 self.gestartet = true;
@@ -807,7 +833,7 @@ impl TestHost {
                 }
                 Wartend::Netz(id, url) if r == Right::Net => {
                     if erlaubt {
-                        z.netz_offen.push((id, url));
+                        z.netz_senden(id, url);
                     } else {
                         z.zustellungen.push_back((id, RequestResult::Denied));
                     }
@@ -902,7 +928,7 @@ impl TestHost {
         let gesamt: usize = neu.iter().map(|(k, v)| k.len() + v.len()).sum();
         if neu.len() > grenze_usize("max-settings")
             || gesamt > grenze_usize("max-settings-total")
-            || key.len() > MAX_COMMAND_STRING
+            || key.len() > max_befehlstext()
         {
             let (count, total) = (
                 grenze_usize("max-settings").to_string(),
@@ -1013,13 +1039,16 @@ fn dezimal(sprache: &str) -> &'static str {
 
 impl calls::Calls for Zustand {
     fn log_write(&mut self, level: Level, text: &str) {
-        self.protokoll.push((level, text.to_string()));
+        // Wie im Programm auf `max-text` Bytes gekürzt.
+        let text = kuerzen(text, grenze_usize("max-text"));
+        self.protokoll.push((level, text));
     }
     fn i18n_text(&mut self, key: &str, args: &[(String, String)]) -> String {
         self.texte.text(&self.sprache, key, args)
     }
     fn ui_message(&mut self, level: Level, text: &str) {
-        self.meldungen.push((level, text.to_string()));
+        let text = kuerzen(text, grenze_usize("max-text"));
+        self.meldungen.push((level, text));
     }
     fn ui_open_dialog(&mut self, d: &Dialog) -> Result<()> {
         self.dialog_oeffnen(d)
@@ -1036,13 +1065,29 @@ impl calls::Calls for Zustand {
         self.datei_waehlen(mode, filters, suggested)
     }
     fn ui_status(&mut self, s: &Status) {
+        // Wie im Programm: Schlüssel und Knopf höchstens `max-command-string` Bytes, sonst kommt
+        // die Meldung nicht an und das Protokoll nennt den Grund.
+        let max = max_befehlstext();
+        let lang = s.text_key.len() > max
+            || s.button
+                .as_ref()
+                .is_some_and(|b| b.label_key.len() > max || b.command.len() > max);
+        if lang {
+            self.befehlstext_zu_lang();
+            return;
+        }
         self.status = Some(s.clone());
     }
-    fn ui_progress(&mut self, key: &str, _label_key: &str, fraction: Option<f32>) {
+    fn ui_progress(&mut self, key: &str, label_key: &str, fraction: Option<f32>) {
+        if key.len() > max_befehlstext() || label_key.len() > max_befehlstext() {
+            self.befehlstext_zu_lang();
+            return;
+        }
         let anteil = fraction.filter(|f| !f.is_nan()).map(|f| f.clamp(0.0, 1.0));
         self.fortschritt.insert(key.to_string(), anteil);
     }
     fn ui_progress_done(&mut self, key: &str) {
+        // Ein längerer Schlüssel gehört zu keinem Balken.
         self.fortschritt.remove(key);
     }
     fn rights_request(&mut self, r: Right) -> RequestId {
@@ -1097,7 +1142,7 @@ impl calls::Calls for Zustand {
         self.datei_abschliessen(h)
     }
     fn files_abort(&mut self, h: u64) {
-        self.anhaenge.remove(&daten::griff_ziel(h));
+        self.anhang_verwerfen(&daten::griff_ziel(h));
     }
     fn folder_list(&mut self, rel: &str) -> Result<Vec<String>> {
         self.ordner_liste(rel)

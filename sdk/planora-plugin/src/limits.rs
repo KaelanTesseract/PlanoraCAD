@@ -23,7 +23,8 @@ pub const CODES: &[&str] = &[
     "document-changed",
 ];
 
-/// Alle Grenzen: Name in kebab-case und Wert (Bytes, Zeichen oder Anzahl, je nach Grenze).
+/// Alle Grenzen: Name in kebab-case und Wert (Bytes, Zeichen oder Anzahl, je nach Grenze); dazu
+/// die Vorgabe `data-mb` des Manifests.
 pub const LIMITS: &[(&str, u64)] = &[
     // Zeichenfläche
     ("max-layers", 64),
@@ -45,7 +46,24 @@ pub const LIMITS: &[(&str, u64)] = &[
     ("max-clipboard", 1 << 20),
     ("max-preview-elements", 100_000),
     ("max-preview-height", 600),
+    // Texte, Anmeldung, Netz, Griffe
+    ("max-text", 4 << 10),
+    ("max-commands", 100),
+    ("max-command-string", 256),
+    ("max-places", 8),
+    ("max-workspaces", 8),
+    ("max-toolbar-groups", 16),
+    ("max-group-buttons", 32),
+    ("max-net", 4),
+    ("max-file-handles", 1024),
+    ("max-folder-entries", 10_000),
     // Dialoge, Adressen, Dienste
+    ("max-fields", 200),
+    ("max-dialog-string", 1 << 10),
+    ("max-table-rows", 10_000),
+    ("max-table-columns", 32),
+    ("max-options", 200),
+    ("max-file-filters", 16),
     ("max-dialog-bytes", 16 << 20),
     ("max-url-len", 8 << 10),
     ("max-profile-key-bytes", 1_000_000),
@@ -69,6 +87,8 @@ pub const LIMITS: &[(&str, u64)] = &[
     ("max-package", 64 << 20),
     ("max-wasm", 32 << 20),
     ("max-entries", 1000),
+    // Manifest: eine Vorgabe, keine Grenze (Platz im eigenen Datenordner ohne `data-mb`, MiB)
+    ("data-mb", 1024),
 ];
 
 #[cfg(test)]

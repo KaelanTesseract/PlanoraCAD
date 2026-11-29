@@ -72,17 +72,17 @@ const MAX_QUEUE: usize = 1024;
 /// gleichzeitige Anfragen und die Größengrenze des Programms begrenzt, die übrigen sind klein.
 const MAX_MAILBOX_BYTES: usize = 8 << 20;
 /// Höchstens so viele Netzanfragen eines Plug-ins laufen gleichzeitig.
-const MAX_NET: usize = 4;
+pub const MAX_NET: usize = 4;
 /// Längster Text einer Meldung oder eines Protokolleintrags (Bytes); länger wird gekürzt.
-pub(crate) const MAX_TEXT: usize = 4 << 10;
+pub const MAX_TEXT: usize = 4 << 10;
 /// Höchstzahl der Felder eines Dialogs.
-pub(crate) const MAX_FIELDS: usize = 200;
+pub const MAX_FIELDS: usize = 200;
 /// Längste Zeichenkette in einem Dialog (Kennungen, Schlüssel, Textwerte; Bytes).
-pub(crate) const MAX_DIALOG_STRING: usize = 1 << 10;
+pub const MAX_DIALOG_STRING: usize = 1 << 10;
 /// Höchstzahl der Befehle, die ein Plug-in in `init` anmeldet.
-pub(crate) const MAX_COMMANDS: usize = 100;
+pub const MAX_COMMANDS: usize = 100;
 /// Längste Zeichenkette eines Befehls (Kennung, Schlüssel, Symbol, Kürzel; Bytes).
-pub(crate) const MAX_COMMAND_STRING: usize = 256;
+pub const MAX_COMMAND_STRING: usize = 256;
 /// Größte Länge von `params` eines Plug-in-Körpers (1 MiB; das Programm liest sie nie).
 pub const MAX_BODY_PARAMS: usize = 1 << 20;
 /// Byte-Budget eines offenen Schritts für Körperdaten (256 MiB; wie
@@ -122,29 +122,29 @@ pub const MAX_TOOLTIP: usize = 1 << 10;
 /// Kopieren abgewiesen.
 pub const MAX_CLIPBOARD: usize = 1 << 20;
 /// Höchstzahl der Plätze eines Befehls (Vertrag 0.4, `command.places`).
-pub(crate) const MAX_PLACES: usize = 8;
+pub const MAX_PLACES: usize = 8;
 /// Höchstzahl der Arbeitsbereiche eines Plug-ins (Vertrag 0.3; geprüft in `check_registration`).
-pub(crate) const MAX_WORKSPACES: usize = 8;
+pub const MAX_WORKSPACES: usize = 8;
 /// Höchstzahl der Gruppen in der Werkzeugleiste eines Arbeitsbereichs.
-pub(crate) const MAX_TOOLBAR_GROUPS: usize = 16;
+pub const MAX_TOOLBAR_GROUPS: usize = 16;
 /// Höchstzahl der Knöpfe einer Gruppe (sichtbar plus unter „mehr“).
-pub(crate) const MAX_GROUP_BUTTONS: usize = 32;
+pub const MAX_GROUP_BUTTONS: usize = 32;
 /// Höchstzahl der Zeilen einer Tabelle im Dialog.
-pub(crate) const MAX_TABLE_ROWS: usize = 10_000;
+pub const MAX_TABLE_ROWS: usize = 10_000;
 /// Höchstzahl Zeichenelemente in einer Dialog-Vorschau.
 pub const MAX_PREVIEW_ELEMENTS: usize = 100_000;
 /// Größte Höhe einer Dialog-Vorschau in Bildschirmpunkten.
 pub const MAX_PREVIEW_HEIGHT: u32 = 600;
 /// Höchstzahl der Spalten einer Tabelle im Dialog.
-pub(crate) const MAX_TABLE_COLUMNS: usize = 32;
+pub const MAX_TABLE_COLUMNS: usize = 32;
 /// Höchstzahl der Einträge einer Auswahl oder Knopfreihe im Dialog.
-pub(crate) const MAX_OPTIONS: usize = 200;
+pub const MAX_OPTIONS: usize = 200;
 /// Höchstzahl der Filter im Datei-Dialog und der Endungen je Filter.
-pub(crate) const MAX_FILE_FILTERS: usize = 16;
+pub const MAX_FILE_FILTERS: usize = 16;
 /// Höchstzahl der Einträge, die `folder.list` zurückgibt.
-const MAX_FOLDER_ENTRIES: usize = 10_000;
+pub const MAX_FOLDER_ENTRIES: usize = 10_000;
 /// So viele Griffe aus dem Datei-Dialog merkt sich eine Instanz höchstens (die ältesten fallen).
-const MAX_FILE_HANDLES: usize = 1024;
+pub const MAX_FILE_HANDLES: usize = 1024;
 /// Zeit je Plug-in und [`PluginHost::poll`] für alle Zustellungen (`on-result`) zusammen.
 const POLL_BUDGET: std::time::Duration = std::time::Duration::from_millis(200);
 /// Höchstens so viele Zustellungen je Plug-in und `poll`.

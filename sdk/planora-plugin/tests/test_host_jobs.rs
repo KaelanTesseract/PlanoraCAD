@@ -321,6 +321,8 @@ fn abgebrochen_vor_dem_lauf() {
 fn job_wartet_auf_den_langen_schritt() {
     let mut host = gestartet();
     host.run_command("lang", ctx()).unwrap();
+    // Der Job lief schon (wie im Programm); nur `on-job` wartet auf das Ende des Schritts.
+    assert_eq!(protokoll(&host), vec!["run-job echo".to_string()]);
     assert!(p(&host).outcomes.is_empty());
     host.run_command("commit", ctx()).unwrap();
     assert_eq!(p(&host).outcomes, vec![(1, "done [4]".to_string())]);
