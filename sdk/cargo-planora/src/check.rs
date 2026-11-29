@@ -2,7 +2,7 @@
 //! Sprachdateien, Symbole, Paketgrenzen, Schnittstellenversion und die Komponente selbst gegen den
 //! Vertrag (`planora_plugin::WIT`).
 
-use crate::build::build;
+use crate::build::{Gebaut, build};
 use crate::fehler::Fehler;
 use planora_plugin_package::license_list::{LICENSES_NAME, LicenseList};
 use planora_plugin_package::licenses::license_ok;
@@ -49,6 +49,15 @@ impl Befund {
         self
     }
 
+    /// Ein Fehler (etwa beim Lesen) als Befund.
+    fn aus(e: Fehler) -> Befund {
+        Befund {
+            code: e.code,
+            args: e.args,
+            fehler: true,
+        }
+    }
+
     /// Ein Fehler der Paket-Crate (Manifest, Lizenzliste) mit Kennung und Werten.
     fn von(e: &dyn Coded) -> Befund {
         Befund {
@@ -80,8 +89,14 @@ pub const HOST_FEATURES: WasmFeatures = WasmFeatures::WASM3
 /// Baut das Plug-in (Debug) und prüft den Entwicklerordner. Fehler beim Bauen selbst kommen als
 /// `Err`; die Befunde der Prüfung als Liste (Rückgabewert des Befehls 1, wenn ein Fehler dabei ist).
 pub fn check(manifest: Option<&Path>) -> Result<Vec<Befund>, Fehler> {
+    check_gebaut(manifest).map(|(_, befunde)| befunde)
+}
+
+/// Wie [`check`], gibt aber auch das gebaute Plug-in (Kennung, Version, Ordner) zurück.
+pub fn check_gebaut(manifest: Option<&Path>) -> Result<(Gebaut, Vec<Befund>), Fehler> {
     let g = build(manifest, false)?;
-    Ok(check_dir(&g.dir))
+    let befunde = check_dir(&g.dir);
+    Ok((g, befunde))
 }
 
 /// Prüft einen gebauten Ordner `<target>/planora/<id>/` (`plugin.toml`, `plugin.wasm`,
@@ -109,12 +124,18 @@ pub fn check_dir(dir: &Path) -> Vec<Befund> {
         out.extend(check_component(&wasm));
     }
 
-    let sprachen = dateien(&dir.join("languages"), "ftl");
+    let sprachen = dateien(&dir.join("languages"), "ftl").unwrap_or_else(|e| {
+        out.push(Befund::aus(e));
+        BTreeMap::new()
+    });
     eintraege += sprachen.len();
     bytes += sprachen.values().map(|b| b.len() as u64).sum::<u64>();
     out.extend(sprachen_pruefen(&sprachen));
 
-    let symbole = dateien(&dir.join("icons"), "png");
+    let symbole = dateien(&dir.join("icons"), "png").unwrap_or_else(|e| {
+        out.push(Befund::aus(e));
+        BTreeMap::new()
+    });
     eintraege += symbole.len();
     bytes += symbole.values().map(|b| b.len() as u64).sum::<u64>();
     for (name, inhalt) in &symbole {
@@ -177,25 +198,26 @@ fn lesen(dir: &Path, name: &str, out: &mut Vec<Befund>) -> Option<Vec<u8>> {
     }
 }
 
-/// Die Dateien eines Ordners mit der Endung `endung` (flach): Dateiname → Inhalt. Ohne Ordner leer.
-fn dateien(dir: &Path, endung: &str) -> BTreeMap<String, Vec<u8>> {
+/// Die Dateien eines Ordners mit der Endung `endung` (flach): Dateiname → Inhalt. Ohne Ordner leer;
+/// jeder andere Lesefehler ist ein Fehler `io` (so melden `check` und `pack` dasselbe).
+pub(crate) fn dateien(dir: &Path, endung: &str) -> Result<BTreeMap<String, Vec<u8>>, Fehler> {
     let mut out = BTreeMap::new();
-    let Ok(eintraege) = std::fs::read_dir(dir) else {
-        return out;
+    let eintraege = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(Fehler::io(dir, &e)),
     };
-    for e in eintraege.filter_map(Result::ok) {
-        let p = e.path();
+    for e in eintraege {
+        let p = e.map_err(|e| Fehler::io(dir, &e))?.path();
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if p.is_file()
-            && p.extension().is_some_and(|x| x == endung)
-            && let Ok(inhalt) = std::fs::read(&p)
-        {
+        if p.is_file() && p.extension().is_some_and(|x| x == endung) {
+            let inhalt = std::fs::read(&p).map_err(|e| Fehler::io(&p, &e))?;
             out.insert(name.to_string(), inhalt);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Manifest, Pflichtfelder, Schnittstellenversion und Lizenz.

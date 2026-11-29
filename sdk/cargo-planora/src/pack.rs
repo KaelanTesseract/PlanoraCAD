@@ -1,31 +1,12 @@
 //! `cargo planora pack`: baut im Release und packt `<id>-<version>.pcplugin`.
 
 use crate::build::build;
-use crate::check::check_dir;
+use crate::check::{check_dir, dateien};
 use crate::fehler::Fehler;
 use planora_plugin_package::license_list::LICENSES_NAME;
 use planora_plugin_package::{PluginFiles, write_package};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-/// Liest die Dateien eines Ordners mit der Endung `endung` (flach): Dateiname → Inhalt.
-fn dateien(dir: &Path, endung: &str) -> Result<BTreeMap<String, Vec<u8>>, Fehler> {
-    let mut out = BTreeMap::new();
-    let Ok(eintraege) = std::fs::read_dir(dir) else {
-        return Ok(out);
-    };
-    for e in eintraege.filter_map(Result::ok) {
-        let p = e.path();
-        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if p.is_file() && p.extension().is_some_and(|x| x == endung) {
-            let inhalt = std::fs::read(&p).map_err(|e| Fehler::io(&p, &e))?;
-            out.insert(name.to_string(), inhalt);
-        }
-    }
-    Ok(out)
-}
 
 /// Baut das Plug-in mit `--release` und packt es nach `<out>/<id>-<version>.pcplugin` (ohne
 /// `out`: `<target>/planora/`). Die Lizenzen aller Rust-Bibliotheken samt Texten kommen als

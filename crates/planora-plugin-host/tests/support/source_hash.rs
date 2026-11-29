@@ -33,10 +33,27 @@ fn collect(
     Ok(())
 }
 
-/// Der Hash als kleingeschriebene Hexzeichen.
-pub fn source_hash(dir: &Path) -> io::Result<String> {
+/// Die SDK-Quellen, die zum Hash zählen (Pfade relativ zum Repo).
+const SDK_QUELLEN: [&str; 5] = [
+    "sdk/planora-plugin/Cargo.toml",
+    "sdk/planora-plugin/src",
+    "sdk/planora-plugin/wit",
+    "sdk/planora-plugin-draw/Cargo.toml",
+    "sdk/planora-plugin-draw/src",
+];
+
+/// Der Hash des Plug-ins `plugins/<name>/` im Repo `repo` als kleingeschriebene Hexzeichen.
+pub fn source_hash(repo: &Path, name: &str) -> io::Result<String> {
     let mut files = Vec::new();
-    collect(dir, "", &mut files)?;
+    collect(&repo.join("plugins").join(name), "", &mut files)?;
+    for rel in SDK_QUELLEN {
+        let pfad = repo.join(rel);
+        if pfad.is_dir() {
+            collect(&pfad, rel, &mut files)?;
+        } else {
+            files.push(((*rel).to_string(), pfad));
+        }
+    }
     files.sort();
     let mut h = Sha256::new();
     for (rel, path) in files {

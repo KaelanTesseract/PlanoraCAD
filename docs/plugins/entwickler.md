@@ -246,7 +246,7 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
    cargo build --release --target wasm32-wasip2
    ```
    Heraus kommt `target/wasm32-wasip2/release/mein_plugin.wasm`.
-9. **Paket packen.** Im Repo erledigt das `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu): Es baut die Beispiele in `plugins/` und packt sie mit `crates/planora-plugin-host/examples/pack.rs` nach `crates/planora-plugin-host/tests/data/`. Für ein eigenes Plug-in packst du `plugin.toml`, die gebaute `.wasm` (als `plugin.wasm`), den Ordner `languages/` und gegebenenfalls `icons/` in ein ZIP und nennst es `mein-plugin.pcplugin`.
+9. **Paket packen.** Im Repo erledigt das `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu): Es baut die Beispiele in `plugins/` und packt sie mit `cargo planora pack` (`sdk/cargo-planora`) nach `crates/planora-plugin-host/tests/data/`; dazu schreibt es je Plug-in den Quell-Hash, der die SDK-Quellen mitzählt. Für ein eigenes Plug-in packst du `plugin.toml`, die gebaute `.wasm` (als `plugin.wasm`), den Ordner `languages/` und gegebenenfalls `icons/` in ein ZIP und nennst es `mein-plugin.pcplugin`.
 10. **Ausprobieren.** In PlanoraCAD „Datei → Zusatzmodule → Verwalten …“ öffnen, dann „Aus Datei…“ und die `.pcplugin` wählen. Rechte und Lizenz werden angezeigt, nach dem Bestätigen erscheinen die Befehle unter „Datei → Zusatzmodule“.
 
 ## Befehle und Tastenkürzel

@@ -2,7 +2,7 @@
 
 use cargo_planora::texte::fehler_text;
 use cargo_planora::{
-    Befehl, Fehler, SdkQuelle, Sprache, build, check_dir, new_mit, pack, parse, sprache, text,
+    Befehl, Fehler, SdkQuelle, Sprache, build, check_gebaut, new_mit, pack, parse, sprache, text,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -89,9 +89,7 @@ fn lauf(s: Sprache, args: &[String]) -> Result<ExitCode, Fehler> {
             );
         }
         Befehl::Check { manifest } => {
-            // Wie `cargo_planora::check`, mit Kennung und Version für die Zusammenfassung.
-            let g = build(manifest.as_deref(), false)?;
-            let befunde = check_dir(&g.dir);
+            let (g, befunde) = check_gebaut(manifest.as_deref())?;
             let fehler = befunde.iter().filter(|b| b.fehler).count();
             for b in &befunde {
                 let key = if b.fehler {

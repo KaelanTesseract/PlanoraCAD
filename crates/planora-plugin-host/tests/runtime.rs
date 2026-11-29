@@ -303,12 +303,12 @@ fn sources_match_packages() {
         "beispiel-zahnrad",
         "test-faelle",
     ] {
-        let jetzt = source_hash::source_hash(&root.join(name)).unwrap();
+        let jetzt = source_hash::source_hash(&root.join(".."), name).unwrap();
         let gespeichert = std::fs::read_to_string(data(&format!("{name}.quelle-sha256"))).unwrap();
         assert_eq!(
             jetzt,
             gespeichert.trim(),
-            "Die Quellen von plugins/{name} passen nicht mehr zum Paket in tests/data. \
+            "Die Quellen von plugins/{name} (oder des SDK) passen nicht mehr zum Paket in tests/data. \
              Bitte tools/build-plugins.ps1 (oder .sh) ausführen und die Pakete mit einchecken."
         );
     }

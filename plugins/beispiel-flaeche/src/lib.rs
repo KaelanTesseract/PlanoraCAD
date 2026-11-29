@@ -1,4 +1,4 @@
-//! Beispiel-Plug-in (Vertrag 0.5): zwei Arbeitsbereiche mit Zeichenfläche, „Fläche A“ und
+//! Beispiel-Plug-in (SDK `planora-plugin`): zwei Arbeitsbereiche mit Zeichenfläche, „Fläche A“ und
 //! „Fläche B“. Es zeigt die Bausteine der Zeichenfläche an kleinen Befehlen:
 //!
 //! - „Rechteck“ (Taste R) und „Linie“ (Taste L): Werkzeuge mit zwei Klicks; zwischen den Klicks
@@ -45,25 +45,18 @@
 //! Baum eines Arbeitsbereichs zeigt die Ebenen „Rahmen“ und „Linien“ mit Auge und darunter je
 //! Element einen Knoten.
 
-// Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
-#![allow(clippy::too_many_arguments)]
-
-wit_bindgen::generate!({
-    path: "../../sdk/planora-plugin/wit",
-    world: "plugin",
-    generate_all,
-});
-
-use planora::plugin::types::{
-    Area, ColorRole as Rolle, Command, Dialog, Field, FieldKind, FieldValue, FileFilter, FileMode,
-    LayerColor, LayerInfo, LengthUnit, Level, MenuKind, MouseButton, NumberField, Section, Status,
-    StatusButton, StatusLevel, ToolbarGroup, Unit, Watch, Workspace,
-};
-use planora::plugin::{
-    canvas, clipboard, data, document, files, i18n, job, job_ctx, log, settings, ui,
-};
-use planora_plugin_api::draw::{
+use planora_plugin::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, write_ids, write_points,
+};
+use planora_plugin::types::{
+    Area, CanvasEvent, ClipTarget, ColorRole as Rolle, Command, CommandContext, Dialog,
+    DialogEvent, DocumentEvent, Environment, Field, FieldKind, FieldValue, FileFilter, FileMode,
+    HostInfo, JobId, JobOutcome, LayerColor, LayerInfo, LengthUnit, Level, MenuItem, MenuKind,
+    MouseButton, NumberField, Registration, RequestResult, Section, Status, StatusButton,
+    StatusLevel, ToolbarGroup, TreeEvent, TreeNode, Unit, Watch, Workspace,
+};
+use planora_plugin::{
+    Plugin, canvas, clipboard, data, document, files, i18n, job, job_ctx, log, settings, tr, ui,
 };
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -172,7 +165,9 @@ static DEZIMAL: Mutex<String> = Mutex::new(String::new());
 /// Zeigt das Programm Längen in Zoll (aus `host-info` und `on-environment`)?
 static ZOLL: AtomicBool = AtomicBool::new(false);
 
-struct Flaeche;
+#[derive(Default)]
+/// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können).
+pub struct Flaeche;
 
 /// Bereich zur Kennung eines Arbeitsbereichs.
 fn bereich_von(ws: &str) -> Option<usize> {
@@ -180,7 +175,7 @@ fn bereich_von(ws: &str) -> Option<usize> {
 }
 
 fn text(key: &str) -> String {
-    i18n::text(key, &[])
+    tr!(key)
 }
 
 // ---------------------------------------------------------------- Daten im Dokument
@@ -1334,8 +1329,8 @@ fn bearbeiten_ok(b: &Bearbeiten) -> Result<(), String> {
 
 // ---------------------------------------------------------------- Vertrag
 
-impl Guest for Flaeche {
-    fn init(info: HostInfo) -> Result<Registration, String> {
+impl Plugin for Flaeche {
+    fn init(&mut self, info: HostInfo) -> Result<Registration, String> {
         ZOLL.store(info.unit == LengthUnit::Inch, Ordering::Relaxed);
         dezimal_merken(&info.decimal);
         let mut commands = Vec::new();
@@ -1393,7 +1388,7 @@ impl Guest for Flaeche {
         })
     }
 
-    fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
+    fn run_command_in(&mut self, id: String, ctx: CommandContext) -> Result<(), String> {
         let (name, k) = id.rsplit_once('-').ok_or("unbekannter Befehl")?;
         // Der Arbeitsbereich der Anmeldung (das Programm wechselt ihn nicht); sonst nach dem Kürzel.
         let bereich = ctx
@@ -1425,7 +1420,7 @@ impl Guest for Flaeche {
         }
     }
 
-    fn handle_dialog(id: String, event: DialogEvent) -> Result<(), String> {
+    fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<(), String> {
         if id != "rechteck" {
             return Ok(());
         }
@@ -1465,7 +1460,7 @@ impl Guest for Flaeche {
         }
     }
 
-    fn on_result(id: u64, result: RequestResult) {
+    fn on_result(&mut self, id: u64, result: RequestResult) {
         let anfrage = ANFRAGEN.lock().ok().and_then(|mut a| {
             let i = a.iter().position(|(x, _)| *x == id)?;
             Some(a.remove(i).1)
@@ -1487,9 +1482,9 @@ impl Guest for Flaeche {
         }
     }
 
-    fn shutdown() {}
+    fn shutdown(&mut self) {}
 
-    fn on_document(e: DocumentEvent) {
+    fn on_document(&mut self, e: DocumentEvent) {
         match e {
             DocumentEvent::Opened
             | DocumentEvent::Switched
@@ -1519,7 +1514,7 @@ impl Guest for Flaeche {
         }
     }
 
-    fn section_upgrade(old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn section_upgrade(&mut self, old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         // Schema 1 hat dieselben Bytes (nur ohne das Ebenen-Bit, das als „von Haus aus“ gilt).
         match old_schema {
             1 => Ok(bytes),
@@ -1527,15 +1522,15 @@ impl Guest for Flaeche {
         }
     }
 
-    fn tree() -> Vec<TreeNode> {
+    fn tree(&mut self) -> Vec<TreeNode> {
         Vec::new()
     }
 
-    fn on_tree(_node: String, _e: TreeEvent) {}
+    fn on_tree(&mut self, _node: String, _e: TreeEvent) {}
 
-    fn on_model(_changed: Vec<u64>) {}
+    fn on_model(&mut self, _changed: Vec<u64>) {}
 
-    fn on_canvas(workspace: String, e: CanvasEvent) -> Result<(), String> {
+    fn on_canvas(&mut self, workspace: String, e: CanvasEvent) -> Result<(), String> {
         let Some(bereich) = bereich_von(&workspace) else {
             return Ok(());
         };
@@ -1571,7 +1566,7 @@ impl Guest for Flaeche {
         }
     }
 
-    fn workspace_tree(workspace: String) -> Vec<TreeNode> {
+    fn workspace_tree(&mut self, workspace: String) -> Vec<TreeNode> {
         let Some(bereich) = bereich_von(&workspace) else {
             return Vec::new();
         };
@@ -1610,7 +1605,7 @@ impl Guest for Flaeche {
         knoten
     }
 
-    fn on_workspace_tree(workspace: String, node: String, e: TreeEvent) {
+    fn on_workspace_tree(&mut self, workspace: String, node: String, e: TreeEvent) {
         let Some(bereich) = bereich_von(&workspace) else {
             return;
         };
@@ -1643,7 +1638,7 @@ impl Guest for Flaeche {
     // Vertrag 0.4.
 
     /// Kontextmenü auf einem Element: „Löschen“ und das Untermenü „Ebene“ mit der anderen Ebene.
-    fn context_menu(workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
+    fn context_menu(&mut self, workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
         let (Some(bereich), Some(&treffer)) = (bereich_von(&workspace), ids.first()) else {
             return Vec::new();
         };
@@ -1663,7 +1658,7 @@ impl Guest for Flaeche {
         ]
     }
 
-    fn tooltip(workspace: String, id: u64) -> Option<String> {
+    fn tooltip(&mut self, workspace: String, id: u64) -> Option<String> {
         let bereich = bereich_von(&workspace)?;
         laden()
             .iter()
@@ -1671,7 +1666,7 @@ impl Guest for Flaeche {
             .map(tooltip_text)
     }
 
-    fn on_settings(changed: Vec<String>) {
+    fn on_settings(&mut self, changed: Vec<String>) {
         if changed.iter().any(|k| k == "gitter") {
             gitter_merken(gitter());
             for b in 0..BEREICHE.len() {
@@ -1680,21 +1675,21 @@ impl Guest for Flaeche {
         }
     }
 
-    fn on_environment(e: Environment) {
+    fn on_environment(&mut self, e: Environment) {
         // Einheit und Sprache haben sich geändert: Beschriftungen (Ebenen) neu holen.
         ZOLL.store(e.unit == LengthUnit::Inch, Ordering::Relaxed);
         dezimal_merken(&e.decimal);
         alles_zeichnen();
     }
 
-    fn on_paste(target: ClipTarget, text: String) -> Result<(), String> {
+    fn on_paste(&mut self, target: ClipTarget, text: String) -> Result<(), String> {
         match ziel_bereich(&target) {
             Some(bereich) => einfuegen(bereich, &text),
             None => Ok(()),
         }
     }
 
-    fn on_copy(target: ClipTarget) -> Result<(), String> {
+    fn on_copy(&mut self, target: ClipTarget) -> Result<(), String> {
         let Some(bereich) = ziel_bereich(&target) else {
             return Ok(());
         };
@@ -1705,7 +1700,7 @@ impl Guest for Flaeche {
         clipboard::write_text(&als_text(bereich, &ids))
     }
 
-    fn on_cut(target: ClipTarget) -> Result<(), String> {
+    fn on_cut(&mut self, target: ClipTarget) -> Result<(), String> {
         let Some(bereich) = ziel_bereich(&target) else {
             return Ok(());
         };
@@ -1719,21 +1714,21 @@ impl Guest for Flaeche {
 
     // Hintergrund-Aufgaben (0.5): `run-job` läuft in einer eigenen Instanz ohne `init` und ohne
     // Oberfläche; das Ergebnis kommt über `on-job` in die Hauptinstanz.
-    fn run_job(kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn run_job(&mut self, kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
         match kind.as_str() {
             "raster" => raster_rechnen(&input),
             _ => Err(format!("unbekannter Job: {kind}")),
         }
     }
 
-    fn on_job(id: JobId, outcome: JobOutcome) {
+    fn on_job(&mut self, id: JobId, outcome: JobOutcome) {
         raster_fertig(id, outcome);
     }
 
     // Körper (0.6): dieses Plug-in legt keine an.
-    fn on_edit_body(_body: u64, _params: Vec<u8>) -> Result<(), String> {
+    fn on_edit_body(&mut self, _body: u64, _params: Vec<u8>) -> Result<(), String> {
         Ok(())
     }
 }
 
-export!(Flaeche);
+planora_plugin::export!(Flaeche);

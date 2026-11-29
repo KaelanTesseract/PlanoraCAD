@@ -3,6 +3,9 @@
 //! `tools/build-plugins.ps1`/`.sh` aufgerufen:
 //!
 //! `cargo run -p planora-plugin-host --example pack -- <plugin-ordner> <komponente.wasm> <ziel-ordner>`
+//!
+//! Nur noch für `plugins/test-faelle` (alte Bindungen), bis Task 10b es auf das SDK umstellt; die
+//! SDK-Beispiele packt `cargo planora pack` (siehe `examples/source_hash.rs` für den Hash).
 
 #[path = "../tests/support/source_hash.rs"]
 mod source_hash;
@@ -59,7 +62,9 @@ fn run(dir: &Path, wasm: &Path, out_dir: &Path) -> Result<(), String> {
     let bytes = zip.finish().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(out_dir).map_err(io)?;
     std::fs::write(out_dir.join(format!("{name}.pcplugin")), &bytes).map_err(io)?;
-    let hash = source_hash::source_hash(dir).map_err(io)?;
+    let hash =
+        source_hash::source_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &name)
+            .map_err(io)?;
     std::fs::write(
         out_dir.join(format!("{name}.quelle-sha256")),
         format!("{hash}\n"),

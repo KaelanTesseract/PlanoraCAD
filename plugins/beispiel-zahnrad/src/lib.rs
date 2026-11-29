@@ -22,21 +22,14 @@
 //! andere Zahl der Zähne ändert die Zahl der Wände (ob es den radialen Fußpunkt gibt, hängt nur
 //! von der Zahl der Zähne ab, siehe [`FUSS_STUFE_MIN`]).
 
-// Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
-#![allow(clippy::too_many_arguments)]
-
-wit_bindgen::generate!({
-    path: "../../sdk/planora-plugin/wit",
-    world: "plugin",
-    generate_all,
-});
-
-use planora::plugin::types::{
-    BodyProps, BodyRecipe, Command, Dialog, ExtrudeDirection, ExtrudeRecipe, Field, FieldKind,
-    FieldValue, LengthUnit, Level, NumberField, PickKind, Picked, Placement, Profile, Right,
-    Segment, Status, StatusLevel, Unit,
+use planora_plugin::types::{
+    BodyProps, BodyRecipe, CanvasEvent, ClipTarget, Command, CommandContext, Dialog, DialogEvent,
+    DocumentEvent, Environment, ExtrudeDirection, ExtrudeRecipe, Field, FieldKind, FieldValue,
+    HostInfo, JobId, JobOutcome, LengthUnit, Level, MenuItem, NumberField, PickKind, Picked,
+    Placement, Profile, Registration, RequestResult, Right, Segment, Status, StatusLevel,
+    TreeEvent, TreeNode, Unit,
 };
-use planora::plugin::{bodies, document, i18n, model, rights, ui};
+use planora_plugin::{Plugin, bodies, document, i18n, model, rights, tr, ui};
 use std::f64::consts::PI;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -354,9 +347,9 @@ fn rezept(w: &Werte) -> BodyRecipe {
 
 fn eigenschaften(w: &Werte) -> BodyProps {
     BodyProps {
-        name: i18n::text("zahnrad-name", &[]),
+        name: tr!("zahnrad-name"),
         color: None,
-        folder: Some(i18n::text("zahnrad-ordner", &[])),
+        folder: Some(tr!("zahnrad-ordner")),
         note: Some(i18n::text(
             "zahnrad-bemerkung",
             &[
@@ -506,7 +499,7 @@ fn zahnrad_ok(values: Vec<(String, FieldValue)>) -> Result<(), String> {
     let alt = offen.as_ref().map(|(_, w)| w.clone()).unwrap_or_default();
     let w = werte_aus(values, &alt);
     if let Err(key) = w.pruefen() {
-        ui::message(Level::Warning, &i18n::text(key, &[]));
+        ui::message(Level::Warning, &tr!(key));
         let bearbeiten = offen.is_some();
         *sperre(&BEARBEITEN) = offen.map(|(id, _)| (id, w.clone()));
         return zahnrad_dialog(&w, bearbeiten);
@@ -611,10 +604,12 @@ fn oeffnen(dialog: &str) -> Result<(), String> {
 
 // ---------------------------------------------------------------- Vertrag
 
-struct Zahnrad;
+#[derive(Default)]
+/// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können).
+pub struct Zahnrad;
 
-impl Guest for Zahnrad {
-    fn init(info: HostInfo) -> Result<Registration, String> {
+impl Plugin for Zahnrad {
+    fn init(&mut self, info: HostInfo) -> Result<Registration, String> {
         ZOLL.store(info.unit == LengthUnit::Inch, Ordering::Relaxed);
         *sperre(&DEZIMAL) = info.decimal;
         let befehl = |id: &str, label_key: &str, icon: Option<&str>, platz: &str| Command {
@@ -635,7 +630,7 @@ impl Guest for Zahnrad {
         })
     }
 
-    fn run_command_in(id: String, _ctx: CommandContext) -> Result<(), String> {
+    fn run_command_in(&mut self, id: String, _ctx: CommandContext) -> Result<(), String> {
         match id.as_str() {
             "zahnrad" => mit_lesen(DIALOG_ZAHNRAD),
             "abstand" => mit_lesen(DIALOG_ABSTAND),
@@ -643,7 +638,7 @@ impl Guest for Zahnrad {
         }
     }
 
-    fn handle_dialog(id: String, event: DialogEvent) -> Result<(), String> {
+    fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<(), String> {
         match (id.as_str(), event) {
             (DIALOG_ZAHNRAD, DialogEvent::Ok(values)) => zahnrad_ok(values),
             (DIALOG_ZAHNRAD, DialogEvent::Cancel) => {
@@ -677,12 +672,12 @@ impl Guest for Zahnrad {
         }
     }
 
-    fn on_result(id: u64, result: RequestResult) {
+    fn on_result(&mut self, id: u64, result: RequestResult) {
         let lesen = sperre(&WARTET_LESEN).take_if(|(r, _)| *r == id);
         if let Some((_, dialog)) = lesen {
             if !matches!(result, RequestResult::Granted) {
                 // Ohne Recht geht der Dialog trotzdem auf; die Wahlfelder sind dann gesperrt.
-                ui::message(Level::Warning, &i18n::text("recht-lesen", &[]));
+                ui::message(Level::Warning, &tr!("recht-lesen"));
             }
             if let Err(e) = oeffnen(dialog) {
                 ui::message(Level::Error, &e);
@@ -694,7 +689,7 @@ impl Guest for Zahnrad {
             let ergebnis = if matches!(result, RequestResult::Granted) {
                 ausfuehren(ziel, &w)
             } else {
-                Err(i18n::text("recht-schreiben", &[]))
+                Err(tr!("recht-schreiben"))
             };
             if let Err(e) = ergebnis {
                 ui::message(Level::Error, &e);
@@ -702,24 +697,24 @@ impl Guest for Zahnrad {
         }
     }
 
-    fn on_edit_body(body: u64, params: Vec<u8>) -> Result<(), String> {
+    fn on_edit_body(&mut self, body: u64, params: Vec<u8>) -> Result<(), String> {
         let Some(w) = Werte::lesen(&params) else {
-            return Err(i18n::text("fehler-parameter", &[]));
+            return Err(tr!("fehler-parameter"));
         };
         *sperre(&BEARBEITEN) = Some((body, w.clone()));
         zahnrad_dialog(&w, true)
     }
 
-    fn on_environment(e: Environment) {
+    fn on_environment(&mut self, e: Environment) {
         ZOLL.store(e.unit == LengthUnit::Inch, Ordering::Relaxed);
         *sperre(&DEZIMAL) = e.decimal;
     }
 
-    fn shutdown() {}
+    fn shutdown(&mut self) {}
 
     // Ein anderes Dokument: Die Wahl in „Abstand prüfen“ gilt nicht mehr (ein offener
     // Bearbeiten-Dialog bleibt; sein `replace` meldet dann `unknown-body`).
-    fn on_document(e: DocumentEvent) {
+    fn on_document(&mut self, e: DocumentEvent) {
         if matches!(
             e,
             DocumentEvent::Opened | DocumentEvent::Switched | DocumentEvent::Closed
@@ -729,57 +724,62 @@ impl Guest for Zahnrad {
     }
 
     // Das Plug-in hat keinen eigenen Abschnitt im Dokument.
-    fn section_upgrade(old_schema: u32, _bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn section_upgrade(&mut self, old_schema: u32, _bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         Err(format!("unbekanntes Schema {old_schema}"))
     }
 
-    fn tree() -> Vec<TreeNode> {
+    fn tree(&mut self) -> Vec<TreeNode> {
         Vec::new()
     }
 
-    fn on_tree(_node: String, _e: TreeEvent) {}
+    fn on_tree(&mut self, _node: String, _e: TreeEvent) {}
 
-    fn on_model(_changed: Vec<u64>) {}
+    fn on_model(&mut self, _changed: Vec<u64>) {}
 
     // Was das Beispiel nicht nutzt: keine Zeichenfläche, keine Arbeitsbereiche, keine
     // Einstellungen, keine Zwischenablage und keine Hintergrund-Aufgaben.
-    fn on_canvas(_workspace: String, _e: CanvasEvent) -> Result<(), String> {
+    fn on_canvas(&mut self, _workspace: String, _e: CanvasEvent) -> Result<(), String> {
         Ok(())
     }
 
-    fn workspace_tree(_workspace: String) -> Vec<TreeNode> {
+    fn workspace_tree(&mut self, _workspace: String) -> Vec<TreeNode> {
         Vec::new()
     }
 
-    fn on_workspace_tree(_workspace: String, _node: String, _e: TreeEvent) {}
+    fn on_workspace_tree(&mut self, _workspace: String, _node: String, _e: TreeEvent) {}
 
-    fn context_menu(_workspace: String, _at: (f64, f64), _ids: Vec<u64>) -> Vec<MenuItem> {
+    fn context_menu(
+        &mut self,
+        _workspace: String,
+        _at: (f64, f64),
+        _ids: Vec<u64>,
+    ) -> Vec<MenuItem> {
         Vec::new()
     }
 
-    fn tooltip(_workspace: String, _id: u64) -> Option<String> {
+    fn tooltip(&mut self, _workspace: String, _id: u64) -> Option<String> {
         None
     }
 
-    fn on_settings(_changed: Vec<String>) {}
+    fn on_settings(&mut self, _changed: Vec<String>) {}
 
-    fn on_paste(_target: ClipTarget, _text: String) -> Result<(), String> {
+    fn on_paste(&mut self, _target: ClipTarget, _text: String) -> Result<(), String> {
         Ok(())
     }
 
-    fn on_copy(_target: ClipTarget) -> Result<(), String> {
+    fn on_copy(&mut self, _target: ClipTarget) -> Result<(), String> {
         Ok(())
     }
 
-    fn on_cut(_target: ClipTarget) -> Result<(), String> {
+    fn on_cut(&mut self, _target: ClipTarget) -> Result<(), String> {
         Ok(())
     }
 
-    fn run_job(_kind: String, _input: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn run_job(&mut self, _kind: String, _input: Vec<u8>) -> Result<Vec<u8>, String> {
         Err("unbekannt".into())
     }
 
-    fn on_job(_id: JobId, _outcome: JobOutcome) {}
+    fn on_job(&mut self, _id: JobId, _outcome: JobOutcome) {}
 }
 
-export!(Zahnrad);
+planora_plugin::export!(Zahnrad);

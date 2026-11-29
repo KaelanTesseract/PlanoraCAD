@@ -301,6 +301,20 @@ fn fehlende_dateien() {
     assert_eq!(wert(&b[1], "file"), "plugin.wasm");
 }
 
+/// Ein Lesefehler im Ordner `languages` (hier: eine Datei statt eines Ordners) ist ein Fehler `io`,
+/// kein stilles Überspringen; `pack` liest über dieselbe Funktion und meldet dasselbe.
+#[test]
+fn lesefehler_in_languages_ist_io() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::remove_dir_all(d.join("languages")).unwrap();
+    std::fs::write(d.join("languages"), "keine Ordner").unwrap();
+    let b = check_dir(d);
+    let io = finde(&b, "io");
+    assert!(io.fehler);
+    assert!(wert(io, "path").ends_with("languages"), "{io:?}");
+}
+
 #[test]
 fn symbol_zu_gross() {
     let b = symbol_pruefen("gross.png", &png(512, 512)).unwrap();
@@ -357,14 +371,14 @@ fn kaputte_lizenzliste_ist_ein_fehler() {
 }
 
 /// Das Gerüst von `cargo planora new`, echt gebaut (WASI-Importe von std, alle Exporte des SDK),
-/// besteht die Prüfung ohne Fehler; die Vorlage nennt keinen Autor (nur ein Hinweis).
+/// besteht die Prüfung ohne Fehler und ohne Hinweis (die Vorlage hat einen Platzhalter als Autor).
 #[test]
 #[ignore = "baut mit Cargo (Cache nötig) und braucht das Ziel wasm32-wasip2"]
 fn geruest_besteht_die_pruefung() {
     let t = Temp::neu();
     let dir = cargo_planora::new("pruef", t.path(), Some(&common::sdk_pfad())).unwrap();
     let b = cargo_planora::check(Some(&dir.join("Cargo.toml"))).unwrap();
-    assert_eq!(b, [Befund::hinweis("field-empty").mit("field", "author")]);
+    assert_eq!(b, []);
 }
 
 /// WASI-Importe gelten nach `planora_plugin_package::WASI_INTERFACES` (Fassung 0.2.x).

@@ -13,7 +13,7 @@ pub mod texte;
 
 pub use args::{Befehl, parse};
 pub use build::{Gebaut, ZielStand, build, build_mit, ziel_pruefen};
-pub use check::{Befund, check, check_component, check_dir};
+pub use check::{Befund, check, check_component, check_dir, check_gebaut};
 pub use fehler::{Fehler, KENNUNGEN};
 pub use lizenzen::{HINWEIS_GEKUERZT, collect, kuerzen, lizenzliste};
 pub use new::{SdkQuelle, new, new_mit};
