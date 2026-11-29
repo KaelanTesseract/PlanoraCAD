@@ -1,10 +1,11 @@
 //! Der Vertrag zwischen PlanoraCAD und seinen Plug-ins (WebAssembly-Komponenten).
 //!
-//! Der Vertrag liegt als WIT-Datei in `wit/plugin.wit` (Paket `planora:plugin@0.6.0`). Es gibt nur
+//! Der Vertrag liegt als WIT-Datei in `sdk/planora-plugin/wit/plugin.wit` (Paket `planora:plugin@0.6.0`). Es gibt nur
 //! diese eine Fassung: Das Programm (`planora-plugin-host`) bindet sie, die Plug-ins erzeugen ihre
 //! Bindungen daraus. Ein Plug-in für eine andere Fassung lädt nicht.
 
-pub mod draw;
+/// Das Byteformat der Zeichenfläche (eigene freizügige Crate, auch im SDK).
+pub use planora_plugin_draw as draw;
 
 /// Die Fassung der Schnittstelle, die dieses Programm spricht (steht als `api` im Manifest).
 pub const API_VERSION: &str = "0.6";
@@ -13,7 +14,7 @@ pub const API_VERSION: &str = "0.6";
 pub const SUPPORTED_APIS: &[&str] = &["0.6"];
 
 /// Der Text der WIT-Datei (0.6).
-pub const WIT: &str = include_str!("../wit/plugin.wit");
+pub const WIT: &str = include_str!("../../../sdk/planora-plugin/wit/plugin.wit");
 
 #[cfg(test)]
 mod tests {

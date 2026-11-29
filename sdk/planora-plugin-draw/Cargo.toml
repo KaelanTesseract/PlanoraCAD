@@ -1,0 +1,12 @@
+[package]
+name = "planora-plugin-draw"
+description = "Das Byteformat der Zeichenfläche von PlanoraCAD-Plug-ins (Elemente, Fangpunkte, Kennungen)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true

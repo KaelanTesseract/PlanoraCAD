@@ -3475,6 +3475,13 @@ dependencies = [
 [[package]]
 name = "planora-plugin-api"
 version = "0.0.2-dev.5"
+dependencies = [
+ "planora-plugin-draw",
+]
+
+[[package]]
+name = "planora-plugin-draw"
+version = "0.6.0"
 
 [[package]]
 name = "planora-plugin-host"

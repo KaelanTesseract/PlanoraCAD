@@ -108,6 +108,13 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "planora-plugin-api"
 version = "0.0.2-dev.5"
+dependencies = [
+ "planora-plugin-draw",
+]
+
+[[package]]
+name = "planora-plugin-draw"
+version = "0.6.0"
 
 [[package]]
 name = "prettyplease"

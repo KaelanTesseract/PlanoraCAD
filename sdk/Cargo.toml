@@ -2,7 +2,7 @@
 # Programm (die Wurzel schließt `sdk/` aus) und hat ein eigenes Cargo.lock und eine eigene deny.toml.
 [workspace]
 resolver = "3"
-members = ["planora-plugin-package"]
+members = ["planora-plugin-draw", "planora-plugin", "planora-plugin-package"]
 
 [workspace.package]
 version = "0.6.0"
@@ -16,6 +16,8 @@ miniz_oxide = "=0.9.1"
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1.1"
+# Plug-in-Seite des Vertrags (am 2026-11-19 geprüft: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT).
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

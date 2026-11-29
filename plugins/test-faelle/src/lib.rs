@@ -91,7 +91,7 @@
 #![allow(clippy::too_many_arguments)]
 
 wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit",
+    path: "../../sdk/planora-plugin/wit",
     world: "plugin",
     generate_all,
 });

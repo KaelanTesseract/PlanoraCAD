@@ -30,6 +30,7 @@ planora-text = { path = "crates/planora-text" }
 planora-style = { path = "crates/planora-style" }
 planora-plugin-host = { path = "crates/planora-plugin-host" }
 planora-plugin-api = { path = "crates/planora-plugin-api" }
+planora-plugin-draw = { path = "sdk/planora-plugin-draw" }
 planora-plugin-package = { path = "sdk/planora-plugin-package" }
 planora-material = { path = "crates/planora-material" }
 
