@@ -60,7 +60,7 @@ fn load_err(v: &serde_json::Value) -> ProjectError {
 }
 
 #[test]
-fn format_version_is_25() {
+fn format_version_is_26() {
     assert_eq!(FORMAT_VERSION, 26);
 }
 

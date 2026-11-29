@@ -333,7 +333,7 @@ fn geteilte_step_form_einmal_in_der_datei() {
 }
 
 /// Review-Schwerpunkt: Kaputte Plug-in-Körper in der Datei geben einen Lesefehler mit Text, nie
-/// einen Panik.
+/// eine Panik.
 #[test]
 fn kaputter_plugin_koerper_in_datei() {
     let good = encode_version(&snapshot_with_all()).unwrap();
@@ -463,4 +463,70 @@ fn freiform_im_profil_laesst_sich_nicht_speichern() {
     let e = encode_version(&s).unwrap_err();
     assert!(matches!(e, ProjectError::Invalid(_)), "{e:?}");
     assert!(e.to_string().contains("Freiform"), "{e}");
+}
+
+/// Alles, was das Programm schreiben darf, lässt sich auch wieder öffnen: Grenzen werden auf
+/// jedem Änderungsweg erzwungen (Name 200, Ordner 200, Bemerkung 1000, Zahlen im Bereich).
+#[test]
+fn grenzen_auf_jedem_weg_speichern_und_wieder_lesen() {
+    use planora_feature::{NewPluginBody, NewRecipe, PluginBodyOp};
+    let new_body = |frame: Frame| NewPluginBody {
+        recipe: NewRecipe::Extrude {
+            frame,
+            profile: profile(),
+            depth: 5.0,
+            direction: ExtrudeDirection::OneSide,
+        },
+        color: None,
+        folder: None,
+        note: None,
+        params: Arc::from(&b"{}"[..]),
+    };
+    let mut d = Document::new();
+    let id = FeatureId(d.next_id());
+    let op = PluginBodyOp::Insert {
+        id,
+        name: "n".repeat(MAX_NAME_CHARS),
+        body: new_body(Frame::WORLD),
+    };
+    d.apply_plugin_bodies("p", &"B".repeat(500), vec![op])
+        .unwrap();
+    // Name: 200 geht, 201 wird abgelehnt und ändert nichts.
+    d.rename(id, "m".repeat(MAX_NAME_CHARS)).unwrap();
+    assert!(d.rename(id, "m".repeat(MAX_NAME_CHARS + 1)).is_err());
+    assert_eq!(d.feature(id).unwrap().name, "m".repeat(MAX_NAME_CHARS));
+    // Ordner 200 und Bemerkung 1000 gehen, mehr nicht.
+    d.set_plugin_body_look(id, None, Some("o".repeat(200)), Some("b".repeat(1000)))
+        .unwrap();
+    assert!(
+        d.set_plugin_body_look(id, None, Some("o".repeat(201)), None)
+            .is_err()
+    );
+    assert!(
+        d.set_plugin_body_look(id, None, None, Some("b".repeat(1001)))
+            .is_err()
+    );
+    // Die Dokumentzahl liegt hinter dem Bereich: abgelehnt, nichts angelegt.
+    let far = Frame {
+        origin: DVec3::new(1e9, 0.0, 0.0),
+        ..Frame::WORLD
+    };
+    let id2 = FeatureId(d.next_id());
+    let op = PluginBodyOp::Insert {
+        id: id2,
+        name: "weit".into(),
+        body: new_body(far),
+    };
+    assert!(d.apply_plugin_bodies("p", "B", vec![op]).is_err());
+    assert!(d.feature(id2).is_none());
+    // Speichern und wieder lesen
+    let text = encode_version(&d.snapshot()).unwrap();
+    let back = decode_version(&text, "x.json").unwrap();
+    let FeatureKind::PluginBody(b) = &back.features[0].kind else {
+        panic!()
+    };
+    assert_eq!(back.features[0].name, "m".repeat(MAX_NAME_CHARS));
+    assert_eq!(b.owner_name.chars().count(), 500);
+    assert_eq!(b.folder.as_deref(), Some("o".repeat(200).as_str()));
+    assert_eq!(b.note.as_deref().map(str::len), Some(1000));
 }

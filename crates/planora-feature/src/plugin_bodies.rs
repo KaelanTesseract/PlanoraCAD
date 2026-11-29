@@ -217,6 +217,46 @@ fn check_profile(
     }
 }
 
+/// Alle Zahlen der Anleitung liegen höchstens beim Doppelten von `MAX_COORD_MM` (dieselbe
+/// Grenze, die das Lesen der Datei anlegt); sonst ließe sich der Körper speichern, aber nicht
+/// wieder öffnen.
+fn check_recipe_range(recipe: &NewRecipe) -> Result<(), RecipeError> {
+    let lim = crate::compute::MAX_COORD_MM * 2.0;
+    let ok = |x: f64| x.abs() <= lim;
+    let v3 = |v: DVec3| ok(v.x) && ok(v.y) && ok(v.z);
+    let v2 = |v: DVec2| ok(v.x) && ok(v.y);
+    let frame = |f: &Frame| v3(f.origin) && v3(f.x) && v3(f.y) && v3(f.z);
+    let lp = |l: &ProfileLoop| {
+        v2(l.start)
+            && l.segments.iter().all(|s| match s {
+                Segment::Line { to } => v2(*to),
+                Segment::Arc { center, sweep } => v2(*center) && ok(*sweep),
+                Segment::Nurbs { .. } => true,
+            })
+    };
+    let prof = |p: &Profile| lp(&p.outer) && p.holes.iter().all(lp);
+    let good = match recipe {
+        NewRecipe::Extrude {
+            frame: f,
+            profile,
+            depth,
+            ..
+        } => frame(f) && prof(profile) && ok(*depth),
+        NewRecipe::Revolve {
+            frame: f,
+            profile,
+            axis,
+            angle_deg,
+        } => frame(f) && prof(profile) && v2(axis.0) && v2(axis.1) && ok(*angle_deg),
+        NewRecipe::Step { offset, .. } | NewRecipe::Mesh { offset, .. } => v3(*offset),
+    };
+    if good {
+        Ok(())
+    } else {
+        Err(invalid(tr!("feature-plugin-body-range")))
+    }
+}
+
 /// Baut den Körper (Herkunft `origin` an allen Flächen); dieselbe Funktion prüft beim Schreiben
 /// (`origin = 0`) und baut beim Rechnen. Netz: `Ok(None)` nach der Ausdehnungsprüfung.
 pub fn build_recipe(
@@ -224,6 +264,7 @@ pub fn build_recipe(
     recipe: &NewRecipe,
     origin: u64,
 ) -> Result<Option<Solid>, RecipeError> {
+    check_recipe_range(recipe)?;
     let solid = match recipe {
         NewRecipe::Extrude {
             frame,
@@ -523,9 +564,13 @@ impl Document {
         note: Option<String>,
     ) -> Result<(), FeatureError> {
         let idx = self.index_of(id).ok_or(FeatureError::UnknownFeature)?;
+        let name = self.features[idx].name.clone();
         let FeatureKind::PluginBody(b) = &mut self.features[idx].kind else {
             return Err(FeatureError::UnknownFeature);
         };
+        // Dieselben Grenzen wie beim Anlegen; bei einer Ablehnung ändert sich nichts.
+        check_props(&name, folder.as_deref(), note.as_deref(), b.params.len())
+            .map_err(|e| FeatureError::InvalidInput(e.to_string()))?;
         let mut changed = false;
         if b.color != color {
             b.color = color;

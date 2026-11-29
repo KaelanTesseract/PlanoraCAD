@@ -66,7 +66,7 @@ fn is_damaged(s: &Snapshot, id: &str) -> bool {
 }
 
 #[test]
-fn format_version_is_25() {
+fn format_version_is_26() {
     assert_eq!(FORMAT_VERSION, 26);
 }
 

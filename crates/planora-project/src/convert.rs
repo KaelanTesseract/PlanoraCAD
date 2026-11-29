@@ -1914,11 +1914,7 @@ fn plugin_body_from(origin: &str, name: &str, d: &PluginKoerperDto) -> Result<Pl
         params_len,
     )
     .map_err(|e| bad(e.to_string()))?;
-    let max_chars = planora_feature::plugin_bodies::MAX_NAME_CHARS;
-    if d.besitzer.trim().is_empty()
-        || d.besitzer.chars().count() > max_chars
-        || d.besitzer_name.chars().count() > max_chars
-    {
+    if d.besitzer.trim().is_empty() {
         return Err(bad(tr!("proj-plugin-body-owner-bad")));
     }
     let params = base64::decode(&d.params).map_err(|e| bad(e.to_string()))?;

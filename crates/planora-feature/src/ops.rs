@@ -404,6 +404,16 @@ impl Document {
             return Err(FeatureError::InvalidInput(tr!("feature-name-empty")));
         }
         let idx = self.index_of(id).ok_or(FeatureError::UnknownFeature)?;
+        // Ein Plug-in-Körper muss sich mit dem Namen noch speichern und öffnen lassen.
+        if matches!(self.features[idx].kind, FeatureKind::PluginBody(_))
+            && name.chars().count() > crate::plugin_bodies::MAX_NAME_CHARS
+        {
+            return Err(FeatureError::InvalidInput(tr!(
+                "feature-plugin-body-too-long",
+                what = tr!("feature-plugin-body-what-name"),
+                max = crate::plugin_bodies::MAX_NAME_CHARS.to_string()
+            )));
+        }
         if self.features[idx].name != name {
             self.features[idx].name = name;
             // Der Name des Nutzers gewinnt später gegen den des Plug-ins (Festlegung 4).
