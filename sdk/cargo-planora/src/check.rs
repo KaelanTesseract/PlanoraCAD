@@ -5,10 +5,12 @@
 use crate::build::build;
 use crate::fehler::Fehler;
 use planora_plugin_package::license_list::{LICENSES_NAME, LicenseList};
+use planora_plugin_package::licenses::license_ok;
 use planora_plugin_package::package::{MAX_ENTRIES, MAX_PACKAGE, MAX_WASM};
-use planora_plugin_package::{Coded, Manifest, api_supported};
+use planora_plugin_package::{Coded, Manifest, api_supported, wasi_import_ok};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use wasmparser::{Validator, WasmFeatures};
 use wit_parser::{
     Function, Handle, InterfaceId, Resolve, Type, TypeDefKind, WorldId, WorldItem, WorldKey,
 };
@@ -65,8 +67,15 @@ pub const MAX_ICON_BYTES: u64 = 256 << 10;
 /// Die Sprachen, die jedes Plug-in mitbringen muss.
 const PFLICHTSPRACHEN: &[&str] = &["de", "en"];
 
-/// Die WASI-Pakete, die der Host anbietet (`wasmtime_wasi::p2`, Fassung 0.2.x).
-const WASI_PAKETE: &[&str] = &["cli", "clocks", "filesystem", "io", "random", "sockets"];
+/// Die Wasm-Erweiterungen, die der Host beim Übersetzen erlaubt: die Vorgabe von wasmtime
+/// (`Config::features` mit Cranelift: WASM3 und wide-arithmetic) ohne die Teile, die der Host nicht
+/// einbaut (Crate-Features `gc` und `threads` aus), mit Komponentenmodell, ohne dessen async-Teil.
+pub const HOST_FEATURES: WasmFeatures = WasmFeatures::WASM3
+    .union(WasmFeatures::WIDE_ARITHMETIC)
+    .union(WasmFeatures::COMPONENT_MODEL)
+    .difference(WasmFeatures::GC_TYPES)
+    .difference(WasmFeatures::EXCEPTIONS)
+    .difference(WasmFeatures::THREADS);
 
 /// Baut das Plug-in (Debug) und prüft den Entwicklerordner. Fehler beim Bauen selbst kommen als
 /// `Err`; die Befunde der Prüfung als Liste (Rückgabewert des Befehls 1, wenn ein Fehler dabei ist).
@@ -220,7 +229,7 @@ pub fn manifest_pruefen(text: &str, out: &mut Vec<Befund>) {
                 .mit("want", planora_plugin::API_VERSION),
         );
     }
-    if !m.license.trim().is_empty() && !gpl_vertraeglich(&m.license) {
+    if !m.license.trim().is_empty() && !license_ok(&m.license) {
         out.push(Befund::hinweis("license-not-gpl-compatible").mit("license", &m.license));
     }
 }
@@ -299,97 +308,6 @@ pub fn symbol_pruefen(name: &str, inhalt: &[u8]) -> Option<Befund> {
     None
 }
 
-/// Verträgt sich der SPDX-Ausdruck mit der GPL-3.0 des Programms? `OR`: eine Möglichkeit genügt,
-/// `AND`: alle; eine Ausnahme (`WITH`) erweitert nur Rechte. Unbekanntes gilt als nicht verträglich
-/// (nur ein Hinweis).
-pub fn gpl_vertraeglich(ausdruck: &str) -> bool {
-    let getrennt = ausdruck.replace('(', " ( ").replace(')', " ) ");
-    let teile: Vec<&str> = getrennt.split_whitespace().collect();
-    let mut pos = 0;
-    let ok = spdx_oder(&teile, &mut pos);
-    ok == Some(true) && pos == teile.len()
-}
-
-/// Lizenzen, die sich mit GPL-3.0 verbinden lassen (Liste der FSF, SPDX-Kennungen).
-const GPL_VERTRAEGLICH: &[&str] = &[
-    "0BSD",
-    "AGPL-3.0",
-    "AGPL-3.0-ONLY",
-    "AGPL-3.0-OR-LATER",
-    "APACHE-2.0",
-    "BSD-2-CLAUSE",
-    "BSD-3-CLAUSE",
-    "BSL-1.0",
-    "CC0-1.0",
-    "GPL-2.0+",
-    "GPL-2.0-OR-LATER",
-    "GPL-3.0",
-    "GPL-3.0+",
-    "GPL-3.0-ONLY",
-    "GPL-3.0-OR-LATER",
-    "ISC",
-    "LGPL-2.1",
-    "LGPL-2.1+",
-    "LGPL-2.1-ONLY",
-    "LGPL-2.1-OR-LATER",
-    "LGPL-3.0",
-    "LGPL-3.0+",
-    "LGPL-3.0-ONLY",
-    "LGPL-3.0-OR-LATER",
-    "MIT",
-    "MIT-0",
-    "MPL-2.0",
-    "UNICODE-3.0",
-    "UNICODE-DFS-2016",
-    "UNLICENSE",
-    "WTFPL",
-    "ZLIB",
-];
-
-fn spdx_oder(t: &[&str], pos: &mut usize) -> Option<bool> {
-    let mut ok = spdx_und(t, pos)?;
-    while t.get(*pos).is_some_and(|w| w.eq_ignore_ascii_case("OR")) {
-        *pos += 1;
-        ok |= spdx_und(t, pos)?;
-    }
-    Some(ok)
-}
-
-fn spdx_und(t: &[&str], pos: &mut usize) -> Option<bool> {
-    let mut ok = spdx_einzeln(t, pos)?;
-    while t.get(*pos).is_some_and(|w| w.eq_ignore_ascii_case("AND")) {
-        *pos += 1;
-        ok &= spdx_einzeln(t, pos)?;
-    }
-    Some(ok)
-}
-
-fn spdx_einzeln(t: &[&str], pos: &mut usize) -> Option<bool> {
-    let w = *t.get(*pos)?;
-    *pos += 1;
-    if w == "(" {
-        let ok = spdx_oder(t, pos)?;
-        if t.get(*pos) != Some(&")") {
-            return None;
-        }
-        *pos += 1;
-        return Some(ok);
-    }
-    if w == ")"
-        || ["AND", "OR", "WITH"]
-            .iter()
-            .any(|k| w.eq_ignore_ascii_case(k))
-    {
-        return None;
-    }
-    if t.get(*pos).is_some_and(|w| w.eq_ignore_ascii_case("WITH")) {
-        // Die Ausnahme selbst (z. B. LLVM-exception) erweitert nur Rechte.
-        t.get(*pos + 1)?;
-        *pos += 2;
-    }
-    Some(GPL_VERTRAEGLICH.contains(&w.to_ascii_uppercase().as_str()))
-}
-
 /// Der Vertrag des SDK als `Resolve` mit Welt `plugin`.
 fn vertrag() -> (Resolve, WorldId) {
     let mut r = Resolve::default();
@@ -403,12 +321,18 @@ fn vertrag() -> (Resolve, WorldId) {
 }
 
 /// Prüft eine Komponente gegen den Vertrag `planora_plugin::WIT`: Komponente statt Kern-Modul,
-/// Vertragsversion, nur Importe aus `planora:plugin` und dem WASI des Hosts, gleiche Signaturen
+/// gültiger Kerncode, Vertragsversion, nur Importe aus `planora:plugin` und dem WASI des Hosts
+/// ([`planora_plugin_package::WASI_INTERFACES`]), gleiche Signaturen
 /// und alle Exporte des Vertrags.
 pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
     let mut out = Vec::new();
     if !wasmparser::Parser::is_component(wasm) {
         out.push(Befund::fehler("not-a-component"));
+        return out;
+    }
+    // Die ganze Komponente samt Kernmodulen, wie `Component::new` im Host.
+    if let Err(e) = Validator::new_with_features(HOST_FEATURES).validate_all(wasm) {
+        out.push(Befund::fehler("component-invalid").mit("error", e.message()));
         return out;
     }
     let (r, welt) = match wit_component::decode(wasm) {
@@ -475,12 +399,7 @@ pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
                     }
                 }
             }
-            ("wasi", p)
-                if WASI_PAKETE.contains(&p)
-                    && paket
-                        .version
-                        .as_ref()
-                        .is_none_or(|v| v.major == 0 && v.minor == 2) => {}
+            ("wasi", _) if wasi_import_ok(&name) => {}
             _ => out.push(Befund::fehler("component-unknown-import").mit("name", name)),
         }
     }

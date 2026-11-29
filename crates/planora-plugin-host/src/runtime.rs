@@ -1583,6 +1583,19 @@ impl Engine {
         })
     }
 
+    /// Alles, was ein Plug-in importieren kann: WASI (`wasmtime_wasi::p2`, die Uhr mit Frist) und
+    /// die Schnittstellen des Vertrags (die mit Listen und Texten roh).
+    fn linker(&self) -> wasmtime::Result<Linker<State>> {
+        let mut linker = Linker::<State>::new(&self.inner);
+        linker.allow_shadowing(true);
+        wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+        clock_with_deadline(&mut linker)?;
+        linker.allow_shadowing(false);
+        v0_6::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
+        roh_binden(&mut linker)?;
+        Ok(linker)
+    }
+
     /// Legt eine Instanz aus einer schon übersetzten Komponente an (siehe `places::load_component`).
     pub fn instantiate_component(
         &self,
@@ -1631,15 +1644,7 @@ impl Engine {
                 error = format!("{e:#}")
             ))
         };
-        let mut linker = Linker::<State>::new(&self.inner);
-        linker.allow_shadowing(true);
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(setup)?;
-        clock_with_deadline(&mut linker).map_err(setup)?;
-        linker.allow_shadowing(false);
-        // Die Schnittstellen des Vertrags, die mit Listen und Texten danach roh.
-        v0_6::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
-            .and_then(|()| roh_binden(&mut linker))
-            .map_err(setup)?;
+        let linker = self.linker().map_err(setup)?;
 
         let stdout = Ausgabe::default();
         let stderr = Ausgabe::default();
@@ -2796,5 +2801,86 @@ mod tests {
     fn limiter_caps_counts() {
         let g = Grenzen::new(Speicherkonto::new(64));
         assert_eq!((g.instances(), g.memories(), g.tables()), (32, 8, 8));
+    }
+
+    /// Die WASI-Schnittstellen aus den WIT-Dateien von wasmtime-wasi (`interface` je `package`),
+    /// mit der Version des Pakets.
+    fn wasi_aus_wit() -> Vec<(String, String)> {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let meta = std::process::Command::new(cargo)
+            .args(["metadata", "--format-version", "1", "--manifest-path"])
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+            .output()
+            .unwrap();
+        assert!(meta.status.success());
+        let meta: serde_json::Value = serde_json::from_slice(&meta.stdout).unwrap();
+        let wasi = meta["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "wasmtime-wasi")
+            .unwrap();
+        let dir = std::path::Path::new(wasi["manifest_path"].as_str().unwrap())
+            .parent()
+            .unwrap()
+            .join("src/p2/wit/deps");
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let text = std::fs::read_to_string(e.unwrap().path()).unwrap();
+            let mut paket = None;
+            for zeile in text.lines() {
+                if let Some(p) = zeile.strip_prefix("package ") {
+                    paket = Some(p.trim_end_matches(';').trim().to_string());
+                } else if let Some(i) = zeile.strip_prefix("interface ") {
+                    let p = paket.as_deref().unwrap();
+                    let (name, version) = p.split_once('@').unwrap();
+                    let i = i.trim_end_matches('{').trim();
+                    out.push((format!("{name}/{i}"), version.to_string()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Der Linker des Hosts bietet genau die WASI-Schnittstellen an, die
+    /// `planora_plugin_package::WASI_INTERFACES` nennt (und die `cargo planora check` erlaubt):
+    /// jede aus der Liste, keine andere aus den WIT-Dateien von wasmtime-wasi.
+    #[test]
+    fn wasi_liste_gleich_dem_linker() {
+        let engine = Engine::new().unwrap();
+        let linker = engine.linker().unwrap();
+        // Kennt der Linker den Namen schon, scheitert ein zweites Anlegen (ohne Überschreiben).
+        let bietet = |name: &str| {
+            let mut l = linker.clone();
+            l.allow_shadowing(false);
+            l.root().func_wrap(name, |_, (): ()| Ok(())).is_err()
+        };
+        let aus_wit = wasi_aus_wit();
+        assert!(aus_wit.len() > 20, "{aus_wit:?}");
+        let version = aus_wit[0].1.clone();
+        let mut kandidaten: Vec<String> = aus_wit.iter().map(|(n, _)| n.clone()).collect();
+        kandidaten.extend(
+            planora_plugin_package::WASI_INTERFACES
+                .iter()
+                .map(|s| s.to_string()),
+        );
+        kandidaten.sort();
+        kandidaten.dedup();
+        for name in &kandidaten {
+            let voll = format!("{name}@{version}");
+            assert_eq!(
+                bietet(&voll),
+                planora_plugin_package::WASI_INTERFACES.contains(&name.as_str()),
+                "{voll}"
+            );
+            assert_eq!(
+                planora_plugin_package::wasi_import_ok(&voll),
+                bietet(&voll),
+                "{voll}"
+            );
+        }
+        assert!(!bietet("wasi:http/types@0.2.0"));
+        assert!(!bietet(&format!("wasi:cli/run@{version}")));
     }
 }

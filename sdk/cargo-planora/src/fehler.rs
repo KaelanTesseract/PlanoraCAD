@@ -100,6 +100,7 @@ pub const KENNUNGEN: &[&str] = &[
     "license-not-gpl-compatible",
     "not-a-component",
     "component-unreadable",
+    "component-invalid",
     "component-wrong-contract",
     "component-unknown-import",
     "component-signature",

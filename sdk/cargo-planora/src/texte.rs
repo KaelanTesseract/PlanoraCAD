@@ -248,6 +248,11 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "The component plugin.wasm cannot be read: {error}",
     ),
     (
+        "component-invalid",
+        "plugin.wasm ist ungültig, PlanoraCAD würde es nicht laden: {error}",
+        "plugin.wasm is invalid; PlanoraCAD would not load it: {error}",
+    ),
+    (
         "component-wrong-contract",
         "Die Komponente nutzt den Vertrag planora:plugin@{have}; dieses SDK hat einen anderen. Baue mit der passenden Version von planora-plugin neu.",
         "The component uses the contract planora:plugin@{have}; this SDK has a different one. Rebuild with the matching version of planora-plugin.",
