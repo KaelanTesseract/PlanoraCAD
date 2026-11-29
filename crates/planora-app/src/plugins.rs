@@ -236,6 +236,8 @@ pub struct Plugins {
     /// Gemerkte Entwicklungsordner, die sich nicht laden ließen (Ordner, Grund): sie stehen als
     /// Eintrag mit Grund in der Verwaltung und bleiben gemerkt („Neu laden“ versucht es wieder).
     dev_failures: Vec<(PathBuf, String)>,
+    /// Dateiüberwachung der Entwicklungs-Plug-ins („Bei Änderung neu laden“).
+    dev_watch: crate::plugin_watch::DevWatch,
 }
 
 impl Default for Plugins {
@@ -457,6 +459,7 @@ impl Plugins {
             finished_jobs: VecDeque::new(),
             jobs_moved: false,
             dev_failures: Vec::new(),
+            dev_watch: crate::plugin_watch::DevWatch::new(),
         };
         let services = plugins.document.services();
         plugins.host.set_services(Box::new(services));
@@ -884,6 +887,7 @@ impl Plugins {
                 self.forget(&id);
                 self.banners.retain(|b| b.plugin != id);
                 self.host.remove_dev(&id);
+                self.dev_watch.untrack(&id);
             }
             self.dev_failures.clear();
         }
@@ -918,6 +922,7 @@ impl Plugins {
         // Die vorige Instanz (installiert oder ein älterer Stand) ist fort.
         self.forget(&id);
         self.banners.retain(|b| b.plugin != id);
+        self.watch_dev(&id);
         self.sync_file_keys();
         Ok(id)
     }
@@ -932,7 +937,18 @@ impl Plugins {
         self.forget(id);
         self.banners.retain(|b| b.plugin != id);
         self.host.reload(id);
+        self.watch_dev(id);
         self.sync_file_keys();
+    }
+
+    /// Nimmt das Entwicklungs-Plug-in `id` in die Dateiüberwachung auf, mit dem Stand der
+    /// `plugin.wasm`, wie sie jetzt geladen ist.
+    fn watch_dev(&mut self, id: &str) {
+        if let Some(dir) = self.dev_dir(id) {
+            let wasm = dir.join("plugin.wasm");
+            let stamp = crate::plugin_watch::file_stamp(&wasm);
+            self.dev_watch.track(id, wasm, stamp);
+        }
     }
 
     /// „Neu laden“ aller Entwicklungs-Plug-ins (Taste [`crate::keymap::Action::PluginReload`]);
@@ -956,6 +972,7 @@ impl Plugins {
         self.forget(id);
         self.banners.retain(|b| b.plugin != id);
         self.host.remove_dev(id);
+        self.dev_watch.untrack(id);
         if let Some(dir) = dir {
             config.plugin_dev.folders.retain(|f| *f != dir);
         }
@@ -1015,6 +1032,7 @@ impl Plugins {
                 Ok(id) => {
                     self.forget(&id);
                     self.banners.retain(|b| b.plugin != id);
+                    self.watch_dev(&id);
                 }
                 Err(reason) => {
                     diag::warn(&format!(
@@ -1866,6 +1884,18 @@ impl Plugins {
         }
         self.clipboard_out.clear();
         let mut acted = changed || !self.messages.is_empty();
+        // „Bei Änderung neu laden“: nur mit Entwicklermodus und `auto_reload` wird überhaupt
+        // nach den Dateien gefragt.
+        let watching = config.plugin_dev.enabled && config.plugin_dev.auto_reload;
+        if watching {
+            let due = self
+                .dev_watch
+                .tick(std::time::Instant::now(), &crate::plugin_watch::file_stamp);
+            for id in &due {
+                self.reload_dev(id);
+            }
+            acted |= !due.is_empty();
+        }
         let was_reading = self.is_reading();
         self.poll_reading();
         acted |= was_reading && !self.is_reading();
@@ -1979,6 +2009,9 @@ impl Plugins {
             || self.catalog.is_loading()
         {
             ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        if watching && !self.dev_watch.is_empty() {
+            ctx.request_repaint_after(crate::plugin_watch::POLL);
         }
         // Eine Antwort in diesem Bild ändert `config.plugins` erst nach dem nächsten `poll`; nach
         // dem Installieren wird gleich gespeichert.

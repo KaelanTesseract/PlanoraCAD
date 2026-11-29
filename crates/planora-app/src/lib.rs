@@ -83,6 +83,7 @@ pub mod plugin_repo;
 pub mod plugin_settings;
 pub mod plugin_status;
 pub mod plugin_tree;
+pub mod plugin_watch;
 pub mod plugins;
 pub mod profile_pick;
 pub mod project_actions;
