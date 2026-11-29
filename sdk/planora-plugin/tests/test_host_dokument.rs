@@ -27,6 +27,15 @@ fn kurz(r: Result<()>) -> String {
     r.map_or_else(|e| e, |()| "ok".to_string())
 }
 
+/// Ist `e` der eigene Text des Test-Hosts auf Deutsch oder Englisch (nach Systemsprache)?
+fn text_ist(e: &str, de: &str, en: &str) -> bool {
+    e == de || e == en
+}
+
+fn kein_schritt(e: &str) -> bool {
+    text_ist(e, "Kein Schritt offen", "No step is open")
+}
+
 /// Die Befehle des Test-Plug-ins (im Menü des Plug-ins).
 fn befehle(ids: &[&str]) -> Vec<Command> {
     ids.iter()
@@ -52,6 +61,7 @@ impl Plugin for Schritte {
                 "lang",
                 "lang-weiter",
                 "set-ohne-begin",
+                "schluessel",
             ]),
             workspaces: Vec::new(),
             settings: None,
@@ -91,6 +101,14 @@ impl Plugin for Schritte {
             "set-ohne-begin" => {
                 let r = document::set(&abschnitt(4));
                 self.results.push(kurz(r));
+                Ok(())
+            }
+            "schluessel" => {
+                // Der Schlüssel eines Schritts hat höchstens 256 Bytes (wie im Programm).
+                let r = document::begin(&"k".repeat(257), &[]);
+                self.results.push(kurz(r));
+                document::begin(&"k".repeat(256), &[])?;
+                document::rollback();
                 Ok(())
             }
             other => Err(format!("unbekannt: {other}")),
@@ -179,7 +197,26 @@ fn langer_schritt_bleibt_offen() {
 fn set_ohne_begin_ist_ein_fehler() {
     let mut host = gestartet();
     host.run_command("set-ohne-begin", ctx()).unwrap();
-    assert_ne!(plugin(&host).results[0], "ok");
+    assert!(
+        kein_schritt(&plugin(&host).results[0]),
+        "{:?}",
+        plugin(&host).results
+    );
+}
+
+#[test]
+fn schluessel_hoechstens_256_bytes() {
+    let mut host = gestartet();
+    host.run_command("schluessel", ctx()).unwrap();
+    let e = &plugin(&host).results[0];
+    assert!(
+        text_ist(
+            e,
+            "Ein Text eines Befehls ist zu lang (höchstens 256 Bytes)",
+            "A text of a command is too long (at most 256 bytes)"
+        ),
+        "{e}"
+    );
 }
 
 #[test]
@@ -188,7 +225,11 @@ fn lesende_aufrufe_schreiben_nicht_und_ohne_dokument_kein_schritt() {
     host.document_event(DocumentEvent::Closed);
     assert!(host.document_state().is_none());
     // `on-document` darf keinen Schritt beginnen.
-    assert_ne!(plugin(&host).results[0], "ok");
+    let e = &plugin(&host).results[0];
+    assert!(
+        text_ist(e, "Dieser Aufruf darf nur lesen", "This call may only read"),
+        "{e}"
+    );
     assert!(host.run_command("voll", ctx()).is_err());
     host.document_event(DocumentEvent::Opened);
     host.run_command("voll", ctx()).unwrap();
@@ -201,11 +242,18 @@ struct DokumentImInit {
     begin: Option<String>,
     get_leer: bool,
     state_leer: bool,
+    /// `set`, `remove` und `commit` ohne Schritt.
+    ohne_schritt: Vec<String>,
 }
 
 impl Plugin for DokumentImInit {
     fn init(&mut self, _info: HostInfo) -> Result<Registration> {
         self.begin = Some(kurz(document::begin("x", &[])));
+        self.ohne_schritt = vec![
+            kurz(document::set(&abschnitt(1))),
+            kurz(document::remove()),
+            kurz(document::commit()),
+        ];
         self.get_leer = document::get().is_none();
         self.state_leer = document::state().is_none();
         Ok(Registration {
@@ -231,6 +279,13 @@ fn dokument_in_init_wie_im_programm() {
     // `get` und `state` haben keinen Fehlerweg: Ohne Dienste melden sie wie im Programm `none`.
     assert!(p.get_leer);
     assert!(p.state_leer);
+    // Ohne Schritt (`begin` ging nicht) scheitern `set`, `remove` und `commit` daran, noch vor
+    // den fehlenden Diensten.
+    assert!(
+        p.ohne_schritt.iter().all(|e| kein_schritt(e)),
+        "{:?}",
+        p.ohne_schritt
+    );
     // Nach dem Start gibt es das Dokument.
     assert!(host.document_state().is_some());
 }

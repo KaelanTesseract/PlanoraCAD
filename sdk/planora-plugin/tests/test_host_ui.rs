@@ -4,9 +4,9 @@
 
 use planora_plugin::test_host::TestHost;
 use planora_plugin::types::{
-    Area, Command, CommandContext, Dialog, DialogEvent, Field, FieldKind, FieldValue, HostInfo,
-    HttpResponse, Level, PickKind, Picked, Registration, RequestId, RequestResult, Right, Status,
-    StatusLevel, TreeEvent, TreeNode,
+    Area, ClipTarget, Command, CommandContext, Dialog, DialogEvent, Environment, Field, FieldKind,
+    FieldValue, HostInfo, HttpResponse, LengthUnit, Level, PickKind, Picked, Registration,
+    RequestId, RequestResult, Right, Status, StatusLevel, Theme, TreeEvent, TreeNode,
 };
 use planora_plugin::{Plugin, Result, clipboard, data, folder, log, net, rights, tr, ui};
 
@@ -25,6 +25,13 @@ struct Probe {
     picked: Vec<(String, String)>,
     /// Was `on-tree` meldete.
     tree_events: Vec<(String, String)>,
+    /// Was `on-environment`, `on-paste`, `on-copy`, `on-cut` und `shutdown` meldeten.
+    events: Vec<String>,
+}
+
+/// Ist `e` der eigene Text des Test-Hosts auf Deutsch oder Englisch (nach Systemsprache)?
+fn text_ist(e: &str, de: &str, en: &str) -> bool {
+    e == de || e == en
 }
 
 fn kurz<T>(r: Result<T>) -> String {
@@ -61,6 +68,7 @@ impl Plugin for Probe {
                 "ordner",
                 "kopieren",
                 "fortschritt",
+                "liste",
             ]),
             workspaces: Vec::new(),
             settings: None,
@@ -130,8 +138,42 @@ impl Plugin for Probe {
                 ui::message(Level::Warning, "Achtung");
                 Ok(())
             }
+            "liste" => {
+                let r = data::list(Area::Data, "");
+                self.results.push(r.map_or_else(|e| e, |n| n.join(",")));
+                Ok(())
+            }
             other => Err(format!("unbekannt: {other}")),
         }
+    }
+
+    fn on_environment(&mut self, e: Environment) {
+        self.events
+            .push(format!("umgebung {} {}", e.language, tr!("a", n = "x")));
+    }
+
+    fn on_paste(&mut self, target: ClipTarget, text: String) -> Result<()> {
+        let ziel = match target {
+            ClipTarget::Canvas(w) | ClipTarget::Dialog(w) => w,
+        };
+        self.events.push(format!("einfuegen {ziel} {text}"));
+        Ok(())
+    }
+
+    fn on_copy(&mut self, _target: ClipTarget) -> Result<()> {
+        // Kopieren ist ein Aufruf des Nutzers: Die Zwischenablage geht.
+        clipboard::write_text("kopie")?;
+        self.events.push("kopieren".into());
+        Ok(())
+    }
+
+    fn on_cut(&mut self, _target: ClipTarget) -> Result<()> {
+        self.events.push("ausschneiden".into());
+        Ok(())
+    }
+
+    fn shutdown(&mut self) {
+        self.events.push("ende".into());
     }
 
     fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<()> {
@@ -241,13 +283,15 @@ fn ok_schickt_die_werte_des_dialogs() {
 #[test]
 fn koerper_waehlen_braucht_model_read() {
     let mut host = gestartet();
+    let k = host.add_body(None, "Würfel");
     host.run_command("hallo", ctx()).unwrap();
-    assert!(host.pick_body("hallo", "koerper", 7).is_err());
+    assert!(host.pick_body("hallo", "koerper", k).is_err());
     host.grant(Right::ModelRead);
-    host.pick_body("hallo", "koerper", 7).unwrap();
-    assert_eq!(probe(&host).picked, vec![("koerper".into(), "7".into())]);
-    // Das Textfeld ist kein Wahlfeld.
-    assert!(host.pick_body("hallo", "name", 7).is_err());
+    host.pick_body("hallo", "koerper", k).unwrap();
+    assert_eq!(probe(&host).picked, vec![("koerper".into(), k.to_string())]);
+    // Das Textfeld ist kein Wahlfeld; einen unbekannten Körper gibt es nicht zu wählen.
+    assert!(host.pick_body("hallo", "name", k).is_err());
+    assert!(host.pick_body("hallo", "koerper", k + 1).is_err());
 }
 
 #[test]
@@ -308,7 +352,81 @@ fn einstellung_ruft_on_settings() {
     host.set_setting("modul", "2");
     assert_eq!(probe(&host).settings.len(), 1);
     // `on-settings` ist kein Aufruf des Nutzers: keine Zwischenablage.
-    assert_ne!(probe(&host).results[0], "ok");
+    assert!(
+        text_ist(
+            &probe(&host).results[0],
+            "Die Zwischenablage geht nur in Aufrufen, die der Nutzer auslöst",
+            "The clipboard works only in calls the user triggers"
+        ),
+        "{:?}",
+        probe(&host).results
+    );
+}
+
+#[test]
+#[should_panic(expected = "TestHost")]
+fn hoechstens_200_einstellungen() {
+    let mut host = gestartet();
+    for i in 0..=200 {
+        host.set_setting(&format!("k{i}"), "1");
+    }
+}
+
+#[test]
+#[should_panic(expected = "TestHost")]
+fn einstellungen_zusammen_hoechstens_64_kib() {
+    let mut host = gestartet();
+    let wert = "x".repeat(4 << 10);
+    for i in 0..16 {
+        host.set_setting(&format!("k{i}"), &wert);
+    }
+}
+
+#[test]
+fn datenliste_ohne_zwischendateien() {
+    let mut host = gestartet();
+    std::fs::write(host.data_dir().join("a.txt"), b"a").unwrap();
+    std::fs::write(host.data_dir().join("b.txt.Planora-Part"), b"b").unwrap();
+    std::fs::create_dir(host.data_dir().join("c")).unwrap();
+    host.run_command("liste", ctx()).unwrap();
+    assert_eq!(probe(&host).results, vec!["a.txt,c/".to_string()]);
+}
+
+#[test]
+fn umgebung_zwischenablage_und_ende() {
+    let mut host = gestartet().with_texts("de", "a = Hallo { $n }\n");
+    // Dieselbe Umgebung meldet nichts.
+    host.environment(Environment {
+        theme: Theme::Light,
+        unit: LengthUnit::Mm,
+        decimal: ".".into(),
+        language: "en".into(),
+    });
+    host.environment(Environment {
+        theme: Theme::Dark,
+        unit: LengthUnit::Mm,
+        decimal: ",".into(),
+        language: "de".into(),
+    });
+    host.paste(ClipTarget::Dialog("d".into()), "rein").unwrap();
+    host.copy(ClipTarget::Canvas("w".into())).unwrap();
+    host.cut(ClipTarget::Canvas("w".into())).unwrap();
+    assert_eq!(host.clipboard(), Some("kopie"));
+    assert!(
+        host.paste(ClipTarget::Dialog("d".into()), &"x".repeat((1 << 20) + 1))
+            .is_err()
+    );
+    host.shutdown();
+    assert_eq!(
+        probe(&host).events,
+        vec![
+            "umgebung de Hallo x".to_string(),
+            "einfuegen d rein".to_string(),
+            "kopieren".to_string(),
+            "ausschneiden".to_string(),
+            "ende".to_string(),
+        ]
+    );
 }
 
 #[test]
@@ -385,8 +503,16 @@ fn netz_wartet_auf_antwort_und_recht() {
 fn freigegebener_ordner_braucht_recht() {
     let mut host = gestartet();
     host.run_command("ordner", ctx()).unwrap();
-    assert_ne!(probe(&host).results[0], "");
-    assert_ne!(probe(&host).results[1], "ok");
+    for r in &probe(&host).results {
+        assert!(
+            text_ist(
+                r,
+                "Das Recht „fs-folder“ ist nicht erteilt",
+                "The right “fs-folder” is not granted"
+            ),
+            "{r}"
+        );
+    }
     let mut host = gestartet();
     host.grant(Right::FsFolder);
     std::fs::write(host.folder_dir().join("ein.txt"), b"rein").unwrap();
@@ -462,4 +588,65 @@ fn init_darf_in_den_datenordner_schreiben() {
         std::fs::read(host.data_dir().join("start.bin")).unwrap(),
         [7, 8]
     );
+}
+
+/// Ein Plug-in, das in `init` den freigegebenen Ordner anfasst (im Programm fehlen dort die
+/// Dienste; Pfad, Recht und Größe prüft das Programm vorher).
+#[derive(Default)]
+struct OrdnerImInit {
+    results: Vec<String>,
+}
+
+impl Plugin for OrdnerImInit {
+    fn init(&mut self, _info: HostInfo) -> Result<Registration> {
+        self.results = vec![
+            kurz(folder::read("a.txt")),
+            kurz(folder::list("../x")),
+            kurz(folder::write("a.txt", &vec![0; (64 << 20) + 1])),
+            kurz(folder::append("a.txt", b"x")),
+            kurz(folder::read_at("a.txt", 0, (64 << 20) + 1)),
+        ];
+        Ok(Registration {
+            commands: Vec::new(),
+            workspaces: Vec::new(),
+            settings: None,
+        })
+    }
+}
+
+#[test]
+fn ordner_in_init_wie_im_programm() {
+    let dienst = |e: &str| {
+        text_ist(
+            e,
+            "In dieser Programmversion nicht verfügbar.",
+            "Not available in this version of the program.",
+        )
+    };
+    let zu_gross = |e: &str| text_ist(e, "Mehr als 67108864 Bytes", "More than 67108864 bytes");
+    // Ohne Recht: das Recht fehlt.
+    let mut host = TestHost::new();
+    host.start(OrdnerImInit::default()).unwrap();
+    let r = &host.plugin::<OrdnerImInit>().unwrap().results;
+    assert!(
+        text_ist(
+            &r[0],
+            "Das Recht „fs-folder“ ist nicht erteilt",
+            "The right “fs-folder” is not granted"
+        ),
+        "{r:?}"
+    );
+    // Mit Recht: Pfad und Größe vor den fehlenden Diensten.
+    let mut host = TestHost::new();
+    host.grant(Right::FsFolder);
+    host.start(OrdnerImInit::default()).unwrap();
+    let r = &host.plugin::<OrdnerImInit>().unwrap().results;
+    assert!(dienst(&r[0]), "{r:?}");
+    assert!(
+        text_ist(&r[1], "Ungültiger Pfad „../x“", "Invalid path “../x”"),
+        "{r:?}"
+    );
+    assert!(zu_gross(&r[2]), "{r:?}");
+    assert!(dienst(&r[3]), "{r:?}");
+    assert!(zu_gross(&r[4]), "{r:?}");
 }

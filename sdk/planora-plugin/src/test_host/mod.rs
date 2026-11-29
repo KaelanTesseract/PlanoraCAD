@@ -14,8 +14,10 @@
 //! ```
 //!
 //! Der Test steuert wie der Nutzer (Befehl ausführen, Dialogfeld setzen, OK drücken, im Modell
-//! wählen, Baum-Ereignisse senden, Rechte erteilen, Netz- und Dateiantworten geben) und prüft
-//! danach, was das Plug-in getan hat. Grenzen und feste Fehlerkennungen kommen aus
+//! wählen, Körper bearbeiten, Baum-, Modell- und Zeichenflächen-Ereignisse senden, Rechte
+//! erteilen, Netz- und Dateiantworten geben, einfügen, kopieren) und legt das Modell an
+//! (Skizzen, Profile, Körper, Maße). Danach prüft er, was das Plug-in getan hat: Dialoge,
+//! Status, Abschnitt und Schritte, Körper, Zeichenfläche und die Ausgänge seiner Jobs. Grenzen und feste Fehlerkennungen kommen aus
 //! [`crate::limits`], wie im Programm; was der Test-Host nicht nachbildet, steht in
 //! [`NOT_EMULATED`].
 //!
@@ -26,19 +28,25 @@
 pub(crate) mod calls;
 mod daten;
 mod dokument;
+mod flaeche;
+mod jobs;
+mod koerper;
+mod modell;
 mod texte;
+mod treiber;
 mod ui;
+
+pub use koerper::TestBody;
 
 use crate::Plugin;
 use crate::Result;
 use crate::limits::{CODES, LIMITS};
-use crate::text::with_text;
 use crate::types::{
     Area, BodyInfo, BodyProps, BodyRecipe, CanvasEvent, ClipTarget, CommandContext, Dialog,
-    DialogEvent, DocState, DocumentEvent, Environment, FieldKind, FieldValue, FileFilter, FileMode,
-    HostInfo, HttpResponse, JobId, JobOutcome, LayerInfo, LengthUnit, Level, MenuItem, PickKind,
-    Picked, Profile, Registration, RequestId, RequestResult, Right, Section, SketchInfo, Status,
-    Theme, TreeEvent, TreeNode, Watch,
+    DialogEvent, DocState, DocumentEvent, Environment, FieldValue, FileFilter, FileMode, HostInfo,
+    HttpResponse, JobId, JobOutcome, LayerInfo, LengthUnit, Level, MenuItem, Profile, Registration,
+    RequestId, RequestResult, Right, Section, SketchInfo, Status, Theme, TreeEvent, TreeNode,
+    Watch,
 };
 use std::any::Any;
 use std::cell::RefCell;
@@ -60,8 +68,12 @@ pub const NOT_EMULATED: &[&str] = &[
     "Ausfälle: Absturz, Frist, Speichergrenze und Neustart des Plug-ins",
     "Mehrere Dokumente (Tabs): es gibt ein Dokument; Öffnen, Wechseln und Schließen per TestHost::document_event",
     "Wiederherstellen (Redo) und Abschnitte anderer Plug-ins (max-sections-total-bytes)",
-    "Daten- und freigegebener Ordner: Verweise und Junctions, Groß- und Kleinschreibung der Dateisysteme, Zwischendateien auf der Platte",
-    "Jobs, Modell, Körper und Zeichenfläche: Teil 2 des Test-Hosts (bis dahin unsupported)",
+    "Daten- und freigegebener Ordner: Verweise und Junctions, Groß- und Kleinschreibung der Dateisysteme, Zwischendateien auf der Platte (Anhänge hält der Test-Host im Speicher)",
+    "Jobs: laufen nacheinander und synchron nach dem Aufruf, der sie startete, nie gleichzeitig mit dem Plug-in; die Job-Instanz ist frisch (ohne init), teilt aber die statischen Variablen des Prozesses; Abbruch des Nutzers über TestHost::cancel_job_after; crashed (Absturz, Speicher, harte Frist) kommt nur bei einem zu großen Ergebnis",
+    "Modell: Skizzen, Profile, Körper, Hüllen, Abstände und Überschneidungen setzt der Test (add_sketch, add_profile, add_body, set_hull, set_distance, set_interference); ohne gesetzten Wert sind distance und interference unsupported; on-model nur über TestHost::model_changed; model.profile findet nur die gleiche Kennung (kein Wiederfinden); Grenzen der Ausgabe (Punkte, Bytes) und Abbruch an der Frist",
+    "Körper: „Profil gültig“ (Lücken, Schließung, Selbstschnitt) und „Körper baubar“ (Kern, STEP lesen, Netz prüfen) prüft der Test-Host nicht; Summengrenze der STEP-Texte; in-use (Features des Nutzers auf dem Körper); die Hülle eines eingefügten Körpers ist eine Nullhülle ohne Volumen; ein Körper aus TestHost::add_body hat keine Bauanleitung",
+    "Zeichenfläche: Punkte, Fangpunkte und Textbytes je Arbeitsbereich; Darstellung, Fangen, Treffer, Ziehen, Raster, Hover und Einpassen; Tooltips im Zwischenspeicher; Hinweis auf langsame Ereignisse",
+    "Grenzen, die planora_plugin::limits erst mit Task 6 kennt: der Test-Host nutzt eigene Werte für Texte von Befehlen, Schritten, Ebenen und Jobarten (256 Bytes) und Einträge einer Ordnerliste (10 000); übrige wie MAX_TEXT, MAX_FIELDS, MAX_OPTIONS, MAX_TABLE_*, MAX_FILE_FILTERS und MAX_NET prüft er nicht",
 ];
 
 /// Höchstens so viele Ergebnisse (`on-result`) stellt der Test-Host nacheinander zu; mehr deutet
@@ -71,6 +83,17 @@ const MAX_ZUSTELLUNGEN: usize = 10_000;
 /// Platz im eigenen Datenordner, wenn der Test nichts setzt: die Vorgabe von `data-mb` im
 /// Manifest (MB).
 const DATA_MB_VORGABE: u32 = 1024;
+
+/// Höchstens so viele Bytes hat ein Text eines Befehls (Schlüssel eines Schritts, Art eines Jobs,
+/// Ebenen, Untermenüs) im Programm. Eigener Wert, bis `limits` ihn kennt (Task 6, Ruling 20).
+pub(crate) const MAX_COMMAND_STRING: usize = 256;
+
+/// Höchstens so viele Einträge liefert eine Ordnerliste (`data.list`, `folder.list`) im
+/// Programm. Eigener Wert, bis `limits` ihn kennt (Task 6, Ruling 20).
+pub(crate) const MAX_FOLDER_ENTRIES: usize = 10_000;
+
+/// Die Kennung des Plug-ins, wenn der Test keine setzt (Besitzer seiner Körper).
+const PLUGIN_ID_VORGABE: &str = "test.plugin";
 
 /// Eine Grenze aus [`crate::limits::LIMITS`].
 pub(crate) fn grenze(name: &str) -> u64 {
@@ -137,10 +160,13 @@ pub(crate) struct Datei {
     pub(crate) bytes: Vec<u8>,
 }
 
-/// Ein Schritt im Verlauf: Text und der Abschnitt vor dem Schritt.
+/// Ein Schritt im Verlauf: Text und was er änderte.
 pub(crate) struct Schritt {
     pub(crate) label: String,
-    pub(crate) vorher: Option<Section>,
+    /// Der Abschnitt vor dem Schritt (`None`: der Schritt änderte ihn nicht).
+    pub(crate) vorher: Option<Option<Section>>,
+    /// Die Körper vor dem Schritt (`None`: der Schritt änderte keine).
+    pub(crate) koerper_vorher: Option<Vec<koerper::Koerper>>,
 }
 
 /// Das aktive Dokument.
@@ -150,6 +176,10 @@ pub(crate) struct Dokument {
     pub(crate) section_rev: u64,
     pub(crate) model_rev: u64,
     pub(crate) verlauf: Vec<Schritt>,
+    /// Skizzen und Körper.
+    pub(crate) modell: modell::Modell,
+    /// Die Zeichenflächen der Arbeitsbereiche.
+    pub(crate) flaeche: flaeche::Flaeche,
 }
 
 impl Dokument {
@@ -160,6 +190,8 @@ impl Dokument {
             section_rev: 0,
             model_rev: 0,
             verlauf: Vec::new(),
+            modell: modell::Modell::default(),
+            flaeche: flaeche::Flaeche::default(),
         }
     }
 }
@@ -172,6 +204,10 @@ pub(crate) struct Transaktion {
     pub(crate) dokument: u64,
     /// `None`: nichts geändert; `Some(None)`: Abschnitt entfernt.
     pub(crate) aenderung: Option<Option<Section>>,
+    /// Die Änderungen an Körpern (`bodies.*`).
+    pub(crate) koerper: Vec<koerper::Op>,
+    /// Bytes der Körperdaten im Schritt (Budget `max-step-body-bytes`).
+    pub(crate) koerper_bytes: usize,
 }
 
 /// Der Zustand des Test-Hosts: alles, was die Importe lesen und schreiben.
@@ -214,6 +250,26 @@ pub(crate) struct Zustand {
     /// Stehen die Programmdienste bereit (Dokument, Dateien, Ordner)? Während `init` nicht, wie
     /// im Programm.
     pub(crate) dienste: bool,
+    /// Die Kennung des Plug-ins (Besitzer seiner Körper).
+    pub(crate) plugin_id: String,
+    /// Die angemeldeten Arbeitsbereiche (erst nach `init`).
+    pub(crate) arbeitsbereiche: Vec<String>,
+    // Umgebung
+    pub(crate) thema: Theme,
+    pub(crate) einheit: LengthUnit,
+    /// Das Dezimalzeichen, wenn die Umgebung es setzte (sonst nach der Sprache).
+    pub(crate) dezimalzeichen: Option<String>,
+    /// Der Hinweis am Zeiger (`canvas.set-cursor-hint`), übersetzt.
+    pub(crate) zeigerhinweis: Option<String>,
+    // Jobs
+    pub(crate) jobs: VecDeque<jobs::Job>,
+    pub(crate) letzter_job: JobId,
+    pub(crate) abbruch_nach: Option<u32>,
+    /// Der laufende Job (`run-job`); dann gehen die Importe an [`jobs::ImJob`].
+    pub(crate) job_lauf: Option<jobs::JobLauf>,
+    /// Der Job, dessen Aufruf eben endete.
+    pub(crate) job_ende: Option<jobs::JobLauf>,
+    pub(crate) job_fortschritt: Vec<Option<f32>>,
 }
 
 /// Index eines Rechts in [`Zustand::rechte`].
@@ -272,10 +328,24 @@ impl Zustand {
         self.naechste_anfrage
     }
 
+    /// Das Dezimalzeichen: aus der Umgebung, sonst nach der Sprache.
+    pub(crate) fn dezimal(&self) -> String {
+        self.dezimalzeichen
+            .clone()
+            .unwrap_or_else(|| dezimal(&self.sprache).to_string())
+    }
+
     /// Ende eines Aufrufs: Ein kurzer Schritt ohne `commit` wird verworfen, ein langer bleibt
-    /// offen (wie im Programm).
+    /// offen (wie im Programm). Endet ein Job, verfallen seine offenen Anhänge.
     fn aufruf_ende(&mut self) {
         self.aufruf = None;
+        if let Some(lauf) = self.job_lauf.take() {
+            for ziel in &lauf.anhaenge {
+                self.anhaenge.remove(ziel);
+            }
+            self.job_ende = Some(lauf);
+            return;
+        }
         if self.transaktion.as_ref().is_some_and(|t| !t.lang) {
             self.transaktion = None;
         }
@@ -312,8 +382,13 @@ pub(crate) fn with_current<R>(f: impl FnOnce(&mut dyn calls::Calls) -> R) -> R {
         panic!("{}", texte::t("ausserhalb", &[("name", "?")]));
     };
     let mut halter = Zuruecklegen(Some(z));
-    let z = halter.0.as_deref_mut();
-    f(z.expect("Zustand liegt bereit"))
+    let z = halter.0.as_deref_mut().expect("Zustand liegt bereit");
+    // Im Job gelten die Importe des Jobs (wie `JobHost` im Programm).
+    if z.job_lauf.is_some() {
+        f(&mut jobs::ImJob(z))
+    } else {
+        f(z)
+    }
 }
 
 /// Wie [`with_current`], mit dem Namen des Imports in der Panik außerhalb eines Aufrufs.
@@ -331,15 +406,15 @@ pub(crate) fn with_import<R>(
 }
 
 /// Das Plug-in ohne seinen Typ: je Export eine Methode (das Merkmal [`Plugin`] verlangt
-/// `Default` und lässt sich darum nicht als `dyn` halten). Einige Exporte (Jobs, Modell,
-/// Zeichenfläche, Zwischenablage, Umgebung) treibt erst Teil 2 des Test-Hosts an.
-#[allow(dead_code)]
+/// `Default` und lässt sich darum nicht als `dyn` halten).
 trait Instanz: Any {
     fn init(&mut self, info: HostInfo) -> Result<Registration>;
     fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<()>;
     fn on_result(&mut self, id: RequestId, result: RequestResult);
     fn shutdown(&mut self);
     fn on_document(&mut self, e: DocumentEvent);
+    /// Umschreiben alter Abschnitte treibt der Test-Host nicht an (ein Dokument, kein Laden).
+    #[allow(dead_code)]
     fn section_upgrade(&mut self, old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>>;
     fn tree(&mut self) -> Vec<TreeNode>;
     fn on_tree(&mut self, node: String, e: TreeEvent);
@@ -458,6 +533,8 @@ pub struct TestHost {
     registrierung: Option<Registration>,
     /// Der zuletzt gelesene Baum (`tree`).
     baum: Vec<TreeNode>,
+    /// Stand der Hinweis auf ein gekürztes Kontextmenü schon im Protokoll (einmal je Start)?
+    menue_gemeldet: bool,
 }
 
 impl Default for TestHost {
@@ -472,6 +549,27 @@ impl Drop for TestHost {
             let _ = std::fs::remove_dir_all(&z.wurzel);
         }
     }
+}
+
+/// Ruft `plugin` mit dem Zustand `zustand` im Faden (`zustand` ist danach wieder da, auch nach
+/// einer Panik).
+fn aufruf_in<R>(
+    zustand: &mut Option<Box<Zustand>>,
+    plugin: &mut dyn Instanz,
+    art: Art,
+    f: impl FnOnce(&mut dyn Instanz) -> R,
+) -> R {
+    let mut z = zustand
+        .take()
+        .unwrap_or_else(|| panic!("{}", texte::t("verschachtelt", &[])));
+    z.aufruf = Some(art);
+    AKTIV.with(|a| {
+        let mut a = a.borrow_mut();
+        assert!(a.is_none(), "{}", texte::t("verschachtelt", &[]));
+        *a = Some(z);
+    });
+    let _zurueck = Aufruf { zustand };
+    f(plugin)
 }
 
 /// Legt den Zustand und das Plug-in nach einem Aufruf zurück, auch nach einer Panik.
@@ -534,6 +632,18 @@ impl TestHost {
             naechstes_dokument: 2,
             transaktion: None,
             dienste: false,
+            plugin_id: PLUGIN_ID_VORGABE.to_string(),
+            arbeitsbereiche: Vec::new(),
+            thema: Theme::Light,
+            einheit: LengthUnit::Mm,
+            dezimalzeichen: None,
+            zeigerhinweis: None,
+            jobs: VecDeque::new(),
+            letzter_job: 0,
+            abbruch_nach: None,
+            job_lauf: None,
+            job_ende: None,
+            job_fortschritt: Vec::new(),
         };
         TestHost {
             zustand: Some(Box::new(zustand)),
@@ -541,7 +651,15 @@ impl TestHost {
             gestartet: false,
             registrierung: None,
             baum: Vec::new(),
+            menue_gemeldet: false,
         }
+    }
+
+    /// Die Kennung des Plug-ins wie im Manifest (`id`), Vorgabe `test.plugin`: Seine Körper
+    /// gehören ihr (`body-info.owner`), `bodies.own` liefert nur diese.
+    pub fn with_plugin_id(mut self, id: &str) -> TestHost {
+        self.z_mut().plugin_id = id.to_string();
+        self
     }
 
     /// Die Sprache des Programms (für `host-info` und `i18n.text`).
@@ -579,36 +697,25 @@ impl TestHost {
         let Some(mut plugin) = self.plugin.take() else {
             panic!("{}", texte::t("nicht-gestartet", &[]));
         };
-        let r = {
-            let mut z = self
-                .zustand
-                .take()
-                .unwrap_or_else(|| panic!("{}", texte::t("verschachtelt", &[])));
-            z.aufruf = Some(art);
-            AKTIV.with(|a| {
-                let mut a = a.borrow_mut();
-                assert!(a.is_none(), "{}", texte::t("verschachtelt", &[]));
-                *a = Some(z);
-            });
-            let _zurueck = Aufruf {
-                zustand: &mut self.zustand,
-            };
-            f(&mut *plugin)
-        };
+        let r = aufruf_in(&mut self.zustand, &mut *plugin, art, f);
         self.plugin = Some(plugin);
         r
     }
 
-    /// Stellt die Ergebnisse der Anfragen zu (`on-result`), bis keine mehr warten.
+    /// Stellt die Ergebnisse der Anfragen zu (`on-result`) und lässt die gestarteten Jobs laufen
+    /// (`run-job`, dann `on-job`), bis nichts mehr wartet.
     fn zustellen(&mut self) {
         if self.plugin.is_none() {
             return;
         }
         for _ in 0..MAX_ZUSTELLUNGEN {
-            let Some((id, result)) = self.z_mut().zustellungen.pop_front() else {
+            if let Some((id, result)) = self.z_mut().zustellungen.pop_front() {
+                self.aufruf(SCHREIBEN, |p| p.on_result(id, result));
+                continue;
+            }
+            if !self.job_laufen() {
                 return;
-            };
-            self.aufruf(SCHREIBEN, |p| p.on_result(id, result));
+            }
         }
         let max = MAX_ZUSTELLUNGEN.to_string();
         panic!("{}", texte::t("endlos", &[("max", &max)]));
@@ -628,9 +735,9 @@ impl TestHost {
                 api_version: crate::API_VERSION.to_string(),
                 program_version: format!("test-host {}", env!("CARGO_PKG_VERSION")),
                 language: z.sprache.clone(),
-                theme: Theme::Light,
-                unit: LengthUnit::Mm,
-                decimal: dezimal(&z.sprache).to_string(),
+                theme: z.thema,
+                unit: z.einheit,
+                decimal: z.dezimal(),
                 settings: z
                     .einstellungen
                     .iter()
@@ -648,6 +755,9 @@ impl TestHost {
             Ok(reg) => {
                 self.gestartet = true;
                 self.registrierung = Some(reg.clone());
+                self.menue_gemeldet = false;
+                self.z_mut().arbeitsbereiche =
+                    reg.workspaces.iter().map(|w| w.id.clone()).collect();
                 self.zustellen();
             }
             Err(_) => self.plugin = None,
@@ -750,124 +860,6 @@ impl TestHost {
         r
     }
 
-    /// Ein Ereignis des offenen Dialogs `dialog`, wie es das Programm schickt: `changed`
-    /// übernimmt den Wert, `ok` und `cancel` schließen den Dialog vorher.
-    pub fn dialog_event(&mut self, dialog: &str, ev: DialogEvent) -> Result<()> {
-        self.gestartet_pruefen();
-        let Some(i) = self.z().dialoge.iter().position(|d| d.id == dialog) else {
-            return Err(texte::t("dialog-fehlt", &[("id", dialog)]));
-        };
-        match &ev {
-            DialogEvent::Changed((feld, wert)) => {
-                self.feld_pruefen(i, feld, wert)?;
-                self.z_mut().dialog_werte[i]
-                    .werte
-                    .insert(feld.clone(), wert.clone());
-            }
-            DialogEvent::Ok(_) | DialogEvent::Cancel => {
-                let z = self.z_mut();
-                z.dialoge.remove(i);
-                z.dialog_werte.remove(i);
-            }
-        }
-        let dialog = dialog.to_string();
-        let r = self.aufruf(NUTZER, |p| p.handle_dialog(dialog, ev));
-        self.zustellen();
-        r
-    }
-
-    /// Passt `wert` zum Feld `feld` des Dialogs `i`?
-    fn feld_pruefen(&self, i: usize, feld: &str, wert: &FieldValue) -> Result<()> {
-        let d = &self.z().dialoge[i];
-        let Some(f) = d.fields.iter().find(|f| f.id == feld) else {
-            return Err(texte::t(
-                "feld-fehlt",
-                &[("dialog", &d.id), ("field", feld)],
-            ));
-        };
-        let passt = match (&f.kind, wert) {
-            (FieldKind::Text(_), FieldValue::Text(_))
-            | (FieldKind::Number(_), FieldValue::Number(_))
-            | (FieldKind::Toggle(_), FieldValue::Toggle(_))
-            | (FieldKind::Choice(_) | FieldKind::Buttons(_), FieldValue::Choice(_))
-            | (FieldKind::Table(_), FieldValue::Table(_)) => true,
-            (FieldKind::Pick(k), FieldValue::Picked(p)) => matches!(
-                (k, p),
-                (PickKind::Sketch, Picked::Sketch(_))
-                    | (PickKind::Profile, Picked::Profile(_))
-                    | (PickKind::Body, Picked::Body(_))
-                    | (_, Picked::None)
-            ),
-            _ => false,
-        };
-        if !passt {
-            return Err(texte::t("feld-art", &[("field", feld)]));
-        }
-        Ok(())
-    }
-
-    /// Der Nutzer setzt das Feld `field` des Dialogs `dialog` (`changed`).
-    pub fn set_field(&mut self, dialog: &str, field: &str, value: FieldValue) -> Result<()> {
-        if matches!(value, FieldValue::Picked(_)) {
-            return self.pick_value(dialog, field, value);
-        }
-        self.dialog_event(dialog, DialogEvent::Changed((field.to_string(), value)))
-    }
-
-    /// Der Nutzer wählt im Modell für das Wahlfeld `field` (braucht `model-read` wie im
-    /// Programm).
-    pub fn pick(&mut self, dialog: &str, field: &str, picked: Picked) -> Result<()> {
-        self.pick_value(dialog, field, FieldValue::Picked(picked))
-    }
-
-    /// Der Nutzer wählt den Körper `body` für das Wahlfeld `field` (Körper wählen).
-    pub fn pick_body(&mut self, dialog: &str, field: &str, body: u64) -> Result<()> {
-        self.pick(dialog, field, Picked::Body(body))
-    }
-
-    fn pick_value(&mut self, dialog: &str, field: &str, value: FieldValue) -> Result<()> {
-        if self.z().recht(Right::ModelRead) != Some(true) {
-            return Err(texte::t("wahl-recht", &[]));
-        }
-        self.dialog_event(dialog, DialogEvent::Changed((field.to_string(), value)))
-    }
-
-    /// Der Nutzer drückt „OK“: `ok` mit den Werten aller Felder.
-    pub fn press_ok(&mut self, dialog: &str) -> Result<()> {
-        let Some(i) = self.z().dialoge.iter().position(|d| d.id == dialog) else {
-            return Err(texte::t("dialog-fehlt", &[("id", dialog)]));
-        };
-        let z = self.z();
-        let werte = z.dialoge[i]
-            .fields
-            .iter()
-            .filter_map(|f| {
-                z.dialog_werte[i]
-                    .werte
-                    .get(&f.id)
-                    .map(|v| (f.id.clone(), v.clone()))
-            })
-            .collect();
-        self.dialog_event(dialog, DialogEvent::Ok(werte))
-    }
-
-    /// Der Nutzer drückt „Abbrechen“ (oder schließt den Dialog).
-    pub fn press_cancel(&mut self, dialog: &str) -> Result<()> {
-        self.dialog_event(dialog, DialogEvent::Cancel)
-    }
-
-    /// Die offenen Dialoge in der Reihenfolge des Öffnens.
-    pub fn dialogs(&self) -> &[Dialog] {
-        &self.z().dialoge
-    }
-
-    /// Der aktuelle Wert eines Felds eines offenen Dialogs.
-    pub fn field(&self, dialog: &str, field: &str) -> Option<&FieldValue> {
-        let z = self.z();
-        let i = z.dialoge.iter().position(|d| d.id == dialog)?;
-        z.dialog_werte[i].werte.get(field)
-    }
-
     /// Die letzte Meldung in der Statuszeile.
     pub fn status(&self) -> Option<&StatusMessage> {
         self.z().status.as_ref()
@@ -889,7 +881,9 @@ impl TestHost {
         &self.z().meldungen
     }
 
-    /// Der Nutzer ändert eine Einstellung des Plug-ins; bei neuem Wert folgt `on-settings`.
+    /// Der Nutzer ändert eine Einstellung des Plug-ins; bei neuem Wert folgt `on-settings`. Über
+    /// den Grenzen des Programms (`max-setting-value`, `max-settings`, `max-settings-total`,
+    /// Kennung höchstens 256 Bytes) eine Panik: Das Programm würde nichts übernehmen.
     pub fn set_setting(&mut self, key: &str, value: &str) {
         let max = grenze_usize("max-setting-value");
         if value.len() > max {
@@ -903,12 +897,36 @@ impl TestHost {
         if z.einstellungen.get(key).map(String::as_str) == Some(value) {
             return;
         }
-        z.einstellungen.insert(key.to_string(), value.to_string());
+        let mut neu = z.einstellungen.clone();
+        neu.insert(key.to_string(), value.to_string());
+        let gesamt: usize = neu.iter().map(|(k, v)| k.len() + v.len()).sum();
+        if neu.len() > grenze_usize("max-settings")
+            || gesamt > grenze_usize("max-settings-total")
+            || key.len() > MAX_COMMAND_STRING
+        {
+            let (count, total) = (
+                grenze_usize("max-settings").to_string(),
+                grenze_usize("max-settings-total").to_string(),
+            );
+            panic!(
+                "{}",
+                texte::t(
+                    "einstellungen-gross",
+                    &[("count", &count), ("total", &total)]
+                )
+            );
+        }
+        z.einstellungen = neu;
         if self.gestartet {
             let changed = vec![key.to_string()];
             self.aufruf(LESEN, |p| p.on_settings(changed));
             self.zustellen();
         }
+    }
+
+    /// Der Hinweis am Zeiger (`canvas.set-cursor-hint`, übersetzt), `None` ohne Hinweis.
+    pub fn cursor_hint(&self) -> Option<&str> {
+        self.z().zeigerhinweis.as_deref()
     }
 
     /// Was das Plug-in zuletzt in die Zwischenablage schrieb.
@@ -979,106 +997,6 @@ impl TestHost {
         }
         self.zustellen();
     }
-
-    /// Der Baum des Plug-ins (`tree`), geprüft auf die Grenzen; über den Grenzen ein Eintrag im
-    /// Protokoll und ein leerer Baum.
-    pub fn tree(&mut self) -> Vec<TreeNode> {
-        self.gestartet_pruefen();
-        let nodes = self.aufruf(LESEN, |p| p.tree());
-        self.zustellen();
-        let nodes = self.baum_pruefen(nodes);
-        self.baum = nodes.clone();
-        nodes
-    }
-
-    /// Der Baum eines Arbeitsbereichs (`workspace-tree`).
-    pub fn workspace_tree(&mut self, workspace: &str) -> Result<Vec<TreeNode>> {
-        self.arbeitsbereich_pruefen(workspace)?;
-        let w = workspace.to_string();
-        let nodes = self.aufruf(LESEN, |p| p.workspace_tree(w));
-        self.zustellen();
-        Ok(self.baum_pruefen(nodes))
-    }
-
-    fn arbeitsbereich_pruefen(&self, workspace: &str) -> Result<()> {
-        self.gestartet_pruefen();
-        let bekannt = self
-            .registrierung
-            .as_ref()
-            .is_some_and(|r| r.workspaces.iter().any(|w| w.id == workspace));
-        if !bekannt {
-            return Err(texte::t("arbeitsbereich-fehlt", &[("id", workspace)]));
-        }
-        Ok(())
-    }
-
-    fn baum_pruefen(&mut self, nodes: Vec<TreeNode>) -> Vec<TreeNode> {
-        let max_knoten = grenze_usize("max-tree-nodes");
-        let max_befehle = grenze_usize("max-tree-commands");
-        let max_text = grenze_usize("max-tree-string");
-        let zu_viel = nodes.len() > max_knoten
-            || nodes.iter().any(|n| {
-                n.commands.len() > max_befehle
-                    || n.id.len() > max_text
-                    || n.label.len() > max_text
-                    || n.commands.iter().any(|c| c.len() > max_text)
-            });
-        if zu_viel {
-            let text = texte::t("baum-grenze", &[]);
-            self.z_mut().protokoll.push((Level::Warning, text));
-            return Vec::new();
-        }
-        nodes
-    }
-
-    /// Ein Ereignis eines Baumknotens, wie der Nutzer es auslöst (der Knoten muss im Baum stehen,
-    /// ein Befehl am Knoten). Auswählen liest nur, Sichtbarkeit und Befehle dürfen schreiben.
-    pub fn tree_event(&mut self, node: &str, e: TreeEvent) -> Result<()> {
-        let nodes = self.tree();
-        knoten_pruefen(&nodes, node, &e)?;
-        let art = if matches!(e, TreeEvent::Select) {
-            LESEN
-        } else {
-            SCHREIBEN
-        };
-        let node = node.to_string();
-        self.aufruf(art, |p| p.on_tree(node, e));
-        self.zustellen();
-        Ok(())
-    }
-
-    /// Ein Ereignis eines Knotens im Baum des Arbeitsbereichs `workspace`.
-    pub fn workspace_tree_event(
-        &mut self,
-        workspace: &str,
-        node: &str,
-        e: TreeEvent,
-    ) -> Result<()> {
-        let nodes = self.workspace_tree(workspace)?;
-        knoten_pruefen(&nodes, node, &e)?;
-        let art = if matches!(e, TreeEvent::Select) {
-            LESEN
-        } else {
-            SCHREIBEN
-        };
-        let (w, node) = (workspace.to_string(), node.to_string());
-        self.aufruf(art, |p| p.on_workspace_tree(w, node, e));
-        self.zustellen();
-        Ok(())
-    }
-}
-
-/// Steht der Knoten im Baum und hat er den Befehl des Ereignisses?
-fn knoten_pruefen(nodes: &[TreeNode], node: &str, e: &TreeEvent) -> Result<()> {
-    let Some(n) = nodes.iter().find(|n| n.id == node) else {
-        return Err(texte::t("knoten-fehlt", &[("id", node)]));
-    };
-    if let TreeEvent::Command(c) = e
-        && !n.commands.iter().any(|x| x == c)
-    {
-        return Err(texte::t("knoten-befehl", &[("id", node), ("command", c)]));
-    }
-    Ok(())
 }
 
 /// Das Dezimalzeichen zur Sprache (Komma im Deutschen, sonst Punkt).
@@ -1091,14 +1009,6 @@ fn dezimal(sprache: &str) -> &'static str {
     } else {
         "."
     }
-}
-
-/// Fehler „im Test-Host noch nicht nachgebildet“ (Teil 2) mit der Kennung `unsupported`.
-fn teil_2(name: &str) -> String {
-    with_text(
-        kennung("unsupported"),
-        &texte::t("teil-2", &[("name", name)]),
-    )
 }
 
 impl calls::Calls for Zustand {
@@ -1244,100 +1154,115 @@ impl calls::Calls for Zustand {
         self.belegt()
     }
 
-    // Teil 2 (Jobs, Modell, Körper, Zeichenfläche): bis dahin `unsupported`.
+    // Jobs (`jobs.rs`); außerhalb eines Jobs meldet `job-ctx` nichts und ist nie abgebrochen.
     fn job_start(
         &mut self,
-        _kind: &str,
-        _input: &[u8],
-        _label_key: &str,
-        _label_args: &[(String, String)],
-        _watch: Watch,
+        kind: &str,
+        input: &[u8],
+        label_key: &str,
+        label_args: &[(String, String)],
+        watch: Watch,
     ) -> Result<JobId> {
-        Err(teil_2("job.start"))
+        self.job_starten(kind, input, label_key, label_args, watch)
     }
-    fn job_cancel(&mut self, _id: JobId) {}
+    fn job_cancel(&mut self, id: JobId) {
+        self.job_abbrechen(id);
+    }
     fn job_ctx_progress(&mut self, _fraction: Option<f32>) {}
     fn job_ctx_cancelled(&mut self) -> bool {
         false
     }
+    // Modell (`modell.rs`).
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>> {
-        Err(teil_2("model.sketches"))
+        self.modell_skizzen()
     }
-    fn model_profiles(&mut self, _sketch: u64) -> Result<Vec<Profile>> {
-        Err(teil_2("model.profiles"))
+    fn model_profiles(&mut self, sketch: u64) -> Result<Vec<Profile>> {
+        self.modell_profile(sketch)
     }
     fn model_bodies(&mut self) -> Result<Vec<BodyInfo>> {
-        Err(teil_2("model.bodies"))
+        self.modell_koerper()
     }
-    fn model_distance(&mut self, _a: u64, _b: u64) -> Result<f64> {
-        Err(teil_2("model.distance"))
+    fn model_distance(&mut self, a: u64, b: u64) -> Result<f64> {
+        self.modell_abstand(a, b)
     }
-    fn model_interference(&mut self, _a: u64, _b: u64) -> Result<f64> {
-        Err(teil_2("model.interference"))
+    fn model_interference(&mut self, a: u64, b: u64) -> Result<f64> {
+        self.modell_ueberschneidung(a, b)
     }
-    fn model_highlight(&mut self, _bodies: &[u64]) {}
-    fn model_profile(&mut self, _sketch: u64, _key: &str) -> Result<Option<Profile>> {
-        Err(teil_2("model.profile"))
+    fn model_highlight(&mut self, bodies: &[u64]) {
+        self.modell_hervorheben(bodies);
     }
+    fn model_profile(&mut self, sketch: u64, key: &str) -> Result<Option<Profile>> {
+        self.modell_profil(sketch, key)
+    }
+    // Körper (`koerper.rs`).
     fn bodies_insert(
         &mut self,
-        _recipe: &BodyRecipe,
-        _props: &BodyProps,
-        _params: &[u8],
+        recipe: &BodyRecipe,
+        props: &BodyProps,
+        params: &[u8],
     ) -> Result<u64> {
-        Err(teil_2("bodies.insert"))
+        self.koerper_einfuegen(recipe, props, params)
     }
     fn bodies_replace(
         &mut self,
-        _body: u64,
-        _recipe: &BodyRecipe,
-        _props: &BodyProps,
-        _params: &[u8],
+        body: u64,
+        recipe: &BodyRecipe,
+        props: &BodyProps,
+        params: &[u8],
     ) -> Result<()> {
-        Err(teil_2("bodies.replace"))
+        self.koerper_ersetzen(body, recipe, props, params)
     }
-    fn bodies_remove(&mut self, _body: u64) -> Result<()> {
-        Err(teil_2("bodies.remove"))
+    fn bodies_remove(&mut self, body: u64) -> Result<()> {
+        self.koerper_entfernen(body)
     }
     fn bodies_own(&mut self) -> Result<Vec<BodyInfo>> {
-        Err(teil_2("bodies.own"))
+        self.koerper_eigene()
     }
-    fn canvas_upsert(&mut self, _workspace: &str, _layer: &str, _elements: &[u8]) -> Result<()> {
-        Err(teil_2("canvas.upsert"))
+    // Zeichenfläche (`flaeche.rs`).
+    fn canvas_upsert(&mut self, workspace: &str, layer: &str, elements: &[u8]) -> Result<()> {
+        self.flaeche_upsert(workspace, layer, elements)
     }
-    fn canvas_remove(&mut self, _workspace: &str, _layer: &str, _ids: &[u8]) -> Result<()> {
-        Err(teil_2("canvas.remove"))
+    fn canvas_remove(&mut self, workspace: &str, layer: &str, ids: &[u8]) -> Result<()> {
+        self.flaeche_remove(workspace, layer, ids)
     }
-    fn canvas_clear_layer(&mut self, _workspace: &str, _layer: &str) -> Result<()> {
-        Err(teil_2("canvas.clear-layer"))
+    fn canvas_clear_layer(&mut self, workspace: &str, layer: &str) -> Result<()> {
+        self.flaeche_leeren(workspace, layer)
     }
-    fn canvas_set_layers(&mut self, _workspace: &str, _layers: &[LayerInfo]) -> Result<()> {
-        Err(teil_2("canvas.set-layers"))
+    fn canvas_set_layers(&mut self, workspace: &str, layers: &[LayerInfo]) -> Result<()> {
+        self.flaeche_ebenen(workspace, layers)
     }
     fn canvas_set_snap_points(
         &mut self,
-        _workspace: &str,
-        _layer: &str,
-        _points: &[u8],
+        workspace: &str,
+        layer: &str,
+        points: &[u8],
     ) -> Result<()> {
-        Err(teil_2("canvas.set-snap-points"))
+        self.flaeche_fangpunkte(workspace, layer, points)
     }
-    fn canvas_set_drag_layer(&mut self, _workspace: &str, _ids: &[u8]) -> Result<()> {
-        Err(teil_2("canvas.set-drag-layer"))
+    fn canvas_set_drag_layer(&mut self, workspace: &str, ids: &[u8]) -> Result<()> {
+        self.flaeche_ziehen(workspace, ids)
     }
-    fn canvas_set_selection(&mut self, _workspace: &str, _ids: &[u8]) -> Result<()> {
-        Err(teil_2("canvas.set-selection"))
+    fn canvas_set_selection(&mut self, workspace: &str, ids: &[u8]) -> Result<()> {
+        self.flaeche_auswahl(workspace, ids)
     }
-    fn canvas_set_cursor_hint(&mut self, _text_key: &str) {}
-    fn canvas_fit_view(&mut self, _workspace: &str) {}
-    fn canvas_set_grid(&mut self, _workspace: &str, _spacing: f64) -> Result<()> {
-        Err(teil_2("canvas.set-grid"))
+    fn canvas_set_cursor_hint(&mut self, text_key: &str) {
+        self.flaeche_hinweis(text_key);
     }
-    fn canvas_want_hover(&mut self, _workspace: &str, _on: bool) {}
-    fn canvas_begin_tool(&mut self, _workspace: &str) -> Result<()> {
-        Err(teil_2("canvas.begin-tool"))
+    fn canvas_fit_view(&mut self, workspace: &str) {
+        self.flaeche_einpassen(workspace);
     }
-    fn canvas_end_tool(&mut self, _workspace: &str) {}
+    fn canvas_set_grid(&mut self, workspace: &str, spacing: f64) -> Result<()> {
+        self.flaeche_raster(workspace, spacing)
+    }
+    fn canvas_want_hover(&mut self, workspace: &str, _on: bool) {
+        self.flaeche_hover(workspace);
+    }
+    fn canvas_begin_tool(&mut self, workspace: &str) -> Result<()> {
+        self.flaeche_werkzeug(workspace, true)
+    }
+    fn canvas_end_tool(&mut self, workspace: &str) {
+        let _ = self.flaeche_werkzeug(workspace, false);
+    }
     fn settings_get(&mut self, key: &str) -> Option<String> {
         self.einstellungen.get(key).cloned()
     }

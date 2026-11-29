@@ -5,7 +5,7 @@
 //! hält der Test-Host im Speicher; sie zählen beim Datenordner zur Belegung.
 
 use super::texte::t;
-use super::{Datei, Zustand, grenze, grenze_usize, kennung};
+use super::{Datei, MAX_FOLDER_ENTRIES, Zustand, grenze, grenze_usize, kennung};
 use crate::Result;
 use crate::types::{Area, Right};
 use std::fs;
@@ -79,6 +79,24 @@ fn bereich_name(a: Area) -> &'static str {
         Area::Data => "data",
         Area::Cache => "cache",
     }
+}
+
+/// Endung der Zwischendateien des Programms (unsichtbar für das Plug-in).
+const ZWISCHENDATEI: &str = ".planora-part";
+
+/// Ist `name` eine Zwischendatei des Programms (Endung ohne Groß- und Kleinschreibung)?
+fn zwischendatei(name: &str) -> bool {
+    let (n, s) = (name.as_bytes(), ZWISCHENDATEI.as_bytes());
+    n.len() >= s.len() && n[n.len() - s.len()..].eq_ignore_ascii_case(s)
+}
+
+/// Fehler bei mehr als [`MAX_FOLDER_ENTRIES`] Einträgen (wie im Programm).
+fn eintraege_pruefen(namen: &[String]) -> Result<()> {
+    if namen.len() > MAX_FOLDER_ENTRIES {
+        let max = MAX_FOLDER_ENTRIES.to_string();
+        return Err(t("zu-viele-eintraege", &[("max", &max)]));
+    }
+    Ok(())
 }
 
 /// Die Namen in einem Ordner: Unterordner mit `/` am Ende, sortiert.
@@ -211,9 +229,14 @@ impl Zustand {
 
     // data
 
+    /// `data.list`: wie im Programm ohne Zwischendateien (`*.planora-part`) und höchstens
+    /// [`MAX_FOLDER_ENTRIES`] Einträge.
     pub(crate) fn daten_liste(&self, a: Area, rel: &str) -> Result<Vec<String>> {
         pfad_pruefen(rel)?;
-        liste(&self.daten_pfad(a, rel))
+        let mut namen = liste(&self.daten_pfad(a, rel))?;
+        namen.retain(|n| n.ends_with('/') || !zwischendatei(n));
+        eintraege_pruefen(&namen)?;
+        Ok(namen)
     }
 
     pub(crate) fn daten_groesse(&self, a: Area, rel: &str) -> Result<u64> {
@@ -290,7 +313,9 @@ impl Zustand {
         pfad_pruefen(rel)?;
         self.recht_noetig(Right::FsFolder)?;
         self.dienste_noetig()?;
-        liste(&self.ordner_pfad(rel))
+        let namen = liste(&self.ordner_pfad(rel))?;
+        eintraege_pruefen(&namen)?;
+        Ok(namen)
     }
 
     pub(crate) fn ordner_lesen(&self, rel: &str) -> Result<Vec<u8>> {
@@ -304,8 +329,8 @@ impl Zustand {
         self.schreibbar()?;
         datei_pfad(rel)?;
         self.recht_noetig(Right::FsFolder)?;
-        self.dienste_noetig()?;
         groesse_pruefen(bytes.len())?;
+        self.dienste_noetig()?;
         schreiben(&self.ordner_pfad(rel), bytes)
     }
 
@@ -319,6 +344,7 @@ impl Zustand {
     pub(crate) fn ordner_lesen_ab(&self, rel: &str, offset: u64, len: u32) -> Result<Vec<u8>> {
         pfad_pruefen(rel)?;
         self.recht_noetig(Right::FsFolder)?;
+        groesse_pruefen(len as usize)?;
         self.dienste_noetig()?;
         lesen_ab(&self.ordner_pfad(rel), offset, len)
     }
@@ -327,8 +353,8 @@ impl Zustand {
         self.schreibbar()?;
         datei_pfad(rel)?;
         self.recht_noetig(Right::FsFolder)?;
-        self.dienste_noetig()?;
         groesse_pruefen(bytes.len())?;
+        self.dienste_noetig()?;
         self.anhang(format!("folder/{rel}"), bytes)
     }
 
@@ -363,16 +389,16 @@ impl Zustand {
 
     pub(crate) fn datei_lesen_ab(&self, h: u64, offset: u64, len: u32) -> Result<Vec<u8>> {
         let d = self.datei(h)?;
-        self.dienste_noetig()?;
         groesse_pruefen(len as usize)?;
+        self.dienste_noetig()?;
         Ok(ausschnitt(&d.bytes, offset, len))
     }
 
     pub(crate) fn datei_schreiben(&mut self, h: u64, bytes: &[u8]) -> Result<()> {
         self.schreibbar()?;
         self.datei(h)?;
-        self.dienste_noetig()?;
         groesse_pruefen(bytes.len())?;
+        self.dienste_noetig()?;
         if let Some(d) = self.dateien.get_mut(&h) {
             d.bytes = bytes.to_vec();
         }
@@ -382,8 +408,8 @@ impl Zustand {
     pub(crate) fn datei_anhaengen(&mut self, h: u64, bytes: &[u8]) -> Result<()> {
         self.schreibbar()?;
         self.datei(h)?;
-        self.dienste_noetig()?;
         groesse_pruefen(bytes.len())?;
+        self.dienste_noetig()?;
         self.anhang(griff_ziel(h), bytes)
     }
 

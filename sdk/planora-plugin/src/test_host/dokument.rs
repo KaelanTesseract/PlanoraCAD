@@ -7,9 +7,13 @@
 //! - `commit` ohne Änderung legt keinen Schritt an; ein kurzer Schritt ohne `commit` wird am Ende
 //!   des Aufrufs verworfen, ein langer (`begin-long`) bleibt offen.
 //! - Wurde das Dokument seit `begin` gewechselt oder geschlossen, ändert `commit` nichts.
+//! - Der Schlüssel des Schritts hat höchstens 256 Bytes; Änderungen an Körpern (`bodies.*`)
+//!   gehören zum Schritt und gelten mit `commit`.
 
 use super::texte::t;
-use super::{Dokument, Schritt, Transaktion, Zustand, grenze_usize, kennung};
+use super::{
+    Dokument, MAX_COMMAND_STRING, Schritt, Transaktion, Zustand, grenze_usize, kennung, koerper,
+};
 use crate::Result;
 use crate::types::{DocState, DocumentEvent, Section};
 
@@ -62,6 +66,10 @@ impl Zustand {
         if self.transaktion.is_some() {
             return Err(kennung("transaction-open").to_string());
         }
+        if label_key.len() > MAX_COMMAND_STRING {
+            let max = MAX_COMMAND_STRING.to_string();
+            return Err(t("befehlstext-lang", &[("max", &max)]));
+        }
         self.dienste_noetig()?;
         let Some(d) = &self.dokument else {
             return Err(t("kein-dokument", &[]));
@@ -76,6 +84,8 @@ impl Zustand {
             lang,
             dokument: d.id,
             aenderung: None,
+            koerper: Vec::new(),
+            koerper_bytes: 0,
         });
         Ok(())
     }
@@ -109,19 +119,27 @@ impl Zustand {
         let Some(d) = self.dokument.as_mut().filter(|d| d.id == tr.dokument) else {
             return Err(t("dokument-gewechselt", &[]));
         };
-        let Some(neu) = tr.aenderung else {
-            // Ohne Änderung kein Schritt.
-            return Ok(());
-        };
-        if gleich(d.abschnitt.as_ref(), neu.as_ref()) {
+        // Ein gleicher Abschnitt ist keine Änderung; ohne Änderung kein Schritt.
+        let abschnitt = tr
+            .aenderung
+            .filter(|neu| !gleich(d.abschnitt.as_ref(), neu.as_ref()));
+        if abschnitt.is_none() && tr.koerper.is_empty() {
             return Ok(());
         }
-        let vorher = std::mem::replace(&mut d.abschnitt, neu);
-        d.section_rev += 1;
+        let vorher = abschnitt.map(|neu| {
+            d.section_rev += 1;
+            std::mem::replace(&mut d.abschnitt, neu)
+        });
+        let koerper_vorher = (!tr.koerper.is_empty()).then(|| {
+            let alt = d.modell.koerper.clone();
+            koerper::anwenden(&mut d.modell.koerper, tr.koerper);
+            alt
+        });
         d.model_rev += 1;
         d.verlauf.push(Schritt {
             label: tr.label,
             vorher,
+            koerper_vorher,
         });
         Ok(())
     }
@@ -134,8 +152,13 @@ impl Zustand {
         let Some(s) = d.verlauf.pop() else {
             return false;
         };
-        d.abschnitt = s.vorher;
-        d.section_rev += 1;
+        if let Some(vorher) = s.vorher {
+            d.abschnitt = vorher;
+            d.section_rev += 1;
+        }
+        if let Some(k) = s.koerper_vorher {
+            d.modell.koerper = k;
+        }
         d.model_rev += 1;
         true
     }

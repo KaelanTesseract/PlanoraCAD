@@ -152,9 +152,182 @@ const TABELLE: &[(&str, &str, &str)] = &[
         "TestHost: the value of setting “{key}” is longer than {max} bytes",
     ),
     (
-        "teil-2",
-        "{name} bildet der Test-Host noch nicht nach",
-        "the test host does not emulate {name} yet",
+        "zu-viele-eintraege",
+        "Der Ordner hat zu viele Einträge (höchstens {max})",
+        "The folder has too many entries (at most {max})",
+    ),
+    (
+        "befehlstext-lang",
+        "Ein Text eines Befehls ist zu lang (höchstens {max} Bytes)",
+        "A text of a command is too long (at most {max} bytes)",
+    ),
+    (
+        "einstellungen-gross",
+        "TestHost: die Einstellungen sind zu groß (höchstens {count} Werte, zusammen {total} Bytes)",
+        "TestHost: the settings are too large (at most {count} values, {total} bytes in total)",
+    ),
+    (
+        "job-ignoriert",
+        "{call} im Job {job}: {code}",
+        "{call} in job {job}: {code}",
+    ),
+    (
+        "ergebnis-gross",
+        "Das Ergebnis des Plug-ins ist größer als {max} MiB",
+        "The result of the plug-in is larger than {max} MiB",
+    ),
+    (
+        "daten-gross",
+        "Die Daten sind zu groß (höchstens {max} MiB)",
+        "The data is too large (at most {max} MiB)",
+    ),
+    (
+        "keine-skizze",
+        "Keine Skizze mit der Kennung {id} im aktiven Dokument",
+        "No sketch with id {id} in the active document",
+    ),
+    (
+        "abstand-fehlt",
+        "den Abstand von {a} und {b} bildet der Test-Host nicht nach (TestHost::set_distance)",
+        "the test host does not emulate the distance of {a} and {b} (TestHost::set_distance)",
+    ),
+    (
+        "ueberschneidung-fehlt",
+        "die Überschneidung von {a} und {b} bildet der Test-Host nicht nach (TestHost::set_interference)",
+        "the test host does not emulate the interference of {a} and {b} (TestHost::set_interference)",
+    ),
+    (
+        "netz-kein-volumen",
+        "Ein Netz-Körper hat kein Volumen; die Überschneidung lässt sich nicht berechnen",
+        "A mesh body has no volume; the interference cannot be computed",
+    ),
+    (
+        "koerper-zu-lang",
+        "{what} ist zu lang (höchstens {max} Zeichen)",
+        "{what} is too long (at most {max} characters)",
+    ),
+    ("koerper-name", "Der Name", "The name"),
+    ("koerper-ordner", "Der Ordner", "The folder"),
+    ("koerper-bemerkung", "Die Bemerkung", "The note"),
+    (
+        "koerper-name-leer",
+        "Der Name des Körpers ist leer",
+        "The name of the body is empty",
+    ),
+    (
+        "koerper-punkte",
+        "Das Profil hat zu viele Punkte (höchstens {max})",
+        "The profile has too many points (at most {max})",
+    ),
+    (
+        "koerper-ebene",
+        "Die Ebene ist ungültig: x-Richtung und Normale müssen senkrecht zueinander stehen und dürfen nicht die Länge 0 haben",
+        "The plane is invalid: x direction and normal must be perpendicular and must not have length 0",
+    ),
+    (
+        "koerper-tiefe",
+        "Die Dicke {depth} ist ungültig, sie muss endlich und größer als null sein",
+        "The thickness {depth} is invalid, it must be finite and greater than zero",
+    ),
+    (
+        "koerper-winkel",
+        "Der Drehwinkel {angle} ist ungültig, er muss größer als 0 und höchstens 360 Grad sein",
+        "The revolve angle {angle} is invalid, it must be greater than 0 and at most 360 degrees",
+    ),
+    (
+        "koerper-achse",
+        "Die Drehachse ist zu kurz oder ungültig",
+        "The revolve axis is too short or invalid",
+    ),
+    (
+        "koerper-loch",
+        "Drehen eines Profils mit Löchern kann PlanoraCAD noch nicht",
+        "PlanoraCAD cannot revolve a profile with holes yet",
+    ),
+    (
+        "koerper-teilweise",
+        "Drehen um weniger als 360 Grad kann PlanoraCAD noch nicht",
+        "PlanoraCAD cannot revolve by less than 360 degrees yet",
+    ),
+    (
+        "lage-nan",
+        "Die Lage des Körpers enthält Zahlen, die nicht endlich sind oder keine Drehung ergeben",
+        "The placement of the body contains numbers that are not finite or give no rotation",
+    ),
+    (
+        "lage-skala",
+        "Die Lage des Körpers darf nicht skalieren (nur Drehung und Verschiebung)",
+        "The placement of the body must not scale (only rotation and translation)",
+    ),
+    (
+        "lage-scherung",
+        "Die Lage des Körpers darf nicht scheren (nur Drehung und Verschiebung)",
+        "The placement of the body must not shear (only rotation and translation)",
+    ),
+    (
+        "lage-spiegel",
+        "Die Lage des Körpers darf nicht spiegeln (nur Drehung und Verschiebung)",
+        "The placement of the body must not mirror (only rotation and translation)",
+    ),
+    (
+        "test-kein-dokument",
+        "TestHost: kein Dokument offen (TestHost::document_event)",
+        "TestHost: no document is open (TestHost::document_event)",
+    ),
+    (
+        "koerper-fehlt",
+        "TestHost: kein Körper {id} im Dokument",
+        "TestHost: no body {id} in the document",
+    ),
+    (
+        "koerper-fremd",
+        "TestHost: der Körper {id} gehört nicht dem Plug-in",
+        "TestHost: body {id} does not belong to the plug-in",
+    ),
+    (
+        "skizze-fehlt",
+        "TestHost: keine Skizze {id} im Dokument",
+        "TestHost: no sketch {id} in the document",
+    ),
+    (
+        "einfuegen-gross",
+        "TestHost: der Text ist länger als {max} Bytes; das Programm schickt ihn nicht",
+        "TestHost: the text is longer than {max} bytes; the program does not send it",
+    ),
+    (
+        "zeichendaten",
+        "Ungültige Zeichenbefehle: {error}",
+        "Invalid drawing commands: {error}",
+    ),
+    (
+        "arbeitsbereich-unbekannt",
+        "Der Arbeitsbereich „{workspace}“ ist nicht angemeldet",
+        "The workspace “{workspace}” is not registered",
+    ),
+    (
+        "zu-viele-ebenen",
+        "Zu viele Ebenen (höchstens {max})",
+        "Too many layers (at most {max})",
+    ),
+    (
+        "raster",
+        "Die Rasterweite muss eine Zahl größer als 0 sein",
+        "The grid spacing must be a number greater than 0",
+    ),
+    (
+        "kennung-doppelt",
+        "Die Kennung {id} gehört schon einem Element in einer anderen Ebene",
+        "The id {id} already belongs to an element in another layer",
+    ),
+    (
+        "zu-viele-elemente",
+        "Zu viele Elemente in der Zeichenfläche (höchstens {max})",
+        "Too many elements on the canvas (at most {max})",
+    ),
+    (
+        "menue-gekuerzt",
+        "Das Kontextmenü wurde gekürzt (höchstens {max} Einträge, Tiefe {depth})",
+        "The context menu was cut (at most {max} items, depth {depth})",
     ),
 ];
 
