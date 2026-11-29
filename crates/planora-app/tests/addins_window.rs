@@ -1921,6 +1921,18 @@ fn catalog_install_can_be_cancelled() {
     assert!(h.ws.plugins.install.is_none());
     let seen = bild(&mut h, vec![]);
     assert!(!has(&seen, "Abbrechen"), "{}", join(&seen));
+    // Der verworfene Abruf läuft in seinem Faden noch zu Ende (`netz_haelt` lässt ihn jetzt
+    // los). Erst danach die Reihe freigeben: sonst zählt der nächste Netztest seine Frage mit
+    // (so scheiterte `install_button_starts_link_install` direkt nach diesem Test).
+    let url = "https://api.github.com/repos/KaelanTesseract/PlanoraCAD-Plugin-Hallo/releases?per_page=100";
+    let start = Instant::now();
+    while gefragt(url) == 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "Abruf endet nicht"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Abschluss: ein langer Name wird in der Liste gekürzt („…“); die Liste wird nicht breiter, die
@@ -2137,4 +2149,42 @@ fn hinweis_bei_gleicher_id() {
     let seen = warten(&mut h);
     assert!(!has(&seen, &hinweis), "{}", join(&seen));
     assert!(config.plugin_dev.folders.is_empty());
+}
+
+/// Fix-Runde 1 (I1, Review Focus 4): Fehlt der Dev-Ordner (etwa nach `cargo clean`) und läuft
+/// das installierte derselben Kennung, bleiben „Entwicklung“, der Pfad, „Neu laden“ und
+/// „Entfernen“ zu sehen; nach dem neuen Bau lädt „Neu laden“ wieder die Dev-Kopie.
+#[test]
+fn neu_laden_bleibt_bei_fehlendem_dev_ordner() {
+    let mut config = Config::default();
+    config.plugin_dev.enabled = true;
+    let mut h = harness("dev-weg", orte("dev-weg", &[], &["test-faelle"]), config);
+    let dev = dev_faelle("weg");
+    h.w.load_folder(&mut h.ws, dev.clone());
+    warten(&mut h);
+    let ist_dev = |h: &H| h.ws.plugins.entry(FAELLE).is_some_and(|e| e.is_dev());
+    assert!(ist_dev(&h));
+    // Wie `cargo clean`: der Bauordner ist weg; „Neu laden“ findet ihn nicht.
+    let weg = dev.with_file_name("weg-gelegt");
+    std::fs::rename(&dev, &weg).unwrap();
+    h.ws.plugins.reload_dev(FAELLE);
+    let seen = warten(&mut h);
+    assert!(!ist_dev(&h), "das installierte läuft");
+    assert_eq!(entry_state(&h, FAELLE), Some(EntryState::Running));
+    let seen = if has(&seen, "Neu laden") {
+        seen
+    } else {
+        waehlen(&mut h, FAELLE)
+    };
+    let pfad = format!("Ordner: {}", planora_app::file_chooser::display_path(&dev));
+    for text in ["Entwicklung", "Neu laden", "Entfernen", pfad.as_str()] {
+        assert!(has(&seen, text), "„{text}“: {}", join(&seen));
+    }
+    // Neu gebaut: „Neu laden“ in den Details lädt wieder die Dev-Kopie.
+    std::fs::rename(&weg, &dev).unwrap();
+    klick(&mut h, &seen, "Neu laden");
+    warten(&mut h);
+    assert!(ist_dev(&h), "wieder aus dem Entwicklungsordner");
+    assert_eq!(entry_state(&h, FAELLE), Some(EntryState::Running));
+    assert_eq!(h.ws.config.plugin_dev.folders, vec![dev]);
 }

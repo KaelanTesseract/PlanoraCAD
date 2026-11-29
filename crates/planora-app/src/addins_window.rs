@@ -762,7 +762,9 @@ fn show_list(
                         let name = egui::Button::selectable(is_selected, entry_name(e))
                             .min_size(egui::vec2(ui.available_width() * 0.6, 0.0));
                         let mut name = ui.add(name);
-                        let dev_dir = plugins.dev_dir(&e.id).filter(|_| e.is_dev());
+                        // Auch wenn der Dev-Ordner gerade fehlt und das installierte läuft: der
+                        // Ordner bleibt gemerkt, „Neu laden“ muss erreichbar bleiben.
+                        let dev_dir = plugins.dev_dir(&e.id);
                         if let Some(dir) = &dev_dir {
                             name = name.on_hover_text(display_path(dir));
                         }
@@ -915,7 +917,9 @@ fn show_details(
                     }
                     ui.label(entry_state_text(e));
                 });
-                if e.is_dev() {
+                // Mit gemerktem Dev-Ordner, auch wenn er gerade fehlt (dann läuft ein
+                // installiertes derselben Kennung): „Neu laden“ bleibt erreichbar.
+                if plugins.dev_dir(&e.id).is_some() {
                     show_dev_details(ui, plugins, e, dev, actions);
                 }
                 // Fremde Fassung der Schnittstelle: die Meldung statt der Einstellungen.
