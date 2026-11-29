@@ -23,6 +23,6 @@ recht-lesen = Ohne das Recht „Modell lesen“ lassen sich keine Körper oder P
 abstand-titel = Abstand prüfen
 feld-koerper-a = Erster Körper
 feld-koerper-b = Zweiter Körper
-abstand-waehlen = Zwei Körper wählen.
+abstand-waehlen = Zwei Körper wählen; Abstand und Überschneidung stehen in der Statuszeile.
 abstand-ergebnis = Abstand: { $abstand } { $laenge } · Überschneidung: { $volumen } { $raum }
 abstand-fehler = Nicht messbar: { $fehler }

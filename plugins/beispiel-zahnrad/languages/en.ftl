@@ -23,6 +23,6 @@ recht-lesen = Without the right “Read the model” no bodies or profiles can b
 abstand-titel = Check distance
 feld-koerper-a = First body
 feld-koerper-b = Second body
-abstand-waehlen = Pick two bodies.
+abstand-waehlen = Pick two bodies; distance and interference appear in the status bar.
 abstand-ergebnis = Distance: { $abstand } { $laenge } · Interference: { $volumen } { $raum }
 abstand-fehler = Not measurable: { $fehler }

@@ -1,9 +1,9 @@
 //! Plug-ins Etappe 6, Task 13: das mitgelieferte Beispiel `beispiel-zahnrad` (Vertrag 0.6) im
 //! Programm. „Zahnrad“ setzt ein Stirnrad als Plug-in-Körper ein (ein Schritt, Ordner
 //! „Zahnräder“); Doppelklick öffnet den Dialog mit den gespeicherten Werten und ersetzt; eine
-//! Bohrung des Nutzers im Deckel überlebt das Ersetzen; „Abstand prüfen“ nennt Abstand und
-//! Überschneidung und hebt beide Körper hervor; ein Skizzenprofil findet das Plug-in über seine
-//! stabile Kennung (`key`) wieder.
+//! Bohrung des Nutzers in einer Seitenwand (und im Deckel) überlebt das Ersetzen; „Abstand prüfen“
+//! nennt Abstand und Überschneidung in der Statuszeile und hebt beide Körper hervor; ein
+//! Skizzenprofil findet das Plug-in über seine stabile Kennung (`key`) wieder.
 //!
 //! Das Paket wird in Temp-Fundorte installiert, `model-read` und `model-write` sind dauerhaft
 //! erlaubt; die Konfiguration liegt in Temp (nie in AppData). Dialoge bedient der Test direkt über
@@ -359,41 +359,49 @@ fn doppelklick_zeigt_gespeicherte_werte_und_ersetzt() {
     assert_eq!(feldwert(&ws, "dicke"), 12.0);
 }
 
-#[test]
-fn bohrung_des_nutzers_ueberlebt_bearbeiten() {
-    let (mut ws, ctx) = arbeitsbereich("bohrung");
-    let id = zahnrad(&mut ws, &ctx, werte(20.0, 2.0, 10.0, 8.0));
-    let start_vorher = startpunkt(&ws, id);
-    let scheibe = flaeche(&ws, id, 10.0);
-    // Die Bohrung des Nutzers: r 1,5, 3 mm tief.
-    let loch_volumen = std::f64::consts::PI * 1.5 * 1.5 * 3.0;
-    // Skizze auf dem Deckel des Zahnrads mit einem Kreis r 1,5 bei (10, 0), extrudiert, 3 mm
-    // hineingeschoben und vom Zahnrad abgezogen.
+/// Bohrung des Nutzers in das Zahnrad `id`: Skizze auf der Fläche, für die `waehle(Rolle, Ebene)`
+/// gilt, Kreis r `r` um den Weltpunkt `punkt`, 4 mm extrudiert, `tiefe` mm in den Körper
+/// geschoben und vom Zahnrad abgezogen. Liefert Skizze und Rolle der Fläche.
+fn bohrung_setzen(
+    ws: &mut Workspace,
+    ctx: &egui::Context,
+    id: u64,
+    waehle: impl Fn(&str, &planora_math::Frame) -> bool,
+    punkt: DVec3,
+    r: f64,
+    tiefe: f64,
+) -> (FeatureId, String) {
     let s = &mut ws.active_tab_mut().state;
     let index = s
         .bodies
         .iter()
         .position(|b| s.document.body_creator(b.source) == FeatureId(id))
         .unwrap();
-    let deckel = {
+    let (flaeche, rolle) = {
         let solid = &s.bodies[index].solid;
         solid
             .faces
             .iter()
-            .find(|(_, f)| f.tag.as_ref().is_some_and(|t| t.role == "Deckel"))
-            .map(|(f, _)| f)
-            .expect("Deckel")
+            .find_map(|(f, face)| {
+                let rolle = &face.tag.as_ref()?.role;
+                let ebene = planora_sketch::plane_of_face(solid, f)?;
+                waehle(rolle, &ebene).then(|| (f, rolle.clone()))
+            })
+            .expect("Fläche für die Bohrung")
     };
-    let skizze = s.new_sketch_on_face(index, deckel).unwrap();
+    let skizze = s.new_sketch_on_face(index, flaeche).unwrap();
     s.open_sketch(skizze).unwrap();
     let frame = *s.document.sketch_of(skizze).unwrap().frame();
-    assert!((frame.origin.z - 10.0).abs() < 1e-6, "{frame:?}");
-    let lokal = DVec3::new(10.0, 0.0, 10.0) - frame.origin;
+    let lokal = punkt - frame.origin;
+    assert!(
+        lokal.dot(frame.z).abs() < 1e-6,
+        "Punkt liegt auf der Fläche"
+    );
     let sk = s.session_sketch_mut().unwrap().1;
     let c = sk
         .add_point(lokal.dot(frame.x), lokal.dot(frame.y))
         .unwrap();
-    sk.add_circle(c, 1.5).unwrap();
+    sk.add_circle(c, r).unwrap();
     s.close_sketch();
     let e = s
         .add_feature(
@@ -413,7 +421,7 @@ fn bohrung_des_nutzers_ueberlebt_bearbeiten() {
                     feature: e,
                     index: 0,
                 },
-                delta: frame.z * -3.0,
+                delta: frame.z * -tiefe,
             },
         )
         .unwrap();
@@ -423,40 +431,217 @@ fn bohrung_des_nutzers_ueberlebt_bearbeiten() {
         .position(|b| s.document.body_creator(b.source) == FeatureId(id))
         .unwrap();
     let b = s.bodies.iter().position(|b| b.source.feature == m).unwrap();
-    let loch = s
-        .add_boolean(a, b, planora_kernel::BoolOp::Difference)
+    s.add_boolean(a, b, planora_kernel::BoolOp::Difference)
         .unwrap();
     ws.active_tab_mut().observe_history(false);
-    let _ = meldungen(&mut ws, &ctx);
-    assert!(alle_ok(&ws), "vor dem Bearbeiten");
-    let v = volumen(&ws, id);
-    assert!(
-        (scheibe * 10.0 - loch_volumen - v).abs() < 0.5,
-        "Bohrung abgezogen: {v}"
-    );
-    // Dicke ändern: Das Zahnrad wird ersetzt, Skizze, Werkzeug und Bohrung rechnen weiter.
-    doppelklick(&mut ws, &ctx, id);
-    let m = ok(&mut ws, &ctx, "zahnrad", werte(20.0, 2.0, 12.0, 8.0));
+    let _ = meldungen(ws, ctx);
+    (skizze, rolle)
+}
+
+/// Volumen eines frischen Zahnrads mit `values` (eingefügt, gemessen, wieder rückgängig).
+fn referenz_volumen(
+    ws: &mut Workspace,
+    ctx: &egui::Context,
+    values: Vec<(String, FieldValue)>,
+) -> f64 {
+    let vorher = schritte(ws);
+    let r = zahnrad(ws, ctx, values);
+    let v = volumen(ws, r);
+    planora_app::commands::run_action(ws, planora_app::keymap::Action::Undo);
+    let _ = meldungen(ws, ctx);
+    assert_eq!(schritte(ws), vorher);
+    assert!(!koerper(ws).contains(&r));
+    v
+}
+
+/// Bearbeiten mit `values`: alle Features Ok, das Volumen ist das eines frischen Rads minus
+/// `loch`, und die Kontur beginnt am Fuß des ersten Zahns (gleicher Winkel).
+fn bearbeiten_prueft(
+    ws: &mut Workspace,
+    ctx: &egui::Context,
+    id: u64,
+    values: Vec<(String, FieldValue)>,
+    loch: f64,
+    was: &str,
+) {
+    let soll = referenz_volumen(ws, ctx, values.clone()) - loch;
+    let start = startpunkt(ws, id);
+    doppelklick(ws, ctx, id);
+    let m = ok(ws, ctx, "zahnrad", values);
     assert_eq!(
         ws.active_tab().undo_label().as_deref(),
         Some("Zahnrad bearbeiten"),
-        "{m:?}"
+        "{was}: {m:?}"
     );
-    let doc = &ws.active_tab().state.document;
-    for f in doc.features() {
-        assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
+    for f in ws.active_tab().state.document.features() {
+        assert_eq!(f.status, FeatureStatus::Ok, "{was}: {}", f.name);
     }
-    // Die Skizze sitzt auf dem neuen Deckel (z 12), die Bohrung hängt am Ergebnis.
-    let frame = doc.sketch_of(skizze).unwrap().frame();
-    assert!((frame.origin.z - 12.0).abs() < 1e-6, "{frame:?}");
-    assert!(doc.feature(loch).is_some());
+    let v = volumen(ws, id);
+    assert!(
+        (v - soll).abs() < 0.3,
+        "{was}: Volumen {v}, erwartet {soll}"
+    );
+    let neu = startpunkt(ws, id);
+    assert!(
+        (neu.y.atan2(neu.x) - start.y.atan2(start.x)).abs() < 1e-9,
+        "{was}: {start:?} {neu:?}"
+    );
+}
+
+/// x der Kopfwand des ersten Zahns: der äußerste Konturpunkt nahe der x-Achse.
+fn kopf_x(ws: &Workspace, id: u64) -> f64 {
+    let doc = &ws.active_tab().state.document;
+    let PluginRecipe::Extrude { profile, .. } = &doc.plugin_body(FeatureId(id)).unwrap().recipe
+    else {
+        panic!("Extrusion erwartet")
+    };
+    profile
+        .outer
+        .segments
+        .iter()
+        .filter_map(|s| match s {
+            planora_kernel::Segment::Line { to } if to.y.abs() < 1.0 => Some(to.x),
+            _ => None,
+        })
+        .fold(f64::MIN, f64::max)
+}
+
+#[test]
+fn bohrung_des_nutzers_ueberlebt_bearbeiten() {
+    // Die Bohrung sitzt in einer Seitenfläche: dem Kopf des ersten Zahns (Wand mit Normale +x
+    // auf dem Kopfkreis). Ihre Rolle hängt an Segmentnummer und Startsegment (Festlegung 3).
+    let (mut ws, ctx) = arbeitsbereich("bohrung-wand");
+    let id = zahnrad(&mut ws, &ctx, werte(20.0, 2.0, 10.0, 8.0));
+    let voll = volumen(&ws, id);
+    let x = kopf_x(&ws, id);
+    assert!(x > 21.9 && x <= 22.0, "{x}");
+    // Bohrung r 0,5 mitten in die Kopfwand (gut 1,4 mm breit), 3 mm tief.
+    let (r, tiefe) = (0.5, 3.0);
+    let loch = std::f64::consts::PI * r * r * tiefe;
+    let (skizze, rolle) = bohrung_setzen(
+        &mut ws,
+        &ctx,
+        id,
+        |rolle, e| rolle.starts_with("Wand") && e.z.x > 0.999_999 && e.origin.x > 21.0,
+        DVec3::new(x, 0.0, 5.0),
+        r,
+        tiefe,
+    );
+    assert!(rolle.starts_with("Wand"), "Seitenfläche: {rolle}");
+    assert!(alle_ok(&ws), "vor dem Bearbeiten");
     let v = volumen(&ws, id);
     assert!(
-        (scheibe * 12.0 - loch_volumen - v).abs() < 0.5,
-        "gleiche Bohrung im dickeren Rad: {v}"
+        (voll - loch - v).abs() < 0.3,
+        "Bohrung abgezogen: {v} {voll}"
     );
-    // Festlegung 3: Die Kontur beginnt nach dem Ersetzen am selben Punkt (erster Zahn).
-    assert_eq!(startpunkt(&ws, id), start_vorher);
+    // Dicke, Modul und Bohrung ändern (Zähne bleiben): Skizze, Werkzeug und Bohrung rechnen
+    // jedes Mal weiter, das Loch bleibt gleich groß.
+    bearbeiten_prueft(
+        &mut ws,
+        &ctx,
+        id,
+        werte(20.0, 2.0, 12.0, 8.0),
+        loch,
+        "Dicke",
+    );
+    bearbeiten_prueft(
+        &mut ws,
+        &ctx,
+        id,
+        werte(20.0, 2.5, 12.0, 8.0),
+        loch,
+        "Modul",
+    );
+    bearbeiten_prueft(
+        &mut ws,
+        &ctx,
+        id,
+        werte(20.0, 2.5, 12.0, 12.0),
+        loch,
+        "Bohrung",
+    );
+    // Die Skizze sitzt weiter auf der Kopfwand, jetzt auf dem Kopfkreis r 27,5.
+    let frame = *ws
+        .active_tab()
+        .state
+        .document
+        .sketch_of(skizze)
+        .unwrap()
+        .frame();
+    assert!(frame.z.x > 0.999_999, "{frame:?}");
+    assert!((frame.origin.x - kopf_x(&ws, id)).abs() < 1e-6, "{frame:?}");
+}
+
+#[test]
+fn bohrung_im_deckel_ueberlebt_dicke() {
+    let (mut ws, ctx) = arbeitsbereich("bohrung-deckel");
+    let id = zahnrad(&mut ws, &ctx, werte(20.0, 2.0, 10.0, 8.0));
+    let voll = volumen(&ws, id);
+    // Kreis r 1,5 bei (10, 0) im Deckel, 3 mm tief.
+    let loch = std::f64::consts::PI * 1.5 * 1.5 * 3.0;
+    let (skizze, _) = bohrung_setzen(
+        &mut ws,
+        &ctx,
+        id,
+        |rolle, _| rolle == "Deckel",
+        DVec3::new(10.0, 0.0, 10.0),
+        1.5,
+        3.0,
+    );
+    assert!(alle_ok(&ws), "vor dem Bearbeiten");
+    assert!((voll - loch - volumen(&ws, id)).abs() < 0.5);
+    bearbeiten_prueft(
+        &mut ws,
+        &ctx,
+        id,
+        werte(20.0, 2.0, 12.0, 8.0),
+        loch,
+        "Dicke",
+    );
+    // Die Skizze sitzt auf dem neuen Deckel (z 12).
+    let frame = *ws
+        .active_tab()
+        .state
+        .document
+        .sketch_of(skizze)
+        .unwrap()
+        .frame();
+    assert!((frame.origin.z - 12.0).abs() < 1e-6, "{frame:?}");
+}
+
+#[test]
+fn grenzfaelle_einfuegen() {
+    // Kleinste und größte Zahl der Zähne, die Grenze des Fußpunkts (38/39, 41/42) und kleine
+    // Module; die Bohrung jeweils so groß wie erlaubt (ein Modul unter dem Fußkreis).
+    let (mut ws, ctx) = arbeitsbereich("grenzen");
+    for (z, m) in [
+        (6.0, 2.0),
+        (38.0, 0.3),
+        (39.0, 0.3),
+        (41.0, 2.0),
+        (41.0, 0.1),
+        (42.0, 0.1),
+        (200.0, 1.0),
+    ] {
+        let fuss = m * z / 2.0 - 1.25 * m;
+        let bohrung = 2.0 * (fuss - m);
+        let id = zahnrad(&mut ws, &ctx, werte(z, m, 5.0, bohrung));
+        let f = ws
+            .active_tab()
+            .state
+            .document
+            .feature(FeatureId(id))
+            .unwrap();
+        assert_eq!(f.status, FeatureStatus::Ok, "z {z}, m {m}");
+        let v = volumen(&ws, id);
+        let pi = std::f64::consts::PI;
+        let innen = pi * (fuss * fuss - bohrung * bohrung / 4.0) * 5.0;
+        let aussen = pi * ((fuss + 2.25 * m).powi(2) - bohrung * bohrung / 4.0) * 5.0;
+        assert!(
+            v > innen && v < aussen,
+            "z {z}, m {m}: {v} ({innen}..{aussen})"
+        );
+    }
 }
 
 /// Erster Punkt der Außenkontur des Zahnrads (Skizzenkoordinaten der Ebene).
@@ -496,20 +681,36 @@ fn abstand_pruefen() {
     t.observe_history(false);
     let _ = meldungen(&mut ws, &ctx);
     befehl(&mut ws, &ctx, "abstand");
-    assert_eq!(ergebnis(&ws), "Zwei Körper wählen.");
-    // Wählen wie im Dialog: je Feld ein `changed`.
-    for (feld, k) in [("a", a), ("b", b)] {
-        ws.plugins.host.dialog_event(
-            ZAHNRAD,
-            "abstand",
-            DialogEvent::Changed((feld.to_string(), FieldValue::Picked(Picked::Body(k)))),
-        );
-        let _ = meldungen(&mut ws, &ctx);
-    }
+    // Im Dialog nur Schlüssel: zwei Wahlfelder und der Hinweis.
+    let d = ws
+        .plugins
+        .dialogs
+        .iter()
+        .find(|d| d.plugin == ZAHNRAD && d.spec.id == "abstand")
+        .expect("Dialog „Abstand prüfen“ offen");
+    let felder: Vec<(&str, &str)> = d
+        .spec
+        .fields
+        .iter()
+        .map(|f| (f.id.as_str(), f.label_key.as_str()))
+        .collect();
     assert_eq!(
-        ergebnis(&ws),
-        "Abstand: 5 mm · Überschneidung: 0 mm³",
-        "Dialogtext"
+        felder,
+        vec![
+            ("a", "feld-koerper-a"),
+            ("b", "feld-koerper-b"),
+            ("hinweis", "abstand-waehlen"),
+        ]
+    );
+    let ergebnis = "Abstand: 5 mm · Überschneidung: 0 mm³";
+    // Wählen wie im Dialog: je Feld ein `changed`. Mit einem Körper nur die Hervorhebung.
+    let m = waehlen(&mut ws, &ctx, "a", a);
+    assert!(!m.iter().any(|t| t.contains("Abstand:")), "{m:?}");
+    assert_eq!(ws.active_tab().state.plugin_highlight, vec![FeatureId(a)]);
+    let m = waehlen(&mut ws, &ctx, "b", b);
+    assert!(
+        m.last().is_some_and(|t| t.contains(ergebnis)),
+        "Statuszeile: {m:?}"
     );
     assert_eq!(
         ws.active_tab().state.plugin_highlight,
@@ -525,21 +726,14 @@ fn abstand_pruefen() {
     assert!(ws.active_tab().state.plugin_highlight.is_empty());
 }
 
-/// Der Ergebnistext im Dialog „Abstand prüfen“ (die Beschriftung des Feldes `ergebnis`).
-fn ergebnis(ws: &Workspace) -> String {
-    let d = ws
-        .plugins
-        .dialogs
-        .iter()
-        .find(|d| d.plugin == ZAHNRAD && d.spec.id == "abstand")
-        .expect("Dialog „Abstand prüfen“ offen");
-    d.spec
-        .fields
-        .iter()
-        .find(|f| f.id == "ergebnis")
-        .unwrap()
-        .label_key
-        .clone()
+/// Wahl des Körpers `k` im Feld `feld` von „Abstand prüfen“; danach die Statustexte.
+fn waehlen(ws: &mut Workspace, ctx: &egui::Context, feld: &str, k: u64) -> Vec<String> {
+    ws.plugins.host.dialog_event(
+        ZAHNRAD,
+        "abstand",
+        DialogEvent::Changed((feld.to_string(), FieldValue::Picked(Picked::Body(k)))),
+    );
+    meldungen(ws, ctx)
 }
 
 #[test]

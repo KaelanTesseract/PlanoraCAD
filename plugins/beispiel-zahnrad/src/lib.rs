@@ -11,16 +11,16 @@
 //!   = Mitte der Hülle des Profils. Das Plug-in merkt sich das Profil über seine stabile Kennung
 //!   (`key`) und findet es bei jedem Bearbeiten mit `model.profile` wieder; ist es weg, meldet die
 //!   Statuszeile eine Warnung und das Zahnrad liegt auf der XY-Ebene.
-//! - „Abstand prüfen“ (Menü „Prüfen“): zwei Körper wählen; der Dialog nennt Abstand und
-//!   Überschneidung (`model.distance`, `model.interference`) und hebt beide Körper hervor, bis er
-//!   schließt.
+//! - „Abstand prüfen“ (Menü „Prüfen“): zwei Körper wählen; die Statuszeile nennt Abstand und
+//!   Überschneidung (`model.distance`, `model.interference`), beide Körper bleiben hervorgehoben,
+//!   bis der Dialog schließt.
 //!
 //! Bezüge des Nutzers (eine Skizze auf dem Deckel, eine Bohrung in einer Wand) überleben das
 //! Ersetzen nur, wenn die Kontur gleich aufgebaut ist (Festlegung 3): Darum beginnt die Kontur
 //! immer am ersten Zahn (rechte Flanke, Fuß) und läuft mit fester Punktzahl je Zahn gegen den
 //! Uhrzeigersinn. Dicke, Modul, Bohrung und Lage ändern die Rollen der Flächen nicht; nur eine
-//! andere Zahl der Zähne (oder der Wechsel über 41/42 Zähne, ab dem der Fußkreis außerhalb des
-//! Grundkreises liegt) ändert die Zahl der Wände.
+//! andere Zahl der Zähne ändert die Zahl der Wände (ob es den radialen Fußpunkt gibt, hängt nur
+//! von der Zahl der Zähne ab, siehe [`FUSS_STUFE_MIN`]).
 
 // Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -55,6 +55,12 @@ const ZAEHNE_MAX: u32 = 200;
 const EINGRIFF_GRAD: f64 = 20.0;
 /// Punkte je Flanke der Evolvente (fest, damit die Kontur immer gleich aufgebaut ist).
 const FLANKE_PUNKTE: usize = 6;
+/// Kleinste radiale Stufe vom Fußkreis zum Grundkreis (in Modul), für die es einen eigenen
+/// Fußpunkt gibt. Die Stufe ist m·(1,25 − z/2·(1 − cos 20°)), ihr Verhältnis zum Modul hängt nur
+/// von der Zahl der Zähne ab: Mit dieser Grenze bekommen Räder bis 38 Zähne den Fußpunkt, ab 39
+/// nicht mehr. So entsteht nie ein winziges Segment (bei 41 Zähnen wäre die Stufe 0,014 m), und
+/// Modul, Dicke oder Bohrung ändern die Punktzahl nie.
+const FUSS_STUFE_MIN: f64 = 0.1;
 
 /// Die Werte eines Zahnrads, wie sie im Dialog stehen und in `params` gespeichert werden.
 #[derive(Clone, Debug, PartialEq)]
@@ -202,8 +208,8 @@ fn polar(r: f64, winkel: f64) -> (f64, f64) {
 
 /// Die Außenkontur als geschlossene Polylinie um den Ursprung, gegen den Uhrzeigersinn.
 ///
-/// Je Zahn `k` (Mitte bei 2πk/z): Fußpunkt der rechten Flanke (nur wenn der Fußkreis innerhalb
-/// des Grundkreises liegt, radial darunter), die rechte Flanke nach außen, die linke nach innen,
+/// Je Zahn `k` (Mitte bei 2πk/z): Fußpunkt der rechten Flanke (nur wenn der Fußkreis deutlich
+/// innerhalb des Grundkreises liegt, [`FUSS_STUFE_MIN`]; radial darunter), die rechte Flanke nach außen, die linke nach innen,
 /// ihr Fußpunkt und die Mitte der Lücke auf dem Fußkreis. Der erste Punkt gehört immer zum
 /// ersten Zahn, die Punktzahl je Zahn ist fest (Festlegung 3).
 fn kontur(w: &Werte) -> Vec<(f64, f64)> {
@@ -212,7 +218,7 @@ fn kontur(w: &Werte) -> Vec<(f64, f64)> {
     let alpha = EINGRIFF_GRAD.to_radians();
     // Halber Zahnwinkel am Grundkreis: halbe Zahndicke am Teilkreis plus inv(α).
     let beta = PI / (2.0 * z) + inv(alpha);
-    let unter_grund = m.fuss < m.grund;
+    let unter_grund = (m.grund - m.fuss) / w.modul > FUSS_STUFE_MIN;
     let start = m.grund.max(m.fuss);
     // Halber Zahnwinkel auf dem Radius r (r ≥ Grundkreis).
     let psi = |r: f64| beta - inv((m.grund / r).clamp(-1.0, 1.0).acos());
@@ -304,13 +310,7 @@ fn lage(w: &Werte) -> Placement {
         Some((ebene, (x0 + x1) / 2.0, (y0 + y1) / 2.0))
     });
     let Some((e, cx, cy)) = gefunden else {
-        ui::status(&Status {
-            level: StatusLevel::Warning,
-            text_key: "status-profil-weg".into(),
-            args: Vec::new(),
-            expires: 0,
-            button: None,
-        });
+        status(StatusLevel::Warning, "status-profil-weg", Vec::new());
         return xy_ebene();
     };
     let y = kreuz(e.normal, e.x_dir);
@@ -516,32 +516,9 @@ fn zahnrad_ok(values: Vec<(String, FieldValue)>) -> Result<(), String> {
 
 // ---------------------------------------------------------------- Abstand prüfen
 
-/// Der Dialog „Abstand prüfen“ mit dem Ergebnis der aktuellen Wahl als Text.
+/// Der Dialog „Abstand prüfen“: zwei Wahlfelder und ein Hinweis; das Ergebnis steht in der
+/// Statuszeile ([`abstand_messen`]).
 fn abstand_dialog() -> Result<(), String> {
-    let (a, b) = *sperre(&AUSWAHL);
-    let text = match (a, b) {
-        (Some(a), Some(b)) => match (model::distance(a, b), model::interference(a, b)) {
-            (Ok(d), Ok(v)) => {
-                let (laenge, raum, f) = if ZOLL.load(Ordering::Relaxed) {
-                    ("in", "in³", 25.4)
-                } else {
-                    ("mm", "mm³", 1.0)
-                };
-                i18n::text(
-                    "abstand-ergebnis",
-                    &[
-                        ("abstand".to_string(), zahl_text(d / f)),
-                        ("laenge".to_string(), laenge.to_string()),
-                        ("volumen".to_string(), zahl_text(v / (f * f * f))),
-                        ("raum".to_string(), raum.to_string()),
-                    ],
-                )
-            }
-            (Err(e), _) | (_, Err(e)) => i18n::text("abstand-fehler", &[("fehler".to_string(), e)]),
-        },
-        _ => i18n::text("abstand-waehlen", &[]),
-    };
-    model::highlight(&[a, b].into_iter().flatten().collect::<Vec<_>>());
     ui::open_dialog(&Dialog {
         id: DIALOG_ABSTAND.into(),
         title_key: "abstand-titel".into(),
@@ -556,14 +533,58 @@ fn abstand_dialog() -> Result<(), String> {
                 label_key: "feld-koerper-b".into(),
                 kind: FieldKind::Pick(PickKind::Body),
             },
-            // Der Text ist schon übersetzt: Ein unbekannter Schlüssel zeigt sich selbst.
             Field {
-                id: "ergebnis".into(),
-                label_key: text,
+                id: "hinweis".into(),
+                label_key: "abstand-waehlen".into(),
                 kind: FieldKind::Label,
             },
         ],
     })
+}
+
+/// Eine Meldung in der Statuszeile (Schlüssel und Argumente), bis zur nächsten.
+fn status(level: StatusLevel, text_key: &str, args: Vec<(String, String)>) {
+    ui::status(&Status {
+        level,
+        text_key: text_key.into(),
+        args,
+        expires: 0,
+        button: None,
+    });
+}
+
+/// Hebt die gewählten Körper hervor; sind beide gewählt, nennt die Statuszeile Abstand und
+/// Überschneidung (oder warum sie sich nicht messen lassen).
+fn abstand_messen() {
+    let (a, b) = *sperre(&AUSWAHL);
+    model::highlight(&[a, b].into_iter().flatten().collect::<Vec<_>>());
+    let (Some(a), Some(b)) = (a, b) else {
+        return;
+    };
+    match (model::distance(a, b), model::interference(a, b)) {
+        (Ok(d), Ok(v)) => {
+            let (laenge, raum, f) = if ZOLL.load(Ordering::Relaxed) {
+                ("in", "in³", 25.4)
+            } else {
+                ("mm", "mm³", 1.0)
+            };
+            status(
+                StatusLevel::Info,
+                "abstand-ergebnis",
+                vec![
+                    ("abstand".to_string(), zahl_text(d / f)),
+                    ("laenge".to_string(), laenge.to_string()),
+                    ("volumen".to_string(), zahl_text(v / (f * f * f))),
+                    ("raum".to_string(), raum.to_string()),
+                ],
+            );
+        }
+        (Err(e), _) | (_, Err(e)) => status(
+            StatusLevel::Warning,
+            "abstand-fehler",
+            vec![("fehler".to_string(), e)],
+        ),
+    }
 }
 
 /// Öffnet `dialog`; ohne Recht `model-read` fragt das Plug-in zuerst (die Wahlfelder brauchen
@@ -643,7 +664,8 @@ impl Guest for Zahnrad {
                         _ => return Ok(()),
                     }
                 }
-                abstand_dialog()
+                abstand_messen();
+                Ok(())
             }
             (DIALOG_ABSTAND, DialogEvent::Ok(_) | DialogEvent::Cancel) => {
                 // Der Dialog schließt: Hervorhebung aus.
