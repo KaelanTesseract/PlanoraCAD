@@ -260,6 +260,25 @@ pub(crate) fn ebenen_pruefen(layers: &[LayerInfo]) -> Result<()> {
     Ok(())
 }
 
+/// Die Texte eines Aufrufs vor allem anderen (im Programm vor dem Kopieren): ein Arbeitsbereich
+/// über `MAX_COMMAND_STRING` Bytes ist unbekannt, eine längere Ebene zu lang.
+pub(crate) fn texte_pruefen(workspace: &str, layer: Option<&str>) -> Result<()> {
+    if workspace.len() > MAX_COMMAND_STRING {
+        return Err(unbekannt(workspace));
+    }
+    if layer.is_some_and(|l| l.len() > MAX_COMMAND_STRING) {
+        let max = MAX_COMMAND_STRING.to_string();
+        return Err(t("befehlstext-lang", &[("max", &max)]));
+    }
+    Ok(())
+}
+
+/// „Arbeitsbereich nicht angemeldet“ (der Name auf 64 Zeichen gekürzt).
+fn unbekannt(workspace: &str) -> String {
+    let w: String = workspace.chars().take(64).collect();
+    t("arbeitsbereich-unbekannt", &[("workspace", &w)])
+}
+
 /// Die Rasterweite: endlich und größer als 0.
 pub(crate) fn raster_pruefen(spacing: f64) -> Result<()> {
     if spacing.is_finite() && spacing > 0.0 {
@@ -273,8 +292,7 @@ impl Zustand {
     /// Führt einen Aufruf in der Ablage von `workspace` aus (Arbeitsbereich, Dienste, Dokument).
     fn flaeche(&mut self, workspace: &str, a: Aufruf) -> Result<()> {
         if !self.arbeitsbereiche.iter().any(|w| w == workspace) {
-            let w: String = workspace.chars().take(64).collect();
-            return Err(t("arbeitsbereich-unbekannt", &[("workspace", &w)]));
+            return Err(unbekannt(workspace));
         }
         self.dienste_noetig()?;
         let Some(d) = self.dokument.as_mut() else {
@@ -299,35 +317,42 @@ impl Zustand {
     }
 
     pub(crate) fn flaeche_upsert(&mut self, ws: &str, layer: &str, bytes: &[u8]) -> Result<()> {
+        texte_pruefen(ws, Some(layer))?;
         let els = zeichenbytes(bytes, draw::read_elements)?;
         self.flaeche(ws, Aufruf::Upsert(layer.to_string(), els))
     }
 
     pub(crate) fn flaeche_remove(&mut self, ws: &str, layer: &str, bytes: &[u8]) -> Result<()> {
+        texte_pruefen(ws, Some(layer))?;
         let ids = zeichenbytes(bytes, draw::read_ids)?;
         self.flaeche(ws, Aufruf::Remove(layer.to_string(), ids))
     }
 
     pub(crate) fn flaeche_leeren(&mut self, ws: &str, layer: &str) -> Result<()> {
+        texte_pruefen(ws, Some(layer))?;
         self.flaeche(ws, Aufruf::ClearLayer(layer.to_string()))
     }
 
     pub(crate) fn flaeche_ebenen(&mut self, ws: &str, layers: &[LayerInfo]) -> Result<()> {
+        texte_pruefen(ws, None)?;
         ebenen_pruefen(layers)?;
         self.flaeche(ws, Aufruf::SetLayers(layers.to_vec()))
     }
 
     pub(crate) fn flaeche_fangpunkte(&mut self, ws: &str, layer: &str, b: &[u8]) -> Result<()> {
+        texte_pruefen(ws, Some(layer))?;
         let p = zeichenbytes(b, draw::read_points)?;
         self.flaeche(ws, Aufruf::SetSnapPoints(layer.to_string(), p))
     }
 
     pub(crate) fn flaeche_ziehen(&mut self, ws: &str, bytes: &[u8]) -> Result<()> {
+        texte_pruefen(ws, None)?;
         zeichenbytes(bytes, draw::read_ids)?;
         self.flaeche(ws, Aufruf::Pruefen)
     }
 
     pub(crate) fn flaeche_auswahl(&mut self, ws: &str, bytes: &[u8]) -> Result<()> {
+        texte_pruefen(ws, None)?;
         let ids = zeichenbytes(bytes, draw::read_ids)?;
         self.flaeche(ws, Aufruf::SetSelection(ids))
     }
@@ -337,6 +362,7 @@ impl Zustand {
     }
 
     pub(crate) fn flaeche_raster(&mut self, ws: &str, spacing: f64) -> Result<()> {
+        texte_pruefen(ws, None)?;
         raster_pruefen(spacing)?;
         self.flaeche(ws, Aufruf::Pruefen)
     }
@@ -359,7 +385,8 @@ impl Zustand {
     /// Der Hinweis am Zeiger (in der Sprache des Plug-ins; leer nimmt ihn weg). Er gehört zum
     /// Plug-in, nicht zu einem Arbeitsbereich, braucht aber die Programmdienste.
     pub(crate) fn flaeche_hinweis(&mut self, text_key: &str) {
-        if self.dienste_noetig().is_err() {
+        // Ein längerer Schlüssel hat keine Übersetzung: ohne Wirkung.
+        if text_key.len() > MAX_COMMAND_STRING || self.dienste_noetig().is_err() {
             return;
         }
         self.zeigerhinweis = (!text_key.is_empty()).then(|| {

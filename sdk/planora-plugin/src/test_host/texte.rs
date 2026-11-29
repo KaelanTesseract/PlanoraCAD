@@ -329,6 +329,61 @@ const TABELLE: &[(&str, &str, &str)] = &[
         "Das Kontextmenü wurde gekürzt (höchstens {max} Einträge, Tiefe {depth})",
         "The context menu was cut (at most {max} items, depth {depth})",
     ),
+    (
+        "koerper-segment",
+        "Ein Segment des Profils ist ungültig (Radius, Punkte oder leere Schleife)",
+        "A segment of the profile is invalid (radius, points or empty loop)",
+    ),
+    (
+        "koerper-luecke",
+        "Zwischen zwei Segmenten des Profils ist eine Lücke",
+        "There is a gap between two segments of the profile",
+    ),
+    (
+        "koerper-offen",
+        "Die Kontur des Profils ist nicht geschlossen",
+        "The contour of the profile is not closed",
+    ),
+    (
+        "koerper-bereich",
+        "Eine Zahl der Bauanleitung liegt außerhalb des erlaubten Bereichs",
+        "A number of the build recipe is outside the allowed range",
+    ),
+    (
+        "netz-leer",
+        "Das Netz enthält keine Dreiecke",
+        "The mesh contains no triangles",
+    ),
+    (
+        "netz-drei",
+        "Die Zahl der Punktnummern ist kein Vielfaches von drei",
+        "The number of point indices is not a multiple of three",
+    ),
+    (
+        "netz-punkt-fehlt",
+        "Ein Dreieck verweist auf einen Punkt, den es nicht gibt",
+        "A triangle refers to a point that does not exist",
+    ),
+    (
+        "netz-nicht-endlich",
+        "Das Netz enthält eine Zahl, die zu groß oder keine gültige Zahl ist",
+        "The mesh contains a number that is too large or not a valid number",
+    ),
+    (
+        "netz-ausserhalb",
+        "Der Netz-Körper liegt außerhalb des darstellbaren Bereichs",
+        "The mesh body lies outside the representable range",
+    ),
+    (
+        "koerper-ausserhalb",
+        "Der Körper liegt außerhalb des darstellbaren Bereichs",
+        "The body lies outside the representable range",
+    ),
+    (
+        "zwischenablage-gross",
+        "Der Text für die Zwischenablage ist zu groß (höchstens 1 MiB)",
+        "The text for the clipboard is too large (1 MiB at most)",
+    ),
 ];
 
 /// Spricht der Test-Host Deutsch? `PLANORA_LANG`, sonst die Systemsprache; einmal je Lauf.

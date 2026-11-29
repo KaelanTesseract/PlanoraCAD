@@ -7,7 +7,7 @@ use planora_plugin::types::{
     JobOutcome, Level, MeshRecipe, Pose, Registration, Right, Section, Watch,
 };
 use planora_plugin::{
-    Plugin, Result, bodies, data, document, folder, job, job_ctx, log, model, ui,
+    Plugin, Result, bodies, canvas, clipboard, data, document, folder, job, job_ctx, log, model, ui,
 };
 
 /// Ein Plug-in, das je Befehl Jobs startet und ihr Ende notiert.
@@ -87,6 +87,8 @@ impl Plugin for Jobs {
                 "viele",
                 "beobachten",
                 "fertig",
+                "schluessel",
+                "laengen",
             ]),
             workspaces: Vec::new(),
             settings: None,
@@ -128,6 +130,14 @@ impl Plugin for Jobs {
                 }
             }
             "beobachten" => self.starten("echo", &[], Watch::Document),
+            "schluessel" => {
+                // Der Schlüssel des Statustexts hat höchstens 256 Bytes (wie im Programm).
+                let r = job::start("echo", &[], &"k".repeat(257), &[], Watch::None);
+                self.starts.push(kurz(r));
+                let r = job::start("echo", &[], &"k".repeat(256), &[], Watch::None);
+                self.starts.push(kurz(r));
+            }
+            "laengen" => self.starten("laengen", &[], Watch::None),
             "fertig" => {
                 let r = kurz(data::finish(Area::Data, "halb.txt"));
                 self.starts.push(r);
@@ -166,6 +176,17 @@ impl Plugin for Jobs {
                     kurz(document::begin("x", &[])),
                     kurz(folder::list("")),
                     kurz(job::start("echo", &[], "x", &[], Watch::None)),
+                ];
+                Err(r.join("|"))
+            }
+            "laengen" => {
+                // Die Längen prüft das Programm vor dem Dienst, also noch vor `not-in-job`.
+                let leer = planora_plugin::draw::Writer::new().finish();
+                let r = [
+                    kurz(canvas::upsert("w", &"e".repeat(257), &leer)),
+                    kurz(canvas::upsert("w", &"e".repeat(256), &leer)),
+                    kurz(clipboard::write_text(&"x".repeat((1 << 20) + 1))),
+                    kurz(clipboard::write_text(&"x".repeat(1 << 20))),
                 ];
                 Err(r.join("|"))
             }
@@ -324,4 +345,50 @@ fn hoechstens_zwanzig_jobs_und_beobachten_braucht_dokument() {
     host.document_event(DocumentEvent::Closed);
     host.run_command("beobachten", ctx()).unwrap();
     assert_eq!(p(&host).starts[21], "no-document");
+}
+
+fn text_ist(e: &str, de: &str, en: &str) -> bool {
+    e == de || e == en
+}
+
+#[test]
+fn statustext_hoechstens_256_bytes() {
+    let mut host = gestartet();
+    host.run_command("schluessel", ctx()).unwrap();
+    let s = &p(&host).starts;
+    assert!(
+        text_ist(
+            &s[0],
+            "Ein Text eines Befehls ist zu lang (höchstens 256 Bytes)",
+            "A text of a command is too long (at most 256 bytes)"
+        ),
+        "{s:?}"
+    );
+    assert_eq!(s[1], "ok");
+}
+
+#[test]
+fn laengen_im_job_vor_not_in_job() {
+    let mut host = gestartet();
+    host.run_command("laengen", ctx()).unwrap();
+    let (_, o) = &p(&host).outcomes[0];
+    let teile: Vec<&str> = o.strip_prefix("failed ").unwrap().split('|').collect();
+    assert!(
+        text_ist(
+            teile[0],
+            "Ein Text eines Befehls ist zu lang (höchstens 256 Bytes)",
+            "A text of a command is too long (at most 256 bytes)"
+        ),
+        "{teile:?}"
+    );
+    assert_eq!(teile[1], "not-in-job");
+    assert!(
+        text_ist(
+            teile[2],
+            "Der Text für die Zwischenablage ist zu groß (höchstens 1 MiB)",
+            "The text for the clipboard is too large (1 MiB at most)"
+        ),
+        "{teile:?}"
+    );
+    assert_eq!(teile[3], "not-in-job");
 }

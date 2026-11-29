@@ -193,12 +193,12 @@ impl Zustand {
 
     /// `clipboard.write-text`: nur in Aufrufen des Nutzers und höchstens `max-clipboard` Bytes.
     pub(crate) fn zwischenablage_schreiben(&mut self, text: &str) -> Result<()> {
+        // Die Länge prüft das Programm vor dem Kopieren, also vor dem Aufruf des Nutzers.
+        if text.len() > grenze_usize("max-clipboard") {
+            return Err(t("zwischenablage-gross", &[]));
+        }
         if !self.aufruf.is_some_and(|a| a.nutzer) {
             return Err(t("zwischenablage-nein", &[]));
-        }
-        let max = grenze_usize("max-clipboard");
-        if text.len() > max {
-            return Err(t("zu-gross", &[("max", &max.to_string())]));
         }
         self.zwischenablage = Some(text.to_string());
         Ok(())

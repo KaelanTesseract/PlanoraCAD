@@ -563,3 +563,279 @@ fn koerper_waehlen_prueft_den_koerper() {
     let e = host.pick_body("dialog", "feld", 42).unwrap_err();
     assert!(e.starts_with("TestHost: "), "{e}");
 }
+
+/// Ein Plug-in, das die Bauanleitungen aus `rezepte` in einem Schritt einfügt (Fixrunde 1:
+/// Prüfungen genau wie im Programm, Werte knapp an den Grenzen).
+#[derive(Default)]
+struct Rezepte {
+    rezepte: Vec<BodyRecipe>,
+    results: Vec<String>,
+}
+
+impl Plugin for Rezepte {
+    fn init(&mut self, _info: HostInfo) -> Result<Registration> {
+        Ok(Registration {
+            commands: vec![befehl("los", None), befehl("zeichnen", Some(FLAECHE))],
+            workspaces: vec![Workspace {
+                id: FLAECHE.to_string(),
+                label_key: FLAECHE.to_string(),
+                icon: None,
+                toolbar: Vec::new(),
+            }],
+            settings: None,
+        })
+    }
+
+    fn run_command_in(&mut self, id: String, _ctx: CommandContext) -> Result<()> {
+        if id == "zeichnen" {
+            let leer = draw::Writer::new().finish();
+            let lang = "e".repeat(257);
+            self.results = vec![
+                kurz(canvas::upsert(FLAECHE, &lang, &leer)),
+                kurz(canvas::upsert(FLAECHE, &"e".repeat(256), &leer)),
+                kurz(canvas::clear_layer(FLAECHE, &lang)),
+                // Ein zu langer Arbeitsbereich ist unbekannt, noch vor den Bytes.
+                kurz(canvas::upsert(&"w".repeat(257), "a", &[1, 2, 3])),
+            ];
+            return Ok(());
+        }
+        document::begin("los", &[])?;
+        for r in std::mem::take(&mut self.rezepte) {
+            self.results.push(kurz(bodies::insert(&r, &name("k"), &[])));
+        }
+        document::rollback();
+        Ok(())
+    }
+}
+
+/// `invalid-recipe: <Text>` mit dem Text auf Deutsch oder Englisch (nach Systemsprache).
+fn rezept_text(e: &str, de: &str, en: &str) -> bool {
+    e == format!("invalid-recipe: {de}") || e == format!("invalid-recipe: {en}")
+}
+
+fn rezepte_pruefen(rezepte: Vec<BodyRecipe>) -> Vec<String> {
+    let mut host = TestHost::new();
+    host.grant(Right::ModelWrite);
+    host.start(Rezepte::default()).unwrap();
+    host.plugin_mut::<Rezepte>().unwrap().rezepte = rezepte;
+    host.run_command("los", ctx(None)).unwrap();
+    host.plugin::<Rezepte>().unwrap().results.clone()
+}
+
+fn mit_profil(profile: Profile) -> BodyRecipe {
+    BodyRecipe::Extrude(ExtrudeRecipe {
+        plane: ebene(),
+        profile,
+        depth: 1.0,
+        direction: ExtrudeDirection::OneSide,
+    })
+}
+
+fn netz(points: Vec<(f32, f32, f32)>, indices: Vec<u32>, verschiebung: f64) -> BodyRecipe {
+    BodyRecipe::Mesh(planora_plugin::types::MeshRecipe {
+        points,
+        indices,
+        pose: planora_plugin::types::Pose {
+            r0: (1.0, 0.0, 0.0, verschiebung),
+            r1: (0.0, 1.0, 0.0, 0.0),
+            r2: (0.0, 0.0, 1.0, 0.0),
+        },
+    })
+}
+
+#[test]
+fn tiefe_und_achse_mit_der_toleranz_des_programms() {
+    let achse = |laenge: f64| {
+        BodyRecipe::Revolve(RevolveRecipe {
+            plane: ebene(),
+            profile: quadrat("p"),
+            axis: (-1.0, 0.0, -1.0, laenge),
+            angle: 360.0,
+        })
+    };
+    let r = rezepte_pruefen(vec![quader(1e-6), quader(2e-6), achse(1e-6), achse(2e-6)]);
+    assert!(
+        rezept_text(
+            &r[0],
+            "Die Dicke 0.000001 ist ungültig, sie muss endlich und größer als null sein",
+            "The thickness 0.000001 is invalid, it must be finite and greater than zero"
+        ),
+        "{r:?}"
+    );
+    assert_eq!(r[1], "ok");
+    assert!(
+        rezept_text(
+            &r[2],
+            "Die Drehachse ist zu kurz oder ungültig",
+            "The revolve axis is too short or invalid"
+        ),
+        "{r:?}"
+    );
+    assert_eq!(r[3], "ok");
+}
+
+#[test]
+fn wertebereich_hoechstens_2e9() {
+    let mut weit = quadrat("p");
+    weit.outer = vec![
+        Segment::Line((0.0, 0.0, 2.1e9, 0.0)),
+        Segment::Line((2.1e9, 0.0, 0.0, 0.0)),
+    ];
+    let mut versetzt = ebene();
+    versetzt.origin = (2.0e9 + 1e3, 0.0, 0.0);
+    let r = rezepte_pruefen(vec![
+        quader(1.0e9 - 10.0),
+        quader(2.0e9 + 1e3),
+        mit_profil(weit),
+        BodyRecipe::Extrude(ExtrudeRecipe {
+            plane: versetzt,
+            profile: quadrat("p"),
+            depth: 1.0,
+            direction: ExtrudeDirection::OneSide,
+        }),
+        netz(vec![(0.0, 0.0, 0.0); 3], vec![0, 1, 2], 2.0e9 + 1e3),
+    ]);
+    assert_eq!(r[0], "ok");
+    for e in &r[1..] {
+        assert!(
+            rezept_text(
+                e,
+                "Eine Zahl der Bauanleitung liegt außerhalb des erlaubten Bereichs",
+                "A number of the build recipe is outside the allowed range"
+            ),
+            "{r:?}"
+        );
+    }
+}
+
+#[test]
+fn extrudierter_koerper_im_darstellbaren_bereich() {
+    // Im Wertebereich der Anleitung (2e9), aber die Ecken lägen über 1e9.
+    let r = rezepte_pruefen(vec![quader(1.0e9), quader(1.0e9 + 1.0)]);
+    assert_eq!(r[0], "ok");
+    assert!(
+        rezept_text(
+            &r[1],
+            "Der Körper liegt außerhalb des darstellbaren Bereichs",
+            "The body lies outside the representable range"
+        ),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn profil_segmente_luecken_und_kontur() {
+    let offen = |luecke: f64| {
+        let mut p = quadrat("p");
+        p.outer[1] = Segment::Line((10.0 + luecke, 0.0, 10.0, 10.0));
+        p
+    };
+    let mut bogen = quadrat("p");
+    bogen.outer[0] = Segment::Arc((5.0, 0.0, 0.0, 180.0, 0.0, true));
+    let mut nicht_zu = quadrat("p");
+    nicht_zu.outer.pop();
+    let r = rezepte_pruefen(vec![
+        mit_profil(offen(5e-7)),
+        mit_profil(offen(2e-6)),
+        mit_profil(bogen),
+        mit_profil(nicht_zu),
+        mit_profil(Profile {
+            outer: Vec::new(),
+            holes: Vec::new(),
+            key: "p".into(),
+        }),
+    ]);
+    assert_eq!(r[0], "ok");
+    assert!(
+        rezept_text(
+            &r[1],
+            "Zwischen zwei Segmenten des Profils ist eine Lücke",
+            "There is a gap between two segments of the profile"
+        ),
+        "{r:?}"
+    );
+    let segment = |e: &str| {
+        rezept_text(
+            e,
+            "Ein Segment des Profils ist ungültig (Radius, Punkte oder leere Schleife)",
+            "A segment of the profile is invalid (radius, points or empty loop)",
+        )
+    };
+    assert!(segment(&r[2]), "{r:?}");
+    assert!(
+        rezept_text(
+            &r[3],
+            "Die Kontur des Profils ist nicht geschlossen",
+            "The contour of the profile is not closed"
+        ),
+        "{r:?}"
+    );
+    assert!(segment(&r[4]), "{r:?}");
+}
+
+#[test]
+fn netz_wie_im_programm() {
+    let dreieck = || vec![(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)];
+    let r = rezepte_pruefen(vec![
+        netz(dreieck(), vec![0, 1, 2], 0.0),
+        netz(dreieck(), Vec::new(), 0.0),
+        netz(dreieck(), vec![0, 1, 2, 0], 0.0),
+        netz(dreieck(), vec![0, 1, 3], 0.0),
+        // Im Wertebereich der Lage (2e9), aber ein Punkt landet über 1e9.
+        netz(dreieck(), vec![0, 1, 2], 1e9),
+        netz(dreieck(), vec![0, 1, 2], 1e9 - 1.0),
+    ]);
+    assert_eq!(r[0], "ok");
+    assert!(
+        rezept_text(
+            &r[1],
+            "Das Netz enthält keine Dreiecke",
+            "The mesh contains no triangles"
+        ),
+        "{r:?}"
+    );
+    assert!(
+        rezept_text(
+            &r[2],
+            "Die Zahl der Punktnummern ist kein Vielfaches von drei",
+            "The number of point indices is not a multiple of three"
+        ),
+        "{r:?}"
+    );
+    assert!(
+        rezept_text(
+            &r[3],
+            "Ein Dreieck verweist auf einen Punkt, den es nicht gibt",
+            "A triangle refers to a point that does not exist"
+        ),
+        "{r:?}"
+    );
+    assert!(
+        rezept_text(
+            &r[4],
+            "Der Netz-Körper liegt außerhalb des darstellbaren Bereichs",
+            "The mesh body lies outside the representable range"
+        ),
+        "{r:?}"
+    );
+    assert_eq!(r[5], "ok");
+}
+
+#[test]
+fn ebene_und_arbeitsbereich_hoechstens_256_bytes() {
+    let mut host = TestHost::new();
+    host.start(Rezepte::default()).unwrap();
+    host.run_command("zeichnen", ctx(None)).unwrap();
+    let r = &host.plugin::<Rezepte>().unwrap().results;
+    let lang = |e: &str| {
+        e == "Ein Text eines Befehls ist zu lang (höchstens 256 Bytes)"
+            || e == "A text of a command is too long (at most 256 bytes)"
+    };
+    assert!(lang(&r[0]), "{r:?}");
+    assert_eq!(r[1], "ok");
+    assert!(lang(&r[2]), "{r:?}");
+    assert!(
+        r[3].starts_with("Der Arbeitsbereich „www") || r[3].starts_with("The workspace “www"),
+        "{r:?}"
+    );
+}

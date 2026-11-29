@@ -214,6 +214,9 @@ impl Plugin for Probe {
         // Einstellungen lesen nur: Die Zwischenablage gehört zu Aufrufen des Nutzers.
         let r = clipboard::write_text("nein");
         self.results.push(kurz(r));
+        // Die Länge prüft das Programm vor dem Kopieren, also vor dem Aufruf des Nutzers.
+        let r = clipboard::write_text(&"x".repeat((1 << 20) + 1));
+        self.results.push(kurz(r));
     }
 
     fn tree(&mut self) -> Vec<TreeNode> {
@@ -357,6 +360,15 @@ fn einstellung_ruft_on_settings() {
             &probe(&host).results[0],
             "Die Zwischenablage geht nur in Aufrufen, die der Nutzer auslöst",
             "The clipboard works only in calls the user triggers"
+        ),
+        "{:?}",
+        probe(&host).results
+    );
+    assert!(
+        text_ist(
+            &probe(&host).results[1],
+            "Der Text für die Zwischenablage ist zu groß (höchstens 1 MiB)",
+            "The text for the clipboard is too large (1 MiB at most)"
         ),
         "{:?}",
         probe(&host).results

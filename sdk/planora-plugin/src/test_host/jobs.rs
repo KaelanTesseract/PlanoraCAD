@@ -74,6 +74,10 @@ impl Zustand {
         if input.len() > max_bytes {
             return Err(t("zu-gross", &[("max", &max_bytes.to_string())]));
         }
+        if label_key.len() > MAX_COMMAND_STRING {
+            let max = MAX_COMMAND_STRING.to_string();
+            return Err(t("befehlstext-lang", &[("max", &max)]));
+        }
         // Nur aus schreibenden Aufrufen; `init` gehört im Programm nicht dazu.
         if self.aufruf.is_some_and(|a| a.lesen) || !self.dienste {
             return Err(t("nur-lesen", &[]));
@@ -464,41 +468,50 @@ impl Calls for ImJob<'_> {
         nicht_im_job()
     }
     // Zeichenfläche: die Bytes prüft das Programm vor dem Dienst, dann `not-in-job`.
-    fn canvas_upsert(&mut self, _ws: &str, _layer: &str, elements: &[u8]) -> Result<()> {
+    fn canvas_upsert(&mut self, ws: &str, layer: &str, elements: &[u8]) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, Some(layer))?;
         super::flaeche::zeichenbytes(elements, draw::read_elements)?;
         nicht_im_job()
     }
-    fn canvas_remove(&mut self, _ws: &str, _layer: &str, ids: &[u8]) -> Result<()> {
+    fn canvas_remove(&mut self, ws: &str, layer: &str, ids: &[u8]) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, Some(layer))?;
         super::flaeche::zeichenbytes(ids, draw::read_ids)?;
         nicht_im_job()
     }
-    fn canvas_clear_layer(&mut self, _ws: &str, _layer: &str) -> Result<()> {
+    fn canvas_clear_layer(&mut self, ws: &str, layer: &str) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, Some(layer))?;
         nicht_im_job()
     }
-    fn canvas_set_layers(&mut self, _ws: &str, layers: &[LayerInfo]) -> Result<()> {
+    fn canvas_set_layers(&mut self, ws: &str, layers: &[LayerInfo]) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, None)?;
         super::flaeche::ebenen_pruefen(layers)?;
         nicht_im_job()
     }
-    fn canvas_set_snap_points(&mut self, _ws: &str, _layer: &str, points: &[u8]) -> Result<()> {
+    fn canvas_set_snap_points(&mut self, ws: &str, layer: &str, points: &[u8]) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, Some(layer))?;
         super::flaeche::zeichenbytes(points, draw::read_points)?;
         nicht_im_job()
     }
-    fn canvas_set_drag_layer(&mut self, _ws: &str, ids: &[u8]) -> Result<()> {
+    fn canvas_set_drag_layer(&mut self, ws: &str, ids: &[u8]) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, None)?;
         super::flaeche::zeichenbytes(ids, draw::read_ids)?;
         nicht_im_job()
     }
-    fn canvas_set_selection(&mut self, _ws: &str, ids: &[u8]) -> Result<()> {
+    fn canvas_set_selection(&mut self, ws: &str, ids: &[u8]) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, None)?;
         super::flaeche::zeichenbytes(ids, draw::read_ids)?;
         nicht_im_job()
     }
     fn canvas_set_cursor_hint(&mut self, _text_key: &str) {}
     fn canvas_fit_view(&mut self, _ws: &str) {}
-    fn canvas_set_grid(&mut self, _ws: &str, spacing: f64) -> Result<()> {
+    fn canvas_set_grid(&mut self, ws: &str, spacing: f64) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, None)?;
         super::flaeche::raster_pruefen(spacing)?;
         nicht_im_job()
     }
     fn canvas_want_hover(&mut self, _ws: &str, _on: bool) {}
-    fn canvas_begin_tool(&mut self, _ws: &str) -> Result<()> {
+    fn canvas_begin_tool(&mut self, ws: &str) -> Result<()> {
+        super::flaeche::texte_pruefen(ws, None)?;
         nicht_im_job()
     }
     fn canvas_end_tool(&mut self, _ws: &str) {}
@@ -506,7 +519,11 @@ impl Calls for ImJob<'_> {
         self.0.ignoriert("settings.get");
         None
     }
-    fn clipboard_write_text(&mut self, _text: &str) -> Result<()> {
+    fn clipboard_write_text(&mut self, text: &str) -> Result<()> {
+        // Die Länge prüft das Programm vor dem Kopieren, also vor `not-in-job`.
+        if text.len() > grenze_usize("max-clipboard") {
+            return Err(t("zwischenablage-gross", &[]));
+        }
         nicht_im_job()
     }
 }
