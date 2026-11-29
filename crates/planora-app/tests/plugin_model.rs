@@ -628,7 +628,7 @@ fn picked_profile_read_through_model() {
             .expect("Profil in der Kreismitte")
     };
     ws.active_tab_mut().state.model_pick.as_mut().unwrap().done =
-        Some(ModelPicked::Profile(id, index));
+        Some(ModelPicked::Profile(id, index, String::new()));
     let mut gesehen = Vec::new();
     for _ in 0..5 {
         gesehen.extend(bild_meldungen(&mut ws, &ctx));

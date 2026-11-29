@@ -502,6 +502,18 @@ pub struct ProfilePick {
     pub clicked: Option<(usize, egui::Modifiers)>,
 }
 
+/// Was der Wahlmodus [`ModelPick`] wählt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelPickKind {
+    /// Eine Skizze (über eine ihrer Kurven oder Punkte).
+    #[default]
+    Sketch,
+    /// Ein Profil einer fertigen, sichtbaren Skizze.
+    Profile,
+    /// Ein Körper (Kennung: das Feature, das ihn angelegt hat).
+    Body,
+}
+
 /// Wahlmodus „Im Modell wählen“ eines Plug-in-Dialogs (Plug-ins Etappe 2, Task 7), wie die
 /// Auswahlfelder in Fusion: Die 3D-Ansicht hebt hervor, was ein Klick träfe (eine Kurve oder ein
 /// Punkt einer fertigen, sichtbaren Skizze, bei `profile` ein Profil einer solchen Skizze), und
@@ -509,10 +521,13 @@ pub struct ProfilePick {
 /// Dialog holt das Ergebnis im nächsten Bild ab ([`crate::plugins::show`]).
 #[derive(Debug, Default)]
 pub struct ModelPick {
-    /// Profile statt Skizzen wählen.
-    pub profile: bool,
-    /// Das Profil unter dem Mauszeiger (nur bei `profile`).
+    /// Was gewählt wird.
+    pub kind: ModelPickKind,
+    /// Das Profil unter dem Mauszeiger (nur bei `Profile`).
     pub hover: Option<ProfileHover>,
+    /// Der Ersteller des Körpers unter dem Mauszeiger (nur bei `Body`); die Ansicht hebt alle
+    /// Flächen dieses Körpers hervor ([`AppState::plugin_marks`]).
+    pub body_hover: Option<FeatureId>,
     /// Ergebnis, sobald gewählt oder abgebrochen.
     pub done: Option<ModelPicked>,
     /// Die übrigen Wahlmodi, Befehle und das Skizzenwerkzeug im letzten Bild (siehe
@@ -523,10 +538,10 @@ pub struct ModelPick {
 }
 
 impl ModelPick {
-    /// Frischer Wahlmodus für Skizzen (`profile == false`) oder Profile.
-    pub fn new(profile: bool) -> ModelPick {
+    /// Frischer Wahlmodus der Art `kind`.
+    pub fn new(kind: ModelPickKind) -> ModelPick {
         ModelPick {
-            profile,
+            kind,
             ..ModelPick::default()
         }
     }
@@ -548,9 +563,10 @@ impl ModelPick {
 impl Clone for ModelPick {
     fn clone(&self) -> ModelPick {
         ModelPick {
-            profile: self.profile,
+            kind: self.kind,
             hover: self.hover,
-            done: self.done,
+            body_hover: self.body_hover,
+            done: self.done.clone(),
             others: self.others,
             profiles: RefCell::new(self.profiles.borrow().clone()),
         }
@@ -561,7 +577,8 @@ impl Clone for ModelPick {
 /// Speicher der Profile zählt nicht).
 impl PartialEq for ModelPick {
     fn eq(&self, other: &ModelPick) -> bool {
-        (self.profile, self.hover, self.done) == (other.profile, other.hover, other.done)
+        (self.kind, self.hover, self.body_hover, &self.done)
+            == (other.kind, other.hover, other.body_hover, &other.done)
     }
 }
 
@@ -590,12 +607,15 @@ pub struct ProfileHover {
 }
 
 /// Ergebnis des Wahlmodus [`ModelPick`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelPicked {
     /// Eine Skizze (über eine ihrer Kurven oder Punkte).
     Sketch(FeatureId),
-    /// Ein Profil: Skizze und Index in deren `profiles()`.
-    Profile(FeatureId, usize),
+    /// Ein Profil: Skizze, Index in deren `profiles()` und die stabile Kennung
+    /// ([`planora_sketch::profile_key`]).
+    Profile(FeatureId, usize, String),
+    /// Ein Körper: das Feature, das ihn angelegt hat ([`planora_feature::Document::body_creator`]).
+    Body(FeatureId),
     /// Esc oder Rechtsklick: nichts gewählt, der alte Wert bleibt.
     Cancelled,
 }
@@ -2647,16 +2667,18 @@ impl AppState {
     /// nach Ersteller, [`planora_feature::Document::body_creator`]). Netz-Körper haben keine
     /// Flächen im Kernel und bleiben ohne Markierung.
     pub fn plugin_marks(&self) -> Vec<Pick> {
-        if self.plugin_highlight.is_empty() {
+        let hovered = self.model_pick.as_ref().and_then(|p| p.body_hover);
+        if self.plugin_highlight.is_empty() && hovered.is_none() {
             return Vec::new();
         }
         let mut out = Vec::new();
         for (j, b) in self.bodies.iter().enumerate() {
             if b.kind == BodyKind::Mesh
                 || self.is_body_hidden(j)
-                || !self
-                    .plugin_highlight
-                    .contains(&self.document.body_creator(b.source))
+                || !{
+                    let creator = self.document.body_creator(b.source);
+                    self.plugin_highlight.contains(&creator) || hovered == Some(creator)
+                }
             {
                 continue;
             }
