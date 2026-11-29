@@ -1371,7 +1371,7 @@ impl Plugins {
             return;
         }
         let root = self.host.places().data();
-        let plugin = id.to_string();
+        let plugin = self.host.state_key(id);
         let job = Job::spawn(move |_| (None, data::usage_in(&root, &plugin)));
         self.usage_jobs.push((id.to_string(), job));
     }
@@ -1384,7 +1384,7 @@ impl Plugins {
         self.usage_jobs.retain(|(p, _)| p != id);
         let root = self.host.places().data();
         let running = self.host.data_folder(id);
-        let plugin = id.to_string();
+        let plugin = self.host.state_key(id);
         let job = Job::spawn(move |_| {
             let cleared = match running {
                 Some(d) => d.clear_cache(),

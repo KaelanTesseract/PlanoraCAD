@@ -22,6 +22,7 @@ pub mod canvas;
 pub mod codes;
 pub mod command_places;
 pub mod data;
+pub mod dev;
 pub mod jobs;
 pub mod places;
 mod raw;
@@ -635,6 +636,29 @@ pub struct PluginEntry {
     pub rights: Rights,
     /// Ausfälle in dieser Sitzung.
     pub failures: u8,
+}
+
+impl PluginEntry {
+    /// Läuft (oder liefe) dieses Plug-in aus einem Entwicklungsordner? Das tut es, wenn dieser der
+    /// aktive Fundort ist; ohne startbaren Fundort, wenn es einen Entwicklungsordner gibt (sein
+    /// Stand gehört dann ihm, nicht dem installierten).
+    pub fn is_dev(&self) -> bool {
+        match self.active {
+            Some(a) => self.found[a].origin == places::Origin::Dev,
+            None => self.found.iter().any(|f| f.origin == places::Origin::Dev),
+        }
+    }
+
+    /// Der Schlüssel für Zustand (Schalter, Einstellungen, Rechte-Entscheidungen) und Datenordner:
+    /// `dev/<id>` für ein Entwicklungs-Plug-in, sonst `<id>`. Kennungen enthalten einen Punkt und
+    /// nie einen Schrägstrich, `dev/<id>` stößt also nie an eine echte Kennung.
+    pub fn state_key(&self) -> String {
+        if self.is_dev() {
+            format!("dev/{}", self.id)
+        } else {
+            self.id.clone()
+        }
+    }
 }
 
 /// Ein Befehl eines laufenden Plug-ins (für das Menü).
@@ -1889,9 +1913,12 @@ impl Slot {
 
 /// Durchsucht die Fundorte und fasst die Ordner je Kennung zu Einträgen zusammen (Zustand `Off`,
 /// ohne startbaren Ordner `Failed(problem)`).
-fn scan_entries(places: &Places) -> Vec<PluginEntry> {
+fn scan_entries(places: &Places, dev: &[(PathBuf, String)]) -> Vec<PluginEntry> {
     let mut groups: BTreeMap<String, Vec<Found>> = BTreeMap::new();
-    for f in places::scan(places) {
+    let devs = dev
+        .iter()
+        .map(|(dir, id)| places::examine_dev(dir, Some(id)));
+    for f in places::scan(places).into_iter().chain(devs) {
         groups.entry(f.manifest.id.clone()).or_default().push(f);
     }
     groups
@@ -1950,6 +1977,96 @@ fn active_key(e: &PluginEntry) -> Option<(PathBuf, semver::Version)> {
         .map(|a| (e.found[a].dir.clone(), e.found[a].manifest.version.clone()))
 }
 
+/// Übernimmt Schalter, Einstellungen und Rechte für `entry` (mit `slot`) aus `states`, unter dem
+/// Schlüssel [`PluginEntry::state_key`]. Die Rechte nur nach [`Rights::carry_over_from`] gegen den
+/// aktiven Fundort (gespeicherter Autor, Rechner und Herkunft); ohne startbaren Fundort keine.
+fn load_state(entry: &mut PluginEntry, slot: &mut Slot, states: &BTreeMap<String, PluginState>) {
+    let Some(c) = states.get(&entry.state_key()) else {
+        return;
+    };
+    slot.enabled = c.enabled;
+    slot.settings = c.settings.clone();
+    let Some(found) = active_found(entry) else {
+        return;
+    };
+    let mut loaded = Rights::default();
+    for (id, grant) in &c.rights {
+        let answer = match grant.as_str() {
+            "allowed" => Answer::Allow,
+            "denied" => Answer::Deny,
+            _ => continue,
+        };
+        if let Some(r) = Right::from_id(id) {
+            loaded.answer(r, answer);
+        }
+    }
+    let saved_source = c.source.as_deref().map(Source::from_config);
+    let kept = loaded.carry_over_from(
+        c.author.as_deref(),
+        &c.net_hosts,
+        saved_source.as_ref(),
+        &found.manifest,
+        &found.source(),
+    );
+    let kept: Vec<(Right, Grant)> = kept.saved().collect();
+    for (r, g) in kept {
+        let answer = match g {
+            Grant::Allowed => Answer::Allow,
+            Grant::Denied => Answer::Deny,
+        };
+        entry.rights.answer(r, answer);
+    }
+}
+
+/// Schreibt den Zustand von `entry` (mit `slot`) unter `key` in `out`: Rechte, Einstellungen,
+/// Schalter, dazu Autor, Rechner und Herkunft des laufenden Fundorts (ohne startbaren die in `out`
+/// gespeicherten). Ein Plug-in in Voreinstellung (an, keine Rechte, keine Einstellungen) fehlt.
+fn store_state(out: &mut BTreeMap<String, PluginState>, e: &PluginEntry, s: &Slot, key: &str) {
+    // Unbekannte Rechte (aus einer neueren Programmversion) bleiben erhalten.
+    let mut rights: BTreeMap<String, String> = out
+        .get(key)
+        .map(|c| {
+            c.rights
+                .iter()
+                .filter(|(k, _)| Right::from_id(k).is_none())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    for (r, g) in e.rights.saved() {
+        let g = match g {
+            Grant::Allowed => "allowed",
+            Grant::Denied => "denied",
+        };
+        rights.insert(r.id().to_string(), g.to_string());
+    }
+    // Autor, Rechner und Herkunft des laufenden Fundorts (ohne startbaren die gespeicherten).
+    let (author, net_hosts, source) = match active_found(e) {
+        Some(f) => (
+            Some(f.manifest.author.clone()),
+            f.manifest.net_hosts.clone(),
+            Some(f.source().to_config()),
+        ),
+        None => out
+            .get(key)
+            .map(|c| (c.author.clone(), c.net_hosts.clone(), c.source.clone()))
+            .unwrap_or_default(),
+    };
+    let c = PluginState {
+        enabled: s.enabled,
+        rights,
+        author,
+        net_hosts,
+        source,
+        settings: s.settings.clone(),
+    };
+    if c.enabled && c.rights.is_empty() && c.settings.is_empty() {
+        out.remove(key);
+    } else {
+        out.insert(key.to_string(), c);
+    }
+}
+
 /// Alle Plug-ins des Programms: Fundorte, Zustand, Instanzen und das Ereignis-Postfach.
 pub struct PluginHost {
     places: Places,
@@ -1977,13 +2094,16 @@ pub struct PluginHost {
     finished: Vec<FinishedJob>,
     /// Datenordner entfernter Plug-ins, die im Hintergrund gelöscht werden ([`Self::uninstall`]).
     deletions: Vec<(String, std::thread::JoinHandle<Result<(), String>>)>,
+    /// Die Entwicklungsordner (Entwicklermodus) mit der zuletzt bekannten Kennung, höchstens einer
+    /// je Kennung. Bleiben auch, wenn der Ordner verschwindet (der Eintrag zeigt dann den Grund).
+    dev: Vec<(PathBuf, String)>,
 }
 
 impl PluginHost {
     /// Durchsucht die Fundorte; die Laufzeit (mit ihrem Epochen-Takt) entsteht erst, wenn das erste
     /// Plug-in startet ([`start_all`](Self::start_all)).
     pub fn new(places: Places) -> PluginHost {
-        let entries = scan_entries(&places);
+        let entries = scan_entries(&places, &[]);
         let slots = entries.iter().map(|_| Slot::new()).collect();
         let (tx, rx) = std::sync::mpsc::channel();
         PluginHost {
@@ -2008,6 +2128,7 @@ impl PluginHost {
             job_files: Arc::new(Mutex::new(None)),
             finished: Vec::new(),
             deletions: Vec::new(),
+            dev: Vec::new(),
         }
     }
 
@@ -2262,7 +2383,13 @@ impl PluginHost {
         let dirs: Vec<PathBuf> = self
             .entries
             .iter()
-            .flat_map(|e| e.found.iter().map(|f| f.dir.clone()))
+            .flat_map(|e| {
+                // Entwicklungsordner liegen nie im Zwischenspeicher.
+                e.found
+                    .iter()
+                    .filter(|f| f.origin != places::Origin::Dev)
+                    .map(|f| f.dir.clone())
+            })
             .collect();
         let _ = std::thread::Builder::new()
             .name("plugin-cache-cleanup".into())
@@ -2306,7 +2433,16 @@ impl PluginHost {
             base.entry(k.clone()).or_insert_with(|| v.clone());
         }
         self.base = base;
-        let fresh = scan_entries(&self.places);
+        let fresh = scan_entries(&self.places, &self.dev);
+        // Ändert sich die Kennung im Manifest eines Entwicklungsordners, folgt ihm sein Eintrag.
+        for (dir, id) in &mut self.dev {
+            let known = fresh.iter().flat_map(|e| &e.found).find(|f| {
+                f.origin == places::Origin::Dev && f.dir == *dir && !f.manifest.api.is_empty()
+            });
+            if let Some(f) = known {
+                id.clone_from(&f.manifest.id);
+            }
+        }
         // Beenden, was wegfällt oder sich ändert.
         for i in 0..self.entries.len() {
             let keep = fresh
@@ -2326,11 +2462,23 @@ impl PluginHost {
         for mut entry in fresh {
             let i = self.entries.len();
             match old.remove(&entry.id) {
-                Some((before, slot)) => {
+                Some((before, mut slot)) => {
                     let unchanged = active_key(&before) == active_key(&entry);
+                    // Wechselt der Eintrag zwischen Entwicklungsordner und installiertem Stand,
+                    // wechselt auch sein Zustand (`dev/<id>` gegen `<id>`): der alte wird
+                    // gesichert, der des neuen Schlüssels geladen.
+                    let before_key = before.state_key();
+                    let switched = before_key != entry.state_key();
+                    if switched {
+                        store_state(&mut self.base, &before, &slot, &before_key);
+                        slot.enabled = true;
+                        slot.settings.clear();
+                        load_state(&mut entry, &mut slot, &self.base);
+                    }
                     let old = active_found(&before).map(|f| (&f.manifest, f.source()));
-                    entry.rights = match (unchanged, active_found(&entry)) {
-                        (false, Some(new)) => before.rights.carry_over(
+                    entry.rights = match (switched, unchanged, active_found(&entry)) {
+                        (true, _, _) => entry.rights,
+                        (false, false, Some(new)) => before.rights.carry_over(
                             old.as_ref().map(|(m, s)| (*m, s)),
                             &new.manifest,
                             &new.source(),
@@ -2373,41 +2521,7 @@ impl PluginHost {
     /// nur nach [`Rights::carry_over_from`] gegen den aktiven Fundort (gespeicherter Autor,
     /// Rechner und Herkunft); ohne startbaren Fundort keine.
     fn apply_state(&mut self, i: usize, states: &BTreeMap<String, PluginState>) {
-        let Some(c) = states.get(&self.entries[i].id) else {
-            return;
-        };
-        self.slots[i].enabled = c.enabled;
-        self.slots[i].settings = c.settings.clone();
-        let Some(found) = active_found(&self.entries[i]) else {
-            return;
-        };
-        let mut loaded = Rights::default();
-        for (id, grant) in &c.rights {
-            let answer = match grant.as_str() {
-                "allowed" => Answer::Allow,
-                "denied" => Answer::Deny,
-                _ => continue,
-            };
-            if let Some(r) = Right::from_id(id) {
-                loaded.answer(r, answer);
-            }
-        }
-        let saved_source = c.source.as_deref().map(Source::from_config);
-        let kept = loaded.carry_over_from(
-            c.author.as_deref(),
-            &c.net_hosts,
-            saved_source.as_ref(),
-            &found.manifest,
-            &found.source(),
-        );
-        let kept: Vec<(Right, Grant)> = kept.saved().collect();
-        for (r, g) in kept {
-            let answer = match g {
-                Grant::Allowed => Answer::Allow,
-                Grant::Denied => Answer::Deny,
-            };
-            self.entries[i].rights.answer(r, answer);
-        }
+        load_state(&mut self.entries[i], &mut self.slots[i], states);
     }
 
     /// Der zu speichernde Zustand: der Stand aus `start_all`/`rescan`, darüber der aktuelle jedes
@@ -2416,49 +2530,7 @@ impl PluginHost {
     pub fn plugin_states(&self) -> BTreeMap<String, PluginState> {
         let mut out = self.base.clone();
         for (e, s) in self.entries.iter().zip(&self.slots) {
-            // Unbekannte Rechte (aus einer neueren Programmversion) bleiben erhalten.
-            let mut rights: BTreeMap<String, String> = out
-                .get(&e.id)
-                .map(|c| {
-                    c.rights
-                        .iter()
-                        .filter(|(k, _)| Right::from_id(k).is_none())
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            for (r, g) in e.rights.saved() {
-                let g = match g {
-                    Grant::Allowed => "allowed",
-                    Grant::Denied => "denied",
-                };
-                rights.insert(r.id().to_string(), g.to_string());
-            }
-            // Autor, Rechner und Herkunft des laufenden Fundorts (ohne startbaren die gespeicherten).
-            let (author, net_hosts, source) = match active_found(e) {
-                Some(f) => (
-                    Some(f.manifest.author.clone()),
-                    f.manifest.net_hosts.clone(),
-                    Some(f.source().to_config()),
-                ),
-                None => out
-                    .get(&e.id)
-                    .map(|c| (c.author.clone(), c.net_hosts.clone(), c.source.clone()))
-                    .unwrap_or_default(),
-            };
-            let c = PluginState {
-                enabled: s.enabled,
-                rights,
-                author,
-                net_hosts,
-                source,
-                settings: s.settings.clone(),
-            };
-            if c.enabled && c.rights.is_empty() && c.settings.is_empty() {
-                out.remove(&e.id);
-            } else {
-                out.insert(e.id.clone(), c);
-            }
+            store_state(&mut out, e, s, &e.state_key());
         }
         out
     }
@@ -3045,6 +3117,85 @@ impl PluginHost {
         self.restart(id);
     }
 
+    /// Nimmt den Ordner `dir` in den Entwicklermodus auf: [`dev::resolve_dev_dir`] findet den
+    /// gebauten Ordner (auch aus dem Ordner der Kiste), dann gewinnt er gegen jedes installierte
+    /// Plug-in derselben Kennung und startet sofort. Gibt die Kennung zurück. Der Entwicklungsordner
+    /// hat eigene Daten, Einstellungen und Rechte-Entscheidungen (`dev/<id>`, [`PluginEntry::state_key`]);
+    /// Körper im Dokument gehören der Kennung, das Plug-in darf also auch Körper des installierten
+    /// bearbeiten. Je Kennung gibt es einen Entwicklungsordner (ein neuer ersetzt den alten). Ist
+    /// der Ordner nicht startbar (Manifest kaputt, fremde Fassung), kommt der Grund als Fehler und
+    /// nichts ändert sich.
+    pub fn add_dev(&mut self, dir: PathBuf) -> Result<String, String> {
+        let dir = dev::resolve_dev_dir(&dir)?;
+        let found = places::examine_dev(&dir, None);
+        if let Some(problem) = found.problem {
+            return Err(problem);
+        }
+        let id = found.manifest.id;
+        let same = self.dev.iter().any(|(d, i)| *d == dir && *i == id);
+        self.dev.retain(|(d, i)| *d != dir && *i != id);
+        self.dev.push((dir, id.clone()));
+        if same {
+            self.reload(&id);
+        } else {
+            self.rescan(&BTreeMap::new());
+            self.outbox.push(HostEvent::Changed);
+        }
+        Ok(id)
+    }
+
+    /// Nimmt das Entwicklungs-Plug-in `id` aus dem Entwicklermodus: das Plug-in endet, ein
+    /// installiertes derselben Kennung läuft wieder. Der Ordner und sein Zustand bleiben liegen
+    /// (es wird nichts gelöscht).
+    pub fn remove_dev(&mut self, id: &str) {
+        let before = self.dev.len();
+        self.dev.retain(|(_, i)| i != id);
+        if self.dev.len() != before {
+            self.rescan(&BTreeMap::new());
+            self.outbox.push(HostEvent::Changed);
+        }
+    }
+
+    /// Die Entwicklungsordner (so, wie [`add_dev`](Self::add_dev) sie aufgelöst hat), auch
+    /// verschwundene.
+    pub fn dev_dirs(&self) -> Vec<PathBuf> {
+        self.dev.iter().map(|(d, _)| d.clone()).collect()
+    }
+
+    /// „Neu laden“ des Entwicklungs-Plug-ins `id`: das Manifest wird neu gelesen und die Instanz
+    /// neu gestartet (auch bei gleicher Version; ein früherer Ausfall zählt nicht mehr). Ist der
+    /// Ordner verschwunden oder kaputt, zeigt der Eintrag den Grund, und ein installiertes
+    /// Plug-in derselben Kennung läuft. Ein kaputtes `plugin.wasm` ergibt `Failed` am Eintrag.
+    /// Wirkt nur auf Entwicklungs-Plug-ins; ist das Plug-in ausgeschaltet, wird es nur neu gelesen.
+    pub fn reload(&mut self, id: &str) {
+        let Some(i) = self.index(id) else {
+            return;
+        };
+        if !self.dev.iter().any(|(_, d)| d == id) {
+            return;
+        }
+        self.stop_instance(i);
+        self.entries[i].state = EntryState::Off;
+        self.entries[i].failures = 0;
+        self.rescan(&BTreeMap::new());
+        // Bei gleichem Ordner und gleicher Version hat `rescan` nichts gestartet.
+        if let Some(j) = self.index(id)
+            && self.entries[j].active.is_some()
+            && self.slots[j].enabled
+            && self.entries[j].state == EntryState::Off
+        {
+            self.start(j);
+        }
+        self.outbox.push(HostEvent::Changed);
+    }
+
+    /// Der Schlüssel für Datenordner und gespeicherten Zustand von `id` ([`PluginEntry::state_key`];
+    /// ohne Eintrag `id` selbst). Die Verwaltung rechnet damit Belegung, Löschen und Zwischenspeicher.
+    pub fn state_key(&self, id: &str) -> String {
+        self.index(id)
+            .map_or_else(|| id.to_string(), |i| self.entries[i].state_key())
+    }
+
     /// Das Ergebnis einer Netzanfrage ([`HostEvent::Net`]); geht beim nächsten `poll` an das
     /// Plug-in. Andere Generation oder unbekannte Anfrage: still verworfen.
     pub fn net_result(
@@ -3411,7 +3562,10 @@ impl PluginHost {
             decimal: self.environment.decimal.clone(),
             settings: settings.into_iter().collect(),
         };
-        let cache = self.places.cache.clone();
+        // Ein Entwicklungs-Plug-in hat eigene Daten (`dev/<id>`) und übersetzt ohne Zwischenspeicher.
+        let dev = self.entries[i].is_dev();
+        let cache = (!dev).then(|| self.places.cache.clone());
+        let data_key = self.entries[i].state_key();
         let data_root = self.places.data();
         let job_files = Arc::clone(&self.job_files);
         let tx = self.tx.clone();
@@ -3420,11 +3574,18 @@ impl PluginHost {
             .spawn(move || {
                 // Je Instanz ein neuer Datenordner (eigene Anhänge); Reste früherer Läufe weg,
                 // bevor `init` ihn benutzen kann. Plattenarbeit hier, nicht im Oberflächen-Thread.
-                let d = data::Datenordner::in_root(&data_root, &manifest.id, manifest.data_mb);
+                let d = data::Datenordner::in_root(&data_root, &data_key, manifest.data_mb);
                 d.sweep_parts();
                 lock(&mailbox).data = Some(Arc::new(d));
-                let result =
-                    start_instance(&engine, &cache, &dir, &manifest, info, mailbox, job_files);
+                let result = start_instance(
+                    &engine,
+                    cache.as_deref(),
+                    &dir,
+                    &manifest,
+                    info,
+                    mailbox,
+                    job_files,
+                );
                 let _ = tx.send(Loaded { generation, result });
             });
         match spawned {
@@ -3738,7 +3899,7 @@ fn end_data(mb: &Arc<Mutex<Mailbox>>) {
 /// Im Hintergrund-Thread: Dateien lesen, Komponente laden, Instanz anlegen, `init`.
 fn start_instance(
     engine: &Arc<Engine>,
-    cache: &std::path::Path,
+    cache: Option<&std::path::Path>,
     dir: &std::path::Path,
     manifest: &Manifest,
     info: HostInfo,
@@ -3753,7 +3914,7 @@ fn start_instance(
             error = e.to_string()
         ))
     })?;
-    let component = places::load_component(engine, cache, &wasm)?;
+    let component = places::load_component_in(engine, cache, &wasm)?;
     let mut instance = engine.instantiate_component(
         manifest,
         &component,

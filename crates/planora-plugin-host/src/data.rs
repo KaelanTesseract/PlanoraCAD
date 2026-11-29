@@ -91,6 +91,13 @@ fn plugin_dir(root: &Path, plugin: &str) -> PathBuf {
 }
 
 impl Datenordner {
+    /// Der Ordner dieses Plug-ins: `…/plugin-data/<schlüssel>` (bei einem Entwicklungs-Plug-in
+    /// `…/plugin-data/dev/<id>`). Die Verwaltung leitet daraus den Schlüssel für Belegung,
+    /// Löschen und Zwischenspeicher ab.
+    pub fn root(&self) -> &Path {
+        &self.wurzel
+    }
+
     /// Der Datenordner von `plugin` unter [`crate::places::plugin_data_root`]; legt `data/` und
     /// `cache/` bei Bedarf an.
     pub fn new(plugin: &str, data_mb: u32) -> Self {

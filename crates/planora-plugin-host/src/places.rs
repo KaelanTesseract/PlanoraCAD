@@ -101,6 +101,9 @@ pub enum Origin {
     Bundled,
     /// Vom Nutzer installiert.
     User,
+    /// Ein Entwicklungsordner (Entwicklermodus): gewinnt gegen jeden anderen Fundort derselben
+    /// Kennung, solange er startbar ist.
+    Dev,
 }
 
 /// Ein gefundener Plug-in-Ordner. Mit `problem` ist er nicht startbar; `manifest` ist dann ein
@@ -124,6 +127,7 @@ impl Found {
             (Origin::Bundled, _) => Source::Bundled,
             (Origin::User, Some(p)) => Source::link(&p.link),
             (Origin::User, None) => Source::File,
+            (Origin::Dev, _) => Source::Dev,
         }
     }
 }
@@ -162,8 +166,11 @@ pub fn api_incompatible(api: &str) -> Option<String> {
     ))
 }
 
-/// Liest einen Plug-in-Ordner ein (nur das Manifest; `plugin.wasm` muss da sein).
-fn examine(dir: &Path, origin: Origin) -> Found {
+/// Liest einen Plug-in-Ordner ein (nur das Manifest; `plugin.wasm` muss da sein). `hint` ist die
+/// Kennung, die ein Platzhalter bekommt (statt des Ordnernamens); das Entwicklungs-Plug-in bleibt
+/// so bei seinem Eintrag, auch wenn sein Ordner verschwunden oder das Manifest kaputt ist. Bei
+/// einem Entwicklungsordner muss der Ordnername nicht zur Kennung passen.
+fn examine(dir: &Path, origin: Origin, hint: Option<&str>) -> Found {
     let dir_name = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -171,7 +178,7 @@ fn examine(dir: &Path, origin: Origin) -> Found {
     let broken = |problem: String| Found {
         dir: dir.to_path_buf(),
         origin,
-        manifest: placeholder(&dir_name),
+        manifest: placeholder(hint.unwrap_or(&dir_name)),
         problem: Some(problem),
         provenance: None,
     };
@@ -191,7 +198,7 @@ fn examine(dir: &Path, origin: Origin) -> Found {
     };
     let problem = if let Some(text) = api_incompatible(&manifest.api) {
         Some(text)
-    } else if manifest.id != dir_name {
+    } else if origin != Origin::Dev && manifest.id != dir_name {
         Some(tr!(
             "plugin-dir-id-mismatch",
             dir = dir_name,
@@ -209,9 +216,15 @@ fn examine(dir: &Path, origin: Origin) -> Found {
         problem,
         provenance: match origin {
             Origin::User => read_provenance(dir),
-            Origin::Bundled => None,
+            Origin::Bundled | Origin::Dev => None,
         },
     }
+}
+
+/// Liest den Entwicklungsordner `dir` ein (Fundort [`Origin::Dev`]). `hint` ist die zuletzt
+/// bekannte Kennung (für den Platzhalter, siehe oben).
+pub fn examine_dev(dir: &Path, hint: Option<&str>) -> Found {
+    examine(dir, Origin::Dev, hint)
 }
 
 /// Die Plug-in-Ordner direkt unter `root`, nach Namen sortiert. Versteckte Ordner (`.tmp-…`,
@@ -238,28 +251,30 @@ pub fn scan(places: &Places) -> Vec<Found> {
         found.extend(
             plugin_dirs(root)
                 .iter()
-                .map(|d| examine(d, Origin::Bundled)),
+                .map(|d| examine(d, Origin::Bundled, None)),
         );
     }
     found.extend(
         plugin_dirs(&places.user)
             .iter()
-            .map(|d| examine(d, Origin::User)),
+            .map(|d| examine(d, Origin::User, None)),
     );
     found
 }
 
-/// Welcher von mehreren Fundorten derselben Kennung läuft: der startbare mit der höchsten Version,
-/// bei gleicher Version der installierte (der Nutzer hat ihn bewusst eingespielt).
+/// Welcher von mehreren Fundorten derselben Kennung läuft: ein startbarer Entwicklungsordner immer
+/// (er gewinnt gegen jede Version); sonst der startbare mit der höchsten Version, bei gleicher
+/// Version der installierte (der Nutzer hat ihn bewusst eingespielt). Ist der Entwicklungsordner
+/// nicht startbar (Ordner weg, Manifest kaputt), läuft der beste andere.
 pub fn pick_active(found: &[Found]) -> Option<usize> {
     found
         .iter()
         .enumerate()
         .filter(|(_, f)| f.problem.is_none())
         .max_by(|(_, a), (_, b)| {
-            a.manifest
-                .version
-                .cmp(&b.manifest.version)
+            (a.origin == Origin::Dev)
+                .cmp(&(b.origin == Origin::Dev))
+                .then(a.manifest.version.cmp(&b.manifest.version))
                 .then(a.origin.cmp(&b.origin))
         })
         .map(|(i, _)| i)
@@ -455,11 +470,23 @@ pub fn load_component(
     cache: &Path,
     wasm: &[u8],
 ) -> Result<Component, PluginError> {
+    load_component_in(engine, Some(cache), wasm)
+}
+
+/// Wie [`load_component`], ohne Zwischenspeicher (`cache` = `None`): so landet ein Entwicklungsstand,
+/// der sich ständig ändert, nicht im Zwischenspeicher.
+pub fn load_component_in(
+    engine: &Engine,
+    cache: Option<&Path>,
+    wasm: &[u8],
+) -> Result<Component, PluginError> {
     let inner = engine.wasmtime();
-    let file = cache.join(format!("{}.cwasm", cache_key(inner, wasm)));
+    let file = cache.map(|c| c.join(format!("{}.cwasm", cache_key(inner, wasm))));
     // Die Datei wird ganz gelesen statt eingeblendet: so bleibt sie unter Windows nicht gesperrt,
     // solange die Instanz läuft, und lässt sich reparieren oder aufräumen.
-    if let Ok(bytes) = std::fs::read(&file) {
+    if let Some(file) = &file
+        && let Ok(bytes) = std::fs::read(file)
+    {
         // SAFETY: `deserialize` vertraut den Bytes als Maschinencode. Gelesen wird nur unser
         // eigener Zwischenspeicher-Ordner, die Datei wurde von `serialize` dieser Funktion
         // geschrieben (atomar: Temp-Datei und Umbenennen), und ihr Name enthält SHA-256 des Codes
@@ -472,8 +499,10 @@ pub fn load_component(
     }
     let component = Component::new(inner, wasm)
         .map_err(|e| PluginError::Load(tr!("plugin-compile-failed", error = format!("{e:#}"))))?;
-    if let Ok(bytes) = component.serialize() {
-        let _ = write_atomic(&file, &bytes);
+    if let Some(file) = &file
+        && let Ok(bytes) = component.serialize()
+    {
+        let _ = write_atomic(file, &bytes);
     }
     Ok(component)
 }
