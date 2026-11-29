@@ -36,11 +36,12 @@ use planora_feature::{
     step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
-    IsoDirection, PluginSection, SectionData, SketchDisplay, SketchGroup, SketchGroupId,
-    SketchGroups, SpunAxis, SpunSelection, SpunSpec, TextFormulas,
+    ExtrudeDirection, IsoDirection, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
+    SectionData, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups, SpunAxis, SpunSelection,
+    SpunSpec, TextFormulas, UserSet, check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
-use planora_kernel::{BoolOp, Id};
+use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
 use planora_material::{DEFAULT_MATERIAL, Material, MaterialGroup, builtin};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DQuat, DVec2, DVec3, Frame, Tolerance};
@@ -57,7 +58,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 25;
+pub const FORMAT_VERSION: u32 = 26;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -68,7 +69,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 25
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 26
+/// mit einem Plug-in-Körper (auch unterdrückt: seine Anleitung muss in der Datei stehen;
+/// [`needs_format_26`], Plug-ins Etappe 6), 25
 /// mit Material- oder Analysedaten (Zuweisung, Standardmaterial außer Stahl, anderes Material als
 /// Stahl im Entwurf, Schwerpunkt-Analyse; Material 10b), 24 mit einem Plug-in-Abschnitt (Plug-ins Etappe 2), 23 mit einer vom Grundzustand abweichenden
 /// Skizzenanzeige, 22
@@ -108,7 +111,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    if needs_materials(&s.materials) {
+    if s.features.iter().any(|x| needs_format_26(&x.kind)) {
+        26
+    } else if needs_materials(&s.materials) {
         25
     } else if !s.plugin_sections.is_empty() {
         24
@@ -169,6 +174,11 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht die Art Format 26? Ein Plug-in-Körper (auch unterdrückt).
+fn needs_format_26(k: &FeatureKind) -> bool {
+    matches!(k, FeatureKind::PluginBody(_))
+}
+
 /// Braucht die Art Format 22 (Skizzen 11b)? Eine Skizze mit Höhenformel an einem Text oder einer
 /// Kopie mit Drehprofil oder Isokurve. Die Skizzengruppen prüft [`format_with`] am Snapshot.
 /// `{Name}` im Text braucht kein neues Format: Die Datenform des Textes bleibt, ältere Programme
@@ -1687,10 +1697,296 @@ fn kind_to(
         },
         FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p))),
         FeatureKind::Canvas(c) => KindDto::Leinwand(Box::new(canvas_to(c))),
-        // Übergang bis Task 4 (Dateiformat 26): Plug-in-Körper lassen sich noch nicht speichern.
-        FeatureKind::PluginBody(_) => {
-            return Err(ProjectError::Invalid(tr!("proj-plugin-body-not-savable")));
+        FeatureKind::PluginBody(b) => KindDto::PluginKoerper(Box::new(plugin_body_to(b, forms)?)),
+    })
+}
+
+// ---- Plug-in-Körper (Format 26) ---------------------------------------------------------
+
+/// Netz, auf das die Art in der Datei verweist (Netz-Körper und Plug-in-Körper `netz`).
+fn mesh_of(art: &KindDto) -> Option<u64> {
+    match art {
+        KindDto::NetzKoerper { netz, .. } => Some(*netz),
+        KindDto::PluginKoerper(p) => match &p.anleitung {
+            AnleitungDto::Netz { netz, .. } => Some(*netz),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// STEP-Form, auf die die Art in der Datei verweist (STEP-Körper und Plug-in-Körper `step`).
+fn step_form_of(art: &KindDto) -> Option<u64> {
+    match art {
+        KindDto::StepKoerper { form } => Some(*form),
+        KindDto::PluginKoerper(p) => match &p.anleitung {
+            AnleitungDto::Step { form, .. } => Some(*form),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn profile_to(p: &Profile) -> Result<ProfilDto> {
+    let lop = |l: &ProfileLoop| -> Result<SchleifeDto> {
+        Ok(SchleifeDto {
+            start: [l.start.x, l.start.y],
+            segmente: l
+                .segments
+                .iter()
+                .map(|s| match s {
+                    Segment::Line { to } => Ok(SegmentDto::Linie { bis: [to.x, to.y] }),
+                    Segment::Arc { center, sweep } => Ok(SegmentDto::Bogen {
+                        mitte: [center.x, center.y],
+                        winkel: *sweep,
+                    }),
+                    Segment::Nurbs { .. } => {
+                        Err(ProjectError::Invalid(tr!("proj-plugin-body-freeform")))
+                    }
+                })
+                .collect::<Result<_>>()?,
+        })
+    };
+    Ok(ProfilDto {
+        aussen: lop(&p.outer)?,
+        loecher: p.holes.iter().map(lop).collect::<Result<_>>()?,
+    })
+}
+
+fn plugin_body_to(b: &PluginBody, forms: &BTreeMap<StepShapeId, u64>) -> Result<PluginKoerperDto> {
+    let anleitung = match &b.recipe {
+        PluginRecipe::Extrude {
+            frame,
+            profile,
+            depth,
+            direction,
+        } => AnleitungDto::Extrudieren {
+            ebene: frame_to(frame),
+            profil: profile_to(profile)?,
+            tiefe: *depth,
+            richtung: match direction {
+                ExtrudeDirection::OneSide => "einseitig",
+                ExtrudeDirection::Symmetric => "symmetrisch",
+                ExtrudeDirection::Reverse => "umgekehrt",
+            }
+            .to_string(),
+        },
+        PluginRecipe::Revolve {
+            frame,
+            profile,
+            axis,
+            angle_deg,
+        } => AnleitungDto::Drehen {
+            ebene: frame_to(frame),
+            profil: profile_to(profile)?,
+            achse: [axis.0.x, axis.0.y, axis.1.x, axis.1.y],
+            winkel: *angle_deg,
+        },
+        PluginRecipe::Step {
+            shape,
+            rotation,
+            offset,
+        } => AnleitungDto::Step {
+            // Fehlt die Form im Bild, bleibt die Kennung; das Selbstlesen meldet sie dann.
+            form: forms.get(shape).copied().unwrap_or(shape.0),
+            drehung: rotation.to_array(),
+            versatz: v3(*offset),
+        },
+        PluginRecipe::Mesh {
+            mesh,
+            rotation,
+            offset,
+        } => AnleitungDto::Netz {
+            netz: mesh.0,
+            drehung: rotation.to_array(),
+            versatz: v3(*offset),
+        },
+    };
+    Ok(PluginKoerperDto {
+        besitzer: b.owner.clone(),
+        besitzer_name: b.owner_name.clone(),
+        anleitung,
+        farbe: b.color,
+        ordner: b.folder.clone(),
+        bemerkung: b.note.clone(),
+        vom_nutzer: NutzerDto {
+            name: b.user_set.name,
+            farbe: b.user_set.color,
+            ordner: b.user_set.folder,
+        },
+        params: base64::encode(&b.params),
+    })
+}
+
+/// Liest eine Schleife; `points` zählt die Punkte aller Schleifen des Profils (Linie 2, Bogen 1)
+/// gegen `MAX_PROFILE_POINTS`, bevor etwas gebaut wird.
+fn plugin_loop_from(
+    origin: &str,
+    name: &str,
+    d: &SchleifeDto,
+    points: &mut usize,
+) -> Result<ProfileLoop> {
+    let n = |x: f64| {
+        num(
+            origin,
+            &|| field_label(name, tr!("proj-l-plugin-recipe")),
+            x,
+        )
+    };
+    let pt = |p: [f64; 2]| -> Result<DVec2> { Ok(DVec2::new(n(p[0])?, n(p[1])?)) };
+    let mut segments = Vec::new();
+    for s in &d.segmente {
+        *points = points.saturating_add(match s {
+            SegmentDto::Linie { .. } => 2,
+            SegmentDto::Bogen { .. } => 1,
+        });
+        if *points > MAX_PROFILE_POINTS {
+            return Err(feature_corrupt(
+                origin,
+                name,
+                tr!(
+                    "proj-plugin-body-profile-too-big",
+                    max = MAX_PROFILE_POINTS.to_string()
+                ),
+            ));
         }
+        segments.push(match s {
+            SegmentDto::Linie { bis } => Segment::Line { to: pt(*bis)? },
+            SegmentDto::Bogen { mitte, winkel } => Segment::Arc {
+                center: pt(*mitte)?,
+                sweep: n(*winkel)?,
+            },
+        });
+    }
+    Ok(ProfileLoop {
+        start: pt(d.start)?,
+        segments,
+    })
+}
+
+fn plugin_profile_from(origin: &str, name: &str, d: &ProfilDto) -> Result<Profile> {
+    // Der Zähler gilt für das ganze Profil: auch die Löcher sind begrenzt.
+    let mut points = 0usize;
+    let outer = plugin_loop_from(origin, name, &d.aussen, &mut points)?;
+    let holes = d
+        .loecher
+        .iter()
+        .map(|l| plugin_loop_from(origin, name, l, &mut points))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Profile { outer, holes })
+}
+
+/// Liest einen Plug-in-Körper mit den Grenzen des Dokuments (Name, Ordner, Bemerkung, `params`,
+/// Profilpunkte). Verweise auf Form und Netz prüft `decode_version` gegen die Tabellen.
+fn plugin_body_from(origin: &str, name: &str, d: &PluginKoerperDto) -> Result<PluginBody> {
+    let bad = |msg: String| feature_corrupt(origin, name, msg);
+    let n = |x: f64| {
+        num(
+            origin,
+            &|| field_label(name, tr!("proj-l-plugin-recipe")),
+            x,
+        )
+    };
+    let v = |x: V3| {
+        dv3(
+            origin,
+            &|| field_label(name, tr!("proj-l-plugin-recipe")),
+            x,
+        )
+    };
+    let frame = |f: &FrameDto| -> Result<Frame> {
+        Ok(Frame {
+            origin: v(f.ursprung)?,
+            x: v(f.x)?,
+            y: v(f.y)?,
+            z: v(f.z)?,
+        })
+    };
+    let quat = |q: [f64; 4]| -> Result<DQuat> {
+        Ok(DQuat::from_xyzw(n(q[0])?, n(q[1])?, n(q[2])?, n(q[3])?))
+    };
+    // Länge von `params` aus dem Text, ohne zu dekodieren.
+    let params_len = base64::decoded_len(&d.params).map_err(|e| bad(e.to_string()))?;
+    check_props(
+        name,
+        d.ordner.as_deref(),
+        d.bemerkung.as_deref(),
+        params_len,
+    )
+    .map_err(|e| bad(e.to_string()))?;
+    let max_chars = planora_feature::plugin_bodies::MAX_NAME_CHARS;
+    if d.besitzer.trim().is_empty()
+        || d.besitzer.chars().count() > max_chars
+        || d.besitzer_name.chars().count() > max_chars
+    {
+        return Err(bad(tr!("proj-plugin-body-owner-bad")));
+    }
+    let params = base64::decode(&d.params).map_err(|e| bad(e.to_string()))?;
+    let recipe = match &d.anleitung {
+        AnleitungDto::Extrudieren {
+            ebene,
+            profil,
+            tiefe,
+            richtung,
+        } => PluginRecipe::Extrude {
+            frame: frame(ebene)?,
+            profile: plugin_profile_from(origin, name, profil)?,
+            depth: n(*tiefe)?,
+            direction: match richtung.as_str() {
+                "einseitig" => ExtrudeDirection::OneSide,
+                "symmetrisch" => ExtrudeDirection::Symmetric,
+                "umgekehrt" => ExtrudeDirection::Reverse,
+                other => {
+                    return Err(bad(tr!("proj-plugin-body-bad-direction", text = other)));
+                }
+            },
+        },
+        AnleitungDto::Drehen {
+            ebene,
+            profil,
+            achse,
+            winkel,
+        } => PluginRecipe::Revolve {
+            frame: frame(ebene)?,
+            profile: plugin_profile_from(origin, name, profil)?,
+            axis: (
+                DVec2::new(n(achse[0])?, n(achse[1])?),
+                DVec2::new(n(achse[2])?, n(achse[3])?),
+            ),
+            angle_deg: n(*winkel)?,
+        },
+        AnleitungDto::Step {
+            form,
+            drehung,
+            versatz,
+        } => PluginRecipe::Step {
+            shape: StepShapeId(*form),
+            rotation: quat(*drehung)?,
+            offset: v(*versatz)?,
+        },
+        AnleitungDto::Netz {
+            netz,
+            drehung,
+            versatz,
+        } => PluginRecipe::Mesh {
+            mesh: MeshId(*netz),
+            rotation: quat(*drehung)?,
+            offset: v(*versatz)?,
+        },
+    };
+    Ok(PluginBody {
+        owner: d.besitzer.clone(),
+        owner_name: d.besitzer_name.clone(),
+        recipe,
+        color: d.farbe,
+        folder: d.ordner.clone(),
+        note: d.bemerkung.clone(),
+        user_set: UserSet {
+            name: d.vom_nutzer.name,
+            color: d.vom_nutzer.farbe,
+            folder: d.vom_nutzer.ordner,
+        },
+        params: Arc::from(params),
     })
 }
 
@@ -2705,6 +3001,9 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         },
         KindDto::Konstruktionsebene(p) => FeatureKind::Plane(plane_from(origin, name, p)?),
         KindDto::Leinwand(c) => FeatureKind::Canvas(canvas_from(origin, name, c)?),
+        KindDto::PluginKoerper(p) => {
+            FeatureKind::PluginBody(Box::new(plugin_body_from(origin, name, p)?))
+        }
     })
 }
 
@@ -4726,6 +5025,21 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    if file.format < 26
+        && file
+            .features
+            .iter()
+            .any(|f| matches!(f.art, KindDto::PluginKoerper(_)))
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-plugin-bodies"),
+                format = "26"
+            ),
+        ));
+    }
     let materials = materials_from(origin, &file)?;
     let plugin_sections = plugin_sections_from(origin, &file)?;
     let visibility = visibility_from(file.sichtbarkeit.as_ref());
@@ -4743,8 +5057,8 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
     check_len(origin, &|| tr!("proj-l-meshes"), file.netze.len())?;
     let meshes = meshes_from(origin, &file.netze)?;
     for f in &file.features {
-        if let KindDto::NetzKoerper { netz, .. } = &f.art
-            && !meshes.contains_key(&MeshId(*netz))
+        if let Some(netz) = mesh_of(&f.art)
+            && !meshes.contains_key(&MeshId(netz))
         {
             return Err(ProjectError::corrupt(
                 origin,
@@ -4758,8 +5072,8 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
     }
     let step_shapes = step_forms_from(origin, std::mem::take(&mut file.step_formen))?;
     for f in &file.features {
-        if let KindDto::StepKoerper { form } = &f.art
-            && !step_shapes.contains_key(&StepShapeId(*form))
+        if let Some(form) = step_form_of(&f.art)
+            && !step_shapes.contains_key(&StepShapeId(form))
         {
             return Err(ProjectError::corrupt(
                 origin,

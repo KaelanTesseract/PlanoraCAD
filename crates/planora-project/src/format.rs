@@ -1737,6 +1737,106 @@ pub enum KindDto {
     Konstruktionsebene(Box<PlaneFeatureDto>),
     /// Leinwand (ab Format 19, Skizzen 9).
     Leinwand(Box<LeinwandDto>),
+    /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).
+    PluginKoerper(Box<PluginKoerperDto>),
+}
+
+/// Körper eines Plug-ins (ab Format 26): Besitzer, Bauanleitung, Eigenschaften und `params`.
+/// Der Name steht am Feature.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PluginKoerperDto {
+    /// Plug-in-Kennung des Besitzers.
+    pub besitzer: String,
+    /// Name des Plug-ins beim letzten Schreiben.
+    pub besitzer_name: String,
+    pub anleitung: AnleitungDto,
+    /// RGBA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farbe: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bemerkung: Option<String>,
+    /// Was der Nutzer nach dem Anlegen selbst gesetzt hat; fehlt, wenn nichts.
+    #[serde(default, skip_serializing_if = "NutzerDto::is_empty")]
+    pub vom_nutzer: NutzerDto,
+    /// Base64 der Bytes von `params`, wie die Bilder.
+    pub params: String,
+}
+
+/// Je Wert: hat der Nutzer ihn selbst gesetzt? Fehlende Felder gelten als falsch.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct NutzerDto {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub name: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub farbe: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ordner: bool,
+}
+
+impl NutzerDto {
+    fn is_empty(&self) -> bool {
+        !(self.name || self.farbe || self.ordner)
+    }
+}
+
+/// Bauanleitung eines Plug-in-Körpers (Kernsegmente; Freiform kommt von Plug-ins nicht vor).
+/// `richtung`: `einseitig`, `symmetrisch` oder `umgekehrt`; `achse` = [x1, y1, x2, y2];
+/// `winkel` in Grad; `drehung` als Quaternion [x, y, z, w].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum AnleitungDto {
+    Extrudieren {
+        ebene: FrameDto,
+        profil: ProfilDto,
+        tiefe: f64,
+        richtung: String,
+    },
+    Drehen {
+        ebene: FrameDto,
+        profil: ProfilDto,
+        achse: [f64; 4],
+        winkel: f64,
+    },
+    /// Form aus `step_formen`.
+    Step {
+        form: u64,
+        drehung: [f64; 4],
+        versatz: V3,
+    },
+    /// Netz aus `netze`.
+    Netz {
+        netz: u64,
+        drehung: [f64; 4],
+        versatz: V3,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ProfilDto {
+    pub aussen: SchleifeDto,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loecher: Vec<SchleifeDto>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SchleifeDto {
+    pub start: [f64; 2],
+    pub segmente: Vec<SegmentDto>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum SegmentDto {
+    Linie {
+        bis: [f64; 2],
+    },
+    /// Kreisbogen um `mitte`; `winkel` im Bogenmaß, positiv gegen den Uhrzeigersinn.
+    Bogen {
+        mitte: [f64; 2],
+        winkel: f64,
+    },
 }
 
 /// Ein Profil-Verweis: Stücke des äußeren Rands in Umlaufreihenfolge, danach die Stücke aller

@@ -61,7 +61,7 @@ fn load_err(v: &serde_json::Value) -> ProjectError {
 
 #[test]
 fn format_version_is_25() {
-    assert_eq!(FORMAT_VERSION, 25);
+    assert_eq!(FORMAT_VERSION, 26);
 }
 
 /// Jede vorhandene Testdatei (Format <= 24) lädt und wird bytegleich wieder geschrieben.
