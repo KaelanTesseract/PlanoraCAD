@@ -384,19 +384,30 @@ pub trait HostCalls: Send {
     fn model_profiles(&mut self, _sketch: u64) -> Result<Vec<Profile>, String> {
         Err(unavailable())
     }
-    /// `model.bodies` (Vertrag 0.6; Platzhalter bis Task 8).
+    /// `model.bodies` (Vertrag 0.6): die sichtbaren Körper je Ersteller.
     fn model_bodies(&mut self) -> Result<Vec<BodyInfo>, String> {
         Err(unavailable())
     }
-    /// `model.distance` (Vertrag 0.6; Platzhalter bis Task 8).
-    fn model_distance(&mut self, _a: u64, _b: u64) -> Result<f64, String> {
+    /// `model.distance` (Vertrag 0.6); `until` ist die harte Frist des Aufrufs, die die Rechnung
+    /// beendet.
+    fn model_distance(
+        &mut self,
+        _a: u64,
+        _b: u64,
+        _until: std::time::Instant,
+    ) -> Result<f64, String> {
         Err(unavailable())
     }
-    /// `model.interference` (Vertrag 0.6; Platzhalter bis Task 8).
-    fn model_interference(&mut self, _a: u64, _b: u64) -> Result<f64, String> {
+    /// `model.interference` (Vertrag 0.6); `until` wie bei `model_distance`.
+    fn model_interference(
+        &mut self,
+        _a: u64,
+        _b: u64,
+        _until: std::time::Instant,
+    ) -> Result<f64, String> {
         Err(unavailable())
     }
-    /// `model.highlight` (Vertrag 0.6; Platzhalter bis Task 9: tut nichts).
+    /// `model.highlight` (Vertrag 0.6): ersetzt die Hervorhebung des Plug-ins.
     fn model_highlight(&mut self, _bodies: &[u64]) {}
     /// `model.profile` (Vertrag 0.6; Platzhalter bis Task 9).
     fn model_profile(&mut self, _sketch: u64, _key: &str) -> Result<Option<Profile>, String> {
@@ -1314,11 +1325,13 @@ impl model::Host for State {
     }
 
     fn distance(&mut self, a: u64, b: u64) -> Result<f64, String> {
-        self.dienst(|h| h.model_distance(a, b))
+        let until = self.hard_deadline;
+        self.dienst(|h| h.model_distance(a, b, until))
     }
 
     fn interference(&mut self, a: u64, b: u64) -> Result<f64, String> {
-        self.dienst(|h| h.model_interference(a, b))
+        let until = self.hard_deadline;
+        self.dienst(|h| h.model_interference(a, b, until))
     }
 
     fn highlight(&mut self, bodies: Vec<u64>) {

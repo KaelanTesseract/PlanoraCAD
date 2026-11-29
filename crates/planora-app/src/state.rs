@@ -330,6 +330,9 @@ pub struct AppState {
     pub edit_request: Option<FeatureId>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
+    /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
+    /// ihre Flächen gehen als Markierung in die Szene ([`AppState::plugin_marks`]).
+    pub plugin_highlight: Vec<FeatureId>,
     /// Klicks auf Kanten markieren statt zu wählen (solange das Fenster offen ist).
     pub edge_picking: bool,
     /// Ein Klick markiert die ganze Tangentenkette.
@@ -1018,6 +1021,7 @@ impl AppState {
             rename_drawing_draft: None,
             edit_request: None,
             marked_edges: Vec::new(),
+            plugin_highlight: Vec::new(),
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
@@ -2639,6 +2643,33 @@ impl AppState {
         .map_err(|e| tr!("state-tessellation-failed", error = e.to_string()))
     }
 
+    /// Die Flächen der Körper, die Plug-ins hervorheben ([`AppState::plugin_highlight`]; Körper
+    /// nach Ersteller, [`planora_feature::Document::body_creator`]). Netz-Körper haben keine
+    /// Flächen im Kernel und bleiben ohne Markierung.
+    pub fn plugin_marks(&self) -> Vec<Pick> {
+        if self.plugin_highlight.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (j, b) in self.bodies.iter().enumerate() {
+            if b.kind == BodyKind::Mesh
+                || self.is_body_hidden(j)
+                || !self
+                    .plugin_highlight
+                    .contains(&self.document.body_creator(b.source))
+            {
+                continue;
+            }
+            out.extend(
+                b.solid
+                    .faces
+                    .iter()
+                    .map(|(face, _)| Pick::Face(FaceRef { body: j, face })),
+            );
+        }
+        out
+    }
+
     pub fn rebuild_scene(&mut self) {
         // Ausgeblendete Körper behalten ihren Platz (die Indizes der Auswahl bleiben gültig),
         // tragen aber kein Netz bei.
@@ -2666,6 +2697,7 @@ impl AppState {
             IncludePick::Edge(body, edge) => Some(Pick::Edge(EdgeRef { body, edge })),
             _ => None,
         }));
+        marked.extend(self.plugin_marks());
         self.scene = Arc::new(build_scene_marked(
             &meshes,
             &highlight,

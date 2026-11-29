@@ -37,7 +37,7 @@ pub mod surface_project;
 pub mod text_refs;
 mod visibility;
 
-pub use body_extent::BodyExtent;
+pub use body_extent::{BodyExtent, extent_of};
 pub use canvas::{
     CanvasBase, CanvasFeature, CanvasImage, ImageId, MAX_CANVAS_OPACITY, MAX_CANVAS_SCALE,
     MIN_CANVAS_SCALE, image_hash,

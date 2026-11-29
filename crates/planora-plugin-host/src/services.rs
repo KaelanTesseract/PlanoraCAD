@@ -183,6 +183,24 @@ pub trait HostServices: Send {
         Err(unavailable())
     }
 
+    /// Die Körper des aktiven Dokuments, je Ersteller einer (Vertrag 0.6, `model.bodies`).
+    fn model_bodies(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
+        Err(unavailable())
+    }
+    /// Die harte Frist des Hauptaufrufs, vor `model_distance` und `model_interference` gemeldet:
+    /// die Rechnung bricht ab, sobald sie erreicht ist.
+    fn model_deadline(&mut self, _plugin: &str, _until: std::time::Instant) {}
+    /// Kleinster Abstand zweier Körper in mm (0 bei Berührung und Durchdringung).
+    fn model_distance(&mut self, _plugin: &str, _a: u64, _b: u64) -> Result<f64, String> {
+        Err(unavailable())
+    }
+    /// Volumen des gemeinsamen Raums zweier Körper in mm³ (0 bei getrennten Körpern).
+    fn model_interference(&mut self, _plugin: &str, _a: u64, _b: u64) -> Result<f64, String> {
+        Err(unavailable())
+    }
+    /// Ersetzt die Hervorhebung des Plug-ins durch die Körper `bodies` (leer: löschen).
+    fn model_highlight(&mut self, _plugin: &str, _bodies: Vec<u64>) {}
+
     // Körper schreiben (Vertrag 0.6, `bodies`). Der Host hat vorher geprüft: schreibender Aufruf,
     // Recht `model-write`, offener Schritt (nicht bei `own`), `params` höchstens 1 MiB und die
     // Grenzen der Bauanleitung vor dem Kopieren. Die Fehlertexte des Programms (`not-owner`,

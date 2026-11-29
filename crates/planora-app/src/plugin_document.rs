@@ -129,6 +129,11 @@ struct Bridge {
     done: Vec<Commit>,
     /// Die Skizzen des aktiven Tabs für `model.*` ([`crate::plugin_model`]).
     model: crate::plugin_model::ModelCache,
+    /// Die Hervorhebung je Plug-in (`model.highlight`, Ersteller-Kennungen): Jeder Aufruf ersetzt
+    /// den Eintrag des Plug-ins, eine leere Liste löscht ihn; gezeigt wird die Vereinigung.
+    highlight: BTreeMap<String, Vec<FeatureId>>,
+    /// Der Tab, für den die Hervorhebung gilt; ein anderer aktiver Tab löscht sie.
+    highlight_tab: Option<u64>,
 }
 
 fn lock(b: &Mutex<Bridge>) -> MutexGuard<'_, Bridge> {
@@ -173,6 +178,7 @@ impl PluginDocument {
             shared: self.shared.clone(),
             files: self.files.clone(),
             canvas: self.canvas.clone(),
+            until: None,
         }
     }
 
@@ -250,6 +256,9 @@ pub struct DocServices {
     shared: Arc<Mutex<Bridge>>,
     files: crate::plugin_files::FilesShared,
     canvas: crate::plugin_canvas::CanvasShared,
+    /// Die harte Frist des laufenden Aufrufs (`model_deadline`), die `distance` und
+    /// `interference` beendet.
+    until: Option<std::time::Instant>,
 }
 
 /// Der Abschnitt als Wert für das Plug-in; ein beschädigter ist keiner.
@@ -425,6 +434,62 @@ impl HostServices for DocServices {
 
     fn model_profiles(&mut self, _plugin: &str, sketch: u64) -> Result<Vec<Profile>, String> {
         lock(&self.shared).model.profiles(sketch)
+    }
+
+    fn model_bodies(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
+        let mut b = lock(&self.shared);
+        if !b.model.has_document() {
+            return Err(tr!("plugin-doc-none"));
+        }
+        Ok(b.model.bodies())
+    }
+
+    fn model_deadline(&mut self, _plugin: &str, until: std::time::Instant) {
+        self.until = Some(until);
+    }
+
+    fn model_distance(&mut self, _plugin: &str, a: u64, b: u64) -> Result<f64, String> {
+        let until = self.until.take();
+        let cancel = move || until.is_some_and(|t| std::time::Instant::now() >= t);
+        let mut g = lock(&self.shared);
+        if !g.model.has_document() {
+            return Err(tr!("plugin-doc-none"));
+        }
+        g.model.distance(a, b, &cancel)
+    }
+
+    fn model_interference(&mut self, _plugin: &str, a: u64, b: u64) -> Result<f64, String> {
+        let until = self.until.take();
+        let cancel = move || until.is_some_and(|t| std::time::Instant::now() >= t);
+        let mut g = lock(&self.shared);
+        if !g.model.has_document() {
+            return Err(tr!("plugin-doc-none"));
+        }
+        g.model.interference(a, b, &cancel)
+    }
+
+    fn model_highlight(&mut self, plugin: &str, bodies: Vec<u64>) {
+        let mut b = lock(&self.shared);
+        let Some(tab) = b.active.as_ref().map(|a| a.tab) else {
+            return;
+        };
+        if b.highlight_tab != Some(tab) {
+            b.highlight.clear();
+            b.highlight_tab = Some(tab);
+        }
+        // Unbekannte Kennungen fallen weg.
+        let mut ids: Vec<FeatureId> = bodies
+            .into_iter()
+            .filter(|id| b.model.has_body(*id))
+            .map(FeatureId)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            b.highlight.remove(plugin);
+        } else {
+            b.highlight.insert(plugin.to_string(), ids);
+        }
     }
 
     fn document_get(&mut self, plugin: &str) -> Option<Section> {
@@ -915,6 +980,37 @@ pub fn run_command(ws: &mut Workspace, plugin: &str, command: &str) {
     );
 }
 
+/// Gibt die Hervorhebung der Plug-ins an die Tabs weiter: Einträge beendeter Plug-ins und die eines
+/// anderen als des aktiven Tabs fallen weg; der aktive Tab zeigt die Vereinigung der übrigen, die
+/// anderen Tabs nichts. Die Ansicht baut sich nur bei einer Änderung neu auf.
+fn apply_highlight(ws: &mut Workspace) {
+    let running = running(&ws.plugins.host);
+    let active = ws.active_tab().id;
+    let union: Vec<FeatureId> = {
+        let mut b = lock(&ws.plugins.document.shared);
+        b.highlight.retain(|id, _| running.contains(id));
+        if b.highlight_tab != Some(active) {
+            b.highlight.clear();
+            b.highlight_tab = Some(active);
+        }
+        let mut all: Vec<FeatureId> = b.highlight.values().flatten().copied().collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    for tab in &mut ws.tabs {
+        let want = if tab.id == active {
+            union.clone()
+        } else {
+            Vec::new()
+        };
+        if tab.state.plugin_highlight != want {
+            tab.state.plugin_highlight = want;
+            tab.state.rebuild_scene();
+        }
+    }
+}
+
 /// Läuft das Plug-in?
 fn is_running(host: &PluginHost, id: &str) -> bool {
     host.entries()
@@ -958,6 +1054,7 @@ pub fn sync(ws: &mut Workspace) {
     crate::plugin_canvas::sync_areas(ws);
     upgrade_pending(ws);
     publish(ws);
+    apply_highlight(ws);
     deliver_recovered(ws);
     let active = ws.active_tab().id;
     let mut events = std::mem::take(&mut ws.plugins.document.events);

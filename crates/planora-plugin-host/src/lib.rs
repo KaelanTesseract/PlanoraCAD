@@ -1617,6 +1617,44 @@ impl HostCalls for Recorder {
         self.with_services(|plugin, s| s.model_profiles(plugin, sketch))
     }
 
+    fn model_bodies(&mut self) -> Result<Vec<BodyInfo>, String> {
+        lock(&self.0).require(Right::ModelRead)?;
+        self.with_services(|plugin, s| s.model_bodies(plugin))
+    }
+
+    fn model_distance(&mut self, a: u64, b: u64, until: std::time::Instant) -> Result<f64, String> {
+        lock(&self.0).require(Right::ModelRead)?;
+        self.with_services(|plugin, s| {
+            s.model_deadline(plugin, until);
+            s.model_distance(plugin, a, b)
+        })
+    }
+
+    fn model_interference(
+        &mut self,
+        a: u64,
+        b: u64,
+        until: std::time::Instant,
+    ) -> Result<f64, String> {
+        lock(&self.0).require(Right::ModelRead)?;
+        self.with_services(|plugin, s| {
+            s.model_deadline(plugin, until);
+            s.model_interference(plugin, a, b)
+        })
+    }
+
+    fn model_highlight(&mut self, bodies: &[u64]) {
+        // Kein Ergebnis zum Melden: ohne `model-read` geschieht nichts.
+        if lock(&self.0).require(Right::ModelRead).is_err() {
+            return;
+        }
+        let bodies = bodies.to_vec();
+        let _ = self.with_services(|plugin, s| {
+            s.model_highlight(plugin, bodies);
+            Ok(())
+        });
+    }
+
     fn bodies_insert(
         &mut self,
         recipe: BodyRecipe,

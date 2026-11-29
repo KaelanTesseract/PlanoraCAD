@@ -18,8 +18,8 @@ use planora_feature::{
     ExtrudeDirection, FeatureId, NewPluginBody, NewRecipe, PluginBodyOp, SketchPlane,
 };
 use planora_kernel::{Profile as KProfile, ProfileLoop};
-use planora_math::DVec2;
 use planora_math::Frame;
+use planora_math::{DVec2, DVec3};
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
@@ -849,4 +849,276 @@ fn on_model_meldet_geloeschten_koerper() {
         "gelöscht: {m:?}"
     );
     assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+}
+
+// ---- Etappe 6, Task 8: Körper lesen und prüfen ----------------------------------------------
+
+/// Ein Quader des Nutzers (Eckpunkt `origin`, Maße `size`).
+fn nutzer_quader(ws: &mut Workspace, origin: DVec3, size: DVec3) -> FeatureId {
+    let t = ws.active_tab_mut();
+    let id = t
+        .state
+        .add_feature(None, planora_feature::FeatureKind::Box { size, origin })
+        .unwrap();
+    t.observe_history(false);
+    id
+}
+
+/// Ein Würfel als Netz-Körper (Kantenlänge 10 mm).
+fn netz_wuerfel(ws: &mut Workspace) -> FeatureId {
+    let cube = planora_exchange::ExchangeMesh {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
+            3, 1, 2, 6, 1, 6, 5,
+        ],
+    };
+    let s = &mut ws.active_tab_mut().state;
+    s.import_mesh("Würfel", std::sync::Arc::new(cube), 10.0)
+        .unwrap();
+    s.bodies.last().expect("Netz-Körper").source.feature
+}
+
+#[test]
+fn liste_mit_huelle_und_volumen() {
+    let (mut ws, _ctx) = arbeitsbereich("liste", Recht::Erlaubt);
+    let quader = nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    let fremd = plugin_koerper(&mut ws);
+    let liste = dienste(&mut ws).model_bodies(FAELLE).unwrap();
+    assert_eq!(liste.len(), 2, "{liste:?}");
+    let a = liste.iter().find(|b| b.id == quader.0).expect("Quader");
+    assert_eq!(a.owner, None);
+    assert!((a.volume.unwrap() - 500.0).abs() < 1e-6, "{:?}", a.volume);
+    let breite = (a.max.0 - a.min.0, a.max.1 - a.min.1, a.max.2 - a.min.2);
+    assert!(nah3(breite, DVec3::new(10.0, 10.0, 5.0)), "{breite:?}");
+    let b = liste
+        .iter()
+        .find(|b| b.id == fremd.0)
+        .expect("Plug-in-Körper");
+    assert_eq!(b.owner.as_deref(), Some("planora.anderes"));
+    assert_eq!(b.name, "Körper");
+    assert!((b.volume.unwrap() - 400.0).abs() < 1e-6, "{:?}", b.volume);
+    assert!(nah3(b.max, DVec3::new(10.0, 10.0, 4.0)), "{:?}", b.max);
+}
+
+#[test]
+fn netz_koerper_hat_kein_volumen() {
+    let (mut ws, _ctx) = arbeitsbereich("liste-netz", Recht::Erlaubt);
+    let netz = netz_wuerfel(&mut ws);
+    let liste = dienste(&mut ws).model_bodies(FAELLE).unwrap();
+    assert_eq!(liste.len(), 1, "{liste:?}");
+    assert_eq!(liste[0].id, netz.0);
+    assert_eq!(liste[0].volume, None, "Netz-Körper: kein Volumen");
+    assert!(nah3(
+        (
+            liste[0].max.0 - liste[0].min.0,
+            liste[0].max.1 - liste[0].min.1,
+            liste[0].max.2 - liste[0].min.2
+        ),
+        DVec3::new(10.0, 10.0, 10.0)
+    ));
+}
+
+#[test]
+fn abstand_und_beruehrung() {
+    let (mut ws, _ctx) = arbeitsbereich("abstand", Recht::Erlaubt);
+    let a = nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    let getrennt = nutzer_quader(
+        &mut ws,
+        DVec3::new(13.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 5.0),
+    );
+    let beruehrt = nutzer_quader(
+        &mut ws,
+        DVec3::new(0.0, 10.0, 0.0),
+        DVec3::new(10.0, 10.0, 5.0),
+    );
+    let drin = nutzer_quader(
+        &mut ws,
+        DVec3::new(2.0, 2.0, 1.0),
+        DVec3::new(3.0, 3.0, 2.0),
+    );
+    let mut s = dienste(&mut ws);
+    let d = s.model_distance(FAELLE, a.0, getrennt.0).unwrap();
+    assert!((d - 3.0).abs() < 1e-6, "getrennt: {d}");
+    let d = s.model_distance(FAELLE, a.0, beruehrt.0).unwrap();
+    assert!(d.abs() < 1e-6, "berührend: {d}");
+    let d = s.model_distance(FAELLE, a.0, drin.0).unwrap();
+    assert!(d.abs() < 1e-6, "ineinander: {d}");
+    assert_eq!(
+        s.model_distance(FAELLE, a.0, 987_654).unwrap_err(),
+        "unknown-body"
+    );
+}
+
+#[test]
+fn ueberschneidung_volumen() {
+    let (mut ws, _ctx) = arbeitsbereich("ueberschneidung", Recht::Erlaubt);
+    let a = nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    let eins = nutzer_quader(
+        &mut ws,
+        DVec3::new(9.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 5.0),
+    );
+    let weit = nutzer_quader(
+        &mut ws,
+        DVec3::new(13.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 5.0),
+    );
+    let netz = netz_wuerfel(&mut ws);
+    let mut s = dienste(&mut ws);
+    let v = s.model_interference(FAELLE, a.0, eins.0).unwrap();
+    assert!((v - 50.0).abs() < 1e-4, "1 mm überlappend: {v}");
+    let v = s.model_interference(FAELLE, a.0, weit.0).unwrap();
+    assert_eq!(v, 0.0, "getrennt");
+    assert_eq!(
+        s.model_interference(FAELLE, a.0, 987_654).unwrap_err(),
+        "unknown-body"
+    );
+    // Ein Netz-Körper hat kein Volumen: Fehler.
+    let e = s.model_interference(FAELLE, a.0, netz.0).unwrap_err();
+    assert!(e.contains("Netz-Körper"), "{e}");
+}
+
+#[test]
+fn abbruch_ueber_die_frist() {
+    let (mut ws, _ctx) = arbeitsbereich("frist", Recht::Erlaubt);
+    let a = nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    let b = nutzer_quader(
+        &mut ws,
+        DVec3::new(13.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 5.0),
+    );
+    let mut s = dienste(&mut ws);
+    s.model_deadline(FAELLE, Instant::now());
+    let e = s.model_distance(FAELLE, a.0, b.0).unwrap_err();
+    assert!(e.contains("abgebrochen"), "{e}");
+    // Die Frist gilt nur für den einen Aufruf: der nächste ohne Meldung läuft durch.
+    let d = s.model_distance(FAELLE, a.0, b.0).unwrap();
+    assert!((d - 3.0).abs() < 1e-6, "{d}");
+}
+
+/// Der Befehl `koerper` von `test-faelle` mit dem Fall `fall` (siehe Modulbeschreibung).
+fn koerper_fall(ws: &mut Workspace, ctx: &egui::Context, fall: u64) -> Vec<String> {
+    plugin_document::run_command_in(
+        ws,
+        FAELLE,
+        "koerper",
+        planora_plugin_host::runtime::CommandContext {
+            workspace: None,
+            target: Some(fall),
+        },
+    );
+    bild_meldungen(ws, ctx)
+}
+
+#[test]
+fn plugin_liest_koerper_ueber_die_schnittstelle() {
+    let (mut ws, ctx) = arbeitsbereich("schnittstelle", Recht::Erlaubt);
+    let a = nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    nutzer_quader(
+        &mut ws,
+        DVec3::new(13.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 5.0),
+    );
+    let m = koerper_fall(&mut ws, &ctx, 15);
+    let liste = m.iter().find(|t| t.starts_with("liste ")).expect("liste");
+    assert!(
+        liste.contains(&format!("{} ", a.0)) && liste.contains("500.000"),
+        "{liste}"
+    );
+    let m = koerper_fall(&mut ws, &ctx, 16);
+    assert!(m.iter().any(|t| t == "abstand 3.000000"), "{m:?}");
+    let m = koerper_fall(&mut ws, &ctx, 17);
+    assert!(m.iter().any(|t| t == "ueberschneidung 0.000000"), "{m:?}");
+}
+
+#[test]
+fn hervorheben_bis_naechster_aufruf_oder_ende() {
+    let (mut ws, ctx) = arbeitsbereich("hervor", Recht::Erlaubt);
+    let a = nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    let b = nutzer_quader(
+        &mut ws,
+        DVec3::new(13.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 5.0),
+    );
+    let _ = bild_meldungen(&mut ws, &ctx);
+    assert!(ws.active_tab().state.plugin_highlight.is_empty());
+    assert!(ws.active_tab().state.plugin_marks().is_empty());
+    // hervor: beide Körper, ihre Flächen (je 6) gehen in die Markierungen der Szene.
+    let m = koerper_fall(&mut ws, &ctx, 18);
+    assert!(m.iter().any(|t| t == "hervor 2"), "{m:?}");
+    let _ = bild_meldungen(&mut ws, &ctx);
+    assert_eq!(ws.active_tab().state.plugin_highlight, vec![a, b]);
+    let marks = ws.active_tab().state.plugin_marks();
+    assert_eq!(marks.len(), 12, "6 Flächen je Quader");
+    assert!(
+        marks
+            .iter()
+            .all(|p| matches!(p, planora_render::Pick::Face(_)))
+    );
+    // hervor-aus: leer.
+    let _ = koerper_fall(&mut ws, &ctx, 19);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    assert!(ws.active_tab().state.plugin_highlight.is_empty());
+    assert!(ws.active_tab().state.plugin_marks().is_empty());
+    // Wieder an, dann das Plug-in abschalten: die Hervorhebung endet mit der Instanz.
+    let _ = koerper_fall(&mut ws, &ctx, 18);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    assert_eq!(ws.active_tab().state.plugin_highlight.len(), 2);
+    ws.plugins.host.set_enabled(FAELLE, false);
+    let _ = bild_meldungen(&mut ws, &ctx);
+    assert!(ws.active_tab().state.plugin_highlight.is_empty());
+    assert!(ws.active_tab().state.plugin_marks().is_empty());
+}
+
+#[test]
+fn hervorheben_ersetzt_und_verwirft_unbekannte() {
+    let (mut ws, _ctx) = arbeitsbereich("hervor-ersetzt", Recht::Erlaubt);
+    let a = nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    let b = nutzer_quader(
+        &mut ws,
+        DVec3::new(13.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 5.0),
+    );
+    let mut s = dienste(&mut ws);
+    s.model_highlight(FAELLE, vec![a.0, 987_654]);
+    drop(s);
+    plugin_document::sync(&mut ws);
+    assert_eq!(
+        ws.active_tab().state.plugin_highlight,
+        vec![a],
+        "unbekannte fallen weg"
+    );
+    // Der nächste Aufruf ersetzt, er ergänzt nicht.
+    let mut s = dienste(&mut ws);
+    s.model_highlight(FAELLE, vec![b.0]);
+    drop(s);
+    plugin_document::sync(&mut ws);
+    assert_eq!(ws.active_tab().state.plugin_highlight, vec![b]);
+}
+
+#[test]
+fn lesen_braucht_model_read() {
+    // Im Manifest nicht verlangt: Lese-Aufrufe scheitern, `highlight` bleibt wirkungslos.
+    let (mut ws, ctx) = arbeitsbereich("ohne-recht", Recht::Keins);
+    nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    let m = koerper_fall(&mut ws, &ctx, 15);
+    assert!(
+        !m.iter().any(|t| t.starts_with("liste ")),
+        "ohne Recht keine Liste: {m:?}"
+    );
+    let m = koerper_fall(&mut ws, &ctx, 18);
+    assert!(!m.iter().any(|t| t.starts_with("hervor ")), "{m:?}");
+    let _ = bild_meldungen(&mut ws, &ctx);
+    assert!(ws.active_tab().state.plugin_highlight.is_empty());
 }

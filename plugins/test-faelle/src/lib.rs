@@ -75,7 +75,11 @@
 //! `koerper-ungueltig` (Dicke 0), 11 `koerper-drehen-loch` (Drehung mit Löchern), 12 `koerper-step-zweimal` (zwei Körper aus
 //! denselben STEP-Bytes, `quader.step`, meldet „koerper <a> <b>“), 13 `koerper-lang`
 //! (`begin-long` und `insert`, ohne `commit`, meldet „koerper <id>“; beenden mit `lang-ende`),
-//! 14 `koerper-eigene` (meldet „eigene <Kennungen>“).
+//! 14 `koerper-eigene` (meldet „eigene <Kennungen>“); Körper lesen (Recht `model-read`):
+//! 15 `koerper-liste` (meldet „liste <id> <name> <besitzer|-> <volumen|->; …“), 16 `koerper-abstand`
+//! und 17 `koerper-ueberschneidung` (aus den ersten zwei Körpern der Liste, melden „abstand <mm>“
+//! bzw. „ueberschneidung <mm³>“ oder „… fehler <text>“), 18 `koerper-hervor` (hebt alle Körper
+//! hervor, meldet „hervor <Anzahl>“), 19 `koerper-hervor-aus` (leere Liste).
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
 
@@ -714,6 +718,50 @@ fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
             ui::message(Level::Info, &format!("eigene {}", ids.join(" ")));
             Ok(())
         }
+        "koerper-liste" => {
+            let liste: Vec<String> = model::bodies()?
+                .iter()
+                .map(|b| {
+                    format!(
+                        "{} {} {} {}",
+                        b.id,
+                        b.name,
+                        b.owner.as_deref().unwrap_or("-"),
+                        b.volume.map_or("-".to_string(), |v| format!("{v:.3}"))
+                    )
+                })
+                .collect();
+            ui::message(Level::Info, &format!("liste {}", liste.join("; ")));
+            Ok(())
+        }
+        "koerper-abstand" | "koerper-ueberschneidung" => {
+            let liste = model::bodies()?;
+            let (Some(a), Some(b)) = (liste.first(), liste.get(1)) else {
+                return Err("weniger als zwei Körper".into());
+            };
+            let (wort, wert) = if id == "koerper-abstand" {
+                ("abstand", model::distance(a.id, b.id))
+            } else {
+                ("ueberschneidung", model::interference(a.id, b.id))
+            };
+            let text = match wert {
+                Ok(v) => format!("{wort} {v:.6}"),
+                Err(e) => format!("{wort} fehler {e}"),
+            };
+            ui::message(Level::Info, &text);
+            Ok(())
+        }
+        "koerper-hervor" => {
+            let ids: Vec<u64> = model::bodies()?.iter().map(|b| b.id).collect();
+            model::highlight(&ids);
+            ui::message(Level::Info, &format!("hervor {}", ids.len()));
+            Ok(())
+        }
+        "koerper-hervor-aus" => {
+            model::highlight(&[]);
+            ui::message(Level::Info, "hervor 0");
+            Ok(())
+        }
         _ => Err(format!("unbekannter koerper-befehl {id}")),
     }
 }
@@ -772,6 +820,11 @@ fn koerper_fall(fall: u64) -> Result<(), String> {
                 12 => "koerper-step-zweimal",
                 13 => "koerper-lang",
                 14 => "koerper-eigene",
+                15 => "koerper-liste",
+                16 => "koerper-abstand",
+                17 => "koerper-ueberschneidung",
+                18 => "koerper-hervor",
+                19 => "koerper-hervor-aus",
                 _ => return Err(format!("unbekannter koerper-fall {fall}")),
             };
             koerper_befehl(name, Some(n / 100))

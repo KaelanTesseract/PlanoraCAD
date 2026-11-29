@@ -867,11 +867,11 @@ impl HostCalls for JobHost {
         self.verboten()
     }
 
-    fn model_distance(&mut self, _a: u64, _b: u64) -> Result<f64, String> {
+    fn model_distance(&mut self, _a: u64, _b: u64, _until: Instant) -> Result<f64, String> {
         self.verboten()
     }
 
-    fn model_interference(&mut self, _a: u64, _b: u64) -> Result<f64, String> {
+    fn model_interference(&mut self, _a: u64, _b: u64, _until: Instant) -> Result<f64, String> {
         self.verboten()
     }
 
