@@ -1,7 +1,7 @@
 //! Die Laufzeit der Plug-ins: lädt eine WebAssembly-Komponente, führt ihre Aufrufe aus und hält sie in
 //! Grenzen.
 //!
-//! Eine Fassung des Vertrags: 0.5 (`wit/plugin.wit`); die öffentlichen Typen sind die 0.5-Typen.
+//! Eine Fassung des Vertrags: 0.6 (`wit/plugin.wit`); die öffentlichen Typen sind die 0.6-Typen.
 //!
 //! Abschottung: Das Plug-in sieht nur die Schnittstellen aus `plugin.wit` und ein leeres WASI (keine
 //! Ordner, keine Umgebungsvariablen, kein Netz und keine Sockets, Wanduhr fest auf 0, Monotonuhr auf
@@ -1536,7 +1536,7 @@ impl Engine {
     }
 
     /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür): nur
-    /// [`planora_plugin_api::SUPPORTED_APIS`] (0.5) lädt.
+    /// [`planora_plugin_api::SUPPORTED_APIS`] (0.6) lädt.
     pub(crate) fn check_api(manifest: &Manifest) -> Result<(), PluginError> {
         if planora_plugin_api::SUPPORTED_APIS.contains(&manifest.api.as_str()) {
             return Ok(());
@@ -2273,7 +2273,7 @@ pub struct Instance {
     store: Store<State>,
     /// Die Komponente (für die Exporte, deren Ergebnis [`Begrenzt`] gehoben wird).
     inst: wasmtime::component::Instance,
-    /// Die Exporte der Welt (0.5).
+    /// Die Exporte der Welt (0.6).
     plugin: v0_6::Plugin,
     dead: bool,
     stdout: Ausgabe,
