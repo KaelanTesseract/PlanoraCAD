@@ -2433,14 +2433,39 @@ impl PluginHost {
             base.entry(k.clone()).or_insert_with(|| v.clone());
         }
         self.base = base;
-        let fresh = scan_entries(&self.places, &self.dev);
+        let mut fresh = scan_entries(&self.places, &self.dev);
         // Ändert sich die Kennung im Manifest eines Entwicklungsordners, folgt ihm sein Eintrag.
-        for (dir, id) in &mut self.dev {
+        let mut changed = Vec::new();
+        for (k, (dir, id)) in self.dev.iter_mut().enumerate() {
             let known = fresh.iter().flat_map(|e| &e.found).find(|f| {
                 f.origin == places::Origin::Dev && f.dir == *dir && !f.manifest.api.is_empty()
             });
-            if let Some(f) = known {
+            if let Some(f) = known
+                && *id != f.manifest.id
+            {
                 id.clone_from(&f.manifest.id);
+                changed.push(k);
+            }
+        }
+        // Weiter höchstens ein Entwicklungsordner je Kennung: der Ordner mit der neuen Kennung
+        // ersetzt einen anderen derselben Kennung (wie bei `add_dev`; ändern zwei auf dieselbe,
+        // gilt der spätere).
+        if !changed.is_empty() {
+            let ids: Vec<String> = self.dev.iter().map(|(_, i)| i.clone()).collect();
+            let keep: Vec<bool> = (0..ids.len())
+                .map(|k| {
+                    !changed
+                        .iter()
+                        .any(|&c| c != k && ids[c] == ids[k] && (!changed.contains(&k) || c > k))
+                })
+                .collect();
+            if keep.contains(&false) {
+                let mut k = 0;
+                self.dev.retain(|_| {
+                    k += 1;
+                    keep[k - 1]
+                });
+                fresh = scan_entries(&self.places, &self.dev);
             }
         }
         // Beenden, was wegfällt oder sich ändert.
@@ -2465,12 +2490,10 @@ impl PluginHost {
                 Some((before, mut slot)) => {
                     let unchanged = active_key(&before) == active_key(&entry);
                     // Wechselt der Eintrag zwischen Entwicklungsordner und installiertem Stand,
-                    // wechselt auch sein Zustand (`dev/<id>` gegen `<id>`): der alte wird
-                    // gesichert, der des neuen Schlüssels geladen.
-                    let before_key = before.state_key();
-                    let switched = before_key != entry.state_key();
+                    // wechselt auch sein Zustand (`dev/<id>` gegen `<id>`): der alte steht schon
+                    // in `base` (aus `plugin_states` oben), der des neuen Schlüssels wird geladen.
+                    let switched = before.state_key() != entry.state_key();
                     if switched {
-                        store_state(&mut self.base, &before, &slot, &before_key);
                         slot.enabled = true;
                         slot.settings.clear();
                         load_state(&mut entry, &mut slot, &self.base);

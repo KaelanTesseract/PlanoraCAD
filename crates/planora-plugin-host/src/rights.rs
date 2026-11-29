@@ -32,7 +32,9 @@ pub enum Source {
     File,
     /// Über einen Repo-Link installiert (der Link aus `herkunft.json`, klein geschrieben).
     Link(String),
-    /// Ein Entwicklungs-Plug-in (Entwicklermodus): eigene Rechte-Entscheidungen, nie übertragbar.
+    /// Ein Entwicklungs-Plug-in (Entwicklermodus): eigene Rechte-Entscheidungen (`dev/<id>`), die
+    /// nie auf ein installiertes übergehen und keine von dort erben. Von Dev zu Dev (Neu laden,
+    /// neue Version im selben Ordner) gehen sie wie bei jeder gleichen Herkunft über.
     Dev,
 }
 

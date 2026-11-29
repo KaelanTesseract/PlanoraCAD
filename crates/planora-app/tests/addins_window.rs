@@ -715,7 +715,8 @@ fn unreadable_folder_is_reported() {
     );
 }
 
-/// Die Einstellungen haben keinen Abschnitt „Plug-ins“ mehr.
+/// Die Einstellungen verwalten keine Plug-ins mehr; ihr Abschnitt „Plug-ins“ hat nur noch den
+/// Schalter „Entwicklermodus“ (Etappe 7, Task 12).
 #[test]
 fn settings_have_no_plugin_section() {
     let mut h = harness(
@@ -740,7 +741,8 @@ fn settings_have_no_plugin_section() {
         out.drop_without_applying_deltas();
     }
     assert!(has(&seen, "Tastenkürzel"), "{}", join(&seen));
-    for text in ["Plug-ins", "Test-Fälle", "Aus Datei…", "Repo-Link"] {
+    assert!(has(&seen, "Entwicklermodus"), "{}", join(&seen));
+    for text in ["Test-Fälle", "Aus Datei…", "Repo-Link", "Aus Ordner laden…"] {
         assert!(!has(&seen, text), "„{text}“: {}", join(&seen));
     }
 }
@@ -2043,4 +2045,96 @@ fn addins_shows_usage_and_clears_cache() {
     }
     assert!(!ordner.exists());
     assert_eq!(h.ws.plugins.data_usage(FAELLE), None);
+}
+
+// --- Etappe 7, Task 12: Entwicklermodus -------------------------------------------------------
+
+/// `test-faelle` als Entwicklungsordner in Temp (wie `cargo planora build` ihn anlegt).
+fn dev_faelle(name: &str) -> PathBuf {
+    let dir = common::temp_root(&format!("planora-addins-dev-{name}"))
+        .join("target")
+        .join("planora")
+        .join(FAELLE);
+    paket("test-faelle").unpack_to(&dir).unwrap();
+    dir
+}
+
+/// „Aus Ordner laden…“ steht nur im Entwicklermodus in der Werkzeugleiste; der Schalter in den
+/// Einstellungen schaltet ihn um.
+#[test]
+fn knopf_aus_ordner_nur_im_entwicklermodus() {
+    let label = planora_app::addins_window::load_folder_label();
+    let mut h = harness("dev-knopf", orte("dev-knopf", &[], &[]), Config::default());
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, "Aus Datei…"), "{}", join(&seen));
+    assert!(!has(&seen, &label), "aus: kein Knopf: {}", join(&seen));
+    let mut config = h.ws.config.clone();
+    h.ws.plugins.set_dev_mode(true, &mut config);
+    h.ws.config = config;
+    let seen = bild(&mut h, vec![]);
+    assert_eq!(label, "Aus Ordner laden…");
+    assert!(has(&seen, &label), "an: Knopf da: {}", join(&seen));
+    // Der Knopf öffnet die Auswahl eines Ordners.
+    klick(&mut h, &seen, &label);
+    assert!(h.w.is_choosing());
+    let seen = bild(&mut h, vec![]);
+    assert!(
+        has(&seen, "Ordner des Plug-ins oder seiner Kiste wählen"),
+        "{}",
+        join(&seen)
+    );
+}
+
+/// Installiert und Dev mit derselben Kennung: beim Laden und in den Details steht der Hinweis,
+/// dass das Entwicklungs-Plug-in Körper des installierten bearbeiten darf (Spec Festlegung 4);
+/// Liste und Details zeigen „Entwicklung“ und den Pfad, die Details „Neu laden“,
+/// „Bei Änderung neu laden“ und „Entfernen“.
+#[test]
+fn hinweis_bei_gleicher_id() {
+    let hinweis = planora_app::addins_window::dev_same_id_text();
+    assert_eq!(
+        hinweis,
+        "Eigene Daten, Einstellungen und Rechte; Körper im Dokument gehören der Kennung – das Entwicklungs-Plug-in kann Körper des installierten bearbeiten."
+    );
+    let mut config = Config::default();
+    config.plugin_dev.enabled = true;
+    let mut h = harness(
+        "dev-hinweis",
+        orte("dev-hinweis", &[], &["test-faelle"]),
+        config,
+    );
+    let dev = dev_faelle("hinweis");
+    let seen = waehlen(&mut h, FAELLE);
+    assert!(!has(&seen, &hinweis), "nur installiert: kein Hinweis");
+    // Wie nach der Wahl in der Ordnerauswahl.
+    h.w.load_folder(&mut h.ws, dev.clone());
+    assert_eq!(
+        h.ws.plugins.note.as_deref(),
+        Some(hinweis.as_str()),
+        "Meldung beim Laden"
+    );
+    assert_eq!(h.ws.config.plugin_dev.folders, vec![dev.clone()]);
+    let seen = warten(&mut h);
+    assert!(
+        seen.iter().filter(|s| s.text == hinweis).count() >= 2,
+        "oben und in den Details: {}",
+        join(&seen)
+    );
+    for text in [
+        "Entwicklung",
+        "Neu laden",
+        "Bei Änderung neu laden",
+        "Entfernen",
+    ] {
+        assert!(has(&seen, text), "„{text}“: {}", join(&seen));
+    }
+    let pfad = format!("Ordner: {}", planora_app::file_chooser::display_path(&dev));
+    assert!(has(&seen, &pfad), "{pfad}: {}", join(&seen));
+    // Nur installiert, ohne Dev: kein Hinweis mehr.
+    let mut config = h.ws.config.clone();
+    h.ws.plugins.remove_dev_folder(FAELLE, &mut config);
+    h.ws.plugins.note = None;
+    let seen = warten(&mut h);
+    assert!(!has(&seen, &hinweis), "{}", join(&seen));
+    assert!(config.plugin_dev.folders.is_empty());
 }

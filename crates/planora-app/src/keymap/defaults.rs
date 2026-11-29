@@ -145,6 +145,9 @@ action_table! {
     /// Fusion „Schwerpunkt“ (Prüfen): legt eine Analyse für die gewählten Körper an; ohne
     /// Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung ohne Wirkung.
     CenterOfMass, "pruefen.schwerpunkt", "action-center-of-mass", All, [];
+    /// „Neu laden“ aller Entwicklungs-Plug-ins (Entwicklermodus im Fenster „Zusatzmodule“); ohne
+    /// Vorbelegung (Fusion hat keine), belegbar. Ohne Entwicklermodus tut sie nichts.
+    PluginReload, "zusatzmodule.neu-laden", "action-plugin-reload", All, [];
     /// Fusion „Skizzenebene neu festlegen“ für die gewählte Skizze (sonst ein Hinweis); ohne
     /// Vorgabetaste wie in Fusion, belegbar.
     SketchRedefinePlane, "skizze.ebene_neu", "action-sketch-redefine-plane", Model, [];

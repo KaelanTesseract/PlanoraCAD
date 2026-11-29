@@ -113,8 +113,10 @@ pub const TABLE_MAX_H: f32 = 800.0;
 /// Pixel) frei, auch mit zusätzlichen Hinweiszeilen.
 pub const TABLE_RESERVED_H: f32 = 780.0;
 /// Zusätzlich belegt, wenn „Darstellung“ und „Updates“ untereinander stehen (Programmfenster
-/// schmaler als [`crate::settings_window::TWO_COLUMNS_FROM`]).
-pub const ONE_COLUMN_EXTRA_H: f32 = 110.0;
+/// schmaler als [`crate::settings_window::TWO_COLUMNS_FROM`]): rund 110 Pixel, dazu rund 80 für
+/// „Plug-ins“ (dann zuletzt; nebeneinander steht es unter „Darstellung“ neben der höheren Spalte
+/// „Updates“).
+pub const ONE_COLUMN_EXTRA_H: f32 = 190.0;
 
 /// Höhe der Tabelle im Fenster der Höhe `content_h`: was neben den übrigen Abschnitten frei ist
 /// ([`TABLE_RESERVED_H`]), zwischen [`TABLE_MIN_H`] und [`TABLE_MAX_H`]. Bei 1920 × 1080 sind

@@ -443,3 +443,65 @@ fn installiertes_entfernen_laesst_dev_in_ruhe() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Eine Kennung mit `..` oder `/` im Manifest eines Entwicklungsordners wird abgewiesen: nichts
+/// wird aufgenommen, kein Datenordner außerhalb von `<plugin-data>/dev/` entsteht.
+#[test]
+fn kennung_mit_pfadteilen_abgewiesen() {
+    let (mut h, root) = mit_installiertem("boese-kennung");
+    for (n, id) in [
+        "planora/../boese",
+        "planora..boese",
+        "../planora.boese",
+        "planora.a/b",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = root.join(format!("boese-{n}"));
+        paket("beispiel-hallo").unpack_to(&dir).unwrap();
+        std::fs::write(dir.join("plugin.toml"), toml_mit_kennung(&root, id)).unwrap();
+        assert!(h.add_dev(dir).is_err(), "{id} abgewiesen");
+        assert!(h.dev_dirs().is_empty(), "{id}: nichts gemerkt");
+    }
+    assert!(h.entries().iter().all(|e| !e.is_dev()));
+    assert!(
+        !h.places().data().join("dev").exists(),
+        "kein Dev-Datenordner"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Ändert sich die Kennung im Manifest eines Entwicklungsordners auf die eines anderen
+/// Entwicklungsordners, gilt weiter höchstens ein Ordner je Kennung: der geänderte ersetzt den
+/// anderen (wie bei `add_dev`).
+#[test]
+fn kennungswechsel_laesst_einen_dev_ordner_je_kennung() {
+    let (mut h, root) = mit_installiertem("kennungswechsel");
+    let a = dev_ordner(&root, "beispiel-hallo");
+    let b = root.join("zweiter");
+    paket("beispiel-hallo").unpack_to(&b).unwrap();
+    std::fs::write(
+        b.join("plugin.toml"),
+        toml_mit_kennung(&root, "planora.anders"),
+    )
+    .unwrap();
+    h.add_dev(a.clone()).unwrap();
+    h.add_dev(b.clone()).unwrap();
+    assert_eq!(h.dev_dirs().len(), 2);
+    // `b` bekommt die Kennung von `a`; „Neu laden“ liest das Manifest neu.
+    std::fs::write(b.join("plugin.toml"), toml_mit_kennung(&root, HALLO)).unwrap();
+    h.reload("planora.anders");
+    assert_eq!(h.dev_dirs(), vec![b.clone()], "ein Dev-Ordner je Kennung");
+    let e = eintrag(&h, HALLO);
+    assert_eq!(
+        e.found.iter().filter(|f| f.origin == Origin::Dev).count(),
+        1,
+        "ein Dev-Fundort"
+    );
+    assert_eq!(e.found[e.active.unwrap()].dir, b);
+    assert!(h.entries().iter().all(|e| e.id != "planora.anders"));
+    warten(&mut h, HALLO);
+    assert_eq!(state(&h, HALLO), EntryState::Running);
+    let _ = std::fs::remove_dir_all(root);
+}

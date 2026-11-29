@@ -44,6 +44,7 @@ use crate::workspace::Workspace;
 use planora_i18n::tr;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::data;
+use planora_plugin_host::dev::resolve_dev_dir;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::{MAX_PACKAGE, Package, PackageError};
 use planora_plugin_host::places::{self as plugin_places, Origin, Places, Provenance};
@@ -232,6 +233,9 @@ pub struct Plugins {
     /// Statuszeile änderte sich). Die Statuszeile ist dann schon gezeichnet ([`show`] läuft nach
     /// den Feldern): ohne neues Bild bliebe der alte Balken bis zur nächsten Eingabe stehen.
     jobs_moved: bool,
+    /// Gemerkte Entwicklungsordner, die sich nicht laden ließen (Ordner, Grund): sie stehen als
+    /// Eintrag mit Grund in der Verwaltung und bleiben gemerkt („Neu laden“ versucht es wieder).
+    dev_failures: Vec<(PathBuf, String)>,
 }
 
 impl Default for Plugins {
@@ -379,7 +383,7 @@ impl Plugins {
             .count();
         let off = entries
             .iter()
-            .filter(|e| states.get(&e.id).is_some_and(|s| !s.enabled))
+            .filter(|e| states.get(&e.state_key()).is_some_and(|s| !s.enabled))
             .count();
         diag::info(&format!(
             "Plug-ins found: {} (installed: {installed}, switched off: {off})",
@@ -389,6 +393,11 @@ impl Plugins {
         load_folders(config, &plugins.document.files);
         plugins.channel = channel_of(config);
         plugins.catalog = Catalog::new(catalog_dir);
+        // Entwicklermodus: alle gemerkten Ordner laden; was nicht geht, steht als Eintrag mit
+        // Grund in der Verwaltung (kein Abbruch, der Ordner bleibt gemerkt).
+        if config.plugin_dev.enabled {
+            plugins.load_dev_dirs(&config.plugin_dev.folders);
+        }
         plugins
     }
 
@@ -447,6 +456,7 @@ impl Plugins {
             folder_ask: FolderAsk::default(),
             finished_jobs: VecDeque::new(),
             jobs_moved: false,
+            dev_failures: Vec::new(),
         };
         let services = plugins.document.services();
         plugins.host.set_services(Box::new(services));
@@ -653,6 +663,8 @@ impl Plugins {
                 }
             }
             HostEvent::Changed => {
+                self.sync_file_keys();
+                self.sync_dev_folders(config);
                 write_states(&self.host, &self.document.files, config);
                 return true;
             }
@@ -788,14 +800,16 @@ impl Plugins {
         let Some(p) = self.prompts.front().filter(|p| p.right == Right::FsFolder) else {
             return;
         };
+        // Der Ordner gehört dem Stand der laufenden Instanz (`dev/<id>` getrennt von `<id>`).
+        let key = self.host.state_key(&p.plugin);
         let files = &self.document.files;
         match (a, folder) {
-            (Answer::Deny, _) => files.clear_folder(&p.plugin),
+            (Answer::Deny, _) => files.clear_folder(&key),
             (_, None) => return,
             (_, Some(root)) => {
                 let root = std::path::absolute(&root).unwrap_or(root);
                 files.set_folder(
-                    &p.plugin,
+                    &key,
                     FolderGrant {
                         root,
                         write,
@@ -814,7 +828,7 @@ impl Plugins {
     /// bei `fs-folder` fällt auch der Ordner weg. Gespeichert wird nach dem `Changed`.
     pub fn revoke(&mut self, id: &str, right: Right) {
         if right == Right::FsFolder {
-            self.document.files.clear_folder(id);
+            self.document.files.clear_folder(&self.host.state_key(id));
         }
         self.host.revoke(id, right);
     }
@@ -822,7 +836,7 @@ impl Plugins {
     /// Der für `fs-folder` freigegebene Ordner des Plug-ins `id` (gespeichert oder „Nur
     /// diesmal“).
     pub fn folder_grant(&self, id: &str) -> Option<FolderGrant> {
-        self.document.files.folder(id)
+        self.document.files.folder(&self.host.state_key(id))
     }
 
     /// Der vorderste wartende Datei-Dialog.
@@ -851,6 +865,192 @@ impl Plugins {
         self.forget(id);
         self.banners.retain(|b| b.plugin != id);
         self.host.restart(id);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Entwicklermodus (Plug-ins Etappe 7, Task 12; wie „Skripts und Add-Ins“ in Fusion)
+    // -----------------------------------------------------------------------------------------
+
+    /// Schaltet den Entwicklermodus ein oder aus (`config.plugin_dev.enabled`). Ein lädt alle
+    /// gemerkten Ordner, aus entlädt alle Entwicklungs-Plug-ins (ein installiertes derselben
+    /// Kennung läuft wieder); die Ordner bleiben gemerkt. Gespeichert wird beim Aufrufer.
+    pub fn set_dev_mode(&mut self, on: bool, config: &mut Config) {
+        config.plugin_dev.enabled = on;
+        if on {
+            let folders = config.plugin_dev.folders.clone();
+            self.load_dev_dirs(&folders);
+        } else {
+            for id in self.dev_ids() {
+                self.forget(&id);
+                self.banners.retain(|b| b.plugin != id);
+                self.host.remove_dev(&id);
+            }
+            self.dev_failures.clear();
+        }
+        self.sync_file_keys();
+    }
+
+    /// „Aus Ordner laden…“: nimmt den Ordner `chosen` in den Entwicklermodus (aufgelöst wie
+    /// [`resolve_dev_dir`], auch aus dem Ordner der Kiste), lädt ihn und merkt den aufgelösten
+    /// Pfad in `config.plugin_dev.folders` (nur den Pfad; ein Ordner derselben Kennung, den er
+    /// ersetzt, fällt weg). Gibt die Kennung zurück; ohne Entwicklermodus oder bei einem Fehler
+    /// den Grund, und nichts wird gemerkt.
+    pub fn load_dev_folder(
+        &mut self,
+        chosen: PathBuf,
+        config: &mut Config,
+    ) -> Result<String, String> {
+        if !config.plugin_dev.enabled {
+            return Err(tr!("plugin-dev-mode-off"));
+        }
+        let dir = resolve_dev_dir(&chosen)?;
+        let before = self.host.dev_dirs();
+        let id = self.host.add_dev(dir.clone())?;
+        let after = self.host.dev_dirs();
+        config
+            .plugin_dev
+            .folders
+            .retain(|f| after.contains(f) || !before.contains(f));
+        if !config.plugin_dev.folders.contains(&dir) {
+            config.plugin_dev.folders.push(dir.clone());
+        }
+        self.dev_failures.retain(|(d, _)| *d != dir);
+        // Die vorige Instanz (installiert oder ein älterer Stand) ist fort.
+        self.forget(&id);
+        self.banners.retain(|b| b.plugin != id);
+        self.sync_file_keys();
+        Ok(id)
+    }
+
+    /// „Neu laden“ des Entwicklungs-Plug-ins `id`: wie [`Plugins::restart`] fallen Nachfragen,
+    /// Dialoge, Aufträge und ein offener langer Schritt weg (es bleibt kein Verlaufsschritt), dann
+    /// liest der Host das Manifest neu und startet neu. Wirkt nur auf Entwicklungs-Plug-ins.
+    pub fn reload_dev(&mut self, id: &str) {
+        if !self.dev_ids().iter().any(|d| d == id) {
+            return;
+        }
+        self.forget(id);
+        self.banners.retain(|b| b.plugin != id);
+        self.host.reload(id);
+        self.sync_file_keys();
+    }
+
+    /// „Neu laden“ aller Entwicklungs-Plug-ins (Taste [`crate::keymap::Action::PluginReload`]);
+    /// Ordner, die sich nicht laden ließen, werden noch einmal versucht. Ohne Entwicklermodus
+    /// ist keins geladen: dann tut es nichts.
+    pub fn reload_all_dev(&mut self) {
+        for id in self.dev_ids() {
+            self.reload_dev(&id);
+        }
+        let failed: Vec<PathBuf> = std::mem::take(&mut self.dev_failures)
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect();
+        self.load_dev_dirs(&failed);
+    }
+
+    /// „Entfernen“ eines Entwicklungs-Plug-ins: es wird nur vergessen (nichts gelöscht, sein
+    /// Stand unter `dev/<id>` bleibt); ein installiertes derselben Kennung läuft wieder.
+    pub fn remove_dev_folder(&mut self, id: &str, config: &mut Config) {
+        let dir = self.dev_dir(id);
+        self.forget(id);
+        self.banners.retain(|b| b.plugin != id);
+        self.host.remove_dev(id);
+        if let Some(dir) = dir {
+            config.plugin_dev.folders.retain(|f| *f != dir);
+        }
+        self.sync_file_keys();
+    }
+
+    /// „Entfernen“ eines gemerkten Ordners, der sich nicht laden ließ: nur vergessen.
+    pub fn forget_dev_failure(&mut self, dir: &Path, config: &mut Config) {
+        self.dev_failures.retain(|(d, _)| d != dir);
+        config.plugin_dev.folders.retain(|f| f != dir);
+    }
+
+    /// „Neu laden“ eines gemerkten Ordners, der sich nicht laden ließ: noch ein Versuch.
+    pub fn retry_dev_failure(&mut self, dir: &Path) {
+        self.load_dev_dirs(&[dir.to_path_buf()]);
+    }
+
+    /// Gemerkte Entwicklungsordner, die sich nicht laden ließen (Ordner, Grund).
+    pub fn dev_failures(&self) -> &[(PathBuf, String)] {
+        &self.dev_failures
+    }
+
+    /// Der Entwicklungsordner des Plug-ins `id` (wie gemerkt), falls es einen gibt.
+    pub fn dev_dir(&self, id: &str) -> Option<PathBuf> {
+        self.entry(id)?
+            .found
+            .iter()
+            .find(|f| f.origin == Origin::Dev)
+            .map(|f| f.dir.clone())
+    }
+
+    /// Gibt es zum Entwicklungs-Plug-in `id` dieselbe Kennung auch installiert (oder
+    /// mitgeliefert)? Dann gilt der Hinweis „Eigene Daten, Einstellungen und Rechte; …“.
+    pub fn dev_shares_id(&self, id: &str) -> bool {
+        self.entry(id).is_some_and(|e| {
+            e.found.iter().any(|f| f.origin == Origin::Dev)
+                && e.found.iter().any(|f| f.origin != Origin::Dev)
+        })
+    }
+
+    /// Die Kennungen aller Einträge mit Entwicklungsordner.
+    fn dev_ids(&self) -> Vec<String> {
+        self.host
+            .entries()
+            .iter()
+            .filter(|e| e.found.iter().any(|f| f.origin == Origin::Dev))
+            .map(|e| e.id.clone())
+            .collect()
+    }
+
+    /// Lädt die Ordner `dirs` in den Entwicklermodus; ein Fehler kommt je Ordner als Eintrag mit
+    /// Grund in [`Plugins::dev_failures`] (kein Abbruch).
+    fn load_dev_dirs(&mut self, dirs: &[PathBuf]) {
+        for dir in dirs {
+            self.dev_failures.retain(|(d, _)| d != dir);
+            match self.host.add_dev(dir.clone()) {
+                Ok(id) => {
+                    self.forget(&id);
+                    self.banners.retain(|b| b.plugin != id);
+                }
+                Err(reason) => {
+                    diag::warn(&format!(
+                        "Development plug-in could not be loaded: {reason}"
+                    ));
+                    self.dev_failures.push((dir.clone(), reason));
+                }
+            }
+        }
+        self.sync_file_keys();
+    }
+
+    /// Sagt den Diensten, welche Kennungen gerade als Entwicklungs-Plug-in laufen (ihre
+    /// Ordnerfreigabe liegt unter `dev/<id>`, Ruling 25).
+    fn sync_file_keys(&self) {
+        let keys = self
+            .host
+            .entries()
+            .iter()
+            .filter(|e| e.is_dev())
+            .map(|e| (e.id.clone(), e.state_key()))
+            .collect();
+        self.document.files.set_dev_keys(keys);
+    }
+
+    /// Hat der Host einen Entwicklungsordner ersetzt (dieselbe Kennung nach einer geänderten
+    /// Kennung im Manifest), fällt er auch aus den gemerkten Ordnern.
+    fn sync_dev_folders(&self, config: &mut Config) {
+        if !config.plugin_dev.enabled {
+            return;
+        }
+        let dirs = self.host.dev_dirs();
+        config
+            .plugin_dev
+            .folders
+            .retain(|f| dirs.contains(f) || self.dev_failures.iter().any(|(d, _)| d == f));
     }
 
     /// Schaltet ein Plug-in ein oder aus; ausgeschaltet fallen seine Nachfragen, Dialoge und
@@ -995,7 +1195,10 @@ impl Plugins {
             self.host.forget_state(&id);
             self.document.files.clear_folder(&id);
         }
-        self.forget(&id);
+        // Eine laufende Entwicklungskopie derselben Kennung bleibt, wie sie ist.
+        if !self.host.entries().iter().any(|e| e.id == id && e.is_dev()) {
+            self.forget(&id);
+        }
         self.host.rescan(&states_from_config(config));
         if !fresh {
             self.host.replaced(&id, old.as_ref());
@@ -1021,10 +1224,12 @@ impl Plugins {
         self.usage_jobs.retain(|(p, _)| p != id);
         config.plugins.remove(id);
         self.host.forget_state(id);
+        // Nur der Ordner des installierten (`<id>`); der einer Entwicklungskopie (`dev/<id>`)
+        // bleibt (Ruling 25).
+        self.document.files.clear_folder(id);
         // Läuft eine Entwicklungskopie derselben Kennung weiter, behält sie Dateigriffe,
         // Nachfragen und Hinweise.
         if !self.host.entries().iter().any(|e| e.id == id && e.is_dev()) {
-            self.document.files.clear_folder(id);
             self.forget(id);
             self.banners.retain(|b| b.plugin != id);
         }
@@ -1371,24 +1576,27 @@ impl Plugins {
     /// Zählt die Belegung des Datenordners von `id` im Hintergrund (eine laufende Zählung
     /// für `id` genügt); das Ergebnis steht danach in [`Plugins::data_usage`].
     pub fn request_usage(&mut self, id: &str) {
-        if self.usage_jobs.iter().any(|(p, _)| p == id) {
+        // Gezählt und gemerkt je Zustandsschlüssel: Dev-Kopie und installiertes getrennt.
+        let plugin = self.host.state_key(id);
+        if self.usage_jobs.iter().any(|(p, _)| *p == plugin) {
             return;
         }
         let root = self.host.places().data();
-        let plugin = self.host.state_key(id);
+        let key = plugin.clone();
         let job = Job::spawn(move |_| (None, data::usage_in(&root, &plugin)));
-        self.usage_jobs.push((id.to_string(), job));
+        self.usage_jobs.push((key, job));
     }
 
     /// „Zwischenspeicher leeren“: im Hintergrund leeren (läuft das Plug-in, über seinen
     /// Datenordner, der dann auch offene Anhänge darin verwirft), dann neu zählen. Ein Fehler
     /// steht danach in [`Plugins::note`].
     pub fn clear_cache(&mut self, id: &str) {
+        let plugin = self.host.state_key(id);
         // Eine ältere Zählung käme zu spät und mit dem alten Stand.
-        self.usage_jobs.retain(|(p, _)| p != id);
+        self.usage_jobs.retain(|(p, _)| *p != plugin);
         let root = self.host.places().data();
         let running = self.host.data_folder(id);
-        let plugin = self.host.state_key(id);
+        let key = plugin.clone();
         let job = Job::spawn(move |_| {
             let cleared = match running {
                 Some(d) => d.clear_cache(),
@@ -1396,12 +1604,13 @@ impl Plugins {
             };
             (cleared.err(), data::usage_in(&root, &plugin))
         });
-        self.usage_jobs.push((id.to_string(), job));
+        self.usage_jobs.push((key, job));
     }
 
-    /// Die zuletzt gezählte Belegung (Daten, Zwischenspeicher) des Datenordners von `id`.
+    /// Die zuletzt gezählte Belegung (Daten, Zwischenspeicher) des Datenordners von `id` (des
+    /// laufenden Stands: Dev-Kopie oder installiert).
     pub fn data_usage(&self, id: &str) -> Option<(u64, u64)> {
-        self.data_usage.get(id).copied()
+        self.data_usage.get(&self.host.state_key(id)).copied()
     }
 
     /// Läuft noch eine Zählung der Belegung?
