@@ -100,6 +100,9 @@ pub struct ZipRead<'a> {
     /// Grenzen (Einzel- und Gesamtgröße).
     max_entry: u64,
     max_total: u64,
+    /// Der Eintrag, den `open_except` von den Grenzen ausnimmt; nur ihn liest
+    /// `read_outside_budget`.
+    except: Option<String>,
 }
 
 fn u16_at(d: &[u8], at: usize) -> Option<u16> {
@@ -227,6 +230,7 @@ impl<'a> ZipRead<'a> {
             unpacked: 0,
             max_entry: limits.max_entry,
             max_total: limits.max_total,
+            except: except.map(str::to_string),
         })
     }
 
@@ -270,8 +274,20 @@ impl<'a> ZipRead<'a> {
     /// Entpackt den Eintrag `i` bis höchstens `max` Bytes, ohne ihn auf die Gesamtgrenze zu
     /// buchen und ohne die Einzelgrenze der anderen Einträge: Das Budget der übrigen Einträge
     /// bleibt unberührt, ganz gleich in welcher Reihenfolge gelesen wird. Größe und CRC32 müssen
-    /// stimmen; ein größerer oder gelogener Eintrag bricht mit `TooLarge` ab.
-    pub fn read_outside_budget(&mut self, i: usize, max: u64) -> Result<Vec<u8>, ZipReadError> {
+    /// stimmen; ein größerer oder gelogener Eintrag bricht mit `TooLarge` ab. Nur der Eintrag, den
+    /// [`ZipRead::open_except`] ausgenommen hat, lässt sich so lesen; jeder andere gibt `BadZip`.
+    pub(crate) fn read_outside_budget(
+        &mut self,
+        i: usize,
+        max: u64,
+    ) -> Result<Vec<u8>, ZipReadError> {
+        let ausgenommen = self
+            .entries
+            .get(i)
+            .is_some_and(|e| self.except.as_deref() == Some(e.name.as_str()));
+        if !ausgenommen {
+            return Err(ZipReadError::BadZip);
+        }
         self.read_inner(i, Some(max))
     }
 
@@ -448,7 +464,23 @@ pub fn write_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_name;
+    use super::{ZipRead, ZipReadError, ZipReadLimits, safe_name, write_zip};
+
+    #[test]
+    fn ausserhalb_des_budgets_nur_der_ausgenommene_eintrag() {
+        let zip = write_zip(&[("a.txt", b"aaa".as_slice()), ("b.txt", b"bb".as_slice())]);
+        let limits = ZipReadLimits {
+            max_entries: 10,
+            max_entry: 100,
+            max_total: 100,
+        };
+        let mut r = ZipRead::open_except(&zip, &limits, Some("b.txt")).unwrap();
+        assert_eq!(r.read_outside_budget(0, 100), Err(ZipReadError::BadZip));
+        assert_eq!(r.read_outside_budget(1, 100).unwrap(), b"bb");
+        let mut ohne = ZipRead::open(&zip, &limits).unwrap();
+        assert_eq!(ohne.read_outside_budget(1, 100), Err(ZipReadError::BadZip));
+        assert_eq!(ohne.read(1).unwrap(), b"bb");
+    }
 
     #[test]
     fn unsafe_names_are_rejected() {

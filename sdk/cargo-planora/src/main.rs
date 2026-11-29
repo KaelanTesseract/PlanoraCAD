@@ -2,7 +2,7 @@
 
 use cargo_planora::texte::fehler_text;
 use cargo_planora::{
-    Befehl, Fehler, SdkQuelle, Sprache, build, new_mit, pack, parse, sprache, text,
+    Befehl, Fehler, SdkQuelle, Sprache, build, check_dir, new_mit, pack, parse, sprache, text,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -11,7 +11,7 @@ fn main() -> ExitCode {
     let s = sprache();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match lauf(s, &args) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             eprintln!("error: {}", fehler_text(s, &e));
             ExitCode::FAILURE
@@ -19,7 +19,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn lauf(s: Sprache, args: &[String]) -> Result<(), Fehler> {
+fn lauf(s: Sprache, args: &[String]) -> Result<ExitCode, Fehler> {
     match parse(args)? {
         Befehl::Help { befehl } => {
             let key = match befehl.as_deref() {
@@ -88,7 +88,41 @@ fn lauf(s: Sprache, args: &[String]) -> Result<(), Fehler> {
                 )
             );
         }
-        Befehl::Check { .. } => return Err(Fehler::neu("not-yet").mit("command", "check")),
+        Befehl::Check { manifest } => {
+            // Wie `cargo_planora::check`, mit Kennung und Version für die Zusammenfassung.
+            let g = build(manifest.as_deref(), false)?;
+            let befunde = check_dir(&g.dir);
+            let fehler = befunde.iter().filter(|b| b.fehler).count();
+            for b in &befunde {
+                let key = if b.fehler {
+                    "check-error"
+                } else {
+                    "check-hint"
+                };
+                let zeile = text(s, key, &[("text", text(s, b.code, &b.args))]);
+                if b.fehler {
+                    eprintln!("{zeile}");
+                } else {
+                    println!("{zeile}");
+                }
+            }
+            println!(
+                "{}",
+                text(
+                    s,
+                    "check-done",
+                    &[
+                        ("id", g.id),
+                        ("version", g.version),
+                        ("errors", fehler.to_string()),
+                        ("hints", (befunde.len() - fehler).to_string()),
+                    ]
+                )
+            );
+            if fehler > 0 {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

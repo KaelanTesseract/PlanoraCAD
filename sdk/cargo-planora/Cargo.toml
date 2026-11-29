@@ -22,7 +22,18 @@ planora-plugin-package = { path = "../planora-plugin-package" }
 # Liest die Ausgabe von `cargo metadata` (am 2026-11-29 geprüft: MIT).
 cargo_metadata = "0.23"
 serde_json = "1"
+# Prüfung der Komponente gegen den Vertrag (`check`): Lesen der Komponente und der WIT (am
+# 2026-11-29 geprüft: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT).
+wasmparser = "0.262"
+wit-component = "0.262"
+wit-parser = "0.262"
+# Liest die Sprachdateien wie das Programm (am 2026-11-29 geprüft: Apache-2.0 OR MIT).
+fluent-syntax = "0.12"
 sys-locale.workspace = true
+
+[dev-dependencies]
+# Komponenten für die Tests aus WIT-Text, ohne Rust-Bau.
+wit-component = { version = "0.262", features = ["dummy-module"] }
 
 [lints]
 workspace = true

@@ -181,10 +181,91 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "Die Datei „{file}“ ist kein gültiger Text (UTF-8).",
         "The file “{file}” is not valid text (UTF-8).",
     ),
+    // Befunde von `check`
     (
-        "not-yet",
-        "Der Befehl „{command}“ gibt es in dieser Fassung noch nicht.",
-        "The command “{command}” is not available in this version yet.",
+        "file-missing",
+        "Im Entwicklerordner fehlt „{file}“.",
+        "The developer folder has no “{file}”.",
+    ),
+    (
+        "field-empty",
+        "plugin.toml: das Feld „{field}“ ist leer.",
+        "plugin.toml: the field “{field}” is empty.",
+    ),
+    (
+        "api-wrong",
+        "plugin.toml: api = „{have}“ lädt dieses Programm nicht; das SDK schreibt „{want}“.",
+        "plugin.toml: api = “{have}” does not load in this program; the SDK writes “{want}”.",
+    ),
+    (
+        "language-missing",
+        "Die Sprachdatei languages/{lang}.ftl fehlt (de und en sind Pflicht).",
+        "The language file languages/{lang}.ftl is missing (de and en are required).",
+    ),
+    (
+        "language-syntax",
+        "languages/{lang}.ftl ist kein gültiges Fluent: {error}",
+        "languages/{lang}.ftl is not valid Fluent: {error}",
+    ),
+    (
+        "language-keys-differ",
+        "Nur in languages/{lang}.ftl stehen die Schlüssel: {keys}. Jeder Schlüssel gehört in de und en.",
+        "Only languages/{lang}.ftl has the keys: {keys}. Every key belongs in both de and en.",
+    ),
+    (
+        "icon-not-png",
+        "Das Symbol „{file}“ ist kein PNG.",
+        "The icon “{file}” is not a PNG.",
+    ),
+    (
+        "icon-too-large",
+        "Das Symbol „{file}“ ist zu groß (höchstens 256 × 256 Pixel und 256 KiB).",
+        "The icon “{file}” is too large (at most 256 × 256 pixels and 256 KiB).",
+    ),
+    (
+        "wasm-too-large",
+        "plugin.wasm ist größer als erlaubt ({max_mib} MiB).",
+        "plugin.wasm is larger than allowed ({max_mib} MiB).",
+    ),
+    (
+        "too-many-entries",
+        "Das Paket hätte mehr als {max} Dateien.",
+        "The package would hold more than {max} files.",
+    ),
+    (
+        "license-not-gpl-compatible",
+        "Die Lizenz „{license}“ ist nicht als GPL-3.0-verträglich bekannt. PlanoraCAD steht unter GPL-3.0; prüfe, ob du das Plug-in so weitergeben darfst.",
+        "The license “{license}” is not known to be compatible with GPL-3.0. PlanoraCAD is GPL-3.0; check that you may distribute the plug-in this way.",
+    ),
+    (
+        "not-a-component",
+        "plugin.wasm ist keine WebAssembly-Komponente (Ziel wasm32-wasip2 nötig).",
+        "plugin.wasm is not a WebAssembly component (target wasm32-wasip2 needed).",
+    ),
+    (
+        "component-unreadable",
+        "Die Komponente plugin.wasm lässt sich nicht lesen: {error}",
+        "The component plugin.wasm cannot be read: {error}",
+    ),
+    (
+        "component-wrong-contract",
+        "Die Komponente nutzt den Vertrag planora:plugin@{have}; dieses SDK hat einen anderen. Baue mit der passenden Version von planora-plugin neu.",
+        "The component uses the contract planora:plugin@{have}; this SDK has a different one. Rebuild with the matching version of planora-plugin.",
+    ),
+    (
+        "component-unknown-import",
+        "Die Komponente importiert „{name}“; das bietet PlanoraCAD nicht an.",
+        "The component imports “{name}”, which PlanoraCAD does not offer.",
+    ),
+    (
+        "component-signature",
+        "Die Funktion „{func}“ hat in der Komponente eine andere Signatur als im Vertrag.",
+        "The function “{func}” has a different signature in the component than in the contract.",
+    ),
+    (
+        "component-missing-export",
+        "Die Komponente exportiert „{func}“ nicht; der Vertrag verlangt es.",
+        "The component does not export “{func}”, which the contract requires.",
     ),
     // Fehler des Manifests (plugin.toml)
     (
@@ -248,6 +329,13 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "{id} {version} gebaut: {path} (plugin.wasm: {bytes} Bytes)",
         "{id} {version} built: {path} (plugin.wasm: {bytes} bytes)",
     ),
+    ("check-error", "Fehler: {text}", "error: {text}"),
+    ("check-hint", "Hinweis: {text}", "note: {text}"),
+    (
+        "check-done",
+        "{id} {version} geprüft: {errors} Fehler, {hints} Hinweise.",
+        "{id} {version} checked: {errors} errors, {hints} notes.",
+    ),
     // Hilfe
     (
         "pack-done",
@@ -258,11 +346,11 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "help",
         "cargo planora – Plug-ins für PlanoraCAD anlegen und bauen\n\n\
 Aufruf:\n  cargo planora <befehl> [optionen]\n\n\
-Befehle:\n  new <name>   legt ein neues Plug-in an (Ordner <name>)\n  build        baut das Plug-in nach <target>/planora/<id>/\n  pack         baut im Release und packt <id>-<version>.pcplugin\n  check        prüft das Plug-in (in Arbeit)\n\n\
+Befehle:\n  new <name>   legt ein neues Plug-in an (Ordner <name>)\n  build        baut das Plug-in nach <target>/planora/<id>/\n  pack         baut im Release und packt <id>-<version>.pcplugin\n  check        prüft das Plug-in wie PlanoraCAD beim Laden\n\n\
 `cargo planora <befehl> --help` erklärt einen Befehl. Die Sprache folgt dem System; `PLANORA_LANG=de` oder `en` überschreibt sie.",
         "cargo planora – create and build plug-ins for PlanoraCAD\n\n\
 Usage:\n  cargo planora <command> [options]\n\n\
-Commands:\n  new <name>   create a new plug-in (folder <name>)\n  build        build the plug-in into <target>/planora/<id>/\n  pack         build in release mode and pack <id>-<version>.pcplugin\n  check        check the plug-in (in progress)\n\n\
+Commands:\n  new <name>   create a new plug-in (folder <name>)\n  build        build the plug-in into <target>/planora/<id>/\n  pack         build in release mode and pack <id>-<version>.pcplugin\n  check        check the plug-in the way PlanoraCAD does when loading it\n\n\
 `cargo planora <command> --help` explains one command. The language follows the system; `PLANORA_LANG=de` or `en` overrides it.",
     ),
     (
@@ -279,19 +367,19 @@ Without either, Cargo.toml names the crates.io version of planora-plugin; it exi
     (
         "help-build",
         "cargo planora build [--release] [--manifest-path <Cargo.toml>]\n\n\
-Baut das Plug-in für wasm32-wasip2 und legt plugin.toml, plugin.wasm, languages/*.ftl und icons/*.png nach <target>/planora/<id>/. Der Ordner wird vorher geleert. In PlanoraCAD lädt „Aus Ordner laden…“ genau diesen Ordner.",
+Baut das Plug-in für wasm32-wasip2 und legt plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png und licenses.toml (Lizenzen und Texte aller Rust-Bibliotheken des Plug-ins) nach <target>/planora/<id>/. Der Ordner wird vorher geleert. In PlanoraCAD lädt „Aus Ordner laden…“ genau diesen Ordner.",
         "cargo planora build [--release] [--manifest-path <Cargo.toml>]\n\n\
-Builds the plug-in for wasm32-wasip2 and writes plugin.toml, plugin.wasm, languages/*.ftl and icons/*.png to <target>/planora/<id>/. The folder is emptied first. In PlanoraCAD, “Load from folder…” takes exactly this folder.",
+Builds the plug-in for wasm32-wasip2 and writes plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png and licenses.toml (licenses and texts of all Rust libraries of the plug-in) to <target>/planora/<id>/. The folder is emptied first. In PlanoraCAD, “Load from folder…” takes exactly this folder.",
     ),
     (
         "help-pack",
-        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <ordner>]\n\nBaut das Plug-in im Release und packt es zu <id>-<version>.pcplugin (Vorgabe: <target>/planora/, mit --out in den angegebenen Ordner). Ins Paket kommen plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png und licenses.toml mit den Lizenzen und Texten aller Rust-Bibliotheken des Plug-ins. Bei einem Fehler wird keine Datei geschrieben.",
-        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <folder>]\n\nBuilds the plug-in in release mode and packs it as <id>-<version>.pcplugin (default: <target>/planora/, with --out into the given folder). The package holds plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png and licenses.toml with the licenses and texts of all Rust libraries of the plug-in. On an error no file is written.",
+        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <ordner>]\n\nBaut das Plug-in im Release und packt es zu <id>-<version>.pcplugin (Vorgabe: <target>/planora/, mit --out in den angegebenen Ordner). Ins Paket kommen plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png und licenses.toml mit den Lizenzen und Texten aller Rust-Bibliotheken des Plug-ins. Vorher prüft es wie `cargo planora check`; bei einem Fehler wird keine Datei geschrieben.",
+        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <folder>]\n\nBuilds the plug-in in release mode and packs it as <id>-<version>.pcplugin (default: <target>/planora/, with --out into the given folder). The package holds plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png and licenses.toml with the licenses and texts of all Rust libraries of the plug-in. It checks first like `cargo planora check`; on an error no file is written.",
     ),
     (
         "help-check",
-        "cargo planora check [--manifest-path <Cargo.toml>]\n\nPrüft das Plug-in wie PlanoraCAD beim Laden (kommt mit der nächsten Fassung).",
-        "cargo planora check [--manifest-path <Cargo.toml>]\n\nChecks the plug-in the way PlanoraCAD does when loading it (comes with the next version).",
+        "cargo planora check [--manifest-path <Cargo.toml>]\n\nBaut das Plug-in (Debug) und prüft den Ordner <target>/planora/<id>/ wie PlanoraCAD beim Laden: plugin.toml und Pflichtfelder, api-Version, Sprachdateien (de und en mit denselben Schlüsseln), Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), Paketgrenzen, die Lizenz (Hinweis, wenn sie nicht als GPL-verträglich bekannt ist) und die Komponente gegen den Vertrag (Version, Importe, Signaturen, Exporte). Rückgabewert 1, wenn ein Fehler dabei ist; Hinweise allein ergeben 0.",
+        "cargo planora check [--manifest-path <Cargo.toml>]\n\nBuilds the plug-in (debug) and checks the folder <target>/planora/<id>/ the way PlanoraCAD does when loading it: plugin.toml and required fields, api version, language files (de and en with the same keys), icons (PNG, at most 256 × 256 pixels and 256 KiB), package limits, the license (a note if it is not known to be GPL-compatible) and the component against the contract (version, imports, signatures, exports). Exit code 1 if there is an error; notes alone give 0.",
     ),
 ];
 

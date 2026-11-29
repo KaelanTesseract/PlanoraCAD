@@ -1,6 +1,7 @@
 //! `cargo planora pack`: baut im Release und packt `<id>-<version>.pcplugin`.
 
 use crate::build::build;
+use crate::check::check_dir;
 use crate::fehler::Fehler;
 use planora_plugin_package::license_list::LICENSES_NAME;
 use planora_plugin_package::{PluginFiles, write_package};
@@ -31,8 +32,15 @@ fn dateien(dir: &Path, endung: &str) -> Result<BTreeMap<String, Vec<u8>>, Fehler
 /// `licenses.toml` ins Paket. Bei einem Fehler wird keine Paketdatei geschrieben. Gibt den Pfad
 /// der Datei zurück.
 pub fn pack(manifest: Option<&Path>, out: Option<&Path>) -> Result<PathBuf, Fehler> {
-    // Das Manifest prüft `build` schon (Task 9 ergänzt hier die volle Prüfung `check`).
     let g = build(manifest, true)?;
+    // Erst die volle Prüfung wie `cargo planora check`: bei einem Fehler entsteht kein Paket.
+    let befunde = check_dir(&g.dir);
+    if let Some(b) = befunde.iter().find(|b| b.fehler) {
+        return Err(Fehler {
+            code: b.code,
+            args: b.args.clone(),
+        });
+    }
     let manifest_text = lesen(&g.dir.join("plugin.toml"))?;
     let wasm_pfad = g.dir.join("plugin.wasm");
     let wasm = std::fs::read(&wasm_pfad).map_err(|e| Fehler::io(&wasm_pfad, &e))?;
@@ -67,7 +75,11 @@ pub fn pack(manifest: Option<&Path>, out: Option<&Path>) -> Result<PathBuf, Fehl
     let ziel = ordner.join(format!("{}-{}.pcplugin", g.id, g.version));
     // Erst daneben schreiben, dann umbenennen: ein Abbruch lässt keine halbe Datei stehen.
     let halb = ordner.join(format!("{}-{}.pcplugin.tmp", g.id, g.version));
-    std::fs::write(&halb, &bytes).map_err(|e| Fehler::io(&halb, &e))?;
+    if let Err(e) = std::fs::write(&halb, &bytes) {
+        // Ein halb geschriebener Rest (Platte voll …) bleibt nicht liegen.
+        let _ = std::fs::remove_file(&halb);
+        return Err(Fehler::io(&halb, &e));
+    }
     if let Err(e) = std::fs::rename(&halb, &ziel) {
         let _ = std::fs::remove_file(&halb);
         return Err(Fehler::io(&ziel, &e));

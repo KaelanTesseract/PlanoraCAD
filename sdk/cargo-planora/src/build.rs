@@ -237,6 +237,8 @@ pub fn build_mit(
         return Err(Fehler::neu("target-missing"));
     }
     let wasm = cargo_build(&manifest, release, ziel)?;
+    // Die Lizenzliste vor dem Leeren: scheitert `cargo metadata`, bleibt der alte Ordner ganz.
+    let liste = crate::lizenzen::lizenzliste(&manifest)?;
 
     let dir = target.join("planora").join(&m.id);
     if dir.exists() {
@@ -249,7 +251,6 @@ pub fn build_mit(
     let wasm_bytes = std::fs::copy(&wasm, &ziel_wasm).map_err(|e| Fehler::io(&wasm, &e))?;
     kopieren(&crate_dir.join("languages"), &dir.join("languages"), "ftl")?;
     kopieren(&crate_dir.join("icons"), &dir.join("icons"), "png")?;
-    let liste = crate::lizenzen::lizenzliste(&manifest)?;
     let lizenzen = dir.join(LICENSES_NAME);
     std::fs::write(&lizenzen, liste.to_toml()).map_err(|e| Fehler::io(&lizenzen, &e))?;
     Ok(Gebaut {

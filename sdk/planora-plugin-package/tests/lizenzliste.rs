@@ -45,7 +45,26 @@ fn paket_mit(licenses: Option<&[u8]>) -> Vec<u8> {
 fn lizenzliste_hin_und_zurueck() {
     let l = liste();
     assert_eq!(LicenseList::parse(&l.to_toml()).unwrap(), l);
-    assert_eq!(l.to_toml(), l.to_toml());
+    // Der genaue Text: eine Tabelle `[[library]]` je Bibliothek, mehrzeilige Texte als `"""`.
+    assert_eq!(
+        l.to_toml(),
+        r#"[[library]]
+name = "a"
+version = "1.0.0"
+license = "MIT"
+text = """
+MIT License
+
+Copyright "x"
+"""
+
+[[library]]
+name = "b"
+version = "0.2.1"
+license = "Apache-2.0 OR MIT"
+text = ""
+"#
+    );
     assert!(l.to_toml().contains("[[library]]"));
 }
 

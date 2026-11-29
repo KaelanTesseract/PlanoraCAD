@@ -128,6 +128,10 @@ fn jede_kennung_hat_de_und_en() {
         "help-check",
         "new-done",
         "build-done",
+        "pack-done",
+        "check-error",
+        "check-hint",
+        "check-done",
     ] {
         assert_ne!(text(Sprache::De, h, &[]), text(Sprache::En, h, &[]), "{h}");
     }
@@ -143,9 +147,11 @@ fn alle_benutzten_kennungen_sind_aufgelistet() {
             continue;
         }
         let t = std::fs::read_to_string(&p).unwrap();
-        for stueck in t.split("Fehler::neu(\"").skip(1) {
-            let code = stueck.split('"').next().unwrap();
-            assert!(KENNUNGEN.contains(&code), "{code} in {}", p.display());
+        for anfang in ["Fehler::neu(\"", "Befund::fehler(\"", "Befund::hinweis(\""] {
+            for stueck in t.split(anfang).skip(1) {
+                let code = stueck.split('"').next().unwrap();
+                assert!(KENNUNGEN.contains(&code), "{code} in {}", p.display());
+            }
         }
     }
 }
@@ -154,5 +160,14 @@ fn alle_benutzten_kennungen_sind_aufgelistet() {
 fn hilfe_von_new_nennt_sdk_git_bis_zum_release() {
     for sp in [Sprache::De, Sprache::En] {
         assert!(text(sp, "help-new", &[]).contains("--sdk-git"));
+    }
+}
+
+#[test]
+fn hilfe_von_build_nennt_die_lizenzliste() {
+    for sp in [Sprache::De, Sprache::En] {
+        assert!(text(sp, "help-build", &[]).contains("licenses.toml"));
+        assert!(!text(sp, "help-check", &[]).contains("nächsten Fassung"));
+        assert!(!text(sp, "help-check", &[]).contains("next version"));
     }
 }

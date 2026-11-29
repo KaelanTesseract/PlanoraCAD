@@ -5,6 +5,7 @@
 use crate::build::{ZIEL, gleich};
 use crate::fehler::Fehler;
 use cargo_metadata::{DependencyKind, Metadata, MetadataCommand, Package, PackageId};
+use planora_plugin_package::license_list::MAX_LICENSES;
 use planora_plugin_package::{Library, LicenseList};
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
@@ -13,6 +14,13 @@ use std::path::{Path, PathBuf};
 /// Höchstgröße einer einzelnen Lizenzdatei; mehr wird nicht gelesen (die Liste hat insgesamt
 /// nur 4 MiB).
 const MAX_DATEI: u64 = 512 << 10;
+
+/// Steht am Ende eines Lizenztexts, den [`kuerzen`] gekürzt hat. Die Liste ist Datenbestand des
+/// Pakets (ohne Sprache), darum zweisprachig.
+pub const HINWEIS_GEKUERZT: &str = "
+
+[… Text gekürzt: die Lizenzliste darf höchstens 4 MiB groß sein. / Text shortened: the license list may be at most 4 MiB.]
+";
 
 /// Anfänge der Dateinamen, die als Lizenztext gelten (ohne Rücksicht auf Groß- und Kleinschreibung).
 const TEXTDATEIEN: &[&str] = &["LICENSE", "LICENCE", "COPYING", "NOTICE"];
@@ -78,7 +86,64 @@ pub fn collect(meta: &Metadata, plugin: &PackageId) -> LicenseList {
         })
         .collect();
     libraries.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
-    LicenseList { libraries }
+    let mut liste = LicenseList { libraries };
+    kuerzen(&mut liste, MAX_LICENSES as usize);
+    liste
+}
+
+/// Kürzt die längsten Lizenztexte, bis `to_toml()` höchstens `max` Bytes hat: Alle Texte über
+/// einer gemeinsamen Länge werden auf sie gekürzt und enden mit [`HINWEIS_GEKUERZT`]; kürzere
+/// bleiben ganz. So scheitert `pack` nicht an einer zu großen Liste. Gibt zurück, ob gekürzt
+/// wurde. Passt die Liste schon ohne Texte nicht (unzählige Bibliotheken), bleibt sie, wie sie
+/// ist; dann meldet das Packen `licenses-too-large`.
+pub fn kuerzen(liste: &mut LicenseList, max: usize) -> bool {
+    let laenge = liste.to_toml().len();
+    if laenge <= max {
+        return false;
+    }
+    let urtexte: Vec<String> = liste.libraries.iter().map(|l| l.text.clone()).collect();
+    let summe: usize = urtexte.iter().map(String::len).sum();
+    // Erlaubte Summe der Texte; TOML maskiert Zeichen, darum wird nachgemessen und nachgeregelt.
+    let mut erlaubt = summe.saturating_sub(laenge - max);
+    for _ in 0..32 {
+        let deckel = deckel(&urtexte, erlaubt);
+        for (lib, ur) in liste.libraries.iter_mut().zip(&urtexte) {
+            lib.text = if ur.len() > deckel {
+                let mut ende = deckel.saturating_sub(HINWEIS_GEKUERZT.len());
+                while !ur.is_char_boundary(ende) {
+                    ende -= 1;
+                }
+                format!("{}{HINWEIS_GEKUERZT}", ur[..ende].trim_end())
+            } else {
+                ur.clone()
+            };
+        }
+        let jetzt = liste.to_toml().len();
+        if jetzt <= max {
+            return true;
+        }
+        if erlaubt == 0 {
+            break;
+        }
+        erlaubt = erlaubt.saturating_sub(jetzt - max + 1024);
+    }
+    true
+}
+
+/// Die größte Länge `d`, bei der die Texte, jeder auf höchstens `d` gekürzt, zusammen nicht mehr
+/// als `erlaubt` Bytes haben.
+fn deckel(texte: &[String], erlaubt: usize) -> usize {
+    let mut laengen: Vec<usize> = texte.iter().map(String::len).collect();
+    laengen.sort_unstable();
+    let mut rest = erlaubt;
+    for (k, &l) in laengen.iter().enumerate() {
+        let uebrig = laengen.len() - k;
+        if l * uebrig > rest {
+            return rest / uebrig;
+        }
+        rest -= l;
+    }
+    usize::MAX
 }
 
 /// Die Textdateien einer Bibliothek, gelesen und verbunden.

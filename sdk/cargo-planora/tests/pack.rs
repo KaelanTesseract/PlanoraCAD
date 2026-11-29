@@ -61,3 +61,17 @@ fn pack_ist_bytegleich() {
     assert_eq!(c.file_name().unwrap(), "local.x-0.1.0.pcplugin");
     assert_eq!(c.parent().unwrap().file_name().unwrap(), "planora");
 }
+
+/// `pack` prüft wie `check`: ein Fehler (hier fehlt `en.ftl`) bricht ab, es entsteht keine Datei.
+#[test]
+#[ignore = "baut mit Cargo (Cache nötig) und braucht das Ziel wasm32-wasip2"]
+fn pack_bricht_bei_pruefungsfehler_ab() {
+    let t = Temp::neu();
+    let dir = cargo_planora::new("ohneen", t.path(), Some(&sdk_pfad())).unwrap();
+    std::fs::remove_file(dir.join("languages/en.ftl")).unwrap();
+    let out = t.path().join("aus");
+    let e = pack(Some(&dir.join("Cargo.toml")), Some(&out)).unwrap_err();
+    assert_eq!(e.code, "language-missing");
+    assert_eq!(e.args, [("lang", "en".to_string())]);
+    assert!(!out.exists());
+}

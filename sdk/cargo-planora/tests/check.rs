@@ -1,0 +1,337 @@
+//! `cargo planora check`: Komponenten entstehen aus WIT-Text ohne Rust-Bau
+//! (`wit_component::dummy_module` + `ComponentEncoder`), Ordner im Temp-Ordner.
+
+use cargo_planora::check::{gpl_vertraeglich, symbol_pruefen};
+use cargo_planora::{Befund, check_component, check_dir};
+use planora_plugin::WIT;
+use std::path::Path;
+use wit_component::{ComponentEncoder, StringEncoding};
+use wit_parser::{LiftLowerAbi, ManglingAndAbi, Resolve};
+
+mod common;
+use common::Temp;
+
+/// Eine Komponente, die die Welt `plugin` aus `wit` erfüllt (Funktionen ohne Inhalt).
+fn dummy(wit: &str) -> Vec<u8> {
+    let mut r = Resolve::default();
+    let pkg = r.push_str("plugin.wit", wit).unwrap();
+    let welt = r.select_world(&[pkg], Some("plugin")).unwrap();
+    let mut modul =
+        wit_component::dummy_module(&r, welt, ManglingAndAbi::Legacy(LiftLowerAbi::Sync));
+    wit_component::embed_component_metadata(&mut modul, &r, welt, StringEncoding::UTF8, false)
+        .unwrap();
+    ComponentEncoder::default()
+        .module(&modul)
+        .unwrap()
+        .validate(true)
+        .encode()
+        .unwrap()
+}
+
+/// Die WIT des SDK mit einer Ersetzung (die es geben muss).
+fn wit_mit(alt: &str, neu: &str) -> String {
+    assert!(WIT.contains(alt), "{alt}");
+    WIT.replacen(alt, neu, 1)
+}
+
+fn codes(b: &[Befund]) -> Vec<&'static str> {
+    b.iter().map(|b| b.code).collect()
+}
+
+fn wert<'a>(b: &'a Befund, name: &str) -> &'a str {
+    b.args
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, w)| w.as_str())
+        .unwrap_or_else(|| panic!("{name} fehlt in {b:?}"))
+}
+
+fn finde<'a>(b: &'a [Befund], code: &str) -> &'a Befund {
+    b.iter()
+        .find(|b| b.code == code)
+        .unwrap_or_else(|| panic!("{code} fehlt in {b:?}"))
+}
+
+/// Ein PNG-Kopf mit Breite und Höhe (Signatur, IHDR; der Rest zählt für die Prüfung nicht).
+fn png(breite: u32, hoehe: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend(breite.to_be_bytes());
+    b.extend(hoehe.to_be_bytes());
+    b.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    b
+}
+
+const MANIFEST: &str = "id = \"local.pruef\"\nname = \"Prüf\"\nversion = \"0.1.0\"\napi = \"0.6\"\n\
+author = \"A\"\nlicense = \"MIT\"\ndescription = \"D\"\n";
+
+/// Ein vollständiger, gültiger Entwicklerordner.
+fn ordner(t: &Temp) -> &Path {
+    let d = t.path();
+    std::fs::write(d.join("plugin.toml"), MANIFEST).unwrap();
+    std::fs::write(d.join("plugin.wasm"), dummy(WIT)).unwrap();
+    std::fs::create_dir_all(d.join("languages")).unwrap();
+    std::fs::write(d.join("languages/de.ftl"), "a = A\nb = B\n").unwrap();
+    std::fs::write(d.join("languages/en.ftl"), "a = A\nb = B\n").unwrap();
+    std::fs::create_dir_all(d.join("icons")).unwrap();
+    std::fs::write(d.join("icons/plugin.png"), png(32, 32)).unwrap();
+    d
+}
+
+#[test]
+fn passende_komponente_ohne_befund() {
+    let b = check_component(&dummy(WIT));
+    assert!(b.iter().all(|b| !b.fehler), "{b:?}");
+    assert!(b.is_empty(), "{b:?}");
+}
+
+#[test]
+fn falscher_vertrag() {
+    let wit = wit_mit(
+        "package planora:plugin@0.6.0;",
+        "package planora:plugin@0.5.0;",
+    );
+    let b = check_component(&dummy(&wit));
+    let f = finde(&b, "component-wrong-contract");
+    assert!(f.fehler);
+    assert_eq!(wert(f, "have"), "0.5.0");
+    // Einmal je Version, nicht je Schnittstelle.
+    assert_eq!(codes(&b), ["component-wrong-contract"]);
+}
+
+#[test]
+fn fehlender_export() {
+    let wit = wit_mit(
+        "export tooltip: func(workspace: string, id: u64) -> option<string>;",
+        "",
+    );
+    let b = check_component(&dummy(&wit));
+    let f = finde(&b, "component-missing-export");
+    assert!(f.fehler);
+    assert_eq!(wert(f, "func"), "tooltip");
+    assert_eq!(codes(&b), ["component-missing-export"]);
+}
+
+#[test]
+fn andere_signatur() {
+    let wit = wit_mit(
+        "message: func(level: level, text: string);",
+        "message: func(level: level, text: string, extra: u32);",
+    );
+    let b = check_component(&dummy(&wit));
+    let f = finde(&b, "component-signature");
+    assert!(f.fehler);
+    assert_eq!(wert(f, "func"), "ui.message");
+    assert_eq!(codes(&b), ["component-signature"]);
+}
+
+#[test]
+fn andere_signatur_eines_exports() {
+    let wit = wit_mit(
+        "export tooltip: func(workspace: string, id: u64) -> option<string>;",
+        "export tooltip: func(workspace: string, id: u32) -> option<string>;",
+    );
+    let b = check_component(&dummy(&wit));
+    assert_eq!(codes(&b), ["component-signature"]);
+    assert_eq!(wert(&b[0], "func"), "tooltip");
+}
+
+#[test]
+fn fremder_import() {
+    let wit = wit_mit(
+        "world plugin {",
+        "interface extra { f: func(); }\nworld plugin {\n  import extra;",
+    );
+    let b = check_component(&dummy(&wit));
+    let f = finde(&b, "component-unknown-import");
+    assert_eq!(wert(f, "name"), "planora:plugin/extra@0.6.0");
+}
+
+#[test]
+fn keine_komponente() {
+    // Ein leeres Kern-Modul.
+    let b = check_component(b"\0asm\x01\0\0\0");
+    assert_eq!(codes(&b), ["not-a-component"]);
+    assert!(b[0].fehler);
+    let b = check_component(b"kein wasm");
+    assert_eq!(codes(&b), ["not-a-component"]);
+}
+
+#[test]
+fn gueltiger_ordner_ohne_befund() {
+    let t = Temp::neu();
+    let b = check_dir(ordner(&t));
+    assert!(b.is_empty(), "{b:?}");
+}
+
+#[test]
+fn sprachen_mit_verschiedenen_schluesseln() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::write(d.join("languages/de.ftl"), "a = A\nb = B\n").unwrap();
+    std::fs::write(d.join("languages/en.ftl"), "a = A\n").unwrap();
+    let b = check_dir(d);
+    assert_eq!(codes(&b), ["language-keys-differ"]);
+    assert!(b[0].fehler);
+    assert_eq!(wert(&b[0], "keys"), "b");
+    assert_eq!(wert(&b[0], "lang"), "de");
+}
+
+#[test]
+fn sprache_fehlt_und_syntaxfehler() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::remove_file(d.join("languages/en.ftl")).unwrap();
+    std::fs::write(d.join("languages/de.ftl"), "a = A\n= kaputt\n").unwrap();
+    let b = check_dir(d);
+    assert_eq!(codes(&b), ["language-syntax", "language-missing"]);
+    assert_eq!(wert(&b[0], "lang"), "de");
+    assert_eq!(wert(&b[1], "lang"), "en");
+}
+
+#[test]
+fn lizenz_nur_hinweis() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    let toml = MANIFEST.replace("license = \"MIT\"", "license = \"Proprietary\"");
+    std::fs::write(d.join("plugin.toml"), toml).unwrap();
+    let b = check_dir(d);
+    assert_eq!(codes(&b), ["license-not-gpl-compatible"]);
+    assert!(!b[0].fehler);
+    assert_eq!(wert(&b[0], "license"), "Proprietary");
+}
+
+#[test]
+fn spdx_ausdruecke() {
+    for ja in [
+        "MIT",
+        "MIT OR Apache-2.0",
+        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+        "(MIT OR Apache-2.0) AND Unicode-3.0",
+        "GPL-3.0-only",
+        "mpl-2.0",
+    ] {
+        assert!(gpl_vertraeglich(ja), "{ja}");
+    }
+    for nein in [
+        "Proprietary",
+        "GPL-2.0-only",
+        "MIT AND Proprietary",
+        "MIT OR",
+        "(MIT",
+        "MIT Apache-2.0",
+        "",
+    ] {
+        assert!(!gpl_vertraeglich(nein), "{nein}");
+    }
+}
+
+#[test]
+fn leere_felder_und_falsche_api() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    let toml = MANIFEST
+        .replace("author = \"A\"\n", "")
+        .replace("description = \"D\"", "description = \" \"")
+        .replace("api = \"0.6\"", "api = \"0.5\"");
+    std::fs::write(d.join("plugin.toml"), toml).unwrap();
+    let b = check_dir(d);
+    assert_eq!(codes(&b), ["field-empty", "field-empty", "api-wrong"]);
+    assert_eq!((wert(&b[0], "field"), b[0].fehler), ("author", false));
+    assert_eq!((wert(&b[1], "field"), b[1].fehler), ("description", false));
+    assert!(b[2].fehler);
+    assert_eq!(wert(&b[2], "have"), "0.5");
+    assert_eq!(wert(&b[2], "want"), planora_plugin::API_VERSION);
+}
+
+#[test]
+fn kaputtes_manifest_meldet_seine_kennung() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::write(d.join("plugin.toml"), "id = \"Falsch\"\n").unwrap();
+    let b = check_dir(d);
+    assert!(b[0].code.starts_with("manifest-"), "{b:?}");
+    assert!(b[0].fehler);
+}
+
+#[test]
+fn fehlende_dateien() {
+    let t = Temp::neu();
+    let b = check_dir(t.path());
+    assert_eq!(
+        codes(&b),
+        [
+            "file-missing",
+            "file-missing",
+            "language-missing",
+            "language-missing"
+        ]
+    );
+    assert_eq!(wert(&b[0], "file"), "plugin.toml");
+    assert_eq!(wert(&b[1], "file"), "plugin.wasm");
+}
+
+#[test]
+fn symbol_zu_gross() {
+    let b = symbol_pruefen("gross.png", &png(512, 512)).unwrap();
+    assert_eq!(b.code, "icon-too-large");
+    assert_eq!(wert(&b, "file"), "icons/gross.png");
+    assert!(b.fehler);
+    assert!(symbol_pruefen("ok.png", &png(256, 256)).is_none());
+    let mut schwer = png(16, 16);
+    schwer.resize((256 << 10) + 1, 0);
+    assert_eq!(
+        symbol_pruefen("s.png", &schwer).unwrap().code,
+        "icon-too-large"
+    );
+    // Im Ordner genauso.
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::write(d.join("icons/plugin.png"), png(512, 512)).unwrap();
+    assert_eq!(codes(&check_dir(d)), ["icon-too-large"]);
+}
+
+#[test]
+fn symbol_kein_png() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::write(d.join("icons/plugin.png"), b"GIF89a....................").unwrap();
+    let b = check_dir(d);
+    assert_eq!(codes(&b), ["icon-not-png"]);
+    assert_eq!(wert(&b[0], "file"), "icons/plugin.png");
+}
+
+#[test]
+fn paketgrenzen() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    for i in 0..1000 {
+        std::fs::write(d.join(format!("icons/s{i}.png")), png(1, 1)).unwrap();
+    }
+    assert_eq!(codes(&check_dir(d)), ["too-many-entries"]);
+    let t = Temp::neu();
+    let d = ordner(&t);
+    let gross = vec![0u8; (32 << 20) + 1];
+    std::fs::write(d.join("plugin.wasm"), &gross).unwrap();
+    let b = check_dir(d);
+    assert_eq!(codes(&b), ["wasm-too-large", "not-a-component"]);
+    assert_eq!(wert(&b[0], "max_mib"), "32");
+}
+
+#[test]
+fn kaputte_lizenzliste_ist_ein_fehler() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::write(d.join("licenses.toml"), "kein toml").unwrap();
+    assert_eq!(codes(&check_dir(d)), ["licenses-bad"]);
+}
+
+/// Das Gerüst von `cargo planora new`, echt gebaut (WASI-Importe von std, alle Exporte des SDK),
+/// besteht die Prüfung ohne Fehler; die Vorlage nennt keinen Autor (nur ein Hinweis).
+#[test]
+#[ignore = "baut mit Cargo (Cache nötig) und braucht das Ziel wasm32-wasip2"]
+fn geruest_besteht_die_pruefung() {
+    let t = Temp::neu();
+    let dir = cargo_planora::new("pruef", t.path(), Some(&common::sdk_pfad())).unwrap();
+    let b = cargo_planora::check(Some(&dir.join("Cargo.toml"))).unwrap();
+    assert_eq!(b, [Befund::hinweis("field-empty").mit("field", "author")]);
+}

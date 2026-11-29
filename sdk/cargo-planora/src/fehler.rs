@@ -56,7 +56,8 @@ impl std::fmt::Display for Fehler {
 
 impl std::error::Error for Fehler {}
 
-/// Alle Kennungen, die `cargo planora` melden kann (eigene und die des Manifests). Jede hat in
+/// Alle Kennungen, die `cargo planora` melden kann (eigene, die Befunde von `check` und die des
+/// Manifests). Jede hat in
 /// der Tabelle einen deutschen und einen englischen Text.
 pub const KENNUNGEN: &[&str] = &[
     "unknown-command",
@@ -85,7 +86,24 @@ pub const KENNUNGEN: &[&str] = &[
     "cargo-failed",
     "cargo-build-failed",
     "metadata-failed",
-    "not-yet",
+    // Befunde von `check`
+    "file-missing",
+    "field-empty",
+    "api-wrong",
+    "language-missing",
+    "language-syntax",
+    "language-keys-differ",
+    "icon-not-png",
+    "icon-too-large",
+    "wasm-too-large",
+    "too-many-entries",
+    "license-not-gpl-compatible",
+    "not-a-component",
+    "component-unreadable",
+    "component-wrong-contract",
+    "component-unknown-import",
+    "component-signature",
+    "component-missing-export",
     "manifest-toml",
     "manifest-bad-id",
     "manifest-bad-version",
