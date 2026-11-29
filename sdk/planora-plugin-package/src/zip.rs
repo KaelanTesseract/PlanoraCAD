@@ -264,6 +264,18 @@ impl<'a> ZipRead<'a> {
     /// Entpackt den Eintrag `i`: höchstens bis zur angegebenen Größe und innerhalb der
     /// Gesamtgrenze; Größe und CRC32 müssen stimmen.
     pub fn read(&mut self, i: usize) -> Result<Vec<u8>, ZipReadError> {
+        self.read_inner(i, None)
+    }
+
+    /// Entpackt den Eintrag `i` bis höchstens `max` Bytes, ohne ihn auf die Gesamtgrenze zu
+    /// buchen und ohne die Einzelgrenze der anderen Einträge: Das Budget der übrigen Einträge
+    /// bleibt unberührt, ganz gleich in welcher Reihenfolge gelesen wird. Größe und CRC32 müssen
+    /// stimmen; ein größerer oder gelogener Eintrag bricht mit `TooLarge` ab.
+    pub fn read_outside_budget(&mut self, i: usize, max: u64) -> Result<Vec<u8>, ZipReadError> {
+        self.read_inner(i, Some(max))
+    }
+
+    fn read_inner(&mut self, i: usize, outside: Option<u64>) -> Result<Vec<u8>, ZipReadError> {
         let bad = || ZipReadError::BadZip;
         let e = self.entries.get(i).ok_or_else(bad)?.clone();
         if e.flags & 1 != 0 {
@@ -281,10 +293,16 @@ impl<'a> ZipRead<'a> {
             .ok_or_else(bad)?;
         let packed = self.data.get(start..end).ok_or_else(bad)?;
         let budget = self.max_total.saturating_sub(self.unpacked);
-        let too_large = || ZipReadError::TooLarge {
-            max_mib: self.max_total >> 20,
+        let max_mib = match outside {
+            Some(max) => max >> 20,
+            None => self.max_total >> 20,
         };
-        if e.size > self.max_entry || e.size > budget {
+        let too_large = || ZipReadError::TooLarge { max_mib };
+        let over = match outside {
+            Some(max) => e.size > max,
+            None => e.size > self.max_entry || e.size > budget,
+        };
+        if over {
             return Err(too_large());
         }
         let out = match e.method {
@@ -318,7 +336,9 @@ impl<'a> ZipRead<'a> {
         if crc32(&out) != e.crc {
             return Err(bad());
         }
-        self.unpacked += out.len() as u64;
+        if outside.is_none() {
+            self.unpacked += out.len() as u64;
+        }
         Ok(out)
     }
 }

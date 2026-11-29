@@ -216,3 +216,24 @@ fn andere_eintraege_behalten_die_grenzen() {
     let p = Package::read(&zip).unwrap();
     assert!(matches!(p.licenses, Licenses::Broken(_)));
 }
+
+/// Die Liste belastet das Budget der übrigen Einträge nie, auch nicht, wenn sie vorn steht:
+/// 3 MiB Liste, 31 MiB wasm, 31 MiB Symbole (zusammen über 64 MiB) lesen sich, die Liste gilt.
+#[test]
+fn lizenzliste_vorn_belastet_das_budget_nicht() {
+    let mut text = liste().to_toml();
+    text.push_str(&format!("# {}\n", "x".repeat((3 << 20) - text.len() - 3)));
+    assert_eq!(text.len(), 3 << 20);
+    let wasm = vec![0u8; 31 << 20];
+    let symbole = vec![1u8; 31 << 20];
+    let zip = write_zip(&[
+        (LICENSES_NAME, text.as_bytes()),
+        ("plugin.toml", MANIFEST.as_bytes()),
+        ("plugin.wasm", &wasm),
+        ("icons/symbole.bin", &symbole),
+    ]);
+    let p = Package::read(&zip).unwrap();
+    assert_eq!(p.wasm.len(), 31 << 20);
+    assert_eq!(p.icons["symbole.bin"].len(), 31 << 20);
+    assert_eq!(p.licenses, Licenses::List(liste()));
+}

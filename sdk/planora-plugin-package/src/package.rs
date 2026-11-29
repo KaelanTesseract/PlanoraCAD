@@ -215,7 +215,7 @@ impl Package {
                 licenses = if zip.size(i) > MAX_LICENSES {
                     Licenses::Broken(PackageError::LicensesTooLarge)
                 } else {
-                    match zip.read(i) {
+                    match zip.read_outside_budget(i, MAX_LICENSES) {
                         Ok(bytes) => {
                             let l = Licenses::from_bytes(&bytes);
                             if matches!(l, Licenses::List(_)) {
