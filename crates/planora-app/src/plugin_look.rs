@@ -39,7 +39,12 @@ pub fn rgba(c: u32) -> [f32; 4] {
 /// Farbe `0xRRGGBBAA` als egui-Farbe.
 pub fn color32(c: u32) -> Color32 {
     let [r, g, b, a] = c.to_be_bytes();
-    Color32::from_rgba_unmultiplied(r, g, b, a)
+    crate::theme::color_from_rgba(r, g, b, a)
+}
+
+/// sRGB-Werte (0..1) als `0xRRGGBBAA`.
+pub fn rgba_u32(c: [f32; 4]) -> u32 {
+    u32::from_be_bytes(c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
 }
 
 /// Die egui-Farbe als `0xRRGGBBAA`.

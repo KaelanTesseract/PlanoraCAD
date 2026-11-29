@@ -688,15 +688,7 @@ fn plugin_look_fields(
         theme::value(owner_name(state, b)),
     );
     // Farbe: ohne eigene Farbe zeigt die Wahl die Vorgabe der Ansicht.
-    let default = {
-        let [r, g, bl, a] = state.palette().face_base;
-        egui::Color32::from_rgba_unmultiplied(
-            (r * 255.0).round() as u8,
-            (g * 255.0).round() as u8,
-            (bl * 255.0).round() as u8,
-            (a * 255.0).round() as u8,
-        )
-    };
+    let default = color32(crate::plugin_look::rgba_u32(state.palette().face_base));
     ui.horizontal(|ui| {
         ui.label(tr!("props-plugin-color"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
