@@ -1015,3 +1015,60 @@ fn bearbeiten_ok_ersetzt_den_koerper_als_ein_schritt() {
     let doc = &ws.active_tab().state.document;
     assert_eq!(doc.feature(FeatureId(id)).unwrap().name, "Quader");
 }
+
+#[test]
+fn verrechneter_plugin_koerper_behaelt_boolesches_ziel() {
+    let (mut ws, ctx) = arbeitsbereich("edit-boolesch");
+    let m = fall(&mut ws, &ctx, "koerper-einfuegen", 0);
+    let id = kennungen(&m, "koerper")[0];
+    let werkzeug = nutzer_quader(
+        &mut ws,
+        DVec3::new(-5.0, -5.0, 2.0),
+        DVec3::new(20.0, 20.0, 10.0),
+    );
+    // Der Plug-in-Körper ist das Ziel, der Quader des Nutzers schneidet ihn.
+    let (a, b) = (
+        koerper_index(&ws, FeatureId(id)),
+        koerper_index(&ws, werkzeug),
+    );
+    ws.active_tab_mut()
+        .state
+        .add_boolean(a, b, planora_kernel::BoolOp::Difference)
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let doc = &ws.active_tab().state.document;
+    let boolesch = doc.features().last().unwrap().id;
+    let r = BodyRef {
+        feature: boolesch,
+        index: 0,
+    };
+    let (creator, ziel) = (doc.body_creator(r), doc.naming_origin(r).feature);
+    assert_eq!(creator, FeatureId(id), "Ersteller ist der Plug-in-Körper");
+    assert_eq!(
+        ziel, boolesch,
+        "Umbenennen/Unterdrücken/Löschen: das Boolesche Feature"
+    );
+    // Nur „Bearbeiten“ nimmt den Ersteller; `r.target` (= ziel) bleibt für den Rest.
+    assert_eq!(
+        planora_app::browser::body_edit_id(doc, creator, ziel),
+        FeatureId(id)
+    );
+    assert_ne!(ziel, FeatureId(id));
+    // Löschen der Zeile trifft das Boolesche Feature.
+    let plan = planora_app::browser::delete_plan(&ws.active_tab().state, ziel);
+    assert_eq!(plan.target, boolesch);
+}
+
+#[test]
+fn nutzerkoerper_bearbeiten_bleibt_normal() {
+    let (mut ws, _ctx) = arbeitsbereich("edit-nutzer");
+    let q = nutzer_quader(
+        &mut ws,
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(5.0, 5.0, 5.0),
+    );
+    let s = &mut ws.active_tab_mut().state;
+    planora_app::browser::edit(s, q);
+    assert_eq!(s.edit_request, Some(q), "normaler Dialog");
+    assert!(s.plugin_edit_requests.is_empty());
+}

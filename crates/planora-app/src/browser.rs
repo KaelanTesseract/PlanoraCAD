@@ -1371,10 +1371,15 @@ fn bodies(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
                 _ => Action::SelectBody(r.tip, r.index),
             });
         }
-        let target = edit_id;
+        let target = r.target;
         let suppressed = r.suppressed;
         resp.context_menu(|ui| {
             feature_menu(ui, action, target, suppressed, None);
+            // Nur „Bearbeiten“ geht an den Ersteller (Plug-in-Körper); Umbenennen,
+            // Unterdrücken und Löschen bleiben beim Ursprung der Zeile.
+            if matches!(action, Some(Action::Edit(t)) if *t == target) {
+                *action = Some(Action::Edit(edit_id));
+            }
             ui.separator();
             let km = crate::keymap::mouse::current(ui.ctx());
             if crate::material_dialog::material_entry(ui, &km).clicked() {
