@@ -10,11 +10,17 @@ use std::collections::HashSet;
 
 /// Erzeugt die Art einen Körper (Skizzen und Konstruktionsebenen nicht)?
 fn produces_body(kind: &FeatureKind) -> bool {
-    // Leinwände (Skizzen 9) sind nur Zeichenhilfe und erzeugen keinen Körper.
-    !matches!(
-        kind,
-        FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
-    )
+    // Leinwände (Skizzen 9) sind nur Zeichenhilfe und erzeugen keinen Körper; ein Plug-in-Körper
+    // aus einem Netz ebenso wenig (kein Kernel-Körper).
+    match kind {
+        FeatureKind::PluginBody(b) => {
+            !matches!(b.recipe, crate::plugin_bodies::PluginRecipe::Mesh { .. })
+        }
+        _ => !matches!(
+            kind,
+            FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+        ),
+    }
 }
 
 impl Document {

@@ -9,7 +9,7 @@ rustup target add wasm32-wasip2
 
 (cd plugins && cargo build --release --target wasm32-wasip2)
 
-for name in beispiel-hallo beispiel-flaeche test-faelle; do
+for name in beispiel-hallo beispiel-flaeche beispiel-zahnrad test-faelle; do
     wasm="plugins/target/wasm32-wasip2/release/${name//-/_}.wasm"
     cargo run --quiet -p planora-plugin-host --example pack -- \
         "plugins/$name" "$wasm" crates/planora-plugin-host/tests/data

@@ -15,6 +15,7 @@ Plug-ins sind kleine Zusatzprogramme, die PlanoraCAD um Befehle erweitern, unter
 - [Statuszeile und Verlauf](#statuszeile-und-verlauf)
 - [Kopieren und Einfügen auf der Fläche](#kopieren-und-einfügen-auf-der-fläche)
 - [Plug-ins im Modellbrowser](#plug-ins-im-modellbrowser)
+- [Körper von Plug-ins](#körper-von-plug-ins)
 - [Daten im Dokument](#daten-im-dokument)
 - [Fehlende Plug-ins und „Daten entfernen …“](#fehlende-plug-ins-und-daten-entfernen-)
 - [Aufgaben im Hintergrund](#aufgaben-im-hintergrund)
@@ -92,6 +93,18 @@ Plug-ins melden Erfolg, Hinweise und Fehler in der Statuszeile, manche mit einem
 
 Ein Plug-in kann Knoten im Modellbrowser zeigen. Sie stehen unter einem eigenen Knoten mit dem Namen des Plug-ins; Der Knoten des Plug-ins ist zu Beginn aufgeklappt, tiefere Zweige sind zugeklappt und öffnen sich über das Dreieck. Ein Klick wählt den Knoten, das Auge (falls vorhanden) blendet ein und aus, der Rechtsklick zeigt die Befehle des Plug-ins für diesen Knoten. Ein ausgefallenes oder ausgeschaltetes Plug-in zeigt keine Knoten.
 
+## Körper von Plug-ins
+
+Mit dem Recht „Modell ändern“ kann ein Plug-in Körper ins Modell setzen, zum Beispiel ein Zahnrad. Solch ein Körper ist ein **gewöhnlicher Körper**: Du kannst ihn verschieben, mit anderen Körpern verrechnen (Vereinigen, Abziehen, Schneiden), bohren, verrunden, in die Stückliste nehmen und exportieren. Skizzen und Features, die du auf seine Flächen setzt, bleiben stehen, wenn das Plug-in den Körper später ändert, solange die Fläche noch da ist.
+
+- **Verlauf und Rückgängig:** Jeder Körper steht mit einem eigenen Eintrag im Verlauf, mit dem Symbol des Plug-ins (`icons/plugin.png` im Paket; ohne eigenes Symbol zeichnet PlanoraCAD ein allgemeines). Ein Plug-in-Befehl ist **ein** Rückgängig-Schritt.
+- **Bearbeiten:** Doppelklick auf den Körper oder im Rechtsklick **„<Name> bearbeiten“** öffnet den Dialog des Plug-ins mit den Werten, mit denen der Körper gebaut wurde. **OK** ersetzt den Körper in einem Schritt („<Name> bearbeiten“), **Abbrechen** lässt alles, wie es war. Das gilt auch für einen Körper, den du inzwischen verschoben oder verrechnet hast: Er gehört weiter dem Plug-in, das ihn gebaut hat.
+- **Netzkörper verschieben:** Einen Netzkörper eines Plug-ins verschiebst und drehst du wie einen gewöhnlichen Netz-Körper (Ziehen, Position und Drehung in den Eigenschaften); jede Änderung ist ein Rückgängig-Schritt. Den Maßstab gibt es bei ihm nicht, er bleibt 1. Bearbeitest du ihn danach mit dem Plug-in, bleibt er, wo du ihn hingestellt hast.
+- **Deine Änderungen gewinnen:** Hast du den Namen, die Farbe, den Ordner oder die Bemerkung eines Plug-in-Körpers selbst geändert, lässt das Plug-in sie beim Bearbeiten stehen. „Vorgabe“ bei der Farbe gibt dem Plug-in den Wert zurück. Farbe, Ordner und Bemerkung (sie erscheint in der Stückliste, gekürzt auf 80 Zeichen) gibt es nur bei Körpern von Plug-ins.
+- **Ohne Plug-in:** Ist das Plug-in nicht installiert, abgeschaltet oder ausgefallen, bleibt der Körper, wie er ist: Du kannst ihn weiter benutzen, speichern und exportieren, und PlanoraCAD behält die Werte des Plug-ins. Am Körper steht ein Hinweis-Zeichen (das Warnzeichen; die endgültige Form ist noch offen) mit einem Tooltip, und „Bearbeiten“ meldet: „Der Körper stammt vom Plug-in „…“, das nicht läuft – Bearbeiten geht erst wieder mit dem Plug-in.“ Kommt das Plug-in zurück, lässt sich der Körper wieder bearbeiten.
+- **Löschen:** Löschst du den Körper im Baum, erfährt es das Plug-in über `on-model` – aber nur, wenn es das Recht „Modell lesen“ hat.
+- **Dateien:** Ein Dokument mit Plug-in-Körpern wird im Dateiformat 26 gespeichert; ältere PlanoraCAD-Versionen öffnen es nicht. Dokumente ohne Plug-in-Körper bleiben im bisherigen Format, Byte für Byte.
+
 ## Daten im Dokument
 
 Manche Plug-ins speichern eigene Daten im Dokument (zum Beispiel eine Platine). Diese Daten gehören zum Dokument wie Skizzen und Körper:
@@ -129,8 +142,8 @@ Ein neu installiertes Plug-in darf nichts. Braucht es ein Recht, fragt PlanoraCA
 | --- | --- | --- |
 | Netz | bestimmte Webseiten abrufen (nur die Adressen, die es nennt, nur verschlüsselt) | für diese eine Anfrage; beim nächsten Mal fragt PlanoraCAD wieder |
 | Ordner | Dateien in **einem** Ordner lesen, den du in der Nachfrage mit **Ordner wählen …** bestimmst; mit dem Haken **auch schreiben** darf es dort auch schreiben. Außerhalb des Ordners (auch über Verknüpfungen wie Symlinks oder Junctions) kommt es nicht | bis das Plug-in oder PlanoraCAD neu startet |
-| Modell lesen | Skizzen und ihre Profile lesen, bei Änderungen Bescheid bekommen, „Im Modell wählen“ in seinen Dialogen | bis das Plug-in oder PlanoraCAD neu startet |
-| Modell ändern | gibt es in dieser Version noch nicht; der Installationsdialog zeigt es als „in dieser Version noch nicht verfügbar“, und ein Plug-in bekommt es nicht | – |
+| Modell lesen | Skizzen, ihre Profile und die Körper (Hülle, Volumen) lesen, Abstand und Überschneidung zweier Körper messen, Körper hervorheben, bei Änderungen Bescheid bekommen, „Im Modell wählen“ in seinen Dialogen | bis das Plug-in oder PlanoraCAD neu startet |
+| Modell ändern | Körper ins Modell setzen, ersetzen und entfernen (nur die eigenen); ein Befehl ist ein Rückgängig-Schritt, siehe [Körper von Plug-ins](#körper-von-plug-ins) | bis das Plug-in oder PlanoraCAD neu startet |
 
 „Erlauben“ und „Nur diesmal“ beim Ordner gehen erst, wenn du einen Ordner gewählt hast. Im Fenster **Zusatzmodule** siehst du rechts beim gewählten Plug-in, welche Rechte es hat, wie du entschieden hast und beim Ordner-Recht den Ordner mit „nur lesen“ oder „lesen und schreiben“. Mit **Zurücknehmen** entziehst du ein Recht wieder; beim Ordner vergisst PlanoraCAD dabei auch den Ordner.
 
@@ -140,7 +153,7 @@ Für Plug-ins, die du über einen Repo-Link installiert hast, sucht PlanoraCAD b
 
 ## Ältere Plug-ins
 
-Diese Version von PlanoraCAD lädt nur Plug-ins für die Schnittstelle 0.5. Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.5. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
+Diese Version von PlanoraCAD lädt nur Plug-ins für die Schnittstelle 0.6. Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.6. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
 
 ## Wenn ein Plug-in ausfällt
 

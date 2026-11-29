@@ -24,6 +24,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "beispiel-zahnrad"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

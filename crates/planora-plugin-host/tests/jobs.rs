@@ -3,7 +3,7 @@
 //! Plug-ins. test-faelle startet Jobs mit dem Befehl `job`; das Ziel des Aufrufs wählt den Fall
 //! (1 echo, 2 zaehlen 100, 3 endlos, 4 panik, 5 speicher 100, 6 ui-verboten, 7 datei, 8 echo mit
 //! `watch section`, 9 riesig, 13 anhaengen und auf den Abbruch warten, 14 anhaengen und endlos,
-//! 15 echo mit 64 MiB Eingabe).
+//! 15 echo mit 64 MiB Eingabe, 16 koerper).
 
 use planora_plugin_host::jobs::{CANCEL_GRACE, MAX_JOB_INPUT, MAX_QUEUED, MAX_RUNNING};
 use planora_plugin_host::package::Package;
@@ -30,6 +30,7 @@ const RIESIG: u64 = 9;
 const ANHAENGEN: u64 = 13;
 const ANHAENGEN_ENDLOS: u64 = 14;
 const GROSSE_EINGABE: u64 = 15;
+const KOERPER: u64 = 16;
 
 /// test-faelle in eigenen Temp-Fundorten; `manifest` ersetzt eine Zeile im installierten
 /// `plugin.toml` (etwa für `memory-mb`).
@@ -436,6 +437,23 @@ fn job_cannot_touch_ui_or_document() {
             .iter()
             .any(|t| t.contains("ui.message") && t.contains("not-in-job")),
         "{protokoll:?}"
+    );
+    aufraeumen(&p);
+}
+
+/// Körper schreiben (Vertrag 0.6) geht im Job nicht: `bodies.*` ist `not-in-job`, auch ohne
+/// Recht und ohne Schritt.
+#[test]
+fn koerper_im_job_verboten() {
+    let (mut h, p) = gestartet("koerper");
+    job(&mut h, KOERPER);
+    let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(30));
+    let JobOutcome::Done(text) = &jobs[0].outcome else {
+        panic!("{jobs:?}");
+    };
+    assert_eq!(
+        String::from_utf8_lossy(text),
+        "insert not-in-job | own not-in-job"
     );
     aufraeumen(&p);
 }

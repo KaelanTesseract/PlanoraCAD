@@ -100,7 +100,7 @@ fn datei(name: &str) -> Vec<u8> {
 fn paket_bauen(id: &str, version: &str, rights: &[&str]) -> Vec<u8> {
     let hallo = Package::read(&datei("beispiel-hallo")).unwrap();
     let mut toml = format!(
-        "id = \"{id}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"0.5\"\n\
+        "id = \"{id}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"0.6\"\n\
          author = \"Dennis Guse\"\nlicense = \"GPL-3.0-only\"\ndescription = \"Test\"\n"
     );
     if !rights.is_empty() {

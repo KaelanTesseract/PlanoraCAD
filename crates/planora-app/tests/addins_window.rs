@@ -313,41 +313,26 @@ fn install_shows_license_hint() {
     assert!(!seen.iter().any(|s| s.text.starts_with("Quelle:")));
 }
 
-/// Rechte, die diese Version noch nicht umsetzt, zeigt der Dialog als „noch nicht verfügbar“.
+/// Alle Rechte setzt diese Version um (`model-write` seit Etappe 6): Der Dialog zeigt keines als
+/// „noch nicht verfügbar“, sondern fragt beim ersten Gebrauch.
 #[test]
-fn install_shows_unavailable_rights() {
+fn install_shows_rights_as_available() {
     let mut h = harness(
         "nicht-verfuegbar",
         orte("nicht-verfuegbar", &[], &[]),
         Config::default(),
     );
     let mut pkg = paket("test-faelle");
-    pkg.manifest.rights.insert(Right::ModelWrite);
+    pkg.manifest.rights = [Right::ModelWrite].into();
+    pkg.manifest.net_hosts.clear();
     h.ws.plugins.offer_install(pkg, None);
     let seen = bild(&mut h, vec![]);
-    assert!(
-        has(&seen, "in dieser Version noch nicht verfügbar"),
-        "{}",
-        join(&seen)
-    );
+    assert!(!has(&seen, "in dieser Version noch nicht verfügbar"));
     assert!(
         has(&seen, "wird beim ersten Gebrauch gefragt"),
         "{}",
         join(&seen)
     );
-    // Nur ein nicht verfügbares Recht (`model-write`; `fs-folder` und `model-read` setzt das
-    // Programm seit Etappe 2 um): kein Hinweis aufs Nachfragen.
-    let mut pkg = paket("test-faelle");
-    pkg.manifest.rights = [Right::ModelWrite].into();
-    pkg.manifest.net_hosts.clear();
-    h.ws.plugins.offer_install(pkg, None);
-    let seen = bild(&mut h, vec![]);
-    assert!(
-        has(&seen, "in dieser Version noch nicht verfügbar"),
-        "{}",
-        join(&seen)
-    );
-    assert!(!has(&seen, "Das Programm fragt beim ersten Gebrauch nach."));
     // `fs-folder` gilt im Programm als verfügbar (die Dienste bieten es an).
     let mut pkg = paket("test-faelle");
     pkg.manifest.rights = [Right::FsFolder].into();
@@ -681,8 +666,8 @@ fn addins_shows_incompatible_message() {
     let places = orte("api-alt", &[], &["test-faelle"]);
     let toml = places.user.join(FAELLE).join("plugin.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
-    assert!(text.contains("api = \"0.5\""), "{text}");
-    std::fs::write(&toml, text.replace("api = \"0.5\"", "api = \"0.4\"")).unwrap();
+    assert!(text.contains("api = \"0.6\""), "{text}");
+    std::fs::write(&toml, text.replace("api = \"0.6\"", "api = \"0.4\"")).unwrap();
     let mut h = harness("api-alt", places, Config::default());
     assert_eq!(
         entry_state(&h, FAELLE),
@@ -690,7 +675,7 @@ fn addins_shows_incompatible_message() {
     );
     bild(&mut h, vec![]);
     let seen = waehlen(&mut h, FAELLE);
-    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.5. \
+    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.6. \
                    Bitte eine neue Fassung des Plug-ins installieren.";
     assert!(
         seen.iter().any(|s| s.text.contains(message)),
@@ -1515,7 +1500,7 @@ fn catalog_row_shows_incompatible_after_download() {
 
 /// Ein Paket aus dem Wasm von beispiel-hallo mit der Version `version`.
 fn paket_version(version: &str) -> Vec<u8> {
-    paket_mit_api(version, "0.5")
+    paket_mit_api(version, "0.6")
 }
 
 /// Wie [`paket_version`], mit der Schnittstellenfassung `api` im Manifest.

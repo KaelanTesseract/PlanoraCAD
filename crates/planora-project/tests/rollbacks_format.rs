@@ -215,10 +215,10 @@ fn format_11_with_unknown_step_id_is_rejected() {
 #[test]
 fn older_program_limit() {
     let (text, _, _) = good();
-    let e = bad(&text.replacen("\"format\": 11", "\"format\": 26", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 26, .. }), "{e:?}");
-    let e = bad("{\"format\": 26, \"rueckrollstellen\": \"ganz anders\"}");
-    assert!(matches!(e, ProjectError::TooNew { found: 26, .. }), "{e:?}");
+    let e = bad(&text.replacen("\"format\": 11", "\"format\": 27", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 27, .. }), "{e:?}");
+    let e = bad("{\"format\": 27, \"rueckrollstellen\": \"ganz anders\"}");
+    assert!(matches!(e, ProjectError::TooNew { found: 27, .. }), "{e:?}");
     // Format 11 selbst ist nicht zu neu.
     assert!(decode_version(&text, "x.json").is_ok());
 }

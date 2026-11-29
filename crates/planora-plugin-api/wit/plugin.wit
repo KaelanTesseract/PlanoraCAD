@@ -1,4 +1,4 @@
-package planora:plugin@0.5.0;
+package planora:plugin@0.6.0;
 
 interface types {
   type request-id = u64;
@@ -28,7 +28,7 @@ interface types {
   record option-item { id: string, label-key: string }
   record column { id: string, label-key: string }
   record row { id: string, cells: list<string> }
-  enum pick-kind { sketch, profile }
+  enum pick-kind { sketch, profile, body }
   // `group`: Titel-Schlüssel, eingeklappt, Kennungen der Felder in der Gruppe (WIT kennt keine
   // rekursiven Typen; die Felder selbst stehen in `dialog.fields`).
   variant field-kind {
@@ -47,7 +47,8 @@ interface types {
   }
   record field { id: string, label-key: string, kind: field-kind }
   record dialog { id: string, title-key: string, fields: list<field> }
-  variant picked { none, sketch(u64), profile(tuple<u64, u32>) }
+  // Profil: Skizze, Index, key.
+  variant picked { none, sketch(u64), profile(tuple<u64, u32, string>), body(u64) }
   variant field-value {
     text(string),
     number(tuple<f64, string>),
@@ -97,7 +98,21 @@ interface types {
     arc(tuple<f64, f64, f64, f64, f64, bool>),
     polyline(list<tuple<f64, f64>>),
   }
-  record profile { outer: list<segment>, holes: list<list<segment>> }
+  record profile { outer: list<segment>, holes: list<list<segment>>, key: string }
+
+  // Körper schreiben. Lage: 3x4-Matrix zeilenweise (Drehung | Verschiebung), mm.
+  record pose { r0: tuple<f64, f64, f64, f64>, r1: tuple<f64, f64, f64, f64>, r2: tuple<f64, f64, f64, f64> }
+  enum extrude-direction { one-side, symmetric, reverse }
+  record extrude-recipe { plane: placement, profile: profile, depth: f64, direction: extrude-direction }
+  // Achse: x1, y1, x2, y2 in der Ebene; Winkel in Grad.
+  record revolve-recipe { plane: placement, profile: profile, axis: tuple<f64, f64, f64, f64>, angle: f64 }
+  record step-recipe { bytes: list<u8>, pose: pose }
+  record mesh-recipe { points: list<tuple<f32, f32, f32>>, indices: list<u32>, pose: pose }
+  variant body-recipe { extrude(extrude-recipe), revolve(revolve-recipe), step(step-recipe), mesh(mesh-recipe) }
+  // Farbe RGBA (0xRRGGBBAA).
+  record body-props { name: string, color: option<u32>, folder: option<string>, note: option<string> }
+  // Hülle in Weltkoordinaten (mm); Volumen in mm³, `none` bei Netz-Körpern.
+  record body-info { id: u64, name: string, owner: option<string>, min: tuple<f64, f64, f64>, max: tuple<f64, f64, f64>, volume: option<f64> }
 
   // Zeichenfläche: Ebenen, Farben als Rolle aus dem Design oder RGBA.
   enum color-role { foreground, muted, selection, highlight, grid, warning, error }
@@ -119,7 +134,8 @@ interface types {
     tool-ended(tool-end), workspace-activated, workspace-deactivated, view-changed(view-info),
   }
 
-  // Aufruf eines Befehls: Arbeitsbereich und Ziel (Körper-Kennung bei `tree.body`).
+  // Aufruf eines Befehls: Arbeitsbereich und Ziel (Körper-Kennung bei `tree.body`: die Kennung des
+  // Features, das den Körper angelegt hat, wie in `bodies`).
   record command-context { workspace: option<string>, target: option<u64> }
   // Kontextmenü: flach, Kinder folgen mit `level + 1`; `submenu` trägt den Titel-Schlüssel.
   variant menu-kind { command(string), separator, submenu(string) }
@@ -215,9 +231,23 @@ interface job-ctx {
   cancelled: func() -> bool;
 }
 interface model {
-  use types.{sketch-info, profile};
+  use types.{sketch-info, body-info};
+  use types.{profile as profile-data};
   sketches: func() -> result<list<sketch-info>, string>;
-  profiles: func(sketch: u64) -> result<list<profile>, string>;
+  profiles: func(sketch: u64) -> result<list<profile-data>, string>;
+  bodies: func() -> result<list<body-info>, string>;
+  distance: func(a: u64, b: u64) -> result<f64, string>;
+  interference: func(a: u64, b: u64) -> result<f64, string>;
+  highlight: func(bodies: list<u64>);
+  profile: func(sketch: u64, key: string) -> result<option<profile-data>, string>;
+}
+// Körper des Plug-ins schreiben (innerhalb eines Schritts mit `document.begin`).
+interface bodies {
+  use types.{body-recipe, body-props, body-info};
+  insert: func(recipe: body-recipe, props: body-props, params: list<u8>) -> result<u64, string>;
+  replace: func(body: u64, recipe: body-recipe, props: body-props, params: list<u8>) -> result<_, string>;
+  remove: func(body: u64) -> result<_, string>;
+  %own: func() -> result<list<body-info>, string>;
 }
 // Zeichenfläche eines Arbeitsbereichs. Elemente, Fangpunkte und Kennungen gehen als Bytes
 // (Format in `draw`).
@@ -252,7 +282,7 @@ world plugin {
   import log; import i18n; import ui; import rights; import net;
   import document; import files; import folder; import model; import canvas;
   import settings; import clipboard;
-  import data; import job; import job-ctx;
+  import data; import job; import job-ctx; import bodies;
   use types.{host-info, registration, dialog-event, request-id, request-result};
   use types.{document-event, tree-node, tree-event, canvas-event};
   use types.{command-context, menu-item, environment, clip-target};
@@ -287,4 +317,6 @@ world plugin {
   // Ergebnis in der Hauptinstanz.
   export run-job: func(kind: string, input: list<u8>) -> result<list<u8>, string>;
   export on-job: func(id: job-id, outcome: job-outcome);
+  // Ein Körper des Plug-ins wird bearbeitet (Parameter `params` wie beim Anlegen).
+  export on-edit-body: func(body: u64, params: list<u8>) -> result<_, string>;
 }

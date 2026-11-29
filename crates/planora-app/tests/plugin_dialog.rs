@@ -9,7 +9,7 @@ use common::{Seen, collect_seen, find, join};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use planora_app::plugin_dialog::{self, DialogEnv, OpenPluginDialog};
 use planora_app::plugins::{self, Plugins};
-use planora_app::state::{AppState, ModelPick, ModelPicked, StandardPlane};
+use planora_app::state::{AppState, ModelPick, ModelPickKind, ModelPicked, StandardPlane};
 use planora_app::viewport;
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, theme};
@@ -89,6 +89,7 @@ fn probe_texte(key: &str) -> String {
         ("sp-wert", _) => "Wert",
         ("probe-gruppe", _) => "Mehr Optionen",
         ("probe-skizze", _) => "Skizze",
+        ("probe-koerper", _) => "Körper",
         _ => key,
     }
     .to_string()
@@ -907,12 +908,12 @@ fn pick_sketch_returns_id() {
 
         // In der 3D-Ansicht: Klick auf eine Kurve der Skizze liefert die Skizze.
         let (mut s, id) = skizze_mit_rechtecken();
-        s.model_pick = Some(ModelPick::new(false));
+        s.model_pick = Some(ModelPick::new(ModelPickKind::Sketch));
         let ansicht = kontext();
         ansicht_bild(&ansicht, &mut s, vec![]);
         let kante = bildpunkt(&s, id, DVec2::new(-60.0, 5.0));
         ansicht_klick(&ansicht, &mut s, kante);
-        let done = s.model_pick.as_ref().and_then(|p| p.done);
+        let done = s.model_pick.as_ref().and_then(|p| p.done.clone());
         assert_eq!(done, Some(ModelPicked::Sketch(id)));
 
         // Zurück an den Dialog: `changed` mit der Kennung der Skizze, der Wahlmodus ist aus.
@@ -953,20 +954,20 @@ fn pick_sketch_returns_id() {
 
         // Esc in der Ansicht bricht ebenso ab.
         let mut s2 = skizze_mit_rechtecken().0;
-        s2.model_pick = Some(ModelPick::new(false));
+        s2.model_pick = Some(ModelPick::new(ModelPickKind::Sketch));
         ansicht_bild(&ansicht, &mut s2, vec![taste(Key::Escape, Modifiers::NONE)]);
         assert_eq!(
-            s2.model_pick.as_ref().and_then(|p| p.done),
+            s2.model_pick.as_ref().and_then(|p| p.done.clone()),
             Some(ModelPicked::Cancelled)
         );
     });
 }
 
 #[test]
-fn pick_profile_returns_index() {
+fn profil_waehlen_liefert_key() {
     let ctx = kontext();
     let (mut s, id) = skizze_mit_rechtecken();
-    s.model_pick = Some(ModelPick::new(true));
+    s.model_pick = Some(ModelPick::new(ModelPickKind::Profile));
     ansicht_bild(&ctx, &mut s, vec![]);
     // Überfahren hebt das Profil hervor, ein Klick daneben wählt nichts.
     let b = bildpunkt(&s, id, DVec2::new(-35.0, 5.0));
@@ -986,12 +987,124 @@ fn pick_profile_returns_index() {
     );
     let daneben = bildpunkt(&s, id, DVec2::new(-45.0, 5.0));
     ansicht_klick(&ctx, &mut s, daneben);
-    assert_eq!(s.model_pick.as_ref().and_then(|p| p.done), None);
+    assert_eq!(s.model_pick.as_ref().and_then(|p| p.done.clone()), None);
     ansicht_klick(&ctx, &mut s, b);
+    let key = planora_sketch::profile_key(&s.document.sketch_of(id).unwrap().profiles().refs[1]);
     assert_eq!(
-        s.model_pick.as_ref().and_then(|p| p.done),
-        Some(ModelPicked::Profile(id, 1))
+        s.model_pick.as_ref().and_then(|p| p.done.clone()),
+        Some(ModelPicked::Profile(id, 1, key.clone()))
     );
+    // Die Kennung ist die stabile Kennung des Profils, wie sie `model.profiles` liefert.
+    assert!(!key.is_empty());
+}
+
+/// Dialog mit einem Körper-Feld.
+fn koerper_feld() -> OpenPluginDialog {
+    dialog_mit(vec![feld(
+        "koerper",
+        "probe-koerper",
+        FieldKind::Pick(PickKind::Body),
+    )])
+}
+
+/// Ein 100-mm-Quader um den Ursprung, danach um 10 mm in X verschoben (der Körper stammt jetzt
+/// aus dem Verschieben, sein Ersteller ist der Quader); Kamera von oben auf den Quader.
+fn verschobener_quader() -> (AppState, FeatureId) {
+    let mut s = AppState::new();
+    let quader = s
+        .create_box(planora_math::DVec3::new(100.0, 100.0, 100.0))
+        .unwrap();
+    s.move_body(0, planora_math::DVec3::new(10.0, 0.0, 0.0))
+        .unwrap();
+    s.camera.set_view(ViewFace::Top);
+    s.camera.target = glam::Vec3::new(60.0, 50.0, 100.0);
+    s.camera.distance = 400.0;
+    (s, quader)
+}
+
+#[test]
+fn koerper_waehlen_liefert_ersteller() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let scope = ParamScope::default();
+        let env = DialogEnv {
+            scope: &scope,
+            model_read: true,
+            sketch_open: false,
+            package_dir: None,
+        };
+        let mut d = koerper_feld();
+        bild_mit(&ctx, &mut d, vec![], &env);
+        let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+        let knopf = planora_i18n::tr!("plugin-pick-select");
+        klick_mit(&ctx, &mut d, mitte(&seen, &knopf), &env);
+        assert_eq!(d.pick_kind(), Some(PickKind::Body));
+        let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
+        let bitte = planora_i18n::tr!("plugin-pick-body-hint");
+        assert!(find(&seen, &bitte).is_some(), "{}", join(&seen));
+
+        // In der 3D-Ansicht: Überfahren hebt den Körper hervor, Klick liefert den Ersteller.
+        let (mut s, quader) = verschobener_quader();
+        assert_ne!(
+            s.document.body_creator(s.bodies[0].source),
+            s.bodies[0].source.feature,
+            "der Körper stammt aus dem Verschieben"
+        );
+        s.model_pick = Some(ModelPick::new(ModelPickKind::Body));
+        let ansicht = kontext();
+        let mitte_bild = Pos2::new(960.0, 540.0);
+        ansicht_bild(&ansicht, &mut s, vec![Event::PointerMoved(mitte_bild)]);
+        ansicht_bild(&ansicht, &mut s, vec![Event::PointerMoved(mitte_bild)]);
+        assert_eq!(
+            s.model_pick.as_ref().and_then(|p| p.body_hover),
+            Some(quader),
+            "Körper unter dem Zeiger hervorgehoben"
+        );
+        assert!(!s.plugin_marks().is_empty(), "Flächen des Körpers leuchten");
+        // Ein Klick ins Leere wählt nichts.
+        ansicht_klick(&ansicht, &mut s, Pos2::new(20.0, 20.0));
+        assert_eq!(s.model_pick.as_ref().and_then(|p| p.done.clone()), None);
+        ansicht_klick(&ansicht, &mut s, mitte_bild);
+        let done = s.model_pick.as_ref().and_then(|p| p.done.clone());
+        assert_eq!(done, Some(ModelPicked::Body(quader)));
+
+        // Zurück an den Dialog: `changed` mit der Kennung des Quaders.
+        let ev = d.finish_pick(Picked::Body(quader.0));
+        assert_eq!(
+            ev,
+            Some(DialogEvent::Changed((
+                "koerper".into(),
+                FieldValue::Picked(Picked::Body(quader.0))
+            )))
+        );
+        assert_eq!(d.picking, None);
+    });
+}
+
+#[test]
+fn esc_beendet_koerperwahl_ohne_wert() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let (mut s, _) = verschobener_quader();
+        s.model_pick = Some(ModelPick::new(ModelPickKind::Body));
+        let ansicht = kontext();
+        ansicht_bild(&ansicht, &mut s, vec![taste(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(
+            s.model_pick.as_ref().and_then(|p| p.done.clone()),
+            Some(ModelPicked::Cancelled)
+        );
+        // Durch die Arbeitsfläche: der Dialog behält den Wert und beendet nur das Wählen.
+        let mut d = koerper_feld();
+        d.picking = Some("koerper".into());
+        assert_eq!(d.finish_pick(Picked::Sketch(1)), None, "falsche Art");
+        d.picking = Some("koerper".into());
+        d.cancel_pick();
+        assert_eq!(d.picking, None);
+        assert_eq!(
+            d.values.get("koerper"),
+            Some(&FieldValue::Picked(Picked::None)),
+            "kein Wert gesetzt"
+        );
+    });
 }
 
 /// Über die Plug-ins: Der Wahlmodus eines Dialogs landet im aktiven Tab, sein Ergebnis im
@@ -1015,7 +1128,7 @@ fn pick_runs_through_the_workspace() {
 
     // Ein Ergebnis aus der Ansicht für einen wählenden Dialog.
     ws.plugins.dialogs[0].picking = Some("skizze".into());
-    let mut pick = ModelPick::new(false);
+    let mut pick = ModelPick::new(ModelPickKind::Sketch);
     pick.done = Some(ModelPicked::Sketch(FeatureId(7)));
     ws.active_tab_mut().state.model_pick = Some(pick);
     bild(&mut ws, &ctx, vec![]);
@@ -1027,7 +1140,7 @@ fn pick_runs_through_the_workspace() {
 
     // Abbruch: der Wert bleibt.
     ws.plugins.dialogs[0].picking = Some("skizze".into());
-    let mut pick = ModelPick::new(false);
+    let mut pick = ModelPick::new(ModelPickKind::Sketch);
     pick.done = Some(ModelPicked::Cancelled);
     ws.active_tab_mut().state.model_pick = Some(pick);
     bild(&mut ws, &ctx, vec![]);
@@ -1037,6 +1150,19 @@ fn pick_runs_through_the_workspace() {
         Some(&FieldValue::Picked(Picked::Sketch(7)))
     );
     assert_eq!(ws.active_tab().state.model_pick, None);
+
+    // Ein Körper und ein Profil kommen mit Kennung und Schlüssel im Dialog an.
+    ws.plugins.dialogs[0] = koerper_feld();
+    ws.plugins.dialogs[0].plugin = FAELLE.into();
+    ws.plugins.dialogs[0].picking = Some("koerper".into());
+    let mut pick = ModelPick::new(ModelPickKind::Body);
+    pick.done = Some(ModelPicked::Body(FeatureId(5)));
+    ws.active_tab_mut().state.model_pick = Some(pick);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(
+        ws.plugins.dialogs[0].values.get("koerper"),
+        Some(&FieldValue::Picked(Picked::Body(5)))
+    );
 }
 
 /// Bilder, bis in der Statuszeile eine Meldung mit `teil` steht (höchstens 50).

@@ -74,11 +74,14 @@ pub use pattern::{
     CircularMode, PatternData, PatternDir, PatternId, PatternInstance, PatternKind, PatternPlan,
     PatternProblem, PatternSlot,
 };
-pub use profile::{ExtractedProfiles, PieceRef, ProfileRef, RejectedLoop};
+pub use profile::{
+    ExtractedProfiles, MAX_PROFILE_KEY_BYTES, MAX_PROFILE_KEY_PIECES, PieceRef, ProfileRef,
+    RejectedLoop, parse_profile_key, profile_key,
+};
 pub use profile_ref::LegacyMigration;
 pub use shapes::{ArcSlotIds, CenterRectIds, PolygonIds, SlotIds, SlotStyle};
 pub use snap::{AlignHit, Snap, SnapHit, SnapIndex};
-pub use solid::{extrude_profile, revolve_profile};
+pub use solid::{extrude_profile, revolve_chain, revolve_profile};
 pub use solver::{Drag, SolveReport, SolveStatus, SolveTimings};
 pub use spline_handles::{NodeCurvature, NodeHandle, Nodes, hermite_nodes};
 pub use text::{

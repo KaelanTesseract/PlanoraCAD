@@ -819,11 +819,11 @@ fn flaeche_paste_is_one_step() {
 }
 
 #[test]
-fn hallo_is_0_5_in_addins_only() {
+fn hallo_is_0_6_in_addins_only() {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
     let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(pkg.manifest.api, "0.5");
+    assert_eq!(pkg.manifest.api, "0.6");
     assert_eq!(pkg.manifest.version.to_string(), "0.2.0");
     // Der Befehl steht nur unter „Zusatzmodule“.
     let ctx = egui::Context::default();

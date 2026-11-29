@@ -212,6 +212,12 @@ pub fn label_font() -> FontId {
     FontId::new(13.0, fonts::medium())
 }
 
+/// Farbe aus RGBA-Bytes (nicht vormultipliziert), etwa die Farbe eines Plug-in-Körpers. Feste
+/// Farben gehören in dieses Modul ([`crate`]-Test `no_hard_coded_colors`).
+pub fn color_from_rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 /// Schrift `value` (11 px mittel): Werte, Statuswörter, Zusätze.
 pub fn value_font() -> FontId {
     FontId::new(11.0, fonts::medium())

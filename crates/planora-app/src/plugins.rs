@@ -38,7 +38,7 @@ pub use crate::plugin_prompts::{InstallChoice, InstallOffer};
 use crate::plugin_repo::{self, Fetched};
 pub use crate::plugin_repo::{RepoFetch, check_downloaded};
 use crate::plugin_status::StatusEntry;
-use crate::state::{ModelPick, ModelPicked, OtherModes};
+use crate::state::{ModelPick, ModelPickKind, ModelPicked, OtherModes};
 use crate::theme;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
@@ -474,6 +474,19 @@ impl Plugins {
         parse_repo_link(&self.provenance.get(id)?.link).ok()
     }
 
+    /// Eine Warnung des Programms zu `plugin` in der Statuszeile (und im Verlauf der Meldungen).
+    pub fn warn(&mut self, plugin: &str, text: String) {
+        self.status.push(StatusEntry {
+            plugin: plugin.to_string(),
+            level: planora_plugin_host::runtime::StatusLevel::Warning,
+            text,
+            at: self.now,
+            expires_s: 10,
+            button: None,
+        });
+        self.status_newest = true;
+    }
+
     /// Der Anzeigename des Plug-ins `id` (die Kennung, wenn es unbekannt ist).
     pub fn plugin_name(&self, id: &str) -> String {
         self.entry(id).map_or_else(|| id.to_string(), entry_name)
@@ -487,7 +500,7 @@ impl Plugins {
             .is_some_and(|e| e.state == EntryState::Running)
     }
 
-    fn entry(&self, id: &str) -> Option<&PluginEntry> {
+    pub fn entry(&self, id: &str) -> Option<&PluginEntry> {
         self.host.entries().iter().find(|e| e.id == id)
     }
 
@@ -1590,7 +1603,7 @@ impl Plugins {
         }
     }
 
-    /// Was gerade ein Dialog im Modell wählt (Skizze oder Profil).
+    /// Was gerade ein Dialog im Modell wählt (Skizze, Profil oder Körper).
     pub fn pick_kind(&self) -> Option<PickKind> {
         self.dialogs.iter().find_map(OpenPluginDialog::pick_kind)
     }
@@ -1607,7 +1620,8 @@ impl Plugins {
                 return;
             }
             ModelPicked::Sketch(id) => Picked::Sketch(id.0),
-            ModelPicked::Profile(id, i) => Picked::Profile((id.0, i as u32)),
+            ModelPicked::Profile(id, i, key) => Picked::Profile((id.0, i as u32, key)),
+            ModelPicked::Body(id) => Picked::Body(id.0),
         };
         if let Some(ev) = d.finish_pick(picked) {
             let (plugin, id) = (d.plugin.clone(), d.spec.id.clone());
@@ -2063,7 +2077,7 @@ fn model_pick_before(ws: &mut Workspace) {
         p.others = now;
     }
     let state = &mut ws.active_tab_mut().state;
-    if let Some(done) = state.model_pick.as_ref().and_then(|p| p.done) {
+    if let Some(done) = state.model_pick.as_ref().and_then(|p| p.done.clone()) {
         state.model_pick = None;
         ws.plugins.finish_pick(done);
     }
@@ -2077,11 +2091,16 @@ fn model_pick_before(ws: &mut Workspace) {
 /// einem Wechsel zwischen Skizze und Profil neu, mit dem jetzigen Stand der übrigen Modi);
 /// sonst ist er in keinem Tab mehr.
 fn model_pick_after(ws: &mut Workspace) {
-    match ws.plugins.pick_kind().map(|k| k == PickKind::Profile) {
+    let kind = ws.plugins.pick_kind().map(|k| match k {
+        PickKind::Profile => ModelPickKind::Profile,
+        PickKind::Body => ModelPickKind::Body,
+        _ => ModelPickKind::Sketch,
+    });
+    match kind {
         None => end_model_pick(ws),
         Some(profile) => {
             let tab = ws.active_tab_mut();
-            if tab.state.model_pick.as_ref().map(|p| p.profile) != Some(profile) {
+            if tab.state.model_pick.as_ref().map(|p| p.kind) != Some(profile) {
                 // Der neueste Wahlmodus gewinnt: die übrigen enden wie mit Esc.
                 end_other_picks(tab);
                 let mut pick = ModelPick::new(profile);

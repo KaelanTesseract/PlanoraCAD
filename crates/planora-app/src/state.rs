@@ -18,14 +18,14 @@ use planora_mesh::{
 };
 use planora_render::{
     EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
-    build_scene_marked, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced, slice_cuts,
+    build_scene_styled, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced, slice_cuts,
 };
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::helpers::Included;
 use planora_sketch::model::{CurveId, PointId, Sketch};
 use planora_sketch::{ExtractedProfiles, ProfileRef, plane_of_face};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -328,8 +328,21 @@ pub struct AppState {
     pub rename_drawing_draft: Option<(planora_drawing::DrawingId, String)>,
     /// Wunsch aus dem Feature-Baum, den Bearbeiten-Dialog für dieses Feature zu öffnen.
     pub edit_request: Option<FeatureId>,
+    /// Plug-in-Körper, die der Nutzer bearbeiten will (Doppelklick, „Bearbeiten“): die App ruft
+    /// `on-edit-body` beim Besitzer ([`crate::plugin_bodies::deliver_edits`]).
+    pub plugin_edit_requests: Vec<FeatureId>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
+    /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
+    /// ihre Flächen gehen als Markierung in die Szene ([`AppState::plugin_marks`]).
+    pub plugin_highlight: Vec<FeatureId>,
+    /// Besitzer der Plug-in-Körper des Dokuments: läuft das Plug-in, welches Symbol hat es (vom
+    /// Arbeitsbereich je Bild aufgefrischt, [`crate::plugin_look::refresh_owners`]). Ohne Eintrag
+    /// gilt ein Besitzer als nicht laufend.
+    pub plugin_owners: BTreeMap<String, crate::plugin_look::OwnerState>,
+    /// Zugeklappte Unterordner der Plug-in-Körper im Baum (Besitzer, Ordnername); sie starten
+    /// aufgeklappt.
+    pub plugin_body_folders_closed: BTreeSet<(String, String)>,
     /// Klicks auf Kanten markieren statt zu wählen (solange das Fenster offen ist).
     pub edge_picking: bool,
     /// Ein Klick markiert die ganze Tangentenkette.
@@ -499,6 +512,18 @@ pub struct ProfilePick {
     pub clicked: Option<(usize, egui::Modifiers)>,
 }
 
+/// Was der Wahlmodus [`ModelPick`] wählt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelPickKind {
+    /// Eine Skizze (über eine ihrer Kurven oder Punkte).
+    #[default]
+    Sketch,
+    /// Ein Profil einer fertigen, sichtbaren Skizze.
+    Profile,
+    /// Ein Körper (Kennung: das Feature, das ihn angelegt hat).
+    Body,
+}
+
 /// Wahlmodus „Im Modell wählen“ eines Plug-in-Dialogs (Plug-ins Etappe 2, Task 7), wie die
 /// Auswahlfelder in Fusion: Die 3D-Ansicht hebt hervor, was ein Klick träfe (eine Kurve oder ein
 /// Punkt einer fertigen, sichtbaren Skizze, bei `profile` ein Profil einer solchen Skizze), und
@@ -506,10 +531,13 @@ pub struct ProfilePick {
 /// Dialog holt das Ergebnis im nächsten Bild ab ([`crate::plugins::show`]).
 #[derive(Debug, Default)]
 pub struct ModelPick {
-    /// Profile statt Skizzen wählen.
-    pub profile: bool,
-    /// Das Profil unter dem Mauszeiger (nur bei `profile`).
+    /// Was gewählt wird.
+    pub kind: ModelPickKind,
+    /// Das Profil unter dem Mauszeiger (nur bei `Profile`).
     pub hover: Option<ProfileHover>,
+    /// Der Ersteller des Körpers unter dem Mauszeiger (nur bei `Body`); die Ansicht hebt alle
+    /// Flächen dieses Körpers hervor ([`AppState::plugin_marks`]).
+    pub body_hover: Option<FeatureId>,
     /// Ergebnis, sobald gewählt oder abgebrochen.
     pub done: Option<ModelPicked>,
     /// Die übrigen Wahlmodi, Befehle und das Skizzenwerkzeug im letzten Bild (siehe
@@ -520,10 +548,10 @@ pub struct ModelPick {
 }
 
 impl ModelPick {
-    /// Frischer Wahlmodus für Skizzen (`profile == false`) oder Profile.
-    pub fn new(profile: bool) -> ModelPick {
+    /// Frischer Wahlmodus der Art `kind`.
+    pub fn new(kind: ModelPickKind) -> ModelPick {
         ModelPick {
-            profile,
+            kind,
             ..ModelPick::default()
         }
     }
@@ -545,9 +573,10 @@ impl ModelPick {
 impl Clone for ModelPick {
     fn clone(&self) -> ModelPick {
         ModelPick {
-            profile: self.profile,
+            kind: self.kind,
             hover: self.hover,
-            done: self.done,
+            body_hover: self.body_hover,
+            done: self.done.clone(),
             others: self.others,
             profiles: RefCell::new(self.profiles.borrow().clone()),
         }
@@ -558,7 +587,8 @@ impl Clone for ModelPick {
 /// Speicher der Profile zählt nicht).
 impl PartialEq for ModelPick {
     fn eq(&self, other: &ModelPick) -> bool {
-        (self.profile, self.hover, self.done) == (other.profile, other.hover, other.done)
+        (self.kind, self.hover, self.body_hover, &self.done)
+            == (other.kind, other.hover, other.body_hover, &other.done)
     }
 }
 
@@ -587,12 +617,15 @@ pub struct ProfileHover {
 }
 
 /// Ergebnis des Wahlmodus [`ModelPick`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelPicked {
     /// Eine Skizze (über eine ihrer Kurven oder Punkte).
     Sketch(FeatureId),
-    /// Ein Profil: Skizze und Index in deren `profiles()`.
-    Profile(FeatureId, usize),
+    /// Ein Profil: Skizze, Index in deren `profiles()` und die stabile Kennung
+    /// ([`planora_sketch::profile_key`]).
+    Profile(FeatureId, usize, String),
+    /// Ein Körper: das Feature, das ihn angelegt hat ([`planora_feature::Document::body_creator`]).
+    Body(FeatureId),
     /// Esc oder Rechtsklick: nichts gewählt, der alte Wert bleibt.
     Cancelled,
 }
@@ -1017,7 +1050,11 @@ impl AppState {
             pending_delete_drawing: None,
             rename_drawing_draft: None,
             edit_request: None,
+            plugin_edit_requests: Vec::new(),
             marked_edges: Vec::new(),
+            plugin_highlight: Vec::new(),
+            plugin_owners: BTreeMap::new(),
+            plugin_body_folders_closed: BTreeSet::new(),
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
@@ -1875,6 +1912,7 @@ impl AppState {
         self.group_rename_draft = None;
         self.rename_drawing_draft = None;
         self.edit_request = None;
+        self.plugin_edit_requests.clear();
         self.sketch_request = None;
         self.dimension_dialog = None;
         self.sheet_dialog = None;
@@ -2639,6 +2677,54 @@ impl AppState {
         .map_err(|e| tr!("state-tessellation-failed", error = e.to_string()))
     }
 
+    /// Die Flächen der Körper, die Plug-ins hervorheben ([`AppState::plugin_highlight`]; Körper
+    /// nach Ersteller, [`planora_feature::Document::body_creator`]). Netz-Körper haben keine
+    /// Flächen im Kernel und bleiben ohne Markierung.
+    pub fn plugin_marks(&self) -> Vec<Pick> {
+        let hovered = self.model_pick.as_ref().and_then(|p| p.body_hover);
+        if self.plugin_highlight.is_empty() && hovered.is_none() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (j, b) in self.bodies.iter().enumerate() {
+            if b.kind == BodyKind::Mesh
+                || self.is_body_hidden(j)
+                || !{
+                    let creator = self.document.body_creator(b.source);
+                    self.plugin_highlight.contains(&creator) || hovered == Some(creator)
+                }
+            {
+                continue;
+            }
+            out.extend(
+                b.solid
+                    .faces
+                    .iter()
+                    .map(|(face, _)| Pick::Face(FaceRef { body: j, face })),
+            );
+        }
+        out
+    }
+
+    /// Die Farbe je Körper für die Szene: die Farbe des Plug-ins, das den Körper angelegt hat
+    /// ([`planora_feature::PluginBody::color`], folgt Verschieben und Verrechnen über
+    /// [`Document::body_creator`]); `None` heißt die Vorgabe. Im Skizzen-Modus gedämpft wie die
+    /// übrigen Flächenfarben.
+    fn body_base_colors(&self) -> Vec<Option<[f32; 4]>> {
+        let dim = self.sketch_session.is_some();
+        self.bodies
+            .iter()
+            .map(|b| {
+                let doc = &self.document;
+                let c = doc.plugin_body(doc.body_creator(b.source))?.color?;
+                // Die Szene zeichnet Körper deckend: der Alphawert des Plug-ins gilt nicht.
+                let mut rgba = crate::plugin_look::rgba(c);
+                rgba[3] = 1.0;
+                Some(if dim { Palette::dim_color(rgba) } else { rgba })
+            })
+            .collect()
+    }
+
     pub fn rebuild_scene(&mut self) {
         // Ausgeblendete Körper behalten ihren Platz (die Indizes der Auswahl bleiben gültig),
         // tragen aber kein Netz bei.
@@ -2666,10 +2752,13 @@ impl AppState {
             IncludePick::Edge(body, edge) => Some(Pick::Edge(EdgeRef { body, edge })),
             _ => None,
         }));
-        self.scene = Arc::new(build_scene_marked(
+        marked.extend(self.plugin_marks());
+        let base = self.body_base_colors();
+        self.scene = Arc::new(build_scene_styled(
             &meshes,
             &highlight,
             &marked,
+            &base,
             &self.scene_palette(),
         ));
         self.scene_version = next_scene_version();
@@ -5017,6 +5106,10 @@ impl AppState {
         {
             self.edit_request = None;
         }
+        {
+            let doc = &self.document;
+            self.plugin_edit_requests.retain(|id| !gone(doc, id));
+        }
         if self
             .rename_draft
             .as_ref()
@@ -5963,6 +6056,8 @@ fn body_kind(doc: &Document, r: BodyRef) -> BodyKind {
         Some(FeatureKind::Revolve { .. }) => BodyKind::Revolution,
         Some(FeatureKind::MeshBody { .. }) => BodyKind::Mesh,
         Some(FeatureKind::StepBody { .. }) => BodyKind::Step,
+        // Plug-in-Körper: die Art ihrer Bauanleitung, wie das Symbol in `icons::FeatureIcon::of`.
+        Some(FeatureKind::PluginBody(b)) => crate::plugin_look::recipe_kind(&b.recipe),
         _ => BodyKind::Combined,
     }
 }
@@ -6035,17 +6130,10 @@ fn carried_body(kind: &FeatureKind) -> Option<BodyRef> {
     }
 }
 
-/// Schreibt die Lage `t` in einen Netz-Körper.
+/// Schreibt die Lage `t` in einen Netz-Körper (bei einem Plug-in-Netzkörper als Lage des
+/// Nutzers, Ruling 20).
 fn set_transform(kind: &mut FeatureKind, t: MeshTransform) {
-    if let FeatureKind::MeshBody {
-        offset,
-        rotation,
-        scale,
-        ..
-    } = kind
-    {
-        (*offset, *rotation, *scale) = (t.offset, t.rotation, t.scale);
-    }
+    kind.set_mesh_transform(t);
 }
 
 impl AppState {
@@ -6290,6 +6378,11 @@ impl AppState {
         };
         if old == t {
             return Ok(());
+        }
+        // Ein Plug-in-Netzkörper lässt sich verschieben und drehen, sein Maßstab bleibt 1
+        // (Ruling 20).
+        if t.scale != old.scale && self.document.plugin_body(r.feature).is_some() {
+            return self.fail(tr!("state-plugin-mesh-scale"));
         }
         self.update_mesh_body(r, |k| set_transform(k, t), None)
     }

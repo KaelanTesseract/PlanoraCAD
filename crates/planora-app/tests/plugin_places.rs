@@ -235,7 +235,8 @@ fn body_menu_needs_model_read() {
     let m = tasten(&mut r, eintrag.center(), PointerButton::Primary);
     assert!(!hat(&m, "kontext"), "gesperrt, kein Aufruf: {m:?}");
 
-    // Mit dem Recht: Klick ruft den Befehl mit der Kennung der Spitze.
+    // Mit dem Recht: Klick ruft den Befehl mit der Kennung des Körpers (die Kennung des Features,
+    // das ihn angelegt hat; bei diesem einfachen Körper ist sie zugleich die Spitze).
     let mut r = rig_modellrecht(true);
     let name = körper(&mut r);
     let tip = r.ws().active_tab().state.document.body_tips()[0].0;

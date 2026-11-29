@@ -2,9 +2,9 @@
 
 > **Lizenz zuerst:** Plug-ins müssen unter einer GPL-3.0-verträglichen Lizenz stehen (zum Beispiel `GPL-3.0-only`, `GPL-3.0-or-later`, `MIT`, `Apache-2.0`). Beim Installieren prüft das Programm die Angabe `license` in der `plugin.toml` (SPDX-Kennungen ohne Rücksicht auf Groß- und Kleinschreibung) und zeigt bei unbekannten oder unverträglichen Lizenzen einen deutlichen Hinweis.
 
-Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt, unter Windows und Ubuntu gleich. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen (mit Tastenkürzel), Dialoge mit Zahlen, Formeln, Listen und Tabellen öffnen, eigene Daten im Dokument speichern (mit Rückgängig), Knoten im Modellbrowser zeigen, Dateien über den Datei-Dialog lesen und schreiben und mit Erlaubnis des Nutzers Webseiten abrufen, einen Ordner benutzen und Skizzenprofile lesen. Es sieht nur, was die Schnittstelle ihm gibt.
+Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt, unter Windows und Ubuntu gleich. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen (mit Tastenkürzel), Dialoge mit Zahlen, Formeln, Listen und Tabellen öffnen, eigene Daten im Dokument speichern (mit Rückgängig), Knoten im Modellbrowser zeigen, Dateien über den Datei-Dialog lesen und schreiben und mit Erlaubnis des Nutzers Webseiten abrufen, einen Ordner benutzen, Skizzenprofile lesen und Körper ins Modell setzen. Es sieht nur, was die Schnittstelle ihm gibt.
 
-> **Schnittstelle 0.5 – die einzige.** Das Programm lädt nur Plug-ins mit `api = "0.5"`. Ältere Plug-ins (0.1 bis 0.4) bleiben in der Liste sichtbar, aber abgeschaltet, mit einer klaren Meldung, siehe [Ältere Plug-ins](#ältere-plug-ins). Neu in 0.5 sind Hintergrund-Aufgaben (Jobs) mit Fortschritt und „Abbrechen“, Dateien in Stücken (auch über 64 MiB), ein eigener Datenordner je Plug-in, lange Rückgängig-Schritte über mehrere Aufrufe, Schritt-Texte mit Werten, Kennung und Stand des Dokuments, das Ereignis `recovered` nach einem Neustart, Datum und Uhrzeit und ein gemeinsames Speicherbudget bis 4 GiB. Befehle kommen nur noch über `run-command-in` (`run-command` gibt es nicht mehr).
+> **Schnittstelle 0.6 – die einzige.** Das Programm lädt nur Plug-ins mit `api = "0.6"`. Ältere Plug-ins (0.1 bis 0.5) bleiben in der Liste sichtbar, aber abgeschaltet, mit einer klaren Meldung, siehe [Ältere Plug-ins](#ältere-plug-ins). Neu in 0.6 sind Körper aus Plug-ins (Recht `model-write`, Schnittstelle `bodies`, Export `on-edit-body`, siehe [Körper schreiben](#körper-schreiben-recht-model-write)), das Lesen von Körpern, Abstand und Überschneidung, das Hervorheben, stabile Profil-Schlüssel (`key`, `model.profile`) und `pick-kind::body`. Neu in 0.5 waren Hintergrund-Aufgaben (Jobs) mit Fortschritt und „Abbrechen“, Dateien in Stücken (auch über 64 MiB), ein eigener Datenordner je Plug-in, lange Rückgängig-Schritte über mehrere Aufrufe, Schritt-Texte mit Werten, Kennung und Stand des Dokuments, das Ereignis `recovered` nach einem Neustart, Datum und Uhrzeit und ein gemeinsames Speicherbudget bis 4 GiB. Befehle kommen nur noch über `run-command-in` (`run-command` gibt es nicht mehr).
 
 ## Inhalt
 
@@ -25,6 +25,7 @@ Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das Pla
 - [Eigener Datenordner](#eigener-datenordner)
 - [Datum und Uhrzeit](#datum-und-uhrzeit)
 - [Modell lesen (Recht `model-read`)](#modell-lesen-recht-model-read)
+- [Körper schreiben (Recht `model-write`)](#körper-schreiben-recht-model-write)
 - [Rechte und Anfragen](#rechte-und-anfragen)
 - [Arbeitsbereiche, Leiste und Baum](#arbeitsbereiche-leiste-und-baum)
 - [Zeichenfläche und Zeichenbefehle (Bytes)](#zeichenfläche-und-zeichenbefehle-bytes)
@@ -68,7 +69,7 @@ So sieht die Datei eines Plug-ins aus (so steht sie in `beispiel-flaeche`):
 id = "planora.beispiel-flaeche"
 name = "Beispiel-Fläche"
 version = "0.3.0"
-api = "0.5"
+api = "0.6"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
 description = "Beispiel-Plug-in: zwei Arbeitsbereiche mit Zeichenfläche, …"
@@ -84,7 +85,7 @@ document-schema = 2
 | `id` | ja | Kleinbuchstaben, Ziffern, Punkte und Bindestriche, mindestens ein Punkt, höchstens 64 Zeichen. Das erste Teilstück vor dem ersten Punkt hat keinen Bindestrich. Die Kennung ist dauerhaft: Wer sie ändert, ist für das Programm ein anderes Plug-in (auch die Daten im Dokument und die Tastenbelegungen hängen an ihr). |
 | `name` | ja | Anzeigename, nicht leer |
 | `version` | ja | genau wie bei SemVer, zum Beispiel `1.2.3` oder `1.3.0-beta.1` |
-| `api` | ja | Schnittstellenversion: `"0.5"` (ältere siehe [Ältere Plug-ins](#ältere-plug-ins)) |
+| `api` | ja | Schnittstellenversion: `"0.6"` (ältere siehe [Ältere Plug-ins](#ältere-plug-ins)) |
 | `license` | ja | SPDX-Kennung, GPL-3.0-verträglich |
 | `author` | nein | Name des Autors; ändert er sich bei einem Update, fragt das Programm Rechte neu ab |
 | `description` | nein | Kurzbeschreibung |
@@ -98,7 +99,7 @@ document-schema = 2
 
 ## Die Schnittstelle (WIT)
 
-Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `planora:plugin@0.5.0`, Welt `plugin`); es gibt nur diese eine Fassung. Das Plug-in bekommt vom Programm diese Schnittstellen:
+Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `planora:plugin@0.6.0`, Welt `plugin`); es gibt nur diese eine Fassung. Das Plug-in bekommt vom Programm diese Schnittstellen:
 
 | Schnittstelle | Funktionen | Recht |
 | --- | --- | --- |
@@ -113,7 +114,8 @@ Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `pl
 | `data` | `list`, `size`, `read`, `read-at`, `write`, `append`, `finish`, `abort`, `remove` je mit `area` (`data` oder `cache`) und relativem Pfad, `usage() -> u64` (siehe [Eigener Datenordner](#eigener-datenordner)) | – |
 | `job` | `start(kind, input, label-key, label-args, watch) -> result<job-id, string>`, `cancel(id)` (siehe [Hintergrund-Aufgaben](#hintergrund-aufgaben-jobs)) | – |
 | `job-ctx` | `progress(fraction)`, `cancelled() -> bool`; nur in einem Job wirksam (sonst tut `progress` nichts und `cancelled` liefert `false`) | – |
-| `model` | `sketches()`, `profiles(skizze)` | `model-read` |
+| `model` | `sketches()`, `profiles(skizze)`, `bodies()`, `distance(a, b)`, `interference(a, b)`, `highlight(körper)`, `profile(skizze, key)` (siehe [Modell lesen](#modell-lesen-recht-model-read)) | `model-read` |
+| `bodies` | `insert(rezept, eigenschaften, params)`, `replace(körper, …)`, `remove(körper)`, `own()`: Körper des Plug-ins schreiben, nur in einem offenen Schritt (siehe [Körper schreiben](#körper-schreiben-recht-model-write)) | `model-write` |
 | `canvas` | `upsert`, `remove`, `clear-layer`, `set-layers`, `set-snap-points`, `set-drag-layer`, `set-selection`, `set-cursor-hint`, `fit-view`, `set-grid`, `want-hover`, `begin-tool`, `end-tool` (siehe [Zeichenfläche](#zeichenfläche-und-zeichenbefehle-bytes)) | – |
 | `settings` | `get(key) -> option<string>`: der gespeicherte Wert einer Einstellung (siehe [Einstellungen](#einstellungen)) | – |
 | `clipboard` | `write-text(text)`: nur schreiben, nur in einem vom Nutzer ausgelösten Aufruf (siehe [Zwischenablage](#zwischenablage)) | – |
@@ -133,7 +135,8 @@ Das Plug-in selbst muss diese Funktionen liefern (auch wenn es sie nicht braucht
 | `section-upgrade(old-schema, bytes)` | beim Öffnen eines Dokuments mit älterem Schema | nur lesen |
 | `tree()` | das Programm braucht die Baumknoten des aktiven Dokuments | nur lesen |
 | `on-tree(node, event)` | `select`, `set-visible(bool)`, `command(id)` an einem Knoten | `select` nur lesen, sonst alles |
-| `on-model(changed)` | Skizzen des aktiven Dokuments haben sich geändert (höchstens einmal je Bild) | nur lesen |
+| `on-model(changed)` | Skizzen oder Körper des aktiven Dokuments haben sich geändert (höchstens einmal je Bild) | nur lesen |
+| `on-edit-body(body, params)` | der Nutzer will einen Körper des Plug-ins bearbeiten (Doppelklick, „Bearbeiten“); `params` sind die gespeicherten Werte | alles |
 | `on-canvas(workspace, event)` | Ereignisse der Zeichenfläche eines Arbeitsbereichs (siehe [Werkzeuge und Ziehen](#werkzeuge-und-ziehen)) | alles; `tool-ended(cancelled)` nur lesen |
 | `workspace-tree(workspace)` | die Baumknoten eines Arbeitsbereichs | nur lesen |
 | `on-workspace-tree(workspace, node, event)` | wie `on-tree`, im Baum des Arbeitsbereichs | `select` nur lesen, sonst alles |
@@ -181,7 +184,7 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
    [dependencies]
    wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
    ```
-4. **WIT-Datei bereitstellen.** Kopiere `crates/planora-plugin-api/wit/plugin.wit` (beginnt mit `package planora:plugin@0.5.0;`) nach `wit/plugin.wit` in dein Projekt. Wer die Zeichenfläche nutzt, bindet zusätzlich den Crate `planora-plugin-api` ein (Pfad oder Git; er hat keine Abhängigkeiten) und schreibt die Zeichenbefehle mit `planora_plugin_api::draw::Writer`.
+4. **WIT-Datei bereitstellen.** Kopiere `crates/planora-plugin-api/wit/plugin.wit` (beginnt mit `package planora:plugin@0.6.0;`) nach `wit/plugin.wit` in dein Projekt. Wer die Zeichenfläche nutzt, bindet zusätzlich den Crate `planora-plugin-api` ein (Pfad oder Git; er hat keine Abhängigkeiten) und schreibt die Zeichenbefehle mit `planora_plugin_api::draw::Writer`.
 5. **`src/lib.rs` schreiben.** `wit_bindgen::generate!` erzeugt die Bindungen aus der WIT-Datei, dann setzt ein Typ `Guest` um. `generate_all` lässt wit-bindgen auch Bindungen für Schnittstellen aus anderen WIT-Paketen erzeugen, die eine Welt einbindet (ohne die Angabe müsste jede davon unter `with` stehen, sonst bricht der Bau ab). `plugin.wit` braucht heute keine fremden Pakete; die Angabe schadet nicht. Die Typen der Schnittstelle liegen unter `planora::plugin::…`. Das kleinste Plug-in:
    ```rust
    // Der erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
@@ -526,8 +529,83 @@ for s in model::sketches()? {                       // alle Skizzen des aktiven 
   - `polyline(punkte)`: Splines, Ellipsen und Kegelschnitte, angenähert mit höchstens 0,01 mm Abweichung (Anfang und Ende genau).
   - Die äußere Schleife läuft gegen den Uhrzeigersinn, Löcher im Uhrzeigersinn. Bei 3D-Skizzen gibt es nur die ebenen Profile in der Skizzenebene.
 - Fehler: unbekannte Kennung („Keine Skizze mit der Kennung … im aktiven Dokument.“), unterdrückte oder fehlerhafte Skizze („… ist nicht berechnet“), mehr als 1 000 000 Punkte oder geschätzt über 64 MiB („… sind zu groß für ein Plug-in“).
-- `on-model(changed)` meldet höchstens einmal je Bild die Kennungen (sortiert) der Skizzen, die neu sind, gelöscht wurden oder deren Profile, Ebene oder Name sich geändert haben. Es gilt nur für das aktive Tab; ein Tab-Wechsel meldet `on-document(switched)` und kein `on-model`. `on-model` bekommt nur ein Plug-in, das `model-read` gerade hat (auch „Nur diesmal“).
+- `on-model(changed)` meldet höchstens einmal je Bild die Kennungen (sortiert) der Skizzen, die neu sind, gelöscht wurden oder deren Profile, Ebene oder Name sich geändert haben, **und** die Kennungen von Körpern (siehe unten), die neu sind, verschwanden oder sich geändert haben **können**. „Können“ heißt: Der Ergebnisstand eines Körpers kann sich auch bewegen, wenn sich ein anderer Körper geändert hat (hinter Verschieben, Verrechnen oder Verrunden); das Programm meldet dann lieber einmal zu viel. Wer den Körper braucht, liest ihn mit `bodies()` neu und vergleicht selbst. Es gilt nur für das aktive Tab; ein Tab-Wechsel meldet `on-document(switched)` und kein `on-model`. `on-model` bekommt nur ein Plug-in, das `model-read` gerade hat (auch „Nur diesmal“).
+- **Körper lesen:** `bodies()` liefert alle sichtbaren Körper des aktiven Dokuments als `body-info`: `id`, `name`, `owner` (die Kennung des Plug-ins, das den Körper gebaut hat; `none` bei Körpern des Nutzers), die Hülle `min`/`max` in Weltkoordinaten (mm) und das `volume` in mm³ (`none` bei Netz-Körpern). **Die Kennung ist die `FeatureId` des Features, das den Körper angelegt hat**, überall dieselbe: in `bodies()`, `bodies.insert`, `ctx.target` bei `tree.body`, `pick-kind::body` und `on-model`. Verschieben, Verrunden oder Bohren ändern sie nicht. Verrechnet der Nutzer den Körper in einen anderen, ist er kein eigener Körper mehr (seine Kennung ist dann unbekannt); der Zielkörper behält seine Kennung. Hat ein Feature mehrere Körper (eine Extrusion mehrerer Profile), steht es als **ein** Eintrag da: Hülle vereinigt, Volumen summiert. Das Volumen in `bodies()` kommt aus der Zerlegung in Dreiecke (rund, nicht genau); `interference` rechnet mit den genauen Masseneigenschaften, beide Zahlen weichen darum leicht voneinander ab.
+- `distance(a, b)` liefert den kleinsten Abstand der beiden Körper in mm (0 bei Berührung oder Überschneidung), `interference(a, b)` das Volumen der Überschneidung in mm³ (0, wenn sich beide nicht durchdringen). Ein Netz-Körper hat kein Volumen: `interference` mit ihm liefert `unsupported: …`; `distance` geht, aber ein Netz-Körper **innerhalb** eines Volumenkörpers hat einen Abstand größer als 0, weil nur die Oberflächen verglichen werden. Paare, die der Kern nicht messen kann, melden ebenfalls `unsupported: …`. Beide Aufrufe laufen innerhalb des Aufrufs des Plug-ins und zählen zu dessen Frist (siehe [Zeitgrenzen](#zeitgrenzen-und-speichergrenzen)); in einem Job gehen sie nicht (`not-in-job`). **Eine einzelne Boolesche Operation lässt sich nicht unterbrechen**: Meist reißt das Plug-in darum die Frist des Aufrufs, bevor der Abbruch ankommt. Kommt er doch, ist es ein **übersetzter Text** („Die Rechnung wurde abgebrochen, …“), keine feste Kennung: Das Plug-in kann ihn nicht vergleichen. Schwere Paare misst man darum nicht in `on-model` oder bei jedem Tastendruck.
+- `highlight(körper)` hebt die Körper im Modell hervor (Liste der Kennungen; unbekannte fallen weg, eine leere Liste hebt auf). Die Liste **ersetzt** die letzte Liste dieses Plug-ins; angezeigt wird die Vereinigung der Listen aller Plug-ins. Das Hervorheben endet, wenn das Plug-in endet oder das Tab wechselt, nicht mit dem Aufruf: Das Plug-in hebt selbst auf (etwa beim Schließen des Dialogs).
+- **Profile über `key`:** Jedes `profile` hat einen `key` (Text), der das Profil über Änderungen der Skizze hinweg wiedererkennt. `model.profile(skizze, key)` liefert das Profil mit diesem Schlüssel; `ok(none)`, wenn es nicht mehr vorkommt (für das Plug-in eine Warnung, kein Fehler). Vergleiche Profile **nicht** durch Vergleichen der Schlüsseltexte, sondern frage mit `model.profile` nach. Der Schlüssel ist begrenzt (höchstens 1 000 000 Bytes und 10 000 Teile), größere lehnt das Programm ab. `pick(profile)` liefert (Skizze, Index, `key`); `pick-kind::body` wählt einen Körper und liefert `picked::body(kennung)`.
 - Ohne Recht geben `model.*` einen Fehler; das Programm pflegt die Modelldaten nur, solange ein laufendes Plug-in `model-read` im Manifest hat und nicht auf Dauer abgelehnt wurde.
+
+## Körper schreiben (Recht `model-write`)
+
+Mit `model-write` setzt ein Plug-in Körper ins Modell. Ein solcher Körper ist ein **Feature im Verlauf** („Plug-in-Körper“) und danach ein gewöhnlicher Körper: Der Nutzer verschiebt, verrechnet, bohrt und exportiert ihn wie jeden anderen, er steht in der Stückliste, und eine Skizze oder ein Feature des Nutzers kann sich an seine Flächen hängen. Das Plug-in liefert nur eine **Bauanleitung** (`body-recipe`) und seine eigenen Werte (`params`); das Programm baut und berechnet den Körper selbst, auch nach dem Öffnen der Datei und wenn das Plug-in fehlt. Das Recht gibt es unter Windows und Ubuntu gleich; beim ersten Gebrauch fragt PlanoraCAD wie bei den anderen Rechten.
+
+```rust
+document::begin("zahnrad-einfuegen", &[])?;           // ein Schritt = ein Rückgängig-Schritt
+let id = bodies::insert(&recipe, &props, &params)?;   // recipe: BodyRecipe, props: BodyProps
+document::commit()?;
+```
+
+**Schritt.** `insert`, `replace` und `remove` gelten nur in einem offenen Schritt (`document.begin` oder `begin-long`, auch im Ergebnis eines Jobs in `on-job`); sonst kommt `no-transaction`. `commit` legt alle Änderungen des Schritts als **einen** Rückgängig-Schritt an, `rollback` verwirft sie (auch die Körper). Je Schritt höchstens 1000 Änderungen (`too-many-bodies`) und zusammen höchstens 256 MiB Körperdaten (`step-too-large`): gezählt werden `params`, Netz (12 Bytes je Punkt, 4 je Index), Profilpunkte (8 Bytes je Koordinate) und STEP-Text aller `insert` und `replace` des Schritts, geprüft vor dem Kopieren; ein neuer Schritt beginnt wieder bei null. Vor allem anderen prüft der Host, ob der Aufruf schreiben darf, das Recht `model-write` und den offenen Schritt; danach `params`, das Budget und erst dann die Anleitung. In einem Aufruf, der nur liest, und in `run-job` lässt sich nicht schreiben.
+
+| Aufruf | Wirkung |
+| --- | --- |
+| `insert(rezept, eigenschaften, params) -> kennung` | legt einen Körper an; die Kennung ist die des neuen Features und gilt schon vor dem `commit` |
+| `replace(körper, rezept, eigenschaften, params)` | baut den Körper neu (Bearbeiten); Kennung, Verlaufsplatz und Bezüge des Nutzers bleiben |
+| `remove(körper)` | entfernt den Körper |
+| `own() -> list<body-info>` | die Körper dieses Plug-ins |
+
+**Besitz.** Ein Plug-in ersetzt und entfernt nur **seine eigenen** Körper (`not-owner` bei fremden, `unknown-body` bei unbekannten oder in einen anderen verrechneten). Ein Körper, den der Nutzer verschoben oder als Ziel mit einem anderen verrechnet hat, bleibt Eigentum des Plug-ins. `remove` eines Körpers, an dem Features des Nutzers hängen, lehnt mit `in-use: …` ab; das Plug-in kann den Nutzer nicht fragen wie das Löschen im Baum. Einen im selben Schritt eingefügten Körper darf das Plug-in dort auch wieder ersetzen oder entfernen. Löscht der **Nutzer** einen Körper des Plug-ins im Baum, erfährt das Plug-in es nur über `on-model` (der Körper fehlt dann in `bodies()`), und nur, wenn es `model-read` hat. `own()` geht auch in lesenden Aufrufen (nur das Recht `model-write` zählt, kein offener Schritt), zeigt aber den Stand beim letzten Veröffentlichen des Programms: Körper des offenen Schritts und eines `commit` im selben Aufruf fehlen bis zum nächsten Aufruf.
+
+**`params`** sind Bytes des Plug-ins (höchstens 1 MiB, sonst `params-too-large`); das Programm liest sie nie. Es speichert sie am Feature und gibt sie bei `on-edit-body` zurück. Das Plug-in legt dort die Werte ab, mit denen es den Körper wieder bearbeiten kann (Zähne, Modul, Dicke, …), und versioniert sein Format selbst. **Prüfe `params` in `on-edit-body` wie fremde Eingaben:** Sie kommen aus dem Dokument, also aus irgendeiner Datei, von einer älteren Version deines Plug-ins oder von jemand anderem. Rechne mit kaputten, zu kurzen oder unbekannten Werten, lies sie robust (Version prüfen, Bereiche begrenzen) und lehne Unbrauchbares mit einer Meldung ab, statt abzustürzen; `beispiel-zahnrad` (`Werte::lesen`) zeigt das.
+
+### Bauanleitung (`body-recipe`)
+
+Alle Längen in **mm**, Winkel in **Grad**. Beim Eintragen prüft das Programm die Anleitung mit demselben Code wie beim späteren Bauen; ein Fehler kommt sofort aus `insert`/`replace` (siehe [Fehlerkennungen](#fehlerkennungen)).
+
+| Rezept | Inhalt |
+| --- | --- |
+| `extrude` | `plane` (Ursprung, x-Richtung, Normale, Weltkoordinaten in mm), `profile` (äußere Schleife und Löcher, Koordinaten in der Ebene), `depth` (> 0) und `direction`: `one-side` (in Richtung der Normale), `symmetric` (je halbe Dicke zu beiden Seiten), `reverse` (gegen die Normale) |
+| `revolve` | `plane`, `profile`, `axis` (x1, y1, x2, y2 in der Ebene) und `angle` (> 0 und höchstens 360). **Drehen geht nur in den Grenzen des Kerns:** ein Linienzug an der Achse über volle 360 Grad, ohne Löcher. Mit Löchern im Profil oder einem Winkel unter 360 Grad lehnt das Programm mit `unsupported: …` ab (das wartet auf den Kern) |
+| `step` | `bytes` (eine STEP-Datei als Text, höchstens 64 MiB; alle STEP-Texte eines Dokuments zusammen höchstens 200 MiB) und `pose`. Die Datei muss **genau einen** Körper enthalten, sonst `invalid-recipe: …`. Gleiche Texte liegen nur einmal im Dokument |
+| `mesh` | `points` (x, y, z), `indices` (Dreiecke, Dreierliste; jede Nummer muss einen Punkt haben, alle Zahlen endlich, höchstens 50 Millionen Dreiecke) und `pose`. Ein Netz-Körper hat kein Volumen (`volume` ist `none`), geht aber in Anzeige, Verschieben und Export |
+
+**Lage.** `pose` ist eine 3×4-Matrix zeilenweise (links die Drehung, rechts die Verschiebung in mm) und muss **starr** sein: nur Drehung und Verschiebung, kein Skalieren, Scheren oder Spiegeln (sonst `invalid-recipe: …`). `extrude` und `revolve` tragen ihre Lage in `plane`.
+
+**Profil.** Segmente und Schleifen wie bei `model.profiles` (äußere Schleife gegen den Uhrzeigersinn, Löcher im Uhrzeigersinn); die Kontur muss geschlossen sein, Lücken lehnt das Programm ab. Höchstens 1 000 000 Punkte je Profil (Linie 2, Bogen 1, Polylinie je Punkt).
+
+### Eigenschaften (`body-props`)
+
+`name` (nicht leer, höchstens 200 Zeichen), `color` (`none` oder RGBA als `0xRRGGBBAA`), `folder` (Ordner im Baum, höchstens 200 Zeichen) und `note` (Bemerkung für die Stückliste, höchstens 1000 Zeichen; die Stückliste zeigt sie auf 80 Zeichen gekürzt). Farbe, Ordner und Bemerkung gibt es nur bei Körpern von Plug-ins. **Änderungen des Nutzers gewinnen:** Hat der Nutzer Name, Farbe, Ordner oder Bemerkung eines Körpers selbst geändert, lässt `replace` diesen Wert stehen; das Programm merkt sich je Wert, ob der Nutzer ihn gesetzt hat. Nur „Vorgabe“ bei der Farbe gibt den Wert dem Plug-in zurück.
+
+### Bezüge des Nutzers überleben `replace` – wenn die Segmente gleich laufen
+
+Skizzen und Features des Nutzers hängen an den **Flächen** eines Körpers. Das Programm erkennt eine Fläche an ihrer Rolle im Rezept (zum Beispiel: die Seitenfläche des n-ten Segments der äußeren Schleife). Beim `replace` finden die Bezüge ihre Fläche nur dann wieder, **wenn das neue Profil dieselbe Segmentreihenfolge und dasselbe Startsegment hat** wie das alte: dieselben Schleifen in derselben Reihenfolge, in jeder Schleife dasselbe erste Segment, dieselbe Zahl und Art der Segmente. Das **muss das Plug-in sicherstellen**:
+
+- Beginne die Kontur immer an derselben Stelle (etwa am ersten Zahn) und laufe immer in derselben Richtung.
+- Ändern sich nur Maße (Dicke, Modul, Lage), bleiben die Rollen gleich und die Bezüge halten.
+- Ändert sich die **Zahl** der Segmente oder verschiebt sich das Startsegment, kann ein Bezug seine Fläche nicht mehr finden, und das abhängige Feature meldet einen Fehler, bis der Nutzer den Bezug neu setzt. Wandert nur das Startsegment, folgen die Bezüge der Rolle (der Nummer), nicht der Geometrie: Sie landen dann an einer anderen Fläche.
+- Das Programm gleicht **nicht** nach Geometrie ab (das wäre geraten); wer die Reihenfolge ändert, bricht Bezüge.
+
+### Bearbeiten
+
+Doppelklick auf den Körper oder „<Name> bearbeiten“ im Rechtsklick ruft `on-edit-body(body, params)` des besitzenden Plug-ins (`body` ist die Kennung des Features, `params` sind die gespeicherten Werte). Das Plug-in öffnet seinen Dialog; bei OK ruft es in **einem** Schritt `document.begin`, `bodies.replace` und `commit`: ein Rückgängig-Schritt „<Name> bearbeiten“ (den Text setzt das Programm). Bricht der Nutzer ab, ruft das Plug-in nichts auf und es bleibt nichts zurück. Umbenennen, Unterdrücken und Löschen im Baum laufen nicht über `on-edit-body`. Läuft das Plug-in nicht (nicht installiert, abgeschaltet, ausgefallen), meldet die Statuszeile, dass Bearbeiten erst wieder mit dem Plug-in geht; der Körper bleibt benutzbar, wird gespeichert und exportiert, und `params` bleiben erhalten. Am Körper im Baum steht ein Hinweis mit Tooltip (das vorhandene Warnzeichen; die endgültige Form ist noch offen). Kommt das Plug-in mit derselben Kennung zurück, lässt sich der Körper wieder bearbeiten.
+
+### Verlauf, Symbol, Datei
+
+**Verschieben eines Netzkörpers.** Einen Körper mit `mesh`-Anleitung kann der Nutzer verschieben und drehen wie einen Netz-Körper (Ziehen, Position und Drehung in den Eigenschaften; der Maßstab bleibt 1). Das Programm merkt sich diese Lage des Nutzers getrennt von der `pose` der Anleitung; sie gilt statt ihrer, `bodies()` und `own()` melden die Hülle in dieser Lage. Ein späteres `replace` lässt sie stehen (die `pose` des Plug-ins ändert dann nur die gespeicherte Anleitung), solange der Körper ein Netz bleibt; ein `replace` mit einer anderen Art verwirft sie. Andere Plug-in-Körper verschiebt der Nutzer über das Feature „Verschieben“.
+
+Im Verlauf steht je Körper ein Eintrag; sein Symbol ist `icons/plugin.png` im Paket (mit den üblichen Varianten, siehe [Symbole](#symbole-dunkel-2x)); fehlt es, zeichnet das Programm ein allgemeines. Ein Dokument mit Plug-in-Körpern wird im Dateiformat **26** gespeichert; ohne Plug-in-Körper bleibt eine Datei Byte für Byte im alten Format. STEP-Texte liegen in der Formtabelle der Datei (gleiche Texte geteilt), Netze in der Netztabelle. Das Lesen der B-Rep-Flächen und Kanten eines Körpers gibt es noch nicht.
+
+### Beispiel `beispiel-zahnrad`
+
+`plugins/beispiel-zahnrad` ist das Muster für alles oben: Der Befehl „Zahnrad“ (Menü „Erstellen“) öffnet einen Dialog (Zähne, Modul, Dicke, Bohrung, optional ein Skizzenprofil) und setzt ein Stirnrad als Extrusion; die Bohrung ist ein Loch der Kontur, die Kontur beginnt immer am ersten Zahn mit fester Punktzahl je Zahn (damit Bezüge das Bearbeiten überleben). `on-edit-body` zeigt die gespeicherten Werte und ersetzt den Körper in einem Schritt. Ein gewähltes Profil merkt sich das Plug-in über den `key` und holt es mit `model.profile` zurück. „Abstand prüfen“ (Menü „Prüfen“) wählt zwei Körper (`pick-kind::body`), misst `distance` und `interference` und hebt beide hervor.
+
+Die Regelprüfungen des Programms laufen gegen `plugins/test-faelle`: Die Fälle für Körper (fremden Körper ersetzen, ohne Schritt, Rollback, ungültige Rezepte, STEP zweimal, `params` über 1 MiB, Profil-Schlüssel) sind **Ziele des einen Befehls `koerper`** (Ziel = Kennung · 100 + Fall), weil ein Plug-in höchstens 100 Befehle anmelden darf; weitere Fälle kommen ebenso über das Ziel.
+
+### Späte Fehler
+
+`commit = ok` heißt: Das Programm hat alles vorab geprüft, was es im Aufruf sehen kann. Selten scheitert das Anlegen des Schritts danach doch (ein Export beginnt im selben Bild, das Wiederherstellen schlägt fehl); dann legt das Programm nichts an und zeigt den Grund in der Statuszeile, ohne dass das Plug-in es erfährt. `document-changed` meldet `commit`, wenn sich das Dokument seit `begin` so geändert hat, dass die vorab vergebenen Kennungen eines Schritts mit `insert` nicht mehr stimmen (nur bei Schritten mit `insert`).
 
 ## Rechte und Anfragen
 
@@ -538,14 +616,14 @@ Es gibt vier Rechte:
 | `net` | `net.get` | verfügbar |
 | `fs-folder` | `folder.*` in einem gewählten Ordner | verfügbar |
 | `model-read` | `model.*`, `on-model`, „Im Modell wählen“ | verfügbar |
-| `model-write` | Modell ändern | noch nicht: `rights.request` antwortet ohne Nachfrage mit `denied`, der Installationsdialog zeigt „in dieser Version noch nicht verfügbar“ |
+| `model-write` | Körper ins Modell setzen, ersetzen, entfernen (`bodies.*`) | verfügbar; Nachfrage beim ersten Gebrauch (Erlauben, Nur diesmal, Ablehnen) wie bei den anderen Rechten |
 
 Ein Recht muss in der `plugin.toml` stehen und wird dann vom Nutzer erteilt:
 
 - Direkt nach dem Installieren hat ein Plug-in **kein** Recht.
 - Beim ersten Gebrauch (`rights.request`) fragt das Programm mit „Erlauben“, „Nur diesmal“ oder „Ablehnen“. „Erlauben“ und „Ablehnen“ gelten auf Dauer. „Nur diesmal“ wird nie gespeichert:
   - bei `net` gilt es nur für die Anfrage, die gefragt hat (und für Anfragen desselben Rechts, die bis zur Antwort warten); die nächste fragt wieder;
-  - bei `fs-folder` und `model-read` gilt es, bis die laufende Instanz endet (Neustart des Plug-ins oder des Programms), weil Ordner und Modell aus vielen kleinen Aufrufen bestehen.
+  - bei `fs-folder`, `model-read` und `model-write` gilt es, bis die laufende Instanz endet (Neustart des Plug-ins oder des Programms), weil Ordner und Modell aus vielen kleinen Aufrufen bestehen.
 - Jede Anfrage trägt eine Kennung (`request-id`), die das Plug-in von `rights.request`, `net.get` bzw. `ui.choose-file` zurückbekommt; die Antwort kommt später über `on-result` mit derselben Kennung. `rights.granted(recht)` sagt, ob das Recht gerade gilt (auf Dauer oder „Nur diesmal“).
 - Der Nutzer kann ein erteiltes Recht im Fenster „Zusatzmodule“ jederzeit zurücknehmen; beim Ordner-Recht vergisst das Programm dabei auch den Ordner.
 - Bei einem Update bleiben erteilte Rechte nur erhalten, wenn `author` und die Herkunft gleich bleiben (derselbe Repo-Link, oder beide aus einer Datei, oder beide mitgeliefert); ändert sich `net-hosts`, entfällt das Recht `net` und wird neu gefragt. Fehlt `author`, wird immer neu gefragt.
@@ -640,7 +718,7 @@ Jeder Befehl hat in `registration.commands` das Feld `places`: eine Liste fester
 
 Ein unbekannter Platz steht stattdessen unter `menu.addins` (ein Hinweis im Protokoll); höchstens 8 Plätze je Befehl. Menüs und Leiste bleiben unverändert, solange kein Plug-in dort einen Befehl hat. **Ein Befehl mit `workspace` steht an seinen Plätzen (Menüs, Leiste, `tree.body`) nur, solange sein Arbeitsbereich gezeigt wird**, wie in Fusion Menüs und Leisten zum aktiven Arbeitsbereich gehören; in „Konstruktion“ fehlt er dort. Befehle ohne `workspace` stehen überall. „Datei → Zusatzmodule“ und die Tastenbelegung bleiben davon unberührt. Alle Aufrufer außer dem Rechtsklick geben `ctx.workspace` (den bei der Anmeldung genannten Arbeitsbereich des Befehls) mit, der Knopf der Statuszeile ebenso; `ctx.target` ist dort `None`. Auch ein Befehl an `tree.body`, der aus einem Menü oder von einem Statusknopf kommt, hat kein Ziel: der Körper kommt nur aus dem Rechtsklick im Baum. Bei offener Skizze oder gesperrtem Dokument sind die Einträge gesperrt.
 
-**`run-command-in(id, ctx)`** ist der einzige Weg, auf dem Befehle ankommen. `ctx.workspace` ist der Arbeitsbereich, den der Befehl bei der Anmeldung (`command.workspace`) trägt; das Programm wechselt den Arbeitsbereich dabei nicht. Aus dem Kontextmenü der Fläche kommt zusätzlich `ctx.target` (das Element unter dem Zeiger); bei `tree.body` ist `ctx.target` die **Körperkennung**, und das ist die `FeatureId` der Spitze des Körpers (es gibt keine eigene Plug-in-Kennung für Körper; sie wechselt, wenn der Körper ein neues Feature bekommt). Menü, Leiste, Tastenkürzel, Zusatzmodule, Kontextmenü und der Knopf der Statuszeile rufen alle `run-command-in`; ein Befehl ist ein Rückgängig-Schritt.
+**`run-command-in(id, ctx)`** ist der einzige Weg, auf dem Befehle ankommen. `ctx.workspace` ist der Arbeitsbereich, den der Befehl bei der Anmeldung (`command.workspace`) trägt; das Programm wechselt den Arbeitsbereich dabei nicht. Aus dem Kontextmenü der Fläche kommt zusätzlich `ctx.target` (das Element unter dem Zeiger); bei `tree.body` ist `ctx.target` die **Körperkennung**: die `FeatureId` des Features, das den Körper angelegt hat. Sie bleibt dieselbe, wenn der Nutzer den Körper verschiebt, verrundet oder bohrt, und ist dieselbe Zahl wie `body-info.id` in `model.bodies()` und `bodies.insert`. Menü, Leiste, Tastenkürzel, Zusatzmodule, Kontextmenü und der Knopf der Statuszeile rufen alle `run-command-in`; ein Befehl ist ein Rückgängig-Schritt.
 
 ## Kontextmenü und Tooltips
 
@@ -674,7 +752,7 @@ Gelesen wird nur über Ereignisse: Strg+V ruft `on-paste(target, text)`, Strg+C 
 
 ## Symbole (dunkel, @2x)
 
-Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaeche")`) nennt sie ohne `.png`. Es gibt vier Varianten: `<name>.png`, `<name>-dark.png`, `<name>@2x.png` und `<name>-dark@2x.png`. Das Programm wählt nach Design und Auflösung (die `@2x`-Dateien ab 1,5 Pixel je Punkt) die beste vorhandene; fehlt eine Variante, gilt die nächstbeste. Grenzen: PNG, 256 KiB je Datei, 256 × 256 Pixel (`@2x` bis 512 × 512), kein SVG; der Schlüssel darf kein `/`, `\`, `:` oder `.` (außer dem `.png` am Ende) enthalten, nicht selbst auf `-dark` oder `@2x` enden (das wären Varianten eines anderen Symbols) und ist höchstens 256 Bytes lang. Die Symbole gelten in Menüs, Leiste, Umschalter, Baum und Kontextmenü; das Programm sucht die Dateien einmal je Plug-in und Version, nicht in jedem Bild.
+Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaeche")`) nennt sie ohne `.png`. Es gibt vier Varianten: `<name>.png`, `<name>-dark.png`, `<name>@2x.png` und `<name>-dark@2x.png`. Das Programm wählt nach Design und Auflösung (die `@2x`-Dateien ab 1,5 Pixel je Punkt) die beste vorhandene; fehlt eine Variante, gilt die nächstbeste. Grenzen: PNG, 256 KiB je Datei, 256 × 256 Pixel (`@2x` bis 512 × 512), kein SVG; der Schlüssel darf kein `/`, `\`, `:` oder `.` (außer dem `.png` am Ende) enthalten, nicht selbst auf `-dark` oder `@2x` enden (das wären Varianten eines anderen Symbols) und ist höchstens 256 Bytes lang. Die Symbole gelten in Menüs, Leiste, Umschalter, Baum und Kontextmenü; das Programm sucht die Dateien einmal je Plug-in und Version, nicht in jedem Bild. Das Symbol des Plug-ins selbst ist `icons/plugin.png` (mit den Varianten oben): Die Verlaufsleiste zeigt es bei den Körpern, die das Plug-in angelegt hat; ohne diese Datei zeichnet das Programm ein allgemeines Plug-in-Symbol.
 
 ## Zeitgrenzen und Speichergrenzen
 
@@ -705,6 +783,15 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | Baum (`tree`, `workspace-tree`) | 10 000 Knoten, Tiefe 32, 256 Bytes je Text, 32 Befehle je Knoten; zusammen 16 MiB, darüber Ausfall |
 | Fehlertext eines Exports (`result<_, string>`) | 1 MiB, darüber Ausfall; angezeigt gekürzt auf 4 KiB |
 | `model.profiles` | 1 000 000 Punkte bzw. geschätzt 64 MiB je Aufruf |
+| `bodies`: Änderungen je Schritt | 1000 (`too-many-bodies`) |
+| `bodies`: Körperdaten je Schritt | 256 MiB zusammen (`params`, Netz, Profilpunkte zu 8 Bytes je Koordinate, STEP-Text), geprüft vor dem Kopieren (`step-too-large`) |
+| `bodies`: `params` | 1 MiB je Körper (`params-too-large`) |
+| `bodies`: Name, Ordner, Bemerkung | 200, 200 bzw. 1000 Zeichen |
+| `bodies`: Profil im Rezept | 1 000 000 Punkte |
+| `bodies`: STEP-Text, alle STEP-Texte des Dokuments | 64 MiB bzw. 200 MiB zusammen |
+| `bodies`: Netz | 50 Millionen Dreiecke |
+| `model.profile`: Schlüssel | 1 000 000 Bytes, 10 000 Teile |
+| `model.distance`, `model.interference` | die Frist des Aufrufs; eine einzelne Boolesche lässt sich nicht unterbrechen |
 | Zeichenfläche: Bytes je Aufruf (`upsert`, `remove`, `set-snap-points`, `set-drag-layer`, `set-selection`) | 16 MiB, geprüft vor dem Kopieren |
 | Elemente je Arbeitsbereich und Tab (alle Ebenen) | 1 000 000 |
 | Ebenen je Arbeitsbereich und Tab (`set-layers`, `upsert`, `set-snap-points`) | 64 |
@@ -730,7 +817,7 @@ WASI-Sockets (`wasi:sockets`) und Namensauflösung sind abgeschaltet: Netz gibt 
 
 ## Fehlerkennungen
 
-Neue Fehler aus 0.5 kommen als feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann:
+Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die Kennungen der Körper (`bodies`, `model`) gibt es seit 0.6. Bei Kennungen mit Doppelpunkt steht ein übersetzter Text dahinter („`invalid-recipe: …`“): Vergleiche den Anfang.
 
 | Kennung | Wann |
 | --- | --- |
@@ -740,21 +827,32 @@ Neue Fehler aus 0.5 kommen als feste Kennungen (nicht übersetzt), damit das Plu
 | `transaction-open` | `document.begin` oder `begin-long`, während schon ein Schritt offen ist |
 | `data-full` | `data.write` oder `data.append` über `data-mb` |
 | `not-appending` | `finish` ohne vorheriges `append` auf dasselbe Ziel |
+| `no-transaction` | `bodies.insert`, `replace` oder `remove` ohne offenen Schritt |
+| `unsupported: …` | das Rezept ist gültig, aber der Kern kann es noch nicht (Drehen mit Löchern oder unter 360 Grad); `interference` mit einem Netz-Körper (ohne Volumen) und Paare, die der Kern nicht messen kann |
+| `invalid-recipe: …` | die Angaben taugen nicht (Ebene, Profil nicht geschlossen, Dicke, Achse, Lage nicht starr, Name leer oder zu lang, STEP ohne genau einen Körper, fehlerhaftes Netz, Zahl außerhalb des Bereichs) |
+| `in-use: …` | `remove` eines Körpers, an dem Features des Nutzers hängen (die Namen stehen dahinter) |
+| `unknown-body` | die Kennung ist kein Plug-in-Körper, nicht (mehr) vorhanden oder in einen anderen Körper verrechnet |
+| `not-owner` | der Körper gehört einem anderen Plug-in |
+| `params-too-large` | `params` über 1 MiB |
+| `too-many-bodies` | mehr als 1000 Änderungen in einem Schritt |
+| `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text) |
+| `document-changed` | beim `commit`: das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht mehr stimmen (nur Schritte mit `insert`) |
 
 Die übrigen Fehler sind Texte für den Nutzer in seiner Sprache (etwa „Kein Dokument offen.“). Auch eine zu volle Zeichenfläche meldet sich mit einem übersetzten Text („Zu viel Text in der Zeichenfläche …“), wie alle Fehler der Fläche.
 
 ## Ältere Plug-ins
 
-PlanoraCAD spricht nur die Schnittstelle 0.5; eine Abwärtskompatibilität zu 0.1 bis 0.4 gibt es nicht. Das Programm erkennt ein älteres Plug-in am Feld `api` der `plugin.toml`. Ein schon installiertes bleibt in „Datei → Zusatzmodule → Verwalten …“ sichtbar, ist aus und zeigt: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.5. Bitte eine neue Fassung des Plug-ins installieren.“ Nichts stürzt ab. Der Katalog zeigt dieselbe Meldung statt „Installieren“.
+PlanoraCAD spricht nur die Schnittstelle 0.6; eine Abwärtskompatibilität zu 0.1 bis 0.5 gibt es nicht. Das Programm erkennt ein älteres Plug-in am Feld `api` der `plugin.toml`. Ein schon installiertes bleibt in „Datei → Zusatzmodule → Verwalten …“ sichtbar, ist aus und zeigt: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.6. Bitte eine neue Fassung des Plug-ins installieren.“ Nichts stürzt ab. Der Katalog zeigt dieselbe Meldung statt „Installieren“.
 
-Ein Plug-in auf 0.5 umstellen:
+Ein Plug-in auf 0.6 umstellen:
 
-1. `wit/plugin.wit` durch `crates/planora-plugin-api/wit/plugin.wit` ersetzen (`package planora:plugin@0.5.0;`).
-2. In `plugin.toml` `api = "0.5"` setzen und die Version erhöhen.
+1. `wit/plugin.wit` durch `crates/planora-plugin-api/wit/plugin.wit` ersetzen (`package planora:plugin@0.6.0;`).
+2. In `plugin.toml` `api = "0.6"` setzen und die Version erhöhen.
 3. `run_command` streichen; Befehle kommen über `run_command_in(id, ctx)`.
 4. Fehlende Exporte ergänzen, notfalls leer (siehe das kleinste Plug-in in [Schritt 5](#erstes-plug-in-in-rust-schritt-für-schritt)), auch die neuen `run_job` und `on_job`.
 5. `document::begin(key)` wird `document::begin(key, &[])`; `match` über `DocumentEvent` braucht `StepCancelled` und `Recovered`.
-6. Neu bauen, packen und als neue Version veröffentlichen (Tag = Version, siehe unten).
+6. Von 0.5 auf 0.6: Der Export `on_edit_body(body, params)` kommt dazu (notfalls `Ok(())`); `Profile` hat das neue Feld `key`, `Picked::Profile` einen dritten Wert (`key`), `Picked::Body(u64)` und `PickKind::Body` sind neu (`match` ergänzen). Wer Körper schreibt, trägt `model-write` in `rights` ein.
+7. Neu bauen, packen und als neue Version veröffentlichen (Tag = Version, siehe unten).
 
 Ab 1.0 friert die Schnittstelle ein: Nebenversionen fügen dann nur noch hinzu, ein Bruch kommt erst mit 2.0.
 

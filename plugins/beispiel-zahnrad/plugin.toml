@@ -1,0 +1,8 @@
+id = "planora.beispiel-zahnrad"
+name = "Beispiel-Zahnrad"
+version = "0.1.0"
+api = "0.6"
+author = "Dennis Guse"
+license = "GPL-3.0-only"
+description = "Beispiel-Plug-in: setzt ein Stirnrad als Körper ins Modell, bearbeitet es per Doppelklick und prüft Abstand und Überschneidung zweier Körper."
+rights = ["model-read", "model-write"]

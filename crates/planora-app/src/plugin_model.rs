@@ -33,16 +33,22 @@
 //! meldet kein `on-model` (die Plug-ins bekommen `on-document(switched)`).
 
 use crate::workspace::Workspace;
-use planora_feature::{Document, FeatureKind};
+use planora_feature::{BodyExtent, Document, FeatureId, FeatureKind, extent_of};
 use planora_i18n::tr;
-use planora_kernel::{ProfileLoop, Segment as KSegment, segment_end};
+use planora_kernel::boolean::{BoolOp, BooleanError};
+use planora_kernel::{
+    AnalyticKernel, Kernel, ProfileLoop, Segment as KSegment, Solid, segment_end,
+};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DVec2, DVec3, Frame, TAU};
+use planora_measure::{Element, MassError, MeasureError};
+use planora_mesh::Mesh;
 use planora_plugin_host::PluginHost;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::rights::Grant;
-use planora_plugin_host::runtime::{Placement, Profile, Segment, SketchInfo};
+use planora_plugin_host::runtime::{BodyInfo, Placement, Profile, Segment, SketchInfo};
 use planora_sketch::model::Sketch;
+use planora_sketch::{parse_profile_key, profile_key};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
@@ -55,9 +61,9 @@ pub const CHORD_TOL: f64 = 0.01;
 const MAX_DEPTH: u32 = 18;
 /// Höchstens so viele Punkte je Polylinie (Schutz vor entarteten Kurven).
 const MAX_POINTS: usize = 200_000;
-/// Höchstens so viele Punkte je Antwort von `model.profiles` (Linie 2, Bogen 1, Polylinie je
-/// Punkt), sonst ein Fehler statt der Daten.
-pub const MAX_PROFILE_POINTS: usize = 1_000_000;
+/// Höchstens so viele Punkte je Antwort von `model.profiles`; die Grenze gehört `planora-feature`
+/// (eine Quelle für App, Projekt und Host).
+pub use planora_feature::plugin_bodies::MAX_PROFILE_POINTS;
 /// Höchstens so viele Bytes je Antwort von `model.profiles` (geschätzt).
 pub const MAX_PROFILE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -134,11 +140,101 @@ struct Reported {
 /// der Körper und die Feature-Liste (ein anderes Dokument im selben Tab hat eine andere).
 type DocKey = (u64, u64, usize, usize);
 
+/// Stand der sichtbaren Körper je Ersteller (Festlegung 2): je Körper Feature, Index und
+/// Ergebnisstand ([`Document::result_version`]).
+type BodyStand = BTreeMap<u64, Vec<(u64, usize, u64)>>;
+
+/// Die sichtbaren Körper nach Ersteller-Kennung ([`Document::body_creator`]), mit ihrem
+/// Ergebnisstand. Verrechnete Körper stehen nicht mehr unter ihrem eigenen Ersteller; der
+/// Zielkörper behält seinen Ersteller und bekommt einen neuen Stand.
+fn body_stand(doc: &Document) -> BodyStand {
+    let mut out = BodyStand::new();
+    let refs = doc
+        .visible_bodies()
+        .into_iter()
+        .map(|v| v.body)
+        .chain(doc.visible_meshes().into_iter().map(|v| v.body));
+    for r in refs {
+        out.entry(doc.body_creator(r).0).or_default().push((
+            r.feature.0,
+            r.index,
+            doc.result_version(r.feature),
+        ));
+    }
+    out
+}
+
+/// Die sichtbaren Körper eines Erstellers (Festlegung 2), als Kopien für die Dienste
+/// `model.bodies`, `distance` und `interference`. Sie werden nur neu kopiert, wenn sich der
+/// Ergebnisstand eines ihrer Körper ändert; Hülle und Volumen erst bei Bedarf.
+struct Creator {
+    /// Feature, Index und Ergebnisstand je Körper (derselbe Stand wie in [`body_stand`]).
+    stand: Vec<(u64, usize, u64)>,
+    name: String,
+    /// Besitzer eines Plug-in-Körpers; `None` bei Körpern des Nutzers.
+    owner: Option<String>,
+    solids: Vec<Arc<Solid>>,
+    /// Netz-Körper, schon platziert.
+    meshes: Vec<Arc<Mesh>>,
+    /// `None`: noch nicht gerechnet.
+    extent: Option<Option<BodyExtent>>,
+}
+
+impl Creator {
+    /// Hülle und Volumen ([`extent_of`], dieselbe Rechnung wie `Document::creator_extent`),
+    /// beim ersten Bedarf gerechnet und behalten.
+    fn extent(&mut self) -> Option<BodyExtent> {
+        if self.extent.is_none() {
+            let meshes: Vec<Mesh> = self.meshes.iter().map(|m| m.as_ref().clone()).collect();
+            self.extent = Some(extent_of(self.solids.iter().map(Arc::as_ref), &meshes));
+        }
+        self.extent.flatten()
+    }
+}
+
+/// Ein Körper (alle eines Erstellers) für `distance` und `interference`.
+struct Side {
+    solids: Vec<Arc<Solid>>,
+    meshes: Vec<Arc<Mesh>>,
+    extent: BodyExtent,
+}
+
+impl Side {
+    /// Die Elemente zum Messen.
+    fn elements(&self) -> Vec<Element> {
+        let solids = self.solids.iter().map(|solid| Element::Body {
+            solid: solid.clone(),
+        });
+        let meshes = self
+            .meshes
+            .iter()
+            .map(|mesh| Element::MeshBody { mesh: mesh.clone() });
+        solids.chain(meshes).collect()
+    }
+}
+
+/// Ist zwischen den Hüllen ein Spalt (auf mindestens einer Achse)? Dann berühren sich die Körper
+/// sicher nicht.
+fn hulls_apart(a: &BodyExtent, b: &BodyExtent) -> bool {
+    let (lo, hi) = (a.min.max(b.min), a.max.min(b.max));
+    (hi - lo).min_element() < 0.0
+}
+
+/// Relative Zielgenauigkeit des Volumens einer Überschneidung.
+const INTERFERENCE_TOL: f64 = 1e-6;
+
+/// Fehler: unbekannte Körper-Kennung.
+const UNKNOWN_BODY: &str = "unknown-body";
+
 /// Die Skizzen des aktiven Tabs für die Dienste, dazu der zuletzt gemeldete Stand.
 pub(crate) struct ModelCache {
     tab: Option<u64>,
     doc: Option<DocKey>,
     entries: Vec<Entry>,
+    /// Die sichtbaren Körper des Dokuments, nach Ersteller.
+    creators: BTreeMap<u64, Creator>,
+    /// Der zuletzt gemeldete Stand der Körper ([`ModelCache::changes`]).
+    reported_bodies: BodyStand,
     /// Tab des zuletzt gemeldeten Stands und dieser Stand je Skizze ([`watch`]).
     watched: Option<u64>,
     reported: BTreeMap<u64, Reported>,
@@ -152,6 +248,8 @@ impl Default for ModelCache {
             tab: None,
             doc: None,
             entries: Vec::new(),
+            creators: BTreeMap::new(),
+            reported_bodies: BodyStand::new(),
             watched: None,
             reported: BTreeMap::new(),
             point_limit: MAX_PROFILE_POINTS,
@@ -177,6 +275,7 @@ impl ModelCache {
             self.entries.clear();
             self.tab = Some(tab);
         }
+        self.refresh_bodies(doc);
         let mut old: HashMap<u64, Entry> = self.entries.drain(..).map(|e| (e.info.id, e)).collect();
         for f in doc.features() {
             let FeatureKind::Sketch(sf) = &f.kind else {
@@ -214,6 +313,183 @@ impl ModelCache {
                 hash: None,
             });
         }
+    }
+
+    /// Gleicht die Körper nach Ersteller ab: nur Ersteller mit neuem Ergebnisstand werden neu
+    /// kopiert (Hülle und Volumen dann wieder offen), Namen und Besitzer immer aufgefrischt.
+    fn refresh_bodies(&mut self, doc: &Document) {
+        let mut old = std::mem::take(&mut self.creators);
+        let mut fresh: BTreeMap<u64, Creator> = BTreeMap::new();
+        let mut copy: Vec<u64> = Vec::new();
+        for (id, stand) in body_stand(doc) {
+            let c = match old.remove(&id).filter(|c| c.stand == stand) {
+                Some(c) => c,
+                None => {
+                    copy.push(id);
+                    Creator {
+                        stand,
+                        name: String::new(),
+                        owner: None,
+                        solids: Vec::new(),
+                        meshes: Vec::new(),
+                        extent: None,
+                    }
+                }
+            };
+            fresh.insert(id, c);
+        }
+        if !copy.is_empty() {
+            for v in doc.visible_bodies() {
+                let id = doc.body_creator(v.body).0;
+                if copy.contains(&id)
+                    && let Some(c) = fresh.get_mut(&id)
+                {
+                    c.solids.push(Arc::new(v.solid.clone()));
+                }
+            }
+            for v in doc.visible_meshes() {
+                let id = doc.body_creator(v.body).0;
+                if copy.contains(&id)
+                    && let Some(c) = fresh.get_mut(&id)
+                {
+                    c.meshes.push(Arc::new(v.mesh.placed(&v.transform)));
+                }
+            }
+        }
+        for (id, c) in &mut fresh {
+            let feature = FeatureId(*id);
+            c.name = doc
+                .feature(feature)
+                .map(|f| f.name.clone())
+                .unwrap_or_default();
+            c.owner = doc.plugin_body(feature).map(|b| b.owner.clone());
+        }
+        self.creators = fresh;
+    }
+
+    /// Der Stand der Körper nach Ersteller.
+    fn body_stand(&self) -> BodyStand {
+        self.creators
+            .iter()
+            .map(|(id, c)| (*id, c.stand.clone()))
+            .collect()
+    }
+
+    /// Ist ein Dokument bereitgelegt?
+    pub(crate) fn has_document(&self) -> bool {
+        self.tab.is_some()
+    }
+
+    /// Gibt es einen sichtbaren Körper dieses Erstellers?
+    pub(crate) fn has_body(&self, id: u64) -> bool {
+        self.creators.contains_key(&id)
+    }
+
+    /// `model.bodies`: je Ersteller ein Eintrag mit Name, Besitzer (`None`: Nutzer), Hülle und
+    /// Volumen (`None` bei Netz-Körpern).
+    pub(crate) fn bodies(&mut self) -> Vec<BodyInfo> {
+        self.creators
+            .iter_mut()
+            .filter_map(|(id, c)| {
+                let e = c.extent()?;
+                Some(BodyInfo {
+                    id: *id,
+                    name: c.name.clone(),
+                    owner: c.owner.clone(),
+                    min: tuple(e.min),
+                    max: tuple(e.max),
+                    volume: e.volume,
+                })
+            })
+            .collect()
+    }
+
+    /// Der Körper `id` (alle seine Körper) mit Hülle, oder `unknown-body`.
+    fn side(&mut self, id: u64) -> Result<Side, String> {
+        let c = self
+            .creators
+            .get_mut(&id)
+            .ok_or_else(|| UNKNOWN_BODY.to_string())?;
+        let extent = c.extent().ok_or_else(|| UNKNOWN_BODY.to_string())?;
+        Ok(Side {
+            solids: c.solids.clone(),
+            meshes: c.meshes.clone(),
+            extent,
+        })
+    }
+
+    /// `model.distance`: der kleinste Abstand zwischen allen Körpern von `a` und `b` (mm). Sind
+    /// die Hüllen getrennt, misst `closest` sofort; sonst gilt 0 schon bei einer Überschneidung.
+    /// `cancel` fragt die harte Frist des Aufrufs.
+    pub(crate) fn distance(
+        &mut self,
+        a: u64,
+        b: u64,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<f64, String> {
+        self.distance_with(a, b, cancel, &solids_overlap)
+    }
+
+    /// [`ModelCache::distance`] mit austauschbarer Überschneidungsrechnung (für Prüfungen).
+    fn distance_with(
+        &mut self,
+        a: u64,
+        b: u64,
+        cancel: &dyn Fn() -> bool,
+        overlap: OverlapFn,
+    ) -> Result<f64, String> {
+        let (sa, sb) = (self.side(a)?, self.side(b)?);
+        if a == b {
+            return Ok(0.0);
+        }
+        let meshes = !sa.meshes.is_empty() || !sb.meshes.is_empty();
+        if !hulls_apart(&sa.extent, &sb.extent)
+            && !meshes
+            && match overlap(&sa.solids, &sb.solids, cancel) {
+                Ok(v) => v > 0.0,
+                // Abbruch bleibt ein Fehler; sonst ist die Überschneidung unbekannt, und
+                // `closest` entscheidet (Berührung gibt dort 0).
+                Err(Overlap::Cancelled) => return Err(tr!("plugin-model-cancelled")),
+                Err(Overlap::Failed(_)) => false,
+            }
+        {
+            return Ok(0.0);
+        }
+        let mut best = f64::INFINITY;
+        for ea in sa.elements() {
+            for eb in sb.elements() {
+                let c = planora_measure::closest(&ea, &eb, cancel).map_err(measure_error)?;
+                best = best.min(c.distance);
+            }
+        }
+        Ok(best)
+    }
+
+    /// `model.interference`: das Volumen des gemeinsamen Raums von `a` und `b` (mm³), summiert
+    /// über ihre Körper; Netz-Körper haben kein Volumen (Fehler).
+    pub(crate) fn interference(
+        &mut self,
+        a: u64,
+        b: u64,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<f64, String> {
+        let (sa, sb) = (self.side(a)?, self.side(b)?);
+        if !sa.meshes.is_empty() || !sb.meshes.is_empty() {
+            return Err(unsupported(tr!("plugin-body-mesh-no-volume")));
+        }
+        if a == b {
+            return sa
+                .extent
+                .volume
+                .ok_or_else(|| unsupported(tr!("plugin-body-mesh-no-volume")));
+        }
+        if hulls_apart(&sa.extent, &sb.extent) {
+            return Ok(0.0);
+        }
+        solids_overlap(&sa.solids, &sb.solids, cancel).map_err(|e| match e {
+            Overlap::Cancelled => tr!("plugin-model-cancelled"),
+            Overlap::Failed(m) => unsupported(m),
+        })
     }
 
     /// Leert den Speicher (kein Plug-in liest das Modell); die Punktgrenze bleibt.
@@ -258,6 +534,43 @@ impl ModelCache {
             ));
         }
         Ok(p.as_ref().clone())
+    }
+
+    /// `model.profile`: das Profil, auf das die Kennung heute zeigt (Wiederfinden wie bei den
+    /// Extrusionsprofilen). Verloren oder unlesbare Kennung ist `Ok(None)`, eine unbekannte
+    /// Skizze ein Fehler wie bei `model.profiles`.
+    pub(crate) fn profile(&mut self, sketch: u64, key: &str) -> Result<Option<Profile>, String> {
+        let Some(e) = self.entries.iter_mut().find(|e| e.info.id == sketch) else {
+            return Err(tr!("plugin-model-no-sketch", id = sketch.to_string()));
+        };
+        let Some(sk) = e.sketch.as_ref() else {
+            return Err(tr!("plugin-model-not-built", name = e.info.name.clone()));
+        };
+        // dieselbe Grenze wie im Host
+        const _: () = assert!(
+            planora_sketch::MAX_PROFILE_KEY_BYTES
+                == planora_plugin_host::services::MAX_PROFILE_KEY_BYTES
+        );
+        let Some(r) = parse_profile_key(key) else {
+            return Ok(None);
+        };
+        let Some(i) = sk.profiles().find(&r) else {
+            return Ok(None);
+        };
+        let Some(p) = e.profiles().and_then(|all| all.get(i).cloned()) else {
+            return Ok(None);
+        };
+        let one = std::slice::from_ref(&p);
+        let (points, bytes) = output_size(one);
+        if points > self.point_limit || bytes > MAX_PROFILE_BYTES {
+            return Err(tr!(
+                "plugin-model-too-big",
+                name = e.info.name.clone(),
+                points = points.to_string(),
+                max = self.point_limit.to_string()
+            ));
+        }
+        Ok(Some(p))
     }
 
     /// Die seit dem letzten Aufruf geänderten Skizzen (neu, geändert, gelöscht). Im ersten
@@ -312,7 +625,20 @@ impl ModelCache {
         if same_tab {
             changed.extend(old.keys());
         }
+        // Körper: die Kennung ist die des Erstellers. Neu, im Stand geändert oder als eigener
+        // Körper weggefallen (gelöscht, unterdrückt, verrechnet) zählt als Änderung.
+        let now = self.body_stand();
+        let before = std::mem::replace(&mut self.reported_bodies, now.clone());
+        if same_tab {
+            for (creator, stand) in &now {
+                if before.get(creator) != Some(stand) {
+                    changed.push(*creator);
+                }
+            }
+            changed.extend(before.keys().filter(|c| !now.contains_key(c)));
+        }
         changed.sort_unstable();
+        changed.dedup();
         changed
     }
 }
@@ -322,19 +648,80 @@ impl ModelCache {
 /// zählt mit: Nach „Nur diesmal“ oder „Erlauben“ liest das Plug-in womöglich gleich in
 /// `on-result`, ohne dass vorher ein Tab bereitgelegt wird.
 pub(crate) fn wanted(host: &PluginHost) -> bool {
+    wanted_right(host, Right::ModelRead)
+}
+
+/// Wie [`wanted`] für ein beliebiges Recht (`model-write`: die Angaben für `bodies.own`).
+pub(crate) fn wanted_right(host: &PluginHost, right: Right) -> bool {
     host.entries().iter().any(|e| {
         e.state == planora_plugin_host::EntryState::Running
             && e.active
                 .and_then(|a| e.found.get(a))
-                .is_some_and(|f| f.manifest.rights.contains(&Right::ModelRead))
-            && (e.rights.state(Right::ModelRead) != Some(Grant::Denied)
-                || host.allowed_now(&e.id, Right::ModelRead))
+                .is_some_and(|f| f.manifest.rights.contains(&right))
+            && (e.rights.state(right) != Some(Grant::Denied) || host.allowed_now(&e.id, right))
     })
+}
+
+/// Fehlertext einer abgebrochenen oder nicht messbaren Rechnung.
+fn measure_error(e: MeasureError) -> String {
+    match e {
+        MeasureError::Cancelled => tr!("plugin-model-cancelled"),
+        MeasureError::Unsupported => unsupported(tr!("plugin-model-not-measurable")),
+    }
+}
+
+/// Fehler mit fester Kennung `unsupported: <Text>` (wie bei `bodies`).
+fn unsupported(text: String) -> String {
+    format!("unsupported: {text}")
+}
+
+/// Eine Überschneidungsrechnung ([`solids_overlap`]; für Prüfungen austauschbar).
+type OverlapFn<'a> =
+    &'a dyn Fn(&[Arc<Solid>], &[Arc<Solid>], &dyn Fn() -> bool) -> Result<f64, Overlap>;
+
+/// Warum die Überschneidung nicht berechnet ist.
+enum Overlap {
+    Cancelled,
+    Failed(String),
+}
+
+/// Das Volumen des gemeinsamen Raums aller Körper von `a` mit allen von `b` (mm³).
+fn solids_overlap(
+    a: &[Arc<Solid>],
+    b: &[Arc<Solid>],
+    cancel: &dyn Fn() -> bool,
+) -> Result<f64, Overlap> {
+    let kernel = AnalyticKernel::default();
+    let mut sum = 0.0;
+    for sa in a {
+        for sb in b {
+            if cancel() {
+                return Err(Overlap::Cancelled);
+            }
+            match kernel.boolean(sa, sb, BoolOp::Intersection) {
+                Ok(common) => {
+                    let m = planora_measure::mass_properties(&common, INTERFERENCE_TOL, cancel)
+                        .map_err(|e| match e {
+                            MassError::Cancelled => Overlap::Cancelled,
+                            _ => Overlap::Failed(tr!("plugin-model-not-measurable")),
+                        })?;
+                    sum += m.volume.abs();
+                }
+                Err(BooleanError::EmptyResult) => {}
+                Err(e) => return Err(Overlap::Failed(e.to_string())),
+            }
+        }
+    }
+    Ok(sum)
 }
 
 /// Punkte und geschätzte Bytes einer Antwort von `model.profiles`.
 fn output_size(p: &[Profile]) -> (usize, usize) {
     let (mut points, mut bytes) = (0usize, 0usize);
+    // die Kennung zählt zur Antwort
+    for p in p {
+        bytes = bytes.saturating_add(8 + p.key.len());
+    }
     for l in p
         .iter()
         .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
@@ -353,7 +740,8 @@ fn output_size(p: &[Profile]) -> (usize, usize) {
     (points, bytes)
 }
 
-/// Einmal je Bild nach dem Bereitlegen des aktiven Tabs: geänderte Skizzen an die Plug-ins
+/// Einmal je Bild nach dem Bereitlegen des aktiven Tabs: geänderte Skizzen und Körper (Kennung
+/// des Erstellers) an die Plug-ins
 /// melden, die das Modell jetzt lesen dürfen (`on-model`, höchstens einmal je Bild).
 pub fn watch(ws: &mut Workspace) {
     let host = &ws.plugins.host;
@@ -368,6 +756,7 @@ pub fn watch(ws: &mut Workspace) {
             // Niemand liest: beim nächsten Leser beginnt die Grundlage neu.
             model.watched = None;
             model.reported.clear();
+            model.reported_bodies.clear();
             Vec::new()
         } else {
             model.changes()
@@ -383,12 +772,15 @@ pub fn watch(ws: &mut Workspace) {
 
 /// Die Profile einer gebauten Skizze für Plug-ins (Reihenfolge wie [`Sketch::profiles`]).
 fn sketch_profiles(sk: &Sketch) -> Vec<Profile> {
-    sk.profiles()
-        .profiles
+    let ex = sk.profiles();
+    debug_assert_eq!(ex.profiles.len(), ex.refs.len());
+    ex.profiles
         .iter()
-        .map(|p| Profile {
+        .zip(&ex.refs)
+        .map(|(p, r)| Profile {
             outer: convert_loop(&p.outer, true),
             holes: p.holes.iter().map(|h| convert_loop(h, false)).collect(),
+            key: profile_key(r),
         })
         .collect()
 }
@@ -653,5 +1045,29 @@ mod tests {
             c.entries[0].key.name, "Neu",
             "nach einer Änderung abgeglichen"
         );
+    }
+    /// Scheitert die Überschneidungsrechnung des Kerns bei einer Berührung, antwortet `distance`
+    /// mit dem Wert von `closest` (hier 0); nur ein Abbruch bleibt ein Fehler.
+    #[test]
+    fn distance_continues_when_overlap_fails() {
+        let mut s = AppState::new();
+        let box_at = |x: f64| FeatureKind::Box {
+            size: DVec3::new(10.0, 10.0, 5.0),
+            origin: DVec3::new(x, 0.0, 0.0),
+        };
+        let a = s.add_feature(None, box_at(0.0)).unwrap();
+        let b = s.add_feature(None, box_at(10.0)).unwrap();
+        let mut c = ModelCache::default();
+        c.refresh(1, &s.document);
+        let never = || false;
+        let failing = |_: &[Arc<Solid>], _: &[Arc<Solid>], _: &dyn Fn() -> bool| {
+            Err(Overlap::Failed("mehrdeutige Berührung".into()))
+        };
+        let d = c.distance_with(a.0, b.0, &never, &failing).unwrap();
+        assert!(d.abs() < 1e-6, "berührend trotz Kernfehler: {d}");
+        let cancelled =
+            |_: &[Arc<Solid>], _: &[Arc<Solid>], _: &dyn Fn() -> bool| Err(Overlap::Cancelled);
+        let e = c.distance_with(a.0, b.0, &never, &cancelled).unwrap_err();
+        assert_eq!(e, tr!("plugin-model-cancelled"));
     }
 }

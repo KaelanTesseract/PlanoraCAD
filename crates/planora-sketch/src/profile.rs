@@ -914,3 +914,98 @@ impl Sketch {
             .ok_or_else(|| SketchError::Degenerate(tr!("sketch-err-spline-reverse")))
     }
 }
+
+/// Präfix und Fassung der Text-Kennung eines Profils.
+const KEY_PREFIX: &str = "p1:";
+/// Höchstens so viele Stücke (äußerer Rand und Löcher zusammen) in einer Kennung.
+pub const MAX_PROFILE_KEY_PIECES: usize = 10_000;
+/// Höchste Länge einer Kennung in Bytes (ein Stück braucht höchstens etwa 90 Zeichen); längere
+/// Texte werden vor dem Zerlegen abgelehnt. Das Programm und der Host nutzen dieselbe Grenze
+/// (`planora_plugin_host::services::MAX_PROFILE_KEY_BYTES` hat denselben Wert).
+pub const MAX_PROFILE_KEY_BYTES: usize = 1_000_000;
+
+fn piece_key(p: &PieceRef) -> String {
+    format!(
+        "{}.{:016x}.{:016x}.{}.{:016x}",
+        p.curve.index(),
+        p.u0.to_bits(),
+        p.u1.to_bits(),
+        if p.left { 'l' } else { 'r' },
+        p.len.to_bits()
+    )
+}
+
+fn pieces_key(pieces: &[PieceRef]) -> String {
+    let mut v: Vec<String> = pieces.iter().map(piece_key).collect();
+    v.sort_unstable();
+    v.join(",")
+}
+
+/// Text-Kennung eines Profils aus seinem Verweis (`ProfileRef`): je Stück Kurve, u0, u1 (als
+/// Bitmuster hexadezimal), Seite, Länge; äußerer Rand und Löcher getrennt; Präfix „p1:“.
+/// Die Stücke jeder Gruppe stehen sortiert, die Kennung hängt also nicht davon ab, wo der
+/// Umlauf beginnt.
+pub fn profile_key(r: &ProfileRef) -> String {
+    format!(
+        "{KEY_PREFIX}{}|{}",
+        pieces_key(&r.outer),
+        pieces_key(&r.holes)
+    )
+}
+
+fn parse_piece(s: &str) -> Option<PieceRef> {
+    let mut it = s.split('.');
+    let curve = it.next()?.parse::<usize>().ok()?;
+    let bits = |t: Option<&str>| -> Option<f64> {
+        let t = t?;
+        (t.len() == 16).then_some(())?;
+        u64::from_str_radix(t, 16).ok().map(f64::from_bits)
+    };
+    let u0 = bits(it.next())?;
+    let u1 = bits(it.next())?;
+    let left = match it.next()? {
+        "l" => true,
+        "r" => false,
+        _ => return None,
+    };
+    let len = bits(it.next())?;
+    if it.next().is_some() || !(u0.is_finite() && u1.is_finite() && len.is_finite()) {
+        return None;
+    }
+    Some(PieceRef {
+        curve: CurveId::try_from_index(curve)?,
+        u0,
+        u1,
+        left,
+        len,
+    })
+}
+
+fn parse_pieces(s: &str) -> Option<Vec<PieceRef>> {
+    if s.is_empty() {
+        return Some(Vec::new());
+    }
+    s.split(',').map(parse_piece).collect()
+}
+
+/// Umkehrung von [`profile_key`] (die Stücke in der sortierten Reihenfolge der Kennung);
+/// `None` bei fremdem Präfix oder kaputtem Text.
+pub fn parse_profile_key(key: &str) -> Option<ProfileRef> {
+    if key.len() > MAX_PROFILE_KEY_BYTES {
+        return None;
+    }
+    let rest = key.strip_prefix(KEY_PREFIX)?;
+    let (outer, holes) = rest.split_once('|')?;
+    // Stücke zählen, bevor etwas angelegt wird
+    if outer.matches(',').count() + holes.matches(',').count() + 2 > MAX_PROFILE_KEY_PIECES {
+        return None;
+    }
+    let outer = parse_pieces(outer)?;
+    if outer.is_empty() {
+        return None;
+    }
+    Some(ProfileRef {
+        outer,
+        holes: parse_pieces(holes)?,
+    })
+}

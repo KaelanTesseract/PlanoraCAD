@@ -93,7 +93,7 @@ fn laden(name: &str) -> (Manifest, Package) {
 
 fn info(sprache: &str) -> HostInfo {
     HostInfo {
-        api_version: "0.5".into(),
+        api_version: "0.6".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
         theme: Theme::Light,
@@ -297,7 +297,12 @@ fn call_kinds_have_deadlines() {
 #[test]
 fn sources_match_packages() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-    for name in ["beispiel-hallo", "beispiel-flaeche", "test-faelle"] {
+    for name in [
+        "beispiel-hallo",
+        "beispiel-flaeche",
+        "beispiel-zahnrad",
+        "test-faelle",
+    ] {
         let jetzt = source_hash::source_hash(&root.join(name)).unwrap();
         let gespeichert = std::fs::read_to_string(data(&format!("{name}.quelle-sha256"))).unwrap();
         assert_eq!(
@@ -311,8 +316,8 @@ fn sources_match_packages() {
 
 #[test]
 fn api_version_mismatch() {
-    // Nur 0.5 lädt; ältere Fassungen (0.1 bis 0.4) und künftige nicht.
-    for wanted in ["0.1", "0.2", "0.3", "0.4", "0.6", "1.0"] {
+    // Nur 0.6 lädt; ältere Fassungen (0.1 bis 0.5) und künftige nicht.
+    for wanted in ["0.1", "0.2", "0.3", "0.4", "0.5", "0.7", "1.0"] {
         let (mut m, p) = laden("beispiel-hallo");
         m.api = wanted.into();
         let Err(PluginError::Load(t)) = Engine::new().unwrap().instantiate(
@@ -323,30 +328,35 @@ fn api_version_mismatch() {
         ) else {
             panic!("Load erwartet");
         };
-        assert!(t.contains(wanted) && t.contains("0.5"), "{t}");
+        assert!(t.contains(wanted) && t.contains("0.6"), "{t}");
     }
 }
 
 #[test]
-fn only_api_0_5_is_supported() {
-    assert_eq!(planora_plugin_api::API_VERSION, "0.5");
-    assert_eq!(planora_plugin_api::SUPPORTED_APIS, &["0.5"]);
+fn only_api_0_6_is_supported() {
+    assert_eq!(planora_plugin_api::API_VERSION, "0.6");
+    assert_eq!(planora_plugin_api::SUPPORTED_APIS, &["0.6"]);
 }
 
 #[test]
-fn examples_are_0_5() {
-    // Pakete und Quellen der Beispiele sprechen 0.5.
+fn examples_are_0_6() {
+    // Pakete und Quellen der Beispiele sprechen 0.6.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-    for name in ["beispiel-hallo", "beispiel-flaeche", "test-faelle"] {
+    for name in [
+        "beispiel-hallo",
+        "beispiel-flaeche",
+        "beispiel-zahnrad",
+        "test-faelle",
+    ] {
         let (m, _) = laden(name);
-        assert_eq!(m.api, "0.5", "{name}");
+        assert_eq!(m.api, "0.6", "{name}");
         let toml = std::fs::read_to_string(root.join(name).join("plugin.toml")).unwrap();
-        assert!(toml.contains("api = \"0.5\""), "{name}: {toml}");
+        assert!(toml.contains("api = \"0.6\""), "{name}: {toml}");
     }
 }
 
 #[test]
-fn hallo_runs_on_0_5() {
+fn hallo_runs_on_0_6() {
     // beispiel-hallo: init, Befehl über `run-command-in`, Dialog, ok, Meldung wie bisher.
     let engine = Engine::new().unwrap();
     let (m, p) = laden("beispiel-hallo");
@@ -557,4 +567,57 @@ fn job_initial_memory_comes_from_account() {
     assert_eq!(job.run_job("echo", b"abc"), Ok(Ok(b"abc".to_vec())));
     drop(job);
     assert_eq!(konto.belegt(), 0);
+}
+
+#[test]
+fn on_edit_body_export_is_callable_on_0_6() {
+    // Der neue Export `on-edit-body` (0.6): die Beispiele melden `Ok(())`.
+    let engine = Engine::new().unwrap();
+    for name in ["beispiel-hallo", "beispiel-flaeche", "test-faelle"] {
+        let (m, p) = laden(name);
+        let (mut inst, _host) = instanz(&engine, &m, &p);
+        inst.init(info("de")).unwrap();
+        assert_eq!(inst.on_edit_body(7, b"params"), Ok(()), "{name}");
+    }
+}
+
+/// Die gespeicherten Werte von `beispiel-zahnrad` (Fassung 1): Zähne, Modul, Dicke, Bohrung,
+/// ohne Profil.
+fn zahnrad_params(zaehne: u32, modul: f64, dicke: f64, bohrung: f64) -> Vec<u8> {
+    let mut b = vec![1u8];
+    b.extend(zaehne.to_le_bytes());
+    for x in [modul, dicke, bohrung] {
+        b.extend(x.to_le_bytes());
+    }
+    b.push(0);
+    b
+}
+
+#[test]
+fn zahnrad_on_edit_body_liest_seine_params() {
+    // `beispiel-zahnrad` öffnet mit lesbaren Werten den Dialog (Ok), fremde Bytes lehnt es ab.
+    let engine = Engine::new().unwrap();
+    let (m, p) = laden("beispiel-zahnrad");
+    let (mut inst, _host) = instanz(&engine, &m, &p);
+    let reg = inst.init(info("de")).unwrap();
+    let befehle: Vec<(&str, &[String])> = reg
+        .commands
+        .iter()
+        .map(|c| (c.id.as_str(), c.places.as_slice()))
+        .collect();
+    assert_eq!(
+        befehle,
+        vec![
+            ("zahnrad", &["menu.create".to_string()][..]),
+            ("abstand", &["menu.inspect".to_string()][..]),
+        ]
+    );
+    assert_eq!(
+        inst.on_edit_body(7, &zahnrad_params(20, 2.0, 10.0, 8.0)),
+        Ok(())
+    );
+    assert!(matches!(
+        inst.on_edit_body(7, b"params"),
+        Err(PluginError::Plugin(_))
+    ));
 }

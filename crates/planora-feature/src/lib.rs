@@ -1,6 +1,7 @@
 //! Feature-Baum von PlanoraCAD: Datenmodell, stabile Verweise auf Flächen und Kanten,
 //! Berechnung und Neuberechnung mit Zwischenspeicher, Änderungsoperationen, Netz-Körper und STEP-Körper.
 
+mod body_extent;
 pub mod canvas;
 pub mod clipboard;
 mod compute;
@@ -21,6 +22,7 @@ mod parts;
 mod parts_sheets;
 pub mod plane_rect;
 pub mod planes;
+pub mod plugin_bodies;
 mod plugin_sections;
 pub mod recompute;
 pub mod refs;
@@ -35,6 +37,7 @@ pub mod surface_project;
 pub mod text_refs;
 mod visibility;
 
+pub use body_extent::{BodyExtent, extent_of};
 pub use canvas::{
     CanvasBase, CanvasFeature, CanvasImage, ImageId, MAX_CANVAS_OPACITY, MAX_CANVAS_SCALE,
     MIN_CANVAS_SCALE, image_hash,
@@ -81,6 +84,12 @@ pub use params::{ParamEdit, ParamId, ParamScope, Parameter};
 pub use parts_sheets::{
     follow_page_delete, parts_name_taken, parts_page_name_taken, parts_sheet_exists,
     parts_sheet_rename,
+};
+pub use plugin_bodies::{
+    ExtrudeDirection, MAX_BODY_OPS, MAX_FOLDER_CHARS, MAX_NOTE_CHARS, MAX_PARAMS_BYTES,
+    MAX_PROFILE_POINTS, MAX_STEP_BODY_BYTES, NewPluginBody, NewRecipe, PluginBody, PluginBodyOp,
+    PluginRecipe, RecipeError, UserPose, UserSet, build_recipe, check_props, check_step_total,
+    merge_step_shapes, recipe_shape, rigid_pose, step_shape_from_bytes,
 };
 pub use plugin_sections::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData,

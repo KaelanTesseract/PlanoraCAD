@@ -404,8 +404,22 @@ impl Document {
             return Err(FeatureError::InvalidInput(tr!("feature-name-empty")));
         }
         let idx = self.index_of(id).ok_or(FeatureError::UnknownFeature)?;
+        // Ein Plug-in-Körper muss sich mit dem Namen noch speichern und öffnen lassen.
+        if matches!(self.features[idx].kind, FeatureKind::PluginBody(_))
+            && name.chars().count() > crate::plugin_bodies::MAX_NAME_CHARS
+        {
+            return Err(FeatureError::InvalidInput(tr!(
+                "feature-plugin-body-too-long",
+                what = tr!("feature-plugin-body-what-name"),
+                max = crate::plugin_bodies::MAX_NAME_CHARS.to_string()
+            )));
+        }
         if self.features[idx].name != name {
             self.features[idx].name = name;
+            // Der Name des Nutzers gewinnt später gegen den des Plug-ins (Festlegung 4).
+            if let FeatureKind::PluginBody(b) = &mut self.features[idx].kind {
+                b.user_set.name = true;
+            }
             self.edits += 1;
             // Gleichnamige Körper fassen die Stückliste zusammen oder teilen sie wieder.
             self.sync_parts_sheets();
@@ -495,13 +509,13 @@ impl Document {
                 Some(_) => {}
             }
         }
-        if let FeatureKind::MeshBody { mesh, .. } = kind
-            && !self.meshes.contains_key(mesh)
+        if let Some(mesh) = kind.mesh_ref()
+            && !self.meshes.contains_key(&mesh)
         {
             return Err(FeatureError::MeshMissing(mesh.0));
         }
-        if let FeatureKind::StepBody { shape } = kind
-            && !self.step_shapes.contains_key(shape)
+        if let Some(shape) = kind.step_shape_ref()
+            && !self.step_shapes.contains_key(&shape)
         {
             return Err(FeatureError::StepShapeMissing(shape.0));
         }

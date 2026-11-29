@@ -537,7 +537,27 @@ fn step_button(
         if !enabled {
             ink = ink.gamma_multiply(theme::DISABLED_ALPHA);
         }
-        icons::paint_feature_icon(painter, rect.shrink(STEP_PAD), v.icon, ink);
+        let icon_rect = rect.shrink(STEP_PAD);
+        match &v.plugin {
+            // Plug-in-Körper: das Symbol des Plug-ins (unverfärbt, wie im Baum der Plug-ins; bei
+            // einem nicht berechneten Schritt abgeblendet), ohne Symbol der allgemeine Stecker.
+            Some(owner) => {
+                let texture = state
+                    .plugin_owners
+                    .get(owner)
+                    .and_then(|o| o.icon.as_ref())
+                    .and_then(|i| crate::plugin_icons::texture(ui.ctx(), i, dark));
+                match texture {
+                    Some(t) => {
+                        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                        let tint = egui::Rgba::from_white_alpha(f32::from(ink.a()) / 255.0);
+                        painter.image(t.id(), icon_rect, uv, tint.into());
+                    }
+                    None => icons::paint_plugin_icon(painter, icon_rect, ink),
+                }
+            }
+            None => icons::paint_feature_icon(painter, icon_rect, v.icon, ink),
+        }
         // Fehler rot, Warnung gelb (Skizzen 6), je mit Warnzeichen in der Ecke.
         let badge = match v.state {
             StepState::Error(_) => Some(p.error),
@@ -559,6 +579,16 @@ fn step_button(
             for (label, value) in hover_rows(state, &f.kind) {
                 ui.label(format!("{label}: {value}"));
             }
+        }
+        // Ein Plug-in-Körper nennt sein Plug-in.
+        if let Some(b) = state.document.plugin_body(v.id) {
+            ui.label(
+                egui::RichText::new(tr!(
+                    "history-plugin-body-owner",
+                    name = crate::plugin_look::owner_name(state, b)
+                ))
+                .color(p.text_secondary),
+            );
         }
         match &v.state {
             StepState::Error(e) => {

@@ -320,7 +320,9 @@ impl Document {
         }
     }
 
-    fn result_version(&self, id: FeatureId) -> u64 {
+    /// Ergebnisstand des Features `id` (0: kein Ergebnis); ändert sich, wenn sich seine Körper
+    /// ändern.
+    pub fn result_version(&self, id: FeatureId) -> u64 {
         self.feature(id)
             .and_then(|f| f.result.as_ref())
             .map_or(0, |r| r.result_version)

@@ -701,6 +701,7 @@ impl FeatureIcon {
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
+            K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
             K::Plane(_) => FeatureIcon::Plane,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
@@ -733,6 +734,34 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Canvas => paint_canvas_icon(painter, rect, color),
     }
+}
+
+/// Allgemeines Plug-in-Symbol (Verlauf, wenn ein Plug-in kein eigenes Symbol `icons/plugin.png`
+/// mitbringt): ein Stecker, selbst gezeichnet.
+pub fn paint_plugin_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.42;
+    // Gehäuse und zwei Stifte oben, Zuleitung unten.
+    let shell = Rect::from_center_size(c + vec2(0.0, r * 0.1), vec2(1.5 * r, 1.1 * r));
+    painter.rect_stroke(shell, 2.0, stroke, egui::StrokeKind::Middle);
+    for dx in [-0.35, 0.35] {
+        let x = c.x + dx * r;
+        painter.line_segment(
+            [
+                egui::pos2(x, shell.top()),
+                egui::pos2(x, shell.top() - r * 0.7),
+            ],
+            stroke,
+        );
+    }
+    painter.line_segment(
+        [
+            egui::pos2(c.x, shell.bottom()),
+            egui::pos2(c.x, shell.bottom() + r * 0.6),
+        ],
+        stroke,
+    );
 }
 
 /// Leinwand: ein Bilderrahmen mit Berg und Sonne (selbst gezeichnet).

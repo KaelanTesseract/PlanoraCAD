@@ -265,7 +265,9 @@ impl OpenPluginDialog {
         let id = self.picking.take()?;
         let fits = matches!(
             (kind?, &picked),
-            (PickKind::Sketch, Picked::Sketch(_)) | (PickKind::Profile, Picked::Profile(_))
+            (PickKind::Sketch, Picked::Sketch(_))
+                | (PickKind::Profile, Picked::Profile(_))
+                | (PickKind::Body, Picked::Body(_))
         );
         if !fits {
             return None;
@@ -669,6 +671,7 @@ fn field(
                     let hint = match kind {
                         PickKind::Sketch => tr!("plugin-pick-sketch-hint"),
                         PickKind::Profile => tr!("plugin-pick-profile-hint"),
+                        PickKind::Body => tr!("plugin-pick-body-hint"),
                     };
                     ui.label(egui::RichText::new(hint).weak());
                 }

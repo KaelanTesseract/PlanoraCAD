@@ -5,11 +5,12 @@
 
 mod common;
 
-use common::plugin_rig::{Rig, rig};
+use common::plugin_rig::{Rig, rig, rig_modellrecht};
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use planora_app::canvas::registry::intern;
 use planora_app::drawing_state::WorkArea;
 use planora_app::{plugin_canvas, plugins, shell_panels};
+use planora_feature::{BodyRef, FeatureKind};
 
 const FAELLE: &str = "planora.test-faelle";
 
@@ -97,4 +98,71 @@ fn addins_menu_runs_as_one_step() {
         shot = r.settle();
     }
     assert_eq!(r.ws().active_tab().history().undo_len(), vorher + 1);
+}
+
+/// Etappe 6, Task 7: Der Befehl am Körper (`tree.body`) bekommt die Kennung des Features, das den
+/// Körper angelegt hat (Festlegung 2), nicht die Spitze: Nach einem Verschieben ist die Spitze
+/// das Verschieben-Feature.
+#[test]
+fn ziel_ist_der_ersteller() {
+    let mut r = rig_modellrecht(true);
+    let (quader, verschieben, name) = {
+        let tab = r.ws_mut().active_tab_mut();
+        tab.state.create_box(glam::DVec3::splat(10.0)).unwrap();
+        tab.observe_history(false);
+        let quader = tab.state.document.body_tips()[0];
+        let verschieben = tab
+            .state
+            .add_feature(
+                Some("Verschieben"),
+                FeatureKind::Move {
+                    body: BodyRef {
+                        feature: quader,
+                        index: 0,
+                    },
+                    delta: glam::DVec3::X,
+                },
+            )
+            .unwrap();
+        tab.observe_history(false);
+        (quader, verschieben, tab.state.bodies[0].name.clone())
+    };
+    assert_ne!(quader, verschieben);
+    let tip = r.ws().active_tab().state.document.body_tips()[0];
+    assert_eq!(tip, verschieben, "die Spitze ist das Verschieben");
+    let rect = r.settle().rect_of(&name).expect("Zeile des Körpers");
+    klick(&mut r, rect.center(), PointerButton::Secondary);
+    let shot = r.frame(Vec::new());
+    let eintrag = shot.rect_of("Platz Körper").expect("Eintrag im Menü");
+    let m = klick(&mut r, eintrag.center(), PointerButton::Primary);
+    assert!(
+        hat(&m, &format!("kontext None Some({})", quader.0)),
+        "Ziel ist der Quader: {m:?}"
+    );
+    assert!(
+        !hat(&m, &format!("kontext None Some({})", verschieben.0)),
+        "nicht die Spitze: {m:?}"
+    );
+}
+
+/// Eine Taste wie in der Oberfläche: Bewegen, Drücken, Loslassen, Meldungen sammeln.
+fn klick(r: &mut Rig, at: Pos2, button: PointerButton) -> Vec<String> {
+    let b = |pressed| Event::PointerButton {
+        pos: at,
+        button,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    let mut seen = Vec::new();
+    for events in [
+        vec![Event::PointerMoved(at)],
+        vec![b(true)],
+        vec![b(false)],
+        Vec::new(),
+        Vec::new(),
+    ] {
+        r.frame(events);
+        seen.extend(r.ws().active_tab().state.message.clone());
+    }
+    seen
 }

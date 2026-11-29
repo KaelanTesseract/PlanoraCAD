@@ -798,38 +798,75 @@ pub fn model_profile_under(
 /// (hervorgehoben wie bei der Auswahl), Profile über ihre Fläche; ein Klick ohne Ziehen trägt
 /// das Ergebnis ein, Esc (nicht beim Tippen) oder Rechtsklick den Abbruch.
 fn model_pick_input(ui: &egui::Ui, rect: Rect, state: &mut AppState, response: &egui::Response) {
-    use crate::state::ModelPicked;
+    use crate::state::{ModelPickKind, ModelPicked};
     use planora_render::Pick;
-    let profile = state.model_pick.as_ref().is_some_and(|p| p.profile);
-    let done = if profile {
-        state.set_hover(None);
-        let hit = response
-            .hover_pos()
-            .and_then(|p| model_profile_under(state, rect, p));
-        if let Some(pick) = state.model_pick.as_mut() {
-            pick.hover = hit;
+    let kind = state
+        .model_pick
+        .as_ref()
+        .map_or(ModelPickKind::Sketch, |p| p.kind);
+    let done = match kind {
+        ModelPickKind::Profile => {
+            state.set_hover(None);
+            let hit = response
+                .hover_pos()
+                .and_then(|p| model_profile_under(state, rect, p));
+            if let Some(pick) = state.model_pick.as_mut() {
+                pick.hover = hit;
+            }
+            hit.filter(|_| response.clicked()).map(|h| {
+                // Die stabile Kennung des Profils (Reihenfolge wie `profiles()`).
+                let key = state
+                    .document
+                    .sketch_of(h.sketch)
+                    .and_then(|sk| {
+                        let ex = state.model_pick.as_ref()?.profiles_of(h.sketch, sk);
+                        ex.refs.get(h.index).map(planora_sketch::profile_key)
+                    })
+                    .unwrap_or_default();
+                ModelPicked::Profile(h.sketch, h.index, key)
+            })
         }
-        hit.filter(|_| response.clicked())
-            .map(|h| ModelPicked::Profile(h.sketch, h.index))
-    } else {
-        let hit = response.hover_pos().and_then(|p| {
-            let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
-            let viewport = Vec2::new(rect.width(), rect.height());
-            match state.plane_click_at(cursor, viewport, crate::state::PickFilter::SKETCHES)? {
-                crate::plane_dialog::PlaneClick::View(
-                    h @ (Pick::SketchCurve { .. } | Pick::SketchPoint { .. }),
-                ) => Some(h),
+        ModelPickKind::Body => {
+            // Körper unter dem Mauszeiger (auch Netz-Körper): alle seine Flächen leuchten.
+            let hit = response.hover_pos().and_then(|p| {
+                let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
+                let viewport = Vec2::new(rect.width(), rect.height());
+                state.pick_face_under(cursor, viewport)
+            });
+            let creator = hit
+                .and_then(|f| state.bodies.get(f.body))
+                .map(|b| state.document.body_creator(b.source));
+            state.set_hover(hit.map(Pick::Face));
+            if let Some(pick) = state.model_pick.as_mut()
+                && pick.body_hover != creator
+            {
+                pick.body_hover = creator;
+                state.rebuild_scene();
+            }
+            creator
+                .filter(|_| response.clicked())
+                .map(ModelPicked::Body)
+        }
+        ModelPickKind::Sketch => {
+            let hit = response.hover_pos().and_then(|p| {
+                let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
+                let viewport = Vec2::new(rect.width(), rect.height());
+                match state.plane_click_at(cursor, viewport, crate::state::PickFilter::SKETCHES)? {
+                    crate::plane_dialog::PlaneClick::View(
+                        h @ (Pick::SketchCurve { .. } | Pick::SketchPoint { .. }),
+                    ) => Some(h),
+                    _ => None,
+                }
+            });
+            state.set_hover(hit);
+            match hit {
+                Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. })
+                    if response.clicked() =>
+                {
+                    Some(ModelPicked::Sketch(sketch))
+                }
                 _ => None,
             }
-        });
-        state.set_hover(hit);
-        match hit {
-            Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. })
-                if response.clicked() =>
-            {
-                Some(ModelPicked::Sketch(sketch))
-            }
-            _ => None,
         }
     };
     let cancel = response.secondary_clicked()
@@ -846,6 +883,11 @@ fn model_pick_input(ui: &egui::Ui, rect: Rect, state: &mut AppState, response: &
     }
     if state.model_pick.as_ref().is_some_and(|p| p.done.is_some()) {
         state.set_hover(None);
+        if let Some(pick) = state.model_pick.as_mut()
+            && pick.body_hover.take().is_some()
+        {
+            state.rebuild_scene();
+        }
     }
 }
 

@@ -1,8 +1,10 @@
 //! Die Dienste des Programms für Plug-ins: Dokument-Abschnitt, gewählte Dateien,
-//! freigegebener Ordner und Modell lesen, die Zeichenfläche ([`HostServices::canvas`]).
+//! freigegebener Ordner, Modell lesen, Körper schreiben (`bodies`, Vertrag 0.6) und die
+//! Zeichenfläche ([`HostServices::canvas`]).
 //! Das Programm setzt [`HostServices`] um und übergibt es mit
 //! [`PluginHost::set_services`](crate::PluginHost::set_services); ohne Dienste antworten die
-//! Aufrufe mit einem Fehler, und `fs-folder`/`model-read` gelten als nicht verfügbar.
+//! Aufrufe mit einem Fehler, und `fs-folder`/`model-read`/`model-write` gelten als nicht
+//! verfügbar.
 //!
 //! Der Host ruft die Dienste nur auf dem Oberflächen-Thread auf, synchron aus einem Aufruf des
 //! Plug-ins heraus (nie während `init` im Hintergrund). Vorher prüft er Rechte, Transaktion und
@@ -10,9 +12,15 @@
 
 use crate::canvas::CanvasCall;
 use crate::manifest::Right;
-use crate::runtime::{Profile, Section, SketchInfo, TreeNode};
+use crate::runtime::{BodyInfo, BodyProps, BodyRecipe, Profile, Section, SketchInfo, TreeNode};
 use planora_i18n::tr;
 use std::collections::BTreeMap;
+
+/// Höchste Länge einer Profil-Kennung (`model.profile`) in Bytes; längere Kennungen sind
+/// verloren (`None`), ohne das Programm zu fragen. Gleicher Wert wie
+/// `planora_sketch::MAX_PROFILE_KEY_BYTES` (das Programm prüft die Gleichheit beim Übersetzen).
+/// Der Text ist beim Heben schon kopiert; das ist durch den Speicher des Aufrufs begrenzt.
+pub const MAX_PROFILE_KEY_BYTES: usize = 1_000_000;
 
 /// Größte Datenmenge je Abschnitt und je Aufruf von `files`/`folder` (64 MiB).
 pub const MAX_BYTES: usize = 64 << 20;
@@ -52,8 +60,8 @@ pub struct DocState {
 /// Entfernen, Update) mit `rollback` verworfen wird und dass ein `commit` ohne Änderung als
 /// `rollback` ankommt (kein Schritt).
 pub trait HostServices: Send {
-    /// Setzt das Programm das Recht um (`fs-folder`, `model-read`)? `net` setzt der Host selbst um,
-    /// `model-write` gilt unabhängig davon als nicht verfügbar.
+    /// Setzt das Programm das Recht um (`fs-folder`, `model-read`, `model-write`)? `net` setzt der
+    /// Host selbst um.
     fn offers(&self, _right: Right) -> bool {
         false
     }
@@ -178,6 +186,74 @@ pub trait HostServices: Send {
     }
     /// Die Profile einer Skizze des aktiven Dokuments.
     fn model_profiles(&mut self, _plugin: &str, _sketch: u64) -> Result<Vec<Profile>, String> {
+        Err(unavailable())
+    }
+
+    /// Das Profil mit der Kennung `key` (Vertrag 0.6, `model.profile`); `None`, wenn es verloren
+    /// ist oder die Kennung nicht lesbar ist (eine Warnung für das Plug-in, kein Fehler).
+    fn model_profile(
+        &mut self,
+        _plugin: &str,
+        _sketch: u64,
+        _key: &str,
+    ) -> Result<Option<Profile>, String> {
+        Err(unavailable())
+    }
+
+    /// Die Körper des aktiven Dokuments, je Ersteller einer (Vertrag 0.6, `model.bodies`).
+    fn model_bodies(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
+        Err(unavailable())
+    }
+    /// Die harte Frist des Hauptaufrufs, vor `model_distance` und `model_interference` gemeldet:
+    /// die Rechnung bricht ab, sobald sie erreicht ist.
+    fn model_deadline(&mut self, _plugin: &str, _until: std::time::Instant) {}
+    /// Kleinster Abstand zweier Körper in mm (0 bei Berührung und Durchdringung).
+    fn model_distance(&mut self, _plugin: &str, _a: u64, _b: u64) -> Result<f64, String> {
+        Err(unavailable())
+    }
+    /// Volumen des gemeinsamen Raums zweier Körper in mm³ (0 bei getrennten Körpern).
+    fn model_interference(&mut self, _plugin: &str, _a: u64, _b: u64) -> Result<f64, String> {
+        Err(unavailable())
+    }
+    /// Ersetzt die Hervorhebung des Plug-ins durch die Körper `bodies` (leer: löschen).
+    fn model_highlight(&mut self, _plugin: &str, _bodies: Vec<u64>) {}
+
+    // Körper schreiben (Vertrag 0.6, `bodies`). Der Host hat vorher geprüft: schreibender Aufruf,
+    // Recht `model-write`, offener Schritt (nicht bei `own`), `params` höchstens 1 MiB, das
+    // Byte-Budget des Schritts (`step-too-large`) und die Grenzen der Bauanleitung vor dem
+    // Kopieren. Die Fehlertexte des Programms (`not-owner`,
+    // `unknown-body`, `in-use: …`, `invalid-recipe: …`, `unsupported: …`, `params-too-large`,
+    // `too-many-bodies`, `document-changed`) gibt der Host unverändert an das Plug-in weiter.
+    // Die Änderungen gehören zum offenen Schritt: `commit` macht daraus einen Rückgängig-Schritt,
+    // `rollback` verwirft sie.
+
+    /// Fügt einen Körper ein; liefert seine Kennung (die Kennung des Features).
+    fn bodies_insert(
+        &mut self,
+        _plugin: &str,
+        _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// Ersetzt Bauanleitung, Eigenschaften und Werte eines eigenen Körpers (Kennung bleibt).
+    fn bodies_replace(
+        &mut self,
+        _plugin: &str,
+        _body: u64,
+        _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Entfernt einen eigenen Körper.
+    fn bodies_remove(&mut self, _plugin: &str, _body: u64) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Die eigenen Körper des Plug-ins im aktiven Dokument.
+    fn bodies_own(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
         Err(unavailable())
     }
 

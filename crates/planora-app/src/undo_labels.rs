@@ -253,6 +253,8 @@ fn created_label(kind: &FeatureKind) -> String {
         }
         FeatureKind::MeshBody { .. } => tr!("undo-mesh-import"),
         FeatureKind::StepBody { .. } => tr!("undo-step-import"),
+        // Plug-in-Körper legt die Oberfläche selbst an (Etappe 6, Task 6); bis dahin die Art.
+        FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
         FeatureKind::Canvas(_) => tr!("undo-canvas"),
         // Skizzen 6: nach dem Befehl des Menüs „Konstruieren“.
         FeatureKind::Plane(pf) => {

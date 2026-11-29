@@ -332,12 +332,16 @@ impl SheetInfoDialog {
         let layout = drawing_view::layout_from_texts(&drawing, &actual, parts_space);
         // Automatischer Werkstoff: der des Entwurfs der Projektangaben, wenn er manuell gesetzt
         // ist, sonst die Materialnamen der Körper der Zeile.
-        let parts_auto = resolve_parts_with(&parts_rows, &BTreeMap::new(), |r| {
+        let mut parts_auto = resolve_parts_with(&parts_rows, &BTreeMap::new(), |r| {
             match &self.project.material {
                 FieldValue::Text(t) => t.clone(),
                 FieldValue::Auto => state.document.row_material(&r.keys),
             }
         });
+        // Die automatische Bemerkung kommt von Plug-in-Körpern (Etappe 6).
+        for (row, cell) in parts_rows.iter().zip(parts_auto.iter_mut()) {
+            cell[4] = state.document.auto_parts_note(&row.keys);
+        }
         let kind = drawing.kind;
         let parts_sheet = matches!(kind, DrawingKind::PartsList { .. });
         let note_cut = |s: &str| note_is_cut(s, &layout);

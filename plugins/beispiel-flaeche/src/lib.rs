@@ -1729,6 +1729,11 @@ impl Guest for Flaeche {
     fn on_job(id: JobId, outcome: JobOutcome) {
         raster_fertig(id, outcome);
     }
+
+    // Körper (0.6): dieses Plug-in legt keine an.
+    fn on_edit_body(_body: u64, _params: Vec<u8>) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 export!(Flaeche);

@@ -20,7 +20,7 @@ pub use pick::{
 };
 pub use scene::{
     EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Palette, Pick, SceneData, build_scene,
-    build_scene_marked,
+    build_scene_marked, build_scene_styled,
 };
 pub use stroke::{
     FACE_SLOPE_SCALE, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex, StrokeView,

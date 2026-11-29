@@ -299,10 +299,7 @@ impl Document {
     pub(crate) fn used_step_shapes(&self) -> BTreeSet<StepShapeId> {
         self.features
             .iter()
-            .filter_map(|f| match &f.kind {
-                FeatureKind::StepBody { shape } => Some(*shape),
-                _ => None,
-            })
+            .filter_map(|f| f.kind.step_shape_ref())
             .collect()
     }
 

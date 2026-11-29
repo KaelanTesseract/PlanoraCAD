@@ -5,22 +5,26 @@
 //! für sich kopiert. Die Aufrufe mit Listen und Texten (`log.write`, `ui.*`, `document.set` und
 //! `.begin`, `files.write`, `folder.*`, `net.get`, `canvas.*`) nehmen deshalb die rohen
 //! Gegenstücke ([`WasmStr`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt
-//! und gemessen wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt.
+//! und gemessen wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt. Ab Vertrag 0.6
+//! ebenso `bodies.insert`/`replace` ([`lift_body`]).
 //!
-//! Die Typen passen auf den Vertrag 0.5 (wasmtime prüft nach Feldnamen und Form).
+//! Die Typen passen auf den Vertrag 0.6 (wasmtime prüft nach Feldnamen und Form).
 //!
 //! Ergebnisse der Exporte (`init`, `tree`, Fehlertexte) lassen sich so nicht heben: siehe
 //! [`Begrenzt`].
 
 use crate::canvas::MAX_LAYERS;
 use crate::runtime::{
-    Column, Dialog, Field, FieldKind, FileFilter, LayerColor, LayerInfo, NumberField, OptionItem,
-    PickKind, Row, Section, Status, StatusButton, StatusLevel, Unit,
+    BodyProps, BodyRecipe, Column, Dialog, ExtrudeDirection, ExtrudeRecipe, Field, FieldKind,
+    FileFilter, LayerColor, LayerInfo, MeshRecipe, NumberField, OptionItem, PickKind, Placement,
+    Pose, Profile, RevolveRecipe, Row, Section, Segment, Status, StatusButton, StatusLevel,
+    StepRecipe, Unit,
 };
 use crate::services::MAX_BYTES;
 use crate::{
+    MAX_BODY_FOLDER_CHARS, MAX_BODY_NAME_CHARS, MAX_BODY_NOTE_CHARS, MAX_BODY_PARAMS,
     MAX_COMMAND_STRING, MAX_DIALOG_STRING, MAX_FIELDS, MAX_FILE_FILTERS, MAX_OPTIONS,
-    MAX_TABLE_COLUMNS, MAX_TABLE_ROWS,
+    MAX_RECIPE_POINTS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, PARAMS_TOO_LARGE,
 };
 use planora_i18n::tr;
 use std::mem::size_of;
@@ -179,6 +183,89 @@ pub struct RawStatus {
     pub args: WasmList<(WasmStr, WasmStr)>,
     pub expires: u32,
     pub button: Option<RawStatusButton>,
+}
+
+/// `segment` roh (Vertrag 0.6): die Punkte einer Polylinie zeigen nur in den Speicher des
+/// Plug-ins.
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+pub enum RawSegment {
+    #[component(name = "line")]
+    Line((f64, f64, f64, f64)),
+    #[component(name = "arc")]
+    Arc((f64, f64, f64, f64, f64, bool)),
+    #[component(name = "polyline")]
+    Polyline(WasmList<(f64, f64)>),
+}
+
+/// `profile` roh.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawProfile {
+    pub outer: WasmList<RawSegment>,
+    pub holes: WasmList<WasmList<RawSegment>>,
+    pub key: WasmStr,
+}
+
+/// `extrude-recipe` roh.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawExtrude {
+    pub plane: Placement,
+    pub profile: RawProfile,
+    pub depth: f64,
+    pub direction: ExtrudeDirection,
+}
+
+/// `revolve-recipe` roh.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawRevolve {
+    pub plane: Placement,
+    pub profile: RawProfile,
+    pub axis: (f64, f64, f64, f64),
+    pub angle: f64,
+}
+
+/// `step-recipe` roh.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawStep {
+    pub bytes: WasmList<u8>,
+    pub pose: Pose,
+}
+
+/// `mesh-recipe` roh.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawMesh {
+    pub points: WasmList<(f32, f32, f32)>,
+    pub indices: WasmList<u32>,
+    pub pose: Pose,
+}
+
+/// `body-recipe` roh.
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+pub enum RawBodyRecipe {
+    #[component(name = "extrude")]
+    Extrude(RawExtrude),
+    #[component(name = "revolve")]
+    Revolve(RawRevolve),
+    #[component(name = "step")]
+    Step(RawStep),
+    #[component(name = "mesh")]
+    Mesh(RawMesh),
+}
+
+/// `body-props` roh.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawBodyProps {
+    pub name: WasmStr,
+    pub color: Option<u32>,
+    pub folder: Option<WasmStr>,
+    pub note: Option<WasmStr>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -639,6 +726,281 @@ pub fn lift_label<S: AsContextMut>(
         list.push((name, value));
     }
     Ok((key, list))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Körper (Vertrag 0.6, `bodies.insert`/`replace`).
+
+/// Ein Zeichen hat in UTF-8 höchstens so viele Bytes: ein Text mit mehr als `4 × n` Bytes hat
+/// sicher mehr als `n` Zeichen. So prüft der Host die Länge vor dem Kopieren, die Zeichen zählt
+/// danach das Programm (`check_props`).
+const MAX_CHAR_BYTES: usize = 4;
+/// Bytes je Netzpunkt (drei `f32`) für die Grenze [`MAX_BYTES`].
+const MESH_POINT_BYTES: usize = 12;
+/// Bytes je Index des Netzes (`u32`).
+const MESH_INDEX_BYTES: usize = 4;
+
+/// „Die Bauanleitung taugt nicht“ mit Begründung (feste Kennung `invalid-recipe`, wie das
+/// Programm).
+fn invalid_recipe(m: String) -> String {
+    format!("invalid-recipe: {m}")
+}
+
+/// Ein Text der Eigenschaften ist zu lang (derselbe Text wie beim Programm).
+fn prop_too_long(what: String, max_chars: usize) -> String {
+    invalid_recipe(tr!(
+        "feature-plugin-body-too-long",
+        what = what,
+        max = max_chars.to_string()
+    ))
+}
+
+/// Zu viele Punkte im Profil (derselbe Text wie beim Programm).
+fn too_many_points() -> String {
+    invalid_recipe(tr!(
+        "feature-plugin-body-profile-points",
+        max = MAX_RECIPE_POINTS.to_string()
+    ))
+}
+
+/// Zu große Daten in der Bauanleitung (STEP, Netz, Verwaltung des Profils).
+fn recipe_too_large() -> String {
+    invalid_recipe(tr!(
+        "plugin-data-too-large",
+        max = (MAX_BYTES >> 20).to_string()
+    ))
+}
+
+/// Hebt Bauanleitung, Eigenschaften und Werte aus `bodies.insert`/`replace`, alles vor dem
+/// Kopieren gezählt: `params` höchstens [`MAX_BODY_PARAMS`] ([`PARAMS_TOO_LARGE`], zuerst
+/// geprüft), Name und Ordner höchstens 800, Bemerkung höchstens 4000 Bytes, STEP-Bytes und Netz
+/// (12 Bytes je Punkt, 4 je Index) je höchstens [`MAX_BYTES`], ein Profil höchstens
+/// [`MAX_RECIPE_POINTS`] Punkte und [`MAX_BYTES`] Verwaltung. Ein Verstoß ist `invalid-recipe: …`
+/// mit demselben Text wie beim Programm; ungültige Daten ergeben die Meldung darüber.
+pub fn lift_body<S: AsContextMut>(
+    store: &mut S,
+    recipe: &RawBodyRecipe,
+    props: &RawBodyProps,
+    params: &WasmList<u8>,
+) -> Result<(BodyRecipe, BodyProps, Vec<u8>), String> {
+    if params.len() > MAX_BODY_PARAMS {
+        return Err(PARAMS_TOO_LARGE.to_string());
+    }
+    let props = lift_props(store, props)?;
+    let recipe = lift_recipe(store, recipe)?;
+    let params = params.as_le_slice(store.as_context()).to_vec();
+    Ok((recipe, props, params))
+}
+
+/// Bytes je Koordinate eines Profilpunkts für das Budget des Schritts (`f64`).
+const PROFILE_COORD_BYTES: usize = 8;
+
+/// Bytes, die eine Körper-Änderung im offenen Schritt hält (Ruling 21), aus den rohen Längen,
+/// ohne etwas zu kopieren: `params`, STEP-Bytes, Netz (12 Bytes je Punkt, 4 je Index) und
+/// Profilpunkte (zwei Koordinaten zu je 8 Bytes; Linie 2 Punkte, Bogen 1, Polylinie je Punkt).
+/// Gezählt wird höchstens so weit, wie [`lift_body`] annimmt (mehr lehnt es ohnehin ab).
+pub fn body_size<S: AsContextMut>(
+    store: &mut S,
+    recipe: &RawBodyRecipe,
+    params: &WasmList<u8>,
+) -> usize {
+    let data = match recipe {
+        RawBodyRecipe::Extrude(e) => profile_points(store, &e.profile),
+        RawBodyRecipe::Revolve(d) => profile_points(store, &d.profile),
+        RawBodyRecipe::Step(st) => return params.len().saturating_add(st.bytes.len()),
+        RawBodyRecipe::Mesh(m) => {
+            return params.len().saturating_add(
+                m.points
+                    .len()
+                    .saturating_mul(MESH_POINT_BYTES)
+                    .saturating_add(m.indices.len().saturating_mul(MESH_INDEX_BYTES)),
+            );
+        }
+    };
+    params
+        .len()
+        .saturating_add(data.saturating_mul(2 * PROFILE_COORD_BYTES))
+}
+
+/// Punkte eines rohen Profils wie [`lift_profile`] (Linie 2, Bogen 1, Polylinie je Punkt); hört
+/// über [`MAX_RECIPE_POINTS`] auf und liest höchstens so viele Segmente und Löcher, wie die
+/// Verwaltung ([`MAX_BYTES`]) dort zulässt.
+fn profile_points<S: AsContextMut>(store: &mut S, p: &RawProfile) -> usize {
+    let max_segments = MAX_BYTES / size_of::<Segment>();
+    let mut points = 0usize;
+    let count = |store: &mut S, list: &WasmList<RawSegment>, points: &mut usize| {
+        for i in 0..list.len().min(max_segments) {
+            if *points > MAX_RECIPE_POINTS {
+                return;
+            }
+            match element(store, list, i) {
+                Ok(RawSegment::Line(_)) => *points = points.saturating_add(2),
+                Ok(RawSegment::Arc(_)) => *points = points.saturating_add(1),
+                Ok(RawSegment::Polyline(pts)) => *points = points.saturating_add(pts.len()),
+                Err(_) => return,
+            }
+        }
+    };
+    count(store, &p.outer, &mut points);
+    for i in 0..p.holes.len().min(MAX_BYTES / size_of::<Vec<Segment>>()) {
+        if points > MAX_RECIPE_POINTS {
+            break;
+        }
+        let Ok(hole) = element(store, &p.holes, i) else {
+            break;
+        };
+        count(store, &hole, &mut points);
+    }
+    points
+}
+
+/// Ein Text der Eigenschaften, höchstens `max_chars` × 4 Bytes.
+fn prop_text<S: AsContextMut>(
+    store: &mut S,
+    s: &WasmStr,
+    max_chars: usize,
+    what: &dyn Fn() -> String,
+) -> Result<String, String> {
+    text(store, s, max_chars * MAX_CHAR_BYTES, &|| {
+        prop_too_long(what(), max_chars)
+    })
+}
+
+/// Name, Farbe, Ordner und Bemerkung.
+fn lift_props<S: AsContextMut>(store: &mut S, p: &RawBodyProps) -> Result<BodyProps, String> {
+    let name = prop_text(store, &p.name, MAX_BODY_NAME_CHARS, &|| {
+        tr!("feature-plugin-body-what-name")
+    })?;
+    let folder = match &p.folder {
+        Some(f) => Some(prop_text(store, f, MAX_BODY_FOLDER_CHARS, &|| {
+            tr!("feature-plugin-body-what-folder")
+        })?),
+        None => None,
+    };
+    let note = match &p.note {
+        Some(n) => Some(prop_text(store, n, MAX_BODY_NOTE_CHARS, &|| {
+            tr!("feature-plugin-body-what-note")
+        })?),
+        None => None,
+    };
+    Ok(BodyProps {
+        name,
+        color: p.color,
+        folder,
+        note,
+    })
+}
+
+/// Die Bauanleitung (Extrudieren, Drehen, STEP, Netz).
+fn lift_recipe<S: AsContextMut>(store: &mut S, r: &RawBodyRecipe) -> Result<BodyRecipe, String> {
+    Ok(match r {
+        RawBodyRecipe::Extrude(e) => BodyRecipe::Extrude(ExtrudeRecipe {
+            plane: e.plane,
+            profile: lift_profile(store, &e.profile)?,
+            depth: e.depth,
+            direction: e.direction,
+        }),
+        RawBodyRecipe::Revolve(d) => BodyRecipe::Revolve(RevolveRecipe {
+            plane: d.plane,
+            profile: lift_profile(store, &d.profile)?,
+            axis: d.axis,
+            angle: d.angle,
+        }),
+        RawBodyRecipe::Step(s) => BodyRecipe::Step(StepRecipe {
+            bytes: bytes(store, &s.bytes, MAX_BYTES).map_err(|_| recipe_too_large())?,
+            pose: s.pose,
+        }),
+        RawBodyRecipe::Mesh(m) => {
+            let size = m
+                .points
+                .len()
+                .saturating_mul(MESH_POINT_BYTES)
+                .saturating_add(m.indices.len().saturating_mul(MESH_INDEX_BYTES));
+            if size > MAX_BYTES {
+                return Err(recipe_too_large());
+            }
+            let mut points = Vec::with_capacity(m.points.len());
+            for i in 0..m.points.len() {
+                points.push(element(store, &m.points, i)?);
+            }
+            let indices = m
+                .indices
+                .as_le_slice(store.as_context())
+                .iter()
+                .map(|i| u32::from_le(*i))
+                .collect();
+            BodyRecipe::Mesh(MeshRecipe {
+                points,
+                indices,
+                pose: m.pose,
+            })
+        }
+    })
+}
+
+/// Ein Profil: Punkte (Linie 2, Bogen 1, Polylinie je Punkt) höchstens [`MAX_RECIPE_POINTS`],
+/// gezählt vor dem Kopieren jeder Polylinie; die Verwaltung (Listen, Schlüssel) höchstens
+/// [`MAX_BYTES`].
+fn lift_profile<S: AsContextMut>(store: &mut S, p: &RawProfile) -> Result<Profile, String> {
+    let mut budget = Budget::new(MAX_BYTES);
+    let mut points = 0usize;
+    let outer = lift_segments(store, &p.outer, &mut points, &mut budget)?;
+    let mut holes =
+        reserve::<Vec<Segment>>(&mut budget, p.holes.len()).map_err(|_| recipe_too_large())?;
+    for i in 0..p.holes.len() {
+        let hole = element(store, &p.holes, i)?;
+        holes.push(lift_segments(store, &hole, &mut points, &mut budget)?);
+    }
+    let key = text_in(store, &p.key, MAX_BYTES, &recipe_too_large, &mut budget).map_err(|e| {
+        if e == bad_data() {
+            e
+        } else {
+            recipe_too_large()
+        }
+    })?;
+    Ok(Profile { outer, holes, key })
+}
+
+/// Zählt `n` Punkte zu `points` dazu; über [`MAX_RECIPE_POINTS`] ein Fehler.
+fn add_points(points: &mut usize, n: usize) -> Result<(), String> {
+    *points = points.saturating_add(n);
+    if *points > MAX_RECIPE_POINTS {
+        return Err(too_many_points());
+    }
+    Ok(())
+}
+
+/// Die Segmente einer Kontur; Punkte und Verwaltung zählen in `points` und `budget`.
+fn lift_segments<S: AsContextMut>(
+    store: &mut S,
+    list: &WasmList<RawSegment>,
+    points: &mut usize,
+    budget: &mut Budget,
+) -> Result<Vec<Segment>, String> {
+    let mut out = reserve::<Segment>(budget, list.len()).map_err(|_| recipe_too_large())?;
+    for i in 0..list.len() {
+        let segment = match element(store, list, i)? {
+            RawSegment::Line(l) => {
+                add_points(points, 2)?;
+                Segment::Line(l)
+            }
+            RawSegment::Arc(a) => {
+                add_points(points, 1)?;
+                Segment::Arc(a)
+            }
+            RawSegment::Polyline(pts) => {
+                add_points(points, pts.len())?;
+                let mut v =
+                    reserve::<(f64, f64)>(budget, pts.len()).map_err(|_| recipe_too_large())?;
+                for j in 0..pts.len() {
+                    v.push(element(store, &pts, j)?);
+                }
+                Segment::Polyline(v)
+            }
+        };
+        out.push(segment);
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------------------------

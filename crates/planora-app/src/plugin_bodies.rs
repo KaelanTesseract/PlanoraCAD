@@ -1,0 +1,286 @@
+//! Körper der Plug-ins schreiben (Vertrag 0.6, `bodies`): die Bauanleitung der Schnittstelle in
+//! die Rohfassung des Dokuments ([`NewRecipe`]), ihre Prüfung beim Schreiben (dieselben Prüfungen
+//! wie beim Rechnen, [`build_recipe`] mit Herkunft 0) und die Angaben für `bodies.own`.
+//!
+//! Fehler tragen die festen Kennungen des Vertrags: `params-too-large`, `invalid-recipe: …` und
+//! `unsupported: …` (Text nach „: “ in der Sprache des Programms).
+
+use planora_exchange::ExchangeMesh;
+use planora_feature::{
+    Document, ExtrudeDirection, FeatureId, MAX_PARAMS_BYTES, NewPluginBody, NewRecipe, RecipeError,
+    build_recipe, check_props, rigid_pose, step_shape_from_bytes,
+};
+use planora_i18n::tr;
+use planora_kernel::{AnalyticKernel, ProfileLoop, Segment as KSegment};
+use planora_math::{DVec2, DVec3, Frame};
+use planora_plugin_host::runtime::{
+    BodyInfo, BodyProps, BodyRecipe, ExtrudeDirection as WitDirection, Placement, Pose, Profile,
+    Segment,
+};
+use std::f64::consts::TAU;
+use std::sync::Arc;
+
+/// Größte Lücke zwischen zwei Segmenten eines Profils (mm).
+const GAP_MM: f64 = 1e-6;
+/// Abweichung, ab der x-Richtung und Normale nicht mehr senkrecht stehen (Skalarprodukt der
+/// Einheitsvektoren).
+const PERP_EPS: f64 = 1e-6;
+
+/// `invalid-recipe: <text>`.
+fn invalid(text: String) -> String {
+    format!("invalid-recipe: {text}")
+}
+
+/// Ein abgelehntes Rezept mit der Kennung des Vertrags.
+pub fn refusal(e: RecipeError) -> String {
+    match e {
+        RecipeError::Unsupported(m) => format!("unsupported: {m}"),
+        RecipeError::Invalid(m) => invalid(m),
+    }
+}
+
+fn vec3(t: (f64, f64, f64)) -> DVec3 {
+    DVec3::new(t.0, t.1, t.2)
+}
+
+/// Die Ebene der Schnittstelle als Rahmen: x = x-Richtung, z = Normale, y = z × x (beide
+/// normiert). Nicht senkrecht, Länge 0 oder nicht endlich ⇒ `invalid-recipe`.
+fn frame_from_wit(p: &Placement) -> Result<Frame, String> {
+    let bad = || invalid(tr!("plugin-body-placement"));
+    let (origin, x, z) = (vec3(p.origin), vec3(p.x_dir), vec3(p.normal));
+    if !(origin.is_finite() && x.is_finite() && z.is_finite()) {
+        return Err(bad());
+    }
+    let (x, z) = (
+        x.try_normalize().ok_or_else(bad)?,
+        z.try_normalize().ok_or_else(bad)?,
+    );
+    if x.dot(z).abs() > PERP_EPS {
+        return Err(bad());
+    }
+    Ok(Frame {
+        origin,
+        x,
+        y: z.cross(x),
+        z,
+    })
+}
+
+/// Anfang und Ende eines Segments der Schnittstelle.
+fn ends(s: &Segment) -> Result<(DVec2, DVec2), String> {
+    let bad = || invalid(tr!("plugin-body-segment"));
+    let (a, b) = match s {
+        Segment::Line((x1, y1, x2, y2)) => (DVec2::new(*x1, *y1), DVec2::new(*x2, *y2)),
+        Segment::Arc((cx, cy, r, a0, a1, _)) => {
+            if !(r.is_finite() && *r > 0.0) {
+                return Err(bad());
+            }
+            let c = DVec2::new(*cx, *cy);
+            let at = |deg: f64| {
+                let w = deg.to_radians();
+                c + *r * DVec2::new(w.cos(), w.sin())
+            };
+            (at(*a0), at(*a1))
+        }
+        Segment::Polyline(p) => match (p.first(), p.last()) {
+            (Some(a), Some(b)) if p.len() >= 2 => (DVec2::new(a.0, a.1), DVec2::new(b.0, b.1)),
+            _ => return Err(bad()),
+        },
+    };
+    if a.is_finite() && b.is_finite() {
+        Ok((a, b))
+    } else {
+        Err(bad())
+    }
+}
+
+/// Eine Schleife der Schnittstelle als Kernschleife.
+fn loop_from_wit(segments: &[Segment]) -> Result<ProfileLoop, String> {
+    let Some(first) = segments.first() else {
+        return Err(invalid(tr!("plugin-body-segment")));
+    };
+    let start = ends(first)?.0;
+    let mut out = Vec::with_capacity(segments.len());
+    let mut at = start;
+    for s in segments {
+        let (a, b) = ends(s)?;
+        if a.distance(at) > GAP_MM {
+            return Err(invalid(tr!("plugin-body-gap")));
+        }
+        match s {
+            Segment::Line(_) => out.push(KSegment::Line { to: b }),
+            Segment::Arc((cx, cy, _, a0, a1, ccw)) => {
+                // Gleicher Start- und Endwinkel: der volle Kreis (wie `model.profiles` ihn
+                // liefert, 0° bis 360°).
+                let turn = if *ccw { a1 - a0 } else { a0 - a1 }.rem_euclid(360.0);
+                let turn = if turn < 1e-9 { 360.0 } else { turn };
+                let sweep = turn.to_radians().min(TAU);
+                out.push(KSegment::Arc {
+                    center: DVec2::new(*cx, *cy),
+                    sweep: if *ccw { sweep } else { -sweep },
+                });
+            }
+            Segment::Polyline(p) => {
+                out.extend(p[1..].iter().map(|q| KSegment::Line {
+                    to: DVec2::new(q.0, q.1),
+                }));
+            }
+        }
+        at = b;
+    }
+    Ok(ProfileLoop {
+        start,
+        segments: out,
+    })
+}
+
+/// Das Profil der Schnittstelle als Kernprofil: Linie, Bogen (Mitte, Radius, Start- und
+/// Endwinkel, Richtung) und Polylinie (je Punkt eine Linie). Eine Lücke zwischen zwei Segmenten
+/// über 1e-6 mm ⇒ `invalid-recipe`; ob die Schleifen geschlossen sind, prüft
+/// [`build_recipe`].
+pub fn profile_from_wit(p: &Profile) -> Result<planora_kernel::Profile, String> {
+    Ok(planora_kernel::Profile {
+        outer: loop_from_wit(&p.outer)?,
+        holes: p
+            .holes
+            .iter()
+            .map(|h| loop_from_wit(h))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+/// Die Lage (3×4 zeilenweise) als Drehung und Verschiebung; nur starr.
+fn pose_from_wit(p: &Pose) -> Result<(planora_math::DQuat, DVec3), String> {
+    let row = |r: (f64, f64, f64, f64)| [r.0, r.1, r.2, r.3];
+    rigid_pose([row(p.r0), row(p.r1), row(p.r2)]).map_err(refusal)
+}
+
+/// Die Anleitung der Schnittstelle in die Rohfassung (Ebene aus `placement`: x = x-Richtung,
+/// z = Normale, y = z × x; nicht senkrecht oder Länge 0 ⇒ `invalid-recipe`). Gebaut wird hier
+/// noch nicht ([`check_body`]).
+pub fn recipe_from_wit(r: BodyRecipe) -> Result<NewRecipe, String> {
+    Ok(match r {
+        BodyRecipe::Extrude(e) => NewRecipe::Extrude {
+            frame: frame_from_wit(&e.plane)?,
+            profile: profile_from_wit(&e.profile)?,
+            depth: e.depth,
+            direction: match e.direction {
+                WitDirection::OneSide => ExtrudeDirection::OneSide,
+                WitDirection::Symmetric => ExtrudeDirection::Symmetric,
+                WitDirection::Reverse => ExtrudeDirection::Reverse,
+            },
+        },
+        BodyRecipe::Revolve(d) => NewRecipe::Revolve {
+            frame: frame_from_wit(&d.plane)?,
+            profile: profile_from_wit(&d.profile)?,
+            axis: (
+                DVec2::new(d.axis.0, d.axis.1),
+                DVec2::new(d.axis.2, d.axis.3),
+            ),
+            angle_deg: d.angle,
+        },
+        BodyRecipe::Step(s) => {
+            let (rotation, offset) = pose_from_wit(&s.pose)?;
+            NewRecipe::Step {
+                shape: step_shape_from_bytes(&s.bytes).map_err(refusal)?,
+                rotation,
+                offset,
+            }
+        }
+        BodyRecipe::Mesh(m) => {
+            let (rotation, offset) = pose_from_wit(&m.pose)?;
+            let mesh = ExchangeMesh {
+                positions: m.points.iter().map(|p| [p.0, p.1, p.2]).collect(),
+                indices: m.indices,
+            };
+            mesh.validate().map_err(|e| invalid(e.to_string()))?;
+            NewRecipe::Mesh {
+                mesh: Arc::new(mesh),
+                rotation,
+                offset,
+            }
+        }
+    })
+}
+
+/// Prüft einen Körper beim Schreiben wie beim Rechnen: `params` (`params-too-large`), Name,
+/// Ordner und Bemerkung, dann die Anleitung, zur Probe gebaut (Herkunft 0). Liefert den Namen
+/// und die Schreibfassung für [`planora_feature::PluginBodyOp`].
+pub fn check_body(
+    recipe: BodyRecipe,
+    props: BodyProps,
+    params: Vec<u8>,
+) -> Result<(String, NewPluginBody), String> {
+    if params.len() > MAX_PARAMS_BYTES {
+        return Err("params-too-large".to_string());
+    }
+    check_props(
+        &props.name,
+        props.folder.as_deref(),
+        props.note.as_deref(),
+        params.len(),
+    )
+    .map_err(refusal)?;
+    let recipe = recipe_from_wit(recipe)?;
+    build_recipe(&AnalyticKernel::default(), &recipe, 0).map_err(refusal)?;
+    Ok((
+        props.name,
+        NewPluginBody {
+            recipe,
+            color: props.color,
+            folder: props.folder,
+            note: props.note,
+            params: params.into(),
+        },
+    ))
+}
+
+fn tuple(v: DVec3) -> (f64, f64, f64) {
+    (v.x, v.y, v.z)
+}
+
+/// Die Angaben für `bodies.own` zum Plug-in-Körper `creator`: Name, Besitzer, Hülle und Volumen
+/// ([`Document::creator_extent`]). `None`, wenn es kein Plug-in-Körper ist oder keiner seiner
+/// Körper sichtbar ist.
+pub fn body_info(doc: &Document, creator: FeatureId) -> Option<BodyInfo> {
+    let body = doc.plugin_body(creator)?;
+    let extent = doc.creator_extent(creator)?;
+    Some(BodyInfo {
+        id: creator.0,
+        name: doc.feature(creator)?.name.clone(),
+        owner: Some(body.owner.clone()),
+        min: tuple(extent.min),
+        max: tuple(extent.max),
+        volume: extent.volume,
+    })
+}
+
+/// Gibt die „Bearbeiten“-Wünsche des aktiven Tabs ([`crate::state::AppState::plugin_edit_requests`])
+/// an die Besitzer der Körper: je Kennung `on-edit-body(body, params)` mit den gespeicherten
+/// Werten. Läuft der Besitzer nicht (nicht installiert, aus, ausgefallen, lädt), steht eine
+/// Warnung in der Statuszeile („Bearbeiten geht erst wieder mit dem Plug-in“) und nichts
+/// ändert sich. Was das Plug-in dabei schreibt, wird gleich danach übernommen.
+pub fn deliver_edits(ws: &mut crate::workspace::Workspace) {
+    let ids = std::mem::take(&mut ws.active_tab_mut().state.plugin_edit_requests);
+    for id in ids {
+        let Some(body) = ws.active_tab().state.document.plugin_body(id) else {
+            continue;
+        };
+        let (owner, owner_name, params) = (
+            body.owner.clone(),
+            body.owner_name.clone(),
+            body.params.to_vec(),
+        );
+        crate::plugin_document::publish(ws);
+        if !ws.plugins.host.edit_body(&owner, id.0, params) {
+            // Der Name des Plug-ins, wenn es noch installiert ist, sonst der gespeicherte.
+            let name = match ws.plugins.plugin_name(&owner) {
+                n if n == owner => owner_name,
+                n => n,
+            };
+            ws.plugins
+                .warn(&owner, tr!("plugin-body-owner-missing", name = name));
+        }
+        crate::plugin_document::apply_commits(ws);
+    }
+}

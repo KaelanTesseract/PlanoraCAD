@@ -104,6 +104,8 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         FeatureKind::Move { .. } => vec![X, Y, Z],
         // Die Drehung bleibt ein Ziehfeld (P10).
         FeatureKind::MeshBody { .. } => vec![X, Y, Z, Massstab],
+        // Ein Plug-in-Netzkörper lässt sich verschieben, sein Maßstab bleibt 1 (Ruling 20).
+        FeatureKind::PluginBody(b) if b.mesh_pose().is_some() => vec![X, Y, Z],
         FeatureKind::Verrunden { art, .. } => match art {
             BlendArt::Rundung { .. } => vec![Radius],
             BlendArt::FaseGleich { .. } => vec![Abstand],
@@ -123,6 +125,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         | FeatureKind::Revolve { .. }
         | FeatureKind::Boolean { .. }
         | FeatureKind::StepBody { .. }
+        | FeatureKind::PluginBody(_)
         | FeatureKind::Canvas(_) => Vec::new(),
     }
 }
@@ -248,11 +251,33 @@ fn field_mut(kind: &mut FeatureKind, key: FieldKey) -> Option<&mut f64> {
 
 /// Wert des Feldes; `None`, wenn die Art es nicht hat.
 pub fn field_value(kind: &FeatureKind, key: FieldKey) -> Option<f64> {
+    if let FeatureKind::PluginBody(b) = kind {
+        return plugin_axis(key).and_then(|i| Some(b.mesh_pose()?.offset[i]));
+    }
     field_ref(kind, key).copied()
+}
+
+/// Achse der Position eines Plug-in-Netzkörpers zum Feld `key` (nur x/y/z).
+fn plugin_axis(key: FieldKey) -> Option<usize> {
+    match key {
+        FieldKey::X => Some(0),
+        FieldKey::Y => Some(1),
+        FieldKey::Z => Some(2),
+        _ => None,
+    }
 }
 
 /// Schreibt den Wert in das Feld; `false`, wenn die Art es nicht hat.
 pub fn set_field_value(kind: &mut FeatureKind, key: FieldKey, v: f64) -> bool {
+    // Plug-in-Netzkörper: Die Position wird die Lage des Nutzers (Ruling 20).
+    if let FeatureKind::PluginBody(b) = kind {
+        let (Some(i), Some(mut pose)) = (plugin_axis(key), b.mesh_pose()) else {
+            return false;
+        };
+        pose.offset[i] = v;
+        b.user_pose = Some(pose);
+        return true;
+    }
     match field_mut(kind, key) {
         Some(slot) => {
             *slot = v;

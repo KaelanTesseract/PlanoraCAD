@@ -5,6 +5,7 @@ use crate::model::{
     BlendArt, BodyRef, CopySource, Document, EdgeCopy, FeatureId, FeatureKind, MAX_MESH_SCALE,
     MIN_MESH_SCALE, ProfileSel, ROTATION_NORM_TOL, SketchFeature, SketchPlane,
 };
+use crate::plugin_bodies::{NewRecipe, PluginRecipe, build_recipe};
 use crate::refs::{FaceRef, first_face, resolve_edge, resolve_face};
 use planora_exchange::{ExchangeMesh, MeshTransform};
 use planora_i18n::tr;
@@ -206,6 +207,25 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 return Err(FeatureError::InvalidInput(tr!("feature-canvas-opacity")));
             }
         }
+        FeatureKind::PluginBody(b) => {
+            // Form, Tiefe und Winkel prüft `build_recipe`; hier nur die Lage der fremden Körper.
+            if let PluginRecipe::Step { offset, .. } | PluginRecipe::Mesh { offset, .. } = &b.recipe
+                && !offset.to_array().iter().all(|v| in_range(*v))
+            {
+                return out(tr!("feature-what-mesh-position"));
+            }
+            // Die Lage des Nutzers (Ruling 20) wie die des Netz-Körpers.
+            if let Some(p) = &b.user_pose {
+                if !p.offset.to_array().iter().all(|v| in_range(*v)) {
+                    return out(tr!("feature-what-mesh-position"));
+                }
+                if !(p.rotation.is_finite()
+                    && (p.rotation.length() - 1.0).abs() <= ROTATION_NORM_TOL)
+                {
+                    return Err(FeatureError::InvalidInput(tr!("feature-mesh-rotation")));
+                }
+            }
+        }
         FeatureKind::Sketch(_)
         | FeatureKind::Revolve { .. }
         | FeatureKind::Boolean { .. }
@@ -216,7 +236,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
 
 /// Alle Eckpunkte des Ergebniskörpers liegen im Bereich ±[`MAX_COORD_MM`] (deckt auch
 /// verschobene und aus Skizzen erzeugte Körper ab).
-fn check_extent(solid: &Solid) -> Result<(), FeatureError> {
+pub(crate) fn check_extent(solid: &Solid) -> Result<(), FeatureError> {
     if solid
         .vertices
         .iter()
@@ -249,9 +269,64 @@ pub(crate) fn check_mesh_extent(
 /// Netz-Körper lassen sich nicht weiterverarbeiten (Spec §6, Bearbeitungssperre).
 fn ensure_not_mesh(doc: &Document, id: FeatureId) -> Result<(), FeatureError> {
     match doc.feature(id).map(|f| &f.kind) {
-        Some(FeatureKind::MeshBody { .. }) => Err(FeatureError::MeshBodyLocked),
+        Some(kind) if kind.mesh_ref().is_some() => Err(FeatureError::MeshBodyLocked),
         _ => Ok(()),
     }
+}
+
+/// Die Schreibfassung eines gespeicherten Rezepts: STEP-Form und Netz kommen aus den Tabellen
+/// des Dokuments (fehlen sie, ist das ein Fehler des Features).
+fn new_recipe_of(doc: &Document, recipe: &PluginRecipe) -> Result<NewRecipe, FeatureError> {
+    Ok(match recipe {
+        PluginRecipe::Extrude {
+            frame,
+            profile,
+            depth,
+            direction,
+        } => NewRecipe::Extrude {
+            frame: *frame,
+            profile: profile.clone(),
+            depth: *depth,
+            direction: *direction,
+        },
+        PluginRecipe::Revolve {
+            frame,
+            profile,
+            axis,
+            angle_deg,
+        } => NewRecipe::Revolve {
+            frame: *frame,
+            profile: profile.clone(),
+            axis: *axis,
+            angle_deg: *angle_deg,
+        },
+        PluginRecipe::Step {
+            shape,
+            rotation,
+            offset,
+        } => NewRecipe::Step {
+            shape: doc
+                .step_shapes
+                .get(shape)
+                .ok_or(FeatureError::StepShapeMissing(shape.0))?
+                .clone(),
+            rotation: *rotation,
+            offset: *offset,
+        },
+        PluginRecipe::Mesh {
+            mesh,
+            rotation,
+            offset,
+        } => NewRecipe::Mesh {
+            mesh: doc
+                .meshes
+                .get(mesh)
+                .ok_or(FeatureError::MeshMissing(mesh.0))?
+                .clone(),
+            rotation: *rotation,
+            offset: *offset,
+        },
+    })
 }
 
 /// Berechnung ohne die Bereichsprüfung (siehe [`compute_feature`]).
@@ -379,6 +454,22 @@ fn compute_unchecked(
                 .solid()
                 .map_err(|m| FeatureError::StepShape(m.to_string()))?;
             finish(doc, solid.clone(), id.0)
+        }
+        FeatureKind::PluginBody(b) => {
+            let mut new = new_recipe_of(doc, &b.recipe)?;
+            // Ein vom Nutzer verschobenes Netz wird in seiner Lage geprüft (Ruling 20).
+            if let (
+                NewRecipe::Mesh {
+                    rotation, offset, ..
+                },
+                Some(p),
+            ) = (&mut new, b.user_pose)
+            {
+                (*rotation, *offset) = (p.rotation, p.offset);
+            }
+            let solid = build_recipe(kernel, &new, id.0)
+                .map_err(|e| FeatureError::InvalidInput(e.to_string()))?;
+            Ok(Computed::bodies(solid.into_iter().collect()))
         }
         FeatureKind::Plane(pf) => {
             for dep in pf.dependencies() {

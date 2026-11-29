@@ -1,6 +1,7 @@
 //! Datenmodell des Feature-Baums: Features, ihre Arten und das Dokument.
 
 use crate::isoparametric::IsoDirection;
+use crate::plugin_bodies::PluginRecipe;
 use crate::refs::{EdgeRef, FaceRef};
 use crate::spun_profile::SpunSpec;
 use crate::step_bodies::{StepShape, StepShapeId};
@@ -600,6 +601,9 @@ pub enum FeatureKind {
     Plane(crate::planes::PlaneFeature),
     /// Leinwand (Skizzen 9): Bild als Zeichenhilfe auf einem Träger; erzeugt keinen Körper.
     Canvas(crate::canvas::CanvasFeature),
+    /// Körper eines Plug-ins (Etappe 6): Bauanleitung, Besitzer und Nutzer-Überschreibungen;
+    /// STEP-Form und Netz stehen in den Tabellen des Dokuments.
+    PluginBody(Box<crate::plugin_bodies::PluginBody>),
 }
 
 impl FeatureKind {
@@ -620,6 +624,7 @@ impl FeatureKind {
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
             FeatureKind::Canvas(_) => tr!("feature-label-canvas"),
+            FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
         }
     }
 
@@ -639,7 +644,8 @@ impl FeatureKind {
             | FeatureKind::Sphere { .. }
             | FeatureKind::Cone { .. }
             | FeatureKind::MeshBody { .. }
-            | FeatureKind::StepBody { .. } => Vec::new(),
+            | FeatureKind::StepBody { .. }
+            | FeatureKind::PluginBody(_) => Vec::new(),
             FeatureKind::Extrude { sketch, .. } | FeatureKind::Revolve { sketch, .. } => {
                 vec![*sketch]
             }
@@ -704,14 +710,46 @@ impl FeatureKind {
             | FeatureKind::Revolve { .. }
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }
+            | FeatureKind::PluginBody(_)
             | FeatureKind::Plane(_)
             | FeatureKind::Canvas(_) => Vec::new(),
         }
     }
 
-    /// Lage eines Netz-Körpers; `None` für alle anderen Arten.
+    /// Form der Formtabelle, auf die das Feature verweist (STEP-Körper und Plug-in-Körper
+    /// `step`).
+    pub fn step_shape_ref(&self) -> Option<StepShapeId> {
+        match self {
+            FeatureKind::StepBody { shape } => Some(*shape),
+            FeatureKind::PluginBody(b) => match &b.recipe {
+                PluginRecipe::Step { shape, .. } => Some(*shape),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Netz der Netztabelle (Netz-Körper und Plug-in-Körper `mesh`).
+    pub fn mesh_ref(&self) -> Option<MeshId> {
+        match self {
+            FeatureKind::MeshBody { mesh, .. } => Some(*mesh),
+            FeatureKind::PluginBody(b) => match &b.recipe {
+                PluginRecipe::Mesh { mesh, .. } => Some(*mesh),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Lage eines Netz-Körpers (auch eines Plug-in-Körpers `mesh`); `None` für alle anderen Arten.
     pub fn mesh_transform(&self) -> Option<MeshTransform> {
         match self {
+            // Wirksame Lage: die des Nutzers, sonst die der Bauanleitung (Ruling 20).
+            FeatureKind::PluginBody(b) => b.mesh_pose().map(|p| MeshTransform {
+                offset: p.offset,
+                rotation: p.rotation,
+                scale: 1.0,
+            }),
             FeatureKind::MeshBody {
                 offset,
                 rotation,
@@ -723,6 +761,31 @@ impl FeatureKind {
                 scale: *scale,
             }),
             _ => None,
+        }
+    }
+
+    /// Schreibt die Lage `t` in einen Netz-Körper; bei einem Plug-in-Netzkörper wird sie die
+    /// Lage des Nutzers (Ruling 20, ohne Maßstab: den lehnt der Aufrufer vorher ab). `false` für
+    /// alle anderen Arten.
+    pub fn set_mesh_transform(&mut self, t: MeshTransform) -> bool {
+        match self {
+            FeatureKind::MeshBody {
+                offset,
+                rotation,
+                scale,
+                ..
+            } => {
+                (*offset, *rotation, *scale) = (t.offset, t.rotation, t.scale);
+                true
+            }
+            FeatureKind::PluginBody(b) if b.mesh_pose().is_some() => {
+                b.user_pose = Some(crate::plugin_bodies::UserPose {
+                    offset: t.offset,
+                    rotation: t.rotation,
+                });
+                true
+            }
+            _ => false,
         }
     }
 }
@@ -965,6 +1028,11 @@ impl Document {
     /// Änderungen an Zeichnungen zählen ebenfalls mit.
     pub fn edit_count(&self) -> u64 {
         self.edits + self.drawing_edits
+    }
+
+    /// Die nächste freie Feature-Kennung (lesend; Plug-in-Schritte reservieren sie vorab).
+    pub fn next_id(&self) -> u64 {
+        self.next_id
     }
 
     /// Zähler der Änderungen **an Körpern** (Features); ändert sich bei Zeichnungsänderungen nicht
