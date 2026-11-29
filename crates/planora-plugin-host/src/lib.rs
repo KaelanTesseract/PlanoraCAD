@@ -3075,7 +3075,8 @@ impl PluginHost {
     /// keine Einstellungen mehr und ist eingeschaltet. Meldet [`HostEvent::Changed`].
     pub fn forget_state(&mut self, id: &str) {
         self.base.remove(id);
-        if let Some(i) = self.index(id) {
+        // Der Stand eines laufenden Entwicklungs-Plug-ins (`dev/<id>`) bleibt unberührt.
+        if let Some(i) = self.index(id).filter(|&i| !self.entries[i].is_dev()) {
             self.entries[i].rights = Rights::default();
             self.slots[i].enabled = true;
             self.slots[i].settings.clear();
@@ -3270,7 +3271,8 @@ impl PluginHost {
         let mut postfach = None;
         let mut starter = None;
         if let Some(i) = user {
-            let lief = self.slots[i].generation != 0;
+            // Läuft der Entwicklungsordner, gehört die Instanz ihm: sie läuft ungestört weiter.
+            let lief = self.slots[i].generation != 0 && !self.entries[i].is_dev();
             if lief {
                 postfach = self.slots[i].mailbox.clone();
                 starter = self.slots[i].starter.take();

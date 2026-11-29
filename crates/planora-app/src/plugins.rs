@@ -1021,9 +1021,13 @@ impl Plugins {
         self.usage_jobs.retain(|(p, _)| p != id);
         config.plugins.remove(id);
         self.host.forget_state(id);
-        self.document.files.clear_folder(id);
-        self.forget(id);
-        self.banners.retain(|b| b.plugin != id);
+        // Läuft eine Entwicklungskopie derselben Kennung weiter, behält sie Dateigriffe,
+        // Nachfragen und Hinweise.
+        if !self.host.entries().iter().any(|e| e.id == id && e.is_dev()) {
+            self.document.files.clear_folder(id);
+            self.forget(id);
+            self.banners.retain(|b| b.plugin != id);
+        }
         self.host.rescan(&states_from_config(config));
         self.drop_update(id);
         self.refresh_provenance();

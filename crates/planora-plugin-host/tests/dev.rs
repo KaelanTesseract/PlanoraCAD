@@ -386,3 +386,60 @@ fn entfernen_loescht_nichts() {
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(root2);
 }
+
+#[test]
+fn installiertes_entfernen_laesst_dev_in_ruhe() {
+    let root = wurzel("entf-inst");
+    let mut h = PluginHost::new(orte(&root, &["beispiel-hallo"]));
+    let mut alt = gespeichert("model-read", "allowed", "file");
+    alt.settings.insert("farbe".to_string(), "rot".to_string());
+    h.start_all(&BTreeMap::from([(HALLO.to_string(), alt)]));
+    warten(&mut h, HALLO);
+    let dev_stand = gespeichert("model-read", "denied", "dev");
+    let mut stand = h.plugin_states();
+    stand.insert(format!("dev/{HALLO}"), dev_stand);
+    let mut h = PluginHost::new(orte(&root, &["beispiel-hallo"]));
+    h.start_all(&stand);
+    h.add_dev(dev_ordner(&root, "beispiel-hallo")).unwrap();
+    warten(&mut h, HALLO);
+    assert!(eintrag(&h, HALLO).is_dev());
+    let generation = h.generation(HALLO);
+
+    // Das installierte Plug-in wird entfernt (wie die App es tut).
+    h.uninstall(HALLO).unwrap();
+    h.forget_state(HALLO);
+    let mut config = h.plugin_states();
+    config.remove(HALLO);
+    h.rescan(&config);
+    warten(&mut h, HALLO);
+
+    assert_eq!(state(&h, HALLO), EntryState::Running);
+    assert_eq!(h.generation(HALLO), generation, "Dev wurde neu gestartet");
+    assert!(eintrag(&h, HALLO).is_dev());
+    let rechte: Vec<String> = eintrag(&h, HALLO)
+        .rights
+        .saved()
+        .map(|(_, g)| format!("{g:?}"))
+        .collect();
+    assert_eq!(rechte, vec!["Denied".to_string()]);
+    assert!(h.plugin_states().contains_key(&format!("dev/{HALLO}")));
+    assert!(!h.plugin_states().contains_key(HALLO));
+
+    // Umgekehrt: `remove_dev` lässt den Stand des installierten in Ruhe. Hier ist keiner mehr
+    // installiert; also neu installieren und prüfen.
+    places::install(&orte(&root, &[]), &paket("beispiel-hallo"), None).unwrap();
+    let mut inst = gespeichert("model-read", "allowed", "file");
+    inst.settings
+        .insert("farbe".to_string(), "blau".to_string());
+    let mut stand = h.plugin_states();
+    stand.insert(HALLO.to_string(), inst);
+    h.rescan(&stand);
+    h.remove_dev(HALLO);
+    warten(&mut h, HALLO);
+    assert!(!eintrag(&h, HALLO).is_dev());
+    assert_eq!(
+        h.settings(HALLO).get("farbe").map(String::as_str),
+        Some("blau")
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
