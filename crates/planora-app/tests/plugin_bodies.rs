@@ -1696,3 +1696,31 @@ fn dieselbe_step_form_in_sieben_schritten() {
     assert_eq!(koerper(&ws).len(), 7);
     assert_eq!(ws.active_tab().state.document.step_shape_table().len(), 1);
 }
+
+/// Important 2: Die Körperangaben der Dienste (Besitz, Stand, in Benutzung, `own`) werden nur
+/// neu gerechnet, wenn sich das Dokument geändert hat, nicht in jedem Bild.
+#[test]
+fn unveraenderter_stand_rechnet_nicht_neu() {
+    let mut ws = Workspace::new(None, Config::default());
+    plugin_netz(&mut ws, DVec3::ZERO, None);
+    fremder_koerper(&mut ws);
+    plugin_document::publish(&mut ws);
+    let n = ws.plugins.document.body_scans();
+    for _ in 0..5 {
+        plugin_document::publish(&mut ws);
+    }
+    assert_eq!(
+        ws.plugins.document.body_scans(),
+        n,
+        "gleicher Stand: nichts gerechnet"
+    );
+    // Eine Änderung am Dokument (Feature des Nutzers): einmal neu, danach wieder nicht.
+    nutzer_quader(&mut ws, DVec3::new(50.0, 0.0, 0.0), DVec3::splat(5.0));
+    plugin_document::publish(&mut ws);
+    plugin_document::publish(&mut ws);
+    assert_eq!(ws.plugins.document.body_scans(), n + 1);
+    // Rückgängig ist ebenfalls eine Änderung.
+    rueckgaengig(&mut ws);
+    plugin_document::publish(&mut ws);
+    assert_eq!(ws.plugins.document.body_scans(), n + 2);
+}

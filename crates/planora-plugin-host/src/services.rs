@@ -219,8 +219,9 @@ pub trait HostServices: Send {
     fn model_highlight(&mut self, _plugin: &str, _bodies: Vec<u64>) {}
 
     // Körper schreiben (Vertrag 0.6, `bodies`). Der Host hat vorher geprüft: schreibender Aufruf,
-    // Recht `model-write`, offener Schritt (nicht bei `own`), `params` höchstens 1 MiB und die
-    // Grenzen der Bauanleitung vor dem Kopieren. Die Fehlertexte des Programms (`not-owner`,
+    // Recht `model-write`, offener Schritt (nicht bei `own`), `params` höchstens 1 MiB, das
+    // Byte-Budget des Schritts (`step-too-large`) und die Grenzen der Bauanleitung vor dem
+    // Kopieren. Die Fehlertexte des Programms (`not-owner`,
     // `unknown-body`, `in-use: …`, `invalid-recipe: …`, `unsupported: …`, `params-too-large`,
     // `too-many-bodies`, `document-changed`) gibt der Host unverändert an das Plug-in weiter.
     // Die Änderungen gehören zum offenen Schritt: `commit` macht daraus einen Rückgängig-Schritt,

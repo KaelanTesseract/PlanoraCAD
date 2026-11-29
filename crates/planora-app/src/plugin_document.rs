@@ -50,6 +50,19 @@ type Sections = BTreeMap<String, Arc<PluginSection>>;
 /// (Kennung und Ergebnisstand jedes ihrer Körper).
 type OwnCache = HashMap<(u64, u64), (Vec<(u64, u64)>, BodyInfo)>;
 
+/// Die Körperangaben eines Tabs für die Dienste (Important 2): gerechnet nur, wenn sich der Stand
+/// geändert hat (Schlüssel [`BodiesKey`]), nicht in jedem Bild.
+struct TabBodies {
+    key: BodiesKey,
+    plugin_bodies: Vec<BodyTarget>,
+    own: Vec<BodyInfo>,
+    step_shapes: Vec<Arc<StepShape>>,
+}
+
+/// Stand, aus dem [`TabBodies`] stammt: Zähler des Tabs (`model_rev`), Änderungszähler des
+/// Dokuments und ob ein Plug-in `model-write` hat (nur dann gibt es `own`).
+type BodiesKey = (u64, u64, bool);
+
 /// Ein Plug-in-Körper des Tabs, den sein Besitzer ersetzen oder entfernen kann.
 #[derive(Clone)]
 struct BodyTarget {
@@ -169,9 +182,20 @@ pub struct PluginDocument {
     /// Hülle und Volumen der Plug-in-Körper je (Tab, Kennung) mit dem Stand, aus dem sie
     /// stammen (Ergebnisstände ihrer Körper): Vernetzt wird nur nach einer Änderung.
     own_cache: OwnCache,
+    /// Die Körperangaben je Tab ([`publish_tab`]).
+    tab_bodies: HashMap<u64, TabBodies>,
+    /// Wie oft [`publish_tab`] die Körperangaben neu gerechnet hat (für Prüfungen).
+    body_scans: u64,
 }
 
 impl PluginDocument {
+    /// Für Prüfungen: wie oft die Körperangaben eines Tabs neu gerechnet wurden (ein
+    /// unveränderter Stand rechnet nicht neu).
+    #[doc(hidden)]
+    pub fn body_scans(&self) -> u64 {
+        self.body_scans
+    }
+
     /// Die Dienste für [`PluginHost::set_services`]; sie teilen den Stand mit diesem Objekt.
     pub fn services(&self) -> DocServices {
         DocServices {
@@ -825,26 +849,46 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
     ws.tabs[i].sync_rev();
     let tab = &ws.tabs[i];
     let doc = &tab.state.document;
-    let plugin_bodies: Vec<BodyTarget> = doc
-        .plugin_bodies()
-        .into_iter()
-        .filter(|(id, _)| doc.plugin_body_stands(*id))
-        .map(|(id, b)| BodyTarget {
-            id: id.0,
-            owner: b.owner.clone(),
-            in_use: doc.plugin_body_in_use(id),
-        })
-        .collect();
-    let own = if crate::plugin_model::wanted_right(&ws.plugins.host, Right::ModelWrite) {
-        own_infos(
-            &mut ws.plugins.document.own_cache,
+    let write = crate::plugin_model::wanted_right(&ws.plugins.host, Right::ModelWrite);
+    let key = (tab.model_rev, doc.edit_count(), write);
+    let pd = &mut ws.plugins.document;
+    // Geschlossene Tabs fallen aus dem Zwischenspeicher.
+    pd.tab_bodies
+        .retain(|t, _| ws.tabs.iter().any(|tab| tab.id == *t));
+    let fresh = pd.tab_bodies.get(&tab.id).is_some_and(|c| c.key == key);
+    if !fresh {
+        pd.body_scans += 1;
+        let plugin_bodies: Vec<BodyTarget> = doc
+            .plugin_bodies()
+            .into_iter()
+            .filter(|(id, _)| doc.plugin_body_stands(*id))
+            .map(|(id, b)| BodyTarget {
+                id: id.0,
+                owner: b.owner.clone(),
+                in_use: doc.plugin_body_in_use(id),
+            })
+            .collect();
+        let own = if write {
+            own_infos(&mut pd.own_cache, tab.id, doc, &plugin_bodies)
+        } else {
+            Vec::new()
+        };
+        pd.tab_bodies.insert(
             tab.id,
-            doc,
-            &plugin_bodies,
-        )
-    } else {
-        Vec::new()
-    };
+            TabBodies {
+                key,
+                plugin_bodies,
+                own,
+                step_shapes: doc.step_shape_table(),
+            },
+        );
+    }
+    let cached = &pd.tab_bodies[&tab.id];
+    let (plugin_bodies, own, step_shapes) = (
+        cached.plugin_bodies.clone(),
+        cached.own.clone(),
+        cached.step_shapes.clone(),
+    );
     let active = Active {
         tab: tab.id,
         sections: doc.plugin_sections().clone(),
@@ -854,7 +898,7 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
         section_revs: tab.section_revs.clone(),
         next_id: doc.next_id(),
         plugin_bodies,
-        step_shapes: doc.step_shape_table(),
+        step_shapes,
         own,
     };
     ws.plugins.document.canvas.set_active_tab(tab.id);

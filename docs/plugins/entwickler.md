@@ -546,7 +546,7 @@ let id = bodies::insert(&recipe, &props, &params)?;   // recipe: BodyRecipe, pro
 document::commit()?;
 ```
 
-**Schritt.** `insert`, `replace` und `remove` gelten nur in einem offenen Schritt (`document.begin` oder `begin-long`, auch im Ergebnis eines Jobs in `on-job`); sonst kommt `no-transaction`. `commit` legt alle Änderungen des Schritts als **einen** Rückgängig-Schritt an, `rollback` verwirft sie (auch die Körper). Je Schritt höchstens 1000 Änderungen (`too-many-bodies`). In einem Aufruf, der nur liest, und in `run-job` lässt sich nicht schreiben.
+**Schritt.** `insert`, `replace` und `remove` gelten nur in einem offenen Schritt (`document.begin` oder `begin-long`, auch im Ergebnis eines Jobs in `on-job`); sonst kommt `no-transaction`. `commit` legt alle Änderungen des Schritts als **einen** Rückgängig-Schritt an, `rollback` verwirft sie (auch die Körper). Je Schritt höchstens 1000 Änderungen (`too-many-bodies`) und zusammen höchstens 256 MiB Körperdaten (`step-too-large`): gezählt werden `params`, Netz (12 Bytes je Punkt, 4 je Index), Profilpunkte (8 Bytes je Koordinate) und STEP-Text aller `insert` und `replace` des Schritts, geprüft vor dem Kopieren; ein neuer Schritt beginnt wieder bei null. Vor allem anderen prüft der Host, ob der Aufruf schreiben darf, das Recht `model-write` und den offenen Schritt; danach `params`, das Budget und erst dann die Anleitung. In einem Aufruf, der nur liest, und in `run-job` lässt sich nicht schreiben.
 
 | Aufruf | Wirkung |
 | --- | --- |
@@ -557,7 +557,7 @@ document::commit()?;
 
 **Besitz.** Ein Plug-in ersetzt und entfernt nur **seine eigenen** Körper (`not-owner` bei fremden, `unknown-body` bei unbekannten oder in einen anderen verrechneten). Ein Körper, den der Nutzer verschoben oder als Ziel mit einem anderen verrechnet hat, bleibt Eigentum des Plug-ins. `remove` eines Körpers, an dem Features des Nutzers hängen, lehnt mit `in-use: …` ab; das Plug-in kann den Nutzer nicht fragen wie das Löschen im Baum. Einen im selben Schritt eingefügten Körper darf das Plug-in dort auch wieder ersetzen oder entfernen. Löscht der **Nutzer** einen Körper des Plug-ins im Baum, erfährt das Plug-in es nur über `on-model` (der Körper fehlt dann in `bodies()`), und nur, wenn es `model-read` hat. `own()` geht auch in lesenden Aufrufen (nur das Recht `model-write` zählt, kein offener Schritt), zeigt aber den Stand beim letzten Veröffentlichen des Programms: Körper des offenen Schritts und eines `commit` im selben Aufruf fehlen bis zum nächsten Aufruf.
 
-**`params`** sind Bytes des Plug-ins (höchstens 1 MiB, sonst `params-too-large`); das Programm liest sie nie. Es speichert sie am Feature und gibt sie bei `on-edit-body` zurück. Das Plug-in legt dort die Werte ab, mit denen es den Körper wieder bearbeiten kann (Zähne, Modul, Dicke, …), und versioniert sein Format selbst.
+**`params`** sind Bytes des Plug-ins (höchstens 1 MiB, sonst `params-too-large`); das Programm liest sie nie. Es speichert sie am Feature und gibt sie bei `on-edit-body` zurück. Das Plug-in legt dort die Werte ab, mit denen es den Körper wieder bearbeiten kann (Zähne, Modul, Dicke, …), und versioniert sein Format selbst. **Prüfe `params` in `on-edit-body` wie fremde Eingaben:** Sie kommen aus dem Dokument, also aus irgendeiner Datei, von einer älteren Version deines Plug-ins oder von jemand anderem. Rechne mit kaputten, zu kurzen oder unbekannten Werten, lies sie robust (Version prüfen, Bereiche begrenzen) und lehne Unbrauchbares mit einer Meldung ab, statt abzustürzen; `beispiel-zahnrad` (`Werte::lesen`) zeigt das.
 
 ### Bauanleitung (`body-recipe`)
 
@@ -592,6 +592,8 @@ Skizzen und Features des Nutzers hängen an den **Flächen** eines Körpers. Das
 Doppelklick auf den Körper oder „<Name> bearbeiten“ im Rechtsklick ruft `on-edit-body(body, params)` des besitzenden Plug-ins (`body` ist die Kennung des Features, `params` sind die gespeicherten Werte). Das Plug-in öffnet seinen Dialog; bei OK ruft es in **einem** Schritt `document.begin`, `bodies.replace` und `commit`: ein Rückgängig-Schritt „<Name> bearbeiten“ (den Text setzt das Programm). Bricht der Nutzer ab, ruft das Plug-in nichts auf und es bleibt nichts zurück. Umbenennen, Unterdrücken und Löschen im Baum laufen nicht über `on-edit-body`. Läuft das Plug-in nicht (nicht installiert, abgeschaltet, ausgefallen), meldet die Statuszeile, dass Bearbeiten erst wieder mit dem Plug-in geht; der Körper bleibt benutzbar, wird gespeichert und exportiert, und `params` bleiben erhalten. Am Körper im Baum steht ein Hinweis mit Tooltip (das vorhandene Warnzeichen; die endgültige Form ist noch offen). Kommt das Plug-in mit derselben Kennung zurück, lässt sich der Körper wieder bearbeiten.
 
 ### Verlauf, Symbol, Datei
+
+**Verschieben eines Netzkörpers.** Einen Körper mit `mesh`-Anleitung kann der Nutzer verschieben und drehen wie einen Netz-Körper (Ziehen, Position und Drehung in den Eigenschaften; der Maßstab bleibt 1). Das Programm merkt sich diese Lage des Nutzers getrennt von der `pose` der Anleitung; sie gilt statt ihrer, `bodies()` und `own()` melden die Hülle in dieser Lage. Ein späteres `replace` lässt sie stehen (die `pose` des Plug-ins ändert dann nur die gespeicherte Anleitung), solange der Körper ein Netz bleibt; ein `replace` mit einer anderen Art verwirft sie. Andere Plug-in-Körper verschiebt der Nutzer über das Feature „Verschieben“.
 
 Im Verlauf steht je Körper ein Eintrag; sein Symbol ist `icons/plugin.png` im Paket (mit den üblichen Varianten, siehe [Symbole](#symbole-dunkel-2x)); fehlt es, zeichnet das Programm ein allgemeines. Ein Dokument mit Plug-in-Körpern wird im Dateiformat **26** gespeichert; ohne Plug-in-Körper bleibt eine Datei Byte für Byte im alten Format. STEP-Texte liegen in der Formtabelle der Datei (gleiche Texte geteilt), Netze in der Netztabelle. Das Lesen der B-Rep-Flächen und Kanten eines Körpers gibt es noch nicht.
 
@@ -782,6 +784,7 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | Fehlertext eines Exports (`result<_, string>`) | 1 MiB, darüber Ausfall; angezeigt gekürzt auf 4 KiB |
 | `model.profiles` | 1 000 000 Punkte bzw. geschätzt 64 MiB je Aufruf |
 | `bodies`: Änderungen je Schritt | 1000 (`too-many-bodies`) |
+| `bodies`: Körperdaten je Schritt | 256 MiB zusammen (`params`, Netz, Profilpunkte zu 8 Bytes je Koordinate, STEP-Text), geprüft vor dem Kopieren (`step-too-large`) |
 | `bodies`: `params` | 1 MiB je Körper (`params-too-large`) |
 | `bodies`: Name, Ordner, Bemerkung | 200, 200 bzw. 1000 Zeichen |
 | `bodies`: Profil im Rezept | 1 000 000 Punkte |
@@ -832,6 +835,7 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `not-owner` | der Körper gehört einem anderen Plug-in |
 | `params-too-large` | `params` über 1 MiB |
 | `too-many-bodies` | mehr als 1000 Änderungen in einem Schritt |
+| `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text) |
 | `document-changed` | beim `commit`: das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht mehr stimmen (nur Schritte mit `insert`) |
 
 Die übrigen Fehler sind Texte für den Nutzer in seiner Sprache (etwa „Kein Dokument offen.“). Auch eine zu volle Zeichenfläche meldet sich mit einem übersetzten Text („Zu viel Text in der Zeichenfläche …“), wie alle Fehler der Fläche.
