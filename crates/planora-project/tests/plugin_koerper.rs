@@ -6,7 +6,8 @@ use planora_exchange::ExchangeMesh;
 use planora_feature::plugin_bodies::MAX_NAME_CHARS;
 use planora_feature::{
     Document, ExtrudeDirection, FeatureId, FeatureKind, MAX_PARAMS_BYTES, MAX_PROFILE_POINTS,
-    MeshId, PluginBody, PluginRecipe, Snapshot, SnapshotFeature, StepShape, StepShapeId, UserSet,
+    MeshId, PluginBody, PluginRecipe, Snapshot, SnapshotFeature, StepShape, StepShapeId, UserPose,
+    UserSet,
 };
 use planora_kernel::{Profile, ProfileLoop, Segment};
 use planora_math::{DQuat, DVec2, DVec3, Frame};
@@ -73,6 +74,7 @@ fn body(recipe: PluginRecipe) -> PluginBody {
             note: true,
         },
         params: Arc::from(&b"{\"a\":[1,2,3]}"[..]),
+        user_pose: None,
     }
 }
 
@@ -531,4 +533,50 @@ fn grenzen_auf_jedem_weg_speichern_und_wieder_lesen() {
     assert_eq!(b.owner_name.chars().count(), 500);
     assert_eq!(b.folder.as_deref(), Some("o".repeat(200).as_str()));
     assert_eq!(b.note.as_deref().map(str::len), Some(1000));
+}
+
+/// Ruling 20: Die Lage, in die der Nutzer einen Plug-in-Netzkörper verschoben hat, steht als
+/// `nutzer_lage` in der Datei und kommt gleich zurück; ohne sie fehlt das Feld ganz.
+#[test]
+fn nutzerlage_rundreise() {
+    let mut s = snapshot_with_all();
+    let pose = UserPose {
+        offset: DVec3::new(12.5, -3.0, 0.25),
+        rotation: rot(),
+    };
+    let FeatureKind::PluginBody(b) = &mut s.features[3].kind else {
+        panic!("kein Plug-in-Körper");
+    };
+    b.user_pose = Some(pose);
+    let text = encode_version(&s).unwrap();
+    let v = value(&text);
+    assert!(
+        v["features"][3]["art"].get("nutzer_lage").is_some(),
+        "{text}"
+    );
+    for i in 0..3 {
+        assert!(v["features"][i]["art"].get("nutzer_lage").is_none());
+    }
+    let back = decode_version(&text, "x.json").unwrap();
+    let FeatureKind::PluginBody(b) = &back.features[3].kind else {
+        panic!("kein Plug-in-Körper");
+    };
+    assert_eq!(b.user_pose, Some(pose));
+    assert_eq!(back.features, s.features);
+    assert_eq!(encode_version(&back).unwrap(), text);
+    // Eine Nutzerlage gibt es nur am Netz; eine kaputte Zahl ist ein Lesefehler mit Text.
+    let mut w = v.clone();
+    w["features"][0]["art"]["nutzer_lage"] = v["features"][3]["art"]["nutzer_lage"].clone();
+    let e = load_err(&w);
+    assert!(
+        matches!(e, ProjectError::Corrupt { .. }) && !e.to_string().trim().is_empty(),
+        "{e:?}"
+    );
+    let mut w = v.clone();
+    w["features"][3]["art"]["nutzer_lage"]["versatz"] = json!([1e300, 0.0, 0.0]);
+    let e = load_err(&w);
+    assert!(
+        matches!(e, ProjectError::Corrupt { .. }) && !e.to_string().trim().is_empty(),
+        "{e:?}"
+    );
 }

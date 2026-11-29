@@ -1119,6 +1119,7 @@ state-need-one-body = This needs at least one body.
 state-pick-planar-face = First click a flat face of a body or a construction plane.
 state-pick-sketch-plane = Select a plane or planar face
 state-not-mesh = This is not a mesh body
+state-plugin-mesh-scale = The scale of a plug-in mesh body stays 1
 state-field-no-formula = This field cannot have a formula
 
 ## Skizzen
@@ -3258,6 +3259,7 @@ proj-err-needs-branch = This version is not the newest of its branch. Please giv
 proj-plugin-body-freeform = A plug-in body with a freeform curve in its profile cannot be saved.
 proj-plugin-body-bad-direction = Unknown direction "{ $text }"
 proj-plugin-body-owner-bad = The owner's plug-in id is missing
+proj-plugin-body-pose-not-mesh = Only a plug-in mesh body can have a user position
 proj-plugin-body-profile-too-big = The profile has too many points (at most { $max })
 proj-l-plugin-recipe = Build recipe
 proj-feat-plugin-bodies = Plug-in bodies

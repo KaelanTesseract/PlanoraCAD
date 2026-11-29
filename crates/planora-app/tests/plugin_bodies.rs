@@ -1533,3 +1533,130 @@ fn vorgabe_bringt_die_farbe_des_plugins_zurueck() {
             .all(|c| *c == [0.0, 1.0, 0.0, 1.0])
     );
 }
+
+/// Ein Netzkörper des Plug-ins `FAELLE` direkt im Dokument (Tetraeder, Lage `offset`), danach
+/// der Verlauf beobachtet.
+fn plugin_netz(ws: &mut Workspace, offset: DVec3, replace: Option<u64>) -> u64 {
+    let t = ws.active_tab_mut();
+    let id = replace.unwrap_or_else(|| t.state.document.next_id());
+    let body = NewPluginBody {
+        recipe: NewRecipe::Mesh {
+            mesh: std::sync::Arc::new(planora_exchange::ExchangeMesh {
+                positions: vec![
+                    [0.0, 0.0, 0.0],
+                    [10.0, 0.0, 0.0],
+                    [0.0, 10.0, 0.0],
+                    [0.0, 0.0, 10.0],
+                ],
+                indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+            }),
+            rotation: planora_math::DQuat::IDENTITY,
+            offset,
+        },
+        color: None,
+        folder: None,
+        note: None,
+        params: b"netz".to_vec().into(),
+    };
+    let op = match replace {
+        None => PluginBodyOp::Insert {
+            id: FeatureId(id),
+            name: "Netz".into(),
+            body,
+        },
+        Some(_) => PluginBodyOp::Replace {
+            id: FeatureId(id),
+            name: "Netz".into(),
+            body,
+        },
+    };
+    t.state
+        .document
+        .apply_plugin_bodies(FAELLE, "Test-Fälle", vec![op])
+        .unwrap();
+    t.state.refresh();
+    t.observe_history(false);
+    id
+}
+
+/// Lage des Netzkörpers des Features `id` in der Ansicht.
+fn netz_lage(ws: &Workspace, id: u64) -> planora_exchange::MeshTransform {
+    let i = koerper_index(ws, FeatureId(id));
+    ws.active_tab()
+        .state
+        .mesh_transform(i)
+        .expect("Netz-Körper")
+}
+
+/// Ruling 20: Ein Plug-in-Netzkörper lässt sich verschieben (Ziehen wie Positionsfeld), jede
+/// Änderung ist ein Rückgängig-Schritt, der Maßstab bleibt 1 und ein `replace` des Plug-ins
+/// lässt die Lage des Nutzers stehen.
+#[test]
+fn plugin_netz_verschieben_rueckgaengig_replace_behaelt_lage() {
+    use planora_feature::FieldKey;
+    let mut ws = Workspace::new(None, Config::default());
+    let id = plugin_netz(&mut ws, DVec3::new(0.0, 0.0, 5.0), None);
+    let start = schritte(&ws);
+    let i = koerper_index(&ws, FeatureId(id));
+    assert!(ws.active_tab().state.is_mesh(i));
+    // Verschieben (wie das Ziehen in der Ansicht): ein Schritt, die Lage gilt.
+    let mut t = netz_lage(&ws, id);
+    t.offset += DVec3::new(15.0, 0.0, 0.0);
+    ws.active_tab_mut().state.set_mesh_transform(i, t).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert_eq!(schritte(&ws), start + 1);
+    assert_eq!(netz_lage(&ws, id).offset, DVec3::new(15.0, 0.0, 5.0));
+    // Der Maßstab bleibt 1: abgelehnt, nichts ändert sich.
+    let gross = planora_exchange::MeshTransform { scale: 2.0, ..t };
+    assert!(
+        ws.active_tab_mut()
+            .state
+            .set_mesh_transform(i, gross)
+            .is_err()
+    );
+    ws.active_tab_mut().observe_history(false);
+    assert_eq!(schritte(&ws), start + 1);
+    assert_eq!(netz_lage(&ws, id).scale, 1.0);
+    // Das Positionsfeld x wirkt (kein „state-field-no-formula“), der Maßstab ist kein Feld.
+    ws.active_tab_mut()
+        .state
+        .set_mesh_formula(i, FieldKey::X, "20")
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert_eq!(schritte(&ws), start + 2);
+    assert_eq!(netz_lage(&ws, id).offset, DVec3::new(20.0, 0.0, 5.0));
+    assert!(
+        ws.active_tab_mut()
+            .state
+            .set_mesh_formula(i, FieldKey::Massstab, "2")
+            .is_err()
+    );
+    // Rückgängig: Schritt für Schritt zurück bis zur Lage der Bauanleitung.
+    rueckgaengig(&mut ws);
+    assert_eq!(netz_lage(&ws, id).offset, DVec3::new(15.0, 0.0, 5.0));
+    rueckgaengig(&mut ws);
+    assert_eq!(netz_lage(&ws, id).offset, DVec3::new(0.0, 0.0, 5.0));
+    let doc = &ws.active_tab().state.document;
+    assert_eq!(doc.plugin_body(FeatureId(id)).unwrap().user_pose, None);
+    // Wieder verschieben, dann ersetzt das Plug-in den Körper mit neuer Lage: die des Nutzers
+    // bleibt.
+    let i = koerper_index(&ws, FeatureId(id));
+    let t = planora_exchange::MeshTransform {
+        offset: DVec3::new(-8.0, 3.0, 5.0),
+        ..netz_lage(&ws, id)
+    };
+    ws.active_tab_mut().state.set_mesh_transform(i, t).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    plugin_netz(&mut ws, DVec3::new(0.0, 0.0, 40.0), Some(id));
+    assert_eq!(netz_lage(&ws, id).offset, DVec3::new(-8.0, 3.0, 5.0));
+    let b = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_body(FeatureId(id))
+        .unwrap()
+        .clone();
+    assert!(
+        matches!(b.recipe, planora_feature::PluginRecipe::Mesh { offset, .. } if offset.z == 40.0)
+    );
+}

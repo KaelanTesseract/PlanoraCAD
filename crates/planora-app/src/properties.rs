@@ -961,12 +961,15 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
             [&mut degrees.x, &mut degrees.y, &mut degrees.z],
             1.0,
         );
-        commit = commit.or(mesh_formula_rows(
-            ui,
-            state,
-            ("mesh-scale", fid),
-            &fields[3..],
-        ));
+        // Ohne Maßstabsfeld (Plug-in-Netzkörper) entfällt die Zeile.
+        if fields.len() > 3 {
+            commit = commit.or(mesh_formula_rows(
+                ui,
+                state,
+                ("mesh-scale", fid),
+                &fields[3..],
+            ));
+        }
         if let Some(r) = body.mesh_report
             && !r.closed
         {
@@ -1056,6 +1059,8 @@ fn mesh_fields(state: &AppState, index: usize) -> Vec<MeshField> {
         (FieldKey::Massstab, tr!("props-scale")),
     ]
     .into_iter()
+    // Ein Plug-in-Netzkörper hat keinen Maßstab (Ruling 20): nur die Felder seiner Art.
+    .filter(|(key, _)| f.is_none_or(|f| planora_feature::field_keys(&f.kind).contains(key)))
     .map(|(key, label)| {
         let unit = f.map_or(ParamUnit::Length, |f| field_unit(&f.kind, key));
         let scope = state.document.param_scope();

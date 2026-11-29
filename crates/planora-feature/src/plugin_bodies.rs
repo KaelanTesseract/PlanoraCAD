@@ -83,6 +83,14 @@ pub struct UserSet {
     pub note: bool,
 }
 
+/// Lage, die der Nutzer einem Plug-in-Netzkörper gegeben hat (Ruling 20): gilt statt der Lage
+/// der Bauanleitung, Darstellung wie beim Netz-Körper (Maßstab bleibt 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UserPose {
+    pub offset: DVec3,
+    pub rotation: DQuat,
+}
+
 /// Was ein Plug-in-Körper im Dokument speichert (ohne Namen: der steht am Feature).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginBody {
@@ -97,6 +105,24 @@ pub struct PluginBody {
     pub note: Option<String>,
     pub user_set: UserSet,
     pub params: Arc<[u8]>,
+    /// Vom Nutzer verschoben (nur bei [`PluginRecipe::Mesh`]); `replace` lässt sie stehen.
+    pub user_pose: Option<UserPose>,
+}
+
+impl PluginBody {
+    /// Wirksame Lage eines Netzkörpers (Nutzerlage vor der Lage der Bauanleitung); `None` für
+    /// alle anderen Bauanleitungen.
+    pub fn mesh_pose(&self) -> Option<UserPose> {
+        match &self.recipe {
+            PluginRecipe::Mesh {
+                rotation, offset, ..
+            } => Some(self.user_pose.unwrap_or(UserPose {
+                offset: *offset,
+                rotation: *rotation,
+            })),
+            _ => None,
+        }
+    }
 }
 
 /// Rohfassung beim Schreiben: STEP und Netz noch nicht in den Tabellen.
@@ -916,6 +942,7 @@ impl Document {
                         note: body.note,
                         user_set: UserSet::default(),
                         params: body.params,
+                        user_pose: None,
                     }));
                     touched.push(self.add_feature(name, kind)?);
                 }
@@ -923,6 +950,10 @@ impl Document {
                     let idx = self.index_of(id).ok_or_else(|| refuse("unknown-body"))?;
                     let old = self.owned_plugin_body(id, owner)?.clone();
                     let recipe = self.store_recipe(body.recipe)?;
+                    // Die Lage des Nutzers bleibt (Ruling 20), solange es ein Netz bleibt.
+                    let user_pose = old
+                        .user_pose
+                        .filter(|_| matches!(recipe, PluginRecipe::Mesh { .. }));
                     let kind = FeatureKind::PluginBody(Box::new(PluginBody {
                         owner: owner.to_string(),
                         owner_name: owner_name.to_string(),
@@ -945,6 +976,7 @@ impl Document {
                         },
                         user_set: old.user_set,
                         params: body.params,
+                        user_pose,
                     }));
                     self.check_references(&kind, idx)?;
                     let version = self.bump();

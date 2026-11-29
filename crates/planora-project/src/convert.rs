@@ -38,7 +38,7 @@ use planora_feature::{
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
     SectionData, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups, SpunAxis, SpunSelection,
-    SpunSpec, TextFormulas, UserSet, check_props,
+    SpunSpec, TextFormulas, UserPose, UserSet, check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
@@ -1816,6 +1816,10 @@ fn plugin_body_to(b: &PluginBody, forms: &BTreeMap<StepShapeId, u64>) -> Result<
             bemerkung: b.user_set.note,
         },
         params: base64::encode(&b.params),
+        nutzer_lage: b.user_pose.map(|p| NutzerLageDto {
+            drehung: p.rotation.to_array(),
+            versatz: v3(p.offset),
+        }),
     })
 }
 
@@ -1971,6 +1975,17 @@ fn plugin_body_from(origin: &str, name: &str, d: &PluginKoerperDto) -> Result<Pl
             offset: v(*versatz)?,
         },
     };
+    // Eine Lage des Nutzers gibt es nur an einem Netz (Ruling 20).
+    let user_pose = match &d.nutzer_lage {
+        None => None,
+        Some(_) if !matches!(recipe, PluginRecipe::Mesh { .. }) => {
+            return Err(bad(tr!("proj-plugin-body-pose-not-mesh")));
+        }
+        Some(l) => Some(UserPose {
+            offset: v(l.versatz)?,
+            rotation: quat(l.drehung)?,
+        }),
+    };
     Ok(PluginBody {
         owner: d.besitzer.clone(),
         owner_name: d.besitzer_name.clone(),
@@ -1985,6 +2000,7 @@ fn plugin_body_from(origin: &str, name: &str, d: &PluginKoerperDto) -> Result<Pl
             note: d.vom_nutzer.bemerkung,
         },
         params: Arc::from(params),
+        user_pose,
     })
 }
 

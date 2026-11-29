@@ -6130,17 +6130,10 @@ fn carried_body(kind: &FeatureKind) -> Option<BodyRef> {
     }
 }
 
-/// Schreibt die Lage `t` in einen Netz-Körper.
+/// Schreibt die Lage `t` in einen Netz-Körper (bei einem Plug-in-Netzkörper als Lage des
+/// Nutzers, Ruling 20).
 fn set_transform(kind: &mut FeatureKind, t: MeshTransform) {
-    if let FeatureKind::MeshBody {
-        offset,
-        rotation,
-        scale,
-        ..
-    } = kind
-    {
-        (*offset, *rotation, *scale) = (t.offset, t.rotation, t.scale);
-    }
+    kind.set_mesh_transform(t);
 }
 
 impl AppState {
@@ -6385,6 +6378,11 @@ impl AppState {
         };
         if old == t {
             return Ok(());
+        }
+        // Ein Plug-in-Netzkörper lässt sich verschieben und drehen, sein Maßstab bleibt 1
+        // (Ruling 20).
+        if t.scale != old.scale && self.document.plugin_body(r.feature).is_some() {
+            return self.fail(tr!("state-plugin-mesh-scale"));
         }
         self.update_mesh_body(r, |k| set_transform(k, t), None)
     }

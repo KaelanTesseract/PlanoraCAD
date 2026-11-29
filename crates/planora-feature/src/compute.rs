@@ -214,6 +214,17 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
             {
                 return out(tr!("feature-what-mesh-position"));
             }
+            // Die Lage des Nutzers (Ruling 20) wie die des Netz-Körpers.
+            if let Some(p) = &b.user_pose {
+                if !p.offset.to_array().iter().all(|v| in_range(*v)) {
+                    return out(tr!("feature-what-mesh-position"));
+                }
+                if !(p.rotation.is_finite()
+                    && (p.rotation.length() - 1.0).abs() <= ROTATION_NORM_TOL)
+                {
+                    return Err(FeatureError::InvalidInput(tr!("feature-mesh-rotation")));
+                }
+            }
         }
         FeatureKind::Sketch(_)
         | FeatureKind::Revolve { .. }
@@ -445,7 +456,17 @@ fn compute_unchecked(
             finish(doc, solid.clone(), id.0)
         }
         FeatureKind::PluginBody(b) => {
-            let new = new_recipe_of(doc, &b.recipe)?;
+            let mut new = new_recipe_of(doc, &b.recipe)?;
+            // Ein vom Nutzer verschobenes Netz wird in seiner Lage geprüft (Ruling 20).
+            if let (
+                NewRecipe::Mesh {
+                    rotation, offset, ..
+                },
+                Some(p),
+            ) = (&mut new, b.user_pose)
+            {
+                (*rotation, *offset) = (p.rotation, p.offset);
+            }
             let solid = build_recipe(kernel, &new, id.0)
                 .map_err(|e| FeatureError::InvalidInput(e.to_string()))?;
             Ok(Computed::bodies(solid.into_iter().collect()))

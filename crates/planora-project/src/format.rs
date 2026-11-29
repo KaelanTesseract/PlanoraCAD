@@ -1762,6 +1762,17 @@ pub struct PluginKoerperDto {
     pub vom_nutzer: NutzerDto,
     /// Base64 der Bytes von `params`, wie die Bilder.
     pub params: String,
+    /// Lage, in die der Nutzer einen Netzkörper verschoben hat (Ruling 20); fehlt, wenn er es
+    /// nicht tat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nutzer_lage: Option<NutzerLageDto>,
+}
+
+/// Lage des Nutzers an einem Plug-in-Netzkörper: `drehung` als Quaternion [x, y, z, w].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct NutzerLageDto {
+    pub drehung: [f64; 4],
+    pub versatz: V3,
 }
 
 /// Je Wert: hat der Nutzer ihn selbst gesetzt? Fehlende Felder gelten als falsch.

@@ -1255,3 +1255,87 @@ fn huelle_und_volumen_je_ersteller() {
     assert!((e.max - DVec3::new(1.0, 2.0, 7.0)).length() < 1e-6, "{e:?}");
     assert!(d.creator_extent(FeatureId(999)).is_none());
 }
+
+/// Netz-Tetraeder (Kante 10) als Bauanleitung mit dem Versatz `offset`.
+fn netz_bei(offset: DVec3) -> NewPluginBody {
+    new_body(NewRecipe::Mesh {
+        mesh: Arc::new(ExchangeMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, 10.0],
+            ],
+            indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+        }),
+        rotation: DQuat::IDENTITY,
+        offset,
+    })
+}
+
+/// Ruling 20: Der Nutzer verschiebt einen Plug-in-Netzkörper; seine Lage gilt statt der Lage
+/// der Bauanleitung, auch nach einem `replace` des Plug-ins.
+#[test]
+fn netz_nutzerlage_gewinnt_und_bleibt_bei_replace() {
+    use planora_exchange::MeshTransform;
+    let mut d = Document::new();
+    let id = insert(&mut d, "Netz", netz_bei(DVec3::new(0.0, 0.0, 5.0)));
+    assert_eq!(d.plugin_body(id).unwrap().user_pose, None);
+    let neu = MeshTransform {
+        offset: DVec3::new(20.0, 0.0, 5.0),
+        rotation: DQuat::from_rotation_z(0.5),
+        scale: 1.0,
+    };
+    d.update(id, |k| {
+        assert!(k.set_mesh_transform(neu));
+    })
+    .unwrap();
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    let b = d.plugin_body(id).unwrap();
+    let pose = b.user_pose.expect("Nutzerlage gesetzt");
+    assert_eq!(pose.offset, neu.offset);
+    assert_eq!(pose.rotation, neu.rotation);
+    // Die Bauanleitung bleibt, wie das Plug-in sie schrieb.
+    assert!(
+        matches!(b.recipe, PluginRecipe::Mesh { offset, .. } if offset.z == 5.0 && offset.x == 0.0)
+    );
+    // Wirksam (Anzeige, Hülle für `bodies()`) ist die Lage des Nutzers.
+    assert_eq!(d.visible_meshes()[0].transform.offset, neu.offset);
+    let e = d.creator_extent(id).unwrap();
+    assert!(e.min.x > 10.0, "{e:?}");
+    // `replace` mit neuer Lage der Bauanleitung: die Nutzerlage bleibt stehen.
+    replace(&mut d, id, "Netz", netz_bei(DVec3::new(0.0, 0.0, 9.0)));
+    let b = d.plugin_body(id).unwrap();
+    assert_eq!(b.user_pose.map(|p| p.offset), Some(neu.offset));
+    assert!(matches!(b.recipe, PluginRecipe::Mesh { offset, .. } if offset.z == 9.0));
+    assert_eq!(d.visible_meshes()[0].transform.offset, neu.offset);
+    // Ein `replace` mit einer anderen Art (kein Netz mehr) lässt die Nutzerlage fallen.
+    replace(&mut d, id, "Quader", plugin_box(10.0, 4.0));
+    assert_eq!(d.plugin_body(id).unwrap().user_pose, None);
+}
+
+/// Die Lage-Felder eines Plug-in-Netzkörpers sind Position x/y/z (kein Maßstab); andere
+/// Plug-in-Körper haben keine.
+#[test]
+fn netz_plugin_koerper_hat_lagefelder_ohne_massstab() {
+    use planora_feature::{FieldKey, field_keys, field_value, set_field_value};
+    let mut d = Document::new();
+    let id = insert(&mut d, "Netz", netz_bei(DVec3::new(1.0, 2.0, 3.0)));
+    let quader = insert(&mut d, "Quader", plugin_box(10.0, 4.0));
+    let kind = d.feature(id).unwrap().kind.clone();
+    assert_eq!(
+        field_keys(&kind),
+        vec![FieldKey::X, FieldKey::Y, FieldKey::Z]
+    );
+    assert_eq!(field_value(&kind, FieldKey::Y), Some(2.0));
+    assert_eq!(field_value(&kind, FieldKey::Massstab), None);
+    assert!(field_keys(&d.feature(quader).unwrap().kind).is_empty());
+    d.update(id, |k| {
+        assert!(set_field_value(k, FieldKey::X, 7.0));
+        assert!(!set_field_value(k, FieldKey::Massstab, 2.0));
+    })
+    .unwrap();
+    let pose = d.plugin_body(id).unwrap().user_pose.unwrap();
+    assert_eq!(pose.offset, DVec3::new(7.0, 2.0, 3.0));
+    assert_eq!(pose.rotation, DQuat::IDENTITY);
+}

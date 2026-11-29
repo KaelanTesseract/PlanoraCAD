@@ -744,16 +744,12 @@ impl FeatureKind {
     /// Lage eines Netz-Körpers (auch eines Plug-in-Körpers `mesh`); `None` für alle anderen Arten.
     pub fn mesh_transform(&self) -> Option<MeshTransform> {
         match self {
-            FeatureKind::PluginBody(b) => match &b.recipe {
-                PluginRecipe::Mesh {
-                    rotation, offset, ..
-                } => Some(MeshTransform {
-                    offset: *offset,
-                    rotation: *rotation,
-                    scale: 1.0,
-                }),
-                _ => None,
-            },
+            // Wirksame Lage: die des Nutzers, sonst die der Bauanleitung (Ruling 20).
+            FeatureKind::PluginBody(b) => b.mesh_pose().map(|p| MeshTransform {
+                offset: p.offset,
+                rotation: p.rotation,
+                scale: 1.0,
+            }),
             FeatureKind::MeshBody {
                 offset,
                 rotation,
@@ -765,6 +761,31 @@ impl FeatureKind {
                 scale: *scale,
             }),
             _ => None,
+        }
+    }
+
+    /// Schreibt die Lage `t` in einen Netz-Körper; bei einem Plug-in-Netzkörper wird sie die
+    /// Lage des Nutzers (Ruling 20, ohne Maßstab: den lehnt der Aufrufer vorher ab). `false` für
+    /// alle anderen Arten.
+    pub fn set_mesh_transform(&mut self, t: MeshTransform) -> bool {
+        match self {
+            FeatureKind::MeshBody {
+                offset,
+                rotation,
+                scale,
+                ..
+            } => {
+                (*offset, *rotation, *scale) = (t.offset, t.rotation, t.scale);
+                true
+            }
+            FeatureKind::PluginBody(b) if b.mesh_pose().is_some() => {
+                b.user_pose = Some(crate::plugin_bodies::UserPose {
+                    offset: t.offset,
+                    rotation: t.rotation,
+                });
+                true
+            }
+            _ => false,
         }
     }
 }

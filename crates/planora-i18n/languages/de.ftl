@@ -1102,6 +1102,7 @@ state-need-one-body = Dafür wird mindestens ein Körper benötigt.
 state-pick-planar-face = Dafür zuerst eine ebene Fläche eines Körpers oder eine Konstruktionsebene anklicken.
 state-pick-sketch-plane = Ebene oder ebene Fläche wählen
 state-not-mesh = Das ist kein Netz-Körper
+state-plugin-mesh-scale = Der Maßstab eines Plug-in-Netzkörpers bleibt 1
 state-field-no-formula = Dieses Feld kann keine Formel haben
 
 ## Skizzen
@@ -3241,6 +3242,7 @@ proj-err-needs-branch = Diese Version ist nicht die neueste ihres Zweigs. Bitte 
 proj-plugin-body-freeform = Ein Plug-in-Körper mit Freiformkurve im Profil lässt sich nicht speichern.
 proj-plugin-body-bad-direction = Unbekannte Richtung „{ $text }“
 proj-plugin-body-owner-bad = Die Plug-in-Kennung des Besitzers fehlt
+proj-plugin-body-pose-not-mesh = Eine Lage des Nutzers gibt es nur an einem Plug-in-Netzkörper
 proj-plugin-body-profile-too-big = Das Profil hat zu viele Punkte (höchstens { $max })
 proj-l-plugin-recipe = Bauanleitung
 proj-feat-plugin-bodies = Plug-in-Körper
