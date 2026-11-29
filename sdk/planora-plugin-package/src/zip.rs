@@ -122,6 +122,18 @@ fn safe_name(name: &str) -> bool {
 impl<'a> ZipRead<'a> {
     /// Liest das Inhaltsverzeichnis und prüft Zahl, Namen und angegebene Größen.
     pub fn open(data: &'a [u8], limits: &ZipReadLimits) -> Result<ZipRead<'a>, ZipReadError> {
+        Self::open_except(data, limits, None)
+    }
+
+    /// Wie [`ZipRead::open`], aber der Eintrag namens `except` zählt nicht zur Einzel- und
+    /// Gesamtgrenze der angegebenen Größen. Er wird dadurch nicht entpackt: `read` lehnt ihn ab,
+    /// wenn er über die Grenzen geht; wer ihn lesen will, prüft vorher `size`. Alle anderen
+    /// Einträge behalten die Grenzen unverändert.
+    pub fn open_except(
+        data: &'a [u8],
+        limits: &ZipReadLimits,
+        except: Option<&str>,
+    ) -> Result<ZipRead<'a>, ZipReadError> {
         let bad = || ZipReadError::BadZip;
         if data.len() < EOCD_LEN {
             return Err(bad());
@@ -173,6 +185,19 @@ impl<'a> ZipRead<'a> {
             }
             if packed == u32::MAX as u64 || size == u32::MAX as u64 || local == u32::MAX as u64 {
                 return Err(ZipReadError::Zip64);
+            }
+            if except == Some(name.as_str()) {
+                entries.push(ZipEntry {
+                    name,
+                    method,
+                    flags,
+                    crc,
+                    packed,
+                    size,
+                    local,
+                });
+                pos = start + name_len + extra_len + comment_len;
+                continue;
             }
             declared = declared.saturating_add(size);
             if size > limits.max_entry {

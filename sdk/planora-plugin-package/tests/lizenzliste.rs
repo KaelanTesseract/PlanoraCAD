@@ -176,3 +176,43 @@ fn write_package_lehnt_schlechtes_ab() {
     files.manifest_text = MANIFEST.replace("ex.hallo", "X");
     assert_eq!(write_package(&files).unwrap_err().code(), "manifest-bad-id");
 }
+
+/// Auch eine riesige Angabe (über der Einzelgrenze von 32 MiB oder so, dass die Summe über
+/// 64 MiB kommt) lässt das Paket lesen; die Liste wird nie entpackt und gilt als zu groß.
+#[test]
+fn riesige_lizenzliste_blockiert_das_paket_nicht() {
+    for mib in [33usize, 65] {
+        let gross = vec![b'#'; mib << 20];
+        let p = Package::read(&paket_mit(Some(&gross))).unwrap_or_else(|e| panic!("{mib}: {e}"));
+        assert_eq!(p.wasm, b"\0asm", "{mib}");
+        assert_eq!(
+            p.licenses,
+            Licenses::Broken(PackageError::LicensesTooLarge),
+            "{mib}"
+        );
+    }
+}
+
+/// Die Ausnahme gilt nur für `licenses.toml`: jeder andere Eintrag behält die Grenzen.
+#[test]
+fn andere_eintraege_behalten_die_grenzen() {
+    let zu_gross = vec![0u8; (32 << 20) + 1];
+    let zip = write_zip(&[
+        ("plugin.toml", MANIFEST.as_bytes()),
+        ("plugin.wasm", &zu_gross),
+    ]);
+    assert_eq!(
+        Package::read(&zip).unwrap_err().code(),
+        "zip-read-too-large"
+    );
+    let gross = vec![b'#'; 40 << 20];
+    let zip = write_zip(&[
+        ("plugin.toml", MANIFEST.as_bytes()),
+        ("plugin.wasm", &[0u8; 30 << 20]),
+        ("licenses.toml", &gross),
+        ("icons/x.png", &[0u8; 30 << 20]),
+    ]);
+    // Summe der übrigen Einträge: 60 MiB, plus 40 MiB Liste ohne Wirkung -> liest sich.
+    let p = Package::read(&zip).unwrap();
+    assert!(matches!(p.licenses, Licenses::Broken(_)));
+}

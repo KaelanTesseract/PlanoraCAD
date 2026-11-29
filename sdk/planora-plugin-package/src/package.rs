@@ -190,7 +190,9 @@ impl Package {
             max_entry: MAX_WASM,
             max_total: MAX_PACKAGE,
         };
-        let mut zip = ZipRead::open(data, &limits)?;
+        // `licenses.toml` zählt nicht zu den Größengrenzen: sie wird nie entpackt, wenn sie zu groß ist,
+        // und blockiert dann nicht das Paket.
+        let mut zip = ZipRead::open_except(data, &limits, Some(LICENSES_NAME))?;
         let mut manifest_text = None;
         let mut wasm = None;
         let mut signature_bytes = None;
