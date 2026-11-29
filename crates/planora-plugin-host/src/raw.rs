@@ -792,6 +792,68 @@ pub fn lift_body<S: AsContextMut>(
     Ok((recipe, props, params))
 }
 
+/// Bytes je Koordinate eines Profilpunkts für das Budget des Schritts (`f64`).
+const PROFILE_COORD_BYTES: usize = 8;
+
+/// Bytes, die eine Körper-Änderung im offenen Schritt hält (Ruling 21), aus den rohen Längen,
+/// ohne etwas zu kopieren: `params`, STEP-Bytes, Netz (12 Bytes je Punkt, 4 je Index) und
+/// Profilpunkte (zwei Koordinaten zu je 8 Bytes; Linie 2 Punkte, Bogen 1, Polylinie je Punkt).
+/// Gezählt wird höchstens so weit, wie [`lift_body`] annimmt (mehr lehnt es ohnehin ab).
+pub fn body_size<S: AsContextMut>(
+    store: &mut S,
+    recipe: &RawBodyRecipe,
+    params: &WasmList<u8>,
+) -> usize {
+    let data = match recipe {
+        RawBodyRecipe::Extrude(e) => profile_points(store, &e.profile),
+        RawBodyRecipe::Revolve(d) => profile_points(store, &d.profile),
+        RawBodyRecipe::Step(st) => return params.len().saturating_add(st.bytes.len()),
+        RawBodyRecipe::Mesh(m) => {
+            return params.len().saturating_add(
+                m.points
+                    .len()
+                    .saturating_mul(MESH_POINT_BYTES)
+                    .saturating_add(m.indices.len().saturating_mul(MESH_INDEX_BYTES)),
+            );
+        }
+    };
+    params
+        .len()
+        .saturating_add(data.saturating_mul(2 * PROFILE_COORD_BYTES))
+}
+
+/// Punkte eines rohen Profils wie [`lift_profile`] (Linie 2, Bogen 1, Polylinie je Punkt); hört
+/// über [`MAX_RECIPE_POINTS`] auf und liest höchstens so viele Segmente und Löcher, wie die
+/// Verwaltung ([`MAX_BYTES`]) dort zulässt.
+fn profile_points<S: AsContextMut>(store: &mut S, p: &RawProfile) -> usize {
+    let max_segments = MAX_BYTES / size_of::<Segment>();
+    let mut points = 0usize;
+    let count = |store: &mut S, list: &WasmList<RawSegment>, points: &mut usize| {
+        for i in 0..list.len().min(max_segments) {
+            if *points > MAX_RECIPE_POINTS {
+                return;
+            }
+            match element(store, list, i) {
+                Ok(RawSegment::Line(_)) => *points = points.saturating_add(2),
+                Ok(RawSegment::Arc(_)) => *points = points.saturating_add(1),
+                Ok(RawSegment::Polyline(pts)) => *points = points.saturating_add(pts.len()),
+                Err(_) => return,
+            }
+        }
+    };
+    count(store, &p.outer, &mut points);
+    for i in 0..p.holes.len().min(MAX_BYTES / size_of::<Vec<Segment>>()) {
+        if points > MAX_RECIPE_POINTS {
+            break;
+        }
+        let Ok(hole) = element(store, &p.holes, i) else {
+            break;
+        };
+        count(store, &hole, &mut points);
+    }
+    points
+}
+
 /// Ein Text der Eigenschaften, höchstens `max_chars` × 4 Bytes.
 fn prop_text<S: AsContextMut>(
     store: &mut S,

@@ -433,6 +433,15 @@ pub trait HostCalls: Send {
     ) -> Result<(), String> {
         Err(unavailable())
     }
+    /// Vorprüfung von `bodies.insert`/`replace` vor dem Heben (billig, nichts kopiert): erst
+    /// schreibender Aufruf, Recht `model-write` und offener Schritt, dann `params` höchstens
+    /// `MAX_BODY_PARAMS`, dann passen `bytes` ([`raw::body_size`]) noch in das Byte-Budget des
+    /// Schritts (`step-too-large`, Ruling 21). Dieselbe Reihenfolge wie die Doku.
+    fn bodies_check(&mut self, _params: usize, _bytes: usize) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Zählt `bytes` einer übernommenen Körper-Änderung zum Budget des offenen Schritts.
+    fn bodies_spent(&mut self, _bytes: usize) {}
     /// `bodies.remove` (Vertrag 0.6).
     fn bodies_remove(&mut self, _body: u64) -> Result<(), String> {
         Err(unavailable())
@@ -1978,18 +1987,27 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         )?;
     }
     {
-        // `bodies.insert`/`replace` (0.6): `params`, Texte, STEP-Bytes, Netz und Profilpunkte vor
-        // dem Kopieren begrenzt (`raw::lift_body`).
+        // `bodies.insert`/`replace` (0.6): Recht, Modus, Schritt und Byte-Budget des Schritts vor
+        // dem Heben (`HostCalls::bodies_check`); `params`, Texte, STEP-Bytes, Netz und
+        // Profilpunkte vor dem Kopieren begrenzt (`raw::lift_body`).
         let mut i = linker.instance(&name("bodies"))?;
         i.func_wrap(
             "insert",
             |mut s: StoreContextMut<'_, State>,
              (recipe, props, params): (RawBodyRecipe, RawBodyProps, WasmList<u8>)| {
-                let r = raw::lift_body(&mut s, &recipe, &props, &params).and_then(
-                    |(recipe, props, params)| {
+                // Erst billig prüfen (Recht, Modus, Schritt, Budget), dann kopieren (Minor 1).
+                let size = raw::body_size(&mut s, &recipe, &params);
+                let r = s
+                    .data_mut()
+                    .host
+                    .bodies_check(params.len(), size)
+                    .and_then(|()| raw::lift_body(&mut s, &recipe, &props, &params))
+                    .and_then(|(recipe, props, params)| {
                         bodies::Host::insert(s.data_mut(), recipe, props, params)
-                    },
-                );
+                    });
+                if r.is_ok() {
+                    s.data_mut().host.bodies_spent(size);
+                }
                 Ok((r,))
             },
         )?;
@@ -1997,11 +2015,18 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             "replace",
             |mut s: StoreContextMut<'_, State>,
              (body, recipe, props, params): (u64, RawBodyRecipe, RawBodyProps, WasmList<u8>)| {
-                let r = raw::lift_body(&mut s, &recipe, &props, &params).and_then(
-                    |(recipe, props, params)| {
+                let size = raw::body_size(&mut s, &recipe, &params);
+                let r = s
+                    .data_mut()
+                    .host
+                    .bodies_check(params.len(), size)
+                    .and_then(|()| raw::lift_body(&mut s, &recipe, &props, &params))
+                    .and_then(|(recipe, props, params)| {
                         bodies::Host::replace(s.data_mut(), body, recipe, props, params)
-                    },
-                );
+                    });
+                if r.is_ok() {
+                    s.data_mut().host.bodies_spent(size);
+                }
                 Ok((r,))
             },
         )?;

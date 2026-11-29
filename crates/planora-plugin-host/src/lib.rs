@@ -88,6 +88,14 @@ pub const NO_TRANSACTION: &str = "no-transaction";
 pub const PARAMS_TOO_LARGE: &str = "params-too-large";
 /// Größte Länge von `params` eines Plug-in-Körpers (1 MiB; das Programm liest sie nie).
 pub const MAX_BODY_PARAMS: usize = 1 << 20;
+/// Fehlertext von `bodies.insert`/`replace`, wenn der offene Schritt sein Byte-Budget
+/// [`MAX_STEP_BODY_BYTES`] überschritte (feste Kennung).
+pub const STEP_TOO_LARGE: &str = "step-too-large";
+/// Byte-Budget eines offenen Schritts für Körperdaten (256 MiB; wie
+/// `plugin_bodies::MAX_STEP_BODY_BYTES` des Programms): Summe aus `params`, Netz (12 Bytes je
+/// Punkt, 4 je Index), Profilpunkten (8 Bytes je Koordinate) und STEP-Text aller `insert` und
+/// `replace` des Schritts, geprüft vor dem Kopieren (Ruling 21).
+pub const MAX_STEP_BODY_BYTES: usize = 256 << 20;
 /// Höchstens so viele Punkte je Profil einer Bauanleitung (wie `MAX_PROFILE_POINTS` des Programms:
 /// Linie 2, Bogen 1, Polylinie je Punkt); gezählt vor dem Kopieren.
 pub const MAX_RECIPE_POINTS: usize = 1_000_000;
@@ -105,6 +113,8 @@ struct Transaction {
     changed: bool,
     /// Ein langer Schritt (`begin-long`): bleibt über das Ende des Aufrufs offen.
     long: bool,
+    /// Bytes der Körperdaten, die der Schritt schon hält ([`MAX_STEP_BODY_BYTES`]).
+    body_bytes: usize,
 }
 
 /// Höchstzahl der Einträge eines Kontextmenüs der Zeichenfläche (Vertrag 0.4, `context-menu`).
@@ -1308,6 +1318,7 @@ impl HostCalls for Recorder {
         lock(&self.0).transaction = Some(Transaction {
             changed: false,
             long,
+            body_bytes: 0,
         });
         Ok(())
     }
@@ -1690,6 +1701,21 @@ impl HostCalls for Recorder {
         self.with_services(|plugin, s| s.bodies_remove(plugin, body))?;
         self.mark_changed();
         Ok(())
+    }
+
+    fn bodies_check(&mut self, params: usize, bytes: usize) -> Result<(), String> {
+        self.body_write(params)?;
+        let used = lock(&self.0).transaction.map_or(0, |t| t.body_bytes);
+        if used.saturating_add(bytes) > MAX_STEP_BODY_BYTES {
+            return Err(STEP_TOO_LARGE.to_string());
+        }
+        Ok(())
+    }
+
+    fn bodies_spent(&mut self, bytes: usize) {
+        if let Some(t) = lock(&self.0).transaction.as_mut() {
+            t.body_bytes = t.body_bytes.saturating_add(bytes);
+        }
     }
 
     fn bodies_own(&mut self) -> Result<Vec<BodyInfo>, String> {
@@ -4435,6 +4461,48 @@ mod grenzen {
             *lock(&aufrufe),
             ["own", "own", "insert", "replace", "remove"]
         );
+    }
+
+    /// Vorprüfung vor dem Heben (Minor 1): Recht, schreibender Aufruf und offener Schritt kommen
+    /// vor allem anderen, dann `params`, dann das Byte-Budget des Schritts (Ruling 21).
+    #[test]
+    fn body_check_order_and_step_budget() {
+        let (mut r, _) = mit_koerpern(false);
+        let fehlt = Err(tr!("plugin-right-missing", right = "model-write"));
+        assert_eq!(r.bodies_check(MAX_BODY_PARAMS + 1, usize::MAX), fehlt);
+        let (mut r, aufrufe) = mit_koerpern(true);
+        lock(&r.0).read_only = true;
+        assert_eq!(
+            r.bodies_check(MAX_BODY_PARAMS + 1, usize::MAX),
+            Err(tr!("plugin-call-read-only"))
+        );
+        lock(&r.0).read_only = false;
+        assert_eq!(
+            r.bodies_check(MAX_BODY_PARAMS + 1, usize::MAX),
+            Err(NO_TRANSACTION.to_string())
+        );
+        r.document_begin("x", None, false).unwrap();
+        assert_eq!(
+            r.bodies_check(MAX_BODY_PARAMS + 1, 0),
+            Err(PARAMS_TOO_LARGE.to_string())
+        );
+        // Genau das Budget passt; was gezählt ist, fehlt danach.
+        assert_eq!(r.bodies_check(0, MAX_STEP_BODY_BYTES), Ok(()));
+        assert_eq!(
+            r.bodies_check(0, MAX_STEP_BODY_BYTES + 1),
+            Err(STEP_TOO_LARGE.to_string())
+        );
+        r.bodies_spent(MAX_STEP_BODY_BYTES - 10);
+        assert_eq!(r.bodies_check(0, 10), Ok(()));
+        assert_eq!(r.bodies_check(0, 11), Err(STEP_TOO_LARGE.to_string()));
+        assert!(
+            lock(&aufrufe).is_empty(),
+            "die Vorprüfung ruft keinen Dienst"
+        );
+        // Ein neuer Schritt beginnt mit vollem Budget.
+        r.document_rollback();
+        r.document_begin("x", None, false).unwrap();
+        assert_eq!(r.bodies_check(0, MAX_STEP_BODY_BYTES), Ok(()));
     }
 
     /// Eigener Datenordner (0.5): ohne Recht; in Lese-Aufrufen nur lesen; ohne Ordner (vor dem

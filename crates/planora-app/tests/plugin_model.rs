@@ -784,6 +784,11 @@ fn host_grenzen_der_koerper_wie_im_programm() {
     );
     assert_eq!(planora_plugin_host::MAX_BODY_NOTE_CHARS, pb::MAX_NOTE_CHARS);
     assert_eq!(planora_plugin_host::MAX_BODY_PARAMS, pb::MAX_PARAMS_BYTES);
+    assert_eq!(
+        planora_plugin_host::MAX_STEP_BODY_BYTES,
+        pb::MAX_STEP_BODY_BYTES
+    );
+    assert_eq!(pb::MAX_STEP_BODY_BYTES, 256 << 20);
 }
 
 /// Legt einen Plug-in-Körper des Plug-ins „planora.anderes“ direkt im Dokument an.

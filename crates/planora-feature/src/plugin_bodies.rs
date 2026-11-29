@@ -30,6 +30,10 @@ pub const MAX_FOLDER_CHARS: usize = 200;
 pub const MAX_NOTE_CHARS: usize = 1000;
 /// Höchstens so viele Körper-Änderungen (Einfügen, Ersetzen, Entfernen) je Schritt.
 pub const MAX_BODY_OPS: usize = 1000;
+/// Byte-Budget eines Schritts für Körperdaten (Ruling 21): Summe aus `params`, Netz, Profilpunkten
+/// (8 Bytes je Koordinate) und STEP-Text aller `insert` und `replace`; mehr lehnt der Plug-in-Host
+/// vor dem Kopieren mit `step-too-large` ab.
+pub const MAX_STEP_BODY_BYTES: usize = 256 << 20;
 /// Höchstens so viele Punkte je Profil bzw. je Antwort von `model.profiles` (Linie 2, Bogen 1,
 /// Polylinie je Punkt, Freiformkurve je Kontrollpunkt); die einzige Quelle dieser Grenze.
 pub const MAX_PROFILE_POINTS: usize = 1_000_000;

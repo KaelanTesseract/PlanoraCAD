@@ -902,6 +902,10 @@ impl HostCalls for JobHost {
         self.verboten()
     }
 
+    fn bodies_check(&mut self, _params: usize, _bytes: usize) -> Result<(), String> {
+        self.verboten()
+    }
+
     fn bodies_remove(&mut self, _body: u64) -> Result<(), String> {
         self.verboten()
     }
