@@ -123,6 +123,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         | FeatureKind::Revolve { .. }
         | FeatureKind::Boolean { .. }
         | FeatureKind::StepBody { .. }
+        | FeatureKind::PluginBody(_)
         | FeatureKind::Canvas(_) => Vec::new(),
     }
 }

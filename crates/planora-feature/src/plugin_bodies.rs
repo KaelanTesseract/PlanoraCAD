@@ -6,7 +6,11 @@
 
 use crate::MeshId;
 use crate::compute::{check_extent, check_mesh_extent};
-use crate::step_bodies::{StepShape, StepShapeId};
+use crate::error::FeatureError;
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
+use crate::step_bodies::{
+    StepShape, StepShapeId, step_text_megabytes, step_text_sum, step_text_sum_limit,
+};
 use planora_exchange::{ExchangeMesh, MeshTransform, Progress};
 use planora_i18n::tr;
 use planora_kernel::{AnalyticKernel, Kernel, Profile, ProfileLoop, Segment, Solid};
@@ -395,4 +399,435 @@ pub fn check_props(
         )));
     }
     Ok(())
+}
+
+/// Der Körper, den ein Plug-in anlegt oder ersetzt (Schreibfassung).
+#[derive(Clone, Debug)]
+pub struct NewPluginBody {
+    pub recipe: NewRecipe,
+    pub color: Option<u32>,
+    pub folder: Option<String>,
+    pub note: Option<String>,
+    pub params: Arc<[u8]>,
+}
+
+/// Eine Änderung eines Schritts ([`Document::apply_plugin_bodies`]).
+#[derive(Clone, Debug)]
+pub enum PluginBodyOp {
+    /// `id` muss die nächste freie Feature-Kennung sein (vorher reserviert, siehe Task 6).
+    Insert {
+        id: FeatureId,
+        name: String,
+        body: NewPluginBody,
+    },
+    Replace {
+        id: FeatureId,
+        name: String,
+        body: NewPluginBody,
+    },
+    Remove {
+        id: FeatureId,
+    },
+}
+
+/// Feste Fehlerkennungen des Vertrags (ohne Text).
+fn refuse(key: &str) -> FeatureError {
+    FeatureError::PluginBody(key.to_string())
+}
+
+/// Wie [`refuse`], mit Text nach „: “.
+fn refuse_with(key: &str, text: impl std::fmt::Display) -> FeatureError {
+    FeatureError::PluginBody(format!("{key}: {text}"))
+}
+
+fn recipe_refusal(e: RecipeError) -> FeatureError {
+    match e {
+        RecipeError::Unsupported(m) => refuse_with("unsupported", m),
+        RecipeError::Invalid(m) => refuse_with("invalid-recipe", m),
+    }
+}
+
+/// Dieselbe Form (Text und Genauigkeit)? Dann teilen sich die Körper eine Kennung der Tabelle.
+fn same_shape(a: &StepShape, b: &StepShape) -> bool {
+    a.text() == b.text()
+        && a.tolerance_known() == b.tolerance_known()
+        && a.tolerance_mm().to_bits() == b.tolerance_mm().to_bits()
+}
+
+impl Document {
+    /// Der Plug-in-Körper `id` (auch unterdrückt oder fehlerhaft); `None` für andere Arten.
+    pub fn plugin_body(&self, id: FeatureId) -> Option<&PluginBody> {
+        match &self.feature(id)?.kind {
+            FeatureKind::PluginBody(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Die Plug-in-Körper (Kennung, Besitzer) in Listenordnung.
+    pub fn plugin_bodies(&self) -> Vec<(FeatureId, &PluginBody)> {
+        self.features
+            .iter()
+            .filter_map(|f| match &f.kind {
+                FeatureKind::PluginBody(b) => Some((f.id, &**b)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Das Feature, das den Körper `body` angelegt hat: folgt Verschieben/Verrunden (`body`) und
+    /// Boolesch (`target`) rückwärts (Festlegung 2).
+    pub fn body_creator(&self, body: BodyRef) -> FeatureId {
+        let mut current = body.feature;
+        // Verweise zeigen nur nach vorn; die Begrenzung schützt trotzdem vor einer Schleife.
+        for _ in 0..=self.features.len() {
+            match self.feature(current).map(|f| &f.kind) {
+                Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
+                    current = body.feature;
+                }
+                Some(FeatureKind::Boolean { target, .. }) => current = target.feature,
+                _ => break,
+            }
+        }
+        current
+    }
+
+    /// Die sichtbaren Körper, die `creator` angelegt hat (leer, wenn verrechnet oder gelöscht).
+    pub fn bodies_of_creator(&self, creator: FeatureId) -> Vec<BodyRef> {
+        self.visible_at(self.features.len())
+            .into_iter()
+            .filter(|r| self.body_creator(*r) == creator)
+            .collect()
+    }
+
+    /// Setzt Farbe, Ordner und Bemerkung eines Plug-in-Körpers (der Nutzer ändert sie im
+    /// Browser). Ändert sich Farbe oder Ordner, gilt der Wert danach als vom Nutzer gesetzt und
+    /// ein späteres `Replace` übernimmt ihn nicht mehr. Rechnet nichts neu; ohne Änderung bleibt
+    /// alles unverändert.
+    pub fn set_plugin_body_look(
+        &mut self,
+        id: FeatureId,
+        color: Option<u32>,
+        folder: Option<String>,
+        note: Option<String>,
+    ) -> Result<(), FeatureError> {
+        let idx = self.index_of(id).ok_or(FeatureError::UnknownFeature)?;
+        let FeatureKind::PluginBody(b) = &mut self.features[idx].kind else {
+            return Err(FeatureError::UnknownFeature);
+        };
+        let mut changed = false;
+        if b.color != color {
+            b.color = color;
+            b.user_set.color = true;
+            changed = true;
+        }
+        if b.folder != folder {
+            b.folder = folder;
+            b.user_set.folder = true;
+            changed = true;
+        }
+        if b.note != note {
+            b.note = note;
+            changed = true;
+        }
+        if changed {
+            self.edits += 1;
+        }
+        Ok(())
+    }
+
+    /// Prüft, dass `id` ein Plug-in-Körper von `owner` ist, der noch als eigener Körper besteht
+    /// (nicht in einen anderen Körper verrechnet).
+    fn owned_plugin_body(&self, id: FeatureId, owner: &str) -> Result<&PluginBody, FeatureError> {
+        let f = self.feature(id).ok_or_else(|| refuse("unknown-body"))?;
+        let FeatureKind::PluginBody(b) = &f.kind else {
+            return Err(refuse("unknown-body"));
+        };
+        if b.owner != owner {
+            return Err(refuse("not-owner"));
+        }
+        // Ein Netz-Körper hat keinen Kernel-Körper; ein fehlerhafter, unterdrückter oder
+        // zurückgerollter Körper gehört dem Plug-in weiter, es darf ihn reparieren.
+        let has_solid = !matches!(b.recipe, PluginRecipe::Mesh { .. });
+        if has_solid && f.status == FeatureStatus::Ok && self.bodies_of_creator(id).is_empty() {
+            return Err(refuse("unknown-body"));
+        }
+        Ok(b)
+    }
+
+    /// Prüft Namen, Ordner, Bemerkung, Werte und baut das Rezept zur Probe (Herkunft 0).
+    fn check_new_body(&self, name: &str, body: &NewPluginBody) -> Result<(), FeatureError> {
+        if body.params.len() > MAX_PARAMS_BYTES {
+            return Err(refuse("params-too-large"));
+        }
+        check_props(
+            name,
+            body.folder.as_deref(),
+            body.note.as_deref(),
+            body.params.len(),
+        )
+        .map_err(recipe_refusal)?;
+        build_recipe(&self.kernel, &body.recipe, 0).map_err(recipe_refusal)?;
+        Ok(())
+    }
+
+    /// Trägt die Form oder das Netz des Rezepts in die Tabellen ein (gleiche STEP-Formen teilen
+    /// sich eine Kennung) und liefert das gespeicherte Rezept.
+    fn store_recipe(&mut self, recipe: NewRecipe) -> Result<PluginRecipe, FeatureError> {
+        Ok(match recipe {
+            NewRecipe::Extrude {
+                frame,
+                profile,
+                depth,
+                direction,
+            } => PluginRecipe::Extrude {
+                frame,
+                profile,
+                depth,
+                direction,
+            },
+            NewRecipe::Revolve {
+                frame,
+                profile,
+                axis,
+                angle_deg,
+            } => PluginRecipe::Revolve {
+                frame,
+                profile,
+                axis,
+                angle_deg,
+            },
+            NewRecipe::Step {
+                shape,
+                rotation,
+                offset,
+            } => {
+                let known = self
+                    .step_shapes
+                    .iter()
+                    .find(|(_, s)| same_shape(s, &shape))
+                    .map(|(id, _)| *id);
+                let id = match known {
+                    Some(id) => id,
+                    None => {
+                        let id = StepShapeId(self.next_step_shape);
+                        self.next_step_shape =
+                            self.next_step_shape.checked_add(1).ok_or_else(|| {
+                                FeatureError::InvalidInput(tr!("feature-step-ids-used"))
+                            })?;
+                        self.step_shapes.insert(id, shape);
+                        id
+                    }
+                };
+                PluginRecipe::Step {
+                    shape: id,
+                    rotation,
+                    offset,
+                }
+            }
+            NewRecipe::Mesh {
+                mesh,
+                rotation,
+                offset,
+            } => PluginRecipe::Mesh {
+                mesh: self.add_mesh(mesh)?,
+                rotation,
+                offset,
+            },
+        })
+    }
+
+    /// Wendet alle Änderungen eines Schritts an (alles oder nichts, wie `add_step_bodies`):
+    /// STEP-Formen mit gleichem Text und gleicher Genauigkeit teilen sich eine Kennung der
+    /// Formtabelle, Netze kommen in die Netztabelle; `Replace` übernimmt Name, Farbe und Ordner
+    /// nur, wo `user_set` falsch ist; `Remove` lehnt mit `in-use` ab, wenn andere Features davon
+    /// abhängen. Fehlertexte beginnen mit den festen Kennungen (`unknown-body`, `not-owner`,
+    /// `document-changed`, `in-use`).
+    ///
+    /// Alles wird zuerst geprüft (Besitzer, Werte, Rezept zur Probe); erst danach ändert sich das
+    /// Dokument. Wird dabei ein angelegter oder ersetzter Körper nicht berechnet, nimmt der
+    /// Aufruf alles zurück.
+    pub fn apply_plugin_bodies(
+        &mut self,
+        owner: &str,
+        owner_name: &str,
+        ops: Vec<PluginBodyOp>,
+    ) -> Result<(), FeatureError> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        if ops.len() > MAX_BODY_OPS {
+            return Err(refuse("too-many-bodies"));
+        }
+        self.check_plugin_ops(owner, &ops)?;
+        let backup = self.snapshot();
+        let touched = match self.run_plugin_ops(owner, owner_name, ops) {
+            Ok(touched) => touched,
+            Err(e) => {
+                self.undo_plugin_ops(backup);
+                return Err(e);
+            }
+        };
+        let refused = touched.iter().find_map(|id| {
+            let f = self.feature(*id)?;
+            match &f.status {
+                FeatureStatus::Error(m) | FeatureStatus::Skipped(m) => {
+                    Some(refuse_with("invalid-recipe", m))
+                }
+                _ => None,
+            }
+        });
+        if let Some(e) = refused {
+            self.undo_plugin_ops(backup);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn undo_plugin_ops(&mut self, backup: crate::Snapshot) {
+        // Das Bild stammt aus diesem Dokument: Es lässt sich immer zurückholen.
+        let _ = self.restore(backup);
+        self.hidden_by_group.clear();
+    }
+
+    /// Prüfung ohne Änderung (erster Teil von [`Document::apply_plugin_bodies`]).
+    fn check_plugin_ops(&self, owner: &str, ops: &[PluginBodyOp]) -> Result<(), FeatureError> {
+        let mut next = self.next_id;
+        let mut removed: Vec<FeatureId> = Vec::new();
+        let mut pending: Vec<Arc<StepShape>> = Vec::new();
+        for op in ops {
+            match op {
+                PluginBodyOp::Insert { id, name, body } => {
+                    if id.0 != next {
+                        return Err(refuse("document-changed"));
+                    }
+                    next = next.saturating_add(1);
+                    self.check_new_body(name, body)?;
+                    self.note_pending_shape(&body.recipe, &mut pending);
+                }
+                PluginBodyOp::Replace { id, name, body } => {
+                    if removed.contains(id) {
+                        return Err(refuse("unknown-body"));
+                    }
+                    self.owned_plugin_body(*id, owner)?;
+                    self.check_new_body(name, body)?;
+                    self.note_pending_shape(&body.recipe, &mut pending);
+                }
+                PluginBodyOp::Remove { id } => {
+                    if removed.contains(id) {
+                        return Err(refuse("unknown-body"));
+                    }
+                    self.owned_plugin_body(*id, owner)?;
+                    let users: Vec<String> = self
+                        .dependents(*id)
+                        .into_iter()
+                        .filter_map(|d| self.feature(d).map(|f| f.name.clone()))
+                        .collect();
+                    if !users.is_empty() {
+                        return Err(refuse_with(
+                            "in-use",
+                            tr!("feature-plugin-body-in-use", users = users.join(", ")),
+                        ));
+                    }
+                    removed.push(*id);
+                }
+            }
+        }
+        // Nie mehr STEP-Text halten, als sich speichern lässt.
+        let total = step_text_sum(self.step_shapes.values().chain(pending.iter()));
+        let limit = step_text_sum_limit();
+        if total > limit {
+            return Err(refuse_with(
+                "invalid-recipe",
+                tr!(
+                    "feature-step-total-size",
+                    size = crate::expr::display_number(&step_text_megabytes(total)),
+                    limit = crate::expr::display_number(&step_text_megabytes(limit))
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Merkt eine STEP-Form, die noch in keiner Tabelle steht, für die Summengrenze.
+    fn note_pending_shape(&self, recipe: &NewRecipe, pending: &mut Vec<Arc<StepShape>>) {
+        let NewRecipe::Step { shape, .. } = recipe else {
+            return;
+        };
+        let known = self.step_shapes.values().any(|s| same_shape(s, shape))
+            || pending.iter().any(|s| same_shape(s, shape));
+        if !known {
+            pending.push(Arc::clone(shape));
+        }
+    }
+
+    /// Zweiter Teil von [`Document::apply_plugin_bodies`]: ändert das Dokument; liefert die
+    /// Kennungen der angelegten und ersetzten Körper.
+    fn run_plugin_ops(
+        &mut self,
+        owner: &str,
+        owner_name: &str,
+        ops: Vec<PluginBodyOp>,
+    ) -> Result<Vec<FeatureId>, FeatureError> {
+        let mut touched = Vec::with_capacity(ops.len());
+        for op in ops {
+            match op {
+                PluginBodyOp::Insert { name, body, .. } => {
+                    let recipe = self.store_recipe(body.recipe)?;
+                    let kind = FeatureKind::PluginBody(Box::new(PluginBody {
+                        owner: owner.to_string(),
+                        owner_name: owner_name.to_string(),
+                        recipe,
+                        color: body.color,
+                        folder: body.folder,
+                        note: body.note,
+                        user_set: UserSet::default(),
+                        params: body.params,
+                    }));
+                    touched.push(self.add_feature(name, kind)?);
+                }
+                PluginBodyOp::Replace { id, name, body } => {
+                    let idx = self.index_of(id).ok_or_else(|| refuse("unknown-body"))?;
+                    let old = self.owned_plugin_body(id, owner)?.clone();
+                    let recipe = self.store_recipe(body.recipe)?;
+                    let kind = FeatureKind::PluginBody(Box::new(PluginBody {
+                        owner: owner.to_string(),
+                        owner_name: owner_name.to_string(),
+                        recipe,
+                        // Was der Nutzer gesetzt hat, gewinnt.
+                        color: if old.user_set.color {
+                            old.color
+                        } else {
+                            body.color
+                        },
+                        folder: if old.user_set.folder {
+                            old.folder
+                        } else {
+                            body.folder
+                        },
+                        note: body.note,
+                        user_set: old.user_set,
+                        params: body.params,
+                    }));
+                    self.check_references(&kind, idx)?;
+                    let version = self.bump();
+                    let f = &mut self.features[idx];
+                    if !old.user_set.name {
+                        f.name = name;
+                    }
+                    f.kind = kind;
+                    f.version = version;
+                    self.edits += 1;
+                    self.recompute();
+                    touched.push(id);
+                }
+                PluginBodyOp::Remove { id } => {
+                    self.delete(id)?;
+                    touched.retain(|t| *t != id);
+                }
+            }
+        }
+        self.prune_step_shapes();
+        self.prune_meshes();
+        Ok(touched)
+    }
 }

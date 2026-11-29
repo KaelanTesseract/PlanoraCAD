@@ -429,3 +429,656 @@ fn eine_quelle_fuer_die_grenzen() {
     assert_eq!(planora_feature::MAX_BODY_OPS, 1000);
     assert_eq!(planora_feature::MAX_PROFILE_POINTS, 1_000_000);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Task 3: Plug-in-Körper im Dokument
+
+use planora_feature::plugin_bodies::{NewPluginBody, PluginBodyOp, PluginRecipe};
+use planora_feature::{
+    BodyRef, Document, FaceRef, FeatureId, FeatureKind, FeatureStatus, ProfileSel, SketchFeature,
+    SketchPlane, StepShapeId,
+};
+use planora_kernel::BoolOp;
+use planora_math::Tolerance;
+use planora_sketch::Sketch;
+
+fn first(id: FeatureId) -> BodyRef {
+    BodyRef {
+        feature: id,
+        index: 0,
+    }
+}
+
+fn status(d: &Document, id: FeatureId) -> FeatureStatus {
+    d.feature(id).unwrap().status.clone()
+}
+
+fn new_body(recipe: NewRecipe) -> NewPluginBody {
+    NewPluginBody {
+        recipe,
+        color: None,
+        folder: None,
+        note: None,
+        params: Arc::from(&b"{}"[..]),
+    }
+}
+
+/// Quader aus einem Quadrat der Seite `side` und der Dicke `depth` am Ursprung.
+fn plugin_box(side: f64, depth: f64) -> NewPluginBody {
+    new_body(extrude(plain(side), depth, ExtrudeDirection::OneSide))
+}
+
+fn insert_op(d: &Document, name: &str, body: NewPluginBody) -> PluginBodyOp {
+    PluginBodyOp::Insert {
+        id: FeatureId(d.next_id()),
+        name: name.into(),
+        body,
+    }
+}
+
+/// Legt einen Körper für den Besitzer `a` an und liefert seine Kennung.
+fn insert(d: &mut Document, name: &str, body: NewPluginBody) -> FeatureId {
+    let id = FeatureId(d.next_id());
+    let op = insert_op(d, name, body);
+    d.apply_plugin_bodies("a", "Alpha", vec![op]).unwrap();
+    id
+}
+
+fn replace(d: &mut Document, id: FeatureId, name: &str, body: NewPluginBody) {
+    d.apply_plugin_bodies(
+        "a",
+        "Alpha",
+        vec![PluginBodyOp::Replace {
+            id,
+            name: name.into(),
+            body,
+        }],
+    )
+    .unwrap();
+}
+
+fn refusal(r: Result<(), planora_feature::FeatureError>) -> String {
+    r.expect_err("erwartet eine Ablehnung").to_string()
+}
+
+fn doc_volume(d: &Document, id: FeatureId) -> f64 {
+    volume(d.body(first(id)).unwrap())
+}
+
+fn tag_origins(s: &Solid) -> BTreeSet<u64> {
+    s.faces
+        .iter()
+        .filter_map(|(_, f)| f.tag.as_ref().map(|t| t.origin))
+        .collect()
+}
+
+fn wall_face(d: &Document, id: FeatureId, role: &str) -> FaceRef {
+    let s = d.body(first(id)).unwrap();
+    let (face, _) = s
+        .faces
+        .iter()
+        .find(|(_, f)| f.tag.as_ref().is_some_and(|t| t.role == role))
+        .unwrap_or_else(|| panic!("Fläche {role} fehlt"));
+    FaceRef::from_face(s, face, &Tolerance::default()).unwrap()
+}
+
+/// Skizze mit einem Kreis auf der Fläche `role` des Körpers `id`.
+fn circle_sketch_on(d: &mut Document, id: FeatureId, role: &str) -> FeatureId {
+    let mut sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+    let c = sk.add_point(1.0, 1.0).unwrap();
+    sk.add_circle(c, 0.5).unwrap();
+    let face = wall_face(d, id, role);
+    d.add_feature(
+        "Skizze",
+        FeatureKind::Sketch(SketchFeature {
+            sketch: sk,
+            plane: SketchPlane::OnFace(face),
+            copies: vec![],
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        }),
+    )
+    .unwrap()
+}
+
+#[test]
+fn einfuegen_ist_ein_feature_und_rechnet() {
+    let mut d = Document::new();
+    let edits = d.edit_count();
+    let id = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    assert_eq!(id, FeatureId(1));
+    assert_eq!(d.edit_count(), edits + 1);
+    assert_eq!(d.features().len(), 1);
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    assert!(matches!(
+        d.feature(id).unwrap().kind,
+        FeatureKind::PluginBody(_)
+    ));
+    assert_eq!(d.feature(id).unwrap().name, "Quader");
+    assert_eq!(d.visible_bodies().len(), 1);
+    assert!((doc_volume(&d, id) - 1000.0).abs() < 1.0);
+    // Alle Marken tragen die Kennung des Features als Herkunft.
+    assert_eq!(tag_origins(d.body(first(id)).unwrap()), BTreeSet::from([1]));
+    let list = d.plugin_bodies();
+    assert_eq!(list.len(), 1);
+    assert_eq!((list[0].0, list[0].1.owner.as_str()), (id, "a"));
+    assert_eq!(list[0].1.owner_name, "Alpha");
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn mehrere_koerper_alles_oder_nichts() {
+    let mut d = Document::new();
+    let keep = insert(&mut d, "Vorher", plugin_box(5.0, 5.0));
+    let (n_features, next, marker, edits) =
+        (d.features().len(), d.next_id(), d.marker(), d.edit_count());
+    let bad_mesh = new_body(NewRecipe::Mesh {
+        mesh: Arc::new(ExchangeMesh {
+            positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            indices: vec![0, 1, 9],
+        }),
+        rotation: DQuat::IDENTITY,
+        offset: DVec3::ZERO,
+    });
+    let step = new_body(NewRecipe::Step {
+        shape: step_shape_from_bytes(&step_bytes(1)).unwrap(),
+        rotation: DQuat::IDENTITY,
+        offset: DVec3::ZERO,
+    });
+    let ops = vec![
+        PluginBodyOp::Insert {
+            id: FeatureId(next),
+            name: "Eins".into(),
+            body: plugin_box(3.0, 3.0),
+        },
+        PluginBodyOp::Insert {
+            id: FeatureId(next + 1),
+            name: "Zwei".into(),
+            body: step,
+        },
+        PluginBodyOp::Insert {
+            id: FeatureId(next + 2),
+            name: "Netz".into(),
+            body: bad_mesh,
+        },
+    ];
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", ops));
+    assert!(e.starts_with("invalid-recipe"), "{e}");
+    assert_eq!(d.features().len(), n_features);
+    assert_eq!(d.next_id(), next);
+    assert_eq!(d.marker(), marker);
+    assert_eq!(d.edit_count(), edits);
+    assert!(d.step_shape(StepShapeId(1)).is_none(), "keine Form");
+    assert_eq!(d.mesh_count(), 0, "kein Netz");
+    assert_eq!(status(&d, keep), FeatureStatus::Ok);
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn bohrung_ueberlebt_replace() {
+    let mut d = Document::new();
+    let p = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let s = circle_sketch_on(&mut d, p, "Wand 2");
+    let e = d
+        .add_feature(
+            "Kreis",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Index(0),
+                height: 4.0,
+            },
+        )
+        .unwrap();
+    // Das Werkzeug ragt aus der Wand heraus; drei Einheiten nach innen geschoben schneidet es
+    // drei Einheiten tief in den Quader.
+    let m = d
+        .add_feature(
+            "Werkzeug schieben",
+            FeatureKind::Move {
+                body: first(e),
+                delta: DVec3::new(-3.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let c = d
+        .add_feature(
+            "Bohrung",
+            FeatureKind::Boolean {
+                target: first(p),
+                tool: first(m),
+                op: BoolOp::Difference,
+            },
+        )
+        .unwrap();
+    for id in [s, e, m, c] {
+        assert_eq!(status(&d, id), FeatureStatus::Ok, "{:?}", status(&d, id));
+    }
+    let hole = std::f64::consts::PI * 0.25 * 3.0;
+    assert!((doc_volume(&d, c) - (1000.0 - hole)).abs() < 1.0);
+    let origin_before = d.sketch_of(s).unwrap().frame().origin;
+
+    replace(&mut d, p, "Quader", plugin_box(20.0, 20.0));
+    for id in [p, s, e, m, c] {
+        assert_eq!(status(&d, id), FeatureStatus::Ok, "{:?}", status(&d, id));
+    }
+    // Das Loch sitzt auf der Wand 2 des größeren Quaders: gleiches Loch, größerer Körper.
+    assert!((doc_volume(&d, c) - (8000.0 - hole)).abs() < 1.0);
+    let frame = d.sketch_of(s).unwrap().frame();
+    assert_ne!(frame.origin, origin_before);
+    // Die Skizzenebene liegt auf einer Wand des neuen Quaders (x oder y gleich 0 oder 20).
+    let on_wall = |v: f64| v.abs() < 1e-6 || (v - 20.0).abs() < 1e-6;
+    assert!(
+        on_wall(frame.origin.x) || on_wall(frame.origin.y),
+        "{:?}",
+        frame.origin
+    );
+    d.check_invariants().unwrap();
+}
+
+fn triangle_body() -> NewPluginBody {
+    let tri = ProfileLoop::polygon(&[
+        DVec2::new(0.0, 0.0),
+        DVec2::new(10.0, 0.0),
+        DVec2::new(0.0, 10.0),
+    ])
+    .unwrap();
+    new_body(extrude(
+        Profile {
+            outer: tri,
+            holes: vec![],
+        },
+        10.0,
+        ExtrudeDirection::OneSide,
+    ))
+}
+
+#[test]
+fn weniger_segmente_verliert_bezug() {
+    let mut d = Document::new();
+    let p = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let s = circle_sketch_on(&mut d, p, "Wand 4");
+    let e = d
+        .add_feature(
+            "Kreis",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Index(0),
+                height: 4.0,
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, s), FeatureStatus::Ok);
+    // Ein Dreieck hat nur drei Wände: „Wand 4“ gibt es nicht mehr. Der Plug-in-Körper selbst
+    // rechnet, die abhängige Skizze nicht (Fehler), alles danach wird übersprungen.
+    replace(&mut d, p, "Quader", triangle_body());
+    assert_eq!(status(&d, p), FeatureStatus::Ok);
+    assert!(
+        matches!(status(&d, s), FeatureStatus::Error(_)),
+        "{:?}",
+        status(&d, s)
+    );
+    assert!(
+        matches!(status(&d, e), FeatureStatus::Skipped(_)),
+        "{:?}",
+        status(&d, e)
+    );
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn anderes_startsegment_folgt_rolle() {
+    // Pflicht des Plug-ins (Festlegung 3): Die Marke folgt der Rolle („Wand 2“), nicht der
+    // Lage. Beginnt das Profil an einer anderen Ecke, wandert der Bezug auf die neue Wand 2.
+    let mut d = Document::new();
+    let p = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let s = circle_sketch_on(&mut d, p, "Wand 2");
+    assert_eq!(status(&d, s), FeatureStatus::Ok);
+    let before = *d.sketch_of(s).unwrap().frame();
+    let shifted = ProfileLoop::polygon(&[
+        DVec2::new(10.0, 0.0),
+        DVec2::new(10.0, 10.0),
+        DVec2::new(0.0, 10.0),
+        DVec2::new(0.0, 0.0),
+    ])
+    .unwrap();
+    replace(
+        &mut d,
+        p,
+        "Quader",
+        new_body(extrude(
+            Profile {
+                outer: shifted,
+                holes: vec![],
+            },
+            10.0,
+            ExtrudeDirection::OneSide,
+        )),
+    );
+    assert_eq!(status(&d, s), FeatureStatus::Ok, "{:?}", status(&d, s));
+    let after = d.sketch_of(s).unwrap().frame();
+    // Zuvor lag die Wand 2 bei x = 10 (Normale +x), jetzt bei y = 10 (Normale +y).
+    assert!(before.z.dot(DVec3::X) > 0.99, "{:?}", before.z);
+    assert!(after.z.dot(DVec3::Y) > 0.99, "{:?}", after.z);
+}
+
+#[test]
+fn step_zweimal_eine_form() {
+    let mut d = Document::new();
+    let bytes = step_bytes(1);
+    let make = |offset: DVec3| {
+        new_body(NewRecipe::Step {
+            shape: step_shape_from_bytes(&bytes).unwrap(),
+            rotation: DQuat::IDENTITY,
+            offset,
+        })
+    };
+    let a = insert(&mut d, "A", make(DVec3::ZERO));
+    let b = insert(&mut d, "B", make(DVec3::new(0.0, 0.0, 100.0)));
+    assert_eq!(d.snapshot().step_shapes.len(), 1);
+    for id in [a, b] {
+        assert_eq!(status(&d, id), FeatureStatus::Ok, "{:?}", status(&d, id));
+    }
+    assert!((z_range(d.body(first(a)).unwrap()).0 - 0.0).abs() < 1e-6);
+    assert!((z_range(d.body(first(b)).unwrap()).0 - 100.0).abs() < 1e-6);
+    let shape_of = |id| d.feature(id).unwrap().kind.step_shape_ref();
+    assert_eq!(shape_of(a), shape_of(b));
+    assert!(shape_of(a).is_some());
+}
+
+#[test]
+fn nutzername_gewinnt_bei_replace() {
+    let mut d = Document::new();
+    let id = insert(&mut d, "Original", plugin_box(10.0, 10.0));
+    d.rename(id, "Mein Name").unwrap();
+    assert!(d.plugin_body(id).unwrap().user_set.name);
+    assert!(!d.plugin_body(id).unwrap().user_set.color);
+    let mut body = plugin_box(12.0, 12.0);
+    body.color = Some(0xFF00_00FF);
+    body.folder = Some("Ordner".into());
+    replace(&mut d, id, "Neuer Name", body);
+    assert_eq!(d.feature(id).unwrap().name, "Mein Name");
+    // Farbe und Ordner waren nicht gesetzt: Das Plug-in bestimmt sie.
+    let b = d.plugin_body(id).unwrap();
+    assert_eq!(b.color, Some(0xFF00_00FF));
+    assert_eq!(b.folder.as_deref(), Some("Ordner"));
+    // Hat der Nutzer die Farbe gesetzt, gewinnt sie ebenfalls.
+    let folder = b.folder.clone();
+    d.set_plugin_body_look(id, Some(0x0000_FFFF), folder, None)
+        .unwrap();
+    assert!(d.plugin_body(id).unwrap().user_set.color);
+    assert!(!d.plugin_body(id).unwrap().user_set.folder);
+    let mut body = plugin_box(12.0, 12.0);
+    body.color = Some(0x1111_11FF);
+    replace(&mut d, id, "Noch ein Name", body);
+    assert_eq!(d.plugin_body(id).unwrap().color, Some(0x0000_FFFF));
+}
+
+#[test]
+fn fremder_besitzer_und_unbekannt() {
+    let mut d = Document::new();
+    let id = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let before = (d.edit_count(), d.features().len());
+    let replace_as = |d: &mut Document, owner: &str, id: FeatureId| {
+        d.apply_plugin_bodies(
+            owner,
+            owner,
+            vec![PluginBodyOp::Replace {
+                id,
+                name: "X".into(),
+                body: plugin_box(5.0, 5.0),
+            }],
+        )
+    };
+    let e = refusal(replace_as(&mut d, "b", id));
+    assert!(e.starts_with("not-owner"), "{e}");
+    let e = refusal(d.apply_plugin_bodies("b", "b", vec![PluginBodyOp::Remove { id }]));
+    assert!(e.starts_with("not-owner"), "{e}");
+    let e = refusal(replace_as(&mut d, "a", FeatureId(77)));
+    assert!(e.starts_with("unknown-body"), "{e}");
+    // Ein Feature, das kein Plug-in-Körper ist, ist für Plug-ins unbekannt.
+    let boxed = d
+        .add_feature(
+            "Box",
+            FeatureKind::Box {
+                size: DVec3::splat(3.0),
+                origin: DVec3::new(100.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let e = refusal(replace_as(&mut d, "a", boxed));
+    assert!(e.starts_with("unknown-body"), "{e}");
+    assert_eq!(d.features().len(), before.1 + 1);
+    assert_eq!(
+        d.edit_count(),
+        before.0 + 1,
+        "nur das Anlegen der Box zählt"
+    );
+}
+
+#[test]
+fn verrechneter_koerper_ist_unbekannt() {
+    // Ruling 1: Ein Körper, der nicht mehr als eigener Körper besteht (hier als Werkzeug einer
+    // Booleschen Operation), ist für `replace` und `remove` unbekannt.
+    let mut d = Document::new();
+    let a = d
+        .add_feature(
+            "Platte",
+            FeatureKind::Box {
+                size: DVec3::splat(30.0),
+                origin: DVec3::new(-5.0, -5.0, -5.0),
+            },
+        )
+        .unwrap();
+    let p = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let c = d
+        .add_feature(
+            "Schnitt",
+            FeatureKind::Boolean {
+                target: first(a),
+                tool: first(p),
+                op: BoolOp::Difference,
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, c), FeatureStatus::Ok);
+    assert!(d.bodies_of_creator(p).is_empty());
+    let e = refusal(d.apply_plugin_bodies(
+        "a",
+        "Alpha",
+        vec![PluginBodyOp::Replace {
+            id: p,
+            name: "Q".into(),
+            body: plugin_box(5.0, 5.0),
+        }],
+    ));
+    assert!(e.starts_with("unknown-body"), "{e}");
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", vec![PluginBodyOp::Remove { id: p }]));
+    assert!(e.starts_with("unknown-body"), "{e}");
+}
+
+#[test]
+fn entfernen_mit_abhaengigen_ist_in_use() {
+    let mut d = Document::new();
+    let p = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let m = d
+        .add_feature(
+            "Verschieben",
+            FeatureKind::Move {
+                body: first(p),
+                delta: DVec3::X,
+            },
+        )
+        .unwrap();
+    let n = d.features().len();
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", vec![PluginBodyOp::Remove { id: p }]));
+    assert!(e.starts_with("in-use"), "{e}");
+    assert_eq!(d.features().len(), n);
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    // Ohne Abhängige lässt er sich entfernen; die Form wandert aus der Tabelle.
+    let q = insert(
+        &mut d,
+        "Form",
+        new_body(NewRecipe::Step {
+            shape: step_shape_from_bytes(&step_bytes(1)).unwrap(),
+            rotation: DQuat::IDENTITY,
+            offset: DVec3::new(0.0, 100.0, 0.0),
+        }),
+    );
+    assert!(d.step_shape(StepShapeId(1)).is_some());
+    d.apply_plugin_bodies("a", "Alpha", vec![PluginBodyOp::Remove { id: q }])
+        .unwrap();
+    assert!(d.feature(q).is_none());
+    assert!(d.step_shape(StepShapeId(1)).is_none());
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn ersteller_folgt_verschieben_und_ziel() {
+    let mut d = Document::new();
+    let p = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let m = d
+        .add_feature(
+            "Verschieben",
+            FeatureKind::Move {
+                body: first(p),
+                delta: DVec3::new(0.0, 0.0, 50.0),
+            },
+        )
+        .unwrap();
+    assert_eq!(d.body_creator(first(m)), p);
+    assert_eq!(d.bodies_of_creator(p), vec![first(m)]);
+    // Ziel einer Booleschen Operation: Ihr Ergebnis gehört dem Ersteller des Ziels.
+    let a = d
+        .add_feature(
+            "Platte",
+            FeatureKind::Box {
+                size: DVec3::splat(30.0),
+                origin: DVec3::new(-5.0, -5.0, 45.0),
+            },
+        )
+        .unwrap();
+    let b = d
+        .add_feature(
+            "Schnitt",
+            FeatureKind::Boolean {
+                target: first(a),
+                tool: first(m),
+                op: BoolOp::Difference,
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, b), FeatureStatus::Ok);
+    assert!(d.bodies_of_creator(p).is_empty());
+    assert_eq!(d.body_creator(first(b)), a);
+    assert_eq!(d.bodies_of_creator(a), vec![first(b)]);
+}
+
+#[test]
+fn rueckgaengig_ueber_snapshot() {
+    let mut d = Document::new();
+    let before = d.snapshot();
+    insert(
+        &mut d,
+        "Form",
+        new_body(NewRecipe::Step {
+            shape: step_shape_from_bytes(&step_bytes(1)).unwrap(),
+            rotation: DQuat::IDENTITY,
+            offset: DVec3::ZERO,
+        }),
+    );
+    let after = d.snapshot();
+    assert_eq!(after.step_shapes.len(), 1);
+    d.restore(before).unwrap();
+    assert!(d.plugin_bodies().is_empty());
+    assert!(d.step_shape(StepShapeId(1)).is_none());
+    assert!(d.snapshot().step_shapes.is_empty());
+    // Wiederholen bringt Körper und Form zurück.
+    d.restore(after).unwrap();
+    assert_eq!(d.plugin_bodies().len(), 1);
+    assert!(d.step_shape(StepShapeId(1)).is_some());
+    assert_eq!(status(&d, FeatureId(1)), FeatureStatus::Ok);
+}
+
+#[test]
+fn netz_koerper_liegt_in_der_netztabelle() {
+    let mesh = Arc::new(ExchangeMesh {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+        ],
+        indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+    });
+    let mut d = Document::new();
+    let id = insert(
+        &mut d,
+        "Netz",
+        new_body(NewRecipe::Mesh {
+            mesh,
+            rotation: DQuat::IDENTITY,
+            offset: DVec3::new(0.0, 0.0, 5.0),
+        }),
+    );
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    assert_eq!(d.mesh_count(), 1);
+    assert_eq!(d.visible_meshes().len(), 1);
+    assert!(d.visible_bodies().is_empty(), "kein Kernel-Körper");
+    assert!(d.feature(id).unwrap().kind.mesh_ref().is_some());
+    assert!((d.visible_meshes()[0].transform.offset.z - 5.0).abs() < 1e-12);
+    assert!(matches!(
+        d.plugin_body(id).unwrap().recipe,
+        PluginRecipe::Mesh { .. }
+    ));
+    // Das Netz lässt sich entfernen; die Tabelle räumt sich auf.
+    d.apply_plugin_bodies("a", "Alpha", vec![PluginBodyOp::Remove { id }])
+        .unwrap();
+    assert_eq!(d.mesh_count(), 0);
+}
+
+#[test]
+fn grenzen_und_kennungen() {
+    let mut d = Document::new();
+    let next = d.next_id();
+    // Eine andere Kennung als die nächste freie: Das Dokument hat sich geändert.
+    let e = refusal(d.apply_plugin_bodies(
+        "a",
+        "Alpha",
+        vec![PluginBodyOp::Insert {
+            id: FeatureId(next + 1),
+            name: "Q".into(),
+            body: plugin_box(1.0, 1.0),
+        }],
+    ));
+    assert_eq!(e, "document-changed");
+    let mut big = plugin_box(1.0, 1.0);
+    big.params = Arc::from(vec![0u8; MAX_PARAMS_BYTES + 1]);
+    let op = insert_op(&d, "Q", big);
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", vec![op]));
+    assert_eq!(e, "params-too-large");
+    let many: Vec<PluginBodyOp> = (0..=planora_feature::MAX_BODY_OPS)
+        .map(|i| PluginBodyOp::Insert {
+            id: FeatureId(next + i as u64),
+            name: "Q".into(),
+            body: plugin_box(1.0, 1.0),
+        })
+        .collect();
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", many));
+    assert_eq!(e, "too-many-bodies");
+    let op = insert_op(&d, &"x".repeat(MAX_NAME_CHARS + 1), plugin_box(1.0, 1.0));
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", vec![op]));
+    assert!(e.starts_with("invalid-recipe"), "{e}");
+    assert!(d.features().is_empty());
+    assert_eq!(d.next_id(), next);
+}
+
+#[test]
+fn ergebnisstand_ist_lesbar() {
+    let mut d = Document::new();
+    let id = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let v1 = d.result_version(id);
+    assert!(v1 > 0);
+    replace(&mut d, id, "Quader", plugin_box(11.0, 11.0));
+    assert!(d.result_version(id) > v1, "neuer Körper, neuer Stand");
+    assert_eq!(d.result_version(FeatureId(99)), 0);
+}

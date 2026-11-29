@@ -701,6 +701,12 @@ impl FeatureIcon {
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
+            K::PluginBody(b) => FeatureIcon::Body(match b.recipe {
+                planora_feature::PluginRecipe::Extrude { .. } => BodyKind::Extrusion,
+                planora_feature::PluginRecipe::Revolve { .. } => BodyKind::Revolution,
+                planora_feature::PluginRecipe::Step { .. } => BodyKind::Step,
+                planora_feature::PluginRecipe::Mesh { .. } => BodyKind::Mesh,
+            }),
             K::Plane(_) => FeatureIcon::Plane,
             K::Canvas(_) => FeatureIcon::Canvas,
         }

@@ -479,6 +479,8 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             .step_shape(*shape)
             .map_or_else(Vec::new, |s| step_rows(state, s, tr!("props-faces"))),
         FeatureKind::Plane(pf) => crate::plane_dialog::property_rows(state, &pf.def),
+        // Plug-in-Körper: Eigenschaftenzeilen kommen mit der Oberfläche (Etappe 6, Task 12).
+        FeatureKind::PluginBody(_) => Vec::new(),
         // Träger, Bild und die Werte des Fensters.
         FeatureKind::Canvas(c) => {
             use planora_feature::CanvasBase;

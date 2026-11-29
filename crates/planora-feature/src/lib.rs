@@ -85,8 +85,8 @@ pub use parts_sheets::{
 };
 pub use plugin_bodies::{
     ExtrudeDirection, MAX_BODY_OPS, MAX_FOLDER_CHARS, MAX_NOTE_CHARS, MAX_PARAMS_BYTES,
-    MAX_PROFILE_POINTS, NewRecipe, PluginBody, PluginRecipe, RecipeError, UserSet, build_recipe,
-    check_props, rigid_pose, step_shape_from_bytes,
+    MAX_PROFILE_POINTS, NewPluginBody, NewRecipe, PluginBody, PluginBodyOp, PluginRecipe,
+    RecipeError, UserSet, build_recipe, check_props, rigid_pose, step_shape_from_bytes,
 };
 pub use plugin_sections::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData,

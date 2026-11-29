@@ -1687,6 +1687,10 @@ fn kind_to(
         },
         FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p))),
         FeatureKind::Canvas(c) => KindDto::Leinwand(Box::new(canvas_to(c))),
+        // Übergang bis Task 4 (Dateiformat 26): Plug-in-Körper lassen sich noch nicht speichern.
+        FeatureKind::PluginBody(_) => {
+            return Err(ProjectError::Invalid(tr!("proj-plugin-body-not-savable")));
+        }
     })
 }
 
@@ -3239,10 +3243,7 @@ fn step_forms_to(s: &Snapshot) -> (Vec<StepFormDto>, BTreeMap<StepShapeId, u64>)
     let used: HashSet<StepShapeId> = s
         .features
         .iter()
-        .filter_map(|f| match &f.kind {
-            FeatureKind::StepBody { shape } => Some(*shape),
-            _ => None,
-        })
+        .filter_map(|f| f.kind.step_shape_ref())
         .collect();
     let mut written: Vec<(&Arc<StepShape>, u64)> = Vec::new();
     let mut forms = Vec::new();

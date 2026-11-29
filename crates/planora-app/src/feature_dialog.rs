@@ -288,6 +288,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         FeatureKind::Sketch(_)
         | FeatureKind::MeshBody { .. }
         | FeatureKind::StepBody { .. }
+        | FeatureKind::PluginBody(_)
         | FeatureKind::Plane(_)
         | FeatureKind::Canvas(_) => "edit_feature",
     }
@@ -305,6 +306,7 @@ impl FeatureDialog {
             FeatureKind::Sketch(_)
                 | FeatureKind::MeshBody { .. }
                 | FeatureKind::StepBody { .. }
+                | FeatureKind::PluginBody(_)
                 | FeatureKind::Plane(_)
         ) {
             return None;

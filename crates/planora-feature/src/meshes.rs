@@ -45,10 +45,8 @@ impl Document {
     /// Netz und Lage des Netz-Körpers `id` (auch wenn er unterdrückt oder fehlerhaft ist).
     pub fn mesh_body(&self, id: FeatureId) -> Option<(&Arc<ExchangeMesh>, MeshTransform)> {
         let kind = &self.feature(id)?.kind;
-        let FeatureKind::MeshBody { mesh, .. } = kind else {
-            return None;
-        };
-        Some((self.meshes.get(mesh)?, kind.mesh_transform()?))
+        let mesh = kind.mesh_ref()?;
+        Some((self.meshes.get(&mesh)?, kind.mesh_transform()?))
     }
 
     /// Legt Netz und Netz-Körper am Marker an, nur wenn beides gelingt (Spec §5: Import ändert
@@ -110,16 +108,14 @@ impl Document {
             .iter()
             .filter(|f| f.status == FeatureStatus::Ok && f.result.is_some())
             .filter_map(|f| {
-                let FeatureKind::MeshBody { mesh, .. } = &f.kind else {
-                    return None;
-                };
+                let mesh = f.kind.mesh_ref()?;
                 Some(VisibleMesh {
                     body: BodyRef {
                         feature: f.id,
                         index: 0,
                     },
-                    mesh_id: *mesh,
-                    mesh: self.meshes.get(mesh)?,
+                    mesh_id: mesh,
+                    mesh: self.meshes.get(&mesh)?,
                     transform: f.kind.mesh_transform()?,
                     name: f.name.clone(),
                 })
@@ -131,10 +127,7 @@ impl Document {
     pub(crate) fn used_meshes(&self) -> BTreeSet<MeshId> {
         self.features
             .iter()
-            .filter_map(|f| match &f.kind {
-                FeatureKind::MeshBody { mesh, .. } => Some(*mesh),
-                _ => None,
-            })
+            .filter_map(|f| f.kind.mesh_ref())
             .collect()
     }
 

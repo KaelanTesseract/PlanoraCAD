@@ -36,6 +36,9 @@ pub enum FeatureError {
     /// Ein Import wurde ganz zurückgenommen; Meldung „„{Name}“: {Grund}“, fertig für die
     /// Oberfläche ([`crate::Document::add_step_bodies`]).
     StepImport(String),
+    /// Ablehnung eines Plug-in-Körper-Schritts; der Text beginnt mit der festen Kennung des
+    /// Vertrags (`not-owner`, `unknown-body`, `in-use: …`, `invalid-recipe: …` …).
+    PluginBody(String),
     HasDependents(Vec<u64>),
     InvalidInput(String),
     OutOfRange(String),
@@ -81,7 +84,7 @@ impl fmt::Display for FeatureError {
                 tr!("feature-err-step-shape-missing", id = id.to_string())
             }
             FeatureError::StepShape(d) => tr!("feature-err-step-shape", detail = d.as_str()),
-            FeatureError::StepImport(m) => m.clone(),
+            FeatureError::StepImport(m) | FeatureError::PluginBody(m) => m.clone(),
             FeatureError::HasDependents(ids) => {
                 tr!("feature-err-dependents", ids = join_ids(ids))
             }
