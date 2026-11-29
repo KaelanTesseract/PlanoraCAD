@@ -626,7 +626,9 @@ impl TestHost {
                     .collect(),
             }
         };
-        let r = self.aufruf(LESEN, |p| p.init(info));
+        // `init` ist im Programm nicht schreibgeschützt (etwa für den eigenen Datenordner) und
+        // kein Aufruf des Nutzers.
+        let r = self.aufruf(SCHREIBEN, |p| p.init(info));
         match &r {
             Ok(reg) => {
                 self.gestartet = true;

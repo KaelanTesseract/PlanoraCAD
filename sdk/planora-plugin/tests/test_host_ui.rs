@@ -434,3 +434,32 @@ fn import_ausserhalb_eines_aufrufs_panikt() {
     let _host = gestartet();
     log::write(Level::Info, "draußen");
 }
+
+/// Ein Plug-in, das in `init` in den eigenen Datenordner schreibt (wie im Programm erlaubt).
+#[derive(Default)]
+struct SchreibtImInit {
+    result: Option<String>,
+}
+
+impl Plugin for SchreibtImInit {
+    fn init(&mut self, _info: HostInfo) -> Result<Registration> {
+        self.result = Some(kurz(data::write(Area::Data, "start.bin", &[7, 8])));
+        Ok(Registration {
+            commands: Vec::new(),
+            workspaces: Vec::new(),
+            settings: None,
+        })
+    }
+}
+
+#[test]
+fn init_darf_in_den_datenordner_schreiben() {
+    let mut host = TestHost::new();
+    host.start(SchreibtImInit::default()).unwrap();
+    let p = host.plugin::<SchreibtImInit>().unwrap();
+    assert_eq!(p.result.as_deref(), Some("ok"));
+    assert_eq!(
+        std::fs::read(host.data_dir().join("start.bin")).unwrap(),
+        [7, 8]
+    );
+}
