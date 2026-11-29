@@ -92,6 +92,16 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "“{name}” is not a valid name: use lowercase letters, digits and “-”, starting with a letter, at most 57 characters.",
     ),
     (
+        "name-ends-with-dash",
+        "„{name}“ endet auf „-“. Der Name darf nicht mit einem Bindestrich aufhören.",
+        "“{name}” ends with “-”. The name must not end with a hyphen.",
+    ),
+    (
+        "name-reserved",
+        "„{name}“ ist als Name nicht möglich: Er ist unter Windows ein Gerätename (con, nul) oder gehört zu Rust selbst (core, std, test). Nimm einen anderen Namen.",
+        "“{name}” cannot be used as a name: it is a device name on Windows (con, nul) or belongs to Rust itself (core, std, test). Pick another name.",
+    ),
+    (
         "dir-exists",
         "Der Ordner „{path}“ gibt es schon. `cargo planora new` legt nur neue Ordner an.",
         "The folder “{path}” already exists. `cargo planora new` only creates new folders.",
@@ -127,6 +137,11 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "The target wasm32-wasip2 is missing. Install it with: rustup target add wasm32-wasip2",
     ),
     (
+        "build-failed-no-rustup",
+        "Der Bau ist fehlgeschlagen (Cargo meldete {status}). Die Meldungen stehen oben. `rustup` wurde nicht gefunden, darum ließ sich nicht prüfen, ob das Ziel wasm32-wasip2 installiert ist; fehlt es, installiere es mit deiner Rust-Verwaltung (mit rustup: rustup target add wasm32-wasip2).",
+        "The build failed (cargo reported {status}). The messages are above. `rustup` was not found, so it could not be checked whether the target wasm32-wasip2 is installed; if it is missing, install it with your Rust toolchain manager (with rustup: rustup target add wasm32-wasip2).",
+    ),
+    (
         "cargo-failed",
         "Cargo ließ sich nicht starten: {error}",
         "Cargo could not be started: {error}",
@@ -140,6 +155,31 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "metadata-failed",
         "`cargo metadata` ist fehlgeschlagen: {error}",
         "`cargo metadata` failed: {error}",
+    ),
+    (
+        "licenses-bad",
+        "Die Lizenzliste (licenses.toml) ist nicht lesbar: {error}",
+        "The license list (licenses.toml) cannot be read: {error}",
+    ),
+    (
+        "licenses-too-large",
+        "Die Lizenzliste (licenses.toml) ist größer als erlaubt ({max_mib} MiB).",
+        "The license list (licenses.toml) is larger than allowed ({max_mib} MiB).",
+    ),
+    (
+        "package-too-large",
+        "Das Paket ist größer als erlaubt ({max_mib} MiB).",
+        "The package is larger than allowed ({max_mib} MiB).",
+    ),
+    (
+        "zip-read-too-large",
+        "Eine Datei im Paket ist entpackt größer als erlaubt ({max_mib} MiB).",
+        "A file in the package is larger than allowed when unpacked ({max_mib} MiB).",
+    ),
+    (
+        "package-not-utf8",
+        "Die Datei „{file}“ ist kein gültiger Text (UTF-8).",
+        "The file “{file}” is not valid text (UTF-8).",
     ),
     (
         "not-yet",
@@ -210,14 +250,19 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
     ),
     // Hilfe
     (
+        "pack-done",
+        "Paket geschrieben: {path} ({bytes} Bytes)",
+        "Package written: {path} ({bytes} bytes)",
+    ),
+    (
         "help",
         "cargo planora – Plug-ins für PlanoraCAD anlegen und bauen\n\n\
 Aufruf:\n  cargo planora <befehl> [optionen]\n\n\
-Befehle:\n  new <name>   legt ein neues Plug-in an (Ordner <name>)\n  build        baut das Plug-in nach <target>/planora/<id>/\n  pack         packt das Plug-in in eine .planora-Datei (in Arbeit)\n  check        prüft das Plug-in (in Arbeit)\n\n\
+Befehle:\n  new <name>   legt ein neues Plug-in an (Ordner <name>)\n  build        baut das Plug-in nach <target>/planora/<id>/\n  pack         baut im Release und packt <id>-<version>.pcplugin\n  check        prüft das Plug-in (in Arbeit)\n\n\
 `cargo planora <befehl> --help` erklärt einen Befehl. Die Sprache folgt dem System; `PLANORA_LANG=de` oder `en` überschreibt sie.",
         "cargo planora – create and build plug-ins for PlanoraCAD\n\n\
 Usage:\n  cargo planora <command> [options]\n\n\
-Commands:\n  new <name>   create a new plug-in (folder <name>)\n  build        build the plug-in into <target>/planora/<id>/\n  pack         pack the plug-in into a .planora file (in progress)\n  check        check the plug-in (in progress)\n\n\
+Commands:\n  new <name>   create a new plug-in (folder <name>)\n  build        build the plug-in into <target>/planora/<id>/\n  pack         build in release mode and pack <id>-<version>.pcplugin\n  check        check the plug-in (in progress)\n\n\
 `cargo planora <command> --help` explains one command. The language follows the system; `PLANORA_LANG=de` or `en` overrides it.",
     ),
     (
@@ -240,8 +285,8 @@ Builds the plug-in for wasm32-wasip2 and writes plugin.toml, plugin.wasm, langua
     ),
     (
         "help-pack",
-        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <ordner>]\n\nPackt das gebaute Plug-in in eine .planora-Datei (kommt mit der nächsten Fassung).",
-        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <folder>]\n\nPacks the built plug-in into a .planora file (comes with the next version).",
+        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <ordner>]\n\nBaut das Plug-in im Release und packt es zu <id>-<version>.pcplugin (Vorgabe: <target>/planora/, mit --out in den angegebenen Ordner). Ins Paket kommen plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png und licenses.toml mit den Lizenzen und Texten aller Rust-Bibliotheken des Plug-ins. Bei einem Fehler wird keine Datei geschrieben.",
+        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <folder>]\n\nBuilds the plug-in in release mode and packs it as <id>-<version>.pcplugin (default: <target>/planora/, with --out into the given folder). The package holds plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png and licenses.toml with the licenses and texts of all Rust libraries of the plug-in. On an error no file is written.",
     ),
     (
         "help-check",

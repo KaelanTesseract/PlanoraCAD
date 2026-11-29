@@ -3,12 +3,22 @@
 
 use crate::fehler::Fehler;
 use planora_plugin_package::Manifest;
+use planora_plugin_package::license_list::LICENSES_NAME;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const ZIEL: &str = "wasm32-wasip2";
+pub(crate) const ZIEL: &str = "wasm32-wasip2";
+
+/// Ist das Ziel `wasm32-wasip2` installiert?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZielStand {
+    Da,
+    Fehlt,
+    /// Ohne `rustup` (anderer Weg, Rust zu installieren) lässt es sich nicht feststellen.
+    Unbekannt,
+}
 
 /// Das Ergebnis eines Baus.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,12 +30,12 @@ pub struct Gebaut {
     pub wasm_bytes: u64,
 }
 
-fn cargo() -> Command {
+pub(crate) fn cargo() -> Command {
     Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
 /// Die Cargo.toml: die angegebene oder die erste beim Aufwärtssuchen vom aktuellen Ordner aus.
-fn manifest_suchen(manifest: Option<&Path>) -> Result<PathBuf, Fehler> {
+pub(crate) fn manifest_suchen(manifest: Option<&Path>) -> Result<PathBuf, Fehler> {
     if let Some(m) = manifest {
         return if m.is_file() {
             Ok(m.to_path_buf())
@@ -46,27 +56,35 @@ fn manifest_suchen(manifest: Option<&Path>) -> Result<PathBuf, Fehler> {
 }
 
 /// Gleiche Datei trotz verschiedener Schreibweise (Windows: `\\?\`, Groß-/Kleinschreibung)?
-fn gleich(a: &Path, b: &Path) -> bool {
+pub(crate) fn gleich(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
     }
 }
 
-/// Fehlt das Ziel `wasm32-wasip2`? Ohne `rustup` (anderer Weg, Rust zu installieren) bleibt es
-/// unentschieden; dann meldet Cargo selbst, was fehlt.
-fn ziel_fehlt() -> bool {
+/// Fragt `rustup` im Ordner der Crate (dort kann eine `rust-toolchain.toml` eine andere
+/// Werkzeugkette wählen als im aktuellen Ordner), ob das Ziel `wasm32-wasip2` installiert ist.
+pub fn ziel_pruefen(crate_dir: &Path) -> ZielStand {
     let Ok(out) = Command::new("rustup")
         .args(["target", "list", "--installed"])
+        .current_dir(crate_dir)
         .stderr(Stdio::null())
         .output()
     else {
-        return false;
+        return ZielStand::Unbekannt;
     };
-    out.status.success()
-        && !String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .any(|l| l.trim() == ZIEL)
+    if !out.status.success() {
+        return ZielStand::Unbekannt;
+    }
+    if String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .any(|l| l.trim() == ZIEL)
+    {
+        ZielStand::Da
+    } else {
+        ZielStand::Fehlt
+    }
 }
 
 /// Das Verzeichnis für Gebautes und den Pfad der Cargo.toml des Pakets aus `cargo metadata`.
@@ -106,7 +124,7 @@ fn metadata(manifest: &Path) -> Result<PathBuf, Fehler> {
 
 /// Ruft `cargo build` und gibt die gebaute `.wasm` des Pakets zurück (aus der Meldung
 /// `compiler-artifact`, nicht aus einem geratenen Pfad).
-fn cargo_build(manifest: &Path, release: bool) -> Result<PathBuf, Fehler> {
+fn cargo_build(manifest: &Path, release: bool, ziel: ZielStand) -> Result<PathBuf, Fehler> {
     let mut cmd = cargo();
     cmd.args([
         "build",
@@ -152,7 +170,13 @@ fn cargo_build(manifest: &Path, release: bool) -> Result<PathBuf, Fehler> {
         .wait()
         .map_err(|e| Fehler::neu("cargo-failed").mit("error", e))?;
     if !status.success() {
-        return Err(Fehler::neu("cargo-build-failed").mit("status", status));
+        // Ohne rustup ist das fehlende Ziel eine mögliche Ursache: dann steht der Hinweis dabei.
+        let code = if ziel == ZielStand::Unbekannt {
+            "build-failed-no-rustup"
+        } else {
+            "cargo-build-failed"
+        };
+        return Err(Fehler::neu(code).mit("status", status));
     }
     wasm.ok_or_else(|| Fehler::neu("no-wasm"))
 }
@@ -180,8 +204,18 @@ fn kopieren(von: &Path, nach: &Path, endung: &str) -> Result<(), Fehler> {
 }
 
 /// Baut das Plug-in und schreibt `<target>/planora/<id>/` mit `plugin.toml`, `plugin.wasm`,
-/// `languages/*.ftl` und `icons/*.png`. Der Ordner wird vorher geleert.
+/// `languages/*.ftl`, `icons/*.png` und `licenses.toml` (die Lizenzen aller Bibliotheken des
+/// Plug-ins). Der Ordner wird vorher geleert.
 pub fn build(manifest: Option<&Path>, release: bool) -> Result<Gebaut, Fehler> {
+    build_mit(manifest, release, &ziel_pruefen)
+}
+
+/// Wie [`build`], mit austauschbarer Prüfung des Ziels (für Tests ohne `rustup`).
+pub fn build_mit(
+    manifest: Option<&Path>,
+    release: bool,
+    ziel: &dyn Fn(&Path) -> ZielStand,
+) -> Result<Gebaut, Fehler> {
     let manifest = manifest_suchen(manifest)?;
     let crate_dir = manifest
         .parent()
@@ -198,10 +232,11 @@ pub fn build(manifest: Option<&Path>, release: bool) -> Result<Gebaut, Fehler> {
         }
     })?;
     let m = Manifest::parse(&toml_text).map_err(|e| Fehler::von(&e))?;
-    if ziel_fehlt() {
+    let ziel = ziel(&crate_dir);
+    if ziel == ZielStand::Fehlt {
         return Err(Fehler::neu("target-missing"));
     }
-    let wasm = cargo_build(&manifest, release)?;
+    let wasm = cargo_build(&manifest, release, ziel)?;
 
     let dir = target.join("planora").join(&m.id);
     if dir.exists() {
@@ -214,6 +249,9 @@ pub fn build(manifest: Option<&Path>, release: bool) -> Result<Gebaut, Fehler> {
     let wasm_bytes = std::fs::copy(&wasm, &ziel_wasm).map_err(|e| Fehler::io(&wasm, &e))?;
     kopieren(&crate_dir.join("languages"), &dir.join("languages"), "ftl")?;
     kopieren(&crate_dir.join("icons"), &dir.join("icons"), "png")?;
+    let liste = crate::lizenzen::lizenzliste(&manifest)?;
+    let lizenzen = dir.join(LICENSES_NAME);
+    std::fs::write(&lizenzen, liste.to_toml()).map_err(|e| Fehler::io(&lizenzen, &e))?;
     Ok(Gebaut {
         id: m.id,
         version: m.version.to_string(),

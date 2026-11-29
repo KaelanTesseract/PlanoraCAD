@@ -26,6 +26,10 @@ pub enum SdkQuelle {
     Git { url: String, tag: Option<String> },
 }
 
+/// Namen, die als Ordner oder Crate Ärger machen: Windows-Gerätenamen, und Crates, die Rust
+/// selbst mitbringt (die Crate hieße so wie `core`, `std` oder `test`).
+const NAMEN_GESPERRT: &[&str] = &["con", "nul", "core", "std", "test"];
+
 /// `^[a-z][a-z0-9-]*$`, höchstens [`MAX_NAME`] Zeichen.
 fn name_gueltig(name: &str) -> bool {
     let mut z = name.chars();
@@ -103,6 +107,12 @@ pub fn new(name: &str, in_dir: &Path, sdk_path: Option<&Path>) -> Result<PathBuf
 pub fn new_mit(name: &str, in_dir: &Path, sdk: &SdkQuelle) -> Result<PathBuf, Fehler> {
     if !name_gueltig(name) {
         return Err(Fehler::neu("bad-name").mit("name", name));
+    }
+    if name.ends_with('-') {
+        return Err(Fehler::neu("name-ends-with-dash").mit("name", name));
+    }
+    if NAMEN_GESPERRT.contains(&name) {
+        return Err(Fehler::neu("name-reserved").mit("name", name));
     }
     let dir = in_dir.join(name);
     if dir.exists() {

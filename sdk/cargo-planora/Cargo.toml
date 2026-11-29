@@ -19,6 +19,8 @@ path = "src/main.rs"
 [dependencies]
 planora-plugin = { path = "../planora-plugin" }
 planora-plugin-package = { path = "../planora-plugin-package" }
+# Liest die Ausgabe von `cargo metadata` (am 2026-11-29 geprüft: MIT).
+cargo_metadata = "0.23"
 serde_json = "1"
 sys-locale.workspace = true
 

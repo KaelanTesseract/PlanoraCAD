@@ -37,7 +37,7 @@ fn new_legt_geruest_an() {
     assert!(cargo.contains("path = "), "{cargo}");
     assert!(!cargo.contains('@'), "{cargo}");
     let test = std::fs::read_to_string(dir.join("tests/befehl.rs")).unwrap();
-    assert!(test.contains("use mein_plugin::MeinPlugin;") && !test.contains('@'));
+    assert!(test.contains("use mein_plugin::MyPlugin;") && !test.contains('@'));
     let de = schluessel(&std::fs::read_to_string(dir.join("languages/de.ftl")).unwrap());
     let en = schluessel(&std::fs::read_to_string(dir.join("languages/en.ftl")).unwrap());
     assert!(!de.is_empty());
@@ -91,6 +91,29 @@ fn new_lehnt_schlechte_namen_ab() {
     assert!(new("ok-1", t.path(), None).is_ok());
 }
 
+#[test]
+fn new_lehnt_gesperrte_namen_und_bindestrich_am_ende_ab() {
+    let t = Temp::neu();
+    for n in ["con", "nul", "core", "std", "test"] {
+        assert_eq!(
+            new(n, t.path(), None).unwrap_err().code,
+            "name-reserved",
+            "{n}"
+        );
+        assert!(!t.path().join(n).exists(), "{n}");
+    }
+    for n in ["a-", "abc--"] {
+        assert_eq!(
+            new(n, t.path(), None).unwrap_err().code,
+            "name-ends-with-dash",
+            "{n}"
+        );
+    }
+    // Ähnliche Namen gehen.
+    assert!(new("tester", t.path(), None).is_ok());
+    assert!(new("my-core", t.path(), None).is_ok());
+}
+
 /// Das Gerüst muss ohne Eingriff laufen: `cargo test` ist grün und der Test darin läuft wirklich
 /// (der Test-Host prüft die Anmeldung streng wie das Programm), danach baut `build` das Paket.
 #[test]
@@ -98,7 +121,7 @@ fn new_lehnt_schlechte_namen_ab() {
 fn new_dann_test_und_build() {
     let t = Temp::neu();
     let dir = new("kette", t.path(), Some(&sdk_pfad())).unwrap();
-    let out = Command::new("cargo")
+    let out = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .args(["test", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
         .output()

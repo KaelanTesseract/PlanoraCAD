@@ -382,6 +382,8 @@ fn alle_fehler() -> Vec<Box<dyn Coded>> {
         Box::new(PackageError::TooLarge),
         Box::new(PackageError::Missing("plugin.wasm".into())),
         Box::new(PackageError::NotUtf8("plugin.toml".into())),
+        Box::new(PackageError::LicensesBad("x".into())),
+        Box::new(PackageError::LicensesTooLarge),
     ];
     for e in manifest {
         alle.push(Box::new(e.clone()));

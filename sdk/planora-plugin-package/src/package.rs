@@ -3,8 +3,10 @@
 //! werden übergangen.
 
 use crate::code::Coded;
+use crate::license_list::{LICENSES_NAME, Licenses, MAX_LICENSES};
+use crate::licenses::{CODE_LICENSES_BAD, CODE_LICENSES_TOO_LARGE};
 use crate::manifest::{Manifest, ManifestError};
-use crate::zip::{ZipRead, ZipReadError, ZipReadLimits};
+use crate::zip::{ZipRead, ZipReadError, ZipReadLimits, write_zip};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
@@ -38,6 +40,11 @@ pub enum PackageError {
     Missing(String),
     Manifest(ManifestError),
     NotUtf8(String),
+    /// `licenses.toml` ist kein gültiges TOML (Wert: die Meldung). Blockiert nie das Laden:
+    /// kommt nur in [`Licenses::Broken`] vor und aus `write_package`.
+    LicensesBad(String),
+    /// `licenses.toml` ist größer als [`MAX_LICENSES`].
+    LicensesTooLarge,
 }
 
 impl From<ZipReadError> for PackageError {
@@ -60,6 +67,8 @@ impl Coded for PackageError {
             PackageError::Missing(_) => "package-missing",
             PackageError::Manifest(e) => e.code(),
             PackageError::NotUtf8(_) => "package-not-utf8",
+            PackageError::LicensesBad(_) => CODE_LICENSES_BAD,
+            PackageError::LicensesTooLarge => CODE_LICENSES_TOO_LARGE,
         }
     }
 
@@ -71,6 +80,8 @@ impl Coded for PackageError {
                 vec![("file", file.clone())]
             }
             PackageError::Manifest(e) => e.args(),
+            PackageError::LicensesBad(error) => vec![("error", error.clone())],
+            PackageError::LicensesTooLarge => vec![("max_mib", (MAX_LICENSES >> 20).to_string())],
         }
     }
 }
@@ -94,9 +105,72 @@ pub struct Package {
     /// Dateiname → Inhalt.
     pub icons: BTreeMap<String, Vec<u8>>,
     pub signature: Signature,
+    /// Die Lizenzliste (`licenses.toml`); ein Fehler darin lässt das Paket trotzdem lesen.
+    pub licenses: Licenses,
     /// Urtext von `plugin.toml` und Inhalt von `signature` fürs Auspacken.
     manifest_text: String,
     signature_bytes: Vec<u8>,
+    /// Text von `licenses.toml`, nur wenn die Liste gelesen werden konnte.
+    licenses_text: Option<String>,
+}
+
+/// Die Dateien eines Plug-ins, aus denen `write_package` ein Paket macht.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginFiles {
+    /// Text von `plugin.toml`.
+    pub manifest_text: String,
+    pub wasm: Vec<u8>,
+    /// Sprach-Id → Text der Fluent-Datei.
+    pub languages: BTreeMap<String, String>,
+    /// Dateiname → Inhalt.
+    pub icons: BTreeMap<String, Vec<u8>>,
+    /// Text von `licenses.toml`.
+    pub licenses: Option<String>,
+}
+
+/// Packt die Dateien eines Plug-ins zu einem Paket (ZIP): `plugin.toml`, `plugin.wasm`,
+/// `languages/*`, `icons/*`, `licenses.toml` in dieser Reihenfolge. Gleiche Eingabe gibt gleiche
+/// Bytes. Geprüft wird wie beim Lesen: das Manifest muss stimmen, `plugin.wasm` und das Paket
+/// dürfen die Grenzen nicht überschreiten, und die Lizenzliste muss lesbar sein.
+pub fn write_package(files: &PluginFiles) -> Result<Vec<u8>, PackageError> {
+    Manifest::parse(&files.manifest_text)?;
+    if files.wasm.len() as u64 > MAX_WASM {
+        return Err(ZipReadError::TooLarge {
+            max_mib: MAX_WASM >> 20,
+        }
+        .into());
+    }
+    if let Some(text) = &files.licenses {
+        crate::license_list::LicenseList::parse(text)?;
+    }
+    let languages: Vec<(String, &[u8])> = files
+        .languages
+        .iter()
+        .map(|(id, text)| (format!("{LANGUAGES_DIR}{id}.ftl"), text.as_bytes()))
+        .collect();
+    let icons: Vec<(String, &[u8])> = files
+        .icons
+        .iter()
+        .map(|(name, bytes)| (format!("{ICONS_DIR}{name}"), bytes.as_slice()))
+        .collect();
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        (MANIFEST_NAME, files.manifest_text.as_bytes()),
+        (WASM_NAME, &files.wasm),
+    ];
+    entries.extend(languages.iter().map(|(n, d)| (n.as_str(), *d)));
+    entries.extend(icons.iter().map(|(n, d)| (n.as_str(), *d)));
+    if let Some(text) = &files.licenses {
+        entries.push((LICENSES_NAME, text.as_bytes()));
+    }
+    let total: u64 = entries.iter().map(|(_, d)| d.len() as u64).sum();
+    if total > MAX_PACKAGE || entries.len() > MAX_ENTRIES {
+        return Err(PackageError::TooLarge);
+    }
+    let zip = write_zip(&entries);
+    if zip.len() as u64 > MAX_PACKAGE {
+        return Err(PackageError::TooLarge);
+    }
+    Ok(zip)
 }
 
 /// Ein Name direkt unter `dir` (ohne weitere Ordner, nicht leer).
@@ -122,6 +196,8 @@ impl Package {
         let mut signature_bytes = None;
         let mut languages = BTreeMap::new();
         let mut icons = BTreeMap::new();
+        let mut licenses = Licenses::Missing;
+        let mut licenses_text = None;
         for i in 0..zip.len() {
             let name = zip.name(i).to_string();
             if name == MANIFEST_NAME {
@@ -132,6 +208,22 @@ impl Package {
                 wasm = Some(zip.read(i)?);
             } else if name == SIGNATURE_NAME {
                 signature_bytes = Some(zip.read(i)?);
+            } else if name == LICENSES_NAME {
+                // Fehler hier (zu groß, beschädigt, kein TOML) kosten nur die Liste.
+                licenses = if zip.size(i) > MAX_LICENSES {
+                    Licenses::Broken(PackageError::LicensesTooLarge)
+                } else {
+                    match zip.read(i) {
+                        Ok(bytes) => {
+                            let l = Licenses::from_bytes(&bytes);
+                            if matches!(l, Licenses::List(_)) {
+                                licenses_text = String::from_utf8(bytes).ok();
+                            }
+                            l
+                        }
+                        Err(e) => Licenses::Broken(PackageError::Zip(e)),
+                    }
+                };
             } else if let Some(id) =
                 direct_child(&name, LANGUAGES_DIR).and_then(|f| f.strip_suffix(".ftl"))
                 && !id.is_empty()
@@ -159,11 +251,13 @@ impl Package {
             },
             manifest_text,
             signature_bytes: signature_bytes.unwrap_or_default(),
+            licenses,
+            licenses_text,
         })
     }
 
     /// Schreibt genau die bekannten Dateien (`plugin.toml`, `plugin.wasm`, `languages/*`,
-    /// `icons/*`, `signature`) in den Ordner `dir`; unbekannte Einträge wurden schon beim Lesen
+    /// `icons/*`, `signature`, `licenses.toml`) in den Ordner `dir`; unbekannte Einträge wurden schon beim Lesen
     /// übergangen.
     pub fn unpack_to(&self, dir: &Path) -> io::Result<()> {
         std::fs::create_dir_all(dir)?;
@@ -171,6 +265,10 @@ impl Package {
         std::fs::write(dir.join(WASM_NAME), &self.wasm)?;
         if self.signature == Signature::Present {
             std::fs::write(dir.join(SIGNATURE_NAME), &self.signature_bytes)?;
+        }
+        // Eine nicht lesbare Liste wird nicht mitgeschrieben: dann fehlt die Datei.
+        if let Some(text) = &self.licenses_text {
+            std::fs::write(dir.join(LICENSES_NAME), text)?;
         }
         if !self.languages.is_empty() {
             let langs = dir.join("languages");

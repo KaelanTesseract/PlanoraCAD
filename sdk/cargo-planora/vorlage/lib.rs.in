@@ -10,9 +10,9 @@ use planora_plugin::{Plugin, Result, export, tr, ui};
 
 /// The plug-in. The host creates it once (`Default`) and then calls `init`.
 #[derive(Default)]
-pub struct MeinPlugin;
+pub struct MyPlugin;
 
-impl Plugin for MeinPlugin {
+impl Plugin for MyPlugin {
     /// Tell PlanoraCAD which commands the plug-in offers.
     fn init(&mut self, _info: HostInfo) -> Result<Registration> {
         Ok(Registration {
@@ -62,4 +62,4 @@ impl Plugin for MeinPlugin {
     }
 }
 
-export!(MeinPlugin);
+export!(MyPlugin);

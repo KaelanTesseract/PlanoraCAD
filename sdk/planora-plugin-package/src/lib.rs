@@ -4,14 +4,16 @@
 //! Kennungen mit Werten ([`Coded`]); übersetzt wird außerhalb dieser Crate.
 
 pub mod code;
+pub mod license_list;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
 pub mod zip;
 
 pub use code::Coded;
+pub use license_list::{Library, LicenseList, Licenses, read_licenses};
 pub use manifest::{Manifest, ManifestError, Right};
-pub use package::{Package, PackageError, Signature};
+pub use package::{Package, PackageError, PluginFiles, Signature, write_package};
 pub use zip::{ZipRead, ZipReadError, ZipReadLimits, write_zip};
 
 /// Die Schnittstellenversionen, die der Host heute lädt (Schnittstelle 0.6).

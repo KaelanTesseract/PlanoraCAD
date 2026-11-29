@@ -1,4 +1,4 @@
-use cargo_planora::build;
+use cargo_planora::{ZielStand, build, build_mit};
 use std::path::Path;
 
 mod common;
@@ -53,4 +53,37 @@ fn build_findet_ziel_im_arbeitsbereich() {
     std::fs::write(erwartet.join("alt.txt"), "x").unwrap();
     build(Some(&dir.join("Cargo.toml")), false).unwrap();
     assert!(!erwartet.join("alt.txt").exists());
+}
+
+/// Fehlt das Ziel, bricht der Bau vor Cargo mit eigener Kennung ab; die Prüfung bekommt den
+/// Ordner der Crate (dort läuft `rustup`).
+#[test]
+fn fehlendes_ziel_meldet_target_missing() {
+    let t = Temp::neu();
+    let dir = cargo_planora::new("ziel", t.path(), Some(&sdk_pfad())).unwrap();
+    let gesehen = std::cell::RefCell::new(None);
+    let e = build_mit(Some(&dir.join("Cargo.toml")), false, &|d| {
+        *gesehen.borrow_mut() = Some(d.to_path_buf());
+        ZielStand::Fehlt
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "target-missing");
+    let gesehen = gesehen.into_inner().unwrap();
+    assert_eq!(gesehen.canonicalize().unwrap(), dir.canonicalize().unwrap());
+    // Es entstand kein Entwicklerordner.
+    assert!(!dir.join("target").exists());
+}
+
+/// Ohne `rustup` bleibt offen, ob das Ziel fehlt: scheitert der Bau, steht der Hinweis dabei.
+#[test]
+#[ignore = "baut mit Cargo (Cache nötig)"]
+fn bau_ohne_rustup_scheitert_mit_hinweis() {
+    let t = Temp::neu();
+    let dir = cargo_planora::new("kaputtbau", t.path(), Some(&sdk_pfad())).unwrap();
+    std::fs::write(dir.join("src/lib.rs"), "kein rust {").unwrap();
+    let manifest = dir.join("Cargo.toml");
+    let e = build_mit(Some(&manifest), false, &|_| ZielStand::Unbekannt).unwrap_err();
+    assert_eq!(e.code, "build-failed-no-rustup");
+    let e = build_mit(Some(&manifest), false, &|_| ZielStand::Da).unwrap_err();
+    assert_eq!(e.code, "cargo-build-failed");
 }

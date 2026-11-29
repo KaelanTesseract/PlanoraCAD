@@ -1,7 +1,9 @@
 //! `cargo-planora`: der Cargo-Befehl `cargo planora …` (Aufruf: `cargo planora new|build|pack|check`).
 
 use cargo_planora::texte::fehler_text;
-use cargo_planora::{Befehl, Fehler, SdkQuelle, Sprache, build, new_mit, parse, sprache, text};
+use cargo_planora::{
+    Befehl, Fehler, SdkQuelle, Sprache, build, new_mit, pack, parse, sprache, text,
+};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -71,7 +73,21 @@ fn lauf(s: Sprache, args: &[String]) -> Result<(), Fehler> {
                 )
             );
         }
-        Befehl::Pack { .. } => return Err(Fehler::neu("not-yet").mit("command", "pack")),
+        Befehl::Pack { manifest, out } => {
+            let datei = pack(manifest.as_deref(), out.as_deref())?;
+            let bytes = std::fs::metadata(&datei).map(|m| m.len()).unwrap_or(0);
+            println!(
+                "{}",
+                text(
+                    s,
+                    "pack-done",
+                    &[
+                        ("path", datei.display().to_string()),
+                        ("bytes", bytes.to_string()),
+                    ]
+                )
+            );
+        }
         Befehl::Check { .. } => return Err(Fehler::neu("not-yet").mit("command", "check")),
     }
     Ok(())

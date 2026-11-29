@@ -152,6 +152,22 @@ fn write_zip_ist_bytegleich() {
     assert_ne!(a, umgekehrt);
 }
 
+/// Wortlaut und Wertnamen der Lizenzlisten-Kennungen sind fest (Programm und Werkzeuge bilden
+/// danach Schlüssel und Platzhalter).
+#[test]
+fn lizenzlistenkennungen_sind_fest() {
+    use planora_plugin_package::licenses::{CODE_LICENSES_BAD, CODE_LICENSES_TOO_LARGE};
+    assert_eq!(CODE_LICENSES_BAD, "licenses-bad");
+    assert_eq!(CODE_LICENSES_TOO_LARGE, "licenses-too-large");
+    let e = PackageError::LicensesBad("x".into());
+    assert_eq!(e.code(), "licenses-bad");
+    assert_eq!(args(&e), [("error", "x".to_string())]);
+    assert_eq!(e.to_string(), "licenses-bad (error=x)");
+    let e = PackageError::LicensesTooLarge;
+    assert_eq!(e.code(), "licenses-too-large");
+    assert_eq!(args(&e), [("max_mib", "4".to_string())]);
+}
+
 #[test]
 fn api_unterstuetzt_heute_nur_0_6() {
     assert!(api_supported("0.6"));

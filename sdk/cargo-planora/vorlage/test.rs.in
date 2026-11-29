@@ -2,7 +2,7 @@
 
 use planora_plugin::test_host::TestHost;
 use planora_plugin::types::{CommandContext, FieldValue};
-use @CRATE@::MeinPlugin;
+use @CRATE@::MyPlugin;
 
 #[test]
 fn gruss_meldet_den_namen() {
@@ -11,7 +11,7 @@ fn gruss_meldet_den_namen() {
         .with_language("en")
         .with_texts("en", include_str!("../languages/en.ftl"))
         .with_texts("de", include_str!("../languages/de.ftl"));
-    let registration = host.start(MeinPlugin).unwrap();
+    let registration = host.start(MyPlugin).unwrap();
     assert_eq!(registration.commands[0].id, "gruss");
 
     host.run_command(

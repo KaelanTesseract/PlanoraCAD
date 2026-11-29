@@ -11,7 +11,8 @@ use unic_langid::LanguageIdentifier;
 
 /// Der Text zu einem Fehler der Paket-Crate in der Sprache des Programms: Die Kennung ist der
 /// Schlüssel mit dem Präfix `plugin-` (`manifest-bad-id` → `plugin-manifest-bad-id`), nur die
-/// `zip-read-*` haben keinen Präfix. Die Werte kommen als benannte Platzhalter dazu.
+/// `zip-read-*` haben keinen Präfix. Die Werte kommen als benannte Platzhalter dazu. Auch die
+/// Kennungen der Lizenzliste (`licenses-bad`, `licenses-too-large`) folgen dieser Regel.
 pub fn coded(e: &dyn Coded) -> String {
     let code = e.code();
     let key = if code.starts_with("zip-read-") {

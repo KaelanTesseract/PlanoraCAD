@@ -223,6 +223,14 @@ impl<'a> ZipRead<'a> {
         &self.entries[i].name
     }
 
+    /// Entpackte Größe des Eintrags `i` laut Inhaltsverzeichnis.
+    ///
+    /// # Panics
+    /// Wenn `i >= len()`.
+    pub fn size(&self, i: usize) -> u64 {
+        self.entries[i].size
+    }
+
     /// Bisher entpackte Bytes.
     pub fn unpacked(&self) -> u64 {
         self.unpacked
@@ -333,6 +341,10 @@ const DOS_DATE: u16 = (1 << 5) | 1;
 /// # Panics
 /// Bei mehr als 65535 Einträgen, Namen über 65535 Bytes oder Paketen über 4 GiB (das ZIP-Format
 /// ohne ZIP64 kann sie nicht fassen).
+//
+// Warum ein eigener Schreiber und nicht `planora_exchange::ZipWriter`: `planora-exchange` steht
+// unter der GPL und hängt an `planora-i18n`; diese Crate soll ohne Programm-Quellcode bauen und
+// nur freizügige Abhängigkeiten haben.
 pub fn write_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     assert!(entries.len() <= usize::from(u16::MAX), "zu viele Einträge");
     let mut out = Vec::new();
