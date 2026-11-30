@@ -304,3 +304,26 @@ fn unknown_fields_tolerated() {
     let back = decode_version(&v.to_string(), "x.json").unwrap();
     assert_eq!(back.appearances, s.appearances);
 }
+
+/// Befund R1-1: Material nur noch über `mat:<id>` benutzt → bleibt in der Datei, lädt wieder.
+#[test]
+fn material_kept_for_appearance_reference_survives_file() {
+    let (mut d, _, keys) = document();
+    let own = Material {
+        id: "user-1".into(),
+        name: "Harz".into(),
+        group: MaterialGroup::Custom,
+        density: 1100.0,
+        source: None,
+        color: [10, 20, 30],
+        gloss: Gloss::Matte,
+    };
+    d.assign_material(&[keys[0]], &own);
+    d.assign_appearance(&[keys[1]], &own.appearance());
+    d.remove_material(&[keys[0]]);
+    assert!(!d.remove_unused_design_material("user-1"));
+    let text = encode_version(&d.snapshot()).unwrap();
+    let loaded = Document::from_snapshot(decode_version(&text, "x.json").unwrap(), 0.05).unwrap();
+    let a = loaded.body_appearance(keys[1]).unwrap();
+    assert_eq!((a.id.as_str(), a.color), ("mat:user-1", [10, 20, 30]));
+}

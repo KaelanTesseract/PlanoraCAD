@@ -72,7 +72,7 @@ impl DocAppearances {
     }
 
     /// Ob `id` an einem Körper oder einer Fläche benutzt wird.
-    fn is_used(&self, id: &str) -> bool {
+    pub(crate) fn is_used(&self, id: &str) -> bool {
         self.bodies.values().any(|a| a == id) || self.faces.iter().any(|f| f.appearance == id)
     }
 }
@@ -142,13 +142,16 @@ pub(crate) fn check_appearances(a: &DocAppearances, m: &DocMaterials) -> Result<
             return Err(bad(tr!("feature-snap-appearance-unknown", id = id.clone())));
         }
     }
-    for f in &a.faces {
-        let h = f.face.hint;
-        if !(h.x.is_finite() && h.y.is_finite() && h.z.is_finite()) || !text_ok(&f.face.role) {
-            return Err(bad(tr!("feature-snap-appearance-text")));
-        }
+    if !a.faces.iter().all(|f| face_ref_ok(&f.face)) {
+        return Err(bad(tr!("feature-snap-appearance-text")));
     }
     Ok(())
+}
+
+/// Ob eine Flächenmarke gespeichert werden darf: endlicher Hinweispunkt, Rolle nicht zu lang.
+fn face_ref_ok(r: &FaceRef) -> bool {
+    let h = r.hint;
+    h.x.is_finite() && h.y.is_finite() && h.z.is_finite() && text_ok(&r.role)
 }
 
 /// Kopie für „In diesem Entwurf“: Bibliotheks-Erscheinungsbilder ohne Namen (er kommt über
@@ -280,6 +283,18 @@ impl Document {
     /// Marke). Führt eine vorhandene Überschreibung desselben Körpers auf dieselbe Fläche (oder
     /// ist es dieselbe Marke), wird sie ersetzt. Ein Rückgängig-Schritt.
     pub fn assign_face_appearance(&mut self, faces: &[(BodyKey, FaceRef)], a: &Appearance) {
+        // Erst alles prüfen, dann ändern: nie halb übernehmen und nie einen Stand erzeugen,
+        // den die Prüfung des Bildes ablehnt.
+        if !faces.iter().all(|(_, r)| face_ref_ok(r)) {
+            return;
+        }
+        let new_entries = faces
+            .iter()
+            .filter(|(body, r)| self.face_entry(*body, r).is_none())
+            .count();
+        if self.appearances.faces.len() + new_entries > MAX_FACE_APPEARANCES {
+            return;
+        }
         let Some(mut changed) = self.put_appearance_copy(a) else {
             return;
         };
@@ -294,9 +309,6 @@ impl Document {
                     }
                 }
                 None => {
-                    if self.appearances.faces.len() >= MAX_FACE_APPEARANCES {
-                        break;
-                    }
                     self.appearances.faces.push(FaceAppearance {
                         body: *body,
                         face: r.clone(),

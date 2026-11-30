@@ -301,3 +301,94 @@ fn snapshot_restore_roundtrip_and_check() {
     assert!(d.restore(bad.clone()).is_err());
     assert!(Document::from_snapshot(bad, 0.05).is_err());
 }
+
+/// Befund R1-1: Ein Material, auf das eine Überschreibung `mat:<id>` zeigt, ist benutzt und
+/// bleibt im Entwurf; sonst wäre das Bild nicht mehr ladbar.
+#[test]
+fn material_used_by_appearance_is_not_removed() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    let b = cube(&mut d, "B");
+    let fb = faces(&d, b);
+    let own = planora_material::Material {
+        id: "user-1".into(),
+        name: "Harz".into(),
+        group: planora_material::MaterialGroup::Custom,
+        density: 1100.0,
+        source: None,
+        color: [10, 20, 30],
+        gloss: Gloss::Matte,
+    };
+    d.assign_material(&[key(a)], &own);
+    d.assign_appearance(&[key(b)], &own.appearance());
+    d.remove_material(&[key(a)]);
+    let n = d.edit_count();
+    assert!(
+        !d.remove_unused_design_material("user-1"),
+        "Körper-Überschreibung nutzt es"
+    );
+    assert_eq!(d.edit_count(), n);
+    // Auch über eine Flächen-Überschreibung.
+    d.remove_appearance(&[key(b)]);
+    d.assign_face_appearance(&[(key(b), fb[0].1.clone())], &own.appearance());
+    assert!(
+        !d.remove_unused_design_material("user-1"),
+        "Flächen-Überschreibung nutzt es"
+    );
+    // Bild bleibt ladbar, Rückgängig auf diesen Stand klappt.
+    let snap = d.snapshot();
+    assert!(Document::from_snapshot(snap.clone(), 0.05).is_ok());
+    d.restore(snap).unwrap();
+    assert_eq!(
+        d.face_appearance(key(b), fb[0].0).unwrap().color,
+        [10, 20, 30]
+    );
+    // Ohne Verweis ist es unbenutzt.
+    d.remove_appearance(&[key(b)]);
+    assert!(d.remove_unused_design_material("user-1"));
+    assert!(Document::from_snapshot(d.snapshot(), 0.05).is_ok());
+}
+
+/// Befund R1-2: ungültige Flächenmarken und eine volle Liste ändern nichts (nicht halb).
+#[test]
+fn face_assign_rejects_bad_ref_and_full_list() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    let f = faces(&d, a);
+    let blue = app("paint-blue");
+    let n = d.edit_count();
+    let nan = FaceRef {
+        hint: DVec3::new(f64::NAN, 0.0, 0.0),
+        ..f[0].1.clone()
+    };
+    let long = FaceRef {
+        role: "x".repeat(MAX_MATERIAL_TEXT_CHARS + 1),
+        ..f[0].1.clone()
+    };
+    for bad in [nan, long] {
+        d.assign_face_appearance(&[(key(a), f[1].1.clone()), (key(a), bad)], &blue);
+        assert_eq!(d.edit_count(), n, "nichts übernommen");
+        assert!(d.appearances().is_default());
+    }
+    // Liste fast voll (Einträge eines anderen Körpers): zwei neue passen nicht, keiner kommt.
+    let other = BodyKey {
+        feature: 999_999,
+        index: 0,
+    };
+    let mut s = d.snapshot();
+    s.appearances.faces = (0..MAX_FACE_APPEARANCES - 1)
+        .map(|_| FaceAppearance {
+            body: other,
+            face: f[0].1.clone(),
+            appearance: "paint-blue".into(),
+        })
+        .collect();
+    d.restore(s).unwrap();
+    let n = d.edit_count();
+    d.assign_face_appearance(&[(key(a), f[0].1.clone()), (key(a), f[1].1.clone())], &blue);
+    assert_eq!(d.edit_count(), n);
+    assert_eq!(d.appearances().faces.len(), MAX_FACE_APPEARANCES - 1);
+    // Einer passt noch.
+    d.assign_face_appearance(&[(key(a), f[0].1.clone())], &blue);
+    assert_eq!(d.appearances().faces.len(), MAX_FACE_APPEARANCES);
+}

@@ -312,9 +312,11 @@ impl Document {
     }
 
     /// Entfernt ein unbenutztes Material aus „In diesem Entwurf“; `false`, wenn es benutzt wird
-    /// (ein gesetztes Standardmaterial zählt als benutzt) oder nicht in der Liste steht.
+    /// (ein gesetztes Standardmaterial und eine Überschreibung `mat:<id>` zählen als benutzt) oder nicht in der Liste steht.
     pub fn remove_unused_design_material(&mut self, id: &str) -> bool {
-        if self.materials.is_used(id) {
+        // Auch eine Erscheinungsbild-Überschreibung `mat:<id>` benutzt das Material; ohne die
+        // Kopie wäre sie nicht mehr auflösbar und das Bild nicht mehr ladbar.
+        if self.materials.is_used(id) || self.appearances.is_used(&format!("mat:{id}")) {
             return false;
         }
         let before = self.materials.in_design.len();

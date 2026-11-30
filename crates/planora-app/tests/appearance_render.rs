@@ -310,7 +310,8 @@ fn undo_restores_previous_look() {
     a.app.ws_mut().active_tab_mut().undo().unwrap();
     a.settle(1);
     assert!(
-        a.st().document.appearances().is_default() || a.st().document.body_appearance(k0).is_none()
+        a.st().document.appearances().is_default(),
+        "Rückgängig nimmt Zuweisung und Kopie zurück"
     );
     let steel_v = color_rgba(m.color);
     assert!(
@@ -322,6 +323,16 @@ fn undo_restores_previous_look() {
         a.corners(1).iter().all(|v| v.color == base),
         "wieder graublau"
     );
+    // Wiederholen: wieder rot.
+    a.app.ws_mut().active_tab_mut().redo().unwrap();
+    a.settle(1);
+    assert_eq!(a.st().document.body_appearance(k1).unwrap().id, red.id);
+    for i in 0..2 {
+        assert!(
+            a.corners(i).iter().all(|v| v.color == red_v),
+            "Körper {i} nach Wiederholen rot"
+        );
+    }
 }
 
 /// Eine Änderung, die das Aussehen nicht betrifft (Schwerpunkt-Analyse), baut die Szene nicht neu.
