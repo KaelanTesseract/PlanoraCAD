@@ -12,6 +12,8 @@ use crate::types::{
     JobId, JobOutcome, MenuItem, Registration, RequestId, RequestResult, TreeEvent, TreeNode,
 };
 use std::marker::PhantomData;
+#[cfg(target_arch = "wasm32")]
+use std::sync::Once;
 use std::sync::{Mutex, MutexGuard};
 
 /// Die Instanz eines Plug-ins; [`crate::export!`] setzt das Merkmal für den Typ des Plug-ins um.
@@ -20,11 +22,61 @@ pub trait Instanz: Plugin {
     fn instanz() -> &'static Mutex<Option<Self>>;
 }
 
+/// Der Text für das Protokoll bei einer Panik: `panic: <Meldung> at <Datei>:<Zeile>`, auf
+/// `max-text` Bytes gekürzt (an einer Zeichengrenze, mit „…“ am Ende), wie das Programm
+/// `log.write` kürzt.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn panik_text(meldung: &str, ort: Option<(&str, u32)>) -> String {
+    let mut text = format!("panic: {meldung}");
+    if let Some((datei, zeile)) = ort {
+        text.push_str(&format!(" at {datei}:{zeile}"));
+    }
+    let max = crate::limits::LIMITS
+        .iter()
+        .find(|(n, _)| *n == "max-text")
+        .map_or(4096, |(_, v)| usize::try_from(*v).unwrap_or(4096));
+    if text.len() <= max {
+        return text;
+    }
+    let punkte = '\u{2026}';
+    let mut ende = max.saturating_sub(punkte.len_utf8());
+    while !text.is_char_boundary(ende) {
+        ende -= 1;
+    }
+    text.truncate(ende);
+    text.push(punkte);
+    text
+}
+
+/// Setzt (einmal) den Panic-Hook: Er schreibt die Meldung der Panik ins Protokoll des Programms,
+/// bevor das Plug-in abstürzt. Nur auf `wasm32` (in Tests bleibt der Hook des Testläufers).
+fn panik_haken_setzen() {
+    #[cfg(target_arch = "wasm32")]
+    {
+        static EINMAL: Once = Once::new();
+        EINMAL.call_once(|| {
+            std::panic::set_hook(Box::new(|info| {
+                let meldung = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "Box<dyn Any>".to_string()
+                };
+                let ort = info.location().map(|l| (l.file(), l.line()));
+                crate::log::write(crate::types::Level::Error, &panik_text(&meldung, ort));
+            }));
+        });
+    }
+}
+
 /// Der Guest der Komponente für das Plug-in `T`.
 pub struct Huelle<T>(PhantomData<fn() -> T>);
 
 /// Sperrt die Instanz; nach einer Panik in einem früheren Aufruf geht es weiter.
 fn sperren<T: Instanz>() -> MutexGuard<'static, Option<T>> {
+    // Jeder Export läuft über hier: auch ein Job ohne `init` bekommt den Panic-Hook.
+    panik_haken_setzen();
     T::instanz().lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -126,5 +178,28 @@ impl<T: Instanz> raw::Guest for Huelle<T> {
 
     fn on_edit_body(body: u64, params: Vec<u8>) -> Result<(), String> {
         mit::<T, _>(|p| p.on_edit_body(body, params))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::panik_text;
+
+    #[test]
+    fn panik_text_mit_ort() {
+        assert_eq!(
+            panik_text("kaputt", Some(("src/lib.rs", 7))),
+            "panic: kaputt at src/lib.rs:7"
+        );
+        assert_eq!(panik_text("kaputt", None), "panic: kaputt");
+    }
+
+    #[test]
+    fn riesige_panik_wird_an_zeichengrenze_gekuerzt() {
+        let lang = "ä".repeat(50 * 1024);
+        let t = panik_text(&lang, Some(("a.rs", 1)));
+        assert!(t.len() <= 4096, "{}", t.len());
+        assert!(t.starts_with("panic: ä"));
+        assert!(t.ends_with('\u{2026}'));
     }
 }

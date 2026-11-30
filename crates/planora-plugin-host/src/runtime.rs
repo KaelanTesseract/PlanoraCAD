@@ -1533,6 +1533,11 @@ impl Engine {
         let mut config = wasmtime::Config::new();
         config.wasm_component_model(true);
         config.epoch_interruption(true);
+        // Funktionsnamen, Datei und Zeile im Stacktrace eines Absturzes (nur für Entwicklungs-
+        // Plug-ins gezeigt, siehe [`backtrace_of`]). Achtung: Diese Einstellung gehört zum
+        // Engine-Hash des Zwischenspeichers der übersetzten Plug-ins; beim ersten Start mit
+        // dieser Fassung werden die zwischengespeicherten Module deshalb einmal neu übersetzt.
+        config.wasm_backtrace_details(wasmtime::WasmBacktraceDetails::Enable);
         let inner = wasmtime::Engine::new(&config)
             .map_err(|e| PluginError::Load(tr!("plugin-runtime-failed", error = e.to_string())))?;
         let ticker = Arc::new(Ticker::start(inner.clone())?);
@@ -1698,6 +1703,7 @@ impl Engine {
             inst,
             plugin,
             dead: false,
+            last_trace: Vec::new(),
             stdout,
             stderr,
             _ticker: Arc::clone(&self.ticker),
@@ -2286,6 +2292,78 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     Ok(())
 }
 
+/// Ein Rahmen des Stacktraces eines Absturzes (jeder Wert, den die Debug-Angaben des Plug-ins
+/// hergeben).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceFrame {
+    pub function: Option<String>,
+    pub file: Option<String>,
+    pub line: Option<u32>,
+}
+
+/// Der Name einer Funktion ohne Rust-Verschlüsselung und Hash (`zahnrad::kontur`).
+fn lesbar(name: &str) -> String {
+    format!("{:#}", rustc_demangle::demangle(name))
+}
+
+/// Kürzt einen Pfad aus den Debug-Angaben auf `<Kiste>/src/<Datei>` (ohne Ordner des Entwicklers,
+/// mit `/`); ohne `src`-Ordner bleibt nur der Dateiname.
+fn kurzer_pfad(pfad: &str) -> String {
+    let pfad = pfad.replace('\\', "/");
+    let teile: Vec<&str> = pfad.split('/').filter(|t| !t.is_empty()).collect();
+    match teile.iter().rposition(|t| *t == "src") {
+        Some(i) => teile[i.saturating_sub(1)..].join("/"),
+        None => teile.last().map_or_else(String::new, |t| (*t).to_string()),
+    }
+}
+
+/// Die Rahmen des WebAssembly-Stacktraces im Fehler `e` (der oberste zuerst); leer, wenn der
+/// Fehler keinen trägt. Eingebettete (inlined) Aufrufe ergeben je einen eigenen Rahmen.
+pub fn backtrace_of(e: &wasmtime::Error) -> Vec<TraceFrame> {
+    let Some(bt) = e.downcast_ref::<wasmtime::WasmBacktrace>() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for frame in bt.frames() {
+        if frame.symbols().is_empty() {
+            out.push(TraceFrame {
+                function: frame.func_name().map(lesbar),
+                file: None,
+                line: None,
+            });
+            continue;
+        }
+        for symbol in frame.symbols() {
+            out.push(TraceFrame {
+                function: symbol.name().or_else(|| frame.func_name()).map(lesbar),
+                file: symbol.file().map(kurzer_pfad),
+                line: symbol.line(),
+            });
+        }
+    }
+    out
+}
+
+/// Der Stacktrace als Text, eine Zeile je Rahmen: `  3: zahnrad::kontur (src/lib.rs:231)`;
+/// ohne Angaben `  0: <unbekannt>`.
+pub fn format_trace(frames: &[TraceFrame]) -> String {
+    let mut lines = Vec::with_capacity(frames.len());
+    for (n, f) in frames.iter().enumerate() {
+        let name = f.function.as_deref().unwrap_or("<unbekannt>");
+        let mut line = format!("{n:>3}: {name}");
+        match (&f.file, f.line) {
+            (Some(file), Some(l)) => line.push_str(&format!(" ({file}:{l})")),
+            (Some(file), None) => line.push_str(&format!(" ({file})")),
+            _ => {}
+        }
+        lines.push(line);
+    }
+    lines.join(
+        "
+",
+    )
+}
+
 /// Ordnet einen Fehler der Laufzeit ein. `oom` ist die Fahne der Speichergrenze.
 fn classify(e: &wasmtime::Error, oom: bool) -> PluginError {
     if oom {
@@ -2306,6 +2384,8 @@ pub struct Instance {
     /// Die Exporte der Welt (0.6).
     plugin: v0_6::Plugin,
     dead: bool,
+    /// Der Stacktrace des letzten Absturzes (leer ohne Trap oder ohne Debug-Angaben).
+    last_trace: Vec<TraceFrame>,
     stdout: Ausgabe,
     stderr: Ausgabe,
     _ticker: Arc<Ticker>,
@@ -2327,6 +2407,11 @@ impl Instance {
         Arc::clone(&self.store.data().limits.konto)
     }
 
+    /// Der Stacktrace des letzten Absturzes dieser Instanz (leer, wenn es keinen gab).
+    pub fn last_trace(&self) -> &[TraceFrame] {
+        &self.last_trace
+    }
+
     /// Führt einen Aufruf mit Frist aus und ordnet den Ausgang ein.
     fn call<T>(
         &mut self,
@@ -2344,6 +2429,7 @@ impl Instance {
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
+            self.last_trace = backtrace_of(&e);
             classify(&e, self.store.data().limits.oom)
         })
     }
@@ -2646,6 +2732,7 @@ impl Instance {
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
+            self.last_trace = backtrace_of(&e);
             classify(&e, self.store.data().limits.oom)
         })
     }
@@ -2718,6 +2805,23 @@ mod tests {
                         + MAX_DIALOG_BYTES
             )
         };
+    }
+
+    #[test]
+    fn pfade_im_stacktrace_sind_kurz() {
+        assert_eq!(
+            kurzer_pfad(r"D:\Entwicklung\zahnrad\src\lib.rs"),
+            "zahnrad/src/lib.rs"
+        );
+        assert_eq!(
+            kurzer_pfad("/rustc/abc/library/core/src/panicking.rs"),
+            "core/src/panicking.rs"
+        );
+        assert_eq!(kurzer_pfad("/tmp/x.rs"), "x.rs");
+        assert_eq!(
+            lesbar("_RNvCs6hIvvYC4x82_11test_faelle12absturz_trap"),
+            "test_faelle::absturz_trap"
+        );
     }
 
     #[test]

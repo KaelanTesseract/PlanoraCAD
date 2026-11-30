@@ -147,6 +147,23 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
+/// Löst einen Trap aus (`unreachable`); eine eigene Funktion, damit der Stacktrace sie nennt.
+#[inline(never)]
+fn absturz_trap() -> ! {
+    #[cfg(target_arch = "wasm32")]
+    {
+        core::arch::wasm32::unreachable()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        unreachable!("absturz-trap")
+    }
+}
+
+/// Die angemeldeten Befehle (zusammen mit den 13 des Arbeitsbereichs `pruef` genau `max-commands`
+/// = 100). Nicht angemeldet, aber über `run-command-in` der Instanz erreichbar (Tests rufen sie
+/// ohne Host): `schlafen`, `riesenfehler` und `zwei-gb-text`; ihr Platz gehört den
+/// `absturz-…`-Befehlen (Etappe 7).
 const BEFEHLE: [&str; 87] = [
     "endlos",
     "speicher",
@@ -156,7 +173,6 @@ const BEFEHLE: [&str; 87] = [
     "recht",
     "langsam-dialog",
     "umgebung",
-    "schlafen",
     "dauerlast",
     "socket",
     "transaktion",
@@ -189,9 +205,7 @@ const BEFEHLE: [&str; 87] = [
     "riesentext",
     "riesen-bytes",
     "riesenfilter",
-    "zwei-gb-text",
     "riesenbaum-an",
-    "riesenfehler",
     "platz-erstellen",
     "platz-erstellen-2",
     "platz-koerper",
@@ -235,6 +249,9 @@ const BEFEHLE: [&str; 87] = [
     "lang-weg",
     "stand",
     "job",
+    "absturz-panik",
+    "absturz-panik-gross",
+    "absturz-trap",
 ];
 
 /// Die Plätze der Befehle `platz-*` (`command.places`).
@@ -1511,6 +1528,11 @@ impl Faelle {
                 Ok(())
             }
             "panik" => panic!("absichtlicher Absturz"),
+            // Stacktrace und Panic-Hook (Etappe 7): eine Panik mit Meldung, eine mit 100 KiB Text
+            // (zwei Bytes je Zeichen) und ein Trap ohne Panik.
+            "absturz-panik" => panic!("absichtlich: Panik für den Panic-Hook"),
+            "absturz-panik-gross" => panic!("{}", "ä".repeat(50 * 1024)),
+            "absturz-trap" => absturz_trap(),
             "fehler" => Err("absichtlich".to_string()),
             "transaktion" => {
                 document::begin("schritt", &[])?;

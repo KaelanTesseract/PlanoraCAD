@@ -338,3 +338,54 @@ fn protokoll_auch_ohne_entwicklermodus() {
         assert_eq!(h.ws.plugins.log_windows.len(), 1);
     });
 }
+
+#[test]
+fn dev_absturz_steht_als_trace_im_protokoll() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("trace-dev", Config::default());
+        // Der Entwicklungsordner gewinnt gegen das installierte Plug-in gleicher Kennung.
+        let dir = common::temp_root("planora-plugin-log-trace-dev-bau")
+            .join("planora")
+            .join(FAELLE);
+        paket().unpack_to(&dir).unwrap();
+        h.ws.plugins.host.add_dev(dir).unwrap();
+        warten(&mut h);
+        befehl(&mut h, "absturz-trap");
+        // Der Stacktrace steht unter dem Schlüssel `dev/<id>` (Ruling 9), nicht unter der Kennung.
+        let key = format!("dev/{FAELLE}");
+        let trace: Vec<String> =
+            h.ws.plugins
+                .log
+                .entries(&key)
+                .filter(|e| e.kind == LogKind::Trace)
+                .map(|e| e.text.clone())
+                .collect();
+        assert_eq!(trace.len(), 1, "{trace:?}");
+        assert!(trace[0].contains("test_faelle"), "{}", trace[0]);
+        assert!(trace[0].contains(".rs:"), "{}", trace[0]);
+        let e =
+            h.ws.plugins
+                .log
+                .entries(&key)
+                .find(|e| e.kind == LogKind::Trace)
+                .unwrap();
+        assert_eq!(e.level, Level::Error);
+        assert!(
+            h.ws.plugins
+                .log
+                .entries(&key)
+                .any(|e| e.kind == LogKind::Crash),
+            "der Absturz selbst steht auch darin"
+        );
+    });
+}
+
+#[test]
+fn installierter_absturz_hat_keinen_trace_eintrag() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("trace-installiert", Config::default());
+        befehl(&mut h, "absturz-trap");
+        assert!(eintraege(&h, LogKind::Trace).is_empty());
+        assert_eq!(eintraege(&h, LogKind::Crash).len(), 1);
+    });
+}

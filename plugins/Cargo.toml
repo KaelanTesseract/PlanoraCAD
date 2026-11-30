@@ -14,3 +14,10 @@ opt-level = "s"
 strip = true
 lto = true
 codegen-units = 1
+
+# Das Prüf-Plug-in behält Funktionsnamen und Zeilen (Name-Abschnitt und DWARF), damit der Test des
+# Stacktraces (`planora-plugin-host/tests/stacktrace.rs`) sie sieht. Das Paket muss unter
+# `max-wasm` bleiben (mit `debug = true` rund 1 MiB). Die Beispiele bleiben gestrippt.
+[profile.release.package.test-faelle]
+strip = "none"
+debug = true

@@ -608,6 +608,11 @@ impl Plugins {
                 level,
                 text,
             } => self.log_push(&plugin, level, LogKind::Plugin, text),
+            // Der Stacktrace eines Absturzes (nur Entwicklungs-Plug-ins): ins Protokoll des
+            // Plug-ins (unter `dev/<id>`) und in die Protokolldatei (`log_push`).
+            HostEvent::Trace { plugin, text } => {
+                self.log_push(&plugin, Level::Error, LogKind::Trace, text)
+            }
             HostEvent::OpenDialog { plugin, dialog } => {
                 match self
                     .dialogs

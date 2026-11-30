@@ -76,6 +76,8 @@ const MAX_MAILBOX_BYTES: usize = 8 << 20;
 pub const MAX_NET: usize = 4;
 /// Längster Text einer Meldung oder eines Protokolleintrags (Bytes); länger wird gekürzt.
 pub const MAX_TEXT: usize = 4 << 10;
+/// Höchste Länge eines Stacktrace-Texts ([`HostEvent::Trace`]) in Bytes.
+const MAX_TRACE: usize = 16 << 10;
 /// Höchstzahl der Felder eines Dialogs.
 pub const MAX_FIELDS: usize = 200;
 /// Längste Zeichenkette in einem Dialog (Kennungen, Schlüssel, Textwerte; Bytes).
@@ -167,7 +169,9 @@ fn clip(text: &str) -> String {
 fn event_size(e: &HostEvent) -> usize {
     const BASE: usize = 64;
     BASE + match e {
-        HostEvent::Message { text, .. } | HostEvent::Log { text, .. } => text.len(),
+        HostEvent::Message { text, .. }
+        | HostEvent::Log { text, .. }
+        | HostEvent::Trace { text, .. } => text.len(),
         HostEvent::OpenDialog { dialog, .. } => {
             dialog.id.len()
                 + dialog.title_key.len()
@@ -763,6 +767,9 @@ pub enum HostEvent {
         level: Level,
         text: String,
     },
+    /// Der Stacktrace eines Absturzes (Trap), eine Zeile je Rahmen ([`runtime::format_trace`]);
+    /// nur für Entwicklungs-Plug-ins, steht vor dem zugehörigen [`HostEvent::Failed`].
+    Trace { plugin: String, text: String },
     /// Einen Dialog öffnen.
     OpenDialog { plugin: String, dialog: Dialog },
     /// Einen Dialog schließen.
@@ -3818,6 +3825,7 @@ impl PluginHost {
         if let Err(e) = &result
             && !matches!(e, PluginError::Plugin(_))
         {
+            self.trace(i, e);
             self.fail(i, FailKind::of(e), e.to_string());
         }
         result
@@ -3890,6 +3898,26 @@ impl PluginHost {
         if let Some(mb) = &self.slots[i].mailbox {
             self.outbox.extend(lock(mb).take_events());
         }
+    }
+
+    /// Meldet den Stacktrace eines Absturzes von Eintrag `i`, aber nur für ein Entwicklungs-
+    /// Plug-in (ein installiertes behält die kurze Meldung).
+    fn trace(&mut self, i: usize, e: &PluginError) {
+        if !matches!(e, PluginError::Trap(_)) || !self.entries[i].is_dev() {
+            return;
+        }
+        let Some(inst) = self.slots[i].instance.as_ref() else {
+            return;
+        };
+        let frames = inst.last_trace();
+        if frames.is_empty() {
+            return;
+        }
+        let text = raw::clip_to(&runtime::format_trace(frames), MAX_TRACE);
+        self.outbox.push(HostEvent::Trace {
+            plugin: self.entries[i].id.clone(),
+            text,
+        });
     }
 
     /// Ein Ausfall: Instanz weg, Zähler hoch, genau ein [`HostEvent::Failed`].
