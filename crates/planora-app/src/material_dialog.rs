@@ -294,6 +294,8 @@ impl MaterialDialog {
         let (mut ok, mut cancel, mut open) = (false, false, true);
         let (mut ok_button, mut cancel_button) = (false, false);
         let dark = ctx.global_style().visuals.dark_mode;
+        // Esc schließt zuerst den offenen Farbwähler, nicht dieses Fenster.
+        let popup_open = egui::Popup::is_any_open(ctx);
         Dialog::new(title, DialogSize::Prompt)
             .dock_key("material_edit")
             .id(egui::Id::unique("planora_material_edit"))
@@ -347,7 +349,7 @@ impl MaterialDialog {
                     if let Some(e) = &edit.error {
                         ui.colored_label(crate::browser::error_color(dark), e);
                     }
-                    if crate::dialog::escape_pressed(ui, true) {
+                    if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         cancel = true;
                     }
                 },
@@ -823,11 +825,16 @@ pub fn any_assigned(state: &AppState, keys: &[BodyKey]) -> bool {
         .any(|k| state.document.materials().assigned.contains_key(k))
 }
 
-/// Menüeintrag „Material entfernen“ für die Körper `keys` (gesperrt ohne Zuweisung); `true` beim
-/// Klick.
-pub fn remove_entry(ui: &mut egui::Ui, state: &AppState, keys: &[BodyKey]) -> bool {
+/// Menüeintrag „Material entfernen“ für die Körper `keys` (gesperrt ohne Zuweisung und in alten
+/// Versionen); `true` beim Klick.
+pub fn remove_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    keys: &[BodyKey],
+    read_only: bool,
+) -> bool {
     ui.add_enabled(
-        any_assigned(state, keys),
+        !read_only && any_assigned(state, keys),
         egui::Button::new(tr!("menu-remove-material")),
     )
     .clicked()
@@ -851,6 +858,7 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let mut appearance = false;
     let mut appearance_removal = None;
     let keys = keys_of(state, &state.body_selection());
+    let read_only = state.read_only_view;
     let response = theme::field_area(egui::Id::unique("planora-body-pick-menu"), pos2(at.0, at.1))
         .order(egui::Order::Foreground)
         .constrain(true)
@@ -858,17 +866,20 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 theme::menu_style(ui.style_mut());
                 chosen = material_entry(ui, &km).clicked();
-                remove = remove_entry(ui, state, &keys);
+                remove = remove_entry(ui, state, &keys, read_only);
                 // Erscheinungsbild (Task 5): Fenster, Entfernen am Körper, an der Fläche.
                 appearance = crate::appearance_dialog::appearance_entry(ui, &km).clicked();
-                if crate::appearance_dialog::remove_entry(ui, state, &keys) {
+                if crate::appearance_dialog::remove_entry(ui, state, &keys, read_only) {
                     appearance_removal = Some(crate::appearance_dialog::AppearanceRemoval::Bodies(
                         keys.clone(),
                     ));
                 }
-                if let Some(r) =
-                    crate::appearance_dialog::face_remove_entry(ui, state, state.body_pick_face)
-                {
+                if let Some(r) = crate::appearance_dialog::face_remove_entry(
+                    ui,
+                    state,
+                    state.body_pick_face,
+                    read_only,
+                ) {
                     appearance_removal = Some(r);
                 }
                 properties = crate::properties_dialog::properties_entry(ui, &km).clicked();

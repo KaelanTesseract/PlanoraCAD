@@ -151,7 +151,7 @@ Material“:
   `planora-feature/src/refs.rs`). Findet sich eine Flächenmarke nach einer Änderung nicht mehr,
   bleibt der Eintrag stehen und wirkt nicht (wie bei Skizzen auf Flächen).
 - Material-Kopien im Dokument (10b) bekommen Farbe und Glanz.
-- **Format 26** nur bei Bedarf: wenn Erscheinungsbild-Daten vorliegen oder eine Material-Kopie
+- **Format 27** (26 ist von Plug-ins belegt, Entscheidung R4) nur bei Bedarf: wenn Erscheinungsbild-Daten vorliegen oder eine Material-Kopie
   vom Bibliothekswert abweichende Farbe/Glanz hat; sonst bleibt die Datei im bisherigen Format.
   Reine Material-Zuweisungen bleiben Format 25.
 - Rückgängig-Namen: „Erscheinungsbild zuweisen“, „Erscheinungsbild der Fläche zuweisen“,
@@ -162,7 +162,7 @@ Material“:
 
 Automatische Tests: Materialfarbe erscheint im Szenenpuffer; graublau ohne Material; Vorrang
 Fläche > Körper > Material; Glanzstufe kommt im Puffer an; Ziehen auf Körper, Vorauswahl,
-Fläche; Ersetzen in „In diesem Entwurf“; Entfernen; Rückgängig-Namen; Format 26 Hin/Rück, alte
+Fläche; Ersetzen in „In diesem Entwurf“; Entfernen; Rückgängig-Namen; Format 27 Hin/Rück, alte
 Dateien bytegleich, 25 ohne neue Daten bleibt 25; Flächenmarke nach Änderung (bleibt/wirkt nicht);
 kein Material: Eigenschaften „–“, geometrischer Mittelpunkt, Schwerpunkt gemischt → Warnung,
 Stückliste „–“; Einstellung „Kein Material“ ab Werk; jede Bibliotheksfarbe gültig und de/en-Text.
@@ -173,7 +173,7 @@ Flächen-Überschreibung, Auswahl auf farbigen Körpern deutlich. Lokal Windows 
 
 1. Glanz in drei Stufen statt Regler.
 2. Farben und Glanz der 52 Materialien und die ~30 Bibliotheks-Erscheinungsbilder sind Claudes Wahl.
-3. Format 26 nur bei Bedarf.
+3. Format 27 (26 ist von Plug-ins belegt, Entscheidung R4) nur bei Bedarf.
 4. Flächen-Überschreibung über die stabile Flächenmarke; nicht auffindbare Marken bleiben still
    stehen.
 5. „Material entfernen“, „Standardmaterial entfernen“ und „Erscheinungsbild entfernen“ als
@@ -189,6 +189,6 @@ Flächen-Überschreibung, Auswahl auf farbigen Körpern deutlich. Lokal Windows 
 1. Bibliothek: Farben/Glanz für Materialien, Erscheinungsbild-Bibliothek, Typen.
 2. „Kein Material“: `Option<Material>`, Einstellung, Eigenschaften/Schwerpunkt/Stückliste, Datei.
 3. Zeichnen: Materialfarbe, Glanz-Shader, Vorrang.
-4. Dokument und Format 26: Überschreibungen Körper/Fläche, Rückgängig.
+4. Dokument und Format 27: Überschreibungen Körper/Fläche, Rückgängig.
 5. Fenster „Erscheinungsbild“: Ziehen, Anwenden auf, Ersetzen, eigene Farbe, Entfernen, Taste A.
 6. Doku, Gesamtprüfung.

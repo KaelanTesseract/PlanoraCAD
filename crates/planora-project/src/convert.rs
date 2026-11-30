@@ -77,8 +77,8 @@ const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 /// Bibliothekswert abweicht ([`needs_appearances`], Erscheinungsbild §9), 26
 /// mit einem Plug-in-Körper (auch unterdrückt: seine Anleitung muss in der Datei stehen;
 /// [`needs_format_26`], Plug-ins Etappe 6), 25
-/// mit Material- oder Analysedaten (Zuweisung, Standardmaterial außer Stahl, anderes Material als
-/// Stahl im Entwurf, Schwerpunkt-Analyse; Material 10b), 24 mit einem Plug-in-Abschnitt (Plug-ins Etappe 2), 23 mit einer vom Grundzustand abweichenden
+/// mit Material- oder Analysedaten (Zuweisung, jedes gesetzte Standardmaterial auch Stahl, jede
+/// Kopie, Zuweisung oder Analyse; Material 10b, `needs_materials`), 24 mit einem Plug-in-Abschnitt (Plug-ins Etappe 2), 23 mit einer vom Grundzustand abweichenden
 /// Skizzenanzeige, 22
 /// mit einer Skizzengruppe (oder einer vergebenen Gruppenkennung), einer Höhenformel an einem
 /// Text, einem Drehprofil oder einer Isokurve ([`needs_format_22`]; ein `{Name}`-Verweis im Text

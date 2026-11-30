@@ -1189,3 +1189,60 @@ fn failed_write_of_custom_materials_is_reported() {
     assert!(!d.save_failed());
     assert!(!a.settle(2).has(&text));
 }
+
+#[test]
+fn esc_in_color_picker_keeps_copy_window() {
+    let mut a = App::new("planora-material-esc-farbwaehler");
+    a.open_window();
+    a.unfold("material-group-plastics");
+    a.right_click_text(&pla());
+    a.click_text(&tr("material-copy-edit"));
+    let editing = |a: &App| {
+        a.ws()
+            .active_tab()
+            .material_dialog
+            .as_ref()
+            .unwrap()
+            .editing()
+    };
+    assert!(editing(&a), "Fenster „Kopieren und bearbeiten“");
+    a.replace_field(&tr("material-name"), "Meine Kopie");
+    // Farbfeld: das Farbfeld rechts neben dem Hex-Feld (Farbe `#rrggbb`).
+    let hex = a
+        .settle(2)
+        .seen
+        .iter()
+        .find(|s| s.text.starts_with('#') && s.text.len() == 7)
+        .map(|s| s.rect)
+        .expect("Hex-Feld sichtbar");
+    a.click(pos2(hex.left() + 90.0 + 24.0, hex.center().y));
+    a.settle(2);
+    assert!(egui::Popup::is_any_open(&a.ctx), "Farbwähler offen");
+    a.frame(vec![key(Key::Escape, Modifiers::NONE)]);
+    a.settle(2);
+    assert!(editing(&a), "Esc schließt nur den Farbwähler");
+    assert!(a.settle(2).has("Meine Kopie"), "Eingaben erhalten");
+    assert!(!egui::Popup::is_any_open(&a.ctx));
+    a.frame(vec![key(Key::Escape, Modifiers::NONE)]);
+    a.settle(2);
+    assert!(!editing(&a), "zweites Esc schließt das Fenster");
+}
+
+#[test]
+fn read_only_body_menu_disables_remove_material() {
+    let mut a = App::new("planora-material-alt-menue");
+    let k0 = key_of(a.st(), 0);
+    let pla = planora_material::builtin("pla").unwrap().clone();
+    a.state().document.assign_material(&[k0], &pla);
+    a.settle(2);
+    let remove = tr("menu-remove-material");
+    let p0 = a.body_point(0);
+    a.button(p0, PointerButton::Secondary);
+    assert!(a.settle(2).has(&remove), "Menü offen");
+    a.app.ws_mut().active_tab_mut().read_only = true;
+    let at = a.settle(2).at(&remove);
+    a.click(at);
+    // Ein gesperrter Eintrag lässt das Menü stehen (ein angeklickter schließt es).
+    assert!(a.st().body_pick_menu.is_some(), "Eintrag gesperrt");
+    assert!(a.st().document.body_material(k0).is_some());
+}

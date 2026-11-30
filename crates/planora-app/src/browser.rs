@@ -1106,6 +1106,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
 /// Zeichnungen, lässt aber das Auf- und Zuklappen der Ordner und das Wählen und Öffnen von
 /// Zeichnungen zu.
 pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
+    state.read_only_view = read_only;
     ui.ctx().data_mut(|d| {
         d.insert_temp(rows_id(), Vec::<(String, egui::Rect)>::new());
         d.insert_temp(folders_id(), Vec::<(Folder, egui::Rect)>::new());
@@ -1643,7 +1644,7 @@ fn body_row(
         }
         if let Some(j) = r.index {
             let keys = crate::material_dialog::removal_targets(state, j);
-            if crate::material_dialog::remove_entry(ui, state, &keys) {
+            if crate::material_dialog::remove_entry(ui, state, &keys, state.read_only_view) {
                 *action = Some(Action::RemoveMaterial(
                     crate::material_dialog::MaterialRemoval::Bodies(keys),
                 ));
@@ -1657,7 +1658,7 @@ fn body_row(
         }
         if let Some(j) = r.index {
             let keys = crate::material_dialog::removal_targets(state, j);
-            if crate::appearance_dialog::remove_entry(ui, state, &keys) {
+            if crate::appearance_dialog::remove_entry(ui, state, &keys, state.read_only_view) {
                 *action = Some(Action::RemoveAppearance(keys));
                 ui.close();
             }

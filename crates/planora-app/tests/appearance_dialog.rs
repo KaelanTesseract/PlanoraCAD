@@ -944,3 +944,48 @@ fn window_speaks_english() {
     assert_eq!(names.0, "Appearance");
     assert_eq!(names.1, "Remove Face Appearance");
 }
+
+#[test]
+fn esc_in_color_picker_keeps_custom_window() {
+    let mut a = App::new("planora-erscheinung-esc-farbwaehler");
+    a.open_window();
+    a.click_text(&tr("appearance-custom"));
+    assert!(a.custom_open());
+    a.replace_field(&tr("appearance-name"), "Hausfarbe");
+    // Der Farbwähler öffnet sich über dem Farbfeld rechts neben der Hex-Eingabe.
+    let start = planora_material::format_color(planora_material::DEFAULT_COLOR);
+    let hex = a.settle(2).rect_of(&start);
+    a.click(pos2(hex.left() + 90.0 + 24.0, hex.center().y));
+    a.settle(2);
+    assert!(egui::Popup::is_any_open(&a.ctx), "Farbwähler offen");
+    a.frame(vec![key(Key::Escape, Modifiers::NONE)]);
+    a.settle(2);
+    assert!(a.custom_open(), "Esc schließt nur den Farbwähler");
+    assert!(a.settle(2).has("Hausfarbe"), "Eingaben erhalten");
+    // Ohne Farbwähler schließt Esc das kleine Fenster wie bisher.
+    assert!(!egui::Popup::is_any_open(&a.ctx), "Farbwähler zu");
+    a.frame(vec![key(Key::Escape, Modifiers::NONE)]);
+    a.settle(2);
+    assert!(!a.custom_open(), "zweites Esc schließt das Fenster");
+}
+
+#[test]
+fn read_only_body_menus_disable_remove_entries() {
+    let mut a = App::new("planora-erscheinung-alt-menue");
+    let k0 = key_of(a.st(), 0);
+    a.state()
+        .document
+        .assign_appearance(&[k0], &look("paint-green"));
+    a.settle(2);
+    let remove = tr("menu-remove-appearance");
+    // Das Menü ist offen, dann wird die Version zur alten (Menü bleibt stehen).
+    let p0 = a.body_point(0);
+    a.button(p0, PointerButton::Secondary);
+    assert!(a.settle(2).has(&remove), "Menü in der Ansicht offen");
+    a.app.ws_mut().active_tab_mut().read_only = true;
+    let at = a.settle(2).at(&remove);
+    a.click(at);
+    // Ein gesperrter Eintrag lässt das Menü stehen (ein angeklickter schließt es).
+    assert!(a.st().body_pick_menu.is_some(), "Ansicht: Eintrag gesperrt");
+    assert!(a.st().document.body_appearance(k0).is_some());
+}

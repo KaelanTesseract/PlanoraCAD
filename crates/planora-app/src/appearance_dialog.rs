@@ -330,6 +330,8 @@ impl AppearanceDialog {
         let (mut ok, mut cancel, mut open) = (false, false, true);
         let (mut ok_button, mut cancel_button) = (false, false);
         let dark = ctx.global_style().visuals.dark_mode;
+        // Esc schließt zuerst den offenen Farbwähler, nicht dieses Fenster.
+        let popup_open = egui::Popup::is_any_open(ctx);
         Dialog::new(title, DialogSize::Prompt)
             .dock_key("appearance_custom")
             .id(egui::Id::unique("planora_appearance_custom"))
@@ -371,7 +373,7 @@ impl AppearanceDialog {
                     if let Some(e) = &w.error {
                         ui.colored_label(crate::browser::error_color(dark), e);
                     }
-                    if crate::dialog::escape_pressed(ui, true) {
+                    if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         cancel = true;
                     }
                 },
@@ -797,29 +799,39 @@ pub fn any_override(state: &AppState, keys: &[BodyKey]) -> bool {
 }
 
 /// Menüeintrag „Erscheinungsbild entfernen“ für die Körper `keys` (gesperrt ohne
-/// Überschreibung); `true` beim Klick.
-pub fn remove_entry(ui: &mut egui::Ui, state: &AppState, keys: &[BodyKey]) -> bool {
+/// Überschreibung und in alten Versionen); `true` beim Klick.
+pub fn remove_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    keys: &[BodyKey],
+    read_only: bool,
+) -> bool {
     ui.add_enabled(
-        any_override(state, keys),
+        !read_only && any_override(state, keys),
         egui::Button::new(tr!("menu-remove-appearance")),
     )
     .clicked()
 }
 
 /// Menüeintrag „Erscheinungsbild der Fläche entfernen“, nur bei einer überschriebenen Fläche
-/// (`face`: Körper und Fläche unter dem Rechtsklick); der Wunsch beim Klick.
+/// (`face`: Körper und Fläche unter dem Rechtsklick); der Wunsch beim Klick. In alten Versionen
+/// gesperrt.
 pub fn face_remove_entry(
     ui: &mut egui::Ui,
     state: &AppState,
     face: Option<(usize, Id<Face>)>,
+    read_only: bool,
 ) -> Option<AppearanceRemoval> {
     let (b, f) = face?;
     let key = *keys_of(state, &[b]).first()?;
     state.document.face_appearance(key, f)?;
     let r = face_ref_of(state, b, f)?;
-    ui.button(tr!("menu-remove-face-appearance"))
-        .clicked()
-        .then_some(AppearanceRemoval::Face(key, r))
+    ui.add_enabled(
+        !read_only,
+        egui::Button::new(tr!("menu-remove-face-appearance")),
+    )
+    .clicked()
+    .then_some(AppearanceRemoval::Face(key, r))
 }
 
 // ---- Arbeitsbereich ---------------------------------------------------------------------------

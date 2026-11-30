@@ -4,7 +4,7 @@
 
 **Goal:** Körper in Materialfarbe mit einfachem Glanz zeigen, Erscheinungsbild je Körper/Fläche überschreiben (Fenster, Taste A), und „ohne Zuweisung kein Material“ statt still Stahl.
 
-**Architecture:** `planora-material` bekommt Farbe/Glanz je Material und eine Erscheinungsbild-Bibliothek. `planora-feature` macht `body_material` zu `Option<Material>` und hält Erscheinungsbild-Überschreibungen im Snapshot; `planora-project` speichert sie ab Format 26 nur bei Bedarf. `planora-render` bekommt Glanz je Ecke und ein Blinn-Phong-Glanzlicht; die App reicht Farbe/Glanz je Fläche über `build_scene_styled` durch und zeigt das Fenster.
+**Architecture:** `planora-material` bekommt Farbe/Glanz je Material und eine Erscheinungsbild-Bibliothek. `planora-feature` macht `body_material` zu `Option<Material>` und hält Erscheinungsbild-Überschreibungen im Snapshot; `planora-project` speichert sie ab Format 27 nur bei Bedarf. `planora-render` bekommt Glanz je Ecke und ein Blinn-Phong-Glanzlicht; die App reicht Farbe/Glanz je Fläche über `build_scene_styled` durch und zeigt das Fenster.
 
 **Tech Stack:** Rust, egui/eframe 0.37, wgpu; keine neuen Abhängigkeiten.
 
@@ -17,7 +17,7 @@
 - Glanzstufen genau `Matt | Seidig | Glänzend`; Vorrang Fläche > Körper > Material > Graublau.
 - Texte nur über `tr!`/`msg!` (de/en). Neue Fenster mit `dock_key("appearance")` (und ggf. `"appearance_custom"`) in `DIALOG_KEYS`. Fußzeilen-Knöpfe immer in `ui.horizontal(|ui| ui.with_layout(right_to_left…))` (Handtest 10b: sonst riesige Fenster).
 - `BODY_COLORS` (Browser/Zeitleiste) unverändert; Materialfarben als `[f32; 4]`/Theme-Werte, kein `Color32::from_rgb(`-Literal in `planora-app/src` (Test `no_hard_coded_colors`).
-- Format 26 nur bei Erscheinungsbild-Daten oder abweichender Farbe/Glanz einer Material-Kopie; Dateien ≤ 25 ohne solche Daten bytegleich; „kein Eintrag“ = kein Material.
+- Format 27 (26 ist von Plug-ins belegt, Entscheidung R4) nur bei Erscheinungsbild-Daten oder abweichender Farbe/Glanz einer Material-Kopie; Dateien ≤ 25 ohne solche Daten bytegleich; „kein Eintrag“ = kein Material.
 - Keine Autodesk-Namen/-Werte. Kommentare deutsch. Tests 1920×1080 nach Muster `tests/material_dialog.rs`.
 - Prüfen vor dem Merge: lokal Windows und WSL voll, kein CI; WSL danach aufräumen (`pgrep -af 'cargo|rustc|wsl-s6'`, `/root/target-s6`, `/root/PlanoraCAD/target` löschen, `df -h /`). Volle Läufe mit `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`; unter Windows `cargo fmt -p <crate>` statt `--all`.
 - Commits mit `info@dennis-guse.de`, Abschluss `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -85,12 +85,12 @@
 - [ ] **Step 2–4:** Fehlschlag, umsetzen, `cargo test -p planora-render -p planora-app --test appearance_render` grün; bestehende Render-/Viewport-Tests grün.
 - [ ] **Step 5: Commit** – `Erscheinungsbild T3: Materialfarbe und Glanz`.
 
-### Task 4: Dokument und Format 26
+### Task 4: Dokument und Format 27
 
 **Files:**
-- Create: `crates/planora-feature/src/appearances.rs`, `crates/planora-project/tests/format_26.rs`
-- Modify: `snapshot.rs` (Feld `appearances: DocAppearances`, zählt nicht zum Modell wie `materials`), `materials.rs` (Material-Kopie: `set_design_material_look(id, color, gloss)`), `crates/planora-project/src/format.rs` (DTO `erscheinungsbilder`, nachsichtig, Listen begrenzt), `convert.rs` (`FORMAT_VERSION = 26`, Regel `needs_appearances` zuoberst), `undo_labels.rs`, ftl
-- Test: `crates/planora-feature/tests/appearances.rs`, `format_26.rs`
+- Create: `crates/planora-feature/src/appearances.rs`, `crates/planora-project/tests/format_27.rs`
+- Modify: `snapshot.rs` (Feld `appearances: DocAppearances`, zählt nicht zum Modell wie `materials`), `materials.rs` (Material-Kopie: `set_design_material_look(id, color, gloss)`), `crates/planora-project/src/format.rs` (DTO `erscheinungsbilder`, nachsichtig, Listen begrenzt), `convert.rs` (`FORMAT_VERSION = 27`, Regel `needs_appearances` zuoberst), `undo_labels.rs`, ftl
+- Test: `crates/planora-feature/tests/appearances.rs`, `format_27.rs`
 
 **Interfaces:**
 - Produces:
@@ -112,9 +112,9 @@
   }
   ```
   Setter erhöhen `drawing_edits` (ein Schritt, keine Neuberechnung, wie 10b). Undo-Namen genau aus Spec §9. Eigene Kennungen `user-app-<n>`; Zähler mit `checked_add`.
-- [ ] **Step 1: Tests** – `body_override_one_step`, `face_override_keeps_with_body_override`, `remove_appearance_clears_body_and_faces`, `replace_changes_all_users`, `replace_material_entry_changes_copy_not_density`, `custom_appearance_lifecycle`, `unresolvable_face_override_falls_back`; `format_26.rs`: `roundtrip`, `old_files_bytewise`, `material_only_stays_25`, `changed_material_look_requires_26`, `bad_data_is_corrupt_not_a_panic`, `unknown_fields_tolerated`.
+- [ ] **Step 1: Tests** – `body_override_one_step`, `face_override_keeps_with_body_override`, `remove_appearance_clears_body_and_faces`, `replace_changes_all_users`, `replace_material_entry_changes_copy_not_density`, `custom_appearance_lifecycle`, `unresolvable_face_override_falls_back`; `format_27.rs`: `roundtrip`, `old_files_bytewise`, `material_only_stays_25`, `changed_material_look_requires_27`, `bad_data_is_corrupt_not_a_panic`, `unknown_fields_tolerated`.
 - [ ] **Step 2–4:** Fehlschlag, umsetzen, `cargo test -p planora-feature -p planora-project` grün (Tests mit „zu neu“-Version auf 27 anheben).
-- [ ] **Step 5: Commit** – `Erscheinungsbild T4: Dokument und Format 26`.
+- [ ] **Step 5: Commit** – `Erscheinungsbild T4: Dokument und Format 27`.
 
 ### Task 5: Fenster „Erscheinungsbild“
 

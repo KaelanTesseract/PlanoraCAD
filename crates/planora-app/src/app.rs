@@ -3509,6 +3509,10 @@ impl eframe::App for PlanoraApp {
         // Welche Plug-in-Flächen in eigenen Fenstern stehen (gemerkt in `config.json`, nur mit
         // laufendem Plug-in): vor den Feldern (Umschalter) und dem Arbeitsbereich.
         crate::canvas::window::sync(&ctx, &mut self.ws);
+        {
+            let tab = self.ws.active_tab_mut();
+            tab.state.read_only_view = tab.read_only;
+        }
 
         // Zuerst die schwebenden Felder (Menü und Tabs, Baum, Eigenschaften | Versionen, Befehle,
         // Status, Hinweis); sie liefern die freie Fläche zwischen sich. Der Modus folgt aus dem

@@ -3854,7 +3854,7 @@ Die Liste fasst Abweichungen von Fusion und offene Punkte zusammen. Die Entschei
 - **Vorrang (R5):** Fläche > Körper > Plug-in-Farbe > Material > Graublau. Ein Nutzerwert übermalt also eine Plug-in-Farbe.
 - **Fenster „Erscheinungsbild“ (T5):** Taste A (Bereich „überall“, R3: in alten Versionen nur ansehen; in der Zeichnung ohne Wirkung). Der Dokumentknoten im Browser ist kein Ziel; Erscheinungsbild an Komponenten erst mit TP 17; im Modus „Flächen“ sind Browserzeilen kein Ziel. Ersetzen in „In diesem Entwurf“ geht auch mit einem Eintrag der Bibliothek als Quelle. „Eigene Farbe …“ legt nur den Eintrag an, zugewiesen wird per Ziehen (R6). Material-Einträge („aus Material“) haben dort kein Entfernen/Bearbeiten (gehört zu „Physisches Material“).
 - **Farbe/Glanz eigener Materialien (T5, R1):** Das Fenster „Kopieren und bearbeiten“ und „Bearbeiten …“ eines eigenen Materials der Bibliothek haben Farbe (`#rrggbb` und Farbwähler) und Glanz. „Bearbeiten …“ der Kopie im Entwurf ändert nur Name und Dichte; ihr Aussehen ändert sich über Ersetzen im Fenster „Erscheinungsbild“. Ohne Farbe in der Datei gilt die Farbe des Bibliotheksmaterials gleicher Kennung, sonst Grau `#9aa3ad` und Seidig.
-- **Keine Körper-/Flächen-Überschreibung an Netzkörpern (Spec §8):** Netzkörper bekommen nur die Körperfarbe, keine Flächenfarbe.
+- **Keine Flächen-Überschreibung an Netzkörpern (Spec §8):** Netzkörper bekommen nur die Körperfarbe (die Körper-Überschreibung geht), keine Flächenfarbe.
 - **Keine Farben in Zeichnungen, STEP, 3MF, OBJ (Spec §3):** Erscheinungsbilder gehen beim Austausch nicht mit.
 
 ### Entscheidungen (Spec §11, Claudes Wahl, von Dennis prüfbar)
@@ -3871,21 +3871,20 @@ Die Liste fasst Abweichungen von Fusion und offene Punkte zusammen. Die Entschei
 
 ### Offene Punkte
 
-- **Format 27 statt 26:** Spec §9, §11.3 und der Plan nennen noch 26. Gültig ist 27 (26 ist durch Plug-ins belegt, Ruling R4).
 - **Volle Optik mit Rendern (TP 29):** Spiegelungen, Umgebung, Rauheit, Bildtexturen und Glas mit Durchsicht kommen erst dort.
 - **Miniaturen:** bleiben graublau; ob sie später die Farbe zeigen, ist offen.
 - **Glanzkonstanten nicht optisch geprüft:** Die Werte für Seidig und Glänzend (Highlight-Stärke, Breite, Exponent) sind nur gesetzt, nicht am Bildschirm abgenommen. Die Shader-Konstanten sind ungetestet (T3).
 - **Handtest steht aus:** Fenster, Ziehen und Farbwähler sind nur automatisch geprüft. Der Handtest braucht ein Go von Dennis.
-- **Ziehen aus „In diesem Entwurf“ auf Körper** ist nach T2 nicht mehr UI-getestet; gemischter Drop und Taste A im Textfeld fehlen als Tests (T5).
-- **Esc im Farbwähler-Popup** bricht „Eigene Farbe …“ ab; die popup_open-Prüfung fehlt, auch im Materialfenster (T5).
-- **Alte Versionen:** „Material entfernen“ am Körper ist dort nicht ausgegraut, „Erscheinungsbild entfernen“ ist anklickbar ohne Wirkung (T2, T5).
+- **`view_drop` löscht `state.message`** beim Ziehen über Netzkörper (T5).
+- **Farbe/Glanz an Material-Kopien** in Dateien unter Format 27 werden still überhört (T4).
+- **`u8::from_str_radix` nimmt ein Vorzeichen an:** `#+12345` o. Ä. gilt als Farbe (T1).
 - **Undo-Name:** Bei reiner Farbänderung einer eigenen Farbe heißt der Schritt „Erscheinungsbild ersetzen“; Ersetzen ohne Kopie heißt „zuweisen“ (T4).
 - **Kennung eigener Farben** wird nach dem Entfernen wiederverwendet (T4).
-- **Alte Konfiguration:** Eine alte 10b-`config.json` mit `"default": "steel"` behält Stahl (T2).
+- **Alte Konfiguration:** Eine alte 10b-`config.json` mit `"default": "steel"` bleibt Stahl (T2; betrifft nur Entwickler-Konfigurationen).
 - **Wirkungslose Zeile:** `remove("standard")` in format_25 tut nichts (T2).
-- **Schwerpunkt „alle ohne“** hängt an `missing.len() == present.len()`; `assign_to_body` nutzt `keys_of` nicht (T2).
+- **Schwerpunkt „alle ohne“** hängt an `missing.len() == present.len()` (T2).
 - **Seitenfeld Material „–“** nur indirekt getestet (T2).
-- **Tests fehlen:** Format-25-Import mit Bibliotheksfarbe bzw. Grau/Seidig (R1); Helligkeitsgrenze (Luma 25..245) nicht getestet (T1); Rückgängig führt zu Graublau nicht getestet (T3); Netzkörper-Schlüssel für Material ungetestet (T3).
+- **Tests fehlen:** Format-25-Import mit Bibliotheksfarbe bzw. Grau/Seidig (R1); Helligkeitsgrenze (Luma 25..245) (T1); Ziehen aus „In diesem Entwurf“ auf Körper (T2); Rückgängig führt zu Graublau (T3); Netzkörper-Schlüssel für Material (T3); Taste A im Textfeld und gemischter Drop (T5).
 - **Schwache Tests und Namen:** `window_speaks_english` prüft wenig (T5); Name `released_payload` (T5); Netzkörper-Hinweis überschreibt die Meldung (T5); Menüsymbol ist das Material-Symbol (T5).
 - **Code-Stil:** `"mat:{id}"` steht als Literal statt Konstante; `new_entries` zählt Doppelte; überlange Kommentarzeilen in `materials.rs` (Zeile 195) und `undo_labels/materials.rs` (T2, T4).
 - **Flaky Tests unter Volllast** (`plugins::finished_net_result_requests_repaint`, `plugins::net_without_right_asks_first`, `addins_window::install_button_starts_link_install`, `plugins::late_net_result_dropped`) sind nicht aus diesem Zweig; einzeln nachprüfen.
