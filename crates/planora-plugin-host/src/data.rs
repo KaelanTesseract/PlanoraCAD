@@ -24,8 +24,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Feste Kennung: Schreiben über die Grenze `data-mb`.
-pub const DATA_FULL: &str = "data-full";
+// Die feste Kennung steht in `codes`; hier bleibt der alte Pfad.
+pub use crate::codes::DATA_FULL;
 /// Name des Bereichs für dauerhafte Daten.
 const DATA_DIR: &str = "data";
 /// Name des Bereichs für den Zwischenspeicher.
@@ -91,6 +91,13 @@ fn plugin_dir(root: &Path, plugin: &str) -> PathBuf {
 }
 
 impl Datenordner {
+    /// Der Ordner dieses Plug-ins: `…/plugin-data/<schlüssel>` (bei einem Entwicklungs-Plug-in
+    /// `…/plugin-data/dev/<id>`). Die Verwaltung leitet daraus den Schlüssel für Belegung,
+    /// Löschen und Zwischenspeicher ab.
+    pub fn root(&self) -> &Path {
+        &self.wurzel
+    }
+
     /// Der Datenordner von `plugin` unter [`crate::places::plugin_data_root`]; legt `data/` und
     /// `cache/` bei Bedarf an.
     pub fn new(plugin: &str, data_mb: u32) -> Self {

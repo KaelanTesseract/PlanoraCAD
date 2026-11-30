@@ -28,6 +28,7 @@
 //! Plug-in nicht mehr erwartet). Sobald es läuft, stellt [`sync`] um.
 
 use crate::workspace::{Prompt, Workspace};
+use planora_feature::plugin_codes as codes;
 use planora_feature::{
     FeatureId, MAX_BODY_OPS, MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, NewRecipe, PluginBodyOp,
     PluginSection, SectionData, Snapshot, StepShape, check_step_total, recipe_shape,
@@ -358,7 +359,7 @@ impl Bridge {
 fn body_room<'a>(b: &'a mut Bridge, plugin: &str) -> Result<&'a mut Open, String> {
     let open = b.open_mut(plugin)?;
     if open.bodies.len() >= MAX_BODY_OPS {
-        return Err("too-many-bodies".to_string());
+        return Err(codes::TOO_MANY_BODIES.to_string());
     }
     Ok(open)
 }
@@ -378,7 +379,7 @@ fn check_target(
     for op in ops {
         match op {
             PluginBodyOp::Remove { id } if id.0 == body => {
-                return Err("unknown-body".to_string());
+                return Err(codes::UNKNOWN_BODY.to_string());
             }
             PluginBodyOp::Insert { id, .. } if id.0 == body => inserted = true,
             _ => {}
@@ -388,10 +389,10 @@ fn check_target(
         return Ok(());
     }
     let Some(t) = targets.iter().find(|t| t.id == body) else {
-        return Err("unknown-body".to_string());
+        return Err(codes::UNKNOWN_BODY.to_string());
     };
     if t.owner != plugin {
-        return Err("not-owner".to_string());
+        return Err(codes::NOT_OWNER.to_string());
     }
     match &t.in_use {
         Some(e) if remove => Err(e.clone()),
@@ -619,7 +620,7 @@ impl HostServices for DocServices {
         if open.inserts() > 0 && active.next_id != open.first_id {
             // Seit `begin` kam ein Feature dazu: Die reservierten Kennungen stimmen nicht mehr,
             // nichts wird angelegt.
-            return Err("document-changed".to_string());
+            return Err(codes::DOCUMENT_CHANGED.to_string());
         }
         if open.change.is_none() && open.bodies.is_empty() {
             return Ok(());

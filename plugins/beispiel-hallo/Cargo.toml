@@ -6,7 +6,10 @@ license = "GPL-3.0-only"
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-wit-bindgen.workspace = true
+planora-plugin.workspace = true
+
+[dev-dependencies]
+planora-plugin = { workspace = true, features = ["test-host"] }

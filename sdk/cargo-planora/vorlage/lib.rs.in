@@ -1,0 +1,65 @@
+//! A PlanoraCAD plug-in with one command that opens a dialog and greets.
+//!
+//! Build it with `cargo planora build`, try the code with `cargo test`.
+
+use planora_plugin::types::{
+    Command, CommandContext, Dialog, DialogEvent, Field, FieldKind, FieldValue, HostInfo, Level,
+    Registration,
+};
+use planora_plugin::{Plugin, Result, export, tr, ui};
+
+/// The plug-in. The host creates it once (`Default`) and then calls `init`.
+#[derive(Default)]
+pub struct MyPlugin;
+
+impl Plugin for MyPlugin {
+    /// Tell PlanoraCAD which commands the plug-in offers.
+    fn init(&mut self, _info: HostInfo) -> Result<Registration> {
+        Ok(Registration {
+            commands: vec![Command {
+                id: "gruss".into(),
+                // Key in `languages/*.ftl`; the host shows the translated text in the menu.
+                label_key: "befehl-gruss".into(),
+                icon: None,
+                shortcut: None,
+                workspace: None,
+                places: Vec::new(),
+            }],
+            workspaces: Vec::new(),
+            settings: None,
+        })
+    }
+
+    /// The user started a command.
+    fn run_command_in(&mut self, id: String, _ctx: CommandContext) -> Result<()> {
+        match id.as_str() {
+            "gruss" => ui::open_dialog(&Dialog {
+                id: "gruss".into(),
+                title_key: "dialog-titel".into(),
+                fields: vec![Field {
+                    id: "name".into(),
+                    label_key: "feld-name".into(),
+                    kind: FieldKind::Text(String::new()),
+                }],
+            }),
+            _ => Err(format!("unknown-command: {id}")),
+        }
+    }
+
+    /// Something happened in a dialog of the plug-in.
+    fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<()> {
+        if let (DialogEvent::Ok(values), "gruss") = (event, id.as_str()) {
+            let name = values
+                .into_iter()
+                .find_map(|(field, value)| match (field.as_str(), value) {
+                    ("name", FieldValue::Text(text)) => Some(text),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            ui::message(Level::Info, &tr!("gruss", name = name));
+        }
+        Ok(())
+    }
+}
+
+export!(MyPlugin);

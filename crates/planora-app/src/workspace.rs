@@ -1081,10 +1081,13 @@ pub enum Prompt {
     /// Sprache lässt sich bei offenem Hinweis nicht wechseln (die Fehlertexte aus
     /// `planora-project` folgen in Task 13).
     Notice(String),
-    /// „Plug-in X entfernen?“ aus den Einstellungen (Kennung und Anzeigename).
+    /// „Plug-in X entfernen?“ aus den Einstellungen (Kennung und Anzeigename). Mit `dev_twin`
+    /// ist unter der Kennung auch ein Entwicklungsordner geladen: Die Rückfrage sagt dann, dass
+    /// nur das installierte (samt Datenordner) geht und die Entwicklungskopie bleibt.
     RemovePlugin {
         id: String,
         name: String,
+        dev_twin: bool,
     },
     /// „Daten entfernen …“ am Knoten eines fehlenden Plug-ins: Tab, Kennung und Größe in Bytes.
     RemovePluginData {
@@ -2063,6 +2066,8 @@ impl Workspace {
         let plugins = self
             .plugins_pending
             .then(|| (self.config.plugins.clone(), self.config.last_plugin_check));
+        // Entwicklermodus, „Bei Änderung neu laden“ und Dev-Ordner gehören zu den Plug-ins.
+        let plugin_dev = self.plugins_pending.then(|| self.config.plugin_dev.clone());
         let catalog_hint = self.catalog_hint_pending;
         let mut full = None;
         let written = Config::update_at(&self.config_path, |c| {
@@ -2093,6 +2098,9 @@ impl Workspace {
             if let Some((p, checked)) = plugins {
                 c.plugins = p;
                 c.last_plugin_check = checked;
+            }
+            if let Some(d) = plugin_dev {
+                c.plugin_dev = d;
             }
             if catalog_hint {
                 c.catalog_hint_shown = true;

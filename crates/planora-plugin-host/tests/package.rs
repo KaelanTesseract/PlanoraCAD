@@ -3,6 +3,8 @@
 use planora_exchange::{ZipWriter, crc32};
 use planora_plugin_host::manifest::{Manifest, Right};
 use planora_plugin_host::package::{Package, PackageError, Signature};
+use planora_plugin_host::texts;
+use planora_plugin_package::{Coded, ManifestError, ZipReadError};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -91,7 +93,7 @@ fn manifest_rejects() {
         let err = Manifest::parse(&text).err().unwrap_or_else(|| {
             panic!("sollte abgelehnt werden ({hint}): {text}");
         });
-        let msg = err.to_string();
+        let msg = texts::coded(&err);
         assert!(!msg.is_empty());
         assert!(msg.contains(hint), "Meldung nennt {hint}: {msg}");
     }
@@ -347,4 +349,80 @@ fn memory_mb_up_to_4096() {
     let m = Manifest::parse(&format!("{MANIFEST}memory-mb = 4096\n")).unwrap();
     assert_eq!(m.memory_mb, 4096);
     assert!(Manifest::parse(&format!("{MANIFEST}memory-mb = 4097\n")).is_err());
+}
+
+/// Alle Fehler der Paket-Crate (jede Kennung mindestens einmal, `PackageError::Manifest` und
+/// `Zip` mit allen inneren Fehlern).
+fn alle_fehler() -> Vec<Box<dyn Coded>> {
+    let manifest = [
+        ManifestError::Toml("x".into()),
+        ManifestError::BadId("x".into()),
+        ManifestError::BadVersion("x".into()),
+        ManifestError::UnknownRight("x".into()),
+        ManifestError::NetWithoutHosts,
+        ManifestError::HostsWithoutNet,
+        ManifestError::BadHost("x".into()),
+        ManifestError::BadMemory(7),
+        ManifestError::BadData(7),
+        ManifestError::Empty("name"),
+    ];
+    let zip = [
+        ZipReadError::BadZip,
+        ZipReadError::Zip64,
+        ZipReadError::TooManyEntries { max: 5 },
+        ZipReadError::TooLarge { max_mib: 5 },
+        ZipReadError::UnsafePath("x".into()),
+        ZipReadError::Encrypted("x".into()),
+        ZipReadError::Method {
+            name: "x".into(),
+            method: 12,
+        },
+    ];
+    let mut alle: Vec<Box<dyn Coded>> = vec![
+        Box::new(PackageError::TooLarge),
+        Box::new(PackageError::Missing("plugin.wasm".into())),
+        Box::new(PackageError::NotUtf8("plugin.toml".into())),
+        Box::new(PackageError::LicensesBad("x".into())),
+        Box::new(PackageError::LicensesTooLarge),
+    ];
+    for e in manifest {
+        alle.push(Box::new(e.clone()));
+        alle.push(Box::new(PackageError::Manifest(e)));
+    }
+    for e in zip {
+        alle.push(Box::new(e.clone()));
+        alle.push(Box::new(PackageError::Zip(e)));
+    }
+    alle
+}
+
+#[test]
+fn jede_paketkennung_hat_text_in_de_und_en() {
+    let languages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../planora-i18n/languages");
+    for (file, lang) in [
+        ("de.ftl", planora_i18n::german()),
+        ("en.ftl", planora_i18n::english()),
+    ] {
+        let source = fs::read_to_string(languages.join(file)).unwrap();
+        for e in alle_fehler() {
+            let code = e.code();
+            let key = if code.starts_with("zip-read-") {
+                code.to_string()
+            } else {
+                format!("plugin-{code}")
+            };
+            assert!(
+                source.lines().any(|l| l.starts_with(&format!("{key} = "))),
+                "{file}: Schlüssel {key} fehlt"
+            );
+            let text = planora_i18n::with_lang(&lang, || texts::coded(e.as_ref()));
+            assert!(!text.is_empty() && text != key, "{file}: {key} -> {text}");
+            for (name, value) in e.args() {
+                assert!(
+                    text.contains(&value),
+                    "{file}: {key} nennt {name}={value} nicht: {text}"
+                );
+            }
+        }
+    }
 }

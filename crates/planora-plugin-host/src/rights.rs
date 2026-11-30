@@ -32,6 +32,10 @@ pub enum Source {
     File,
     /// Über einen Repo-Link installiert (der Link aus `herkunft.json`, klein geschrieben).
     Link(String),
+    /// Ein Entwicklungs-Plug-in (Entwicklermodus): eigene Rechte-Entscheidungen (`dev/<id>`), die
+    /// nie auf ein installiertes übergehen und keine von dort erben. Von Dev zu Dev (Neu laden,
+    /// neue Version im selben Ordner) gehen sie wie bei jeder gleichen Herkunft über.
+    Dev,
 }
 
 impl Source {
@@ -40,12 +44,13 @@ impl Source {
         Source::Link(link.to_ascii_lowercase())
     }
 
-    /// Die Form in der Konfiguration: `"bundled"`, `"file"` oder der Link.
+    /// Die Form in der Konfiguration: `"bundled"`, `"file"`, `"dev"` oder der Link.
     pub fn to_config(&self) -> String {
         match self {
             Source::Bundled => "bundled".to_string(),
             Source::File => "file".to_string(),
             Source::Link(l) => l.clone(),
+            Source::Dev => "dev".to_string(),
         }
     }
 
@@ -54,6 +59,7 @@ impl Source {
         match text {
             "bundled" => Source::Bundled,
             "file" => Source::File,
+            "dev" => Source::Dev,
             link => Source::link(link),
         }
     }

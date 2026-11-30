@@ -666,8 +666,8 @@ fn addins_shows_incompatible_message() {
     let places = orte("api-alt", &[], &["test-faelle"]);
     let toml = places.user.join(FAELLE).join("plugin.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
-    assert!(text.contains("api = \"0.6\""), "{text}");
-    std::fs::write(&toml, text.replace("api = \"0.6\"", "api = \"0.4\"")).unwrap();
+    assert!(text.contains("api = \"1.0\""), "{text}");
+    std::fs::write(&toml, text.replace("api = \"1.0\"", "api = \"0.4\"")).unwrap();
     let mut h = harness("api-alt", places, Config::default());
     assert_eq!(
         entry_state(&h, FAELLE),
@@ -675,7 +675,7 @@ fn addins_shows_incompatible_message() {
     );
     bild(&mut h, vec![]);
     let seen = waehlen(&mut h, FAELLE);
-    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.6. \
+    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. \
                    Bitte eine neue Fassung des Plug-ins installieren.";
     assert!(
         seen.iter().any(|s| s.text.contains(message)),
@@ -715,7 +715,8 @@ fn unreadable_folder_is_reported() {
     );
 }
 
-/// Die Einstellungen haben keinen Abschnitt „Plug-ins“ mehr.
+/// Die Einstellungen verwalten keine Plug-ins mehr; ihr Abschnitt „Plug-ins“ hat nur noch den
+/// Schalter „Entwicklermodus“ (Etappe 7, Task 12).
 #[test]
 fn settings_have_no_plugin_section() {
     let mut h = harness(
@@ -740,7 +741,8 @@ fn settings_have_no_plugin_section() {
         out.drop_without_applying_deltas();
     }
     assert!(has(&seen, "Tastenkürzel"), "{}", join(&seen));
-    for text in ["Plug-ins", "Test-Fälle", "Aus Datei…", "Repo-Link"] {
+    assert!(has(&seen, "Entwicklermodus"), "{}", join(&seen));
+    for text in ["Test-Fälle", "Aus Datei…", "Repo-Link", "Aus Ordner laden…"] {
         assert!(!has(&seen, text), "„{text}“: {}", join(&seen));
     }
 }
@@ -1500,7 +1502,7 @@ fn catalog_row_shows_incompatible_after_download() {
 
 /// Ein Paket aus dem Wasm von beispiel-hallo mit der Version `version`.
 fn paket_version(version: &str) -> Vec<u8> {
-    paket_mit_api(version, "0.6")
+    paket_mit_api(version, "1.0")
 }
 
 /// Wie [`paket_version`], mit der Schnittstellenfassung `api` im Manifest.
@@ -1919,6 +1921,18 @@ fn catalog_install_can_be_cancelled() {
     assert!(h.ws.plugins.install.is_none());
     let seen = bild(&mut h, vec![]);
     assert!(!has(&seen, "Abbrechen"), "{}", join(&seen));
+    // Der verworfene Abruf läuft in seinem Faden noch zu Ende (`netz_haelt` lässt ihn jetzt
+    // los). Erst danach die Reihe freigeben: sonst zählt der nächste Netztest seine Frage mit
+    // (so scheiterte `install_button_starts_link_install` direkt nach diesem Test).
+    let url = "https://api.github.com/repos/KaelanTesseract/PlanoraCAD-Plugin-Hallo/releases?per_page=100";
+    let start = Instant::now();
+    while gefragt(url) == 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "Abruf endet nicht"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Abschluss: ein langer Name wird in der Liste gekürzt („…“); die Liste wird nicht breiter, die
@@ -2043,4 +2057,260 @@ fn addins_shows_usage_and_clears_cache() {
     }
     assert!(!ordner.exists());
     assert_eq!(h.ws.plugins.data_usage(FAELLE), None);
+}
+
+// --- Etappe 7, Task 12: Entwicklermodus -------------------------------------------------------
+
+/// `test-faelle` als Entwicklungsordner in Temp (wie `cargo planora build` ihn anlegt).
+fn dev_faelle(name: &str) -> PathBuf {
+    let dir = common::temp_root(&format!("planora-addins-dev-{name}"))
+        .join("target")
+        .join("planora")
+        .join(FAELLE);
+    paket("test-faelle").unpack_to(&dir).unwrap();
+    dir
+}
+
+/// „Aus Ordner laden…“ steht nur im Entwicklermodus in der Werkzeugleiste; der Schalter in den
+/// Einstellungen schaltet ihn um.
+#[test]
+fn knopf_aus_ordner_nur_im_entwicklermodus() {
+    let label = planora_app::addins_window::load_folder_label();
+    let mut h = harness("dev-knopf", orte("dev-knopf", &[], &[]), Config::default());
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, "Aus Datei…"), "{}", join(&seen));
+    assert!(!has(&seen, &label), "aus: kein Knopf: {}", join(&seen));
+    let mut config = h.ws.config.clone();
+    h.ws.plugins.set_dev_mode(true, &mut config);
+    h.ws.config = config;
+    let seen = bild(&mut h, vec![]);
+    assert_eq!(label, "Aus Ordner laden…");
+    assert!(has(&seen, &label), "an: Knopf da: {}", join(&seen));
+    // Der Knopf öffnet die Auswahl eines Ordners.
+    klick(&mut h, &seen, &label);
+    assert!(h.w.is_choosing());
+    let seen = bild(&mut h, vec![]);
+    assert!(
+        has(&seen, "Ordner des Plug-ins oder seiner Kiste wählen"),
+        "{}",
+        join(&seen)
+    );
+}
+
+/// Installiert und Dev mit derselben Kennung: beim Laden und in den Details steht der Hinweis,
+/// dass das Entwicklungs-Plug-in Körper des installierten bearbeiten darf (Spec Festlegung 4);
+/// Liste und Details zeigen „Entwicklung“ und den Pfad, die Details „Neu laden“,
+/// „Bei Änderung neu laden“, „Aus Entwicklermodus entfernen“ und „Installiertes entfernen“
+/// (Final-Review: zwei verschiedene Knöpfe, die Rückfrage nennt die Handlung).
+#[test]
+fn hinweis_bei_gleicher_id() {
+    let hinweis = planora_app::addins_window::dev_same_id_text();
+    assert_eq!(
+        hinweis,
+        "Eigene Daten, Einstellungen und Rechte; Körper im Dokument gehören der Kennung – das Entwicklungs-Plug-in kann Körper des installierten bearbeiten."
+    );
+    let mut config = Config::default();
+    config.plugin_dev.enabled = true;
+    let mut h = harness(
+        "dev-hinweis",
+        orte("dev-hinweis", &[], &["test-faelle"]),
+        config,
+    );
+    let dev = dev_faelle("hinweis");
+    let seen = waehlen(&mut h, FAELLE);
+    assert!(!has(&seen, &hinweis), "nur installiert: kein Hinweis");
+    // Wie nach der Wahl in der Ordnerauswahl.
+    h.w.load_folder(&mut h.ws, dev.clone());
+    assert_eq!(
+        h.ws.plugins.note.as_deref(),
+        Some(hinweis.as_str()),
+        "Meldung beim Laden"
+    );
+    assert_eq!(h.ws.config.plugin_dev.folders, vec![dev.clone()]);
+    let seen = warten(&mut h);
+    assert!(
+        seen.iter().filter(|s| s.text == hinweis).count() >= 2,
+        "oben und in den Details: {}",
+        join(&seen)
+    );
+    for text in [
+        "Entwicklung",
+        "Neu laden",
+        "Bei Änderung neu laden",
+        "Aus Entwicklermodus entfernen",
+        "Installiertes entfernen",
+    ] {
+        assert!(has(&seen, text), "„{text}“: {}", join(&seen));
+    }
+    // Final-Review (Task 12): Die zwei Knöpfe heißen verschieden, kein bloßes „Entfernen“.
+    assert!(!has(&seen, "Entfernen"), "{}", join(&seen));
+    let pfad = format!("Ordner: {}", planora_app::file_chooser::display_path(&dev));
+    assert!(has(&seen, &pfad), "{pfad}: {}", join(&seen));
+    // Die Rückfrage zum installierten sagt, was geschieht und dass die Dev-Kopie bleibt.
+    let seen = klick(&mut h, &seen, "Installiertes entfernen");
+    assert!(
+        matches!(&h.ws.prompt, Some(Prompt::RemovePlugin { id, dev_twin: true, .. }) if id == FAELLE),
+        "erst die Rückfrage"
+    );
+    let frage = "Das installierte Plug-in Test-Fälle entfernen? Sein Datenordner wird gelöscht. Die Entwicklungskopie bleibt im Entwicklermodus geladen.";
+    assert!(has(&seen, frage), "{}", join(&seen));
+    let seen = klick(&mut h, &seen, "Abbrechen");
+    assert!(h.ws.prompt.is_none());
+    // „Aus Entwicklermodus entfernen“ fragt nicht und löscht nichts.
+    klick(&mut h, &seen, "Aus Entwicklermodus entfernen");
+    assert!(h.ws.prompt.is_none());
+    assert!(h.ws.config.plugin_dev.folders.is_empty());
+    assert!(dev.join("plugin.wasm").is_file(), "nichts gelöscht");
+    let seen = warten(&mut h);
+    assert!(!has(&seen, &hinweis), "{}", join(&seen));
+    let seen = waehlen(&mut h, FAELLE);
+    assert!(has(&seen, "Entfernen"), "nur installiert: {}", join(&seen));
+    assert!(!has(&seen, "Installiertes entfernen"), "{}", join(&seen));
+}
+
+/// Fix-Runde 1 (I1, Review Focus 4): Fehlt der Dev-Ordner (etwa nach `cargo clean`) und läuft
+/// das installierte derselben Kennung, bleiben „Entwicklung“, der Pfad, „Neu laden“ und
+/// „Entfernen“ zu sehen; nach dem neuen Bau lädt „Neu laden“ wieder die Dev-Kopie.
+#[test]
+fn neu_laden_bleibt_bei_fehlendem_dev_ordner() {
+    let mut config = Config::default();
+    config.plugin_dev.enabled = true;
+    let mut h = harness("dev-weg", orte("dev-weg", &[], &["test-faelle"]), config);
+    let dev = dev_faelle("weg");
+    h.w.load_folder(&mut h.ws, dev.clone());
+    warten(&mut h);
+    let ist_dev = |h: &H| h.ws.plugins.entry(FAELLE).is_some_and(|e| e.is_dev());
+    assert!(ist_dev(&h));
+    // Wie `cargo clean`: der Bauordner ist weg; „Neu laden“ findet ihn nicht.
+    let weg = dev.with_file_name("weg-gelegt");
+    std::fs::rename(&dev, &weg).unwrap();
+    h.ws.plugins.reload_dev(FAELLE);
+    let seen = warten(&mut h);
+    assert!(!ist_dev(&h), "das installierte läuft");
+    assert_eq!(entry_state(&h, FAELLE), Some(EntryState::Running));
+    let seen = if has(&seen, "Neu laden") {
+        seen
+    } else {
+        waehlen(&mut h, FAELLE)
+    };
+    let pfad = format!("Ordner: {}", planora_app::file_chooser::display_path(&dev));
+    for text in [
+        "Entwicklung",
+        "Neu laden",
+        "Aus Entwicklermodus entfernen",
+        "Installiertes entfernen",
+        pfad.as_str(),
+    ] {
+        assert!(has(&seen, text), "„{text}“: {}", join(&seen));
+    }
+    // Neu gebaut: „Neu laden“ in den Details lädt wieder die Dev-Kopie.
+    std::fs::rename(&weg, &dev).unwrap();
+    klick(&mut h, &seen, "Neu laden");
+    warten(&mut h);
+    assert!(ist_dev(&h), "wieder aus dem Entwicklungsordner");
+    assert_eq!(entry_state(&h, FAELLE), Some(EntryState::Running));
+    assert_eq!(h.ws.config.plugin_dev.folders, vec![dev]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Abschnitt „Lizenzen“ in den Details (Etappe 7, Task 16)
+// ---------------------------------------------------------------------------------------------
+
+/// Schreibt eine `licenses.toml` in den Ordner des installierten Plug-ins `id`.
+fn lizenzliste_schreiben(places: &Places, id: &str, inhalt: &[u8]) {
+    std::fs::write(places.user.join(id).join("licenses.toml"), inhalt).unwrap();
+}
+
+const LIZENZLISTE: &str = r#"
+[[library]]
+name = "serde"
+version = "1.0.200"
+license = "MIT OR Apache-2.0"
+text = "Der MIT-Lizenztext von serde"
+
+[[library]]
+name = "geheim"
+version = "0.3.1"
+license = "Proprietary"
+text = ""
+"#;
+
+fn anzahl(seen: &[Seen], text: &str) -> usize {
+    seen.iter().filter(|s| s.text == text).count()
+}
+
+/// Je Bibliothek eine Zeile „Name Version – SPDX“ unter „Lizenzen“.
+#[test]
+fn lizenzabschnitt_zeigt_bibliotheken() {
+    let places = orte("lizenz-liste", &[], &["beispiel-hallo"]);
+    lizenzliste_schreiben(&places, HALLO, LIZENZLISTE.as_bytes());
+    let mut h = harness("lizenz-liste", places, Config::default());
+    let seen = bild(&mut h, vec![]);
+    assert_eq!(h.w.selected_in(&h.ws.plugins).as_deref(), Some(HALLO));
+    for text in [
+        "Lizenzen",
+        "serde 1.0.200 – MIT OR Apache-2.0",
+        "geheim 0.3.1 – Proprietary",
+    ] {
+        assert!(has(&seen, text), "„{text}“ fehlt: {}", join(&seen));
+    }
+    assert!(!has(&seen, "keine Angaben"), "{}", join(&seen));
+}
+
+/// Ohne Liste und mit kaputter Liste: „keine Angaben“, bei der kaputten mit Grund; das Plug-in
+/// läuft trotzdem.
+#[test]
+fn lizenzabschnitt_ohne_angaben() {
+    // Keine Datei.
+    let places = orte("lizenz-fehlt", &[], &["beispiel-hallo"]);
+    // Das Testpaket bringt eine Liste mit: sie wegnehmen.
+    std::fs::remove_file(places.user.join(HALLO).join("licenses.toml")).unwrap();
+    let mut h = harness("lizenz-fehlt", places, Config::default());
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, "Lizenzen"), "{}", join(&seen));
+    assert!(has(&seen, "keine Angaben"), "{}", join(&seen));
+    assert!(!seen.iter().any(|s| s.text.contains("nicht lesbar")));
+
+    // Kein TOML und kein UTF-8: „keine Angaben“ plus Grund.
+    for (name, bytes) in [
+        ("toml", b"das ist kein toml = = =".to_vec()),
+        ("utf8", vec![0xff, 0xfe, b'a']),
+    ] {
+        let places = orte(&format!("lizenz-kaputt-{name}"), &[], &["beispiel-hallo"]);
+        lizenzliste_schreiben(&places, HALLO, &bytes);
+        let mut h = harness(&format!("lizenz-kaputt-{name}"), places, Config::default());
+        let seen = bild(&mut h, vec![]);
+        assert!(has(&seen, "keine Angaben"), "{name}: {}", join(&seen));
+        assert!(
+            seen.iter().any(|s| s
+                .text
+                .starts_with("Die Lizenzliste (licenses.toml) ist nicht lesbar")),
+            "{name}: {}",
+            join(&seen)
+        );
+        assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
+    }
+}
+
+/// Eine nicht GPL-verträgliche Bibliothek zeigt nur den Hinweis; der Schalter bleibt bedienbar.
+#[test]
+fn unvertraegliche_lizenz_nur_hinweis() {
+    let places = orte("lizenz-hinweis", &[], &["beispiel-hallo"]);
+    lizenzliste_schreiben(&places, HALLO, LIZENZLISTE.as_bytes());
+    let mut h = harness("lizenz-hinweis", places, Config::default());
+    let hinweis = "Lizenz unbekannt oder nicht GPL-verträglich";
+    let seen = bild(&mut h, vec![]);
+    // Der eigene Eintrag des Manifests ist verträglich: der Hinweis kommt von der Bibliothek.
+    assert_eq!(anzahl(&seen, hinweis), 1, "{}", join(&seen));
+    assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
+    schalten(&mut h, HALLO);
+    assert!(
+        matches!(entry_state(&h, HALLO), Some(EntryState::Off)),
+        "{:?}",
+        entry_state(&h, HALLO)
+    );
+    schalten(&mut h, HALLO);
+    // Das Einschalten startet im Hintergrund: erst warten, bis es nicht mehr lädt.
+    warten(&mut h);
+    assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
 }

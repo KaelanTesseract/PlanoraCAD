@@ -1,0 +1,10 @@
+id = "@ID@"
+name = "@NAME@"
+version = "0.1.0"
+# Your name; shown in the plug-in list.
+author = "Your Name"
+api = "@API@"
+license = "MIT OR Apache-2.0"
+description = "A plug-in for PlanoraCAD."
+# Rights the plug-in needs, for example rights = ["model-read"].
+rights = []

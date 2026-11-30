@@ -3,6 +3,7 @@
 //! (umbenennen), `abort` und das Ende der Instanz löschen die Zwischendatei. Bis `finish` bleibt
 //! das Ziel unverändert. Genutzt von `files`, `folder` und dem eigenen Datenordner.
 
+use crate::codes::NOT_APPENDING;
 use crate::services::check_size;
 use std::collections::HashMap;
 use std::fs::File;
@@ -12,9 +13,6 @@ use std::path::{Path, PathBuf};
 pub const MAX_APPEND_FILE: u64 = 16 << 30;
 /// Endung der Zwischendatei neben dem Ziel.
 pub const PART_SUFFIX: &str = ".planora-part";
-
-/// Feste Kennung: `finish` ohne vorheriges `append`.
-const NOT_APPENDING: &str = "not-appending";
 
 /// Wer einen Anhang begonnen hat: `None` die Hauptinstanz, `Some(id)` der Job `id` derselben
 /// Instanz. Endet ein Job, verfallen seine offenen Anhänge ([`Anhaenge::abort_owned`]).

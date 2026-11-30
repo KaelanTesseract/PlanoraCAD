@@ -97,6 +97,9 @@ fn spitze(f: impl FnOnce()) -> usize {
 /// Der feste Rest über einer Grenze (1 MiB).
 const REST: usize = 1 << 20;
 
+/// Zusätzlicher Spielraum für einen Ausfall mit Stacktrace (`test-faelle` hat Debug-Angaben).
+const STACKTRACE_REST: usize = 2 << 20;
+
 /// Ein Host, der nur annimmt und nichts aufhebt (Dialoge, Meldungen und Texte verwirft er).
 struct StillerHost;
 
@@ -120,7 +123,7 @@ impl HostCalls for StillerHost {
 
 fn info(sprache: &str) -> HostInfo {
     HostInfo {
-        api_version: "0.6".into(),
+        api_version: "1.0".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
         theme: planora_plugin_host::runtime::Theme::Light,
@@ -184,7 +187,10 @@ fn two_gb_text_is_refused() {
     let _g = NACHEINANDER.lock().unwrap_or_else(|e| e.into_inner());
     let (mut inst, _) = faelle_gestartet();
     let s = spitze(|| assert!(inst.run_command("zwei-gb-text").is_err()));
-    assert!(s < REST, "{s}");
+    // Die Ablehnung ist ein Ausfall: der Stacktrace mit Namen und Zeilen (Etappe 7 Task 15) liest
+    // die Debug-Angaben von `test-faelle` und braucht dafür kurz bis zu etwa 1 MiB mehr. Gemeint
+    // ist der Abstand zu 2 GB.
+    assert!(s < REST + STACKTRACE_REST, "{s}");
 }
 
 #[test]

@@ -21,6 +21,9 @@ Plug-ins sind kleine Zusatzprogramme, die PlanoraCAD um Befehle erweitern, unter
 - [Aufgaben im Hintergrund](#aufgaben-im-hintergrund)
 - [Eigener Datenordner und „Zwischenspeicher leeren“](#eigener-datenordner-und-zwischenspeicher-leeren)
 - [Rechte](#rechte)
+- [Lizenzen eines Plug-ins](#lizenzen-eines-plug-ins)
+- [Protokoll eines Plug-ins](#protokoll-eines-plug-ins)
+- [Entwicklermodus (für Entwickler)](#entwicklermodus-für-entwickler)
 - [Updates](#updates)
 - [Ältere Plug-ins](#ältere-plug-ins)
 - [Wenn ein Plug-in ausfällt](#wenn-ein-plug-in-ausfällt)
@@ -147,17 +150,29 @@ Ein neu installiertes Plug-in darf nichts. Braucht es ein Recht, fragt PlanoraCA
 
 „Erlauben“ und „Nur diesmal“ beim Ordner gehen erst, wenn du einen Ordner gewählt hast. Im Fenster **Zusatzmodule** siehst du rechts beim gewählten Plug-in, welche Rechte es hat, wie du entschieden hast und beim Ordner-Recht den Ordner mit „nur lesen“ oder „lesen und schreiben“. Mit **Zurücknehmen** entziehst du ein Recht wieder; beim Ordner vergisst PlanoraCAD dabei auch den Ordner.
 
+## Lizenzen eines Plug-ins
+
+Im Fenster **Zusatzmodule** zeigt der Abschnitt **Lizenzen** beim gewählten Plug-in zuerst dessen eigene Lizenz und dann die Bibliotheken, die es enthält: je Bibliothek eine Zeile mit Name, Version und Lizenz (SPDX-Ausdruck), aufklappbar mit dem Lizenztext. Passt eine Lizenz nicht zur GPL-3.0 von PlanoraCAD oder ist sie unbekannt, steht an der Zeile ein Hinweis; verboten wird nichts. Pakete, die ohne Lizenzliste gebaut wurden (ältere Pakete), und Pakete mit einer unlesbaren Liste zeigen „keine Angaben“; installieren und benutzen lassen sie sich trotzdem.
+
+## Protokoll eines Plug-ins
+
+Beim gewählten Plug-in öffnet **Protokoll …** ein Fenster mit allem, was das Plug-in über sich meldet: seine eigenen Einträge, Fehlermeldungen, deine Entscheidungen zu seinen Rechten, Zeitüberschreitungen und Abstürze, jeweils mit Uhrzeit und Stufe (Info, Warnung, Fehler). Du kannst nach einer Mindeststufe filtern, suchen, **Leeren** und **Kopieren** – praktisch, wenn du dem Autor einen Fehler melden willst. Das Protokoll hat je Plug-in höchstens 2000 Einträge (die ältesten fallen weg) und gilt nur bis zum Programmende. Wie andere Fenster lässt es sich abdocken.
+
+## Entwicklermodus (für Entwickler)
+
+Wer selbst Plug-ins schreibt, schaltet in den **Einstellungen** (Abschnitt Plug-ins) den **Entwicklermodus** ein; aus ist die Vorgabe. Dann bietet das Fenster **Zusatzmodule** **Aus Ordner laden …**: Ein frisch gebautes Plug-in läuft direkt aus seinem Bauordner, ohne es zu installieren, trägt das Kennzeichen „Entwicklung“, lässt sich mit **Neu laden** neu starten (oder lädt sich selbst neu, wenn der Entwickler neu baut) und hat ein Protokoll mit Aufrufstapel bei Abstürzen. Ein Entwicklungs-Plug-in hat eigene Daten, Einstellungen und Rechte, getrennt von einem installierten Plug-in gleicher Kennung. Als Nutzer brauchst du das nicht; die Einzelheiten stehen in der [Entwickler-Anleitung](plugins/entwickler.md#im-programm-ausprobieren-der-entwicklermodus).
+
 ## Updates
 
 Für Plug-ins, die du über einen Repo-Link installiert hast, sucht PlanoraCAD beim Start (höchstens einmal am Tag) nach neuen Versionen; dabei holt es nur die Liste der Veröffentlichungen. Gibt es welche, erscheint ein Hinweis mit **Anzeigen**; er öffnet das Fenster **Zusatzmodule**. Dort findest du beim gewählten Plug-in **Nach Updates suchen** und **Aktualisieren auf …**. Erst wenn du **Aktualisieren auf …** wählst, lädt PlanoraCAD das neue Paket („Wird geholt …“) und zeigt dann die Änderungen und neu verlangte Rechte. Deine Rechte bleiben erhalten, solange Autor, Herkunft (derselbe Repo-Link) und die erlaubten Internet-Adressen gleich bleiben; sonst fragt PlanoraCAD neu. Eine ältere oder gleiche Version spielt PlanoraCAD nie als Update ein.
 
 ## Ältere Plug-ins
 
-Diese Version von PlanoraCAD lädt nur Plug-ins für die Schnittstelle 0.6. Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.6. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
+Diese Version von PlanoraCAD lädt Plug-ins für die Schnittstelle 1.0 (spätere Versionen von PlanoraCAD laden auch alle früheren 1.x, nie ein 0.x; ein Plug-in für eine neuere Nebenversion als die des Programms lädt nicht). Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
 
 ## Wenn ein Plug-in ausfällt
 
-Hängt ein Plug-in, braucht es zu lange oder zu viel Speicher oder hält es die Oberfläche mehrere Bilder hintereinander mit zu viel Arbeit auf, hält PlanoraCAD es an und zeigt eine Meldung. PlanoraCAD selbst läuft weiter. Mit **Neu starten** startest du das Plug-in wieder; ist ein Dokument offen, baut es seinen Stand daraus neu auf. Ein Befehl, der gerade offen war, und laufende Aufgaben im Hintergrund sind dabei verworfen; das Dokument selbst bleibt unberührt. Fällt es mehrmals aus, bleibt es bis zum nächsten Programmstart aus.
+Hängt ein Plug-in, braucht es zu lange oder zu viel Speicher oder hält es die Oberfläche mehrere Bilder hintereinander mit zu viel Arbeit auf, hält PlanoraCAD es an und zeigt eine Meldung. PlanoraCAD selbst läuft weiter. Was geschehen ist, steht im [Protokoll](#protokoll-eines-plug-ins). Mit **Neu starten** startest du das Plug-in wieder; ist ein Dokument offen, baut es seinen Stand daraus neu auf. Ein Befehl, der gerade offen war, und laufende Aufgaben im Hintergrund sind dabei verworfen; das Dokument selbst bleibt unberührt. Fällt es mehrmals aus, bleibt es bis zum nächsten Programmstart aus.
 
 ## Plug-in entfernen
 

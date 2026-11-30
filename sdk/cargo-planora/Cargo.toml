@@ -1,0 +1,42 @@
+[package]
+name = "cargo-planora"
+description = "Der Cargo-Befehl für PlanoraCAD-Plug-ins: anlegen, bauen, packen und prüfen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://github.com/KaelanTesseract/PlanoraCAD/blob/master/docs/plugins/entwickler.md"
+keywords = ["planoracad", "plugin", "cad"]
+
+[lib]
+name = "cargo_planora"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cargo-planora"
+path = "src/main.rs"
+
+[dependencies]
+planora-plugin = { version = "1.0.0", path = "../planora-plugin" }
+planora-plugin-package = { version = "1.0.0", path = "../planora-plugin-package" }
+# Liest die Ausgabe von `cargo metadata` (am 2026-11-29 geprüft: MIT).
+cargo_metadata = "0.23"
+serde_json = "1"
+# Prüfung der Komponente gegen den Vertrag (`check`): Lesen der Komponente und der WIT (am
+# 2026-11-29 geprüft: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT).
+wasmparser = "0.262"
+wit-component = "0.262"
+wit-parser = "0.262"
+# Liest die Sprachdateien wie das Programm (am 2026-11-29 geprüft: Apache-2.0 OR MIT).
+fluent-syntax = "0.12"
+sys-locale.workspace = true
+
+[dev-dependencies]
+# Komponenten für die Tests aus WIT-Text, ohne Rust-Bau.
+wit-component = { version = "0.262", features = ["dummy-module"] }
+
+[lints]
+workspace = true

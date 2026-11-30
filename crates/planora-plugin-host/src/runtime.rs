@@ -1,7 +1,7 @@
 //! Die Laufzeit der Plug-ins: lädt eine WebAssembly-Komponente, führt ihre Aufrufe aus und hält sie in
 //! Grenzen.
 //!
-//! Eine Fassung des Vertrags: 0.6 (`wit/plugin.wit`); die öffentlichen Typen sind die 0.6-Typen.
+//! Eine Fassung des Vertrags: 1.0 (`wit/plugin.wit`); die öffentlichen Typen sind die 1.0-Typen.
 //!
 //! Abschottung: Das Plug-in sieht nur die Schnittstellen aus `plugin.wit` und ein leeres WASI (keine
 //! Ordner, keine Umgebungsvariablen, kein Netz und keine Sockets, Wanduhr fest auf 0, Monotonuhr auf
@@ -18,8 +18,8 @@
 //! [`crate::jobs::CANCEL_GRACE`] nach dem Abbruch ist der Aufruf zu Ende (`Trap::Interrupt`). Jeder
 //! `Store` hat seine eigene Frist; die Jobs berühren die der Hauptinstanz nicht.
 
-use crate::bindings::v0_6;
-use crate::bindings::v0_6::planora::plugin::{
+use crate::bindings::v1;
+use crate::bindings::v1::planora::plugin::{
     bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, log, model, net,
     rights, settings, types, ui,
 };
@@ -61,7 +61,7 @@ use wasmtime_wasi::clocks::{HostMonotonicClock, HostWallClock};
 use wasmtime_wasi::p2::{DynPollable, OutputStream, Pollable, StreamError, subscribe};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-pub use crate::bindings::v0_6::planora::plugin::types::{
+pub use crate::bindings::v1::planora::plugin::types::{
     Area, BodyInfo, BodyProps, BodyRecipe, CanvasEvent, ClipTarget, ColorRole, Column, Command,
     CommandContext, Dialog, DialogEvent, DocState, DocumentEvent, Environment, ExtrudeDirection,
     ExtrudeRecipe, Field, FieldKind, FieldValue, FileFilter, FileMode, HostInfo, HttpResponse,
@@ -72,8 +72,8 @@ pub use crate::bindings::v0_6::planora::plugin::types::{
     ToolbarGroup, TreeEvent, TreeNode, Unit, ViewInfo, Watch, Workspace,
 };
 
-/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@0.6.0`).
-const VERTRAG: &str = "0.6.0";
+/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@1.0.0`).
+pub const VERTRAG: &str = "1.0.0";
 
 /// Eine Meldung für die Statuszeile (`ui.status`), wie sie beim Programm ankommt: Text und
 /// Knopfbeschriftung schon in der Sprache des Plug-ins übersetzt (je höchstens [`MAX_TEXT`] Bytes).
@@ -1533,6 +1533,11 @@ impl Engine {
         let mut config = wasmtime::Config::new();
         config.wasm_component_model(true);
         config.epoch_interruption(true);
+        // Funktionsnamen, Datei und Zeile im Stacktrace eines Absturzes (nur für Entwicklungs-
+        // Plug-ins gezeigt, siehe [`backtrace_of`]). Achtung: Diese Einstellung gehört zum
+        // Engine-Hash des Zwischenspeichers der übersetzten Plug-ins; beim ersten Start mit
+        // dieser Fassung werden die zwischengespeicherten Module deshalb einmal neu übersetzt.
+        config.wasm_backtrace_details(wasmtime::WasmBacktraceDetails::Enable);
         let inner = wasmtime::Engine::new(&config)
             .map_err(|e| PluginError::Load(tr!("plugin-runtime-failed", error = e.to_string())))?;
         let ticker = Arc::new(Ticker::start(inner.clone())?);
@@ -1544,18 +1549,51 @@ impl Engine {
         &self.inner
     }
 
-    /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür): nur
-    /// [`planora_plugin_api::SUPPORTED_APIS`] (0.6) lädt.
+    /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür): es lädt, was
+    /// `planora_plugin_package::api_supported` annimmt (gleicher Major, Minor höchstens der des Programms).
     pub(crate) fn check_api(manifest: &Manifest) -> Result<(), PluginError> {
-        if planora_plugin_api::SUPPORTED_APIS.contains(&manifest.api.as_str()) {
+        if planora_plugin_package::api_supported(&manifest.api) {
             return Ok(());
         }
         Err(PluginError::Load(tr!(
             "plugin-api-mismatch",
             plugin = &manifest.name,
             wanted = &manifest.api,
-            have = planora_plugin_api::SUPPORTED_APIS.join(", ")
+            have = planora_plugin_api::API_VERSION
         )))
+    }
+
+    /// Die Komponente darf nicht gegen einen neueren Minor des Vertrags gebaut sein, als ihr `api`
+    /// im Manifest nennt (`planora:plugin/…@1.1.0` mit `api = "1.0"`): sonst könnte ein Programm 1.0
+    /// sie laden und scheiterte erst beim Binden mit einem rohen Linker-Fehler.
+    fn check_vertrag(&self, manifest: &Manifest, component: &Component) -> Result<(), PluginError> {
+        let minor_von = |v: &str| v.split('.').nth(1).and_then(|m| m.parse::<u32>().ok());
+        let Some(erlaubt) = minor_von(&manifest.api) else {
+            return Ok(());
+        };
+        for (name, _) in component.component_type().imports(&self.inner) {
+            let Some(rest) = name.strip_prefix("planora:plugin/") else {
+                continue;
+            };
+            let Some((_, version)) = rest.split_once('@') else {
+                continue;
+            };
+            if minor_von(version).is_some_and(|m| m > erlaubt) {
+                let mut teile = version.split('.');
+                let vertrag = format!(
+                    "{}.{}",
+                    teile.next().unwrap_or_default(),
+                    teile.next().unwrap_or_default()
+                );
+                return Err(PluginError::Load(tr!(
+                    "plugin-contract-newer",
+                    plugin = &manifest.name,
+                    contract = vertrag,
+                    api = &manifest.api
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Übersetzt `wasm` und legt eine Instanz an. `languages` sind die Sprachdateien des Pakets
@@ -1581,6 +1619,19 @@ impl Engine {
                 error = format!("{e:#}")
             ))
         })
+    }
+
+    /// Alles, was ein Plug-in importieren kann: WASI (`wasmtime_wasi::p2`, die Uhr mit Frist) und
+    /// die Schnittstellen des Vertrags (die mit Listen und Texten roh).
+    fn linker(&self) -> wasmtime::Result<Linker<State>> {
+        let mut linker = Linker::<State>::new(&self.inner);
+        linker.allow_shadowing(true);
+        wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+        clock_with_deadline(&mut linker)?;
+        linker.allow_shadowing(false);
+        v1::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
+        roh_binden(&mut linker)?;
+        Ok(linker)
     }
 
     /// Legt eine Instanz aus einer schon übersetzten Komponente an (siehe `places::load_component`).
@@ -1624,6 +1675,7 @@ impl Engine {
         job: Option<Arc<JobSignal>>,
     ) -> Result<Instance, PluginError> {
         Self::check_api(manifest)?;
+        self.check_vertrag(manifest, component)?;
         let setup = |e: wasmtime::Error| {
             PluginError::Load(tr!(
                 "plugin-setup-failed",
@@ -1631,15 +1683,7 @@ impl Engine {
                 error = format!("{e:#}")
             ))
         };
-        let mut linker = Linker::<State>::new(&self.inner);
-        linker.allow_shadowing(true);
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(setup)?;
-        clock_with_deadline(&mut linker).map_err(setup)?;
-        linker.allow_shadowing(false);
-        // Die Schnittstellen des Vertrags, die mit Listen und Texten danach roh.
-        v0_6::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
-            .and_then(|()| roh_binden(&mut linker))
-            .map_err(setup)?;
+        let linker = self.linker().map_err(setup)?;
 
         let stdout = Ausgabe::default();
         let stderr = Ausgabe::default();
@@ -1678,7 +1722,7 @@ impl Engine {
         store.set_epoch_deadline(CallKind::Command.ticks());
         let welt = linker
             .instantiate(&mut store, component)
-            .and_then(|inst| v0_6::Plugin::new(&mut store, &inst).map(|w| (inst, w)));
+            .and_then(|inst| v1::Plugin::new(&mut store, &inst).map(|w| (inst, w)));
         let (inst, plugin) = match welt {
             Ok(w) => w,
             Err(e) => {
@@ -1693,6 +1737,8 @@ impl Engine {
             inst,
             plugin,
             dead: false,
+            last_trace: Vec::new(),
+            trace_dev: false,
             stdout,
             stderr,
             _ticker: Arc::clone(&self.ticker),
@@ -2281,6 +2327,75 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     Ok(())
 }
 
+/// Ein Rahmen des Stacktraces eines Absturzes (jeder Wert, den die Debug-Angaben des Plug-ins
+/// hergeben).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceFrame {
+    pub function: Option<String>,
+    pub file: Option<String>,
+    pub line: Option<u32>,
+}
+
+/// Der Name einer Funktion ohne Rust-Verschlüsselung und Hash (`zahnrad::kontur`).
+fn lesbar(name: &str) -> String {
+    format!("{:#}", rustc_demangle::demangle(name))
+}
+
+/// Kürzt einen Pfad aus den Debug-Angaben auf `<Kiste>/src/<Datei>` (ohne Ordner des Entwicklers,
+/// mit `/`); ohne `src`-Ordner bleibt nur der Dateiname.
+fn kurzer_pfad(pfad: &str) -> String {
+    let pfad = pfad.replace('\\', "/");
+    let teile: Vec<&str> = pfad.split('/').filter(|t| !t.is_empty()).collect();
+    match teile.iter().rposition(|t| *t == "src") {
+        Some(i) => teile[i.saturating_sub(1)..].join("/"),
+        None => teile.last().map_or_else(String::new, |t| (*t).to_string()),
+    }
+}
+
+/// Die Rahmen des WebAssembly-Stacktraces im Fehler `e` (der oberste zuerst); leer, wenn der
+/// Fehler keinen trägt. Eingebettete (inlined) Aufrufe ergeben je einen eigenen Rahmen.
+pub fn backtrace_of(e: &wasmtime::Error) -> Vec<TraceFrame> {
+    let Some(bt) = e.downcast_ref::<wasmtime::WasmBacktrace>() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for frame in bt.frames() {
+        if frame.symbols().is_empty() {
+            out.push(TraceFrame {
+                function: frame.func_name().map(lesbar),
+                file: None,
+                line: None,
+            });
+            continue;
+        }
+        for symbol in frame.symbols() {
+            out.push(TraceFrame {
+                function: symbol.name().or_else(|| frame.func_name()).map(lesbar),
+                file: symbol.file().map(kurzer_pfad),
+                line: symbol.line(),
+            });
+        }
+    }
+    out
+}
+
+/// Der Stacktrace als Text, eine Zeile je Rahmen: `  3: zahnrad::kontur (src/lib.rs:231)`;
+/// ohne Angaben `  0: <unbekannt>`.
+pub fn format_trace(frames: &[TraceFrame]) -> String {
+    let mut lines = Vec::with_capacity(frames.len());
+    for (n, f) in frames.iter().enumerate() {
+        let name = f.function.as_deref().unwrap_or("<unbekannt>");
+        let mut line = format!("{n:>3}: {name}");
+        match (&f.file, f.line) {
+            (Some(file), Some(l)) => line.push_str(&format!(" ({file}:{l})")),
+            (Some(file), None) => line.push_str(&format!(" ({file})")),
+            _ => {}
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
 /// Ordnet einen Fehler der Laufzeit ein. `oom` ist die Fahne der Speichergrenze.
 fn classify(e: &wasmtime::Error, oom: bool) -> PluginError {
     if oom {
@@ -2289,7 +2404,19 @@ fn classify(e: &wasmtime::Error, oom: bool) -> PluginError {
     if e.downcast_ref::<Trap>() == Some(&Trap::Interrupt) {
         return PluginError::Timeout;
     }
-    PluginError::Trap(format!("{e:#}"))
+    PluginError::Trap(kurze_meldung(e))
+}
+
+/// Die kurze Meldung eines Absturzes: die Ursachenkette ohne den WebAssembly-Stacktrace (der
+/// steht, nur für Entwicklungs-Plug-ins, im [`HostEvent::Trace`](crate::HostEvent::Trace)).
+fn kurze_meldung(e: &wasmtime::Error) -> String {
+    e.chain()
+        .map(|c| c.to_string())
+        // Der Stacktrace hängt als eigene Ebene der Kette an (Anfang „error while executing at
+        // wasm backtrace:“, mehrzeilig).
+        .filter(|t| !t.contains("wasm backtrace:"))
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// Eine laufende Plug-in-Instanz. Nach einem Ausfall ist sie „tot“: jeder weitere Aufruf gibt
@@ -2298,9 +2425,16 @@ pub struct Instance {
     store: Store<State>,
     /// Die Komponente (für die Exporte, deren Ergebnis [`Begrenzt`] gehoben wird).
     inst: wasmtime::component::Instance,
-    /// Die Exporte der Welt (0.6).
-    plugin: v0_6::Plugin,
+    /// Die Exporte der Welt (1.0).
+    plugin: v1::Plugin,
     dead: bool,
+    /// Der Stacktrace des letzten Absturzes (leer ohne Trap oder ohne Debug-Angaben).
+    last_trace: Vec<TraceFrame>,
+    /// Ob `last_trace` gefüllt wird (nur Entwicklungs-Plug-ins). Die teure
+    /// Symbolisierung (addr2line-Kontext aus den DWARF-Angaben) macht wasmtime aber bei jedem Trap
+    /// eines Plug-ins mit Debug-Angaben, auch eines installierten: `wasm_backtrace_details` gilt für
+    /// die ganze Engine. Hier wird nur das Auswerten und Aufbewahren gespart.
+    trace_dev: bool,
     stdout: Ausgabe,
     stderr: Ausgabe,
     _ticker: Arc<Ticker>,
@@ -2322,11 +2456,21 @@ impl Instance {
         Arc::clone(&self.store.data().limits.konto)
     }
 
+    /// Schaltet das Aufzeichnen des Stacktraces ein (Entwicklungs-Plug-ins).
+    pub fn set_trace(&mut self, on: bool) {
+        self.trace_dev = on;
+    }
+
+    /// Der Stacktrace des letzten Absturzes dieser Instanz (leer, wenn es keinen gab).
+    pub fn last_trace(&self) -> &[TraceFrame] {
+        &self.last_trace
+    }
+
     /// Führt einen Aufruf mit Frist aus und ordnet den Ausgang ein.
     fn call<T>(
         &mut self,
         kind: CallKind,
-        f: impl FnOnce(&v0_6::Plugin, &mut Store<State>) -> wasmtime::Result<T>,
+        f: impl FnOnce(&v1::Plugin, &mut Store<State>) -> wasmtime::Result<T>,
     ) -> Result<T, PluginError> {
         if self.dead {
             return Err(PluginError::Load(
@@ -2339,6 +2483,9 @@ impl Instance {
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
+            if self.trace_dev {
+                self.last_trace = backtrace_of(&e);
+            }
             classify(&e, self.store.data().limits.oom)
         })
     }
@@ -2669,7 +2816,7 @@ impl Instance {
 
     /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.
     pub fn shutdown(&mut self) {
-        let r = self.call(CallKind::Ui, |p, s| p.call_shutdown(s));
+        let r = self.call(CallKind::Ui, |p, s| p.call_on_shutdown(s));
         if let Err(e) = r {
             self.store
                 .data_mut()
@@ -2713,6 +2860,23 @@ mod tests {
                         + MAX_DIALOG_BYTES
             )
         };
+    }
+
+    #[test]
+    fn pfade_im_stacktrace_sind_kurz() {
+        assert_eq!(
+            kurzer_pfad(r"D:\Entwicklung\zahnrad\src\lib.rs"),
+            "zahnrad/src/lib.rs"
+        );
+        assert_eq!(
+            kurzer_pfad("/rustc/abc/library/core/src/panicking.rs"),
+            "core/src/panicking.rs"
+        );
+        assert_eq!(kurzer_pfad("/tmp/x.rs"), "x.rs");
+        assert_eq!(
+            lesbar("_RNvCs6hIvvYC4x82_11test_faelle12absturz_trap"),
+            "test_faelle::absturz_trap"
+        );
     }
 
     #[test]
@@ -2796,5 +2960,254 @@ mod tests {
     fn limiter_caps_counts() {
         let g = Grenzen::new(Speicherkonto::new(64));
         assert_eq!((g.instances(), g.memories(), g.tables()), (32, 8, 8));
+    }
+
+    /// Die WASI-Schnittstellen aus den WIT-Dateien von wasmtime-wasi (`interface` je `package`),
+    /// mit der Version des Pakets.
+    fn wasi_aus_wit() -> Vec<(String, String)> {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let meta = std::process::Command::new(cargo)
+            .args(["metadata", "--format-version", "1", "--manifest-path"])
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+            .output()
+            .unwrap();
+        assert!(meta.status.success());
+        let meta: serde_json::Value = serde_json::from_slice(&meta.stdout).unwrap();
+        let wasi = meta["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "wasmtime-wasi")
+            .unwrap();
+        let dir = std::path::Path::new(wasi["manifest_path"].as_str().unwrap())
+            .parent()
+            .unwrap()
+            .join("src/p2/wit/deps");
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let text = std::fs::read_to_string(e.unwrap().path()).unwrap();
+            let mut paket = None;
+            for zeile in text.lines() {
+                if let Some(p) = zeile.strip_prefix("package ") {
+                    paket = Some(p.trim_end_matches(';').trim().to_string());
+                } else if let Some(i) = zeile.strip_prefix("interface ") {
+                    let p = paket.as_deref().unwrap();
+                    let (name, version) = p.split_once('@').unwrap();
+                    let i = i.trim_end_matches('{').trim();
+                    out.push((format!("{name}/{i}"), version.to_string()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Der Linker des Hosts bietet genau die WASI-Schnittstellen an, die
+    /// `planora_plugin_package::WASI_INTERFACES` nennt (und die `cargo planora check` erlaubt):
+    /// jede aus der Liste, keine andere aus den WIT-Dateien von wasmtime-wasi.
+    #[test]
+    fn wasi_liste_gleich_dem_linker() {
+        let engine = Engine::new().unwrap();
+        let linker = engine.linker().unwrap();
+        // Kennt der Linker den Namen schon, scheitert ein zweites Anlegen (ohne Überschreiben).
+        let bietet = |name: &str| {
+            let mut l = linker.clone();
+            l.allow_shadowing(false);
+            l.root().func_wrap(name, |_, (): ()| Ok(())).is_err()
+        };
+        let aus_wit = wasi_aus_wit();
+        assert!(aus_wit.len() > 20, "{aus_wit:?}");
+        let version = aus_wit[0].1.clone();
+        let mut kandidaten: Vec<String> = aus_wit.iter().map(|(n, _)| n.clone()).collect();
+        kandidaten.extend(
+            planora_plugin_package::WASI_INTERFACES
+                .iter()
+                .map(|s| s.to_string()),
+        );
+        kandidaten.sort();
+        kandidaten.dedup();
+        for name in &kandidaten {
+            let voll = format!("{name}@{version}");
+            assert_eq!(
+                bietet(&voll),
+                planora_plugin_package::WASI_INTERFACES.contains(&name.as_str()),
+                "{voll}"
+            );
+            assert_eq!(
+                planora_plugin_package::wasi_import_ok(&voll),
+                bietet(&voll),
+                "{voll}"
+            );
+        }
+        assert!(!bietet("wasi:http/types@0.2.0"));
+        assert!(!bietet(&format!("wasi:cli/run@{version}")));
+    }
+
+    /// Die Importe des Vertrags aus der WIT-Datei: Schnittstelle → Funktionen (Namen ohne `%`).
+    fn vertrag_importe() -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+        let mut resolve = wit_parser::Resolve::default();
+        let paket = resolve
+            .push_str("plugin.wit", planora_plugin_api::WIT)
+            .unwrap();
+        let welt = resolve.select_world(&[paket], Some("plugin")).unwrap();
+        let mut out = std::collections::BTreeMap::new();
+        for item in resolve.worlds[welt].imports.values() {
+            if let wit_parser::WorldItem::Interface { id, .. } = item {
+                let i = &resolve.interfaces[*id];
+                if !i.functions.is_empty() {
+                    out.insert(
+                        i.name.clone().unwrap(),
+                        i.functions.keys().cloned().collect(),
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    /// Die Funktionen, die dieser Quelltext (ohne Tests) selbst in Instanzen des Vertrags
+    /// anlegt (`func_wrap("…")` nach `instance(&name("…"))` bzw. `planora:plugin/…@`): die rohen
+    /// Fassungen aus `roh_binden*`.
+    fn rohe_bindungen() -> Vec<(String, String)> {
+        let quelle = include_str!("runtime.rs");
+        let quelle = &quelle[..quelle.find("#[cfg(test)]").unwrap()];
+        let wort = |rest: &str| -> String {
+            rest.chars()
+                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+                .collect()
+        };
+        let mut marken: Vec<(usize, Option<String>, Option<String>)> = Vec::new();
+        for anfang in ["instance(&name(\"", "instance(&format!(\"planora:plugin/"] {
+            for (i, _) in quelle.match_indices(anfang) {
+                marken.push((i, Some(wort(&quelle[i + anfang.len()..])), None));
+            }
+        }
+        for (i, _) in quelle.match_indices("func_wrap(") {
+            let rest = quelle[i + "func_wrap(".len()..].trim_start();
+            if let Some(rest) = rest.strip_prefix('"') {
+                marken.push((i, None, Some(wort(rest))));
+            }
+        }
+        marken.sort_by_key(|m| m.0);
+        let mut instanz: Option<String> = None;
+        let mut out = Vec::new();
+        for (_, i, f) in marken {
+            if let Some(i) = i {
+                instanz = Some(i);
+            } else if let (Some(i), Some(f)) = (&instanz, f) {
+                out.push((i.clone(), f));
+            }
+        }
+        out
+    }
+
+    /// Jede Funktion, die der Vertrag importiert, steht im Linker des Hosts (`add_to_linker` und
+    /// die rohen Fassungen), und die rohen Fassungen legen keine an, die der Vertrag nicht kennt
+    /// (Etappe 7, Task 18; sonst bliebe ein Tippfehler in `func_wrap` unbemerkt und die
+    /// geprüfte Fassung wirkungslos).
+    #[test]
+    fn vertrag_importe_gleich_dem_linker() {
+        let wit = vertrag_importe();
+        assert_eq!(wit.len(), 16, "{wit:?}");
+        assert_eq!(wit.values().map(|f| f.len()).sum::<usize>(), 75);
+        let engine = Engine::new().unwrap();
+        let linker = engine.linker().unwrap();
+        // Kennt der Linker die Funktion schon, scheitert ein zweites Anlegen (ohne Überschreiben).
+        let bietet = |schnittstelle: &str, f: &str| {
+            let mut l = linker.clone();
+            l.allow_shadowing(false);
+            let mut i = l
+                .instance(&format!("planora:plugin/{schnittstelle}@{VERTRAG}"))
+                .unwrap();
+            i.func_wrap(f, |_, (): ()| Ok(())).is_err()
+        };
+        for (schnittstelle, funktionen) in &wit {
+            for f in funktionen {
+                assert!(
+                    bietet(schnittstelle, f),
+                    "{schnittstelle}.{f} fehlt im Linker"
+                );
+            }
+            // Gegenprobe: ein Name, den es nicht gibt.
+            assert!(!bietet(schnittstelle, "gibt-es-nicht"), "{schnittstelle}");
+        }
+        assert!(!bietet("gibt-es-nicht", "write"));
+        let roh = rohe_bindungen();
+        assert!(roh.len() > 30, "{roh:?}");
+        for (schnittstelle, f) in &roh {
+            assert!(
+                wit.get(schnittstelle).is_some_and(|w| w.contains(f)),
+                "roh gebunden, aber nicht im Vertrag: {schnittstelle}.{f}"
+            );
+        }
+        // Die Fassungen, die das Kommentar von `roh_binden` nennt, sind wirklich roh.
+        for (s, f) in [
+            ("log", "write"),
+            ("ui", "close-dialog"),
+            ("canvas", "want-hover"),
+            ("folder", "list"),
+            ("bodies", "replace"),
+        ] {
+            assert!(
+                roh.iter().any(|(a, b)| a == s && b == f),
+                "{s}.{f} nicht roh: {roh:?}"
+            );
+        }
+    }
+
+    /// Eine Komponente, die nur das Kernmodul aus `abschnitte` enthält (Kopf und Abschnitte von
+    /// Hand: Kennung, Länge als ein Byte, Inhalt).
+    fn probe(abschnitte: &[(u8, &[u8])]) -> Vec<u8> {
+        let mut modul = b"\0asm\x01\0\0\0".to_vec();
+        for (id, inhalt) in abschnitte {
+            modul.push(*id);
+            modul.push(u8::try_from(inhalt.len()).unwrap());
+            modul.extend_from_slice(inhalt);
+        }
+        let mut komponente = b"\0asm\x0d\0\x01\0".to_vec();
+        komponente.push(1); // Abschnitt „Kernmodul“
+        komponente.push(u8::try_from(modul.len()).unwrap());
+        komponente.extend(modul);
+        komponente
+    }
+
+    /// `HOST_FEATURES` (Paket, von `cargo planora check` benutzt) nimmt genau die Probe-Module,
+    /// die `Component::new` der Engine des Hosts nimmt: Threads, GC und Exceptions nicht,
+    /// Memory64, Tail-Call und mehrere Speicher schon (Etappe 7, Task 18). Jede Probe ist mit
+    /// allen Erweiterungen gültig, sonst bewiese die Gleichheit nichts.
+    #[test]
+    fn host_features_gleich_wasmtime() {
+        use planora_plugin_package::features::{HOST_FEATURES, WasmFeatures, validate};
+        let typ: &[u8] = &[1, 0x60, 0, 0]; // eine Funktion () -> ()
+        let proben: Vec<(&str, Vec<u8>, bool)> = vec![
+            ("leer", probe(&[]), true),
+            ("threads", probe(&[(5, &[1, 0x03, 1, 1])]), false),
+            ("memory64", probe(&[(5, &[1, 0x04, 1])]), true),
+            ("multi-memory", probe(&[(5, &[2, 0, 1, 0, 1])]), true),
+            ("gc", probe(&[(1, &[1, 0x5f, 0])]), false),
+            ("exceptions", probe(&[(1, typ), (13, &[1, 0, 0])]), false),
+            (
+                "tail-call",
+                probe(&[(1, typ), (3, &[1, 0]), (10, &[1, 4, 0, 0x12, 0, 0x0b])]),
+                true,
+            ),
+        ];
+        let engine = Engine::new().unwrap();
+        for (name, bytes, erwartet) in &proben {
+            assert_eq!(
+                validate(bytes, WasmFeatures::all()),
+                Ok(()),
+                "{name}: Probe kaputt"
+            );
+            let wasmtime = Component::new(&engine.inner, bytes);
+            let paket = validate(bytes, HOST_FEATURES);
+            assert_eq!(
+                wasmtime.is_ok(),
+                paket.is_ok(),
+                "{name}: wasmtime {:?}, HOST_FEATURES {paket:?}",
+                wasmtime.err().map(|e| format!("{e:#}"))
+            );
+            assert_eq!(paket.is_ok(), *erwartet, "{name}: {paket:?}");
+        }
     }
 }

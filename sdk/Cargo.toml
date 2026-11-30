@@ -1,0 +1,26 @@
+# Das SDK für Plug-ins und die Entwicklerwerkzeuge. Eigener Arbeitsbereich: gehört nicht zum
+# Programm (die Wurzel schließt `sdk/` aus) und hat ein eigenes Cargo.lock und eine eigene deny.toml.
+[workspace]
+resolver = "3"
+members = ["planora-plugin-draw", "planora-plugin", "planora-plugin-package", "cargo-planora"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Dennis Guse"]
+repository = "https://github.com/KaelanTesseract/PlanoraCAD"
+publish = false
+
+[workspace.dependencies]
+miniz_oxide = "=0.9.1"
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+# Systemsprache für die Texte des Test-Hosts und der Werkzeuge (am 2026-11-29 geprüft: MIT OR Apache-2.0).
+sys-locale = { version = "0.3.2", default-features = false }
+toml = "1.1"
+# Plug-in-Seite des Vertrags (am 2026-11-19 geprüft: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT).
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -6,6 +6,7 @@
 //! `unsupported: …` (Text nach „: “ in der Sprache des Programms).
 
 use planora_exchange::ExchangeMesh;
+use planora_feature::plugin_codes as codes;
 use planora_feature::{
     Document, ExtrudeDirection, FeatureId, MAX_PARAMS_BYTES, NewPluginBody, NewRecipe, RecipeError,
     build_recipe, check_props, rigid_pose, step_shape_from_bytes,
@@ -13,6 +14,7 @@ use planora_feature::{
 use planora_i18n::tr;
 use planora_kernel::{AnalyticKernel, ProfileLoop, Segment as KSegment};
 use planora_math::{DVec2, DVec3, Frame};
+use planora_plugin_host::codes::with_text;
 use planora_plugin_host::runtime::{
     BodyInfo, BodyProps, BodyRecipe, ExtrudeDirection as WitDirection, Placement, Pose, Profile,
     Segment,
@@ -28,13 +30,13 @@ const PERP_EPS: f64 = 1e-6;
 
 /// `invalid-recipe: <text>`.
 fn invalid(text: String) -> String {
-    format!("invalid-recipe: {text}")
+    with_text(codes::INVALID_RECIPE, &text)
 }
 
 /// Ein abgelehntes Rezept mit der Kennung des Vertrags.
 pub fn refusal(e: RecipeError) -> String {
     match e {
-        RecipeError::Unsupported(m) => format!("unsupported: {m}"),
+        RecipeError::Unsupported(m) => with_text(codes::UNSUPPORTED, &m),
         RecipeError::Invalid(m) => invalid(m),
     }
 }
@@ -212,7 +214,7 @@ pub fn check_body(
     params: Vec<u8>,
 ) -> Result<(String, NewPluginBody), String> {
     if params.len() > MAX_PARAMS_BYTES {
-        return Err("params-too-large".to_string());
+        return Err(codes::PARAMS_TOO_LARGE.to_string());
     }
     check_props(
         &props.name,

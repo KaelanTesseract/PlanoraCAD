@@ -316,6 +316,7 @@ pub fn origin_text(origin: Origin) -> String {
     match origin {
         Origin::Bundled => tr!("plugin-origin-bundled"),
         Origin::User => tr!("plugin-origin-user"),
+        Origin::Dev => tr!("plugin-origin-dev"),
     }
 }
 

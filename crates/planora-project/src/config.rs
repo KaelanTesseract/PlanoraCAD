@@ -226,6 +226,11 @@ pub struct Config {
     /// (Material 10b). Nachsichtig gelesen wie `measure`; im Grundzustand nicht geschrieben.
     #[serde(default, skip_serializing_if = "MaterialConfig::is_default")]
     pub materials: MaterialConfig,
+    /// Entwicklermodus der Plug-ins (Plug-ins Etappe 7): Schalter, „Bei Änderung neu laden“ und
+    /// die gemerkten Dev-Ordner. Nachsichtig gelesen wie `measure`; im Grundzustand nicht
+    /// geschrieben.
+    #[serde(default, skip_serializing_if = "PluginDevConfig::is_default")]
+    pub plugin_dev: PluginDevConfig,
 }
 
 /// Ein eigenes Material der Bibliothek (Gruppe „Eigene“): Kennung `user-…`, Name, Dichte in
@@ -485,6 +490,82 @@ impl<'de> Deserialize<'de> for MeasureConfig {
     }
 }
 
+/// Entwicklermodus der Plug-ins (wie „Skripts und Add-Ins“ in Fusion): `enabled` schaltet ihn ein
+/// (Vorgabe aus), `auto_reload` ist „Bei Änderung neu laden“ für alle Dev-Plug-ins (Vorgabe an),
+/// `folders` sind die mit „Aus Ordner laden…“ gewählten Ordner (aufgelöst, Vorgabe leer).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PluginDevConfig {
+    pub enabled: bool,
+    pub auto_reload: bool,
+    #[serde(serialize_with = "utf8_folders")]
+    pub folders: Vec<PathBuf>,
+}
+
+/// Schreibt die Dev-Ordner als Texte. Ein Pfad, der kein gültiges UTF-8 ist (unter Ubuntu
+/// möglich), lässt sich in JSON nicht verlustfrei schreiben: Er fällt mit einem Eintrag im
+/// Protokoll weg, statt das Speichern der ganzen Einstellungen scheitern zu lassen.
+fn utf8_folders<S: serde::Serializer>(
+    folders: &[PathBuf],
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let mut seq = s.serialize_seq(None)?;
+    for f in folders {
+        match f.to_str() {
+            Some(text) => seq.serialize_element(text)?,
+            None => eprintln!(
+                "plugin_dev: folder is not valid UTF-8 and is not saved: {}",
+                f.display()
+            ),
+        }
+    }
+    seq.end()
+}
+
+impl Default for PluginDevConfig {
+    fn default() -> Self {
+        PluginDevConfig {
+            enabled: false,
+            auto_reload: true,
+            folders: Vec::new(),
+        }
+    }
+}
+
+impl PluginDevConfig {
+    fn is_default(&self) -> bool {
+        *self == PluginDevConfig::default()
+    }
+}
+
+/// Liest jedes Feld einzeln und nachsichtig: ein falscher Typ gibt die Vorgabe, ein Ordner, der
+/// kein Text oder leer ist, fällt einzeln weg, doppelte Ordner zählen einmal; ein Abschnitt, der
+/// kein Objekt ist, gibt alle Vorgaben.
+impl<'de> Deserialize<'de> for PluginDevConfig {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(d)?;
+        let mut out = PluginDevConfig::default();
+        let Some(obj) = value.as_object() else {
+            return Ok(out);
+        };
+        if let Some(b) = obj.get("enabled").and_then(serde_json::Value::as_bool) {
+            out.enabled = b;
+        }
+        if let Some(b) = obj.get("auto_reload").and_then(serde_json::Value::as_bool) {
+            out.auto_reload = b;
+        }
+        if let Some(list) = obj.get("folders").and_then(serde_json::Value::as_array) {
+            for f in list.iter().filter_map(serde_json::Value::as_str) {
+                let f = PathBuf::from(f);
+                if !f.as_os_str().is_empty() && !out.folders.contains(&f) {
+                    out.folders.push(f);
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Der gespeicherte Zustand eines Plug-ins: eingeschaltet oder nicht und die dauerhaft
 /// beantworteten Rechte (Kennung des Rechts → `"allowed"` oder `"denied"`), dazu Autor und
 /// Rechner (`net-hosts`) und Herkunft des Manifests, für das sie galten (beim Start gelten die
@@ -730,6 +811,7 @@ impl Default for Config {
             plugins: BTreeMap::new(),
             measure: MeasureConfig::default(),
             materials: MaterialConfig::default(),
+            plugin_dev: PluginDevConfig::default(),
         }
     }
 }

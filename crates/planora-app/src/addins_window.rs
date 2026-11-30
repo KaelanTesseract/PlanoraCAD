@@ -14,6 +14,12 @@
 //! [`crate::plugin_catalog`]): Suchfeld und Kategorie, links die Liste mit Symbol, Name und
 //! Kategorie, rechts die Details mit „Installieren“, „Installiert“ bzw. „Aktualisieren auf …“.
 //! Der Wechsel auf „Katalog“ holt den Katalog (nicht öfter als dessen Wartezeit erlaubt).
+//!
+//! Entwicklermodus (Plug-ins Etappe 7, Task 12; wie „Skripts und Add-Ins“ in Fusion): nur bei
+//! eingeschaltetem Schalter in den Einstellungen steht „Aus Ordner laden…“ in der Werkzeugleiste
+//! (merkt nur den Pfad). Liste und Details zeigen „Entwicklung“ und den Pfad, die Details dazu
+//! „Neu laden“, „Bei Änderung neu laden“ und „Entfernen“ (nur vergessen); gibt es dieselbe
+//! Kennung installiert, den Hinweis [`dev_same_id_text`].
 
 use crate::dialog::{Dialog, DialogSize, close_label};
 use crate::file_chooser::{self, ChooserAction, FileChooser, display_path};
@@ -33,6 +39,26 @@ use planora_plugin_host::{EntryState, PluginEntry};
 use planora_update::catalog::{CatalogEntry, MAX_SYMBOL_BYTES};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+
+/// „Aus Ordner laden…“ (nur im Entwicklermodus).
+pub fn load_folder_label() -> String {
+    tr!("plugin-dev-load-folder")
+}
+
+/// „Neu laden“ eines Entwicklungs-Plug-ins.
+pub fn reload_label() -> String {
+    tr!("plugin-dev-reload")
+}
+
+/// „Bei Änderung neu laden“ (für alle Entwicklungs-Plug-ins).
+pub fn auto_reload_label() -> String {
+    tr!("plugin-dev-auto-reload")
+}
+
+/// Hinweis bei gleicher Kennung von Entwicklungs-Plug-in und installiertem.
+pub fn dev_same_id_text() -> String {
+    tr!("plugin-dev-same-id")
+}
 
 /// Titel des Fensters.
 pub fn title() -> String {
@@ -54,9 +80,21 @@ pub fn check_updates_label() -> String {
 pub fn update_to_label(version: &str) -> String {
     tr!("plugin-update-to", version = version)
 }
-/// Knopf „Entfernen“ eines installierten Plug-ins.
-pub fn remove_plugin_label() -> String {
-    tr!("plugin-settings-remove")
+/// Knopf „Entfernen“ eines installierten Plug-ins; „Installiertes entfernen“, wenn unter
+/// derselben Kennung auch ein Entwicklungsordner geladen ist (`dev_twin`), damit die zwei
+/// Knöpfe in den Details nicht gleich heißen.
+pub fn remove_plugin_label(dev_twin: bool) -> String {
+    if dev_twin {
+        tr!("plugin-settings-remove-installed")
+    } else {
+        tr!("plugin-settings-remove")
+    }
+}
+
+/// Knopf „Aus Entwicklermodus entfernen“ eines Entwicklungs-Plug-ins (oder eines gemerkten
+/// Ordners, der sich nicht laden ließ): vergisst nur den Ordner, löscht nichts.
+pub fn remove_dev_label() -> String {
+    tr!("plugin-dev-remove-from-dev")
 }
 /// Knopf „Einstellungen …“ beim gewählten, laufenden Plug-in mit Einstellungsdialog.
 pub fn settings_label() -> String {
@@ -116,6 +154,8 @@ enum Action {
     Remove(String),
     /// „Einstellungen …“ (öffnet den Einstellungsdialog des Plug-ins).
     Settings(String),
+    /// „Protokoll …“ (öffnet das Protokoll zum Zustandsschlüssel).
+    Log(String),
     Install,
     /// „Holen“ mit dem Text im Feld „Repo-Link“.
     Fetch,
@@ -134,6 +174,18 @@ enum Action {
     CatalogRetry,
     /// „Zwischenspeicher leeren“ im eigenen Datenordner des Plug-ins.
     ClearCache(String),
+    /// „Aus Ordner laden…“ (Entwicklermodus).
+    LoadFolder,
+    /// „Neu laden“ eines Entwicklungs-Plug-ins.
+    ReloadDev(String),
+    /// Haken „Bei Änderung neu laden“.
+    AutoReload(bool),
+    /// „Entfernen“ eines Entwicklungs-Plug-ins (nur vergessen).
+    RemoveDev(String),
+    /// „Neu laden“ eines gemerkten Ordners, der sich nicht laden ließ.
+    RetryDev(std::path::PathBuf),
+    /// „Entfernen“ eines gemerkten Ordners, der sich nicht laden ließ.
+    ForgetDev(std::path::PathBuf),
 }
 
 /// Zustand des Fensters (gehört der App wie die Einstellungen).
@@ -142,8 +194,11 @@ pub struct AddinsWindow {
     open: bool,
     /// Das gewählte Plug-in (Kennung); fehlt es, gilt das erste der Liste.
     selected: Option<String>,
-    /// Dateiauswahl für `*.pcplugin`, solange gewählt wird.
+    /// Dateiauswahl für `*.pcplugin` bzw. (mit [`AddinsWindow::chooser_folder`]) eines
+    /// Entwicklungsordners, solange gewählt wird.
     chooser: Option<FileChooser>,
+    /// Die offene Auswahl wählt einen Ordner für „Aus Ordner laden…“.
+    chooser_folder: bool,
     /// Der gezeigte Reiter.
     tab: AddinsTab,
     /// Der Katalog wurde seit dem Öffnen bzw. Wechseln des Reiters schon angefordert.
@@ -257,6 +312,14 @@ impl AddinsWindow {
             file_chooser::default_dir(),
             vec!["pcplugin"],
         ));
+        self.chooser_folder = false;
+    }
+
+    /// „Aus Ordner laden…“: öffnet die Auswahl eines Ordners ([`file_chooser::ChooserMode::Folder`]);
+    /// den gewählten lädt [`Plugins::load_dev_folder`].
+    pub fn start_choosing_folder(&mut self) {
+        self.chooser = Some(FileChooser::folder(file_chooser::default_dir()));
+        self.chooser_folder = true;
     }
 
     /// Wird gerade eine Paketdatei gewählt?
@@ -318,6 +381,11 @@ impl AddinsWindow {
         }
         let mut link_text = ws.plugins.link_text.clone();
         let choosing = self.chooser.is_some();
+        let chooser_folder = self.chooser_folder;
+        let dev = DevView {
+            on: ws.config.plugin_dev.enabled,
+            auto_reload: ws.config.plugin_dev.auto_reload,
+        };
         let folder = folder_state(&ws.plugins);
         let chooser = RefCell::new(self.chooser.as_mut());
         let (mut body_action, mut footer_action) = (ChooserAction::None, ChooserAction::None);
@@ -346,7 +414,13 @@ impl AddinsWindow {
                             show_catalog(ui, &ws.plugins, &mut view, &mut actions);
                             return;
                         }
-                        show_toolbar(ui, &ws.plugins, choosing, &mut link_text, &mut actions);
+                        show_toolbar(
+                            ui,
+                            &ws.plugins,
+                            (choosing, dev.on),
+                            &mut link_text,
+                            &mut actions,
+                        );
                         show_notes(ui, &ws.plugins, &folder);
                         ui.add_space(theme::SPACE_2);
                         ui.horizontal_top(|ui| {
@@ -358,11 +432,15 @@ impl AddinsWindow {
                                 &mut toggles,
                             );
                             ui.add_space(theme::SPACE_4);
-                            show_details(ui, &ws.plugins, selected.as_deref(), &mut actions);
+                            show_details(ui, &ws.plugins, selected.as_deref(), dev, &mut actions);
                         });
                         if let Some(c) = chooser.borrow_mut().as_mut() {
                             ui.add_space(theme::SPACE_4);
-                            ui.strong(tr!("plugin-settings-install"));
+                            ui.strong(if chooser_folder {
+                                tr!("plugin-dev-load-heading")
+                            } else {
+                                tr!("plugin-settings-install")
+                            });
                             body_action = c.show_body(ui, places);
                         }
                     });
@@ -406,12 +484,32 @@ impl AddinsWindow {
                 ChooserAction::None => continue,
             };
             self.chooser = None;
-            if let Some(file) = target {
-                ws.plugins.read_package(file);
+            match target {
+                Some(dir) if self.chooser_folder => self.load_folder(ws, dir),
+                Some(file) => ws.plugins.read_package(file),
+                None => {}
             }
         }
         if !open || close {
             self.close();
+        }
+    }
+
+    /// Lädt den gewählten Entwicklungsordner und speichert den gemerkten Pfad; das neue Plug-in
+    /// ist danach gewählt. Bei gleicher Kennung wie ein installiertes steht der Hinweis
+    /// [`dev_same_id_text`] oben, ein Fehler ebenso.
+    pub fn load_folder(&mut self, ws: &mut Workspace, dir: std::path::PathBuf) {
+        match ws.plugins.load_dev_folder(dir, &mut ws.config) {
+            Ok(id) => {
+                let same = ws.plugins.dev_shares_id(&id);
+                self.selected = Some(id);
+                self.usage_for = None;
+                app_plugins::persist(ws);
+                if same && ws.plugins.note.is_none() {
+                    ws.plugins.note = Some(dev_same_id_text());
+                }
+            }
+            Err(e) => ws.plugins.note = Some(e),
         }
     }
 
@@ -433,9 +531,11 @@ impl AddinsWindow {
             }
             Action::Remove(id) => {
                 let name = ws.plugins.plugin_name(&id);
-                ws.prompt = Some(Prompt::RemovePlugin { id, name });
+                let dev_twin = ws.plugins.dev_shares_id(&id);
+                ws.prompt = Some(Prompt::RemovePlugin { id, name, dev_twin });
             }
             Action::Settings(id) => crate::plugin_settings::open(ws, &id),
+            Action::Log(key) => crate::plugin_log_window::open(&mut ws.plugins, &key),
             Action::Install => self.start_choosing(),
             Action::Fetch => {
                 let text = ws.plugins.link_text.clone();
@@ -467,6 +567,25 @@ impl AddinsWindow {
                 ws.plugins.catalog.request(fetch, now_unix(), true);
             }
             Action::ClearCache(id) => ws.plugins.clear_cache(&id),
+            Action::LoadFolder => self.start_choosing_folder(),
+            Action::ReloadDev(id) => {
+                ws.plugins.reload_dev(&id);
+                self.usage_for = None;
+            }
+            Action::AutoReload(on) => {
+                ws.config.plugin_dev.auto_reload = on;
+                app_plugins::persist(ws);
+            }
+            Action::RemoveDev(id) => {
+                ws.plugins.remove_dev_folder(&id, &mut ws.config);
+                self.usage_for = None;
+                app_plugins::persist(ws);
+            }
+            Action::RetryDev(dir) => ws.plugins.retry_dev_failure(&dir),
+            Action::ForgetDev(dir) => {
+                ws.plugins.forget_dev_failure(&dir, &mut ws.config);
+                app_plugins::persist(ws);
+            }
         }
     }
 }
@@ -491,15 +610,26 @@ fn folder_state(plugins: &Plugins) -> Folder {
     }
 }
 
-/// „Aus Datei…“, „Repo-Link“ und „Holen“ (nicht, solange gewählt, gelesen, geholt oder der
-/// Dialog gezeigt wird; beim Holen „Wird geholt…“ und „Abbrechen“).
+/// Der Entwicklermodus, wie ihn das Fenster zeigt (aus der Konfiguration).
+#[derive(Clone, Copy)]
+struct DevView {
+    /// Schalter „Entwicklermodus“ der Einstellungen.
+    on: bool,
+    /// Haken „Bei Änderung neu laden“.
+    auto_reload: bool,
+}
+
+/// „Aus Datei…“, im Entwicklermodus „Aus Ordner laden…“, „Repo-Link“ und „Holen“ (nicht,
+/// solange gewählt, gelesen, geholt oder der Dialog gezeigt wird; beim Holen „Wird geholt…“ und
+/// „Abbrechen“). `state` ist (wird gewählt, Entwicklermodus).
 fn show_toolbar(
     ui: &mut egui::Ui,
     plugins: &Plugins,
-    choosing: bool,
+    state: (bool, bool),
     link: &mut String,
     actions: &mut Vec<Action>,
 ) {
+    let (choosing, dev) = state;
     let busy =
         choosing || plugins.is_reading() || plugins.is_fetching() || plugins.install.is_some();
     let enabled = ui.is_enabled();
@@ -509,6 +639,14 @@ fn show_toolbar(
             .clicked()
         {
             actions.push(Action::Install);
+        }
+        if dev
+            && ui
+                .add_enabled(enabled && !busy, egui::Button::new(load_folder_label()))
+                .on_hover_text(tr!("plugin-dev-load-folder-hint"))
+                .clicked()
+        {
+            actions.push(Action::LoadFolder);
         }
         ui.add_space(theme::SPACE_2);
         if plugins.is_fetching() {
@@ -597,6 +735,7 @@ fn show_list(
     toggles: &mut BTreeMap<String, egui::Rect>,
 ) {
     let dark = ui.visuals().dark_mode;
+    // Schalter und Rechte gehören dem Stand des Eintrags (`dev/<id>` bei einer Dev-Kopie).
     let states = plugins.host.plugin_states();
     ui.allocate_ui_with_layout(
         egui::vec2(LIST_W, BODY_H),
@@ -606,7 +745,7 @@ fn show_list(
             theme::section_header(ui, &list_title(), theme::SUB_HEADER_H);
             ui.add_space(theme::SPACE_1);
             let entries = plugins.host.entries();
-            if entries.is_empty() {
+            if entries.is_empty() && plugins.dev_failures().is_empty() {
                 ui.weak(tr!("plugin-settings-none"));
                 return;
             }
@@ -619,7 +758,7 @@ fn show_list(
                     if shown(e).is_none() {
                         continue;
                     }
-                    let enabled = states.get(&e.id).is_none_or(|s| s.enabled);
+                    let enabled = states.get(&e.state_key()).is_none_or(|s| s.enabled);
                     ui.horizontal(|ui| {
                         let mut on = enabled;
                         let toggle = ui
@@ -638,8 +777,19 @@ fn show_list(
                         let is_selected = selected == Some(e.id.as_str());
                         let name = egui::Button::selectable(is_selected, entry_name(e))
                             .min_size(egui::vec2(ui.available_width() * 0.6, 0.0));
-                        if ui.add(name).clicked() {
+                        let mut name = ui.add(name);
+                        // Auch wenn der Dev-Ordner gerade fehlt und das installierte läuft: der
+                        // Ordner bleibt gemerkt, „Neu laden“ muss erreichbar bleiben.
+                        let dev_dir = plugins.dev_dir(&e.id);
+                        if let Some(dir) = &dev_dir {
+                            name = name.on_hover_text(display_path(dir));
+                        }
+                        if name.clicked() {
                             actions.push(Action::Select(e.id.clone()));
+                        }
+                        if let Some(dir) = &dev_dir {
+                            ui.weak(origin_text(Origin::Dev))
+                                .on_hover_text(display_path(dir));
                         }
                         ui.label(
                             egui::RichText::new(entry_state_text(e))
@@ -647,6 +797,7 @@ fn show_list(
                         );
                     });
                 }
+                show_dev_failures(ui, plugins, actions);
             });
         },
     );
@@ -654,10 +805,100 @@ fn show_list(
 
 /// Rechts die Details des gewählten Plug-ins, Rechte mit Stand und „Zurücknehmen“ gleich zu
 /// sehen.
+/// Gemerkte Entwicklungsordner, die sich nicht laden ließen: je Ordner sein Name, „Entwicklung“
+/// und der Grund, dazu „Neu laden“ und „Entfernen“ (nur vergessen).
+fn show_dev_failures(ui: &mut egui::Ui, plugins: &Plugins, actions: &mut Vec<Action>) {
+    let warning = theme::palette(ui.visuals().dark_mode).warning;
+    for (dir, reason) in plugins.dev_failures() {
+        let name = dir
+            .file_name()
+            .map_or_else(|| display_path(dir), |n| n.to_string_lossy().into_owned());
+        ui.horizontal(|ui| {
+            ui.label(name).on_hover_text(display_path(dir));
+            ui.weak(origin_text(Origin::Dev));
+        });
+        ui.indent(("planora_addins_dev_failed", dir), |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(tr!("plugin-dev-failed", reason = reason.as_str()))
+                        .color(warning),
+                )
+                .wrap(),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .button(reload_label())
+                    .on_hover_text(tr!("plugin-dev-reload-hint"))
+                    .clicked()
+                {
+                    actions.push(Action::RetryDev(dir.clone()));
+                }
+                if ui
+                    .button(remove_dev_label())
+                    .on_hover_text(tr!("plugin-dev-remove-hint"))
+                    .clicked()
+                {
+                    actions.push(Action::ForgetDev(dir.clone()));
+                }
+            });
+        });
+    }
+}
+
+/// Im Entwicklermodus der Teil der Details eines Entwicklungs-Plug-ins: Pfad, bei gleicher
+/// Kennung der Hinweis [`dev_same_id_text`], „Neu laden“, „Bei Änderung neu laden“ und
+/// „Entfernen“.
+fn show_dev_details(
+    ui: &mut egui::Ui,
+    plugins: &Plugins,
+    e: &PluginEntry,
+    dev: DevView,
+    actions: &mut Vec<Action>,
+) {
+    let Some(dir) = plugins.dev_dir(&e.id) else {
+        return;
+    };
+    ui.add(egui::Label::new(tr!("plugin-dev-path", path = display_path(&dir))).wrap());
+    if plugins.dev_shares_id(&e.id) {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(dev_same_id_text())
+                    .color(theme::palette(ui.visuals().dark_mode).warning),
+            )
+            .wrap(),
+        );
+    }
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(dev.on, egui::Button::new(reload_label()))
+            .on_hover_text(tr!("plugin-dev-reload-hint"))
+            .clicked()
+        {
+            actions.push(Action::ReloadDev(e.id.clone()));
+        }
+        let mut auto = dev.auto_reload;
+        if ui
+            .checkbox(&mut auto, auto_reload_label())
+            .on_hover_text(tr!("plugin-dev-auto-reload-hint"))
+            .changed()
+        {
+            actions.push(Action::AutoReload(auto));
+        }
+        if ui
+            .button(remove_dev_label())
+            .on_hover_text(tr!("plugin-dev-remove-hint"))
+            .clicked()
+        {
+            actions.push(Action::RemoveDev(e.id.clone()));
+        }
+    });
+}
+
 fn show_details(
     ui: &mut egui::Ui,
     plugins: &Plugins,
     selected: Option<&str>,
+    dev: DevView,
     actions: &mut Vec<Action>,
 ) {
     let dark = ui.visuals().dark_mode;
@@ -692,6 +933,11 @@ fn show_details(
                     }
                     ui.label(entry_state_text(e));
                 });
+                // Mit gemerktem Dev-Ordner, auch wenn er gerade fehlt (dann läuft ein
+                // installiertes derselben Kennung): „Neu laden“ bleibt erreichbar.
+                if plugins.dev_dir(&e.id).is_some() {
+                    show_dev_details(ui, plugins, e, dev, actions);
+                }
                 // Fremde Fassung der Schnittstelle: die Meldung statt der Einstellungen.
                 if let EntryState::Incompatible { api } = &e.state
                     && let Some(text) = planora_plugin_host::places::api_incompatible(api)
@@ -704,9 +950,20 @@ fn show_details(
                     );
                 }
                 // Einstellungen des laufenden Plug-ins (Vertrag 0.4, `registration.settings`).
-                if plugins.host.has_settings(&e.id) && ui.button(settings_label()).clicked() {
-                    actions.push(Action::Settings(e.id.clone()));
-                }
+                ui.horizontal(|ui| {
+                    if plugins.host.has_settings(&e.id) && ui.button(settings_label()).clicked() {
+                        actions.push(Action::Settings(e.id.clone()));
+                    }
+                    // Das Protokoll gibt es immer, auch ohne Entwicklermodus; es gehört zur
+                    // laufenden Fassung (`dev/<id>` getrennt von `<id>`).
+                    if ui
+                        .button(crate::plugin_log_window::open_label())
+                        .on_hover_text(tr!("plugin-log-open-hint"))
+                        .clicked()
+                    {
+                        actions.push(Action::Log(e.state_key()));
+                    }
+                });
                 ui.label(tr!("plugin-settings-author", author = m.author.as_str()));
                 ui.label(tr!("plugin-settings-license", license = m.license.as_str()));
                 if !license_ok(&m.license) {
@@ -801,13 +1058,97 @@ fn show_details(
                 }
                 if e.found.iter().any(|g| g.origin == Origin::User) {
                     ui.add_space(theme::SPACE_2);
-                    if ui.button(remove_plugin_label()).clicked() {
+                    if ui
+                        .button(remove_plugin_label(plugins.dev_shares_id(&e.id)))
+                        .clicked()
+                    {
                         actions.push(Action::Remove(e.id.clone()));
                     }
                 }
+                show_licenses(ui, e, f, dark);
             });
         },
     );
+}
+
+/// Höchste Höhe des Lizenztextes einer Bibliothek; längere Texte rollen.
+const LICENSE_TEXT_MAX_H: f32 = 300.0;
+
+/// Der Abschnitt „Lizenzen“: zuerst die eigene Lizenz aus dem Manifest, dann je Bibliothek eine
+/// Zeile „Name Version – SPDX“, aufklappbar mit dem Lizenztext. Eine nicht GPL-verträgliche
+/// Lizenz bekommt nur den Hinweis an der Zeile. Fehlt die Liste oder ist sie kaputt, steht da
+/// „keine Angaben“ (bei der kaputten mit dem Grund, klein darunter).
+fn show_licenses(
+    ui: &mut egui::Ui,
+    e: &PluginEntry,
+    f: &planora_plugin_host::places::Found,
+    dark: bool,
+) {
+    use planora_plugin_host::license_list::Licenses;
+    ui.add_space(theme::SPACE_2);
+    ui.separator();
+    ui.strong(tr!("addins-licenses-title"));
+    ui.label(tr!(
+        "addins-licenses-own",
+        license = f.manifest.license.as_str()
+    ));
+    match &f.licenses {
+        Licenses::Missing => {
+            ui.weak(tr!("addins-licenses-none"));
+        }
+        Licenses::Broken(error) => {
+            ui.weak(tr!("addins-licenses-none"));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(planora_plugin_host::texts::coded(error))
+                        .small()
+                        .weak(),
+                )
+                .wrap(),
+            );
+        }
+        Licenses::List(list) if list.libraries.is_empty() => {
+            ui.weak(tr!("addins-licenses-empty"));
+        }
+        Licenses::List(list) => {
+            for (i, lib) in list.libraries.iter().enumerate() {
+                let spdx = if lib.license.trim().is_empty() {
+                    tr!("addins-license-spdx-none")
+                } else {
+                    lib.license.clone()
+                };
+                let row = format!("{} {} – {}", lib.name, lib.version, spdx);
+                let id = ui.make_persistent_id(("planora_addins_license", &e.id, f.origin, i));
+                egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    id,
+                    false,
+                )
+                .show_header(ui, |ui| {
+                    ui.label(row);
+                    if !license_ok(&lib.license) {
+                        ui.colored_label(
+                            theme::palette(dark).warning,
+                            tr!("plugin-license-unknown"),
+                        );
+                    }
+                })
+                .body(|ui| {
+                    if lib.text.trim().is_empty() {
+                        ui.weak(tr!("addins-license-text-missing"));
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt(id.with("text"))
+                            .max_height(LICENSE_TEXT_MAX_H)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.add(egui::Label::new(lib.text.as_str()).wrap());
+                            });
+                    }
+                });
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

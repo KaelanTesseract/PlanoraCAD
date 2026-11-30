@@ -10,7 +10,8 @@
 //! Dateiauswahl im Ordner-Modus; der Wechsel wirkt wie [`Workspace::choose_root`] und
 //! [`Workspace::persist_config`] (nur `root` wird geschrieben, Favoriten bleiben). Nichts wird
 //! verschoben, kopiert oder gelöscht. Die Plug-ins verwaltet das Fenster „Zusatzmodule“
-//! ([`crate::addins_window`]).
+//! ([`crate::addins_window`]); hier steht im Abschnitt „Plug-ins“ nur der Schalter
+//! „Entwicklermodus“ (Plug-ins Etappe 7, Task 12; Vorgabe aus, gespeichert sofort).
 
 use crate::dialog::{Dialog, DialogSize, close_label};
 use crate::file_chooser::{self, ChooserAction, FileChooser, display_path};
@@ -128,6 +129,15 @@ pub fn verbose_note() -> String {
 /// Warnung, wenn der Schalter gilt, aber nicht gespeichert werden konnte.
 pub fn verbose_not_saved() -> String {
     tr!("settings-verbose-not-saved")
+}
+/// Überschrift des Abschnitts „Plug-ins“.
+pub fn section_plugins() -> String {
+    tr!("settings-section-plugins")
+}
+/// Schalter „Entwicklermodus“ (Plug-ins aus einem Ordner laden, wie „Skripts und Add-Ins“ in
+/// Fusion).
+pub fn developer_mode_label() -> String {
+    tr!("settings-plugin-dev")
 }
 pub fn section_projects() -> String {
     tr!("settings-section-projects")
@@ -407,6 +417,8 @@ pub struct SettingsWindow {
     author_draft: Option<String>,
     /// Hinweis unter dem Feld „Name für Zeichnungen“ (nur [`author_not_saved`]).
     author_message: Option<RootMessage>,
+    /// Der Schalter „Entwicklermodus“ ließ sich nicht speichern.
+    dev_not_saved: bool,
     /// Abschnitt „Tastenkürzel“: Suche, Erfassen, Doppelbelegung, Hinweise.
     keys: CaptureState,
     /// Rechteck des Fensters im letzten Bild (Layouttests).
@@ -579,6 +591,8 @@ impl SettingsWindow {
         let updates_message = self.updates_message.clone();
         let mut verbose = ws.verbose_log();
         let author_message = self.author_message.clone();
+        let mut developer_mode = ws.config.plugin_dev.enabled;
+        let dev_not_saved = self.dev_not_saved;
         let mut author = self
             .author_draft
             .clone()
@@ -635,7 +649,7 @@ impl SettingsWindow {
                                     chosen: &mut chosen_material,
                                 },
                                 appearance_message.as_ref(),
-                            )
+                            );
                         };
                         let mut updates = |ui: &mut egui::Ui| {
                             show_updates(
@@ -654,10 +668,18 @@ impl SettingsWindow {
                                 updates_message.as_ref(),
                             )
                         };
-                        if ctx.content_rect().width() >= TWO_COLUMNS_FROM {
+                        let two_columns = ctx.content_rect().width() >= TWO_COLUMNS_FROM;
+                        if two_columns {
                             // Nebeneinander; die Reihe ist so hoch wie die höhere Spalte.
+                            // „Plug-ins“ unter „Darstellung“: die Spalte „Updates“ ist höher,
+                            // so wird das Fenster nicht höher.
+                            let mut left = |ui: &mut egui::Ui| {
+                                appearance(ui);
+                                ui.add_space(theme::SPACE_4);
+                                show_plugins(ui, &mut developer_mode, dev_not_saved);
+                            };
                             ui.horizontal_top(|ui| {
-                                column(ui, APPEARANCE_COLUMN_W, &mut appearance);
+                                column(ui, APPEARANCE_COLUMN_W, &mut left);
                                 ui.add_space(theme::SPACE_6);
                                 let rest = ui.available_width();
                                 column(ui, rest, &mut updates);
@@ -706,6 +728,12 @@ impl SettingsWindow {
                         }
                         ui.add_space(theme::SPACE_4);
                         settings_ui::show(ui, ws, keys);
+                        // Untereinander steht „Plug-ins“ zuletzt (die Tabelle bleibt, wo sie war;
+                        // ihre Höhe rechnet mit, siehe `ONE_COLUMN_EXTRA_H`).
+                        if !two_columns {
+                            ui.add_space(theme::SPACE_4);
+                            show_plugins(ui, &mut developer_mode, dev_not_saved);
+                        }
                     });
                 },
                 |ui| match chooser.borrow_mut().as_mut() {
@@ -780,6 +808,11 @@ impl SettingsWindow {
             self.updates_message =
                 (!written).then_some(RootMessage::Warning(Note::VerboseNotSaved));
         }
+        // Ein lädt die gemerkten Ordner, aus entlädt die Entwicklungs-Plug-ins; sofort gespeichert.
+        if !locked && developer_mode != ws.config.plugin_dev.enabled {
+            ws.plugins.set_dev_mode(developer_mode, &mut ws.config);
+            self.dev_not_saved = !crate::plugins::persist(ws);
+        }
         if author_changed && !locked {
             self.author_draft = Some(author);
         }
@@ -811,6 +844,21 @@ impl SettingsWindow {
             return SettingsEvent::Closed { return_to_projects };
         }
         SettingsEvent::None
+    }
+}
+
+/// Abschnitt „Plug-ins“: nur der Schalter „Entwicklermodus“ (Vorgabe aus; die Plug-ins selbst
+/// verwaltet das Fenster „Zusatzmodule“), darunter ein Speicherfehler.
+fn show_plugins(ui: &mut egui::Ui, developer_mode: &mut bool, not_saved: bool) {
+    theme::section_header(ui, &section_plugins(), theme::SUB_HEADER_H);
+    ui.add_space(theme::SPACE_2);
+    ui.checkbox(developer_mode, developer_mode_label())
+        .on_hover_text(tr!("settings-plugin-dev-hint"));
+    if not_saved {
+        ui.colored_label(
+            theme::palette(ui.visuals().dark_mode).warning,
+            tr!("settings-plugin-dev-not-saved"),
+        );
     }
 }
 

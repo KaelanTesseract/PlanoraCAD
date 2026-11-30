@@ -34,7 +34,7 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         Prompt::TakeOver { path, version } => take_over(ctx, ws, path, version),
         Prompt::AutosaveOffer { tab } => autosave_offer(ctx, ws, tab),
         Prompt::Notice(text) => notice(ctx, ws, &text),
-        Prompt::RemovePlugin { id, name } => remove_plugin(ctx, ws, &id, &name),
+        Prompt::RemovePlugin { id, name, dev_twin } => remove_plugin(ctx, ws, &id, &name, dev_twin),
         Prompt::RemovePluginData { tab, id, size } => remove_plugin_data(ctx, ws, tab, &id, size),
     }
 }
@@ -401,16 +401,20 @@ fn notice(ctx: &egui::Context, ws: &mut Workspace, text: &str) {
 }
 
 /// Text der Rückfrage vor dem Entfernen eines Plug-ins.
-pub fn remove_plugin_text(name: &str) -> String {
-    tr!("plugin-remove-text", plugin = name)
+pub fn remove_plugin_text(name: &str, dev_twin: bool) -> String {
+    if dev_twin {
+        tr!("plugin-remove-text-installed", plugin = name)
+    } else {
+        tr!("plugin-remove-text", plugin = name)
+    }
 }
 
 /// „Plug-in X entfernen?“: „Entfernen“ entfernt es ([`crate::plugins::remove`]), „Abbrechen“
 /// lässt es stehen.
-fn remove_plugin(ctx: &egui::Context, ws: &mut Workspace, id: &str, name: &str) {
+fn remove_plugin(ctx: &egui::Context, ws: &mut Workspace, id: &str, name: &str, dev_twin: bool) {
     let mut choice = None;
     window(ctx, "remove_plugin", &tr!("plugin-remove-title"), |ui| {
-        ui.label(remove_plugin_text(name));
+        ui.label(remove_plugin_text(name, dev_twin));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui.button(tr!("plugin-settings-remove")).clicked() {

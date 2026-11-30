@@ -93,7 +93,7 @@ fn laden(name: &str) -> (Manifest, Package) {
 
 fn info(sprache: &str) -> HostInfo {
     HostInfo {
-        api_version: "0.6".into(),
+        api_version: "1.0".into(),
         program_version: "0.0.0".into(),
         language: sprache.into(),
         theme: Theme::Light,
@@ -303,12 +303,12 @@ fn sources_match_packages() {
         "beispiel-zahnrad",
         "test-faelle",
     ] {
-        let jetzt = source_hash::source_hash(&root.join(name)).unwrap();
+        let jetzt = source_hash::source_hash(&root.join(".."), &root.join(name)).unwrap();
         let gespeichert = std::fs::read_to_string(data(&format!("{name}.quelle-sha256"))).unwrap();
         assert_eq!(
             jetzt,
             gespeichert.trim(),
-            "Die Quellen von plugins/{name} passen nicht mehr zum Paket in tests/data. \
+            "Die Quellen von plugins/{name} (oder des SDK) passen nicht mehr zum Paket in tests/data. \
              Bitte tools/build-plugins.ps1 (oder .sh) ausführen und die Pakete mit einchecken."
         );
     }
@@ -316,8 +316,8 @@ fn sources_match_packages() {
 
 #[test]
 fn api_version_mismatch() {
-    // Nur 0.6 lädt; ältere Fassungen (0.1 bis 0.5) und künftige nicht.
-    for wanted in ["0.1", "0.2", "0.3", "0.4", "0.5", "0.7", "1.0"] {
+    // Nur "1.x" mit x ≤ Minor des Programms lädt; 0.x (auch 0.6) und künftige Fassungen nicht.
+    for wanted in ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "1.1", "2.0"] {
         let (mut m, p) = laden("beispiel-hallo");
         m.api = wanted.into();
         let Err(PluginError::Load(t)) = Engine::new().unwrap().instantiate(
@@ -328,19 +328,63 @@ fn api_version_mismatch() {
         ) else {
             panic!("Load erwartet");
         };
-        assert!(t.contains(wanted) && t.contains("0.6"), "{t}");
+        assert!(t.contains(wanted) && t.contains("1.0"), "{t}");
     }
 }
 
-#[test]
-fn only_api_0_6_is_supported() {
-    assert_eq!(planora_plugin_api::API_VERSION, "0.6");
-    assert_eq!(planora_plugin_api::SUPPORTED_APIS, &["0.6"]);
+/// Eine winzige Komponente, die `planora:plugin/log@<version>` importiert.
+fn komponente_mit_vertrag(version: &str) -> Vec<u8> {
+    use wasm_encoder::{
+        Component, ComponentImportSection, ComponentTypeRef, ComponentTypeSection, InstanceType,
+    };
+    let mut instanz = InstanceType::new();
+    instanz
+        .ty()
+        .function()
+        .params([] as [(&str, wasm_encoder::ComponentValType); 0])
+        .result(None);
+    instanz.export("ping", ComponentTypeRef::Func(0));
+    let mut typen = ComponentTypeSection::new();
+    typen.instance(&instanz);
+    let mut importe = ComponentImportSection::new();
+    importe.import(
+        format!("planora:plugin/log@{version}"),
+        ComponentTypeRef::Instance(0),
+    );
+    let mut bau = Component::new();
+    bau.section(&typen).section(&importe);
+    bau.finish()
 }
 
 #[test]
-fn examples_are_0_6() {
-    // Pakete und Quellen der Beispiele sprechen 0.6.
+fn vertrag_neuer_als_api_wird_klar_abgelehnt() {
+    // Gegen 1.1 gebaut, aber `api = "1.0"`: eine feste Meldung statt eines rohen Linker-Fehlers.
+    let (mut m, p) = laden("beispiel-hallo");
+    m.api = "1.0".into();
+    let wasm = komponente_mit_vertrag("1.1.0");
+    let Err(PluginError::Load(t)) =
+        Engine::new()
+            .unwrap()
+            .instantiate(&m, &wasm, &p.languages, Box::new(FakeHost::default()))
+    else {
+        panic!("Load erwartet");
+    };
+    assert!(t.contains("1.1") && t.contains("api"), "{t}");
+    assert!(
+        !t.contains("could not be loaded") && !t.contains("ließ sich nicht"),
+        "{t}"
+    );
+}
+
+#[test]
+fn api_ist_1_0() {
+    assert_eq!(planora_plugin_api::API_VERSION, "1.0");
+    assert_eq!(planora_plugin_host::runtime::VERTRAG, "1.0.0");
+}
+
+#[test]
+fn examples_are_1_0() {
+    // Pakete und Quellen der Beispiele sprechen 1.0.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
     for name in [
         "beispiel-hallo",
@@ -349,14 +393,14 @@ fn examples_are_0_6() {
         "test-faelle",
     ] {
         let (m, _) = laden(name);
-        assert_eq!(m.api, "0.6", "{name}");
+        assert_eq!(m.api, "1.0", "{name}");
         let toml = std::fs::read_to_string(root.join(name).join("plugin.toml")).unwrap();
-        assert!(toml.contains("api = \"0.6\""), "{name}: {toml}");
+        assert!(toml.contains("api = \"1.0\""), "{name}: {toml}");
     }
 }
 
 #[test]
-fn hallo_runs_on_0_6() {
+fn hallo_runs_on_1_0() {
     // beispiel-hallo: init, Befehl über `run-command-in`, Dialog, ok, Meldung wie bisher.
     let engine = Engine::new().unwrap();
     let (m, p) = laden("beispiel-hallo");
@@ -570,8 +614,8 @@ fn job_initial_memory_comes_from_account() {
 }
 
 #[test]
-fn on_edit_body_export_is_callable_on_0_6() {
-    // Der neue Export `on-edit-body` (0.6): die Beispiele melden `Ok(())`.
+fn on_edit_body_export_is_callable_on_1_0() {
+    // Der neue Export `on-edit-body` (seit 0.6): die Beispiele melden `Ok(())`.
     let engine = Engine::new().unwrap();
     for name in ["beispiel-hallo", "beispiel-flaeche", "test-faelle"] {
         let (m, p) = laden(name);
@@ -609,6 +653,8 @@ fn zahnrad_on_edit_body_liest_seine_params() {
         befehle,
         vec![
             ("zahnrad", &["menu.create".to_string()][..]),
+            ("satz", &["menu.create".to_string()][..]),
+            ("gegenrad", &["tree.body".to_string()][..]),
             ("abstand", &["menu.inspect".to_string()][..]),
         ]
     );

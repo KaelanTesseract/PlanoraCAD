@@ -112,6 +112,8 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::Appearance, vec![key(Key::A)]),
         // Schwerpunkt (10b): ohne Taste wie Fusion.
         (Action::CenterOfMass, vec![]),
+        // Entwicklermodus (Plug-ins Etappe 7): „Neu laden“ ohne Taste wie Fusion, belegbar.
+        (Action::PluginReload, vec![]),
     ];
     // Die Aktionen für überall; die Modellaktionen prüft `keymap_model.rs`.
     let all = Action::ALL.iter().filter(|a| a.area() == Area::All).count();

@@ -265,9 +265,12 @@ pub trait HostServices: Send {
     }
 }
 
-/// „In dieser Programmversion nicht verfügbar.“
+/// `service-unavailable: <Text>` (feste Kennung, dann „In dieser Programmversion nicht verfügbar.“).
 pub(crate) fn unavailable() -> String {
-    tr!("plugin-service-unavailable")
+    crate::codes::with_text(
+        crate::codes::SERVICE_UNAVAILABLE,
+        &tr!("plugin-service-unavailable"),
+    )
 }
 
 /// Prüft eine Datenmenge gegen [`MAX_BYTES`].
@@ -409,6 +412,13 @@ mod tests {
             commands: Vec::new(),
             tooltip: None,
         }
+    }
+
+    #[test]
+    fn service_unavailable_has_fixed_code() {
+        let e = unavailable();
+        assert!(e.starts_with("service-unavailable: "), "{e}");
+        assert!(e.len() > "service-unavailable: ".len());
     }
 
     #[test]

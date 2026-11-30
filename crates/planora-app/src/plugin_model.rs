@@ -33,6 +33,7 @@
 //! meldet kein `on-model` (die Plug-ins bekommen `on-document(switched)`).
 
 use crate::workspace::Workspace;
+use planora_feature::plugin_codes::UNKNOWN_BODY;
 use planora_feature::{BodyExtent, Document, FeatureId, FeatureKind, extent_of};
 use planora_i18n::tr;
 use planora_kernel::boolean::{BoolOp, BooleanError};
@@ -222,9 +223,6 @@ fn hulls_apart(a: &BodyExtent, b: &BodyExtent) -> bool {
 
 /// Relative Zielgenauigkeit des Volumens einer Überschneidung.
 const INTERFERENCE_TOL: f64 = 1e-6;
-
-/// Fehler: unbekannte Körper-Kennung.
-const UNKNOWN_BODY: &str = "unknown-body";
 
 /// Die Skizzen des aktiven Tabs für die Dienste, dazu der zuletzt gemeldete Stand.
 pub(crate) struct ModelCache {
@@ -449,7 +447,7 @@ impl ModelCache {
                 Ok(v) => v > 0.0,
                 // Abbruch bleibt ein Fehler; sonst ist die Überschneidung unbekannt, und
                 // `closest` entscheidet (Berührung gibt dort 0).
-                Err(Overlap::Cancelled) => return Err(tr!("plugin-model-cancelled")),
+                Err(Overlap::Cancelled) => return Err(cancelled()),
                 Err(Overlap::Failed(_)) => false,
             }
         {
@@ -487,7 +485,7 @@ impl ModelCache {
             return Ok(0.0);
         }
         solids_overlap(&sa.solids, &sb.solids, cancel).map_err(|e| match e {
-            Overlap::Cancelled => tr!("plugin-model-cancelled"),
+            Overlap::Cancelled => cancelled(),
             Overlap::Failed(m) => unsupported(m),
         })
     }
@@ -665,14 +663,22 @@ pub(crate) fn wanted_right(host: &PluginHost, right: Right) -> bool {
 /// Fehlertext einer abgebrochenen oder nicht messbaren Rechnung.
 fn measure_error(e: MeasureError) -> String {
     match e {
-        MeasureError::Cancelled => tr!("plugin-model-cancelled"),
+        MeasureError::Cancelled => cancelled(),
         MeasureError::Unsupported => unsupported(tr!("plugin-model-not-measurable")),
     }
 }
 
+/// Fehler mit fester Kennung `cancelled: <Text>`: die Rechnung wurde abgebrochen (harte Frist).
+fn cancelled() -> String {
+    planora_plugin_host::codes::with_text(
+        planora_plugin_host::codes::CANCELLED,
+        &tr!("plugin-model-cancelled"),
+    )
+}
+
 /// Fehler mit fester Kennung `unsupported: <Text>` (wie bei `bodies`).
 fn unsupported(text: String) -> String {
-    format!("unsupported: {text}")
+    planora_plugin_host::codes::with_text(planora_feature::plugin_codes::UNSUPPORTED, &text)
 }
 
 /// Eine Überschneidungsrechnung ([`solids_overlap`]; für Prüfungen austauschbar).
@@ -1068,6 +1074,28 @@ mod tests {
         let cancelled =
             |_: &[Arc<Solid>], _: &[Arc<Solid>], _: &dyn Fn() -> bool| Err(Overlap::Cancelled);
         let e = c.distance_with(a.0, b.0, &never, &cancelled).unwrap_err();
-        assert_eq!(e, tr!("plugin-model-cancelled"));
+        assert_eq!(e, format!("cancelled: {}", tr!("plugin-model-cancelled")));
+    }
+
+    /// Der Abbruch einer Modellrechnung (`distance`, `interference`) hat die feste Kennung
+    /// `cancelled` vor dem übersetzten Text.
+    #[test]
+    fn abbruch_der_modellrechnung_ist_cancelled() {
+        let mut s = AppState::new();
+        let box_at = |x: f64| FeatureKind::Box {
+            size: DVec3::new(10.0, 10.0, 5.0),
+            origin: DVec3::new(x, 0.0, 0.0),
+        };
+        let a = s.add_feature(None, box_at(0.0)).unwrap();
+        let b = s.add_feature(None, box_at(4.0)).unwrap();
+        let mut c = ModelCache::default();
+        c.refresh(1, &s.document);
+        let never = || false;
+        let cancelled =
+            |_: &[Arc<Solid>], _: &[Arc<Solid>], _: &dyn Fn() -> bool| Err(Overlap::Cancelled);
+        let e = c.distance_with(a.0, b.0, &never, &cancelled).unwrap_err();
+        assert!(e.starts_with("cancelled: "), "{e}");
+        let m = measure_error(MeasureError::Cancelled);
+        assert!(m.starts_with("cancelled: "), "{m}");
     }
 }

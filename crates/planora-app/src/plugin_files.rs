@@ -26,6 +26,7 @@
 use crate::file_chooser::{ChooserMode, FileChooser};
 use planora_i18n::tr;
 use planora_plugin_host::JobFiles;
+use planora_plugin_host::MAX_FILE_HANDLES;
 use planora_plugin_host::runtime::{FileFilter, FileMode};
 use planora_plugin_host::services::{MAX_BYTES, check_rel_path, check_size};
 use planora_plugin_host::stuecke::{self, Anhaenge};
@@ -35,8 +36,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Höchstzahl der Griffe je Plug-in (wie im Host; die ältesten fallen zuerst).
-pub const MAX_HANDLES: usize = 1024;
 /// Mehr Einträge liest [`folder_list`] nicht (der Host lehnt schon 10 001 ab).
 const MAX_LIST: usize = 10_001;
 
@@ -65,7 +64,12 @@ struct State {
     last: u64,
     /// Griffe je Plug-in in der Reihenfolge der Vergabe.
     handles: BTreeMap<String, VecDeque<Chosen>>,
+    /// Freigegebene Ordner je Zustandsschlüssel (`<id>` oder `dev/<id>`, Ruling 25): die
+    /// Dev-Kopie hat eigene Rechte-Entscheidungen und erbt den Ordner des installierten nicht.
     folders: BTreeMap<String, FolderGrant>,
+    /// Kennung → Zustandsschlüssel der laufenden Entwicklungs-Plug-ins (fehlt: `<id>` selbst).
+    /// Die Dienste kennen nur die Kennung; hierüber finden sie den Ordner des richtigen Stands.
+    dev_keys: BTreeMap<String, String>,
     /// Offene Zwischendateien aus `append` je Plug-in. Während eines Aufrufs ist der Eintrag
     /// herausgenommen (die Dateiarbeit läuft ohne Sperre, siehe [`FilesShared::anhaenge`]).
     anhaenge: BTreeMap<String, Anhaenge>,
@@ -78,11 +82,22 @@ struct State {
 
 impl State {
     /// Vergisst die Griffe und einen nur für diese Instanz gewählten Ordner.
+    /// „Nur diesmal“ galt der Instanz der Kennung, ob installiert oder Dev: beide Schlüssel.
     fn forget_handles(&mut self, plugin: &str) {
         self.handles.remove(plugin);
-        if self.folders.get(plugin).is_some_and(|f| !f.saved) {
-            self.folders.remove(plugin);
+        for key in [plugin.to_string(), format!("dev/{plugin}")] {
+            if self.folders.get(&key).is_some_and(|f| !f.saved) {
+                self.folders.remove(&key);
+            }
         }
+    }
+
+    /// Der Zustandsschlüssel der laufenden Instanz von `plugin`.
+    fn key(&self, plugin: &str) -> String {
+        self.dev_keys
+            .get(plugin)
+            .cloned()
+            .unwrap_or_else(|| plugin.to_string())
     }
 
     /// Nimmt die offenen Anhänge von `plugin` heraus (zum Verwerfen außerhalb der Sperre).
@@ -126,7 +141,7 @@ impl FilesShared {
         s.last += 1;
         let handle = s.last;
         let list = s.handles.entry(plugin.to_string()).or_default();
-        while list.len() >= MAX_HANDLES {
+        while list.len() >= MAX_FILE_HANDLES {
             list.pop_front();
         }
         list.push_back(Chosen { handle, path, mode });
@@ -194,19 +209,26 @@ impl FilesShared {
             .ok_or_else(|| tr!("plugin-file-bad-handle"))
     }
 
-    /// Der freigegebene Ordner von `plugin`.
-    pub fn folder(&self, plugin: &str) -> Option<FolderGrant> {
-        self.lock().folders.get(plugin).cloned()
+    /// Der freigegebene Ordner zum Zustandsschlüssel `key` (`<id>` oder `dev/<id>`).
+    pub fn folder(&self, key: &str) -> Option<FolderGrant> {
+        self.lock().folders.get(key).cloned()
     }
 
-    /// Setzt den Ordner von `plugin`.
-    pub fn set_folder(&self, plugin: &str, grant: FolderGrant) {
-        self.lock().folders.insert(plugin.to_string(), grant);
+    /// Setzt den Ordner zum Zustandsschlüssel `key`.
+    pub fn set_folder(&self, key: &str, grant: FolderGrant) {
+        self.lock().folders.insert(key.to_string(), grant);
     }
 
-    /// Entfernt den Ordner von `plugin` (Zurücknehmen, Ablehnen, Entfernen).
-    pub fn clear_folder(&self, plugin: &str) {
-        self.lock().folders.remove(plugin);
+    /// Entfernt den Ordner zum Zustandsschlüssel `key` (Zurücknehmen, Ablehnen, Entfernen); der
+    /// des anderen Stands derselben Kennung bleibt.
+    pub fn clear_folder(&self, key: &str) {
+        self.lock().folders.remove(key);
+    }
+
+    /// Setzt die Zustandsschlüssel der laufenden Entwicklungs-Plug-ins (Kennung → `dev/<id>`);
+    /// die Programmseite ruft das nach jedem Neusuchen.
+    pub fn set_dev_keys(&self, keys: BTreeMap<String, String>) {
+        self.lock().dev_keys = keys;
     }
 
     /// Liest die Datei hinter einem Griff (über [`MAX_BYTES`]: Fehler, bevor sie geladen wird).
@@ -295,8 +317,13 @@ impl FilesShared {
         }
     }
 
+    /// Der Ordner der laufenden Instanz von `plugin` (über ihren Zustandsschlüssel).
     fn grant(&self, plugin: &str) -> Result<FolderGrant, String> {
-        self.folder(plugin).ok_or_else(|| tr!("plugin-folder-none"))
+        let s = self.lock();
+        s.folders
+            .get(&s.key(plugin))
+            .cloned()
+            .ok_or_else(|| tr!("plugin-folder-none"))
     }
 
     /// `folder.list`: Namen im Unterordner `rel`, sortiert; Ordner enden mit `/`, Verweise fehlen.

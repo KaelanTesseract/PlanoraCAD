@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Eigene Arbeitsbereiche mit eigenem Cargo.lock: das SDK und die Beispiel-Plug-ins.
+exclude = ["sdk", "plugins"]
 
 [workspace.package]
 version = "0.0.2-dev.5"
@@ -28,6 +30,8 @@ planora-text = { path = "crates/planora-text" }
 planora-style = { path = "crates/planora-style" }
 planora-plugin-host = { path = "crates/planora-plugin-host" }
 planora-plugin-api = { path = "crates/planora-plugin-api" }
+planora-plugin-draw = { path = "sdk/planora-plugin-draw" }
+planora-plugin-package = { path = "sdk/planora-plugin-package" }
 planora-material = { path = "crates/planora-material" }
 
 # externe Crates (Lizenzen am 2026-10-09 geprüft: alle MIT und/oder Apache-2.0, earcutr ISC, spade MIT OR Apache-2.0, Roboto-Schrift Apache-2.0)
@@ -85,11 +89,14 @@ semver = { version = "1", features = ["serde"] }
 
 # Plug-in-Laufzeit (planora-plugin-host, Plug-ins Etappe 1 Task 2). Am 2026-11-19 geprüft: wasmtime und
 # wasmtime-wasi Apache-2.0 WITH LLVM-exception (neueste stabile Version 50.0.3); nur die Funktionen
-# cranelift, component-model, runtime und parallel-compilation. sha2 MIT OR Apache-2.0 (prüft die
+# cranelift, component-model, runtime und parallel-compilation; ab Etappe 7 Task 15 dazu addr2line und
+# demangle (Stacktrace mit Funktionsnamen, Datei und Zeile für Entwicklungs-Plug-ins). sha2 MIT OR Apache-2.0 (prüft die
 # Quell-Hashes der Beispiel-Plug-ins und bildet ab Task 4 den Schlüssel des Zwischenspeichers für
 # übersetzte Plug-ins).
-wasmtime = { version = "=50.0.3", default-features = false, features = ["cranelift", "component-model", "runtime", "parallel-compilation"] }
+wasmtime = { version = "=50.0.3", default-features = false, features = ["cranelift", "component-model", "runtime", "parallel-compilation", "addr2line", "demangle"] }
 wasmtime-wasi = { version = "=50.0.3", default-features = false, features = ["p2"] }
+# Lesbare Namen im Stacktrace eines abgestürzten Entwicklungs-Plug-ins (schon über wasmtime im Baum, MIT OR Apache-2.0).
+rustc-demangle = "0.1"
 # Für die Ausgabe-Umleitung der Plug-ins (alle schon über wasmtime-wasi im Baum, MIT bzw. MIT OR Apache-2.0):
 # bytes und async-trait für die Strom-Schnittstelle, tokio nur wegen des Merkmals AsyncWrite, das
 # wasmtime-wasi von jedem Ausgabestrom verlangt, und "time" für die Wartezeiten der Plug-ins.
@@ -97,6 +104,11 @@ bytes = "1"
 async-trait = "0.1"
 tokio = { version = "1", default-features = false, features = ["time"] }
 sha2 = "0.10"
+# Liest die WIT-Datei des Vertrags im Beweis-Test (Etappe 7, Task 18); schon über die Makros von
+# wasmtime im Baum (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT). Nur als dev-dependency.
+wit-parser = "0.261"
+# Winzige Komponenten für Tests des Hosts (am 2026-11-30 geprüft: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT).
+wasm-encoder = "0.262"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

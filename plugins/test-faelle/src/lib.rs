@@ -2,7 +2,7 @@
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.6.
+//! Vertrag 1.0.
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
@@ -59,7 +59,7 @@
 //! Gestartet meldet „job-gestartet <id>“, ein Fehler beim Start kommt als Fehler des Befehls.
 //! 16 `koerper` versucht `bodies.insert` und `bodies.own` und meldet „insert <fehler> | own <fehler>“.
 //!
-//! Körper (Vertrag 0.6, Recht `model-write`): Befehl `koerper`, das Ziel wählt den Fall (mehr als
+//! Körper (seit Vertrag 0.6, Recht `model-write`): Befehl `koerper`, das Ziel wählt den Fall (mehr als
 //! 100 Befehle nimmt der Host nicht an): 1 `koerper-recht` (`rights.request(model-write)`,
 //! `on-result` meldet „ergebnis: …“), 2 `koerper-ohne-schritt` (`insert` ohne `begin`), 3
 //! `koerper-gross` (`insert` mit `params` 1 MiB + 1 im Schritt), 4 `koerper-einfuegen` (in einem
@@ -86,35 +86,52 @@
 //! Ordner aber den neuen Wert bekommt).
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
+//!
+//! Beweis vor dem Einfrieren (Etappe 7, Task 18): Befehl `vertrag`, das Ziel wählt den Fall (die
+//! 100 Befehle sind voll; dafür fiel `vorschau-gleich`, das dasselbe tat wie `bausteine`): 1
+//! `log.write` („vertrag log.write“, Warnung), 2 Dialog `vertrag` öffnen, 3 ihn mit
+//! `ui.close-dialog` schließen, 4 Datenordner (`append`, `finish`, `read-at`, `abort`, `remove`;
+//! meldet „vertrag-daten <Bytes 2..5> | abort <Fehler> | liste [<Namen>]“), 5 `job.cancel` (Job
+//! `abbruch-melden`, sofort abgebrochen; meldet „vertrag-abbruch <id>“, der Job schreibt
+//! `cache/vertrag/abgebrochen.txt`, wenn `job-ctx.cancelled` wahr wird), 6 bis 9 Fläche `pruef`
+//! (`remove` der Linie 41 von 41 und 42 auf Ebene `vertrag`, `want-hover` an, `set-snap-points`
+//! (1, 2) und (3, 4), `set-cursor-hint` „vertrag-hinweis“), 10 `files.abort` am gewählten Griff
+//! (meldet „vertrag-griff <Fehler von finish>“), 11 `on-shutdown` schreibt danach
+//! `vertrag/beendet.txt` in den Datenordner, 12 `folder.abort` an `vertrag.txt` im Ordner
+//! (meldet „vertrag-ordner <Fehler von finish>“), 13 `rights.granted(fs-folder)` (meldet
+//! „vertrag-recht <true|false>“), 14 bis 16 Fläche `pruef` (`set-layers` mit der Ebene
+//! `vertrag`, `set-selection` der Linie 42, `fit-view`), 17 `document.remove` in einem Schritt,
+//! 18 `set-grid` 2,5 mm auf `pruef`.
+//! Die Fälle heißen im Quelltext `VERTRAG_*`, in den Tests ebenso.
 
-// Der von wit-bindgen erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
+// `ui::choose_file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
 
-wit_bindgen::generate!({
-    path: "../../crates/planora-plugin-api/wit",
-    world: "plugin",
-    generate_all,
-});
-
-use planora::plugin::types::{
-    Area, BodyProps, BodyRecipe, Column, Command, Dialog, ExtrudeDirection, ExtrudeRecipe, Field,
-    FieldKind, FieldValue, FileFilter, FileMode, LengthUnit, Level, MenuKind, MeshRecipe,
-    NumberField, OptionItem, PickKind, Picked, Placement, Pose, Profile, RevolveRecipe, Right, Row,
-    Section, Segment, Status, StatusButton, StatusLevel, StepRecipe, Theme, ToolEnd, ToolbarGroup,
-    Unit, Watch, Workspace,
-};
-use planora::plugin::{
-    bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, model, net,
-    rights, settings, ui,
-};
-use planora_plugin_api::draw::{
+use planora_plugin::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
+    write_points,
+};
+// Die Grenzfälle mit Riesenwerten (`riesentext`, `riesen-bytes`, `riesenliste`, `riesenfilter`,
+// `zwei-gb-text`) rufen die Bindung von `wit-bindgen` unmittelbar: Zeiger und Länge gehen
+// unverändert an den Host.
+// `raw` ist die rohe Bindung des Vertrags (`wit-bindgen`): Sie lässt sich auf jedem Ziel übersetzen,
+// ihre Importe aber nur im Programm (`wasm32`) aufrufen. Im nativen Bau (`cargo test`, `cargo
+// clippy`) gibt es also nur die Typen, nicht die Wirkung; die Grenzfälle laufen im Programm
+// (`crates/planora-plugin-host/tests`).
+use planora_plugin::raw::planora::plugin as roh;
+use planora_plugin::types::*;
+use planora_plugin::{
+    Plugin, bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, log,
+    model, net, rights, settings, ui,
 };
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-struct Faelle;
+/// Das Plug-in; sein Zustand steht in `static`s. Öffentlich wie die Beispiele, sonst gälte es auf
+/// dem Host-Ziel (ohne `export!` der Bindung) samt allen Fällen als ungenutzt.
+#[derive(Default)]
+pub struct Faelle;
 
 /// Versucht in die Zwischenablage zu schreiben und meldet `ablage-verboten`, wenn das scheitert
 /// (in `init`, `tooltip`, `context-menu`, `on-settings` und `on-environment` darf es das nicht).
@@ -152,6 +169,23 @@ fn ziel(t: &ClipTarget) -> (&'static str, &str) {
     }
 }
 
+/// Löst einen Trap aus (`unreachable`); eine eigene Funktion, damit der Stacktrace sie nennt.
+#[inline(never)]
+fn absturz_trap() -> ! {
+    #[cfg(target_arch = "wasm32")]
+    {
+        core::arch::wasm32::unreachable()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        unreachable!("absturz-trap")
+    }
+}
+
+/// Die angemeldeten Befehle (zusammen mit den 13 des Arbeitsbereichs `pruef` genau `max-commands`
+/// = 100). Nicht angemeldet, aber über `run-command-in` der Instanz erreichbar (Tests rufen sie
+/// ohne Host): `schlafen`, `riesenfehler` und `zwei-gb-text`; ihr Platz gehört den
+/// `absturz-…`-Befehlen (Etappe 7).
 const BEFEHLE: [&str; 87] = [
     "endlos",
     "speicher",
@@ -161,7 +195,6 @@ const BEFEHLE: [&str; 87] = [
     "recht",
     "langsam-dialog",
     "umgebung",
-    "schlafen",
     "dauerlast",
     "socket",
     "transaktion",
@@ -182,7 +215,7 @@ const BEFEHLE: [&str; 87] = [
     "baum-tooltip",
     "bausteine",
     "vorschau-zwei",
-    "vorschau-gleich",
+    "vertrag",
     "speichern",
     "griff-eins",
     "ordner-recht",
@@ -194,9 +227,7 @@ const BEFEHLE: [&str; 87] = [
     "riesentext",
     "riesen-bytes",
     "riesenfilter",
-    "zwei-gb-text",
     "riesenbaum-an",
-    "riesenfehler",
     "platz-erstellen",
     "platz-erstellen-2",
     "platz-koerper",
@@ -240,6 +271,9 @@ const BEFEHLE: [&str; 87] = [
     "lang-weg",
     "stand",
     "job",
+    "absturz-panik",
+    "absturz-panik-gross",
+    "absturz-trap",
 ];
 
 /// Die Plätze der Befehle `platz-*` (`command.places`).
@@ -792,8 +826,8 @@ fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
         }
         "profil-wieder" => {
             // Sucht das gemerkte Profil wieder (Warnung statt Fehler, wenn es fehlt).
-            let key = String::from_utf8_lossy(&data::read(Area::Data, "profil-key.txt")?)
-                .into_owned();
+            let key =
+                String::from_utf8_lossy(&data::read(Area::Data, "profil-key.txt")?).into_owned();
             let skizzen = model::sketches()?;
             let s = skizzen.first().ok_or("keine Skizze")?;
             let text = match model::profile(s.id, &key)? {
@@ -989,6 +1023,23 @@ fn job_rechnen(kind: &str, input: Vec<u8>) -> Result<Vec<u8>, String> {
             let own = kurz(bodies::own());
             Ok(format!("insert {insert} | own {own}").into_bytes())
         }
+        "abbruch-melden" => {
+            // Wartet höchstens 30 s auf den Abbruch; sieht der Job `cancelled() == true`, hält
+            // er das in einer Datei fest (Beweis, dass der Import wirkt: ohne ihn endet der Job
+            // erst durch die Gnadenfrist des Hosts, und die Datei entsteht nie).
+            for _ in 0..3000 {
+                if job_ctx::cancelled() {
+                    data::write(
+                        Area::Cache,
+                        "vertrag/abgebrochen.txt",
+                        b"cancelled() = true",
+                    )?;
+                    return Err("abgebrochen".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(b"nie abgebrochen".to_vec())
+        }
         "anhaengen" => {
             // Beginnt eine Datei im Zwischenspeicher und wartet auf den Abbruch, ohne `finish`.
             data::append(Area::Cache, "job.bin", b"halb")?;
@@ -1013,6 +1064,165 @@ fn kurz<T>(r: Result<T, String>) -> String {
     match r {
         Ok(_) => "ok".into(),
         Err(e) => e,
+    }
+}
+
+/// Nach `vertrag` Fall 11: `on-shutdown` schreibt `vertrag/beendet.txt`.
+static BEENDEN: AtomicBool = AtomicBool::new(false);
+
+/// Die Fälle des Befehls `vertrag` (Ziel des Aufrufs). Die Tests des Programms nennen sie mit
+/// demselben Namen; der Beweis (`vertrag_belegt.rs`) findet so den Fall zum Test.
+const VERTRAG_LOG: u64 = 1;
+const VERTRAG_DIALOG_AUF: u64 = 2;
+const VERTRAG_DIALOG_ZU: u64 = 3;
+const VERTRAG_DATEN: u64 = 4;
+const VERTRAG_JOB_ABBRUCH: u64 = 5;
+const VERTRAG_FL_ENTFERNEN: u64 = 6;
+const VERTRAG_FL_HOVER: u64 = 7;
+const VERTRAG_FL_FANG: u64 = 8;
+const VERTRAG_FL_HINWEIS: u64 = 9;
+const VERTRAG_GRIFF_ABBRUCH: u64 = 10;
+const VERTRAG_BEENDEN: u64 = 11;
+const VERTRAG_ORDNER_ABBRUCH: u64 = 12;
+const VERTRAG_RECHT: u64 = 13;
+const VERTRAG_FL_EBENEN: u64 = 14;
+const VERTRAG_FL_AUSWAHL: u64 = 15;
+const VERTRAG_FL_EINPASSEN: u64 = 16;
+const VERTRAG_ABSCHNITT_WEG: u64 = 17;
+const VERTRAG_FL_RASTER: u64 = 18;
+
+/// Die Beweisfälle vor dem Einfrieren (Etappe 7, Task 18) im Befehl `vertrag`; das Ziel wählt
+/// den Fall (die 100 Befehle sind voll). Jeder ruft einen Import, den sonst kein Fall prüft.
+fn vertrag_fall(fall: u64) -> Result<(), String> {
+    match fall {
+        // `log.write`: ein Eintrag im Protokoll des Plug-ins.
+        VERTRAG_LOG => {
+            log::write(Level::Warning, "vertrag log.write");
+            Ok(())
+        }
+        // `ui.open-dialog` und `ui.close-dialog` (Fall 3) mit der Kennung `vertrag`.
+        VERTRAG_DIALOG_AUF => ui::open_dialog(&Dialog {
+            id: "vertrag".into(),
+            title_key: "vertrag-titel".into(),
+            fields: vec![],
+        }),
+        VERTRAG_DIALOG_ZU => {
+            ui::close_dialog("vertrag");
+            Ok(())
+        }
+        // Eigener Datenordner: `append` und `finish`, `read-at`, `abort` und `remove`.
+        VERTRAG_DATEN => {
+            data::append(Area::Data, "vertrag/t.bin", b"abc")?;
+            data::append(Area::Data, "vertrag/t.bin", b"defg")?;
+            data::finish(Area::Data, "vertrag/t.bin")?;
+            let at = data::read_at(Area::Data, "vertrag/t.bin", 2, 3)?;
+            data::append(Area::Data, "vertrag/weg.bin", b"halb")?;
+            data::abort(Area::Data, "vertrag/weg.bin");
+            let weg = kurz(data::size(Area::Data, "vertrag/weg.bin"));
+            data::remove(Area::Data, "vertrag/t.bin")?;
+            let namen = data::list(Area::Data, "vertrag")?.join(",");
+            ui::message(
+                Level::Info,
+                &format!(
+                    "vertrag-daten {} | abort {weg} | liste [{namen}]",
+                    String::from_utf8_lossy(&at)
+                ),
+            );
+            Ok(())
+        }
+        // `job.cancel`: ein Job `abbruch-melden`, sofort abgebrochen; `on-job` meldet „job <id>
+        // cancelled“, der Job selbst schreibt `cache/vertrag/abgebrochen.txt`, sobald
+        // `job-ctx.cancelled` wahr ist.
+        VERTRAG_JOB_ABBRUCH => {
+            let id = job::start("abbruch-melden", b"", "job-text", &[], Watch::None)?;
+            job::cancel(id);
+            ui::message(Level::Info, &format!("vertrag-abbruch {id}"));
+            Ok(())
+        }
+        // Zeichenfläche `pruef`: `remove` (zwei Linien, eine entfernt), `want-hover`,
+        // `set-snap-points` und `set-cursor-hint`.
+        VERTRAG_FL_ENTFERNEN => {
+            let zwei = [
+                linie_mit(41, [0.0, 0.0], [1.0, 0.0]),
+                linie_mit(42, [0.0, 1.0], [1.0, 1.0]),
+            ];
+            canvas::upsert("pruef", "vertrag", &bytes(&zwei))?;
+            canvas::remove("pruef", "vertrag", &write_ids(&[41]))
+        }
+        VERTRAG_FL_HOVER => {
+            canvas::want_hover("pruef", true);
+            Ok(())
+        }
+        VERTRAG_FL_FANG => {
+            canvas::set_snap_points("pruef", "vertrag", &write_points(&[[1.0, 2.0], [3.0, 4.0]]))
+        }
+        VERTRAG_FL_HINWEIS => {
+            canvas::set_cursor_hint("vertrag-hinweis");
+            Ok(())
+        }
+        // `files.abort`: an den gewählten Griff anhängen und verwerfen; `finish` danach scheitert
+        // (`not-appending`), die Datei bleibt unverändert.
+        VERTRAG_GRIFF_ABBRUCH => {
+            let h = GRIFF.load(Ordering::Relaxed);
+            files::append(h, b"halb")?;
+            files::abort(h);
+            ui::message(
+                Level::Info,
+                &format!("vertrag-griff {}", kurz(files::finish(h))),
+            );
+            Ok(())
+        }
+        // `on-shutdown`: siehe [`BEENDEN`].
+        VERTRAG_BEENDEN => {
+            BEENDEN.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        // `folder.abort`: an `vertrag.txt` im freigegebenen Ordner anhängen und verwerfen;
+        // `finish` danach scheitert (`not-appending`), die Datei bleibt.
+        VERTRAG_ORDNER_ABBRUCH => {
+            folder::append("vertrag.txt", b"halb")?;
+            folder::abort("vertrag.txt");
+            ui::message(
+                Level::Info,
+                &format!("vertrag-ordner {}", kurz(folder::finish("vertrag.txt"))),
+            );
+            Ok(())
+        }
+        // `rights.granted`: meldet, ob der Ordner freigegeben ist, ohne zu fragen.
+        VERTRAG_RECHT => {
+            ui::message(
+                Level::Info,
+                &format!("vertrag-recht {}", rights::granted(Right::FsFolder)),
+            );
+            Ok(())
+        }
+        // Zeichenfläche `pruef`: `set-layers` (eine Ebene `vertrag`), `set-selection` (Linie 42)
+        // und `fit-view`.
+        VERTRAG_FL_EBENEN => canvas::set_layers(
+            "pruef",
+            &[LayerInfo {
+                id: "vertrag".into(),
+                label_key: "vertrag-ebene".into(),
+                order: 3,
+                visible: true,
+                selectable: true,
+                color: LayerColor::Role(planora_plugin::types::ColorRole::Foreground),
+            }],
+        ),
+        VERTRAG_FL_AUSWAHL => canvas::set_selection("pruef", &write_ids(&[42])),
+        VERTRAG_FL_EINPASSEN => {
+            canvas::fit_view("pruef");
+            Ok(())
+        }
+        // `document.remove` in einem Schritt.
+        VERTRAG_ABSCHNITT_WEG => {
+            document::begin("vertrag", &[])?;
+            document::remove()?;
+            document::commit()
+        }
+        // `set-grid`: Raster 2,5 mm auf der Fläche `pruef`.
+        VERTRAG_FL_RASTER => canvas::set_grid("pruef", 2.5),
+        _ => Err(format!("unbekannter Fall {fall}")),
     }
 }
 
@@ -1211,6 +1421,10 @@ fn rechnen(ms: u64) {
 impl Faelle {
     /// Die Anmeldung (`init`).
     fn anmelden(info: HostInfo) -> Result<Registration, String> {
+        // Ein Absturz in `init` (Etappe 7, Stacktrace): die Sprache „x-init-absturz“ löst ihn aus.
+        if info.language == "x-init-absturz" {
+            absturz_trap();
+        }
         if info.language == "x-riesen" {
             // 200 000 Befehle mit je 2 KiB Beschriftung (zusammen über 400 MiB) auf demselben Text.
             // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten
@@ -1516,6 +1730,11 @@ impl Faelle {
                 Ok(())
             }
             "panik" => panic!("absichtlicher Absturz"),
+            // Stacktrace und Panic-Hook (Etappe 7): eine Panik mit Meldung, eine mit 100 KiB Text
+            // (zwei Bytes je Zeichen) und ein Trap ohne Panik.
+            "absturz-panik" => panic!("absichtlich: Panik für den Panic-Hook"),
+            "absturz-panik-gross" => panic!("{}", "ä".repeat(50 * 1024)),
+            "absturz-trap" => absturz_trap(),
             "fehler" => Err("absichtlich".to_string()),
             "transaktion" => {
                 document::begin("schritt", &[])?;
@@ -1572,11 +1791,11 @@ impl Faelle {
             }
             "riesenliste" => {
                 let d = riesenliste();
-                ui::open_dialog(&d)
+                roh::ui::open_dialog(&d)
             }
             "riesentext" => {
-                planora::plugin::log::write(Level::Info, nullen());
-                ui::message(Level::Info, nullen());
+                roh::log::write(Level::Info, nullen());
+                roh::ui::message(Level::Info, nullen());
                 Ok(())
             }
             "riesen-bytes" => {
@@ -1588,9 +1807,9 @@ impl Faelle {
                         Vec::from_raw_parts(bytes.as_ptr().cast_mut(), bytes.len(), bytes.len())
                     },
                 });
-                let a = files::write(1, bytes).is_err();
-                let b = document::set(&s).is_err();
-                let c = folder::write("a.bin", bytes).is_err();
+                let a = roh::files::write(1, bytes).is_err();
+                let b = roh::document::set(&s).is_err();
+                let c = roh::folder::write("a.bin", bytes).is_err();
                 if a && b && c {
                     Ok(())
                 } else {
@@ -1604,7 +1823,7 @@ impl Faelle {
                     label_key: "text-dateien".into(),
                     extensions: (0..2_000_000).map(|_| geteilt(endung)).collect(),
                 }]);
-                ui::choose_file(FileMode::Open, &filter, "a.txt");
+                roh::ui::choose_file(FileMode::Open, &filter, "a.txt");
                 Ok(())
             }
             "zwei-gb-text" => {
@@ -1615,7 +1834,7 @@ impl Faelle {
                 let text = unsafe {
                     std::str::from_utf8_unchecked(std::slice::from_raw_parts(start, (1 << 31) - 1))
                 };
-                ui::message(Level::Info, text);
+                roh::ui::message(Level::Info, text);
                 Ok(())
             }
             "riesenfehler" => Err(nullen().to_string()),
@@ -1732,7 +1951,7 @@ impl Faelle {
                     Err(e) => Err(format!("socket: {e}")),
                 }
             }
-            "bausteine" | "vorschau-gleich" => ui::open_dialog(&bausteine()),
+            "bausteine" => ui::open_dialog(&bausteine()),
             // Derselbe Dialog noch einmal, die Vorschau mit nur zwei Linien.
             "vorschau-zwei" => {
                 let mut d = bausteine();
@@ -1855,8 +2074,8 @@ impl Faelle {
     }
 }
 
-impl Guest for Faelle {
-    fn init(info: HostInfo) -> Result<Registration, String> {
+impl Plugin for Faelle {
+    fn init(&mut self, info: HostInfo) -> Result<Registration, String> {
         ablage_versuch();
         ui::message(
             Level::Info,
@@ -1871,7 +2090,7 @@ impl Guest for Faelle {
         Faelle::anmelden(info)
     }
 
-    fn on_document(e: DocumentEvent) {
+    fn on_document(&mut self, e: DocumentEvent) {
         let name = match e {
             DocumentEvent::Opened => "opened",
             DocumentEvent::Switched => "switched",
@@ -1887,7 +2106,7 @@ impl Guest for Faelle {
         );
     }
 
-    fn section_upgrade(old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn section_upgrade(&mut self, old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         if old_schema == 0 {
             return Err("Schema 0 kenne ich nicht".into());
         }
@@ -1897,7 +2116,7 @@ impl Guest for Faelle {
         Ok([format!("v{old_schema}:").into_bytes(), bytes].concat())
     }
 
-    fn tree() -> Vec<TreeNode> {
+    fn tree(&mut self) -> Vec<TreeNode> {
         if GROSS.load(Ordering::Relaxed) {
             return (0..10_000)
                 .map(|i| knoten(&format!("g{i}"), None, &[]))
@@ -1955,7 +2174,7 @@ impl Guest for Faelle {
         ]
     }
 
-    fn on_tree(node: String, e: TreeEvent) {
+    fn on_tree(&mut self, node: String, e: TreeEvent) {
         if node == "lesen" {
             // Drei Lesezugriffe; ihre Zeit im Programm zählt nicht zur Frist.
             let n = (0..3).filter(|_| document::get().is_some()).count();
@@ -2000,14 +2219,14 @@ impl Guest for Faelle {
         ui::message(Level::Info, &format!("baum {node}: {was}"));
     }
 
-    fn on_model(changed: Vec<u64>) {
+    fn on_model(&mut self, changed: Vec<u64>) {
         ui::message(
             Level::Info,
             &format!("modell {changed:?}, schreiben: {}", schreibversuch()),
         );
     }
 
-    fn handle_dialog(id: String, event: DialogEvent) -> Result<(), String> {
+    fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<(), String> {
         if id == "bearbeiten" {
             if matches!(event, DialogEvent::Ok(_)) {
                 document::begin("", &[])?;
@@ -2049,7 +2268,7 @@ impl Guest for Faelle {
         Ok(())
     }
 
-    fn on_result(_id: u64, result: RequestResult) {
+    fn on_result(&mut self, _id: u64, result: RequestResult) {
         if let RequestResult::File(h) = result {
             GRIFF.store(h, Ordering::Relaxed);
             if STUECK_ZIEL.swap(false, Ordering::Relaxed) {
@@ -2094,9 +2313,15 @@ impl Guest for Faelle {
         }
     }
 
-    fn shutdown() {}
+    fn on_shutdown(&mut self) {
+        // Nach `vertrag` Fall 11 hinterlässt das Ende eine Datei im Datenordner (Beweis, dass
+        // das Programm `on-shutdown` ruft); sonst nichts, damit andere Tests ihren Ordner sehen.
+        if BEENDEN.load(Ordering::Relaxed) {
+            let _ = data::write(Area::Data, "vertrag/beendet.txt", b"beendet");
+        }
+    }
 
-    fn on_canvas(workspace: String, e: CanvasEvent) -> Result<(), String> {
+    fn on_canvas(&mut self, workspace: String, e: CanvasEvent) -> Result<(), String> {
         if FL_ENDLOS.load(Ordering::Relaxed) {
             // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
             let mut n: u64 = 0;
@@ -2194,25 +2419,28 @@ impl Guest for Faelle {
         }
     }
 
-    fn workspace_tree(_workspace: String) -> Vec<TreeNode> {
+    fn workspace_tree(&mut self, _workspace: String) -> Vec<TreeNode> {
         let ids = FL_ELEMENTE.lock().map(|v| v.clone()).unwrap_or_default();
         ids.iter()
             .map(|id| knoten(&format!("e{id}"), None, &[]))
             .collect()
     }
 
-    fn on_workspace_tree(_workspace: String, node: String, _e: TreeEvent) {
+    fn on_workspace_tree(&mut self, _workspace: String, node: String, _e: TreeEvent) {
         ui::message(Level::Info, &format!("knoten {node}"));
     }
 
     // Befehle, Kontextmenü, Tooltip, Einstellungen, Umgebung, Zwischenablage.
 
-    fn run_command_in(id: String, ctx: CommandContext) -> Result<(), String> {
+    fn run_command_in(&mut self, id: String, ctx: CommandContext) -> Result<(), String> {
         if id == "job" {
             return job_starten(ctx.target.unwrap_or(0));
         }
         if id == "koerper" {
             return koerper_fall(ctx.target.unwrap_or(0));
+        }
+        if id == "vertrag" {
+            return vertrag_fall(ctx.target.unwrap_or(0));
         }
         if id == "kontext" || id == "platz-koerper" {
             // Meldet, womit der Befehl aufgerufen wurde (Arbeitsbereich und Ziel).
@@ -2228,7 +2456,7 @@ impl Guest for Faelle {
     /// Kontextmenü der Fläche `pruef`: ohne Treffer (`ids` leer) keines; mit Element 99 ein riesiges
     /// (1000 Einträge, Ebenen 0 bis 5); sonst ein Befehl, eine Trennlinie und ein Untermenü mit
     /// dem Befehl `kontext`. Nach `menue-endlos-an` ohne Ende.
-    fn context_menu(workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
+    fn context_menu(&mut self, workspace: String, _at: (f64, f64), ids: Vec<u64>) -> Vec<MenuItem> {
         ablage_versuch();
         if MENUE_ENDLOS.load(Ordering::Relaxed) {
             // Absichtlich ohne Ende: die Frist der Oberfläche muss greifen.
@@ -2258,8 +2486,9 @@ impl Guest for Faelle {
     }
 
     /// Tooltip der Fläche `pruef`: Element 1 nennt sein Maß (nach `tooltip-neu` ein anderes),
-    /// Element 2 einen Text von 2 KiB, sonst keiner.
-    fn tooltip(workspace: String, id: u64) -> Option<String> {
+    /// Element 2 einen Text von 2 KiB, Element 4 einen Job-Start im lesenden Aufruf, Element 5
+    /// die Reihenfolge der Prüfungen von `job.start`; sonst keiner.
+    fn tooltip(&mut self, workspace: String, id: u64) -> Option<String> {
         ablage_versuch();
         if workspace != "pruef" {
             return None;
@@ -2273,17 +2502,29 @@ impl Guest for Faelle {
                 "job {}",
                 kurz(job::start("echo", b"", "job-text", &[], Watch::None))
             )),
+            // Reihenfolge der Prüfungen von `job.start`: Art, Eingabe und Text vor
+            // „darf nur lesen“ (Final-Review M2; der Test-Host prüft gleich).
+            5 => {
+                let gross = vec![0u8; (64 << 20) + 1];
+                let lang = "k".repeat(257);
+                Some(format!(
+                    "{} | {} | {}",
+                    kurz(job::start(&lang, &gross, "job-text", &[], Watch::None)),
+                    kurz(job::start("echo", &gross, &lang, &[], Watch::None)),
+                    kurz(job::start("echo", b"", &lang, &[], Watch::None))
+                ))
+            }
             _ => None,
         }
     }
 
-    fn on_settings(changed: Vec<String>) {
+    fn on_settings(&mut self, changed: Vec<String>) {
         // Zuerst der Schreibversuch: die Statuszeile zeigt die jüngste Meldung.
         ablage_versuch();
         ui::message(Level::Info, &format!("einstellungen {changed:?}"));
     }
 
-    fn on_environment(e: Environment) {
+    fn on_environment(&mut self, e: Environment) {
         // Zuerst der Schreibversuch und der Text in der Sprache der Umgebung (der Wechsel muss
         // `i18n.text` erreichen); die Meldung mit der Umgebung kommt zuletzt (die Statuszeile
         // zeigt die jüngste).
@@ -2299,27 +2540,27 @@ impl Guest for Faelle {
     }
 
     /// Meldet Art und Kennung des Ziels und den Text.
-    fn on_paste(target: ClipTarget, text: String) -> Result<(), String> {
+    fn on_paste(&mut self, target: ClipTarget, text: String) -> Result<(), String> {
         let (art, id) = ziel(&target);
         ui::message(Level::Info, &format!("eingefuegt {art} {id} {text}"));
         Ok(())
     }
 
-    fn on_copy(_target: ClipTarget) -> Result<(), String> {
+    fn on_copy(&mut self, _target: ClipTarget) -> Result<(), String> {
         clipboard::write_text("kopiert")
     }
 
-    fn on_cut(_target: ClipTarget) -> Result<(), String> {
+    fn on_cut(&mut self, _target: ClipTarget) -> Result<(), String> {
         ui::message(Level::Info, "ausgeschnitten");
         Ok(())
     }
 
     // Hintergrund-Aufgaben (0.5): läuft in einer eigenen Instanz (eigener Speicher, kein `init`).
-    fn run_job(kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn run_job(&mut self, kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
         job_rechnen(&kind, input)
     }
 
-    fn on_job(id: JobId, outcome: JobOutcome) {
+    fn on_job(&mut self, id: JobId, outcome: JobOutcome) {
         job_schreiben(id, &outcome);
         let text = match outcome {
             JobOutcome::Done(b) => {
@@ -2334,7 +2575,7 @@ impl Guest for Faelle {
         ui::message(Level::Info, &format!("job {id} {text}"));
     }
 
-    fn on_edit_body(body: u64, params: Vec<u8>) -> Result<(), String> {
+    fn on_edit_body(&mut self, body: u64, params: Vec<u8>) -> Result<(), String> {
         ui::message(Level::Info, &format!("bearbeiten {body} {}", params.len()));
         if params == b"dialog" {
             // Bearbeiten mit Dialog: „OK“ ersetzt den Körper (ohne Beschriftung des Schritts),
@@ -2350,4 +2591,4 @@ impl Guest for Faelle {
     }
 }
 
-export!(Faelle);
+planora_plugin::export!(Faelle);

@@ -1,0 +1,28 @@
+[package]
+name = "planora-plugin"
+description = "SDK für PlanoraCAD-Plug-ins: Vertrag (WIT), Hülle, Importe und Zeichenflächenformat"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://github.com/KaelanTesseract/PlanoraCAD/blob/master/docs/plugins/entwickler.md"
+keywords = ["planoracad", "plugin", "cad"]
+
+[features]
+# Der Test-Host für Plug-ins auf dem Rechner des Entwicklers (`cargo test` ohne PlanoraCAD). Ohne
+# das Feature endet auf dem Host-Ziel jeder Aufruf der Importe mit einer Panik und einem Hinweis.
+test-host = ["dep:sys-locale"]
+
+[dependencies]
+planora-plugin-draw = { version = "1.0.0", path = "../planora-plugin-draw" }
+sys-locale = { workspace = true, optional = true }
+wit-bindgen.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

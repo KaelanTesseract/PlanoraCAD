@@ -154,6 +154,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         }
         Action::Projects => return MenuRequest::Projects,
         Action::FeedbackOpen => return MenuRequest::Feedback,
+        // Ohne Entwicklermodus ist kein Entwicklungs-Plug-in geladen: dann tut die Taste nichts.
+        Action::PluginReload => ws.plugins.reload_all_dev(),
         Action::Save => app::begin_save(ws, false),
         Action::Close => {
             let i = ws.active;

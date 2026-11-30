@@ -7,8 +7,8 @@ use planora_plugin_host::canvas::{CanvasCall, CanvasMode};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
 use planora_plugin_host::runtime::{
-    CanvasEvent, Level, Modifiers, MouseButton, PluginError, Pointer, Section, SnapKind, ToolEnd,
-    TreeEvent,
+    CanvasEvent, CommandContext, Level, Modifiers, MouseButton, PluginError, Pointer, Section,
+    SnapKind, ToolEnd, TreeEvent,
 };
 use planora_plugin_host::{EntryState, HostEvent, HostServices, PluginHost};
 use std::collections::BTreeMap;
@@ -18,6 +18,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
+/// Fälle des Befehls `vertrag` von test-faelle (Ziel des Aufrufs; gleiche Namen im Plug-in).
+const VERTRAG_FL_ENTFERNEN: u64 = 6;
+const VERTRAG_FL_HOVER: u64 = 7;
+const VERTRAG_FL_FANG: u64 = 8;
+const VERTRAG_FL_HINWEIS: u64 = 9;
+const VERTRAG_FL_EBENEN: u64 = 14;
+const VERTRAG_FL_AUSWAHL: u64 = 15;
+const VERTRAG_FL_EINPASSEN: u64 = 16;
+const VERTRAG_ABSCHNITT_WEG: u64 = 17;
+const VERTRAG_FL_RASTER: u64 = 18;
 
 /// Löscht den Temp-Fundort am Ende des Tests.
 struct Ort(Places);
@@ -317,6 +327,10 @@ fn tool_commits_one_step_on_second_click() {
     );
     klick(&mut h, 5.0);
     assert_eq!(rec.dokument(), ["begin:linie", "set", "commit"]);
+    // Die Vorschau wird geleert (`clear-layer`), bevor das Werkzeug endet.
+    assert!(rec.calls().iter().any(
+        |c| matches!(c, CanvasCall::ClearLayer { workspace, layer } if workspace == "pruef" && layer == "vorschau")
+    ));
     assert!(
         rec.calls()
             .iter()
@@ -452,4 +466,98 @@ fn workspace_switch_is_not_a_user_call() {
             meldungen(&ev)
         );
     }
+}
+
+/// Führt den Fall `fall` des Befehls `vertrag` aus (Ziel des Aufrufs).
+fn vertrag(h: &mut PluginHost, fall: u64) {
+    h.run_command_in(
+        FAELLE,
+        "vertrag",
+        CommandContext {
+            workspace: None,
+            target: Some(fall),
+        },
+    );
+}
+
+/// Beweis vor dem Einfrieren (Task 18): `canvas.remove`, `canvas.want-hover`,
+/// `canvas.set-snap-points` und `canvas.set-cursor-hint` (übersetzt) kommen geprüft und gelesen
+/// bei den Diensten des Programms an (`vertrag` Fall 6 bis 9).
+#[test]
+fn remove_hover_snap_and_hint_reach_services() {
+    let (mut h, rec) = faelle_mit_diensten();
+    vertrag(&mut h, VERTRAG_FL_ENTFERNEN);
+    let calls = rec.calls();
+    assert!(
+        matches!(&calls[..], [
+            CanvasCall::Upsert { layer, elements, .. },
+            CanvasCall::Remove { workspace, layer: l2, ids },
+        ] if layer == "vertrag" && elements.len() == 2 && workspace == "pruef" && l2 == "vertrag" && ids == &[41]),
+        "{calls:?}"
+    );
+    vertrag(&mut h, VERTRAG_FL_HOVER);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::WantHover { workspace, on: true }) if workspace == "pruef"),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, VERTRAG_FL_FANG);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::SetSnapPoints { workspace, layer, points })
+            if workspace == "pruef" && layer == "vertrag" && points == &[[1.0, 2.0], [3.0, 4.0]]),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, VERTRAG_FL_HINWEIS);
+    let hinweis = match rec.calls().last() {
+        Some(CanvasCall::SetCursorHint { text }) => text.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        matches!(
+            hinweis.as_deref(),
+            Some("Vertrag: Punkt wählen" | "Contract: select point")
+        ),
+        "{hinweis:?}"
+    );
+    assert!(meldungen(&h.poll()).is_empty());
+}
+
+/// Beweis vor dem Einfrieren (Task 18): `canvas.set-layers`, `canvas.set-selection`,
+/// `canvas.fit-view`, `canvas.set-grid` und `document.remove` (in einem Schritt) aus test-faelle kommen geprüft bei
+/// den Diensten an (`vertrag` Fall 14 bis 18).
+#[test]
+fn layers_selection_fit_and_section_remove_reach_services() {
+    let (mut h, rec) = faelle_mit_diensten();
+    vertrag(&mut h, VERTRAG_FL_EBENEN);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::SetLayers { workspace, layers })
+            if workspace == "pruef" && layers.len() == 1 && layers[0].id == "vertrag" && layers[0].order == 3),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, VERTRAG_FL_AUSWAHL);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::SetSelection { workspace, ids })
+            if workspace == "pruef" && ids == &[42]),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, VERTRAG_FL_EINPASSEN);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::FitView { workspace }) if workspace == "pruef"),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, VERTRAG_FL_RASTER);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::SetGrid { workspace, spacing })
+            if workspace == "pruef" && *spacing == 2.5),
+        "{:?}",
+        rec.calls()
+    );
+    assert!(rec.dokument().is_empty());
+    vertrag(&mut h, VERTRAG_ABSCHNITT_WEG);
+    assert_eq!(rec.dokument(), ["begin:vertrag", "remove", "commit"]);
+    assert!(meldungen(&h.poll()).is_empty());
 }

@@ -5,6 +5,7 @@
 //! `watch section`, 9 riesig, 13 anhaengen und auf den Abbruch warten, 14 anhaengen und endlos,
 //! 15 echo mit 64 MiB Eingabe, 16 koerper).
 
+use planora_i18n::tr;
 use planora_plugin_host::jobs::{CANCEL_GRACE, MAX_JOB_INPUT, MAX_QUEUED, MAX_RUNNING};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
@@ -16,6 +17,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
+/// Fälle des Befehls `vertrag` von test-faelle (Ziel des Aufrufs; gleiche Namen im Plug-in).
+const VERTRAG_JOB_ABBRUCH: u64 = 5;
 
 /// Fälle des Befehls `job` (Ziel des Aufrufs).
 const ECHO: u64 = 1;
@@ -620,6 +623,28 @@ fn job_start_refused_in_read_only_call() {
     aufraeumen(&p);
 }
 
+/// Final-Review M2: Reihenfolge der Prüfungen von `job.start` im Programm. Die rohe Bindung prüft
+/// Art, Eingabe und Text vor dem Kopieren, erst danach kommt „darf nur lesen“: ein lesender
+/// Aufruf mit zu langer Art, zu großer Eingabe oder zu langem Text bekommt diese Fehler. Der
+/// Test-Host prüft gleich (`sdk/planora-plugin/tests/test_host_jobs.rs`,
+/// `job_start_pruefreihenfolge_wie_programm`).
+#[test]
+fn job_start_check_order() {
+    let (mut h, p) = gestartet("reihenfolge");
+    let text = h.tooltip(FAELLE, "pruef", 5).unwrap();
+    let teile: Vec<&str> = text.split(" | ").collect();
+    let lang = tr!("plugin-command-string-too-long", max = "256");
+    let gross = tr!("plugin-data-too-large", max = "64");
+    assert_eq!(
+        teile,
+        [lang.as_str(), gross.as_str(), lang.as_str()],
+        "{text}"
+    );
+    assert!(job_balken(&h.poll()).is_empty());
+    assert!(h.take_finished_jobs().is_empty());
+    aufraeumen(&p);
+}
+
 /// Solange Jobs laufen, hat der Host Arbeit (die App zeichnet weiter und ruft `poll`).
 #[test]
 fn running_jobs_keep_host_pending() {
@@ -721,5 +746,44 @@ fn job_inputs_together_are_capped() {
     assert_eq!(job_balken(&h.poll()), [(9, true)]);
     h.set_enabled(FAELLE, false);
     h.poll();
+    aufraeumen(&p);
+}
+
+/// Beweis vor dem Einfrieren (Task 18): Das Plug-in bricht seinen eigenen Job mit `job.cancel`
+/// ab (`vertrag` Fall 5); der Job sieht `job-ctx.cancelled() == true`, hält das in
+/// `cache/vertrag/abgebrochen.txt` fest und endet sofort; `on-job` bekommt `cancelled`. Gäbe
+/// `cancelled` nie `true`, wartete der Job bis zur Gnadenfrist, und die Datei fehlte.
+#[test]
+fn plugin_cancels_own_job() {
+    let (mut h, p) = gestartet("selbst-abbrechen");
+    let gesehen = p.data().join(FAELLE).join("cache/vertrag/abgebrochen.txt");
+    let t = Instant::now();
+    h.run_command_in(
+        FAELLE,
+        "vertrag",
+        CommandContext {
+            workspace: None,
+            target: Some(VERTRAG_JOB_ABBRUCH),
+        },
+    );
+    let events = h.poll();
+    assert_eq!(
+        meldungen(&events),
+        [(Level::Info, "vertrag-abbruch 1".to_string())]
+    );
+    let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(10));
+    assert_eq!(jobs[0].outcome, JobOutcome::Cancelled);
+    assert_eq!(
+        std::fs::read(&gesehen).unwrap(),
+        b"cancelled() = true",
+        "der Job sah den Abbruch"
+    );
+    assert!(t.elapsed() < CANCEL_GRACE, "{:?}", t.elapsed());
+    let job = jobs.into_iter().next().unwrap();
+    h.deliver_job(job.clone(), job.outcome.clone());
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "job 1 cancelled".to_string())]
+    );
     aufraeumen(&p);
 }

@@ -1,0 +1,228 @@
+{
+ "packages": [
+  {
+   "name": "plugin",
+   "version": "0.1.0",
+   "id": "path+file:///@DATA@/pakete/plugin#0.1.0",
+   "license": "MIT",
+   "license_file": null,
+   "description": null,
+   "source": null,
+   "dependencies": [],
+   "targets": [],
+   "features": {},
+   "manifest_path": "@DATA@/pakete/plugin/Cargo.toml",
+   "metadata": null,
+   "publish": null,
+   "authors": [],
+   "categories": [],
+   "keywords": [],
+   "readme": null,
+   "repository": null,
+   "homepage": null,
+   "documentation": null,
+   "edition": "2021",
+   "links": null,
+   "default_run": null,
+   "rust_version": null
+  },
+  {
+   "name": "a",
+   "version": "1.0.0",
+   "id": "registry+https://github.com/rust-lang/crates.io-index#a@1.0.0",
+   "license": "MIT",
+   "license_file": null,
+   "description": null,
+   "source": "registry+https://github.com/rust-lang/crates.io-index",
+   "dependencies": [],
+   "targets": [],
+   "features": {},
+   "manifest_path": "@DATA@/pakete/a/Cargo.toml",
+   "metadata": null,
+   "publish": null,
+   "authors": [],
+   "categories": [],
+   "keywords": [],
+   "readme": null,
+   "repository": null,
+   "homepage": null,
+   "documentation": null,
+   "edition": "2021",
+   "links": null,
+   "default_run": null,
+   "rust_version": null
+  },
+  {
+   "name": "bd",
+   "version": "1.1.0",
+   "id": "registry+https://github.com/rust-lang/crates.io-index#bd@1.1.0",
+   "license": "MIT",
+   "license_file": null,
+   "description": null,
+   "source": "registry+https://github.com/rust-lang/crates.io-index",
+   "dependencies": [],
+   "targets": [],
+   "features": {},
+   "manifest_path": "@DATA@/pakete/bd/Cargo.toml",
+   "metadata": null,
+   "publish": null,
+   "authors": [],
+   "categories": [],
+   "keywords": [],
+   "readme": null,
+   "repository": null,
+   "homepage": null,
+   "documentation": null,
+   "edition": "2021",
+   "links": null,
+   "default_run": null,
+   "rust_version": null
+  },
+  {
+   "name": "d",
+   "version": "0.9.0",
+   "id": "registry+https://github.com/rust-lang/crates.io-index#d@0.9.0",
+   "license": null,
+   "license_file": null,
+   "description": null,
+   "source": "registry+https://github.com/rust-lang/crates.io-index",
+   "dependencies": [],
+   "targets": [],
+   "features": {},
+   "manifest_path": "@DATA@/pakete/d/Cargo.toml",
+   "metadata": null,
+   "publish": null,
+   "authors": [],
+   "categories": [],
+   "keywords": [],
+   "readme": null,
+   "repository": null,
+   "homepage": null,
+   "documentation": null,
+   "edition": "2021",
+   "links": null,
+   "default_run": null,
+   "rust_version": null
+  },
+  {
+   "name": "f",
+   "version": "2.0.0",
+   "id": "registry+https://github.com/rust-lang/crates.io-index#f@2.0.0",
+   "license": "MIT",
+   "license_file": "LIZENZ.txt",
+   "description": null,
+   "source": "registry+https://github.com/rust-lang/crates.io-index",
+   "dependencies": [],
+   "targets": [],
+   "features": {},
+   "manifest_path": "@DATA@/pakete/f/Cargo.toml",
+   "metadata": null,
+   "publish": null,
+   "authors": [],
+   "categories": [],
+   "keywords": [],
+   "readme": null,
+   "repository": null,
+   "homepage": null,
+   "documentation": null,
+   "edition": "2021",
+   "links": null,
+   "default_run": null,
+   "rust_version": null
+  }
+ ],
+ "workspace_members": [
+  "path+file:///@DATA@/pakete/plugin#0.1.0"
+ ],
+ "workspace_default_members": [
+  "path+file:///@DATA@/pakete/plugin#0.1.0"
+ ],
+ "resolve": {
+  "nodes": [
+   {
+    "id": "path+file:///@DATA@/pakete/plugin#0.1.0",
+    "dependencies": [
+     "registry+https://github.com/rust-lang/crates.io-index#d@0.9.0",
+     "registry+https://github.com/rust-lang/crates.io-index#a@1.0.0"
+    ],
+    "deps": [
+     {
+      "name": "d",
+      "pkg": "registry+https://github.com/rust-lang/crates.io-index#d@0.9.0",
+      "dep_kinds": [
+       {
+        "kind": null,
+        "target": null
+       }
+      ]
+     },
+     {
+      "name": "a",
+      "pkg": "registry+https://github.com/rust-lang/crates.io-index#a@1.0.0",
+      "dep_kinds": [
+       {
+        "kind": null,
+        "target": null
+       }
+      ]
+     }
+    ],
+    "features": []
+   },
+   {
+    "id": "registry+https://github.com/rust-lang/crates.io-index#a@1.0.0",
+    "dependencies": [
+     "registry+https://github.com/rust-lang/crates.io-index#f@2.0.0",
+     "registry+https://github.com/rust-lang/crates.io-index#bd@1.1.0"
+    ],
+    "deps": [
+     {
+      "name": "f",
+      "pkg": "registry+https://github.com/rust-lang/crates.io-index#f@2.0.0",
+      "dep_kinds": [
+       {
+        "kind": null,
+        "target": null
+       }
+      ]
+     },
+     {
+      "name": "bd",
+      "pkg": "registry+https://github.com/rust-lang/crates.io-index#bd@1.1.0",
+      "dep_kinds": [
+       {
+        "kind": "build",
+        "target": null
+       }
+      ]
+     }
+    ],
+    "features": []
+   },
+   {
+    "id": "registry+https://github.com/rust-lang/crates.io-index#d@0.9.0",
+    "dependencies": [],
+    "deps": [],
+    "features": []
+   },
+   {
+    "id": "registry+https://github.com/rust-lang/crates.io-index#f@2.0.0",
+    "dependencies": [],
+    "deps": [],
+    "features": []
+   },
+   {
+    "id": "registry+https://github.com/rust-lang/crates.io-index#bd@1.1.0",
+    "dependencies": [],
+    "deps": [],
+    "features": []
+   }
+  ],
+  "root": "path+file:///@DATA@/pakete/plugin#0.1.0"
+ },
+ "workspace_root": "@DATA@/pakete/plugin",
+ "target_directory": "@DATA@/pakete/plugin/target",
+ "build_directory": null,
+ "metadata": null,
+ "version": 1
+}

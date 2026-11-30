@@ -15,13 +15,17 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
 use planora_plugin_host::rights::Answer;
-use planora_plugin_host::runtime::FileMode;
+use planora_plugin_host::runtime::{CommandContext, FileMode};
 use planora_project::config::{Config, PluginConfig};
 use planora_project::library::Library;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
+/// Fälle des Befehls `vertrag` von test-faelle (Ziel des Aufrufs; gleiche Namen im Plug-in).
+const VERTRAG_GRIFF_ABBRUCH: u64 = 10;
+const VERTRAG_ORDNER_ABBRUCH: u64 = 12;
+const VERTRAG_RECHT: u64 = 13;
 
 /// Fundorte in Temp mit `test-faelle`, das hier auch `fs-folder` verlangt.
 fn orte(root: &Path) -> Places {
@@ -588,6 +592,30 @@ fn append_then_finish_replaces_target_atomically() {
     assert_eq!(namen(&daten), ["b.txt"]);
 }
 
+/// `files.abort` (Beweis vor dem Einfrieren, Task 18): `vertrag` Fall 10 hängt an den gewählten
+/// Griff an und verwirft; die Zwischendatei ist weg, das Ziel bleibt, `finish` danach scheitert
+/// mit `not-appending`.
+#[test]
+fn abort_drops_appended_bytes() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-abbruch");
+    let daten = root.join("daten");
+    let b = daten.join("b.txt");
+    std::fs::write(&b, "alt").unwrap();
+    ziel_waehlen(&mut ws, &ctx, &b);
+    plugin_document::run_command_in(
+        &mut ws,
+        FAELLE,
+        "vertrag",
+        CommandContext {
+            workspace: None,
+            target: Some(VERTRAG_GRIFF_ABBRUCH),
+        },
+    );
+    hat(&meldungen(&mut ws, &ctx), "vertrag-griff not-appending");
+    assert_eq!(std::fs::read(&b).unwrap(), b"alt");
+    assert_eq!(namen(&daten), ["b.txt"]);
+}
+
 #[test]
 fn instance_end_mid_append_keeps_target() {
     let (mut ws, ctx, root) = arbeitsbereich("stueck-ende");
@@ -671,6 +699,38 @@ fn folder_chunks_need_write_grant() {
     );
     assert_eq!(std::fs::read(daten.join("neu.txt")).unwrap(), b"stueck");
     assert_eq!(namen(&daten), ["a.txt", "neu.txt"]);
+}
+
+/// Beweis vor dem Einfrieren (Task 18): `rights.granted` meldet die Freigabe des Ordners, ohne
+/// zu fragen (`vertrag` Fall 13), und `folder.abort` verwirft einen Anhang: keine Teildatei, das
+/// Ziel bleibt, `finish` danach scheitert mit `not-appending` (Fall 12).
+#[test]
+fn folder_abort_and_granted() {
+    let (mut ws, ctx, root) = arbeitsbereich("ordner-abbruch");
+    let daten = root.join("daten");
+    std::fs::write(daten.join("vertrag.txt"), "alt").unwrap();
+    let fall = |ws: &mut Workspace, ctx: &egui::Context, n: u64| {
+        plugin_document::run_command_in(
+            ws,
+            FAELLE,
+            "vertrag",
+            CommandContext {
+                workspace: None,
+                target: Some(n),
+            },
+        );
+        meldungen(ws, ctx)
+    };
+    hat(&fall(&mut ws, &ctx, VERTRAG_RECHT), "vertrag-recht false");
+    assert!(ws.plugins.prompts.is_empty(), "granted fragt nicht");
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    hat(&fall(&mut ws, &ctx, VERTRAG_RECHT), "vertrag-recht true");
+    hat(
+        &fall(&mut ws, &ctx, VERTRAG_ORDNER_ABBRUCH),
+        "vertrag-ordner not-appending",
+    );
+    assert_eq!(std::fs::read(daten.join("vertrag.txt")).unwrap(), b"alt");
+    assert_eq!(namen(&daten), ["vertrag.txt"]);
 }
 
 /// Eine neue Instanz hängt im Ordner an, bevor ihr erstes Ereignis (Datei-Dialog, Nachfrage,
