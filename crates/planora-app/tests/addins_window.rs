@@ -2397,12 +2397,15 @@ fn settings_show_unavailable_right() {
     let places = orte("recht-fenster", &[], &["test-faelle"]);
     let toml = places.user.join(FAELLE).join("plugin.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
-    std::fs::write(
-        &toml,
-        text.replace("rights = [\"net\"]", "rights = [\"model-write\"]")
-            .replace("net-hosts = [\"example.org\"]\n", ""),
-    )
-    .unwrap();
+    let neu = text
+        .replace("rights = [\"net\"]", "rights = [\"model-write\"]")
+        .replace(
+            "net-hosts = [\"example.org\"]
+",
+            "",
+        );
+    assert_ne!(neu, text, "das Test-Manifest hat sich geändert");
+    std::fs::write(&toml, neu).unwrap();
     let mut h = harness("recht-fenster", places, Config::default());
     let seen = waehlen(&mut h, FAELLE);
     assert!(

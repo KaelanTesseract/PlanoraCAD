@@ -1915,3 +1915,25 @@ fn huge_numbers_show_scientific() {
         assert!(find(&seen, "2,5").is_some(), "{}", join(&seen));
     });
 }
+
+/// Riesenzahlen bei einem Längenfeld in Zoll: der Text steht in der Anzeigeeinheit und liest sich
+/// als derselbe Wert in mm zurück (Hin- und Rückweg).
+#[test]
+fn huge_length_in_inches_round_trips() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        with_unit(DisplayUnit::Zoll, || {
+            let ctx = kontext();
+            // 2,54e20 mm = 1e19 Zoll.
+            let mm = 2.54e20;
+            let mut d = dialog_mit(vec![feld("laenge", "probe-breite", zahl(mm, Unit::Length))]);
+            dialog_bild(&ctx, &mut d, vec![]);
+            let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+            assert!(find(&seen, "1e19").is_some(), "{}", join(&seen));
+            assert!(find(&seen, "2,54e20").is_none(), "{}", join(&seen));
+            let (v, _) =
+                plugin_dialog::resolve_number("1e19", ParamUnit::Length, &ParamScope::default())
+                    .unwrap();
+            assert!((v - mm).abs() <= mm * 1e-12, "{v}");
+        });
+    });
+}

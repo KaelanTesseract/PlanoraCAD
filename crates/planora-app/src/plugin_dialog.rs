@@ -125,9 +125,15 @@ fn param_unit(u: Unit) -> ParamUnit {
 /// wissenschaftlicher Schreibweise („1e300“), damit das Feld nicht hunderte Ziffern zeigt. Der
 /// Text bleibt verlustfrei lesbar (`resolve_number` nimmt „1e300“).
 fn value_text_short(value: f64, unit: ParamUnit) -> String {
-    let a = value.abs();
+    // Der Text steht in der Anzeigeeinheit (Länge in Zoll umgerechnet), auch in der
+    // wissenschaftlichen Schreibweise; die Grenzen gelten für diese Zahl.
+    let shown = match (unit, planora_i18n::current_unit()) {
+        (ParamUnit::Length, u @ planora_i18n::DisplayUnit::Zoll) => u.to_display(value),
+        _ => value,
+    };
+    let a = shown.abs();
     if a >= 1e15 || (a != 0.0 && a < 1e-9) {
-        planora_i18n::localize_decimal(&format!("{value:e}"))
+        planora_i18n::localize_decimal(&format!("{shown:e}"))
     } else {
         formula_field::value_field_text(value, unit)
     }
