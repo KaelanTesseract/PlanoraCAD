@@ -340,6 +340,61 @@ fn ordner_aus_crate_im_arbeitsbereich() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Final-Review M1: Aus dem Ordner einer Kiste wird höchstens bis zur Wurzel ihres
+/// Arbeitsbereichs gesucht. Ein `target/planora/<id>` darüber (etwa ein fremdes
+/// `C:\target\planora\<id>`) wird nie gefunden: weder über einem Arbeitsbereich mit
+/// `[workspace]`, noch über einer Kiste mit `Cargo.lock`, noch ganz ohne Arbeitsbereich.
+#[test]
+fn suche_endet_am_arbeitsbereich() {
+    let root = wurzel("grenze");
+    let pflanzen = |oben: &Path, id: &str| {
+        let fremd = oben.join("target").join("planora").join(id);
+        std::fs::create_dir_all(&fremd).unwrap();
+        std::fs::write(fremd.join("plugin.toml"), toml_mit_kennung(&root, id)).unwrap();
+        std::fs::write(fremd.join("plugin.wasm"), b"0").unwrap();
+        fremd
+    };
+    let kiste = |dir: &Path, id: &str| {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"k\"\n").unwrap();
+        std::fs::write(dir.join("plugin.toml"), toml_mit_kennung(&root, id)).unwrap();
+    };
+
+    // Arbeitsbereich mit `[workspace]`, ungebaut; darüber ein gepflanzter Bau.
+    let oben = root.join("a");
+    pflanzen(&oben, "x.y");
+    let ws = oben.join("ws");
+    kiste(&ws.join("k"), "x.y");
+    std::fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = [\"k\"]\n").unwrap();
+    let err = resolve_dev_dir(&ws.join("k")).unwrap_err();
+    assert!(err.contains("x.y"), "nicht gebaut: {err}");
+    // Gebaut im Arbeitsbereich: genau dieser Bau.
+    let eigen = ws.join("target").join("planora").join("x.y");
+    std::fs::create_dir_all(&eigen).unwrap();
+    std::fs::write(eigen.join("plugin.toml"), toml_mit_kennung(&root, "x.y")).unwrap();
+    std::fs::write(eigen.join("plugin.wasm"), b"0").unwrap();
+    assert_eq!(resolve_dev_dir(&ws.join("k")).unwrap(), eigen);
+
+    // Eigenständige Kiste mit `Cargo.lock`; darüber ein gepflanzter Bau.
+    let oben = root.join("b");
+    pflanzen(&oben, "x.z");
+    let k = oben.join("k");
+    kiste(&k, "x.z");
+    std::fs::write(k.join("Cargo.lock"), "version = 4\n").unwrap();
+    assert!(resolve_dev_dir(&k).is_err(), "nicht über Cargo.lock hinaus");
+
+    // Kiste ganz ohne Arbeitsbereich (noch nie gebaut): nur in ihr selbst.
+    let oben = root.join("c");
+    pflanzen(&oben, "x.w");
+    let k = oben.join("tief").join("k");
+    kiste(&k, "x.w");
+    assert!(
+        resolve_dev_dir(&k).is_err(),
+        "ohne Arbeitsbereich nur die Kiste"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn ordner_ohne_plugin() {
     let root = wurzel("leer");

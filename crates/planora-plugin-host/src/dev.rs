@@ -18,8 +18,10 @@ fn is_built(dir: &Path) -> bool {
 ///
 /// 1. `chosen` hat `plugin.toml` und `plugin.wasm`: dieser Ordner.
 /// 2. `chosen` hat `plugin.toml` und `Cargo.toml` (der Ordner der Kiste): die Kennung aus
-///    `plugin.toml`, dann von `chosen` aufwärts bis zur Wurzel das erste `target/planora/<id>/`
-///    (die Kiste liegt oft in einem Arbeitsbereich, dessen `target` weiter oben steht).
+///    `plugin.toml`, dann das erste `target/planora/<id>/` in `chosen` oder einem Ordner darüber
+///    bis höchstens zur Wurzel ihres Arbeitsbereichs ([`workspace_root`]; die Kiste liegt oft in
+///    einem Arbeitsbereich, dessen `target` weiter oben steht). Weiter oben wird nie gesucht:
+///    ein fremdes `target/planora/<id>` (etwa `C:\target\planora\<id>`) darf nicht geladen werden.
 /// 3. Sonst das neueste `target/planora/*/` in `chosen` (nach der Änderungszeit von `plugin.wasm`).
 /// 4. Sonst ein Fehler; der Text nennt den Grund (übersetzt).
 pub fn resolve_dev_dir(chosen: &Path) -> Result<PathBuf, String> {
@@ -37,7 +39,8 @@ pub fn resolve_dev_dir(chosen: &Path) -> Result<PathBuf, String> {
         let id = Manifest::parse(&text)
             .map_err(|e| crate::texts::coded(&e))?
             .id;
-        let found = chosen.ancestors().find_map(|up| {
+        let root = workspace_root(chosen);
+        let found = search_up(chosen, &root).find_map(|up| {
             let built = up.join("target").join("planora").join(&id);
             is_built(&built).then_some(built)
         });
@@ -55,6 +58,33 @@ pub fn resolve_dev_dir(chosen: &Path) -> Result<PathBuf, String> {
             dir = chosen.display().to_string()
         )
     })
+}
+
+/// Die Wurzel des Cargo-Arbeitsbereichs der Kiste in `krate`: der erste Ordner von `krate`
+/// aufwärts mit einem `Cargo.lock` oder einer `Cargo.toml` mit `[workspace]`. Ohne einen
+/// solchen Ordner `krate` selbst (es wird dann nur dort gesucht).
+pub fn workspace_root(krate: &Path) -> PathBuf {
+    krate
+        .ancestors()
+        .find(|up| up.join("Cargo.lock").is_file() || declares_workspace(&up.join("Cargo.toml")))
+        .unwrap_or(krate)
+        .to_path_buf()
+}
+
+/// Steht in der `Cargo.toml` unter `path` ein Abschnitt `[workspace]`? Eine unlesbare oder
+/// kaputte Datei zählt nicht.
+fn declares_workspace(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .is_some_and(|t| t.contains_key("workspace"))
+}
+
+/// `from` und die Ordner darüber bis einschließlich `root` (liegt `root` nicht darüber, nur
+/// `from`).
+fn search_up<'a>(from: &'a Path, root: &'a Path) -> impl Iterator<Item = &'a Path> {
+    let last = from.ancestors().position(|up| up == root).unwrap_or(0);
+    from.ancestors().take(last + 1)
 }
 
 /// Der Unterordner von `root` mit dem neuesten `plugin.wasm` (nur gebaute zählen).
