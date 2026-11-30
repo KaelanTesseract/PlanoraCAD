@@ -126,6 +126,9 @@ pub struct DocTab {
     /// nicht, beendet keine anderen Werkzeuge und bleibt über Sprünge offen (es liest das
     /// Dokument je Bild).
     pub material_dialog: Option<crate::material_dialog::MaterialDialog>,
+    /// Fenster „Erscheinungsbild“ (Bearbeiten, Taste A; Erscheinungsbild Task 5). Wie
+    /// „Physisches Material“ kein Befehl.
+    pub appearance_dialog: Option<crate::appearance_dialog::AppearanceDialog>,
     /// Fenster „Eigenschaften“ (Rechtsklick auf Körper, 10b). Wie „Physisches Material“ kein
     /// Befehl: Es sperrt Rückgängig nicht und bleibt über Sprünge offen (rechnet neu).
     pub properties_dialog: Option<crate::properties_dialog::PropertiesDialog>,
@@ -207,6 +210,7 @@ impl DocTab {
             parameter_dialog: None,
             measure_dialog: None,
             material_dialog: None,
+            appearance_dialog: None,
             properties_dialog: None,
             com_dialog: None,
             name,

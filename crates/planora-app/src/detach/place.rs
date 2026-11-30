@@ -52,6 +52,9 @@ pub const DIALOG_KEYS: &[&str] = &[
     // Bearbeiten → Physisches Material (10b) und sein Fenster „Kopieren und bearbeiten“
     "material",
     "material_edit",
+    // Bearbeiten → Erscheinungsbild und sein Fenster „Eigene Farbe“
+    "appearance",
+    "appearance_custom",
     // Rechtsklick auf Körper → Eigenschaften (10b)
     "properties",
     // Prüfen → Schwerpunkt (10b)

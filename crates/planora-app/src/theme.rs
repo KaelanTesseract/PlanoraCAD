@@ -218,6 +218,12 @@ pub fn color_from_rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
+/// Angedeutetes Glanzlicht auf einem Farbfeld (Erscheinungsbild, Material): Weiß mit der
+/// Deckkraft `alpha`.
+pub fn shine(alpha: u8) -> Color32 {
+    Color32::from_white_alpha(alpha)
+}
+
 /// Schrift `value` (11 px mittel): Werte, Statuswörter, Zusätze.
 pub fn value_font() -> FontId {
     FontId::new(11.0, fonts::medium())

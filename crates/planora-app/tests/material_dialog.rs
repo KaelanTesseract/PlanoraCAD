@@ -625,6 +625,32 @@ fn copy_and_edit_creates_custom() {
 }
 
 #[test]
+fn copy_and_edit_sets_color_and_gloss() {
+    // Spec §5: Farbe und Glanz im Fenster „Kopieren und bearbeiten“, vorbelegt vom Material.
+    let mut a = App::new("planora-material-eigen-farbe");
+    a.open_window();
+    a.unfold("material-group-plastics");
+    a.right_click_text(&pla());
+    a.click_text(&tr("material-copy-edit"));
+    let src = planora_material::builtin("pla").unwrap().clone();
+    let f = a.settle(2);
+    assert!(f.has(&tr("material-color")));
+    assert!(f.has(&tr("material-gloss")));
+    assert!(
+        f.has(&planora_material::format_color(src.color)),
+        "Farbe des kopierten Materials vorbelegt"
+    );
+    a.replace_field(&tr("material-name"), "Rotes PLA");
+    a.replace_field(&tr("material-color"), "#cc2200");
+    a.click_text(&tr("gloss-glossy"));
+    a.click_text(&tr("common-ok"));
+    let custom = &a.ws().config.materials.custom;
+    assert_eq!(custom.len(), 1, "übernommen");
+    assert_eq!(custom[0].color, [0xcc, 0x22, 0x00]);
+    assert_eq!(custom[0].gloss, planora_material::Gloss::Glossy);
+}
+
+#[test]
 fn duplicate_name_rejected() {
     let mut a = App::new("planora-material-doppelt");
     a.open_window();

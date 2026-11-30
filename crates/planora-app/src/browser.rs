@@ -531,6 +531,12 @@ enum Action {
     OpenMaterial(FeatureId, Option<usize>),
     /// „Material entfernen“ bzw. „Standardmaterial entfernen“ (Spec §6).
     RemoveMaterial(crate::material_dialog::MaterialRemoval),
+    /// Erscheinungsbild auf eine Körperzeile gezogen (Task 5): Index in `bodies`.
+    AssignAppearance(usize, planora_material::Appearance),
+    /// „Erscheinungsbild …“ im Kontextmenü eines Körpers: Körper wählen, Fenster öffnen.
+    OpenAppearance(FeatureId, Option<usize>),
+    /// „Erscheinungsbild entfernen“ (Körper und ihre Flächen).
+    RemoveAppearance(Vec<planora_drawing::BodyKey>),
     /// Zeile im Ordner „Analyse“ (10b): wählen, Auge, Bearbeiten, Umbenennen, Löschen.
     SelectAnalysis(u32),
     ToggleAnalysis(u32),
@@ -1029,7 +1035,7 @@ fn document_row(ui: &mut egui::Ui, name: &str) -> egui::Response {
     // Klickbar für das Rechtsklickmenü („Standardmaterial entfernen“).
     let (rect, resp) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-    drop_mark(ui, &resp);
+    drop_mark(ui, &resp, false);
     let color = row_ink(ui, true);
     let icon_rect = egui::Rect::from_center_size(
         egui::pos2(
@@ -1049,12 +1055,24 @@ fn document_row(ui: &mut egui::Ui, name: &str) -> egui::Response {
     resp
 }
 
-/// Rahmen um eine Zeile, über der gerade ein Material aus „Physisches Material“ gezogen wird
-/// (10b); `true`, wenn der Zeiger darüber ist.
-fn drop_mark(ui: &egui::Ui, resp: &egui::Response) -> bool {
+/// Wird gerade eine Nutzlast der Art `P` gezogen? `Response::dnd_release_payload` nimmt jede
+/// Nutzlast weg, auch eine andere Art; vorher prüfen, damit ein Erscheinungsbild nicht an der
+/// Prüfung auf ein Material verloren geht und umgekehrt.
+fn released_payload<P: std::any::Any + Send + Sync>(ui: &egui::Ui) -> bool {
+    egui::DragAndDrop::has_payload_of_type::<P>(ui.ctx())
+}
+
+/// Rahmen um eine Zeile, über der gerade ein Material aus „Physisches Material“ (10b) bzw. mit
+/// `appearance` ein Erscheinungsbild im Modus „Körper“ gezogen wird; `true`, wenn der Zeiger
+/// darüber ist.
+fn drop_mark(ui: &egui::Ui, resp: &egui::Response, appearance: bool) -> bool {
     let over = resp
         .dnd_hover_payload::<crate::material_dialog::MaterialDrag>()
-        .is_some();
+        .is_some()
+        || (appearance
+            && resp
+                .dnd_hover_payload::<crate::appearance_dialog::AppearanceDrag>()
+                .is_some_and(|p| !p.faces));
     if over {
         ui.painter().rect_stroke(
             resp.rect,
@@ -1114,7 +1132,9 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
     let mut action = None;
     // Material auf den Dokumentknoten gezogen: Standardmaterial (10b, wie Fusions
     // Stammkomponente). Alte Versionen ziehen nicht (das Fenster gibt keine Nutzlast).
-    if !read_only && let Some(p) = doc.dnd_release_payload::<crate::material_dialog::MaterialDrag>()
+    if !read_only
+        && released_payload::<crate::material_dialog::MaterialDrag>(ui)
+        && let Some(p) = doc.dnd_release_payload::<crate::material_dialog::MaterialDrag>()
     {
         action = Some(Action::DefaultMaterial(p.material.clone()));
     }
@@ -1196,7 +1216,11 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
         .ctx()
         .data_mut(|d| d.remove_temp::<usize>(drop_hover_id()))
     {
-        state.material_drop = Some(j);
+        if state.appearance_drag.is_some() {
+            state.appearance_drop = Some(crate::appearance_dialog::AppearanceDrop::Body(j));
+        } else {
+            state.material_drop = Some(j);
+        }
     }
     if let Some(a) = action {
         run(state, a);
@@ -1626,6 +1650,18 @@ fn body_row(
                 ui.close();
             }
         }
+        // Erscheinungsbild (Task 5): Fenster und „Erscheinungsbild entfernen“.
+        if crate::appearance_dialog::appearance_entry(ui, &km).clicked() {
+            *action = Some(Action::OpenAppearance(r.tip, r.index));
+            ui.close();
+        }
+        if let Some(j) = r.index {
+            let keys = crate::material_dialog::removal_targets(state, j);
+            if crate::appearance_dialog::remove_entry(ui, state, &keys) {
+                *action = Some(Action::RemoveAppearance(keys));
+                ui.close();
+            }
+        }
         if r.index.is_some() && crate::properties_dialog::properties_entry(ui, &km).clicked() {
             *action = Some(Action::OpenProperties(r.tip, r.index));
             ui.close();
@@ -1638,11 +1674,21 @@ fn body_row(
     });
     // Material aus „Physisches Material“ auf die Zeile gezogen (10b).
     if let Some(j) = r.index {
-        if drop_mark(ui, &resp) {
+        if drop_mark(ui, &resp, true) {
             ui.ctx().data_mut(|d| d.insert_temp(drop_hover_id(), j));
         }
-        if let Some(p) = resp.dnd_release_payload::<crate::material_dialog::MaterialDrag>() {
+        // `dnd_release_payload` nimmt jede Nutzlast weg, deshalb erst die Art prüfen.
+        if released_payload::<crate::material_dialog::MaterialDrag>(ui)
+            && let Some(p) = resp.dnd_release_payload::<crate::material_dialog::MaterialDrag>()
+        {
             *action = Some(Action::AssignMaterial(j, p.material.clone()));
+        }
+        // Erscheinungsbild im Modus „Körper“ (im Modus „Flächen“ ist die Zeile kein Ziel).
+        if released_payload::<crate::appearance_dialog::AppearanceDrag>(ui)
+            && let Some(p) = resp.dnd_release_payload::<crate::appearance_dialog::AppearanceDrag>()
+            && !p.faces
+        {
+            *action = Some(Action::AssignAppearance(j, p.appearance.clone()));
         }
     }
     // Farbquadrat in der Körperfarbe (wie die Schritte in der Leiste).
@@ -2780,6 +2826,18 @@ fn run(state: &mut AppState, action: Action) {
         Action::AssignMaterial(j, m) => crate::material_dialog::assign_to_body(state, j, &m),
         Action::DefaultMaterial(m) => state.document.set_default_material(&m),
         Action::RemoveMaterial(r) => state.material_removal = Some(r),
+        Action::AssignAppearance(j, a) => crate::appearance_dialog::assign_to_body(state, j, &a),
+        Action::RemoveAppearance(keys) => {
+            state.appearance_removal =
+                Some(crate::appearance_dialog::AppearanceRemoval::Bodies(keys));
+        }
+        Action::OpenAppearance(tip, index) => {
+            // Wie „Physisches Material …“: Gehört der Körper zur Auswahl, gilt das Fenster ihr.
+            if index.is_some_and(|j| !state.body_selection().contains(&j)) {
+                select_body_plain(state, tip, index);
+            }
+            state.appearance_request = true;
+        }
         Action::OpenMaterial(tip, index) => {
             // Wie ein Klick auf die Zeile, dann das Fenster (der Arbeitsbereich öffnet es).
             if index.is_some_and(|j| !state.body_selection().contains(&j)) {

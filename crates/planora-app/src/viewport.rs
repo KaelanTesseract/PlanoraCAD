@@ -1052,6 +1052,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
         // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
         crate::material_dialog::view_drop(ui, &response, rect, state);
+    } else if !sketching && state.appearance_drag.is_some() {
+        // Ein Erscheinungsbild wird gezogen (Task 5): Körper bzw. Fläche unter dem Zeiger
+        // hervorheben, Loslassen weist zu.
+        crate::appearance_dialog::view_drop(ui, &response, rect, state);
     } else if !sketching && state.calibrate.is_some() {
         // „Kalibrieren“ (Skizzen 9): zwei Punkte auf der Leinwand, dann der Abstand im Feld;
         // nichts wird gewählt oder hervorgehoben.
@@ -1221,6 +1225,15 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             }
                             state.body_pick_menu =
                                 response.interact_pointer_pos().map(|p| (p.x, p.y));
+                            // Fläche unter dem Rechtsklick („Erscheinungsbild der Fläche
+                            // entfernen“).
+                            state.body_pick_face = response.interact_pointer_pos().and_then(|p| {
+                                let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
+                                let view = glam::Vec2::new(rect.width(), rect.height());
+                                state
+                                    .pick_face_under(cursor, view)
+                                    .map(|f| (f.body, f.face))
+                            });
                         }
                         _ => state.sketch_pick_menu = None,
                     }
@@ -1315,6 +1328,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::insert::calibrate::shapes(state, rect));
     // Körper unter dem Zeiger beim Ziehen eines Materials (10b).
     overlay.extend(crate::material_dialog::drop_outline(state, rect));
+    overlay.extend(crate::appearance_dialog::drop_outline(state, rect));
     overlay.extend(crate::material_dialog::selection_outline(state, rect));
     // Körper im Feld des Befehlsfensters „Schwerpunkt“ und die Symbole selbst: ganz vorn (10b).
     overlay.extend(crate::center_of_mass::pick_outlines(state, rect));

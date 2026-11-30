@@ -3077,8 +3077,8 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
 }
 
 /// Menü „Bearbeiten“ (Fusion „Ändern“): in alten Versionen sind alle Einträge gesperrt außer
-/// „Physisches Material …“ (10b; dort nur zum Ansehen), das wie in Fusion unten steht. In der
-/// Zeichnung ist es gesperrt.
+/// „Physisches Material …“ (10b) und „Erscheinungsbild …“ (dort nur zum Ansehen, R3), die wie
+/// in Fusion unten stehen. In der Zeichnung sind sie gesperrt.
 #[doc(hidden)]
 pub fn edit_menu_with(ui: &mut egui::Ui, ws: &mut Workspace, read_only: bool) {
     ui.add_enabled_ui(!read_only, |ui| edit_menu(ui, ws));
@@ -3096,6 +3096,17 @@ pub fn edit_menu_with(ui: &mut egui::Ui, ws: &mut Workspace, read_only: bool) {
         .clicked()
     {
         commands::run_action(ws, Action::PhysicalMaterial);
+        ui.close();
+    }
+    let km = &ws.keymap;
+    if ui
+        .add_enabled_ui(!drawing, |ui| {
+            crate::appearance_dialog::appearance_entry(ui, km)
+        })
+        .inner
+        .clicked()
+    {
+        commands::run_action(ws, Action::Appearance);
         ui.close();
     }
 }
@@ -3477,6 +3488,8 @@ impl eframe::App for PlanoraApp {
         // „Physisches Material“ ebenfalls vor Browser und Ansicht: Es legt die Nutzlast beim
         // Ziehen ab, die beide im selben Bild lesen.
         crate::material_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Erscheinungsbild“ aus demselben Grund vor Browser und Ansicht.
+        crate::appearance_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Eigenschaften“: Wünsche aus Browser und Ansicht des letzten Bilds; setzt auch die
         // Genauigkeit des Eigenschaftenfelds.
         // Eine Mehrfachauswahl, deren Körper inzwischen anders gewählt wurde, verfällt (R4).

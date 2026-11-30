@@ -61,14 +61,17 @@ enum EditTarget {
     Design(String),
 }
 
-/// Kleines Fenster mit Name und Dichte (g/cm³; auch mit Einheit, etwa `1250 kg/m^3`).
+/// Kleines Fenster mit Name, Dichte (g/cm³; auch mit Einheit, etwa `1250 kg/m^3`) und bei
+/// eigenen Materialien Farbe und Glanz.
 #[derive(Clone, Debug)]
 struct EditWindow {
     target: EditTarget,
     name: String,
     density: String,
-    /// Farbe und Glanz des Ausgangsmaterials (Kopie übernimmt sie; Felder dafür folgen später).
+    /// Farbe und Glanz, vorbelegt vom Ausgangsmaterial (Spec §5); `hex` ist die Eingabe
+    /// `#rrggbb`.
     color: [u8; 3],
+    hex: String,
     gloss: planora_material::Gloss,
     error: Option<String>,
 }
@@ -238,6 +241,7 @@ impl MaterialDialog {
                     name,
                     density: density_text(&m),
                     color: m.color,
+                    hex: planora_material::format_color(m.color),
                     gloss: m.gloss,
                     error: None,
                 });
@@ -248,6 +252,7 @@ impl MaterialDialog {
                     name: m.name.clone(),
                     density: density_text(&m),
                     color: m.color,
+                    hex: planora_material::format_color(m.color),
                     gloss: m.gloss,
                     error: None,
                 });
@@ -258,6 +263,7 @@ impl MaterialDialog {
                     name: m.display_name(),
                     density: density_text(&m),
                     color: m.color,
+                    hex: planora_material::format_color(m.color),
                     gloss: m.gloss,
                     error: None,
                 });
@@ -321,6 +327,22 @@ impl MaterialDialog {
                                 ui.label("g/cm³");
                             });
                             ui.end_row();
+                            // Farbe und Glanz eines eigenen Materials (Spec §5); die Kopie im
+                            // Entwurf ändert ihr Aussehen im Fenster „Erscheinungsbild“.
+                            if !matches!(edit.target, EditTarget::Design(_)) {
+                                ui.label(tr!("material-color"));
+                                let (_, enter) = crate::appearance_dialog::color_field(
+                                    ui,
+                                    &mut edit.color,
+                                    &mut edit.hex,
+                                    egui::Id::unique("planora_material_edit_color"),
+                                );
+                                ok |= enter;
+                                ui.end_row();
+                                ui.label(tr!("material-gloss"));
+                                crate::appearance_dialog::gloss_field(ui, &mut edit.gloss);
+                                ui.end_row();
+                            }
                         });
                     if let Some(e) = &edit.error {
                         ui.colored_label(crate::browser::error_color(dark), e);
@@ -365,6 +387,8 @@ impl MaterialDialog {
                     if let Some(c) = cfg.custom.iter_mut().find(|c| c.id == id) {
                         c.name = name;
                         c.density = density;
+                        c.color = edit.color;
+                        c.gloss = edit.gloss;
                     }
                 }
                 EditTarget::Design(id) => {
@@ -429,8 +453,8 @@ fn row(ui: &mut egui::Ui, m: &Material, star: bool, drag: bool, source: bool) ->
         pos2(rect.left() + theme::SPACE_1 + SWATCH / 2.0, rect.center().y),
         vec2(SWATCH, SWATCH),
     );
-    ui.painter()
-        .rect_filled(swatch, egui::CornerRadius::same(2), weak);
+    // Farbfeld in der Farbe des Materials (eine umgefärbte Kopie zeigt ihre neue Farbe).
+    crate::appearance_dialog::paint_swatch(ui.painter(), swatch, m.color, m.gloss);
     ui.painter().text(
         pos2(swatch.right() + theme::SPACE_2, rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -810,7 +834,8 @@ pub fn remove_entry(ui: &mut egui::Ui, state: &AppState, keys: &[BodyKey]) -> bo
 }
 
 /// Rechtsklickmenü auf einem Körper in der Ansicht: „Physisches Material …“, „Material
-/// entfernen“ und „Eigenschaften“ (für die ganze Auswahl).
+/// entfernen“, „Erscheinungsbild …“, „Erscheinungsbild entfernen“, bei einer überschriebenen
+/// Fläche „Erscheinungsbild der Fläche entfernen“ und „Eigenschaften“ (für die ganze Auswahl).
 pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let Some(at) = state.body_pick_menu else {
         return;
@@ -823,6 +848,8 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let mut chosen = false;
     let mut properties = false;
     let mut remove = false;
+    let mut appearance = false;
+    let mut appearance_removal = None;
     let keys = keys_of(state, &state.body_selection());
     let response = theme::field_area(egui::Id::unique("planora-body-pick-menu"), pos2(at.0, at.1))
         .order(egui::Order::Foreground)
@@ -832,6 +859,18 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
                 theme::menu_style(ui.style_mut());
                 chosen = material_entry(ui, &km).clicked();
                 remove = remove_entry(ui, state, &keys);
+                // Erscheinungsbild (Task 5): Fenster, Entfernen am Körper, an der Fläche.
+                appearance = crate::appearance_dialog::appearance_entry(ui, &km).clicked();
+                if crate::appearance_dialog::remove_entry(ui, state, &keys) {
+                    appearance_removal = Some(crate::appearance_dialog::AppearanceRemoval::Bodies(
+                        keys.clone(),
+                    ));
+                }
+                if let Some(r) =
+                    crate::appearance_dialog::face_remove_entry(ui, state, state.body_pick_face)
+                {
+                    appearance_removal = Some(r);
+                }
                 properties = crate::properties_dialog::properties_entry(ui, &km).clicked();
             });
         });
@@ -846,6 +885,12 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     } else if remove {
         state.body_pick_menu = None;
         state.material_removal = Some(MaterialRemoval::Bodies(keys));
+    } else if appearance {
+        state.body_pick_menu = None;
+        state.appearance_request = true;
+    } else if let Some(r) = appearance_removal {
+        state.body_pick_menu = None;
+        state.appearance_removal = Some(r);
     } else if properties {
         state.body_pick_menu = None;
         state.properties_request = Some(state.body_selection());

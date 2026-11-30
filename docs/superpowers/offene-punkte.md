@@ -1836,7 +1836,7 @@ Entwurf: `docs/superpowers/specs/2026-10-24-tastenkuerzel-design.md` (mit Nachtr
 Hat Fusion für eine neue Funktion ein Kürzel, gilt: **Taste eintragen, sobald die Funktion gebaut wird.** Bis dahin steht sie nur in der folgenden Liste.
 
 ### Fusion-Kürzel ohne Funktion (nicht belegt, Grund: Funktion fehlt)
-- Modell: M Verschieben (kein Verschieben-Werkzeug, nur Positionsfelder), H Bohrung, Q Drücken/Ziehen, A Erscheinungsbild, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
+- Modell: M Verschieben (kein Verschieben-Werkzeug, nur Positionsfelder), H Bohrung, Q Drücken/Ziehen, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
 - Überall: Strg+C / Strg+X / Strg+V (Kopieren, Ausschneiden, Einfügen), Strg+Umschalt+S (Wiederherstellungs-Sicherung).
 - Skizze: D Bemaßung. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich bleibt ohne Funktion, siehe oben. Der Skizzenmaßstab hat keine Taste.)
 - Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text.
@@ -3846,3 +3846,5 @@ Zurückgestellte Kleinigkeiten aus den Reviews:
 - **„Material entfernen“ / „Standardmaterial entfernen“ (T2):** Rechtsklick auf Körper (Ansicht und Browser) bzw. Dokumentknoten; gesperrt, wenn nichts zu entfernen ist, und in alten Versionen. Die Kopie bleibt in „In diesem Entwurf“ und lässt sich dort entfernen.
 - **Glanz (T3, Abweichung von Fusion):** Fusion rendert Erscheinungsbilder physikalisch (Spiegelungen, Umgebung). PlanoraCAD zeichnet nur ein einfaches Glanzlicht (Blinn-Phong, Licht folgt der Kamera) in drei Stufen: Matt ohne Glanzlicht, Seidig schwacher breiter Schimmer, Glänzend klarer Fleck. Plug-in-Farben gehen weiter vor dem Material und zeichnen ohne Glanz; Auswahl und Hover zeichnen ohne Glanz.
 - **Miniaturen (T3):** Die Vorschaubilder der Bibliothek bleiben einfarbig graublau, auch bei Körpern mit Material.
+- **Fenster „Erscheinungsbild“ (T5):** Taste A (Bereich „überall“, R3: in alten Versionen nur ansehen; in der Zeichnung ohne Wirkung). Der Dokumentknoten im Browser ist kein Ziel (Erscheinungsbild an Komponenten erst mit TP 17); im Modus „Flächen“ sind Browserzeilen kein Ziel. Ersetzen in „In diesem Entwurf“ geht wie in Fusion auch mit einem Eintrag der Bibliothek als Quelle. „Eigene Farbe …“ legt nur den Eintrag an, zugewiesen wird per Ziehen (R6). Material-Einträge („aus Material“) haben dort kein Entfernen/Bearbeiten (gehört zu „Physisches Material“). Ohne eigenes Symbol: die Menüeinträge nutzen das Material-Symbol.
+- **Farbe/Glanz eigener Materialien (T5):** Das Fenster „Kopieren und bearbeiten“ und „Bearbeiten …“ eines eigenen Materials der Bibliothek haben Farbe (`#rrggbb` und Farbwähler) und Glanz. „Bearbeiten …“ der Kopie im Entwurf ändert nur Name und Dichte; ihr Aussehen ändert sich über Ersetzen im Fenster „Erscheinungsbild“.

@@ -406,6 +406,20 @@ pub struct AppState {
     /// Rechtsklickmenü auf einem Körper in der 3D-Ansicht (10b): Bildschirmort des Menüs; gilt
     /// für den gewählten Körper.
     pub body_pick_menu: Option<(f32, f32)>,
+    /// Körper und Fläche unter dem Rechtsklick dieses Menüs („Erscheinungsbild der Fläche
+    /// entfernen“, Erscheinungsbild Task 5).
+    pub body_pick_face: Option<(usize, Id<Face>)>,
+    /// Ein Erscheinungsbild aus dem Fenster „Erscheinungsbild“ wird gezogen (Task 5); wie
+    /// [`AppState::material_drag`].
+    pub appearance_drag: Option<crate::appearance_dialog::AppearanceDrag>,
+    /// Körper bzw. Fläche unter dem Zeiger beim Ziehen eines Erscheinungsbilds (nur das laufende
+    /// Bild).
+    pub appearance_drop: Option<crate::appearance_dialog::AppearanceDrop>,
+    /// Wunsch aus einem Rechtsklickmenü, das Fenster „Erscheinungsbild“ zu öffnen.
+    pub appearance_request: bool,
+    /// Wunsch aus einem Rechtsklickmenü, Erscheinungsbilder zu entfernen; der Arbeitsbereich
+    /// setzt ihn um, außer in alten Versionen.
+    pub appearance_removal: Option<crate::appearance_dialog::AppearanceRemoval>,
     /// Wunsch aus einem Rechtsklickmenü oder dem Befehl, das Fenster „Eigenschaften“ für diese
     /// Körper (Indizes in `bodies`) zu öffnen (10b, Task 5); der Arbeitsbereich setzt ihn um.
     pub properties_request: Option<Vec<usize>>,
@@ -1104,6 +1118,11 @@ impl AppState {
             material_request: false,
             material_removal: None,
             body_pick_menu: None,
+            body_pick_face: None,
+            appearance_drag: None,
+            appearance_drop: None,
+            appearance_request: false,
+            appearance_removal: None,
             properties_request: None,
             mass_cache: crate::mass_cache::MassCache::default(),
             com_view: std::collections::BTreeMap::new(),
