@@ -414,12 +414,18 @@ fn keys_speak_english() {
                 "Mouse wheel",
                 "Drag middle button",
                 "Delete",
-                "Space",
             ],
         );
         assert_english("Übersicht", &seen);
         // Skizzen 6 (Task 13): Mit „Redefine Sketch Plane“ ist die Liste länger als ihr Feld;
         // die Abschnitte „Sketch“ und „Drawing“ zeigt die Suche nach ihren Befehlen.
+        // Seit Erscheinungsbild und Plug-ins Etappe 7 steht auch „Space“ unter dem Feldrand.
+        rig.app.overview_mut().filter = "repeat last command".into();
+        assert_has(
+            "Suche Space",
+            &rig.settle(),
+            &["Model", "Repeat last command", "Space"],
+        );
         rig.app.overview_mut().filter = "line".into();
         assert_has("Suche Sketch", &rig.settle(), &["Sketch", "Line"]);
         rig.app.overview_mut().filter = "dimension".into();
