@@ -375,13 +375,16 @@ fn model_defaults_and_conflicts_with_all_actions() {
 #[test]
 fn fusion_keys_without_a_function_are_not_bound() {
     let km = Keymap::defaults();
-    // M Verschieben, H Bohrung, Q Drücken/Ziehen, A Erscheinungsbild, 1/2/3
-    // Auswahlarten, Strg+B Alles neu berechnen, Strg+C/X/V: gibt es (noch) nicht.
+    // M Verschieben, H Bohrung, Q Drücken/Ziehen, 1/2/3 Auswahlarten, Strg+B Alles neu
+    // berechnen, Strg+C/X/V: gibt es (noch) nicht. A Erscheinungsbild gibt es seit Task 5.
+    assert_eq!(
+        km.action_for_key(Area::Model, &chord(Key::A, false, false, false)),
+        Some(Action::Appearance)
+    );
     for c in [
         chord(Key::M, false, false, false),
         chord(Key::H, false, false, false),
         chord(Key::Q, false, false, false),
-        chord(Key::A, false, false, false),
         chord(Key::Num1, false, false, false),
         chord(Key::Num2, false, false, false),
         chord(Key::Num3, false, false, false),

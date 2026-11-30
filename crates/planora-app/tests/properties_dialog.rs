@@ -101,9 +101,18 @@ fn tr(id: &str) -> String {
     planora_i18n::t(id)
 }
 
+/// Arbeitsbereich mit Einstellung „Standardmaterial: Stahl“: neue Dokumente haben Stahl bewusst
+/// als Standardmaterial (Spec §6; ohne die Einstellung hätten die Körper kein Material).
 fn workspace(prefix: &str) -> Workspace {
+    let mut config = Config::default();
+    config.materials.default = Some("steel".into());
+    workspace_with(prefix, config)
+}
+
+/// Arbeitsbereich mit den Werkseinstellungen („Kein Material“).
+fn workspace_with(prefix: &str, config: Config) -> Workspace {
     let root = common::temp_root(prefix);
-    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), config);
     let cfg = common::temp_root(&format!("{prefix}-cfg"));
     std::fs::create_dir_all(&cfg).unwrap();
     ws.config_path = cfg.join("config.json");
@@ -124,7 +133,7 @@ fn cubes(ws: &mut Workspace) {
     tab.observe_history(false);
 }
 
-/// Quader 10 × 20 × 30 (Stahl, ohne Eintrag).
+/// Quader 10 × 20 × 30 (ohne Zuweisung: Standardmaterial des Dokuments).
 fn block(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
     tab.state.create_box(DVec3::new(10.0, 20.0, 30.0)).unwrap();
@@ -706,6 +715,9 @@ fn window_does_not_freeze_while_computing() {
 fn side_panel_shows_material_and_exact_mass() {
     let mut s = AppState::new();
     s.create_box(DVec3::new(10.0, 20.0, 30.0)).unwrap();
+    // Stahl bewusst gesetzt (ohne Zuweisung und Standard gäbe es keine Masse).
+    let steel = planora_material::builtin("steel").unwrap().clone();
+    s.document.set_default_material(&steel);
     s.selected_body = Some(0);
     let ctx = egui::Context::default();
     ctx.set_fonts(planora_app::fonts::definitions());
@@ -728,6 +740,115 @@ fn side_panel_shows_material_and_exact_mass() {
         !all.iter().any(|t| t.contains('≈')),
         "kein ≈ beim Quader: {all:?}"
     );
+}
+
+#[test]
+fn properties_without_material_show_dash() {
+    // Spec §6: ohne Material Volumen, Fläche, Welt X/Y/Z und geometrischer Mittelpunkt wie
+    // bisher; Material, Masse, Dichte und Trägheit „–“ mit Hinweis „Kein Material zugewiesen“.
+    let mut ws = workspace_with("planora-eig-ohne", Config::default());
+    block(&mut ws);
+    let mut a = App::with(ws);
+    let k = key_of(a.st(), 0);
+    assert_eq!(a.st().document.body_material(k), None);
+    a.open_for(&[0]);
+    let f = a.computed();
+    assert_eq!(f.value_of(&tr("properties-material")), "–");
+    assert_eq!(f.value_of(&mass_label()), "–");
+    assert_eq!(f.value_of(&tr("properties-density")), "–");
+    assert_eq!(f.value_of(&tr("properties-volume")), "6 000,000 mm³");
+    assert_eq!(f.value_of(&tr("properties-area")), "2 200,000 mm²");
+    assert_eq!(
+        f.value_of(&tr("properties-world-xyz")),
+        "10,000 / 20,000 / 30,000 mm"
+    );
+    let lo = a.st().bodies[0].bounds.0;
+    let c = lo + DVec3::new(5.0, 10.0, 15.0);
+    let fmt = planora_app::properties_dialog::fmt3;
+    assert_eq!(
+        f.value_of(&tr("properties-centroid")),
+        format!("{} / {} / {} mm", fmt(c.x), fmt(c.y), fmt(c.z)),
+        "geometrischer Mittelpunkt"
+    );
+    assert!(f.has("Kein Material zugewiesen"), "{:?}", f.all());
+    a.unfold(&planora_i18n::tr!("properties-inertia-cm", unit = "g·mm²"));
+    let f = a.settle(2);
+    assert_eq!(f.value_of("Ixx"), "–", "Trägheit ohne Material");
+    // Eigenschaftenfeld: Material und Masse „–“, derselbe Hinweis.
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(10.0, 20.0, 30.0)).unwrap();
+    s.selected_body = Some(0);
+    let all = side_panel_texts(&mut s);
+    assert!(all.contains(&tr("props-mass")), "{all:?}");
+    assert!(all.contains(&"6000,00 mm³".to_string()), "{all:?}");
+    assert!(
+        all.contains(&"5,00 / 10,00 / 15,00 mm".to_string()),
+        "geometrischer Mittelpunkt: {all:?}"
+    );
+    assert!(
+        all.contains(&"Kein Material zugewiesen".to_string()),
+        "{all:?}"
+    );
+    assert!(
+        !all.iter().any(|t| t.ends_with(" g")),
+        "keine Masse: {all:?}"
+    );
+}
+
+#[test]
+fn mixed_selection_names_missing_bodies() {
+    // Spec §6: gemischt mit/ohne Material: Volumen und Fläche summiert; Masse, Dichte, Trägheit
+    // und Mittelpunkt „–“ mit Hinweis „Material fehlt bei: <Namen>“.
+    let mut ws = workspace_with("planora-eig-gemischt", Config::default());
+    cubes(&mut ws);
+    let mut a = App::with(ws);
+    let alu = planora_material::builtin("aluminium-6061").unwrap().clone();
+    let k1 = key_of(a.st(), 1);
+    a.state().document.assign_material(&[k1], &alu);
+    a.open_for(&[0, 1]);
+    let f = a.computed();
+    assert_eq!(f.value_of(&tr("properties-volume")), "2 000,000 mm³");
+    assert_eq!(f.value_of(&tr("properties-area")), "1 200,000 mm²");
+    assert_eq!(f.value_of(&mass_label()), "–");
+    assert_eq!(f.value_of(&tr("properties-density")), "–");
+    assert_eq!(f.value_of(&tr("properties-centroid")), "–");
+    let missing = a.st().bodies[0].name.clone();
+    let hint = format!("Material fehlt bei: {missing}");
+    assert!(f.has(&hint), "{hint}: {:?}", f.all());
+    let named = a.st().bodies[1].name.clone();
+    assert!(!f.has(&format!("Material fehlt bei: {missing}, {named}")));
+    // Beide ohne Material: wieder der Hinweis „Kein Material zugewiesen“ und der
+    // geometrische Mittelpunkt (17,5 / 5 / 5).
+    a.state().document.remove_material(&[k1]);
+    let f = a.settle(3);
+    assert!(f.has("Kein Material zugewiesen"), "{:?}", f.all());
+    assert!(!f.has(&hint));
+    let fmt = planora_app::properties_dialog::fmt3;
+    let lo = a.st().bodies[0].bounds.0;
+    let c = lo + DVec3::new(17.5, 5.0, 5.0);
+    assert_eq!(
+        f.value_of(&tr("properties-centroid")),
+        format!("{} / {} / {} mm", fmt(c.x), fmt(c.y), fmt(c.z))
+    );
+}
+
+/// Texte des Eigenschaftenfelds für die Auswahl in `s` (nach fertiger Rechnung).
+fn side_panel_texts(s: &mut AppState) -> Vec<String> {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(planora_app::fonts::definitions());
+    let mut all: Vec<String> = Vec::new();
+    for _ in 0..3 {
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            planora_app::properties::show(ui, s)
+        });
+        all = common::collect_seen(&out.shapes)
+            .into_iter()
+            .map(|x| x.text)
+            .collect();
+        out.drop_without_applying_deltas();
+        s.mass_cache.settle();
+    }
+    all
 }
 
 #[test]

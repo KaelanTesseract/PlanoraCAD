@@ -1,6 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use planora_feature::FeatureId;
 use planora_kernel::{Edge, Face, Id};
+use planora_material::Gloss;
 use planora_mesh::Mesh;
 use planora_sketch::model::{CurveId, PointId};
 
@@ -120,6 +121,67 @@ impl Palette {
         let m = |v: f32| (DIM_GREY + (v - DIM_GREY) * (1.0 - DIM_AMOUNT)).clamp(0.0, 1.0);
         [m(c[0]), m(c[1]), m(c[2]), c[3]]
     }
+
+    /// Ein Glanzwert so gedämpft wie die Farben in [`Palette::dimmed`]: im Skizzen-Modus
+    /// treten auch die Glanzlichter der Körper zurück (Matt bleibt 0).
+    pub fn dim_gloss(g: f32) -> f32 {
+        (g * (1.0 - DIM_AMOUNT)).clamp(0.0, 1.0)
+    }
+}
+
+/// Glanzwert je Ecke zur Glanzstufe eines Materials oder Erscheinungsbilds (0 = kein
+/// Glanzlicht, 1 = volles Glanzlicht). Stärke und Schärfe des Glanzlichts folgen im Shader
+/// (`fs_face`) diesem Wert.
+pub fn gloss_value(g: Gloss) -> f32 {
+    match g {
+        Gloss::Matte => 0.0,
+        Gloss::Satin => 0.35,
+        Gloss::Glossy => 1.0,
+    }
+}
+
+/// Farbe (sRGB, RGBA) und Glanzwert ([`gloss_value`]) einer Quelle des Aussehens.
+pub type Look = ([f32; 4], f32);
+
+/// Aussehen eines Körpers in der Szene (Spec Erscheinungsbild §8). `base` gilt für alle Flächen
+/// (`None`: `Palette::face_base` ohne Glanz), ein Eintrag in `faces` ersetzt es für diese Fläche.
+/// Flächen, die das Netz nicht kennt, bleiben ohne Wirkung. Hervorhebungen gehen vor.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BodyStyle {
+    pub base: Option<Look>,
+    pub faces: Vec<(Id<Face>, [f32; 4], f32)>,
+}
+
+impl BodyStyle {
+    /// Stil aus den Quellen in ihrem Vorrang: Flächen-Überschreibungen vor der Körper-
+    /// Überschreibung `body` vor dem Material `material` vor dem Graublau der Palette.
+    pub fn layered(
+        material: Option<Look>,
+        body: Option<Look>,
+        faces: Vec<(Id<Face>, [f32; 4], f32)>,
+    ) -> BodyStyle {
+        BodyStyle {
+            base: body.or(material),
+            faces,
+        }
+    }
+
+    /// Der Stil im Skizzen-Modus: Farben wie [`Palette::dim_color`], Glanz wie
+    /// [`Palette::dim_gloss`].
+    pub fn dimmed(&self) -> BodyStyle {
+        let dim = |(c, g): Look| (Palette::dim_color(c), Palette::dim_gloss(g));
+        BodyStyle {
+            base: self.base.map(dim),
+            faces: self
+                .faces
+                .iter()
+                .map(|&(f, c, g)| {
+                    let (c, g) = dim((c, g));
+                    (f, c, g)
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Grauwert, zu dem `Palette::dimmed` die Farben mischt.
@@ -133,6 +195,8 @@ pub struct FaceVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 4],
+    /// Glanzwert 0..1 ([`gloss_value`]); 0 heißt kein Glanzlicht (auch bei Hervorhebung).
+    pub gloss: f32,
 }
 
 #[repr(C)]
@@ -171,17 +235,19 @@ pub fn build_scene_marked(
     build_scene_styled(meshes, highlight, marked, &[], palette)
 }
 
-/// Wie [`build_scene_marked`]; `base[body]` ersetzt `palette.face_base` (sRGB, RGBA) für diesen
-/// Körper, ein fehlender oder leerer Eintrag heißt: Vorgabe. Auswahl, Markierung und Hover gehen
-/// weiter vor.
+/// Wie [`build_scene_marked`]; `styles[body]` bestimmt Farbe und Glanz der Flächen dieses
+/// Körpers ([`BodyStyle`]), ein fehlender Eintrag heißt: `palette.face_base` ohne Glanz.
+/// Auswahl, Markierung und Hover gehen vor und zeichnen ohne Glanz, damit sie klar erkennbar
+/// bleiben.
 pub fn build_scene_styled(
     meshes: &[&Mesh],
     highlight: &Highlight,
     marked: &[Pick],
-    base: &[Option<[f32; 4]>],
+    styles: &[BodyStyle],
     palette: &Palette,
 ) -> SceneData {
     let mut scene = SceneData::default();
+    let plain = BodyStyle::default();
 
     for (body, mesh) in meshes.iter().enumerate() {
         // Alle Eckpunkte der Szene müssen mit `u32` adressierbar bleiben.
@@ -194,11 +260,8 @@ pub fn build_scene_styled(
             eprintln!("Warning: scene too large, body {} is not drawn", body + 1);
             continue;
         };
-        let face_base = base
-            .get(body)
-            .copied()
-            .flatten()
-            .unwrap_or(palette.face_base);
+        let style = styles.get(body).unwrap_or(&plain);
+        let (face_base, base_gloss) = style.base.unwrap_or((palette.face_base, 0.0));
         scene.face_vertices.extend(
             mesh.positions
                 .iter()
@@ -207,6 +270,7 @@ pub fn build_scene_styled(
                     position: p3(*p),
                     normal: p3(*n),
                     color: face_base,
+                    gloss: base_gloss,
                 }),
         );
         for range in &mesh.face_ranges {
@@ -214,17 +278,21 @@ pub fn build_scene_styled(
                 body,
                 face: range.face,
             });
-            let color = if highlight.selected == Some(this) || marked.contains(&this) {
-                palette.face_selected
+            let (color, gloss) = if highlight.selected == Some(this) || marked.contains(&this) {
+                (palette.face_selected, 0.0)
             } else if highlight.hover == Some(this) {
-                palette.face_hover
+                (palette.face_hover, 0.0)
+            } else if let Some(&(_, c, g)) = style.faces.iter().find(|f| f.0 == range.face) {
+                (c, g)
             } else {
                 continue;
             };
             let start = range.first_index as usize;
             let end = start + range.index_count as usize;
             for &i in &mesh.indices[start..end] {
-                scene.face_vertices[(vertex_base + i) as usize].color = color;
+                let v = &mut scene.face_vertices[(vertex_base + i) as usize];
+                v.color = color;
+                v.gloss = gloss;
             }
         }
         scene
@@ -281,7 +349,7 @@ mod tests {
             &[&a, &b],
             &Highlight::default(),
             &[],
-            &[Some(rot)],
+            &[BodyStyle::layered(Some((rot, 0.0)), None, Vec::new())],
             &palette,
         );
         let n = a.positions.len();
@@ -293,7 +361,13 @@ mod tests {
                 .all(|v| v.color == palette.face_base)
         );
         // Ein `None`-Eintrag heißt ebenfalls Vorgabe.
-        let leer = build_scene_styled(&[&a], &Highlight::default(), &[], &[None], &palette);
+        let leer = build_scene_styled(
+            &[&a],
+            &Highlight::default(),
+            &[],
+            &[BodyStyle::default()],
+            &palette,
+        );
         assert!(
             leer.face_vertices
                 .iter()
@@ -305,7 +379,8 @@ mod tests {
             hover: None,
             selected: Some(Pick::Face(FaceRef { body: 0, face })),
         };
-        let gewaehlt = build_scene_styled(&[&a], &hl, &[], &[Some(rot)], &palette);
+        let rot_stil = [BodyStyle::layered(Some((rot, 0.0)), None, Vec::new())];
+        let gewaehlt = build_scene_styled(&[&a], &hl, &[], &rot_stil, &palette);
         assert!(
             gewaehlt
                 .face_vertices

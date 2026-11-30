@@ -155,13 +155,27 @@ enum Total {
     },
     /// Alles bekannt; `approx`: ein Netz-Körper ist dabei.
     Known {
+        /// Bei Körpern ohne Material mit Dichte 1 gerechnet (geometrisch).
         mass: BodyMass,
         /// Gesamtmasse in kg.
         mass_kg: f64,
         /// Dichte in kg/m³ (bei gleichem Material dessen Dichte, sonst Masse / Volumen).
         density: f64,
         approx: bool,
+        /// Welche Körper ein Material haben (Spec §6).
+        cover: Cover,
     },
+}
+
+/// Material der gewählten Körper (Spec §6): alle mit, alle ohne, gemischt.
+#[derive(Clone, Copy, PartialEq)]
+enum Cover {
+    /// Alle mit Material: Masse, Dichte, Trägheit und Schwerpunkt massengewichtet.
+    All,
+    /// Keiner: geometrischer Mittelpunkt, Masse, Dichte und Trägheit „–“.
+    None,
+    /// Gemischt: Volumen und Fläche, sonst „–“ (auch der Mittelpunkt, wie beim Schwerpunkt-Befehl).
+    Mixed,
 }
 
 fn push_hint(hints: &mut Vec<String>, h: String) {
@@ -197,19 +211,32 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
         .collect();
     let mut hints = Vec::new();
     // Allgemein: Name und Material.
-    let materials: Vec<planora_material::Material> = present
+    let materials: Vec<Option<planora_material::Material>> = present
         .iter()
         .map(|(k, _)| state.document.body_material(*k))
         .collect();
+    // Körper ohne Material (Namen für den Hinweis).
+    let missing: Vec<String> = present
+        .iter()
+        .zip(&materials)
+        .filter(|(_, m)| m.is_none())
+        .map(|((_, i), _)| state.bodies[*i].name.clone())
+        .collect();
+    let cover = match missing.len() {
+        0 => Cover::All,
+        n if n == present.len() => Cover::None,
+        _ => Cover::Mixed,
+    };
     let name = match present.as_slice() {
         [] => dash(),
         [(_, i)] => state.bodies[*i].name.clone(),
         many => tr!("properties-n-bodies", n = many.len()),
     };
-    let same_material = materials.windows(2).all(|w| w[0].id == w[1].id);
+    let id = |m: &Option<planora_material::Material>| m.as_ref().map(|m| m.id.clone());
+    let same_material = materials.windows(2).all(|w| id(&w[0]) == id(&w[1]));
     let material = match materials.first() {
         None => dash(),
-        Some(m) if same_material => m.display_name(),
+        Some(m) if same_material => m.as_ref().map_or_else(dash, |m| m.display_name()),
         Some(_) => tr!("properties-material-mixed"),
     };
     let general = vec![
@@ -255,22 +282,33 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
         if approx {
             push_hint(&mut hints, tr!("properties-from-mesh"));
         }
+        // Ohne Material zählt Dichte 1 (gleiche Dichte: geometrischer Mittelpunkt).
         let parts: Vec<(BodyMass, f64)> = states
             .iter()
             .zip(&materials)
             .filter_map(|(s, m)| match s {
-                MassState::Exact(b) | MassState::Approx(b) => Some((*b, m.density)),
+                MassState::Exact(b) | MassState::Approx(b) => {
+                    Some((*b, m.as_ref().map_or(1.0, |m| m.density)))
+                }
                 _ => None,
             })
             .collect();
         if parts.iter().any(|(b, _)| !b.reached) {
             push_hint(&mut hints, tr!("properties-not-reached"));
         }
+        match cover {
+            Cover::All => {}
+            Cover::None => push_hint(&mut hints, tr!("properties-no-material")),
+            Cover::Mixed => push_hint(
+                &mut hints,
+                tr!("properties-material-missing", names = missing.join(", ")),
+            ),
+        }
         // Dichte kg/m³, Volumen mm³: die Gesamtmasse `raw` ist kg · 10⁹.
         let (mass, raw) = BodyMass::combine(&parts);
         let mass_kg = raw * 1e-9;
         let density = match materials.first() {
-            Some(m) if same_material => m.density,
+            Some(Some(m)) if same_material => m.density,
             _ if mass.volume > 0.0 => raw / mass.volume,
             _ => f64::NAN,
         };
@@ -279,6 +317,7 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
             mass_kg,
             density,
             approx,
+            cover,
         }
     };
     // Umrechnung: mm → Längeneinheit, kg → Masseeinheit.
@@ -318,30 +357,37 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
             mass_kg,
             density,
             approx,
+            cover,
         } => {
             if *approx {
                 prefix = "\u{2248} ";
             }
-            values[0] = fmt3(mass_kg / m_unit);
             values[1] = fmt3(mass.volume * k.powi(3));
-            values[2] = fmt3(dens(*density));
             values[3] = fmt3(mass.area * k * k);
             values[4] = fmt3_triple((mass.bbox.1 - mass.bbox.0) * k);
-            values[5] = fmt3_triple(mass.centroid * k);
-            // Tensor auf mittlere Dichte bezogen (kg/m³ · mm⁵) → kg·m² → Einheit.
-            let mean = if mass.volume > 0.0 {
-                mass_kg * 1e9 / mass.volume
-            } else {
-                0.0
-            };
-            let f = mean * 1e-15 / (m_unit * units.length_m * units.length_m);
-            let (moments, axes) = mass.principal();
-            tensors = Some((
-                mass.inertia_cm * f,
-                mass.inertia_at(DVec3::ZERO) * f,
-                moments.map(|m| m * f),
-                axes,
-            ));
+            // Gemischt ohne Mittelpunkt (wie der Schwerpunkt-Befehl, Spec §6).
+            if *cover != Cover::Mixed {
+                values[5] = fmt3_triple(mass.centroid * k);
+            }
+            // Masse, Dichte und Trägheit nur, wenn alle Körper ein Material haben.
+            if *cover == Cover::All {
+                values[0] = fmt3(mass_kg / m_unit);
+                values[2] = fmt3(dens(*density));
+                // Tensor auf mittlere Dichte bezogen (kg/m³ · mm⁵) → kg·m² → Einheit.
+                let mean = if mass.volume > 0.0 {
+                    mass_kg * 1e9 / mass.volume
+                } else {
+                    0.0
+                };
+                let f = mean * 1e-15 / (m_unit * units.length_m * units.length_m);
+                let (moments, axes) = mass.principal();
+                tensors = Some((
+                    mass.inertia_cm * f,
+                    mass.inertia_at(DVec3::ZERO) * f,
+                    moments.map(|m| m * f),
+                    axes,
+                ));
+            }
         }
     }
     let physical: Vec<Row> = labels

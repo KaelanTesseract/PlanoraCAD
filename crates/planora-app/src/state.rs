@@ -17,7 +17,7 @@ use planora_mesh::{
     MassProperties, Mesh, TessellationOptions, is_watertight, mass_properties, tessellate,
 };
 use planora_render::{
-    EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
+    BodyStyle, EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
     build_scene_styled, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced, slice_cuts,
 };
 use planora_sketch::constraint::ConstraintKind;
@@ -144,6 +144,38 @@ fn next_scene_version() -> u64 {
     NEXT_SCENE_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Was das Aussehen der Szene bestimmt (ohne Analysen), mit dem Änderungszähler des
+/// Dokuments beim Vergleich (siehe [`AppState::sync_scene_styles`]).
+#[derive(Default)]
+struct SceneLook {
+    edits: u64,
+    materials: Vec<planora_material::Material>,
+    default: Option<String>,
+    assigned: std::collections::BTreeMap<planora_drawing::BodyKey, String>,
+    appearances: planora_feature::DocAppearances,
+}
+
+impl SceneLook {
+    fn of(doc: &Document) -> SceneLook {
+        let m = doc.materials();
+        SceneLook {
+            edits: doc.edit_count(),
+            materials: m.in_design.clone(),
+            default: m.default.clone(),
+            assigned: m.assigned.clone(),
+            appearances: doc.appearances().clone(),
+        }
+    }
+
+    fn matches(&self, doc: &Document) -> bool {
+        let m = doc.materials();
+        self.materials == m.in_design
+            && self.default == m.default
+            && self.assigned == m.assigned
+            && self.appearances == *doc.appearances()
+    }
+}
+
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
 pub struct Body {
     pub name: String,
@@ -215,6 +247,9 @@ pub struct AppState {
     pub camera: OrbitCamera,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
+    /// Stand der Aussehens-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
+    /// Entfernen, Ersetzen, Rückgängig), baut [`AppState::sync_scene_styles`] die Szene neu.
+    scene_look: SceneLook,
     pub dark: bool,
     pub kernel: AnalyticKernel,
     pub chord_tolerance: f64,
@@ -365,9 +400,29 @@ pub struct AppState {
     /// Wunsch aus dem Rechtsklickmenü eines Körpers, das Fenster „Physisches Material“ zu
     /// öffnen; der Arbeitsbereich setzt ihn im selben Bild um.
     pub material_request: bool,
+    /// Wunsch aus einem Rechtsklickmenü, Material oder Standardmaterial zu entfernen
+    /// (Erscheinungsbild, Spec §6); der Arbeitsbereich setzt ihn um, außer in alten Versionen.
+    pub material_removal: Option<crate::material_dialog::MaterialRemoval>,
     /// Rechtsklickmenü auf einem Körper in der 3D-Ansicht (10b): Bildschirmort des Menüs; gilt
     /// für den gewählten Körper.
     pub body_pick_menu: Option<(f32, f32)>,
+    /// Ist die aktive Version eine alte (nur ansehen)? Der Arbeitsbereich setzt es je Bild; die
+    /// Körpermenüs sperren damit ihre ändernden Einträge.
+    pub read_only_view: bool,
+    /// Körper und Fläche unter dem Rechtsklick dieses Menüs („Erscheinungsbild der Fläche
+    /// entfernen“, Erscheinungsbild Task 5).
+    pub body_pick_face: Option<(usize, Id<Face>)>,
+    /// Ein Erscheinungsbild aus dem Fenster „Erscheinungsbild“ wird gezogen (Task 5); wie
+    /// [`AppState::material_drag`].
+    pub appearance_drag: Option<crate::appearance_dialog::AppearanceDrag>,
+    /// Körper bzw. Fläche unter dem Zeiger beim Ziehen eines Erscheinungsbilds (nur das laufende
+    /// Bild).
+    pub appearance_drop: Option<crate::appearance_dialog::AppearanceDrop>,
+    /// Wunsch aus einem Rechtsklickmenü, das Fenster „Erscheinungsbild“ zu öffnen.
+    pub appearance_request: bool,
+    /// Wunsch aus einem Rechtsklickmenü, Erscheinungsbilder zu entfernen; der Arbeitsbereich
+    /// setzt ihn um, außer in alten Versionen.
+    pub appearance_removal: Option<crate::appearance_dialog::AppearanceRemoval>,
     /// Wunsch aus einem Rechtsklickmenü oder dem Befehl, das Fenster „Eigenschaften“ für diese
     /// Körper (Indizes in `bodies`) zu öffnen (10b, Task 5); der Arbeitsbereich setzt ihn um.
     pub properties_request: Option<Vec<usize>>,
@@ -1006,6 +1061,7 @@ impl AppState {
             camera: OrbitCamera::default(),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
+            scene_look: SceneLook::default(),
             dark: true,
             kernel: AnalyticKernel::default(),
             chord_tolerance,
@@ -1063,7 +1119,14 @@ impl AppState {
             material_drag: None,
             material_drop: None,
             material_request: false,
+            material_removal: None,
             body_pick_menu: None,
+            read_only_view: false,
+            body_pick_face: None,
+            appearance_drag: None,
+            appearance_drop: None,
+            appearance_request: false,
+            appearance_removal: None,
             properties_request: None,
             mass_cache: crate::mass_cache::MassCache::default(),
             com_view: std::collections::BTreeMap::new(),
@@ -2706,23 +2769,79 @@ impl AppState {
         out
     }
 
-    /// Die Farbe je Körper für die Szene: die Farbe des Plug-ins, das den Körper angelegt hat
+    /// Das Aussehen je Körper für die Szene (Erscheinungsbild §8, Ruling R5), im Vorrang:
+    /// Flächen-Überschreibung ([`Document::body_face_appearances`]), Körper-Überschreibung
+    /// ([`Document::body_appearance`]), die Farbe des Plug-ins, das den Körper angelegt hat
     /// ([`planora_feature::PluginBody::color`], folgt Verschieben und Verrechnen über
-    /// [`Document::body_creator`]); `None` heißt die Vorgabe. Im Skizzen-Modus gedämpft wie die
-    /// übrigen Flächenfarben.
-    fn body_base_colors(&self) -> Vec<Option<[f32; 4]>> {
+    /// [`Document::body_creator`], ohne Glanz wie bisher), Farbe und Glanz des Materials
+    /// ([`Document::body_material`]), sonst die Vorgabe (`None`: graublau ohne Glanz). Im
+    /// Skizzen-Modus gedämpft wie die übrigen Flächenfarben.
+    fn body_styles(&self) -> Vec<BodyStyle> {
         let dim = self.sketch_session.is_some();
+        let doc = &self.document;
+        let look = |a: &planora_material::Appearance| {
+            (
+                planora_material::color_rgba(a.color),
+                planora_render::gloss_value(a.gloss),
+            )
+        };
+        // Nur Körper mit Flächen-Überschreibungen lösen Flächenmarken auf.
+        let with_faces: std::collections::HashSet<planora_drawing::BodyKey> =
+            doc.appearances().faces.iter().map(|f| f.body).collect();
         self.bodies
             .iter()
             .map(|b| {
-                let doc = &self.document;
-                let c = doc.plugin_body(doc.body_creator(b.source))?.color?;
-                // Die Szene zeichnet Körper deckend: der Alphawert des Plug-ins gilt nicht.
-                let mut rgba = crate::plugin_look::rgba(c);
-                rgba[3] = 1.0;
-                Some(if dim { Palette::dim_color(rgba) } else { rgba })
+                let key = doc.body_key(b.source);
+                let plugin = doc
+                    .plugin_body(doc.body_creator(b.source))
+                    .and_then(|p| p.color)
+                    .map(|c| {
+                        // Die Szene zeichnet Körper deckend: der Alphawert des Plug-ins gilt nicht.
+                        let mut rgba = crate::plugin_look::rgba(c);
+                        rgba[3] = 1.0;
+                        (rgba, 0.0)
+                    });
+                let material = plugin.or_else(|| {
+                    doc.body_material(key).map(|m| {
+                        (
+                            planora_material::color_rgba(m.color),
+                            planora_render::gloss_value(m.gloss),
+                        )
+                    })
+                });
+                let body = doc.body_appearance(key).map(|a| look(&a));
+                let faces = if with_faces.contains(&key) {
+                    doc.body_face_appearances(key, &b.solid)
+                        .into_iter()
+                        .map(|(f, a)| {
+                            let (c, g) = look(&a);
+                            (f, c, g)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let style = BodyStyle::layered(material, body, faces);
+                if dim { style.dimmed() } else { style }
             })
             .collect()
+    }
+
+    /// Baut die Szene neu, wenn sich die Aussehens-Daten des Dokuments (Material-Kopien,
+    /// Standard, Zuweisungen, Erscheinungsbilder) seit dem letzten Bau geändert haben (je Bild
+    /// vom Viewport aufgerufen; Zuweisen und Entfernen bauen die Szene nicht selbst). Günstig:
+    /// verglichen wird nur nach einer Änderung am Dokument ([`Document::edit_count`]), und dann
+    /// nur, was das Aussehen bestimmt; Analysen etwa bauen nichts neu.
+    pub fn sync_scene_styles(&mut self) {
+        let edits = self.document.edit_count();
+        if edits == self.scene_look.edits {
+            return;
+        }
+        if self.scene_look.matches(&self.document) {
+            self.scene_look.edits = edits;
+        } else {
+            self.rebuild_scene();
+        }
     }
 
     pub fn rebuild_scene(&mut self) {
@@ -2753,12 +2872,13 @@ impl AppState {
             _ => None,
         }));
         marked.extend(self.plugin_marks());
-        let base = self.body_base_colors();
+        let styles = self.body_styles();
+        self.scene_look = SceneLook::of(&self.document);
         self.scene = Arc::new(build_scene_styled(
             &meshes,
             &highlight,
             &marked,
-            &base,
+            &styles,
             &self.scene_palette(),
         ));
         self.scene_version = next_scene_version();

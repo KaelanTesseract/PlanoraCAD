@@ -1052,6 +1052,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
         // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
         crate::material_dialog::view_drop(ui, &response, rect, state);
+    } else if !sketching && state.appearance_drag.is_some() {
+        // Ein Erscheinungsbild wird gezogen (Task 5): Körper bzw. Fläche unter dem Zeiger
+        // hervorheben, Loslassen weist zu.
+        crate::appearance_dialog::view_drop(ui, &response, rect, state);
     } else if !sketching && state.calibrate.is_some() {
         // „Kalibrieren“ (Skizzen 9): zwei Punkte auf der Leinwand, dann der Abstand im Feld;
         // nichts wird gewählt oder hervorgehoben.
@@ -1221,6 +1225,15 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             }
                             state.body_pick_menu =
                                 response.interact_pointer_pos().map(|p| (p.x, p.y));
+                            // Fläche unter dem Rechtsklick („Erscheinungsbild der Fläche
+                            // entfernen“).
+                            state.body_pick_face = response.interact_pointer_pos().and_then(|p| {
+                                let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
+                                let view = glam::Vec2::new(rect.width(), rect.height());
+                                state
+                                    .pick_face_under(cursor, view)
+                                    .map(|f| (f.body, f.face))
+                            });
                         }
                         _ => state.sketch_pick_menu = None,
                     }
@@ -1243,6 +1256,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(50));
     }
+    // Material zugewiesen, entfernt oder rückgängig: Farbe und Glanz neu (Erscheinungsbild §8).
+    state.sync_scene_styles();
     let cam = state.camera;
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
@@ -1263,6 +1278,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             ViewportCallback {
                 view_proj: cam.view_proj().to_cols_array_2d(),
                 light_dir: cam.light_dir().to_array(),
+                eye: cam.eye().to_array(),
                 scene: state.scene.clone(),
                 scene_version: state.scene_version,
                 // Raster und Achsen folgen der Kamera: je Bild neu, ohne die Szene anzufassen.
@@ -1312,6 +1328,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::insert::calibrate::shapes(state, rect));
     // Körper unter dem Zeiger beim Ziehen eines Materials (10b).
     overlay.extend(crate::material_dialog::drop_outline(state, rect));
+    overlay.extend(crate::appearance_dialog::drop_outline(state, rect));
     overlay.extend(crate::material_dialog::selection_outline(state, rect));
     // Körper im Feld des Befehlsfensters „Schwerpunkt“ und die Symbole selbst: ganz vorn (10b).
     overlay.extend(crate::center_of_mass::pick_outlines(state, rect));

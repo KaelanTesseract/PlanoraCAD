@@ -3,6 +3,7 @@
 pub mod about_dialog;
 pub mod addins_window;
 pub mod app;
+pub mod appearance_dialog;
 pub mod balloon_browser;
 pub mod balloon_tool;
 pub mod blend_dialog;

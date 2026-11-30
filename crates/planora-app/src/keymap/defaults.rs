@@ -138,6 +138,9 @@ action_table! {
     /// Fusion „Physisches Material“: öffnet das Fenster mit der Bibliothek; ohne Vorgabetaste
     /// wie in Fusion, belegbar. Auch in alten Versionen (dort nur zum Ansehen).
     PhysicalMaterial, "bearbeiten.material", "action-physical-material", All, [];
+    /// Fusion „Erscheinungsbild“ (Taste A): öffnet das Fenster mit „In diesem Entwurf“ und der
+    /// Bibliothek. Auch in alten Versionen (dort nur zum Ansehen, R3).
+    Appearance, "bearbeiten.erscheinungsbild", "action-appearance", All, [key(Key::A)];
     // Rechtsklick auf Körper (Fusion „Properties“), Material 10b.
     /// Fusion „Eigenschaften“: Masse, Volumen, Trägheit … der gewählten Körper; ohne
     /// Vorgabetaste wie in Fusion, belegbar. Auch in alten Versionen (ändert nichts).

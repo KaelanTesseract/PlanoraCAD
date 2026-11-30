@@ -88,9 +88,16 @@ fn tr(id: &str) -> String {
     planora_i18n::t(id)
 }
 
+/// Arbeitsbereich mit Einstellung „Standardmaterial: Stahl“ (bewusst gesetzt, Spec §6).
 fn workspace(prefix: &str) -> Workspace {
+    let mut config = Config::default();
+    config.materials.default = Some("steel".into());
+    workspace_with(prefix, config)
+}
+
+fn workspace_with(prefix: &str, config: Config) -> Workspace {
     let root = common::temp_root(prefix);
-    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), config);
     let cfg = common::temp_root(&format!("{prefix}-cfg"));
     std::fs::create_dir_all(&cfg).unwrap();
     ws.config_path = cfg.join("config.json");
@@ -148,7 +155,15 @@ struct App {
 
 impl App {
     fn cubes(prefix: &str) -> App {
-        let mut ws = workspace(prefix);
+        App::cubes_in(workspace(prefix))
+    }
+
+    /// Würfel ohne Material (Werkseinstellung „Kein Material“).
+    fn bare_cubes(prefix: &str) -> App {
+        App::cubes_in(workspace_with(prefix, Config::default()))
+    }
+
+    fn cubes_in(mut ws: Workspace) -> App {
         cubes(&mut ws);
         let ctx = egui::Context::default();
         ctx.set_fonts(planora_app::fonts::definitions());
@@ -399,6 +414,53 @@ fn material_change_moves_the_symbol_and_undo_moves_it_back() {
     a.computed();
     let p = center_of_mass::point_of(a.st(), 1).unwrap();
     assert!(near(p, DVec3::new(17.5, 5.0, 5.0)), "zurück: {p:?}");
+}
+
+#[test]
+fn center_of_mass_geometric_when_none_have_material() {
+    // Spec §6 (Dennis, 2026-11-29): alle Körper ohne Material → geometrischer Mittelpunkt
+    // (gleiche Dichte), Symbol da, keine Warnung, Masse „–“.
+    let mut a = App::bare_cubes("planora-schwerpunkt-ohne");
+    a.make_both();
+    let p = center_of_mass::point_of(a.st(), 1).expect("Symbol");
+    assert!(near(p, DVec3::new(17.5, 5.0, 5.0)), "{p:?}");
+    assert!(!center_of_mass::has_warning(a.st(), 1));
+    let v = &a.st().com_view[&1];
+    assert_eq!(v.status, ComStatus::Ready);
+    assert_eq!(v.mass_kg, None, "keine Masse ohne Material");
+    assert_eq!(center_of_mass::mass_text(v), "–");
+    let f = a.settle(2);
+    assert_eq!(f.glyphs.len(), 1, "ein Symbol");
+}
+
+#[test]
+fn center_of_mass_warns_when_mixed() {
+    // Gemischt mit/ohne Material: kein Symbol, Eintrag mit Warnsymbol und Tooltip
+    // „Material fehlt bei: <Namen>“.
+    let mut a = App::bare_cubes("planora-schwerpunkt-gemischt");
+    a.make_both();
+    let key1 = key_of(a.st(), 1);
+    let pla = builtin("pla").unwrap().clone();
+    a.state().document.assign_material(&[key1], &pla);
+    let f = a.computed();
+    assert!(center_of_mass::point_of(a.st(), 1).is_none());
+    assert!(f.glyphs.is_empty(), "kein Symbol");
+    assert!(center_of_mass::has_warning(a.st(), 1));
+    let missing = a.st().bodies[0].name.clone();
+    assert_eq!(
+        center_of_mass::row_hint(a.st(), 1),
+        format!("Material fehlt bei: {missing}")
+    );
+    // Alle mit Material: massengewichtet wie bisher.
+    let key0 = key_of(a.st(), 0);
+    let steel = builtin("steel").unwrap().clone();
+    a.state().document.assign_material(&[key0], &steel);
+    a.computed();
+    let (w0, w1) = (rho("steel"), rho("pla"));
+    let x = (5.0 * w0 + 30.0 * w1) / (w0 + w1);
+    let p = center_of_mass::point_of(a.st(), 1).unwrap();
+    assert!(near(p, DVec3::new(x, 5.0, 5.0)), "{p:?} statt x = {x}");
+    assert!(!center_of_mass::has_warning(a.st(), 1));
 }
 
 #[test]

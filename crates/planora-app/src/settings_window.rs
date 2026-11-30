@@ -606,7 +606,8 @@ impl SettingsWindow {
             .cloned()
             .chain(ws.config.materials.custom_materials())
             .collect();
-        let mut chosen_material: Option<String> = None;
+        // Die Wahl dieses Bilds: `Some(None)` heißt „Kein Material“.
+        let mut chosen_material: Option<Option<String>> = None;
         let choosing = self.chooser.is_some();
         // Die Auswahl zeichnet oben (rollt) und in der Fußzeile (wählen, abbrechen).
         let chooser = RefCell::new(self.chooser.as_mut());
@@ -629,7 +630,7 @@ impl SettingsWindow {
                                 (&language, &mut chosen_language),
                                 (unit, &mut chosen_unit),
                                 DefaultMaterialChoice {
-                                    current: &current_material,
+                                    current: current_material.as_ref(),
                                     all: &all_materials,
                                     chosen: &mut chosen_material,
                                 },
@@ -747,9 +748,9 @@ impl SettingsWindow {
         // Das Standardmaterial gilt für neue Dokumente und wird sofort gespeichert.
         if let Some(id) = chosen_material
             && !locked
-            && id != current_material.id
+            && id.as_deref() != current_material.as_ref().map(|m| m.id.as_str())
         {
-            let written = ws.set_default_material_setting(&id);
+            let written = ws.set_default_material_setting(id.as_deref());
             self.appearance_message =
                 (!written).then_some(RootMessage::Warning(Note::DefaultMaterialNotSaved));
         }
@@ -997,17 +998,29 @@ fn show_appearance(
     }
 }
 
-/// Beschriftung und Auswahl „Standardmaterial“ (Bibliothek und eigene Materialien).
+/// Beschriftung und Auswahl „Standardmaterial“: oben „Kein Material“ (ab Werk, Spec §6), dann
+/// Bibliothek und eigene Materialien.
 fn default_material_choice(ui: &mut egui::Ui, material: DefaultMaterialChoice<'_>) {
     ui.strong(tr!("settings-default-material"));
+    let current = material.current.map(|m| m.id.as_str());
     let r = egui::ComboBox::from_id_salt("planora_settings_default_material")
-        .selected_text(material.current.display_name())
+        .selected_text(
+            material
+                .current
+                .map_or_else(|| tr!("material-none"), |m| m.display_name()),
+        )
         .height(DEFAULT_MATERIAL_LIST_H)
         .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(current.is_none(), tr!("material-none"))
+                .clicked()
+            {
+                *material.chosen = Some(None);
+            }
             for m in material.all {
-                let r = ui.selectable_label(m.id == material.current.id, m.display_name());
+                let r = ui.selectable_label(current == Some(m.id.as_str()), m.display_name());
                 if r.clicked() {
-                    *material.chosen = Some(m.id.clone());
+                    *material.chosen = Some(Some(m.id.clone()));
                 }
             }
         });
@@ -1019,12 +1032,13 @@ fn default_material_choice(ui: &mut egui::Ui, material: DefaultMaterialChoice<'_
 /// Höhe der aufgeklappten Liste „Standardmaterial“.
 const DEFAULT_MATERIAL_LIST_H: f32 = 600.0;
 
-/// Auswahl „Standardmaterial“ der Einstellungen: das jetzige, alle wählbaren (Bibliothek und
-/// eigene) und die Wahl dieses Bildes.
+/// Auswahl „Standardmaterial“ der Einstellungen: das jetzige (`None`: „Kein Material“), alle
+/// wählbaren (Bibliothek und eigene) und die Wahl dieses Bildes (`Some(None)`: „Kein
+/// Material“).
 struct DefaultMaterialChoice<'a> {
-    current: &'a planora_material::Material,
+    current: Option<&'a planora_material::Material>,
     all: &'a [planora_material::Material],
-    chosen: &'a mut Option<String>,
+    chosen: &'a mut Option<Option<String>>,
 }
 
 /// Eine Spalte der Breite `width` (von oben nach unten).

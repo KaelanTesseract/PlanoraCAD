@@ -19,7 +19,7 @@ use crate::workspace::Workspace;
 use egui::{Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use planora_drawing::BodyKey;
 use planora_i18n::tr;
-use planora_material::{DEFAULT_MATERIAL, Material, MaterialGroup, library, parse_density};
+use planora_material::{Material, MaterialGroup, library, parse_density};
 use planora_project::config::{
     Config, CustomMaterial, MAX_CUSTOM_DENSITY, MAX_CUSTOM_MATERIALS, MAX_CUSTOM_TEXT_CHARS,
     MaterialConfig,
@@ -61,12 +61,18 @@ enum EditTarget {
     Design(String),
 }
 
-/// Kleines Fenster mit Name und Dichte (g/cm³; auch mit Einheit, etwa `1250 kg/m^3`).
+/// Kleines Fenster mit Name, Dichte (g/cm³; auch mit Einheit, etwa `1250 kg/m^3`) und bei
+/// eigenen Materialien Farbe und Glanz.
 #[derive(Clone, Debug)]
 struct EditWindow {
     target: EditTarget,
     name: String,
     density: String,
+    /// Farbe und Glanz, vorbelegt vom Ausgangsmaterial (Spec §5); `hex` ist die Eingabe
+    /// `#rrggbb`.
+    color: [u8; 3],
+    hex: String,
+    gloss: planora_material::Gloss,
     error: Option<String>,
 }
 
@@ -234,6 +240,9 @@ impl MaterialDialog {
                     target: EditTarget::Copy,
                     name,
                     density: density_text(&m),
+                    color: m.color,
+                    hex: planora_material::format_color(m.color),
+                    gloss: m.gloss,
                     error: None,
                 });
             }
@@ -242,6 +251,9 @@ impl MaterialDialog {
                     target: EditTarget::Library(m.id.clone()),
                     name: m.name.clone(),
                     density: density_text(&m),
+                    color: m.color,
+                    hex: planora_material::format_color(m.color),
+                    gloss: m.gloss,
                     error: None,
                 });
             }
@@ -250,13 +262,17 @@ impl MaterialDialog {
                     target: EditTarget::Design(m.id.clone()),
                     name: m.display_name(),
                     density: density_text(&m),
+                    color: m.color,
+                    hex: planora_material::format_color(m.color),
+                    gloss: m.gloss,
                     error: None,
                 });
             }
             Act::DeleteLibrary(id) => {
                 cfg.custom.retain(|c| c.id != id);
-                if cfg.default == id {
-                    cfg.default = DEFAULT_MATERIAL.to_string();
+                // Das gelöschte Standardmaterial der Einstellung wird „Kein Material“.
+                if cfg.default.as_deref() == Some(id.as_str()) {
+                    cfg.default = None;
                 }
             }
             Act::RemoveDesign(id) => {
@@ -278,6 +294,8 @@ impl MaterialDialog {
         let (mut ok, mut cancel, mut open) = (false, false, true);
         let (mut ok_button, mut cancel_button) = (false, false);
         let dark = ctx.global_style().visuals.dark_mode;
+        // Esc schließt zuerst den offenen Farbwähler, nicht dieses Fenster.
+        let popup_open = egui::Popup::is_any_open(ctx);
         Dialog::new(title, DialogSize::Prompt)
             .dock_key("material_edit")
             .id(egui::Id::unique("planora_material_edit"))
@@ -311,11 +329,27 @@ impl MaterialDialog {
                                 ui.label("g/cm³");
                             });
                             ui.end_row();
+                            // Farbe und Glanz eines eigenen Materials (Spec §5); die Kopie im
+                            // Entwurf ändert ihr Aussehen im Fenster „Erscheinungsbild“.
+                            if !matches!(edit.target, EditTarget::Design(_)) {
+                                ui.label(tr!("material-color"));
+                                let (_, enter) = crate::appearance_dialog::color_field(
+                                    ui,
+                                    &mut edit.color,
+                                    &mut edit.hex,
+                                    egui::Id::unique("planora_material_edit_color"),
+                                );
+                                ok |= enter;
+                                ui.end_row();
+                                ui.label(tr!("material-gloss"));
+                                crate::appearance_dialog::gloss_field(ui, &mut edit.gloss);
+                                ui.end_row();
+                            }
                         });
                     if let Some(e) = &edit.error {
                         ui.colored_label(crate::browser::error_color(dark), e);
                     }
-                    if crate::dialog::escape_pressed(ui, true) {
+                    if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         cancel = true;
                     }
                 },
@@ -348,11 +382,15 @@ impl MaterialDialog {
                     id: format!("user-{}", planora_project::fsutil::new_id()),
                     name,
                     density,
+                    color: edit.color,
+                    gloss: edit.gloss,
                 }),
                 EditTarget::Library(id) => {
                     if let Some(c) = cfg.custom.iter_mut().find(|c| c.id == id) {
                         c.name = name;
                         c.density = density;
+                        c.color = edit.color;
+                        c.gloss = edit.gloss;
                     }
                 }
                 EditTarget::Design(id) => {
@@ -417,8 +455,8 @@ fn row(ui: &mut egui::Ui, m: &Material, star: bool, drag: bool, source: bool) ->
         pos2(rect.left() + theme::SPACE_1 + SWATCH / 2.0, rect.center().y),
         vec2(SWATCH, SWATCH),
     );
-    ui.painter()
-        .rect_filled(swatch, egui::CornerRadius::same(2), weak);
+    // Farbfeld in der Farbe des Materials (eine umgefärbte Kopie zeigt ihre neue Farbe).
+    crate::appearance_dialog::paint_swatch(ui.painter(), swatch, m.color, m.gloss);
     ui.painter().text(
         pos2(swatch.right() + theme::SPACE_2, rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -554,27 +592,32 @@ fn density_text(m: &Material) -> String {
     planora_i18n::fmt_num(m.density_g_cm3(), 3)
 }
 
-/// Die Zeilen „In diesem Entwurf“: die Kopien im Dokument, das Standardmaterial vorn, wenn es
-/// (wie das implizite Stahl) keine Kopie hat; `true` beim Standardmaterial.
+/// Die Zeilen „In diesem Entwurf“: die Kopien im Dokument, das gesetzte Standardmaterial vorn,
+/// wenn es keine Kopie hat; `true` beim Standardmaterial. Ohne Zuweisung und ohne Standard ist
+/// die Liste leer (kein Material, Spec §6).
 pub fn design_rows(state: &AppState) -> Vec<(Material, bool)> {
     let doc = &state.document;
     let def = doc.default_material();
+    let def_id = def.as_ref().map(|m| m.id.clone());
     let mut list = doc.materials().in_design.clone();
-    if !list.iter().any(|m| m.id == def.id) {
-        list.insert(0, def.clone());
+    if let Some(def) = def
+        && !list.iter().any(|m| m.id == def.id)
+    {
+        list.insert(0, def);
     }
     list.into_iter()
         .map(|m| {
-            let d = m.id == def.id;
+            let d = def_id.as_deref() == Some(m.id.as_str());
             (m, d)
         })
         .collect()
 }
 
-/// Wird `id` im Dokument benutzt (Standardmaterial oder an einem Körper)?
+/// Wird `id` im Dokument benutzt (gesetztes Standardmaterial oder an einem Körper)?
 fn is_used(state: &AppState, id: &str) -> bool {
     let doc = &state.document;
-    doc.default_material().id == id || doc.materials().assigned.values().any(|a| a == id)
+    doc.materials().default.as_deref() == Some(id)
+        || doc.materials().assigned.values().any(|a| a == id)
 }
 
 /// Alle Namen, mit denen ein neuer Name nicht übereinstimmen darf (klein geschrieben), ohne den
@@ -650,6 +693,12 @@ pub fn selected_bodies(state: &AppState) -> Vec<usize> {
 pub fn drop_targets(state: &AppState, body: usize) -> Vec<usize> {
     let sel = selected_bodies(state);
     if sel.contains(&body) { sel } else { vec![body] }
+}
+
+/// Die Schlüssel der Körper, denen „Material entfernen“ auf `body` gilt: wie beim Zuweisen
+/// die ganze Auswahl, wenn `body` dazugehört ([`drop_targets`]), sonst nur `body`.
+pub fn removal_targets(state: &AppState, body: usize) -> Vec<BodyKey> {
+    keys_of(state, &drop_targets(state, body))
 }
 
 /// Weist `m` dem Körper `body` (bzw. der Auswahl, [`drop_targets`]) zu: ein Rückgängig-Schritt.
@@ -752,8 +801,48 @@ pub(crate) fn body_outline(state: &AppState, rect: Rect, b: usize, stroke: Strok
         .collect()
 }
 
-/// Rechtsklickmenü auf einem Körper in der Ansicht: „Physisches Material …“ und
-/// „Eigenschaften“ (für die ganze Auswahl).
+/// Was „Material entfernen“ bzw. „Standardmaterial entfernen“ wegnimmt (Spec §6).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MaterialRemoval {
+    /// Die Zuweisung dieser Körper.
+    Bodies(Vec<BodyKey>),
+    /// Das Standardmaterial des Dokuments.
+    Default,
+}
+
+/// Die Schlüssel der Körper `bodies` (Indizes in `state.bodies`).
+fn keys_of(state: &AppState, bodies: &[usize]) -> Vec<BodyKey> {
+    bodies
+        .iter()
+        .filter_map(|&i| state.bodies.get(i))
+        .map(|b| state.document.body_key(b.source))
+        .collect()
+}
+
+/// Hat einer der Körper `keys` eine eigene Zuweisung (sonst ist „Material entfernen“ gesperrt)?
+pub fn any_assigned(state: &AppState, keys: &[BodyKey]) -> bool {
+    keys.iter()
+        .any(|k| state.document.materials().assigned.contains_key(k))
+}
+
+/// Menüeintrag „Material entfernen“ für die Körper `keys` (gesperrt ohne Zuweisung und in alten
+/// Versionen); `true` beim Klick.
+pub fn remove_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    keys: &[BodyKey],
+    read_only: bool,
+) -> bool {
+    ui.add_enabled(
+        !read_only && any_assigned(state, keys),
+        egui::Button::new(tr!("menu-remove-material")),
+    )
+    .clicked()
+}
+
+/// Rechtsklickmenü auf einem Körper in der Ansicht: „Physisches Material …“, „Material
+/// entfernen“, „Erscheinungsbild …“, „Erscheinungsbild entfernen“, bei einer überschriebenen
+/// Fläche „Erscheinungsbild der Fläche entfernen“ und „Eigenschaften“ (für die ganze Auswahl).
 pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let Some(at) = state.body_pick_menu else {
         return;
@@ -765,6 +854,11 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let km = crate::keymap::mouse::current(ui.ctx());
     let mut chosen = false;
     let mut properties = false;
+    let mut remove = false;
+    let mut appearance = false;
+    let mut appearance_removal = None;
+    let keys = keys_of(state, &state.body_selection());
+    let read_only = state.read_only_view;
     let response = theme::field_area(egui::Id::unique("planora-body-pick-menu"), pos2(at.0, at.1))
         .order(egui::Order::Foreground)
         .constrain(true)
@@ -772,6 +866,22 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 theme::menu_style(ui.style_mut());
                 chosen = material_entry(ui, &km).clicked();
+                remove = remove_entry(ui, state, &keys, read_only);
+                // Erscheinungsbild (Task 5): Fenster, Entfernen am Körper, an der Fläche.
+                appearance = crate::appearance_dialog::appearance_entry(ui, &km).clicked();
+                if crate::appearance_dialog::remove_entry(ui, state, &keys, read_only) {
+                    appearance_removal = Some(crate::appearance_dialog::AppearanceRemoval::Bodies(
+                        keys.clone(),
+                    ));
+                }
+                if let Some(r) = crate::appearance_dialog::face_remove_entry(
+                    ui,
+                    state,
+                    state.body_pick_face,
+                    read_only,
+                ) {
+                    appearance_removal = Some(r);
+                }
                 properties = crate::properties_dialog::properties_entry(ui, &km).clicked();
             });
         });
@@ -783,6 +893,15 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     if chosen {
         state.body_pick_menu = None;
         state.material_request = true;
+    } else if remove {
+        state.body_pick_menu = None;
+        state.material_removal = Some(MaterialRemoval::Bodies(keys));
+    } else if appearance {
+        state.body_pick_menu = None;
+        state.appearance_request = true;
+    } else if let Some(r) = appearance_removal {
+        state.body_pick_menu = None;
+        state.appearance_removal = Some(r);
     } else if properties {
         state.body_pick_menu = None;
         state.properties_request = Some(state.body_selection());
@@ -825,6 +944,17 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         open(ws);
     }
     let read_only = ws.active_tab().read_only;
+    // „Material entfernen“, „Standardmaterial entfernen“: je ein Rückgängig-Schritt, nicht in
+    // alten Versionen.
+    if let Some(r) = ws.active_tab_mut().state.material_removal.take()
+        && !read_only
+    {
+        let doc = &mut ws.active_tab_mut().state.document;
+        match r {
+            MaterialRemoval::Bodies(keys) => doc.remove_material(&keys),
+            MaterialRemoval::Default => doc.clear_default_material(),
+        }
+    }
     let before = ws.config.materials.clone();
     let mut cfg = before.clone();
     let tab = ws.active_tab_mut();

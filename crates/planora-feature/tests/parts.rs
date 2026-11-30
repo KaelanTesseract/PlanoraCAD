@@ -306,10 +306,10 @@ fn overrides_by_key() {
 fn cells_defaults() {
     let mut d = Document::new();
     let a = cube(&mut d, "Platte");
-    // Automatisch: das physische Material des Körpers (ohne Zuweisung Stahl).
+    // Automatisch: das physische Material des Körpers (ohne Zuweisung keines: „–“).
     assert_eq!(
         de(|| d.parts_cells()),
-        vec![["1", "Platte", "1", "Stahl", ""].map(String::from)]
+        vec![["1", "Platte", "1", "–", ""].map(String::from)]
     );
     d.set_project_info(project_with_material(FieldValue::Text("S235".into())))
         .unwrap();
@@ -317,7 +317,7 @@ fn cells_defaults() {
     // Projektangabe automatisch: wieder das Material des Körpers.
     d.set_project_info(project_with_material(FieldValue::Auto))
         .unwrap();
-    assert_eq!(de(|| d.parts_cells())[0][3], "Stahl");
+    assert_eq!(de(|| d.parts_cells())[0][3], "–");
     d.set_project_info(project_with_material(FieldValue::Text("S235".into())))
         .unwrap();
     d.set_parts_override(
@@ -589,21 +589,24 @@ fn parts_material_per_row() {
     let stift = cube(&mut d, "Stift");
     d.assign_material(&[key(stift)], &lib("pla"));
     let cells = de(|| d.parts_cells());
-    assert_eq!(cells[0][3], "Stahl");
+    assert_eq!(cells[0][3], "–", "Platte ohne Material");
     assert_eq!(cells[1][3], "PLA");
 }
 
 #[test]
 fn row_with_mixed_materials_joins() {
     let mut d = Document::new();
-    let _b1 = cube(&mut d, "Bolzen");
+    let b1 = cube(&mut d, "Bolzen");
     let b2 = cube(&mut d, "Bolzen");
     let b3 = cube(&mut d, "Bolzen");
     d.assign_material(&[key(b2), key(b3)], &lib("pla"));
     let cells = de(|| d.parts_cells());
     assert_eq!(cells.len(), 1);
+    // Gemischt ohne/mit Material: nur die vorhandenen Namen.
+    assert_eq!(cells[0][3], "PLA");
     // Jeder Name einmal, in der Reihenfolge der Körper.
-    assert_eq!(cells[0][3], "Stahl, PLA");
+    d.assign_material(&[key(b1)], &lib("steel"));
+    assert_eq!(de(|| d.parts_cells())[0][3], "Stahl, PLA");
 }
 
 #[test]
@@ -621,7 +624,7 @@ fn manual_project_material_wins() {
     d.set_project_info(project_with_material(FieldValue::Auto))
         .unwrap();
     let cells = de(|| d.parts_cells());
-    assert_eq!(cells[0][3], "Stahl");
+    assert_eq!(cells[0][3], "–");
     assert_eq!(cells[1][3], "PLA");
 }
 
@@ -650,6 +653,7 @@ fn sheet_material_uniform_and_various() {
     assert_eq!(de(|| d.sheet_material_auto(&[])), "–");
     let a = cube(&mut d, "Platte");
     let b = cube(&mut d, "Stift");
+    d.assign_material(&[key(a), key(b)], &lib("steel"));
     assert_eq!(de(|| d.sheet_material_auto(&[key(a), key(b)])), "Stahl");
     assert_eq!(de(|| d.title_material_auto()), "Stahl");
     d.assign_material(&[key(b)], &lib("pla"));
@@ -673,8 +677,37 @@ fn english_names() {
     let a = cube(&mut d, "Platte");
     let b = cube(&mut d, "Stift");
     let en = |f: &dyn Fn() -> String| planora_i18n::with_lang(&planora_i18n::english(), f);
+    d.assign_material(&[key(a), key(b)], &lib("steel"));
     assert_eq!(en(&|| d.parts_cells()[0][3].clone()), "Steel");
     assert_eq!(en(&|| d.title_material_auto()), "Steel");
     d.assign_material(&[key(b)], &lib("pla"));
     assert_eq!(en(&|| d.sheet_material_auto(&[key(a), key(b)])), "various");
+}
+
+#[test]
+fn parts_and_title_show_dash_without_material() {
+    // Spec §6: Stückliste „–“ ohne Material; Schriftfeld „–“, wenn keiner der sichtbaren Körper
+    // ein Material hat, sonst der Name bzw. „verschieden“ (Körper ohne Material zählen nicht).
+    let mut d = Document::new();
+    let a = cube(&mut d, "Platte");
+    let b = cube(&mut d, "Stift");
+    let cells = de(|| d.parts_cells());
+    assert_eq!((cells[0][3].as_str(), cells[1][3].as_str()), ("–", "–"));
+    assert_eq!(de(|| d.row_material(&[key(a)])), "–");
+    assert_eq!(de(|| d.sheet_material_auto(&[key(a), key(b)])), "–");
+    assert_eq!(de(|| d.title_material_auto()), "–");
+    // Einer mit Material: dessen Name.
+    d.assign_material(&[key(b)], &lib("pla"));
+    assert_eq!(de(|| d.title_material_auto()), "PLA");
+    // Zwei verschiedene: „verschieden“.
+    d.assign_material(&[key(a)], &lib("abs"));
+    assert_eq!(de(|| d.title_material_auto()), "verschieden");
+    // Material wieder entfernt: zurück auf „–“.
+    d.remove_material(&[key(a), key(b)]);
+    assert_eq!(de(|| d.title_material_auto()), "–");
+    assert_eq!(de(|| d.parts_cells())[0][3], "–");
+    // Die manuelle Projektangabe gewinnt wie bisher.
+    d.set_project_info(project_with_material(FieldValue::Text("S235".into())))
+        .unwrap();
+    assert_eq!(d.parts_cells()[0][3], "S235");
 }

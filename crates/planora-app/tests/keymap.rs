@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 18] = [
+    let want: [(Action, Vec<Binding>); 19] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -108,6 +108,8 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         // Physisches Material (10b): ohne Taste wie Fusion, auch in alten Versionen (ansehen).
         (Action::PhysicalMaterial, vec![]),
         (Action::Properties, vec![]),
+        // Erscheinungsbild: Taste A wie Fusion, auch in alten Versionen (ansehen, R3).
+        (Action::Appearance, vec![key(Key::A)]),
         // Schwerpunkt (10b): ohne Taste wie Fusion.
         (Action::CenterOfMass, vec![]),
     ];

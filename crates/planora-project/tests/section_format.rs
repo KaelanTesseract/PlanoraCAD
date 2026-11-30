@@ -67,7 +67,7 @@ fn edited(text: &str, f: impl FnOnce(&mut Value)) -> String {
 
 #[test]
 fn format_8_only_with_sections() {
-    assert_eq!(FORMAT_VERSION, 26); // seit Skizzen 10 (3D-Skizze)
+    assert_eq!(FORMAT_VERSION, 27); // seit Skizzen 10 (3D-Skizze)
     let (plain, _, _) = doc(false);
     // Ohne Schnitt wie bisher: Format 5 (die Normansicht hat Mittellinien), kein Schnittfeld.
     assert_eq!(fmt(&plain), 5);
@@ -202,8 +202,8 @@ fn format_errors() {
     assert!(bad(&wrong_kind).to_string().contains("Schnittebene"));
 
     // Format 25 ist zu neu (Skizzen 10: 20 ist jetzt bekannt).
-    let t = good.replacen("\"format\": 8", "\"format\": 27", 1);
-    assert!(matches!(bad(&t), ProjectError::TooNew { found: 27, .. }));
+    let t = good.replacen("\"format\": 8", "\"format\": 28", 1);
+    assert!(matches!(bad(&t), ProjectError::TooNew { found: 28, .. }));
 }
 
 #[test]

@@ -701,6 +701,8 @@ fn entry_cases() -> Vec<(String, Case)> {
         group: planora_material::MaterialGroup::Custom,
         density: 1100.0,
         source: None,
+        color: planora_material::DEFAULT_COLOR,
+        gloss: planora_material::DEFAULT_GLOSS,
     };
     add(
         "assign_material",
@@ -732,6 +734,102 @@ fn entry_cases() -> Vec<(String, Case)> {
         label(&mut st, |s| {
             assert!(s.document.remove_unused_design_material("user-test"));
         }),
+    );
+    // Erscheinungsbild T2: Zuweisung und Standardmaterial entfernen (Spec §6, §9).
+    add(
+        "remove_material",
+        "Material entfernen",
+        label(&mut st, |s| {
+            let key = s.document.parts_rows()[0].keys[0];
+            s.document.remove_material(&[key]);
+        }),
+    );
+    add(
+        "clear_default_material",
+        "Standardmaterial entfernen",
+        label(&mut st, |s| s.document.clear_default_material()),
+    );
+    // Erscheinungsbild T4 (Spec §9).
+    let look = |id: &str| planora_material::builtin_appearance(id).unwrap().clone();
+    let key = st.document.body_key(st.bodies[0].source);
+    let face_ref = {
+        let b = &st.bodies[0];
+        let face = b.mesh.face_ranges[0].face;
+        planora_feature::FaceRef::from_face(&b.solid, face, &Tolerance::default()).unwrap()
+    };
+    add(
+        "assign_appearance",
+        "Erscheinungsbild zuweisen",
+        label(&mut st, |s| {
+            s.document.assign_appearance(&[key], &look("paint-red"))
+        }),
+    );
+    add(
+        "assign_face_appearance",
+        "Erscheinungsbild der Fläche zuweisen",
+        label(&mut st, |s| {
+            s.document
+                .assign_face_appearance(&[(key, face_ref.clone())], &look("paint-blue"))
+        }),
+    );
+    add(
+        "replace_appearance",
+        "Erscheinungsbild ersetzen",
+        label(&mut st, |s| {
+            s.document
+                .replace_appearance("paint-red", &look("paint-green"))
+        }),
+    );
+    add(
+        "replace_appearance_material",
+        "Erscheinungsbild ersetzen",
+        label(&mut st, |s| {
+            s.document
+                .replace_appearance("mat:pla", &look("metal-gold"))
+        }),
+    );
+    let mut own_id = String::new();
+    add(
+        "add_custom_appearance",
+        "Eigene Farbe anlegen",
+        label(&mut st, |s| {
+            own_id = s.document.add_custom_appearance(
+                "Meins".into(),
+                [1, 2, 3],
+                planora_material::Gloss::Matte,
+            )
+        }),
+    );
+    add(
+        "edit_custom_appearance",
+        "Eigene Farbe bearbeiten",
+        label(&mut st, |s| {
+            s.document.edit_custom_appearance(
+                &own_id,
+                "Meins 2".into(),
+                [1, 2, 3],
+                planora_material::Gloss::Matte,
+            )
+        }),
+    );
+    add(
+        "remove_unused_appearance",
+        "Erscheinungsbild aus dem Entwurf entfernen",
+        label(&mut st, |s| {
+            assert!(s.document.remove_unused_appearance(&own_id));
+        }),
+    );
+    add(
+        "remove_face_appearance",
+        "Erscheinungsbild entfernen",
+        label(&mut st, |s| {
+            s.document.remove_face_appearance(key, &face_ref)
+        }),
+    );
+    add(
+        "remove_appearance",
+        "Erscheinungsbild entfernen",
+        label(&mut st, |s| s.document.remove_appearance(&[key])),
     );
     v
 }

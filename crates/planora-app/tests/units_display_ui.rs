@@ -52,6 +52,9 @@ fn has(texts: &[String], wanted: &str) -> bool {
 fn the_properties_of_a_box_show_size_volume_and_area_in_inches() {
     with_unit(ZOLL, || {
         let mut s = inch_box();
+        // Masse nur mit Material (Spec §6): Stahl bewusst als Standard setzen.
+        s.document
+            .set_default_material(planora_material::builtin("steel").unwrap());
         let t = property_texts(&mut s);
         assert!(has(&t, "1,000 × 1,000 × 1,000 in"), "{t:?}");
         assert!(has(&t, "1,000 in³"), "{t:?}");

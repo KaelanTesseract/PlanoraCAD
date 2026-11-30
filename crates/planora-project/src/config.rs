@@ -236,6 +236,26 @@ pub struct CustomMaterial {
     pub name: String,
     /// Dichte in kg/m³.
     pub density: f64,
+    /// Farbe als `#rrggbb`; fehlt sie in der Datei, gilt Grau `#9aa3ad`.
+    #[serde(serialize_with = "serialize_color")]
+    pub color: [u8; 3],
+    /// Glanzstufe (`matt|seidig|glaenzend`); fehlt sie, gilt seidig.
+    #[serde(serialize_with = "serialize_gloss")]
+    pub gloss: planora_material::Gloss,
+}
+
+fn serialize_color<S: serde::Serializer>(
+    c: &[u8; 3],
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    s.serialize_str(&planora_material::format_color(*c))
+}
+
+fn serialize_gloss<S: serde::Serializer>(
+    g: &planora_material::Gloss,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    s.serialize_str(g.id())
 }
 
 impl CustomMaterial {
@@ -247,6 +267,8 @@ impl CustomMaterial {
             group: planora_material::MaterialGroup::Custom,
             density: self.density,
             source: None,
+            color: self.color,
+            gloss: self.gloss,
         }
     }
 
@@ -273,13 +295,14 @@ pub const MAX_CUSTOM_TEXT_CHARS: usize = 200;
 pub const MAX_CUSTOM_DENSITY: f64 = 1.0e6;
 
 /// Abschnitt `materials`: eigene Materialien, Standardmaterial neuer Dokumente (Kennung, ab Werk
-/// `steel`) und Genauigkeit der Eigenschaften (`low`, `medium`, `high`, `very_high`; ab Werk
+/// keines: „Kein Material“; ein altes `steel` bleibt gültig) und Genauigkeit der Eigenschaften (`low`, `medium`, `high`, `very_high`; ab Werk
 /// `high`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MaterialConfig {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub custom: Vec<CustomMaterial>,
-    pub default: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
     pub accuracy: String,
 }
 
@@ -287,7 +310,7 @@ impl Default for MaterialConfig {
     fn default() -> Self {
         MaterialConfig {
             custom: Vec::new(),
-            default: planora_material::DEFAULT_MATERIAL.to_string(),
+            default: None,
             accuracy: "high".to_string(),
         }
     }
@@ -318,14 +341,13 @@ impl MaterialConfig {
             .map(CustomMaterial::material)
     }
 
-    /// Das Standardmaterial neuer Dokumente: Bibliothek oder eigenes; eine unbekannte Kennung
-    /// (etwa ein gelöschtes eigenes Material) gibt Stahl.
-    pub fn default_material(&self) -> planora_material::Material {
-        planora_material::builtin(&self.default)
+    /// Das Standardmaterial neuer Dokumente: Bibliothek oder eigenes; `None` bei „Kein
+    /// Material“ und bei einer unbekannten Kennung (etwa einem gelöschten eigenen Material).
+    pub fn default_material(&self) -> Option<planora_material::Material> {
+        let id = self.default.as_deref()?;
+        planora_material::builtin(id)
             .cloned()
-            .or_else(|| self.custom_material(&self.default))
-            .or_else(|| planora_material::builtin(planora_material::DEFAULT_MATERIAL).cloned())
-            .expect("steel is part of the built-in library")
+            .or_else(|| self.custom_material(id))
     }
 
     /// Genauigkeit der Eigenschaften (unbekannt: Hoch).
@@ -369,6 +391,12 @@ impl<'de> Deserialize<'de> for MaterialConfig {
                     id: id.to_string(),
                     name: name.trim().to_string(),
                     density,
+                    color: text("color")
+                        .and_then(planora_material::parse_color)
+                        .unwrap_or(planora_material::DEFAULT_COLOR),
+                    gloss: text("gloss")
+                        .and_then(planora_material::Gloss::from_id)
+                        .unwrap_or(planora_material::DEFAULT_GLOSS),
                 };
                 if m.is_valid()
                     && out.custom.len() < MAX_CUSTOM_MATERIALS
@@ -384,7 +412,7 @@ impl<'de> Deserialize<'de> for MaterialConfig {
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.chars().count() <= MAX_CUSTOM_TEXT_CHARS)
         {
-            out.default = id.to_string();
+            out.default = Some(id.to_string());
         }
         if let Some(a) = obj
             .get("accuracy")

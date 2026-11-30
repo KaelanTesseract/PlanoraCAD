@@ -71,7 +71,8 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
 - Hilfsebenen für Skizzen an jeder Stelle des Bauteils.
 - Messen (Prüfen → Messen, Taste I): Abstände, Winkel, Längen, Flächen und Radien von Flächen, Kanten, Punkten, Ebenen und Körpern, mit Messlinie in der Ansicht.
-- Physisches Material (Bearbeiten → Physisches Material …): Aus einer Bibliothek mit 52 Werkstoffen (Metalle, Kunststoffe und 3D-Druck, Holz, Sonstiges) ziehst du ein Material auf einen Körper. Eigene Materialien legst du als Kopie mit eigener Dichte an. Ohne Zuweisung gilt das Standardmaterial, ab Werk Stahl; du änderst es für neue Dokumente in den Einstellungen, für das offene Dokument durch Ziehen auf den obersten Eintrag im Browser.
+- Physisches Material (Bearbeiten → Physisches Material …): Aus einer Bibliothek mit 52 Werkstoffen (Metalle, Kunststoffe und 3D-Druck, Holz, Sonstiges) ziehst du ein Material auf einen Körper. Eigene Materialien legst du als Kopie mit eigener Dichte an. Ohne Zuweisung gilt das Standardmaterial des Dokuments; ab Werk gibt es keines, dann hat der Körper kein Material und keine Masse. Ein Standardmaterial setzt du für neue Dokumente in den Einstellungen, für das offene Dokument durch Ziehen auf den obersten Eintrag im Browser. Per Rechtsklick nimmst du ein Material wieder weg („Material entfernen“ am Körper, „Standardmaterial entfernen“ am obersten Eintrag).
+- Erscheinungsbild (Bearbeiten → Erscheinungsbild …, Taste A): Körper und einzelne Flächen bekommen eine Farbe mit einfachem Glanz (Matt, Seidig oder Glänzend). Du wählst die Farbe aus einer Bibliothek oder legst eine eigene an. Eine Fläche zeigt ihre eigene Farbe vor der Farbe des Körpers. Ein Körper ohne Erscheinungsbild zeigt die Farbe seines Materials, und ohne Material bleibt er graublau. Ein Körper aus einem Plug-in zeigt zuerst seine Plug-in-Farbe, dann erst die Materialfarbe (Vorrang: Fläche, Körper, Plug-in, Material, Graublau). Die Farbe ändert nichts an Masse oder Gewicht. Per Rechtsklick nimmst du sie wieder weg.
 - Eigenschaften (Rechtsklick auf einen Körper): Masse, Volumen, Dichte, Fläche, Begrenzungsrahmen, Schwerpunkt, Trägheitsmomente und Hauptachsen, auch für mehrere Körper zusammen (Strg + Klick). Bei Körpern aus echten Flächen rechnet das Programm genau, bei Netzen nur ungefähr (mit „≈“).
 - Schwerpunkt (Prüfen → Schwerpunkt): Markiert den Schwerpunkt im Modell, legt ihn im Ordner „Analyse“ ab und folgt dem Körper bei Änderungen. Beim Messen lässt er sich als Punkt wählen.
 - Die Stückliste füllt den Werkstoff jeder Zeile aus dem Material der Körper.
@@ -215,6 +216,7 @@ Meldungen auf GitHub sind öffentlich. Schreib deshalb nichts Privates hinein.
 - Rundungen, Fasen und das Kombinieren von Körpern lehnt das Programm in manchen Fällen ab. Es liefert lieber kein Ergebnis als ein falsches.
 - Aufwendige Rechnungen, vor allem mit Freiformflächen, können einige Sekunden dauern. So lange reagiert das Fenster nicht.
 - Farben und Materialien gehen beim Austausch mit anderen Programmen nicht mit.
+- Erscheinungsbilder zeigen nur Farbe und einfachen Glanz: keine Spiegelungen, keine Bildtexturen und kein Glas mit Durchsicht. Die volle Optik kommt später mit dem Rendern.
 - Zweige lassen sich nicht wieder zusammenführen.
 - Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht.
 

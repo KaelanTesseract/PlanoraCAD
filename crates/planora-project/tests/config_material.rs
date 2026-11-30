@@ -26,10 +26,10 @@ fn old_file_without_materials_gets_defaults() {
     let c = Config::load_from(&p);
     assert_eq!(c.materials, MaterialConfig::default());
     assert!(c.materials.custom.is_empty());
-    assert_eq!(c.materials.default, "steel");
+    assert_eq!(c.materials.default, None, "ab Werk kein Material");
     assert_eq!(c.materials.accuracy, "high");
     assert_eq!(c.materials.accuracy(), Accuracy::High);
-    assert_eq!(c.materials.default_material().id, "steel");
+    assert_eq!(c.materials.default_material(), None);
     cleanup(&p);
 }
 
@@ -50,8 +50,10 @@ fn materials_survive_the_round_trip() {
             id: "user-abc".into(),
             name: "Mein PLA".into(),
             density: 1250.0,
+            color: [0x12, 0x34, 0x56],
+            gloss: planora_material::Gloss::Matte,
         });
-        c.materials.default = "user-abc".into();
+        c.materials.default = Some("user-abc".into());
         c.materials.accuracy = "very_high".into();
     })
     .unwrap();
@@ -59,8 +61,10 @@ fn materials_survive_the_round_trip() {
     assert_eq!(c.materials.custom.len(), 1);
     assert_eq!(c.materials.custom[0].name, "Mein PLA");
     assert_eq!(c.materials.custom[0].density, 1250.0);
+    assert_eq!(c.materials.custom[0].color, [0x12, 0x34, 0x56]);
+    assert_eq!(c.materials.custom[0].gloss, planora_material::Gloss::Matte);
     assert_eq!(c.materials.accuracy(), Accuracy::VeryHigh);
-    let m = c.materials.default_material();
+    let m = c.materials.default_material().unwrap();
     assert_eq!(m.id, "user-abc");
     assert_eq!(m.group, MaterialGroup::Custom);
     assert_eq!(m.name, "Mein PLA");
@@ -92,17 +96,65 @@ fn broken_entries_fall_back_one_by_one() {
     assert_eq!(c.root, Some(PathBuf::from("D:/P")));
     let names: Vec<&str> = c.materials.custom.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, ["Gut"]);
-    assert_eq!(c.materials.default, "steel");
+    assert_eq!(c.materials.default, None);
     assert_eq!(c.materials.accuracy, "high");
     cleanup(&p);
 }
 
 #[test]
-fn unknown_default_means_steel() {
+fn unknown_default_means_no_material() {
+    // Eine unbekannte Kennung (etwa ein gelöschtes eigenes Material) gibt kein Material, nicht
+    // mehr still Stahl.
     let p = temp_file("unbekannt");
     std::fs::write(&p, r#"{ "materials": { "default": "user-weg" } }"#).unwrap();
     let c = Config::load_from(&p);
-    assert_eq!(c.materials.default_material().id, "steel");
+    assert_eq!(c.materials.default_material(), None);
+    cleanup(&p);
+}
+
+#[test]
+fn setting_default_is_no_material() {
+    // Spec §6: Einstellung „Standardmaterial“ ab Werk „Kein Material“; gewählt und wieder
+    // auf „Kein Material“ gestellt, schreibt sie keinen Eintrag.
+    assert_eq!(MaterialConfig::default().default, None);
+    assert_eq!(MaterialConfig::default().default_material(), None);
+    let p = temp_file("kein-material");
+    Config::update_at(&p, |c| c.materials.default = Some("pla".into())).unwrap();
+    assert_eq!(
+        Config::load_from(&p)
+            .materials
+            .default_material()
+            .unwrap()
+            .id,
+        "pla"
+    );
+    Config::update_at(&p, |c| c.materials.default = None).unwrap();
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert!(!text.contains("\"default\""), "{text}");
+    assert_eq!(Config::load_from(&p).materials.default, None);
+    // Ein ausdrückliches `null` heißt ebenfalls kein Material.
+    std::fs::write(&p, r#"{ "materials": { "default": null } }"#).unwrap();
+    assert_eq!(Config::load_from(&p).materials.default, None);
+    cleanup(&p);
+}
+
+#[test]
+fn old_steel_setting_still_valid() {
+    // Alte Einstellungen (10b) schrieben „steel“ in den Abschnitt; das bleibt gültig: neue
+    // Dokumente bekommen Stahl als Standardmaterial.
+    let p = temp_file("alt-stahl");
+    std::fs::write(
+        &p,
+        r#"{ "materials": { "default": "steel", "accuracy": "low" } }"#,
+    )
+    .unwrap();
+    let c = Config::load_from(&p);
+    assert_eq!(c.materials.default.as_deref(), Some("steel"));
+    assert_eq!(c.materials.default_material().unwrap().id, "steel");
+    // Und es wird wieder so geschrieben.
+    Config::update_at(&p, |c| c.root = Some(PathBuf::from("D:/P"))).unwrap();
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert!(text.contains("\"steel\""), "{text}");
     cleanup(&p);
 }
 
@@ -113,5 +165,29 @@ fn section_that_is_no_object_gives_defaults() {
     let c = Config::load_from(&p);
     assert_eq!(c.materials, MaterialConfig::default());
     assert_eq!(c.root, Some(PathBuf::from("D:/P")));
+    cleanup(&p);
+}
+
+#[test]
+fn missing_or_broken_color_and_gloss_fall_back_to_grey_satin() {
+    let p = temp_file("farbe");
+    std::fs::write(
+        &p,
+        r##"{ "root": "D:/P", "materials": { "custom": [
+            { "id": "user-1", "name": "Alt", "density": 900 },
+            { "id": "user-2", "name": "Kaputt", "density": 900, "color": "rot", "gloss": "nass" },
+            { "id": "user-3", "name": "Gut", "density": 900, "color": "#FF8000", "gloss": "glaenzend" }
+        ] } }"##,
+    )
+    .unwrap();
+    let c = Config::load_from(&p);
+    let m = &c.materials.custom;
+    assert_eq!(m.len(), 3);
+    for old in &m[..2] {
+        assert_eq!(old.color, [0x9a, 0xa3, 0xad]);
+        assert_eq!(old.gloss, planora_material::Gloss::Satin);
+    }
+    assert_eq!(m[2].color, [0xff, 0x80, 0x00]);
+    assert_eq!(m[2].gloss, planora_material::Gloss::Glossy);
     cleanup(&p);
 }

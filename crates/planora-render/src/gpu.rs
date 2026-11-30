@@ -17,6 +17,8 @@ struct Uniforms {
     light_dir: [f32; 4],
     /// Schnittebene von Slice (siehe [`crate::slice_plane`]).
     slice: [f32; 4],
+    /// Augenpunkt der Kamera (Welt, w = 1) für das Glanzlicht.
+    eye: [f32; 4],
     /// 1,0 = Slice an; der Rest füllt auf 16 Byte auf (WGSL-Ausrichtung).
     slice_on: f32,
     _pad: [f32; 3],
@@ -88,6 +90,7 @@ impl GpuScene {
             contents: bytemuck::bytes_of(&Uniforms {
                 view_proj: [[0.0; 4]; 4],
                 light_dir: [0.0, 0.0, 1.0, 0.0],
+                eye: [0.0, 0.0, 1.0, 1.0],
                 slice: [0.0; 4],
                 slice_on: 0.0,
                 _pad: [0.0; 3],
@@ -123,7 +126,8 @@ impl GpuScene {
                     attributes: &wgpu::vertex_attr_array![
                         0 => Float32x3,
                         1 => Float32x3,
-                        2 => Float32x4
+                        2 => Float32x4,
+                        3 => Float32
                     ],
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -352,6 +356,7 @@ impl GpuScene {
             view_proj: cb.view_proj,
             light_dir: [cb.light_dir[0], cb.light_dir[1], cb.light_dir[2], 0.0],
             slice: cb.slice.unwrap_or([0.0; 4]),
+            eye: [cb.eye[0], cb.eye[1], cb.eye[2], 1.0],
             slice_on: if cb.slice.is_some() { 1.0 } else { 0.0 },
             _pad: [0.0; 3],
         };
@@ -477,6 +482,8 @@ fn buffer_fits(bytes: usize, max_buffer_size: u64) -> bool {
 pub struct ViewportCallback {
     pub view_proj: [[f32; 4]; 4],
     pub light_dir: [f32; 3],
+    /// Augenpunkt der Kamera ([`crate::OrbitCamera::eye`]) für das Glanzlicht der Flächen.
+    pub eye: [f32; 3],
     pub scene: Arc<SceneData>,
     /// Erhöht sich, wenn sich `scene` geändert hat; steuert das Neuladen der Puffer.
     pub scene_version: u64,
@@ -565,8 +572,49 @@ mod tests {
 
     #[test]
     fn uniforms_match_the_wgsl_layout() {
-        // mat4 (64) + vec4 (16) + vec4 (16) + f32, aufgerundet auf 16: 112 Byte.
-        assert_eq!(std::mem::size_of::<super::Uniforms>(), 112);
+        // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32, aufgerundet auf 16: 128 Byte.
+        assert_eq!(std::mem::size_of::<super::Uniforms>(), 128);
+    }
+
+    /// Die Uniform-Struktur ist ein Vielfaches von 16 Byte, und ihre Felder liegen dort, wo WGSL
+    /// sie erwartet (vec4 auf 16er-Grenzen); `eye` steht im Shader an derselben Stelle.
+    #[test]
+    fn uniform_layout_is_16_byte_aligned() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<super::Uniforms>() % 16, 0);
+        assert_eq!(offset_of!(super::Uniforms, light_dir), 64);
+        assert_eq!(offset_of!(super::Uniforms, slice), 80);
+        assert_eq!(offset_of!(super::Uniforms, eye), 96);
+        assert_eq!(offset_of!(super::Uniforms, slice_on), 112);
+        let module = naga::front::wgsl::parse_str(include_str!("shader.wgsl")).unwrap();
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Uniforms"))
+            .expect("Uniforms im Shader");
+        let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            panic!("Uniforms ist eine Struktur");
+        };
+        assert_eq!(*span as usize, size_of::<super::Uniforms>());
+        let at = |name: &str| {
+            members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("Feld {name} fehlt im Shader"))
+                .offset as usize
+        };
+        assert_eq!(at("light_dir"), offset_of!(super::Uniforms, light_dir));
+        assert_eq!(at("slice"), offset_of!(super::Uniforms, slice));
+        assert_eq!(at("eye"), offset_of!(super::Uniforms, eye));
+        assert_eq!(at("slice_on"), offset_of!(super::Uniforms, slice_on));
+    }
+
+    /// Der Eckpunkt der Flächen trägt den Glanz als viertes Attribut hinter der Farbe.
+    #[test]
+    fn face_vertex_carries_gloss() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(offset_of!(crate::FaceVertex, gloss), 40);
+        assert_eq!(size_of::<crate::FaceVertex>(), 44);
     }
 
     #[test]

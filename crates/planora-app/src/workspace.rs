@@ -126,6 +126,9 @@ pub struct DocTab {
     /// nicht, beendet keine anderen Werkzeuge und bleibt über Sprünge offen (es liest das
     /// Dokument je Bild).
     pub material_dialog: Option<crate::material_dialog::MaterialDialog>,
+    /// Fenster „Erscheinungsbild“ (Bearbeiten, Taste A; Erscheinungsbild Task 5). Wie
+    /// „Physisches Material“ kein Befehl.
+    pub appearance_dialog: Option<crate::appearance_dialog::AppearanceDialog>,
     /// Fenster „Eigenschaften“ (Rechtsklick auf Körper, 10b). Wie „Physisches Material“ kein
     /// Befehl: Es sperrt Rückgängig nicht und bleibt über Sprünge offen (rechnet neu).
     pub properties_dialog: Option<crate::properties_dialog::PropertiesDialog>,
@@ -207,6 +210,7 @@ impl DocTab {
             parameter_dialog: None,
             measure_dialog: None,
             material_dialog: None,
+            appearance_dialog: None,
             properties_dialog: None,
             com_dialog: None,
             name,
@@ -1214,11 +1218,10 @@ fn display_name(path: &NodePath) -> String {
 }
 
 /// Standardmaterial eines neuen Dokuments aus der Einstellung (10b, R3), ohne
-/// Rückgängig-Schritt. Stahl bleibt „kein Eintrag“, damit ein neues Dokument ohne Material im
-/// bisherigen Format bleibt.
+/// Rückgängig-Schritt. Bei „Kein Material“ (ab Werk) bleibt das Dokument ohne Material und
+/// damit im bisherigen Format; ein gewähltes Material (auch Stahl) gilt bewusst (Spec §6).
 fn init_default_material(state: &mut AppState, config: &Config) {
-    let m = config.materials.default_material();
-    if m.id != planora_material::DEFAULT_MATERIAL {
+    if let Some(m) = config.materials.default_material() {
         state.document.init_default_material(&m);
     }
 }
@@ -2623,12 +2626,12 @@ impl Workspace {
         self.config.drawing_author.as_deref().unwrap_or("")
     }
 
-    /// Setzt das Standardmaterial neuer Dokumente (Einstellungen, 10b) und speichert es;
-    /// `false`, wenn das Schreiben misslang (dann gilt es für die Sitzung). Offene Dokumente
-    /// behalten ihr eigenes Standardmaterial.
-    pub fn set_default_material_setting(&mut self, id: &str) -> bool {
-        self.config.materials.default = id.to_string();
-        let id = id.to_string();
+    /// Setzt das Standardmaterial neuer Dokumente (Einstellungen, 10b; `None`: „Kein
+    /// Material“) und speichert es; `false`, wenn das Schreiben misslang (dann gilt es für die
+    /// Sitzung). Offene Dokumente behalten ihr eigenes Standardmaterial.
+    pub fn set_default_material_setting(&mut self, id: Option<&str>) -> bool {
+        let id = id.map(str::to_string);
+        self.config.materials.default = id.clone();
         Config::update_at(&self.config_path, |c| c.materials.default = id).is_ok()
     }
 

@@ -11,7 +11,7 @@ use crate::error::FeatureError;
 use crate::model::Document;
 use planora_drawing::BodyKey;
 use planora_i18n::tr;
-use planora_material::{DEFAULT_MATERIAL, Material, MaterialGroup, builtin};
+use planora_material::{Material, MaterialGroup, builtin};
 use std::collections::{BTreeMap, HashSet};
 
 /// Höchstzahl der Materialien in der Liste „In diesem Entwurf“.
@@ -36,13 +36,13 @@ pub struct CenterOfMassAnalysis {
     pub visible: bool,
 }
 
-/// Material-Daten des Dokuments. Der Grundzustand (alles leer) heißt: alle Körper aus Stahl.
+/// Material-Daten des Dokuments. Der Grundzustand (alles leer) heißt: kein Körper hat ein
+/// Material (Erscheinungsbild, Spec §6; kein stilles Stahl mehr).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DocMaterials {
-    /// Kopien der benutzten Materialien („In diesem Entwurf“); Standard Stahl gilt implizit,
-    /// wenn die Liste leer ist.
+    /// Kopien der benutzten Materialien („In diesem Entwurf“).
     pub in_design: Vec<Material>,
-    /// Standardmaterial des Dokuments; `None` heißt Stahl.
+    /// Bewusst gesetztes Standardmaterial des Dokuments (auch Stahl); `None` heißt keines.
     pub default: Option<String>,
     /// Zuweisung je Körper; bleibt auch stehen, wenn der Körper wegfällt.
     pub assigned: BTreeMap<BodyKey, String>,
@@ -53,14 +53,13 @@ pub struct DocMaterials {
 }
 
 impl DocMaterials {
-    /// Grundzustand: nichts zugewiesen, kein anderes Standardmaterial, keine Kopien, keine
-    /// Analysen.
+    /// Grundzustand: nichts zugewiesen, kein Standardmaterial, keine Kopien, keine Analysen.
     pub fn is_default(&self) -> bool {
         *self == DocMaterials::default()
     }
 
     /// Das Material mit der Kennung `id`: erst die Kopie im Dokument, dann die Bibliothek.
-    fn find(&self, id: &str) -> Option<Material> {
+    pub(crate) fn find(&self, id: &str) -> Option<Material> {
         self.in_design
             .iter()
             .find(|m| m.id == id)
@@ -68,24 +67,14 @@ impl DocMaterials {
             .or_else(|| builtin(id).cloned())
     }
 
-    fn default_id(&self) -> &str {
-        self.default.as_deref().unwrap_or(DEFAULT_MATERIAL)
-    }
-
-    /// Ob `id` benutzt wird: als Standardmaterial (auch das implizite Stahl) oder an einem Körper.
+    /// Ob `id` benutzt wird: als gesetztes Standardmaterial oder an einem Körper.
     fn is_used(&self, id: &str) -> bool {
-        self.default_id() == id || self.assigned.values().any(|a| a == id)
+        self.default.as_deref() == Some(id) || self.assigned.values().any(|a| a == id)
     }
 }
 
 fn bad(m: String) -> FeatureError {
     FeatureError::InvalidInput(m)
-}
-
-fn steel() -> Material {
-    builtin(DEFAULT_MATERIAL)
-        .cloned()
-        .expect("steel is part of the built-in library")
 }
 
 /// Kopie für die Liste „In diesem Entwurf“: eigene Materialien ohne Quelle.
@@ -153,22 +142,24 @@ impl Document {
         &self.materials
     }
 
-    /// Material des Körpers `key`: die Zuweisung, sonst das Standardmaterial. Gibt die Kopie im
-    /// Dokument zurück (auch ohne die eigene Bibliothek des Erstellers), sonst das der
-    /// Bibliothek; eine nicht auflösbare Kennung fällt auf das Standardmaterial zurück.
-    pub fn body_material(&self, key: BodyKey) -> Material {
+    /// Material des Körpers `key`: die Zuweisung, sonst das bewusst gesetzte Standardmaterial,
+    /// sonst `None` (kein Material, Spec §6). Gibt die Kopie im Dokument zurück (auch ohne die
+    /// eigene Bibliothek des Erstellers), sonst das der Bibliothek; eine nicht auflösbare
+    /// Kennung fällt auf das Standardmaterial zurück.
+    pub fn body_material(&self, key: BodyKey) -> Option<Material> {
         self.materials
             .assigned
             .get(&key)
             .and_then(|id| self.materials.find(id))
-            .unwrap_or_else(|| self.default_material())
+            .or_else(|| self.default_material())
     }
 
-    /// Standardmaterial des Dokuments (Grundzustand Stahl).
-    pub fn default_material(&self) -> Material {
+    /// Bewusst gesetztes Standardmaterial des Dokuments; ab Werk `None`.
+    pub fn default_material(&self) -> Option<Material> {
         self.materials
-            .find(self.materials.default_id())
-            .unwrap_or_else(steel)
+            .default
+            .as_deref()
+            .and_then(|id| self.materials.find(id))
     }
 
     /// Nimmt eine Kopie von `m` in „In diesem Entwurf“ auf. „Dokument gewinnt“ (Spec §6):
@@ -215,8 +206,8 @@ impl Document {
         }
     }
 
-    /// Setzt das Standardmaterial (ein Rückgängig-Schritt, wenn es sich ändert). Stahl wird als
-    /// „kein Eintrag“ gespeichert.
+    /// Setzt das Standardmaterial (ein Rückgängig-Schritt, wenn es sich ändert). Auch Stahl ist
+    /// ein Eintrag (Spec §6).
     pub fn set_default_material(&mut self, m: &Material) {
         if self.apply_default_material(m) {
             self.drawing_edits += 1;
@@ -235,12 +226,32 @@ impl Document {
         let Some(mut changed) = self.put_design_copy(m) else {
             return false;
         };
-        let new = (m.id != DEFAULT_MATERIAL).then(|| m.id.clone());
-        if self.materials.default != new {
-            self.materials.default = new;
+        if self.materials.default.as_deref() != Some(m.id.as_str()) {
+            self.materials.default = Some(m.id.clone());
             changed = true;
         }
         changed
+    }
+
+    /// „Standardmaterial entfernen“: Körper ohne Zuweisung haben danach kein Material. Ein
+    /// Rückgängig-Schritt, wenn es eines gab; die Kopie bleibt in „In diesem Entwurf“.
+    pub fn clear_default_material(&mut self) {
+        if self.materials.default.take().is_some() {
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// „Material entfernen“: nimmt die Zuweisung der Körper `keys` weg (sie haben danach das
+    /// Standardmaterial oder keines). Ein Rückgängig-Schritt, wenn sich etwas ändert; die
+    /// Kopien bleiben in „In diesem Entwurf“.
+    pub fn remove_material(&mut self, keys: &[BodyKey]) {
+        let mut changed = false;
+        for k in keys {
+            changed |= self.materials.assigned.remove(k).is_some();
+        }
+        if changed {
+            self.drawing_edits += 1;
+        }
     }
 
     /// Ändert Name und Dichte (kg/m³) der eigenen Kopie `id` in „In diesem Entwurf“ für alle
@@ -269,10 +280,43 @@ impl Document {
         }
     }
 
+    /// Ändert Farbe und Glanz der Material-Kopie `id` in „In diesem Entwurf“ für alle Körper mit
+    /// diesem Material (Erscheinungsbild ersetzen, Spec §7); Dichte, Name und Bibliothek bleiben.
+    /// Steht das Material nur in der Bibliothek, kommt erst eine Kopie in den Entwurf. Eine
+    /// unbekannte Kennung oder eine volle Liste ändert nichts. Ein Rückgängig-Schritt.
+    pub fn set_design_material_look(
+        &mut self,
+        id: &str,
+        color: [u8; 3],
+        gloss: planora_material::Gloss,
+    ) {
+        if !self.materials.in_design.iter().any(|m| m.id == id) {
+            let Some(lib) = builtin(id) else {
+                return;
+            };
+            if lib.color == color && lib.gloss == gloss {
+                return;
+            }
+            if self.put_design_copy(lib).is_none() {
+                return;
+            }
+        }
+        let Some(m) = self.materials.in_design.iter_mut().find(|m| m.id == id) else {
+            return;
+        };
+        if m.color != color || m.gloss != gloss {
+            m.color = color;
+            m.gloss = gloss;
+            self.drawing_edits += 1;
+        }
+    }
+
     /// Entfernt ein unbenutztes Material aus „In diesem Entwurf“; `false`, wenn es benutzt wird
-    /// (Standardmaterial zählt als benutzt) oder nicht in der Liste steht.
+    /// (ein gesetztes Standardmaterial und eine Überschreibung `mat:<id>` zählen als benutzt) oder nicht in der Liste steht.
     pub fn remove_unused_design_material(&mut self, id: &str) -> bool {
-        if self.materials.is_used(id) {
+        // Auch eine Erscheinungsbild-Überschreibung `mat:<id>` benutzt das Material; ohne die
+        // Kopie wäre sie nicht mehr auflösbar und das Bild nicht mehr ladbar.
+        if self.materials.is_used(id) || self.appearances.is_used(&format!("mat:{id}")) {
             return false;
         }
         let before = self.materials.in_design.len();
@@ -286,8 +330,8 @@ impl Document {
 
     /// Legt eine Schwerpunkt-Analyse für `bodies` an (ein Rückgängig-Schritt, kein Neuaufbau).
     /// Der Name ist „Schwerpunkt1“, „Schwerpunkt2“ … (englisch „Center of Mass1“ …) nach der
-    /// laufenden Kennung (Löschen gibt sie nicht frei; Rückgängig setzt den Zähler mit zurück). Doppelte Körper zählen einmal. Gibt die
-    /// Kennung zurück, bei Überschreiten einer Grenze ([`MAX_ANALYSES`], [`MAX_ANALYSIS_BODIES`],
+    /// laufenden Kennung (Löschen gibt sie nicht frei; Rückgängig setzt den Zähler mit zurück).
+    /// Doppelte Körper zählen einmal. Gibt die Kennung zurück, bei Überschreiten einer Grenze ([`MAX_ANALYSES`], [`MAX_ANALYSIS_BODIES`],
     /// Zähler voll) `0`, und das Dokument bleibt unverändert.
     pub fn add_center_of_mass(&mut self, bodies: Vec<BodyKey>) -> u32 {
         let bodies = unique_bodies(bodies);

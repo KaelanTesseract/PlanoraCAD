@@ -42,19 +42,20 @@ fn material_steps_undo_and_redo_one_by_one() {
     );
 
     w.active_tab_mut().undo().unwrap();
-    assert_eq!(st(&mut w).document.default_material().id, "steel");
-    assert_eq!(st(&mut w).document.body_material(key).id, "pla");
+    // Zurück: kein Standardmaterial (ab Werk keines, Spec §6).
+    assert_eq!(st(&mut w).document.default_material(), None);
+    assert_eq!(st(&mut w).document.body_material(key).unwrap().id, "pla");
     assert_eq!(
         w.active_tab_mut().undo_label().as_deref(),
         Some("Material zuweisen")
     );
     w.active_tab_mut().undo().unwrap();
-    assert_eq!(st(&mut w).document.body_material(key).id, "steel");
+    assert_eq!(st(&mut w).document.body_material(key), None);
     assert!(st(&mut w).document.materials().is_default());
     w.active_tab_mut().redo().unwrap();
     w.active_tab_mut().redo().unwrap();
-    assert_eq!(st(&mut w).document.body_material(key).id, "pla");
-    assert_eq!(st(&mut w).document.default_material().id, "abs");
+    assert_eq!(st(&mut w).document.body_material(key).unwrap().id, "pla");
+    assert_eq!(st(&mut w).document.default_material().unwrap().id, "abs");
 }
 
 /// Das Standardmaterial eines neuen Dokuments (Anfangszustand) zählt nicht als Änderung: Der

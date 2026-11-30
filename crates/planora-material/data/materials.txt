@@ -1,53 +1,53 @@
-# kennung;gruppe;dichte_kg_m3;quelle
-steel;metals;7850;Wikipedia: Stahl (Dichte, unlegierter Baustahl)
-stainless-1-4301;metals;7900;DIN EN 10088-1 (Werkstoff 1.4301)
-cast-iron;metals;7200;Wikipedia: Gusseisen mit Lamellengraphit
-aluminium-6061;metals;2700;ASM Handbook / MatWeb: Aluminium 6061-T6
-aluminium-7075;metals;2810;ASM Handbook / MatWeb: Aluminium 7075-T6
-alsi10mg;metals;2680;Datenblatt Pulver AlSi10Mg (additive Fertigung), ca. 2,67-2,68 g/cm3
-copper;metals;8960;Wikipedia: Kupfer (Dichte)
-brass-cuzn37;metals;8440;DIN EN 12163/12164, Messing CuZn37 (CW508L)
-bronze-cusn8;metals;8800;DIN EN 1652, Zinnbronze CuSn8 (CW453K)
-titanium-ti6al4v;metals;4430;ASM Handbook / MatWeb: Ti-6Al-4V Grade 5
-zinc;metals;7140;Wikipedia: Zink (Dichte)
-magnesium-az31;metals;1770;ASM Handbook / MatWeb: Magnesium AZ31B
-lead;metals;11340;Wikipedia: Blei (Dichte)
-silver;metals;10490;Wikipedia: Silber (Dichte)
-gold;metals;19320;Wikipedia: Gold (Dichte)
-pla;plastics;1240;Datenblatt Hersteller PLA (NatureWorks Ingeo 4043D, 1,24 g/cm3)
-petg;plastics;1270;Datenblatt Hersteller PETG (Eastman Copolyester, 1,27 g/cm3)
-abs;plastics;1040;Datenblatt Hersteller ABS, ISO 1183
-asa;plastics;1070;Datenblatt Hersteller ASA, ISO 1183
-tpu-95a;plastics;1210;Datenblatt Hersteller TPU 95A, ISO 1183
-pa12;plastics;1010;Datenblatt Hersteller PA12, ISO 1183
-pa6;plastics;1140;Datenblatt Hersteller PA6, ISO 1183
-pc;plastics;1200;Datenblatt Hersteller Polycarbonat, ISO 1183
-pp;plastics;900;Datenblatt Hersteller Polypropylen, ISO 1183
-pe-hd;plastics;950;Datenblatt Hersteller PE-HD, ISO 1183
-pom;plastics;1410;Datenblatt Hersteller POM-C, ISO 1183
-pmma;plastics;1180;Datenblatt Hersteller PMMA, ISO 1183
-pvc;plastics;1400;Datenblatt Hersteller PVC-U hart, ISO 1183
-resin-sla;plastics;1180;Datenblatt Hersteller Standardharz SLA, ausgehärtet
-pla-cf;plastics;1290;Datenblatt Hersteller PLA mit Carbonfaser
-petg-cf;plastics;1300;Datenblatt Hersteller PETG mit Carbonfaser
-spruce;wood;470;Wikipedia: Gemeine Fichte (Dichte, lufttrocken)
-pine;wood;520;Wikipedia: Waldkiefer (Dichte, lufttrocken)
-beech;wood;720;Wikipedia: Rotbuche (Dichte, lufttrocken)
-oak;wood;690;Wikipedia: Eichenholz (Dichte, lufttrocken)
-birch;wood;650;Wikipedia: Birke (Dichte, lufttrocken)
-maple;wood;650;Wikipedia: Bergahorn (Dichte, lufttrocken)
-balsa;wood;160;Wikipedia: Balsaholz (Dichte, lufttrocken)
-plywood-birch;wood;680;Datenblatt Hersteller Birkensperrholz, EN 636, lufttrocken
-mdf;wood;750;Datenblatt Hersteller MDF, EN 622-5, lufttrocken
-chipboard;wood;650;Datenblatt Hersteller Spanplatte, EN 312, lufttrocken
-osb;wood;620;Datenblatt Hersteller OSB/3, EN 300, lufttrocken
-glass;other;2500;Wikipedia: Kalk-Natron-Glas (Dichte)
-concrete;other;2400;DIN EN 206 / DIN 1055-1: Normalbeton
-granite;other;2700;Wikipedia: Granit (Dichte)
-rubber-nr;other;1200;Wikipedia: Naturkautschuk (vulkanisiert, Dichte)
-silicone;other;1100;Datenblatt Hersteller Silikonkautschuk
-cork;other;240;Wikipedia: Kork (Presskork, Dichte)
-cfrp;other;1600;Wikipedia: Kohlenstofffaserverstärkter Kunststoff (Dichte)
-gfrp;other;1900;Wikipedia: Glasfaserverstärkter Kunststoff (Dichte)
-alumina;other;3950;Datenblatt Hersteller Aluminiumoxid Al2O3 (99,5 %), DIN EN 60672
-water;other;1000;Wikipedia: Wasser (Dichte bei 4 °C)
+# kennung;gruppe;dichte_kg_m3;farbe;glanz;quelle  (farbe: #rrggbb sRGB; glanz: matt|seidig|glaenzend)
+steel;metals;7850;#8c9196;glaenzend;Wikipedia: Stahl (Dichte, unlegierter Baustahl)
+stainless-1-4301;metals;7900;#b4b8bb;seidig;DIN EN 10088-1 (Werkstoff 1.4301)
+cast-iron;metals;7200;#4d4f52;seidig;Wikipedia: Gusseisen mit Lamellengraphit
+aluminium-6061;metals;2700;#c3c7cb;seidig;ASM Handbook / MatWeb: Aluminium 6061-T6
+aluminium-7075;metals;2810;#9fb0c8;seidig;ASM Handbook / MatWeb: Aluminium 7075-T6
+alsi10mg;metals;2680;#9ea2a6;seidig;Datenblatt Pulver AlSi10Mg (additive Fertigung), ca. 2,67-2,68 g/cm3
+copper;metals;8960;#b87333;glaenzend;Wikipedia: Kupfer (Dichte)
+brass-cuzn37;metals;8440;#d4b24a;glaenzend;DIN EN 12163/12164, Messing CuZn37 (CW508L)
+bronze-cusn8;metals;8800;#9c6b3c;seidig;DIN EN 1652, Zinnbronze CuSn8 (CW453K)
+titanium-ti6al4v;metals;4430;#80838a;seidig;ASM Handbook / MatWeb: Ti-6Al-4V Grade 5
+zinc;metals;7140;#6a9a94;seidig;Wikipedia: Zink (Dichte)
+magnesium-az31;metals;1770;#d0d4d8;seidig;ASM Handbook / MatWeb: Magnesium AZ31B
+lead;metals;11340;#5c6670;seidig;Wikipedia: Blei (Dichte)
+silver;metals;10490;#e1e3e6;glaenzend;Wikipedia: Silber (Dichte)
+gold;metals;19320;#f2c230;glaenzend;Wikipedia: Gold (Dichte)
+pla;plastics;1240;#e6e2d6;seidig;Datenblatt Hersteller PLA (NatureWorks Ingeo 4043D, 1,24 g/cm3)
+petg;plastics;1270;#5aa9d6;glaenzend;Datenblatt Hersteller PETG (Eastman Copolyester, 1,27 g/cm3)
+abs;plastics;1040;#cfc9b8;seidig;Datenblatt Hersteller ABS, ISO 1183
+asa;plastics;1070;#b9bfc4;seidig;Datenblatt Hersteller ASA, ISO 1183
+tpu-95a;plastics;1210;#d9542c;seidig;Datenblatt Hersteller TPU 95A, ISO 1183
+pa12;plastics;1010;#f1efe8;matt;Datenblatt Hersteller PA12, ISO 1183
+pa6;plastics;1140;#e3d9b0;matt;Datenblatt Hersteller PA6, ISO 1183
+pc;plastics;1200;#9ad0e8;glaenzend;Datenblatt Hersteller Polycarbonat, ISO 1183
+pp;plastics;900;#b8d8bc;matt;Datenblatt Hersteller Polypropylen, ISO 1183
+pe-hd;plastics;950;#6f8aa3;matt;Datenblatt Hersteller PE-HD, ISO 1183
+pom;plastics;1410;#5b5f66;seidig;Datenblatt Hersteller POM-C, ISO 1183
+pmma;plastics;1180;#c6ecf5;glaenzend;Datenblatt Hersteller PMMA, ISO 1183
+pvc;plastics;1400;#a9a79c;matt;Datenblatt Hersteller PVC-U hart, ISO 1183
+resin-sla;plastics;1180;#c9a36e;glaenzend;Datenblatt Hersteller Standardharz SLA, ausgehärtet
+pla-cf;plastics;1290;#2c2c30;matt;Datenblatt Hersteller PLA mit Carbonfaser
+petg-cf;plastics;1300;#3b4048;seidig;Datenblatt Hersteller PETG mit Carbonfaser
+spruce;wood;470;#e3c78f;matt;Wikipedia: Gemeine Fichte (Dichte, lufttrocken)
+pine;wood;520;#d9b57a;matt;Wikipedia: Waldkiefer (Dichte, lufttrocken)
+beech;wood;720;#c98f5a;matt;Wikipedia: Rotbuche (Dichte, lufttrocken)
+oak;wood;690;#a9794a;matt;Wikipedia: Eichenholz (Dichte, lufttrocken)
+birch;wood;650;#efd9ae;matt;Wikipedia: Birke (Dichte, lufttrocken)
+maple;wood;650;#f5e6c8;matt;Wikipedia: Bergahorn (Dichte, lufttrocken)
+balsa;wood;160;#fbf3e0;matt;Wikipedia: Balsaholz (Dichte, lufttrocken)
+plywood-birch;wood;680;#c4a06c;matt;Datenblatt Hersteller Birkensperrholz, EN 636, lufttrocken
+mdf;wood;750;#8a6f55;matt;Datenblatt Hersteller MDF, EN 622-5, lufttrocken
+chipboard;wood;650;#9a8467;matt;Datenblatt Hersteller Spanplatte, EN 312, lufttrocken
+osb;wood;620;#d0a24f;matt;Datenblatt Hersteller OSB/3, EN 300, lufttrocken
+glass;other;2500;#a8d8e0;glaenzend;Wikipedia: Kalk-Natron-Glas (Dichte)
+concrete;other;2400;#9a9a96;matt;DIN EN 206 / DIN 1055-1: Normalbeton
+granite;other;2700;#7a7e85;seidig;Wikipedia: Granit (Dichte)
+rubber-nr;other;1200;#3a3a3a;matt;Wikipedia: Naturkautschuk (vulkanisiert, Dichte)
+silicone;other;1100;#e3b5a4;seidig;Datenblatt Hersteller Silikonkautschuk
+cork;other;240;#c19a6b;matt;Wikipedia: Kork (Presskork, Dichte)
+cfrp;other;1600;#1e2024;seidig;Wikipedia: Kohlenstofffaserverstärkter Kunststoff (Dichte)
+gfrp;other;1900;#e9e2c0;seidig;Wikipedia: Glasfaserverstärkter Kunststoff (Dichte)
+alumina;other;3950;#f2f0ea;matt;Datenblatt Hersteller Aluminiumoxid Al2O3 (99,5 %), DIN EN 60672
+water;other;1000;#4aa3df;glaenzend;Wikipedia: Wasser (Dichte bei 4 °C)
