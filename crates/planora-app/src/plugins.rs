@@ -908,10 +908,16 @@ impl Plugins {
     /// Nimmt die Entscheidung über `right` zurück (beim nächsten Gebrauch wird wieder gefragt);
     /// bei `fs-folder` fällt auch der Ordner weg. Gespeichert wird nach dem `Changed`.
     pub fn revoke(&mut self, id: &str, right: Right) {
+        let mut hatte = self.host.has_decision(id, right);
         if right == Right::FsFolder {
-            self.document.files.clear_folder(&self.host.state_key(id));
+            let key = self.host.state_key(id);
+            hatte |= self.document.files.folder(&key).is_some();
+            self.document.files.clear_folder(&key);
         }
-        self.log_right(id, right, &tr!("plugin-log-answer-revoke"));
+        // Ohne gewährtes (oder abgelehntes) Recht gibt es nichts zurückzunehmen: kein Eintrag.
+        if hatte {
+            self.log_right(id, right, &tr!("plugin-log-answer-revoke"));
+        }
         self.host.revoke(id, right);
     }
 
@@ -988,6 +994,8 @@ impl Plugins {
         }
         let dir = resolve_dev_dir(&chosen)?;
         let before = self.host.dev_dirs();
+        // Der Stand vor dem Laden (L-E7-010).
+        let vorher = crate::plugin_watch::file_stamp(&dir.join("plugin.wasm"));
         let id = self.host.add_dev(dir.clone())?;
         let after = self.host.dev_dirs();
         config
@@ -1001,7 +1009,7 @@ impl Plugins {
         // Die vorige Instanz (installiert oder ein älterer Stand) ist fort.
         self.forget(&id);
         self.banners.retain(|b| b.plugin != id);
-        self.watch_dev(&id);
+        self.watch_dev(&id, vorher);
         self.sync_file_keys();
         Ok(id)
     }
@@ -1015,18 +1023,24 @@ impl Plugins {
         }
         self.forget(id);
         self.banners.retain(|b| b.plugin != id);
+        let vorher = self.dev_stamp(id);
         self.host.reload(id);
-        self.watch_dev(id);
+        self.watch_dev(id, vorher);
         self.sync_file_keys();
     }
 
-    /// Nimmt das Entwicklungs-Plug-in `id` in die Dateiüberwachung auf, mit dem Stand der
-    /// `plugin.wasm`, wie sie jetzt geladen ist.
-    fn watch_dev(&mut self, id: &str) {
+    /// Der Stand der `plugin.wasm` von `id` jetzt, vor dem Laden: was während des Ladens noch
+    /// geschrieben wird, weicht davon ab und lädt noch einmal (L-E7-010).
+    fn dev_stamp(&self, id: &str) -> Option<crate::plugin_watch::Stamp> {
+        let wasm = self.dev_dir(id)?.join("plugin.wasm");
+        crate::plugin_watch::file_stamp(&wasm)
+    }
+
+    /// Nimmt das Entwicklungs-Plug-in `id` in die Dateiüberwachung auf, mit dem Stand `vorher`
+    /// der `plugin.wasm` (genommen, bevor das Laden begann).
+    fn watch_dev(&mut self, id: &str, vorher: Option<crate::plugin_watch::Stamp>) {
         if let Some(dir) = self.dev_dir(id) {
-            let wasm = dir.join("plugin.wasm");
-            let stamp = crate::plugin_watch::file_stamp(&wasm);
-            self.dev_watch.track(id, wasm, stamp);
+            self.dev_watch.track(id, dir.join("plugin.wasm"), vorher);
         }
     }
 
@@ -1107,11 +1121,12 @@ impl Plugins {
     fn load_dev_dirs(&mut self, dirs: &[PathBuf]) {
         for dir in dirs {
             self.dev_failures.retain(|(d, _)| d != dir);
+            let vorher = crate::plugin_watch::file_stamp(&dir.join("plugin.wasm"));
             match self.host.add_dev(dir.clone()) {
                 Ok(id) => {
                     self.forget(&id);
                     self.banners.retain(|b| b.plugin != id);
-                    self.watch_dev(&id);
+                    self.watch_dev(&id, vorher);
                 }
                 Err(reason) => {
                     diag::warn(&format!(
@@ -1349,6 +1364,9 @@ impl Plugins {
         }
         self.data_usage.remove(id);
         self.usage_jobs.retain(|(p, _)| p != id);
+        // Das Protokoll des entfernten Plug-ins (Schlüssel `<id>`, nicht der der Entwicklungskopie
+        // `dev/<id>`) gehört zu ihm und geht mit.
+        self.log.clear(id);
         config.plugins.remove(id);
         self.host.forget_state(id);
         // Nur der Ordner des installierten (`<id>`); der einer Entwicklungskopie (`dev/<id>`)
@@ -2000,9 +2018,14 @@ impl Plugins {
         if watching {
             let due = self
                 .dev_watch
-                .tick((self.dev_clock)(), &crate::plugin_watch::file_stamp);
+                .tick((self.dev_clock)(), &crate::plugin_watch::probe);
             for id in &due {
                 self.reload_dev(id);
+            }
+            for id in self.dev_watch.take_notices() {
+                let text = tr!("plugin-dev-mtime-unreadable");
+                self.log_push(&id, Level::Warning, LogKind::Plugin, text);
+                acted = true;
             }
             acted |= !due.is_empty();
         }
@@ -2126,7 +2149,16 @@ impl Plugins {
         {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
-        if watching && !self.dev_watch.is_empty() {
+        // Ein Plug-in, dessen Laden gescheitert ist, bleibt überwacht, hält aber das Neuzeichnen
+        // je Sekunde nicht in Gang (ein neuer Bau lädt beim nächsten ohnehin fälligen Bild).
+        if watching
+            && self.dev_watch.wants_repaint(&|id| {
+                self.host
+                    .entries()
+                    .iter()
+                    .any(|e| e.id == id && e.is_dev() && !matches!(e.state, EntryState::Failed(_)))
+            })
+        {
             ctx.request_repaint_after(crate::plugin_watch::POLL);
         }
         // Eine Antwort in diesem Bild ändert `config.plugins` erst nach dem nächsten `poll`; nach

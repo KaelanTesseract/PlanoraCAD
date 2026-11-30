@@ -3224,6 +3224,13 @@ impl PluginHost {
         self.outbox.extend(mb.take_events());
     }
 
+    /// Hat der Nutzer über `right` von `id` dauerhaft entschieden (erlaubt oder abgelehnt)? Nur
+    /// dann gibt es etwas zurückzunehmen ([`revoke`](Self::revoke)).
+    pub fn has_decision(&self, id: &str, right: Right) -> bool {
+        self.index(id)
+            .is_some_and(|i| self.entries[i].rights.state(right).is_some())
+    }
+
     /// Nimmt die dauerhafte Entscheidung über ein Recht zurück: beim nächsten Antrag
     /// wird wieder gefragt. Meldet [`HostEvent::Changed`].
     pub fn revoke(&mut self, id: &str, right: Right) {
@@ -4025,12 +4032,19 @@ impl PluginHost {
         let Some(mb) = &self.slots[i].mailbox else {
             return;
         };
-        let (plugin, open) = {
+        let (plugin, open, own) = {
             let mut mb = lock(mb);
-            (mb.plugin.clone(), mb.transaction.take().is_some())
+            (
+                mb.plugin.clone(),
+                mb.transaction.take().is_some(),
+                mb.services.clone(),
+            )
         };
-        if let (true, Some(s)) = (open, &self.services) {
-            lock(s).document_rollback(&plugin);
+        // Die Dienste des Hosts, sonst die, die das Postfach noch hält (Ende mitten im Aufruf):
+        // der offene Abschnitt im Programm endet in jedem Fall mit `rollback`.
+        let dienste = self.services.clone().or(own);
+        if let (true, Some(s)) = (open, dienste) {
+            lock(&s).document_rollback(&plugin);
         }
     }
 

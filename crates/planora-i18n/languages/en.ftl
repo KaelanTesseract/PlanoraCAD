@@ -4035,6 +4035,7 @@ plugin-dev-load-heading = Choose the plug-in's folder or its crate's folder
 plugin-dev-path = Folder: { $path }
 plugin-dev-reload = Reload
 plugin-dev-reload-hint = Read the manifest again and restart the plug-in; its open dialogs and an open step are discarded.
+plugin-dev-mtime-unreadable = The modification time of plugin.wasm cannot be read, so “Reload on change” will not notice new builds of this plug-in. “Reload” still works.
 plugin-dev-auto-reload = Reload on change
 plugin-dev-auto-reload-hint = Applies to all development plug-ins: when their build changes, they are reloaded.
 plugin-dev-remove-from-dev = Remove from developer mode

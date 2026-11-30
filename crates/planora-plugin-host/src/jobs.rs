@@ -455,6 +455,7 @@ fn ausfuehren(
     let mut waechter = Waechter {
         tx: tx.clone(),
         data: basis.data.clone(),
+        signal: Arc::clone(signal),
         id,
         gemeldet: false,
     };
@@ -492,6 +493,8 @@ fn ausfuehren(
 struct Waechter {
     tx: Sender<Nachricht>,
     data: Option<Arc<Datenordner>>,
+    /// Ist abgebrochen worden, meldet auch eine spätere Panik `cancelled` (wie [`ausgang`]).
+    signal: Arc<JobSignal>,
     id: u64,
     gemeldet: bool,
 }
@@ -509,9 +512,14 @@ impl Drop for Waechter {
     fn drop(&mut self) {
         if !self.gemeldet {
             self.anhaenge_verwerfen();
+            let outcome = if self.signal.cancelled() {
+                JobOutcome::Cancelled
+            } else {
+                JobOutcome::Crashed(tr!("plugin-job-panicked"))
+            };
             let _ = self.tx.send(Nachricht::Ende {
                 id: self.id,
-                outcome: JobOutcome::Crashed(tr!("plugin-job-panicked")),
+                outcome,
             });
         }
     }
@@ -575,7 +583,6 @@ impl JobHost {
         Err(NOT_IN_JOB.to_string())
     }
 
-    /// Die Dateien für Jobs, wenn der Griff dem Plug-in gehört.
     /// Fehler, wenn der Job hart beendet ist (dann keine Platten- und Dateiarbeit mehr).
     fn lebt(&self) -> Result<(), String> {
         if self.signal.killed() {
@@ -584,6 +591,7 @@ impl JobHost {
         Ok(())
     }
 
+    /// Die Dateien für Jobs, wenn der Griff dem Plug-in gehört.
     fn griff(&self, h: u64) -> Result<Arc<dyn JobFiles>, String> {
         self.lebt()?;
         let eigen = self
@@ -980,6 +988,7 @@ mod tests {
             let _w = Waechter {
                 tx,
                 data: None,
+                signal: JobSignal::new(),
                 id: 7,
                 gemeldet: false,
             };
@@ -1002,5 +1011,32 @@ mod tests {
             ausgang(Ok(Ok(vec![0u8; MAX_BYTES + 1])), &s),
             JobOutcome::Crashed(_)
         ));
+    }
+
+    /// E5-034: Ist der Abbruch gesetzt, meldet eine spätere Panik `cancelled`, nicht `crashed`.
+    #[test]
+    fn panic_after_cancel_reports_cancelled() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let signal = JobSignal::new();
+        let sig = Arc::clone(&signal);
+        let faden = std::thread::spawn(move || {
+            let _w = Waechter {
+                tx,
+                data: None,
+                signal: Arc::clone(&sig),
+                id: 9,
+                gemeldet: false,
+            };
+            sig.cancel();
+            panic!("Fehler nach dem Abbruch");
+        });
+        assert!(faden.join().is_err());
+        match rx.try_recv() {
+            Ok(Nachricht::Ende {
+                id: 9,
+                outcome: JobOutcome::Cancelled,
+            }) => {}
+            _ => panic!("kein cancelled gemeldet"),
+        }
     }
 }

@@ -311,6 +311,38 @@ fn rechte_entscheidung_steht_im_protokoll() {
     });
 }
 
+/// L-E7-017: „Zurücknehmen“ ohne Entscheidung über das Recht schreibt nichts ins Protokoll.
+#[test]
+fn revoke_without_right_logs_nothing() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("zuruecknehmen-leer", Config::default());
+        h.ws.plugins.revoke(FAELLE, Right::Net);
+        assert!(eintraege(&h, LogKind::Right).is_empty());
+        // Nach einer Entscheidung ist es ein Eintrag, ein zweites Zurücknehmen keiner mehr.
+        befehl(&mut h, "recht");
+        h.ws.plugins.answer(Answer::Allow);
+        h.ws.plugins.revoke(FAELLE, Right::Net);
+        h.ws.plugins.revoke(FAELLE, Right::Net);
+        assert_eq!(
+            eintraege(&h, LogKind::Right),
+            ["Recht „net“: erlaubt", "Recht „net“: zurückgenommen"]
+        );
+    });
+}
+
+/// L-E7-017: Das Entfernen des Plug-ins leert sein Protokoll.
+#[test]
+fn remove_clears_log() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("entfernen-protokoll", Config::default());
+        befehl(&mut h, "recht");
+        h.ws.plugins.answer(Answer::Deny);
+        assert!(h.ws.plugins.log.entries(FAELLE).count() > 0);
+        plugins::remove(&mut h.ws, FAELLE);
+        assert_eq!(h.ws.plugins.log.entries(FAELLE).count(), 0);
+    });
+}
+
 #[test]
 fn zeitueberschreitung_steht_im_protokoll() {
     planora_i18n::with_lang(&planora_i18n::german(), || {

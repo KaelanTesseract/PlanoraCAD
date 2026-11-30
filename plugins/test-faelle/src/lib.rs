@@ -587,6 +587,7 @@ fn job_starten(fall: u64) -> Result<(), String> {
         14 => ("anhaengen-endlos", Vec::new(), Watch::None),
         15 => ("echo", vec![0u8; 64 << 20], Watch::None),
         16 => ("koerper", Vec::new(), Watch::None),
+        17 => ("ablage", Vec::new(), Watch::None),
         _ => return Err(format!("unbekannter job {fall}")),
     };
     let id = job::start(
@@ -1029,6 +1030,8 @@ fn job_rechnen(kind: &str, input: Vec<u8>) -> Result<Vec<u8>, String> {
             .into_bytes())
         }
         "riesig" => Ok(vec![7u8; (64 << 20) + 1]),
+        // Ein Job darf die Zwischenablage nicht beschreiben (Antwort: die Kennung des Hosts).
+        "ablage" => Ok(kurz(clipboard::write_text("job")).into_bytes()),
         "koerper" => {
             let insert = kurz(bodies::insert(&extrusion(), &eigenschaften("Job"), b""));
             let own = kurz(bodies::own());
@@ -2398,6 +2401,15 @@ impl Plugin for Faelle {
                 DialogEvent::Cancel => "cancel".into(),
             };
             ui::message(Level::Info, &text);
+            return Ok(());
+        }
+        if id == "ablage" {
+            // Ein Dialog ist ein Nutzeraufruf: `ok` darf die Zwischenablage beschreiben.
+            if matches!(event, DialogEvent::Ok(_))
+                && let Err(e) = clipboard::write_text("dialog")
+            {
+                ui::message(Level::Error, &format!("ablage-fehler {e}"));
+            }
             return Ok(());
         }
         if id == "langsam" {

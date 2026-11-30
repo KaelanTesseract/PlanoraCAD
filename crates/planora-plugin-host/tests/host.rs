@@ -1266,6 +1266,72 @@ fn long_step_survives_calls() {
     aufraeumen(&p);
 }
 
+/// E5-024: Ein offener langer Schritt endet mit dem Plug-in in jedem Fall mit genau einem
+/// `rollback` an die Dienste: beim Absturz, beim Abschalten und beim Neustart.
+#[test]
+fn end_long_step_closes_sections() {
+    for (name, ende) in [("absturz", 0), ("abschalten", 1), ("neustart", 2)] {
+        let d = Dienste::default();
+        let (mut h, p) = mit_diensten(&format!("lang-ende-{name}"), NUR_NETZ, &d);
+        h.run_command(FAELLE, "lang-beginn");
+        assert!(h.has_long_step(FAELLE));
+        match ende {
+            0 => h.run_command(FAELLE, "panik"),
+            1 => h.set_enabled(FAELLE, false),
+            _ => h.restart(FAELLE),
+        }
+        let rollbacks = d.aufrufe().iter().filter(|a| *a == "rollback").count();
+        assert_eq!(rollbacks, 1, "{name}: {:?}", d.aufrufe());
+        assert!(!h.has_long_step(FAELLE), "{name}");
+        aufraeumen(&p);
+    }
+}
+
+/// E5-041: Nach „Neu starten“ eines Ausfalls gibt es `recovered` erst, wenn die Instanz läuft,
+/// genau einmal; scheitert das Laden ein zweites Mal, bleibt davon nichts hängen.
+#[test]
+fn second_crash_while_loading_keeps_order() {
+    let p = orte("zweiter-absturz-laden", &["test-faelle"]);
+    let wasm = p.user.join(FAELLE).join("plugin.wasm");
+    let versteck = wasm.with_extension("versteck");
+    let starts = Arc::new(Mutex::new(0usize));
+    let mut h = PluginHost::new(p.clone());
+    {
+        let (starts, wasm, versteck) = (Arc::clone(&starts), wasm.clone(), versteck.clone());
+        h.set_start_hook(Arc::new(move || {
+            let mut n = starts.lock().unwrap();
+            *n += 1;
+            // Der zweite Start (der Neustart nach dem ersten Absturz) findet das Programm nicht.
+            if *n == 2 {
+                std::fs::rename(&wasm, &versteck).unwrap();
+            }
+        }));
+    }
+    h.start_all(&BTreeMap::new());
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    // Erster Absturz, Neustart: während des Ladens gibt es noch kein `recovered`.
+    h.run_command(FAELLE, "panik");
+    assert!(matches!(state(&h, FAELLE), EntryState::Failed(_)));
+    h.restart(FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    assert!(h.take_recovered().is_empty());
+    // Das zweite Laden scheitert: Ausfall, kein `recovered`, auch später nicht.
+    warten(&mut h, FAELLE);
+    assert!(matches!(state(&h, FAELLE), EntryState::Failed(_)));
+    assert!(h.take_recovered().is_empty());
+    // Das Programm ist wieder da: der nächste Neustart läuft, `recovered` kommt genau einmal.
+    std::fs::rename(&versteck, &wasm).unwrap();
+    h.restart(FAELLE);
+    assert!(h.take_recovered().is_empty(), "noch Loading");
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert_eq!(h.take_recovered(), [FAELLE]);
+    assert!(h.take_recovered().is_empty());
+    assert_eq!(*starts.lock().unwrap(), 3);
+    aufraeumen(&p);
+}
+
 #[test]
 fn set_outside_transaction_err() {
     let d = Dienste::default();
@@ -2122,6 +2188,61 @@ fn clipboard_write_only_when_user_triggered() {
         !ev.iter()
             .any(|e| matches!(e, HostEvent::ClipboardWrite { .. }))
     );
+    aufraeumen(&p);
+}
+
+/// E4-013: Das Schreiben in die Zwischenablage wird je Aufrufer einzeln geprüft: ein Befehl und ein
+/// Dialog (Nutzeraufrufe) dürfen, `init` und die lesenden Aufrufe nicht (siehe oben), ein Job nie
+/// (`not-in-job`, kein Ausfall des Plug-ins).
+#[test]
+fn clipboard_write_checked_per_caller() {
+    use planora_plugin_host::runtime::DialogEvent;
+    let (mut h, p) = gestartet("ablage-aufrufer", &["test-faelle"]);
+    let ablage = |ev: &[HostEvent]| -> Vec<String> {
+        ev.iter()
+            .filter_map(|e| match e {
+                HostEvent::ClipboardWrite { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Befehl: darf.
+    h.run_command(FAELLE, "ablage-schreiben");
+    assert_eq!(ablage(&h.poll()), ["hallo"]);
+    // Dialog: darf; Abbrechen schreibt nichts.
+    h.dialog_event(FAELLE, "ablage", DialogEvent::Cancel);
+    assert!(ablage(&h.poll()).is_empty());
+    h.dialog_event(FAELLE, "ablage", DialogEvent::Ok(Vec::new()));
+    let ev = h.poll();
+    assert_eq!(ablage(&ev), ["dialog"]);
+    assert!(meldungen(&ev).is_empty(), "{:?}", meldungen(&ev));
+    // Job: nie. Der Job meldet die Kennung des Hosts als Ergebnis, nichts erreicht die Ablage.
+    h.run_command_in(
+        FAELLE,
+        "job",
+        planora_plugin_host::runtime::CommandContext {
+            workspace: None,
+            target: Some(17),
+        },
+    );
+    let start = Instant::now();
+    let mut ev = h.poll();
+    let fertig = loop {
+        let jobs = h.take_finished_jobs();
+        if let Some(j) = jobs.into_iter().next() {
+            break j;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "Job endet nicht");
+        std::thread::sleep(Duration::from_millis(5));
+        ev.extend(h.poll());
+    };
+    assert_eq!(
+        fertig.outcome,
+        planora_plugin_host::JobOutcome::Done(b"not-in-job".to_vec())
+    );
+    ev.extend(h.poll());
+    assert!(ablage(&ev).is_empty(), "{ev:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
     aufraeumen(&p);
 }
 
