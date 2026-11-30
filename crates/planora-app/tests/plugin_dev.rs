@@ -980,10 +980,12 @@ fn bild_mit_wunsch(ws: &mut Workspace, ctx: &egui::Context) -> Duration {
 }
 
 /// L-E7-011: Ein Dev-Plug-in, dessen Laden gescheitert ist, bleibt überwacht (ein neuer Bau
-/// lädt), hält aber kein Neuzeichnen je Sekunde in Gang; ein gesundes tut es.
+/// lädt), hält aber kein Neuzeichnen je Sekunde in Gang: die Oberfläche wird nur geweckt, wenn
+/// sich der Stand der Datei ändert. Ein gesundes hält das Neuzeichnen in Gang.
 #[test]
 fn failed_dev_load_no_idle_repaint() {
     use planora_app::plugin_watch::POLL;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     planora_i18n::with_lang(&planora_i18n::german(), || {
         let root = common::temp_root("planora-plugin-dev-kaputt");
         let dev = dev_ordner(&root, "rights = [\"net\"]");
@@ -1003,15 +1005,26 @@ fn failed_dev_load_no_idle_repaint() {
             .find(|e| e.id == FAELLE)
             .unwrap();
         assert!(matches!(e.state, EntryState::Failed(_)), "{:?}", e.state);
-        // Kein Neuzeichnen je Sekunde (nach ein paar Bildern, in denen der Ausfall abgeholt wird).
+        // Kein Neuzeichnen je Sekunde, solange sich nichts ändert (auch nicht von selbst).
         for _ in 0..10 {
             bild(&mut ws, &ctx);
         }
+        let geweckt = std::sync::Arc::new(AtomicUsize::new(0));
+        let z = std::sync::Arc::clone(&geweckt);
+        ctx.set_request_repaint_callback(move |_| {
+            z.fetch_add(1, Ordering::SeqCst);
+        });
         for _ in 0..3 {
             let wunsch = bild_mit_wunsch(&mut ws, &ctx);
             assert!(wunsch > POLL, "{wunsch:?}");
         }
-        // Es bleibt überwacht: der Bau wird besser, und er lädt.
+        std::thread::sleep(POLL * 2 + Duration::from_millis(300));
+        assert_eq!(
+            geweckt.load(Ordering::SeqCst),
+            0,
+            "ohne Änderung kein Wecken"
+        );
+        // Es bleibt überwacht: der Bau wird besser, die Oberfläche wird geweckt, und er lädt.
         std::fs::write(dev.join("plugin.wasm"), &gut).unwrap();
         std::fs::File::options()
             .write(true)
@@ -1019,8 +1032,13 @@ fn failed_dev_load_no_idle_repaint() {
             .unwrap()
             .set_modified(std::time::SystemTime::now() + Duration::from_secs(30))
             .unwrap();
+        let start = Instant::now();
+        while geweckt.load(Ordering::SeqCst) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(10), "nie geweckt");
+            std::thread::sleep(Duration::from_millis(50));
+        }
         for _ in 0..6 {
-            UHR2_MS.fetch_add(POLL.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
+            UHR2_MS.fetch_add(POLL.as_millis() as u64, Ordering::SeqCst);
             bild(&mut ws, &ctx);
             if ws.plugins.host.entries().iter().any(|e| {
                 e.id == FAELLE && matches!(e.state, EntryState::Loading | EntryState::Running)

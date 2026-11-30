@@ -2150,7 +2150,29 @@ impl Plugins {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         // Ein Plug-in, dessen Laden gescheitert ist, bleibt überwacht, hält aber das Neuzeichnen
-        // je Sekunde nicht in Gang (ein neuer Bau lädt beim nächsten ohnehin fälligen Bild).
+        // je Sekunde nicht in Gang: ein Hintergrundfaden weckt die Oberfläche nur, wenn sich der
+        // Stand seiner `.wasm` ändert (L-E7-011).
+        {
+            let failed = |id: &str| {
+                watching
+                    && self.host.entries().iter().any(|e| {
+                        e.id == id && e.is_dev() && matches!(e.state, EntryState::Failed(_))
+                    })
+            };
+            let c = ctx.clone();
+            let repaint: std::sync::Arc<dyn Fn() + Send + Sync> =
+                std::sync::Arc::new(move || c.request_repaint());
+            // `failed` borgt den Host; der Faden bekommt nur Pfade und Stände.
+            let key_failed: Vec<String> = self
+                .host
+                .entries()
+                .iter()
+                .filter(|e| failed(&e.id))
+                .map(|e| e.id.clone())
+                .collect();
+            self.dev_watch
+                .watch_failed(&|id| key_failed.iter().any(|k| k == id), repaint);
+        }
         if watching
             && self.dev_watch.wants_repaint(&|id| {
                 self.host

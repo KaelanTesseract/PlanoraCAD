@@ -1039,4 +1039,81 @@ mod tests {
             _ => panic!("kein cancelled gemeldet"),
         }
     }
+
+    /// E5-035, Review-Fund 5 (Etappe 5 T9, Runde 1): Ein hart beendeter Job (`killed`) macht keine
+    /// Daten- und Dateiarbeit mehr; `lebt()` weist ihn ab, bevor etwas auf die Platte geht.
+    #[test]
+    fn review_find_5_killed_job_does_no_data_or_file_work() {
+        struct Dateien;
+        impl JobFiles for Dateien {
+            fn size(&self, _: &str, _: u64) -> Result<u64, String> {
+                Ok(1)
+            }
+            fn read_at(&self, _: &str, _: u64, _: u64, _: u32) -> Result<Vec<u8>, String> {
+                Ok(vec![1])
+            }
+            fn read(&self, _: &str, _: u64) -> Result<Vec<u8>, String> {
+                Ok(vec![1])
+            }
+        }
+        let root = std::env::temp_dir().join(format!("planora-jobs-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paket = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/test-faelle.pcplugin");
+        let paket = crate::package::Package::read(&std::fs::read(paket).unwrap()).unwrap();
+        paket.unpack_to(&root.join("plugin")).unwrap();
+        let toml = std::fs::read_to_string(root.join("plugin/plugin.toml")).unwrap();
+        let manifest = Manifest::parse(&toml).unwrap();
+        let (wasm, languages) = crate::places::read_files(&root.join("plugin")).unwrap();
+        let engine = Arc::new(Engine::new().unwrap());
+        let component = crate::places::load_component_in(&engine, None, &wasm).unwrap();
+        let data = Arc::new(Datenordner::in_root(&root.join("daten"), "a.b", 1));
+        let mailbox = Arc::new(Mutex::new(Mailbox::new(
+            manifest.id.clone(),
+            1,
+            manifest.clone(),
+            crate::rights::Rights::default(),
+        )));
+        lock(&mailbox).handles.push_back(5);
+        let basis = Arc::new(Basis {
+            engine,
+            component,
+            konto: Speicherkonto::new(manifest.memory_mb),
+            manifest,
+            generation: 1,
+            languages,
+            data: Some(Arc::clone(&data)),
+            files: Arc::new(Mutex::new(Some(Arc::new(Dateien) as Arc<dyn JobFiles>))),
+            mailbox: Arc::downgrade(&mailbox),
+        });
+        let signal = JobSignal::new();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut host = JobHost {
+            basis,
+            signal: Arc::clone(&signal),
+            tx,
+            id: 1,
+        };
+        // Lebend geht beides.
+        assert_eq!(host.files_size(5), Ok(1));
+        host.data_write(Area::Data, "a.bin", b"x").unwrap();
+        assert!(root.join("daten/a.b/data/a.bin").is_file());
+        // Hart beendet: nichts mehr, es entsteht keine Datei.
+        signal.kill();
+        assert_eq!(host.files_size(5), Err(unavailable()));
+        assert_eq!(host.files_read(5), Err(unavailable()));
+        assert_eq!(
+            host.data_write(Area::Data, "b.bin", b"x"),
+            Err(unavailable())
+        );
+        assert_eq!(
+            host.data_append(Area::Cache, "c.bin", b"x"),
+            Err(unavailable())
+        );
+        assert_eq!(host.data_list(Area::Data, ""), Err(unavailable()));
+        assert!(!root.join("daten/a.b/data/b.bin").exists());
+        assert!(!root.join("daten/a.b/cache/c.bin.planora-part").exists());
+        drop(host);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -51,7 +51,13 @@ pub struct Datenordner {
     anhaenge: Mutex<Anhaenge>,
     /// Belegung und laufende Reservierungen.
     stand: Mutex<Stand>,
+    /// Test-Haken ([`Self::set_write_hook`]): läuft in `write`, nachdem die Bytes reserviert sind.
+    schreib_haken: Mutex<Option<WriteHook>>,
 }
+
+/// Ein Test-Haken in `write` (siehe [`Datenordner::set_write_hook`]).
+#[doc(hidden)]
+pub type WriteHook = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// Der Zähler der Belegung eines Datenordners.
 #[derive(Default)]
@@ -118,12 +124,20 @@ impl Datenordner {
             grenze: u64::from(data_mb) << 20,
             anhaenge: Mutex::new(Anhaenge::default()),
             stand: Mutex::new(Stand::default()),
+            schreib_haken: Mutex::new(None),
         };
         // Ein Fehler hier zeigt sich beim ersten Zugriff (der legt die Ordner erneut an).
         let _ = d.bereich(Area::Data);
         let _ = d.bereich(Area::Cache);
         d.neu_zaehlen();
         d
+    }
+
+    /// Nur für Tests: `hook` läuft in jedem `write` nach dem Reservieren und vor dem Schreiben der
+    /// Zwischendatei (hält so eine Reservierung offen).
+    #[doc(hidden)]
+    pub fn set_write_hook(&self, hook: WriteHook) {
+        *self.schreib_haken.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     fn stand(&self) -> std::sync::MutexGuard<'_, Stand> {
@@ -393,6 +407,14 @@ impl Datenordner {
         let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
         let neu = bytes.len() as u64;
         self.reservieren(neu, alt)?;
+        let haken = self
+            .schreib_haken
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(h) = haken {
+            h();
+        }
         // Die Zwischendatei zählt nicht (die Reservierung steht für sie); Umbenennen und Abrechnen
         // geschehen zusammen unter der Sperre, damit ein Neuzählen nie dazwischen fällt.
         // Die Reservierung wird auf jedem Weg genau einmal frei.

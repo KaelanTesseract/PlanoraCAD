@@ -4032,19 +4032,12 @@ impl PluginHost {
         let Some(mb) = &self.slots[i].mailbox else {
             return;
         };
-        let (plugin, open, own) = {
+        let (plugin, open) = {
             let mut mb = lock(mb);
-            (
-                mb.plugin.clone(),
-                mb.transaction.take().is_some(),
-                mb.services.clone(),
-            )
+            (mb.plugin.clone(), mb.transaction.take().is_some())
         };
-        // Die Dienste des Hosts, sonst die, die das Postfach noch hält (Ende mitten im Aufruf):
-        // der offene Abschnitt im Programm endet in jedem Fall mit `rollback`.
-        let dienste = self.services.clone().or(own);
-        if let (true, Some(s)) = (open, dienste) {
-            lock(&s).document_rollback(&plugin);
+        if let (true, Some(s)) = (open, &self.services) {
+            lock(s).document_rollback(&plugin);
         }
     }
 

@@ -83,6 +83,21 @@ pub struct DevWatch {
     last_poll: Option<Instant>,
     /// Kennungen mit einem neuen Hinweis „Änderungszeit unlesbar“ ([`Self::take_notices`]).
     notices: Vec<String>,
+    /// Der Hintergrundfaden für gescheiterte Plug-ins ([`Self::watch_failed`]).
+    poller: Option<Poller>,
+}
+
+/// Fragt die `.wasm` gescheiterter Plug-ins im Hintergrund ab und weckt die Oberfläche nur, wenn
+/// sich ein Stand ändert (kein Neuzeichnen je Sekunde ohne Änderung).
+struct Poller {
+    key: Vec<(PathBuf, Option<Stamp>)>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for Poller {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl DevWatch {
@@ -119,6 +134,56 @@ impl DevWatch {
     /// Mal unlesbar war (der Aufrufer schreibt einen Hinweis ins Protokoll).
     pub fn take_notices(&mut self) -> Vec<String> {
         std::mem::take(&mut self.notices)
+    }
+
+    /// Stellt die Überwachung der gescheiterten Plug-ins (`is_failed`) auf einen Hintergrundfaden:
+    /// er fragt je [`POLL`] den Stand der `.wasm` ab und ruft `repaint` nur, wenn er vom geladenen
+    /// abweicht. Ohne gescheiterte Plug-ins läuft kein Faden. Billig genug, um es jedes Bild zu
+    /// rufen: der Faden wird nur neu gestartet, wenn sich die überwachten Stände ändern.
+    pub fn watch_failed(
+        &mut self,
+        is_failed: &dyn Fn(&str) -> bool,
+        repaint: std::sync::Arc<dyn Fn() + Send + Sync>,
+    ) {
+        let key: Vec<(PathBuf, Option<Stamp>)> = self
+            .items
+            .iter()
+            .filter(|(id, _)| is_failed(id))
+            .map(|(_, w)| (w.wasm.clone(), w.loaded))
+            .collect();
+        if self.poller.as_ref().map(|p| &p.key) == Some(&key)
+            || (key.is_empty() && self.poller.is_none())
+        {
+            return;
+        }
+        self.poller = None;
+        if key.is_empty() {
+            return;
+        }
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (flag, list) = (std::sync::Arc::clone(&stop), key.clone());
+        let spawned = std::thread::Builder::new()
+            .name("plugin-dev-watch".into())
+            .spawn(move || {
+                use std::sync::atomic::Ordering;
+                loop {
+                    for _ in 0..10 {
+                        if flag.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        std::thread::sleep(POLL / 10);
+                    }
+                    let changed = list.iter().any(
+                        |(p, loaded)| matches!(probe(p), Probe::Stamp(s) if Some(s) != *loaded),
+                    );
+                    if changed {
+                        repaint();
+                    }
+                }
+            });
+        if spawned.is_ok() {
+            self.poller = Some(Poller { key, stop });
+        }
     }
 
     /// Muss das Programm von sich aus nach der Zeit wieder zeichnen, um Änderungen zu sehen?

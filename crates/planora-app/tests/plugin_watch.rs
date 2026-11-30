@@ -209,8 +209,57 @@ fn repaint_only_for_living_plugins() {
     w.track("kaputt", pfad(), Some(stand(5, 1)));
     assert!(w.wants_repaint(&|id| id == "gut"));
     assert!(!w.wants_repaint(&|_| false));
+    // Nur gescheiterte (hier: „kaputt“) halten es nicht in Gang.
+    assert!(!w.wants_repaint(&|id| id != "kaputt" && id != "gut"));
     let due = w.tick(t0, &|_: &Path| Some(stand(9, 2)));
     assert!(due.is_empty());
     let due = w.tick(t0 + Duration::from_secs(2), &|_: &Path| Some(stand(9, 2)));
     assert_eq!(due, ["gut", "kaputt"], "auch das gescheiterte lädt");
+}
+
+#[test]
+fn failed_poller_wakes_only_on_change() {
+    // L-E7-011: Für ein gescheitertes Plug-in läuft ein Faden, der die Oberfläche nur weckt, wenn
+    // die Datei vom geladenen Stand abweicht.
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = std::env::temp_dir().join(format!("planora-watch-poller-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wasm = dir.join("plugin.wasm");
+    std::fs::write(&wasm, b"alt").unwrap();
+    let alt = planora_app::plugin_watch::file_stamp(&wasm);
+    let mut w = DevWatch::new();
+    w.track("a", wasm.clone(), alt);
+    let geweckt = Arc::new(AtomicUsize::new(0));
+    let z = Arc::clone(&geweckt);
+    let wecken: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        z.fetch_add(1, Ordering::SeqCst);
+    });
+    // Gesund: kein Faden, kein Wecken.
+    w.watch_failed(&|_| false, Arc::clone(&wecken));
+    std::thread::sleep(POLL * 2);
+    assert_eq!(geweckt.load(Ordering::SeqCst), 0);
+    // Gescheitert und unverändert: wacht, weckt aber nicht.
+    w.watch_failed(&|_| true, Arc::clone(&wecken));
+    std::thread::sleep(POLL * 2 + Duration::from_millis(300));
+    assert_eq!(
+        geweckt.load(Ordering::SeqCst),
+        0,
+        "ohne Änderung kein Wecken"
+    );
+    // Änderung: es weckt.
+    std::fs::write(&wasm, b"neu und laenger").unwrap();
+    let start = Instant::now();
+    while geweckt.load(Ordering::SeqCst) == 0 {
+        assert!(start.elapsed() < Duration::from_secs(10), "nie geweckt");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Wieder gesund: der Faden endet, es kommt nichts mehr.
+    w.watch_failed(&|_| false, wecken);
+    std::thread::sleep(POLL / 2);
+    let n = geweckt.load(Ordering::SeqCst);
+    std::thread::sleep(POLL * 2);
+    assert_eq!(geweckt.load(Ordering::SeqCst), n);
+    let _ = std::fs::remove_dir_all(&dir);
 }

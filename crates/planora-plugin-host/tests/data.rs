@@ -821,3 +821,47 @@ fn remove_races_start_thread_deterministic() {
     bis_ruhig(&mut h);
     assert!(!daten(&p).exists(), "{:?}", dateien(&daten(&p)));
 }
+
+/// E5-035, Review-Fund 2 (Etappe 5 T9, Runde 1): Scheitert das Umbenennen in `write`, wird die
+/// Reservierung genau einmal frei. Wurde sie doppelt frei, nähme sie einem gleichzeitigen
+/// Schreiber seine Reservierung weg, und die Grenze `data-mb` ließe zu viel zu.
+#[test]
+fn review_find_2_reservation_freed_once_when_rename_fails() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    let root = wurzel("fund-2");
+    let d = Arc::new(Datenordner::in_root(&root, "a.b", 1));
+    let (an_tx, an_rx) = mpsc::channel::<()>();
+    let (weiter_tx, weiter_rx) = mpsc::channel::<()>();
+    let weiter_rx = Mutex::new(weiter_rx);
+    let aufrufe = AtomicUsize::new(0);
+    let ziel_b = root.join("a.b/data/b.bin");
+    d.set_write_hook(Arc::new(move || {
+        match aufrufe.fetch_add(1, Ordering::SeqCst) {
+            // Der erste Schreiber hält seine Reservierung offen.
+            0 => {
+                let _ = an_tx.send(());
+                let _ = weiter_rx.lock().unwrap().recv();
+            }
+            // Dem zweiten wird das Ziel nach der Prüfung zum Ordner: das Umbenennen scheitert.
+            1 => std::fs::create_dir_all(&ziel_b).unwrap(),
+            _ => {}
+        }
+    }));
+    let d1 = Arc::clone(&d);
+    let a = std::thread::spawn(move || d1.write(Area::Data, "a.bin", &vec![1u8; 300 << 10]));
+    an_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    // Zweiter Schreiber: das Umbenennen scheitert.
+    assert!(d.write(Area::Data, "b.bin", &vec![2u8; 300 << 10]).is_err());
+    // Die 300 KiB des ersten stehen noch: 800 KiB passen nicht in 1 MiB.
+    assert_eq!(
+        d.write(Area::Data, "c.bin", &vec![3u8; 800 << 10]),
+        Err(DATA_FULL.to_string())
+    );
+    weiter_tx.send(()).unwrap();
+    a.join().unwrap().unwrap();
+    assert_eq!(d.usage(), 300 << 10);
+    // Jetzt ist alles frei: 700 KiB passen.
+    d.write(Area::Data, "c.bin", &vec![3u8; 700 << 10]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
