@@ -3388,13 +3388,13 @@ Stand nach der Abschluss-Fixwelle (Gesamtprüfung und Task 9 erledigt). Quelle: 
 - ~~Testlücken: Args, `subscribe-instant`, Warten innerhalb der Frist und mehrere kurze Wartezeiten; ein Plug-in, das die Ressourcentabelle (4096) wirklich füllt.~~ erledigt (Restpunkte Task 1a): `vertrag` Fall 19 bis 23 in `test-faelle`.
 
 **Rechte und Anfragen (Task 3)**
-- Fehlende URL-Testfälle; nutzloses `assert_eq!(p.clone(), p)`.
+- ~~Fehlende URL-Testfälle; nutzloses `assert_eq!(p.clone(), p)`.~~ erledigt (Restpunkte Task 1b): `net_url_rules` mit IPv6-Literalen, Port 0, Großschreibung, Benutzerinfo, Prozentkodierung; `requests_count_from_one` prüft Ungleichheit.
 
 **Installieren und Orte (Task 4)**
-- SAFETY-Kommentar zum Zwischenspeicher überzeichnet.
-- Testlücken (Deaktivieren während Loading, Verweigern bei offenem Netz, Rollback beim Installieren).
-- `deliver()` und `event()` verwerfen bei voller Warteschlange (1024 Einträge) weiter still; nur die Byte-Grenze des Postfachs (8 MiB) schreibt einmal einen Hinweis ins Protokoll.
-- Lässt sich ein liegen gebliebenes `.alt-<id>` dauerhaft nicht löschen, scheitert die nächste Installation derselben Kennung (das Aufräumen am Anfang von `install` bricht ab).
+- ~~SAFETY-Kommentar zum Zwischenspeicher überzeichnet.~~ erledigt (Restpunkte Task 1b): wasmtime schützt nur vor Versehen, nicht vor Angriffen; vertretbar, weil nur der eigene Ordner im Profil gelesen wird.
+- ~~Testlücken (Deaktivieren während Loading, Verweigern bei offenem Netz, Rollback beim Installieren).~~ erledigt (Restpunkte Task 1b): `disable_while_loading_stays_off`, `deny_answers_all_waiting_net_requests`, `failed_install_rolls_back` (`install_with` mit einspeisbarem `rename`).
+- ~~`deliver()` und `event()` verwerfen bei voller Warteschlange (1024 Einträge) weiter still; nur die Byte-Grenze des Postfachs (8 MiB) schreibt einmal einen Hinweis ins Protokoll.~~ erledigt (Restpunkte Task 1b): je Warteschlange einmal ein Hinweis im Plug-in-Protokoll (`plugin-queue-events-dropped`, `plugin-queue-results-dropped`), erneut erst nach wieder freiem Platz; der Hinweis darf die Ereignis-Warteschlange um einen Eintrag überschreiten, statt eine wartende Nachfrage zu ersetzen.
+- ~~Lässt sich ein liegen gebliebenes `.alt-<id>` dauerhaft nicht löschen, scheitert die nächste Installation derselben Kennung (das Aufräumen am Anfang von `install` bricht ab).~~ erledigt (Restpunkte Task 1b): Ausweichen auf `.alt-<id>-<n>` (bis 100), Reste werden bei jeder Installation und beim Programmstart (`remove_stale_olds` in `start_all`) erneut gelöscht.
 
 **Menü, Meldungen, Nachfrage (Task 5)**
 - Nur die letzte Plug-in-Meldung je Bild wird protokolliert (`plugins.rs`); Reihenfolge von Escape bei der Rechte-Nachfrage.
@@ -3406,11 +3406,11 @@ Stand nach der Abschluss-Fixwelle (Gesamtprüfung und Task 9 erledigt). Quelle: 
 
 **Einstellungen und Installation (Task 7)**
 - Herabstufen unter die mitgelieferte Version ist irreführend; `replaces` kann veralten.
-- Tests für Deinstallieren im Lauf fehlen; `replaced` startet ein Plug-in im Zustand Loading nicht neu.
+- ~~Tests für Deinstallieren im Lauf fehlen; `replaced` startet ein Plug-in im Zustand Loading nicht neu.~~ erledigt (Restpunkte Task 1b): `uninstall_while_running_stops_plugin`; `replaced` verwirft den Lade-Faden und startet neu (`replaced_restarts_loading_plugin`).
 - Die Verwaltung in den Einstellungen zeigt `model-write` noch ohne den Hinweis „noch nicht verfügbar“ (nur der Installationsdialog hat ihn).
 
 **Repo-Link und Updates (Task 8)**
-- Veralteter Kommentar in `net.rs`.
+- ~~Veralteter Kommentar in `net.rs`.~~ erledigt (Restpunkte Task 1b): Tests legen `HttpSource`/`HttpDownloader` an, gehen aber nicht ins Netz.
 - Eine Neuinstallation über den Repo-Link kann still herabstufen (Hinweis nötig).
 - Der Installer muss später `author`, `net_hosts` und `source` (Herkunft) mitschreiben; ohne `source` fragt das Programm gespeicherte Rechte neu.
 - Echter GitHub-Zugriff wurde nie von Hand geprüft (Tests laufen offline).

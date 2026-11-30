@@ -37,7 +37,8 @@ pub const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
 #[cfg(feature = "update-test-source")]
 pub const TEST_API_ENV: &str = "PLANORA_UPDATE_TEST_API";
 
-/// Abruf bei GitHub über HTTPS. Wird nur im Programm angelegt, nie in Tests benutzt.
+/// Abruf bei GitHub über HTTPS. Tests legen die Quelle an (Einstellungen des Clients), rufen aber
+/// nicht GitHub ab; das tut nur das Programm.
 pub struct HttpSource {
     user_agent: String,
     url: String,
@@ -115,7 +116,8 @@ const DOWNLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Client nicht selbst, sondern jede wird geprüft ([`crate::install::redirect_target`]: nur
 /// HTTPS auf `github.com` und `*.githubusercontent.com`, höchstens
 /// [`crate::install::MAX_REDIRECTS`]). Gelesen wird über [`crate::install::copy_limited`] mit
-/// Größen- und Stillstandsgrenze. Wird nur im Programm angelegt, nie in Tests benutzt.
+/// Größen- und Stillstandsgrenze. Tests legen den Downloader an (Einstellungen des Clients), laden
+/// aber nicht aus dem Netz; das tut nur das Programm.
 pub struct HttpDownloader {
     #[cfg(any(windows, unix))]
     agent: ureq::Agent,

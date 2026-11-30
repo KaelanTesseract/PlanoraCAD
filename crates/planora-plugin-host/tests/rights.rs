@@ -134,11 +134,21 @@ fn requests_count_from_one() {
     assert_eq!(q.next(), 1);
     assert_eq!(q.next(), 2);
     assert_eq!(Requests::default().next(), 1);
+    // Anträge mit anderer Kennung oder anderer Art sind verschieden.
     let p = Pending::AskRight {
         request: 1,
         right: Right::Net,
     };
-    assert_eq!(p.clone(), p);
+    let other = Pending::AskRight {
+        request: 2,
+        right: Right::Net,
+    };
+    let net = Pending::Net {
+        request: 1,
+        url: "https://example.org/".to_string(),
+    };
+    assert_ne!(p, other);
+    assert_ne!(p, net);
 }
 
 #[test]
@@ -148,7 +158,51 @@ fn net_url_rules() {
     assert!(check_net_url(&m, "HTTPS://Example.ORG").is_ok());
     assert!(check_net_url(&m, "https://example.org:443/x").is_ok());
     assert!(check_net_url(&m, "https://example.org./x").is_ok());
+    assert!(check_net_url(&m, "https://example.org").is_ok());
+    assert!(check_net_url(&m, "https://example.org?x=1").is_ok());
+    assert!(check_net_url(&m, "https://example.org#frag").is_ok());
+    assert!(check_net_url(&m, "https://example.org:443").is_ok());
+    // Großschreibung im Host.
+    assert!(check_net_url(&m, "https://EXAMPLE.ORG/x").is_ok());
+    assert!(check_net_url(&m, "https://eXaMpLe.OrG:443/").is_ok());
+    // Prozentkodierung im Pfad und in der Anfrage ist erlaubt.
+    assert!(check_net_url(&m, "https://example.org/a%20b?c=%40").is_ok());
     for bad in [
+        // IPv6-Literale (auch mit Port oder eingebetteter IPv4-Adresse).
+        "https://[2001:db8::1]/",
+        "https://[::ffff:127.0.0.1]:443/",
+        "https://[fe80::1%25eth0]/",
+        "https://::1/",
+        // Port 0 und Port-Schreibweisen außer genau 443.
+        "https://example.org:0/",
+        "https://example.org:00/",
+        "https://example.org:+443/",
+        // Großschreibung macht einen fremden Host nicht erlaubt.
+        "https://EVIL.ORG/",
+        "https://EXAMPLE.ORG.EVIL.ORG/",
+        // Benutzerinfo in allen Formen.
+        "https://@example.org/",
+        "https://:@example.org/",
+        "https://u:@example.org/",
+        "https://%40@example.org/",
+        "https://example.org%40evil.org/",
+        // Prozentkodierung im Host.
+        "https://exa%6Dple.org/",
+        "https://example.org%2Fevil.org/",
+        "https://example%2Eorg/",
+        "https://example.org:443%2F/",
+        // Weitere aus dem Zweig.
+        "https://example.org../x",
+        "https://example.org:443@evil.org",
+        "https:///x",
+        "https://:443/",
+        "https://example.org:0443",
+        "https://example.org:443./x",
+        " https://example.org",
+        "https://example.org\t/x",
+        "https://example.org\n/x",
+        "https://example.org /x",
+        "",
         "http://example.org",
         "https://evil.org",
         "https://example.org.evil.org",

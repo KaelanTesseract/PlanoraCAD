@@ -837,6 +837,11 @@ struct Mailbox {
     pending_bytes: usize,
     /// Der Hinweis „Postfach voll“ steht schon im Protokoll (einmal je Instanz).
     full_noted: bool,
+    /// Der Hinweis „Ereignis-Warteschlange voll, verworfen“ steht schon im Protokoll; gelöscht,
+    /// sobald wieder ein Ereignis Platz findet.
+    events_drop_noted: bool,
+    /// Wie `events_drop_noted`, für die Ergebnis-Warteschlange (`deliveries`).
+    deliveries_drop_noted: bool,
     /// Die offene Nachfrage je Recht (höchstens eine).
     asks: BTreeMap<Right, Pending>,
     /// Anfragen, die auf die offene Nachfrage ihres Rechts warten.
@@ -925,6 +930,8 @@ impl Mailbox {
             bytes: 0,
             pending_bytes: 0,
             full_noted: false,
+            events_drop_noted: false,
+            deliveries_drop_noted: false,
             asks: BTreeMap::new(),
             waiting: Vec::new(),
             net_open: BTreeSet::new(),
@@ -1016,7 +1023,16 @@ impl Mailbox {
 
     fn event(&mut self, e: HostEvent) {
         let size = event_size(&e);
-        if self.events.len() < MAX_QUEUE && self.fits(size) {
+        if self.events.len() >= MAX_QUEUE {
+            if !self.events_drop_noted {
+                self.events_drop_noted = true;
+                self.note_drop(tr!(
+                    "plugin-queue-events-dropped",
+                    max = MAX_QUEUE.to_string()
+                ));
+            }
+        } else if self.fits(size) {
+            self.events_drop_noted = false;
             self.bytes += size;
             self.events.push(e);
         }
@@ -1024,8 +1040,27 @@ impl Mailbox {
 
     fn deliver(&mut self, request: u64, r: RequestResult) {
         if self.deliveries.len() < MAX_QUEUE {
+            self.deliveries_drop_noted = false;
             self.deliveries.push((request, r));
+        } else if !self.deliveries_drop_noted {
+            self.deliveries_drop_noted = true;
+            self.note_drop(tr!(
+                "plugin-queue-results-dropped",
+                max = MAX_QUEUE.to_string()
+            ));
         }
+    }
+
+    /// Hinweis ins Plug-in-Protokoll, dass eine volle Warteschlange verwirft. Er darf die
+    /// Ereignis-Warteschlange um einen Eintrag überschreiten (je Warteschlange höchstens einer, bis
+    /// wieder Platz ist): Einen wartenden Eintrag zu ersetzen, könnte eine Nachfrage oder
+    /// Netzanfrage verlieren, auf die ein Zustand wartet. Zählt nicht zur Postfach-Größe.
+    fn note_drop(&mut self, text: String) {
+        self.events.push(HostEvent::Log {
+            plugin: self.plugin.clone(),
+            level: Level::Warning,
+            text,
+        });
     }
 
     /// Nimmt alle Ereignisse heraus.
@@ -2395,10 +2430,15 @@ impl PluginHost {
     }
 
     /// Übernimmt den gespeicherten Zustand und startet alle eingeschalteten Plug-ins im
-    /// Hintergrund. Danach räumt ein Hintergrund-Thread den Zwischenspeicher auf
-    /// ([`places::prune_cache`]: Einträge, die keinem gefundenen Plug-in mehr gehören).
+    /// Hintergrund. Vorher versucht es, liegen gebliebene alte Ordner früherer Installationen zu
+    /// löschen ([`places::remove_stale_olds`]). Danach räumt ein Hintergrund-Thread den
+    /// Zwischenspeicher auf ([`places::prune_cache`]: Einträge, die keinem gefundenen Plug-in mehr
+    /// gehören).
     pub fn start_all(&mut self, states: &BTreeMap<String, PluginState>) {
         self.base = states.clone();
+        // Reste früherer Installationen, die sich damals nicht löschen ließen (vor jedem Start,
+        // also bevor eine Installation laufen kann).
+        places::remove_stale_olds(&self.places);
         for i in 0..self.entries.len() {
             self.apply_state(i, states);
             if self.slots[i].enabled && self.entries[i].state == EntryState::Off {
@@ -3152,7 +3192,9 @@ impl PluginHost {
     /// Rechte nach [`Rights::carry_over`] gegen den vorigen Fundort `old` (Manifest und Herkunft,
     /// vor dem Installieren gemerkt) abgleichen und das
     /// Plug-in neu starten, damit der neue Code läuft, auch bei gleicher Version (die `rescan`
-    /// weiterlaufen lässt). Lädt es schon neu, bleibt es dabei. Meldet [`HostEvent::Changed`].
+    /// weiterlaufen lässt). Auch ein noch ladendes Plug-in startet neu: Sein Lade-Faden las
+    /// womöglich schon die ersetzten Dateien; sein Ergebnis wird bei Ankunft verworfen (andere
+    /// Generation). Meldet [`HostEvent::Changed`].
     /// Läuft unter der Kennung eine Entwicklungskopie, geschieht nichts: Sie gewinnt, solange sie
     /// geladen ist, und läuft ungestört weiter (ihr Zustand gehört `dev/<id>`).
     ///
@@ -3178,7 +3220,13 @@ impl PluginHost {
         }
         self.entries[i].rights = rights;
         self.outbox.push(HostEvent::Changed);
-        self.restart(id);
+        if self.slots[i].enabled && self.entries[i].state == EntryState::Loading {
+            // `restart` lässt ein ladendes Plug-in in Ruhe; hier muss der neue Code laden.
+            self.stop_instance(i);
+            self.start(i);
+        } else {
+            self.restart(id);
+        }
     }
 
     /// Nimmt den Ordner `dir` in den Entwicklermodus auf: [`dev::resolve_dev_dir`] findet den
@@ -4143,6 +4191,66 @@ mod tests {
             "keine offene Netzanfrage ohne Ereignis"
         );
         assert_eq!(mb.deliveries, vec![(1, voll()), (2, voll())]);
+    }
+
+    fn drop_notes(mb: &Mailbox) -> usize {
+        mb.events
+            .iter()
+            .filter(|e| matches!(e, HostEvent::Log { .. }))
+            .count()
+    }
+
+    #[test]
+    fn full_event_queue_notes_drop_once() {
+        let mut mb = mailbox();
+        mb.events = vec![HostEvent::Changed; MAX_QUEUE];
+        mb.event(HostEvent::Changed);
+        mb.event(HostEvent::Changed);
+        assert_eq!(
+            drop_notes(&mb),
+            1,
+            "genau ein Hinweis, kein stilles Verwerfen"
+        );
+        assert_eq!(mb.events.len(), MAX_QUEUE + 1, "nur der Hinweis kommt dazu");
+        assert!(
+            matches!(
+                mb.events.last(),
+                Some(HostEvent::Log {
+                    level: Level::Warning,
+                    ..
+                })
+            ),
+            "die wartenden Ereignisse bleiben"
+        );
+        // Ist wieder Platz, meldet das nächste Volllaufen erneut einmal.
+        mb.take_events();
+        mb.event(HostEvent::Changed);
+        assert_eq!(drop_notes(&mb), 0);
+        mb.events = vec![HostEvent::Changed; MAX_QUEUE];
+        mb.event(HostEvent::Changed);
+        mb.event(HostEvent::Changed);
+        assert_eq!(drop_notes(&mb), 1);
+    }
+
+    #[test]
+    fn full_delivery_queue_notes_drop_once() {
+        let mut mb = mailbox();
+        mb.deliveries = (0..MAX_QUEUE as u64)
+            .map(|n| (n, RequestResult::Granted))
+            .collect();
+        mb.deliver(9999, RequestResult::Granted);
+        mb.deliver(10000, RequestResult::Granted);
+        assert_eq!(mb.deliveries.len(), MAX_QUEUE);
+        assert_eq!(drop_notes(&mb), 1);
+        // Wieder Platz: das nächste Volllaufen meldet sich erneut.
+        mb.take_deliveries();
+        mb.take_events();
+        mb.deliver(1, RequestResult::Granted);
+        mb.deliveries = (0..MAX_QUEUE as u64)
+            .map(|n| (n, RequestResult::Granted))
+            .collect();
+        mb.deliver(9999, RequestResult::Granted);
+        assert_eq!(drop_notes(&mb), 1);
     }
 
     #[test]
