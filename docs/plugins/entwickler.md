@@ -1,10 +1,10 @@
 # Plug-ins für PlanoraCAD entwickeln
 
-> **Lizenz zuerst:** Plug-ins müssen unter einer GPL-3.0-verträglichen Lizenz stehen (zum Beispiel `GPL-3.0-only`, `GPL-3.0-or-later`, `MIT`, `Apache-2.0`). Beim Installieren prüft das Programm die Angabe `license` in der `plugin.toml` (SPDX-Kennungen ohne Rücksicht auf Groß- und Kleinschreibung) und zeigt bei unbekannten oder unverträglichen Lizenzen einen deutlichen Hinweis.
+> **Lizenz zuerst:** Plug-ins müssen unter einer GPL-3.0-verträglichen Lizenz stehen (zum Beispiel `GPL-3.0-only`, `GPL-3.0-or-later`, `MIT`, `Apache-2.0`). Beim Installieren prüft das Programm die Angabe `license` in der `plugin.toml` (SPDX-Kennungen ohne Rücksicht auf Groß- und Kleinschreibung) und zeigt bei unbekannten oder unverträglichen Lizenzen einen deutlichen Hinweis (verboten wird nichts). Das SDK, das in dein Plug-in gelinkt wird, steht unter `MIT OR Apache-2.0`; die Wahl der Lizenz bleibt bei dir (siehe [Das SDK](#das-sdk-planora-plugin)).
 
 Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt, unter Windows und Ubuntu gleich. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen (mit Tastenkürzel), Dialoge mit Zahlen, Formeln, Listen und Tabellen öffnen, eigene Daten im Dokument speichern (mit Rückgängig), Knoten im Modellbrowser zeigen, Dateien über den Datei-Dialog lesen und schreiben und mit Erlaubnis des Nutzers Webseiten abrufen, einen Ordner benutzen, Skizzenprofile lesen und Körper ins Modell setzen. Es sieht nur, was die Schnittstelle ihm gibt.
 
-> **Schnittstelle 1.0.** Das Programm 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y; ein Bruch kommt nur mit 2.0. Plug-ins der Vorfassungen (0.1 bis 0.6) bleiben in der Liste sichtbar, aber abgeschaltet, mit einer klaren Meldung, siehe [Ältere Plug-ins](#ältere-plug-ins). Die Fassung 1.0 ist der Stand von 0.6 unter neuem Namen und mit der Zusage, dass 1.x nicht bricht. Neu in 0.6 waren Körper aus Plug-ins (Recht `model-write`, Schnittstelle `bodies`, Export `on-edit-body`, siehe [Körper schreiben](#körper-schreiben-recht-model-write)), das Lesen von Körpern, Abstand und Überschneidung, das Hervorheben, stabile Profil-Schlüssel (`key`, `model.profile`) und `pick-kind::body`. Neu in 0.5 waren Hintergrund-Aufgaben (Jobs) mit Fortschritt und „Abbrechen“, Dateien in Stücken (auch über 64 MiB), ein eigener Datenordner je Plug-in, lange Rückgängig-Schritte über mehrere Aufrufe, Schritt-Texte mit Werten, Kennung und Stand des Dokuments, das Ereignis `recovered` nach einem Neustart, Datum und Uhrzeit und ein gemeinsames Speicherbudget bis 4 GiB. Befehle kommen nur noch über `run-command-in` (`run-command` gibt es nicht mehr).
+> **Schnittstelle 1.0.** Der Vertrag heißt `planora:plugin@1.0.0`, im Manifest steht `api = "1.0"`. Die Versionsregel gilt verbindlich: PlanoraCAD 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y (genau „<Major>.<Minor>“ aus Ziffern, ohne führende Null); ein Plug-in für einen neueren Minor lädt nicht, und ein Bruch kommt nur mit 2.0. Plug-ins der Vorfassungen (`api = "0.x"`, 0.1 bis 0.6) laden nicht mehr; sie bleiben in der Liste sichtbar, aber abgeschaltet, mit einer klaren Meldung, siehe [Ältere Plug-ins](#ältere-plug-ins). Was in 1.0 steht, ändert sich in 1.x nicht; neue Funktionen kommen nur in Nebenversionen dazu. Gegenüber 0.6 sind die festen Fehlerkennungen neu (Tabelle unter [Fehlerkennungen](#fehlerkennungen), darunter `cancelled` und `service-unavailable`), und der Export `shutdown` heißt `on-shutdown`. Zum Bauen gibt es seit 1.0 das SDK und den Befehl `cargo planora`, zum Ausprobieren einen Test-Host und einen Entwicklermodus; Anfang ist [Erstes Plug-in](#erstes-plug-in-in-rust-schritt-für-schritt). Neu in 0.6 waren Körper aus Plug-ins (Recht `model-write`, Schnittstelle `bodies`, Export `on-edit-body`, siehe [Körper schreiben](#körper-schreiben-recht-model-write)), das Lesen von Körpern, Abstand und Überschneidung, das Hervorheben, stabile Profil-Schlüssel (`key`, `model.profile`) und `pick-kind::body`. Neu in 0.5 waren Hintergrund-Aufgaben (Jobs) mit Fortschritt und „Abbrechen“, Dateien in Stücken (auch über 64 MiB), ein eigener Datenordner je Plug-in, lange Rückgängig-Schritte über mehrere Aufrufe, Schritt-Texte mit Werten, Kennung und Stand des Dokuments, das Ereignis `recovered` nach einem Neustart, Datum und Uhrzeit und ein gemeinsames Speicherbudget bis 4 GiB. Befehle kommen nur noch über `run-command-in` (`run-command` gibt es nicht mehr).
 
 ## Inhalt
 
@@ -12,6 +12,11 @@ Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das Pla
 - [Die Datei `plugin.toml`](#die-datei-plugintoml)
 - [Die Schnittstelle (WIT)](#die-schnittstelle-wit)
 - [Erstes Plug-in in Rust, Schritt für Schritt](#erstes-plug-in-in-rust-schritt-für-schritt)
+- [Das SDK (`planora-plugin`)](#das-sdk-planora-plugin)
+- [Testen ohne PlanoraCAD (der Test-Host)](#testen-ohne-planoracad-der-test-host)
+- [Im Programm ausprobieren (der Entwicklermodus)](#im-programm-ausprobieren-der-entwicklermodus)
+- [Protokoll und Absturzdiagnose](#protokoll-und-absturzdiagnose)
+- [Lizenzen eines Plug-ins](#lizenzen-eines-plug-ins)
 - [Befehle und Tastenkürzel](#befehle-und-tastenkürzel)
 - [Daten im Dokument (Abschnitte und Transaktionen)](#daten-im-dokument-abschnitte-und-transaktionen)
 - [Lange Schritte](#lange-schritte)
@@ -155,50 +160,42 @@ Anfragen des Plug-ins (Rechte, Netz, Datei-Dialog) blockieren das Programm nicht
 
 ## Erstes Plug-in in Rust, Schritt für Schritt
 
-Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befehlen:
+Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum Anlegen, Bauen, Testen und Packen noch zum Ausprobieren; das geht unter Windows und Ubuntu gleich und auch auf einem Build-Server ohne PlanoraCAD. Zwei Werkzeuge helfen dabei: das **SDK** (die Crate `planora-plugin`, die in dein Plug-in gelinkt wird, siehe [Das SDK](#das-sdk-planora-plugin)) und der Cargo-Befehl **`cargo planora`** (`new`, `build`, `check`, `pack`).
 
-- **Hallo sagen:** ein Dialog mit Name und „Laut“, der Gruß kommt als Meldung.
-- **Hallo zählen:** ein Zähler im Dokument (ein Rückgängig-Schritt „Hallo zählen“); der Baumknoten „Hallo ({n})“ zeigt ihn, sein Rechtsklick bietet den Befehl noch einmal an.
-- **Text importieren:** der Datei-Dialog des Programms; die Meldung nennt die Zahl der Zeilen.
-- **Profil lesen:** ein Dialog mit „Im Modell wählen“ (Recht `model-read`); die Meldung nennt die Zahl der Segmente.
+> **Stand der Veröffentlichung:** `planora-plugin` und `cargo-planora` sind für crates.io vorbereitet, aber noch nicht dort veröffentlicht; das geschieht mit dem ersten Release 1.0. Bis dahin nimmst du beide aus dem Repo (`https://github.com/KaelanTesseract/PlanoraCAD`, Ordner `sdk/`), wie unten in den Schritten 2 und 3 gezeigt. Nach der Veröffentlichung entfällt jeweils die Angabe zum Repo.
 
-1. **Rust und das Ziel installieren.** Du brauchst Rust 1.85 oder neuer (das Beispiel nutzt Edition 2024; `rustc --version` zeigt die Version, `rustup update` bringt sie auf Stand).
+1. **Rust und das Ziel installieren.** Du brauchst Rust 1.95 oder neuer (`rustc --version` zeigt die Version, `rustup update` bringt sie auf Stand) und das Ziel für WebAssembly-Komponenten:
    ```
    rustup target add wasm32-wasip2
    ```
-2. **Projekt anlegen**, und zwar außerhalb des PlanoraCAD-Repos: Liegt der Ordner darin, hält Cargo ihn für einen Teil des Repo-Workspace und baut ihn nicht für sich (die Beispiele unter `plugins/` haben dafür ihren eigenen Workspace).
+   Fehlt das Ziel, sagt `cargo planora build` es und nennt diesen Befehl.
+2. **`cargo planora` installieren.**
    ```
-   cargo new --lib mein-plugin
+   cargo install --git https://github.com/KaelanTesseract/PlanoraCAD cargo-planora
    ```
-3. **`Cargo.toml` anpassen.** Der Crate wird als `cdylib` gebaut und braucht `wit-bindgen`:
-   ```toml
-   [package]
-   name = "mein-plugin"
-   version = "0.1.0"
-   edition = "2024"
-   license = "GPL-3.0-only"
-   publish = false
+   Nach der Veröffentlichung auf crates.io genügt `cargo install cargo-planora`. Der Befehl `cargo planora --help` zeigt alle Befehle; die Sprache folgt dem System, `PLANORA_LANG=de` oder `en` überschreibt sie.
+3. **Plug-in anlegen**, außerhalb des PlanoraCAD-Repos (liegt der Ordner darin, hält Cargo ihn für einen Teil des Repo-Workspace):
+   ```
+   cargo planora new mein-plugin --sdk-git https://github.com/KaelanTesseract/PlanoraCAD --tag <tag>
+   ```
+   Der Name besteht aus Kleinbuchstaben, Ziffern und „-“ und beginnt mit einem Buchstaben; die Kennung des Plug-ins wird `local.mein-plugin`. `--sdk-git` (mit `--tag` für eine feste Fassung) sagt der `Cargo.toml`, wo das SDK liegt, solange es nicht auf crates.io steht; `--sdk-path <ordner>` nimmt ein SDK aus einem Ordner auf deinem Rechner. Ohne beides steht die Version von crates.io in der `Cargo.toml`, die es erst nach der Veröffentlichung gibt. Das Werkzeug legt an:
+   - `Cargo.toml` (Crate-Art `cdylib` für das Plug-in und `rlib` für die Tests, `planora-plugin` als Abhängigkeit und mit dem Feature `test-host` als Entwicklungs-Abhängigkeit),
+   - `plugin.toml` (das Manifest, Felder siehe [oben](#die-datei-plugintoml); `api` setzt es passend zum SDK),
+   - `src/lib.rs` (ein Befehl „Grüßen“ mit einem Dialog),
+   - `tests/befehl.rs` (ein Test mit dem Test-Host, siehe [Testen ohne PlanoraCAD](#testen-ohne-planoracad-der-test-host)),
+   - `languages/de.ftl` und `languages/en.ftl` (die Texte), `icons/plugin.png` und eine `.gitignore`.
 
-   [lib]
-   crate-type = ["cdylib"]
-
-   [dependencies]
-   wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
-   ```
-4. **WIT-Datei bereitstellen.** Kopiere `sdk/planora-plugin/wit/plugin.wit` (beginnt mit `package planora:plugin@1.0.0;`) nach `wit/plugin.wit` in dein Projekt. Wer die Zeichenfläche nutzt, bindet zusätzlich den Crate `planora-plugin-api` ein (Pfad oder Git; er hat keine Abhängigkeiten) und schreibt die Zeichenbefehle mit `planora_plugin_api::draw::Writer`.
-5. **`src/lib.rs` schreiben.** `wit_bindgen::generate!` erzeugt die Bindungen aus der WIT-Datei, dann setzt ein Typ `Guest` um. `generate_all` lässt wit-bindgen auch Bindungen für Schnittstellen aus anderen WIT-Paketen erzeugen, die eine Welt einbindet (ohne die Angabe müsste jede davon unter `with` stehen, sonst bricht der Bau ab). `plugin.wit` braucht heute keine fremden Pakete; die Angabe schadet nicht. Die Typen der Schnittstelle liegen unter `planora::plugin::…`. Das kleinste Plug-in:
+   Liegt dein Plug-in in einem Cargo-Arbeitsbereich mit mehreren Plug-ins, trägst du den neuen Ordner dort unter `members` ein; `target/` liegt dann über dem Plug-in, und `cargo planora` findet es über `cargo metadata`.
+4. **`src/lib.rs` ansehen.** Das kleinste Plug-in braucht einen Typ, der `Plugin` umsetzt und von `export!` angemeldet wird; nur `init` ist Pflicht, alles andere hat eine Vorgabe:
    ```rust
-   // Der erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
-   #![allow(clippy::too_many_arguments)]
+   use planora_plugin::types::{Command, HostInfo, Registration};
+   use planora_plugin::{Plugin, Result, export};
 
-   wit_bindgen::generate!({ path: "wit", world: "plugin", generate_all });
+   #[derive(Default)]
+   struct MeinPlugin;
 
-   use planora::plugin::types::Command;
-
-   struct Mein;
-
-   impl Guest for Mein {
-       fn init(_info: HostInfo) -> Result<Registration, String> {
+   impl Plugin for MeinPlugin {
+       fn init(&mut self, _info: HostInfo) -> Result<Registration> {
            Ok(Registration {
                commands: vec![Command {
                    id: "hallo".into(),               // Kennung, kommt in run_command_in zurück
@@ -212,42 +209,127 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
                settings: None,
            })
        }
-       fn run_command_in(_id: String, _ctx: CommandContext) -> Result<(), String> { Ok(()) }
-       fn handle_dialog(_id: String, _event: DialogEvent) -> Result<(), String> { Ok(()) }
-       fn on_result(_id: u64, _result: RequestResult) {}
-       fn on_shutdown() {}
-       // Leer, wenn das Plug-in Dokument, Baum, Modell, Fläche, Zwischenablage und Jobs nicht nutzt.
-       fn on_document(_e: DocumentEvent) {}
-       fn section_upgrade(_old: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> { Ok(bytes) }
-       fn tree() -> Vec<TreeNode> { Vec::new() }
-       fn on_tree(_node: String, _e: TreeEvent) {}
-       fn on_model(_changed: Vec<u64>) {}
-       fn on_canvas(_ws: String, _e: CanvasEvent) -> Result<(), String> { Ok(()) }
-       fn workspace_tree(_ws: String) -> Vec<TreeNode> { Vec::new() }
-       fn on_workspace_tree(_ws: String, _node: String, _e: TreeEvent) {}
-       fn context_menu(_ws: String, _at: (f64, f64), _ids: Vec<u64>) -> Vec<MenuItem> { Vec::new() }
-       fn tooltip(_ws: String, _id: u64) -> Option<String> { None }
-       fn on_settings(_changed: Vec<String>) {}
-       fn on_environment(_e: Environment) {}
-       fn on_paste(_t: ClipTarget, _text: String) -> Result<(), String> { Ok(()) }
-       fn on_copy(_t: ClipTarget) -> Result<(), String> { Ok(()) }
-       fn on_cut(_t: ClipTarget) -> Result<(), String> { Ok(()) }
-       fn run_job(_kind: String, _input: Vec<u8>) -> Result<Vec<u8>, String> { Err("kein Job".into()) }
-       fn on_job(_id: JobId, _outcome: JobOutcome) {}
    }
 
-   export!(Mein);
+   export!(MeinPlugin);
    ```
-   Den vollständigen Ablauf mit Dialogen, Dokument, Baum, Datei-Dialog und Modell zeigt `plugins/beispiel-hallo/src/lib.rs`. Arbeitsbereiche mit Zeichenfläche, Kontextmenü, Einstellungen, Zwischenablage, Jobs, Dateien in Stücken und den eigenen Datenordner zeigt `plugins/beispiel-flaeche/src/lib.rs`; jeden Grenzfall der Laufzeit `plugins/test-faelle/src/lib.rs`.
-6. **Texte anlegen.** In `languages/de.ftl` und `languages/en.ftl` stehen die Schlüssel, die du in `label-key`, `title-key`, `document.begin`, `job.start` und `i18n::text` benutzt (siehe `plugins/beispiel-hallo/languages/`). Fehlt der Schlüssel eines Rückgängig-Schritts (`document.begin`), heißt der Schritt „{Name}: {Schlüssel}“.
-7. **`plugin.toml` schreiben** (Felder siehe oben).
-8. **Bauen.**
+   Die Vorlage von `cargo planora new` nennt den Typ `MyPlugin` und fügt `run_command_in` und `handle_dialog` hinzu (Dialog öffnen, Antwort als Meldung zeigen). Den vollständigen Ablauf mit Dialogen, Dokument, Baum, Datei-Dialog und Modell zeigt `plugins/beispiel-hallo/src/lib.rs` im PlanoraCAD-Repo, ein Plug-in mit Körpern, Kontextmenü, Einstellungen, Statuszeile und Hintergrund-Aufgabe `plugins/beispiel-zahnrad/src/lib.rs` (siehe [Beispiel `beispiel-zahnrad`](#beispiel-beispiel-zahnrad)); Arbeitsbereiche mit Zeichenfläche, Zwischenablage, Dateien in Stücken und den eigenen Datenordner zeigt `plugins/beispiel-flaeche/src/lib.rs`.
+5. **Texte anlegen.** In `languages/de.ftl` und `languages/en.ftl` stehen die Schlüssel, die du in `label_key`, `title_key`, `document::begin`, `job::start` und `tr!` benutzt. Beide Dateien müssen dieselben Schlüssel haben; `cargo planora check` prüft das. Fehlt der Schlüssel eines Rückgängig-Schritts (`document::begin`), heißt der Schritt in PlanoraCAD „{Name}: {Schlüssel}“ (der Test-Host zeigt dann den Schlüssel selbst).
+6. **`plugin.toml` anpassen.** Setze `id` (Kleinbuchstaben, Ziffern, Punkte und Bindestriche, mindestens ein Punkt, zum Beispiel `meinname.mein-plugin`), `author`, `description`, `license` und die `rights`, die das Plug-in braucht. Die `id` bleibt ab der ersten Veröffentlichung gleich: Mit ihr erkennt PlanoraCAD die Daten des Plug-ins in Dokumenten wieder.
+7. **Bauen.**
    ```
-   cargo build --release --target wasm32-wasip2
+   cargo planora build
    ```
-   Heraus kommt `target/wasm32-wasip2/release/mein_plugin.wasm`.
-9. **Paket packen.** Im Repo erledigt das `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu): Es baut die Beispiele in `plugins/` und packt sie mit `cargo planora pack` (`sdk/cargo-planora`) nach `crates/planora-plugin-host/tests/data/`; dazu schreibt es je Plug-in den Quell-Hash, der die SDK-Quellen mitzählt. Für ein eigenes Plug-in packst du `plugin.toml`, die gebaute `.wasm` (als `plugin.wasm`), den Ordner `languages/` und gegebenenfalls `icons/` in ein ZIP und nennst es `mein-plugin.pcplugin`.
-10. **Ausprobieren.** In PlanoraCAD „Datei → Zusatzmodule → Verwalten …“ öffnen, dann „Aus Datei…“ und die `.pcplugin` wählen. Rechte und Lizenz werden angezeigt, nach dem Bestätigen erscheinen die Befehle unter „Datei → Zusatzmodule“.
+   Das baut für `wasm32-wasip2` und legt den **Entwicklerordner** `<target>/planora/<id>/` an: `plugin.toml`, `plugin.wasm`, `languages/*.ftl`, `icons/*.png` und `licenses.toml` (siehe [Lizenzen](#lizenzen-eines-plug-ins)). Der Ordner wird vorher geleert. Genau so sieht ein installiertes Plug-in in PlanoraCAD aus. `--release` baut optimiert (zum Packen nicht nötig, `pack` tut das selbst); `--manifest-path <Cargo.toml>` baut eine andere Crate.
+8. **Prüfen.**
+   ```
+   cargo planora check
+   ```
+   Das baut (Debug) und prüft den Entwicklerordner so, wie PlanoraCAD beim Laden prüft: `plugin.toml` und Pflichtfelder, `api`, Sprachdateien (beide lesbar, de und en mit denselben Schlüsseln), Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), Paketgrenzen, die Lizenz (nur ein Hinweis, wenn sie nicht als GPL-verträglich bekannt ist) und die Komponente gegen den Vertrag (Vertragsversion, Importe, Signaturen, Exporte). Fehler geben den Rückgabewert 1, Hinweise allein 0; so taugt der Befehl für einen Build-Server. Eine Komponente, die gegen einen neueren Vertrag gebaut ist, als ihr `api` im Manifest sagt, lehnt `check` mit `contract-newer-than-api` ab, PlanoraCAD mit `plugin-contract-newer` (siehe [Versionen und Nebenversionen](#versionen-und-nebenversionen)).
+9. **Testen.**
+   ```
+   cargo test
+   ```
+   Die Tests laufen auf deinem Rechner in einem nachgebauten Host, ohne PlanoraCAD (siehe [Testen ohne PlanoraCAD](#testen-ohne-planoracad-der-test-host)).
+10. **In PlanoraCAD ausprobieren.** Ohne zu installieren: Entwicklermodus einschalten und „Aus Ordner laden …“ wählen (siehe [Im Programm ausprobieren](#im-programm-ausprobieren-der-entwicklermodus)). Was das Plug-in schreibt und wenn es abstürzt, steht im [Protokoll](#protokoll-und-absturzdiagnose).
+11. **Paket packen.**
+    ```
+    cargo planora pack
+    ```
+    Das baut im Release, prüft wie `check` und packt `<id>-<version>.pcplugin` nach `<target>/planora/` (mit `--out <ordner>` in einen anderen Ordner); bei einem Fehler wird keine Datei geschrieben. Ins Paket kommen `plugin.toml`, `plugin.wasm` (die gebaute `.wasm`), `languages/*.ftl`, `icons/*.png` und `licenses.toml`. Die `.pcplugin` ist eine ZIP-Datei; Grenzen siehe [Aufbau eines Pakets](#aufbau-eines-pakets-pcplugin). Zum Veröffentlichen hängst du sie an ein Release deines Repos, siehe [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates). Im PlanoraCAD-Repo packt `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu) die Beispiele mit `cargo planora pack` nach `crates/planora-plugin-host/tests/data/` und schreibt je Plug-in den Quell-Hash (`*.quelle-sha256`), der die SDK-Quellen mitzählt.
+
+Eine kleinere `.wasm` (und damit ein kleineres Paket) bekommst du, wenn du im `Cargo.toml` an der Wurzel deines Arbeitsbereichs `[profile.release]` mit `opt-level = "s"`, `lto = true` und `strip = true` setzt. Das nimmt aber die Namen und Zeilen aus der `.wasm`, die der [Stacktrace](#protokoll-und-absturzdiagnose) braucht; für den Entwicklermodus nimmst du darum den Bau von `cargo planora build` (Debug).
+
+## Das SDK (`planora-plugin`)
+
+Das SDK ist eine Rust-Crate für `wasm32-wasip2`. Sie bringt die WIT-Datei mit (`planora_plugin::WIT`, die Fassung des Vertrags in `CONTRACT_VERSION`, die Fassung der Schnittstelle in `API_VERSION`), erzeugt die Bindungen und legt eine dünne Hülle darüber. Du schreibst kein `wit_bindgen::generate!` und musst die WIT-Datei nicht kopieren.
+
+- **`Plugin` und `export!`.** Dein Typ setzt `planora_plugin::Plugin` um (er muss `Default + Send + 'static` sein) und wird mit `planora_plugin::export!(MeinPlugin);` angemeldet. Das Merkmal hat je Export der WIT-Datei eine Methode mit `&mut self` und einer Vorgabe (nichts tun, leere Liste, `None`); nur `init` ist Pflicht. `run_job` und `section_upgrade` melden ohne eigene Umsetzung `unsupported`. PlanoraCAD legt den Typ einmal an (`Default`) und ruft dann `init`. Ein Job (`run_job`) läuft dagegen in einer eigenen, frischen Instanz ohne `init`. Zustand, der zwischen Aufrufen bleiben soll, gehört in Felder deines Typs, nicht in `static`-Werte: Ein `TestHost` legt je Test eine eigene Instanz an, so laufen Tests parallel (die `static`-Werte eines Prozesses teilen sich dagegen alle Tests; siehe [Test-Host: nicht nachgebildet](#test-host-nicht-nachgebildet)). Als Muster dient `plugins/beispiel-zahnrad` im PlanoraCAD-Repo.
+- **`Result`.** `planora_plugin::Result<T>` ist `Result<T, String>`: Fehler sind Texte, entweder eine feste [Kennung](#fehlerkennungen) oder ein Satz für den Nutzer in seiner Sprache.
+- **`tr!`.** `tr!("schluessel", name = wert, …)` ruft `i18n::text` mit den Werten als Text; der Schlüssel steht in `languages/de.ftl` und `en.ftl` deines Plug-ins.
+- **Importe als Module.** Die Importe des Vertrags stehen unter den Namen der WIT-Schnittstellen bereit: `log`, `ui`, `document`, `data`, `files`, `folder`, `net`, `rights`, `settings`, `clipboard`, `canvas`, `model`, `bodies`, `job`, `job_ctx`, `i18n`. Sie geben `Result` zurück, wo der Vertrag einen Fehler kennt. Die Typen des Vertrags liegen unter `planora_plugin::types`.
+- **`raw`.** Die unveränderten Bindungen von `wit-bindgen` liegen unter `planora_plugin::raw`. Jeder Aufruf des Vertrags bleibt so erreichbar, auch wenn die Hülle ihn noch nicht verpackt; neue Funktionen einer Nebenversion warten nie auf eine SDK-Version.
+- **`draw`.** `planora_plugin::draw` (die Crate `planora-plugin-draw`) schreibt und liest das Byteformat der [Zeichenfläche](#zeichenfläche-und-zeichenbefehle-bytes).
+- **Panik.** Eine Panik im Plug-in schreibt ihre Meldung als `panic: <Meldung> at <Datei>:<Zeile>` ins [Protokoll](#protokoll-und-absturzdiagnose) (Stufe Fehler), bevor die Instanz endet.
+- **Feature `test-host`.** Schaltet den Test-Host ein (nur für `[dev-dependencies]`). Ohne das Feature endet auf deinem Rechner (nicht `wasm32`) jeder Aufruf eines Imports mit einer Panik und einem Hinweis.
+- **Grenzen und Kennungen.** `planora_plugin::limits` hält alle festen Fehlerkennungen (`CODES`) und Grenzen (`LIMITS`); der Test-Host benutzt sie, und ein Test im PlanoraCAD-Repo hält sie mit dem Programm gleich.
+
+**Lizenzen.** `planora-plugin` und `planora-plugin-draw` stehen unter `MIT OR Apache-2.0` und hängen von keiner GPL-Crate ab, auch nicht mit dem Feature `test-host`; dein Plug-in kann darum jede [GPL-verträgliche Lizenz](#die-datei-plugintoml) wählen. `cargo planora` und die Crate `planora-plugin-package` (Manifest, Paketformat, Lizenzprüfung) stehen unter `GPL-3.0-only`. Ein Werkzeug unter der GPL zu benutzen macht dein Plug-in nicht zu GPL-Code, solange du die Crate `planora-plugin-package` nicht in dein Plug-in linkst (das SDK tut das nicht).
+
+## Testen ohne PlanoraCAD (der Test-Host)
+
+Mit dem Feature `test-host` bekommt dein Plug-in einen nachgebauten Host im Speicher. Beim Bauen für den eigenen Rechner (nicht `wasm32-wasip2`) gehen die Aufrufe der SDK-Module an diesen Host; so läuft `cargo test` ohne PlanoraCAD, schnell und auf jedem Build-Server. In der `Cargo.toml` (die Vorlage macht das schon):
+
+```toml
+[lib]
+crate-type = ["cdylib", "rlib"]   # rlib, damit die Tests das Plug-in linken können
+
+[dev-dependencies]
+planora-plugin = { version = "1.0", features = ["test-host"] }
+```
+
+Ein Test steuert wie der Nutzer und prüft danach, was das Plug-in getan hat (aus `tests/befehl.rs` der Vorlage):
+
+```rust
+use planora_plugin::test_host::TestHost;
+use planora_plugin::types::{CommandContext, FieldValue};
+use mein_plugin::MyPlugin;
+
+#[test]
+fn gruss_meldet_den_namen() {
+    let mut host = TestHost::new()
+        .with_plugin_id("local.mein-plugin")
+        .with_language("de")
+        .with_texts("de", include_str!("../languages/de.ftl"))
+        .with_texts("en", include_str!("../languages/en.ftl"));
+    host.start(MyPlugin::default()).unwrap();
+    host.run_command("gruss", CommandContext { workspace: None, target: None }).unwrap();
+    host.set_field("gruss", "name", FieldValue::Text("Ada".into())).unwrap();
+    host.press_ok("gruss").unwrap();
+    assert!(host.messages()[0].1.contains("Ada"));
+}
+```
+
+Was der Test-Host kann:
+
+- **Steuern:** Befehl ausführen (`run_command`), Dialogfeld setzen (`set_field`), OK und Abbrechen (`press_ok`, `press_cancel`), Ereignisse eines Dialogs senden (`dialog_event`), im Modell wählen (`pick`, `pick_body`), einen Körper bearbeiten (`edit_body`), Baum-, Modell-, Dokument- und Zeichenflächen-Ereignisse senden (`tree_event`, `model_changed`, `document_event`, `canvas_event`), Kontextmenü und Tooltip abfragen (`context_menu`, `tooltip`), Einstellungen und Umgebung setzen (`set_setting`, `environment`), einfügen, kopieren und ausschneiden (`paste`, `copy`, `cut`), Rechte erteilen oder ablehnen (`grant`, `deny`), Antworten auf Datei- und Netzanfragen geben (`answer_file`, `answer_net`), Rückgängig (`undo`), das Plug-in beenden (`shutdown`).
+- **Das Modell anlegen:** Skizzen, Profile und Körper (`add_sketch`, `add_profile`, `add_body`), ihre Hüllen und die Ergebnisse von Abstand und Überschneidung (`set_hull`, `set_distance`, `set_interference`). Geometrie rechnet der Test-Host nicht; was du nicht setzt, ist `unsupported`.
+- **Prüfen:** Dialoge (`dialogs`), Meldungen und Statuszeile (`messages`, `status`), Protokoll (`log`), Abschnitt und Verlauf (`section`, `undo_labels`; die Texte sind die Übersetzung des Schlüssels aus `document::begin`, fehlt sie, der Schlüssel selbst), Körper (`bodies`), Zeichenfläche (`canvas_layer`), Fortschritt und Ausgänge der Jobs (`job_progress`), Hervorhebung (`highlighted`), Daten- und Dateiordner (`data_dir`, `folder_dir`, `cache_dir`) und den Zustand deines Typs (`plugin::<MeinPlugin>()`).
+- **Jobs** laufen sofort, nacheinander und im selben Faden nach dem Aufruf, der sie gestartet hat; `cancel_job_after` bricht einen ab.
+
+Der Test-Host hält dieselben Grenzen ein und meldet dieselben festen Fehlerkennungen wie PlanoraCAD (`planora_plugin::limits`); die Texte hinter der Kennung sind eigene und folgen der Systemsprache. Was er nicht oder anders nachbildet, steht in [Test-Host: nicht nachgebildet](#test-host-nicht-nachgebildet) und in `planora_plugin::test_host::NOT_EMULATED`. Ein bestandener Test heißt darum nicht, dass PlanoraCAD jede Grenze gleich auslegt: Probiere das Plug-in vor einer Veröffentlichung auch im Programm aus, und lass `cargo planora check` den Vertrag prüfen.
+
+## Im Programm ausprobieren (der Entwicklermodus)
+
+Wie „Skripte und Zusatzmodule“ in Fusion lädt der Entwicklermodus ein Plug-in aus seinem Ordner, ohne es zu installieren:
+
+1. In den **Einstellungen** im Abschnitt Plug-ins den **Entwicklermodus** einschalten (aus ist die Vorgabe). Dann zeigt das Fenster **Datei → Zusatzmodule → Verwalten …** den Knopf **Aus Ordner laden …**.
+2. Wähle den Entwicklerordner (`<target>/planora/<id>/` von `cargo planora build`) oder den Ordner deiner Crate. Bei dem Ordner der Crate liest PlanoraCAD die Kennung aus ihrer `plugin.toml` und sucht von dort aufwärts das erste `target/planora/<id>/`; so geht es auch, wenn deine Crate in einem Arbeitsbereich liegt, dessen `target` weiter oben steht. Fehlt der Bau, sagt die Meldung, dass du erst `cargo planora build` laufen lassen sollst.
+3. Das Plug-in steht mit dem Kennzeichen **Entwicklung** in der Liste. PlanoraCAD merkt sich nur den Pfad (nichts wird kopiert), auch über Neustarts. **Entfernen** nimmt es nur aus dem Entwicklermodus; im Ordner wird nichts gelöscht.
+4. **Neu laden** liest das Manifest neu und startet das Plug-in neu: Die Instanz endet, die Befehle werden neu angemeldet, offene Dialoge des Plug-ins schließen sich, und ein offener langer Schritt wird wie beim Entfernen des Plug-ins verworfen (es bleibt kein Verlaufsschritt zurück). Für die Taste gibt es die Aktion „Entwicklungs-Plug-ins neu laden“ (in den Einstellungen belegbar).
+5. **Bei Änderung neu laden** (ein Schalter für alle Entwicklungs-Plug-ins) lädt selbst neu, wenn du neu baust: PlanoraCAD sieht höchstens einmal je Sekunde nach Größe und Zeit der `plugin.wasm`. Eine geänderte Datei lädt erst, wenn beide 500 Millisekunden unverändert bleiben; eine `.wasm`, die `cargo build` noch schreibt, lädt so genau einmal. Schlägt das Neuladen fehl (etwa bei einer kaputten `.wasm`), zeigt der Eintrag „nicht geladen: <Grund>“ und versucht es nicht noch einmal, bis sich die Datei wieder ändert.
+6. **Gleiche Kennung wie ein installiertes Plug-in** ist erlaubt: Das Entwicklungs-Plug-in hat Vorrang, solange es geladen ist. Es hat eigene Daten, Einstellungen und Rechte-Entscheidungen (die Wurzel heißt `dev/<id>`), damit ein kaputter Bau keine echten Daten trifft. Körper im Dokument gehören der Kennung; das Entwicklungs-Plug-in kann also Körper des installierten bearbeiten (so testest du das Bearbeiten an echten Dateien). Das Fenster sagt das beim Laden.
+7. **Verschwindet der Ordner** (`cargo clean`, verschoben), zeigt der Eintrag den Grund, der Pfad bleibt gemerkt, und das installierte Plug-in mit gleicher Kennung läuft wieder. Nach dem nächsten Bau lädt **Neu laden** den Ordner wieder.
+
+## Protokoll und Absturzdiagnose
+
+Jedes Plug-in hat ein **Protokoll**: im Fenster Zusatzmodule beim gewählten Plug-in der Knopf **Protokoll …** (auch ohne Entwicklermodus). Das Fenster (ein Fenster je Plug-in, abdockbar) zeigt mit Zeit und Stufe (INFO, WARNUNG, FEHLER), was das Plug-in über `log::write` schreibt, seine Fehlermeldungen, die Entscheidungen zu seinen Rechten, Zeitüberschreitungen und Abstürze. Du kannst nach einer Mindeststufe filtern, suchen, **Leeren** und **Kopieren**. Das Protokoll liegt nur im Speicher, je Plug-in höchstens 2000 Einträge (der älteste fällt weg), und ist beim Programmende weg; die Einträge des Plug-ins, Abstürze und Stacktraces gehen zusätzlich in die Protokolldatei des Programms. Ein Entwicklungs-Plug-in hat sein eigenes Protokoll (`dev/<id>`), getrennt von einem installierten gleicher Kennung.
+
+**Stacktrace.** Stürzt ein Plug-in ab (WebAssembly-Trap), steht im Protokoll neben der kurzen Meldung ein Stacktrace mit Funktionsnamen, Datei und Zeile, eine Zeile je Rahmen:
+
+```
+  3: mein_plugin::kontur (src/lib.rs:231)
+```
+
+Das gilt nur für **Entwicklungs-Plug-ins**; ein installiertes Plug-in zeigt nur die kurze Meldung. Er braucht Debug-Angaben in der `.wasm`: Der Bau von `cargo planora build` (Debug) hat sie. Baust du mit `--release`, setze in deiner Cargo-Datei `[profile.release]` auf `debug = true` und entferne `strip`. Ohne Debug-Angaben stehen nur Funktionsnamen (oder `<unbekannt>`) da. Zur Technik: wasmtime sammelt die Angaben für die ganze Laufzeit und damit bei jedem Absturz jedes Plug-ins; gezeigt werden sie nur bei Entwicklungs-Plug-ins.
+
+Eine **Rust-Panik** zeigt ihre Meldung auch bei installierten Plug-ins: Das SDK schreibt `panic: <Meldung> at <Datei>:<Zeile>` ins Protokoll, bevor die Instanz endet.
+
+## Lizenzen eines Plug-ins
+
+`cargo planora build` und `cargo planora pack` sammeln die Lizenzen **aller** Rust-Bibliotheken, von denen dein Plug-in abhängt (aus `cargo metadata`), samt den Lizenztexten, soweit die Crates sie mitbringen, in der Datei `licenses.toml` im Entwicklerordner und im Paket. Die Datei ist ein TOML-Text in UTF-8 und höchstens 4 MiB groß. Das Fenster Zusatzmodule zeigt beim gewählten Plug-in einen Abschnitt **Lizenzen**: zuerst die eigene Lizenz aus dem Manifest, dann je Bibliothek eine Zeile „Name Version – SPDX-Ausdruck“, aufklappbar mit dem Lizenztext. Eine Bibliothek ohne SPDX-Angabe zeigt „ohne Angabe“, eine ohne Text „Lizenztext fehlt“. Ein Ausdruck, der nicht als GPL-verträglich bekannt ist, bekommt nur einen Hinweis an der Zeile; verboten wird nichts.
+
+Ein Paket ohne `licenses.toml` (ein älterer Bau) zeigt „keine Angaben“. Eine kaputte Liste (kein TOML, über 4 MiB, kein UTF-8) blockiert weder die Installation noch das Laden: Der Abschnitt zeigt ebenfalls „keine Angaben“ und darunter klein den Grund (Kennung `licenses-bad` bzw. `licenses-too-large`). Du musst die Datei nicht selbst schreiben.
 
 ## Befehle und Tastenkürzel
 
@@ -261,8 +343,8 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
 Jedes Plug-in hat im Dokument höchstens einen eigenen **Abschnitt**: ein Schema (`u32`) und beliebige Bytes. Der Abschnitt gehört zum Dokument wie Skizzen und Körper: Er kommt mit Speichern, Versionen, Autosicherung und Rückgängig mit. Was in den Bytes steht, bestimmt das Plug-in allein.
 
 ```rust
-use planora::plugin::document;
-use planora::plugin::types::Section;
+use planora_plugin::document;
+use planora_plugin::types::Section;
 
 fn zaehlen() -> Result<(), String> {
     let n = document::get()                       // eigener Abschnitt des aktiven Dokuments
@@ -665,7 +747,7 @@ Jeder Arbeitsbereich hat eine **Zeichenfläche** in Weltkoordinaten: mm, y nach 
 - Die Ebenen sind nur Zwischenspeicher des Programms, je Tab und Arbeitsbereich; sie stehen nie im Dokument. Nach `on-document` (`opened`, `switched`, `changed-by-undo`) und `workspace-activated` zeichnet das Plug-in aus seinen Daten neu (`clear-layer`/`upsert`). Canvas-Aufrufe sind auch in Lese-Aufrufen erlaubt und gelten für das Tab des Ereignisses.
 - **Fangpunkte** je Ebene: `set-snap-points(workspace, layer, punkte)` (höchstens 1 000 000 je Arbeitsbereich und Tab über alle Ebenen; eine Ebene neu belegen ersetzt ihre alten Punkte); Gitterweite in mm: `set-grid(workspace, weite)`. `fit-view` passt alles ein, `want-hover(workspace, true)` meldet Zeigerbewegungen auch ohne Werkzeug, `set-cursor-hint(schlüssel)` zeigt einen Hinweis am Zeiger (leerer Schlüssel: keiner).
 
-Elemente, Kennungen und Punkte gehen als Bytes. In Rust schreibt sie `planora_plugin_api::draw` (`Writer`, `write_ids`, `write_points`); das Programm liest sie mit derselben Bibliothek. Alle Zahlen sind little-endian.
+Elemente, Kennungen und Punkte gehen als Bytes. In Rust schreibt sie `planora_plugin::draw` (`Writer`, `write_ids`, `write_points`; die Crate `planora-plugin-draw`, vom SDK wieder ausgegeben); PlanoraCAD liest sie mit derselben Bibliothek. Alle Zahlen sind little-endian.
 
 | Teil | Bytes |
 | --- | --- |
@@ -818,7 +900,7 @@ WASI-Sockets (`wasi:sockets`) und Namensauflösung sind abgeschaltet: Netz gibt 
 
 ## Fehlerkennungen
 
-Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die Kennungen der Körper (`bodies`, `model`) gibt es seit 0.6. Bei Kennungen mit Doppelpunkt steht ein übersetzter Text dahinter („`invalid-recipe: …`“, „`cancelled: …`“, „`service-unavailable: …`“): Vergleiche den Anfang.
+Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die Kennungen der Körper (`bodies`, `model`) gibt es seit 0.6, die Tabelle mit `cancelled` und `service-unavailable` ist mit 1.0 festgelegt und gilt für das ganze 1.x. PlanoraCAD und der Test-Host melden dieselben Kennungen (`planora_plugin::limits::CODES`), der Text hinter dem Doppelpunkt darf sich unterscheiden. Bei Kennungen mit Doppelpunkt steht ein übersetzter Text dahinter („`invalid-recipe: …`“, „`cancelled: …`“, „`service-unavailable: …`“): Vergleiche den Anfang.
 
 | Kennung | Wann |
 | --- | --- |
@@ -867,9 +949,9 @@ Mit dem Feature `test-host` von `planora-plugin` laufen die Tests eines Plug-ins
 
 ## Versionen und Nebenversionen
 
-Die Schnittstelle hat die Form `<Major>.<Minor>`. Ein Programm 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y; die Ziffern stehen ohne führende Null („01.0“ und „1.00“ gelten nicht). Ein Plug-in für einen neueren Minor als den des Programms lädt nicht, ein Bruch kommt nur mit 2.0.
+Die Schnittstelle hat die Form `<Major>.<Minor>`. Ein Programm 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y; die Ziffern stehen ohne führende Null („01.0“ und „1.00“ gelten nicht). Ein Plug-in für einen neueren Minor als den des Programms lädt nicht, ein Plug-in mit `api = "0.x"` ebenfalls nicht, und ein Bruch kommt nur mit 2.0. Die Regel steht an einer Stelle (`planora_plugin_package::api_supported`), die PlanoraCAD und `cargo planora check` gemeinsam benutzen.
 
-Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente) braucht dafür nichts Eigenes: Der wasmtime-Linker bindet einen Import `@1.0.0` auch gegen eine Schnittstelle, die das Programm als `@1.1.0` bereitstellt (Test `import_1_0_0_laeuft_gegen_linker_1_1_0`). Er bindet nur innerhalb desselben Majors. Die Prüfung der Fassung leistet darum allein `api` im Manifest; `cargo planora check` wendet dieselbe Regel auf die Vertragsversion der Komponente an. Neue Funktionen in 1.1 dürfen nur dazukommen, nie eine bestehende ändern. Das `api` im Manifest muss zum Minor des SDK passen, mit dem du baust (`cargo planora new` und `cargo planora build` schreiben es); eine Komponente, die gegen 1.1 gebaut ist, aber `api = "1.0"` trägt, lehnen `cargo planora check` und das Programm mit einer klaren Meldung ab.
+Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente) braucht dafür nichts Eigenes: Der wasmtime-Linker bindet einen Import `@1.0.0` auch gegen eine Schnittstelle, die das Programm als `@1.1.0` bereitstellt (Test `import_1_0_0_laeuft_gegen_linker_1_1_0`). Er bindet nur innerhalb desselben Majors. Die Prüfung der Fassung leistet darum allein `api` im Manifest; `cargo planora check` wendet dieselbe Regel auf die Vertragsversion der Komponente an. Neue Funktionen in 1.1 dürfen nur dazukommen, nie eine bestehende ändern. Das `api` im Manifest muss zum Minor des SDK passen, mit dem du baust (`cargo planora new` und `cargo planora build` schreiben es); eine Komponente, die gegen 1.1 gebaut ist, aber `api = "1.0"` trägt, lehnen `cargo planora check` (mit `contract-newer-than-api`) und PlanoraCAD (mit `plugin-contract-newer`) mit einer klaren Meldung ab.
 
 ## Ältere Plug-ins
 
@@ -879,11 +961,13 @@ Ein Plug-in auf 1.0 umstellen (von 0.6 aus genügen die Schritte 1, 2 und 7):
 
 1. `wit/plugin.wit` durch `sdk/planora-plugin/wit/plugin.wit` ersetzen (`package planora:plugin@1.0.0;`).
 2. In `plugin.toml` `api = "1.0"` setzen und die Version erhöhen.
-3. `run_command` streichen; Befehle kommen über `run_command_in(id, ctx)`.
-4. Fehlende Exporte ergänzen, notfalls leer (siehe das kleinste Plug-in in [Schritt 5](#erstes-plug-in-in-rust-schritt-für-schritt)), auch die neuen `run_job` und `on_job`.
+3. `run_command` streichen; Befehle kommen über `run_command_in(id, ctx)`. Der Export `shutdown` heißt `on-shutdown` (in Rust `on_shutdown`).
+4. Fehlende Exporte ergänzen, notfalls leer (siehe das kleinste Plug-in in [Schritt 4 von „Erstes Plug-in“](#erstes-plug-in-in-rust-schritt-für-schritt)), auch die neuen `run_job` und `on_job`.
 5. `document::begin(key)` wird `document::begin(key, &[])`; `match` über `DocumentEvent` braucht `StepCancelled` und `Recovered`.
 6. Von 0.5 auf 0.6: Der Export `on_edit_body(body, params)` kommt dazu (notfalls `Ok(())`); `Profile` hat das neue Feld `key`, `Picked::Profile` einen dritten Wert (`key`), `Picked::Body(u64)` und `PickKind::Body` sind neu (`match` ergänzen). Wer Körper schreibt, trägt `model-write` in `rights` ein.
 7. Neu bauen, packen und als neue Version veröffentlichen (Tag = Version, siehe unten).
+
+Am kürzesten ist der Umstieg auf das [SDK](#das-sdk-planora-plugin): `planora-plugin` als Abhängigkeit eintragen, `wit/` und `wit_bindgen::generate!` streichen, den `Guest` durch `impl Plugin for …` mit `&mut self` und `export!` ersetzen und mit `cargo planora build` bauen; die Schritte 1, 3 und 4 entfallen dann.
 
 Ab 1.0 friert die Schnittstelle ein: Nebenversionen fügen dann nur noch hinzu, ein Bruch kommt erst mit 2.0.
 
@@ -936,9 +1020,13 @@ Jede Sprache, die WASM-Komponenten für `wasm32-wasip2` erzeugen kann, ist grund
 - **Go:** mit TinyGo (`-target=wasip2`) bauen; die Bindungen erzeugt `wit-bindgen-go`.
 - **Python:** mit `componentize-py` aus der WIT-Datei eine Komponente erzeugen.
 
+Ein eigenes SDK für Python (über `componentize-py`) ist nach 1.0 möglich und braucht keine Änderung am Vertrag.
+
 Wichtig bleibt: Die Komponente muss die Welt `plugin` aus `plugin.wit` umsetzen und darf nur die dort genannten Schnittstellen importieren.
 
 ## Leistung
+
+Die Messungen unten sind der Verlauf je Schnittstellen-Fassung, alle unter Windows; für 1.0 kam keine eigene Messung hinzu. Die Messtests der Fläche laufen im Release-Profil vor jedem Release unter Windows und Ubuntu.
 
 Stand 0.1 (Schnittstelle 0.1): Gemessen am 2026-11-20 unter Windows im Release-Profil mit den beiden Beispiel-Plug-ins (`beispiel-hallo`, `test-faelle`, damals Schnittstelle 0.1). Gemessen wird die Zeit von `PluginHost::start_all` bis beide Plug-ins „Running“ sind, ohne die Oberfläche zu starten (ignorierter Test `messung_start` in `crates/planora-plugin-host/tests/host.rs`; Aufruf: `cargo test --release -p planora-plugin-host --test host messung_start -- --ignored --nocapture`).
 
