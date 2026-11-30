@@ -718,3 +718,34 @@ fn dev_pfade_ueber_neustart() {
     assert!(dev.join("plugin.wasm").is_file(), "nichts gelöscht");
     assert!(ws.plugins.host.entries().is_empty());
 }
+
+/// Handtest-Fix: Schalter, „Bei Änderung neu laden“ und Dev-Ordner stehen nach dem Speichern über
+/// den echten Weg (`plugins::persist` → `try_persist_config`) in der Konfigurationsdatei.
+#[test]
+fn entwicklermodus_wird_gespeichert() {
+    let root = common::temp_root("planora-plugin-dev-speichern");
+    let dev = dev_ordner(&root, "rights = [\"net\"]");
+    let (mut ws, _ctx) = arbeitsbereich(&root, orte(&root, false, ""), Config::default());
+    let path = ws.config_path.clone();
+
+    ws.plugins.set_dev_mode(true, &mut ws.config);
+    assert!(plugins::persist(&mut ws));
+    ws.plugins
+        .load_dev_folder(dev.clone(), &mut ws.config)
+        .unwrap();
+    assert!(plugins::persist(&mut ws));
+    ws.config.plugin_dev.auto_reload = false;
+    assert!(plugins::persist(&mut ws));
+
+    let disk = Config::read_from(&path).unwrap();
+    assert!(disk.plugin_dev.enabled);
+    assert_eq!(disk.plugin_dev.folders, vec![dev.clone()]);
+    assert!(!disk.plugin_dev.auto_reload);
+
+    // Ausschalten wird ebenfalls gespeichert, die Ordner bleiben gemerkt.
+    ws.plugins.set_dev_mode(false, &mut ws.config);
+    assert!(plugins::persist(&mut ws));
+    let disk = Config::read_from(&path).unwrap();
+    assert!(!disk.plugin_dev.enabled);
+    assert_eq!(disk.plugin_dev.folders, vec![dev]);
+}

@@ -2063,6 +2063,8 @@ impl Workspace {
         let plugins = self
             .plugins_pending
             .then(|| (self.config.plugins.clone(), self.config.last_plugin_check));
+        // Entwicklermodus, „Bei Änderung neu laden“ und Dev-Ordner gehören zu den Plug-ins.
+        let plugin_dev = self.plugins_pending.then(|| self.config.plugin_dev.clone());
         let catalog_hint = self.catalog_hint_pending;
         let mut full = None;
         let written = Config::update_at(&self.config_path, |c| {
@@ -2093,6 +2095,9 @@ impl Workspace {
             if let Some((p, checked)) = plugins {
                 c.plugins = p;
                 c.last_plugin_check = checked;
+            }
+            if let Some(d) = plugin_dev {
+                c.plugin_dev = d;
             }
             if catalog_hint {
                 c.catalog_hint_shown = true;
