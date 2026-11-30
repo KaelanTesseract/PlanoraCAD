@@ -1,5 +1,6 @@
 //! Dateien in Stücken (Vertrag 0.5): `read-at` liest einen Ausschnitt, `append` schreibt in eine
-//! Zwischendatei `<ziel>.planora-part` neben dem Ziel, `finish` ersetzt das Ziel atomar
+//! Zwischendatei `<ziel>.planora-part` neben dem Ziel (mit Kennung des Plug-ins
+//! `<ziel>.<id>.planora-part`, siehe [`Anhaenge::mit_kennung`]), `finish` ersetzt das Ziel atomar
 //! (umbenennen), `abort` und das Ende der Instanz löschen die Zwischendatei. Bis `finish` bleibt
 //! das Ziel unverändert. Genutzt von `files`, `folder` und dem eigenen Datenordner.
 
@@ -33,6 +34,8 @@ struct Anhang {
     besitzer: Besitzer,
     /// Das Ziel in der Schreibweise des ersten `append`; daneben liegt die Zwischendatei.
     ziel: PathBuf,
+    /// Die Zwischendatei (aus `ziel` und der Kennung der [`Anhaenge`]).
+    part: PathBuf,
 }
 
 /// Offene Zwischendateien einer Instanz (und ihrer Jobs), Schlüssel = endgültiges Ziel in der
@@ -40,11 +43,23 @@ struct Anhang {
 #[derive(Default)]
 pub struct Anhaenge {
     offen: HashMap<PathBuf, Anhang>,
+    /// Kennung des Plug-ins im Namen der Zwischendatei (`None`: ohne, im eigenen Datenordner).
+    kennung: Option<String>,
 }
 
-/// Der Pfad der Zwischendatei zu `ziel`.
+/// Der Pfad der Zwischendatei zu `ziel` (ohne Kennung).
 pub fn part_path(ziel: &Path) -> PathBuf {
+    part_path_of(ziel, None)
+}
+
+/// Der Pfad der Zwischendatei zu `ziel`: `<ziel>.<kennung>.planora-part`, ohne Kennung
+/// `<ziel>.planora-part`.
+pub fn part_path_of(ziel: &Path, kennung: Option<&str>) -> PathBuf {
     let mut p = ziel.as_os_str().to_owned();
+    if let Some(k) = kennung {
+        p.push(".");
+        p.push(k);
+    }
     p.push(PART_SUFFIX);
     PathBuf::from(p)
 }
@@ -105,6 +120,22 @@ fn failed(e: &std::io::Error) -> String {
 }
 
 impl Anhaenge {
+    /// Anhänge eines Plug-ins an Dateien, die auch andere Plug-ins wählen können (Datei-Dialog,
+    /// freigegebener Ordner): Die Zwischendatei heißt `<ziel>.<kennung>.planora-part`, so teilen
+    /// zwei Plug-ins auf demselben Ziel nie eine Zwischendatei (E5-018). Die Kennung eines
+    /// Plug-ins besteht nur aus `a-z`, `0-9`, `.` und `-`.
+    pub fn mit_kennung(kennung: &str) -> Anhaenge {
+        Anhaenge {
+            offen: HashMap::new(),
+            kennung: Some(kennung.to_string()),
+        }
+    }
+
+    /// Die Zwischendatei zu `ziel` für diese Anhänge.
+    pub fn part_for(&self, ziel: &Path) -> PathBuf {
+        part_path_of(ziel, self.kennung.as_deref())
+    }
+
     /// Hängt `bytes` an die Zwischendatei von `ziel` an; beim ersten Mal wird sie neu angelegt
     /// (ein Rest gleichen Namens, etwa nach einem Absturz, wird vorher entfernt). Liegt dort ein
     /// Verweis (symbolischer Link, Junction), lehnt es ab, ohne ihm zu folgen oder ihn zu
@@ -148,7 +179,7 @@ impl Anhaenge {
             ));
         }
         if !self.offen.contains_key(&key) {
-            let part = part_path(ziel);
+            let part = self.part_for(ziel);
             match std::fs::symlink_metadata(&part) {
                 Ok(m) if m.file_type().is_symlink() => {
                     return Err(planora_i18n::tr!("plugin-folder-link"));
@@ -170,6 +201,7 @@ impl Anhaenge {
                     fest: false,
                     besitzer,
                     ziel: ziel.to_path_buf(),
+                    part,
                 },
             );
         }
@@ -178,7 +210,7 @@ impl Anhaenge {
             // Nach gescheitertem Umbenennen: an die heile Zwischendatei weiter anhängen.
             let file = std::fs::OpenOptions::new()
                 .append(true)
-                .open(part_path(&a.ziel))
+                .open(&a.part)
                 .map_err(|e| failed(&e))?;
             a.file = Some(file);
             a.fest = false;
@@ -197,7 +229,7 @@ impl Anhaenge {
             Err(e) => {
                 // Die Zwischendatei ist jetzt unvollständig: nie zum Ziel machen.
                 a.file = None;
-                let _ = std::fs::remove_file(part_path(&a.ziel));
+                let _ = std::fs::remove_file(&a.part);
                 Err(failed(&e))
             }
         }
@@ -227,8 +259,8 @@ impl Anhaenge {
             fest,
             besitzer,
             ziel,
+            part,
         } = a;
-        let part = part_path(&ziel);
         match file {
             Some(file) => {
                 if let Err(e) = file.sync_all() {
@@ -268,6 +300,7 @@ impl Anhaenge {
                 fest: true,
                 besitzer,
                 ziel,
+                part,
             },
         );
         Err(last.map_or_else(|| NOT_APPENDING.to_string(), |e| failed(&e)))
@@ -282,7 +315,7 @@ impl Anhaenge {
     fn abort_key(&mut self, key: &Path) {
         if let Some(a) = self.offen.remove(key) {
             drop(a.file);
-            let _ = std::fs::remove_file(part_path(&a.ziel));
+            let _ = std::fs::remove_file(&a.part);
         }
     }
 

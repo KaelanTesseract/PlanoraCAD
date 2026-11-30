@@ -254,6 +254,34 @@ pub enum ChooserAction {
     Cancel,
 }
 
+/// Ein Dateityp der Auswahl (ein Filter eines Plug-ins, wie „Dateityp“ im System-Dialog):
+/// Beschriftung und Endungen (klein, ohne Punkt, auch mehrteilig wie `tar.gz`; leer = alle
+/// Dateien).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileType {
+    pub label: String,
+    pub extensions: Vec<String>,
+}
+
+/// Text eines Dateityps in der Liste: Beschriftung und Muster, etwa `Text (*.txt; *.csv)`;
+/// ohne Endungen `(*.*)`, ohne Beschriftung nur das Muster (ganz ohne beides „Alle Dateien“).
+pub fn file_type_text(t: &FileType) -> String {
+    let pattern = if t.extensions.is_empty() {
+        "*.*".to_string()
+    } else {
+        t.extensions
+            .iter()
+            .map(|e| format!("*.{e}"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    match (t.label.trim(), t.extensions.is_empty()) {
+        ("", true) => tr!("chooser-all-files"),
+        ("", false) => pattern,
+        (label, _) => format!("{label} ({pattern})"),
+    }
+}
+
 pub struct FileChooser {
     pub mode: ChooserMode,
     dir: PathBuf,
@@ -261,8 +289,13 @@ pub struct FileChooser {
     pub dir_text: String,
     pub file_name: String,
     /// Endungen klein und ohne Punkt; beim Speichern höchstens eine (die erste wird ergänzt).
-    /// Leer (nur Auswahl für Plug-ins): alle Dateien, beim Speichern keine Endung.
+    /// Leer (nur Auswahl für Plug-ins): alle Dateien, beim Speichern keine Endung. Mit
+    /// Dateitypen die Endungen des gewählten.
     extensions: Vec<String>,
+    /// Die Dateitypen zur Wahl (nur Auswahl für Plug-ins; leer: keine Wahl).
+    file_types: Vec<FileType>,
+    /// Der gewählte Dateityp (Index in `file_types`).
+    file_type: usize,
     entries: Vec<Entry>,
     /// Der Ordner hat mehr als [`MAX_ENTRIES`] Einträge.
     pub truncated: bool,
@@ -357,20 +390,48 @@ impl FileChooser {
         FileChooser::new(ChooserMode::Open, dir, extensions)
     }
 
-    /// Auswahl für ein Plug-in: Öffnen oder Speichern mit den Endungen aus seinen Filtern (klein,
-    /// ohne Punkt; ohne Endungen alle Dateien) und beim Speichern dem vorgeschlagenen Namen.
-    /// Beim Speichern wird die erste Endung ergänzt, wenn der Name keine der Endungen hat.
+    /// Auswahl für ein Plug-in: Öffnen oder Speichern mit seinen Filtern als Dateitypen (der
+    /// erste ist gewählt; ohne Filter alle Dateien) und beim Speichern dem vorgeschlagenen Namen.
+    /// Beim Speichern wird die erste Endung des gewählten Typs ergänzt, wenn der Name keine
+    /// seiner Endungen hat.
     pub fn for_plugin(
         mode: ChooserMode,
         dir: PathBuf,
-        extensions: Vec<String>,
+        file_types: Vec<FileType>,
         suggested: &str,
     ) -> FileChooser {
+        let extensions = file_types
+            .first()
+            .map(|t| t.extensions.clone())
+            .unwrap_or_default();
         let mut c = FileChooser::new(mode, dir, extensions);
+        c.file_types = file_types;
         if mode == ChooserMode::Save {
             c.file_name = suggested.to_string();
         }
         c
+    }
+
+    /// Die Dateitypen zur Wahl (leer: keine Wahl).
+    pub fn file_types(&self) -> &[FileType] {
+        &self.file_types
+    }
+
+    /// Der gewählte Dateityp.
+    pub fn file_type(&self) -> usize {
+        self.file_type
+    }
+
+    /// Wählt den Dateityp `i` (ein ungültiger Index ändert nichts): Die Liste zeigt danach nur
+    /// seine Dateien, beim Speichern wird seine Endung ergänzt.
+    pub fn set_file_type(&mut self, i: usize) {
+        let Some(t) = self.file_types.get(i) else {
+            return;
+        };
+        self.extensions = t.extensions.clone();
+        self.file_type = i;
+        self.confirm = None;
+        self.reload();
     }
 
     /// Auswahl eines Ordners: nur Ordner werden gelistet.
@@ -385,6 +446,8 @@ impl FileChooser {
             dir,
             file_name: String::new(),
             extensions,
+            file_types: Vec::new(),
+            file_type: 0,
             entries: Vec::new(),
             truncated: false,
             error: None,
@@ -819,6 +882,28 @@ impl FileChooser {
         }
         if self.asks_to_replace() {
             ui.colored_label(warning_color(ui.visuals().dark_mode), replace_hint());
+        }
+        if !self.file_types.is_empty() {
+            // „Dateityp“ wie im System-Dialog: je Filter des Plug-ins ein Eintrag.
+            let mut chosen = None;
+            ui.horizontal(|ui| {
+                ui.label(tr!("chooser-file-type"));
+                egui::ComboBox::from_id_salt("planora-chooser-file-type")
+                    .selected_text(file_type_text(&self.file_types[self.file_type]))
+                    .show_ui(ui, |ui| {
+                        for (i, t) in self.file_types.iter().enumerate() {
+                            if ui
+                                .selectable_label(i == self.file_type, file_type_text(t))
+                                .clicked()
+                            {
+                                chosen = Some(i);
+                            }
+                        }
+                    });
+            });
+            if let Some(i) = chosen {
+                self.set_file_type(i);
+            }
         }
         ui.horizontal(|ui| {
             let label = match self.mode {

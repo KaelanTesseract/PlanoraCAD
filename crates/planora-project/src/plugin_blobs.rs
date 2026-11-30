@@ -12,7 +12,7 @@
 //! geschrieben noch aufgeräumt.
 
 use crate::error::{ProjectError, Result};
-use crate::fsutil::{atomic_copy, atomic_write};
+use crate::fsutil::{atomic_copy, atomic_write, tmp_stem};
 use planora_feature::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData, Snapshot,
 };
@@ -174,6 +174,9 @@ fn read_blob(
         }
         Err(e) => return Err(e.to_string()),
     };
+    if meta.is_dir() {
+        return Err(tr!("proj-plugin-blob-is-folder"));
+    }
     if !meta.is_file() {
         return Err(tr!("proj-plugin-blob-missing"));
     }
@@ -241,11 +244,18 @@ pub fn write_for_checked(dir: &Path, s: &Snapshot, checked: &mut BTreeSet<String
             holds(&path, bytes, hash)
         };
         if !fine {
-            if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
-                // ein Verweis an dieser Stelle wird ersetzt, nicht durch ihn hindurch geschrieben
-                fs::remove_file(&path)
-                    .or_else(|_| fs::remove_dir(&path))
-                    .map_err(|e| ProjectError::io(&path, &e))?;
+            if let Ok(m) = fs::symlink_metadata(&path)
+                && !m.is_file()
+            {
+                // Ein Verweis an dieser Stelle wird ersetzt, nicht durch ihn hindurch geschrieben;
+                // ein leerer Ordner ebenso. Ein Ordner mit Inhalt bleibt: eigener Fehler (E2-017).
+                if let Err(e) = fs::remove_file(&path).or_else(|_| fs::remove_dir(&path)) {
+                    return Err(if m.is_dir() {
+                        ProjectError::Invalid(tr!("proj-plugin-blob-folder-in-way", file = name))
+                    } else {
+                        ProjectError::io(&path, &e)
+                    });
+                }
             }
             atomic_write(&path, bytes)?;
         }
@@ -257,7 +267,8 @@ pub fn write_for_checked(dir: &Path, s: &Snapshot, checked: &mut BTreeSet<String
 /// Kopiert für jeden beschädigten Abschnitt von `s` die Datei aus `source/plugin-daten` byte-
 /// genau und ungeprüft nach `dir/plugin-daten` („Speichern unter“: nichts geht verloren). Fehlt
 /// die Quelle, bleibt nur der Verweis. Kopiert werden nur Prüfsummennamen aus echten
-/// Verzeichnissen.
+/// Verzeichnissen und nur Dateien bis [`MAX_SECTION_BYTES`] (dieselbe Grenze wie beim Lesen):
+/// eine größere bleibt zurück, mit einem Hinweis im Programmprotokoll (E2-016).
 pub fn copy_damaged(source: &Path, dir: &Path, s: &Snapshot) -> Result<()> {
     if blob_dir_state(source) != BlobDir::Real {
         return Ok(());
@@ -271,7 +282,14 @@ pub fn copy_damaged(source: &Path, dir: &Path, s: &Snapshot) -> Result<()> {
             continue;
         }
         let from = source.join(BLOB_DIR).join(file);
-        if !fs::symlink_metadata(&from).is_ok_and(|m| m.is_file()) {
+        let Ok(meta) = fs::symlink_metadata(&from) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if meta.len() > MAX_SECTION_BYTES {
+            crate::protokoll::warn(|| tr!("proj-plugin-copy-too-big"));
             continue;
         }
         let target = match &target {
@@ -323,10 +341,7 @@ pub fn collect_garbage(dir: &Path, keep: &BTreeSet<String>) -> io::Result<GcCoun
                 Ok(()) => count.removed += 1,
                 Err(_) => count.failed += 1,
             }
-        } else if name
-            .strip_suffix(".tmp")
-            .is_some_and(|n| is_blob_name(n) && !keep.contains(n))
-        {
+        } else if tmp_stem(&name).is_some_and(|n| is_blob_name(n) && !keep.contains(n)) {
             let _ = fs::remove_file(e.path());
         }
     }
@@ -339,7 +354,7 @@ pub fn has_blobs(dir: &Path) -> bool {
     match fs::read_dir(dir.join(BLOB_DIR)) {
         Ok(rd) => rd.flatten().any(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            is_blob_name(name.strip_suffix(".tmp").unwrap_or(&name))
+            is_blob_name(tmp_stem(&name).unwrap_or(&name))
         }),
         Err(e) => e.kind() != io::ErrorKind::NotFound,
     }
@@ -349,6 +364,11 @@ pub fn has_blobs(dir: &Path) -> bool {
 /// nicht die ganze Version. `None`, wenn der Text sich nicht so lesen lässt (oder neuer ist,
 /// als dieses Programm versteht).
 pub fn references(text: &str) -> Option<BTreeSet<String>> {
+    Some(references_by_section(text)?.into_values().collect())
+}
+
+/// Wie [`references`], je Abschnitt: Kennung des Abschnitts → Dateiname.
+pub fn references_by_section(text: &str) -> Option<std::collections::BTreeMap<String, String>> {
     #[derive(serde::Deserialize)]
     struct Ref {
         datei: String,
@@ -364,5 +384,10 @@ pub fn references(text: &str) -> Option<BTreeSet<String>> {
     if r.format > crate::FORMAT_VERSION {
         return None;
     }
-    Some(r.plugin_abschnitte.into_values().map(|x| x.datei).collect())
+    Some(
+        r.plugin_abschnitte
+            .into_iter()
+            .map(|(id, x)| (id, x.datei))
+            .collect(),
+    )
 }

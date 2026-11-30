@@ -805,6 +805,8 @@ chooser-truncated = Es werden nur die ersten { $n } Einträge gezeigt.
 chooser-file-name = Dateiname
 chooser-replace = Ersetzen
 chooser-open = Öffnen
+chooser-file-type = Dateityp:
+chooser-all-files = Alle Dateien
 
 ## Formelfelder
 field-fx-label = In Wert umwandeln
@@ -3487,9 +3489,12 @@ proj-plugin-blob-wrong-hash = Die Prüfsumme stimmt nicht.
 proj-plugin-blob-too-big = Die Datei ist größer als 64 MiB.
 proj-plugin-blob-total = Die Plug-in-Daten wären zusammen größer als 512 MiB.
 proj-plugin-blob-bad-name = Der Dateiname ist kein gültiger Prüfsummenname.
-proj-plugin-gc-skipped = Plug-in-Daten in „{ $path }“ nicht aufgeräumt: Eine Version oder die Autosicherung lässt sich nicht lesen.
-proj-plugin-gc-failed = Plug-in-Daten in „{ $path }“ nicht ganz aufgeräumt: { $msg }
-proj-plugin-gc-some-failed = Plug-in-Daten in „{ $path }“: { $n } Dateien ließen sich nicht löschen.
+proj-plugin-blob-is-folder = An der Stelle der Datei liegt ein Ordner.
+proj-plugin-blob-folder-in-way = An der Stelle der Plug-in-Datei „{ $file }“ liegt ein Ordner; er wird nicht ersetzt.
+proj-plugin-copy-too-big = Speichern unter: Eine beschädigte Plug-in-Datei ist größer als 64 MiB und wurde nicht mitkopiert.
+proj-plugin-gc-skipped = Plug-in-Daten eines Dokuments nicht aufgeräumt: Eine Version oder die Autosicherung lässt sich nicht lesen.
+proj-plugin-gc-failed = Plug-in-Daten eines Dokuments nicht ganz aufgeräumt ({ $kind }).
+proj-plugin-gc-some-failed = Plug-in-Daten eines Dokuments: { $n } Dateien ließen sich nicht löschen.
 proj-plugin-dir-not-real = „{ $path }“ ist kein echter Ordner (Verweis oder Junction); dort werden keine Plug-in-Daten geschrieben.
 proj-sketch-display-unknown = Die Skizzenanzeige nennt { $feature }, das keine Skizze der Datei ist.
 proj-sketch-display-twice = Die Skizzenanzeige für { $feature } steht mehrfach in der Datei.

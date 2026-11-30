@@ -347,6 +347,9 @@ fn lock() -> MutexGuard<'static, Diag> {
 
 /// Richtet das gemeinsame Protokoll mit Datei in `data_dir/logs` ein (einmal, beim Start).
 pub fn init_global(data_dir: &Path) {
+    // Hinweise aus `planora-project` (Aufräumen der Plug-in-Daten, „Speichern unter“) kommen
+    // hierher statt nach stderr, englisch wie alle Zeilen.
+    planora_project::protokoll::set_sink(|text| warn(&in_english(text)));
     let mut g = lock();
     let logs = data_dir.join(LOG_DIR);
     if g.dir.as_deref() == Some(logs.as_path()) {

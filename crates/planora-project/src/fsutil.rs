@@ -90,39 +90,135 @@ pub fn validate_name(name: &str) -> Result<String> {
     Ok(n.to_string())
 }
 
-/// Schreibt `bytes` atomar: erst in `<Name>.tmp` im selben Ordner, `sync_all`, dann umbenennen.
+/// Schreibt `bytes` atomar: erst in `<Name>.tmp` im selben Ordner, `sync_all`, dann umbenennen
+/// (danach unter Unix den Ordner festschreiben). Die Zwischendatei gehört dem Aufrufer: ein
+/// vorhandener Eintrag dieses Namens (ein Rest, auch ein Verweis) wird erst entfernt, nie geöffnet.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
-    write_via(&PathBuf::from(tmp), path, bytes)
-}
-
-/// Wie [`atomic_write`], aber mit eigener Zwischendatei je Schreibvorgang
-/// (`<Name>.<Prozess>-<Zähler>.tmp`): Schreiben zwei Programme gleichzeitig dieselbe Datei
-/// (Konfiguration), vermischen sich ihre Zwischendateien nicht.
-pub fn atomic_write_unique(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_via(&unique_tmp(path), path, bytes)
-}
-
-/// Kopiert `from` atomar nach `to`: erst nach `<Name>.tmp`, `sync_all`, dann umbenennen. Die
-/// Bytes werden nicht in den Speicher gelesen.
-pub fn atomic_copy(from: &Path, to: &Path) -> Result<()> {
-    let mut tmp = to.as_os_str().to_owned();
-    tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    let copied = (|| -> std::io::Result<()> {
-        fs::copy(from, &tmp)?;
-        fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()
-    })();
-    if let Err(e) = copied {
-        let _ = fs::remove_file(&tmp);
-        return Err(ProjectError::io(from, &e));
+    let create = || -> std::io::Result<fs::File> {
+        match create_new(&tmp) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                fs::remove_file(&tmp)?;
+                create_new(&tmp)
+            }
+            other => other,
+        }
+    };
+    let file = create().map_err(|e| ProjectError::io(&tmp, &e))?;
+    finish_via(file, &tmp, path, |f| f.write_all(bytes))
+}
+
+/// Die eine atomare Schreibfunktion für Dateien, die auch andere schreiben können
+/// (Konfiguration, Kataloge, Plug-in-Dateien im Datei-Dialog und im freigegebenen Ordner):
+/// eigene Zwischendatei je Aufruf `<Name>.<Prozess>-<Zähler>.tmp` neben dem Ziel, neu angelegt
+/// mit `create_new` (folgt nie einem Verweis). Ist der Name schon belegt (ein fremder Eintrag, ein
+/// Rest, ein Verweis), bleibt der Eintrag unberührt und der nächste Name wird versucht. Danach
+/// `sync_all`, umbenennen (kurz mehrfach versucht) und unter Unix den Ordner festschreiben.
+/// Scheitert es, ist die eigene Zwischendatei fort und das Ziel unverändert.
+pub fn atomic_write_unique(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_fresh(path, &mut || unique_tmp(path), &mut |f| f.write_all(bytes))
+}
+
+/// Kopiert `from` atomar nach `to` über eine eigene, neu angelegte Zwischendatei (wie
+/// [`atomic_write_unique`]: ein Verweis an ihrer Stelle wird weder geöffnet noch verfolgt), dann
+/// `sync_all` und umbenennen. Die Bytes werden nicht ganz in den Speicher gelesen.
+pub fn atomic_copy(from: &Path, to: &Path) -> Result<()> {
+    let mut source = fs::File::open(from).map_err(|e| ProjectError::io(from, &e))?;
+    write_fresh(to, &mut || unique_tmp(to), &mut |f| {
+        std::io::copy(&mut source, f).map(|_| ())
+    })
+}
+
+/// So viele Namen versucht [`write_fresh`], bevor es aufgibt.
+const TMP_TRIES: u32 = 16;
+
+/// Legt die Zwischendatei unter dem ersten freien Namen aus `next_tmp` an (ein belegter Name
+/// wird übersprungen, nie geöffnet oder gelöscht), füllt sie mit `fill` und ersetzt damit `path`.
+fn write_fresh(
+    path: &Path,
+    next_tmp: &mut dyn FnMut() -> PathBuf,
+    fill: &mut dyn FnMut(&mut fs::File) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut last = None;
+    for _ in 0..TMP_TRIES {
+        let tmp = next_tmp();
+        match create_new(&tmp) {
+            Ok(file) => return finish_via(file, &tmp, path, fill),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(ProjectError::io(path, &e)),
+        }
     }
-    let renamed = rename_with_retries(&tmp, to);
-    if renamed.is_err() {
-        let _ = fs::remove_file(&tmp);
+    let e = last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+    Err(ProjectError::io(path, &e))
+}
+
+/// Legt `tmp` neu an; ein vorhandener Eintrag (auch ein Verweis) ergibt `AlreadyExists`.
+fn create_new(tmp: &Path) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(tmp)
+}
+
+/// Füllt die eben angelegte Zwischendatei `tmp`, schreibt sie fest, ersetzt `path` und schreibt
+/// den Ordner fest. Bei jedem Fehler ist `tmp` danach fort.
+fn finish_via(
+    mut file: fs::File,
+    tmp: &Path,
+    path: &Path,
+    fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<()> {
+    let written = fill(&mut file).and_then(|()| file.sync_all());
+    // Unter Windows lässt sich eine offene Datei nicht umbenennen.
+    drop(file);
+    if let Err(e) = written {
+        let _ = fs::remove_file(tmp);
+        return Err(ProjectError::io(tmp, &e));
+    }
+    let renamed = rename_with_retries(tmp, path);
+    match renamed {
+        Ok(()) => sync_dir_of(path),
+        // Eine halb fertige Zwischendatei bleibt nicht liegen.
+        Err(_) => {
+            let _ = fs::remove_file(tmp);
+        }
     }
     renamed
+}
+
+/// Schreibt nach dem Umbenennen nach `path` dessen Ordner fest: unter Unix gehört der neue Name
+/// sonst nach einem Stromausfall nicht sicher dazu. Unter Windows nichts zu tun (NTFS führt die
+/// Namensänderung im Journal, ein Ordner lässt sich dort so nicht öffnen). Ein Fehler hier wird
+/// nicht gemeldet: das Ziel ist schon ersetzt. Gezählt wird auf allen Systemen ([`dir_syncs`]).
+fn sync_dir_of(path: &Path) {
+    #[cfg(unix)]
+    {
+        let dir = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        if let Ok(d) = fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    DIR_SYNCS.with(|n| n.set(n.get() + 1));
+}
+
+std::thread_local! {
+    /// Zähler-Haken für Tests ([`dir_syncs`]); je Faden, damit gleichzeitige Tests sich nicht
+    /// stören.
+    static DIR_SYNCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Nur für Tests: wie oft der aufrufende Faden nach einem atomaren Schreiben den Ordner des Ziels
+/// festgeschrieben hat (unter Windows ein leerer Schritt, gezählt wird er trotzdem).
+#[doc(hidden)]
+pub fn dir_syncs() -> u64 {
+    DIR_SYNCS.with(std::cell::Cell::get)
 }
 
 /// Eigener Name der Zwischendatei je Aufruf: `<Name>.<Prozess>-<Zähler>.tmp`.
@@ -133,37 +229,21 @@ fn unique_tmp(path: &Path) -> PathBuf {
     PathBuf::from(tmp)
 }
 
-fn write_via(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = tmp.to_path_buf();
-    let written = (|| -> std::io::Result<()> {
-        // Neu anlegen: ein vorhandener Eintrag dieses Namens (etwa ein Verweis) wird nie
-        // geöffnet, sondern erst entfernt (das trifft nur den Eintrag selbst).
-        let create = || {
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)
-        };
-        let mut f = match create() {
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                fs::remove_file(&tmp)?;
-                create()?
-            }
-            other => other?,
-        };
-        f.write_all(bytes)?;
-        f.sync_all()
-    })();
-    if let Err(e) = written {
-        let _ = fs::remove_file(&tmp);
-        return Err(ProjectError::io(&tmp, &e));
-    }
-    let renamed = rename_with_retries(&tmp, path);
-    if renamed.is_err() {
-        // Eine halb fertige Zwischendatei bleibt nicht liegen.
-        let _ = fs::remove_file(&tmp);
-    }
-    renamed
+/// Ist `name` die Zwischendatei von `stem` aus [`atomic_write`] (`<stem>.tmp`) oder aus
+/// [`atomic_write_unique`]/[`atomic_copy`] (`<stem>.<Prozess>-<Zähler>.tmp`)? Liefert `stem`.
+pub fn tmp_stem(name: &str) -> Option<&str> {
+    let rest = name.strip_suffix(".tmp")?;
+    let Some((stem, tag)) = rest.rsplit_once('.') else {
+        return Some(rest);
+    };
+    let unique = tag
+        .split_once('-')
+        .is_some_and(|(p, n)| digits(p) && digits(n));
+    Some(if unique { stem } else { rest })
+}
+
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Benennt um (ersetzt eine vorhandene Datei) und versucht es kurz mehrfach.
@@ -398,5 +478,63 @@ mod tests {
         assert_eq!(fs::read(d.join("c.json")).unwrap(), b"2");
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "keine Reste");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// E2-033: Ist der Name der Zwischendatei schon belegt (ein fremder Eintrag), bleibt er
+    /// unberührt, und der nächste Name wird versucht: das Schreiben gelingt trotzdem.
+    #[test]
+    fn write_atomic_retries_on_existing_temp() {
+        let d = std::env::temp_dir().join(format!("planora-fsutil-r-{}", new_id()));
+        fs::create_dir_all(&d).unwrap();
+        let ziel = d.join("z.txt");
+        let belegt = [d.join("z.txt.1.tmp"), d.join("z.txt.2.tmp")];
+        for b in &belegt {
+            fs::write(b, b"fremd").unwrap();
+        }
+        let mut namen = belegt.iter().cloned().chain([d.join("z.txt.3.tmp")]);
+        write_fresh(&ziel, &mut || namen.next().unwrap(), &mut |f| {
+            f.write_all(b"neu")
+        })
+        .unwrap();
+        assert_eq!(fs::read(&ziel).unwrap(), b"neu");
+        for b in &belegt {
+            assert_eq!(fs::read(b).unwrap(), b"fremd", "fremder Eintrag unberührt");
+        }
+        assert!(!d.join("z.txt.3.tmp").exists(), "eigene Zwischendatei fort");
+        // Über die öffentliche Funktion: der Name kommt aus dem Zähler, auch dann klappt es.
+        atomic_write_unique(&ziel, b"zwei").unwrap();
+        assert_eq!(fs::read(&ziel).unwrap(), b"zwei");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Task 3/5: Nach dem Umbenennen wird der Ordner des Ziels festgeschrieben, bei allen drei
+    /// Schreibwegen (unter Windows ein leerer, aber gezählter Schritt).
+    #[test]
+    fn writes_sync_the_folder_after_rename() {
+        let d = std::env::temp_dir().join(format!("planora-fsutil-s-{}", new_id()));
+        fs::create_dir_all(&d).unwrap();
+        let vorher = dir_syncs();
+        atomic_write(&d.join("a"), b"1").unwrap();
+        assert_eq!(dir_syncs(), vorher + 1, "atomic_write");
+        atomic_write_unique(&d.join("b"), b"2").unwrap();
+        assert_eq!(dir_syncs(), vorher + 2, "atomic_write_unique");
+        atomic_copy(&d.join("b"), &d.join("c")).unwrap();
+        assert_eq!(dir_syncs(), vorher + 3, "atomic_copy");
+        // Ein gescheitertes Schreiben schreibt nichts fest.
+        fs::create_dir_all(d.join("voll").join("x")).unwrap();
+        assert!(atomic_write_unique(&d.join("voll"), b"3").is_err());
+        assert_eq!(dir_syncs(), vorher + 3);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn temp_names_lead_back_to_their_file() {
+        assert_eq!(tmp_stem("a.bin.tmp"), Some("a.bin"));
+        assert_eq!(tmp_stem("a.bin.123-45.tmp"), Some("a.bin"));
+        assert_eq!(tmp_stem("a.tmp"), Some("a"));
+        assert_eq!(tmp_stem("a.bin.12-x.tmp"), Some("a.bin.12-x"));
+        assert_eq!(tmp_stem("a.bin"), None);
+        let n = unique_tmp(Path::new("k.bin"));
+        assert_eq!(tmp_stem(&n.to_string_lossy()), Some("k.bin"));
     }
 }

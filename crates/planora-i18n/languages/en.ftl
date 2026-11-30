@@ -813,6 +813,8 @@ chooser-truncated = Only the first { $n } entries are shown.
 chooser-file-name = File name
 chooser-replace = Replace
 chooser-open = Open
+chooser-file-type = File type:
+chooser-all-files = All files
 
 ## Formula fields
 field-fx-label = Convert to value
@@ -3504,9 +3506,12 @@ proj-plugin-blob-wrong-hash = The checksum does not match.
 proj-plugin-blob-too-big = The file is larger than 64 MiB.
 proj-plugin-blob-total = The plug-in data would be larger than 512 MiB in total.
 proj-plugin-blob-bad-name = The file name is not a valid checksum name.
-proj-plugin-gc-skipped = Plug-in data in "{ $path }" not cleaned up: a version or the autosave cannot be read.
-proj-plugin-gc-failed = Plug-in data in "{ $path }" not fully cleaned up: { $msg }
-proj-plugin-gc-some-failed = Plug-in data in "{ $path }": { $n } files could not be deleted.
+proj-plugin-blob-is-folder = There is a folder where the file should be.
+proj-plugin-blob-folder-in-way = There is a folder where the plug-in file "{ $file }" should be; it is not replaced.
+proj-plugin-copy-too-big = Save as: a damaged plug-in file is larger than 64 MiB and was not copied.
+proj-plugin-gc-skipped = Plug-in data of a document not cleaned up: a version or the autosave cannot be read.
+proj-plugin-gc-failed = Plug-in data of a document not fully cleaned up ({ $kind }).
+proj-plugin-gc-some-failed = Plug-in data of a document: { $n } files could not be deleted.
 proj-plugin-dir-not-real = "{ $path }" is not a real folder (link or junction); no plug-in data is written there.
 proj-sketch-display-unknown = The sketch display names { $feature }, which is not a sketch in the file.
 proj-sketch-display-twice = The sketch display for { $feature } appears more than once in the file.

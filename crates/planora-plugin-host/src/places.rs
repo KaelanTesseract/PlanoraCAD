@@ -16,7 +16,6 @@ use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Ordnername unter Windows (`%APPDATA%`, `%LOCALAPPDATA%`).
 const WINDOWS_DIR: &str = "PlanoraCAD";
@@ -584,8 +583,9 @@ pub fn load_component_in(
         .map_err(|e| PluginError::Load(tr!("plugin-compile-failed", error = format!("{e:#}"))))?;
     if let Some(file) = &file
         && let Ok(bytes) = component.serialize()
+        && std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).is_ok()
     {
-        let _ = write_atomic(file, &bytes);
+        let _ = crate::data::write_atomic(file, &bytes);
     }
     Ok(component)
 }
@@ -625,26 +625,6 @@ pub fn prune_cache(engine: Option<&Engine>, cache: &Path, dirs: &[PathBuf]) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-}
-
-/// Schreibt `bytes` über eine Temp-Datei im selben Ordner und benennt sie dann um.
-fn write_atomic(file: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = file.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let tmp = dir.join(format!(
-        ".tmp-{}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed),
-        file.file_name()
-            .map(|n| n.to_string_lossy())
-            .unwrap_or_default()
-    ));
-    let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, file));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
 }
 
 #[cfg(test)]

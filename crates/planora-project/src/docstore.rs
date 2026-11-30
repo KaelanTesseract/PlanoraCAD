@@ -5,6 +5,7 @@ use crate::error::{ProjectError, Result};
 use crate::fsutil::{DocLock, atomic_write, new_id, now_iso};
 use crate::library::DOCUMENT_FILE;
 use crate::plugin_blobs::{self, BLOB_DIR};
+use crate::protokoll;
 use planora_feature::Snapshot;
 use planora_i18n::tr;
 use serde::{Deserialize, Serialize};
@@ -394,15 +395,34 @@ fn decode_with_blobs(dir: &Path, text: &str, origin: &str) -> Result<(Snapshot, 
     Ok((s, notes))
 }
 
+/// Muss nach dem Ersetzen der Autosicherung (Verweise `old` → `new`, je Abschnitt) aufgeräumt
+/// werden? Nur wenn die neue eine Datei der alten nicht mehr braucht und sich dabei die Liste der
+/// Abschnitte geändert hat (einer fiel weg oder kam hinzu), oder wenn die alten Verweise unbekannt
+/// sind. Ändern sich nur die Bytes eines Abschnitts (neue Prüfsumme), bleibt seine alte Datei bis
+/// zum nächsten Aufräumen liegen (Speichern einer Version verwirft die Autosicherung und räumt
+/// auf; ebenso Löschen von Versionen und Zweigen): Das Aufräumen liest alle Versionsdateien und
+/// wäre nach jeder Autosicherung zu teuer (E2-015).
+fn autosave_needs_cleanup(
+    old: Option<&BTreeMap<String, String>>,
+    new: &BTreeMap<String, String>,
+) -> bool {
+    let Some(old) = old else {
+        return true;
+    };
+    let kept: BTreeSet<&String> = new.values().collect();
+    let dropped = old.values().any(|f| !kept.contains(f));
+    dropped && !old.keys().eq(new.keys())
+}
+
 pub struct DocStore {
     dir: PathBuf,
     info: DocumentInfo,
     lock: DocLock,
     /// Namen der Abschnittsdateien, die diese Sitzung schon geprüft oder geschrieben hat.
     checked_blobs: Mutex<BTreeSet<String>>,
-    /// Verweise der Autosicherung, die dieser Speicher zuletzt geschrieben hat (`None`: noch
-    /// nicht bekannt).
-    autosave_refs: Mutex<Option<BTreeSet<String>>>,
+    /// Verweise der Autosicherung, die dieser Speicher zuletzt geschrieben hat, je Abschnitt
+    /// (Kennung → Dateiname; `None`: noch nicht bekannt).
+    autosave_refs: Mutex<Option<BTreeMap<String, String>>>,
 }
 
 /// Sperrt einen Mutex auch nach einem Panic in einem anderen Faden (die Daten sind nur ein
@@ -587,20 +607,20 @@ impl DocStore {
                 Err(_) => return None,
             }
         }
-        keep.extend(self.autosave_file_refs()?);
+        keep.extend(self.autosave_file_refs()?.into_values());
         Some(keep)
     }
 
-    /// Verweise der Autosicherung auf der Platte (leer ohne Datei); `None`, wenn sie sich nicht
-    /// lesen lässt.
-    fn autosave_file_refs(&self) -> Option<BTreeSet<String>> {
+    /// Verweise der Autosicherung auf der Platte je Abschnitt (leer ohne Datei); `None`, wenn
+    /// sie sich nicht lesen lässt.
+    fn autosave_file_refs(&self) -> Option<BTreeMap<String, String>> {
         match fs::read_to_string(self.dir.join(AUTOSAVE_FILE)) {
             Ok(text) => {
                 let text = check_head(&text, "").ok()?;
                 let f: AutosaveFile = serde_json::from_str(text).ok()?;
-                plugin_blobs::references(&f.inhalt)
+                plugin_blobs::references_by_section(&f.inhalt)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
             Err(_) => None,
         }
     }
@@ -613,34 +633,20 @@ impl DocStore {
         if !plugin_blobs::has_blobs(&self.dir) {
             return;
         }
+        // Hinweise gehen ins Programmprotokoll (ohne Pfad und ohne rohen Fehlertext).
         let Some(keep) = self.blob_references() else {
-            eprintln!(
-                "PlanoraCAD: {}",
-                tr!(
-                    "proj-plugin-gc-skipped",
-                    path = self.dir.display().to_string()
-                )
-            );
+            protokoll::warn(|| tr!("proj-plugin-gc-skipped"));
             return;
         };
         match plugin_blobs::collect_garbage(&self.dir, &keep) {
-            Ok(c) if c.failed > 0 => eprintln!(
-                "PlanoraCAD: {}",
-                tr!(
-                    "proj-plugin-gc-some-failed",
-                    path = self.dir.display().to_string(),
-                    n = c.failed.to_string()
-                )
-            ),
+            Ok(c) if c.failed > 0 => {
+                protokoll::warn(|| tr!("proj-plugin-gc-some-failed", n = c.failed.to_string()));
+            }
             Ok(_) => {}
-            Err(e) => eprintln!(
-                "PlanoraCAD: {}",
-                tr!(
-                    "proj-plugin-gc-failed",
-                    path = self.dir.display().to_string(),
-                    msg = e.to_string()
-                )
-            ),
+            Err(e) => {
+                let kind = format!("{:?}", e.kind());
+                protokoll::warn(|| tr!("proj-plugin-gc-failed", kind = kind.as_str()));
+            }
         }
     }
 
@@ -915,10 +921,8 @@ impl DocStore {
             .clone()
             .or_else(|| self.autosave_file_refs());
         atomic_write(&self.dir.join(AUTOSAVE_FILE), text.as_bytes())?;
-        let new = plugin_blobs::references(&file.inhalt).unwrap_or_default();
-        // Verweist die ersetzte Sicherung auf Daten, die die neue nicht mehr braucht (oder sind
-        // ihre Verweise unbekannt), aufräumen.
-        let stale = old.is_none_or(|o| !o.is_subset(&new));
+        let new = plugin_blobs::references_by_section(&file.inhalt).unwrap_or_default();
+        let stale = autosave_needs_cleanup(old.as_ref(), &new);
         *locked(&self.autosave_refs) = Some(new);
         if stale {
             self.collect_blob_garbage();
@@ -959,7 +963,7 @@ impl DocStore {
             return;
         }
         let _ = fs::remove_file(self.dir.join(AUTOSAVE_FILE));
-        *locked(&self.autosave_refs) = Some(BTreeSet::new());
+        *locked(&self.autosave_refs) = Some(BTreeMap::new());
         self.collect_blob_garbage();
     }
 }

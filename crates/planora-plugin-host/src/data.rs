@@ -436,28 +436,65 @@ impl Datenordner {
     }
 }
 
-/// Schreibt `bytes` in eine neue Zwischendatei neben `p`.
+/// Die atomare Schreibfunktion des Hosts: [`zwischendatei`], dann [`umbenennen`] (mit
+/// Festschreiben des Ordners unter Unix). Genutzt für den Datenordner (dort in zwei Schritten,
+/// wegen der Abrechnung dazwischen) und den Zwischenspeicher der übersetzten Plug-ins.
+///
+/// Bewusst eine eigene Kopie von `planora_project::fsutil::atomic_write_unique` (gleiche Regeln:
+/// eigener Name je Aufruf, `create_new`, bei belegtem Namen der nächste, Datei- und
+/// Ordner-sync): Der Host hängt nicht von `planora-project` ab (Crate-Grenze, Restpunkte Task 5),
+/// und seine Fehler enthalten nie einen Pfad.
+pub(crate) fn write_atomic(p: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = zwischendatei(p, bytes)?;
+    umbenennen(&tmp, p)
+}
+
+/// So viele Namen versucht [`zwischendatei`], bevor es aufgibt.
+const TMP_TRIES: u32 = 16;
+
+/// Schreibt `bytes` in eine neue Zwischendatei `<p>.<Prozess>-<Zähler>.planora-part` neben `p`
+/// (`create_new`: folgt nie einem Verweis). Ist der Name belegt (ein fremder Eintrag, ein Rest,
+/// ein Verweis), bleibt der Eintrag unberührt und der nächste Name wird versucht (E2-033).
 fn zwischendatei(p: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    zwischendatei_mit(bytes, &mut || {
+        let n = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut tmp = p.as_os_str().to_owned();
+        tmp.push(format!(".{}-{n}{PART_SUFFIX}", std::process::id()));
+        PathBuf::from(tmp)
+    })
+}
+
+/// Wie [`zwischendatei`] mit den Namen aus `next_tmp` (für Tests einspeisbar).
+fn zwischendatei_mit(
+    bytes: &[u8],
+    next_tmp: &mut dyn FnMut() -> PathBuf,
+) -> Result<PathBuf, String> {
     use std::io::Write;
-    let n = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let mut tmp = p.as_os_str().to_owned();
-    tmp.push(format!(".{}-{n}{PART_SUFFIX}", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    let written = (|| -> std::io::Result<()> {
-        let mut f = fs::OpenOptions::new()
+    let mut last = None;
+    for _ in 0..TMP_TRIES {
+        let tmp = next_tmp();
+        let mut f = match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()
-    })();
-    if let Err(e) = written {
-        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            .open(&tmp)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last = Some(e);
+                continue;
+            }
+            Err(e) => return Err(failed(&e)),
+        };
+        let written = f.write_all(bytes).and_then(|()| f.sync_all());
+        drop(f);
+        if let Err(e) = written {
             let _ = fs::remove_file(&tmp);
+            return Err(failed(&e));
         }
-        return Err(failed(&e));
+        return Ok(tmp);
     }
-    Ok(tmp)
+    let e = last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+    Err(failed(&e))
 }
 
 /// Entfernt die Ordner aus `angelegt` wieder (der tiefste zuerst), solange sie leer sind. Nur
@@ -729,5 +766,40 @@ pub fn clear_cache_in(root: &Path, plugin: &str) -> Result<(), String> {
         Err(e) => Err(failed(&e)),
         Ok(m) if is_link(&m) => Err(tr!("plugin-folder-link")),
         Ok(_) => leeren(&dir),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// E2-033 (Host): Ist der Name der Zwischendatei belegt, bleibt der fremde Eintrag
+    /// unberührt, und der nächste Name wird versucht.
+    #[test]
+    fn host_write_retries_on_existing_temp() {
+        let d = std::env::temp_dir().join(format!(
+            "planora-host-tmp-{}-{}",
+            std::process::id(),
+            WRITE_COUNTER.load(Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let belegt = d.join("z.bin.1.planora-part");
+        fs::write(&belegt, b"fremd").unwrap();
+        let frei = d.join("z.bin.2.planora-part");
+        let mut namen = [belegt.clone(), frei.clone()].into_iter();
+        let tmp = zwischendatei_mit(b"neu", &mut || namen.next().unwrap()).unwrap();
+        assert_eq!(tmp, frei);
+        assert_eq!(
+            fs::read(&belegt).unwrap(),
+            b"fremd",
+            "fremder Eintrag unberührt"
+        );
+        umbenennen(&tmp, &d.join("z.bin")).unwrap();
+        assert_eq!(fs::read(d.join("z.bin")).unwrap(), b"neu");
+        // Über die eine Schreibfunktion des Hosts.
+        write_atomic(&d.join("z.bin"), b"zwei").unwrap();
+        assert_eq!(fs::read(d.join("z.bin")).unwrap(), b"zwei");
+        let _ = fs::remove_dir_all(&d);
     }
 }

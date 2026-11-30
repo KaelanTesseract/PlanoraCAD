@@ -649,15 +649,21 @@ impl Plugins {
                 suggested,
             } => {
                 self.note_generation(&plugin, generation);
-                self.file_requests.push_back(FileRequest::new(
-                    plugin,
+                // Beschriftungen der Filter aus den Sprachdateien des Plug-ins.
+                let language = planora_i18n::current().id().to_string();
+                let host = &self.host;
+                let label = |key: &str| host.text(&plugin, &language, key);
+                let r = FileRequest::new(
+                    plugin.clone(),
                     generation,
                     request,
                     mode,
                     &filters,
+                    &label,
                     &suggested,
                     crate::file_chooser::default_dir(),
-                ));
+                );
+                self.file_requests.push_back(r);
             }
             HostEvent::CloseDialog { plugin, id } => {
                 self.dialogs

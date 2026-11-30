@@ -594,3 +594,134 @@ fn foreign_blob_dir_is_neither_written_nor_cleaned() {
     let _ = std::fs::remove_dir_all(&p);
     let _ = std::fs::remove_dir_all(&outside);
 }
+
+// ---- Restpunkte Task 5: Programmprotokoll, Aufräumen, „Speichern unter“, Ordner statt Datei ----
+
+/// Hinweise, die in diesem Testprogramm im Programmprotokoll ankamen (die Senke ist ein
+/// `fn`-Zeiger und schreibt hierhin).
+static PROTOKOLL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn protokoll_senke(text: &dyn Fn() -> String) {
+    PROTOKOLL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(text());
+}
+
+fn protokoll_hat(text: &str) -> bool {
+    PROTOKOLL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|t| t == text)
+}
+
+/// E2-014: Lässt sich beim Aufräumen eine Version nicht lesen, steht der Hinweis im
+/// Programmprotokoll (ohne Pfad), nicht nur auf stderr.
+#[test]
+fn cleanup_messages_go_to_log() {
+    planora_project::protokoll::set_sink(protokoll_senke);
+    let p = dir();
+    let mut st = DocStore::create(&p, &snap(&[("a", 1, b"A")]), "").unwrap();
+    st.save(None, &snap(&[("b", 1, b"B")]), "", None).unwrap();
+    st.save(None, &snap(&[]), "", None).unwrap();
+    // Version 2 unlesbar: nichts lässt sich als unbenutzt beweisen.
+    std::fs::write(p.join(VERSIONS_DIR).join("0002.json"), "kaputt").unwrap();
+    st.delete_version(3).unwrap();
+    let text = planora_i18n::tr!("proj-plugin-gc-skipped");
+    assert!(protokoll_hat(&text), "{text} fehlt im Protokoll");
+    assert!(
+        !text.contains(&p.display().to_string()),
+        "kein Pfad: {text}"
+    );
+    drop(st);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// E2-015: Ändern sich in der Autosicherung nur die Bytes eines Abschnitts (gleiche Liste der
+/// Abschnitte), wird nicht aufgeräumt; die alte Datei bleibt bis zum Verwerfen der Sicherung.
+/// Fällt ein Abschnitt weg, wird aufgeräumt.
+#[test]
+fn autosave_byte_change_skips_cleanup() {
+    let p = dir();
+    let st = DocStore::create(&p, &snap(&[("a", 1, b"A")]), "").unwrap();
+    st.write_autosave(Some(1), &snap(&[("a", 1, b"B1"), ("c", 1, b"C")]))
+        .unwrap();
+    st.write_autosave(Some(1), &snap(&[("a", 1, b"B2"), ("c", 1, b"C")]))
+        .unwrap();
+    assert_eq!(
+        blobs(&p),
+        BTreeSet::from([
+            blob_name(b"A"),
+            blob_name(b"B1"),
+            blob_name(b"B2"),
+            blob_name(b"C")
+        ]),
+        "nur Bytes geändert: kein Aufräumen"
+    );
+    // Ein Abschnitt fällt weg: jetzt wird aufgeräumt (auch die liegen gebliebene B1).
+    st.write_autosave(Some(1), &snap(&[("a", 1, b"B2")]))
+        .unwrap();
+    assert_eq!(
+        blobs(&p),
+        BTreeSet::from([blob_name(b"A"), blob_name(b"B2")])
+    );
+    st.discard_autosave();
+    assert_eq!(blobs(&p), BTreeSet::from([blob_name(b"A")]));
+    drop(st);
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+/// E2-016: „Speichern unter“ kopiert eine beschädigte Abschnittsdatei über der Lesegrenze
+/// (64 MiB) nicht mit; der Verweis bleibt, ein Hinweis steht im Programmprotokoll.
+#[test]
+fn save_as_skips_oversized_section() {
+    planora_project::protokoll::set_sink(protokoll_senke);
+    let a = dir();
+    let s = snap(&[("x", 1, b"gross"), ("y", 1, b"klein")]);
+    let st = DocStore::create(&a, &s, "").unwrap();
+    let name = blob_name(b"gross");
+    let f = std::fs::File::create(a.join(BLOB_DIR).join(&name)).unwrap();
+    f.set_len(64 * 1024 * 1024 + 1).unwrap();
+    drop(f);
+    let back = st.load_version(1).unwrap();
+    assert!(is_damaged(&back, "x"));
+    let b = dir();
+    let copy = DocStore::create_from(&b, &back, "", Some(&a)).unwrap();
+    assert!(!b.join(BLOB_DIR).join(&name).exists(), "nicht mitkopiert");
+    let text = std::fs::read_to_string(b.join(VERSIONS_DIR).join("0001.json")).unwrap();
+    assert!(text.contains(&name), "Verweis bleibt");
+    assert!(protokoll_hat(&planora_i18n::tr!(
+        "proj-plugin-copy-too-big"
+    )));
+    drop((st, copy));
+    for d in [a, b] {
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// E2-017: Liegt am Pfad einer Abschnittsdatei ein Ordner, sagen Lesen und Schreiben das
+/// (statt „Datei fehlt“ bzw. eines allgemeinen Dateifehlers).
+#[test]
+fn dir_at_bin_path_has_own_error() {
+    let p = dir();
+    let mut st = DocStore::create(&p, &snap(&[("a", 1, b"A")]), "").unwrap();
+    let pfad = p.join(BLOB_DIR).join(blob_name(b"A"));
+    std::fs::remove_file(&pfad).unwrap();
+    std::fs::create_dir_all(pfad.join("drin")).unwrap();
+    let (back, notes) = st.load_version_noted(1).unwrap();
+    assert!(is_damaged(&back, "a"));
+    let ordner = planora_i18n::tr!("proj-plugin-blob-is-folder");
+    assert!(notes.iter().any(|n| n.contains(&ordner)), "{notes:?}");
+    // Schreiben eines neuen Abschnitts, an dessen Stelle ein Ordner mit Inhalt liegt.
+    let neu = p.join(BLOB_DIR).join(blob_name(b"N"));
+    std::fs::create_dir_all(neu.join("drin")).unwrap();
+    let e = st
+        .save(None, &snap(&[("n", 1, b"N")]), "", None)
+        .unwrap_err();
+    let erwartet = planora_i18n::tr!("proj-plugin-blob-folder-in-way", file = blob_name(b"N"));
+    assert_eq!(e.to_string(), erwartet);
+    assert!(neu.join("drin").is_dir(), "der Ordner bleibt");
+    drop(st);
+    let _ = std::fs::remove_dir_all(&p);
+}

@@ -6,7 +6,9 @@
 //! im ganzen Programmlauf nur einmal vergeben), den das Plug-in mit `files.read`/`files.write`
 //! benutzt. Griffe gehören einer Instanz: Der Host prüft das, und das Programm vergisst sie, wenn
 //! die Instanz endet (Neustart, Aus, Ausfall). Geschrieben wird nur in die gewählte Datei, atomar
-//! (Zwischendatei, dann umbenennen); vor dem Ersetzen einer vorhandenen Datei fragt die Auswahl nach.
+//! über [`planora_project::fsutil::atomic_write_unique`] (eigene Zwischendatei, umbenennen, unter
+//! Unix den Ordner festschreiben); vor dem Ersetzen einer vorhandenen Datei fragt die Auswahl nach.
+//! Mehrere Filter des Plug-ins bleiben getrennt: Die Auswahl bietet sie als Dateitypen an.
 //!
 //! **Ordner-Recht.** Die Nachfrage zu `fs-folder` enthält die Wahl des Ordners und den Haken „auch
 //! schreiben“ ([`crate::plugin_prompts::show_ask_folder`]). „Erlauben“ speichert Ordner und Haken in
@@ -17,13 +19,14 @@
 //! kanonisiert und gegen den Ordner geprüft.
 //!
 //! **In Stücken (Vertrag 0.5).** `size`/`read-at` lesen große Dateien in Ausschnitten;
-//! `append` schreibt in `<Ziel>.planora-part` neben dem Ziel, `finish` ersetzt das Ziel atomar
+//! `append` schreibt in `<Ziel>.<Kennung>.planora-part` neben dem Ziel (eigene Zwischendatei je
+//! Plug-in, auch auf demselben Ziel), `finish` ersetzt das Ziel atomar
 //! ([`planora_plugin_host::stuecke`]). Die offenen Zwischendateien gehören der Instanz: endet sie,
 //! löscht [`FilesShared::forget_instance`] sie, und das Ziel bleibt, wie es war.
 //!
 //! [`HostEvent::ChooseFile`]: planora_plugin_host::HostEvent::ChooseFile
 
-use crate::file_chooser::{ChooserMode, FileChooser};
+use crate::file_chooser::{ChooserMode, FileChooser, FileType};
 use planora_i18n::tr;
 use planora_plugin_host::JobFiles;
 use planora_plugin_host::MAX_FILE_HANDLES;
@@ -244,7 +247,7 @@ impl FilesShared {
             return Err(tr!("plugin-file-read-only"));
         }
         check_size(bytes.len())?;
-        write_atomic(&c.path, bytes)
+        write_file(&c.path, bytes)
     }
 
     /// `files.size`.
@@ -274,28 +277,25 @@ impl FilesShared {
 
     /// Ein Aufruf auf die offenen Anhänge von `plugin`. Die Dateiarbeit (bis 64 MiB schreiben,
     /// `sync_all`, umbenennen) läuft ohne die Sperre: der Eintrag wird herausgenommen und danach
-    /// zurückgelegt – außer er wurde inzwischen verworfen (dann wird auch er verworfen).
+    /// zurückgelegt – außer er wurde inzwischen verworfen (dann wird auch er verworfen). Das
+    /// Zurücklegen geschieht im `Drop` eines Wächters, also auch nach einer Panik in `f`
+    /// (E5-017): Die übrigen offenen Anhänge des Plug-ins gehen dabei nicht verloren.
     fn anhaenge<T>(&self, plugin: &str, f: impl FnOnce(&mut Anhaenge) -> T) -> T {
-        let (mut a, epoche) = {
+        let (a, epoche) = {
             let mut s = self.lock();
-            let a = s.anhaenge.remove(plugin).unwrap_or_default();
+            let a = s
+                .anhaenge
+                .remove(plugin)
+                .unwrap_or_else(|| Anhaenge::mit_kennung(plugin));
             (a, s.epochen.get(plugin).copied().unwrap_or(0))
         };
-        let r = f(&mut a);
-        let uebrig = {
-            let mut s = self.lock();
-            if s.epochen.get(plugin).copied().unwrap_or(0) == epoche
-                && !s.anhaenge.contains_key(plugin)
-            {
-                s.anhaenge.insert(plugin.to_string(), a);
-                None
-            } else {
-                Some(a)
-            }
+        let mut w = Zuruecklegen {
+            shared: self,
+            plugin,
+            epoche,
+            a: Some(a),
         };
-        // Verworfen während des Aufrufs: `Drop` löscht die Zwischendateien (außerhalb der Sperre).
-        drop(uebrig);
-        r
+        f(w.a.as_mut().expect("bis zum Drop vorhanden"))
     }
 
     /// `files.append`: an die Zwischendatei neben der gewählten Datei (nur „Speichern“).
@@ -345,7 +345,7 @@ impl FilesShared {
             return Err(tr!("plugin-folder-read-only"));
         }
         check_size(bytes.len())?;
-        write_atomic(&folder_target(&g.root, rel, Use::Write)?, bytes)
+        write_file(&folder_target(&g.root, rel, Use::Write)?, bytes)
     }
 
     /// `folder.size`: die Größe einer Datei im Ordner.
@@ -417,44 +417,45 @@ pub fn read_capped(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Zähler für die Namen der Zwischendateien (je Programmlauf).
-static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Legt die herausgenommenen Anhänge eines Aufrufs zurück (siehe [`FilesShared::anhaenge`]),
+/// auch wenn der Aufruf mit einer Panik endet.
+struct Zuruecklegen<'a> {
+    shared: &'a FilesShared,
+    plugin: &'a str,
+    epoche: u64,
+    a: Option<Anhaenge>,
+}
 
-/// Schreibt atomar: neue Zwischendatei `<Name>.<Prozess>-<Zähler>.tmp` neben dem Ziel (mit
-/// `create_new`, ein vorhandener Eintrag dieses Namens wird nie benutzt), `sync_all`, dann
-/// umbenennen (kurz mehrfach versucht). Fehler ohne Pfad (nur der Text zum `io::Error`): das
-/// Plug-in erfährt den echten Pfad nicht.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-    let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}-{n}.tmp", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    let written = (|| -> std::io::Result<()> {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()
-    })();
-    if let Err(e) = written {
-        // Einen fremden Eintrag gleichen Namens nicht löschen.
-        if e.kind() != std::io::ErrorKind::AlreadyExists {
-            let _ = fs::remove_file(&tmp);
-        }
-        return Err(failed(&e));
+impl Drop for Zuruecklegen<'_> {
+    fn drop(&mut self) {
+        let Some(a) = self.a.take() else {
+            return;
+        };
+        let uebrig = {
+            let mut s = self.shared.lock();
+            if s.epochen.get(self.plugin).copied().unwrap_or(0) == self.epoche
+                && !s.anhaenge.contains_key(self.plugin)
+            {
+                s.anhaenge.insert(self.plugin.to_string(), a);
+                None
+            } else {
+                Some(a)
+            }
+        };
+        // Verworfen während des Aufrufs: `Drop` löscht die Zwischendateien (außerhalb der Sperre).
+        drop(uebrig);
     }
-    let mut last = None;
-    for _ in 0..5 {
-        match fs::rename(&tmp, path) {
-            Ok(()) => return Ok(()),
-            Err(e) => last = Some(e),
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let _ = fs::remove_file(&tmp);
-    Err(last.map_or_else(|| tr!("plugin-folder-missing"), |e| failed(&e)))
+}
+
+/// Schreibt atomar über die gemeinsame Schreibfunktion des Programms
+/// ([`planora_project::fsutil::atomic_write_unique`]). Fehler ohne Pfad (nur der Text zum
+/// `io::Error`): das Plug-in erfährt den echten Pfad nicht.
+fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use planora_project::ProjectError;
+    planora_project::fsutil::atomic_write_unique(path, bytes).map_err(|e| match e {
+        ProjectError::Io { msg, .. } => tr!("plugin-file-failed", error = msg),
+        _ => tr!("plugin-file-failed", error = ""),
+    })
 }
 
 /// Wofür ein Pfad im Ordner geprüft wird.
@@ -484,6 +485,14 @@ fn is_link(meta: &fs::Metadata) -> bool {
 pub fn folder_target(root: &Path, rel: &str, usage: Use) -> Result<PathBuf, String> {
     // Der Host hat den Pfad schon geprüft; doppelt hält besser.
     check_rel_path(rel)?;
+    below_without_links(root, rel, usage)
+}
+
+/// Der Link-Helfer hinter [`folder_target`], ohne die Namensregeln der Plug-in-Pfade: `rel`
+/// (relativ, `/` getrennt, leer = der Ordner selbst) unter `root`, jeder Teil ohne Folgen von
+/// Verweisen geprüft, danach die Gegenprobe mit `canonicalize`. Auch für Dateien aus dem
+/// Paketordner eines Plug-ins (Symbole, Restpunkte Task 13).
+pub(crate) fn below_without_links(root: &Path, rel: &str, usage: Use) -> Result<PathBuf, String> {
     if usage == Use::Write && rel.is_empty() {
         return Err(tr!("plugin-folder-bad-path", path = rel));
     }
@@ -573,35 +582,68 @@ pub struct FileRequest {
     pub chooser: FileChooser,
 }
 
-/// Die Endungen aus den Filtern eines Plug-ins: klein, ohne führenden Punkt, doppelte nur
-/// einmal; eine Endung mit anderen Zeichen als `a-z`, `0-9`, `_` und `-` (etwa `*`) fällt weg;
-/// leer heißt alle Dateien.
+/// Die Endungen aus den Filtern eines Plug-ins, alle zusammen: klein, ohne führenden Punkt,
+/// doppelte nur einmal (siehe [`filter_extensions`]); leer heißt alle Dateien.
 pub fn extensions(filters: &[FileFilter]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for f in filters {
-        for e in &f.extensions {
-            let e = e.trim().trim_start_matches("*.").trim_start_matches('.');
-            let e = e.to_lowercase();
-            let plain = e
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
-            if e.is_empty() || !plain || out.contains(&e) {
-                continue;
-            }
+    for e in filters.iter().flat_map(filter_extensions) {
+        if !out.contains(&e) {
             out.push(e);
         }
     }
     out
 }
 
+/// Die Endungen eines Filters: klein, ohne führendes `*.` oder `.`, doppelte nur einmal. Eine
+/// Endung darf aus mehreren Teilen bestehen (`tar.gz`, E2-036), jeder Teil nur aus `a-z`, `0-9`,
+/// `_` und `-`; andere (etwa `*`, leere Teile) fallen weg. Leer heißt alle Dateien.
+pub fn filter_extensions(filter: &FileFilter) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in &filter.extensions {
+        let e = e.trim().trim_start_matches("*.").trim_start_matches('.');
+        let e = e.to_lowercase();
+        let plain = e.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        });
+        if e.is_empty() || !plain || out.contains(&e) {
+            continue;
+        }
+        out.push(e);
+    }
+    out
+}
+
+/// Die Dateitypen der Auswahl aus den Filtern eines Plug-ins, getrennt wie im System-Dialog
+/// (E2-012): je Filter ein Eintrag mit seiner Beschriftung (`label` übersetzt den Schlüssel aus
+/// den Sprachdateien des Plug-ins) und seinen Endungen. Ohne Filter keiner (alle Dateien).
+pub fn file_types(filters: &[FileFilter], label: &dyn Fn(&str) -> String) -> Vec<FileType> {
+    filters
+        .iter()
+        .map(|f| FileType {
+            label: if f.label_key.is_empty() {
+                String::new()
+            } else {
+                label(&f.label_key)
+            },
+            extensions: filter_extensions(f),
+        })
+        .collect()
+}
+
 impl FileRequest {
-    /// Die Auswahl zu einem `choose-file` (Startordner `dir`).
+    /// Die Auswahl zu einem `choose-file` (Startordner `dir`); `label` übersetzt die
+    /// Beschriftungen der Filter.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         plugin: String,
         generation: u64,
         request: u64,
         mode: FileMode,
         filters: &[FileFilter],
+        label: &dyn Fn(&str) -> String,
         suggested: &str,
         dir: PathBuf,
     ) -> FileRequest {
@@ -619,7 +661,12 @@ impl FileRequest {
             generation,
             request,
             mode,
-            chooser: FileChooser::for_plugin(chooser_mode, dir, extensions(filters), suggested),
+            chooser: FileChooser::for_plugin(
+                chooser_mode,
+                dir,
+                file_types(filters, label),
+                suggested,
+            ),
         }
     }
 
@@ -629,5 +676,33 @@ impl FileRequest {
             FileMode::Open => tr!("plugin-file-open-title", plugin = plugin_name),
             FileMode::Save => tr!("plugin-file-save-title", plugin = plugin_name),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// E5-017: Endet ein Aufruf auf die Anhänge mit einer Panik, gehen die offenen Anhänge des
+    /// Plug-ins nicht verloren: Der Wächter legt sie zurück, `finish` gelingt danach.
+    #[test]
+    fn append_entry_survives_panic() {
+        let d = std::env::temp_dir().join(format!(
+            "planora-anhang-panik-{}",
+            planora_project::fsutil::new_id()
+        ));
+        fs::create_dir_all(&d).unwrap();
+        let ziel = d.join("z.txt");
+        let f = FilesShared::default();
+        let h = f.register("p.x", ziel.clone(), FileMode::Save);
+        f.append("p.x", h, b"teil").unwrap();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            f.anhaenge::<()>("p.x", |_| panic!("absichtliche Panik im Test"))
+        }));
+        assert!(r.is_err());
+        f.append("p.x", h, b"-zwei").unwrap();
+        f.finish("p.x", h).unwrap();
+        assert_eq!(fs::read(&ziel).unwrap(), b"teil-zwei");
+        let _ = fs::remove_dir_all(&d);
     }
 }
