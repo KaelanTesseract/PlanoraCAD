@@ -108,7 +108,8 @@
 //! `monotonic-clock.subscribe-instant` 50 ms nach jetzt („instant gewartet <true|false>“), 23 hält
 //! 5000 Wartegriffe fest, mehr als die Ressourcentabelle des Hosts fasst (4096; ein Trap), 24 meldet
 //! die Zahl der `on-result`-Aufrufe dieser Instanz („ergebnisse <Zahl>“), 25 schreibt 16 MiB in
-//! einem `output-stream.write` auf stdout („stdout-gross ok“). 22, 23 und 25 gibt es nur in
+//! einem `output-stream.write` auf stdout („stdout-gross ok“), 26 und 27 `blocking-write-and-flush`
+//! mit 100 bzw. 8192 Bytes („blocking ok“; 27 ist ein Trap des Hosts). 22, 23 und 25 bis 27 gibt es nur in
 //! WebAssembly (im Test-Host ein Fehler).
 //! Die Fälle heißen im Quelltext `VERTRAG_*`, in den Tests ebenso.
 
@@ -1109,6 +1110,10 @@ const VERTRAG_ERGEBNISSE: u64 = 24;
 /// Ein `output-stream.write` von 16 MiB auf stdout (Plug-ins Restpunkte, Task 2, E2-002): der
 /// Host kopiert davon höchstens 64 KiB und hebt den Rest nicht in den Speicher des Programms.
 const VERTRAG_STDOUT_GROSS: u64 = 25;
+/// `blocking-write-and-flush` mit 100 Bytes (muss ankommen) und mit 8192 Bytes (über 4096: Fehler
+/// des Hosts, ein Trap).
+const VERTRAG_BLOCKING_KLEIN: u64 = 26;
+const VERTRAG_BLOCKING_GROSS: u64 = 27;
 
 /// Wartet über `monotonic-clock.subscribe-instant` bis 50 ms nach jetzt; `true`, wenn die Uhr danach
 /// den Zeitpunkt erreicht hat.
@@ -1138,6 +1143,21 @@ fn stdout_gross() -> Result<String, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn stdout_gross() -> Result<String, String> {
+    Err("nur in WebAssembly".into())
+}
+
+/// `output-stream.blocking-write-and-flush` auf stdout mit `n` Bytes.
+#[cfg(target_arch = "wasm32")]
+fn stdout_blocking(n: usize) -> Result<String, String> {
+    let daten = vec![b'y'; n];
+    match wasip2::cli::stdout::get_stdout().blocking_write_and_flush(&daten) {
+        Ok(()) => Ok("ok".to_string()),
+        Err(e) => Ok(format!("fehler {e:?}")),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stdout_blocking(_n: usize) -> Result<String, String> {
     Err("nur in WebAssembly".into())
 }
 
@@ -1327,6 +1347,16 @@ fn vertrag_fall(fall: u64) -> Result<(), String> {
         VERTRAG_ERGEBNISSE => {
             let n = ERGEBNISSE.load(Ordering::Relaxed);
             ui::message(Level::Info, &format!("ergebnisse {n}"));
+            Ok(())
+        }
+        VERTRAG_BLOCKING_KLEIN => {
+            let r = stdout_blocking(100)?;
+            ui::message(Level::Info, &format!("blocking {r}"));
+            Ok(())
+        }
+        VERTRAG_BLOCKING_GROSS => {
+            let r = stdout_blocking(8192)?;
+            ui::message(Level::Info, &format!("blocking {r}"));
             Ok(())
         }
         VERTRAG_STDOUT_GROSS => {

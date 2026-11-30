@@ -602,11 +602,11 @@ fn host_sleep_cannot_outlast_deadline() {
     ));
 }
 
-/// Ein Dienst, der in einer Schleife arbeitet, bekommt vor dem Aufruf die harte Frist (2 s in der
-/// Oberfläche) und endet damit rechtzeitig, statt die Wanduhr zu überziehen (E2-018). Ohne die
-/// gemeldete Frist liefe er hier 5 s.
+/// Der Host meldet dem Dienst vor dem Aufruf die harte Frist (2 s in der Oberfläche; E2-018). Der
+/// Test-Host wertet sie selbst aus; bewiesen ist die Weitergabe, nicht, dass die Dienste des
+/// Programms (Task 13) sie nutzen. Ohne die gemeldete Frist liefe der Dienst hier 5 s.
 #[test]
-fn slow_service_respects_deadline() {
+fn service_deadline_is_passed_to_host() {
     let engine = Engine::new().unwrap();
     let (mut inst, host) = starten("test-faelle", &engine);
     host.0.lock().unwrap().langsam = true;

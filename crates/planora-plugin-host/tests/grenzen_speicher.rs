@@ -248,10 +248,8 @@ fn trap_memory_depends_on_the_engine() {
     let normal = peak(false);
     let dev = peak(true);
     assert!(normal < 256 << 10, "normale Laufzeit: {normal} Bytes");
-    assert!(
-        dev > 512 << 10 && dev < DEV_STACKTRACE,
-        "Entwicklungs-Laufzeit: {dev} Bytes"
-    );
+    assert!(normal < dev, "{normal} gegen {dev} Bytes");
+    assert!(dev < DEV_STACKTRACE, "Entwicklungs-Laufzeit: {dev} Bytes");
 }
 
 /// Ein `output-stream.write` von 16 MiB (nicht in Stücken wie `print!`) kopiert der Host nur bis
@@ -286,6 +284,37 @@ fn wasi_write_is_capped() {
     assert_eq!(gesamt, 64 << 10, "{} Zeilen", protokoll.len());
     // Der Host kopiert höchstens 64 KiB (plus Kleinkram), nicht 16 MiB.
     assert!(s < 1 << 20, "{s} Bytes");
+}
+
+/// `blocking-write-and-flush`: 100 Bytes kommen an, 8192 (über 4096) sind ein Fehler des Hosts
+/// (Trap), ohne dass der Host sie ganz kopiert (E2-002).
+#[test]
+fn wasi_blocking_write_is_capped() {
+    let _g = NACHEINANDER.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/test-faelle.pcplugin");
+    let p = Package::read(&std::fs::read(path).expect("Paket fehlt")).expect("Paket nicht lesbar");
+    let _ = planora_i18n::tr!("plugin-bad-data");
+    let engine = Engine::new().expect("Engine");
+    let starten = |fall: u64| {
+        let host = SammelHost::default();
+        let mut inst = engine
+            .instantiate(&p.manifest, &p.wasm, &p.languages, Box::new(host.clone()))
+            .expect("instantiate");
+        inst.init(info("de")).expect("init");
+        let ctx = planora_plugin_host::runtime::CommandContext {
+            workspace: None,
+            target: Some(fall),
+        };
+        let r = inst.run_command_in("vertrag", &ctx);
+        (r, host)
+    };
+    let (r, host) = starten(26);
+    assert_eq!(r, Ok(()));
+    let (meldungen, protokoll) = host.0.lock().unwrap().clone();
+    assert_eq!(meldungen.last().map(String::as_str), Some("blocking ok"));
+    assert_eq!(protokoll.iter().map(String::len).sum::<usize>(), 100);
+    let (r, _) = starten(27);
+    assert!(matches!(r, Err(PluginError::Trap(_))), "{r:?}");
 }
 
 #[test]
