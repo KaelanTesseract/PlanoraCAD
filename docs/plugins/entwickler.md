@@ -100,7 +100,7 @@ document-schema = 2
 
 ## Die Schnittstelle (WIT)
 
-Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `planora:plugin@1.0.0`, Welt `plugin`); es gibt nur diese eine Fassung. Das Plug-in bekommt vom Programm diese Schnittstellen:
+Die Schnittstelle steht in `sdk/planora-plugin/wit/plugin.wit` (Paket `planora:plugin@1.0.0`, Welt `plugin`); es gibt nur diese eine Fassung. Das Plug-in bekommt vom Programm diese Schnittstellen:
 
 | Schnittstelle | Funktionen | Recht |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
    [dependencies]
    wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
    ```
-4. **WIT-Datei bereitstellen.** Kopiere `crates/planora-plugin-api/wit/plugin.wit` (beginnt mit `package planora:plugin@1.0.0;`) nach `wit/plugin.wit` in dein Projekt. Wer die Zeichenfläche nutzt, bindet zusätzlich den Crate `planora-plugin-api` ein (Pfad oder Git; er hat keine Abhängigkeiten) und schreibt die Zeichenbefehle mit `planora_plugin_api::draw::Writer`.
+4. **WIT-Datei bereitstellen.** Kopiere `sdk/planora-plugin/wit/plugin.wit` (beginnt mit `package planora:plugin@1.0.0;`) nach `wit/plugin.wit` in dein Projekt. Wer die Zeichenfläche nutzt, bindet zusätzlich den Crate `planora-plugin-api` ein (Pfad oder Git; er hat keine Abhängigkeiten) und schreibt die Zeichenbefehle mit `planora_plugin_api::draw::Writer`.
 5. **`src/lib.rs` schreiben.** `wit_bindgen::generate!` erzeugt die Bindungen aus der WIT-Datei, dann setzt ein Typ `Guest` um. `generate_all` lässt wit-bindgen auch Bindungen für Schnittstellen aus anderen WIT-Paketen erzeugen, die eine Welt einbindet (ohne die Angabe müsste jede davon unter `with` stehen, sonst bricht der Bau ab). `plugin.wit` braucht heute keine fremden Pakete; die Angabe schadet nicht. Die Typen der Schnittstelle liegen unter `planora::plugin::…`. Das kleinste Plug-in:
    ```rust
    // Der erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
@@ -865,13 +865,19 @@ Mit dem Feature `test-host` von `planora-plugin` laufen die Tests eines Plug-ins
 - Zeichenfläche: Punkte, Fangpunkte und Textbytes je Arbeitsbereich; Darstellung, Fangen, Treffer, Ziehen, Raster, Hover und Einpassen; Tooltips im Zwischenspeicher; Hinweis auf langsame Ereignisse
 - Einfügen über max-clipboard: das Programm schickt nichts an das Plug-in, TestHost::paste gibt dem Test einen Fehler zurück
 
+## Versionen und Nebenversionen
+
+Die Schnittstelle hat die Form `<Major>.<Minor>`. Ein Programm 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y; die Ziffern stehen ohne führende Null („01.0“ und „1.00“ gelten nicht). Ein Plug-in für einen neueren Minor als den des Programms lädt nicht, ein Bruch kommt nur mit 2.0.
+
+Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente) braucht dafür nichts Eigenes: Der wasmtime-Linker bindet einen Import `@1.0.0` auch gegen eine Schnittstelle, die das Programm als `@1.1.0` bereitstellt (Test `import_1_0_0_laeuft_gegen_linker_1_1_0`). Er bindet nur innerhalb desselben Majors. Die Prüfung der Fassung leistet darum allein `api` im Manifest; `cargo planora check` wendet dieselbe Regel auf die Vertragsversion der Komponente an. Neue Funktionen in 1.1 dürfen nur dazukommen, nie eine bestehende ändern.
+
 ## Ältere Plug-ins
 
 PlanoraCAD spricht die Schnittstelle 1.0; eine Abwärtskompatibilität zu 0.1 bis 0.6 gibt es nicht. Das Programm erkennt ein älteres Plug-in am Feld `api` der `plugin.toml`. Ein schon installiertes bleibt in „Datei → Zusatzmodule → Verwalten …“ sichtbar, ist aus und zeigt: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. Bitte eine neue Fassung des Plug-ins installieren.“ Nichts stürzt ab. Der Katalog zeigt dieselbe Meldung statt „Installieren“.
 
 Ein Plug-in auf 1.0 umstellen (von 0.6 aus genügen die Schritte 1, 2 und 7):
 
-1. `wit/plugin.wit` durch `crates/planora-plugin-api/wit/plugin.wit` ersetzen (`package planora:plugin@1.0.0;`).
+1. `wit/plugin.wit` durch `sdk/planora-plugin/wit/plugin.wit` ersetzen (`package planora:plugin@1.0.0;`).
 2. In `plugin.toml` `api = "1.0"` setzen und die Version erhöhen.
 3. `run_command` streichen; Befehle kommen über `run_command_in(id, ctx)`.
 4. Fehlende Exporte ergänzen, notfalls leer (siehe das kleinste Plug-in in [Schritt 5](#erstes-plug-in-in-rust-schritt-für-schritt)), auch die neuen `run_job` und `on_job`.

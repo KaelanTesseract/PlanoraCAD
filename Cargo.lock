@@ -3515,6 +3515,7 @@ dependencies = [
  "tokio",
  "toml",
  "unic-langid",
+ "wasm-encoder 0.262.0",
  "wasmtime",
  "wasmtime-wasi",
  "wit-parser 0.261.0",

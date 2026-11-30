@@ -31,6 +31,8 @@ sha2.workspace = true
 miniz_oxide.workspace = true
 # Der Beweis-Test liest die Funktionen des Vertrags aus der WIT-Datei.
 wit-parser.workspace = true
+# Der Test zur Nebenversion baut eine winzige Komponente (schon über wit-component im Baum).
+wasm-encoder = "0.262"
 
 [lints]
 workspace = true

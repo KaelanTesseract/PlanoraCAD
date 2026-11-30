@@ -1725,7 +1725,7 @@ impl Plugin for Flaeche {
         raster_fertig(id, outcome);
     }
 
-    // Körper (0.6): dieses Plug-in legt keine an.
+    // Körper (seit 0.6): dieses Plug-in legt keine an.
     fn on_edit_body(&mut self, _body: u64, _params: Vec<u8>) -> Result<(), String> {
         Ok(())
     }

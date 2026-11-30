@@ -2,7 +2,7 @@
 //! Absturz, Fehlermeldung, Netz, Rechte, langsamer Dialog, leere Umgebung, Dauerlast in `on-result`,
 //! Socket), dazu Transaktionen, Modell lesen, Datei-Dialog, ein riesiger Baum und ein
 //! Dialog mit allen Bausteinen (`bausteine`), dessen Ereignisse als Meldung zurückkommen. Spricht
-//! Vertrag 0.6.
+//! Vertrag 1.0.
 //!
 //! Ab Plug-ins Etappe 3 dazu Riesenwerte für die Grenzen vor dem Kopieren (`riesenliste`,
 //! `riesentext`, `riesen-bytes`, `riesenfilter`, `zwei-gb-text`, `riesenbaum-an`, `riesenfehler`
@@ -59,7 +59,7 @@
 //! Gestartet meldet „job-gestartet <id>“, ein Fehler beim Start kommt als Fehler des Befehls.
 //! 16 `koerper` versucht `bodies.insert` und `bodies.own` und meldet „insert <fehler> | own <fehler>“.
 //!
-//! Körper (Vertrag 0.6, Recht `model-write`): Befehl `koerper`, das Ziel wählt den Fall (mehr als
+//! Körper (seit Vertrag 0.6, Recht `model-write`): Befehl `koerper`, das Ziel wählt den Fall (mehr als
 //! 100 Befehle nimmt der Host nicht an): 1 `koerper-recht` (`rights.request(model-write)`,
 //! `on-result` meldet „ergebnis: …“), 2 `koerper-ohne-schritt` (`insert` ohne `begin`), 3
 //! `koerper-gross` (`insert` mit `params` 1 MiB + 1 im Schritt), 4 `koerper-einfuegen` (in einem

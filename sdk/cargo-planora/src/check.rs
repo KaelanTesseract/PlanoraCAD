@@ -390,7 +390,7 @@ pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
                     .as_ref()
                     .map(ToString::to_string)
                     .unwrap_or_default();
-                if have != planora_plugin::CONTRACT_VERSION {
+                if !vertrag_ok(&have) {
                     if falsche_vertraege.insert(have.clone()) {
                         out.push(Befund::fehler("component-wrong-contract").mit("have", have));
                     }
@@ -442,6 +442,22 @@ pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
 }
 
 /// Die importierte Schnittstelle `name` der Vertragswelt.
+/// Passt die Vertragsversion der Komponente (`planora:plugin@<major>.<minor>.<patch>`) zur
+/// Schnittstelle? Dieselbe Regel wie für `api` im Manifest ([`api_supported`]): gleicher Major,
+/// Minor höchstens der des SDK. Der wasmtime-Linker des Programms bindet `@1.0.0` auch gegen eine
+/// Schnittstelle `@1.1.0`.
+fn vertrag_ok(have: &str) -> bool {
+    let mut teile = have.splitn(3, '.');
+    match (teile.next(), teile.next(), teile.next()) {
+        (Some(major), Some(minor), Some(patch))
+            if !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            api_supported(&format!("{major}.{minor}"))
+        }
+        _ => false,
+    }
+}
+
 fn soll_interface(
     soll: &Resolve,
     welt: &wit_parser::World,

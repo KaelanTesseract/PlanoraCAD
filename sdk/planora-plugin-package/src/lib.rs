@@ -34,12 +34,18 @@ pub const API_MINOR: u32 = 0;
 /// [`API_MINOR`]. Programm 1.y lädt also jedes Plug-in mit `api = "1.x"`, x ≤ y; 0.x-Plug-ins
 /// laden nicht mehr, ein Bruch gibt es nur mit 2.0.
 // Solange der Minor 0 ist, ist `minor <= API_MINOR` eine Gleichheit; die Regel bleibt für 1.1 und später.
+// Dieses `allow` entfällt, sobald `API_MINOR` größer als 0 ist.
 #[allow(clippy::absurd_extreme_comparisons)]
 pub fn api_supported(api: &str) -> bool {
     let Some((major, minor)) = api.split_once('.') else {
         return false;
     };
-    let ziffern = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    // Nur Ziffern, ohne führende Null ("01.0" und "1.00" gelten nicht).
+    let ziffern = |t: &str| {
+        !t.is_empty()
+            && t.bytes().all(|b| b.is_ascii_digit())
+            && (t.len() == 1 || !t.starts_with('0'))
+    };
     if !ziffern(major) || !ziffern(minor) {
         return false;
     }
@@ -72,6 +78,9 @@ mod tests {
             "+1.0",
             "1.0 ",
             "99999999999.0",
+            "01.0",
+            "1.00",
+            "00.0",
         ] {
             assert!(!api_supported(nein), "{nein}");
         }

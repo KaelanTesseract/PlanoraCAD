@@ -1,4 +1,4 @@
-//! Beispiel-Plug-in (Vertrag 0.6): Körper im 3D-Modell, wie ein Zahnrad-Add-in in Fusion.
+//! Beispiel-Plug-in (Vertrag 1.0): Körper im 3D-Modell, wie ein Zahnrad-Add-in in Fusion.
 //!
 //! - „Zahnrad“ (Menü „Erstellen“): ein Dialog mit Zähnen, Modul, Dicke, Bohrung und einem
 //!   optionalen Skizzenprofil. „OK“ setzt ein Stirnrad (Eingriffswinkel 20°) als Extrusion ins

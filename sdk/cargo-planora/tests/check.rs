@@ -100,6 +100,29 @@ fn falscher_vertrag() {
 }
 
 #[test]
+fn vertrag_folgt_der_versionsregel() {
+    // Gleicher Major und Minor höchstens der des SDK lädt; ein neuerer Minor oder ein anderer
+    // Major nicht (solange `API_MINOR` 0 ist, ist nur 1.0.x möglich).
+    for (neu, ok) in [
+        ("1.0.0", true),
+        ("1.0.7", true),
+        ("1.1.0", false),
+        ("2.0.0", false),
+    ] {
+        let wit = wit_mit(
+            "package planora:plugin@1.0.0;",
+            &format!("package planora:plugin@{neu};"),
+        );
+        let b = check_component(&dummy(&wit));
+        assert_eq!(
+            !codes(&b).contains(&"component-wrong-contract"),
+            ok,
+            "{neu}: {b:?}"
+        );
+    }
+}
+
+#[test]
 fn fehlender_export() {
     let wit = wit_mit(
         "export tooltip: func(workspace: string, id: u64) -> option<string>;",
