@@ -162,7 +162,7 @@ Anfragen des Plug-ins (Rechte, Netz, Datei-Dialog) blockieren das Programm nicht
 
 Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum Anlegen, Bauen, Testen und Packen noch zum Ausprobieren; das geht unter Windows und Ubuntu gleich und auch auf einem Build-Server ohne PlanoraCAD. Zwei Werkzeuge helfen dabei: das **SDK** (die Crate `planora-plugin`, die in dein Plug-in gelinkt wird, siehe [Das SDK](#das-sdk-planora-plugin)) und der Cargo-Befehl **`cargo planora`** (`new`, `build`, `check`, `pack`).
 
-> **Stand der Veröffentlichung:** `planora-plugin` und `cargo-planora` sind für crates.io vorbereitet, aber noch nicht dort veröffentlicht; das geschieht mit dem ersten Release 1.0. Bis dahin nimmst du beide aus dem Repo (`https://github.com/KaelanTesseract/PlanoraCAD`, Ordner `sdk/`), wie unten in den Schritten 2 und 3 gezeigt. Nach der Veröffentlichung entfällt jeweils die Angabe zum Repo.
+> **Stand der Veröffentlichung:** Die vier Crates `planora-plugin-draw`, `planora-plugin`, `planora-plugin-package` und `cargo-planora` (in dieser Reihenfolge) sind für crates.io vorbereitet, aber noch nicht dort veröffentlicht; das geschieht mit dem ersten Release 1.0. Bis dahin nimmst du beide aus dem Repo (`https://github.com/KaelanTesseract/PlanoraCAD`, Ordner `sdk/`), wie unten in den Schritten 2 und 3 gezeigt. Nach der Veröffentlichung entfällt jeweils die Angabe zum Repo.
 
 1. **Rust und das Ziel installieren.** Du brauchst Rust 1.95 oder neuer (`rustc --version` zeigt die Version, `rustup update` bringt sie auf Stand) und das Ziel für WebAssembly-Komponenten:
    ```
@@ -171,14 +171,14 @@ Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum 
    Fehlt das Ziel, sagt `cargo planora build` es und nennt diesen Befehl.
 2. **`cargo planora` installieren.**
    ```
-   cargo install --git https://github.com/KaelanTesseract/PlanoraCAD cargo-planora
+   cargo install --locked --git https://github.com/KaelanTesseract/PlanoraCAD cargo-planora
    ```
-   Nach der Veröffentlichung auf crates.io genügt `cargo install cargo-planora`. Der Befehl `cargo planora --help` zeigt alle Befehle; die Sprache folgt dem System, `PLANORA_LANG=de` oder `en` überschreibt sie.
+   Nach der Veröffentlichung auf crates.io genügt `cargo install --locked cargo-planora`. Der Befehl `cargo planora --help` zeigt alle Befehle; die Sprache folgt dem System, `PLANORA_LANG=de` oder `en` überschreibt sie.
 3. **Plug-in anlegen**, außerhalb des PlanoraCAD-Repos (liegt der Ordner darin, hält Cargo ihn für einen Teil des Repo-Workspace):
    ```
-   cargo planora new mein-plugin --sdk-git https://github.com/KaelanTesseract/PlanoraCAD --tag <tag>
+   cargo planora new mein-plugin --sdk-git https://github.com/KaelanTesseract/PlanoraCAD
    ```
-   Der Name besteht aus Kleinbuchstaben, Ziffern und „-“ und beginnt mit einem Buchstaben; die Kennung des Plug-ins wird `local.mein-plugin`. `--sdk-git` (mit `--tag` für eine feste Fassung) sagt der `Cargo.toml`, wo das SDK liegt, solange es nicht auf crates.io steht; `--sdk-path <ordner>` nimmt ein SDK aus einem Ordner auf deinem Rechner. Ohne beides steht die Version von crates.io in der `Cargo.toml`, die es erst nach der Veröffentlichung gibt. Das Werkzeug legt an:
+   Der Name besteht aus Kleinbuchstaben, Ziffern und „-“ und beginnt mit einem Buchstaben; die Kennung des Plug-ins wird `local.mein-plugin`. `--sdk-git` sagt der `Cargo.toml`, wo das SDK liegt, solange es nicht auf crates.io steht; `--sdk-git <url> --tag <tag>` nimmt später eine feste Fassung (einen Tag gibt es noch nicht); `--sdk-path <ordner>` nimmt ein SDK aus einem Ordner auf deinem Rechner. Ohne beides steht die Version von crates.io in der `Cargo.toml`, die es erst nach der Veröffentlichung gibt. Das Werkzeug legt an:
    - `Cargo.toml` (Crate-Art `cdylib` für das Plug-in und `rlib` für die Tests, `planora-plugin` als Abhängigkeit und mit dem Feature `test-host` als Entwicklungs-Abhängigkeit),
    - `plugin.toml` (das Manifest, Felder siehe [oben](#die-datei-plugintoml); `api` setzt es passend zum SDK),
    - `src/lib.rs` (ein Befehl „Grüßen“ mit einem Dialog),
@@ -951,7 +951,7 @@ Mit dem Feature `test-host` von `planora-plugin` laufen die Tests eines Plug-ins
 
 Die Schnittstelle hat die Form `<Major>.<Minor>`. Ein Programm 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y; die Ziffern stehen ohne führende Null („01.0“ und „1.00“ gelten nicht). Ein Plug-in für einen neueren Minor als den des Programms lädt nicht, ein Plug-in mit `api = "0.x"` ebenfalls nicht, und ein Bruch kommt nur mit 2.0. Die Regel steht an einer Stelle (`planora_plugin_package::api_supported`), die PlanoraCAD und `cargo planora check` gemeinsam benutzen.
 
-Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente) braucht dafür nichts Eigenes: Der wasmtime-Linker bindet einen Import `@1.0.0` auch gegen eine Schnittstelle, die das Programm als `@1.1.0` bereitstellt (Test `import_1_0_0_laeuft_gegen_linker_1_1_0`). Er bindet nur innerhalb desselben Majors. Die Prüfung der Fassung leistet darum allein `api` im Manifest; `cargo planora check` wendet dieselbe Regel auf die Vertragsversion der Komponente an. Neue Funktionen in 1.1 dürfen nur dazukommen, nie eine bestehende ändern. Das `api` im Manifest muss zum Minor des SDK passen, mit dem du baust (`cargo planora new` und `cargo planora build` schreiben es); eine Komponente, die gegen 1.1 gebaut ist, aber `api = "1.0"` trägt, lehnen `cargo planora check` (mit `contract-newer-than-api`) und PlanoraCAD (mit `plugin-contract-newer`) mit einer klaren Meldung ab.
+Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente) braucht dafür nichts Eigenes: Der wasmtime-Linker bindet einen Import `@1.0.0` auch gegen eine Schnittstelle, die das Programm als `@1.1.0` bereitstellt (Test `import_1_0_0_laeuft_gegen_linker_1_1_0`). Er bindet nur innerhalb desselben Majors. Die Prüfung der Fassung leistet darum allein `api` im Manifest; `cargo planora check` wendet dieselbe Regel auf die Vertragsversion der Komponente an. Neue Funktionen in 1.1 dürfen nur dazukommen, nie eine bestehende ändern. Das `api` im Manifest muss zum Minor des SDK passen, mit dem du baust. Nur `cargo planora new` schreibt es; `cargo planora build` kopiert die `plugin.toml` unverändert. Setze `api` nach einer Aktualisierung des SDK also von Hand auf dessen Minor (`planora_plugin::API_VERSION`); vergisst du es, meldet `cargo planora check` `contract-newer-than-api`; eine Komponente, die gegen 1.1 gebaut ist, aber `api = "1.0"` trägt, lehnen `cargo planora check` (mit `contract-newer-than-api`) und PlanoraCAD (mit `plugin-contract-newer`) mit einer klaren Meldung ab.
 
 ## Ältere Plug-ins
 

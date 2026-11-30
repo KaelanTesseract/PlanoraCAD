@@ -403,9 +403,8 @@ const DOS_DATE: u16 = (1 << 5) | 1;
 /// Bei mehr als 65535 Einträgen, Namen über 65535 Bytes oder Paketen über 4 GiB (das ZIP-Format
 /// ohne ZIP64 kann sie nicht fassen).
 //
-// Warum ein eigener Schreiber und nicht `planora_exchange::ZipWriter`: `planora-exchange` steht
-// unter der GPL und hängt an `planora-i18n`; diese Crate soll ohne Programm-Quellcode bauen und
-// nur freizügige Abhängigkeiten haben.
+// Warum ein eigener Schreiber: Die Crate soll für sich allein bauen, ohne weitere PlanoraCAD-
+// Crates, und nur freizügige Bibliotheken (hier `miniz_oxide`) einbinden.
 pub fn write_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     assert!(entries.len() <= usize::from(u16::MAX), "zu viele Einträge");
     let mut out = Vec::new();
