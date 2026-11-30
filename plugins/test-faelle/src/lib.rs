@@ -1223,6 +1223,10 @@ fn rechnen(ms: u64) {
 impl Faelle {
     /// Die Anmeldung (`init`).
     fn anmelden(info: HostInfo) -> Result<Registration, String> {
+        // Ein Absturz in `init` (Etappe 7, Stacktrace): die Sprache „x-init-absturz“ löst ihn aus.
+        if info.language == "x-init-absturz" {
+            absturz_trap();
+        }
         if info.language == "x-riesen" {
             // 200 000 Befehle mit je 2 KiB Beschriftung (zusammen über 400 MiB) auf demselben Text.
             // Der Host muss sie vor dem Kopieren ablehnen (danach gäbe `post-return` den geteilten

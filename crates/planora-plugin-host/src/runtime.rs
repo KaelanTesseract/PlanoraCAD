@@ -1704,6 +1704,7 @@ impl Engine {
             plugin,
             dead: false,
             last_trace: Vec::new(),
+            trace_dev: false,
             stdout,
             stderr,
             _ticker: Arc::clone(&self.ticker),
@@ -2372,7 +2373,19 @@ fn classify(e: &wasmtime::Error, oom: bool) -> PluginError {
     if e.downcast_ref::<Trap>() == Some(&Trap::Interrupt) {
         return PluginError::Timeout;
     }
-    PluginError::Trap(format!("{e:#}"))
+    PluginError::Trap(kurze_meldung(e))
+}
+
+/// Die kurze Meldung eines Absturzes: die Ursachenkette ohne den WebAssembly-Stacktrace (der
+/// steht, nur für Entwicklungs-Plug-ins, im [`HostEvent::Trace`](crate::HostEvent::Trace)).
+fn kurze_meldung(e: &wasmtime::Error) -> String {
+    e.chain()
+        .map(|c| c.to_string())
+        // Der Stacktrace hängt als eigene Ebene der Kette an (Anfang „error while executing at
+        // wasm backtrace:“, mehrzeilig).
+        .filter(|t| !t.contains("wasm backtrace:"))
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// Eine laufende Plug-in-Instanz. Nach einem Ausfall ist sie „tot“: jeder weitere Aufruf gibt
@@ -2386,6 +2399,8 @@ pub struct Instance {
     dead: bool,
     /// Der Stacktrace des letzten Absturzes (leer ohne Trap oder ohne Debug-Angaben).
     last_trace: Vec<TraceFrame>,
+    /// Ob `last_trace` gefüllt wird (nur Entwicklungs-Plug-ins; sonst kostet es nichts).
+    trace_dev: bool,
     stdout: Ausgabe,
     stderr: Ausgabe,
     _ticker: Arc<Ticker>,
@@ -2405,6 +2420,11 @@ impl Instance {
     /// mitbuchen).
     pub fn konto(&self) -> Arc<Speicherkonto> {
         Arc::clone(&self.store.data().limits.konto)
+    }
+
+    /// Schaltet das Aufzeichnen des Stacktraces ein (Entwicklungs-Plug-ins).
+    pub fn set_trace(&mut self, on: bool) {
+        self.trace_dev = on;
     }
 
     /// Der Stacktrace des letzten Absturzes dieser Instanz (leer, wenn es keinen gab).
@@ -2429,7 +2449,9 @@ impl Instance {
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
-            self.last_trace = backtrace_of(&e);
+            if self.trace_dev {
+                self.last_trace = backtrace_of(&e);
+            }
             classify(&e, self.store.data().limits.oom)
         })
     }
@@ -2732,7 +2754,6 @@ impl Instance {
         self.forward_output();
         result.map_err(|e| {
             self.dead = true;
-            self.last_trace = backtrace_of(&e);
             classify(&e, self.store.data().limits.oom)
         })
     }

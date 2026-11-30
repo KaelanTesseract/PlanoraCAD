@@ -1897,6 +1897,8 @@ type Started = Result<(Instance, Registration, PluginTexts), PluginError>;
 struct Loaded {
     generation: u64,
     result: Started,
+    /// Stacktrace eines Absturzes in `init` (nur Entwicklungs-Plug-ins).
+    trace: Vec<runtime::TraceFrame>,
 }
 
 /// Was der Host je Eintrag zusätzlich braucht (Index wie `entries`).
@@ -3636,6 +3638,7 @@ impl PluginHost {
                 let d = data::Datenordner::in_root(&data_root, &data_key, manifest.data_mb);
                 d.sweep_parts();
                 lock(&mailbox).data = Some(Arc::new(d));
+                let mut trace = Vec::new();
                 let result = start_instance(
                     &engine,
                     cache.as_deref(),
@@ -3644,8 +3647,14 @@ impl PluginHost {
                     info,
                     mailbox,
                     job_files,
+                    dev,
+                    &mut trace,
                 );
-                let _ = tx.send(Loaded { generation, result });
+                let _ = tx.send(Loaded {
+                    generation,
+                    result,
+                    trace,
+                });
             });
         match spawned {
             Ok(h) => self.slots[i].starter = Some(h),
@@ -3709,6 +3718,7 @@ impl PluginHost {
             }
             Err(e) => {
                 self.drain(i);
+                self.emit_trace(i, &e, &loaded.trace);
                 self.fail(i, FailKind::of(&e), e.to_string());
             }
         }
@@ -3825,7 +3835,12 @@ impl PluginHost {
         if let Err(e) = &result
             && !matches!(e, PluginError::Plugin(_))
         {
-            self.trace(i, e);
+            let frames = self.slots[i]
+                .instance
+                .as_ref()
+                .map(|inst| inst.last_trace().to_vec())
+                .unwrap_or_default();
+            self.emit_trace(i, e, &frames);
             self.fail(i, FailKind::of(e), e.to_string());
         }
         result
@@ -3902,15 +3917,8 @@ impl PluginHost {
 
     /// Meldet den Stacktrace eines Absturzes von Eintrag `i`, aber nur für ein Entwicklungs-
     /// Plug-in (ein installiertes behält die kurze Meldung).
-    fn trace(&mut self, i: usize, e: &PluginError) {
-        if !matches!(e, PluginError::Trap(_)) || !self.entries[i].is_dev() {
-            return;
-        }
-        let Some(inst) = self.slots[i].instance.as_ref() else {
-            return;
-        };
-        let frames = inst.last_trace();
-        if frames.is_empty() {
+    fn emit_trace(&mut self, i: usize, e: &PluginError, frames: &[runtime::TraceFrame]) {
+        if !matches!(e, PluginError::Trap(_)) || !self.entries[i].is_dev() || frames.is_empty() {
             return;
         }
         let text = raw::clip_to(&runtime::format_trace(frames), MAX_TRACE);
@@ -3982,6 +3990,7 @@ fn end_data(mb: &Arc<Mutex<Mailbox>>) {
 }
 
 /// Im Hintergrund-Thread: Dateien lesen, Komponente laden, Instanz anlegen, `init`.
+#[allow(clippy::too_many_arguments)] // Der Start-Thread reicht alles einzeln herein.
 fn start_instance(
     engine: &Arc<Engine>,
     cache: Option<&std::path::Path>,
@@ -3990,6 +3999,8 @@ fn start_instance(
     info: HostInfo,
     mailbox: Arc<Mutex<Mailbox>>,
     job_files: jobs::SharedJobFiles,
+    dev: bool,
+    trace: &mut Vec<runtime::TraceFrame>,
 ) -> Started {
     Engine::check_api(manifest)?;
     let (wasm, languages) = places::read_files(dir).map_err(|e| {
@@ -4020,7 +4031,15 @@ fn start_instance(
         mailbox: Arc::downgrade(&mailbox),
     };
     lock(&mailbox).jobs = Some(Arc::new(jobs::Jobs::new(basis)));
-    let registration = instance.init(info)?;
+    instance.set_trace(dev);
+    let registration = match instance.init(info) {
+        Ok(r) => r,
+        Err(e) => {
+            // Der Absturz in `init`: die Instanz geht gleich verloren, die Rahmen gehen mit.
+            trace.extend_from_slice(instance.last_trace());
+            return Err(e);
+        }
+    };
     if let Err(e) = check_registration(&registration) {
         instance.shutdown();
         return Err(e);

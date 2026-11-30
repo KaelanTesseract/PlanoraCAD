@@ -74,6 +74,16 @@ fn gestartet(name: &str, dev: bool) -> (PluginHost, PathBuf) {
     (h, root)
 }
 
+/// Die Meldung ist kurz: eine Zeile, ohne Stacktrace und ohne Pfade.
+fn kurz(reason: &str) {
+    assert!(!reason.is_empty());
+    assert!(!reason.contains('\n'), "mehrzeilig: {reason}");
+    assert!(!reason.contains("backtrace"), "{reason}");
+    assert!(!reason.contains(".rs"), "{reason}");
+    assert!(!reason.contains('\\'), "{reason}");
+    assert!(!reason.contains("test_faelle"), "{reason}");
+}
+
 #[test]
 fn dev_absturz_hat_stacktrace() {
     let (mut h, root) = gestartet("dev-trap", true);
@@ -90,14 +100,21 @@ fn dev_absturz_hat_stacktrace() {
     let text = traces[0];
     assert!(text.contains("test_faelle"), "{text}");
     assert!(text.contains(".rs:"), "{text}");
-    // Der Ausfall selbst bleibt: genau einmal, als Absturz.
-    assert!(events.iter().any(|e| matches!(
-        e,
-        HostEvent::Failed {
-            kind: FailKind::Crash,
-            ..
-        }
-    )));
+    // Der Ausfall selbst bleibt: genau einmal, als Absturz, mit kurzer Meldung (der Stack steht
+    // nur im Trace-Ereignis, nicht doppelt im Grund).
+    let gruende: Vec<&String> = events
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::Failed {
+                reason,
+                kind: FailKind::Crash,
+                ..
+            } => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(gruende.len(), 1, "{events:?}");
+    kurz(gruende[0]);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -110,11 +127,19 @@ fn ohne_entwicklermodus_kein_stacktrace() {
         !events.iter().any(|e| matches!(e, HostEvent::Trace { .. })),
         "{events:?}"
     );
-    // Die kurze Meldung wie bisher.
-    assert!(events.iter().any(|e| matches!(
-        e,
-        HostEvent::Failed { reason, kind: FailKind::Crash, .. } if !reason.is_empty()
-    )));
+    // Die kurze Meldung wie vor Task 15: eine Zeile, kein Stacktrace, keine Pfade.
+    let reason = events
+        .iter()
+        .find_map(|e| match e {
+            HostEvent::Failed {
+                reason,
+                kind: FailKind::Crash,
+                ..
+            } => Some(reason),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("kein Absturz: {events:?}"));
+    kurz(reason);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -192,4 +217,40 @@ fn format_trace_ohne_angaben() {
         zwei.lines().last(),
         Some("  2: zahnrad::kontur (src/lib.rs:231)")
     );
+}
+
+#[test]
+fn dev_absturz_in_init_hat_stacktrace() {
+    let root = wurzel("init-trap");
+    let mut h = PluginHost::new(orte(&root, false));
+    h.set_language("x-init-absturz");
+    h.start_all(&BTreeMap::new());
+    let dir = root.join("bau").join("planora").join(FAELLE);
+    paket().unpack_to(&dir).unwrap();
+    h.add_dev(dir).unwrap();
+    let start = Instant::now();
+    let mut events = Vec::new();
+    while !events.iter().any(|e| matches!(e, HostEvent::Failed { .. })) {
+        events.extend(h.poll());
+        assert!(start.elapsed() < Duration::from_secs(60), "{events:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let text = events
+        .iter()
+        .find_map(|e| match e {
+            HostEvent::Trace { plugin, text } if plugin == FAELLE => Some(text),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("kein Trace: {events:?}"));
+    assert!(text.contains("test_faelle"), "{text}");
+    assert!(text.contains(".rs:"), "{text}");
+    let reason = events
+        .iter()
+        .find_map(|e| match e {
+            HostEvent::Failed { reason, .. } => Some(reason),
+            _ => None,
+        })
+        .unwrap();
+    kurz(reason);
+    let _ = std::fs::remove_dir_all(root);
 }
