@@ -74,7 +74,7 @@ fn kaputte_lizenzliste_blockiert_nicht() {
     let faelle: [(&str, Vec<u8>, &str); 3] = [
         ("kein TOML", b"kein toml".to_vec(), "licenses-bad"),
         ("zu groß", zu_gross, "licenses-too-large"),
-        ("kein UTF-8", vec![0xff, 0xfe, b'a'], "package-not-utf8"),
+        ("kein UTF-8", vec![0xff, 0xfe, b'a'], "licenses-bad"),
     ];
     for (was, bytes, code) in faelle {
         let p = Package::read(&paket_mit(Some(&bytes))).unwrap_or_else(|e| panic!("{was}: {e}"));

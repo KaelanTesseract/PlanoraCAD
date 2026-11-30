@@ -2188,3 +2188,104 @@ fn neu_laden_bleibt_bei_fehlendem_dev_ordner() {
     assert_eq!(entry_state(&h, FAELLE), Some(EntryState::Running));
     assert_eq!(h.ws.config.plugin_dev.folders, vec![dev]);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Abschnitt „Lizenzen“ in den Details (Etappe 7, Task 16)
+// ---------------------------------------------------------------------------------------------
+
+/// Schreibt eine `licenses.toml` in den Ordner des installierten Plug-ins `id`.
+fn lizenzliste_schreiben(places: &Places, id: &str, inhalt: &[u8]) {
+    std::fs::write(places.user.join(id).join("licenses.toml"), inhalt).unwrap();
+}
+
+const LIZENZLISTE: &str = r#"
+[[library]]
+name = "serde"
+version = "1.0.200"
+license = "MIT OR Apache-2.0"
+text = "Der MIT-Lizenztext von serde"
+
+[[library]]
+name = "geheim"
+version = "0.3.1"
+license = "Proprietary"
+text = ""
+"#;
+
+fn anzahl(seen: &[Seen], text: &str) -> usize {
+    seen.iter().filter(|s| s.text == text).count()
+}
+
+/// Je Bibliothek eine Zeile „Name Version – SPDX“ unter „Lizenzen“.
+#[test]
+fn lizenzabschnitt_zeigt_bibliotheken() {
+    let places = orte("lizenz-liste", &[], &["beispiel-hallo"]);
+    lizenzliste_schreiben(&places, HALLO, LIZENZLISTE.as_bytes());
+    let mut h = harness("lizenz-liste", places, Config::default());
+    let seen = bild(&mut h, vec![]);
+    assert_eq!(h.w.selected_in(&h.ws.plugins).as_deref(), Some(HALLO));
+    for text in [
+        "Lizenzen",
+        "serde 1.0.200 – MIT OR Apache-2.0",
+        "geheim 0.3.1 – Proprietary",
+    ] {
+        assert!(has(&seen, text), "„{text}“ fehlt: {}", join(&seen));
+    }
+    assert!(!has(&seen, "keine Angaben"), "{}", join(&seen));
+}
+
+/// Ohne Liste und mit kaputter Liste: „keine Angaben“, bei der kaputten mit Grund; das Plug-in
+/// läuft trotzdem.
+#[test]
+fn lizenzabschnitt_ohne_angaben() {
+    // Keine Datei.
+    let places = orte("lizenz-fehlt", &[], &["beispiel-hallo"]);
+    // Das Testpaket bringt eine Liste mit: sie wegnehmen.
+    std::fs::remove_file(places.user.join(HALLO).join("licenses.toml")).unwrap();
+    let mut h = harness("lizenz-fehlt", places, Config::default());
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, "Lizenzen"), "{}", join(&seen));
+    assert!(has(&seen, "keine Angaben"), "{}", join(&seen));
+    assert!(!seen.iter().any(|s| s.text.contains("nicht lesbar")));
+
+    // Kein TOML und kein UTF-8: „keine Angaben“ plus Grund.
+    for (name, bytes) in [
+        ("toml", b"das ist kein toml = = =".to_vec()),
+        ("utf8", vec![0xff, 0xfe, b'a']),
+    ] {
+        let places = orte(&format!("lizenz-kaputt-{name}"), &[], &["beispiel-hallo"]);
+        lizenzliste_schreiben(&places, HALLO, &bytes);
+        let mut h = harness(&format!("lizenz-kaputt-{name}"), places, Config::default());
+        let seen = bild(&mut h, vec![]);
+        assert!(has(&seen, "keine Angaben"), "{name}: {}", join(&seen));
+        assert!(
+            seen.iter().any(|s| s
+                .text
+                .starts_with("Die Lizenzliste (licenses.toml) ist nicht lesbar")),
+            "{name}: {}",
+            join(&seen)
+        );
+        assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
+    }
+}
+
+/// Eine nicht GPL-verträgliche Bibliothek zeigt nur den Hinweis; der Schalter bleibt bedienbar.
+#[test]
+fn unvertraegliche_lizenz_nur_hinweis() {
+    let places = orte("lizenz-hinweis", &[], &["beispiel-hallo"]);
+    lizenzliste_schreiben(&places, HALLO, LIZENZLISTE.as_bytes());
+    let mut h = harness("lizenz-hinweis", places, Config::default());
+    let hinweis = "Lizenz unbekannt oder nicht GPL-verträglich";
+    let seen = bild(&mut h, vec![]);
+    // Der eigene Eintrag des Manifests ist verträglich: der Hinweis kommt von der Bibliothek.
+    assert_eq!(anzahl(&seen, hinweis), 1, "{}", join(&seen));
+    assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
+    schalten(&mut h, HALLO);
+    assert!(
+        matches!(entry_state(&h, HALLO), Some(EntryState::Off)),
+        "{:?}",
+        entry_state(&h, HALLO)
+    );
+    schalten(&mut h, HALLO);
+    assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
+}

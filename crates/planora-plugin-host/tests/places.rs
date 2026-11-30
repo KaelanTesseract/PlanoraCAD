@@ -441,3 +441,58 @@ fn provenance_catalog_flag() {
     .unwrap();
     assert_eq!(places::read_provenance(&dir), Some(herkunft()));
 }
+
+/// Die Lizenzliste liegt im Fund: eine gute Liste, keine Datei, eine kaputte Datei (auch ohne
+/// UTF-8); bei mitgelieferten, installierten und Entwicklungsordnern gleich.
+#[test]
+fn found_liest_lizenzliste() {
+    use planora_plugin_host::license_list::{Library, LicenseList, Licenses};
+    let p = orte("lizenzliste");
+    let dir = mitliefern(&p, &paket("beispiel-hallo"));
+    let liste = LicenseList {
+        libraries: vec![
+            Library {
+                name: "a".into(),
+                version: "1.0.0".into(),
+                license: "MIT".into(),
+                text: "MIT License".into(),
+            },
+            Library {
+                name: "b".into(),
+                version: "0.2.1".into(),
+                license: "Proprietary".into(),
+                text: String::new(),
+            },
+        ],
+    };
+    std::fs::write(dir.join("licenses.toml"), liste.to_toml()).unwrap();
+    let found = places::scan(&p);
+    assert_eq!(found.len(), 1);
+    match &found[0].licenses {
+        Licenses::List(l) => assert_eq!(l.libraries.len(), 2),
+        andere => panic!("{andere:?}"),
+    }
+    assert_eq!(found[0].licenses, Licenses::List(liste));
+
+    // Der Entwicklungsordner liest dieselbe Datei.
+    let dev = places::examine_dev(&dir, None);
+    assert!(matches!(dev.licenses, Licenses::List(_)), "{dev:?}");
+
+    // Keine Datei: Missing.
+    std::fs::remove_file(dir.join("licenses.toml")).unwrap();
+    assert_eq!(places::scan(&p)[0].licenses, Licenses::Missing);
+    assert_eq!(places::examine_dev(&dir, None).licenses, Licenses::Missing);
+
+    // Kein UTF-8: kaputt mit `licenses-bad`, das Plug-in bleibt startbar.
+    std::fs::write(dir.join("licenses.toml"), [0xffu8, 0xfe, b'a']).unwrap();
+    let found = places::scan(&p);
+    assert_eq!(found[0].problem, None);
+    match &found[0].licenses {
+        Licenses::Broken(e) => {
+            use planora_plugin_package::Coded;
+            assert_eq!(e.code(), "licenses-bad");
+        }
+        andere => panic!("{andere:?}"),
+    }
+    aufraeumen(&p);
+}

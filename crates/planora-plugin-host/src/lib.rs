@@ -38,7 +38,7 @@ pub mod texts;
 // Die festen Kennungen stehen in `codes`; hier bleiben die alten Pfade.
 pub use codes::{NO_TRANSACTION, PARAMS_TOO_LARGE, STEP_TOO_LARGE, TRANSACTION_OPEN, with_text};
 pub use jobs::{FinishedJob, JobFiles, JobOutcome, JobStart};
-pub use planora_plugin_package::{licenses, manifest, package};
+pub use planora_plugin_package::{license_list, licenses, manifest, package};
 pub use raw::MAX_DIALOG_BYTES;
 pub use services::{DocState, HostServices};
 

@@ -1049,9 +1049,90 @@ fn show_details(
                         actions.push(Action::Remove(e.id.clone()));
                     }
                 }
+                show_licenses(ui, e, f, dark);
             });
         },
     );
+}
+
+/// Höchste Höhe des Lizenztextes einer Bibliothek; längere Texte rollen.
+const LICENSE_TEXT_MAX_H: f32 = 300.0;
+
+/// Der Abschnitt „Lizenzen“: zuerst die eigene Lizenz aus dem Manifest, dann je Bibliothek eine
+/// Zeile „Name Version – SPDX“, aufklappbar mit dem Lizenztext. Eine nicht GPL-verträgliche
+/// Lizenz bekommt nur den Hinweis an der Zeile. Fehlt die Liste oder ist sie kaputt, steht da
+/// „keine Angaben“ (bei der kaputten mit dem Grund, klein darunter).
+fn show_licenses(
+    ui: &mut egui::Ui,
+    e: &PluginEntry,
+    f: &planora_plugin_host::places::Found,
+    dark: bool,
+) {
+    use planora_plugin_host::license_list::Licenses;
+    ui.add_space(theme::SPACE_2);
+    ui.separator();
+    ui.strong(tr!("addins-licenses-title"));
+    ui.label(tr!(
+        "addins-licenses-own",
+        license = f.manifest.license.as_str()
+    ));
+    match &f.licenses {
+        Licenses::Missing => {
+            ui.weak(tr!("addins-licenses-none"));
+        }
+        Licenses::Broken(error) => {
+            ui.weak(tr!("addins-licenses-none"));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(planora_plugin_host::texts::coded(error))
+                        .small()
+                        .weak(),
+                )
+                .wrap(),
+            );
+        }
+        Licenses::List(list) if list.libraries.is_empty() => {
+            ui.weak(tr!("addins-licenses-empty"));
+        }
+        Licenses::List(list) => {
+            for (i, lib) in list.libraries.iter().enumerate() {
+                let spdx = if lib.license.trim().is_empty() {
+                    tr!("addins-license-spdx-none")
+                } else {
+                    lib.license.clone()
+                };
+                let row = format!("{} {} – {}", lib.name, lib.version, spdx);
+                let id = ui.make_persistent_id(("planora_addins_license", &e.id, f.origin, i));
+                egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    id,
+                    false,
+                )
+                .show_header(ui, |ui| {
+                    ui.label(row);
+                    if !license_ok(&lib.license) {
+                        ui.colored_label(
+                            theme::palette(dark).warning,
+                            tr!("plugin-license-unknown"),
+                        );
+                    }
+                })
+                .body(|ui| {
+                    if lib.text.trim().is_empty() {
+                        ui.weak(tr!("addins-license-text-missing"));
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt(id.with("text"))
+                            .max_height(LICENSE_TEXT_MAX_H)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.add(egui::Label::new(lib.text.as_str()).wrap());
+                            });
+                    }
+                });
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

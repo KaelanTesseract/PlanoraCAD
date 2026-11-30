@@ -70,7 +70,8 @@ impl Licenses {
                 Ok(list) => Licenses::List(list),
                 Err(e) => Licenses::Broken(e),
             },
-            Err(_) => Licenses::Broken(PackageError::NotUtf8(LICENSES_NAME.to_string())),
+            // Die Lizenzliste meldet jeden Lesefehler als `licenses-bad` (nicht `package-not-utf8`).
+            Err(e) => Licenses::Broken(PackageError::LicensesBad(format!("{LICENSES_NAME}: {e}"))),
         }
     }
 }

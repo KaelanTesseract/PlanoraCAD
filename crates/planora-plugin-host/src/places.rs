@@ -9,6 +9,7 @@ use crate::package::{MAX_WASM, Package};
 use crate::rights::Source;
 use crate::runtime::{Component, Engine, PluginError};
 use planora_i18n::tr;
+use planora_plugin_package::{Licenses, read_licenses};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -117,6 +118,9 @@ pub struct Found {
     /// `herkunft.json` eines vom Nutzer installierten Ordners (beim Durchsuchen gelesen; so bleibt
     /// die Herkunft des vorigen Stands bekannt, auch wenn der Ordner inzwischen ersetzt ist).
     pub provenance: Option<Provenance>,
+    /// Die Lizenzliste (`licenses.toml`) des Ordners; fehlt oder ist sie kaputt, bleibt das
+    /// Plug-in trotzdem startbar (die Verwaltung zeigt dann „keine Angaben“).
+    pub licenses: Licenses,
 }
 
 impl Found {
@@ -181,6 +185,7 @@ fn examine(dir: &Path, origin: Origin, hint: Option<&str>) -> Found {
         manifest: placeholder(hint.unwrap_or(&dir_name)),
         problem: Some(problem),
         provenance: None,
+        licenses: read_licenses(dir),
     };
     let text = match std::fs::read_to_string(dir.join(MANIFEST_FILE)) {
         Ok(t) => t,
@@ -218,6 +223,7 @@ fn examine(dir: &Path, origin: Origin, hint: Option<&str>) -> Found {
             Origin::User => read_provenance(dir),
             Origin::Bundled | Origin::Dev => None,
         },
+        licenses: read_licenses(dir),
     }
 }
 
