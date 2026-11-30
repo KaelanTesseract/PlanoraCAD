@@ -181,6 +181,11 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "Die Datei „{file}“ ist kein gültiger Text (UTF-8).",
         "The file “{file}” is not valid text (UTF-8).",
     ),
+    (
+        "duplicate-entry",
+        "Das Paket enthält den Eintrag „{name}“ mehrmals.",
+        "The package contains the entry “{name}” more than once.",
+    ),
     // Befunde von `check`
     (
         "file-missing",

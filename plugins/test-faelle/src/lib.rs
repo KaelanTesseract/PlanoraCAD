@@ -102,6 +102,13 @@
 //! „vertrag-recht <true|false>“), 14 bis 16 Fläche `pruef` (`set-layers` mit der Ebene
 //! `vertrag`, `set-selection` der Linie 42, `fit-view`), 17 `document.remove` in einem Schritt,
 //! 18 `set-grid` 2,5 mm auf `pruef`.
+//! Grenzfälle der Laufzeit (Restpunkte Task 1a), ebenfalls im Befehl `vertrag`: 19 Argumente
+//! (meldet „argumente <Zahl> [<a|b|…>]“), 20 eine kurze Wartezeit von 50 ms („gewartet <true|false>“),
+//! 21 fünf Wartezeiten von 20 ms hintereinander („mehrfach gewartet <true|false>“), 22
+//! `monotonic-clock.subscribe-instant` 50 ms nach jetzt („instant gewartet <true|false>“), 23 hält
+//! 5000 Wartegriffe fest, mehr als die Ressourcentabelle des Hosts fasst (4096; ein Trap), 24 meldet
+//! die Zahl der `on-result`-Aufrufe dieser Instanz („ergebnisse <Zahl>“). 22 und 23 gibt es nur in
+//! WebAssembly (im Test-Host ein Fehler).
 //! Die Fälle heißen im Quelltext `VERTRAG_*`, in den Tests ebenso.
 
 // `ui::choose_file` hat mehr als sieben Parameter.
@@ -125,7 +132,7 @@ use planora_plugin::{
     model, net, rights, settings, ui,
 };
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Das Plug-in; sein Zustand steht in `static`s. Öffentlich wie die Beispiele, sonst gälte es auf
@@ -381,6 +388,8 @@ fn riesenliste() -> ManuallyDrop<Dialog> {
 }
 /// `schreibrecht` oder `datei` lief: `on-result` meldet das Ergebnis.
 static MELDEN: AtomicBool = AtomicBool::new(false);
+/// Zahl der `on-result`-Aufrufe dieser Instanz (`vertrag` Fall 24).
+static ERGEBNISSE: AtomicUsize = AtomicUsize::new(0);
 /// `baum-schreibt` lief: `tree` versucht, das Dokument zu ändern.
 static BAUM_SCHREIBT: AtomicBool = AtomicBool::new(false);
 /// `dienst-last` lief: jedes `on-result` liest das Dokument und fragt wieder ein Recht an.
@@ -1090,6 +1099,44 @@ const VERTRAG_FL_AUSWAHL: u64 = 15;
 const VERTRAG_FL_EINPASSEN: u64 = 16;
 const VERTRAG_ABSCHNITT_WEG: u64 = 17;
 const VERTRAG_FL_RASTER: u64 = 18;
+const VERTRAG_ARGUMENTE: u64 = 19;
+const VERTRAG_WARTEN_KURZ: u64 = 20;
+const VERTRAG_WARTEN_MEHRFACH: u64 = 21;
+const VERTRAG_WARTEN_INSTANT: u64 = 22;
+const VERTRAG_TABELLE_FUELLEN: u64 = 23;
+const VERTRAG_ERGEBNISSE: u64 = 24;
+
+/// Wartet über `monotonic-clock.subscribe-instant` bis 50 ms nach jetzt; `true`, wenn die Uhr danach
+/// den Zeitpunkt erreicht hat.
+#[cfg(target_arch = "wasm32")]
+fn warten_instant() -> Result<bool, String> {
+    use wasip2::clocks::monotonic_clock as uhr;
+    let ziel = uhr::now() + 50_000_000;
+    uhr::subscribe_instant(ziel).block();
+    Ok(uhr::now() >= ziel)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn warten_instant() -> Result<bool, String> {
+    Err("nur in WebAssembly".into())
+}
+
+/// Hält Wartegriffe fest, bis die Ressourcentabelle des Hosts (4096) voll ist; dort bricht das
+/// Plug-in mit einem Trap ab. Kommt es doch zurück, meldet es die Zahl der Griffe.
+#[cfg(target_arch = "wasm32")]
+fn tabelle_fuellen() -> Result<usize, String> {
+    use wasip2::clocks::monotonic_clock as uhr;
+    let mut griffe = Vec::new();
+    for _ in 0..5000 {
+        griffe.push(uhr::subscribe_duration(1_000_000));
+    }
+    Ok(griffe.len())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn tabelle_fuellen() -> Result<usize, String> {
+    Err("nur in WebAssembly".into())
+}
 
 /// Die Beweisfälle vor dem Einfrieren (Etappe 7, Task 18) im Befehl `vertrag`; das Ziel wählt
 /// den Fall (die 100 Befehle sind voll). Jeder ruft einen Import, den sonst kein Fall prüft.
@@ -1222,6 +1269,46 @@ fn vertrag_fall(fall: u64) -> Result<(), String> {
         }
         // `set-grid`: Raster 2,5 mm auf der Fläche `pruef`.
         VERTRAG_FL_RASTER => canvas::set_grid("pruef", 2.5),
+        // Die Aufrufargumente der Komponente (`wasi:cli/environment.get-arguments`).
+        VERTRAG_ARGUMENTE => {
+            let args: Vec<String> = std::env::args().collect();
+            let text = format!("argumente {} [{}]", args.len(), args.join("|"));
+            ui::message(Level::Info, &text);
+            Ok(())
+        }
+        // Eine Wartezeit innerhalb der Frist: kehrt nach etwa 50 ms zurück.
+        VERTRAG_WARTEN_KURZ => {
+            let t = std::time::Instant::now();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let ok = t.elapsed() >= std::time::Duration::from_millis(50);
+            ui::message(Level::Info, &format!("gewartet {ok}"));
+            Ok(())
+        }
+        // Mehrere kurze Wartezeiten hintereinander: jede für sich passt in die Frist.
+        VERTRAG_WARTEN_MEHRFACH => {
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let ok = t.elapsed() >= std::time::Duration::from_millis(100);
+            ui::message(Level::Info, &format!("mehrfach gewartet {ok}"));
+            Ok(())
+        }
+        VERTRAG_WARTEN_INSTANT => {
+            let ok = warten_instant()?;
+            ui::message(Level::Info, &format!("instant gewartet {ok}"));
+            Ok(())
+        }
+        VERTRAG_TABELLE_FUELLEN => {
+            let n = tabelle_fuellen()?;
+            ui::message(Level::Info, &format!("griffe {n}"));
+            Ok(())
+        }
+        VERTRAG_ERGEBNISSE => {
+            let n = ERGEBNISSE.load(Ordering::Relaxed);
+            ui::message(Level::Info, &format!("ergebnisse {n}"));
+            Ok(())
+        }
         _ => Err(format!("unbekannter Fall {fall}")),
     }
 }
@@ -2269,6 +2356,7 @@ impl Plugin for Faelle {
     }
 
     fn on_result(&mut self, _id: u64, result: RequestResult) {
+        ERGEBNISSE.fetch_add(1, Ordering::Relaxed);
         if let RequestResult::File(h) = result {
             GRIFF.store(h, Ordering::Relaxed);
             if STUECK_ZIEL.swap(false, Ordering::Relaxed) {

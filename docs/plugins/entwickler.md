@@ -65,7 +65,7 @@ Ein Paket ist eine ZIP-Datei mit der Endung `.pcplugin`:
 | `icons/` | nein | Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`); auch dunkel und `@2x`, siehe [Symbole (dunkel, @2x)](#symbole-dunkel-2x) |
 | `signature` | nein | Signatur; das Programm prüft sie noch nicht und zeigt „signiert, nicht geprüft“ |
 
-Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge.
+Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge. Steht ein Eintrag mehrmals im Paket (etwa zweimal `plugin.wasm` oder dieselbe Sprachdatei), lehnt das Programm das Paket mit der Kennung `duplicate-entry` ab. Namen von Symbolen und Sprachdateien bestehen nur aus `A`–`Z`, `a`–`z`, `0`–`9`, `-`, `_`, `.` und `@` und beginnen nicht mit einem Punkt; andere Namen übergeht das Programm wie unbekannte Einträge.
 
 ## Die Datei `plugin.toml`
 
@@ -236,7 +236,7 @@ Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum 
     ```
     cargo planora pack
     ```
-    Das baut im Release, prüft wie `check` und packt `<id>-<version>.pcplugin` nach `<target>/planora/` (mit `--out <ordner>` in einen anderen Ordner); bei einem Fehler wird keine Datei geschrieben. Ins Paket kommen `plugin.toml`, `plugin.wasm` (die gebaute `.wasm`), `languages/*.ftl`, `icons/*.png` und `licenses.toml`. Die `.pcplugin` ist eine ZIP-Datei; Grenzen siehe [Aufbau eines Pakets](#aufbau-eines-pakets-pcplugin). Zum Veröffentlichen hängst du sie an ein Release deines Repos, siehe [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates). Im PlanoraCAD-Repo packt `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu) die Beispiele mit `cargo planora pack` nach `crates/planora-plugin-host/tests/data/` und schreibt je Plug-in den Quell-Hash (`*.quelle-sha256`), der die SDK-Quellen mitzählt.
+    Das baut im Release, prüft wie `check` und packt `<id>-<version>.pcplugin` nach `<target>/planora/` (mit `--out <ordner>` in einen anderen Ordner); bei einem Fehler wird keine Datei geschrieben. Ins Paket kommen `plugin.toml`, `plugin.wasm` (die gebaute `.wasm`), `languages/*.ftl`, `icons/*.png` und `licenses.toml`. Die `.pcplugin` ist eine ZIP-Datei; Grenzen siehe [Aufbau eines Pakets](#aufbau-eines-pakets-pcplugin). Zum Veröffentlichen hängst du sie an ein Release deines Repos, siehe [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates). Im PlanoraCAD-Repo packt `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu) die Beispiele mit `cargo planora pack` nach `crates/planora-plugin-host/tests/data/` und schreibt je Plug-in den Quell-Hash (`*.quelle-sha256`), der die SDK-Quellen und die beiden Skripte mitzählt, und den Hash der Paketbytes (`*.paket-sha256`); Verknüpfungen in den Quellen sind dabei ein Fehler.
 
 Eine kleinere `.wasm` (und damit ein kleineres Paket) bekommst du, wenn du im `Cargo.toml` an der Wurzel deines Arbeitsbereichs `[profile.release]` mit `opt-level = "s"`, `lto = true` und `strip = true` setzt. Das nimmt aber die Namen und Zeilen aus der `.wasm`, die der [Stacktrace](#protokoll-und-absturzdiagnose) braucht; für den Entwicklermodus nimmst du darum den Bau von `cargo planora build` (Debug).
 

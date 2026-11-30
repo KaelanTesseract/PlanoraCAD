@@ -10,3 +10,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 planora-plugin.workspace = true
+
+# Nur für `vertrag` Fall 22 und 23 (`subscribe-instant` und viele Wartegriffe der Monotonuhr von
+# WASI 0.2, die die Standardbibliothek nicht anbietet); dieselbe Version wie im Programm.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasip2 = "=1.0.4"

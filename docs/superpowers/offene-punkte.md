@@ -3382,10 +3382,10 @@ Spec `specs/2026-11-19-skizze-erstellen-design.md`, Plan `plans/2026-11-19-skizz
 Stand nach der Abschluss-Fixwelle (Gesamtprüfung und Task 9 erledigt). Quelle: Prüfungen der Tasks 2 bis 8; alle Punkte sind klein (Minor) und bewusst aufgeschoben.
 
 **Paket und Laufzeit (Task 2)**
-- Icon-Namen und Sprach-Id beim Auspacken auf sichere Zeichen beschränken; Paket-Test für doppeltes `plugin.wasm`; `miniz_oxide =0.9.1` steht doppelt neben 0.8.9.
-- Der Quell-Hash deckt WIT, `plugins/Cargo.toml`/`.lock` und die Skripte nicht ab und bindet die Bytes der `.pcplugin` nicht; Symlinks im Hash.
-- `shutdown()` markiert die Instanz nicht als tot; Ausgabe beim Instanziieren geht verloren.
-- Testlücken: Args, `subscribe-instant`, Warten innerhalb der Frist und mehrere kurze Wartezeiten; ein Plug-in, das die Ressourcentabelle (4096) wirklich füllt.
+- ~~Icon-Namen und Sprach-Id beim Auspacken auf sichere Zeichen beschränken; Paket-Test für doppeltes `plugin.wasm`~~ erledigt (Restpunkte Task 1a): `safe_component` (auch `@` für die `@2x`-Symbole), doppelte Einträge ergeben `duplicate-entry`. Offen: `miniz_oxide =0.9.1` steht doppelt neben 0.8.9.
+- ~~Der Quell-Hash deckt WIT, `plugins/Cargo.toml`/`.lock` und die Skripte nicht ab und bindet die Bytes der `.pcplugin` nicht; Symlinks im Hash.~~ erledigt (Restpunkte Task 1a): Skripte in `ZUSATZ_QUELLEN`, `<name>.paket-sha256`, Verknüpfungen sind ein Fehler (WIT und `plugins/Cargo.*` schon vorher).
+- ~~`shutdown()` markiert die Instanz nicht als tot~~ erledigt (Restpunkte Task 1a). Offen: Ausgabe beim Instanziieren geht verloren.
+- ~~Testlücken: Args, `subscribe-instant`, Warten innerhalb der Frist und mehrere kurze Wartezeiten; ein Plug-in, das die Ressourcentabelle (4096) wirklich füllt.~~ erledigt (Restpunkte Task 1a): `vertrag` Fall 19 bis 23 in `test-faelle`.
 
 **Rechte und Anfragen (Task 3)**
 - Fehlende URL-Testfälle; nutzloses `assert_eq!(p.clone(), p)`.
@@ -3398,7 +3398,7 @@ Stand nach der Abschluss-Fixwelle (Gesamtprüfung und Task 9 erledigt). Quelle: 
 
 **Menü, Meldungen, Nachfrage (Task 5)**
 - Nur die letzte Plug-in-Meldung je Bild wird protokolliert (`plugins.rs`); Reihenfolge von Escape bei der Rechte-Nachfrage.
-- Das Test-Plug-in zählt `on_result` nicht (`late_net_result_dropped` erreicht die Host-Prüfung nicht); drei deutsche `format_err!`-Texte in `runtime.rs`.
+- ~~Das Test-Plug-in zählt `on_result` nicht; drei deutsche `format_err!`-Texte in `runtime.rs`.~~ erledigt (Restpunkte Task 1a): Zähler in `test-faelle` (`vertrag` Fall 24), Texte englisch. Den Test `late_net_result_dropped` auf den Zähler umzustellen bleibt offen (Restpunkte Task 7).
 
 **Dialoge (Task 6)**
 - NaN/inf als Startwerte; Format für Riesenzahlen; lange Beschriftungen ohne Umbruch.

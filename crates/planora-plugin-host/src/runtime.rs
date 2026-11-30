@@ -746,7 +746,7 @@ impl Grenzen {
         // Ein abgewiesenes Wachstum ist nicht gebucht: nichts zum Zurückbuchen.
         self.offen = None;
         self.oom = true;
-        Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
+        Err(format_err!("plug-in memory limit reached"))
     }
 
     /// Bucht den Wechsel von `alt` auf `neu` Bytes; `false`, wenn das Konto voll ist.
@@ -785,7 +785,7 @@ impl ResourceLimiter for Grenzen {
     fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
         self.zurueckbuchen(Wachstum::Speicher);
         self.oom = true;
-        Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
+        Err(format_err!("plug-in memory limit reached"))
     }
 
     fn table_growing(
@@ -807,7 +807,7 @@ impl ResourceLimiter for Grenzen {
     fn table_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
         self.zurueckbuchen(Wachstum::Tabelle);
         self.oom = true;
-        Err(format_err!("Arbeitsspeichergrenze des Plug-ins erreicht"))
+        Err(format_err!("plug-in memory limit reached"))
     }
 
     fn instances(&self) -> usize {
@@ -2814,7 +2814,8 @@ impl Instance {
         .map_err(fehler)
     }
 
-    /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.
+    /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert. Danach ist die
+    /// Instanz tot: weitere Aufrufe laufen nicht mehr im beendeten Plug-in.
     pub fn shutdown(&mut self) {
         let r = self.call(CallKind::Ui, |p, s| p.call_on_shutdown(s));
         if let Err(e) = r {
@@ -2823,6 +2824,7 @@ impl Instance {
                 .host
                 .log(Level::Error, &format!("On shutdown: {e}"));
         }
+        self.dead = true;
     }
 }
 
@@ -2906,6 +2908,19 @@ mod tests {
             classify(&format_err!("egal"), g.oom),
             PluginError::OutOfMemory
         );
+    }
+
+    /// Die drei Texte des Limiters sind interne Fehler (Protokoll, Stacktrace) und englisch wie
+    /// die übrigen Fehler von wasmtime; der Nutzer sieht den übersetzten Text von `OutOfMemory`.
+    #[test]
+    fn limiter_error_texts_are_english() {
+        let mut g = Grenzen::new(Speicherkonto::new(1));
+        let e = g.memory_grow_failed(format_err!("x")).unwrap_err();
+        assert_eq!(e.to_string(), "plug-in memory limit reached");
+        let e = g.table_grow_failed(format_err!("x")).unwrap_err();
+        assert_eq!(e.to_string(), "plug-in memory limit reached");
+        let e = Grenzen::new(Speicherkonto::new(1)).deny().unwrap_err();
+        assert_eq!(e.to_string(), "plug-in memory limit reached");
     }
 
     #[test]

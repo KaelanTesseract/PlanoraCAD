@@ -45,6 +45,12 @@ pub enum PackageError {
     LicensesBad(String),
     /// `licenses.toml` ist größer als [`MAX_LICENSES`].
     LicensesTooLarge,
+    /// Ein bekannter Eintrag (`plugin.toml`, `plugin.wasm`, `signature`, `licenses.toml`, eine
+    /// Sprachdatei oder ein Symbol) steht mehrmals im Paket. Welcher gälte, wäre Zufall des
+    /// Packers, darum wird das Paket abgelehnt.
+    Duplicate {
+        name: String,
+    },
 }
 
 impl From<ZipReadError> for PackageError {
@@ -69,6 +75,7 @@ impl Coded for PackageError {
             PackageError::NotUtf8(_) => "package-not-utf8",
             PackageError::LicensesBad(_) => CODE_LICENSES_BAD,
             PackageError::LicensesTooLarge => CODE_LICENSES_TOO_LARGE,
+            PackageError::Duplicate { .. } => "duplicate-entry",
         }
     }
 
@@ -82,6 +89,7 @@ impl Coded for PackageError {
             PackageError::Manifest(e) => e.args(),
             PackageError::LicensesBad(error) => vec![("error", error.clone())],
             PackageError::LicensesTooLarge => vec![("max_mib", (MAX_LICENSES >> 20).to_string())],
+            PackageError::Duplicate { name } => vec![("name", name.clone())],
         }
     }
 }
@@ -179,6 +187,27 @@ fn direct_child<'a>(name: &'a str, dir: &str) -> Option<&'a str> {
     (!rest.is_empty() && !rest.contains('/')).then_some(rest)
 }
 
+/// Ein sicherer Datei- oder Sprachname: nur ASCII-Buchstaben, Ziffern, `-`, `_`, `.` und `@` (für
+/// die `@2x`-Symbole), nicht leer und nicht mit Punkt am Anfang. Alles andere wird wie ein
+/// unbekannter Eintrag übergangen, damit beim Auspacken nie ein ungewöhnlicher Dateiname entsteht.
+fn safe_component(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'))
+}
+
+/// Ein Eintrag ist schon gelesen: Welcher gälte, wäre Zufall, darum wird das Paket abgelehnt.
+fn not_yet(seen: bool, name: &str) -> Result<(), PackageError> {
+    if seen {
+        return Err(PackageError::Duplicate {
+            name: name.to_string(),
+        });
+    }
+    Ok(())
+}
+
 impl Package {
     /// Liest ein Paket aus den Bytes der ZIP-Datei.
     pub fn read(data: &[u8]) -> Result<Package, PackageError> {
@@ -200,17 +229,23 @@ impl Package {
         let mut icons = BTreeMap::new();
         let mut licenses = Licenses::Missing;
         let mut licenses_text = None;
+        let mut licenses_seen = false;
         for i in 0..zip.len() {
             let name = zip.name(i).to_string();
             if name == MANIFEST_NAME {
+                not_yet(manifest_text.is_some(), &name)?;
                 let text = String::from_utf8(zip.read(i)?)
                     .map_err(|_| PackageError::NotUtf8(name.clone()))?;
                 manifest_text = Some(text);
             } else if name == WASM_NAME {
+                not_yet(wasm.is_some(), &name)?;
                 wasm = Some(zip.read(i)?);
             } else if name == SIGNATURE_NAME {
+                not_yet(signature_bytes.is_some(), &name)?;
                 signature_bytes = Some(zip.read(i)?);
             } else if name == LICENSES_NAME {
+                not_yet(licenses_seen, &name)?;
+                licenses_seen = true;
                 // Fehler hier (zu groß, beschädigt, kein TOML) kosten nur die Liste.
                 licenses = if zip.size(i) > MAX_LICENSES {
                     Licenses::Broken(PackageError::LicensesTooLarge)
@@ -228,12 +263,15 @@ impl Package {
                 };
             } else if let Some(id) =
                 direct_child(&name, LANGUAGES_DIR).and_then(|f| f.strip_suffix(".ftl"))
-                && !id.is_empty()
+                && safe_component(id)
             {
+                not_yet(languages.contains_key(id), &name)?;
                 let text = String::from_utf8(zip.read(i)?)
                     .map_err(|_| PackageError::NotUtf8(name.clone()))?;
                 languages.insert(id.to_string(), text);
-            } else if let Some(file) = direct_child(&name, ICONS_DIR) {
+            } else if let Some(file) = direct_child(&name, ICONS_DIR).filter(|f| safe_component(f))
+            {
+                not_yet(icons.contains_key(file), &name)?;
                 icons.insert(file.to_string(), zip.read(i)?);
             }
         }

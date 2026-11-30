@@ -263,6 +263,62 @@ fn package_rejects() {
     ));
 }
 
+/// Doppelte Einträge (auch doppeltes `plugin.wasm` oder dieselbe Sprachdatei zweimal) lehnen das
+/// Paket ab, statt dass still der letzte gilt.
+#[test]
+fn package_rejects_duplicate_entries() {
+    for dup in [
+        "plugin.toml",
+        "plugin.wasm",
+        "signature",
+        "languages/de.ftl",
+        "icons/a.png",
+    ] {
+        let data = zip_file(&[
+            it("plugin.toml", MANIFEST.as_bytes()),
+            wasm_ok(),
+            it("signature", b"s"),
+            it("languages/de.ftl", b"a = b\n"),
+            it("icons/a.png", b"i"),
+            it(dup, b"\0asm\x01\0\0\0"),
+        ]);
+        let e = Package::read(&data).err().unwrap();
+        assert!(
+            matches!(e, PackageError::Duplicate { ref name } if name == dup),
+            "{dup}: {e:?}"
+        );
+        let text = texts::coded(&e);
+        assert!(text.contains(dup), "{dup}: {text}");
+    }
+}
+
+/// Namen von Symbolen und Sprachdateien mit ungewöhnlichen Zeichen werden übergangen (wie
+/// unbekannte Einträge); das Paket lädt.
+#[test]
+fn package_skips_unsafe_icon_and_language_names() {
+    let data = zip_file(&[
+        it("plugin.toml", MANIFEST.as_bytes()),
+        wasm_ok(),
+        it("icons/ok-1_a.png", b"i"),
+        it("icons/ok-dark@2x.png", b"i"),
+        it("icons/..x.png", b"x"),
+        it("icons/.versteckt", b"x"),
+        it("icons/mit leer.png", b"x"),
+        it("icons/a$b.png", b"x"),
+        it("icons/\u{fc}mlaut.png", b"x"),
+        it("languages/de.ftl", b"a = b\n"),
+        it("languages/a b.ftl", b"a = b\n"),
+        it("languages/..ftl", b"a = b\n"),
+        it("languages/.ftl", b"a = b\n"),
+    ]);
+    let p = Package::read(&data).unwrap();
+    assert_eq!(
+        p.icons.keys().collect::<Vec<_>>(),
+        ["ok-1_a.png", "ok-dark@2x.png"]
+    );
+    assert_eq!(p.languages.keys().collect::<Vec<_>>(), ["de"]);
+}
+
 #[test]
 fn package_too_large_rejected() {
     // Paket über 64 MB (Eingabelänge), schon vor dem Lesen abgelehnt.
@@ -384,6 +440,9 @@ fn alle_fehler() -> Vec<Box<dyn Coded>> {
         Box::new(PackageError::NotUtf8("plugin.toml".into())),
         Box::new(PackageError::LicensesBad("x".into())),
         Box::new(PackageError::LicensesTooLarge),
+        Box::new(PackageError::Duplicate {
+            name: "plugin.wasm".into(),
+        }),
     ];
     for e in manifest {
         alle.push(Box::new(e.clone()));

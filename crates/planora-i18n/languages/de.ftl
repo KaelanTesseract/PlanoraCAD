@@ -4003,6 +4003,7 @@ plugin-manifest-empty = plugin.toml: Das Feld { $field } darf nicht leer sein.
 plugin-package-too-large = Das Paket ist größer als erlaubt ({ $max_mib } MiB).
 plugin-package-missing = Im Paket fehlt die Datei „{ $file }“.
 plugin-package-not-utf8 = Die Datei „{ $file }“ im Paket ist kein gültiger Text (UTF-8).
+plugin-duplicate-entry = Das Paket enthält den Eintrag „{ $name }“ mehrmals.
 plugin-licenses-bad = Die Lizenzliste (licenses.toml) ist nicht lesbar: { $error }
 plugin-licenses-too-large = Die Lizenzliste (licenses.toml) ist größer als erlaubt ({ $max_mib } MiB).
 plugin-dir-unreadable = { $file } ist nicht lesbar: { $error }
