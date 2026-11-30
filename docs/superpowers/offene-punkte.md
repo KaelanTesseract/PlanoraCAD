@@ -3693,7 +3693,7 @@ Abweichungen von Fusion und Entscheidungen (Spec §12, ergänzt um das, was die 
 6. Genauigkeit ab Werk „Hoch“ (Fusion: „Niedrig“), weil die genaue Rechnung schnell genug ist.
 7. Startliste und Dichtewerte (Spec §5) sind Claudes Auswahl, jede Dichte mit öffentlicher Quelle in `crates/planora-material/data/materials.txt`.
 8. Der Browser-Ordner „Analyse“ kommt schon in 10b (der Plan sah ihn in 10c vor), weil der Schwerpunkt ihn braucht.
-9. Dateiformat 25 nur bei Bedarf; „kein Eintrag“ gilt als Stahl (bisherige Regel des Projekts). Analysen zählen dabei wie Material (Ruling R2).
+9. Dateiformat 25 nur bei Bedarf. Die Regel „kein Eintrag gilt als Stahl“ ist durch „Kein Material“ ersetzt (siehe Erscheinungsbild). Analysen zählen dabei wie Material (Ruling R2).
 10. Richtigkeit hat Vorrang vor dem Laufzeitziel; Verfehlungen stehen mit Zahlen unter „Laufzeiten und Lücken“.
 
 **Zusätzliche Abweichungen und Entscheidungen aus den Tasks**
@@ -3722,7 +3722,7 @@ Abweichungen von Fusion und Entscheidungen (Spec §12, ergänzt um das, was die 
 
 **Aus dem Schlussreview (bleibt offen)**
 
-- Stückliste und Schriftfeld zeigen in allen Dateien ohne Zuweisung „Stahl“ statt „–“ (kein Eintrag = Stahl). Das ist eine sichtbare Änderung an bestehenden Zeichnungen und PDFs älterer Dateien.
+- Stückliste und Schriftfeld zeigten ohne Zuweisung „Stahl“ statt „–“. Seit dem Erscheinungsbild steht dort „–“ (kein Material, siehe dort). Bereits erzeugte PDFs und Zeichnungen älterer Dateien zeigen noch Stahl.
 - Entf bei Mehrfachauswahl (R4) löscht nur den zuletzt geklickten Körper; Fusion löscht alle gewählten.
 - Gemischte Materialien bei gleicher Geometrie ergeben eine Stücklistenzeile „Stahl, PLA“ mit Menge 2; Fusion trennt nach Komponenten.
 - Eine STEP-Schale mit verkehrter Orientierung zeigt „kein geschlossener Körper“ (B-rep: Volumen ≤ 0 heißt `NotSolid`), ein nach innen gekehrtes Netz wird dagegen umgedreht und gemessen.
@@ -3840,11 +3840,52 @@ Zurückgestellte Kleinigkeiten aus den Reviews:
 
 ## Erscheinungsbild (2026-11-29, Zweig feature/erscheinungsbild)
 
-- **Kein Material (T2, Abweichung von Fusion, Dennis 2026-11-29):** Fusion gibt jedem Körper ein Material (ab Werk Stahl). PlanoraCAD gibt einem Körper ohne Zuweisung und ohne bewusst gesetztes Standardmaterial **kein** Material: Masse, Dichte und Trägheit „–“ mit „Kein Material zugewiesen“, Stückliste/Schriftfeld „–“. Die Einstellung „Standardmaterial“ steht ab Werk auf „Kein Material“; ein altes `steel` in `config.json` bleibt gültig. Das ersetzt die 10b-Regel „kein Eintrag gilt als Stahl“ (Material 10b, Punkt 9).
+Die Liste fasst Abweichungen von Fusion und offene Punkte zusammen. Die Entscheidungen aus Spec §11 stehen am Ende; Dennis prüft sie.
+
+### Abweichungen von Fusion
+
+- **Kein Material (T2, Dennis 2026-11-29):** Fusion gibt jedem Körper ein Material (ab Werk Stahl). PlanoraCAD gibt einem Körper ohne Zuweisung und ohne bewusst gesetztes Standardmaterial **kein** Material: Masse, Dichte und Trägheit „–“ mit „Kein Material zugewiesen“, Stückliste/Schriftfeld „–“. Die Einstellung „Standardmaterial“ steht ab Werk auf „Kein Material“; ein altes `steel` in `config.json` bleibt gültig.
 - **Format-25-Dateien (T2):** Körper, die dort still Stahl waren, haben nach dem Laden kein Material (bewusst hingenommen, Format 25 war unveröffentlicht). Ein gesetztes Standardmaterial wird jetzt auch als Stahl gespeichert.
 - **Schwerpunkt gemischt (T2):** Haben nur einige der gewählten Körper ein Material, gibt es kein Symbol; der Eintrag zeigt das Warnsymbol mit „Material fehlt bei: <Namen>“. Ohne jedes Material steht das Symbol im geometrischen Mittelpunkt. Das Fenster „Eigenschaften“ zeigt gemischt auch den Mittelpunkt als „–“.
-- **„Material entfernen“ / „Standardmaterial entfernen“ (T2):** Rechtsklick auf Körper (Ansicht und Browser) bzw. Dokumentknoten; gesperrt, wenn nichts zu entfernen ist, und in alten Versionen. Die Kopie bleibt in „In diesem Entwurf“ und lässt sich dort entfernen.
-- **Glanz (T3, Abweichung von Fusion):** Fusion rendert Erscheinungsbilder physikalisch (Spiegelungen, Umgebung). PlanoraCAD zeichnet nur ein einfaches Glanzlicht (Blinn-Phong, Licht folgt der Kamera) in drei Stufen: Matt ohne Glanzlicht, Seidig schwacher breiter Schimmer, Glänzend klarer Fleck. Plug-in-Farben gehen weiter vor dem Material und zeichnen ohne Glanz; Auswahl und Hover zeichnen ohne Glanz.
+- **„Material entfernen“ / „Standardmaterial entfernen“ / „Erscheinungsbild entfernen“ (T2, T5):** Rechtsklick-Einträge auf Körper (Ansicht und Browser) bzw. Dokumentknoten; gesperrt, wenn nichts zu entfernen ist. Die Kopie bleibt in „In diesem Entwurf“ und lässt sich dort entfernen. „Erscheinungsbild entfernen“ am Körper räumt Körper- und Flächen-Überschreibungen ab.
+- **Glanz (T3):** Fusion rendert Erscheinungsbilder physikalisch (Spiegelungen, Umgebung). PlanoraCAD zeichnet nur ein einfaches Glanzlicht (Blinn-Phong, Licht folgt der Kamera) in drei Stufen: Matt ohne Glanzlicht, Seidig schwacher breiter Schimmer, Glänzend klarer Fleck. Plug-in-Farben gehen vor dem Material und zeichnen ohne Glanz; Auswahl und Hover zeichnen ohne Glanz.
+- **Glas (§11.6):** Glas gibt es nur als hellblaue Farbe, ohne Durchsicht.
 - **Miniaturen (T3):** Die Vorschaubilder der Bibliothek bleiben einfarbig graublau, auch bei Körpern mit Material.
-- **Fenster „Erscheinungsbild“ (T5):** Taste A (Bereich „überall“, R3: in alten Versionen nur ansehen; in der Zeichnung ohne Wirkung). Der Dokumentknoten im Browser ist kein Ziel (Erscheinungsbild an Komponenten erst mit TP 17); im Modus „Flächen“ sind Browserzeilen kein Ziel. Ersetzen in „In diesem Entwurf“ geht wie in Fusion auch mit einem Eintrag der Bibliothek als Quelle. „Eigene Farbe …“ legt nur den Eintrag an, zugewiesen wird per Ziehen (R6). Material-Einträge („aus Material“) haben dort kein Entfernen/Bearbeiten (gehört zu „Physisches Material“). Ohne eigenes Symbol: die Menüeinträge nutzen das Material-Symbol.
-- **Farbe/Glanz eigener Materialien (T5):** Das Fenster „Kopieren und bearbeiten“ und „Bearbeiten …“ eines eigenen Materials der Bibliothek haben Farbe (`#rrggbb` und Farbwähler) und Glanz. „Bearbeiten …“ der Kopie im Entwurf ändert nur Name und Dichte; ihr Aussehen ändert sich über Ersetzen im Fenster „Erscheinungsbild“.
+- **Vorrang (R5):** Fläche > Körper > Plug-in-Farbe > Material > Graublau. Ein Nutzerwert übermalt also eine Plug-in-Farbe.
+- **Fenster „Erscheinungsbild“ (T5):** Taste A (Bereich „überall“, R3: in alten Versionen nur ansehen; in der Zeichnung ohne Wirkung). Der Dokumentknoten im Browser ist kein Ziel; Erscheinungsbild an Komponenten erst mit TP 17; im Modus „Flächen“ sind Browserzeilen kein Ziel. Ersetzen in „In diesem Entwurf“ geht auch mit einem Eintrag der Bibliothek als Quelle. „Eigene Farbe …“ legt nur den Eintrag an, zugewiesen wird per Ziehen (R6). Material-Einträge („aus Material“) haben dort kein Entfernen/Bearbeiten (gehört zu „Physisches Material“).
+- **Farbe/Glanz eigener Materialien (T5, R1):** Das Fenster „Kopieren und bearbeiten“ und „Bearbeiten …“ eines eigenen Materials der Bibliothek haben Farbe (`#rrggbb` und Farbwähler) und Glanz. „Bearbeiten …“ der Kopie im Entwurf ändert nur Name und Dichte; ihr Aussehen ändert sich über Ersetzen im Fenster „Erscheinungsbild“. Ohne Farbe in der Datei gilt die Farbe des Bibliotheksmaterials gleicher Kennung, sonst Grau `#9aa3ad` und Seidig.
+- **Keine Körper-/Flächen-Überschreibung an Netzkörpern (Spec §8):** Netzkörper bekommen nur die Körperfarbe, keine Flächenfarbe.
+- **Keine Farben in Zeichnungen, STEP, 3MF, OBJ (Spec §3):** Erscheinungsbilder gehen beim Austausch nicht mit.
+
+### Entscheidungen (Spec §11, Claudes Wahl, von Dennis prüfbar)
+
+1. Glanz in drei Stufen statt Regler.
+2. Farben und Glanz der 52 Materialien und die etwa 30 Bibliotheks-Erscheinungsbilder sind Claudes Wahl.
+3. Format 27 statt 26 (R4), nur bei Bedarf: Erscheinungsbild-Daten und abweichende Farbe/Glanz einer Material-Kopie. Dateien ohne solche Daten bleiben bytegleich.
+4. Flächen-Überschreibung über die stabile Flächenmarke; nicht auffindbare Marken bleiben still stehen.
+5. „Material entfernen“, „Standardmaterial entfernen“ und „Erscheinungsbild entfernen“ als Rechtsklick-Einträge (Fusion hat ähnliche Einträge).
+6. Glas nur als hellblaue Farbe, keine Durchsicht.
+7. Ersetzen übernimmt Farbe und Glanz in den Ziel-Eintrag (bei „aus Material“ in die Material-Kopie).
+8. Körper-Zuweisung lässt Flächen-Überschreibungen stehen; „Erscheinungsbild entfernen“ am Körper räumt beides ab.
+9. Eigene Farben nur im Dokument, nicht in den Einstellungen gemerkt.
+
+### Offene Punkte
+
+- **Format 27 statt 26:** Spec §9, §11.3 und der Plan nennen noch 26. Gültig ist 27 (26 ist durch Plug-ins belegt, Ruling R4).
+- **Volle Optik mit Rendern (TP 29):** Spiegelungen, Umgebung, Rauheit, Bildtexturen und Glas mit Durchsicht kommen erst dort.
+- **Miniaturen:** bleiben graublau; ob sie später die Farbe zeigen, ist offen.
+- **Glanzkonstanten nicht optisch geprüft:** Die Werte für Seidig und Glänzend (Highlight-Stärke, Breite, Exponent) sind nur gesetzt, nicht am Bildschirm abgenommen. Die Shader-Konstanten sind ungetestet (T3).
+- **Handtest steht aus:** Fenster, Ziehen und Farbwähler sind nur automatisch geprüft. Der Handtest braucht ein Go von Dennis.
+- **Ziehen aus „In diesem Entwurf“ auf Körper** ist nach T2 nicht mehr UI-getestet; gemischter Drop und Taste A im Textfeld fehlen als Tests (T5).
+- **Esc im Farbwähler-Popup** bricht „Eigene Farbe …“ ab; die popup_open-Prüfung fehlt, auch im Materialfenster (T5).
+- **Alte Versionen:** „Material entfernen“ am Körper ist dort nicht ausgegraut, „Erscheinungsbild entfernen“ ist anklickbar ohne Wirkung (T2, T5).
+- **Undo-Name:** Bei reiner Farbänderung einer eigenen Farbe heißt der Schritt „Erscheinungsbild ersetzen“; Ersetzen ohne Kopie heißt „zuweisen“ (T4).
+- **Kennung eigener Farben** wird nach dem Entfernen wiederverwendet (T4).
+- **Alte Konfiguration:** Eine alte 10b-`config.json` mit `"default": "steel"` behält Stahl (T2).
+- **Wirkungslose Zeile:** `remove("standard")` in format_25 tut nichts (T2).
+- **Schwerpunkt „alle ohne“** hängt an `missing.len() == present.len()`; `assign_to_body` nutzt `keys_of` nicht (T2).
+- **Seitenfeld Material „–“** nur indirekt getestet (T2).
+- **Tests fehlen:** Format-25-Import mit Bibliotheksfarbe bzw. Grau/Seidig (R1); Helligkeitsgrenze (Luma 25..245) nicht getestet (T1); Rückgängig führt zu Graublau nicht getestet (T3); Netzkörper-Schlüssel für Material ungetestet (T3).
+- **Schwache Tests und Namen:** `window_speaks_english` prüft wenig (T5); Name `released_payload` (T5); Netzkörper-Hinweis überschreibt die Meldung (T5); Menüsymbol ist das Material-Symbol (T5).
+- **Code-Stil:** `"mat:{id}"` steht als Literal statt Konstante; `new_entries` zählt Doppelte; überlange Kommentarzeilen in `materials.rs` (Zeile 195) und `undo_labels/materials.rs` (T2, T4).
+- **Flaky Tests unter Volllast** (`plugins::finished_net_result_requests_repaint`, `plugins::net_without_right_asks_first`, `addins_window::install_button_starts_link_install`, `plugins::late_net_result_dropped`) sind nicht aus diesem Zweig; einzeln nachprüfen.
