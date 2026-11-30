@@ -552,7 +552,7 @@ files::finish(griff)?;                 // ersetzt das Ziel atomar
 - `append(griff, bytes)` schreibt an eine Zwischendatei `<ziel>.planora-part` neben dem Ziel (höchstens 64 MiB je Aufruf, die ganze Datei höchstens 16 GiB); `finish(griff)` benennt sie atomar in das Ziel um. Bis `finish` bleibt das Ziel unverändert. `abort(griff)` oder das Ende der Instanz (Ausfall, Neustart, Abschalten, Programmende) löscht die Zwischendatei; eine halbe Datei am Ziel gibt es nie. `finish` oder `abort` ohne vorheriges `append` gibt `not-appending`.
 - Misslingt in `finish` nur das Umbenennen (unter Windows etwa, weil das Ziel in einem anderen Programm offen ist), bleiben Zwischendatei und Anhang stehen: Ein späteres `finish` versucht es erneut, weiteres `append` hängt an. Erst `abort` oder das Ende der Instanz verwirft sie.
 - `append` und `finish` nur mit einem Griff aus „Speichern“ und nur in schreibenden Aufrufen; Jobs lesen nur.
-- Nach einem harten Absturz des Programms kann neben dem Ziel eine `.planora-part`-Datei liegen bleiben; das Ziel selbst bleibt heil, das nächste `append` auf dasselbe Ziel überschreibt sie.
+- Nach einem harten Absturz des Programms kann neben dem Ziel eine `.planora-part`-Datei liegen bleiben; das Ziel selbst bleibt heil, das nächste `append` auf dasselbe Ziel überschreibt sie. Liegt dort statt einer Datei ein Verweis (symbolischer Link, Junction), lehnt `append` ab.
 - `files.write` bleibt für ganze Dateien bis 64 MiB (atomar).
 
 ## Ordner (Recht `fs-folder`)

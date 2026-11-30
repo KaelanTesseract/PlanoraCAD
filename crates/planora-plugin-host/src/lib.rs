@@ -2223,7 +2223,14 @@ pub struct PluginHost {
     /// Die Entwicklungsordner (Entwicklermodus) mit der zuletzt bekannten Kennung, höchstens einer
     /// je Kennung. Bleiben auch, wenn der Ordner verschwindet (der Eintrag zeigt dann den Grund).
     dev: Vec<(PathBuf, String)>,
+    /// Test-Haken ([`Self::set_start_hook`]): läuft im Start-Faden, nachdem der Datenordner
+    /// angelegt ist und bevor `init` läuft.
+    start_hook: Option<StartHook>,
 }
+
+/// Ein Test-Haken im Start-Faden (siehe [`PluginHost::set_start_hook`]).
+#[doc(hidden)]
+pub type StartHook = Arc<dyn Fn() + Send + Sync>;
 
 impl PluginHost {
     /// Durchsucht die Fundorte; die Laufzeit (mit ihrem Epochen-Takt) entsteht erst, wenn das erste
@@ -2256,7 +2263,16 @@ impl PluginHost {
             finished: Vec::new(),
             deletions: Vec::new(),
             dev: Vec::new(),
+            start_hook: None,
         }
+    }
+
+    /// Nur für Tests: `hook` läuft in jedem folgenden Start-Faden, nachdem er den Datenordner
+    /// angelegt hat und bevor `init` läuft. Ein Test hält den Faden dort an und macht so
+    /// Wettrennen mit dem Start (etwa das Entfernen) wiederholbar.
+    #[doc(hidden)]
+    pub fn set_start_hook(&mut self, hook: StartHook) {
+        self.start_hook = Some(hook);
     }
 
     /// Übergibt den lesenden Zugriff der Jobs auf die Dateigriffe der Plug-ins (gilt auch für
@@ -3425,9 +3441,10 @@ impl PluginHost {
     /// laufende Instanz (ihre offenen Anhänge werden verworfen), dann wird der Ordner des
     /// Plug-ins gelöscht ([`places::uninstall`]). Der Datenordner ([`data::delete_all_in`]) geht
     /// im Hintergrund (er kann groß sein), nachdem ein noch ladender Start-Faden zu Ende ist;
-    /// [`Self::has_pending`] bleibt so lange wahr. Misslingt das Löschen des Plug-ins, startet es
-    /// wieder. Ein Datenordner, der sich nicht löschen lässt, ist nur ein Hinweis im Protokoll
-    /// (aus [`Self::poll`]). Danach die Fundorte neu durchsuchen ([`Self::rescan`]). Ein Update
+    /// [`Self::has_pending`] bleibt so lange wahr. Bleibt eine mitgelieferte Kopie derselben
+    /// Kennung, bleibt auch der Datenordner (er gehört dann ihr). Misslingt das Löschen des
+    /// Plug-ins, startet es wieder. Ein Datenordner, der sich nicht löschen lässt, ist nur ein
+    /// Hinweis im Protokoll (aus [`Self::poll`]). Danach die Fundorte neu durchsuchen ([`Self::rescan`]). Ein Update
     /// ([`places::install`]) behält den Datenordner.
     pub fn uninstall(&mut self, id: &str) -> std::io::Result<()> {
         let user = self.index(id).filter(|&i| {
@@ -3455,6 +3472,17 @@ impl PluginHost {
             }
         } else {
             places::uninstall(&self.places, id)?;
+        }
+        // Bleibt eine mitgelieferte Kopie derselben Kennung, gehört ihr der Datenordner weiter:
+        // Daten gelten je Kennung, nicht je Fundort (wie bei Fusion-Add-ins).
+        let mitgeliefert = self.index(id).is_some_and(|i| {
+            self.entries[i]
+                .found
+                .iter()
+                .any(|f| f.origin == places::Origin::Bundled)
+        });
+        if mitgeliefert {
+            return Ok(());
         }
         let root = self.places.data();
         let plugin = id.to_string();
@@ -3747,6 +3775,7 @@ impl PluginHost {
         let data_root = self.places.data();
         let job_files = Arc::clone(&self.job_files);
         let tx = self.tx.clone();
+        let start_hook = self.start_hook.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("plugin-start-{}", manifest.id))
             .spawn(move || {
@@ -3755,6 +3784,9 @@ impl PluginHost {
                 let d = data::Datenordner::in_root(&data_root, &data_key, manifest.data_mb);
                 d.sweep_parts();
                 lock(&mailbox).data = Some(Arc::new(d));
+                if let Some(hook) = start_hook {
+                    hook();
+                }
                 let mut trace = Vec::new();
                 let result = start_instance(
                     &engine,

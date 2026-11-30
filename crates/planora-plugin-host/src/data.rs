@@ -7,6 +7,13 @@
 //! jeder Teil darunter ohne Folgen gelesen (kein Verweis, keine Junction) und das Ergebnis muss
 //! unter dem Bereich liegen. Zwischendateien (`*.planora-part`) sind für das Plug-in unsichtbar.
 //!
+//! Grenze dieser Prüfung (TOCTOU): Zwischen Prüfen und Öffnen liegt eine kurze Lücke. Ersetzt in
+//! genau diesem Augenblick ein anderes Programm einen geprüften Ordner durch einen Verweis, folgt
+//! das Öffnen ihm. Das Plug-in selbst kann keinen Verweis anlegen (die Schnittstelle kennt keinen);
+//! das kann nur ein Programm des Nutzers mit dessen Rechten, und das käme ohnehin überall hin.
+//! Ein Öffnen relativ zu einem offenen Ordner (`openat` ohne Folgen) schlösse die Lücke, gibt es
+//! in `std` aber nicht für alle Systeme; darum bleibt sie bewusst offen.
+//!
 //! Alle Zugriffe laufen ohne Sperre des Hosts; eigene Sperren schützen die offenen Anhänge und den
 //! Zähler der Belegung. Der Zähler wird beim Anlegen einmal von der Platte gezählt und danach bei
 //! jedem Schreiben fortgeschrieben (Schreiben bleibt billig). Wer schreibt, reserviert die Bytes
@@ -217,6 +224,18 @@ impl Datenordner {
 
     /// Der echte Pfad zu `rel` im Bereich `a`, oder ein Fehler (siehe Modulbeschreibung).
     fn ziel(&self, a: Area, rel: &str, usage: Use) -> Result<PathBuf, String> {
+        self.ziel_neu(a, rel, usage, &mut Vec::new())
+    }
+
+    /// Wie [`Self::ziel`]; die Ordner, die es dabei neu anlegt ([`Use::Write`]), kommen der Reihe
+    /// nach in `angelegt` (für [`wegraeumen`], wenn das Schreiben danach scheitert).
+    fn ziel_neu(
+        &self,
+        a: Area,
+        rel: &str,
+        usage: Use,
+        angelegt: &mut Vec<PathBuf>,
+    ) -> Result<PathBuf, String> {
         check_rel_path(rel)?;
         if usage != Use::List && rel.is_empty() {
             return Err(tr!("plugin-folder-bad-path", path = rel));
@@ -251,7 +270,7 @@ impl Datenordner {
                     } else {
                         // Unterordner beim Schreiben anlegen (einzeln: nie durch einen Verweis).
                         match fs::create_dir(&cur) {
-                            Ok(()) => {}
+                            Ok(()) => angelegt.push(cur.clone()),
                             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                             Err(e) => return Err(failed(&e)),
                         }
@@ -351,10 +370,26 @@ impl Datenordner {
     }
 
     /// Schreibt die Datei `rel` atomar (Zwischendatei neben dem Ziel, dann umbenennen); fehlende
-    /// Unterordner werden angelegt. Die Bytes sind vorher reserviert (`data-mb`).
+    /// Unterordner werden angelegt. Die Bytes sind vorher reserviert (`data-mb`). Scheitert es,
+    /// sind die dafür neu angelegten Ordner wieder fort.
     pub fn write(&self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
         check_size(bytes.len())?;
-        let p = self.ziel(a, rel, Use::Write)?;
+        let mut angelegt = Vec::new();
+        let r = self.write_in(a, rel, bytes, &mut angelegt);
+        if r.is_err() {
+            wegraeumen(&angelegt);
+        }
+        r
+    }
+
+    fn write_in(
+        &self,
+        a: Area,
+        rel: &str,
+        bytes: &[u8],
+        angelegt: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let p = self.ziel_neu(a, rel, Use::Write, angelegt)?;
         let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
         let neu = bytes.len() as u64;
         self.reservieren(neu, alt)?;
@@ -403,13 +438,27 @@ fn zwischendatei(p: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     Ok(tmp)
 }
 
+/// Entfernt die Ordner aus `angelegt` wieder (der tiefste zuerst), solange sie leer sind. Nur
+/// Ordner, die dieser Aufruf selbst angelegt hat: ein vorhandener leerer Ordner bleibt. Legt ein
+/// zweiter Schreiber (ein Job) gleichzeitig eine Datei darin an, ist der Ordner nicht leer und
+/// bleibt; fällt sein Anlegen genau zwischen unser Anlegen und Entfernen, scheitert sein Schreiben
+/// mit einem Dateifehler (selten, ohne Schaden; ein neuer Versuch legt den Ordner wieder an).
+fn wegraeumen(angelegt: &[PathBuf]) {
+    for dir in angelegt.iter().rev() {
+        let _ = fs::remove_dir(dir);
+    }
+}
+
 /// Ersetzt `p` durch die Zwischendatei `tmp` (unter Windows mit kurzen Wiederholungen, falls ein
 /// Leser das Ziel gerade offen hat); scheitert es, ist die Zwischendatei fort.
 fn umbenennen(tmp: &Path, p: &Path) -> Result<(), String> {
     let mut last = None;
     for _ in 0..5 {
         match fs::rename(tmp, p) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                stuecke::ordner_festschreiben(p);
+                return Ok(());
+            }
             Err(e) => last = Some(e),
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -434,10 +483,20 @@ impl Datenordner {
         besitzer: Besitzer,
     ) -> Result<(), String> {
         check_size(bytes.len())?;
-        let p = self.ziel(a, rel, Use::Write)?;
-        let neu = bytes.len() as u64;
-        self.reservieren(neu, 0)?;
-        self.mit_anhaengen(neu, |an| (an.append_als(&p, bytes, besitzer), 0))
+        let mut angelegt = Vec::new();
+        let r = self
+            .ziel_neu(a, rel, Use::Write, &mut angelegt)
+            .and_then(|p| {
+                let neu = bytes.len() as u64;
+                self.reservieren(neu, 0)?;
+                self.mit_anhaengen(neu, |an| (an.append_als(&p, bytes, besitzer), 0))
+            });
+        // Abgelehnt (etwa `data-full`): keine leeren Ordner zurücklassen. Ein gescheitertes
+        // `append` lässt keine Zwischendatei darin (siehe `Anhaenge::append`).
+        if r.is_err() {
+            wegraeumen(&angelegt);
+        }
+        r
     }
 
     /// Ersetzt das Ziel `rel` atomar durch seine Zwischendatei.
