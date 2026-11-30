@@ -2359,10 +2359,7 @@ pub fn format_trace(frames: &[TraceFrame]) -> String {
         }
         lines.push(line);
     }
-    lines.join(
-        "
-",
-    )
+    lines.join("\n")
 }
 
 /// Ordnet einen Fehler der Laufzeit ein. `oom` ist die Fahne der Speichergrenze.
@@ -2399,7 +2396,10 @@ pub struct Instance {
     dead: bool,
     /// Der Stacktrace des letzten Absturzes (leer ohne Trap oder ohne Debug-Angaben).
     last_trace: Vec<TraceFrame>,
-    /// Ob `last_trace` gefüllt wird (nur Entwicklungs-Plug-ins; sonst kostet es nichts).
+    /// Ob `last_trace` gefüllt wird (nur Entwicklungs-Plug-ins). Die teure
+    /// Symbolisierung (addr2line-Kontext aus den DWARF-Angaben) macht wasmtime aber bei jedem Trap
+    /// eines Plug-ins mit Debug-Angaben, auch eines installierten: `wasm_backtrace_details` gilt für
+    /// die ganze Engine. Hier wird nur das Auswerten und Aufbewahren gespart.
     trace_dev: bool,
     stdout: Ausgabe,
     stderr: Ausgabe,
