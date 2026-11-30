@@ -4274,6 +4274,7 @@ addins-licenses-empty = No libraries listed.
 addins-license-text-missing = License text missing
 addins-license-spdx-none = not stated
 plugin-install-replace = Replace version { $old } with version { $new }?
+plugin-install-older-than-bundled = Warning: version { $installing } is older than the bundled version { $bundled }.
 plugin-install-source = Source: { $source }
 plugin-install-confirm = Install
 plugin-install-failed = The plug-in could not be installed: { $error }

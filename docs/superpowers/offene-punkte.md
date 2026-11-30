@@ -3397,21 +3397,21 @@ Stand nach der Abschluss-Fixwelle (Gesamtprüfung und Task 9 erledigt). Quelle: 
 - ~~Lässt sich ein liegen gebliebenes `.alt-<id>` dauerhaft nicht löschen, scheitert die nächste Installation derselben Kennung (das Aufräumen am Anfang von `install` bricht ab).~~ erledigt (Restpunkte Task 1b): Ausweichen auf `.alt-<id>-<n>` (bis 100), Reste werden bei jeder Installation und beim Programmstart (`remove_stale_olds` in `start_all`) erneut gelöscht.
 
 **Menü, Meldungen, Nachfrage (Task 5)**
-- Nur die letzte Plug-in-Meldung je Bild wird protokolliert (`plugins.rs`); Reihenfolge von Escape bei der Rechte-Nachfrage.
+- ~~Nur die letzte Plug-in-Meldung je Bild wird protokolliert; Reihenfolge von Escape bei der Rechte-Nachfrage.~~ erledigt (Restpunkte Task 1c): jede Meldung kommt beim Eintreffen ins Protokoll (`diag`), die Statuszeile zeigt weiter die jüngste; Esc gehört der obersten Rückfrage (`escape_ok`): eine Rechte-Nachfrage oder Dateiwahl zuerst, dann Installieren/Aktualisieren.
 - ~~Das Test-Plug-in zählt `on_result` nicht; drei deutsche `format_err!`-Texte in `runtime.rs`.~~ erledigt (Restpunkte Task 1a): Zähler in `test-faelle` (`vertrag` Fall 24), Texte englisch. Den Test `late_net_result_dropped` auf den Zähler umzustellen bleibt offen (Restpunkte Task 7).
 
 **Dialoge (Task 6)**
-- NaN/inf als Startwerte; Format für Riesenzahlen; lange Beschriftungen ohne Umbruch.
-- Der Ausfall-Test umgeht den UI-Pfad; Schließen mit X ungetestet.
+- ~~NaN/inf als Startwerte; Format für Riesenzahlen; lange Beschriftungen ohne Umbruch.~~ erledigt (Restpunkte Task 1c): NaN/inf starten bei 0; ab 1e15 und unter 1e-9 wissenschaftlich (`value_text_short`); Beschriftungen höchstens 280 Punkte breit (`MAX_LABEL_W`), sie brechen um.
+- ~~Der Ausfall-Test umgeht den UI-Pfad; Schließen mit X ungetestet.~~ erledigt (Restpunkte Task 1c): `failure_through_the_dialog_buttons` (ersetzt `dialogs_close_on_failure`), `close_icon_cancels`.
 
 **Einstellungen und Installation (Task 7)**
-- Herabstufen unter die mitgelieferte Version ist irreführend; `replaces` kann veralten.
+- ~~Herabstufen unter die mitgelieferte Version ist irreführend; `replaces` kann veralten.~~ erledigt (Restpunkte Task 1c): Warnung `plugin-install-older-than-bundled` im Installieren- und im Aktualisieren-Dialog (Installieren bleibt möglich, auch über den Repo-Link); „Installieren“ fragt neu, wenn sich der vorhandene Stand seit dem Angebot geändert hat (`existing_version`).
 - ~~Tests für Deinstallieren im Lauf fehlen; `replaced` startet ein Plug-in im Zustand Loading nicht neu.~~ erledigt (Restpunkte Task 1b): `uninstall_while_running_stops_plugin`; `replaced` verwirft den Lade-Faden und startet neu (`replaced_restarts_loading_plugin`).
-- Die Verwaltung in den Einstellungen zeigt `model-write` noch ohne den Hinweis „noch nicht verfügbar“ (nur der Installationsdialog hat ihn).
+- ~~Die Verwaltung in den Einstellungen zeigt `model-write` noch ohne den Hinweis „noch nicht verfügbar“.~~ erledigt (Restpunkte Task 1c), Annahme veraltet: `model-write` ist seit Etappe 6 verfügbar. Die Verwaltung zeigt „noch nicht verfügbar“ jetzt wie der Installationsdialog nur für ein Recht, das die Dienste nicht anbieten (`grant_text_available`).
 
 **Repo-Link und Updates (Task 8)**
 - ~~Veralteter Kommentar in `net.rs`.~~ erledigt (Restpunkte Task 1b): Tests legen `HttpSource`/`HttpDownloader` an, gehen aber nicht ins Netz.
-- Eine Neuinstallation über den Repo-Link kann still herabstufen (Hinweis nötig).
+- ~~Eine Neuinstallation über den Repo-Link kann still herabstufen.~~ erledigt (Restpunkte Task 1c): dieselbe Warnung wie beim Installieren aus einer Datei.
 - Der Installer muss später `author`, `net_hosts` und `source` (Herkunft) mitschreiben; ohne `source` fragt das Programm gespeicherte Rechte neu.
 - Echter GitHub-Zugriff wurde nie von Hand geprüft (Tests laufen offline).
 

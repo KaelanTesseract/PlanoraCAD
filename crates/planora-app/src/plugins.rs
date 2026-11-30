@@ -574,6 +574,13 @@ impl Plugins {
                 level,
                 text,
             } => {
+                // Die Statuszeile zeigt je Bild nur die letzte Meldung; ins Protokoll kommt jede.
+                let line = format!("Plug-in {plugin}: {text}");
+                match level {
+                    Level::Info => diag::info(&line),
+                    Level::Warning => diag::warn(&line),
+                    Level::Error => diag::fehler(&line),
+                }
                 // Fehlermeldungen des Plug-ins stehen auch in seinem Protokoll.
                 if level == Level::Error {
                     self.log_push(&plugin, level, LogKind::Error, text.clone());
@@ -1204,10 +1211,10 @@ impl Plugins {
         let existing = self
             .entry(&package.manifest.id)
             .filter(|e| !e.found.is_empty());
-        let replaces = existing.map(|e| {
-            let i = e.active.unwrap_or(0);
-            e.found[i].manifest.version.to_string()
-        });
+        let replaces = self.existing_version(&package.manifest.id);
+        // Älter als die mitgelieferte Version: der Dialog warnt (auch über den Repo-Link).
+        let older_than_bundled =
+            self.older_than_bundled(&package.manifest.id, &package.manifest.version);
         let carried = existing.map_or_else(Rights::default, |e| {
             let old = e
                 .active
@@ -1235,10 +1242,26 @@ impl Plugins {
             package,
             source,
             replaces,
+            older_than_bundled,
             grants,
             provenance,
             available,
         });
+    }
+
+    /// Die Version, die bei der Kennung `id` gerade gilt (die des laufenden, sonst des ersten
+    /// Fundorts); `None`, wenn es sie nicht gibt.
+    fn existing_version(&self, id: &str) -> Option<String> {
+        let e = self.entry(id).filter(|e| !e.found.is_empty())?;
+        Some(e.found[e.active.unwrap_or(0)].manifest.version.to_string())
+    }
+
+    /// Die mitgelieferte Version von `id`, wenn `version` älter ist (Herabstufen unter die
+    /// mitgelieferte Fassung); sonst `None`.
+    fn older_than_bundled(&self, id: &str, version: &semver::Version) -> Option<String> {
+        let e = self.entry(id)?;
+        let bundled = e.found.iter().find(|f| f.origin == Origin::Bundled)?;
+        (*version < bundled.manifest.version).then(|| bundled.manifest.version.to_string())
     }
 
     /// Installiert das angebotene Paket für den Nutzer und sucht die Fundorte neu
@@ -1254,6 +1277,12 @@ impl Plugins {
         let Some(offer) = self.install.take() else {
             return false;
         };
+        // Hat sich der vorhandene Stand seit dem Angebot geändert (anderes Paket eingespielt oder
+        // entfernt), stimmt die Frage „A ersetzen durch B?“ nicht mehr: neu fragen statt installieren.
+        if self.existing_version(&offer.package.manifest.id) != offer.replaces {
+            self.offer_install_from(offer.package, offer.source, offer.provenance);
+            return false;
+        }
         self.install_package(&offer.package, offer.provenance.as_ref(), config)
     }
 
@@ -1668,6 +1697,7 @@ impl Plugins {
             notes: pkg.map_or_else(String::new, |_| u.to.notes.clone()),
             new_rights: u.new_rights.iter().copied().collect(),
             hosts: pkg.map_or_else(Vec::new, |p| p.manifest.net_hosts.clone()),
+            older_than_bundled: self.older_than_bundled(id, &u.to.version),
         })
     }
 
@@ -1985,8 +2015,11 @@ impl Plugins {
         acted |= self.poll_checks();
         acted |= self.poll_usage();
         acted |= self.catalog.poll();
+        // Eine Rechte-Nachfrage oder Dateiwahl liegt über Installieren/Aktualisieren: Esc gehört
+        // zuerst ihr (die oberste Rückfrage zuerst).
+        let escape_ok = self.prompts.is_empty() && self.file_requests.is_empty();
         if let Some(offer) = &self.install
-            && let Some(choice) = plugin_prompts::show_install(ctx, offer, prompt_open)
+            && let Some(choice) = plugin_prompts::show_install(ctx, offer, prompt_open, escape_ok)
         {
             match choice {
                 InstallChoice::Install => changed |= self.install_offered(config),
@@ -1998,7 +2031,9 @@ impl Plugins {
             match self.update_view(&id) {
                 None => self.update_dialog = None,
                 Some(view) => {
-                    if let Some(choice) = plugin_prompts::show_update(ctx, &view, prompt_open) {
+                    if let Some(choice) =
+                        plugin_prompts::show_update(ctx, &view, prompt_open, escape_ok)
+                    {
                         match choice {
                             UpdateChoice::Update => changed |= self.apply_update(&id, config),
                             UpdateChoice::Cancel => self.update_dialog = None,

@@ -439,9 +439,11 @@ fn close_dialog_closes_plugin_dialog() {
     );
 }
 
+/// Der Ausfall eines Plug-ins über die Oberfläche: „Abbrechen“ im Dialog meldet `cancel` an das
+/// Plug-in, dessen `handle-dialog` endlos läuft; danach ist der Dialog weg und die Fehlerleiste da.
 #[test]
-fn dialogs_close_on_failure() {
-    let (mut ws, ctx) = arbeitsbereich("ausfall", &["test-faelle"]);
+fn failure_through_the_dialog_buttons() {
+    let (mut ws, ctx) = arbeitsbereich("ausfall-knopf", &["test-faelle"]);
     let edits = ws.active_tab().state.document.edit_count();
     ws.plugins
         .host
@@ -449,16 +451,16 @@ fn dialogs_close_on_failure() {
     let seen = bild(&mut ws, &ctx, vec![]);
     assert_eq!(ws.plugins.dialogs.len(), 1);
     assert!(find(&seen, "Langsam").is_some(), "{}", join(&seen));
-
-    // Ein Ereignis an den Dialog: `handle-dialog` läuft endlos → Zeitüberschreitung.
-    ws.plugins.host.dialog_event(
-        FAELLE,
-        "langsam",
-        DialogEvent::Changed(("x".into(), FieldValue::Toggle(true))),
-    );
-    let mut seen = bild(&mut ws, &ctx, vec![]);
+    let cancel = find(&seen, "Abbrechen")
+        .unwrap_or_else(|| panic!("Abbrechen fehlt: {}", join(&seen)))
+        .rect
+        .center();
+    let mut seen = klick_bei(&mut ws, &ctx, cancel);
     let failed = "Das Plug-in Test-Fälle wurde wegen eines Fehlers angehalten.";
-    if find(&seen, failed).is_none() {
+    for _ in 0..5 {
+        if find(&seen, failed).is_some() {
+            break;
+        }
         seen = bild(&mut ws, &ctx, vec![]);
     }
     assert!(ws.plugins.dialogs.is_empty(), "Dialog weg");
@@ -1808,4 +1810,108 @@ fn preview_draws_package_images() {
     };
     assert!(lauf(Some(&dir)), "Bild fehlt");
     assert!(!lauf(None), "ohne Paket kein Bild");
+}
+
+#[test]
+fn non_finite_start_values_become_zero() {
+    let mut spec = beschreibung();
+    spec.fields = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 4.5]
+        .iter()
+        .enumerate()
+        .map(|(i, &value)| {
+            feld(
+                &format!("n{i}"),
+                "probe-anzahl",
+                FieldKind::Number(NumberField {
+                    value,
+                    unit: Unit::None,
+                    formula: String::new(),
+                }),
+            )
+        })
+        .collect();
+    let d = OpenPluginDialog::new("planora.probe", spec);
+    let werte: Vec<f64> = d
+        .all_values()
+        .into_iter()
+        .map(|(_, v)| match v {
+            FieldValue::Number((x, _)) => x,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(werte, vec![0.0, 0.0, 0.0, 4.5]);
+}
+
+#[test]
+fn long_labels_wrap() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let lang = "Dies ist eine sehr lange Beschriftung eines Felds, die in keiner Zeile neben das Eingabefeld passt und deshalb umbrechen muss ";
+        let lang = lang.repeat(2);
+        let mut spec = beschreibung();
+        spec.fields = vec![
+            feld("name", &lang, FieldKind::Text(String::new())),
+            feld("laut", "probe-laut", FieldKind::Toggle(false)),
+        ];
+        let mut d = OpenPluginDialog::new("planora.probe", spec);
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        let label = find(&seen, lang.trim_end()).or_else(|| find(&seen, &lang));
+        let label = label.unwrap_or_else(|| panic!("Beschriftung fehlt: {}", join(&seen)));
+        assert!(label.rect.width() <= 281.0, "bricht um: {:?}", label.rect);
+        assert!(label.rect.height() > 40.0, "mehrzeilig: {:?}", label.rect);
+        // „OK“ und „Abbrechen“ bleiben im Bild (1920 x 1080).
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+        for t in ["OK", "Abbrechen"] {
+            let s = find(&seen, t).unwrap_or_else(|| panic!("„{t}“ fehlt: {}", join(&seen)));
+            assert!(screen.contains_rect(s.rect), "{t}: {:?}", s.rect);
+        }
+    });
+}
+
+#[test]
+fn close_icon_cancels() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = OpenPluginDialog::new("planora.probe", beschreibung());
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        let glyph = planora_app::icons::glyph(planora_app::icons::Icon::Close).to_string();
+        let x = find(&seen, &glyph).unwrap_or_else(|| panic!("Schließen fehlt: {}", join(&seen)));
+        let events = dialog_klick(&ctx, &mut d, x.rect.center());
+        assert_eq!(events, vec![DialogEvent::Cancel]);
+    });
+}
+
+#[test]
+fn huge_numbers_show_scientific() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        for (value, text) in [(1e300, "1e300"), (1.5e20, "1,5e20"), (2e-12, "2e-12")] {
+            let mut spec = beschreibung();
+            spec.fields = vec![feld(
+                "n",
+                "probe-anzahl",
+                FieldKind::Number(NumberField {
+                    value,
+                    unit: Unit::None,
+                    formula: String::new(),
+                }),
+            )];
+            let mut d = OpenPluginDialog::new("planora.probe", spec);
+            dialog_bild(&ctx, &mut d, vec![]);
+            let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+            assert!(find(&seen, text).is_some(), "{text}: {}", join(&seen));
+            // Der Text liest sich wieder als derselbe Wert.
+            let (v, _) =
+                plugin_dialog::resolve_number(text, ParamUnit::Number, &ParamScope::default())
+                    .unwrap();
+            assert_eq!(v, value);
+        }
+        // Gewöhnliche Zahlen bleiben wie bisher.
+        let mut d = OpenPluginDialog::new("planora.probe", beschreibung());
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert!(find(&seen, "2,5").is_some(), "{}", join(&seen));
+    });
 }

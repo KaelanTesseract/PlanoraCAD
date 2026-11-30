@@ -403,6 +403,55 @@ fn escape_answers_only_one_prompt() {
 }
 
 #[test]
+fn every_plugin_message_is_logged() {
+    let (mut ws, ctx) = arbeitsbereich("meldungen-protokoll", &["test-faelle"], Config::default());
+    ws.plugins
+        .host
+        .run_command("planora.test-faelle", "umgebung");
+    ws.plugins.host.run_command("planora.test-faelle", "fehler");
+    bild(&mut ws, &ctx, vec![]);
+    // Die Statuszeile zeigt nur die letzte Meldung des Bildes, das Protokoll aber beide.
+    let msg = ws.active_tab().state.message.clone().unwrap_or_default();
+    assert!(msg.contains("absichtlich"), "{msg}");
+    let log = planora_app::diag::recent_lines(500).join("\n");
+    assert!(
+        log.contains("Plug-in planora.test-faelle: ") && log.contains("Variablen, Ordner:"),
+        "erste Meldung fehlt im Protokoll"
+    );
+    assert!(
+        log.contains("absichtlich"),
+        "zweite Meldung fehlt im Protokoll"
+    );
+}
+
+#[test]
+fn escape_closes_topmost_first() {
+    let (mut ws, ctx) = arbeitsbereich(
+        "esc-oben",
+        &["test-faelle", "beispiel-hallo"],
+        Config::default(),
+    );
+    // Ein Installationsdialog ist offen, dann kommt eine Rechte-Nachfrage dazu (sie liegt oben).
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    ws.plugins.offer_install(pkg, None);
+    bild(&mut ws, &ctx, vec![]);
+    ws.plugins.host.run_command("planora.test-faelle", "recht");
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.prompts.len(), 1);
+    assert!(ws.plugins.install.is_some());
+    // Das erste Esc lehnt die Nachfrage ab; der Installationsdialog darunter bleibt.
+    bild(&mut ws, &ctx, escape());
+    assert!(ws.plugins.prompts.is_empty(), "Nachfrage beantwortet");
+    assert!(ws.plugins.install.is_some(), "Installationsdialog bleibt");
+    // Das zweite Esc schließt ihn.
+    bild(&mut ws, &ctx, escape());
+    assert!(ws.plugins.install.is_none());
+}
+
+#[test]
 fn late_answer_dropped() {
     let (mut ws, ctx) = arbeitsbereich("spaet", &["test-faelle"], Config::default());
     ws.plugins.host.run_command("planora.test-faelle", "recht");

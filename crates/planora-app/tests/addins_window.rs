@@ -2314,3 +2314,101 @@ fn unvertraegliche_lizenz_nur_hinweis() {
     warten(&mut h);
     assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
 }
+
+const OLDER_WARNING: &str = "Achtung: Version 0.0.5 ist älter als die mitgelieferte Version 0.1.0.";
+
+/// Ist das angebotene Paket älter als die mitgelieferte Version, warnt der Dialog (Herabstufen);
+/// Installieren bleibt möglich. Bei einer neueren Version, oder ohne mitgelieferte Fassung, nicht.
+#[test]
+fn install_older_version_warns() {
+    let places = orte("herabstufen", &["test-faelle"], &[]);
+    let mut h = harness("herabstufen", places, Config::default());
+    // Angebot 0.0.5 gegen mitgeliefert 0.1.0.
+    let mut alt = paket("test-faelle");
+    alt.manifest.version = semver::Version::new(0, 0, 5);
+    h.ws.plugins.offer_install(alt.clone(), None);
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, OLDER_WARNING), "{}", join(&seen));
+    // Warnung, kein Verbot: „Installieren“ ist nicht gesperrt und installiert.
+    klick(&mut h, &seen, "Installieren");
+    warten(&mut h);
+    assert!(h.ws.plugins.install.is_none(), "installiert");
+    // Angebot 0.2.0: keine Warnung.
+    let mut neu = paket("test-faelle");
+    neu.manifest.version = semver::Version::new(0, 2, 0);
+    h.ws.plugins.offer_install(neu, None);
+    let seen = bild(&mut h, vec![]);
+    assert!(
+        !has(&seen, "ist älter als die mitgelieferte"),
+        "{}",
+        join(&seen)
+    );
+    klick(&mut h, &seen, "Abbrechen");
+    // Ohne mitgelieferte Fassung gibt es nichts, wogegen herabgestuft würde.
+    let places = orte("herabstufen-ohne", &[], &["test-faelle"]);
+    let mut h = harness("herabstufen-ohne", places, Config::default());
+    h.ws.plugins.offer_install(alt, None);
+    let seen = bild(&mut h, vec![]);
+    assert!(
+        !has(&seen, "ist älter als die mitgelieferte"),
+        "{}",
+        join(&seen)
+    );
+}
+
+/// Hat sich der vorhandene Stand zwischen Angebot und „Installieren“ geändert, stimmt die Frage
+/// nicht mehr: der Dialog fragt neu (mit der jetzt vorhandenen Version), nichts wird installiert.
+#[test]
+fn stale_replace_question_asks_again() {
+    let places = orte("veraltet", &[], &[]);
+    let mut h = harness("veraltet", places, Config::default());
+    h.ws.plugins.offer_install(paket("test-faelle"), None);
+    let seen = bild(&mut h, vec![]);
+    assert!(!has(&seen, "Version 0.1.0 ersetzen durch Version 0.1.0?"));
+    // Inzwischen kommt dieselbe Kennung auf anderem Weg dazu.
+    let orte = h.ws.plugins.host.places().clone();
+    plugin_places::install(&orte, &paket("test-faelle"), None).unwrap();
+    h.ws.plugins.host.rescan(&BTreeMap::new());
+    klick(&mut h, &seen, "Installieren");
+    let seen = bild(&mut h, vec![]);
+    assert!(h.ws.plugins.install.is_some(), "Angebot bleibt offen");
+    assert!(
+        has(&seen, "Version 0.1.0 ersetzen durch Version 0.1.0?"),
+        "{}",
+        join(&seen)
+    );
+}
+
+/// Die Verwaltung zeigt „noch nicht verfügbar“ nur für ein Recht, das diese Version nicht
+/// umsetzt. `model-write` setzt das Programm seit Etappe 6 um: dort steht wie im
+/// Installationsdialog „wird beim ersten Gebrauch gefragt“.
+#[test]
+fn settings_show_unavailable_right() {
+    use planora_app::plugin_prompts::grant_text_available;
+    let ask = grant_text_available(true, None);
+    assert!(ask.contains("wird beim ersten Gebrauch gefragt"), "{ask}");
+    for grant in [None, Some(Grant::Allowed), Some(Grant::Denied)] {
+        assert_eq!(
+            grant_text_available(false, grant),
+            "in dieser Version noch nicht verfügbar"
+        );
+    }
+    // Im Fenster: ein installiertes Plug-in mit `model-write` (statt `net`).
+    let places = orte("recht-fenster", &[], &["test-faelle"]);
+    let toml = places.user.join(FAELLE).join("plugin.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        text.replace("rights = [\"net\"]", "rights = [\"model-write\"]")
+            .replace("net-hosts = [\"example.org\"]\n", ""),
+    )
+    .unwrap();
+    let mut h = harness("recht-fenster", places, Config::default());
+    let seen = waehlen(&mut h, FAELLE);
+    assert!(
+        has(&seen, "wird beim ersten Gebrauch gefragt"),
+        "{}",
+        join(&seen)
+    );
+    assert!(!has(&seen, "in dieser Version noch nicht verfügbar"));
+}

@@ -4258,6 +4258,7 @@ addins-licenses-empty = Keine Bibliotheken eingetragen.
 addins-license-text-missing = Lizenztext fehlt
 addins-license-spdx-none = ohne Angabe
 plugin-install-replace = Version { $old } ersetzen durch Version { $new }?
+plugin-install-older-than-bundled = Achtung: Version { $installing } ist älter als die mitgelieferte Version { $bundled }.
 plugin-install-source = Quelle: { $source }
 plugin-install-confirm = Installieren
 plugin-install-failed = Das Plug-in ließ sich nicht installieren: { $error }

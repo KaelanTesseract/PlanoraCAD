@@ -26,7 +26,7 @@ use crate::file_chooser::{self, ChooserAction, FileChooser, display_path};
 use crate::local_time::unix_time_text;
 use crate::places::Places;
 use crate::plugin_catalog::{CatalogState, StaleReason, Symbol, Symbols};
-use crate::plugin_prompts::{grant_text, origin_text, right_name, state_text};
+use crate::plugin_prompts::{grant_text_available, origin_text, right_name, state_text};
 use crate::plugins::{self as app_plugins, Plugins, entry_name};
 use crate::theme;
 use crate::update_check::now_unix;
@@ -981,7 +981,7 @@ fn show_details(
                         let grant = e.rights.state(r);
                         ui.horizontal(|ui| {
                             ui.label(right_name(r, &m.net_hosts));
-                            ui.weak(grant_text(grant));
+                            ui.weak(grant_text_available(plugins.host.right_available(r), grant));
                             if ui
                                 .add_enabled(grant.is_some(), egui::Button::new(revoke_label()))
                                 .on_hover_text(tr!("plugin-right-revoke-hint"))

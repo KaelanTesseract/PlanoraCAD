@@ -90,7 +90,11 @@ fn initial(kind: &FieldKind) -> Option<FieldValue> {
             None
         }
         FieldKind::Text(s) => Some(FieldValue::Text(s.clone())),
-        FieldKind::Number(n) => Some(FieldValue::Number((n.value, n.formula.clone()))),
+        // Ein Plug-in kann NaN oder unendlich als Startwert liefern: das Feld startet dann bei 0.
+        FieldKind::Number(n) => {
+            let value = if n.value.is_finite() { n.value } else { 0.0 };
+            Some(FieldValue::Number((value, n.formula.clone())))
+        }
         FieldKind::Toggle(b) => Some(FieldValue::Toggle(*b)),
         FieldKind::Choice((_, selected)) | FieldKind::Buttons((_, selected)) => {
             Some(FieldValue::Choice(selected.clone()))
@@ -99,6 +103,9 @@ fn initial(kind: &FieldKind) -> Option<FieldValue> {
         FieldKind::Pick(_) => Some(FieldValue::Picked(Picked::None)),
     }
 }
+
+/// Breiteste Beschriftungsspalte eines Plug-in-Dialogs (Punkte); längere Beschriftungen brechen um.
+const MAX_LABEL_W: f32 = 280.0;
 
 /// Eine Zahl für das Zahlenfeld: so kurz wie möglich, mit dem Trenner der Sprache.
 pub fn format_number(v: f64) -> String {
@@ -114,11 +121,23 @@ fn param_unit(u: Unit) -> ParamUnit {
     }
 }
 
+/// Wert für das Textfeld: wie `value_field_text`, aber sehr große und sehr kleine Beträge in
+/// wissenschaftlicher Schreibweise („1e300“), damit das Feld nicht hunderte Ziffern zeigt. Der
+/// Text bleibt verlustfrei lesbar (`resolve_number` nimmt „1e300“).
+fn value_text_short(value: f64, unit: ParamUnit) -> String {
+    let a = value.abs();
+    if a >= 1e15 || (a != 0.0 && a < 1e-9) {
+        planora_i18n::localize_decimal(&format!("{value:e}"))
+    } else {
+        formula_field::value_field_text(value, unit)
+    }
+}
+
 /// Text eines Zahlenfelds aus Wert (mm bzw. Grad) und Formeltext des Plug-ins: die Formel, wie
 /// sie ist, sonst der Wert in der Anzeigeeinheit.
 fn number_text(value: f64, formula: &str, unit: ParamUnit) -> String {
     if formula.trim().is_empty() {
-        formula_field::value_field_text(value, unit)
+        value_text_short(value, unit)
     } else {
         formula.to_string()
     }
@@ -432,7 +451,8 @@ pub fn content(
                     .x
             })
         })
-        .fold(0.0_f32, f32::max);
+        .fold(0.0_f32, f32::max)
+        .min(MAX_LABEL_W);
     let mut changed = None;
     let mut segment: Vec<&Field> = Vec::new();
     let mut n = 0usize;
@@ -509,7 +529,11 @@ fn grid(
         .min_col_width(label_w)
         .show(ui, |ui| {
             for f in fields {
-                ui.label(texts(&f.label_key));
+                // Lange Beschriftungen brechen um, statt den Dialog zu verbreitern.
+                ui.scope(|ui| {
+                    ui.set_max_width(label_w);
+                    ui.add(egui::Label::new(texts(&f.label_key)).wrap());
+                });
                 if let Some(c) = field(ui, f, d, texts, env, bad) {
                     changed = Some((f.id.clone(), c));
                 }
@@ -586,7 +610,7 @@ fn field(
                 && matches!(formula_field::classify(text), Some(FieldInput::Number(_)))
                 && resolved.as_ref().is_ok_and(|(value, _)| value == v)
             {
-                *text = formula_field::value_field_text(*v, unit);
+                *text = value_text_short(*v, unit);
             }
             out
         }
