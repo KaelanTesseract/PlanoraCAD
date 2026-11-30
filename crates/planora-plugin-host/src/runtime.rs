@@ -1563,6 +1563,39 @@ impl Engine {
         )))
     }
 
+    /// Die Komponente darf nicht gegen einen neueren Minor des Vertrags gebaut sein, als ihr `api`
+    /// im Manifest nennt (`planora:plugin/…@1.1.0` mit `api = "1.0"`): sonst könnte ein Programm 1.0
+    /// sie laden und scheiterte erst beim Binden mit einem rohen Linker-Fehler.
+    fn check_vertrag(&self, manifest: &Manifest, component: &Component) -> Result<(), PluginError> {
+        let minor_von = |v: &str| v.split('.').nth(1).and_then(|m| m.parse::<u32>().ok());
+        let Some(erlaubt) = minor_von(&manifest.api) else {
+            return Ok(());
+        };
+        for (name, _) in component.component_type().imports(&self.inner) {
+            let Some(rest) = name.strip_prefix("planora:plugin/") else {
+                continue;
+            };
+            let Some((_, version)) = rest.split_once('@') else {
+                continue;
+            };
+            if minor_von(version).is_some_and(|m| m > erlaubt) {
+                let mut teile = version.split('.');
+                let vertrag = format!(
+                    "{}.{}",
+                    teile.next().unwrap_or_default(),
+                    teile.next().unwrap_or_default()
+                );
+                return Err(PluginError::Load(tr!(
+                    "plugin-contract-newer",
+                    plugin = &manifest.name,
+                    contract = vertrag,
+                    api = &manifest.api
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Übersetzt `wasm` und legt eine Instanz an. `languages` sind die Sprachdateien des Pakets
     /// (`Package::languages`), `host` nimmt die Aufrufe des Plug-ins entgegen.
     pub fn instantiate(
@@ -1642,6 +1675,7 @@ impl Engine {
         job: Option<Arc<JobSignal>>,
     ) -> Result<Instance, PluginError> {
         Self::check_api(manifest)?;
+        self.check_vertrag(manifest, component)?;
         let setup = |e: wasmtime::Error| {
             PluginError::Load(tr!(
                 "plugin-setup-failed",

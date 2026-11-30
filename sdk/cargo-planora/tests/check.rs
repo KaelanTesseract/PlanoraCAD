@@ -426,3 +426,28 @@ fn wasi_importe_nach_der_liste_des_pakets() {
         assert_eq!(codes(&b), ["component-unknown-import"], "{paket}");
     }
 }
+
+#[test]
+fn vertrag_neuer_als_api_ist_ein_fehler() {
+    // Die Komponente trägt Vertrag 1.1.0, `plugin.toml` sagt api = "1.0".
+    use cargo_planora::check_component_api;
+    let wit = wit_mit(
+        "package planora:plugin@1.0.0;",
+        "package planora:plugin@1.1.0;",
+    );
+    let b = check_component_api(&dummy(&wit), Some("1.0"));
+    let f = finde(&b, "contract-newer-than-api");
+    assert!(f.fehler);
+    assert_eq!(wert(f, "contract"), "1.1.0");
+    assert_eq!(wert(f, "api"), "1.0");
+    // Passt `api`, oder ist keins bekannt, meldet es diesen Fehler nicht.
+    let wit = wit_mit(
+        "package planora:plugin@1.0.0;",
+        "package planora:plugin@1.0.0;",
+    );
+    assert!(
+        !codes(&check_component_api(&dummy(&wit), Some("1.0")))
+            .contains(&"contract-newer-than-api")
+    );
+    assert!(!codes(&check_component_api(&dummy(&wit), None)).contains(&"contract-newer-than-api"));
+}

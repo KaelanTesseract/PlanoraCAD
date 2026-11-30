@@ -1,12 +1,12 @@
-//! Nebenversion 1.x: Ein Plug-in, dessen Komponente `planora:plugin/â€¦@1.0.0` importiert, muss in
-//! einem Programm 1.1 laufen, das die Schnittstelle als `@1.1.0` bindet. Das hÃ¤ngt an der
-//! semver-kompatiblen Namenssuche des wasmtime-Linkers; dieser Test hÃ¤lt das Verhalten fest.
+//! Nebenversion 1.x: Ein Plug-in, dessen Komponente `planora:plugin/…@1.0.0` importiert, muss in
+//! einem Programm 1.1 laufen, das die Schnittstelle als `@1.1.0` bindet. Das hängt an der
+//! semver-kompatiblen Namenssuche des wasmtime-Linkers; dieser Test hält das Verhalten fest.
 
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, Store};
 
-/// Eine kleine Komponente, die eine Funktion von `log@<version>` importiert.
-fn komponente(engine: &Engine, version: &str) -> Component {
+/// Die Bytes einer kleinen Komponente, die eine Funktion von `log@<version>` importiert.
+fn komponente_bytes(version: &str) -> Vec<u8> {
     use wasm_encoder::{
         Component as Bau, ComponentImportSection, ComponentTypeRef, ComponentTypeSection,
         InstanceType,
@@ -27,7 +27,11 @@ fn komponente(engine: &Engine, version: &str) -> Component {
     );
     let mut bau = Bau::new();
     bau.section(&typen).section(&importe);
-    Component::new(engine, bau.finish()).unwrap()
+    bau.finish()
+}
+
+fn komponente(engine: &Engine, version: &str) -> Component {
+    Component::new(engine, komponente_bytes(version)).unwrap()
 }
 
 /// Versucht, `import_version` gegen einen Linker zu binden, der `linker_version` definiert.
@@ -49,7 +53,7 @@ fn bindet(import_version: &str, linker_version: &str) -> bool {
 #[test]
 fn import_1_0_0_laeuft_gegen_linker_1_1_0() {
     assert!(bindet("1.0.0", "1.0.0"), "gleiche Fassung");
-    assert!(bindet("1.0.0", "1.1.0"), "Programm 1.1 lÃ¤dt Plug-in 1.0");
+    assert!(bindet("1.0.0", "1.1.0"), "Programm 1.1 lädt Plug-in 1.0");
 }
 
 #[test]
@@ -60,7 +64,7 @@ fn anderer_major_bindet_nicht() {
 
 #[test]
 fn neuerer_minor_bindet_im_linker_trotzdem() {
-    // wasmtime selbst sperrt "Plug-in neuer als Programm" nicht; das tut allein die Regel fÃ¼r
+    // wasmtime selbst sperrt "Plug-in neuer als Programm" nicht; das tut allein die Regel für
     // `api` im Manifest (`planora_plugin_package::api_supported`).
     assert!(bindet("1.1.0", "1.0.0"));
 }

@@ -98,12 +98,16 @@ pub fn check_dir(dir: &Path) -> Vec<Befund> {
     let mut out = Vec::new();
     let mut eintraege = 0usize;
     let mut bytes = 0u64;
+    let mut api: Option<String> = None;
 
     if let Some(inhalt) = lesen(dir, "plugin.toml", &mut out) {
         eintraege += 1;
         bytes += inhalt.len() as u64;
         match String::from_utf8(inhalt) {
-            Ok(text) => manifest_pruefen(&text, &mut out),
+            Ok(text) => {
+                api = Manifest::parse(&text).ok().map(|m| m.api);
+                manifest_pruefen(&text, &mut out)
+            }
             Err(_) => out.push(Befund::fehler("package-not-utf8").mit("file", "plugin.toml")),
         }
     }
@@ -114,7 +118,7 @@ pub fn check_dir(dir: &Path) -> Vec<Befund> {
         if wasm.len() as u64 > MAX_WASM {
             out.push(Befund::fehler("wasm-too-large").mit("max_mib", MAX_WASM >> 20));
         }
-        out.extend(check_component(&wasm));
+        out.extend(check_component_api(&wasm, api.as_deref()));
     }
 
     let sprachen = dateien(&dir.join("languages"), "ftl").unwrap_or_else(|e| {
@@ -340,6 +344,12 @@ fn vertrag() -> (Resolve, WorldId) {
 /// ([`planora_plugin_package::WASI_INTERFACES`]), gleiche Signaturen
 /// und alle Exporte des Vertrags.
 pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
+    check_component_api(wasm, None)
+}
+
+/// Wie [`check_component`]; mit `api` (aus `plugin.toml`) zusätzlich: Die Komponente darf nicht
+/// gegen einen neueren Minor des Vertrags gebaut sein, als `api` nennt (`contract-newer-than-api`).
+pub fn check_component_api(wasm: &[u8], api: Option<&str>) -> Vec<Befund> {
     let mut out = Vec::new();
     if !wasmparser::Parser::is_component(wasm) {
         out.push(Befund::fehler("not-a-component"));
@@ -364,6 +374,7 @@ pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
     let (soll, soll_welt) = vertrag();
     let soll_w = &soll.worlds[soll_welt];
     let mut falsche_vertraege = BTreeSet::new();
+    let mut newer = BTreeSet::new();
 
     for (key, item) in &r.worlds[welt].imports {
         let id = match (key, item) {
@@ -390,6 +401,16 @@ pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
                     .as_ref()
                     .map(ToString::to_string)
                     .unwrap_or_default();
+                if let Some(api) = api
+                    && vertrag_minor(&have) > api.split('.').nth(1).and_then(|m| m.parse().ok())
+                    && newer.insert(have.clone())
+                {
+                    out.push(
+                        Befund::fehler("contract-newer-than-api")
+                            .mit("contract", have.clone())
+                            .mit("api", api),
+                    );
+                }
                 if !vertrag_ok(&have) {
                     if falsche_vertraege.insert(have.clone()) {
                         out.push(Befund::fehler("component-wrong-contract").mit("have", have));
@@ -446,6 +467,10 @@ pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
 /// Schnittstelle? Dieselbe Regel wie für `api` im Manifest ([`api_supported`]): gleicher Major,
 /// Minor höchstens der des SDK. Der wasmtime-Linker des Programms bindet `@1.0.0` auch gegen eine
 /// Schnittstelle `@1.1.0`.
+fn vertrag_minor(have: &str) -> Option<u32> {
+    have.split('.').nth(1).and_then(|m| m.parse().ok())
+}
+
 fn vertrag_ok(have: &str) -> bool {
     let mut teile = have.splitn(3, '.');
     match (teile.next(), teile.next(), teile.next()) {

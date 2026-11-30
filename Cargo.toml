@@ -107,6 +107,8 @@ sha2 = "0.10"
 # Liest die WIT-Datei des Vertrags im Beweis-Test (Etappe 7, Task 18); schon über die Makros von
 # wasmtime im Baum (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT). Nur als dev-dependency.
 wit-parser = "0.261"
+# Winzige Komponenten für Tests des Hosts (am 2026-11-30 geprüft: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT).
+wasm-encoder = "0.262"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

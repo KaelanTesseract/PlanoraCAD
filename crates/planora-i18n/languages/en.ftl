@@ -4182,6 +4182,7 @@ plugin-runtime-failed = The runtime could not be set up: { $error }
 plugin-api-incompatible = This plug-in was built for interface { $api }; PlanoraCAD needs { $needed }. Please install a newer version of the plug-in.
 plugin-state-incompatible = not compatible (interface { $api })
 plugin-api-mismatch = The plug-in “{ $plugin }” needs PlanoraCAD interface { $wanted }, this program loads { $have }.
+plugin-contract-newer = The plug-in “{ $plugin }” was built against interface { $contract } but declares api = “{ $api }”. Please set api = “{ $contract }” in plugin.toml and rebuild.
 plugin-load-failed = The plug-in “{ $plugin }” could not be loaded: { $error }
 plugin-setup-failed = The plug-in “{ $plugin }” could not be set up: { $error }
 plugin-url-invalid = not a valid address

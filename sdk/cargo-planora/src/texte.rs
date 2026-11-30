@@ -253,6 +253,11 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "plugin.wasm is invalid; PlanoraCAD would not load it: {error}",
     ),
     (
+        "contract-newer-than-api",
+        "Die Komponente ist gegen planora:plugin@{contract} gebaut, plugin.toml nennt aber api = „{api}“. Setze api auf die Schnittstelle des SDK (cargo planora new schreibt sie) und baue neu.",
+        "The component is built against planora:plugin@{contract}, but plugin.toml says api = “{api}”. Set api to the SDK's interface (cargo planora new writes it) and rebuild.",
+    ),
+    (
         "component-wrong-contract",
         "Die Komponente nutzt den Vertrag planora:plugin@{have}; dieses SDK hat einen anderen. Baue mit der passenden Version von planora-plugin neu.",
         "The component uses the contract planora:plugin@{have}; this SDK has a different one. Rebuild with the matching version of planora-plugin.",

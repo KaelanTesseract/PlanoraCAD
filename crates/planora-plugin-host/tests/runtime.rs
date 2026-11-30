@@ -332,6 +332,50 @@ fn api_version_mismatch() {
     }
 }
 
+/// Eine winzige Komponente, die `planora:plugin/log@<version>` importiert.
+fn komponente_mit_vertrag(version: &str) -> Vec<u8> {
+    use wasm_encoder::{
+        Component, ComponentImportSection, ComponentTypeRef, ComponentTypeSection, InstanceType,
+    };
+    let mut instanz = InstanceType::new();
+    instanz
+        .ty()
+        .function()
+        .params([] as [(&str, wasm_encoder::ComponentValType); 0])
+        .result(None);
+    instanz.export("ping", ComponentTypeRef::Func(0));
+    let mut typen = ComponentTypeSection::new();
+    typen.instance(&instanz);
+    let mut importe = ComponentImportSection::new();
+    importe.import(
+        format!("planora:plugin/log@{version}"),
+        ComponentTypeRef::Instance(0),
+    );
+    let mut bau = Component::new();
+    bau.section(&typen).section(&importe);
+    bau.finish()
+}
+
+#[test]
+fn vertrag_neuer_als_api_wird_klar_abgelehnt() {
+    // Gegen 1.1 gebaut, aber `api = "1.0"`: eine feste Meldung statt eines rohen Linker-Fehlers.
+    let (mut m, p) = laden("beispiel-hallo");
+    m.api = "1.0".into();
+    let wasm = komponente_mit_vertrag("1.1.0");
+    let Err(PluginError::Load(t)) =
+        Engine::new()
+            .unwrap()
+            .instantiate(&m, &wasm, &p.languages, Box::new(FakeHost::default()))
+    else {
+        panic!("Load erwartet");
+    };
+    assert!(t.contains("1.1") && t.contains("api"), "{t}");
+    assert!(
+        !t.contains("could not be loaded") && !t.contains("ließ sich nicht"),
+        "{t}"
+    );
+}
+
 #[test]
 fn api_ist_1_0() {
     assert_eq!(planora_plugin_api::API_VERSION, "1.0");

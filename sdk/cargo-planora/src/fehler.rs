@@ -102,6 +102,7 @@ pub const KENNUNGEN: &[&str] = &[
     "component-unreadable",
     "component-invalid",
     "component-wrong-contract",
+    "contract-newer-than-api",
     "component-unknown-import",
     "component-signature",
     "component-missing-export",
