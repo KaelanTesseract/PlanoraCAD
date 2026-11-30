@@ -1,5 +1,14 @@
 package planora:plugin@1.0.0;
 
+// Regel für Nebenversionen 1.x (der Vertrag 1.0 ist eingefroren; Einzelheiten in
+// docs/plugins/entwickler.md, „Was eine Nebenversion 1.x ändern darf“):
+// - Dazukommen dürfen nur neue Funktionen, neue Schnittstellen und neue Typen.
+// - Bestehende Enums, Variants, Records und Flags bekommen keine neuen Fälle oder Felder, und
+//   die Welt `plugin` bekommt keine neuen Exporte, es sei denn, das Programm 1.y bedient
+//   1.0-Komponenten weiter über eine eigene 1.0-Bindung (der Linker führt `@1.0.0` und
+//   `@1.1.0` nebeneinander). Die Anpassung trägt das Programm, nicht das Plug-in.
+// - Alles andere (ändern, entfernen, umbenennen) ist ein Bruch und kommt erst mit 2.0.
+
 interface types {
   type request-id = u64;
   enum level { info, warning, error }

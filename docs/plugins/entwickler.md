@@ -951,7 +951,17 @@ Mit dem Feature `test-host` von `planora-plugin` laufen die Tests eines Plug-ins
 
 Die Schnittstelle hat die Form `<Major>.<Minor>`. Ein Programm 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y; die Ziffern stehen ohne führende Null („01.0“ und „1.00“ gelten nicht). Ein Plug-in für einen neueren Minor als den des Programms lädt nicht, ein Plug-in mit `api = "0.x"` ebenfalls nicht, und ein Bruch kommt nur mit 2.0. Die Regel steht an einer Stelle (`planora_plugin_package::api_supported`), die PlanoraCAD und `cargo planora check` gemeinsam benutzen.
 
-Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente) braucht dafür nichts Eigenes: Der wasmtime-Linker bindet einen Import `@1.0.0` auch gegen eine Schnittstelle, die das Programm als `@1.1.0` bereitstellt (Test `import_1_0_0_laeuft_gegen_linker_1_1_0`). Er bindet nur innerhalb desselben Majors. Die Prüfung der Fassung leistet darum allein `api` im Manifest; `cargo planora check` wendet dieselbe Regel auf die Vertragsversion der Komponente an. Neue Funktionen in 1.1 dürfen nur dazukommen, nie eine bestehende ändern. Das `api` im Manifest muss zum Minor des SDK passen, mit dem du baust. Nur `cargo planora new` schreibt es; `cargo planora build` kopiert die `plugin.toml` unverändert. Setze `api` nach einer Aktualisierung des SDK also von Hand auf dessen Minor (`planora_plugin::API_VERSION`); vergisst du es, meldet `cargo planora check` `contract-newer-than-api`; eine Komponente, die gegen 1.1 gebaut ist, aber `api = "1.0"` trägt, lehnen `cargo planora check` (mit `contract-newer-than-api`) und PlanoraCAD (mit `plugin-contract-newer`) mit einer klaren Meldung ab.
+Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente) braucht dafür nichts Eigenes: Der wasmtime-Linker bindet einen Import `@1.0.0` auch gegen eine Schnittstelle, die das Programm als `@1.1.0` bereitstellt (Test `import_1_0_0_laeuft_gegen_linker_1_1_0`). Er bindet nur innerhalb desselben Majors. Die Prüfung der Fassung leistet darum allein `api` im Manifest; `cargo planora check` wendet dieselbe Regel auf die Vertragsversion der Komponente an. Was eine Nebenversion ändern darf, regelt der folgende Abschnitt. Das `api` im Manifest muss zum Minor des SDK passen, mit dem du baust. Nur `cargo planora new` schreibt es; `cargo planora build` kopiert die `plugin.toml` unverändert. Setze `api` nach einer Aktualisierung des SDK also von Hand auf dessen Minor (`planora_plugin::API_VERSION`); vergisst du es, meldet `cargo planora check` `contract-newer-than-api`; eine Komponente, die gegen 1.1 gebaut ist, aber `api = "1.0"` trägt, lehnen `cargo planora check` (mit `contract-newer-than-api`) und PlanoraCAD (mit `plugin-contract-newer`) mit einer klaren Meldung ab.
+
+### Was eine Nebenversion 1.x ändern darf
+
+Das Komponentenmodell kennt keine Untertypen: Ein Import passt nur, wenn seine Typen genau gleich sind. Ein neuer Fall in einem bestehenden Enum bindet gegen eine 1.0-Komponente nicht mehr (Test `neuer_enum_fall_bindet_nicht`). Darum gilt in 1.x diese Regel:
+
+- **Dazukommen dürfen nur neue Funktionen, neue Schnittstellen und neue Typen.** Ein 1.0-Plug-in sieht sie nicht und läuft unverändert weiter.
+- **Bestehende Enums, Variants, Records und Flags bekommen keine neuen Fälle oder Felder, und die Welt `plugin` bekommt keine neuen Exporte,** es sei denn, das Programm 1.y bedient 1.0-Komponenten weiter über eine eigene 1.0-Bindung. Ein wasmtime-Linker kann dieselbe Schnittstelle als `@1.0.0` und als `@1.1.0` nebeneinander mit verschiedenen Signaturen führen, und eine 1.0.0-Komponente bindet dann an die 1.0.0-Fassung (Test `linker_kennt_beide_fassungen`). Die Anpassung trägt dann das Programm, nicht das Plug-in.
+- **Alles andere ist ein Bruch und kommt erst mit 2.0:** eine bestehende Funktion ändern oder entfernen, einen Fall, ein Feld oder einen Export entfernen oder umbenennen.
+
+Für dich als Autor heißt das: Ein Plug-in für 1.0 musst du für ein Programm 1.y nie neu bauen. Willst du Neues aus 1.y nutzen, baust du gegen das SDK 1.y und setzt `api = "1.y"`.
 
 ## Ältere Plug-ins
 
@@ -969,7 +979,7 @@ Ein Plug-in auf 1.0 umstellen (von 0.6 aus genügen die Schritte 1, 2 und 7):
 
 Am kürzesten ist der Umstieg auf das [SDK](#das-sdk-planora-plugin): `planora-plugin` als Abhängigkeit eintragen, `wit/` und `wit_bindgen::generate!` streichen, den `Guest` durch `impl Plugin for …` mit `&mut self` und `export!` ersetzen und mit `cargo planora build` bauen; die Schritte 1, 3 und 4 entfallen dann.
 
-Ab 1.0 friert die Schnittstelle ein: Nebenversionen fügen dann nur noch hinzu, ein Bruch kommt erst mit 2.0.
+Ab 1.0 friert die Schnittstelle ein: Nebenversionen fügen nur nach der Regel unter „Was eine Nebenversion 1.x ändern darf“ hinzu, ein Bruch kommt erst mit 2.0.
 
 ## Installieren, Repo-Link und Updates
 
