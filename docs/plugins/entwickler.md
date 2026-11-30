@@ -149,7 +149,7 @@ Das Plug-in selbst muss diese Funktionen liefern (auch wenn es sie nicht braucht
 | `run-job(kind, input)` | in einer **eigenen Job-Instanz** (eigener Faden, ohne `init`): rechnet und liefert Bytes oder einen Fehlertext (siehe [Hintergrund-Aufgaben](#hintergrund-aufgaben-jobs)) | nur `log`, `i18n`, `job-ctx`, `files` lesend, `data`, Uhren |
 | `on-job(id, outcome)` | in der Hauptinstanz: das Ergebnis eines Jobs (`done(bytes)`, `failed(text)`, `cancelled`, `crashed(text)`, `stale`) | alles |
 
-„Nur lesen“ heißt: `document.begin`, `document.begin-long`, `document.set`, `document.remove`, `document.commit`, `files.write`, `files.append`, `folder.write`, `folder.append`, `job.start` und die schreibenden Aufrufe von `data` geben den Fehler „In diesem Aufruf nicht erlaubt (er darf nur lesen).“; alles andere (`document.get`, `model.*`, `folder.list`/`folder.read`, `files.read`, Meldungen, Protokoll, Texte) geht. Die Dienste `document`, `files`, `folder` und `model` gibt es nur während eines Aufrufs aus dem Programm; in `init` und `on-shutdown` liefert `document.get()` nichts und die übrigen geben einen Fehler.
+„Nur lesen“ heißt: `document.begin`, `document.begin-long`, `document.set`, `document.remove`, `document.commit`, `files.write`, `files.append`, `folder.write`, `folder.append`, `job.start` und die schreibenden Aufrufe von `data` geben den Fehler „In diesem Aufruf nicht erlaubt (er darf nur lesen).“; alles andere (`document.get`, `model.*`, `folder.list`/`folder.read`, `files.read`, Meldungen, Protokoll, Texte) geht. Die Dienste `document`, `files`, `folder` und `model` gibt es nur während eines Aufrufs aus dem Programm; in `init` und `on-shutdown` liefert `document.get()` nichts und die übrigen geben den Fehler `service-unavailable`.
 
 Anfragen des Plug-ins (Rechte, Netz, Datei-Dialog) blockieren das Programm nicht: Sie werden eingereiht und später über `on-result` mit derselben Kennung beantwortet. `document`, `files`, `folder` und `model` dagegen sind direkte Aufrufe mit sofortiger Antwort.
 
@@ -839,7 +839,7 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text) |
 | `document-changed` | beim `commit`: das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht mehr stimmen (nur Schritte mit `insert`) |
 | `cancelled: …` | `model.distance` oder `model.interference`: die Rechnung wurde abgebrochen, weil der Aufruf zu lange dauert (Frist des Aufrufs); im Test-Host `TestHost::cancel_model_calls(true)` |
-| `service-unavailable: …` | ein Dienst des Programms fehlt, etwa `document`, `files`, `folder` oder `model` in `init` (dort gibt es die Dienste noch nicht) |
+| `service-unavailable: …` | ein Dienst des Programms fehlt, etwa `document`, `files`, `folder` oder `model` in `init` und `on-shutdown` (dort gibt es die Dienste nicht) |
 
 Die übrigen Fehler sind Texte für den Nutzer in seiner Sprache (etwa „Kein Dokument offen.“). Auch eine zu volle Zeichenfläche meldet sich mit einem übersetzten Text („Zu viel Text in der Zeichenfläche …“), wie alle Fehler der Fläche.
 

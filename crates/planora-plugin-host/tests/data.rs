@@ -634,7 +634,7 @@ fn data_chunks_abort_and_remove() {
     assert_eq!(h.data_folder(FAELLE).unwrap().usage(), 0);
 }
 
-/// Beweis vor dem Einfrieren (Task 18): Das Programm ruft `shutdown` beim Beenden der Instanz
+/// Beweis vor dem Einfrieren (Task 18): Das Programm ruft `on-shutdown` beim Beenden der Instanz
 /// (hier ein Neustart); test-faelle schreibt dann nach `vertrag` Fall 11 eine Datei.
 #[test]
 fn shutdown_is_called_on_stop() {

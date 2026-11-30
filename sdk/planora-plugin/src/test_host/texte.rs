@@ -525,7 +525,6 @@ fn deutsch() -> bool {
     })
 }
 
-/// Der eigene Text zu `key` in der Systemsprache, Platzhalter `{name}` aus `args`.
 /// Der Fehler eines fehlenden Programmdienstes: `service-unavailable` mit dem Text des Programms.
 pub(crate) fn dienst_fehlt() -> String {
     crate::text::with_text(
@@ -534,6 +533,7 @@ pub(crate) fn dienst_fehlt() -> String {
     )
 }
 
+/// Der eigene Text zu `key` in der Systemsprache, Platzhalter `{name}` aus `args`.
 pub(crate) fn t(key: &str, args: &[(&str, &str)]) -> String {
     let Some((_, de, en)) = TABELLE.iter().find(|(k, _, _)| *k == key) else {
         return key.to_string();
