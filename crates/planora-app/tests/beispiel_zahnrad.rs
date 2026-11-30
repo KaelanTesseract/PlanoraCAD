@@ -20,11 +20,11 @@ use planora_feature::{
     BodyRef, FeatureId, FeatureKind, FeatureStatus, PluginRecipe, ProfileSel, SketchPlane,
 };
 use planora_math::{DVec2, DVec3};
-use planora_plugin_host::EntryState;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
 use planora_plugin_host::runtime::{CommandContext, DialogEvent, FieldKind, FieldValue, Picked};
+use planora_plugin_host::{EntryState, HostServices};
 use planora_project::config::Config;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -850,4 +850,109 @@ fn profil_ueber_key_wiedergefunden() {
         FeatureStatus::Ok,
         "eine Warnung, kein Fehler"
     );
+}
+
+/// Ein Befehl des Plug-ins mit dem Körper `ziel` (Rechtsklick im Browser), danach die Meldungen.
+fn befehl_mit_ziel(ws: &mut Workspace, ctx: &egui::Context, id: &str, ziel: u64) -> Vec<String> {
+    plugin_document::run_command_in(
+        ws,
+        ZAHNRAD,
+        id,
+        CommandContext {
+            workspace: None,
+            target: Some(ziel),
+        },
+    );
+    meldungen(ws, ctx)
+}
+
+/// Die Dienste des Programms für das Plug-in, mit dem aktiven Tab bereitgelegt.
+fn dienste(ws: &mut Workspace) -> impl HostServices {
+    plugin_document::publish(ws);
+    ws.plugins.document.services()
+}
+
+#[test]
+fn gegenrad_im_echten_modell() {
+    let (mut ws, ctx) = arbeitsbereich("gegenrad");
+    let a = zahnrad(&mut ws, &ctx, werte(20.0, 2.0, 10.0, 8.0));
+    let schritte_vorher = schritte(&ws);
+    let m = befehl_mit_ziel(&mut ws, &ctx, "gegenrad", a);
+    assert_eq!(schritte(&ws), schritte_vorher + 1, "ein Schritt: {m:?}");
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Gegenrad einfügen")
+    );
+    let neu: Vec<u64> = koerper(&ws).into_iter().filter(|k| *k != a).collect();
+    assert_eq!(neu.len(), 1, "ein Gegenrad: {m:?}");
+    let b = neu[0];
+    assert!(alle_ok(&ws), "alle Features in Ordnung");
+    // Der Achsabstand ist m·(z₁ + z₂)/2 = 2·(20 + 24)/2 = 44 mm in +x-Richtung.
+    let (ma, mb) = (mitte(&ws, a), mitte(&ws, b));
+    assert!((mb.x - ma.x - 44.0).abs() < 1e-9, "{ma:?} {mb:?}");
+    assert!((mb.y - ma.y).abs() < 1e-9 && (mb.z - ma.z).abs() < 1e-9);
+    assert_eq!(
+        ws.active_tab()
+            .state
+            .document
+            .plugin_body(FeatureId(b))
+            .unwrap()
+            .note
+            .as_deref(),
+        Some("24 Zähne, Modul 2 mm")
+    );
+    // Die Räder berühren sich nicht in der Mitte und überschneiden sich nicht: Die Zähne greifen
+    // ineinander (das Gegenrad ist um eine halbe Teilung gedreht).
+    let mut s = dienste(&mut ws);
+    let abstand = s.model_distance(ZAHNRAD, a, b).unwrap();
+    let ueberschneidung = s.model_interference(ZAHNRAD, a, b).unwrap();
+    assert!(abstand > 0.0, "Abstand {abstand}");
+    assert!(
+        ueberschneidung.abs() < 1e-6,
+        "Überschneidung {ueberschneidung}"
+    );
+}
+
+/// Schreibt eine Zahnradliste mit `n` Zeilen in eine Datei im Temp-Ordner des Arbeitsbereichs.
+fn liste_schreiben(name: &str, n: usize) -> PathBuf {
+    let ordner = common::temp_root(&format!("planora-zahnradliste-{name}"));
+    std::fs::create_dir_all(&ordner).unwrap();
+    let mut text = String::from("modul;zaehne;dicke;x;y\n");
+    for i in 0..n {
+        text.push_str(&format!("2;20;10;{};0\n", i * 50));
+    }
+    let pfad = ordner.join("satz.csv");
+    std::fs::write(&pfad, text).unwrap();
+    pfad
+}
+
+#[test]
+fn satz_ist_ein_rueckgaengig_schritt() {
+    let (mut ws, ctx) = arbeitsbereich("satz");
+    let pfad = liste_schreiben("satz", 3);
+    let vorher = schritte(&ws);
+    befehl(&mut ws, &ctx, "satz");
+    assert!(ws.plugins.file_request().is_some(), "kein Datei-Dialog");
+    ws.plugins.finish_file(Some(pfad));
+    // Der Job läuft im Hintergrund; auf sein Ergebnis warten.
+    let start = Instant::now();
+    while koerper(&ws).len() < 3 {
+        assert!(start.elapsed() < Duration::from_secs(30), "Satz bleibt aus");
+        let _ = meldungen(&mut ws, &ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let m = meldungen(&mut ws, &ctx);
+    assert_eq!(koerper(&ws).len(), 3, "{m:?}");
+    assert_eq!(schritte(&ws), vorher + 1, "alle drei in einem Schritt");
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Zahnradsatz einfügen")
+    );
+    assert!(alle_ok(&ws));
+    // Strg+Z nimmt alle Räder auf einmal zurück.
+    ws.active_tab_mut().undo().unwrap();
+    plugin_document::sync(&mut ws);
+    let _ = meldungen(&mut ws, &ctx);
+    assert!(koerper(&ws).is_empty(), "keine Räder mehr");
+    assert_eq!(schritte(&ws), vorher);
 }

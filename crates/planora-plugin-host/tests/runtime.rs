@@ -609,6 +609,8 @@ fn zahnrad_on_edit_body_liest_seine_params() {
         befehle,
         vec![
             ("zahnrad", &["menu.create".to_string()][..]),
+            ("satz", &["menu.create".to_string()][..]),
+            ("gegenrad", &["tree.body".to_string()][..]),
             ("abstand", &["menu.inspect".to_string()][..]),
         ]
     );

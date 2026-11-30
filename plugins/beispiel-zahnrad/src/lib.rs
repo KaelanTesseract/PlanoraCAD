@@ -14,6 +14,21 @@
 //! - „Abstand prüfen“ (Menü „Prüfen“): zwei Körper wählen; die Statuszeile nennt Abstand und
 //!   Überschneidung (`model.distance`, `model.interference`), beide Körper bleiben hervorgehoben,
 //!   bis der Dialog schließt.
+//! - „Gegenrad einfügen“ (Rechtsklick auf ein Zahnrad im Browser, Platz `tree.body`): ein zweites
+//!   Rad mit demselben Modul, der Zähnezahl aus der Einstellung und dem Achsabstand
+//!   m·(z₁ + z₂)/2 in +x-Richtung der Ebene; die Zähne sind so gedreht, dass sie ineinander
+//!   greifen. Nur für Zahnräder dieses Plug-ins, sonst eine Warnung in der Statuszeile.
+//! - „Zahnradsatz aus Liste“ (Menü „Erstellen“): eine CSV-Datei (`modul;zaehne;dicke;x;y`) wählen;
+//!   ein Hintergrund-Job liest sie in Stücken zu 64 KiB ([`satz`], [`csv`]), meldet den
+//!   Fortschritt und lässt sich abbrechen; danach setzt `on-job` alle Räder in **einem** Schritt
+//!   ein. Abgebrochen oder mit fehlerhafter Zeile bleibt das Modell unberührt.
+//! - Einstellungsseite: `modul` (Vorgabe für neue Zahnräder) und `zaehne-gegenrad`.
+//! - Eigener Baum: ein Knoten je Zahnrad, der Tooltip nennt Modul und Zähne.
+//!
+//! Was das Plug-in über seine Körper weiß (Zähne, Modul, Lage), steht im **Abschnitt des
+//! Dokuments** ([`Tabelle`]): Der Vertrag liefert zu einem Körper nur Name und Hülle
+//! (`bodies.own`), nicht die `params`. Der Abschnitt ändert sich im selben Schritt wie die
+//! Körper, Rückgängig stellt beides zusammen wieder her.
 //!
 //! Bezüge des Nutzers (eine Skizze auf dem Deckel, eine Bohrung in einer Wand) überleben das
 //! Ersetzen nur, wenn die Kontur gleich aufgebaut ist (Festlegung 3): Darum beginnt die Kontur
@@ -22,14 +37,16 @@
 //! andere Zahl der Zähne ändert die Zahl der Wände (ob es den radialen Fußpunkt gibt, hängt nur
 //! von der Zahl der Zähne ab, siehe [`FUSS_STUFE_MIN`]).
 
+pub mod csv;
+pub mod satz;
+
 use planora_plugin::types::{
-    BodyProps, BodyRecipe, CanvasEvent, ClipTarget, Command, CommandContext, Dialog, DialogEvent,
-    DocumentEvent, Environment, ExtrudeDirection, ExtrudeRecipe, Field, FieldKind, FieldValue,
-    HostInfo, JobId, JobOutcome, LengthUnit, Level, MenuItem, NumberField, PickKind, Picked,
-    Placement, Profile, Registration, RequestResult, Right, Segment, Status, StatusLevel,
-    TreeEvent, TreeNode, Unit,
+    BodyInfo, BodyProps, BodyRecipe, Command, CommandContext, Dialog, DialogEvent, DocumentEvent,
+    Environment, ExtrudeDirection, ExtrudeRecipe, Field, FieldKind, FieldValue, HostInfo, JobId,
+    JobOutcome, LengthUnit, Level, NumberField, PickKind, Picked, Placement, Profile, Registration,
+    RequestResult, Right, Section, Segment, Status, StatusLevel, TreeEvent, TreeNode, Unit,
 };
-use planora_plugin::{Plugin, bodies, document, model, rights, tr, ui};
+use planora_plugin::{Plugin, bodies, document, model, rights, settings, tr, ui};
 use std::f64::consts::PI;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +58,15 @@ const DIALOG_ABSTAND: &str = "abstand";
 
 /// Erste Fassung des eigenen Byteformats von `params` (siehe [`Werte::kodieren`]).
 const FORMAT: u8 = 1;
+/// Zweite Fassung: dazu Verschiebung und Drehung in der Ebene. Sie wird nur geschrieben, wenn es
+/// beides gibt; ein Zahnrad ohne Verschiebung hat dieselben Bytes wie in Fassung 1.
+const FORMAT_LAGE: u8 = 2;
+/// Schema des Abschnitts im Dokument (`document-schema` im Manifest), siehe [`Tabelle`].
+const SCHEMA: u32 = 1;
+/// Vorgabe der Einstellung `modul` (mm).
+const MODUL_VORGABE: f64 = 2.0;
+/// Vorgabe der Einstellung `zaehne-gegenrad`.
+const ZAEHNE_GEGENRAD_VORGABE: u32 = 24;
 /// Grenzen der Dialogwerte.
 const ZAEHNE_MIN: u32 = 6;
 const ZAEHNE_MAX: u32 = 200;
@@ -67,29 +93,57 @@ struct Werte {
     bohrung: f64,
     /// Gemerktes Skizzenprofil: Skizze und stabile Kennung (`key`).
     profil: Option<(u64, String)>,
+    /// Verschiebung der Mitte in der Ebene (mm, in Richtung der x- und y-Achse der Ebene).
+    x: f64,
+    y: f64,
+    /// Drehung des Rads um seine Achse (Bogenmaß), damit ein Gegenrad eingreift.
+    winkel: f64,
 }
 
 impl Default for Werte {
     fn default() -> Self {
         Werte {
             zaehne: 20,
-            modul: 2.0,
+            modul: MODUL_VORGABE,
             dicke: 10.0,
             bohrung: 8.0,
             profil: None,
+            x: 0.0,
+            y: 0.0,
+            winkel: 0.0,
         }
     }
 }
 
 impl Werte {
-    /// Byteformat (Little Endian): Fassung (1 Byte, [`FORMAT`]), Zähne (u32), Modul, Dicke,
-    /// Bohrung (je f64), dann 0 ohne Profil oder 1, Skizze (u64), Länge der Kennung (u32) und die
-    /// Kennung (UTF-8).
+    /// Die Vorgabe für ein neues Zahnrad: wie [`Werte::default`], nur das Modul aus der
+    /// Einstellung.
+    fn vorgabe() -> Werte {
+        Werte {
+            modul: modul_vorgabe(),
+            ..Werte::default()
+        }
+    }
+
+    /// Hat das Rad eine Verschiebung oder Drehung (dann schreibt [`Werte::kodieren`] Fassung 2)?
+    fn verschoben(&self) -> bool {
+        self.x != 0.0 || self.y != 0.0 || self.winkel != 0.0
+    }
+
+    /// Byteformat (Little Endian): Fassung (1 Byte, [`FORMAT`] oder [`FORMAT_LAGE`]), Zähne
+    /// (u32), Modul, Dicke, Bohrung (je f64), in Fassung 2 dazu x, y und Drehung (je f64), dann 0
+    /// ohne Profil oder 1, Skizze (u64), Länge der Kennung (u32) und die Kennung (UTF-8).
     fn kodieren(&self) -> Vec<u8> {
-        let mut b = vec![FORMAT];
+        let lage = self.verschoben();
+        let mut b = vec![if lage { FORMAT_LAGE } else { FORMAT }];
         b.extend(self.zaehne.to_le_bytes());
         for x in [self.modul, self.dicke, self.bohrung] {
             b.extend(x.to_le_bytes());
+        }
+        if lage {
+            for x in [self.x, self.y, self.winkel] {
+                b.extend(x.to_le_bytes());
+            }
         }
         match &self.profil {
             None => b.push(0),
@@ -106,12 +160,18 @@ impl Werte {
     /// Umkehrung von [`Werte::kodieren`]; `None` bei fremder Fassung oder kaputten Bytes.
     fn lesen(b: &[u8]) -> Option<Werte> {
         let mut r = Leser(b);
-        if r.bytes(1)?[0] != FORMAT {
+        let fassung = r.bytes(1)?[0];
+        if fassung != FORMAT && fassung != FORMAT_LAGE {
             return None;
         }
         let zaehne = u32::from_le_bytes(r.bytes(4)?.try_into().ok()?);
         let mut zahl = || Some(f64::from_le_bytes(r.bytes(8)?.try_into().ok()?));
         let (modul, dicke, bohrung) = (zahl()?, zahl()?, zahl()?);
+        let (x, y, winkel) = if fassung == FORMAT_LAGE {
+            (zahl()?, zahl()?, zahl()?)
+        } else {
+            (0.0, 0.0, 0.0)
+        };
         let profil = match r.bytes(1)?[0] {
             0 => None,
             1 => {
@@ -131,6 +191,9 @@ impl Werte {
             dicke,
             bohrung,
             profil,
+            x,
+            y,
+            winkel,
         })
     }
 
@@ -145,13 +208,25 @@ impl Werte {
         if !(self.dicke.is_finite() && self.dicke > 0.0) {
             return Err("fehler-dicke");
         }
-        let fuss = Masse::von(self).fuss;
-        if !(self.bohrung.is_finite() && self.bohrung >= 0.0)
-            || self.bohrung / 2.0 > fuss - self.modul
-        {
+        if !(self.bohrung.is_finite() && self.bohrung >= 0.0) || self.bohrung > self.bohrung_max() {
             return Err("fehler-bohrung");
         }
+        if !(self.x.is_finite() && self.y.is_finite() && self.winkel.is_finite()) {
+            return Err("fehler-lage");
+        }
         Ok(())
+    }
+
+    /// Die größte Bohrung (Durchmesser), die [`Werte::pruefen`] zulässt: Der Rand bleibt ein
+    /// Modul unter dem Fußkreis.
+    fn bohrung_max(&self) -> f64 {
+        2.0 * (Masse::von(self).fuss - self.modul)
+    }
+
+    /// Eine Bohrung, die zu den Zähnen und zum Modul passt: höchstens `wunsch`, höchstens die
+    /// Hälfte des Erlaubten (so bleibt auch bei wenigen Zähnen ein Rand).
+    fn bohrung_passend(&mut self, wunsch: f64) {
+        self.bohrung = wunsch.min(self.bohrung_max() / 2.0).max(0.0);
     }
 }
 
@@ -286,10 +361,36 @@ fn kreuz(a: (f64, f64, f64), b: (f64, f64, f64)) -> (f64, f64, f64) {
     )
 }
 
-/// Die Lage des Zahnrads: Ebene der Skizze des gemerkten Profils, Ursprung in der Mitte seiner
-/// Hülle. Ohne Profil die XY-Ebene; ist das Profil weg (oder die Skizze), eine Warnung in der
-/// Statuszeile und ebenfalls die XY-Ebene.
+/// Die Lage des Zahnrads: die Grundlage ([`grundlage`]), um `x` und `y` in der Ebene verschoben
+/// und um die Achse gedreht (die x-Richtung der Ebene dreht mit; die Verschiebung gilt noch in
+/// den Richtungen vor der Drehung).
 fn lage(w: &Werte) -> Placement {
+    let g = grundlage(w);
+    let y = kreuz(g.normal, g.x_dir);
+    let o = g.origin;
+    let (s, c) = w.winkel.sin_cos();
+    let n = g.normal;
+    // Die Richtung um die Achse drehen (x_dir steht senkrecht auf der Achse).
+    let k = kreuz(n, g.x_dir);
+    Placement {
+        origin: (
+            o.0 + w.x * g.x_dir.0 + w.y * y.0,
+            o.1 + w.x * g.x_dir.1 + w.y * y.1,
+            o.2 + w.x * g.x_dir.2 + w.y * y.2,
+        ),
+        x_dir: (
+            g.x_dir.0 * c + k.0 * s,
+            g.x_dir.1 * c + k.1 * s,
+            g.x_dir.2 * c + k.2 * s,
+        ),
+        normal: n,
+    }
+}
+
+/// Die Ebene des Zahnrads ohne Verschiebung: Ebene der Skizze des gemerkten Profils, Ursprung in
+/// der Mitte seiner Hülle. Ohne Profil die XY-Ebene; ist das Profil weg (oder die Skizze), eine
+/// Warnung in der Statuszeile und ebenfalls die XY-Ebene.
+fn grundlage(w: &Werte) -> Placement {
     let Some((skizze, key)) = &w.profil else {
         return xy_ebene();
     };
@@ -363,9 +464,12 @@ fn eigenschaften(w: &Werte) -> BodyProps {
 /// Der Körper, dessen Dialog gerade offen ist (`on-edit-body`), mit seinen gespeicherten Werten;
 /// `None` beim Dialog für ein neues Zahnrad.
 static BEARBEITEN: Mutex<Option<(u64, Werte)>> = Mutex::new(None);
-/// Werte, die auf die Antwort zum Recht `model-write` warten (mit dem Körper beim Bearbeiten),
-/// und die Kennung dieser Anfrage.
-static WARTET_SCHREIBEN: Mutex<Option<(u64, Option<u64>, Werte)>> = Mutex::new(None);
+/// Was auf die Antwort zum Recht `model-write` wartet, und die Kennung dieser Anfrage.
+static WARTET_SCHREIBEN: Mutex<Option<(u64, Auftrag)>> = Mutex::new(None);
+/// Die Anfrage des Datei-Dialogs für „Zahnradsatz aus Liste“.
+static WARTET_DATEI: Mutex<Option<u64>> = Mutex::new(None);
+/// Der laufende Job `satz` (höchstens einer).
+static SATZ_JOB: Mutex<Option<JobId>> = Mutex::new(None);
 /// Offene Rechte-Anfrage `model-read`: Kennung und der Dialog, der danach aufgeht.
 static WARTET_LESEN: Mutex<Option<(u64, &'static str)>> = Mutex::new(None);
 /// Die beiden gewählten Körper im Dialog „Abstand prüfen“.
@@ -374,8 +478,58 @@ static AUSWAHL: Mutex<(Option<u64>, Option<u64>)> = Mutex::new((None, None));
 static ZOLL: AtomicBool = AtomicBool::new(false);
 static DEZIMAL: Mutex<String> = Mutex::new(String::new());
 
+/// Was erst nach dem Recht `model-write` geschehen darf.
+#[derive(Clone, Debug)]
+enum Auftrag {
+    /// Ein Zahnrad einfügen (`None`) oder den Körper ersetzen.
+    Zahnrad(Option<u64>, Werte),
+    /// Ein Gegenrad zum Körper einfügen.
+    Gegenrad(u64),
+    /// Den Datei-Dialog für den Zahnradsatz öffnen.
+    Satz,
+}
+
 fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Eine Einstellung als Zahl (Punkt oder Komma als Dezimalzeichen); `None` ohne gültigen Wert.
+fn einstellung_zahl(key: &str) -> Option<f64> {
+    settings::get(key)
+        .and_then(|t| t.trim().replace(',', ".").parse::<f64>().ok())
+        .filter(|x| x.is_finite())
+}
+
+/// Das Modul der Einstellung (mm) für neue Zahnräder.
+fn modul_vorgabe() -> f64 {
+    einstellung_zahl("modul")
+        .filter(|m| *m > 0.0)
+        .unwrap_or(MODUL_VORGABE)
+}
+
+/// Die Zähne des Gegenrads aus der Einstellung.
+fn zaehne_gegenrad() -> u32 {
+    einstellung_zahl("zaehne-gegenrad")
+        .filter(|z| z.fract() == 0.0 && (f64::from(ZAEHNE_MIN)..=f64::from(ZAEHNE_MAX)).contains(z))
+        .map_or(ZAEHNE_GEGENRAD_VORGABE, |z| z as u32)
+}
+
+/// Die Einstellungsseite des Plug-ins (`registration.settings`): Modul für neue Zahnräder und
+/// Zähne des Gegenrads. Das Programm speichert die Werte als Text (`settings.get`).
+fn einstellungen() -> Dialog {
+    Dialog {
+        id: "einstellungen".into(),
+        title_key: "einstellungen-titel".into(),
+        fields: vec![
+            zahl_feld("modul", "einstellung-modul", MODUL_VORGABE, Unit::Length),
+            zahl_feld(
+                "zaehne-gegenrad",
+                "einstellung-zaehne-gegenrad",
+                f64::from(ZAEHNE_GEGENRAD_VORGABE),
+                Unit::None,
+            ),
+        ],
+    }
 }
 
 /// Eine Zahl auf zwei Stellen gerundet, mit dem Dezimalzeichen des Programms.
@@ -468,33 +622,197 @@ fn werte_aus(values: Vec<(String, FieldValue)>, alt: &Werte) -> Werte {
 
 /// Fügt ein Zahnrad ein (`ziel = None`) oder ersetzt den Körper `ziel`: ein Schritt.
 fn ausfuehren(ziel: Option<u64>, w: &Werte) -> Result<(), String> {
-    if !rights::granted(Right::ModelWrite) {
-        let r = rights::request(Right::ModelWrite);
-        *sperre(&WARTET_SCHREIBEN) = Some((r, ziel, w.clone()));
+    if !schreibrecht(&Auftrag::Zahnrad(ziel, w.clone())) {
         return Ok(());
     }
-    let ergebnis = match ziel {
-        None => document::begin("zahnrad-einfuegen", &[]).and_then(|()| {
-            bodies::insert(&rezept(w), &eigenschaften(w), &w.kodieren()).map(|_| ())
-        }),
+    match ziel {
+        None => schritt("zahnrad-einfuegen", |t| einfuegen(t, w)),
         // Leerer Text: Das Programm nennt den Schritt „<Name> bearbeiten“.
-        Some(id) => document::begin("", &[])
-            .and_then(|()| bodies::replace(id, &rezept(w), &eigenschaften(w), &w.kodieren())),
-    };
-    match ergebnis.and_then(|()| document::commit()) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            document::rollback();
-            Err(e)
+        Some(id) => schritt("", |t| {
+            bodies::replace(id, &rezept(w), &eigenschaften(w), &w.kodieren())?;
+            t.setzen(id, w.clone());
+            Ok(())
+        }),
+    }
+}
+
+/// Setzt das Zahnrad `w` ins Modell und merkt seine Werte in der Tabelle.
+fn einfuegen(t: &mut Tabelle, w: &Werte) -> Result<(), String> {
+    let id = bodies::insert(&rezept(w), &eigenschaften(w), &w.kodieren())?;
+    t.setzen(id, w.clone());
+    Ok(())
+}
+
+/// Hat das Plug-in das Recht `model-write`? Wenn nicht, fragt es danach und merkt sich den
+/// `auftrag`, den [`fortsetzen`] nach der Antwort ausführt.
+fn schreibrecht(auftrag: &Auftrag) -> bool {
+    if rights::granted(Right::ModelWrite) {
+        return true;
+    }
+    let r = rights::request(Right::ModelWrite);
+    *sperre(&WARTET_SCHREIBEN) = Some((r, auftrag.clone()));
+    false
+}
+
+/// Führt einen Auftrag aus, der auf das Recht `model-write` gewartet hat.
+fn fortsetzen(auftrag: Auftrag) -> Result<(), String> {
+    match auftrag {
+        Auftrag::Zahnrad(ziel, w) => ausfuehren(ziel, &w),
+        Auftrag::Gegenrad(id) => gegenrad(Some(id)),
+        Auftrag::Satz => satz::waehlen(),
+    }
+}
+
+/// Ein Befehl, ein Schritt: `begin`, die Änderungen in `f`, die Tabelle in den Abschnitt, `commit`.
+/// Bei einem Fehler `rollback`: Es bleibt nichts zurück.
+fn schritt(
+    label_key: &str,
+    f: impl FnOnce(&mut Tabelle) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut tabelle = Tabelle::lesen()?;
+    let ergebnis = document::begin(label_key, &[])
+        .and_then(|()| f(&mut tabelle))
+        .and_then(|()| tabelle.schreiben())
+        .and_then(|()| document::commit());
+    if ergebnis.is_err() {
+        document::rollback();
+    }
+    ergebnis
+}
+
+// ---------------------------------------------------------------- Abschnitt im Dokument
+
+/// Die Zahnräder dieses Plug-ins mit ihren Werten. Der Vertrag gibt zu einem Körper nur Name und
+/// Hülle zurück (`bodies.own`); darum liegen die Werte zusätzlich im Abschnitt des Dokuments
+/// (Schema [`SCHEMA`]: Anzahl als u32, dann je Zahnrad Körper (u64), Länge (u32) und `params`).
+/// Körper, die es nicht mehr gibt (der Nutzer hat sie gelöscht), fallen beim Lesen weg.
+#[derive(Default)]
+struct Tabelle(Vec<(u64, Werte)>);
+
+impl Tabelle {
+    /// Der Abschnitt, gefiltert auf die Körper, die dem Plug-in jetzt gehören.
+    fn lesen() -> Result<Tabelle, String> {
+        let eigene = bodies::own()?;
+        let mut t = Tabelle::aus_abschnitt();
+        t.0.retain(|(id, _)| eigene.iter().any(|b| b.id == *id));
+        Ok(t)
+    }
+
+    /// Die Einträge des Abschnitts; ein unlesbarer Abschnitt zählt als leer.
+    fn aus_abschnitt() -> Tabelle {
+        let Some(s) = document::get().filter(|s| s.schema == SCHEMA) else {
+            return Tabelle::default();
+        };
+        let mut r = Leser(&s.bytes);
+        let mut eintraege = Vec::new();
+        let mut lesen = || -> Option<()> {
+            let n = u32::from_le_bytes(r.bytes(4)?.try_into().ok()?);
+            for _ in 0..n {
+                let id = u64::from_le_bytes(r.bytes(8)?.try_into().ok()?);
+                let laenge = u32::from_le_bytes(r.bytes(4)?.try_into().ok()?) as usize;
+                eintraege.push((id, Werte::lesen(r.bytes(laenge)?)?));
+            }
+            Some(())
+        };
+        if lesen().is_none() {
+            return Tabelle::default();
+        }
+        Tabelle(eintraege)
+    }
+
+    fn werte(&self, id: u64) -> Option<&Werte> {
+        self.0.iter().find(|(k, _)| *k == id).map(|(_, w)| w)
+    }
+
+    /// Merkt die Werte von `id` (neu oder ersetzt).
+    fn setzen(&mut self, id: u64, w: Werte) {
+        match self.0.iter_mut().find(|(k, _)| *k == id) {
+            Some(e) => e.1 = w,
+            None => self.0.push((id, w)),
         }
     }
+
+    /// Schreibt die Tabelle in den Abschnitt (im offenen Schritt).
+    fn schreiben(&self) -> Result<(), String> {
+        let mut bytes = (self.0.len() as u32).to_le_bytes().to_vec();
+        for (id, w) in &self.0 {
+            let params = w.kodieren();
+            bytes.extend(id.to_le_bytes());
+            bytes.extend((params.len() as u32).to_le_bytes());
+            bytes.extend(params);
+        }
+        document::set(&Section {
+            schema: SCHEMA,
+            bytes,
+        })
+    }
+}
+
+/// Die Zahnräder dieses Plug-ins, zu denen die Tabelle die Werte kennt, in der Reihenfolge des
+/// Dokuments.
+fn zahnraeder() -> Result<Vec<(BodyInfo, Werte)>, String> {
+    let tabelle = Tabelle::lesen()?;
+    Ok(bodies::own()?
+        .into_iter()
+        .filter_map(|b| {
+            let w = tabelle.werte(b.id)?.clone();
+            Some((b, w))
+        })
+        .collect())
+}
+
+// ---------------------------------------------------------------- Gegenrad
+
+/// Die Drehung des Gegenrads (Bogenmaß), damit seine Zähne in die Lücken von `w1` greifen: Auf
+/// der Mittellinie (bei `w1` Richtung 0, beim Gegenrad Richtung π) steht dem Zahn des einen eine
+/// Lücke des anderen gegenüber. Das Ergebnis liegt in einer Teilung des Gegenrads.
+fn winkel_gegenrad(w1: &Werte, zaehne2: u32) -> f64 {
+    let teilung1 = 2.0 * PI / f64::from(w1.zaehne);
+    let teilung2 = 2.0 * PI / f64::from(zaehne2);
+    // Wo auf der Teilung von `w1` liegt die Mittellinie (0 = Zahnmitte, 0,5 = Lückenmitte)?
+    let phase1 = (-w1.winkel / teilung1).rem_euclid(1.0);
+    (PI - (0.5 - phase1) * teilung2).rem_euclid(teilung2)
+}
+
+/// „Gegenrad einfügen“ zum Körper `ziel`: gleiches Modul, die Zähne der Einstellung, Abstand der
+/// Achsen m·(z₁ + z₂)/2 in +x-Richtung. Nur für Zahnräder dieses Plug-ins: Bei einem fremden
+/// Körper (oder ohne Ziel) eine Warnung in der Statuszeile, und nichts ändert sich.
+fn gegenrad(ziel: Option<u64>) -> Result<(), String> {
+    let Some(id) = ziel else {
+        return gegenrad_fremd();
+    };
+    if !schreibrecht(&Auftrag::Gegenrad(id)) {
+        return Ok(());
+    }
+    let tabelle = Tabelle::lesen()?;
+    let Some(w1) = tabelle.werte(id) else {
+        return gegenrad_fremd();
+    };
+    let mut w2 = w1.clone();
+    w2.zaehne = zaehne_gegenrad();
+    w2.bohrung_passend(w1.bohrung);
+    w2.x = w1.x + w1.modul * f64::from(w1.zaehne + w2.zaehne) / 2.0;
+    w2.winkel = winkel_gegenrad(w1, w2.zaehne);
+    if let Err(key) = w2.pruefen() {
+        ui::message(Level::Warning, &tr!(key));
+        return Ok(());
+    }
+    schritt("gegenrad-einfuegen", |t| einfuegen(t, &w2))
+}
+
+fn gegenrad_fremd() -> Result<(), String> {
+    status(StatusLevel::Warning, "gegenrad-fremd", Vec::new());
+    Ok(())
 }
 
 /// „OK“ im Zahnrad-Dialog: Werte prüfen (bei Fehlern Meldung und Dialog wieder auf), dann
 /// einfügen bzw. ersetzen.
 fn zahnrad_ok(values: Vec<(String, FieldValue)>) -> Result<(), String> {
     let offen = sperre(&BEARBEITEN).take();
-    let alt = offen.as_ref().map(|(_, w)| w.clone()).unwrap_or_default();
+    let alt = offen
+        .as_ref()
+        .map(|(_, w)| w.clone())
+        .unwrap_or_else(Werte::vorgabe);
     let w = werte_aus(values, &alt);
     if let Err(key) = w.pruefen() {
         ui::message(Level::Warning, &tr!(key));
@@ -596,7 +914,7 @@ fn oeffnen(dialog: &str) -> Result<(), String> {
         abstand_dialog()
     } else {
         *sperre(&BEARBEITEN) = None;
-        zahnrad_dialog(&Werte::default(), false)
+        zahnrad_dialog(&Werte::vorgabe(), false)
     }
 }
 
@@ -621,16 +939,27 @@ impl Plugin for Zahnrad {
         Ok(Registration {
             commands: vec![
                 befehl("zahnrad", "zahnrad-befehl", Some("zahnrad"), "menu.create"),
+                befehl("satz", "satz-befehl", None, "menu.create"),
+                // Im Kontextmenü eines Körpers im Browser; `ctx.target` ist dann der Körper.
+                befehl("gegenrad", "gegenrad-befehl", None, "tree.body"),
                 befehl("abstand", "abstand-befehl", None, "menu.inspect"),
             ],
             workspaces: Vec::new(),
-            settings: None,
+            settings: Some(einstellungen()),
         })
     }
 
-    fn run_command_in(&mut self, id: String, _ctx: CommandContext) -> Result<(), String> {
+    fn run_command_in(&mut self, id: String, ctx: CommandContext) -> Result<(), String> {
         match id.as_str() {
             "zahnrad" => mit_lesen(DIALOG_ZAHNRAD),
+            "satz" => {
+                if schreibrecht(&Auftrag::Satz) {
+                    satz::waehlen()
+                } else {
+                    Ok(())
+                }
+            }
+            "gegenrad" => gegenrad(ctx.target),
             "abstand" => mit_lesen(DIALOG_ABSTAND),
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
@@ -682,14 +1011,26 @@ impl Plugin for Zahnrad {
             }
             return;
         }
-        let schreiben = sperre(&WARTET_SCHREIBEN).take_if(|(r, _, _)| *r == id);
-        if let Some((_, ziel, w)) = schreiben {
+        let schreiben = sperre(&WARTET_SCHREIBEN).take_if(|(r, _)| *r == id);
+        if let Some((_, auftrag)) = schreiben {
             let ergebnis = if matches!(result, RequestResult::Granted) {
-                ausfuehren(ziel, &w)
+                fortsetzen(auftrag)
             } else {
                 Err(tr!("recht-schreiben"))
             };
             if let Err(e) = ergebnis {
+                ui::message(Level::Error, &e);
+            }
+            return;
+        }
+        // Die Antwort des Datei-Dialogs („Zahnradsatz aus Liste“): bei „Abbrechen“ geschieht nichts.
+        if sperre(&WARTET_DATEI).take_if(|r| *r == id).is_some() {
+            let fehler = match result {
+                RequestResult::File(griff) => satz::starten(griff).err(),
+                RequestResult::Failed(e) => Some(e),
+                _ => None,
+            };
+            if let Some(e) = fehler {
                 ui::message(Level::Error, &e);
             }
         }
@@ -708,8 +1049,6 @@ impl Plugin for Zahnrad {
         *sperre(&DEZIMAL) = e.decimal;
     }
 
-    fn shutdown(&mut self) {}
-
     // Ein anderes Dokument: Die Wahl in „Abstand prüfen“ gilt nicht mehr (ein offener
     // Bearbeiten-Dialog bleibt; sein `replace` meldet dann `unknown-body`).
     fn on_document(&mut self, e: DocumentEvent) {
@@ -721,63 +1060,52 @@ impl Plugin for Zahnrad {
         }
     }
 
-    // Das Plug-in hat keinen eigenen Abschnitt im Dokument.
-    fn section_upgrade(&mut self, old_schema: u32, _bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-        Err(format!("unbekanntes Schema {old_schema}"))
+    // Der Abschnitt (die Tabelle der Zahnräder) hat bisher nur das Schema 1.
+    fn section_upgrade(&mut self, old_schema: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        match old_schema {
+            SCHEMA => Ok(bytes),
+            n => Err(format!("unbekanntes Schema {n}")),
+        }
     }
 
+    // Ein Knoten je Zahnrad; der Tooltip nennt Modul und Zähne. Ohne das Recht `model-write`
+    // (`bodies.own`) bleibt der Baum leer.
     fn tree(&mut self) -> Vec<TreeNode> {
-        Vec::new()
+        zahnraeder()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(b, w)| TreeNode {
+                id: b.id.to_string(),
+                parent: None,
+                label: b.name,
+                icon: None,
+                visible: None,
+                commands: vec!["gegenrad".into()],
+                tooltip: Some(tr!("zahnrad-tooltip", m = zahl_text(w.modul), z = w.zaehne)),
+            })
+            .collect()
     }
 
-    fn on_tree(&mut self, _node: String, _e: TreeEvent) {}
-
-    fn on_model(&mut self, _changed: Vec<u64>) {}
-
-    // Was das Beispiel nicht nutzt: keine Zeichenfläche, keine Arbeitsbereiche, keine
-    // Einstellungen, keine Zwischenablage und keine Hintergrund-Aufgaben.
-    fn on_canvas(&mut self, _workspace: String, _e: CanvasEvent) -> Result<(), String> {
-        Ok(())
+    fn on_tree(&mut self, node: String, e: TreeEvent) {
+        if let TreeEvent::Command(c) = e
+            && c == "gegenrad"
+            && let Err(e) = gegenrad(node.parse().ok())
+        {
+            ui::message(Level::Error, &e);
+        }
     }
 
-    fn workspace_tree(&mut self, _workspace: String) -> Vec<TreeNode> {
-        Vec::new()
+    // Der Job `satz` läuft in einer frischen Instanz ohne `init` (siehe [`satz::rechnen`]).
+    fn run_job(&mut self, kind: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
+        match kind.as_str() {
+            "satz" => satz::rechnen(&input),
+            _ => Err(format!("unbekannter Job: {kind}")),
+        }
     }
 
-    fn on_workspace_tree(&mut self, _workspace: String, _node: String, _e: TreeEvent) {}
-
-    fn context_menu(
-        &mut self,
-        _workspace: String,
-        _at: (f64, f64),
-        _ids: Vec<u64>,
-    ) -> Vec<MenuItem> {
-        Vec::new()
+    fn on_job(&mut self, id: JobId, outcome: JobOutcome) {
+        satz::fertig(id, outcome);
     }
-
-    fn tooltip(&mut self, _workspace: String, _id: u64) -> Option<String> {
-        None
-    }
-
-    fn on_settings(&mut self, _changed: Vec<String>) {}
-
-    fn on_paste(&mut self, _target: ClipTarget, _text: String) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn on_copy(&mut self, _target: ClipTarget) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn on_cut(&mut self, _target: ClipTarget) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn run_job(&mut self, _kind: String, _input: Vec<u8>) -> Result<Vec<u8>, String> {
-        Err("unbekannt".into())
-    }
-
-    fn on_job(&mut self, _id: JobId, _outcome: JobOutcome) {}
 }
 
 planora_plugin::export!(Zahnrad);

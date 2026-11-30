@@ -96,6 +96,10 @@ use planora_plugin::draw::{
 // Die Grenzfälle mit Riesenwerten (`riesentext`, `riesen-bytes`, `riesenliste`, `riesenfilter`,
 // `zwei-gb-text`) rufen die Bindung von `wit-bindgen` unmittelbar: Zeiger und Länge gehen
 // unverändert an den Host.
+// `raw` ist die rohe Bindung des Vertrags (`wit-bindgen`): Sie lässt sich auf jedem Ziel übersetzen,
+// ihre Importe aber nur im Programm (`wasm32`) aufrufen. Im nativen Bau (`cargo test`, `cargo
+// clippy`) gibt es also nur die Typen, nicht die Wirkung; die Grenzfälle laufen im Programm
+// (`crates/planora-plugin-host/tests`).
 use planora_plugin::raw::planora::plugin as roh;
 use planora_plugin::types::*;
 use planora_plugin::{
