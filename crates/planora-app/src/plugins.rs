@@ -121,6 +121,11 @@ pub struct PromptRequest {
     pub generation: u64,
     pub request: u64,
     pub right: Right,
+    /// Der Zustandsschlüssel der fragenden Instanz (`dev/<id>` oder `<id>`), beim Eintreffen
+    /// der Nachfrage festgehalten: Wechselt der Eintrag bis zur Antwort zwischen
+    /// Entwicklungsordner und installiertem Stand, landet ein Ordner trotzdem bei dem Stand,
+    /// der gefragt hat.
+    pub state_key: String,
 }
 
 /// Eine Zeile der Fehlerleiste: ein ausgefallenes Plug-in.
@@ -240,6 +245,9 @@ pub struct Plugins {
     dev_failures: Vec<(PathBuf, String)>,
     /// Dateiüberwachung der Entwicklungs-Plug-ins („Bei Änderung neu laden“).
     dev_watch: crate::plugin_watch::DevWatch,
+    /// Die Uhr der Dateiüberwachung in [`Plugins::frame`] (Vorgabe `Instant::now`; Tests
+    /// setzen eine eigene, um [`crate::plugin_watch::POLL`] und `SETTLE` nicht abzuwarten).
+    pub dev_clock: fn() -> std::time::Instant,
     /// Das Protokoll je Plug-in (Zustandsschlüssel; nur im Speicher, Task 14).
     pub log: crate::plugin_log::PluginLog,
     /// Die offenen Protokollfenster, je Plug-in eins ([`crate::plugin_log_window`]).
@@ -475,6 +483,7 @@ impl Plugins {
             jobs_moved: false,
             dev_failures: Vec::new(),
             dev_watch: crate::plugin_watch::DevWatch::new(),
+            dev_clock: std::time::Instant::now,
             log: crate::plugin_log::PluginLog::default(),
             log_windows: Vec::new(),
         };
@@ -654,11 +663,13 @@ impl Plugins {
                 right,
             } => {
                 self.note_generation(&plugin, generation);
+                let state_key = self.host.state_key(&plugin);
                 self.prompts.push_back(PromptRequest {
                     plugin,
                     generation,
                     request,
                     right,
+                    state_key,
                 });
             }
             HostEvent::Net {
@@ -861,8 +872,9 @@ impl Plugins {
         let Some(p) = self.prompts.front().filter(|p| p.right == Right::FsFolder) else {
             return;
         };
-        // Der Ordner gehört dem Stand der laufenden Instanz (`dev/<id>` getrennt von `<id>`).
-        let key = self.host.state_key(&p.plugin);
+        // Der Ordner gehört dem Stand der Instanz, die gefragt hat (`dev/<id>` getrennt von
+        // `<id>`), festgehalten beim Eintreffen der Nachfrage.
+        let key = p.state_key.clone();
         let files = &self.document.files;
         match (a, folder) {
             (Answer::Deny, _) => files.clear_folder(&key),
@@ -1254,9 +1266,16 @@ impl Plugins {
     ) -> bool {
         self.note = None;
         let id = package.manifest.id.clone();
-        let existing = self.entry(&id).filter(|e| !e.found.is_empty());
-        let old = existing.and_then(|e| e.active.map(|a| e.found[a].clone()));
-        let fresh = existing.is_none();
+        let entry = self.entry(&id);
+        // Läuft eine Entwicklungskopie derselben Kennung, bleibt sie, wie sie ist: kein Neustart,
+        // keine Rechte-Übernahme (der installierte Stand gleicht seine Rechte beim Zurückwechseln
+        // über den gespeicherten Autor und die Herkunft ab).
+        let dev_running = entry.is_some_and(|e| e.is_dev());
+        // Neu ist die Installation, wenn es außer einem Entwicklungsordner keinen Fundort gibt.
+        let fresh = !entry.is_some_and(|e| e.found.iter().any(|f| f.origin != Origin::Dev));
+        let old = entry
+            .filter(|_| !dev_running)
+            .and_then(|e| e.active.map(|a| e.found[a].clone()));
         if let Err(e) = plugin_places::install(self.host.places(), package, provenance) {
             self.note = Some(tr!("plugin-install-failed", error = e.to_string()));
             return false;
@@ -1273,12 +1292,13 @@ impl Plugins {
             self.host.forget_state(&id);
             self.document.files.clear_folder(&id);
         }
-        // Eine laufende Entwicklungskopie derselben Kennung bleibt, wie sie ist.
-        if !self.host.entries().iter().any(|e| e.id == id && e.is_dev()) {
+        // Eine laufende Entwicklungskopie derselben Kennung bleibt, wie sie ist (Dialoge,
+        // Nachfragen, lange Schritte).
+        if !dev_running {
             self.forget(&id);
         }
         self.host.rescan(&states_from_config(config));
-        if !fresh {
+        if !fresh && !dev_running {
             self.host.replaced(&id, old.as_ref());
         }
         write_states(&self.host, &self.document.files, config);
@@ -1950,7 +1970,7 @@ impl Plugins {
         if watching {
             let due = self
                 .dev_watch
-                .tick(std::time::Instant::now(), &crate::plugin_watch::file_stamp);
+                .tick((self.dev_clock)(), &crate::plugin_watch::file_stamp);
             for id in &due {
                 self.reload_dev(id);
             }

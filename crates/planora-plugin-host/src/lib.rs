@@ -3153,12 +3153,17 @@ impl PluginHost {
     /// vor dem Installieren gemerkt) abgleichen und das
     /// Plug-in neu starten, damit der neue Code läuft, auch bei gleicher Version (die `rescan`
     /// weiterlaufen lässt). Lädt es schon neu, bleibt es dabei. Meldet [`HostEvent::Changed`].
+    /// Läuft unter der Kennung eine Entwicklungskopie, geschieht nichts: Sie gewinnt, solange sie
+    /// geladen ist, und läuft ungestört weiter (ihr Zustand gehört `dev/<id>`).
     ///
     /// [`rescan`]: Self::rescan
     pub fn replaced(&mut self, id: &str, old: Option<&Found>) {
         let Some(i) = self.index(id) else {
             return;
         };
+        if self.entries[i].is_dev() {
+            return;
+        }
         let Some(new) = active_found(&self.entries[i]).cloned() else {
             return;
         };

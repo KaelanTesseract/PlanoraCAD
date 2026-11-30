@@ -337,6 +337,222 @@ fn neu_laden_bei_langem_schritt_verwirft() {
     assert_ne!(ws.plugins.host.generation(FAELLE), generation);
 }
 
+/// Final-Review I1: Installieren (und erneutes Installieren wie ein Update) des installierten
+/// Zwillings lässt eine laufende Dev-Kopie in Ruhe: gleiche Generation, der lange Schritt und
+/// der Dialog bleiben offen, die Ordner-Nachfrage behält ihren Schlüssel `dev/<id>` (M4). Die
+/// erste Installation neben der Dev-Kopie gilt als neu und räumt einen veralteten Stand `<id>`.
+#[test]
+fn installieren_des_zwillings_laesst_dev_laufen() {
+    let root = common::temp_root("planora-plugin-dev-zwilling");
+    let rechte = "rights = [\"net\", \"model-write\", \"fs-folder\"]";
+    let dev = dev_ordner(&root, rechte);
+    let (a, b) = (root.join("ordner-a"), root.join("ordner-b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let mut config = Config::default();
+    config.plugin_dev.enabled = true;
+    config.plugin_dev.folders = vec![dev];
+    config
+        .plugins
+        .insert(DEV_FAELLE.to_string(), stand(&["model-write"], "dev", None));
+    // Veralteter Stand eines früher installierten (nicht mehr vorhandenen) Zwillings.
+    config
+        .plugins
+        .insert(FAELLE.to_string(), stand(&["fs-folder"], "file", Some(&a)));
+    let (mut ws, ctx) = arbeitsbereich(&root, orte(&root, false, ""), config);
+    let files = ws.plugins.document.files.clone();
+    assert!(ist_dev(&ws));
+    assert!(eintrag_laeuft(&ws));
+    assert_eq!(files.folder(FAELLE).map(|g| g.root), Some(a.clone()));
+    let _ = bild_meldungen(&mut ws, &ctx);
+    // Langer Schritt, Dialog und eine offene Ordner-Nachfrage der Dev-Kopie.
+    let m = befehl(&mut ws, &ctx, "koerper", Some(13));
+    assert!(m.iter().any(|t| t.starts_with("koerper ")), "{m:?}");
+    let _ = befehl(&mut ws, &ctx, "lang-setzen-a", None);
+    assert!(ws.plugins.host.has_long_step(FAELLE), "Schritt offen");
+    plugin_document::run_command(&mut ws, FAELLE, "bausteine");
+    for _ in 0..3 {
+        bild(&mut ws, &ctx);
+    }
+    assert_eq!(ws.plugins.dialogs.len(), 1, "Dialog des Plug-ins offen");
+    plugin_document::run_command(&mut ws, FAELLE, "ordner-recht");
+    bild(&mut ws, &ctx);
+    let front = ws.plugins.prompts.front().expect("Nachfrage").clone();
+    assert_eq!(front.right, Right::FsFolder);
+    assert_eq!(front.state_key, DEV_FAELLE, "Schlüssel beim Fragen");
+    let generation = ws.plugins.host.generation(FAELLE);
+
+    let ungestoert = |ws: &Workspace, wann: &str| {
+        assert!(ist_dev(ws), "{wann}: die Dev-Kopie gewinnt");
+        assert!(eintrag_laeuft(ws), "{wann}: läuft");
+        assert_eq!(
+            ws.plugins.host.generation(FAELLE),
+            generation,
+            "{wann}: kein Neustart"
+        );
+        assert!(
+            ws.plugins.host.has_long_step(FAELLE),
+            "{wann}: Schritt offen"
+        );
+        assert_eq!(ws.plugins.dialogs.len(), 1, "{wann}: Dialog offen");
+        assert_eq!(ws.plugins.prompts.len(), 1, "{wann}: Nachfrage offen");
+        assert_eq!(ws.plugins.prompts[0].state_key, DEV_FAELLE);
+    };
+
+    // Erste Installation des Zwillings: neu, der veraltete Stand `<id>` fällt weg.
+    let mut config = ws.config.clone();
+    ws.plugins.offer_install(paket(), None);
+    assert!(
+        ws.plugins.install_offered(&mut config),
+        "{:?}",
+        ws.plugins.note
+    );
+    ungestoert(&ws, "Installieren");
+    assert_eq!(files.folder(FAELLE), None, "veralteter Ordner geräumt");
+    assert!(
+        config
+            .plugins
+            .get(FAELLE)
+            .is_none_or(|c| c.rights.is_empty()),
+        "veraltete Rechte geräumt"
+    );
+    for _ in 0..3 {
+        bild(&mut ws, &ctx);
+    }
+    ungestoert(&ws, "nach dem Installieren");
+
+    // Noch einmal (wie ein Update über das vorhandene): wieder kein Neustart.
+    ws.plugins.offer_install(paket(), None);
+    assert!(
+        ws.plugins.install_offered(&mut config),
+        "{:?}",
+        ws.plugins.note
+    );
+    for _ in 0..3 {
+        bild(&mut ws, &ctx);
+    }
+    ungestoert(&ws, "Aktualisieren");
+
+    // Die Antwort landet beim Stand der Dev-Kopie, die gefragt hat.
+    ws.plugins
+        .answer_folder(Answer::Allow, Some(b.clone()), false);
+    assert_eq!(files.folder(DEV_FAELLE).map(|g| g.root), Some(b));
+    assert_eq!(files.folder(FAELLE), None);
+    assert_eq!(ws.plugins.host.generation(FAELLE), generation);
+
+    // Aus dem Entwicklermodus genommen, läuft der installierte Zwilling.
+    ws.plugins.remove_dev_folder(FAELLE, &mut config);
+    warten(&mut ws, &ctx);
+    let e = ws.plugins.entry(FAELLE).unwrap();
+    assert_eq!(e.found[e.active.unwrap()].origin, Origin::User);
+    assert!(eintrag_laeuft(&ws), "das installierte läuft");
+}
+
+/// Verschiebung der Testuhr in Millisekunden (nur `bei_aenderung_neu_laden` stellt sie).
+static UHR_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static UHR_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// Die Testuhr der Dateiüberwachung: fester Start plus [`UHR_MS`].
+fn uhr() -> Instant {
+    *UHR_START.get_or_init(Instant::now)
+        + Duration::from_millis(UHR_MS.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// Ein neuer Bau: Version im Manifest setzen und `plugin.wasm` neu schreiben (mit späterer
+/// Änderungszeit, damit der Stand sicher abweicht).
+fn neu_bauen(dev: &Path, version: &str, spaeter: u64) {
+    let toml = dev.join("plugin.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let alt = text
+        .lines()
+        .find(|l| l.starts_with("version = "))
+        .unwrap()
+        .to_string();
+    std::fs::write(
+        &toml,
+        text.replace(&alt, &format!("version = \"{version}\"")),
+    )
+    .unwrap();
+    let wasm = dev.join("plugin.wasm");
+    let bytes = std::fs::read(&wasm).unwrap();
+    std::fs::write(&wasm, &bytes).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&wasm)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + Duration::from_secs(spaeter))
+        .unwrap();
+}
+
+fn aktive_version(ws: &Workspace) -> String {
+    let e = ws.plugins.entry(FAELLE).unwrap();
+    e.found[e.active.unwrap()].manifest.version.to_string()
+}
+
+/// Final-Review M5 (Task 13): die Verdrahtung „Bei Änderung neu laden“ in `Plugins::frame`.
+/// Ein neuer Bau der `plugin.wasm` lädt nach [`plugin_watch::POLL`] und `SETTLE` (Testuhr)
+/// genau einmal neu; ohne `auto_reload` lädt nichts.
+///
+/// [`plugin_watch::POLL`]: planora_app::plugin_watch::POLL
+#[test]
+fn bei_aenderung_neu_laden() {
+    use planora_app::plugin_watch::{POLL, SETTLE};
+    let schritt = (POLL + SETTLE).as_millis() as u64;
+    let weiter = |ws: &mut Workspace, ctx: &egui::Context| {
+        UHR_MS.fetch_add(schritt, std::sync::atomic::Ordering::SeqCst);
+        bild(ws, ctx);
+    };
+    let root = common::temp_root("planora-plugin-dev-wache");
+    let dev = dev_ordner(&root, "rights = [\"net\"]");
+    let mut config = Config::default();
+    config.plugin_dev.enabled = true;
+    config.plugin_dev.auto_reload = true;
+    config.plugin_dev.folders = vec![dev.clone()];
+    let (mut ws, ctx) = arbeitsbereich(&root, orte(&root, false, ""), config);
+    ws.plugins.dev_clock = uhr;
+    assert!(ist_dev(&ws));
+    assert!(eintrag_laeuft(&ws));
+    let version = aktive_version(&ws);
+    let generation = ws.plugins.host.generation(FAELLE);
+    // Ohne Änderung lädt nichts neu.
+    for _ in 0..3 {
+        weiter(&mut ws, &ctx);
+    }
+    assert_eq!(ws.plugins.host.generation(FAELLE), generation);
+
+    // Neuer Bau: erst gesehen, nach SETTLE unverändert geladen.
+    neu_bauen(&dev, "9.9.9", 10);
+    for _ in 0..3 {
+        weiter(&mut ws, &ctx);
+    }
+    warten(&mut ws, &ctx);
+    assert!(eintrag_laeuft(&ws));
+    assert_eq!(aktive_version(&ws), "9.9.9", "neuer Bau aktiv");
+    let neu = ws.plugins.host.generation(FAELLE);
+    assert_ne!(neu, generation, "neue Instanz");
+    // Genau einmal: weitere Bilder ohne Änderung laden nicht wieder.
+    for _ in 0..3 {
+        weiter(&mut ws, &ctx);
+    }
+    warten(&mut ws, &ctx);
+    assert_eq!(ws.plugins.host.generation(FAELLE), neu, "nur einmal");
+
+    // Ohne `auto_reload` lädt ein neuer Bau nicht.
+    ws.config.plugin_dev.auto_reload = false;
+    neu_bauen(&dev, "9.9.10", 20);
+    for _ in 0..4 {
+        weiter(&mut ws, &ctx);
+    }
+    warten(&mut ws, &ctx);
+    assert_eq!(
+        ws.plugins.host.generation(FAELLE),
+        neu,
+        "aus: kein Neuladen"
+    );
+    assert_eq!(aktive_version(&ws), "9.9.9");
+    assert_ne!(version, "9.9.9");
+}
+
 #[test]
 fn taste_neu_laden_ist_belegbar() {
     assert!(Action::ALL.contains(&Action::PluginReload));
