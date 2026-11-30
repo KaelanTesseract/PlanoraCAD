@@ -1343,7 +1343,7 @@ fn installed_0_4_plugin_is_listed_as_incompatible() {
     // Ein Plug-in für eine ältere Fassung (hier 0.4) bleibt in der Liste, wird aber nicht
     // übersetzt und nicht gestartet: kein Ausfall-Ereignis.
     let p = orte("api-alt", &["test-faelle"]);
-    manifest_aendern(&p, "api = \"0.6\"", "api = \"0.4\"");
+    manifest_aendern(&p, "api = \"1.0\"", "api = \"0.4\"");
     let mut h = PluginHost::new(p.clone());
     assert_eq!(
         state(&h, FAELLE),
@@ -1377,7 +1377,7 @@ fn install_rejects_old_api_package() {
     pkg.manifest.api = "0.4".into();
     let err = places::install(&p, &pkg, None).unwrap_err();
     let text = err.to_string();
-    assert!(text.contains("0.4") && text.contains("0.6"), "{text}");
+    assert!(text.contains("0.4") && text.contains("1.0"), "{text}");
     assert!(
         !p.user.exists() || std::fs::read_dir(&p.user).unwrap().next().is_none(),
         "nichts im Plug-in-Ordner"

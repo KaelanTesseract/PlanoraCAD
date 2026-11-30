@@ -3475,7 +3475,7 @@ dependencies = [
 
 [[package]]
 name = "planora-plugin"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "planora-plugin-draw",
  "sys-locale",
@@ -3487,11 +3487,12 @@ name = "planora-plugin-api"
 version = "0.0.2-dev.5"
 dependencies = [
  "planora-plugin-draw",
+ "planora-plugin-package",
 ]
 
 [[package]]
 name = "planora-plugin-draw"
-version = "0.6.0"
+version = "1.0.0"
 
 [[package]]
 name = "planora-plugin-host"
@@ -3521,7 +3522,7 @@ dependencies = [
 
 [[package]]
 name = "planora-plugin-package"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "miniz_oxide 0.9.1",
  "semver",

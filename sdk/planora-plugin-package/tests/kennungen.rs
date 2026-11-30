@@ -5,7 +5,7 @@ use planora_plugin_package::{
 };
 
 const MANIFEST: &str =
-    "id = \"ex.hallo\"\nname = \"Hallo\"\nversion = \"0.1.0\"\napi = \"0.6\"\nlicense = \"MIT\"\n";
+    "id = \"ex.hallo\"\nname = \"Hallo\"\nversion = \"0.1.0\"\napi = \"1.0\"\nlicense = \"MIT\"\n";
 
 fn args(e: &dyn Coded) -> Vec<(&'static str, String)> {
     e.args()
@@ -169,8 +169,8 @@ fn lizenzlistenkennungen_sind_fest() {
 }
 
 #[test]
-fn api_unterstuetzt_heute_nur_0_6() {
-    assert!(api_supported("0.6"));
-    assert!(!api_supported("0.5"));
-    assert!(!api_supported("1.0"));
+fn api_unterstuetzt_heute_nur_1_0() {
+    assert!(api_supported("1.0"));
+    assert!(!api_supported("0.6"));
+    assert!(!api_supported("1.1"));
 }

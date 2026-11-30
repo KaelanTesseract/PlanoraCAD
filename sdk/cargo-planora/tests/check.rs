@@ -62,7 +62,7 @@ fn png(breite: u32, hoehe: u32) -> Vec<u8> {
     b
 }
 
-const MANIFEST: &str = "id = \"local.pruef\"\nname = \"Prüf\"\nversion = \"0.1.0\"\napi = \"0.6\"\n\
+const MANIFEST: &str = "id = \"local.pruef\"\nname = \"Prüf\"\nversion = \"0.1.0\"\napi = \"1.0\"\n\
 author = \"A\"\nlicense = \"MIT\"\ndescription = \"D\"\n";
 
 /// Ein vollständiger, gültiger Entwicklerordner.
@@ -88,7 +88,7 @@ fn passende_komponente_ohne_befund() {
 #[test]
 fn falscher_vertrag() {
     let wit = wit_mit(
-        "package planora:plugin@0.6.0;",
+        "package planora:plugin@1.0.0;",
         "package planora:plugin@0.5.0;",
     );
     let b = check_component(&dummy(&wit));
@@ -144,7 +144,7 @@ fn fremder_import() {
     );
     let b = check_component(&dummy(&wit));
     let f = finde(&b, "component-unknown-import");
-    assert_eq!(wert(f, "name"), "planora:plugin/extra@0.6.0");
+    assert_eq!(wert(f, "name"), "planora:plugin/extra@1.0.0");
 }
 
 #[test]
@@ -263,7 +263,7 @@ fn leere_felder_und_falsche_api() {
     let toml = MANIFEST
         .replace("author = \"A\"\n", "")
         .replace("description = \"D\"", "description = \" \"")
-        .replace("api = \"0.6\"", "api = \"0.5\"");
+        .replace("api = \"1.0\"", "api = \"0.5\"");
     std::fs::write(d.join("plugin.toml"), toml).unwrap();
     let b = check_dir(d);
     assert_eq!(codes(&b), ["field-empty", "field-empty", "api-wrong"]);

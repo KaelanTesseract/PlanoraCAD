@@ -1,4 +1,4 @@
-package planora:plugin@0.6.0;
+package planora:plugin@1.0.0;
 
 interface types {
   type request-id = u64;

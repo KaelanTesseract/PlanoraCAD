@@ -55,11 +55,11 @@ fn new_ohne_angabe_nimmt_die_crates_io_version_und_mit_git_den_tag() {
     assert!(cargo.contains(&erwartet), "{cargo}");
     let q = SdkQuelle::Git {
         url: "https://example.org/sdk.git".into(),
-        tag: Some("v0.6.0".into()),
+        tag: Some("v1.0.0".into()),
     };
     let dir = new_mit("b", t.path(), &q).unwrap();
     let cargo = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-    let erwartet = "git = 'https://example.org/sdk.git', tag = 'v0.6.0'";
+    let erwartet = "git = 'https://example.org/sdk.git', tag = 'v1.0.0'";
     assert!(cargo.contains(erwartet), "{cargo}");
     assert!(cargo.contains("features = [\"test-host\"]"));
 }

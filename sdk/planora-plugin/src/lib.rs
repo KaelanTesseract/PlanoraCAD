@@ -46,10 +46,10 @@ pub use plugin::Plugin;
 pub use text::with_text;
 
 /// Die Fassung der Schnittstelle (steht als `api` im Manifest).
-pub const API_VERSION: &str = "0.6";
+pub const API_VERSION: &str = "1.0";
 
 /// Die Fassung des WIT-Vertrags (Paket `planora:plugin@…`).
-pub const CONTRACT_VERSION: &str = "0.6.0";
+pub const CONTRACT_VERSION: &str = "1.0.0";
 
 /// Der Text der WIT-Datei.
 pub const WIT: &str = include_str!("../wit/plugin.wit");

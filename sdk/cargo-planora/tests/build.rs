@@ -25,7 +25,7 @@ fn kaputte_plugin_toml_meldet_die_kennung_des_manifests() {
     let t = Temp::neu();
     let dir = cargo_planora::new("kaputt", t.path(), Some(&sdk_pfad())).unwrap();
     let toml =
-        "id = \"Falsch\"\nname = \"x\"\nversion = \"1.0.0\"\napi = \"0.6\"\nlicense = \"MIT\"\n";
+        "id = \"Falsch\"\nname = \"x\"\nversion = \"1.0.0\"\napi = \"1.0\"\nlicense = \"MIT\"\n";
     std::fs::write(dir.join("plugin.toml"), toml).unwrap();
     let e = build(Some(&dir.join("Cargo.toml")), false).unwrap_err();
     assert_eq!(e.code, "manifest-bad-id");

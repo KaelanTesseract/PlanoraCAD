@@ -1,7 +1,7 @@
 //! Die Laufzeit der Plug-ins: lädt eine WebAssembly-Komponente, führt ihre Aufrufe aus und hält sie in
 //! Grenzen.
 //!
-//! Eine Fassung des Vertrags: 0.6 (`wit/plugin.wit`); die öffentlichen Typen sind die 0.6-Typen.
+//! Eine Fassung des Vertrags: 1.0 (`wit/plugin.wit`); die öffentlichen Typen sind die 1.0-Typen.
 //!
 //! Abschottung: Das Plug-in sieht nur die Schnittstellen aus `plugin.wit` und ein leeres WASI (keine
 //! Ordner, keine Umgebungsvariablen, kein Netz und keine Sockets, Wanduhr fest auf 0, Monotonuhr auf
@@ -18,8 +18,8 @@
 //! [`crate::jobs::CANCEL_GRACE`] nach dem Abbruch ist der Aufruf zu Ende (`Trap::Interrupt`). Jeder
 //! `Store` hat seine eigene Frist; die Jobs berühren die der Hauptinstanz nicht.
 
-use crate::bindings::v0_6;
-use crate::bindings::v0_6::planora::plugin::{
+use crate::bindings::v1;
+use crate::bindings::v1::planora::plugin::{
     bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, log, model, net,
     rights, settings, types, ui,
 };
@@ -61,7 +61,7 @@ use wasmtime_wasi::clocks::{HostMonotonicClock, HostWallClock};
 use wasmtime_wasi::p2::{DynPollable, OutputStream, Pollable, StreamError, subscribe};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-pub use crate::bindings::v0_6::planora::plugin::types::{
+pub use crate::bindings::v1::planora::plugin::types::{
     Area, BodyInfo, BodyProps, BodyRecipe, CanvasEvent, ClipTarget, ColorRole, Column, Command,
     CommandContext, Dialog, DialogEvent, DocState, DocumentEvent, Environment, ExtrudeDirection,
     ExtrudeRecipe, Field, FieldKind, FieldValue, FileFilter, FileMode, HostInfo, HttpResponse,
@@ -72,8 +72,8 @@ pub use crate::bindings::v0_6::planora::plugin::types::{
     ToolbarGroup, TreeEvent, TreeNode, Unit, ViewInfo, Watch, Workspace,
 };
 
-/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@0.6.0`).
-pub const VERTRAG: &str = "0.6.0";
+/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@1.0.0`).
+pub const VERTRAG: &str = "1.0.0";
 
 /// Eine Meldung für die Statuszeile (`ui.status`), wie sie beim Programm ankommt: Text und
 /// Knopfbeschriftung schon in der Sprache des Plug-ins übersetzt (je höchstens [`MAX_TEXT`] Bytes).
@@ -1549,8 +1549,8 @@ impl Engine {
         &self.inner
     }
 
-    /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür): nur
-    /// [`planora_plugin_api::SUPPORTED_APIS`] (0.6) lädt.
+    /// Prüft die Schnittstellenversion des Manifests (die einzige Stelle dafür): es lädt, was
+    /// `planora_plugin_package::api_supported` annimmt (gleicher Major, Minor höchstens der des Programms).
     pub(crate) fn check_api(manifest: &Manifest) -> Result<(), PluginError> {
         if planora_plugin_package::api_supported(&manifest.api) {
             return Ok(());
@@ -1559,7 +1559,7 @@ impl Engine {
             "plugin-api-mismatch",
             plugin = &manifest.name,
             wanted = &manifest.api,
-            have = planora_plugin_api::SUPPORTED_APIS.join(", ")
+            have = planora_plugin_api::API_VERSION
         )))
     }
 
@@ -1596,7 +1596,7 @@ impl Engine {
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
         clock_with_deadline(&mut linker)?;
         linker.allow_shadowing(false);
-        v0_6::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
+        v1::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
         roh_binden(&mut linker)?;
         Ok(linker)
     }
@@ -1688,7 +1688,7 @@ impl Engine {
         store.set_epoch_deadline(CallKind::Command.ticks());
         let welt = linker
             .instantiate(&mut store, component)
-            .and_then(|inst| v0_6::Plugin::new(&mut store, &inst).map(|w| (inst, w)));
+            .and_then(|inst| v1::Plugin::new(&mut store, &inst).map(|w| (inst, w)));
         let (inst, plugin) = match welt {
             Ok(w) => w,
             Err(e) => {
@@ -2391,8 +2391,8 @@ pub struct Instance {
     store: Store<State>,
     /// Die Komponente (für die Exporte, deren Ergebnis [`Begrenzt`] gehoben wird).
     inst: wasmtime::component::Instance,
-    /// Die Exporte der Welt (0.6).
-    plugin: v0_6::Plugin,
+    /// Die Exporte der Welt (1.0).
+    plugin: v1::Plugin,
     dead: bool,
     /// Der Stacktrace des letzten Absturzes (leer ohne Trap oder ohne Debug-Angaben).
     last_trace: Vec<TraceFrame>,
@@ -2436,7 +2436,7 @@ impl Instance {
     fn call<T>(
         &mut self,
         kind: CallKind,
-        f: impl FnOnce(&v0_6::Plugin, &mut Store<State>) -> wasmtime::Result<T>,
+        f: impl FnOnce(&v1::Plugin, &mut Store<State>) -> wasmtime::Result<T>,
     ) -> Result<T, PluginError> {
         if self.dead {
             return Err(PluginError::Load(

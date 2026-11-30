@@ -243,7 +243,7 @@ fn cache_reused_and_repaired() {
         .instantiate_component(&pkg.manifest, &c, &pkg.languages, Box::new(Still))
         .unwrap();
     let info = HostInfo {
-        api_version: "0.6".into(),
+        api_version: "1.0".into(),
         program_version: "0.0.0".into(),
         language: "de".into(),
         theme: planora_plugin_host::runtime::Theme::Light,

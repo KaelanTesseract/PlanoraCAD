@@ -5,7 +5,7 @@ resolver = "3"
 members = ["planora-plugin-draw", "planora-plugin", "planora-plugin-package", "cargo-planora"]
 
 [workspace.package]
-version = "0.6.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Dennis Guse"]

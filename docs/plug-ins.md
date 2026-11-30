@@ -153,7 +153,7 @@ Für Plug-ins, die du über einen Repo-Link installiert hast, sucht PlanoraCAD b
 
 ## Ältere Plug-ins
 
-Diese Version von PlanoraCAD lädt nur Plug-ins für die Schnittstelle 0.6. Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.6. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
+Diese Version von PlanoraCAD lädt Plug-ins für die Schnittstelle 1.0 (ab 1.0 auch alle früheren 1.x, nie ein 0.x). Ein älteres Plug-in bleibt im Fenster **Zusatzmodule** sichtbar, ist aber aus und zeigt zum Beispiel: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. Bitte eine neue Fassung des Plug-ins installieren.“ Der Katalog zeigt dieselbe Meldung statt **Installieren**. Seine Daten in deinen Dokumenten bleiben erhalten.
 
 ## Wenn ein Plug-in ausfällt
 

@@ -11,3 +11,7 @@ workspace = true
 
 [dependencies]
 planora-plugin-draw.workspace = true
+
+[dev-dependencies]
+# Nur für den Test, der die Zahlen mit der gemeinsamen Versionsregel des SDK vergleicht.
+planora-plugin-package.workspace = true

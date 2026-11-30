@@ -9,7 +9,7 @@ use planora_plugin_package::{
 use std::collections::BTreeMap;
 
 const MANIFEST: &str =
-    "id = \"ex.hallo\"\nname = \"Hallo\"\nversion = \"0.1.0\"\napi = \"0.6\"\nlicense = \"MIT\"\n";
+    "id = \"ex.hallo\"\nname = \"Hallo\"\nversion = \"0.1.0\"\napi = \"1.0\"\nlicense = \"MIT\"\n";
 
 fn liste() -> LicenseList {
     LicenseList {

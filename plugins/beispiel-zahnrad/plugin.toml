@@ -1,7 +1,7 @@
 id = "planora.beispiel-zahnrad"
 name = "Beispiel-Zahnrad"
 version = "0.1.0"
-api = "0.6"
+api = "1.0"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
 description = "Das vollständige Beispiel-Plug-in nach dem Muster eines Stirnrad-Add-ins: setzt ein Stirnrad als Körper ins Modell, bearbeitet es per Doppelklick, fügt ein Gegenrad mit richtigem Achsabstand ein und liest einen ganzen Zahnradsatz aus einer CSV-Datei (Hintergrund-Job mit Fortschritt und Abbrechen, ein Rückgängig-Schritt). Eigener Baum mit Tooltips, Einstellungsseite, Abstand und Überschneidung zweier Körper."

@@ -200,7 +200,7 @@ fn symlink(dir: &Path, name: &str, target: &Path) -> bool {
 #[test]
 fn data_mb_in_manifest() {
     const M: &str =
-        "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"0.6\"\nlicense = \"MIT\"\n";
+        "id = \"a.b\"\nname = \"A\"\nversion = \"0.1.0\"\napi = \"1.0\"\nlicense = \"MIT\"\n";
     assert_eq!(Manifest::parse(M).unwrap().data_mb, 1024);
     assert_eq!(
         Manifest::parse(&format!("{M}data-mb = 16384\n"))

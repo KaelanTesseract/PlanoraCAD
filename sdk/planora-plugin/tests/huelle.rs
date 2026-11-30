@@ -39,7 +39,7 @@ fn vorgaben_der_exporte() {
 #[test]
 fn huelle_reicht_exporte_an_die_instanz_weiter() {
     let reg = <Huelle<Leer> as Guest>::init(HostInfo {
-        api_version: "0.6".into(),
+        api_version: "1.0".into(),
         program_version: "x".into(),
         language: "de".into(),
         theme: planora_plugin::types::Theme::Light,

@@ -1,6 +1,6 @@
 //! Bauanleitung („Rezept“) für Plug-in-Körper und der Bau des Körpers daraus.
 //!
-//! Das Rezept ist die Programmseite des Vertrags `planora:plugin@0.6.0` (ohne WIT-Abhängigkeit):
+//! Das Rezept ist die Programmseite des Vertrags `planora:plugin@1.0.0` (ohne WIT-Abhängigkeit):
 //! Profil und Ebene mit Dicke, Drehen, STEP-Form oder Netz, jeweils mit starrer Lage. Dieselbe
 //! Funktion ([`build_recipe`]) prüft beim Schreiben (Herkunft 0) und baut beim Rechnen.
 

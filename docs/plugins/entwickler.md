@@ -4,7 +4,7 @@
 
 Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt, unter Windows und Ubuntu gleich. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen (mit Tastenkürzel), Dialoge mit Zahlen, Formeln, Listen und Tabellen öffnen, eigene Daten im Dokument speichern (mit Rückgängig), Knoten im Modellbrowser zeigen, Dateien über den Datei-Dialog lesen und schreiben und mit Erlaubnis des Nutzers Webseiten abrufen, einen Ordner benutzen, Skizzenprofile lesen und Körper ins Modell setzen. Es sieht nur, was die Schnittstelle ihm gibt.
 
-> **Schnittstelle 0.6 – die einzige.** Das Programm lädt nur Plug-ins mit `api = "0.6"`. Ältere Plug-ins (0.1 bis 0.5) bleiben in der Liste sichtbar, aber abgeschaltet, mit einer klaren Meldung, siehe [Ältere Plug-ins](#ältere-plug-ins). Neu in 0.6 sind Körper aus Plug-ins (Recht `model-write`, Schnittstelle `bodies`, Export `on-edit-body`, siehe [Körper schreiben](#körper-schreiben-recht-model-write)), das Lesen von Körpern, Abstand und Überschneidung, das Hervorheben, stabile Profil-Schlüssel (`key`, `model.profile`) und `pick-kind::body`. Neu in 0.5 waren Hintergrund-Aufgaben (Jobs) mit Fortschritt und „Abbrechen“, Dateien in Stücken (auch über 64 MiB), ein eigener Datenordner je Plug-in, lange Rückgängig-Schritte über mehrere Aufrufe, Schritt-Texte mit Werten, Kennung und Stand des Dokuments, das Ereignis `recovered` nach einem Neustart, Datum und Uhrzeit und ein gemeinsames Speicherbudget bis 4 GiB. Befehle kommen nur noch über `run-command-in` (`run-command` gibt es nicht mehr).
+> **Schnittstelle 1.0.** Das Programm 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y; ein Bruch kommt nur mit 2.0. Plug-ins der Vorfassungen (0.1 bis 0.6) bleiben in der Liste sichtbar, aber abgeschaltet, mit einer klaren Meldung, siehe [Ältere Plug-ins](#ältere-plug-ins). Die Fassung 1.0 ist der Stand von 0.6 unter neuem Namen und mit der Zusage, dass 1.x nicht bricht. Neu in 0.6 waren Körper aus Plug-ins (Recht `model-write`, Schnittstelle `bodies`, Export `on-edit-body`, siehe [Körper schreiben](#körper-schreiben-recht-model-write)), das Lesen von Körpern, Abstand und Überschneidung, das Hervorheben, stabile Profil-Schlüssel (`key`, `model.profile`) und `pick-kind::body`. Neu in 0.5 waren Hintergrund-Aufgaben (Jobs) mit Fortschritt und „Abbrechen“, Dateien in Stücken (auch über 64 MiB), ein eigener Datenordner je Plug-in, lange Rückgängig-Schritte über mehrere Aufrufe, Schritt-Texte mit Werten, Kennung und Stand des Dokuments, das Ereignis `recovered` nach einem Neustart, Datum und Uhrzeit und ein gemeinsames Speicherbudget bis 4 GiB. Befehle kommen nur noch über `run-command-in` (`run-command` gibt es nicht mehr).
 
 ## Inhalt
 
@@ -70,7 +70,7 @@ So sieht die Datei eines Plug-ins aus (so steht sie in `beispiel-flaeche`):
 id = "planora.beispiel-flaeche"
 name = "Beispiel-Fläche"
 version = "0.3.0"
-api = "0.6"
+api = "1.0"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
 description = "Beispiel-Plug-in: zwei Arbeitsbereiche mit Zeichenfläche, …"
@@ -86,7 +86,7 @@ document-schema = 2
 | `id` | ja | Kleinbuchstaben, Ziffern, Punkte und Bindestriche, mindestens ein Punkt, höchstens 64 Zeichen. Das erste Teilstück vor dem ersten Punkt hat keinen Bindestrich. Die Kennung ist dauerhaft: Wer sie ändert, ist für das Programm ein anderes Plug-in (auch die Daten im Dokument und die Tastenbelegungen hängen an ihr). |
 | `name` | ja | Anzeigename, nicht leer |
 | `version` | ja | genau wie bei SemVer, zum Beispiel `1.2.3` oder `1.3.0-beta.1` |
-| `api` | ja | Schnittstellenversion: `"0.6"` (ältere siehe [Ältere Plug-ins](#ältere-plug-ins)) |
+| `api` | ja | Schnittstellenversion: `"1.0"` (ältere siehe [Ältere Plug-ins](#ältere-plug-ins)) |
 | `license` | ja | SPDX-Kennung, GPL-3.0-verträglich |
 | `author` | nein | Name des Autors; ändert er sich bei einem Update, fragt das Programm Rechte neu ab |
 | `description` | nein | Kurzbeschreibung |
@@ -100,7 +100,7 @@ document-schema = 2
 
 ## Die Schnittstelle (WIT)
 
-Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `planora:plugin@0.6.0`, Welt `plugin`); es gibt nur diese eine Fassung. Das Plug-in bekommt vom Programm diese Schnittstellen:
+Die Schnittstelle steht in `crates/planora-plugin-api/wit/plugin.wit` (Paket `planora:plugin@1.0.0`, Welt `plugin`); es gibt nur diese eine Fassung. Das Plug-in bekommt vom Programm diese Schnittstellen:
 
 | Schnittstelle | Funktionen | Recht |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ Als Vorlage dient `plugins/beispiel-hallo`. Es zeigt alle Bausteine an vier Befe
    [dependencies]
    wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
    ```
-4. **WIT-Datei bereitstellen.** Kopiere `crates/planora-plugin-api/wit/plugin.wit` (beginnt mit `package planora:plugin@0.6.0;`) nach `wit/plugin.wit` in dein Projekt. Wer die Zeichenfläche nutzt, bindet zusätzlich den Crate `planora-plugin-api` ein (Pfad oder Git; er hat keine Abhängigkeiten) und schreibt die Zeichenbefehle mit `planora_plugin_api::draw::Writer`.
+4. **WIT-Datei bereitstellen.** Kopiere `crates/planora-plugin-api/wit/plugin.wit` (beginnt mit `package planora:plugin@1.0.0;`) nach `wit/plugin.wit` in dein Projekt. Wer die Zeichenfläche nutzt, bindet zusätzlich den Crate `planora-plugin-api` ein (Pfad oder Git; er hat keine Abhängigkeiten) und schreibt die Zeichenbefehle mit `planora_plugin_api::draw::Writer`.
 5. **`src/lib.rs` schreiben.** `wit_bindgen::generate!` erzeugt die Bindungen aus der WIT-Datei, dann setzt ein Typ `Guest` um. `generate_all` lässt wit-bindgen auch Bindungen für Schnittstellen aus anderen WIT-Paketen erzeugen, die eine Welt einbindet (ohne die Angabe müsste jede davon unter `with` stehen, sonst bricht der Bau ab). `plugin.wit` braucht heute keine fremden Pakete; die Angabe schadet nicht. Die Typen der Schnittstelle liegen unter `planora::plugin::…`. Das kleinste Plug-in:
    ```rust
    // Der erzeugte Code für `ui.choose-file` hat mehr als sieben Parameter.
@@ -867,12 +867,12 @@ Mit dem Feature `test-host` von `planora-plugin` laufen die Tests eines Plug-ins
 
 ## Ältere Plug-ins
 
-PlanoraCAD spricht nur die Schnittstelle 0.6; eine Abwärtskompatibilität zu 0.1 bis 0.5 gibt es nicht. Das Programm erkennt ein älteres Plug-in am Feld `api` der `plugin.toml`. Ein schon installiertes bleibt in „Datei → Zusatzmodule → Verwalten …“ sichtbar, ist aus und zeigt: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 0.6. Bitte eine neue Fassung des Plug-ins installieren.“ Nichts stürzt ab. Der Katalog zeigt dieselbe Meldung statt „Installieren“.
+PlanoraCAD spricht die Schnittstelle 1.0; eine Abwärtskompatibilität zu 0.1 bis 0.6 gibt es nicht. Das Programm erkennt ein älteres Plug-in am Feld `api` der `plugin.toml`. Ein schon installiertes bleibt in „Datei → Zusatzmodule → Verwalten …“ sichtbar, ist aus und zeigt: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. Bitte eine neue Fassung des Plug-ins installieren.“ Nichts stürzt ab. Der Katalog zeigt dieselbe Meldung statt „Installieren“.
 
-Ein Plug-in auf 0.6 umstellen:
+Ein Plug-in auf 1.0 umstellen (von 0.6 aus genügen die Schritte 1, 2 und 7):
 
-1. `wit/plugin.wit` durch `crates/planora-plugin-api/wit/plugin.wit` ersetzen (`package planora:plugin@0.6.0;`).
-2. In `plugin.toml` `api = "0.6"` setzen und die Version erhöhen.
+1. `wit/plugin.wit` durch `crates/planora-plugin-api/wit/plugin.wit` ersetzen (`package planora:plugin@1.0.0;`).
+2. In `plugin.toml` `api = "1.0"` setzen und die Version erhöhen.
 3. `run_command` streichen; Befehle kommen über `run_command_in(id, ctx)`.
 4. Fehlende Exporte ergänzen, notfalls leer (siehe das kleinste Plug-in in [Schritt 5](#erstes-plug-in-in-rust-schritt-für-schritt)), auch die neuen `run_job` und `on_job`.
 5. `document::begin(key)` wird `document::begin(key, &[])`; `match` über `DocumentEvent` braucht `StepCancelled` und `Recovered`.
