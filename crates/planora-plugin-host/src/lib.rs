@@ -382,6 +382,12 @@ fn workspace_invalid(id: &str, reason: String) -> PluginError {
     ))
 }
 
+/// Der Stacktrace für [`HostEvent::Trace`]: eine Zeile je Rahmen, gekürzt auf [`MAX_TRACE`] Bytes
+/// (an einer Zeichengrenze, mit „…“ am Ende).
+fn trace_text(frames: &[runtime::TraceFrame]) -> String {
+    raw::clip_to(&runtime::format_trace(frames), MAX_TRACE)
+}
+
 /// Prüft die Anmeldung aus `init`: höchstens [`MAX_COMMANDS`] Befehle und [`MAX_WORKSPACES`]
 /// Arbeitsbereiche, jede Zeichenkette höchstens [`MAX_COMMAND_STRING`] Bytes; Arbeitsbereiche
 /// mit gültiger, eindeutiger Kennung, höchstens [`MAX_TOOLBAR_GROUPS`] Gruppen mit je höchstens
@@ -429,21 +435,37 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
         .flatten()
         .any(too_long)
     });
+    // Befehl, Arbeitsbereich und Gruppe haben je ihren Text (die Kennung des Befehls bleibt).
     let workspaces_long = r.workspaces.iter().any(|w| {
         [Some(&w.id), Some(&w.label_key), w.icon.as_ref()]
             .into_iter()
             .flatten()
             .any(too_long)
-            || w.toolbar.iter().any(|g| {
-                too_long(&g.id)
-                    || too_long(&g.label_key)
-                    || g.buttons.iter().chain(&g.more).any(too_long)
-            })
     });
-    if commands_long || workspaces_long {
+    let groups_long = r.workspaces.iter().any(|w| {
+        w.toolbar.iter().any(|g| {
+            too_long(&g.id)
+                || too_long(&g.label_key)
+                || g.buttons.iter().chain(&g.more).any(too_long)
+        })
+    });
+    let max = MAX_COMMAND_STRING.to_string();
+    if commands_long {
         return Err(PluginError::Load(tr!(
             "plugin-command-string-too-long",
-            max = MAX_COMMAND_STRING.to_string()
+            max = max
+        )));
+    }
+    if workspaces_long {
+        return Err(PluginError::Load(tr!(
+            "plugin-workspace-string-too-long",
+            max = max
+        )));
+    }
+    if groups_long {
+        return Err(PluginError::Load(tr!(
+            "plugin-group-string-too-long",
+            max = max
         )));
     }
     let mut seen = BTreeSet::new();
@@ -823,6 +845,8 @@ pub enum HostEvent {
 struct Mailbox {
     plugin: String,
     generation: u64,
+    /// Die harte Frist des laufenden Aufrufs, vor jedem Dienst gemeldet ([`HostCalls::service_until`]).
+    until: Option<std::time::Instant>,
     manifest: Manifest,
     /// Abbild von `PluginEntry::rights` (vor jedem Aufruf erneuert).
     rights: Rights,
@@ -922,6 +946,7 @@ impl Mailbox {
         Mailbox {
             plugin,
             generation,
+            until: None,
             manifest,
             rights,
             requests: Requests::default(),
@@ -1704,24 +1729,44 @@ impl HostCalls for Recorder {
         }
     }
 
+    fn service_until(&mut self, until: std::time::Instant) {
+        lock(&self.0).until = Some(until);
+    }
+
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
         lock(&self.0).require(Right::ModelRead)?;
-        self.with_services(|plugin, s| s.model_sketches(plugin))
+        let until = lock(&self.0).until;
+        self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.model_sketches(plugin)
+        })
     }
 
     fn model_profiles(&mut self, sketch: u64) -> Result<Vec<Profile>, String> {
         lock(&self.0).require(Right::ModelRead)?;
-        self.with_services(|plugin, s| s.model_profiles(plugin, sketch))
+        let until = lock(&self.0).until;
+        self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.model_profiles(plugin, sketch)
+        })
     }
 
     fn model_profile(&mut self, sketch: u64, key: &str) -> Result<Option<Profile>, String> {
         lock(&self.0).require(Right::ModelRead)?;
-        self.with_services(|plugin, s| s.model_profile(plugin, sketch, key))
+        let until = lock(&self.0).until;
+        self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.model_profile(plugin, sketch, key)
+        })
     }
 
     fn model_bodies(&mut self) -> Result<Vec<BodyInfo>, String> {
         lock(&self.0).require(Right::ModelRead)?;
-        self.with_services(|plugin, s| s.model_bodies(plugin))
+        let until = lock(&self.0).until;
+        self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.model_bodies(plugin)
+        })
     }
 
     fn model_distance(&mut self, a: u64, b: u64, until: std::time::Instant) -> Result<f64, String> {
@@ -1841,6 +1886,14 @@ fn unknown_workspace(w: &str) -> String {
 }
 
 impl Recorder {
+    /// Meldet den Diensten die harte Frist des Aufrufs (falls bekannt), damit eine Abfrage über
+    /// viele Elemente des Modells sie selbst prüfen kann ([`HostServices::model_deadline`]).
+    fn frist_melden(plugin: &str, s: &mut dyn HostServices, until: Option<std::time::Instant>) {
+        if let Some(until) = until {
+            s.model_deadline(plugin, until);
+        }
+    }
+
     /// Ruft die Dienste des Programms auf (das Postfach ist dabei nicht gesperrt); ohne Dienste
     /// (kein Programm, oder während `init`) ein Fehler.
     fn with_services<T>(
@@ -2142,6 +2195,9 @@ pub struct PluginHost {
     places: Places,
     /// Die Laufzeit samt Epochen-Takt; erst angelegt, wenn das erste Plug-in startet.
     engine: Option<Result<Arc<Engine>, String>>,
+    /// Die zweite Laufzeit für Entwicklungs-Plug-ins ([`Engine::new_dev`], mit Namen und Zeilen im
+    /// Stacktrace); erst angelegt, wenn das erste Entwicklungs-Plug-in startet.
+    dev_engine: Option<Result<Arc<Engine>, String>>,
     entries: Vec<PluginEntry>,
     slots: Vec<Slot>,
     /// Der Stand aus der Konfiguration (auch für Plug-ins, die gerade nicht gefunden werden).
@@ -2179,6 +2235,7 @@ impl PluginHost {
         PluginHost {
             places,
             engine: None,
+            dev_engine: None,
             entries,
             slots,
             base: BTreeMap::new(),
@@ -2473,7 +2530,7 @@ impl PluginHost {
 
     /// Läuft die Laufzeit (und mit ihr der Epochen-Takt)? Erst, seit ein Plug-in gestartet wurde.
     pub fn runtime_started(&self) -> bool {
-        matches!(self.engine, Some(Ok(_)))
+        matches!(self.engine, Some(Ok(_))) || matches!(self.dev_engine, Some(Ok(_)))
     }
 
     /// Warten Ergebnisse auf die Zustellung beim nächsten [`poll`](Self::poll)? Dann muss das
@@ -3615,9 +3672,16 @@ impl PluginHost {
         let Some(active) = self.entries[i].active else {
             return;
         };
-        let engine = self
-            .engine
-            .get_or_insert_with(|| Engine::new().map(Arc::new).map_err(|e| e.to_string()));
+        // Ein Entwicklungs-Plug-in läuft auf einer eigenen Laufzeit mit Debug-Angaben im
+        // Stacktrace; sonst baute wasmtime bei jedem Absturz eines installierten Plug-ins den
+        // teuren addr2line-Kontext (E7-019).
+        let engine = if self.entries[i].is_dev() {
+            self.dev_engine
+                .get_or_insert_with(|| Engine::new_dev().map(Arc::new).map_err(|e| e.to_string()))
+        } else {
+            self.engine
+                .get_or_insert_with(|| Engine::new().map(Arc::new).map_err(|e| e.to_string()))
+        };
         let engine = match engine {
             Ok(e) => Arc::clone(e),
             Err(reason) => {
@@ -3974,7 +4038,7 @@ impl PluginHost {
         if !matches!(e, PluginError::Trap(_)) || !self.entries[i].is_dev() || frames.is_empty() {
             return;
         }
-        let text = raw::clip_to(&runtime::format_trace(frames), MAX_TRACE);
+        let text = trace_text(frames);
         self.outbox.push(HostEvent::Trace {
             plugin: self.entries[i].id.clone(),
             text,
@@ -5020,6 +5084,67 @@ mod grenzen {
             })
             .is_err()
         );
+    }
+
+    /// Ein Stacktrace über [`MAX_TRACE`] (16 KiB) wird gekürzt: eine Zeile je Rahmen, am Ende „…“,
+    /// gültiges UTF-8 auch mitten in einem mehrbyteigen Zeichen.
+    #[test]
+    fn trace_is_cut_at_max_trace() {
+        assert_eq!(MAX_TRACE, 16 << 10);
+        let rahmen = |n: usize| runtime::TraceFrame {
+            function: Some(format!("zähler::schritt_{n}")),
+            file: Some("src/lib.rs".into()),
+            line: Some(n as u32),
+        };
+        // Wenige Rahmen bleiben ganz.
+        let kurz: Vec<_> = (0..20).map(rahmen).collect();
+        let voll = runtime::format_trace(&kurz);
+        assert!(voll.len() < MAX_TRACE);
+        assert_eq!(trace_text(&kurz), voll);
+        // Dreitausend Rahmen sind weit über der Grenze.
+        let lang: Vec<_> = (0..3000).map(rahmen).collect();
+        let ganz = runtime::format_trace(&lang);
+        assert!(ganz.len() > 4 * MAX_TRACE, "{} Bytes", ganz.len());
+        let gekuerzt = trace_text(&lang);
+        assert!(gekuerzt.len() <= MAX_TRACE, "{} Bytes", gekuerzt.len());
+        // Fast bis zur Grenze gefüllt, mit dem Auslassungszeichen am Ende, vom Anfang her.
+        assert!(gekuerzt.len() > MAX_TRACE - 8, "{} Bytes", gekuerzt.len());
+        assert!(gekuerzt.ends_with('\u{2026}'));
+        assert!(ganz.starts_with(gekuerzt.trim_end_matches('\u{2026}')));
+        assert!(gekuerzt.starts_with("  0: zähler::schritt_0 (src/lib.rs:0)"));
+    }
+
+    /// Befehl, Arbeitsbereich und Gruppe haben je ihren Text für einen zu langen Text.
+    #[test]
+    fn area_and_group_texts_have_own_message() {
+        let lang = "x".repeat(MAX_COMMAND_STRING + 1);
+        let max = MAX_COMMAND_STRING.to_string();
+        let grund = |r: &Registration| match check_registration(r) {
+            Err(PluginError::Load(t)) => t,
+            other => panic!("{other:?}"),
+        };
+        let mut befehl_lang = anmeldung(&["a"]);
+        befehl_lang.commands[0].icon = Some(lang.clone());
+        let befehl_text = grund(&befehl_lang);
+        assert_eq!(
+            befehl_text,
+            tr!("plugin-command-string-too-long", max = max.clone())
+        );
+        let mut bereich_lang = anmeldung(&["a"]);
+        bereich_lang.workspaces[0].label_key = lang.clone();
+        let bereich_text = grund(&bereich_lang);
+        assert_eq!(
+            bereich_text,
+            tr!("plugin-workspace-string-too-long", max = max.clone())
+        );
+        let mut gruppe_lang = anmeldung(&["a"]);
+        gruppe_lang.workspaces[0].toolbar[0].label_key = lang;
+        let gruppe_text = grund(&gruppe_lang);
+        assert_eq!(gruppe_text, tr!("plugin-group-string-too-long", max = max));
+        // Drei verschiedene Texte, jeder nennt seine Art.
+        assert_ne!(befehl_text, bereich_text);
+        assert_ne!(bereich_text, gruppe_text);
+        assert_ne!(befehl_text, gruppe_text);
     }
 
     #[test]

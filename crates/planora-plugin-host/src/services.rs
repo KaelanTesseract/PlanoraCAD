@@ -204,8 +204,10 @@ pub trait HostServices: Send {
     fn model_bodies(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
         Err(unavailable())
     }
-    /// Die harte Frist des Hauptaufrufs, vor `model_distance` und `model_interference` gemeldet:
-    /// die Rechnung bricht ab, sobald sie erreicht ist.
+    /// Die harte Frist des Hauptaufrufs, vor jeder Modellabfrage gemeldet (`model_sketches`,
+    /// `model_profiles`, `model_profile`, `model_bodies`, `model_distance`, `model_interference`):
+    /// eine Abfrage mit Schleife bricht ab, sobald sie erreicht ist (während eines Dienstes greift
+    /// die Epochen-Frist nicht).
     fn model_deadline(&mut self, _plugin: &str, _until: std::time::Instant) {}
     /// Kleinster Abstand zweier Körper in mm (0 bei Berührung und Durchdringung).
     fn model_distance(&mut self, _plugin: &str, _a: u64, _b: u64) -> Result<f64, String> {

@@ -32,6 +32,10 @@ struct Protokoll {
     status: Vec<StatusText>,
     /// `ui.progress`: Schlüssel, Beschriftung, Anteil.
     balken: Vec<(String, String, Option<f32>)>,
+    /// Die zuletzt gemeldete harte Frist des Aufrufs (`service_until`).
+    frist: Option<Instant>,
+    /// `data_usage` arbeitet langsam, wie eine Abfrage mit Schleife (bis zu 5 s).
+    langsam: bool,
 }
 
 #[derive(Clone, Default)]
@@ -76,6 +80,24 @@ impl HostCalls for FakeHost {
     fn canvas(&mut self, _call: CanvasCall) -> Result<(), String> {
         self.0.lock().unwrap().zeichenflaeche += 1;
         Ok(())
+    }
+    fn service_until(&mut self, until: Instant) {
+        self.0.lock().unwrap().frist = Some(until);
+    }
+    fn data_usage(&mut self) -> u64 {
+        let (langsam, frist) = {
+            let p = self.0.lock().unwrap();
+            (p.langsam, p.frist)
+        };
+        if langsam {
+            // Eine Abfrage mit Schleife über 5 s, die die gemeldete Frist selbst prüft; ohne
+            // Frist liefe sie die ganzen 5 s.
+            let ende = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < ende && frist.is_none_or(|f| Instant::now() < f) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        7
     }
 }
 
@@ -578,6 +600,30 @@ fn host_sleep_cannot_outlast_deadline() {
         inst.run_command("fehler"),
         Err(PluginError::Load(_))
     ));
+}
+
+/// Ein Dienst, der in einer Schleife arbeitet, bekommt vor dem Aufruf die harte Frist (2 s in der
+/// Oberfläche) und endet damit rechtzeitig, statt die Wanduhr zu überziehen (E2-018). Ohne die
+/// gemeldete Frist liefe er hier 5 s.
+#[test]
+fn slow_service_respects_deadline() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    host.0.lock().unwrap().langsam = true;
+    let t = Instant::now();
+    let r = inst.tooltip("pruef", 6);
+    let dauer = t.elapsed();
+    let frist = host.0.lock().unwrap().frist.expect("Frist gemeldet");
+    // Die Frist liegt am Ende der Oberflächen-Wanduhr (2 s ab Beginn des Aufrufs), nicht darüber.
+    let bis = frist.duration_since(t);
+    assert!(
+        bis >= Duration::from_millis(1900) && bis <= Duration::from_millis(2500),
+        "{bis:?}"
+    );
+    assert!(dauer < Duration::from_millis(3500), "{dauer:?}");
+    // Nach der Frist ist der Aufruf zu Ende: ein Ergebnis aus Zeit oder die Zeitüberschreitung,
+    // nie ein Ausfall anderer Art.
+    assert!(matches!(r, Ok(_) | Err(PluginError::Timeout)), "{r:?}");
 }
 
 /// Nach `shutdown` ist die Instanz tot: Ein weiterer Aufruf rechnet nicht mehr im beendeten

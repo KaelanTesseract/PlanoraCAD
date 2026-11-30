@@ -4168,6 +4168,8 @@ plugin-data-usage = Data: { $data } · Cache: { $cache }
 plugin-clear-cache = Clear cache
 plugin-too-many-commands = The plug-in registers too many commands (at most { $max }).
 plugin-command-string-too-long = A text of a command is too long (at most { $max } bytes).
+plugin-workspace-string-too-long = A text of a workspace is too long (at most { $max } bytes).
+plugin-group-string-too-long = A text of a toolbar group is too long (at most { $max } bytes).
 plugin-too-many-places = A command names too many places or a place that is too long (at most { $max } places).
 plugin-settings-invalid = The plug-in's settings dialog is invalid: at most { $max } fields, IDs at most { $len } bytes, no preview and no “select in model”.
 plugin-settings-too-large = The settings are too large (at most { $count } values, { $value } bytes per value, { $total } bytes in total).
@@ -4205,7 +4207,10 @@ plugin-ticker-failed = The timer could not be started: { $error }
 plugin-runtime-failed = The runtime could not be set up: { $error }
 plugin-api-incompatible = This plug-in was built for interface { $api }; PlanoraCAD needs { $needed }. Please install a newer version of the plug-in.
 plugin-state-incompatible = not compatible (interface { $api })
-plugin-api-mismatch = The plug-in “{ $plugin }” needs PlanoraCAD interface { $wanted }, this program loads { $have }.
+plugin-api-mismatch = The plug-in “{ $plugin }” needs PlanoraCAD interface { $wanted }, this program loads { $range ->
+    [one] { $to }
+   *[many] { $from } to { $to }
+}.
 plugin-contract-newer = The plug-in “{ $plugin }” was built against interface { $contract } but declares api = “{ $api }”. Please set api = “{ $contract }” in plugin.toml and rebuild.
 plugin-load-failed = The plug-in “{ $plugin }” could not be loaded: { $error }
 plugin-setup-failed = The plug-in “{ $plugin }” could not be set up: { $error }

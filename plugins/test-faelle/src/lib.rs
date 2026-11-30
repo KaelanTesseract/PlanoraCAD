@@ -107,7 +107,8 @@
 //! 21 fünf Wartezeiten von 20 ms hintereinander („mehrfach gewartet <true|false>“), 22
 //! `monotonic-clock.subscribe-instant` 50 ms nach jetzt („instant gewartet <true|false>“), 23 hält
 //! 5000 Wartegriffe fest, mehr als die Ressourcentabelle des Hosts fasst (4096; ein Trap), 24 meldet
-//! die Zahl der `on-result`-Aufrufe dieser Instanz („ergebnisse <Zahl>“). 22 und 23 gibt es nur in
+//! die Zahl der `on-result`-Aufrufe dieser Instanz („ergebnisse <Zahl>“), 25 schreibt 16 MiB in
+//! einem `output-stream.write` auf stdout („stdout-gross ok“). 22, 23 und 25 gibt es nur in
 //! WebAssembly (im Test-Host ein Fehler).
 //! Die Fälle heißen im Quelltext `VERTRAG_*`, in den Tests ebenso.
 
@@ -1105,6 +1106,9 @@ const VERTRAG_WARTEN_MEHRFACH: u64 = 21;
 const VERTRAG_WARTEN_INSTANT: u64 = 22;
 const VERTRAG_TABELLE_FUELLEN: u64 = 23;
 const VERTRAG_ERGEBNISSE: u64 = 24;
+/// Ein `output-stream.write` von 16 MiB auf stdout (Plug-ins Restpunkte, Task 2, E2-002): der
+/// Host kopiert davon höchstens 64 KiB und hebt den Rest nicht in den Speicher des Programms.
+const VERTRAG_STDOUT_GROSS: u64 = 25;
 
 /// Wartet über `monotonic-clock.subscribe-instant` bis 50 ms nach jetzt; `true`, wenn die Uhr danach
 /// den Zeitpunkt erreicht hat.
@@ -1118,6 +1122,22 @@ fn warten_instant() -> Result<bool, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn warten_instant() -> Result<bool, String> {
+    Err("nur in WebAssembly".into())
+}
+
+/// Schreibt 16 MiB in einem Aufruf von `output-stream.write` auf stdout (nicht in Stücken wie
+/// `print!`); meldet, ob der Aufruf angenommen wurde.
+#[cfg(target_arch = "wasm32")]
+fn stdout_gross() -> Result<String, String> {
+    let daten = vec![b'x'; 16 << 20];
+    match wasip2::cli::stdout::get_stdout().write(&daten) {
+        Ok(()) => Ok("ok".to_string()),
+        Err(e) => Ok(format!("fehler {e:?}")),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stdout_gross() -> Result<String, String> {
     Err("nur in WebAssembly".into())
 }
 
@@ -1307,6 +1327,11 @@ fn vertrag_fall(fall: u64) -> Result<(), String> {
         VERTRAG_ERGEBNISSE => {
             let n = ERGEBNISSE.load(Ordering::Relaxed);
             ui::message(Level::Info, &format!("ergebnisse {n}"));
+            Ok(())
+        }
+        VERTRAG_STDOUT_GROSS => {
+            let r = stdout_gross()?;
+            ui::message(Level::Info, &format!("stdout-gross {r}"));
             Ok(())
         }
         _ => Err(format!("unbekannter Fall {fall}")),
@@ -2602,6 +2627,9 @@ impl Plugin for Faelle {
                     kurz(job::start("echo", b"", &lang, &[], Watch::None))
                 ))
             }
+            // Ein Dienst mit Schleife, der die Frist des Aufrufs selbst prüft (Restpunkte Task 2,
+            // E2-018): `data.usage` ist im Test-Host langsam.
+            6 => Some(format!("usage {}", data::usage())),
             _ => None,
         }
     }

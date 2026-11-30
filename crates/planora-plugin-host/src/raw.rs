@@ -4,7 +4,7 @@
 //! Anzahl und Länge prüfen kann; viele Einträge auf denselben Text im Plug-in werden dabei jeder
 //! für sich kopiert. Die Aufrufe mit Listen und Texten (`log.write`, `ui.*`, `document.set` und
 //! `.begin`, `files.write`, `folder.*`, `net.get`, `canvas.*`) nehmen deshalb die rohen
-//! Gegenstücke ([`WasmStr`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt
+//! Gegenstücke ([`WasmText`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt
 //! und gemessen wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt. Ab Vertrag 0.6
 //! ebenso `bodies.insert`/`replace` ([`lift_body`]).
 //!
@@ -27,6 +27,7 @@ use crate::{
     MAX_RECIPE_POINTS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, PARAMS_TOO_LARGE,
 };
 use planora_i18n::tr;
+use std::borrow::Cow;
 use std::mem::size_of;
 use wasmtime::AsContextMut;
 use wasmtime::component::__internal::{CanonicalAbiInfo, InstanceType, InterfaceType, LiftContext};
@@ -48,6 +49,80 @@ fn bad_data() -> String {
     tr!("plugin-bad-data")
 }
 
+/// Das Tag-Bit der Länge bei `compact-utf16` (Bit 31): gesetzt heißt UTF-16, die Länge zählt
+/// dann Code-Einheiten.
+const UTF16_TAG: usize = 1 << 31;
+
+/// Ein Text im Speicher des Plug-ins ([`WasmStr`]) samt der Länge, wie das Plug-in sie angibt.
+///
+/// wit-bindgen gibt UTF-8, ein Plug-in darf aber auch UTF-16 oder `compact-utf16` nehmen:
+/// `WasmStr::to_str` wandelt das dann ganz um (und weiß seine Länge erst danach), ein Text von
+/// bis zu 128 MiB Speicher wird so zu einer großen Kopie. Die angegebene Länge (Bytes bei UTF-8
+/// und Latin-1, Code-Einheiten bei UTF-16, ohne Tag-Bit) ist nie größer als die Länge des
+/// UTF-8-Ergebnisses; ist sie schon über der Grenze des Feldes, wäre es der Text auch, und
+/// [`WasmText::to_str`] lehnt ab, ohne umzuwandeln.
+pub struct WasmText {
+    s: WasmStr,
+    /// Die Länge aus dem Aufruf, ohne Tag-Bit.
+    units: usize,
+}
+
+impl WasmText {
+    /// Wandelt den Text um, wenn er höchstens `max` Bytes (UTF-8) lang sein kann; sonst `None`,
+    /// ohne umzuwandeln. Der Fehler im `Some` sind ungültige Daten.
+    fn to_str<'a, S: AsContextMut>(
+        &self,
+        store: &'a S,
+        max: usize,
+    ) -> Option<wasmtime::Result<Cow<'a, str>>>
+    where
+        S::Data: 'static,
+    {
+        (self.units <= max).then(|| self.s.to_str(store.as_context()))
+    }
+}
+
+// SAFETY: Darstellung und Typprüfung sind die von `WasmStr`.
+unsafe impl ComponentType for WasmText {
+    type Lower = <WasmStr as ComponentType>::Lower;
+    const ABI: CanonicalAbiInfo = <WasmStr as ComponentType>::ABI;
+
+    fn typecheck(ty: &InterfaceType, types: &InstanceType<'_>) -> wasmtime::Result<()> {
+        <WasmStr as ComponentType>::typecheck(ty, types)
+    }
+}
+
+/// Die Länge aus dem Zeigerpaar (Zeiger, Länge), ohne Tag-Bit.
+fn units_of(len: u32) -> usize {
+    (len as usize) & !UTF16_TAG
+}
+
+// SAFETY: hebt genau wie `WasmStr` und liest dazu nur die Länge aus demselben Zeigerpaar.
+unsafe impl Lift for WasmText {
+    fn linear_lift_from_flat(
+        cx: &mut LiftContext<'_>,
+        ty: InterfaceType,
+        src: &Self::Lower,
+    ) -> wasmtime::Result<Self> {
+        let units = units_of(src[1].get_u32());
+        let s = WasmStr::linear_lift_from_flat(cx, ty, src)?;
+        Ok(WasmText { s, units })
+    }
+
+    fn linear_lift_from_memory(
+        cx: &mut LiftContext<'_>,
+        ty: InterfaceType,
+        bytes: &[u8],
+    ) -> wasmtime::Result<Self> {
+        let units = bytes
+            .get(4..8)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+            .map_or(0, |b| units_of(u32::from_le_bytes(b)));
+        let s = WasmStr::linear_lift_from_memory(cx, ty, bytes)?;
+        Ok(WasmText { s, units })
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Rohe Gegenstücke der Vertragstypen.
 
@@ -55,26 +130,26 @@ fn bad_data() -> String {
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub struct RawOption {
-    pub id: WasmStr,
+    pub id: WasmText,
     #[component(name = "label-key")]
-    pub label_key: WasmStr,
+    pub label_key: WasmText,
 }
 
 /// `column` roh.
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub struct RawColumn {
-    pub id: WasmStr,
+    pub id: WasmText,
     #[component(name = "label-key")]
-    pub label_key: WasmStr,
+    pub label_key: WasmText,
 }
 
 /// `row` roh.
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub struct RawRow {
-    pub id: WasmStr,
-    pub cells: WasmList<WasmStr>,
+    pub id: WasmText,
+    pub cells: WasmList<WasmText>,
 }
 
 /// `number-field` roh.
@@ -83,7 +158,7 @@ pub struct RawRow {
 pub struct RawNumber {
     pub value: f64,
     pub unit: Unit,
-    pub formula: WasmStr,
+    pub formula: WasmText,
 }
 
 /// `field-kind` roh.
@@ -93,19 +168,19 @@ pub enum RawFieldKind {
     #[component(name = "label")]
     Label,
     #[component(name = "text")]
-    Text(WasmStr),
+    Text(WasmText),
     #[component(name = "number")]
     Number(RawNumber),
     #[component(name = "toggle")]
     Toggle(bool),
     #[component(name = "choice")]
-    Choice((WasmList<RawOption>, WasmStr)),
+    Choice((WasmList<RawOption>, WasmText)),
     #[component(name = "buttons")]
-    Buttons((WasmList<RawOption>, WasmStr)),
+    Buttons((WasmList<RawOption>, WasmText)),
     #[component(name = "table")]
-    Table((WasmList<RawColumn>, WasmList<RawRow>, Option<WasmStr>)),
+    Table((WasmList<RawColumn>, WasmList<RawRow>, Option<WasmText>)),
     #[component(name = "group")]
-    Group((WasmStr, bool, WasmList<WasmStr>)),
+    Group((WasmText, bool, WasmList<WasmText>)),
     #[component(name = "separator")]
     Separator,
     #[component(name = "pick")]
@@ -118,9 +193,9 @@ pub enum RawFieldKind {
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub struct RawField {
-    pub id: WasmStr,
+    pub id: WasmText,
     #[component(name = "label-key")]
-    pub label_key: WasmStr,
+    pub label_key: WasmText,
     pub kind: RawFieldKind,
 }
 
@@ -128,9 +203,9 @@ pub struct RawField {
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub struct RawDialog {
-    pub id: WasmStr,
+    pub id: WasmText,
     #[component(name = "title-key")]
-    pub title_key: WasmStr,
+    pub title_key: WasmText,
     pub fields: WasmList<RawField>,
 }
 
@@ -139,17 +214,17 @@ pub struct RawDialog {
 #[component(record)]
 pub struct RawFilter {
     #[component(name = "label-key")]
-    pub label_key: WasmStr,
-    pub extensions: WasmList<WasmStr>,
+    pub label_key: WasmText,
+    pub extensions: WasmList<WasmText>,
 }
 
 /// `layer-info` roh.
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub struct RawLayer {
-    pub id: WasmStr,
+    pub id: WasmText,
     #[component(name = "label-key")]
-    pub label_key: WasmStr,
+    pub label_key: WasmText,
     pub order: i32,
     pub visible: bool,
     pub selectable: bool,
@@ -169,8 +244,8 @@ pub struct RawSection {
 #[component(record)]
 pub struct RawStatusButton {
     #[component(name = "label-key")]
-    pub label_key: WasmStr,
-    pub command: WasmStr,
+    pub label_key: WasmText,
+    pub command: WasmText,
 }
 
 /// `status` roh (Vertrag 0.4).
@@ -179,8 +254,8 @@ pub struct RawStatusButton {
 pub struct RawStatus {
     pub level: StatusLevel,
     #[component(name = "text-key")]
-    pub text_key: WasmStr,
-    pub args: WasmList<(WasmStr, WasmStr)>,
+    pub text_key: WasmText,
+    pub args: WasmList<(WasmText, WasmText)>,
     pub expires: u32,
     pub button: Option<RawStatusButton>,
 }
@@ -204,7 +279,7 @@ pub enum RawSegment {
 pub struct RawProfile {
     pub outer: WasmList<RawSegment>,
     pub holes: WasmList<WasmList<RawSegment>>,
-    pub key: WasmStr,
+    pub key: WasmText,
 }
 
 /// `extrude-recipe` roh.
@@ -262,10 +337,10 @@ pub enum RawBodyRecipe {
 #[derive(ComponentType, Lift)]
 #[component(record)]
 pub struct RawBodyProps {
-    pub name: WasmStr,
+    pub name: WasmText,
     pub color: Option<u32>,
-    pub folder: Option<WasmStr>,
-    pub note: Option<WasmStr>,
+    pub folder: Option<WasmText>,
+    pub note: Option<WasmText>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -327,12 +402,17 @@ fn element<S: AsContextMut, T: Lift>(
 /// abgezogen. Bei UTF-8 (wit-bindgen) prüft `to_str` nur und kopiert nicht.
 fn text_in<S: AsContextMut>(
     store: &mut S,
-    s: &WasmStr,
+    s: &WasmText,
     max: usize,
     too_long: &dyn Fn() -> String,
     budget: &mut Budget,
 ) -> Result<String, String> {
-    let t = s.to_str(store.as_context()).map_err(|_| bad_data())?;
+    // Die Länge in Code-Einheiten vor dem Umwandeln: ein UTF-16-Text über der Grenze wird gar nicht
+    // erst in UTF-8 umgewandelt.
+    let Some(t) = s.to_str(store, max) else {
+        return Err(too_long());
+    };
+    let t = t.map_err(|_| bad_data())?;
     if t.len() > max {
         return Err(too_long());
     }
@@ -342,7 +422,7 @@ fn text_in<S: AsContextMut>(
 /// Kopiert einen Text von höchstens `max` Bytes; ein längerer ergibt `too_long()` ohne Kopie.
 pub fn text<S: AsContextMut>(
     store: &mut S,
-    s: &WasmStr,
+    s: &WasmText,
     max: usize,
     too_long: &dyn Fn() -> String,
 ) -> Result<String, String> {
@@ -366,12 +446,21 @@ pub fn clip_to(text: &str, max: usize) -> String {
 
 /// Ein Text, vor dem Kopieren auf höchstens `max` Bytes gekürzt (wie `clip`). Ungültige Daten
 /// ergeben die Meldung darüber.
-pub fn text_clipped<S: AsContextMut>(store: &mut S, s: &WasmStr, max: usize) -> String {
-    match s.to_str(store.as_context()) {
-        Ok(t) => clip_to(&t, max),
-        Err(_) => bad_data(),
+pub fn text_clipped<S: AsContextMut>(store: &mut S, s: &WasmText, max: usize) -> String {
+    match s.to_str(store, CLIP_INPUT) {
+        Some(Ok(t)) => clip_to(&t, max),
+        Some(Err(_)) => bad_data(),
+        // Zu groß, um es nur zum Kürzen umzuwandeln.
+        None => tr!(
+            "plugin-data-too-large",
+            max = (CLIP_INPUT >> 20).max(1).to_string()
+        ),
     }
 }
+
+/// So lang darf ein Text sein, den [`text_clipped`] nur kürzt (1 MiB): ein längerer wird nicht
+/// umgewandelt (bei UTF-16 wäre das eine große Kopie).
+pub const CLIP_INPUT: usize = 1 << 20;
 
 /// Kopiert Bytes, höchstens `max` (sonst ein Fehler, ohne zu kopieren).
 pub fn bytes<S: AsContextMut>(
@@ -491,7 +580,7 @@ fn lift_kind<S: AsContextMut>(
             columns = MAX_TABLE_COLUMNS.to_string()
         )
     };
-    let t = |store: &mut S, s: &WasmStr, budget: &mut Budget| {
+    let t = |store: &mut S, s: &WasmText, budget: &mut Budget| {
         text_in(store, s, MAX_DIALOG_STRING, &too_long, budget)
     };
     Ok(match kind {
@@ -604,7 +693,7 @@ fn lift_options<S: AsContextMut>(
 pub fn lift_filters<S: AsContextMut>(
     store: &mut S,
     filters: &WasmList<RawFilter>,
-    suggested: &WasmStr,
+    suggested: &WasmText,
 ) -> Result<(Vec<FileFilter>, String), String> {
     let bad = || tr!("plugin-file-dialog-bad", max = MAX_FILE_FILTERS.to_string());
     if filters.len() > MAX_FILE_FILTERS {
@@ -700,8 +789,8 @@ pub fn lift_status<S: AsContextMut>(
 /// dem Schlüssel höchstens `max` Bytes (wie `i18n.text`) – gezählt vor dem Kopieren.
 pub fn lift_label<S: AsContextMut>(
     store: &mut S,
-    key: &WasmStr,
-    args: &WasmList<(WasmStr, WasmStr)>,
+    key: &WasmText,
+    args: &WasmList<(WasmText, WasmText)>,
     max: usize,
 ) -> Result<(String, Vec<(String, String)>), String> {
     let too_long = || {
@@ -857,7 +946,7 @@ fn profile_points<S: AsContextMut>(store: &mut S, p: &RawProfile) -> usize {
 /// Ein Text der Eigenschaften, höchstens `max_chars` × 4 Bytes.
 fn prop_text<S: AsContextMut>(
     store: &mut S,
-    s: &WasmStr,
+    s: &WasmText,
     max_chars: usize,
     what: &dyn Fn() -> String,
 ) -> Result<String, String> {
@@ -1011,7 +1100,7 @@ fn lift_segments<S: AsContextMut>(
 /// Roh lassen sich Ergebnisse nicht lesen: wasmtime 50 ruft `post-return` des Plug-ins schon in
 /// `TypedFunc::call` auf, direkt nach dem Heben (`TypedFunc::post_return` ist veraltet und tut
 /// nichts). wit-bindgen gibt dort die Listen und Texte des Ergebnisses frei; ein danach gelesener
-/// `WasmStr`/`WasmList` zeigte auf freigegebenen Speicher, den der Allokator des Plug-ins schon
+/// `WasmText`/`WasmList` zeigte auf freigegebenen Speicher, den der Allokator des Plug-ins schon
 /// überschrieben hat. Stattdessen begrenzt `Begrenzt` das gewöhnliche Heben: jedes Heben beginnt
 /// mit [`HOSTCALL_BYTES`] (`set_hostcall_fuel`), `Begrenzt` verbraucht davon vorab alles bis auf
 /// `B`. wasmtime zieht vor jeder Kopie ab (Text: Länge, Liste: Anzahl × Größe des Programmtyps);
@@ -1033,8 +1122,10 @@ impl std::fmt::Display for Zuviel {
 impl std::error::Error for Zuviel {}
 
 /// Macht aus dem erschöpften Brennstoff [`Zuviel`]; andere Fehler (ungültige Daten) bleiben.
-/// wasmtime gibt den Fehler nur als privaten Typ heraus, erkannt wird er an seinem Text (der Test
-/// `huge_tree_is_refused_before_copy` merkt, wenn er sich ändert).
+/// wasmtime 50 gibt den Fehler nur als privaten Typ (`HostcallFuelExhausted`) heraus, weder
+/// `Trap` noch ein öffentlicher Typ trägt ihn: erkannt wird er an seinem Text. Die Tests
+/// `fuel_exhaustion_is_detected` und `huge_tree_is_refused_before_copy` erzeugen genau diesen
+/// Fehler und merken, wenn sich der Text bei einem Aktualisieren von wasmtime ändert.
 fn zuviel<const B: usize>(e: wasmtime::Error) -> wasmtime::Error {
     if format!("{e:#}").contains("fuel allocated for hostcalls has been exhausted") {
         wasmtime::Error::new(Zuviel(B))
@@ -1117,5 +1208,159 @@ mod tests {
         assert!(c.len() <= 11, "{}", c.len());
         assert!(c.ends_with('\u{2026}'));
         assert_eq!(clip_to("kurz", 11), "kurz");
+    }
+
+    /// Eine Komponente mit einem Aufruf `h(s: string)` an den Host und dem Export `go(ptr, len)`,
+    /// der `h` mit genau diesem Zeigerpaar ruft; der Aufruf hebt Texte mit `kodierung`. Der
+    /// Speicher enthält ab 0 zwanzigmal die alleinstehende Ersatzhälfte 0xD800 (ungültiges
+    /// UTF-16), ab 64 „hello“ als UTF-16 und ab 128 „hällo“ als Latin-1.
+    fn komponente(kodierung: wasm_encoder::CanonicalOption) -> Vec<u8> {
+        use wasm_encoder::{
+            CodeSection, ComponentBuilder, ComponentExportKind, ComponentTypeRef, ComponentValType,
+            ConstExpr, DataSection, EntityType, ExportKind, ExportSection, Function,
+            FunctionSection, ImportSection, Instruction, MemorySection, MemoryType, Module,
+            ModuleArg, PrimitiveValType, TypeSection, ValType,
+        };
+        let mut daten = vec![];
+        for _ in 0..20 {
+            daten.extend_from_slice(&[0x00, 0xD8]);
+        }
+        daten.resize(64, 0);
+        for c in "hello".encode_utf16() {
+            daten.extend_from_slice(&c.to_le_bytes());
+        }
+        daten.resize(128, 0);
+        daten.extend_from_slice(b"h\xe4llo");
+
+        let mut libc = Module::new();
+        let mut speicher = MemorySection::new();
+        speicher.memory(MemoryType {
+            minimum: 1,
+            maximum: None,
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+        libc.section(&speicher);
+        let mut exporte = ExportSection::new();
+        exporte.export("mem", ExportKind::Memory, 0);
+        libc.section(&exporte);
+        let mut segment = DataSection::new();
+        segment.active(0, &ConstExpr::i32_const(0), daten);
+        libc.section(&segment);
+
+        let mut haupt = Module::new();
+        let mut typen = TypeSection::new();
+        typen.ty().function([ValType::I32, ValType::I32], []);
+        haupt.section(&typen);
+        let mut importe = ImportSection::new();
+        importe.import("env", "h", EntityType::Function(0));
+        haupt.section(&importe);
+        let mut funktionen = FunctionSection::new();
+        funktionen.function(0);
+        haupt.section(&funktionen);
+        let mut exporte = ExportSection::new();
+        exporte.export("go", ExportKind::Func, 1);
+        haupt.section(&exporte);
+        let mut code = CodeSection::new();
+        let mut go = Function::new([]);
+        go.instruction(&Instruction::LocalGet(0));
+        go.instruction(&Instruction::LocalGet(1));
+        go.instruction(&Instruction::Call(0));
+        go.instruction(&Instruction::End);
+        code.function(&go);
+        haupt.section(&code);
+
+        let mut b = ComponentBuilder::default();
+        let libc = b.core_module(None, &libc);
+        let haupt = b.core_module(None, &haupt);
+        let libc_inst = b.core_instantiate(None, libc, []);
+        let mem = b.core_alias_export(None, libc_inst, "mem", ExportKind::Memory);
+        let (typ_h, mut enc) = b.type_function(None);
+        enc.params([("s", ComponentValType::Primitive(PrimitiveValType::String))])
+            .result(None);
+        let h = b.import("h", ComponentTypeRef::Func(typ_h));
+        let unten = b.lower_func(
+            None,
+            h,
+            [kodierung, wasm_encoder::CanonicalOption::Memory(mem)],
+        );
+        let env = b.core_instantiate_exports(None, [("h", ExportKind::Func, unten)]);
+        let inst = b.core_instantiate(None, haupt, [("env", ModuleArg::Instance(env))]);
+        let go = b.core_alias_export(None, inst, "go", ExportKind::Func);
+        let (typ_go, mut enc) = b.type_function(None);
+        enc.params([
+            ("ptr", ComponentValType::Primitive(PrimitiveValType::U32)),
+            ("len", ComponentValType::Primitive(PrimitiveValType::U32)),
+        ])
+        .result(None);
+        let lifted = b.lift_func(None, go, typ_go, []);
+        b.export("go", ComponentExportKind::Func, lifted, None);
+        b.finish()
+    }
+
+    /// Ruft `go(ptr, len)` der Komponente und gibt zurück, was `text` (Grenze `max`) daraus macht;
+    /// `zu_lang` meldet der Test mit „ZULANG“.
+    fn gehoben(
+        kodierung: wasm_encoder::CanonicalOption,
+        ptr: u32,
+        len: u32,
+        max: usize,
+    ) -> Result<String, String> {
+        use wasmtime::component::{Component, Linker};
+        use wasmtime::{Engine, Store, StoreContextMut};
+        let engine = Engine::default();
+        let component = Component::new(&engine, komponente(kodierung)).expect("Komponente");
+        let mut linker = Linker::<Option<Result<String, String>>>::new(&engine);
+        linker
+            .root()
+            .func_wrap(
+                "h",
+                move |mut s: StoreContextMut<'_, Option<Result<String, String>>>,
+                      (t,): (WasmText,)| {
+                    let r = text(&mut s, &t, max, &|| "ZULANG".to_string());
+                    *s.data_mut() = Some(r);
+                    Ok(())
+                },
+            )
+            .expect("h");
+        let mut store = Store::new(&engine, None);
+        let inst = linker
+            .instantiate(&mut store, &component)
+            .expect("instantiate");
+        let go = inst
+            .get_typed_func::<(u32, u32), ()>(&mut store, "go")
+            .expect("go");
+        go.call(&mut store, (ptr, len)).expect("go ruft");
+        store.data_mut().take().expect("h wurde gerufen")
+    }
+
+    #[test]
+    fn utf16_length_checked_before_conversion() {
+        use wasm_encoder::CanonicalOption::{CompactUTF16, UTF8, UTF16};
+        // 20 Code-Einheiten UTF-16 mit ungültigem Inhalt: Über der Grenze von 8 Bytes ist es zu
+        // lang (die Länge zählt vor dem Umwandeln, sonst käme „ungültige Daten“) ...
+        assert_eq!(gehoben(UTF16, 0, 20, 8), Err("ZULANG".to_string()));
+        // ... in der Grenze wird umgewandelt, und der Inhalt ist ungültig.
+        assert_eq!(gehoben(UTF16, 0, 20, 64), Err(bad_data()));
+        // Ein gültiger Text in der Grenze kommt als UTF-8 an; knapp darüber ist er zu lang.
+        assert_eq!(gehoben(UTF16, 64, 5, 8), Ok("hello".to_string()));
+        assert_eq!(gehoben(UTF16, 64, 5, 4), Err("ZULANG".to_string()));
+        // `compact-utf16`: ohne Tag-Bit Latin-1 (Bytes), mit Tag-Bit UTF-16 (Code-Einheiten);
+        // das Tag-Bit zählt nicht zur Länge.
+        assert_eq!(gehoben(CompactUTF16, 128, 5, 8), Ok("hällo".to_string()));
+        assert_eq!(gehoben(CompactUTF16, 128, 5, 4), Err("ZULANG".to_string()));
+        assert_eq!(
+            gehoben(CompactUTF16, 64, 5 | (1 << 31), 8),
+            Ok("hello".to_string())
+        );
+        assert_eq!(
+            gehoben(CompactUTF16, 0, 20 | (1 << 31), 8),
+            Err("ZULANG".to_string())
+        );
+        // UTF-8 bleibt, wie es war: Länge in Bytes, ungültige Bytes sind ungültige Daten.
+        assert_eq!(gehoben(UTF8, 128, 1, 8), Ok("h".to_string()));
+        assert_eq!(gehoben(UTF8, 128, 2, 8), Err(bad_data()));
+        assert_eq!(gehoben(UTF8, 128, 5, 4), Err("ZULANG".to_string()));
     }
 }

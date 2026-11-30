@@ -4151,6 +4151,8 @@ plugin-data-usage = Daten: { $data } · Zwischenspeicher: { $cache }
 plugin-clear-cache = Zwischenspeicher leeren
 plugin-too-many-commands = Das Plug-in meldet zu viele Befehle an (höchstens { $max }).
 plugin-command-string-too-long = Ein Text eines Befehls ist zu lang (höchstens { $max } Bytes).
+plugin-workspace-string-too-long = Ein Text eines Arbeitsbereichs ist zu lang (höchstens { $max } Bytes).
+plugin-group-string-too-long = Ein Text einer Werkzeuggruppe ist zu lang (höchstens { $max } Bytes).
 plugin-too-many-places = Ein Befehl nennt zu viele Plätze oder einen zu langen Platz (höchstens { $max } Plätze).
 plugin-settings-invalid = Der Einstellungsdialog des Plug-ins ist ungültig: höchstens { $max } Felder, Kennungen höchstens { $len } Bytes, keine Vorschau und kein „Im Modell wählen“.
 plugin-settings-too-large = Die Einstellungen sind zu groß (höchstens { $count } Werte, je Wert { $value } Bytes, zusammen { $total } Bytes).
@@ -4188,7 +4190,10 @@ plugin-ticker-failed = Der Taktgeber ließ sich nicht starten: { $error }
 plugin-runtime-failed = Die Laufzeit ließ sich nicht einrichten: { $error }
 plugin-api-incompatible = Dieses Plug-in ist für die Schnittstelle { $api } gebaut; PlanoraCAD braucht { $needed }. Bitte eine neue Fassung des Plug-ins installieren.
 plugin-state-incompatible = nicht kompatibel (Schnittstelle { $api })
-plugin-api-mismatch = Das Plug-in „{ $plugin }“ braucht PlanoraCAD-Schnittstelle { $wanted }, dieses Programm lädt { $have }.
+plugin-api-mismatch = Das Plug-in „{ $plugin }“ braucht PlanoraCAD-Schnittstelle { $wanted }, dieses Programm lädt { $range ->
+    [one] { $to }
+   *[many] { $from } bis { $to }
+}.
 plugin-contract-newer = Das Plug-in „{ $plugin }“ ist gegen die Schnittstelle { $contract } gebaut, trägt aber api = „{ $api }“ ein. Bitte in der plugin.toml api = „{ $contract }“ setzen und neu bauen.
 plugin-load-failed = Das Plug-in „{ $plugin }“ ließ sich nicht laden: { $error }
 plugin-setup-failed = Das Plug-in „{ $plugin }“ ließ sich nicht einrichten: { $error }

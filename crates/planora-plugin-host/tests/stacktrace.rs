@@ -5,7 +5,9 @@
 
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
-use planora_plugin_host::runtime::{Level, TraceFrame, format_trace};
+use planora_plugin_host::runtime::{
+    Dialog, Engine, HostCalls, HostInfo, LengthUnit, Level, Right, Theme, TraceFrame, format_trace,
+};
 use planora_plugin_host::{EntryState, FailKind, HostEvent, MAX_TEXT, PluginHost};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -181,9 +183,24 @@ fn riesige_panik_wird_gekuerzt() {
         })
         .unwrap_or_else(|| panic!("keine Panik im Protokoll: {events:?}"));
     assert!(text.len() <= MAX_TEXT, "{} Bytes", text.len());
-    // Gültiges UTF-8 an der Schnittstelle (String) und nicht mitten im Zeichen gekappt.
-    assert!(text.is_char_boundary(text.len()));
-    assert!(std::str::from_utf8(text.as_bytes()).is_ok());
+    // Gekürzt, nicht vollständig: „panic: “, dann der Anfang der Meldung (100 KiB „ä“, weit über
+    // `MAX_TEXT`) und am Ende „…“ an einer Zeichengrenze (`clip_to`), bis zur Grenze gefüllt.
+    assert!(text.starts_with("panic: "), "{text}");
+    assert!(
+        text.ends_with('\u{2026}'),
+        "kein Auslassungszeichen am Ende"
+    );
+    assert!(
+        text.len() > MAX_TEXT - 4,
+        "bis zur Grenze gefüllt: {} Bytes",
+        text.len()
+    );
+    // Vor dem Auslassungszeichen steht nur Text der Meldung, kein Zeichen ist zerrissen.
+    let rumpf = text["panic: ".len()..].trim_end_matches('\u{2026}');
+    assert!(
+        !rumpf.is_empty() && rumpf.chars().all(|c| c == 'ä'),
+        "{rumpf:?}"
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -253,4 +270,75 @@ fn dev_absturz_in_init_hat_stacktrace() {
         .unwrap();
     kurz(reason);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// Ein Host, der nichts mitschreibt.
+struct Still;
+
+impl HostCalls for Still {
+    fn log(&mut self, _level: Level, _text: &str) {}
+    fn message(&mut self, _level: Level, _text: &str) {}
+    fn open_dialog(&mut self, _d: Dialog) -> Result<(), String> {
+        Ok(())
+    }
+    fn close_dialog(&mut self, _id: &str) {}
+    fn request_right(&mut self, _r: Right) -> u64 {
+        1
+    }
+    fn right_granted(&self, _r: Right) -> bool {
+        false
+    }
+    fn net_get(&mut self, _url: &str) -> Result<u64, String> {
+        Ok(1)
+    }
+}
+
+/// Der Stacktrace von `absturz-trap` auf der Laufzeit `engine`, mit eingeschaltetem Aufzeichnen
+/// (wie bei einem Entwicklungs-Plug-in).
+fn trace_auf(engine: &Engine) -> Vec<TraceFrame> {
+    let p = paket();
+    let mut inst = engine
+        .instantiate(&p.manifest, &p.wasm, &p.languages, Box::new(Still))
+        .expect("instantiate");
+    inst.init(HostInfo {
+        api_version: "1.0".into(),
+        program_version: "0.0.0".into(),
+        language: "de".into(),
+        theme: Theme::Light,
+        unit: LengthUnit::Mm,
+        decimal: ".".into(),
+        settings: vec![],
+    })
+    .expect("init");
+    inst.set_trace(true);
+    assert!(inst.run_command("absturz-trap").is_err());
+    inst.last_trace().to_vec()
+}
+
+/// Die normale Laufzeit baut keine Debug-Angaben in den Stacktrace (kein addr2line-Kontext bei
+/// jedem Trap, E7-019): es gibt Rahmen, aber ohne Datei und Zeile.
+#[test]
+fn release_engine_has_no_backtrace_details() {
+    let rahmen = trace_auf(&Engine::new().unwrap());
+    assert!(!rahmen.is_empty(), "keine Rahmen");
+    assert!(
+        rahmen.iter().all(|r| r.file.is_none() && r.line.is_none()),
+        "{rahmen:?}"
+    );
+}
+
+/// Die Laufzeit für Entwicklungs-Plug-ins liefert Namen, Datei und Zeile.
+#[test]
+fn dev_engine_has_backtrace_details() {
+    let rahmen = trace_auf(&Engine::new_dev().unwrap());
+    assert!(
+        rahmen.iter().any(|r| {
+            r.function
+                .as_deref()
+                .is_some_and(|f| f.contains("test_faelle"))
+                && r.file.as_deref().is_some_and(|f| f.ends_with(".rs"))
+                && r.line.is_some()
+        }),
+        "{rahmen:?}"
+    );
 }

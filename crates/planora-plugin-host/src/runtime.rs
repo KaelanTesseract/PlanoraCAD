@@ -27,7 +27,7 @@ use crate::canvas::{CanvasCall, MAX_LAYERS};
 use crate::manifest::Manifest;
 use crate::raw::{
     self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawBodyProps, RawBodyRecipe, RawDialog, RawFilter,
-    RawLayer, RawSection,
+    RawLayer, RawSection, WasmText,
 };
 use crate::rights::MAX_URL_LEN;
 use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
@@ -52,7 +52,7 @@ use tokio::io::AsyncWrite;
 /// Eine übersetzte Plug-in-Komponente (aus `places::load_component`).
 pub use wasmtime::component::Component;
 use wasmtime::component::Resource;
-use wasmtime::component::{HasSelf, Linker, ResourceTable, WasmList, WasmStr};
+use wasmtime::component::{HasSelf, Linker, ResourceTable, WasmList};
 use wasmtime::{
     AsContext, ResourceLimiter, Store, StoreContextMut, Trap, UpdateDeadline, format_err,
 };
@@ -376,6 +376,13 @@ pub trait HostCalls: Send {
     fn data_usage(&mut self) -> u64 {
         0
     }
+    /// Die harte Frist des laufenden Aufrufs, vor jedem Dienst gemeldet (`until` ist Beginn des
+    /// Aufrufs plus [`CallKind::max_wall`]: 2 s für die Oberfläche, 30 s für Befehle). Ein Dienst,
+    /// der in einer Schleife arbeitet (Abfragen über viele Elemente des Modells), prüft sie selbst
+    /// und bricht ab, sobald sie erreicht ist: während eines Dienstes kann die Epochen-Frist das
+    /// Plug-in nicht unterbrechen, sie greift erst danach. Eine einzelne, unteilbare Rechnung
+    /// bleibt unteilbar.
+    fn service_until(&mut self, _until: std::time::Instant) {}
     /// `model.sketches`.
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
         Err(unavailable())
@@ -878,6 +885,63 @@ fn clock_with_deadline(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     Ok(())
 }
 
+/// So viele Bytes kopiert der Host höchstens aus einem Schreibaufruf (`output-stream.write`) des
+/// Plug-ins; der Rest wird gekürzt (wie [`Ausgabe`] selbst nur [`OUTPUT_CAP`] Bytes aufhebt).
+const WRITE_COPY: usize = OUTPUT_CAP;
+/// Mehr als 4096 Bytes nimmt `blocking-write-and-flush` nicht an (Vorgabe von WASI, ein Fehler
+/// des Plug-ins); gelesen werden dafür ein Byte mehr, damit wasmtime-wasi den Fehler selbst meldet.
+const BLOCKING_COPY: usize = 4096 + 1;
+
+/// Die Bytes eines Schreibaufrufs, höchstens `grenze` davon. Die Liste wird roh gehoben: ohne
+/// Kopie, nur ihre Länge zählt zum Brennstoff (128 MiB). Die Kopie ist so höchstens `grenze`
+/// Bytes groß statt bis zu 128 MiB (wie bei der Standard-Bindung von wasmtime-wasi).
+fn schreibbytes(s: &StoreContextMut<'_, State>, bytes: &WasmList<u8>, grenze: usize) -> Vec<u8> {
+    let alle = bytes.as_le_slice(s);
+    alle[..alle.len().min(grenze)].to_vec()
+}
+
+/// Ersetzt die Schreibaufrufe der Ausgabeströme (`wasi:io/streams`) durch Fassungen, die die Liste
+/// vor dem Kopieren auf [`WRITE_COPY`] bzw. [`BLOCKING_COPY`] Bytes kürzen (sonst hebt wasmtime-wasi
+/// sie ganz in einen `Vec`, bis zur äußersten Schranke [`raw::HOSTCALL_BYTES`] von 128 MiB je
+/// Aufruf). Die anderen Aufrufe von WASI nehmen keine Listen oder Texte aus dem Plug-in an
+/// (Dateien, Sockets und Umgebung sind leer oder verweigert).
+fn streams_with_cap(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    use wasmtime_wasi::p2::bindings::sync::io::streams::{
+        Host, HostOutputStream, OutputStream as Ziel, StreamError as WasiFehler,
+    };
+    type Antwort = wasmtime::Result<(Result<(), WasiFehler>,)>;
+    fn umsetzen(table: &mut ResourceTable, r: Result<(), StreamError>) -> Antwort {
+        match r {
+            Ok(()) => Ok((Ok(()),)),
+            Err(e) => Ok((Err(Host::convert_stream_error(table, e)?),)),
+        }
+    }
+    let mut inst = linker.instance("wasi:io/streams@0.2.12")?;
+    inst.func_wrap(
+        "[method]output-stream.write",
+        |mut c: StoreContextMut<'_, State>,
+         (stream, bytes): (Resource<Ziel>, WasmList<u8>)|
+         -> Antwort {
+            let kopie = schreibbytes(&c, &bytes, WRITE_COPY);
+            let table = &mut c.data_mut().table;
+            let r = HostOutputStream::write(table, stream, kopie);
+            umsetzen(table, r)
+        },
+    )?;
+    inst.func_wrap(
+        "[method]output-stream.blocking-write-and-flush",
+        |mut c: StoreContextMut<'_, State>,
+         (stream, bytes): (Resource<Ziel>, WasmList<u8>)|
+         -> Antwort {
+            let kopie = schreibbytes(&c, &bytes, BLOCKING_COPY);
+            let table = &mut c.data_mut().table;
+            let r = HostOutputStream::blocking_write_and_flush(table, stream, kopie);
+            umsetzen(table, r)
+        },
+    )?;
+    Ok(())
+}
+
 /// Rückruf, wenn die Epochen-Frist abläuft: Steht die Frist (`State::deadline`, um die Zeit in
 /// Programmdiensten verlängert) noch aus, läuft das Plug-in um die restlichen Takte weiter, sonst
 /// bricht der Aufruf mit `Trap::Interrupt` ab.
@@ -953,6 +1017,7 @@ impl State {
     /// Die Gutschrift endet an `hard_deadline`: wer teure Dienste in einer Schleife ruft, wird
     /// dort unterbrochen (eine Zeitüberschreitung).
     fn dienst<T>(&mut self, f: impl FnOnce(&mut dyn HostCalls) -> T) -> T {
+        self.host.service_until(self.hard_deadline);
         let t = std::time::Instant::now();
         let r = f(&mut *self.host);
         let dauer = t.elapsed();
@@ -1520,6 +1585,19 @@ impl Drop for Ticker {
     }
 }
 
+/// Die Meldung „Schnittstelle passt nicht“: `von` bis `bis` ist, was das Programm lädt (ein
+/// einzelner Wert, wenn beide gleich sind).
+fn api_mismatch_text(plugin: &str, wanted: &str, von: &str, bis: &str) -> String {
+    tr!(
+        "plugin-api-mismatch",
+        plugin = plugin,
+        wanted = wanted,
+        from = von,
+        to = bis,
+        range = if von == bis { "one" } else { "many" }
+    )
+}
+
 /// Die Laufzeit: übersetzt Plug-ins und startet Instanzen. Der Taktgeber läuft, solange die Engine oder
 /// eine ihrer Instanzen lebt.
 pub struct Engine {
@@ -1528,16 +1606,33 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Richtet die Laufzeit ein (Cranelift, Komponentenmodell, Epochen-Unterbrechung).
+    /// Richtet die Laufzeit ein (Cranelift, Komponentenmodell, Epochen-Unterbrechung). Ohne
+    /// Debug-Angaben im Stacktrace: ein Absturz eines installierten Plug-ins baut keinen
+    /// addr2line-Kontext aus den DWARF-Angaben (siehe [`Engine::new_dev`]).
     pub fn new() -> Result<Engine, PluginError> {
+        Self::mit_namen_im_stacktrace(false)
+    }
+
+    /// Die Laufzeit für Entwicklungs-Plug-ins: wie [`Engine::new`], aber ein Absturz trägt
+    /// Funktionsnamen, Datei und Zeile im Stacktrace (siehe [`backtrace_of`]); das kostet bei
+    /// jedem Trap einen addr2line-Kontext. Komponenten sind an ihre Engine gebunden: ein
+    /// Entwicklungs-Plug-in wird mit dieser Laufzeit übersetzt und gestartet, ohne Zwischenspeicher.
+    pub fn new_dev() -> Result<Engine, PluginError> {
+        Self::mit_namen_im_stacktrace(true)
+    }
+
+    fn mit_namen_im_stacktrace(namen: bool) -> Result<Engine, PluginError> {
         let mut config = wasmtime::Config::new();
         config.wasm_component_model(true);
         config.epoch_interruption(true);
-        // Funktionsnamen, Datei und Zeile im Stacktrace eines Absturzes (nur für Entwicklungs-
-        // Plug-ins gezeigt, siehe [`backtrace_of`]). Achtung: Diese Einstellung gehört zum
-        // Engine-Hash des Zwischenspeichers der übersetzten Plug-ins; beim ersten Start mit
-        // dieser Fassung werden die zwischengespeicherten Module deshalb einmal neu übersetzt.
-        config.wasm_backtrace_details(wasmtime::WasmBacktraceDetails::Enable);
+        // Achtung: Diese Einstellung gehört zum Engine-Hash des Zwischenspeichers der übersetzten
+        // Plug-ins; beim ersten Start mit dieser Fassung werden die zwischengespeicherten Module
+        // deshalb einmal neu übersetzt.
+        config.wasm_backtrace_details(if namen {
+            wasmtime::WasmBacktraceDetails::Enable
+        } else {
+            wasmtime::WasmBacktraceDetails::Disable
+        });
         let inner = wasmtime::Engine::new(&config)
             .map_err(|e| PluginError::Load(tr!("plugin-runtime-failed", error = e.to_string())))?;
         let ticker = Arc::new(Ticker::start(inner.clone())?);
@@ -1555,11 +1650,14 @@ impl Engine {
         if planora_plugin_package::api_supported(&manifest.api) {
             return Ok(());
         }
-        Err(PluginError::Load(tr!(
-            "plugin-api-mismatch",
-            plugin = &manifest.name,
-            wanted = &manifest.api,
-            have = planora_plugin_api::API_VERSION
+        // Geladen wird jede Fassung desselben Majors bis zum Minor des Programms: `<Major>.0` bis
+        // [`planora_plugin_api::API_VERSION`] (heute genau „1.0“, ab 1.1 ein Bereich).
+        let von = format!("{}.0", planora_plugin_package::API_MAJOR);
+        Err(PluginError::Load(api_mismatch_text(
+            &manifest.name,
+            &manifest.api,
+            &von,
+            planora_plugin_api::API_VERSION,
         )))
     }
 
@@ -1628,6 +1726,7 @@ impl Engine {
         linker.allow_shadowing(true);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
         clock_with_deadline(&mut linker)?;
+        streams_with_cap(&mut linker)?;
         linker.allow_shadowing(false);
         v1::Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
         roh_binden(&mut linker)?;
@@ -1763,15 +1862,22 @@ fn zu_gross(was: Ergebnis) -> impl FnOnce(wasmtime::Error) -> wasmtime::Error {
         let Some(raw::Zuviel(bytes)) = e.downcast_ref::<raw::Zuviel>() else {
             return e;
         };
-        let max = (bytes >> 20).max(1).to_string();
-        let text = match was {
-            Ergebnis::Baum => tr!("plugin-tree-too-large-bytes", max = max),
-            Ergebnis::Fehlertext => tr!("plugin-error-text-too-large", max = max),
-            Ergebnis::Anmeldung | Ergebnis::Abschnitt | Ergebnis::Menue => {
-                tr!("plugin-result-too-large", max = max)
-            }
-        };
-        format_err!("{text}")
+        format_err!("{}", zu_gross_text(was, *bytes))
+    }
+}
+
+/// Der Grund zu einem Ergebnis über seiner Grenze. `bytes` ist die Grenze des Hebens (mit
+/// [`REST`]); ein Abschnitt (`section-upgrade`, `run-job`) nennt dagegen die Grenze des Vertrags
+/// ([`MAX_BYTES`], 64 MiB), nicht die 65 MiB, bis zu denen er noch gehoben wird.
+fn zu_gross_text(was: Ergebnis, bytes: usize) -> String {
+    let mib = |b: usize| (b >> 20).max(1).to_string();
+    match was {
+        Ergebnis::Baum => tr!("plugin-tree-too-large-bytes", max = mib(bytes)),
+        Ergebnis::Fehlertext => tr!("plugin-error-text-too-large", max = mib(bytes)),
+        Ergebnis::Abschnitt => tr!("plugin-result-too-large", max = mib(MAX_BYTES)),
+        Ergebnis::Anmeldung | Ergebnis::Menue => {
+            tr!("plugin-result-too-large", max = mib(bytes))
+        }
     }
 }
 
@@ -1782,7 +1888,7 @@ fn fehler(text: String) -> PluginError {
 
 /// Ein Pfad im freigegebenen Ordner, höchstens [`MAX_PATH`] Bytes; ein längerer ergibt den Fehler
 /// von `check_rel_path` (mit gekürztem Pfad), ohne kopiert zu werden.
-fn pfad(s: &mut StoreContextMut<'_, State>, rel: &WasmStr) -> Result<String, String> {
+fn pfad(s: &mut StoreContextMut<'_, State>, rel: &WasmText) -> Result<String, String> {
     // Leer heißt hier: zu lang (ungültige Daten melden sich mit eigenem Text).
     raw::text(s, rel, MAX_PATH, &String::new).map_err(|e| {
         if e.is_empty() {
@@ -1810,7 +1916,7 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         let mut i = linker.instance(&name("log"))?;
         i.func_wrap(
             "write",
-            |mut s: StoreContextMut<'_, State>, (level, text): (Level, WasmStr)| {
+            |mut s: StoreContextMut<'_, State>, (level, text): (Level, WasmText)| {
                 let text = raw::text_clipped(&mut s, &text, MAX_TEXT);
                 log::Host::write(s.data_mut(), level, text);
                 Ok(())
@@ -1831,7 +1937,7 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         let mut i = linker.instance(&name("ui"))?;
         i.func_wrap(
             "message",
-            |mut s: StoreContextMut<'_, State>, (level, text): (Level, WasmStr)| {
+            |mut s: StoreContextMut<'_, State>, (level, text): (Level, WasmText)| {
                 let text = raw::text_clipped(&mut s, &text, MAX_TEXT);
                 ui::Host::message(s.data_mut(), level, text);
                 Ok(())
@@ -1848,7 +1954,7 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         )?;
         i.func_wrap(
             "close-dialog",
-            |mut s: StoreContextMut<'_, State>, (id,): (WasmStr,)| {
+            |mut s: StoreContextMut<'_, State>, (id,): (WasmText,)| {
                 // Eine längere Kennung hat kein Dialog (`check_dialog`): nichts zu schließen.
                 if let Ok(id) = raw::text(&mut s, &id, MAX_DIALOG_STRING, &String::new) {
                     ui::Host::close_dialog(s.data_mut(), id);
@@ -1859,7 +1965,7 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         i.func_wrap(
             "choose-file",
             |mut s: StoreContextMut<'_, State>,
-             (mode, filters, suggested): (FileMode, WasmList<RawFilter>, WasmStr)| {
+             (mode, filters, suggested): (FileMode, WasmList<RawFilter>, WasmText)| {
                 let request = match raw::lift_filters(&mut s, &filters, &suggested) {
                     Ok((filters, suggested)) => {
                         ui::Host::choose_file(s.data_mut(), mode, filters, suggested)
@@ -1876,7 +1982,7 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         i.func_wrap(
             "begin",
             |mut s: StoreContextMut<'_, State>,
-             (label_key, args): (WasmStr, WasmList<(WasmStr, WasmStr)>)| {
+             (label_key, args): (WasmText, WasmList<(WasmText, WasmText)>)| {
                 let r = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)
                     .and_then(|(k, a)| document::Host::begin(s.data_mut(), k, a));
                 Ok((r,))
@@ -1885,7 +1991,7 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         i.func_wrap(
             "begin-long",
             |mut s: StoreContextMut<'_, State>,
-             (label_key, args): (WasmStr, WasmList<(WasmStr, WasmStr)>)| {
+             (label_key, args): (WasmText, WasmList<(WasmText, WasmText)>)| {
                 let r = raw::lift_label(&mut s, &label_key, &args, I18N_BYTES)
                     .and_then(|(k, a)| document::Host::begin_long(s.data_mut(), k, a));
                 Ok((r,))
@@ -1924,21 +2030,21 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         let mut i = linker.instance(&name("folder"))?;
         i.func_wrap(
             "list",
-            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmText,)| {
                 let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::list(s.data_mut(), rel));
                 Ok((r,))
             },
         )?;
         i.func_wrap(
             "read",
-            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmText,)| {
                 let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::read(s.data_mut(), rel));
                 Ok((r,))
             },
         )?;
         i.func_wrap(
             "write",
-            |mut s: StoreContextMut<'_, State>, (rel, bytes): (WasmStr, WasmList<u8>)| {
+            |mut s: StoreContextMut<'_, State>, (rel, bytes): (WasmText, WasmList<u8>)| {
                 let r = pfad(&mut s, &rel).and_then(|rel| {
                     let bytes = raw::bytes(&mut s, &bytes, MAX_BYTES)?;
                     folder::Host::write(s.data_mut(), rel, bytes)
@@ -1950,14 +2056,14 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         // beides vor dem Kopieren geprüft.
         i.func_wrap(
             "size",
-            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmText,)| {
                 let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::size(s.data_mut(), rel));
                 Ok((r,))
             },
         )?;
         i.func_wrap(
             "read-at",
-            |mut s: StoreContextMut<'_, State>, (rel, offset, len): (WasmStr, u64, u32)| {
+            |mut s: StoreContextMut<'_, State>, (rel, offset, len): (WasmText, u64, u32)| {
                 let r = pfad(&mut s, &rel)
                     .and_then(|rel| folder::Host::read_at(s.data_mut(), rel, offset, len));
                 Ok((r,))
@@ -1965,7 +2071,7 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         )?;
         i.func_wrap(
             "append",
-            |mut s: StoreContextMut<'_, State>, (rel, bytes): (WasmStr, WasmList<u8>)| {
+            |mut s: StoreContextMut<'_, State>, (rel, bytes): (WasmText, WasmList<u8>)| {
                 let r = pfad(&mut s, &rel).and_then(|rel| {
                     let bytes = raw::bytes(&mut s, &bytes, MAX_BYTES)?;
                     folder::Host::append(s.data_mut(), rel, bytes)
@@ -1975,14 +2081,14 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         )?;
         i.func_wrap(
             "finish",
-            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmText,)| {
                 let r = pfad(&mut s, &rel).and_then(|rel| folder::Host::finish(s.data_mut(), rel));
                 Ok((r,))
             },
         )?;
         i.func_wrap(
             "abort",
-            |mut s: StoreContextMut<'_, State>, (rel,): (WasmStr,)| {
+            |mut s: StoreContextMut<'_, State>, (rel,): (WasmText,)| {
                 // Ein zu langer Pfad gehört zu keinem Anhang: nichts zu verwerfen.
                 if let Ok(rel) = pfad(&mut s, &rel) {
                     folder::Host::abort(s.data_mut(), rel);
@@ -1995,7 +2101,7 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         let mut i = linker.instance(&name("net"))?;
         i.func_wrap(
             "get",
-            |mut s: StoreContextMut<'_, State>, (url,): (WasmStr,)| {
+            |mut s: StoreContextMut<'_, State>, (url,): (WasmText,)| {
                 let too_long = || tr!("plugin-url-too-long", max = MAX_URL_LEN.to_string());
                 let r = raw::text(&mut s, &url, MAX_URL_LEN, &too_long)
                     .and_then(|url| net::Host::get(s.data_mut(), url));
@@ -2011,10 +2117,10 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             "start",
             |mut s: StoreContextMut<'_, State>,
              (kind, input, label_key, args, watch): (
-                WasmStr,
+                WasmText,
                 WasmList<u8>,
-                WasmStr,
-                WasmList<(WasmStr, WasmStr)>,
+                WasmText,
+                WasmList<(WasmText, WasmText)>,
                 Watch,
             )| {
                 let too_long = || {
@@ -2104,7 +2210,7 @@ fn roh_binden_ui(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     i.func_wrap(
         "progress",
         |mut s: StoreContextMut<'_, State>,
-         (key, label_key, fraction): (WasmStr, WasmStr, Option<f32>)| {
+         (key, label_key, fraction): (WasmText, WasmText, Option<f32>)| {
             let r = raw::text(&mut s, &key, MAX_COMMAND_STRING, &zu_lang).and_then(|key| {
                 raw::text(&mut s, &label_key, MAX_COMMAND_STRING, &zu_lang).map(|l| (key, l))
             });
@@ -2117,7 +2223,7 @@ fn roh_binden_ui(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     )?;
     i.func_wrap(
         "progress-done",
-        |mut s: StoreContextMut<'_, State>, (key,): (WasmStr,)| {
+        |mut s: StoreContextMut<'_, State>, (key,): (WasmText,)| {
             // Ein längerer Schlüssel gehört zu keinem Balken: nichts zu entfernen.
             if let Ok(key) = raw::text(&mut s, &key, MAX_COMMAND_STRING, &String::new) {
                 ui::Host::progress_done(s.data_mut(), key);
@@ -2128,7 +2234,7 @@ fn roh_binden_ui(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     let mut i = linker.instance(&name("settings"))?;
     i.func_wrap(
         "get",
-        |mut s: StoreContextMut<'_, State>, (key,): (WasmStr,)| {
+        |mut s: StoreContextMut<'_, State>, (key,): (WasmText,)| {
             // Schlüssel sind höchstens so lang (`settings::check_settings`).
             let value = raw::text(&mut s, &key, MAX_COMMAND_STRING, &String::new)
                 .ok()
@@ -2139,7 +2245,7 @@ fn roh_binden_ui(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     let mut i = linker.instance(&name("clipboard"))?;
     i.func_wrap(
         "write-text",
-        |mut s: StoreContextMut<'_, State>, (text,): (WasmStr,)| {
+        |mut s: StoreContextMut<'_, State>, (text,): (WasmText,)| {
             // Zu langer Text: abgewiesen, ohne kopiert zu werden.
             let r = match raw::text(&mut s, &text, MAX_CLIPBOARD, &String::new) {
                 Ok(text) => clipboard::Host::write_text(s.data_mut(), text),
@@ -2155,7 +2261,7 @@ fn roh_binden_ui(linker: &mut Linker<State>) -> wasmtime::Result<()> {
 
 /// Ein Arbeitsbereich eines Canvas-Aufrufs, höchstens [`MAX_COMMAND_STRING`] Bytes (so lang ist
 /// höchstens ein angemeldeter); ein längerer ist unbekannt, ohne kopiert zu werden.
-fn bereich(s: &mut StoreContextMut<'_, State>, w: &WasmStr) -> Result<String, String> {
+fn bereich(s: &mut StoreContextMut<'_, State>, w: &WasmText) -> Result<String, String> {
     // Leer heißt hier: zu lang (ungültige Daten melden sich mit eigenem Text).
     raw::text(s, w, MAX_COMMAND_STRING, &String::new).map_err(|e| {
         if e.is_empty() {
@@ -2170,7 +2276,7 @@ fn bereich(s: &mut StoreContextMut<'_, State>, w: &WasmStr) -> Result<String, St
 }
 
 /// Eine Ebene oder ein Textschlüssel eines Canvas-Aufrufs, höchstens [`MAX_COMMAND_STRING`] Bytes.
-fn kennung(s: &mut StoreContextMut<'_, State>, t: &WasmStr) -> Result<String, String> {
+fn kennung(s: &mut StoreContextMut<'_, State>, t: &WasmText) -> Result<String, String> {
     raw::text(s, t, MAX_COMMAND_STRING, &zu_lang)
 }
 
@@ -2193,7 +2299,7 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     let mut i = linker.instance(&format!("planora:plugin/canvas@{VERTRAG}"))?;
     i.func_wrap(
         "upsert",
-        |mut s: S<'_>, (w, l, bytes): (WasmStr, WasmStr, WasmList<u8>)| {
+        |mut s: S<'_>, (w, l, bytes): (WasmText, WasmText, WasmList<u8>)| {
             let mut r = || {
                 let workspace = bereich(&mut s, &w)?;
                 let layer = kennung(&mut s, &l)?;
@@ -2209,7 +2315,7 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     )?;
     i.func_wrap(
         "remove",
-        |mut s: S<'_>, (w, l, bytes): (WasmStr, WasmStr, WasmList<u8>)| {
+        |mut s: S<'_>, (w, l, bytes): (WasmText, WasmText, WasmList<u8>)| {
             let mut r = || {
                 let workspace = bereich(&mut s, &w)?;
                 let layer = kennung(&mut s, &l)?;
@@ -2223,18 +2329,21 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             Ok((r(),))
         },
     )?;
-    i.func_wrap("clear-layer", |mut s: S<'_>, (w, l): (WasmStr, WasmStr)| {
-        let mut r = || {
-            let workspace = bereich(&mut s, &w)?;
-            let layer = kennung(&mut s, &l)?;
-            s.data_mut()
-                .canvas(CanvasCall::ClearLayer { workspace, layer })
-        };
-        Ok((r(),))
-    })?;
+    i.func_wrap(
+        "clear-layer",
+        |mut s: S<'_>, (w, l): (WasmText, WasmText)| {
+            let mut r = || {
+                let workspace = bereich(&mut s, &w)?;
+                let layer = kennung(&mut s, &l)?;
+                s.data_mut()
+                    .canvas(CanvasCall::ClearLayer { workspace, layer })
+            };
+            Ok((r(),))
+        },
+    )?;
     i.func_wrap(
         "set-layers",
-        |mut s: S<'_>, (w, layers): (WasmStr, WasmList<RawLayer>)| {
+        |mut s: S<'_>, (w, layers): (WasmText, WasmList<RawLayer>)| {
             let mut r = || {
                 let workspace = bereich(&mut s, &w)?;
                 let layers = raw::lift_layers(&mut s, &layers)?;
@@ -2246,7 +2355,7 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     )?;
     i.func_wrap(
         "set-snap-points",
-        |mut s: S<'_>, (w, l, bytes): (WasmStr, WasmStr, WasmList<u8>)| {
+        |mut s: S<'_>, (w, l, bytes): (WasmText, WasmText, WasmList<u8>)| {
             let mut r = || {
                 let workspace = bereich(&mut s, &w)?;
                 let layer = kennung(&mut s, &l)?;
@@ -2262,7 +2371,7 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     )?;
     i.func_wrap(
         "set-drag-layer",
-        |mut s: S<'_>, (w, bytes): (WasmStr, WasmList<u8>)| {
+        |mut s: S<'_>, (w, bytes): (WasmText, WasmList<u8>)| {
             let mut r = || {
                 let workspace = bereich(&mut s, &w)?;
                 let ids = roh_zeichen(&s, &bytes, draw::read_ids)?;
@@ -2274,7 +2383,7 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     )?;
     i.func_wrap(
         "set-selection",
-        |mut s: S<'_>, (w, bytes): (WasmStr, WasmList<u8>)| {
+        |mut s: S<'_>, (w, bytes): (WasmText, WasmList<u8>)| {
             let mut r = || {
                 let workspace = bereich(&mut s, &w)?;
                 let ids = roh_zeichen(&s, &bytes, draw::read_ids)?;
@@ -2284,20 +2393,20 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             Ok((r(),))
         },
     )?;
-    i.func_wrap("set-cursor-hint", |mut s: S<'_>, (key,): (WasmStr,)| {
+    i.func_wrap("set-cursor-hint", |mut s: S<'_>, (key,): (WasmText,)| {
         // Ein längerer Schlüssel hat keine Übersetzung: ohne Wirkung.
         if let Ok(key) = kennung(&mut s, &key) {
             s.data_mut().cursor_hint(&key);
         }
         Ok(())
     })?;
-    i.func_wrap("fit-view", |mut s: S<'_>, (w,): (WasmStr,)| {
+    i.func_wrap("fit-view", |mut s: S<'_>, (w,): (WasmText,)| {
         if let Ok(workspace) = bereich(&mut s, &w) {
             let _ = s.data_mut().canvas(CanvasCall::FitView { workspace });
         }
         Ok(())
     })?;
-    i.func_wrap("set-grid", |mut s: S<'_>, (w, spacing): (WasmStr, f64)| {
+    i.func_wrap("set-grid", |mut s: S<'_>, (w, spacing): (WasmText, f64)| {
         let mut r = || {
             let workspace = bereich(&mut s, &w)?;
             let spacing = rasterweite(spacing)?;
@@ -2306,18 +2415,18 @@ fn roh_binden_canvas(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         };
         Ok((r(),))
     })?;
-    i.func_wrap("want-hover", |mut s: S<'_>, (w, on): (WasmStr, bool)| {
+    i.func_wrap("want-hover", |mut s: S<'_>, (w, on): (WasmText, bool)| {
         if let Ok(workspace) = bereich(&mut s, &w) {
             let _ = s.data_mut().canvas(CanvasCall::WantHover { workspace, on });
         }
         Ok(())
     })?;
-    i.func_wrap("begin-tool", |mut s: S<'_>, (w,): (WasmStr,)| {
+    i.func_wrap("begin-tool", |mut s: S<'_>, (w,): (WasmText,)| {
         let r = bereich(&mut s, &w)
             .and_then(|workspace| s.data_mut().canvas(CanvasCall::BeginTool { workspace }));
         Ok((r,))
     })?;
-    i.func_wrap("end-tool", |mut s: S<'_>, (w,): (WasmStr,)| {
+    i.func_wrap("end-tool", |mut s: S<'_>, (w,): (WasmText,)| {
         if let Ok(workspace) = bereich(&mut s, &w) {
             let _ = s.data_mut().canvas(CanvasCall::EndTool { workspace });
         }
@@ -2430,10 +2539,9 @@ pub struct Instance {
     dead: bool,
     /// Der Stacktrace des letzten Absturzes (leer ohne Trap oder ohne Debug-Angaben).
     last_trace: Vec<TraceFrame>,
-    /// Ob `last_trace` gefüllt wird (nur Entwicklungs-Plug-ins). Die teure
-    /// Symbolisierung (addr2line-Kontext aus den DWARF-Angaben) macht wasmtime aber bei jedem Trap
-    /// eines Plug-ins mit Debug-Angaben, auch eines installierten: `wasm_backtrace_details` gilt für
-    /// die ganze Engine. Hier wird nur das Auswerten und Aufbewahren gespart.
+    /// Ob `last_trace` gefüllt wird (nur Entwicklungs-Plug-ins). Die teure Symbolisierung
+    /// (addr2line-Kontext aus den DWARF-Angaben) macht wasmtime nur auf der Engine
+    /// [`Engine::new_dev`]; auf der normalen Engine fehlen Namen, Datei und Zeile.
     trace_dev: bool,
     stdout: Ausgabe,
     stderr: Ausgabe,
@@ -3224,5 +3332,43 @@ mod tests {
             );
             assert_eq!(paket.is_ok(), *erwartet, "{name}: {paket:?}");
         }
+    }
+
+    #[test]
+    fn section_upgrade_message_names_64_mib() {
+        // Gehoben wird bis `UPGRADE_BYTES` (64 MiB + 1 MiB Rest), genannt wird die Grenze des
+        // Vertrags: 64 MiB (nicht 65).
+        assert_eq!(UPGRADE_BYTES >> 20, 65);
+        let erwartet = tr!("plugin-result-too-large", max = "64");
+        assert_eq!(zu_gross_text(Ergebnis::Abschnitt, UPGRADE_BYTES), erwartet);
+        assert_eq!(zu_gross_text(Ergebnis::Abschnitt, JOB_BYTES), erwartet);
+        assert!(erwartet.contains("64 MiB"), "{erwartet}");
+        // Die anderen Ergebnisse nennen weiter die Grenze, bis zu der gehoben wird.
+        assert_eq!(
+            zu_gross_text(Ergebnis::Baum, MAX_TREE_BYTES),
+            tr!("plugin-tree-too-large-bytes", max = "16")
+        );
+    }
+
+    #[test]
+    fn api_mismatch_names_the_range() {
+        // Ein einzelner Wert, solange der Minor 0 ist ...
+        let eins = api_mismatch_text("p", "0.6", "1.0", "1.0");
+        assert!(eins.contains("lädt 1.0."), "{eins}");
+        assert!(!eins.contains(" bis "), "{eins}");
+        // ... und ein Bereich ab 1.1: aus den beiden Grenzen, nicht aus einer festen Zahl.
+        let bereich = api_mismatch_text("p", "2.0", "1.0", "1.3");
+        assert!(bereich.contains("lädt 1.0 bis 1.3."), "{bereich}");
+        // Die Grenzen im Betrieb sind die der Konstanten.
+        let von = format!("{}.0", planora_plugin_package::API_MAJOR);
+        let heute = api_mismatch_text("p", "0.6", &von, planora_plugin_api::API_VERSION);
+        let bis = planora_plugin_api::API_VERSION;
+        if von == bis {
+            assert!(heute.contains(&format!("lädt {bis}.")), "{heute}");
+        } else {
+            assert!(heute.contains(&format!("lädt {von} bis {bis}.")), "{heute}");
+        }
+        assert!(planora_plugin_package::api_supported(&von));
+        assert!(planora_plugin_package::api_supported(bis));
     }
 }
