@@ -94,6 +94,11 @@ pub struct VersionFile {
     /// Felder werden ignoriert.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub materialien: Option<MaterialienDto>,
+    /// Erscheinungsbilder (ab Format 27, Erscheinungsbild §9): Kopien, eigene Farben, Körper-
+    /// und Flächen-Überschreibungen. Fehlt im Grundzustand, damit alte Dateien Byte für Byte
+    /// bleiben; Listen schon beim Lesen begrenzt, unbekannte Felder werden ignoriert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erscheinungsbilder: Option<ErscheinungsbilderDto>,
     /// Bilder der Leinwände (ab Format 19, Skizzen 9): Kennung, Format und Base64 der Datei-Bytes,
     /// in jeder Version erneut (wie `netze`). Leer heißt: fehlt, damit alte Dateien Byte für Byte
     /// bleiben. Steht hinten, weil die Daten lang sind.
@@ -225,6 +230,98 @@ pub struct MaterialDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub dichte: f64,
+    /// Farbe `#rrggbb` (ab Format 27); steht nur, wenn Farbe oder Glanz vom Bibliothekswert
+    /// (eigene Materialien: Grau, Seidig) abweichen. Fehlt sie, gilt der Bibliothekswert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farbe: Option<String>,
+    /// Glanzstufe (`matt`, `seidig`, `glaenzend` wie `Gloss::id`, ab Format 27); wie `farbe`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glanz: Option<String>,
+}
+
+/// Höchstzahl der Erscheinungsbilder im Entwurf, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_APPEARANCES: usize = planora_feature::MAX_DESIGN_APPEARANCES;
+/// Höchstzahl der Körper-Überschreibungen, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_APPEARANCE_BODIES: usize = planora_feature::MAX_ASSIGNED;
+/// Höchstzahl der Flächen-Überschreibungen, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_APPEARANCE_FACES: usize = planora_feature::MAX_FACE_APPEARANCES;
+
+fn de_appearances<'de, D>(d: D) -> Result<Vec<ErscheinungsbildDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_APPEARANCES, || tr!("proj-l-appearances"))
+}
+
+fn de_appearance_bodies<'de, D>(d: D) -> Result<Vec<ErscheinungsbildKoerperDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_APPEARANCE_BODIES, || {
+        tr!("proj-l-appearance-bodies")
+    })
+}
+
+fn de_appearance_faces<'de, D>(d: D) -> Result<Vec<ErscheinungsbildFlaecheDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_APPEARANCE_FACES, || {
+        tr!("proj-l-appearance-faces")
+    })
+}
+
+/// Erscheinungsbilder (ab Format 27). Jede Liste steht nur, wenn sie nicht leer ist.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct ErscheinungsbilderDto {
+    /// „In diesem Entwurf“: Kopien der benutzten Bibliotheks-Erscheinungsbilder und eigene
+    /// Farben (nie Material-Einträge `mat:`).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_appearances"
+    )]
+    pub entwurf: Vec<ErscheinungsbildDto>,
+    /// Überschreibung je Körper, aufsteigend nach Körper.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_appearance_bodies"
+    )]
+    pub koerper: Vec<ErscheinungsbildKoerperDto>,
+    /// Überschreibungen je Fläche in der Reihenfolge des Zuweisens.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_appearance_faces"
+    )]
+    pub flaechen: Vec<ErscheinungsbildFlaecheDto>,
+}
+
+/// Kopie eines Erscheinungsbilds: Kennung, Farbe `#rrggbb`, Glanzstufe und bei eigenen der
+/// Name (Bibliotheks-Erscheinungsbilder ohne Namen, er kommt aus der Sprache).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ErscheinungsbildDto {
+    pub kennung: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub farbe: String,
+    pub glanz: String,
+}
+
+/// Erscheinungsbild eines Körpers: Körper `[Feature, Index]` und Kennung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ErscheinungsbildKoerperDto {
+    pub koerper: [u64; 2],
+    pub erscheinungsbild: String,
+}
+
+/// Erscheinungsbild einer Fläche: Körper, stabile Flächenmarke und Kennung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ErscheinungsbildFlaecheDto {
+    pub koerper: [u64; 2],
+    pub flaeche: FaceRefDto,
+    pub erscheinungsbild: String,
 }
 
 /// Material eines Körpers: Körper `[Feature, Index]` und Materialkennung.

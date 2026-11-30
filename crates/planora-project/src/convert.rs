@@ -26,14 +26,14 @@ use planora_exchange::{
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
 use planora_feature::{
     BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CenterOfMassAnalysis, CopySource,
-    CopyTarget, CurveSource, DocMaterials, EdgeCopy, EdgeRef, FaceRef, FaceTarget, FeatureId,
-    FeatureKind, FieldKey, Formulas, ImageId, IncludeRef, IntersectTarget, IntersectionSpec,
-    MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS,
-    MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS,
-    MAX_TOL_MM, MAX_VIEWS, MeshId, ParamId, ParamUnit, Parameter, PlaneId, ProfileSel, ProjectType,
-    SketchFeature, SketchFormulas, SketchPlane, Snapshot, SnapshotFeature, StandardPlane,
-    StepShape, StepShapeId, SurfaceProjection, VertexRef, Visibility, field_keys, image_hash,
-    step_text_megabytes, step_text_sum_limit, validate_drawing,
+    CopyTarget, CurveSource, DocAppearances, DocMaterials, EdgeCopy, EdgeRef, FaceAppearance,
+    FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId, IncludeRef,
+    IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS,
+    MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS,
+    MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS, MAX_TOL_MM, MAX_VIEWS, MeshId, ParamId, ParamUnit,
+    Parameter, PlaneId, ProfileSel, ProjectType, SketchFeature, SketchFormulas, SketchPlane,
+    Snapshot, SnapshotFeature, StandardPlane, StepShape, StepShapeId, SurfaceProjection, VertexRef,
+    Visibility, field_keys, image_hash, step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
@@ -42,7 +42,10 @@ use planora_feature::{
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
-use planora_material::{Material, MaterialGroup, builtin};
+use planora_material::{
+    Appearance, AppearanceGroup, Gloss, Material, MaterialGroup, builtin, builtin_appearance,
+    format_color, parse_color,
+};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DQuat, DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::comb::CombSettings;
@@ -58,7 +61,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 26;
+pub const FORMAT_VERSION: u32 = 27;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -69,7 +72,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 26
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 27
+/// mit Erscheinungsbild-Daten oder einer Material-Kopie, deren Farbe oder Glanz vom
+/// Bibliothekswert abweicht ([`needs_appearances`], Erscheinungsbild §9), 26
 /// mit einem Plug-in-Körper (auch unterdrückt: seine Anleitung muss in der Datei stehen;
 /// [`needs_format_26`], Plug-ins Etappe 6), 25
 /// mit Material- oder Analysedaten (Zuweisung, Standardmaterial außer Stahl, anderes Material als
@@ -111,7 +116,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    if s.features.iter().any(|x| needs_format_26(&x.kind)) {
+    if needs_appearances(s) {
+        27
+    } else if s.features.iter().any(|x| needs_format_26(&x.kind)) {
         26
     } else if needs_materials(&s.materials) {
         25
@@ -3216,10 +3223,16 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
         entwurf: m
             .in_design
             .iter()
-            .map(|x| MaterialDto {
-                kennung: x.id.clone(),
-                name: (!x.name.is_empty()).then(|| x.name.clone()),
-                dichte: x.density,
+            .map(|x| {
+                // Farbe und Glanz nur, wenn sie vom Bibliothekswert abweichen (Format 27).
+                let own = material_look_differs(x);
+                MaterialDto {
+                    kennung: x.id.clone(),
+                    name: (!x.name.is_empty()).then(|| x.name.clone()),
+                    dichte: x.density,
+                    farbe: own.then(|| format_color(x.color)),
+                    glanz: own.then(|| x.gloss.id().to_string()),
+                }
             })
             .collect(),
         zuweisungen: m
@@ -3273,9 +3286,17 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             group: lib.map_or(MaterialGroup::Custom, |l| l.group),
             density: m.dichte,
             source: lib.and_then(|l| l.source.clone()),
-            // Ruling R1: Farbe und Glanz stehen (bis Format 26) nicht in der Datei.
-            color: lib.map_or(planora_material::DEFAULT_COLOR, |l| l.color),
-            gloss: lib.map_or(planora_material::DEFAULT_GLOSS, |l| l.gloss),
+            // Ruling R1: ohne Angabe (bis Format 26 immer) gilt der Bibliothekswert, bei
+            // eigenen Materialien Grau/Seidig; ab Format 27 steht eine Abweichung in der Datei.
+            // In älteren Dateien sind die Felder unbekannt und werden überhört.
+            color: match m.farbe.as_ref().filter(|_| file.format >= 27) {
+                Some(c) => color_from(origin, c)?,
+                None => reference_look(&m.kennung).0,
+            },
+            gloss: match m.glanz.as_ref().filter(|_| file.format >= 27) {
+                Some(g) => gloss_from(origin, g)?,
+                None => reference_look(&m.kennung).1,
+            },
         });
     }
     let mut assigned = BTreeMap::new();
@@ -3318,6 +3339,136 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         assigned,
         analyses,
         next_analysis,
+    })
+}
+
+/// Farbe und Glanz, die eine Material-Kopie ohne Angabe in der Datei hat: die des
+/// Bibliotheksmaterials gleicher Kennung, sonst Grau/Seidig (Ruling R1).
+fn reference_look(id: &str) -> ([u8; 3], Gloss) {
+    builtin(id).map_or(
+        (
+            planora_material::DEFAULT_COLOR,
+            planora_material::DEFAULT_GLOSS,
+        ),
+        |l| (l.color, l.gloss),
+    )
+}
+
+/// Ob Farbe oder Glanz der Material-Kopie `m` vom Bibliothekswert abweichen (dann Format 27).
+fn material_look_differs(m: &Material) -> bool {
+    (m.color, m.gloss) != reference_look(&m.id)
+}
+
+/// Ob der Stand Format 27 braucht (Erscheinungsbild §9): Überschreibungen, Kopien oder eigene
+/// Farben, oder eine Material-Kopie mit abweichender Farbe/Glanz. Reine Material-Zuweisungen
+/// bleiben Format 25.
+fn needs_appearances(s: &Snapshot) -> bool {
+    !s.appearances.is_default() || s.materials.in_design.iter().any(material_look_differs)
+}
+
+fn color_from(origin: &str, text: &str) -> Result<[u8; 3]> {
+    parse_color(text).ok_or_else(|| {
+        ProjectError::corrupt(
+            origin,
+            tr!("proj-appearance-bad-color", value = quoted(text)),
+        )
+    })
+}
+
+fn gloss_from(origin: &str, text: &str) -> Result<Gloss> {
+    Gloss::from_id(text).ok_or_else(|| {
+        ProjectError::corrupt(
+            origin,
+            tr!("proj-appearance-bad-gloss", value = quoted(text)),
+        )
+    })
+}
+
+/// Erscheinungsbilder für die Datei; `None` im Grundzustand (das Feld fehlt dann, alte Dateien
+/// bleiben Byte für Byte).
+fn appearances_to(a: &DocAppearances) -> Option<ErscheinungsbilderDto> {
+    if a.is_default() {
+        return None;
+    }
+    let key = |k: &BodyKey| [k.feature, u64::from(k.index)];
+    Some(ErscheinungsbilderDto {
+        entwurf: a
+            .in_design
+            .iter()
+            .map(|x| ErscheinungsbildDto {
+                kennung: x.id.clone(),
+                name: (!x.name.is_empty()).then(|| x.name.clone()),
+                farbe: format_color(x.color),
+                glanz: x.gloss.id().to_string(),
+            })
+            .collect(),
+        koerper: a
+            .bodies
+            .iter()
+            .map(|(k, id)| ErscheinungsbildKoerperDto {
+                koerper: key(k),
+                erscheinungsbild: id.clone(),
+            })
+            .collect(),
+        flaechen: a
+            .faces
+            .iter()
+            .map(|f| ErscheinungsbildFlaecheDto {
+                koerper: key(&f.body),
+                flaeche: face_to(&f.face),
+                erscheinungsbild: f.appearance.clone(),
+            })
+            .collect(),
+    })
+}
+
+/// Liest die Erscheinungsbilder (ab Format 27). Nachsichtig: unbekannte Felder werden
+/// überhört; eine Bibliotheks-Kopie übernimmt die Gruppe der Bibliothek, eine andere ohne Namen
+/// zeigt ihre Kennung. Ungültige Farben, Glanzstufen und Körper sind ein Formfehler; ob jede
+/// Kennung auflösbar ist, prüft das Dokument beim Bauen.
+fn appearances_from(origin: &str, file: &VersionFile) -> Result<DocAppearances> {
+    let bad = |m: String| ProjectError::corrupt(origin, m);
+    let Some(d) = &file.erscheinungsbilder else {
+        return Ok(DocAppearances::default());
+    };
+    let body = |k: [u64; 2]| body_key_from(k).ok_or_else(|| bad(tr!("proj-appearance-bad-body")));
+    let mut in_design = Vec::with_capacity(d.entwurf.len());
+    for e in &d.entwurf {
+        let lib = builtin_appearance(&e.kennung);
+        in_design.push(Appearance {
+            id: e.kennung.clone(),
+            name: match (lib, &e.name) {
+                (Some(_), _) => String::new(),
+                (None, Some(n)) if !n.trim().is_empty() => n.clone(),
+                (None, _) => e.kennung.clone(),
+            },
+            group: lib.map_or(AppearanceGroup::Custom, |l| l.group),
+            color: color_from(origin, &e.farbe)?,
+            gloss: gloss_from(origin, &e.glanz)?,
+        });
+    }
+    let mut bodies = BTreeMap::new();
+    for k in &d.koerper {
+        if bodies
+            .insert(body(k.koerper)?, k.erscheinungsbild.clone())
+            .is_some()
+        {
+            return Err(bad(tr!("proj-appearance-body-twice")));
+        }
+    }
+    let mut faces = Vec::with_capacity(d.flaechen.len());
+    let what = tr!("proj-l-appearance-faces");
+    for f in &d.flaechen {
+        faces.push(FaceAppearance {
+            body: body(f.koerper)?,
+            face: face_from(origin, &what, &f.flaeche)?,
+            appearance: f.erscheinungsbild.clone(),
+        });
+    }
+    Ok(DocAppearances {
+        in_design,
+        bodies,
+        faces,
     })
 }
 
@@ -4641,6 +4792,7 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
         skizzenanzeige: sketch_display_to(&s.sketch_display),
         plugin_abschnitte: plugin_sections_to(s),
         materialien: materials_to(&s.materials),
+        erscheinungsbilder: appearances_to(&s.appearances),
         stueckliste: overrides_to(&s.parts_overrides),
         parameter: s.parameters.iter().map(parameter_to).collect(),
         // Der Zähler steht nur mit Parametern in der Datei (ohne fehlt er, alte Dateien bleiben
@@ -5054,7 +5206,18 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    if file.format < 27 && file.erscheinungsbilder.is_some() {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-appearances"),
+                format = "27"
+            ),
+        ));
+    }
     let materials = materials_from(origin, &file)?;
+    let appearances = appearances_from(origin, &file)?;
     let plugin_sections = plugin_sections_from(origin, &file)?;
     let visibility = visibility_from(file.sichtbarkeit.as_ref());
     let sketch_display = sketch_display_from(origin, &file)?;
@@ -5152,6 +5315,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         project_info,
         parts_overrides,
         materials,
+        appearances,
         visibility,
         sketch_display,
         parameters,

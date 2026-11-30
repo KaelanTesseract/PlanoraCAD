@@ -107,6 +107,6 @@ fn a_centerline_without_construction_in_the_file_is_rejected() {
 #[test]
 fn format_27_is_too_new() {
     let text = encode_version(&document(2, false).snapshot()).unwrap();
-    let e = load(&text.replacen("\"format\": 14", "\"format\": 27", 1)).unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 27, .. }), "{e:?}");
+    let e = load(&text.replacen("\"format\": 14", "\"format\": 28", 1)).unwrap_err();
+    assert!(matches!(e, ProjectError::TooNew { found: 28, .. }), "{e:?}");
 }

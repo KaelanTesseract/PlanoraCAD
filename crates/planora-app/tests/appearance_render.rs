@@ -216,3 +216,128 @@ fn sketch_mode_dims_material_colors() {
         "Materialfarbe und Glanz im Skizzen-Modus gedämpft"
     );
 }
+
+/// Die Ecken der Fläche `face` des Körpers `i` (Indizes ins Netz des Körpers).
+fn face_corners(
+    a: &App,
+    i: usize,
+    face: planora_kernel::Id<planora_kernel::Face>,
+) -> Vec<FaceVertex> {
+    let all = a.corners(i);
+    let mesh = &a.st().bodies[i].mesh;
+    let r = mesh.face_ranges.iter().find(|r| r.face == face).unwrap();
+    let (first, n) = (r.first_index as usize, r.index_count as usize);
+    mesh.indices[first..first + n]
+        .iter()
+        .map(|&k| all[k as usize])
+        .collect()
+}
+
+fn look(id: &str) -> planora_material::Appearance {
+    planora_material::builtin_appearance(id).unwrap().clone()
+}
+
+/// Task 4 (R2, R5): Flächen-Überschreibung vor Körper-Überschreibung vor Material.
+#[test]
+fn body_and_face_overrides_show_in_scene() {
+    let mut a = App::new("appearance-overrides");
+    let key = a.key(0);
+    let m = steel();
+    a.state().document.assign_material(&[key], &m);
+    let red = look("paint-red");
+    a.state().document.assign_appearance(&[key], &red);
+    let (face, r) = {
+        let b = &a.st().bodies[0];
+        let face = b.mesh.face_ranges[0].face;
+        let r = planora_feature::FaceRef::from_face(&b.solid, face, &Default::default()).unwrap();
+        (face, r)
+    };
+    let blue = look("plastic-blue");
+    a.state()
+        .document
+        .assign_face_appearance(&[(key, r)], &blue);
+    a.settle(1);
+    let blue_v = (color_rgba(blue.color), gloss_value(blue.gloss));
+    let red_v = (color_rgba(red.color), gloss_value(red.gloss));
+    assert!(
+        face_corners(&a, 0, face)
+            .iter()
+            .all(|v| (v.color, v.gloss) == blue_v),
+        "Fläche in ihrer Überschreibung"
+    );
+    let other = a.st().bodies[0].mesh.face_ranges[1].face;
+    assert!(
+        face_corners(&a, 0, other)
+            .iter()
+            .all(|v| (v.color, v.gloss) == red_v),
+        "übrige Flächen in der Körper-Überschreibung, nicht im Material"
+    );
+    // Körper-Überschreibung entfernen: Material wieder sichtbar, Flächen-Überschreibung weg.
+    a.state().document.remove_appearance(&[key]);
+    a.settle(1);
+    let steel_v = (color_rgba(m.color), gloss_value(m.gloss));
+    assert!(a.corners(0).iter().all(|v| (v.color, v.gloss) == steel_v));
+    // Der andere Körper blieb die ganze Zeit graublau.
+    let base = a.st().palette().face_base;
+    assert!(
+        a.corners(1)
+            .iter()
+            .all(|v| v.color == base && v.gloss == 0.0)
+    );
+}
+
+/// Rückgängig stellt das vorige Aussehen wieder her (Material bzw. graublau).
+#[test]
+fn undo_restores_previous_look() {
+    let mut a = App::new("appearance-undo");
+    let (k0, k1) = (a.key(0), a.key(1));
+    let m = steel();
+    a.state().document.assign_material(&[k0], &m);
+    a.app.ws_mut().active_tab_mut().observe_history(false);
+    a.settle(1);
+    let red = look("paint-red");
+    a.state().document.assign_appearance(&[k0, k1], &red);
+    a.app.ws_mut().active_tab_mut().observe_history(false);
+    a.settle(1);
+    let red_v = color_rgba(red.color);
+    for i in 0..2 {
+        assert!(a.corners(i).iter().all(|v| v.color == red_v));
+    }
+    assert_eq!(
+        a.app.ws_mut().active_tab_mut().undo_label().as_deref(),
+        Some("Erscheinungsbild zuweisen")
+    );
+    a.app.ws_mut().active_tab_mut().undo().unwrap();
+    a.settle(1);
+    assert!(
+        a.st().document.appearances().is_default() || a.st().document.body_appearance(k0).is_none()
+    );
+    let steel_v = color_rgba(m.color);
+    assert!(
+        a.corners(0).iter().all(|v| v.color == steel_v),
+        "wieder Stahl"
+    );
+    let base = a.st().palette().face_base;
+    assert!(
+        a.corners(1).iter().all(|v| v.color == base),
+        "wieder graublau"
+    );
+}
+
+/// Eine Änderung, die das Aussehen nicht betrifft (Schwerpunkt-Analyse), baut die Szene nicht neu.
+#[test]
+fn analysis_change_keeps_scene() {
+    let mut a = App::new("appearance-analysis");
+    let key = a.key(0);
+    a.settle(1);
+    let before = a.st().scene_version;
+    assert!(a.state().document.add_center_of_mass(vec![key]) != 0);
+    a.settle(2);
+    assert_eq!(a.st().scene_version, before, "kein Neubau für Analysen");
+    // Eine Zuweisung dagegen schon.
+    a.state()
+        .document
+        .assign_appearance(&[key], &look("paint-red"));
+    a.settle(1);
+    assert_ne!(a.st().scene_version, before);
+}

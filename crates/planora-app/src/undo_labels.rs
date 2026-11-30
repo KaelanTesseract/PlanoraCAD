@@ -26,12 +26,84 @@ pub fn describe_change(before: &Snapshot, after: &Snapshot) -> String {
         .or_else(|| {
             (before.parts_overrides != after.parts_overrides).then_some(tr!("undo-parts-text"))
         })
+        .or_else(|| appearances(before, after))
         .or_else(|| materials(before, after))
         .or_else(|| (before.visibility != after.visibility).then_some(tr!("undo-visibility")))
         .or_else(|| {
             (before.sketch_display != after.sketch_display).then_some(tr!("undo-sketch-display"))
         })
         .unwrap_or_else(fallback)
+}
+
+/// Erscheinungsbild (Spec §9): nur weggenommene Körper- oder Flächen-Überschreibungen
+/// „Erscheinungsbild entfernen“, neue oder geänderte Flächen-Überschreibung „Erscheinungsbild
+/// der Fläche zuweisen“, andere Körper-Überschreibung „Erscheinungsbild zuweisen“, eine Kopie
+/// (oder Material-Kopie) mit anderer Farbe oder anderem Glanz bei gleichem Namen
+/// „Erscheinungsbild ersetzen“, eine neue eigene Farbe „Eigene Farbe anlegen“, eine mit anderem
+/// Namen „Eigene Farbe bearbeiten“, eine fehlende Kopie „Erscheinungsbild aus dem Entwurf entfernen“.
+fn appearances(before: &Snapshot, after: &Snapshot) -> Option<String> {
+    let (b, a) = (&before.appearances, &after.appearances);
+    if b.bodies != a.bodies || b.faces != a.faces {
+        let bodies_removed_only = a.bodies.len() <= b.bodies.len()
+            && a.bodies.iter().all(|(k, id)| b.bodies.get(k) == Some(id));
+        let faces_removed_only =
+            a.faces.len() <= b.faces.len() && a.faces.iter().all(|f| b.faces.contains(f));
+        if bodies_removed_only && faces_removed_only {
+            return Some(tr!("undo-appearance-remove"));
+        }
+        if b.faces != a.faces && !faces_removed_only {
+            return Some(tr!("undo-appearance-face"));
+        }
+        return Some(tr!("undo-appearance-assign"));
+    }
+    // Ersetzen an einem Material-Eintrag: nur Farbe/Glanz einer Material-Kopie anders.
+    let look_only = |x: &planora_material::Material, y: &planora_material::Material| {
+        x.id == y.id
+            && x.name == y.name
+            && x.density == y.density
+            && (x.color, x.gloss) != (y.color, y.gloss)
+    };
+    let (bm, am) = (&before.materials, &after.materials);
+    if bm.in_design.len() == am.in_design.len()
+        && bm.default == am.default
+        && bm.assigned == am.assigned
+        && bm
+            .in_design
+            .iter()
+            .zip(&am.in_design)
+            .any(|(x, y)| look_only(x, y))
+    {
+        return Some(tr!("undo-appearance-replace"));
+    }
+    if b.in_design == a.in_design {
+        return None;
+    }
+    let find =
+        |list: &[planora_material::Appearance], id: &str| list.iter().find(|x| x.id == id).cloned();
+    if b.in_design
+        .iter()
+        .any(|x| find(&a.in_design, &x.id).is_none())
+    {
+        return Some(tr!("undo-appearance-unused-remove"));
+    }
+    for x in &b.in_design {
+        let y = find(&a.in_design, &x.id)?;
+        if y != *x {
+            // Gleicher Name: Ersetzen (auch an einer eigenen Farbe); anderer: Bearbeiten.
+            return Some(if y.name != x.name {
+                tr!("undo-appearance-custom-edit")
+            } else {
+                tr!("undo-appearance-replace")
+            });
+        }
+    }
+    // Nur neue Einträge: eine eigene Farbe angelegt (sonst eine Kopie beim Zuweisen).
+    if a.in_design.iter().any(|x| {
+        planora_feature::is_custom_appearance(&x.id) && find(&b.in_design, &x.id).is_none()
+    }) {
+        return Some(tr!("undo-appearance-custom-add"));
+    }
+    Some(tr!("undo-appearance-assign"))
 }
 
 /// Material (Material 10b): anderes Standardmaterial „Standardmaterial ändern“, weggenommenes

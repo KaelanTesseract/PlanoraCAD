@@ -926,6 +926,9 @@ pub struct Document {
     /// Physikalisches Material (Zuweisung, Standard, Kopien, Analysen); zählt wie die
     /// Stücklistentexte zu [`Document::edit_count`], nicht zum Modell.
     pub(crate) materials: crate::materials::DocMaterials,
+    /// Erscheinungsbild-Überschreibungen je Körper und Fläche (Erscheinungsbild §9); zählt wie
+    /// das Material nicht zum Modell.
+    pub(crate) appearances: crate::appearances::DocAppearances,
     /// Was im Browser ausgeblendet ist (zählt nicht zum Modell).
     pub(crate) visibility: crate::visibility::Visibility,
     /// Anzeigeschalter je Skizze (Skizzen 12); nur Abweichungen von der Vorgabe.
@@ -995,6 +998,7 @@ impl Document {
             project_info: None,
             parts_overrides: BTreeMap::new(),
             materials: Default::default(),
+            appearances: Default::default(),
             visibility: crate::visibility::Visibility::default(),
             sketch_display: Default::default(),
             sketch_groups: crate::sketch_groups::SketchGroups::default(),

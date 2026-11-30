@@ -59,7 +59,7 @@ impl DocMaterials {
     }
 
     /// Das Material mit der Kennung `id`: erst die Kopie im Dokument, dann die Bibliothek.
-    fn find(&self, id: &str) -> Option<Material> {
+    pub(crate) fn find(&self, id: &str) -> Option<Material> {
         self.in_design
             .iter()
             .find(|m| m.id == id)
@@ -276,6 +276,37 @@ impl Document {
         if m.name != name || m.density != density {
             m.name = name;
             m.density = density;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Ändert Farbe und Glanz der Material-Kopie `id` in „In diesem Entwurf“ für alle Körper mit
+    /// diesem Material (Erscheinungsbild ersetzen, Spec §7); Dichte, Name und Bibliothek bleiben.
+    /// Steht das Material nur in der Bibliothek, kommt erst eine Kopie in den Entwurf. Eine
+    /// unbekannte Kennung oder eine volle Liste ändert nichts. Ein Rückgängig-Schritt.
+    pub fn set_design_material_look(
+        &mut self,
+        id: &str,
+        color: [u8; 3],
+        gloss: planora_material::Gloss,
+    ) {
+        if !self.materials.in_design.iter().any(|m| m.id == id) {
+            let Some(lib) = builtin(id) else {
+                return;
+            };
+            if lib.color == color && lib.gloss == gloss {
+                return;
+            }
+            if self.put_design_copy(lib).is_none() {
+                return;
+            }
+        }
+        let Some(m) = self.materials.in_design.iter_mut().find(|m| m.id == id) else {
+            return;
+        };
+        if m.color != color || m.gloss != gloss {
+            m.color = color;
+            m.gloss = gloss;
             self.drawing_edits += 1;
         }
     }

@@ -219,7 +219,7 @@ fn alte_dateien_bleiben_bytegleich() {
 
 #[test]
 fn format_26_nur_mit_plugin_koerper() {
-    assert_eq!(FORMAT_VERSION, 26);
+    assert_eq!(FORMAT_VERSION, 27);
     // Ohne Plug-in-Körper bleibt es bei dem, was die Inhalte verlangen (unter 26).
     let empty = Document::new().snapshot();
     assert_eq!(required_format(&empty), 1);

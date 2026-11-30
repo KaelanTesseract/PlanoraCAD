@@ -62,8 +62,8 @@ fn load_err(v: &serde_json::Value) -> ProjectError {
 }
 
 #[test]
-fn format_version_is_26() {
-    assert_eq!(FORMAT_VERSION, 26);
+fn format_version_is_27() {
+    assert_eq!(FORMAT_VERSION, 27);
 }
 
 /// Jede vorhandene Testdatei (Format <= 24) lädt ohne Material (kein Eintrag heißt kein

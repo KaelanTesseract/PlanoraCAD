@@ -144,6 +144,38 @@ fn next_scene_version() -> u64 {
     NEXT_SCENE_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Was das Aussehen der Szene bestimmt (ohne Analysen), mit dem Änderungszähler des
+/// Dokuments beim Vergleich (siehe [`AppState::sync_scene_styles`]).
+#[derive(Default)]
+struct SceneLook {
+    edits: u64,
+    materials: Vec<planora_material::Material>,
+    default: Option<String>,
+    assigned: std::collections::BTreeMap<planora_drawing::BodyKey, String>,
+    appearances: planora_feature::DocAppearances,
+}
+
+impl SceneLook {
+    fn of(doc: &Document) -> SceneLook {
+        let m = doc.materials();
+        SceneLook {
+            edits: doc.edit_count(),
+            materials: m.in_design.clone(),
+            default: m.default.clone(),
+            assigned: m.assigned.clone(),
+            appearances: doc.appearances().clone(),
+        }
+    }
+
+    fn matches(&self, doc: &Document) -> bool {
+        let m = doc.materials();
+        self.materials == m.in_design
+            && self.default == m.default
+            && self.assigned == m.assigned
+            && self.appearances == *doc.appearances()
+    }
+}
+
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
 pub struct Body {
     pub name: String,
@@ -215,9 +247,9 @@ pub struct AppState {
     pub camera: OrbitCamera,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
-    /// Stand der Material-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
-    /// Entfernen, Rückgängig), baut [`AppState::sync_scene_styles`] die Szene neu.
-    scene_materials: planora_feature::DocMaterials,
+    /// Stand der Aussehens-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
+    /// Entfernen, Ersetzen, Rückgängig), baut [`AppState::sync_scene_styles`] die Szene neu.
+    scene_look: SceneLook,
     pub dark: bool,
     pub kernel: AnalyticKernel,
     pub chord_tolerance: f64,
@@ -1012,7 +1044,7 @@ impl AppState {
             camera: OrbitCamera::default(),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
-            scene_materials: planora_feature::DocMaterials::default(),
+            scene_look: SceneLook::default(),
             dark: true,
             kernel: AnalyticKernel::default(),
             chord_tolerance,
@@ -2714,18 +2746,29 @@ impl AppState {
         out
     }
 
-    /// Das Aussehen je Körper für die Szene (Erscheinungsbild §8): die Farbe des Plug-ins, das
-    /// den Körper angelegt hat ([`planora_feature::PluginBody::color`], folgt Verschieben und
-    /// Verrechnen über [`Document::body_creator`], ohne Glanz wie bisher), sonst Farbe und Glanz
-    /// des Materials ([`Document::body_material`]), sonst die Vorgabe (`None`: graublau ohne
-    /// Glanz). Im Skizzen-Modus gedämpft wie die übrigen Flächenfarben. Körper- und Flächen-
-    /// Überschreibungen kommen mit Task 4 dazu ([`BodyStyle::layered`]).
+    /// Das Aussehen je Körper für die Szene (Erscheinungsbild §8, Ruling R5), im Vorrang:
+    /// Flächen-Überschreibung ([`Document::body_face_appearances`]), Körper-Überschreibung
+    /// ([`Document::body_appearance`]), die Farbe des Plug-ins, das den Körper angelegt hat
+    /// ([`planora_feature::PluginBody::color`], folgt Verschieben und Verrechnen über
+    /// [`Document::body_creator`], ohne Glanz wie bisher), Farbe und Glanz des Materials
+    /// ([`Document::body_material`]), sonst die Vorgabe (`None`: graublau ohne Glanz). Im
+    /// Skizzen-Modus gedämpft wie die übrigen Flächenfarben.
     fn body_styles(&self) -> Vec<BodyStyle> {
         let dim = self.sketch_session.is_some();
         let doc = &self.document;
+        let look = |a: &planora_material::Appearance| {
+            (
+                planora_material::color_rgba(a.color),
+                planora_render::gloss_value(a.gloss),
+            )
+        };
+        // Nur Körper mit Flächen-Überschreibungen lösen Flächenmarken auf.
+        let with_faces: std::collections::HashSet<planora_drawing::BodyKey> =
+            doc.appearances().faces.iter().map(|f| f.body).collect();
         self.bodies
             .iter()
             .map(|b| {
+                let key = doc.body_key(b.source);
                 let plugin = doc
                     .plugin_body(doc.body_creator(b.source))
                     .and_then(|p| p.color)
@@ -2736,24 +2779,44 @@ impl AppState {
                         (rgba, 0.0)
                     });
                 let material = plugin.or_else(|| {
-                    doc.body_material(doc.body_key(b.source)).map(|m| {
+                    doc.body_material(key).map(|m| {
                         (
                             planora_material::color_rgba(m.color),
                             planora_render::gloss_value(m.gloss),
                         )
                     })
                 });
-                let style = BodyStyle::layered(material, None, Vec::new());
+                let body = doc.body_appearance(key).map(|a| look(&a));
+                let faces = if with_faces.contains(&key) {
+                    doc.body_face_appearances(key, &b.solid)
+                        .into_iter()
+                        .map(|(f, a)| {
+                            let (c, g) = look(&a);
+                            (f, c, g)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let style = BodyStyle::layered(material, body, faces);
                 if dim { style.dimmed() } else { style }
             })
             .collect()
     }
 
-    /// Baut die Szene neu, wenn sich die Material-Daten des Dokuments seit dem letzten Bau
-    /// geändert haben (je Bild vom Viewport aufgerufen; Zuweisen und Entfernen bauen die Szene
-    /// nicht selbst).
+    /// Baut die Szene neu, wenn sich die Aussehens-Daten des Dokuments (Material-Kopien,
+    /// Standard, Zuweisungen, Erscheinungsbilder) seit dem letzten Bau geändert haben (je Bild
+    /// vom Viewport aufgerufen; Zuweisen und Entfernen bauen die Szene nicht selbst). Günstig:
+    /// verglichen wird nur nach einer Änderung am Dokument ([`Document::edit_count`]), und dann
+    /// nur, was das Aussehen bestimmt; Analysen etwa bauen nichts neu.
     pub fn sync_scene_styles(&mut self) {
-        if *self.document.materials() != self.scene_materials {
+        let edits = self.document.edit_count();
+        if edits == self.scene_look.edits {
+            return;
+        }
+        if self.scene_look.matches(&self.document) {
+            self.scene_look.edits = edits;
+        } else {
             self.rebuild_scene();
         }
     }
@@ -2787,7 +2850,7 @@ impl AppState {
         }));
         marked.extend(self.plugin_marks());
         let styles = self.body_styles();
-        self.scene_materials = self.document.materials().clone();
+        self.scene_look = SceneLook::of(&self.document);
         self.scene = Arc::new(build_scene_styled(
             &meshes,
             &highlight,
