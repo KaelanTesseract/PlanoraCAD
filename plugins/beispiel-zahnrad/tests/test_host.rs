@@ -178,7 +178,7 @@ fn baumknoten_mit_tooltip() {
 }
 
 #[test]
-fn baum_ueberlebt_rueckgaengig_und_loeschen() {
+fn baum_folgt_rueckgaengig_und_bearbeiten() {
     let (_wache, mut host) = gestartet();
     let id = zahnrad(&mut host, 24.0);
     host.run_command("gegenrad", mit_ziel(id)).unwrap();
@@ -187,6 +187,80 @@ fn baum_ueberlebt_rueckgaengig_und_loeschen() {
     assert!(host.undo());
     assert_eq!(host.tree().len(), 1);
     assert_eq!(host.bodies().len(), 1);
+    // Bearbeiten (Doppelklick) ersetzt den Körper: gleiche Kennung, neue Werte im Baum und im
+    // nächsten Gegenrad (Abstand und Zähne folgen den neuen Werten).
+    host.edit_body(id).unwrap();
+    host.set_field("zahnrad", "zaehne", zahl(30.0)).unwrap();
+    host.press_ok("zahnrad").unwrap();
+    let baum = host.tree();
+    assert_eq!(baum.len(), 1);
+    assert_eq!(baum[0].id, id.to_string());
+    assert_eq!(baum[0].tooltip.as_deref(), Some("Module 2 mm, 30 teeth"));
+    host.run_command("gegenrad", mit_ziel(id)).unwrap();
+    let koerper = host.bodies();
+    assert!((mitte(&koerper[1]).0 - mitte(&koerper[0]).0 - 2.0 * (30.0 + 24.0) / 2.0).abs() < 1e-9);
+    // Rückgängig nimmt erst das Gegenrad, dann die Bearbeitung zurück: Der Baum zeigt wieder 24.
+    assert!(host.undo());
+    assert!(host.undo());
+    assert_eq!(host.bodies().len(), 1);
+    let baum = host.tree();
+    assert_eq!(baum.len(), 1);
+    assert_eq!(baum[0].tooltip.as_deref(), Some("Module 2 mm, 24 teeth"));
+}
+
+/// Kommentarzeilen, die zusammen genau `n` Bytes lang sind (`n` ist 0 oder mindestens 2), und ihre
+/// Zahl.
+fn fuellen(n: usize) -> (String, usize) {
+    let (mut s, mut zeilen, mut rest) = (String::new(), 0, n);
+    while rest > 0 {
+        let l = match rest {
+            r if r > 4001 => 4000,
+            r if r > 4000 => 3999, // kein Rest von 1
+            r => r,
+        };
+        s.push('#');
+        s.push_str(&"x".repeat(l - 2));
+        s.push('\n');
+        rest -= l;
+        zeilen += 1;
+    }
+    (s, zeilen)
+}
+
+#[test]
+fn zu_lange_zeile_an_jeder_stelle() {
+    let (_wache, mut host) = gestartet();
+    let stueck = 64 * 1024;
+    // Die lange Zeile (5000 Zeichen, Kommentar) liegt am Anfang, mitten im Stück, über der
+    // Stückgrenze, genau davor und genau dahinter.
+    for n in [
+        0,
+        1000,
+        stueck - 2500,
+        stueck - 5002,
+        stueck - 1,
+        stueck,
+        stueck + 7,
+    ] {
+        for ende in ["\n2;20;10;0;0\n", ""] {
+            let (vorn, zeilen) = fuellen(n);
+            let text = format!("{vorn}#{}{ende}", "y".repeat(5000));
+            let e = csv::parse(&text).unwrap_err();
+            assert_eq!(
+                (e.zeile, e.art),
+                (zeilen + 1, Art::ZuLang),
+                "parse, n = {n}"
+            );
+            // Der Job in Stücken urteilt gleich.
+            satz_waehlen(&mut host, &text);
+            assert!(host.bodies().is_empty());
+            let fehler = &host.status().unwrap().args[0].1;
+            assert!(
+                fehler.starts_with(&format!("Line {}:", zeilen + 1)),
+                "Job, n = {n}: {fehler}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -375,4 +449,12 @@ fn csv_komma_und_kopfzeile() {
     let e = csv::parse(&liste(1001)).unwrap_err();
     assert_eq!((e.zeile, e.art), (1002, Art::ZuViele));
     assert_eq!(csv::parse(&liste(1000)).unwrap().len(), 1000);
+}
+
+#[test]
+fn kopfzeile_nur_ohne_zahl() {
+    // Eine kaputte erste Zeile (zweite Spalte ist eine Zahl) ist keine Kopfzeile.
+    let e = csv::parse("x;20;10;0;0\n2;20;10;0;0\n").unwrap_err();
+    assert_eq!((e.zeile, e.art), (1, Art::Zahl(1)));
+    assert_eq!(csv::parse("a;b;c;d;e\n2;20;10;0;0\n").unwrap().len(), 1);
 }

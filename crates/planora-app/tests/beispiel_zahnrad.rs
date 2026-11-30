@@ -956,3 +956,67 @@ fn satz_ist_ein_rueckgaengig_schritt() {
     assert!(koerper(&ws).is_empty(), "keine Räder mehr");
     assert_eq!(schritte(&ws), vorher);
 }
+
+/// Die Knoten des Baums des Plug-ins: Kennung und Tooltip, nach Kennung sortiert.
+fn baum(ws: &mut Workspace) -> Vec<(u64, String)> {
+    plugin_document::publish(ws);
+    let mut v: Vec<(u64, String)> = ws
+        .plugins
+        .host
+        .tree(ZAHNRAD)
+        .unwrap()
+        .into_iter()
+        .map(|n| (n.id.parse().unwrap(), n.tooltip.unwrap_or_default()))
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn baum_folgt_loeschen_rueckgaengig_wiederholen_und_bearbeiten() {
+    let (mut ws, ctx) = arbeitsbereich("baum");
+    let a = zahnrad(&mut ws, &ctx, werte(20.0, 2.0, 10.0, 8.0));
+    let _ = befehl_mit_ziel(&mut ws, &ctx, "gegenrad", a);
+    let b = koerper(&ws).into_iter().find(|k| *k != a).unwrap();
+    let beide = vec![
+        (a, "Modul 2 mm, 20 Zähne".to_string()),
+        (b, "Modul 2 mm, 24 Zähne".to_string()),
+    ];
+    assert_eq!(baum(&mut ws), beide);
+    // Löschen des Nutzers: Baum und Körper stimmen überein, das Gegenrad bleibt erreichbar.
+    ws.active_tab_mut()
+        .state
+        .delete_feature(FeatureId(a))
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let _ = meldungen(&mut ws, &ctx);
+    assert_eq!(koerper(&ws), vec![b]);
+    assert_eq!(baum(&mut ws), vec![beide[1].clone()]);
+    // Rückgängig: beide wieder da, auch im Baum; Wiederholen: wieder nur das Gegenrad.
+    ws.active_tab_mut().undo().unwrap();
+    plugin_document::sync(&mut ws);
+    let _ = meldungen(&mut ws, &ctx);
+    assert_eq!(baum(&mut ws), beide);
+    ws.active_tab_mut().redo().unwrap();
+    plugin_document::sync(&mut ws);
+    let _ = meldungen(&mut ws, &ctx);
+    assert_eq!(koerper(&ws), vec![b]);
+    assert_eq!(baum(&mut ws), vec![beide[1].clone()]);
+    ws.active_tab_mut().undo().unwrap();
+    plugin_document::sync(&mut ws);
+    let _ = meldungen(&mut ws, &ctx);
+    // Bearbeiten (Doppelklick, 30 Zähne): der Tooltip folgt, Rückgängig stellt ihn wieder her.
+    doppelklick(&mut ws, &ctx, a);
+    let m = ok(&mut ws, &ctx, "zahnrad", werte(30.0, 2.0, 10.0, 8.0));
+    let ergebnis = baum(&mut ws);
+    assert_eq!(
+        ergebnis[0],
+        (a, "Modul 2 mm, 30 Zähne".to_string()),
+        "{m:?}"
+    );
+    assert_eq!(ergebnis.len(), 2);
+    ws.active_tab_mut().undo().unwrap();
+    plugin_document::sync(&mut ws);
+    let _ = meldungen(&mut ws, &ctx);
+    assert_eq!(baum(&mut ws), beide);
+}

@@ -48,3 +48,5 @@ satz-grund-spalten = Erwartet sind 5 Spalten (Modul; Zähne; Dicke; x; y), gefun
 satz-grund-zahl = Die Spalte { $spalte } ist keine Zahl.
 satz-grund-zu-viele = Mehr als { $max } Zahnräder in der Liste.
 satz-grund-zu-lang = Die Zeile ist länger als { $max } Zeichen.
+satz-laeuft = Es läuft schon ein Zahnradsatz; der zweite wird nicht gestartet.
+satz-fehler-eingabe = Eingabe des Jobs: ein Dateigriff wird erwartet.

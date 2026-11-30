@@ -48,3 +48,5 @@ satz-grund-spalten = 5 columns expected (module; teeth; thickness; x; y), found 
 satz-grund-zahl = Column { $spalte } is not a number.
 satz-grund-zu-viele = More than { $max } gears in the list.
 satz-grund-zu-lang = The line is longer than { $max } characters.
+satz-laeuft = A gear set is already running; the second one is not started.
+satz-fehler-eingabe = Job input: a file handle is expected.

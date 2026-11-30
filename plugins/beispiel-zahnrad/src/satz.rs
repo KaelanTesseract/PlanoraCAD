@@ -19,7 +19,7 @@
 use crate::csv::{self, Leser, Rad};
 use crate::{SATZ_JOB, Tabelle, WARTET_DATEI, Werte, einfuegen, schritt, sperre, status};
 use planora_plugin::types::{FileFilter, FileMode, JobId, JobOutcome, StatusLevel, Watch};
-use planora_plugin::{files, job, job_ctx, ui};
+use planora_plugin::{files, job, job_ctx, tr, ui};
 
 /// So viel liest der Job auf einmal aus der Datei (64 KiB).
 pub const STUECK: u32 = 64 * 1024;
@@ -46,8 +46,21 @@ impl Werte {
     }
 }
 
+/// Läuft schon ein Satz? Dann meldet die Statuszeile es, und der zweite wird nicht gestartet (es gibt
+/// nur einen Job `satz`).
+fn laeuft() -> bool {
+    let ja = sperre(&SATZ_JOB).is_some();
+    if ja {
+        status(StatusLevel::Warning, "satz-laeuft", Vec::new());
+    }
+    ja
+}
+
 /// Öffnet den Datei-Dialog (CSV); die Wahl kommt über `on-result`.
 pub fn waehlen() -> Result<(), String> {
+    if laeuft() {
+        return Ok(());
+    }
     let filter = [FileFilter {
         label_key: "filter-csv".into(),
         extensions: vec!["csv".into(), "txt".into()],
@@ -59,6 +72,9 @@ pub fn waehlen() -> Result<(), String> {
 
 /// Startet den Job `satz` für die Datei `griff`.
 pub fn starten(griff: u64) -> Result<(), String> {
+    if laeuft() {
+        return Ok(());
+    }
     let id = job::start(
         "satz",
         &griff.to_le_bytes(),
@@ -78,14 +94,14 @@ pub fn rechnen(eingabe: &[u8]) -> Result<Vec<u8>, String> {
         .get(..8)
         .and_then(|b| b.try_into().ok())
         .map(u64::from_le_bytes)
-        .ok_or("Eingabe: Dateigriff erwartet")?;
+        .ok_or_else(|| tr!("satz-fehler-eingabe"))?;
     let groesse = files::size(griff)?;
     let mut leser = Leser::new();
     let mut pos = 0u64;
     while pos < groesse {
         // Vor jedem Stück fragen: Beim Abbruch endet der Job, ohne dass etwas übrig bleibt.
         if job_ctx::cancelled() {
-            return Err("abgebrochen".into());
+            return Err(tr!("satz-abgebrochen"));
         }
         let stueck = files::read_at(griff, pos, STUECK)?;
         if stueck.is_empty() {

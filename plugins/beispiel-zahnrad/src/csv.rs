@@ -9,7 +9,7 @@
 //! - Spalten: Modul (mm), Zähne, Dicke (mm), Mitte x und y (mm) in der XY-Ebene.
 //! - Trenner `;` oder `,` (je Zeile: steht ein `;` in ihr, gilt `;`); bei `;` darf das Komma das
 //!   Dezimalzeichen sein (`2,5;20;10;0;0`), bei `,` nur der Punkt.
-//! - Eine Kopfzeile ist erlaubt: die erste nicht leere Zeile, deren erste Spalte keine Zahl ist.
+//! - Eine Kopfzeile ist erlaubt: die erste nicht leere Zeile, in der keine Spalte eine Zahl ist.
 //! - Leere Zeilen und Zeilen mit `#` am Anfang zählen mit, werden aber übersprungen.
 //! - Höchstens [`MAX_RAEDER`] Zahnräder.
 //!
@@ -82,6 +82,8 @@ impl Fehler {
 pub struct Leser {
     /// Der Anfang einer Zeile, deren Ende noch nicht da ist.
     rest: Vec<u8>,
+    /// So viele Bytes des Rests hat die Suche nach dem Zeilenumbruch schon gesehen.
+    gescannt: usize,
     /// Die Nummer der letzten ganz gelesenen Zeile.
     zeile: usize,
     /// Hat die Liste schon eine Zeile mit Inhalt gehabt (danach ist keine Kopfzeile mehr möglich)?
@@ -98,17 +100,32 @@ impl Leser {
     /// auf das nächste Stück. Der erste Fehler beendet das Lesen.
     pub fn stueck(&mut self, bytes: &[u8]) -> Result<(), Fehler> {
         self.rest.extend_from_slice(bytes);
-        while let Some(ende) = self.rest.iter().position(|b| *b == b'\n') {
-            let zeile: Vec<u8> = self.rest.drain(..=ende).collect();
+        let puffer = std::mem::take(&mut self.rest);
+        // Ein Lesezeiger statt `drain` je Zeile: der Aufwand wächst nur mit der Länge des Stücks.
+        // Im Rest vor `gescannt` steht kein Zeilenumbruch, dort muss nicht noch einmal gesucht werden.
+        let (mut start, mut suche) = (0, self.gescannt.min(puffer.len()));
+        while let Some(p) = puffer[suche..].iter().position(|b| *b == b'\n') {
+            let ende = suche + p;
             self.zeile += 1;
-            self.auswerten(&zeile[..zeile.len() - 1])?;
+            // Jede Zeile gleich lang begrenzt, gleich wo die Stückgrenze liegt.
+            if ende - start > MAX_ZEILE {
+                return Err(Fehler {
+                    zeile: self.zeile,
+                    art: Art::ZuLang,
+                });
+            }
+            self.auswerten(&puffer[start..ende])?;
+            start = ende + 1;
+            suche = start;
         }
-        if self.rest.len() > MAX_ZEILE {
+        if puffer.len() - start > MAX_ZEILE {
             return Err(Fehler {
                 zeile: self.zeile + 1,
                 art: Art::ZuLang,
             });
         }
+        self.rest = puffer[start..].to_vec();
+        self.gescannt = self.rest.len();
         Ok(())
     }
 
@@ -154,7 +171,7 @@ impl Leser {
                 }
             })
             .collect();
-        if erste_inhaltszeile && zellen[0].parse::<f64>().is_err() {
+        if erste_inhaltszeile && zellen.iter().all(|z| z.parse::<f64>().is_err()) {
             return Ok(()); // Kopfzeile
         }
         if zellen.len() != SPALTEN {
