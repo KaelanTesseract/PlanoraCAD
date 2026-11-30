@@ -1,7 +1,7 @@
 # Zeitleiste wie Fusion – Design
 
 - Datum: 2026-11-30
-- Status: **Entwurf, wartet auf Freigabe**
+- Status: **Freigegeben von Dennis am 2026-11-30**
 - Ersetzt in Teilen: `specs/2026-10-24-verlaufsleiste-design.md` (Variante B „Marker je Körper“ und
   die Sperre „Körper ist zurückgesetzt“ fallen weg; Farben, Abspielknöpfe und Doppelklick bleiben).
 - Belege zu Fusion: `.superpowers/sdd/zeitleiste/fusion-recherche.md` (Kürzel [API], [Tut],
