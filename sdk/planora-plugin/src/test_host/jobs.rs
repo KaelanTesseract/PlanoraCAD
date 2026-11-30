@@ -62,7 +62,9 @@ fn nicht_im_job<T>() -> Result<T> {
 }
 
 impl Zustand {
-    /// `job.start` außerhalb eines Jobs, in der Reihenfolge der Prüfungen des Programms.
+    /// `job.start` außerhalb eines Jobs, in der Reihenfolge der Prüfungen des Programms: Wie
+    /// dessen rohe Bindung erst Art, Eingabe und Text (vor dem Kopieren), dann „darf nur lesen“,
+    /// Dokument und Platz (Test `job_start_pruefreihenfolge_wie_programm`).
     pub(crate) fn job_starten(
         &mut self,
         kind: &str,

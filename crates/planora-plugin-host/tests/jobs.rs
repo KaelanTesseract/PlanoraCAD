@@ -5,6 +5,7 @@
 //! `watch section`, 9 riesig, 13 anhaengen und auf den Abbruch warten, 14 anhaengen und endlos,
 //! 15 echo mit 64 MiB Eingabe, 16 koerper).
 
+use planora_i18n::tr;
 use planora_plugin_host::jobs::{CANCEL_GRACE, MAX_JOB_INPUT, MAX_QUEUED, MAX_RUNNING};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
@@ -617,6 +618,28 @@ fn job_start_refused_in_read_only_call() {
     let (mut h, p) = gestartet("nur-lesen");
     let text = h.tooltip(FAELLE, "pruef", 4).unwrap();
     assert!(text.starts_with("job ") && text != "job ok", "{text}");
+    assert!(job_balken(&h.poll()).is_empty());
+    assert!(h.take_finished_jobs().is_empty());
+    aufraeumen(&p);
+}
+
+/// Final-Review M2: Reihenfolge der Prüfungen von `job.start` im Programm. Die rohe Bindung prüft
+/// Art, Eingabe und Text vor dem Kopieren, erst danach kommt „darf nur lesen“: ein lesender
+/// Aufruf mit zu langer Art, zu großer Eingabe oder zu langem Text bekommt diese Fehler. Der
+/// Test-Host prüft gleich (`sdk/planora-plugin/tests/test_host_jobs.rs`,
+/// `job_start_pruefreihenfolge_wie_programm`).
+#[test]
+fn job_start_check_order() {
+    let (mut h, p) = gestartet("reihenfolge");
+    let text = h.tooltip(FAELLE, "pruef", 5).unwrap();
+    let teile: Vec<&str> = text.split(" | ").collect();
+    let lang = tr!("plugin-command-string-too-long", max = "256");
+    let gross = tr!("plugin-data-too-large", max = "64");
+    assert_eq!(
+        teile,
+        [lang.as_str(), gross.as_str(), lang.as_str()],
+        "{text}"
+    );
     assert!(job_balken(&h.poll()).is_empty());
     assert!(h.take_finished_jobs().is_empty());
     aufraeumen(&p);

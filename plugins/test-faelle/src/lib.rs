@@ -2486,7 +2486,8 @@ impl Plugin for Faelle {
     }
 
     /// Tooltip der Fläche `pruef`: Element 1 nennt sein Maß (nach `tooltip-neu` ein anderes),
-    /// Element 2 einen Text von 2 KiB, sonst keiner.
+    /// Element 2 einen Text von 2 KiB, Element 4 einen Job-Start im lesenden Aufruf, Element 5
+    /// die Reihenfolge der Prüfungen von `job.start`; sonst keiner.
     fn tooltip(&mut self, workspace: String, id: u64) -> Option<String> {
         ablage_versuch();
         if workspace != "pruef" {
@@ -2501,6 +2502,18 @@ impl Plugin for Faelle {
                 "job {}",
                 kurz(job::start("echo", b"", "job-text", &[], Watch::None))
             )),
+            // Reihenfolge der Prüfungen von `job.start`: Art, Eingabe und Text vor
+            // „darf nur lesen“ (Final-Review M2; der Test-Host prüft gleich).
+            5 => {
+                let gross = vec![0u8; (64 << 20) + 1];
+                let lang = "k".repeat(257);
+                Some(format!(
+                    "{} | {} | {}",
+                    kurz(job::start(&lang, &gross, "job-text", &[], Watch::None)),
+                    kurz(job::start("echo", &gross, &lang, &[], Watch::None)),
+                    kurz(job::start("echo", b"", &lang, &[], Watch::None))
+                ))
+            }
             _ => None,
         }
     }

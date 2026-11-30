@@ -2,6 +2,7 @@
 #![cfg(feature = "test-host")]
 
 use planora_plugin::test_host::TestHost;
+use planora_plugin::types::Workspace;
 use planora_plugin::types::{
     Area, BodyProps, BodyRecipe, Command, CommandContext, DocumentEvent, HostInfo, JobId,
     JobOutcome, Level, MeshRecipe, Pose, Registration, Right, Section, Watch,
@@ -393,4 +394,64 @@ fn laengen_im_job_vor_not_in_job() {
         "{teile:?}"
     );
     assert_eq!(teile[3], "not-in-job");
+}
+
+/// Ein Plug-in, das im lesenden `tooltip` Jobs startet, die schon an Art, Eingabe oder Text
+/// scheitern (wie Element 5 von `test-faelle`).
+#[derive(Default)]
+struct Reihenfolge;
+
+impl Plugin for Reihenfolge {
+    fn init(&mut self, _info: HostInfo) -> Result<Registration> {
+        Ok(Registration {
+            commands: Vec::new(),
+            workspaces: vec![Workspace {
+                id: "pruef".to_string(),
+                label_key: "pruef".to_string(),
+                icon: None,
+                toolbar: Vec::new(),
+            }],
+            settings: None,
+        })
+    }
+
+    fn tooltip(&mut self, _w: String, _id: u64) -> Option<String> {
+        let gross = vec![0u8; (64 << 20) + 1];
+        let lang = "k".repeat(257);
+        Some(format!(
+            "{} | {} | {}",
+            kurz(job::start(&lang, &gross, "job-text", &[], Watch::None)),
+            kurz(job::start("echo", &gross, &lang, &[], Watch::None)),
+            kurz(job::start("echo", b"", &lang, &[], Watch::None))
+        ))
+    }
+}
+
+/// Final-Review M2: `job.start` prüft wie das Programm (rohe Bindung, dann `job_start`) erst Art,
+/// Eingabe und Text, dann „darf nur lesen“. Gegenstück im Programm:
+/// `crates/planora-plugin-host/tests/jobs.rs`, `job_start_check_order`.
+#[test]
+fn job_start_pruefreihenfolge_wie_programm() {
+    let mut host = TestHost::new();
+    host.start(Reihenfolge).unwrap();
+    let text = host.tooltip("pruef", 5).unwrap().unwrap();
+    let teile: Vec<&str> = text.split(" | ").collect();
+    assert_eq!(teile.len(), 3, "{text}");
+    let lang = |e: &str| {
+        text_ist(
+            e,
+            "Ein Text eines Befehls ist zu lang (höchstens 256 Bytes)",
+            "A text of a command is too long (at most 256 bytes)",
+        )
+    };
+    assert!(lang(teile[0]), "{teile:?}");
+    assert!(
+        text_ist(
+            teile[1],
+            "Mehr als 67108864 Bytes",
+            "More than 67108864 bytes"
+        ),
+        "{teile:?}"
+    );
+    assert!(lang(teile[2]), "{teile:?}");
 }
