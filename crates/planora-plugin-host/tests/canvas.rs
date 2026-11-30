@@ -18,6 +18,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
+/// Fälle des Befehls `vertrag` von test-faelle (Ziel des Aufrufs; gleiche Namen im Plug-in).
+const VERTRAG_FL_ENTFERNEN: u64 = 6;
+const VERTRAG_FL_HOVER: u64 = 7;
+const VERTRAG_FL_FANG: u64 = 8;
+const VERTRAG_FL_HINWEIS: u64 = 9;
+const VERTRAG_FL_EBENEN: u64 = 14;
+const VERTRAG_FL_AUSWAHL: u64 = 15;
+const VERTRAG_FL_EINPASSEN: u64 = 16;
+const VERTRAG_ABSCHNITT_WEG: u64 = 17;
+const VERTRAG_FL_RASTER: u64 = 18;
 
 /// Löscht den Temp-Fundort am Ende des Tests.
 struct Ort(Places);
@@ -476,7 +486,7 @@ fn vertrag(h: &mut PluginHost, fall: u64) {
 #[test]
 fn remove_hover_snap_and_hint_reach_services() {
     let (mut h, rec) = faelle_mit_diensten();
-    vertrag(&mut h, 6);
+    vertrag(&mut h, VERTRAG_FL_ENTFERNEN);
     let calls = rec.calls();
     assert!(
         matches!(&calls[..], [
@@ -485,20 +495,20 @@ fn remove_hover_snap_and_hint_reach_services() {
         ] if layer == "vertrag" && elements.len() == 2 && workspace == "pruef" && l2 == "vertrag" && ids == &[41]),
         "{calls:?}"
     );
-    vertrag(&mut h, 7);
+    vertrag(&mut h, VERTRAG_FL_HOVER);
     assert!(
         matches!(rec.calls().last(), Some(CanvasCall::WantHover { workspace, on: true }) if workspace == "pruef"),
         "{:?}",
         rec.calls()
     );
-    vertrag(&mut h, 8);
+    vertrag(&mut h, VERTRAG_FL_FANG);
     assert!(
         matches!(rec.calls().last(), Some(CanvasCall::SetSnapPoints { workspace, layer, points })
             if workspace == "pruef" && layer == "vertrag" && points == &[[1.0, 2.0], [3.0, 4.0]]),
         "{:?}",
         rec.calls()
     );
-    vertrag(&mut h, 9);
+    vertrag(&mut h, VERTRAG_FL_HINWEIS);
     let hinweis = match rec.calls().last() {
         Some(CanvasCall::SetCursorHint { text }) => text.clone(),
         other => panic!("{other:?}"),
@@ -510,5 +520,44 @@ fn remove_hover_snap_and_hint_reach_services() {
         ),
         "{hinweis:?}"
     );
+    assert!(meldungen(&h.poll()).is_empty());
+}
+
+/// Beweis vor dem Einfrieren (Task 18): `canvas.set-layers`, `canvas.set-selection`,
+/// `canvas.fit-view`, `canvas.set-grid` und `document.remove` (in einem Schritt) aus test-faelle kommen geprüft bei
+/// den Diensten an (`vertrag` Fall 14 bis 18).
+#[test]
+fn layers_selection_fit_and_section_remove_reach_services() {
+    let (mut h, rec) = faelle_mit_diensten();
+    vertrag(&mut h, VERTRAG_FL_EBENEN);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::SetLayers { workspace, layers })
+            if workspace == "pruef" && layers.len() == 1 && layers[0].id == "vertrag" && layers[0].order == 3),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, VERTRAG_FL_AUSWAHL);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::SetSelection { workspace, ids })
+            if workspace == "pruef" && ids == &[42]),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, VERTRAG_FL_EINPASSEN);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::FitView { workspace }) if workspace == "pruef"),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, VERTRAG_FL_RASTER);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::SetGrid { workspace, spacing })
+            if workspace == "pruef" && *spacing == 2.5),
+        "{:?}",
+        rec.calls()
+    );
+    assert!(rec.dokument().is_empty());
+    vertrag(&mut h, VERTRAG_ABSCHNITT_WEG);
+    assert_eq!(rec.dokument(), ["begin:vertrag", "remove", "commit"]);
     assert!(meldungen(&h.poll()).is_empty());
 }

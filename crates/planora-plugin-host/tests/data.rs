@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
+/// Fälle des Befehls `vertrag` von test-faelle (Ziel des Aufrufs; gleiche Namen im Plug-in).
+const VERTRAG_DATEN: u64 = 4;
+const VERTRAG_BEENDEN: u64 = 11;
 
 fn wurzel(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("planora-data-{}-{name}", std::process::id()));
@@ -610,11 +613,16 @@ fn remove_while_loading_leaves_no_data_folder() {
 fn data_chunks_abort_and_remove() {
     let p = orte("vertrag-daten");
     let mut h = gestartet(&p);
-    let m = eine(vertrag(&mut h, 4));
+    let m = eine(vertrag(&mut h, VERTRAG_DATEN));
     let (vorn, rest) = m.split_once(" | abort ").unwrap();
     assert_eq!(vorn, "vertrag-daten cde", "{m}");
     let (abort, liste) = rest.split_once(" | liste ").unwrap();
-    assert_ne!(abort, "ok", "{m}");
+    // Nach `abort` gibt es die Datei nicht (kein Teil wurde fertig).
+    assert_eq!(
+        abort,
+        planora_i18n::tr!("plugin-folder-not-found", path = "vertrag/weg.bin"),
+        "{m}"
+    );
     assert_eq!(liste, "[]", "{m}");
     let ordner = daten(&p).join("data/vertrag");
     assert!(ordner.is_dir());
@@ -633,7 +641,7 @@ fn shutdown_is_called_on_stop() {
     let p = orte("vertrag-beenden");
     let mut h = gestartet(&p);
     let datei = daten(&p).join("data/vertrag/beendet.txt");
-    assert!(vertrag(&mut h, 11).is_empty());
+    assert!(vertrag(&mut h, VERTRAG_BEENDEN).is_empty());
     assert!(!datei.exists());
     h.restart(FAELLE);
     warten(&mut h);

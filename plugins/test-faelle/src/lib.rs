@@ -92,11 +92,17 @@
 //! `log.write` („vertrag log.write“, Warnung), 2 Dialog `vertrag` öffnen, 3 ihn mit
 //! `ui.close-dialog` schließen, 4 Datenordner (`append`, `finish`, `read-at`, `abort`, `remove`;
 //! meldet „vertrag-daten <Bytes 2..5> | abort <Fehler> | liste [<Namen>]“), 5 `job.cancel` (Job
-//! `zaehlen`, sofort abgebrochen; meldet „vertrag-abbruch <id>“), 6 bis 9 Fläche `pruef`
+//! `abbruch-melden`, sofort abgebrochen; meldet „vertrag-abbruch <id>“, der Job schreibt
+//! `cache/vertrag/abgebrochen.txt`, wenn `job-ctx.cancelled` wahr wird), 6 bis 9 Fläche `pruef`
 //! (`remove` der Linie 41 von 41 und 42 auf Ebene `vertrag`, `want-hover` an, `set-snap-points`
 //! (1, 2) und (3, 4), `set-cursor-hint` „vertrag-hinweis“), 10 `files.abort` am gewählten Griff
 //! (meldet „vertrag-griff <Fehler von finish>“), 11 `shutdown` schreibt danach
-//! `vertrag/beendet.txt` in den Datenordner.
+//! `vertrag/beendet.txt` in den Datenordner, 12 `folder.abort` an `vertrag.txt` im Ordner
+//! (meldet „vertrag-ordner <Fehler von finish>“), 13 `rights.granted(fs-folder)` (meldet
+//! „vertrag-recht <true|false>“), 14 bis 16 Fläche `pruef` (`set-layers` mit der Ebene
+//! `vertrag`, `set-selection` der Linie 42, `fit-view`), 17 `document.remove` in einem Schritt,
+//! 18 `set-grid` 2,5 mm auf `pruef`.
+//! Die Fälle heißen im Quelltext `VERTRAG_*`, in den Tests ebenso.
 
 // `ui::choose_file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
@@ -1017,6 +1023,23 @@ fn job_rechnen(kind: &str, input: Vec<u8>) -> Result<Vec<u8>, String> {
             let own = kurz(bodies::own());
             Ok(format!("insert {insert} | own {own}").into_bytes())
         }
+        "abbruch-melden" => {
+            // Wartet höchstens 30 s auf den Abbruch; sieht der Job `cancelled() == true`, hält
+            // er das in einer Datei fest (Beweis, dass der Import wirkt: ohne ihn endet der Job
+            // erst durch die Gnadenfrist des Hosts, und die Datei entsteht nie).
+            for _ in 0..3000 {
+                if job_ctx::cancelled() {
+                    data::write(
+                        Area::Cache,
+                        "vertrag/abgebrochen.txt",
+                        b"cancelled() = true",
+                    )?;
+                    return Err("abgebrochen".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(b"nie abgebrochen".to_vec())
+        }
         "anhaengen" => {
             // Beginnt eine Datei im Zwischenspeicher und wartet auf den Abbruch, ohne `finish`.
             data::append(Area::Cache, "job.bin", b"halb")?;
@@ -1047,27 +1070,48 @@ fn kurz<T>(r: Result<T, String>) -> String {
 /// Nach `vertrag` Fall 11: `shutdown` schreibt `vertrag/beendet.txt`.
 static BEENDEN: AtomicBool = AtomicBool::new(false);
 
+/// Die Fälle des Befehls `vertrag` (Ziel des Aufrufs). Die Tests des Programms nennen sie mit
+/// demselben Namen; der Beweis (`vertrag_belegt.rs`) findet so den Fall zum Test.
+const VERTRAG_LOG: u64 = 1;
+const VERTRAG_DIALOG_AUF: u64 = 2;
+const VERTRAG_DIALOG_ZU: u64 = 3;
+const VERTRAG_DATEN: u64 = 4;
+const VERTRAG_JOB_ABBRUCH: u64 = 5;
+const VERTRAG_FL_ENTFERNEN: u64 = 6;
+const VERTRAG_FL_HOVER: u64 = 7;
+const VERTRAG_FL_FANG: u64 = 8;
+const VERTRAG_FL_HINWEIS: u64 = 9;
+const VERTRAG_GRIFF_ABBRUCH: u64 = 10;
+const VERTRAG_BEENDEN: u64 = 11;
+const VERTRAG_ORDNER_ABBRUCH: u64 = 12;
+const VERTRAG_RECHT: u64 = 13;
+const VERTRAG_FL_EBENEN: u64 = 14;
+const VERTRAG_FL_AUSWAHL: u64 = 15;
+const VERTRAG_FL_EINPASSEN: u64 = 16;
+const VERTRAG_ABSCHNITT_WEG: u64 = 17;
+const VERTRAG_FL_RASTER: u64 = 18;
+
 /// Die Beweisfälle vor dem Einfrieren (Etappe 7, Task 18) im Befehl `vertrag`; das Ziel wählt
 /// den Fall (die 100 Befehle sind voll). Jeder ruft einen Import, den sonst kein Fall prüft.
 fn vertrag_fall(fall: u64) -> Result<(), String> {
     match fall {
         // `log.write`: ein Eintrag im Protokoll des Plug-ins.
-        1 => {
+        VERTRAG_LOG => {
             log::write(Level::Warning, "vertrag log.write");
             Ok(())
         }
         // `ui.open-dialog` und `ui.close-dialog` (Fall 3) mit der Kennung `vertrag`.
-        2 => ui::open_dialog(&Dialog {
+        VERTRAG_DIALOG_AUF => ui::open_dialog(&Dialog {
             id: "vertrag".into(),
             title_key: "vertrag-titel".into(),
             fields: vec![],
         }),
-        3 => {
+        VERTRAG_DIALOG_ZU => {
             ui::close_dialog("vertrag");
             Ok(())
         }
         // Eigener Datenordner: `append` und `finish`, `read-at`, `abort` und `remove`.
-        4 => {
+        VERTRAG_DATEN => {
             data::append(Area::Data, "vertrag/t.bin", b"abc")?;
             data::append(Area::Data, "vertrag/t.bin", b"defg")?;
             data::finish(Area::Data, "vertrag/t.bin")?;
@@ -1086,17 +1130,18 @@ fn vertrag_fall(fall: u64) -> Result<(), String> {
             );
             Ok(())
         }
-        // `job.cancel`: ein Job `zaehlen`, sofort abgebrochen; `on-job` meldet „job <id>
-        // cancelled“.
-        5 => {
-            let id = job::start("zaehlen", b"100", "job-text", &[], Watch::None)?;
+        // `job.cancel`: ein Job `abbruch-melden`, sofort abgebrochen; `on-job` meldet „job <id>
+        // cancelled“, der Job selbst schreibt `cache/vertrag/abgebrochen.txt`, sobald
+        // `job-ctx.cancelled` wahr ist.
+        VERTRAG_JOB_ABBRUCH => {
+            let id = job::start("abbruch-melden", b"", "job-text", &[], Watch::None)?;
             job::cancel(id);
             ui::message(Level::Info, &format!("vertrag-abbruch {id}"));
             Ok(())
         }
         // Zeichenfläche `pruef`: `remove` (zwei Linien, eine entfernt), `want-hover`,
         // `set-snap-points` und `set-cursor-hint`.
-        6 => {
+        VERTRAG_FL_ENTFERNEN => {
             let zwei = [
                 linie_mit(41, [0.0, 0.0], [1.0, 0.0]),
                 linie_mit(42, [0.0, 1.0], [1.0, 1.0]),
@@ -1104,18 +1149,20 @@ fn vertrag_fall(fall: u64) -> Result<(), String> {
             canvas::upsert("pruef", "vertrag", &bytes(&zwei))?;
             canvas::remove("pruef", "vertrag", &write_ids(&[41]))
         }
-        7 => {
+        VERTRAG_FL_HOVER => {
             canvas::want_hover("pruef", true);
             Ok(())
         }
-        8 => canvas::set_snap_points("pruef", "vertrag", &write_points(&[[1.0, 2.0], [3.0, 4.0]])),
-        9 => {
+        VERTRAG_FL_FANG => {
+            canvas::set_snap_points("pruef", "vertrag", &write_points(&[[1.0, 2.0], [3.0, 4.0]]))
+        }
+        VERTRAG_FL_HINWEIS => {
             canvas::set_cursor_hint("vertrag-hinweis");
             Ok(())
         }
         // `files.abort`: an den gewählten Griff anhängen und verwerfen; `finish` danach scheitert
         // (`not-appending`), die Datei bleibt unverändert.
-        10 => {
+        VERTRAG_GRIFF_ABBRUCH => {
             let h = GRIFF.load(Ordering::Relaxed);
             files::append(h, b"halb")?;
             files::abort(h);
@@ -1126,10 +1173,55 @@ fn vertrag_fall(fall: u64) -> Result<(), String> {
             Ok(())
         }
         // `shutdown`: siehe [`BEENDEN`].
-        11 => {
+        VERTRAG_BEENDEN => {
             BEENDEN.store(true, Ordering::Relaxed);
             Ok(())
         }
+        // `folder.abort`: an `vertrag.txt` im freigegebenen Ordner anhängen und verwerfen;
+        // `finish` danach scheitert (`not-appending`), die Datei bleibt.
+        VERTRAG_ORDNER_ABBRUCH => {
+            folder::append("vertrag.txt", b"halb")?;
+            folder::abort("vertrag.txt");
+            ui::message(
+                Level::Info,
+                &format!("vertrag-ordner {}", kurz(folder::finish("vertrag.txt"))),
+            );
+            Ok(())
+        }
+        // `rights.granted`: meldet, ob der Ordner freigegeben ist, ohne zu fragen.
+        VERTRAG_RECHT => {
+            ui::message(
+                Level::Info,
+                &format!("vertrag-recht {}", rights::granted(Right::FsFolder)),
+            );
+            Ok(())
+        }
+        // Zeichenfläche `pruef`: `set-layers` (eine Ebene `vertrag`), `set-selection` (Linie 42)
+        // und `fit-view`.
+        VERTRAG_FL_EBENEN => canvas::set_layers(
+            "pruef",
+            &[LayerInfo {
+                id: "vertrag".into(),
+                label_key: "vertrag-ebene".into(),
+                order: 3,
+                visible: true,
+                selectable: true,
+                color: LayerColor::Role(planora_plugin::types::ColorRole::Foreground),
+            }],
+        ),
+        VERTRAG_FL_AUSWAHL => canvas::set_selection("pruef", &write_ids(&[42])),
+        VERTRAG_FL_EINPASSEN => {
+            canvas::fit_view("pruef");
+            Ok(())
+        }
+        // `document.remove` in einem Schritt.
+        VERTRAG_ABSCHNITT_WEG => {
+            document::begin("vertrag", &[])?;
+            document::remove()?;
+            document::commit()
+        }
+        // `set-grid`: Raster 2,5 mm auf der Fläche `pruef`.
+        VERTRAG_FL_RASTER => canvas::set_grid("pruef", 2.5),
         _ => Err(format!("unbekannter Fall {fall}")),
     }
 }

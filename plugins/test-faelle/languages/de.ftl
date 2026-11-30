@@ -36,6 +36,7 @@ vorschau-zwei-befehl = Vorschau mit zwei Linien
 vertrag-befehl = Vertrag prüfen
 vertrag-titel = Vertrag
 vertrag-hinweis = Vertrag: Punkt wählen
+vertrag-ebene = Vertragsebene
 b-hinweis = Alle Feldarten
 b-name = Name
 b-laenge = Länge

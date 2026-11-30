@@ -30,6 +30,9 @@ use std::time::{Duration, Instant};
 
 const HALLO: &str = "planora.beispiel-hallo";
 const FAELLE: &str = "planora.test-faelle";
+/// Fälle des Befehls `vertrag` von test-faelle (Ziel des Aufrufs; gleiche Namen im Plug-in).
+const VERTRAG_DIALOG_AUF: u64 = 2;
+const VERTRAG_DIALOG_ZU: u64 = 3;
 
 // ---- Der Dialog allein ----------------------------------------------------------------------
 
@@ -412,16 +415,16 @@ fn close_dialog_closes_plugin_dialog() {
             },
         );
     };
-    fall(&mut ws, 2);
+    fall(&mut ws, VERTRAG_DIALOG_AUF);
     let seen = bild(&mut ws, &ctx, vec![]);
     assert_eq!(ws.plugins.dialogs.len(), 1);
     assert_eq!(ws.plugins.dialogs[0].spec.id, "vertrag");
     assert!(find(&seen, "Vertrag").is_some(), "{}", join(&seen));
-    fall(&mut ws, 3);
+    fall(&mut ws, VERTRAG_DIALOG_ZU);
     let seen = bild(&mut ws, &ctx, vec![]);
     assert!(ws.plugins.dialogs.is_empty(), "Dialog zu");
     assert!(find(&seen, "Vertrag").is_none(), "{}", join(&seen));
-    fall(&mut ws, 3);
+    fall(&mut ws, VERTRAG_DIALOG_ZU);
     bild(&mut ws, &ctx, vec![]);
     assert!(ws.plugins.dialogs.is_empty());
     assert_eq!(

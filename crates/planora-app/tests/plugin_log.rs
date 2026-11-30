@@ -28,6 +28,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
+/// Fälle des Befehls `vertrag` von test-faelle (Ziel des Aufrufs; gleiche Namen im Plug-in).
+const VERTRAG_LOG: u64 = 1;
 
 fn paket() -> Package {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -270,7 +272,7 @@ fn log_write_steht_im_protokoll() {
             "vertrag",
             CommandContext {
                 workspace: None,
-                target: Some(1),
+                target: Some(VERTRAG_LOG),
             },
         );
         bild(&mut h, vec![]);

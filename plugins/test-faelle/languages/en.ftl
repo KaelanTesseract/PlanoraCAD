@@ -36,6 +36,7 @@ vorschau-zwei-befehl = Preview with two lines
 vertrag-befehl = Check contract
 vertrag-titel = Contract
 vertrag-hinweis = Contract: select point
+vertrag-ebene = Contract layer
 b-hinweis = All field kinds
 b-name = Name
 b-laenge = Length

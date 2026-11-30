@@ -16,6 +16,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
+/// Fälle des Befehls `vertrag` von test-faelle (Ziel des Aufrufs; gleiche Namen im Plug-in).
+const VERTRAG_JOB_ABBRUCH: u64 = 5;
 
 /// Fälle des Befehls `job` (Ziel des Aufrufs).
 const ECHO: u64 = 1;
@@ -725,18 +727,20 @@ fn job_inputs_together_are_capped() {
 }
 
 /// Beweis vor dem Einfrieren (Task 18): Das Plug-in bricht seinen eigenen Job mit `job.cancel`
-/// ab (`vertrag` Fall 5); der Job fragt `cancelled` ab und endet sofort, `on-job` bekommt
-/// `cancelled`.
+/// ab (`vertrag` Fall 5); der Job sieht `job-ctx.cancelled() == true`, hält das in
+/// `cache/vertrag/abgebrochen.txt` fest und endet sofort; `on-job` bekommt `cancelled`. Gäbe
+/// `cancelled` nie `true`, wartete der Job bis zur Gnadenfrist, und die Datei fehlte.
 #[test]
 fn plugin_cancels_own_job() {
     let (mut h, p) = gestartet("selbst-abbrechen");
+    let gesehen = p.data().join(FAELLE).join("cache/vertrag/abgebrochen.txt");
     let t = Instant::now();
     h.run_command_in(
         FAELLE,
         "vertrag",
         CommandContext {
             workspace: None,
-            target: Some(5),
+            target: Some(VERTRAG_JOB_ABBRUCH),
         },
     );
     let events = h.poll();
@@ -746,7 +750,11 @@ fn plugin_cancels_own_job() {
     );
     let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(10));
     assert_eq!(jobs[0].outcome, JobOutcome::Cancelled);
-    // `zaehlen` braucht ohne Abbruch über 1 s; abgebrochen endet es vor der Gnadenfrist.
+    assert_eq!(
+        std::fs::read(&gesehen).unwrap(),
+        b"cancelled() = true",
+        "der Job sah den Abbruch"
+    );
     assert!(t.elapsed() < CANCEL_GRACE, "{:?}", t.elapsed());
     let job = jobs.into_iter().next().unwrap();
     h.deliver_job(job.clone(), job.outcome.clone());

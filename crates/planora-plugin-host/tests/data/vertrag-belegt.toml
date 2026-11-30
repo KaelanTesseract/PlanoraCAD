@@ -1,137 +1,141 @@
 # Beweis vor dem Einfrieren (Plug-ins Etappe 7, Task 18): Je Funktion des Vertrags die Tests des
 # Programms, die sie über ein echtes Plug-in aufrufen und das Ergebnis prüfen. Schlüssel:
 # "<schnittstelle>.<funktion>" für Importe, "export.<name>" für Exporte (Namen ohne `%`).
-# Geprüft von `tests/vertrag_belegt.rs`. Tests des Test-Hosts (sdk/, plugins/*/tests) zählen nicht.
+# Beleg: "<datei>::<test> @ <kennzeichen>". Das Kennzeichen steht im Test und im Plug-in im selben
+# Block wie der Aufruf (Regeln in `tests/vertrag_belegt.rs`). Tests des Test-Hosts zählen nicht.
 
 # --- log, i18n
-"i18n.text" = ["crates/planora-plugin-host/tests/host.rs::language_change_reaches_running_plugin"]
-"log.write" = ["crates/planora-app/tests/plugin_log.rs::log_write_steht_im_protokoll"]
+"i18n.text" = ["crates/planora-plugin-host/tests/host.rs::language_change_reaches_running_plugin @ sprachtext"]
+"log.write" = ["crates/planora-app/tests/plugin_log.rs::log_write_steht_im_protokoll @ VERTRAG_LOG"]
 
 # --- ui
-"ui.message" = ["crates/planora-app/tests/plugins.rs::plugin_message_in_status_line"]
+"ui.message" = ["crates/planora-app/tests/plugin_files.rs::save_file_write @ gespeichert"]
 "ui.open-dialog" = [
-    "crates/planora-plugin-host/tests/runtime.rs::hallo_dialog_roundtrip",
-    "crates/planora-app/tests/plugin_dialog.rs::preview_follows_plugin_reopen",
+    "crates/planora-app/tests/plugin_dialog.rs::preview_follows_plugin_reopen @ bausteine",
+    "crates/planora-app/tests/plugin_dialog.rs::close_dialog_closes_plugin_dialog @ VERTRAG_DIALOG_AUF",
 ]
-"ui.close-dialog" = ["crates/planora-app/tests/plugin_dialog.rs::close_dialog_closes_plugin_dialog"]
-"ui.choose-file" = ["crates/planora-app/tests/plugin_files.rs::read_large_file_in_chunks"]
-"ui.status" = ["crates/planora-app/tests/plugin_status.rs::status_with_button_runs_command"]
+"ui.close-dialog" = ["crates/planora-app/tests/plugin_dialog.rs::close_dialog_closes_plugin_dialog @ VERTRAG_DIALOG_ZU"]
+"ui.choose-file" = ["crates/planora-app/tests/plugin_files.rs::open_file_read @ \"datei\""]
+"ui.status" = ["crates/planora-app/tests/plugin_status.rs::status_with_button_runs_command @ status-knopf"]
 "ui.progress" = [
-    "crates/planora-app/tests/plugin_status.rs::progress_appears_and_goes",
-    "crates/planora-plugin-host/tests/runtime.rs::progress_fraction_and_key_limits",
+    "crates/planora-app/tests/plugin_status.rs::progress_appears_and_goes @ \"fortschritt\"",
+    "crates/planora-plugin-host/tests/runtime.rs::progress_fraction_and_key_limits @ fortschritt-grenzen",
 ]
-"ui.progress-done" = ["crates/planora-app/tests/plugin_status.rs::progress_appears_and_goes"]
+"ui.progress-done" = ["crates/planora-app/tests/plugin_status.rs::progress_appears_and_goes @ fortschritt-fertig"]
 
 # --- rights, net
-"rights.request" = ["crates/planora-app/tests/plugins.rs::ask_then_allow_saves_config"]
-"rights.granted" = ["crates/planora-app/tests/beispiel_zahnrad.rs::zahnrad_einfuegen_ein_schritt"]
-"net.get" = ["crates/planora-app/tests/plugins.rs::net_denied_gives_denied"]
+"rights.request" = ["crates/planora-app/tests/plugins.rs::ask_then_allow_saves_config @ \"recht\""]
+"rights.granted" = ["crates/planora-app/tests/plugin_files.rs::folder_abort_and_granted @ VERTRAG_RECHT"]
+"net.get" = ["crates/planora-app/tests/plugins.rs::net_denied_gives_denied @ \"netz\""]
 
 # --- document
-"document.get" = ["crates/planora-app/tests/plugin_tree.rs::tree_refreshes_after_commit"]
-"document.begin" = ["crates/planora-app/tests/plugin_document.rs::commit_is_one_undo_step_with_label"]
-"document.begin-long" = ["crates/planora-app/tests/plugin_document.rs::long_step_spans_calls_and_is_one_undo_step"]
-"document.remove" = ["crates/planora-app/tests/beispiel_flaeche.rs::draw_select_move_delete_each_one_step"]
-"document.set" = ["crates/planora-plugin-host/tests/host.rs::transaction_commit_once"]
-"document.commit" = ["crates/planora-app/tests/plugin_document.rs::commit_is_one_undo_step_with_label"]
-"document.rollback" = ["crates/planora-app/tests/plugin_bodies.rs::rollback_verwirft_koerper"]
-"document.state" = ["crates/planora-app/tests/plugin_document.rs::state_counts_section_and_model"]
+"document.get" = ["crates/planora-app/tests/plugin_tree.rs::tree_refreshes_after_commit @ baum-plus"]
+"document.begin" = ["crates/planora-app/tests/plugin_document.rs::commit_is_one_undo_step_with_label @ leer-commit"]
+"document.begin-long" = ["crates/planora-app/tests/plugin_document.rs::long_step_spans_calls_and_is_one_undo_step @ lang-beginn"]
+"document.remove" = ["crates/planora-plugin-host/tests/canvas.rs::layers_selection_fit_and_section_remove_reach_services @ VERTRAG_ABSCHNITT_WEG"]
+"document.set" = ["crates/planora-plugin-host/tests/host.rs::transaction_commit_once @ transaktion"]
+"document.commit" = ["crates/planora-app/tests/plugin_document.rs::commit_is_one_undo_step_with_label @ leer-commit"]
+"document.rollback" = ["crates/planora-app/tests/plugin_bodies.rs::rollback_verwirft_koerper @ koerper-rollback"]
+"document.state" = ["crates/planora-app/tests/plugin_document.rs::state_counts_section_and_model @ \"stand\""]
 
 # --- files
-"files.read" = ["crates/planora-plugin-host/tests/host.rs::file_handle_roundtrip"]
-"files.write" = ["crates/planora-app/tests/plugin_files.rs::save_file_write"]
-"files.size" = ["crates/planora-app/tests/plugin_files.rs::read_large_file_in_chunks"]
-"files.read-at" = [
-    "crates/planora-app/tests/plugin_files.rs::read_large_file_in_chunks",
-    "crates/planora-app/tests/plugin_files.rs::read_at_past_end_is_short_then_empty",
+"files.read" = [
+    "crates/planora-plugin-host/tests/host.rs::file_handle_roundtrip @ fremder-griff",
+    "crates/planora-app/tests/plugin_files.rs::open_file_read @ \"datei\"",
 ]
-"files.append" = ["crates/planora-app/tests/plugin_files.rs::append_then_finish_replaces_target_atomically"]
-"files.finish" = ["crates/planora-app/tests/plugin_files.rs::append_then_finish_replaces_target_atomically"]
-"files.abort" = ["crates/planora-app/tests/plugin_files.rs::abort_drops_appended_bytes"]
+"files.write" = ["crates/planora-app/tests/plugin_files.rs::save_file_write @ gespeichert"]
+"files.size" = ["crates/planora-app/tests/plugin_files.rs::read_large_file_in_chunks @ stueck-lesen"]
+"files.read-at" = [
+    "crates/planora-app/tests/plugin_files.rs::read_large_file_in_chunks @ stueck-lesen",
+    "crates/planora-app/tests/plugin_files.rs::read_at_past_end_is_short_then_empty @ stueck-rand",
+]
+"files.append" = ["crates/planora-app/tests/plugin_files.rs::append_then_finish_replaces_target_atomically @ stueck-halb"]
+"files.finish" = ["crates/planora-app/tests/plugin_files.rs::append_then_finish_replaces_target_atomically @ stueck-fertig"]
+"files.abort" = ["crates/planora-app/tests/plugin_files.rs::abort_drops_appended_bytes @ VERTRAG_GRIFF_ABBRUCH"]
 
 # --- folder
-"folder.list" = ["crates/planora-app/tests/plugin_files.rs::folder_read_list"]
-"folder.read" = ["crates/planora-app/tests/plugin_files.rs::folder_read_list"]
-"folder.write" = ["crates/planora-app/tests/plugin_files.rs::folder_write_needs_flag"]
-"folder.size" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant"]
-"folder.read-at" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant"]
-"folder.append" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant"]
-"folder.finish" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant"]
-"folder.abort" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant"]
+"folder.list" = ["crates/planora-app/tests/plugin_files.rs::folder_read_list @ ordner-lesen"]
+"folder.read" = ["crates/planora-app/tests/plugin_files.rs::folder_read_list @ ordner-lesen"]
+"folder.write" = ["crates/planora-app/tests/plugin_files.rs::folder_write_needs_flag @ ordner-schreiben"]
+"folder.size" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant @ ordner-stuecke"]
+"folder.read-at" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant @ ordner-stuecke"]
+"folder.append" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant @ ordner-stuecke"]
+"folder.finish" = ["crates/planora-app/tests/plugin_files.rs::folder_chunks_need_write_grant @ ordner-stuecke"]
+"folder.abort" = ["crates/planora-app/tests/plugin_files.rs::folder_abort_and_granted @ VERTRAG_ORDNER_ABBRUCH"]
 
 # --- data
-"data.list" = ["crates/planora-plugin-host/tests/data.rs::data_survives_restart"]
-"data.size" = ["crates/planora-plugin-host/tests/data.rs::data_survives_restart"]
-"data.read" = ["crates/planora-plugin-host/tests/data.rs::data_survives_restart"]
-"data.read-at" = ["crates/planora-plugin-host/tests/data.rs::data_chunks_abort_and_remove"]
-"data.write" = ["crates/planora-plugin-host/tests/data.rs::data_survives_restart"]
-"data.append" = ["crates/planora-plugin-host/tests/data.rs::data_mb_limit_counts_parts"]
-"data.finish" = ["crates/planora-plugin-host/tests/data.rs::data_chunks_abort_and_remove"]
-"data.abort" = ["crates/planora-plugin-host/tests/data.rs::data_chunks_abort_and_remove"]
-"data.remove" = ["crates/planora-plugin-host/tests/data.rs::data_chunks_abort_and_remove"]
-"data.usage" = ["crates/planora-plugin-host/tests/data.rs::data_mb_limit_counts_parts"]
+"data.list" = ["crates/planora-plugin-host/tests/data.rs::data_survives_restart @ daten-lesen"]
+"data.size" = ["crates/planora-plugin-host/tests/data.rs::data_survives_restart @ daten-lesen"]
+"data.read" = ["crates/planora-plugin-host/tests/data.rs::data_survives_restart @ daten-lesen"]
+"data.read-at" = ["crates/planora-plugin-host/tests/data.rs::data_chunks_abort_and_remove @ VERTRAG_DATEN"]
+"data.write" = ["crates/planora-plugin-host/tests/data.rs::data_survives_restart @ daten-schreiben"]
+"data.append" = ["crates/planora-plugin-host/tests/data.rs::data_mb_limit_counts_parts @ daten-voll"]
+"data.finish" = ["crates/planora-plugin-host/tests/data.rs::data_chunks_abort_and_remove @ VERTRAG_DATEN"]
+"data.abort" = ["crates/planora-plugin-host/tests/data.rs::data_chunks_abort_and_remove @ VERTRAG_DATEN"]
+"data.remove" = ["crates/planora-plugin-host/tests/data.rs::data_chunks_abort_and_remove @ VERTRAG_DATEN"]
+"data.usage" = ["crates/planora-plugin-host/tests/data.rs::data_mb_limit_counts_parts @ daten-voll"]
 
 # --- job, job-ctx
-"job.start" = ["crates/planora-plugin-host/tests/jobs.rs::job_result_arrives"]
-"job.cancel" = ["crates/planora-plugin-host/tests/jobs.rs::plugin_cancels_own_job"]
-"job-ctx.progress" = ["crates/planora-plugin-host/tests/jobs.rs::job_result_arrives"]
-"job-ctx.cancelled" = ["crates/planora-plugin-host/tests/jobs.rs::endless_job_is_killed_after_grace"]
+"job.start" = ["crates/planora-plugin-host/tests/jobs.rs::job_result_arrives @ abc"]
+"job.cancel" = ["crates/planora-plugin-host/tests/jobs.rs::plugin_cancels_own_job @ VERTRAG_JOB_ABBRUCH"]
+"job-ctx.progress" = ["crates/planora-plugin-host/tests/jobs.rs::job_result_arrives @ gezaehlt"]
+"job-ctx.cancelled" = ["crates/planora-plugin-host/tests/jobs.rs::plugin_cancels_own_job @ vertrag/abgebrochen.txt"]
 
 # --- model
-"model.sketches" = ["crates/planora-app/tests/plugin_model.rs::command_reads_model_with_right"]
-"model.profiles" = ["crates/planora-app/tests/plugin_model.rs::command_reads_model_with_right"]
-"model.bodies" = ["crates/planora-app/tests/plugin_model.rs::liste_mit_huelle_und_volumen"]
-"model.distance" = ["crates/planora-app/tests/plugin_model.rs::abstand_und_beruehrung"]
-"model.interference" = ["crates/planora-app/tests/plugin_model.rs::ueberschneidung_volumen"]
-"model.highlight" = ["crates/planora-app/tests/plugin_model.rs::hervorheben_bis_naechster_aufruf_oder_ende"]
-"model.profile" = ["crates/planora-app/tests/plugin_bodies.rs::plugin_findet_gemerktes_profil_wieder"]
+"model.sketches" = ["crates/planora-app/tests/plugin_model.rs::command_reads_model_with_right @ \"modell\""]
+"model.profiles" = ["crates/planora-app/tests/plugin_model.rs::command_reads_model_with_right @ \"modell\""]
+"model.bodies" = ["crates/planora-app/tests/plugin_model.rs::liste_mit_huelle_und_volumen @ \"liste"]
+"model.distance" = ["crates/planora-app/tests/plugin_model.rs::abstand_und_beruehrung @ abstand"]
+"model.interference" = ["crates/planora-app/tests/plugin_model.rs::ueberschneidung_volumen @ ueberschneidung"]
+"model.highlight" = ["crates/planora-app/tests/plugin_model.rs::hervorheben_bis_naechster_aufruf_oder_ende @ hervor"]
+"model.profile" = ["crates/planora-app/tests/plugin_bodies.rs::plugin_findet_gemerktes_profil_wieder @ profil-wieder"]
 
 # --- bodies
-"bodies.insert" = ["crates/planora-app/tests/plugin_bodies.rs::einfuegen_ist_ein_rueckgaengig_schritt"]
-"bodies.replace" = ["crates/planora-app/tests/plugin_bodies.rs::nutzerfarbe_gewinnt_bei_replace"]
-"bodies.remove" = ["crates/planora-app/tests/plugin_bodies.rs::eigenes_entfernen_ende_zu_ende"]
-"bodies.own" = ["crates/planora-app/tests/plugin_bodies.rs::eigene_koerper"]
+"bodies.insert" = ["crates/planora-app/tests/plugin_bodies.rs::einfuegen_ist_ein_rueckgaengig_schritt @ koerper-zwei"]
+"bodies.replace" = ["crates/planora-app/tests/plugin_bodies.rs::nutzerfarbe_gewinnt_bei_replace @ koerper-ersetzen-ordner"]
+"bodies.remove" = ["crates/planora-app/tests/plugin_bodies.rs::eigenes_entfernen_ende_zu_ende @ koerper-entfernen"]
+"bodies.own" = ["crates/planora-app/tests/plugin_bodies.rs::eigene_koerper @ koerper-eigene"]
 
 # --- canvas
-"canvas.upsert" = ["crates/planora-plugin-host/tests/canvas.rs::upsert_reaches_services"]
-"canvas.remove" = ["crates/planora-plugin-host/tests/canvas.rs::remove_hover_snap_and_hint_reach_services"]
-"canvas.clear-layer" = ["crates/planora-plugin-host/tests/canvas.rs::tool_commits_one_step_on_second_click"]
-"canvas.set-layers" = ["crates/planora-app/tests/plugin_workspace.rs::layers_are_per_tab_and_redrawn"]
-"canvas.set-snap-points" = ["crates/planora-plugin-host/tests/canvas.rs::remove_hover_snap_and_hint_reach_services"]
-"canvas.set-drag-layer" = ["crates/planora-app/tests/plugin_canvas.rs::plugin_drag_layer_moves_along"]
-"canvas.set-selection" = ["crates/planora-app/tests/plugin_workspace.rs::view_fits_first_data_and_selects_by_click"]
-"canvas.set-cursor-hint" = ["crates/planora-plugin-host/tests/canvas.rs::remove_hover_snap_and_hint_reach_services"]
-"canvas.fit-view" = ["crates/planora-app/tests/plugin_workspace.rs::view_fits_first_data_and_selects_by_click"]
-"canvas.set-grid" = ["crates/planora-app/tests/beispiel_flaeche.rs::flaeche_grid_setting_applies_and_persists"]
-"canvas.want-hover" = ["crates/planora-plugin-host/tests/canvas.rs::remove_hover_snap_and_hint_reach_services"]
-"canvas.begin-tool" = ["crates/planora-app/tests/plugin_canvas.rs::tool_commits_one_step"]
-"canvas.end-tool" = ["crates/planora-plugin-host/tests/canvas.rs::tool_commits_one_step_on_second_click"]
+"canvas.upsert" = ["crates/planora-plugin-host/tests/canvas.rs::upsert_reaches_services @ fl-zeichnen"]
+"canvas.remove" = ["crates/planora-plugin-host/tests/canvas.rs::remove_hover_snap_and_hint_reach_services @ VERTRAG_FL_ENTFERNEN"]
+"canvas.clear-layer" = ["crates/planora-plugin-host/tests/canvas.rs::tool_commits_one_step_on_second_click @ \"vorschau\""]
+"canvas.set-layers" = ["crates/planora-plugin-host/tests/canvas.rs::layers_selection_fit_and_section_remove_reach_services @ VERTRAG_FL_EBENEN"]
+"canvas.set-snap-points" = ["crates/planora-plugin-host/tests/canvas.rs::remove_hover_snap_and_hint_reach_services @ VERTRAG_FL_FANG"]
+"canvas.set-drag-layer" = ["crates/planora-app/tests/plugin_canvas.rs::plugin_drag_layer_moves_along @ fl-zieh-ebene"]
+"canvas.set-selection" = ["crates/planora-plugin-host/tests/canvas.rs::layers_selection_fit_and_section_remove_reach_services @ VERTRAG_FL_AUSWAHL"]
+"canvas.set-cursor-hint" = ["crates/planora-plugin-host/tests/canvas.rs::remove_hover_snap_and_hint_reach_services @ VERTRAG_FL_HINWEIS"]
+"canvas.fit-view" = ["crates/planora-plugin-host/tests/canvas.rs::layers_selection_fit_and_section_remove_reach_services @ VERTRAG_FL_EINPASSEN"]
+"canvas.set-grid" = ["crates/planora-plugin-host/tests/canvas.rs::layers_selection_fit_and_section_remove_reach_services @ VERTRAG_FL_RASTER"]
+"canvas.want-hover" = ["crates/planora-plugin-host/tests/canvas.rs::remove_hover_snap_and_hint_reach_services @ VERTRAG_FL_HOVER"]
+"canvas.begin-tool" = ["crates/planora-plugin-host/tests/canvas.rs::tool_commits_one_step_on_second_click @ fl-werkzeug"]
+"canvas.end-tool" = ["crates/planora-plugin-host/tests/canvas.rs::tool_commits_one_step_on_second_click @ \"vorschau\""]
 
 # --- settings, clipboard
-"settings.get" = ["crates/planora-plugin-host/tests/host.rs::settings_reach_plugin_and_survive"]
-"clipboard.write-text" = ["crates/planora-plugin-host/tests/host.rs::clipboard_write_only_when_user_triggered"]
+"settings.get" = ["crates/planora-plugin-host/tests/host.rs::settings_reach_plugin_and_survive @ einstellung-lesen"]
+"clipboard.write-text" = ["crates/planora-plugin-host/tests/host.rs::clipboard_write_only_when_user_triggered @ ablage-schreiben"]
 
 # --- Exporte
-"export.init" = ["crates/planora-plugin-host/tests/host.rs::start_registers_commands"]
-"export.handle-dialog" = ["crates/planora-plugin-host/tests/runtime.rs::hallo_dialog_roundtrip"]
-"export.on-result" = ["crates/planora-app/tests/plugins.rs::net_denied_gives_denied"]
-"export.shutdown" = ["crates/planora-plugin-host/tests/data.rs::shutdown_is_called_on_stop"]
-"export.on-document" = ["crates/planora-plugin-host/tests/host.rs::document_and_model_events_delivered"]
-"export.section-upgrade" = ["crates/planora-plugin-host/tests/host.rs::section_upgrade_called"]
-"export.tree" = ["crates/planora-plugin-host/tests/host.rs::tree_roundtrip"]
-"export.on-tree" = ["crates/planora-app/tests/plugin_tree.rs::eye_sends_set_visible"]
-"export.on-model" = ["crates/planora-app/tests/plugin_model.rs::change_notifies_once_per_frame"]
-"export.on-canvas" = ["crates/planora-plugin-host/tests/canvas.rs::pointer_down_echo"]
-"export.workspace-tree" = ["crates/planora-plugin-host/tests/canvas.rs::workspace_tree_one_node_per_element"]
-"export.on-workspace-tree" = ["crates/planora-plugin-host/tests/canvas.rs::workspace_tree_one_node_per_element"]
-"export.run-command-in" = ["crates/planora-app/tests/plugin_command_context.rs::canvas_toolbar_passes_workspace"]
-"export.context-menu" = ["crates/planora-plugin-host/tests/canvas.rs::context_menu_is_asked_and_checked"]
-"export.tooltip" = ["crates/planora-plugin-host/tests/canvas.rs::tooltip_is_asked_and_clipped"]
-"export.on-settings" = ["crates/planora-app/tests/plugin_settings.rs::settings_button_opens_dialog_and_ok_notifies"]
-"export.on-environment" = ["crates/planora-app/tests/plugin_environment.rs::theme_unit_language_reach_plugin"]
-"export.on-paste" = ["crates/planora-app/tests/plugin_clipboard.rs::paste_on_canvas_reaches_plugin"]
-"export.on-copy" = ["crates/planora-app/tests/plugin_clipboard.rs::copy_writes_system_clipboard"]
-"export.on-cut" = ["crates/planora-app/tests/plugin_clipboard.rs::cut_reaches_plugin"]
-"export.run-job" = ["crates/planora-plugin-host/tests/jobs.rs::job_result_arrives"]
-"export.on-job" = ["crates/planora-plugin-host/tests/jobs.rs::job_result_arrives"]
-"export.on-edit-body" = ["crates/planora-app/tests/plugin_bodies.rs::doppelklick_ruft_on_edit_body"]
+"export.init" = ["crates/planora-plugin-host/tests/host.rs::start_registers_commands @ hallo"]
+"export.handle-dialog" = ["crates/planora-plugin-host/tests/runtime.rs::hallo_dialog_roundtrip @ gruss"]
+"export.on-result" = ["crates/planora-app/tests/plugin_files.rs::save_file_write @ gespeichert"]
+"export.shutdown" = ["crates/planora-plugin-host/tests/data.rs::shutdown_is_called_on_stop @ vertrag/beendet.txt"]
+"export.on-document" = ["crates/planora-plugin-host/tests/host.rs::document_and_model_events_delivered @ changed-by-undo"]
+"export.section-upgrade" = ["crates/planora-plugin-host/tests/host.rs::section_upgrade_called @ programm:upgrade_section"]
+"export.tree" = ["crates/planora-plugin-host/tests/host.rs::tree_roundtrip @ wurzel"]
+"export.on-tree" = ["crates/planora-app/tests/plugin_tree.rs::eye_sends_set_visible @ baum-plus"]
+"export.on-model" = ["crates/planora-plugin-host/tests/host.rs::document_and_model_events_delivered @ modell "]
+"export.on-canvas" = ["crates/planora-plugin-host/tests/canvas.rs::pointer_down_echo @ PointerDown"]
+"export.workspace-tree" = ["crates/planora-plugin-host/tests/canvas.rs::workspace_tree_one_node_per_element @ programm:workspace_tree"]
+"export.on-workspace-tree" = ["crates/planora-plugin-host/tests/canvas.rs::workspace_tree_one_node_per_element @ programm:workspace_tree_event"]
+"export.run-command-in" = ["crates/planora-app/tests/plugin_command_context.rs::canvas_toolbar_passes_workspace @ kontext "]
+"export.context-menu" = ["crates/planora-plugin-host/tests/canvas.rs::context_menu_is_asked_and_checked @ menue-ebene"]
+"export.tooltip" = ["crates/planora-plugin-host/tests/canvas.rs::tooltip_is_asked_and_clipped @ pruef"]
+"export.on-settings" = ["crates/planora-app/tests/plugin_settings.rs::settings_button_opens_dialog_and_ok_notifies @ gitter"]
+"export.on-environment" = ["crates/planora-app/tests/plugin_environment.rs::theme_unit_language_reach_plugin @ umgebung"]
+"export.on-paste" = ["crates/planora-app/tests/plugin_clipboard.rs::paste_on_canvas_reaches_plugin @ eingefuegt"]
+"export.on-copy" = ["crates/planora-app/tests/plugin_clipboard.rs::copy_writes_system_clipboard @ kopiert"]
+"export.on-cut" = ["crates/planora-app/tests/plugin_clipboard.rs::cut_reaches_plugin @ ausgeschnitten"]
+"export.run-job" = ["crates/planora-app/tests/beispiel_flaeche.rs::raster_job_adds_one_step @ raster"]
+"export.on-job" = ["crates/planora-plugin-host/tests/jobs.rs::job_result_arrives @ done "]
+"export.on-edit-body" = ["crates/planora-app/tests/plugin_bodies.rs::doppelklick_ruft_on_edit_body @ bearbeiten"]
