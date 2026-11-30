@@ -5,19 +5,19 @@
 //!
 //! 1. Der Befehl öffnet den Datei-Dialog (`ui.choose-file`, nur CSV). Die Antwort kommt als
 //!    `on-result` mit einem Dateigriff.
-//! 2. [`starten`] startet den Job `satz` mit dem Griff als Eingabe (`job.start`). `watch =
+//! 2. [`Zahnrad::satz_starten`] startet den Job `satz` mit dem Griff als Eingabe (`job.start`). `watch =
 //!    document`: Ändert sich das Dokument, bevor das Ergebnis da ist, kommt `stale` statt `done`
 //!    und es wird nichts eingesetzt. Das Programm zeigt den Job mit „Abbrechen“ in der Statuszeile.
 //! 3. [`rechnen`] läuft in einer frischen Instanz (ohne `init`, ohne Zugriff auf Modell und
 //!    Dokument): liest die Datei in Stücken zu [`STUECK`] Bytes (`files.read-at`), meldet nach
 //!    jedem Stück den Fortschritt (`job-ctx.progress`) und fragt davor, ob abgebrochen wurde
 //!    (`job-ctx.cancelled`).
-//! 4. [`fertig`] (`on-job`, wieder in der Hauptinstanz) setzt bei `done` alle Räder in **einem**
+//! 4. [`Zahnrad::satz_fertig`] (`on-job`, wieder in der Hauptinstanz) setzt bei `done` alle Räder in **einem**
 //!    Schritt ein. Abgebrochen, veraltet oder mit einem Fehler (der die Zeilennummer nennt) bleibt
 //!    das Modell, wie es war.
 
 use crate::csv::{self, Leser, Rad};
-use crate::{SATZ_JOB, Tabelle, WARTET_DATEI, Werte, einfuegen, schritt, sperre, status};
+use crate::{Tabelle, Werte, Zahnrad, einfuegen, schritt, status};
 use planora_plugin::types::{FileFilter, FileMode, JobId, JobOutcome, StatusLevel, Watch};
 use planora_plugin::{files, job, job_ctx, tr, ui};
 
@@ -46,44 +46,63 @@ impl Werte {
     }
 }
 
-/// Läuft schon ein Satz? Dann meldet die Statuszeile es, und der zweite wird nicht gestartet (es gibt
-/// nur einen Job `satz`).
-fn laeuft() -> bool {
-    let ja = sperre(&SATZ_JOB).is_some();
-    if ja {
-        status(StatusLevel::Warning, "satz-laeuft", Vec::new());
+impl Zahnrad {
+    /// Läuft schon ein Satz? Dann meldet die Statuszeile es, und der zweite wird nicht gestartet (es
+    /// gibt nur einen Job `satz`).
+    fn satz_laeuft(&self) -> bool {
+        let ja = self.satz_job.is_some();
+        if ja {
+            status(StatusLevel::Warning, "satz-laeuft", Vec::new());
+        }
+        ja
     }
-    ja
-}
 
-/// Öffnet den Datei-Dialog (CSV); die Wahl kommt über `on-result`.
-pub fn waehlen() -> Result<(), String> {
-    if laeuft() {
-        return Ok(());
+    /// Öffnet den Datei-Dialog (CSV); die Wahl kommt über `on-result`.
+    pub(crate) fn satz_waehlen(&mut self) -> Result<(), String> {
+        if self.satz_laeuft() {
+            return Ok(());
+        }
+        let filter = [FileFilter {
+            label_key: "filter-csv".into(),
+            extensions: vec!["csv".into(), "txt".into()],
+        }];
+        let id = ui::choose_file(FileMode::Open, &filter, "");
+        self.wartet_datei = Some(id);
+        Ok(())
     }
-    let filter = [FileFilter {
-        label_key: "filter-csv".into(),
-        extensions: vec!["csv".into(), "txt".into()],
-    }];
-    let id = ui::choose_file(FileMode::Open, &filter, "");
-    *sperre(&WARTET_DATEI) = Some(id);
-    Ok(())
-}
 
-/// Startet den Job `satz` für die Datei `griff`.
-pub fn starten(griff: u64) -> Result<(), String> {
-    if laeuft() {
-        return Ok(());
+    /// Startet den Job `satz` für die Datei `griff`.
+    pub(crate) fn satz_starten(&mut self, griff: u64) -> Result<(), String> {
+        if self.satz_laeuft() {
+            return Ok(());
+        }
+        let id = job::start(
+            "satz",
+            &griff.to_le_bytes(),
+            "satz-job",
+            &[],
+            Watch::Document,
+        )?;
+        self.satz_job = Some(id);
+        Ok(())
     }
-    let id = job::start(
-        "satz",
-        &griff.to_le_bytes(),
-        "satz-job",
-        &[],
-        Watch::Document,
-    )?;
-    *sperre(&SATZ_JOB) = Some(id);
-    Ok(())
+
+    /// `on-job`: das Ergebnis des Jobs `satz`; andere Jobs gibt es nicht.
+    pub(crate) fn satz_fertig(&mut self, id: JobId, ausgang: JobOutcome) {
+        if self.satz_job.take_if(|j| *j == id).is_none() {
+            return;
+        }
+        match ausgang {
+            JobOutcome::Done(bytes) => {
+                if let Err(e) = einsetzen(&csv::dekodieren(&bytes), &self.dezimal) {
+                    melden("satz-fehler", e);
+                }
+            }
+            JobOutcome::Cancelled => status(StatusLevel::Info, "satz-abgebrochen", Vec::new()),
+            JobOutcome::Stale => status(StatusLevel::Warning, "satz-veraltet", Vec::new()),
+            JobOutcome::Failed(e) | JobOutcome::Crashed(e) => melden("satz-fehler", e),
+        }
+    }
 }
 
 /// `run-job("satz")`: die Datei lesen, in Stücken; das Ergebnis sind die Zahnräder
@@ -116,32 +135,15 @@ pub fn rechnen(eingabe: &[u8]) -> Result<Vec<u8>, String> {
     Ok(csv::kodieren(&raeder))
 }
 
-/// `on-job`: das Ergebnis des Jobs `satz`; andere Jobs gibt es nicht.
-pub fn fertig(id: JobId, ausgang: JobOutcome) {
-    if sperre(&SATZ_JOB).take_if(|j| *j == id).is_none() {
-        return;
-    }
-    match ausgang {
-        JobOutcome::Done(bytes) => {
-            if let Err(e) = einsetzen(&csv::dekodieren(&bytes)) {
-                melden("satz-fehler", e);
-            }
-        }
-        JobOutcome::Cancelled => status(StatusLevel::Info, "satz-abgebrochen", Vec::new()),
-        JobOutcome::Stale => status(StatusLevel::Warning, "satz-veraltet", Vec::new()),
-        JobOutcome::Failed(e) | JobOutcome::Crashed(e) => melden("satz-fehler", e),
-    }
-}
-
 /// Setzt alle Räder in einem Schritt ein und meldet, wie viele es waren.
-fn einsetzen(raeder: &[Rad]) -> Result<(), String> {
+fn einsetzen(raeder: &[Rad], dezimal: &str) -> Result<(), String> {
     if raeder.is_empty() {
         status(StatusLevel::Warning, "satz-leer", Vec::new());
         return Ok(());
     }
     schritt("satz-einfuegen", |t: &mut Tabelle| {
         for rad in raeder {
-            einfuegen(t, &Werte::von(rad))?;
+            einfuegen(t, &Werte::von(rad), dezimal)?;
         }
         Ok(())
     })?;

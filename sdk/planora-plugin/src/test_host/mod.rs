@@ -1,16 +1,45 @@
 //! Der Test-Host: ein nachgebauter Host im Speicher, damit Plug-in-Autoren `cargo test` ohne
 //! PlanoraCAD laufen lassen können (Feature `test-host`).
 //!
-//! ```ignore
+//! ```
 //! use planora_plugin::test_host::TestHost;
-//! use planora_plugin::types::{CommandContext, DialogEvent};
+//! use planora_plugin::types::{Command, CommandContext, Dialog, HostInfo, Registration};
+//! use planora_plugin::{Plugin, Result, ui};
+//!
+//! #[derive(Default)]
+//! struct MeinPlugin;
+//!
+//! impl Plugin for MeinPlugin {
+//!     fn init(&mut self, _info: HostInfo) -> Result<Registration> {
+//!         Ok(Registration {
+//!             commands: vec![Command {
+//!                 id: "hallo".into(),
+//!                 label_key: "hallo-befehl".into(),
+//!                 icon: None,
+//!                 shortcut: None,
+//!                 workspace: None,
+//!                 places: Vec::new(),
+//!             }],
+//!             workspaces: Vec::new(),
+//!             settings: None,
+//!         })
+//!     }
+//!
+//!     fn run_command_in(&mut self, _id: String, _ctx: CommandContext) -> Result<()> {
+//!         ui::open_dialog(&Dialog {
+//!             id: "hallo".into(),
+//!             title_key: "hallo-titel".into(),
+//!             fields: Vec::new(),
+//!         })
+//!     }
+//! }
 //!
 //! let mut host = TestHost::new();
 //! host.start(MeinPlugin::default()).unwrap();
 //! host.run_command("hallo", CommandContext { workspace: None, target: None }).unwrap();
 //! assert_eq!(host.dialogs()[0].id, "hallo");
 //! host.press_ok("hallo").unwrap();
-//! assert_eq!(host.status().unwrap().text_key, "status-fertig");
+//! assert!(host.dialogs().is_empty());
 //! ```
 //!
 //! Der Test steuert wie der Nutzer (Befehl ausführen, Dialogfeld setzen, OK drücken, im Modell
@@ -991,8 +1020,9 @@ impl TestHost {
         self.z().zustand_dokument()
     }
 
-    /// Die Texte der Schritte im Verlauf, ältester zuerst (übersetzt wie im Programm, ohne Text
-    /// der Schlüssel selbst).
+    /// Die Texte der Schritte im Verlauf, ältester zuerst. Der Text ist die Übersetzung des
+    /// Schlüssels aus `document.begin` in der Sprache des Test-Hosts; fehlt sie, steht der
+    /// Schlüssel selbst da (das Programm macht daraus „Name: Schlüssel“, der Test-Host nicht).
     pub fn undo_labels(&self) -> Vec<String> {
         self.z()
             .dokument

@@ -2,7 +2,7 @@
 //!
 //! Ein Plug-in ist eine Crate mit `crate-type = ["cdylib"]` für `wasm32-wasip2`:
 //!
-//! ```ignore
+//! ```no_run
 //! use planora_plugin::{Plugin, Result, export, types::{HostInfo, Registration}};
 //!
 //! #[derive(Default)]

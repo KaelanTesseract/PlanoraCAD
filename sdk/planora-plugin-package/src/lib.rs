@@ -1,7 +1,11 @@
 //! Manifest, Paketformat, ZIP-Leser und Lizenzliste der PlanoraCAD-Plug-ins.
 //!
-//! Das Programm und `cargo-planora` lesen und prüfen Pakete mit demselben Code. Fehler sind feste
-//! Kennungen mit Werten ([`Coded`]); übersetzt wird außerhalb dieser Crate.
+//! PlanoraCAD und `cargo-planora` lesen und prüfen Plug-in-Pakete (`.pcplugin`) mit demselben
+//! Code, damit `cargo planora check` genau das annimmt, was PlanoraCAD lädt. Die Crate enthält
+//! das Manifest (`plugin.toml`), das Paketformat samt ZIP-Leser, die Lizenzprüfung und die
+//! Lizenzliste (`licenses.toml`). Sie steht unter `GPL-3.0-only`; ein Plug-in, das nur das SDK
+//! `planora-plugin` einbindet, bleibt davon unberührt. Fehler sind feste Kennungen
+//! mit Werten ([`Coded`]); übersetzt wird außerhalb dieser Crate.
 
 pub mod code;
 pub mod features;
@@ -20,9 +24,9 @@ pub use package::{Package, PackageError, PluginFiles, Signature, write_package};
 pub use wasi::{WASI_INTERFACES, WASI_VERSION, wasi_import_ok};
 pub use zip::{ZipRead, ZipReadError, ZipReadLimits, write_zip};
 
-/// Der Major der Schnittstelle (1.0): ein Plug-in lädt nur mit gleichem Major. Die Zahlen stehen
-/// hier, weil diese Crate ohne das Programm auskommen muss; `planora-plugin-api` (Programm) und
-/// `planora-plugin` (SDK) halten dieselben Zahlen, ein Test im Programm vergleicht sie.
+/// Der Major der Schnittstelle (1.0): ein Plug-in lädt nur mit gleichem Major. PlanoraCAD und das
+/// SDK `planora-plugin` (`API_VERSION`) führen dieselben Zahlen; Tests im PlanoraCAD-Repo halten
+/// sie gleich.
 pub const API_MAJOR: u32 = 1;
 
 /// Der Minor der Schnittstelle: ein Plug-in mit `api = "<Major>.<x>"` lädt, wenn x ≤ [`API_MINOR`].

@@ -1,7 +1,7 @@
 //! Fehler als feste Kennungen mit Werten statt fertiger Sätze.
 //!
-//! Diese Crate übersetzt nichts: Das Programm setzt aus Kennung und Werten per `tr!` einen Text
-//! in der Sprache des Programms zusammen, `cargo-planora` und der Test-Host mit einer eigenen
+//! Diese Crate übersetzt nichts: PlanoraCAD setzt aus Kennung und Werten einen Text
+//! in seiner Sprache zusammen, `cargo-planora` und der Test-Host mit einer eigenen
 //! de/en-Tabelle nach Systemsprache.
 
 /// Ein Fehler mit fester Kennung (`manifest-bad-id`, `package-missing`, `zip-read-bad`, …) und

@@ -48,8 +48,6 @@ use planora_plugin::types::{
 };
 use planora_plugin::{Plugin, bodies, document, model, rights, settings, tr, ui};
 use std::f64::consts::PI;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Kennung des Zahnrad-Dialogs (Neu und Bearbeiten).
 const DIALOG_ZAHNRAD: &str = "zahnrad";
@@ -446,7 +444,7 @@ fn rezept(w: &Werte) -> BodyRecipe {
     })
 }
 
-fn eigenschaften(w: &Werte) -> BodyProps {
+fn eigenschaften(w: &Werte, dezimal: &str) -> BodyProps {
     BodyProps {
         name: tr!("zahnrad-name"),
         color: None,
@@ -454,29 +452,37 @@ fn eigenschaften(w: &Werte) -> BodyProps {
         note: Some(tr!(
             "zahnrad-bemerkung",
             z = w.zaehne,
-            m = zahl_text(w.modul)
+            m = zahl_text(w.modul, dezimal)
         )),
     }
 }
 
 // ---------------------------------------------------------------- Zustand
 
-/// Der Körper, dessen Dialog gerade offen ist (`on-edit-body`), mit seinen gespeicherten Werten;
-/// `None` beim Dialog für ein neues Zahnrad.
-static BEARBEITEN: Mutex<Option<(u64, Werte)>> = Mutex::new(None);
-/// Was auf die Antwort zum Recht `model-write` wartet, und die Kennung dieser Anfrage.
-static WARTET_SCHREIBEN: Mutex<Option<(u64, Auftrag)>> = Mutex::new(None);
-/// Die Anfrage des Datei-Dialogs für „Zahnradsatz aus Liste“.
-static WARTET_DATEI: Mutex<Option<u64>> = Mutex::new(None);
-/// Der laufende Job `satz` (höchstens einer).
-static SATZ_JOB: Mutex<Option<JobId>> = Mutex::new(None);
-/// Offene Rechte-Anfrage `model-read`: Kennung und der Dialog, der danach aufgeht.
-static WARTET_LESEN: Mutex<Option<(u64, &'static str)>> = Mutex::new(None);
-/// Die beiden gewählten Körper im Dialog „Abstand prüfen“.
-static AUSWAHL: Mutex<(Option<u64>, Option<u64>)> = Mutex::new((None, None));
-/// Einheit und Dezimalzeichen des Programms.
-static ZOLL: AtomicBool = AtomicBool::new(false);
-static DEZIMAL: Mutex<String> = Mutex::new(String::new());
+/// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können). Was zwischen zwei
+/// Aufrufen des Programms übrig bleibt, hält es in diesen Feldern (kein `static`): Das Programm
+/// legt den Typ einmal an, und ein Test mit dem Test-Host bekommt je `TestHost` ein eigenes
+/// Zahnrad, die Tests laufen darum auch parallel.
+#[derive(Default)]
+pub struct Zahnrad {
+    /// Der Körper, dessen Dialog gerade offen ist (`on-edit-body`), mit seinen gespeicherten Werten;
+    /// `None` beim Dialog für ein neues Zahnrad.
+    bearbeiten: Option<(u64, Werte)>,
+    /// Was auf die Antwort zum Recht `model-write` wartet, und die Kennung dieser Anfrage.
+    wartet_schreiben: Option<(u64, Auftrag)>,
+    /// Die Anfrage des Datei-Dialogs für „Zahnradsatz aus Liste“.
+    wartet_datei: Option<u64>,
+    /// Der laufende Job `satz` (höchstens einer).
+    satz_job: Option<JobId>,
+    /// Offene Rechte-Anfrage `model-read`: Kennung und der Dialog, der danach aufgeht.
+    wartet_lesen: Option<(u64, &'static str)>,
+    /// Die beiden gewählten Körper im Dialog „Abstand prüfen“.
+    auswahl: (Option<u64>, Option<u64>),
+    /// Einheit des Programms: Zoll statt Millimeter.
+    zoll: bool,
+    /// Dezimalzeichen des Programms (leer: Punkt).
+    dezimal: String,
+}
 
 /// Was erst nach dem Recht `model-write` geschehen darf.
 #[derive(Clone, Debug)]
@@ -487,10 +493,6 @@ enum Auftrag {
     Gegenrad(u64),
     /// Den Datei-Dialog für den Zahnradsatz öffnen.
     Satz,
-}
-
-fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Eine Einstellung als Zahl (Punkt oder Komma als Dezimalzeichen); `None` ohne gültigen Wert.
@@ -533,13 +535,13 @@ fn einstellungen() -> Dialog {
 }
 
 /// Eine Zahl auf zwei Stellen gerundet, mit dem Dezimalzeichen des Programms.
-fn zahl_text(x: f64) -> String {
+fn zahl_text(x: f64, dezimal: &str) -> String {
     let mut v = (x * 100.0).round() / 100.0;
     if v == 0.0 {
         v = 0.0; // keine „-0“
     }
     let t = format!("{v}");
-    match sperre(&DEZIMAL).as_str() {
+    match dezimal {
         "" => t,
         d => t.replace('.', d),
     }
@@ -620,46 +622,49 @@ fn werte_aus(values: Vec<(String, FieldValue)>, alt: &Werte) -> Werte {
     w
 }
 
-/// Fügt ein Zahnrad ein (`ziel = None`) oder ersetzt den Körper `ziel`: ein Schritt.
-fn ausfuehren(ziel: Option<u64>, w: &Werte) -> Result<(), String> {
-    if !schreibrecht(&Auftrag::Zahnrad(ziel, w.clone())) {
-        return Ok(());
-    }
-    match ziel {
-        None => schritt("zahnrad-einfuegen", |t| einfuegen(t, w)),
-        // Leerer Text: Das Programm nennt den Schritt „<Name> bearbeiten“.
-        Some(id) => schritt("", |t| {
-            bodies::replace(id, &rezept(w), &eigenschaften(w), &w.kodieren())?;
-            t.setzen(id, w.clone());
-            Ok(())
-        }),
-    }
-}
-
 /// Setzt das Zahnrad `w` ins Modell und merkt seine Werte in der Tabelle.
-fn einfuegen(t: &mut Tabelle, w: &Werte) -> Result<(), String> {
-    let id = bodies::insert(&rezept(w), &eigenschaften(w), &w.kodieren())?;
+fn einfuegen(t: &mut Tabelle, w: &Werte, dezimal: &str) -> Result<(), String> {
+    let id = bodies::insert(&rezept(w), &eigenschaften(w, dezimal), &w.kodieren())?;
     t.setzen(id, w.clone());
     Ok(())
 }
 
-/// Hat das Plug-in das Recht `model-write`? Wenn nicht, fragt es danach und merkt sich den
-/// `auftrag`, den [`fortsetzen`] nach der Antwort ausführt.
-fn schreibrecht(auftrag: &Auftrag) -> bool {
-    if rights::granted(Right::ModelWrite) {
-        return true;
+impl Zahnrad {
+    /// Fügt ein Zahnrad ein (`ziel = None`) oder ersetzt den Körper `ziel`: ein Schritt.
+    fn ausfuehren(&mut self, ziel: Option<u64>, w: &Werte) -> Result<(), String> {
+        if !self.schreibrecht(&Auftrag::Zahnrad(ziel, w.clone())) {
+            return Ok(());
+        }
+        let dezimal = self.dezimal.as_str();
+        match ziel {
+            None => schritt("zahnrad-einfuegen", |t| einfuegen(t, w, dezimal)),
+            // Leerer Text: Das Programm nennt den Schritt „<Name> bearbeiten“.
+            Some(id) => schritt("", |t| {
+                bodies::replace(id, &rezept(w), &eigenschaften(w, dezimal), &w.kodieren())?;
+                t.setzen(id, w.clone());
+                Ok(())
+            }),
+        }
     }
-    let r = rights::request(Right::ModelWrite);
-    *sperre(&WARTET_SCHREIBEN) = Some((r, auftrag.clone()));
-    false
-}
 
-/// Führt einen Auftrag aus, der auf das Recht `model-write` gewartet hat.
-fn fortsetzen(auftrag: Auftrag) -> Result<(), String> {
-    match auftrag {
-        Auftrag::Zahnrad(ziel, w) => ausfuehren(ziel, &w),
-        Auftrag::Gegenrad(id) => gegenrad(Some(id)),
-        Auftrag::Satz => satz::waehlen(),
+    /// Hat das Plug-in das Recht `model-write`? Wenn nicht, fragt es danach und merkt sich den
+    /// `auftrag`, den [`Zahnrad::fortsetzen`] nach der Antwort ausführt.
+    fn schreibrecht(&mut self, auftrag: &Auftrag) -> bool {
+        if rights::granted(Right::ModelWrite) {
+            return true;
+        }
+        let r = rights::request(Right::ModelWrite);
+        self.wartet_schreiben = Some((r, auftrag.clone()));
+        false
+    }
+
+    /// Führt einen Auftrag aus, der auf das Recht `model-write` gewartet hat.
+    fn fortsetzen(&mut self, auftrag: Auftrag) -> Result<(), String> {
+        match auftrag {
+            Auftrag::Zahnrad(ziel, w) => self.ausfuehren(ziel, &w),
+            Auftrag::Gegenrad(id) => self.gegenrad(Some(id)),
+            Auftrag::Satz => self.satz_waehlen(),
+        }
     }
 }
 
@@ -777,27 +782,30 @@ fn winkel_gegenrad(w1: &Werte, zaehne2: u32) -> f64 {
 /// „Gegenrad einfügen“ zum Körper `ziel`: gleiches Modul, die Zähne der Einstellung, Abstand der
 /// Achsen m·(z₁ + z₂)/2 in +x-Richtung. Nur für Zahnräder dieses Plug-ins: Bei einem fremden
 /// Körper (oder ohne Ziel) eine Warnung in der Statuszeile, und nichts ändert sich.
-fn gegenrad(ziel: Option<u64>) -> Result<(), String> {
-    let Some(id) = ziel else {
-        return gegenrad_fremd();
-    };
-    if !schreibrecht(&Auftrag::Gegenrad(id)) {
-        return Ok(());
+impl Zahnrad {
+    fn gegenrad(&mut self, ziel: Option<u64>) -> Result<(), String> {
+        let Some(id) = ziel else {
+            return gegenrad_fremd();
+        };
+        if !self.schreibrecht(&Auftrag::Gegenrad(id)) {
+            return Ok(());
+        }
+        let tabelle = Tabelle::lesen()?;
+        let Some(w1) = tabelle.werte(id) else {
+            return gegenrad_fremd();
+        };
+        let mut w2 = w1.clone();
+        w2.zaehne = zaehne_gegenrad();
+        w2.bohrung_passend(w1.bohrung);
+        w2.x = w1.x + w1.modul * f64::from(w1.zaehne + w2.zaehne) / 2.0;
+        w2.winkel = winkel_gegenrad(w1, w2.zaehne);
+        if let Err(key) = w2.pruefen() {
+            ui::message(Level::Warning, &tr!(key));
+            return Ok(());
+        }
+        let dezimal = self.dezimal.as_str();
+        schritt("gegenrad-einfuegen", |t| einfuegen(t, &w2, dezimal))
     }
-    let tabelle = Tabelle::lesen()?;
-    let Some(w1) = tabelle.werte(id) else {
-        return gegenrad_fremd();
-    };
-    let mut w2 = w1.clone();
-    w2.zaehne = zaehne_gegenrad();
-    w2.bohrung_passend(w1.bohrung);
-    w2.x = w1.x + w1.modul * f64::from(w1.zaehne + w2.zaehne) / 2.0;
-    w2.winkel = winkel_gegenrad(w1, w2.zaehne);
-    if let Err(key) = w2.pruefen() {
-        ui::message(Level::Warning, &tr!(key));
-        return Ok(());
-    }
-    schritt("gegenrad-einfuegen", |t| einfuegen(t, &w2))
 }
 
 fn gegenrad_fremd() -> Result<(), String> {
@@ -807,20 +815,22 @@ fn gegenrad_fremd() -> Result<(), String> {
 
 /// „OK“ im Zahnrad-Dialog: Werte prüfen (bei Fehlern Meldung und Dialog wieder auf), dann
 /// einfügen bzw. ersetzen.
-fn zahnrad_ok(values: Vec<(String, FieldValue)>) -> Result<(), String> {
-    let offen = sperre(&BEARBEITEN).take();
-    let alt = offen
-        .as_ref()
-        .map(|(_, w)| w.clone())
-        .unwrap_or_else(Werte::vorgabe);
-    let w = werte_aus(values, &alt);
-    if let Err(key) = w.pruefen() {
-        ui::message(Level::Warning, &tr!(key));
-        let bearbeiten = offen.is_some();
-        *sperre(&BEARBEITEN) = offen.map(|(id, _)| (id, w.clone()));
-        return zahnrad_dialog(&w, bearbeiten);
+impl Zahnrad {
+    fn zahnrad_ok(&mut self, values: Vec<(String, FieldValue)>) -> Result<(), String> {
+        let offen = self.bearbeiten.take();
+        let alt = offen
+            .as_ref()
+            .map(|(_, w)| w.clone())
+            .unwrap_or_else(Werte::vorgabe);
+        let w = werte_aus(values, &alt);
+        if let Err(key) = w.pruefen() {
+            ui::message(Level::Warning, &tr!(key));
+            let bearbeiten = offen.is_some();
+            self.bearbeiten = offen.map(|(id, _)| (id, w.clone()));
+            return zahnrad_dialog(&w, bearbeiten);
+        }
+        self.ausfuehren(offen.map(|(id, _)| id), &w)
     }
-    ausfuehren(offen.map(|(id, _)| id), &w)
 }
 
 // ---------------------------------------------------------------- Abstand prüfen
@@ -862,72 +872,73 @@ fn status(level: StatusLevel, text_key: &str, args: Vec<(String, String)>) {
     });
 }
 
-/// Hebt die gewählten Körper hervor; sind beide gewählt, nennt die Statuszeile Abstand und
-/// Überschneidung (oder warum sie sich nicht messen lassen).
-fn abstand_messen() {
-    let (a, b) = *sperre(&AUSWAHL);
-    model::highlight(&[a, b].into_iter().flatten().collect::<Vec<_>>());
-    let (Some(a), Some(b)) = (a, b) else {
-        return;
-    };
-    match (model::distance(a, b), model::interference(a, b)) {
-        (Ok(d), Ok(v)) => {
-            let (laenge, raum, f) = if ZOLL.load(Ordering::Relaxed) {
-                ("in", "in³", 25.4)
-            } else {
-                ("mm", "mm³", 1.0)
-            };
-            status(
-                StatusLevel::Info,
-                "abstand-ergebnis",
-                vec![
-                    ("abstand".to_string(), zahl_text(d / f)),
-                    ("laenge".to_string(), laenge.to_string()),
-                    ("volumen".to_string(), zahl_text(v / (f * f * f))),
-                    ("raum".to_string(), raum.to_string()),
-                ],
-            );
+impl Zahnrad {
+    /// Hebt die gewählten Körper hervor; sind beide gewählt, nennt die Statuszeile Abstand und
+    /// Überschneidung (oder warum sie sich nicht messen lassen).
+    fn abstand_messen(&self) {
+        let (a, b) = self.auswahl;
+        model::highlight(&[a, b].into_iter().flatten().collect::<Vec<_>>());
+        let (Some(a), Some(b)) = (a, b) else {
+            return;
+        };
+        match (model::distance(a, b), model::interference(a, b)) {
+            (Ok(d), Ok(v)) => {
+                let (laenge, raum, f) = if self.zoll {
+                    ("in", "in³", 25.4)
+                } else {
+                    ("mm", "mm³", 1.0)
+                };
+                status(
+                    StatusLevel::Info,
+                    "abstand-ergebnis",
+                    vec![
+                        ("abstand".to_string(), zahl_text(d / f, &self.dezimal)),
+                        ("laenge".to_string(), laenge.to_string()),
+                        (
+                            "volumen".to_string(),
+                            zahl_text(v / (f * f * f), &self.dezimal),
+                        ),
+                        ("raum".to_string(), raum.to_string()),
+                    ],
+                );
+            }
+            (Err(e), _) | (_, Err(e)) => status(
+                StatusLevel::Warning,
+                "abstand-fehler",
+                vec![("fehler".to_string(), e)],
+            ),
         }
-        (Err(e), _) | (_, Err(e)) => status(
-            StatusLevel::Warning,
-            "abstand-fehler",
-            vec![("fehler".to_string(), e)],
-        ),
     }
-}
 
-/// Öffnet `dialog`; ohne Recht `model-read` fragt das Plug-in zuerst (die Wahlfelder brauchen
-/// es) und öffnet den Dialog nach der Antwort.
-fn mit_lesen(dialog: &'static str) -> Result<(), String> {
-    if rights::granted(Right::ModelRead) {
-        oeffnen(dialog)
-    } else {
-        let r = rights::request(Right::ModelRead);
-        *sperre(&WARTET_LESEN) = Some((r, dialog));
-        Ok(())
+    /// Öffnet `dialog`; ohne Recht `model-read` fragt das Plug-in zuerst (die Wahlfelder brauchen
+    /// es) und öffnet den Dialog nach der Antwort.
+    fn mit_lesen(&mut self, dialog: &'static str) -> Result<(), String> {
+        if rights::granted(Right::ModelRead) {
+            self.oeffnen(dialog)
+        } else {
+            let r = rights::request(Right::ModelRead);
+            self.wartet_lesen = Some((r, dialog));
+            Ok(())
+        }
     }
-}
 
-fn oeffnen(dialog: &str) -> Result<(), String> {
-    if dialog == DIALOG_ABSTAND {
-        *sperre(&AUSWAHL) = (None, None);
-        abstand_dialog()
-    } else {
-        *sperre(&BEARBEITEN) = None;
-        zahnrad_dialog(&Werte::vorgabe(), false)
+    fn oeffnen(&mut self, dialog: &str) -> Result<(), String> {
+        if dialog == DIALOG_ABSTAND {
+            self.auswahl = (None, None);
+            abstand_dialog()
+        } else {
+            self.bearbeiten = None;
+            zahnrad_dialog(&Werte::vorgabe(), false)
+        }
     }
 }
 
 // ---------------------------------------------------------------- Vertrag
 
-/// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können).
-#[derive(Default)]
-pub struct Zahnrad;
-
 impl Plugin for Zahnrad {
     fn init(&mut self, info: HostInfo) -> Result<Registration, String> {
-        ZOLL.store(info.unit == LengthUnit::Inch, Ordering::Relaxed);
-        *sperre(&DEZIMAL) = info.decimal;
+        self.zoll = info.unit == LengthUnit::Inch;
+        self.dezimal = info.decimal;
         let befehl = |id: &str, label_key: &str, icon: Option<&str>, platz: &str| Command {
             id: id.into(),
             label_key: label_key.into(),
@@ -951,26 +962,26 @@ impl Plugin for Zahnrad {
 
     fn run_command_in(&mut self, id: String, ctx: CommandContext) -> Result<(), String> {
         match id.as_str() {
-            "zahnrad" => mit_lesen(DIALOG_ZAHNRAD),
+            "zahnrad" => self.mit_lesen(DIALOG_ZAHNRAD),
             "satz" => {
-                if schreibrecht(&Auftrag::Satz) {
-                    satz::waehlen()
+                if self.schreibrecht(&Auftrag::Satz) {
+                    self.satz_waehlen()
                 } else {
                     Ok(())
                 }
             }
-            "gegenrad" => gegenrad(ctx.target),
-            "abstand" => mit_lesen(DIALOG_ABSTAND),
+            "gegenrad" => self.gegenrad(ctx.target),
+            "abstand" => self.mit_lesen(DIALOG_ABSTAND),
             _ => Err(format!("unbekannter Befehl: {id}")),
         }
     }
 
     fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<(), String> {
         match (id.as_str(), event) {
-            (DIALOG_ZAHNRAD, DialogEvent::Ok(values)) => zahnrad_ok(values),
+            (DIALOG_ZAHNRAD, DialogEvent::Ok(values)) => self.zahnrad_ok(values),
             (DIALOG_ZAHNRAD, DialogEvent::Cancel) => {
                 // Abbrechen: nichts geändert.
-                *sperre(&BEARBEITEN) = None;
+                self.bearbeiten = None;
                 Ok(())
             }
             (DIALOG_ABSTAND, DialogEvent::Changed((feld, FieldValue::Picked(p)))) => {
@@ -978,20 +989,17 @@ impl Plugin for Zahnrad {
                     Picked::Body(k) => Some(k),
                     _ => None,
                 };
-                {
-                    let mut auswahl = sperre(&AUSWAHL);
-                    match feld.as_str() {
-                        "a" => auswahl.0 = koerper,
-                        "b" => auswahl.1 = koerper,
-                        _ => return Ok(()),
-                    }
+                match feld.as_str() {
+                    "a" => self.auswahl.0 = koerper,
+                    "b" => self.auswahl.1 = koerper,
+                    _ => return Ok(()),
                 }
-                abstand_messen();
+                self.abstand_messen();
                 Ok(())
             }
             (DIALOG_ABSTAND, DialogEvent::Ok(_) | DialogEvent::Cancel) => {
                 // Der Dialog schließt: Hervorhebung aus.
-                *sperre(&AUSWAHL) = (None, None);
+                self.auswahl = (None, None);
                 model::highlight(&[]);
                 Ok(())
             }
@@ -1000,21 +1008,21 @@ impl Plugin for Zahnrad {
     }
 
     fn on_result(&mut self, id: u64, result: RequestResult) {
-        let lesen = sperre(&WARTET_LESEN).take_if(|(r, _)| *r == id);
+        let lesen = self.wartet_lesen.take_if(|(r, _)| *r == id);
         if let Some((_, dialog)) = lesen {
             if !matches!(result, RequestResult::Granted) {
                 // Ohne Recht geht der Dialog trotzdem auf; die Wahlfelder sind dann gesperrt.
                 ui::message(Level::Warning, &tr!("recht-lesen"));
             }
-            if let Err(e) = oeffnen(dialog) {
+            if let Err(e) = self.oeffnen(dialog) {
                 ui::message(Level::Error, &e);
             }
             return;
         }
-        let schreiben = sperre(&WARTET_SCHREIBEN).take_if(|(r, _)| *r == id);
+        let schreiben = self.wartet_schreiben.take_if(|(r, _)| *r == id);
         if let Some((_, auftrag)) = schreiben {
             let ergebnis = if matches!(result, RequestResult::Granted) {
-                fortsetzen(auftrag)
+                self.fortsetzen(auftrag)
             } else {
                 Err(tr!("recht-schreiben"))
             };
@@ -1024,9 +1032,9 @@ impl Plugin for Zahnrad {
             return;
         }
         // Die Antwort des Datei-Dialogs („Zahnradsatz aus Liste“): bei „Abbrechen“ geschieht nichts.
-        if sperre(&WARTET_DATEI).take_if(|r| *r == id).is_some() {
+        if self.wartet_datei.take_if(|r| *r == id).is_some() {
             let fehler = match result {
-                RequestResult::File(griff) => satz::starten(griff).err(),
+                RequestResult::File(griff) => self.satz_starten(griff).err(),
                 RequestResult::Failed(e) => Some(e),
                 _ => None,
             };
@@ -1040,13 +1048,13 @@ impl Plugin for Zahnrad {
         let Some(w) = Werte::lesen(&params) else {
             return Err(tr!("fehler-parameter"));
         };
-        *sperre(&BEARBEITEN) = Some((body, w.clone()));
+        self.bearbeiten = Some((body, w.clone()));
         zahnrad_dialog(&w, true)
     }
 
     fn on_environment(&mut self, e: Environment) {
-        ZOLL.store(e.unit == LengthUnit::Inch, Ordering::Relaxed);
-        *sperre(&DEZIMAL) = e.decimal;
+        self.zoll = e.unit == LengthUnit::Inch;
+        self.dezimal = e.decimal;
     }
 
     // Ein anderes Dokument: Die Wahl in „Abstand prüfen“ gilt nicht mehr (ein offener
@@ -1056,7 +1064,7 @@ impl Plugin for Zahnrad {
             e,
             DocumentEvent::Opened | DocumentEvent::Switched | DocumentEvent::Closed
         ) {
-            *sperre(&AUSWAHL) = (None, None);
+            self.auswahl = (None, None);
         }
     }
 
@@ -1071,6 +1079,7 @@ impl Plugin for Zahnrad {
     // Ein Knoten je Zahnrad; der Tooltip nennt Modul und Zähne. Ohne das Recht `model-write`
     // (`bodies.own`) bleibt der Baum leer.
     fn tree(&mut self) -> Vec<TreeNode> {
+        let dezimal = self.dezimal.as_str();
         zahnraeder()
             .unwrap_or_default()
             .into_iter()
@@ -1081,7 +1090,11 @@ impl Plugin for Zahnrad {
                 icon: None,
                 visible: None,
                 commands: vec!["gegenrad".into()],
-                tooltip: Some(tr!("zahnrad-tooltip", m = zahl_text(w.modul), z = w.zaehne)),
+                tooltip: Some(tr!(
+                    "zahnrad-tooltip",
+                    m = zahl_text(w.modul, dezimal),
+                    z = w.zaehne
+                )),
             })
             .collect()
     }
@@ -1089,7 +1102,7 @@ impl Plugin for Zahnrad {
     fn on_tree(&mut self, node: String, e: TreeEvent) {
         if let TreeEvent::Command(c) = e
             && c == "gegenrad"
-            && let Err(e) = gegenrad(node.parse().ok())
+            && let Err(e) = self.gegenrad(node.parse().ok())
         {
             ui::message(Level::Error, &e);
         }
@@ -1104,7 +1117,7 @@ impl Plugin for Zahnrad {
     }
 
     fn on_job(&mut self, id: JobId, outcome: JobOutcome) {
-        satz::fertig(id, outcome);
+        self.satz_fertig(id, outcome);
     }
 }
 

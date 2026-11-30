@@ -462,15 +462,15 @@ pub fn check_component_api(wasm: &[u8], api: Option<&str>) -> Vec<Befund> {
     out
 }
 
-/// Die importierte Schnittstelle `name` der Vertragswelt.
-/// Passt die Vertragsversion der Komponente (`planora:plugin@<major>.<minor>.<patch>`) zur
-/// Schnittstelle? Dieselbe Regel wie für `api` im Manifest ([`api_supported`]): gleicher Major,
-/// Minor höchstens der des SDK. Der wasmtime-Linker des Programms bindet `@1.0.0` auch gegen eine
-/// Schnittstelle `@1.1.0`.
+/// Die Nebenversion aus `<major>.<minor>.<patch>` (`None`, wenn sie keine Zahl ist).
 fn vertrag_minor(have: &str) -> Option<u32> {
     have.split('.').nth(1).and_then(|m| m.parse().ok())
 }
 
+/// Passt die Vertragsversion der Komponente (`planora:plugin@<major>.<minor>.<patch>`) zur
+/// Schnittstelle? Dieselbe Regel wie für `api` im Manifest ([`api_supported`]): gleicher Major,
+/// Minor höchstens der des SDK. Der wasmtime-Linker des Programms bindet `@1.0.0` auch gegen eine
+/// Schnittstelle `@1.1.0`.
 fn vertrag_ok(have: &str) -> bool {
     let mut teile = have.splitn(3, '.');
     match (teile.next(), teile.next(), teile.next()) {

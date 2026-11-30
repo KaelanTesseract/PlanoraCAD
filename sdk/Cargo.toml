@@ -9,6 +9,7 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Dennis Guse"]
+repository = "https://github.com/KaelanTesseract/PlanoraCAD"
 publish = false
 
 [workspace.dependencies]

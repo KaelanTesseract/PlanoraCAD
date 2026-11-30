@@ -7,6 +7,8 @@ rust-version.workspace = true
 license = "GPL-3.0-only"
 publish.workspace = true
 authors.workspace = true
+repository.workspace = true
+documentation = "https://github.com/KaelanTesseract/PlanoraCAD/blob/master/docs/plugins/entwickler.md"
 
 [dependencies]
 miniz_oxide.workspace = true

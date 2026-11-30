@@ -1,6 +1,7 @@
-//! Lizenzen von Plug-ins: welche SPDX-Ausdrücke zu PlanoraCAD (GPL-3.0) passen. Die Liste ist
-//! genau die `allow`-Liste aus `deny.toml` (ein Test im Host hält beide gleich); der Installationsdialog
-//! zeigt bei einer anderen Lizenz nur einen Hinweis, er verbietet nichts.
+//! Lizenzen von Plug-ins: welche SPDX-Ausdrücke zu PlanoraCAD (GPL-3.0) passen. PlanoraCAD
+//! prüft beim Installieren die Angabe `license` in der `plugin.toml` mit [`license_ok`] und
+//! `cargo planora check` mit derselben Regel; bei einer anderen Lizenz erscheint nur ein
+//! Hinweis, verboten wird nichts.
 
 /// Kennung, wenn `licenses.toml` eines Pakets nicht gelesen werden kann (Wert: `error`). Der Text
 /// dazu kommt mit der Lizenzliste des Pakets.
@@ -8,7 +9,8 @@ pub const CODE_LICENSES_BAD: &str = "licenses-bad";
 /// Kennung, wenn `licenses.toml` zu groß ist (Wert: `max_mib`).
 pub const CODE_LICENSES_TOO_LARGE: &str = "licenses-too-large";
 
-/// Die GPL-verträglichen Lizenzen (wie `[licenses] allow` in `deny.toml`).
+/// Die SPDX-Kennungen, die PlanoraCAD als GPL-3.0-verträglich kennt. Ein Ausdruck gilt, wenn er
+/// sich über `OR`, `AND` und `WITH` aus diesen Kennungen zusammensetzt (siehe [`license_ok`]).
 pub const GPL_COMPATIBLE: &[&str] = &[
     "MIT",
     "Apache-2.0",

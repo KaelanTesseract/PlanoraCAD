@@ -2,29 +2,22 @@
 //! `test-host`): so prüft ein Plug-in-Entwickler seine Befehle, Dialoge, Jobs und den Verlauf, ohne
 //! das Programm zu starten (`cargo test`).
 //!
-//! Das Plug-in hält seinen Zustand in `static`-Werten (wie ein Plug-in in einer Instanz des
-//! Programms): Die Tests laufen darum nacheinander (`SERIELL`), nicht gleichzeitig.
-
 use beispiel_zahnrad::Zahnrad;
 use beispiel_zahnrad::csv::{self, Art};
 use planora_plugin::test_host::{TestBody, TestHost};
 use planora_plugin::types::{BodyRecipe, CommandContext, FieldValue, Right, StatusLevel};
-use std::sync::{Mutex, MutexGuard};
 
-static SERIELL: Mutex<()> = Mutex::new(());
-
-/// Ein gestartetes Plug-in (englisch) mit beiden Rechten; der Wächter hält die Tests auseinander.
-fn gestartet() -> (MutexGuard<'static, ()>, TestHost) {
-    let wache = SERIELL.lock().unwrap_or_else(|e| e.into_inner());
+/// Ein gestartetes Plug-in (englisch) mit beiden Rechten.
+fn gestartet() -> TestHost {
     let mut host = TestHost::new()
         .with_plugin_id("planora.beispiel-zahnrad")
         .with_language("en")
         .with_texts("de", include_str!("../languages/de.ftl"))
         .with_texts("en", include_str!("../languages/en.ftl"));
-    host.start(Zahnrad).unwrap();
+    host.start(Zahnrad::default()).unwrap();
     host.grant(Right::ModelRead);
     host.grant(Right::ModelWrite);
-    (wache, host)
+    host
 }
 
 fn ohne_ziel() -> CommandContext {
@@ -81,7 +74,7 @@ fn status(host: &TestHost) -> (StatusLevel, String) {
 
 #[test]
 fn gegenrad_auf_eigenem_zahnrad() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     let z1 = 20.0;
     let id = zahnrad(&mut host, z1);
     host.run_command("gegenrad", mit_ziel(id)).unwrap();
@@ -118,7 +111,7 @@ fn gegenrad_auf_eigenem_zahnrad() {
 
 #[test]
 fn gegenrad_zaehlt_aus_der_einstellung() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     let id = zahnrad(&mut host, 30.0);
     host.set_setting("zaehne-gegenrad", "17");
     host.run_command("gegenrad", mit_ziel(id)).unwrap();
@@ -140,7 +133,7 @@ fn gegenrad_zaehlt_aus_der_einstellung() {
 
 #[test]
 fn gegenrad_auf_fremdem_koerper_warnt() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     // Ein Körper des Nutzers und einer eines anderen Plug-ins.
     for besitzer in [None, Some("x.y")] {
         let fremd = host.add_body(besitzer, "Fremd");
@@ -167,7 +160,7 @@ fn gegenrad_auf_fremdem_koerper_warnt() {
 
 #[test]
 fn baumknoten_mit_tooltip() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     assert!(host.tree().is_empty(), "ohne Zahnrad kein Knoten");
     let id = zahnrad(&mut host, 24.0);
     let baum = host.tree();
@@ -179,7 +172,7 @@ fn baumknoten_mit_tooltip() {
 
 #[test]
 fn baum_folgt_rueckgaengig_und_bearbeiten() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     let id = zahnrad(&mut host, 24.0);
     host.run_command("gegenrad", mit_ziel(id)).unwrap();
     assert_eq!(host.tree().len(), 2);
@@ -229,7 +222,7 @@ fn fuellen(n: usize) -> (String, usize) {
 
 #[test]
 fn zu_lange_zeile_an_jeder_stelle() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     let stueck = 64 * 1024;
     // Die lange Zeile (5000 Zeichen, Kommentar) liegt am Anfang, mitten im Stück, über der
     // Stückgrenze, genau davor und genau dahinter.
@@ -265,7 +258,7 @@ fn zu_lange_zeile_an_jeder_stelle() {
 
 #[test]
 fn modul_aus_einstellung() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     host.set_setting("modul", "3");
     zahnrad(&mut host, 20.0);
     assert_eq!(
@@ -299,7 +292,7 @@ fn satz_waehlen(host: &mut TestHost, inhalt: &str) {
 
 #[test]
 fn satz_aus_csv_ein_schritt() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     satz_waehlen(&mut host, &liste(3));
     let koerper = host.bodies();
     assert_eq!(koerper.len(), 3);
@@ -323,7 +316,7 @@ fn satz_aus_csv_ein_schritt() {
 
 #[test]
 fn satz_aus_csv_in_stuecken() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     // Gut 150 KiB: 1000 Zeilen, dazwischen lange Kommentarzeilen, manche Zeile liegt über einer
     // Stückgrenze (64 KiB).
     let mut text = String::from("# Zahnradsatz\n");
@@ -341,7 +334,7 @@ fn satz_aus_csv_in_stuecken() {
 
 #[test]
 fn satz_abbrechen_hinterlaesst_nichts() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     // Über 64 KiB, also mindestens zwei Stücke; die Zeilen sind in Ordnung.
     let mut text = String::new();
     for i in 0..200 {
@@ -362,7 +355,7 @@ fn satz_abbrechen_hinterlaesst_nichts() {
 
 #[test]
 fn satz_fehlerhafte_zeile() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     satz_waehlen(&mut host, "2;20;10;0;0\na;b\n2;20;10;50;0\n");
     assert!(host.bodies().is_empty());
     assert!(host.undo_labels().is_empty());
@@ -374,7 +367,7 @@ fn satz_fehlerhafte_zeile() {
 
 #[test]
 fn satz_fehler_bei_ungueltigem_wert() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     // 5 Zähne sind zu wenig; die Zeilennummer zählt die Kopfzeile mit.
     satz_waehlen(
         &mut host,
@@ -388,7 +381,7 @@ fn satz_fehler_bei_ungueltigem_wert() {
 
 #[test]
 fn satz_hoechstens_1000_raeder() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     satz_waehlen(&mut host, &liste(1000));
     assert_eq!(host.bodies().len(), 1000);
     assert_eq!(host.undo_labels().len(), 1);
@@ -402,7 +395,7 @@ fn satz_hoechstens_1000_raeder() {
 
 #[test]
 fn satz_ohne_datei_oder_leer() {
-    let (_wache, mut host) = gestartet();
+    let mut host = gestartet();
     // „Abbrechen“ im Datei-Dialog: nichts geschieht.
     host.run_command("satz", ohne_ziel()).unwrap();
     host.answer_file(None);
