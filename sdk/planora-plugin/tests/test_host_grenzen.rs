@@ -40,6 +40,7 @@ fn befehl(id: &str, workspace: Option<&str>) -> Command {
 /// Alle Befehle des Test-Plug-ins.
 const BEFEHLE: &[&str] = &[
     "dialoge",
+    "balken",
     "datei-filter",
     "datei",
     "netz",
@@ -235,6 +236,14 @@ impl Plugin for Grenzen {
                     button: None,
                 });
                 ui::progress(&key, "label", None);
+            }
+            "balken" => {
+                // Ein Balken mehr als `max-bars`: der älteste (`b0`) fällt weg; ein bekannter
+                // Schlüssel wird nur erneuert.
+                for i in 0..=grenze("max-bars") {
+                    ui::progress(&format!("b{i}"), "label", Some(0.5));
+                }
+                ui::progress("b1", "label", Some(0.75));
             }
             "ebenen" => {
                 let max = grenze("max-layers");
@@ -529,8 +538,29 @@ fn hoechstens_max_layers_ebenen() {
     let mut host = gestartet();
     host.run_command("ebenen", ctx()).unwrap();
     let r = &p(&host).results;
-    assert_ne!(r[0], "ok", "{r:?}");
+    let max = grenze("max-layers");
+    assert!(
+        text_ist(
+            &r[0],
+            &format!("Zu viele Ebenen (höchstens {max})"),
+            &format!("Too many layers (at most {max})")
+        ),
+        "{r:?}"
+    );
     assert_eq!(r[1], "ok", "{r:?}");
+}
+
+/// Wie im Programm (`plugin_status::MAX_BARS`): höchstens `max-bars` Balken je Plug-in, der
+/// älteste fällt weg.
+#[test]
+fn hoechstens_max_bars_balken() {
+    let mut host = gestartet();
+    host.run_command("balken", ctx()).unwrap();
+    let max = grenze("max-bars");
+    assert_eq!(host.progress("b0"), None, "der älteste ist weg");
+    assert_eq!(host.progress("b1"), Some(Some(0.75)));
+    assert_eq!(host.progress(&format!("b{max}")), Some(Some(0.5)));
+    assert!(host.log().is_empty(), "{:?}", host.log());
 }
 
 #[test]

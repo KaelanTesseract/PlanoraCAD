@@ -3008,4 +3008,172 @@ mod tests {
         assert!(!bietet("wasi:http/types@0.2.0"));
         assert!(!bietet(&format!("wasi:cli/run@{version}")));
     }
+
+    /// Die Importe des Vertrags aus der WIT-Datei: Schnittstelle → Funktionen (Namen ohne `%`).
+    fn vertrag_importe() -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+        let mut resolve = wit_parser::Resolve::default();
+        let paket = resolve
+            .push_str("plugin.wit", planora_plugin_api::WIT)
+            .unwrap();
+        let welt = resolve.select_world(&[paket], Some("plugin")).unwrap();
+        let mut out = std::collections::BTreeMap::new();
+        for item in resolve.worlds[welt].imports.values() {
+            if let wit_parser::WorldItem::Interface { id, .. } = item {
+                let i = &resolve.interfaces[*id];
+                if !i.functions.is_empty() {
+                    out.insert(
+                        i.name.clone().unwrap(),
+                        i.functions.keys().cloned().collect(),
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    /// Die Funktionen, die dieser Quelltext (ohne Tests) selbst in Instanzen des Vertrags
+    /// anlegt (`func_wrap("…")` nach `instance(&name("…"))` bzw. `planora:plugin/…@`): die rohen
+    /// Fassungen aus `roh_binden*`.
+    fn rohe_bindungen() -> Vec<(String, String)> {
+        let quelle = include_str!("runtime.rs");
+        let quelle = &quelle[..quelle.find("#[cfg(test)]").unwrap()];
+        let wort = |rest: &str| -> String {
+            rest.chars()
+                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+                .collect()
+        };
+        let mut marken: Vec<(usize, Option<String>, Option<String>)> = Vec::new();
+        for anfang in ["instance(&name(\"", "instance(&format!(\"planora:plugin/"] {
+            for (i, _) in quelle.match_indices(anfang) {
+                marken.push((i, Some(wort(&quelle[i + anfang.len()..])), None));
+            }
+        }
+        for (i, _) in quelle.match_indices("func_wrap(") {
+            let rest = quelle[i + "func_wrap(".len()..].trim_start();
+            if let Some(rest) = rest.strip_prefix('"') {
+                marken.push((i, None, Some(wort(rest))));
+            }
+        }
+        marken.sort_by_key(|m| m.0);
+        let mut instanz: Option<String> = None;
+        let mut out = Vec::new();
+        for (_, i, f) in marken {
+            if let Some(i) = i {
+                instanz = Some(i);
+            } else if let (Some(i), Some(f)) = (&instanz, f) {
+                out.push((i.clone(), f));
+            }
+        }
+        out
+    }
+
+    /// Jede Funktion, die der Vertrag importiert, steht im Linker des Hosts (`add_to_linker` und
+    /// die rohen Fassungen), und die rohen Fassungen legen keine an, die der Vertrag nicht kennt
+    /// (Etappe 7, Task 18; sonst bliebe ein Tippfehler in `func_wrap` unbemerkt und die
+    /// geprüfte Fassung wirkungslos).
+    #[test]
+    fn vertrag_importe_gleich_dem_linker() {
+        let wit = vertrag_importe();
+        assert_eq!(wit.len(), 16, "{wit:?}");
+        assert_eq!(wit.values().map(|f| f.len()).sum::<usize>(), 75);
+        let engine = Engine::new().unwrap();
+        let linker = engine.linker().unwrap();
+        // Kennt der Linker die Funktion schon, scheitert ein zweites Anlegen (ohne Überschreiben).
+        let bietet = |schnittstelle: &str, f: &str| {
+            let mut l = linker.clone();
+            l.allow_shadowing(false);
+            let mut i = l
+                .instance(&format!("planora:plugin/{schnittstelle}@{VERTRAG}"))
+                .unwrap();
+            i.func_wrap(f, |_, (): ()| Ok(())).is_err()
+        };
+        for (schnittstelle, funktionen) in &wit {
+            for f in funktionen {
+                assert!(
+                    bietet(schnittstelle, f),
+                    "{schnittstelle}.{f} fehlt im Linker"
+                );
+            }
+            // Gegenprobe: ein Name, den es nicht gibt.
+            assert!(!bietet(schnittstelle, "gibt-es-nicht"), "{schnittstelle}");
+        }
+        assert!(!bietet("gibt-es-nicht", "write"));
+        let roh = rohe_bindungen();
+        assert!(roh.len() > 30, "{roh:?}");
+        for (schnittstelle, f) in &roh {
+            assert!(
+                wit.get(schnittstelle).is_some_and(|w| w.contains(f)),
+                "roh gebunden, aber nicht im Vertrag: {schnittstelle}.{f}"
+            );
+        }
+        // Die Fassungen, die das Kommentar von `roh_binden` nennt, sind wirklich roh.
+        for (s, f) in [
+            ("log", "write"),
+            ("ui", "close-dialog"),
+            ("canvas", "want-hover"),
+            ("folder", "list"),
+            ("bodies", "replace"),
+        ] {
+            assert!(
+                roh.iter().any(|(a, b)| a == s && b == f),
+                "{s}.{f} nicht roh: {roh:?}"
+            );
+        }
+    }
+
+    /// Eine Komponente, die nur das Kernmodul aus `abschnitte` enthält (Kopf und Abschnitte von
+    /// Hand: Kennung, Länge als ein Byte, Inhalt).
+    fn probe(abschnitte: &[(u8, &[u8])]) -> Vec<u8> {
+        let mut modul = b"\0asm\x01\0\0\0".to_vec();
+        for (id, inhalt) in abschnitte {
+            modul.push(*id);
+            modul.push(u8::try_from(inhalt.len()).unwrap());
+            modul.extend_from_slice(inhalt);
+        }
+        let mut komponente = b"\0asm\x0d\0\x01\0".to_vec();
+        komponente.push(1); // Abschnitt „Kernmodul“
+        komponente.push(u8::try_from(modul.len()).unwrap());
+        komponente.extend(modul);
+        komponente
+    }
+
+    /// `HOST_FEATURES` (Paket, von `cargo planora check` benutzt) nimmt genau die Probe-Module,
+    /// die `Component::new` der Engine des Hosts nimmt: Threads, GC und Exceptions nicht,
+    /// Memory64, Tail-Call und mehrere Speicher schon (Etappe 7, Task 18). Jede Probe ist mit
+    /// allen Erweiterungen gültig, sonst bewiese die Gleichheit nichts.
+    #[test]
+    fn host_features_gleich_wasmtime() {
+        use planora_plugin_package::features::{HOST_FEATURES, WasmFeatures, validate};
+        let typ: &[u8] = &[1, 0x60, 0, 0]; // eine Funktion () -> ()
+        let proben: Vec<(&str, Vec<u8>, bool)> = vec![
+            ("leer", probe(&[]), true),
+            ("threads", probe(&[(5, &[1, 0x03, 1, 1])]), false),
+            ("memory64", probe(&[(5, &[1, 0x04, 1])]), true),
+            ("multi-memory", probe(&[(5, &[2, 0, 1, 0, 1])]), true),
+            ("gc", probe(&[(1, &[1, 0x5f, 0])]), false),
+            ("exceptions", probe(&[(1, typ), (13, &[1, 0, 0])]), false),
+            (
+                "tail-call",
+                probe(&[(1, typ), (3, &[1, 0]), (10, &[1, 4, 0, 0x12, 0, 0x0b])]),
+                true,
+            ),
+        ];
+        let engine = Engine::new().unwrap();
+        for (name, bytes, erwartet) in &proben {
+            assert_eq!(
+                validate(bytes, WasmFeatures::all()),
+                Ok(()),
+                "{name}: Probe kaputt"
+            );
+            let wasmtime = Component::new(&engine.inner, bytes);
+            let paket = validate(bytes, HOST_FEATURES);
+            assert_eq!(
+                wasmtime.is_ok(),
+                paket.is_ok(),
+                "{name}: wasmtime {:?}, HOST_FEATURES {paket:?}",
+                wasmtime.err().map(|e| format!("{e:#}"))
+            );
+            assert_eq!(paket.is_ok(), *erwartet, "{name}: {paket:?}");
+        }
+    }
 }

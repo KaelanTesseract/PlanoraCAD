@@ -10,7 +10,6 @@ use planora_plugin_package::package::{MAX_ENTRIES, MAX_PACKAGE, MAX_WASM};
 use planora_plugin_package::{Coded, Manifest, api_supported, wasi_import_ok};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use wasmparser::{Validator, WasmFeatures};
 use wit_parser::{
     Function, Handle, InterfaceId, Resolve, Type, TypeDefKind, WorldId, WorldItem, WorldKey,
 };
@@ -76,15 +75,9 @@ pub const MAX_ICON_BYTES: u64 = 256 << 10;
 /// Die Sprachen, die jedes Plug-in mitbringen muss.
 const PFLICHTSPRACHEN: &[&str] = &["de", "en"];
 
-/// Die Wasm-Erweiterungen, die der Host beim Übersetzen erlaubt: die Vorgabe von wasmtime
-/// (`Config::features` mit Cranelift: WASM3 und wide-arithmetic) ohne die Teile, die der Host nicht
-/// einbaut (Crate-Features `gc` und `threads` aus), mit Komponentenmodell, ohne dessen async-Teil.
-pub const HOST_FEATURES: WasmFeatures = WasmFeatures::WASM3
-    .union(WasmFeatures::WIDE_ARITHMETIC)
-    .union(WasmFeatures::COMPONENT_MODEL)
-    .difference(WasmFeatures::GC_TYPES)
-    .difference(WasmFeatures::EXCEPTIONS)
-    .difference(WasmFeatures::THREADS);
+/// Die Wasm-Erweiterungen, die der Host beim Übersetzen erlaubt; eine Quelle im Paket
+/// `planora-plugin-package`, die das Programm gegen wasmtime prüft.
+pub use planora_plugin_package::HOST_FEATURES;
 
 /// Baut das Plug-in (Debug) und prüft den Entwicklerordner. Fehler beim Bauen selbst kommen als
 /// `Err`; die Befunde der Prüfung als Liste (Rückgabewert des Befehls 1, wenn ein Fehler dabei ist).
@@ -353,8 +346,8 @@ pub fn check_component(wasm: &[u8]) -> Vec<Befund> {
         return out;
     }
     // Die ganze Komponente samt Kernmodulen, wie `Component::new` im Host.
-    if let Err(e) = Validator::new_with_features(HOST_FEATURES).validate_all(wasm) {
-        out.push(Befund::fehler("component-invalid").mit("error", e.message()));
+    if let Err(e) = planora_plugin_package::features::validate(wasm, HOST_FEATURES) {
+        out.push(Befund::fehler("component-invalid").mit("error", e));
         return out;
     }
     let (r, welt) = match wit_component::decode(wasm) {

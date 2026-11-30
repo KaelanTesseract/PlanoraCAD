@@ -104,6 +104,9 @@ bytes = "1"
 async-trait = "0.1"
 tokio = { version = "1", default-features = false, features = ["time"] }
 sha2 = "0.10"
+# Liest die WIT-Datei des Vertrags im Beweis-Test (Etappe 7, Task 18); schon über die Makros von
+# wasmtime im Baum (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT). Nur als dev-dependency.
+wit-parser = "0.261"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

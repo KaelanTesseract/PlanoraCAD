@@ -86,12 +86,24 @@
 //! Ordner aber den neuen Wert bekommt).
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
+//!
+//! Beweis vor dem Einfrieren (Etappe 7, Task 18): Befehl `vertrag`, das Ziel wählt den Fall (die
+//! 100 Befehle sind voll; dafür fiel `vorschau-gleich`, das dasselbe tat wie `bausteine`): 1
+//! `log.write` („vertrag log.write“, Warnung), 2 Dialog `vertrag` öffnen, 3 ihn mit
+//! `ui.close-dialog` schließen, 4 Datenordner (`append`, `finish`, `read-at`, `abort`, `remove`;
+//! meldet „vertrag-daten <Bytes 2..5> | abort <Fehler> | liste [<Namen>]“), 5 `job.cancel` (Job
+//! `zaehlen`, sofort abgebrochen; meldet „vertrag-abbruch <id>“), 6 bis 9 Fläche `pruef`
+//! (`remove` der Linie 41 von 41 und 42 auf Ebene `vertrag`, `want-hover` an, `set-snap-points`
+//! (1, 2) und (3, 4), `set-cursor-hint` „vertrag-hinweis“), 10 `files.abort` am gewählten Griff
+//! (meldet „vertrag-griff <Fehler von finish>“), 11 `shutdown` schreibt danach
+//! `vertrag/beendet.txt` in den Datenordner.
 
 // `ui::choose_file` hat mehr als sieben Parameter.
 #![allow(clippy::too_many_arguments)]
 
 use planora_plugin::draw::{
     Color, ColorRole, Element, Geometry, Style, Units, Writer, read_elements, write_ids,
+    write_points,
 };
 // Die Grenzfälle mit Riesenwerten (`riesentext`, `riesen-bytes`, `riesenliste`, `riesenfilter`,
 // `zwei-gb-text`) rufen die Bindung von `wit-bindgen` unmittelbar: Zeiger und Länge gehen
@@ -103,8 +115,8 @@ use planora_plugin::draw::{
 use planora_plugin::raw::planora::plugin as roh;
 use planora_plugin::types::*;
 use planora_plugin::{
-    Plugin, bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, model,
-    net, rights, settings, ui,
+    Plugin, bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, log,
+    model, net, rights, settings, ui,
 };
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -197,7 +209,7 @@ const BEFEHLE: [&str; 87] = [
     "baum-tooltip",
     "bausteine",
     "vorschau-zwei",
-    "vorschau-gleich",
+    "vertrag",
     "speichern",
     "griff-eins",
     "ordner-recht",
@@ -1032,6 +1044,96 @@ fn kurz<T>(r: Result<T, String>) -> String {
     }
 }
 
+/// Nach `vertrag` Fall 11: `shutdown` schreibt `vertrag/beendet.txt`.
+static BEENDEN: AtomicBool = AtomicBool::new(false);
+
+/// Die Beweisfälle vor dem Einfrieren (Etappe 7, Task 18) im Befehl `vertrag`; das Ziel wählt
+/// den Fall (die 100 Befehle sind voll). Jeder ruft einen Import, den sonst kein Fall prüft.
+fn vertrag_fall(fall: u64) -> Result<(), String> {
+    match fall {
+        // `log.write`: ein Eintrag im Protokoll des Plug-ins.
+        1 => {
+            log::write(Level::Warning, "vertrag log.write");
+            Ok(())
+        }
+        // `ui.open-dialog` und `ui.close-dialog` (Fall 3) mit der Kennung `vertrag`.
+        2 => ui::open_dialog(&Dialog {
+            id: "vertrag".into(),
+            title_key: "vertrag-titel".into(),
+            fields: vec![],
+        }),
+        3 => {
+            ui::close_dialog("vertrag");
+            Ok(())
+        }
+        // Eigener Datenordner: `append` und `finish`, `read-at`, `abort` und `remove`.
+        4 => {
+            data::append(Area::Data, "vertrag/t.bin", b"abc")?;
+            data::append(Area::Data, "vertrag/t.bin", b"defg")?;
+            data::finish(Area::Data, "vertrag/t.bin")?;
+            let at = data::read_at(Area::Data, "vertrag/t.bin", 2, 3)?;
+            data::append(Area::Data, "vertrag/weg.bin", b"halb")?;
+            data::abort(Area::Data, "vertrag/weg.bin");
+            let weg = kurz(data::size(Area::Data, "vertrag/weg.bin"));
+            data::remove(Area::Data, "vertrag/t.bin")?;
+            let namen = data::list(Area::Data, "vertrag")?.join(",");
+            ui::message(
+                Level::Info,
+                &format!(
+                    "vertrag-daten {} | abort {weg} | liste [{namen}]",
+                    String::from_utf8_lossy(&at)
+                ),
+            );
+            Ok(())
+        }
+        // `job.cancel`: ein Job `zaehlen`, sofort abgebrochen; `on-job` meldet „job <id>
+        // cancelled“.
+        5 => {
+            let id = job::start("zaehlen", b"100", "job-text", &[], Watch::None)?;
+            job::cancel(id);
+            ui::message(Level::Info, &format!("vertrag-abbruch {id}"));
+            Ok(())
+        }
+        // Zeichenfläche `pruef`: `remove` (zwei Linien, eine entfernt), `want-hover`,
+        // `set-snap-points` und `set-cursor-hint`.
+        6 => {
+            let zwei = [
+                linie_mit(41, [0.0, 0.0], [1.0, 0.0]),
+                linie_mit(42, [0.0, 1.0], [1.0, 1.0]),
+            ];
+            canvas::upsert("pruef", "vertrag", &bytes(&zwei))?;
+            canvas::remove("pruef", "vertrag", &write_ids(&[41]))
+        }
+        7 => {
+            canvas::want_hover("pruef", true);
+            Ok(())
+        }
+        8 => canvas::set_snap_points("pruef", "vertrag", &write_points(&[[1.0, 2.0], [3.0, 4.0]])),
+        9 => {
+            canvas::set_cursor_hint("vertrag-hinweis");
+            Ok(())
+        }
+        // `files.abort`: an den gewählten Griff anhängen und verwerfen; `finish` danach scheitert
+        // (`not-appending`), die Datei bleibt unverändert.
+        10 => {
+            let h = GRIFF.load(Ordering::Relaxed);
+            files::append(h, b"halb")?;
+            files::abort(h);
+            ui::message(
+                Level::Info,
+                &format!("vertrag-griff {}", kurz(files::finish(h))),
+            );
+            Ok(())
+        }
+        // `shutdown`: siehe [`BEENDEN`].
+        11 => {
+            BEENDEN.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        _ => Err(format!("unbekannter Fall {fall}")),
+    }
+}
+
 /// Der Körper, den der Dialog „bearbeiten“ ersetzt (Etappe 6, Task 11).
 static EDIT_KOERPER: AtomicU64 = AtomicU64::new(0);
 
@@ -1757,7 +1859,7 @@ impl Faelle {
                     Err(e) => Err(format!("socket: {e}")),
                 }
             }
-            "bausteine" | "vorschau-gleich" => ui::open_dialog(&bausteine()),
+            "bausteine" => ui::open_dialog(&bausteine()),
             // Derselbe Dialog noch einmal, die Vorschau mit nur zwei Linien.
             "vorschau-zwei" => {
                 let mut d = bausteine();
@@ -2119,7 +2221,13 @@ impl Plugin for Faelle {
         }
     }
 
-    fn shutdown(&mut self) {}
+    fn shutdown(&mut self) {
+        // Nach `vertrag` Fall 11 hinterlässt das Ende eine Datei im Datenordner (Beweis, dass
+        // das Programm `shutdown` ruft); sonst nichts, damit andere Tests ihren Ordner sehen.
+        if BEENDEN.load(Ordering::Relaxed) {
+            let _ = data::write(Area::Data, "vertrag/beendet.txt", b"beendet");
+        }
+    }
 
     fn on_canvas(&mut self, workspace: String, e: CanvasEvent) -> Result<(), String> {
         if FL_ENDLOS.load(Ordering::Relaxed) {
@@ -2238,6 +2346,9 @@ impl Plugin for Faelle {
         }
         if id == "koerper" {
             return koerper_fall(ctx.target.unwrap_or(0));
+        }
+        if id == "vertrag" {
+            return vertrag_fall(ctx.target.unwrap_or(0));
         }
         if id == "kontext" || id == "platz-koerper" {
             // Meldet, womit der Befehl aufgerufen wurde (Arbeitsbereich und Ziel).

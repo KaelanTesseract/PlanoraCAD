@@ -99,7 +99,8 @@ fn show_one(ctx: &egui::Context, plugins: &mut Plugins, w: &mut LogWindow) -> (b
                             }
                         });
                     ui.add_space(theme::SPACE_2);
-                    ui.add(
+                    theme::text_field(
+                        ui,
                         egui::TextEdit::singleline(&mut search)
                             .hint_text(tr!("plugin-log-search"))
                             .desired_width(200.0),

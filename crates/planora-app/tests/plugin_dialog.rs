@@ -20,8 +20,8 @@ use planora_plugin_host::EntryState;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
 use planora_plugin_host::runtime::{
-    Column, Dialog, DialogEvent, Field, FieldKind, FieldValue, NumberField, OptionItem, PickKind,
-    Picked, Row, Unit,
+    Column, CommandContext, Dialog, DialogEvent, Field, FieldKind, FieldValue, NumberField,
+    OptionItem, PickKind, Picked, Row, Unit,
 };
 use planora_project::config::Config;
 use planora_render::ViewFace;
@@ -394,6 +394,46 @@ fn klick_bei(ws: &mut Workspace, ctx: &egui::Context, at: Pos2) -> Vec<Seen> {
     bild(ws, ctx, a);
     bild(ws, ctx, b);
     bild(ws, ctx, c)
+}
+
+/// Beweis vor dem Einfrieren (Task 18): `ui.close-dialog` schließt den offenen Dialog des
+/// Plug-ins (`vertrag` Fall 2 öffnet „Vertrag“, Fall 3 schließt ihn); ein zweites Schließen
+/// tut nichts.
+#[test]
+fn close_dialog_closes_plugin_dialog() {
+    let (mut ws, ctx) = arbeitsbereich("schliessen", &["test-faelle"]);
+    let fall = |ws: &mut Workspace, n: u64| {
+        ws.plugins.host.run_command_in(
+            FAELLE,
+            "vertrag",
+            CommandContext {
+                workspace: None,
+                target: Some(n),
+            },
+        );
+    };
+    fall(&mut ws, 2);
+    let seen = bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.dialogs.len(), 1);
+    assert_eq!(ws.plugins.dialogs[0].spec.id, "vertrag");
+    assert!(find(&seen, "Vertrag").is_some(), "{}", join(&seen));
+    fall(&mut ws, 3);
+    let seen = bild(&mut ws, &ctx, vec![]);
+    assert!(ws.plugins.dialogs.is_empty(), "Dialog zu");
+    assert!(find(&seen, "Vertrag").is_none(), "{}", join(&seen));
+    fall(&mut ws, 3);
+    bild(&mut ws, &ctx, vec![]);
+    assert!(ws.plugins.dialogs.is_empty());
+    assert_eq!(
+        ws.plugins
+            .host
+            .entries()
+            .iter()
+            .find(|e| e.id == FAELLE)
+            .unwrap()
+            .state,
+        EntryState::Running
+    );
 }
 
 #[test]
@@ -1668,7 +1708,7 @@ fn preview_follows_plugin_reopen() {
     };
     assert_eq!(stand(&ws), (4, 1, 1));
     // Gleiche Bytes: nichts neu.
-    ws.plugins.host.run_command(FAELLE, "vorschau-gleich");
+    ws.plugins.host.run_command(FAELLE, "bausteine");
     for _ in 0..20 {
         bild(&mut ws, &ctx, vec![]);
         std::thread::sleep(Duration::from_millis(10));

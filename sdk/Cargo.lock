@@ -192,6 +192,7 @@ dependencies = [
  "semver",
  "serde",
  "toml",
+ "wasmparser 0.262.0",
 ]
 
 [[package]]

@@ -101,6 +101,8 @@ pub const LIMITS: &[(&str, u64)] = &[
         "max-file-handles",
         planora_plugin_host::MAX_FILE_HANDLES as u64,
     ),
+    // Programm: Fortschrittsbalken aus `ui.progress` je Plug-in
+    ("max-bars", crate::plugin_status::MAX_BARS as u64),
     (
         "max-folder-entries",
         planora_plugin_host::MAX_FOLDER_ENTRIES as u64,

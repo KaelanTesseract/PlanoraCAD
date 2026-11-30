@@ -723,3 +723,36 @@ fn job_inputs_together_are_capped() {
     h.poll();
     aufraeumen(&p);
 }
+
+/// Beweis vor dem Einfrieren (Task 18): Das Plug-in bricht seinen eigenen Job mit `job.cancel`
+/// ab (`vertrag` Fall 5); der Job fragt `cancelled` ab und endet sofort, `on-job` bekommt
+/// `cancelled`.
+#[test]
+fn plugin_cancels_own_job() {
+    let (mut h, p) = gestartet("selbst-abbrechen");
+    let t = Instant::now();
+    h.run_command_in(
+        FAELLE,
+        "vertrag",
+        CommandContext {
+            workspace: None,
+            target: Some(5),
+        },
+    );
+    let events = h.poll();
+    assert_eq!(
+        meldungen(&events),
+        [(Level::Info, "vertrag-abbruch 1".to_string())]
+    );
+    let (_, jobs) = fertig(&mut h, 1, Duration::from_secs(10));
+    assert_eq!(jobs[0].outcome, JobOutcome::Cancelled);
+    // `zaehlen` braucht ohne Abbruch über 1 s; abgebrochen endet es vor der Gnadenfrist.
+    assert!(t.elapsed() < CANCEL_GRACE, "{:?}", t.elapsed());
+    let job = jobs.into_iter().next().unwrap();
+    h.deliver_job(job.clone(), job.outcome.clone());
+    assert_eq!(
+        meldungen(&h.poll()),
+        [(Level::Info, "job 1 cancelled".to_string())]
+    );
+    aufraeumen(&p);
+}

@@ -15,7 +15,7 @@ use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
 use planora_plugin_host::rights::Answer;
-use planora_plugin_host::runtime::FileMode;
+use planora_plugin_host::runtime::{CommandContext, FileMode};
 use planora_project::config::{Config, PluginConfig};
 use planora_project::library::Library;
 use std::path::{Path, PathBuf};
@@ -585,6 +585,30 @@ fn append_then_finish_replaces_target_atomically() {
     let neu = std::fs::read(&b).unwrap();
     assert_eq!(neu.len(), 3 << 20);
     assert!(neu.iter().enumerate().all(|(i, v)| *v == (i % 251) as u8));
+    assert_eq!(namen(&daten), ["b.txt"]);
+}
+
+/// `files.abort` (Beweis vor dem Einfrieren, Task 18): `vertrag` Fall 10 hängt an den gewählten
+/// Griff an und verwirft; die Zwischendatei ist weg, das Ziel bleibt, `finish` danach scheitert
+/// mit `not-appending`.
+#[test]
+fn abort_drops_appended_bytes() {
+    let (mut ws, ctx, root) = arbeitsbereich("stueck-abbruch");
+    let daten = root.join("daten");
+    let b = daten.join("b.txt");
+    std::fs::write(&b, "alt").unwrap();
+    ziel_waehlen(&mut ws, &ctx, &b);
+    plugin_document::run_command_in(
+        &mut ws,
+        FAELLE,
+        "vertrag",
+        CommandContext {
+            workspace: None,
+            target: Some(10),
+        },
+    );
+    hat(&meldungen(&mut ws, &ctx), "vertrag-griff not-appending");
+    assert_eq!(std::fs::read(&b).unwrap(), b"alt");
     assert_eq!(namen(&daten), ["b.txt"]);
 }
 

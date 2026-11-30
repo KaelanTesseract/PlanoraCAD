@@ -4,6 +4,7 @@
 //! Kennungen mit Werten ([`Coded`]); übersetzt wird außerhalb dieser Crate.
 
 pub mod code;
+pub mod features;
 pub mod license_list;
 pub mod licenses;
 pub mod manifest;
@@ -12,6 +13,7 @@ pub mod wasi;
 pub mod zip;
 
 pub use code::Coded;
+pub use features::HOST_FEATURES;
 pub use license_list::{Library, LicenseList, Licenses, read_licenses};
 pub use manifest::{Manifest, ManifestError, Right};
 pub use package::{Package, PackageError, PluginFiles, Signature, write_package};

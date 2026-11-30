@@ -249,7 +249,7 @@ fn log_write_steht_im_protokoll() {
     planora_i18n::with_lang(&planora_i18n::german(), || {
         // `test-faelle` meldet beim Start einen unbekannten Platz (`menu.nirgends`) als Eintrag
         // in sein Protokoll (`HostEvent::Log`, wie `log.write`).
-        let h = harness("log", Config::default());
+        let mut h = harness("log", Config::default());
         let plugin = eintraege(&h, LogKind::Plugin);
         assert!(
             plugin.iter().any(|t| t.contains("menu.nirgends")),
@@ -262,6 +262,32 @@ fn log_write_steht_im_protokoll() {
                 .find(|e| e.kind == LogKind::Plugin)
                 .unwrap();
         assert_eq!(e.level, Level::Warning);
+        // Ein echter Aufruf von `log.write` aus dem Plug-in (`vertrag` Fall 1, Beweis vor dem
+        // Einfrieren): Text und Stufe kommen unverändert an, und zwar nur einmal.
+        plugin_document::run_command_in(
+            &mut h.ws,
+            FAELLE,
+            "vertrag",
+            CommandContext {
+                workspace: None,
+                target: Some(1),
+            },
+        );
+        bild(&mut h, vec![]);
+        bild(&mut h, vec![]);
+        let neu: Vec<_> =
+            h.ws.plugins
+                .log
+                .entries(FAELLE)
+                .filter(|e| e.kind == LogKind::Plugin && e.text == "vertrag log.write")
+                .map(|e| e.level)
+                .collect();
+        assert_eq!(
+            neu,
+            [Level::Warning],
+            "{:?}",
+            eintraege(&h, LogKind::Plugin)
+        );
     });
 }
 

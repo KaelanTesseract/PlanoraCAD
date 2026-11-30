@@ -7,8 +7,8 @@ use planora_plugin_host::canvas::{CanvasCall, CanvasMode};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
 use planora_plugin_host::runtime::{
-    CanvasEvent, Level, Modifiers, MouseButton, PluginError, Pointer, Section, SnapKind, ToolEnd,
-    TreeEvent,
+    CanvasEvent, CommandContext, Level, Modifiers, MouseButton, PluginError, Pointer, Section,
+    SnapKind, ToolEnd, TreeEvent,
 };
 use planora_plugin_host::{EntryState, HostEvent, HostServices, PluginHost};
 use std::collections::BTreeMap;
@@ -317,6 +317,10 @@ fn tool_commits_one_step_on_second_click() {
     );
     klick(&mut h, 5.0);
     assert_eq!(rec.dokument(), ["begin:linie", "set", "commit"]);
+    // Die Vorschau wird geleert (`clear-layer`), bevor das Werkzeug endet.
+    assert!(rec.calls().iter().any(
+        |c| matches!(c, CanvasCall::ClearLayer { workspace, layer } if workspace == "pruef" && layer == "vorschau")
+    ));
     assert!(
         rec.calls()
             .iter()
@@ -452,4 +456,59 @@ fn workspace_switch_is_not_a_user_call() {
             meldungen(&ev)
         );
     }
+}
+
+/// Führt den Fall `fall` des Befehls `vertrag` aus (Ziel des Aufrufs).
+fn vertrag(h: &mut PluginHost, fall: u64) {
+    h.run_command_in(
+        FAELLE,
+        "vertrag",
+        CommandContext {
+            workspace: None,
+            target: Some(fall),
+        },
+    );
+}
+
+/// Beweis vor dem Einfrieren (Task 18): `canvas.remove`, `canvas.want-hover`,
+/// `canvas.set-snap-points` und `canvas.set-cursor-hint` (übersetzt) kommen geprüft und gelesen
+/// bei den Diensten des Programms an (`vertrag` Fall 6 bis 9).
+#[test]
+fn remove_hover_snap_and_hint_reach_services() {
+    let (mut h, rec) = faelle_mit_diensten();
+    vertrag(&mut h, 6);
+    let calls = rec.calls();
+    assert!(
+        matches!(&calls[..], [
+            CanvasCall::Upsert { layer, elements, .. },
+            CanvasCall::Remove { workspace, layer: l2, ids },
+        ] if layer == "vertrag" && elements.len() == 2 && workspace == "pruef" && l2 == "vertrag" && ids == &[41]),
+        "{calls:?}"
+    );
+    vertrag(&mut h, 7);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::WantHover { workspace, on: true }) if workspace == "pruef"),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, 8);
+    assert!(
+        matches!(rec.calls().last(), Some(CanvasCall::SetSnapPoints { workspace, layer, points })
+            if workspace == "pruef" && layer == "vertrag" && points == &[[1.0, 2.0], [3.0, 4.0]]),
+        "{:?}",
+        rec.calls()
+    );
+    vertrag(&mut h, 9);
+    let hinweis = match rec.calls().last() {
+        Some(CanvasCall::SetCursorHint { text }) => text.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        matches!(
+            hinweis.as_deref(),
+            Some("Vertrag: Punkt wählen" | "Contract: select point")
+        ),
+        "{hinweis:?}"
+    );
+    assert!(meldungen(&h.poll()).is_empty());
 }

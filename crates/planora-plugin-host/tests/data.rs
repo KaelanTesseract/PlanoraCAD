@@ -6,7 +6,7 @@ use planora_plugin_host::data::{self, DATA_FULL, Datenordner};
 use planora_plugin_host::manifest::Manifest;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self, Places};
-use planora_plugin_host::runtime::{Area, Level};
+use planora_plugin_host::runtime::{Area, CommandContext, Level};
 use planora_plugin_host::{EntryState, HostEvent, PluginHost};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -69,6 +69,30 @@ fn gestartet(p: &Places) -> PluginHost {
 /// Führt `befehl` aus und gibt die Meldungen von test-faelle zurück.
 fn befehl(h: &mut PluginHost, befehl: &str) -> Vec<(Level, String)> {
     h.run_command(FAELLE, befehl);
+    h.poll()
+        .into_iter()
+        .filter_map(|e| match e {
+            HostEvent::Message {
+                plugin,
+                level,
+                text,
+            } if plugin == FAELLE => Some((level, text)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Führt den Fall `fall` des Befehls `vertrag` aus (Ziel des Aufrufs) und gibt die Meldungen
+/// zurück.
+fn vertrag(h: &mut PluginHost, fall: u64) -> Vec<(Level, String)> {
+    h.run_command_in(
+        FAELLE,
+        "vertrag",
+        CommandContext {
+            workspace: None,
+            target: Some(fall),
+        },
+    );
     h.poll()
         .into_iter()
         .filter_map(|e| match e {
@@ -577,4 +601,47 @@ fn remove_while_loading_leaves_no_data_folder() {
     std::thread::sleep(Duration::from_millis(300));
     bis_ruhig(&mut h);
     assert!(!daten(&p).exists(), "{:?}", dateien(&daten(&p)));
+}
+
+/// Beweis vor dem Einfrieren (Task 18): `data.finish` nach zwei `append`, `data.read-at`,
+/// `data.abort` (die Zwischendatei ist weg, die Datei gibt es nicht) und `data.remove`; danach
+/// liegt nichts mehr im Ordner, und der Zähler steht wieder auf 0.
+#[test]
+fn data_chunks_abort_and_remove() {
+    let p = orte("vertrag-daten");
+    let mut h = gestartet(&p);
+    let m = eine(vertrag(&mut h, 4));
+    let (vorn, rest) = m.split_once(" | abort ").unwrap();
+    assert_eq!(vorn, "vertrag-daten cde", "{m}");
+    let (abort, liste) = rest.split_once(" | liste ").unwrap();
+    assert_ne!(abort, "ok", "{m}");
+    assert_eq!(liste, "[]", "{m}");
+    let ordner = daten(&p).join("data/vertrag");
+    assert!(ordner.is_dir());
+    assert_eq!(
+        std::fs::read_dir(&ordner).unwrap().count(),
+        0,
+        "keine Datei, kein Teil"
+    );
+    assert_eq!(h.data_folder(FAELLE).unwrap().usage(), 0);
+}
+
+/// Beweis vor dem Einfrieren (Task 18): Das Programm ruft `shutdown` beim Beenden der Instanz
+/// (hier ein Neustart); test-faelle schreibt dann nach `vertrag` Fall 11 eine Datei.
+#[test]
+fn shutdown_is_called_on_stop() {
+    let p = orte("vertrag-beenden");
+    let mut h = gestartet(&p);
+    let datei = daten(&p).join("data/vertrag/beendet.txt");
+    assert!(vertrag(&mut h, 11).is_empty());
+    assert!(!datei.exists());
+    h.restart(FAELLE);
+    warten(&mut h);
+    assert_eq!(std::fs::read(&datei).unwrap(), b"beendet");
+    // Ohne Fall 11 schreibt die neue Instanz beim Ende nichts.
+    std::fs::remove_file(&datei).unwrap();
+    h.set_enabled(FAELLE, false);
+    bis_ruhig(&mut h);
+    assert_eq!(state(&h), EntryState::Off);
+    assert!(!datei.exists());
 }

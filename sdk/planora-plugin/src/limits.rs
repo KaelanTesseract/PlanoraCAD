@@ -56,6 +56,7 @@ pub const LIMITS: &[(&str, u64)] = &[
     ("max-group-buttons", 32),
     ("max-net", 4),
     ("max-file-handles", 1024),
+    ("max-bars", 16),
     ("max-folder-entries", 10_000),
     // Dialoge, Adressen, Dienste
     ("max-fields", 200),

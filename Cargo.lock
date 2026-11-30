@@ -3516,6 +3516,7 @@ dependencies = [
  "unic-langid",
  "wasmtime",
  "wasmtime-wasi",
+ "wit-parser 0.261.0",
 ]
 
 [[package]]
@@ -3526,6 +3527,7 @@ dependencies = [
  "semver",
  "serde",
  "toml",
+ "wasmparser 0.262.0",
 ]
 
 [[package]]
@@ -5136,6 +5138,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "semver",
+ "serde",
 ]
 
 [[package]]

@@ -231,7 +231,8 @@ pub(crate) struct Zustand {
     pub(crate) dialoge: Vec<Dialog>,
     pub(crate) dialog_werte: Vec<OffenerDialog>,
     pub(crate) status: Option<Status>,
-    pub(crate) fortschritt: BTreeMap<String, Option<f32>>,
+    /// Die Balken aus `ui.progress` in der Reihenfolge des Anlegens (der älteste vorn).
+    pub(crate) fortschritt: Vec<(String, Option<f32>)>,
     pub(crate) protokoll: Vec<(Level, String)>,
     pub(crate) meldungen: Vec<(Level, String)>,
     pub(crate) einstellungen: BTreeMap<String, String>,
@@ -629,7 +630,7 @@ impl TestHost {
             dialoge: Vec::new(),
             dialog_werte: Vec::new(),
             status: None,
-            fortschritt: BTreeMap::new(),
+            fortschritt: Vec::new(),
             protokoll: Vec::new(),
             meldungen: Vec::new(),
             einstellungen: BTreeMap::new(),
@@ -894,7 +895,11 @@ impl TestHost {
     /// Der Fortschrittsbalken `key`: `None` kein Balken, `Some(None)` unbestimmt, sonst der
     /// Anteil (auf 0 bis 1 begrenzt).
     pub fn progress(&self, key: &str) -> Option<Option<f32>> {
-        self.z().fortschritt.get(key).copied()
+        self.z()
+            .fortschritt
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, f)| *f)
     }
 
     /// Das Protokoll (`log.write`).
@@ -1084,11 +1089,20 @@ impl calls::Calls for Zustand {
             return;
         }
         let anteil = fraction.filter(|f| !f.is_nan()).map(|f| f.clamp(0.0, 1.0));
-        self.fortschritt.insert(key.to_string(), anteil);
+        // Wie im Programm: ein bekannter Balken wird erneuert, ein neuer ist der jüngste; über
+        // `max-bars` fällt der älteste weg.
+        if let Some(b) = self.fortschritt.iter_mut().find(|(k, _)| k == key) {
+            b.1 = anteil;
+            return;
+        }
+        if self.fortschritt.len() >= grenze_usize("max-bars") {
+            self.fortschritt.remove(0);
+        }
+        self.fortschritt.push((key.to_string(), anteil));
     }
     fn ui_progress_done(&mut self, key: &str) {
         // Ein längerer Schlüssel gehört zu keinem Balken.
-        self.fortschritt.remove(key);
+        self.fortschritt.retain(|(k, _)| k != key);
     }
     fn rights_request(&mut self, r: Right) -> RequestId {
         self.recht_anfragen(r)

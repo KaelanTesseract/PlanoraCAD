@@ -13,6 +13,10 @@ miniz_oxide.workspace = true
 semver.workspace = true
 serde.workspace = true
 toml.workspace = true
+# Die Wasm-Erweiterungen des Hosts und ihre Prüfung (`features`), gemeinsam für das Programm und
+# `cargo-planora` (am 2026-11-29 geprüft: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT;
+# schon über wasmtime bzw. wit-component im Baum).
+wasmparser = "0.262"
 
 [lints]
 workspace = true

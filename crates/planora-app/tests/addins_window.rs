@@ -2287,5 +2287,7 @@ fn unvertraegliche_lizenz_nur_hinweis() {
         entry_state(&h, HALLO)
     );
     schalten(&mut h, HALLO);
+    // Das Einschalten startet im Hintergrund: erst warten, bis es nicht mehr lädt.
+    warten(&mut h);
     assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
 }

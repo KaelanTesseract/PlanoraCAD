@@ -26,6 +26,7 @@
 use crate::file_chooser::{ChooserMode, FileChooser};
 use planora_i18n::tr;
 use planora_plugin_host::JobFiles;
+use planora_plugin_host::MAX_FILE_HANDLES;
 use planora_plugin_host::runtime::{FileFilter, FileMode};
 use planora_plugin_host::services::{MAX_BYTES, check_rel_path, check_size};
 use planora_plugin_host::stuecke::{self, Anhaenge};
@@ -35,8 +36,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Höchstzahl der Griffe je Plug-in (wie im Host; die ältesten fallen zuerst).
-pub const MAX_HANDLES: usize = 1024;
 /// Mehr Einträge liest [`folder_list`] nicht (der Host lehnt schon 10 001 ab).
 const MAX_LIST: usize = 10_001;
 
@@ -142,7 +141,7 @@ impl FilesShared {
         s.last += 1;
         let handle = s.last;
         let list = s.handles.entry(plugin.to_string()).or_default();
-        while list.len() >= MAX_HANDLES {
+        while list.len() >= MAX_FILE_HANDLES {
             list.pop_front();
         }
         list.push_back(Chosen { handle, path, mode });
