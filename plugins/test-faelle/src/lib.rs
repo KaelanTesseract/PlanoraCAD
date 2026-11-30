@@ -96,7 +96,7 @@
 //! `cache/vertrag/abgebrochen.txt`, wenn `job-ctx.cancelled` wahr wird), 6 bis 9 Fläche `pruef`
 //! (`remove` der Linie 41 von 41 und 42 auf Ebene `vertrag`, `want-hover` an, `set-snap-points`
 //! (1, 2) und (3, 4), `set-cursor-hint` „vertrag-hinweis“), 10 `files.abort` am gewählten Griff
-//! (meldet „vertrag-griff <Fehler von finish>“), 11 `shutdown` schreibt danach
+//! (meldet „vertrag-griff <Fehler von finish>“), 11 `on-shutdown` schreibt danach
 //! `vertrag/beendet.txt` in den Datenordner, 12 `folder.abort` an `vertrag.txt` im Ordner
 //! (meldet „vertrag-ordner <Fehler von finish>“), 13 `rights.granted(fs-folder)` (meldet
 //! „vertrag-recht <true|false>“), 14 bis 16 Fläche `pruef` (`set-layers` mit der Ebene
@@ -1067,7 +1067,7 @@ fn kurz<T>(r: Result<T, String>) -> String {
     }
 }
 
-/// Nach `vertrag` Fall 11: `shutdown` schreibt `vertrag/beendet.txt`.
+/// Nach `vertrag` Fall 11: `on-shutdown` schreibt `vertrag/beendet.txt`.
 static BEENDEN: AtomicBool = AtomicBool::new(false);
 
 /// Die Fälle des Befehls `vertrag` (Ziel des Aufrufs). Die Tests des Programms nennen sie mit
@@ -1172,7 +1172,7 @@ fn vertrag_fall(fall: u64) -> Result<(), String> {
             );
             Ok(())
         }
-        // `shutdown`: siehe [`BEENDEN`].
+        // `on-shutdown`: siehe [`BEENDEN`].
         VERTRAG_BEENDEN => {
             BEENDEN.store(true, Ordering::Relaxed);
             Ok(())
@@ -2313,9 +2313,9 @@ impl Plugin for Faelle {
         }
     }
 
-    fn shutdown(&mut self) {
+    fn on_shutdown(&mut self) {
         // Nach `vertrag` Fall 11 hinterlässt das Ende eine Datei im Datenordner (Beweis, dass
-        // das Programm `shutdown` ruft); sonst nichts, damit andere Tests ihren Ordner sehen.
+        // das Programm `on-shutdown` ruft); sonst nichts, damit andere Tests ihren Ordner sehen.
         if BEENDEN.load(Ordering::Relaxed) {
             let _ = data::write(Area::Data, "vertrag/beendet.txt", b"beendet");
         }

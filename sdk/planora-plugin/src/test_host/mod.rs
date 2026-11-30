@@ -325,7 +325,7 @@ impl Zustand {
     /// Fehler, wenn die Programmdienste fehlen (während `init`), mit dem Text des Programms.
     pub(crate) fn dienste_noetig(&self) -> Result<()> {
         if !self.dienste {
-            return Err(texte::t("dienst-fehlt", &[]));
+            return Err(texte::dienst_fehlt());
         }
         Ok(())
     }
@@ -433,7 +433,7 @@ trait Instanz: Any {
     fn init(&mut self, info: HostInfo) -> Result<Registration>;
     fn handle_dialog(&mut self, id: String, event: DialogEvent) -> Result<()>;
     fn on_result(&mut self, id: RequestId, result: RequestResult);
-    fn shutdown(&mut self);
+    fn on_shutdown(&mut self);
     fn on_document(&mut self, e: DocumentEvent);
     /// Umschreiben alter Abschnitte treibt der Test-Host nicht an (ein Dokument, kein Laden).
     #[allow(dead_code)]
@@ -471,8 +471,8 @@ impl<P: Plugin> Instanz for P {
     fn on_result(&mut self, id: RequestId, result: RequestResult) {
         Plugin::on_result(self, id, result)
     }
-    fn shutdown(&mut self) {
-        Plugin::shutdown(self)
+    fn on_shutdown(&mut self) {
+        Plugin::on_shutdown(self)
     }
     fn on_document(&mut self, e: DocumentEvent) {
         Plugin::on_document(self, e)

@@ -187,6 +187,12 @@ const TABELLE: &[(&str, &str, &str)] = &[
         "No sketch with id {id} in the active document",
     ),
     (
+        // Wie `plugin-model-cancelled` des Programms.
+        "abgebrochen",
+        "Die Rechnung wurde abgebrochen, weil der Aufruf zu lange dauert.",
+        "The calculation was cancelled because the call took too long.",
+    ),
+    (
         "abstand-fehlt",
         "den Abstand von {a} und {b} bildet der Test-Host nicht nach (TestHost::set_distance)",
         "the test host does not emulate the distance of {a} and {b} (TestHost::set_distance)",
@@ -520,6 +526,14 @@ fn deutsch() -> bool {
 }
 
 /// Der eigene Text zu `key` in der Systemsprache, Platzhalter `{name}` aus `args`.
+/// Der Fehler eines fehlenden Programmdienstes: `service-unavailable` mit dem Text des Programms.
+pub(crate) fn dienst_fehlt() -> String {
+    crate::text::with_text(
+        super::kennung("service-unavailable"),
+        &t("dienst-fehlt", &[]),
+    )
+}
+
 pub(crate) fn t(key: &str, args: &[(&str, &str)]) -> String {
     let Some((_, de, en)) = TABELLE.iter().find(|(k, _, _)| *k == key) else {
         return key.to_string();

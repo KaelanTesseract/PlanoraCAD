@@ -15,6 +15,8 @@ pub const CODES: &[&str] = &[
     "params-too-large",
     "step-too-large",
     "invalid-recipe",
+    "cancelled",
+    "service-unavailable",
     "unsupported",
     "unknown-body",
     "not-owner",

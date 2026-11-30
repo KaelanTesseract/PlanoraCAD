@@ -35,6 +35,13 @@ pub(crate) struct Modell {
     abstaende: BTreeMap<(u64, u64), f64>,
     ueberschneidungen: BTreeMap<(u64, u64), f64>,
     pub(crate) hervorgehoben: Vec<u64>,
+    /// `distance` und `interference` enden mit `cancelled` ([`TestHost::cancel_model_calls`]).
+    abbruch: bool,
+}
+
+/// Der Fehler einer abgebrochenen Rechnung: `cancelled` mit dem Text des Programms.
+fn abgebrochen() -> String {
+    with_text(kennung("cancelled"), &t("abgebrochen", &[]))
 }
 
 /// Das Paar ohne Reihenfolge.
@@ -123,6 +130,9 @@ impl Zustand {
         if a == b {
             return Ok(0.0);
         }
+        if m.abbruch {
+            return Err(abgebrochen());
+        }
         m.abstaende.get(&paar(a, b)).copied().ok_or_else(|| {
             let (a, b) = (a.to_string(), b.to_string());
             with_text(
@@ -152,6 +162,9 @@ impl Zustand {
         if a == b {
             // Mit sich selbst: das eigene Volumen.
             return ka.volume.ok_or_else(fehlt);
+        }
+        if m.abbruch {
+            return Err(abgebrochen());
         }
         m.ueberschneidungen
             .get(&paar(a, b))
@@ -225,6 +238,13 @@ impl TestHost {
         k.min = min;
         k.max = max;
         k.volume = volume;
+    }
+
+    /// Die folgenden Aufrufe von `model.distance` und `model.interference` (für zwei verschiedene
+    /// Körper) enden wie bei der harten Frist des Programms mit `cancelled`; `false` nimmt es
+    /// zurück.
+    pub fn cancel_model_calls(&mut self, on: bool) {
+        self.z_mut().test_modell().abbruch = on;
     }
 
     /// Der Abstand von `a` und `b` in mm für `model.distance` (in beide Richtungen).

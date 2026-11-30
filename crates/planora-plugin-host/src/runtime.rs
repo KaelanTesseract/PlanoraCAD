@@ -2782,7 +2782,7 @@ impl Instance {
 
     /// Beendet das Plug-in (Frist: Oberfläche). Fehler werden nur protokolliert.
     pub fn shutdown(&mut self) {
-        let r = self.call(CallKind::Ui, |p, s| p.call_shutdown(s));
+        let r = self.call(CallKind::Ui, |p, s| p.call_on_shutdown(s));
         if let Err(e) = r {
             self.store
                 .data_mut()

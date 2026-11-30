@@ -321,7 +321,7 @@ impl TestHost {
             .map(|t| kuerzen(&t, grenze_usize("max-tooltip"))))
     }
 
-    /// Das Programm beendet das Plug-in (`shutdown`): Ein offener langer Schritt und wartende
+    /// Das Programm beendet das Plug-in (`on-shutdown`): Ein offener langer Schritt und wartende
     /// Jobs verfallen. Danach ist das Plug-in nicht mehr gestartet; [`TestHost::plugin`] zeigt
     /// weiter seinen Zustand.
     pub fn shutdown(&mut self) {
@@ -330,7 +330,7 @@ impl TestHost {
         z.transaktion = None;
         z.jobs.clear();
         z.jobs_fertig.clear();
-        self.aufruf(LESEN, |p| p.shutdown());
+        self.aufruf(LESEN, |p| p.on_shutdown());
         self.gestartet = false;
         self.z_mut().arbeitsbereiche.clear();
     }

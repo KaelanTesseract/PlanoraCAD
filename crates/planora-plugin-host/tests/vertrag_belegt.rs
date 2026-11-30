@@ -432,7 +432,7 @@ fn beleg_pruefung_lehnt_ab() {
     let q = plugin_quellen();
     let host = "crates/planora-plugin-host/tests/";
     let gut = format!("{host}data.rs::shutdown_is_called_on_stop @ vertrag/beendet.txt");
-    assert_eq!(beleg_pruefen("export.shutdown", &gut, &q), Ok(()));
+    assert_eq!(beleg_pruefen("export.on-shutdown", &gut, &q), Ok(()));
     for (funktion, beleg) in [
         (
             "ui.message",
@@ -453,7 +453,7 @@ fn beleg_pruefung_lehnt_ab() {
         ),
         // Ein fremder Test derselben Datei: Er lädt test-faelle, das Kennzeichen fehlt ihm.
         (
-            "export.shutdown",
+            "export.on-shutdown",
             format!("{host}data.rs::data_survives_restart @ vertrag/beendet.txt"),
         ),
         // Das Kennzeichen steht im Test, aber im Plug-in nicht bei `canvas::want_hover(`.
@@ -463,7 +463,7 @@ fn beleg_pruefung_lehnt_ab() {
         ),
         // Ohne Kennzeichen.
         (
-            "export.shutdown",
+            "export.on-shutdown",
             format!("{host}data.rs::shutdown_is_called_on_stop"),
         ),
     ] {

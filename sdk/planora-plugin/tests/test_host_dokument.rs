@@ -272,8 +272,8 @@ fn dokument_in_init_wie_im_programm() {
     // Der Text von `plugin-service-unavailable` des Programms (de oder en nach Systemsprache).
     let begin = p.begin.as_deref().unwrap();
     assert!(
-        begin == "In dieser Programmversion nicht verfügbar."
-            || begin == "Not available in this version of the program.",
+        begin == "service-unavailable: In dieser Programmversion nicht verfügbar."
+            || begin == "service-unavailable: Not available in this version of the program.",
         "{begin}"
     );
     // `get` und `state` haben keinen Fehlerweg: Ohne Dienste melden sie wie im Programm `none`.

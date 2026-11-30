@@ -295,7 +295,7 @@ world plugin {
   export init: func(info: host-info) -> result<registration, string>;
   export handle-dialog: func(id: string, event: dialog-event) -> result<_, string>;
   export on-result: func(id: request-id, %result: request-result);
-  export shutdown: func();
+  export on-shutdown: func();
   export on-document: func(e: document-event);
   export section-upgrade: func(old-schema: u32, bytes: list<u8>) -> result<list<u8>, string>;
   export tree: func() -> list<tree-node>;

@@ -27,6 +27,12 @@ pub const PARAMS_TOO_LARGE: &str = "params-too-large";
 pub const STEP_TOO_LARGE: &str = "step-too-large";
 /// Die Bauanleitung eines Körpers taugt nicht (mit Begründung nach „: “).
 pub const INVALID_RECIPE: &str = "invalid-recipe";
+/// `model.distance` und `model.interference`, wenn die Rechnung abgebrochen wird (harte Frist des
+/// Aufrufs); der übersetzte Text folgt nach „: “.
+pub const CANCELLED: &str = "cancelled";
+/// Ein Dienst des Programms fehlt (zum Beispiel in `init`, wo es die Dienste noch nicht gibt);
+/// der übersetzte Text folgt nach „: “.
+pub const SERVICE_UNAVAILABLE: &str = "service-unavailable";
 
 /// Alle Kennungen dieses Hosts (für die Tabelle des Programms).
 pub const HOST_CODES: &[&str] = &[
@@ -40,6 +46,8 @@ pub const HOST_CODES: &[&str] = &[
     PARAMS_TOO_LARGE,
     STEP_TOO_LARGE,
     INVALID_RECIPE,
+    CANCELLED,
+    SERVICE_UNAVAILABLE,
 ];
 
 /// Kennung mit Text dahinter: `"<code>: <text>"`.

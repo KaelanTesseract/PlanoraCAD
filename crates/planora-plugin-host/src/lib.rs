@@ -3352,7 +3352,7 @@ impl PluginHost {
             .name(format!("plugin-remove-{id}"))
             .spawn(move || {
                 // Ein noch ladender Start legt den Datenordner an und ruft `init`: erst sein Ende
-                // abwarten, dann den Ordner aus dem Postfach nehmen (ein verspätetes `shutdown`
+                // abwarten, dann den Ordner aus dem Postfach nehmen (ein verspätetes `on-shutdown`
                 // schreibt so nichts mehr), dann löschen.
                 if let Some(s) = starter {
                     let _ = s.join();
@@ -3961,7 +3961,7 @@ impl PluginHost {
 }
 
 impl Drop for PluginHost {
-    /// Beendet alle laufenden Instanzen (`shutdown`, Frist: Oberfläche) und verwirft ihre offenen
+    /// Beendet alle laufenden Instanzen (`on-shutdown`, Frist: Oberfläche) und verwirft ihre offenen
     /// Anhänge im Datenordner.
     fn drop(&mut self) {
         for slot in &mut self.slots {

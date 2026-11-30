@@ -25,7 +25,7 @@ struct Probe {
     picked: Vec<(String, String)>,
     /// Was `on-tree` meldete.
     tree_events: Vec<(String, String)>,
-    /// Was `on-environment`, `on-paste`, `on-copy`, `on-cut` und `shutdown` meldeten.
+    /// Was `on-environment`, `on-paste`, `on-copy`, `on-cut` und `on-shutdown` meldeten.
     events: Vec<String>,
 }
 
@@ -172,7 +172,7 @@ impl Plugin for Probe {
         Ok(())
     }
 
-    fn shutdown(&mut self) {
+    fn on_shutdown(&mut self) {
         self.events.push("ende".into());
     }
 
@@ -630,12 +630,15 @@ impl Plugin for OrdnerImInit {
 
 #[test]
 fn ordner_in_init_wie_im_programm() {
+    // Feste Kennung `service-unavailable` mit dem Text des Programms dahinter.
     let dienst = |e: &str| {
-        text_ist(
-            e,
-            "In dieser Programmversion nicht verfügbar.",
-            "Not available in this version of the program.",
-        )
+        e.strip_prefix("service-unavailable: ").is_some_and(|t| {
+            text_ist(
+                t,
+                "In dieser Programmversion nicht verfügbar.",
+                "Not available in this version of the program.",
+            )
+        })
     };
     let zu_gross = |e: &str| text_ist(e, "Mehr als 67108864 Bytes", "More than 67108864 bytes");
     // Ohne Recht: das Recht fehlt.

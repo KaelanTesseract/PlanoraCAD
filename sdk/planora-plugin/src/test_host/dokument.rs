@@ -97,7 +97,7 @@ impl Zustand {
             return Err(t("kein-schritt", &[]));
         };
         if !self.dienste {
-            return Err(t("dienst-fehlt", &[]));
+            return Err(super::texte::dienst_fehlt());
         }
         if let Some(s) = s {
             let max = grenze_usize("max-section-bytes").min(grenze_usize("max-bytes"));

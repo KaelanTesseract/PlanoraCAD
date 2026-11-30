@@ -100,8 +100,8 @@ impl<T: Instanz> raw::Guest for Huelle<T> {
         mit::<T, _>(|p| p.on_result(id, result))
     }
 
-    fn shutdown() {
-        mit::<T, _>(|p| p.shutdown())
+    fn on_shutdown() {
+        mit::<T, _>(|p| p.on_shutdown())
     }
 
     fn on_document(e: DocumentEvent) {

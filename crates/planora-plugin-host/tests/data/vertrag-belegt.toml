@@ -119,7 +119,7 @@
 "export.init" = ["crates/planora-plugin-host/tests/host.rs::start_registers_commands @ hallo"]
 "export.handle-dialog" = ["crates/planora-plugin-host/tests/runtime.rs::hallo_dialog_roundtrip @ gruss"]
 "export.on-result" = ["crates/planora-app/tests/plugin_files.rs::save_file_write @ gespeichert"]
-"export.shutdown" = ["crates/planora-plugin-host/tests/data.rs::shutdown_is_called_on_stop @ vertrag/beendet.txt"]
+"export.on-shutdown" = ["crates/planora-plugin-host/tests/data.rs::shutdown_is_called_on_stop @ vertrag/beendet.txt"]
 "export.on-document" = ["crates/planora-plugin-host/tests/host.rs::document_and_model_events_delivered @ changed-by-undo"]
 "export.section-upgrade" = ["crates/planora-plugin-host/tests/host.rs::section_upgrade_called @ programm:upgrade_section"]
 "export.tree" = ["crates/planora-plugin-host/tests/host.rs::tree_roundtrip @ wurzel"]

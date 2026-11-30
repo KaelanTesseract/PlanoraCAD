@@ -430,6 +430,27 @@ fn abstand_vom_test_gesetzt() {
     );
 }
 
+/// Ein abgebrochener Aufruf von `distance` und `interference` trägt die feste Kennung
+/// `cancelled` (wie im Programm bei der harten Frist).
+#[test]
+fn test_host_abbruch_ist_cancelled() {
+    let mut host = gestartet();
+    let a = host.add_body(None, "a");
+    let b = host.add_body(None, "b");
+    host.grant(Right::ModelRead);
+    host.set_distance(a, b, 3.5);
+    host.set_interference(a, b, 2.0);
+    host.cancel_model_calls(true);
+    host.run_command("messen", ctx(Some(a))).unwrap();
+    let r = &p(&host).results;
+    assert!(r[0].starts_with("cancelled: "), "{r:?}");
+    assert!(r[1].starts_with("cancelled: "), "{r:?}");
+    // Zurückgenommen: die gesetzten Werte gelten wieder.
+    host.cancel_model_calls(false);
+    host.run_command("messen", ctx(Some(a))).unwrap();
+    assert_eq!(p(&host).results[2], "3.5");
+}
+
 #[test]
 fn modell_lesen() {
     let mut host = gestartet();
@@ -472,9 +493,10 @@ fn modell_koerper_und_flaeche_in_init_wie_im_programm() {
     host.grant(Right::ModelWrite);
     host.start(Modell::default()).unwrap();
     let r = &p(&host).im_init;
+    // Feste Kennung `service-unavailable` mit dem Text des Programms dahinter.
     let dienst = |e: &str| {
-        e == "In dieser Programmversion nicht verfügbar."
-            || e == "Not available in this version of the program."
+        e == "service-unavailable: In dieser Programmversion nicht verfügbar."
+            || e == "service-unavailable: Not available in this version of the program."
     };
     // Lesen: nach dem Recht fehlen die Dienste; Schreiben: kein Schritt (`begin` geht in `init`
     // nicht); Zeichnen: der Arbeitsbereich ist noch nicht angemeldet.

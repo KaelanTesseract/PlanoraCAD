@@ -24,7 +24,7 @@ pub trait Plugin: Default + Send + 'static {
     fn on_result(&mut self, _id: RequestId, _result: RequestResult) {}
 
     /// Das Plug-in wird beendet.
-    fn shutdown(&mut self) {}
+    fn on_shutdown(&mut self) {}
 
     /// Das aktive Dokument wurde geöffnet, gewechselt, geschlossen, …
     fn on_document(&mut self, _e: DocumentEvent) {}

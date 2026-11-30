@@ -20,6 +20,8 @@ pub const CODES: &[&str] = &[
     host::PARAMS_TOO_LARGE,
     host::STEP_TOO_LARGE,
     host::INVALID_RECIPE,
+    host::CANCELLED,
+    host::SERVICE_UNAVAILABLE,
     body::UNSUPPORTED,
     body::UNKNOWN_BODY,
     body::NOT_OWNER,

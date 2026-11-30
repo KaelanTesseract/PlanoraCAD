@@ -1482,7 +1482,7 @@ impl Plugin for Flaeche {
         }
     }
 
-    fn shutdown(&mut self) {}
+    fn on_shutdown(&mut self) {}
 
     fn on_document(&mut self, e: DocumentEvent) {
         match e {
