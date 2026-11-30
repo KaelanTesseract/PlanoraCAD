@@ -80,9 +80,21 @@ pub fn check_updates_label() -> String {
 pub fn update_to_label(version: &str) -> String {
     tr!("plugin-update-to", version = version)
 }
-/// Knopf „Entfernen“ eines installierten Plug-ins.
-pub fn remove_plugin_label() -> String {
-    tr!("plugin-settings-remove")
+/// Knopf „Entfernen“ eines installierten Plug-ins; „Installiertes entfernen“, wenn unter
+/// derselben Kennung auch ein Entwicklungsordner geladen ist (`dev_twin`), damit die zwei
+/// Knöpfe in den Details nicht gleich heißen.
+pub fn remove_plugin_label(dev_twin: bool) -> String {
+    if dev_twin {
+        tr!("plugin-settings-remove-installed")
+    } else {
+        tr!("plugin-settings-remove")
+    }
+}
+
+/// Knopf „Aus Entwicklermodus entfernen“ eines Entwicklungs-Plug-ins (oder eines gemerkten
+/// Ordners, der sich nicht laden ließ): vergisst nur den Ordner, löscht nichts.
+pub fn remove_dev_label() -> String {
+    tr!("plugin-dev-remove-from-dev")
 }
 /// Knopf „Einstellungen …“ beim gewählten, laufenden Plug-in mit Einstellungsdialog.
 pub fn settings_label() -> String {
@@ -519,7 +531,8 @@ impl AddinsWindow {
             }
             Action::Remove(id) => {
                 let name = ws.plugins.plugin_name(&id);
-                ws.prompt = Some(Prompt::RemovePlugin { id, name });
+                let dev_twin = ws.plugins.dev_shares_id(&id);
+                ws.prompt = Some(Prompt::RemovePlugin { id, name, dev_twin });
             }
             Action::Settings(id) => crate::plugin_settings::open(ws, &id),
             Action::Log(key) => crate::plugin_log_window::open(&mut ws.plugins, &key),
@@ -821,7 +834,7 @@ fn show_dev_failures(ui: &mut egui::Ui, plugins: &Plugins, actions: &mut Vec<Act
                     actions.push(Action::RetryDev(dir.clone()));
                 }
                 if ui
-                    .button(tr!("plugin-dev-remove"))
+                    .button(remove_dev_label())
                     .on_hover_text(tr!("plugin-dev-remove-hint"))
                     .clicked()
                 {
@@ -872,7 +885,7 @@ fn show_dev_details(
             actions.push(Action::AutoReload(auto));
         }
         if ui
-            .button(tr!("plugin-dev-remove"))
+            .button(remove_dev_label())
             .on_hover_text(tr!("plugin-dev-remove-hint"))
             .clicked()
         {
@@ -1045,7 +1058,10 @@ fn show_details(
                 }
                 if e.found.iter().any(|g| g.origin == Origin::User) {
                     ui.add_space(theme::SPACE_2);
-                    if ui.button(remove_plugin_label()).clicked() {
+                    if ui
+                        .button(remove_plugin_label(plugins.dev_shares_id(&e.id)))
+                        .clicked()
+                    {
                         actions.push(Action::Remove(e.id.clone()));
                     }
                 }

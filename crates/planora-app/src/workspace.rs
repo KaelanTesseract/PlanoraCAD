@@ -1077,10 +1077,13 @@ pub enum Prompt {
     /// Sprache lässt sich bei offenem Hinweis nicht wechseln (die Fehlertexte aus
     /// `planora-project` folgen in Task 13).
     Notice(String),
-    /// „Plug-in X entfernen?“ aus den Einstellungen (Kennung und Anzeigename).
+    /// „Plug-in X entfernen?“ aus den Einstellungen (Kennung und Anzeigename). Mit `dev_twin`
+    /// ist unter der Kennung auch ein Entwicklungsordner geladen: Die Rückfrage sagt dann, dass
+    /// nur das installierte (samt Datenordner) geht und die Entwicklungskopie bleibt.
     RemovePlugin {
         id: String,
         name: String,
+        dev_twin: bool,
     },
     /// „Daten entfernen …“ am Knoten eines fehlenden Plug-ins: Tab, Kennung und Größe in Bytes.
     RemovePluginData {

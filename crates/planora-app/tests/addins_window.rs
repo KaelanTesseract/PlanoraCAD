@@ -2100,7 +2100,8 @@ fn knopf_aus_ordner_nur_im_entwicklermodus() {
 /// Installiert und Dev mit derselben Kennung: beim Laden und in den Details steht der Hinweis,
 /// dass das Entwicklungs-Plug-in Körper des installierten bearbeiten darf (Spec Festlegung 4);
 /// Liste und Details zeigen „Entwicklung“ und den Pfad, die Details „Neu laden“,
-/// „Bei Änderung neu laden“ und „Entfernen“.
+/// „Bei Änderung neu laden“, „Aus Entwicklermodus entfernen“ und „Installiertes entfernen“
+/// (Final-Review: zwei verschiedene Knöpfe, die Rückfrage nennt die Handlung).
 #[test]
 fn hinweis_bei_gleicher_id() {
     let hinweis = planora_app::addins_window::dev_same_id_text();
@@ -2136,19 +2137,35 @@ fn hinweis_bei_gleicher_id() {
         "Entwicklung",
         "Neu laden",
         "Bei Änderung neu laden",
-        "Entfernen",
+        "Aus Entwicklermodus entfernen",
+        "Installiertes entfernen",
     ] {
         assert!(has(&seen, text), "„{text}“: {}", join(&seen));
     }
+    // Final-Review (Task 12): Die zwei Knöpfe heißen verschieden, kein bloßes „Entfernen“.
+    assert!(!has(&seen, "Entfernen"), "{}", join(&seen));
     let pfad = format!("Ordner: {}", planora_app::file_chooser::display_path(&dev));
     assert!(has(&seen, &pfad), "{pfad}: {}", join(&seen));
-    // Nur installiert, ohne Dev: kein Hinweis mehr.
-    let mut config = h.ws.config.clone();
-    h.ws.plugins.remove_dev_folder(FAELLE, &mut config);
-    h.ws.plugins.note = None;
+    // Die Rückfrage zum installierten sagt, was geschieht und dass die Dev-Kopie bleibt.
+    let seen = klick(&mut h, &seen, "Installiertes entfernen");
+    assert!(
+        matches!(&h.ws.prompt, Some(Prompt::RemovePlugin { id, dev_twin: true, .. }) if id == FAELLE),
+        "erst die Rückfrage"
+    );
+    let frage = "Das installierte Plug-in Test-Fälle entfernen? Sein Datenordner wird gelöscht. Die Entwicklungskopie bleibt im Entwicklermodus geladen.";
+    assert!(has(&seen, frage), "{}", join(&seen));
+    let seen = klick(&mut h, &seen, "Abbrechen");
+    assert!(h.ws.prompt.is_none());
+    // „Aus Entwicklermodus entfernen“ fragt nicht und löscht nichts.
+    klick(&mut h, &seen, "Aus Entwicklermodus entfernen");
+    assert!(h.ws.prompt.is_none());
+    assert!(h.ws.config.plugin_dev.folders.is_empty());
+    assert!(dev.join("plugin.wasm").is_file(), "nichts gelöscht");
     let seen = warten(&mut h);
     assert!(!has(&seen, &hinweis), "{}", join(&seen));
-    assert!(config.plugin_dev.folders.is_empty());
+    let seen = waehlen(&mut h, FAELLE);
+    assert!(has(&seen, "Entfernen"), "nur installiert: {}", join(&seen));
+    assert!(!has(&seen, "Installiertes entfernen"), "{}", join(&seen));
 }
 
 /// Fix-Runde 1 (I1, Review Focus 4): Fehlt der Dev-Ordner (etwa nach `cargo clean`) und läuft
@@ -2177,7 +2194,13 @@ fn neu_laden_bleibt_bei_fehlendem_dev_ordner() {
         waehlen(&mut h, FAELLE)
     };
     let pfad = format!("Ordner: {}", planora_app::file_chooser::display_path(&dev));
-    for text in ["Entwicklung", "Neu laden", "Entfernen", pfad.as_str()] {
+    for text in [
+        "Entwicklung",
+        "Neu laden",
+        "Aus Entwicklermodus entfernen",
+        "Installiertes entfernen",
+        pfad.as_str(),
+    ] {
         assert!(has(&seen, text), "„{text}“: {}", join(&seen));
     }
     // Neu gebaut: „Neu laden“ in den Details lädt wieder die Dev-Kopie.
