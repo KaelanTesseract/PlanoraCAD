@@ -469,7 +469,29 @@ impl<'de> Deserialize<'de> for MeasureConfig {
 pub struct PluginDevConfig {
     pub enabled: bool,
     pub auto_reload: bool,
+    #[serde(serialize_with = "utf8_folders")]
     pub folders: Vec<PathBuf>,
+}
+
+/// Schreibt die Dev-Ordner als Texte. Ein Pfad, der kein gültiges UTF-8 ist (unter Ubuntu
+/// möglich), lässt sich in JSON nicht verlustfrei schreiben: Er fällt mit einem Eintrag im
+/// Protokoll weg, statt das Speichern der ganzen Einstellungen scheitern zu lassen.
+fn utf8_folders<S: serde::Serializer>(
+    folders: &[PathBuf],
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let mut seq = s.serialize_seq(None)?;
+    for f in folders {
+        match f.to_str() {
+            Some(text) => seq.serialize_element(text)?,
+            None => eprintln!(
+                "plugin_dev: folder is not valid UTF-8 and is not saved: {}",
+                f.display()
+            ),
+        }
+    }
+    seq.end()
 }
 
 impl Default for PluginDevConfig {

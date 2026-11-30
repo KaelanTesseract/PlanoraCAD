@@ -64,3 +64,48 @@ fn plugin_dev_im_grundzustand_nicht_geschrieben() {
     );
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
 }
+
+/// Final-Review M3: Ein Dev-Ordner, dessen Name kein UTF-8 ist (unter Ubuntu möglich), lässt das
+/// Speichern nicht scheitern; er fällt beim Schreiben weg, die übrigen bleiben.
+#[cfg(unix)]
+#[test]
+fn ordner_ohne_utf8_laesst_speichern_gelingen() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let kaputt = PathBuf::from(OsStr::from_bytes(b"/home/x/pl\xffugin"));
+    assert!(kaputt.to_str().is_none());
+    let mut c = Config::default();
+    c.plugin_dev.enabled = true;
+    c.plugin_dev.folders = vec![
+        PathBuf::from("/home/x/a"),
+        kaputt,
+        PathBuf::from("/home/x/b"),
+    ];
+    let p = temp_file("utf8");
+    c.save_to(&p).unwrap();
+    let gelesen = Config::read_from(&p).unwrap();
+    assert!(gelesen.plugin_dev.enabled);
+    assert_eq!(
+        gelesen.plugin_dev.folders,
+        vec![PathBuf::from("/home/x/a"), PathBuf::from("/home/x/b")]
+    );
+}
+
+/// Wie oben unter Windows: ein Pfad mit einem einzelnen Ersatzzeichen (kein gültiges UTF-16).
+#[cfg(windows)]
+#[test]
+fn ordner_ohne_utf8_laesst_speichern_gelingen_windows() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let mut name: Vec<u16> = "C:/x/pl".encode_utf16().collect();
+    name.push(0xD800);
+    let kaputt = PathBuf::from(OsString::from_wide(&name));
+    assert!(kaputt.to_str().is_none());
+    let mut c = Config::default();
+    c.plugin_dev.enabled = true;
+    c.plugin_dev.folders = vec![PathBuf::from("C:/x/a"), kaputt];
+    let p = temp_file("utf16");
+    c.save_to(&p).unwrap();
+    let gelesen = Config::read_from(&p).unwrap();
+    assert_eq!(gelesen.plugin_dev.folders, vec![PathBuf::from("C:/x/a")]);
+}
