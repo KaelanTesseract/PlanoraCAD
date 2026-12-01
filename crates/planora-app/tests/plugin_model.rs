@@ -886,6 +886,7 @@ fn plugin_koerper(ws: &mut Workspace) -> FeatureId {
                     folder: None,
                     note: None,
                     params: b"x".to_vec().into(),
+                    probe: None,
                 },
             }],
         )

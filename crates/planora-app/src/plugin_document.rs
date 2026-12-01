@@ -30,8 +30,9 @@
 use crate::workspace::{Prompt, Workspace};
 use planora_feature::plugin_codes as codes;
 use planora_feature::{
-    FeatureId, MAX_BODY_OPS, MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, NewRecipe, PluginBodyOp,
-    PluginSection, SectionData, Snapshot, StepShape, check_step_total, recipe_shape,
+    FeatureId, MAX_BODY_OPS, MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, MeshTable, NewRecipe,
+    PluginBodyOp, PluginSection, SectionData, Snapshot, StepShape, apply_mesh_effects,
+    check_mesh_total, check_step_total, recipe_shape,
 };
 use planora_i18n::tr;
 use planora_plugin_host::canvas::CanvasCall;
@@ -58,6 +59,7 @@ struct TabBodies {
     plugin_bodies: Vec<BodyTarget>,
     own: Vec<BodyInfo>,
     step_shapes: Vec<Arc<StepShape>>,
+    mesh_table: MeshTable,
 }
 
 /// Stand, aus dem [`TabBodies`] stammt: Zähler des Tabs (`model_rev`), Änderungszähler des
@@ -94,6 +96,9 @@ struct Active {
     /// Die Formen der STEP-Tabelle des Tabs: `insert`, `replace` und `commit` prüfen die
     /// Summengrenze wie das Dokument ([`planora_feature::check_step_total`]).
     step_shapes: Vec<Arc<StepShape>>,
+    /// Netzbytes je Plug-in-Körper des Tabs: `insert`, `replace` und `commit` prüfen die
+    /// Summengrenze der Plug-in-Netze wie das Dokument ([`planora_feature::check_mesh_total`]).
+    mesh_table: MeshTable,
     /// Die sichtbaren Plug-in-Körper für `bodies.own` (nur, wenn ein Plug-in schreiben darf).
     own: Vec<BodyInfo>,
 }
@@ -450,6 +455,16 @@ fn step_room(b: &Bridge, plugin: &str, extra: Option<&NewRecipe>) -> Result<(), 
     check_step_total(known, &new_shapes(ops, extra)).map_err(crate::plugin_bodies::refusal)
 }
 
+/// Summengrenze der Plug-in-Netze im Dokument für die Änderungen des offenen Schritts von
+/// `plugin` und die neue `op` (`step-too-large: …`, wie beim Anlegen).
+fn mesh_room(b: &Bridge, plugin: &str, op: &PluginBodyOp) -> Result<(), String> {
+    let Some(active) = b.active.as_ref() else {
+        return Ok(());
+    };
+    let open = b.open.get(plugin).map_or(&[][..], |o| &o.bodies[..]);
+    check_mesh_total(&active.mesh_table, open.iter().chain(std::iter::once(op)))
+}
+
 impl DocServices {
     /// Die harte Frist des laufenden Aufrufs ([`HostServices::model_deadline`]) als Abfrage für
     /// die Rechnung; sie gilt nur für die eine Abfrage (danach ist sie verbraucht).
@@ -659,6 +674,7 @@ impl HostServices for DocServices {
         }
         let fresh = new_shapes(&open.bodies, None);
         check_step_total(&active.step_shapes, &fresh).map_err(crate::plugin_bodies::refusal)?;
+        check_mesh_total(&active.mesh_table, &open.bodies)?;
         // Der Stand gilt sofort, auch bevor der Arbeitsbereich den Schritt anlegt
         // ([`apply_commits`]); der Tab zählt dort gleich (nur bei geändertem Abschnitt), und das
         // nächste `publish` übernimmt dann seine Zähler.
@@ -696,6 +712,7 @@ impl HostServices for DocServices {
         }
         // Eine Form, die die Tabelle schon kennt, kommt nicht doppelt hinein (T6).
         planora_feature::merge_step_shapes(&mut active.step_shapes, fresh);
+        apply_mesh_effects(&mut active.mesh_table, &open.bodies);
         b.done.push(Commit {
             tab: open.tab,
             plugin: plugin.to_string(),
@@ -727,11 +744,13 @@ impl HostServices for DocServices {
         step_room(&b, plugin, Some(&body.recipe))?;
         let open = body_room(&mut b, plugin)?;
         let id = open.first_id.saturating_add(open.inserts());
-        open.bodies.push(PluginBodyOp::Insert {
+        let op = PluginBodyOp::Insert {
             id: FeatureId(id),
             name,
             body,
-        });
+        };
+        mesh_room(&b, plugin, &op)?;
+        body_room(&mut b, plugin)?.bodies.push(op);
         Ok(id)
     }
 
@@ -748,13 +767,13 @@ impl HostServices for DocServices {
         let mut b = lock(&self.shared);
         own_target(&mut b, plugin, body, false)?;
         step_room(&b, plugin, Some(&new.recipe))?;
-        own_target(&mut b, plugin, body, false)?
-            .bodies
-            .push(PluginBodyOp::Replace {
-                id: FeatureId(body),
-                name,
-                body: new,
-            });
+        let op = PluginBodyOp::Replace {
+            id: FeatureId(body),
+            name,
+            body: new,
+        };
+        mesh_room(&b, plugin, &op)?;
+        own_target(&mut b, plugin, body, false)?.bodies.push(op);
         Ok(())
     }
 
@@ -908,14 +927,16 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
                 plugin_bodies,
                 own,
                 step_shapes: doc.step_shape_table(),
+                mesh_table: doc.plugin_mesh_table(),
             },
         );
     }
     let cached = &pd.tab_bodies[&tab.id];
-    let (plugin_bodies, own, step_shapes) = (
+    let (plugin_bodies, own, step_shapes, mesh_table) = (
         cached.plugin_bodies.clone(),
         cached.own.clone(),
         cached.step_shapes.clone(),
+        cached.mesh_table.clone(),
     );
     let active = Active {
         tab: tab.id,
@@ -927,6 +948,7 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
         next_id: doc.next_id(),
         plugin_bodies,
         step_shapes,
+        mesh_table,
         own,
     };
     ws.plugins.document.canvas.set_active_tab(tab.id);

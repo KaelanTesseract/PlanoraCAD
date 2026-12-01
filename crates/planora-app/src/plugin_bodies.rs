@@ -1,6 +1,6 @@
 //! Körper der Plug-ins schreiben (Vertrag 0.6, `bodies`): die Bauanleitung der Schnittstelle in
 //! die Rohfassung des Dokuments ([`NewRecipe`]), ihre Prüfung beim Schreiben (dieselben Prüfungen
-//! wie beim Rechnen, [`build_recipe`] mit Herkunft 0) und die Angaben für `bodies.own`.
+//! wie beim Rechnen, [`probe_recipe`] mit Herkunft 0) und die Angaben für `bodies.own`.
 //!
 //! Fehler tragen die festen Kennungen des Vertrags: `params-too-large`, `invalid-recipe: …` und
 //! `unsupported: …` (Text nach „: “ in der Sprache des Programms).
@@ -9,10 +9,10 @@ use planora_exchange::ExchangeMesh;
 use planora_feature::plugin_codes as codes;
 use planora_feature::{
     Document, ExtrudeDirection, FeatureId, MAX_PARAMS_BYTES, NewPluginBody, NewRecipe, RecipeError,
-    build_recipe, check_props, rigid_pose, step_shape_from_bytes,
+    check_props, probe_recipe, rigid_pose, step_shape_from_bytes,
 };
 use planora_i18n::tr;
-use planora_kernel::{AnalyticKernel, ProfileLoop, Segment as KSegment};
+use planora_kernel::{ProfileLoop, Segment as KSegment};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_plugin_host::codes::with_text;
 use planora_plugin_host::runtime::{
@@ -139,7 +139,7 @@ fn loop_from_wit(segments: &[Segment]) -> Result<ProfileLoop, String> {
 /// Das Profil der Schnittstelle als Kernprofil: Linie, Bogen (Mitte, Radius, Start- und
 /// Endwinkel, Richtung) und Polylinie (je Punkt eine Linie). Eine Lücke zwischen zwei Segmenten
 /// über 1e-6 mm ⇒ `invalid-recipe`; ob die Schleifen geschlossen sind, prüft
-/// [`build_recipe`].
+/// [`probe_recipe`].
 pub fn profile_from_wit(p: &Profile) -> Result<planora_kernel::Profile, String> {
     Ok(planora_kernel::Profile {
         outer: loop_from_wit(&p.outer)?,
@@ -224,7 +224,9 @@ pub fn check_body(
     )
     .map_err(refusal)?;
     let recipe = recipe_from_wit(recipe)?;
-    build_recipe(&AnalyticKernel::default(), &recipe, 0).map_err(refusal)?;
+    // Die Probe (Herkunft 0) reist mit dem Körper: Prüfung beim Anlegen und Neuberechnung
+    // übernehmen sie, statt die Anleitung noch zweimal zu bauen.
+    let probe = probe_recipe(&recipe).map_err(refusal)?;
     Ok((
         props.name,
         NewPluginBody {
@@ -233,6 +235,7 @@ pub fn check_body(
             folder: props.folder,
             note: props.note,
             params: params.into(),
+            probe: Some(probe),
         },
     ))
 }

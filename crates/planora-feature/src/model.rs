@@ -894,6 +894,9 @@ pub struct Document {
     /// Zähler für Feature-Versionen und Ergebnisstände (beginnt bei 1; 0 heißt „kein Ergebnis“).
     pub(crate) next_version: u64,
     pub(crate) kernel: AnalyticKernel,
+    /// Solange wahr, rechnet [`Document::recompute`] nicht: ein Schritt mit vielen Änderungen
+    /// ([`Document::apply_plugin_bodies`]) rechnet am Ende einmal. Gehört nicht zum Zustand.
+    pub(crate) defer_recompute: bool,
     /// Sehnentoleranz der Tessellierung für die Volumenprobe Boolescher Operationen.
     pub(crate) chord_tolerance: f64,
     /// Zähler der öffentlichen Änderungen (siehe [`Document::edit_count`]).
@@ -987,6 +990,7 @@ impl Document {
             next_id: 1,
             next_version: 1,
             kernel: AnalyticKernel::default(),
+            defer_recompute: false,
             chord_tolerance,
             edits: 0,
             meshes: BTreeMap::new(),

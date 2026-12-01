@@ -884,6 +884,7 @@ Text zeichnet das Programm nicht; wandle Text und wiederverwendete Teile (`<use>
 | `model.profiles` | 1 000 000 Punkte bzw. geschätzt 64 MiB je Aufruf |
 | `bodies`: Änderungen je Schritt | 1000 (`too-many-bodies`) |
 | `bodies`: Körperdaten je Schritt | 256 MiB zusammen (`params`, Netz, Profilpunkte zu 8 Bytes je Koordinate, STEP-Text), geprüft vor dem Kopieren (`step-too-large`) |
+| `bodies`: Netze aller Plug-in-Körper im Dokument | 1 GiB zusammen (12 Bytes je Punkt, 4 je Index), geprüft bei `insert`, `replace` und `commit` (`step-too-large`); ein Dokument, das schon darüber liegt, lädt weiter und darf nur nicht wachsen |
 | `bodies`: `params` | 1 MiB je Körper (`params-too-large`) |
 | `bodies`: Name, Ordner, Bemerkung | 200, 200 bzw. 1000 Zeichen |
 | `bodies`: Profil im Rezept | 1 000 000 Punkte |
@@ -934,7 +935,7 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `not-owner` | der Körper gehört einem anderen Plug-in |
 | `params-too-large` | `params` über 1 MiB |
 | `too-many-bodies` | mehr als 1000 Änderungen in einem Schritt |
-| `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text) |
+| `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text), oder die Netze aller Plug-in-Körper im Dokument würden zusammen 1 GiB überschreiten |
 | `document-changed` | beim `commit`: das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht mehr stimmen (nur Schritte mit `insert`) |
 | `cancelled: …` | `model.distance` oder `model.interference`: die Rechnung wurde abgebrochen, weil der Aufruf zu lange dauert (Frist des Aufrufs); im Test-Host `TestHost::cancel_model_calls(true)` |
 | `service-unavailable: …` | ein Dienst des Programms fehlt, etwa `document`, `files`, `folder` oder `model` in `init` und `on-shutdown` (dort gibt es die Dienste nicht) |

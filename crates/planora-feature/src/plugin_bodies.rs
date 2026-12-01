@@ -19,6 +19,8 @@ use planora_math::{DMat3, DMat4, DQuat, DVec2, DVec3, Frame};
 use planora_sketch::SketchError;
 use planora_sketch::solid::revolve_chain;
 use planora_step::{ImportOptions, ReadLimits, StepFile, import_bodies};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Größe von `params` in Bytes (höchstens 1 MiB).
@@ -38,6 +40,57 @@ pub const MAX_STEP_BODY_BYTES: usize = 256 << 20;
 /// Höchstens so viele Punkte je Profil bzw. je Antwort von `model.profiles` (Linie 2, Bogen 1,
 /// Polylinie je Punkt, Freiformkurve je Kontrollpunkt); die einzige Quelle dieser Grenze.
 pub const MAX_PROFILE_POINTS: usize = 1_000_000;
+
+/// Summengrenze der Netzbytes (12 Bytes je Punkt, 4 je Index) aller Plug-in-Körper eines
+/// Dokuments (1 GiB, wie `MAX_IMAGES_TOTAL_BYTES` der Bilder). `insert` und `replace` lehnen mit
+/// `step-too-large` ab, wenn die Summe über die Grenze wüchse; ein Dokument, das schon darüber
+/// liegt (etwa aus einer Datei), lädt weiter, nur Wachsen ist verboten.
+pub const MAX_DOCUMENT_PLUGIN_MESH_BYTES: usize = 1 << 30;
+
+thread_local! {
+    static MESH_SUM_LIMIT: Cell<usize> = const { Cell::new(MAX_DOCUMENT_PLUGIN_MESH_BYTES) };
+    static RECIPE_BUILDS: Cell<u64> = const { Cell::new(0) };
+    /// Bei der Prüfung gebaute Körper, die die Neuberechnung desselben Schritts übernimmt
+    /// (Schlüssel: Feature-Kennung und Feature-Version); gilt nur während
+    /// [`Document::apply_plugin_bodies`].
+    static PROBES: RefCell<HashMap<(u64, u64), Arc<Solid>>> = RefCell::new(HashMap::new());
+}
+
+/// Die geltende Summengrenze der Plug-in-Netze: [`MAX_DOCUMENT_PLUGIN_MESH_BYTES`], außer ein
+/// Test hat sie in diesem Thread herabgesetzt.
+#[doc(hidden)]
+pub fn document_mesh_limit() -> usize {
+    MESH_SUM_LIMIT.with(Cell::get)
+}
+
+/// Setzt die Summengrenze im aufrufenden Thread, bis der Wächter fällt (nur für Tests, damit die
+/// Grenze ohne Hunderte MiB Netz prüfbar ist).
+#[doc(hidden)]
+#[must_use]
+pub fn limit_document_mesh_for_tests(limit: usize) -> DocumentMeshLimitGuard {
+    DocumentMeshLimitGuard {
+        previous: MESH_SUM_LIMIT.with(|c| c.replace(limit)),
+    }
+}
+
+/// Stellt beim Fallen die vorige Summengrenze wieder her.
+#[doc(hidden)]
+pub struct DocumentMeshLimitGuard {
+    previous: usize,
+}
+
+impl Drop for DocumentMeshLimitGuard {
+    fn drop(&mut self) {
+        MESH_SUM_LIMIT.with(|c| c.set(self.previous));
+    }
+}
+
+/// Wie oft [`build_recipe`] in diesem Thread gebaut hat (für Prüfungen: Eine Bauanleitung soll je
+/// Schritt einmal gebaut werden, nicht bei Prüfung, Probe und Neuberechnung je einmal).
+#[doc(hidden)]
+pub fn recipe_builds() -> u64 {
+    RECIPE_BUILDS.with(Cell::get)
+}
 
 /// Abweichung (Länge und Skalarprodukte) bei der Prüfung der starren Lage.
 const POSE_EPS: f64 = 1e-6;
@@ -296,6 +349,7 @@ pub fn build_recipe(
     recipe: &NewRecipe,
     origin: u64,
 ) -> Result<Option<Solid>, RecipeError> {
+    RECIPE_BUILDS.with(|c| c.set(c.get() + 1));
     check_recipe_range(recipe)?;
     let solid = match recipe {
         NewRecipe::Extrude {
@@ -482,6 +536,123 @@ pub struct NewPluginBody {
     pub folder: Option<String>,
     pub note: Option<String>,
     pub params: Arc<[u8]>,
+    /// Ergebnis der Probe, wenn der Schreiber die Anleitung schon gebaut hat ([`probe_recipe`],
+    /// [`NewPluginBody::probed`]): Prüfung und Neuberechnung bauen sie dann nicht noch einmal.
+    /// Wer `recipe` danach ändert, setzt sie auf `None`.
+    pub probe: Option<Probe>,
+}
+
+/// Der bei der Probe (Herkunft 0) gebaute Körper einer Anleitung; `None` beim Netz (es gibt
+/// keinen exakten Körper). Nur [`probe_recipe`] stellt eine her.
+#[derive(Clone, Debug)]
+pub struct Probe(Option<Arc<Solid>>);
+
+/// Baut die Anleitung zur Probe (Herkunft 0) und hält das Ergebnis für [`NewPluginBody::probed`].
+pub fn probe_recipe(recipe: &NewRecipe) -> Result<Probe, RecipeError> {
+    build_recipe(&AnalyticKernel::default(), recipe, 0).map(|s| Probe(s.map(Arc::new)))
+}
+
+impl NewPluginBody {
+    /// Hängt die Probe an, die [`probe_recipe`] für genau diese Anleitung geliefert hat.
+    #[must_use]
+    pub fn probed(mut self, probe: Probe) -> Self {
+        self.probe = Some(probe);
+        self
+    }
+}
+
+/// Netzbytes einer Anleitung (12 je Punkt, 4 je Index); 0 für alle anderen Arten.
+fn recipe_mesh_bytes(recipe: &NewRecipe) -> usize {
+    match recipe {
+        NewRecipe::Mesh { mesh, .. } => mesh_bytes(mesh),
+        _ => 0,
+    }
+}
+
+/// Bytes eines Netzes für die Summengrenze: 12 je Punkt, 4 je Index.
+pub fn mesh_bytes(mesh: &ExchangeMesh) -> usize {
+    mesh.positions
+        .len()
+        .saturating_mul(12)
+        .saturating_add(mesh.indices.len().saturating_mul(4))
+}
+
+/// Netzbytes je Plug-in-Körper mit Netz ([`Document::plugin_mesh_table`]).
+pub type MeshTable = BTreeMap<FeatureId, usize>;
+
+/// Wirkung der Änderungen `ops` auf die Netzbytes: ein `insert` oder `replace` setzt den Wert
+/// des Körpers (ohne Netz entfällt er), ein `remove` löscht ihn.
+pub fn apply_mesh_effects<'a>(
+    table: &mut MeshTable,
+    ops: impl IntoIterator<Item = &'a PluginBodyOp>,
+) {
+    for op in ops {
+        match op {
+            PluginBodyOp::Insert { id, body, .. } | PluginBodyOp::Replace { id, body, .. } => {
+                match recipe_mesh_bytes(&body.recipe) {
+                    0 => table.remove(id),
+                    n => table.insert(*id, n),
+                };
+            }
+            PluginBodyOp::Remove { id } => {
+                table.remove(id);
+            }
+        }
+    }
+}
+
+/// Summengrenze der Plug-in-Netze ([`document_mesh_limit`]): `table` ist der Stand vor den
+/// Änderungen `ops`. Abgelehnt wird nur, was die Summe über die Grenze brächte und sie dabei
+/// wachsen ließe; ein Dokument, das schon darüber liegt, darf kleiner werden (Ersetzen mit
+/// kleinerem Netz, Entfernen) und bleibt sonst, wie es ist. Der Fehler beginnt mit
+/// `step-too-large: `.
+pub fn check_mesh_total<'a>(
+    table: &MeshTable,
+    ops: impl IntoIterator<Item = &'a PluginBodyOp>,
+) -> Result<(), String> {
+    let total = |t: &MeshTable| t.values().fold(0usize, |a, b| a.saturating_add(*b));
+    let before = total(table);
+    let mut after_table = table.clone();
+    apply_mesh_effects(&mut after_table, ops);
+    let after = total(&after_table);
+    let limit = document_mesh_limit();
+    if after > limit && after > before {
+        return Err(format!(
+            "{}: {}",
+            codes::STEP_TOO_LARGE,
+            tr!(
+                "feature-plugin-mesh-total",
+                size = crate::expr::display_number(&step_text_megabytes(after)),
+                limit = crate::expr::display_number(&step_text_megabytes(limit))
+            )
+        ));
+    }
+    Ok(())
+}
+
+/// Merkt den bei der Prüfung gebauten Körper für die Neuberechnung des Features `id` in
+/// der Version `version`.
+fn put_probe(id: FeatureId, version: u64, solid: Arc<Solid>) {
+    PROBES.with(|p| p.borrow_mut().insert((id.0, version), solid));
+}
+
+/// Der bei der Prüfung gebaute Körper des Features `id` in der Version `version`, mit der
+/// Herkunft `id` an allen Flächen (wie nach [`build_recipe`] mit dieser Herkunft); nur einmal
+/// abholbar und nur innerhalb von [`Document::apply_plugin_bodies`].
+pub(crate) fn take_probe(id: FeatureId, version: u64) -> Option<Solid> {
+    let shared = PROBES.with(|p| p.borrow_mut().remove(&(id.0, version)))?;
+    let mut solid = Arc::try_unwrap(shared).unwrap_or_else(|a| (*a).clone());
+    solid.assign_origin(id.0);
+    Some(solid)
+}
+
+/// Räumt die gemerkten Körper am Ende eines Schritts (auch bei Fehlern) weg.
+struct ProbeScope;
+
+impl Drop for ProbeScope {
+    fn drop(&mut self) {
+        PROBES.with(|p| p.borrow_mut().clear());
+    }
 }
 
 /// Eine Änderung eines Schritts ([`Document::apply_plugin_bodies`]).
@@ -591,6 +762,23 @@ impl Document {
             FeatureKind::PluginBody(b) => Some(b),
             _ => None,
         }
+    }
+
+    /// Netzbytes je Plug-in-Körper mit Netz (Grundlage von [`check_mesh_total`]); auch
+    /// unterdrückte und fehlerhafte Körper zählen, denn ihr Netz steht in der Datei.
+    pub fn plugin_mesh_table(&self) -> MeshTable {
+        self.features
+            .iter()
+            .filter_map(|f| match &f.kind {
+                FeatureKind::PluginBody(b) => match &b.recipe {
+                    PluginRecipe::Mesh { mesh, .. } => {
+                        Some((f.id, mesh_bytes(self.meshes.get(mesh)?)))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
     }
 
     /// Die Plug-in-Körper (Kennung, Besitzer) in Listenordnung.
@@ -705,8 +893,13 @@ impl Document {
         !(has_solid && f.status == FeatureStatus::Ok && self.bodies_of_creator(id).is_empty())
     }
 
-    /// Prüft Namen, Ordner, Bemerkung, Werte und baut das Rezept zur Probe (Herkunft 0).
-    fn check_new_body(&self, name: &str, body: &NewPluginBody) -> Result<(), FeatureError> {
+    /// Prüft Namen, Ordner, Bemerkung, Werte und baut das Rezept zur Probe (Herkunft 0), wenn der
+    /// Schreiber das nicht schon getan hat; liefert den Körper der Probe (`None` beim Netz).
+    fn check_new_body(
+        &self,
+        name: &str,
+        body: &NewPluginBody,
+    ) -> Result<Option<Arc<Solid>>, FeatureError> {
         if body.params.len() > MAX_PARAMS_BYTES {
             return Err(refuse(codes::PARAMS_TOO_LARGE));
         }
@@ -717,8 +910,12 @@ impl Document {
             body.params.len(),
         )
         .map_err(recipe_refusal)?;
-        build_recipe(&self.kernel, &body.recipe, 0).map_err(recipe_refusal)?;
-        Ok(())
+        match &body.probe {
+            Some(Probe(solid)) => Ok(solid.clone()),
+            None => Ok(build_recipe(&self.kernel, &body.recipe, 0)
+                .map_err(recipe_refusal)?
+                .map(Arc::new)),
+        }
     }
 
     /// Trägt die Form oder das Netz des Rezepts in die Tabellen ein (gleiche STEP-Formen teilen
@@ -809,12 +1006,19 @@ impl Document {
         if ops.len() > MAX_BODY_OPS {
             return Err(refuse(codes::TOO_MANY_BODIES));
         }
-        self.check_plugin_ops(owner, &ops)?;
+        let probes = self.check_plugin_ops(owner, &ops)?;
         let backup = (self.snapshot(), self.counters());
-        let touched = match self.run_plugin_ops(owner, owner_name, ops) {
+        // Die Probekörper gelten nur für diesen Schritt; das Dokument rechnet erst nach allen
+        // Änderungen einmal neu (nicht nach jedem `insert`).
+        let _scope = ProbeScope;
+        self.defer_recompute = true;
+        let ran = self.run_plugin_ops(owner, owner_name, ops, probes);
+        self.defer_recompute = false;
+        let touched = match ran {
             Ok(touched) => touched,
             Err(e) => return Err(self.undo_plugin_ops(backup, e)),
         };
+        self.recompute();
         let refused = touched.iter().find_map(|id| {
             let f = self.feature(*id)?;
             match &f.status {
@@ -865,8 +1069,15 @@ impl Document {
         refusal
     }
 
-    /// Prüfung ohne Änderung (erster Teil von [`Document::apply_plugin_bodies`]).
-    fn check_plugin_ops(&self, owner: &str, ops: &[PluginBodyOp]) -> Result<(), FeatureError> {
+    /// Prüfung ohne Änderung (erster Teil von [`Document::apply_plugin_bodies`]); liefert je
+    /// Änderung den Körper der Probe (für `insert` und `replace` ohne Netz), den die
+    /// Neuberechnung übernimmt.
+    fn check_plugin_ops(
+        &self,
+        owner: &str,
+        ops: &[PluginBodyOp],
+    ) -> Result<Vec<Option<Arc<Solid>>>, FeatureError> {
+        let mut probes: Vec<Option<Arc<Solid>>> = Vec::with_capacity(ops.len());
         let mut next = self.next_id;
         let mut removed: Vec<FeatureId> = Vec::new();
         // In diesem Schritt eingefügt: gehört `owner`, das Plug-in darf es im selben Schritt
@@ -881,7 +1092,7 @@ impl Document {
                     }
                     next = next.saturating_add(1);
                     inserted.push(*id);
-                    self.check_new_body(name, body)?;
+                    probes.push(self.check_new_body(name, body)?);
                     new_shapes.extend(recipe_shape(&body.recipe));
                 }
                 PluginBodyOp::Replace { id, name, body } => {
@@ -891,10 +1102,11 @@ impl Document {
                     if !inserted.contains(id) {
                         self.owned_plugin_body(*id, owner)?;
                     }
-                    self.check_new_body(name, body)?;
+                    probes.push(self.check_new_body(name, body)?);
                     new_shapes.extend(recipe_shape(&body.recipe));
                 }
                 PluginBodyOp::Remove { id } => {
+                    probes.push(None);
                     if removed.contains(id) {
                         return Err(refuse(codes::UNKNOWN_BODY));
                     }
@@ -913,7 +1125,9 @@ impl Document {
         // Nie mehr STEP-Text halten, als sich speichern lässt.
         let known: Vec<Arc<StepShape>> = self.step_shapes.values().cloned().collect();
         check_step_total(&known, &new_shapes).map_err(recipe_refusal)?;
-        Ok(())
+        // Nie mehr Netz halten, als die Summengrenze erlaubt (nur Wachsen wird verhindert).
+        check_mesh_total(&self.plugin_mesh_table(), ops).map_err(FeatureError::PluginBody)?;
+        Ok(probes)
     }
 
     /// `in-use: <Namen>`, wenn Features des Nutzers am Plug-in-Körper `id` hängen (dann lässt er
@@ -945,9 +1159,10 @@ impl Document {
         owner: &str,
         owner_name: &str,
         ops: Vec<PluginBodyOp>,
+        probes: Vec<Option<Arc<Solid>>>,
     ) -> Result<Vec<FeatureId>, FeatureError> {
         let mut touched = Vec::with_capacity(ops.len());
-        for op in ops {
+        for (op, probe) in ops.into_iter().zip(probes) {
             match op {
                 PluginBodyOp::Insert { name, body, .. } => {
                     let recipe = self.store_recipe(body.recipe)?;
@@ -962,7 +1177,11 @@ impl Document {
                         params: body.params,
                         user_pose: None,
                     }));
-                    touched.push(self.add_feature(name, kind)?);
+                    let id = self.add_feature(name, kind)?;
+                    if let (Some(solid), Some(f)) = (probe, self.feature(id)) {
+                        put_probe(id, f.version, solid);
+                    }
+                    touched.push(id);
                 }
                 PluginBodyOp::Replace { id, name, body } => {
                     let idx = self
@@ -1007,7 +1226,9 @@ impl Document {
                     f.kind = kind;
                     f.version = version;
                     self.edits += 1;
-                    self.recompute();
+                    if let Some(solid) = probe {
+                        put_probe(id, version, solid);
+                    }
                     touched.push(id);
                 }
                 PluginBodyOp::Remove { id } => {

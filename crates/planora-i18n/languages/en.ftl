@@ -2489,6 +2489,7 @@ feature-snap-param-table = Parameter table: { $detail }
 feature-snap-mesh = Mesh { $id }: { $detail }
 feature-step-accuracy = The accuracy must be between 0.000001 and 0.001 mm.
 feature-step-total-size = The STEP shapes in the project are too large together ({ $size } MB, { $limit } MB allowed). Please import fewer or smaller bodies.
+feature-plugin-mesh-total = The meshes of all plug-in bodies in the document are too large together ({ $size } MB, { $limit } MB allowed in the document). Please create fewer or smaller meshes.
 feature-step-import-reason = "{ $name }": { $detail }
 feature-step-ids-used = The STEP shape ids are used up
 feature-parts-prefix = Parts list: { $detail }

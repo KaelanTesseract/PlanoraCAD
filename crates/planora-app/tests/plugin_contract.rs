@@ -216,6 +216,8 @@ fn spiegel_im_dokument_gleich_dem_host() {
         h::codes::PARAMS_TOO_LARGE
     );
     assert_eq!(f::plugin_codes::INVALID_RECIPE, h::codes::INVALID_RECIPE);
+    // Das Dokument meldet die Summengrenze der Plug-in-Netze mit der Kennung des Schritt-Budgets.
+    assert_eq!(f::plugin_codes::STEP_TOO_LARGE, h::codes::STEP_TOO_LARGE);
 }
 
 #[test]

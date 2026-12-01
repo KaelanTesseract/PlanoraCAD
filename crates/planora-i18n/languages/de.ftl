@@ -2472,6 +2472,7 @@ feature-snap-param-table = Parametertabelle: { $detail }
 feature-snap-mesh = Netz { $id }: { $detail }
 feature-step-accuracy = Die Genauigkeit muss zwischen 0,000001 und 0,001 mm liegen.
 feature-step-total-size = Die STEP-Formen im Projekt sind zusammen zu groß ({ $size } MB, erlaubt { $limit } MB). Bitte weniger oder kleinere Körper importieren.
+feature-plugin-mesh-total = Die Netze aller Plug-in-Körper im Dokument sind zusammen zu groß ({ $size } MB, erlaubt { $limit } MB im Dokument). Bitte weniger oder kleinere Netze anlegen.
 feature-step-import-reason = „{ $name }“: { $detail }
 feature-step-ids-used = Die STEP-Form-Kennungen sind aufgebraucht
 feature-parts-prefix = Stückliste: { $detail }

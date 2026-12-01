@@ -467,8 +467,13 @@ fn compute_unchecked(
             {
                 (*rotation, *offset) = (p.rotation, p.offset);
             }
-            let solid = build_recipe(kernel, &new, id.0)
-                .map_err(|e| FeatureError::InvalidInput(e.to_string()))?;
+            // Der Körper der Probe beim Anlegen oder Ersetzen (gleiche Anleitung, gleiche Version)
+            // wird übernommen statt noch einmal gebaut.
+            let solid = match crate::plugin_bodies::take_probe(id, feature.version) {
+                Some(solid) => Some(solid),
+                None => build_recipe(kernel, &new, id.0)
+                    .map_err(|e| FeatureError::InvalidInput(e.to_string()))?,
+            };
             Ok(Computed::bodies(solid.into_iter().collect()))
         }
         FeatureKind::Plane(pf) => {

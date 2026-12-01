@@ -58,6 +58,7 @@ fn dokument() -> Workspace {
                     folder: None,
                     note: None,
                     params: b"p".to_vec().into(),
+                    probe: None,
                 },
             }
         })
@@ -92,4 +93,87 @@ fn publish_200_plugin_bodies_under_200us_per_frame() {
         "nichts neu gerechnet"
     );
     assert!(dt <= Duration::from_micros(200), "{dt:?}");
+}
+
+/// Die Einfügung Nummer `i` (Quader an einem eigenen Ort) mit der Kennung `id`.
+fn einfuegung(id: u64, i: u64) -> PluginBodyOp {
+    let (x, y) = ((i % 40) as f64 * 7.0, (i / 40) as f64 * 7.0);
+    PluginBodyOp::Insert {
+        id: FeatureId(id),
+        name: format!("Teil {i}"),
+        body: NewPluginBody {
+            recipe: NewRecipe::Extrude {
+                frame: Frame::WORLD,
+                profile: Profile {
+                    outer: ProfileLoop::polygon(&[
+                        DVec2::new(x, y),
+                        DVec2::new(x + 5.0, y),
+                        DVec2::new(x + 5.0, y + 5.0),
+                        DVec2::new(x, y + 5.0),
+                    ])
+                    .unwrap(),
+                    holes: Vec::new(),
+                },
+                depth: 3.0,
+                direction: ExtrudeDirection::OneSide,
+            },
+            color: None,
+            folder: None,
+            note: None,
+            params: b"p".to_vec().into(),
+            probe: None,
+        },
+    }
+}
+
+/// `n` Einfügungen, Kennungen ab `first`.
+fn einfuegungen(first: u64, n: u64) -> Vec<PluginBodyOp> {
+    (0..n).map(|i| einfuegung(first + i, i)).collect()
+}
+
+/// Restpunkte Task 14: 1000 Einfügungen in einem Schritt rechnen das Dokument einmal neu
+/// (vorher einmal je Einfügung) und bauen jede Anleitung einmal (vorher dreimal).
+#[test]
+#[ignore = "Messtest: nur im Release"]
+fn thousand_inserts_one_recompute() {
+    let mut d = planora_feature::Document::new();
+    let ops = einfuegungen(d.next_id(), 1000);
+    let (runs, builds) = (
+        planora_feature::recompute_runs(),
+        planora_feature::recipe_builds(),
+    );
+    let t = Instant::now();
+    d.apply_plugin_bodies("planora.messung", "Messung", ops)
+        .unwrap();
+    let gebuendelt = t.elapsed();
+    assert_eq!(
+        planora_feature::recompute_runs() - runs,
+        1,
+        "eine Neuberechnung"
+    );
+    assert_eq!(
+        planora_feature::recipe_builds() - builds,
+        1000,
+        "je Körper ein Bau"
+    );
+    assert_eq!(d.plugin_bodies().len(), 1000);
+    // Zum Vergleich der alte Weg: ein Schritt je Einfügung (je eine Neuberechnung), 200 Stück.
+    let mut e = planora_feature::Document::new();
+    let t = Instant::now();
+    for i in 0..200 {
+        let op = einfuegung(e.next_id(), i);
+        e.apply_plugin_bodies("planora.messung", "Messung", vec![op])
+            .unwrap();
+    }
+    let einzeln = t.elapsed();
+    eprintln!(
+        "Einfügungen: 1000 gebündelt {gebuendelt:?} ({:?} je Körper), 200 je Schritt einzeln          {einzeln:?} ({:?} je Körper)",
+        gebuendelt / 1000,
+        einzeln / 200
+    );
+    assert!(
+        gebuendelt <= Duration::from_secs(2),
+        "gebündelt zu langsam: {gebuendelt:?}"
+    );
+    assert!(gebuendelt / 1000 < einzeln / 200);
 }
