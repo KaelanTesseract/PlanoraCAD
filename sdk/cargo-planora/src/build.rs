@@ -158,8 +158,10 @@ pub enum Flags {
     /// bei Cargo nur diese, die neuen kommen dahinter.
     Umgebung(String),
     /// Als `--config build.rustflags=[…]`: Cargo fügt sie zu den Flags aus seinen
-    /// Konfigurationsdateien.
+    /// Konfigurationsdateien (siehe [`config_pruefen`]).
     Config(String),
+    /// Ohne Umschreiben der Pfade (die Konfiguration des Nutzers lässt kein `--config` zu).
+    Keine,
 }
 
 /// Fügt `neu` zu den Flags der Umgebung (`CARGO_ENCODED_RUSTFLAGS` vor `RUSTFLAGS`, wie bei
@@ -188,6 +190,40 @@ pub fn flags_fuer(neu: &[String], encoded: Option<String>, rustflags: Option<Str
     }
 }
 
+/// Lässt Cargo die Flags aus `--config` mit der Konfiguration des Nutzers zusammenführen? Steht
+/// dort `build.rustflags` als Text statt als Liste (erlaubt), lehnt Cargo das ab („failed to merge
+/// … expected string, but found array“) und jeder Bau scheitert. Das prüft ein `cargo metadata`
+/// mit demselben `--config` im selben Ordner `ordner` (Cargo sucht seine Konfiguration vom
+/// aktuellen Ordner aus, nicht vom Manifest; lädt sie wie der Bau, baut aber nichts).
+/// `Err` mit der Ausgabe von Cargo, wenn genau dieser Fehler kommt; andere Fehler meldet der Bau.
+pub fn config_pruefen(manifest: &Path, config: &str, ordner: &Path) -> Result<(), String> {
+    let out = cargo()
+        .current_dir(ordner)
+        .args(["metadata", "--format-version", "1", "--no-deps", "--config"])
+        .arg(config)
+        .arg("--manifest-path")
+        .arg(manifest)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output();
+    match out {
+        Ok(o) if !o.status.success() => {
+            let fehler = String::from_utf8_lossy(&o.stderr).into_owned();
+            if ist_merge_fehler(&fehler) {
+                Err(fehler)
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Ist die Ausgabe von Cargo der Fehler beim Zusammenführen der Konfiguration?
+pub fn ist_merge_fehler(stderr: &str) -> bool {
+    stderr.contains("failed to merge")
+}
+
 /// Ruft `cargo build` und gibt die gebaute `.wasm` des Pakets zurück (aus der Meldung
 /// `compiler-artifact`, nicht aus einem geratenen Pfad).
 fn cargo_build(
@@ -211,6 +247,7 @@ fn cargo_build(
         Flags::Config(c) => {
             cmd.arg("--config").arg(c);
         }
+        Flags::Keine => {}
     }
     if release {
         cmd.arg("--release");
@@ -321,6 +358,18 @@ pub fn build_mit(
         std::env::var("CARGO_ENCODED_RUSTFLAGS").ok(),
         std::env::var("RUSTFLAGS").ok(),
     );
+    // Das Umschreiben der Pfade darf einen Bau nie verhindern.
+    let flags = match flags {
+        Flags::Config(c)
+            if std::env::current_dir()
+                .is_ok_and(|ordner| config_pruefen(&manifest, &c, &ordner).is_err()) =>
+        {
+            let s = crate::texte::sprache();
+            eprintln!("warning: {}", crate::texte::text(s, "remap-skipped", &[]));
+            Flags::Keine
+        }
+        f => f,
+    };
     let wasm = cargo_build(&manifest, release, ziel, flags)?;
     // Die Lizenzliste vor dem Leeren: scheitert `cargo metadata`, bleibt der alte Ordner ganz.
     let liste = crate::lizenzen::lizenzliste(&manifest)?;

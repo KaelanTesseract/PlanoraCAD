@@ -50,6 +50,12 @@ pub fn fehler_text(s: Sprache, e: &Fehler) -> String {
 
 /// Kennung, Deutsch, Englisch.
 pub const TABELLE: &[(&str, &str, &str)] = &[
+    // Hinweise
+    (
+        "remap-skipped",
+        "Pfade nicht umgeschrieben, weil `build.rustflags` in der Cargo-Konfiguration als Text steht (als Liste geschrieben geht es); das Paket kann lokale Pfade enthalten.",
+        "Paths not rewritten because `build.rustflags` is a string in the Cargo configuration (write it as a list to fix this); the package may contain local paths.",
+    ),
     // Fehler
     (
         "unknown-command",

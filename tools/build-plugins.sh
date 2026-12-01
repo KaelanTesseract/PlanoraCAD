@@ -17,7 +17,13 @@ cd "$root"
 rustup target add wasm32-wasip2
 
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-flags="--remap-path-prefix=$root=/planora"$'\x1f'"--remap-path-prefix=$cargo_home=/cargo"
+# Unter Git-Bash (Windows) sieht rustc `D:\…` statt `/d/…`: dann die Windows-Form.
+repo="$root"
+if command -v cygpath >/dev/null 2>&1; then
+    repo="$(cygpath -w "$root")"
+    cargo_home="$(cygpath -w "$cargo_home")"
+fi
+flags="--remap-path-prefix=$repo=/planora"$'\x1f'"--remap-path-prefix=$cargo_home=/cargo"
 
 cargo build --release --quiet --manifest-path sdk/Cargo.toml -p cargo-planora
 planora="${CARGO_TARGET_DIR:-sdk/target}/release/cargo-planora"

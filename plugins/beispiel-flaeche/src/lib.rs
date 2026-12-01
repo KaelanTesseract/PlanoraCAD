@@ -150,8 +150,10 @@ struct Bearbeiten {
 /// (je „Löschen“ ein Eintrag, „Rückgängig“ nimmt den obersten) und der Stand der Daten nach dem
 /// letzten Löschen bzw. Zurückholen. Der Stapel gilt nur, solange das Dokument noch so aussieht
 /// (kein anderer Schritt, kein Rückgängig des Programms, kein anderes Tab dazwischen); ein
-/// „Löschen“ nach einem anderen Schritt beginnt ihn neu. Mit dem Rückgängig-Verlauf des Programms
-/// ist er nicht verbunden: Den kann ein Plug-in in 1.0 nicht auslösen.
+/// „Löschen“ nach einem anderen Schritt beginnt ihn neu, auch nach einem Schritt im anderen
+/// Bereich (der Stand ist das ganze Dokument). Mit dem Rückgängig-Verlauf des Programms ist er
+/// nicht verbunden: Den kann ein Plug-in in 1.0 nicht auslösen. Der Stapel hat keine Obergrenze
+/// (je Eintrag die gelöschten Elemente); für ein Beispiel genügt das.
 #[derive(Default)]
 struct Geloescht {
     stand: Vec<u8>,
