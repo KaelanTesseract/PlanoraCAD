@@ -263,9 +263,12 @@ pub fn check_svg_icon(bytes: &[u8]) -> Result<(), SvgIconError> {
             if paints_gradient("fill") || paints_gradient("stroke") {
                 paint_refs += 1;
             }
-            // Ohne Angabe füllt SVG schwarz und zeichnet keinen Strich.
-            let painted =
-                |v: Option<&str>| v.is_some_and(|v| !v.trim().eq_ignore_ascii_case("none"));
+            // Ohne Angabe füllt SVG schwarz und zeichnet keinen Strich. `none` genau wie svgtypes
+            // (`Paint::from_str`: nach `trim`, nur klein); `NONE` ist ungültig und usvg füllt dann
+            // schwarz (Fix-Runde 5). Jeder andere Wert zählt als Schicht, das ist höchstens zu
+            // streng. Die übrigen Vergleiche ohne Groß-/Kleinschreibung (`inherit`, `url(`) zählen
+            // oder verbieten mehr als svgtypes erkennt, sind also strenger und bleiben so.
+            let painted = |v: Option<&str>| v.is_some_and(|v| v.trim() != "none");
             layers += usize::from(paint("fill").is_none() || painted(paint("fill")));
             layers += usize::from(painted(paint("stroke")));
             if paint_refs > MAX_PAINT_REFS || layers > MAX_PAINT_LAYERS {
@@ -672,6 +675,27 @@ mod tests {
         let nur_strich =
             svg(&r#"<rect width="16" height="16" fill="none" stroke="red"/>"#.repeat(200));
         assert_eq!(check_svg_icon(nur_strich.as_bytes()), Ok(()));
+    }
+
+    /// Fix-Runde 5: svgtypes erkennt nur kleingeschriebenes `none` (nach `trim`); `NONE` ist ein
+    /// ungültiger Wert, und usvg füllt dann schwarz. Das zählt also als Schicht.
+    #[test]
+    fn uppercase_none_is_a_layer() {
+        let gross = |n: usize| {
+            svg(&format!(
+                r#"<g stroke="red" stroke-width="16">{}</g>"#,
+                r#"<rect width="16" height="16" fill="NONE"/>"#.repeat(n)
+            ))
+        };
+        assert_eq!(check_svg_icon(gross(100).as_bytes()), Ok(()));
+        assert_eq!(
+            check_svg_icon(gross(101).as_bytes()),
+            Err(SvgIconError::TooComplex)
+        );
+        // `none` mit Leerzeichen erkennt svgtypes (nach `trim`): keine Füllschicht.
+        let klein =
+            svg(&r#"<rect width="16" height="16" fill=" none " stroke="red"/>"#.repeat(200));
+        assert_eq!(check_svg_icon(klein.as_bytes()), Ok(()));
     }
 
     /// Fix-Runde 4: ein typisches Symbol liegt deutlich unter allen Grenzen: 30 Formen,
