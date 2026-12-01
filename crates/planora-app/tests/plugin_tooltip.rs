@@ -17,7 +17,9 @@ use planora_app::canvas::xform::CanvasXform;
 use planora_app::plugins::{self, Plugins};
 use planora_app::workspace::Workspace;
 use planora_app::{browser, fonts, plugin_canvas, plugin_document, theme};
+use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units};
 use planora_plugin_host::EntryState;
+use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
 use planora_project::config::Config;
@@ -216,6 +218,36 @@ fn giant_tooltip_is_clipped() {
     assert!(gezeigt.0.len() <= 1024, "{}", gezeigt.0.len());
 }
 
+/// Linie 1 mit anderem Inhalt (bis 0/6 statt 0/5), direkt in den Speicher geschrieben.
+fn linie_geaendert(ws: &Workspace) {
+    let e = Element {
+        id: 1,
+        style: Style {
+            color: Color::Role(ColorRole::Foreground),
+            width: 1.0,
+            width_units: Units::Screen,
+            dashed: false,
+            fill: None,
+        },
+        geometry: Geometry::Line {
+            a: [0.0, 0.0],
+            b: [0.0, 6.0],
+        },
+    };
+    ws.plugins
+        .document
+        .canvas
+        .apply(
+            FAELLE,
+            CanvasCall::Upsert {
+                workspace: "pruef".into(),
+                layer: "a".into(),
+                elements: vec![e],
+            },
+        )
+        .unwrap();
+}
+
 #[test]
 fn upsert_clears_cached_tooltip() {
     let mut ws = mit_flaeche("neu", "fl-element");
@@ -223,8 +255,10 @@ fn upsert_clears_cached_tooltip() {
     bild(&mut ws, &ctx, 1.0, vec![Event::PointerMoved(bei(0.0, 2.5))]);
     let shot = warten(&mut ws, &ctx, 1.1, 1.8);
     assert!(shot.rect_of("Maß 10 × 5").is_some(), "{:?}", shot.0);
-    // Das Plug-in ändert Element 1: die Antwort wird vergessen und neu geholt.
+    // Das Plug-in antwortet künftig anders; Element 1 ändert sich: die Antwort wird vergessen
+    // und neu geholt.
     befehl(&mut ws, "tooltip-neu");
+    linie_geaendert(&ws);
     assert_eq!(gefragt(&ws, 1), None);
     // Die Änderung blendet aus; nach neuer Ruhe (0,5 s) kommt der neue Text (Handtest F5).
     let shot = warten(&mut ws, &ctx, 1.9, 2.0);
@@ -232,6 +266,43 @@ fn upsert_clears_cached_tooltip() {
     let shot = warten(&mut ws, &ctx, 2.1, 2.7);
     assert!(shot.rect_of("Maß 20 × 5").is_some(), "{:?}", shot.0);
     assert!(shot.rect_of("Maß 10 × 5").is_none(), "{:?}", shot.0);
+}
+
+/// Ein `upsert` mit gleichem Inhalt (wie `beispiel-flaeche`, das bei jeder Änderung alles neu
+/// schreibt) behält die gemerkte Antwort: kein neues Warten, keine neue Frage (E4-023). Die
+/// Antwort hängt am Inhalt des Elements; was das Plug-in sonst noch bedenkt, zählt nicht (E4-012).
+#[test]
+fn tooltip_kept_for_identical_upsert() {
+    let mut ws = mit_flaeche("gleich", "fl-element");
+    let ctx = kontext();
+    bild(&mut ws, &ctx, 1.0, vec![Event::PointerMoved(bei(0.0, 2.5))]);
+    warten(&mut ws, &ctx, 1.1, 1.8);
+    assert_eq!(gefragt(&ws, 1), Some(Some("Maß 10 × 5".to_string())));
+    // `tooltip-neu` schreibt Linie 1 unverändert neu.
+    befehl(&mut ws, "tooltip-neu");
+    assert_eq!(gefragt(&ws, 1), Some(Some("Maß 10 × 5".to_string())));
+    let shot = warten(&mut ws, &ctx, 1.9, 2.0);
+    assert!(shot.rect_of("Maß 10 × 5").is_some(), "{:?}", shot.0);
+}
+
+/// Nach einem `upsert` mit gleichem Inhalt steht der Tooltip schon im nächsten Bild weiter, ohne
+/// ein leeres Bild dazwischen (E4-012).
+#[test]
+fn tooltip_no_blank_frame_after_upsert() {
+    let mut ws = mit_flaeche("kein-leerbild", "fl-element");
+    let ctx = kontext();
+    bild(&mut ws, &ctx, 1.0, vec![Event::PointerMoved(bei(0.0, 2.5))]);
+    let shot = warten(&mut ws, &ctx, 1.1, 1.8);
+    assert!(shot.rect_of("Maß 10 × 5").is_some(), "{:?}", shot.0);
+    for (i, t) in [1.85, 1.9, 1.95].into_iter().enumerate() {
+        befehl(&mut ws, "fl-element");
+        let shot = bild(&mut ws, &ctx, t, Vec::new());
+        assert!(
+            shot.rect_of("Maß 10 × 5").is_some(),
+            "Bild {i}: {:?}",
+            shot.0
+        );
+    }
 }
 
 /// Handtest F5 (Fixrunde 2): Eine Änderung eines anderen Elements stört den gezeigten Tooltip

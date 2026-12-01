@@ -13,7 +13,7 @@
 //! ([`crate::plugin_canvas::deliver`]).
 
 use super::context_menu::CanvasMenu;
-use super::drag::{DRAG_MIN_PX, Drag, DragMesh};
+use super::drag::{Drag, DragMesh};
 use super::index::SpatialIndex;
 use super::input::{self, FrameEvents, ViewKey};
 use super::mesh::LayerCache;
@@ -29,8 +29,10 @@ use planora_plugin_host::canvas::CanvasMode;
 use planora_plugin_host::runtime::{CanvasEvent, Modifiers, Pointer, ToolEnd};
 use std::collections::{BTreeSet, HashMap};
 
-/// Ab so vielen Bildpunkten zwischen Druck und Loslassen ist es ein Rahmen statt eines Klicks.
-pub const BOX_MIN_PX: f32 = 3.0;
+/// Bis zu so vielen Bildpunkten zwischen Druck und Zeiger bleibt ein Druck ein Klick; erst
+/// darüber wird er ein Rahmen oder (auf der Auswahl) ein Ziehen. Eine Schwelle für beides, wie in
+/// Fusion (und wie `egui::InputOptions::max_click_dist`).
+pub const CLICK_SLOP_PX: f32 = 6.0;
 
 /// Der Zustand der Flächen eines Tabs.
 #[derive(Debug, Default)]
@@ -187,7 +189,7 @@ fn route(
         // Über der Ziehschwelle wird aus dem Druck auf die Auswahl ein Ziehen.
         if let Some((at, start)) = view.drag_press
             && view.pressed
-            && at.distance(now) > DRAG_MIN_PX
+            && at.distance(now) > CLICK_SLOP_PX
         {
             let ids = store.selection.iter().copied().collect();
             view.begin_drag(store, ids, start);
@@ -244,7 +246,16 @@ fn free(
         }
         CanvasEvent::PointerUp(p) => {
             let raw = [p.raw.0, p.raw.1];
-            view.drag_press = None;
+            // Druck auf die Auswahl und Loslassen über der Schwelle, ohne dass ein Bild dazwischen
+            // das Ziehen begonnen hat (alles im selben Bild oder Bewegung mit dem Loslassen): ein
+            // Ziehen vom Druck- zum Loslasspunkt.
+            if let Some((at, start)) = view.drag_press.take()
+                && view.drag.is_none()
+                && at.distance(x.to_screen(rect, raw)) > CLICK_SLOP_PX
+            {
+                let ids = store.selection.iter().copied().collect();
+                view.begin_drag(store, ids, start);
+            }
             if view.drag.is_some() && !view.drag_sent {
                 view.drag_to(store, raw);
                 finish(view, out);
@@ -256,7 +267,7 @@ fn free(
             let now = x.to_screen(rect, raw);
             let px = f64::from(x.px_per_mm);
             let mut sel = store.selection.clone();
-            if start.distance(now) < BOX_MIN_PX {
+            if start.distance(now) <= CLICK_SLOP_PX {
                 let tol = f64::from(crate::sketch_view::PICK_RADIUS_PX) / px;
                 select::click(
                     &mut sel,

@@ -387,7 +387,7 @@ fn paint_store(
     }
     // Der Auswahlrahmen.
     if let Some((start, now, _)) = view.boxing
-        && start.distance(now) >= tool::BOX_MIN_PX
+        && start.distance(now) > tool::CLICK_SLOP_PX
     {
         let r = Rect::from_two_pos(start, now);
         let crossing = select::box_mode(start, now) == select::BoxMode::Crossing;

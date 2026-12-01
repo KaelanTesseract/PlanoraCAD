@@ -139,12 +139,24 @@ impl CanvasShared {
         if let Some(answer) = self.tooltip_peek(tab, w, id) {
             return answer;
         }
+        let print = |b: &CanvasBridge| {
+            let s = b.stores.get(&(tab, w))?;
+            let (l, e) = s.element(id)?;
+            Some(crate::canvas::tooltip::fingerprint(&l.info.id, e))
+        };
+        let before = print(&self.lock());
         let answer = fetch();
-        self.lock()
-            .tooltips
-            .entry(tab)
-            .or_default()
-            .insert(w, id, answer.clone());
+        let mut b = self.lock();
+        // Gemerkt wird nur eine Antwort zum jetzigen Inhalt: Hat das Plug-in das Element während
+        // der Frage geändert (oder gibt es keines), wird beim nächsten Mal neu gefragt.
+        if let Some(p) = before
+            && print(&b) == Some(p)
+        {
+            b.tooltips
+                .entry(tab)
+                .or_default()
+                .insert(w, id, answer.clone(), p);
+        }
         answer
     }
 
@@ -199,10 +211,11 @@ impl CanvasShared {
                 layer,
                 elements,
             } => {
-                let ids: Vec<u64> = elements.iter().map(|e| e.id).collect();
+                // Nur Antworten zu Elementen mit anderem Inhalt vergessen: Ein Plug-in, das alles
+                // unverändert neu schreibt, lässt den Tooltip stehen (E4-023).
                 let w = intern(plugin, &workspace);
                 if let Some(c) = b.tooltips.get_mut(&tab) {
-                    c.forget(w, &ids);
+                    c.forget_changed(w, &layer, &elements);
                 }
                 store!(workspace).upsert(&layer, elements)
             }

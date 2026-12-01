@@ -352,7 +352,11 @@ impl Tess {
             s.fill.map(|c| self.color(c))
         };
         let dashed = s.dashed && overlay.is_none();
-        if (s.width_units == Units::Screen && s.width > 0.0) || dashed {
+        // Texte und Bilder (ohne Hervorhebung) liegen nicht im Netz, sondern werden beim Malen
+        // gesetzt ([`Label`], [`ImageItem`]): Ihre Strichbreite zwingt beim Zoomen keinen Neubau.
+        let in_mesh = overlay.is_some()
+            || !matches!(e.geometry, Geometry::Text { .. } | Geometry::Image { .. });
+        if in_mesh && ((s.width_units == Units::Screen && s.width > 0.0) || dashed) {
             self.screen = true;
         }
         match &e.geometry {
@@ -436,9 +440,8 @@ impl Tess {
                     let r = Rect::from_two_pos(lo, hi);
                     self.line(rect_ring(r), true, stroke, false);
                 } else {
-                    if *height_units == Units::Screen {
-                        self.screen = true;
-                    }
+                    // Auch in Bildschirmhöhe kein Neubau: Die Schrift setzt `paint` je Bild zum
+                    // jetzigen Maßstab.
                     self.labels.push(Label {
                         at: *at,
                         text: text.clone(),

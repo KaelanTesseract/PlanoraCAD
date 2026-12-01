@@ -6,10 +6,42 @@
 use super::store::CanvasStore;
 use egui::{Color32, Painter, Pos2, Shape, Stroke, vec2};
 use planora_plugin_host::runtime::SnapKind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-/// Ausgeschlossene Fangpunkte, genau so, wie sie im Speicher stehen (Bits von x und y).
-pub type SnapExclude = HashSet<[u64; 2]>;
+/// Ausgeschlossene Fangpunkte je Ebene, genau so, wie sie im Speicher stehen (Bits von x und y):
+/// Ein gleicher Punkt einer anderen Ebene fängt weiter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SnapExclude {
+    by_layer: HashMap<String, HashSet<[u64; 2]>>,
+}
+
+impl SnapExclude {
+    pub fn new() -> SnapExclude {
+        SnapExclude::default()
+    }
+
+    /// Schließt den Fangpunkt `p` der Ebene `layer` aus.
+    pub fn insert(&mut self, layer: &str, p: [f64; 2]) {
+        self.by_layer
+            .entry(layer.to_string())
+            .or_default()
+            .insert(exclude_key(p));
+    }
+
+    /// Die Zahl der ausgeschlossenen Punkte (über alle Ebenen).
+    pub fn len(&self) -> usize {
+        self.by_layer.values().map(HashSet::len).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_layer.values().all(HashSet::is_empty)
+    }
+
+    /// Die ausgeschlossenen Punkte der Ebene `layer`.
+    fn layer(&self, layer: &str) -> Option<&HashSet<[u64; 2]>> {
+        self.by_layer.get(layer)
+    }
+}
 
 /// Der Schlüssel eines Punkts in [`SnapExclude`].
 pub fn exclude_key(p: [f64; 2]) -> [u64; 2] {
@@ -47,8 +79,9 @@ pub fn snap(
     snap_excluding(p, store, grid_mm, tol_mm, s, &SnapExclude::new())
 }
 
-/// Wie [`snap`], aber ohne die Fangpunkte in `exclude` (beim Ziehen die Fangpunkte auf den
-/// gezogenen Elementen selbst: wie in Fusion fängt Gezogenes nie an seiner eigenen Ausgangslage).
+/// Wie [`snap`], aber ohne die Fangpunkte in `exclude` (beim Ziehen die Fangpunkte der gezogenen
+/// Elemente selbst: wie in Fusion fängt Gezogenes nie an seiner eigenen Ausgangslage; Fangpunkte
+/// anderer Ebenen an derselben Stelle fangen weiter).
 pub fn snap_excluding(
     p: [f64; 2],
     store: &CanvasStore,
@@ -60,13 +93,16 @@ pub fn snap_excluding(
     if s.points {
         let tol2 = tol_mm.max(0.0).powi(2);
         let mut best: Option<(f64, [f64; 2])> = None;
-        for q in store.snap_points() {
-            if !exclude.is_empty() && exclude.contains(&exclude_key(q)) {
-                continue;
-            }
-            let d2 = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
-            if d2 <= tol2 && best.is_none_or(|(b, _)| d2 < b) {
-                best = Some((d2, q));
+        for (layer, pts) in store.snap_layers() {
+            let ex = exclude.layer(layer).filter(|e| !e.is_empty());
+            for &q in pts {
+                if ex.is_some_and(|e| e.contains(&exclude_key(q))) {
+                    continue;
+                }
+                let d2 = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+                if d2 <= tol2 && best.is_none_or(|(b, _)| d2 < b) {
+                    best = Some((d2, q));
+                }
             }
         }
         if let Some((_, q)) = best {

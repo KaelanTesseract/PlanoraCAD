@@ -456,8 +456,20 @@ impl CanvasStore {
 
     /// Die Fangpunkte einer Ebene (leer: keine). Fangpunkte gibt es für höchstens
     /// [`MAX_LAYERS`] Ebenen, zusammen höchstens [`MAX_SNAP_POINTS`], und mit den Punkten der
-    /// Elemente höchstens [`MAX_WORKSPACE_POINTS`]; sonst ändert sich nichts.
+    /// Elemente höchstens [`MAX_WORKSPACE_POINTS`]; sonst ändert sich nichts. Dieselben Punkte
+    /// noch einmal ändern nichts (auch nicht die Revision).
     pub fn set_snap_points(&mut self, layer: &str, p: Vec<[f64; 2]>) -> Result<(), CanvasError> {
+        // Bitgleich verglichen: `==` auf f64 hielte -0.0 und 0.0 für gleich.
+        let bits = |q: &[f64; 2]| [q[0].to_bits(), q[1].to_bits()];
+        let same = match self.snap.get(layer) {
+            Some(old) => {
+                old.len() == p.len() && old.iter().zip(&p).all(|(a, b)| bits(a) == bits(b))
+            }
+            None => p.is_empty(),
+        };
+        if same {
+            return Ok(());
+        }
         let before = self.snap.get(layer).map_or(0, Vec::len);
         let snap_total = self.snap_total - before + p.len();
         if !p.is_empty() && before == 0 && self.snap.len() >= MAX_LAYERS {
@@ -485,10 +497,15 @@ impl CanvasStore {
 
     /// Die Fangpunkte aller sichtbaren Ebenen.
     pub fn snap_points(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
-        self.snap.iter().flat_map(|(k, p)| {
-            let vis = self.index(k).is_none_or(|i| self.layers[i].info.visible);
-            p.iter().copied().filter(move |_| vis)
-        })
+        self.snap_layers().flat_map(|(_, p)| p.iter().copied())
+    }
+
+    /// Die Fangpunkte je sichtbarer Ebene (Kennung der Ebene, Punkte).
+    pub fn snap_layers(&self) -> impl Iterator<Item = (&str, &[[f64; 2]])> + '_ {
+        self.snap
+            .iter()
+            .filter(|(k, _)| self.index(k).is_none_or(|i| self.layers[i].info.visible))
+            .map(|(k, p)| (k.as_str(), p.as_slice()))
     }
 
     /// Setzt die Auswahl auf die vorhandenen, wählbaren und sichtbaren Elemente aus `ids`.

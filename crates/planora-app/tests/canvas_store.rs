@@ -5,6 +5,7 @@ use planora_app::canvas::store::{
     CanvasError, CanvasStore, LayerColor, LayerInfo, MAX_LAYERS, MAX_SNAP_POINTS,
     MAX_WORKSPACE_ELEMENTS, MAX_WORKSPACE_POINTS, MAX_WORKSPACE_TEXT_BYTES,
 };
+use planora_app::msg::Msg;
 use planora_app::plugin_canvas::CanvasShared;
 use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units};
 use planora_plugin_host::canvas::CanvasCall;
@@ -457,7 +458,7 @@ fn fill_text(s: &mut CanvasStore) -> u64 {
 fn text_bytes_are_limited_per_workspace() {
     let mut s = CanvasStore::default();
     let n = fill_text(&mut s);
-    // 17 000 Texte zu 4 KiB passen nicht: der Text nach der Grenze scheitert ganz.
+    // 16 384 Texte zu 4 KiB füllen die 64 MiB genau: der Text nach der Grenze scheitert ganz.
     let rev = s.revision;
     assert_eq!(
         s.upsert("a", vec![text(n + 1, 1)]),
@@ -515,8 +516,9 @@ fn image_paths_count_too() {
     s.upsert("a", vec![text(0, per)]).unwrap();
 }
 
+/// Über `apply` kommt genau die Meldung „zu viel Text“ an, nicht irgendein Fehler (E5-011).
 #[test]
-fn too_much_text_is_reported_through_apply() {
+fn too_much_text_apply_reports_kind() {
     let c = CanvasShared::default();
     c.set_active_tab(1);
     let n = MAX_WORKSPACE_TEXT_BYTES / TEXT_MAX;
@@ -538,7 +540,11 @@ fn too_much_text_is_reported_through_apply() {
             elements: vec![text(n as u64 + 1, 1)],
         },
     );
-    assert!(r.is_err());
+    let want = Msg::from(CanvasError::TooMuchText {
+        max: MAX_WORKSPACE_TEXT_BYTES,
+    })
+    .text();
+    assert_eq!(r, Err(want));
 }
 
 #[test]
@@ -653,4 +659,25 @@ fn registry_is_stable() {
     assert_ne!(intern("p", "a"), intern("p", "b"));
     assert_eq!(key(intern("p", "b")).unwrap(), "canvas:p/b");
     assert_eq!(name(intern("q", "x")).unwrap(), ("q".into(), "x".into()));
+}
+
+/// Dieselben Fangpunkte noch einmal gesetzt ändern nichts: die Revision bleibt (E3-031).
+#[test]
+fn same_snap_points_keep_revision() {
+    let mut s = CanvasStore::default();
+    s.set_snap_points("a", vec![[1.0, 2.0], [3.0, 4.0]])
+        .unwrap();
+    let rev = s.revision;
+    s.set_snap_points("a", vec![[1.0, 2.0], [3.0, 4.0]])
+        .unwrap();
+    assert_eq!(s.revision, rev);
+    // Leer auf eine Ebene ohne Fangpunkte: ebenfalls nichts.
+    s.set_snap_points("b", Vec::new()).unwrap();
+    assert_eq!(s.revision, rev);
+    // Eine echte Änderung zählt weiter.
+    s.set_snap_points("a", vec![[1.0, 2.0]]).unwrap();
+    assert_eq!(s.revision, rev + 1);
+    s.set_snap_points("a", Vec::new()).unwrap();
+    assert_eq!(s.revision, rev + 2);
+    assert_eq!(s.snap_points().count(), 0);
 }
