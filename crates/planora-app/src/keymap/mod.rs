@@ -178,6 +178,11 @@ pub struct Keymap {
     /// zurückgeschrieben ([`Keymap::to_overrides`]): Kommt das Plug-in später wieder oder ändert
     /// sich der Grund, gilt die Belegung beim nächsten Laden wieder.
     plugin_rejected: BTreeMap<String, Vec<String>>,
+    /// Voreinstellungen von Aktionen der Fläche, die gerade ein angemeldeter Plug-in-Befehl mit
+    /// gespeicherter Belegung hat (Aktion, Taste, volle Id des Befehls). Nur zur Laufzeit: Die
+    /// Aktion gilt weiter als unverändert und steht nicht in der Konfiguration; fehlt der Befehl,
+    /// hat sie die Taste wieder ([`Keymap::resolve_stored`]).
+    plugin_lent: Vec<(Action, Binding, String)>,
 }
 
 impl Default for Keymap {
@@ -199,6 +204,7 @@ impl Keymap {
             plugin_seen: Vec::new(),
             plugin_parked: BTreeMap::new(),
             plugin_rejected: BTreeMap::new(),
+            plugin_lent: Vec::new(),
         }
     }
 
@@ -210,6 +216,7 @@ impl Keymap {
             plugin_seen: Vec::new(),
             plugin_parked: BTreeMap::new(),
             plugin_rejected: BTreeMap::new(),
+            plugin_lent: Vec::new(),
         }
     }
 
@@ -219,7 +226,33 @@ impl Keymap {
 
     /// Hat `a` genau die Voreinstellung (auch in deren Reihenfolge)?
     pub fn is_default(&self, a: Action) -> bool {
-        self.bindings(a) == a.default_bindings()
+        self.bindings(a) == a.default_bindings() || self.lent_state(a)
+    }
+
+    fn lent_state_with(&self, a: Action, lent: &[(Action, Binding, String)]) -> bool {
+        let gone: Vec<&Binding> = lent
+            .iter()
+            .filter(|(x, _, _)| *x == a)
+            .map(|(_, b, _)| b)
+            .collect();
+        self.bindings(a)
+            .iter()
+            .eq(a.default_bindings().iter().filter(|b| !gone.contains(b)))
+    }
+
+    /// Fehlt `a` nur das, was gerade ein Plug-in-Befehl hat ([`Keymap::plugin_lent`]), sonst nichts?
+    fn lent_state(&self, a: Action) -> bool {
+        let lent: Vec<&Binding> = self
+            .plugin_lent
+            .iter()
+            .filter(|(x, _, _)| *x == a)
+            .map(|(_, b, _)| b)
+            .collect();
+        !lent.is_empty()
+            && self
+                .bindings(a)
+                .iter()
+                .eq(a.default_bindings().iter().filter(|b| !lent.contains(b)))
     }
 
     /// Können sich Belegungen der beiden Bereiche stören? Ja im selben Bereich und immer, wenn
@@ -528,6 +561,10 @@ impl Keymap {
         if index < list.len() {
             list.remove(index);
         }
+        // Ausdrücklich geleert: auch nicht angenommene Rohtexte entfallen (es bleibt „leer“).
+        if list.is_empty() {
+            self.plugin_rejected.remove(id);
+        }
     }
 
     /// Der Befehl `id` auf seinen Vorschlag (keiner: ohne Belegung). Gehört der Vorschlag inzwischen
@@ -635,6 +672,15 @@ impl Keymap {
         for (id, p) in std::mem::take(&mut self.plugin_parked) {
             self.plugin.insert(id, p.stored);
         }
+        // Geliehene Voreinstellungen gehen zurück (hat der Nutzer die Aktion inzwischen selbst
+        // geändert, entfällt die Leihe).
+        let mut lent = std::mem::take(&mut self.plugin_lent);
+        for (a, _, _) in &lent {
+            if self.lent_state_with(*a, &lent) {
+                self.map[a.index()] = a.default_bindings().to_vec();
+            }
+        }
+        lent.clear();
         let ids: Vec<String> = self.plugin_commands.keys().cloned().collect();
         for id in ids {
             let who = Target::Plugin(id.clone());
@@ -650,6 +696,18 @@ impl Keymap {
                     ));
                     dropped.push((*b, ParkReason::Fixed(reason)));
                     continue;
+                }
+                // Eine gespeicherte Belegung geht der unveränderten Voreinstellung einer Aktion der
+                // Fläche vor, solange der Befehl angemeldet ist (nur in der Laufzeit-Belegung).
+                for o in self.conflicts(&who, b) {
+                    if let Target::Builtin(a) = o
+                        && a.area() == Area::Canvas
+                        && self.is_default(a)
+                        && a.default_bindings().contains(b)
+                    {
+                        self.map[a.index()].retain(|x| x != b);
+                        self.plugin_lent.push((a, *b, id.clone()));
+                    }
                 }
                 let winner = self.conflicts(&who, b).into_iter().find(|o| match o {
                     Target::Builtin(_) => true,
@@ -721,6 +779,15 @@ impl Keymap {
                 })
             })
             .collect();
+        // Voreinstellungen, die ein angemeldeter Befehl den Aktionen der Fläche abnimmt.
+        notes.extend(self.plugin_lent.iter().map(|(a, b, id)| {
+            planora_i18n::tr!(
+                "keymap-note-default-lost",
+                binding = text::binding_text(b),
+                action = a.label(),
+                other = id.as_str()
+            )
+        }));
         cap_notes(&mut notes);
         notes
     }
@@ -929,15 +996,8 @@ impl Keymap {
                 });
                 if let Some(o) = definite {
                     if o.area() == Area::Canvas && !from_file[o.index()] {
-                        // Eine gespeicherte Belegung des Nutzers geht der Voreinstellung einer
-                        // Aktion vor (wie bei Aktionen in der Datei): die Aktion verliert sie.
-                        km.map[o.index()].retain(|x| *x != b);
-                        notes.push(planora_i18n::tr!(
-                            "keymap-note-default-lost",
-                            binding = text::binding_text(&b),
-                            action = o.label(),
-                            other = id
-                        ));
+                        // Nur die Voreinstellung der Aktion: Der Befehl behält die Belegung; ob
+                        // er sie bekommt, entscheidet die Anmeldung ([`Keymap::resolve_stored`]).
                     } else {
                         notes.push(planora_i18n::tr!(
                             "keymap-note-taken",
@@ -1032,7 +1092,10 @@ impl Keymap {
                 continue;
             }
             let mut texts: Vec<String> = list.iter().map(text::stored_text).collect();
-            texts.extend(self.plugin_rejected.get(id).into_iter().flatten().cloned());
+            // Ausdrücklich ohne Belegung: nur „leer“, keine Rohtexte.
+            if !list.is_empty() {
+                texts.extend(self.plugin_rejected.get(id).into_iter().flatten().cloned());
+            }
             out.insert(id.clone(), texts);
         }
         // Befehle, von deren Einträgen nichts angenommen wurde, und solche mit Vorgabe-Belegung

@@ -940,30 +940,55 @@ fn rejected_plugin_entries_kept_raw() {
     assert!(!km.to_overrides().contains_key(CMD_A));
 }
 
-/// E3-042: Eine gespeicherte Belegung eines Plug-in-Befehls geht der Voreinstellung einer Aktion
-/// vor: F6 gehört dem Befehl, „Einpassen“ verliert sie mit Hinweis. Eine Taste, die der Nutzer
-/// selbst einer Aktion gegeben hat, behält die Aktion.
+/// E3-042: Eine gespeicherte Belegung eines angemeldeten Plug-in-Befehls geht der Voreinstellung
+/// einer Aktion der Fläche vor: F6 gehört dem Befehl, „Einpassen“ verliert sie nur in der
+/// laufenden Belegung (mit Hinweis). Fehlt der Befehl, hat „Einpassen“ F6 wieder; die Datei
+/// bleibt dabei bytegleich. Eine Taste, die der Nutzer selbst einer Aktion gegeben hat, behält
+/// die Aktion.
 #[test]
 fn saved_f6_wins_over_default() {
     let f6 = chord(Key::F6, false, false);
-    let (mut km, notes) = Keymap::from_overrides(&overrides(&[(CMD_A, &["F6"])]));
+    let stored = overrides(&[(CMD_A, &["F6"])]);
+    let (mut km, notes) = Keymap::from_overrides(&stored);
+    // Beim Laden ohne Plug-in ändert sich nichts: „Einpassen“ hat F6, die Datei bleibt gleich.
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(km.bindings(Action::CanvasFit), [f6]);
     assert_eq!(km.plugin_bindings(CMD_A), [f6]);
-    assert!(km.bindings(Action::CanvasFit).is_empty());
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].contains("F6"), "{notes:?}");
-    // Die Anmeldung lässt sie dem Befehl, und die Taste löst ihn aus.
+    assert_eq!(km.to_overrides(), stored);
+    // Der Befehl ist angemeldet: F6 gehört ihm, mit Hinweis.
     km.set_plugin_commands(&cmds(&[(CMD_A, None)]));
     assert_eq!(km.plugin_bindings(CMD_A), [f6]);
+    assert!(km.bindings(Action::CanvasFit).is_empty());
+    assert!(km.is_default(Action::CanvasFit));
+    let notes = km.parked_notes();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("F6") && notes[0].contains(CMD_A),
+        "{notes:?}"
+    );
     let mut ev = vec![press(Key::F6, Modifiers::NONE)];
     assert_eq!(
         dispatch::pressed_plugin_in(&mut ev, false, &km, None),
         [CMD_A.to_string()]
     );
-    // Gespeichert und neu geladen bleibt es so, ohne weiteren Hinweis.
-    let (km, notes) = Keymap::from_overrides(&km.to_overrides());
-    assert!(notes.is_empty(), "{notes:?}");
-    assert_eq!(km.plugin_bindings(CMD_A), [f6]);
+    // In der Konfiguration steht für „Einpassen“ nichts.
+    assert_eq!(km.to_overrides(), stored);
+    // Das Plug-in ist weg (oder der Befehl entfällt): F6 geht an „Einpassen“ zurück.
+    km.set_plugin_commands(&[]);
+    assert_eq!(km.bindings(Action::CanvasFit), [f6]);
+    assert!(km.parked_notes().is_empty());
+    assert_eq!(km.to_overrides(), stored);
+    // Ein neuer Start mit der Datei, ohne das Plug-in: dasselbe.
+    let (km2, _) = Keymap::from_overrides(&km.to_overrides());
+    assert_eq!(km2.bindings(Action::CanvasFit), [f6]);
+    // Wieder angemeldet, dann ändert der Nutzer „Einpassen“ selbst: die Leihe entfällt, die Aktion
+    // behält ihre Wahl und wird gespeichert.
+    km.set_plugin_commands(&cmds(&[(CMD_A, None)]));
     assert!(km.bindings(Action::CanvasFit).is_empty());
+    km.set_plugin_commands(&[]);
+    km.swap(Action::CanvasFit, 0, ctrl(Key::K));
+    km.set_plugin_commands(&cmds(&[(CMD_A, None)]));
+    assert_eq!(km.bindings(Action::CanvasFit), [ctrl(Key::K)]);
     // Hat der Nutzer F6 ausdrücklich einer Aktion der Fläche gegeben, behält diese sie.
     let (km, notes) = Keymap::from_overrides(&overrides(&[
         (CMD_A, &["F6"]),
@@ -972,4 +997,22 @@ fn saved_f6_wins_over_default() {
     assert!(km.plugin_bindings(CMD_A).is_empty());
     assert_eq!(km.bindings(Action::CanvasToggleGridSnap), [f6]);
     assert_eq!(notes.len(), 2, "{notes:?}"); // Einpassen verliert F6 an die Aktion; Befehl auch
+}
+
+/// E2-025: Leert der Nutzer einen Befehl ausdrücklich, entfallen auch seine nicht angenommenen
+/// Rohtexte; geschrieben wird „leer“, und das bleibt so.
+#[test]
+fn emptied_command_drops_rejected_raw() {
+    let stored = overrides(&[(CMD_A, &["Strg+Umschalt+K", "Quatsch+Taste"])]);
+    let (mut km, _) = Keymap::from_overrides(&stored);
+    km.set_plugin_commands(&cmds(&[(CMD_A, Some(ctrl_shift(Key::U)))]));
+    km.remove_plugin(CMD_A, 0);
+    let out = km.to_overrides();
+    assert_eq!(out, overrides(&[(CMD_A, &[])]));
+    // Neu geladen und angemeldet mit einem Vorschlag: der Befehl bleibt ohne Belegung.
+    let (mut km, notes) = Keymap::from_overrides(&out);
+    assert!(notes.is_empty(), "{notes:?}");
+    km.set_plugin_commands(&cmds(&[(CMD_A, Some(ctrl_shift(Key::U)))]));
+    assert!(km.plugin_bindings(CMD_A).is_empty());
+    assert_eq!(km.to_overrides(), out);
 }
