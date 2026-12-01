@@ -286,7 +286,9 @@ impl Package {
             {
                 // Windows unterscheidet die Schreibung nicht: `DE.ftl` und `de.ftl` wären eine Datei.
                 not_yet(
-                    languages.keys().any(|k: &String| k.eq_ignore_ascii_case(id)),
+                    languages
+                        .keys()
+                        .any(|k: &String| k.eq_ignore_ascii_case(id)),
                     &name,
                 )?;
                 let text = String::from_utf8(zip.read(i)?)

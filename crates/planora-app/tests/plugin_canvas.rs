@@ -1009,7 +1009,11 @@ fn undo_with_steps_still_cancels_read_only() {
     assert_eq!(schritte(&ws), 1, "der Abbruch nimmt nichts zurück");
     commands::run_action(&mut ws, Action::Undo);
     plugin_document::sync(&mut ws);
-    assert_eq!(schritte(&ws), 0, "das nächste Strg+Z nimmt den Schritt zurück");
+    assert_eq!(
+        schritte(&ws),
+        0,
+        "das nächste Strg+Z nimmt den Schritt zurück"
+    );
 }
 
 /// Wie Rückgängig: Strg+Y bei laufendem Werkzeug bricht nur ab und wiederholt nichts.

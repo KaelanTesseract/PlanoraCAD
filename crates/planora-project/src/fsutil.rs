@@ -137,7 +137,9 @@ pub fn atomic_copy_with(
     next_tmp: &mut dyn FnMut() -> PathBuf,
 ) -> Result<()> {
     let mut source = fs::File::open(from).map_err(|e| ProjectError::io(from, &e))?;
-    write_fresh(to, next_tmp, &mut |f| std::io::copy(&mut source, f).map(|_| ()))
+    write_fresh(to, next_tmp, &mut |f| {
+        std::io::copy(&mut source, f).map(|_| ())
+    })
 }
 
 /// Testhaken: der nächste eigene Name der Zwischendatei zu `path`

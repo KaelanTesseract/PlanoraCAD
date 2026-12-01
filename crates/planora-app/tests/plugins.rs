@@ -373,7 +373,9 @@ fn net_without_right_asks_first() {
     ws.plugins.fetch = netz_merken;
     ws.plugins.host.run_command("planora.test-faelle", "netz");
     // Unter Last braucht der Aufruf des Plug-ins mehr als ein Bild: mit Zeitgrenze warten.
-    bis(&mut ws, &ctx, "erst fragen", |ws| !ws.plugins.prompts.is_empty());
+    bis(&mut ws, &ctx, "erst fragen", |ws| {
+        !ws.plugins.prompts.is_empty()
+    });
     assert_eq!(ws.plugins.prompts.len(), 1, "erst fragen");
     assert!(ws.plugins.net_jobs.is_empty(), "noch nicht ins Netz");
     assert!(!gefragt_bei("https://example.org/"), "noch nicht ins Netz");

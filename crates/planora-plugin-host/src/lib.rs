@@ -4164,7 +4164,10 @@ impl Drop for PluginHost {
 /// bleiben unverändert). Das Postfach ist dabei nicht gesperrt.
 /// Wartet auf den Start-Faden einer beendeten Instanz (ein noch ladendes `init` endet so vor
 /// allem Weiteren) und nimmt danach ihren Datenordner aus dem Postfach ([`end_data`]).
-fn end_old_start(starter: Option<std::thread::JoinHandle<()>>, postfach: Option<&Arc<Mutex<Mailbox>>>) {
+fn end_old_start(
+    starter: Option<std::thread::JoinHandle<()>>,
+    postfach: Option<&Arc<Mutex<Mailbox>>>,
+) {
     if let Some(s) = starter {
         let _ = s.join();
     }
