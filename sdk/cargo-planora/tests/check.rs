@@ -393,6 +393,18 @@ fn kaputte_lizenzliste_ist_ein_fehler() {
     assert_eq!(codes(&check_dir(d)), ["licenses-bad"]);
 }
 
+/// Eine Lizenzliste ohne UTF-8 heißt wie im Programm (`Licenses::from_bytes`): `licenses-bad`
+/// mit dem Dateinamen im Fehlertext, nicht `package-not-utf8`.
+#[test]
+fn check_names_license_list_not_utf8() {
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::write(d.join("licenses.toml"), [0xff, 0xfe, b'x']).unwrap();
+    let b = check_dir(d);
+    assert_eq!(codes(&b), ["licenses-bad"]);
+    assert!(wert(&b[0], "error").starts_with("licenses.toml: "), "{b:?}");
+}
+
 /// Das Gerüst von `cargo planora new`, echt gebaut (WASI-Importe von std, alle Exporte des SDK),
 /// besteht die Prüfung ohne Fehler und ohne Hinweis (die Vorlage hat einen Platzhalter als Autor).
 #[test]

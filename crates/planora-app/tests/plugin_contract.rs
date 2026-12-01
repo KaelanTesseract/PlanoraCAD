@@ -37,11 +37,31 @@ fn files(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
 }
 
 /// Länge des Literals am Anfang von `s` (Zeichenkette, rohe Zeichenkette, Zeichen) oder des
-/// Zeilenkommentars; `None`, wenn dort keins beginnt.
+/// Kommentars (Zeile oder Block, Blöcke wie in Rust verschachtelt); `None`, wenn dort keins beginnt.
 fn literal_len(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     if s.starts_with("//") {
         return Some(s.find('\n').unwrap_or(s.len()));
+    }
+    if s.starts_with("/*") {
+        let (mut tiefe, mut i) = (0usize, 0);
+        while i + 1 < b.len() {
+            match &b[i..i + 2] {
+                b"/*" => {
+                    tiefe += 1;
+                    i += 2;
+                }
+                b"*/" => {
+                    tiefe -= 1;
+                    i += 2;
+                    if tiefe == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        return Some(b.len());
     }
     if b.first() == Some(&b'"') {
         let mut i = 1;
@@ -137,6 +157,21 @@ fn production_nimmt_jeden_testblock_heraus() {
         ["a", "b", "c", "d"]
     );
     assert_eq!(p.lines().count(), src.lines().count());
+}
+
+/// Klammern in Blockkommentaren (auch verschachtelten) zählen nicht.
+#[test]
+fn production_ueberspringt_blockkommentare() {
+    let src = "a
+#[cfg(test)]
+mod t { /* } /* { */ } */ fn f() {} }
+b
+";
+    let p = production(src);
+    assert_eq!(
+        p.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
 }
 
 fn kebab(name: &str) -> String {

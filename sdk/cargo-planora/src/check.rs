@@ -4,7 +4,7 @@
 
 use crate::build::{Gebaut, build};
 use crate::fehler::Fehler;
-use planora_plugin_package::license_list::{LICENSES_NAME, LicenseList};
+use planora_plugin_package::license_list::{LICENSES_NAME, Licenses};
 use planora_plugin_package::licenses::license_ok;
 use planora_plugin_package::package::{MAX_ENTRIES, MAX_PACKAGE, MAX_WASM};
 use planora_plugin_package::{Coded, Manifest, api_supported, wasi_import_ok};
@@ -147,15 +147,9 @@ pub fn check_dir(dir: &Path) -> Vec<Befund> {
             Ok(inhalt) => {
                 eintraege += 1;
                 bytes += inhalt.len() as u64;
-                match String::from_utf8(inhalt) {
-                    Ok(text) => {
-                        if let Err(e) = LicenseList::parse(&text) {
-                            out.push(Befund::von(&e));
-                        }
-                    }
-                    Err(_) => {
-                        out.push(Befund::fehler("package-not-utf8").mit("file", LICENSES_NAME))
-                    }
+                // Wie das Programm: kein UTF-8, kein TOML oder zu groß heißt `licenses-bad`/`-too-large`.
+                if let Licenses::Broken(e) = Licenses::from_bytes(&inhalt) {
+                    out.push(Befund::von(&e));
                 }
             }
             Err(e) => out.push(

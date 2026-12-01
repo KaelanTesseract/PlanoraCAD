@@ -253,7 +253,8 @@ impl Plugin for Grenzen {
             }
             "budget" => {
                 // Je Einfügen 1 MiB `params` und 64 MiB STEP-Text: das vierte überschreitet
-                // `max-step-body-bytes` (256 MiB) und kommt nicht an.
+                // `max-step-body-bytes` (256 MiB) und kommt nicht an. Der Fall belegt dafür kurz
+                // rund 260 MB; bei parallelem `cargo test` auf knappen Rechnern (etwa WSL) zählt das.
                 document::begin("budget", &[])?;
                 let step = BodyRecipe::Step(StepRecipe {
                     bytes: vec![b' '; grenze("max-bytes")],

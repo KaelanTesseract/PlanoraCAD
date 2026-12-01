@@ -1,7 +1,8 @@
 //! Fehler sind feste Kennungen mit Werten; `write_zip` schreibt Pakete, die sich lesen lassen.
 
 use planora_plugin_package::{
-    Coded, Manifest, ManifestError, Package, PackageError, ZipReadError, api_supported, write_zip,
+    Coded, Manifest, ManifestError, Package, PackageError, ZipRead, ZipReadError, ZipReadLimits,
+    api_supported, write_zip,
 };
 
 const MANIFEST: &str =
@@ -147,9 +148,21 @@ fn write_zip_ist_bytegleich() {
     let eintraege: [(&str, &[u8]); 2] = [("a.txt", b"aaaaaaaaaa"), ("b/c.bin", &[1, 2, 3])];
     let a = write_zip(&eintraege);
     assert_eq!(a, write_zip(&eintraege));
-    // Reihenfolge wie übergeben.
+    // Reihenfolge wie übergeben: die gelesenen Namen in beiden Richtungen.
+    let namen = |zip: &[u8]| {
+        let limits = ZipReadLimits {
+            max_entries: 8,
+            max_entry: 1 << 20,
+            max_total: 1 << 20,
+        };
+        let z = ZipRead::open(zip, &limits).unwrap();
+        (0..z.len())
+            .map(|i| z.name(i).to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(namen(&a), ["a.txt", "b/c.bin"]);
     let umgekehrt = write_zip(&[eintraege[1], eintraege[0]]);
-    assert_ne!(a, umgekehrt);
+    assert_eq!(namen(&umgekehrt), ["b/c.bin", "a.txt"]);
 }
 
 /// Wortlaut und Wertnamen der Lizenzlisten-Kennungen sind fest (Programm und Werkzeuge bilden

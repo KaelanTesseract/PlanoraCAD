@@ -9,17 +9,27 @@ use std::process::Command;
 fn sdk_haengt_von_keiner_gpl_crate_ab() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let out = Command::new(cargo)
-        .args([
+    // Erst ohne Netz aus dem Cache (so scheitert der Test nicht an fehlendem Netz); fehlt dort
+    // etwas, ein zweiter Versuch mit Netz.
+    let aufruf = |offline: bool| {
+        let mut c = Command::new(&cargo);
+        c.args([
             "metadata",
             "--format-version",
             "1",
             "--all-features",
             "--manifest-path",
         ])
-        .arg(&manifest)
-        .output()
-        .expect("cargo metadata startet");
+        .arg(&manifest);
+        if offline {
+            c.arg("--offline");
+        }
+        c.output().expect("cargo metadata startet")
+    };
+    let mut out = aufruf(true);
+    if !out.status.success() {
+        out = aufruf(false);
+    }
     assert!(
         out.status.success(),
         "{}",

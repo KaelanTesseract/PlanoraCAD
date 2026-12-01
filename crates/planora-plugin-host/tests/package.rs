@@ -464,12 +464,7 @@ fn jede_paketkennung_hat_text_in_de_und_en() {
     ] {
         let source = fs::read_to_string(languages.join(file)).unwrap();
         for e in alle_fehler() {
-            let code = e.code();
-            let key = if code.starts_with("zip-read-") {
-                code.to_string()
-            } else {
-                format!("plugin-{code}")
-            };
+            let key = texts::key_for(e.code());
             assert!(
                 source.lines().any(|l| l.starts_with(&format!("{key} = "))),
                 "{file}: Schlüssel {key} fehlt"
@@ -483,5 +478,68 @@ fn jede_paketkennung_hat_text_in_de_und_en() {
                 );
             }
         }
+    }
+}
+
+/// Rust-Dateien unter `dir` (ohne `target`), rekursiv.
+fn rust_dateien(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(eintraege) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in eintraege.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if p.file_name().is_some_and(|n| n != "target") {
+                rust_dateien(&p, out);
+            }
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// Kein Plug-in-Text des Programms ohne Verwendung: Jeder Schlüssel `plugin-…`, `addins-…` und
+/// `zip-read-…` in `de.ftl`/`en.ftl` steht als Zeichenkette im Programmcode (`crates/*/src`, ohne
+/// Testmodule) oder ist der Text einer Paketkennung (`texts::coded`, siehe [`alle_fehler`]).
+#[test]
+fn no_orphan_plugin_ftl_keys() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut dateien = Vec::new();
+    for e in fs::read_dir(&crates).unwrap().flatten() {
+        rust_dateien(&e.path().join("src"), &mut dateien);
+    }
+    let mut code = String::new();
+    for d in &dateien {
+        let text = fs::read_to_string(d).unwrap();
+        // Testmodule zählen nicht: Ein Schlüssel, den nur ein Test nennt, ist verwaist.
+        code.push_str(text.split("#[cfg(test)]").next().unwrap_or_default());
+    }
+    assert!(
+        code.contains("\"plugin-"),
+        "kein Programmcode gefunden ({} Dateien)",
+        dateien.len()
+    );
+    let kennungen: BTreeSet<String> = alle_fehler()
+        .iter()
+        .map(|e| texts::key_for(e.code()))
+        .collect();
+    for datei in ["de.ftl", "en.ftl"] {
+        let quelle = fs::read_to_string(crates.join("planora-i18n/languages").join(datei)).unwrap();
+        let verwaist: Vec<&str> = quelle
+            .lines()
+            // Nachrichten beginnen am Zeilenanfang (auch mehrzeilige mit `key =` allein).
+            .filter(|l| l.starts_with(|c: char| c.is_ascii_lowercase()))
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k.trim()))
+            .filter(|k| {
+                ["plugin-", "addins-", "zip-read-"]
+                    .iter()
+                    .any(|p| k.starts_with(p))
+            })
+            .filter(|k| !kennungen.contains(*k) && !code.contains(&format!("\"{k}\"")))
+            .collect();
+        assert!(
+            verwaist.is_empty(),
+            "{datei}: verwaiste Schlüssel {verwaist:?}"
+        );
     }
 }

@@ -30,15 +30,22 @@ mod tests {
         assert!(WIT.contains("world plugin"));
     }
 
+    /// Die Regel und ihre Liste falscher Angaben gibt es nur einmal
+    /// (`planora_plugin_package::api_supported` mit dem Test `versionsregel` dort, gemeinsam mit
+    /// `cargo planora check`). Hier steht nur, dass die Zahlen dieses Programms dazu passen:
+    /// die eigene Fassung lädt, der nächste Minor und der nächste Major nicht.
     #[test]
-    fn versionsregel() {
-        // Die Regel gibt es nur einmal (`planora_plugin_package::api_supported`, gemeinsam mit
-        // `cargo planora check`); hier steht ihr Verhalten gegen die Zahlen dieses Programms.
-        assert!(planora_plugin_package::api_supported(API_VERSION));
-        assert!(planora_plugin_package::api_supported("1.0"));
-        for nein in ["0.6", "1.1", "2.0", "1", "1.0.0", " 1.0", "1.x", ""] {
-            assert!(!planora_plugin_package::api_supported(nein), "{nein}");
-        }
+    fn api_negative_list_single_source() {
+        use planora_plugin_package::api_supported;
+        assert!(api_supported(API_VERSION));
+        assert!(!api_supported(&format!("{API_MAJOR}.{}", API_MINOR + 1)));
+        assert!(!api_supported(&format!("{}.0", API_MAJOR + 1)));
+        // Keine eigene Liste mit festen Fassungen in dieser Datei: Sie liefe neben der des Pakets her.
+        let fest = concat!("api_supported", "(\"");
+        assert!(
+            !include_str!("lib.rs").contains(fest),
+            "feste Fassungen gehören in den Pakettest"
+        );
     }
 
     #[test]
