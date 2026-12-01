@@ -1264,6 +1264,10 @@ fn upgrade_pending(ws: &mut Workspace) {
             }
             // Gleiches Schema (das Plug-in verlangt nach einem Update nichts Neues): nur die
             // Sperre fällt, die Bytes bleiben.
+            // Auch nach einem Update gilt: Der Stand vor dem Schritt „umgestellt“ ist gesperrt.
+            if !section.read_only {
+                tab.lock_plugin_section(&id);
+            }
             let result = if section.schema == target {
                 match &section.data {
                     SectionData::Loaded { bytes, .. } => {

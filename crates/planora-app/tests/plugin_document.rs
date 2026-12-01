@@ -1768,3 +1768,62 @@ fn counted_sections_filled_on_open() {
     let t = stand(&mut ws).unwrap();
     assert_eq!((t.section, t.model), (1, 1));
 }
+
+#[test]
+fn undo_of_update_upgrade_leaves_the_old_section_locked() {
+    let (mut ws, ctx, root) = arbeitsbereich("update-rueckgaengig", Some(2));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    open_node(&mut ws, &doc);
+    // Ein Schritt davor, damit die Umstellung ein eigener Schritt wird.
+    let tab = ws.active_tab_mut();
+    tab.state
+        .document
+        .set_plugin_section("de.anderes", PluginSection::new(1, b"z".to_vec()))
+        .unwrap();
+    tab.observe_history(false);
+    meldungen(&mut ws, &ctx);
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 3);
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    assert_eq!(schritte(&ws), 2);
+    // Rückgängig: alte Bytes, aber gesperrt wie nach dem Öffnen.
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FAELLE)
+        .unwrap();
+    assert!(s.read_only);
+}
+
+#[test]
+fn update_with_same_schema_unlocks_and_keeps_bytes() {
+    let (mut ws, _ctx, root) = arbeitsbereich("update-gleich", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    oeffnen_ohne_plugin(&mut ws, &doc);
+    // Die neue Fassung verlangt nur noch Schema 2: nichts umzustellen, die Sperre fällt.
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 2);
+    ws.plugins.host.rescan(&Default::default());
+    ws.plugins.host.set_enabled(FAELLE, true);
+    let start = Instant::now();
+    while state(&ws) != EntryState::Running {
+        let _ = ws.plugins.host.poll();
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    plugin_document::sync(&mut ws);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FAELLE)
+        .unwrap();
+    assert!(!s.read_only);
+    assert!(ws.active_tab().state.message.is_none());
+}

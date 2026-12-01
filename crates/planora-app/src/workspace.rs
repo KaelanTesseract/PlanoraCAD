@@ -595,6 +595,27 @@ impl DocTab {
         !self.at_opening_state() && self.plugin_block().is_some()
     }
 
+    /// Sperrt den ungesperrten Abschnitt `plugin` vor einer Umstellung nach einem Update des
+    /// Plug-ins: Der Stand davor (Ziel von Rückgängig) ist dann wie beim Öffnen gesperrt, nicht
+    /// ungesperrt im alten Schema. Kein Schritt; das Bild des Verlaufs trägt die Sperre.
+    pub(crate) fn lock_plugin_section(&mut self, plugin: &str) {
+        self.observe_history(false);
+        let doc = &mut self.state.document;
+        let Some(old) = doc.plugin_section(plugin).filter(|s| !s.read_only).cloned() else {
+            return;
+        };
+        let mut locked = (*old).clone();
+        locked.read_only = true;
+        doc.discard_plugin_section(plugin);
+        if doc.set_plugin_section(plugin, locked).is_err() {
+            let _ = doc.set_plugin_section(plugin, (*old).clone());
+        }
+        self.tracker.reset(self.state.document.edit_count());
+        let snapshot = self.state.snapshot();
+        let bytes = snapshot_bytes(&snapshot);
+        self.history.replace_current(snapshot, bytes);
+    }
+
     /// Setzt den umgestellten Abschnitt `new` an die Stelle des gesperrten alten. Auf dem Stand
     /// beim Öffnen wird dieser ersetzt (Dokument gilt als geändert), sonst entsteht ein
     /// Rückgängig-Schritt `label`. Bei Fehler bleibt der alte Abschnitt.
