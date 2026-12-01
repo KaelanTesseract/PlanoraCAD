@@ -162,7 +162,7 @@ Anfragen des Plug-ins (Rechte, Netz, Datei-Dialog) blockieren das Programm nicht
 
 Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum Anlegen, Bauen, Testen und Packen noch zum Ausprobieren; das geht unter Windows und Ubuntu gleich und auch auf einem Build-Server ohne PlanoraCAD. Zwei Werkzeuge helfen dabei: das **SDK** (die Crate `planora-plugin`, die in dein Plug-in gelinkt wird, siehe [Das SDK](#das-sdk-planora-plugin)) und der Cargo-Befehl **`cargo planora`** (`new`, `build`, `check`, `pack`).
 
-> **Stand der Veröffentlichung:** Die vier Crates `planora-plugin-draw`, `planora-plugin`, `planora-plugin-package` und `cargo-planora` (in dieser Reihenfolge) sind für crates.io vorbereitet, aber noch nicht dort veröffentlicht; das geschieht mit dem ersten Release 1.0. Bis dahin nimmst du beide aus dem Repo (`https://github.com/KaelanTesseract/PlanoraCAD`, Ordner `sdk/`), wie unten in den Schritten 2 und 3 gezeigt. Nach der Veröffentlichung entfällt jeweils die Angabe zum Repo.
+> **Stand der Veröffentlichung:** Die vier Crates `planora-plugin-draw`, `planora-plugin`, `planora-plugin-package` und `cargo-planora` (in dieser Reihenfolge) sind für crates.io vorbereitet, aber noch nicht dort veröffentlicht; das geschieht mit dem ersten Release 1.0. Bis dahin nimmst du alle vier aus dem Repo (`https://github.com/KaelanTesseract/PlanoraCAD`, Ordner `sdk/`), wie unten in den Schritten 2 und 3 gezeigt. Nach der Veröffentlichung entfällt jeweils die Angabe zum Repo.
 
 1. **Rust und das Ziel installieren.** Du brauchst Rust 1.95 oder neuer (`rustc --version` zeigt die Version, `rustup update` bringt sie auf Stand) und das Ziel für WebAssembly-Komponenten:
    ```
@@ -865,8 +865,10 @@ Text zeichnet das Programm nicht; wandle Text und wiederverwendete Teile (`<use>
 | Arbeitsspeicher je Plug-in (alle Speicher und Tabellen zusammen) | `memory-mb`, Standard 512 MB, höchstens 4096 MB; ein gemeinsames Konto für die Hauptinstanz und alle Job-Instanzen |
 | Instanzen, Speicher, Tabellen je Plug-in | höchstens 32, 8, 8 |
 | Ausgabe (stdout/stderr), die zwischen zwei Aufrufen gemerkt wird | 64 KiB |
+| Ein einzelner Schreibaufruf auf stdout/stderr (`output-stream.write`) | 64 KiB werden gelesen, der Rest fällt weg; `blocking-write-and-flush` höchstens 4096 Bytes (darüber bricht der Aufruf mit einem Fehler ab, das ist die Regel von wasmtime-wasi) |
 | Warteschlange je Plug-in | 1024 Einträge, Ereignisse (Meldungen, Dialoge, Anfragen) zusammen höchstens 8 MiB; darüber wird verworfen (mit einem Hinweis im Protokoll) |
 | Meldung oder Protokolleintrag | 4 KiB, länger wird mit „…“ gekürzt |
+| Text für `log.write` und Meldungen, bevor gekürzt wird | 1 MiB; ein längerer Text wird abgewiesen („Die Daten sind zu groß“), nicht gekürzt |
 | Dialog (`open-dialog`) | 200 Felder, 1 KiB je Zeichenkette, 200 Einträge je Liste, Tabelle 10 000 Zeilen × 32 Spalten, zusammen 16 MiB |
 | Befehle aus `init` | höchstens 100, jede Zeichenkette höchstens 256 Bytes; sonst startet das Plug-in nicht |
 | Abschnitt im Dokument | 64 MiB je Plug-in, 512 MiB alle zusammen |
@@ -974,7 +976,7 @@ Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente
 
 ### Was eine Nebenversion 1.x ändern darf
 
-Das Komponentenmodell kennt keine Untertypen: Ein Import passt nur, wenn seine Typen genau gleich sind. Ein neuer Fall in einem bestehenden Enum bindet gegen eine 1.0-Komponente nicht mehr (Test `neuer_enum_fall_bindet_nicht`). Darum gilt in 1.x diese Regel:
+Das Komponentenmodell kennt keine Untertypen: Ein Import passt nur, wenn die Typen, die er benutzt, genau gleich sind. Neue Funktionen in einer bestehenden Schnittstelle sind davon nicht betroffen: Ein 1.0-Plug-in importiert sie nicht und bindet weiter. Ein neuer Fall in einem bestehenden Enum bindet gegen eine 1.0-Komponente nicht mehr (Test `neuer_enum_fall_bindet_nicht`). Darum gilt in 1.x diese Regel:
 
 - **Dazukommen dürfen nur neue Funktionen, neue Schnittstellen und neue Typen.** Ein 1.0-Plug-in sieht sie nicht und läuft unverändert weiter.
 - **Bestehende Enums, Variants, Records und Flags bekommen keine neuen Fälle oder Felder, und die Welt `plugin` bekommt keine neuen Exporte,** es sei denn, das Programm 1.y bedient 1.0-Komponenten weiter über eine eigene 1.0-Bindung. Ein wasmtime-Linker kann dieselbe Schnittstelle als `@1.0.0` und als `@1.1.0` nebeneinander mit verschiedenen Signaturen führen, und eine 1.0.0-Komponente bindet dann an die 1.0.0-Fassung (Test `linker_kennt_beide_fassungen`). Die Anpassung trägt dann das Programm, nicht das Plug-in.
