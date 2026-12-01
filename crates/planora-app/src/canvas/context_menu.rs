@@ -82,6 +82,7 @@ fn entries(
                 let icon = menu.icons.get(id);
                 let r = crate::plugin_places::menu_entry(
                     ui,
+                    id,
                     icon,
                     &labels(&item.kind),
                     "",

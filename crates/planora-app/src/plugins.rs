@@ -224,6 +224,9 @@ pub struct Plugins {
     data_usage: BTreeMap<String, (u64, u64)>,
     /// Laufende Zählungen (nach „Zwischenspeicher leeren“ mit dessen Fehler).
     usage_jobs: Vec<UsageJob>,
+    /// Zählt Änderungen, nach denen die gezeigte Belegung veraltet sein kann (Installieren,
+    /// Ein- und Ausschalten, Entfernen): das Fenster zählt dann neu (E5-021).
+    usage_epoch: u64,
     /// Hinweis im Fenster „Zusatzmodule“ (Lesen, Installieren, Entfernen oder
     /// Speichern misslang); die nächste Handlung dort leert ihn.
     pub note: Option<String>,
@@ -495,6 +498,7 @@ impl Plugins {
             reading: None,
             data_usage: BTreeMap::new(),
             usage_jobs: Vec::new(),
+            usage_epoch: 0,
             note: None,
             repo_fetch: default_repo_fetch,
             link_text: String::new(),
@@ -1308,6 +1312,19 @@ impl Plugins {
             self.forget(id);
         }
         self.host.set_enabled(id, on);
+        self.usage_epoch += 1;
+    }
+
+    /// Der Stand der Belegungsanzeige: ändert er sich, ist die gezählte Belegung veraltet.
+    pub fn usage_epoch(&self) -> u64 {
+        self.usage_epoch
+    }
+
+    /// Holt für den Katalogeintrag `entry` im Hintergrund die neueste Version und die verlangten
+    /// Rechte aus seinem Repo (K-003; [`Catalog::request_details`]).
+    pub fn request_catalog_details(&mut self, entry: &CatalogEntry) {
+        let (fetch, channel) = (self.repo_fetch, self.channel);
+        self.catalog.request_details(entry, fetch, channel);
     }
 
     /// Liest das Paket `path` im Hintergrund; ist es gelesen, erscheint der Installationsdialog
@@ -1478,6 +1495,9 @@ impl Plugins {
             self.forget(&id);
         }
         self.host.rescan(&states_from_config(config));
+        // Eine frühere Ablehnung dieser Kennung im Katalog gilt nicht mehr (E5-009).
+        self.catalog.clear_incompatible(&id);
+        self.usage_epoch += 1;
         if !fresh && !dev_running {
             self.host.replaced(&id, old.as_ref());
         }
@@ -1500,6 +1520,7 @@ impl Plugins {
         }
         self.data_usage.remove(id);
         self.usage_jobs.retain(|(p, _)| p != id);
+        self.usage_epoch += 1;
         // Das Protokoll des entfernten Plug-ins (Schlüssel `<id>`, nicht der der Entwicklungskopie
         // `dev/<id>`) gehört zu ihm und geht mit.
         self.log.clear(id);

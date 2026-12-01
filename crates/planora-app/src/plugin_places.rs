@@ -179,14 +179,18 @@ fn paint_icon(
 }
 
 /// Menüeintrag mit Symbol, Beschriftung und rechtsbündig der Taste.
-pub(crate) fn menu_entry(
+///
+/// `ident` unterscheidet den Eintrag von anderen mit gleicher Beschriftung (Plug-in und Befehl):
+/// die Bedienkennung hängt nicht von der Beschriftung ab (E4-007).
+pub fn menu_entry(
     ui: &mut egui::Ui,
+    ident: &str,
     icon: Option<&Icon>,
     label: &str,
     keys: &str,
     enabled: bool,
 ) -> egui::Response {
-    let id = egui::IdSalt::new(("planora-plugin-place", label));
+    let id = egui::IdSalt::new(("planora-plugin-place", ident));
     let texture = icon.and_then(|i| plugin_icons::texture(ui.ctx(), i, ui.visuals().dark_mode));
     ui.add_enabled(enabled, |ui: &mut egui::Ui| {
         let mut button = Button::new((
@@ -231,7 +235,15 @@ pub fn menu_entries(
     for g in &groups {
         let mut entry = |ui: &mut egui::Ui, c: &PluginCommand| {
             let icon = icon_of(ws, c);
-            let r = menu_entry(ui, icon.as_ref(), &c.label, &key_hint(ws, c), enabled);
+            let ident = format!("{}/{}", g.plugin, c.command);
+            let r = menu_entry(
+                ui,
+                &ident,
+                icon.as_ref(),
+                &c.label,
+                &key_hint(ws, c),
+                enabled,
+            );
             let r = match locked {
                 Some(why) => r.on_disabled_hover_text(why),
                 None => r,
@@ -389,7 +401,15 @@ pub fn body_menu(ui: &mut egui::Ui, state: &AppState) -> Option<(String, String)
     for plugin in plugins {
         let own: Vec<&BodyEntry> = all.iter().filter(|e| e.plugin == plugin).collect();
         let mut entry = |ui: &mut egui::Ui, e: &BodyEntry| {
-            let r = menu_entry(ui, e.icon.as_ref(), &e.label, "", e.locked.is_none());
+            let ident = format!("{}/{}", e.plugin, e.command);
+            let r = menu_entry(
+                ui,
+                &ident,
+                e.icon.as_ref(),
+                &e.label,
+                "",
+                e.locked.is_none(),
+            );
             let r = match &e.locked {
                 Some(why) => r.on_disabled_hover_text(why),
                 None => r,

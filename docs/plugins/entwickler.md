@@ -1023,7 +1023,7 @@ Regeln für ein Plug-in im Katalog:
 - `id` ist die Plug-in-Id aus der `plugin.toml`; beim Installieren wird geprüft, dass das Paket genau diese Id trägt, sonst wird nichts installiert; `repo` ist der Repo-Link ohne Port und Abfrage. `kategorie` ist `elektronik`, `import-export`, `werkzeuge` oder `beispiele`; alles andere erscheint als „Sonstiges“.
 - `symbol` ist optional und nennt eine weitere Datei im selben Release: **nur PNG** (Endung `.png`), höchstens 256 × 256 Pixel und 256 KiB. Fehlt es oder ist es ungültig, nimmt das Programm das Standardsymbol. Andere Formate wie SVG nimmt das Programm nicht an und lädt sie nicht (es hat keinen Rasterer dafür).
 - Unbekannte Felder werden ignoriert. Eine unbekannt höhere `format`-Nummer zeigt „Katalog braucht eine neuere PlanoraCAD-Version“ und sonst nichts.
-- Version, verlangte Rechte und Autor stammen immer aus dem Plug-in-Repo, nicht aus der Liste. Die Installation läuft wie über den Repo-Link; als Herkunft wird zusätzlich „aus dem Katalog“ vermerkt.
+- Version, verlangte Rechte und Autor stammen immer aus dem Plug-in-Repo, nicht aus der Liste. Die Details im Katalog holen die neueste Version und die verlangten Rechte beim Öffnen aus dem Repo des Eintrags (das Paket des neuesten Releases im Kanal, einmal je Sitzung, im Hintergrund); bis zur Antwort steht „wird geladen“, ohne Antwort (offline) bleibt „Neueste Version: –“. Die Installation läuft wie über den Repo-Link; als Herkunft wird zusätzlich „aus dem Katalog“ vermerkt.
 
 ## Andere Sprachen (ungetestet)
 

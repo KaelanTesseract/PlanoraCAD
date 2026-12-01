@@ -20,7 +20,9 @@ use crate::jobs::{Job, Poll};
 use crate::plugin_repo::{self, RepoFetch};
 use planora_exchange::Progress;
 use planora_i18n::tr;
+use planora_plugin_host::manifest::Right;
 use planora_project::fsutil::atomic_write_unique;
+use planora_update::Channel;
 use planora_update::catalog::{
     CacheIndex, CatalogEntry, CatalogError, MAX_CATALOG_BYTES, MAX_SYMBOL_BYTES,
     latest_release_url, parse_catalog, parse_latest_release,
@@ -138,6 +140,38 @@ pub struct Catalog {
     /// Abgelehnte Pakete (Kennung, Fassung) → Meldung; nur für diese Sitzung, geleert, wenn ein
     /// frischer Katalog ankommt.
     rejected: BTreeMap<(String, String), String>,
+    /// Neueste Version und verlangte Rechte je (Kennung, Repo-Adresse), beim Öffnen der Details
+    /// aus dem Plug-in-Repo geholt und für die Sitzung gemerkt (K-003).
+    details: BTreeMap<(String, String), Detail>,
+    /// Laufende Abrufe der Details.
+    detail_jobs: Vec<DetailJob>,
+}
+
+/// Ein laufender Abruf der Details: (Kennung, Repo-Adresse) und der Auftrag.
+type DetailJob = ((String, String), Job<Result<DetailInfo, String>>);
+
+/// Was der Katalog über das neueste Release eines Plug-ins weiß (aus seinem Paket).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetailInfo {
+    /// Version des neuesten Releases im Kanal.
+    pub version: String,
+    /// Die im Manifest verlangten Rechte.
+    pub rights: Vec<Right>,
+    /// Hosts, die das Plug-in mit `net` ansprechen will.
+    pub net_hosts: Vec<String>,
+    /// Das Paket ist für eine andere Fassung der Schnittstelle gebaut (Meldung dazu).
+    pub incompatible: Option<String>,
+}
+
+/// Stand der Details eines Katalogeintrags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Detail {
+    /// Wird gerade geholt.
+    Loading,
+    /// Geholt.
+    Known(DetailInfo),
+    /// Ließ sich nicht holen (offline, kein Release …); es bleibt die Katalogangabe.
+    Unavailable,
 }
 
 impl Catalog {
@@ -151,6 +185,8 @@ impl Catalog {
             job: None,
             last_attempt: None,
             rejected: BTreeMap::new(),
+            details: BTreeMap::new(),
+            detail_jobs: Vec::new(),
         }
     }
 
@@ -161,12 +197,96 @@ impl Catalog {
             .insert((id.to_string(), version.to_string()), text);
     }
 
-    /// Die Meldung zu einem abgelehnten Paket des Eintrags `id` (gleich welche Fassung).
-    pub fn incompatible_text(&self, id: &str) -> Option<&str> {
+    /// Die Meldung zu einem abgelehnten Paket des Eintrags `id` in der Fassung `version`. Ist die
+    /// neueste Fassung noch unbekannt (`None`, die Details ließen sich nicht holen), gilt die
+    /// Ablehnung irgendeiner Fassung von `id`; mit bekannter Fassung nur die genau dieser, denn
+    /// eine neuere Fassung kann wieder zur Schnittstelle passen.
+    pub fn incompatible_text(&self, id: &str, version: Option<&str>) -> Option<&str> {
         self.rejected
             .iter()
-            .find(|((i, _), _)| i == id)
+            .find(|((i, v), _)| i == id && version.is_none_or(|n| v == n))
             .map(|(_, t)| t.as_str())
+    }
+
+    /// Vergisst die Ablehnungen des Eintrags `id` (das Plug-in wurde installiert: Ablehnungen
+    /// einer alten Fassung gelten nicht mehr, auch nicht nach einem späteren Entfernen).
+    pub fn clear_incompatible(&mut self, id: &str) {
+        self.rejected.retain(|(i, _), _| i != id);
+    }
+
+    /// Holt im Hintergrund die neueste Version und die verlangten Rechte des Eintrags aus seinem
+    /// Repo (derselbe Netzweg und dieselben Grenzen wie „Installieren“; auf die Platte kommt
+    /// nichts). Je (Kennung, Repo) einmal je Sitzung; ein Fehlschlag bleibt bis
+    /// [`Catalog::forget_failed_details`] stehen.
+    pub fn request_details(&mut self, entry: &CatalogEntry, fetch: RepoFetch, channel: Channel) {
+        let key = (entry.id.clone(), entry.repo.web_url());
+        if self.details.contains_key(&key) {
+            return;
+        }
+        let (id, link) = (entry.id.clone(), entry.repo.clone());
+        let job = Job::spawn(move |_| {
+            plugin_repo::fetch_for_install(fetch, link, channel, Some(&id)).map(|f| {
+                let m = &f.package.manifest;
+                DetailInfo {
+                    version: m.version.to_string(),
+                    rights: m.rights.iter().copied().collect(),
+                    net_hosts: m.net_hosts.clone(),
+                    incompatible: planora_plugin_host::places::api_incompatible(&m.api),
+                }
+            })
+        });
+        self.details.insert(key.clone(), Detail::Loading);
+        self.detail_jobs.push((key, job));
+    }
+
+    /// Der Stand der Details von (`id`, `repo`); `None`, solange sie nie angefordert wurden.
+    pub fn detail(&self, id: &str, repo: &str) -> Option<&Detail> {
+        self.details.get(&(id.to_string(), repo.to_string()))
+    }
+
+    /// Läuft noch ein Abruf der Details?
+    pub fn is_loading_details(&self) -> bool {
+        !self.detail_jobs.is_empty()
+    }
+
+    /// „Erneut versuchen“: gescheiterte Abrufe der Details werden beim nächsten Öffnen neu
+    /// versucht.
+    pub fn forget_failed_details(&mut self) {
+        self.details.retain(|_, d| *d != Detail::Unavailable);
+    }
+
+    /// Holt fertige Abrufe der Details ab; `true`, wenn einer fertig wurde.
+    fn poll_details(&mut self) -> bool {
+        let mut done = false;
+        let mut i = 0;
+        while i < self.detail_jobs.len() {
+            let result = match self.detail_jobs[i].1.poll() {
+                Poll::Pending => {
+                    i += 1;
+                    continue;
+                }
+                Poll::Ready(r) => r,
+                Poll::Lost => Err(tr!("catalog-load-failed")),
+            };
+            let (key, _) = self.detail_jobs.remove(i);
+            done = true;
+            let detail = match result {
+                Ok(info) => {
+                    // Wie nach dem Herunterladen beim Installieren: die Zeile zeigt die Meldung.
+                    if let Some(text) = &info.incompatible {
+                        self.rejected
+                            .insert((key.0.clone(), info.version.clone()), text.clone());
+                    }
+                    Detail::Known(info)
+                }
+                Err(e) => {
+                    diag::warn(&format!("Plug-in catalog details: {}", truncate(&e)));
+                    Detail::Unavailable
+                }
+            };
+            self.details.insert(key, detail);
+        }
+        done
     }
 
     /// Der letzte Zustand (auch während des Holens).
@@ -217,7 +337,8 @@ impl Catalog {
 
     /// Holt das Ergebnis ab, falls fertig; `true`, wenn sich der Zustand geändert hat.
     pub fn poll(&mut self) -> bool {
-        self.take(false)
+        let details = self.poll_details();
+        self.take(false) | details
     }
 
     /// Wie [`Catalog::poll`], wartet aber auf das Ergebnis (Tests und Abläufe ohne Fenster).

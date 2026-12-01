@@ -210,6 +210,13 @@ fn has(seen: &[Seen], text: &str) -> bool {
     find(seen, text).is_some()
 }
 
+/// Steht `text` rechts im Katalog, in den Details des gewählten Eintrags (nicht in der Liste
+/// links)? Prüft nur die Spalte der Details, nicht die ganze Seite.
+fn in_details(h: &H, seen: &[Seen], text: &str) -> bool {
+    let left = h.w.last_rect.expect("Fenster offen").left() + planora_app::addins_window::LIST_W;
+    seen.iter().any(|s| s.text == text && s.rect.left() > left)
+}
+
 #[test]
 fn install_flow_starts_plugin() {
     let mut h = harness(
@@ -456,7 +463,7 @@ fn revoke_returns_to_ask() {
     let seen = waehlen(&mut h, FAELLE);
     for text in [
         "Autor: Dennis Guse",
-        "Lizenz: GPL-3.0-only",
+        "Dieses Plug-in: GPL-3.0-only",
         "Verlangte Rechte:",
         "Netz (example.org)",
         "erlaubt",
@@ -718,7 +725,7 @@ fn unreadable_folder_is_reported() {
 /// Die Einstellungen verwalten keine Plug-ins mehr; ihr Abschnitt „Plug-ins“ hat nur noch den
 /// Schalter „Entwicklermodus“ (Etappe 7, Task 12).
 #[test]
-fn settings_have_no_plugin_section() {
+fn settings_window_has_no_plugin_section() {
     let mut h = harness(
         "einstellungen",
         orte("einstellungen", &[], &["test-faelle"]),
@@ -1207,8 +1214,18 @@ fn zwei_eintraege() -> Vec<Eintrag> {
 
 /// Fenster auf dem Reiter „Katalog“ mit der Nachbildung als Netz; wartet, bis nichts mehr lädt.
 fn katalog_harness(name: &str, places: Places) -> H {
+    katalog_harness_mit(name, places, netz)
+}
+
+/// Wie [`katalog_harness`] mit dem Netzweg `fetch` (er gilt schon für die Details des ersten
+/// Eintrags, die das Fenster beim Öffnen holt).
+fn katalog_harness_mit(
+    name: &str,
+    places: Places,
+    fetch: planora_app::plugin_repo::RepoFetch,
+) -> H {
     let mut h = harness(name, places, Config::default());
-    h.ws.plugins.repo_fetch = netz;
+    h.ws.plugins.repo_fetch = fetch;
     h.w.open_at(AddinsTab::Catalog);
     katalog_warten(&mut h);
     h
@@ -1217,12 +1234,23 @@ fn katalog_harness(name: &str, places: Places) -> H {
 /// Bilder, bis weder der Katalog noch ein Holen oder Prüfen läuft (höchstens 60 s).
 fn katalog_warten(h: &mut H) -> Vec<Seen> {
     let start = Instant::now();
+    let busy = |h: &H| {
+        let p = &h.ws.plugins;
+        p.catalog.is_loading()
+            || p.catalog.is_loading_details()
+            || p.is_fetching()
+            || p.is_checking()
+    };
     loop {
         bild(h, vec![]);
-        let p = &h.ws.plugins;
-        if !(p.catalog.is_loading() || p.is_fetching() || p.is_checking()) {
+        if !busy(h) {
+            // Zwei Bilder weiter: ein eben angekommener Katalog holt dann die Details seines
+            // gewählten Eintrags; läuft das, wird weiter gewartet.
             bild(h, vec![]);
-            return bild(h, vec![]);
+            let seen = bild(h, vec![]);
+            if !busy(h) {
+                return seen;
+            }
         }
         assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
         std::thread::sleep(Duration::from_millis(10));
@@ -1337,7 +1365,8 @@ fn details_show_source_and_rights_note() {
     katalog_release(1, &zwei_eintraege());
     let mut h = katalog_harness("kat-details", leere_orte("kat-details"));
     h.w.select_catalog(HALLO);
-    let seen = bild(&mut h, vec![]);
+    // Das Repo antwortet nicht (404): nach dem Abruf bleibt die Katalogangabe.
+    let seen = katalog_warten(&mut h);
     for text in [
         "Ein kleines Beispiel",
         "Kategorie: Beispiele",
@@ -1356,7 +1385,9 @@ fn install_button_starts_link_install() {
     katalog_release(1, &zwei_eintraege());
     let mut h = katalog_harness("kat-install", leere_orte("kat-install"));
     h.w.select_catalog(HALLO);
-    let seen = bild(&mut h, vec![]);
+    // Die Details holen beim Öffnen schon einmal aus demselben Repo; gezählt wird erst der Klick.
+    let seen = katalog_warten(&mut h);
+    lock(&GEFRAGT).clear();
     klick(&mut h, &seen, "Installieren");
     // Der Abruf läuft für die Adresse des Katalogeintrags.
     katalog_warten(&mut h);
@@ -1399,9 +1430,9 @@ fn installed_shows_installed() {
         installiert_aus_katalog("kat-installiert", "kat-inst", true),
     );
     h.w.select_catalog(HALLO);
-    let seen = bild(&mut h, vec![]);
+    let seen = katalog_warten(&mut h);
     assert!(has(&seen, "Neueste Version: 0.2.0"), "{}", join(&seen));
-    assert!(!has(&seen, "Installieren"), "{}", join(&seen));
+    assert!(!in_details(&h, &seen, "Installieren"), "{}", join(&seen));
     assert!(
         !seen.iter().any(|s| s.text.starts_with("Aktualisieren auf")),
         "{}",
@@ -1449,42 +1480,60 @@ fn update_shows_update_button() {
     katalog_warten(&mut h);
     assert_eq!(h.ws.plugins.updates().len(), 1);
     h.w.select_catalog(HALLO);
-    let seen = bild(&mut h, vec![]);
+    let seen = katalog_warten(&mut h);
     assert!(has(&seen, "Aktualisieren auf 0.3.0"), "{}", join(&seen));
     assert!(has(&seen, "Neueste Version: 0.3.0"), "{}", join(&seen));
-    assert!(!has(&seen, "Installieren"), "{}", join(&seen));
+    assert!(!in_details(&h, &seen, "Installieren"), "{}", join(&seen));
     klick(&mut h, &seen, "Aktualisieren auf 0.3.0");
     assert_eq!(h.ws.plugins.update_dialog.as_deref(), Some(HALLO));
 }
 
 /// Der Katalog kennt das `api` erst nach dem Herunterladen: ein Paket für eine andere Fassung
 /// wird abgelehnt, die Katalogzeile zeigt danach die Meldung statt „Installieren“.
-#[test]
-fn catalog_row_shows_incompatible_after_download() {
-    let _g = netz_anfang();
-    let owner = "kat-alt";
-    katalog_release(1, &hallo_eintrag(owner));
-    let alt = paket_mit_api("0.3.0", "0.4");
+/// Legt ein Release `v<version>` des Repos `owner/hallo` mit dem Paket `paket` in die Nachbildung.
+fn repo_release(owner: &str, version: &str, paket: &[u8]) {
     let name = "hallo.pcplugin";
-    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v0.3.0/{name}");
-    antwort(&pkg_url, Ok((200, alt.clone())));
+    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v{version}/{name}");
+    antwort(&pkg_url, Ok((200, paket.to_vec())));
     let sum_url = format!("{pkg_url}.sha256");
-    let summe = format!(
-        "{}  {name}
-",
-        planora_update::sha256::hex_digest(&alt)
-    );
+    let summe = format!("{}  {name}\n", planora_update::sha256::hex_digest(paket));
     antwort(&sum_url, Ok((200, summe.into_bytes())));
     let json = format!(
-        "[{{\"tag_name\":\"v0.3.0\",\"draft\":false,\"prerelease\":false,\"body\":\"Neu\",\n         \"assets\":[{{\"name\":\"{name}\",\"browser_download_url\":\"{pkg_url}\",\"size\":{}}},\n         {{\"name\":\"{name}.sha256\",\"browser_download_url\":\"{sum_url}\",\"size\":80}}]}}]",
-        alt.len()
+        "[{{\"tag_name\":\"v{version}\",\"draft\":false,\"prerelease\":false,\"body\":\"Neu\",\
+         \"assets\":[{{\"name\":\"{name}\",\"browser_download_url\":\"{pkg_url}\",\"size\":{}}},\
+         {{\"name\":\"{name}.sha256\",\"browser_download_url\":\"{sum_url}\",\"size\":80}}]}}]",
+        paket.len()
     );
     antwort(
         &format!("https://api.github.com/repos/{owner}/hallo/releases?per_page=100"),
         Ok((200, json.into_bytes())),
     );
-    let mut h = katalog_harness("kat-alt", leere_orte("kat-alt"));
+}
+
+/// Wie [`netz`], aber die Release-Liste der Plug-in-Repos fehlt (404): die Details des Katalogs
+/// bleiben bei der Katalogangabe.
+fn netz_ohne_repo(url: &str, max: u64, timeout: Duration) -> Answer {
+    if url.contains("/releases?per_page=") {
+        lock(&GEFRAGT).push(url.to_string());
+        return Ok((404, b"Not Found".to_vec()));
+    }
+    netz(url, max, timeout)
+}
+
+/// Der Katalog kennt das `api` erst nach dem Herunterladen: ein Paket für eine andere Fassung
+/// wird abgelehnt, die Katalogzeile zeigt danach die Meldung statt „Installieren“. (Die Details
+/// holen das Paket beim Öffnen schon; hier fehlen sie, damit der Weg über „Installieren“ allein
+/// geprüft wird.)
+#[test]
+fn catalog_row_shows_incompatible_after_download() {
+    let _g = netz_anfang();
+    let owner = "kat-alt";
+    katalog_release(1, &hallo_eintrag(owner));
+    repo_release(owner, "0.3.0", &paket_mit_api("0.3.0", "0.4"));
+    let mut h = katalog_harness_mit("kat-alt", leere_orte("kat-alt"), netz_ohne_repo);
     h.w.select_catalog(HALLO);
+    katalog_warten(&mut h);
+    h.ws.plugins.repo_fetch = netz;
     let seen = bild(&mut h, vec![]);
     klick(&mut h, &seen, "Installieren");
     katalog_warten(&mut h);
@@ -1497,7 +1546,7 @@ fn catalog_row_shows_incompatible_after_download() {
         "{}",
         join(&seen)
     );
-    assert!(!has(&seen, "Installieren"), "{}", join(&seen));
+    assert!(!in_details(&h, &seen, "Installieren"), "{}", join(&seen));
 }
 
 /// Ein Paket aus dem Wasm von beispiel-hallo mit der Version `version`.
@@ -1507,10 +1556,15 @@ fn paket_version(version: &str) -> Vec<u8> {
 
 /// Wie [`paket_version`], mit der Schnittstellenfassung `api` im Manifest.
 fn paket_mit_api(version: &str, api: &str) -> Vec<u8> {
+    paket_mit_rechten(version, api, "")
+}
+
+/// Wie [`paket_mit_api`], mit zusätzlichen Zeilen im Manifest (z. B. `rights = ["net"]`).
+fn paket_mit_rechten(version: &str, api: &str, extra: &str) -> Vec<u8> {
     let hallo = paket("beispiel-hallo");
     let toml = format!(
         "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"{api}\"\n\
-         author = \"Dennis Guse\"\nlicense = \"GPL-3.0-only\"\ndescription = \"Test\"\n"
+         author = \"Dennis Guse\"\nlicense = \"GPL-3.0-only\"\ndescription = \"Test\"\n{extra}"
     );
     let mut zip = planora_exchange::ZipWriter::new(Vec::new());
     zip.add_entry("plugin.toml", &|w| w.write_all(toml.as_bytes()))
@@ -1643,7 +1697,7 @@ fn layout_1920x1080_fits() {
         .collect();
     katalog_release(1, &eintraege);
     let mut h = katalog_harness("kat-layout", leere_orte("kat-layout"));
-    let seen = bild(&mut h, vec![]);
+    let seen = katalog_warten(&mut h);
     let window = h.w.last_rect.unwrap();
     let screen = Rect::from_min_size(Pos2::ZERO, h.size);
     assert!(screen.contains_rect(window), "{window:?}");
@@ -2414,4 +2468,315 @@ fn settings_show_unavailable_right() {
         join(&seen)
     );
     assert!(!has(&seen, "in dieser Version noch nicht verfügbar"));
+}
+
+// --- Restpunkte Task 8: Katalog-Details und Merker ---------------------------------------------
+
+/// Bilder, bis der Katalog dasteht (ohne auf Abrufe der Details zu warten).
+fn katalog_bereit(h: &mut H) {
+    let start = Instant::now();
+    while !matches!(
+        h.ws.plugins.catalog.state(),
+        planora_app::plugin_catalog::CatalogState::Ready { .. }
+    ) {
+        bild(h, vec![]);
+        assert!(start.elapsed() < Duration::from_secs(60), "Katalog fehlt");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// K-003: Beim Öffnen der Details holt das Fenster die neueste Version und die verlangten Rechte
+/// aus dem Plug-in-Repo (einmal je Sitzung); bis zur Antwort steht „wird geladen“ und
+/// „Installieren“ bleibt bedienbar, ohne Antwort bleibt die Katalogangabe.
+#[test]
+fn catalog_details_fetch_latest() {
+    let _g = netz_anfang();
+    let owner = "kat-neu";
+    let rechte = "rights = [\"net\"]\nnet-hosts = [\"example.org\"]\n";
+    katalog_release(1, &hallo_eintrag(owner));
+    repo_release(owner, "0.3.0", &paket_mit_rechten("0.3.0", "1.0", rechte));
+    let mut h = harness("kat-neu", leere_orte("kat-neu"), Config::default());
+    h.ws.plugins.repo_fetch = netz_haelt;
+    *lock(&HALTEN) = true;
+    h.w.open_at(AddinsTab::Catalog);
+    katalog_bereit(&mut h);
+    let seen = bild(&mut h, vec![]);
+    assert!(
+        has(&seen, "Neueste Version: wird geladen …"),
+        "{}",
+        join(&seen)
+    );
+    assert!(
+        has(&seen, "Verlangte Rechte: wird geladen …"),
+        "{}",
+        join(&seen)
+    );
+    assert!(in_details(&h, &seen, "Installieren"), "{}", join(&seen));
+    *lock(&HALTEN) = false;
+    let seen = katalog_warten(&mut h);
+    for text in [
+        "Neueste Version: 0.3.0",
+        "Verlangte Rechte:",
+        "Netz (example.org)",
+    ] {
+        assert!(has(&seen, text), "„{text}“ fehlt: {}", join(&seen));
+    }
+    assert!(!has(&seen, "Rechte werden beim Installieren angezeigt"));
+    // Gemerkt: weitere Bilder und ein erneutes Öffnen holen nicht noch einmal.
+    let url = format!("https://api.github.com/repos/{owner}/hallo/releases?per_page=100");
+    for _ in 0..3 {
+        bild(&mut h, vec![]);
+    }
+    h.w.open_at(AddinsTab::Catalog);
+    katalog_warten(&mut h);
+    assert_eq!(gefragt(&url), 1, "{:?}", lock(&GEFRAGT));
+}
+
+/// K-003: Ohne Antwort des Repos (offline) bleibt die Katalogangabe stehen: keine neueste Version,
+/// der Hinweis auf die Rechte beim Installieren.
+#[test]
+fn catalog_details_offline_keeps_catalog_text() {
+    let _g = netz_anfang();
+    katalog_release(1, &hallo_eintrag("kat-aus"));
+    let mut h = katalog_harness("kat-aus", leere_orte("kat-aus"));
+    let seen = katalog_warten(&mut h);
+    assert!(has(&seen, "Neueste Version: –"), "{}", join(&seen));
+    assert!(
+        has(&seen, "Rechte werden beim Installieren angezeigt"),
+        "{}",
+        join(&seen)
+    );
+    assert!(in_details(&h, &seen, "Installieren"), "{}", join(&seen));
+    assert!(!has(&seen, "wird geladen"), "{}", join(&seen));
+}
+
+/// E5-009: Der Merker „Paket abgelehnt“ gilt je (Kennung, Fassung). Kennt der Katalog die neueste
+/// Fassung, zeigt die Zeile die Meldung nur für genau diese; eine neuere Fassung bekommt wieder
+/// „Installieren“.
+#[test]
+fn catalog_marker_per_version() {
+    let _g = netz_anfang();
+    let owner = "kat-merker";
+    katalog_release(1, &hallo_eintrag(owner));
+    repo_release(owner, "0.4.0", &paket_version("0.4.0"));
+    let mut h = katalog_harness("kat-merker", leere_orte("kat-merker"));
+    h.ws.plugins
+        .catalog
+        .mark_incompatible(HALLO, "0.3.0", "Merker der alten Fassung".to_string());
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, "Neueste Version: 0.4.0"), "{}", join(&seen));
+    assert!(
+        !has(&seen, "Merker der alten Fassung"),
+        "alter Merker gilt nicht für 0.4.0: {}",
+        join(&seen)
+    );
+    assert!(in_details(&h, &seen, "Installieren"), "{}", join(&seen));
+    // Der Merker der neuesten Fassung gilt.
+    h.ws.plugins
+        .catalog
+        .mark_incompatible(HALLO, "0.4.0", "Merker der neuen Fassung".to_string());
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, "Merker der neuen Fassung"), "{}", join(&seen));
+    assert!(!in_details(&h, &seen, "Installieren"), "{}", join(&seen));
+}
+
+/// E5-009: Wurde das Plug-in installiert (hier aus einer Datei, nicht aus dem Katalog), gilt eine
+/// frühere Ablehnung nicht mehr, auch nicht nach dem Entfernen.
+#[test]
+fn catalog_marker_cleared_after_file_install() {
+    let _g = netz_anfang();
+    katalog_release(1, &hallo_eintrag("kat-datei"));
+    let mut h = katalog_harness("kat-datei", leere_orte("kat-datei"));
+    h.ws.plugins
+        .catalog
+        .mark_incompatible(HALLO, "0.3.0", "Merker".to_string());
+    assert!(
+        h.ws.plugins
+            .catalog
+            .incompatible_text(HALLO, None)
+            .is_some()
+    );
+    h.ws.plugins.offer_install(paket("beispiel-hallo"), None);
+    let mut config = h.ws.config.clone();
+    assert!(h.ws.plugins.install_offered(&mut config));
+    assert_eq!(h.ws.plugins.catalog.incompatible_text(HALLO, None), None);
+    assert!(h.ws.plugins.remove(HALLO, &mut config));
+    assert_eq!(h.ws.plugins.catalog.incompatible_text(HALLO, None), None);
+    warten(&mut h);
+    let seen = katalog_warten(&mut h);
+    assert!(!has(&seen, "Merker"), "{}", join(&seen));
+    assert!(in_details(&h, &seen, "Installieren"), "{}", join(&seen));
+}
+
+/// E5-010: „Installieren“ steht im Katalog in den Details des gewählten Eintrags, nicht in der
+/// Liste; ist der gewählte Eintrag installiert, gibt es den Knopf dort nicht (die Liste wird nicht
+/// mit abgesucht).
+#[test]
+fn catalog_install_button_in_row() {
+    let _g = netz_anfang();
+    katalog_release(1, &zwei_eintraege());
+    let mut h = katalog_harness("kat-zeile", orte("kat-zeile", &[], &["beispiel-hallo"]));
+    h.w.select_catalog("planora.elektronik-helfer");
+    let seen = katalog_warten(&mut h);
+    assert!(in_details(&h, &seen, "Installieren"), "{}", join(&seen));
+    assert_eq!(anzahl(&seen, "Installieren"), 1, "{}", join(&seen));
+    h.w.select_catalog(HALLO);
+    let seen = katalog_warten(&mut h);
+    assert!(!in_details(&h, &seen, "Installieren"), "{}", join(&seen));
+    assert!(in_details(&h, &seen, "Installiert"), "{}", join(&seen));
+}
+
+// --- Restpunkte Task 8: Belegung, Lizenzen, Knopfzeile ------------------------------------------
+
+/// E5-021: Ändert sich der Stand des Plug-ins (hier: ausgeschaltet, dann erneut installiert), zählt
+/// das Fenster die Belegung neu, auch ohne Wechsel der Auswahl.
+#[test]
+fn usage_refreshed_after_change() {
+    let places = orte("belegung-neu", &[], &["test-faelle"]);
+    let ordner = places.data().join(FAELLE);
+    std::fs::create_dir_all(ordner.join("data")).unwrap();
+    std::fs::write(ordner.join("data/a.bin"), vec![1u8; 2_000_000]).unwrap();
+    let mut h = harness("belegung-neu", places, Config::default());
+    waehlen(&mut h, FAELLE);
+    let seen = zaehlen_warten(&mut h);
+    let zeile = |mb: &str| format!("Daten: {mb} MB · Zwischenspeicher: unter 0,1 MB");
+    assert!(has(&seen, &zeile("2,0")), "{}", join(&seen));
+    // Das Plug-in schreibt weiter; ohne Änderung des Stands zählt das Fenster nicht neu.
+    std::fs::write(ordner.join("data/b.bin"), vec![2u8; 1_000_000]).unwrap();
+    for _ in 0..3 {
+        bild(&mut h, vec![]);
+    }
+    assert!(!h.ws.plugins.is_counting_usage());
+    assert_eq!(h.ws.plugins.data_usage(FAELLE), Some((2_000_000, 0)));
+    // Ausschalten ändert den Stand: neu gezählt.
+    schalten(&mut h, FAELLE);
+    let seen = zaehlen_warten(&mut h);
+    assert!(has(&seen, &zeile("3,0")), "{}", join(&seen));
+    // Erneutes Installieren ebenso.
+    std::fs::write(ordner.join("data/c.bin"), vec![3u8; 1_000_000]).unwrap();
+    h.ws.plugins.offer_install(paket("test-faelle"), None);
+    let mut config = h.ws.config.clone();
+    assert!(h.ws.plugins.install_offered(&mut config));
+    warten(&mut h);
+    let seen = zaehlen_warten(&mut h);
+    assert!(has(&seen, &zeile("4,0")), "{}", join(&seen));
+}
+
+/// L-E7-024: Die eigene Lizenz steht nur im Abschnitt „Lizenzen“, nicht noch einmal oben.
+#[test]
+fn own_license_shown_once() {
+    let mut h = harness(
+        "eigene-lizenz",
+        orte("eigene-lizenz", &[], &["beispiel-hallo"]),
+        Config::default(),
+    );
+    let seen = bild(&mut h, vec![]);
+    assert_eq!(h.w.selected_in(&h.ws.plugins).as_deref(), Some(HALLO));
+    assert_eq!(
+        anzahl(&seen, "Dieses Plug-in: GPL-3.0-only"),
+        1,
+        "{}",
+        join(&seen)
+    );
+    assert!(
+        !seen.iter().any(|s| s.text.starts_with("Lizenz: ")),
+        "{}",
+        join(&seen)
+    );
+}
+
+/// Klick auf den Aufklapppfeil links neben der Zeile `text`.
+fn klick_pfeil(h: &mut H, seen: &[Seen], text: &str) -> Vec<Seen> {
+    let r = seen
+        .iter()
+        .rev()
+        .find(|s| s.text == text)
+        .unwrap_or_else(|| panic!("„{text}“ fehlt: {}", join(seen)))
+        .rect;
+    klick_at(h, Pos2::new(r.left() - 8.0, r.center().y))
+}
+
+/// L-E7-025: Ein Klick auf die Zeile einer Bibliothek klappt ihren Lizenztext auf, ein zweiter zu.
+#[test]
+fn license_section_expands() {
+    let places = orte("lizenz-auf", &[], &["beispiel-hallo"]);
+    lizenzliste_schreiben(&places, HALLO, LIZENZLISTE.as_bytes());
+    let mut h = harness("lizenz-auf", places, Config::default());
+    let zeile = "serde 1.0.200 – MIT OR Apache-2.0";
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, zeile), "{}", join(&seen));
+    assert!(
+        !has(&seen, "Der MIT-Lizenztext von serde"),
+        "{}",
+        join(&seen)
+    );
+    let seen = klick_pfeil(&mut h, &seen, zeile);
+    assert!(
+        has(&seen, "Der MIT-Lizenztext von serde"),
+        "{}",
+        join(&seen)
+    );
+    // Die zweite Bibliothek ohne Text bleibt zu.
+    assert!(!has(&seen, "Lizenztext fehlt"), "{}", join(&seen));
+    let seen = klick_pfeil(&mut h, &seen, zeile);
+    assert!(
+        !has(&seen, "Der MIT-Lizenztext von serde"),
+        "{}",
+        join(&seen)
+    );
+}
+
+/// L-E7-025: Steht bei einer Bibliothek keine SPDX-Angabe, zeigt die Zeile „ohne Angabe“ mit dem
+/// Hinweis „Lizenz unbekannt …“; aufgeklappt ohne Text steht „Lizenztext fehlt“.
+#[test]
+fn empty_spdx_shows_no_details() {
+    let places = orte("lizenz-leer", &[], &["beispiel-hallo"]);
+    let liste =
+        "[[library]]\nname = \"namenlos\"\nversion = \"2.0.0\"\nlicense = \"\"\ntext = \"\"\n";
+    lizenzliste_schreiben(&places, HALLO, liste.as_bytes());
+    let mut h = harness("lizenz-leer", places, Config::default());
+    let zeile = "namenlos 2.0.0 – ohne Angabe";
+    let seen = bild(&mut h, vec![]);
+    assert!(has(&seen, zeile), "{}", join(&seen));
+    assert_eq!(
+        anzahl(&seen, "Lizenz unbekannt oder nicht GPL-verträglich"),
+        1,
+        "{}",
+        join(&seen)
+    );
+    assert!(!has(&seen, "Lizenztext fehlt"), "{}", join(&seen));
+    let seen = klick_pfeil(&mut h, &seen, zeile);
+    assert!(has(&seen, "Lizenztext fehlt"), "{}", join(&seen));
+    assert!(matches!(entry_state(&h, HALLO), Some(EntryState::Running)));
+}
+
+/// L-E7-016: Reicht die Breite der Details nicht für „Einstellungen …“ und „Protokoll …“
+/// nebeneinander, bricht die Zeile um (statt aus dem Fenster zu ragen). Breite Knöpfe (große
+/// Innenabstände) ersetzen hier lange Beschriftungen: das Fenster selbst lässt sich nicht schmaler
+/// machen.
+#[test]
+fn button_row_wraps() {
+    let mut h = harness(
+        "knopfzeile",
+        orte("knopfzeile", &[], &["test-faelle"]),
+        Config::default(),
+    );
+    waehlen(&mut h, FAELLE);
+    h.ctx
+        .all_styles_mut(|s| s.spacing.button_padding = vec2(130.0, 4.0));
+    bild(&mut h, vec![]);
+    let seen = bild(&mut h, vec![]);
+    let pos = |t: &str| {
+        find(&seen, t)
+            .unwrap_or_else(|| panic!("„{t}“ fehlt: {}", join(&seen)))
+            .rect
+    };
+    let (settings, log) = (pos("Einstellungen …"), pos("Protokoll …"));
+    let window = h.w.last_rect.expect("Fenster");
+    assert!(
+        log.top() >= settings.bottom(),
+        "„Protokoll …“ steht in der nächsten Zeile: {settings:?} {log:?}"
+    );
+    assert!(window.contains_rect(settings), "{settings:?} {window:?}");
+    assert!(window.contains_rect(log), "{log:?} {window:?}");
 }

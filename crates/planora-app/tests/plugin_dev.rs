@@ -183,12 +183,16 @@ fn schritte(ws: &Workspace) -> usize {
     ws.active_tab().history().undo_len()
 }
 
-/// Nichts vom Plug-in im Dokument: kein Körper, kein Feature, kein Abschnitt, Verlauf leer.
+/// Nichts vom Plug-in im Dokument (es hatte vorher nichts darin): kein Körper, kein Feature, kein
+/// Abschnitt des Plug-ins, Verlauf leer.
 fn nichts_im_dokument(ws: &Workspace) {
     let doc = &ws.active_tab().state.document;
     assert!(doc.plugin_bodies().is_empty(), "kein Plug-in-Körper");
     assert!(doc.features().is_empty(), "kein Feature");
-    assert!(doc.plugin_section(FAELLE).is_none(), "Abschnitt wie vorher");
+    assert!(
+        doc.plugin_section(FAELLE).is_none(),
+        "kein Abschnitt des Plug-ins"
+    );
     assert_eq!(schritte(ws), 0, "kein Verlaufsschritt");
 }
 
