@@ -1559,6 +1559,35 @@ fn disabled_updated_enabled_locks_and_migrates() {
     erst_gesperrt_dann_umgestellt(&mut ws);
 }
 
+/// Restlücke zu Fall 1: Das Plug-in lief schon mit Schema 3, wird deinstalliert, ein Dokument
+/// mit Schema 2 öffnet ohne Plug-in, dann kommt dieselbe Fassung (Schema 3) wieder. Der neue
+/// Start zählt als erster Start: Der Abschnitt wird gesperrt und umgestellt.
+#[test]
+fn reinstalled_same_schema_locks_and_migrates() {
+    let (mut ws, ctx, root) = arbeitsbereich("wieder-installiert", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    bild(&mut ws, &ctx);
+    ws.plugins.host.uninstall(FAELLE).unwrap();
+    ws.plugins.host.rescan(&Default::default());
+    warten(&mut ws, &ctx);
+    assert!(
+        !ws.plugins.host.entries().iter().any(|e| e.id == FAELLE),
+        "nicht installiert"
+    );
+    open_node(&mut ws, &doc);
+    let m = hinweis(&mut ws);
+    assert!(m.contains("nicht installiert"), "{m}");
+    bild(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    anderer_schritt(&mut ws);
+    // Dieselbe Fassung mit Schema 3 wieder installieren.
+    orte(&root.join("plugins"), Some(3));
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    erst_gesperrt_dann_umgestellt(&mut ws);
+}
+
 #[test]
 fn update_with_open_document_migrates() {
     let (mut ws, ctx, root) = arbeitsbereich("update-offen", Some(2));
