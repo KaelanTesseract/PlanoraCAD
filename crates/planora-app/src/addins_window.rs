@@ -1545,7 +1545,7 @@ fn show_catalog_details(
                     Some(Detail::Known(info)) => info.version.clone(),
                     // Noch nicht angefordert (das Fenster holt sie am Ende dieses Bildes): wie laufend.
                     None | Some(Detail::Loading) => tr!("catalog-detail-loading"),
-                    Some(Detail::Unavailable) => fallback,
+                    Some(Detail::Unavailable(_)) => fallback,
                 };
                 ui.label(tr!("catalog-detail-latest", version = latest));
                 match detail {
@@ -1561,7 +1561,17 @@ fn show_catalog_details(
                     None | Some(Detail::Loading) => {
                         ui.weak(tr!("catalog-rights-loading"));
                     }
-                    Some(Detail::Unavailable) => {
+                    Some(Detail::Unavailable(reason)) => {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(tr!(
+                                    "catalog-detail-unavailable",
+                                    reason = reason.as_str()
+                                ))
+                                .weak(),
+                            )
+                            .wrap(),
+                        );
                         ui.add(egui::Label::new(tr!("catalog-rights-later")).wrap());
                     }
                 }

@@ -143,12 +143,14 @@ pub struct Catalog {
     /// Neueste Version und verlangte Rechte je (Kennung, Repo-Adresse), beim Öffnen der Details
     /// aus dem Plug-in-Repo geholt und für die Sitzung gemerkt (K-003).
     details: BTreeMap<(String, String), Detail>,
+    /// Die dabei geholten Pakete: „Installieren“ nimmt sie, statt noch einmal herunterzuladen.
+    fetched: BTreeMap<(String, String), plugin_repo::Fetched>,
     /// Laufende Abrufe der Details.
     detail_jobs: Vec<DetailJob>,
 }
 
 /// Ein laufender Abruf der Details: (Kennung, Repo-Adresse) und der Auftrag.
-type DetailJob = ((String, String), Job<Result<DetailInfo, String>>);
+type DetailJob = ((String, String), Job<Result<plugin_repo::Fetched, String>>);
 
 /// Was der Katalog über das neueste Release eines Plug-ins weiß (aus seinem Paket).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,8 +172,8 @@ pub enum Detail {
     Loading,
     /// Geholt.
     Known(DetailInfo),
-    /// Ließ sich nicht holen (offline, kein Release …); es bleibt die Katalogangabe.
-    Unavailable,
+    /// Ließ sich nicht holen (kurzer Grund).
+    Unavailable(String),
 }
 
 impl Catalog {
@@ -186,6 +188,7 @@ impl Catalog {
             last_attempt: None,
             rejected: BTreeMap::new(),
             details: BTreeMap::new(),
+            fetched: BTreeMap::new(),
             detail_jobs: Vec::new(),
         }
     }
@@ -224,17 +227,8 @@ impl Catalog {
             return;
         }
         let (id, link) = (entry.id.clone(), entry.repo.clone());
-        let job = Job::spawn(move |_| {
-            plugin_repo::fetch_for_install(fetch, link, channel, Some(&id)).map(|f| {
-                let m = &f.package.manifest;
-                DetailInfo {
-                    version: m.version.to_string(),
-                    rights: m.rights.iter().copied().collect(),
-                    net_hosts: m.net_hosts.clone(),
-                    incompatible: planora_plugin_host::places::api_incompatible(&m.api),
-                }
-            })
-        });
+        let job =
+            Job::spawn(move |_| plugin_repo::fetch_for_install(fetch, link, channel, Some(&id)));
         self.details.insert(key.clone(), Detail::Loading);
         self.detail_jobs.push((key, job));
     }
@@ -242,6 +236,11 @@ impl Catalog {
     /// Der Stand der Details von (`id`, `repo`); `None`, solange sie nie angefordert wurden.
     pub fn detail(&self, id: &str, repo: &str) -> Option<&Detail> {
         self.details.get(&(id.to_string(), repo.to_string()))
+    }
+
+    /// Das bei den Details geholte (und geprüfte) Paket von (`id`, `repo`), falls es da ist.
+    pub fn fetched(&self, id: &str, repo: &str) -> Option<&plugin_repo::Fetched> {
+        self.fetched.get(&(id.to_string(), repo.to_string()))
     }
 
     /// Läuft noch ein Abruf der Details?
@@ -252,7 +251,8 @@ impl Catalog {
     /// „Erneut versuchen“: gescheiterte Abrufe der Details werden beim nächsten Öffnen neu
     /// versucht.
     pub fn forget_failed_details(&mut self) {
-        self.details.retain(|_, d| *d != Detail::Unavailable);
+        self.details
+            .retain(|_, d| !matches!(d, Detail::Unavailable(_)));
     }
 
     /// Holt fertige Abrufe der Details ab; `true`, wenn einer fertig wurde.
@@ -271,17 +271,25 @@ impl Catalog {
             let (key, _) = self.detail_jobs.remove(i);
             done = true;
             let detail = match result {
-                Ok(info) => {
+                Ok(f) => {
+                    let m = &f.package.manifest;
+                    let info = DetailInfo {
+                        version: m.version.to_string(),
+                        rights: m.rights.iter().copied().collect(),
+                        net_hosts: m.net_hosts.clone(),
+                        incompatible: planora_plugin_host::places::api_incompatible(&m.api),
+                    };
                     // Wie nach dem Herunterladen beim Installieren: die Zeile zeigt die Meldung.
                     if let Some(text) = &info.incompatible {
                         self.rejected
                             .insert((key.0.clone(), info.version.clone()), text.clone());
                     }
+                    self.fetched.insert(key.clone(), f);
                     Detail::Known(info)
                 }
                 Err(e) => {
                     diag::warn(&format!("Plug-in catalog details: {}", truncate(&e)));
-                    Detail::Unavailable
+                    Detail::Unavailable(short_reason(&e))
                 }
             };
             self.details.insert(key, detail);
@@ -612,4 +620,14 @@ fn remove_stale_tmp(dir: &Path) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// Der Grund eines gescheiterten Abrufs, auf eine Zeile gekürzt (für die Details).
+fn short_reason(text: &str) -> String {
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_REASON_CHARS)
+        .collect()
 }

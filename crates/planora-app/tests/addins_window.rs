@@ -2548,6 +2548,93 @@ fn catalog_details_offline_keeps_catalog_text() {
     );
     assert!(in_details(&h, &seen, "Installieren"), "{}", join(&seen));
     assert!(!has(&seen, "wird geladen"), "{}", join(&seen));
+    // Der Grund steht kurz da (404 des Repos).
+    assert!(
+        seen.iter().any(|s| s
+            .text
+            .starts_with("Neueste Version und Rechte nicht abrufbar:")),
+        "{}",
+        join(&seen)
+    );
+}
+
+/// Während der Abruf der Details läuft, fordert das Fenster ein Neuzeichnen an (sonst bliebe
+/// „wird geladen …“ im Leerlauf stehen); ohne Abruf nicht. Ohne künstliches Neuzeichnen: ein
+/// Bild, dann der gewünschte Abstand.
+#[test]
+fn details_loading_requests_repaint() {
+    let _g = netz_anfang();
+    katalog_release(1, &hallo_eintrag("kat-neuzeichnen"));
+    let mut h = harness(
+        "kat-neuzeichnen",
+        leere_orte("kat-neuzeichnen"),
+        Config::default(),
+    );
+    h.ws.plugins.repo_fetch = netz_haelt;
+    *lock(&HALTEN) = true;
+    h.w.open_at(AddinsTab::Catalog);
+    katalog_bereit(&mut h);
+    bild(&mut h, vec![]);
+    assert!(h.ws.plugins.catalog.is_loading_details());
+    let delay = bild_abstand(&mut h);
+    assert!(
+        delay < Duration::from_secs(1),
+        "kein Neuzeichnen: {delay:?}"
+    );
+    *lock(&HALTEN) = false;
+    katalog_warten(&mut h);
+    assert!(!h.ws.plugins.catalog.is_loading_details());
+    let delay = bild_abstand(&mut h);
+    assert!(
+        delay > Duration::from_secs(1),
+        "ohne Abruf kein Neuzeichnen: {delay:?}"
+    );
+}
+
+/// Der gewünschte Abstand bis zum nächsten Bild nach einem Bild.
+fn bild_abstand(h: &mut H) -> Duration {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, h.size)),
+        ..Default::default()
+    };
+    let (ws, w) = (&mut h.ws, &mut h.w);
+    let out = h.ctx.run_ui(raw, |ui| {
+        let ctx = ui.ctx().clone();
+        prompts::show(&ctx, ws);
+        w.show_in(&ctx, ws);
+        plugins::show(&ctx, ws);
+    });
+    let delay = out
+        .viewport_output
+        .values()
+        .map(|v| v.repaint_delay)
+        .min()
+        .unwrap();
+    out.drop_without_applying_deltas();
+    delay
+}
+
+/// „Installieren“ nimmt das bei den Details geholte Paket, statt es noch einmal herunterzuladen.
+#[test]
+fn install_reuses_detail_package() {
+    let _g = netz_anfang();
+    let owner = "kat-wieder";
+    katalog_release(1, &hallo_eintrag(owner));
+    repo_release(owner, "0.3.0", &paket_version("0.3.0"));
+    let mut h = katalog_harness("kat-wieder", leere_orte("kat-wieder"));
+    h.w.select_catalog(HALLO);
+    let seen = katalog_warten(&mut h);
+    let pkg = format!("https://github.com/{owner}/hallo/releases/download/v0.3.0/hallo.pcplugin");
+    let liste = format!("https://api.github.com/repos/{owner}/hallo/releases?per_page=100");
+    assert_eq!((gefragt(&liste), gefragt(&pkg)), (1, 1));
+    klick(&mut h, &seen, "Installieren");
+    katalog_warten(&mut h);
+    assert!(h.ws.plugins.install.is_some(), "Installationsdialog");
+    assert_eq!(
+        (gefragt(&liste), gefragt(&pkg)),
+        (1, 1),
+        "nichts neu geholt"
+    );
 }
 
 /// E5-009: Der Merker „Paket abgelehnt“ gilt je (Kennung, Fassung). Kennt der Katalog die neueste

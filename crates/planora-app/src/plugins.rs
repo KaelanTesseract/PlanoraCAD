@@ -1555,6 +1555,18 @@ impl Plugins {
     /// die Kennung des Eintrags tragen, sonst gibt es nur einen Hinweis.
     pub fn install_from_catalog(&mut self, entry: &CatalogEntry) {
         self.fetch_from_catalog = true;
+        self.note = None;
+        self.install = None;
+        self.fetching = None;
+        // Haben die Details das Paket schon geholt, wird es nicht noch einmal heruntergeladen.
+        if let Some(f) = self
+            .catalog
+            .fetched(&entry.id, &entry.repo.web_url())
+            .cloned()
+        {
+            self.finish_fetch(f);
+            return;
+        }
         self.start_fetch(&entry.repo.web_url(), Some(entry.id.clone()));
     }
 
@@ -1598,27 +1610,31 @@ impl Plugins {
         };
         self.fetching = None;
         match result {
-            Ok(f) => {
-                if self.fetch_from_catalog
-                    && let Some(text) = plugin_places::api_incompatible(&f.package.manifest.api)
-                {
-                    // Der Katalog kennt das `api` erst jetzt: die Zeile merkt sich die Ablehnung.
-                    self.catalog.mark_incompatible(
-                        &f.package.manifest.id,
-                        &f.package.manifest.version.to_string(),
-                        text,
-                    );
-                }
-                let link = f.link.web_url();
-                let provenance = Provenance {
-                    link: link.clone(),
-                    tag: f.release.tag,
-                    catalog: self.fetch_from_catalog,
-                };
-                self.offer_install_from(f.package, Some(link), Some(provenance));
-            }
+            Ok(f) => self.finish_fetch(f),
             Err(e) => self.note = Some(e),
         }
+    }
+
+    /// Ein geholtes Paket: bei Ablehnung merkt die Katalogzeile die Meldung, sonst folgt der
+    /// Installationsdialog.
+    fn finish_fetch(&mut self, f: Fetched) {
+        if self.fetch_from_catalog
+            && let Some(text) = plugin_places::api_incompatible(&f.package.manifest.api)
+        {
+            // Der Katalog kennt das `api` erst jetzt: die Zeile merkt sich die Ablehnung.
+            self.catalog.mark_incompatible(
+                &f.package.manifest.id,
+                &f.package.manifest.version.to_string(),
+                text,
+            );
+        }
+        let link = f.link.web_url();
+        let provenance = Provenance {
+            link: link.clone(),
+            tag: f.release.tag,
+            catalog: self.fetch_from_catalog,
+        };
+        self.offer_install_from(f.package, Some(link), Some(provenance));
     }
 
     /// Sucht für jedes vom Nutzer installierte Plug-in mit `herkunft.json` im Hintergrund nach
@@ -2303,6 +2319,7 @@ impl Plugins {
             || self.is_checking()
             || self.is_counting_usage()
             || self.catalog.is_loading()
+            || self.catalog.is_loading_details()
         {
             ctx.request_repaint_after(Duration::from_millis(50));
         }

@@ -4349,6 +4349,7 @@ catalog-detail-latest = Neueste Version: { $version }
 catalog-rights-later = Rechte werden beim Installieren angezeigt
 catalog-detail-loading = wird geladen …
 catalog-rights-loading = Verlangte Rechte: wird geladen …
+catalog-detail-unavailable = Neueste Version und Rechte nicht abrufbar: { $reason }
 catalog-install = Installieren
 catalog-installed = Installiert
 catalog-version-unknown = –

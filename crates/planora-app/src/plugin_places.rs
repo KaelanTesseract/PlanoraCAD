@@ -182,7 +182,7 @@ fn paint_icon(
 ///
 /// `ident` unterscheidet den Eintrag von anderen mit gleicher Beschriftung (Plug-in und Befehl):
 /// die Bedienkennung hängt nicht von der Beschriftung ab (E4-007).
-pub fn menu_entry(
+pub(crate) fn menu_entry(
     ui: &mut egui::Ui,
     ident: &str,
     icon: Option<&Icon>,
