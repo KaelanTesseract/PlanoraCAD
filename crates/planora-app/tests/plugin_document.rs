@@ -1448,6 +1448,117 @@ fn disabled_plugin_open_uses_active_schema() {
     assert_eq!(abschnitt(&ws, FAELLE), Some((4, b"neu".to_vec())));
 }
 
+/// Eine neue Sitzung mit den Fundorten unter `root/plugins`: Das Plug-in lief darin noch nie
+/// (frisches [`Plugins`]). `aus` schaltet `test-faelle` gleich nach dem Start ab.
+fn neue_sitzung(ws: &mut Workspace, ctx: &egui::Context, root: &Path, aus: bool) {
+    ws.plugins = Plugins::new(orte_von(&root.join("plugins")), &ws.config);
+    ws.plugins.host.set_language("de");
+    if aus {
+        ws.plugins.set_enabled(FAELLE, false);
+    }
+    warten(ws, ctx);
+}
+
+/// Prüft nach dem ersten Start von `test-faelle` in der Sitzung: Der aktuelle Abschnitt ist
+/// umgestellt (ein eigener Schritt nach dem Schritt `de.anderes`), und das Verlaufsbild davor
+/// trägt den alten Abschnitt nur gesperrt.
+fn erst_gesperrt_dann_umgestellt(ws: &mut Workspace) {
+    assert_eq!(abschnitt(ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    let tab = ws.active_tab();
+    assert!(!tab.state.document.plugin_section(FAELLE).unwrap().read_only);
+    assert_eq!(tab.history().undo_len(), 2);
+    assert_eq!(
+        tab.undo_label().as_deref(),
+        Some("Daten von Test-Fälle umgestellt")
+    );
+    ws.active_tab_mut().undo().unwrap();
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FAELLE)
+        .unwrap()
+        .clone();
+    assert_eq!(s.schema, 2);
+    assert!(s.read_only, "das alte Bild ist gesperrt");
+    // Auch das Bild vor dem Schritt `de.anderes` (der Öffnungsstand).
+    ws.active_tab_mut().undo().unwrap();
+    assert!(
+        ws.active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .unwrap()
+            .read_only
+    );
+}
+
+/// Ein Schritt eines anderen Plug-ins, damit es ein älteres Verlaufsbild gibt.
+fn anderer_schritt(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    tab.state
+        .document
+        .set_plugin_section("de.anderes", PluginSection::new(1, b"z".to_vec()))
+        .unwrap();
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), 1);
+}
+
+/// Fall 1: Das Dokument öffnet ohne installiertes Plug-in; danach wird es installiert. Beim ersten
+/// Start werden aktueller Abschnitt und Verlaufsbilder mit altem Schema gesperrt und umgestellt.
+#[test]
+fn installed_after_open_locks_and_migrates() {
+    let (mut ws, ctx, root) = arbeitsbereich("nach-oeffnen-installiert", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    let user = root.join("plugins").join("benutzer");
+    let weg = root.join("plugins").join("benutzer-weg");
+    std::fs::rename(&user, &weg).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    neue_sitzung(&mut ws, &ctx, &root, false);
+    assert!(
+        !ws.plugins.host.entries().iter().any(|e| e.id == FAELLE),
+        "nicht installiert"
+    );
+    open_node(&mut ws, &doc);
+    let m = hinweis(&mut ws);
+    assert!(m.contains("nicht installiert"), "{m}");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    anderer_schritt(&mut ws);
+    // Installieren (wie aus dem Hinweis): Das Plug-in startet zum ersten Mal in der Sitzung.
+    std::fs::remove_dir_all(&user).unwrap();
+    std::fs::rename(&weg, &user).unwrap();
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    erst_gesperrt_dann_umgestellt(&mut ws);
+}
+
+/// Fall 2: Das Plug-in ist beim Öffnen aus (gleiches Schema, also keine Sperre), wird dann auf ein
+/// neues Schema aktualisiert und eingeschaltet: wie das Update eines laufenden Plug-ins.
+#[test]
+fn disabled_updated_enabled_locks_and_migrates() {
+    let (mut ws, ctx, root) = arbeitsbereich("aus-update-ein", Some(2));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    neue_sitzung(&mut ws, &ctx, &root, true);
+    assert_ne!(state(&ws), EntryState::Running);
+    open_node(&mut ws, &doc);
+    assert!(ws.prompt.is_none(), "gleiches Schema, kein Hinweis");
+    assert!(
+        !ws.active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .unwrap()
+            .read_only
+    );
+    anderer_schritt(&mut ws);
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 3);
+    ws.plugins.host.rescan(&Default::default());
+    einschalten(&mut ws, &ctx);
+    erst_gesperrt_dann_umgestellt(&mut ws);
+}
+
 #[test]
 fn update_with_open_document_migrates() {
     let (mut ws, ctx, root) = arbeitsbereich("update-offen", Some(2));

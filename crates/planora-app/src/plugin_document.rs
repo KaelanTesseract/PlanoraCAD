@@ -1330,8 +1330,10 @@ fn upgrade_pending(ws: &mut Workspace) {
 
 /// Hat ein laufendes Plug-in nach einem Update ein anderes `document-schema` als beim letzten
 /// Durchgang, stehen die älteren Abschnitte in den offenen Tabs zur Umstellung an, wie beim
-/// Öffnen ([`prepare_sections`]): [`upgrade_pending`] holt sie nach. Beim ersten Anblick eines
-/// Plug-ins wird nur sein Schema gemerkt.
+/// Öffnen ([`prepare_sections`]): [`upgrade_pending`] holt sie nach. Dasselbe gilt beim ersten
+/// Start eines Plug-ins in dieser Sitzung: Ein Abschnitt, der beim Öffnen ohne Sperre blieb
+/// (Plug-in fehlte, oder es war aus und wurde danach auf ein neues Schema aktualisiert), wird
+/// jetzt gesperrt und umgestellt; ein Plug-in bekommt nie alte Bytes ungesperrt.
 fn queue_updated_schemas(ws: &mut Workspace) {
     let now: Vec<(String, Option<u32>)> = ws
         .plugins
@@ -1343,19 +1345,24 @@ fn queue_updated_schemas(ws: &mut Workspace) {
         .collect();
     for (id, target) in now {
         let before = ws.plugins.document.seen_schemas.insert(id.clone(), target);
-        let (Some(before), Some(new)) = (before, target) else {
+        let Some(new) = target else {
             continue;
         };
-        if before == target {
-            continue;
-        }
+        let first = match before {
+            Some(before) if before == target => continue,
+            Some(_) => false,
+            None => true,
+        };
         for tab in &mut ws.tabs {
             // Auch Bilder im Verlauf, falls der aktuelle Stand den Abschnitt nicht (mehr) hat.
             tab.lock_past_sections(&id, new);
-            let older =
-                tab.state.document.plugin_section(&id).is_some_and(|s| {
-                    matches!(s.data, SectionData::Loaded { .. }) && s.schema < new
-                });
+            // Beim ersten Start zählen nur Abschnitte ohne Sperre: Gesperrte hat schon das Öffnen
+            // vorgemerkt oder mit Grund gesperrt (Umstellen gescheitert, neueres Schema).
+            let older = tab.state.document.plugin_section(&id).is_some_and(|s| {
+                matches!(s.data, SectionData::Loaded { .. })
+                    && s.schema < new
+                    && !(first && s.read_only)
+            });
             if older {
                 tab.plugin_pending.insert(id.clone());
             }
