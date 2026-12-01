@@ -163,6 +163,27 @@ fn value_text_short(value: f64, unit: ParamUnit) -> String {
     }
 }
 
+/// `text` (Anzeigeeinheit `old`) mit ausdrücklicher Einheit `old` an jeder bloßen Länge, damit er in
+/// jeder Anzeigeeinheit denselben Wert hat; `None` bei leerem oder ungültigem Text.
+fn mark_unit(text: &str, unit: ParamUnit, scope: &ParamScope, old: DisplayUnit) -> Option<String> {
+    let lookup = |n: &str| scope.lookup(n);
+    match formula_field::classify(text)? {
+        FieldInput::Number(_) => Some(format!("{} {}", text.trim(), old.id())),
+        FieldInput::Formula(f) if old == DisplayUnit::Millimeter => {
+            // `display_formula` schreibt „mm“ an jede bloße Länge (ungültig: Text unverändert).
+            Some(planora_feature::expr::display_formula(
+                &f,
+                unit,
+                &lookup,
+                DisplayUnit::Zoll,
+            ))
+        }
+        FieldInput::Formula(f) => {
+            planora_feature::expr::rewrite_bare_lengths(&f, unit, &lookup, old).ok()
+        }
+    }
+}
+
 /// Text eines Zahlenfelds aus Wert (mm bzw. Grad) und Formeltext des Plug-ins: die Formel, wie
 /// sie ist, sonst der Wert in der Anzeigeeinheit.
 fn number_text(value: f64, formula: &str, unit: ParamUnit) -> String {
@@ -700,13 +721,20 @@ fn field_input(
                 edited: false,
             });
             // Wechselt die Anzeigeeinheit, schreibt sich ein unberührtes Längenfeld in der neuen
-            // neu (der Wert bleibt); ein getippter Text oder eine Formel bleibt stehen und gilt
-            // weiter in der Einheit, in der er geschrieben wurde.
+            // neu (der Wert bleibt). Jeder andere nicht leere Text (getippte Zahl, Formel) trägt
+            // die alte Einheit danach ausdrücklich („10“ → „10 mm“, „a + 5“ → „(a) * 1 mm + …“),
+            // damit Anzeige und Wert übereinstimmen; ein Text mit Einheit und ein ungültiger
+            // Text bleiben, wie sie sind.
             if written.unit != now {
-                if unit == ParamUnit::Length && !written.edited && formula.is_empty() {
+                if unit != ParamUnit::Length {
+                    written.unit = now;
+                } else if !written.edited && formula.is_empty() {
                     *text = number_text(*v, formula, unit);
                     written.unit = now;
-                } else if unit != ParamUnit::Length {
+                } else {
+                    if let Some(marked) = mark_unit(text, unit, env.scope, written.unit) {
+                        *text = marked;
+                    }
                     written.unit = now;
                 }
             }

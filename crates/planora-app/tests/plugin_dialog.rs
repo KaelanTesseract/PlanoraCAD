@@ -2167,7 +2167,11 @@ fn unit_switch_keeps_edited_text() {
             dialog_bild(&ctx, &mut d, vec![])
         });
         assert!(ereignis.is_none(), "{ereignis:?}");
-        assert!(find(&seen, "3").is_some(), "Text bleibt: {}", join(&seen));
+        assert!(
+            find(&seen, "3 mm").is_some(),
+            "Text trägt mm: {}",
+            join(&seen)
+        );
         assert_eq!(
             d.all_values(),
             vec![(
@@ -2175,29 +2179,70 @@ fn unit_switch_keeps_edited_text() {
                 FieldValue::Number((3.0, String::new()))
             )]
         );
-        // Weitertippen: „35“ gilt in der Einheit des Texts (mm), nicht in Zoll.
-        let got = with_unit(DisplayUnit::Zoll, || {
-            dialog_bild(&ctx, &mut d, vec![Event::Text("5".into())]).0
+        // Neu getippt gilt in der neuen Einheit: „2“ sind 2 Zoll.
+        with_unit(DisplayUnit::Zoll, || {
+            dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
         });
-        assert_eq!(
-            got,
-            Some(DialogEvent::Changed((
-                "laenge".into(),
-                FieldValue::Number((35.0, String::new()))
-            )))
-        );
-        // Ohne Eingabefokus (Klick daneben) steht der Wert in der neuen Einheit da:
-        // 35 mm = 1,377953 Zoll; der Wert bleibt 35 mm.
+        let got = with_unit(DisplayUnit::Zoll, || {
+            dialog_bild(&ctx, &mut d, vec![Event::Text("2".into())]).0
+        });
+        let Some(DialogEvent::Changed((_, FieldValue::Number((v, _))))) = got else {
+            panic!("{got:?}");
+        };
+        assert!((v - 50.8).abs() < 1e-9, "{v}");
+        // Ohne Eingabefokus (Klick daneben) steht der Wert in der neuen Einheit da.
         let seen = with_unit(DisplayUnit::Zoll, || {
             dialog_klick(&ctx, &mut d, Pos2::new(5.0, 5.0));
             dialog_bild(&ctx, &mut d, vec![]).1
         });
-        assert!(find(&seen, "1,377953").is_some(), "{}", join(&seen));
+        assert!(find(&seen, "2").is_some(), "{}", join(&seen));
+    });
+}
+
+/// Eine Formel in mm behält beim Wechsel auf Zoll ihren Wert: Sie trägt „mm“ ausdrücklich, Anzeige
+/// und Übernahme stimmen überein (Fix-Runde 1, E2-030).
+#[test]
+fn unit_switch_marks_formula_with_old_unit() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![feld(
+            "laenge",
+            "probe-breite",
+            zahl(50.8, Unit::Length),
+        )]);
+        let labels = ["Breite"];
+        let (_, seen) = with_unit(DisplayUnit::Millimeter, || {
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        let at = spalte(&seen, &labels, "Breite", 30.0);
+        with_unit(DisplayUnit::Millimeter, || {
+            dialog_klick(&ctx, &mut d, at);
+            dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
+            let got = dialog_bild(&ctx, &mut d, vec![Event::Text("10+5".into())]).0;
+            let Some(DialogEvent::Changed((_, FieldValue::Number((v, f))))) = got else {
+                panic!("{got:?}");
+            };
+            assert_eq!((v, f.as_str()), (15.0, "10+5"));
+        });
+        let (ereignis, seen) = with_unit(DisplayUnit::Zoll, || {
+            dialog_bild(&ctx, &mut d, vec![]);
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        assert!(ereignis.is_none(), "{ereignis:?}");
+        let text = d.number_texts.get("laenge").cloned().unwrap();
+        assert!(text.contains("mm"), "{text} / {}", join(&seen));
+        assert!(!d.has_invalid_number(&ParamScope::default()));
+        // Der Wert ist 15 mm geblieben; weitertippen rechnet mit der Einheit des Texts.
+        let (v, _) = with_unit(DisplayUnit::Zoll, || {
+            plugin_dialog::resolve_number(&text, ParamUnit::Length, &ParamScope::default())
+        })
+        .unwrap();
+        assert!((v - 15.0).abs() < 1e-9, "{text}: {v}");
         assert_eq!(
             d.all_values(),
             vec![(
                 "laenge".to_string(),
-                FieldValue::Number((35.0, String::new()))
+                FieldValue::Number((15.0, "10+5".to_string()))
             )]
         );
     });
