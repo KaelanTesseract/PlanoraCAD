@@ -6,9 +6,32 @@
 
 use crate::icons::{self, Icon};
 use crate::theme;
+use crate::workspace::Workspace;
 use egui::{Align2, Rect, Sense, TextStyle, Vec2, vec2};
 use planora_i18n::tr;
 use planora_plugin_host::{PluginCommand, PluginWorkspace};
+use std::collections::BTreeMap;
+
+/// Die Symbole der Befehle der Leiste aus ihren Paketen, nach der Kennung des Befehls. Ein Befehl
+/// ohne Symbol (oder mit unlesbarem) fehlt; sein Knopf zeigt das Vorgabesymbol.
+pub type CommandIcons = BTreeMap<String, crate::plugin_icons::Icon>;
+
+/// Die Symbole aller Befehle in den Gruppen der Leiste von `w`: aus derselben Quelle wie im
+/// Kontextmenü ([`crate::plugin_places::icon_of`], gemerkt je Plug-in und Stand, nie je Bild von
+/// der Platte).
+pub fn command_icons(ws: &Workspace, w: &PluginWorkspace, cmds: &[PluginCommand]) -> CommandIcons {
+    let mut out = CommandIcons::new();
+    for g in &w.toolbar {
+        for id in g.buttons.iter().chain(&g.more) {
+            if let Some(c) = find(cmds, w, id)
+                && let Some(icon) = crate::plugin_places::icon_of(ws, c)
+            {
+                out.insert(c.command.clone(), icon);
+            }
+        }
+    }
+    out
+}
 
 /// Seitenlänge des Symbols eines Knopfs.
 const ICON_PX: f32 = 18.0;
@@ -25,8 +48,14 @@ fn find<'a>(cmds: &'a [PluginCommand], w: &PluginWorkspace, id: &str) -> Option<
         .find(|c| c.plugin == w.plugin && c.command == id)
 }
 
-/// Ein Knopf: Symbol oben, Name darunter.
-fn tool_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+/// Ein Knopf: Symbol oben, Name darunter. `texture`: das Symbol des Befehls aus dem Paket, sonst
+/// das Vorgabesymbol.
+fn tool_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    texture: Option<&egui::TextureHandle>,
+    enabled: bool,
+) -> egui::Response {
     let font = TextStyle::Small.resolve(ui.style());
     let text_w = ui.fonts_mut(|f| {
         f.layout_no_wrap(label.to_string(), font.clone(), egui::Color32::PLACEHOLDER)
@@ -55,7 +84,22 @@ fn tool_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response 
             rect.center_top() + vec2(0.0, 4.0 + ICON_PX / 2.0),
             Vec2::splat(ICON_PX),
         );
-        icons::paint_source(ui.painter(), icon, icons::IconSource::Font(Icon::File), ink);
+        match texture {
+            Some(t) => {
+                let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                // Unverfärbt: das Symbol des Plug-ins behält seine Farben (gesperrt blass).
+                let white: egui::Color32 = egui::Rgba::WHITE.into();
+                let tint = if enabled {
+                    white
+                } else {
+                    white.gamma_multiply(0.45)
+                };
+                ui.painter().image(t.id(), icon, uv, tint);
+            }
+            None => {
+                icons::paint_source(ui.painter(), icon, icons::IconSource::Font(Icon::File), ink)
+            }
+        }
         ui.painter().text(
             rect.center_bottom() - vec2(0.0, 2.0),
             Align2::CENTER_BOTTOM,
@@ -69,12 +113,13 @@ fn tool_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response 
 }
 
 /// Zeichnet die Leiste in `ui` (eine waagerechte Reihe von Gruppen). Liefert die Kennung des
-/// Befehls (im Plug-in), den der Nutzer gewählt hat. `enabled = false` (alte Version) sperrt alle
-/// Knöpfe.
+/// Befehls (im Plug-in), den der Nutzer gewählt hat. `icons`: die Symbole der Befehle
+/// ([`command_icons`]). `enabled = false` (alte Version) sperrt alle Knöpfe.
 pub fn show(
     ui: &mut egui::Ui,
     w: &PluginWorkspace,
     cmds: &[PluginCommand],
+    icons: &CommandIcons,
     enabled: bool,
 ) -> Option<String> {
     let mut chosen = None;
@@ -101,7 +146,10 @@ pub fn show(
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.horizontal(|ui| {
                     for c in &shown {
-                        if tool_button(ui, &c.label, enabled)
+                        let texture = icons.get(&c.command).and_then(|i| {
+                            crate::plugin_icons::texture(ui.ctx(), i, ui.visuals().dark_mode)
+                        });
+                        if tool_button(ui, &c.label, texture.as_ref(), enabled)
                             .on_hover_text(&c.label)
                             .clicked()
                         {
@@ -155,7 +203,7 @@ pub fn field(
     rect: Rect,
     dark: bool,
     w: &PluginWorkspace,
-    cmds: &[PluginCommand],
+    (cmds, icons): (&[PluginCommand], &CommandIcons),
     (enabled, detachable): (bool, bool),
 ) -> Option<Pick> {
     use crate::shell_panels;
@@ -186,7 +234,7 @@ pub fn field(
             let scroll = theme::scroll_area(&mut child, area, |ui| {
                 ui.spacing_mut().item_spacing.x = theme::SPACE_1;
                 ui.horizontal_top(|ui| {
-                    action = show(ui, w, cmds, enabled).map(Pick::Command);
+                    action = show(ui, w, cmds, icons, enabled).map(Pick::Command);
                     if detachable {
                         ui.separator();
                         let saved = ui.style().clone();

@@ -43,10 +43,6 @@ pub struct CanvasUi {
     pub outbox: Vec<(WsRef, CanvasEvent, CanvasMode)>,
     /// Arbeitsbereiche in einem eigenen Fenster (Task 13).
     pub detached: BTreeSet<WsRef>,
-    /// Der Arbeitsbereich eines Plug-ins, dessen Fläche gerade die Arbeitsfläche des Tabs ist
-    /// (bis Task 12 den Bereich setzt, setzen ihn Tests); bestimmt Bereich und Arbeitsbereich der
-    /// Tastenbelegung ([`crate::keymap::dispatch::current_area`]).
-    pub active: Option<WsRef>,
     /// Die Fläche, aus deren eigenem Fenster die Tasten gerade ausgeführt werden (nur während
     /// `PlanoraApp::shortcuts_from_children`); [`crate::state::AppState::canvas_workspace`]
     /// liefert dann sie, auch bei offener Skizze im Hauptfenster.

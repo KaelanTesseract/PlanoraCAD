@@ -1755,6 +1755,18 @@ fn history_step(ws: &mut Workspace, undo: bool) {
     if crate::plugin_document::cancel_long_steps(ws, Some(active)) {
         return;
     }
+    step_history(ws, undo);
+    // Wie in Fusion beendet Strg+Z den aktiven Befehl auch dann, wenn nichts rückgängig zu machen
+    // ist oder die Skizze den Schritt nimmt: Springt der Verlauf des Dokuments, endet ein
+    // Werkzeug des Plug-ins dort ohne Ergebnis (`cancelled`, [`crate::plugin_document::sync`]);
+    // sonst endet es hier wie bei einem anderen Befehl (`switched`).
+    if !ws.active_tab().history_jumped {
+        crate::plugin_canvas::switch_tools(ws, active);
+    }
+}
+
+/// Der Schritt im Verlauf des aktiven Tabs ([`history_step`] ohne das Ende der Werkzeuge).
+fn step_history(ws: &mut Workspace, undo: bool) {
     let tab = ws.active_tab_mut();
     let blocked = if undo {
         tab.undo_blocked()

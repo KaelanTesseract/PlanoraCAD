@@ -13,6 +13,7 @@ use crate::drawing_state::WorkArea;
 use crate::plugin_icons::Icon;
 use crate::state::AppState;
 use crate::theme;
+use egui::IntoAtoms as _;
 use planora_i18n::tr;
 
 /// Seitenlänge der Symbole.
@@ -125,12 +126,21 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[Space]) -> Option<C
         |t: &egui::TextureHandle| egui::Image::new(t).fit_to_exact_size(egui::Vec2::splat(ICON_PX));
     let shown = items.iter().find(|i| i.current).and_then(texture);
     let mut chosen = None;
-    if let Some(t) = &shown {
-        ui.add(image(t));
-    }
-    egui::ComboBox::from_id_salt("planora-workarea-switcher")
+    // Das Symbol steht im gewählten Text des Felds (wie in der Liste), nicht daneben.
+    let selected = match &shown {
+        Some(t) => (image(t), current).into_atoms(),
+        None => current.into_atoms(),
+    };
+    // egui kennt nur ein offenes Popup je Fenster: Ein Kontextmenü (`Response::context_menu`)
+    // würde die Liste schließen, ehe es erscheint. Das Menü „Abdocken“ zeichnet darum ein eigener
+    // Bereich am Zeiger, solange die Liste offen ist.
+    let menu_id = egui::Id::unique("planora-workarea-switcher-detach");
+    let list = egui::ComboBox::from_id_salt("planora-workarea-switcher")
         .width(width)
-        .selected_text(current)
+        // Ein Rechtsklick auf einen Eintrag schließt die Liste nicht: Es schließt ein Klick
+        // daneben oder die Wahl eines Eintrags (unten).
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .selected_text(selected)
         .show_ui(ui, |ui| {
             for i in &items {
                 let button = match texture(i) {
@@ -143,22 +153,43 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[Space]) -> Option<C
                     None => row,
                 };
                 theme::focus_ring(ui, &row);
-                if row.clicked() && !i.current {
-                    chosen = i.target.map(Choice::Area);
+                if row.clicked() {
+                    if !i.current {
+                        chosen = i.target.map(Choice::Area);
+                    }
+                    ctx.data_mut(|d| d.remove::<(WsRef, egui::Pos2)>(menu_id));
+                    ui.close();
                 }
                 if let Some(WorkArea::Plugin(w)) = i.target
                     && crate::detach::can_detach(&ctx)
+                    && row.secondary_clicked()
                 {
-                    row.context_menu(|ui| {
-                        if ui.button(tr!("canvas-detach")).clicked() {
-                            chosen = Some(Choice::Detach(w));
-                            ui.close();
-                        }
-                    });
+                    let at = ctx
+                        .input(|i| i.pointer.interact_pos())
+                        .unwrap_or_else(|| row.rect.left_bottom());
+                    ctx.data_mut(|d| d.insert_temp(menu_id, (w, at)));
                 }
             }
-        })
-        .response
-        .on_hover_text(tr!("workarea-switcher-tip"));
+            if let Some((w, at)) = ctx.data(|d| d.get_temp::<(WsRef, egui::Pos2)>(menu_id)) {
+                let menu = egui::Area::new(menu_id.with("area"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(at)
+                    .show(&ctx, |ui| {
+                        egui::Frame::popup(ui.style())
+                            .show(ui, |ui| ui.button(tr!("canvas-detach")))
+                            .inner
+                    });
+                if menu.inner.clicked() {
+                    chosen = Some(Choice::Detach(w));
+                    ctx.data_mut(|d| d.remove::<(WsRef, egui::Pos2)>(menu_id));
+                    ui.close();
+                }
+            }
+        });
+    // Ist die Liste zu, gilt das Menü nicht weiter.
+    if list.inner.is_none() {
+        ctx.data_mut(|d| d.remove::<(WsRef, egui::Pos2)>(menu_id));
+    }
+    list.response.on_hover_text(tr!("workarea-switcher-tip"));
     chosen
 }

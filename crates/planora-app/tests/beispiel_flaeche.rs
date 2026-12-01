@@ -222,7 +222,7 @@ fn rahmen_von_links(ws: &mut Workspace, von: [f64; 2], nach: [f64; 2]) {
 /// übrig bleibt, geht an die Fläche.
 fn taste(ws: &mut Workspace, key: Key) {
     let w = aktiv(ws);
-    ws.active_tab_mut().state.canvas_ui.active = Some(w);
+    ws.active_tab_mut().state.drawing_ui.area = WorkArea::Plugin(w);
     plugins::sync_keys(ws);
     let mut events = vec![Event::Key {
         key,
@@ -1178,7 +1178,6 @@ fn app_mit_rechteck(name: &str) -> App {
         klick(ws, [0.0, 0.0]);
         klick(ws, [20.0, 10.0]);
         taste(ws, Key::Escape);
-        ws.active_tab_mut().state.canvas_ui.active = None;
     }
     a.ruhe(5);
     assert_eq!(gesamt(a.ws()), 1, "Rechteck gezeichnet");

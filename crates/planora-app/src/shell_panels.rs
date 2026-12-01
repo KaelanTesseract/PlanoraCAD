@@ -1080,6 +1080,7 @@ fn canvas_tool_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraA
         return;
     };
     let cmds = app.ws.plugins.host.commands();
+    let icons = crate::canvas::toolbar::command_icons(&app.ws, &space, &cmds);
     let tab = app.ws.active_tab();
     let (dark, enabled) = (tab.state.dark, !tab.read_only);
     let prompt = app.ws.prompt.is_some();
@@ -1089,7 +1090,7 @@ fn canvas_tool_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraA
         rect,
         dark,
         &space,
-        &cmds,
+        (&cmds, &icons),
         (enabled && !prompt, detachable),
     ) {
         Some(crate::canvas::toolbar::Pick::Command(command)) => {
