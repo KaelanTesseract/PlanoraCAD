@@ -846,3 +846,130 @@ fn builtin_action_ids_have_exactly_one_dot() {
     assert!(Keymap::is_plugin_id(HALLO_CMD));
     assert!(Keymap::is_plugin_id(CMD_A));
 }
+
+// ---- Restpunkte Task 12 -----------------------------------------------------------------------
+
+/// E2-024: Die Tastenübersicht führt die Befehle laufender Plug-ins unter dem Namen des Plug-ins,
+/// durchsuchbar wie die Aktionen; Befehle nicht laufender Plug-ins fehlen.
+#[test]
+fn overview_lists_plugin_commands() {
+    let config = Config {
+        keys: overrides(&[
+            (HALLO_CMD, &["Strg+Umschalt+H"]),
+            (CMD_A, &["Strg+Umschalt+K"]),
+        ]),
+        ..Config::default()
+    };
+    let mut r = Rig::new("uebersicht", config);
+    let ws = r.app.ws_mut();
+    let name = ws.plugins.plugin_name(HALLO);
+    let label = ws
+        .plugins
+        .host
+        .commands()
+        .into_iter()
+        .find(|c| c.full_id == HALLO_CMD)
+        .unwrap()
+        .label;
+    r.app.overview_mut().open_focused();
+    r.settle();
+    // Gruppe mit Namen des Plug-ins, Befehl mit Beschriftung und seiner Taste.
+    r.app.overview_mut().filter = name.clone();
+    r.settle();
+    assert!(r.sees(&name), "{:?}", r.texts());
+    assert!(r.sees(&label), "{:?}", r.texts());
+    let key = planora_app::keymap::text::binding_text(&ctrl_shift(Key::H));
+    assert!(r.sees(&key), "{:?}", r.texts());
+    // Suche nach der Beschriftung und nach der Taste findet ihn ebenso.
+    for filter in [label.clone(), key.clone()] {
+        r.app.overview_mut().filter = filter;
+        r.settle();
+        assert!(r.sees(&label), "{:?}", r.texts());
+    }
+    // Ein Befehl, dessen Plug-in nicht läuft, steht nicht in der Übersicht (er löst nichts aus).
+    r.app.overview_mut().filter = CMD_A.to_string();
+    r.settle();
+    let nothing = planora_app::keymap::overview::nothing_found();
+    assert!(r.sees(&nothing), "{:?}", r.texts());
+    // Passt nichts, steht der Hinweis „nichts gefunden“ da.
+    r.app.overview_mut().filter = "qqqqzzzz".to_string();
+    r.settle();
+    assert!(!r.sees(&label), "{:?}", r.texts());
+    assert!(r.sees(&nothing), "{:?}", r.texts());
+}
+
+/// E2-025: Nicht angenommene Plug-in-Einträge der Konfiguration (ungültig, fest belegt, von einer
+/// Aktion gehalten) bleiben roh erhalten und werden unverändert zurückgeschrieben.
+#[test]
+fn rejected_plugin_entries_kept_raw() {
+    let stored = overrides(&[
+        // Teils brauchbar: Strg+Umschalt+K gilt, die übrigen werden nicht angenommen.
+        (
+            CMD_A,
+            &["Strg+Umschalt+K", "Quatsch+Taste", "Tab", "Strg+S"],
+        ),
+        // Nur Unbrauchbares: als fehlte der Eintrag, aber nichts geht verloren.
+        (CMD_B, &["Hokuspokus"]),
+    ]);
+    let (mut km, notes) = Keymap::from_overrides(&stored);
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    assert_eq!(km.plugin_bindings(CMD_A), [ctrl_shift(Key::K)]);
+    assert!(km.plugin_bindings(CMD_B).is_empty());
+    let out = km.to_overrides();
+    assert_eq!(out, stored, "unverändert zurück");
+    // Auch nach einer Änderung der gültigen Belegung bleiben die Rohtexte stehen.
+    km.set_plugin_commands(&cmds(&[(CMD_A, None), (CMD_B, None)]));
+    km.set_plugin(CMD_A, 0, ctrl_shift(Key::U)).unwrap();
+    let out = km.to_overrides();
+    assert_eq!(
+        out.get(CMD_A),
+        Some(
+            &overrides(&[(
+                CMD_A,
+                &["Strg+Umschalt+U", "Quatsch+Taste", "Tab", "Strg+S"]
+            )])[CMD_A]
+        )
+    );
+    assert_eq!(out.get(CMD_B), Some(&vec!["Hokuspokus".to_string()]));
+    // Neu geladen sind sie wieder beim Befehl, das Plug-in ist inzwischen "wieder installiert":
+    // eine bis dahin freie Taste kommt zurück.
+    let (km2, _) = Keymap::from_overrides(&out);
+    assert_eq!(km2.plugin_bindings(CMD_A), [ctrl_shift(Key::U)]);
+    // Zurücksetzen verwirft sie.
+    km.reset_plugin(CMD_A);
+    assert!(!km.to_overrides().contains_key(CMD_A));
+}
+
+/// E3-042: Eine gespeicherte Belegung eines Plug-in-Befehls geht der Voreinstellung einer Aktion
+/// vor: F6 gehört dem Befehl, „Einpassen“ verliert sie mit Hinweis. Eine Taste, die der Nutzer
+/// selbst einer Aktion gegeben hat, behält die Aktion.
+#[test]
+fn saved_f6_wins_over_default() {
+    let f6 = chord(Key::F6, false, false);
+    let (mut km, notes) = Keymap::from_overrides(&overrides(&[(CMD_A, &["F6"])]));
+    assert_eq!(km.plugin_bindings(CMD_A), [f6]);
+    assert!(km.bindings(Action::CanvasFit).is_empty());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("F6"), "{notes:?}");
+    // Die Anmeldung lässt sie dem Befehl, und die Taste löst ihn aus.
+    km.set_plugin_commands(&cmds(&[(CMD_A, None)]));
+    assert_eq!(km.plugin_bindings(CMD_A), [f6]);
+    let mut ev = vec![press(Key::F6, Modifiers::NONE)];
+    assert_eq!(
+        dispatch::pressed_plugin_in(&mut ev, false, &km, None),
+        [CMD_A.to_string()]
+    );
+    // Gespeichert und neu geladen bleibt es so, ohne weiteren Hinweis.
+    let (km, notes) = Keymap::from_overrides(&km.to_overrides());
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(km.plugin_bindings(CMD_A), [f6]);
+    assert!(km.bindings(Action::CanvasFit).is_empty());
+    // Hat der Nutzer F6 ausdrücklich einer Aktion der Fläche gegeben, behält diese sie.
+    let (km, notes) = Keymap::from_overrides(&overrides(&[
+        (CMD_A, &["F6"]),
+        ("flaeche.fang-raster", &["F6"]),
+    ]));
+    assert!(km.plugin_bindings(CMD_A).is_empty());
+    assert_eq!(km.bindings(Action::CanvasToggleGridSnap), [f6]);
+    assert_eq!(notes.len(), 2, "{notes:?}"); // Einpassen verliert F6 an die Aktion; Befehl auch
+}

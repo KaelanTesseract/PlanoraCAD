@@ -18,7 +18,7 @@
 //! (`app::open_overview`, `app::enforce_window_rules`).
 
 use super::settings_ui::{chip, column};
-use super::{Action, Keymap, search, text};
+use super::{Action, Binding, Keymap, search, text};
 use crate::dialog::{Dialog, DialogSize, close_label};
 use crate::theme;
 use crate::workspace::Workspace;
@@ -172,6 +172,8 @@ pub fn show(ctx: &egui::Context, ws: &Workspace, state: &mut OverviewState) -> O
                 state.search_had_focus = r.has_focus();
                 ui.add_space(theme::SPACE_2);
                 let shown = shown_actions(km, &state.filter);
+                // Die Befehle laufender Plug-ins: je Plug-in eine Gruppe hinter den Bereichen.
+                let plugin_groups = super::settings_ui::plugin_overview_groups(ws, &state.filter);
                 theme::scroll_area(
                     ui,
                     egui::ScrollArea::vertical()
@@ -179,7 +181,7 @@ pub fn show(ctx: &egui::Context, ws: &Workspace, state: &mut OverviewState) -> O
                         .auto_shrink([false, true])
                         .max_height(list_height(ctx)),
                     |ui| {
-                        if shown.is_empty() {
+                        if shown.is_empty() && plugin_groups.is_empty() {
                             ui.label(nothing_found());
                         }
                         let mut area = None;
@@ -191,7 +193,18 @@ pub fn show(ctx: &egui::Context, ws: &Workspace, state: &mut OverviewState) -> O
                                 theme::section_header(ui, &a.area().label(), theme::SUB_HEADER_H);
                                 area = Some(a.area());
                             }
-                            row(ui, km, a);
+                            row(ui, a.id(), &a.label(), km.bindings(a));
+                        }
+                        let mut any = area.is_some();
+                        for (name, rows) in &plugin_groups {
+                            if any {
+                                ui.add_space(theme::SPACE_2);
+                            }
+                            any = true;
+                            theme::section_header(ui, name, theme::SUB_HEADER_H);
+                            for (id, label, list) in rows {
+                                row(ui, id, label, list);
+                            }
                         }
                     },
                 );
@@ -213,14 +226,14 @@ pub fn show(ctx: &egui::Context, ws: &Workspace, state: &mut OverviewState) -> O
     }
 }
 
-/// Eine Zeile: Aktion und ihre Belegungen als Chips; ohne Belegung Aktion und „–“ blass.
-fn row(ui: &mut egui::Ui, km: &Keymap, a: Action) {
+/// Eine Zeile: Aktion oder Plug-in-Befehl (`id`, `label`) und ihre Belegungen als Chips; ohne
+/// Belegung Name und „–“ blass.
+fn row(ui: &mut egui::Ui, id: &str, label: &str, list: &[Binding]) {
     let muted = theme::palette(ui.visuals().dark_mode).text_secondary;
-    let list = km.bindings(a);
-    ui.push_id(a.id(), |ui| {
+    ui.push_id(id, |ui| {
         ui.horizontal(|ui| {
             column(ui, ACTION_W, |ui| {
-                let label = egui::RichText::new(a.label());
+                let label = egui::RichText::new(label);
                 let label = if list.is_empty() {
                     label.color(muted)
                 } else {

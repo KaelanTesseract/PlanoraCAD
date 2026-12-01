@@ -926,6 +926,32 @@ fn plugin_groups(ws: &Workspace, filter: &str) -> Vec<(String, bool, Vec<RowSpec
         .collect()
 }
 
+/// Ein Befehl in der Tastenübersicht: volle Id, Beschriftung, Belegungen.
+pub(super) type OverviewCommand = (String, String, Vec<Binding>);
+
+/// Die Befehle laufender Plug-ins für die Tastenübersicht: je Plug-in (Anzeigename) die Befehle
+/// mit voller Id, Beschriftung und Belegungen, nur solche, die zu `filter` passen. Befehle von
+/// Plug-ins, die nicht laufen, fehlen (sie lösen nichts aus).
+pub(super) fn plugin_overview_groups(
+    ws: &Workspace,
+    filter: &str,
+) -> Vec<(String, Vec<OverviewCommand>)> {
+    plugin_groups(ws, filter)
+        .into_iter()
+        .filter_map(|(name, _, rows)| {
+            let rows: Vec<_> = rows
+                .into_iter()
+                .filter(|r| r.enabled)
+                .filter_map(|r| match r.target {
+                    Target::Plugin(id) => Some((id, r.label, r.list)),
+                    Target::Builtin(_) => None,
+                })
+                .collect();
+            (!rows.is_empty()).then_some((name, rows))
+        })
+        .collect()
+}
+
 /// Beschriftung des Befehls `id` (laufendes Plug-in), sonst die volle Id.
 fn plugin_label(ws: &Workspace, id: &str) -> String {
     ws.plugins

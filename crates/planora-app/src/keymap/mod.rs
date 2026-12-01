@@ -173,6 +173,11 @@ pub struct Keymap {
     plugin_seen: Vec<PluginSeen>,
     /// Gespeicherte Belegungen, die gerade ruhen ([`Keymap::resolve_stored`]), je volle Id.
     plugin_parked: BTreeMap<String, Parked>,
+    /// Texte der Konfiguration, die beim Lesen nicht angenommen wurden (ungültig, fest belegt,
+    /// von einer Aktion gehalten), je volle Id. Sie bleiben roh erhalten und werden unverändert
+    /// zurückgeschrieben ([`Keymap::to_overrides`]): Kommt das Plug-in später wieder oder ändert
+    /// sich der Grund, gilt die Belegung beim nächsten Laden wieder.
+    plugin_rejected: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Keymap {
@@ -193,6 +198,7 @@ impl Keymap {
             plugin_commands: BTreeMap::new(),
             plugin_seen: Vec::new(),
             plugin_parked: BTreeMap::new(),
+            plugin_rejected: BTreeMap::new(),
         }
     }
 
@@ -203,6 +209,7 @@ impl Keymap {
             plugin_commands: BTreeMap::new(),
             plugin_seen: Vec::new(),
             plugin_parked: BTreeMap::new(),
+            plugin_rejected: BTreeMap::new(),
         }
     }
 
@@ -549,6 +556,8 @@ impl Keymap {
             self.unpark_binding(b);
         }
         self.plugin_parked.remove(id);
+        // Zurücksetzen verwirft auch, was beim Laden nicht angenommen wurde.
+        self.plugin_rejected.remove(id);
         let initial_empty = self
             .plugin_commands
             .get(id)
@@ -891,6 +900,8 @@ impl Keymap {
         // ([`Keymap::set_plugin_commands_scoped`]).
         for (id, texts) in plugin_entries {
             let mut list: Vec<Binding> = Vec::new();
+            // Nicht angenommene Texte bleiben roh stehen ([`Keymap::plugin_rejected`]).
+            let mut rejected: Vec<String> = Vec::new();
             for t in texts {
                 let Some(b) = text::parse_binding(t) else {
                     notes.push(planora_i18n::tr!(
@@ -898,6 +909,7 @@ impl Keymap {
                         binding = t,
                         action = id
                     ));
+                    rejected.push(t.clone());
                     continue;
                 };
                 // Ob Eingabe und Entf gehen, hängt vom Arbeitsbereich ab, den erst die Anmeldung
@@ -909,20 +921,33 @@ impl Keymap {
                         action = id,
                         reason = reason
                     ));
+                    rejected.push(t.clone());
                     continue;
                 }
                 let definite = Action::ALL.iter().copied().find(|&o| {
                     matches!(o.area(), Area::All | Area::Canvas) && km.bindings(o).contains(&b)
                 });
                 if let Some(o) = definite {
-                    let other = o.label();
-                    notes.push(planora_i18n::tr!(
-                        "keymap-note-taken",
-                        binding = text::binding_text(&b),
-                        action = id,
-                        other = other
-                    ));
-                    continue;
+                    if o.area() == Area::Canvas && !from_file[o.index()] {
+                        // Eine gespeicherte Belegung des Nutzers geht der Voreinstellung einer
+                        // Aktion vor (wie bei Aktionen in der Datei): die Aktion verliert sie.
+                        km.map[o.index()].retain(|x| *x != b);
+                        notes.push(planora_i18n::tr!(
+                            "keymap-note-default-lost",
+                            binding = text::binding_text(&b),
+                            action = o.label(),
+                            other = id
+                        ));
+                    } else {
+                        notes.push(planora_i18n::tr!(
+                            "keymap-note-taken",
+                            binding = text::binding_text(&b),
+                            action = id,
+                            other = o.label()
+                        ));
+                        rejected.push(t.clone());
+                        continue;
+                    }
                 }
                 if !list.contains(&b) {
                     list.push(b);
@@ -932,6 +957,9 @@ impl Keymap {
             // Leere Liste: ausdrücklich ohne Belegung; nur Unbrauchbares: als fehlte der Eintrag.
             if texts.is_empty() {
                 km.plugin.insert(id.clone(), Vec::new());
+            }
+            if !rejected.is_empty() {
+                km.plugin_rejected.insert(id.clone(), rejected);
             }
         }
         cap_notes(&mut notes);
@@ -1003,7 +1031,14 @@ impl Keymap {
             {
                 continue;
             }
-            out.insert(id.clone(), list.iter().map(text::stored_text).collect());
+            let mut texts: Vec<String> = list.iter().map(text::stored_text).collect();
+            texts.extend(self.plugin_rejected.get(id).into_iter().flatten().cloned());
+            out.insert(id.clone(), texts);
+        }
+        // Befehle, von deren Einträgen nichts angenommen wurde, und solche mit Vorgabe-Belegung
+        // samt nicht angenommenen Texten.
+        for (id, raw) in &self.plugin_rejected {
+            out.entry(id.clone()).or_insert_with(|| raw.clone());
         }
         out
     }

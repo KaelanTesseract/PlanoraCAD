@@ -1426,12 +1426,21 @@ impl PlanoraApp {
         // Tab gehört der Triade nur, wenn sie zu sehen ist (3D-Skizze und Zeichenwerkzeug); sonst
         // bleibt er, wie er war (Gesamtprüfung).
         let triad_shown = self.triad_shown();
-        let pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, |a| {
+        let want = |a: Action| {
             !is_history_key(a)
                 && a != Action::SketchLockZ
                 && (!is_triad_cycle(a) || triad_shown)
                 && !(windows && a.area() != keymap::Area::All)
-        });
+        };
+        let mut pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, want);
+        // Offene Skizze im Tab einer Plug-in-Fläche: danach die Tasten der Fläche, soweit die
+        // Skizze sie nicht schon verbraucht hat.
+        if let Some(extra) = keymap::dispatch::extra_area(&self.ws.active_tab().state) {
+            let more = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, extra, |a| {
+                a.area() == extra && want(a)
+            });
+            pressed.extend(more);
+        }
         if pressed.contains(&Action::SketchTriadCycleHandle) {
             // Tab gehört der Triade, nicht dem Wechsel des Fokus (wie bei der Skizzenbemaßung).
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
