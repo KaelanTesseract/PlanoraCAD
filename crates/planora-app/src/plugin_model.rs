@@ -104,20 +104,37 @@ struct Entry {
 }
 
 impl Entry {
-    fn profiles(&mut self) -> Option<Arc<Vec<Profile>>> {
-        let sk = self.sketch.as_ref()?;
-        Some(Arc::clone(
-            self.profiles
-                .get_or_insert_with(|| Arc::new(sketch_profiles(sk))),
-        ))
+    /// Die Profile der Skizze, beim ersten Bedarf umgerechnet (`runs` zählt das Umrechnen).
+    /// `Ok(None)`: keine gebaute Skizze; `Err(Cancelled)`: `cancel` hat das Umrechnen abgebrochen
+    /// (dann bleibt nichts gemerkt).
+    fn profiles_with(
+        &mut self,
+        runs: &mut u64,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<Arc<Vec<Profile>>>, Cancelled> {
+        let Some(sk) = self.sketch.as_ref() else {
+            return Ok(None);
+        };
+        if let Some(p) = &self.profiles {
+            return Ok(Some(Arc::clone(p)));
+        }
+        *runs += 1;
+        let p = Arc::new(sketch_profiles(sk, cancel).ok_or(Cancelled)?);
+        self.profiles = Some(Arc::clone(&p));
+        Ok(Some(p))
     }
 
-    fn hash(&mut self) -> u64 {
+    /// Wie [`Entry::profiles_with`] ohne Frist (das Melden in [`watch`]).
+    fn profiles(&mut self, runs: &mut u64) -> Option<Arc<Vec<Profile>>> {
+        self.profiles_with(runs, &|| false).ok().flatten()
+    }
+
+    fn hash(&mut self, runs: &mut u64) -> u64 {
         if let Some(h) = self.hash {
             return h;
         }
         let mut h = DefaultHasher::new();
-        match self.profiles() {
+        match self.profiles(runs) {
             None => 0u8.hash(&mut h),
             Some(p) => {
                 1u8.hash(&mut h);
@@ -129,6 +146,9 @@ impl Entry {
         h
     }
 }
+
+/// Die harte Frist des Aufrufs ist abgelaufen ([`cancelled`]).
+struct Cancelled;
 
 /// Der zuletzt gemeldete Stand einer Skizze: Schlüssel und, falls schon berechnet, der Hash
 /// ihrer Profile.
@@ -238,6 +258,15 @@ pub(crate) struct ModelCache {
     reported: BTreeMap<u64, Reported>,
     /// Höchstens so viele Punkte je Antwort ([`MAX_PROFILE_POINTS`]; für Prüfungen kleiner).
     point_limit: usize,
+    /// Wie oft Profile einer Skizze umgerechnet wurden (für Prüfungen).
+    profile_runs: u64,
+    /// Stand je Skizze beim letzten [`ModelCache::changes`] und die Skizzen, deren Stand sich
+    /// dabei geändert hatte: Ändert sich eine in zwei Bildern nacheinander (Ziehen), wartet das
+    /// Messen, bis sie ein Bild lang ruht.
+    seen: HashMap<u64, Option<u64>>,
+    moving: std::collections::BTreeSet<u64>,
+    /// Ein Messen wartet auf ein ruhiges Bild ([`watch`] bittet dann um ein weiteres Bild).
+    waiting: bool,
 }
 
 impl Default for ModelCache {
@@ -251,6 +280,10 @@ impl Default for ModelCache {
             watched: None,
             reported: BTreeMap::new(),
             point_limit: MAX_PROFILE_POINTS,
+            profile_runs: 0,
+            seen: HashMap::new(),
+            moving: std::collections::BTreeSet::new(),
+            waiting: false,
         }
     }
 }
@@ -384,22 +417,26 @@ impl ModelCache {
     }
 
     /// `model.bodies`: je Ersteller ein Eintrag mit Name, Besitzer (`None`: Nutzer), Hülle und
-    /// Volumen (`None` bei Netz-Körpern).
-    pub(crate) fn bodies(&mut self) -> Vec<BodyInfo> {
-        self.creators
-            .iter_mut()
-            .filter_map(|(id, c)| {
-                let e = c.extent()?;
-                Some(BodyInfo {
-                    id: *id,
-                    name: c.name.clone(),
-                    owner: c.owner.clone(),
-                    min: tuple(e.min),
-                    max: tuple(e.max),
-                    volume: e.volume,
-                })
-            })
-            .collect()
+    /// Volumen (`None` bei Netz-Körpern). `cancel` wird vor jedem Körper gefragt.
+    pub(crate) fn bodies(&mut self, cancel: &dyn Fn() -> bool) -> Result<Vec<BodyInfo>, String> {
+        let mut out = Vec::new();
+        for (id, c) in &mut self.creators {
+            if cancel() {
+                return Err(cancelled());
+            }
+            let Some(e) = c.extent() else {
+                continue;
+            };
+            out.push(BodyInfo {
+                id: *id,
+                name: c.name.clone(),
+                owner: c.owner.clone(),
+                min: tuple(e.min),
+                max: tuple(e.max),
+                volume: e.volume,
+            });
+        }
+        Ok(out)
     }
 
     /// Der Körper `id` (alle seine Körper) mit Hülle, oder `unknown-body`.
@@ -493,9 +530,10 @@ impl ModelCache {
     /// Leert den Speicher (kein Plug-in liest das Modell); die Punktgrenze bleibt.
     pub(crate) fn clear(&mut self) {
         if self.tab.is_some() || self.watched.is_some() {
-            let point_limit = self.point_limit;
+            let (point_limit, profile_runs) = (self.point_limit, self.profile_runs);
             *self = ModelCache {
                 point_limit,
+                profile_runs,
                 ..ModelCache::default()
             };
         }
@@ -506,20 +544,33 @@ impl ModelCache {
         self.point_limit = n;
     }
 
-    /// `model.sketches`.
-    pub(crate) fn sketches(&self) -> Result<Vec<SketchInfo>, String> {
+    /// `model.sketches`. `cancel` fragt die harte Frist des Aufrufs (wie bei allen Abfragen).
+    pub(crate) fn sketches(&self, cancel: &dyn Fn() -> bool) -> Result<Vec<SketchInfo>, String> {
         if self.tab.is_none() {
             return Err(tr!("plugin-doc-none"));
+        }
+        if cancel() {
+            return Err(cancelled());
         }
         Ok(self.entries.iter().map(|e| e.info.clone()).collect())
     }
 
     /// `model.profiles`.
-    pub(crate) fn profiles(&mut self, sketch: u64) -> Result<Vec<Profile>, String> {
+    pub(crate) fn profiles(
+        &mut self,
+        sketch: u64,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<Profile>, String> {
         let Some(e) = self.entries.iter_mut().find(|e| e.info.id == sketch) else {
             return Err(tr!("plugin-model-no-sketch", id = sketch.to_string()));
         };
-        let Some(p) = e.profiles() else {
+        if cancel() {
+            return Err(cancelled());
+        }
+        let found = e
+            .profiles_with(&mut self.profile_runs, cancel)
+            .map_err(|_| cancelled())?;
+        let Some(p) = found else {
             return Err(tr!("plugin-model-not-built", name = e.info.name.clone()));
         };
         let (points, bytes) = output_size(&p);
@@ -537,10 +588,18 @@ impl ModelCache {
     /// `model.profile`: das Profil, auf das die Kennung heute zeigt (Wiederfinden wie bei den
     /// Extrusionsprofilen). Verloren oder unlesbare Kennung ist `Ok(None)`, eine unbekannte
     /// Skizze ein Fehler wie bei `model.profiles`.
-    pub(crate) fn profile(&mut self, sketch: u64, key: &str) -> Result<Option<Profile>, String> {
+    pub(crate) fn profile(
+        &mut self,
+        sketch: u64,
+        key: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<Profile>, String> {
         let Some(e) = self.entries.iter_mut().find(|e| e.info.id == sketch) else {
             return Err(tr!("plugin-model-no-sketch", id = sketch.to_string()));
         };
+        if cancel() {
+            return Err(cancelled());
+        }
         let Some(sk) = e.sketch.as_ref() else {
             return Err(tr!("plugin-model-not-built", name = e.info.name.clone()));
         };
@@ -555,7 +614,10 @@ impl ModelCache {
         let Some(i) = sk.profiles().find(&r) else {
             return Ok(None);
         };
-        let Some(p) = e.profiles().and_then(|all| all.get(i).cloned()) else {
+        let all = e
+            .profiles_with(&mut self.profile_runs, cancel)
+            .map_err(|_| cancelled())?;
+        let Some(p) = all.and_then(|all| all.get(i).cloned()) else {
             return Ok(None);
         };
         let one = std::slice::from_ref(&p);
@@ -576,23 +638,49 @@ impl ModelCache {
     /// keine Änderung. Danach: anderer Name oder andere Ebene ist eine Änderung ohne Umrechnen;
     /// ein neuer Stand der Skizze wird nur für diese umgerechnet und am Hash ihrer Profile
     /// gemessen (ohne bekannten alten Hash zählt er als Änderung). Der Aufwand wächst also nur
-    /// mit den Skizzen, die sich wirklich geändert haben.
+    /// mit den Skizzen, die sich wirklich geändert haben. Ändert sich der Stand einer Skizze in
+    /// zwei Aufrufen nacheinander (Ziehen eines Maßes oder Punkts), wird sie erst wieder gemessen,
+    /// wenn sie einen Aufruf lang ruht (dann einmal): So rechnet ein Zug die Profile höchstens am
+    /// Anfang und am Ende um, nicht in jedem Bild.
     fn changes(&mut self) -> Vec<u64> {
         let same_tab = self.watched.is_some() && self.watched == self.tab;
         self.watched = self.tab;
+        if !same_tab {
+            self.seen.clear();
+            self.moving.clear();
+        }
+        let moving_before = std::mem::take(&mut self.moving);
+        let mut seen = HashMap::with_capacity(self.entries.len());
+        self.waiting = false;
         let mut old = std::mem::take(&mut self.reported);
         let mut changed = Vec::new();
         for e in &mut self.entries {
             let id = e.info.id;
+            seen.insert(id, e.key.revision);
+            let stirred = self.seen.get(&id).is_some_and(|r| *r != e.key.revision);
+            if stirred {
+                self.moving.insert(id);
+            }
             let prev = old.remove(&id);
             let (old_hash, old_revision) = prev
                 .as_ref()
                 .map_or((None, None), |r| (r.hash, Some(r.key.revision)));
             let now = match prev {
                 Some(r) if r.key == e.key => r,
+                Some(r)
+                    if same_tab
+                        && r.key.name == e.key.name
+                        && r.key.frame == e.key.frame
+                        && stirred
+                        && moving_before.contains(&id) =>
+                {
+                    // Die Skizze ändert sich noch (Ziehen): später messen.
+                    self.waiting = true;
+                    r
+                }
                 Some(r) if same_tab && r.key.name == e.key.name && r.key.frame == e.key.frame => {
                     // Nur der Stand der Skizze ist neu: an ihren Profilen messen.
-                    let h = e.hash();
+                    let h = e.hash(&mut self.profile_runs);
                     if r.hash != Some(h) {
                         changed.push(id);
                     }
@@ -620,6 +708,7 @@ impl ModelCache {
             };
             self.reported.insert(id, now);
         }
+        self.seen = seen;
         if same_tab {
             changed.extend(old.keys());
         }
@@ -748,8 +837,9 @@ fn output_size(p: &[Profile]) -> (usize, usize) {
 
 /// Einmal je Bild nach dem Bereitlegen des aktiven Tabs: geänderte Skizzen und Körper (Kennung
 /// des Erstellers) an die Plug-ins
-/// melden, die das Modell jetzt lesen dürfen (`on-model`, höchstens einmal je Bild).
-pub fn watch(ws: &mut Workspace) {
+/// melden, die das Modell jetzt lesen dürfen (`on-model`, höchstens einmal je Bild). `true`:
+/// eine gezogene Skizze wartet aufs Messen; der Aufrufer bittet um ein weiteres Bild.
+pub fn watch(ws: &mut Workspace) -> bool {
     let host = &ws.plugins.host;
     let readers: Vec<String> = host
         .entries()
@@ -763,32 +853,51 @@ pub fn watch(ws: &mut Workspace) {
             model.watched = None;
             model.reported.clear();
             model.reported_bodies.clear();
-            Vec::new()
+            model.waiting = false;
+            (Vec::new(), false)
         } else {
-            model.changes()
+            let changed = model.changes();
+            (changed, model.waiting)
         }
     });
-    if changed.is_empty() {
-        return;
+    let (changed, waiting) = changed;
+    if !changed.is_empty() {
+        for id in readers {
+            ws.plugins.host.model_changed(&id, changed.clone());
+        }
     }
-    for id in readers {
-        ws.plugins.host.model_changed(&id, changed.clone());
-    }
+    waiting
 }
 
-/// Die Profile einer gebauten Skizze für Plug-ins (Reihenfolge wie [`Sketch::profiles`]).
-fn sketch_profiles(sk: &Sketch) -> Vec<Profile> {
+/// Für Prüfungen: Wie oft der Speicher von `doc` Profile einer Skizze umgerechnet hat.
+#[doc(hidden)]
+pub fn profile_runs(doc: &crate::plugin_document::PluginDocument) -> u64 {
+    crate::plugin_document::with_model(doc, |m| m.profile_runs)
+}
+
+/// Für Prüfungen: die Polylinie, die `model.profiles` für die Freiformkurve `curve` liefert.
+#[doc(hidden)]
+pub fn polyline_of(curve: &NurbsCurve) -> Vec<(f64, f64)> {
+    flatten(curve, CHORD_TOL)
+}
+
+/// Die Profile einer gebauten Skizze für Plug-ins (Reihenfolge wie [`Sketch::profiles`]);
+/// `None`, wenn `cancel` vor einem Profil abbricht (das Finden der Profile selbst ist unteilbar).
+fn sketch_profiles(sk: &Sketch, cancel: &dyn Fn() -> bool) -> Option<Vec<Profile>> {
     let ex = sk.profiles();
     debug_assert_eq!(ex.profiles.len(), ex.refs.len());
-    ex.profiles
-        .iter()
-        .zip(&ex.refs)
-        .map(|(p, r)| Profile {
+    let mut out = Vec::with_capacity(ex.profiles.len());
+    for (p, r) in ex.profiles.iter().zip(&ex.refs) {
+        if cancel() {
+            return None;
+        }
+        out.push(Profile {
             outer: convert_loop(&p.outer, true),
             holes: p.holes.iter().map(|h| convert_loop(h, false)).collect(),
             key: profile_key(r),
-        })
-        .collect()
+        });
+    }
+    Some(out)
 }
 
 /// Winkel in Grad nach [0°, 360°).
@@ -857,21 +966,46 @@ fn dist_to_segment(q: DVec2, a: DVec2, b: DVec2) -> f64 {
     q.distance(a + d * t)
 }
 
-/// Polylinie durch eine ebene Freiformkurve mit höchstens `tol` Sehnenabweichung: gleichmäßiger
-/// Anfang (vier Stücke je Kontrollpunkt, mindestens 16), dann je Stück halbieren, bis die
-/// Punkte bei ¼, ½ und ¾ nah genug an der Sehne liegen.
+/// Prüfpunkte je Stück beim Annähern (an `k / PROBES`, `k = 1..PROBES`): dichter als die drei
+/// Punkte bei ¼, ½ und ¾, damit eine Ausbuchtung zwischen ihnen nicht durchrutscht.
+const PROBES: usize = 8;
+/// Anfangsstücke je Knotenspanne (mindestens 16 insgesamt).
+const PIECES_PER_SPAN: usize = 4;
+
+/// Polylinie durch eine ebene Freiformkurve mit höchstens `tol` Sehnenabweichung. Die Stücke
+/// beginnen an den Knoten der Kurve (jede Spanne für sich, [`PIECES_PER_SPAN`] gleiche Stücke, bei
+/// wenigen Spannen mehr): Eine Spitze in dicht liegenden Knoten fällt so nie zwischen zwei
+/// Anfangsstücke. Danach wird je Stück halbiert, bis alle [`PROBES`]` - 1` Zwischenpunkte nah
+/// genug an der Sehne liegen.
 fn flatten(curve: &NurbsCurve, tol: f64) -> Vec<(f64, f64)> {
     let at = |u: f64| {
         let p = curve.point(u);
         DVec2::new(p.x, p.y)
     };
     let (a, b) = curve.domain();
-    let n = (curve.control_points().len() * 4).max(16);
+    let mut breaks: Vec<f64> = curve
+        .knots()
+        .knots()
+        .iter()
+        .copied()
+        .filter(|k| *k > a && *k < b)
+        .collect();
+    breaks.dedup();
+    breaks.insert(0, a);
+    breaks.push(b);
+    let spans = breaks.len() - 1;
+    let per_span = PIECES_PER_SPAN.max(16usize.div_ceil(spans));
     let mut out = vec![at(a)];
-    for k in 0..n {
-        let u0 = a + (b - a) * k as f64 / n as f64;
-        let u1 = a + (b - a) * (k + 1) as f64 / n as f64;
-        refine(&at, u0, u1, at(u0), at(u1), tol, 0, &mut out);
+    for w in breaks.windows(2) {
+        for k in 0..per_span {
+            let u0 = w[0] + (w[1] - w[0]) * k as f64 / per_span as f64;
+            let u1 = if k + 1 == per_span {
+                w[1]
+            } else {
+                w[0] + (w[1] - w[0]) * (k + 1) as f64 / per_span as f64
+            };
+            refine(&at, u0, u1, at(u0), at(u1), tol, 0, &mut out);
+        }
     }
     out.into_iter().map(|p| (p.x, p.y)).collect()
 }
@@ -889,9 +1023,10 @@ fn refine(
 ) {
     let flat = depth >= MAX_DEPTH
         || out.len() >= MAX_POINTS
-        || [0.25, 0.5, 0.75]
-            .iter()
-            .all(|t| dist_to_segment(at(u0 + (u1 - u0) * t), p0, p1) <= tol);
+        || (1..PROBES).all(|k| {
+            let t = k as f64 / PROBES as f64;
+            dist_to_segment(at(u0 + (u1 - u0) * t), p0, p1) <= tol
+        });
     if flat {
         out.push(p1);
         return;

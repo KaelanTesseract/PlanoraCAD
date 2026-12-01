@@ -1,7 +1,12 @@
 //! Symbole der Plug-ins: Auflösung zur besten Datei je Design (hell/dunkel) und Maßstab (1×/2×)
 //! und die Textur dazu. Dateien liegen im Ordner `icons/` des Pakets: `<name>.png`,
-//! `<name>-dark.png`, `<name>@2x.png`, `<name>-dark@2x.png`. Fehlt eine Variante, gilt die
-//! nächstbeste. Kein Netz.
+//! `<name>-dark.png`, `<name>@2x.png`, `<name>-dark@2x.png`, jeweils auch als `.svg` (Restpunkte
+//! Task 13, K-002; bei gleichem Namen gilt die Endung des Schlüssels, sonst PNG vor SVG). Fehlt
+//! eine Variante, gilt die nächstbeste. Kein Netz, kein Verweis (symbolischer Link, Junction).
+//!
+//! SVG wird geprüft ([`planora_plugin_package::check_svg_icon`]: höchstens 256 KiB, nichts von
+//! außen, keine Bilder, Filter und Muster, begrenzte `<use>`-Ketten) und mit `resvg` auf höchstens
+//! `max_px` × `max_px` Pixel gerastert ([`rasterize_svg`]).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -20,11 +25,14 @@ pub struct IconRef {
     pub key: String,
 }
 
-/// Der Schlüssel ohne `.png`-Endung, wenn er gültig ist: nicht leer, höchstens 256 Bytes und
-/// ohne `/`, `\`, `:` oder `.` (so verlässt er den Ordner nicht; auch `.` und `..` fallen weg) und
-/// ohne die Endung `-dark` oder `@2x` (das wären Varianten eines anderen Symbols).
+/// Der Schlüssel ohne `.png`- oder `.svg`-Endung, wenn er gültig ist: nicht leer, höchstens 256
+/// Bytes und ohne `/`, `\`, `:` oder `.` (so verlässt er den Ordner nicht; auch `.` und `..`
+/// fallen weg) und ohne die Endung `-dark` oder `@2x` (das wären Varianten eines anderen Symbols).
 fn base_key(key: &str) -> Option<&str> {
-    let base = key.strip_suffix(".png").unwrap_or(key);
+    let base = key
+        .strip_suffix(".png")
+        .or_else(|| key.strip_suffix(".svg"))
+        .unwrap_or(key);
     let variant = base.ends_with("-dark") || base.ends_with("@2x");
     let ok =
         !base.is_empty() && base.len() <= 256 && !base.contains(['/', '\\', ':', '.']) && !variant;
@@ -81,10 +89,20 @@ impl Icon {
     /// Datei (dann gilt das Vorgabesymbol, ohne dass später noch gesucht wird).
     pub fn new(icon: &IconRef) -> Option<Icon> {
         let base = base_key(&icon.key)?;
-        let file = |n: String| Some(icon.dir.join(n)).filter(|p| p.is_file());
+        let file = |n: String| {
+            let p = icon.dir.join(&n);
+            (p.is_file() && without_links(&icon.dir, &n)).then_some(p)
+        };
+        let exts = if icon.key.ends_with(".svg") {
+            ["svg", "png"]
+        } else {
+            ["png", "svg"]
+        };
         let mut found: [Option<PathBuf>; 5] = Default::default();
         for (i, suffix) in SUFFIXES.iter().enumerate() {
-            found[i] = file(format!("{base}{suffix}.png"));
+            found[i] = exts
+                .iter()
+                .find_map(|ext| file(format!("{base}{suffix}.{ext}")));
         }
         found[RAW] = file(base.to_string());
         found.iter().any(Option::is_some).then(|| Icon {
@@ -109,6 +127,53 @@ impl Icon {
     pub fn loads(&self) -> u32 {
         self.loads.load(Ordering::Relaxed)
     }
+}
+
+/// Liegt die Datei `name` im Ordner `dir` ohne Verweis auf dem Weg? Geprüft vom Paketordner aus
+/// (`dir` ist `icons/`, auch der Ordner selbst darf kein Verweis sein), mit dem Link-Helfer der
+/// Plug-in-Ordner ([`crate::plugin_files::below_without_links`]).
+fn without_links(dir: &std::path::Path, name: &str) -> bool {
+    let read = crate::plugin_files::Use::Read;
+    match (dir.parent(), dir.file_name().and_then(|n| n.to_str())) {
+        (Some(root), Some(folder)) => {
+            crate::plugin_files::below_without_links(root, &format!("{folder}/{name}"), read)
+                .is_ok()
+        }
+        _ => crate::plugin_files::below_without_links(dir, name, read).is_ok(),
+    }
+}
+
+/// Rastert ein SVG-Symbol nach der Prüfung ([`planora_plugin_package::check_svg_icon`]): auf die
+/// doppelte eigene Größe (scharf bei 2× Maßstab), die längere Seite höchstens `max_px` Pixel.
+/// Bilder werden nie geladen (auch keine eingebetteten), Schriften gibt es keine. `None`, wenn
+/// die Prüfung oder das Lesen scheitert.
+pub fn rasterize_svg(bytes: &[u8], max_px: u32) -> Option<egui::ColorImage> {
+    use resvg::{tiny_skia, usvg};
+    planora_plugin_package::check_svg_icon(bytes).ok()?;
+    let opt = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..usvg::Options::default()
+    };
+    let tree = usvg::Tree::from_data(bytes, &opt).ok()?;
+    let size = tree.size();
+    let (w0, h0) = (size.width(), size.height());
+    let long = w0.max(h0);
+    if !(long.is_finite() && long > 0.0) {
+        return None;
+    }
+    let scale = (long * 2.0).min(max_px as f32) / long;
+    let px = |v: f32| ((v * scale).round() as u32).clamp(1, max_px);
+    let (w, h) = (px(w0), px(h0));
+    let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+    let t = tiny_skia::Transform::from_scale(w as f32 / w0, h as f32 / h0);
+    resvg::render(&tree, t, &mut pixmap.as_mut());
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [w as usize, h as usize],
+        pixmap.data(),
+    ))
 }
 
 /// Die beste vorhandene Datei für Design und Maßstab; `None` bei ungültigem Schlüssel oder ohne

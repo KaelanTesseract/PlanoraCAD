@@ -387,54 +387,201 @@ pub fn package_dir(host: &PluginHost, id: &str) -> Option<PathBuf> {
         .map(|f| f.dir.clone())
 }
 
-/// Die Bilddatei zum Paketpfad `rel` (mit `/` getrennt, relativ zum Paket) unter `dir`. Pfade
-/// aus dem Paket hinaus (absolut, `..`, `\`, `:`) und überlange Pfade werden abgelehnt; es muss
-/// eine Datei sein.
-pub fn package_image(dir: &Path, rel: &str) -> Option<PathBuf> {
-    let plain = !rel.is_empty()
+/// Größte Bilddatei eines Plug-ins (PNG oder SVG, Symbole und Bilder der Fläche).
+pub const MAX_IMAGE_BYTES: u64 = 256 * 1024;
+
+/// Ist `rel` ein einfacher Paketpfad (mit `/` getrennt, relativ, ohne `..`, `\`, `:`, höchstens
+/// 256 Bytes)? Ohne Plattenzugriff.
+fn plain_rel(rel: &str) -> bool {
+    !rel.is_empty()
         && rel.len() <= 256
         && !rel.contains(['\\', ':'])
         && rel
             .split('/')
-            .all(|p| !p.is_empty() && p != "." && p != "..");
-    if !plain {
-        return None;
-    }
-    let file = dir.join(rel);
-    file.is_file().then_some(file)
+            .all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
-/// Das Symbol der Datei `path` als Textur (PNG, höchstens 256 × 256 Pixel, `@2x`-Dateien 512 ×
-/// 512); gemerkt je Datei.
-/// Ohne lesbare Datei `None` (dann das Vorgabesymbol).
-pub fn icon_texture(ctx: &egui::Context, path: &Path, max_px: u32) -> Option<egui::TextureHandle> {
-    // Mit Änderungszeit und Größe: wird die Datei ersetzt (Update des Plug-ins), lädt sie neu.
-    let stamp = std::fs::metadata(path)
-        .ok()
-        .map(|m| (m.len(), m.modified().ok()));
-    let id = egui::Id::unique(("plugin-icon", path, max_px, stamp));
-    if let Some(t) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
-        return t;
+/// Die Bilddatei zum Paketpfad `rel` (mit `/` getrennt, relativ zum Paket) unter `dir`. Pfade
+/// aus dem Paket hinaus (absolut, `..`, `\`, `:`) und überlange Pfade werden abgelehnt; es muss
+/// eine Datei sein, und kein Teil des Pfads darf ein Verweis sein (symbolischer Link, Junction):
+/// derselbe Link-Helfer wie für den Ordner der Plug-ins
+/// ([`crate::plugin_files::below_without_links`]). Fasst die Platte an: nicht je Bild rufen,
+/// dafür [`crate::canvas::view::image_of`].
+pub fn package_image(dir: &Path, rel: &str) -> Option<PathBuf> {
+    if !plain_rel(rel) {
+        return None;
     }
-    let tex = load_png(path, max_px).map(|img| {
+    crate::plugin_files::below_without_links(dir, rel, crate::plugin_files::Use::Read).ok()
+}
+
+/// Größe und Änderungszeit einer Datei: Ändert sich das, ist es eine andere Datei.
+type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+fn stamp_of(path: &Path) -> Stamp {
+    std::fs::metadata(path)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()))
+}
+
+/// Eine geladene Textur mit dem Stempel ihrer Datei; `used`: im laufenden Paketstand gezeichnet.
+struct Stored {
+    stamp: Stamp,
+    tex: Option<egui::TextureHandle>,
+    used: bool,
+}
+
+/// Die Bilder der Plug-ins je (Datei, größte Kantenlänge) eines Fensters (im Speicher des
+/// egui-Kontexts). Ein Treffer fasst die Platte nicht an. Erst ein neuer Stand der Pakete
+/// ([`note_package_stand`]: Start, Neustart, Update eines Plug-ins) prüft die Dateien einmal:
+/// Unveränderte, im alten Stand gezeichnete Bilder bleiben; geänderte, verschwundene und nicht
+/// mehr gezeichnete fallen weg, ihre Texturen werden freigegeben (sobald niemand sonst sie hält).
+#[derive(Default)]
+struct ImageStore {
+    stand: u64,
+    entries: BTreeMap<(PathBuf, u32), Stored>,
+    /// Plattenzugriffe je Datei (für Prüfungen).
+    reads: BTreeMap<PathBuf, u32>,
+}
+
+type SharedStore = std::sync::Arc<std::sync::Mutex<ImageStore>>;
+
+fn store(ctx: &egui::Context) -> SharedStore {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<SharedStore>(egui::Id::unique("plugin-images"))
+            .clone()
+    })
+}
+
+fn lock_store(s: &SharedStore) -> std::sync::MutexGuard<'_, ImageStore> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Meldet den Stand der Plug-in-Pakete (in jedem Bild; wechselt mit jedem Start, Neustart und
+/// Update eines Plug-ins). Nur ein neuer Stand prüft die gemerkten Bilder (siehe [`ImageStore`]).
+pub fn note_package_stand(ctx: &egui::Context, stand: u64) {
+    let s = store(ctx);
+    let mut st = lock_store(&s);
+    if st.stand == stand {
+        return;
+    }
+    st.stand = stand;
+    let ImageStore { entries, reads, .. } = &mut *st;
+    entries.retain(|(path, _), e| {
+        if !e.used {
+            return false;
+        }
+        *reads.entry(path.clone()).or_default() += 1;
+        stamp_of(path) == e.stamp
+    });
+    for e in entries.values_mut() {
+        e.used = false;
+    }
+}
+
+/// Der Stand der Plug-in-Pakete für [`note_package_stand`]: laufende Plug-ins mit Generation.
+pub fn package_stand(host: &PluginHost) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for e in host.entries() {
+        (&e.id, host.generation(&e.id)).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Für Prüfungen: Wie oft das Programm die Bilddatei `path` auf der Platte angefasst hat.
+#[doc(hidden)]
+pub fn icon_disk_reads(ctx: &egui::Context, path: &Path) -> u32 {
+    let s = store(ctx);
+    let st = lock_store(&s);
+    st.reads.get(path).copied().unwrap_or(0)
+}
+
+/// Die Textur zur Datei `path` (Schlüssel) aus dem Speicher des Fensters; fehlt sie, lädt `load`
+/// sie einmal (auch ein Fehlschlag wird gemerkt).
+pub(crate) fn cached_texture(
+    ctx: &egui::Context,
+    path: &Path,
+    max_px: u32,
+    load: impl FnOnce() -> Option<egui::ColorImage>,
+) -> Option<egui::TextureHandle> {
+    let s = store(ctx);
+    let mut st = lock_store(&s);
+    let key = (path.to_path_buf(), max_px);
+    if let Some(e) = st.entries.get_mut(&key) {
+        e.used = true;
+        return e.tex.clone();
+    }
+    *st.reads.entry(key.0.clone()).or_default() += 1;
+    let stamp = stamp_of(path);
+    let tex = load().map(|img| {
         ctx.load_texture(
             format!("plugin-icon:{}", path.display()),
             img,
             egui::TextureOptions::LINEAR,
         )
     });
-    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    st.entries.insert(
+        key,
+        Stored {
+            stamp,
+            tex: tex.clone(),
+            used: true,
+        },
+    );
     tex
 }
 
-/// Liest ein PNG (Grenzen: 256 KiB Datei, `max_px` × `max_px` Pixel).
-fn load_png(path: &Path, max_px: u32) -> Option<egui::ColorImage> {
-    let meta = std::fs::metadata(path).ok()?;
-    if meta.len() > 256 * 1024 {
+/// Das Bild `rel` aus dem Paketordner `dir` als Textur (höchstens 256 × 256 Pixel): Pfadform
+/// ohne Platte, danach aus dem Speicher; nur beim ersten Mal (und nach einem neuen Paketstand)
+/// mit Verweisprüfung ([`package_image`]) von der Platte.
+pub(crate) fn package_texture(
+    ctx: &egui::Context,
+    dir: &Path,
+    rel: &str,
+) -> Option<egui::TextureHandle> {
+    if !plain_rel(rel) {
         return None;
     }
+    cached_texture(ctx, &dir.join(rel), 256, || {
+        load_image(&package_image(dir, rel)?, 256)
+    })
+}
+
+/// Das Symbol der Datei `path` als Textur (PNG höchstens 256 × 256 Pixel, `@2x`-Dateien 512 ×
+/// 512; SVG wird auf höchstens so viel gerastert); gemerkt je Datei und Paketstand.
+/// Ohne lesbare Datei `None` (dann das Vorgabesymbol).
+pub fn icon_texture(ctx: &egui::Context, path: &Path, max_px: u32) -> Option<egui::TextureHandle> {
+    cached_texture(ctx, path, max_px, || load_image(path, max_px))
+}
+
+/// Liest ein Bild (höchstens [`MAX_IMAGE_BYTES`]): `.svg` wird gerastert
+/// ([`crate::plugin_icons::rasterize_svg`]), sonst PNG mit höchstens `max_px` × `max_px` Pixeln.
+fn load_image(path: &Path, max_px: u32) -> Option<egui::ColorImage> {
+    use std::io::Read;
     let file = std::fs::File::open(path).ok()?;
-    let mut dec = png::Decoder::new(std::io::BufReader::new(file));
+    if file.metadata().ok()?.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let svg = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    if svg {
+        crate::plugin_icons::rasterize_svg(&bytes, max_px)
+    } else {
+        decode_png(&bytes, max_px)
+    }
+}
+
+/// Liest ein PNG mit höchstens `max_px` × `max_px` Pixeln.
+fn decode_png(bytes: &[u8], max_px: u32) -> Option<egui::ColorImage> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = dec.read_info().ok()?;
     let info = reader.info();
@@ -483,9 +630,9 @@ mod tests {
         }
         let ok = dir.join("ok.png");
         std::fs::write(&ok, &bytes).unwrap();
-        assert!(load_png(&ok, 256).is_some());
+        assert!(load_image(&ok, 256).is_some());
         std::fs::write(dir.join("kaputt.png"), b"kein png").unwrap();
-        assert!(load_png(&dir.join("kaputt.png"), 256).is_none());
+        assert!(load_image(&dir.join("kaputt.png"), 256).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -292,8 +292,8 @@ pub struct DocServices {
     shared: Arc<Mutex<Bridge>>,
     files: crate::plugin_files::FilesShared,
     canvas: crate::plugin_canvas::CanvasShared,
-    /// Die harte Frist des laufenden Aufrufs (`model_deadline`), die `distance` und
-    /// `interference` beendet.
+    /// Die harte Frist des laufenden Aufrufs (`model_deadline`), die jede Modellabfrage
+    /// beendet (`sketches`, `profiles`, `profile`, `bodies`, `distance`, `interference`).
     until: Option<std::time::Instant>,
 }
 
@@ -450,6 +450,15 @@ fn step_room(b: &Bridge, plugin: &str, extra: Option<&NewRecipe>) -> Result<(), 
     check_step_total(known, &new_shapes(ops, extra)).map_err(crate::plugin_bodies::refusal)
 }
 
+impl DocServices {
+    /// Die harte Frist des laufenden Aufrufs ([`HostServices::model_deadline`]) als Abfrage für
+    /// die Rechnung; sie gilt nur für die eine Abfrage (danach ist sie verbraucht).
+    fn take_deadline(&mut self) -> impl Fn() -> bool + use<> {
+        let until = self.until.take();
+        move || until.is_some_and(|t| std::time::Instant::now() >= t)
+    }
+}
+
 impl HostServices for DocServices {
     /// `fs-folder` ([`crate::plugin_files`]), `model-read` ([`crate::plugin_model`]) und
     /// `model-write` ([`crate::plugin_bodies`]) setzt das Programm um.
@@ -461,7 +470,8 @@ impl HostServices for DocServices {
     }
 
     fn model_sketches(&mut self, _plugin: &str) -> Result<Vec<SketchInfo>, String> {
-        lock(&self.shared).model.sketches()
+        let cancel = self.take_deadline();
+        lock(&self.shared).model.sketches(&cancel)
     }
 
     fn canvas(&mut self, plugin: &str, call: CanvasCall) -> Result<(), String> {
@@ -469,7 +479,8 @@ impl HostServices for DocServices {
     }
 
     fn model_profiles(&mut self, _plugin: &str, sketch: u64) -> Result<Vec<Profile>, String> {
-        lock(&self.shared).model.profiles(sketch)
+        let cancel = self.take_deadline();
+        lock(&self.shared).model.profiles(sketch, &cancel)
     }
 
     fn model_profile(
@@ -478,15 +489,17 @@ impl HostServices for DocServices {
         sketch: u64,
         key: &str,
     ) -> Result<Option<Profile>, String> {
-        lock(&self.shared).model.profile(sketch, key)
+        let cancel = self.take_deadline();
+        lock(&self.shared).model.profile(sketch, key, &cancel)
     }
 
     fn model_bodies(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
+        let cancel = self.take_deadline();
         let mut b = lock(&self.shared);
         if !b.model.has_document() {
             return Err(tr!("plugin-doc-none"));
         }
-        Ok(b.model.bodies())
+        b.model.bodies(&cancel)
     }
 
     fn model_deadline(&mut self, _plugin: &str, until: std::time::Instant) {
@@ -494,8 +507,7 @@ impl HostServices for DocServices {
     }
 
     fn model_distance(&mut self, _plugin: &str, a: u64, b: u64) -> Result<f64, String> {
-        let until = self.until.take();
-        let cancel = move || until.is_some_and(|t| std::time::Instant::now() >= t);
+        let cancel = self.take_deadline();
         let mut g = lock(&self.shared);
         if !g.model.has_document() {
             return Err(tr!("plugin-doc-none"));
@@ -504,8 +516,7 @@ impl HostServices for DocServices {
     }
 
     fn model_interference(&mut self, _plugin: &str, a: u64, b: u64) -> Result<f64, String> {
-        let until = self.until.take();
-        let cancel = move || until.is_some_and(|t| std::time::Instant::now() >= t);
+        let cancel = self.take_deadline();
         let mut g = lock(&self.shared);
         if !g.model.has_document() {
             return Err(tr!("plugin-doc-none"));

@@ -1666,7 +1666,7 @@ fn default_symbol(ui: &mut egui::Ui) {
 
 /// Die Textur eines Symbols, einmal je Stand des Katalogs gelesen und in `cache` gemerkt (am
 /// Hash aus [`Symbol`] erkennt es einen geänderten Inhalt gleicher Länge unter demselben Namen);
-/// `None`, wenn sich die Bytes nicht als PNG lesen lassen (dafür steht das Standardsymbol) oder
+/// `None`, wenn sich die Bytes nicht als PNG oder SVG lesen lassen (dafür steht das Standardsymbol) oder
 /// das Bild zu groß ist.
 fn symbol_texture(
     ctx: &egui::Context,
@@ -1695,11 +1695,15 @@ fn symbol_texture(
     texture
 }
 
-/// Liest ein PNG; Bilder über [`SYMBOL_MAX_PIXELS`] Kantenlänge gelten als unbrauchbar (die
-/// Größe steht im Kopf der Datei, so wird nichts Riesiges entpackt).
+/// Liest ein PNG oder SVG. PNG über [`SYMBOL_MAX_PIXELS`] Kantenlänge gilt als unbrauchbar (die
+/// Größe steht im Kopf der Datei, so wird nichts Riesiges entpackt); SVG wird geprüft und auf
+/// höchstens so viel gerastert ([`crate::plugin_icons::rasterize_svg`], Restpunkte Task 13).
 pub fn decode_symbol(bytes: &[u8]) -> Option<egui::ColorImage> {
     const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    if bytes.len() < 24 || !bytes.starts_with(PNG_MAGIC) {
+    if !bytes.starts_with(PNG_MAGIC) {
+        return crate::plugin_icons::rasterize_svg(bytes, SYMBOL_MAX_PIXELS);
+    }
+    if bytes.len() < 24 {
         return None;
     }
     let dim =

@@ -98,6 +98,7 @@ pub const KENNUNGEN: &[&str] = &[
     "language-keys-differ",
     "icon-not-png",
     "icon-too-large",
+    "icon-svg-unsafe",
     "wasm-too-large",
     "too-many-entries",
     "license-not-gpl-compatible",

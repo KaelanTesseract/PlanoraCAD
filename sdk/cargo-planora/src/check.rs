@@ -93,7 +93,7 @@ pub fn check_gebaut(manifest: Option<&Path>) -> Result<(Gebaut, Vec<Befund>), Fe
 }
 
 /// Prüft einen gebauten Ordner `<target>/planora/<id>/` (`plugin.toml`, `plugin.wasm`,
-/// `languages/*.ftl`, `icons/*.png`, `licenses.toml`).
+/// `languages/*.ftl`, `icons/*.png` und `icons/*.svg`, `licenses.toml`).
 pub fn check_dir(dir: &Path) -> Vec<Befund> {
     let mut out = Vec::new();
     let mut eintraege = 0usize;
@@ -129,7 +129,7 @@ pub fn check_dir(dir: &Path) -> Vec<Befund> {
     bytes += sprachen.values().map(|b| b.len() as u64).sum::<u64>();
     out.extend(sprachen_pruefen(&sprachen));
 
-    let symbole = dateien(&dir.join("icons"), "png").unwrap_or_else(|e| {
+    let symbole = symbol_dateien(&dir.join("icons")).unwrap_or_else(|e| {
         out.push(Befund::aus(e));
         BTreeMap::new()
     });
@@ -214,6 +214,13 @@ pub(crate) fn dateien(dir: &Path, endung: &str) -> Result<BTreeMap<String, Vec<u
             out.insert(name.to_string(), inhalt);
         }
     }
+    Ok(out)
+}
+
+/// Die Symbole im Ordner `dir`: `*.png` und `*.svg` (Restpunkte Task 13).
+pub(crate) fn symbol_dateien(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Fehler> {
+    let mut out = dateien(dir, "png")?;
+    out.extend(dateien(dir, "svg")?);
     Ok(out)
 }
 
@@ -309,10 +316,28 @@ pub fn sprachen_pruefen(sprachen: &BTreeMap<String, Vec<u8>>) -> Vec<Befund> {
     out
 }
 
-/// Ein Symbol: PNG, höchstens 256 × 256 Pixel und 256 KiB.
+/// Ein Symbol: PNG mit höchstens 256 × 256 Pixeln und 256 KiB, oder (`.svg`, Restpunkte
+/// Task 13) ein SVG nach der Prüfung des Programms ([`planora_plugin_package::check_svg_icon`]:
+/// höchstens 256 KiB, nichts von außen, keine Bilder, Filter und Muster, begrenzte
+/// `<use>`-Ketten). Das Programm rastert SVG auf höchstens 256 × 256 Pixel.
 pub fn symbol_pruefen(name: &str, inhalt: &[u8]) -> Option<Befund> {
+    use planora_plugin_package::SvgIconError;
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
     let file = format!("icons/{name}");
+    if name.to_ascii_lowercase().ends_with(".svg") {
+        return match planora_plugin_package::check_svg_icon(inhalt) {
+            Ok(()) => None,
+            Err(SvgIconError::TooLarge | SvgIconError::TooComplex) => {
+                Some(Befund::fehler("icon-too-large").mit("file", file))
+            }
+            Err(SvgIconError::NotSvg) => Some(Befund::fehler("icon-not-png").mit("file", file)),
+            Err(SvgIconError::Unsafe(what)) => Some(
+                Befund::fehler("icon-svg-unsafe")
+                    .mit("file", file)
+                    .mit("what", what),
+            ),
+        };
+    }
     // Kopf: Signatur, Länge, „IHDR“, Breite, Höhe.
     if inhalt.len() < 24 || !inhalt.starts_with(PNG) || &inhalt[12..16] != b"IHDR" {
         return Some(Befund::fehler("icon-not-png").mit("file", file));

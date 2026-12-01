@@ -13,6 +13,7 @@ pub mod license_list;
 pub mod licenses;
 pub mod manifest;
 pub mod package;
+pub mod svg_icon;
 pub mod wasi;
 pub mod zip;
 
@@ -21,6 +22,7 @@ pub use features::HOST_FEATURES;
 pub use license_list::{Library, LicenseList, Licenses, read_licenses};
 pub use manifest::{Manifest, ManifestError, Right};
 pub use package::{Package, PackageError, PluginFiles, Signature, write_package};
+pub use svg_icon::{SvgIconError, check_svg_icon};
 pub use wasi::{WASI_INTERFACES, WASI_VERSION, wasi_import_ok};
 pub use zip::{ZipRead, ZipReadError, ZipReadLimits, write_zip};
 

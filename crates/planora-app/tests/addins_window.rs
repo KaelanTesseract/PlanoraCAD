@@ -1735,15 +1735,23 @@ fn layout_1920x1080_fits() {
     }
 }
 
-/// Symbole: ein PNG wird gelesen; SVG, kaputte und zu große Bilder ergeben `None` (dann steht das
-/// Standardsymbol), ein Eintrag mit kaputtem Symbol erscheint trotzdem in der Liste.
+/// Symbole: PNG und (Restpunkte Task 13) SVG werden gelesen; unsichere SVG, kaputte und zu große
+/// Bilder ergeben `None` (dann steht das Standardsymbol), ein Eintrag mit kaputtem Symbol erscheint
+/// trotzdem in der Liste.
 #[test]
 fn symbols_decode_or_fall_back() {
     use planora_app::addins_window::decode_symbol;
     let png = planora_app::logo::ICON_64;
     let image = decode_symbol(png).expect("PNG lesbar");
     assert_eq!(image.size, [64, 64]);
-    assert!(decode_symbol(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none());
+    let svg = decode_symbol(b"<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'/>")
+        .expect("SVG lesbar");
+    assert_eq!(svg.size, [48, 48], "doppelte eigene Größe");
+    assert!(
+        decode_symbol(b"<svg xmlns='http://www.w3.org/2000/svg'><image href='a.png'/></svg>")
+            .is_none(),
+        "SVG mit Bild von außen"
+    );
     assert!(decode_symbol(&png[..40]).is_none(), "abgeschnitten");
     assert!(decode_symbol(b"kein Bild").is_none());
     // Kopf mit 100000 x 100000 Pixeln: abgelehnt, ohne zu entpacken.

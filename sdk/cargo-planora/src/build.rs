@@ -204,7 +204,7 @@ fn kopieren(von: &Path, nach: &Path, endung: &str) -> Result<(), Fehler> {
 }
 
 /// Baut das Plug-in und schreibt `<target>/planora/<id>/` mit `plugin.toml`, `plugin.wasm`,
-/// `languages/*.ftl`, `icons/*.png` und `licenses.toml` (die Lizenzen aller Bibliotheken des
+/// `languages/*.ftl`, `icons/*.png` und `*.svg` und `licenses.toml` (die Lizenzen aller Bibliotheken des
 /// Plug-ins). Der Ordner wird vorher geleert.
 pub fn build(manifest: Option<&Path>, release: bool) -> Result<Gebaut, Fehler> {
     build_mit(manifest, release, &ziel_pruefen)
@@ -251,6 +251,7 @@ pub fn build_mit(
     let wasm_bytes = std::fs::copy(&wasm, &ziel_wasm).map_err(|e| Fehler::io(&wasm, &e))?;
     kopieren(&crate_dir.join("languages"), &dir.join("languages"), "ftl")?;
     kopieren(&crate_dir.join("icons"), &dir.join("icons"), "png")?;
+    kopieren(&crate_dir.join("icons"), &dir.join("icons"), "svg")?;
     let lizenzen = dir.join(LICENSES_NAME);
     std::fs::write(&lizenzen, liste.to_toml()).map_err(|e| Fehler::io(&lizenzen, &e))?;
     Ok(Gebaut {

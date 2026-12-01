@@ -98,14 +98,14 @@ fn belongs(
     }
 }
 
-/// Löst einen Pfad im Paket zu einer Textur auf.
-pub(crate) fn image_of(
+/// Löst einen Pfad im Paket zu einer Textur auf (PNG oder SVG; in jedem Bild gerufen: ein
+/// gemerktes Bild fasst die Platte nicht an, [`crate::plugin_tree::package_texture`]).
+pub fn image_of(
     ctx: &egui::Context,
     dir: Option<&PathBuf>,
     path: &str,
 ) -> Option<egui::TextureHandle> {
-    let file = crate::plugin_tree::package_image(dir?, path)?;
-    crate::plugin_tree::icon_texture(ctx, &file, 256)
+    crate::plugin_tree::package_texture(ctx, dir?, path)
 }
 
 /// Zeichnet und bedient die Fläche des Arbeitsbereichs `w` im Tab `tab`. `enabled = false` (alte

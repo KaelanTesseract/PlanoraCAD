@@ -62,7 +62,7 @@ Ein Paket ist eine ZIP-Datei mit der Endung `.pcplugin`:
 | `plugin.toml` | ja | Beschreibung des Plug-ins (siehe unten) |
 | `plugin.wasm` | ja | die WASM-Komponente |
 | `languages/<sprache>.ftl` | nein | Texte je Sprache im Fluent-Format, zum Beispiel `languages/de.ftl` und `languages/en.ftl` |
-| `icons/` | nein | Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`); auch dunkel und `@2x`, siehe [Symbole (dunkel, @2x)](#symbole-dunkel-2x) |
+| `icons/` | nein | Symbole (PNG mit höchstens 256 × 256 Pixeln oder SVG, je höchstens 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>`, `icons/<Schlüssel>.png` oder `icons/<Schlüssel>.svg`); auch dunkel und `@2x`, siehe [Symbole (dunkel, @2x)](#symbole-dunkel-2x) |
 | `signature` | nein | Signatur; das Programm prüft sie noch nicht und zeigt „signiert, nicht geprüft“ |
 
 Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge. Steht ein Eintrag mehrmals im Paket (etwa zweimal `plugin.wasm` oder dieselbe Sprachdatei), lehnt das Programm das Paket mit der Kennung `duplicate-entry` ab. Namen von Symbolen und Sprachdateien bestehen nur aus `A`–`Z`, `a`–`z`, `0`–`9`, `-`, `_`, `.` und `@` und beginnen nicht mit einem Punkt; andere Namen übergeht das Programm wie unbekannte Einträge.
@@ -220,12 +220,12 @@ Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum 
    ```
    cargo planora build
    ```
-   Das baut für `wasm32-wasip2` und legt den **Entwicklerordner** `<target>/planora/<id>/` an: `plugin.toml`, `plugin.wasm`, `languages/*.ftl`, `icons/*.png` und `licenses.toml` (siehe [Lizenzen](#lizenzen-eines-plug-ins)). Der Ordner wird vorher geleert. Genau so sieht ein installiertes Plug-in in PlanoraCAD aus. `--release` baut optimiert (zum Packen nicht nötig, `pack` tut das selbst); `--manifest-path <Cargo.toml>` baut eine andere Crate.
+   Das baut für `wasm32-wasip2` und legt den **Entwicklerordner** `<target>/planora/<id>/` an: `plugin.toml`, `plugin.wasm`, `languages/*.ftl`, `icons/*.png`, `icons/*.svg` und `licenses.toml` (siehe [Lizenzen](#lizenzen-eines-plug-ins)). Der Ordner wird vorher geleert. Genau so sieht ein installiertes Plug-in in PlanoraCAD aus. `--release` baut optimiert (zum Packen nicht nötig, `pack` tut das selbst); `--manifest-path <Cargo.toml>` baut eine andere Crate.
 8. **Prüfen.**
    ```
    cargo planora check
    ```
-   Das baut (Debug) und prüft den Entwicklerordner so, wie PlanoraCAD beim Laden prüft: `plugin.toml` und Pflichtfelder, `api`, Sprachdateien (beide lesbar, de und en mit denselben Schlüsseln), Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), Paketgrenzen, die Lizenz (nur ein Hinweis, wenn sie nicht als GPL-verträglich bekannt ist) und die Komponente gegen den Vertrag (Vertragsversion, Importe, Signaturen, Exporte). Fehler geben den Rückgabewert 1, Hinweise allein 0; so taugt der Befehl für einen Build-Server. Eine Komponente, die gegen einen neueren Vertrag gebaut ist, als ihr `api` im Manifest sagt, lehnt `check` mit `contract-newer-than-api` ab, PlanoraCAD mit `plugin-contract-newer` (siehe [Versionen und Nebenversionen](#versionen-und-nebenversionen)).
+   Das baut (Debug) und prüft den Entwicklerordner so, wie PlanoraCAD beim Laden prüft: `plugin.toml` und Pflichtfelder, `api`, Sprachdateien (beide lesbar, de und en mit denselben Schlüsseln), Symbole (PNG mit höchstens 256 × 256 Pixeln und 256 KiB; SVG wie unter [SVG-Symbole](#svg-symbole), sonst `icon-svg-unsafe`), Paketgrenzen, die Lizenz (nur ein Hinweis, wenn sie nicht als GPL-verträglich bekannt ist) und die Komponente gegen den Vertrag (Vertragsversion, Importe, Signaturen, Exporte). Fehler geben den Rückgabewert 1, Hinweise allein 0; so taugt der Befehl für einen Build-Server. Eine Komponente, die gegen einen neueren Vertrag gebaut ist, als ihr `api` im Manifest sagt, lehnt `check` mit `contract-newer-than-api` ab, PlanoraCAD mit `plugin-contract-newer` (siehe [Versionen und Nebenversionen](#versionen-und-nebenversionen)).
 9. **Testen.**
    ```
    cargo test
@@ -236,7 +236,7 @@ Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum 
     ```
     cargo planora pack
     ```
-    Das baut im Release, prüft wie `check` und packt `<id>-<version>.pcplugin` nach `<target>/planora/` (mit `--out <ordner>` in einen anderen Ordner); bei einem Fehler wird keine Datei geschrieben. Ins Paket kommen `plugin.toml`, `plugin.wasm` (die gebaute `.wasm`), `languages/*.ftl`, `icons/*.png` und `licenses.toml`. Die `.pcplugin` ist eine ZIP-Datei; Grenzen siehe [Aufbau eines Pakets](#aufbau-eines-pakets-pcplugin). Zum Veröffentlichen hängst du sie an ein Release deines Repos, siehe [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates). Im PlanoraCAD-Repo packt `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu) die Beispiele mit `cargo planora pack` nach `crates/planora-plugin-host/tests/data/` und schreibt je Plug-in den Quell-Hash (`*.quelle-sha256`), der die SDK-Quellen und die beiden Skripte mitzählt, und den Hash der Paketbytes (`*.paket-sha256`); Verknüpfungen in den Quellen sind dabei ein Fehler.
+    Das baut im Release, prüft wie `check` und packt `<id>-<version>.pcplugin` nach `<target>/planora/` (mit `--out <ordner>` in einen anderen Ordner); bei einem Fehler wird keine Datei geschrieben. Ins Paket kommen `plugin.toml`, `plugin.wasm` (die gebaute `.wasm`), `languages/*.ftl`, `icons/*.png`, `icons/*.svg` und `licenses.toml`. Die `.pcplugin` ist eine ZIP-Datei; Grenzen siehe [Aufbau eines Pakets](#aufbau-eines-pakets-pcplugin). Zum Veröffentlichen hängst du sie an ein Release deines Repos, siehe [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates). Im PlanoraCAD-Repo packt `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu) die Beispiele mit `cargo planora pack` nach `crates/planora-plugin-host/tests/data/` und schreibt je Plug-in den Quell-Hash (`*.quelle-sha256`), der die SDK-Quellen und die beiden Skripte mitzählt, und den Hash der Paketbytes (`*.paket-sha256`); Verknüpfungen in den Quellen sind dabei ein Fehler.
 
 Eine kleinere `.wasm` (und damit ein kleineres Paket) bekommst du, wenn du im `Cargo.toml` an der Wurzel deines Arbeitsbereichs `[profile.release]` mit `opt-level = "s"`, `lto = true` und `strip = true` setzt. Das nimmt aber die Namen und Zeilen aus der `.wasm`, die der [Stacktrace](#protokoll-und-absturzdiagnose) braucht; für den Entwicklermodus nimmst du darum den Bau von `cargo planora build` (Debug).
 
@@ -484,7 +484,7 @@ fn tree() -> Vec<TreeNode> {
 - Liefert `tree()` mindestens einen Knoten, steht im Browser eine Wurzel mit dem Namen des Plug-ins, darunter die Knoten. Eine leere Liste zeigt nichts.
 - `parent` nennt einen **früheren** Knoten der Liste (WIT kennt keine verschachtelten Typen). Die Wurzel des Plug-ins beginnt aufgeklappt, Zweige mit Kindern darunter beginnen zugeklappt; aufgeklappt wird über das Dreieck.
 - Das Programm fragt `tree()` neu ab nach jedem `commit`, nach Rückgängig/Wiederholen, beim Tab-Wechsel, Öffnen und Schließen, beim Start des Plug-ins und nach Auge oder Befehl am Knoten. Sonst gilt die gemerkte Liste (je Tab und Plug-in). Ändert sich der Baum aus anderem Grund, löst ein `commit` die Neuabfrage aus.
-- `label` ist fertiger Text (über `i18n::text` übersetzen). `icon` ist ein Dateiname aus `icons/` im Paket, mit oder ohne `.png`, ohne Pfadteile; PNG mit höchstens 256 × 256 Pixeln und 256 KiB, sonst nimmt das Programm das Standardsymbol.
+- `label` ist fertiger Text (über `i18n::text` übersetzen). `icon` ist ein Dateiname aus `icons/` im Paket, mit oder ohne `.png` bzw. `.svg`, ohne Pfadteile; PNG mit höchstens 256 × 256 Pixeln und 256 KiB oder ein SVG (siehe [SVG-Symbole](#svg-symbole)), sonst nimmt das Programm das Standardsymbol.
 - Ereignisse in `on-tree(node, event)`:
   - `select`: Klick auf die Zeile (darf nur lesen).
   - `set-visible(bool)`: Klick auf das Auge. Das Plug-in merkt sich den Zustand und liefert ihn beim nächsten `tree()` in `visible`.
@@ -837,7 +837,17 @@ Gelesen wird nur über Ereignisse: Strg+V ruft `on-paste(target, text)`, Strg+C 
 
 ## Symbole (dunkel, @2x)
 
-Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaeche")`) nennt sie ohne `.png`. Es gibt vier Varianten: `<name>.png`, `<name>-dark.png`, `<name>@2x.png` und `<name>-dark@2x.png`. Das Programm wählt nach Design und Auflösung (die `@2x`-Dateien ab 1,5 Pixel je Punkt) die beste vorhandene; fehlt eine Variante, gilt die nächstbeste. Grenzen: PNG, 256 KiB je Datei, 256 × 256 Pixel (`@2x` bis 512 × 512), kein SVG; der Schlüssel darf kein `/`, `\`, `:` oder `.` (außer dem `.png` am Ende) enthalten, nicht selbst auf `-dark` oder `@2x` enden (das wären Varianten eines anderen Symbols) und ist höchstens 256 Bytes lang. Die Symbole gelten in Menüs, Leiste, Umschalter, Baum und Kontextmenü; das Programm sucht die Dateien einmal je Plug-in und Version, nicht in jedem Bild. Das Symbol des Plug-ins selbst ist `icons/plugin.png` (mit den Varianten oben): Die Verlaufsleiste zeigt es bei den Körpern, die das Plug-in angelegt hat; ohne diese Datei zeichnet das Programm ein allgemeines Plug-in-Symbol.
+Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaeche")`) nennt sie ohne `.png`. Es gibt vier Varianten: `<name>.png`, `<name>-dark.png`, `<name>@2x.png` und `<name>-dark@2x.png`. Das Programm wählt nach Design und Auflösung (die `@2x`-Dateien ab 1,5 Pixel je Punkt) die beste vorhandene; fehlt eine Variante, gilt die nächstbeste. Jede Variante darf statt `.png` auch `.svg` sein (`<name>.svg`, `<name>-dark.svg` …); gibt es beide, gilt die Endung des Schlüssels, ohne Endung PNG vor SVG. Grenzen: PNG, 256 KiB je Datei, 256 × 256 Pixel (`@2x` bis 512 × 512); SVG siehe unten. Der Schlüssel darf kein `/`, `\`, `:` oder `.` (außer dem `.png` oder `.svg` am Ende) enthalten, nicht selbst auf `-dark` oder `@2x` enden (das wären Varianten eines anderen Symbols) und ist höchstens 256 Bytes lang. Die Symbole gelten in Menüs, Leiste, Umschalter, Baum und Kontextmenü; das Programm sucht die Dateien einmal je Plug-in und Version, nicht in jedem Bild. Das Symbol des Plug-ins selbst ist `icons/plugin.png` (mit den Varianten oben): Die Verlaufsleiste zeigt es bei den Körpern, die das Plug-in angelegt hat; ohne diese Datei zeichnet das Programm ein allgemeines Plug-in-Symbol. Symbole und Bilder (auch die Bilder der Zeichenfläche) liest das Programm nur, wenn kein Teil des Pfads ein Verweis ist (symbolischer Link, Junction). Geladene Bilder merkt es sich; erst ein neuer Stand der Plug-ins (Start, Neustart, Update) prüft die Dateien wieder, und die Texturen nicht mehr gezeichneter oder geänderter Dateien gibt es dabei frei.
+
+### SVG-Symbole
+
+Ein Symbol (auch ein Bild der Zeichenfläche oder ein Katalog-Symbol) darf ein SVG sein. Das Programm prüft es vor dem Zeichnen und rastert es mit `resvg` auf die doppelte eigene Größe, die längere Seite höchstens 256 Pixel (bei `@2x`-Varianten 512); ein größeres SVG wird verkleinert. Erlaubt sind Formen, Pfade, Gruppen, Verläufe, Masken, Beschnitt und `<use>` auf ein Element derselben Datei. Abgelehnt (Standardsymbol, in `cargo planora check` ein Fehler) wird:
+
+- eine Datei über 256 KiB, kein UTF-8 (auch kein SVGZ), eine DTD, kaputtes XML oder eine Wurzel, die kein `<svg>` im SVG-Namensraum ist (`icon-not-png`, „kein lesbares PNG oder SVG“);
+- mehr als 10 000 XML-Knoten oder mehr als 20 000 Elemente nach dem Auflösen aller `<use>`, und ein `<use>`, das sich selbst enthält (`icon-too-large`);
+- die Elemente `image`, `filter`, `pattern`, `foreignObject` und `script`, jedes `href` (auch `xlink:href`), das nicht mit `#` beginnt, jedes `url(…)` in Attributen und Stilen, das nicht auf `#…` zeigt, und `@import` (`icon-svg-unsafe` mit dem Fund).
+
+Text in einem SVG zeichnet das Programm nicht (es lädt keine Schriften); wandle Text in Pfade um.
 
 ## Zeitgrenzen und Speichergrenzen
 
@@ -892,7 +902,7 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | Statuszeile | Verlauf 50 Meldungen (alle Plug-ins), 16 Balken je Plug-in |
 | Einstellungen | 200 Felder, 4 KiB je Wert, 64 KiB zusammen; der Dialog selbst rund 1,2 MiB beim `init`, sonst Ausfall |
 | Zwischenablage (`clipboard.write-text`) | 1 MiB je Aufruf, nur in einem vom Nutzer ausgelösten Aufruf |
-| Symbole | PNG, 256 KiB, 256 × 256 Pixel (`@2x` 512 × 512) |
+| Symbole | PNG, 256 KiB, 256 × 256 Pixel (`@2x` 512 × 512); SVG 256 KiB, 10 000 Knoten, 20 000 Elemente nach `<use>`, gerastert auf höchstens 256 × 256 Pixel |
 | Gleichzeitige Netzanfragen (`net.get`) | 4; weitere bekommen sofort `failed` |
 | Ressourcen (WASI-Streams, Wartezeiten) | höchstens 4096 gleichzeitig |
 | Zustellungen (`on-result`) je Bild | höchstens 16 und zusammen 200 ms; der Rest kommt im nächsten Bild |
@@ -1021,7 +1031,7 @@ Regeln für ein Plug-in im Katalog:
 ```
 
 - `id` ist die Plug-in-Id aus der `plugin.toml`; beim Installieren wird geprüft, dass das Paket genau diese Id trägt, sonst wird nichts installiert; `repo` ist der Repo-Link ohne Port und Abfrage. `kategorie` ist `elektronik`, `import-export`, `werkzeuge` oder `beispiele`; alles andere erscheint als „Sonstiges“.
-- `symbol` ist optional und nennt eine weitere Datei im selben Release: **nur PNG** (Endung `.png`), höchstens 256 × 256 Pixel und 256 KiB. Fehlt es oder ist es ungültig, nimmt das Programm das Standardsymbol. Andere Formate wie SVG nimmt das Programm nicht an und lädt sie nicht (es hat keinen Rasterer dafür).
+- `symbol` ist optional und nennt eine weitere Datei im selben Release: PNG (Endung `.png`, höchstens 256 × 256 Pixel) oder SVG (Endung `.svg`, Regeln wie unter [SVG-Symbole](#svg-symbole)), je höchstens 256 KiB. Fehlt es oder ist es ungültig, nimmt das Programm das Standardsymbol. Andere Formate nimmt das Programm nicht an und lädt sie nicht.
 - Unbekannte Felder werden ignoriert. Eine unbekannt höhere `format`-Nummer zeigt „Katalog braucht eine neuere PlanoraCAD-Version“ und sonst nichts.
 - Version, verlangte Rechte und Autor stammen immer aus dem Plug-in-Repo, nicht aus der Liste. Die Details im Katalog holen die neueste Version und die verlangten Rechte beim Öffnen aus dem Repo des Eintrags (das Paket des neuesten Releases im Kanal, einmal je Sitzung, im Hintergrund); bis zur Antwort steht „wird geladen“, ohne Antwort (offline) bleibt „Neueste Version: –“. Die Installation läuft wie über den Repo-Link; als Herkunft wird zusätzlich „aus dem Katalog“ vermerkt.
 

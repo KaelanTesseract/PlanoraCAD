@@ -451,3 +451,32 @@ fn vertrag_neuer_als_api_ist_ein_fehler() {
     );
     assert!(!codes(&check_component_api(&dummy(&wit), None)).contains(&"contract-newer-than-api"));
 }
+
+/// Restpunkte Task 13 (K-002): SVG-Symbole prüft `check` wie das Programm.
+#[test]
+fn symbol_svg() {
+    let gut = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="8" height="8" fill="#08f"/></svg>"##;
+    assert!(symbol_pruefen("s.svg", gut.as_bytes()).is_none());
+    let bild = gut.replace("<rect", r#"<image href="a.png"/><rect"#);
+    let b = symbol_pruefen("b.svg", bild.as_bytes()).unwrap();
+    assert_eq!(b.code, "icon-svg-unsafe");
+    assert_eq!(wert(&b, "file"), "icons/b.svg");
+    assert_eq!(wert(&b, "what"), "image");
+    assert!(b.fehler);
+    let gross = gut.replace("<rect", &format!("<!-- {} --><rect", "x".repeat(256 << 10)));
+    assert_eq!(
+        symbol_pruefen("g.svg", gross.as_bytes()).unwrap().code,
+        "icon-too-large"
+    );
+    assert_eq!(
+        symbol_pruefen("k.svg", b"kein svg").unwrap().code,
+        "icon-not-png"
+    );
+    // Im Ordner: ein gutes SVG ist kein Befund, ein schlechtes wird gefunden.
+    let t = Temp::neu();
+    let d = ordner(&t);
+    std::fs::write(d.join("icons/logo.svg"), gut).unwrap();
+    assert_eq!(codes(&check_dir(d)), Vec::<&str>::new());
+    std::fs::write(d.join("icons/logo.svg"), bild).unwrap();
+    assert_eq!(codes(&check_dir(d)), ["icon-svg-unsafe"]);
+}

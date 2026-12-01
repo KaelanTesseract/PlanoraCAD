@@ -19,6 +19,9 @@ toml.workspace = true
 # `cargo-planora` (am 2026-11-29 geprüft: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT;
 # schon über wasmtime bzw. wit-component im Baum).
 wasmparser = "0.262"
+# Prüfung der SVG-Symbole (Restpunkte Task 13, am 2026-12-01 geprüft: MIT OR Apache-2.0; dieselbe
+# Version wie über usvg im Programm, ohne eigene Abhängigkeiten).
+roxmltree = "=0.21.2"
 
 [lints]
 workspace = true

@@ -2455,6 +2455,12 @@ pub fn environment(dark: bool) -> planora_plugin_host::runtime::Environment {
 /// aktiven Tabs (der Arbeitsbereich hat immer einen), geänderter Zustand wird gleich gespeichert
 /// ([`Workspace::try_persist_config`]; misslingt das, später mit dem nächsten Schreiben).
 pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
+    // Bilder und Symbole der Plug-ins: Nur ein neuer Stand der Pakete (Start, Update) prüft die
+    // gemerkten Dateien (Restpunkte Task 13, E2-027/E2-028).
+    crate::plugin_tree::note_package_stand(
+        ctx,
+        crate::plugin_tree::package_stand(&ws.plugins.host),
+    );
     // Umgebung (Design, Einheit, Sprache) höchstens einmal je Bild melden; die Tooltips und die
     // Baumknoten der Plug-ins können danach anders lauten.
     if ws.plugins.host.deliver_environment() {
@@ -2489,7 +2495,9 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     crate::plugin_settings::show(ctx, ws);
     crate::plugin_document::sync(ws);
     // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
-    crate::plugin_model::watch(ws);
+    if crate::plugin_model::watch(ws) {
+        ctx.request_repaint();
+    }
     sync_keys(ws);
     // Die Anzeige zeigt die jüngste Meldung: `ui.message` über `state.message`, kam danach
     // noch eine aus `ui.status`, zeigt die Statuszeile diese (crate::plugin_status).
