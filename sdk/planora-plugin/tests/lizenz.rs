@@ -10,7 +10,8 @@ fn sdk_haengt_von_keiner_gpl_crate_ab() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     // Erst ohne Netz aus dem Cache (so scheitert der Test nicht an fehlendem Netz); fehlt dort
-    // etwas, ein zweiter Versuch mit Netz.
+    // etwas, ein zweiter Versuch mit Netz. `--locked`: Beide prüfen genau die Fassungen aus
+    // `sdk/Cargo.lock`, keiner löst neu auf.
     let aufruf = |offline: bool| {
         let mut c = Command::new(&cargo);
         c.args([
@@ -18,6 +19,7 @@ fn sdk_haengt_von_keiner_gpl_crate_ab() {
             "--format-version",
             "1",
             "--all-features",
+            "--locked",
             "--manifest-path",
         ])
         .arg(&manifest);
@@ -26,15 +28,19 @@ fn sdk_haengt_von_keiner_gpl_crate_ab() {
         }
         c.output().expect("cargo metadata startet")
     };
-    let mut out = aufruf(true);
-    if !out.status.success() {
-        out = aufruf(false);
-    }
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let offline = aufruf(true);
+    let out = if offline.status.success() {
+        offline
+    } else {
+        let online = aufruf(false);
+        assert!(
+            online.status.success(),
+            "ohne Netz:\n{}\nmit Netz:\n{}",
+            String::from_utf8_lossy(&offline.stderr),
+            String::from_utf8_lossy(&online.stderr)
+        );
+        online
+    };
     let meta: Value = serde_json::from_slice(&out.stdout).expect("JSON");
 
     // Name und Lizenz je Paketkennung.

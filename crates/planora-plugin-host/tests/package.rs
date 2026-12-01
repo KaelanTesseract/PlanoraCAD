@@ -481,7 +481,8 @@ fn jede_paketkennung_hat_text_in_de_und_en() {
     }
 }
 
-/// Rust-Dateien unter `dir` (ohne `target`), rekursiv.
+/// Rust-Dateien unter `dir` (ohne `target`), rekursiv; ohne Testdateien in `src`
+/// (`tests.rs`, `…_tests.rs`, eingebunden über `#[cfg(test)] mod …;`).
 fn rust_dateien(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(eintraege) = fs::read_dir(dir) else {
         return;
@@ -492,7 +493,12 @@ fn rust_dateien(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
             if p.file_name().is_some_and(|n| n != "target") {
                 rust_dateien(&p, out);
             }
-        } else if p.extension().is_some_and(|x| x == "rs") {
+        } else if p.extension().is_some_and(|x| x == "rs")
+            && !p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s == "tests" || s.ends_with("_tests"))
+        {
             out.push(p);
         }
     }
