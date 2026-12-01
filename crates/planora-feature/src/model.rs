@@ -917,6 +917,9 @@ pub struct Document {
     /// Zähler der Änderungen an Zeichnungen (zählt zu [`Document::edit_count`], nicht zu
     /// [`Document::model_edit_count`]).
     pub(crate) drawing_edits: u64,
+    /// Zähler der Änderungen an Plug-in-Abschnitten (zählt nur zu [`Document::edit_count`]: ein
+    /// Abschnitt ändert weder Körper noch Zeichnungen, ihre Zwischenspeicher bleiben gültig).
+    pub(crate) section_edits: u64,
     /// Projektangaben für das Schriftfeld (Teilprojekt 3c-1); `None`, bis eine Zeichnung mit
     /// Datum und Benutzer angelegt wurde.
     pub(crate) project_info: Option<planora_drawing::sheet_info::ProjectInfo>,
@@ -995,6 +998,7 @@ impl Document {
             drawings: Vec::new(),
             next_drawing: 1,
             drawing_edits: 0,
+            section_edits: 0,
             project_info: None,
             parts_overrides: BTreeMap::new(),
             materials: Default::default(),
@@ -1031,6 +1035,14 @@ impl Document {
     /// Löschen, Unterdrücken, Marker). Die Oberfläche erkennt daran ungespeicherte Änderungen.
     /// Änderungen an Zeichnungen zählen ebenfalls mit.
     pub fn edit_count(&self) -> u64 {
+        self.edits + self.drawing_edits + self.section_edits
+    }
+
+    /// Wie [`Document::edit_count`], doch ohne die Änderungen an Plug-in-Abschnitten: Körper,
+    /// Skizzen und Zeichnungen. Schlüssel der Zwischenspeicher der Zeichnungen (Ansichten,
+    /// Stückliste, Ballons, Maße): Ein Plug-in-Commit, der nur seinen Abschnitt ändert, lässt sie
+    /// stehen.
+    pub fn content_edit_count(&self) -> u64 {
         self.edits + self.drawing_edits
     }
 

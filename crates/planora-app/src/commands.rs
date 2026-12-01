@@ -107,9 +107,13 @@ impl LastCommand {
 /// Im ausführlichen Protokoll ([`crate::diag::detail`]) steht danach eine Zeile mit dem festen
 /// englischen Namen der Aktion und der Dauer (`Command Undo: 3 ms`), nie Projektinhalt.
 pub fn run_action(ws: &mut Workspace, a: Action) -> MenuRequest {
-    timed(&crate::diag::in_english(|| a.label()), || {
+    let request = timed(&crate::diag::in_english(|| a.label()), || {
         run_action_inner(ws, a)
-    })
+    });
+    // Ein Befehl, der eine Skizze öffnet oder einen Wahlmodus beginnt, beendet einen offenen langen
+    // Schritt eines Plug-ins gleich (wie in Fusion), nicht erst im nächsten Bild.
+    crate::plugin_document::cancel_stale_long_steps(ws);
+    request
 }
 
 /// Führt `f` aus und schreibt danach die Detailzeile `Command <name>: <n> ms` ins ausführliche

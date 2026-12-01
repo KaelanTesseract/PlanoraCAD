@@ -4144,6 +4144,7 @@ plugin-doc-newer = The data from “{ $name }” was created with a newer versio
 plugin-doc-upgrade-failed = The data from “{ $name }” could not be converted: { $error } It is kept unchanged and is read-only.
 plugin-doc-damaged = The data from “{ $name }” is damaged. It is kept unchanged; the plug-in can neither read nor change it.
 plugin-doc-upgrade-pending = The data from “{ $name }” will be converted as soon as { $name } is running. Until then it cannot be changed.
+plugin-doc-schema-gone = The data from “{ $name }” cannot be converted: { $name } no longer names a data version. It is kept unchanged and is read-only.
 plugin-doc-upgraded = Data from { $name } converted
 plugin-doc-read-only = The data of this plug-in is read-only in this document.
 plugin-doc-none = No document open.

@@ -294,7 +294,7 @@ impl SheetInfoDialog {
     /// Zeilen der Stückliste und ob es Stücklistenblätter gibt (aus dem Zwischenspeicher, solange
     /// sich das Dokument nicht geändert hat).
     fn parts_rows(&mut self, state: &AppState) -> (Vec<PartsRow>, bool) {
-        let edit = state.document.edit_count();
+        let edit = state.document.content_edit_count();
         let fresh = self
             .parts_cache
             .as_ref()

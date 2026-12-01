@@ -769,7 +769,7 @@ struct CellsCache {
 /// Alle Zeilen der Stückliste des Dokuments, je Stand des Dokuments einmal gerechnet.
 pub(crate) fn cached_cells(ctx: &egui::Context, state: &AppState) -> Arc<Vec<PartsCells>> {
     let id = egui::Id::unique("planora-parts-cells");
-    let edit = state.document.edit_count();
+    let edit = state.document.content_edit_count();
     let lang = planora_i18n::current().id().to_string();
     if let Some(c) = ctx
         .data(|d| d.get_temp::<CellsCache>(id))
@@ -983,7 +983,7 @@ fn balloons_cached(
     let id = egui::Id::unique("planora-drawing-balloons");
     let owned = state.drawing_ui.results_for(drawing, model);
     let ptrs = result_ptrs(&owned, &BTreeMap::new());
-    let edit = state.document.edit_count();
+    let edit = state.document.content_edit_count();
     if let Some(c) = ctx.data(|d| d.get_temp::<BalloonsCache>(id)).filter(|c| {
         c.instance == state.instance
             && c.edit == edit
@@ -1340,9 +1340,10 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
     }
     // Eine Ablehnung des Werkzeugs „Maß“ geht der Meldung vor (rot); bei eingeschaltetem
     // Werkzeug steht an Stelle des Hinweises der nächste Schritt.
-    state
-        .section_tool
-        .expire((state.document.edit_count(), state.drawing_ui.selected_view));
+    state.section_tool.expire((
+        state.document.content_edit_count(),
+        state.drawing_ui.selected_view,
+    ));
     let rejected = state
         .dimension_tool
         .message()
@@ -2299,7 +2300,7 @@ fn balloon_click(
 /// Ansicht und gewähltes Maß.
 fn message_key(state: &AppState) -> (u64, Option<ViewId>, Option<DimId>) {
     (
-        state.document.edit_count(),
+        state.document.content_edit_count(),
         state.drawing_ui.selected_view,
         state.drawing_ui.selected_dim,
     )

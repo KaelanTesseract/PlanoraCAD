@@ -4127,6 +4127,7 @@ plugin-doc-newer = Die Daten von „{ $name }“ wurden mit einer neueren Versio
 plugin-doc-upgrade-failed = Die Daten von „{ $name }“ konnten nicht umgestellt werden: { $error } Sie bleiben unverändert und lassen sich nur lesen.
 plugin-doc-damaged = Die Daten von „{ $name }“ sind beschädigt. Sie bleiben unverändert erhalten; das Plug-in kann sie weder lesen noch ändern.
 plugin-doc-upgrade-pending = Die Daten von „{ $name }“ werden umgestellt, sobald { $name } läuft. Bis dahin lassen sie sich nicht ändern.
+plugin-doc-schema-gone = Die Daten von „{ $name }“ lassen sich nicht umstellen: { $name } nennt keine Fassung der Daten mehr. Sie bleiben unverändert und lassen sich nur lesen.
 plugin-doc-upgraded = Daten von { $name } umgestellt
 plugin-doc-read-only = Die Daten dieses Plug-ins lassen sich in diesem Dokument nur lesen.
 plugin-doc-none = Kein Dokument offen.

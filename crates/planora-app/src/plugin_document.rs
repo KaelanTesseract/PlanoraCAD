@@ -84,7 +84,7 @@ struct Active {
     /// Zähler des Tabs für `document.state` ([`DocTab::model_rev`](crate::workspace::DocTab)).
     model_rev: u64,
     /// Zähler der Abschnitte je Plug-in (`DocTab::section_revs`).
-    section_revs: HashMap<String, u64>,
+    section_revs: Arc<HashMap<String, u64>>,
     /// Die nächste freie Feature-Kennung des Tabs ([`planora_feature::Document::next_id`]):
     /// `begin` reserviert ab hier die Kennungen der eingefügten Körper.
     next_id: u64,
@@ -185,6 +185,10 @@ pub struct PluginDocument {
     own_cache: OwnCache,
     /// Die Körperangaben je Tab ([`publish_tab`]).
     tab_bodies: HashMap<u64, TabBodies>,
+    /// Das `document-schema` je laufendem Plug-in, wie es zuletzt gesehen wurde: Ändert es sich
+    /// (Update bei offenem Dokument), stehen die älteren Abschnitte zur Umstellung an
+    /// ([`queue_updated_schemas`]).
+    seen_schemas: HashMap<String, Option<u32>>,
     /// Wie oft [`publish_tab`] die Körperangaben neu gerechnet hat (für Prüfungen).
     body_scans: u64,
 }
@@ -263,14 +267,21 @@ pub fn cancel_long_steps(ws: &mut Workspace, tab: Option<u64>) -> bool {
 }
 
 /// Verwirft lange Schritte, deren Tab nicht mehr der aktive ist (gewechselt, geschlossen, auch
-/// über Öffnen oder ein neues Tab) oder in dem eine Skizze offen ist. Läuft vor jedem Aufruf der
-/// Plug-ins ([`publish`]) und in jedem Bild ([`sync`]): kein Plug-in schreibt so in einen Tab,
-/// den der Nutzer verlassen hat.
-fn cancel_stale_long_steps(ws: &mut Workspace) {
+/// über Öffnen oder ein neues Tab) oder dessen Dokument sich für Plug-ins nicht mehr ändern lässt
+/// ([`crate::workspace::DocTab::plugin_block`]: offene Skizze, Wahlmodus, alte Version, Export):
+/// wie in Fusion beendet ein anderer Befehl den offenen. Läuft vor jedem Bereitlegen des Tabs
+/// ([`publish_tab`], also vor jedem Aufruf der Plug-ins), nach jeder Tastenaktion
+/// ([`crate::commands::run_action`]) und in jedem Bild ([`sync`]): kein Plug-in schreibt so in
+/// einen Tab, den der Nutzer verlassen hat.
+///
+/// Gemeinsamer Aufrufpunkt für alles, was einen offenen langen Schritt beendet: Rückgängig und
+/// Wiederholen rufen [`cancel_long_steps`] selbst auf (`history_step` in `app.rs`, vor dem
+/// Verlauf); alles, was nur den Tab sperrt oder wechselt, ruft diese Funktion.
+pub fn cancel_stale_long_steps(ws: &mut Workspace) {
     let active = ws.active_tab();
-    let (active, sketch) = (active.id, active.in_sketch());
+    let (active, blocked) = (active.id, active.plugin_block().is_some());
     for tab in ws.plugins.document.long_step_tabs() {
-        if tab != active || sketch {
+        if tab != active || blocked {
             cancel_long_steps(ws, Some(tab));
         }
     }
@@ -650,7 +661,9 @@ impl HostServices for DocServices {
                 None => active.sections.remove(plugin),
             };
             if differs {
-                *active.section_revs.entry(plugin.to_string()).or_insert(0) += 1;
+                *Arc::make_mut(&mut active.section_revs)
+                    .entry(plugin.to_string())
+                    .or_insert(0) += 1;
                 changed = true;
             }
         }
@@ -837,15 +850,18 @@ impl HostServices for DocServices {
 /// mehr der aktive ist. Lange Schritte eines verlassenen Tabs oder bei offener Skizze verwirft es
 /// vorher ([`cancel_long_steps`]).
 pub fn publish(ws: &mut Workspace) {
-    cancel_stale_long_steps(ws);
     let tab = ws.active_tab().id;
     publish_tab(ws, tab);
 }
 
 /// Wie [`publish`] für den Tab `tab` (die Ereignisse der Fläche eines anderen Tabs,
 /// [`crate::plugin_canvas::deliver`]): Dienste und Fläche gelten diesem Tab, bis wieder
-/// [`publish`] läuft. Einen geschlossenen Tab gibt es nicht mehr; dann der aktive.
+/// [`publish`] läuft. Einen geschlossenen Tab gibt es nicht mehr; dann der aktive. Vorher
+/// verwirft es lange Schritte, die nicht mehr zum aktiven, änderbaren Tab gehören
+/// ([`cancel_stale_long_steps`]); das Plug-in bekommt `step-cancelled` statt eines Fehlers bei
+/// `commit`.
 pub fn publish_tab(ws: &mut Workspace, tab: u64) {
+    cancel_stale_long_steps(ws);
     let i = ws.tab_index(tab).unwrap_or(ws.active);
     ws.tabs[i].sync_rev();
     let tab = &ws.tabs[i];
@@ -896,7 +912,7 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
         pending: tab.plugin_pending.clone(),
         blocked: tab.plugin_block(),
         model_rev: tab.model_rev,
-        section_revs: tab.section_revs.clone(),
+        section_revs: Arc::clone(&tab.section_revs),
         next_id: doc.next_id(),
         plugin_bodies,
         step_shapes,
@@ -976,13 +992,18 @@ pub fn apply_commits(ws: &mut Workspace) {
             .and_then(|e| e.active.or(Some(0)).and_then(|a| e.found.get(a)))
             .map_or_else(|| c.plugin.clone(), |f| f.manifest.name.clone());
         let tab = &mut ws.tabs[i];
-        let counted = tab.model_rev;
         let label = step_label(&tab.state.document, &c);
-        if let Err(e) = tab.apply_plugin_commit(&c.plugin, &owner_name, c.section, c.bodies, label)
-        {
-            tab.state.message = Some(e);
-        }
-        if tab.model_rev == counted {
+        // Ob der Schritt entstand, sagt der Tab selbst: `model_rev` taugt nicht, denn auch eine
+        // offene Änderung, die dem Commit vorausgeht, wird dabei zum eigenen Schritt und zählt.
+        let counted =
+            match tab.apply_plugin_commit(&c.plugin, &owner_name, c.section, c.bodies, label) {
+                Ok(counted) => counted,
+                Err(e) => {
+                    tab.state.message = Some(e);
+                    false
+                }
+            };
+        if !counted {
             // Der Dienst hat den Commit schon gezählt, der Tab nicht: nachzählen.
             tab.count_lost_commit(&c.plugin);
         }
@@ -1098,7 +1119,9 @@ pub fn deliver_recovered(ws: &mut Workspace) {
 }
 
 /// Ein Durchgang je Bild (vor und nach [`crate::plugins::Plugins::frame`]): Schritte anlegen,
-/// ausstehende Umstellungen nachholen, den aktiven Tab bereitlegen, Ereignisse zustellen
+/// ausstehende Umstellungen nachholen (auch die nach einem Update des Plug-ins bei offenem
+/// Dokument), den aktiven Tab bereitlegen, `recovered` an Plug-ins zustellen, die nach einem
+/// Ausfall wieder laufen ([`deliver_recovered`]), Ereignisse zustellen
 /// (`opened`/`closed` und `switched` an alle laufenden Plug-ins, `changed-by-undo` an das
 /// betroffene, wenn es läuft; `step-cancelled` an Plug-ins, deren langer Schritt verworfen
 /// wurde ([`cancel_long_steps`]); vorher endet ein laufendes Werkzeug der Zeichenfläche nach
@@ -1211,6 +1234,7 @@ fn upgrade(
 /// Umstellen, bleibt der Abschnitt nur lesbar (Hinweis in der Statuszeile). Lässt sich der Tab
 /// gerade nicht ändern (offene Skizze, …), wird es später versucht.
 fn upgrade_pending(ws: &mut Workspace) {
+    queue_updated_schemas(ws);
     for i in 0..ws.tabs.len() {
         let ids: Vec<String> = ws.tabs[i].plugin_pending.iter().cloned().collect();
         for id in ids {
@@ -1228,10 +1252,30 @@ fn upgrade_pending(ws: &mut Workspace) {
             let Some(section) = sections.get(&id).cloned() else {
                 continue;
             };
-            let Some(target) = target.filter(|t| section.schema < *t) else {
+            // Der Abschnitt bleibt gesperrt, wenn er sich nicht umstellen lässt; dann steht der
+            // Grund in der Statuszeile (nie eine stille Sperre).
+            let Some(target) = target else {
+                tab.state.message = Some(tr!("plugin-doc-schema-gone", name = name));
                 continue;
             };
-            let result = upgrade(&mut ws.plugins.host, &id, &section, target, &sections);
+            if section.schema > target {
+                tab.state.message = Some(tr!("plugin-doc-newer", name = name));
+                continue;
+            }
+            // Gleiches Schema (das Plug-in verlangt nach einem Update nichts Neues): nur die
+            // Sperre fällt, die Bytes bleiben.
+            let result = if section.schema == target {
+                match &section.data {
+                    SectionData::Loaded { bytes, .. } => {
+                        Ok(PluginSection::new(target, bytes.to_vec()))
+                    }
+                    SectionData::Damaged { .. } => {
+                        Err(tr!("plugin-doc-damaged", name = id.clone()))
+                    }
+                }
+            } else {
+                upgrade(&mut ws.plugins.host, &id, &section, target, &sections)
+            };
             let tab = &mut ws.tabs[i];
             let label = tr!("plugin-doc-upgraded", name = name.clone());
             match result.and_then(|new| tab.apply_plugin_upgrade(&id, new, label)) {
@@ -1242,6 +1286,39 @@ fn upgrade_pending(ws: &mut Workspace) {
                     tab.state.message =
                         Some(tr!("plugin-doc-upgrade-failed", name = name, error = e));
                 }
+            }
+        }
+    }
+}
+
+/// Hat ein laufendes Plug-in nach einem Update ein anderes `document-schema` als beim letzten
+/// Durchgang, stehen die älteren Abschnitte in den offenen Tabs zur Umstellung an, wie beim
+/// Öffnen ([`prepare_sections`]): [`upgrade_pending`] holt sie nach. Beim ersten Anblick eines
+/// Plug-ins wird nur sein Schema gemerkt.
+fn queue_updated_schemas(ws: &mut Workspace) {
+    let now: Vec<(String, Option<u32>)> = ws
+        .plugins
+        .host
+        .entries()
+        .iter()
+        .filter(|e| e.state == EntryState::Running)
+        .map(|e| (e.id.clone(), target_schema(e)))
+        .collect();
+    for (id, target) in now {
+        let before = ws.plugins.document.seen_schemas.insert(id.clone(), target);
+        let (Some(before), Some(new)) = (before, target) else {
+            continue;
+        };
+        if before == target {
+            continue;
+        }
+        for tab in &mut ws.tabs {
+            let older =
+                tab.state.document.plugin_section(&id).is_some_and(|s| {
+                    matches!(s.data, SectionData::Loaded { .. }) && s.schema < new
+                });
+            if older {
+                tab.plugin_pending.insert(id.clone());
             }
         }
     }

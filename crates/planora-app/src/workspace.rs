@@ -179,8 +179,9 @@ pub struct DocTab {
     /// Wechsel des Tabs ändert nichts.
     pub model_rev: u64,
     /// Zählt je Plug-in die Änderungen an dessen Abschnitt (nur wenn er sich dabei wirklich
-    /// ändert, auch bei eigenen Commits) für `document.state`.
-    pub section_revs: std::collections::HashMap<String, u64>,
+    /// ändert, auch bei eigenen Commits) für `document.state`. Geteilt mit dem Bild für die
+    /// Plug-ins ([`crate::plugin_document::publish`]): kopiert wird erst bei einer Änderung.
+    pub section_revs: std::sync::Arc<std::collections::HashMap<String, u64>>,
     /// Änderungszähler des Dokuments beim letzten Zählen von `model_rev` (siehe
     /// [`DocTab::sync_rev`]).
     counted_edits: u64,
@@ -191,6 +192,9 @@ pub struct DocTab {
 impl DocTab {
     fn new(id: u64, name: String, state: AppState) -> DocTab {
         let edits = state.document.edit_count();
+        // Die Abschnitte, mit denen der Tab beginnt, sind der Ausgangsstand: Das erste
+        // `sync_rev` zählt sie nicht als Änderung.
+        let counted_sections = state.document.plugin_sections().clone();
         let (history, tracker) = fresh_history(&state);
         DocTab {
             id,
@@ -231,9 +235,9 @@ impl DocTab {
             history_jumped: false,
             plugin_pending: BTreeSet::new(),
             model_rev: 0,
-            section_revs: std::collections::HashMap::new(),
+            section_revs: std::sync::Arc::new(std::collections::HashMap::new()),
             counted_edits: edits,
-            counted_sections: PluginSections::new(),
+            counted_sections,
         }
     }
 
@@ -243,7 +247,8 @@ impl DocTab {
     pub(crate) fn sync_rev(&mut self) {
         let edits = self.state.document.edit_count();
         let sections = self.state.document.plugin_sections();
-        let changed: Vec<String> = self
+        // Eine Kennung, die in beiden Ständen steht, zählt einmal (daher die Menge).
+        let changed: BTreeSet<String> = self
             .counted_sections
             .keys()
             .chain(sections.keys())
@@ -254,8 +259,11 @@ impl DocTab {
             return;
         }
         self.model_rev += 1;
-        for id in changed {
-            *self.section_revs.entry(id).or_insert(0) += 1;
+        if !changed.is_empty() {
+            let revs = std::sync::Arc::make_mut(&mut self.section_revs);
+            for id in changed {
+                *revs.entry(id).or_insert(0) += 1;
+            }
         }
         self.counted_edits = edits;
         self.counted_sections = self.state.document.plugin_sections().clone();
@@ -265,7 +273,9 @@ impl DocTab {
     /// es aber schon gezählt: Der Tab zählt nach, damit die Zähler nie rückwärts laufen.
     pub(crate) fn count_lost_commit(&mut self, plugin: &str) {
         self.model_rev += 1;
-        *self.section_revs.entry(plugin.to_string()).or_insert(0) += 1;
+        *std::sync::Arc::make_mut(&mut self.section_revs)
+            .entry(plugin.to_string())
+            .or_insert(0) += 1;
     }
 
     /// Zählt eine Änderung des Dokuments: `model_rev` immer, `section_revs` für jedes Plug-in, dessen
@@ -275,18 +285,22 @@ impl DocTab {
     fn count_change(&mut self, before: &PluginSections) -> Vec<String> {
         self.model_rev += 1;
         let now = self.state.document.plugin_sections();
-        let changed: Vec<String> = before
+        // Eine Kennung, die in beiden Ständen steht, zählt einmal (daher die Menge).
+        let changed: BTreeSet<String> = before
             .keys()
             .chain(now.keys())
             .filter(|id| before.get(*id) != now.get(*id))
             .cloned()
             .collect();
-        for id in &changed {
-            *self.section_revs.entry(id.clone()).or_insert(0) += 1;
+        if !changed.is_empty() {
+            let revs = std::sync::Arc::make_mut(&mut self.section_revs);
+            for id in &changed {
+                *revs.entry(id.clone()).or_insert(0) += 1;
+            }
         }
         self.counted_edits = self.state.document.edit_count();
         self.counted_sections = self.state.document.plugin_sections().clone();
-        changed
+        changed.into_iter().collect()
     }
 
     /// Gibt dem Tab die Schriftliste und setzt, wenn fällig, seine Texte neu (Spec G4). Am Ende
@@ -492,7 +506,7 @@ impl DocTab {
         section: Option<Option<PluginSection>>,
         bodies: Vec<PluginBodyOp>,
         label: String,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         self.apply_plugin_step(plugin, owner_name, section, bodies, label, false)
     }
 
@@ -505,9 +519,12 @@ impl DocTab {
         label: String,
     ) -> Result<(), String> {
         self.apply_plugin_step(plugin, plugin, Some(None), Vec::new(), label, true)
+            .map(|_| ())
     }
 
     /// Gemeinsamer Weg von [`Self::apply_plugin_commit`] und [`Self::discard_plugin_data`].
+    /// Liefert `true`, wenn ein Schritt entstand (und der Tab ihn gezählt hat, siehe
+    /// [`Self::count_change`]); `false`, wenn der Stand schon gleich war.
     fn apply_plugin_step(
         &mut self,
         plugin: &str,
@@ -516,7 +533,7 @@ impl DocTab {
         bodies: Vec<PluginBodyOp>,
         label: String,
         force: bool,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if let Some(why) = self.plugin_block() {
             return Err(why);
         }
@@ -552,14 +569,14 @@ impl DocTab {
         self.state.undo_label_hint = None;
         let after = self.state.snapshot();
         if after.same_content(self.history.current()) {
-            return Ok(());
+            return Ok(false);
         }
         crate::diag::step(&label);
         let bytes = step_bytes(self.history.current(), &after);
         let before = self.history.current().plugin_sections.clone();
         self.history.record(after, bytes, label);
         self.count_change(&before);
-        Ok(())
+        Ok(true)
     }
 
     /// Steht der Tab noch auf dem Stand beim Öffnen (kein Schritt, nichts Offenes)? Dann ersetzt
@@ -1039,7 +1056,8 @@ fn fresh_history(state: &AppState) -> (History<Snapshot>, Tracker) {
     let snapshot = state.snapshot();
     let bytes = snapshot_bytes(&snapshot);
     (
-        History::new(snapshot, bytes),
+        // Fällt der älteste Schritt weg, zahlt der nächste die Abschnitte, die er mit ihm geteilt hat.
+        History::new(snapshot, bytes).with_rebase(snapshot_bytes),
         Tracker::new(state.document.edit_count()),
     )
 }

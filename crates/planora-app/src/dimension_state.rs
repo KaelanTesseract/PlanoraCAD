@@ -3,7 +3,7 @@
 //! (verloren, außerhalb des Blatts) und der Vorschlag der Grundmaße.
 //!
 //! Der Zwischenspeicher hängt am Stand `(Zeichnung, Document::model_edit_count(),
-//! Document::edit_count())`. Ändert sich nur die Zeichnung (Lage eines Maßes, Text, Ansicht
+//! Document::content_edit_count())`. Ändert sich nur die Zeichnung (Lage eines Maßes, Text, Ansicht
 //! verschoben) und bleiben Modell, Ansichtsarten und alle Bezüge gleich, werden die Messungen
 //! übernommen statt neu gerechnet. Die Linien der Ansichten rechnet hier nichts: die kommen aus
 //! [`crate::drawing_state::DrawingUi`].
@@ -230,7 +230,7 @@ impl DimensionUi {
     /// Maße); gelöschte Maße fallen dort weg. Gibt es die Zeichnung nicht, ist das Ergebnis leer.
     pub fn resolve(&mut self, state: &AppState, drawing: DrawingId) -> Arc<ResolvedDims> {
         let model = state.document.model_edit_count();
-        let edit = state.document.edit_count();
+        let edit = state.document.content_edit_count();
         let sections: Sections = state
             .document
             .drawing(drawing)
@@ -354,7 +354,7 @@ impl DimensionUi {
     }
 
     /// Die zuletzt aufgelösten Maße, aber nur für genau diesen Stand (`model` =
-    /// `Document::model_edit_count`, `doc_edit` = `Document::edit_count`); sonst `None`. So
+    /// `Document::model_edit_count`, `doc_edit` = `Document::content_edit_count`); sonst `None`. So
     /// erscheinen alte Werte nie als aktuell.
     pub fn cached(
         &self,
