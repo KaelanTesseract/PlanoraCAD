@@ -1317,6 +1317,8 @@ fn queue_updated_schemas(ws: &mut Workspace) {
             continue;
         }
         for tab in &mut ws.tabs {
+            // Auch Bilder im Verlauf, falls der aktuelle Stand den Abschnitt nicht (mehr) hat.
+            tab.lock_past_sections(&id, new);
             let older =
                 tab.state.document.plugin_section(&id).is_some_and(|s| {
                     matches!(s.data, SectionData::Loaded { .. }) && s.schema < new

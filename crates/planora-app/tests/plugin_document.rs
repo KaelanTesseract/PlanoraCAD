@@ -1846,3 +1846,26 @@ fn update_with_same_schema_unlocks_and_keeps_bytes() {
     assert!(!s.read_only);
     assert!(ws.active_tab().state.message.is_none());
 }
+
+#[test]
+fn update_locks_history_images_when_current_state_has_no_section() {
+    let (mut ws, ctx, root) = arbeitsbereich("update-verlauf", Some(1));
+    meldungen(&mut ws, &ctx);
+    // Das Plug-in legt seinen Abschnitt an (Schema 1), der Nutzer nimmt das zurück.
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    meldungen(&mut ws, &ctx);
+    // Update auf Schema 2.
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 2);
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    // Wiederholen bringt den alten Abschnitt zurück, aber gesperrt.
+    ws.active_tab_mut().redo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    let tab = ws.active_tab();
+    assert!(tab.state.document.plugin_section(FAELLE).unwrap().read_only);
+}

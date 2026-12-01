@@ -614,8 +614,14 @@ impl DocTab {
         let snapshot = self.state.snapshot();
         let bytes = snapshot_bytes(&snapshot);
         self.history.replace_current(snapshot, bytes);
-        // Auch alle älteren Bilder: Ein Plug-in mit neuem Schema bekommt nach Rückgängig nie
-        // ungesperrte Bytes im alten Schema. Bilder teilen weiter ihren `Arc`.
+        self.lock_past_sections(plugin, target);
+    }
+
+    /// Sperrt in allen älteren Bildern des Verlaufs den Abschnitt `plugin`, wenn er ein Schema
+    /// unter `target` trägt (unabhängig vom aktuellen Stand): Ein Plug-in mit neuem Schema bekommt
+    /// nach Rückgängig oder Wiederholen nie ungesperrte Bytes im alten Schema. Kein Schritt; die
+    /// Bilder teilen weiter ihren `Arc`.
+    pub(crate) fn lock_past_sections(&mut self, plugin: &str, target: u32) {
         let mut done: Vec<(std::sync::Arc<PluginSection>, std::sync::Arc<PluginSection>)> =
             Vec::new();
         self.history.for_each_past_state(|snap| {
