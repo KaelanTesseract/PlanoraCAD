@@ -5,8 +5,8 @@
 //! eine Variante, gilt die nächstbeste. Kein Netz, kein Verweis (symbolischer Link, Junction).
 //!
 //! SVG wird geprüft ([`planora_plugin_package::check_svg_icon`]: höchstens 256 KiB, nichts von
-//! außen, keine Bilder, Filter und Muster, begrenzte `<use>`-Ketten) und mit `resvg` auf höchstens
-//! `max_px` × `max_px` Pixel gerastert ([`rasterize_svg`]).
+//! außen; Positivliste einfacher Formen, Verläufe nur über `fill`/`stroke`, Tiefe höchstens 32)
+//! und mit `resvg` auf höchstens `max_px` × `max_px` Pixel gerastert ([`rasterize_svg`]).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -155,6 +155,8 @@ pub fn rasterize_svg(bytes: &[u8], max_px: u32) -> Option<egui::ColorImage> {
             resolve_data: Box::new(|_, _, _| None),
             resolve_string: Box::new(|_, _| None),
         },
+        // Zusätzlich zur Prüfung: usvg selbst lässt nicht tiefer verschachteln.
+        max_depth: planora_plugin_package::svg_icon::MAX_SVG_DEPTH as u32 + 1,
         ..usvg::Options::default()
     };
     let tree = usvg::Tree::from_data(bytes, &opt).ok()?;

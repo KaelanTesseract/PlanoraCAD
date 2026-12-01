@@ -224,13 +224,13 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
     ),
     (
         "icon-too-large",
-        "Das Symbol „{file}“ ist zu groß (höchstens 256 × 256 Pixel und 256 KiB; ein SVG höchstens 10 000 Knoten und 20 000 Elemente nach dem Auflösen von <use>).",
-        "The icon “{file}” is too large (at most 256 × 256 pixels and 256 KiB; an SVG at most 10,000 nodes and 20,000 elements after resolving <use>).",
+        "Das Symbol „{file}“ ist zu groß (höchstens 256 × 256 Pixel und 256 KiB; ein SVG höchstens 10 000 Knoten und 32 Ebenen tief).",
+        "The icon “{file}” is too large (at most 256 × 256 pixels and 256 KiB; an SVG at most 10,000 nodes and 32 levels deep).",
     ),
     (
         "icon-svg-unsafe",
-        "Das SVG-Symbol „{file}“ enthält, was das Programm nicht lädt: {what}. Erlaubt sind Formen, Pfade, Verläufe und <use> innerhalb der Datei; keine Bilder, Filter, Muster und keine Verweise nach außen.",
-        "The SVG icon “{file}” contains something the program does not load: {what}. Shapes, paths, gradients and <use> within the file are allowed; no images, filters, patterns and no external references.",
+        "Das SVG-Symbol „{file}“ enthält, was nicht auf der Liste steht: {what}. Erlaubt sind nur svg, g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, title und desc; url(#…) nur in fill und stroke auf einen Verlauf, href nur von Verlauf zu Verlauf, kein style-Attribut, jede id einmal.",
+        "The SVG icon “{file}” contains something not on the list: {what}. Only svg, g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, title and desc are allowed; url(#…) only in fill and stroke pointing to a gradient, href only from gradient to gradient, no style attribute, each id once.",
     ),
     (
         "wasm-too-large",

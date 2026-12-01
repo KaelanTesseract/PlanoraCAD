@@ -1,18 +1,21 @@
 //! Prüfung eines SVG-Symbols (Restpunkte Task 13, K-002), gemeinsam für das Programm (vor dem
-//! Rastern) und `cargo planora check`: Ein Symbol eines Plug-ins oder des Katalogs ist ein
-//! einfaches SVG ohne alles, was etwas von außen laden oder die Rechnung beim Rastern sprengen
-//! könnte.
+//! Rastern) und `cargo planora check`. Ein Symbol eines Plug-ins oder des Katalogs ist eine
+//! einfache Grafik; die Prüfung ist darum eine strenge **Positivliste** (Fix-Runde 1): Was nicht
+//! ausdrücklich erlaubt ist, wird abgelehnt. So kann nichts von außen laden und nichts beim
+//! Rastern vervielfacht werden (kein `<use>`, keine Marker, Masken, Beschnitte, Muster, Filter).
 //!
-//! Erlaubt sind Formen, Pfade, Gruppen, Verläufe, Masken und Beschnitt sowie `<use>` auf ein
-//! Element derselben Datei. Abgelehnt werden:
-//! - Dateien über [`MAX_SVG_BYTES`], kein UTF-8 (auch SVGZ), DTD und kaputtes XML;
-//! - eine Wurzel, die kein `<svg>` im SVG-Namensraum ist;
-//! - die Elemente `image`, `filter`, `pattern`, `foreignObject` und `script` ([`FORBIDDEN`]);
-//! - jeder Verweis nach außen: `href` (auch `xlink:href`), der nicht mit `#` beginnt, `url(…)`
-//!   in einem Attribut oder Stil, das nicht auf `#…` zeigt, und `@import` in `<style>`;
-//! - mehr als [`MAX_SVG_NODES`] XML-Knoten oder mehr als [`MAX_SVG_EXPANDED`] Elemente nach dem
-//!   Auflösen aller `<use>` (eine Kette von `<use>` auf Gruppen voller `<use>` wüchse sonst
-//!   exponentiell), ebenso ein `<use>`, das sich selbst enthält.
+//! Erlaubt sind:
+//! - nur die Elemente aus [`ALLOWED`] im SVG-Namensraum, höchstens [`MAX_SVG_DEPTH`] tief
+//!   verschachtelt;
+//! - jede `id` höchstens einmal;
+//! - `url(#…)` nur in `fill` und `stroke`, und das Ziel ist ein Verlauf (`linearGradient`,
+//!   `radialGradient`) derselben Datei; in keinem anderen Attribut steht `url(`;
+//! - `href` (auch `xlink:href`) nur an Verläufen, mit dem Ziel `#…` auf einen anderen Verlauf,
+//!   ohne Kreis und höchstens [`MAX_GRADIENT_CHAIN`] Schritte tief;
+//! - kein Attribut `style` (Darstellungsattribute wie `fill`, `stroke`, `opacity` gehen).
+//!
+//! Dazu: höchstens [`MAX_SVG_BYTES`], UTF-8 (also kein SVGZ), keine DTD, höchstens
+//! [`MAX_SVG_NODES`] XML-Knoten, Wurzel `<svg>`.
 
 use std::collections::HashMap;
 
@@ -20,11 +23,28 @@ use std::collections::HashMap;
 pub const MAX_SVG_BYTES: u64 = 256 << 10;
 /// Höchstens so viele XML-Knoten (Elemente, Texte, Kommentare).
 pub const MAX_SVG_NODES: u32 = 10_000;
-/// Höchstens so viele Elemente nach dem Auflösen aller `<use>`.
-pub const MAX_SVG_EXPANDED: u64 = 20_000;
-/// Elemente, die ein Symbol nicht enthalten darf (Bilder und Fremdinhalt laden etwas, Filter und
-/// Muster kosten beim Rastern unbegrenzt Rechenzeit).
-pub const FORBIDDEN: [&str; 5] = ["image", "filter", "pattern", "foreignObject", "script"];
+/// Höchstens so tief verschachtelte Elemente (die Wurzel `<svg>` hat Tiefe 1).
+pub const MAX_SVG_DEPTH: usize = 32;
+/// Höchstens so viele `href`-Schritte von Verlauf zu Verlauf.
+pub const MAX_GRADIENT_CHAIN: usize = 4;
+/// Die erlaubten Elemente (Positivliste).
+pub const ALLOWED: [&str; 15] = [
+    "svg",
+    "g",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "defs",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "title",
+    "desc",
+];
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
@@ -33,12 +53,16 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 pub enum SvgIconError {
     /// Größer als [`MAX_SVG_BYTES`].
     TooLarge,
-    /// Zu viele Knoten oder Elemente nach dem Auflösen von `<use>`, oder ein `<use>` im Kreis.
+    /// Zu viele Knoten oder zu tief verschachtelt.
     TooComplex,
     /// Kein lesbares SVG (kein UTF-8, DTD, kaputtes XML, falsche Wurzel).
     NotSvg,
-    /// Verbotenes Element oder Verweis nach außen; der Wert nennt es (gekürzt).
+    /// Nicht auf der Positivliste: Element, Attribut oder Verweis; der Wert nennt es (gekürzt).
     Unsafe(String),
+}
+
+fn is_gradient(n: roxmltree::Node) -> bool {
+    matches!(n.tag_name().name(), "linearGradient" | "radialGradient")
 }
 
 /// Prüft ein SVG-Symbol; `Ok` heißt: das Programm darf es rastern.
@@ -60,53 +84,95 @@ pub fn check_svg_icon(bytes: &[u8]) -> Result<(), SvgIconError> {
     if root.tag_name().name() != "svg" || root.tag_name().namespace() != Some(SVG_NS) {
         return Err(SvgIconError::NotSvg);
     }
-    for node in doc.descendants() {
-        if node.is_text() {
-            // Text in `<style>` (CSS): kein `@import`, nur interne `url(#…)`.
-            let in_style = node
-                .parent_element()
-                .is_some_and(|p| p.tag_name().name() == "style");
-            if in_style {
-                let css = node.text().unwrap_or_default();
-                if css.to_ascii_lowercase().contains("@import") {
-                    return Err(SvgIconError::Unsafe("@import".into()));
-                }
-                check_urls(css)?;
-            }
-            continue;
-        }
-        if !node.is_element() {
-            continue;
-        }
-        let name = node.tag_name().name();
-        if FORBIDDEN.contains(&name) {
-            return Err(SvgIconError::Unsafe(name.to_string()));
-        }
-        for a in node.attributes() {
-            if a.name() == "href" && !a.value().trim_start().starts_with('#') {
-                return Err(SvgIconError::Unsafe(clip(&format!("href={}", a.value()))));
-            }
-            check_urls(a.value())?;
+    // Kennungen: jede höchstens einmal (sonst wäre das Ziel eines Verweises mehrdeutig).
+    let mut ids: HashMap<&str, roxmltree::Node> = HashMap::new();
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        if let Some(id) = n.attribute("id")
+            && ids.insert(id, n).is_some()
+        {
+            return Err(SvgIconError::Unsafe(clip(&format!("id={id} doppelt"))));
         }
     }
-    if expanded(&doc)? > MAX_SVG_EXPANDED {
-        return Err(SvgIconError::TooComplex);
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        let name = n.tag_name().name();
+        if n.tag_name().namespace() != Some(SVG_NS) || !ALLOWED.contains(&name) {
+            return Err(SvgIconError::Unsafe(clip(name)));
+        }
+        if n.ancestors().filter(|a| a.is_element()).count() > MAX_SVG_DEPTH {
+            return Err(SvgIconError::TooComplex);
+        }
+        for a in n.attributes() {
+            let (key, value) = (a.name(), a.value());
+            if key == "style" {
+                return Err(SvgIconError::Unsafe("style".into()));
+            }
+            if key == "href" {
+                if !is_gradient(n) {
+                    return Err(SvgIconError::Unsafe(clip(&format!("href={value}"))));
+                }
+                continue;
+            }
+            if value.to_ascii_lowercase().contains("url(") {
+                let target = match key {
+                    "fill" | "stroke" => paint_target(value),
+                    _ => None,
+                };
+                let ok = target
+                    .and_then(|id| ids.get(id))
+                    .is_some_and(|t| is_gradient(*t));
+                if !ok {
+                    return Err(SvgIconError::Unsafe(clip(&format!("{key}={value}"))));
+                }
+            }
+        }
+        if is_gradient(n) {
+            gradient_chain(n, &ids)?;
+        }
     }
     Ok(())
 }
 
-/// Jedes `url(…)` in `text` muss auf ein Element derselben Datei zeigen (`#…`).
-fn check_urls(text: &str) -> Result<(), SvgIconError> {
-    let lower = text.to_ascii_lowercase();
-    let mut rest = lower.as_str();
-    while let Some(at) = rest.find("url(") {
-        let inner = rest[at + 4..].trim_start().trim_start_matches(['"', '\'']);
-        if !inner.starts_with('#') {
-            return Err(SvgIconError::Unsafe(clip(&format!("url({inner}"))));
+/// Das Ziel von `url(#id)` am Anfang eines Farbwerts (danach darf eine Ersatzfarbe stehen);
+/// `None` für jede andere Form.
+fn paint_target(value: &str) -> Option<&str> {
+    let rest = value.trim_start().strip_prefix("url(")?;
+    let end = rest.find(')')?;
+    let inner = rest[..end].trim().trim_matches(['"', '\'']);
+    let id = inner.strip_prefix('#')?;
+    (!id.is_empty() && !rest[end + 1..].contains("url(")).then_some(id)
+}
+
+/// Folgt den `href` eines Verlaufs: jedes Ziel `#…` ist ein Verlauf, kein Kreis, höchstens
+/// [`MAX_GRADIENT_CHAIN`] Schritte. Ein Verlauf trägt höchstens ein `href` (nicht `href` und
+/// `xlink:href` zugleich).
+fn gradient_chain(
+    start: roxmltree::Node,
+    ids: &HashMap<&str, roxmltree::Node>,
+) -> Result<(), SvgIconError> {
+    let mut seen = vec![start.id()];
+    let mut cur = start;
+    for _ in 0..=MAX_GRADIENT_CHAIN {
+        let mut hrefs = cur.attributes().filter(|a| a.name() == "href");
+        let Some(href) = hrefs.next().map(|a| a.value()) else {
+            return Ok(());
+        };
+        if hrefs.next().is_some() {
+            return Err(SvgIconError::Unsafe("href doppelt".into()));
         }
-        rest = &rest[at + 4..];
+        let next = href
+            .trim()
+            .strip_prefix('#')
+            .and_then(|id| ids.get(id))
+            .filter(|t| is_gradient(**t) && !seen.contains(&t.id()));
+        match next {
+            Some(t) => {
+                seen.push(t.id());
+                cur = *t;
+            }
+            None => return Err(SvgIconError::Unsafe(clip(&format!("href={href}")))),
+        }
     }
-    Ok(())
+    Err(SvgIconError::Unsafe("href (Kette zu lang)".into()))
 }
 
 /// Höchstens 64 Zeichen eines Werts für die Meldung.
@@ -114,94 +180,136 @@ fn clip(s: &str) -> String {
     s.chars().take(64).collect()
 }
 
-/// Zahl der Elemente nach dem Auflösen aller `<use>` (gesättigt), ohne Rekursion: Jedes Element
-/// zählt sich, seine Kinder und bei `<use>` das Ziel. Ein `<use>`, das (über Umwege) sich selbst
-/// enthält, ist [`SvgIconError::TooComplex`].
-fn expanded(doc: &roxmltree::Document) -> Result<u64, SvgIconError> {
-    let ids: HashMap<&str, roxmltree::NodeId> = doc
-        .descendants()
-        .filter(|n| n.is_element())
-        .filter_map(|n| n.attribute("id").map(|id| (id, n.id())))
-        .collect();
-    // Die Elemente, von denen ein Element abhängt: seine Kinder und das Ziel eines `<use>`.
-    let deps = |n: roxmltree::Node| -> Vec<roxmltree::NodeId> {
-        let mut v: Vec<roxmltree::NodeId> = n
-            .children()
-            .filter(|c| c.is_element())
-            .map(|c| c.id())
-            .collect();
-        if n.tag_name().name() == "use" {
-            let target = n
-                .attributes()
-                .find(|a| a.name() == "href")
-                .and_then(|a| a.value().trim().strip_prefix('#'))
-                .and_then(|id| ids.get(id));
-            v.extend(target.copied());
-        }
-        v
-    };
-    let mut size: HashMap<roxmltree::NodeId, u64> = HashMap::new();
-    let mut open: std::collections::HashSet<roxmltree::NodeId> = Default::default();
-    let root = doc.root_element().id();
-    let mut stack = vec![(root, false)];
-    while let Some((id, done)) = stack.pop() {
-        if size.contains_key(&id) {
-            continue;
-        }
-        let node = doc.get_node(id).ok_or(SvgIconError::NotSvg)?;
-        let d = deps(node);
-        if done {
-            let sum = d.iter().fold(1u64, |acc, c| {
-                acc.saturating_add(size.get(c).copied().unwrap_or(0))
-            });
-            open.remove(&id);
-            size.insert(id, sum.min(MAX_SVG_EXPANDED + 1));
-            continue;
-        }
-        if !open.insert(id) {
-            // Schon in Arbeit und wieder erreicht: ein Kreis über `<use>`.
-            return Err(SvgIconError::TooComplex);
-        }
-        stack.push((id, true));
-        for c in d {
-            if open.contains(&c) {
-                return Err(SvgIconError::TooComplex);
-            }
-            if !size.contains_key(&c) {
-                stack.push((c, false));
-            }
-        }
-    }
-    Ok(size.get(&root).copied().unwrap_or(0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const OK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="16" height="16"><defs><rect id="r" width="4" height="4" fill="url(#g)"/><linearGradient id="g"/></defs><use xlink:href="#r"/><use href="#r" x="5"/></svg>"##;
-
-    #[test]
-    fn simple_icon_passes() {
-        assert_eq!(check_svg_icon(OK.as_bytes()), Ok(()));
+    fn svg(inner: &str) -> String {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="16" height="16">{inner}</svg>"#
+        )
     }
 
+    fn unsafe_(s: &str) -> bool {
+        matches!(check_svg_icon(s.as_bytes()), Err(SvgIconError::Unsafe(_)))
+    }
+
+    /// Ein normales Symbol mit Verlauf (auch über `href` auf einen zweiten Verlauf) geht durch.
+    #[test]
+    fn simple_icon_passes() {
+        let ok = svg(
+            r##"<title>Symbol</title><defs><linearGradient id="g"><stop offset="0" stop-color="#f00"/></linearGradient><radialGradient id="h" xlink:href="#g"/></defs><g opacity="0.5"><rect width="4" height="4" fill="url(#g)"/><circle r="2" stroke="url('#h') red"/></g>"##,
+        );
+        assert_eq!(check_svg_icon(ok.as_bytes()), Ok(()));
+    }
+
+    /// Fix-Runde 1, C1: `<use>`-Ketten, die usvg anders auflöst als eine Prüfung (doppelte `id`,
+    /// `href` neben `xlink:href`), kommen gar nicht erst durch.
+    #[test]
+    fn use_chain_with_double_id_or_both_hrefs_refused() {
+        let mut doppelt = String::from(r#"<defs><rect id="a0"/>"#);
+        for i in 1..=10 {
+            doppelt.push_str(&format!(r#"<g id="a{i}">"#));
+            for _ in 0..10 {
+                doppelt.push_str(&format!(r##"<use href="#a{}"/>"##, i - 1));
+            }
+            doppelt.push_str("</g>");
+        }
+        for i in 1..=10 {
+            doppelt.push_str(&format!(r#"<rect id="a{i}"/>"#));
+        }
+        doppelt.push_str(r##"</defs><use href="#a10"/>"##);
+        assert!(unsafe_(&svg(&doppelt)));
+        let mut beide = String::from(r#"<defs><rect id="leer"/><rect id="b0"/>"#);
+        for i in 1..=10 {
+            beide.push_str(&format!(r#"<g id="b{i}">"#));
+            for _ in 0..10 {
+                beide.push_str(&format!(
+                    r##"<use xlink:href="#leer" href="#b{}"/>"##,
+                    i - 1
+                ));
+            }
+            beide.push_str("</g>");
+        }
+        beide.push_str(r##"</defs><use href="#b10"/>"##);
+        assert!(unsafe_(&svg(&beide)));
+    }
+
+    /// Fix-Runde 1, C2: Marker, Maske, Beschnitt, tiefe Verschachtelung.
+    #[test]
+    fn multiplying_content_refused() {
+        assert!(unsafe_(&svg(
+            r##"<defs><marker id="m"><path d="M0 0h1"/></marker></defs><path d="M0 0L1 1L2 2" marker-mid="url(#m)"/>"##
+        )));
+        assert!(unsafe_(&svg(
+            r##"<defs><mask id="k"><rect width="9" height="9"/></mask></defs><rect width="9" height="9" mask="url(#k)"/>"##
+        )));
+        assert!(unsafe_(&svg(
+            r##"<defs><clipPath id="c"><rect width="9" height="9"/></clipPath></defs><rect width="9" height="9" clip-path="url(#c)"/>"##
+        )));
+        // `fill` auf etwas anderes als einen Verlauf.
+        assert!(unsafe_(&svg(
+            r##"<defs><linearGradient id="g"/></defs><rect id="r" fill="url(#r)"/>"##
+        )));
+        let tief = |n: usize| svg(&format!("{}<rect/>{}", "<g>".repeat(n), "</g>".repeat(n)));
+        assert_eq!(check_svg_icon(tief(30).as_bytes()), Ok(()));
+        assert_eq!(
+            check_svg_icon(tief(100).as_bytes()),
+            Err(SvgIconError::TooComplex)
+        );
+    }
+
+    /// Verläufe: `href` nur auf Verläufe, kein Kreis, höchstens vier Schritte.
+    #[test]
+    fn gradient_href_cycle_and_chain_refused() {
+        assert!(unsafe_(&svg(
+            r##"<defs><linearGradient id="a" href="#b"/><linearGradient id="b" href="#a"/></defs><rect fill="url(#a)"/>"##
+        )));
+        assert!(unsafe_(&svg(
+            r##"<defs><linearGradient id="a" href="#a"/></defs>"##
+        )));
+        assert!(unsafe_(&svg(
+            r##"<defs><linearGradient id="a" href="#r"/></defs><rect id="r"/>"##
+        )));
+        let kette = |n: usize| {
+            let mut s = String::from("<defs>");
+            for i in 0..n {
+                s.push_str(&format!(
+                    r##"<linearGradient id="g{i}" href="#g{}"/>"##,
+                    i + 1
+                ));
+            }
+            s.push_str(&format!(r#"<linearGradient id="g{n}"/></defs>"#));
+            svg(&s)
+        };
+        assert_eq!(check_svg_icon(kette(4).as_bytes()), Ok(()));
+        assert!(unsafe_(&kette(5)));
+    }
+
+    /// Kein `style`, keine Elemente außerhalb der Liste, nichts von außen.
     #[test]
     fn refusals() {
-        let svg = |inner: &str| {
-            format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">{inner}</svg>"#
-            )
-        };
-        let unsafe_ =
-            |s: String| matches!(check_svg_icon(s.as_bytes()), Err(SvgIconError::Unsafe(_)));
-        assert!(unsafe_(svg(r#"<image href="a.png"/>"#)));
-        assert!(unsafe_(svg(r#"<filter id="f"/>"#)));
-        assert!(unsafe_(svg(r#"<pattern id="p"/>"#)));
-        assert!(unsafe_(svg(r#"<use href="other.svg#a"/>"#)));
-        assert!(unsafe_(svg(r#"<rect fill="url(http://x/y)"/>"#)));
-        assert!(unsafe_(svg(r#"<rect style="fill:url( 'file:///a' )"/>"#)));
-        assert!(unsafe_(svg("<style>@import 'a.css';</style>")));
+        assert!(unsafe_(&svg(r#"<rect style="fill:red"/>"#)));
+        for e in [
+            r#"<image href="a.png"/>"#,
+            r#"<filter id="f"/>"#,
+            r#"<pattern id="p"/>"#,
+            r#"<use href="other.svg#a"/>"#,
+            r#"<symbol id="s"/>"#,
+            "<text>x</text>",
+            "<style>rect{fill:red}</style>",
+            "<script>x</script>",
+            "<foreignObject/>",
+            r#"<a href="https://x"><rect/></a>"#,
+        ] {
+            assert!(unsafe_(&svg(e)), "{e}");
+        }
+        assert!(unsafe_(&svg(r#"<rect fill="url(http://x/y)"/>"#)));
+        assert!(unsafe_(&svg(r#"<rect fill="url( 'file:///a' )"/>"#)));
+        assert!(unsafe_(&svg(r#"<rect id="x"/><rect id="x"/>"#)));
+        assert!(unsafe_(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:i="urn:x"><i:meta/></svg>"#
+        ));
         assert_eq!(
             check_svg_icon(b"<html xmlns=\"http://www.w3.org/1999/xhtml\"/>"),
             Err(SvgIconError::NotSvg)
@@ -218,39 +326,5 @@ mod tests {
         );
         let big = svg(&format!("<!-- {} -->", "x".repeat(MAX_SVG_BYTES as usize)));
         assert_eq!(check_svg_icon(big.as_bytes()), Err(SvgIconError::TooLarge));
-        let kreis = svg(r##"<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>"##);
-        assert_eq!(
-            check_svg_icon(kreis.as_bytes()),
-            Err(SvgIconError::TooComplex)
-        );
-        let selbst = svg(r##"<g id="a"><use href="#a"/></g>"##);
-        assert_eq!(
-            check_svg_icon(selbst.as_bytes()),
-            Err(SvgIconError::TooComplex)
-        );
-    }
-
-    /// Zehn Stufen mit je zehn `<use>`: 10^10 Elemente nach dem Auflösen; drei Stufen (1 111
-    /// Elemente) gehen durch.
-    #[test]
-    fn use_chain_is_counted_expanded() {
-        let chain = |levels: usize| {
-            let mut s =
-                String::from(r#"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="a0"/>"#);
-            for i in 1..=levels {
-                s.push_str(&format!(r#"<g id="a{i}">"#));
-                for _ in 0..10 {
-                    s.push_str(&format!(r##"<use href="#a{}"/>"##, i - 1));
-                }
-                s.push_str("</g>");
-            }
-            s.push_str(&format!(r##"</defs><use href="#a{levels}"/></svg>"##));
-            s
-        };
-        assert_eq!(check_svg_icon(chain(3).as_bytes()), Ok(()));
-        assert_eq!(
-            check_svg_icon(chain(10).as_bytes()),
-            Err(SvgIconError::TooComplex)
-        );
     }
 }

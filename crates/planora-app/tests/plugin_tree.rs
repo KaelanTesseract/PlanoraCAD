@@ -912,3 +912,63 @@ fn hallo_node_context_menu() {
     );
     knoten(&ws, "Hallo (2)");
 }
+
+/// K-002, Fix-Runde 1: Die Prüfung ist eine Positivliste. Marker, Masken, tiefe Verschachtelung,
+/// ein Verlauf mit `href`-Kreis und das Attribut `style` werden abgelehnt (Paket und Katalog);
+/// ein normales Symbol mit Verlauf wird angenommen. (Die `<use>`-Ketten prüft
+/// `planora-plugin-package` selbst; sie hier zu rastern könnte ohne Prüfung hängen.)
+#[test]
+fn svg_positive_list_enforced() {
+    let dir = common::temp_root("planora-icon-svg-liste");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ctx = egui::Context::default();
+    let svg = |inner: &str| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">{inner}</svg>"#)
+    };
+    let boese = [
+        (
+            "marker.svg",
+            svg(
+                r##"<defs><marker id="m"><path d="M0 0h1"/></marker></defs><path d="M0 0L1 1L2 2" stroke="#000" marker-mid="url(#m)"/>"##,
+            ),
+        ),
+        (
+            "maske.svg",
+            svg(
+                r##"<defs><mask id="k"><rect width="9" height="9" fill="#fff"/></mask></defs><rect width="9" height="9" mask="url(#k)"/>"##,
+            ),
+        ),
+        (
+            "tief.svg",
+            svg(&format!(
+                "{}<rect width=\"9\" height=\"9\"/>{}",
+                "<g>".repeat(100),
+                "</g>".repeat(100)
+            )),
+        ),
+        (
+            "kreis.svg",
+            svg(
+                r##"<defs><linearGradient id="a" href="#b"/><linearGradient id="b" href="#a"/></defs><rect width="9" height="9" fill="url(#a)"/>"##,
+            ),
+        ),
+        (
+            "stil.svg",
+            svg(r#"<rect width="9" height="9" style="fill:red"/>"#),
+        ),
+    ];
+    for (name, text) in &boese {
+        std::fs::write(dir.join(name), text).unwrap();
+        assert!(
+            planora_app::canvas::view::image_of(&ctx, Some(&dir), name).is_none(),
+            "{name} angenommen"
+        );
+        assert!(
+            planora_app::addins_window::decode_symbol(text.as_bytes()).is_none(),
+            "{name} im Katalog angenommen"
+        );
+    }
+    std::fs::write(dir.join("gut.svg"), SVG).unwrap();
+    assert!(planora_app::canvas::view::image_of(&ctx, Some(&dir), "gut.svg").is_some());
+    assert!(planora_app::addins_window::decode_symbol(SVG.as_bytes()).is_some());
+}

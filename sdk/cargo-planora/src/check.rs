@@ -318,8 +318,8 @@ pub fn sprachen_pruefen(sprachen: &BTreeMap<String, Vec<u8>>) -> Vec<Befund> {
 
 /// Ein Symbol: PNG mit höchstens 256 × 256 Pixeln und 256 KiB, oder (`.svg`, Restpunkte
 /// Task 13) ein SVG nach der Prüfung des Programms ([`planora_plugin_package::check_svg_icon`]:
-/// höchstens 256 KiB, nichts von außen, keine Bilder, Filter und Muster, begrenzte
-/// `<use>`-Ketten). Das Programm rastert SVG auf höchstens 256 × 256 Pixel.
+/// höchstens 256 KiB, Positivliste einfacher Formen und Verläufe, nichts von außen, Tiefe
+/// höchstens 32). Das Programm rastert SVG auf höchstens 256 × 256 Pixel.
 pub fn symbol_pruefen(name: &str, inhalt: &[u8]) -> Option<Befund> {
     use planora_plugin_package::SvgIconError;
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
