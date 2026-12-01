@@ -168,9 +168,21 @@ fn value_text_short(value: f64, unit: ParamUnit) -> String {
 fn mark_unit(text: &str, unit: ParamUnit, scope: &ParamScope, old: DisplayUnit) -> Option<String> {
     let lookup = |n: &str| scope.lookup(n);
     match formula_field::classify(text)? {
-        FieldInput::Number(_) => Some(format!("{} {}", text.trim(), old.id())),
+        FieldInput::Number(v) => {
+            // Wie `formula_field::resolve`: Schreibweisen, die der Formelleser nicht kennt („1e3“,
+            // „5.“), werden zuerst als Zahltext geschrieben, sonst wäre „1e3 mm“ ungültig.
+            let t = text.trim();
+            let t = if planora_feature::expr::parse(t).is_ok() {
+                t.to_string()
+            } else {
+                planora_feature::expr::value_text(v).ok()?
+            };
+            Some(format!("{t} {}", old.id()))
+        }
         FieldInput::Formula(f) if old == DisplayUnit::Millimeter => {
-            // `display_formula` schreibt „mm“ an jede bloße Länge (ungültig: Text unverändert).
+            // `display_formula` schreibt „mm“ nur, wenn die Zieleinheit nicht mm ist (bei mm gibt
+            // es den Text unverändert zurück). Hier ist `old` mm, die neue Anzeigeeinheit also
+            // zwingend eine andere; es gibt nur Zoll. Darum steht `Zoll` fest da.
             Some(planora_feature::expr::display_formula(
                 &f,
                 unit,

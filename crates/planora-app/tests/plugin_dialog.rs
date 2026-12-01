@@ -2344,3 +2344,58 @@ fn preview_uses_value_column_width() {
         assert!(vorschau.min.x > label, "{vorschau:?} {label}");
     });
 }
+
+/// Schreibweisen, die der Formelleser nicht kennt („1e3“, „5.“), bleiben beim Wechsel gültig und
+/// behalten ihren Wert; der Weg mm → Zoll → mm ergibt denselben Wert ohne doppelte Einheit.
+#[test]
+fn unit_switch_exotic_numbers_and_round_trip() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        for (tippe, mm) in [("1e3", 1000.0), ("5.", 5.0), ("12", 12.0)] {
+            let ctx = kontext();
+            let mut d = dialog_mit(vec![feld(
+                "laenge",
+                "probe-breite",
+                zahl(50.8, Unit::Length),
+            )]);
+            let (_, seen) = with_unit(DisplayUnit::Millimeter, || {
+                dialog_bild(&ctx, &mut d, vec![])
+            });
+            let at = spalte(&seen, &["Breite"], "Breite", 30.0);
+            with_unit(DisplayUnit::Millimeter, || {
+                dialog_klick(&ctx, &mut d, at);
+                dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
+                dialog_bild(&ctx, &mut d, vec![Event::Text(tippe.into())]);
+            });
+            let scope = ParamScope::default();
+            with_unit(DisplayUnit::Zoll, || {
+                dialog_bild(&ctx, &mut d, vec![]);
+                dialog_bild(&ctx, &mut d, vec![]);
+            });
+            let text = d.number_texts.get("laenge").cloned().unwrap();
+            assert!(!d.has_invalid_number(&scope), "{tippe}: ungültig: {text}");
+            let (v, _) = with_unit(DisplayUnit::Zoll, || {
+                plugin_dialog::resolve_number(&text, ParamUnit::Length, &scope)
+            })
+            .unwrap();
+            assert!((v - mm).abs() < 1e-9, "{tippe}: {text} = {v}");
+            // Zurück auf mm: derselbe Wert, die Einheit steht nicht doppelt.
+            with_unit(DisplayUnit::Millimeter, || {
+                dialog_bild(&ctx, &mut d, vec![]);
+                dialog_bild(&ctx, &mut d, vec![]);
+            });
+            let text = d.number_texts.get("laenge").cloned().unwrap();
+            assert!(!d.has_invalid_number(&scope), "{tippe}: ungültig: {text}");
+            assert!(text.matches("mm").count() <= 1, "{text}");
+            assert!(!text.contains("in"), "{text}");
+            let (v, _) = with_unit(DisplayUnit::Millimeter, || {
+                plugin_dialog::resolve_number(&text, ParamUnit::Length, &scope)
+            })
+            .unwrap();
+            assert!((v - mm).abs() < 1e-9, "{tippe}: {text} = {v}");
+            assert_eq!(
+                d.all_values().first().map(|(_, v)| v.clone()),
+                Some(FieldValue::Number((mm, String::new())))
+            );
+        }
+    });
+}
