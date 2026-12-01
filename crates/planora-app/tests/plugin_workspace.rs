@@ -1371,3 +1371,50 @@ fn detach_via_switcher_context_menu() {
         "Fenster offen"
     );
 }
+
+/// Prüfung Task 11: Nach einem zweiten Rechtsklick an anderer Stelle des Eintrags liegt das Menü
+/// „Abdocken“ weiter vor der Liste: Ein Klick darauf dockt ab, statt den Bereich zu wechseln.
+#[test]
+fn detach_menu_stays_above_list_after_second_right_click() {
+    let mut r = rig_fenster("umschalter-zweimal");
+    let shot = r.settle();
+    let feld = shot
+        .0
+        .iter()
+        .find(|(t, _)| t == "Konstruktion")
+        .map(|(_, rect)| *rect)
+        .expect("Umschalter");
+    r.click(feld.center());
+    let shot = r.settle();
+    let eintrag = shot
+        .0
+        .iter()
+        .find(|(t, rect)| t == "Prüfen" && rect.min.y > feld.max.y)
+        .map(|(_, rect)| *rect)
+        .expect("Arbeitsbereich in der Liste");
+    let rechts = |r: &mut Rig, at: Pos2| {
+        let knopf = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            modifiers: Modifiers::default(),
+            pressed,
+        };
+        r.frame(vec![Event::PointerMoved(at)]);
+        r.frame(vec![knopf(true)]);
+        r.frame(vec![knopf(false)]);
+    };
+    rechts(&mut r, eintrag.center());
+    r.settle();
+    // Zweiter Rechtsklick weiter links im selben Eintrag: das Menü steht dann links unten.
+    rechts(&mut r, eintrag.left_center() + vec2(4.0, 0.0));
+    let shot = r.settle();
+    let text = shot
+        .0
+        .iter()
+        .find(|(t, _)| t == "Abdocken")
+        .map(|(_, rect)| *rect)
+        .expect("Menü „Abdocken“");
+    r.click(text.center());
+    r.settle();
+    assert!(abgedockt(&r), "das Menü lag vor der Liste");
+}

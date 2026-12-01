@@ -946,8 +946,8 @@ fn end_tools_keeps_view_and_selection_events() {
     );
 }
 
-/// E3-040: Strg+Z beendet ein Werkzeug des Plug-ins auch dann (`switched`), wenn es nichts
-/// rückgängig zu machen gibt.
+/// E3-040: Strg+Z bricht ein Werkzeug des Plug-ins immer ab (`cancelled`, nur lesend), auch wenn
+/// es nichts rückgängig zu machen gibt.
 #[test]
 fn undo_with_empty_history_ends_plugin_tool() {
     let mut ws = arbeitsbereich("rueck-leer");
@@ -959,7 +959,7 @@ fn undo_with_empty_history_ends_plugin_tool() {
     assert!(!werkzeug_laeuft(&ws), "das Werkzeug ist zu Ende");
     assert_eq!(
         letztes_ende(&mut ws),
-        Some((ToolEnd::Switched, CanvasMode::Write))
+        Some((ToolEnd::Cancelled, CanvasMode::ReadOnly))
     );
     assert_eq!(schritte(&ws), 0);
 }
@@ -982,11 +982,9 @@ fn undo_in_sketch_ends_plugin_tool() {
     commands::run_action(&mut ws, Action::Undo);
     assert!(ws.active_tab().state.sketch_session.is_some());
     assert!(!werkzeug_laeuft(&ws), "das Werkzeug ist zu Ende");
-    // Schreiben darf es bei offener Skizze nicht mehr (das Dokument ist gesperrt).
-    let msgs = nachrichten(&mut ws);
-    assert!(
-        msgs.iter().any(|m| m.contains("werkzeug-ende switched")),
-        "{msgs:?}"
+    assert_eq!(
+        letztes_ende(&mut ws),
+        Some((ToolEnd::Cancelled, CanvasMode::ReadOnly))
     );
     assert_eq!(schritte(&ws), vorher, "der Verlauf bleibt");
 }

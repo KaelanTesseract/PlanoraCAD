@@ -179,6 +179,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, list: &[Space]) -> Option<C
                             .show(ui, |ui| ui.button(tr!("canvas-detach")))
                             .inner
                     });
+                // Die Liste hebt sich bei jedem Druck nach oben; das Menü bleibt davor.
+                ctx.move_to_top(menu.response.layer_id);
                 if menu.inner.clicked() {
                     chosen = Some(Choice::Detach(w));
                     ctx.data_mut(|d| d.remove::<(WsRef, egui::Pos2)>(menu_id));
