@@ -1758,17 +1758,21 @@ pub(crate) fn redo_active(ws: &mut Workspace) {
 }
 
 fn history_step(ws: &mut Workspace, undo: bool) {
-    // Wie in Fusion bricht Rückgängig (und Wiederholen) einen offenen Befehl ab: ein offener
-    // langer Schritt eines Plug-ins wird verworfen, und der Verlauf bleibt diesmal unberührt.
+    // Eine Regel wie in Fusion: Rückgängig (und Wiederholen) bricht zuerst alles Laufende ab –
+    // einen offenen langen Schritt eines Plug-ins (verworfen) und die Werkzeuge der Zeichenfläche
+    // (`tool-ended(cancelled)`, nur lesend, hinterlässt nichts). Wurde etwas abgebrochen, endet
+    // dieser Tastendruck dort, und der Verlauf bleibt unberührt; erst der nächste springt.
     let active = ws.active_tab().id;
-    if crate::plugin_document::cancel_long_steps(ws, Some(active)) {
+    let long = crate::plugin_document::cancel_long_steps(ws, Some(active));
+    let tools = crate::plugin_canvas::end_tools(
+        ws,
+        active,
+        planora_plugin_host::runtime::ToolEnd::Cancelled,
+    );
+    crate::plugin_canvas::deliver(ws);
+    if long || tools {
         return;
     }
-    // Wie in Fusion bricht Rückgängig (und Wiederholen) den laufenden Befehl ab, in jedem Fall und
-    // vor dem Schritt: Ein Werkzeug des Plug-ins endet mit `tool-ended(cancelled)` (nur lesend,
-    // hinterlässt nichts), auch wenn der Verlauf nicht springt (leer, gesperrt, offene Skizze).
-    crate::plugin_canvas::end_tools(ws, active, planora_plugin_host::runtime::ToolEnd::Cancelled);
-    crate::plugin_canvas::deliver(ws);
     step_history(ws, undo);
 }
 

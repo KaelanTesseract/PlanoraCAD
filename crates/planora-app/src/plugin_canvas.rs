@@ -309,17 +309,23 @@ impl CanvasShared {
 /// noch bekommen sollte, entfällt, und `tool-ended(end)` kommt in die `outbox` des Tabs –
 /// `cancelled` (Rückgängig, Tab-Wechsel) nur lesend, damit der Abbruch nichts hinterlässt.
 /// Zugestellt wird mit [`deliver`]. Ein laufendes Ziehen im Tab bricht still ab (Befehl,
-/// Rückgängig und Tab-Wechsel sind Abbruch wie Esc).
-pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) {
-    end_tools_where(ws, tab, end, |_| true);
+/// Rückgängig und Tab-Wechsel sind Abbruch wie Esc). Gibt an, ob ein Werkzeug lief.
+pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) -> bool {
+    end_tools_where(ws, tab, end, |_| true)
 }
 
 /// Wie [`end_tools`], nur für die Arbeitsbereiche, für die `which` gilt (die übrigen, etwa die
-/// Fläche in einem eigenen Fenster, arbeiten weiter).
-pub fn end_tools_where(ws: &mut Workspace, tab: u64, end: ToolEnd, which: impl Fn(WsRef) -> bool) {
+/// Fläche in einem eigenen Fenster, arbeiten weiter). Gibt an, ob ein Werkzeug lief.
+pub fn end_tools_where(
+    ws: &mut Workspace,
+    tab: u64,
+    end: ToolEnd,
+    which: impl Fn(WsRef) -> bool,
+) -> bool {
     let ended = ws.plugins.document.canvas.take_tools(tab, &which);
+    let any = !ended.is_empty();
     let Some(i) = ws.tab_index(tab) else {
-        return;
+        return any;
     };
     for (_, v) in ws.tabs[i]
         .state
@@ -331,7 +337,7 @@ pub fn end_tools_where(ws: &mut Workspace, tab: u64, end: ToolEnd, which: impl F
         v.cancel_drag();
     }
     if ended.is_empty() {
-        return;
+        return false;
     }
     let mode = if matches!(end, ToolEnd::Cancelled) {
         CanvasMode::ReadOnly
@@ -339,14 +345,24 @@ pub fn end_tools_where(ws: &mut Workspace, tab: u64, end: ToolEnd, which: impl F
         CanvasMode::Write
     };
     // Es entfallen nur die Ereignisse des Werkzeugs; Ansicht und Auswahl hat das Plug-in noch
-    // nicht erfahren und bekommt sie weiter (E3-033).
+    // nicht erfahren und bekommt sie weiter (E3-033). Nach `cancelled` nur lesend: Ein `commit`
+    // darin hinterließe sonst nach dem Abbruch doch einen Schritt.
     let outbox = &mut ws.tabs[i].state.canvas_ui.outbox;
-    outbox.retain(|(w, e, _)| !ended.contains(w) || survives_tool_end(e));
+    outbox.retain_mut(|(w, e, m)| {
+        if !ended.contains(w) {
+            return true;
+        }
+        if mode == CanvasMode::ReadOnly {
+            *m = CanvasMode::ReadOnly;
+        }
+        survives_tool_end(e)
+    });
     outbox.extend(
         ended
             .into_iter()
             .map(|w| (w, CanvasEvent::ToolEnded(end), mode)),
     );
+    true
 }
 
 /// Gehört das wartende Ereignis nicht dem Werkzeug, sondern der Fläche: Auswahl und Ansicht
