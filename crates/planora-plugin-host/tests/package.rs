@@ -292,6 +292,28 @@ fn package_rejects_duplicate_entries() {
     }
 }
 
+/// Einträge, die sich nur in der Groß-/Kleinschreibung unterscheiden, landen unter Windows in
+/// derselben Datei; sie gelten darum als doppelt.
+#[test]
+fn package_rejects_duplicates_differing_in_case() {
+    for (first, dup) in [
+        ("icons/a.png", "icons/A.PNG"),
+        ("languages/de.ftl", "languages/DE.ftl"),
+    ] {
+        let data = zip_file(&[
+            it("plugin.toml", MANIFEST.as_bytes()),
+            wasm_ok(),
+            it(first, b"a = b\n"),
+            it(dup, b"a = b\n"),
+        ]);
+        let e = Package::read(&data).err().unwrap();
+        assert!(
+            matches!(e, PackageError::Duplicate { ref name } if name == dup),
+            "{dup}: {e:?}"
+        );
+    }
+}
+
 /// Namen von Symbolen und Sprachdateien mit ungewöhnlichen Zeichen werden übergangen (wie
 /// unbekannte Einträge); das Paket lädt.
 #[test]
@@ -310,6 +332,17 @@ fn package_skips_unsafe_icon_and_language_names() {
         it("languages/a b.ftl", b"a = b\n"),
         it("languages/..ftl", b"a = b\n"),
         it("languages/.ftl", b"a = b\n"),
+        // Windows-Gerätenamen (auch mit Endung, ohne Rücksicht auf die Schreibung) und Namen
+        // mit Punkt am Ende würden beim Auspacken auf ein Gerät oder eine andere Datei zeigen.
+        it("icons/COM1", b"x"),
+        it("icons/nul", b"x"),
+        it("icons/LPT1.png", b"x"),
+        it("icons/aux.dark.png", b"x"),
+        it("icons/Prn.png", b"x"),
+        it("icons/a.png.", b"x"),
+        it("languages/CON.ftl", b"a = b\n"),
+        it("languages/com9.ftl", b"a = b\n"),
+        it("languages/en..ftl", b"a = b\n"),
     ]);
     let p = Package::read(&data).unwrap();
     assert_eq!(

@@ -21,7 +21,9 @@ pub use code::Coded;
 pub use features::HOST_FEATURES;
 pub use license_list::{Library, LicenseList, Licenses, read_licenses};
 pub use manifest::{Manifest, ManifestError, Right};
-pub use package::{Package, PackageError, PluginFiles, Signature, write_package};
+pub use package::{
+    DEVICE_NAMES, Package, PackageError, PluginFiles, Signature, is_device_name, write_package,
+};
 pub use svg_icon::{SvgIconError, check_svg_icon};
 pub use wasi::{WASI_INTERFACES, WASI_VERSION, wasi_import_ok};
 pub use zip::{ZipRead, ZipReadError, ZipReadLimits, write_zip};
