@@ -13,20 +13,19 @@ use planora_plugin::types::{
     Section, TreeEvent, TreeNode,
 };
 use planora_plugin::{Plugin, document, files, model, rights, tr, ui};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Schema der Daten im Dokument (steht auch als `document-schema` im Manifest).
 const SCHEMA: u32 = 1;
 
-/// Kennung der offenen Datei-Anfrage von „Text importieren“ (0 = keine).
-static DATEI_ANFRAGE: AtomicU64 = AtomicU64::new(0);
-
-/// Kennung der offenen Rechte-Anfrage von „Profil lesen“ (0 = keine).
-static RECHT_ANFRAGE: AtomicU64 = AtomicU64::new(0);
-
-/// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können).
+/// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können). Sein Zustand steht
+/// in der Struktur, nicht in `static`: Jede Instanz (auch ein Job oder ein Test) hat ihren eigenen.
 #[derive(Default)]
-pub struct Hallo;
+pub struct Hallo {
+    /// Kennung der offenen Datei-Anfrage von „Text importieren“ (0 = keine).
+    datei_anfrage: RequestId,
+    /// Kennung der offenen Rechte-Anfrage von „Profil lesen“ (0 = keine).
+    recht_anfrage: RequestId,
+}
 
 fn befehl(id: &str, label_key: &str) -> Command {
     Command {
@@ -133,8 +132,7 @@ impl Plugin for Hallo {
                     label_key: "hallo-textdateien".into(),
                     extensions: vec!["txt".into()],
                 };
-                let r = ui::choose_file(FileMode::Open, &[filter], "");
-                DATEI_ANFRAGE.store(r, Ordering::Relaxed);
+                self.datei_anfrage = ui::choose_file(FileMode::Open, &[filter], "");
                 Ok(())
             }
             "profil-lesen" => {
@@ -142,8 +140,7 @@ impl Plugin for Hallo {
                 if rights::granted(Right::ModelRead) {
                     profil_dialog()
                 } else {
-                    let r = rights::request(Right::ModelRead);
-                    RECHT_ANFRAGE.store(r, Ordering::Relaxed);
+                    self.recht_anfrage = rights::request(Right::ModelRead);
                     Ok(())
                 }
             }
@@ -191,8 +188,8 @@ impl Plugin for Hallo {
     }
 
     fn on_result(&mut self, id: RequestId, result: RequestResult) {
-        if id == DATEI_ANFRAGE.load(Ordering::Relaxed) {
-            DATEI_ANFRAGE.store(0, Ordering::Relaxed);
+        if id == self.datei_anfrage {
+            self.datei_anfrage = 0;
             let griff = match result {
                 RequestResult::File(griff) => griff,
                 // Der Dialog ließ sich nicht zeigen: den Grund melden.
@@ -211,8 +208,8 @@ impl Plugin for Hallo {
                 Err(e) => e,
             };
             ui::message(Level::Info, &text);
-        } else if id == RECHT_ANFRAGE.load(Ordering::Relaxed) {
-            RECHT_ANFRAGE.store(0, Ordering::Relaxed);
+        } else if id == self.recht_anfrage {
+            self.recht_anfrage = 0;
             match result {
                 RequestResult::Granted => {
                     if let Err(e) = profil_dialog() {

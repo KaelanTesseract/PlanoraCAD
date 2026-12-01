@@ -15,7 +15,7 @@ fn host() -> TestHost {
     let mut host = TestHost::new()
         .with_language("en")
         .with_texts("en", include_str!("../languages/en.ftl"));
-    host.start(Hallo).unwrap();
+    host.start(Hallo::default()).unwrap();
     host
 }
 

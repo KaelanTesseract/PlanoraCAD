@@ -5,11 +5,22 @@
 # (sdk/cargo-planora); der Quell-Hash zählt auch die SDK-Quellen (sdk/planora-plugin*), die
 # Arbeitsbereiche (Cargo.toml, Cargo.lock von sdk/ und plugins/) und diese beiden Skripte mit,
 # damit eine Änderung daran ein neues Packen verlangt.
+#
+# Die Pakete hängen nicht vom Ort des Checkouts ab: Pfade im plugin.wasm (Panik-Texte, DWARF von
+# test-faelle) schreibt `--remap-path-prefix` auf feste Platzhalter um, das Repo auf /planora und
+# CARGO_HOME auf /cargo (`cargo planora` selbst ergänzt CARGO_HOME und den Arbeitsbereich plugins/).
+# Die Flags gelten nur für den Bau der Plug-ins, nicht für cargo-planora und source_hash.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 rustup target add wasm32-wasip2
+
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+flags="--remap-path-prefix=$root=/planora"$'\x1f'"--remap-path-prefix=$cargo_home=/cargo"
+
+cargo build --release --quiet --manifest-path sdk/Cargo.toml -p cargo-planora
+planora="${CARGO_TARGET_DIR:-sdk/target}/release/cargo-planora"
 
 daten=crates/planora-plugin-host/tests/data
 temp="$(mktemp -d)"
@@ -19,7 +30,7 @@ trap 'rm -rf "$temp"' EXIT
 shopt -s nullglob
 
 for name in beispiel-hallo beispiel-flaeche beispiel-zahnrad test-faelle; do
-    cargo run --release --quiet --manifest-path sdk/Cargo.toml -p cargo-planora -- \
+    CARGO_ENCODED_RUSTFLAGS="$flags" "$planora" \
         planora pack --manifest-path "plugins/$name/Cargo.toml" --out "$temp/$name"
     pakete=("$temp/$name"/*.pcplugin)
     if [ "${#pakete[@]}" -ne 1 ]; then

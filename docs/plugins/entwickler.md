@@ -240,6 +240,8 @@ Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum 
 
 Eine kleinere `.wasm` (und damit ein kleineres Paket) bekommst du, wenn du im `Cargo.toml` an der Wurzel deines Arbeitsbereichs `[profile.release]` mit `opt-level = "s"`, `lto = true` und `strip = true` setzt. Das nimmt aber die Namen und Zeilen aus der `.wasm`, die der [Stacktrace](#protokoll-und-absturzdiagnose) braucht; für den Entwicklermodus nimmst du darum den Bau von `cargo planora build` (Debug).
 
+`cargo planora build` und `pack` schreiben die Pfade in der `.wasm` (Texte von Paniken, Debug-Angaben) auf feste Platzhalter um (`--remap-path-prefix`): CARGO_HOME wird zu `/cargo`, die Wurzel deines Arbeitsbereichs zu `/plugin`. So verrät ein Paket keine lokalen Pfade wie deinen Benutzernamen. Deine eigenen Flags (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` oder `build.rustflags` in der Cargo-Konfiguration) bleiben dabei erhalten.
+
 ## Das SDK (`planora-plugin`)
 
 Das SDK ist eine Rust-Crate für `wasm32-wasip2`. Sie bringt die WIT-Datei mit (`planora_plugin::WIT`, die Fassung des Vertrags in `CONTRACT_VERSION`, die Fassung der Schnittstelle in `API_VERSION`), erzeugt die Bindungen und legt eine dünne Hülle darüber. Du schreibst kein `wit_bindgen::generate!` und musst die WIT-Datei nicht kopieren.

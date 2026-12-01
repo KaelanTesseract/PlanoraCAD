@@ -87,3 +87,45 @@ fn bau_ohne_rustup_scheitert_mit_hinweis() {
     let e = build_mit(Some(&manifest), false, &|_| ZielStand::Da).unwrap_err();
     assert_eq!(e.code, "cargo-build-failed");
 }
+
+/// Die Pfade von Arbeitsbereich und CARGO_HOME werden auf feste Platzhalter umgeschrieben; die
+/// Flags der Umgebung bleiben, die neuen kommen dahinter (spätere gehen bei rustc vor).
+#[test]
+fn remap_flags_join_existing_flags() {
+    use cargo_planora::build::{Flags, flags_fuer, remap_flags};
+    let neu = remap_flags(Path::new("/w/plugin"), Some(Path::new("/h/.cargo")));
+    assert_eq!(
+        neu,
+        vec![
+            "--remap-path-prefix=/h/.cargo=/cargo".to_string(),
+            "--remap-path-prefix=/w/plugin=/plugin".to_string(),
+        ]
+    );
+    assert_eq!(
+        remap_flags(Path::new("/w"), None),
+        vec!["--remap-path-prefix=/w=/plugin".to_string()]
+    );
+    // Ohne Flags in der Umgebung über `--config` (fügt sich zu den Konfigurationsdateien).
+    assert_eq!(
+        flags_fuer(&neu, None, None),
+        Flags::Config(
+            "build.rustflags=[\"--remap-path-prefix=/h/.cargo=/cargo\",\
+             \"--remap-path-prefix=/w/plugin=/plugin\"]"
+                .into()
+        )
+    );
+    // RUSTFLAGS (Leerzeichen) und CARGO_ENCODED_RUSTFLAGS (0x1f, geht vor): angehängt.
+    let a = "--remap-path-prefix=/h/.cargo=/cargo\u{1f}--remap-path-prefix=/w/plugin=/plugin";
+    assert_eq!(
+        flags_fuer(&neu, None, Some("-C  opt-level=s ".into())),
+        Flags::Umgebung(format!("-C\u{1f}opt-level=s\u{1f}{a}"))
+    );
+    assert_eq!(
+        flags_fuer(&neu, Some("-Ca b".into()), Some("-X".into())),
+        Flags::Umgebung(format!("-Ca b\u{1f}{a}"))
+    );
+    assert_eq!(
+        flags_fuer(&neu, Some(String::new()), None),
+        Flags::Umgebung(a.into())
+    );
+}

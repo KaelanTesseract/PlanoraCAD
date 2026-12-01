@@ -23,7 +23,8 @@ use planora_plugin::tr;
 /// Mehr Zahnräder passen nicht in einen Schritt: so viele Änderungen an Körpern erlaubt das
 /// Programm je Schritt (`max-body-ops`).
 pub const MAX_RAEDER: usize = 1000;
-/// Längere Zeilen sind kein Zahnrad (und schützen vor Dateien ohne Zeilenumbruch).
+/// Längere Zeilen (in Zeichen, ohne Zeilenende) sind kein Zahnrad (und schützen vor Dateien ohne
+/// Zeilenumbruch).
 const MAX_ZEILE: usize = 4096;
 /// Spalten einer Zeile.
 const SPALTEN: usize = 5;
@@ -52,7 +53,7 @@ pub enum Art {
     Wert(&'static str),
     /// Mehr als [`MAX_RAEDER`] Zahnräder.
     ZuViele,
-    /// Die Zeile ist länger als [`MAX_ZEILE`] Bytes.
+    /// Die Zeile ist länger als [`MAX_ZEILE`] Zeichen.
     ZuLang,
 }
 
@@ -108,7 +109,7 @@ impl Leser {
             let ende = suche + p;
             self.zeile += 1;
             // Jede Zeile gleich lang begrenzt, gleich wo die Stückgrenze liegt.
-            if ende - start > MAX_ZEILE {
+            if zu_lang(&puffer[start..ende]) {
                 return Err(Fehler {
                     zeile: self.zeile,
                     art: Art::ZuLang,
@@ -118,7 +119,7 @@ impl Leser {
             start = ende + 1;
             suche = start;
         }
-        if puffer.len() - start > MAX_ZEILE {
+        if zu_lang(&puffer[start..]) {
             return Err(Fehler {
                 zeile: self.zeile + 1,
                 art: Art::ZuLang,
@@ -208,6 +209,19 @@ impl Leser {
         self.raeder.push(rad);
         Ok(())
     }
+}
+
+/// Ist die Zeile (ohne `\n`) länger als [`MAX_ZEILE`] Zeichen? Gezählt werden Zeichen wie in
+/// der Meldung, nicht Bytes: jedes Byte, das kein Folgebyte von UTF-8 ist (bei gültigem UTF-8 so
+/// viele wie `chars().count()`; ein Zeichen über einer Stückgrenze zählt einmal). Ein `\r` am Ende
+/// gehört zum Zeilenende (CRLF) und zählt nicht mit.
+fn zu_lang(zeile: &[u8]) -> bool {
+    // Schnell: Bytes sind nie weniger als Zeichen.
+    if zeile.len() <= MAX_ZEILE {
+        return false;
+    }
+    let zeile = zeile.strip_suffix(b"\r").unwrap_or(zeile);
+    zeile.iter().filter(|b| (**b & 0xC0) != 0x80).count() > MAX_ZEILE
 }
 
 /// Die ganze Liste aus einem Text.

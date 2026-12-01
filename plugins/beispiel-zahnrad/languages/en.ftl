@@ -27,6 +27,7 @@ abstand-waehlen = Pick two bodies; distance and interference appear in the statu
 abstand-ergebnis = Distance: { $abstand } { $laenge } · Interference: { $volumen } { $raum }
 abstand-fehler = Not measurable: { $fehler }
 fehler-lage = Offset and rotation must be numbers.
+fehler-achsabstand = The center distance to the mating gear would be more than { $max } mm.
 satz-befehl = Gear set from list
 gegenrad-befehl = Insert mating gear
 gegenrad-einfuegen = Insert mating gear

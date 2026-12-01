@@ -27,6 +27,7 @@ abstand-waehlen = Zwei Körper wählen; Abstand und Überschneidung stehen in de
 abstand-ergebnis = Abstand: { $abstand } { $laenge } · Überschneidung: { $volumen } { $raum }
 abstand-fehler = Nicht messbar: { $fehler }
 fehler-lage = Verschiebung und Drehung müssen Zahlen sein.
+fehler-achsabstand = Der Achsabstand zum Gegenrad wäre größer als { $max } mm.
 satz-befehl = Zahnradsatz aus Liste
 gegenrad-befehl = Gegenrad einfügen
 gegenrad-einfuegen = Gegenrad einfügen

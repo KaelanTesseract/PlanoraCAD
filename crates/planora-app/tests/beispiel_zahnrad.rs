@@ -901,12 +901,13 @@ fn gegenrad_im_echten_modell() {
             .as_deref(),
         Some("24 Zähne, Modul 2 mm")
     );
-    // Die Räder berühren sich nicht in der Mitte und überschneiden sich nicht: Die Zähne greifen
-    // ineinander (das Gegenrad ist um eine halbe Teilung gedreht).
+    // Die Räder berühren sich nicht und überschneiden sich nicht, die Flanken laufen aber eng
+    // (unter 0,05 Modul): Die Zähne greifen ineinander (das Gegenrad ist um eine halbe Teilung
+    // gedreht).
     let mut s = dienste(&mut ws);
     let abstand = s.model_distance(ZAHNRAD, a, b).unwrap();
     let ueberschneidung = s.model_interference(ZAHNRAD, a, b).unwrap();
-    assert!(abstand > 0.0, "Abstand {abstand}");
+    assert!(abstand > 0.0 && abstand < 0.05 * 2.0, "Abstand {abstand}");
     assert!(
         ueberschneidung.abs() < 1e-6,
         "Überschneidung {ueberschneidung}"
@@ -949,7 +950,7 @@ fn satz_ist_ein_rueckgaengig_schritt() {
         Some("Zahnradsatz einfügen")
     );
     assert!(alle_ok(&ws));
-    // Strg+Z nimmt alle Räder auf einmal zurück.
+    // Rückgängig (wie Strg+Z, hier über `undo()` des Tabs) nimmt alle Räder auf einmal zurück.
     ws.active_tab_mut().undo().unwrap();
     plugin_document::sync(&mut ws);
     let _ = meldungen(&mut ws, &ctx);
@@ -983,7 +984,8 @@ fn baum_folgt_loeschen_rueckgaengig_wiederholen_und_bearbeiten() {
         (b, "Modul 2 mm, 24 Zähne".to_string()),
     ];
     assert_eq!(baum(&mut ws), beide);
-    // Löschen des Nutzers: Baum und Körper stimmen überein, das Gegenrad bleibt erreichbar.
+    // Löschen des Nutzers: Baum und Körper stimmen überein (dass das Gegenrad danach noch eigene
+    // Befehle bekommt, prüft `opposite_gear_reachable`).
     ws.active_tab_mut()
         .state
         .delete_feature(FeatureId(a))
@@ -1019,4 +1021,66 @@ fn baum_folgt_loeschen_rueckgaengig_wiederholen_und_bearbeiten() {
     plugin_document::sync(&mut ws);
     let _ = meldungen(&mut ws, &ctx);
     assert_eq!(baum(&mut ws), beide);
+}
+
+/// L-E7-031 (N1): Ein zweiter „Zahnradsatz aus Liste“, während der erste noch läuft, startet
+/// nichts (kein Datei-Dialog, Meldung `satz-laeuft`); am Ende steht genau ein Schritt.
+#[test]
+fn second_set_rejected() {
+    let (mut ws, ctx) = arbeitsbereich("satz-zweiter");
+    let pfad = liste_schreiben("satz-zweiter", 50);
+    let vorher = schritte(&ws);
+    befehl(&mut ws, &ctx, "satz");
+    assert!(ws.plugins.file_request().is_some(), "kein Datei-Dialog");
+    ws.plugins.finish_file(Some(pfad));
+    // Ein Durchlauf stellt `on-result` zu (der Job startet); sein Ergebnis kommt frühestens beim
+    // nächsten.
+    ws.plugins.update(&mut ws.config);
+    plugin_document::run_command(&mut ws, ZAHNRAD, "satz");
+    assert!(
+        ws.plugins.file_request().is_none(),
+        "kein zweiter Datei-Dialog"
+    );
+    let start = Instant::now();
+    let mut m = Vec::new();
+    while koerper(&ws).len() < 50 {
+        assert!(start.elapsed() < Duration::from_secs(60), "Satz bleibt aus");
+        m = meldungen(&mut ws, &ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    m.extend(meldungen(&mut ws, &ctx));
+    assert!(
+        m.iter().any(
+            |t| t.ends_with("Es läuft schon ein Zahnradsatz; der zweite wird nicht gestartet.")
+        ),
+        "{m:?}"
+    );
+    assert_eq!(koerper(&ws).len(), 50);
+    assert_eq!(schritte(&ws), vorher + 1, "genau ein Schritt");
+}
+
+/// L-E7-031 (N2): Nach dem Löschen des ersten Rads (durch den Nutzer) bleibt das Gegenrad ein
+/// Zahnrad des Plug-ins: „Gegenrad einfügen“ darauf setzt ein neues Rad ein (ein Schritt).
+#[test]
+fn opposite_gear_reachable() {
+    let (mut ws, ctx) = arbeitsbereich("gegenrad-erreichbar");
+    let a = zahnrad(&mut ws, &ctx, werte(20.0, 2.0, 10.0, 8.0));
+    let _ = befehl_mit_ziel(&mut ws, &ctx, "gegenrad", a);
+    let b = koerper(&ws).into_iter().find(|k| *k != a).unwrap();
+    ws.active_tab_mut()
+        .state
+        .delete_feature(FeatureId(a))
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let _ = meldungen(&mut ws, &ctx);
+    assert_eq!(koerper(&ws), vec![b]);
+    let vorher = schritte(&ws);
+    let m = befehl_mit_ziel(&mut ws, &ctx, "gegenrad", b);
+    assert_eq!(schritte(&ws), vorher + 1, "ein Schritt: {m:?}");
+    let neu: Vec<u64> = koerper(&ws).into_iter().filter(|k| *k != b).collect();
+    assert_eq!(neu.len(), 1, "ein neues Gegenrad: {m:?}");
+    // Achsabstand 2·(24 + 24)/2 = 48 mm in +x-Richtung vom Gegenrad aus.
+    let (mb, mc) = (mitte(&ws, b), mitte(&ws, neu[0]));
+    assert!((mc.x - mb.x - 48.0).abs() < 1e-9, "{mb:?} {mc:?}");
+    assert_eq!(baum(&mut ws).len(), 2);
 }

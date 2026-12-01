@@ -58,8 +58,6 @@ use planora_plugin::types::{
 use planora_plugin::{
     Plugin, canvas, clipboard, data, document, files, i18n, job, job_ctx, log, settings, tr, ui,
 };
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Schema der Daten im Dokument (steht auch als `document-schema` im Manifest). Schema 2 kennt im
 /// Art-Byte die Ebene (Bit 1); Schema 1 hat dieselben Bytes ohne dieses Bit. Ein älteres Plug-in
@@ -148,26 +146,58 @@ struct Bearbeiten {
     hoehe: f64,
 }
 
-static WERKZEUG: Mutex<Option<Werkzeug>> = Mutex::new(None);
-/// Die Auswahl je Bereich, wie das Programm sie mit `selection-changed` meldet.
-static AUSWAHL: Mutex<[Vec<u64>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
-/// Sichtbarkeit je Bereich und Ebene (Augen im Baum); gehört nicht ins Dokument.
-static SICHTBAR: Mutex<[[bool; 2]; 2]> = Mutex::new([[true; 2]; 2]);
-static DIALOG: Mutex<Option<Bearbeiten>> = Mutex::new(None);
-/// Was „Löschen“ zuletzt entfernt hat, je Bereich (für „Rückgängig“ in der Statuszeile).
-/// Dazu der Stand der Daten gleich nach dem Löschen: „Rückgängig“ gilt nur, solange das Dokument
-/// noch so aussieht (kein anderer Schritt, kein Rückgängig, kein anderes Tab dazwischen).
-type Geloescht = (Vec<u8>, Vec<Teil>);
-static GELOESCHT: Mutex<[Geloescht; 2]> =
-    Mutex::new([(Vec::new(), Vec::new()), (Vec::new(), Vec::new())]);
-/// Das Dezimalzeichen des Programms (aus `host-info` und `on-environment`).
-static DEZIMAL: Mutex<String> = Mutex::new(String::new());
-/// Zeigt das Programm Längen in Zoll (aus `host-info` und `on-environment`)?
-static ZOLL: AtomicBool = AtomicBool::new(false);
-
-/// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können).
+/// Was „Löschen“ in einem Bereich entfernt hat, für „Rückgängig“ in der Statuszeile: ein Stapel
+/// (je „Löschen“ ein Eintrag, „Rückgängig“ nimmt den obersten) und der Stand der Daten nach dem
+/// letzten Löschen bzw. Zurückholen. Der Stapel gilt nur, solange das Dokument noch so aussieht
+/// (kein anderer Schritt, kein Rückgängig des Programms, kein anderes Tab dazwischen); ein
+/// „Löschen“ nach einem anderen Schritt beginnt ihn neu. Mit dem Rückgängig-Verlauf des Programms
+/// ist er nicht verbunden: Den kann ein Plug-in in 1.0 nicht auslösen.
 #[derive(Default)]
-pub struct Flaeche;
+struct Geloescht {
+    stand: Vec<u8>,
+    stapel: Vec<Vec<Teil>>,
+}
+
+/// Das Plug-in (öffentlich, damit Tests es mit dem Test-Host starten können). Sein Zustand steht
+/// in der Struktur, nicht in `static`: Jede Instanz (auch die eines Jobs oder eines Tests) hat
+/// ihren eigenen.
+pub struct Flaeche {
+    werkzeug: Option<Werkzeug>,
+    /// Die Auswahl je Bereich, wie das Programm sie mit `selection-changed` meldet.
+    auswahl: [Vec<u64>; 2],
+    /// Sichtbarkeit je Bereich und Ebene (Augen im Baum); gehört nicht ins Dokument.
+    sichtbar: [[bool; 2]; 2],
+    dialog: Option<Bearbeiten>,
+    /// Je Bereich: was „Löschen“ entfernt hat.
+    geloescht: [Geloescht; 2],
+    /// Das Dezimalzeichen des Programms (aus `host-info` und `on-environment`).
+    dezimal: String,
+    /// Zeigt das Programm Längen in Zoll (aus `host-info` und `on-environment`)?
+    zoll: bool,
+    /// Der Bereich, in dem „Rechtecke verschieben“ gerade offen ist.
+    verschieben: Option<usize>,
+    /// Die laufenden Jobs „Raster füllen“ (nur die Hauptinstanz hat welche).
+    auftraege: Vec<Auftrag>,
+    /// Die offenen Datei-Dialoge (Kennung aus `ui.choose-file`).
+    anfragen: Vec<(u64, Anfrage)>,
+}
+
+impl Default for Flaeche {
+    fn default() -> Flaeche {
+        Flaeche {
+            werkzeug: None,
+            auswahl: Default::default(),
+            sichtbar: [[true; 2]; 2],
+            dialog: None,
+            geloescht: Default::default(),
+            dezimal: String::new(),
+            zoll: false,
+            verschieben: None,
+            auftraege: Vec::new(),
+            anfragen: Vec::new(),
+        }
+    }
+}
 
 /// Bereich zur Kennung eines Arbeitsbereichs.
 fn bereich_von(ws: &str) -> Option<usize> {
@@ -312,278 +342,6 @@ fn fangpunkte(t: &Teil) -> Vec<[f64; 2]> {
     }
 }
 
-/// Die Ebenen eines Bereichs. Die Linien haben eine feste RGBA-Farbe (Byte-Reihenfolge
-/// [R, G, B, A], als `u32` little-endian), Rahmen und Vorschau Rollen aus dem Design.
-fn ebenen(bereich: usize) -> Vec<LayerInfo> {
-    let sichtbar = SICHTBAR.lock().map(|s| s[bereich]).unwrap_or([true; 2]);
-    vec![
-        LayerInfo {
-            id: "rahmen".into(),
-            label_key: "ebene-rahmen".into(),
-            order: 0,
-            visible: sichtbar[0],
-            selectable: true,
-            color: LayerColor::Role(Rolle::Foreground),
-        },
-        LayerInfo {
-            id: "linien".into(),
-            label_key: "ebene-linien".into(),
-            order: 1,
-            visible: sichtbar[1],
-            selectable: true,
-            color: LayerColor::Rgba(u32::from_le_bytes([0x3a, 0x8e, 0xe6, 0xff])),
-        },
-        LayerInfo {
-            id: "vorschau".into(),
-            label_key: "ebene-vorschau".into(),
-            order: 10,
-            visible: true,
-            selectable: false,
-            color: LayerColor::Role(Rolle::Highlight),
-        },
-    ]
-}
-
-/// Zeichnet die Elemente des Bereichs `bereich` neu: Ebenen, Elemente, Fangpunkte.
-fn zeichnen(bereich: usize, teile: &[Teil]) -> Result<(), String> {
-    let ws = BEREICHE[bereich];
-    canvas::set_layers(ws, &ebenen(bereich))?;
-    gitter_anwenden(bereich);
-    // Erst alle Ebenen leeren: ein Element, das die Ebene gewechselt hat, gehört sonst bis dahin
-    // noch der alten (Kennungen gibt es je Arbeitsbereich nur einmal).
-    for ebene in EBENEN {
-        canvas::clear_layer(ws, ebene)?;
-    }
-    for (i, ebene) in EBENEN.into_iter().enumerate() {
-        let eigene: Vec<&Teil> = teile
-            .iter()
-            .filter(|t| t.bereich == bereich && t.ebene == i)
-            .collect();
-        if !eigene.is_empty() {
-            let mut w = Writer::new();
-            for t in &eigene {
-                w.push(&Element {
-                    id: t.id,
-                    style: stil(false),
-                    geometry: form(t.art, t.a, t.b),
-                });
-            }
-            canvas::upsert(ws, ebene, &w.finish())?;
-        }
-        let punkte: Vec<[f64; 2]> = eigene.iter().flat_map(|t| fangpunkte(t)).collect();
-        canvas::set_snap_points(ws, ebene, &write_points(&punkte))?;
-    }
-    // Das Leeren der Ebenen nimmt dem Programm die Auswahl; was es noch gibt, bleibt gewählt.
-    let auswahl: Vec<u64> = match AUSWAHL.lock() {
-        Ok(mut a) => {
-            a[bereich].retain(|id| teile.iter().any(|t| t.bereich == bereich && t.id == *id));
-            a[bereich].clone()
-        }
-        Err(_) => Vec::new(),
-    };
-    canvas::set_selection(ws, &write_ids(&auswahl))
-}
-
-/// Zeichnet beide Bereiche neu (nach Änderungen am Dokument von außen).
-fn alles_zeichnen() {
-    let teile = laden();
-    for b in 0..BEREICHE.len() {
-        if let Err(e) = zeichnen(b, &teile) {
-            log::write(Level::Warning, &e);
-        }
-    }
-}
-
-// ---------------------------------------------------------------- Werkzeuge
-
-fn werkzeug_beginnen(bereich: usize, art: Art) -> Result<(), String> {
-    canvas::begin_tool(BEREICHE[bereich])?;
-    if let Ok(mut w) = WERKZEUG.lock() {
-        *w = Some(Werkzeug {
-            bereich,
-            art,
-            start: None,
-        });
-    }
-    canvas::set_cursor_hint("hinweis-erster-punkt");
-    Ok(())
-}
-
-/// Ein Klick des Werkzeugs: der erste setzt den Anfang, der zweite übernimmt das Element als
-/// einen Schritt. Das Werkzeug bleibt aktiv: das Rechteck wartet auf einen neuen ersten Punkt,
-/// die Linie setzt am Endpunkt fort.
-fn werkzeug_klick(bereich: usize, pos: [f64; 2]) -> Result<(), String> {
-    let (art, start) = {
-        let mut guard = WERKZEUG.lock().map_err(|e| e.to_string())?;
-        let Some(w) = guard.as_mut().filter(|w| w.bereich == bereich) else {
-            return Ok(());
-        };
-        match w.start {
-            None => {
-                w.start = Some(pos);
-                canvas::set_cursor_hint("hinweis-zweiter-punkt");
-                return Ok(());
-            }
-            Some(s) => (w.art, s),
-        }
-    };
-    // Ein zweiter Klick auf denselben Punkt ergibt nichts; das Werkzeug wartet weiter.
-    let leer = match art {
-        Art::Rechteck => start[0] == pos[0] || start[1] == pos[1],
-        Art::Linie => start == pos,
-    };
-    if leer {
-        return Ok(());
-    }
-    let (a, b) = match art {
-        Art::Rechteck => (
-            [start[0].min(pos[0]), start[1].min(pos[1])],
-            [start[0].max(pos[0]), start[1].max(pos[1])],
-        ),
-        Art::Linie => (start, pos),
-    };
-    let mut teile = laden();
-    teile.push(Teil {
-        id: naechste_id(&teile),
-        bereich,
-        art,
-        ebene: art.ebene(),
-        a,
-        b,
-    });
-    let schritt = match art {
-        Art::Rechteck => "schritt-rechteck",
-        Art::Linie => "schritt-linie",
-    };
-    speichern(&teile, schritt)?;
-    let (start, hinweis) = match art {
-        Art::Rechteck => (None, "hinweis-erster-punkt"),
-        Art::Linie => (Some(pos), "hinweis-zweiter-punkt"),
-    };
-    if let Ok(mut w) = WERKZEUG.lock()
-        && let Some(w) = w.as_mut()
-    {
-        w.start = start;
-    }
-    canvas::set_cursor_hint(hinweis);
-    canvas::clear_layer(BEREICHE[bereich], "vorschau")?;
-    zeichnen(bereich, &teile)
-}
-
-/// Die Vorschau zwischen erstem Punkt und Zeiger.
-fn werkzeug_vorschau(bereich: usize, pos: [f64; 2]) -> Result<(), String> {
-    let (art, start) = match WERKZEUG.lock().ok().as_deref() {
-        Some(Some(w)) if w.bereich == bereich => match w.start {
-            Some(s) => (w.art, s),
-            None => return Ok(()),
-        },
-        _ => return Ok(()),
-    };
-    let ws = BEREICHE[bereich];
-    canvas::clear_layer(ws, "vorschau")?;
-    let e = Element {
-        id: 0,
-        style: stil(true),
-        geometry: form(art, start, pos),
-    };
-    canvas::upsert(ws, "vorschau", &Writer::from(&[e]).finish())
-}
-
-/// Vergisst das Werkzeug, leert die Vorschau und nimmt den Hinweis am Zeiger weg.
-fn werkzeug_aufraeumen(bereich: usize) -> Result<(), String> {
-    if let Ok(mut w) = WERKZEUG.lock() {
-        *w = None;
-    }
-    canvas::set_cursor_hint("");
-    canvas::clear_layer(BEREICHE[bereich], "vorschau")
-}
-
-// ---------------------------------------------------------------- Ändern
-
-/// `drag-finished`: verschiebt die gezogenen Elemente. Ohne den Befehl „Rechtecke verschieben“
-/// ist das ein eigener Schritt (`begin`/`commit`); mit offenem Befehl ein Zwischenstand im
-/// langen Schritt (nur `set`, siehe [`verschieben_beginnen`]).
-fn verschieben(bereich: usize, ids: &[u64], dx: f64, dy: f64) -> Result<(), String> {
-    // Im offenen langen Schritt liefert `document.get` schon den Stand mit den Zwischenständen.
-    let mut teile = laden();
-    let mut bewegt = false;
-    for t in teile
-        .iter_mut()
-        .filter(|t| t.bereich == bereich && ids.contains(&t.id))
-    {
-        t.a = [t.a[0] + dx, t.a[1] + dy];
-        t.b = [t.b[0] + dx, t.b[1] + dy];
-        bewegt = true;
-    }
-    if bewegt {
-        if verschieben_offen() == Some(bereich) {
-            schreiben(&teile)?;
-        } else {
-            speichern(&teile, "schritt-verschieben")?;
-        }
-    }
-    zeichnen(bereich, &teile)
-}
-
-/// Der Bereich, in dem „Rechtecke verschieben“ gerade offen ist.
-static VERSCHIEBEN: Mutex<Option<usize>> = Mutex::new(None);
-
-fn verschieben_offen() -> Option<usize> {
-    VERSCHIEBEN.lock().ok().and_then(|v| *v)
-}
-
-fn verschieben_setzen(bereich: Option<usize>) {
-    if let Ok(mut v) = VERSCHIEBEN.lock() {
-        *v = bereich;
-    }
-}
-
-/// „Rechtecke verschieben“ (wie der Befehl „Verschieben“ in Fusion): öffnet einen langen Schritt
-/// (`begin-long`). Jedes Ziehen der Auswahl ist danach ein Zwischenstand (`set`), den die Fläche
-/// sofort zeigt; Eingabe oder „Verschieben beenden“ übernimmt alles als **einen**
-/// Rückgängig-Schritt (`commit`), Esc oder „Verschieben abbrechen“ verwirft es (`rollback`).
-/// Strg+Z, ein anderes Tab oder eine Skizze brechen ab (`step-cancelled`).
-fn verschieben_beginnen(bereich: usize) -> Result<(), String> {
-    if verschieben_offen().is_some() {
-        return Ok(());
-    }
-    document::begin_long("schritt-rechtecke-verschieben", &[])?;
-    verschieben_setzen(Some(bereich));
-    canvas::set_cursor_hint("hinweis-verschieben");
-    Ok(())
-}
-
-/// Beendet „Rechtecke verschieben“: `true` übernimmt (`commit`), `false` verwirft (`rollback`).
-fn verschieben_beenden(bereich: usize, uebernehmen: bool) -> Result<(), String> {
-    if verschieben_offen() != Some(bereich) {
-        return Ok(());
-    }
-    verschieben_setzen(None);
-    canvas::set_cursor_hint("");
-    let r = if uebernehmen {
-        document::commit()
-    } else {
-        document::rollback();
-        Ok(())
-    };
-    // Nach `rollback` gilt wieder der Stand vor dem Befehl.
-    zeichnen(bereich, &laden())?;
-    r
-}
-
-/// Die Elemente, auf die ein Befehl wirkt: die Auswahl; zeigt `ziel` (Treffer des Rechtsklicks)
-/// auf ein Element außerhalb der Auswahl, nur dieses (wie in Fusion).
-fn ziele(bereich: usize, ziel: Option<u64>) -> Vec<u64> {
-    let auswahl = AUSWAHL
-        .lock()
-        .map(|a| a[bereich].clone())
-        .unwrap_or_default();
-    match ziel {
-        Some(t) if !auswahl.contains(&t) => vec![t],
-        _ => auswahl,
-    }
-}
-
 /// Wie die Elemente verschwinden: „Löschen“ oder „Ausschneiden“ (Namen des Schritts und Text der
 /// Statuszeile).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -592,142 +350,392 @@ enum Weg {
     Ausschneiden,
 }
 
-/// Entfernt die Elemente `ids` des Bereichs als einen Schritt, merkt sie für „Rückgängig“ und
-/// meldet den Erfolg in der Statuszeile (mit dem Knopf „Rückgängig“).
-fn entfernen(bereich: usize, ids: &[u64], weg_art: Weg) -> Result<(), String> {
-    let (weg, bleibt): (Vec<Teil>, Vec<Teil>) = laden()
-        .into_iter()
-        .partition(|t| t.bereich == bereich && ids.contains(&t.id));
-    if weg.is_empty() {
-        return Ok(());
+impl Flaeche {
+    /// Die Ebenen eines Bereichs. Die Linien haben eine feste RGBA-Farbe (Byte-Reihenfolge
+    /// [R, G, B, A], als `u32` little-endian), Rahmen und Vorschau Rollen aus dem Design.
+    fn ebenen(&self, bereich: usize) -> Vec<LayerInfo> {
+        let sichtbar = self.sichtbar[bereich];
+        vec![
+            LayerInfo {
+                id: "rahmen".into(),
+                label_key: "ebene-rahmen".into(),
+                order: 0,
+                visible: sichtbar[0],
+                selectable: true,
+                color: LayerColor::Role(Rolle::Foreground),
+            },
+            LayerInfo {
+                id: "linien".into(),
+                label_key: "ebene-linien".into(),
+                order: 1,
+                visible: sichtbar[1],
+                selectable: true,
+                color: LayerColor::Rgba(u32::from_le_bytes([0x3a, 0x8e, 0xe6, 0xff])),
+            },
+            LayerInfo {
+                id: "vorschau".into(),
+                label_key: "ebene-vorschau".into(),
+                order: 10,
+                visible: true,
+                selectable: false,
+                color: LayerColor::Role(Rolle::Highlight),
+            },
+        ]
     }
-    let (schritt, eins, viele) = match weg_art {
-        Weg::Loeschen => (
-            "schritt-loeschen",
-            "status-geloescht-eins",
-            "status-geloescht",
-        ),
-        Weg::Ausschneiden => (
-            "schritt-ausschneiden",
-            "status-ausgeschnitten-eins",
-            "status-ausgeschnitten",
-        ),
-    };
-    speichern(&bleibt, schritt)?;
-    if let Ok(mut a) = AUSWAHL.lock() {
-        a[bereich].retain(|id| !ids.contains(id));
-    }
-    let n = weg.len();
-    if let Ok(mut g) = GELOESCHT.lock() {
-        g[bereich] = (kodieren(&bleibt), weg);
-    }
-    ui::status(&Status {
-        level: StatusLevel::Success,
-        // Die Argumente sind Texte: die Mehrzahl wählt das Plug-in selbst.
-        text_key: if n == 1 { eins } else { viele }.into(),
-        args: vec![("n".into(), n.to_string())],
-        expires: 5,
-        button: Some(StatusButton {
-            label_key: "status-rueckgaengig".into(),
-            // Befehle müssen angemeldet sein; darum keine Nummer im Befehl, sondern der Stand der
-            // Daten (siehe `Geloescht`).
-            command: format!("rueckgaengig-{}", KUERZEL[bereich]),
-        }),
-    });
-    zeichnen(bereich, &bleibt)
-}
 
-/// Löscht die Elemente `ids` (ein Schritt).
-fn loeschen(bereich: usize, ids: &[u64]) -> Result<(), String> {
-    entfernen(bereich, ids, Weg::Loeschen)
-}
-
-/// Holt die zuletzt gelöschten Elemente zurück (ein Schritt), aber nur, wenn die Daten noch so
-/// sind wie nach dem Löschen; sonst tut es nichts (ein alter Knopf, Tabwechsel, Rückgängig).
-/// Eine Kennung, die inzwischen vergeben ist, bekommt eine neue.
-fn rueckgaengig(bereich: usize) -> Result<(), String> {
-    let mut teile = laden();
-    let zurueck = GELOESCHT
-        .lock()
-        .map(|mut g| {
-            if g[bereich].0 == kodieren(&teile) {
-                std::mem::take(&mut g[bereich].1)
-            } else {
-                Vec::new()
+    /// Zeichnet die Elemente des Bereichs `bereich` neu: Ebenen, Elemente, Fangpunkte.
+    fn zeichnen(&mut self, bereich: usize, teile: &[Teil]) -> Result<(), String> {
+        let ws = BEREICHE[bereich];
+        canvas::set_layers(ws, &self.ebenen(bereich))?;
+        gitter_anwenden(bereich);
+        // Erst alle Ebenen leeren: ein Element, das die Ebene gewechselt hat, gehört sonst bis dahin
+        // noch der alten (Kennungen gibt es je Arbeitsbereich nur einmal).
+        for ebene in EBENEN {
+            canvas::clear_layer(ws, ebene)?;
+        }
+        for (i, ebene) in EBENEN.into_iter().enumerate() {
+            let eigene: Vec<&Teil> = teile
+                .iter()
+                .filter(|t| t.bereich == bereich && t.ebene == i)
+                .collect();
+            if !eigene.is_empty() {
+                let mut w = Writer::new();
+                for t in &eigene {
+                    w.push(&Element {
+                        id: t.id,
+                        style: stil(false),
+                        geometry: form(t.art, t.a, t.b),
+                    });
+                }
+                canvas::upsert(ws, ebene, &w.finish())?;
             }
-        })
-        .unwrap_or_default();
-    if zurueck.is_empty() {
-        // Sichtbar machen, dass der Knopf nichts tut (alter Knopf, Strg+Z, Tabwechsel).
-        ui::status(&Status {
-            level: StatusLevel::Info,
-            text_key: "status-nichts-zurueck".into(),
-            args: Vec::new(),
-            expires: 5,
-            button: None,
+            let punkte: Vec<[f64; 2]> = eigene.iter().flat_map(|t| fangpunkte(t)).collect();
+            canvas::set_snap_points(ws, ebene, &write_points(&punkte))?;
+        }
+        // Das Leeren der Ebenen nimmt dem Programm die Auswahl; was es noch gibt, bleibt gewählt.
+        self.auswahl[bereich]
+            .retain(|id| teile.iter().any(|t| t.bereich == bereich && t.id == *id));
+        canvas::set_selection(ws, &write_ids(&self.auswahl[bereich]))
+    }
+
+    /// Zeichnet beide Bereiche neu (nach Änderungen am Dokument von außen).
+    fn alles_zeichnen(&mut self) {
+        let teile = laden();
+        for b in 0..BEREICHE.len() {
+            if let Err(e) = self.zeichnen(b, &teile) {
+                log::write(Level::Warning, &e);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Werkzeuge
+
+    fn werkzeug_beginnen(&mut self, bereich: usize, art: Art) -> Result<(), String> {
+        canvas::begin_tool(BEREICHE[bereich])?;
+        self.werkzeug = Some(Werkzeug {
+            bereich,
+            art,
+            start: None,
         });
-        return Ok(());
+        canvas::set_cursor_hint("hinweis-erster-punkt");
+        Ok(())
     }
-    let mut id = naechste_id(&teile);
-    let mut ids = Vec::new();
-    for mut t in zurueck {
-        if teile.iter().any(|x| x.id == t.id) {
-            t.id = id;
-            id += 1;
+
+    /// Ein Klick des Werkzeugs: der erste setzt den Anfang, der zweite übernimmt das Element als
+    /// einen Schritt. Das Werkzeug bleibt aktiv: das Rechteck wartet auf einen neuen ersten Punkt,
+    /// die Linie setzt am Endpunkt fort.
+    fn werkzeug_klick(&mut self, bereich: usize, pos: [f64; 2]) -> Result<(), String> {
+        let (art, start) = {
+            let Some(w) = self.werkzeug.as_mut().filter(|w| w.bereich == bereich) else {
+                return Ok(());
+            };
+            match w.start {
+                None => {
+                    w.start = Some(pos);
+                    canvas::set_cursor_hint("hinweis-zweiter-punkt");
+                    return Ok(());
+                }
+                Some(s) => (w.art, s),
+            }
+        };
+        // Ein zweiter Klick auf denselben Punkt ergibt nichts; das Werkzeug wartet weiter.
+        let leer = match art {
+            Art::Rechteck => start[0] == pos[0] || start[1] == pos[1],
+            Art::Linie => start == pos,
+        };
+        if leer {
+            return Ok(());
         }
-        ids.push(t.id);
-        teile.push(t);
+        let (a, b) = match art {
+            Art::Rechteck => (
+                [start[0].min(pos[0]), start[1].min(pos[1])],
+                [start[0].max(pos[0]), start[1].max(pos[1])],
+            ),
+            Art::Linie => (start, pos),
+        };
+        let mut teile = laden();
+        teile.push(Teil {
+            id: naechste_id(&teile),
+            bereich,
+            art,
+            ebene: art.ebene(),
+            a,
+            b,
+        });
+        let schritt = match art {
+            Art::Rechteck => "schritt-rechteck",
+            Art::Linie => "schritt-linie",
+        };
+        speichern(&teile, schritt)?;
+        let (start, hinweis) = match art {
+            Art::Rechteck => (None, "hinweis-erster-punkt"),
+            Art::Linie => (Some(pos), "hinweis-zweiter-punkt"),
+        };
+        if let Some(w) = self.werkzeug.as_mut() {
+            w.start = start;
+        }
+        canvas::set_cursor_hint(hinweis);
+        canvas::clear_layer(BEREICHE[bereich], "vorschau")?;
+        self.zeichnen(bereich, &teile)
     }
-    speichern(&teile, "schritt-rueckgaengig")?;
-    if let Ok(mut a) = AUSWAHL.lock() {
-        a[bereich] = ids;
-    }
-    zeichnen(bereich, &teile)
-}
 
-/// Legt die Elemente `ids` in die Ebene `ebene` (ein Schritt).
-fn ebene_setzen(bereich: usize, ids: &[u64], ebene: usize) -> Result<(), String> {
-    let mut teile = laden();
-    let mut geaendert = false;
-    for t in teile
-        .iter_mut()
-        .filter(|t| t.bereich == bereich && ids.contains(&t.id) && t.ebene != ebene)
-    {
-        t.ebene = ebene;
-        geaendert = true;
+    /// Die Vorschau zwischen erstem Punkt und Zeiger.
+    fn werkzeug_vorschau(&self, bereich: usize, pos: [f64; 2]) -> Result<(), String> {
+        let (art, start) = match &self.werkzeug {
+            Some(w) if w.bereich == bereich => match w.start {
+                Some(s) => (w.art, s),
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let ws = BEREICHE[bereich];
+        canvas::clear_layer(ws, "vorschau")?;
+        let e = Element {
+            id: 0,
+            style: stil(true),
+            geometry: form(art, start, pos),
+        };
+        canvas::upsert(ws, "vorschau", &Writer::from(&[e]).finish())
     }
-    if geaendert {
-        speichern(&teile, "schritt-ebene")?;
-    }
-    zeichnen(bereich, &teile)
-}
 
-/// 1000 Rechtecke und 1000 Linien in einem Raster, als ein Schritt.
-fn zweitausend(bereich: usize) -> Result<(), String> {
-    let mut teile = laden();
-    let mut id = naechste_id(&teile);
-    for i in 0..1000u32 {
-        let x = f64::from(i % 40) * 6.0;
-        let y = f64::from(i / 40) * 6.0;
-        for (art, a, b) in [
-            (Art::Rechteck, [x, y], [x + 4.0, y + 3.0]),
-            (Art::Linie, [x, y + 4.0], [x + 4.0, y + 5.0]),
-        ] {
-            teile.push(Teil {
-                id,
-                bereich,
-                art,
-                ebene: art.ebene(),
-                a,
-                b,
+    /// Vergisst das Werkzeug, leert die Vorschau und nimmt den Hinweis am Zeiger weg.
+    fn werkzeug_aufraeumen(&mut self, bereich: usize) -> Result<(), String> {
+        self.werkzeug = None;
+        canvas::set_cursor_hint("");
+        canvas::clear_layer(BEREICHE[bereich], "vorschau")
+    }
+
+    // ---------------------------------------------------------------- Ändern
+
+    /// `drag-finished`: verschiebt die gezogenen Elemente. Ohne den Befehl „Rechtecke verschieben“
+    /// ist das ein eigener Schritt (`begin`/`commit`); mit offenem Befehl ein Zwischenstand im
+    /// langen Schritt (nur `set`, siehe [`verschieben_beginnen`]).
+    fn verschieben(&mut self, bereich: usize, ids: &[u64], dx: f64, dy: f64) -> Result<(), String> {
+        // Im offenen langen Schritt liefert `document.get` schon den Stand mit den Zwischenständen.
+        let mut teile = laden();
+        let mut bewegt = false;
+        for t in teile
+            .iter_mut()
+            .filter(|t| t.bereich == bereich && ids.contains(&t.id))
+        {
+            t.a = [t.a[0] + dx, t.a[1] + dy];
+            t.b = [t.b[0] + dx, t.b[1] + dy];
+            bewegt = true;
+        }
+        if bewegt {
+            if self.verschieben == Some(bereich) {
+                schreiben(&teile)?;
+            } else {
+                speichern(&teile, "schritt-verschieben")?;
+            }
+        }
+        self.zeichnen(bereich, &teile)
+    }
+
+    /// „Rechtecke verschieben“ (wie der Befehl „Verschieben“ in Fusion): öffnet einen langen Schritt
+    /// (`begin-long`). Jedes Ziehen der Auswahl ist danach ein Zwischenstand (`set`), den die Fläche
+    /// sofort zeigt; Eingabe oder „Verschieben beenden“ übernimmt alles als **einen**
+    /// Rückgängig-Schritt (`commit`), Esc oder „Verschieben abbrechen“ verwirft es (`rollback`).
+    /// Strg+Z, ein anderes Tab oder eine Skizze brechen ab (`step-cancelled`).
+    fn verschieben_beginnen(&mut self, bereich: usize) -> Result<(), String> {
+        if self.verschieben.is_some() {
+            return Ok(());
+        }
+        document::begin_long("schritt-rechtecke-verschieben", &[])?;
+        self.verschieben = Some(bereich);
+        canvas::set_cursor_hint("hinweis-verschieben");
+        Ok(())
+    }
+
+    /// Beendet „Rechtecke verschieben“: `true` übernimmt (`commit`), `false` verwirft (`rollback`).
+    fn verschieben_beenden(&mut self, bereich: usize, uebernehmen: bool) -> Result<(), String> {
+        if self.verschieben != Some(bereich) {
+            return Ok(());
+        }
+        self.verschieben = None;
+        canvas::set_cursor_hint("");
+        let r = if uebernehmen {
+            document::commit()
+        } else {
+            document::rollback();
+            Ok(())
+        };
+        // Nach `rollback` gilt wieder der Stand vor dem Befehl.
+        self.zeichnen(bereich, &laden())?;
+        r
+    }
+
+    /// Die Elemente, auf die ein Befehl wirkt: die Auswahl; zeigt `ziel` (Treffer des Rechtsklicks)
+    /// auf ein Element außerhalb der Auswahl, nur dieses (wie in Fusion).
+    fn ziele(&self, bereich: usize, ziel: Option<u64>) -> Vec<u64> {
+        let auswahl = self.auswahl[bereich].clone();
+        match ziel {
+            Some(t) if !auswahl.contains(&t) => vec![t],
+            _ => auswahl,
+        }
+    }
+
+    /// Entfernt die Elemente `ids` des Bereichs als einen Schritt, merkt sie für „Rückgängig“ und
+    /// meldet den Erfolg in der Statuszeile (mit dem Knopf „Rückgängig“).
+    fn entfernen(&mut self, bereich: usize, ids: &[u64], weg_art: Weg) -> Result<(), String> {
+        let vorher = laden();
+        let stand_vorher = kodieren(&vorher);
+        let (weg, bleibt): (Vec<Teil>, Vec<Teil>) = vorher
+            .into_iter()
+            .partition(|t| t.bereich == bereich && ids.contains(&t.id));
+        if weg.is_empty() {
+            return Ok(());
+        }
+        let (schritt, eins, viele) = match weg_art {
+            Weg::Loeschen => (
+                "schritt-loeschen",
+                "status-geloescht-eins",
+                "status-geloescht",
+            ),
+            Weg::Ausschneiden => (
+                "schritt-ausschneiden",
+                "status-ausgeschnitten-eins",
+                "status-ausgeschnitten",
+            ),
+        };
+        speichern(&bleibt, schritt)?;
+        self.auswahl[bereich].retain(|id| !ids.contains(id));
+        let n = weg.len();
+        let g = &mut self.geloescht[bereich];
+        // Ein anderer Schritt seit dem letzten Löschen (oder Zurückholen): Die älteren Einträge
+        // passen nicht mehr zum Dokument.
+        if g.stand != stand_vorher {
+            g.stapel.clear();
+        }
+        g.stapel.push(weg);
+        g.stand = kodieren(&bleibt);
+        ui::status(&Status {
+            level: StatusLevel::Success,
+            // Die Argumente sind Texte: die Mehrzahl wählt das Plug-in selbst.
+            text_key: if n == 1 { eins } else { viele }.into(),
+            args: vec![("n".into(), n.to_string())],
+            expires: 5,
+            button: Some(StatusButton {
+                label_key: "status-rueckgaengig".into(),
+                // Befehle müssen angemeldet sein; darum keine Nummer im Befehl, sondern der Stand der
+                // Daten (siehe `Geloescht`).
+                command: format!("rueckgaengig-{}", KUERZEL[bereich]),
+            }),
+        });
+        self.zeichnen(bereich, &bleibt)
+    }
+
+    /// Löscht die Elemente `ids` (ein Schritt).
+    fn loeschen(&mut self, bereich: usize, ids: &[u64]) -> Result<(), String> {
+        self.entfernen(bereich, ids, Weg::Loeschen)
+    }
+
+    /// Holt die zuletzt gelöschten Elemente zurück (ein Schritt), aber nur, wenn die Daten noch so
+    /// sind wie nach dem letzten Löschen bzw. Zurückholen; sonst tut es nichts (ein alter Knopf,
+    /// Tabwechsel, Rückgängig). Wiederholt holt es nacheinander frühere „Löschen“ zurück (siehe
+    /// [`Geloescht`]). Eine Kennung, die inzwischen vergeben ist, bekommt eine neue.
+    fn rueckgaengig(&mut self, bereich: usize) -> Result<(), String> {
+        let mut teile = laden();
+        let g = &self.geloescht[bereich];
+        let zurueck = if g.stand == kodieren(&teile) {
+            g.stapel.last().cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if zurueck.is_empty() {
+            // Sichtbar machen, dass der Knopf nichts tut (alter Knopf, Strg+Z, Tabwechsel).
+            ui::status(&Status {
+                level: StatusLevel::Info,
+                text_key: "status-nichts-zurueck".into(),
+                args: Vec::new(),
+                expires: 5,
+                button: None,
             });
-            id += 1;
+            return Ok(());
         }
+        let mut id = naechste_id(&teile);
+        let mut ids = Vec::new();
+        for mut t in zurueck {
+            if teile.iter().any(|x| x.id == t.id) {
+                t.id = id;
+                id += 1;
+            }
+            ids.push(t.id);
+            teile.push(t);
+        }
+        speichern(&teile, "schritt-rueckgaengig")?;
+        // Erst nach dem Schritt vom Stapel: Scheitert er, bleibt der Eintrag.
+        let g = &mut self.geloescht[bereich];
+        g.stapel.pop();
+        g.stand = kodieren(&teile);
+        self.auswahl[bereich] = ids;
+        self.zeichnen(bereich, &teile)
     }
-    speichern(&teile, "schritt-zweitausend")?;
-    zeichnen(bereich, &teile)?;
-    canvas::fit_view(BEREICHE[bereich]);
-    Ok(())
+
+    /// Legt die Elemente `ids` in die Ebene `ebene` (ein Schritt).
+    fn ebene_setzen(&mut self, bereich: usize, ids: &[u64], ebene: usize) -> Result<(), String> {
+        let mut teile = laden();
+        let mut geaendert = false;
+        for t in teile
+            .iter_mut()
+            .filter(|t| t.bereich == bereich && ids.contains(&t.id) && t.ebene != ebene)
+        {
+            t.ebene = ebene;
+            geaendert = true;
+        }
+        if geaendert {
+            speichern(&teile, "schritt-ebene")?;
+        }
+        self.zeichnen(bereich, &teile)
+    }
+
+    /// 1000 Rechtecke und 1000 Linien in einem Raster, als ein Schritt.
+    fn zweitausend(&mut self, bereich: usize) -> Result<(), String> {
+        let mut teile = laden();
+        let mut id = naechste_id(&teile);
+        for i in 0..1000u32 {
+            let x = f64::from(i % 40) * 6.0;
+            let y = f64::from(i / 40) * 6.0;
+            for (art, a, b) in [
+                (Art::Rechteck, [x, y], [x + 4.0, y + 3.0]),
+                (Art::Linie, [x, y + 4.0], [x + 4.0, y + 5.0]),
+            ] {
+                teile.push(Teil {
+                    id,
+                    bereich,
+                    art,
+                    ebene: art.ebene(),
+                    a,
+                    b,
+                });
+                id += 1;
+            }
+        }
+        speichern(&teile, "schritt-zweitausend")?;
+        self.zeichnen(bereich, &teile)?;
+        canvas::fit_view(BEREICHE[bereich]);
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------- Einstellungen, Tooltip
@@ -790,51 +798,44 @@ fn einstellungen() -> Dialog {
     }
 }
 
-/// Merkt das Dezimalzeichen des Programms.
-fn dezimal_merken(zeichen: &str) {
-    if let Ok(mut d) = DEZIMAL.lock() {
-        *d = zeichen.to_string();
+impl Flaeche {
+    /// Merkt das Dezimalzeichen des Programms.
+    fn dezimal_merken(&mut self, zeichen: &str) {
+        self.dezimal = zeichen.to_string();
     }
-}
 
-/// Eine Länge für den Tooltip: in der Einheit des Programms, auf zwei Stellen gerundet.
-fn laengentext(mm: f64) -> String {
-    let v = if ZOLL.load(Ordering::Relaxed) {
-        mm / 25.4
-    } else {
-        mm
-    };
-    let text = format!("{}", (v * 100.0).round() / 100.0);
-    match DEZIMAL.lock() {
-        Ok(d) if !d.is_empty() => text.replace('.', &d),
-        _ => text,
+    /// Eine Länge für den Tooltip: in der Einheit des Programms, auf zwei Stellen gerundet.
+    fn laengentext(&self, mm: f64) -> String {
+        let v = if self.zoll { mm / 25.4 } else { mm };
+        let text = format!("{}", (v * 100.0).round() / 100.0);
+        if self.dezimal.is_empty() {
+            text
+        } else {
+            text.replace('.', &self.dezimal)
+        }
     }
-}
 
-/// Der Tooltip eines Elements: Breite × Höhe beim Rechteck, die Länge bei der Linie.
-fn tooltip_text(t: &Teil) -> String {
-    let einheit = if ZOLL.load(Ordering::Relaxed) {
-        "in"
-    } else {
-        "mm"
-    };
-    let (dx, dy) = ((t.b[0] - t.a[0]).abs(), (t.b[1] - t.a[1]).abs());
-    match t.art {
-        Art::Rechteck => i18n::text(
-            "tooltip-rechteck",
-            &[
-                ("b".into(), laengentext(dx)),
-                ("h".into(), laengentext(dy)),
-                ("einheit".into(), einheit.into()),
-            ],
-        ),
-        Art::Linie => i18n::text(
-            "tooltip-linie",
-            &[
-                ("l".into(), laengentext(dx.hypot(dy))),
-                ("einheit".into(), einheit.into()),
-            ],
-        ),
+    /// Der Tooltip eines Elements: Breite × Höhe beim Rechteck, die Länge bei der Linie.
+    fn tooltip_text(&self, t: &Teil) -> String {
+        let einheit = if self.zoll { "in" } else { "mm" };
+        let (dx, dy) = ((t.b[0] - t.a[0]).abs(), (t.b[1] - t.a[1]).abs());
+        match t.art {
+            Art::Rechteck => i18n::text(
+                "tooltip-rechteck",
+                &[
+                    ("b".into(), self.laengentext(dx)),
+                    ("h".into(), self.laengentext(dy)),
+                    ("einheit".into(), einheit.into()),
+                ],
+            ),
+            Art::Linie => i18n::text(
+                "tooltip-linie",
+                &[
+                    ("l".into(), self.laengentext(dx.hypot(dy))),
+                    ("einheit".into(), einheit.into()),
+                ],
+            ),
+        }
     }
 }
 
@@ -885,46 +886,47 @@ fn zeile_lesen(zeile: &str) -> Option<(Art, [f64; 2], [f64; 2])> {
     })
 }
 
-/// Legt die Elemente aus `text` an (Zeilen wie in [`zeile`], andere werden übersprungen) und
-/// wählt sie; ein Schritt.
-fn einfuegen(bereich: usize, text: &str) -> Result<(), String> {
-    let neu: Vec<_> = text
-        .lines()
-        .take(MAX_ZEILEN)
-        .filter_map(zeile_lesen)
-        .collect();
-    anlegen(bereich, &neu, "schritt-einfuegen", &[])
-}
+impl Flaeche {
+    /// Legt die Elemente aus `text` an (Zeilen wie in [`zeile`], andere werden übersprungen) und
+    /// wählt sie; ein Schritt.
+    fn einfuegen(&mut self, bereich: usize, text: &str) -> Result<(), String> {
+        let neu: Vec<_> = text
+            .lines()
+            .take(MAX_ZEILEN)
+            .filter_map(zeile_lesen)
+            .collect();
+        self.anlegen(bereich, &neu, "schritt-einfuegen", &[])
+    }
 
-/// Legt die Elemente `neu` im Bereich an und wählt sie; ein Schritt `schritt` (ohne Elemente
-/// keiner).
-fn anlegen(
-    bereich: usize,
-    neu: &[(Art, [f64; 2], [f64; 2])],
-    schritt: &str,
-    args: &[(String, String)],
-) -> Result<(), String> {
-    let mut teile = laden();
-    let mut ids = Vec::new();
-    for (id, &(art, a, b)) in (naechste_id(&teile)..).zip(neu) {
-        ids.push(id);
-        teile.push(Teil {
-            id,
-            bereich,
-            art,
-            ebene: art.ebene(),
-            a,
-            b,
-        });
+    /// Legt die Elemente `neu` im Bereich an und wählt sie; ein Schritt `schritt` (ohne Elemente
+    /// keiner).
+    fn anlegen(
+        &mut self,
+        bereich: usize,
+        neu: &[(Art, [f64; 2], [f64; 2])],
+        schritt: &str,
+        args: &[(String, String)],
+    ) -> Result<(), String> {
+        let mut teile = laden();
+        let mut ids = Vec::new();
+        for (id, &(art, a, b)) in (naechste_id(&teile)..).zip(neu) {
+            ids.push(id);
+            teile.push(Teil {
+                id,
+                bereich,
+                art,
+                ebene: art.ebene(),
+                a,
+                b,
+            });
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+        speichern_mit(&teile, schritt, args)?;
+        self.auswahl[bereich] = ids;
+        self.zeichnen(bereich, &teile)
     }
-    if ids.is_empty() {
-        return Ok(());
-    }
-    speichern_mit(&teile, schritt, args)?;
-    if let Ok(mut a) = AUSWAHL.lock() {
-        a[bereich] = ids;
-    }
-    zeichnen(bereich, &teile)
 }
 
 /// Der Bereich einer Fläche als Ziel von Kopieren und Einfügen (Dialoge gehören dem Plug-in nicht).
@@ -953,9 +955,6 @@ struct Auftrag {
     neustarts: u32,
 }
 
-/// Die laufenden Jobs der Hauptinstanz (die Job-Instanz hat eigene, leere statische Daten).
-static AUFTRAEGE: Mutex<Vec<Auftrag>> = Mutex::new(Vec::new());
-
 /// Die Eingabe des Jobs: Grenzen `x0 y0 x1 y1` und Zellweite (mm), je als f64 (LE).
 fn raster_eingabe() -> Vec<u8> {
     let zelle = RASTER_GITTER * gitter();
@@ -983,30 +982,30 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-/// „Raster füllen“: merkt die Gitterweite und startet den Job.
-fn raster_starten(bereich: usize) -> Result<(), String> {
-    gitter_merken(gitter());
-    raster_job(bereich, 0)
-}
+impl Flaeche {
+    /// „Raster füllen“: merkt die Gitterweite und startet den Job.
+    fn raster_starten(&mut self, bereich: usize) -> Result<(), String> {
+        gitter_merken(gitter());
+        self.raster_job(bereich, 0)
+    }
 
-/// Startet den Job `raster` für den Bereich; `watch = section`: ändert sich der Abschnitt (oder
-/// das aktive Dokument), bevor das Ergebnis zugestellt wird, kommt `stale` statt `done`.
-fn raster_job(bereich: usize, neustarts: u32) -> Result<(), String> {
-    let id = job::start(
-        "raster",
-        &raster_eingabe(),
-        "raster-job",
-        &[],
-        Watch::Section,
-    )?;
-    if let Ok(mut a) = AUFTRAEGE.lock() {
-        a.push(Auftrag {
+    /// Startet den Job `raster` für den Bereich; `watch = section`: ändert sich der Abschnitt (oder
+    /// das aktive Dokument), bevor das Ergebnis zugestellt wird, kommt `stale` statt `done`.
+    fn raster_job(&mut self, bereich: usize, neustarts: u32) -> Result<(), String> {
+        let id = job::start(
+            "raster",
+            &raster_eingabe(),
+            "raster-job",
+            &[],
+            Watch::Section,
+        )?;
+        self.auftraege.push(Auftrag {
             id,
             bereich,
             neustarts,
         });
+        Ok(())
     }
-    Ok(())
 }
 
 /// `run-job("raster")` in der Job-Instanz: rechnet die Rechtecke (je vier f64: unten links, oben
@@ -1058,42 +1057,43 @@ fn raster_rechnen(eingabe: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// `on-job` in der Hauptinstanz: `done` wird ein Schritt „Raster füllen: N Rechtecke“; `stale`
-/// startet höchstens [`MAX_NEUSTARTS`]-mal neu (mit der Eingabe von jetzt), danach meldet die
-/// Statuszeile „Ergebnis veraltet“; ein abgebrochener Job hinterlässt nichts.
-fn raster_fertig(id: JobId, outcome: JobOutcome) {
-    let auftrag = AUFTRAEGE.lock().ok().and_then(|mut a| {
-        let i = a.iter().position(|x| x.id == id)?;
-        Some(a.remove(i))
-    });
-    let Some(a) = auftrag else {
-        return;
-    };
-    let r = match outcome {
-        JobOutcome::Done(bytes) => {
-            let neu: Vec<_> = zahlen(&bytes)
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|r| (Art::Rechteck, [r[0], r[1]], [r[2], r[3]]))
-                .collect();
-            let n = neu.len().to_string();
-            anlegen(a.bereich, &neu, "raster-fertig", &[("n".into(), n)])
+impl Flaeche {
+    /// `on-job` in der Hauptinstanz: `done` wird ein Schritt „Raster füllen: N Rechtecke“; `stale`
+    /// startet höchstens [`MAX_NEUSTARTS`]-mal neu (mit der Eingabe von jetzt), danach meldet die
+    /// Statuszeile „Ergebnis veraltet“; ein abgebrochener Job hinterlässt nichts.
+    fn raster_fertig(&mut self, id: JobId, outcome: JobOutcome) {
+        let Some(i) = self.auftraege.iter().position(|x| x.id == id) else {
+            return;
+        };
+        let a = self.auftraege.remove(i);
+        let r = match outcome {
+            JobOutcome::Done(bytes) => {
+                let neu: Vec<_> = zahlen(&bytes)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|r| (Art::Rechteck, [r[0], r[1]], [r[2], r[3]]))
+                    .collect();
+                let n = neu.len().to_string();
+                self.anlegen(a.bereich, &neu, "raster-fertig", &[("n".into(), n)])
+            }
+            JobOutcome::Stale if a.neustarts < MAX_NEUSTARTS => {
+                self.raster_job(a.bereich, a.neustarts + 1)
+            }
+            JobOutcome::Stale => {
+                melden(StatusLevel::Warning, "raster-veraltet", Vec::new());
+                Ok(())
+            }
+            JobOutcome::Cancelled => Ok(()),
+            JobOutcome::Failed(e) | JobOutcome::Crashed(e) => Err(e),
+        };
+        if let Err(e) = r {
+            melden(
+                StatusLevel::Error,
+                "raster-fehler",
+                vec![("fehler".into(), e)],
+            );
         }
-        JobOutcome::Stale if a.neustarts < MAX_NEUSTARTS => raster_job(a.bereich, a.neustarts + 1),
-        JobOutcome::Stale => {
-            melden(StatusLevel::Warning, "raster-veraltet", Vec::new());
-            Ok(())
-        }
-        JobOutcome::Cancelled => Ok(()),
-        JobOutcome::Failed(e) | JobOutcome::Crashed(e) => Err(e),
-    };
-    if let Err(e) = r {
-        melden(
-            StatusLevel::Error,
-            "raster-fehler",
-            vec![("fehler".into(), e)],
-        );
     }
 }
 
@@ -1122,50 +1122,47 @@ enum Anfrage {
     Exportieren(usize),
 }
 
-/// Die offenen Datei-Dialoge (Kennung aus `ui.choose-file`).
-static ANFRAGEN: Mutex<Vec<(u64, Anfrage)>> = Mutex::new(Vec::new());
-
-/// Öffnet den Datei-Dialog (Textdateien); die Wahl kommt über `on-result`.
-fn datei_waehlen(anfrage: Anfrage) -> Result<(), String> {
-    let filter = [FileFilter {
-        label_key: "filter-text".into(),
-        extensions: vec!["txt".into()],
-    }];
-    let id = match anfrage {
-        Anfrage::Importieren(_) => ui::choose_file(FileMode::Open, &filter, ""),
-        Anfrage::Exportieren(_) => ui::choose_file(FileMode::Save, &filter, "rechtecke.txt"),
-    };
-    if let Ok(mut a) = ANFRAGEN.lock() {
-        a.push((id, anfrage));
+impl Flaeche {
+    /// Öffnet den Datei-Dialog (Textdateien); die Wahl kommt über `on-result`.
+    fn datei_waehlen(&mut self, anfrage: Anfrage) -> Result<(), String> {
+        let filter = [FileFilter {
+            label_key: "filter-text".into(),
+            extensions: vec!["txt".into()],
+        }];
+        let id = match anfrage {
+            Anfrage::Importieren(_) => ui::choose_file(FileMode::Open, &filter, ""),
+            Anfrage::Exportieren(_) => ui::choose_file(FileMode::Save, &filter, "rechtecke.txt"),
+        };
+        self.anfragen.push((id, anfrage));
+        Ok(())
     }
-    Ok(())
-}
 
-/// Liest die Datei `h` in Stücken zu 1 MiB (`files.read-at`) und legt ihre Elemente als einen
-/// Schritt „Importieren“ an. Eine Zeile kann über einer Stückgrenze liegen: ausgewertet werden
-/// nur ganze Zeilen, der Rest wartet auf das nächste Stück.
-fn importieren(bereich: usize, h: u64) -> Result<(), String> {
-    let groesse = files::size(h)?;
-    let mut neu = Vec::new();
-    let mut rest: Vec<u8> = Vec::new();
-    let mut pos = 0u64;
-    while pos < groesse && neu.len() < MAX_ZEILEN {
-        let stueck = files::read_at(h, pos, STUECK)?;
-        if stueck.is_empty() {
-            break;
+    /// Liest die Datei `h` in Stücken zu 1 MiB (`files.read-at`) und legt ihre Elemente als einen
+    /// Schritt „Importieren“ an. Eine Zeile kann über einer Stückgrenze liegen: ausgewertet werden
+    /// nur ganze Zeilen, der Rest wartet auf das nächste Stück.
+    fn importieren(&mut self, bereich: usize, h: u64) -> Result<(), String> {
+        let groesse = files::size(h)?;
+        let mut neu = Vec::new();
+        let mut rest: Vec<u8> = Vec::new();
+        let mut pos = 0u64;
+        while pos < groesse && neu.len() < MAX_ZEILEN {
+            let stueck = files::read_at(h, pos, STUECK)?;
+            if stueck.is_empty() {
+                break;
+            }
+            pos += stueck.len() as u64;
+            rest.extend_from_slice(&stueck);
+            if let Some(ende) = rest.iter().rposition(|b| *b == b'\n') {
+                zeilen_lesen(&rest[..=ende], &mut neu);
+                rest.drain(..=ende);
+            } else if rest.len() > MAX_ZEILE {
+                return Err(text("import-zeile-zu-lang"));
+            }
         }
-        pos += stueck.len() as u64;
-        rest.extend_from_slice(&stueck);
-        if let Some(ende) = rest.iter().rposition(|b| *b == b'\n') {
-            zeilen_lesen(&rest[..=ende], &mut neu);
-            rest.drain(..=ende);
-        } else if rest.len() > MAX_ZEILE {
-            return Err(text("import-zeile-zu-lang"));
-        }
+        zeilen_lesen(&rest, &mut neu);
+        neu.truncate(MAX_ZEILEN);
+        self.anlegen(bereich, &neu, "schritt-importieren", &[])
     }
-    zeilen_lesen(&rest, &mut neu);
-    neu.truncate(MAX_ZEILEN);
-    anlegen(bereich, &neu, "schritt-importieren", &[])
 }
 
 /// Die Elemente aus ganzen Zeilen (Kommentare `#` und Unbekanntes werden übersprungen).
@@ -1279,30 +1276,27 @@ fn dialog(breite: f64, hoehe: f64) -> Dialog {
     }
 }
 
-/// Öffnet „Rechteck bearbeiten“ für das erste gewählte Rechteck des Bereichs.
-fn bearbeiten(bereich: usize) -> Result<(), String> {
-    let ids = AUSWAHL
-        .lock()
-        .map(|a| a[bereich].clone())
-        .unwrap_or_default();
-    let teile = laden();
-    let Some(t) = teile
-        .iter()
-        .find(|t| t.bereich == bereich && t.art == Art::Rechteck && ids.contains(&t.id))
-    else {
-        ui::message(Level::Info, &text("kein-rechteck"));
-        return Ok(());
-    };
-    let (breite, hoehe) = (t.b[0] - t.a[0], t.b[1] - t.a[1]);
-    if let Ok(mut d) = DIALOG.lock() {
-        *d = Some(Bearbeiten {
+impl Flaeche {
+    /// Öffnet „Rechteck bearbeiten“ für das erste gewählte Rechteck des Bereichs.
+    fn bearbeiten(&mut self, bereich: usize) -> Result<(), String> {
+        let ids = &self.auswahl[bereich];
+        let teile = laden();
+        let Some(t) = teile
+            .iter()
+            .find(|t| t.bereich == bereich && t.art == Art::Rechteck && ids.contains(&t.id))
+        else {
+            ui::message(Level::Info, &text("kein-rechteck"));
+            return Ok(());
+        };
+        let (breite, hoehe) = (t.b[0] - t.a[0], t.b[1] - t.a[1]);
+        self.dialog = Some(Bearbeiten {
             bereich,
             id: t.id,
             breite,
             hoehe,
         });
+        ui::open_dialog(&dialog(breite, hoehe))
     }
-    ui::open_dialog(&dialog(breite, hoehe))
 }
 
 /// Eine Länge aus einem Feldwert (endlich und größer als 0).
@@ -1313,26 +1307,28 @@ fn laenge(v: &FieldValue) -> Option<f64> {
     }
 }
 
-/// Übernimmt Breite und Höhe ins Rechteck (die linke untere Ecke bleibt) als einen Schritt.
-fn bearbeiten_ok(b: &Bearbeiten) -> Result<(), String> {
-    let mut teile = laden();
-    let Some(t) = teile
-        .iter_mut()
-        .find(|t| t.bereich == b.bereich && t.id == b.id)
-    else {
-        return Ok(());
-    };
-    t.b = [t.a[0] + b.breite, t.a[1] + b.hoehe];
-    speichern(&teile, "schritt-bearbeiten")?;
-    zeichnen(b.bereich, &teile)
+impl Flaeche {
+    /// Übernimmt Breite und Höhe ins Rechteck (die linke untere Ecke bleibt) als einen Schritt.
+    fn bearbeiten_ok(&mut self, b: &Bearbeiten) -> Result<(), String> {
+        let mut teile = laden();
+        let Some(t) = teile
+            .iter_mut()
+            .find(|t| t.bereich == b.bereich && t.id == b.id)
+        else {
+            return Ok(());
+        };
+        t.b = [t.a[0] + b.breite, t.a[1] + b.hoehe];
+        speichern(&teile, "schritt-bearbeiten")?;
+        self.zeichnen(b.bereich, &teile)
+    }
 }
 
 // ---------------------------------------------------------------- Vertrag
 
 impl Plugin for Flaeche {
     fn init(&mut self, info: HostInfo) -> Result<Registration, String> {
-        ZOLL.store(info.unit == LengthUnit::Inch, Ordering::Relaxed);
-        dezimal_merken(&info.decimal);
+        self.zoll = info.unit == LengthUnit::Inch;
+        self.dezimal_merken(&info.decimal);
         let mut commands = Vec::new();
         let mut workspaces = Vec::new();
         for (ws, k) in BEREICHE.iter().zip(KUERZEL) {
@@ -1398,23 +1394,23 @@ impl Plugin for Flaeche {
             .or_else(|| KUERZEL.iter().position(|x| *x == k))
             .ok_or("unbekannter Befehl")?;
         match name {
-            "rechteck" => werkzeug_beginnen(bereich, Art::Rechteck),
-            "linie" => werkzeug_beginnen(bereich, Art::Linie),
-            "loeschen" => loeschen(bereich, &ziele(bereich, ctx.target)),
-            "bearbeiten" => bearbeiten(bereich),
-            "zweitausend" => zweitausend(bereich),
-            "rueckgaengig" => rueckgaengig(bereich),
-            "raster" => raster_starten(bereich),
-            "verschieben" => verschieben_beginnen(bereich),
-            "verschieben-fertig" => verschieben_beenden(bereich, true),
-            "verschieben-abbrechen" => verschieben_beenden(bereich, false),
-            "importieren" => datei_waehlen(Anfrage::Importieren(bereich)),
-            "exportieren" => datei_waehlen(Anfrage::Exportieren(bereich)),
+            "rechteck" => self.werkzeug_beginnen(bereich, Art::Rechteck),
+            "linie" => self.werkzeug_beginnen(bereich, Art::Linie),
+            "loeschen" => self.loeschen(bereich, &self.ziele(bereich, ctx.target)),
+            "bearbeiten" => self.bearbeiten(bereich),
+            "zweitausend" => self.zweitausend(bereich),
+            "rueckgaengig" => self.rueckgaengig(bereich),
+            "raster" => self.raster_starten(bereich),
+            "verschieben" => self.verschieben_beginnen(bereich),
+            "verschieben-fertig" => self.verschieben_beenden(bereich, true),
+            "verschieben-abbrechen" => self.verschieben_beenden(bereich, false),
+            "importieren" => self.datei_waehlen(Anfrage::Importieren(bereich)),
+            "exportieren" => self.datei_waehlen(Anfrage::Exportieren(bereich)),
             _ => match name
                 .strip_prefix("ebene-")
                 .and_then(|e| EBENEN.iter().position(|x| *x == e))
             {
-                Some(ebene) => ebene_setzen(bereich, &ziele(bereich, ctx.target), ebene),
+                Some(ebene) => self.ebene_setzen(bereich, &self.ziele(bereich, ctx.target), ebene),
                 None => Err(format!("unbekannter Befehl: {id}")),
             },
         }
@@ -1424,8 +1420,7 @@ impl Plugin for Flaeche {
         if id != "rechteck" {
             return Ok(());
         }
-        let mut guard = DIALOG.lock().map_err(|e| e.to_string())?;
-        let Some(d) = guard.as_mut() else {
+        let Some(d) = self.dialog.as_mut() else {
             return Ok(());
         };
         match event {
@@ -1449,28 +1444,28 @@ impl Plugin for Flaeche {
                         _ => {}
                     }
                 }
-                let b = guard.take();
-                drop(guard);
-                b.map_or(Ok(()), |b| bearbeiten_ok(&b))
+                let b = self.dialog.take();
+                b.map_or(Ok(()), |b| self.bearbeiten_ok(&b))
             }
             DialogEvent::Cancel => {
-                *guard = None;
+                self.dialog = None;
                 Ok(())
             }
         }
     }
 
     fn on_result(&mut self, id: u64, result: RequestResult) {
-        let anfrage = ANFRAGEN.lock().ok().and_then(|mut a| {
-            let i = a.iter().position(|(x, _)| *x == id)?;
-            Some(a.remove(i).1)
-        });
+        let anfrage = self
+            .anfragen
+            .iter()
+            .position(|(x, _)| *x == id)
+            .map(|i| self.anfragen.remove(i).1);
         // Abgebrochen (oder fremd): nichts zu tun.
         let (Some(anfrage), RequestResult::File(h)) = (anfrage, result) else {
             return;
         };
         let r = match anfrage {
-            Anfrage::Importieren(b) => importieren(b, h),
+            Anfrage::Importieren(b) => self.importieren(b, h),
             Anfrage::Exportieren(b) => exportieren(b, h),
         };
         if let Err(e) = r {
@@ -1496,19 +1491,14 @@ impl Plugin for Flaeche {
                 // auch die (leere) Auswahl zurück.
                 // Ein offenes „Rechtecke verschieben“ hat das Programm verworfen (`step-cancelled`)
                 // oder es gehört zu einem anderen Stand: der Befehl endet ohne Spur.
-                if verschieben_offen().is_some() {
-                    verschieben_setzen(None);
+                if self.verschieben.take().is_some() {
                     canvas::set_cursor_hint("");
                 }
                 // Die Auswahl gehört zum Tab (oder nennt nach Rückgängig Verschwundenes).
-                if let Ok(mut a) = AUSWAHL.lock() {
-                    *a = [Vec::new(), Vec::new()];
-                }
+                self.auswahl = Default::default();
                 // Was gelöscht wurde, gehört zum Tab und zum Stand vor dem Rückgängig.
-                if let Ok(mut g) = GELOESCHT.lock() {
-                    *g = [(Vec::new(), Vec::new()), (Vec::new(), Vec::new())];
-                }
-                alles_zeichnen();
+                self.geloescht = Default::default();
+                self.alles_zeichnen();
             }
             DocumentEvent::Closed => {}
         }
@@ -1534,34 +1524,29 @@ impl Plugin for Flaeche {
         let Some(bereich) = bereich_von(&workspace) else {
             return Ok(());
         };
-        let werkzeug = WERKZEUG
-            .lock()
-            .map(|w| w.as_ref().is_some_and(|w| w.bereich == bereich))
-            .unwrap_or(false);
+        let werkzeug = self.werkzeug.as_ref().is_some_and(|w| w.bereich == bereich);
         match e {
             CanvasEvent::PointerDown(p) if werkzeug && p.button == MouseButton::Left => {
-                werkzeug_klick(bereich, [p.pos.0, p.pos.1])
+                self.werkzeug_klick(bereich, [p.pos.0, p.pos.1])
             }
             CanvasEvent::PointerMove(p) if werkzeug => {
-                werkzeug_vorschau(bereich, [p.pos.0, p.pos.1])
+                self.werkzeug_vorschau(bereich, [p.pos.0, p.pos.1])
             }
-            CanvasEvent::ToolEnded(_) => werkzeug_aufraeumen(bereich),
+            CanvasEvent::ToolEnded(_) => self.werkzeug_aufraeumen(bereich),
             CanvasEvent::SelectionChanged(ids) => {
-                if let Ok(mut a) = AUSWAHL.lock() {
-                    a[bereich] = ids;
-                }
+                self.auswahl[bereich] = ids;
                 Ok(())
             }
-            CanvasEvent::DragFinished((ids, dx, dy)) => verschieben(bereich, &ids, dx, dy),
+            CanvasEvent::DragFinished((ids, dx, dy)) => self.verschieben(bereich, &ids, dx, dy),
             // Im offenen „Rechtecke verschieben“: Eingabe übernimmt, Esc verwirft (Esc mitten im
             // Ziehen bricht nur das Ziehen ab und kommt nicht hier an).
-            CanvasEvent::Key(k) if k.key == "Enter" && verschieben_offen() == Some(bereich) => {
-                verschieben_beenden(bereich, true)
+            CanvasEvent::Key(k) if k.key == "Enter" && self.verschieben == Some(bereich) => {
+                self.verschieben_beenden(bereich, true)
             }
-            CanvasEvent::Escape if verschieben_offen() == Some(bereich) => {
-                verschieben_beenden(bereich, false)
+            CanvasEvent::Escape if self.verschieben == Some(bereich) => {
+                self.verschieben_beenden(bereich, false)
             }
-            CanvasEvent::WorkspaceActivated => zeichnen(bereich, &laden()),
+            CanvasEvent::WorkspaceActivated => self.zeichnen(bereich, &laden()),
             _ => Ok(()),
         }
     }
@@ -1571,7 +1556,7 @@ impl Plugin for Flaeche {
             return Vec::new();
         };
         let teile = laden();
-        let sichtbar = SICHTBAR.lock().map(|s| s[bereich]).unwrap_or([true; 2]);
+        let sichtbar = self.sichtbar[bereich];
         let mut knoten = Vec::new();
         for (i, ebene) in EBENEN.into_iter().enumerate() {
             knoten.push(TreeNode {
@@ -1598,7 +1583,7 @@ impl Plugin for Flaeche {
                     icon: None,
                     visible: None,
                     commands: Vec::new(),
-                    tooltip: Some(tooltip_text(t)),
+                    tooltip: Some(self.tooltip_text(t)),
                 });
             }
         }
@@ -1612,18 +1597,14 @@ impl Plugin for Flaeche {
         let r = match e {
             TreeEvent::SetVisible(an) => match EBENEN.iter().position(|id| *id == node) {
                 Some(i) => {
-                    if let Ok(mut s) = SICHTBAR.lock() {
-                        s[bereich][i] = an;
-                    }
-                    canvas::set_layers(BEREICHE[bereich], &ebenen(bereich))
+                    self.sichtbar[bereich][i] = an;
+                    canvas::set_layers(BEREICHE[bereich], &self.ebenen(bereich))
                 }
                 None => Ok(()),
             },
             TreeEvent::Select => match node.strip_prefix('e').and_then(|n| n.parse().ok()) {
                 Some(id) => {
-                    if let Ok(mut a) = AUSWAHL.lock() {
-                        a[bereich] = vec![id];
-                    }
+                    self.auswahl[bereich] = vec![id];
                     canvas::set_selection(BEREICHE[bereich], &write_ids(&[id]))
                 }
                 None => Ok(()),
@@ -1663,7 +1644,7 @@ impl Plugin for Flaeche {
         laden()
             .iter()
             .find(|t| t.bereich == bereich && t.id == id)
-            .map(tooltip_text)
+            .map(|t| self.tooltip_text(t))
     }
 
     fn on_settings(&mut self, changed: Vec<String>) {
@@ -1677,14 +1658,14 @@ impl Plugin for Flaeche {
 
     fn on_environment(&mut self, e: Environment) {
         // Einheit und Sprache haben sich geändert: Beschriftungen (Ebenen) neu holen.
-        ZOLL.store(e.unit == LengthUnit::Inch, Ordering::Relaxed);
-        dezimal_merken(&e.decimal);
-        alles_zeichnen();
+        self.zoll = e.unit == LengthUnit::Inch;
+        self.dezimal_merken(&e.decimal);
+        self.alles_zeichnen();
     }
 
     fn on_paste(&mut self, target: ClipTarget, text: String) -> Result<(), String> {
         match ziel_bereich(&target) {
-            Some(bereich) => einfuegen(bereich, &text),
+            Some(bereich) => self.einfuegen(bereich, &text),
             None => Ok(()),
         }
     }
@@ -1693,7 +1674,7 @@ impl Plugin for Flaeche {
         let Some(bereich) = ziel_bereich(&target) else {
             return Ok(());
         };
-        let ids = ziele(bereich, None);
+        let ids = self.ziele(bereich, None);
         if ids.is_empty() {
             return Ok(());
         }
@@ -1704,12 +1685,12 @@ impl Plugin for Flaeche {
         let Some(bereich) = ziel_bereich(&target) else {
             return Ok(());
         };
-        let ids = ziele(bereich, None);
+        let ids = self.ziele(bereich, None);
         if ids.is_empty() {
             return Ok(());
         }
         clipboard::write_text(&als_text(bereich, &ids))?;
-        entfernen(bereich, &ids, Weg::Ausschneiden)
+        self.entfernen(bereich, &ids, Weg::Ausschneiden)
     }
 
     // Hintergrund-Aufgaben (0.5): `run-job` läuft in einer eigenen Instanz ohne `init` und ohne
@@ -1722,7 +1703,7 @@ impl Plugin for Flaeche {
     }
 
     fn on_job(&mut self, id: JobId, outcome: JobOutcome) {
-        raster_fertig(id, outcome);
+        self.raster_fertig(id, outcome);
     }
 
     // Körper (seit 0.6): dieses Plug-in legt keine an.
