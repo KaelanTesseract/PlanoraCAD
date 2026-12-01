@@ -752,7 +752,15 @@ impl Keymap {
 
     /// Hinweise auf gespeicherte Belegungen, die gerade ruhen (Taste und Befehl, dazu wer die
     /// Taste hat oder warum sie fest ist); für die Einstellungen wie die Hinweise vom Laden.
+    /// Befehle heißen hier nach ihrer Id; [`Keymap::parked_notes_with`] nennt ihren Anzeigenamen.
     pub fn parked_notes(&self) -> Vec<String> {
+        self.parked_notes_with(str::to_string)
+    }
+
+    /// Wie [`Keymap::parked_notes`]; `label` liefert den Anzeigenamen eines Plug-in-Befehls zu
+    /// seiner vollen Id (die Keymap kennt nur die Ids).
+    pub fn parked_notes_with(&self, label: impl Fn(&str) -> String) -> Vec<String> {
+        let label = &label;
         let mut notes: Vec<String> = self
             .plugin_parked
             .iter()
@@ -761,31 +769,32 @@ impl Keymap {
                     ParkReason::Taken(o) => {
                         let other = match o {
                             Target::Builtin(a) => a.label(),
-                            Target::Plugin(p) => p.clone(),
+                            Target::Plugin(p) => label(p),
                         };
                         planora_i18n::tr!(
                             "keymap-note-plugin-inactive",
                             binding = text::binding_text(b),
-                            action = id.as_str(),
+                            action = label(id),
                             other = other
                         )
                     }
                     ParkReason::Fixed(reason) => planora_i18n::tr!(
                         "keymap-note-plugin-inactive-fixed",
                         binding = text::binding_text(b),
-                        action = id.as_str(),
+                        action = label(id),
                         reason = reason.as_str()
                     ),
                 })
             })
             .collect();
-        // Voreinstellungen, die ein angemeldeter Befehl den Aktionen der Fläche abnimmt.
+        // Voreinstellungen, die ein angemeldeter Befehl den Aktionen der Fläche abnimmt: nur zur
+        // Laufzeit (die Datei bleibt), ohne das Plug-in gilt die Taste wieder für die Aktion.
         notes.extend(self.plugin_lent.iter().map(|(a, b, id)| {
             planora_i18n::tr!(
-                "keymap-note-default-lost",
+                "keymap-note-default-lent",
                 binding = text::binding_text(b),
                 action = a.label(),
-                other = id.as_str()
+                other = label(id)
             )
         }));
         cap_notes(&mut notes);

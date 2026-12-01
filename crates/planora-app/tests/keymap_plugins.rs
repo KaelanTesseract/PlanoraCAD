@@ -966,6 +966,24 @@ fn saved_f6_wins_over_default() {
         notes[0].contains("F6") && notes[0].contains(CMD_A),
         "{notes:?}"
     );
+    // Die Leihe geschieht zur Laufzeit, nicht in der Datei; der Hinweis nennt den Anzeigenamen
+    // des Befehls statt seiner Id.
+    let notes = km.parked_notes_with(|id| {
+        if id == CMD_A {
+            "Rechteck zeichnen".to_string()
+        } else {
+            id.to_string()
+        }
+    });
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("„Rechteck zeichnen“") && !notes[0].contains(CMD_A),
+        "{notes:?}"
+    );
+    assert!(
+        !notes[0].contains("in der Datei") && !notes[0].contains("in the file"),
+        "{notes:?}"
+    );
     let mut ev = vec![press(Key::F6, Modifiers::NONE)];
     assert_eq!(
         dispatch::pressed_plugin_in(&mut ev, false, &km, None),

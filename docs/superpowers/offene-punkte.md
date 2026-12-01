@@ -4052,7 +4052,7 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - Zwei schwache Tests im Host (`deny_answers_all_waiting_net_requests`, `disable_while_loading_stays_off` mit fester Wartezeit).
   - `grenzen_speicher.rs` hat ein `tr!` ohne Zweck; die Grenze 4096/4097 ist ungetestet.
   - Untere Schranke in `trap_memory_depends_on_the_engine` kann bei einem wasmtime-Update brechen.
-  - `uninstall`-Frühausstieg verliert den Starter-Faden.
+  - ~~`uninstall`-Frühausstieg verliert den Starter-Faden.~~ erledigt (Fixwelle der Gesamtprüfung): Beide frühen Ausstiege (mitgelieferte Kopie bleibt; Löschen misslingt, Neustart) warten den Start-Faden per `join` ab und beenden den Datenzugang der alten Instanz (`end_old_start`). Ohne eigenen Test: Der Wettlauf (ein noch ladendes `init` neben der mitgelieferten Kopie) lässt sich über die öffentliche Schnittstelle nicht erzwingen.
   - `dir_syncs` zählt auch Fehlschläge.
   - L-E7-010: Test ohne erzwingbaren Wettlauf; `repaint_only_for_living_plugins` ist wirkungslos; `watch_failed` startet bei einem spawn-Fehler je Bild neu.
 - **Oberfläche, Verwaltung, Dialoge (Tasks 1c, 7, 8, 9):**
@@ -4064,9 +4064,9 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - Dialog: lange Kommentare in `plugin_settings.rs`, Testlücken (Abbrechen nach Ablehnung, Meldung nach Änderung löschen); `layer_builds` im Produktivtyp; der Einheitentest hält die Annahme „35 wird mm“ fest; der Zweig `cancel_calibrate` in `end_other_picks` ist überflüssig.
 - **Dokument, Daten, Dateien (Tasks 5, 6):**
   - Temporäre Namen `<ziel>.<kennung>.planora-part` sind bei Punkten in Kennungen mehrdeutig.
-  - `atomic_copy_refuses_link_at_temp` prüft den alten Namen `.tmp` und sagt nichts.
+  - ~~`atomic_copy_refuses_link_at_temp` prüft den alten Namen `.tmp` und sagt nichts.~~ erledigt (Fixwelle der Gesamtprüfung): Testhaken `atomic_copy_with`/`next_unique_tmp` (`#[doc(hidden)]`); der Link liegt am echten nächsten Namen `<ziel>.<Prozess>-<Zähler>.tmp`, ohne `create_new` wird der Test rot.
   - Reste unter dem alten Namen findet `prune_cache` nicht; der Log-Pfad in `diag.rs` ist ungetestet.
-  - Schemawechsel bei nicht laufendem Plug-in sperrt die Verlaufsbilder nicht (`queue_updated_schemas` nur bei `before = Some`).
+  - ~~Schemawechsel bei nicht laufendem Plug-in sperrt die Verlaufsbilder nicht (`queue_updated_schemas` nur bei `before = Some`).~~ erledigt (Fixwelle der Gesamtprüfung): Auch beim ersten Start in der Sitzung (`installed_after_open_locks_and_migrates`, `disabled_updated_enabled_locks_and_migrates`).
   - Gleiches Schema legt einen Schritt „umgestellt“ an und markiert den Tab als geändert.
   - `queue_updated_schemas` kopiert Kennungen je Bild.
   - `snapshot_bytes` wird je Schritt neu gerechnet.
@@ -4077,12 +4077,12 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - Tooltip-Fingerabdruck sieht nur den Elementinhalt.
   - Kommentar „wie in Fusion“ zur Klickdistanz ohne Beleg.
   - `history_jumped`-Verbraucher in `plugin_document.rs` ist redundant.
-  - Zwischengespeicherte `selection-changed`/`view-changed` behalten den Schreibmodus nach `cancelled`.
+  - ~~Zwischengespeicherte `selection-changed`/`view-changed` behalten den Schreibmodus nach `cancelled`.~~ erledigt (Fixwelle der Gesamtprüfung): Nach `cancelled` nur lesend (`cancelled_tool_end_makes_kept_events_read_only`).
   - `labels` wird nie ausgedünnt.
   - `EnumDisplayMonitors` läuft jedes Bild; ein kurz verlorener Monitor löscht den gemerkten Platz endgültig; unter Linux ist die Monitorsignatur immer 0.
   - Das Umschalter-Menü nutzt `Frame::popup` ohne `theme::menu_style`.
   - E3-046 ohne eigenen Verhaltenstest.
-  - Leihe-Hinweis (F6) nennt die Befehls-Id und „in der Datei“; eine geliehene Aktion hat keinen Zurücksetzen-Knopf.
+  - ~~Leihe-Hinweis (F6) nennt die Befehls-Id und „in der Datei“~~ erledigt (Fixwelle der Gesamtprüfung): eigener Schlüssel `keymap-note-default-lent` (de/en) mit dem Anzeigenamen des Befehls (`Keymap::parked_notes_with`). Offen bleibt: Eine geliehene Aktion hat keinen Zurücksetzen-Knopf.
   - E3-041 (Strg+C/X/V bei offener Skizze) nicht von Hand geprüft; Strg+Einfg ohne eigenen Test.
 - **Baum, Symbole, Modell, Körper (Tasks 13, 14):**
   - SVG: Die Prüfung auf `@import` und `url(` läuft je Textknoten (folgenlos, weil `usvg` kein CSS liest); `ImageStore::reads` zählt auch im Programm; neue öffentliche API im Paket-Crate ohne Versionssprung (vor crates.io auf 1.1.0); `Sketch::profiles()` und `extent()` sind nicht unterbrechbar, die Frist wirkt davor und danach.
@@ -4100,9 +4100,15 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
 
 ### Wackeltests unter Last
 
-- `net_without_right_asks_first` (Host, Task 5): einzeln dreimal grün, im Vollauf rot.
-- `addins_window::fresh_catalog_forgets_details` (App, Task 8): einzeln dreimal grün, im Vollauf rot.
-- Beide sind für die Gesamtprüfung vorgemerkt; Ursache nicht geklärt (Zeitabhängigkeit unter Last).
+- ~~`plugins::net_without_right_asks_first` (App-Tests, `crates/planora-app/tests/plugins.rs`, Task 5): einzeln dreimal grün, im Vollauf rot.~~ ~~`addins_window::fresh_catalog_forgets_details` (App, Task 8): einzeln dreimal grün, im Vollauf rot.~~ erledigt (Fixwelle der Gesamtprüfung): Beide warten jetzt mit Zeitgrenze (5 s, je Bild geprüft) auf ihre Bedingung statt auf feste Bildzahlen (`bis`, `katalog_bis`); `net_denied_gives_denied` ebenso. `katalog_warten` verlangt nach dem Leerlauf Ruhe über mindestens zwei Bilder und 50 ms. Probe: je 20 Läufe hintereinander parallel zu `cargo test -p planora-app -j 4`, alle grün (Ergebnis im Bericht der Fixwelle).
+
+### Fixwelle der Gesamtprüfung (erledigt)
+
+- **I1 Gerätenamen beim Auspacken:** `safe_component` übergeht Windows-Gerätenamen (CON, PRN, AUX, NUL, COM1–9, LPT1–9, auch mit Endung, ohne Rücksicht auf die Schreibung) und Namen mit Punkt am Ende; `duplicate-entry` vergleicht ohne Rücksicht auf die Schreibung. Die einzige Liste `DEVICE_NAMES`/`is_device_name` liegt im Paket-Crate, der Host nutzt sie (`package_skips_unsafe_icon_and_language_names`, `package_rejects_duplicates_differing_in_case`).
+- **I2 Strg+Z:** eine Regel (siehe Rulings).
+- **I3 Ungesperrter alter Abschnitt:** siehe Rulings „Verlaufsbilder beim Update“.
+- **I4 Wackeltests:** siehe „Wackeltests unter Last“.
+- **Minor:** SVG-Grenzen im Ruling auf den Endstand gebracht; Kandidatenzahl für 1.1 einheitlich (5 Plan-Punkte, 6 Kandidaten) und Marker für den Rest von E4-014 bei der Beispiel-Fläche; `entwickler.md` nennt die Zwischendatei `<ziel>.<plugin-id>.planora-part` und mögliche `.tmp`-Reste neben einem `files.write`-/`folder.write`-Ziel nach einem Absturz; die übrigen Minor stehen bei den Task-Reviews oben.
 
 ### Offen für Dennis
 

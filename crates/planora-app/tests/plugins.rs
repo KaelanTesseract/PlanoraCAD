@@ -169,6 +169,33 @@ fn netz_merken(url: &str) -> Result<(u16, Vec<u8>), String> {
     Ok((404, b"nicht da".to_vec()))
 }
 
+/// Hat [`netz_merken`] die Adresse `url` schon abgerufen?
+fn gefragt_bei(url: &str) -> bool {
+    ADRESSEN.lock().unwrap().iter().any(|u| u == url)
+}
+
+/// Bilder, bis `bedingung` gilt (je Bild geprüft, höchstens 5 s); sonst scheitert der Test mit
+/// `was`. Unter Last braucht ein Aufruf des Plug-ins mehr Bilder als einzeln.
+fn bis(
+    ws: &mut Workspace,
+    ctx: &egui::Context,
+    was: &str,
+    bedingung: impl Fn(&Workspace) -> bool,
+) -> Vec<Seen> {
+    let start = Instant::now();
+    loop {
+        let seen = bild(ws, ctx, vec![]);
+        if bedingung(ws) {
+            return seen;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{was}: nach 5 s nicht erreicht"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn gespeichert(ws: &Workspace) -> Option<PluginConfig> {
     Config::load_from(&ws.config_path)
         .plugins
@@ -345,21 +372,20 @@ fn net_without_right_asks_first() {
     let (mut ws, ctx) = arbeitsbereich("netz-fragt", &["test-faelle"], Config::default());
     ws.plugins.fetch = netz_merken;
     ws.plugins.host.run_command("planora.test-faelle", "netz");
-    bild(&mut ws, &ctx, vec![]);
+    // Unter Last braucht der Aufruf des Plug-ins mehr als ein Bild: mit Zeitgrenze warten.
+    bis(&mut ws, &ctx, "erst fragen", |ws| !ws.plugins.prompts.is_empty());
     assert_eq!(ws.plugins.prompts.len(), 1, "erst fragen");
     assert!(ws.plugins.net_jobs.is_empty(), "noch nicht ins Netz");
+    assert!(!gefragt_bei("https://example.org/"), "noch nicht ins Netz");
     assert_eq!(ws.plugins.prompts[0].right, Right::Net);
 
     ws.plugins.answer(Answer::Allow);
-    bild(&mut ws, &ctx, vec![]);
-    assert_eq!(ws.plugins.net_jobs.len(), 1, "jetzt ins Netz");
+    bis(&mut ws, &ctx, "jetzt ins Netz", |_| {
+        gefragt_bei("https://example.org/")
+    });
     warten(&mut ws, &ctx);
     assert!(
-        ADRESSEN
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|u| u == "https://example.org/"),
+        gefragt_bei("https://example.org/"),
         "genau die Adresse des Plug-ins"
     );
     // Ein 404 ist eine Antwort, kein Ausfall.
@@ -372,7 +398,9 @@ fn net_without_right_asks_first() {
 fn net_denied_gives_denied() {
     let (mut ws, ctx) = arbeitsbereich("netz-nein", &["test-faelle"], Config::default());
     ws.plugins.host.run_command("planora.test-faelle", "netz");
-    let mut seen = bild(&mut ws, &ctx, vec![]);
+    let mut seen = bis(&mut ws, &ctx, "erst fragen", |ws| {
+        !ws.plugins.prompts.is_empty()
+    });
     if find(&seen, "Ablehnen").is_none() {
         seen = bild(&mut ws, &ctx, vec![]);
     }

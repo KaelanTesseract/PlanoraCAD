@@ -580,7 +580,10 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
     // Anmeldung; sie bleiben gespeichert und gelten wieder, sobald die Taste frei ist).
     for (heading, notes) in [
         (notes_heading(), ws.key_notes.clone()),
-        (tr!("keys-notes-plugin-heading"), ws.keymap.parked_notes()),
+        (
+            tr!("keys-notes-plugin-heading"),
+            ws.keymap.parked_notes_with(|id| plugin_label(ws, id)),
+        ),
     ] {
         if notes.is_empty() {
             continue;

@@ -125,10 +125,26 @@ pub fn atomic_write_unique(path: &Path, bytes: &[u8]) -> Result<()> {
 /// [`atomic_write_unique`]: ein Verweis an ihrer Stelle wird weder geöffnet noch verfolgt), dann
 /// `sync_all` und umbenennen. Die Bytes werden nicht ganz in den Speicher gelesen.
 pub fn atomic_copy(from: &Path, to: &Path) -> Result<()> {
+    atomic_copy_with(from, to, &mut || unique_tmp(to))
+}
+
+/// Testhaken: [`atomic_copy`] mit den Namen der Zwischendatei aus `next_tmp` (sonst
+/// [`next_unique_tmp`]), damit ein Test einen Eintrag genau an den nächsten Namen legen kann.
+#[doc(hidden)]
+pub fn atomic_copy_with(
+    from: &Path,
+    to: &Path,
+    next_tmp: &mut dyn FnMut() -> PathBuf,
+) -> Result<()> {
     let mut source = fs::File::open(from).map_err(|e| ProjectError::io(from, &e))?;
-    write_fresh(to, &mut || unique_tmp(to), &mut |f| {
-        std::io::copy(&mut source, f).map(|_| ())
-    })
+    write_fresh(to, next_tmp, &mut |f| std::io::copy(&mut source, f).map(|_| ()))
+}
+
+/// Testhaken: der nächste eigene Name der Zwischendatei zu `path`
+/// (`<Name>.<Prozess>-<Zähler>.tmp`), wie ihn [`atomic_write_unique`] und [`atomic_copy`] nehmen.
+#[doc(hidden)]
+pub fn next_unique_tmp(path: &Path) -> PathBuf {
+    unique_tmp(path)
 }
 
 /// So viele Namen versucht [`write_fresh`], bevor es aufgibt.

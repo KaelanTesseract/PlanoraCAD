@@ -1244,16 +1244,43 @@ fn katalog_warten(h: &mut H) -> Vec<Seen> {
     loop {
         bild(h, vec![]);
         if !busy(h) {
-            // Zwei Bilder weiter: ein eben angekommener Katalog holt dann die Details seines
-            // gewählten Eintrags; läuft das, wird weiter gewartet.
-            bild(h, vec![]);
-            let seen = bild(h, vec![]);
-            if !busy(h) {
-                return seen;
+            // Ruhe muss halten: mindestens zwei Bilder und 50 ms. Ein eben angekommener Katalog
+            // holt in den nächsten Bildern die Details seines gewählten Eintrags (unter Last
+            // später als einzeln); läuft das, wird weiter gewartet.
+            let ruhe = Instant::now();
+            let mut bilder = 0;
+            loop {
+                let seen = bild(h, vec![]);
+                bilder += 1;
+                if busy(h) {
+                    break;
+                }
+                if bilder >= 2 && ruhe.elapsed() >= Duration::from_millis(50) {
+                    return seen;
+                }
+                std::thread::sleep(Duration::from_millis(5));
             }
         }
         assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Bilder, bis `bedingung` für die gezeichneten Texte gilt (je Bild geprüft, höchstens 5 s);
+/// sonst scheitert der Test mit `was` und dem letzten Bild.
+fn katalog_bis(h: &mut H, was: &str, bedingung: impl Fn(&[Seen]) -> bool) -> Vec<Seen> {
+    let start = Instant::now();
+    loop {
+        let seen = bild(h, vec![]);
+        if bedingung(&seen) {
+            return seen;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{was}: nach 5 s nicht erreicht; {}",
+            join(&seen)
+        );
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -2895,13 +2922,12 @@ fn fresh_catalog_forgets_details() {
     katalog_release(1, &hallo_eintrag(owner));
     repo_release(owner, "0.3.0", &paket_version("0.3.0"));
     let mut h = katalog_harness("kat-frisch", leere_orte("kat-frisch"));
-    let seen = katalog_warten(&mut h);
-    assert!(has(&seen, "Neueste Version: 0.3.0"), "{}", join(&seen));
+    // Unter Last kommen Katalog und Details später: mit Zeitgrenze auf die Anzeige warten.
+    katalog_bis(&mut h, "alte Release", |s| has(s, "Neueste Version: 0.3.0"));
     // Neue Release; der Katalog wird neu geholt.
     repo_release(owner, "0.4.0", &paket_version("0.4.0"));
     h.ws.plugins.catalog.request(netz, u64::MAX / 2, true);
-    let seen = katalog_warten(&mut h);
-    assert!(has(&seen, "Neueste Version: 0.4.0"), "{}", join(&seen));
+    katalog_bis(&mut h, "neue Release", |s| has(s, "Neueste Version: 0.4.0"));
 }
 
 /// Von den geholten Paketen bleiben nur die drei zuletzt angesehenen im Speicher.

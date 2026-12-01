@@ -3492,6 +3492,8 @@ impl PluginHost {
             }
             if let Err(e) = places::uninstall(&self.places, id) {
                 if lief {
+                    // Der alte Start darf nicht neben dem neuen in denselben Datenordner schreiben.
+                    end_old_start(starter, postfach.as_ref());
                     self.start(i);
                 }
                 return Err(e);
@@ -3508,6 +3510,9 @@ impl PluginHost {
                 .any(|f| f.origin == places::Origin::Bundled)
         });
         if mitgeliefert {
+            // Ein noch ladender Start der entfernten Kopie schriebe sonst neben der mitgelieferten
+            // in denselben Datenordner: erst sein Ende abwarten und seinen Datenzugang beenden.
+            end_old_start(starter, postfach.as_ref());
             return Ok(());
         }
         let root = self.places.data();
@@ -4157,6 +4162,17 @@ impl Drop for PluginHost {
 
 /// Die Instanz zum Postfach `mb` endet: ihr Datenordner verwirft die offenen Anhänge (die Ziele
 /// bleiben unverändert). Das Postfach ist dabei nicht gesperrt.
+/// Wartet auf den Start-Faden einer beendeten Instanz (ein noch ladendes `init` endet so vor
+/// allem Weiteren) und nimmt danach ihren Datenordner aus dem Postfach ([`end_data`]).
+fn end_old_start(starter: Option<std::thread::JoinHandle<()>>, postfach: Option<&Arc<Mutex<Mailbox>>>) {
+    if let Some(s) = starter {
+        let _ = s.join();
+    }
+    if let Some(mb) = postfach {
+        end_data(mb);
+    }
+}
+
 fn end_data(mb: &Arc<Mutex<Mailbox>>) {
     let d = lock(mb).data.take();
     if let Some(d) = d {
