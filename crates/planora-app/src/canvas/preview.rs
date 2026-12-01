@@ -2,13 +2,14 @@
 //! Zeichenbefehle wie die Zeichenfläche, aber in einer eigenen kleinen Welt. Die Ansicht passt
 //! sich jedes Bild ein; es gibt kein Fangen, Ziehen, Wählen und kein Ereignis ans Plug-in.
 //!
-//! Das Netz wird nur gebaut, wenn der Dialog geöffnet oder die Bytes ersetzt werden
-//! ([`PreviewCache::new`]), nicht je Bild.
+//! Das Netz wird erst beim ersten Zeichnen gebaut (dann kennt es das Thema und baut nicht
+//! zweimal) und danach nur neu, wenn die Bytes ersetzt werden ([`PreviewCache::new`]) oder das
+//! Thema oder der Maßstab wechseln, nicht je Bild.
 
 use super::mesh::{self, LayerCache};
 use super::store::CanvasStore;
 use super::view;
-use super::xform::{CanvasXform, DEFAULT_PX_PER_MM};
+use super::xform::CanvasXform;
 use egui::{Sense, Stroke, StrokeKind, Ui, vec2};
 use planora_plugin_api::draw;
 use planora_plugin_host::MAX_PREVIEW_ELEMENTS;
@@ -42,7 +43,8 @@ impl PreviewCache {
             }
             let _ = store.upsert(LAYER, els);
         }
-        let cache = LayerCache::build(&store, DEFAULT_PX_PER_MM);
+        // Noch kein Netz: Es entsteht beim ersten Zeichnen, gleich für das richtige Thema.
+        let cache = LayerCache::default();
         PreviewCache {
             revision: previous.map_or(1, |p| p.revision + 1),
             store,
@@ -52,10 +54,16 @@ impl PreviewCache {
     }
 }
 
-/// Zeichnet die Vorschau, `height` Punkte hoch und so breit wie der Platz. Passt die Ansicht
-/// ein; reagiert auf nichts.
-pub fn show(ui: &mut Ui, height: f32, p: &mut PreviewCache, package_dir: Option<&PathBuf>) {
-    let size = vec2(ui.available_width().max(40.0), height.max(1.0));
+/// Zeichnet die Vorschau, `width` Punkte breit (die Breite der Wertespalte des Dialogs, wie die
+/// übrigen Felder) und `height` hoch. Passt die Ansicht ein; reagiert auf nichts.
+pub fn show(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    p: &mut PreviewCache,
+    package_dir: Option<&PathBuf>,
+) {
+    let size = vec2(width.max(40.0), height.max(1.0));
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;

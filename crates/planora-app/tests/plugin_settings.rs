@@ -187,3 +187,47 @@ fn unit_change_sends_no_on_settings() {
     assert!(!m.iter().any(|t| t.contains("einstellungen")), "{m:?}");
     assert_eq!(gespeichert(&r).plugins[FAELLE].settings["gitter"], "10");
 }
+
+/// Eine zu große Einstellung (über der Grenze): Der Dialog bleibt offen, die Eingabe bleibt, und
+/// die Meldung steht im Dialog unter dem Feld; gespeichert und gemeldet wird nichts (E4-008).
+#[test]
+fn too_large_setting_keeps_dialog_open() {
+    let _g = nacheinander();
+    let mut r = rig_with("einst-zu-gross", None, Config::default());
+    einstellungen_oeffnen(&mut r);
+    let gross = "x".repeat(5000);
+    let s = r.ws_mut().plugins.settings.as_mut().expect("Dialog offen");
+    s.dialog
+        .values
+        .insert("name".into(), FieldValue::Text(gross.clone()));
+    ok(&mut r);
+    let shot = r.settle();
+    let s = r.ws().plugins.settings.as_ref();
+    assert!(s.is_some(), "Dialog bleibt offen");
+    assert_eq!(
+        s.unwrap().dialog.values.get("name"),
+        Some(&FieldValue::Text(gross)),
+        "Eingabe bleibt"
+    );
+    assert!(
+        r.ws().plugins.host.settings(FAELLE).is_empty(),
+        "nichts übernommen"
+    );
+    let meldung = shot
+        .0
+        .iter()
+        .find(|(t, _)| t.starts_with("Die Einstellungen sind zu groß"))
+        .unwrap_or_else(|| panic!("Meldung im Dialog fehlt: {:?}", shot.0));
+    let ok = shot.rect_of("OK").expect("OK");
+    assert!(meldung.1.max.y <= ok.min.y, "über den Knöpfen");
+    // Die Meldung steht unter dem Feld „Name“ (nicht daneben) und über den Knöpfen.
+    let name = shot.rect_of("Name").expect("Beschriftung „Name“");
+    assert!(
+        meldung.1.min.y >= name.max.y,
+        "unter dem Feld: {meldung:?} {name:?}"
+    );
+    assert!(
+        meldung.1.min.x < name.max.x + 200.0,
+        "nicht daneben: {meldung:?} {name:?}"
+    );
+}

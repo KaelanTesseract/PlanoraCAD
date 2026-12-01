@@ -80,6 +80,9 @@ pub struct LayerCache {
     last_rebuild: Option<Instant>,
     pending: Option<Duration>,
     dark: bool,
+    /// Wie viele Ebenennetze insgesamt gebaut wurden (Tests prüfen damit, dass nichts doppelt
+    /// gebaut wird).
+    layer_builds: u64,
 }
 
 impl LayerCache {
@@ -96,6 +99,11 @@ impl LayerCache {
             self.dark = dark;
             self.layers.clear();
         }
+    }
+
+    /// Zahl aller bisher gebauten Ebenennetze.
+    pub fn layer_builds(&self) -> u64 {
+        self.layer_builds
     }
 
     /// Das Thema, für das die Netze gebaut sind.
@@ -143,6 +151,7 @@ impl LayerCache {
             self.layers
                 .insert(l.info.id.clone(), build_layer(l, px_per_mm, self.dark));
             built += 1;
+            self.layer_builds += 1;
             zoomed |= by_zoom;
         }
         if zoomed {
