@@ -598,7 +598,7 @@ impl DocTab {
     /// Sperrt den ungesperrten Abschnitt `plugin` vor einer Umstellung nach einem Update des
     /// Plug-ins: Der Stand davor (Ziel von Rückgängig) ist dann wie beim Öffnen gesperrt, nicht
     /// ungesperrt im alten Schema. Kein Schritt; das Bild des Verlaufs trägt die Sperre.
-    pub(crate) fn lock_plugin_section(&mut self, plugin: &str) {
+    pub(crate) fn lock_plugin_section(&mut self, plugin: &str, target: u32) {
         self.observe_history(false);
         let doc = &mut self.state.document;
         let Some(old) = doc.plugin_section(plugin).filter(|s| !s.read_only).cloned() else {
@@ -614,6 +614,29 @@ impl DocTab {
         let snapshot = self.state.snapshot();
         let bytes = snapshot_bytes(&snapshot);
         self.history.replace_current(snapshot, bytes);
+        // Auch alle älteren Bilder: Ein Plug-in mit neuem Schema bekommt nach Rückgängig nie
+        // ungesperrte Bytes im alten Schema. Bilder teilen weiter ihren `Arc`.
+        let mut done: Vec<(std::sync::Arc<PluginSection>, std::sync::Arc<PluginSection>)> =
+            Vec::new();
+        self.history.for_each_past_state(|snap| {
+            let Some(s) = snap.plugin_sections.get_mut(plugin) else {
+                return;
+            };
+            if s.read_only || s.schema >= target {
+                return;
+            }
+            let new = match done.iter().find(|(o, _)| std::sync::Arc::ptr_eq(o, s)) {
+                Some((_, n)) => n.clone(),
+                None => {
+                    let mut l = (**s).clone();
+                    l.read_only = true;
+                    let n = std::sync::Arc::new(l);
+                    done.push((s.clone(), n.clone()));
+                    n
+                }
+            };
+            *s = new;
+        });
     }
 
     /// Setzt den umgestellten Abschnitt `new` an die Stelle des gesperrten alten. Auf dem Stand

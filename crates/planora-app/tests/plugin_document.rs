@@ -1798,6 +1798,25 @@ fn undo_of_update_upgrade_leaves_the_old_section_locked() {
         .plugin_section(FAELLE)
         .unwrap();
     assert!(s.read_only);
+    // Auch zwei Schritte zurück (vor dem Update entstanden) bleibt er gesperrt.
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    assert!(
+        ws.active_tab()
+            .state
+            .document
+            .plugin_section("de.anderes")
+            .is_none()
+    );
+    let tab = ws.active_tab();
+    assert!(
+        tab.state.document.plugin_section(FAELLE).unwrap().read_only,
+        "zwei Ebenen zurück noch gesperrt"
+    );
+    // Und wieder vor: derselbe gesperrte Stand.
+    ws.active_tab_mut().redo().unwrap();
+    let tab = ws.active_tab();
+    assert!(tab.state.document.plugin_section(FAELLE).unwrap().read_only);
 }
 
 #[test]

@@ -1266,7 +1266,7 @@ fn upgrade_pending(ws: &mut Workspace) {
             // Sperre fällt, die Bytes bleiben.
             // Auch nach einem Update gilt: Der Stand vor dem Schritt „umgestellt“ ist gesperrt.
             if !section.read_only {
-                tab.lock_plugin_section(&id);
+                tab.lock_plugin_section(&id, target);
             }
             let result = if section.schema == target {
                 match &section.data {

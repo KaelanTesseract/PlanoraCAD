@@ -124,6 +124,14 @@ impl<T> History<T> {
         }
     }
 
+    /// Ändert die älteren Bilder (Rückgängig- und Wiederholen-Liste, nicht das aktuelle) an Ort
+    /// und Stelle, ohne Schritt und ohne ihre Größe neu zu zählen.
+    pub fn for_each_past_state(&mut self, mut f: impl FnMut(&mut T)) {
+        for e in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            f(&mut e.state);
+        }
+    }
+
     pub fn undo_label(&self) -> Option<&str> {
         self.undo.back().map(|e| e.label.as_str())
     }
