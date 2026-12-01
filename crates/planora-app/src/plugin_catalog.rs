@@ -45,6 +45,8 @@ pub const RETRY_SECS: u64 = 600;
 const STALE_TMP_AGE: Duration = Duration::from_secs(600);
 /// Höchstens so viele übergangene Einträge kommen einzeln ins Protokoll.
 const MAX_SKIP_LINES: usize = 20;
+/// So viele geholte Pakete der Details bleiben im Speicher (die zuletzt angesehenen).
+const MAX_KEPT_PACKAGES: usize = 3;
 /// Höchstlänge eines Grundes im Protokoll (Zeichen).
 const MAX_REASON_CHARS: usize = 200;
 
@@ -145,6 +147,8 @@ pub struct Catalog {
     details: BTreeMap<(String, String), Detail>,
     /// Die dabei geholten Pakete: „Installieren“ nimmt sie, statt noch einmal herunterzuladen.
     fetched: BTreeMap<(String, String), plugin_repo::Fetched>,
+    /// Reihenfolge der Pakete in `fetched`, das zuletzt angesehene hinten.
+    fetched_order: Vec<(String, String)>,
     /// Laufende Abrufe der Details.
     detail_jobs: Vec<DetailJob>,
 }
@@ -189,6 +193,7 @@ impl Catalog {
             rejected: BTreeMap::new(),
             details: BTreeMap::new(),
             fetched: BTreeMap::new(),
+            fetched_order: Vec::new(),
             detail_jobs: Vec::new(),
         }
     }
@@ -224,6 +229,11 @@ impl Catalog {
     pub fn request_details(&mut self, entry: &CatalogEntry, fetch: RepoFetch, channel: Channel) {
         let key = (entry.id.clone(), entry.repo.web_url());
         if self.details.contains_key(&key) {
+            // Angesehen: das Paket bleibt am längsten.
+            if let Some(i) = self.fetched_order.iter().position(|k| *k == key) {
+                let k = self.fetched_order.remove(i);
+                self.fetched_order.push(k);
+            }
             return;
         }
         let (id, link) = (entry.id.clone(), entry.repo.clone());
@@ -285,6 +295,13 @@ impl Catalog {
                             .insert((key.0.clone(), info.version.clone()), text.clone());
                     }
                     self.fetched.insert(key.clone(), f);
+                    self.fetched_order.retain(|k| *k != key);
+                    self.fetched_order.push(key.clone());
+                    // Ein Paket kann bis zu 64 MiB haben: nur die zuletzt angesehenen bleiben.
+                    while self.fetched_order.len() > MAX_KEPT_PACKAGES {
+                        let old = self.fetched_order.remove(0);
+                        self.fetched.remove(&old);
+                    }
                     Detail::Known(info)
                 }
                 Err(e) => {
@@ -377,6 +394,12 @@ impl Catalog {
                     diag::warn(&format!("Plug-in catalog: cache not written: {e}"));
                 }
                 self.rejected.clear();
+                // Ein frischer Katalog: erscheint eine neuere Release, holen Details und
+                // „Installieren“ sie neu.
+                self.details.clear();
+                self.fetched.clear();
+                self.fetched_order.clear();
+                self.detail_jobs.clear();
                 self.state = CatalogState::Ready {
                     entries,
                     symbols,

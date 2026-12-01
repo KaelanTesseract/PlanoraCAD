@@ -1492,8 +1492,13 @@ fn update_shows_update_button() {
 /// wird abgelehnt, die Katalogzeile zeigt danach die Meldung statt „Installieren“.
 /// Legt ein Release `v<version>` des Repos `owner/hallo` mit dem Paket `paket` in die Nachbildung.
 fn repo_release(owner: &str, version: &str, paket: &[u8]) {
+    repo_release_in(&format!("{owner}/hallo"), version, paket);
+}
+
+/// Wie [`repo_release`] für das Repo `<Eigentümer>/<Name>`.
+fn repo_release_in(repo: &str, version: &str, paket: &[u8]) {
     let name = "hallo.pcplugin";
-    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v{version}/{name}");
+    let pkg_url = format!("https://github.com/{repo}/releases/download/v{version}/{name}");
     antwort(&pkg_url, Ok((200, paket.to_vec())));
     let sum_url = format!("{pkg_url}.sha256");
     let summe = format!("{}  {name}\n", planora_update::sha256::hex_digest(paket));
@@ -1505,7 +1510,7 @@ fn repo_release(owner: &str, version: &str, paket: &[u8]) {
         paket.len()
     );
     antwort(
-        &format!("https://api.github.com/repos/{owner}/hallo/releases?per_page=100"),
+        &format!("https://api.github.com/repos/{repo}/releases?per_page=100"),
         Ok((200, json.into_bytes())),
     );
 }
@@ -1561,9 +1566,14 @@ fn paket_mit_api(version: &str, api: &str) -> Vec<u8> {
 
 /// Wie [`paket_mit_api`], mit zusätzlichen Zeilen im Manifest (z. B. `rights = ["net"]`).
 fn paket_mit_rechten(version: &str, api: &str, extra: &str) -> Vec<u8> {
+    paket_voll(HALLO, version, api, extra)
+}
+
+/// Ein Paket mit der Kennung `id` (Wasm von beispiel-hallo).
+fn paket_voll(id: &str, version: &str, api: &str, extra: &str) -> Vec<u8> {
     let hallo = paket("beispiel-hallo");
     let toml = format!(
-        "id = \"{HALLO}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"{api}\"\n\
+        "id = \"{id}\"\nname = \"Beispiel-Hallo\"\nversion = \"{version}\"\napi = \"{api}\"\n\
          author = \"Dennis Guse\"\nlicense = \"GPL-3.0-only\"\ndescription = \"Test\"\n{extra}"
     );
     let mut zip = planora_exchange::ZipWriter::new(Vec::new());
@@ -2866,4 +2876,63 @@ fn button_row_wraps() {
     );
     assert!(window.contains_rect(settings), "{settings:?} {window:?}");
     assert!(window.contains_rect(log), "{log:?} {window:?}");
+}
+
+/// Ein frischer Katalog vergisst die Details und Pakete: erscheint in der Sitzung eine neuere
+/// Release, holen die Details sie neu.
+#[test]
+fn fresh_catalog_forgets_details() {
+    let _g = netz_anfang();
+    let owner = "kat-frisch";
+    katalog_release(1, &hallo_eintrag(owner));
+    repo_release(owner, "0.3.0", &paket_version("0.3.0"));
+    let mut h = katalog_harness("kat-frisch", leere_orte("kat-frisch"));
+    let seen = katalog_warten(&mut h);
+    assert!(has(&seen, "Neueste Version: 0.3.0"), "{}", join(&seen));
+    // Neue Release; der Katalog wird neu geholt.
+    repo_release(owner, "0.4.0", &paket_version("0.4.0"));
+    h.ws.plugins.catalog.request(netz, u64::MAX / 2, true);
+    let seen = katalog_warten(&mut h);
+    assert!(has(&seen, "Neueste Version: 0.4.0"), "{}", join(&seen));
+}
+
+/// Von den geholten Paketen bleiben nur die drei zuletzt angesehenen im Speicher.
+#[test]
+fn detail_packages_keep_last_three() {
+    let _g = netz_anfang();
+    let ids = ["planora.a", "planora.b", "planora.c", "planora.d"];
+    let eintraege: Vec<Eintrag> = ids
+        .iter()
+        .map(|id| {
+            (
+                *id,
+                *id,
+                "Beschreibung",
+                "beispiele",
+                format!("https://github.com/kat-lru/{id}"),
+            )
+        })
+        .collect();
+    katalog_release(1, &eintraege);
+    for id in ids {
+        let paket = paket_voll(id, "0.3.0", "1.0", "");
+        repo_release_in(&format!("kat-lru/{id}"), "0.3.0", &paket);
+    }
+    let mut h = katalog_harness("kat-lru", leere_orte("kat-lru"));
+    let repo = |id: &str| format!("https://github.com/kat-lru/{id}");
+    // Nacheinander angesehen (das Fenster fordert den gewählten Eintrag an).
+    for id in &ids[1..] {
+        h.w.select_catalog(id);
+        katalog_warten(&mut h);
+    }
+    let c = &h.ws.plugins.catalog;
+    assert!(
+        c.fetched(ids[0], &repo(ids[0])).is_none(),
+        "ältestes fällt weg"
+    );
+    for id in &ids[1..] {
+        assert!(c.fetched(id, &repo(id)).is_some(), "{id} bleibt");
+    }
+    // Die Details selbst bleiben bekannt.
+    assert!(c.detail(ids[0], &repo(ids[0])).is_some());
 }
