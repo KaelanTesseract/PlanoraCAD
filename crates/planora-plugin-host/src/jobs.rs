@@ -30,7 +30,7 @@ use crate::runtime::{
 use crate::services::{DocState, MAX_BYTES, check_rel_path, check_size, unavailable};
 use crate::{HostEvent, MAX_FOLDER_ENTRIES, Mailbox, check_file_path, clip, lock};
 use planora_i18n::tr;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -40,6 +40,12 @@ use std::time::{Duration, Instant};
 pub const MAX_RUNNING: usize = 4;
 /// Höchstens so viele Jobs eines Plug-ins warten auf einen Platz.
 pub const MAX_QUEUED: usize = 16;
+/// Höchstens so viele Jobs eines Plug-ins sind gestartet, aber noch nicht an `on-job` zugestellt
+/// (laufend, wartend oder fertig mit wartendem Ergebnis, auch `cancelled`); darüber antwortet
+/// `start` mit `too-many-jobs`. Ergebnisse warten, solange das Programm nicht zustellen darf (ein
+/// langer Schritt ist offen, das Tab ist gesperrt): so füllt auch Starten und Abbrechen in einer
+/// Schleife den Speicher nicht.
+pub const MAX_UNDELIVERED: usize = 64;
 /// Die Eingaben aller wartenden und laufenden Jobs eines Plug-ins zusammen höchstens so viele
 /// Bytes (256 MiB); sie liegen im Speicher des Programms, außerhalb von `memory-mb`.
 pub const MAX_JOB_INPUT: usize = 256 << 20;
@@ -174,6 +180,9 @@ struct Inner {
     wartend: VecDeque<Wartend>,
     /// Ohne Faden beendet (abgebrochen, bevor sie liefen; Faden nicht startbar).
     fertig: Vec<FinishedJob>,
+    /// Die Ids der Jobs, deren Ende schon gemeldet, deren Ergebnis aber noch nicht an `on-job`
+    /// zugestellt ist ([`Jobs::delivered`]); sie zählen bei [`MAX_UNDELIVERED`] mit.
+    zuzustellen: BTreeSet<u64>,
     /// Das Plug-in ist zu Ende: nichts startet mehr, nichts wird mehr gemeldet.
     ende: bool,
 }
@@ -208,6 +217,14 @@ impl Jobs {
             return Err(unavailable());
         }
         if inner.laufend.len() + inner.wartend.len() >= MAX_RUNNING + MAX_QUEUED {
+            return Err(TOO_MANY_JOBS.to_string());
+        }
+        // Gegendruck: zu viele Ergebnisse warten noch auf die Zustellung.
+        let offen = inner.laufend.len()
+            + inner.wartend.len()
+            + inner.fertig.len()
+            + inner.zuzustellen.len();
+        if offen >= MAX_UNDELIVERED {
             return Err(TOO_MANY_JOBS.to_string());
         }
         // Die Eingaben liegen im Programm (nicht auf `memory-mb`): zusammen gedeckelt.
@@ -271,6 +288,12 @@ impl Jobs {
         }
     }
 
+    /// Das Ergebnis des Jobs `id` ist an `on-job` zugestellt: es zählt nicht mehr bei
+    /// [`MAX_UNDELIVERED`].
+    pub fn delivered(&self, id: u64) {
+        lock(&self.inner).zuzustellen.remove(&id);
+    }
+
     /// Bricht den Job `id` ab: ein laufender bekommt das Merkmal (hart nach [`CANCEL_GRACE`]),
     /// ein wartender endet sofort mit `cancelled`. Unbekannte Ids: nichts.
     pub fn cancel(&self, id: u64) {
@@ -331,6 +354,7 @@ impl Jobs {
                     } else {
                         outcome
                     };
+                    inner.zuzustellen.insert(id);
                     out.push(Meldung::Ende(FinishedJob {
                         plugin: self.plugin().to_string(),
                         generation: self.basis.generation,
@@ -352,11 +376,9 @@ impl Jobs {
                 });
             }
         }
-        out.extend(
-            std::mem::take(&mut inner.fertig)
-                .into_iter()
-                .map(Meldung::Ende),
-        );
+        let fertig = std::mem::take(&mut inner.fertig);
+        inner.zuzustellen.extend(fertig.iter().map(|f| f.id));
+        out.extend(fertig.into_iter().map(Meldung::Ende));
         while inner.laufend.len() < MAX_RUNNING {
             let Some(w) = inner.wartend.pop_front() else {
                 break;
@@ -372,11 +394,9 @@ impl Jobs {
                 });
             }
         }
-        out.extend(
-            std::mem::take(&mut inner.fertig)
-                .into_iter()
-                .map(Meldung::Ende),
-        );
+        let fertig = std::mem::take(&mut inner.fertig);
+        inner.zuzustellen.extend(fertig.iter().map(|f| f.id));
+        out.extend(fertig.into_iter().map(Meldung::Ende));
         out
     }
 

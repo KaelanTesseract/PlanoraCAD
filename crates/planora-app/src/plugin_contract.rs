@@ -40,6 +40,10 @@ pub const LIMITS: &[(&str, u64)] = &[
     ("max-running", planora_plugin_host::jobs::MAX_RUNNING as u64),
     ("max-queued", planora_plugin_host::jobs::MAX_QUEUED as u64),
     (
+        "max-undelivered",
+        planora_plugin_host::jobs::MAX_UNDELIVERED as u64,
+    ),
+    (
         "max-job-input",
         planora_plugin_host::jobs::MAX_JOB_INPUT as u64,
     ),

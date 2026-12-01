@@ -73,8 +73,13 @@ pub const NET_MAX_BYTES: u64 = 16 << 20;
 pub const NET_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// So viele Ergebnisse fertiger Jobs warten je Plug-in höchstens auf die Zustellung
-/// ([`Plugins::hold_finished`]); ein weiteres macht aus dem ältesten `cancelled`.
-pub const MAX_HELD_RESULTS: usize = 64;
+/// ([`Plugins::hold_finished`]); ein weiteres macht aus dem ältesten `cancelled`. Mehr Einträge
+/// (auch `cancelled`) entstehen nicht: Der Host lehnt `start` vorher mit `too-many-jobs` ab
+/// ([`planora_plugin_host::jobs::MAX_UNDELIVERED`]).
+pub const MAX_HELD_RESULTS: usize = planora_plugin_host::jobs::MAX_UNDELIVERED;
+/// So viele fertige Jobs gehen je Bild höchstens an `on-job` ([`deliver_jobs`]); der Rest folgt
+/// in den nächsten Bildern, damit ein langer Rückstau die Oberfläche nicht anhält.
+pub const MAX_DELIVERIES_PER_FRAME: usize = 16;
 /// So viele Ergebnisbytes warten je Plug-in höchstens auf die Zustellung (256 MiB); darüber
 /// wird ebenso das älteste Ergebnis zu `cancelled`.
 pub const MAX_HELD_BYTES: usize = 256 << 20;
@@ -2539,13 +2544,18 @@ pub fn deliver_jobs(ws: &mut Workspace) -> bool {
     }
     let jobs = std::mem::take(&mut ws.plugins.finished_jobs);
     let mut held: VecDeque<FinishedJob> = VecDeque::new();
+    let mut delivered = 0;
     for job in jobs {
-        // Neu nach jeder Zustellung: ein `on-job` kann selbst einen langen Schritt beginnen.
-        if held.iter().any(|h| h.plugin == job.plugin) || ws.plugins.host.has_long_step(&job.plugin)
+        // Neu nach jeder Zustellung: ein `on-job` kann selbst einen langen Schritt beginnen. Nach
+        // [`MAX_DELIVERIES_PER_FRAME`] Zustellungen warten die übrigen bis zum nächsten Bild.
+        if delivered >= MAX_DELIVERIES_PER_FRAME
+            || held.iter().any(|h| h.plugin == job.plugin)
+            || ws.plugins.host.has_long_step(&job.plugin)
         {
             held.push_back(job);
             continue;
         }
+        delivered += 1;
         crate::plugin_document::publish(ws);
         let now = ws.plugins.document.services().document_state(&job.plugin);
         let outcome = job_outcome(&job, now);

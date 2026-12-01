@@ -2315,6 +2315,14 @@ impl PluginHost {
         if self.slots[i].generation != job.generation {
             return;
         }
+        // Ab jetzt zählt der Job nicht mehr bei `jobs::MAX_UNDELIVERED`.
+        let jobs = self.slots[i]
+            .mailbox
+            .as_ref()
+            .and_then(|mb| lock(mb).jobs.clone());
+        if let Some(j) = jobs {
+            j.delivered(job.id);
+        }
         let outcome = outcome.to_wit();
         self.call_as(i, Mode::Write, |inst| inst.on_job(job.id, &outcome));
     }

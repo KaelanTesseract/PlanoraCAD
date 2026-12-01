@@ -11,6 +11,7 @@ mod common;
 
 use common::plugin_rig::{Rig, Shot, rig_with};
 use planora_app::plugin_document;
+use planora_app::plugins;
 use planora_app::shell_panels;
 use planora_feature::SectionData;
 use planora_plugin_host::runtime::CommandContext;
@@ -519,10 +520,13 @@ fn held_results_have_a_limit() {
         protokoll.iter().any(|t| t.contains("1001")),
         "protokolliert: {protokoll:?}"
     );
-    // Zugestellt, sobald es darf: nach dem langen Schritt alle, in Reihenfolge.
+    // Zugestellt, sobald es darf: nach dem langen Schritt alle, in Reihenfolge (je Bild
+    // höchstens `MAX_DELIVERIES_PER_FRAME`).
     befehl(&mut r, "lang-setzen-a");
     befehl(&mut r, "lang-ende");
-    r.frame(Vec::new());
+    for _ in 0..5 {
+        r.frame(Vec::new());
+    }
     assert_eq!(wartend(&r, FAELLE), Vec::new());
     assert!(gemeldet(&r, "job 1065 done x"), "{:?}", verlauf(&r));
 
@@ -601,4 +605,86 @@ fn bar_stays_while_result_waits() {
     r.frame(Vec::new());
     assert!(gemeldet(&r, "job 1 done 3"), "{:?}", verlauf(&r));
     assert!(r.ws().plugins.status.shown_progress().is_none());
+}
+
+/// Fix-Runde 1 zu E5-036: Starten und Abbrechen in einer Schleife (ein wartender Job endet beim
+/// Abbrechen sofort mit `cancelled`) füllt die Warteschlange nicht ohne Grenze. Der Host lehnt
+/// `start` mit `too-many-jobs` ab, solange zu viele Ergebnisse auf die Zustellung warten.
+#[test]
+fn start_cancel_loop_stays_bounded() {
+    use planora_app::plugins::MAX_HELD_RESULTS;
+    let mut r = neu("abbruchschleife");
+    befehl(&mut r, "lang-beginn");
+    // Vier laufen endlos: jeder weitere Job wartet auf einen Platz.
+    for _ in 0..4 {
+        job(&mut r, ENDLOS);
+    }
+    let mut abgelehnt = 0;
+    let mut letzte = 4;
+    for _ in 0..1000 {
+        job(&mut r, ENDLOS);
+        let ws = r.ws_mut();
+        ws.plugins.update(&mut ws.config);
+        // Die Id des eben gestarteten Jobs steht in der jüngsten Meldung „job-gestartet <id>“.
+        let id = ws
+            .plugins
+            .status
+            .history()
+            .next()
+            .and_then(|e| e.text.split("job-gestartet ").nth(1).map(str::to_owned))
+            .and_then(|t| t.trim().parse::<u64>().ok())
+            .filter(|id| *id > letzte);
+        match id {
+            Some(id) => {
+                letzte = id;
+                ws.plugins.host.cancel_job(FAELLE, id);
+            }
+            None => abgelehnt += 1,
+        }
+        assert!(
+            ws.plugins.waiting_jobs() <= MAX_HELD_RESULTS,
+            "wartend: {}",
+            ws.plugins.waiting_jobs()
+        );
+    }
+    let ws = r.ws_mut();
+    ws.plugins.update(&mut ws.config);
+    assert!(ws.plugins.waiting_jobs() <= MAX_HELD_RESULTS);
+    assert!(abgelehnt > 900, "too-many-jobs: {abgelehnt}");
+    assert!(gemeldet(&r, "too-many-jobs"), "{:?}", verlauf(&r));
+}
+
+/// Fix-Runde 1: Je Bild gehen höchstens `MAX_DELIVERIES_PER_FRAME` fertige Jobs an `on-job`; der
+/// Rest folgt in den nächsten Bildern, in Reihenfolge.
+#[test]
+fn deliveries_per_frame_are_limited() {
+    use planora_app::plugins::MAX_DELIVERIES_PER_FRAME;
+    use planora_plugin_host::JobOutcome;
+    assert_eq!(MAX_DELIVERIES_PER_FRAME, 16);
+    let mut r = neu("je-bild");
+    befehl(&mut r, "lang-beginn");
+    let g = r.ws().plugins.host.generation(FAELLE).expect("läuft");
+    let jobs: Vec<_> = (2001..=2040)
+        .map(|id| erfunden(FAELLE, g, id, JobOutcome::Done(b"x".to_vec())))
+        .collect();
+    r.ws_mut().plugins.hold_finished(jobs);
+    befehl(&mut r, "lang-setzen-a");
+    befehl(&mut r, "lang-ende");
+    // Die Zustellung eines Bilds (in `plugins::show` einmal je Durchgang).
+    let zustellen = |r: &mut Rig| {
+        let rest = plugins::deliver_jobs(r.ws_mut());
+        let ws = r.ws_mut();
+        // Die Meldungen der Plug-ins abholen (sonst erst im nächsten Bild).
+        ws.plugins.update(&mut ws.config);
+        rest
+    };
+    assert!(zustellen(&mut r), "Rest bleibt für das nächste Bild");
+    assert_eq!(r.ws().plugins.waiting_jobs(), 24);
+    assert!(gemeldet(&r, "job 2016 done x"), "{:?}", verlauf(&r));
+    assert!(!gemeldet(&r, "job 2017 done x"));
+    assert!(zustellen(&mut r));
+    assert_eq!(r.ws().plugins.waiting_jobs(), 8);
+    assert!(!zustellen(&mut r));
+    assert_eq!(r.ws().plugins.waiting_jobs(), 0);
+    assert!(gemeldet(&r, "job 2040 done x"));
 }
