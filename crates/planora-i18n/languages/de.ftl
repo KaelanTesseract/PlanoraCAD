@@ -4193,6 +4193,7 @@ plugin-job-thread-failed = Der Job ließ sich nicht starten: { $error }
 plugin-job-panicked = Der Job ist im Programm abgebrochen.
 plugin-job-call-ignored = { $call } im Job { $job }: { $code }
 plugin-job-threads-left = Jobs endeten nicht rechtzeitig; ihre Ergebnisse verfallen.
+plugin-job-result-dropped = Job { $id }: Zu viele Ergebnisse warten auf die Zustellung (höchstens { $count } oder { $mib } MiB); das Plug-in bekommt „abgebrochen“.
 plugin-ticker-failed = Der Taktgeber ließ sich nicht starten: { $error }
 plugin-runtime-failed = Die Laufzeit ließ sich nicht einrichten: { $error }
 plugin-api-incompatible = Dieses Plug-in ist für die Schnittstelle { $api } gebaut; PlanoraCAD braucht { $needed }. Bitte eine neue Fassung des Plug-ins installieren.

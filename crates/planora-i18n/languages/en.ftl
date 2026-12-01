@@ -4210,6 +4210,7 @@ plugin-job-thread-failed = The job could not be started: { $error }
 plugin-job-panicked = The job broke off inside the program.
 plugin-job-call-ignored = { $call } in job { $job }: { $code }
 plugin-job-threads-left = Jobs did not end in time; their results are dropped.
+plugin-job-result-dropped = Job { $id }: too many results waiting for delivery (at most { $count } or { $mib } MiB); the plug-in gets “cancelled”.
 plugin-ticker-failed = The timer could not be started: { $error }
 plugin-runtime-failed = The runtime could not be set up: { $error }
 plugin-api-incompatible = This plug-in was built for interface { $api }; PlanoraCAD needs { $needed }. Please install a newer version of the plug-in.

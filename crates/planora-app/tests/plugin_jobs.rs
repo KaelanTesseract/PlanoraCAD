@@ -446,3 +446,159 @@ fn finished_job_is_drawn_without_input() {
         "das letzte Bild zeigt noch den Balken: {letztes:?}"
     );
 }
+
+/// Ein erfundener fertiger Job von `plugin` (Restpunkte Task 7: Obergrenze der wartenden
+/// Ergebnisse).
+fn erfunden(
+    plugin: &str,
+    generation: u64,
+    id: u64,
+    outcome: planora_plugin_host::JobOutcome,
+) -> planora_plugin_host::FinishedJob {
+    planora_plugin_host::FinishedJob {
+        plugin: plugin.into(),
+        generation,
+        id,
+        watch: planora_plugin_host::runtime::Watch::None,
+        started: None,
+        outcome,
+    }
+}
+
+/// Die Ausgänge der wartenden Jobs von `plugin` (Id, abgebrochen?), in Reihenfolge.
+fn wartend(r: &Rig, plugin: &str) -> Vec<(u64, bool)> {
+    r.ws()
+        .plugins
+        .waiting()
+        .filter(|j| j.plugin == plugin)
+        .map(|j| {
+            (
+                j.id,
+                j.outcome == planora_plugin_host::JobOutcome::Cancelled,
+            )
+        })
+        .collect()
+}
+
+/// E5-036/E5-046: Wartende Ergebnisse haben je Plug-in eine Obergrenze (64 Ergebnisse,
+/// 256 MiB). Darüber wird das älteste zu `cancelled` (zugestellt, sobald es darf) und
+/// protokolliert; ein anderes Plug-in zählt für sich. Keine Zeitgrenze.
+#[test]
+fn held_results_have_a_limit() {
+    use planora_app::plugins::{MAX_HELD_BYTES, MAX_HELD_RESULTS};
+    use planora_plugin_host::JobOutcome;
+    assert_eq!((MAX_HELD_RESULTS, MAX_HELD_BYTES), (64, 256 << 20));
+    let mut r = neu("obergrenze");
+    befehl(&mut r, "lang-beginn");
+    let g = r.ws().plugins.host.generation(FAELLE).expect("läuft");
+    // Ein Ergebnis eines anderen Plug-ins zählt nicht bei test-faelle mit.
+    let fremd = erfunden("planora.anderes", 1, 1, JobOutcome::Done(b"x".to_vec()));
+    let jobs: Vec<_> = (1001..=1065)
+        .map(|id| erfunden(FAELLE, g, id, JobOutcome::Done(b"x".to_vec())))
+        .collect();
+    r.ws_mut().plugins.hold_finished([fremd]);
+    r.ws_mut().plugins.hold_finished(jobs);
+    assert_eq!(wartend(&r, "planora.anderes"), vec![(1, false)]);
+    // Bilder ändern daran nichts (das fremde Plug-in läuft nicht: sein Ergebnis fällt weg).
+    for _ in 0..3 {
+        r.frame(Vec::new());
+    }
+    let w = wartend(&r, FAELLE);
+    assert_eq!(w.len(), 65, "nichts verworfen, nur umgewandelt");
+    assert_eq!(w[0], (1001, true), "das älteste wird `cancelled`");
+    assert!(w[1..].iter().all(|(_, c)| !c), "{w:?}");
+    let key = r.ws().plugins.host.state_key(FAELLE);
+    let protokoll: Vec<String> = r
+        .ws()
+        .plugins
+        .log
+        .entries(&key)
+        .map(|e| e.text.clone())
+        .collect();
+    assert!(
+        protokoll.iter().any(|t| t.contains("1001")),
+        "protokolliert: {protokoll:?}"
+    );
+    // Zugestellt, sobald es darf: nach dem langen Schritt alle, in Reihenfolge.
+    befehl(&mut r, "lang-setzen-a");
+    befehl(&mut r, "lang-ende");
+    r.frame(Vec::new());
+    assert_eq!(wartend(&r, FAELLE), Vec::new());
+    assert!(gemeldet(&r, "job 1065 done x"), "{:?}", verlauf(&r));
+
+    // Bytes: fünf Ergebnisse zu je 64 MiB sind 320 MiB; das älteste fällt, dann passen 256.
+    let mut r = neu("obergrenze-bytes");
+    befehl(&mut r, "lang-beginn");
+    let g = r.ws().plugins.host.generation(FAELLE).expect("läuft");
+    let jobs: Vec<_> = (1..=5)
+        .map(|id| erfunden(FAELLE, g, id, JobOutcome::Done(vec![0; 64 << 20])))
+        .collect();
+    r.ws_mut().plugins.hold_finished(jobs);
+    assert_eq!(
+        wartend(&r, FAELLE),
+        vec![(1, true), (2, false), (3, false), (4, false), (5, false)]
+    );
+}
+
+/// E5-037: Endet das Plug-in, fallen seine wartenden Ergebnisse weg (auch solange das Tab
+/// gesperrt ist); eine neue Instanz bekommt sie nie.
+#[test]
+fn held_results_dropped_after_plugin_end() {
+    let mut r = neu("ende");
+    job(&mut r, OHNE);
+    let state = &mut r.ws_mut().active_tab_mut().state;
+    let sk = state
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_app::state::StandardPlane::XY,
+        ))
+        .unwrap();
+    state.open_sketch(sk).unwrap();
+    bis_fertig(&mut r, 1);
+    r.frame(Vec::new());
+    assert_eq!(r.ws().plugins.waiting_jobs(), 1, "zurückgestellt");
+    r.ws_mut().plugins.set_enabled(FAELLE, false);
+    r.frame(Vec::new());
+    assert_eq!(
+        r.ws().plugins.waiting_jobs(),
+        0,
+        "mit dem Plug-in verworfen"
+    );
+    assert!(r.ws().plugins.status.shown_progress().is_none());
+    // Wieder an, Skizze zu: nichts kommt mehr an.
+    r.ws_mut().plugins.set_enabled(FAELLE, true);
+    r.ws_mut().active_tab_mut().state.close_sketch();
+    for _ in 0..5 {
+        r.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!gemeldet(&r, "job 1"), "{:?}", verlauf(&r));
+    assert_eq!(abschnitt(&r), None);
+}
+
+/// E5-038: Der Balken eines fertigen Jobs bleibt stehen, solange sein Ergebnis noch wartet
+/// (ohne „Abbrechen“: zu brechen gibt es nichts mehr); mit der Zustellung verschwindet er.
+#[test]
+fn bar_stays_while_result_waits() {
+    let mut r = neu("balken-wartet");
+    befehl(&mut r, "lang-beginn");
+    job(&mut r, OHNE);
+    bis_fertig(&mut r, 1);
+    let shot = r.settle();
+    let (bar, n) = r
+        .ws()
+        .plugins
+        .status
+        .shown_progress()
+        .expect("Balken bleibt, solange das Ergebnis wartet");
+    assert_eq!((bar.cancellable, n), (Some(1), 1));
+    let status = in_status(&r, &shot);
+    assert!(
+        !status.iter().any(|(t, _)| t == "Abbrechen"),
+        "nichts mehr abzubrechen: {status:?}"
+    );
+    befehl(&mut r, "lang-setzen-a");
+    befehl(&mut r, "lang-ende");
+    r.frame(Vec::new());
+    assert!(gemeldet(&r, "job 1 done 3"), "{:?}", verlauf(&r));
+    assert!(r.ws().plugins.status.shown_progress().is_none());
+}

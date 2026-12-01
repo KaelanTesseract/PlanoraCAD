@@ -72,6 +72,13 @@ pub const NET_MAX_BYTES: u64 = 16 << 20;
 /// Zeitgrenze einer ganzen Netzanfrage eines Plug-ins.
 pub const NET_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// So viele Ergebnisse fertiger Jobs warten je Plug-in höchstens auf die Zustellung
+/// ([`Plugins::hold_finished`]); ein weiteres macht aus dem ältesten `cancelled`.
+pub const MAX_HELD_RESULTS: usize = 64;
+/// So viele Ergebnisbytes warten je Plug-in höchstens auf die Zustellung (256 MiB); darüber
+/// wird ebenso das älteste Ergebnis zu `cancelled`.
+pub const MAX_HELD_BYTES: usize = 256 << 20;
+
 /// Ein GET mit Größen- und Zeitgrenze: (Status, Inhalt) oder ein Fehlertext. Läuft im
 /// Arbeitsthread eines [`Job`]; Tests setzen in [`Plugins::fetch`] eine Nachbildung.
 pub type NetFetch = fn(&str) -> Result<(u16, Vec<u8>), String>;
@@ -90,6 +97,18 @@ pub fn default_repo_fetch(
     timeout: Duration,
 ) -> Result<(u16, Vec<u8>), String> {
     planora_update::plugin_source::download(url, max, timeout)
+}
+
+/// Woher eine Meldung aus `ui.status` kam (E4-028): Nur dort weicht ein reiner Hinweis `info`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MessageOrigin {
+    /// Aus keinem bestimmten Tab (Befehl, Job, Dialog): es gilt das aktive Tab.
+    #[default]
+    Active,
+    /// Aus einer Fläche des Tabs mit dieser Kennung im Hauptfenster.
+    Tab(u64),
+    /// Aus einer Fläche in einem eigenen Fenster: kein Tab des Hauptfensters.
+    Window,
 }
 
 /// Ein gefundenes Update eines Plug-ins mit Repo-Link.
@@ -177,6 +196,15 @@ pub struct Plugins {
     /// Die jüngste Meldung des letzten [`Plugins::update`] kam aus `ui.status`: [`show`] nimmt
     /// dann die ältere `ui.message` aus der Statuszeile (die jüngste gewinnt).
     status_newest: bool,
+    /// Woher die jüngste Meldung aus `ui.status` kam (gilt mit `status_newest`, [`show`]).
+    status_origin: MessageOrigin,
+    /// Herkunft der Meldungen aus `ui.status`, die noch beim Host liegen: ihr Bereich in der
+    /// Zählung [`PluginHost::pending_statuses`] ([`Plugins::note_origin`]); das nächste
+    /// [`Plugins::update`] ordnet sie zu und leert die Liste.
+    status_origins: Vec<(std::ops::Range<usize>, MessageOrigin)>,
+    /// Im laufenden [`Plugins::update`] beendete Jobs (Plug-in, Id): Wartet ihr Ergebnis noch,
+    /// bleibt ihr Balken stehen, sonst verschwindet er.
+    ended_jobs: Vec<(String, u64)>,
     /// Zeit der Oberfläche im laufenden Bild (Sekunden; Zeitpunkt neuer Meldungen).
     now: f64,
     /// Die neueste Generation je Plug-in aus seinen Ereignissen: ältere Nachfragen und Aufträge
@@ -453,6 +481,9 @@ impl Plugins {
             messages: Vec::new(),
             status: Default::default(),
             status_newest: false,
+            status_origin: MessageOrigin::Active,
+            status_origins: Vec::new(),
+            ended_jobs: Vec::new(),
             now: 0.0,
             generations: BTreeMap::new(),
             install: None,
@@ -526,6 +557,7 @@ impl Plugins {
             button: None,
         });
         self.status_newest = true;
+        self.status_origin = MessageOrigin::Active;
     }
 
     /// Der Anzeigename des Plug-ins `id` (die Kennung, wenn es unbekannt ist).
@@ -557,14 +589,53 @@ impl Plugins {
     /// `config.plugins` geändert hat (dann speichern, siehe [`show`]).
     pub fn update(&mut self, config: &mut Config) -> bool {
         let mut changed = false;
+        // Die Meldungen aus `ui.status` zählen wie in [`PluginHost::pending_statuses`].
+        let origins = std::mem::take(&mut self.status_origins);
+        let mut k = 0;
         for event in self.host.poll() {
+            if matches!(event, HostEvent::Status { .. }) {
+                self.status_origin = origins
+                    .iter()
+                    .find(|(r, _)| r.contains(&k))
+                    .map_or(MessageOrigin::Active, |(_, o)| *o);
+                k += 1;
+            }
             changed |= self.handle(event, config);
         }
         // Fertige Jobs gehen erst in [`deliver_jobs`] an das Plug-in (mit Zugriff auf die Tabs).
-        self.finished_jobs.extend(self.host.take_finished_jobs());
+        let finished = self.host.take_finished_jobs();
+        self.hold_finished(finished);
         self.poll_net();
         self.prune();
+        // Der Balken eines beendeten Jobs bleibt, solange sein Ergebnis noch wartet (E5-038);
+        // er verschwindet mit der Zustellung ([`deliver_jobs`]).
+        for (plugin, id) in std::mem::take(&mut self.ended_jobs) {
+            if self
+                .finished_jobs
+                .iter()
+                .any(|j| j.plugin == plugin && j.id == id)
+            {
+                self.status.job_waits(&plugin, id);
+            } else {
+                self.status.job_ended(&plugin, id);
+            }
+        }
         changed
+    }
+
+    /// Die Zählung der Meldungen aus `ui.status` beim Host vor einem Aufruf (für
+    /// [`Plugins::note_origin`]).
+    pub fn status_mark(&self) -> usize {
+        self.host.pending_statuses()
+    }
+
+    /// Die Meldungen aus `ui.status` seit `mark` ([`Plugins::status_mark`]) kamen aus `origin`.
+    /// Bei verschachtelten Aufrufen gilt die zuerst vermerkte (innere) Herkunft.
+    pub fn note_origin(&mut self, mark: usize, origin: MessageOrigin) {
+        let end = self.host.pending_statuses();
+        if end > mark {
+            self.status_origins.push((mark..end, origin));
+        }
     }
 
     fn handle(&mut self, event: HostEvent, config: &mut Config) -> bool {
@@ -740,7 +811,8 @@ impl Plugins {
                 self.jobs_moved = true;
             }
             HostEvent::JobEnded { plugin, id } => {
-                self.status.job_ended(&plugin, id);
+                // Balken weg oder (Ergebnis wartet) stehen lassen: am Ende von `update`.
+                self.ended_jobs.push((plugin, id));
                 self.jobs_moved = true;
             }
         }
@@ -750,6 +822,55 @@ impl Plugins {
     /// Wie viele fertige Jobs noch auf die Zustellung warten.
     pub fn waiting_jobs(&self) -> usize {
         self.finished_jobs.len()
+    }
+
+    /// Die fertigen Jobs, die noch auf die Zustellung warten (in der Reihenfolge ihres Endes).
+    pub fn waiting(&self) -> impl Iterator<Item = &FinishedJob> {
+        self.finished_jobs.iter()
+    }
+
+    /// Reiht fertige Jobs zur Zustellung ein ([`deliver_jobs`]). Je Plug-in warten höchstens
+    /// [`MAX_HELD_RESULTS`] Ergebnisse mit zusammen höchstens [`MAX_HELD_BYTES`] Bytes (E5-036,
+    /// E5-046): darüber wird das älteste zu `cancelled` – zugestellt wird es weiter in seiner
+    /// Reihenfolge, sobald es darf – und ins Protokoll des Plug-ins geschrieben. Eine Zeitgrenze
+    /// gibt es nicht (Fusion bricht laufende Befehle auch nicht nach Zeit ab).
+    pub fn hold_finished(&mut self, jobs: impl IntoIterator<Item = FinishedJob>) {
+        let mut plugins = BTreeSet::new();
+        for job in jobs {
+            plugins.insert(job.plugin.clone());
+            self.finished_jobs.push_back(job);
+        }
+        for plugin in plugins {
+            self.limit_held(&plugin);
+        }
+    }
+
+    /// Hält die Obergrenzen von [`Plugins::hold_finished`] für `plugin` ein.
+    fn limit_held(&mut self, plugin: &str) {
+        let held = |j: &FinishedJob| j.plugin == plugin && result_bytes(&j.outcome).is_some();
+        loop {
+            let (n, bytes) = self.finished_jobs.iter().filter(|j| held(j)).fold(
+                (0usize, 0usize),
+                |(n, b), j| {
+                    let len = result_bytes(&j.outcome).unwrap_or(0);
+                    (n + 1, b.saturating_add(len))
+                },
+            );
+            if n <= MAX_HELD_RESULTS && bytes <= MAX_HELD_BYTES {
+                return;
+            }
+            let Some(oldest) = self.finished_jobs.iter_mut().find(|j| held(j)) else {
+                return;
+            };
+            oldest.outcome = JobOutcome::Cancelled;
+            let text = tr!(
+                "plugin-job-result-dropped",
+                id = oldest.id.to_string(),
+                count = MAX_HELD_RESULTS.to_string(),
+                mib = (MAX_HELD_BYTES >> 20).to_string()
+            );
+            self.log_push(plugin, Level::Warning, LogKind::Plugin, text);
+        }
     }
 
     /// Die neueste Generation (Instanz) des Plug-ins `id` aus seinen Ereignissen; 0 ohne Ereignis.
@@ -829,6 +950,10 @@ impl Plugins {
         self.dialogs.retain(|d| alive(&d.plugin));
         self.net_jobs.retain(|(p, ..)| alive(p));
         self.file_requests.retain(|r| alive(&r.plugin));
+        // Wartende Ergebnisse gehören der Instanz, die den Job gestartet hat (E5-037).
+        let host = &self.host;
+        self.finished_jobs
+            .retain(|j| host.generation(&j.plugin) == Some(j.generation));
         for id in self.status.plugins() {
             if !alive(&id) {
                 self.status.plugin_stopped(&id);
@@ -2343,9 +2468,29 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
             state.message = None;
         }
         // Ein reiner Hinweis des Programms (`info`, etwa „Rückgängig: …“) weicht der jüngeren
-        // Meldung ebenso (Handtest F4); Wahlmodus, Skizze und Fehler gehen weiter vor.
-        state.info = None;
-        state.info_outlives_step = false;
+        // Meldung ebenso (Handtest F4); Wahlmodus, Skizze und Fehler gehen weiter vor. Das gilt
+        // nur im Tab bzw. Fenster, aus dem sie kommt (E4-028): eine Fläche in einem eigenen
+        // Fenster lässt den Hinweis des Hauptfensters stehen.
+        let tab = match std::mem::take(&mut ws.plugins.status_origin) {
+            MessageOrigin::Active => Some(ws.active_tab().id),
+            MessageOrigin::Tab(id) => Some(id),
+            MessageOrigin::Window => None,
+        };
+        if let Some(i) = tab.and_then(|id| ws.tab_index(id)) {
+            let state = &mut ws.tabs[i].state;
+            state.info = None;
+            state.info_outlives_step = false;
+        }
+    }
+}
+
+/// Die Bytes eines wartenden Ergebnisses (Inhalt oder Fehlertext); `None` für `cancelled` und
+/// `stale`, die nichts mehr tragen und bei [`MAX_HELD_RESULTS`] nicht zählen.
+fn result_bytes(outcome: &JobOutcome) -> Option<usize> {
+    match outcome {
+        JobOutcome::Done(b) => Some(b.len()),
+        JobOutcome::Failed(t) | JobOutcome::Crashed(t) => Some(t.len()),
+        JobOutcome::Cancelled | JobOutcome::Stale => None,
     }
 }
 
@@ -2404,7 +2549,11 @@ pub fn deliver_jobs(ws: &mut Workspace) -> bool {
         crate::plugin_document::publish(ws);
         let now = ws.plugins.document.services().document_state(&job.plugin);
         let outcome = job_outcome(&job, now);
+        let (plugin, id) = (job.plugin.clone(), job.id);
         ws.plugins.host.deliver_job(job, outcome);
+        // Erst jetzt ist der Job ganz fertig: sein Balken verschwindet (E5-038).
+        ws.plugins.status.job_ended(&plugin, id);
+        ws.plugins.jobs_moved = true;
         crate::plugin_document::apply_commits(ws);
     }
     // Während der Zustellung kam nichts hinzu (`poll` läuft nur in `Plugins::update`).

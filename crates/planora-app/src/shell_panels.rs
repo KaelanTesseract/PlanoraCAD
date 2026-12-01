@@ -272,8 +272,8 @@ pub(crate) enum StatusAction {
 }
 
 /// Ein Zusatz rechts neben dem Text der Statuszeile: der Knopf einer Plug-in-Meldung, der
-/// Fortschrittsbalken der Plug-ins (bei einem Job mit „Abbrechen“, dann „+n“), der Hinweis auf ein Update (anklickbar: öffnet die
-/// Meldung) oder „Update wird vorbereitet …“.
+/// Fortschrittsbalken der Plug-ins (bei einem Job mit „Abbrechen“, dann „+n“), der Hinweis auf
+/// ein Update (anklickbar: öffnet die Meldung) oder „Update wird vorbereitet …“.
 #[derive(Clone, Debug)]
 pub(crate) struct StatusExtra {
     pub text: String,
@@ -331,8 +331,9 @@ fn status_extra(app: &PlanoraApp, now: f64) -> Vec<StatusExtra> {
             progress: Some(bar.fraction),
             ..StatusExtra::text(bar.label.clone(), None)
         });
-        // Ein Job lässt sich abbrechen (nur der gezeigte; „Alle abbrechen“ gibt es nicht).
-        if let Some(id) = bar.cancellable {
+        // Ein Job lässt sich abbrechen (nur der gezeigte; „Alle abbrechen“ gibt es nicht); ist er
+        // fertig und wartet nur noch sein Ergebnis, gibt es nichts mehr abzubrechen.
+        if let Some(id) = bar.cancellable.filter(|_| !bar.waits) {
             out.push(StatusExtra::text(
                 tr!("status-cancel-job"),
                 Some(StatusAction::CancelJob {

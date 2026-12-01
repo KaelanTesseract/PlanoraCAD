@@ -2549,6 +2549,17 @@ impl PluginHost {
         matches!(self.engine, Some(Ok(_))) || matches!(self.dev_engine, Some(Ok(_)))
     }
 
+    /// Wie viele Meldungen aus `ui.status` ([`HostEvent::Status`]) bis zum nächsten
+    /// [`poll`](Self::poll) im Ausgang liegen. Sie bleiben dort in Reihenfolge und fallen nicht
+    /// heraus: Das Programm zählt vor und nach einem Aufruf und weiß so, aus welchem Tab oder
+    /// Fenster eine Meldung kam.
+    pub fn pending_statuses(&self) -> usize {
+        self.outbox
+            .iter()
+            .filter(|e| matches!(e, HostEvent::Status { .. }))
+            .count()
+    }
+
     /// Warten Ergebnisse auf die Zustellung beim nächsten [`poll`](Self::poll)? Dann muss das
     /// Programm bald wieder zeichnen, auch wenn sonst nichts geschieht.
     pub fn has_pending(&self) -> bool {

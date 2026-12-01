@@ -19,6 +19,7 @@ use crate::canvas::store::{CanvasError, CanvasStore, LayerColor, LayerInfo};
 use crate::canvas::tooltip::TooltipCache;
 use crate::drawing_state::WorkArea;
 use crate::msg::Msg;
+use crate::plugins::MessageOrigin;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
 use planora_plugin_api::draw::ColorRole as DrawRole;
@@ -553,7 +554,23 @@ fn run_chosen(ws: &mut Workspace) {
             workspace: Some(workspace),
             target,
         };
+        let origin = origin_of(ws, ws.active_tab().id, w);
+        let mark = ws.plugins.status_mark();
         crate::plugin_document::run_command_in(ws, &plugin, &command, ctx);
+        ws.plugins.note_origin(mark, origin);
+    }
+}
+
+/// Woher eine Meldung aus einem Aufruf für die Fläche `w` im Tab `tab` kommt (E4-028): aus
+/// ihrem eigenen Fenster oder aus dem Tab im Hauptfenster.
+fn origin_of(ws: &Workspace, tab: u64, w: WsRef) -> MessageOrigin {
+    let detached = ws
+        .tab_index(tab)
+        .is_some_and(|i| ws.tabs[i].state.canvas_ui.detached.contains(&w));
+    if detached {
+        MessageOrigin::Window
+    } else {
+        MessageOrigin::Tab(tab)
     }
 }
 
@@ -713,7 +730,10 @@ pub fn deliver(ws: &mut Workspace) {
             };
             let was_end = matches!(e, CanvasEvent::ToolEnded(_));
             let asks_menu = matches!(e, CanvasEvent::Context(_));
+            let origin = origin_of(ws, tab, w);
+            let mark = ws.plugins.status_mark();
             let r = ws.plugins.host.canvas_event(&plugin, &workspace, e, mode);
+            ws.plugins.note_origin(mark, origin);
             crate::plugin_document::apply_commits(ws);
             if asks_menu {
                 open_context_menu(ws, tab, w, (&plugin, &workspace), r.is_ok());
