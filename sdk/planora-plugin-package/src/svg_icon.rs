@@ -20,10 +20,14 @@
 //! - `<svg>` nur als Wurzel (ein verschachteltes `<svg>` wäre eine eigene Ebene mit Beschnitt);
 //!   kein `opacity` (jede Gruppe mit `opacity` rastert resvg in eine eigene Pixmap),
 //!   `fill-opacity`, `stroke-opacity` und `stop-opacity` gehen (sie wirken nur auf die Farbe);
+//! - kein Attributwert `inherit` (Fix-Runde 4): usvg ersetzt ihn schon beim Einlesen durch den
+//!   Wert eines Vorfahren, sodass ein Kind mit `fill="inherit"` einen Verlauf trüge, den die
+//!   Zählung für [`MAX_PAINT_REFS`] nicht sähe;
 //! - höchstens [`MAX_GRADIENTS`] Verläufe mit je höchstens [`MAX_GRADIENT_STOPS`] `<stop>`,
 //!   höchstens [`MAX_DRAWING_ELEMENTS`] zeichnende Elemente, zusammen höchstens
 //!   [`MAX_GEOMETRY_BYTES`] in `d` und `points`, und höchstens [`MAX_PAINT_REFS`] zeichnende
-//!   Elemente, deren wirksames `fill` oder `stroke` (selbst gesetzt oder geerbt) ein Verlauf ist.
+//!   Elemente, deren wirksames `fill` oder `stroke` (selbst gesetzt oder geerbt) ein Verlauf ist,
+//!   und höchstens [`MAX_PAINT_LAYERS`] Malschichten (Füllung und Strich je eine).
 //!
 //! Dazu: höchstens [`MAX_SVG_BYTES`], UTF-8 (also kein SVGZ), keine DTD, höchstens
 //! [`MAX_SVG_NODES`] XML-Knoten, Wurzel `<svg>`.
@@ -41,15 +45,21 @@ pub const MAX_GRADIENT_CHAIN: usize = 4;
 /// Höchstens so viele Verläufe je Symbol.
 pub const MAX_GRADIENTS: usize = 16;
 /// Höchstens so viele `<stop>` je Verlauf.
-pub const MAX_GRADIENT_STOPS: usize = 16;
+pub const MAX_GRADIENT_STOPS: usize = 8;
 /// Höchstens so viele zeichnende Elemente mit Verlauf als wirksamem `fill` oder `stroke` (auch
 /// geerbt).
-pub const MAX_PAINT_REFS: usize = 256;
+pub const MAX_PAINT_REFS: usize = 32;
 /// Höchstens so viele zeichnende Elemente ([`DRAWING`]).
-pub const MAX_DRAWING_ELEMENTS: usize = 1000;
+pub const MAX_DRAWING_ELEMENTS: usize = 200;
 /// Höchstens so viele Bytes in allen `d`- und `points`-Werten zusammen.
-pub const MAX_GEOMETRY_BYTES: usize = 32 << 10;
-/// Die zeichnenden Elemente (für [`MAX_DRAWING_ELEMENTS`] und [`MAX_PAINT_REFS`]).
+pub const MAX_GEOMETRY_BYTES: usize = 16 << 10;
+/// Höchstens so viele Malschichten: je zeichnendes Element eine für die wirksame Füllung (ohne
+/// Angabe schwarz) und eine für den wirksamen Strich, sofern nicht `none` (Fix-Runde 4). Jede
+/// Schicht kostet beim Rastern höchstens etwa eine Bildfläche, egal wie breit der Strich über
+/// `stroke-width` oder `transform` wird.
+pub const MAX_PAINT_LAYERS: usize = 200;
+/// Die zeichnenden Elemente (für [`MAX_DRAWING_ELEMENTS`], [`MAX_PAINT_REFS`] und
+/// [`MAX_PAINT_LAYERS`]).
 pub const DRAWING: [&str; 7] = [
     "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
 ];
@@ -189,6 +199,14 @@ pub fn check_svg_icon(bytes: &[u8]) -> Result<(), SvgIconError> {
             };
             return Err(SvgIconError::Unsafe(clip(&shown)));
         }
+        // `inherit` löst usvg beim Einlesen auf (svgtree/parse.rs, `resolve_inherit`); verboten
+        // in jedem Attribut, damit die Zählungen unten den wirksamen Wert sehen.
+        if let Some(a) = n
+            .attributes()
+            .find(|a| a.value().trim().eq_ignore_ascii_case("inherit"))
+        {
+            return Err(SvgIconError::Unsafe(clip(&format!("{}=inherit", a.name()))));
+        }
         if is_gradient(n) {
             gradients += 1;
             let stops = n.children().filter(|c| c.is_element()).count();
@@ -217,7 +235,7 @@ pub fn check_svg_icon(bytes: &[u8]) -> Result<(), SvgIconError> {
             return Err(SvgIconError::Unsafe(clip(&format!("id={id} doppelt"))));
         }
     }
-    let mut paint_refs = 0;
+    let (mut paint_refs, mut layers) = (0, 0);
     for n in doc.descendants().filter(|n| n.is_element()) {
         for a in n.attributes() {
             let (key, value) = (a.name(), a.value());
@@ -238,16 +256,19 @@ pub fn check_svg_icon(bytes: &[u8]) -> Result<(), SvgIconError> {
             }
         }
         // Wirksame Farbe: selbst gesetzt oder vom nächsten Vorfahren, der sie setzt.
-        let paints_gradient = |key: &str| {
-            n.ancestors()
-                .find_map(|a| a.attribute(key))
-                .is_some_and(|v| v.to_ascii_lowercase().contains("url("))
-        };
-        if DRAWING.contains(&n.tag_name().name())
-            && (paints_gradient("fill") || paints_gradient("stroke"))
-        {
-            paint_refs += 1;
-            if paint_refs > MAX_PAINT_REFS {
+        let paint = |key: &str| n.ancestors().find_map(|a| a.attribute(key));
+        let paints_gradient =
+            |key: &str| paint(key).is_some_and(|v| v.to_ascii_lowercase().contains("url("));
+        if DRAWING.contains(&n.tag_name().name()) {
+            if paints_gradient("fill") || paints_gradient("stroke") {
+                paint_refs += 1;
+            }
+            // Ohne Angabe füllt SVG schwarz und zeichnet keinen Strich.
+            let painted =
+                |v: Option<&str>| v.is_some_and(|v| !v.trim().eq_ignore_ascii_case("none"));
+            layers += usize::from(paint("fill").is_none() || painted(paint("fill")));
+            layers += usize::from(painted(paint("stroke")));
+            if paint_refs > MAX_PAINT_REFS || layers > MAX_PAINT_LAYERS {
                 return Err(SvgIconError::TooComplex);
             }
         }
@@ -444,11 +465,7 @@ mod tests {
                 r##"<stop offset="0" stop-color="#000"/>"##.repeat(n)
             ))
         };
-        assert_eq!(check_svg_icon(stops(16).as_bytes()), Ok(()));
-        assert_eq!(
-            check_svg_icon(stops(17).as_bytes()),
-            Err(SvgIconError::TooComplex)
-        );
+        assert_eq!(check_svg_icon(stops(8).as_bytes()), Ok(()));
         let verlaeufe = |n: usize| {
             svg(&format!(
                 "<defs>{}</defs>",
@@ -468,9 +485,9 @@ mod tests {
                 r##"<rect width="1" height="1" fill="url(#g)"/>"##.repeat(n)
             ))
         };
-        assert_eq!(check_svg_icon(fuellungen(256).as_bytes()), Ok(()));
+        assert_eq!(check_svg_icon(fuellungen(32).as_bytes()), Ok(()));
         assert_eq!(
-            check_svg_icon(fuellungen(257).as_bytes()),
+            check_svg_icon(fuellungen(33).as_bytes()),
             Err(SvgIconError::TooComplex)
         );
     }
@@ -515,18 +532,13 @@ mod tests {
 
     /// Fix-Runde 3: `opacity` (eigene Ebene je Element) verschachtelt und an vielen Geschwistern.
     #[test]
-    fn opacity_nested_refused() {
+    fn opacity_refused() {
         let tief = format!(
             "{}<rect width=\"16\" height=\"16\"/>{}",
             r#"<g opacity="0.9">"#.repeat(31),
             "</g>".repeat(31)
         );
         assert!(unsafe_(&svg(&tief)));
-    }
-
-    /// Fix-Runde 3: `opacity` an vielen Geschwistern (je eine Ebene).
-    #[test]
-    fn opacity_on_siblings_refused() {
         let viele = r#"<rect width="16" height="16" opacity="0.5"/>"#.repeat(5000);
         assert!(unsafe_(&svg(&viele)));
     }
@@ -539,15 +551,13 @@ mod tests {
         )));
     }
 
-    /// Fix-Runde 3: höchstens 1000 zeichnende Elemente und 32 KiB in `d`/`points`.
+    /// Fix-Runde 3/4: genau 200 zeichnende Elemente und genau 16 KiB in `d`/`points` gehen (die
+    /// Überschreitung prüfen `too_many_drawing_elements_refused` und
+    /// `geometry_over_16_kib_refused`).
     #[test]
     fn drawing_budget() {
         let rechtecke = |n: usize| svg(&r#"<rect width="16" height="16"/>"#.repeat(n));
-        assert_eq!(check_svg_icon(rechtecke(1000).as_bytes()), Ok(()));
-        assert_eq!(
-            check_svg_icon(rechtecke(1001).as_bytes()),
-            Err(SvgIconError::TooComplex)
-        );
+        assert_eq!(check_svg_icon(rechtecke(200).as_bytes()), Ok(()));
         let pfad = |bytes: usize| {
             let mut d = String::from("M0 0");
             while d.len() + 6 <= bytes {
@@ -558,11 +568,7 @@ mod tests {
             }
             svg(&format!(r#"<path d="{d}"/>"#))
         };
-        assert_eq!(check_svg_icon(pfad(32 << 10).as_bytes()), Ok(()));
-        assert_eq!(
-            check_svg_icon(pfad((32 << 10) + 1).as_bytes()),
-            Err(SvgIconError::TooComplex)
-        );
+        assert_eq!(check_svg_icon(pfad(16 << 10).as_bytes()), Ok(()));
     }
 
     /// Fix-Runde 3: geerbte Verlaufsfüllungen zählen mit (`<g fill="url(#g)">` mit Kindern).
@@ -574,17 +580,136 @@ mod tests {
                 r#"<rect width="16" height="16"/>"#.repeat(n)
             ))
         };
-        assert_eq!(check_svg_icon(geerbt(256).as_bytes()), Ok(()));
+        assert_eq!(check_svg_icon(geerbt(32).as_bytes()), Ok(()));
         assert_eq!(
-            check_svg_icon(geerbt(257).as_bytes()),
+            check_svg_icon(geerbt(33).as_bytes()),
             Err(SvgIconError::TooComplex)
         );
         // Ein Kind mit eigener Farbe erbt den Verlauf nicht.
         let eigen = svg(&format!(
             r##"<defs><linearGradient id="g"/></defs><g fill="url(#g)">{}</g>"##,
-            r##"<rect width="16" height="16" fill="#000"/>"##.repeat(300)
+            r##"<rect width="16" height="16" fill="#000"/>"##.repeat(100)
         ));
         assert_eq!(check_svg_icon(eigen.as_bytes()), Ok(()));
+    }
+
+    /// Fix-Runde 4: `inherit` ersetzt usvg schon beim Einlesen durch den Wert des Vorfahren; ein
+    /// Kind mit `fill="inherit"` unter `<g fill="url(#g)">` würde sonst nicht als Verlaufsfüllung
+    /// gezählt. Darum ist `inherit` in jedem Attribut verboten.
+    #[test]
+    fn inherit_refused() {
+        let kinder = svg(&format!(
+            r##"<defs><linearGradient id="g"/></defs><g fill="url(#g)">{}</g>"##,
+            r#"<rect width="16" height="16" fill="inherit"/>"#.repeat(33)
+        ));
+        assert!(unsafe_(&kinder));
+        for a in [
+            r#"stroke="inherit""#,
+            r#"stroke-width=" INHERIT ""#,
+            r#"fill-opacity="inherit""#,
+        ] {
+            assert!(
+                unsafe_(&svg(&format!(r#"<rect width="16" height="16" {a}/>"#))),
+                "{a}"
+            );
+        }
+    }
+
+    /// Fix-Runde 4: mehr als 200 zeichnende Elemente.
+    #[test]
+    fn too_many_drawing_elements_refused() {
+        let viele = svg(&r#"<rect width="16" height="16"/>"#.repeat(201));
+        assert_eq!(
+            check_svg_icon(viele.as_bytes()),
+            Err(SvgIconError::TooComplex)
+        );
+    }
+
+    /// Fix-Runde 4: mehr als 8 Stopps in einem Verlauf.
+    #[test]
+    fn nine_stops_refused() {
+        let neun = svg(&format!(
+            r#"<defs><linearGradient id="g">{}</linearGradient></defs>"#,
+            r##"<stop offset="0" stop-color="#000"/>"##.repeat(9)
+        ));
+        assert_eq!(
+            check_svg_icon(neun.as_bytes()),
+            Err(SvgIconError::TooComplex)
+        );
+    }
+
+    /// Fix-Runde 4: mehr als 16 KiB in `d` und `points` zusammen (auf zwei Elemente verteilt).
+    #[test]
+    fn geometry_over_16_kib_refused() {
+        let haelfte = "L16 0 ".repeat((8 << 10) / 6 + 1);
+        let zu_viel = svg(&format!(
+            r#"<path d="M0 0{haelfte}"/><polyline points="0 0 {}"/>"#,
+            "16 0 ".repeat((8 << 10) / 5 + 1)
+        ));
+        assert_eq!(
+            check_svg_icon(zu_viel.as_bytes()),
+            Err(SvgIconError::TooComplex)
+        );
+    }
+
+    /// Fix-Runde 4: Füllung und Strich sind je eine Malschicht (auch geerbt, Füllung ohne Angabe
+    /// schwarz); höchstens 200 zusammen. Ein Strich über `transform` beliebig breit kostet
+    /// höchstens eine Bildfläche je Schicht.
+    #[test]
+    fn paint_layers_counted() {
+        let gestrichen = |n: usize| {
+            svg(&format!(
+                r#"<g stroke="red" stroke-width="16">{}</g>"#,
+                r#"<rect width="16" height="16"/>"#.repeat(n)
+            ))
+        };
+        assert_eq!(check_svg_icon(gestrichen(100).as_bytes()), Ok(()));
+        assert_eq!(
+            check_svg_icon(gestrichen(101).as_bytes()),
+            Err(SvgIconError::TooComplex)
+        );
+        // Nur Strich, keine Füllung: eine Schicht je Element.
+        let nur_strich =
+            svg(&r#"<rect width="16" height="16" fill="none" stroke="red"/>"#.repeat(200));
+        assert_eq!(check_svg_icon(nur_strich.as_bytes()), Ok(()));
+    }
+
+    /// Fix-Runde 4: ein typisches Symbol liegt deutlich unter allen Grenzen: 30 Formen,
+    /// 3 Verläufe mit je 4 Stopps, `fill-opacity`, rund 8 KB Pfaddaten.
+    #[test]
+    fn typical_icon_passes() {
+        let mut s = String::from("<defs>");
+        for i in 0..3 {
+            s.push_str(&format!(r#"<linearGradient id="g{i}" x1="0" x2="1">"#));
+            for k in 0..4 {
+                s.push_str(&format!(
+                    r##"<stop offset="{}" stop-color="#{k}{k}{k}" stop-opacity="0.9"/>"##,
+                    k as f32 / 3.0
+                ));
+            }
+            s.push_str("</linearGradient>");
+        }
+        s.push_str(r#"</defs><g fill="url(#g0)" fill-opacity="0.8">"#);
+        let mut pfade = 0;
+        for i in 0..10 {
+            let mut d = format!("M{i} 1");
+            while d.len() < 800 {
+                d.push_str("l0.25 0.125 c0.5 0.5 1 0 1.5 0.25 ");
+            }
+            pfade += d.len();
+            s.push_str(&format!(r#"<path d="{d}" fill-rule="evenodd"/>"#));
+        }
+        s.push_str("</g>");
+        for i in 0..10 {
+            s.push_str(&format!(
+                r##"<rect x="{i}" y="2" width="3" height="3" rx="0.5" fill="#{i}{i}0" fill-opacity="0.5"/>"##
+            ));
+            s.push_str(&format!(
+                r#"<circle cx="{i}" cy="8" r="2" fill="url(#g1)" stroke="url(#g2)" stroke-width="0.5"/>"#
+            ));
+        }
+        assert!((8000..9000).contains(&pfade), "{pfade}");
+        assert_eq!(check_svg_icon(svg(&s).as_bytes()), Ok(()));
     }
 
     /// Kein Element außerhalb der Liste, nichts von außen.
