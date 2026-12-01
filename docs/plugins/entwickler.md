@@ -844,8 +844,9 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 Ein Symbol (auch ein Bild der Zeichenfläche oder ein Katalog-Symbol) darf ein SVG sein. Das Programm prüft es vor dem Zeichnen und rastert es mit `resvg` auf die doppelte eigene Größe, die längere Seite höchstens 256 Pixel (bei `@2x`-Varianten 512); ein größeres SVG wird verkleinert. Symbole sind einfache Grafiken, die Prüfung ist darum eine **Positivliste**; was nicht darauf steht, wird abgelehnt (Standardsymbol, in `cargo planora check` ein Fehler):
 
 - Erlaubte Elemente (im SVG-Namensraum): `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `linearGradient`, `radialGradient`, `stop`, `title`, `desc`. Alles andere, ausdrücklich auch `use`, `symbol`, `marker`, `mask`, `clipPath`, `pattern`, `filter`, `image`, `text`, `foreignObject`, `style` und `script`, ergibt `icon-svg-unsafe` mit dem Fund.
-- `url(#…)` nur in `fill` und `stroke`, und das Ziel ist ein Verlauf derselben Datei; in keinem anderen Attribut steht `url(`. `href` (auch `xlink:href`) nur an Verläufen, auf einen anderen Verlauf, ohne Kreis und höchstens vier Schritte. Kein Attribut `style` (Darstellungsattribute wie `fill`, `stroke`, `opacity` gehen). Jede `id` höchstens einmal. Verstöße: `icon-svg-unsafe`.
-- Höchstens 10 000 XML-Knoten und 32 Ebenen tief (`icon-too-large`).
+- Erlaubte Attribute (ohne Namensraum; einzige Ausnahme `xlink:href` an Verläufen), an jedem Element: Darstellung `fill`, `fill-opacity`, `fill-rule`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `opacity`, `transform`; Geometrie `d`, `x`, `y`, `width`, `height`, `rx`, `ry`, `cx`, `cy`, `r`, `x1`, `y1`, `x2`, `y2`, `points`; und `id`. Dazu an `svg`: `viewBox`, `preserveAspectRatio`, `version`; an Verläufen: `gradientUnits`, `gradientTransform`, `spreadMethod`, `fx`, `fy`, `fr`, `href`; an `stop`: `offset`, `stop-color`, `stop-opacity`. Namensraum-Deklarationen (`xmlns`, `xmlns:xlink`) gehen. Alles andere, ausdrücklich auch `filter` (auch Filterfunktionen wie `blur(…)`), `stroke-dasharray`, `stroke-dashoffset`, `clip-path`, `mask`, `marker-*`, `style`, `class`, `xml:id` und `svg:id`, ergibt `icon-svg-unsafe`.
+- `url(#…)` nur in `fill` und `stroke`, und das Ziel ist ein Verlauf derselben Datei. `href` nur an Verläufen, auf einen anderen Verlauf, ohne Kreis und höchstens vier Schritte. Jede `id` höchstens einmal. Verstöße: `icon-svg-unsafe`.
+- Höchstens 10 000 XML-Knoten, 32 Ebenen tief, 16 Verläufe mit je höchstens 16 `stop` und 256 Elemente mit `url(#…)` (`icon-too-large`).
 - Eine Datei über 256 KiB (`icon-too-large`), kein UTF-8 (auch kein SVGZ), eine DTD, kaputtes XML oder eine Wurzel, die kein `<svg>` im SVG-Namensraum ist (`icon-not-png`, „kein lesbares PNG oder SVG“).
 
 Text zeichnet das Programm nicht; wandle Text und wiederverwendete Teile (`<use>`) vor dem Packen in Pfade um. Viele Zeichenprogramme exportieren Zusatzdaten (etwa Inkscape-Elemente in fremdem Namensraum); speichere dafür als „einfaches SVG“.
@@ -903,7 +904,7 @@ Text zeichnet das Programm nicht; wandle Text und wiederverwendete Teile (`<use>
 | Statuszeile | Verlauf 50 Meldungen (alle Plug-ins), 16 Balken je Plug-in |
 | Einstellungen | 200 Felder, 4 KiB je Wert, 64 KiB zusammen; der Dialog selbst rund 1,2 MiB beim `init`, sonst Ausfall |
 | Zwischenablage (`clipboard.write-text`) | 1 MiB je Aufruf, nur in einem vom Nutzer ausgelösten Aufruf |
-| Symbole | PNG, 256 KiB, 256 × 256 Pixel (`@2x` 512 × 512); SVG 256 KiB, 10 000 Knoten, Tiefe 32, Positivliste (siehe [SVG-Symbole](#svg-symbole)), gerastert auf höchstens 256 × 256 Pixel |
+| Symbole | PNG, 256 KiB, 256 × 256 Pixel (`@2x` 512 × 512); SVG 256 KiB, 10 000 Knoten, Tiefe 32, 16 Verläufe à 16 `stop`, 256 `url(#…)`, Positivliste (siehe [SVG-Symbole](#svg-symbole)), gerastert auf höchstens 256 × 256 Pixel |
 | Gleichzeitige Netzanfragen (`net.get`) | 4; weitere bekommen sofort `failed` |
 | Ressourcen (WASI-Streams, Wartezeiten) | höchstens 4096 gleichzeitig |
 | Zustellungen (`on-result`) je Bild | höchstens 16 und zusammen 200 ms; der Rest kommt im nächsten Bild |

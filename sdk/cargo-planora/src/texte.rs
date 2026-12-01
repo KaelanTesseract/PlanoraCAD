@@ -224,13 +224,13 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
     ),
     (
         "icon-too-large",
-        "Das Symbol „{file}“ ist zu groß (höchstens 256 × 256 Pixel und 256 KiB; ein SVG höchstens 10 000 Knoten und 32 Ebenen tief).",
-        "The icon “{file}” is too large (at most 256 × 256 pixels and 256 KiB; an SVG at most 10,000 nodes and 32 levels deep).",
+        "Das Symbol „{file}“ ist zu groß (höchstens 256 × 256 Pixel und 256 KiB; ein SVG höchstens 10 000 Knoten, 32 Ebenen tief, 16 Verläufe mit je 16 stop und 256 Elemente mit url(#…)).",
+        "The icon “{file}” is too large (at most 256 × 256 pixels and 256 KiB; an SVG at most 10,000 nodes, 32 levels deep, 16 gradients with 16 stops each and 256 elements using url(#…)).",
     ),
     (
         "icon-svg-unsafe",
-        "Das SVG-Symbol „{file}“ enthält, was nicht auf der Liste steht: {what}. Erlaubt sind nur svg, g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, title und desc; url(#…) nur in fill und stroke auf einen Verlauf, href nur von Verlauf zu Verlauf, kein style-Attribut, jede id einmal.",
-        "The SVG icon “{file}” contains something not on the list: {what}. Only svg, g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, title and desc are allowed; url(#…) only in fill and stroke pointing to a gradient, href only from gradient to gradient, no style attribute, each id once.",
+        "Das SVG-Symbol „{file}“ enthält, was nicht auf der Liste steht: {what}. Erlaubt sind nur die Elemente svg, g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, title und desc und die Attribute fill, fill-opacity, fill-rule, stroke, stroke-width, stroke-opacity, stroke-linecap, stroke-linejoin, stroke-miterlimit, opacity, transform, d, x, y, width, height, rx, ry, cx, cy, r, x1, y1, x2, y2, points und id, dazu viewBox, preserveAspectRatio und version an svg, gradientUnits, gradientTransform, spreadMethod, fx, fy, fr und href (auch xlink:href) an Verläufen sowie offset, stop-color und stop-opacity an stop. url(#…) nur in fill und stroke auf einen Verlauf, href nur von Verlauf zu Verlauf, jede id einmal.",
+        "The SVG icon “{file}” contains something not on the list: {what}. Only the elements svg, g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, title and desc and the attributes fill, fill-opacity, fill-rule, stroke, stroke-width, stroke-opacity, stroke-linecap, stroke-linejoin, stroke-miterlimit, opacity, transform, d, x, y, width, height, rx, ry, cx, cy, r, x1, y1, x2, y2, points and id are allowed, plus viewBox, preserveAspectRatio and version on svg, gradientUnits, gradientTransform, spreadMethod, fx, fy, fr and href (also xlink:href) on gradients, and offset, stop-color and stop-opacity on stop. url(#…) only in fill and stroke pointing to a gradient, href only from gradient to gradient, each id once.",
     ),
     (
         "wasm-too-large",
