@@ -1334,7 +1334,8 @@ fn upgrade_pending(ws: &mut Workspace) {
 /// neuen Start eines Plug-ins (erster Start in der Sitzung, nach Abschalten, Deinstallieren,
 /// Ausfall): Gemerkt bleibt das Schema nur, solange das Plug-in läuft. So wird auch ein Abschnitt,
 /// der beim Öffnen ohne Sperre blieb (Plug-in fehlte oder war aus), jetzt gesperrt und umgestellt;
-/// ein Plug-in bekommt nie alte Bytes ungesperrt.
+/// ein Plug-in bekommt nie alte Bytes ungesperrt. Schon gesperrte bleiben beim neuen Start, wie
+/// sie sind.
 fn queue_updated_schemas(ws: &mut Workspace) {
     let now: Vec<(String, Option<u32>)> = ws
         .plugins
@@ -1357,15 +1358,19 @@ fn queue_updated_schemas(ws: &mut Workspace) {
         if before == Some(target) {
             continue;
         }
+        let first = before.is_none();
         for tab in &mut ws.tabs {
             // Auch Bilder im Verlauf, falls der aktuelle Stand den Abschnitt nicht (mehr) hat.
             tab.lock_past_sections(&id, new);
-            // Wie beim Update: jeder ältere Abschnitt, auch ein schon gesperrter (ausstehend oder
-            // beim Öffnen gescheitert), wird vorgemerkt und umgestellt.
-            let older =
-                tab.state.document.plugin_section(&id).is_some_and(|s| {
-                    matches!(s.data, SectionData::Loaded { .. }) && s.schema < new
-                });
+            // Bei einem neuen Start zählen nur ungesperrte Abschnitte: Ein gesperrter ist schon
+            // vorgemerkt, beim Öffnen mit Grund gesperrt oder ein Ziel von Rückgängig nach einer
+            // Umstellung; ihn umzustellen legte einen Schritt an und löschte den Wiederholen-Stapel.
+            // Er bleibt bis zum Neuöffnen gesperrt.
+            let older = tab.state.document.plugin_section(&id).is_some_and(|s| {
+                matches!(s.data, SectionData::Loaded { .. })
+                    && s.schema < new
+                    && !(first && s.read_only)
+            });
             if older {
                 tab.plugin_pending.insert(id.clone());
             }

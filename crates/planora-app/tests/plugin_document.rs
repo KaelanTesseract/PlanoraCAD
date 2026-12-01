@@ -1562,6 +1562,33 @@ fn disabled_updated_enabled_locks_and_migrates() {
 /// Restlücke zu Fall 1: Das Plug-in lief schon mit Schema 3, wird deinstalliert, ein Dokument
 /// mit Schema 2 öffnet ohne Plug-in, dann kommt dieselbe Fassung (Schema 3) wieder. Der neue
 /// Start zählt als erster Start: Der Abschnitt wird gesperrt und umgestellt.
+/// Ein Neustart des Plug-ins nach Rückgängig der Umstellung legt keinen neuen Schritt an: Der
+/// gesperrte ältere Abschnitt bleibt gesperrt, der Wiederholen-Stapel bleibt erhalten.
+#[test]
+fn restart_after_undone_upgrade_keeps_redo() {
+    let (mut ws, ctx, _root) = arbeitsbereich("neustart-nach-rueck", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    oeffnen_ohne_plugin(&mut ws, &doc);
+    anderer_schritt(&mut ws);
+    einschalten(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    assert_eq!(ws.active_tab().history().undo_len(), 2);
+    ws.active_tab_mut().undo().unwrap();
+    bild(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    assert_eq!(ws.active_tab().history().redo_len(), 1);
+    // Neustart: aus und wieder ein.
+    ws.plugins.host.set_enabled(FAELLE, false);
+    warten(&mut ws, &ctx);
+    assert_ne!(state(&ws), EntryState::Running);
+    einschalten(&mut ws, &ctx);
+    let tab = ws.active_tab();
+    assert_eq!(tab.history().undo_len(), 1, "kein neuer Schritt");
+    assert_eq!(tab.history().redo_len(), 1, "Wiederholen bleibt");
+    assert!(tab.state.document.plugin_section(FAELLE).unwrap().read_only);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+}
+
 #[test]
 fn reinstalled_same_schema_locks_and_migrates() {
     let (mut ws, ctx, root) = arbeitsbereich("wieder-installiert", Some(3));
