@@ -2202,10 +2202,6 @@ pub(crate) fn open_insert_dxf(ws: &mut Workspace) {
     if tab.read_only || tab.dxf_dialog.is_some() {
         return;
     }
-    if let Some(why) = tab.state.chosen_lock() {
-        tab.state.message = Some(why);
-        return;
-    }
     // Wie beim Ebenen-Fenster: andere Befehlsfenster schließen.
     tab.feature_dialog = None;
     tab.dialog = None;
@@ -2233,10 +2229,6 @@ pub(crate) fn open_insert_svg(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
     if tab.read_only || tab.svg_dialog.is_some() {
-        return;
-    }
-    if let Some(why) = tab.state.chosen_lock() {
-        tab.state.message = Some(why);
         return;
     }
     tab.feature_dialog = None;
@@ -2638,28 +2630,21 @@ fn sketch_target(state: &AppState) -> Option<planora_feature::FeatureId> {
 }
 
 /// Grund, warum `kind` gerade nicht geht (Menü und Befehlsfeld); `None`: erlaubt.
-/// Körper aus der Skizze eines zurückgesetzten Körpers sind gesperrt
-/// ([`crate::history_bar::lock_reason`]); freistehende Grundkörper nie.
+/// Extrusion und Drehung brauchen eine Skizze; freistehende Grundkörper gehen immer.
 pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
     let state = &ws.active_tab().state;
     match kind {
-        CreateKind::Extrusion | CreateKind::Revolution => match sketch_target(state) {
-            None => Some(tr!("menu-create-need-sketch")),
-            Some(sketch) => crate::history_bar::lock_reason(state, &[sketch]),
-        },
+        CreateKind::Extrusion | CreateKind::Revolution => sketch_target(state)
+            .is_none()
+            .then(|| tr!("menu-create-need-sketch")),
         _ => None,
     }
 }
 
 /// Öffnet den Erzeugen-Dialog zu `kind` im aktiven Tab. Körper entstehen außerhalb des
 /// Skizzen-Modus: eine offene Skizze wird vorher beendet. Wird der Entwurf abgelehnt, bleibt die
-/// Skizze offen und der Dialog entfällt. Ist `kind` gesperrt ([`create_blocked`], etwa die
-/// Skizze eines zurückgesetzten Körpers), steht der Grund in `message`.
+/// Skizze offen und der Dialog entfällt.
 pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
-    if let Some(why) = create_blocked(ws, kind).filter(|w| *w == crate::history_bar::lock_hint()) {
-        ws.active_tab_mut().state.message = Some(why);
-        return;
-    }
     let tab = ws.active_tab_mut();
     let dialog = match kind {
         CreateKind::Box => CreateDialog::Box {
@@ -2713,10 +2698,6 @@ pub fn open_boolean(ws: &mut Workspace, op: BoolOp) {
 
 fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
     let tab = ws.active_tab_mut();
-    if let Some(why) = tab.state.chosen_lock() {
-        tab.state.message = Some(why);
-        return;
-    }
     if tab.state.try_close_sketch().is_ok() {
         tab.state.cancel_pending_pick();
         tab.boolean_dialog = Some(BooleanDialog::with_op(&tab.state, op));
@@ -2726,10 +2707,6 @@ fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
 /// Öffnet den Dialog Verrunden (`chamfer == false`) oder Fase.
 pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     let tab = ws.active_tab_mut();
-    if let Some(why) = tab.state.chosen_lock() {
-        tab.state.message = Some(why);
-        return;
-    }
     if tab.state.try_close_sketch().is_ok() {
         // Nur ein Fenster wählt in der Ansicht: ein offenes Ebenen-Fenster schließt, ebenso
         // der Wahlmodus „Skizzenebene neu festlegen“.

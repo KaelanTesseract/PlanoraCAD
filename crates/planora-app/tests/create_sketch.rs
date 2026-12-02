@@ -7,7 +7,6 @@ mod common;
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2};
 use planora_app::browser::{self, Folder};
-use planora_app::history_bar;
 use planora_app::state::{AppState, PendingPick};
 use planora_app::{fonts, viewport};
 use planora_feature::planes::{PlaneBase, PlaneDef};
@@ -341,7 +340,7 @@ fn create_sketch_closes_open_sketch_first() {
 }
 
 #[test]
-fn create_sketch_blocked_face_reports_and_does_not_pick() {
+fn create_sketch_on_a_face_of_a_rolled_back_body_is_allowed() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
@@ -351,13 +350,10 @@ fn create_sketch_blocked_face_reports_and_does_not_pick() {
     let face = top_face(&s, 0);
     s.set_selection(Some(Pick::Face(FaceRef { body: 0, face })));
     let before = feature_count(&s);
-    assert_eq!(s.start_create_sketch(), Err(history_bar::lock_hint()));
-    assert_eq!(
-        s.message.as_deref(),
-        Some(history_bar::lock_hint().as_str())
-    );
+    assert!(matches!(s.start_create_sketch(), Ok(Some(_))));
+    assert_eq!(s.message, None, "keine Sperre");
     assert_eq!(s.pending_pick, None);
-    assert_eq!(feature_count(&s), before);
+    assert_eq!(feature_count(&s), before + 1);
 }
 
 #[test]
@@ -495,21 +491,6 @@ fn other_commands_end_the_create_sketch_pick() {
     s.start_create_sketch().unwrap();
     app::open_boolean(&mut w, BoolOp::Union);
     assert_eq!(w.active_tab().state.pending_pick, None, "Vereinigen");
-}
-
-#[test]
-fn blocked_preselection_keeps_other_pick_state() {
-    let mut s = AppState::new();
-    s.create_box(DVec3::splat(10.0)).unwrap();
-    s.move_body(0, DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    s.document.set_rollback(m, m).unwrap();
-    s.refresh();
-    let face = top_face(&s, 0);
-    s.set_selection(Some(Pick::Face(FaceRef { body: 0, face })));
-    s.edge_picking = true;
-    assert!(s.start_create_sketch().is_err());
-    assert!(s.edge_picking, "gesperrt: nichts weiter geändert");
 }
 
 #[test]

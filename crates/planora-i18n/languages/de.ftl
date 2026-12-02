@@ -699,7 +699,6 @@ versions-confirm-delete-version = Version v{ $n } endgültig löschen?
 versions-confirm-delete-branch = Zweig „{ $name }“ mit allen seinen Versionen endgültig löschen?
 
 ## Verlaufsleiste
-history-lock-hint = Dieser Körper ist zurückgesetzt. Springe zuerst zum Ende des Verlaufs.
 history-no-such-place = Diese Stelle gibt es im Verlauf nicht
 history-pause = Anhalten
 history-play = Abspielen
@@ -738,8 +737,6 @@ tree-folder-drawings = Zeichnungen
 tree-folder-origin = Ursprung
 tree-empty = Noch keine Körper. Über „Erzeugen“ im Menü lässt sich ein Körper oder eine Skizze anlegen.
 tree-no-sketches = Noch keine Skizze. „Skizze erstellen“ (Werkzeugleiste unten oder „Erzeugen“) legt eine an.
-tree-rolled-back = zurückgesetzt
-tree-rolled-back-hint = Der Verlauf dieses Körpers ist zurückgesetzt. In der Verlaufsleiste unten lässt er sich wieder bis zum Ende vorspulen.
 tree-plane-xy = XY-Ebene
 tree-plane-xz = XZ-Ebene
 tree-plane-yz = YZ-Ebene

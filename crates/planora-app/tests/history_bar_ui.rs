@@ -432,7 +432,6 @@ fn the_global_marker_is_the_only_marker() {
     bar.click(&mut s, label(&r, "Zum Ende").1.center());
     assert_eq!(history_bar::marker_position(&s), 3);
     assert!(s.document.rollbacks().is_empty());
-    assert!(!history_bar::is_locked(&s, m));
     bar.settle(&mut s);
     assert!(bar.rects().dimmed.is_empty());
 }

@@ -389,7 +389,7 @@ pub struct TreeInk {
     pub active: Color32,
     /// Zeilen in Ruhe (statt `text_secondary`).
     pub rest: Color32,
-    /// Schwacher Text: Statuswörter wie „zurückgesetzt“, ausgeblendete Körper, Leer-Hinweise
+    /// Schwacher Text: Statuswörter wie „unterdrückt“, ausgeblendete Körper, Leer-Hinweise
     /// (statt `text_tertiary`).
     pub weak: Color32,
     /// Fehler und verlorene Bezüge (statt `error`).

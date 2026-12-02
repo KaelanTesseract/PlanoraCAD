@@ -1,4 +1,4 @@
-//! Modell der Zeitleiste ohne Oberfläche: Schritte, Markerstelle, Bewegen, Farbe, Sperre.
+//! Modell der Zeitleiste ohne Oberfläche: Schritte, Markerstelle, Bewegen, Farbe.
 
 use crate::icons::FeatureIcon;
 use crate::state::AppState;
@@ -7,11 +7,6 @@ use crate::workspace::Workspace;
 use planora_feature::{FeatureId, FeatureKind, FeatureStatus, PluginRecipe};
 use planora_i18n::tr;
 use std::collections::HashSet;
-
-/// Hinweis, wenn eine neue Aktion an einem zurückgesetzten Körper gesperrt ist.
-pub fn lock_hint() -> String {
-    tr!("history-lock-hint")
-}
 
 /// Zustand eines Schritts in der Leiste.
 #[derive(Clone, Debug, PartialEq)]
@@ -231,43 +226,6 @@ pub fn body_root(state: &AppState, tip: FeatureId) -> Option<FeatureId> {
                 .is_some_and(|f| !matches!(f.kind, FeatureKind::Sketch(_) | FeatureKind::Plane(_)))
         })
         .min()
-}
-
-/// Ist der Körper zurückgesetzt (eine Rückrollstelle in seiner Kette)? Dann sind neue Aktionen
-/// an ihm gesperrt ([`lock_hint`]).
-pub fn is_locked(state: &AppState, tip: FeatureId) -> bool {
-    state.document.rollback_in_chain(tip).is_some()
-}
-
-/// Die zentrale Prüfung der Sperre: Warum eine neue Aktion mit den Eingaben `inputs` gerade nicht
-/// geht. Eingaben sind die Kennungen, auf denen das neue Feature aufbaut
-/// ([`FeatureKind::all_dependencies`]: Körper, Skizzen, Herkunft von Flächen und Kanten).
-/// [`lock_hint`], wenn eine davon in der Kette eines zurückgesetzten Körpers liegt
-/// ([`is_locked`]); bei mehreren Eingangskörpern reicht einer. Andere Körper und neue
-/// freistehende Körper (ohne Eingaben) sind nie gesperrt.
-///
-/// Eine Skizze, die mehrere Körper verwenden, ist gesperrt, sobald einer davon zurückgesetzt
-/// ist (vorsichtig: ein neuer Körper aus ihr gehörte sonst halb zu einem zurückgesetzten Verlauf).
-pub(crate) fn lock_reason(state: &AppState, inputs: &[FeatureId]) -> Option<String> {
-    let doc = &state.document;
-    if doc.rollbacks().is_empty() || inputs.is_empty() {
-        return None;
-    }
-    let locked = doc.body_tips().into_iter().any(|tip| {
-        let chain = doc.chain(tip);
-        inputs.iter().any(|i| chain.contains(i))
-            && doc.rollbacks().iter().any(|r| chain.contains(r))
-    });
-    locked.then(lock_hint)
-}
-
-/// Wie [`lock_reason`] vor einer neuen Aktion: gesperrt steht [`lock_hint`] in `message` und
-/// kommt als Fehler zurück (nichts geändert).
-pub(crate) fn refuse_if_locked(state: &mut AppState, inputs: &[FeatureId]) -> Result<(), String> {
-    match lock_reason(state, inputs) {
-        Some(why) => state.fail(why),
-        None => Ok(()),
-    }
 }
 
 /// Doppelklick auf einen Schritt: wählt ihn und öffnet seine Einstellungen wie ein Doppelklick

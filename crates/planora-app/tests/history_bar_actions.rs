@@ -1,15 +1,15 @@
 //! Verlaufsleiste: Doppelklick auf einen Schritt öffnet seine Einstellungen (auch bei
-//! zurückgesetzten Schritten), und neue Aktionen an einem zurückgesetzten Körper sind gesperrt.
+//! zurückgesetzten Schritten); neue Aktionen an einem zurückgesetzten Körper sind nicht gesperrt.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use planora_app::app::{self, CreateKind, PlanoraApp};
 use planora_app::browser;
-use planora_app::history_bar::{self, lock_hint};
+use planora_app::history_bar;
 use planora_app::shell_panels;
 use planora_app::state::*;
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, theme};
-use planora_feature::{BlendArt, FeatureId, FeatureKind, FeatureStatus, SketchPlane};
+use planora_feature::{BlendArt, FeatureId, FeatureStatus, SketchPlane};
 use planora_kernel::boolean::BoolOp;
 use planora_kernel::{Edge, Face, Id};
 use planora_math::{DVec2, DVec3};
@@ -63,7 +63,6 @@ fn locked_box() -> (AppState, [FeatureId; 2]) {
     // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
     s.document.set_rollback(m, m).unwrap();
     s.refresh();
-    assert!(history_bar::is_locked(&s, m));
     assert_eq!(s.bodies[body_of(&s, b)].source.feature, b);
     (s, [b, m])
 }
@@ -288,69 +287,48 @@ fn playback_does_not_resume_after_the_bar_was_hidden() {
     assert_eq!(after, before, "Abspielen geht nicht von selbst weiter");
 }
 
-// ---- Sperre ------------------------------------------------------------------------------------
+// ---- Keine Sperre ------------------------------------------------------------------------------
 
 #[test]
-fn new_feature_on_rolled_back_body_is_refused_with_hint() {
-    let (mut s, [b, m]) = locked_box();
-    let count = s.document.features().len();
+fn new_features_on_a_rolled_back_body_are_not_refused() {
+    // Jede Aktion in einem frischen Modell mit alter Rückrollstelle; keine meldet etwas.
+    let n = |s: &AppState| s.document.features().len();
+    let (mut s, [b, _]) = locked_box();
+    let (count, i) = (n(&s), body_of(&s, b));
+    s.move_body(i, DVec3::Y).expect("Verschieben");
+    assert_eq!((n(&s), s.message.clone()), (count + 1, None));
+
+    let (mut s, [b, _]) = locked_box();
+    let (count, i) = (n(&s), body_of(&s, b));
+    let edge = any_edge(&s, i);
+    s.add_blend(i, &[edge], BlendArt::Rundung { radius: 1.0 }, false)
+        .expect("Verrunden");
+    assert_eq!((n(&s), s.message.clone()), (count + 1, None));
+
+    let (mut s, [b, _]) = locked_box();
     let i = body_of(&s, b);
     let other = s.create_box(DVec3::splat(4.0)).unwrap();
-    let count = count + 1;
-    let j = body_of(&s, other);
+    let (count, j) = (n(&s), body_of(&s, other));
+    s.add_boolean(i, j, BoolOp::Union).expect("Vereinigen");
+    assert_eq!((n(&s), s.message.clone()), (count + 1, None));
 
-    let refused = |s: &mut AppState, r: Result<(), String>, what: &str| {
-        assert_eq!(r, Err(lock_hint()), "{what}");
-        assert_eq!(s.message.as_deref(), Some(lock_hint().as_str()), "{what}");
-        s.message = None;
-    };
-    let r = s.move_body(i, DVec3::Y);
-    refused(&mut s, r, "Verschieben");
-    let edge = any_edge(&s, i);
-    let r = s
-        .add_blend(i, &[edge], BlendArt::Rundung { radius: 1.0 }, false)
-        .map(|_| ());
-    refused(&mut s, r, "Verrunden");
-    let r = s.add_boolean(i, j, BoolOp::Union).map(|_| ());
-    refused(&mut s, r, "Vereinigen (Ziel)");
-    let r = s.add_boolean(j, i, BoolOp::Difference).map(|_| ());
-    refused(&mut s, r, "Abziehen (Werkzeug)");
+    let (mut s, [b, _]) = locked_box();
+    let (count, i) = (n(&s), body_of(&s, b));
     let face = top_face(&s, i);
-    let r = s.new_sketch_on_face(i, face).map(|_| ());
-    refused(&mut s, r, "Skizze auf Fläche");
-    let r = s
-        .add_feature(
-            None,
-            FeatureKind::Move {
-                body: s.bodies[i].source,
-                delta: DVec3::Z,
-            },
-        )
-        .map(|_| ());
-    refused(&mut s, r, "Feature direkt");
-    assert_eq!(s.document.features().len(), count, "nichts angelegt");
-    assert!(history_bar::is_locked(&s, m));
-
-    // Menüs und Knöpfe: gesperrt mit Hinweis, wenn der gewählte Körper zurückgesetzt ist.
-    s.selected_body = Some(i);
-    assert_eq!(s.boolean_blocked(), Some(lock_hint()));
-    assert_eq!(s.blend_blocked(), Some(lock_hint()));
     s.set_selection(Some(Pick::Face(FaceRef { body: i, face })));
-    assert_eq!(s.sketch_on_face_blocked(), Some(lock_hint()));
-    assert_eq!(s.body_lock(i), Some(lock_hint()));
-    assert_eq!(s.body_lock(j), None);
-    // Neue freistehende Körper gehen weiter.
-    s.create_cylinder(2.0, 3.0).unwrap();
-    // Ohne Rückrollstelle ist die Sperre weg.
-    s.document.clear_rollbacks(m).unwrap();
-    s.refresh();
-    let i = body_of(&s, m);
-    s.move_body(i, DVec3::Y).unwrap();
+    assert_eq!(s.sketch_on_face_blocked(), None);
+    s.new_sketch_on_face(i, face).expect("Skizze auf Fläche");
+    assert_eq!((n(&s), s.message.clone()), (count + 1, None));
+
+    // Menüs und Knöpfe: nichts gesperrt.
+    let (mut s, [b, _]) = locked_box();
+    s.selected_body = Some(body_of(&s, b));
+    assert_eq!(s.blend_blocked(), None);
 }
 
 #[test]
-fn extruding_a_sketch_of_a_rolled_back_body_is_refused() {
-    let (mut ws, [sk, e, m]) = chain_ws();
+fn extruding_a_sketch_of_a_rolled_back_body_is_allowed() {
+    let (mut ws, [sk, _, m]) = chain_ws();
     ws.active_tab_mut()
         .state
         .document
@@ -359,22 +337,12 @@ fn extruding_a_sketch_of_a_rolled_back_body_is_refused() {
     ws.active_tab_mut().state.refresh();
     let s = &mut ws.active_tab_mut().state;
     assert_eq!(s.document.rollbacks(), &[m]);
-    let r = s.extrude_sketch(sk, 0, 3.0).map(|_| ());
-    assert_eq!(r, Err(lock_hint()));
-    s.message = None;
+    s.extrude_sketch(sk, 0, 3.0).expect("Extrudieren");
+    assert_eq!(s.message, None);
     s.selected_feature = Some(sk);
-    assert_eq!(
-        app::create_blocked(&ws, CreateKind::Extrusion),
-        Some(lock_hint())
-    );
-    assert_eq!(
-        app::create_blocked(&ws, CreateKind::Revolution),
-        Some(lock_hint())
-    );
+    assert_eq!(app::create_blocked(&ws, CreateKind::Extrusion), None);
+    assert_eq!(app::create_blocked(&ws, CreateKind::Revolution), None);
     assert_eq!(app::create_blocked(&ws, CreateKind::Box), None);
-    // Der Körper der Extrusion selbst ist sichtbar und gesperrt.
-    let s = &ws.active_tab().state;
-    assert_eq!(s.body_lock(body_of(s, e)), Some(lock_hint()));
 }
 
 #[test]
@@ -389,51 +357,6 @@ fn delete_hide_and_rename_still_work_on_rolled_back_body() {
     // Löschen des zurückgesetzten Schritts.
     s.delete_feature(m).unwrap();
     assert!(s.document.feature(m).is_none());
-    assert!(!history_bar::is_locked(&s, b));
-}
-
-#[test]
-fn other_bodies_are_not_locked() {
-    let (mut s, [b, m]) = locked_box();
-    let other = s.create_box(DVec3::splat(4.0)).unwrap();
-    let j = body_of(&s, other);
-    s.selected_body = Some(j);
-    assert_eq!(s.blend_blocked(), None);
-    assert_eq!(s.boolean_blocked(), None);
-    assert_eq!(s.body_lock(j), None);
-    s.move_body(j, DVec3::Y).unwrap();
-    let j = s.bodies.iter().position(|x| x.source.feature != b).unwrap();
-    let edge = any_edge(&s, j);
-    s.add_blend(j, &[edge], BlendArt::Rundung { radius: 0.5 }, false)
-        .unwrap();
-    assert!(history_bar::is_locked(&s, m), "der andere bleibt gesperrt");
-}
-
-#[test]
-fn union_is_refused_when_the_rolled_back_body_is_the_newer_of_the_inputs() {
-    // Der gesperrte Körper ist hier der jüngere Eingang (`dependencies()` sortiert nach Kennung,
-    // der ältere steht vorn): Ziel und Werkzeug werden beide geprüft, nicht nur der erste.
-    let mut s = AppState::new();
-    let older = s.create_box(DVec3::splat(4.0)).unwrap();
-    let newer = s.create_box(DVec3::splat(3.0)).unwrap();
-    let j = body_of(&s, newer);
-    s.move_body(j, DVec3::X * 10.0).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    s.document.set_rollback(m, m).unwrap();
-    s.refresh();
-    assert!(history_bar::is_locked(&s, m));
-    let (io, jn) = (body_of(&s, older), body_of(&s, newer));
-    let count = s.document.features().len();
-    for (target, tool, what) in [
-        (io, jn, "älterer als Ziel"),
-        (jn, io, "älterer als Werkzeug"),
-    ] {
-        let r = s.add_boolean(target, tool, BoolOp::Union).map(|_| ());
-        assert_eq!(r, Err(lock_hint()), "{what}");
-        s.message = None;
-    }
-    assert_eq!(s.document.features().len(), count, "nichts angelegt");
-    assert_eq!(s.body_lock(io), None, "der ältere Körper selbst ist frei");
 }
 
 /// Ein Bild der Leiste mit anschließender Beobachtung für Rückgängig, wie in `PlanoraApp`.

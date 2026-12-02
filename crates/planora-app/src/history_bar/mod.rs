@@ -1,7 +1,7 @@
 //! Zeitleiste (wie in Fusion): eine durchgehende Leiste über alle Features des Dokuments mit
 //! einem Marker.
 //!
-//! - `model`: das Modell ohne Oberfläche (Schritte, Markerstelle, Bewegen, Farbe, Sperre); es
+//! - `model`: das Modell ohne Oberfläche (Schritte, Markerstelle, Bewegen, Farbe); es
 //!   ist ohne Fenster testbar. Der Marker ist der globale Marker des Dokuments.
 //! - `view`: die Oberfläche ([`show_with`]), ein schwebendes Feld zwischen den Spalten über dem
 //!   Befehlsfeld (Lage aus [`crate::shell::layout_in_mode`]) mit Abspielknöpfen, einem Symbol je

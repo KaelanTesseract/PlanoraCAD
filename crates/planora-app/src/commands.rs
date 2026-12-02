@@ -171,13 +171,10 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         // Die Ansicht hört auf Mausgesten (`keymap::mouse`).
         Action::ViewPan | Action::ViewOrbit | Action::ViewZoom => {}
         Action::ExtrudeSketch => {
-            // Ohne Skizze (etwa eine gemerkte Extrusion in einem Tab ohne Skizzen) ein Hinweis;
-            // die Sperre durch einen zurückgesetzten Körper meldet `do_create` selbst.
+            // Ohne Skizze (etwa eine gemerkte Extrusion in einem Tab ohne Skizzen) ein Hinweis.
             match app::create_blocked(ws, CreateKind::Extrusion) {
-                Some(why) if why != crate::history_bar::lock_hint() => {
-                    hint(&mut ws.active_tab_mut().state, &why);
-                }
-                _ => {
+                Some(why) => hint(&mut ws.active_tab_mut().state, &why),
+                None => {
                     app::do_create(ws, CreateKind::Extrusion);
                     track(ws, a);
                 }
@@ -210,10 +207,9 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         }
         Action::Fillet => {
             let state = &mut ws.active_tab_mut().state;
-            // Eine Sperre durch einen zurückgesetzten Körper meldet `open_blend` selbst.
             match state.blend_blocked() {
-                Some(why) if state.chosen_lock().is_none() => hint(state, &why),
-                _ => {
+                Some(why) => hint(state, &why),
+                None => {
                     app::open_blend(ws, false);
                     track(ws, a);
                 }

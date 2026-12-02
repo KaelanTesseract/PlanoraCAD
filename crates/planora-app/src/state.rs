@@ -2095,7 +2095,6 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
-        crate::history_bar::refuse_if_locked(self, &kind.all_dependencies())?;
         let label = base_name.map_or_else(|| kind.label(), str::to_string);
         let name = self.next_name(&label);
         match self
@@ -2360,7 +2359,6 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
-        crate::history_bar::refuse_if_locked(self, &kind.all_dependencies())?;
         let id = match self
             .document
             .add_feature_with_formulas(name, kind, formulas)
@@ -2414,8 +2412,6 @@ impl AppState {
         if delta == DVec3::ZERO {
             return Ok(());
         }
-        // Auch das Erweitern eines vorhandenen Verschiebens ist eine neue Aktion am Körper.
-        crate::history_bar::refuse_if_locked(self, &[r.feature])?;
         // Netz-Körper verschieben sich über ihre eigene Lage (Plan P10), ohne Feature.
         if self.is_mesh(index) {
             return self.move_mesh_body(r, delta);
@@ -3985,9 +3981,6 @@ impl AppState {
         let Some(frame) = self.document.plane_frame(id) else {
             return self.fail(tr!("state-plane-not-computed"));
         };
-        if let Some(why) = crate::history_bar::lock_reason(self, &[id]) {
-            return self.fail(why);
-        }
         self.try_close_sketch()?;
         self.add_sketch_in(SketchPlane::OnPlane(id), frame)
     }
@@ -6238,19 +6231,6 @@ impl AppState {
         self.selected_body.is_some_and(|i| self.is_mesh(i))
     }
 
-    /// Ist der sichtbare Körper `index` zurückgesetzt? Dann [`crate::history_bar::lock_hint`]
-    /// (neue Aktionen an ihm sind gesperrt, siehe [`crate::history_bar::lock_reason`]).
-    pub fn body_lock(&self, index: usize) -> Option<String> {
-        let b = self.bodies.get(index)?;
-        crate::history_bar::lock_reason(self, &[b.source.feature])
-    }
-
-    /// Sperre des Körpers, um den es bei Menü und Befehlsfeld geht: der gewählte, sonst der
-    /// Körper der gewählten Fläche oder Kante.
-    pub(crate) fn chosen_lock(&self) -> Option<String> {
-        self.chosen_body().and_then(|i| self.body_lock(i))
-    }
-
     /// Der Körper, um den es bei Menü, Befehlsfeld und Tasten geht (Index in `bodies`): der
     /// gewählte, sonst der Körper der gewählten Fläche oder Kante.
     pub fn chosen_body(&self) -> Option<usize> {
@@ -6337,7 +6317,7 @@ impl AppState {
         } else if self.solid_body_count() < 2 {
             Some(tr!("state-need-two-bodies"))
         } else {
-            self.chosen_lock()
+            None
         }
     }
 
@@ -6348,7 +6328,7 @@ impl AppState {
         } else if self.solid_body_count() == 0 {
             Some(tr!("state-need-one-body"))
         } else {
-            self.chosen_lock()
+            None
         }
     }
 
@@ -6358,8 +6338,8 @@ impl AppState {
         if self.selected_origin_plane().is_some() {
             return None;
         }
-        if let Some(id) = self.selected_plane() {
-            return crate::history_bar::lock_reason(self, &[id]);
+        if self.selected_plane().is_some() {
+            return None;
         }
         if self.selected_is_mesh() {
             return Some(mesh_locked_hint());
@@ -6372,8 +6352,8 @@ impl AppState {
                 .then_some(body),
             _ => None,
         };
-        if let Some(body) = planar {
-            self.body_lock(body)
+        if planar.is_some() {
+            None
         } else {
             Some(tr!("state-pick-planar-face"))
         }

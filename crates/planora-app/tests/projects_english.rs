@@ -892,10 +892,6 @@ fn history_bar_speaks_english() {
         assert_has("zurückgesetzt", &seen, &["Rolled back"]);
         assert_english("zurückgesetzt", &seen, &[], &[]);
         assert_eq!(
-            history_bar::lock_hint(),
-            "This body is rolled back. Jump to the end of the history first."
-        );
-        assert_eq!(
             history_bar::move_marker(&mut s, 99),
             Err("This position does not exist in the history".to_string())
         );

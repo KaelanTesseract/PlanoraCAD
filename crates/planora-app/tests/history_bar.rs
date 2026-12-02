@@ -1,7 +1,7 @@
 //! Modell der Zeitleiste (ohne Oberfläche): eine Leiste über alle Features, ein globaler Marker,
 //! Farbe der Schritte, Sperre.
 
-use planora_app::history_bar::{self, StepState, lock_hint, status, step_color, steps};
+use planora_app::history_bar::{self, StepState, status, step_color, steps};
 use planora_app::icons::FeatureIcon;
 use planora_app::state::*;
 use planora_app::theme;
@@ -408,25 +408,6 @@ fn body_colors_are_distinct_and_legible_on_panels() {
             }
         }
     }
-}
-
-#[test]
-fn locked_body_reports_hint() {
-    // Die UI setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch (Sperre bis Task 2).
-    let (mut s, [_, e, m]) = chain_model();
-    let other = s.create_box(BOX).unwrap();
-    assert!(!history_bar::is_locked(&s, m));
-    s.document.set_rollback(m, e).unwrap();
-    s.refresh();
-    assert!(history_bar::is_locked(&s, m));
-    assert!(!history_bar::is_locked(&s, other), "andere Körper nicht");
-    assert_eq!(
-        lock_hint(),
-        "Dieser Körper ist zurückgesetzt. Springe zuerst zum Ende des Verlaufs."
-    );
-    s.document.clear_rollbacks(m).unwrap();
-    s.refresh();
-    assert!(!history_bar::is_locked(&s, m));
 }
 
 #[test]

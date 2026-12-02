@@ -421,16 +421,6 @@ pub fn no_sketches() -> String {
     tr!("tree-no-sketches")
 }
 
-/// Kurzer Statustext eines Körpers, dessen Verlauf zurückgesetzt ist.
-pub fn rolled_back() -> String {
-    tr!("tree-rolled-back")
-}
-
-/// Hinweis zu einem zurückgesetzten Körper.
-fn rolled_back_hint() -> String {
-    tr!("tree-rolled-back-hint")
-}
-
 /// Die drei Grundebenen im Ordner „Ursprung“.
 /// Name der Grundebene `p` wie im Ordner „Ursprung“.
 pub fn origin_plane_name(p: StandardPlane) -> String {
@@ -596,7 +586,7 @@ struct SketchRow {
 }
 
 /// Angaben einer Körperzeile: ein sichtbarer Körper oder, wenn von einem Körper gerade nichts
-/// zu sehen ist (zurückgesetzt, unterdrückt, Fehler), seine Spitze.
+/// zu sehen ist (unterdrückt, Fehler), seine Spitze.
 struct BodyRow {
     /// Spitze des Körpers ([`planora_feature::Document::body_tips`]).
     tip: FeatureId,
@@ -611,7 +601,6 @@ struct BodyRow {
     name: String,
     icon: FeatureIcon,
     color: Color32,
-    locked: bool,
     /// Gerade ausgeblendet (auch über den Ordner).
     hidden: bool,
     /// Das Auge der Zeile selbst steht auf „aus“.
@@ -670,7 +659,6 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             continue;
         };
         let color = crate::history_bar::body_color(state, tip).get(dark);
-        let locked = crate::history_bar::is_locked(state, tip);
         let mut push = |r: BodyRef, index: Option<usize>, name: String, icon: FeatureIcon| {
             let target = doc.naming_origin(r).feature;
             let suppressed = doc.feature(target).is_some_and(|f| f.suppressed);
@@ -693,7 +681,6 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
                 name,
                 icon,
                 color,
-                locked,
                 hidden: index.is_some_and(|j| state.is_body_hidden(j)),
                 own_hidden: index.is_some_and(|j| state.own_body_hidden(j)),
                 suppressed,
@@ -1380,7 +1367,7 @@ pub fn main_window_prompts(ctx: &egui::Context, state: &mut AppState) {
 /// Schriftatlas, sodass das Erscheinen eines Status später keine Texturänderung braucht.
 fn prime_status_words(ui: &egui::Ui) {
     let weak = ui.visuals().weak_text_color();
-    for t in status_words().into_iter().chain([rolled_back()]) {
+    for t in status_words().into_iter() {
         let _ = ui.painter().layout_no_wrap(t, theme::value_font(), weak);
     }
 }
@@ -1575,11 +1562,7 @@ fn body_row(
         || state
             .selected_feature
             .is_some_and(|f| f == r.target || f == r.tip);
-    let (status, mut color, reason) = if r.locked {
-        (Some(rolled_back()), Some(weak), Some(rolled_back_hint()))
-    } else {
-        status_view(&r.status, weak, row_error(ui))
-    };
+    let (status, mut color, reason) = status_view(&r.status, weak, row_error(ui));
     if r.hidden && color.is_none() {
         color = Some(weak);
     }
@@ -1698,7 +1681,7 @@ fn body_row(
         egui::pos2(lead_x + EYE_W + SWATCH / 2.0, full.center().y),
         vec2(SWATCH, SWATCH),
     );
-    let ink = if r.locked || r.hidden {
+    let ink = if r.hidden {
         r.color.gamma_multiply(theme::HISTORY_DIM_ALPHA)
     } else {
         r.color
@@ -1921,8 +1904,6 @@ fn sketch_row(
             Action::Select(id)
         });
     }
-    // Neue Körper aus der Skizze eines zurückgesetzten Körpers sind gesperrt.
-    let lock = crate::history_bar::lock_reason(state, &[id]);
     let lost = crate::lost_projections_dialog::offers(state, id);
     resp.context_menu(|ui| {
         feature_menu(
@@ -1930,7 +1911,7 @@ fn sketch_row(
             action,
             id,
             r.suppressed,
-            Some((lock, lost, state.sketch_dimension_menu(id))),
+            Some((lost, state.sketch_dimension_menu(id))),
         );
     });
 }
@@ -2096,13 +2077,13 @@ fn group_menu(ui: &mut egui::Ui, action: &mut Option<Action>, g: SketchGroupId) 
 }
 
 /// Kontextmenü einer Körper- oder Skizzenzeile für das Feature `id`. `sketch` (nur bei
-/// Skizzen): die Sperre für neue Körper aus ihr und ob sie verlorene Projektionen hat.
+/// Skizzen): ob sie verlorene Projektionen hat.
 fn feature_menu(
     ui: &mut egui::Ui,
     action: &mut Option<Action>,
     id: FeatureId,
     suppressed: bool,
-    sketch: Option<(Option<String>, bool, Option<bool>)>,
+    sketch: Option<(bool, Option<bool>)>,
 ) {
     let pick = |action: &mut Option<Action>, a: Action, ui: &mut egui::Ui| {
         *action = Some(a);
@@ -2123,7 +2104,7 @@ fn feature_menu(
         pick(action, Action::Edit(id), ui);
     }
     rename_and_suppress(ui, action, id, suppressed);
-    if let Some((lock, lost, dimensions)) = sketch {
+    if let Some((lost, dimensions)) = sketch {
         ui.separator();
         for (label, act, key) in [
             (
@@ -2137,11 +2118,7 @@ fn feature_menu(
                 Some(k) => key_button(&label, k),
                 None => egui::Button::new(label),
             };
-            if ui
-                .add_enabled(lock.is_none(), button)
-                .on_disabled_hover_text(lock.clone().unwrap_or_default())
-                .clicked()
-            {
+            if ui.add(button).clicked() {
                 pick(action, act, ui);
             }
         }
@@ -2341,12 +2318,12 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
         }
-        // „Skizze erstellen“ nur auf einer berechneten Ebene eines nicht gesperrten Körpers.
-        let sketch_block = if state.document.plane_frame(id).is_none() {
-            Some(tr!("state-plane-not-computed"))
-        } else {
-            crate::history_bar::lock_reason(state, &[id])
-        };
+        // „Skizze erstellen“ nur auf einer berechneten Ebene.
+        let sketch_block = state
+            .document
+            .plane_frame(id)
+            .is_none()
+            .then(|| tr!("state-plane-not-computed"));
         resp.context_menu(|ui| {
             plane_menu(ui, action, id, suppressed, sketch_block.clone());
         });

@@ -707,7 +707,6 @@ versions-confirm-delete-version = Delete version v{ $n } permanently?
 versions-confirm-delete-branch = Delete branch "{ $name }" with all its versions permanently?
 
 ## History bar
-history-lock-hint = This body is rolled back. Jump to the end of the history first.
 history-no-such-place = This position does not exist in the history
 history-pause = Pause
 history-play = Play
@@ -746,8 +745,6 @@ tree-folder-drawings = Drawings
 tree-folder-origin = Origin
 tree-empty = No bodies yet. Use "Create" in the menu to add a body or a sketch.
 tree-no-sketches = No sketch yet. Use "Create Sketch" (toolbar at the bottom or "Create") to add one.
-tree-rolled-back = rolled back
-tree-rolled-back-hint = The history of this body is rolled back. You can wind it forward to the end again in the history bar below.
 tree-plane-xy = XY plane
 tree-plane-xz = XZ plane
 tree-plane-yz = YZ plane

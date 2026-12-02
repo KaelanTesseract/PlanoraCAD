@@ -548,7 +548,6 @@ fn delete_key_asks_before_deleting_dependents_and_works_on_locked_bodies() {
     // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
     s.document.set_rollback(m, m).unwrap();
     s.refresh();
-    assert!(history_bar::is_locked(s, m));
     s.selected_body = Some(body_of(s, b));
     w.observe_history(false);
     let mut rig = Rig::new(w);
@@ -939,7 +938,7 @@ fn a_command_without_window_keeps_the_running_one() {
     rig.finish_fillet();
     assert_eq!(rig.last(), Some(Action::Fillet));
 
-    // Ebenso mit einer gesperrten Skizze (Körper zurückgesetzt): `do_create` meldet nur.
+    // Ebenso mit der Skizze eines zurückgesetzten Körpers: keine Sperre.
     let (mut w, sk) = sketch_ws();
     let s = &mut w.active_tab_mut().state;
     let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
@@ -961,16 +960,9 @@ fn a_command_without_window_keeps_the_running_one() {
     assert!(rig.ws().active_tab().blend_dialog.is_some());
     rig.st().selected_feature = Some(sk);
     commands::run_action(rig.ws(), Action::ExtrudeSketch);
-    assert_eq!(
-        rig.st().message.as_deref(),
-        Some(history_bar::lock_hint().as_str()),
-        "nur eine Meldung"
-    );
-    assert!(rig.ws().active_tab().dialog.is_none());
-    rig.st().message = None;
-    rig.settle();
-    rig.finish_fillet();
-    assert_eq!(rig.last(), Some(Action::Fillet));
+    // Hinter dem Marker gibt es keine Sperre: kein Hinweis, der Extrusionsdialog öffnet sich.
+    assert_eq!(rig.st().message, None);
+    assert!(rig.ws().active_tab().dialog.is_some());
 }
 
 #[test]

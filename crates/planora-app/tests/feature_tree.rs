@@ -395,7 +395,6 @@ fn rolled_back_body_is_dimmed_but_listed() {
     // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
     s.document.set_rollback(m, b).unwrap();
     s.refresh();
-    assert!(history_bar::is_locked(&s, m));
     assert!(s.bodies.is_empty(), "ganz zurückgesetzt: nichts sichtbar");
     let mut t = Tree::new(true);
     let shot = t.settle(&mut s);
@@ -408,7 +407,12 @@ fn rolled_back_body_is_dimmed_but_listed() {
     let weak = t.ctx.style_of(egui::Theme::Dark).visuals.weak_text_color();
     assert_eq!(*color, weak);
     assert_ne!(*color, planora_app::icons::stroke_color(true, false));
-    assert!(shot.has(&browser::rolled_back()), "{}", shot.all_text());
+    // Kein eigener Zustand „zurückgesetzt“ mehr: Der Körper gilt als nicht berechnet.
+    assert!(
+        shot.has(&planora_i18n::tr!("tree-status-not-computed")),
+        "{}",
+        shot.all_text()
+    );
 }
 
 #[test]
@@ -650,7 +654,11 @@ fn a_long_name_is_shortened_with_an_ellipsis_and_the_status_moves_to_the_hint() 
     );
     assert!(!drawn.iter().any(|x| x == long), "nicht in voller Länge");
     // Der Status passt nicht mehr daneben: er steht nur im Hinweis.
-    assert!(!shot.has(&browser::rolled_back()), "{}", shot.all_text());
+    assert!(
+        !shot.has(&planora_i18n::tr!("tree-status-not-computed")),
+        "{}",
+        shot.all_text()
+    );
     let row = t.row(long).expect("Zeile");
     let mut text = String::new();
     for i in 0..6 {
@@ -662,7 +670,10 @@ fn a_long_name_is_shortened_with_an_ellipsis_and_the_status_moves_to_the_hint() 
         t.time += 0.5;
         text = t.frame(&mut s, events).all_text();
     }
-    assert!(text.contains(&browser::rolled_back()), "Hinweis:\n{text}");
+    assert!(
+        text.contains(&planora_i18n::tr!("tree-not-computed-hint")),
+        "Hinweis:\n{text}"
+    );
 }
 
 #[test]
