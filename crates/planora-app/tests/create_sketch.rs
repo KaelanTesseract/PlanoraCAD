@@ -9,11 +9,13 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2};
 use planora_app::browser::{self, Folder};
 use planora_app::state::{AppState, PendingPick};
 use planora_app::{fonts, viewport};
+use planora_exchange::ExchangeMesh;
 use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{FeatureId, SketchPlane, StandardPlane};
 use planora_kernel::{Face, Id};
 use planora_math::DVec3;
 use planora_render::{FaceRef, Pick};
+use std::sync::Arc;
 
 const SCREEN: Rect = Rect {
     min: pos2(0.0, 0.0),
@@ -494,6 +496,32 @@ fn other_commands_end_the_create_sketch_pick() {
 }
 
 #[test]
+fn blocked_preselection_keeps_other_pick_state() {
+    // Der gewählte Körper ist ein Netz-Körper (Netze haben keine ebenen Flächen, sie lassen
+    // keine Skizze zu): abgelehnt mit Hinweis, nichts weiter geändert.
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.import_mesh("Würfel", Arc::new(cube_mesh()), 10.0)
+        .unwrap();
+    let mesh = (0..s.bodies.len())
+        .find(|&i| s.is_mesh(i))
+        .expect("Netz-Körper");
+    let face = top_face(&s, 0);
+    s.set_selection(Some(Pick::Face(FaceRef { body: 0, face })));
+    s.selected_body = Some(mesh);
+    assert!(s.selected_is_mesh());
+    s.edge_picking = true;
+    let before = s.document.features().len();
+    assert_eq!(
+        s.start_create_sketch(),
+        Err(planora_app::state::mesh_locked_hint())
+    );
+    assert!(s.edge_picking, "abgelehnt: nichts weiter geändert");
+    assert_eq!(s.pending_pick, None);
+    assert_eq!(s.document.features().len(), before);
+}
+
+#[test]
 fn tree_hint_names_create_sketch() {
     assert!(planora_i18n::t("tree-plane-hint").contains("Skizze erstellen"));
     assert!(planora_i18n::t("tree-no-sketches").contains("Skizze erstellen"));
@@ -564,4 +592,23 @@ fn a_shown_origin_plane_behind_a_pick_only_one_wins() {
         s.plane_click_at(cursor, VIEWPORT, PickFilter::BASES),
         Some(PlaneClick::Standard(StandardPlane::XZ))
     );
+}
+
+fn cube_mesh() -> ExchangeMesh {
+    ExchangeMesh {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
+            3, 1, 2, 6, 1, 6, 5,
+        ],
+    }
 }

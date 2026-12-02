@@ -986,14 +986,14 @@ fn feature_tree_speaks_english() {
         );
         assert_english("Menü Skizze", &seen, &[], &DRAWINGS_LATER);
 
-        // Zurückgesetzter Körper.
+        // Zurückgesetzter Körper (alte Datei): nur noch „nicht berechnet“.
         let (mut s, [_, _, m]) = chain_model();
         s.document.set_rollback(m, m).unwrap();
         s.refresh();
         let mut d = Draw::new();
         let seen = tree_settle(&mut d, &mut s, 3);
-        assert_has("zurückgesetzt", &seen, &["rolled back"]);
-        assert_english("zurückgesetzt", &seen, &[], &DRAWINGS_LATER);
+        assert_has("nicht berechnet", &seen, &["not computed"]);
+        assert_english("nicht berechnet", &seen, &[], &DRAWINGS_LATER);
 
         // Umbenennen und Rückfrage beim Löschen mit Folgen.
         let (mut s, [sk, ..]) = chain_model();
