@@ -544,7 +544,7 @@ enum Action {
     RenameAnalysis(u32),
     DeleteAnalysis(u32),
     /// Strg-Klick auf eine Körperzeile (R4): Körper in die Mehrfachauswahl oder heraus.
-    ToggleBody(FeatureId, usize),
+    ToggleBody(usize),
     /// „Eigenschaften“ im Kontextmenü eines Körpers: für die Auswahl, wenn er dazugehört, sonst
     /// den Körper wählen; dann das Fenster.
     OpenProperties(FeatureId, Option<usize>),
@@ -1623,7 +1623,7 @@ fn body_row(
         // Strg-Klick nimmt den Körper in die Auswahl auf oder heraus (R4, wie Fusion).
         let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
         *action = Some(match r.index {
-            Some(j) if ctrl => Action::ToggleBody(r.tip, j),
+            Some(j) if ctrl => Action::ToggleBody(j),
             _ => Action::SelectBody(r.tip, r.index),
         });
     }
@@ -2728,13 +2728,12 @@ fn plane_menu(
 
 /// Wählt den Körper wie ein Klick auf seine Zeile (ohne den Abfangzweig des offenen
 /// Schwerpunkt-Fensters: Menüeinträge wie „Eigenschaften“ wählen wirklich).
-fn select_body_plain(state: &mut AppState, tip: FeatureId, index: Option<usize>) {
+fn select_body_plain(state: &mut AppState, _tip: FeatureId, index: Option<usize>) {
     state.browser_group = None;
     state.set_selection(None);
     state.selected_feature = None;
     state.drawing_ui.selected_drawing = None;
     state.selected_body = index;
-    state.select_body(Some(tip));
 }
 
 /// Führt einen Befehl aus einer Zeile aus. Fehler legt `AppState` in `message` ab.
@@ -2792,7 +2791,7 @@ fn run(state: &mut AppState, action: Action) {
             state.open_sketch_dxf(id);
         }
         // Offenes Befehlsfenster „Schwerpunkt“: Klicks auf Körper füllen sein Feld.
-        Action::SelectBody(_, Some(j)) | Action::ToggleBody(_, j) if state.com_pick.is_some() => {
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.com_pick.is_some() => {
             if let Some(p) = state.com_pick.as_mut() {
                 p.clicked.push(j);
             }
@@ -2846,12 +2845,9 @@ fn run(state: &mut AppState, action: Action) {
             }
             state.material_request = true;
         }
-        Action::ToggleBody(tip, j) => {
+        Action::ToggleBody(j) => {
             state.browser_group = None;
             state.toggle_body_selected(j, None);
-            if state.selected_body == Some(j) {
-                state.select_body(Some(tip));
-            }
         }
         Action::OpenProperties(tip, index) => {
             // Wie „Physisches Material …“: Gehört der Körper zur Auswahl, gilt das Fenster ihr.

@@ -1452,7 +1452,7 @@ fn art_und_symbol_folgen_der_bauanleitung() {
         FeatureIcon::Body(BodyKind::Extrusion)
     );
     // Der Verlauf zeigt den Eintrag mit dem Namen des Features und nennt das Plug-in.
-    let schritte = steps(s, id);
+    let schritte = steps(s);
     let eintrag = schritte.iter().find(|v| v.id == id).expect("Schritt");
     assert_eq!(eintrag.name, "Quader");
     assert_eq!(eintrag.plugin.as_deref(), Some(FAELLE));

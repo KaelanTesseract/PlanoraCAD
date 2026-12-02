@@ -201,15 +201,14 @@ fn tree_lists_bodies_under_the_bodies_folder_with_colors() {
 }
 
 #[test]
-fn clicking_a_body_selects_it_for_the_bar() {
-    let (mut s, [a, b]) = two_bodies();
-    assert_eq!(s.history_body(), Some(b), "Standard: der letzte Körper");
+fn clicking_a_body_selects_it() {
+    let (mut s, _) = two_bodies();
     let mut t = Tree::new(true);
     t.settle(&mut s);
     let row = t.row("Quader 1").unwrap();
     t.click(&mut s, row.center());
-    assert_eq!(s.history_body(), Some(a));
-    // Die bisherige Auswahl für Eigenschaften und Ansicht bleibt erhalten.
+    // Die Zeitleiste gilt dem ganzen Dokument: Die Zeile wählt nur den Körper für Eigenschaften
+    // und Ansicht.
     assert_eq!(s.selected_body, Some(0));
     assert_eq!(s.selected_feature, None);
 }
@@ -393,12 +392,11 @@ fn rolled_back_body_is_dimmed_but_listed() {
     let b = s.create_box(DVec3::splat(4.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::to_start(&mut s, m).unwrap();
+    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
+    s.document.set_rollback(m, b).unwrap();
+    s.refresh();
     assert!(history_bar::is_locked(&s, m));
     assert!(s.bodies.is_empty(), "ganz zurückgesetzt: nichts sichtbar");
-    // Ein späterer, nicht zurückgesetzter Körper: Er soll nach dem Abwählen die Wahl der Leiste
-    // sein, damit der Klick unten wirklich etwas ändern muss.
-    let later = s.create_box(DVec3::splat(2.0)).unwrap();
     let mut t = Tree::new(true);
     let shot = t.settle(&mut s);
     let row = t
@@ -411,12 +409,6 @@ fn rolled_back_body_is_dimmed_but_listed() {
     assert_eq!(*color, weak);
     assert_ne!(*color, planora_app::icons::stroke_color(true, false));
     assert!(shot.has(&browser::rolled_back()), "{}", shot.all_text());
-    // Ein Klick wählt ihn für die Leiste (dort lässt er sich wieder vorspulen).
-    s.select_body(Some(later));
-    assert_eq!(s.history_body(), Some(later));
-    t.click(&mut s, row.center());
-    assert_eq!(s.history_body(), Some(m));
-    let _ = b;
 }
 
 #[test]
@@ -605,7 +597,10 @@ fn rolled_back_body_keeps_its_full_name_visible() {
     s.create_box(DVec3::splat(4.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::to_start(&mut s, m).unwrap();
+    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
+    let first = s.document.features()[0].id;
+    s.document.set_rollback(m, first).unwrap();
+    s.refresh();
     let (text, clip) = name_in_narrow_panel(&mut s, "Quader 1").expect("Name");
     assert!(clip.contains_rect(text), "Text {text:?}, sichtbar {clip:?}");
 }
@@ -618,7 +613,10 @@ fn a_long_name_is_shortened_with_an_ellipsis_and_the_status_moves_to_the_hint() 
     s.rename_feature(b, long).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::to_start(&mut s, m).unwrap();
+    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
+    let first = s.document.features()[0].id;
+    s.document.set_rollback(m, first).unwrap();
+    s.refresh();
     let mut t = Tree::new(true);
     let shot = t.settle(&mut s);
     // Gezeichnet werden nur die Zeichen bis „…“ (der Text des Auftrags bleibt der volle Name).

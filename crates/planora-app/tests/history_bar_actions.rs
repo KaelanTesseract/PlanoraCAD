@@ -60,7 +60,9 @@ fn locked_box() -> (AppState, [FeatureId; 2]) {
     let b = s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(&mut s, m, 1).unwrap();
+    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
+    s.document.set_rollback(m, m).unwrap();
+    s.refresh();
     assert!(history_bar::is_locked(&s, m));
     assert_eq!(s.bodies[body_of(&s, b)].source.feature, b);
     (s, [b, m])
@@ -108,8 +110,8 @@ fn double_click_on_extrude_opens_dialog_and_new_height_recomputes_dependents() {
 #[test]
 fn double_click_on_a_rolled_back_step_edits_it_without_moving_the_marker() {
     let (mut ws, [_, e, m]) = chain_ws();
-    history_bar::move_marker(&mut ws.active_tab_mut().state, m, 1).unwrap();
-    assert_eq!(ws.active_tab().state.document.rollbacks(), &[e]);
+    history_bar::move_marker(&mut ws.active_tab_mut().state, 1).unwrap();
+    assert_eq!(history_bar::marker_position(&ws.active_tab().state), 1);
     history_bar::open_step(&mut ws, e);
     let tab = ws.active_tab_mut();
     let mut dialog = tab
@@ -119,10 +121,9 @@ fn double_click_on_a_rolled_back_step_edits_it_without_moving_the_marker() {
     assert!(dialog.set_text("Höhe", "7"), "Feld Höhe gibt es");
     dialog.apply(&mut tab.state).unwrap();
     let s = &mut tab.state;
-    assert_eq!(s.document.rollbacks(), &[e], "der Marker bleibt");
-    assert_eq!(history_bar::marker_position(s, m), 1);
+    assert_eq!(history_bar::marker_position(s), 1, "der Marker bleibt");
     assert!(s.bodies.is_empty(), "weiter zurückgesetzt");
-    history_bar::to_end(s, m).unwrap();
+    history_bar::to_end(s).unwrap();
     assert!((height(s, m) - 7.0).abs() < 1e-9, "{}", height(s, m));
 }
 
@@ -208,10 +209,10 @@ fn double_click_in_the_bar_requests_the_dialog_or_opens_the_sketch() {
 
 #[test]
 fn clicking_at_a_steps_left_edge_selects_the_step_not_the_marker() {
-    let (mut ws, [_, e, m]) = chain_ws();
+    let (mut ws, [_, e, _]) = chain_ws();
     let s = &mut ws.active_tab_mut().state;
     // Der Marker steht in der Lücke vor der Extrusion.
-    history_bar::move_marker(s, m, 1).unwrap();
+    history_bar::move_marker(s, 1).unwrap();
     let mut bar = Bar::new();
     bar.settle(s);
     let r = history_bar::bar_rects(&bar.ctx);
@@ -219,19 +220,17 @@ fn clicking_at_a_steps_left_edge_selects_the_step_not_the_marker() {
     assert!(r.marker.center().x < step.left());
     bar.press(s, pos2(step.left() + 1.0, step.center().y), 1);
     assert_eq!(s.selected_feature, Some(e));
-    assert_eq!(history_bar::marker_position(s, m), 1);
+    assert_eq!(history_bar::marker_position(s), 1);
 }
 
 #[test]
 fn playback_does_not_resume_after_the_bar_was_hidden() {
-    let (mut ws, [_, _, m]) = chain_ws();
+    let (mut ws, [sk, _, _]) = chain_ws();
     let s = &mut ws.active_tab_mut().state;
-    // Eine freie Skizze zum Wechseln in den Skizzen-Modus.
-    let free = s
-        .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
-        .unwrap();
-    s.select_body(Some(m));
-    history_bar::to_start(s, m).unwrap();
+    // Die Skizze der Kette dient zum Wechseln in den Skizzen-Modus; der Marker steht dahinter,
+    // damit sie aktiv ist.
+    let free = sk;
+    history_bar::move_marker(s, 1).unwrap();
     let mut app = PlanoraApp::for_tests(ws);
     let ctx = egui::Context::default();
     ctx.set_fonts(fonts::definitions());
@@ -269,8 +268,10 @@ fn playback_does_not_resume_after_the_bar_was_hidden() {
     ] {
         frame(&mut app, events, 1.0 / 60.0);
     }
-    let state = |app: &mut PlanoraApp| app.ws_mut().active_tab().state.document.rollbacks().len();
+    let state =
+        |app: &mut PlanoraApp| history_bar::marker_position(&app.ws_mut().active_tab().state);
     assert_eq!(state(&mut app), 1, "läuft, noch am Anfang");
+    assert!(history_bar::is_playing(&ctx), "Abspielen läuft");
     // Skizzen-Modus: die Leiste fehlt; danach zurück ins Modell.
     app.ws_mut()
         .active_tab_mut()
@@ -279,11 +280,11 @@ fn playback_does_not_resume_after_the_bar_was_hidden() {
         .unwrap();
     frame(&mut app, vec![], 1.0 / 60.0);
     app.ws_mut().active_tab_mut().state.close_sketch();
-    let before = history_bar::marker_position(&app.ws_mut().active_tab().state, m);
+    let before = history_bar::marker_position(&app.ws_mut().active_tab().state);
     for _ in 0..10 {
         frame(&mut app, vec![], 0.2);
     }
-    let after = history_bar::marker_position(&app.ws_mut().active_tab().state, m);
+    let after = history_bar::marker_position(&app.ws_mut().active_tab().state);
     assert_eq!(after, before, "Abspielen geht nicht von selbst weiter");
 }
 
@@ -340,8 +341,9 @@ fn new_feature_on_rolled_back_body_is_refused_with_hint() {
     assert_eq!(s.body_lock(j), None);
     // Neue freistehende Körper gehen weiter.
     s.create_cylinder(2.0, 3.0).unwrap();
-    // Am Ende des Verlaufs ist die Sperre weg.
-    history_bar::to_end(&mut s, m).unwrap();
+    // Ohne Rückrollstelle ist die Sperre weg.
+    s.document.clear_rollbacks(m).unwrap();
+    s.refresh();
     let i = body_of(&s, m);
     s.move_body(i, DVec3::Y).unwrap();
 }
@@ -349,7 +351,12 @@ fn new_feature_on_rolled_back_body_is_refused_with_hint() {
 #[test]
 fn extruding_a_sketch_of_a_rolled_back_body_is_refused() {
     let (mut ws, [sk, e, m]) = chain_ws();
-    history_bar::move_marker(&mut ws.active_tab_mut().state, m, 2).unwrap();
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_rollback(m, m)
+        .unwrap();
+    ws.active_tab_mut().state.refresh();
     let s = &mut ws.active_tab_mut().state;
     assert_eq!(s.document.rollbacks(), &[m]);
     let r = s.extrude_sketch(sk, 0, 3.0).map(|_| ());
@@ -412,7 +419,8 @@ fn union_is_refused_when_the_rolled_back_body_is_the_newer_of_the_inputs() {
     let j = body_of(&s, newer);
     s.move_body(j, DVec3::X * 10.0).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(&mut s, m, 1).unwrap();
+    s.document.set_rollback(m, m).unwrap();
+    s.refresh();
     assert!(history_bar::is_locked(&s, m));
     let (io, jn) = (body_of(&s, older), body_of(&s, newer));
     let count = s.document.features().len();
@@ -469,7 +477,7 @@ fn click_button(ctx: &egui::Context, ws: &mut Workspace, time: &mut f64, label: 
 
 #[test]
 fn playback_adds_at_most_one_undo_entry_and_keeps_earlier_ones() {
-    let (mut ws, [_, e, m]) = chain_ws();
+    let (mut ws, [_, e, _]) = chain_ws();
     let ctx = egui::Context::default();
     ctx.set_fonts(fonts::definitions());
     theme::apply(&ctx, true);
@@ -481,7 +489,6 @@ fn playback_adds_at_most_one_undo_entry_and_keeps_earlier_ones() {
         .rename_feature(e, "Platte")
         .unwrap();
     ws.observe_history(false);
-    ws.active_tab_mut().state.select_body(Some(m));
     play_frame(&ctx, &mut ws, time, vec![]);
     let before = ws.active_tab().history().undo_len();
     assert!(before >= 2, "{before}");

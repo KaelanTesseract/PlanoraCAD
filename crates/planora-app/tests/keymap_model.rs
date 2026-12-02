@@ -545,7 +545,9 @@ fn delete_key_asks_before_deleting_dependents_and_works_on_locked_bodies() {
     let b = s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(s, m, 1).unwrap();
+    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
+    s.document.set_rollback(m, m).unwrap();
+    s.refresh();
     assert!(history_bar::is_locked(s, m));
     s.selected_body = Some(body_of(s, b));
     w.observe_history(false);
@@ -701,8 +703,6 @@ fn space_after_clicking_a_history_step_repeats_and_does_not_press_the_marker() {
     let s = &mut w.active_tab_mut().state;
     let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
     s.move_body(body_of(s, e), DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    s.select_body(Some(m));
     s.selected_feature = None;
     w.observe_history(false);
     w.last_command.remember(Action::ExtrudeSketch);
@@ -945,7 +945,8 @@ fn a_command_without_window_keeps_the_running_one() {
     let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
     s.move_body(body_of(s, e), DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(s, m, 2).unwrap();
+    s.document.set_rollback(m, m).unwrap();
+    s.refresh();
     // Ein zweiter, freier Körper mit gewählter Kante für Verrunden.
     let b = s.create_box(DVec3::splat(20.0)).unwrap();
     let j = body_of(s, b);

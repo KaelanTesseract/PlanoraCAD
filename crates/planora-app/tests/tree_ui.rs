@@ -303,7 +303,6 @@ fn the_tree_shows_error_and_grey_states_and_body_rows_select_bodies() {
     frame(&c, &mut s, click(rows[0], egui::PointerButton::Primary), "");
     assert_eq!(s.selected_body, Some(0));
     assert_eq!(s.selected_feature, None);
-    assert_eq!(s.history_body(), Some(s.document.features()[0].id));
 }
 
 #[test]

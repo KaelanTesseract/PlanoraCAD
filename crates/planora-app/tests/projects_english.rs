@@ -843,8 +843,7 @@ fn secondary(at: Pos2, pressed: bool) -> Event {
 #[test]
 fn history_bar_speaks_english() {
     with_lang(&english(), || {
-        let (mut s, [sk, e, m]) = chain_model();
-        s.select_body(Some(m));
+        let (mut s, [sk, ..]) = chain_model();
         let mut d = Draw::new();
         let seen = bar_settle(&mut d, &mut s, 4);
         assert_has("Leiste", &seen, &["Step 3 of 3"]);
@@ -882,8 +881,7 @@ fn history_bar_speaks_english() {
 
         // Zurückgesetzt hinter dem Marker.
         let mut s = chain_model().0;
-        s.select_body(Some(m));
-        history_bar::move_marker(&mut s, m, 1).unwrap();
+        history_bar::move_marker(&mut s, 1).unwrap();
         let mut d = Draw::new();
         let seen = bar_settle(&mut d, &mut s, 4);
         assert_has("Marker", &seen, &["Step 1 of 3"]);
@@ -898,40 +896,24 @@ fn history_bar_speaks_english() {
             "This body is rolled back. Jump to the end of the history first."
         );
         assert_eq!(
-            history_bar::move_marker(&mut s, m, 99),
+            history_bar::move_marker(&mut s, 99),
             Err("This position does not exist in the history".to_string())
         );
-        assert_eq!(
-            history_bar::move_marker(&mut s, FeatureId(9999), 0),
-            Err("The body no longer exists".to_string())
-        );
 
-        // Der ganze Verlauf ist zurückgesetzt.
+        // Der ganze Verlauf ist zurückgesetzt: derselbe eine Marker, kein eigener Knopf mehr.
         let mut s = chain_model().0;
-        s.select_body(Some(m));
         browser::roll_back_to(&mut s, sk).unwrap();
         let mut d = Draw::new();
         let seen = bar_settle(&mut d, &mut s, 4);
-        assert_has(
-            "global",
-            &seen,
-            &["Activate all", "Entire history rolled back"],
-        );
+        assert_has("global", &seen, &["Step 1 of 3"]);
         assert_english("global", &seen, &[], &[]);
-        assert_eq!(
-            history_bar::move_marker(&mut s, e, 2),
-            Err(
-                "The whole history is rolled back. Activate it first with \"Activate all\"."
-                    .to_string()
-            )
-        );
 
-        // Ohne gewählten Körper.
+        // Leeres Dokument.
         let mut s = AppState::new();
         let mut d = Draw::new();
         let seen = bar_settle(&mut d, &mut s, 4);
-        assert_has("kein Körper", &seen, &["Choose a body"]);
-        assert_english("kein Körper", &seen, &[], &[]);
+        assert_has("leer", &seen, &["Before step 1"]);
+        assert_english("leer", &seen, &[], &[]);
     });
 }
 
@@ -979,7 +961,7 @@ fn feature_tree_speaks_english() {
         assert_english("Ursprung", &seen, &[], &DRAWINGS_LATER);
 
         // Mit Körper: Kontextmenü einer Skizze.
-        let (mut s, [sk, _, m]) = chain_model();
+        let (mut s, [sk, ..]) = chain_model();
         let mut d = Draw::new();
         let seen = tree_settle(&mut d, &mut s, 3);
         assert_english("Körper", &seen, &[], &DRAWINGS_LATER);
@@ -1009,8 +991,9 @@ fn feature_tree_speaks_english() {
         assert_english("Menü Skizze", &seen, &[], &DRAWINGS_LATER);
 
         // Zurückgesetzter Körper.
-        let mut s = chain_model().0;
-        history_bar::move_marker(&mut s, m, 1).unwrap();
+        let (mut s, [_, _, m]) = chain_model();
+        s.document.set_rollback(m, m).unwrap();
+        s.refresh();
         let mut d = Draw::new();
         let seen = tree_settle(&mut d, &mut s, 3);
         assert_has("zurückgesetzt", &seen, &["rolled back"]);

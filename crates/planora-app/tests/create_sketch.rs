@@ -346,7 +346,8 @@ fn create_sketch_blocked_face_reports_and_does_not_pick() {
     s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(&mut s, m, 1).unwrap();
+    s.document.set_rollback(m, m).unwrap();
+    s.refresh();
     let face = top_face(&s, 0);
     s.set_selection(Some(Pick::Face(FaceRef { body: 0, face })));
     let before = feature_count(&s);
@@ -502,7 +503,8 @@ fn blocked_preselection_keeps_other_pick_state() {
     s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(&mut s, m, 1).unwrap();
+    s.document.set_rollback(m, m).unwrap();
+    s.refresh();
     let face = top_face(&s, 0);
     s.set_selection(Some(Pick::Face(FaceRef { body: 0, face })));
     s.edge_picking = true;

@@ -700,8 +700,6 @@ versions-confirm-delete-branch = Zweig „{ $name }“ mit allen seinen Versione
 
 ## Verlaufsleiste
 history-lock-hint = Dieser Körper ist zurückgesetzt. Springe zuerst zum Ende des Verlaufs.
-history-global-hint = Der ganze Verlauf ist zurückgesetzt. Aktiviere ihn zuerst mit „Alles aktivieren“.
-history-body-gone = Den Körper gibt es nicht mehr
 history-no-such-place = Diese Stelle gibt es im Verlauf nicht
 history-pause = Anhalten
 history-play = Abspielen
@@ -709,14 +707,8 @@ history-to-start = Zum Anfang
 history-step-back = Einen Schritt zurück
 history-step-forward = Einen Schritt vor
 history-to-end = Zum Ende
-history-choose-body-first = Zuerst einen Körper wählen.
 history-before-step-one = Vor Schritt 1
 history-step-of = Schritt { $pos } von { $len }
-history-activate-all = Alles aktivieren
-history-global-reset = Gesamter Verlauf zurückgesetzt
-history-recompute-all = Den ganzen Verlauf wieder berechnen
-history-global-reset-hint = { $reset }. { $activate }: den ganzen Verlauf wieder berechnen
-history-choose-body = Körper wählen
 history-rolled-back = Zurückgesetzt
 history-double-click-sketch = Doppelklick öffnet die Skizze.
 history-double-click-settings = Doppelklick öffnet die Einstellungen.

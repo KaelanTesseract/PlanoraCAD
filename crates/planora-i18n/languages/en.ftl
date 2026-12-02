@@ -708,8 +708,6 @@ versions-confirm-delete-branch = Delete branch "{ $name }" with all its versions
 
 ## History bar
 history-lock-hint = This body is rolled back. Jump to the end of the history first.
-history-global-hint = The whole history is rolled back. Activate it first with "Activate all".
-history-body-gone = The body no longer exists
 history-no-such-place = This position does not exist in the history
 history-pause = Pause
 history-play = Play
@@ -717,14 +715,8 @@ history-to-start = To the start
 history-step-back = One step back
 history-step-forward = One step forward
 history-to-end = To the end
-history-choose-body-first = Choose a body first.
 history-before-step-one = Before step 1
 history-step-of = Step { $pos } of { $len }
-history-activate-all = Activate all
-history-global-reset = Entire history rolled back
-history-recompute-all = Recompute the entire history
-history-global-reset-hint = { $reset }. { $activate }: recompute the entire history
-history-choose-body = Choose a body
 history-rolled-back = Rolled back
 history-double-click-sketch = Double-click opens the sketch.
 history-double-click-settings = Double-click opens the settings.

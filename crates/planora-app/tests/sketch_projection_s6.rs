@@ -239,7 +239,7 @@ fn warning_shows_in_browser_and_history() {
     assert!(s.document.feature(id).unwrap().warning().is_none());
     assert_eq!(browser::sketch_row_warning(&s, id), None);
     let step = |s: &AppState, f: FeatureId| {
-        history_bar::steps(s, e)
+        history_bar::steps(s)
             .into_iter()
             .find(|v| v.id == f)
             .expect("Schritt in der Leiste")

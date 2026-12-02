@@ -421,17 +421,21 @@ fn entry_cases() -> Vec<(String, Case)> {
     let tip = s.document.features()[1].id;
     add(
         "history_bar::move_marker (zurück)",
-        "Verlaufsmarke setzen",
+        "Zeitleistenmarke setzen",
         label(&mut s, |s| {
-            planora_app::history_bar::move_marker(s, tip, 1).unwrap();
+            planora_app::history_bar::move_marker(s, 1).unwrap();
         }),
     );
     add(
         "history_bar::to_end",
+        "Zeitleistenmarke setzen",
+        label(&mut s, |s| planora_app::history_bar::to_end(s).unwrap()),
+    );
+    // Alte Dateien tragen noch Rückrollstellen: ihre Änderung heißt weiter „Verlaufsmarke“.
+    add(
+        "Document::set_rollback",
         "Verlaufsmarke setzen",
-        label(&mut s, |s| {
-            planora_app::history_bar::to_end(s, tip).unwrap()
-        }),
+        label(&mut s, |s| s.document.set_rollback(tip, tip).unwrap()),
     );
     let mut s = one_box();
     let f = s.document.features()[0].id;

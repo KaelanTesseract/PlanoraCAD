@@ -1,6 +1,8 @@
-//! Oberfläche der Verlaufsleiste: Abspielknöpfe, Schrittreihe, Marker und Stand.
+//! Oberfläche der Zeitleiste: Abspielknöpfe, Schrittreihe, Marker und Stand.
 
-use super::model::{StepState, StepView, body_color, go_to, marker_position, reachable_end, steps};
+use super::model::{
+    StepState, StepView, marker_position, move_marker, status as status_line, steps,
+};
 use crate::icons::{self, Icon, IconSource};
 use crate::shell::{self, ShellMode, ShellState};
 use crate::state::AppState;
@@ -36,11 +38,10 @@ fn rects_key() -> egui::Id {
     bar_id().with("rects")
 }
 
-/// Laufendes Abspielen (höchstens eines): Tab, Körper und Zeit des letzten Schritts.
+/// Laufendes Abspielen (höchstens eines): Tab und Zeit des letzten Schritts.
 #[derive(Clone, Copy)]
 struct Playing {
     instance: u64,
-    tip: FeatureId,
     last: f64,
 }
 
@@ -64,7 +65,7 @@ fn stop_playing(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<Playing>(play_key()));
 }
 
-/// Körper und Markerstelle, zu denen die Reihe im Tab `instance` zuletzt gerollt wurde.
+/// Markerstelle, zu der die Reihe im Tab `instance` zuletzt gerollt wurde.
 fn revealed_key(instance: u64) -> egui::Id {
     bar_id().with(("revealed", instance))
 }
@@ -82,13 +83,13 @@ pub struct BarRects {
     pub strip: Rect,
     /// Je Schritt die Fläche des Symbols (auch außerhalb des sichtbaren Ausschnitts).
     pub steps: Vec<(FeatureId, Rect)>,
-    /// Fläche des Markers; leer ohne Körper.
+    /// Fläche des Markers; leer ohne Schritte.
     pub marker: Rect,
     /// Abgeblendete Schritte (hinter dem Marker, unterdrückt oder übersprungen).
     pub dimmed: Vec<FeatureId>,
     /// Knöpfe: Beschriftung, Fläche, bedienbar.
     pub buttons: Vec<(String, Rect, bool)>,
-    /// Stand rechts (Text und gegebenenfalls „Alles aktivieren“); leer, wenn er entfällt.
+    /// Stand rechts; leer, wenn er entfällt.
     pub status: Rect,
 }
 
@@ -154,7 +155,6 @@ enum Action {
     Go(usize),
     Play,
     Pause,
-    ActivateAll,
     /// Kontextmenü eines Schritts (wie früher die Zeilen im Feature-Baum).
     Rename(FeatureId),
     ToggleSuppress(FeatureId),
@@ -165,26 +165,19 @@ enum Action {
     ManageLostProjections(FeatureId),
 }
 
-/// Stand der Leiste für den gewählten Körper.
+/// Stand der Leiste: alle Features des Dokuments und der eine Marker.
 struct Bar {
-    tip: FeatureId,
     instance: u64,
     steps: Vec<StepView>,
     /// [`marker_position`].
     pos: usize,
-    /// [`reachable_end`].
-    reach: usize,
-    color: egui::Color32,
+    /// [`status_line`].
+    status: String,
 }
 
 impl Bar {
     fn len(&self) -> usize {
         self.steps.len()
-    }
-
-    /// Der globale Marker setzt Schritte dieses Körpers zurück.
-    fn hidden(&self) -> bool {
-        self.reach < self.len()
     }
 }
 
@@ -193,17 +186,13 @@ impl Bar {
 pub fn show_with(ctx: &egui::Context, state: &mut AppState, rect: Rect, lock: Option<&str>) {
     let dark = state.dark;
     let instance = state.instance;
-    let bar = state.history_body().map(|tip| Bar {
-        tip,
+    let bar = Bar {
         instance,
-        steps: steps(state, tip),
-        pos: marker_position(state, tip),
-        reach: reachable_end(state, tip),
-        color: body_color(state, tip).get(dark),
-    });
-    let playing = playing(ctx).is_some_and(|p| {
-        p.instance == instance && bar.as_ref().is_some_and(|b| b.tip == p.tip) && lock.is_none()
-    });
+        steps: steps(state),
+        pos: marker_position(state),
+        status: status_line(state),
+    };
+    let playing = playing(ctx).is_some_and(|p| p.instance == instance) && lock.is_none();
     let frame = theme::panel_frame(dark).inner_margin(egui::Margin::symmetric(
         theme::SPACE_3 as i8,
         theme::SPACE_1 as i8,
@@ -222,12 +211,12 @@ pub fn show_with(ctx: &egui::Context, state: &mut AppState, rect: Rect, lock: Op
             ui.spacing_mut().item_spacing.x = theme::SPACE_1;
             ui.spacing_mut().button_padding.x = theme::SPACE_1;
             ui.add_enabled_ui(lock.is_none(), |ui| {
-                let controls = (bar.as_ref(), playing, lock);
+                let controls = (&bar, playing, lock);
                 playback(ui, controls, &mut out, &mut action);
                 ui.separator();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let fit = status_fit(ui, bar.as_ref());
-                    status(ui, bar.as_ref(), dark, fit, &mut out, &mut action);
+                    let fit = status_fit(ui, &bar);
+                    status(ui, &bar, dark, fit, &mut out);
                     if fit != Fit::Hidden {
                         ui.separator();
                     }
@@ -236,9 +225,7 @@ pub fn show_with(ctx: &egui::Context, state: &mut AppState, rect: Rect, lock: Op
                         vec2(w, inner.y),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            if let Some(bar) = &bar {
-                                strip(ui, view, bar, inner.y, &mut out, &mut action);
-                            }
+                            strip(ui, view, &bar, inner.y, &mut out, &mut action);
                         },
                     );
                 });
@@ -246,8 +233,8 @@ pub fn show_with(ctx: &egui::Context, state: &mut AppState, rect: Rect, lock: Op
         });
     });
     ctx.data_mut(|d| d.insert_temp(rects_key(), out));
-    if let (Some(bar), Some(action)) = (&bar, action) {
-        run(ctx, state, bar, action);
+    if let Some(action) = action {
+        run(ctx, state, &bar, action);
     }
     tick(ctx, state, lock);
 }
@@ -256,13 +243,12 @@ pub fn show_with(ctx: &egui::Context, state: &mut AppState, rect: Rect, lock: Op
 /// ob es gerade abspielt, Sperrgrund.
 fn playback(
     ui: &mut egui::Ui,
-    (bar, playing, lock): (Option<&Bar>, bool, Option<&str>),
+    (bar, playing, lock): (&Bar, bool, Option<&str>),
     out: &mut BarRects,
     action: &mut Option<Action>,
 ) {
     let dark = ui.visuals().dark_mode;
-    let (pos, reach) = bar.map_or((0, 0), |b| (b.pos, b.reach));
-    let some = bar.is_some();
+    let (pos, len) = (bar.pos, bar.len());
     let (play_icon, play_label, play_action) = if playing {
         (Icon::HistoryPause, tr!("history-pause"), Action::Pause)
     } else {
@@ -281,25 +267,23 @@ fn playback(
             pos > 0,
             Action::Go(pos.saturating_sub(1)),
         ),
-        (play_icon, play_label, playing || reach > 0, play_action),
+        (play_icon, play_label, playing || len > 0, play_action),
         (
             Icon::HistoryForward,
             tr!("history-step-forward"),
-            pos < reach,
+            pos < len,
             Action::Go(pos + 1),
         ),
         (
             Icon::ToTimelineEnd,
             tr!("history-to-end"),
-            pos < reach,
-            Action::Go(reach),
+            pos < len,
+            Action::Go(len),
         ),
     ];
-    let reason = lock
-        .map(str::to_string)
-        .or_else(|| (!some).then(|| tr!("history-choose-body-first")));
+    let reason = lock.map(str::to_string);
     for (icon, label, possible, act) in entries {
-        let on = some && possible;
+        let on = possible;
         let r = ui
             .add_enabled_ui(on, |ui| {
                 icons::source_icon_button(ui, IconSource::Font(icon), &label, dark)
@@ -322,11 +306,11 @@ fn playback(
 /// Wie viel vom Stand rechts Platz hat, ohne die Schrittreihe unter [`MIN_STRIP`] zu drücken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
-    /// „Schritt 2 von 3“ bzw. Hinweis und „Alles aktivieren“.
+    /// „Schritt 2 von 3“.
     Full,
-    /// „2/3“ bzw. nur ein Symbolknopf für „Alles aktivieren“ (Hinweis beim Überfahren).
+    /// „2/3“.
     Short,
-    /// Ohne Stand (nur bei normaler Leiste; „Alles aktivieren“ bleibt immer).
+    /// Ohne Stand.
     Hidden,
 }
 
@@ -341,31 +325,17 @@ fn text_width(ui: &egui::Ui, text: &str) -> f32 {
 
 /// Texte des Stands: lang und kurz.
 fn status_texts(bar: &Bar) -> (String, String) {
-    let long = if bar.pos == 0 && bar.len() > 0 {
-        // Noch kein Schritt ist aktiv: „Schritt 0 von 3“ liest sich schief.
-        tr!("history-before-step-one")
-    } else {
-        tr!("history-step-of", pos = bar.pos, len = bar.len())
-    };
-    (long, format!("{}/{}", bar.pos, bar.len()))
+    (bar.status.clone(), format!("{}/{}", bar.pos, bar.len()))
 }
 
 /// Wählt die längste Form des Stands, neben der die Schrittreihe noch [`MIN_STRIP`] breit
 /// bleibt. Erst wird der Text kürzer, dann entfällt er, bevor die Reihe schrumpft.
-fn status_fit(ui: &egui::Ui, bar: Option<&Bar>) -> Fit {
-    let Some(bar) = bar else {
-        return Fit::Full;
-    };
+fn status_fit(ui: &egui::Ui, bar: &Bar) -> Fit {
     let gap = ui.spacing().item_spacing.x;
     // Trennstrich mit Abständen.
     let sep = 2.0 * gap + 1.0;
     let avail = ui.available_width();
     let fits = |w: f32| avail - w - sep >= MIN_STRIP;
-    if bar.hidden() {
-        let button = text_width(ui, &activate_all()) + 2.0 * ui.spacing().button_padding.x;
-        let full = button + gap + text_width(ui, &global_reset());
-        return if fits(full) { Fit::Full } else { Fit::Short };
-    }
     let (long, short) = status_texts(bar);
     if fits(text_width(ui, &long)) {
         Fit::Full
@@ -376,73 +346,17 @@ fn status_fit(ui: &egui::Ui, bar: Option<&Bar>) -> Fit {
     }
 }
 
-/// Beschriftung des Knopfs, der den globalen Marker ans Ende setzt.
-fn activate_all() -> String {
-    tr!("history-activate-all")
-}
-/// Hinweis, wenn der globale Marker Schritte des Körpers zurücksetzt.
-fn global_reset() -> String {
-    tr!("history-global-reset")
-}
-
-/// Rechts der Stand: „Schritt n von m“, ohne Körper „Körper wählen“, bei vom globalen Marker
-/// zurückgesetztem Verlauf der Hinweis mit „Alles aktivieren“ (Zeile von rechts nach links, also
-/// in umgekehrter Reihenfolge gesetzt).
-fn status(
-    ui: &mut egui::Ui,
-    bar: Option<&Bar>,
-    dark: bool,
-    fit: Fit,
-    out: &mut BarRects,
-    action: &mut Option<Action>,
-) {
+/// Rechts der Stand: „Schritt n von m“, am Anfang „Vor Schritt 1“.
+fn status(ui: &mut egui::Ui, bar: &Bar, dark: bool, fit: Fit, out: &mut BarRects) {
     let p = theme::palette(dark);
-    match bar {
-        None => {
-            let r =
-                ui.label(egui::RichText::new(tr!("history-choose-body")).color(p.text_secondary));
-            out.status = r.rect;
-        }
-        Some(bar) if bar.hidden() => {
-            // Schmal: nur ein Symbolknopf (Warnzeichen), Hinweis und Befehl beim Überfahren.
-            let activate = activate_all();
-            let r = if fit == Fit::Full {
-                ui.button(&activate)
-            } else {
-                icons::source_icon_button(ui, IconSource::Font(Icon::Warning), &activate, dark)
-            };
-            theme::focus_ring(ui, &r);
-            let hint = if fit == Fit::Full {
-                tr!("history-recompute-all")
-            } else {
-                tr!(
-                    "history-global-reset-hint",
-                    reset = global_reset(),
-                    activate = activate.as_str()
-                )
-            };
-            let r = r.on_hover_text(hint);
-            if r.clicked() {
-                *action = Some(Action::ActivateAll);
-            }
-            out.buttons.push((activate, r.rect, ui.is_enabled()));
-            out.status = r.rect;
-            if fit == Fit::Full {
-                let l = ui.label(egui::RichText::new(global_reset()).color(p.warning));
-                out.status = out.status.union(l.rect);
-            }
-        }
-        Some(bar) => {
-            let (long, short) = status_texts(bar);
-            let text = match fit {
-                Fit::Full => long,
-                Fit::Short => short,
-                Fit::Hidden => return,
-            };
-            let r = ui.label(egui::RichText::new(text).color(p.text_secondary));
-            out.status = r.rect;
-        }
-    }
+    let (long, short) = status_texts(bar);
+    let text = match fit {
+        Fit::Full => long,
+        Fit::Short => short,
+        Fit::Hidden => return,
+    };
+    let r = ui.label(egui::RichText::new(text).color(p.text_secondary));
+    out.status = r.rect;
 }
 
 /// Die Schritte in einer waagerecht rollenden Reihe und der Marker darüber.
@@ -515,7 +429,7 @@ fn step_button(
 ) -> egui::Response {
     let dark = ui.visuals().dark_mode;
     let p = theme::palette(dark);
-    let color = bar.color;
+    let color = v.color.get(dark);
     let id = bar_id().with(("step", bar.instance, v.id));
     let response = ui.interact(rect, id, egui::Sense::click());
     let enabled = ui.is_enabled();
@@ -712,7 +626,7 @@ struct MarkerHit {
 }
 
 /// Bedienung des Markers in der Lücke an der Markerstelle. Ziehen setzt ihn in die nächste Lücke
-/// (höchstens bis [`reachable_end`]); hat er den Fokus, bewegen ihn die Pfeile nach links und
+/// (bis ganz ans Ende); hat er den Fokus, bewegen ihn die Pfeile nach links und
 /// rechts. Ändert sich die Stelle, rollt die Reihe, bis er sichtbar ist. `None` ohne Schritte;
 /// gezeichnet wird er mit [`paint_marker`] nach den Schritten.
 fn marker(
@@ -742,8 +656,7 @@ fn marker(
     if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        let reach = bar.reach.min(gaps.len() - 1);
-        let nearest = gaps[..=reach]
+        let nearest = gaps
             .iter()
             .enumerate()
             .min_by(|a, b| (a.1 - pointer.x).abs().total_cmp(&(b.1 - pointer.x).abs()))
@@ -770,16 +683,16 @@ fn marker(
         });
         if left && bar.pos > 0 {
             *action = Some(Action::Go(bar.pos - 1));
-        } else if right && bar.pos < bar.reach {
+        } else if right && bar.pos < bar.len() {
             *action = Some(Action::Go(bar.pos + 1));
         }
     }
-    // Nach einer Änderung der Stelle (oder des Körpers) in den sichtbaren Ausschnitt springen
+    // Nach einer Änderung der Stelle in den sichtbaren Ausschnitt springen
     // (ohne Gleiten: beim Ziehen und Abspielen folgte die Reihe sonst verzögert); erst als
     // erledigt merken, wenn dieser Durchgang gilt.
-    let shown = (bar.tip, bar.pos);
+    let shown = bar.pos;
     let key = revealed_key(bar.instance);
-    if ui.ctx().data(|d| d.get_temp::<(FeatureId, usize)>(key)) != Some(shown) {
+    if ui.ctx().data(|d| d.get_temp::<usize>(key)) != Some(shown) {
         ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
         if !ui.ctx().will_discard() {
             ui.ctx().data_mut(|d| d.insert_temp(key, shown));
@@ -841,27 +754,22 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         }
         Action::Go(position) => {
             stop_playing(ctx);
-            let _ = go_to(state, bar.tip, position);
+            let _ = move_marker(state, position);
         }
         Action::Play => {
             // Am Ende beginnt das Abspielen von vorn.
-            if bar.pos >= bar.reach && go_to(state, bar.tip, 0).is_err() {
+            if bar.pos >= bar.len() && move_marker(state, 0).is_err() {
                 return;
             }
             let last = ctx.input(|i| i.time);
             let p = Playing {
                 instance: bar.instance,
-                tip: bar.tip,
                 last,
             };
             ctx.data_mut(|d| d.insert_temp(play_key(), p));
             ctx.request_repaint_after_secs(PLAY_INTERVAL as f32);
         }
         Action::Pause => stop_playing(ctx),
-        Action::ActivateAll => {
-            stop_playing(ctx);
-            let _ = browser::roll_to_end(state);
-        }
         // Das Fenster „Umbenennen“ und die Rückfrage zeichnet der Feature-Baum.
         Action::Rename(id) => {
             if let Some(f) = state.document.feature(id) {
@@ -887,24 +795,19 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
     }
 }
 
-/// Abspielen: alle [`PLAY_INTERVAL`] Sekunden ein Schritt vor; hält am Ende (bei
-/// [`reachable_end`]), bei einem Fehler, einem anderen Körper oder Tab oder einer Sperre an. Nur
-/// solange es läuft, wird ein neues Bild angefordert.
+/// Abspielen: alle [`PLAY_INTERVAL`] Sekunden ein Schritt vor; hält am Ende, bei einem Fehler,
+/// einem anderen Tab oder einer Sperre an. Nur solange es läuft, wird ein neues Bild angefordert.
 fn tick(ctx: &egui::Context, state: &mut AppState, lock: Option<&str>) {
-    let Some(Playing {
-        instance,
-        tip,
-        last,
-    }) = playing(ctx)
-    else {
+    let Some(Playing { instance, last }) = playing(ctx) else {
         return;
     };
     let stop = || stop_playing(ctx);
-    if lock.is_some() || instance != state.instance || state.history_body() != Some(tip) {
+    if lock.is_some() || instance != state.instance {
         stop();
         return;
     }
-    if marker_position(state, tip) >= reachable_end(state, tip) {
+    let len = state.document.features().len();
+    if marker_position(state) >= len {
         stop();
         return;
     }
@@ -914,14 +817,13 @@ fn tick(ctx: &egui::Context, state: &mut AppState, lock: Option<&str>) {
         ctx.request_repaint_after_secs((PLAY_INTERVAL - waited) as f32);
         return;
     }
-    let next = marker_position(state, tip) + 1;
-    if go_to(state, tip, next).is_err() || next >= reachable_end(state, tip) {
+    let next = marker_position(state) + 1;
+    if move_marker(state, next).is_err() || next >= len {
         stop();
         return;
     }
     let p = Playing {
         instance,
-        tip,
         last: now,
     };
     ctx.data_mut(|d| d.insert_temp(play_key(), p));

@@ -1,15 +1,14 @@
-//! Verlaufsleiste: die Schritte des gewählten Körpers mit einem Marker je Körper.
+//! Zeitleiste (wie in Fusion): eine durchgehende Leiste über alle Features des Dokuments mit
+//! einem Marker.
 //!
 //! - `model`: das Modell ohne Oberfläche (Schritte, Markerstelle, Bewegen, Farbe, Sperre); es
-//!   ist ohne Fenster testbar. Der globale Marker (`browser::roll_to_end`, Menü „Bearbeiten“)
-//!   bleibt daneben unverändert.
+//!   ist ohne Fenster testbar. Der Marker ist der globale Marker des Dokuments.
 //! - `view`: die Oberfläche ([`show_with`]), ein schwebendes Feld zwischen den Spalten über dem
 //!   Befehlsfeld (Lage aus [`crate::shell::layout_in_mode`]) mit Abspielknöpfen, einem Symbol je
-//!   Schritt in der Körperfarbe, dem Marker als senkrechter Linie mit Griff und rechts dem Stand.
+//!   Schritt, dem Marker als senkrechter Linie mit Griff und rechts dem Stand.
 //!
-//! Der Marker eines Körpers steht hinter dem letzten aktiven Schritt von vorn: Position `p`
-//! heißt, die ersten `p` Schritte der Kette sind aktiv, der Schritt an `p` trägt die
-//! Rückrollstelle. `p == Anzahl der Schritte` heißt, der Körper hat keine Stelle.
+//! Position `p` heißt, die ersten `p` Schritte sind aktiv. Skizzen, Ebenen und Leinwände tragen
+//! das neutrale Grau, Körperschritte die Farbe ihres Körpers.
 
 mod model;
 mod view;

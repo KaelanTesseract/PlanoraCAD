@@ -274,9 +274,6 @@ pub struct AppState {
     name_counters: BTreeMap<String, u64>,
     /// Im Browser gewähltes Feature (bis zum Feature-Baum: eine Skizze).
     pub selected_feature: Option<FeatureId>,
-    /// Für die Verlaufsleiste gewählter Körper (Spitze oder ein Schritt seiner Kette), wie
-    /// gewählt; gelesen wird er über [`AppState::history_body`].
-    history_choice: Option<FeatureId>,
     /// Auf- und zugeklappte Ordner des Feature-Baums (je Tab).
     pub tree_folders: crate::browser::FolderState,
     /// Aufgeklappte Skizzengruppen im Ordner „Skizzen“ (Skizzen 11b; Ansicht, nicht Dokument).
@@ -1071,7 +1068,6 @@ impl AppState {
             clip_request: None,
             name_counters: BTreeMap::new(),
             selected_feature: None,
-            history_choice: None,
             tree_folders: crate::browser::FolderState::default(),
             tree_groups_open: std::collections::BTreeSet::new(),
             browser_sketches: Vec::new(),
@@ -1376,33 +1372,6 @@ impl AppState {
                 .and_then(|sk| sk.point_xyz(point).ok())
                 .map(|_| pick),
         }
-    }
-
-    /// Wählt den Körper der Verlaufsleiste (`None`: Standard, der letzte Körper). Unabhängig
-    /// von `selected_body` (Index in der Körperliste für die Eigenschaften).
-    pub fn select_body(&mut self, tip: Option<FeatureId>) {
-        self.history_choice = tip;
-        // Eine andere Wahl verdrängt die Skizzengruppe (Skizzen 11b).
-        if tip.is_some() {
-            self.browser_group = None;
-        }
-    }
-
-    /// Körper der Verlaufsleiste als Spitze ([`Document::body_tips`]): der gewählte, solange er
-    /// eine Spitze ist; ist er in einem späteren Schritt aufgegangen (Verschieben, Vereinigen),
-    /// dessen Spitze; gibt es ihn nicht mehr oder ist nichts gewählt, der letzte Körper.
-    /// `None` ohne Körper. Jedes Tab hat einen eigenen Zustand und damit eine eigene Wahl.
-    pub fn history_body(&self) -> Option<FeatureId> {
-        let tips = self.document.body_tips();
-        if let Some(c) = self.history_choice {
-            if tips.contains(&c) {
-                return Some(c);
-            }
-            if let Some(t) = tips.iter().find(|t| self.document.chain(**t).contains(&c)) {
-                return Some(*t);
-            }
-        }
-        tips.last().copied()
     }
 
     /// Ist der Körper `j` (Index in `bodies`) gerade ausgeblendet (selbst oder über den Ordner)?
