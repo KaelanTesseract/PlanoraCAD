@@ -276,10 +276,12 @@ pub fn request_delete_many(state: &mut AppState, ids: &[FeatureId]) {
         return;
     }
     state.message = None;
-    for t in &plan.targets {
-        if state.end_sketch_before_delete(*t).is_err() {
-            return;
-        }
+    // Eine offene Skizze, die mit gelöscht wird, bleibt offen; sonst wird sie genau einmal
+    // beendet (scheitert das, bleibt alles unverändert und die Skizze offen).
+    let open = state.open_sketch_id();
+    let goes = open.is_some_and(|o| plan.targets.contains(&o) || plan.dependents.contains(&o));
+    if !goes && state.try_close_sketch().is_err() {
+        return;
     }
     let plan = delete_plan_many(state, ids);
     if plan.needs_confirmation() {
@@ -2860,6 +2862,18 @@ pub(crate) fn delete_analysis(state: &mut AppState, id: u32) {
 }
 
 fn run(state: &mut AppState, action: Action) {
+    // Ein Klick auf eine Baumzeile löst die Zeitleistenwahl ab; sonst löschte Entf später die
+    // unsichtbare Zeitleistenwahl statt der angeklickten Zeile.
+    if matches!(
+        action,
+        Action::Select(_)
+            | Action::SelectBody(..)
+            | Action::ToggleBody(_)
+            | Action::ToggleSketch(_)
+    ) {
+        state.timeline_selection.clear();
+        state.timeline_anchor = None;
+    }
     match action {
         Action::ToggleFolder(f) => state.toggle_folder_hidden(f),
         Action::SelectOrigin(p) => state.select_origin_plane(p),
