@@ -257,6 +257,10 @@ pub fn roll_to_end(state: &mut AppState) -> Result<(), String> {
 }
 
 fn set_marker(state: &mut AppState, n: usize) -> Result<(), String> {
+    // Während ein Schritt bearbeitet wird, gehört der Marker der Bearbeitung (Spec §4.10).
+    if let Some(why) = state.edit_lock() {
+        return state.fail(why);
+    }
     if let Err(e) = state.document.set_marker(n) {
         return state.fail(e.to_string());
     }
@@ -2950,33 +2954,54 @@ pub fn body_edit_id(
 /// „Bearbeiten“ (Doppelklick im Baum oder in der Verlaufsleiste): wählt das Feature `id`; eine
 /// Skizze wird zum Bearbeiten geöffnet, sonst wird der Dialog angefordert (`edit_request`, eine
 /// offene Skizze wird vorher beendet). Nicht gesperrt, auch nicht bei zurückgesetzten Körpern.
+/// Der Marker springt dabei vorübergehend hinter den Schritt ([`open_editor`]).
 pub fn edit(state: &mut AppState, id: FeatureId) {
     state.selected_feature = Some(id);
     state.selected_body = None;
     state.drawing_ui.selected_drawing = None;
     state.set_selection(None);
+    open_editor(state, id);
+}
+
+/// Öffnet das Bearbeiten von `id`, ohne die Auswahl zu ändern (gemeinsamer Anfang von Leiste,
+/// Baum und Eigenschaften): Der Marker springt vorübergehend hinter den Schritt
+/// ([`AppState::begin_edit_marker`], Spec §4.10), dann öffnet sich die Skizze, geht der
+/// Plug-in-Körper an sein Plug-in oder wird der Dialog angefordert (`edit_request`). Die Enden
+/// (OK, Abbrechen, „Skizze fertig stellen“, Ergebnis oder Abbruch des Plug-ins) setzen den Marker
+/// zurück.
+pub fn open_editor(state: &mut AppState, id: FeatureId) {
     let sketch = state
         .document
         .feature(id)
         .is_some_and(|f| matches!(f.kind, FeatureKind::Sketch(_)));
     if sketch {
         if state.open_sketch_id() != Some(id) {
-            let _ = state.open_sketch(id);
+            // Zuerst springen: Die Skizze öffnet dann mit ihrem berechneten Stand.
+            let before = state.edit_marker;
+            let _ = state.begin_edit_marker(id);
+            if state.open_sketch(id).is_err() {
+                state.restore_edit_marker(before);
+            }
         }
     } else if state.document.plugin_body(id).is_some() {
         // Ein Plug-in-Körper wird über sein Plug-in bearbeitet (`on-edit-body`): die App reiht
         // ihn ein ([`crate::plugin_bodies::deliver_edits`]); eine offene Skizze endet vorher.
         if state.try_close_sketch().is_ok() && !state.plugin_edit_requests.contains(&id) {
+            let _ = state.begin_edit_marker(id);
             state.plugin_edit_requests.push(id);
         }
     } else if state.is_canvas(id) {
         // Leinwand bearbeiten ist gesperrt, solange eine Skizze offen ist (sie bleibt offen).
         match state.canvas_lock() {
             Some(why) => state.message = Some(why),
-            None => state.edit_request = Some(id),
+            None => {
+                let _ = state.begin_edit_marker(id);
+                state.edit_request = Some(id);
+            }
         }
     } else if state.try_close_sketch().is_ok() {
         // Bearbeiten ändert das Dokument: eine offene Skizze wird vorher beendet.
+        let _ = state.begin_edit_marker(id);
         state.edit_request = Some(id);
     }
 }

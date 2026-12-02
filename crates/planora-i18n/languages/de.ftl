@@ -716,6 +716,7 @@ history-activate = Aktivieren
 history-suppress = Unterdrücken
 history-delete = Löschen
 history-marker-label = Marker: Schritt { $pos } von { $len }
+history-editing = Während ein Schritt bearbeitet wird, ist die Zeitleiste gesperrt.
 
 ## Feature-Baum
 tree-status-error = Fehler
@@ -4124,6 +4125,7 @@ plugin-model-cancelled = Die Rechnung wurde abgebrochen, weil der Aufruf zu lang
 plugin-model-not-measurable = Für diese Körper lässt sich kein Abstand oder keine Überschneidung berechnen.
 plugin-body-mesh-no-volume = Ein Netz-Körper hat kein Volumen; die Überschneidung lässt sich nicht berechnen.
 plugin-doc-sketch-open = Während eine Skizze offen ist, lässt sich das Dokument nicht ändern.
+plugin-doc-editing = Während ein Schritt bearbeitet wird, lässt sich das Dokument nicht ändern.
 plugin-doc-tab-changed = Das Dokument wurde seit „begin“ gewechselt oder geschlossen; nichts wurde geändert.
 plugin-body-edit-step = { $name } bearbeiten
 plugin-body-placement = Die Ebene ist ungültig: x-Richtung und Normale müssen senkrecht zueinander stehen und dürfen nicht die Länge 0 haben.

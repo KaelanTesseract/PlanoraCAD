@@ -582,15 +582,8 @@ fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
         let _ = crate::plugin_look::apply_look(state, id, edit);
     }
     if edit {
-        if sketch {
-            if state.open_sketch_id() != Some(id) {
-                let _ = state.open_sketch(id);
-            }
-        } else {
-            if state.try_close_sketch().is_ok() {
-                state.edit_request = Some(id);
-            }
-        }
+        // Derselbe Anfang wie Leiste und Baum (Markersprung, Spec §4.10).
+        crate::browser::open_editor(state, id);
     }
 }
 

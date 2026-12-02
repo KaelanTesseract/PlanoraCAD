@@ -184,6 +184,10 @@ impl Bar {
 /// Zeichnet die Leiste in `rect`. `lock` (offene Rückfrage, alte Version; wie beim Befehlsfeld)
 /// sperrt alle Bedienelemente und hält das Abspielen an; beim Überfahren steht der Grund.
 pub fn show_with(ctx: &egui::Context, state: &mut AppState, rect: Rect, lock: Option<&str>) {
+    // Während ein Schritt bearbeitet wird (Markersprung, Spec §4.10), ist die Leiste gesperrt:
+    // kein Abspielen, kein Ziehen, kein Setzen des Markers.
+    let editing = state.edit_lock();
+    let lock = lock.or(editing.as_deref());
     let dark = state.dark;
     let instance = state.instance;
     let bar = Bar {

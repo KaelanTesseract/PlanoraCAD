@@ -1770,7 +1770,17 @@ fn history_step(ws: &mut Workspace, undo: bool) {
         planora_plugin_host::runtime::ToolEnd::Cancelled,
     );
     crate::plugin_canvas::deliver(ws);
+    // Endet damit das Bearbeiten eines Plug-in-Körpers, kehrt der Marker mit zurück
+    // (`settle_edits` in beiden Abbrüchen, Ruling F2).
     if long || tools {
+        return;
+    }
+    // Ebenso ein Bearbeiten, das noch offen ist (etwa im Dialog des Plug-ins): Es ist ein
+    // laufender Befehl. Dieser Druck beendet es (Marker zurück auf `m0`, kein Schritt).
+    // Skizze und Bearbeiten-Fenster haben eigene Regeln (eigener Verlauf, Sperre R8).
+    let tab = ws.active_tab_mut();
+    if tab.edit_owner().is_some() {
+        tab.state.end_edit_marker();
         return;
     }
     step_history(ws, undo);

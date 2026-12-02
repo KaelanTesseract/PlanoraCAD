@@ -227,6 +227,22 @@ pub enum PendingPick {
     NewSketch,
 }
 
+/// Bearbeiten eines Schritts mit vorübergehendem Markersprung (Spec §4.10, wie Fusion): Der
+/// Marker steht hinter dem bearbeiteten Schritt `step`; beim Bestätigen oder Abbrechen kehrt er
+/// auf `m0` zurück. Rückgängig-Bilder, Speichern und Autosicherung schreiben `m0`
+/// ([`AppState::snapshot`]), der Sprung selbst ist kein Rückgängig-Schritt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditMarker {
+    /// Marker vor dem Bearbeiten (Zahl der aktiven Schritte).
+    pub m0: usize,
+    /// Der bearbeitete Schritt.
+    pub step: FeatureId,
+    /// Der erste Schritt hinter `m0` beim Öffnen (`None`: `m0` war das Ende). Die Rückkehr
+    /// stellt den Marker vor ihn: So zählen Schritte, die während der Bearbeitung vor `m0`
+    /// eingefügt oder gelöscht wurden, mit (Review Focus 2).
+    rest: Option<FeatureId>,
+}
+
 /// Alles, was die Oberfläche anzeigt. Enthält keine egui-Typen und ist deshalb testbar.
 pub struct AppState {
     /// Das Feature-Dokument; Quelle aller Körper.
@@ -363,6 +379,9 @@ pub struct AppState {
     /// Plug-in-Körper, die der Nutzer bearbeiten will (Doppelklick, „Bearbeiten“): die App ruft
     /// `on-edit-body` beim Besitzer ([`crate::plugin_bodies::deliver_edits`]).
     pub plugin_edit_requests: Vec<FeatureId>,
+    /// Vorübergehender Markersprung beim Bearbeiten eines Schritts (Spec §4.10, wie Fusion):
+    /// gesetzt von [`AppState::begin_edit_marker`], beendet von [`AppState::end_edit_marker`].
+    pub edit_marker: Option<EditMarker>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
@@ -1103,6 +1122,7 @@ impl AppState {
             rename_drawing_draft: None,
             edit_request: None,
             plugin_edit_requests: Vec::new(),
+            edit_marker: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
             plugin_owners: BTreeMap::new(),
@@ -1857,9 +1877,100 @@ impl AppState {
     }
 
     /// Stand der Zeitleiste zum Speichern (eine offene Skizze wird vorher mit `try_close_sketch`
-    /// ins Dokument geschrieben; das ist Sache des Aufrufers).
+    /// ins Dokument geschrieben; das ist Sache des Aufrufers). Während einer Bearbeitung mit
+    /// Markersprung ([`EditMarker`]) trägt das Bild den Marker der Rückkehr (`m0`), nicht den
+    /// vorübergehenden: Rückgängig-Bilder, Speichern und Autosicherung kennen den Sprung nicht.
     pub fn snapshot(&self) -> planora_feature::Snapshot {
-        self.document.snapshot()
+        let mut s = self.document.snapshot();
+        if self.edit_marker.is_some() {
+            s.marker = self.edit_return_marker();
+        }
+        s
+    }
+
+    /// Marker, auf den eine Bearbeitung zurückkehrt: vor den ersten Schritt, der beim Öffnen
+    /// hinter `m0` stand; war `m0` das Ende, wieder das Ende. Ist jener Schritt fort, `m0`,
+    /// höchstens die Länge der Liste. Ohne Bearbeitung der jetzige Marker.
+    fn edit_return_marker(&self) -> usize {
+        let Some(e) = &self.edit_marker else {
+            return self.document.marker();
+        };
+        let len = self.document.features().len();
+        match e.rest {
+            None => len,
+            Some(id) => self.document.index_of(id).unwrap_or(e.m0.min(len)),
+        }
+    }
+
+    /// Beginnt das Bearbeiten von `step` (Spec §4.10): merkt den Marker `m0` und setzt den Marker
+    /// hinter den Schritt (Index + 1), direkt im Dokument und ohne eine offene Skizze zu beenden.
+    /// Das ist kein Rückgängig-Schritt ([`AppState::snapshot`] liefert weiter `m0`). Läuft schon
+    /// eine Bearbeitung, bleibt ihr `m0`.
+    pub fn begin_edit_marker(&mut self, step: FeatureId) -> Result<(), String> {
+        let Some(idx) = self.document.index_of(step) else {
+            return self.fail(tr!("tree-feature-gone"));
+        };
+        let (m0, rest) = match &self.edit_marker {
+            Some(e) => (e.m0, e.rest),
+            None => {
+                let m = self.document.marker();
+                (m, self.document.features().get(m).map(|f| f.id))
+            }
+        };
+        self.edit_marker = Some(EditMarker { m0, step, rest });
+        self.jump_marker(idx + 1);
+        Ok(())
+    }
+
+    /// Beendet das Bearbeiten (Bestätigen oder Abbrechen): Der Marker kehrt auf `m0` zurück
+    /// (höchstens die Länge der Liste, vor `m0` eingefügte Schritte zählen mit) und das Dokument
+    /// rechnet neu, was sich geändert hat. Ohne Bearbeitung geschieht nichts.
+    pub fn end_edit_marker(&mut self) {
+        if self.edit_marker.is_none() {
+            return;
+        }
+        let back = self.edit_return_marker();
+        self.edit_marker = None;
+        self.jump_marker(back);
+    }
+
+    /// Wie [`AppState::end_edit_marker`], aber nur, wenn gerade `step` bearbeitet wird.
+    pub fn end_edit_of(&mut self, step: FeatureId) {
+        if self.edit_marker.is_some_and(|e| e.step == step) {
+            self.end_edit_marker();
+        }
+    }
+
+    /// Setzt nach einem misslungenen Öffnen die Bearbeitung von vorher (`before`) wieder ein:
+    /// ohne eine war es keine Bearbeitung, sonst steht der Marker wieder hinter ihrem Schritt.
+    pub(crate) fn restore_edit_marker(&mut self, before: Option<EditMarker>) {
+        match before {
+            None => self.end_edit_marker(),
+            Some(e) => {
+                self.edit_marker = Some(e);
+                if let Some(idx) = self.document.index_of(e.step) {
+                    self.jump_marker(idx + 1);
+                }
+            }
+        }
+    }
+
+    /// Setzt den Marker auf `n` (sofern er nicht schon dort steht) und leitet die Körper neu ab.
+    fn jump_marker(&mut self, n: usize) {
+        if n == self.document.marker() {
+            return;
+        }
+        if let Err(e) = self.document.set_marker(n) {
+            self.message = Some(e.to_string());
+            return;
+        }
+        self.refresh();
+    }
+
+    /// Warum die Zeitleiste gerade gesperrt ist, weil ein Schritt bearbeitet wird (Spec §4.10:
+    /// kein Ziehen, kein Abspielen, kein Setzen des Markers).
+    pub fn edit_lock(&self) -> Option<String> {
+        self.edit_marker.map(|_| tr!("history-editing"))
     }
 
     /// Neuer Zustand aus einem geladenen Stand: Dokument aufbauen und berechnen, Namenszähler
@@ -1943,6 +2054,9 @@ impl AppState {
         let visibility_before = self.document.visibility().clone();
         let groups_before = self.document.sketch_groups().clone();
         let kind = self.document.restore(s).map_err(|e| e.to_string())?;
+        // Eine Bearbeitung endet ohne Rückkehr: Es gilt der Marker des zurückgeholten Bilds
+        // (Ruling F1).
+        self.edit_marker = None;
         self.forget_gone_groups();
         self.rebuild_name_counters();
         // Eine offene Skizze verwerfen: Ihr Entwurf (samt Verlauf) gehört zum alten Dokument.
@@ -4374,9 +4488,14 @@ impl AppState {
                 .texts()
                 .any(|(_, t)| planora_feature::text_refs::has_param_ref(&t.content))
         });
+        let closed = self.open_sketch_id();
         self.commit_draft()?;
         if param_texts {
             self.texts_due = true;
+        }
+        // „Skizze fertig stellen“ bestätigt das Bearbeiten: Der Marker kehrt zurück (Spec §4.10).
+        if let Some(id) = closed {
+            self.end_edit_of(id);
         }
         self.restore_camera();
         Ok(())
@@ -5171,7 +5290,9 @@ impl AppState {
     fn discard_sketch(&mut self) {
         self.sketch_draft = None;
         self.sketch_history = None;
-        if self.sketch_session.take().is_some() {
+        if let Some(se) = self.sketch_session.take() {
+            // Abbruch des Bearbeitens: Der Marker kehrt zurück (Spec §4.10).
+            self.end_edit_of(se.sketch);
             self.restore_camera();
         }
     }

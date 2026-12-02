@@ -724,6 +724,7 @@ history-activate = Activate
 history-suppress = Suppress
 history-delete = Delete
 history-marker-label = Marker: step { $pos } of { $len }
+history-editing = The timeline is locked while a step is being edited.
 
 ## Feature tree
 tree-status-error = Error
@@ -4141,6 +4142,7 @@ plugin-model-cancelled = The calculation was cancelled because the call took too
 plugin-model-not-measurable = No distance or interference can be computed for these bodies.
 plugin-body-mesh-no-volume = A mesh body has no volume; the interference cannot be computed.
 plugin-doc-sketch-open = The document cannot be changed while a sketch is open.
+plugin-doc-editing = The document cannot be changed while a step is being edited.
 plugin-doc-tab-changed = The document was switched or closed since “begin”; nothing was changed.
 plugin-body-edit-step = Edit { $name }
 plugin-body-placement = The plane is invalid: the x direction and the normal must be perpendicular and must not have length 0.

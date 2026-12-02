@@ -200,7 +200,11 @@ fn double_click_in_the_bar_requests_the_dialog_or_opens_the_sketch() {
     bar.press(s, steps[1].1.center(), 2);
     assert_eq!(s.edit_request, Some(e), "Dialog angefordert");
     assert_eq!(s.selected_feature, Some(e));
+    // Der Dialog wäre jetzt offen; solange die Bearbeitung läuft (Markersprung, Spec §4.10),
+    // ist die Leiste gesperrt. Abbrechen beendet sie.
     s.edit_request = None;
+    assert!(s.edit_marker.is_some(), "Bearbeitung läuft");
+    s.end_edit_marker();
     bar.press(s, steps[0].1.center(), 2);
     assert_eq!(s.open_sketch_id(), Some(sk));
 }

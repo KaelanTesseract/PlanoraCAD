@@ -161,6 +161,10 @@ pub fn move_marker(state: &mut AppState, position: usize) -> Result<(), String> 
     }
     let target = state.document.features().get(position).map(|f| f.id);
     state.end_sketch_for(target)?;
+    // Während ein Schritt bearbeitet wird, gehört der Marker der Bearbeitung (Spec §4.10).
+    if let Some(why) = state.edit_lock() {
+        return state.fail(why);
+    }
     if let Err(e) = state.document.set_marker(position) {
         return state.fail(e.to_string());
     }
@@ -230,9 +234,10 @@ pub fn body_root(state: &AppState, tip: FeatureId) -> Option<FeatureId> {
 
 /// Doppelklick auf einen Schritt: wählt ihn und öffnet seine Einstellungen wie ein Doppelklick
 /// im Feature-Baum (`browser::edit`); eine Skizze öffnet sich zum Bearbeiten, sonst der
-/// Dialog „Bearbeiten“ ([`crate::workspace::DocTab::open_edit`]). Das geht auch bei zurückgesetzten Schritten: Der
-/// Dialog ändert nur die Werte, der Marker bleibt stehen; die abhängigen Schritte rechnet das
-/// Dokument beim Übernehmen neu. In einer alten Version geschieht nichts.
+/// Dialog „Bearbeiten“ ([`crate::workspace::DocTab::open_edit`]). Das geht auch bei
+/// zurückgesetzten Schritten: Der Marker springt vorübergehend hinter den Schritt und kehrt beim
+/// Bestätigen oder Abbrechen zurück (Spec §4.10); die abhängigen Schritte rechnet das Dokument
+/// beim Übernehmen neu. In einer alten Version geschieht nichts.
 pub fn open_step(ws: &mut Workspace, id: FeatureId) {
     let tab = ws.active_tab_mut();
     if tab.read_only {
