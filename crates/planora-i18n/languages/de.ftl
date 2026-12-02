@@ -523,7 +523,6 @@ undo-rename = Umbenennen
 undo-suppress = Unterdrücken
 undo-unsuppress = Einblenden
 undo-timeline-marker = Zeitleistenmarke setzen
-undo-history-marker = Verlaufsmarke setzen
 undo-move = Verschieben
 undo-sketch-edit = Skizze bearbeiten
 undo-feature-change = Feature ändern
@@ -2245,6 +2244,8 @@ state-patterns-dissolved-on-load = { $n ->
     [one] Beim Öffnen wurde ein Muster aufgelöst, weil es seine Vorlage mit einem eigenen Exemplar verband. Die Geometrie bleibt.
    *[other] Beim Öffnen wurden { $n } Muster aufgelöst, weil sie ihre Vorlage mit einem eigenen Exemplar verbanden. Die Geometrie bleibt.
 }
+open-rollbacks-dropped = Diese Datei hatte Rückrollstellen für einzelne Körper. Die gibt es nicht mehr: Alle Körper werden ganz berechnet, der Zeitleistenmarker steht, wo er war. Beim nächsten Speichern entfallen sie auch in der Datei.
+open-rollbacks-dropped-readonly = Diese Version hatte Rückrollstellen für einzelne Körper. Die gibt es nicht mehr: Alle Körper werden ganz berechnet, der Zeitleistenmarker steht, wo er war.
 
 ## Fehlermeldungen der Mathematik
 math-subcurve-range = der Teilbereich ({ $u0 }, { $u1 }) liegt nicht in der Kurve ({ $a }, { $b }) oder ist leer
@@ -2404,10 +2405,6 @@ feature-mesh-ids-used = Die Netz-Kennungen sind aufgebraucht
 feature-mesh-not-created = Der Netz-Körper ließ sich nicht anlegen
 feature-face-no-check-point = Die Fläche hat keinen Prüfpunkt
 feature-edge-no-check-point = Die Kante hat keinen Prüfpunkt
-feature-step-not-in-history = Der Schritt gehört nicht zum Verlauf dieses Körpers
-feature-rollback-unknown = Eine Rückrollstelle verweist auf einen unbekannten Schritt (Kennung { $id })
-feature-rollback-twice = Eine Rückrollstelle kommt doppelt vor (Kennung { $id })
-feature-rollback-same-body = Die Rückrollstellen „{ $a }“ und „{ $b }“ liegen im Verlauf desselben Körpers
 feature-feature-ids-used = Die Feature-Kennungen sind aufgebraucht
 feature-marker-max = Der Marker kann höchstens hinter Feature { $n } stehen
 feature-dep-suppressed = Feature „{ $name }“ ist unterdrückt
@@ -3407,7 +3404,6 @@ proj-images-too-big = Die Bilder sind zusammen zu groß
 proj-image-missing = Das Bild { $id } fehlt in der Datei
 proj-unknown-image-format = Unbekanntes Bildformat „{ $value }“
 proj-step-form-missing = Die STEP-Form { $id } fehlt in der Datei
-proj-rollback-unknown = Eine Rückrollstelle verweist auf einen unbekannten Schritt (Kennung { $id })
 proj-dim-ref-mismatch = Ein Bezug des Maßes { $id } passt nicht zu seiner Art
 proj-role-too-long = { $what }: Die Rolle einer Fläche ist zu lang (höchstens { $max } Zeichen)
 proj-fit-too-long = { $what }: Die Passungsangabe ist zu lang (höchstens { $max } Zeichen)

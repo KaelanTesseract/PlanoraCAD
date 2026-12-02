@@ -389,11 +389,9 @@ fn empty_document_shows_invitation_text() {
 #[test]
 fn rolled_back_body_is_dimmed_but_listed() {
     let mut s = AppState::new();
-    let b = s.create_box(DVec3::splat(4.0)).unwrap();
+    s.create_box(DVec3::splat(4.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
-    s.document.set_rollback(m, b).unwrap();
+    s.document.set_marker(0).unwrap();
     s.refresh();
     assert!(s.bodies.is_empty(), "ganz zurückgesetzt: nichts sichtbar");
     let mut t = Tree::new(true);
@@ -600,10 +598,7 @@ fn rolled_back_body_keeps_its_full_name_visible() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(4.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
-    let first = s.document.features()[0].id;
-    s.document.set_rollback(m, first).unwrap();
+    s.document.set_marker(0).unwrap();
     s.refresh();
     let (text, clip) = name_in_narrow_panel(&mut s, "Quader 1").expect("Name");
     assert!(clip.contains_rect(text), "Text {text:?}, sichtbar {clip:?}");
@@ -616,10 +611,7 @@ fn a_long_name_is_shortened_with_an_ellipsis_and_the_status_moves_to_the_hint() 
     let long = "Grundplatte mit sehr langem Namen für die Werkstatt";
     s.rename_feature(b, long).unwrap();
     s.move_body(0, DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
-    let first = s.document.features()[0].id;
-    s.document.set_rollback(m, first).unwrap();
+    s.document.set_marker(0).unwrap();
     s.refresh();
     let mut t = Tree::new(true);
     let shot = t.settle(&mut s);

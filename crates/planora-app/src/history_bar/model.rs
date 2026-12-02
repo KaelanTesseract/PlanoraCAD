@@ -13,7 +13,7 @@ use std::collections::HashSet;
 pub enum StepState {
     /// Wird berechnet.
     Active,
-    /// Hinter dem Marker (oder von einer alten Rückrollstelle erfasst), unterdrückt oder
+    /// Hinter dem Marker, unterdrückt oder
     /// übersprungen.
     Inactive,
     /// Berechnung fehlgeschlagen; der Text nennt den Grund.

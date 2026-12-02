@@ -134,7 +134,7 @@ impl Document {
         Ok(())
     }
 
-    /// Berechnet alle aktiven Features (vor dem Marker, außerhalb der Rückrollstellen), deren
+    /// Berechnet alle aktiven Features (vor dem Marker), deren
     /// Eingaben sich geändert haben.
     pub fn recompute(&mut self) -> RecomputeReport {
         if self.defer_recompute {
@@ -150,14 +150,12 @@ impl Document {
     pub(crate) fn recompute_features(&mut self) -> RecomputeReport {
         RECOMPUTE_RUNS.with(|c| c.set(c.get() + 1));
         self.apply_formula_pass();
-        self.prune_rollbacks();
-        let rolled_back = self.rolled_back();
         let mut report = RecomputeReport::default();
         for idx in 0..self.features.len() {
             let id = self.features[idx].id;
-            if idx >= self.marker || rolled_back.contains(&id) {
-                // Hinter dem Marker oder von einer Rückrollstelle erfasst: Das Ergebnis bleibt,
-                // damit das Zurückholen des Markers (der Stelle) billig ist.
+            if idx >= self.marker {
+                // Hinter dem Marker: Das Ergebnis bleibt, damit das Zurückholen des Markers billig
+                // ist.
                 self.features[idx].status = FeatureStatus::NotComputed;
                 continue;
             }

@@ -545,8 +545,8 @@ fn delete_key_asks_before_deleting_dependents_and_works_on_locked_bodies() {
     let b = s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
-    s.document.set_rollback(m, m).unwrap();
+    let at = s.document.index_of(m).unwrap();
+    s.document.set_marker(at).unwrap();
     s.refresh();
     s.selected_body = Some(body_of(s, b));
     w.observe_history(false);
@@ -944,7 +944,8 @@ fn a_command_without_window_keeps_the_running_one() {
     let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
     s.move_body(body_of(s, e), DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    s.document.set_rollback(m, m).unwrap();
+    let at = s.document.index_of(m).unwrap();
+    s.document.set_marker(at).unwrap();
     s.refresh();
     // Ein zweiter, freier Körper mit gewählter Kante für Verrunden.
     let b = s.create_box(DVec3::splat(20.0)).unwrap();

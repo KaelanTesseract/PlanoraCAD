@@ -239,8 +239,7 @@ pub fn toggle_suppress(state: &mut AppState, id: FeatureId) -> Result<(), String
     Ok(())
 }
 
-/// Globaler Marker hinter `id` (ohne eigene Bedienung im Baum; die Verlaufsleiste setzt
-/// Rückrollstellen je Körper).
+/// Globaler Marker hinter `id` (ohne eigene Bedienung im Baum; die Zeitleiste setzt ihn).
 pub fn roll_back_to(state: &mut AppState, id: FeatureId) -> Result<(), String> {
     state.message = None;
     let Some(idx) = state.document.index_of(id) else {

@@ -1865,8 +1865,18 @@ impl AppState {
     /// Neuer Zustand aus einem geladenen Stand: Dokument aufbauen und berechnen, Namenszähler
     /// fortsetzen, Körper ableiten, Ansicht einpassen.
     pub fn from_snapshot(snapshot: planora_feature::Snapshot) -> Result<AppState, String> {
+        Self::from_snapshot_for(snapshot, false)
+    }
+
+    /// Wie [`AppState::from_snapshot`]; `read_only` (eine ältere, schreibgeschützte Version eines
+    /// Projekts) wählt den Hinweis zu verworfenen Rückrollstellen ohne den Satz zum Speichern.
+    pub fn from_snapshot_for(
+        snapshot: planora_feature::Snapshot,
+        read_only: bool,
+    ) -> Result<AppState, String> {
         let mut s = AppState::new();
         let dissolved = snapshot.dissolved_patterns;
+        let dropped = snapshot.dropped_rollbacks;
         s.document =
             Document::from_snapshot(snapshot, s.chord_tolerance).map_err(|e| e.to_string())?;
         s.rebuild_name_counters();
@@ -1877,6 +1887,15 @@ impl AppState {
         // Skizzen 5: Muster in einer Schleife hat das Laden aufgelöst; die Meldung sagt es.
         if dissolved > 0 {
             s.message = Some(tr!("state-patterns-dissolved-on-load", n = dissolved));
+        }
+        // Rückrollstellen gibt es nicht mehr; die Datei hatte welche (Format 11). Das Dokument
+        // gilt als unverändert, erst Speichern schreibt ohne sie.
+        if dropped > 0 {
+            s.info = Some(if read_only {
+                tr!("open-rollbacks-dropped-readonly")
+            } else {
+                tr!("open-rollbacks-dropped")
+            });
         }
         Ok(s)
     }

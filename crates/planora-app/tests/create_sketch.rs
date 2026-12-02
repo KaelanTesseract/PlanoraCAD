@@ -342,12 +342,12 @@ fn create_sketch_closes_open_sketch_first() {
 }
 
 #[test]
-fn create_sketch_on_a_face_of_a_rolled_back_body_is_allowed() {
+fn create_sketch_on_a_face_of_a_body_before_the_marker_is_allowed() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    s.document.set_rollback(m, m).unwrap();
+    // Marker vor das Verschieben: der Quader bleibt, der verschobene Körper ist nicht berechnet.
+    s.document.set_marker(1).unwrap();
     s.refresh();
     let face = top_face(&s, 0);
     s.set_selection(Some(Pick::Face(FaceRef { body: 0, face })));

@@ -60,8 +60,7 @@ fn locked_box() -> (AppState, [FeatureId; 2]) {
     let b = s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    // Die Leiste setzt keine Rückrollstellen mehr; alte Dateien tragen sie noch.
-    s.document.set_rollback(m, m).unwrap();
+    s.document.set_marker(1).unwrap();
     s.refresh();
     assert_eq!(s.bodies[body_of(&s, b)].source.feature, b);
     (s, [b, m])
@@ -290,8 +289,8 @@ fn playback_does_not_resume_after_the_bar_was_hidden() {
 // ---- Keine Sperre ------------------------------------------------------------------------------
 
 #[test]
-fn new_features_on_a_rolled_back_body_are_not_refused() {
-    // Jede Aktion in einem frischen Modell mit alter Rückrollstelle; keine meldet etwas.
+fn new_features_behind_the_marker_are_not_refused() {
+    // Jede Aktion in einem frischen Modell mit Marker vor dem Verschieben; keine meldet etwas.
     let n = |s: &AppState| s.document.features().len();
     let (mut s, [b, _]) = locked_box();
     let (count, i) = (n(&s), body_of(&s, b));
@@ -327,16 +326,13 @@ fn new_features_on_a_rolled_back_body_are_not_refused() {
 }
 
 #[test]
-fn extruding_a_sketch_of_a_rolled_back_body_is_allowed() {
+fn extruding_a_sketch_before_the_marker_is_allowed() {
     let (mut ws, [sk, _, m]) = chain_ws();
-    ws.active_tab_mut()
-        .state
-        .document
-        .set_rollback(m, m)
-        .unwrap();
+    let at = ws.active_tab().state.document.index_of(m).unwrap();
+    ws.active_tab_mut().state.document.set_marker(at).unwrap();
     ws.active_tab_mut().state.refresh();
     let s = &mut ws.active_tab_mut().state;
-    assert_eq!(s.document.rollbacks(), &[m]);
+    assert_eq!(s.document.marker(), at);
     s.extrude_sketch(sk, 0, 3.0).expect("Extrudieren");
     assert_eq!(s.message, None);
     s.selected_feature = Some(sk);
@@ -346,7 +342,7 @@ fn extruding_a_sketch_of_a_rolled_back_body_is_allowed() {
 }
 
 #[test]
-fn delete_hide_and_rename_still_work_on_rolled_back_body() {
+fn delete_hide_and_rename_still_work_behind_the_marker() {
     let (mut s, [b, m]) = locked_box();
     s.rename_feature(b, "Grundplatte").unwrap();
     assert_eq!(s.document.feature(b).unwrap().name, "Grundplatte");

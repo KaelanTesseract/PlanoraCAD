@@ -267,11 +267,6 @@ fn file_format_errors_speak_english() {
             "Rollback points need file format 11 or newer",
         ),
         (
-            "unknown rollback",
-            with(&|v| v["rueckrollstellen"] = serde_json::json!([777])),
-            "A rollback point refers to an unknown step (id 777)",
-        ),
-        (
             "number too large",
             with(&|v| v["features"][0]["art"]["groesse"][0] = 1e300.into()),
             "\"Q0\" size: number invalid or too large",

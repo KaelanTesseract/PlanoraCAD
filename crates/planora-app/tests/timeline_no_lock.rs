@@ -58,13 +58,14 @@ fn aufbauen_hinter_dem_marker_ist_erlaubt() {
 
 #[test]
 fn keine_sperre_in_menue_befehlsfeld_und_baum() {
-    // Alte Datei: das Modell kennt noch eine Rückrollstelle am Verschieben des Quaders.
+    // Der Marker steht vor dem Verschieben des Quaders.
     let mut ws = Workspace::new(None, Config::default());
     let s = &mut ws.active_tab_mut().state;
     let b = s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    s.document.set_rollback(m, m).unwrap();
+    let at = s.document.index_of(m).unwrap();
+    s.document.set_marker(at).unwrap();
     s.refresh();
     let sk = rect_sketch(s);
     let i = body_of(s, b);
@@ -82,7 +83,8 @@ fn keine_sperre_in_menue_befehlsfeld_und_baum() {
 
     // Alle Aktionen am „zurückgesetzten“ Körper laufen ohne Meldung.
     s.move_body(i, DVec3::Y).expect("Verschieben");
-    let moved = s.document.features().last().unwrap().id;
+    // Der neue Schritt steht an der Markerstelle, nicht am Ende.
+    let moved = s.document.features()[s.document.marker() - 1].id;
     let i = body_of(s, moved);
     s.add_boolean(i, j, BoolOp::Union).expect("Vereinigen");
     assert!(s.message.is_none(), "{:?}", s.message);
@@ -97,7 +99,8 @@ fn skizze_auf_ebene_und_flaeche_ohne_sperre() {
     let b = s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    s.document.set_rollback(m, m).unwrap();
+    let at = s.document.index_of(m).unwrap();
+    s.document.set_marker(at).unwrap();
     s.refresh();
     let i = body_of(&s, b);
     let face = s.bodies[i]

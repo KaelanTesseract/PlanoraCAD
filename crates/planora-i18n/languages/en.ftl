@@ -531,7 +531,6 @@ undo-rename = Rename
 undo-suppress = Suppress
 undo-unsuppress = Activate
 undo-timeline-marker = Set timeline marker
-undo-history-marker = Set history marker
 undo-move = Move
 undo-sketch-edit = Edit sketch
 undo-feature-change = Change feature
@@ -2262,6 +2261,8 @@ state-patterns-dissolved-on-load = { $n ->
     [one] On opening, a pattern was dissolved because it linked its original to one of its own instances. The geometry stays.
    *[other] On opening, { $n } patterns were dissolved because they linked their original to one of their own instances. The geometry stays.
 }
+open-rollbacks-dropped = This file had rollback points for individual bodies. They no longer exist: all bodies are now fully computed, and the timeline marker stays where it was. They are also dropped from the file the next time you save.
+open-rollbacks-dropped-readonly = This version had rollback points for individual bodies. They no longer exist: all bodies are now fully computed, and the timeline marker stays where it was.
 
 ## Math error messages
 math-subcurve-range = the sub-range ({ $u0 }, { $u1 }) is not inside the curve ({ $a }, { $b }) or is empty
@@ -2421,10 +2422,6 @@ feature-mesh-ids-used = The mesh ids are used up
 feature-mesh-not-created = The mesh body could not be created
 feature-face-no-check-point = The face has no check point
 feature-edge-no-check-point = The edge has no check point
-feature-step-not-in-history = The step does not belong to the history of this body
-feature-rollback-unknown = A rollback point refers to an unknown step (id { $id })
-feature-rollback-twice = A rollback point occurs twice (id { $id })
-feature-rollback-same-body = The rollback points "{ $a }" and "{ $b }" are in the history of the same body
 feature-feature-ids-used = The feature ids are used up
 feature-marker-max = The marker can be at most after feature { $n }
 feature-dep-suppressed = Feature "{ $name }" is suppressed
@@ -3424,7 +3421,6 @@ proj-images-too-big = The images together are too large
 proj-image-missing = The image { $id } is missing from the file
 proj-unknown-image-format = Unknown image format "{ $value }"
 proj-step-form-missing = The STEP shape { $id } is missing from the file
-proj-rollback-unknown = A rollback point refers to an unknown step (id { $id })
 proj-dim-ref-mismatch = A reference of dimension { $id } does not fit its kind
 proj-role-too-long = { $what }: The role of a face is too long (at most { $max } characters)
 proj-fit-too-long = { $what }: The fit specification is too long (at most { $max } characters)

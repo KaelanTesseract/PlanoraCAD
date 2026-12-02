@@ -1884,7 +1884,8 @@ impl Workspace {
             &mut snapshot,
             &mut notes,
         );
-        let mut state = AppState::from_snapshot(snapshot).map_err(ProjectError::Invalid)?;
+        let mut state =
+            AppState::from_snapshot_for(snapshot, true).map_err(ProjectError::Invalid)?;
         if !notes.is_empty() {
             state.message = Some(notes.join("\n"));
         }

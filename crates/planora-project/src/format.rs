@@ -54,8 +54,8 @@ pub struct VersionFile {
     /// heißt „aus den Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechster_parameter: u64,
-    /// Rückrollstellen je Körper (ab Format 11, Verlaufsleiste): Kennungen der zurückgesetzten
-    /// Schritte in Listenordnung. Leer heißt: fehlt, damit alte Dateien Byte für Byte bleiben.
+    /// Rückrollstellen je Körper (nur Format 11, Verlaufsleiste; es gibt sie nicht mehr). Wird
+    /// nur noch gelesen und gezählt, nie geschrieben; leer heißt: fehlt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rueckrollstellen: Vec<u64>,
     /// Was im Browser ausgeblendet ist (ab Format 16). Fehlt im Grundzustand, damit alte Dateien

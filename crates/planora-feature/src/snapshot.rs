@@ -87,9 +87,9 @@ pub struct Snapshot {
     pub parameters: Vec<Parameter>,
     /// Nächste Parameterkennung (mindestens 1).
     pub next_param: u64,
-    /// Rückrollstellen je Körper in Listenordnung (siehe [`Document::rollbacks`]); beim Bauen
-    /// streng geprüft, nicht still repariert.
-    pub rollbacks: Vec<FeatureId>,
+    /// Beim Lesen einer Datei verworfene Rückrollstellen (Format 11; es gibt sie nicht mehr). Nur
+    /// für die Meldung nach dem Öffnen; zählt nicht zum Inhalt und wird nicht gespeichert.
+    pub dropped_rollbacks: usize,
     /// Beim Laden aufgelöste Muster (Skizzen 5: Muster in einer Schleife werden aufgelöst, die
     /// Geometrie bleibt). Nur für die Meldung nach dem Öffnen; zählt nicht zum Inhalt und wird
     /// nicht gespeichert.
@@ -148,7 +148,7 @@ impl Snapshot {
             && self.plugin_sections == other.plugin_sections
     }
 
-    /// Gleiches Modell: Features (samt Formeltexten), Marker, Rückrollstellen, Kennungszähler,
+    /// Gleiches Modell: Features (samt Formeltexten), Marker, Kennungszähler,
     /// Netze, STEP-Formen, Bilder (alle als derselbe `Arc`) und Parametertabelle (samt
     /// Parameterzähler) gleich; Zeichnungen, Projektangaben, Stücklistentexte, Sichtbarkeit und
     /// Skizzengruppen zählen nicht.
@@ -157,7 +157,6 @@ impl Snapshot {
     pub fn same_model(&self, other: &Snapshot) -> bool {
         self.features == other.features
             && self.marker == other.marker
-            && self.rollbacks == other.rollbacks
             && self.next_id == other.next_id
             && same_meshes(&self.meshes, &other.meshes)
             && same_step_shapes(&self.step_shapes, &other.step_shapes)
@@ -216,13 +215,13 @@ impl Document {
             plugin_sections: self.plugin_sections.clone(),
             parameters: self.parameters.clone(),
             next_param: self.next_param,
-            rollbacks: self.rollbacks.clone(),
+            dropped_rollbacks: 0,
             dissolved_patterns: 0,
         }
     }
 
     /// Baut ein Dokument aus einem Snapshot und berechnet es einmal. Prüft Ids, Namen, Marker,
-    /// Rückrollstellen, Netze und Verweise; ungültige Zahlen führen erst bei der Berechnung zu
+    /// Netze und Verweise; ungültige Zahlen führen erst bei der Berechnung zu
     /// einem Fehlerstatus am betroffenen Feature (kein Panic, kein Abbruch des Ladens).
     pub fn from_snapshot(s: Snapshot, chord_tolerance: f64) -> Result<Document, FeatureError> {
         let mut doc = Document::build(s, chord_tolerance, &BTreeMap::new(), 1, HashMap::new())?;
@@ -453,9 +452,6 @@ impl Document {
         doc.plugin_sections = s.plugin_sections;
         doc.marker = s.marker;
         doc.next_id = s.next_id;
-        // Nach den Features, weil die Prüfung die Ketten braucht; ungültige Stellen sind ein
-        // Fehler im Bild (die stille Bereinigung in der Neuberechnung greift hier nicht).
-        doc.rollbacks = doc.checked_rollbacks(&s.rollbacks)?;
         doc.carried_sketches = carry;
         doc.recompute_features();
         // Gerechnete Skizzen haben ihren Eintrag schon abgegeben (`store`); es bleiben nur die

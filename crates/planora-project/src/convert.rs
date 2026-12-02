@@ -100,7 +100,8 @@ const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 /// einem gelöschten Kurveneintrag), 13 mit einem Ellipsenbogen in einer Skizze (auch einem
 /// gelöschten Kurveneintrag) oder mit Profil-Verweisen,
 /// die sich nicht als alte Profilnummer schreiben lassen ([`ProfileField`]), 12 mit einer Zeichnung in
-/// Zoll, 11 mit Rückrollstellen, 10 mit einem STEP-Körper (auch unterdrückt: sein Text muss in der Datei stehen),
+/// Zoll, 10 mit einem STEP-Körper (auch unterdrückt: sein Text muss in der Datei stehen; die Nummer 11
+/// gab es nur für Rückrollstellen, die werden nur noch gelesen),
 /// 9 mit Parametern, Feature-Formeln oder Skizzenformeln, 8 mit Schnittansichten, 7 mit
 /// Stücklisten-Daten (eigene Zeilentexte, Stücklistenblatt, Nummernkreise oder eingeschalteter
 /// Stückliste auf einem Blatt), 6 mit Blatt- oder Projektangaben, 5 mit Maßen oder
@@ -150,8 +151,6 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         13
     } else if s.drawings.iter().any(|d| d.unit != DisplayUnit::Millimeter) {
         12
-    } else if !s.rollbacks.is_empty() {
-        11
     } else if has(|k| matches!(k, FeatureKind::StepBody { .. })) {
         10
     } else if !s.parameters.is_empty()
@@ -4802,7 +4801,7 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
         } else {
             s.next_param
         },
-        rueckrollstellen: s.rollbacks.iter().map(|r| r.0).collect(),
+        rueckrollstellen: Vec::new(),
         sichtbarkeit: visibility_to(&s.visibility),
         bilder,
         step_formen,
@@ -5222,7 +5221,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
     let visibility = visibility_from(file.sichtbarkeit.as_ref());
     let sketch_display = sketch_display_from(origin, &file)?;
     let sketch_groups = sketch_groups_from(origin, &file)?;
-    let rollbacks = rollbacks_from(origin, &file)?;
+    let dropped_rollbacks = count_rollbacks(origin, &file)?;
     let (parameters, next_param) = parameters_from(origin, &file)?;
     let parts_overrides = overrides_from(origin, &file.stueckliste)?;
     let (drawings, next_drawing) = drawings_from(origin, &file)?;
@@ -5320,7 +5319,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         sketch_display,
         parameters,
         next_param,
-        rollbacks,
+        dropped_rollbacks,
         images,
         dissolved_patterns,
         sketch_groups,
@@ -5402,10 +5401,10 @@ fn plugin_sections_from(
     Ok(out)
 }
 
-/// Liest die Rückrollstellen (ab Format 11). Prüft hier nur, dass jede Stelle einen Schritt der
-/// Datei nennt; dass keine Stelle im Verlauf einer anderen liegt, prüft
-/// `Document::from_snapshot` (es braucht die Ketten).
-fn rollbacks_from(origin: &str, file: &VersionFile) -> Result<Vec<FeatureId>> {
+/// Zählt die Rückrollstellen einer Datei ab Format 11. Es gibt sie nicht mehr; sie werden nicht
+/// übernommen, nur gezählt (Meldung nach dem Öffnen). Eine Stelle, die keinen Schritt der Datei
+/// nennt, ist kein Fehler.
+fn count_rollbacks(origin: &str, file: &VersionFile) -> Result<usize> {
     if file.format < 11 && !file.rueckrollstellen.is_empty() {
         return Err(ProjectError::corrupt(
             origin,
@@ -5421,20 +5420,7 @@ fn rollbacks_from(origin: &str, file: &VersionFile) -> Result<Vec<FeatureId>> {
         &|| tr!("proj-l-rollbacks"),
         file.rueckrollstellen.len(),
     )?;
-    let ids: HashSet<u64> = file.features.iter().map(|f| f.id).collect();
-    file.rueckrollstellen
-        .iter()
-        .map(|&r| {
-            if ids.contains(&r) {
-                Ok(FeatureId(r))
-            } else {
-                Err(ProjectError::corrupt(
-                    origin,
-                    tr!("proj-rollback-unknown", id = r.to_string()),
-                ))
-            }
-        })
-        .collect()
+    Ok(file.rueckrollstellen.len())
 }
 
 #[cfg(test)]

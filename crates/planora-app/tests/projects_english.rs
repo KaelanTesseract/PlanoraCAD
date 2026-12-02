@@ -986,9 +986,10 @@ fn feature_tree_speaks_english() {
         );
         assert_english("Menü Skizze", &seen, &[], &DRAWINGS_LATER);
 
-        // Zurückgesetzter Körper (alte Datei): nur noch „nicht berechnet“.
+        // Körper hinter dem Marker: „nicht berechnet“.
         let (mut s, [_, _, m]) = chain_model();
-        s.document.set_rollback(m, m).unwrap();
+        let at = s.document.index_of(m).unwrap();
+        s.document.set_marker(at).unwrap();
         s.refresh();
         let mut d = Draw::new();
         let seen = tree_settle(&mut d, &mut s, 3);

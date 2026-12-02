@@ -199,7 +199,6 @@ fn dragging_the_marker_to_the_second_step_rolls_back() {
     }
     bar.settle(&mut s);
     assert_eq!(history_bar::marker_position(&s), 1);
-    assert!(s.document.rollbacks().is_empty(), "keine Rückrollstelle");
     let r = bar.rects();
     assert!(
         (r.marker.center().x - r.steps[1].1.left()).abs() < 6.0,
@@ -274,7 +273,6 @@ fn pfeiltasten_am_marker_bewegen_ihn() {
     assert_eq!(history_bar::marker_position(&s), 2);
     bar.key(&mut s, Key::ArrowRight);
     assert_eq!(history_bar::marker_position(&s), 3);
-    assert!(s.document.rollbacks().is_empty());
 }
 
 #[test]
@@ -431,7 +429,6 @@ fn the_global_marker_is_the_only_marker() {
     assert_eq!(history_bar::marker_position(&s), 1);
     bar.click(&mut s, label(&r, "Zum Ende").1.center());
     assert_eq!(history_bar::marker_position(&s), 3);
-    assert!(s.document.rollbacks().is_empty());
     bar.settle(&mut s);
     assert!(bar.rects().dimmed.is_empty());
 }

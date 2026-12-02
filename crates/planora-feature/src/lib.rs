@@ -28,7 +28,6 @@ pub mod plugin_codes;
 mod plugin_sections;
 pub mod recompute;
 pub mod refs;
-mod rollback;
 mod sketch_display;
 pub mod sketch_dxf;
 pub mod sketch_groups;
@@ -37,6 +36,7 @@ pub mod spun_profile;
 mod step_bodies;
 pub mod surface_project;
 pub mod text_refs;
+mod timeline;
 mod visibility;
 
 pub use appearances::{

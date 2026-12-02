@@ -285,11 +285,6 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
     if before.marker != after.marker {
         return Some(tr!("undo-timeline-marker"));
     }
-    // Marker eines Körpers in der Verlaufsleiste (vor- wie zurück): eigener Name neben der
-    // globalen Zeitleistenmarke.
-    if before.rollbacks != after.rollbacks {
-        return Some(tr!("undo-history-marker"));
-    }
     // Gleiche Art, aber andere Formeln (etwa nur der Formeltext, der Wert bleibt): benannt wie
     // eine Änderung der Art.
     if let Some((b, a)) = pairs

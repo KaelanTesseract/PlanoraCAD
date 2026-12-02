@@ -51,7 +51,7 @@ fn snapshot_with(drawings: Vec<Drawing>, next_drawing: u64) -> Snapshot {
         sketch_display: Default::default(),
         parameters: Vec::new(),
         next_param: 1,
-        rollbacks: Vec::new(),
+        dropped_rollbacks: 0,
         dissolved_patterns: 0,
         plugin_sections: Default::default(),
         sketch_groups: Default::default(),
