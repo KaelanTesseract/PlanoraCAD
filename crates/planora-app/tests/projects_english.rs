@@ -876,7 +876,18 @@ fn history_bar_speaks_english() {
         bar_frame(&mut d, &mut s, vec![secondary(at, true)]);
         bar_frame(&mut d, &mut s, vec![secondary(at, false)]);
         let seen = bar_settle(&mut d, &mut s, 3);
-        assert_has("Menü", &seen, &["Edit", "Rename", "Suppress", "Delete"]);
+        assert_has(
+            "Menü",
+            &seen,
+            &[
+                "Edit Sketch",
+                "Roll History Marker Here",
+                "Rename",
+                "Suppress",
+                "Find in Browser",
+                "Delete",
+            ],
+        );
         assert_english("Menü", &seen, &[], &[]);
 
         // Zurückgesetzt hinter dem Marker.
@@ -1016,6 +1027,7 @@ fn feature_tree_speaks_english() {
         // Löschen mit Hinweis zu Skizzen auf Flächen.
         let note = browser::DeletePlan {
             target: sk,
+            targets: vec![sk],
             dependents: Vec::new(),
             names: Vec::new(),
             target_name: "Box".into(),
@@ -1037,6 +1049,7 @@ fn feature_tree_speaks_english() {
                 &mut s,
                 &browser::DeletePlan {
                     target: FeatureId(9999),
+                    targets: vec![FeatureId(9999)],
                     dependents: Vec::new(),
                     names: Vec::new(),
                     target_name: String::new(),

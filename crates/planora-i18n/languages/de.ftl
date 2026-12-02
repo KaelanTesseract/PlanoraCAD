@@ -715,6 +715,10 @@ history-rename = Umbenennen
 history-activate = Aktivieren
 history-suppress = Unterdrücken
 history-delete = Löschen
+history-edit-sketch = Skizze bearbeiten
+history-marker-here = Marker hierhin
+history-find-in-browser = Im Browser suchen
+tree-find-in-timeline = In Zeitleiste suchen
 history-marker-label = Marker: Schritt { $pos } von { $len }
 history-editing = Während ein Schritt bearbeitet wird, ist die Zeitleiste gesperrt.
 
@@ -4347,6 +4351,12 @@ catalog-hint-open = Katalog öffnen
 catalog-hint-later = Später
 action-sketch-edit-picked = Skizze bearbeiten
 action-sketch-hide-picked = Ausblenden
+action-timeline-start = Zeitleiste: Marker zum Anfang
+action-timeline-back = Zeitleiste: Einen Schritt zurück
+action-timeline-forward = Zeitleiste: Einen Schritt vor
+action-timeline-end = Zeitleiste: Marker zum Ende
+action-timeline-play = Zeitleiste: Abspielen oder Anhalten
+action-timeline-marker-here = Zeitleiste: Marker hinter den gewählten Schritt
 tree-sketch-show-dimension = Maße anzeigen
 action-sketch-show-dimension-finished = Maße anzeigen (fertige Skizze) ein/aus
 # Prüfen → Messen (10a)

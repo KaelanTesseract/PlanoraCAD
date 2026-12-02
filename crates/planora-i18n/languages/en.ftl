@@ -723,6 +723,10 @@ history-rename = Rename
 history-activate = Activate
 history-suppress = Suppress
 history-delete = Delete
+history-edit-sketch = Edit Sketch
+history-marker-here = Roll History Marker Here
+history-find-in-browser = Find in Browser
+tree-find-in-timeline = Find in Timeline
 history-marker-label = Marker: step { $pos } of { $len }
 history-editing = The timeline is locked while a step is being edited.
 
@@ -4363,6 +4367,12 @@ catalog-hint-open = Open catalog
 catalog-hint-later = Later
 action-sketch-edit-picked = Edit Sketch
 action-sketch-hide-picked = Hide
+action-timeline-start = Timeline: Roll Marker to Start
+action-timeline-back = Timeline: Step Back
+action-timeline-forward = Timeline: Step Forward
+action-timeline-end = Timeline: Roll Marker to End
+action-timeline-play = Timeline: Play or Pause
+action-timeline-marker-here = Timeline: Roll History Marker Here
 tree-sketch-show-dimension = Show Dimension
 action-sketch-show-dimension-finished = Show Dimension (finished sketch) on/off
 # Inspect → Measure (10a)

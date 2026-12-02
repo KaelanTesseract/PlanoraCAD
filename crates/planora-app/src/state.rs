@@ -290,6 +290,18 @@ pub struct AppState {
     name_counters: BTreeMap<String, u64>,
     /// Im Browser gewähltes Feature (bis zum Feature-Baum: eine Skizze).
     pub selected_feature: Option<FeatureId>,
+    /// In der Zeitleiste gewählte Schritte in Listenordnung (Spec §4.7); je Tab, nicht im
+    /// Rückgängig. Gelöschte Kennungen fallen in `refresh` heraus.
+    pub timeline_selection: Vec<FeatureId>,
+    /// Anker der Umschalt-Auswahl: der letzte einfache Klick oder Strg-Klick, der hinzufügte.
+    pub timeline_anchor: Option<FeatureId>,
+    /// Schritt, zu dem die Zeitleiste im nächsten Bild rollt (einmalig; „In Zeitleiste suchen“).
+    pub timeline_reveal: Option<FeatureId>,
+    /// Taste „Abspielen/Anhalten“ der Zeitleiste: die Leiste (sie kennt den egui-Kontext)
+    /// schaltet im nächsten Bild um.
+    pub timeline_play_toggle: bool,
+    /// Zeile, zu der der Feature-Baum im nächsten Bild rollt (einmalig; „Im Browser suchen“).
+    pub tree_reveal: Option<FeatureId>,
     /// Auf- und zugeklappte Ordner des Feature-Baums (je Tab).
     pub tree_folders: crate::browser::FolderState,
     /// Aufgeklappte Skizzengruppen im Ordner „Skizzen“ (Skizzen 11b; Ansicht, nicht Dokument).
@@ -1092,6 +1104,11 @@ impl AppState {
             clip_request: None,
             name_counters: BTreeMap::new(),
             selected_feature: None,
+            timeline_selection: Vec::new(),
+            timeline_anchor: None,
+            timeline_reveal: None,
+            timeline_play_toggle: false,
+            tree_reveal: None,
             tree_folders: crate::browser::FolderState::default(),
             tree_groups_open: std::collections::BTreeSet::new(),
             browser_sketches: Vec::new(),
@@ -1320,6 +1337,7 @@ impl AppState {
             .retain(|id, _| self.document.mesh(*id).is_some());
         self.bodies = bodies;
         self.bodies_revision += 1;
+        self.forget_gone_timeline_ids();
         let new: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
         let map = |i: usize| -> Option<usize> {
             let mut r = *old.get(i)?;
@@ -1483,6 +1501,17 @@ impl AppState {
                 && self.selected_origin.is_none()
                 && self.document.sketch_groups().group(*g).is_some()
         })
+    }
+
+    /// Gelöschte Schritte fallen aus der Zeitleistenwahl und den einmaligen Rollwünschen heraus
+    /// (auch nach Rückgängig, das ebenfalls `refresh` aufruft).
+    fn forget_gone_timeline_ids(&mut self) {
+        let doc = &self.document;
+        let there = |id: &FeatureId| doc.feature(*id).is_some();
+        self.timeline_selection.retain(there);
+        self.timeline_anchor = self.timeline_anchor.filter(there);
+        self.timeline_reveal = self.timeline_reveal.filter(there);
+        self.tree_reveal = self.tree_reveal.filter(there);
     }
 
     /// Fenster und Wahl einer Skizzengruppe, die es nicht mehr gibt, entfallen (Skizzen 11b).

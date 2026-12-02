@@ -207,6 +207,171 @@ pub fn marker_here(state: &mut AppState, id: FeatureId) -> Result<(), String> {
     move_marker(state, idx + 1)
 }
 
+/// Umschalttasten eines Klicks auf einen Schritt (Strg bzw. Befehl, Umschalt).
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct SelectMods {
+    pub ctrl: bool,
+    pub shift: bool,
+}
+
+/// Setzt `selected_feature` wie ein Klick auf die Zeile im Feature-Baum: nur der Schritt ist
+/// hervorgehoben, Körper-, Zeichnungs- und Ansichtswahl entfallen.
+fn show_selected(state: &mut AppState, id: Option<FeatureId>) {
+    state.selected_feature = id;
+    state.selected_body = None;
+    state.drawing_ui.selected_drawing = None;
+    state.set_selection(None);
+}
+
+/// Die gewählten Schritte der Zeitleiste in Listenordnung; sie gelten nur, solange
+/// `selected_feature` darin liegt (sonst hat die Baumwahl sie abgelöst) und ohne gelöschte.
+pub fn effective_selection(state: &AppState) -> Vec<FeatureId> {
+    let valid = state
+        .selected_feature
+        .is_some_and(|f| state.timeline_selection.contains(&f));
+    if valid {
+        state.timeline_selection.clone()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Klick auf einen Schritt der Zeitleiste (Spec §4.7). Ohne Taste wählt er nur diesen Schritt;
+/// Strg nimmt ihn hinzu oder heraus; Umschalt wählt den Bereich vom Anker bis hier (ohne Anker
+/// nur diesen Schritt). Die Wahl steht in Listenordnung; `selected_feature` bleibt die erste
+/// gewählte Kennung in Klickreihenfolge (beim Strg-Klick bleibt es, solange es gewählt ist, beim
+/// Umschalt-Klick ist es der Anker).
+pub fn click_step(state: &mut AppState, id: FeatureId, mods: SelectMods) {
+    let Some(idx) = state.document.index_of(id) else {
+        return;
+    };
+    let order = |state: &AppState, mut ids: Vec<FeatureId>| {
+        ids.sort_by_key(|i| state.document.index_of(*i));
+        ids.dedup();
+        ids
+    };
+    let first = if mods.shift
+        && let Some(anchor) = state.timeline_anchor
+        && let Some(a) = state.document.index_of(anchor)
+    {
+        let (lo, hi) = (a.min(idx), a.max(idx));
+        state.timeline_selection = state.document.features()[lo..=hi]
+            .iter()
+            .map(|f| f.id)
+            .collect();
+        anchor
+    } else if mods.ctrl {
+        if let Some(pos) = state.timeline_selection.iter().position(|i| *i == id) {
+            state.timeline_selection.remove(pos);
+            if state.timeline_anchor == Some(id) {
+                // Der Anker geht an den nächsten gewählten Schritt.
+                let near = state
+                    .timeline_selection
+                    .iter()
+                    .min_by_key(|i| {
+                        state
+                            .document
+                            .index_of(**i)
+                            .map_or(usize::MAX, |j| j.abs_diff(idx))
+                    })
+                    .copied();
+                state.timeline_anchor = near;
+            }
+        } else {
+            let mut list = std::mem::take(&mut state.timeline_selection);
+            list.push(id);
+            state.timeline_selection = order(state, list);
+            state.timeline_anchor = Some(id);
+        }
+        state
+            .selected_feature
+            .filter(|f| state.timeline_selection.contains(f))
+            .or(state.timeline_anchor)
+            .unwrap_or(id)
+    } else {
+        state.timeline_selection = vec![id];
+        id
+    };
+    if !mods.ctrl && !(mods.shift && state.timeline_anchor.is_some()) {
+        state.timeline_anchor = Some(id);
+    }
+    let shown = if state.timeline_selection.is_empty() {
+        None
+    } else {
+        Some(first)
+    };
+    show_selected(state, shown);
+}
+
+/// Leert die Zeitleistenwahl (Klick ins Leere, Esc). Die Hervorhebung im Baum geht mit, wenn
+/// sie von dieser Wahl kam.
+pub fn clear_selection(state: &mut AppState) {
+    let had = state
+        .selected_feature
+        .is_some_and(|f| state.timeline_selection.contains(&f));
+    state.timeline_selection.clear();
+    state.timeline_anchor = None;
+    if had {
+        show_selected(state, None);
+    }
+}
+
+/// „Im Browser suchen“: wählt die Zeilen des Feature-Baums zu `ids` und rollt zur ersten.
+/// Ein Schritt eines Körpers hat keine eigene Zeile: Es gilt die Zeile der Körperspitze.
+pub fn find_in_browser(state: &mut AppState, ids: &[FeatureId]) {
+    let doc = &state.document;
+    let tips = doc.body_tips();
+    let mut rows: Vec<FeatureId> = Vec::new();
+    for id in ids {
+        let Some(f) = doc.feature(*id) else {
+            continue;
+        };
+        let own_row = matches!(
+            f.kind,
+            FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+        );
+        let row = if own_row {
+            *id
+        } else {
+            tips.iter()
+                .copied()
+                .find(|t| doc.chain(*t).contains(id))
+                .unwrap_or(*id)
+        };
+        if !rows.contains(&row) {
+            rows.push(row);
+        }
+    }
+    let Some(&first) = rows.first() else {
+        return;
+    };
+    let sketches: Vec<FeatureId> = rows
+        .iter()
+        .copied()
+        .filter(|r| {
+            doc.feature(*r)
+                .is_some_and(|f| matches!(f.kind, FeatureKind::Sketch(_)))
+        })
+        .collect();
+    state.browser_group = None;
+    state.browser_sketches = sketches;
+    show_selected(state, Some(first));
+    state.tree_reveal = Some(first);
+}
+
+/// „In Zeitleiste suchen“ (Körperzeile im Baum): wählt die Schritte von `chain(tip)` und rollt
+/// zum letzten.
+pub fn find_in_timeline(state: &mut AppState, tip: FeatureId) {
+    let chain = state.document.chain(tip);
+    let (Some(&first), Some(&last)) = (chain.first(), chain.last()) else {
+        return;
+    };
+    state.timeline_selection = chain;
+    state.timeline_anchor = Some(last);
+    state.timeline_reveal = Some(last);
+    show_selected(state, Some(first));
+}
+
 /// Farbe des Körpers: aus der Reihe [`crate::theme::BODY_COLORS`], Index aus der kleinsten
 /// Kennung der Körperschritte der Kette (Skizzen zählen nicht, sonst hätten zwei Körper aus
 /// einer Skizze dieselbe Farbe) modulo Länge. Ändert sich nicht, wenn andere Körper gelöscht

@@ -88,6 +88,8 @@ fn status_words() -> [String; 4] {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeletePlan {
     pub target: FeatureId,
+    /// Alle gewählten Ziele in Listenordnung (bei einem Ziel nur `target`); `target` ist das erste.
+    pub targets: Vec<FeatureId>,
     pub dependents: Vec<FeatureId>,
     pub names: Vec<(String, FeatureKind)>,
     /// Name des Features selbst.
@@ -171,10 +173,60 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
     };
     DeletePlan {
         target: id,
+        targets: vec![id],
         dependents,
         names,
         target_name,
         note,
+    }
+}
+
+/// Plant das Löschen mehrerer Schritte auf einmal (ändert nichts): die vorhandenen Ziele in
+/// Listenordnung, dazu alle Abhängigen, die nicht selbst Ziel sind. Bei einem Ziel gleich
+/// [`delete_plan`].
+pub fn delete_plan_many(state: &AppState, ids: &[FeatureId]) -> DeletePlan {
+    let doc = &state.document;
+    let mut targets: Vec<FeatureId> = ids
+        .iter()
+        .copied()
+        .filter(|id| doc.feature(*id).is_some())
+        .collect();
+    targets.sort_by_key(|id| doc.index_of(*id));
+    targets.dedup();
+    if targets.len() <= 1 {
+        return delete_plan(state, targets.first().copied().unwrap_or(FeatureId(0)));
+    }
+    let singles: Vec<DeletePlan> = targets.iter().map(|t| delete_plan(state, *t)).collect();
+    let mut dependents: Vec<FeatureId> = singles
+        .iter()
+        .flat_map(|p| p.dependents.iter().copied())
+        .filter(|d| !targets.contains(d))
+        .collect();
+    dependents.sort_by_key(|id| doc.index_of(*id));
+    dependents.dedup();
+    let names = dependents
+        .iter()
+        .filter_map(|d| doc.feature(*d))
+        .map(|f| (f.name.clone(), f.kind.clone()))
+        .collect();
+    let target_name = singles
+        .iter()
+        .map(|p| p.target_name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut note: Vec<String> = singles
+        .iter()
+        .filter_map(|p| p.note.clone())
+        .flatten()
+        .collect();
+    note.dedup();
+    DeletePlan {
+        target: targets[0],
+        targets,
+        dependents,
+        names,
+        target_name,
+        note: (!note.is_empty()).then_some(note),
     }
 }
 
@@ -194,15 +246,73 @@ pub fn apply_delete(state: &mut AppState, plan: &DeletePlan) -> Result<(), Strin
         state.pending_delete = None;
         return Err(e);
     }
-    let current = delete_plan(state, plan.target);
+    let current = if plan.targets.len() > 1 {
+        delete_plan_many(state, &plan.targets)
+    } else {
+        delete_plan(state, plan.target)
+    };
     if current.dependents != plan.dependents || current.note != plan.note {
         state.pending_delete = Some(current);
         return state.fail(tr!("tree-plan-changed"));
     }
     state.pending_delete = None;
-    state
-        .delete_feature_with_dependents(plan.target)
-        .map(|_| ())
+    // Alles in einem Bild: ein Rückgängig-Schritt. Ein Ziel kann schon als Folge eines früheren
+    // gegangen sein.
+    for target in &plan.targets {
+        if state.document.feature(*target).is_some() {
+            state.delete_feature_with_dependents(*target)?;
+        }
+    }
+    Ok(())
+}
+
+/// „Löschen“ für mehrere Schritte: wie [`request_delete`], mit einer gemeinsamen Rückfrage.
+pub fn request_delete_many(state: &mut AppState, ids: &[FeatureId]) {
+    let plan = delete_plan_many(state, ids);
+    if plan.targets.len() <= 1 {
+        if let Some(id) = plan.targets.first() {
+            request_delete(state, *id);
+        }
+        return;
+    }
+    state.message = None;
+    for t in &plan.targets {
+        if state.end_sketch_before_delete(*t).is_err() {
+            return;
+        }
+    }
+    let plan = delete_plan_many(state, ids);
+    if plan.needs_confirmation() {
+        state.pending_delete = Some(plan);
+    } else {
+        let _ = apply_delete(state, &plan);
+    }
+}
+
+/// „Unterdrücken“/„Aktivieren“ für mehrere Schritte in einem Zug (ein Rückgängig-Schritt).
+/// Betrifft es die geöffnete Skizze, bleibt alles unverändert.
+pub fn set_suppressed_many(
+    state: &mut AppState,
+    ids: &[FeatureId],
+    suppressed: bool,
+) -> Result<(), String> {
+    state.message = None;
+    let ids: Vec<FeatureId> = ids
+        .iter()
+        .copied()
+        .filter(|id| state.document.feature(*id).is_some())
+        .collect();
+    for id in &ids {
+        state.end_sketch_for(Some(*id))?;
+    }
+    for id in &ids {
+        if let Err(e) = state.document.set_suppressed(*id, suppressed) {
+            state.refresh();
+            return state.fail(e.to_string());
+        }
+    }
+    state.refresh();
+    Ok(())
 }
 
 /// „Löschen“ im Kontextmenü: beendet eine offene Skizze, die nicht mitgelöscht wird (damit
@@ -483,6 +593,8 @@ pub fn show_in_panel(ui: &mut egui::Ui, state: &mut AppState, read_only: bool, p
 /// Befehl aus einer Zeile (wird nach dem Zeichnen ausgeführt).
 enum Action {
     Select(FeatureId),
+    /// Körperzeile „In Zeitleiste suchen“ (Spitze des Körpers).
+    FindInTimeline(FeatureId),
     /// Körperzeile: Spitze für die Verlaufsleiste und, falls sichtbar, Index in `bodies`.
     SelectBody(FeatureId, Option<usize>),
     ToggleHidden(usize),
@@ -1213,6 +1325,8 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
             state.material_drop = Some(j);
         }
     }
+    // Der Rollwunsch „Im Browser suchen“ gilt für dieses eine Bild.
+    state.tree_reveal = None;
     if let Some(a) = action {
         run(state, a);
     }
@@ -1581,6 +1695,12 @@ fn body_row(
         None,
         |p, rect, c| paint_feature_icon(p, rect, icon, c),
     );
+    if state
+        .tree_reveal
+        .is_some_and(|t| t == r.tip || t == r.target)
+    {
+        resp.scroll_to_me(Some(egui::Align::Center));
+    }
     let full = resp.rect;
     let hint = r.plugin.as_ref().and_then(|p| p.hint.clone());
     if hint.is_some() {
@@ -1615,8 +1735,14 @@ fn body_row(
     }
     let target = r.target;
     let suppressed = r.suppressed;
+    let tip = r.tip;
     resp.context_menu(|ui| {
         feature_menu(ui, action, target, suppressed, None);
+        // Spec §4.6: zu den Schritten des Körpers in der Zeitleiste springen.
+        if ui.button(tr!("tree-find-in-timeline")).clicked() {
+            *action = Some(Action::FindInTimeline(tip));
+            ui.close();
+        }
         // Nur „Bearbeiten“ geht an den Ersteller (Plug-in-Körper); Umbenennen,
         // Unterdrücken und Löschen bleiben beim Ursprung der Zeile.
         if matches!(action, Some(Action::Edit(t)) if *t == target) {
@@ -1883,6 +2009,9 @@ fn sketch_row(
             .or_else(|| locked.then(|| tr!("tree-sketch-locked")))
             .unwrap_or_else(|| tr!("tree-sketch-hint")),
     );
+    if state.tree_reveal == Some(id) {
+        resp.scroll_to_me(Some(egui::Align::Center));
+    }
     // Skizzen 11b: Die Zeile lässt sich auf eine Gruppe oder den Ordner ziehen.
     let resp = resp.interact(Sense::drag());
     resp.dnd_set_drag_payload(GroupItem::Sketch(id));
@@ -2877,6 +3006,7 @@ fn run(state: &mut AppState, action: Action) {
             state.set_body_hidden(j, !hidden);
         }
         Action::Fold(folder) => state.tree_folders.toggle(folder),
+        Action::FindInTimeline(tip) => crate::history_bar::find_in_timeline(state, tip),
         Action::Edit(id) => edit(state, id),
         Action::Rename(id) => {
             if let Some(f) = state.document.feature(id) {

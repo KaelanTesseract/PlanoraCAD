@@ -1,7 +1,8 @@
 //! Oberfläche der Zeitleiste: Abspielknöpfe, Schrittreihe, Marker und Stand.
 
 use super::model::{
-    StepState, StepView, marker_position, move_marker, status as status_line, steps,
+    SelectMods, StepState, StepView, clear_selection, click_step, effective_selection,
+    find_in_browser, marker_here, marker_position, move_marker, status as status_line, steps,
 };
 use crate::icons::{self, Icon, IconSource};
 use crate::shell::{self, ShellMode, ShellState};
@@ -149,7 +150,14 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 /// Was ein Bedienelement der Leiste auslöst; ausgeführt nach dem Zeichnen.
 #[derive(Clone, Copy)]
 enum Action {
-    Select(FeatureId),
+    /// Klick auf einen Schritt (mit Strg/Umschalt: Mehrfachauswahl, Spec §4.7).
+    Click(FeatureId, SelectMods),
+    /// Klick ins Leere der Leiste oder Esc: die Auswahl leeren.
+    ClearSelection,
+    /// „Marker hierhin“ (Kontextmenü).
+    MarkerHere(FeatureId),
+    /// „Im Browser suchen“ (Kontextmenü; gilt für die ganze Auswahl, wenn der Schritt darin liegt).
+    FindInBrowser(FeatureId),
     /// Doppelklick: Einstellungen bzw. Skizze öffnen.
     Open(FeatureId),
     Go(usize),
@@ -237,6 +245,11 @@ pub fn show_with(ctx: &egui::Context, state: &mut AppState, rect: Rect, lock: Op
         });
     });
     ctx.data_mut(|d| d.insert_temp(rects_key(), out));
+    // Die einmaligen Wünsche gelten für dieses Bild.
+    state.timeline_reveal = None;
+    if std::mem::take(&mut state.timeline_play_toggle) && lock.is_none() && action.is_none() {
+        action = Some(if playing { Action::Pause } else { Action::Play });
+    }
     if let Some(action) = action {
         run(ctx, state, &bar, action);
     }
@@ -396,17 +409,38 @@ fn strip(
                 .collect();
             ui.add_space(MARKER_W / 2.0);
             let row = ui.max_rect();
+            // Ein Klick ins Leere leert die Auswahl; die Fläche liegt unter Marker und Schritten.
+            let background = ui.interact(
+                row,
+                bar_id().with(("background", bar.instance)),
+                egui::Sense::click(),
+            );
+            if background.clicked() {
+                *action = Some(Action::ClearSelection);
+            }
             let hit = marker(ui, bar, &rects, row, action);
             for (v, (_, rect)) in bar.steps.iter().zip(&rects) {
                 let r = step_button(ui, state, v, *rect, bar);
                 if r.double_clicked() {
                     *action = Some(Action::Open(v.id));
                 } else if r.clicked() {
-                    *action = Some(Action::Select(v.id));
+                    let mods = ui.input(|i| SelectMods {
+                        ctrl: i.modifiers.command || i.modifiers.ctrl,
+                        shift: i.modifiers.shift,
+                    });
+                    *action = Some(Action::Click(v.id, mods));
                     // Danach bewegen die Pfeiltasten den Marker.
                     ui.memory_mut(|m| m.request_focus(marker_id(bar.instance)));
                 }
                 step_menu(&r, state, v.id, action);
+                // „In Zeitleiste suchen“: ohne Gleiten zum Schritt rollen (einmalig).
+                if state.timeline_reveal == Some(v.id) {
+                    ui.scroll_to_rect_animation(
+                        *rect,
+                        Some(egui::Align::Center),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
                 if v.state == StepState::Inactive {
                     out.dimmed.push(v.id);
                 }
@@ -437,7 +471,13 @@ fn step_button(
     let id = bar_id().with(("step", bar.instance, v.id));
     let response = ui.interact(rect, id, egui::Sense::click());
     let enabled = ui.is_enabled();
-    let selected = state.selected_feature == Some(v.id);
+    // Die Zeitleistenwahl gilt, solange `selected_feature` darin liegt; sonst die Baumwahl.
+    let selection = effective_selection(state);
+    let selected = if selection.is_empty() {
+        state.selected_feature == Some(v.id)
+    } else {
+        selection.contains(&v.id)
+    };
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &v.name));
     if ui.is_rect_visible(rect) {
@@ -547,7 +587,20 @@ fn step_menu(r: &egui::Response, state: &AppState, id: FeatureId, action: &mut O
     });
 }
 
-/// Die Einträge des Kontextmenüs eines Schritts in ihrer Reihenfolge; „Löschen“ zuletzt.
+/// Die Schritte, auf die „Unterdrücken“, „Im Browser suchen“ und „Löschen“ wirken: die ganze
+/// Auswahl, wenn `id` darin liegt, sonst nur `id` (die Auswahl wird dann dieser Schritt).
+fn acting_ids(state: &mut AppState, id: FeatureId) -> Vec<FeatureId> {
+    let selection = effective_selection(state);
+    if selection.contains(&id) {
+        selection
+    } else {
+        click_step(state, id, SelectMods::default());
+        vec![id]
+    }
+}
+
+/// Die Einträge des Kontextmenüs eines Schritts in der Reihenfolge von Spec §4.6; „Löschen“
+/// zuletzt. Ohne „Gruppe erstellen“ (Task 12).
 fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<(String, Action)> {
     let suppressed = state.document.feature(id).is_some_and(|f| f.suppressed);
     let sketch = state
@@ -559,10 +612,17 @@ fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<(String, Action)> {
     } else {
         tr!("history-suppress")
     };
+    let edit = if sketch {
+        tr!("history-edit-sketch")
+    } else {
+        tr!("history-edit")
+    };
     let mut items = vec![
-        (tr!("history-edit"), Action::Open(id)),
+        (edit, Action::Open(id)),
+        (tr!("history-marker-here"), Action::MarkerHere(id)),
         (tr!("history-rename"), Action::Rename(id)),
         (toggle, Action::ToggleSuppress(id)),
+        (tr!("history-find-in-browser"), Action::FindInBrowser(id)),
     ];
     if sketch {
         items.push((tr!("tree-redefine-plane"), Action::RedefinePlane(id)));
@@ -657,6 +717,10 @@ fn marker(
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
+    // Esc leert die Auswahl, solange der Marker die Tasten hat (nach einem Klick auf einen Schritt).
+    if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *action = Some(Action::ClearSelection);
+    }
     if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()
     {
@@ -675,6 +739,8 @@ fn marker(
                 response.id,
                 egui::EventFilter {
                     horizontal_arrows: true,
+                    // Sonst gibt egui den Fokus bei Esc ab, bevor die Leiste die Auswahl leert.
+                    escape: true,
                     ..Default::default()
                 },
             );
@@ -743,12 +809,16 @@ fn paint_marker(ui: &egui::Ui, hit: &MarkerHit, row: Rect) {
 /// Führt eine Aktion der Leiste aus. Fehler stehen danach in `state.message`.
 fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
     match action {
-        Action::Select(id) => {
-            // Wie ein Klick auf die Zeile im Feature-Baum: nur der Schritt ist hervorgehoben.
-            state.selected_feature = Some(id);
-            state.selected_body = None;
-            state.drawing_ui.selected_drawing = None;
-            state.set_selection(None);
+        // Wie ein Klick auf die Zeile im Feature-Baum; mit Strg oder Umschalt eine Mehrfachwahl.
+        Action::Click(id, mods) => click_step(state, id, mods),
+        Action::ClearSelection => clear_selection(state),
+        Action::MarkerHere(id) => {
+            stop_playing(ctx);
+            let _ = marker_here(state, id);
+        }
+        Action::FindInBrowser(id) => {
+            let ids = acting_ids(state, id);
+            find_in_browser(state, &ids);
         }
         // Wie ein Doppelklick im Feature-Baum; den Dialog öffnet die App aus `edit_request`
         // (siehe [`super::open_step`]).
@@ -782,11 +852,23 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         }
         Action::ToggleSuppress(id) => {
             stop_playing(ctx);
-            let _ = browser::toggle_suppress(state, id);
+            let ids = acting_ids(state, id);
+            if ids.len() > 1 {
+                // Alle bekommen den Zustand, der dem geklickten Schritt bevorsteht.
+                let suppress = state.document.feature(id).is_some_and(|f| !f.suppressed);
+                let _ = browser::set_suppressed_many(state, &ids, suppress);
+            } else {
+                let _ = browser::toggle_suppress(state, id);
+            }
         }
         Action::Delete(id) => {
             stop_playing(ctx);
-            browser::request_delete(state, id);
+            let ids = acting_ids(state, id);
+            if ids.len() > 1 {
+                browser::request_delete_many(state, &ids);
+            } else {
+                browser::request_delete(state, id);
+            }
         }
         Action::RedefinePlane(id) => {
             stop_playing(ctx);

@@ -445,3 +445,152 @@ fn playback_adds_at_most_one_undo_entry_and_keeps_earlier_ones() {
     assert_eq!(h.undo_len(), before);
     assert!(h.current().same_model(&content_before));
 }
+
+// ---- Task 6: Kontextmenü, „Im Browser suchen“, „In Zeitleiste suchen“, Mehrfachwahl ---------
+
+/// Die Menüfälle des Schritt-Kontextmenüs (Spec §4.6): Name, Schritt (Index in `[s, e, m]`) und
+/// die Einträge in ihrer Reihenfolge. Spätere Tasks (Task 12: „Gruppe erstellen“, Gruppenmenü)
+/// ergänzen hier ihre Fälle und Einträge.
+fn menu_cases() -> Vec<(&'static str, usize, Vec<&'static str>)> {
+    vec![
+        (
+            "Extrusion",
+            1,
+            vec![
+                "Bearbeiten",
+                "Marker hierhin",
+                "Umbenennen",
+                "Unterdrücken",
+                "Im Browser suchen",
+                "Löschen",
+            ],
+        ),
+        (
+            "Skizze",
+            0,
+            vec![
+                "Skizze bearbeiten",
+                "Marker hierhin",
+                "Umbenennen",
+                "Unterdrücken",
+                "Im Browser suchen",
+                "Skizzenebene neu festlegen",
+                "Löschen",
+            ],
+        ),
+    ]
+}
+
+#[test]
+fn kontextmenue_reihenfolge() {
+    let (ws, ids) = chain_ws();
+    for (name, i, want) in menu_cases() {
+        assert_eq!(
+            history_bar::step_menu_labels(&ws.active_tab().state, ids[i]),
+            want,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn kontextmenue_unterdrueckt_heisst_danach_aktivieren() {
+    let (mut ws, [_, e, _]) = chain_ws();
+    let s = &mut ws.active_tab_mut().state;
+    browser::toggle_suppress(s, e).unwrap();
+    let labels = history_bar::step_menu_labels(s, e);
+    assert_eq!(labels[3], "Aktivieren", "{labels:?}");
+}
+
+#[test]
+fn im_browser_suchen_und_in_zeitleiste_suchen() {
+    let (mut ws, [sk, e, m]) = chain_ws();
+    let s = &mut ws.active_tab_mut().state;
+    // Skizze: eigene Baumzeile; ein Körperschritt: die Zeile der Körperspitze.
+    history_bar::find_in_browser(s, &[sk, e]);
+    assert_eq!(s.selected_feature, Some(sk));
+    assert_eq!(s.browser_sketch_selection(), [sk]);
+    assert_eq!(s.tree_reveal, Some(sk));
+    history_bar::find_in_browser(s, &[e]);
+    assert_eq!(s.selected_feature, Some(m), "die Zeile des Körpers");
+    assert_eq!(s.tree_reveal, Some(m));
+    // Körperzeile: alle Schritte der Kette gewählt, die Leiste rollt zum letzten.
+    history_bar::find_in_timeline(s, m);
+    assert_eq!(s.timeline_selection, [sk, e, m]);
+    assert_eq!(s.timeline_reveal, Some(m));
+    assert_eq!(s.selected_feature, Some(sk));
+    // Danach gilt die Wahl in der Leiste (alle drei hervorgehoben).
+    assert_eq!(history_bar::effective_selection(s), [sk, e, m]);
+}
+
+/// Die Leiste nimmt den Rollwunsch einmalig entgegen.
+#[test]
+fn der_rollwunsch_der_leiste_gilt_ein_bild() {
+    let (mut ws, [.., m]) = chain_ws();
+    let s = &mut ws.active_tab_mut().state;
+    let mut bar = Bar::new();
+    bar.settle(s);
+    history_bar::find_in_timeline(s, m);
+    assert!(s.timeline_reveal.is_some());
+    bar.settle(s);
+    assert!(s.timeline_reveal.is_none());
+}
+
+#[test]
+fn mehrere_schritte_unterdruecken_ist_ein_rueckgaengig_schritt() {
+    let (mut ws, [_, e, m]) = chain_ws();
+    let tab = ws.active_tab_mut();
+    tab.observe_history(false);
+    let before = tab.history().undo_len();
+    browser::set_suppressed_many(&mut tab.state, &[e, m], true).unwrap();
+    for id in [e, m] {
+        assert!(tab.state.document.feature(id).unwrap().suppressed);
+    }
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), before + 1, "ein Schritt");
+    tab.undo().unwrap();
+    for id in [e, m] {
+        assert!(
+            !tab.state.document.feature(id).unwrap().suppressed,
+            "{id:?}"
+        );
+    }
+}
+
+#[test]
+fn mehrere_schritte_loeschen_mit_einer_rueckfrage_und_einem_rueckgaengig_schritt() {
+    let (mut ws, [sk, e, m]) = chain_ws();
+    let tab = ws.active_tab_mut();
+    tab.observe_history(false);
+    let before = tab.history().undo_len();
+    // Wahl: Skizze und Verschieben; die Extrusion dazwischen hängt an der Skizze.
+    browser::request_delete_many(&mut tab.state, &[m, sk]);
+    let plan = tab.state.pending_delete.clone().expect("Rückfrage");
+    assert_eq!(plan.targets, [sk, m], "Listenordnung");
+    assert_eq!(
+        plan.dependents,
+        [e],
+        "nur Folgen, die nicht selbst Ziel sind"
+    );
+    assert_eq!(
+        tab.state.document.features().len(),
+        3,
+        "noch nichts gelöscht"
+    );
+    browser::apply_delete(&mut tab.state, &plan).unwrap();
+    assert!(tab.state.document.features().is_empty());
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), before + 1, "ein Schritt");
+    tab.undo().unwrap();
+    assert_eq!(tab.state.document.features().len(), 3);
+}
+
+#[test]
+fn mehrere_schritte_ohne_folgen_loeschen_sofort() {
+    let (mut ws, [sk, e, m]) = chain_ws();
+    let s = &mut ws.active_tab_mut().state;
+    browser::request_delete_many(s, &[e, m]);
+    assert!(s.pending_delete.is_none());
+    assert_eq!(s.document.features().len(), 1);
+    assert!(s.document.feature(sk).is_some());
+}

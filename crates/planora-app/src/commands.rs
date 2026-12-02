@@ -470,6 +470,29 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 state.open_lost_projections(id);
             }
         }
+        Action::TimelineStart
+        | Action::TimelineBack
+        | Action::TimelineForward
+        | Action::TimelineEnd
+        | Action::TimelineMarkerHere => {
+            let state = &mut ws.active_tab_mut().state;
+            let done = match a {
+                Action::TimelineStart => crate::history_bar::to_start(state),
+                Action::TimelineBack => crate::history_bar::step(state, false),
+                Action::TimelineForward => crate::history_bar::step(state, true),
+                Action::TimelineEnd => crate::history_bar::to_end(state),
+                _ => match state.selected_feature {
+                    Some(id) => crate::history_bar::marker_here(state, id),
+                    None => {
+                        hint(state, &need_selection());
+                        Ok(())
+                    }
+                },
+            };
+            // Der Grund (gesperrt, offene Skizze) steht schon in `state.message`.
+            let _ = done;
+        }
+        Action::TimelinePlay => ws.active_tab_mut().state.timeline_play_toggle = true,
         Action::SketchSaveAsDxf => {
             // Für die gewählte Skizze (Baum, Verlaufsleiste oder offene Skizze); ändert nichts.
             let state = &mut ws.active_tab_mut().state;
@@ -650,6 +673,12 @@ fn delete_selection(state: &mut AppState) {
     // Material 10b: Eine gewählte Analyse (Schwerpunkt) wird gelöscht, wie im Kontextmenü.
     if let Some(id) = state.selected_analysis_id() {
         crate::browser::delete_analysis(state, id);
+        return;
+    }
+    // Zeitleiste (Spec §4.9): Entf löscht die ganze Auswahl, mit einer gemeinsamen Rückfrage.
+    let picked = crate::history_bar::effective_selection(state);
+    if picked.len() > 1 {
+        crate::browser::request_delete_many(state, &picked);
         return;
     }
     let target = state
