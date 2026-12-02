@@ -692,7 +692,13 @@ fn strg_z_beendet_zuerst_das_bearbeiten_eines_plugin_koerpers() {
     let content = ws.active_tab().state.snapshot();
     edit_plugin_body(&mut ws, &ctx, id);
     planora_app::commands::run_action(&mut ws, planora_app::keymap::Action::Undo);
-    frame(&mut ws, &ctx);
+    // Der Dialog des Plug-ins schließt, das Plug-in bekommt seinen Abbruch (Fix-Runde 1, I2).
+    assert!(ws.plugins.dialogs.is_empty(), "Dialog des Plug-ins zu");
+    let m = messages(&mut ws, &ctx);
+    assert!(
+        m.contains(&"abgebrochen".to_string()),
+        "Abbruch ans Plug-in: {m:?}"
+    );
     assert_eq!(marker(&ws), 3, "zurück auf m0");
     assert!(ws.active_tab().state.edit_marker.is_none());
     assert_eq!(undo_len(&ws), n0, "kein Verlaufsschritt in diesem Druck");
@@ -700,4 +706,154 @@ fn strg_z_beendet_zuerst_das_bearbeiten_eines_plugin_koerpers() {
     // Der nächste Druck springt im Verlauf.
     planora_app::commands::run_action(&mut ws, planora_app::keymap::Action::Undo);
     assert_eq!(undo_len(&ws), n0 - 1, "jetzt Rückgängig");
+}
+
+// ---- Fix-Runde 1 --------------------------------------------------------------------------------
+
+/// Deckfläche des sichtbaren Körpers `i`.
+fn top_face(s: &AppState, i: usize) -> planora_kernel::Id<planora_kernel::Face> {
+    let solid = &s.bodies[i].solid;
+    let top_z = s.bodies[i].bounds.1.z;
+    solid
+        .faces
+        .iter()
+        .find(|(id, _)| {
+            planora_sketch::plane_of_face(solid, *id)
+                .is_some_and(|f| f.z.z > 0.5 && (f.origin.z - top_z).abs() < 1e-9)
+        })
+        .map(|(id, _)| id)
+        .expect("Deckfläche")
+}
+
+/// Quader, Skizze auf seiner Deckfläche, zweiter Quader. Der Marker steht hinter dem ersten
+/// Quader, und der ist danach höher geworden: Die Skizze dahinter trägt einen veralteten
+/// Ebenen-Hinweis, den erst das Nachrechnen ersetzt. Liefert `[quader, skizze, zweiter]`.
+fn stale_sketch_behind_marker() -> (Workspace, [FeatureId; 3]) {
+    let mut ws = Workspace::new(None, Config::default());
+    let s = &mut ws.active_tab_mut().state;
+    let b = s.create_box(DVec3::splat(10.0)).unwrap();
+    let face = top_face(s, 0);
+    let sk = s.new_sketch_on_face(0, face).unwrap();
+    s.close_sketch();
+    let b2 = s.create_box(DVec3::splat(5.0)).unwrap();
+    ws.observe_history(false);
+    history_bar::move_marker(&mut ws.active_tab_mut().state, 1).unwrap();
+    ws.observe_history(false);
+    history_bar::open_step(&mut ws, b);
+    let tab = ws.active_tab_mut();
+    let mut d = tab.feature_dialog.take().unwrap();
+    d.set_box_size(DVec3::new(10.0, 10.0, 20.0));
+    d.apply(&mut tab.state).unwrap();
+    ws.observe_history(false);
+    assert_eq!(marker(&ws), 1);
+    assert!(ws.active_tab().state.edit_marker.is_none());
+    (ws, [b, sk, b2])
+}
+
+#[test]
+fn abbrechen_hinter_m0_hinterlaesst_auch_nachgerechnetes_nicht() {
+    // Fix-Runde 1, I1: Der Sprung nach vorn rechnet die Skizze nach (neuer Ebenen-Hinweis). Ein
+    // Bild bei offenem Dialog macht daraus keinen Schritt, Abbrechen stellt alles wieder her.
+    let (mut ws, [_, _, b2]) = stale_sketch_behind_marker();
+    ws.active_tab_mut().history_mut().mark_saved();
+    assert!(!ws.active_tab().is_dirty());
+    let n0 = undo_len(&ws);
+    let before = ws.active_tab().state.document.snapshot();
+    history_bar::open_step(&mut ws, b2);
+    assert_eq!(marker(&ws), 3);
+    assert!(
+        !ws.active_tab().state.snapshot().same_content(&before),
+        "das Nachrechnen hat zurückgeschrieben (sonst prüft der Test nichts)"
+    );
+    ws.observe_history(false);
+    assert_eq!(undo_len(&ws), n0, "kein Schritt bei offenem Dialog");
+    cancel_dialog(&mut ws);
+    let tab = ws.active_tab();
+    assert_eq!(undo_len(&ws), n0, "Abbrechen: kein Schritt");
+    assert_eq!(tab.state.document.marker(), 1);
+    assert!(
+        tab.state.document.snapshot().same_content(&before),
+        "Dokument wie vor dem Öffnen"
+    );
+    assert!(!tab.is_dirty(), "gespeichert bleibt gespeichert");
+}
+
+#[test]
+fn bestaetigen_hinter_m0_ist_ein_schritt_mit_dem_nachgerechneten() {
+    let (mut ws, [_, sk, b2]) = stale_sketch_behind_marker();
+    let n0 = undo_len(&ws);
+    let hint = |ws: &Workspace| {
+        ws.active_tab()
+            .state
+            .document
+            .snapshot()
+            .features
+            .iter()
+            .find(|f| f.id == sk)
+            .unwrap()
+            .kind
+            .clone()
+    };
+    let stale = hint(&ws);
+    history_bar::open_step(&mut ws, b2);
+    ws.observe_history(false);
+    assert_eq!(undo_len(&ws), n0, "kein Schritt bei offenem Dialog");
+    let tab = ws.active_tab_mut();
+    let mut d = tab.feature_dialog.take().unwrap();
+    d.set_box_size(DVec3::splat(7.0));
+    d.apply(&mut tab.state).unwrap();
+    ws.observe_history(false);
+    let tab = ws.active_tab();
+    assert_eq!(undo_len(&ws), n0 + 1, "genau ein Schritt");
+    assert_eq!(tab.state.document.marker(), 1);
+    assert_eq!(tab.history().current().marker, 1);
+    assert_eq!(tab.history().peek_undo().unwrap().marker, 1);
+    assert_ne!(hint(&ws), stale, "das Nachgerechnete liegt im Schritt");
+    // Rückgängig nimmt beides zurück.
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(hint(&ws), stale);
+}
+
+#[test]
+fn tab_wechsel_laesst_die_bearbeitung_im_tab() {
+    // Minor 1: Dialoge und Sprung liegen je Tab; der Hintergrund-Tab schreibt m0.
+    let (mut ws, ids) = four_boxes();
+    history_bar::open_step(&mut ws, ids[1]);
+    assert_eq!(marker(&ws), 2);
+    let other = ws.new_tab();
+    ws.activate(other);
+    ws.observe_history(false);
+    ws.activate(0);
+    let tab = ws.active_tab();
+    assert!(tab.feature_dialog.is_some(), "Fenster im Tab offen");
+    assert_eq!(tab.state.document.marker(), 2, "Sprung steht weiter");
+    assert_eq!(tab.state.snapshot().marker, 4, "das Bild trägt m0");
+    cancel_dialog(&mut ws);
+    assert_eq!(marker(&ws), 4);
+}
+
+#[test]
+fn messen_bei_offener_skizzenbearbeitung_laesst_den_sprung() {
+    // Minor 1: „Messen“ schließt die Fenster (close_dialogs), die Skizze bleibt offen und mit ihr
+    // der Sprung; „Skizze fertig stellen“ kehrt zurück.
+    let mut ws = Workspace::new(None, Config::default());
+    let s = &mut ws.active_tab_mut().state;
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.close_sketch();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.create_box(DVec3::splat(11.0)).unwrap();
+    ws.observe_history(false);
+    history_bar::open_step(&mut ws, sk);
+    assert_eq!(marker(&ws), 1);
+    planora_app::app::open_measure(&mut ws);
+    assert!(ws.active_tab().measure_dialog.is_some(), "Messen offen");
+    assert_eq!(ws.active_tab().state.open_sketch_id(), Some(sk));
+    assert_eq!(marker(&ws), 1, "Sprung bleibt");
+    ws.observe_history(false);
+    assert_eq!(marker(&ws), 1);
+    ws.active_tab_mut().state.close_sketch();
+    ws.observe_history(false);
+    assert_eq!(marker(&ws), 3);
 }

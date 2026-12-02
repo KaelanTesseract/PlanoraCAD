@@ -382,6 +382,11 @@ pub struct AppState {
     /// Vorübergehender Markersprung beim Bearbeiten eines Schritts (Spec §4.10, wie Fusion):
     /// gesetzt von [`AppState::begin_edit_marker`], beendet von [`AppState::end_edit_marker`].
     pub edit_marker: Option<EditMarker>,
+    /// Bild des Dokuments vor dem Öffnen der Bearbeitung (echter Marker `m0`) und Bild gleich
+    /// nach dem Sprung (Marker `m0`, mit allem, was das Nachrechnen der übersprungenen Schritte
+    /// in die Definitionen zurückschreibt). Gleicht das Dokument beim Ende noch dem zweiten,
+    /// wurde nichts geändert: Dann gilt wieder genau das erste (Abbrechen hinterlässt nichts).
+    edit_before: Option<(planora_feature::Snapshot, Option<planora_feature::Snapshot>)>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
@@ -1123,6 +1128,7 @@ impl AppState {
             edit_request: None,
             plugin_edit_requests: Vec::new(),
             edit_marker: None,
+            edit_before: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
             plugin_owners: BTreeMap::new(),
@@ -1891,7 +1897,7 @@ impl AppState {
     /// Marker, auf den eine Bearbeitung zurückkehrt: vor den ersten Schritt, der beim Öffnen
     /// hinter `m0` stand; war `m0` das Ende, wieder das Ende. Ist jener Schritt fort, `m0`,
     /// höchstens die Länge der Liste. Ohne Bearbeitung der jetzige Marker.
-    fn edit_return_marker(&self) -> usize {
+    pub(crate) fn edit_return_marker(&self) -> usize {
         let Some(e) = &self.edit_marker else {
             return self.document.marker();
         };
@@ -1914,24 +1920,58 @@ impl AppState {
             Some(e) => (e.m0, e.rest),
             None => {
                 let m = self.document.marker();
+                self.edit_before = Some((self.document.snapshot(), None));
                 (m, self.document.features().get(m).map(|f| f.id))
             }
         };
+        // Ein zweites Öffnen zählt als unverändert nur, solange seit dem Sprung nichts geschah.
+        let untouched = self.edit_untouched();
         self.edit_marker = Some(EditMarker { m0, step, rest });
         self.jump_marker(idx + 1);
+        let jumped = untouched.then(|| self.snapshot());
+        if let Some((_, j)) = self.edit_before.as_mut() {
+            *j = jumped;
+        }
         Ok(())
     }
 
     /// Beendet das Bearbeiten (Bestätigen oder Abbrechen): Der Marker kehrt auf `m0` zurück
     /// (höchstens die Länge der Liste, vor `m0` eingefügte Schritte zählen mit) und das Dokument
     /// rechnet neu, was sich geändert hat. Ohne Bearbeitung geschieht nichts.
+    ///
+    /// Gleicht das Dokument noch dem Stand gleich nach dem Sprung (Abbrechen, oder Bestätigen
+    /// ohne Änderung), gilt wieder genau das Bild vor dem Öffnen: Auch was das Nachrechnen der
+    /// übersprungenen Schritte zurückgeschrieben hat (Skizzen-Hinweise, Leinwandlage,
+    /// Stücklistenblätter), fällt weg, und es entsteht kein Schritt. Sonst bleibt alles, und die
+    /// Änderung wird mit dem Nachgerechneten genau ein Schritt.
     pub fn end_edit_marker(&mut self) {
         if self.edit_marker.is_none() {
             return;
         }
         let back = self.edit_return_marker();
+        let untouched = self.edit_untouched();
         self.edit_marker = None;
+        let before = self.edit_before.take().map(|(b, _)| b);
         self.jump_marker(back);
+        // Nur zurückholen, was das Nachrechnen wirklich geändert hat.
+        if let (true, Some(before)) = (untouched, before)
+            && !self.document.snapshot().same_content(&before)
+        {
+            if let Err(e) = self.document.restore(before) {
+                self.message = Some(e.to_string());
+            }
+            self.refresh();
+        }
+    }
+
+    /// Gleicht das Dokument (mit dem Marker der Rückkehr) dem Stand gleich nach dem Sprung?
+    /// Ohne Bearbeitung: wahr.
+    fn edit_untouched(&self) -> bool {
+        match (&self.edit_marker, &self.edit_before) {
+            (None, _) => true,
+            (Some(_), Some((_, Some(jumped)))) => self.snapshot().same_content(jumped),
+            (Some(_), _) => false,
+        }
     }
 
     /// Wie [`AppState::end_edit_marker`], aber nur, wenn gerade `step` bearbeitet wird.
@@ -2057,6 +2097,7 @@ impl AppState {
         // Eine Bearbeitung endet ohne Rückkehr: Es gilt der Marker des zurückgeholten Bilds
         // (Ruling F1).
         self.edit_marker = None;
+        self.edit_before = None;
         self.forget_gone_groups();
         self.rebuild_name_counters();
         // Eine offene Skizze verwerfen: Ihr Entwurf (samt Verlauf) gehört zum alten Dokument.

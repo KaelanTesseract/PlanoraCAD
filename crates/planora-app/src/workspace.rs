@@ -463,6 +463,14 @@ impl DocTab {
     }
 
     fn observe_document(&mut self, gesture: bool) {
+        // Während einer Bearbeitung mit Markersprung (Spec §4.10) entsteht kein Schritt: Das
+        // Nachrechnen der übersprungenen Schritte ist noch keine Änderung. Die offene Änderung
+        // bleibt offen (der Zähler wird nicht übernommen) und wird nach dem Bestätigen genau ein
+        // Schritt; ein Abbrechen stellt das Bild vor dem Öffnen wieder her
+        // ([`crate::state::AppState::end_edit_marker`]).
+        if self.state.edit_marker.is_some() {
+            return;
+        }
         if !self
             .tracker
             .observe(self.state.document.edit_count(), gesture)

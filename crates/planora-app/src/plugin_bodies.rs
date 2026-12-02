@@ -331,6 +331,33 @@ pub fn settle_edits(ws: &mut crate::workspace::Workspace) {
     }
 }
 
+/// Bricht ein offenes Bearbeiten eines Plug-in-Körpers im aktiven Tab ab (Strg+Z, Restpunkte-
+/// Regel): Der Marker kehrt zurück, die Dialoge des Besitzers schließen, und der Besitzer
+/// bekommt für jeden `cancel`, wie beim Knopf „Abbrechen“. `true`, wenn eines offen war.
+pub fn cancel_edit(ws: &mut crate::workspace::Workspace) -> bool {
+    let tab = ws.active_tab_mut();
+    let Some(owner) = tab.edit_owner() else {
+        return false;
+    };
+    tab.state.end_edit_marker();
+    let ids: Vec<String> = ws
+        .plugins
+        .dialogs
+        .iter()
+        .filter(|d| d.plugin == owner)
+        .map(|d| d.spec.id.clone())
+        .collect();
+    ws.plugins.dialogs.retain(|d| d.plugin != owner);
+    for id in ids {
+        ws.plugins.host.dialog_event(
+            &owner,
+            &id,
+            planora_plugin_host::runtime::DialogEvent::Cancel,
+        );
+    }
+    true
+}
+
 /// Nach dem Abholen der Ereignisse des Hosts ([`crate::plugins::show`]): Was ein Plug-in nach
 /// `on-edit-body` geöffnet hat, ist jetzt bekannt; ohne Offenes endet das Bearbeiten.
 pub fn after_poll(ws: &mut crate::workspace::Workspace) {

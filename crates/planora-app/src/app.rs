@@ -1775,12 +1775,11 @@ fn history_step(ws: &mut Workspace, undo: bool) {
     if long || tools {
         return;
     }
-    // Ebenso ein Bearbeiten, das noch offen ist (etwa im Dialog des Plug-ins): Es ist ein
-    // laufender Befehl. Dieser Druck beendet es (Marker zurück auf `m0`, kein Schritt).
-    // Skizze und Bearbeiten-Fenster haben eigene Regeln (eigener Verlauf, Sperre R8).
-    let tab = ws.active_tab_mut();
-    if tab.edit_owner().is_some() {
-        tab.state.end_edit_marker();
+    // Ebenso ein Bearbeiten eines Plug-in-Körpers, das noch offen ist (etwa im Dialog des
+    // Plug-ins): Es ist ein laufender Befehl. Dieser Druck bricht es ab (Dialog zu, das Plug-in
+    // bekommt seinen Abbruch, Marker zurück auf `m0`, kein Schritt). Skizze und
+    // Bearbeiten-Fenster haben eigene Regeln (eigener Verlauf, Sperre R8).
+    if crate::plugin_bodies::cancel_edit(ws) {
         return;
     }
     step_history(ws, undo);

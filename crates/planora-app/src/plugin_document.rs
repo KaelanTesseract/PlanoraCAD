@@ -967,7 +967,9 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
                 tab.id,
                 doc,
                 &plugin_bodies,
-                tab.state.edit_marker.is_some(),
+                tab.state
+                    .edit_marker
+                    .map(|_| (doc.marker(), tab.state.edit_return_marker())),
             )
         } else {
             Vec::new()
@@ -1019,16 +1021,16 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
 /// Die Angaben für `bodies.own` im Tab `tab`: die sichtbaren Körper aus `bodies`
 /// ([`crate::plugin_bodies::body_info`]). Hülle und Volumen kommen aus `cache`, solange sich die
 /// Ergebnisstände ihrer Körper nicht geändert haben; Einträge anderer Körper des Tabs fallen weg.
-/// Während einer Bearbeitung mit Markersprung (`editing`, Spec §4.10) gelten Körper hinter dem
-/// vorübergehenden Marker weiter mit ihren gemerkten Angaben: Sie sind nur für die Dauer der
-/// Bearbeitung unberechnet, und ein Plug-in, das seine Liste mit `bodies.own` abgleicht, verlöre
-/// sie sonst beim Bestätigen.
+/// Während einer Bearbeitung mit Markersprung (Spec §4.10) gelten Körper, die nur wegen des
+/// Sprungs unberechnet sind (Index im Bereich `skipped`: ab dem vorübergehenden Marker bis vor den
+/// Marker der Rückkehr), weiter mit ihren gemerkten Angaben. Ein Plug-in, das seine Liste mit
+/// `bodies.own` abgleicht, verlöre sie sonst beim Bestätigen.
 fn own_infos(
     cache: &mut OwnCache,
     tab: u64,
     doc: &planora_feature::Document,
     bodies: &[BodyTarget],
-    editing: bool,
+    skipped: Option<(usize, usize)>,
 ) -> Vec<BodyInfo> {
     cache.retain(|(t, id), _| *t != tab || bodies.iter().any(|b| b.id == *id));
     let mut out = Vec::new();
@@ -1040,6 +1042,10 @@ fn own_infos(
             .map(|r| (r.feature.0, doc.result_version(r.feature)))
             .collect();
         let name = doc.feature(creator).map(|f| f.name.clone());
+        let jumped_over = skipped.is_some_and(|(from, to)| {
+            doc.index_of(creator)
+                .is_some_and(|i| (from..to).contains(&i))
+        });
         let cached = cache
             .get(&(tab, *id))
             .filter(|(k, _)| *k == key)
@@ -1052,13 +1058,13 @@ fn own_infos(
                     Some(i) => {
                         cache.insert((tab, *id), (key, i.clone()));
                     }
-                    None if editing => {}
+                    None if jumped_over => {}
                     None => {
                         cache.remove(&(tab, *id));
                     }
                 }
                 info.or_else(|| {
-                    editing
+                    jumped_over
                         .then(|| cache.get(&(tab, *id)).map(|(_, i)| i.clone()))
                         .flatten()
                 })
