@@ -7,6 +7,13 @@
 //! jeder Teil darunter ohne Folgen gelesen (kein Verweis, keine Junction) und das Ergebnis muss
 //! unter dem Bereich liegen. Zwischendateien (`*.planora-part`) sind für das Plug-in unsichtbar.
 //!
+//! Grenze dieser Prüfung (TOCTOU): Zwischen Prüfen und Öffnen liegt eine kurze Lücke. Ersetzt in
+//! genau diesem Augenblick ein anderes Programm einen geprüften Ordner durch einen Verweis, folgt
+//! das Öffnen ihm. Das Plug-in selbst kann keinen Verweis anlegen (die Schnittstelle kennt keinen);
+//! das kann nur ein Programm des Nutzers mit dessen Rechten, und das käme ohnehin überall hin.
+//! Ein Öffnen relativ zu einem offenen Ordner (`openat` ohne Folgen) schlösse die Lücke, gibt es
+//! in `std` aber nicht für alle Systeme; darum bleibt sie bewusst offen.
+//!
 //! Alle Zugriffe laufen ohne Sperre des Hosts; eigene Sperren schützen die offenen Anhänge und den
 //! Zähler der Belegung. Der Zähler wird beim Anlegen einmal von der Platte gezählt und danach bei
 //! jedem Schreiben fortgeschrieben (Schreiben bleibt billig). Wer schreibt, reserviert die Bytes
@@ -44,7 +51,13 @@ pub struct Datenordner {
     anhaenge: Mutex<Anhaenge>,
     /// Belegung und laufende Reservierungen.
     stand: Mutex<Stand>,
+    /// Test-Haken ([`Self::set_write_hook`]): läuft in `write`, nachdem die Bytes reserviert sind.
+    schreib_haken: Mutex<Option<WriteHook>>,
 }
+
+/// Ein Test-Haken in `write` (siehe [`Datenordner::set_write_hook`]).
+#[doc(hidden)]
+pub type WriteHook = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// Der Zähler der Belegung eines Datenordners.
 #[derive(Default)]
@@ -111,12 +124,20 @@ impl Datenordner {
             grenze: u64::from(data_mb) << 20,
             anhaenge: Mutex::new(Anhaenge::default()),
             stand: Mutex::new(Stand::default()),
+            schreib_haken: Mutex::new(None),
         };
         // Ein Fehler hier zeigt sich beim ersten Zugriff (der legt die Ordner erneut an).
         let _ = d.bereich(Area::Data);
         let _ = d.bereich(Area::Cache);
         d.neu_zaehlen();
         d
+    }
+
+    /// Nur für Tests: `hook` läuft in jedem `write` nach dem Reservieren und vor dem Schreiben der
+    /// Zwischendatei (hält so eine Reservierung offen).
+    #[doc(hidden)]
+    pub fn set_write_hook(&self, hook: WriteHook) {
+        *self.schreib_haken.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     fn stand(&self) -> std::sync::MutexGuard<'_, Stand> {
@@ -217,6 +238,18 @@ impl Datenordner {
 
     /// Der echte Pfad zu `rel` im Bereich `a`, oder ein Fehler (siehe Modulbeschreibung).
     fn ziel(&self, a: Area, rel: &str, usage: Use) -> Result<PathBuf, String> {
+        self.ziel_neu(a, rel, usage, &mut Vec::new())
+    }
+
+    /// Wie [`Self::ziel`]; die Ordner, die es dabei neu anlegt ([`Use::Write`]), kommen der Reihe
+    /// nach in `angelegt` (für [`wegraeumen`], wenn das Schreiben danach scheitert).
+    fn ziel_neu(
+        &self,
+        a: Area,
+        rel: &str,
+        usage: Use,
+        angelegt: &mut Vec<PathBuf>,
+    ) -> Result<PathBuf, String> {
         check_rel_path(rel)?;
         if usage != Use::List && rel.is_empty() {
             return Err(tr!("plugin-folder-bad-path", path = rel));
@@ -251,7 +284,7 @@ impl Datenordner {
                     } else {
                         // Unterordner beim Schreiben anlegen (einzeln: nie durch einen Verweis).
                         match fs::create_dir(&cur) {
-                            Ok(()) => {}
+                            Ok(()) => angelegt.push(cur.clone()),
                             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                             Err(e) => return Err(failed(&e)),
                         }
@@ -351,13 +384,37 @@ impl Datenordner {
     }
 
     /// Schreibt die Datei `rel` atomar (Zwischendatei neben dem Ziel, dann umbenennen); fehlende
-    /// Unterordner werden angelegt. Die Bytes sind vorher reserviert (`data-mb`).
+    /// Unterordner werden angelegt. Die Bytes sind vorher reserviert (`data-mb`). Scheitert es,
+    /// sind die dafür neu angelegten Ordner wieder fort.
     pub fn write(&self, a: Area, rel: &str, bytes: &[u8]) -> Result<(), String> {
         check_size(bytes.len())?;
-        let p = self.ziel(a, rel, Use::Write)?;
+        let mut angelegt = Vec::new();
+        let r = self.write_in(a, rel, bytes, &mut angelegt);
+        if r.is_err() {
+            wegraeumen(&angelegt);
+        }
+        r
+    }
+
+    fn write_in(
+        &self,
+        a: Area,
+        rel: &str,
+        bytes: &[u8],
+        angelegt: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let p = self.ziel_neu(a, rel, Use::Write, angelegt)?;
         let alt = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
         let neu = bytes.len() as u64;
         self.reservieren(neu, alt)?;
+        let haken = self
+            .schreib_haken
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(h) = haken {
+            h();
+        }
         // Die Zwischendatei zählt nicht (die Reservierung steht für sie); Umbenennen und Abrechnen
         // geschehen zusammen unter der Sperre, damit ein Neuzählen nie dazwischen fällt.
         // Die Reservierung wird auf jedem Weg genau einmal frei.
@@ -379,28 +436,76 @@ impl Datenordner {
     }
 }
 
-/// Schreibt `bytes` in eine neue Zwischendatei neben `p`.
+/// Die atomare Schreibfunktion des Hosts: [`zwischendatei`], dann [`umbenennen`] (mit
+/// Festschreiben des Ordners unter Unix). Genutzt für den Datenordner (dort in zwei Schritten,
+/// wegen der Abrechnung dazwischen) und den Zwischenspeicher der übersetzten Plug-ins.
+///
+/// Bewusst eine eigene Kopie von `planora_project::fsutil::atomic_write_unique` (gleiche Regeln:
+/// eigener Name je Aufruf, `create_new`, bei belegtem Namen der nächste, Datei- und
+/// Ordner-sync): Der Host hängt nicht von `planora-project` ab (Crate-Grenze, Restpunkte Task 5),
+/// und seine Fehler enthalten nie einen Pfad.
+pub(crate) fn write_atomic(p: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = zwischendatei(p, bytes)?;
+    umbenennen(&tmp, p)
+}
+
+/// So viele Namen versucht [`zwischendatei`], bevor es aufgibt.
+const TMP_TRIES: u32 = 16;
+
+/// Schreibt `bytes` in eine neue Zwischendatei `<p>.<Prozess>-<Zähler>.planora-part` neben `p`
+/// (`create_new`: folgt nie einem Verweis). Ist der Name belegt (ein fremder Eintrag, ein Rest,
+/// ein Verweis), bleibt der Eintrag unberührt und der nächste Name wird versucht (E2-033).
 fn zwischendatei(p: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    zwischendatei_mit(bytes, &mut || {
+        let n = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut tmp = p.as_os_str().to_owned();
+        tmp.push(format!(".{}-{n}{PART_SUFFIX}", std::process::id()));
+        PathBuf::from(tmp)
+    })
+}
+
+/// Wie [`zwischendatei`] mit den Namen aus `next_tmp` (für Tests einspeisbar).
+fn zwischendatei_mit(
+    bytes: &[u8],
+    next_tmp: &mut dyn FnMut() -> PathBuf,
+) -> Result<PathBuf, String> {
     use std::io::Write;
-    let n = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let mut tmp = p.as_os_str().to_owned();
-    tmp.push(format!(".{}-{n}{PART_SUFFIX}", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    let written = (|| -> std::io::Result<()> {
-        let mut f = fs::OpenOptions::new()
+    let mut last = None;
+    for _ in 0..TMP_TRIES {
+        let tmp = next_tmp();
+        let mut f = match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()
-    })();
-    if let Err(e) = written {
-        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            .open(&tmp)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last = Some(e);
+                continue;
+            }
+            Err(e) => return Err(failed(&e)),
+        };
+        let written = f.write_all(bytes).and_then(|()| f.sync_all());
+        drop(f);
+        if let Err(e) = written {
             let _ = fs::remove_file(&tmp);
+            return Err(failed(&e));
         }
-        return Err(failed(&e));
+        return Ok(tmp);
     }
-    Ok(tmp)
+    let e = last.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+    Err(failed(&e))
+}
+
+/// Entfernt die Ordner aus `angelegt` wieder (der tiefste zuerst), solange sie leer sind. Nur
+/// Ordner, die dieser Aufruf selbst angelegt hat: ein vorhandener leerer Ordner bleibt. Legt ein
+/// zweiter Schreiber (ein Job) gleichzeitig eine Datei darin an, ist der Ordner nicht leer und
+/// bleibt; fällt sein Anlegen genau zwischen unser Anlegen und Entfernen, scheitert sein Schreiben
+/// mit einem Dateifehler (selten, ohne Schaden; ein neuer Versuch legt den Ordner wieder an).
+fn wegraeumen(angelegt: &[PathBuf]) {
+    for dir in angelegt.iter().rev() {
+        let _ = fs::remove_dir(dir);
+    }
 }
 
 /// Ersetzt `p` durch die Zwischendatei `tmp` (unter Windows mit kurzen Wiederholungen, falls ein
@@ -409,7 +514,10 @@ fn umbenennen(tmp: &Path, p: &Path) -> Result<(), String> {
     let mut last = None;
     for _ in 0..5 {
         match fs::rename(tmp, p) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                stuecke::ordner_festschreiben(p);
+                return Ok(());
+            }
             Err(e) => last = Some(e),
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -434,10 +542,20 @@ impl Datenordner {
         besitzer: Besitzer,
     ) -> Result<(), String> {
         check_size(bytes.len())?;
-        let p = self.ziel(a, rel, Use::Write)?;
-        let neu = bytes.len() as u64;
-        self.reservieren(neu, 0)?;
-        self.mit_anhaengen(neu, |an| (an.append_als(&p, bytes, besitzer), 0))
+        let mut angelegt = Vec::new();
+        let r = self
+            .ziel_neu(a, rel, Use::Write, &mut angelegt)
+            .and_then(|p| {
+                let neu = bytes.len() as u64;
+                self.reservieren(neu, 0)?;
+                self.mit_anhaengen(neu, |an| (an.append_als(&p, bytes, besitzer), 0))
+            });
+        // Abgelehnt (etwa `data-full`): keine leeren Ordner zurücklassen. Ein gescheitertes
+        // `append` lässt keine Zwischendatei darin (siehe `Anhaenge::append`).
+        if r.is_err() {
+            wegraeumen(&angelegt);
+        }
+        r
     }
 
     /// Ersetzt das Ziel `rel` atomar durch seine Zwischendatei.
@@ -648,5 +766,40 @@ pub fn clear_cache_in(root: &Path, plugin: &str) -> Result<(), String> {
         Err(e) => Err(failed(&e)),
         Ok(m) if is_link(&m) => Err(tr!("plugin-folder-link")),
         Ok(_) => leeren(&dir),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// E2-033 (Host): Ist der Name der Zwischendatei belegt, bleibt der fremde Eintrag
+    /// unberührt, und der nächste Name wird versucht.
+    #[test]
+    fn host_write_retries_on_existing_temp() {
+        let d = std::env::temp_dir().join(format!(
+            "planora-host-tmp-{}-{}",
+            std::process::id(),
+            WRITE_COUNTER.load(Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let belegt = d.join("z.bin.1.planora-part");
+        fs::write(&belegt, b"fremd").unwrap();
+        let frei = d.join("z.bin.2.planora-part");
+        let mut namen = [belegt.clone(), frei.clone()].into_iter();
+        let tmp = zwischendatei_mit(b"neu", &mut || namen.next().unwrap()).unwrap();
+        assert_eq!(tmp, frei);
+        assert_eq!(
+            fs::read(&belegt).unwrap(),
+            b"fremd",
+            "fremder Eintrag unberührt"
+        );
+        umbenennen(&tmp, &d.join("z.bin")).unwrap();
+        assert_eq!(fs::read(d.join("z.bin")).unwrap(), b"neu");
+        // Über die eine Schreibfunktion des Hosts.
+        write_atomic(&d.join("z.bin"), b"zwei").unwrap();
+        assert_eq!(fs::read(d.join("z.bin")).unwrap(), b"zwei");
+        let _ = fs::remove_dir_all(&d);
     }
 }

@@ -80,6 +80,9 @@ pub const KENNUNGEN: &[&str] = &[
     "build-failed-no-rustup",
     "licenses-bad",
     "package-not-utf8",
+    // Kennung des Paketlesers (`planora-plugin-package`), steht mit Text hier, damit Werkzeug und
+    // Programm dieselben Paketfehler kennen.
+    "duplicate-entry",
     "licenses-too-large",
     "package-too-large",
     "zip-read-too-large",
@@ -95,6 +98,7 @@ pub const KENNUNGEN: &[&str] = &[
     "language-keys-differ",
     "icon-not-png",
     "icon-too-large",
+    "icon-svg-unsafe",
     "wasm-too-large",
     "too-many-entries",
     "license-not-gpl-compatible",

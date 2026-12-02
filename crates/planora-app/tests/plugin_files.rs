@@ -577,7 +577,10 @@ fn append_then_finish_replaces_target_atomically() {
     hat(&befehl(&mut ws, &ctx, "stueck-halb"), "halb ok");
     // Bis `finish` bleibt das Ziel, wie es war; die Zwischendatei liegt daneben.
     assert_eq!(std::fs::read(&b).unwrap(), b"alt");
-    assert_eq!(namen(&daten), ["b.txt", "b.txt.planora-part"]);
+    assert_eq!(
+        namen(&daten),
+        ["b.txt", "b.txt.planora.test-faelle.planora-part"]
+    );
     hat(&befehl(&mut ws, &ctx, "stueck-fertig"), "fertig ok");
     assert_eq!(std::fs::read(&b).unwrap(), b"teil1 teil2");
     assert_eq!(namen(&daten), ["b.txt"]);
@@ -629,7 +632,11 @@ fn instance_end_mid_append_keeps_target() {
     // Neustart.
     ziel_waehlen(&mut ws, &ctx, &b);
     hat(&befehl(&mut ws, &ctx, "stueck-halb"), "halb ok");
-    assert!(daten.join("b.txt.planora-part").exists());
+    assert!(
+        daten
+            .join("b.txt.planora.test-faelle.planora-part")
+            .exists()
+    );
     ws.plugins.restart(FAELLE);
     warten(&mut ws, &ctx);
     pruefen(&daten);
@@ -821,4 +828,324 @@ fn job_reads_chosen_file() {
         assert!(start.elapsed() < Duration::from_secs(30), "Job kam nicht");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+// ---- Restpunkte Task 5: Filter, Fehlerpfade, Generationen, egui-Klicks, eigene Anhänge ----
+
+fn filter(label: &str, ext: &[&str]) -> planora_plugin_host::runtime::FileFilter {
+    planora_plugin_host::runtime::FileFilter {
+        label_key: label.into(),
+        extensions: ext.iter().map(|e| e.to_string()).collect(),
+    }
+}
+
+/// Die Namen der Dateien, die die Auswahl gerade zeigt.
+fn gezeigt(c: &planora_app::file_chooser::FileChooser) -> Vec<String> {
+    let mut n: Vec<String> = c
+        .entries()
+        .iter()
+        .filter(|e| !e.is_dir)
+        .map(|e| e.name.clone())
+        .collect();
+    n.sort();
+    n
+}
+
+/// E2-012: Mehrere Filter eines Plug-ins bleiben getrennt (je Filter ein Dateityp wie im
+/// System-Dialog); die Liste zeigt die Dateien des gewählten, beim Speichern kommt seine Endung
+/// an den Namen.
+#[test]
+fn filters_stay_separate() {
+    use planora_app::file_chooser::FileType;
+    use planora_app::plugin_files::FileRequest;
+    let root = common::temp_root("filter-getrennt");
+    std::fs::create_dir_all(&root).unwrap();
+    for n in ["a.txt", "b.png", "c.csv", "d.bin"] {
+        std::fs::write(root.join(n), "x").unwrap();
+    }
+    let texte = |k: &str| format!("<{k}>");
+    let mut r = FileRequest::new(
+        "p.x".into(),
+        1,
+        1,
+        FileMode::Save,
+        &[filter("text", &["txt", "csv"]), filter("bild", &["PNG"])],
+        &texte,
+        "neu",
+        root.clone(),
+    );
+    assert_eq!(
+        r.chooser.file_types(),
+        [
+            FileType {
+                label: "<text>".into(),
+                extensions: vec!["txt".into(), "csv".into()]
+            },
+            FileType {
+                label: "<bild>".into(),
+                extensions: vec!["png".into()]
+            },
+        ]
+    );
+    assert_eq!(r.chooser.file_type(), 0);
+    assert_eq!(gezeigt(&r.chooser), ["a.txt", "c.csv"]);
+    assert_eq!(r.chooser.target(), Some(root.join("neu.txt")));
+    r.chooser.set_file_type(1);
+    assert_eq!(gezeigt(&r.chooser), ["b.png"]);
+    assert_eq!(r.chooser.target(), Some(root.join("neu.png")));
+    assert_eq!(
+        planora_app::file_chooser::file_type_text(&r.chooser.file_types()[0]),
+        "<text> (*.txt; *.csv)"
+    );
+}
+
+/// E2-036: Mehrteilige Endungen (`tar.gz`) bleiben im Filter und werden gegen das Ende des ganzen
+/// Namens geprüft.
+#[test]
+fn multi_part_extension_matches() {
+    use planora_app::plugin_files::{FileRequest, filter_extensions};
+    let f = filter(
+        "archiv",
+        &["*.tar.gz", ".Tar.Bz2", "tar..gz", "tar.", "zip"],
+    );
+    assert_eq!(filter_extensions(&f), ["tar.gz", "tar.bz2", "zip"]);
+    let root = common::temp_root("filter-mehrteilig");
+    std::fs::create_dir_all(&root).unwrap();
+    for n in ["a.tar.gz", "b.gz", "c.tar", "d.zip", "e.TAR.GZ"] {
+        std::fs::write(root.join(n), "x").unwrap();
+    }
+    let texte = |k: &str| k.to_string();
+    let r = FileRequest::new(
+        "p.x".into(),
+        1,
+        1,
+        FileMode::Save,
+        &[f],
+        &texte,
+        "paket",
+        root.clone(),
+    );
+    assert_eq!(gezeigt(&r.chooser), ["a.tar.gz", "d.zip", "e.TAR.GZ"]);
+    assert_eq!(r.chooser.target(), Some(root.join("paket.tar.gz")));
+}
+
+/// E2-037: `folder.write` im Fehlerfall (das Ziel lässt sich nicht ersetzen, hier unter Windows
+/// schreibgeschützt; unter Linux läuft die Prüfkopie als root und darf das): Fehler ohne Pfad,
+/// das Ziel bleibt, keine Zwischendatei bleibt liegen.
+#[cfg(windows)]
+#[test]
+fn folder_write_error_path() {
+    let (mut ws, ctx, root) = arbeitsbereich("ordner-fehler");
+    let daten = root.join("daten");
+    let neu = daten.join("neu.txt");
+    std::fs::write(&neu, "alt").unwrap();
+    let mut rechte = std::fs::metadata(&neu).unwrap().permissions();
+    rechte.set_readonly(true);
+    std::fs::set_permissions(&neu, rechte.clone()).unwrap();
+    ordner_erlauben(&mut ws, &ctx, Answer::Allow, &daten, true);
+    let m = befehl(&mut ws, &ctx, "ordner-schreiben");
+    let fehler = planora_i18n::tr!("plugin-file-failed", error = "");
+    hat(&m, &fehler);
+    assert!(!m.iter().any(|t| t.contains("geschrieben")), "{m:?}");
+    let pfad = root.display().to_string();
+    let roh = std::fs::canonicalize(&root).unwrap().display().to_string();
+    assert!(
+        !m.iter()
+            .any(|t| t.contains(&pfad) || t.contains(&roh) || t.contains("daten")),
+        "Pfad im Fehler: {m:?}"
+    );
+    assert_eq!(std::fs::read(&neu).unwrap(), b"alt");
+    assert_eq!(namen(&daten), ["neu.txt"], "keine Zwischendatei");
+    #[allow(
+        clippy::permissions_set_readonly_false,
+        reason = "nur Aufräumen im Test"
+    )]
+    rechte.set_readonly(false);
+    std::fs::set_permissions(&neu, rechte).unwrap();
+}
+
+/// E2-037: Eine Dateiwahl, die noch der alten Instanz gehört (die Instanz wurde neu gestartet,
+/// bevor der Nutzer gewählt hat), vergibt keinen Griff: weder die neue Instanz noch ein anderer
+/// Aufruf kann die Datei damit lesen.
+#[test]
+fn stale_generation_handle_refused() {
+    let (mut ws, ctx, root) = arbeitsbereich("alte-generation");
+    let a = root.join("daten").join("a.txt");
+    std::fs::write(&a, "abc").unwrap();
+    plugin_document::run_command(&mut ws, FAELLE, "datei");
+    bild(&mut ws, &ctx);
+    let alt = ws.plugins.file_request().expect("Datei-Dialog").generation;
+    // Neustart nur im Host: Die Dateiwahl der alten Instanz steht noch offen (das erste
+    // Ereignis der neuen Instanz, das sie wegräumt, ist noch nicht angekommen), der Nutzer wählt.
+    ws.plugins.host.restart(FAELLE);
+    assert_ne!(ws.plugins.host.generation(FAELLE), Some(alt));
+    assert_eq!(ws.plugins.file_request().map(|r| r.generation), Some(alt));
+    ws.plugins.finish_file(Some(a));
+    warten(&mut ws, &ctx);
+    for h in 1..=3 {
+        assert_eq!(
+            ws.plugins.document.files.read(FAELLE, h),
+            Err(planora_i18n::tr!("plugin-file-bad-handle")),
+            "Griff {h}"
+        );
+    }
+    hat(
+        &befehl(&mut ws, &ctx, "griff-eins"),
+        &planora_i18n::tr!("plugin-file-bad-handle"),
+    );
+}
+
+/// Ein Bild mit `events`; liefert die Texte im Bild (mit Lage).
+fn bild_mit(
+    ws: &mut Workspace,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> Vec<common::Seen> {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| plugins::show(ui.ctx(), ws));
+    let seen = common::collect_seen(&out.shapes);
+    out.drop_without_applying_deltas();
+    seen
+}
+
+/// Wartet (Bild für Bild), bis eine Meldung mit `teil` im Verlauf der Statuszeile steht (sie kann
+/// schon in einem der Bilder eines Klicks angekommen sein).
+fn im_verlauf(ws: &mut Workspace, ctx: &egui::Context, teil: &str) {
+    let start = Instant::now();
+    while !ws.plugins.status.history().any(|e| e.text.contains(teil)) {
+        bild(ws, ctx);
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "„{teil}“ kam nicht"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Klickt mit der Maus auf den Text `text` im Bild (wie ein Nutzer: bewegen, drücken, loslassen)
+/// und zeichnet danach noch ein Bild.
+fn klick(ws: &mut Workspace, ctx: &egui::Context, text: &str) -> Vec<common::Seen> {
+    let seen = bild_mit(ws, ctx, vec![]);
+    let at = common::find(&seen, text)
+        .unwrap_or_else(|| panic!("„{text}“ nicht im Bild: {}", common::join(&seen)))
+        .rect
+        .center();
+    let knopf = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bild_mit(ws, ctx, vec![egui::Event::PointerMoved(at)]);
+    bild_mit(ws, ctx, vec![knopf(true)]);
+    bild_mit(ws, ctx, vec![knopf(false)]);
+    bild_mit(ws, ctx, vec![])
+}
+
+/// E2-037: Die Ordner-Nachfrage mit echten Klicks: „Ordner wählen …“ öffnet die Auswahl, dort
+/// „Diesen Ordner wählen“, dann der Haken „auch schreiben“ und „Erlauben“. Der Ordner gilt danach
+/// mit Schreibrecht, das Plug-in schreibt hinein.
+#[test]
+fn folder_prompt_click_through_egui() {
+    let (mut ws, ctx, root) = arbeitsbereich("ordner-klicks");
+    let daten = root.join("daten");
+    plugin_document::run_command(&mut ws, FAELLE, "ordner-recht");
+    bild(&mut ws, &ctx);
+    assert_eq!(
+        ws.plugins.prompts.front().map(|p| p.right),
+        Some(Right::FsFolder)
+    );
+    klick(
+        &mut ws,
+        &ctx,
+        &planora_i18n::tr!("plugin-ask-folder-choose"),
+    );
+    let chooser = ws
+        .plugins
+        .folder_ask
+        .chooser
+        .as_mut()
+        .expect("Ordnerauswahl");
+    // Den Ordner tippt der Nutzer oben ein (Enter wechselt dorthin).
+    chooser.dir_text = daten.display().to_string();
+    assert!(chooser.go_to_text());
+    klick(&mut ws, &ctx, &planora_app::file_chooser::choose_folder());
+    assert!(ws.plugins.folder_ask.chooser.is_none(), "Auswahl zu");
+    assert_eq!(
+        ws.plugins
+            .folder_ask
+            .folder
+            .as_deref()
+            .map(|f| std::fs::canonicalize(f).unwrap()),
+        Some(std::fs::canonicalize(&daten).unwrap())
+    );
+    assert!(!ws.plugins.folder_ask.write);
+    klick(&mut ws, &ctx, &planora_i18n::tr!("plugin-ask-folder-write"));
+    assert!(ws.plugins.folder_ask.write, "Haken gesetzt");
+    klick(&mut ws, &ctx, &planora_i18n::tr!("plugin-ask-allow"));
+    im_verlauf(&mut ws, &ctx, "ergebnis: granted");
+    let g = ws.plugins.folder_grant(FAELLE).expect("Ordner frei");
+    assert!(g.write && g.saved, "{g:?}");
+    hat(&befehl(&mut ws, &ctx, "ordner-schreiben"), "geschrieben");
+    assert_eq!(std::fs::read(daten.join("neu.txt")).unwrap(), b"neu");
+}
+
+/// E2-037: Der Datei-Dialog mit echten Klicks: eine Datei in der Liste anklicken, dann „Öffnen“;
+/// das Plug-in liest sie über den neuen Griff.
+#[test]
+fn file_dialog_click_through_egui() {
+    let (mut ws, ctx, root) = arbeitsbereich("datei-klicks");
+    let daten = root.join("daten");
+    std::fs::write(daten.join("a.txt"), "hallo").unwrap();
+    std::fs::write(daten.join("b.png"), "nein").unwrap();
+    plugin_document::run_command(&mut ws, FAELLE, "datei");
+    bild(&mut ws, &ctx);
+    let r = ws.plugins.file_requests.front_mut().expect("Datei-Dialog");
+    r.chooser.dir_text = daten.display().to_string();
+    assert!(r.chooser.go_to_text());
+    // Der Filter des Plug-ins zeigt nur Textdateien.
+    let seen = bild_mit(&mut ws, &ctx, vec![]);
+    assert!(
+        common::find(&seen, "b.png").is_none(),
+        "{}",
+        common::join(&seen)
+    );
+    klick(&mut ws, &ctx, "a.txt");
+    klick(&mut ws, &ctx, &planora_i18n::tr!("chooser-open"));
+    assert!(ws.plugins.file_request().is_none(), "Dialog zu");
+    im_verlauf(&mut ws, &ctx, "datei 1: 5 Bytes");
+}
+
+/// E5-018: Zwei Plug-ins hängen an dieselbe Datei an: jedes hat seine eigene Zwischendatei
+/// `<Ziel>.<Kennung>.planora-part`, keines zerstört die des anderen.
+#[test]
+fn two_plugins_have_own_append_path() {
+    use planora_app::plugin_files::FilesShared;
+    let root = common::temp_root("zwei-anhaenge");
+    std::fs::create_dir_all(&root).unwrap();
+    let ziel = root.join("b.txt");
+    std::fs::write(&ziel, "alt").unwrap();
+    let f = FilesShared::default();
+    let ha = f.register("a.eins", ziel.clone(), FileMode::Save);
+    let hb = f.register("b.zwei", ziel.clone(), FileMode::Save);
+    f.append("a.eins", ha, b"AAA").unwrap();
+    f.append("b.zwei", hb, b"BBB").unwrap();
+    f.append("a.eins", ha, b"aaa").unwrap();
+    assert_eq!(
+        namen(&root),
+        [
+            "b.txt",
+            "b.txt.a.eins.planora-part",
+            "b.txt.b.zwei.planora-part"
+        ]
+    );
+    f.finish("a.eins", ha).unwrap();
+    assert_eq!(std::fs::read(&ziel).unwrap(), b"AAAaaa");
+    f.finish("b.zwei", hb).unwrap();
+    assert_eq!(std::fs::read(&ziel).unwrap(), b"BBB");
+    assert_eq!(namen(&root), ["b.txt"]);
 }

@@ -239,7 +239,7 @@ fn missing_plugin_falls_back() {
         .message
         .clone()
         .unwrap_or_default();
-    assert!(msg.contains("pruef"), "{msg}");
+    assert!(msg.contains("Prüfen"), "{msg}");
 }
 
 #[test]
@@ -947,4 +947,474 @@ fn undock_button_in_the_toolbar_detaches() {
     r.click(undock.center());
     assert!(abgedockt(&r));
     assert_eq!(r.area(), WorkArea::Model);
+}
+
+// -------------------------------------------------------------------------------------------
+// Restpunkte Task 11: Arbeitsbereich, Fenster, Umschalter, Leiste
+// -------------------------------------------------------------------------------------------
+
+use planora_app::canvas::toolbar;
+use planora_plugin_host::runtime::CommandContext;
+
+/// Eine kleine PNG-Datei (2 × 2, weiß).
+fn png_bytes() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut enc = png::Encoder::new(&mut bytes, 2, 2);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .unwrap()
+        .write_image_data(&[255; 16])
+        .unwrap();
+    bytes
+}
+
+/// Was ein Bild mit einer Textur malt (Netze und Rechtecke mit Bild), mit Textur und Grenzen.
+fn netze(out: &egui::FullOutput) -> Vec<(egui::TextureId, Rect)> {
+    let mut found = Vec::new();
+    let mut stack: Vec<&egui::epaint::Shape> = out.shapes.iter().map(|c| &c.shape).collect();
+    while let Some(s) = stack.pop() {
+        match s {
+            egui::epaint::Shape::Mesh(m) => found.push((m.texture_id, m.calc_bounds())),
+            egui::epaint::Shape::Rect(r) => {
+                found.push((r.fill_texture_id(), r.visual_bounding_rect()))
+            }
+            egui::epaint::Shape::Vec(v) => stack.extend(v.iter()),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// E3-004: Der Knopf der Leiste zeigt das Symbol des Befehls aus dem Paket (wie das
+/// Kontextmenü); ohne Symbol bleibt das Vorgabesymbol.
+#[test]
+fn toolbar_shows_command_icon() {
+    let r = rig("leistensymbol");
+    let host = &r.ws().plugins.host;
+    let dir = planora_app::plugin_tree::package_dir(host, FAELLE)
+        .expect("Paketordner")
+        .join("icons");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("leiste.png"), png_bytes()).unwrap();
+    let space = host
+        .workspaces()
+        .into_iter()
+        .find(|s| s.id == "pruef")
+        .expect("Arbeitsbereich");
+    let mut cmds = host.commands();
+    let erster = space.toolbar[0].buttons[0].clone();
+    let zweiter = space.toolbar[0].buttons[1].clone();
+    for c in &mut cmds {
+        if c.plugin == FAELLE && c.command == erster {
+            c.icon = Some("leiste".into());
+        }
+    }
+    let icons = toolbar::command_icons(r.ws(), &space, &cmds);
+    assert_eq!(icons.keys().collect::<Vec<_>>(), [&erster]);
+    assert!(!icons.contains_key(&zweiter));
+    // Gezeichnet: die Textur des Symbols steht im Bild, mit leerer Tabelle nicht mehr.
+    let ctx = egui::Context::default();
+    ctx.set_fonts(planora_app::fonts::definitions());
+    let tex = planora_app::plugin_icons::texture(&ctx, &icons[&erster], false)
+        .expect("Textur")
+        .id();
+    let raw = || egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+        ..Default::default()
+    };
+    let mit = ctx.run_ui(raw(), |ui| {
+        toolbar::show(ui, &space, &cmds, &icons, true);
+    });
+    let gemalt = netze(&mit);
+    mit.drop_without_applying_deltas();
+    assert!(
+        gemalt.iter().any(|(t, _)| *t == tex),
+        "Symbol des Befehls fehlt in der Leiste"
+    );
+    let leer = toolbar::CommandIcons::new();
+    let ohne = ctx.run_ui(raw(), |ui| {
+        toolbar::show(ui, &space, &cmds, &leer, true);
+    });
+    let gemalt = netze(&ohne);
+    ohne.drop_without_applying_deltas();
+    assert!(!gemalt.iter().any(|(t, _)| *t == tex));
+}
+
+/// E3-043: Das Symbol des gewählten Arbeitsbereichs steht im Feld des Umschalters, nicht daneben.
+#[test]
+fn switcher_icon_inside_combo() {
+    let mut r = rig("umschalter-symbol");
+    let dir = common::temp_root("planora-plugws-umschalter-symbol");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("pruef.png"), png_bytes()).unwrap();
+    let icon = planora_app::plugin_icons::Icon::new(&planora_app::plugin_icons::IconRef {
+        dir: dir.clone(),
+        key: "pruef".into(),
+    })
+    .expect("Symbol");
+    let list = vec![workarea_switcher::Space {
+        ws: w(),
+        label: "Prüfen".into(),
+        icon: Some(icon.clone()),
+    }];
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    let ctx = egui::Context::default();
+    ctx.set_fonts(planora_app::fonts::definitions());
+    let tex = planora_app::plugin_icons::texture(&ctx, &icon, false)
+        .expect("Textur")
+        .id();
+    let mut feld = Rect::NOTHING;
+    // Zwei Bilder: im ersten misst egui die Größen, gemalt wird danach.
+    let mut gemalt = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+                ..Default::default()
+            },
+            |ui| {
+                let state = &mut r.ws_mut().active_tab_mut().state;
+                feld = ui
+                    .scope(|ui| {
+                        workarea_switcher::show(ui, state, &list);
+                    })
+                    .response
+                    .rect;
+            },
+        );
+        gemalt = netze(&out);
+        out.drop_without_applying_deltas();
+    }
+    let symbol = gemalt
+        .into_iter()
+        .find(|(t, _)| *t == tex)
+        .map(|(_, b)| b)
+        .expect("Symbol gemalt");
+    assert!(
+        symbol.min.x > feld.min.x + 2.0 && symbol.max.x < feld.max.x,
+        "Symbol {symbol:?} liegt nicht im Feld {feld:?}"
+    );
+}
+
+/// E3-044: Verlässt der Hauptbereich die Fläche (auf welchem Weg auch immer), gilt ihr gemerkter
+/// Tastenfokus nicht weiter.
+#[test]
+fn focus_reset_on_area_switch() {
+    let mut r = rig("fokus-weg");
+    let fokus = |r: &Rig| view_state(r).had_focus;
+    // Über den Umschalter.
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    r.click(flaeche(&r).center());
+    assert!(fokus(&r), "ein Klick gibt der Fläche den Fokus");
+    wechseln(&mut r, WorkArea::Model);
+    assert!(!fokus(&r), "nach dem Wechsel über den Umschalter");
+    // Auf anderem Weg (etwa vom Baum aus): der Bereich wird einfach gesetzt.
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    r.click(flaeche(&r).center());
+    assert!(fokus(&r));
+    r.ws_mut().active_tab_mut().state.drawing_ui.area = WorkArea::Model;
+    r.settle();
+    assert!(!fokus(&r), "nach dem Wechsel auf anderem Weg");
+}
+
+/// E3-045: Fällt ein Arbeitsbereich aus, nennt die Meldung seinen Namen, nicht die Kennung.
+#[test]
+fn workspace_gone_names_workspace() {
+    let mut r = rig("weg-name");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    r.ws_mut().plugins.host.set_enabled(FAELLE, false);
+    r.settle();
+    assert_eq!(r.area(), WorkArea::Model);
+    let msg = r
+        .ws()
+        .active_tab()
+        .state
+        .message
+        .clone()
+        .unwrap_or_default();
+    assert!(msg.contains("„Prüfen“"), "{msg}");
+    assert!(!msg.contains("pruef"), "{msg}");
+}
+
+/// Der Fall `fall` des Befehls `vertrag` von test-faelle in der Fläche `pruef`.
+fn vertrag(r: &mut Rig, fall: u64) {
+    let ctx = CommandContext {
+        workspace: Some("pruef".into()),
+        target: Some(fall),
+    };
+    plugin_document::run_command_in(r.ws_mut(), FAELLE, "vertrag", ctx);
+    r.settle();
+}
+
+/// E7-002: Die Dienste der Fläche kommen nicht nur bei `HostServices` an, sondern im Speicher der
+/// gezeichneten Fläche (und in dem, was sie malt): je Dienst ein Fall von `vertrag`.
+#[test]
+fn canvas_services_reach_drawn_surface() {
+    let mut r = rig("dienste");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    let tab = r.ws().active_tab().id;
+    let shared = r.ws().plugins.document.canvas.clone();
+    let ids = |layer: &str| -> Vec<u64> {
+        shared.with_store(tab, w(), |s| {
+            s.layers()
+                .iter()
+                .find(|l| l.info.id == layer)
+                .map(|l| l.elements.keys().copied().collect())
+                .unwrap_or_default()
+        })
+    };
+    // 6 canvas.remove: zwei Linien angelegt, 41 entfernt.
+    vertrag(&mut r, 6);
+    assert_eq!(ids("vertrag"), [42]);
+    // 14 canvas.set-layers: die Ebene `vertrag` mit Reihenfolge 3, wählbar.
+    vertrag(&mut r, 14);
+    let ebene_info = shared.with_store(tab, w(), |s| {
+        s.layers()
+            .iter()
+            .find(|l| l.info.id == "vertrag")
+            .map(|l| (l.info.order, l.info.selectable))
+    });
+    assert_eq!(ebene_info, Some((3, true)));
+    assert_eq!(ids("vertrag"), [42], "die Elemente bleiben");
+    // 15 canvas.set-selection: Linie 42.
+    vertrag(&mut r, 15);
+    let wahl: Vec<u64> = shared.with_store(tab, w(), |s| s.selection.iter().copied().collect());
+    assert_eq!(wahl, [42]);
+    // 16 canvas.fit-view: die Ansicht passt sich der Linie an (vorher ein fester Maßstab).
+    {
+        let x = &mut r
+            .ws_mut()
+            .active_tab_mut()
+            .state
+            .canvas_ui
+            .views
+            .entry(w())
+            .or_default()
+            .xform;
+        x.px_per_mm = 0.5;
+        x.fit_pending = false;
+    }
+    vertrag(&mut r, 16);
+    let x = view_state(&r).xform.clone();
+    assert!(!x.fit_pending && x.px_per_mm > 5.0, "{x:?}");
+    // 18 canvas.set-grid: 2,5 mm.
+    vertrag(&mut r, 18);
+    let raster = shared.with_store(tab, w(), |s| s.grid_mm);
+    assert!((raster - 2.5).abs() < 1e-9, "{raster}");
+    // 7 canvas.want-hover: die Fläche meldet Bewegungen an.
+    assert!(!shared.with_store(tab, w(), |s| s.hover));
+    vertrag(&mut r, 7);
+    assert!(shared.with_store(tab, w(), |s| s.hover));
+    // 8 canvas.set-snap-points.
+    vertrag(&mut r, 8);
+    let fang: Vec<[f64; 2]> = shared.with_store(tab, w(), |s| s.snap_points().collect());
+    assert_eq!(fang, [[1.0, 2.0], [3.0, 4.0]]);
+    // 9 canvas.set-cursor-hint: der Hinweis steht in der Statuszeile über der Fläche.
+    vertrag(&mut r, 9);
+    let c = flaeche(&r).center();
+    r.frame(vec![Event::PointerMoved(c)]);
+    r.frame(vec![Event::PointerMoved(c + vec2(1.0, 1.0))]);
+    let status = r.ws().active_tab().state.canvas_ui.status.clone();
+    assert!(
+        status.is_some_and(|t| t.ends_with("Vertrag: Punkt wählen")),
+        "Hinweis fehlt in der Statuszeile"
+    );
+    // canvas.clear-layer: das Werkzeug zeigt eine Vorschau und räumt sie am Ende weg.
+    mit_werkzeug(&mut r);
+    r.click(flaeche(&r).center());
+    assert_eq!(ebene(&r, "vorschau"), 1);
+    r.frame(vec![esc()]);
+    r.frame(Vec::new());
+    assert_eq!(ebene(&r, "vorschau"), 0, "die Ebene ist geleert");
+    // 17 document.remove: der Abschnitt des Plug-ins entfällt, in einem Schritt.
+    plugin_document::run_command(r.ws_mut(), FAELLE, "transaktion");
+    r.settle();
+    let hat_abschnitt = |r: &Rig| {
+        r.ws()
+            .active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .is_some()
+    };
+    assert!(
+        hat_abschnitt(&r),
+        "ohne Abschnitt gäbe es nichts zu entfernen"
+    );
+    let schritte = r.ws().active_tab().history().undo_len();
+    vertrag(&mut r, 17);
+    assert!(!hat_abschnitt(&r));
+    assert_eq!(r.ws().active_tab().history().undo_len(), schritte + 1);
+}
+
+/// Alle Monitore des Tests (wie `common::Screen::with_viewports`): der Hauptmonitor und einer
+/// links daneben.
+fn monitore() -> Vec<Rect> {
+    vec![
+        Rect::from_min_size(Pos2::ZERO, vec2(5120.0, 1440.0)),
+        Rect::from_min_size(egui::pos2(-2560.0, 0.0), vec2(2560.0, 1440.0)),
+    ]
+}
+
+/// E3-048: Der Bildschirm einer abgedockten Fläche wird nicht in jedem Bild gefragt, sondern erst,
+/// wenn sich die Liste der Monitore ändert.
+#[test]
+fn screen_check_only_on_monitor_change() {
+    let mut r = rig_fenster("bildschirm-pruefung");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    abdocken(&mut r);
+    assert!(abgedockt(&r));
+    r.settle();
+    let n = detach::screen_checks();
+    for _ in 0..10 {
+        r.frame(Vec::new());
+    }
+    assert_eq!(
+        detach::screen_checks(),
+        n,
+        "ohne Änderung der Monitore keine Prüfung je Bild"
+    );
+    // Ein dritter Monitor kommt dazu: die Liste ändert sich, die Fläche wird einmal neu geprüft
+    // und bleibt abgedockt.
+    let mut neu = monitore();
+    neu.push(Rect::from_min_size(
+        egui::pos2(5120.0, 0.0),
+        vec2(1920.0, 1080.0),
+    ));
+    detach::set_test_monitors(Some(neu));
+    r.frame(Vec::new());
+    let danach = detach::screen_checks();
+    assert!(danach > n, "neue Monitorliste wird geprüft");
+    for _ in 0..5 {
+        r.frame(Vec::new());
+    }
+    assert_eq!(detach::screen_checks(), danach, "nur einmal");
+    assert!(abgedockt(&r));
+}
+
+/// E3-049: Verschwindet der Bildschirm einer abgedockten Fläche, dockt sie an wie bei „Andocken“:
+/// Das Fenster schließt, der Eintrag entfällt und ein laufendes Werkzeug endet mit `switched`.
+#[test]
+fn lost_screen_docks_and_ends_tool() {
+    let mut r = rig_fenster("bildschirm-weg");
+    wechseln(&mut r, WorkArea::Plugin(w()));
+    plugin_document::run_command(r.ws_mut(), FAELLE, "fl-werkzeug");
+    abdocken(&mut r);
+    let tab = r.ws().active_tab().id;
+    assert!(abgedockt(&r));
+    assert!(werkzeug_in(&r, tab), "das Werkzeug läuft im Fenster");
+    meldungen(&mut r);
+    // Der Hauptmonitor wird abgezogen; das Fenster lag dort.
+    detach::set_test_monitors(Some(vec![monitore()[1]]));
+    let ctx = r.ctx.clone();
+    canvas_window::sync(&ctx, r.ws_mut());
+    assert!(!abgedockt(&r), "die Fläche ist wieder angedockt");
+    assert!(!werkzeug_in(&r, tab), "das Werkzeug ist zu Ende");
+    let msgs = meldungen(&mut r);
+    assert!(
+        msgs.iter().any(|m| m.contains("werkzeug-ende switched")),
+        "{msgs:?}"
+    );
+    r.settle();
+    assert_eq!(r.ws().detach.get(Place::Canvas(w().0)), None, "Eintrag weg");
+    let runs = bildschirm(&mut r).child_runs(fenster());
+    r.settle();
+    assert_eq!(bildschirm(&mut r).child_runs(fenster()), runs, "Fenster zu");
+}
+
+/// E3-050: Rechtsklick auf einen Arbeitsbereich im Umschalter bietet „Abdocken“; die Wahl dockt
+/// die Fläche ab.
+#[test]
+fn detach_via_switcher_context_menu() {
+    let mut r = rig_fenster("umschalter-abdocken");
+    let shot = r.settle();
+    // Die Klappliste aufklappen: das Feld zeigt „Konstruktion“.
+    let feld = shot
+        .0
+        .iter()
+        .find(|(t, _)| t == "Konstruktion")
+        .map(|(_, rect)| *rect)
+        .expect("Umschalter");
+    r.click(feld.center());
+    let shot = r.settle();
+    let eintrag = shot
+        .0
+        .iter()
+        .find(|(t, rect)| t == "Prüfen" && rect.min.y > feld.max.y)
+        .map(|(_, rect)| *rect)
+        .expect("Arbeitsbereich in der Liste");
+    // Rechtsklick auf den Eintrag.
+    let at = eintrag.center();
+    let knopf = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Secondary,
+        modifiers: Modifiers::default(),
+        pressed,
+    };
+    r.frame(vec![Event::PointerMoved(at)]);
+    r.frame(vec![knopf(true)]);
+    r.frame(vec![knopf(false)]);
+    let shot = r.settle();
+    let abdocken_text = shot
+        .0
+        .iter()
+        .find(|(t, _)| t == "Abdocken")
+        .map(|(_, rect)| *rect)
+        .expect("„Abdocken“ im Kontextmenü des Eintrags");
+    assert!(!abgedockt(&r));
+    r.click(abdocken_text.center());
+    r.settle();
+    assert!(abgedockt(&r), "die Fläche ist abgedockt");
+    assert!(
+        bildschirm(&mut r).child_runs(fenster()) > 0,
+        "Fenster offen"
+    );
+}
+
+/// Prüfung Task 11: Nach einem zweiten Rechtsklick an anderer Stelle des Eintrags liegt das Menü
+/// „Abdocken“ weiter vor der Liste: Ein Klick darauf dockt ab, statt den Bereich zu wechseln.
+#[test]
+fn detach_menu_stays_above_list_after_second_right_click() {
+    let mut r = rig_fenster("umschalter-zweimal");
+    let shot = r.settle();
+    let feld = shot
+        .0
+        .iter()
+        .find(|(t, _)| t == "Konstruktion")
+        .map(|(_, rect)| *rect)
+        .expect("Umschalter");
+    r.click(feld.center());
+    let shot = r.settle();
+    let eintrag = shot
+        .0
+        .iter()
+        .find(|(t, rect)| t == "Prüfen" && rect.min.y > feld.max.y)
+        .map(|(_, rect)| *rect)
+        .expect("Arbeitsbereich in der Liste");
+    let rechts = |r: &mut Rig, at: Pos2| {
+        let knopf = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            modifiers: Modifiers::default(),
+            pressed,
+        };
+        r.frame(vec![Event::PointerMoved(at)]);
+        r.frame(vec![knopf(true)]);
+        r.frame(vec![knopf(false)]);
+    };
+    rechts(&mut r, eintrag.center());
+    r.settle();
+    // Zweiter Rechtsklick weiter links im selben Eintrag: das Menü steht dann links unten.
+    rechts(&mut r, eintrag.left_center() + vec2(4.0, 0.0));
+    let shot = r.settle();
+    let text = shot
+        .0
+        .iter()
+        .find(|(t, _)| t == "Abdocken")
+        .map(|(_, rect)| *rect)
+        .expect("Menü „Abdocken“");
+    r.click(text.center());
+    r.settle();
+    assert!(abgedockt(&r), "das Menü lag vor der Liste");
 }

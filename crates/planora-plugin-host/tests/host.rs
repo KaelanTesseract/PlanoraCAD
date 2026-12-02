@@ -1266,6 +1266,72 @@ fn long_step_survives_calls() {
     aufraeumen(&p);
 }
 
+/// E5-024: Ein offener langer Schritt endet mit dem Plug-in in jedem Fall mit genau einem
+/// `rollback` an die Dienste: beim Absturz, beim Abschalten und beim Neustart.
+#[test]
+fn end_long_step_closes_sections() {
+    for (name, ende) in [("absturz", 0), ("abschalten", 1), ("neustart", 2)] {
+        let d = Dienste::default();
+        let (mut h, p) = mit_diensten(&format!("lang-ende-{name}"), NUR_NETZ, &d);
+        h.run_command(FAELLE, "lang-beginn");
+        assert!(h.has_long_step(FAELLE));
+        match ende {
+            0 => h.run_command(FAELLE, "panik"),
+            1 => h.set_enabled(FAELLE, false),
+            _ => h.restart(FAELLE),
+        }
+        let rollbacks = d.aufrufe().iter().filter(|a| *a == "rollback").count();
+        assert_eq!(rollbacks, 1, "{name}: {:?}", d.aufrufe());
+        assert!(!h.has_long_step(FAELLE), "{name}");
+        aufraeumen(&p);
+    }
+}
+
+/// E5-041: Nach „Neu starten“ eines Ausfalls gibt es `recovered` erst, wenn die Instanz läuft,
+/// genau einmal; scheitert das Laden ein zweites Mal, bleibt davon nichts hängen.
+#[test]
+fn second_crash_while_loading_keeps_order() {
+    let p = orte("zweiter-absturz-laden", &["test-faelle"]);
+    let wasm = p.user.join(FAELLE).join("plugin.wasm");
+    let versteck = wasm.with_extension("versteck");
+    let starts = Arc::new(Mutex::new(0usize));
+    let mut h = PluginHost::new(p.clone());
+    {
+        let (starts, wasm, versteck) = (Arc::clone(&starts), wasm.clone(), versteck.clone());
+        h.set_start_hook(Arc::new(move || {
+            let mut n = starts.lock().unwrap();
+            *n += 1;
+            // Der zweite Start (der Neustart nach dem ersten Absturz) findet das Programm nicht.
+            if *n == 2 {
+                std::fs::rename(&wasm, &versteck).unwrap();
+            }
+        }));
+    }
+    h.start_all(&BTreeMap::new());
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    // Erster Absturz, Neustart: während des Ladens gibt es noch kein `recovered`.
+    h.run_command(FAELLE, "panik");
+    assert!(matches!(state(&h, FAELLE), EntryState::Failed(_)));
+    h.restart(FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    assert!(h.take_recovered().is_empty());
+    // Das zweite Laden scheitert: Ausfall, kein `recovered`, auch später nicht.
+    warten(&mut h, FAELLE);
+    assert!(matches!(state(&h, FAELLE), EntryState::Failed(_)));
+    assert!(h.take_recovered().is_empty());
+    // Das Programm ist wieder da: der nächste Neustart läuft, `recovered` kommt genau einmal.
+    std::fs::rename(&versteck, &wasm).unwrap();
+    h.restart(FAELLE);
+    assert!(h.take_recovered().is_empty(), "noch Loading");
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert_eq!(h.take_recovered(), [FAELLE]);
+    assert!(h.take_recovered().is_empty());
+    assert_eq!(*starts.lock().unwrap(), 3);
+    aufraeumen(&p);
+}
+
 #[test]
 fn set_outside_transaction_err() {
     let d = Dienste::default();
@@ -2125,6 +2191,61 @@ fn clipboard_write_only_when_user_triggered() {
     aufraeumen(&p);
 }
 
+/// E4-013: Das Schreiben in die Zwischenablage wird je Aufrufer einzeln geprüft: ein Befehl und ein
+/// Dialog (Nutzeraufrufe) dürfen, `init` und die lesenden Aufrufe nicht (siehe oben), ein Job nie
+/// (`not-in-job`, kein Ausfall des Plug-ins).
+#[test]
+fn clipboard_write_checked_per_caller() {
+    use planora_plugin_host::runtime::DialogEvent;
+    let (mut h, p) = gestartet("ablage-aufrufer", &["test-faelle"]);
+    let ablage = |ev: &[HostEvent]| -> Vec<String> {
+        ev.iter()
+            .filter_map(|e| match e {
+                HostEvent::ClipboardWrite { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Befehl: darf.
+    h.run_command(FAELLE, "ablage-schreiben");
+    assert_eq!(ablage(&h.poll()), ["hallo"]);
+    // Dialog: darf; Abbrechen schreibt nichts.
+    h.dialog_event(FAELLE, "ablage", DialogEvent::Cancel);
+    assert!(ablage(&h.poll()).is_empty());
+    h.dialog_event(FAELLE, "ablage", DialogEvent::Ok(Vec::new()));
+    let ev = h.poll();
+    assert_eq!(ablage(&ev), ["dialog"]);
+    assert!(meldungen(&ev).is_empty(), "{:?}", meldungen(&ev));
+    // Job: nie. Der Job meldet die Kennung des Hosts als Ergebnis, nichts erreicht die Ablage.
+    h.run_command_in(
+        FAELLE,
+        "job",
+        planora_plugin_host::runtime::CommandContext {
+            workspace: None,
+            target: Some(17),
+        },
+    );
+    let start = Instant::now();
+    let mut ev = h.poll();
+    let fertig = loop {
+        let jobs = h.take_finished_jobs();
+        if let Some(j) = jobs.into_iter().next() {
+            break j;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "Job endet nicht");
+        std::thread::sleep(Duration::from_millis(5));
+        ev.extend(h.poll());
+    };
+    assert_eq!(
+        fertig.outcome,
+        planora_plugin_host::JobOutcome::Done(b"not-in-job".to_vec())
+    );
+    ev.extend(h.poll());
+    assert!(ablage(&ev).is_empty(), "{ev:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    aufraeumen(&p);
+}
+
 #[test]
 fn giant_clipboard_refused() {
     let (mut h, p) = gestartet("ablage-riesig", &["test-faelle"]);
@@ -2241,5 +2362,118 @@ fn environment_change_while_loading_is_delivered() {
     assert_eq!(meldungen_mit(&ev, "umgebung"), ["umgebung dark inch , de"]);
     assert!(!h.deliver_environment(), "nichts Neues");
     assert!(meldungen_mit(&h.poll(), "umgebung").is_empty());
+    aufraeumen(&p);
+}
+
+/// `replaced` startet auch ein Plug-in neu, das noch lädt: sein Lade-Faden las womöglich schon
+/// die ersetzten Dateien, sein Ergebnis gilt nicht mehr.
+#[test]
+fn replaced_restarts_loading_plugin() {
+    // Ohne Ersetzen: die Generation des ersten Starts (jeder Host zählt von vorn).
+    let (h0, p0) = gestartet("ersetzen-laedt-0", &["test-faelle"]);
+    let erste = h0.generation(FAELLE).unwrap();
+    aufraeumen(&p0);
+
+    let p = orte("ersetzen-laedt", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    h.replaced(FAELLE, None);
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    let events = warten(&mut h, FAELLE);
+    assert_eq!(ausfaelle(&events), 0, "{events:?}");
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    assert_eq!(
+        h.generation(FAELLE),
+        Some(erste + 1),
+        "ein zweiter Start: der erste galt nicht mehr"
+    );
+    assert!(!h.commands().is_empty());
+    aufraeumen(&p);
+}
+
+/// Wer beim Laden ausgeschaltet wird, bleibt aus: das späte Ergebnis des Starts wird verworfen.
+#[test]
+fn disable_while_loading_stays_off() {
+    let p = orte("aus-laedt", &["test-faelle"]);
+    let mut h = PluginHost::new(p.clone());
+    h.start_all(&BTreeMap::new());
+    assert_eq!(state(&h, FAELLE), EntryState::Loading);
+    h.set_enabled(FAELLE, false);
+    assert_eq!(state(&h, FAELLE), EntryState::Off);
+    // Der Lade-Faden liefert sein Ergebnis irgendwann ab; es darf nichts mehr ändern.
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        let events = h.poll();
+        assert_eq!(ausfaelle(&events), 0);
+        assert_eq!(state(&h, FAELLE), EntryState::Off);
+        assert!(h.commands().is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Wieder eingeschaltet startet es sauber.
+    h.set_enabled(FAELLE, true);
+    warten(&mut h, FAELLE);
+    assert_eq!(state(&h, FAELLE), EntryState::Running);
+    aufraeumen(&p);
+}
+
+/// test-faelle, `vertrag` Fall 24: meldet die Zahl der `on-result`-Aufrufe der Instanz.
+const VERTRAG_ERGEBNISSE: u64 = 24;
+
+/// „Ablehnen“ bei zwei wartenden Netzanfragen: keine geht ins Netz, beide werden dem Plug-in
+/// als abgelehnt gemeldet.
+#[test]
+fn deny_answers_all_waiting_net_requests() {
+    let (mut h, p) = gestartet("netz-ablehnen", &["test-faelle"]);
+    h.run_command(FAELLE, "netz");
+    h.run_command(FAELLE, "netz");
+    let events = h.poll();
+    let a = asks(&events);
+    assert_eq!(a.len(), 1, "{events:?}");
+    let (req, right, g) = a[0];
+    assert_eq!(right, Right::Net);
+    h.answer(FAELLE, g, req, Answer::Deny);
+    let events = h.poll();
+    assert!(nets(&events).is_empty(), "{events:?}");
+    // Beide Anfragen sind beantwortet (`on-result` zweimal); das Plug-in zählt sie.
+    h.poll();
+    h.run_command_in(
+        FAELLE,
+        "vertrag",
+        CommandContext {
+            workspace: None,
+            target: Some(VERTRAG_ERGEBNISSE),
+        },
+    );
+    let ms = meldungen(&h.poll());
+    assert_eq!(
+        ms.last().map(|(_, t)| t.as_str()),
+        Some("ergebnisse 2"),
+        "{ms:?}"
+    );
+    aufraeumen(&p);
+}
+
+/// Wird ein laufendes Plug-in deinstalliert, beendet `rescan` es und entfernt seine Befehle.
+#[test]
+fn uninstall_while_running_stops_plugin() {
+    let (mut h, p) = gestartet("deinstallieren", &["test-faelle"]);
+    assert!(!h.commands().is_empty());
+    places::uninstall(&p, FAELLE).unwrap();
+    h.forget_state(FAELLE);
+    h.rescan(&BTreeMap::new());
+    assert!(
+        h.entries()
+            .iter()
+            .all(|e| e.id != FAELLE || e.found.is_empty())
+    );
+    assert!(h.commands().is_empty());
+    assert!(
+        h.entries()
+            .iter()
+            .find(|e| e.id == FAELLE)
+            .is_none_or(|e| e.state != EntryState::Running)
+    );
+    assert!(ausfaelle(&h.poll()) == 0);
     aufraeumen(&p);
 }

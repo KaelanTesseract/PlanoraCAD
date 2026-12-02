@@ -20,6 +20,14 @@ pub fn current_area(state: &AppState) -> Area {
     }
 }
 
+/// Der zweite Bereich, dessen Belegungen nach [`current_area`] gelten: Ist im Tab einer
+/// Plug-in-Fläche eine Skizze offen (Bereich „Skizze“), gelten danach auch die Tasten der Fläche
+/// (`Canvas`); eine Taste der Skizze behält ihre Aktion, weil sie zuerst verbraucht wird.
+pub fn extra_area(state: &AppState) -> Option<Area> {
+    (state.sketch_session.is_some() && matches!(state.drawing_ui.area, WorkArea::Plugin(_)))
+        .then_some(Area::Canvas)
+}
+
 /// Die Aktionen, deren Taste in diesem Bild gedrückt wurde (Bereich `area` und „Überall“), siehe
 /// [`pressed_if`].
 pub fn pressed(ctx: &egui::Context, km: &Keymap, area: Area) -> Vec<Action> {

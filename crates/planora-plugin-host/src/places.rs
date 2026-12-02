@@ -16,7 +16,6 @@ use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Ordnername unter Windows (`%APPDATA%`, `%LOCALAPPDATA%`).
 const WINDOWS_DIR: &str = "PlanoraCAD";
@@ -336,27 +335,81 @@ pub fn write_provenance(dir: &Path, p: &Provenance) -> io::Result<()> {
 /// `<user>/<id>` nach `.alt-<id>`, benennt dann um und löscht das alte. Scheitert das Umbenennen,
 /// kommt das alte zurück. Lässt sich das alte danach nicht löschen, gilt die Installation trotzdem
 /// als gelungen: `.alt-<id>` bleibt liegen (siehe [`stale_old`], das Programm protokolliert es),
-/// die nächste Installation räumt es weg.
+/// die nächste Installation und der nächste Programmstart ([`remove_stale_olds`]) versuchen es
+/// erneut. Lässt sich ein solcher Rest auch dann nicht löschen, weicht die Installation auf
+/// `.alt-<id>-<n>` aus, statt zu scheitern.
 pub fn install(
     places: &Places,
     pkg: &Package,
     provenance: Option<&Provenance>,
 ) -> io::Result<PathBuf> {
-    install_with(places, pkg, provenance, &|d| std::fs::remove_dir_all(d))
+    install_with(
+        places,
+        pkg,
+        provenance,
+        &|d| std::fs::remove_dir_all(d),
+        &|from, to| std::fs::rename(from, to),
+    )
 }
 
-/// Der liegen gebliebene alte Ordner `.alt-<id>` einer Installation, falls es ihn gibt.
+/// Höchste Nummer `n` für ein ausweichendes `.alt-<id>-<n>`.
+const MAX_OLD_SUFFIX: u32 = 100;
+
+/// Die liegen gebliebenen alten Ordner einer Installation von `id`: `.alt-<id>` und
+/// `.alt-<id>-<n>`, nach Namen sortiert. Endet eine andere Kennung auf `-<Zahl>`, kann ihr Rest
+/// hier mitgezählt werden; das schadet nicht, Reste sind ohnehin zum Löschen da.
+fn old_dirs(places: &Places, id: &str) -> Vec<PathBuf> {
+    let Ok(read) = std::fs::read_dir(&places.user) else {
+        return Vec::new();
+    };
+    let base = format!(".alt-{id}");
+    let mut dirs: Vec<PathBuf> = read
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name == base.as_str()
+                || name
+                    .strip_prefix(base.as_str())
+                    .and_then(|r| r.strip_prefix('-'))
+                    .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        })
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+/// Ein liegen gebliebener alter Ordner einer Installation (`.alt-<id>` oder `.alt-<id>-<n>`),
+/// falls es einen gibt.
 pub fn stale_old(places: &Places, id: &str) -> Option<PathBuf> {
-    let old = places.user.join(format!(".alt-{id}"));
-    old.exists().then_some(old)
+    old_dirs(places, id).into_iter().next()
 }
 
-/// [`install`] mit einstellbarem Löschen des alten Ordners (für den Test, in dem es misslingt).
+/// Versucht beim Programmstart, alle liegen gebliebenen alten Ordner (`.alt-…`) im
+/// Benutzerordner zu löschen; was gesperrt ist, bleibt bis zum nächsten Versuch liegen. Nur
+/// aufrufen, solange keine Installation läuft.
+pub fn remove_stale_olds(places: &Places) {
+    let Ok(read) = std::fs::read_dir(&places.user) else {
+        return;
+    };
+    for e in read.filter_map(Result::ok) {
+        if e.file_type().is_ok_and(|t| t.is_dir())
+            && e.file_name().to_string_lossy().starts_with(".alt-")
+        {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// [`install`] mit einstellbarem Löschen des alten Ordners und Umbenennen (für die Tests, in
+/// denen das misslingt).
 fn install_with(
     places: &Places,
     pkg: &Package,
     provenance: Option<&Provenance>,
     remove_old: &dyn Fn(&Path) -> io::Result<()>,
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<PathBuf> {
     // Vor dem Kopieren ablehnen: ein Paket mit fremdem `api` hinterlässt nichts im Plug-in-Ordner.
     if let Some(text) = api_incompatible(&pkg.manifest.api) {
@@ -366,12 +419,10 @@ fn install_with(
     std::fs::create_dir_all(&places.user)?;
     let target = places.user.join(id);
     let tmp = places.user.join(format!(".tmp-{id}"));
-    let old = places.user.join(format!(".alt-{id}"));
-    for leftover in [&tmp, &old] {
-        if leftover.exists() {
-            std::fs::remove_dir_all(leftover)?;
-        }
+    if tmp.exists() {
+        std::fs::remove_dir_all(&tmp)?;
     }
+    let old = free_old(places, id, remove_old)?;
     let unpacked = pkg
         .unpack_to(&tmp)
         .and_then(|()| provenance.map_or(Ok(()), |p| write_provenance(&tmp, p)));
@@ -380,13 +431,13 @@ fn install_with(
         return Err(e);
     }
     let had_old = target.exists();
-    if had_old && let Err(e) = std::fs::rename(&target, &old) {
+    if had_old && let Err(e) = rename(&target, &old) {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e);
     }
-    if let Err(e) = std::fs::rename(&tmp, &target) {
+    if let Err(e) = rename(&tmp, &target) {
         if had_old {
-            let _ = std::fs::rename(&old, &target);
+            let _ = rename(&old, &target);
         }
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e);
@@ -396,6 +447,29 @@ fn install_with(
         let _ = remove_old(&old);
     }
     Ok(target)
+}
+
+/// Räumt die liegen gebliebenen alten Ordner von `id` weg (was gesperrt ist, bleibt) und gibt
+/// den freien Namen für den alten Stand zurück: `.alt-<id>`, sonst `.alt-<id>-<n>`. Ist keiner
+/// frei, kommt der Fehler beim Löschen von `.alt-<id>`.
+fn free_old(
+    places: &Places,
+    id: &str,
+    remove_old: &dyn Fn(&Path) -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    let base = places.user.join(format!(".alt-{id}"));
+    let mut base_error = None;
+    for left in old_dirs(places, id) {
+        if let Err(e) = remove_old(&left)
+            && left == base
+        {
+            base_error = Some(e);
+        }
+    }
+    std::iter::once(base.clone())
+        .chain((2..=MAX_OLD_SUFFIX).map(|n| places.user.join(format!(".alt-{id}-{n}"))))
+        .find(|p| !p.exists())
+        .ok_or_else(|| base_error.unwrap_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists)))
 }
 
 /// Entfernt ein vom Nutzer installiertes Plug-in. Mitgelieferte lassen sich nicht entfernen.
@@ -493,12 +567,14 @@ pub fn load_component_in(
     if let Some(file) = &file
         && let Ok(bytes) = std::fs::read(file)
     {
-        // SAFETY: `deserialize` vertraut den Bytes als Maschinencode. Gelesen wird nur unser
-        // eigener Zwischenspeicher-Ordner, die Datei wurde von `serialize` dieser Funktion
-        // geschrieben (atomar: Temp-Datei und Umbenennen), und ihr Name enthält SHA-256 des Codes
-        // und den Verträglichkeits-Hash der Engine. wasmtime prüft Kopf und Einstellungen beim
-        // Lesen zusätzlich; abgeschnittene oder fremde Dateien ergeben einen Fehler, dann wird neu
-        // übersetzt.
+        // SAFETY: `deserialize` vertraut den Bytes als Maschinencode und prüft sie nicht gegen
+        // Manipulation. Das ist nur vertretbar, weil ausschließlich unser eigener
+        // Zwischenspeicher-Ordner im Benutzerprofil gelesen wird: Die Datei wurde von `serialize`
+        // dieser Funktion geschrieben (atomar: Temp-Datei und Umbenennen), ihr Name enthält
+        // SHA-256 des Codes und den Verträglichkeits-Hash der Engine. Wer dort schreiben kann,
+        // kann auch das Programm selbst austauschen. wasmtime prüft Kopf und Einstellungen nur
+        // gegen Versehen (andere Version, abgeschnittene Datei), nicht gegen Angriffe; dann wird
+        // neu übersetzt.
         if let Ok(c) = unsafe { Component::deserialize(inner, &bytes) } {
             return Ok(c);
         }
@@ -507,8 +583,9 @@ pub fn load_component_in(
         .map_err(|e| PluginError::Load(tr!("plugin-compile-failed", error = format!("{e:#}"))))?;
     if let Some(file) = &file
         && let Ok(bytes) = component.serialize()
+        && std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).is_ok()
     {
-        let _ = write_atomic(file, &bytes);
+        let _ = crate::data::write_atomic(file, &bytes);
     }
     Ok(component)
 }
@@ -550,26 +627,6 @@ pub fn prune_cache(engine: Option<&Engine>, cache: &Path, dirs: &[PathBuf]) {
     }
 }
 
-/// Schreibt `bytes` über eine Temp-Datei im selben Ordner und benennt sie dann um.
-fn write_atomic(file: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = file.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let tmp = dir.join(format!(
-        ".tmp-{}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed),
-        file.file_name()
-            .map(|n| n.to_string_lossy())
-            .unwrap_or_default()
-    ));
-    let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, file));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,12 +660,108 @@ mod tests {
             tag: "v0.1.0".into(),
             catalog: false,
         };
-        let dir = install_with(&p, &pkg, Some(&prov), &fail).unwrap();
+        let dir = install_with(&p, &pkg, Some(&prov), &fail, &rename_ok).unwrap();
         assert_eq!(read_provenance(&dir), Some(prov));
         assert!(stale_old(&p, &pkg.manifest.id).is_some());
         // Die nächste Installation räumt es weg.
         install(&p, &pkg, None).unwrap();
         assert_eq!(stale_old(&p, &pkg.manifest.id), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn rename_ok(from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::rename(from, to)
+    }
+
+    fn orte(name: &str) -> (PathBuf, Places) {
+        let root = std::env::temp_dir().join(format!(
+            "planora-plugin-places-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = Places {
+            bundled: Vec::new(),
+            user: root.join("benutzer"),
+            cache: root.join("cache"),
+        };
+        (root, p)
+    }
+
+    #[test]
+    fn undeletable_stale_old_does_not_block_install() {
+        let (root, p) = orte("alt-gesperrt");
+        let pkg = paket();
+        let id = pkg.manifest.id.clone();
+        install(&p, &pkg, None).unwrap();
+        let fail = |_: &Path| -> io::Result<()> { Err(io::Error::other("gesperrt")) };
+        // Erste Neuinstallation: das alte bleibt als `.alt-<id>` liegen.
+        install_with(&p, &pkg, None, &fail, &rename_ok).unwrap();
+        assert_eq!(stale_old(&p, &id), Some(p.user.join(format!(".alt-{id}"))));
+        // Zweite: `.alt-<id>` lässt sich weiter nicht löschen, die Installation weicht aus.
+        let dir = install_with(&p, &pkg, None, &fail, &rename_ok).unwrap();
+        assert!(dir.join("plugin.toml").is_file());
+        assert!(p.user.join(format!(".alt-{id}-2")).is_dir());
+        // Eine spätere Installation ohne Sperre räumt alle Reste weg.
+        install(&p, &pkg, None).unwrap();
+        assert_eq!(stale_old(&p, &id), None);
+        assert!(!p.user.join(format!(".alt-{id}-2")).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stale_olds_removed_at_start() {
+        let (root, p) = orte("alt-start");
+        let pkg = paket();
+        let id = pkg.manifest.id.clone();
+        install(&p, &pkg, None).unwrap();
+        let fail = |_: &Path| -> io::Result<()> { Err(io::Error::other("gesperrt")) };
+        install_with(&p, &pkg, None, &fail, &rename_ok).unwrap();
+        install_with(&p, &pkg, None, &fail, &rename_ok).unwrap();
+        assert_eq!(old_dirs(&p, &id).len(), 2);
+        remove_stale_olds(&p);
+        assert_eq!(stale_old(&p, &id), None);
+        assert!(
+            p.user.join(&id).join("plugin.toml").is_file(),
+            "das Plug-in bleibt"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failed_install_rolls_back() {
+        let (root, p) = orte("rueckbau");
+        let pkg = paket();
+        let id = pkg.manifest.id.clone();
+        install(&p, &pkg, None).unwrap();
+        std::fs::write(p.user.join(&id).join("marker.txt"), "alt").unwrap();
+        // Das zweite Umbenennen (der neue Stand an seinen Platz) scheitert; das dritte bringt den
+        // alten Stand zurück.
+        let calls = std::cell::Cell::new(0);
+        let rename = |from: &Path, to: &Path| -> io::Result<()> {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                Err(io::Error::other("gesperrt"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        let remove = |d: &Path| std::fs::remove_dir_all(d);
+        assert!(install_with(&p, &pkg, None, &remove, &rename).is_err());
+        assert_eq!(
+            calls.get(),
+            3,
+            "umbenannt: alt weg, neu (scheitert), alt zurück"
+        );
+        assert_eq!(
+            std::fs::read_to_string(p.user.join(&id).join("marker.txt")).unwrap(),
+            "alt",
+            "der alte Stand liegt wieder an seinem Ort"
+        );
+        assert_eq!(stale_old(&p, &id), None, "kein Rest von .alt");
+        assert!(
+            !p.user.join(format!(".tmp-{id}")).exists(),
+            "kein Rest von .tmp"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

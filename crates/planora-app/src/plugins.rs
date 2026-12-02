@@ -72,6 +72,18 @@ pub const NET_MAX_BYTES: u64 = 16 << 20;
 /// Zeitgrenze einer ganzen Netzanfrage eines Plug-ins.
 pub const NET_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// So viele Ergebnisse fertiger Jobs warten je Plug-in höchstens auf die Zustellung
+/// ([`Plugins::hold_finished`]); ein weiteres macht aus dem ältesten `cancelled`. Mehr Einträge
+/// (auch `cancelled`) entstehen nicht: Der Host lehnt `start` vorher mit `too-many-jobs` ab
+/// ([`planora_plugin_host::jobs::MAX_UNDELIVERED`]).
+pub const MAX_HELD_RESULTS: usize = planora_plugin_host::jobs::MAX_UNDELIVERED;
+/// So viele fertige Jobs gehen je Bild höchstens an `on-job` ([`deliver_jobs`]); der Rest folgt
+/// in den nächsten Bildern, damit ein langer Rückstau die Oberfläche nicht anhält.
+pub const MAX_DELIVERIES_PER_FRAME: usize = 16;
+/// So viele Ergebnisbytes warten je Plug-in höchstens auf die Zustellung (256 MiB); darüber
+/// wird ebenso das älteste Ergebnis zu `cancelled`.
+pub const MAX_HELD_BYTES: usize = 256 << 20;
+
 /// Ein GET mit Größen- und Zeitgrenze: (Status, Inhalt) oder ein Fehlertext. Läuft im
 /// Arbeitsthread eines [`Job`]; Tests setzen in [`Plugins::fetch`] eine Nachbildung.
 pub type NetFetch = fn(&str) -> Result<(u16, Vec<u8>), String>;
@@ -90,6 +102,18 @@ pub fn default_repo_fetch(
     timeout: Duration,
 ) -> Result<(u16, Vec<u8>), String> {
     planora_update::plugin_source::download(url, max, timeout)
+}
+
+/// Woher eine Meldung aus `ui.status` kam (E4-028): Nur dort weicht ein reiner Hinweis `info`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MessageOrigin {
+    /// Aus keinem bestimmten Tab (Befehl, Job, Dialog): es gilt das aktive Tab.
+    #[default]
+    Active,
+    /// Aus einer Fläche des Tabs mit dieser Kennung im Hauptfenster.
+    Tab(u64),
+    /// Aus einer Fläche in einem eigenen Fenster: kein Tab des Hauptfensters.
+    Window,
 }
 
 /// Ein gefundenes Update eines Plug-ins mit Repo-Link.
@@ -177,6 +201,15 @@ pub struct Plugins {
     /// Die jüngste Meldung des letzten [`Plugins::update`] kam aus `ui.status`: [`show`] nimmt
     /// dann die ältere `ui.message` aus der Statuszeile (die jüngste gewinnt).
     status_newest: bool,
+    /// Woher die jüngste Meldung aus `ui.status` kam (gilt mit `status_newest`, [`show`]).
+    status_origin: MessageOrigin,
+    /// Herkunft der Meldungen aus `ui.status`, die noch beim Host liegen: ihr Bereich in der
+    /// Zählung [`PluginHost::pending_statuses`] ([`Plugins::note_origin`]); das nächste
+    /// [`Plugins::update`] ordnet sie zu und leert die Liste.
+    status_origins: Vec<(std::ops::Range<usize>, MessageOrigin)>,
+    /// Im laufenden [`Plugins::update`] beendete Jobs (Plug-in, Id): Wartet ihr Ergebnis noch,
+    /// bleibt ihr Balken stehen, sonst verschwindet er.
+    ended_jobs: Vec<(String, u64)>,
     /// Zeit der Oberfläche im laufenden Bild (Sekunden; Zeitpunkt neuer Meldungen).
     now: f64,
     /// Die neueste Generation je Plug-in aus seinen Ereignissen: ältere Nachfragen und Aufträge
@@ -191,6 +224,9 @@ pub struct Plugins {
     data_usage: BTreeMap<String, (u64, u64)>,
     /// Laufende Zählungen (nach „Zwischenspeicher leeren“ mit dessen Fehler).
     usage_jobs: Vec<UsageJob>,
+    /// Zählt Änderungen, nach denen die gezeigte Belegung veraltet sein kann (Installieren,
+    /// Ein- und Ausschalten, Entfernen): das Fenster zählt dann neu (E5-021).
+    usage_epoch: u64,
     /// Hinweis im Fenster „Zusatzmodule“ (Lesen, Installieren, Entfernen oder
     /// Speichern misslang); die nächste Handlung dort leert ihn.
     pub note: Option<String>,
@@ -453,12 +489,16 @@ impl Plugins {
             messages: Vec::new(),
             status: Default::default(),
             status_newest: false,
+            status_origin: MessageOrigin::Active,
+            status_origins: Vec::new(),
+            ended_jobs: Vec::new(),
             now: 0.0,
             generations: BTreeMap::new(),
             install: None,
             reading: None,
             data_usage: BTreeMap::new(),
             usage_jobs: Vec::new(),
+            usage_epoch: 0,
             note: None,
             repo_fetch: default_repo_fetch,
             link_text: String::new(),
@@ -526,6 +566,7 @@ impl Plugins {
             button: None,
         });
         self.status_newest = true;
+        self.status_origin = MessageOrigin::Active;
     }
 
     /// Der Anzeigename des Plug-ins `id` (die Kennung, wenn es unbekannt ist).
@@ -557,14 +598,53 @@ impl Plugins {
     /// `config.plugins` geändert hat (dann speichern, siehe [`show`]).
     pub fn update(&mut self, config: &mut Config) -> bool {
         let mut changed = false;
+        // Die Meldungen aus `ui.status` zählen wie in [`PluginHost::pending_statuses`].
+        let origins = std::mem::take(&mut self.status_origins);
+        let mut k = 0;
         for event in self.host.poll() {
+            if matches!(event, HostEvent::Status { .. }) {
+                self.status_origin = origins
+                    .iter()
+                    .find(|(r, _)| r.contains(&k))
+                    .map_or(MessageOrigin::Active, |(_, o)| *o);
+                k += 1;
+            }
             changed |= self.handle(event, config);
         }
         // Fertige Jobs gehen erst in [`deliver_jobs`] an das Plug-in (mit Zugriff auf die Tabs).
-        self.finished_jobs.extend(self.host.take_finished_jobs());
+        let finished = self.host.take_finished_jobs();
+        self.hold_finished(finished);
         self.poll_net();
         self.prune();
+        // Der Balken eines beendeten Jobs bleibt, solange sein Ergebnis noch wartet (E5-038);
+        // er verschwindet mit der Zustellung ([`deliver_jobs`]).
+        for (plugin, id) in std::mem::take(&mut self.ended_jobs) {
+            if self
+                .finished_jobs
+                .iter()
+                .any(|j| j.plugin == plugin && j.id == id)
+            {
+                self.status.job_waits(&plugin, id);
+            } else {
+                self.status.job_ended(&plugin, id);
+            }
+        }
         changed
+    }
+
+    /// Die Zählung der Meldungen aus `ui.status` beim Host vor einem Aufruf (für
+    /// [`Plugins::note_origin`]).
+    pub fn status_mark(&self) -> usize {
+        self.host.pending_statuses()
+    }
+
+    /// Die Meldungen aus `ui.status` seit `mark` ([`Plugins::status_mark`]) kamen aus `origin`.
+    /// Bei verschachtelten Aufrufen gilt die zuerst vermerkte (innere) Herkunft.
+    pub fn note_origin(&mut self, mark: usize, origin: MessageOrigin) {
+        let end = self.host.pending_statuses();
+        if end > mark {
+            self.status_origins.push((mark..end, origin));
+        }
     }
 
     fn handle(&mut self, event: HostEvent, config: &mut Config) -> bool {
@@ -574,6 +654,13 @@ impl Plugins {
                 level,
                 text,
             } => {
+                // Die Statuszeile zeigt je Bild nur die letzte Meldung; ins Protokoll kommt jede.
+                let line = format!("Plug-in {plugin}: {text}");
+                match level {
+                    Level::Info => diag::info(&line),
+                    Level::Warning => diag::warn(&line),
+                    Level::Error => diag::fehler(&line),
+                }
                 // Fehlermeldungen des Plug-ins stehen auch in seinem Protokoll.
                 if level == Level::Error {
                     self.log_push(&plugin, level, LogKind::Error, text.clone());
@@ -642,15 +729,21 @@ impl Plugins {
                 suggested,
             } => {
                 self.note_generation(&plugin, generation);
-                self.file_requests.push_back(FileRequest::new(
-                    plugin,
+                // Beschriftungen der Filter aus den Sprachdateien des Plug-ins.
+                let language = planora_i18n::current().id().to_string();
+                let host = &self.host;
+                let label = |key: &str| host.text(&plugin, &language, key);
+                let r = FileRequest::new(
+                    plugin.clone(),
                     generation,
                     request,
                     mode,
                     &filters,
+                    &label,
                     &suggested,
                     crate::file_chooser::default_dir(),
-                ));
+                );
+                self.file_requests.push_back(r);
             }
             HostEvent::CloseDialog { plugin, id } => {
                 self.dialogs
@@ -727,7 +820,8 @@ impl Plugins {
                 self.jobs_moved = true;
             }
             HostEvent::JobEnded { plugin, id } => {
-                self.status.job_ended(&plugin, id);
+                // Balken weg oder (Ergebnis wartet) stehen lassen: am Ende von `update`.
+                self.ended_jobs.push((plugin, id));
                 self.jobs_moved = true;
             }
         }
@@ -737,6 +831,55 @@ impl Plugins {
     /// Wie viele fertige Jobs noch auf die Zustellung warten.
     pub fn waiting_jobs(&self) -> usize {
         self.finished_jobs.len()
+    }
+
+    /// Die fertigen Jobs, die noch auf die Zustellung warten (in der Reihenfolge ihres Endes).
+    pub fn waiting(&self) -> impl Iterator<Item = &FinishedJob> {
+        self.finished_jobs.iter()
+    }
+
+    /// Reiht fertige Jobs zur Zustellung ein ([`deliver_jobs`]). Je Plug-in warten höchstens
+    /// [`MAX_HELD_RESULTS`] Ergebnisse mit zusammen höchstens [`MAX_HELD_BYTES`] Bytes (E5-036,
+    /// E5-046): darüber wird das älteste zu `cancelled` – zugestellt wird es weiter in seiner
+    /// Reihenfolge, sobald es darf – und ins Protokoll des Plug-ins geschrieben. Eine Zeitgrenze
+    /// gibt es nicht (Fusion bricht laufende Befehle auch nicht nach Zeit ab).
+    pub fn hold_finished(&mut self, jobs: impl IntoIterator<Item = FinishedJob>) {
+        let mut plugins = BTreeSet::new();
+        for job in jobs {
+            plugins.insert(job.plugin.clone());
+            self.finished_jobs.push_back(job);
+        }
+        for plugin in plugins {
+            self.limit_held(&plugin);
+        }
+    }
+
+    /// Hält die Obergrenzen von [`Plugins::hold_finished`] für `plugin` ein.
+    fn limit_held(&mut self, plugin: &str) {
+        let held = |j: &FinishedJob| j.plugin == plugin && result_bytes(&j.outcome).is_some();
+        loop {
+            let (n, bytes) = self.finished_jobs.iter().filter(|j| held(j)).fold(
+                (0usize, 0usize),
+                |(n, b), j| {
+                    let len = result_bytes(&j.outcome).unwrap_or(0);
+                    (n + 1, b.saturating_add(len))
+                },
+            );
+            if n <= MAX_HELD_RESULTS && bytes <= MAX_HELD_BYTES {
+                return;
+            }
+            let Some(oldest) = self.finished_jobs.iter_mut().find(|j| held(j)) else {
+                return;
+            };
+            oldest.outcome = JobOutcome::Cancelled;
+            let text = tr!(
+                "plugin-job-result-dropped",
+                id = oldest.id.to_string(),
+                count = MAX_HELD_RESULTS.to_string(),
+                mib = (MAX_HELD_BYTES >> 20).to_string()
+            );
+            self.log_push(plugin, Level::Warning, LogKind::Plugin, text);
+        }
     }
 
     /// Die neueste Generation (Instanz) des Plug-ins `id` aus seinen Ereignissen; 0 ohne Ereignis.
@@ -816,6 +959,10 @@ impl Plugins {
         self.dialogs.retain(|d| alive(&d.plugin));
         self.net_jobs.retain(|(p, ..)| alive(p));
         self.file_requests.retain(|r| alive(&r.plugin));
+        // Wartende Ergebnisse gehören der Instanz, die den Job gestartet hat (E5-037).
+        let host = &self.host;
+        self.finished_jobs
+            .retain(|j| host.generation(&j.plugin) == Some(j.generation));
         for id in self.status.plugins() {
             if !alive(&id) {
                 self.status.plugin_stopped(&id);
@@ -901,10 +1048,16 @@ impl Plugins {
     /// Nimmt die Entscheidung über `right` zurück (beim nächsten Gebrauch wird wieder gefragt);
     /// bei `fs-folder` fällt auch der Ordner weg. Gespeichert wird nach dem `Changed`.
     pub fn revoke(&mut self, id: &str, right: Right) {
+        let mut hatte = self.host.has_decision(id, right);
         if right == Right::FsFolder {
-            self.document.files.clear_folder(&self.host.state_key(id));
+            let key = self.host.state_key(id);
+            hatte |= self.document.files.folder(&key).is_some();
+            self.document.files.clear_folder(&key);
         }
-        self.log_right(id, right, &tr!("plugin-log-answer-revoke"));
+        // Ohne gewährtes (oder abgelehntes) Recht gibt es nichts zurückzunehmen: kein Eintrag.
+        if hatte {
+            self.log_right(id, right, &tr!("plugin-log-answer-revoke"));
+        }
         self.host.revoke(id, right);
     }
 
@@ -981,6 +1134,8 @@ impl Plugins {
         }
         let dir = resolve_dev_dir(&chosen)?;
         let before = self.host.dev_dirs();
+        // Der Stand vor dem Laden (L-E7-010).
+        let vorher = crate::plugin_watch::file_stamp(&dir.join("plugin.wasm"));
         let id = self.host.add_dev(dir.clone())?;
         let after = self.host.dev_dirs();
         config
@@ -994,7 +1149,7 @@ impl Plugins {
         // Die vorige Instanz (installiert oder ein älterer Stand) ist fort.
         self.forget(&id);
         self.banners.retain(|b| b.plugin != id);
-        self.watch_dev(&id);
+        self.watch_dev(&id, vorher);
         self.sync_file_keys();
         Ok(id)
     }
@@ -1008,18 +1163,24 @@ impl Plugins {
         }
         self.forget(id);
         self.banners.retain(|b| b.plugin != id);
+        let vorher = self.dev_stamp(id);
         self.host.reload(id);
-        self.watch_dev(id);
+        self.watch_dev(id, vorher);
         self.sync_file_keys();
     }
 
-    /// Nimmt das Entwicklungs-Plug-in `id` in die Dateiüberwachung auf, mit dem Stand der
-    /// `plugin.wasm`, wie sie jetzt geladen ist.
-    fn watch_dev(&mut self, id: &str) {
+    /// Der Stand der `plugin.wasm` von `id` jetzt, vor dem Laden: was während des Ladens noch
+    /// geschrieben wird, weicht davon ab und lädt noch einmal (L-E7-010).
+    fn dev_stamp(&self, id: &str) -> Option<crate::plugin_watch::Stamp> {
+        let wasm = self.dev_dir(id)?.join("plugin.wasm");
+        crate::plugin_watch::file_stamp(&wasm)
+    }
+
+    /// Nimmt das Entwicklungs-Plug-in `id` in die Dateiüberwachung auf, mit dem Stand `vorher`
+    /// der `plugin.wasm` (genommen, bevor das Laden begann).
+    fn watch_dev(&mut self, id: &str, vorher: Option<crate::plugin_watch::Stamp>) {
         if let Some(dir) = self.dev_dir(id) {
-            let wasm = dir.join("plugin.wasm");
-            let stamp = crate::plugin_watch::file_stamp(&wasm);
-            self.dev_watch.track(id, wasm, stamp);
+            self.dev_watch.track(id, dir.join("plugin.wasm"), vorher);
         }
     }
 
@@ -1100,11 +1261,12 @@ impl Plugins {
     fn load_dev_dirs(&mut self, dirs: &[PathBuf]) {
         for dir in dirs {
             self.dev_failures.retain(|(d, _)| d != dir);
+            let vorher = crate::plugin_watch::file_stamp(&dir.join("plugin.wasm"));
             match self.host.add_dev(dir.clone()) {
                 Ok(id) => {
                     self.forget(&id);
                     self.banners.retain(|b| b.plugin != id);
-                    self.watch_dev(&id);
+                    self.watch_dev(&id, vorher);
                 }
                 Err(reason) => {
                     diag::warn(&format!(
@@ -1150,6 +1312,19 @@ impl Plugins {
             self.forget(id);
         }
         self.host.set_enabled(id, on);
+        self.usage_epoch += 1;
+    }
+
+    /// Der Stand der Belegungsanzeige: ändert er sich, ist die gezählte Belegung veraltet.
+    pub fn usage_epoch(&self) -> u64 {
+        self.usage_epoch
+    }
+
+    /// Holt für den Katalogeintrag `entry` im Hintergrund die neueste Version und die verlangten
+    /// Rechte aus seinem Repo (K-003; [`Catalog::request_details`]).
+    pub fn request_catalog_details(&mut self, entry: &CatalogEntry) {
+        let (fetch, channel) = (self.repo_fetch, self.channel);
+        self.catalog.request_details(entry, fetch, channel);
     }
 
     /// Liest das Paket `path` im Hintergrund; ist es gelesen, erscheint der Installationsdialog
@@ -1204,10 +1379,10 @@ impl Plugins {
         let existing = self
             .entry(&package.manifest.id)
             .filter(|e| !e.found.is_empty());
-        let replaces = existing.map(|e| {
-            let i = e.active.unwrap_or(0);
-            e.found[i].manifest.version.to_string()
-        });
+        let replaces = self.existing_version(&package.manifest.id);
+        // Älter als die mitgelieferte Version: der Dialog warnt (auch über den Repo-Link).
+        let older_than_bundled =
+            self.older_than_bundled(&package.manifest.id, &package.manifest.version);
         let carried = existing.map_or_else(Rights::default, |e| {
             let old = e
                 .active
@@ -1235,10 +1410,26 @@ impl Plugins {
             package,
             source,
             replaces,
+            older_than_bundled,
             grants,
             provenance,
             available,
         });
+    }
+
+    /// Die Version, die bei der Kennung `id` gerade gilt (die des laufenden, sonst des ersten
+    /// Fundorts); `None`, wenn es sie nicht gibt.
+    fn existing_version(&self, id: &str) -> Option<String> {
+        let e = self.entry(id).filter(|e| !e.found.is_empty())?;
+        Some(e.found[e.active.unwrap_or(0)].manifest.version.to_string())
+    }
+
+    /// Die mitgelieferte Version von `id`, wenn `version` älter ist (Herabstufen unter die
+    /// mitgelieferte Fassung); sonst `None`.
+    fn older_than_bundled(&self, id: &str, version: &semver::Version) -> Option<String> {
+        let e = self.entry(id)?;
+        let bundled = e.found.iter().find(|f| f.origin == Origin::Bundled)?;
+        (*version < bundled.manifest.version).then(|| bundled.manifest.version.to_string())
     }
 
     /// Installiert das angebotene Paket für den Nutzer und sucht die Fundorte neu
@@ -1254,6 +1445,12 @@ impl Plugins {
         let Some(offer) = self.install.take() else {
             return false;
         };
+        // Hat sich der vorhandene Stand seit dem Angebot geändert (anderes Paket eingespielt oder
+        // entfernt), stimmt die Frage „A ersetzen durch B?“ nicht mehr: neu fragen statt installieren.
+        if self.existing_version(&offer.package.manifest.id) != offer.replaces {
+            self.offer_install_from(offer.package, offer.source, offer.provenance);
+            return false;
+        }
         self.install_package(&offer.package, offer.provenance.as_ref(), config)
     }
 
@@ -1298,6 +1495,9 @@ impl Plugins {
             self.forget(&id);
         }
         self.host.rescan(&states_from_config(config));
+        // Eine frühere Ablehnung dieser Kennung im Katalog gilt nicht mehr (E5-009).
+        self.catalog.clear_incompatible(&id);
+        self.usage_epoch += 1;
         if !fresh && !dev_running {
             self.host.replaced(&id, old.as_ref());
         }
@@ -1320,6 +1520,10 @@ impl Plugins {
         }
         self.data_usage.remove(id);
         self.usage_jobs.retain(|(p, _)| p != id);
+        self.usage_epoch += 1;
+        // Das Protokoll des entfernten Plug-ins (Schlüssel `<id>`, nicht der der Entwicklungskopie
+        // `dev/<id>`) gehört zu ihm und geht mit.
+        self.log.clear(id);
         config.plugins.remove(id);
         self.host.forget_state(id);
         // Nur der Ordner des installierten (`<id>`); der einer Entwicklungskopie (`dev/<id>`)
@@ -1351,6 +1555,18 @@ impl Plugins {
     /// die Kennung des Eintrags tragen, sonst gibt es nur einen Hinweis.
     pub fn install_from_catalog(&mut self, entry: &CatalogEntry) {
         self.fetch_from_catalog = true;
+        self.note = None;
+        self.install = None;
+        self.fetching = None;
+        // Haben die Details das Paket schon geholt, wird es nicht noch einmal heruntergeladen.
+        if let Some(f) = self
+            .catalog
+            .fetched(&entry.id, &entry.repo.web_url())
+            .cloned()
+        {
+            self.finish_fetch(f);
+            return;
+        }
         self.start_fetch(&entry.repo.web_url(), Some(entry.id.clone()));
     }
 
@@ -1394,27 +1610,31 @@ impl Plugins {
         };
         self.fetching = None;
         match result {
-            Ok(f) => {
-                if self.fetch_from_catalog
-                    && let Some(text) = plugin_places::api_incompatible(&f.package.manifest.api)
-                {
-                    // Der Katalog kennt das `api` erst jetzt: die Zeile merkt sich die Ablehnung.
-                    self.catalog.mark_incompatible(
-                        &f.package.manifest.id,
-                        &f.package.manifest.version.to_string(),
-                        text,
-                    );
-                }
-                let link = f.link.web_url();
-                let provenance = Provenance {
-                    link: link.clone(),
-                    tag: f.release.tag,
-                    catalog: self.fetch_from_catalog,
-                };
-                self.offer_install_from(f.package, Some(link), Some(provenance));
-            }
+            Ok(f) => self.finish_fetch(f),
             Err(e) => self.note = Some(e),
         }
+    }
+
+    /// Ein geholtes Paket: bei Ablehnung merkt die Katalogzeile die Meldung, sonst folgt der
+    /// Installationsdialog.
+    fn finish_fetch(&mut self, f: Fetched) {
+        if self.fetch_from_catalog
+            && let Some(text) = plugin_places::api_incompatible(&f.package.manifest.api)
+        {
+            // Der Katalog kennt das `api` erst jetzt: die Zeile merkt sich die Ablehnung.
+            self.catalog.mark_incompatible(
+                &f.package.manifest.id,
+                &f.package.manifest.version.to_string(),
+                text,
+            );
+        }
+        let link = f.link.web_url();
+        let provenance = Provenance {
+            link: link.clone(),
+            tag: f.release.tag,
+            catalog: self.fetch_from_catalog,
+        };
+        self.offer_install_from(f.package, Some(link), Some(provenance));
     }
 
     /// Sucht für jedes vom Nutzer installierte Plug-in mit `herkunft.json` im Hintergrund nach
@@ -1668,6 +1888,7 @@ impl Plugins {
             notes: pkg.map_or_else(String::new, |_| u.to.notes.clone()),
             new_rights: u.new_rights.iter().copied().collect(),
             hosts: pkg.map_or_else(Vec::new, |p| p.manifest.net_hosts.clone()),
+            older_than_bundled: self.older_than_bundled(id, &u.to.version),
         })
     }
 
@@ -1970,9 +2191,14 @@ impl Plugins {
         if watching {
             let due = self
                 .dev_watch
-                .tick((self.dev_clock)(), &crate::plugin_watch::file_stamp);
+                .tick((self.dev_clock)(), &crate::plugin_watch::probe);
             for id in &due {
                 self.reload_dev(id);
+            }
+            for id in self.dev_watch.take_notices() {
+                let text = tr!("plugin-dev-mtime-unreadable");
+                self.log_push(&id, Level::Warning, LogKind::Plugin, text);
+                acted = true;
             }
             acted |= !due.is_empty();
         }
@@ -1985,8 +2211,11 @@ impl Plugins {
         acted |= self.poll_checks();
         acted |= self.poll_usage();
         acted |= self.catalog.poll();
+        // Eine Rechte-Nachfrage oder Dateiwahl liegt über Installieren/Aktualisieren: Esc gehört
+        // zuerst ihr (die oberste Rückfrage zuerst).
+        let escape_ok = self.prompts.is_empty() && self.file_requests.is_empty();
         if let Some(offer) = &self.install
-            && let Some(choice) = plugin_prompts::show_install(ctx, offer, prompt_open)
+            && let Some(choice) = plugin_prompts::show_install(ctx, offer, prompt_open, escape_ok)
         {
             match choice {
                 InstallChoice::Install => changed |= self.install_offered(config),
@@ -1998,7 +2227,9 @@ impl Plugins {
             match self.update_view(&id) {
                 None => self.update_dialog = None,
                 Some(view) => {
-                    if let Some(choice) = plugin_prompts::show_update(ctx, &view, prompt_open) {
+                    if let Some(choice) =
+                        plugin_prompts::show_update(ctx, &view, prompt_open, escape_ok)
+                    {
                         match choice {
                             UpdateChoice::Update => changed |= self.apply_update(&id, config),
                             UpdateChoice::Cancel => self.update_dialog = None,
@@ -2088,10 +2319,42 @@ impl Plugins {
             || self.is_checking()
             || self.is_counting_usage()
             || self.catalog.is_loading()
+            || self.catalog.is_loading_details()
         {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
-        if watching && !self.dev_watch.is_empty() {
+        // Ein Plug-in, dessen Laden gescheitert ist, bleibt überwacht, hält aber das Neuzeichnen
+        // je Sekunde nicht in Gang: ein Hintergrundfaden weckt die Oberfläche nur, wenn sich der
+        // Stand seiner `.wasm` ändert (L-E7-011).
+        {
+            let failed = |id: &str| {
+                watching
+                    && self.host.entries().iter().any(|e| {
+                        e.id == id && e.is_dev() && matches!(e.state, EntryState::Failed(_))
+                    })
+            };
+            let c = ctx.clone();
+            let repaint: std::sync::Arc<dyn Fn() + Send + Sync> =
+                std::sync::Arc::new(move || c.request_repaint());
+            // `failed` borgt den Host; der Faden bekommt nur Pfade und Stände.
+            let key_failed: Vec<String> = self
+                .host
+                .entries()
+                .iter()
+                .filter(|e| failed(&e.id))
+                .map(|e| e.id.clone())
+                .collect();
+            self.dev_watch
+                .watch_failed(&|id| key_failed.iter().any(|k| k == id), repaint);
+        }
+        if watching
+            && self.dev_watch.wants_repaint(&|id| {
+                self.host
+                    .entries()
+                    .iter()
+                    .any(|e| e.id == id && e.is_dev() && !matches!(e.state, EntryState::Failed(_)))
+            })
+        {
             ctx.request_repaint_after(crate::plugin_watch::POLL);
         }
         // Eine Antwort in diesem Bild ändert `config.plugins` erst nach dem nächsten `poll`; nach
@@ -2192,6 +2455,12 @@ pub fn environment(dark: bool) -> planora_plugin_host::runtime::Environment {
 /// aktiven Tabs (der Arbeitsbereich hat immer einen), geänderter Zustand wird gleich gespeichert
 /// ([`Workspace::try_persist_config`]; misslingt das, später mit dem nächsten Schreiben).
 pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
+    // Bilder und Symbole der Plug-ins: Nur ein neuer Stand der Pakete (Start, Update) prüft die
+    // gemerkten Dateien (Restpunkte Task 13, E2-027/E2-028).
+    crate::plugin_tree::note_package_stand(
+        ctx,
+        crate::plugin_tree::package_stand(&ws.plugins.host),
+    );
     // Umgebung (Design, Einheit, Sprache) höchstens einmal je Bild melden; die Tooltips und die
     // Baumknoten der Plug-ins können danach anders lauten.
     if ws.plugins.host.deliver_environment() {
@@ -2226,7 +2495,9 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     crate::plugin_settings::show(ctx, ws);
     crate::plugin_document::sync(ws);
     // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
-    crate::plugin_model::watch(ws);
+    if crate::plugin_model::watch(ws) {
+        ctx.request_repaint();
+    }
     sync_keys(ws);
     // Die Anzeige zeigt die jüngste Meldung: `ui.message` über `state.message`, kam danach
     // noch eine aus `ui.status`, zeigt die Statuszeile diese (crate::plugin_status).
@@ -2248,9 +2519,29 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
             state.message = None;
         }
         // Ein reiner Hinweis des Programms (`info`, etwa „Rückgängig: …“) weicht der jüngeren
-        // Meldung ebenso (Handtest F4); Wahlmodus, Skizze und Fehler gehen weiter vor.
-        state.info = None;
-        state.info_outlives_step = false;
+        // Meldung ebenso (Handtest F4); Wahlmodus, Skizze und Fehler gehen weiter vor. Das gilt
+        // nur im Tab bzw. Fenster, aus dem sie kommt (E4-028): eine Fläche in einem eigenen
+        // Fenster lässt den Hinweis des Hauptfensters stehen.
+        let tab = match std::mem::take(&mut ws.plugins.status_origin) {
+            MessageOrigin::Active => Some(ws.active_tab().id),
+            MessageOrigin::Tab(id) => Some(id),
+            MessageOrigin::Window => None,
+        };
+        if let Some(i) = tab.and_then(|id| ws.tab_index(id)) {
+            let state = &mut ws.tabs[i].state;
+            state.info = None;
+            state.info_outlives_step = false;
+        }
+    }
+}
+
+/// Die Bytes eines wartenden Ergebnisses (Inhalt oder Fehlertext); `None` für `cancelled` und
+/// `stale`, die nichts mehr tragen und bei [`MAX_HELD_RESULTS`] nicht zählen.
+fn result_bytes(outcome: &JobOutcome) -> Option<usize> {
+    match outcome {
+        JobOutcome::Done(b) => Some(b.len()),
+        JobOutcome::Failed(t) | JobOutcome::Crashed(t) => Some(t.len()),
+        JobOutcome::Cancelled | JobOutcome::Stale => None,
     }
 }
 
@@ -2299,17 +2590,26 @@ pub fn deliver_jobs(ws: &mut Workspace) -> bool {
     }
     let jobs = std::mem::take(&mut ws.plugins.finished_jobs);
     let mut held: VecDeque<FinishedJob> = VecDeque::new();
+    let mut delivered = 0;
     for job in jobs {
-        // Neu nach jeder Zustellung: ein `on-job` kann selbst einen langen Schritt beginnen.
-        if held.iter().any(|h| h.plugin == job.plugin) || ws.plugins.host.has_long_step(&job.plugin)
+        // Neu nach jeder Zustellung: ein `on-job` kann selbst einen langen Schritt beginnen. Nach
+        // [`MAX_DELIVERIES_PER_FRAME`] Zustellungen warten die übrigen bis zum nächsten Bild.
+        if delivered >= MAX_DELIVERIES_PER_FRAME
+            || held.iter().any(|h| h.plugin == job.plugin)
+            || ws.plugins.host.has_long_step(&job.plugin)
         {
             held.push_back(job);
             continue;
         }
+        delivered += 1;
         crate::plugin_document::publish(ws);
         let now = ws.plugins.document.services().document_state(&job.plugin);
         let outcome = job_outcome(&job, now);
+        let (plugin, id) = (job.plugin.clone(), job.id);
         ws.plugins.host.deliver_job(job, outcome);
+        // Erst jetzt ist der Job ganz fertig: sein Balken verschwindet (E5-038).
+        ws.plugins.status.job_ended(&plugin, id);
+        ws.plugins.jobs_moved = true;
         crate::plugin_document::apply_commits(ws);
     }
     // Während der Zustellung kam nichts hinzu (`poll` läuft nur in `Plugins::update`).

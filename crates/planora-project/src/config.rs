@@ -231,6 +231,13 @@ pub struct Config {
     /// geschrieben.
     #[serde(default, skip_serializing_if = "PluginDevConfig::is_default")]
     pub plugin_dev: PluginDevConfig,
+    /// Felder oberster Ebene, die dieser Programmstand nicht kennt (aus einer neueren Version):
+    /// Sie werden unverändert zurückgeschrieben (E4-001), am Ende der Datei. Ohne solche Felder
+    /// bleibt die Datei bytegleich. Grenze: nur oberste Ebene (unbekannte Felder in Einträgen wie
+    /// `plugins[id]` gehen weiter verloren), und ältere Programmstände ohne dieses Feld verlieren
+    /// sie weiterhin.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Ein eigenes Material der Bibliothek (Gruppe „Eigene“): Kennung `user-…`, Name, Dichte in
@@ -812,6 +819,7 @@ impl Default for Config {
             measure: MeasureConfig::default(),
             materials: MaterialConfig::default(),
             plugin_dev: PluginDevConfig::default(),
+            extra: serde_json::Map::new(),
         }
     }
 }

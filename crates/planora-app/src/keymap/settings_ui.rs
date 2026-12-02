@@ -580,7 +580,10 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
     // Anmeldung; sie bleiben gespeichert und gelten wieder, sobald die Taste frei ist).
     for (heading, notes) in [
         (notes_heading(), ws.key_notes.clone()),
-        (tr!("keys-notes-plugin-heading"), ws.keymap.parked_notes()),
+        (
+            tr!("keys-notes-plugin-heading"),
+            ws.keymap.parked_notes_with(|id| plugin_label(ws, id)),
+        ),
     ] {
         if notes.is_empty() {
             continue;
@@ -923,6 +926,32 @@ fn plugin_groups(ws: &Workspace, filter: &str) -> Vec<(String, bool, Vec<RowSpec
     groups
         .into_iter()
         .map(|((missing, name), rows)| (name, missing, rows))
+        .collect()
+}
+
+/// Ein Befehl in der Tastenübersicht: volle Id, Beschriftung, Belegungen.
+pub(super) type OverviewCommand = (String, String, Vec<Binding>);
+
+/// Die Befehle laufender Plug-ins für die Tastenübersicht: je Plug-in (Anzeigename) die Befehle
+/// mit voller Id, Beschriftung und Belegungen, nur solche, die zu `filter` passen. Befehle von
+/// Plug-ins, die nicht laufen, fehlen (sie lösen nichts aus).
+pub(super) fn plugin_overview_groups(
+    ws: &Workspace,
+    filter: &str,
+) -> Vec<(String, Vec<OverviewCommand>)> {
+    plugin_groups(ws, filter)
+        .into_iter()
+        .filter_map(|(name, _, rows)| {
+            let rows: Vec<_> = rows
+                .into_iter()
+                .filter(|r| r.enabled)
+                .filter_map(|r| match r.target {
+                    Target::Plugin(id) => Some((id, r.label, r.list)),
+                    Target::Builtin(_) => None,
+                })
+                .collect();
+            (!rows.is_empty()).then_some((name, rows))
+        })
         .collect()
 }
 

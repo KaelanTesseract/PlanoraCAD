@@ -1,7 +1,8 @@
 //! Fehler sind feste Kennungen mit Werten; `write_zip` schreibt Pakete, die sich lesen lassen.
 
 use planora_plugin_package::{
-    Coded, Manifest, ManifestError, Package, PackageError, ZipReadError, api_supported, write_zip,
+    Coded, Manifest, ManifestError, Package, PackageError, ZipRead, ZipReadError, ZipReadLimits,
+    api_supported, write_zip,
 };
 
 const MANIFEST: &str =
@@ -147,9 +148,21 @@ fn write_zip_ist_bytegleich() {
     let eintraege: [(&str, &[u8]); 2] = [("a.txt", b"aaaaaaaaaa"), ("b/c.bin", &[1, 2, 3])];
     let a = write_zip(&eintraege);
     assert_eq!(a, write_zip(&eintraege));
-    // Reihenfolge wie übergeben.
+    // Reihenfolge wie übergeben: die gelesenen Namen in beiden Richtungen.
+    let namen = |zip: &[u8]| {
+        let limits = ZipReadLimits {
+            max_entries: 8,
+            max_entry: 1 << 20,
+            max_total: 1 << 20,
+        };
+        let z = ZipRead::open(zip, &limits).unwrap();
+        (0..z.len())
+            .map(|i| z.name(i).to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(namen(&a), ["a.txt", "b/c.bin"]);
     let umgekehrt = write_zip(&[eintraege[1], eintraege[0]]);
-    assert_ne!(a, umgekehrt);
+    assert_eq!(namen(&umgekehrt), ["b/c.bin", "a.txt"]);
 }
 
 /// Wortlaut und Wertnamen der Lizenzlisten-Kennungen sind fest (Programm und Werkzeuge bilden
@@ -173,4 +186,63 @@ fn api_unterstuetzt_heute_nur_1_0() {
     assert!(api_supported("1.0"));
     assert!(!api_supported("0.6"));
     assert!(!api_supported("1.1"));
+}
+
+/// Ein doppelter Eintrag (Restpunkte Task 1a) hat die feste Kennung `duplicate-entry` mit dem
+/// Namen des Eintrags als Wert.
+#[test]
+fn doppelter_eintrag_hat_feste_kennung() {
+    for doppelt in [
+        "plugin.toml",
+        "plugin.wasm",
+        "signature",
+        "licenses.toml",
+        "languages/de.ftl",
+        "icons/a.png",
+    ] {
+        let zip = write_zip(&[
+            ("plugin.toml", MANIFEST.as_bytes()),
+            ("plugin.wasm", b"\0asm\x01\0\0\0"),
+            ("signature", b"s"),
+            ("licenses.toml", b""),
+            ("languages/de.ftl", b"a = b\n"),
+            ("icons/a.png", b"i"),
+            (doppelt, b"x"),
+        ]);
+        let e = Package::read(&zip).unwrap_err();
+        assert_eq!(
+            e,
+            PackageError::Duplicate {
+                name: doppelt.to_string()
+            },
+            "{doppelt}"
+        );
+        assert_eq!(e.code(), "duplicate-entry");
+        assert_eq!(args(&e), [("name", doppelt.to_string())]);
+    }
+}
+
+/// Unsichere Namen von Symbolen und Sprachdateien werden übergangen, das Paket lädt.
+#[test]
+fn unsichere_namen_werden_uebergangen() {
+    let zip = write_zip(&[
+        ("plugin.toml", MANIFEST.as_bytes()),
+        ("plugin.wasm", b"\0asm\x01\0\0\0"),
+        ("icons/ok-1_a.png", b"i"),
+        ("icons/ok@2x.png", b"i"),
+        ("icons/.versteckt", b"x"),
+        ("icons/mit leer.png", b"x"),
+        ("icons/a$b.png", b"x"),
+        ("icons/\u{fc}mlaut.png", b"x"),
+        ("languages/de.ftl", b"a = b\n"),
+        ("languages/d e.ftl", b"a = b\n"),
+        ("languages/..ftl", b"a = b\n"),
+        ("languages/.ftl", b"a = b\n"),
+    ]);
+    let p = Package::read(&zip).unwrap();
+    assert_eq!(
+        p.icons.keys().collect::<Vec<_>>(),
+        ["ok-1_a.png", "ok@2x.png"]
+    );
+    assert_eq!(p.languages.keys().collect::<Vec<_>>(), ["de"]);
 }

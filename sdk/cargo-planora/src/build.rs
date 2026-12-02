@@ -87,8 +87,9 @@ pub fn ziel_pruefen(crate_dir: &Path) -> ZielStand {
     }
 }
 
-/// Das Verzeichnis für Gebautes und den Pfad der Cargo.toml des Pakets aus `cargo metadata`.
-fn metadata(manifest: &Path) -> Result<PathBuf, Fehler> {
+/// Das Verzeichnis für Gebautes und die Wurzel des Arbeitsbereichs aus `cargo metadata`; das
+/// Paket muss dazugehören.
+fn metadata(manifest: &Path) -> Result<(PathBuf, PathBuf), Fehler> {
     let out = cargo()
         .args([
             "metadata",
@@ -116,15 +117,121 @@ fn metadata(manifest: &Path) -> Result<PathBuf, Fehler> {
     if !ist_paket {
         return Err(Fehler::neu("no-package").mit("path", manifest.display()));
     }
-    v["target_directory"]
-        .as_str()
+    let pfad = |feld: &str| {
+        v[feld]
+            .as_str()
+            .map(PathBuf::from)
+            .ok_or_else(|| Fehler::neu("metadata-failed").mit("error", feld))
+    };
+    Ok((pfad("target_directory")?, pfad("workspace_root")?))
+}
+
+/// CARGO_HOME (dort liegen die Quellen der Bibliotheken aus der Registry): die Umgebung, sonst
+/// `.cargo` im Benutzerordner, wie Cargo selbst sucht.
+fn cargo_home() -> Option<PathBuf> {
+    std::env::var_os("CARGO_HOME")
+        .filter(|h| !h.is_empty())
         .map(PathBuf::from)
-        .ok_or_else(|| Fehler::neu("metadata-failed").mit("error", "target_directory"))
+        .or_else(|| std::env::home_dir().map(|h| h.join(".cargo")))
+}
+
+/// Die Flags `--remap-path-prefix` für den Bau. Ohne sie stehen in `plugin.wasm` (Panik-Texte,
+/// mit `debug` auch DWARF) die Pfade des Arbeitsbereichs und von CARGO_HOME: Dieselben Quellen
+/// ergäben an anderer Stelle andere Bytes, und das Paket verriete lokale Pfade (etwa den
+/// Benutzernamen). Feste Platzhalter: `/cargo` und `/plugin`.
+pub fn remap_flags(arbeitsbereich: &Path, cargo_home: Option<&Path>) -> Vec<String> {
+    let mut flags = Vec::new();
+    if let Some(h) = cargo_home {
+        flags.push(format!("--remap-path-prefix={}=/cargo", h.display()));
+    }
+    flags.push(format!(
+        "--remap-path-prefix={}=/plugin",
+        arbeitsbereich.display()
+    ));
+    flags
+}
+
+/// Wie die Flags zu `cargo build` kommen.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Flags {
+    /// Als `CARGO_ENCODED_RUSTFLAGS` (Trenner 0x1f): Standen schon Flags in der Umgebung, gelten
+    /// bei Cargo nur diese, die neuen kommen dahinter.
+    Umgebung(String),
+    /// Als `--config build.rustflags=[…]`: Cargo fügt sie zu den Flags aus seinen
+    /// Konfigurationsdateien (siehe [`config_pruefen`]).
+    Config(String),
+    /// Ohne Umschreiben der Pfade (die Konfiguration des Nutzers lässt kein `--config` zu).
+    Keine,
+}
+
+/// Fügt `neu` zu den Flags der Umgebung (`CARGO_ENCODED_RUSTFLAGS` vor `RUSTFLAGS`, wie bei
+/// Cargo); ohne solche über `--config`. Spätere Flags `--remap-path-prefix` gehen bei rustc vor.
+pub fn flags_fuer(neu: &[String], encoded: Option<String>, rustflags: Option<String>) -> Flags {
+    let vorhanden: Option<Vec<String>> = match (encoded, rustflags) {
+        (Some(e), _) => Some(
+            e.split('\u{1f}')
+                .filter(|f| !f.is_empty())
+                .map(String::from)
+                .collect(),
+        ),
+        (None, Some(r)) => Some(r.split_whitespace().map(String::from).collect()),
+        (None, None) => None,
+    };
+    match vorhanden {
+        Some(mut v) => {
+            v.extend(neu.iter().cloned());
+            Flags::Umgebung(v.join("\u{1f}"))
+        }
+        // Eine JSON-Liste von Texten ist auch gültiges TOML.
+        None => Flags::Config(format!(
+            "build.rustflags={}",
+            serde_json::to_string(neu).unwrap_or_else(|_| "[]".into())
+        )),
+    }
+}
+
+/// Lässt Cargo die Flags aus `--config` mit der Konfiguration des Nutzers zusammenführen? Steht
+/// dort `build.rustflags` als Text statt als Liste (erlaubt), lehnt Cargo das ab („failed to merge
+/// … expected string, but found array“) und jeder Bau scheitert. Das prüft ein `cargo metadata`
+/// mit demselben `--config` im selben Ordner `ordner` (Cargo sucht seine Konfiguration vom
+/// aktuellen Ordner aus, nicht vom Manifest; lädt sie wie der Bau, baut aber nichts).
+/// `Err` mit der Ausgabe von Cargo, wenn genau dieser Fehler kommt; andere Fehler meldet der Bau.
+pub fn config_pruefen(manifest: &Path, config: &str, ordner: &Path) -> Result<(), String> {
+    let out = cargo()
+        .current_dir(ordner)
+        .args(["metadata", "--format-version", "1", "--no-deps", "--config"])
+        .arg(config)
+        .arg("--manifest-path")
+        .arg(manifest)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output();
+    match out {
+        Ok(o) if !o.status.success() => {
+            let fehler = String::from_utf8_lossy(&o.stderr).into_owned();
+            if ist_merge_fehler(&fehler) {
+                Err(fehler)
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Ist die Ausgabe von Cargo der Fehler beim Zusammenführen der Konfiguration?
+pub fn ist_merge_fehler(stderr: &str) -> bool {
+    stderr.contains("failed to merge")
 }
 
 /// Ruft `cargo build` und gibt die gebaute `.wasm` des Pakets zurück (aus der Meldung
 /// `compiler-artifact`, nicht aus einem geratenen Pfad).
-fn cargo_build(manifest: &Path, release: bool, ziel: ZielStand) -> Result<PathBuf, Fehler> {
+fn cargo_build(
+    manifest: &Path,
+    release: bool,
+    ziel: ZielStand,
+    flags: Flags,
+) -> Result<PathBuf, Fehler> {
     let mut cmd = cargo();
     cmd.args([
         "build",
@@ -132,6 +239,16 @@ fn cargo_build(manifest: &Path, release: bool, ziel: ZielStand) -> Result<PathBu
         ZIEL,
         "--message-format=json-render-diagnostics",
     ]);
+    match flags {
+        Flags::Umgebung(f) => {
+            cmd.env("CARGO_ENCODED_RUSTFLAGS", f)
+                .env_remove("RUSTFLAGS");
+        }
+        Flags::Config(c) => {
+            cmd.arg("--config").arg(c);
+        }
+        Flags::Keine => {}
+    }
     if release {
         cmd.arg("--release");
     }
@@ -204,7 +321,7 @@ fn kopieren(von: &Path, nach: &Path, endung: &str) -> Result<(), Fehler> {
 }
 
 /// Baut das Plug-in und schreibt `<target>/planora/<id>/` mit `plugin.toml`, `plugin.wasm`,
-/// `languages/*.ftl`, `icons/*.png` und `licenses.toml` (die Lizenzen aller Bibliotheken des
+/// `languages/*.ftl`, `icons/*.png` und `*.svg` und `licenses.toml` (die Lizenzen aller Bibliotheken des
 /// Plug-ins). Der Ordner wird vorher geleert.
 pub fn build(manifest: Option<&Path>, release: bool) -> Result<Gebaut, Fehler> {
     build_mit(manifest, release, &ziel_pruefen)
@@ -222,7 +339,7 @@ pub fn build_mit(
         .map(Path::to_path_buf)
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("."));
-    let target = metadata(&manifest)?;
+    let (target, arbeitsbereich) = metadata(&manifest)?;
     let toml_pfad = crate_dir.join("plugin.toml");
     let toml_text = std::fs::read_to_string(&toml_pfad).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -236,7 +353,24 @@ pub fn build_mit(
     if ziel == ZielStand::Fehlt {
         return Err(Fehler::neu("target-missing"));
     }
-    let wasm = cargo_build(&manifest, release, ziel)?;
+    let flags = flags_fuer(
+        &remap_flags(&arbeitsbereich, cargo_home().as_deref()),
+        std::env::var("CARGO_ENCODED_RUSTFLAGS").ok(),
+        std::env::var("RUSTFLAGS").ok(),
+    );
+    // Das Umschreiben der Pfade darf einen Bau nie verhindern.
+    let flags = match flags {
+        Flags::Config(c)
+            if std::env::current_dir()
+                .is_ok_and(|ordner| config_pruefen(&manifest, &c, &ordner).is_err()) =>
+        {
+            let s = crate::texte::sprache();
+            eprintln!("warning: {}", crate::texte::text(s, "remap-skipped", &[]));
+            Flags::Keine
+        }
+        f => f,
+    };
+    let wasm = cargo_build(&manifest, release, ziel, flags)?;
     // Die Lizenzliste vor dem Leeren: scheitert `cargo metadata`, bleibt der alte Ordner ganz.
     let liste = crate::lizenzen::lizenzliste(&manifest)?;
 
@@ -251,6 +385,7 @@ pub fn build_mit(
     let wasm_bytes = std::fs::copy(&wasm, &ziel_wasm).map_err(|e| Fehler::io(&wasm, &e))?;
     kopieren(&crate_dir.join("languages"), &dir.join("languages"), "ftl")?;
     kopieren(&crate_dir.join("icons"), &dir.join("icons"), "png")?;
+    kopieren(&crate_dir.join("icons"), &dir.join("icons"), "svg")?;
     let lizenzen = dir.join(LICENSES_NAME);
     std::fs::write(&lizenzen, liste.to_toml()).map_err(|e| Fehler::io(&lizenzen, &e))?;
     Ok(Gebaut {

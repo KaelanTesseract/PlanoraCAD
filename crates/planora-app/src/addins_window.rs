@@ -25,8 +25,8 @@ use crate::dialog::{Dialog, DialogSize, close_label};
 use crate::file_chooser::{self, ChooserAction, FileChooser, display_path};
 use crate::local_time::unix_time_text;
 use crate::places::Places;
-use crate::plugin_catalog::{CatalogState, StaleReason, Symbol, Symbols};
-use crate::plugin_prompts::{grant_text, origin_text, right_name, state_text};
+use crate::plugin_catalog::{CatalogState, Detail, StaleReason, Symbol, Symbols};
+use crate::plugin_prompts::{grant_text_available, origin_text, right_name, state_text};
 use crate::plugins::{self as app_plugins, Plugins, entry_name};
 use crate::theme;
 use crate::update_check::now_unix;
@@ -213,8 +213,10 @@ pub struct AddinsWindow {
     /// Die gelesenen Symbole des Katalogs (Texturen), je Stand des Katalogs neu aufgebaut.
     symbols: SymbolCache,
     /// Für dieses Plug-in wurde seit dem Öffnen der Details die Belegung des Datenordners
-    /// angefordert (gezählt wird im Hintergrund, nicht je Bild).
-    usage_for: Option<String>,
+    /// angefordert (gezählt wird im Hintergrund, nicht je Bild), beim Stand
+    /// [`Plugins::usage_epoch`]; ändert sich der Stand (installiert, ein- oder ausgeschaltet,
+    /// entfernt), wird neu gezählt.
+    usage_for: Option<(String, u64)>,
     /// Rechteck des Fensters im letzten Bild (Layouttests).
     pub last_rect: Option<egui::Rect>,
     /// Rechteck des Schalters je Plug-in im letzten Bild (Tests klicken darauf).
@@ -322,7 +324,8 @@ impl AddinsWindow {
         self.chooser_folder = true;
     }
 
-    /// Wird gerade eine Paketdatei gewählt?
+    /// Wird gerade eine Datei (eine Paketdatei `*.pcplugin`) oder ein Ordner (für „Aus Ordner
+    /// laden…“) gewählt?
     pub fn is_choosing(&self) -> bool {
         self.chooser.is_some()
     }
@@ -367,17 +370,20 @@ impl AddinsWindow {
         }
         let tab = self.tab;
         let mut symbols = std::mem::take(&mut self.symbols);
+        let mut shown_entry: Option<CatalogEntry> = None;
         let mut search = self.search.clone();
         let mut category = self.category.clone();
         let catalog_selected = self.catalog_selected.clone();
         let selected = self.selected_in(&ws.plugins);
-        // Details eines Plug-ins neu gezeigt: seine Belegung einmal im Hintergrund zählen.
+        let epoch = ws.plugins.usage_epoch();
+        // Details eines Plug-ins neu gezeigt (oder seither geändert): seine Belegung einmal im
+        // Hintergrund zählen.
         if tab == AddinsTab::Installed
             && let Some(id) = &selected
-            && self.usage_for.as_ref() != Some(id)
+            && self.usage_for.as_ref() != Some(&(id.clone(), epoch))
         {
             ws.plugins.request_usage(id);
-            self.usage_for = Some(id.clone());
+            self.usage_for = Some((id.clone(), epoch));
         }
         let mut link_text = ws.plugins.link_text.clone();
         let choosing = self.chooser.is_some();
@@ -410,6 +416,7 @@ impl AddinsWindow {
                                 category: &mut category,
                                 symbols: &mut symbols,
                                 selected: catalog_selected.as_deref(),
+                                shown: &mut shown_entry,
                             };
                             show_catalog(ui, &ws.plugins, &mut view, &mut actions);
                             return;
@@ -459,6 +466,9 @@ impl AddinsWindow {
             );
         self.last_toggles = toggles;
         self.symbols = symbols;
+        if let Some(entry) = shown_entry {
+            ws.plugins.request_catalog_details(&entry);
+        }
         let actions = match response {
             Some(r) => {
                 self.last_rect = Some(r.response.rect);
@@ -563,6 +573,7 @@ impl AddinsWindow {
                 }
             }
             Action::CatalogRetry => {
+                ws.plugins.catalog.forget_failed_details();
                 let fetch = ws.plugins.repo_fetch;
                 ws.plugins.catalog.request(fetch, now_unix(), true);
             }
@@ -949,8 +960,9 @@ fn show_details(
                         .wrap(),
                     );
                 }
-                // Einstellungen des laufenden Plug-ins (Vertrag 0.4, `registration.settings`).
-                ui.horizontal(|ui| {
+                // Einstellungen des laufenden Plug-ins (Vertrag 0.4, `registration.settings`). Ist das
+                // Fenster schmal, bricht die Zeile um (L-E7-016).
+                ui.horizontal_wrapped(|ui| {
                     if plugins.host.has_settings(&e.id) && ui.button(settings_label()).clicked() {
                         actions.push(Action::Settings(e.id.clone()));
                     }
@@ -965,10 +977,6 @@ fn show_details(
                     }
                 });
                 ui.label(tr!("plugin-settings-author", author = m.author.as_str()));
-                ui.label(tr!("plugin-settings-license", license = m.license.as_str()));
-                if !license_ok(&m.license) {
-                    ui.colored_label(theme::palette(dark).warning, tr!("plugin-license-unknown"));
-                }
                 if !m.description.is_empty() {
                     ui.add(egui::Label::new(m.description.as_str()).wrap());
                 }
@@ -981,7 +989,7 @@ fn show_details(
                         let grant = e.rights.state(r);
                         ui.horizontal(|ui| {
                             ui.label(right_name(r, &m.net_hosts));
-                            ui.weak(grant_text(grant));
+                            ui.weak(grant_text_available(plugins.host.right_available(r), grant));
                             if ui
                                 .add_enabled(grant.is_some(), egui::Button::new(revoke_label()))
                                 .on_hover_text(tr!("plugin-right-revoke-hint"))
@@ -1088,10 +1096,17 @@ fn show_licenses(
     ui.add_space(theme::SPACE_2);
     ui.separator();
     ui.strong(tr!("addins-licenses-title"));
-    ui.label(tr!(
-        "addins-licenses-own",
-        license = f.manifest.license.as_str()
-    ));
+    // Die eigene Lizenz steht nur hier (nicht noch einmal oben in den Details), mit dem Hinweis,
+    // wenn sie nicht GPL-verträglich ist.
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr!(
+            "addins-licenses-own",
+            license = f.manifest.license.as_str()
+        ));
+        if !license_ok(&f.manifest.license) {
+            ui.colored_label(theme::palette(dark).warning, tr!("plugin-license-unknown"));
+        }
+    });
     match &f.licenses {
         Licenses::Missing => {
             ui.weak(tr!("addins-licenses-none"));
@@ -1225,6 +1240,9 @@ struct CatalogView<'a> {
     category: &'a mut Option<String>,
     symbols: &'a mut SymbolCache,
     selected: Option<&'a str>,
+    /// Ausgabe: der Eintrag, dessen Details gezeigt werden (dafür holt das Fenster die neueste
+    /// Version und die Rechte aus dem Repo).
+    shown: &'a mut Option<CatalogEntry>,
 }
 
 /// Die Texturen der Symbole eines Stands des Katalogs: Name → (Hash der Bytes, Textur oder
@@ -1347,6 +1365,7 @@ fn show_catalog(
                 .and_then(|id| shown.iter().find(|e| e.id == id))
                 .or(shown.first())
                 .copied();
+            *view.shown = current.cloned();
             ui.horizontal_top(|ui| {
                 show_catalog_list(
                     ui,
@@ -1514,12 +1533,48 @@ fn show_catalog_details(
                     .iter()
                     .find(|p| p.id == e.id)
                     .and_then(|p| shown(p).map(|i| p.found[i].manifest.version.to_string()));
-                let latest = update
+                // Die neueste Version und die verlangten Rechte stehen im Paket des neuesten
+                // Releases (K-003): sie kommen beim Öffnen der Details aus dem Repo; bis zur Antwort
+                // steht „wird geladen“, ohne Antwort (offline) bleibt die Angabe des Katalogs.
+                let detail = plugins.catalog.detail(&e.id, &e.repo.web_url());
+                let fallback = update
                     .map(|u| u.to.version.to_string())
                     .or(installed_version)
                     .unwrap_or_else(|| tr!("catalog-version-unknown"));
+                let latest = match detail {
+                    Some(Detail::Known(info)) => info.version.clone(),
+                    // Noch nicht angefordert (das Fenster holt sie am Ende dieses Bildes): wie laufend.
+                    None | Some(Detail::Loading) => tr!("catalog-detail-loading"),
+                    Some(Detail::Unavailable(_)) => fallback,
+                };
                 ui.label(tr!("catalog-detail-latest", version = latest));
-                ui.add(egui::Label::new(tr!("catalog-rights-later")).wrap());
+                match detail {
+                    Some(Detail::Known(info)) if info.rights.is_empty() => {
+                        ui.label(tr!("plugin-settings-no-rights"));
+                    }
+                    Some(Detail::Known(info)) => {
+                        ui.strong(tr!("plugin-settings-rights"));
+                        for &r in &info.rights {
+                            ui.label(right_name(r, &info.net_hosts));
+                        }
+                    }
+                    None | Some(Detail::Loading) => {
+                        ui.weak(tr!("catalog-rights-loading"));
+                    }
+                    Some(Detail::Unavailable(reason)) => {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(tr!(
+                                    "catalog-detail-unavailable",
+                                    reason = reason.as_str()
+                                ))
+                                .weak(),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(egui::Label::new(tr!("catalog-rights-later")).wrap());
+                    }
+                }
                 ui.add_space(theme::SPACE_2);
                 let installed = plugins
                     .host
@@ -1537,7 +1592,13 @@ fn show_catalog_details(
                         }
                     } else if installed {
                         ui.add_enabled(false, egui::Button::new(tr!("catalog-installed")));
-                    } else if let Some(text) = plugins.catalog.incompatible_text(&e.id) {
+                    } else if let Some(text) = plugins.catalog.incompatible_text(
+                        &e.id,
+                        match detail {
+                            Some(Detail::Known(info)) => Some(info.version.as_str()),
+                            _ => None,
+                        },
+                    ) {
                         // Das Paket war für eine andere Fassung der Schnittstelle gebaut.
                         ui.add(
                             egui::Label::new(
@@ -1605,7 +1666,7 @@ fn default_symbol(ui: &mut egui::Ui) {
 
 /// Die Textur eines Symbols, einmal je Stand des Katalogs gelesen und in `cache` gemerkt (am
 /// Hash aus [`Symbol`] erkennt es einen geänderten Inhalt gleicher Länge unter demselben Namen);
-/// `None`, wenn sich die Bytes nicht als PNG lesen lassen (dafür steht das Standardsymbol) oder
+/// `None`, wenn sich die Bytes nicht als PNG oder SVG lesen lassen (dafür steht das Standardsymbol) oder
 /// das Bild zu groß ist.
 fn symbol_texture(
     ctx: &egui::Context,
@@ -1634,11 +1695,15 @@ fn symbol_texture(
     texture
 }
 
-/// Liest ein PNG; Bilder über [`SYMBOL_MAX_PIXELS`] Kantenlänge gelten als unbrauchbar (die
-/// Größe steht im Kopf der Datei, so wird nichts Riesiges entpackt).
+/// Liest ein PNG oder SVG. PNG über [`SYMBOL_MAX_PIXELS`] Kantenlänge gilt als unbrauchbar (die
+/// Größe steht im Kopf der Datei, so wird nichts Riesiges entpackt); SVG wird geprüft und auf
+/// höchstens so viel gerastert ([`crate::plugin_icons::rasterize_svg`], Restpunkte Task 13).
 pub fn decode_symbol(bytes: &[u8]) -> Option<egui::ColorImage> {
     const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    if bytes.len() < 24 || !bytes.starts_with(PNG_MAGIC) {
+    if !bytes.starts_with(PNG_MAGIC) {
+        return crate::plugin_icons::rasterize_svg(bytes, SYMBOL_MAX_PIXELS);
+    }
+    if bytes.len() < 24 {
         return None;
     }
     let dim =

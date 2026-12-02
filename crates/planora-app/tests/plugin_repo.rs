@@ -816,3 +816,95 @@ fn bundled_plugins_not_checked() {
     assert!(gefragt(&format!("https://api.github.com/repos/{owner}/")).is_empty());
     assert!(h.ws.plugins.updates().is_empty());
 }
+
+/// Fundorte wie [`orte`], dazu ein mitgeliefertes Paket (Version `bundled`).
+fn orte_mit_mitgeliefert(
+    name: &str,
+    bundled: &str,
+    installiert: &[(Vec<u8>, Option<Provenance>)],
+) -> Places {
+    let p = orte(name, installiert);
+    let mitgeliefert = Places {
+        bundled: Vec::new(),
+        user: p.bundled[0].clone(),
+        cache: p.cache.clone(),
+    };
+    let pkg = Package::read(&paket_bauen(HALLO, bundled, &[])).unwrap();
+    plugin_places::install(&mitgeliefert, &pkg, None).unwrap();
+    p
+}
+
+/// Auch über den Repo-Link warnt der Installationsdialog, wenn die Version älter ist als die
+/// mitgelieferte (sonst stuft die Neuinstallation still herab); Installieren bleibt möglich.
+#[test]
+fn repo_link_older_version_warns() {
+    let owner = "inst-alt";
+    let alt = paket_bauen(HALLO, "0.2.0", &[]);
+    releases(
+        owner,
+        &[release(owner, "v0.2.0", &alt, richtige_summe(&alt))],
+    );
+    let places = orte_mit_mitgeliefert("inst-alt", "0.3.0", &[]);
+    let mut h = harness("inst-alt", places, Config::default());
+    let seen = bild(&mut h, vec![]);
+    h.ws.plugins.link_text = format!("{}/", link(owner));
+    klick(&mut h, &seen, "Holen");
+    let seen = warten(&mut h);
+    assert!(h.ws.plugins.install.is_some(), "{}", join(&seen));
+    assert!(
+        has(
+            &seen,
+            "Achtung: Version 0.2.0 ist älter als die mitgelieferte Version 0.3.0."
+        ),
+        "{}",
+        join(&seen)
+    );
+    // Warnung, kein Verbot.
+    klick(&mut h, &seen, "Installieren");
+    warten(&mut h);
+    assert!(h.ws.plugins.install.is_none());
+}
+
+/// Dieselbe Warnung im Aktualisieren-Dialog, wenn die neue Version unter der mitgelieferten liegt
+/// (der Dialog wird hier unmittelbar gezeichnet: über die Verwaltung wählt ein Update nie eine
+/// Version unter der mitgelieferten, solange diese die laufende ist).
+#[test]
+fn update_dialog_older_than_bundled_warns() {
+    use planora_app::plugin_prompts::{UpdateView, show_update};
+    let ctx = fresh_ctx();
+    let zeigen = |older: Option<&str>| {
+        let view = UpdateView {
+            name: "Beispiel-Hallo".into(),
+            from: "0.1.0".into(),
+            to: "0.2.0".into(),
+            loading: false,
+            notes: String::new(),
+            new_rights: Vec::new(),
+            hosts: Vec::new(),
+            older_than_bundled: older.map(str::to_string),
+        };
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let out = ctx.run_ui(raw, |ui| {
+            show_update(ui.ctx(), &view, false, true);
+        });
+        let seen = collect_seen(&out.shapes);
+        out.drop_without_applying_deltas();
+        seen
+    };
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        zeigen(None);
+        let seen = zeigen(Some("0.3.0"));
+        assert!(
+            has(
+                &seen,
+                "Achtung: Version 0.2.0 ist älter als die mitgelieferte Version 0.3.0."
+            ),
+            "{}",
+            join(&seen)
+        );
+        assert!(!has(&zeigen(None), "ist älter als die mitgelieferte"));
+    });
+}

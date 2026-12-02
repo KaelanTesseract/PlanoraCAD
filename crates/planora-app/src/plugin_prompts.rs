@@ -311,6 +311,18 @@ pub fn grant_text(grant: Option<Grant>) -> String {
     }
 }
 
+/// Was die Verwaltung („Zusatzmodule“) zu einem verlangten Recht zeigt: ein Recht, das diese
+/// Version nicht umsetzt (`available` aus
+/// [`PluginHost::right_available`](planora_plugin_host::PluginHost::right_available)), als „noch
+/// nicht verfügbar“ wie im Installationsdialog, sonst [`grant_text`].
+pub fn grant_text_available(available: bool, grant: Option<Grant>) -> String {
+    if available {
+        grant_text(grant)
+    } else {
+        tr!("plugin-install-right-unavailable")
+    }
+}
+
 /// Herkunft eines Fundorts: „mitgeliefert“ oder „installiert“.
 pub fn origin_text(origin: Origin) -> String {
     match origin {
@@ -332,6 +344,15 @@ pub fn state_text(state: &EntryState) -> String {
     }
 }
 
+/// Warnung, wenn die Version `installing` älter ist als die mitgelieferte `bundled`.
+pub fn older_text(installing: &str, bundled: &str) -> String {
+    tr!(
+        "plugin-install-older-than-bundled",
+        installing = installing,
+        bundled = bundled
+    )
+}
+
 /// Text der Rückfrage, wenn die Kennung schon installiert ist.
 pub fn replace_text(old: &str, new: &str) -> String {
     tr!("plugin-install-replace", old = old, new = new)
@@ -347,6 +368,9 @@ pub struct InstallOffer {
     /// Version der schon vorhandenen Kennung (dann fragt der Dialog „Version A ersetzen durch
     /// Version B?“).
     pub replaces: Option<String>,
+    /// Ist das Paket älter als die mitgelieferte Version: deren Nummer (der Dialog warnt,
+    /// Installieren bleibt möglich).
+    pub older_than_bundled: Option<String>,
     /// Je verlangtem Recht, was nach dem Installieren gilt (`None`: wird beim ersten Gebrauch
     /// gefragt); siehe [`Rights::carry_over`](planora_plugin_host::rights::Rights::carry_over).
     pub grants: Vec<(Right, Option<Grant>)>,
@@ -390,11 +414,14 @@ pub enum InstallChoice {
 /// Version, Autor, Lizenz (mit Hinweis, wenn sie nicht GPL-verträglich ist), Signatur, verlangte
 /// Rechte, Speicherbedarf (nur wenn nicht [`DEFAULT_MEMORY_MB`]), Quelle und gegebenenfalls die
 /// Ersetzen-Frage; Knöpfe „Installieren“ und „Abbrechen“ (Esc wirkt wie „Abbrechen“). `locked`:
-/// eine Rückfrage ist offen, „Installieren“ ist gesperrt (Grund beim Überfahren).
+/// eine Rückfrage ist offen, „Installieren“ ist gesperrt (Grund beim Überfahren). `escape_ok`: Esc
+/// darf den Dialog schließen; sonst liegt eine Rechte-Nachfrage oder Dateiwahl darüber, und Esc
+/// gehört zuerst ihr (die oberste Rückfrage zuerst).
 pub fn show_install(
     ctx: &egui::Context,
     offer: &InstallOffer,
     locked: bool,
+    escape_ok: bool,
 ) -> Option<InstallChoice> {
     let m = &offer.package.manifest;
     let mut choice = None;
@@ -449,6 +476,10 @@ pub fn show_install(
                 ui.add_space(6.0);
                 ui.strong(replace_text(old, &m.version.to_string()));
             }
+            if let Some(bundled) = &offer.older_than_bundled {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(older_text(&m.version.to_string(), bundled)).wrap());
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui
@@ -462,7 +493,7 @@ pub fn show_install(
                     choice = Some(InstallChoice::Cancel);
                 }
             });
-            if choice.is_none() && escape_pressed(ui, true) {
+            if choice.is_none() && escape_ok && escape_pressed(ui, true) {
                 choice = Some(InstallChoice::Cancel);
             }
         });
@@ -484,6 +515,8 @@ pub struct UpdateView {
     pub new_rights: Vec<Right>,
     /// Rechner aus dem neuen Manifest (für `net`).
     pub hosts: Vec<String>,
+    /// Ist die neue Version älter als die mitgelieferte: deren Nummer (der Dialog warnt).
+    pub older_than_bundled: Option<String>,
 }
 
 /// Wahl im Aktualisieren-Dialog.
@@ -506,8 +539,13 @@ pub fn new_rights_text(rights: &[Right], hosts: &[String]) -> Option<String> {
 /// neue Version, die Release-Notizen (zerlegt wie im Update-Dialog des Programms), neu verlangte
 /// Rechte mit dem Hinweis, dass beim ersten Gebrauch gefragt wird; „Aktualisieren“ und
 /// „Abbrechen“ (Esc wirkt wie „Abbrechen“). `locked`: eine Rückfrage ist offen, „Aktualisieren“
-/// ist gesperrt.
-pub fn show_update(ctx: &egui::Context, view: &UpdateView, locked: bool) -> Option<UpdateChoice> {
+/// ist gesperrt. `escape_ok` wie bei [`show_install`].
+pub fn show_update(
+    ctx: &egui::Context,
+    view: &UpdateView,
+    locked: bool,
+    escape_ok: bool,
+) -> Option<UpdateChoice> {
     let mut choice = None;
     Dialog::new(tr!("plugin-update-title"), DialogSize::Prompt)
         .id(egui::Id::unique("planora_plugin_update"))
@@ -539,6 +577,10 @@ pub fn show_update(ctx: &egui::Context, view: &UpdateView, locked: bool) -> Opti
                         }
                     });
             }
+            if let Some(bundled) = &view.older_than_bundled {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(older_text(&view.to, bundled)).wrap());
+            }
             if let Some(text) = new_rights_text(&view.new_rights, &view.hosts) {
                 ui.add_space(6.0);
                 ui.add(egui::Label::new(text).wrap());
@@ -564,7 +606,7 @@ pub fn show_update(ctx: &egui::Context, view: &UpdateView, locked: bool) -> Opti
                     choice = Some(UpdateChoice::Cancel);
                 }
             });
-            if choice.is_none() && escape_pressed(ui, true) {
+            if choice.is_none() && escape_ok && escape_pressed(ui, true) {
                 choice = Some(UpdateChoice::Cancel);
             }
         });

@@ -189,6 +189,9 @@ fn fall(ws: &mut Workspace, ctx: &egui::Context, name: &str, kennung: u64) -> Ve
         "koerper-step-zweimal" => 12,
         "koerper-lang" => 13,
         "koerper-eigene" => 14,
+        "koerper-liste" => 15,
+        "koerper-abstand" => 16,
+        "koerper-ueberschneidung" => 17,
         "profil-key" => 21,
         "profil-wieder" => 22,
         "koerper-dialog" => 23,
@@ -337,6 +340,7 @@ fn fremder_koerper(ws: &mut Workspace) -> u64 {
                     folder: None,
                     note: None,
                     params: b"fremd".to_vec().into(),
+                    probe: None,
                 },
             }],
         )
@@ -1557,6 +1561,7 @@ fn plugin_netz(ws: &mut Workspace, offset: DVec3, replace: Option<u64>) -> u64 {
         folder: None,
         note: None,
         params: b"netz".to_vec().into(),
+        probe: None,
     };
     let op = match replace {
         None => PluginBodyOp::Insert {
@@ -1723,4 +1728,115 @@ fn unveraenderter_stand_rechnet_nicht_neu() {
     rueckgaengig(&mut ws);
     plugin_document::publish(&mut ws);
     assert_eq!(ws.plugins.document.body_scans(), n + 2);
+}
+
+// Restpunkte Task 14: Summengrenze der Plug-in-Netze über die Dienste, Überschneidung über das
+// echte Plug-in.
+
+/// Ein Netz-Tetraeder (4 Punkte, 12 Indizes: 96 Bytes) als Anleitung der Schnittstelle.
+fn wit_netz() -> BodyRecipe {
+    BodyRecipe::Mesh(planora_plugin_host::runtime::MeshRecipe {
+        points: vec![
+            (0.0, 0.0, 0.0),
+            (10.0, 0.0, 0.0),
+            (0.0, 10.0, 0.0),
+            (0.0, 0.0, 10.0),
+        ],
+        indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+        pose: Pose {
+            r0: (1.0, 0.0, 0.0, 0.0),
+            r1: (0.0, 1.0, 0.0, 0.0),
+            r2: (0.0, 0.0, 1.0, 0.0),
+        },
+    })
+}
+
+const NETZ_BYTES: usize = 4 * 12 + 12 * 4;
+
+/// `insert` und `replace` lehnen mit `step-too-large` ab, wenn die Netze der Plug-in-Körper im
+/// Dokument über die Summengrenze wüchsen (Bestand im Dokument plus offene Änderungen des
+/// Schritts); `commit` prüft nach, wenn sich die Grenze danach ändert. Nichts bleibt zurück.
+#[test]
+fn netz_summengrenze_bei_insert_replace_und_commit() {
+    let (mut ws, _ctx) = arbeitsbereich("netz-summe");
+    // Bestand: ein Plug-in-Netz im Dokument.
+    let bestand = plugin_netz(&mut ws, DVec3::ZERO, None);
+    plugin_document::publish(&mut ws);
+    let _g = planora_feature::limit_document_mesh_for_tests(2 * NETZ_BYTES);
+    let mut d = ws.plugins.document.services();
+    d.document_begin(FAELLE, "k", "K", false).unwrap();
+    // Das zweite Netz passt genau, das dritte nicht (Bestand und offener Schritt zählen).
+    let zwei = d
+        .bodies_insert(FAELLE, wit_netz(), props("Zwei"), Vec::new())
+        .unwrap();
+    let e = d
+        .bodies_insert(FAELLE, wit_netz(), props("Drei"), Vec::new())
+        .unwrap_err();
+    assert!(e.starts_with("step-too-large: "), "{e}");
+    // Ein Quader ohne Netz geht trotzdem.
+    d.bodies_insert(FAELLE, wit_quader(5.0), props("Quader"), Vec::new())
+        .unwrap();
+    // Ein Netz durch ein Netz ersetzen ändert die Summe nicht.
+    d.bodies_replace(FAELLE, zwei, wit_netz(), props("Zwei"), Vec::new())
+        .unwrap();
+    // Die Grenze sinkt vor dem `commit`: abgelehnt, nichts angelegt.
+    drop(_g);
+    let _g = planora_feature::limit_document_mesh_for_tests(NETZ_BYTES);
+    let schritte_vorher = schritte(&ws);
+    // Der gemerkte Stand des Tabs kennt das Netz im Bestand: der Schritt würde wachsen.
+    let e = d.document_commit(FAELLE).unwrap_err();
+    assert!(e.starts_with("step-too-large: "), "{e}");
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(schritte(&ws), schritte_vorher, "nichts angelegt");
+    assert_eq!(koerper(&ws), vec![(bestand, FAELLE.to_string())]);
+    // Liegt der Bestand über der Grenze, darf ein Ersetzen das Netz verkleinern (Quader).
+    drop(_g);
+    let _g = planora_feature::limit_document_mesh_for_tests(NETZ_BYTES / 2);
+    plugin_document::publish(&mut ws);
+    let mut d = ws.plugins.document.services();
+    d.document_begin(FAELLE, "k", "K", false).unwrap();
+    d.bodies_replace(FAELLE, bestand, wit_quader(5.0), props("Q"), Vec::new())
+        .unwrap();
+    d.document_commit(FAELLE).unwrap();
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(koerper(&ws), vec![(bestand, FAELLE.to_string())]);
+    let doc = &ws.active_tab().state.document;
+    assert!(doc.plugin_mesh_table().is_empty(), "das Netz wurde ersetzt");
+}
+
+/// Die Überschneidung zweier Körper läuft durch das echte Plug-in (`model.interference`, Fall 17
+/// `koerper-ueberschneidung` von `test-faelle`): zwei Körper am selben Ort (Querschnitt 10 × 10
+/// mit Dreieck- und Kreisloch, Dicke 5 und 3) überschneiden sich auf 3 mm Dicke; mit weniger als
+/// zwei Körpern meldet der Fall den Fehler.
+#[test]
+fn interference_through_app() {
+    let (mut ws, ctx) = arbeitsbereich_mit("ueberschneidung", true);
+    let m = fall(&mut ws, &ctx, "koerper-ueberschneidung", 0);
+    assert!(
+        m.iter().any(|t| t.starts_with("Fehler")
+            || t.contains("weniger als zwei Körper")
+            || t.contains("less than two")),
+        "ohne Körper: {m:?}"
+    );
+    let m = fall(&mut ws, &ctx, "koerper-zwei", 0);
+    assert_eq!(kennungen(&m, "koerper").len(), 2);
+    let m = fall(&mut ws, &ctx, "koerper-ueberschneidung", 0);
+    let wert = m
+        .iter()
+        .find_map(|t| t.strip_prefix("ueberschneidung "))
+        .unwrap_or_else(|| panic!("keine Meldung „ueberschneidung …“: {m:?}"));
+    let v: f64 = wert.parse().unwrap_or_else(|_| panic!("kein Wert: {wert}"));
+    // Querschnitt: 10 × 10 ohne das Dreieck (Fläche 2) und die Bohrung (Radius 1), 3 mm gemeinsam.
+    let soll = (100.0 - 2.0 - std::f64::consts::PI) * 3.0;
+    assert!(
+        (v - soll).abs() < 1e-3,
+        "Überschneidung {v}, erwartet {soll}"
+    );
+    // Der Abstand (Fall 16) der sich überschneidenden Körper ist 0.
+    let m = fall(&mut ws, &ctx, "koerper-abstand", 0);
+    let wert = m
+        .iter()
+        .find_map(|t| t.strip_prefix("abstand "))
+        .unwrap_or_else(|| panic!("keine Meldung „abstand …“: {m:?}"));
+    assert!(wert.parse::<f64>().unwrap().abs() < 1e-6, "{wert}");
 }

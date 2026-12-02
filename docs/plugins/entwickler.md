@@ -62,10 +62,10 @@ Ein Paket ist eine ZIP-Datei mit der Endung `.pcplugin`:
 | `plugin.toml` | ja | Beschreibung des Plug-ins (siehe unten) |
 | `plugin.wasm` | ja | die WASM-Komponente |
 | `languages/<sprache>.ftl` | nein | Texte je Sprache im Fluent-Format, zum Beispiel `languages/de.ftl` und `languages/en.ftl` |
-| `icons/` | nein | Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>` oder `icons/<Schlüssel>.png`); auch dunkel und `@2x`, siehe [Symbole (dunkel, @2x)](#symbole-dunkel-2x) |
+| `icons/` | nein | Symbole (PNG mit höchstens 256 × 256 Pixeln oder SVG, je höchstens 256 KiB), etwa für Arbeitsbereiche (`icons/<Schlüssel>`, `icons/<Schlüssel>.png` oder `icons/<Schlüssel>.svg`); auch dunkel und `@2x`, siehe [Symbole (dunkel, @2x)](#symbole-dunkel-2x) |
 | `signature` | nein | Signatur; das Programm prüft sie noch nicht und zeigt „signiert, nicht geprüft“ |
 
-Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge.
+Grenzen beim Auspacken: das ganze Paket höchstens 64 MiB, `plugin.wasm` höchstens 32 MiB, höchstens 1000 Einträge. Steht ein Eintrag mehrmals im Paket (etwa zweimal `plugin.wasm` oder dieselbe Sprachdatei), lehnt das Programm das Paket mit der Kennung `duplicate-entry` ab. Namen von Symbolen und Sprachdateien bestehen nur aus `A`–`Z`, `a`–`z`, `0`–`9`, `-`, `_`, `.` und `@` und beginnen nicht mit einem Punkt; andere Namen übergeht das Programm wie unbekannte Einträge.
 
 ## Die Datei `plugin.toml`
 
@@ -162,7 +162,7 @@ Anfragen des Plug-ins (Rechte, Netz, Datei-Dialog) blockieren das Programm nicht
 
 Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum Anlegen, Bauen, Testen und Packen noch zum Ausprobieren; das geht unter Windows und Ubuntu gleich und auch auf einem Build-Server ohne PlanoraCAD. Zwei Werkzeuge helfen dabei: das **SDK** (die Crate `planora-plugin`, die in dein Plug-in gelinkt wird, siehe [Das SDK](#das-sdk-planora-plugin)) und der Cargo-Befehl **`cargo planora`** (`new`, `build`, `check`, `pack`).
 
-> **Stand der Veröffentlichung:** Die vier Crates `planora-plugin-draw`, `planora-plugin`, `planora-plugin-package` und `cargo-planora` (in dieser Reihenfolge) sind für crates.io vorbereitet, aber noch nicht dort veröffentlicht; das geschieht mit dem ersten Release 1.0. Bis dahin nimmst du beide aus dem Repo (`https://github.com/KaelanTesseract/PlanoraCAD`, Ordner `sdk/`), wie unten in den Schritten 2 und 3 gezeigt. Nach der Veröffentlichung entfällt jeweils die Angabe zum Repo.
+> **Stand der Veröffentlichung:** Die vier Crates `planora-plugin-draw`, `planora-plugin`, `planora-plugin-package` und `cargo-planora` (in dieser Reihenfolge) sind für crates.io vorbereitet, aber noch nicht dort veröffentlicht; das geschieht mit dem ersten Release 1.0. Bis dahin nimmst du alle vier aus dem Repo (`https://github.com/KaelanTesseract/PlanoraCAD`, Ordner `sdk/`), wie unten in den Schritten 2 und 3 gezeigt. Nach der Veröffentlichung entfällt jeweils die Angabe zum Repo.
 
 1. **Rust und das Ziel installieren.** Du brauchst Rust 1.95 oder neuer (`rustc --version` zeigt die Version, `rustup update` bringt sie auf Stand) und das Ziel für WebAssembly-Komponenten:
    ```
@@ -220,12 +220,12 @@ Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum 
    ```
    cargo planora build
    ```
-   Das baut für `wasm32-wasip2` und legt den **Entwicklerordner** `<target>/planora/<id>/` an: `plugin.toml`, `plugin.wasm`, `languages/*.ftl`, `icons/*.png` und `licenses.toml` (siehe [Lizenzen](#lizenzen-eines-plug-ins)). Der Ordner wird vorher geleert. Genau so sieht ein installiertes Plug-in in PlanoraCAD aus. `--release` baut optimiert (zum Packen nicht nötig, `pack` tut das selbst); `--manifest-path <Cargo.toml>` baut eine andere Crate.
+   Das baut für `wasm32-wasip2` und legt den **Entwicklerordner** `<target>/planora/<id>/` an: `plugin.toml`, `plugin.wasm`, `languages/*.ftl`, `icons/*.png`, `icons/*.svg` und `licenses.toml` (siehe [Lizenzen](#lizenzen-eines-plug-ins)). Der Ordner wird vorher geleert. Genau so sieht ein installiertes Plug-in in PlanoraCAD aus. `--release` baut optimiert (zum Packen nicht nötig, `pack` tut das selbst); `--manifest-path <Cargo.toml>` baut eine andere Crate.
 8. **Prüfen.**
    ```
    cargo planora check
    ```
-   Das baut (Debug) und prüft den Entwicklerordner so, wie PlanoraCAD beim Laden prüft: `plugin.toml` und Pflichtfelder, `api`, Sprachdateien (beide lesbar, de und en mit denselben Schlüsseln), Symbole (PNG, höchstens 256 × 256 Pixel und 256 KiB), Paketgrenzen, die Lizenz (nur ein Hinweis, wenn sie nicht als GPL-verträglich bekannt ist) und die Komponente gegen den Vertrag (Vertragsversion, Importe, Signaturen, Exporte). Fehler geben den Rückgabewert 1, Hinweise allein 0; so taugt der Befehl für einen Build-Server. Eine Komponente, die gegen einen neueren Vertrag gebaut ist, als ihr `api` im Manifest sagt, lehnt `check` mit `contract-newer-than-api` ab, PlanoraCAD mit `plugin-contract-newer` (siehe [Versionen und Nebenversionen](#versionen-und-nebenversionen)).
+   Das baut (Debug) und prüft den Entwicklerordner so, wie PlanoraCAD beim Laden prüft: `plugin.toml` und Pflichtfelder, `api`, Sprachdateien (beide lesbar, de und en mit denselben Schlüsseln), Symbole (PNG mit höchstens 256 × 256 Pixeln und 256 KiB; SVG wie unter [SVG-Symbole](#svg-symbole), sonst `icon-svg-unsafe`), Paketgrenzen, die Lizenz (nur ein Hinweis, wenn sie nicht als GPL-verträglich bekannt ist) und die Komponente gegen den Vertrag (Vertragsversion, Importe, Signaturen, Exporte). Fehler geben den Rückgabewert 1, Hinweise allein 0; so taugt der Befehl für einen Build-Server. Eine Komponente, die gegen einen neueren Vertrag gebaut ist, als ihr `api` im Manifest sagt, lehnt `check` mit `contract-newer-than-api` ab, PlanoraCAD mit `plugin-contract-newer` (siehe [Versionen und Nebenversionen](#versionen-und-nebenversionen)).
 9. **Testen.**
    ```
    cargo test
@@ -236,9 +236,11 @@ Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum 
     ```
     cargo planora pack
     ```
-    Das baut im Release, prüft wie `check` und packt `<id>-<version>.pcplugin` nach `<target>/planora/` (mit `--out <ordner>` in einen anderen Ordner); bei einem Fehler wird keine Datei geschrieben. Ins Paket kommen `plugin.toml`, `plugin.wasm` (die gebaute `.wasm`), `languages/*.ftl`, `icons/*.png` und `licenses.toml`. Die `.pcplugin` ist eine ZIP-Datei; Grenzen siehe [Aufbau eines Pakets](#aufbau-eines-pakets-pcplugin). Zum Veröffentlichen hängst du sie an ein Release deines Repos, siehe [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates). Im PlanoraCAD-Repo packt `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu) die Beispiele mit `cargo planora pack` nach `crates/planora-plugin-host/tests/data/` und schreibt je Plug-in den Quell-Hash (`*.quelle-sha256`), der die SDK-Quellen mitzählt.
+    Das baut im Release, prüft wie `check` und packt `<id>-<version>.pcplugin` nach `<target>/planora/` (mit `--out <ordner>` in einen anderen Ordner); bei einem Fehler wird keine Datei geschrieben. Ins Paket kommen `plugin.toml`, `plugin.wasm` (die gebaute `.wasm`), `languages/*.ftl`, `icons/*.png`, `icons/*.svg` und `licenses.toml`. Die `.pcplugin` ist eine ZIP-Datei; Grenzen siehe [Aufbau eines Pakets](#aufbau-eines-pakets-pcplugin). Zum Veröffentlichen hängst du sie an ein Release deines Repos, siehe [Installieren, Repo-Link und Updates](#installieren-repo-link-und-updates). Im PlanoraCAD-Repo packt `tools/build-plugins.ps1` (Windows) bzw. `tools/build-plugins.sh` (Ubuntu) die Beispiele mit `cargo planora pack` nach `crates/planora-plugin-host/tests/data/` und schreibt je Plug-in den Quell-Hash (`*.quelle-sha256`), der die SDK-Quellen und die beiden Skripte mitzählt, und den Hash der Paketbytes (`*.paket-sha256`); Verknüpfungen in den Quellen sind dabei ein Fehler.
 
 Eine kleinere `.wasm` (und damit ein kleineres Paket) bekommst du, wenn du im `Cargo.toml` an der Wurzel deines Arbeitsbereichs `[profile.release]` mit `opt-level = "s"`, `lto = true` und `strip = true` setzt. Das nimmt aber die Namen und Zeilen aus der `.wasm`, die der [Stacktrace](#protokoll-und-absturzdiagnose) braucht; für den Entwicklermodus nimmst du darum den Bau von `cargo planora build` (Debug).
+
+`cargo planora build` und `pack` schreiben die Pfade in der `.wasm` (Texte von Paniken, Debug-Angaben) auf feste Platzhalter um (`--remap-path-prefix`): CARGO_HOME wird zu `/cargo`, die Wurzel deines Arbeitsbereichs zu `/plugin`. So verrät ein Paket keine lokalen Pfade wie deinen Benutzernamen. Flags aus `RUSTFLAGS` oder `CARGO_ENCODED_RUSTFLAGS` bleiben erhalten, die Umschreibung kommt dahinter. Ohne solche Flags kommt sie über `--config build.rustflags=[…]` und wird mit `build.rustflags` aus deiner Cargo-Konfiguration zusammengeführt, wenn dort eine Liste steht. Zwei Grenzen: Steht `build.rustflags` dort als Text (`rustflags = "-C …"`), lässt Cargo kein Zusammenführen zu; dann baut `cargo planora` ohne Umschreibung und sagt es in einer Warnung (schreib die Flags als Liste, dann geht beides). Setzt deine Konfiguration `target.wasm32-wasip2.rustflags` oder `[target.'cfg(…)'] rustflags`, nimmt Cargo nur diese und übergeht `build.rustflags`: Dann fehlt die Umschreibung ohne Warnung; setz die Flags in dem Fall über `RUSTFLAGS`.
 
 ## Das SDK (`planora-plugin`)
 
@@ -381,6 +383,8 @@ Mit `document-schema = n` in der `plugin.toml` sagt das Plug-in, welches Schema 
 
 `section-upgrade` darf nur lesen und arbeitet nur mit den übergebenen Bytes; `document.get()` liefert währenddessen keinen festgelegten Stand. Ohne `document-schema` prüft das Programm das Schema nicht.
 
+Ein Update des Plug-ins bei offenem Dokument wirkt wie das Öffnen: Nennt die neue Fassung ein höheres `document-schema`, wird jeder ältere Abschnitt in den offenen Dokumenten umgestellt (derselbe Weg wie oben, auch als eigener Rückgängig-Schritt). Dasselbe gilt bei jedem neuen Start eines Plug-ins (erster Start in der Sitzung, nach Abschalten oder Wiederinstallieren), wenn ein offenes Dokument einen älteren Abschnitt trägt (etwa weil das Plug-in erst nach dem Öffnen installiert oder vor dem Einschalten aktualisiert wurde): Der Abschnitt und alle Bilder im Verlauf mit altem Schema werden gesperrt, danach umgestellt. Lässt sich ein ausstehender Abschnitt danach nicht umstellen (die neue Fassung hat ein älteres oder kein `document-schema`), bleibt er gesperrt, und die Statuszeile nennt den Grund.
+
 Ein nur lesbarer oder gesperrter Abschnitt bleibt beim Speichern Byte für Byte erhalten. Nimmt der Nutzer den Schritt „Daten von … umgestellt“ zurück, ist der Abschnitt bis zum erneuten Öffnen gesperrt, und `get()` liefert die alten Bytes im alten Schema; prüfe darum immer `schema`.
 
 ### Fehlende Plug-ins und beschädigte Daten
@@ -407,7 +411,7 @@ document::commit()?;                              // ein Schritt mit dem letzten
 
 - `begin-long(label-key, args)` öffnet einen Schritt, der über das Ende des Aufrufs hinaus offen bleibt. `set`, `remove`, `commit` und `rollback` wirken in jedem späteren **schreibenden** Aufruf auf ihn; `document.get` liefert dem Plug-in den Stand mit den offenen Änderungen.
 - Je Plug-in ist höchstens ein Schritt offen (kurz oder lang); ein weiteres `begin`/`begin-long` gibt `transaction-open`.
-- **Abbruchregel** (wie in Fusion, wo Strg+Z einen offenen Befehl abbricht): Das Programm **verwirft** einen offenen langen Schritt, wenn der Nutzer Rückgängig oder Wiederholen auslöst (Strg+Z bricht nur ab und nimmt keinen älteren Schritt zurück), das Tab wechselt oder schließt, eine Skizze öffnet oder das Dokument neu lädt. Das Plug-in bekommt dann `on-document(step-cancelled)` (nur lesend) und räumt seine Werkzeuge auf. Endet das Plug-in (Ausfall, Neu starten, Abschalten, Entfernen, Update), verwirft das Programm den Schritt ebenfalls, die alte Instanz bekommt aber nichts mehr; nach einem Neustart bekommt die neue Instanz nur `init` (und gegebenenfalls `recovered`). Im Verlauf bleibt nichts.
+- **Abbruchregel** (wie in Fusion, wo Strg+Z einen offenen Befehl abbricht): Das Programm **verwirft** einen offenen langen Schritt, wenn der Nutzer Rückgängig oder Wiederholen auslöst (eine Regel für Strg+Z und Strg+Y: Der Druck bricht zuerst alles Laufende ab, offene lange Schritte und Werkzeuge der Zeichenfläche mit `tool-ended(cancelled)`, und nimmt dabei keinen Schritt zurück; erst der nächste Druck springt im Verlauf; läuft nichts, springt er gleich), das Tab wechselt oder schließt, eine Skizze öffnet, ein Wahlmodus beginnt (das Dokument lässt sich dann für Plug-ins nicht ändern: alte Version, Export) oder das Dokument neu lädt; das geschieht gleich, nicht erst beim nächsten Aufruf. Das Plug-in bekommt dann `on-document(step-cancelled)` (nur lesend) und räumt seine Werkzeuge auf. Endet das Plug-in (Ausfall, Neu starten, Abschalten, Entfernen, Update), verwirft das Programm den Schritt ebenfalls, die alte Instanz bekommt aber nichts mehr; nach einem Neustart bekommt die neue Instanz nur `init` (und gegebenenfalls `recovered`). Im Verlauf bleibt nichts.
 - Speichern während eines offenen Schritts speichert den Stand ohne ihn.
 - Solange ein langer Schritt offen ist, wartet jedes `on-job` des Plug-ins, bis er mit `commit` oder `rollback` endet: Ein Job-Ergebnis mischt sich nie in einen offenen Schritt.
 - Muster aus `beispiel-flaeche`, wie „Verschieben“ in Fusion: Der Befehl „Rechtecke verschieben“ ruft `begin-long`. Jedes Ziehen der Auswahl (`drag-finished`) ist danach ein Zwischenstand (`set`), den das Plug-in sofort aus `document.get` zeichnet; Eingabe (`key("Enter")` auf der Fläche) oder „Verschieben beenden“ ruft `commit` (ein Schritt „Rechtecke verschieben“), Esc auf der Fläche (`escape`) oder „Verschieben abbrechen“ `rollback`. Bei `step-cancelled` verlässt es den Befehl und zeichnet aus dem Abschnitt neu. Die Zeichenfläche zieht selbst (mit Fang) und meldet nur das Loslassen; Esc mitten im Ziehen bricht nur dieses Ziehen ab und erreicht das Plug-in nicht. Freies Ziehen ohne den Befehl bleibt ein einzelner Schritt (`begin`/`commit`).
@@ -450,7 +454,7 @@ Regeln:
 1. **Starten:** `job.start(kind, input, label-key, label-args, watch)` nur in schreibenden Aufrufen der Hauptinstanz. `kind` wählt im Plug-in, was gerechnet wird; `input` höchstens 64 MiB; `label-key` mit Argumenten ist der Text des Balkens in der Statuszeile. `watch` ungleich `none` ohne offenes Dokument gibt `no-document`.
 2. **Eigene Instanz:** Jeder Job läuft in einer eigenen Instanz desselben Moduls in einem eigenen Faden, mit frischem Speicher und **ohne `init`**; statische Daten der Hauptinstanz sieht er nicht. Was der Job braucht, steckt in `input` (Dateigriffe des Plug-ins gelten auch im Job, nur lesend).
 3. **Was ein Job darf:** `log`, `i18n`, `job-ctx`, `files` nur lesend, `data` (lesen und schreiben) und die Uhren. Alles andere (`ui`, `document`, `canvas`, `model`, `net`, `folder`, `clipboard`, `settings`, `rights`, `job.start`) gibt den Fehler `not-in-job`; Funktionen ohne Ergebnis werden übergangen und protokolliert.
-4. **Grenzen:** höchstens 4 Jobs gleichzeitig je Plug-in, weitere warten in einer Schlange (höchstens 16, sonst `too-many-jobs` beim Start). Die Eingaben aller wartenden und laufenden Jobs eines Plug-ins zusammen höchstens 256 MiB (sie liegen bis zum Ende des Jobs im Programm, außerhalb von `memory-mb`); darüber ebenfalls `too-many-jobs`. Ergebnis höchstens 64 MiB. Für `run-job` gibt es keine 5-s-Grenze.
+4. **Grenzen:** höchstens 4 Jobs gleichzeitig je Plug-in, weitere warten in einer Schlange (höchstens 16, sonst `too-many-jobs` beim Start). Die Eingaben aller wartenden und laufenden Jobs eines Plug-ins zusammen höchstens 256 MiB (sie liegen bis zum Ende des Jobs im Programm, außerhalb von `memory-mb`); darüber ebenfalls `too-many-jobs`. Ebenso, wenn 64 Jobs gestartet, aber noch nicht an `on-job` zugestellt sind (laufend, wartend oder fertig mit wartendem Ergebnis, auch abgebrochene): Ergebnisse warten, solange ein langer Schritt offen oder das Dokument gesperrt ist. Warten mehr als 64 Ergebnisse oder 256 MiB, wird das älteste zu `cancelled`. Je Bild gehen höchstens 16 Ergebnisse an `on-job`, der Rest in den nächsten Bildern. Ergebnis höchstens 64 MiB. Für `run-job` gibt es keine 5-s-Grenze.
 5. **Abbrechen:** Der Knopf „Abbrechen“ in der Statuszeile (er gilt dem gezeigten, jüngsten Job) oder `job.cancel(id)` setzt das Merkmal, das `job-ctx.cancelled()` liefert. Ist der Job nach **2 s** nicht zurück, beendet das Programm seine Instanz hart. Ergebnis: `cancelled`.
 6. **Ergebnis:** `on-job(id, outcome)` kommt in der Hauptinstanz, in der Reihenfolge, in der die Jobs enden, mit den Diensten des aktiven Tabs; es ist ein schreibender Aufruf (Grenzen wie ein Befehl). Ein `commit` darin wird ein **eigener** Rückgängig-Schritt. `done(bytes)`: das Ergebnis; `failed(text)`: `run-job` gab einen Fehler; `cancelled`; `crashed(text)`: Falle, Speicher voll („Speicher voll“) oder harter Abbruch – **kein Ausfall** des Plug-ins, es läuft weiter; `stale`: siehe 7.
 7. **Veraltet:** Mit `watch = section` bzw. `document` merkt sich das Programm beim Start den [Stand](#kennung-und-stand-des-dokuments). Unmittelbar vor `on-job` (nicht beim Ende des Jobs) prüft es: Ist das Dokument des Jobs nicht das aktive Tab, oder ist der Zähler `section` bzw. `model` weitergelaufen, wird aus `done` ein `stale`, und das Programm schreibt nichts. Ein Wechsel weg und zurück vor der Zustellung macht nichts veraltet. Mit `watch = none` kommt immer `done`. Rechne bei `stale` neu, wenn es passt (`beispiel-flaeche` startet höchstens dreimal neu und meldet dann „Ergebnis veraltet“).
@@ -482,7 +486,7 @@ fn tree() -> Vec<TreeNode> {
 - Liefert `tree()` mindestens einen Knoten, steht im Browser eine Wurzel mit dem Namen des Plug-ins, darunter die Knoten. Eine leere Liste zeigt nichts.
 - `parent` nennt einen **früheren** Knoten der Liste (WIT kennt keine verschachtelten Typen). Die Wurzel des Plug-ins beginnt aufgeklappt, Zweige mit Kindern darunter beginnen zugeklappt; aufgeklappt wird über das Dreieck.
 - Das Programm fragt `tree()` neu ab nach jedem `commit`, nach Rückgängig/Wiederholen, beim Tab-Wechsel, Öffnen und Schließen, beim Start des Plug-ins und nach Auge oder Befehl am Knoten. Sonst gilt die gemerkte Liste (je Tab und Plug-in). Ändert sich der Baum aus anderem Grund, löst ein `commit` die Neuabfrage aus.
-- `label` ist fertiger Text (über `i18n::text` übersetzen). `icon` ist ein Dateiname aus `icons/` im Paket, mit oder ohne `.png`, ohne Pfadteile; PNG mit höchstens 256 × 256 Pixeln und 256 KiB, sonst nimmt das Programm das Standardsymbol.
+- `label` ist fertiger Text (über `i18n::text` übersetzen). `icon` ist ein Dateiname aus `icons/` im Paket, mit oder ohne `.png` bzw. `.svg`, ohne Pfadteile; PNG mit höchstens 256 × 256 Pixeln und 256 KiB oder ein SVG (siehe [SVG-Symbole](#svg-symbole)), sonst nimmt das Programm das Standardsymbol.
 - Ereignisse in `on-tree(node, event)`:
   - `select`: Klick auf die Zeile (darf nur lesen).
   - `set-visible(bool)`: Klick auf das Auge. Das Plug-in merkt sich den Zustand und liefert ihn beim nächsten `tree()` in `visible`.
@@ -549,10 +553,10 @@ files::finish(griff)?;                 // ersetzt das Ziel atomar
 ```
 
 - `size(griff)` und `read-at(griff, offset, len)`: höchstens 64 MiB je Aufruf; am Dateiende kürzer, danach leer.
-- `append(griff, bytes)` schreibt an eine Zwischendatei `<ziel>.planora-part` neben dem Ziel (höchstens 64 MiB je Aufruf, die ganze Datei höchstens 16 GiB); `finish(griff)` benennt sie atomar in das Ziel um. Bis `finish` bleibt das Ziel unverändert. `abort(griff)` oder das Ende der Instanz (Ausfall, Neustart, Abschalten, Programmende) löscht die Zwischendatei; eine halbe Datei am Ziel gibt es nie. `finish` oder `abort` ohne vorheriges `append` gibt `not-appending`.
+- `append(griff, bytes)` schreibt an eine Zwischendatei `<ziel>.<plugin-id>.planora-part` neben dem Ziel (mit der Kennung des Plug-ins, damit zwei Plug-ins auf demselben Ziel nie eine Zwischendatei teilen) (höchstens 64 MiB je Aufruf, die ganze Datei höchstens 16 GiB); `finish(griff)` benennt sie atomar in das Ziel um. Bis `finish` bleibt das Ziel unverändert. `abort(griff)` oder das Ende der Instanz (Ausfall, Neustart, Abschalten, Programmende) löscht die Zwischendatei; eine halbe Datei am Ziel gibt es nie. `finish` oder `abort` ohne vorheriges `append` gibt `not-appending`.
 - Misslingt in `finish` nur das Umbenennen (unter Windows etwa, weil das Ziel in einem anderen Programm offen ist), bleiben Zwischendatei und Anhang stehen: Ein späteres `finish` versucht es erneut, weiteres `append` hängt an. Erst `abort` oder das Ende der Instanz verwirft sie.
 - `append` und `finish` nur mit einem Griff aus „Speichern“ und nur in schreibenden Aufrufen; Jobs lesen nur.
-- Nach einem harten Absturz des Programms kann neben dem Ziel eine `.planora-part`-Datei liegen bleiben; das Ziel selbst bleibt heil, das nächste `append` auf dasselbe Ziel überschreibt sie.
+- Nach einem harten Absturz des Programms kann neben dem Ziel eine `<ziel>.<plugin-id>.planora-part`-Datei liegen bleiben; das Ziel selbst bleibt heil, das nächste `append` desselben Plug-ins auf dasselbe Ziel überschreibt sie. Ebenso kann neben dem Ziel eines `files.write` oder `folder.write` eine Zwischendatei `<ziel>.<Prozess>-<Zähler>.tmp` liegen bleiben (das atomare Schreiben legt sie an und benennt sie um); das Ziel bleibt auch dann heil, die Datei darf gelöscht werden. Liegt dort statt einer Datei ein Verweis (symbolischer Link, Junction), lehnt `append` ab.
 - `files.write` bleibt für ganze Dateien bis 64 MiB (atomar).
 
 ## Ordner (Recht `fs-folder`)
@@ -773,7 +777,7 @@ Das Programm prüft vor dem Kopieren die Länge (höchstens 16 MiB je Aufruf) un
 - **Ziehen macht das Programm:** Ziehen auf einem gewählten Element verschiebt die Auswahl mit Fang am Gitter und an den Fangpunkten (die gezogenen Elemente selbst ausgenommen). Beim Loslassen kommt `drag-finished(ids, dx, dy)`; das Plug-in schreibt das Ergebnis als einen Rückgängig-Schritt und zeichnet neu. Scheitert der Aufruf, springen die Elemente zurück. `set-drag-layer(workspace, ids)` nennt weitere Elemente, die mitwandern (etwa Verbindungen).
 - **Werkzeuge:** `begin-tool(workspace)` beginnt ein Werkzeug (meist in `run-command-in`); danach gehen Zeiger und unbelegte Tasten ans Plug-in: `pointer-down`, `pointer-up`, `pointer-move` (höchstens eine je Bild, die letzte; nur während eines Werkzeugs oder mit `want-hover`) und `key`. `pointer.pos` ist der gefangene Punkt, `raw` der ungefangene, `snap` sagt, woran gefangen wurde. Zwischenstände hält das Plug-in selbst und zeigt sie in einer eigenen Ebene (Vorschau, Kennung 0).
 - **Transaktion im Aufruf, langer Schritt darüber hinaus:** Eine Transaktion aus `begin` lebt nur innerhalb eines Aufrufs; was an seinem Ende offen ist, verwirft das Programm. Soll ein Werkzeug Zwischenstände im Dokument halten, nimmt es einen [langen Schritt](#lange-schritte) (`begin-long`). Das Werkzeug schreibt jedes Ergebnis im abschließenden Aufruf in **einem** `begin`/`commit` (ein Ergebnis, ein Rückgängig-Schritt). Wie in Fusion bleibt es danach meist aktiv (die Linie in `beispiel-flaeche` setzt am Endpunkt fort), bis Esc, Rechtsklick oder ein anderer Befehl es beendet; `end-tool` ist nur nötig, wenn das Werkzeug sich selbst beenden will (etwa nach genau einem Ergebnis).
-- **Ende von außen:** Beendet das Programm das Werkzeug, kommt genau ein `tool-ended(grund)`: `escape` (Esc), `context` (Rechtsklick) oder `switched` (anderer Befehl, Taste eines Befehls, anderer Arbeitsbereich); in diesen drei Fällen darf das Plug-in noch schreiben. `cancelled` (Rückgängig, Tab-Wechsel, Fehler) kommt nur lesend: ein Ergebnis darf dann nicht mehr entstehen. Ohne Werkzeug kommen Esc und Rechtsklick als `escape` und `context`.
+- **Ende von außen:** Beendet das Programm das Werkzeug, kommt genau ein `tool-ended(grund)`: `escape` (Esc), `context` (Rechtsklick) oder `switched` (anderer Befehl, Taste eines Befehls, anderer Arbeitsbereich); in diesen drei Fällen darf das Plug-in noch schreiben. `cancelled` (Rückgängig, Tab-Wechsel, Fehler) kommt nur lesend: ein Ergebnis darf dann nicht mehr entstehen; auch noch wartende `selection-changed` und `view-changed` dieses Arbeitsbereichs kommen danach nur lesend. Ein Strg+Z, das ein Werkzeug beendet, nimmt keinen Schritt zurück (erst das nächste, siehe [Abbruchregel](#lange-schritte)). Ohne Werkzeug kommen Esc und Rechtsklick als `escape` und `context`.
 
 ## Tasten je Arbeitsbereich
 
@@ -835,7 +839,20 @@ Gelesen wird nur über Ereignisse: Strg+V ruft `on-paste(target, text)`, Strg+C 
 
 ## Symbole (dunkel, @2x)
 
-Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaeche")`) nennt sie ohne `.png`. Es gibt vier Varianten: `<name>.png`, `<name>-dark.png`, `<name>@2x.png` und `<name>-dark@2x.png`. Das Programm wählt nach Design und Auflösung (die `@2x`-Dateien ab 1,5 Pixel je Punkt) die beste vorhandene; fehlt eine Variante, gilt die nächstbeste. Grenzen: PNG, 256 KiB je Datei, 256 × 256 Pixel (`@2x` bis 512 × 512), kein SVG; der Schlüssel darf kein `/`, `\`, `:` oder `.` (außer dem `.png` am Ende) enthalten, nicht selbst auf `-dark` oder `@2x` enden (das wären Varianten eines anderen Symbols) und ist höchstens 256 Bytes lang. Die Symbole gelten in Menüs, Leiste, Umschalter, Baum und Kontextmenü; das Programm sucht die Dateien einmal je Plug-in und Version, nicht in jedem Bild. Das Symbol des Plug-ins selbst ist `icons/plugin.png` (mit den Varianten oben): Die Verlaufsleiste zeigt es bei den Körpern, die das Plug-in angelegt hat; ohne diese Datei zeichnet das Programm ein allgemeines Plug-in-Symbol.
+Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaeche")`) nennt sie ohne `.png`. Es gibt vier Varianten: `<name>.png`, `<name>-dark.png`, `<name>@2x.png` und `<name>-dark@2x.png`. Das Programm wählt nach Design und Auflösung (die `@2x`-Dateien ab 1,5 Pixel je Punkt) die beste vorhandene; fehlt eine Variante, gilt die nächstbeste. Jede Variante darf statt `.png` auch `.svg` sein (`<name>.svg`, `<name>-dark.svg` …); gibt es beide, gilt die Endung des Schlüssels, ohne Endung PNG vor SVG. Grenzen: PNG, 256 KiB je Datei, 256 × 256 Pixel (`@2x` bis 512 × 512); SVG siehe unten. Der Schlüssel darf kein `/`, `\`, `:` oder `.` (außer dem `.png` oder `.svg` am Ende) enthalten, nicht selbst auf `-dark` oder `@2x` enden (das wären Varianten eines anderen Symbols) und ist höchstens 256 Bytes lang. Die Symbole gelten in Menüs, Leiste, Umschalter, Baum und Kontextmenü; das Programm sucht die Dateien einmal je Plug-in und Version, nicht in jedem Bild. Das Symbol des Plug-ins selbst ist `icons/plugin.png` (mit den Varianten oben): Die Verlaufsleiste zeigt es bei den Körpern, die das Plug-in angelegt hat; ohne diese Datei zeichnet das Programm ein allgemeines Plug-in-Symbol. Symbole und Bilder (auch die Bilder der Zeichenfläche) liest das Programm nur, wenn kein Teil des Pfads ein Verweis ist (symbolischer Link, Junction). Geladene Bilder merkt es sich; erst ein neuer Stand der Plug-ins (Start, Neustart, Update) prüft die Dateien wieder, und die Texturen nicht mehr gezeichneter oder geänderter Dateien gibt es dabei frei.
+
+### SVG-Symbole
+
+Ein Symbol (auch ein Bild der Zeichenfläche oder ein Katalog-Symbol) darf ein SVG sein. Das Programm prüft es vor dem Zeichnen und rastert es mit `resvg` auf die doppelte eigene Größe, die längere Seite höchstens 256 Pixel (bei `@2x`-Varianten 512); ein größeres SVG wird verkleinert. Symbole sind einfache Grafiken, die Prüfung ist darum eine **Positivliste**; was nicht darauf steht, wird abgelehnt (Standardsymbol, in `cargo planora check` ein Fehler):
+
+- Erlaubte Elemente (im SVG-Namensraum): `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `linearGradient`, `radialGradient`, `stop`, `title`, `desc`. Alles andere, ausdrücklich auch `use`, `symbol`, `marker`, `mask`, `clipPath`, `pattern`, `filter`, `image`, `text`, `foreignObject`, `style` und `script`, ergibt `icon-svg-unsafe` mit dem Fund.
+- Erlaubte Attribute (ohne Namensraum; einzige Ausnahme `xlink:href` an Verläufen), an jedem Element: Darstellung `fill`, `fill-opacity`, `fill-rule`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `transform`; Geometrie `d`, `x`, `y`, `width`, `height`, `rx`, `ry`, `cx`, `cy`, `r`, `x1`, `y1`, `x2`, `y2`, `points`; und `id`. Dazu an `svg`: `viewBox`, `preserveAspectRatio`, `version`; an Verläufen: `gradientUnits`, `gradientTransform`, `spreadMethod`, `fx`, `fy`, `fr`, `href`; an `stop`: `offset`, `stop-color`, `stop-opacity`. Namensraum-Deklarationen (`xmlns`, `xmlns:xlink`) gehen. Alles andere, ausdrücklich auch `opacity` (jede Gruppe damit rastert das Programm in eine eigene Ebene; `fill-opacity`, `stroke-opacity` und `stop-opacity` gehen), `filter` (auch Filterfunktionen wie `blur(…)`), `stroke-dasharray`, `stroke-dashoffset`, `clip-path`, `mask`, `marker-*`, `style`, `class`, `xml:id` und `svg:id`, ergibt `icon-svg-unsafe`. Der Wert `inherit` ist in keinem Attribut erlaubt (`icon-svg-unsafe`); eine Farbe erbt ein Element, indem es sie gar nicht setzt.
+- `url(#…)` nur in `fill` und `stroke`, und das Ziel ist ein Verlauf derselben Datei. `href` nur an Verläufen, auf einen anderen Verlauf, ohne Kreis und höchstens vier Schritte. Jede `id` höchstens einmal. Verstöße: `icon-svg-unsafe`.
+- `svg` nur als Wurzel; ein verschachteltes `<svg>` ergibt `icon-svg-unsafe`.
+- Höchstens 10 000 XML-Knoten, 32 Ebenen tief, 200 zeichnende Elemente (`path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`), 200 Malschichten (je zeichnendes Element eine für die Füllung, wenn sie nicht `none` ist (klein geschrieben; `NONE` ist ungültig und füllt schwarz) – ohne Angabe ist sie schwarz –, und eine für den Strich, wenn er gesetzt und nicht `none` ist; auch geerbt), zusammen 16 KiB in `d` und `points`, 16 Verläufe mit je höchstens 8 `stop` und 32 zeichnende Elemente, deren wirksames `fill` oder `stroke` ein Verlauf ist (auch von einem `g` geerbt) (`icon-too-large`). Ein gewöhnliches Symbol (etwa 30 Formen, drei Verläufe, einige KB Pfade) liegt weit darunter; die Grenzen halten das Rastern eines Symbols mit 512 × 512 Pixeln unter etwa 0,2 s.
+- Eine Datei über 256 KiB (`icon-too-large`), kein UTF-8 (auch kein SVGZ), eine DTD, kaputtes XML oder eine Wurzel, die kein `<svg>` im SVG-Namensraum ist (`icon-not-png`, „kein lesbares PNG oder SVG“).
+
+Text zeichnet das Programm nicht; wandle Text und wiederverwendete Teile (`<use>`) vor dem Packen in Pfade um. Viele Zeichenprogramme exportieren Zusatzdaten (etwa Inkscape-Elemente in fremdem Namensraum); speichere dafür als „einfaches SVG“.
 
 ## Zeitgrenzen und Speichergrenzen
 
@@ -848,8 +865,10 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | Arbeitsspeicher je Plug-in (alle Speicher und Tabellen zusammen) | `memory-mb`, Standard 512 MB, höchstens 4096 MB; ein gemeinsames Konto für die Hauptinstanz und alle Job-Instanzen |
 | Instanzen, Speicher, Tabellen je Plug-in | höchstens 32, 8, 8 |
 | Ausgabe (stdout/stderr), die zwischen zwei Aufrufen gemerkt wird | 64 KiB |
+| Ein einzelner Schreibaufruf auf stdout/stderr (`output-stream.write`) | 64 KiB werden gelesen, der Rest fällt weg; `blocking-write-and-flush` höchstens 4096 Bytes (darüber bricht der Aufruf mit einem Fehler ab, das ist die Regel von wasmtime-wasi) |
 | Warteschlange je Plug-in | 1024 Einträge, Ereignisse (Meldungen, Dialoge, Anfragen) zusammen höchstens 8 MiB; darüber wird verworfen (mit einem Hinweis im Protokoll) |
 | Meldung oder Protokolleintrag | 4 KiB, länger wird mit „…“ gekürzt |
+| Text für `log.write` und Meldungen, bevor gekürzt wird | 1 MiB; ein längerer Text wird abgewiesen („Die Daten sind zu groß“), nicht gekürzt |
 | Dialog (`open-dialog`) | 200 Felder, 1 KiB je Zeichenkette, 200 Einträge je Liste, Tabelle 10 000 Zeilen × 32 Spalten, zusammen 16 MiB |
 | Befehle aus `init` | höchstens 100, jede Zeichenkette höchstens 256 Bytes; sonst startet das Plug-in nicht |
 | Abschnitt im Dokument | 64 MiB je Plug-in, 512 MiB alle zusammen |
@@ -859,6 +878,7 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | Eigener Datenordner (`data` und `cache` zusammen, samt Zwischendateien) | `data-mb`, Standard 1024 MB, höchstens 16384 MB; darüber `data-full` |
 | `folder.list` | 10 000 Einträge |
 | Jobs je Plug-in | 4 gleichzeitig, weitere in einer Schlange bis 16; darüber `too-many-jobs` |
+| Gestartete, noch nicht zugestellte Jobs eines Plug-ins | 64 (auch fertige und abgebrochene, deren `on-job` noch aussteht); darüber `too-many-jobs` |
 | Eingaben aller wartenden und laufenden Jobs eines Plug-ins | 256 MiB zusammen; darüber `too-many-jobs` |
 | Eingabe (`job.start`) und Ergebnis (`run-job`) eines Jobs | je 64 MiB |
 | Abbruch eines Jobs | Merkmal sofort (`job-ctx.cancelled`), harter Abbruch nach 2 s |
@@ -868,6 +888,7 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | `model.profiles` | 1 000 000 Punkte bzw. geschätzt 64 MiB je Aufruf |
 | `bodies`: Änderungen je Schritt | 1000 (`too-many-bodies`) |
 | `bodies`: Körperdaten je Schritt | 256 MiB zusammen (`params`, Netz, Profilpunkte zu 8 Bytes je Koordinate, STEP-Text), geprüft vor dem Kopieren (`step-too-large`) |
+| `bodies`: Netze aller Plug-in-Körper im Dokument | 1 GiB zusammen (12 Bytes je Punkt, 4 je Index), geprüft bei `insert`, `replace` und `commit` (`step-too-large`); ein Dokument, das schon darüber liegt, lädt weiter und darf nur nicht wachsen |
 | `bodies`: `params` | 1 MiB je Körper (`params-too-large`) |
 | `bodies`: Name, Ordner, Bemerkung | 200, 200 bzw. 1000 Zeichen |
 | `bodies`: Profil im Rezept | 1 000 000 Punkte |
@@ -889,7 +910,7 @@ Symbole liegen im Ordner `icons/` des Pakets; ein Schlüssel (`icon: Some("flaec
 | Statuszeile | Verlauf 50 Meldungen (alle Plug-ins), 16 Balken je Plug-in |
 | Einstellungen | 200 Felder, 4 KiB je Wert, 64 KiB zusammen; der Dialog selbst rund 1,2 MiB beim `init`, sonst Ausfall |
 | Zwischenablage (`clipboard.write-text`) | 1 MiB je Aufruf, nur in einem vom Nutzer ausgelösten Aufruf |
-| Symbole | PNG, 256 KiB, 256 × 256 Pixel (`@2x` 512 × 512) |
+| Symbole | PNG, 256 KiB, 256 × 256 Pixel (`@2x` 512 × 512); SVG 256 KiB, 10 000 Knoten, Tiefe 32, 200 zeichnende Elemente, 200 Malschichten, 16 KiB Pfaddaten, 16 Verläufe à 8 `stop`, 32 Flächen mit Verlauf, kein `inherit`, Positivliste (siehe [SVG-Symbole](#svg-symbole)), gerastert auf höchstens 256 × 256 Pixel |
 | Gleichzeitige Netzanfragen (`net.get`) | 4; weitere bekommen sofort `failed` |
 | Ressourcen (WASI-Streams, Wartezeiten) | höchstens 4096 gleichzeitig |
 | Zustellungen (`on-result`) je Bild | höchstens 16 und zusammen 200 ms; der Rest kommt im nächsten Bild |
@@ -905,7 +926,7 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | Kennung | Wann |
 | --- | --- |
 | `not-in-job` | eine Job-Instanz ruft eine Schnittstelle, die ein Job nicht hat (`ui`, `document`, `canvas`, `model`, `net`, `folder`, `clipboard`, `settings`, `rights`, `job.start`) |
-| `too-many-jobs` | `job.start`, wenn 4 Jobs laufen und 16 warten oder die Eingaben aller wartenden und laufenden Jobs zusammen 256 MiB überschritten |
+| `too-many-jobs` | `job.start`, wenn 4 Jobs laufen und 16 warten, die Eingaben aller wartenden und laufenden Jobs zusammen 256 MiB überschritten oder 64 Jobs gestartet und noch nicht zugestellt sind |
 | `no-document` | `job.start` mit `watch` ungleich `none`, ohne offenes Dokument |
 | `transaction-open` | `document.begin` oder `begin-long`, während schon ein Schritt offen ist |
 | `data-full` | `data.write` oder `data.append` über `data-mb` |
@@ -918,7 +939,7 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `not-owner` | der Körper gehört einem anderen Plug-in |
 | `params-too-large` | `params` über 1 MiB |
 | `too-many-bodies` | mehr als 1000 Änderungen in einem Schritt |
-| `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text) |
+| `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text), oder die Netze aller Plug-in-Körper im Dokument würden zusammen 1 GiB überschreiten |
 | `document-changed` | beim `commit`: das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht mehr stimmen (nur Schritte mit `insert`) |
 | `cancelled: …` | `model.distance` oder `model.interference`: die Rechnung wurde abgebrochen, weil der Aufruf zu lange dauert (Frist des Aufrufs); im Test-Host `TestHost::cancel_model_calls(true)` |
 | `service-unavailable: …` | ein Dienst des Programms fehlt, etwa `document`, `files`, `folder` oder `model` in `init` und `on-shutdown` (dort gibt es die Dienste nicht) |
@@ -955,7 +976,7 @@ Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente
 
 ### Was eine Nebenversion 1.x ändern darf
 
-Das Komponentenmodell kennt keine Untertypen: Ein Import passt nur, wenn seine Typen genau gleich sind. Ein neuer Fall in einem bestehenden Enum bindet gegen eine 1.0-Komponente nicht mehr (Test `neuer_enum_fall_bindet_nicht`). Darum gilt in 1.x diese Regel:
+Das Komponentenmodell kennt keine Untertypen: Ein Import passt nur, wenn die Typen, die er benutzt, genau gleich sind. Neue Funktionen in einer bestehenden Schnittstelle sind davon nicht betroffen: Ein 1.0-Plug-in importiert sie nicht und bindet weiter. Ein neuer Fall in einem bestehenden Enum bindet gegen eine 1.0-Komponente nicht mehr (Test `neuer_enum_fall_bindet_nicht`). Darum gilt in 1.x diese Regel:
 
 - **Dazukommen dürfen nur neue Funktionen, neue Schnittstellen und neue Typen.** Ein 1.0-Plug-in sieht sie nicht und läuft unverändert weiter.
 - **Bestehende Enums, Variants, Records und Flags bekommen keine neuen Fälle oder Felder, und die Welt `plugin` bekommt keine neuen Exporte,** es sei denn, das Programm 1.y bedient 1.0-Komponenten weiter über eine eigene 1.0-Bindung. Ein wasmtime-Linker kann dieselbe Schnittstelle als `@1.0.0` und als `@1.1.0` nebeneinander mit verschiedenen Signaturen führen, und eine 1.0.0-Komponente bindet dann an die 1.0.0-Fassung (Test `linker_kennt_beide_fassungen`). Die Anpassung trägt dann das Programm, nicht das Plug-in.
@@ -1018,9 +1039,9 @@ Regeln für ein Plug-in im Katalog:
 ```
 
 - `id` ist die Plug-in-Id aus der `plugin.toml`; beim Installieren wird geprüft, dass das Paket genau diese Id trägt, sonst wird nichts installiert; `repo` ist der Repo-Link ohne Port und Abfrage. `kategorie` ist `elektronik`, `import-export`, `werkzeuge` oder `beispiele`; alles andere erscheint als „Sonstiges“.
-- `symbol` ist optional und nennt eine weitere Datei im selben Release: **nur PNG** (Endung `.png`), höchstens 256 × 256 Pixel und 256 KiB. Fehlt es oder ist es ungültig, nimmt das Programm das Standardsymbol. Andere Formate wie SVG nimmt das Programm nicht an und lädt sie nicht (es hat keinen Rasterer dafür).
+- `symbol` ist optional und nennt eine weitere Datei im selben Release: PNG (Endung `.png`, höchstens 256 × 256 Pixel) oder SVG (Endung `.svg`, Regeln wie unter [SVG-Symbole](#svg-symbole)), je höchstens 256 KiB. Fehlt es oder ist es ungültig, nimmt das Programm das Standardsymbol. Andere Formate nimmt das Programm nicht an und lädt sie nicht.
 - Unbekannte Felder werden ignoriert. Eine unbekannt höhere `format`-Nummer zeigt „Katalog braucht eine neuere PlanoraCAD-Version“ und sonst nichts.
-- Version, verlangte Rechte und Autor stammen immer aus dem Plug-in-Repo, nicht aus der Liste. Die Installation läuft wie über den Repo-Link; als Herkunft wird zusätzlich „aus dem Katalog“ vermerkt.
+- Version, verlangte Rechte und Autor stammen immer aus dem Plug-in-Repo, nicht aus der Liste. Die Details im Katalog holen die neueste Version und die verlangten Rechte beim Öffnen aus dem Repo des Eintrags (das Paket des neuesten Releases im Kanal, einmal je Sitzung, im Hintergrund); bis zur Antwort steht „wird geladen“, ohne Antwort (offline) bleibt „Neueste Version: –“. Die Installation läuft wie über den Repo-Link; als Herkunft wird zusätzlich „aus dem Katalog“ vermerkt.
 
 ## Andere Sprachen (ungetestet)
 

@@ -87,3 +87,101 @@ fn bau_ohne_rustup_scheitert_mit_hinweis() {
     let e = build_mit(Some(&manifest), false, &|_| ZielStand::Da).unwrap_err();
     assert_eq!(e.code, "cargo-build-failed");
 }
+
+/// Die Pfade von Arbeitsbereich und CARGO_HOME werden auf feste Platzhalter umgeschrieben; die
+/// Flags der Umgebung bleiben, die neuen kommen dahinter (spätere gehen bei rustc vor).
+#[test]
+fn remap_flags_join_existing_flags() {
+    use cargo_planora::build::{Flags, flags_fuer, remap_flags};
+    let neu = remap_flags(Path::new("/w/plugin"), Some(Path::new("/h/.cargo")));
+    assert_eq!(
+        neu,
+        vec![
+            "--remap-path-prefix=/h/.cargo=/cargo".to_string(),
+            "--remap-path-prefix=/w/plugin=/plugin".to_string(),
+        ]
+    );
+    assert_eq!(
+        remap_flags(Path::new("/w"), None),
+        vec!["--remap-path-prefix=/w=/plugin".to_string()]
+    );
+    // Ein Windows-Pfad mit Leerzeichen bleibt ein Flag; in `--config` steht der Backslash
+    // verdoppelt (JSON, zugleich gültiges TOML).
+    let win = remap_flags(
+        Path::new("D:\\Mein Plugin"),
+        Some(Path::new("C:\\Users\\Max Mustermann\\.cargo")),
+    );
+    assert_eq!(
+        flags_fuer(&win, None, None),
+        Flags::Config(
+            "build.rustflags=[\"--remap-path-prefix=C:\\\\Users\\\\Max Mustermann\\\\.cargo=/cargo\",\
+             \"--remap-path-prefix=D:\\\\Mein Plugin=/plugin\"]"
+                .into()
+        )
+    );
+    // Ohne Flags in der Umgebung über `--config` (fügt sich zu den Konfigurationsdateien).
+    assert_eq!(
+        flags_fuer(&neu, None, None),
+        Flags::Config(
+            "build.rustflags=[\"--remap-path-prefix=/h/.cargo=/cargo\",\
+             \"--remap-path-prefix=/w/plugin=/plugin\"]"
+                .into()
+        )
+    );
+    // RUSTFLAGS (Leerzeichen) und CARGO_ENCODED_RUSTFLAGS (0x1f, geht vor): angehängt.
+    let a = "--remap-path-prefix=/h/.cargo=/cargo\u{1f}--remap-path-prefix=/w/plugin=/plugin";
+    assert_eq!(
+        flags_fuer(&neu, None, Some("-C  opt-level=s ".into())),
+        Flags::Umgebung(format!("-C\u{1f}opt-level=s\u{1f}{a}"))
+    );
+    assert_eq!(
+        flags_fuer(&neu, Some("-Ca b".into()), Some("-X".into())),
+        Flags::Umgebung(format!("-Ca b\u{1f}{a}"))
+    );
+    assert_eq!(
+        flags_fuer(&neu, Some(String::new()), None),
+        Flags::Umgebung(a.into())
+    );
+}
+
+/// Steht `build.rustflags` in der Cargo-Konfiguration als Text, lehnt Cargo das Zusammenführen mit
+/// `--config build.rustflags=[…]` ab: `config_pruefen` erkennt das (dann baut `cargo planora`
+/// ohne Umschreiben der Pfade statt zu scheitern). Als Liste oder ohne Eintrag geht es.
+#[test]
+fn rustflags_as_string_skips_remap() {
+    use cargo_planora::build::{Flags, config_pruefen, flags_fuer, ist_merge_fehler, remap_flags};
+    let t = Temp::neu();
+    std::fs::create_dir_all(t.path().join("src")).unwrap();
+    std::fs::create_dir_all(t.path().join(".cargo")).unwrap();
+    std::fs::write(
+        t.path().join("Cargo.toml"),
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(t.path().join("src/lib.rs"), "").unwrap();
+    let manifest = t.path().join("Cargo.toml");
+    let Flags::Config(c) = flags_fuer(&remap_flags(t.path(), None), None, None) else {
+        panic!("ohne Umgebung über --config");
+    };
+    let config = t.path().join(".cargo/config.toml");
+    assert_eq!(
+        config_pruefen(&manifest, &c, t.path()),
+        Ok(()),
+        "ohne Konfiguration"
+    );
+    std::fs::write(
+        &config,
+        "[build]\nrustflags = [\"-C\", \"debug-assertions\"]\n",
+    )
+    .unwrap();
+    assert_eq!(config_pruefen(&manifest, &c, t.path()), Ok(()), "als Liste");
+    std::fs::write(&config, "[build]\nrustflags = \"-C debug-assertions\"\n").unwrap();
+    let e = config_pruefen(&manifest, &c, t.path()).unwrap_err();
+    assert!(ist_merge_fehler(&e), "{e}");
+    assert!(e.contains("expected string, but found array"), "{e}");
+    // Andere Fehler (etwa eine kaputte Cargo.toml) meldet erst der Bau selbst.
+    std::fs::write(&config, "").unwrap();
+    std::fs::write(&manifest, "kaputt").unwrap();
+    assert_eq!(config_pruefen(&manifest, &c, t.path()), Ok(()));
+    assert!(!ist_merge_fehler("error: could not compile"));
+}

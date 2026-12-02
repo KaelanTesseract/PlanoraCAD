@@ -35,6 +35,17 @@ enum Blocked {
     Error(FeatureError),
 }
 
+thread_local! {
+    static RECOMPUTE_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Wie oft eine Neuberechnung in diesem Thread wirklich gelaufen ist (für Prüfungen: Ein Schritt
+/// mit vielen Körpern rechnet das Dokument einmal neu, nicht je Körper).
+#[doc(hidden)]
+pub fn recompute_runs() -> u64 {
+    RECOMPUTE_RUNS.with(std::cell::Cell::get)
+}
+
 impl Document {
     /// Fügt ein Feature am Rückrollmarker ein und berechnet neu. Alle Verweise müssen auf
     /// Features vor der Einfügestelle zeigen; sonst bleibt das Dokument unverändert.
@@ -126,6 +137,9 @@ impl Document {
     /// Berechnet alle aktiven Features (vor dem Marker, außerhalb der Rückrollstellen), deren
     /// Eingaben sich geändert haben.
     pub fn recompute(&mut self) -> RecomputeReport {
+        if self.defer_recompute {
+            return RecomputeReport::default();
+        }
         let report = self.recompute_features();
         self.sync_parts_sheets();
         report
@@ -134,6 +148,7 @@ impl Document {
     /// Wie [`Document::recompute`], ohne die Stücklistenblätter abzugleichen (Laden ändert nichts).
     /// Zuerst schreibt der Auswertungsdurchgang die Formelwerte in die Felder (P1).
     pub(crate) fn recompute_features(&mut self) -> RecomputeReport {
+        RECOMPUTE_RUNS.with(|c| c.set(c.get() + 1));
         self.apply_formula_pass();
         self.prune_rollbacks();
         let rolled_back = self.rolled_back();

@@ -32,6 +32,10 @@ struct Protokoll {
     status: Vec<StatusText>,
     /// `ui.progress`: Schlüssel, Beschriftung, Anteil.
     balken: Vec<(String, String, Option<f32>)>,
+    /// Die zuletzt gemeldete harte Frist des Aufrufs (`service_until`).
+    frist: Option<Instant>,
+    /// `data_usage` arbeitet langsam, wie eine Abfrage mit Schleife (bis zu 5 s).
+    langsam: bool,
 }
 
 #[derive(Clone, Default)]
@@ -76,6 +80,24 @@ impl HostCalls for FakeHost {
     fn canvas(&mut self, _call: CanvasCall) -> Result<(), String> {
         self.0.lock().unwrap().zeichenflaeche += 1;
         Ok(())
+    }
+    fn service_until(&mut self, until: Instant) {
+        self.0.lock().unwrap().frist = Some(until);
+    }
+    fn data_usage(&mut self) -> u64 {
+        let (langsam, frist) = {
+            let p = self.0.lock().unwrap();
+            (p.langsam, p.frist)
+        };
+        if langsam {
+            // Eine Abfrage mit Schleife über 5 s, die die gemeldete Frist selbst prüft; ohne
+            // Frist liefe sie die ganzen 5 s.
+            let ende = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < ende && frist.is_none_or(|f| Instant::now() < f) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        7
     }
 }
 
@@ -314,6 +336,107 @@ fn sources_match_packages() {
     }
 }
 
+/// Die Paketbytes sind an einen eingecheckten Hash gebunden: Ein ausgetauschtes oder neu gebautes
+/// Paket ohne neuen `<name>.paket-sha256` fällt auf.
+#[test]
+fn packages_match_byte_hash() {
+    for name in [
+        "beispiel-hallo",
+        "beispiel-flaeche",
+        "beispiel-zahnrad",
+        "test-faelle",
+    ] {
+        let bytes = std::fs::read(data(&format!("{name}.pcplugin"))).unwrap();
+        let gespeichert = std::fs::read_to_string(data(&format!("{name}.paket-sha256"))).unwrap();
+        assert_eq!(
+            source_hash::bytes_hash(&bytes),
+            gespeichert.trim(),
+            "{name}.pcplugin passt nicht zu {name}.paket-sha256. Bitte tools/build-plugins.ps1 \
+             (oder .sh) ausführen und Pakete und Hashes mit einchecken."
+        );
+    }
+}
+
+/// Ein Repo in Temp mit dem Plug-in-Ordner `plugins/p` und allen Zusatzquellen als Dateien.
+fn hash_repo(name: &str) -> PathBuf {
+    let repo =
+        std::env::temp_dir().join(format!("planora-quellhash-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(repo.join("plugins/p")).unwrap();
+    std::fs::write(repo.join("plugins/p/lib.rs"), "fn main() {}\r\n").unwrap();
+    for rel in source_hash::ZUSATZ_QUELLEN {
+        let f = repo.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, rel).unwrap();
+    }
+    repo
+}
+
+#[test]
+fn source_hash_covers_build_scripts() {
+    let repo = hash_repo("skripte");
+    let plugin = repo.join("plugins/p");
+    let grund = source_hash::source_hash(&repo, &plugin).unwrap();
+    for skript in ["tools/build-plugins.ps1", "tools/build-plugins.sh"] {
+        std::fs::write(repo.join(skript), "geändert").unwrap();
+        assert_ne!(
+            source_hash::source_hash(&repo, &plugin).unwrap(),
+            grund,
+            "{skript} muss im Hash stehen"
+        );
+        std::fs::write(repo.join(skript), skript).unwrap();
+        assert_eq!(source_hash::source_hash(&repo, &plugin).unwrap(), grund);
+    }
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+/// Legt eine Verknüpfung `link` auf `ziel` an: unter Unix eine symbolische, unter Windows erst
+/// eine symbolische (braucht den Entwicklermodus oder Adminrechte), sonst eine Junction auf den
+/// Ordner (geht ohne besondere Rechte). `false`, wenn nichts davon gelingt.
+fn verknuepfen(ziel: &std::path::Path, link: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(ziel, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(ziel, link).is_ok()
+            || std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(link)
+                .arg(ziel)
+                .output()
+                .is_ok_and(|o| o.status.success())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (ziel, link);
+        false
+    }
+}
+
+#[test]
+fn source_hash_rejects_links() {
+    let repo = hash_repo("verknuepfung");
+    let ziel = repo.join("draussen");
+    std::fs::create_dir_all(&ziel).unwrap();
+    std::fs::write(ziel.join("geheim.txt"), "x").unwrap();
+    let link = repo.join("plugins").join("p").join("link");
+    if verknuepfen(&ziel, &link) {
+        let e = source_hash::source_hash(&repo, &repo.join("plugins/p")).unwrap_err();
+        assert!(e.to_string().contains("Verknüpfung"), "{e}");
+    } else {
+        // Sichtbar übersprungen: ohne Recht zum Anlegen gibt es nichts zu prüfen.
+        eprintln!(
+            "source_hash_rejects_links ÜBERSPRUNGEN: Verknüpfung ließ sich nicht anlegen ({})",
+            link.display()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
 #[test]
 fn api_version_mismatch() {
     // Nur "1.x" mit x ≤ Minor des Programms lädt; 0.x (auch 0.6) und künftige Fassungen nicht.
@@ -477,6 +600,158 @@ fn host_sleep_cannot_outlast_deadline() {
         inst.run_command("fehler"),
         Err(PluginError::Load(_))
     ));
+}
+
+/// Der Host meldet dem Dienst vor dem Aufruf die harte Frist (2 s in der Oberfläche; E2-018). Der
+/// Test-Host wertet sie selbst aus; bewiesen ist die Weitergabe, nicht, dass die Dienste des
+/// Programms (Task 13) sie nutzen. Ohne die gemeldete Frist liefe der Dienst hier 5 s.
+#[test]
+fn service_deadline_is_passed_to_host() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    host.0.lock().unwrap().langsam = true;
+    let t = Instant::now();
+    let r = inst.tooltip("pruef", 6);
+    let dauer = t.elapsed();
+    let frist = host.0.lock().unwrap().frist.expect("Frist gemeldet");
+    // Die Frist liegt am Ende der Oberflächen-Wanduhr (2 s ab Beginn des Aufrufs), nicht darüber.
+    let bis = frist.duration_since(t);
+    assert!(
+        bis >= Duration::from_millis(1900) && bis <= Duration::from_millis(2500),
+        "{bis:?}"
+    );
+    assert!(dauer < Duration::from_millis(3500), "{dauer:?}");
+    // Nach der Frist ist der Aufruf zu Ende: ein Ergebnis aus Zeit oder die Zeitüberschreitung,
+    // nie ein Ausfall anderer Art.
+    assert!(matches!(r, Ok(_) | Err(PluginError::Timeout)), "{r:?}");
+}
+
+/// Nach `shutdown` ist die Instanz tot: Ein weiterer Aufruf rechnet nicht mehr im beendeten
+/// Plug-in, sondern meldet das (Restpunkte Task 1a).
+#[test]
+fn instance_unusable_after_shutdown() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    inst.shutdown();
+    host.0.lock().unwrap().meldungen.clear();
+    assert!(matches!(
+        inst.run_command("fehler"),
+        Err(PluginError::Load(_))
+    ));
+    assert!(matches!(
+        inst.run_command_in(
+            "kontext",
+            &CommandContext {
+                workspace: None,
+                target: None,
+            }
+        ),
+        Err(PluginError::Load(_))
+    ));
+    assert!(host.0.lock().unwrap().meldungen.is_empty());
+}
+
+/// Fälle des Befehls `vertrag` im Prüf-Plug-in (Restpunkte Task 1a; Namen wie in
+/// `plugins/test-faelle/src/lib.rs`).
+const VERTRAG_ARGUMENTE: u64 = 19;
+const VERTRAG_WARTEN_KURZ: u64 = 20;
+const VERTRAG_WARTEN_MEHRFACH: u64 = 21;
+const VERTRAG_WARTEN_INSTANT: u64 = 22;
+const VERTRAG_TABELLE_FUELLEN: u64 = 23;
+const VERTRAG_ERGEBNISSE: u64 = 24;
+
+/// Ruft `vertrag` mit dem Fall `fall` als Ziel.
+fn vertrag(inst: &mut Instance, fall: u64) -> Result<(), PluginError> {
+    let ctx = CommandContext {
+        workspace: None,
+        target: Some(fall),
+    };
+    inst.run_command_in("vertrag", &ctx)
+}
+
+fn meldungen(h: &FakeHost) -> Vec<String> {
+    h.0.lock()
+        .unwrap()
+        .meldungen
+        .iter()
+        .map(|(_, t)| t.clone())
+        .collect()
+}
+
+#[test]
+fn args_are_reported() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    host.0.lock().unwrap().meldungen.clear();
+    vertrag(&mut inst, VERTRAG_ARGUMENTE).unwrap();
+    // Das Plug-in bekommt keine Aufrufargumente (höchstens einen Programmnamen).
+    let m = meldungen(&host);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0] == "argumente 0 []" || m[0].starts_with("argumente 1 ["),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn short_waits_within_deadline_succeed() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    host.0.lock().unwrap().meldungen.clear();
+    // Eine Wartezeit und mehrere kurze hintereinander: jede passt in die Frist des Befehls.
+    vertrag(&mut inst, VERTRAG_WARTEN_KURZ).unwrap();
+    vertrag(&mut inst, VERTRAG_WARTEN_MEHRFACH).unwrap();
+    assert_eq!(
+        meldungen(&host),
+        ["gewartet true", "mehrfach gewartet true"]
+    );
+}
+
+#[test]
+fn subscribe_instant_wakes() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    host.0.lock().unwrap().meldungen.clear();
+    let t = Instant::now();
+    // `monotonic-clock.subscribe-instant` (eigene Fassung im Linker): wacht zum Zeitpunkt auf.
+    vertrag(&mut inst, VERTRAG_WARTEN_INSTANT).unwrap();
+    assert!(
+        t.elapsed() >= Duration::from_millis(40),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(meldungen(&host), ["instant gewartet true"]);
+}
+
+#[test]
+fn full_resource_table_traps() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    host.0.lock().unwrap().meldungen.clear();
+    let t = Instant::now();
+    // 5000 Wartegriffe passen nicht in die Tabelle (4096): ein Trap, kein Hängen.
+    assert!(matches!(
+        vertrag(&mut inst, VERTRAG_TABELLE_FUELLEN),
+        Err(PluginError::Trap(_))
+    ));
+    assert!(t.elapsed() < Duration::from_secs(6), "{:?}", t.elapsed());
+    assert!(meldungen(&host).is_empty());
+    assert!(matches!(
+        inst.run_command("fehler"),
+        Err(PluginError::Load(_))
+    ));
+}
+
+#[test]
+fn on_result_is_counted_by_the_plugin() {
+    let engine = Engine::new().unwrap();
+    let (mut inst, host) = starten("test-faelle", &engine);
+    host.0.lock().unwrap().meldungen.clear();
+    vertrag(&mut inst, VERTRAG_ERGEBNISSE).unwrap();
+    inst.on_result(1, RequestResult::Granted).unwrap();
+    inst.on_result(2, RequestResult::Denied).unwrap();
+    vertrag(&mut inst, VERTRAG_ERGEBNISSE).unwrap();
+    assert_eq!(meldungen(&host), ["ergebnisse 0", "ergebnisse 2"]);
 }
 
 #[test]

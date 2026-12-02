@@ -1,11 +1,15 @@
 //! Zwischenspeicher der Netze, Raster, Treffer und Auswahl (Plug-ins Etappe 3, Task 8).
 
-use egui::pos2;
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use planora_app::canvas::index::SpatialIndex;
 use planora_app::canvas::mesh::LayerCache;
+use planora_app::canvas::registry::intern;
 use planora_app::canvas::select::{BoxMode, box_mode, boxed, click, hit, in_box};
 use planora_app::canvas::store::{CanvasStore, LayerColor, LayerInfo};
-use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units};
+use planora_app::canvas::tool::{self, CanvasUi};
+use planora_app::canvas::xform::CanvasXform;
+use planora_app::plugin_canvas::CanvasShared;
+use planora_plugin_api::draw::{Align, Color, ColorRole, Element, Geometry, Style, Units};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -499,4 +503,79 @@ fn mesh_clip_is_screen_clip_and_transform_matches_the_view() {
     assert!((t.scaling - 2.0).abs() < 1e-6, "{}", t.scaling);
     let o = x.to_screen(rect, m.origin);
     assert!((t.translation.x - o.x).abs() < 0.01 && (t.translation.y - o.y).abs() < 0.01);
+}
+
+/// Texte in Bildschirmhöhe werden als `labels` beim Malen gesetzt, nicht ins Netz: Zoomen baut
+/// ihre Ebene nicht neu (E3-029), auch nicht mit Strichbreite in Bildschirmpunkten.
+#[test]
+fn screen_text_no_rebuild_on_zoom() {
+    let text = |id: u64, width_units: Units| Element {
+        id,
+        style: style(width_units, false),
+        geometry: Geometry::Text {
+            at: [0.0, 0.0],
+            text: "Maß".into(),
+            height: 12.0,
+            height_units: Units::Screen,
+            align: Align::BottomLeft,
+            rotation_deg: 0.0,
+        },
+    };
+    let mut s = CanvasStore::default();
+    s.upsert("t", vec![text(1, Units::World), text(2, Units::Screen)])
+        .unwrap();
+    let mut c = LayerCache::build(&s, 4.0);
+    assert_eq!(c.layer_builds(), 1);
+    assert!(!c.get("t").unwrap().screen_units);
+    let t0 = Instant::now();
+    assert_eq!(c.update(&s, 40.0, t0 + ms(500)), 0);
+    assert_eq!(c.update(&s, 0.4, t0 + ms(1000)), 0);
+    assert_eq!(c.layer_builds(), 1);
+}
+
+/// Die Fläche in 200 x 200 Bildpunkten, 10 px je mm, Mitte im Ursprung: Weltpunkt (x, y) liegt
+/// bei (100 + 10 x, 100 - 10 y).
+fn flaeche() -> Rect {
+    Rect::from_min_size(Pos2::ZERO, vec2(200.0, 200.0))
+}
+
+fn knopf(at: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    }
+}
+
+/// Ein Druck mit Loslassen `dx` Bildpunkte weiter rechts auf Linie 1 (ohne Auswahl): liefert die
+/// Auswahl danach.
+fn druck_mit_bewegung(name: &str, dx: f32) -> BTreeSet<u64> {
+    let shared = CanvasShared::default();
+    let w = intern("planora.test-klick", name);
+    shared.with_store(1, w, |s| s.upsert("a", vec![linie(1, 0.0)]).unwrap());
+    let mut ui = CanvasUi::default();
+    ui.views.entry(w).or_default().xform = CanvasXform {
+        px_per_mm: 10.0,
+        center_mm: [0.0, 0.0],
+        fit_pending: false,
+    };
+    let at = pos2(150.0, 100.0);
+    let to = pos2(150.0 + dx, 100.0);
+    let events = [knopf(at, true), Event::PointerMoved(to), knopf(to, false)];
+    tool::frame_input(&mut ui, &shared, 1, w, flaeche(), &events);
+    shared.with_store(1, w, |s| s.selection.clone())
+}
+
+/// Bis zur gemeinsamen Schwelle `CLICK_SLOP_PX` (6 px) bleibt ein Druck ein Klick (wie Fusion);
+/// erst darüber wird er ein Rahmen (E3-037).
+#[test]
+fn small_move_is_click() {
+    assert_eq!(tool::CLICK_SLOP_PX, 6.0);
+    // 4 px: Klick, trifft Linie 1.
+    assert_eq!(druck_mit_bewegung("vier", 4.0), BTreeSet::from([1]));
+    // Genau 6 px: noch ein Klick.
+    assert_eq!(druck_mit_bewegung("sechs", 6.0), BTreeSet::from([1]));
+    // 7 px: Rahmen von x = 5 bis 5,7 mm; die Linie liegt nicht ganz darin.
+    assert_eq!(druck_mit_bewegung("sieben", 7.0), BTreeSet::new());
 }

@@ -485,6 +485,7 @@ fn grenzen_auf_jedem_weg_speichern_und_wieder_lesen() {
         folder: None,
         note: None,
         params: Arc::from(&b"{}"[..]),
+        probe: None,
     };
     let mut d = Document::new();
     let id = FeatureId(d.next_id());
@@ -579,4 +580,54 @@ fn nutzerlage_rundreise() {
         matches!(e, ProjectError::Corrupt { .. }) && !e.to_string().trim().is_empty(),
         "{e:?}"
     );
+}
+
+/// Restpunkte Task 14: Die Summengrenze der Plug-in-Netze (`insert`/`replace`) gilt nicht beim
+/// Lesen: Eine Datei mit mehr Netz, als die Grenze erlaubt, lädt und gibt dasselbe Dokument
+/// zurück; das Format bleibt unverändert (gleiche Bytes beim erneuten Schreiben).
+#[test]
+fn existing_file_over_mesh_limit_still_loads() {
+    use planora_feature::{NewPluginBody, NewRecipe, PluginBodyOp, limit_document_mesh_for_tests};
+    let tetra = || {
+        Arc::new(ExchangeMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, 10.0],
+            ],
+            indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+        })
+    };
+    let mut d = Document::new();
+    for i in 0..3 {
+        let op = PluginBodyOp::Insert {
+            id: FeatureId(d.next_id()),
+            name: format!("Netz {i}"),
+            body: NewPluginBody {
+                recipe: NewRecipe::Mesh {
+                    mesh: tetra(),
+                    rotation: DQuat::IDENTITY,
+                    offset: DVec3::new(20.0 * i as f64, 0.0, 0.0),
+                },
+                color: None,
+                folder: None,
+                note: None,
+                params: Arc::from(&b"{}"[..]),
+                probe: None,
+            },
+        };
+        d.apply_plugin_bodies("p", "P", vec![op]).unwrap();
+    }
+    let text = encode_version(&d.snapshot()).unwrap();
+    // Die Grenze liegt unter dem Bestand der Datei.
+    let _g = limit_document_mesh_for_tests(96);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(back.meshes.len(), 3);
+    let mut loaded = Document::new();
+    loaded.restore(back).unwrap();
+    assert_eq!(loaded.plugin_bodies().len(), 3);
+    assert_eq!(loaded.plugin_mesh_table().len(), 3);
+    // Wieder geschrieben: dieselben Bytes.
+    assert_eq!(encode_version(&loaded.snapshot()).unwrap(), text);
 }

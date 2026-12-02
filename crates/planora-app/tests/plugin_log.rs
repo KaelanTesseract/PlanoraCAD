@@ -45,6 +45,12 @@ struct H {
 
 /// Arbeitsbereich mit `test-faelle` (vom Nutzer installiert) und Konfiguration in Temp.
 fn harness(name: &str, config: Config) -> H {
+    harness_mit(name, config, false)
+}
+
+/// Wie [`harness`]; mit `ordner` verlangt `test-faelle` auch das Recht `fs-folder` (wie in
+/// `plugin_files`).
+fn harness_mit(name: &str, config: Config, ordner: bool) -> H {
     let root = common::temp_root(&format!("planora-plugin-log-{name}"));
     let places = Places {
         bundled: vec![root.join("mitgeliefert")],
@@ -53,6 +59,13 @@ fn harness(name: &str, config: Config) -> H {
     };
     std::fs::create_dir_all(&places.user).unwrap();
     plugin_places::install(&places, &paket(), None).unwrap();
+    if ordner {
+        let manifest = places.user.join(FAELLE).join("plugin.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let neu = text.replace("rights = [\"net\"]", "rights = [\"net\", \"fs-folder\"]");
+        assert_ne!(text, neu, "Rechte-Zeile im Manifest nicht gefunden");
+        std::fs::write(&manifest, neu).unwrap();
+    }
     let mut ws = Workspace::new(None, config.clone());
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     ws.config_path = root.join("cfg").join("config.json");
@@ -311,6 +324,38 @@ fn rechte_entscheidung_steht_im_protokoll() {
     });
 }
 
+/// L-E7-017: „Zurücknehmen“ ohne Entscheidung über das Recht schreibt nichts ins Protokoll.
+#[test]
+fn revoke_without_right_logs_nothing() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("zuruecknehmen-leer", Config::default());
+        h.ws.plugins.revoke(FAELLE, Right::Net);
+        assert!(eintraege(&h, LogKind::Right).is_empty());
+        // Nach einer Entscheidung ist es ein Eintrag, ein zweites Zurücknehmen keiner mehr.
+        befehl(&mut h, "recht");
+        h.ws.plugins.answer(Answer::Allow);
+        h.ws.plugins.revoke(FAELLE, Right::Net);
+        h.ws.plugins.revoke(FAELLE, Right::Net);
+        assert_eq!(
+            eintraege(&h, LogKind::Right),
+            ["Recht „net“: erlaubt", "Recht „net“: zurückgenommen"]
+        );
+    });
+}
+
+/// L-E7-017: Das Entfernen des Plug-ins leert sein Protokoll.
+#[test]
+fn remove_clears_log() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("entfernen-protokoll", Config::default());
+        befehl(&mut h, "recht");
+        h.ws.plugins.answer(Answer::Deny);
+        assert!(h.ws.plugins.log.entries(FAELLE).count() > 0);
+        plugins::remove(&mut h.ws, FAELLE);
+        assert_eq!(h.ws.plugins.log.entries(FAELLE).count(), 0);
+    });
+}
+
 #[test]
 fn zeitueberschreitung_steht_im_protokoll() {
     planora_i18n::with_lang(&planora_i18n::german(), || {
@@ -415,5 +460,268 @@ fn installierter_absturz_hat_keinen_trace_eintrag() {
         befehl(&mut h, "absturz-trap");
         assert!(eintraege(&h, LogKind::Trace).is_empty());
         assert_eq!(eintraege(&h, LogKind::Crash).len(), 1);
+    });
+}
+
+// --- Restpunkte Task 8 ---------------------------------------------------------------------------
+
+/// L-E7-015: Die Suche schreibt den Text jedes Eintrags nur einmal klein (beim Anfügen), nicht
+/// bei jeder Suche (also nicht je Bild).
+#[test]
+fn log_search_lowercases_once() {
+    let mut log = PluginLog::default();
+    let vorher = planora_app::plugin_log::lowercasings();
+    for i in 0..5 {
+        log.push(
+            "a.b",
+            Level::Info,
+            LogKind::Plugin,
+            format!("Eintrag {i} GROSS"),
+        );
+    }
+    assert_eq!(planora_app::plugin_log::lowercasings() - vorher, 5);
+    for _ in 0..10 {
+        assert_eq!(log.filtered("a.b", Level::Info, "gross").len(), 5);
+        assert_eq!(log.filtered("a.b", Level::Info, "  EINTRAG 3 ").len(), 1);
+    }
+    assert_eq!(
+        planora_app::plugin_log::lowercasings() - vorher,
+        5,
+        "die Suche bildet nicht neu klein"
+    );
+}
+
+/// Wie [`bild`], liefert aber auch, was ins Zwischenfach kopiert wurde.
+fn bild_kopie(h: &mut H, events: Vec<Event>) -> (Vec<Seen>, Vec<String>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        events,
+        ..Default::default()
+    };
+    let (ws, w) = (&mut h.ws, &mut h.w);
+    let out = h.ctx.run_ui(raw, |ui| {
+        let ctx = ui.ctx().clone();
+        prompts::show(&ctx, ws);
+        w.show_in(&ctx, ws);
+        plugins::show(&ctx, ws);
+    });
+    let seen = collect_seen(&out.shapes);
+    let copied = out
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    out.drop_without_applying_deltas();
+    (seen, copied)
+}
+
+/// Klick wie [`klick`], sammelt aber alles Kopierte der Bilder.
+fn klick_kopie(h: &mut H, seen: &[Seen], text: &str) -> (Vec<Seen>, Vec<String>) {
+    let at = seen
+        .iter()
+        .rev()
+        .find(|s| s.text == text)
+        .unwrap_or_else(|| panic!("„{text}“ fehlt: {}", join(seen)))
+        .rect
+        .center();
+    let b = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut copied = Vec::new();
+    for events in [vec![Event::PointerMoved(at)], vec![b(true)], vec![b(false)]] {
+        copied.extend(bild_kopie(h, events).1);
+    }
+    let (seen, c) = bild_kopie(h, vec![]);
+    copied.extend(c);
+    (seen, copied)
+}
+
+/// Öffnet das Protokollfenster zu `key` und zeichnet es.
+fn protokoll_offen(h: &mut H, key: &str) -> Vec<Seen> {
+    planora_app::plugin_log_window::open(&mut h.ws.plugins, key);
+    bild(h, vec![]);
+    bild(h, vec![])
+}
+
+/// L-E7-014: „Kopieren“ legt die gezeigten Zeilen ins Zwischenfach, „Leeren“ löscht das Protokoll
+/// des Plug-ins (und nur dieses).
+#[test]
+fn log_clear_and_copy() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("leeren-kopieren", Config::default());
+        h.ws.plugins
+            .log_push(FAELLE, Level::Info, LogKind::Plugin, "erste Zeile".into());
+        h.ws.plugins.log_push(
+            "planora.anderes",
+            Level::Info,
+            LogKind::Plugin,
+            "fremd".into(),
+        );
+        let seen = protokoll_offen(&mut h, FAELLE);
+        assert!(
+            seen.iter().any(|s| s.text.contains("erste Zeile")),
+            "{}",
+            join(&seen)
+        );
+        let (seen, copied) = klick_kopie(&mut h, &seen, "Kopieren");
+        assert_eq!(copied.len(), 1, "{copied:?}");
+        assert!(copied[0].contains("erste Zeile"), "{}", copied[0]);
+        assert!(
+            copied[0].contains("menu.nirgends"),
+            "auch der Starteintrag: {}",
+            copied[0]
+        );
+        assert!(!copied[0].contains("fremd"), "{}", copied[0]);
+        assert!(h.ws.plugins.log.entries(FAELLE).count() > 0);
+        let (seen, copied) = klick_kopie(&mut h, &seen, "Leeren");
+        assert!(copied.is_empty(), "{copied:?}");
+        assert_eq!(h.ws.plugins.log.entries(FAELLE).count(), 0);
+        assert_eq!(h.ws.plugins.log.entries("planora.anderes").count(), 1);
+        assert!(
+            !seen.iter().any(|s| s.text.contains("erste Zeile")),
+            "{}",
+            join(&seen)
+        );
+    });
+}
+
+/// L-E7-014: Ein Absturz (Failed/Crash) und ein Fehler (Failed/Error) stehen im Fenster als
+/// Zeilen der Stufe FEHLER mit ihrem Text.
+#[test]
+fn failed_crash_and_error_shown() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("absturz-fehler", Config::default());
+        befehl(&mut h, "absturz-trap");
+        assert_eq!(eintraege(&h, LogKind::Crash).len(), 1);
+        h.ws.plugins.log_push(
+            FAELLE,
+            Level::Error,
+            LogKind::Error,
+            "Laden gescheitert: kaputt".into(),
+        );
+        let crash = eintraege(&h, LogKind::Crash).remove(0);
+        let seen = protokoll_offen(&mut h, FAELLE);
+        let zeilen: Vec<&Seen> = seen.iter().filter(|s| s.text.contains("FEHLER")).collect();
+        assert!(
+            zeilen.iter().any(|s| s.text.ends_with(&crash)),
+            "Absturz fehlt: {}",
+            join(&seen)
+        );
+        assert!(
+            zeilen
+                .iter()
+                .any(|s| s.text.ends_with("Laden gescheitert: kaputt")),
+            "Fehler fehlt: {}",
+            join(&seen)
+        );
+        // Beide überstehen die Mindeststufe Warnung.
+        let alle = h.ws.plugins.log.filtered(FAELLE, Level::Warning, "");
+        assert!(alle.iter().any(|e| e.kind == LogKind::Crash));
+        assert!(alle.iter().any(|e| e.kind == LogKind::Error));
+    });
+}
+
+/// L-E7-014: Die Entwicklungsfassung (`dev/<id>`) hat ihr eigenes Protokoll: „Protokoll …“ in den
+/// Details öffnet es unter dem Zustandsschlüssel `dev/<id>`; das Fenster zeigt deren Zeilen, nicht
+/// die der installierten Fassung.
+#[test]
+fn dev_entry_state_root() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness("dev-wurzel", Config::default());
+        let dir = common::temp_root("planora-plugin-log-dev-wurzel-bau")
+            .join("planora")
+            .join(FAELLE);
+        paket().unpack_to(&dir).unwrap();
+        h.ws.plugins.host.add_dev(dir).unwrap();
+        warten(&mut h);
+        let key = format!("dev/{FAELLE}");
+        // Unter dem Schlüssel der Fassung selbst (`log_push` nähme den der laufenden).
+        h.ws.plugins
+            .log
+            .push(&key, Level::Info, LogKind::Plugin, "nur dev".into());
+        h.ws.plugins.log.push(
+            FAELLE,
+            Level::Info,
+            LogKind::Plugin,
+            "nur installiert".into(),
+        );
+        h.w.open();
+        h.w.select(FAELLE);
+        bild(&mut h, vec![]);
+        let seen = bild(&mut h, vec![]);
+        klick(&mut h, &seen, "Protokoll …");
+        assert_eq!(h.ws.plugins.log_windows.len(), 1);
+        assert_eq!(h.ws.plugins.log_windows[0].key, key);
+        bild(&mut h, vec![]);
+        let seen = bild(&mut h, vec![]);
+        assert!(
+            seen.iter().any(|s| s.text.contains("nur dev")),
+            "{}",
+            join(&seen)
+        );
+        assert!(
+            !seen.iter().any(|s| s.text.contains("nur installiert")),
+            "{}",
+            join(&seen)
+        );
+    });
+}
+
+/// Ruft `ordner-recht` auf und wartet auf die Nachfrage zu `fs-folder`.
+fn ordner_nachfrage(h: &mut H) {
+    befehl(h, "ordner-recht");
+    let start = Instant::now();
+    while h.ws.plugins.prompts.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(30), "keine Nachfrage");
+        bild(h, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        h.ws.plugins.prompts.front().map(|p| p.right),
+        Some(Right::FsFolder)
+    );
+}
+
+/// L-E7-014: Die Antwort auf die Ordner-Nachfrage geht über `answer`/`answer_folder` ins
+/// Protokoll: „Erlauben“ mit Ordner steht darin, ohne Ordner bleibt die Nachfrage (kein Eintrag),
+/// „Zurücknehmen“ und „Ablehnen“ stehen ebenso.
+#[test]
+fn answer_folder_wired() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let mut h = harness_mit("ordner-antwort", Config::default(), true);
+        let ordner = common::temp_root("planora-plugin-log-ordner-antwort-daten");
+        std::fs::create_dir_all(&ordner).unwrap();
+        ordner_nachfrage(&mut h);
+        // Ohne gewählten Ordner bleibt die Nachfrage, nichts im Protokoll.
+        h.ws.plugins.answer(Answer::Allow);
+        h.ws.plugins.answer_folder(Answer::Allow, None, false);
+        assert_eq!(h.ws.plugins.prompts.len(), 1);
+        assert!(eintraege(&h, LogKind::Right).is_empty());
+        h.ws.plugins
+            .answer_folder(Answer::Allow, Some(ordner), true);
+        assert_eq!(h.ws.plugins.prompts.len(), 0);
+        assert_eq!(
+            eintraege(&h, LogKind::Right),
+            ["Recht „fs-folder“: erlaubt"]
+        );
+        // Zurücknehmen und Ablehnen.
+        h.ws.plugins.revoke(FAELLE, Right::FsFolder);
+        ordner_nachfrage(&mut h);
+        h.ws.plugins.answer_folder(Answer::Deny, None, false);
+        assert_eq!(
+            eintraege(&h, LogKind::Right),
+            [
+                "Recht „fs-folder“: erlaubt",
+                "Recht „fs-folder“: zurückgenommen",
+                "Recht „fs-folder“: abgelehnt"
+            ]
+        );
     });
 }

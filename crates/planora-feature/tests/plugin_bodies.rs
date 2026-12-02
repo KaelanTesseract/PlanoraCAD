@@ -460,6 +460,7 @@ fn new_body(recipe: NewRecipe) -> NewPluginBody {
         folder: None,
         note: None,
         params: Arc::from(&b"{}"[..]),
+        probe: None,
     }
 }
 
@@ -1338,4 +1339,338 @@ fn netz_plugin_koerper_hat_lagefelder_ohne_massstab() {
     let pose = d.plugin_body(id).unwrap().user_pose.unwrap();
     assert_eq!(pose.offset, DVec3::new(7.0, 2.0, 3.0));
     assert_eq!(pose.rotation, DQuat::IDENTITY);
+}
+
+// Restpunkte Task 14: Summengrenze der Plug-in-Netze, Bauen und Neuberechnen je Schritt
+
+use planora_feature::plugin_codes;
+use planora_feature::{
+    MAX_DOCUMENT_PLUGIN_MESH_BYTES, document_mesh_limit, limit_document_mesh_for_tests,
+    probe_recipe, recipe_builds, recompute_runs,
+};
+
+/// Bytes des Tetraeders von [`netz_bei`] (4 Punkte à 12, 12 Indizes à 4).
+const TETRA_BYTES: usize = 4 * 12 + 12 * 4;
+
+fn mesh_insert(d: &Document, offset: f64) -> PluginBodyOp {
+    insert_op(d, "Netz", netz_bei(DVec3::new(offset, 0.0, 0.0)))
+}
+
+fn feature_count(d: &Document) -> usize {
+    d.plugin_bodies().len()
+}
+
+/// Die Summe der Netzbytes aller Plug-in-Körper begrenzt `insert` und `replace`: genau auf der
+/// Grenze geht, ein Byte darüber nicht; abgelehnt wird mit `step-too-large`, das Dokument bleibt
+/// unverändert; Körper ohne Netz zählen nicht; kleiner werden darf es immer.
+#[test]
+fn document_mesh_sum_limit() {
+    assert_eq!(MAX_DOCUMENT_PLUGIN_MESH_BYTES, 1 << 30);
+    assert_eq!(document_mesh_limit(), MAX_DOCUMENT_PLUGIN_MESH_BYTES);
+    let guard = limit_document_mesh_for_tests(3 * TETRA_BYTES);
+    assert_eq!(document_mesh_limit(), 3 * TETRA_BYTES);
+    let mut d = Document::new();
+    // Zwei Netze in einem Schritt und ein drittes im nächsten: genau auf der Grenze.
+    let a = FeatureId(d.next_id());
+    let ops = vec![
+        mesh_insert(&d, 0.0),
+        PluginBodyOp::Insert {
+            id: FeatureId(a.0 + 1),
+            name: "Netz 2".into(),
+            body: netz_bei(DVec3::new(20.0, 0.0, 0.0)),
+        },
+    ];
+    d.apply_plugin_bodies("a", "Alpha", ops).unwrap();
+    let c = insert(&mut d, "Netz 3", netz_bei(DVec3::new(40.0, 0.0, 0.0)));
+    assert_eq!(
+        d.plugin_mesh_table().values().sum::<usize>(),
+        3 * TETRA_BYTES
+    );
+    // Ein Körper ohne Netz zählt nicht.
+    insert(&mut d, "Quader", plugin_box(10.0, 4.0));
+    // Ein viertes Netz sprengt die Summe: abgelehnt, nichts bleibt zurück.
+    let (n, next) = (d.edit_count(), d.next_id());
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", vec![mesh_insert(&d, 60.0)]));
+    assert!(
+        e.starts_with(&format!("{}: ", plugin_codes::STEP_TOO_LARGE)),
+        "{e}"
+    );
+    assert!(e.contains("Dokument") || e.contains("document"), "{e}");
+    assert_eq!(
+        (d.edit_count(), d.next_id(), feature_count(&d)),
+        (n, next, 4)
+    );
+    // Auch als Teil eines größeren Schritts: alles oder nichts.
+    let ops = vec![
+        insert_op(&d, "Noch ein Quader", plugin_box(5.0, 5.0)),
+        PluginBodyOp::Insert {
+            id: FeatureId(d.next_id() + 1),
+            name: "Netz 4".into(),
+            body: netz_bei(DVec3::new(60.0, 0.0, 0.0)),
+        },
+    ];
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", ops));
+    assert!(e.starts_with("step-too-large: "), "{e}");
+    assert_eq!(
+        (d.edit_count(), d.next_id(), feature_count(&d)),
+        (n, next, 4)
+    );
+    // `replace` mit einem größeren Netz wüchse über die Grenze; mit gleich großem geht es.
+    let mut bigger = netz_bei(DVec3::new(40.0, 0.0, 0.0));
+    if let NewRecipe::Mesh { mesh, .. } = &mut bigger.recipe {
+        let mut m = (**mesh).clone();
+        m.positions.push([5.0, 5.0, 5.0]);
+        *mesh = Arc::new(m);
+    }
+    let e = refusal(d.apply_plugin_bodies(
+        "a",
+        "Alpha",
+        vec![PluginBodyOp::Replace {
+            id: c,
+            name: "Größer".into(),
+            body: bigger,
+        }],
+    ));
+    assert!(e.starts_with("step-too-large: "), "{e}");
+    replace(&mut d, c, "Gleich", netz_bei(DVec3::new(41.0, 0.0, 0.0)));
+    // Ein Netz wird zum Quader: die Summe sinkt, danach passt ein neues Netz wieder hinein.
+    replace(&mut d, c, "Quader", plugin_box(3.0, 3.0));
+    insert(&mut d, "Netz 4", netz_bei(DVec3::new(60.0, 0.0, 0.0)));
+    assert_eq!(
+        d.plugin_mesh_table().values().sum::<usize>(),
+        3 * TETRA_BYTES
+    );
+    // Ein Byte weniger Grenze: das dritte Netz passt nicht mehr.
+    drop(guard);
+    let _g = limit_document_mesh_for_tests(3 * TETRA_BYTES - 1);
+    let mut d = Document::new();
+    insert(&mut d, "Netz 1", netz_bei(DVec3::ZERO));
+    insert(&mut d, "Netz 2", netz_bei(DVec3::new(20.0, 0.0, 0.0)));
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", vec![mesh_insert(&d, 40.0)]));
+    assert!(e.starts_with("step-too-large: "), "{e}");
+}
+
+/// Ein Dokument, das schon über der Grenze liegt (etwa aus einer Datei oder nach einem
+/// Rückgängig), lädt und rechnet weiter; nur Wachsen ist verboten: Entfernen, gleich großes oder
+/// kleineres Ersetzen und Körper ohne Netz gehen, ein weiteres Netz nicht.
+#[test]
+fn existing_document_over_limit_still_loads() {
+    let mut d = Document::new();
+    let ids: Vec<FeatureId> = (0..3)
+        .map(|i| {
+            insert(
+                &mut d,
+                "Netz",
+                netz_bei(DVec3::new(20.0 * i as f64, 0.0, 0.0)),
+            )
+        })
+        .collect();
+    let image = d.snapshot();
+    // Jetzt gilt eine kleinere Grenze als der Bestand.
+    let _g = limit_document_mesh_for_tests(TETRA_BYTES);
+    let mut loaded = Document::new();
+    loaded.restore(image).unwrap();
+    assert_eq!(feature_count(&loaded), 3);
+    assert!(
+        loaded
+            .plugin_bodies()
+            .iter()
+            .all(|(id, _)| status(&loaded, *id) == FeatureStatus::Ok)
+    );
+    // Wachsen geht nicht, auch nicht um ein Netz.
+    let e = refusal(loaded.apply_plugin_bodies("a", "Alpha", vec![mesh_insert(&loaded, 99.0)]));
+    assert!(e.starts_with("step-too-large: "), "{e}");
+    // Ohne Netz, gleich groß oder kleiner geht es.
+    insert(&mut loaded, "Quader", plugin_box(10.0, 4.0));
+    replace(
+        &mut loaded,
+        ids[0],
+        "Gleich",
+        netz_bei(DVec3::new(1.0, 0.0, 0.0)),
+    );
+    replace(&mut loaded, ids[1], "Quader", plugin_box(5.0, 5.0));
+    loaded
+        .apply_plugin_bodies("a", "Alpha", vec![PluginBodyOp::Remove { id: ids[2] }])
+        .unwrap();
+    assert_eq!(loaded.plugin_mesh_table().len(), 1);
+    // Jetzt liegt der Bestand genau auf der Grenze: ein weiteres Netz bleibt abgelehnt.
+    assert_eq!(
+        loaded.plugin_mesh_table().values().sum::<usize>(),
+        TETRA_BYTES
+    );
+    let e = refusal(loaded.apply_plugin_bodies("a", "Alpha", vec![mesh_insert(&loaded, 7.0)]));
+    assert!(e.starts_with("step-too-large: "), "{e}");
+}
+
+/// Der Host meldet für das Budget eines Schritts dieselbe Kennung `step-too-large` wie das
+/// Dokument für die Summengrenze (keine neue Kennung).
+#[test]
+fn mesh_sum_refusal_uses_the_existing_code() {
+    assert_eq!(plugin_codes::STEP_TOO_LARGE, "step-too-large");
+    assert!(plugin_codes::BODY_CODES.contains(&"step-too-large"));
+}
+
+/// Jede Bauanleitung wird je Schritt einmal gebaut: mit Probe des Schreibers (die Probe ist der
+/// eine Bau) und ohne (die Prüfung ist der eine Bau); Prüfung, Probe und Neuberechnung bauen sie
+/// nicht je einmal. Das Ergebnis ist dasselbe wie beim Bauen mit der Herkunft des Features.
+#[test]
+fn recipe_built_once_per_insert() {
+    // Ohne Probe.
+    let mut d = Document::new();
+    let before = recipe_builds();
+    let id = insert(&mut d, "Ohne Probe", plugin_box(10.0, 4.0));
+    assert_eq!(recipe_builds() - before, 1, "ohne Probe: ein Bau");
+    // Mit Probe des Schreibers: die Probe ist der einzige Bau.
+    let before = recipe_builds();
+    let body = plugin_box(10.0, 4.0);
+    let probe = probe_recipe(&body.recipe).unwrap();
+    let id2 = insert(&mut d, "Mit Probe", body.probed(probe));
+    assert_eq!(recipe_builds() - before, 1, "mit Probe: ein Bau");
+    // Ersetzen baut ebenfalls einmal.
+    let before = recipe_builds();
+    replace(&mut d, id, "Anders", plugin_box(6.0, 3.0));
+    assert_eq!(recipe_builds() - before, 1, "replace: ein Bau");
+    // Gleiches Ergebnis wie der alte Weg (Bau mit der Herkunft des Features).
+    for (fid, side, depth) in [(id2, 10.0, 4.0), (id, 6.0, 3.0)] {
+        let got = d.body(first(fid)).unwrap();
+        let want = built(&plugin_box(side, depth).recipe, fid.0);
+        assert_eq!(tag_origins(got), BTreeSet::from([fid.0]));
+        assert_eq!(tag_origins(got), tag_origins(&want));
+        assert!((volume(got) - volume(&want)).abs() < 1e-9);
+        assert_eq!(got.faces.len(), want.faces.len());
+        assert_eq!(roles(got), roles(&want));
+        assert_eq!(z_range(got), z_range(&want));
+    }
+    // Was die Probe ablehnt, lehnt das Dokument gleich ab: gleiche Kennung, gleicher Text.
+    let bad = extrude(plain(10.0), 0.0, ExtrudeDirection::OneSide);
+    let from_probe = match probe_recipe(&bad) {
+        Err(RecipeError::Invalid(m)) => m,
+        _ => panic!("Dicke 0 muss abgelehnt werden"),
+    };
+    let e = refusal(d.apply_plugin_bodies("a", "Alpha", vec![insert_op(&d, "Bad", new_body(bad))]));
+    assert_eq!(e, format!("invalid-recipe: {from_probe}"));
+}
+
+/// Mehrere Änderungen eines Schritts rechnen das Dokument einmal neu und liefern dasselbe wie
+/// ein Schritt je Änderung (gleiche Stati, Körper, Kennungen).
+#[test]
+fn batched_step_equals_one_step_per_op() {
+    let size = |i: usize| (5.0 + i as f64, 2.0 + i as f64);
+    let mut one = Document::new();
+    let first_id = one.next_id();
+    let ops: Vec<_> = (0..6)
+        .map(|i| PluginBodyOp::Insert {
+            id: FeatureId(first_id + i as u64),
+            name: format!("Q{i}"),
+            body: plugin_box(size(i).0, size(i).1),
+        })
+        .collect();
+    let before = recompute_runs();
+    one.apply_plugin_bodies("a", "Alpha", ops).unwrap();
+    assert_eq!(
+        recompute_runs() - before,
+        1,
+        "ein Schritt, eine Neuberechnung"
+    );
+    let mut many = Document::new();
+    for i in 0..6 {
+        let op = PluginBodyOp::Insert {
+            id: FeatureId(many.next_id()),
+            name: format!("Q{i}"),
+            body: plugin_box(size(i).0, size(i).1),
+        };
+        many.apply_plugin_bodies("a", "Alpha", vec![op]).unwrap();
+    }
+    let ids = |d: &Document| {
+        d.plugin_bodies()
+            .iter()
+            .map(|(i, _)| *i)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&one), ids(&many));
+    for id in ids(&one) {
+        assert_eq!(status(&one, id), status(&many, id));
+        assert_eq!(
+            one.feature(id).unwrap().name,
+            many.feature(id).unwrap().name
+        );
+        let (a, b) = (one.body(first(id)).unwrap(), many.body(first(id)).unwrap());
+        assert!((volume(a) - volume(b)).abs() < 1e-9);
+        assert_eq!(tag_origins(a), tag_origins(b));
+    }
+    // Ersetzen und Entfernen im selben Schritt: ebenfalls eine Neuberechnung.
+    let target = ids(&one);
+    let before = recompute_runs();
+    one.apply_plugin_bodies(
+        "a",
+        "Alpha",
+        vec![
+            PluginBodyOp::Replace {
+                id: target[0],
+                name: "Neu".into(),
+                body: plugin_box(9.0, 9.0),
+            },
+            PluginBodyOp::Remove { id: target[1] },
+            PluginBodyOp::Remove { id: target[2] },
+        ],
+    )
+    .unwrap();
+    assert_eq!(recompute_runs() - before, 1);
+    assert_eq!(status(&one, target[0]), FeatureStatus::Ok);
+    assert_eq!(one.plugin_bodies().len(), 4);
+}
+
+/// 100 Einfügungen in einem Schritt: eine Neuberechnung (der Messtest mit 1000 Körpern steht in
+/// `plugin_publish_perf` der App).
+#[test]
+fn hundred_inserts_one_recompute() {
+    let mut d = Document::new();
+    let first_id = d.next_id();
+    let ops: Vec<_> = (0..100)
+        .map(|i| PluginBodyOp::Insert {
+            id: FeatureId(first_id + i),
+            name: format!("K{i}"),
+            body: plugin_box(5.0, 2.0),
+        })
+        .collect();
+    let before = recompute_runs();
+    d.apply_plugin_bodies("a", "Alpha", ops).unwrap();
+    assert_eq!(recompute_runs() - before, 1);
+    assert_eq!(d.plugin_bodies().len(), 100);
+}
+
+/// Auch Drehen und STEP-Form gehen mit einem Bau durch Prüfung und Neuberechnung; der STEP-Text
+/// wird dabei nur einmal gelesen (die Form kommt mit gebautem Körper aus `step_shape_from_bytes`)
+/// und das Ergebnis gleicht dem Bau mit der Herkunft des Features.
+#[test]
+fn revolve_and_step_built_once() {
+    let mut d = Document::new();
+    let revolve_body = new_body(revolve(plain(5.0), AXIS, 360.0));
+    let (builds, reads) = (recipe_builds(), planora_feature::step_builds());
+    let r = insert(&mut d, "Dreh", revolve_body);
+    assert_eq!(recipe_builds() - builds, 1, "Drehen: ein Bau");
+    let want = built(&revolve(plain(5.0), AXIS, 360.0), r.0);
+    let got = d.body(first(r)).unwrap();
+    assert!((volume(got) - volume(&want)).abs() < 1e-9);
+    assert_eq!(tag_origins(got), BTreeSet::from([r.0]));
+    // STEP-Form, einmal gelesen und mit Probe des Schreibers angelegt.
+    let recipe = NewRecipe::Step {
+        shape: step_shape_from_bytes(&step_bytes(1)).unwrap(),
+        rotation: DQuat::IDENTITY,
+        offset: DVec3::new(30.0, 0.0, 0.0),
+    };
+    let builds = recipe_builds();
+    let probe = probe_recipe(&recipe).unwrap();
+    let s = insert(&mut d, "Form", new_body(recipe.clone()).probed(probe));
+    assert_eq!(recipe_builds() - builds, 1, "STEP: ein Bau");
+    assert_eq!(
+        planora_feature::step_builds(),
+        reads,
+        "Text nur einmal gelesen"
+    );
+    let want = built(&recipe, s.0);
+    let got = d.body(first(s)).unwrap();
+    assert!((volume(got) - volume(&want)).abs() < 1e-6);
+    assert_eq!(tag_origins(got), BTreeSet::from([s.0]));
+    assert_eq!(status(&d, s), FeatureStatus::Ok);
 }

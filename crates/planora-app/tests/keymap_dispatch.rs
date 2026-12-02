@@ -732,7 +732,7 @@ fn prompt_hint_uses_the_current_projects_key() {
 
 // ---- Strg+C, Strg+X, Strg+V als Tasten (Skizzen 11b, Task 3) ------------------------------------
 
-use planora_app::keymap::clipboard_keys::{PasteLatch, clipboard_events_as_keys};
+use planora_app::keymap::clipboard_keys::{self, PasteLatch, clipboard_events_as_keys};
 
 fn release(k: Key, modifiers: Modifiers) -> Event {
     Event::Key {
@@ -951,11 +951,16 @@ fn only_exactly_ctrl_c_x_v_become_the_sketch_keys() {
         e,
         Event::Key { key: Key::C, pressed: true, modifiers, .. } if modifiers.shift && modifiers.command
     )));
-    // Umschalt+Entf (Ausschneiden) und Umschalt+Einfg (Einfügen): ohne Strg bleibt alles.
+    // Umschalt+Alt statt nur Umschalt (Umschalt+Entf, Umschalt+Einfg): bleibt, was es ist.
+    let shift_alt = Modifiers {
+        shift: true,
+        alt: true,
+        ..Modifiers::NONE
+    };
     let (got, left) = ctx_frame(
         Area::Sketch,
         vec![Event::Cut, Event::Paste("x".into())],
-        Modifiers::SHIFT,
+        shift_alt,
     );
     assert!(got.is_empty());
     assert_eq!(left, vec![Event::Cut, Event::Paste("x".into())]);
@@ -1027,4 +1032,91 @@ fn canvas_clipboard_keys_are_bindable() {
         Area::Sketch,
         "eigene Aktion je Bereich"
     );
+}
+
+/// Windows-Klassiker (E4-025): egui meldet Strg+Einfg als `Copy` mit Strg, Umschalt+Entf als `Cut`
+/// und Umschalt+Einfg als `Paste` mit nur Umschalt; sie zählen wie Strg+C, Strg+X, Strg+V.
+#[test]
+fn classic_windows_clipboard_keys_convert() {
+    // Strg+Einfg (Kopieren).
+    let (got, _) = ctx_frame(Area::Sketch, vec![Event::Copy], Modifiers::COMMAND);
+    assert_eq!(got, [Action::SketchCopy]);
+    // Umschalt+Entf (Ausschneiden).
+    let (got, left) = ctx_frame(Area::Sketch, vec![Event::Cut], Modifiers::SHIFT);
+    assert_eq!(got, [Action::SketchCut]);
+    assert!(left.is_empty(), "{left:?}");
+    // Umschalt+Einfg (Einfügen), samt Text für die Fläche.
+    let (got, left) = ctx_frame(
+        Area::Sketch,
+        vec![Event::Paste("x".into())],
+        Modifiers::SHIFT,
+    );
+    assert_eq!(got, [Action::SketchPaste]);
+    assert!(left.is_empty(), "{left:?}");
+    // Der Riegel bleibt frei: ein späteres Strg+V mit leerer Zwischenablage (nur das Loslassen
+    // von V) fügt ein.
+    let km = Keymap::defaults();
+    let mut latch = PasteLatch::default();
+    let mut shift = vec![Event::Paste("x".into())];
+    clipboard_keys::clipboard_events_as_keys_with(&mut shift, false, &mut latch, Modifiers::SHIFT);
+    assert_eq!(latch.text.as_deref(), Some("x"));
+    assert!(!latch.paste_seen);
+    let mut next = vec![release(Key::V, Modifiers::COMMAND)];
+    assert_eq!(
+        sketch_frame(&km, &mut next, false, &mut latch),
+        vec![Action::SketchPaste]
+    );
+}
+
+/// E3-041: Ist im Tab einer Plug-in-Fläche eine Skizze offen, gelten nach den Tasten der Skizze auch
+/// die der Fläche; eine Taste der Skizze behält ihre Aktion.
+#[test]
+fn canvas_area_checked_with_open_sketch() {
+    use planora_app::canvas::registry::WsRef;
+    use planora_app::drawing_state::WorkArea;
+    let mut s = AppState::new();
+    s.drawing_ui.area = WorkArea::Plugin(WsRef(0));
+    assert_eq!(
+        dispatch::extra_area(&s),
+        None,
+        "ohne Skizze gilt nur die Fläche"
+    );
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    s.drawing_ui.area = WorkArea::Plugin(WsRef(0));
+    assert_eq!(current_area(&s), Area::Sketch);
+    assert_eq!(dispatch::extra_area(&s), Some(Area::Canvas));
+    // Ohne Fläche (Modell) kommt nichts dazu.
+    s.drawing_ui.area = WorkArea::Model;
+    assert_eq!(dispatch::extra_area(&s), None);
+
+    // Ganze App: F6 („Einpassen“, Bereich Fläche) wird mit offener Skizze im Fläche-Tab verbraucht,
+    // im Modell-Tab bleibt sie liegen.
+    let mut w = ws();
+    {
+        let st = &mut w.active_tab_mut().state;
+        let id = st
+            .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+            .unwrap();
+        st.open_sketch(id).unwrap();
+    }
+    let mut rig = Rig::new(w);
+    rig.press(Key::F6, Modifiers::NONE);
+    assert!(rig.left_over, "ohne Fläche bleibt F6 liegen");
+    rig.st().drawing_ui.area = WorkArea::Plugin(WsRef(0));
+    rig.press(Key::F6, Modifiers::NONE);
+    assert!(!rig.left_over, "F6 gehört der Fläche");
+
+    // Vorrang der Skizze: dieselbe Taste in Skizze und Fläche geht an die Skizze, die Fläche
+    // bekommt sie nicht mehr.
+    let km = keymap_from(&[("skizze.rechteck", &["Q"]), ("flaeche.fang-raster", &["Q"])]);
+    let mut events = vec![key(Key::Q, Modifiers::NONE)];
+    let first = dispatch::pressed_in(&mut events, false, &km, Area::Sketch, |_| true);
+    let second = dispatch::pressed_in(&mut events, false, &km, Area::Canvas, |a| {
+        a.area() == Area::Canvas
+    });
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(second.is_empty(), "{second:?}");
 }

@@ -228,6 +228,7 @@ impl Document {
         let mut doc = Document::build(s, chord_tolerance, &BTreeMap::new(), 1, HashMap::new())?;
         doc.edits = 0;
         doc.drawing_edits = 0;
+        doc.section_edits = 0;
         Ok(doc)
     }
 
@@ -295,6 +296,8 @@ impl Document {
         )?;
         doc.edits = self.edits + 1;
         doc.drawing_edits = self.drawing_edits + 1;
+        // Der Zähler der Abschnitte läuft weiter (auch er darf nie zu einem früheren Wert zurück).
+        doc.section_edits = self.section_edits;
         doc.next_mesh = doc.next_mesh.max(self.next_mesh);
         doc.next_step_shape = doc.next_step_shape.max(self.next_step_shape);
         doc.next_image = doc.next_image.max(self.next_image);

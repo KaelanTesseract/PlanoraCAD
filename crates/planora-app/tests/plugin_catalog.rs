@@ -299,7 +299,7 @@ fn only_named_symbols_loaded() {
             &[
                 ("planora.a", Some("b.png")),
                 ("planora.c", Some("fehlt.png")),
-                // SVG wird nicht angenommen und nicht geladen (kein Rasterer im Programm).
+                // Restpunkte Task 13: ein genanntes SVG wird geladen wie ein PNG.
                 ("planora.d", Some("d.svg")),
             ],
         ),
@@ -308,6 +308,7 @@ fn only_named_symbols_loaded() {
             ("b.png", b"b"),
             ("c.png", b"c"),
             ("d.svg", svg),
+            ("e.svg", svg),
         ],
     );
     let mut c = Catalog::new(ordner("symbole"));
@@ -316,22 +317,24 @@ fn only_named_symbols_loaded() {
         .iter()
         .filter(|(u, _, _)| u.ends_with(".png") || u.ends_with(".svg"))
         .count();
-    assert_eq!(downloads, 1);
+    assert_eq!(downloads, 2, "nur die genannten");
     assert_eq!(gefragt(&asset_url("b.png")), 1);
-    assert_eq!(gefragt(&asset_url("d.svg")), 0);
+    assert_eq!(gefragt(&asset_url("d.svg")), 1);
+    assert_eq!(gefragt(&asset_url("e.svg")), 0);
     let CatalogState::Ready {
         symbols, entries, ..
     } = c.state()
     else {
         panic!("{:?}", c.state())
     };
-    assert_eq!(symbols.len(), 1);
+    assert_eq!(symbols.len(), 2);
     assert_eq!(
         symbols.get("b.png").map(|s| s.bytes.as_slice()),
         Some(&b"b"[..])
     );
+    assert_eq!(symbols.get("d.svg").map(|s| s.bytes.as_slice()), Some(svg));
     let d = entries.iter().find(|e| e.id == "planora.d").unwrap();
-    assert_eq!(d.symbol, None, "Eintrag bleibt, ohne Symbol");
+    assert_eq!(d.symbol.as_deref(), Some("d.svg"));
 }
 
 #[test]

@@ -33,7 +33,7 @@ pub fn pack(manifest: Option<&Path>, out: Option<&Path>) -> Result<PathBuf, Fehl
         })?;
         languages.insert(id, text);
     }
-    let icons = dateien(&g.dir.join("icons"), "png")?;
+    let icons = crate::check::symbol_dateien(&g.dir.join("icons"))?;
     let licenses = lesen(&g.dir.join(LICENSES_NAME))?;
     let bytes = write_package(&PluginFiles {
         manifest_text,

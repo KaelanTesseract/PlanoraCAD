@@ -653,3 +653,215 @@ fn shutdown_is_called_on_stop() {
     assert_eq!(state(&h), EntryState::Off);
     assert!(!datei.exists());
 }
+
+// Plug-in-Restpunkte Task 3: Datenordner und Anhänge.
+
+/// E5-013: Nach dem Umbenennen (`finish`, `write`) wird unter Unix auch der Ordner fest
+/// geschrieben, sonst kann der neue Name nach einem Stromausfall fehlen. Gezählt über den
+/// Zähler-Haken je Faden.
+#[cfg(unix)]
+#[test]
+fn dir_synced_after_rename() {
+    use planora_plugin_host::stuecke;
+    let root = wurzel("ordner-sync");
+    let d = Datenordner::in_root(&root, "a.b", 1);
+    let vor = stuecke::dir_syncs();
+    d.append(Area::Data, "x.bin", b"1").unwrap();
+    assert_eq!(stuecke::dir_syncs(), vor);
+    d.finish(Area::Data, "x.bin").unwrap();
+    assert_eq!(stuecke::dir_syncs(), vor + 1);
+    d.write(Area::Data, "y.bin", b"2").unwrap();
+    assert_eq!(stuecke::dir_syncs(), vor + 2);
+}
+
+/// E5-014: Zwei Namen, die sich nur in der Schreibweise unterscheiden, sind unter Windows und
+/// macOS dieselbe Datei und damit ein Anhang; unter Linux zwei.
+#[test]
+fn case_variants_share_one_append() {
+    let root = wurzel("schreibweise");
+    let d = Datenordner::in_root(&root, "a.b", 1);
+    d.append(Area::Data, "Gross.bin", b"ab").unwrap();
+    let zweites = d.append(Area::Data, "gross.bin", b"cd");
+    if cfg!(any(windows, target_os = "macos")) {
+        zweites.unwrap();
+        assert_eq!(d.bytes_pending(), 4);
+        d.finish(Area::Data, "GROSS.bin").unwrap();
+        assert_eq!(d.bytes_pending(), 0);
+        assert_eq!(dateien(&root.join("a.b")), ["data/Gross.bin"]);
+        assert_eq!(d.read(Area::Data, "gross.bin").unwrap(), b"abcd");
+        // Abbrechen trifft den Anhang auch in anderer Schreibweise.
+        d.append(Area::Data, "x.bin", b"1").unwrap();
+        d.abort(Area::Data, "X.BIN");
+        assert_eq!(d.bytes_pending(), 0);
+        assert_eq!(dateien(&root.join("a.b")), ["data/Gross.bin"]);
+    } else {
+        zweites.unwrap();
+        assert_eq!(d.bytes_pending(), 4);
+        d.finish(Area::Data, "Gross.bin").unwrap();
+        d.finish(Area::Data, "gross.bin").unwrap();
+        assert_eq!(
+            dateien(&root.join("a.b")),
+            ["data/Gross.bin", "data/gross.bin"]
+        );
+    }
+}
+
+/// E5-016: Liegt an Stelle der Zwischendatei `<rel>.planora-part` ein Verweis, lehnt `append` ab:
+/// Der Verweis wird weder verfolgt noch entfernt, draußen landet nichts.
+#[test]
+fn part_link_is_refused() {
+    let root = wurzel("teil-verweis");
+    let draussen = root.join("draussen");
+    std::fs::create_dir_all(&draussen).unwrap();
+    std::fs::write(draussen.join("fremd.txt"), "fremd").unwrap();
+    let d = Datenordner::in_root(&root.join("pd"), "a.b", 1);
+    let bereich = root.join("pd/a.b/data");
+    junction(&bereich, "x.bin.planora-part", &draussen);
+    assert!(d.append(Area::Data, "x.bin", b"neu").is_err());
+    let m = std::fs::symlink_metadata(bereich.join("x.bin.planora-part")).unwrap();
+    assert!(m.file_type().is_symlink());
+    assert_eq!(dateien(&draussen), ["fremd.txt"]);
+    assert_eq!(d.bytes_pending(), 0);
+    assert!(!bereich.join("x.bin").exists());
+    // `finish` hat nichts offen und ändert nichts.
+    assert!(d.finish(Area::Data, "x.bin").is_err());
+    assert_eq!(dateien(&draussen), ["fremd.txt"]);
+}
+
+/// E5-019: Bleibt nach dem Entfernen eine mitgelieferte Kopie derselben Kennung, behält sie den
+/// gemeinsamen Datenordner (Daten je Kennung wie bei Fusion-Add-ins).
+#[test]
+fn remove_keeps_data_of_bundled_copy() {
+    let p = orte("entfernen-mitgeliefert");
+    // Dieselbe Kennung auch mitgeliefert.
+    let mit = Places {
+        bundled: Vec::new(),
+        user: p.bundled[0].clone(),
+        cache: p.cache.clone(),
+    };
+    places::install(&mit, &paket(), None).unwrap();
+    let mut h = gestartet(&p);
+    assert_eq!(
+        eine(befehl(&mut h, "daten-schreiben")),
+        "daten-schreiben ok"
+    );
+    let vorher = dateien(&daten(&p));
+    assert!(!vorher.is_empty());
+    h.uninstall(FAELLE).unwrap();
+    bis_ruhig(&mut h);
+    assert!(!p.user.join(FAELLE).exists());
+    assert_eq!(dateien(&daten(&p)), vorher);
+    // Die mitgelieferte Kopie bleibt und liest dieselben Daten.
+    h.rescan(&BTreeMap::new());
+    assert!(h.entries().iter().any(|e| e.id == FAELLE));
+}
+
+/// E5-020: Ein `write` oder `append`, das an `data-full` scheitert, hinterlässt keine leeren
+/// Ordner; vorhandene Ordner bleiben.
+#[test]
+fn data_full_leaves_no_empty_dirs() {
+    let root = wurzel("voll-ordner");
+    let d = Datenordner::in_root(&root, "a.b", 1);
+    d.write(Area::Data, "a.bin", &vec![1u8; 1000 << 10])
+        .unwrap();
+    std::fs::create_dir_all(root.join("a.b/data/leer")).unwrap();
+    let gross = vec![2u8; 100 << 10];
+    assert_eq!(
+        d.write(Area::Data, "neu/tief/b.bin", &gross),
+        Err(DATA_FULL.to_string())
+    );
+    assert_eq!(
+        d.append(Area::Data, "neu2/c.bin", &gross),
+        Err(DATA_FULL.to_string())
+    );
+    assert_eq!(
+        d.write(Area::Cache, "leer/innen/d.bin", &gross),
+        Err(DATA_FULL.to_string())
+    );
+    assert_eq!(
+        d.write(Area::Data, "leer/innen/d.bin", &gross),
+        Err(DATA_FULL.to_string())
+    );
+    assert!(!root.join("a.b/data/neu").exists());
+    assert!(!root.join("a.b/data/neu2").exists());
+    assert!(!root.join("a.b/cache/leer").exists());
+    assert!(!root.join("a.b/data/leer/innen").exists());
+    assert!(root.join("a.b/data/leer").is_dir());
+    assert_eq!(d.list(Area::Data, "").unwrap(), ["a.bin", "leer/"]);
+    // Was passt, legt seine Ordner weiter an.
+    d.write(Area::Data, "neu/klein.bin", b"1").unwrap();
+    assert_eq!(d.read(Area::Data, "neu/klein.bin").unwrap(), b"1");
+}
+
+/// E5-050: Das Wettrennen Entfernen gegen Start-Faden, festgelegt über den Start-Haken: Der
+/// Start-Faden hält an, nachdem er den Datenordner angelegt hat; jetzt wird entfernt. Das Löschen
+/// wartet auf ihn (der Ordner steht noch), erst nach seinem Ende ist der Ordner fort.
+#[test]
+fn remove_races_start_thread_deterministic() {
+    use std::sync::{Arc, Mutex, mpsc};
+    let p = orte("entfernen-wettrennen");
+    let mut h = PluginHost::new(p.clone());
+    let (an_tx, an_rx) = mpsc::channel::<()>();
+    let (weiter_tx, weiter_rx) = mpsc::channel::<()>();
+    let weiter_rx = Mutex::new(weiter_rx);
+    h.set_start_hook(Arc::new(move || {
+        let _ = an_tx.send(());
+        let _ = weiter_rx.lock().unwrap().recv();
+    }));
+    h.start_all(&BTreeMap::new());
+    an_rx.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(daten(&p).join("data").is_dir());
+    h.uninstall(FAELLE).unwrap();
+    assert!(!p.user.join(FAELLE).exists());
+    // Der Start-Faden steht: das Löschen wartet, der Ordner bleibt.
+    h.poll();
+    assert!(h.has_pending());
+    assert!(daten(&p).join("data").is_dir());
+    weiter_tx.send(()).unwrap();
+    bis_ruhig(&mut h);
+    assert!(!daten(&p).exists(), "{:?}", dateien(&daten(&p)));
+}
+
+/// E5-035, Review-Fund 2 (Etappe 5 T9, Runde 1): Scheitert das Umbenennen in `write`, wird die
+/// Reservierung genau einmal frei. Wurde sie doppelt frei, nähme sie einem gleichzeitigen
+/// Schreiber seine Reservierung weg, und die Grenze `data-mb` ließe zu viel zu.
+#[test]
+fn review_find_2_reservation_freed_once_when_rename_fails() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    let root = wurzel("fund-2");
+    let d = Arc::new(Datenordner::in_root(&root, "a.b", 1));
+    let (an_tx, an_rx) = mpsc::channel::<()>();
+    let (weiter_tx, weiter_rx) = mpsc::channel::<()>();
+    let weiter_rx = Mutex::new(weiter_rx);
+    let aufrufe = AtomicUsize::new(0);
+    let ziel_b = root.join("a.b/data/b.bin");
+    d.set_write_hook(Arc::new(move || {
+        match aufrufe.fetch_add(1, Ordering::SeqCst) {
+            // Der erste Schreiber hält seine Reservierung offen.
+            0 => {
+                let _ = an_tx.send(());
+                let _ = weiter_rx.lock().unwrap().recv();
+            }
+            // Dem zweiten wird das Ziel nach der Prüfung zum Ordner: das Umbenennen scheitert.
+            1 => std::fs::create_dir_all(&ziel_b).unwrap(),
+            _ => {}
+        }
+    }));
+    let d1 = Arc::clone(&d);
+    let a = std::thread::spawn(move || d1.write(Area::Data, "a.bin", &vec![1u8; 300 << 10]));
+    an_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    // Zweiter Schreiber: das Umbenennen scheitert.
+    assert!(d.write(Area::Data, "b.bin", &vec![2u8; 300 << 10]).is_err());
+    // Die 300 KiB des ersten stehen noch: 800 KiB passen nicht in 1 MiB.
+    assert_eq!(
+        d.write(Area::Data, "c.bin", &vec![3u8; 800 << 10]),
+        Err(DATA_FULL.to_string())
+    );
+    weiter_tx.send(()).unwrap();
+    a.join().unwrap().unwrap();
+    assert_eq!(d.usage(), 300 << 10);
+    // Jetzt ist alles frei: 700 KiB passen.
+    d.write(Area::Data, "c.bin", &vec![3u8; 700 << 10]).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

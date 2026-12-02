@@ -43,6 +43,26 @@ pub struct LogEntry {
     pub level: Level,
     pub kind: LogKind,
     pub text: String,
+    /// `text` in Kleinschreibung, einmal beim Anfügen gebildet (die Suche vergleicht damit und
+    /// bildet nicht in jedem Bild für jeden Eintrag neu klein).
+    lower: String,
+}
+
+thread_local! {
+    /// Wie oft in diesem Thread ein Text für die Suche kleingeschrieben wurde (nur zum Prüfen:
+    /// die Suche darf es nicht je Bild tun).
+    static LOWERCASINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Zahl der bisherigen Kleinschreibungen von Protokolltexten in diesem Thread (Tests).
+#[doc(hidden)]
+pub fn lowercasings() -> usize {
+    LOWERCASINGS.with(std::cell::Cell::get)
+}
+
+fn lowered(text: &str) -> String {
+    LOWERCASINGS.with(|c| c.set(c.get() + 1));
+    text.to_lowercase()
 }
 
 /// Rang einer Stufe für „Mindeststufe“: Info < Warnung < Fehler.
@@ -113,6 +133,7 @@ impl PluginLog {
             time,
             level,
             kind,
+            lower: lowered(&text),
             text,
         });
     }
@@ -128,7 +149,7 @@ impl PluginLog {
         let min = level_rank(min);
         self.entries(plugin)
             .filter(|e| level_rank(e.level) >= min)
-            .filter(|e| search.is_empty() || e.text.to_lowercase().contains(&search))
+            .filter(|e| search.is_empty() || e.lower.contains(&search))
             .collect()
     }
 

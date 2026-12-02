@@ -574,3 +574,401 @@ fn large_tree_draws_only_visible_rows() {
         start.elapsed()
     );
 }
+
+// ---- Restpunkte Task 13: Klappzustand je Tab, Symbole und Bilder des Pakets ----------------------
+
+/// E2-026: Der Klappzustand eines Plug-in-Baums gilt je Tab: Zuklappen im einen Tab lässt den
+/// Baum im anderen offen, und zurück bleibt er zu.
+#[test]
+fn tree_fold_per_tab() {
+    let (mut ws, ctx, _root) = arbeitsbereich("klapp-tabs");
+    let a = ws.active_tab().id;
+    let key = knoten(&ws, "Test-Fälle").fold;
+    browser::toggle_plugin_fold(&mut ws.active_tab_mut().state, key);
+    assert!(ws.active_tab().state.plugin_tree_closed.contains(&key));
+    ws.new_tab();
+    bild(&mut ws, &ctx);
+    let mut zeit = 0.0;
+    let texte: Vec<String> = browser_bild(&mut ws, &ctx, &mut zeit, vec![])
+        .into_iter()
+        .map(|s| s.text)
+        .collect();
+    assert!(texte.iter().any(|t| t == "Test-Fälle"), "{texte:?}");
+    assert!(
+        texte.iter().any(|t| t == "wurzel"),
+        "im neuen Tab offen: {texte:?}"
+    );
+    let i = ws.tab_index(a).unwrap();
+    ws.activate(i);
+    bild(&mut ws, &ctx);
+    let texte: Vec<String> = browser_bild(&mut ws, &ctx, &mut zeit, vec![])
+        .into_iter()
+        .map(|s| s.text)
+        .collect();
+    assert!(
+        !texte.iter().any(|t| t == "wurzel"),
+        "im ersten Tab zu: {texte:?}"
+    );
+}
+
+/// Ein PNG mit `w` × `h` Pixeln (RGBA).
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, w, h);
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    let mut wr = e.write_header().unwrap();
+    wr.write_image_data(&vec![200; (w * h * 4) as usize])
+        .unwrap();
+    wr.finish().unwrap();
+    out
+}
+
+/// E2-027: Ein Bild des Pakets, das in jedem Bild gezeichnet wird, fasst die Platte nur einmal
+/// an (nicht je Bild die Dateizeit).
+#[test]
+fn icon_mtime_read_once() {
+    let dir = common::temp_root("planora-icon-einmal");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.png"), png(4, 4)).unwrap();
+    let ctx = egui::Context::default();
+    planora_app::plugin_tree::note_package_stand(&ctx, 1);
+    for _ in 0..10 {
+        let t = planora_app::canvas::view::image_of(&ctx, Some(&dir), "a.png").expect("Bild");
+        assert_eq!(t.size(), [4, 4]);
+    }
+    assert_eq!(
+        planora_app::plugin_tree::icon_disk_reads(&ctx, &dir.join("a.png")),
+        1
+    );
+}
+
+/// E2-028: Nach einem Update (neuer Paketstand, Datei ersetzt) gilt die neue Datei, und die
+/// Textur des alten Stands ist freigegeben.
+#[test]
+fn old_icon_textures_freed_after_update() {
+    let dir = common::temp_root("planora-icon-update");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.png"), png(4, 4)).unwrap();
+    let ctx = egui::Context::default();
+    let vorher = ctx.tex_manager().read().num_allocated();
+    planora_app::plugin_tree::note_package_stand(&ctx, 1);
+    let t = planora_app::canvas::view::image_of(&ctx, Some(&dir), "a.png").unwrap();
+    assert_eq!(t.size(), [4, 4]);
+    drop(t);
+    std::fs::write(dir.join("a.png"), png(8, 8)).unwrap();
+    planora_app::plugin_tree::note_package_stand(&ctx, 2);
+    let t = planora_app::canvas::view::image_of(&ctx, Some(&dir), "a.png").unwrap();
+    assert_eq!(t.size(), [8, 8], "neue Datei nach dem Update");
+    drop(t);
+    assert_eq!(
+        ctx.tex_manager().read().num_allocated(),
+        vorher + 1,
+        "nur die Textur des neuen Stands"
+    );
+}
+
+/// Legt in `dir` einen Verweis `name` auf den Ordner `target` an (Windows: Junction, sonst
+/// symbolischer Link).
+fn verweis(dir: &Path, name: &str, target: &Path) {
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(dir.join(name))
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink /J: {out:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, dir.join(name)).unwrap();
+}
+
+/// E3-036: Ein Bild hinter einem Verweis im Paketordner wird nicht gelesen (es könnte auf
+/// fremde Dateien zeigen); ein echtes Bild daneben schon.
+#[test]
+fn package_image_refuses_link() {
+    let root = common::temp_root("planora-icon-verweis");
+    let paket = root.join("paket");
+    let fremd = root.join("fremd");
+    std::fs::create_dir_all(&paket).unwrap();
+    std::fs::create_dir_all(&fremd).unwrap();
+    std::fs::write(paket.join("a.png"), png(4, 4)).unwrap();
+    std::fs::write(fremd.join("b.png"), png(4, 4)).unwrap();
+    verweis(&paket, "bild", &fremd);
+    assert!(planora_app::plugin_tree::package_image(&paket, "a.png").is_some());
+    assert_eq!(
+        planora_app::plugin_tree::package_image(&paket, "bild/b.png"),
+        None
+    );
+    let ctx = egui::Context::default();
+    assert!(planora_app::canvas::view::image_of(&ctx, Some(&paket), "bild/b.png").is_none());
+    // Auch die Symbole im Ordner `icons/` folgen keinem Verweis.
+    verweis(&paket, "icons", &fremd);
+    let icon = planora_app::plugin_icons::Icon::new(&planora_app::plugin_icons::IconRef {
+        dir: paket.join("icons"),
+        key: "b".into(),
+    });
+    assert!(icon.is_none(), "Symbol hinter einem Verweis");
+}
+
+/// Ein SVG-Symbol: 16 × 16, ein Rechteck mit Verlauf.
+const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<defs><linearGradient id="g"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient></defs>
+<rect x="2" y="2" width="12" height="12" fill="url(#g)"/></svg>"##;
+
+/// K-002: SVG-Symbole werden angenommen (Paket-Bilder, Symbole in `icons/`, Katalog) und auf
+/// höchstens 256 × 256 Pixel gerastert.
+#[test]
+fn svg_icon_accepted() {
+    let dir = common::temp_root("planora-icon-svg");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("s.svg"), SVG).unwrap();
+    let ctx = egui::Context::default();
+    let t = planora_app::canvas::view::image_of(&ctx, Some(&dir), "s.svg").expect("SVG-Bild");
+    let [w, h] = t.size();
+    assert!(w >= 16 && w == h && w <= 256, "{w} × {h}");
+    // Ein großes SVG wird verkleinert, nicht abgelehnt.
+    std::fs::write(
+        dir.join("gross.svg"),
+        SVG.replace(r#"width="16" height="16""#, r#"width="4000" height="2000""#),
+    )
+    .unwrap();
+    let t = planora_app::canvas::view::image_of(&ctx, Some(&dir), "gross.svg").expect("groß");
+    assert_eq!(t.size(), [256, 128]);
+    // Symbol im Ordner `icons/`: `s` findet `s.svg`.
+    let icon = planora_app::plugin_icons::Icon::new(&planora_app::plugin_icons::IconRef {
+        dir: dir.clone(),
+        key: "s".into(),
+    })
+    .expect("Symbol");
+    assert!(planora_app::plugin_icons::texture(&ctx, &icon, false).is_some());
+    // Katalog-Symbol.
+    let img = planora_app::addins_window::decode_symbol(SVG.as_bytes()).expect("Katalog-SVG");
+    assert!(img.size[0] >= 16 && img.size[0] <= 256);
+}
+
+/// K-002, Sicherheit: zu große Dateien, externe Verweise (Dateien, Netz), Bilder, Filter und
+/// eine explodierende `<use>`-Kette werden abgelehnt.
+#[test]
+fn oversized_svg_refused() {
+    let dir = common::temp_root("planora-icon-svg-boese");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ctx = egui::Context::default();
+    let mut boese: Vec<(&str, String)> = Vec::new();
+    // Über 256 KiB (Kommentar als Füllung).
+    let gross = SVG.replace(
+        "<defs>",
+        &format!("<!-- {} --><defs>", "x".repeat(257 * 1024)),
+    );
+    boese.push(("gross.svg", gross));
+    std::fs::write(dir.join("geheim.png"), png(4, 4)).unwrap();
+    boese.push((
+        "datei.svg",
+        SVG.replace(
+            "<rect",
+            r#"<image href="geheim.png" width="16" height="16"/><rect"#,
+        ),
+    ));
+    boese.push((
+        "netz.svg",
+        SVG.replace(
+            "<rect",
+            r#"<use href="https://example.invalid/a.svg#x"/><rect"#,
+        ),
+    ));
+    boese.push((
+        "stil.svg",
+        SVG.replace(
+            "<defs>",
+            r#"<style>@import url(https://example.invalid/a.css);</style><defs>"#,
+        ),
+    ));
+    boese.push((
+        "filter.svg",
+        SVG.replace(
+            "<defs>",
+            r#"<defs><filter id="f"><feGaussianBlur stdDeviation="9"/></filter>"#,
+        ),
+    ));
+    // Zehn Stufen mit je zehn `<use>`: 10^10 Knoten nach dem Auflösen.
+    let mut kette = String::from(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><defs><rect id="a0" width="1" height="1"/>"#,
+    );
+    for i in 1..=10 {
+        kette.push_str(&format!(r#"<g id="a{i}">"#));
+        for _ in 0..10 {
+            kette.push_str(&format!(r##"<use href="#a{}"/>"##, i - 1));
+        }
+        kette.push_str("</g>");
+    }
+    kette.push_str(r##"</defs><use href="#a10"/></svg>"##);
+    boese.push(("kette.svg", kette));
+    for (name, text) in &boese {
+        std::fs::write(dir.join(name), text).unwrap();
+        assert!(
+            planora_app::canvas::view::image_of(&ctx, Some(&dir), name).is_none(),
+            "{name} angenommen"
+        );
+        assert!(
+            planora_app::addins_window::decode_symbol(text.as_bytes()).is_none(),
+            "{name} im Katalog angenommen"
+        );
+    }
+}
+
+// ---- Restpunkte Task 13 (E2-040): Rechtsklick am Knoten „Hallo ({n})“ des Beispiel-Plug-ins -------
+
+const HALLO: &str = "planora.beispiel-hallo";
+
+/// Arbeitsbereich wie [`arbeitsbereich`], aber mit dem Beispiel-Plug-in 0.2 statt `test-faelle`.
+fn arbeitsbereich_hallo(name: &str) -> (Workspace, egui::Context) {
+    planora_i18n::set_global(planora_i18n::german());
+    let root = common::temp_root(&format!("planora-plugtree-{name}"));
+    let mut ws = Workspace::new(
+        Some(Library::open(&root.join("projekte")).unwrap()),
+        Config::default(),
+    );
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    ws.config_path = root.join("cfg").join("config.json");
+    let p = Places {
+        bundled: vec![root.join("plugins").join("mitgeliefert")],
+        user: root.join("plugins").join("benutzer"),
+        cache: root.join("plugins").join("cache"),
+    };
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    plugin_places::install(&p, &pkg, None).unwrap();
+    ws.plugins = Plugins::new(p, &ws.config);
+    ws.plugins.host.set_language("de");
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    theme::apply(&ctx, true);
+    warten(&mut ws, &ctx);
+    let running = ws
+        .plugins
+        .host
+        .entries()
+        .iter()
+        .any(|e| e.id == HALLO && e.state == EntryState::Running);
+    assert!(running, "Beispiel-Hallo läuft");
+    (ws, ctx)
+}
+
+/// Der Knoten „Hallo ({n})“ bietet im Rechtsklick „Hallo zählen“ an; der Eintrag zählt als ein
+/// Rückgängig-Schritt mit dem Text des Plug-ins, und der Knoten zeigt den neuen Stand.
+#[test]
+fn hallo_node_context_menu() {
+    let (mut ws, ctx) = arbeitsbereich_hallo("hallo-knoten");
+    // Ohne Abschnitt kein Knoten; „Hallo zählen“ legt ihn an.
+    assert!(
+        !zeilen(&ws).iter().any(|(l, ..)| l.starts_with("Hallo (")),
+        "{:?}",
+        zeilen(&ws)
+    );
+    plugin_document::run_command(&mut ws, HALLO, "zaehlen");
+    bild(&mut ws, &ctx);
+    let k = knoten(&ws, "Hallo (1)");
+    assert_eq!(k.commands.len(), 1, "{:?}", k.commands);
+    assert_eq!(k.commands[0].label, "Hallo zählen");
+    let mut zeit = 0.0;
+    alles_auf(&mut ws);
+    let seen = browser_bild(&mut ws, &ctx, &mut zeit, vec![]);
+    let zeile = seen
+        .iter()
+        .find(|s| s.text == "Hallo (1)")
+        .unwrap_or_else(|| panic!("{}", common::join(&seen)))
+        .rect;
+    for events in [
+        vec![Event::PointerMoved(zeile.center())],
+        vec![knopf(zeile.center(), PointerButton::Secondary, true)],
+        vec![knopf(zeile.center(), PointerButton::Secondary, false)],
+    ] {
+        browser_bild(&mut ws, &ctx, &mut zeit, events);
+    }
+    let seen = browser_bild(&mut ws, &ctx, &mut zeit, vec![]);
+    let eintrag = seen
+        .iter()
+        .find(|s| s.text == "Hallo zählen")
+        .unwrap_or_else(|| panic!("{}", common::join(&seen)))
+        .rect;
+    let tiefe = ws.active_tab().history().undo_len();
+    klick(
+        &mut ws,
+        &ctx,
+        &mut zeit,
+        eintrag.center(),
+        PointerButton::Primary,
+    );
+    bild(&mut ws, &ctx);
+    assert_eq!(ws.active_tab().history().undo_len(), tiefe + 1);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Hallo zählen")
+    );
+    knoten(&ws, "Hallo (2)");
+}
+
+/// K-002, Fix-Runde 1: Die Prüfung ist eine Positivliste. Marker, Masken, tiefe Verschachtelung,
+/// ein Verlauf mit `href`-Kreis und das Attribut `style` werden abgelehnt (Paket und Katalog);
+/// ein normales Symbol mit Verlauf wird angenommen. (Die `<use>`-Ketten prüft
+/// `planora-plugin-package` selbst; sie hier zu rastern könnte ohne Prüfung hängen.)
+#[test]
+fn svg_positive_list_enforced() {
+    let dir = common::temp_root("planora-icon-svg-liste");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ctx = egui::Context::default();
+    let svg = |inner: &str| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">{inner}</svg>"#)
+    };
+    let boese = [
+        (
+            "marker.svg",
+            svg(
+                r##"<defs><marker id="m"><path d="M0 0h1"/></marker></defs><path d="M0 0L1 1L2 2" stroke="#000" marker-mid="url(#m)"/>"##,
+            ),
+        ),
+        (
+            "maske.svg",
+            svg(
+                r##"<defs><mask id="k"><rect width="9" height="9" fill="#fff"/></mask></defs><rect width="9" height="9" mask="url(#k)"/>"##,
+            ),
+        ),
+        (
+            "tief.svg",
+            svg(&format!(
+                "{}<rect width=\"9\" height=\"9\"/>{}",
+                "<g>".repeat(100),
+                "</g>".repeat(100)
+            )),
+        ),
+        (
+            "kreis.svg",
+            svg(
+                r##"<defs><linearGradient id="a" href="#b"/><linearGradient id="b" href="#a"/></defs><rect width="9" height="9" fill="url(#a)"/>"##,
+            ),
+        ),
+        (
+            "stil.svg",
+            svg(r#"<rect width="9" height="9" style="fill:red"/>"#),
+        ),
+    ];
+    for (name, text) in &boese {
+        std::fs::write(dir.join(name), text).unwrap();
+        assert!(
+            planora_app::canvas::view::image_of(&ctx, Some(&dir), name).is_none(),
+            "{name} angenommen"
+        );
+        assert!(
+            planora_app::addins_window::decode_symbol(text.as_bytes()).is_none(),
+            "{name} im Katalog angenommen"
+        );
+    }
+    std::fs::write(dir.join("gut.svg"), SVG).unwrap();
+    assert!(planora_app::canvas::view::image_of(&ctx, Some(&dir), "gut.svg").is_some());
+    assert!(planora_app::addins_window::decode_symbol(SVG.as_bytes()).is_some());
+}

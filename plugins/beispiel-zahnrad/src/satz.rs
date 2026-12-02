@@ -5,16 +5,17 @@
 //!
 //! 1. Der Befehl öffnet den Datei-Dialog (`ui.choose-file`, nur CSV). Die Antwort kommt als
 //!    `on-result` mit einem Dateigriff.
-//! 2. [`Zahnrad::satz_starten`] startet den Job `satz` mit dem Griff als Eingabe (`job.start`). `watch =
-//!    document`: Ändert sich das Dokument, bevor das Ergebnis da ist, kommt `stale` statt `done`
-//!    und es wird nichts eingesetzt. Das Programm zeigt den Job mit „Abbrechen“ in der Statuszeile.
+//! 2. [`Zahnrad::satz_starten`] startet den Job `satz` mit dem Griff als Eingabe (`job.start`).
+//!    `watch = document`: Ändert sich das Dokument, bevor das Ergebnis da ist, kommt `stale` statt
+//!    `done` und es wird nichts eingesetzt. Das Programm zeigt den Job mit „Abbrechen“ in der
+//!    Statuszeile.
 //! 3. [`rechnen`] läuft in einer frischen Instanz (ohne `init`, ohne Zugriff auf Modell und
 //!    Dokument): liest die Datei in Stücken zu [`STUECK`] Bytes (`files.read-at`), meldet nach
 //!    jedem Stück den Fortschritt (`job-ctx.progress`) und fragt davor, ob abgebrochen wurde
 //!    (`job-ctx.cancelled`).
-//! 4. [`Zahnrad::satz_fertig`] (`on-job`, wieder in der Hauptinstanz) setzt bei `done` alle Räder in **einem**
-//!    Schritt ein. Abgebrochen, veraltet oder mit einem Fehler (der die Zeilennummer nennt) bleibt
-//!    das Modell, wie es war.
+//! 4. [`Zahnrad::satz_fertig`] (`on-job`, wieder in der Hauptinstanz) setzt bei `done` alle Räder
+//!    in **einem** Schritt ein. Abgebrochen, veraltet oder mit einem Fehler (der die Zeilennummer
+//!    nennt) bleibt das Modell, wie es war.
 
 use crate::csv::{self, Leser, Rad};
 use crate::{Tabelle, Werte, Zahnrad, einfuegen, schritt, status};

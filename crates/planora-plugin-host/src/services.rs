@@ -14,6 +14,7 @@ use crate::canvas::CanvasCall;
 use crate::manifest::Right;
 use crate::runtime::{BodyInfo, BodyProps, BodyRecipe, Profile, Section, SketchInfo, TreeNode};
 use planora_i18n::tr;
+use planora_plugin_package::is_device_name;
 use std::collections::BTreeMap;
 
 /// Höchste Länge einer Profil-Kennung (`model.profile`) in Bytes; längere Kennungen sind
@@ -204,8 +205,10 @@ pub trait HostServices: Send {
     fn model_bodies(&mut self, _plugin: &str) -> Result<Vec<BodyInfo>, String> {
         Err(unavailable())
     }
-    /// Die harte Frist des Hauptaufrufs, vor `model_distance` und `model_interference` gemeldet:
-    /// die Rechnung bricht ab, sobald sie erreicht ist.
+    /// Die harte Frist des Hauptaufrufs, vor jeder Modellabfrage gemeldet (`model_sketches`,
+    /// `model_profiles`, `model_profile`, `model_bodies`, `model_distance`, `model_interference`):
+    /// eine Abfrage mit Schleife bricht ab, sobald sie erreicht ist (während eines Dienstes greift
+    /// die Epochen-Frist nicht).
     fn model_deadline(&mut self, _plugin: &str, _until: std::time::Instant) {}
     /// Kleinster Abstand zweier Körper in mm (0 bei Berührung und Durchdringung).
     fn model_distance(&mut self, _plugin: &str, _a: u64, _b: u64) -> Result<f64, String> {
@@ -282,21 +285,6 @@ pub fn check_size(len: usize) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-/// Windows-Gerätenamen, die als Dateiname (auch mit Endung) auf das Gerät statt auf eine Datei
-/// zeigen; dazu die Konsole (`CONIN$`, `CONOUT$`) und die Schnittstellen mit hochgestellter
-/// Ziffer (`COM¹` … `LPT³`), die Windows ebenso behandelt.
-const DEVICE_NAMES: [&str; 30] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$",
-    "CONOUT$", "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³",
-];
-
-/// Ist `part` ein Windows-Gerätename (ohne Groß/Klein, auch mit Endung wie `nul.txt`)?
-fn is_device_name(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or(part).trim_end();
-    DEVICE_NAMES.iter().any(|d| d.eq_ignore_ascii_case(stem))
 }
 
 /// Prüft einen Pfad im freigegebenen Ordner: relativ, nur `/` als Trenner, keine Teile `..`, `.`

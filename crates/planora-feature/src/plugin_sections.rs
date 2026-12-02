@@ -153,8 +153,8 @@ impl Document {
 
     /// Setzt oder ersetzt den Abschnitt. Fehler bei zu großem Abschnitt (64 MiB), zu großer
     /// Summe (512 MiB) und wenn der vorhandene Abschnitt beschädigt oder gesperrt ist.
-    /// Zählt zu [`Document::edit_count`], nicht zu [`Document::model_edit_count`]; keine
-    /// Neuberechnung.
+    /// Zählt zu [`Document::edit_count`], nicht zu [`Document::model_edit_count`] und nicht zu
+    /// [`Document::content_edit_count`]; keine Neuberechnung.
     pub fn set_plugin_section(&mut self, id: &str, s: PluginSection) -> Result<(), FeatureError> {
         let old = self.plugin_sections.get(id);
         if old.is_some_and(|o| o.locked()) {
@@ -188,7 +188,7 @@ impl Document {
             )));
         }
         self.plugin_sections.insert(id.to_string(), Arc::new(s));
-        self.drawing_edits += 1;
+        self.section_edits += 1;
         Ok(())
     }
 
@@ -200,7 +200,7 @@ impl Document {
             Some(o) if o.locked() => Err(locked(id)),
             Some(_) => {
                 self.plugin_sections.remove(id);
-                self.drawing_edits += 1;
+                self.section_edits += 1;
                 Ok(())
             }
         }
@@ -213,7 +213,7 @@ impl Document {
     /// (frühere Versionen behalten sie). Eine unbekannte Kennung ändert nichts.
     pub fn discard_plugin_section(&mut self, id: &str) {
         if self.plugin_sections.remove(id).is_some() {
-            self.drawing_edits += 1;
+            self.section_edits += 1;
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Die Tests des Beispiel-Plug-ins `beispiel-zahnrad` mit dem Test-Host des SDK (Feature
 //! `test-host`): so prüft ein Plug-in-Entwickler seine Befehle, Dialoge, Jobs und den Verlauf, ohne
 //! das Programm zu starten (`cargo test`).
-//!
+
 use beispiel_zahnrad::Zahnrad;
 use beispiel_zahnrad::csv::{self, Art};
 use planora_plugin::test_host::{TestBody, TestHost};
@@ -317,7 +317,7 @@ fn satz_aus_csv_ein_schritt() {
 #[test]
 fn satz_aus_csv_in_stuecken() {
     let mut host = gestartet();
-    // Gut 150 KiB: 1000 Zeilen, dazwischen lange Kommentarzeilen, manche Zeile liegt über einer
+    // Gut 130 KiB: 300 Räder, nach jedem eine lange Kommentarzeile; manche Zeile liegt über einer
     // Stückgrenze (64 KiB).
     let mut text = String::from("# Zahnradsatz\n");
     for i in 0..300 {
@@ -426,18 +426,9 @@ fn csv_komma_und_kopfzeile() {
     let e = csv::parse("2;20;10;0;0\nmodul;zaehne;dicke;x;y\n").unwrap_err();
     assert_eq!((e.zeile, e.art), (2, Art::Zahl(1)));
     // Falsche Spaltenzahl, Zähne außerhalb der Grenzen, zu viele Zeilen.
-    let e = csv::parse(
-        "2;20;10
-",
-    )
-    .unwrap_err();
+    let e = csv::parse("2;20;10\n").unwrap_err();
     assert_eq!((e.zeile, e.art), (1, Art::Spalten(3)));
-    let e = csv::parse(
-        "2;20;10;0;0
-2;5;10;0;0
-",
-    )
-    .unwrap_err();
+    let e = csv::parse("2;20;10;0;0\n2;5;10;0;0\n").unwrap_err();
     assert_eq!((e.zeile, e.art), (2, Art::Wert("fehler-zaehne")));
     let e = csv::parse(&liste(1001)).unwrap_err();
     assert_eq!((e.zeile, e.art), (1002, Art::ZuViele));
@@ -450,4 +441,108 @@ fn kopfzeile_nur_ohne_zahl() {
     let e = csv::parse("x;20;10;0;0\n2;20;10;0;0\n").unwrap_err();
     assert_eq!((e.zeile, e.art), (1, Art::Zahl(1)));
     assert_eq!(csv::parse("a;b;c;d;e\n2;20;10;0;0\n").unwrap().len(), 1);
+}
+
+/// L-E7-028: Für einen fremden Körper fragt „Gegenrad einfügen“ nicht erst nach dem Recht
+/// `model-write`, sondern warnt sofort; danach steht keine Nachfrage aus.
+#[test]
+fn rights_after_owner_check() {
+    let mut host = TestHost::new()
+        .with_plugin_id("planora.beispiel-zahnrad")
+        .with_language("en")
+        .with_texts("en", include_str!("../languages/en.ftl"));
+    host.start(Zahnrad::default()).unwrap();
+    host.grant(Right::ModelRead);
+    for besitzer in [None, Some("x.y"), Some("planora.beispiel-zahnrad")] {
+        let fremd = host.add_body(besitzer, "Fremd");
+        host.run_command("gegenrad", mit_ziel(fremd)).unwrap();
+        assert_eq!(
+            status(&host),
+            (StatusLevel::Warning, "gegenrad-fremd".into()),
+            "{besitzer:?}"
+        );
+    }
+    // Wird das Recht später erteilt, setzt kein wartender Auftrag ein Gegenrad ein.
+    host.grant(Right::ModelWrite);
+    assert_eq!(host.bodies().len(), 3);
+    assert!(host.undo_labels().is_empty());
+    // Ein eigenes Zahnrad (mit Recht) bekommt sein Gegenrad wie bisher.
+    host.run_command("zahnrad", ohne_ziel()).unwrap();
+    host.press_ok("zahnrad").unwrap();
+    let id = host.bodies()[3].id;
+    host.run_command("gegenrad", mit_ziel(id)).unwrap();
+    assert_eq!(host.bodies().len(), 5);
+}
+
+/// L-E7-029: Das Gegenrad hält höchstens 10 000 mm Achsabstand; darüber eine Meldung und kein
+/// neuer Körper.
+#[test]
+fn axis_distance_limit() {
+    let mut host = gestartet();
+    host.set_setting("zaehne-gegenrad", "20");
+    // Modul 500, 20 + 20 Zähne: genau 10 000 mm, erlaubt.
+    host.run_command("zahnrad", ohne_ziel()).unwrap();
+    host.set_field("zahnrad", "zaehne", zahl(20.0)).unwrap();
+    host.set_field("zahnrad", "modul", zahl(500.0)).unwrap();
+    host.press_ok("zahnrad").unwrap();
+    let a = host.bodies()[0].id;
+    host.run_command("gegenrad", mit_ziel(a)).unwrap();
+    assert_eq!(host.bodies().len(), 2);
+    let (ma, mb) = (mitte(&host.bodies()[0]), mitte(&host.bodies()[1]));
+    assert!((mb.0 - ma.0 - 10_000.0).abs() < 1e-6, "{ma:?} {mb:?}");
+    // Ein wenig mehr: abgelehnt, die Meldung nennt die Grenze.
+    host.run_command("zahnrad", ohne_ziel()).unwrap();
+    host.set_field("zahnrad", "zaehne", zahl(20.0)).unwrap();
+    host.set_field("zahnrad", "modul", zahl(500.5)).unwrap();
+    host.press_ok("zahnrad").unwrap();
+    let b = host.bodies()[2].id;
+    let schritte = host.undo_labels().len();
+    host.run_command("gegenrad", mit_ziel(b)).unwrap();
+    assert_eq!(host.bodies().len(), 3, "kein Gegenrad");
+    assert_eq!(host.undo_labels().len(), schritte, "kein Schritt");
+    let meldung = &host.messages().last().expect("Meldung").1;
+    assert_eq!(
+        meldung,
+        "The center distance to the mating gear would be more than 10000 mm."
+    );
+}
+
+/// L-E7-032: Die Grenze einer Zeile zählt Zeichen (wie die Meldung), nicht Bytes; das `\r` von
+/// CRLF zählt nicht mit, auch nicht beim Lesen in Stücken.
+#[test]
+fn line_limit_counts_chars() {
+    // 4096 Zeichen (ein Kommentar aus Umlauten: 8191 Bytes) gehen, 4097 nicht.
+    let erlaubt = format!("#{}", "ä".repeat(4095));
+    assert_eq!(
+        csv::parse(&format!("{erlaubt}\n2;20;10;0;0\n"))
+            .unwrap()
+            .len(),
+        1
+    );
+    let e = csv::parse(&format!("{erlaubt}ä\n2;20;10;0;0\n")).unwrap_err();
+    assert_eq!((e.zeile, e.art), (1, Art::ZuLang));
+    // CRLF: dieselbe Zeile wie mit LF, auch als letzte Zeile ohne Umbruch.
+    let ascii = format!("#{}", "x".repeat(4095));
+    assert_eq!(
+        csv::parse(&format!("{ascii}\r\n2;20;10;0;0\r\n"))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(csv::parse(&format!("2;20;10;0;0\r\n{ascii}\r")).is_ok());
+    let e = csv::parse(&format!("{ascii}x\r\n")).unwrap_err();
+    assert_eq!((e.zeile, e.art), (1, Art::ZuLang));
+    // In Stücken: Die Stückgrenze liegt mitten in einem Umlaut und vor dem `\n` des CRLF.
+    let text = format!("{erlaubt}\r\n2;20;10;0;0\n");
+    let bytes = text.as_bytes();
+    for teil in [1001, 8190, 8191, 8192] {
+        let mut leser = csv::Leser::new();
+        leser.stueck(&bytes[..teil]).unwrap();
+        leser.stueck(&bytes[teil..]).unwrap();
+        assert_eq!(leser.ende().unwrap().len(), 1, "Stückgrenze {teil}");
+    }
+    // Der Job liest so: dieselbe Datei geht ganz durch.
+    let mut host = gestartet();
+    satz_waehlen(&mut host, &text);
+    assert_eq!(host.bodies().len(), 1);
 }

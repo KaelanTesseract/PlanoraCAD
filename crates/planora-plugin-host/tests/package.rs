@@ -263,6 +263,95 @@ fn package_rejects() {
     ));
 }
 
+/// Doppelte Einträge (auch doppeltes `plugin.wasm` oder dieselbe Sprachdatei zweimal) lehnen das
+/// Paket ab, statt dass still der letzte gilt.
+#[test]
+fn package_rejects_duplicate_entries() {
+    for dup in [
+        "plugin.toml",
+        "plugin.wasm",
+        "signature",
+        "languages/de.ftl",
+        "icons/a.png",
+    ] {
+        let data = zip_file(&[
+            it("plugin.toml", MANIFEST.as_bytes()),
+            wasm_ok(),
+            it("signature", b"s"),
+            it("languages/de.ftl", b"a = b\n"),
+            it("icons/a.png", b"i"),
+            it(dup, b"\0asm\x01\0\0\0"),
+        ]);
+        let e = Package::read(&data).err().unwrap();
+        assert!(
+            matches!(e, PackageError::Duplicate { ref name } if name == dup),
+            "{dup}: {e:?}"
+        );
+        let text = texts::coded(&e);
+        assert!(text.contains(dup), "{dup}: {text}");
+    }
+}
+
+/// Einträge, die sich nur in der Groß-/Kleinschreibung unterscheiden, landen unter Windows in
+/// derselben Datei; sie gelten darum als doppelt.
+#[test]
+fn package_rejects_duplicates_differing_in_case() {
+    for (first, dup) in [
+        ("icons/a.png", "icons/A.PNG"),
+        ("languages/de.ftl", "languages/DE.ftl"),
+    ] {
+        let data = zip_file(&[
+            it("plugin.toml", MANIFEST.as_bytes()),
+            wasm_ok(),
+            it(first, b"a = b\n"),
+            it(dup, b"a = b\n"),
+        ]);
+        let e = Package::read(&data).err().unwrap();
+        assert!(
+            matches!(e, PackageError::Duplicate { ref name } if name == dup),
+            "{dup}: {e:?}"
+        );
+    }
+}
+
+/// Namen von Symbolen und Sprachdateien mit ungewöhnlichen Zeichen werden übergangen (wie
+/// unbekannte Einträge); das Paket lädt.
+#[test]
+fn package_skips_unsafe_icon_and_language_names() {
+    let data = zip_file(&[
+        it("plugin.toml", MANIFEST.as_bytes()),
+        wasm_ok(),
+        it("icons/ok-1_a.png", b"i"),
+        it("icons/ok-dark@2x.png", b"i"),
+        it("icons/..x.png", b"x"),
+        it("icons/.versteckt", b"x"),
+        it("icons/mit leer.png", b"x"),
+        it("icons/a$b.png", b"x"),
+        it("icons/\u{fc}mlaut.png", b"x"),
+        it("languages/de.ftl", b"a = b\n"),
+        it("languages/a b.ftl", b"a = b\n"),
+        it("languages/..ftl", b"a = b\n"),
+        it("languages/.ftl", b"a = b\n"),
+        // Windows-Gerätenamen (auch mit Endung, ohne Rücksicht auf die Schreibung) und Namen
+        // mit Punkt am Ende würden beim Auspacken auf ein Gerät oder eine andere Datei zeigen.
+        it("icons/COM1", b"x"),
+        it("icons/nul", b"x"),
+        it("icons/LPT1.png", b"x"),
+        it("icons/aux.dark.png", b"x"),
+        it("icons/Prn.png", b"x"),
+        it("icons/a.png.", b"x"),
+        it("languages/CON.ftl", b"a = b\n"),
+        it("languages/com9.ftl", b"a = b\n"),
+        it("languages/en..ftl", b"a = b\n"),
+    ]);
+    let p = Package::read(&data).unwrap();
+    assert_eq!(
+        p.icons.keys().collect::<Vec<_>>(),
+        ["ok-1_a.png", "ok-dark@2x.png"]
+    );
+    assert_eq!(p.languages.keys().collect::<Vec<_>>(), ["de"]);
+}
+
 #[test]
 fn package_too_large_rejected() {
     // Paket über 64 MB (Eingabelänge), schon vor dem Lesen abgelehnt.
@@ -384,6 +473,9 @@ fn alle_fehler() -> Vec<Box<dyn Coded>> {
         Box::new(PackageError::NotUtf8("plugin.toml".into())),
         Box::new(PackageError::LicensesBad("x".into())),
         Box::new(PackageError::LicensesTooLarge),
+        Box::new(PackageError::Duplicate {
+            name: "plugin.wasm".into(),
+        }),
     ];
     for e in manifest {
         alle.push(Box::new(e.clone()));
@@ -405,12 +497,7 @@ fn jede_paketkennung_hat_text_in_de_und_en() {
     ] {
         let source = fs::read_to_string(languages.join(file)).unwrap();
         for e in alle_fehler() {
-            let code = e.code();
-            let key = if code.starts_with("zip-read-") {
-                code.to_string()
-            } else {
-                format!("plugin-{code}")
-            };
+            let key = texts::key_for(e.code());
             assert!(
                 source.lines().any(|l| l.starts_with(&format!("{key} = "))),
                 "{file}: Schlüssel {key} fehlt"
@@ -424,5 +511,74 @@ fn jede_paketkennung_hat_text_in_de_und_en() {
                 );
             }
         }
+    }
+}
+
+/// Rust-Dateien unter `dir` (ohne `target`), rekursiv; ohne Testdateien in `src`
+/// (`tests.rs`, `…_tests.rs`, eingebunden über `#[cfg(test)] mod …;`).
+fn rust_dateien(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(eintraege) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in eintraege.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if p.file_name().is_some_and(|n| n != "target") {
+                rust_dateien(&p, out);
+            }
+        } else if p.extension().is_some_and(|x| x == "rs")
+            && !p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s == "tests" || s.ends_with("_tests"))
+        {
+            out.push(p);
+        }
+    }
+}
+
+/// Kein Plug-in-Text des Programms ohne Verwendung: Jeder Schlüssel `plugin-…`, `addins-…` und
+/// `zip-read-…` in `de.ftl`/`en.ftl` steht als Zeichenkette im Programmcode (`crates/*/src`, ohne
+/// Testmodule) oder ist der Text einer Paketkennung (`texts::coded`, siehe [`alle_fehler`]).
+#[test]
+fn no_orphan_plugin_ftl_keys() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut dateien = Vec::new();
+    for e in fs::read_dir(&crates).unwrap().flatten() {
+        rust_dateien(&e.path().join("src"), &mut dateien);
+    }
+    let mut code = String::new();
+    for d in &dateien {
+        let text = fs::read_to_string(d).unwrap();
+        // Testmodule zählen nicht: Ein Schlüssel, den nur ein Test nennt, ist verwaist.
+        code.push_str(text.split("#[cfg(test)]").next().unwrap_or_default());
+    }
+    assert!(
+        code.contains("\"plugin-"),
+        "kein Programmcode gefunden ({} Dateien)",
+        dateien.len()
+    );
+    let kennungen: BTreeSet<String> = alle_fehler()
+        .iter()
+        .map(|e| texts::key_for(e.code()))
+        .collect();
+    for datei in ["de.ftl", "en.ftl"] {
+        let quelle = fs::read_to_string(crates.join("planora-i18n/languages").join(datei)).unwrap();
+        let verwaist: Vec<&str> = quelle
+            .lines()
+            // Nachrichten beginnen am Zeilenanfang (auch mehrzeilige mit `key =` allein).
+            .filter(|l| l.starts_with(|c: char| c.is_ascii_lowercase()))
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k.trim()))
+            .filter(|k| {
+                ["plugin-", "addins-", "zip-read-"]
+                    .iter()
+                    .any(|p| k.starts_with(p))
+            })
+            .filter(|k| !kennungen.contains(*k) && !code.contains(&format!("\"{k}\"")))
+            .collect();
+        assert!(
+            verwaist.is_empty(),
+            "{datei}: verwaiste Schlüssel {verwaist:?}"
+        );
     }
 }

@@ -382,6 +382,12 @@ fn workspace_invalid(id: &str, reason: String) -> PluginError {
     ))
 }
 
+/// Der Stacktrace für [`HostEvent::Trace`]: eine Zeile je Rahmen, gekürzt auf [`MAX_TRACE`] Bytes
+/// (an einer Zeichengrenze, mit „…“ am Ende).
+fn trace_text(frames: &[runtime::TraceFrame]) -> String {
+    raw::clip_to(&runtime::format_trace(frames), MAX_TRACE)
+}
+
 /// Prüft die Anmeldung aus `init`: höchstens [`MAX_COMMANDS`] Befehle und [`MAX_WORKSPACES`]
 /// Arbeitsbereiche, jede Zeichenkette höchstens [`MAX_COMMAND_STRING`] Bytes; Arbeitsbereiche
 /// mit gültiger, eindeutiger Kennung, höchstens [`MAX_TOOLBAR_GROUPS`] Gruppen mit je höchstens
@@ -429,21 +435,37 @@ fn check_registration(r: &Registration) -> Result<(), PluginError> {
         .flatten()
         .any(too_long)
     });
+    // Befehl, Arbeitsbereich und Gruppe haben je ihren Text (die Kennung des Befehls bleibt).
     let workspaces_long = r.workspaces.iter().any(|w| {
         [Some(&w.id), Some(&w.label_key), w.icon.as_ref()]
             .into_iter()
             .flatten()
             .any(too_long)
-            || w.toolbar.iter().any(|g| {
-                too_long(&g.id)
-                    || too_long(&g.label_key)
-                    || g.buttons.iter().chain(&g.more).any(too_long)
-            })
     });
-    if commands_long || workspaces_long {
+    let groups_long = r.workspaces.iter().any(|w| {
+        w.toolbar.iter().any(|g| {
+            too_long(&g.id)
+                || too_long(&g.label_key)
+                || g.buttons.iter().chain(&g.more).any(too_long)
+        })
+    });
+    let max = MAX_COMMAND_STRING.to_string();
+    if commands_long {
         return Err(PluginError::Load(tr!(
             "plugin-command-string-too-long",
-            max = MAX_COMMAND_STRING.to_string()
+            max = max
+        )));
+    }
+    if workspaces_long {
+        return Err(PluginError::Load(tr!(
+            "plugin-workspace-string-too-long",
+            max = max
+        )));
+    }
+    if groups_long {
+        return Err(PluginError::Load(tr!(
+            "plugin-group-string-too-long",
+            max = max
         )));
     }
     let mut seen = BTreeSet::new();
@@ -823,6 +845,8 @@ pub enum HostEvent {
 struct Mailbox {
     plugin: String,
     generation: u64,
+    /// Die harte Frist des laufenden Aufrufs, vor jedem Dienst gemeldet ([`HostCalls::service_until`]).
+    until: Option<std::time::Instant>,
     manifest: Manifest,
     /// Abbild von `PluginEntry::rights` (vor jedem Aufruf erneuert).
     rights: Rights,
@@ -837,6 +861,11 @@ struct Mailbox {
     pending_bytes: usize,
     /// Der Hinweis „Postfach voll“ steht schon im Protokoll (einmal je Instanz).
     full_noted: bool,
+    /// Der Hinweis „Ereignis-Warteschlange voll, verworfen“ steht schon im Protokoll; gelöscht,
+    /// sobald wieder ein Ereignis Platz findet.
+    events_drop_noted: bool,
+    /// Wie `events_drop_noted`, für die Ergebnis-Warteschlange (`deliveries`).
+    deliveries_drop_noted: bool,
     /// Die offene Nachfrage je Recht (höchstens eine).
     asks: BTreeMap<Right, Pending>,
     /// Anfragen, die auf die offene Nachfrage ihres Rechts warten.
@@ -917,6 +946,7 @@ impl Mailbox {
         Mailbox {
             plugin,
             generation,
+            until: None,
             manifest,
             rights,
             requests: Requests::default(),
@@ -925,6 +955,8 @@ impl Mailbox {
             bytes: 0,
             pending_bytes: 0,
             full_noted: false,
+            events_drop_noted: false,
+            deliveries_drop_noted: false,
             asks: BTreeMap::new(),
             waiting: Vec::new(),
             net_open: BTreeSet::new(),
@@ -1016,7 +1048,16 @@ impl Mailbox {
 
     fn event(&mut self, e: HostEvent) {
         let size = event_size(&e);
-        if self.events.len() < MAX_QUEUE && self.fits(size) {
+        if self.events.len() >= MAX_QUEUE {
+            if !self.events_drop_noted {
+                self.events_drop_noted = true;
+                self.note_drop(tr!(
+                    "plugin-queue-events-dropped",
+                    max = MAX_QUEUE.to_string()
+                ));
+            }
+        } else if self.fits(size) {
+            self.events_drop_noted = false;
             self.bytes += size;
             self.events.push(e);
         }
@@ -1024,8 +1065,27 @@ impl Mailbox {
 
     fn deliver(&mut self, request: u64, r: RequestResult) {
         if self.deliveries.len() < MAX_QUEUE {
+            self.deliveries_drop_noted = false;
             self.deliveries.push((request, r));
+        } else if !self.deliveries_drop_noted {
+            self.deliveries_drop_noted = true;
+            self.note_drop(tr!(
+                "plugin-queue-results-dropped",
+                max = MAX_QUEUE.to_string()
+            ));
         }
+    }
+
+    /// Hinweis ins Plug-in-Protokoll, dass eine volle Warteschlange verwirft. Er darf die
+    /// Ereignis-Warteschlange um einen Eintrag überschreiten (je Warteschlange höchstens einer, bis
+    /// wieder Platz ist): Einen wartenden Eintrag zu ersetzen, könnte eine Nachfrage oder
+    /// Netzanfrage verlieren, auf die ein Zustand wartet. Zählt nicht zur Postfach-Größe.
+    fn note_drop(&mut self, text: String) {
+        self.events.push(HostEvent::Log {
+            plugin: self.plugin.clone(),
+            level: Level::Warning,
+            text,
+        });
     }
 
     /// Nimmt alle Ereignisse heraus.
@@ -1669,24 +1729,44 @@ impl HostCalls for Recorder {
         }
     }
 
+    fn service_until(&mut self, until: std::time::Instant) {
+        lock(&self.0).until = Some(until);
+    }
+
     fn model_sketches(&mut self) -> Result<Vec<SketchInfo>, String> {
         lock(&self.0).require(Right::ModelRead)?;
-        self.with_services(|plugin, s| s.model_sketches(plugin))
+        let until = lock(&self.0).until;
+        self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.model_sketches(plugin)
+        })
     }
 
     fn model_profiles(&mut self, sketch: u64) -> Result<Vec<Profile>, String> {
         lock(&self.0).require(Right::ModelRead)?;
-        self.with_services(|plugin, s| s.model_profiles(plugin, sketch))
+        let until = lock(&self.0).until;
+        self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.model_profiles(plugin, sketch)
+        })
     }
 
     fn model_profile(&mut self, sketch: u64, key: &str) -> Result<Option<Profile>, String> {
         lock(&self.0).require(Right::ModelRead)?;
-        self.with_services(|plugin, s| s.model_profile(plugin, sketch, key))
+        let until = lock(&self.0).until;
+        self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.model_profile(plugin, sketch, key)
+        })
     }
 
     fn model_bodies(&mut self) -> Result<Vec<BodyInfo>, String> {
         lock(&self.0).require(Right::ModelRead)?;
-        self.with_services(|plugin, s| s.model_bodies(plugin))
+        let until = lock(&self.0).until;
+        self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.model_bodies(plugin)
+        })
     }
 
     fn model_distance(&mut self, a: u64, b: u64, until: std::time::Instant) -> Result<f64, String> {
@@ -1806,6 +1886,14 @@ fn unknown_workspace(w: &str) -> String {
 }
 
 impl Recorder {
+    /// Meldet den Diensten die harte Frist des Aufrufs (falls bekannt), damit eine Abfrage über
+    /// viele Elemente des Modells sie selbst prüfen kann ([`HostServices::model_deadline`]).
+    fn frist_melden(plugin: &str, s: &mut dyn HostServices, until: Option<std::time::Instant>) {
+        if let Some(until) = until {
+            s.model_deadline(plugin, until);
+        }
+    }
+
     /// Ruft die Dienste des Programms auf (das Postfach ist dabei nicht gesperrt); ohne Dienste
     /// (kein Programm, oder während `init`) ein Fehler.
     fn with_services<T>(
@@ -2107,6 +2195,9 @@ pub struct PluginHost {
     places: Places,
     /// Die Laufzeit samt Epochen-Takt; erst angelegt, wenn das erste Plug-in startet.
     engine: Option<Result<Arc<Engine>, String>>,
+    /// Die zweite Laufzeit für Entwicklungs-Plug-ins ([`Engine::new_dev`], mit Namen und Zeilen im
+    /// Stacktrace); erst angelegt, wenn das erste Entwicklungs-Plug-in startet.
+    dev_engine: Option<Result<Arc<Engine>, String>>,
     entries: Vec<PluginEntry>,
     slots: Vec<Slot>,
     /// Der Stand aus der Konfiguration (auch für Plug-ins, die gerade nicht gefunden werden).
@@ -2132,7 +2223,14 @@ pub struct PluginHost {
     /// Die Entwicklungsordner (Entwicklermodus) mit der zuletzt bekannten Kennung, höchstens einer
     /// je Kennung. Bleiben auch, wenn der Ordner verschwindet (der Eintrag zeigt dann den Grund).
     dev: Vec<(PathBuf, String)>,
+    /// Test-Haken ([`Self::set_start_hook`]): läuft im Start-Faden, nachdem der Datenordner
+    /// angelegt ist und bevor `init` läuft.
+    start_hook: Option<StartHook>,
 }
+
+/// Ein Test-Haken im Start-Faden (siehe [`PluginHost::set_start_hook`]).
+#[doc(hidden)]
+pub type StartHook = Arc<dyn Fn() + Send + Sync>;
 
 impl PluginHost {
     /// Durchsucht die Fundorte; die Laufzeit (mit ihrem Epochen-Takt) entsteht erst, wenn das erste
@@ -2144,6 +2242,7 @@ impl PluginHost {
         PluginHost {
             places,
             engine: None,
+            dev_engine: None,
             entries,
             slots,
             base: BTreeMap::new(),
@@ -2164,7 +2263,16 @@ impl PluginHost {
             finished: Vec::new(),
             deletions: Vec::new(),
             dev: Vec::new(),
+            start_hook: None,
         }
+    }
+
+    /// Nur für Tests: `hook` läuft in jedem folgenden Start-Faden, nachdem er den Datenordner
+    /// angelegt hat und bevor `init` läuft. Ein Test hält den Faden dort an und macht so
+    /// Wettrennen mit dem Start (etwa das Entfernen) wiederholbar.
+    #[doc(hidden)]
+    pub fn set_start_hook(&mut self, hook: StartHook) {
+        self.start_hook = Some(hook);
     }
 
     /// Übergibt den lesenden Zugriff der Jobs auf die Dateigriffe der Plug-ins (gilt auch für
@@ -2206,6 +2314,14 @@ impl PluginHost {
         // dieselben Ids von vorn).
         if self.slots[i].generation != job.generation {
             return;
+        }
+        // Ab jetzt zählt der Job nicht mehr bei `jobs::MAX_UNDELIVERED`.
+        let jobs = self.slots[i]
+            .mailbox
+            .as_ref()
+            .and_then(|mb| lock(mb).jobs.clone());
+        if let Some(j) = jobs {
+            j.delivered(job.id);
         }
         let outcome = outcome.to_wit();
         self.call_as(i, Mode::Write, |inst| inst.on_job(job.id, &outcome));
@@ -2395,10 +2511,15 @@ impl PluginHost {
     }
 
     /// Übernimmt den gespeicherten Zustand und startet alle eingeschalteten Plug-ins im
-    /// Hintergrund. Danach räumt ein Hintergrund-Thread den Zwischenspeicher auf
-    /// ([`places::prune_cache`]: Einträge, die keinem gefundenen Plug-in mehr gehören).
+    /// Hintergrund. Vorher versucht es, liegen gebliebene alte Ordner früherer Installationen zu
+    /// löschen ([`places::remove_stale_olds`]). Danach räumt ein Hintergrund-Thread den
+    /// Zwischenspeicher auf ([`places::prune_cache`]: Einträge, die keinem gefundenen Plug-in mehr
+    /// gehören).
     pub fn start_all(&mut self, states: &BTreeMap<String, PluginState>) {
         self.base = states.clone();
+        // Reste früherer Installationen, die sich damals nicht löschen ließen (vor jedem Start,
+        // also bevor eine Installation laufen kann).
+        places::remove_stale_olds(&self.places);
         for i in 0..self.entries.len() {
             self.apply_state(i, states);
             if self.slots[i].enabled && self.entries[i].state == EntryState::Off {
@@ -2433,7 +2554,18 @@ impl PluginHost {
 
     /// Läuft die Laufzeit (und mit ihr der Epochen-Takt)? Erst, seit ein Plug-in gestartet wurde.
     pub fn runtime_started(&self) -> bool {
-        matches!(self.engine, Some(Ok(_)))
+        matches!(self.engine, Some(Ok(_))) || matches!(self.dev_engine, Some(Ok(_)))
+    }
+
+    /// Wie viele Meldungen aus `ui.status` ([`HostEvent::Status`]) bis zum nächsten
+    /// [`poll`](Self::poll) im Ausgang liegen. Sie bleiben dort in Reihenfolge und fallen nicht
+    /// heraus: Das Programm zählt vor und nach einem Aufruf und weiß so, aus welchem Tab oder
+    /// Fenster eine Meldung kam.
+    pub fn pending_statuses(&self) -> usize {
+        self.outbox
+            .iter()
+            .filter(|e| matches!(e, HostEvent::Status { .. }))
+            .count()
     }
 
     /// Warten Ergebnisse auf die Zustellung beim nächsten [`poll`](Self::poll)? Dann muss das
@@ -3111,6 +3243,13 @@ impl PluginHost {
         self.outbox.extend(mb.take_events());
     }
 
+    /// Hat der Nutzer über `right` von `id` dauerhaft entschieden (erlaubt oder abgelehnt)? Nur
+    /// dann gibt es etwas zurückzunehmen ([`revoke`](Self::revoke)).
+    pub fn has_decision(&self, id: &str, right: Right) -> bool {
+        self.index(id)
+            .is_some_and(|i| self.entries[i].rights.state(right).is_some())
+    }
+
     /// Nimmt die dauerhafte Entscheidung über ein Recht zurück: beim nächsten Antrag
     /// wird wieder gefragt. Meldet [`HostEvent::Changed`].
     pub fn revoke(&mut self, id: &str, right: Right) {
@@ -3152,7 +3291,9 @@ impl PluginHost {
     /// Rechte nach [`Rights::carry_over`] gegen den vorigen Fundort `old` (Manifest und Herkunft,
     /// vor dem Installieren gemerkt) abgleichen und das
     /// Plug-in neu starten, damit der neue Code läuft, auch bei gleicher Version (die `rescan`
-    /// weiterlaufen lässt). Lädt es schon neu, bleibt es dabei. Meldet [`HostEvent::Changed`].
+    /// weiterlaufen lässt). Auch ein noch ladendes Plug-in startet neu: Sein Lade-Faden las
+    /// womöglich schon die ersetzten Dateien; sein Ergebnis wird bei Ankunft verworfen (andere
+    /// Generation). Meldet [`HostEvent::Changed`].
     /// Läuft unter der Kennung eine Entwicklungskopie, geschieht nichts: Sie gewinnt, solange sie
     /// geladen ist, und läuft ungestört weiter (ihr Zustand gehört `dev/<id>`).
     ///
@@ -3178,7 +3319,13 @@ impl PluginHost {
         }
         self.entries[i].rights = rights;
         self.outbox.push(HostEvent::Changed);
-        self.restart(id);
+        if self.slots[i].enabled && self.entries[i].state == EntryState::Loading {
+            // `restart` lässt ein ladendes Plug-in in Ruhe; hier muss der neue Code laden.
+            self.stop_instance(i);
+            self.start(i);
+        } else {
+            self.restart(id);
+        }
     }
 
     /// Nimmt den Ordner `dir` in den Entwicklermodus auf: [`dev::resolve_dev_dir`] findet den
@@ -3320,9 +3467,10 @@ impl PluginHost {
     /// laufende Instanz (ihre offenen Anhänge werden verworfen), dann wird der Ordner des
     /// Plug-ins gelöscht ([`places::uninstall`]). Der Datenordner ([`data::delete_all_in`]) geht
     /// im Hintergrund (er kann groß sein), nachdem ein noch ladender Start-Faden zu Ende ist;
-    /// [`Self::has_pending`] bleibt so lange wahr. Misslingt das Löschen des Plug-ins, startet es
-    /// wieder. Ein Datenordner, der sich nicht löschen lässt, ist nur ein Hinweis im Protokoll
-    /// (aus [`Self::poll`]). Danach die Fundorte neu durchsuchen ([`Self::rescan`]). Ein Update
+    /// [`Self::has_pending`] bleibt so lange wahr. Bleibt eine mitgelieferte Kopie derselben
+    /// Kennung, bleibt auch der Datenordner (er gehört dann ihr). Misslingt das Löschen des
+    /// Plug-ins, startet es wieder. Ein Datenordner, der sich nicht löschen lässt, ist nur ein
+    /// Hinweis im Protokoll (aus [`Self::poll`]). Danach die Fundorte neu durchsuchen ([`Self::rescan`]). Ein Update
     /// ([`places::install`]) behält den Datenordner.
     pub fn uninstall(&mut self, id: &str) -> std::io::Result<()> {
         let user = self.index(id).filter(|&i| {
@@ -3344,12 +3492,28 @@ impl PluginHost {
             }
             if let Err(e) = places::uninstall(&self.places, id) {
                 if lief {
+                    // Der alte Start darf nicht neben dem neuen in denselben Datenordner schreiben.
+                    end_old_start(starter, postfach.as_ref());
                     self.start(i);
                 }
                 return Err(e);
             }
         } else {
             places::uninstall(&self.places, id)?;
+        }
+        // Bleibt eine mitgelieferte Kopie derselben Kennung, gehört ihr der Datenordner weiter:
+        // Daten gelten je Kennung, nicht je Fundort (wie bei Fusion-Add-ins).
+        let mitgeliefert = self.index(id).is_some_and(|i| {
+            self.entries[i]
+                .found
+                .iter()
+                .any(|f| f.origin == places::Origin::Bundled)
+        });
+        if mitgeliefert {
+            // Ein noch ladender Start der entfernten Kopie schriebe sonst neben der mitgelieferten
+            // in denselben Datenordner: erst sein Ende abwarten und seinen Datenzugang beenden.
+            end_old_start(starter, postfach.as_ref());
+            return Ok(());
         }
         let root = self.places.data();
         let plugin = id.to_string();
@@ -3567,9 +3731,16 @@ impl PluginHost {
         let Some(active) = self.entries[i].active else {
             return;
         };
-        let engine = self
-            .engine
-            .get_or_insert_with(|| Engine::new().map(Arc::new).map_err(|e| e.to_string()));
+        // Ein Entwicklungs-Plug-in läuft auf einer eigenen Laufzeit mit Debug-Angaben im
+        // Stacktrace; sonst baute wasmtime bei jedem Absturz eines installierten Plug-ins den
+        // teuren addr2line-Kontext (E7-019).
+        let engine = if self.entries[i].is_dev() {
+            self.dev_engine
+                .get_or_insert_with(|| Engine::new_dev().map(Arc::new).map_err(|e| e.to_string()))
+        } else {
+            self.engine
+                .get_or_insert_with(|| Engine::new().map(Arc::new).map_err(|e| e.to_string()))
+        };
         let engine = match engine {
             Ok(e) => Arc::clone(e),
             Err(reason) => {
@@ -3635,6 +3806,7 @@ impl PluginHost {
         let data_root = self.places.data();
         let job_files = Arc::clone(&self.job_files);
         let tx = self.tx.clone();
+        let start_hook = self.start_hook.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("plugin-start-{}", manifest.id))
             .spawn(move || {
@@ -3643,6 +3815,9 @@ impl PluginHost {
                 let d = data::Datenordner::in_root(&data_root, &data_key, manifest.data_mb);
                 d.sweep_parts();
                 lock(&mailbox).data = Some(Arc::new(d));
+                if let Some(hook) = start_hook {
+                    hook();
+                }
                 let mut trace = Vec::new();
                 let result = start_instance(
                     &engine,
@@ -3926,7 +4101,7 @@ impl PluginHost {
         if !matches!(e, PluginError::Trap(_)) || !self.entries[i].is_dev() || frames.is_empty() {
             return;
         }
-        let text = raw::clip_to(&runtime::format_trace(frames), MAX_TRACE);
+        let text = trace_text(frames);
         self.outbox.push(HostEvent::Trace {
             plugin: self.entries[i].id.clone(),
             text,
@@ -3987,6 +4162,20 @@ impl Drop for PluginHost {
 
 /// Die Instanz zum Postfach `mb` endet: ihr Datenordner verwirft die offenen Anhänge (die Ziele
 /// bleiben unverändert). Das Postfach ist dabei nicht gesperrt.
+/// Wartet auf den Start-Faden einer beendeten Instanz (ein noch ladendes `init` endet so vor
+/// allem Weiteren) und nimmt danach ihren Datenordner aus dem Postfach ([`end_data`]).
+fn end_old_start(
+    starter: Option<std::thread::JoinHandle<()>>,
+    postfach: Option<&Arc<Mutex<Mailbox>>>,
+) {
+    if let Some(s) = starter {
+        let _ = s.join();
+    }
+    if let Some(mb) = postfach {
+        end_data(mb);
+    }
+}
+
 fn end_data(mb: &Arc<Mutex<Mailbox>>) {
     let d = lock(mb).data.take();
     if let Some(d) = d {
@@ -4143,6 +4332,66 @@ mod tests {
             "keine offene Netzanfrage ohne Ereignis"
         );
         assert_eq!(mb.deliveries, vec![(1, voll()), (2, voll())]);
+    }
+
+    fn drop_notes(mb: &Mailbox) -> usize {
+        mb.events
+            .iter()
+            .filter(|e| matches!(e, HostEvent::Log { .. }))
+            .count()
+    }
+
+    #[test]
+    fn full_event_queue_notes_drop_once() {
+        let mut mb = mailbox();
+        mb.events = vec![HostEvent::Changed; MAX_QUEUE];
+        mb.event(HostEvent::Changed);
+        mb.event(HostEvent::Changed);
+        assert_eq!(
+            drop_notes(&mb),
+            1,
+            "genau ein Hinweis, kein stilles Verwerfen"
+        );
+        assert_eq!(mb.events.len(), MAX_QUEUE + 1, "nur der Hinweis kommt dazu");
+        assert!(
+            matches!(
+                mb.events.last(),
+                Some(HostEvent::Log {
+                    level: Level::Warning,
+                    ..
+                })
+            ),
+            "die wartenden Ereignisse bleiben"
+        );
+        // Ist wieder Platz, meldet das nächste Volllaufen erneut einmal.
+        mb.take_events();
+        mb.event(HostEvent::Changed);
+        assert_eq!(drop_notes(&mb), 0);
+        mb.events = vec![HostEvent::Changed; MAX_QUEUE];
+        mb.event(HostEvent::Changed);
+        mb.event(HostEvent::Changed);
+        assert_eq!(drop_notes(&mb), 1);
+    }
+
+    #[test]
+    fn full_delivery_queue_notes_drop_once() {
+        let mut mb = mailbox();
+        mb.deliveries = (0..MAX_QUEUE as u64)
+            .map(|n| (n, RequestResult::Granted))
+            .collect();
+        mb.deliver(9999, RequestResult::Granted);
+        mb.deliver(10000, RequestResult::Granted);
+        assert_eq!(mb.deliveries.len(), MAX_QUEUE);
+        assert_eq!(drop_notes(&mb), 1);
+        // Wieder Platz: das nächste Volllaufen meldet sich erneut.
+        mb.take_deliveries();
+        mb.take_events();
+        mb.deliver(1, RequestResult::Granted);
+        mb.deliveries = (0..MAX_QUEUE as u64)
+            .map(|n| (n, RequestResult::Granted))
+            .collect();
+        mb.deliver(9999, RequestResult::Granted);
+        assert_eq!(drop_notes(&mb), 1);
     }
 
     #[test]
@@ -4912,6 +5161,67 @@ mod grenzen {
             })
             .is_err()
         );
+    }
+
+    /// Ein Stacktrace über [`MAX_TRACE`] (16 KiB) wird gekürzt: eine Zeile je Rahmen, am Ende „…“,
+    /// gültiges UTF-8 auch mitten in einem mehrbyteigen Zeichen.
+    #[test]
+    fn trace_is_cut_at_max_trace() {
+        assert_eq!(MAX_TRACE, 16 << 10);
+        let rahmen = |n: usize| runtime::TraceFrame {
+            function: Some(format!("zähler::schritt_{n}")),
+            file: Some("src/lib.rs".into()),
+            line: Some(n as u32),
+        };
+        // Wenige Rahmen bleiben ganz.
+        let kurz: Vec<_> = (0..20).map(rahmen).collect();
+        let voll = runtime::format_trace(&kurz);
+        assert!(voll.len() < MAX_TRACE);
+        assert_eq!(trace_text(&kurz), voll);
+        // Dreitausend Rahmen sind weit über der Grenze.
+        let lang: Vec<_> = (0..3000).map(rahmen).collect();
+        let ganz = runtime::format_trace(&lang);
+        assert!(ganz.len() > 4 * MAX_TRACE, "{} Bytes", ganz.len());
+        let gekuerzt = trace_text(&lang);
+        assert!(gekuerzt.len() <= MAX_TRACE, "{} Bytes", gekuerzt.len());
+        // Fast bis zur Grenze gefüllt, mit dem Auslassungszeichen am Ende, vom Anfang her.
+        assert!(gekuerzt.len() > MAX_TRACE - 8, "{} Bytes", gekuerzt.len());
+        assert!(gekuerzt.ends_with('\u{2026}'));
+        assert!(ganz.starts_with(gekuerzt.trim_end_matches('\u{2026}')));
+        assert!(gekuerzt.starts_with("  0: zähler::schritt_0 (src/lib.rs:0)"));
+    }
+
+    /// Befehl, Arbeitsbereich und Gruppe haben je ihren Text für einen zu langen Text.
+    #[test]
+    fn area_and_group_texts_have_own_message() {
+        let lang = "x".repeat(MAX_COMMAND_STRING + 1);
+        let max = MAX_COMMAND_STRING.to_string();
+        let grund = |r: &Registration| match check_registration(r) {
+            Err(PluginError::Load(t)) => t,
+            other => panic!("{other:?}"),
+        };
+        let mut befehl_lang = anmeldung(&["a"]);
+        befehl_lang.commands[0].icon = Some(lang.clone());
+        let befehl_text = grund(&befehl_lang);
+        assert_eq!(
+            befehl_text,
+            tr!("plugin-command-string-too-long", max = max.clone())
+        );
+        let mut bereich_lang = anmeldung(&["a"]);
+        bereich_lang.workspaces[0].label_key = lang.clone();
+        let bereich_text = grund(&bereich_lang);
+        assert_eq!(
+            bereich_text,
+            tr!("plugin-workspace-string-too-long", max = max.clone())
+        );
+        let mut gruppe_lang = anmeldung(&["a"]);
+        gruppe_lang.workspaces[0].toolbar[0].label_key = lang;
+        let gruppe_text = grund(&gruppe_lang);
+        assert_eq!(gruppe_text, tr!("plugin-group-string-too-long", max = max));
+        // Drei verschiedene Texte, jeder nennt seine Art.
+        assert_ne!(befehl_text, bereich_text);
+        assert_ne!(bereich_text, gruppe_text);
+        assert_ne!(befehl_text, gruppe_text);
     }
 
     #[test]

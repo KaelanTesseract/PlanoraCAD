@@ -439,9 +439,11 @@ fn close_dialog_closes_plugin_dialog() {
     );
 }
 
+/// Der Ausfall eines Plug-ins über die Oberfläche: „Abbrechen“ im Dialog meldet `cancel` an das
+/// Plug-in, dessen `handle-dialog` endlos läuft; danach ist der Dialog weg und die Fehlerleiste da.
 #[test]
-fn dialogs_close_on_failure() {
-    let (mut ws, ctx) = arbeitsbereich("ausfall", &["test-faelle"]);
+fn failure_through_the_dialog_buttons() {
+    let (mut ws, ctx) = arbeitsbereich("ausfall-knopf", &["test-faelle"]);
     let edits = ws.active_tab().state.document.edit_count();
     ws.plugins
         .host
@@ -449,16 +451,16 @@ fn dialogs_close_on_failure() {
     let seen = bild(&mut ws, &ctx, vec![]);
     assert_eq!(ws.plugins.dialogs.len(), 1);
     assert!(find(&seen, "Langsam").is_some(), "{}", join(&seen));
-
-    // Ein Ereignis an den Dialog: `handle-dialog` läuft endlos → Zeitüberschreitung.
-    ws.plugins.host.dialog_event(
-        FAELLE,
-        "langsam",
-        DialogEvent::Changed(("x".into(), FieldValue::Toggle(true))),
-    );
-    let mut seen = bild(&mut ws, &ctx, vec![]);
+    let cancel = find(&seen, "Abbrechen")
+        .unwrap_or_else(|| panic!("Abbrechen fehlt: {}", join(&seen)))
+        .rect
+        .center();
+    let mut seen = klick_bei(&mut ws, &ctx, cancel);
     let failed = "Das Plug-in Test-Fälle wurde wegen eines Fehlers angehalten.";
-    if find(&seen, failed).is_none() {
+    for _ in 0..5 {
+        if find(&seen, failed).is_some() {
+            break;
+        }
         seen = bild(&mut ws, &ctx, vec![]);
     }
     assert!(ws.plugins.dialogs.is_empty(), "Dialog weg");
@@ -1808,4 +1810,592 @@ fn preview_draws_package_images() {
     };
     assert!(lauf(Some(&dir)), "Bild fehlt");
     assert!(!lauf(None), "ohne Paket kein Bild");
+}
+
+#[test]
+fn non_finite_start_values_become_zero() {
+    let mut spec = beschreibung();
+    spec.fields = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 4.5]
+        .iter()
+        .enumerate()
+        .map(|(i, &value)| {
+            feld(
+                &format!("n{i}"),
+                "probe-anzahl",
+                FieldKind::Number(NumberField {
+                    value,
+                    unit: Unit::None,
+                    formula: String::new(),
+                }),
+            )
+        })
+        .collect();
+    let d = OpenPluginDialog::new("planora.probe", spec);
+    let werte: Vec<f64> = d
+        .all_values()
+        .into_iter()
+        .map(|(_, v)| match v {
+            FieldValue::Number((x, _)) => x,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(werte, vec![0.0, 0.0, 0.0, 4.5]);
+}
+
+#[test]
+fn long_labels_wrap() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let lang = "Dies ist eine sehr lange Beschriftung eines Felds, die in keiner Zeile neben das Eingabefeld passt und deshalb umbrechen muss ";
+        let lang = lang.repeat(2);
+        let mut spec = beschreibung();
+        spec.fields = vec![
+            feld("name", &lang, FieldKind::Text(String::new())),
+            feld("laut", "probe-laut", FieldKind::Toggle(false)),
+        ];
+        let mut d = OpenPluginDialog::new("planora.probe", spec);
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        let label = find(&seen, lang.trim_end()).or_else(|| find(&seen, &lang));
+        let label = label.unwrap_or_else(|| panic!("Beschriftung fehlt: {}", join(&seen)));
+        assert!(label.rect.width() <= 281.0, "bricht um: {:?}", label.rect);
+        assert!(label.rect.height() > 40.0, "mehrzeilig: {:?}", label.rect);
+        // „OK“ und „Abbrechen“ bleiben im Bild (1920 x 1080).
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+        for t in ["OK", "Abbrechen"] {
+            let s = find(&seen, t).unwrap_or_else(|| panic!("„{t}“ fehlt: {}", join(&seen)));
+            assert!(screen.contains_rect(s.rect), "{t}: {:?}", s.rect);
+        }
+    });
+}
+
+#[test]
+fn close_icon_cancels() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = OpenPluginDialog::new("planora.probe", beschreibung());
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        let glyph = planora_app::icons::glyph(planora_app::icons::Icon::Close).to_string();
+        let x = find(&seen, &glyph).unwrap_or_else(|| panic!("Schließen fehlt: {}", join(&seen)));
+        let events = dialog_klick(&ctx, &mut d, x.rect.center());
+        assert_eq!(events, vec![DialogEvent::Cancel]);
+    });
+}
+
+#[test]
+fn huge_numbers_show_scientific() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        for (value, text) in [(1e300, "1e300"), (1.5e20, "1,5e20"), (2e-12, "2e-12")] {
+            let mut spec = beschreibung();
+            spec.fields = vec![feld(
+                "n",
+                "probe-anzahl",
+                FieldKind::Number(NumberField {
+                    value,
+                    unit: Unit::None,
+                    formula: String::new(),
+                }),
+            )];
+            let mut d = OpenPluginDialog::new("planora.probe", spec);
+            dialog_bild(&ctx, &mut d, vec![]);
+            let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+            assert!(find(&seen, text).is_some(), "{text}: {}", join(&seen));
+            // Der Text liest sich wieder als derselbe Wert.
+            let (v, _) =
+                plugin_dialog::resolve_number(text, ParamUnit::Number, &ParamScope::default())
+                    .unwrap();
+            assert_eq!(v, value);
+        }
+        // Gewöhnliche Zahlen bleiben wie bisher.
+        let mut d = OpenPluginDialog::new("planora.probe", beschreibung());
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert!(find(&seen, "2,5").is_some(), "{}", join(&seen));
+    });
+}
+
+/// Riesenzahlen bei einem Längenfeld in Zoll: der Text steht in der Anzeigeeinheit und liest sich
+/// als derselbe Wert in mm zurück (Hin- und Rückweg).
+#[test]
+fn huge_length_in_inches_round_trips() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        with_unit(DisplayUnit::Zoll, || {
+            let ctx = kontext();
+            // 2,54e20 mm = 1e19 Zoll.
+            let mm = 2.54e20;
+            let mut d = dialog_mit(vec![feld("laenge", "probe-breite", zahl(mm, Unit::Length))]);
+            dialog_bild(&ctx, &mut d, vec![]);
+            let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+            assert!(find(&seen, "1e19").is_some(), "{}", join(&seen));
+            assert!(find(&seen, "2,54e20").is_none(), "{}", join(&seen));
+            let (v, _) =
+                plugin_dialog::resolve_number("1e19", ParamUnit::Length, &ParamScope::default())
+                    .unwrap();
+            assert!((v - mm).abs() <= mm * 1e-12, "{v}");
+        });
+    });
+}
+
+// ---- Restpunkte Task 9: Dialoge ---------------------------------------------------------------
+
+/// Zeichenbefehle mit `n` Linien für ein Vorschaufeld.
+fn linien_bytes(n: u64) -> Vec<u8> {
+    use planora_plugin_api::draw::{Color, ColorRole, Element, Geometry, Style, Units, Writer};
+    let linie = |i: u64| Element {
+        id: i,
+        style: Style {
+            color: Color::Role(ColorRole::Foreground),
+            width: 1.0,
+            width_units: Units::Screen,
+            dashed: false,
+            fill: None,
+        },
+        geometry: Geometry::Line {
+            a: [0.0, 0.0],
+            b: [i as f64, 1.0],
+        },
+    };
+    let els: Vec<Element> = (1..=n).map(linie).collect();
+    Writer::from(&els).finish()
+}
+
+/// Ein Bild nur mit dem Dialog `d`; liefert die gezeichneten Formen (statt der Texte).
+fn bild_formen(
+    ctx: &egui::Context,
+    d: &mut OpenPluginDialog,
+    events: Vec<Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    let scope = ParamScope::default();
+    let env = DialogEnv {
+        scope: &scope,
+        model_read: false,
+        sketch_open: false,
+        package_dir: None,
+    };
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| {
+        plugin_dialog::show(ui.ctx(), d, &probe_texte, &env);
+    });
+    let shapes = out.shapes.clone();
+    out.drop_without_applying_deltas();
+    shapes
+}
+
+/// Alle gefüllten Rechtecke der Formen mit der Füllfarbe `fill`.
+fn fuellungen(shapes: &[egui::epaint::ClippedShape], fill: egui::Color32) -> Vec<Rect> {
+    fn walk(s: &egui::epaint::Shape, fill: egui::Color32, out: &mut Vec<Rect>) {
+        match s {
+            egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, fill, out)),
+            egui::epaint::Shape::Rect(r) if r.fill == fill => out.push(r.rect),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for c in shapes {
+        walk(&c.shape, fill, &mut out);
+    }
+    out
+}
+
+/// Wählt das Plug-in im Modell, enden das Bearbeiten-Fenster mit Profilwahl und seine Wahl wie
+/// mit Esc (E2-032); ein Bearbeiten-Fenster ohne Profilwahl bleibt offen.
+#[test]
+fn edit_window_with_plugin_dialog() {
+    use planora_app::feature_dialog::FeatureDialog;
+    let (mut ws, ctx) = modellrecht_arbeitsbereich("bearbeiten-fenster");
+    let tab = ws.active_tab_mut();
+    let s = &mut tab.state;
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(10.0, 10.0))
+        .unwrap();
+    s.close_sketch();
+    let koerper = s.extrude_sketch(sk, 0, 10.0).unwrap();
+    // Zuerst ein Bearbeiten-Fenster ohne Profilwahl (ein Quader): bleibt offen.
+    let quader = s
+        .create_box(planora_math::DVec3::new(5.0, 5.0, 5.0))
+        .unwrap();
+    tab.feature_dialog = FeatureDialog::new(&tab.state, quader);
+    assert!(tab.feature_dialog.is_some());
+    bild(&mut ws, &ctx, vec![]);
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    assert!(ws.active_tab().state.model_pick.is_some(), "Plug-in wählt");
+    assert!(
+        ws.active_tab().feature_dialog.is_some(),
+        "Fenster ohne Profilwahl bleibt"
+    );
+    ws.plugins.dialogs[0].cancel_pick();
+    bild(&mut ws, &ctx, vec![]);
+    // Jetzt das Bearbeiten der Extrusion mit Profilwahl.
+    let tab = ws.active_tab_mut();
+    tab.feature_dialog = FeatureDialog::new(&tab.state, koerper);
+    assert!(
+        tab.feature_dialog
+            .as_ref()
+            .is_some_and(FeatureDialog::picks_profiles)
+    );
+    tab.state.profile_pick = Some(planora_app::state::ProfilePick {
+        sketch: sk,
+        selected: vec![0],
+        hover: Vec::new(),
+        clicked: None,
+    });
+    bild(&mut ws, &ctx, vec![]);
+    assert!(ws.active_tab().state.profile_pick.is_some(), "läuft weiter");
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    let tab = ws.active_tab();
+    assert!(tab.state.model_pick.is_some(), "Plug-in wählt");
+    assert!(tab.state.profile_pick.is_none(), "Profilwahl zu Ende");
+    assert!(tab.feature_dialog.is_none(), "Bearbeiten-Fenster zu");
+    assert_eq!(ws.plugins.dialogs[0].picking.as_deref(), Some("skizze"));
+}
+
+/// Dasselbe mit dem Fenster einer Konstruktionsebene (Auswahlfeld samt Fenster enden).
+#[test]
+fn plane_window_with_plugin_dialog() {
+    use planora_app::plane_dialog::PlaneCommand;
+    let (mut ws, ctx) = modellrecht_arbeitsbereich("ebenen-fenster");
+    planora_app::app::open_plane(&mut ws, PlaneCommand::Offset);
+    let tab = ws.active_tab_mut();
+    assert!(tab.plane_dialog.is_some());
+    let mut d = tab.plane_dialog.take().unwrap();
+    let _ = d.sync(&mut tab.state);
+    tab.plane_dialog = Some(d);
+    assert!(
+        tab.state.plane_pick.is_some(),
+        "Auswahl des Ebenen-Fensters"
+    );
+    bild(&mut ws, &ctx, vec![]);
+    assert!(ws.active_tab().plane_dialog.is_some(), "läuft weiter");
+    ws.plugins.dialogs[0].picking = Some("skizze".into());
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    let tab = ws.active_tab();
+    assert!(tab.state.model_pick.is_some(), "Plug-in wählt");
+    assert!(tab.state.plane_pick.is_none(), "Ebenenwahl zu Ende");
+    assert!(tab.plane_dialog.is_none(), "Ebenen-Fenster zu");
+    assert_eq!(ws.plugins.dialogs[0].picking.as_deref(), Some("skizze"));
+}
+
+/// Wechselt die Anzeigeeinheit, schreibt sich ein unberührtes Längenfeld in der neuen Einheit
+/// neu; sein Wert bleibt, ans Plug-in geht nichts (E2-030).
+#[test]
+fn unit_switch_rewrites_untouched_field() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![feld(
+            "laenge",
+            "probe-breite",
+            zahl(50.8, Unit::Length),
+        )]);
+        let (_, seen) = with_unit(DisplayUnit::Millimeter, || {
+            dialog_bild(&ctx, &mut d, vec![]);
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        assert!(find(&seen, "50,8").is_some(), "{}", join(&seen));
+        let (ereignis, seen) = with_unit(DisplayUnit::Zoll, || {
+            dialog_bild(&ctx, &mut d, vec![]);
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        assert!(ereignis.is_none(), "{ereignis:?}");
+        assert!(find(&seen, "2").is_some(), "neu in Zoll: {}", join(&seen));
+        assert!(find(&seen, "50,8").is_none(), "{}", join(&seen));
+        // Der Wert ist derselbe geblieben: zurück in mm steht wieder „50,8“, „OK“ meldet 50,8.
+        let (_, seen) = with_unit(DisplayUnit::Millimeter, || {
+            dialog_bild(&ctx, &mut d, vec![]);
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        assert!(find(&seen, "50,8").is_some(), "{}", join(&seen));
+        assert_eq!(
+            d.all_values(),
+            vec![(
+                "laenge".to_string(),
+                FieldValue::Number((50.8, String::new()))
+            )]
+        );
+    });
+}
+
+/// Ein getippter Text bleibt beim Wechsel der Einheit stehen und gilt in der Einheit, in der er
+/// getippt wurde; erst ohne Eingabefokus schreibt er sich in der neuen Einheit neu (E2-030).
+#[test]
+fn unit_switch_keeps_edited_text() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![feld(
+            "laenge",
+            "probe-breite",
+            zahl(50.8, Unit::Length),
+        )]);
+        let labels = ["Breite"];
+        let (_, seen) = with_unit(DisplayUnit::Millimeter, || {
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        let feld_mitte = spalte(&seen, &labels, "Breite", 30.0);
+        // In mm tippen: „3“.
+        let got = with_unit(DisplayUnit::Millimeter, || {
+            let mut got = dialog_klick(&ctx, &mut d, feld_mitte);
+            dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
+            got.extend(dialog_bild(&ctx, &mut d, vec![Event::Text("3".into())]).0);
+            got
+        });
+        assert_eq!(
+            got,
+            vec![DialogEvent::Changed((
+                "laenge".into(),
+                FieldValue::Number((3.0, String::new()))
+            ))]
+        );
+        // Einheit wechselt bei offenem Feld: Text und Wert bleiben, nichts geht ans Plug-in.
+        let (ereignis, seen) = with_unit(DisplayUnit::Zoll, || {
+            dialog_bild(&ctx, &mut d, vec![]);
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        assert!(ereignis.is_none(), "{ereignis:?}");
+        assert!(
+            find(&seen, "3 mm").is_some(),
+            "Text trägt mm: {}",
+            join(&seen)
+        );
+        assert_eq!(
+            d.all_values(),
+            vec![(
+                "laenge".to_string(),
+                FieldValue::Number((3.0, String::new()))
+            )]
+        );
+        // Neu getippt gilt in der neuen Einheit: „2“ sind 2 Zoll.
+        with_unit(DisplayUnit::Zoll, || {
+            dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
+        });
+        let got = with_unit(DisplayUnit::Zoll, || {
+            dialog_bild(&ctx, &mut d, vec![Event::Text("2".into())]).0
+        });
+        let Some(DialogEvent::Changed((_, FieldValue::Number((v, _))))) = got else {
+            panic!("{got:?}");
+        };
+        assert!((v - 50.8).abs() < 1e-9, "{v}");
+        // Ohne Eingabefokus (Klick daneben) steht der Wert in der neuen Einheit da.
+        let seen = with_unit(DisplayUnit::Zoll, || {
+            dialog_klick(&ctx, &mut d, Pos2::new(5.0, 5.0));
+            dialog_bild(&ctx, &mut d, vec![]).1
+        });
+        assert!(find(&seen, "2").is_some(), "{}", join(&seen));
+    });
+}
+
+/// Eine Formel in mm behält beim Wechsel auf Zoll ihren Wert: Sie trägt „mm“ ausdrücklich, Anzeige
+/// und Übernahme stimmen überein (Fix-Runde 1, E2-030).
+#[test]
+fn unit_switch_marks_formula_with_old_unit() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![feld(
+            "laenge",
+            "probe-breite",
+            zahl(50.8, Unit::Length),
+        )]);
+        let labels = ["Breite"];
+        let (_, seen) = with_unit(DisplayUnit::Millimeter, || {
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        let at = spalte(&seen, &labels, "Breite", 30.0);
+        with_unit(DisplayUnit::Millimeter, || {
+            dialog_klick(&ctx, &mut d, at);
+            dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
+            let got = dialog_bild(&ctx, &mut d, vec![Event::Text("10+5".into())]).0;
+            let Some(DialogEvent::Changed((_, FieldValue::Number((v, f))))) = got else {
+                panic!("{got:?}");
+            };
+            assert_eq!((v, f.as_str()), (15.0, "10+5"));
+        });
+        let (ereignis, seen) = with_unit(DisplayUnit::Zoll, || {
+            dialog_bild(&ctx, &mut d, vec![]);
+            dialog_bild(&ctx, &mut d, vec![])
+        });
+        assert!(ereignis.is_none(), "{ereignis:?}");
+        let text = d.number_texts.get("laenge").cloned().unwrap();
+        assert!(text.contains("mm"), "{text} / {}", join(&seen));
+        assert!(!d.has_invalid_number(&ParamScope::default()));
+        // Der Wert ist 15 mm geblieben; weitertippen rechnet mit der Einheit des Texts.
+        let (v, _) = with_unit(DisplayUnit::Zoll, || {
+            plugin_dialog::resolve_number(&text, ParamUnit::Length, &ParamScope::default())
+        })
+        .unwrap();
+        assert!((v - 15.0).abs() < 1e-9, "{text}: {v}");
+        assert_eq!(
+            d.all_values(),
+            vec![(
+                "laenge".to_string(),
+                FieldValue::Number((15.0, "10+5".to_string()))
+            )]
+        );
+    });
+}
+
+/// Der Klappzustand einer Gruppe gilt für eine Öffnung des Dialogs: Wer ihn schließt und neu
+/// öffnet, sieht die Gruppe wieder wie das Plug-in sie beschreibt (E2-031).
+#[test]
+fn group_fold_reset_on_close() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let felder = || {
+            vec![
+                feld("laut", "probe-laut", FieldKind::Toggle(false)),
+                feld(
+                    "mehr",
+                    "",
+                    FieldKind::Group(("probe-gruppe".into(), true, vec!["name".into()])),
+                ),
+                feld("name", "probe-name", FieldKind::Text("Dennis".into())),
+            ]
+        };
+        let mut d = dialog_mit(felder());
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert!(find(&seen, "Dennis").is_none(), "{}", join(&seen));
+        // Aufklappen.
+        dialog_klick(&ctx, &mut d, mitte(&seen, "Mehr Optionen"));
+        dialog_bild(&ctx, &mut d, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        assert!(find(&seen, "Dennis").is_some(), "offen: {}", join(&seen));
+        // Schließen („Abbrechen“) und neu öffnen: wieder zugeklappt.
+        let got = dialog_klick(&ctx, &mut d, mitte(&seen, "Abbrechen"));
+        assert_eq!(got, vec![DialogEvent::Cancel]);
+        let mut neu = dialog_mit(felder());
+        dialog_bild(&ctx, &mut neu, vec![]);
+        let (_, seen) = dialog_bild(&ctx, &mut neu, vec![]);
+        assert!(find(&seen, "Mehr Optionen").is_some(), "{}", join(&seen));
+        assert!(find(&seen, "Dennis").is_none(), "zu: {}", join(&seen));
+    });
+}
+
+/// Die Vorschau baut ihr Netz im Dunkelmodus beim ersten Bild gleich für das richtige Thema und
+/// nur einmal (E3-030).
+#[test]
+fn preview_builds_once_in_dark_mode() {
+    let ctx = kontext();
+    assert!(ctx.global_style().visuals.dark_mode, "dunkles Thema");
+    let mut d = dialog_mit(vec![feld(
+        "vorschau",
+        "probe-name",
+        FieldKind::Preview((120, linien_bytes(3))),
+    )]);
+    for _ in 0..3 {
+        bild_formen(&ctx, &mut d, vec![]);
+    }
+    let p = d.preview("vorschau").expect("Vorschau");
+    assert!(p.cache.dark(), "Netz für das dunkle Thema");
+    assert_eq!(p.cache.layer_builds(), 1, "Ebene nur einmal gebaut");
+    assert!(p.cache.get("vorschau").is_some());
+}
+
+/// Die Vorschau ist so breit wie die Wertespalte (wie ein Textfeld), nicht breiter und nicht
+/// links davon in der Beschriftungsspalte (E3-047).
+#[test]
+fn preview_uses_value_column_width() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        let ctx = kontext();
+        let mut d = dialog_mit(vec![
+            feld("name", "probe-name", FieldKind::Text(String::new())),
+            feld(
+                "vorschau",
+                "probe-anzahl",
+                FieldKind::Preview((120, linien_bytes(3))),
+            ),
+        ]);
+        bild_formen(&ctx, &mut d, vec![]);
+        let shapes = bild_formen(&ctx, &mut d, vec![]);
+        let fuell = ctx.global_style().visuals.extreme_bg_color;
+        let rects = fuellungen(&shapes, fuell);
+        let vorschau = rects
+            .iter()
+            .find(|r| (r.height() - 120.0).abs() < 0.5)
+            .unwrap_or_else(|| panic!("Vorschau fehlt: {rects:?}"));
+        let text = rects
+            .iter()
+            .find(|r| r.height() < 40.0)
+            .unwrap_or_else(|| panic!("Textfeld fehlt: {rects:?}"));
+        assert!(
+            (vorschau.min.x - text.min.x).abs() < 0.5,
+            "{vorschau:?} {text:?}"
+        );
+        assert!(
+            (vorschau.max.x - text.max.x).abs() < 0.5,
+            "{vorschau:?} {text:?}"
+        );
+        // Im Fenster, rechts der Beschriftungen.
+        let (_, seen) = dialog_bild(&ctx, &mut d, vec![]);
+        let label = find(&seen, "Anzahl").unwrap().rect.max.x;
+        assert!(vorschau.min.x > label, "{vorschau:?} {label}");
+    });
+}
+
+/// Schreibweisen, die der Formelleser nicht kennt („1e3“, „5.“), bleiben beim Wechsel gültig und
+/// behalten ihren Wert; der Weg mm → Zoll → mm ergibt denselben Wert ohne doppelte Einheit.
+#[test]
+fn unit_switch_exotic_numbers_and_round_trip() {
+    planora_i18n::with_lang(&planora_i18n::german(), || {
+        for (tippe, mm) in [("1e3", 1000.0), ("5.", 5.0), ("12", 12.0)] {
+            let ctx = kontext();
+            let mut d = dialog_mit(vec![feld(
+                "laenge",
+                "probe-breite",
+                zahl(50.8, Unit::Length),
+            )]);
+            let (_, seen) = with_unit(DisplayUnit::Millimeter, || {
+                dialog_bild(&ctx, &mut d, vec![])
+            });
+            let at = spalte(&seen, &["Breite"], "Breite", 30.0);
+            with_unit(DisplayUnit::Millimeter, || {
+                dialog_klick(&ctx, &mut d, at);
+                dialog_bild(&ctx, &mut d, vec![taste(Key::A, Modifiers::COMMAND)]);
+                dialog_bild(&ctx, &mut d, vec![Event::Text(tippe.into())]);
+            });
+            let scope = ParamScope::default();
+            with_unit(DisplayUnit::Zoll, || {
+                dialog_bild(&ctx, &mut d, vec![]);
+                dialog_bild(&ctx, &mut d, vec![]);
+            });
+            let text = d.number_texts.get("laenge").cloned().unwrap();
+            assert!(!d.has_invalid_number(&scope), "{tippe}: ungültig: {text}");
+            let (v, _) = with_unit(DisplayUnit::Zoll, || {
+                plugin_dialog::resolve_number(&text, ParamUnit::Length, &scope)
+            })
+            .unwrap();
+            assert!((v - mm).abs() < 1e-9, "{tippe}: {text} = {v}");
+            // Zurück auf mm: derselbe Wert, die Einheit steht nicht doppelt.
+            with_unit(DisplayUnit::Millimeter, || {
+                dialog_bild(&ctx, &mut d, vec![]);
+                dialog_bild(&ctx, &mut d, vec![]);
+            });
+            let text = d.number_texts.get("laenge").cloned().unwrap();
+            assert!(!d.has_invalid_number(&scope), "{tippe}: ungültig: {text}");
+            assert!(text.matches("mm").count() <= 1, "{text}");
+            assert!(!text.contains("in"), "{text}");
+            let (v, _) = with_unit(DisplayUnit::Millimeter, || {
+                plugin_dialog::resolve_number(&text, ParamUnit::Length, &scope)
+            })
+            .unwrap();
+            assert!((v - mm).abs() < 1e-9, "{tippe}: {text} = {v}");
+            assert_eq!(
+                d.all_values().first().map(|(_, v)| v.clone()),
+                Some(FieldValue::Number((mm, String::new())))
+            );
+        }
+    });
 }

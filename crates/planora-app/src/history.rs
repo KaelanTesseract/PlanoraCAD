@@ -50,6 +50,8 @@ pub struct History<T> {
     saved: Option<StepId>,
     max_steps: usize,
     max_bytes: usize,
+    /// Zählt ein Bild ohne Rücksicht auf seinen Vorgänger (siehe [`History::with_rebase`]).
+    rebase: Option<fn(&T) -> usize>,
 }
 
 impl<T> History<T> {
@@ -70,7 +72,17 @@ impl<T> History<T> {
             saved: Some(0),
             max_steps,
             max_bytes,
+            rebase: None,
         }
+    }
+
+    /// Die Größe eines Bildes hängt vom Vorgänger ab (zwischen zwei Bildern geteilte Teile zählen
+    /// nur beim älteren, [`step_bytes`]). Fällt der älteste Schritt aus dem Verlauf, zählt der
+    /// Nachfolger deshalb neu mit `size`, ohne Rücksicht auf den Vorgänger: Was er mit dem
+    /// gefallenen Bild geteilt hat, kostet nun bei ihm, sonst unterschätzte die Summe den Verlauf.
+    pub fn with_rebase(mut self, size: fn(&T) -> usize) -> History<T> {
+        self.rebase = Some(size);
+        self
     }
 
     pub fn current(&self) -> &T {
@@ -103,6 +115,20 @@ impl<T> History<T> {
             if self.undo.pop_front().is_none() {
                 break;
             }
+            if let Some(size) = self.rebase {
+                match self.undo.front_mut() {
+                    Some(next) => next.bytes = size(&next.state),
+                    None => self.current_bytes = size(&self.current),
+                }
+            }
+        }
+    }
+
+    /// Ändert die älteren Bilder (Rückgängig- und Wiederholen-Liste, nicht das aktuelle) an Ort
+    /// und Stelle, ohne Schritt und ohne ihre Größe neu zu zählen.
+    pub fn for_each_past_state(&mut self, mut f: impl FnMut(&mut T)) {
+        for e in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            f(&mut e.state);
         }
     }
 
@@ -288,9 +314,9 @@ pub fn snapshot_bytes(s: &Snapshot) -> usize {
 /// Plug-in-Abschnitt, den beide Bilder teilen (derselbe `Arc`), zählt nur bei `before`. So
 /// kostet jeder Abschnitt im Verlauf einmal, gleich wie viele Schritte ihn behalten.
 ///
-/// Fällt der älteste Schritt aus dem Verlauf, zählt ein Abschnitt, den er bezahlt hat und den
-/// spätere Bilder teilen, nicht mehr mit (die Summe unterschätzt dann leicht); das ist gewollt
-/// einfach, denn die Grenze dient nur der Größenordnung.
+/// Fällt der älteste Schritt aus dem Verlauf, zahlt ein Abschnitt, den er bezahlt hat und den
+/// spätere Bilder teilen, das nächste Bild ([`History::with_rebase`]); er zählt also weiter genau
+/// einmal.
 pub fn step_bytes(before: &Snapshot, after: &Snapshot) -> usize {
     let shared: usize = after
         .plugin_sections

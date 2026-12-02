@@ -50,6 +50,12 @@ pub fn fehler_text(s: Sprache, e: &Fehler) -> String {
 
 /// Kennung, Deutsch, Englisch.
 pub const TABELLE: &[(&str, &str, &str)] = &[
+    // Hinweise
+    (
+        "remap-skipped",
+        "Pfade nicht umgeschrieben, weil `build.rustflags` in der Cargo-Konfiguration als Text steht (als Liste geschrieben geht es); das Paket kann lokale Pfade enthalten.",
+        "Paths not rewritten because `build.rustflags` is a string in the Cargo configuration (write it as a list to fix this); the package may contain local paths.",
+    ),
     // Fehler
     (
         "unknown-command",
@@ -181,6 +187,11 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
         "Die Datei „{file}“ ist kein gültiger Text (UTF-8).",
         "The file “{file}” is not valid text (UTF-8).",
     ),
+    (
+        "duplicate-entry",
+        "Das Paket enthält den Eintrag „{name}“ mehrmals.",
+        "The package contains the entry “{name}” more than once.",
+    ),
     // Befunde von `check`
     (
         "file-missing",
@@ -214,13 +225,18 @@ pub const TABELLE: &[(&str, &str, &str)] = &[
     ),
     (
         "icon-not-png",
-        "Das Symbol „{file}“ ist kein PNG.",
-        "The icon “{file}” is not a PNG.",
+        "Das Symbol „{file}“ ist kein lesbares PNG oder SVG.",
+        "The icon “{file}” is not a readable PNG or SVG.",
     ),
     (
         "icon-too-large",
-        "Das Symbol „{file}“ ist zu groß (höchstens 256 × 256 Pixel und 256 KiB).",
-        "The icon “{file}” is too large (at most 256 × 256 pixels and 256 KiB).",
+        "Das Symbol „{file}“ ist zu groß (höchstens 256 × 256 Pixel und 256 KiB; ein SVG höchstens 10 000 Knoten, 32 Ebenen tief, 200 zeichnende Elemente, 200 Malschichten (Füllung und Strich je eine), 16 KiB in d und points, 16 Verläufe mit je 8 stop und 32 zeichnende Elemente mit Verlauf, auch geerbt).",
+        "The icon “{file}” is too large (at most 256 × 256 pixels and 256 KiB; an SVG at most 10,000 nodes, 32 levels deep, 200 drawing elements, 200 paint layers (fill and stroke one each), 16 KiB in d and points, 16 gradients with 8 stops each and 32 drawing elements painted with a gradient, inherited ones included).",
+    ),
+    (
+        "icon-svg-unsafe",
+        "Das SVG-Symbol „{file}“ enthält, was nicht auf der Liste steht: {what}. Erlaubt sind nur die Elemente svg, g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, title und desc und die Attribute fill, fill-opacity, fill-rule, stroke, stroke-width, stroke-opacity, stroke-linecap, stroke-linejoin, stroke-miterlimit, transform, d, x, y, width, height, rx, ry, cx, cy, r, x1, y1, x2, y2, points und id (kein opacity, kein Wert inherit), dazu viewBox, preserveAspectRatio und version an svg, gradientUnits, gradientTransform, spreadMethod, fx, fy, fr und href (auch xlink:href) an Verläufen sowie offset, stop-color und stop-opacity an stop. svg nur als Wurzel. url(#…) nur in fill und stroke auf einen Verlauf, href nur von Verlauf zu Verlauf, jede id einmal.",
+        "The SVG icon “{file}” contains something not on the list: {what}. Only the elements svg, g, path, rect, circle, ellipse, line, polyline, polygon, defs, linearGradient, radialGradient, stop, title and desc and the attributes fill, fill-opacity, fill-rule, stroke, stroke-width, stroke-opacity, stroke-linecap, stroke-linejoin, stroke-miterlimit, transform, d, x, y, width, height, rx, ry, cx, cy, r, x1, y1, x2, y2, points and id are allowed (no opacity, no value inherit), plus viewBox, preserveAspectRatio and version on svg, gradientUnits, gradientTransform, spreadMethod, fx, fy, fr and href (also xlink:href) on gradients, and offset, stop-color and stop-opacity on stop. svg only as the root. url(#…) only in fill and stroke pointing to a gradient, href only from gradient to gradient, each id once.",
     ),
     (
         "wasm-too-large",
@@ -377,14 +393,14 @@ Without either, Cargo.toml names the crates.io version of planora-plugin; it exi
     (
         "help-build",
         "cargo planora build [--release] [--manifest-path <Cargo.toml>]\n\n\
-Baut das Plug-in für wasm32-wasip2 und legt plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png und licenses.toml (Lizenzen und Texte aller Rust-Bibliotheken des Plug-ins) nach <target>/planora/<id>/. Der Ordner wird vorher geleert. In PlanoraCAD lädt „Aus Ordner laden…“ genau diesen Ordner.",
+Baut das Plug-in für wasm32-wasip2 und legt plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png, icons/*.svg und licenses.toml (Lizenzen und Texte aller Rust-Bibliotheken des Plug-ins) nach <target>/planora/<id>/. Der Ordner wird vorher geleert. In PlanoraCAD lädt „Aus Ordner laden…“ genau diesen Ordner.",
         "cargo planora build [--release] [--manifest-path <Cargo.toml>]\n\n\
-Builds the plug-in for wasm32-wasip2 and writes plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png and licenses.toml (licenses and texts of all Rust libraries of the plug-in) to <target>/planora/<id>/. The folder is emptied first. In PlanoraCAD, “Load from folder…” takes exactly this folder.",
+Builds the plug-in for wasm32-wasip2 and writes plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png, icons/*.svg and licenses.toml (licenses and texts of all Rust libraries of the plug-in) to <target>/planora/<id>/. The folder is emptied first. In PlanoraCAD, “Load from folder…” takes exactly this folder.",
     ),
     (
         "help-pack",
-        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <ordner>]\n\nBaut das Plug-in im Release und packt es zu <id>-<version>.pcplugin (Vorgabe: <target>/planora/, mit --out in den angegebenen Ordner). Ins Paket kommen plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png und licenses.toml mit den Lizenzen und Texten aller Rust-Bibliotheken des Plug-ins. Vorher prüft es wie `cargo planora check`; bei einem Fehler wird keine Datei geschrieben.",
-        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <folder>]\n\nBuilds the plug-in in release mode and packs it as <id>-<version>.pcplugin (default: <target>/planora/, with --out into the given folder). The package holds plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png and licenses.toml with the licenses and texts of all Rust libraries of the plug-in. It checks first like `cargo planora check`; on an error no file is written.",
+        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <ordner>]\n\nBaut das Plug-in im Release und packt es zu <id>-<version>.pcplugin (Vorgabe: <target>/planora/, mit --out in den angegebenen Ordner). Ins Paket kommen plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png, icons/*.svg und licenses.toml mit den Lizenzen und Texten aller Rust-Bibliotheken des Plug-ins. Vorher prüft es wie `cargo planora check`; bei einem Fehler wird keine Datei geschrieben.",
+        "cargo planora pack [--manifest-path <Cargo.toml>] [--out <folder>]\n\nBuilds the plug-in in release mode and packs it as <id>-<version>.pcplugin (default: <target>/planora/, with --out into the given folder). The package holds plugin.toml, plugin.wasm, languages/*.ftl, icons/*.png, icons/*.svg and licenses.toml with the licenses and texts of all Rust libraries of the plug-in. It checks first like `cargo planora check`; on an error no file is written.",
     ),
     (
         "help-check",

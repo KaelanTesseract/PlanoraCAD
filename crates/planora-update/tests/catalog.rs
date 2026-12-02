@@ -98,8 +98,9 @@ fn symbol_names_checked() {
         (r"a\b.png", None),
         ("x.gif", None),
         ("", None),
-        // SVG kann das Programm nicht zeichnen (kein Rasterer): nur PNG.
-        ("logo.svg", None),
+        // Restpunkte Task 13 (K-002): SVG nimmt das Programm an (es prüft und rastert selbst).
+        ("logo.svg", Some("logo.svg")),
+        ("LOGO.SVG", Some("LOGO.SVG")),
         ("LOGO.PNG", Some("LOGO.PNG")),
         ("logo.png", Some("logo.png")),
     ] {
@@ -137,12 +138,17 @@ fn asset(name: &str, size: u64, tag: &str) -> serde_json::Value {
     })
 }
 
+/// Die Zwischenspeicher-Datei eines Symbols behält seine Art: PNG wie bisher `.png`, SVG `.svg`
+/// (Restpunkte Task 13); andere Endungen sind keine Symboldateien.
 #[test]
-fn symbol_files_are_png() {
-    let file = CacheIndex::symbol_file("logo.svg");
-    assert!(file.ends_with(".png"), "{file}");
-    assert!(CacheIndex::is_symbol_file(&file));
-    assert!(!CacheIndex::is_symbol_file(&file.replace(".png", ".svg")));
+fn symbol_files_keep_their_kind() {
+    let png = CacheIndex::symbol_file("logo.png");
+    assert!(png.ends_with(".png"), "{png}");
+    let svg = CacheIndex::symbol_file("logo.svg");
+    assert!(svg.ends_with(".svg"), "{svg}");
+    assert!(CacheIndex::is_symbol_file(&png));
+    assert!(CacheIndex::is_symbol_file(&svg));
+    assert!(!CacheIndex::is_symbol_file(&png.replace(".png", ".gif")));
 }
 
 #[test]
@@ -174,7 +180,7 @@ fn release_parse() {
     assert_eq!(r.tag, "katalog-1");
     assert_eq!(r.catalog.name, "katalog.json");
     let names: Vec<_> = r.symbols.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, ["logo.png"]);
+    assert_eq!(names, ["logo.png", "logo.svg"]);
 
     let without = json!({ "tag_name": "katalog-1", "assets": [asset("logo.png", 1, "katalog-1")] });
     assert!(parse_latest_release(&without.to_string()).is_err());

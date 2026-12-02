@@ -68,6 +68,9 @@ const ZAEHNE_GEGENRAD_VORGABE: u32 = 24;
 /// Grenzen der Dialogwerte.
 const ZAEHNE_MIN: u32 = 6;
 const ZAEHNE_MAX: u32 = 200;
+/// Größter Achsabstand zum Gegenrad (mm): So bleiben die Maße der Räder im Bereich, in dem der
+/// Kern sicher rechnet.
+const MAX_ACHSABSTAND: f64 = 10_000.0;
 /// Eingriffswinkel des Bezugsprofils (Grad).
 const EINGRIFF_GRAD: f64 = 20.0;
 /// Punkte je Flanke der Evolvente (fest, damit die Kontur immer gleich aufgebaut ist).
@@ -780,13 +783,21 @@ fn winkel_gegenrad(w1: &Werte, zaehne2: u32) -> f64 {
 }
 
 /// „Gegenrad einfügen“ zum Körper `ziel`: gleiches Modul, die Zähne der Einstellung, Abstand der
-/// Achsen m·(z₁ + z₂)/2 in +x-Richtung. Nur für Zahnräder dieses Plug-ins: Bei einem fremden
-/// Körper (oder ohne Ziel) eine Warnung in der Statuszeile, und nichts ändert sich.
+/// Achsen m·(z₁ + z₂)/2 in +x-Richtung, höchstens [`MAX_ACHSABSTAND`]. Nur für Zahnräder dieses
+/// Plug-ins: Bei einem fremden Körper (oder ohne Ziel) eine Warnung in der Statuszeile, und nichts
+/// ändert sich.
 impl Zahnrad {
     fn gegenrad(&mut self, ziel: Option<u64>) -> Result<(), String> {
         let Some(id) = ziel else {
             return gegenrad_fremd();
         };
+        // Erst das Eigentum, dann das Recht: Für einen fremden Körper fragt das Plug-in nicht nach
+        // `model-write`. Der Abschnitt (ohne Recht lesbar) kennt die Zahnräder des Plug-ins; ob
+        // der Körper ihm noch gehört, prüft danach `Tabelle::lesen` (`bodies.own` braucht das
+        // Recht).
+        if Tabelle::aus_abschnitt().werte(id).is_none() {
+            return gegenrad_fremd();
+        }
         if !self.schreibrecht(&Auftrag::Gegenrad(id)) {
             return Ok(());
         }
@@ -797,7 +808,13 @@ impl Zahnrad {
         let mut w2 = w1.clone();
         w2.zaehne = zaehne_gegenrad();
         w2.bohrung_passend(w1.bohrung);
-        w2.x = w1.x + w1.modul * f64::from(w1.zaehne + w2.zaehne) / 2.0;
+        let achsabstand = w1.modul * f64::from(w1.zaehne + w2.zaehne) / 2.0;
+        if achsabstand > MAX_ACHSABSTAND {
+            let max = zahl_text(MAX_ACHSABSTAND, &self.dezimal);
+            ui::message(Level::Warning, &tr!("fehler-achsabstand", max = max));
+            return Ok(());
+        }
+        w2.x = w1.x + achsabstand;
         w2.winkel = winkel_gegenrad(w1, w2.zaehne);
         if let Err(key) = w2.pruefen() {
             ui::message(Level::Warning, &tr!(key));

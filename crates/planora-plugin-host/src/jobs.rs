@@ -30,7 +30,7 @@ use crate::runtime::{
 use crate::services::{DocState, MAX_BYTES, check_rel_path, check_size, unavailable};
 use crate::{HostEvent, MAX_FOLDER_ENTRIES, Mailbox, check_file_path, clip, lock};
 use planora_i18n::tr;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -40,6 +40,12 @@ use std::time::{Duration, Instant};
 pub const MAX_RUNNING: usize = 4;
 /// Höchstens so viele Jobs eines Plug-ins warten auf einen Platz.
 pub const MAX_QUEUED: usize = 16;
+/// Höchstens so viele Jobs eines Plug-ins sind gestartet, aber noch nicht an `on-job` zugestellt
+/// (laufend, wartend oder fertig mit wartendem Ergebnis, auch `cancelled`); darüber antwortet
+/// `start` mit `too-many-jobs`. Ergebnisse warten, solange das Programm nicht zustellen darf (ein
+/// langer Schritt ist offen, das Tab ist gesperrt): so füllt auch Starten und Abbrechen in einer
+/// Schleife den Speicher nicht.
+pub const MAX_UNDELIVERED: usize = 64;
 /// Die Eingaben aller wartenden und laufenden Jobs eines Plug-ins zusammen höchstens so viele
 /// Bytes (256 MiB); sie liegen im Speicher des Programms, außerhalb von `memory-mb`.
 pub const MAX_JOB_INPUT: usize = 256 << 20;
@@ -174,6 +180,9 @@ struct Inner {
     wartend: VecDeque<Wartend>,
     /// Ohne Faden beendet (abgebrochen, bevor sie liefen; Faden nicht startbar).
     fertig: Vec<FinishedJob>,
+    /// Die Ids der Jobs, deren Ende schon gemeldet, deren Ergebnis aber noch nicht an `on-job`
+    /// zugestellt ist ([`Jobs::delivered`]); sie zählen bei [`MAX_UNDELIVERED`] mit.
+    zuzustellen: BTreeSet<u64>,
     /// Das Plug-in ist zu Ende: nichts startet mehr, nichts wird mehr gemeldet.
     ende: bool,
 }
@@ -208,6 +217,14 @@ impl Jobs {
             return Err(unavailable());
         }
         if inner.laufend.len() + inner.wartend.len() >= MAX_RUNNING + MAX_QUEUED {
+            return Err(TOO_MANY_JOBS.to_string());
+        }
+        // Gegendruck: zu viele Ergebnisse warten noch auf die Zustellung.
+        let offen = inner.laufend.len()
+            + inner.wartend.len()
+            + inner.fertig.len()
+            + inner.zuzustellen.len();
+        if offen >= MAX_UNDELIVERED {
             return Err(TOO_MANY_JOBS.to_string());
         }
         // Die Eingaben liegen im Programm (nicht auf `memory-mb`): zusammen gedeckelt.
@@ -271,6 +288,12 @@ impl Jobs {
         }
     }
 
+    /// Das Ergebnis des Jobs `id` ist an `on-job` zugestellt: es zählt nicht mehr bei
+    /// [`MAX_UNDELIVERED`].
+    pub fn delivered(&self, id: u64) {
+        lock(&self.inner).zuzustellen.remove(&id);
+    }
+
     /// Bricht den Job `id` ab: ein laufender bekommt das Merkmal (hart nach [`CANCEL_GRACE`]),
     /// ein wartender endet sofort mit `cancelled`. Unbekannte Ids: nichts.
     pub fn cancel(&self, id: u64) {
@@ -331,6 +354,7 @@ impl Jobs {
                     } else {
                         outcome
                     };
+                    inner.zuzustellen.insert(id);
                     out.push(Meldung::Ende(FinishedJob {
                         plugin: self.plugin().to_string(),
                         generation: self.basis.generation,
@@ -352,11 +376,9 @@ impl Jobs {
                 });
             }
         }
-        out.extend(
-            std::mem::take(&mut inner.fertig)
-                .into_iter()
-                .map(Meldung::Ende),
-        );
+        let fertig = std::mem::take(&mut inner.fertig);
+        inner.zuzustellen.extend(fertig.iter().map(|f| f.id));
+        out.extend(fertig.into_iter().map(Meldung::Ende));
         while inner.laufend.len() < MAX_RUNNING {
             let Some(w) = inner.wartend.pop_front() else {
                 break;
@@ -372,11 +394,9 @@ impl Jobs {
                 });
             }
         }
-        out.extend(
-            std::mem::take(&mut inner.fertig)
-                .into_iter()
-                .map(Meldung::Ende),
-        );
+        let fertig = std::mem::take(&mut inner.fertig);
+        inner.zuzustellen.extend(fertig.iter().map(|f| f.id));
+        out.extend(fertig.into_iter().map(Meldung::Ende));
         out
     }
 
@@ -455,6 +475,7 @@ fn ausfuehren(
     let mut waechter = Waechter {
         tx: tx.clone(),
         data: basis.data.clone(),
+        signal: Arc::clone(signal),
         id,
         gemeldet: false,
     };
@@ -492,6 +513,8 @@ fn ausfuehren(
 struct Waechter {
     tx: Sender<Nachricht>,
     data: Option<Arc<Datenordner>>,
+    /// Ist abgebrochen worden, meldet auch eine spätere Panik `cancelled` (wie [`ausgang`]).
+    signal: Arc<JobSignal>,
     id: u64,
     gemeldet: bool,
 }
@@ -509,9 +532,14 @@ impl Drop for Waechter {
     fn drop(&mut self) {
         if !self.gemeldet {
             self.anhaenge_verwerfen();
+            let outcome = if self.signal.cancelled() {
+                JobOutcome::Cancelled
+            } else {
+                JobOutcome::Crashed(tr!("plugin-job-panicked"))
+            };
             let _ = self.tx.send(Nachricht::Ende {
                 id: self.id,
-                outcome: JobOutcome::Crashed(tr!("plugin-job-panicked")),
+                outcome,
             });
         }
     }
@@ -575,7 +603,6 @@ impl JobHost {
         Err(NOT_IN_JOB.to_string())
     }
 
-    /// Die Dateien für Jobs, wenn der Griff dem Plug-in gehört.
     /// Fehler, wenn der Job hart beendet ist (dann keine Platten- und Dateiarbeit mehr).
     fn lebt(&self) -> Result<(), String> {
         if self.signal.killed() {
@@ -584,6 +611,7 @@ impl JobHost {
         Ok(())
     }
 
+    /// Die Dateien für Jobs, wenn der Griff dem Plug-in gehört.
     fn griff(&self, h: u64) -> Result<Arc<dyn JobFiles>, String> {
         self.lebt()?;
         let eigen = self
@@ -980,6 +1008,7 @@ mod tests {
             let _w = Waechter {
                 tx,
                 data: None,
+                signal: JobSignal::new(),
                 id: 7,
                 gemeldet: false,
             };
@@ -1002,5 +1031,109 @@ mod tests {
             ausgang(Ok(Ok(vec![0u8; MAX_BYTES + 1])), &s),
             JobOutcome::Crashed(_)
         ));
+    }
+
+    /// E5-034: Ist der Abbruch gesetzt, meldet eine spätere Panik `cancelled`, nicht `crashed`.
+    #[test]
+    fn panic_after_cancel_reports_cancelled() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let signal = JobSignal::new();
+        let sig = Arc::clone(&signal);
+        let faden = std::thread::spawn(move || {
+            let _w = Waechter {
+                tx,
+                data: None,
+                signal: Arc::clone(&sig),
+                id: 9,
+                gemeldet: false,
+            };
+            sig.cancel();
+            panic!("Fehler nach dem Abbruch");
+        });
+        assert!(faden.join().is_err());
+        match rx.try_recv() {
+            Ok(Nachricht::Ende {
+                id: 9,
+                outcome: JobOutcome::Cancelled,
+            }) => {}
+            _ => panic!("kein cancelled gemeldet"),
+        }
+    }
+
+    /// E5-035, Review-Fund 5 (Etappe 5 T9, Runde 1): Ein hart beendeter Job (`killed`) macht keine
+    /// Daten- und Dateiarbeit mehr; `lebt()` weist ihn ab, bevor etwas auf die Platte geht.
+    #[test]
+    fn review_find_5_killed_job_does_no_data_or_file_work() {
+        struct Dateien;
+        impl JobFiles for Dateien {
+            fn size(&self, _: &str, _: u64) -> Result<u64, String> {
+                Ok(1)
+            }
+            fn read_at(&self, _: &str, _: u64, _: u64, _: u32) -> Result<Vec<u8>, String> {
+                Ok(vec![1])
+            }
+            fn read(&self, _: &str, _: u64) -> Result<Vec<u8>, String> {
+                Ok(vec![1])
+            }
+        }
+        let root = std::env::temp_dir().join(format!("planora-jobs-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paket = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/test-faelle.pcplugin");
+        let paket = crate::package::Package::read(&std::fs::read(paket).unwrap()).unwrap();
+        paket.unpack_to(&root.join("plugin")).unwrap();
+        let toml = std::fs::read_to_string(root.join("plugin/plugin.toml")).unwrap();
+        let manifest = Manifest::parse(&toml).unwrap();
+        let (wasm, languages) = crate::places::read_files(&root.join("plugin")).unwrap();
+        let engine = Arc::new(Engine::new().unwrap());
+        let component = crate::places::load_component_in(&engine, None, &wasm).unwrap();
+        let data = Arc::new(Datenordner::in_root(&root.join("daten"), "a.b", 1));
+        let mailbox = Arc::new(Mutex::new(Mailbox::new(
+            manifest.id.clone(),
+            1,
+            manifest.clone(),
+            crate::rights::Rights::default(),
+        )));
+        lock(&mailbox).handles.push_back(5);
+        let basis = Arc::new(Basis {
+            engine,
+            component,
+            konto: Speicherkonto::new(manifest.memory_mb),
+            manifest,
+            generation: 1,
+            languages,
+            data: Some(Arc::clone(&data)),
+            files: Arc::new(Mutex::new(Some(Arc::new(Dateien) as Arc<dyn JobFiles>))),
+            mailbox: Arc::downgrade(&mailbox),
+        });
+        let signal = JobSignal::new();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut host = JobHost {
+            basis,
+            signal: Arc::clone(&signal),
+            tx,
+            id: 1,
+        };
+        // Lebend geht beides.
+        assert_eq!(host.files_size(5), Ok(1));
+        host.data_write(Area::Data, "a.bin", b"x").unwrap();
+        assert!(root.join("daten/a.b/data/a.bin").is_file());
+        // Hart beendet: nichts mehr, es entsteht keine Datei.
+        signal.kill();
+        assert_eq!(host.files_size(5), Err(unavailable()));
+        assert_eq!(host.files_read(5), Err(unavailable()));
+        assert_eq!(
+            host.data_write(Area::Data, "b.bin", b"x"),
+            Err(unavailable())
+        );
+        assert_eq!(
+            host.data_append(Area::Cache, "c.bin", b"x"),
+            Err(unavailable())
+        );
+        assert_eq!(host.data_list(Area::Data, ""), Err(unavailable()));
+        assert!(!root.join("daten/a.b/data/b.bin").exists());
+        assert!(!root.join("daten/a.b/cache/c.bin.planora-part").exists());
+        drop(host);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

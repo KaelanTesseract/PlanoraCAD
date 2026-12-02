@@ -4,8 +4,10 @@
 //! Wie bei Feldern und Dialogen ist der Eintrag in [`crate::detach::DetachState`] unter
 //! `canvas:<plug-in>/<arbeitsbereich>` das Merkmal „abgedockt“ und zugleich Lage und Größe: Er
 //! steht in `config.json`, also öffnet die Fläche nach einem Neustart wieder abgedockt, sobald ihr
-//! Plug-in läuft und der gemerkte Platz auf einem Bildschirm liegt ([`detach::is_undocked`]);
-//! sonst bleibt sie zu und der Eintrag bleibt. Andocken entfernt ihn. Abdocken ist eine
+//! Plug-in läuft und der gemerkte Platz auf einem Bildschirm liegt; sonst bleibt sie zu und der
+//! Eintrag bleibt. Der Bildschirm wird nur beim ersten Bild und bei geänderter Monitorliste
+//! gefragt ([`detach::monitor_signature`]); verschwindet er unter einer abgedockten Fläche, dockt
+//! sie an wie bei „Andocken“. Andocken entfernt den Eintrag. Abdocken ist eine
 //! Einstellung der Oberfläche, keine Änderung am Dokument: kein Schritt, nichts in der Datei.
 //!
 //! Das Fenster zeigt die Leiste und die Fläche des Arbeitsbereichs im aktiven Tab, auch während
@@ -29,7 +31,8 @@ use crate::state::AppState;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
 use planora_plugin_host::{PluginCommand, PluginWorkspace};
-use std::collections::BTreeSet;
+use planora_project::config::DetachedWindow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// Größe des Fensters, wenn nichts gemerkt ist und das Hauptfenster keine freie Fläche kennt.
@@ -67,31 +70,88 @@ fn with_detach<R>(
     f(&mut ws.detach)
 }
 
+/// Was die Prüfung der Monitore zuletzt ergab ([`detached_now`]), im Gedächtnis des Kontexts.
+#[derive(Clone, Default)]
+struct ScreenMemo {
+    /// Die Liste der Monitore bei der letzten Prüfung ([`detach::monitor_signature`]); `None`
+    /// vor der ersten.
+    signature: Option<u64>,
+    /// Die Flächen mit gemerktem Platz, die angedockt blieben, mit dem Platz, der geprüft wurde
+    /// (der Platz lag auf keinem Bildschirm): Sie werden erst bei neuer Monitorliste oder neuem
+    /// Platz noch einmal gefragt.
+    judged: BTreeMap<WsRef, DetachedWindow>,
+}
+
+fn memo_id() -> egui::Id {
+    egui::Id::unique("planora-canvas-screen-memo")
+}
+
 /// Die Flächen, die gerade abgedockt sind: laufende Arbeitsbereiche mit einem Eintrag, dessen
-/// Platz auf einem Bildschirm liegt (ohne eigene Fenster keine).
-fn detached_now(ctx: &egui::Context, ws: &mut Workspace) -> BTreeSet<WsRef> {
+/// Platz auf einem Bildschirm liegt (ohne eigene Fenster keine), und die, die gerade ihren
+/// Bildschirm verloren haben (abgedockt im letzten Bild, jetzt auf keinem Bildschirm mehr).
+///
+/// Der Bildschirm wird nicht in jedem Bild je Fläche gefragt (E3-048), sondern nur, wenn sich die
+/// Liste der Monitore geändert hat ([`detach::monitor_signature`]), beim ersten Bild, und wenn ein
+/// angedockter Eintrag einen neuen Platz hat. Was abgedockt war und noch auf einem Bildschirm
+/// liegt, bleibt es.
+fn detached_now(ctx: &egui::Context, ws: &mut Workspace) -> (BTreeSet<WsRef>, Vec<WsRef>) {
     if !detach::can_detach(ctx) {
-        return BTreeSet::new();
+        return (BTreeSet::new(), Vec::new());
     }
     let alive: Vec<WsRef> = plugin_canvas::running_workspaces(ws)
         .into_iter()
         .map(|(w, _)| w)
         .collect();
+    let signature = detach::monitor_signature();
+    let memo = ctx
+        .data(|d| d.get_temp::<ScreenMemo>(memo_id()))
+        .unwrap_or_default();
+    let changed = memo.signature != Some(signature);
+    let before = ws.active_tab().state.canvas_ui.detached.clone();
+    let mut next = ScreenMemo {
+        signature: Some(signature),
+        judged: BTreeMap::new(),
+    };
+    let (mut now, mut lost) = (BTreeSet::new(), Vec::new());
     with_detach(ctx, ws, |ds| {
-        alive
-            .into_iter()
-            .filter(|w| detach::is_undocked(ctx, ds, place(*w)))
-            .collect()
-    })
+        for w in alive {
+            let Some(saved) = ds.get(place(w)) else {
+                continue;
+            };
+            let was = before.contains(&w);
+            let known = !changed && (was || memo.judged.get(&w) == Some(&saved));
+            let detached = if known {
+                was
+            } else {
+                detach::should_detach(Some(saved), detach::on_screen).is_some()
+            };
+            match (detached, was) {
+                (true, _) => {
+                    now.insert(w);
+                }
+                (false, true) => lost.push(w),
+                (false, false) => {
+                    next.judged.insert(w, saved);
+                }
+            }
+        }
+    });
+    ctx.data_mut(|d| d.insert_temp(memo_id(), next));
+    (now, lost)
 }
 
 /// Je Bild, vor den Feldern und dem Arbeitsbereich: leitet [`CanvasUi::detached`] aller Tabs aus
 /// dem Abdock-Zustand ab (beim Start und wenn ein Plug-in später startet, öffnen so die gemerkten
-/// Fenster). Zeigt das Hauptfenster eine abgedockte Fläche, wechselt es wie beim Abdocken.
+/// Fenster). Zeigt das Hauptfenster eine abgedockte Fläche, wechselt es wie beim Abdocken. Eine
+/// Fläche, deren Bildschirm verschwunden ist, dockt an wie bei „Andocken“ ([`dock`]): ihr
+/// Werkzeug endet mit `tool-ended(switched)`.
 ///
 /// [`CanvasUi::detached`]: super::tool::CanvasUi::detached
 pub fn sync(ctx: &egui::Context, ws: &mut Workspace) {
-    let now = detached_now(ctx, ws);
+    let (now, lost) = detached_now(ctx, ws);
+    for w in lost {
+        dock(ctx, ws, w);
+    }
     if ws.tabs.iter().all(|t| t.state.canvas_ui.detached == now) {
         return;
     }
@@ -243,6 +303,7 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace, w: WsRef) {
     let p = place(w);
     let title = tr!("canvas-window-title", name = space.label.clone());
     let cmds = ws.plugins.host.commands();
+    let icons = toolbar::command_icons(ws, &space, &cmds);
     let dir = crate::plugin_tree::package_dir(&ws.plugins.host, &plugin);
     let shared = ws.plugins.document.canvas.clone();
     let tab = ws.active_tab().id;
@@ -270,6 +331,7 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace, w: WsRef) {
             tab,
             space: &space,
             cmds: &cmds,
+            icons: &icons,
             dir: dir.as_ref(),
             enabled,
             free,
@@ -308,6 +370,7 @@ struct Page<'a> {
     tab: u64,
     space: &'a PluginWorkspace,
     cmds: &'a [PluginCommand],
+    icons: &'a toolbar::CommandIcons,
     dir: Option<&'a PathBuf>,
     /// Eingaben an die Fläche (nicht in alten Versionen und während einer Skizze).
     enabled: bool,
@@ -323,7 +386,7 @@ fn contents(ui: &mut egui::Ui, state: &mut AppState, page: &Page) -> Option<Stri
         .id_salt(("planora-canvas-window-toolbar", page.w))
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            chosen = toolbar::show(ui, page.space, page.cmds, page.free);
+            chosen = toolbar::show(ui, page.space, page.cmds, page.icons, page.free);
         });
     ui.separator();
     let rest = ui.available_rect_before_wrap();

@@ -42,6 +42,8 @@ semver.workspace = true
 planora-plugin-host.workspace = true
 # Zeichenbefehle der Plug-ins (Byteformat, Elemente) für die Zeichenfläche (Etappe 3).
 planora-plugin-api.workspace = true
+# Prüfung der SVG-Symbole (dieselbe wie in `cargo planora check`, Restpunkte Task 13).
+planora-plugin-package.workspace = true
 planora-i18n.workspace = true
 planora-material.workspace = true
 # Schriftliste und Setzen von Skizzentext (Skizzen 8); eigenes Crate, keine neue Fremd-Abhängigkeit.
@@ -53,6 +55,9 @@ egui.workspace = true
 winit.workspace = true
 # Fenster- und Programmsymbol sowie Logo im Über-Dialog aus PNG lesen (png ist über egui ohnehin im Baum).
 png = "0.18"
+# SVG-Symbole der Plug-ins und des Katalogs rastern (Restpunkte Task 13, K-002); bringt usvg und
+# tiny-skia mit (siehe Arbeitsbereich).
+resvg.workspace = true
 # Ortszeit des Rechners für Zeitangaben (nur in local_time.rs benutzt).
 jiff.workspace = true
 # Prüfsumme der eigenen kleinen ZIP-Schreibfunktion (zip_store.rs, Projektdatei in der

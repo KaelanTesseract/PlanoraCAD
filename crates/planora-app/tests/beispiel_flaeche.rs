@@ -34,7 +34,9 @@ use planora_plugin_host::EntryState;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
-use planora_plugin_host::runtime::{Environment, FieldValue, LengthUnit, MenuKind, Theme};
+use planora_plugin_host::runtime::{
+    DocumentEvent, Environment, FieldValue, LengthUnit, MenuKind, Theme,
+};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use std::path::{Path, PathBuf};
@@ -222,7 +224,7 @@ fn rahmen_von_links(ws: &mut Workspace, von: [f64; 2], nach: [f64; 2]) {
 /// übrig bleibt, geht an die Fläche.
 fn taste(ws: &mut Workspace, key: Key) {
     let w = aktiv(ws);
-    ws.active_tab_mut().state.canvas_ui.active = Some(w);
+    ws.active_tab_mut().state.drawing_ui.area = WorkArea::Plugin(w);
     plugins::sync_keys(ws);
     let mut events = vec![Event::Key {
         key,
@@ -1178,7 +1180,6 @@ fn app_mit_rechteck(name: &str) -> App {
         klick(ws, [0.0, 0.0]);
         klick(ws, [20.0, 10.0]);
         taste(ws, Key::Escape);
-        ws.active_tab_mut().state.canvas_ui.active = None;
     }
     a.ruhe(5);
     assert_eq!(gesamt(a.ws()), 1, "Rechteck gezeichnet");
@@ -2008,4 +2009,39 @@ fn raster_restarts_on_stale_then_gives_up() {
         ws.active_tab().undo_label().as_deref(),
         Some("Raster füllen: 400 Rechtecke")
     );
+}
+
+/// E5-044: `on-document(recovered)` (neue Instanz nach einem Ausfall) baut die Fläche aus dem
+/// Abschnitt neu auf: Die Elemente bleiben, die Auswahl ist leer, und ein „Rückgängig“ von vor dem
+/// Ausfall holt nichts zurück.
+#[test]
+fn beispiel_flaeche_recovered_clears_selection() {
+    let mut ws = mit_rechteck("recovered");
+    // Ein zweites Rechteck, das gelöscht wird (für den Knopf „Rückgängig“).
+    let w = aktiv(&ws);
+    ws.active_tab_mut()
+        .state
+        .canvas_ui
+        .views
+        .entry(w)
+        .or_default()
+        .had_focus = true;
+    plugin_canvas::clipboard(&mut ws, Clip::Paste("rechteck 40 0 50 10".into()));
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 2);
+    let zweites = *ebene(&ws, "rahmen").iter().max().unwrap();
+    loeschen_per_menue(&mut ws, zweites);
+    assert_eq!(gesamt(&ws), 1);
+    rahmen_von_links(&mut ws, [-1.0, -1.0], [21.0, 11.0]);
+    assert_eq!(auswahl(&ws).len(), 1, "gewählt");
+    let schritte_vorher = schritte(&ws);
+    ws.plugins
+        .host
+        .deliver_document_event(FLAECHE, DocumentEvent::Recovered);
+    nachrichten(&mut ws);
+    assert_eq!(gesamt(&ws), 1, "neu gezeichnet");
+    assert!(auswahl(&ws).is_empty(), "Auswahl leer");
+    status_knopf(&mut ws);
+    assert_eq!(gesamt(&ws), 1, "nichts zurückgeholt");
+    assert_eq!(schritte(&ws), schritte_vorher);
 }

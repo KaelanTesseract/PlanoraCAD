@@ -14,6 +14,7 @@ use planora_app::canvas::registry::{WsRef, intern};
 use planora_app::canvas::tool;
 use planora_app::canvas::xform::CanvasXform;
 use planora_app::commands;
+use planora_app::drawing_state::WorkArea;
 use planora_app::keymap::dispatch;
 use planora_app::keymap::{Action, Binding, KeyChord};
 use planora_app::plugins::{self, Plugins};
@@ -81,6 +82,14 @@ fn arbeitsbereich(name: &str) -> Workspace {
 
 fn w() -> WsRef {
     intern(FAELLE, "pruef")
+}
+
+/// Die Fläche `pruef` ist der Arbeitsbereich des aktiven Tabs (gemeldet, damit kein
+/// `workspace-activated` zwischen die Meldungen der Tests kommt).
+fn zeige_flaeche(ws: &mut Workspace) {
+    let state = &mut ws.active_tab_mut().state;
+    state.drawing_ui.area = WorkArea::Plugin(w());
+    state.canvas_ui.announced = Some(w());
 }
 
 /// 200 × 200 Punkte, Mitte im Ursprung.
@@ -470,7 +479,7 @@ fn close_tab_with_tool_cancels_read_only() {
 /// Eine Taste auf der Fläche wie im Programm: erst Aktionen und Befehle der Tastenbelegung (sie
 /// verbrauchen ihr Ereignis), was übrig bleibt, geht an die Fläche.
 fn taste(ws: &mut Workspace, key: Key) {
-    ws.active_tab_mut().state.canvas_ui.active = Some(w());
+    zeige_flaeche(ws);
     plugins::sync_keys(ws);
     let mut events = vec![Event::Key {
         key,
@@ -542,7 +551,7 @@ fn builtin_key_ends_tool_but_canvas_key_does_not() {
         .or_default()
         .xform
         .fit_pending = false;
-    ws.active_tab_mut().state.canvas_ui.active = Some(w());
+    zeige_flaeche(&mut ws);
     let mut f6 = vec![Event::Key {
         key: Key::F6,
         physical_key: Some(Key::F6),
@@ -894,5 +903,212 @@ fn tool_pointer_is_snapped_to_grid() {
     assert!(
         matches!(ende, Some(planora_plugin_api::draw::Geometry::Line { a, .. }) if a == [1.0, 1.0]),
         "{ende:?}"
+    );
+}
+
+// -------------------------------------------------------------------------------------------
+// Restpunkte Task 11
+// -------------------------------------------------------------------------------------------
+
+/// E3-033: Das Ende der Werkzeuge verwirft nur die Ereignisse des Werkzeugs; wartende
+/// `selection-changed` und `view-changed` gehen weiter ans Plug-in.
+#[test]
+fn end_tools_keeps_view_and_selection_events() {
+    use planora_plugin_host::runtime::{CanvasEvent as E, ViewInfo};
+    let mut ws = arbeitsbereich("ende-bleibt");
+    mit_werkzeug(&mut ws);
+    let tab = ws.active_tab().id;
+    let ui = &mut ws.active_tab_mut().state.canvas_ui;
+    let ansicht = ViewInfo {
+        min: (0.0, 0.0),
+        max: (1.0, 1.0),
+        px_per_mm: 10.0,
+    };
+    ui.outbox.push((w(), E::Escape, CanvasMode::Write));
+    ui.outbox
+        .push((w(), E::SelectionChanged(vec![7]), CanvasMode::Write));
+    ui.outbox
+        .push((w(), E::ViewChanged(ansicht), CanvasMode::Write));
+    ui.outbox.push((w(), E::Escape, CanvasMode::Write));
+    plugin_canvas::end_tools(&mut ws, tab, ToolEnd::Switched);
+    let wartend: Vec<String> = ws
+        .active_tab()
+        .state
+        .canvas_ui
+        .outbox
+        .iter()
+        .map(|(_, e, _)| art(e))
+        .collect();
+    assert_eq!(
+        wartend,
+        ["selection-changed", "view-changed", "tool-ended"],
+        "Auswahl und Ansicht bleiben, die Ereignisse des Werkzeugs entfallen"
+    );
+}
+
+/// E3-040: Strg+Z bricht ein Werkzeug des Plug-ins immer ab (`cancelled`, nur lesend), auch wenn
+/// es nichts rückgängig zu machen gibt.
+#[test]
+fn undo_with_empty_history_ends_plugin_tool() {
+    let mut ws = arbeitsbereich("rueck-leer");
+    mit_werkzeug(&mut ws);
+    klick(&mut ws, 1.0, 1.0);
+    nachrichten(&mut ws);
+    assert_eq!(schritte(&ws), 0, "nichts rückgängig zu machen");
+    commands::run_action(&mut ws, Action::Undo);
+    assert!(!werkzeug_laeuft(&ws), "das Werkzeug ist zu Ende");
+    assert_eq!(
+        letztes_ende(&mut ws),
+        Some((ToolEnd::Cancelled, CanvasMode::ReadOnly))
+    );
+    assert_eq!(schritte(&ws), 0);
+}
+
+/// E3-040: Auch bei offener Skizze (Rückgängig gilt dort der Skizze, der Verlauf des Dokuments
+/// springt nicht) endet das Werkzeug des Plug-ins.
+#[test]
+fn undo_in_sketch_ends_plugin_tool() {
+    use planora_feature::{SketchPlane, StandardPlane};
+    let mut ws = arbeitsbereich("rueck-skizze");
+    mit_werkzeug(&mut ws);
+    klick(&mut ws, 1.0, 1.0);
+    nachrichten(&mut ws);
+    let state = &mut ws.active_tab_mut().state;
+    let skizze = state
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    state.open_sketch(skizze).unwrap();
+    let vorher = schritte(&ws);
+    commands::run_action(&mut ws, Action::Undo);
+    assert!(ws.active_tab().state.sketch_session.is_some());
+    assert!(!werkzeug_laeuft(&ws), "das Werkzeug ist zu Ende");
+    assert_eq!(
+        letztes_ende(&mut ws),
+        Some((ToolEnd::Cancelled, CanvasMode::ReadOnly))
+    );
+    assert_eq!(schritte(&ws), vorher, "der Verlauf bleibt");
+}
+
+/// Eine Regel für Strg+Z (und Strg+Y): Läuft ein Werkzeug, bricht der Tastendruck es nur ab
+/// (`cancelled`, nur lesend) und nimmt keinen Schritt zurück; erst das nächste Strg+Z springt.
+#[test]
+fn undo_with_steps_still_cancels_read_only() {
+    let mut ws = arbeitsbereich("rueck-schritt");
+    befehl(&mut ws, "transaktion");
+    mit_werkzeug(&mut ws);
+    klick(&mut ws, 1.0, 1.0);
+    nachrichten(&mut ws);
+    assert_eq!(schritte(&ws), 1);
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    assert!(!werkzeug_laeuft(&ws));
+    assert_eq!(
+        letztes_ende(&mut ws),
+        Some((ToolEnd::Cancelled, CanvasMode::ReadOnly))
+    );
+    assert_eq!(schritte(&ws), 1, "der Abbruch nimmt nichts zurück");
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    assert_eq!(
+        schritte(&ws),
+        0,
+        "das nächste Strg+Z nimmt den Schritt zurück"
+    );
+}
+
+/// Wie Rückgängig: Strg+Y bei laufendem Werkzeug bricht nur ab und wiederholt nichts.
+#[test]
+fn redo_with_tool_only_cancels() {
+    let mut ws = arbeitsbereich("wiederholen-werkzeug");
+    befehl(&mut ws, "transaktion");
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    assert_eq!(ws.active_tab().history().redo_len(), 1);
+    mit_werkzeug(&mut ws);
+    nachrichten(&mut ws);
+    commands::run_action(&mut ws, Action::Redo);
+    plugin_document::sync(&mut ws);
+    assert!(!werkzeug_laeuft(&ws));
+    assert_eq!(
+        letztes_ende(&mut ws),
+        Some((ToolEnd::Cancelled, CanvasMode::ReadOnly))
+    );
+    assert_eq!(ws.active_tab().history().redo_len(), 1, "nichts wiederholt");
+    commands::run_action(&mut ws, Action::Redo);
+    plugin_document::sync(&mut ws);
+    assert_eq!(ws.active_tab().history().redo_len(), 0);
+    assert_eq!(schritte(&ws), 1);
+}
+
+/// Laufen ein langer Schritt und ein Werkzeug zugleich, bricht ein Strg+Z beide ab (das
+/// Werkzeug mit `cancelled`) und nimmt nichts zurück; erst das nächste Strg+Z springt.
+#[test]
+fn undo_cancels_long_step_and_tool_together() {
+    let mut ws = arbeitsbereich("rueck-beides");
+    befehl(&mut ws, "transaktion");
+    befehl(&mut ws, "lang-beginn");
+    befehl(&mut ws, "lang-setzen-a");
+    mit_werkzeug(&mut ws);
+    nachrichten(&mut ws);
+    assert!(ws.plugins.host.has_long_step(FAELLE));
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FAELLE), "Schritt verworfen");
+    assert!(!werkzeug_laeuft(&ws), "das Werkzeug ist zu Ende");
+    assert_eq!(
+        letztes_ende(&mut ws),
+        Some((ToolEnd::Cancelled, CanvasMode::ReadOnly))
+    );
+    assert_eq!(schritte(&ws), 1, "der Abbruch nimmt nichts zurück");
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    assert_eq!(schritte(&ws), 0);
+}
+
+/// Nur ein langer Schritt offen: Strg+Z verwirft ihn und nimmt nichts zurück; das nächste
+/// Strg+Z springt.
+#[test]
+fn undo_cancels_long_step_only_then_steps() {
+    let mut ws = arbeitsbereich("rueck-lang");
+    befehl(&mut ws, "transaktion");
+    befehl(&mut ws, "lang-beginn");
+    befehl(&mut ws, "lang-setzen-a");
+    nachrichten(&mut ws);
+    assert!(ws.plugins.host.has_long_step(FAELLE));
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FAELLE));
+    assert_eq!(schritte(&ws), 1, "der Abbruch nimmt nichts zurück");
+    commands::run_action(&mut ws, Action::Undo);
+    plugin_document::sync(&mut ws);
+    assert_eq!(schritte(&ws), 0);
+}
+
+/// Gemerkte `selection-changed`/`view-changed` eines Arbeitsbereichs, dessen Werkzeug mit
+/// `cancelled` endet, gehen nur lesend ans Plug-in: Der Abbruch hinterlässt nichts.
+#[test]
+fn cancelled_tool_end_makes_kept_events_read_only() {
+    use planora_plugin_host::runtime::CanvasEvent as E;
+    let mut ws = arbeitsbereich("ende-nur-lesen");
+    mit_werkzeug(&mut ws);
+    let tab = ws.active_tab().id;
+    let ui = &mut ws.active_tab_mut().state.canvas_ui;
+    ui.outbox
+        .push((w(), E::SelectionChanged(vec![7]), CanvasMode::Write));
+    plugin_canvas::end_tools(&mut ws, tab, ToolEnd::Cancelled);
+    let modi: Vec<(String, CanvasMode)> = ws
+        .active_tab()
+        .state
+        .canvas_ui
+        .outbox
+        .iter()
+        .map(|(_, e, m)| (art(e), *m))
+        .collect();
+    assert_eq!(
+        modi,
+        [
+            ("selection-changed".to_string(), CanvasMode::ReadOnly),
+            ("tool-ended".to_string(), CanvasMode::ReadOnly)
+        ]
     );
 }

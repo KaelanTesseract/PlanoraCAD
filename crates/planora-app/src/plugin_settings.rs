@@ -7,9 +7,10 @@
 //! Änderungen im Dialog gehen nicht an das Plug-in; erst „OK“ übernimmt die Werte
 //! ([`planora_plugin_host::PluginHost::apply_settings`], dort `on-settings` mit den geänderten
 //! Kennungen) und speichert sie gleich ([`crate::plugins::persist`]). „Abbrechen“, Esc und das
-//! Schließen-Symbol lassen alles, wie es war. Zahlen stehen im Dialog in der Anzeigeeinheit und
-//! werden in mm bzw. Grad gespeichert; ein Wechsel der Einheit ändert keinen Wert und meldet
-//! nichts. Hält das Plug-in an oder startet es neu, geht der Dialog ohne Wirkung zu.
+//! Schließen-Symbol lassen alles, wie es war. Lehnt der Host die Werte ab (zu groß), bleibt der
+//! Dialog mit der Eingabe offen und die Meldung steht unter dem Feld
+//! ([`OpenPluginDialog::error`]). Zahlen stehen im Dialog in der Anzeigeeinheit und werden in mm
+//! bzw. Grad gespeichert; ein Wechsel der Einheit ändert keinen Wert und meldet nichts. Hält das Plug-in an oder startet es neu, geht der Dialog ohne Wirkung zu.
 
 use crate::plugin_dialog::{self, DialogEnv, OpenPluginDialog};
 use crate::workspace::Workspace;
@@ -43,8 +44,8 @@ pub fn open(ws: &mut Workspace, plugin: &str) {
 }
 
 /// Zeichnet den offenen Einstellungsdialog; „OK“ übernimmt und speichert die Werte (eine
-/// Ablehnung über der Grenze steht als Hinweis im Fenster „Zusatzmodule“), „Abbrechen“ tut
-/// nichts. Ein `changed` geht nicht an das Plug-in.
+/// Ablehnung über der Grenze lässt den Dialog offen, die Meldung steht unter dem Feld),
+/// „Abbrechen“ tut nichts. Ein `changed` geht nicht an das Plug-in.
 pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     let Some(mut s) = ws.plugins.settings.take() else {
         return;
@@ -70,13 +71,35 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     // würden sich sonst über die Bilder anhäufen.
     s.dialog.clip_events.clear();
     match event {
-        Some(DialogEvent::Ok(values)) => {
-            if let Err(e) = ws.plugins.host.apply_settings(&s.plugin, &values) {
-                ws.plugins.note = Some(e);
+        Some(DialogEvent::Ok(values)) => match ws.plugins.host.apply_settings(&s.plugin, &values) {
+            Ok(()) => {
+                crate::plugins::persist(ws);
             }
-            crate::plugins::persist(ws);
-        }
+            Err(e) => {
+                // Abgelehnt: der Dialog bleibt mit der Eingabe, die Meldung steht beim Feld.
+                s.dialog.error = Some((too_large_field(&values), e));
+                ws.plugins.settings = Some(s);
+            }
+        },
         Some(DialogEvent::Cancel) => {}
-        Some(DialogEvent::Changed(_)) | None => ws.plugins.settings = Some(s),
+        Some(DialogEvent::Changed(_)) => {
+            // Wer etwas ändert, hat die Meldung gelesen.
+            s.dialog.error = None;
+            ws.plugins.settings = Some(s);
+        }
+        None => ws.plugins.settings = Some(s),
     }
+}
+
+/// Das Feld, dessen Wert über der Grenze für einen Wert liegt (das größte); `None`, wenn kein
+/// einzelner Wert zu groß ist (zu viele Werte oder zusammen zu groß).
+fn too_large_field(
+    values: &[(String, planora_plugin_host::runtime::FieldValue)],
+) -> Option<String> {
+    let settings = planora_plugin_host::settings::values_to_settings(values);
+    settings
+        .iter()
+        .filter(|(_, v)| v.len() > planora_plugin_host::settings::MAX_SETTING_VALUE)
+        .max_by_key(|(_, v)| v.len())
+        .map(|(k, _)| k.clone())
 }

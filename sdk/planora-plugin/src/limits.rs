@@ -33,6 +33,7 @@ pub const LIMITS: &[(&str, u64)] = &[
     // Jobs
     ("max-running", 4),
     ("max-queued", 16),
+    ("max-undelivered", 64),
     ("max-job-input", 256 << 20),
     // Körper
     ("max-body-params", 1 << 20),

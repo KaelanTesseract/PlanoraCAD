@@ -80,6 +80,9 @@ pub struct LayerCache {
     last_rebuild: Option<Instant>,
     pending: Option<Duration>,
     dark: bool,
+    /// Wie viele Ebenennetze insgesamt gebaut wurden (Tests prüfen damit, dass nichts doppelt
+    /// gebaut wird).
+    layer_builds: u64,
 }
 
 impl LayerCache {
@@ -96,6 +99,11 @@ impl LayerCache {
             self.dark = dark;
             self.layers.clear();
         }
+    }
+
+    /// Zahl aller bisher gebauten Ebenennetze.
+    pub fn layer_builds(&self) -> u64 {
+        self.layer_builds
     }
 
     /// Das Thema, für das die Netze gebaut sind.
@@ -143,6 +151,7 @@ impl LayerCache {
             self.layers
                 .insert(l.info.id.clone(), build_layer(l, px_per_mm, self.dark));
             built += 1;
+            self.layer_builds += 1;
             zoomed |= by_zoom;
         }
         if zoomed {
@@ -343,7 +352,11 @@ impl Tess {
             s.fill.map(|c| self.color(c))
         };
         let dashed = s.dashed && overlay.is_none();
-        if (s.width_units == Units::Screen && s.width > 0.0) || dashed {
+        // Texte und Bilder (ohne Hervorhebung) liegen nicht im Netz, sondern werden beim Malen
+        // gesetzt ([`Label`], [`ImageItem`]): Ihre Strichbreite zwingt beim Zoomen keinen Neubau.
+        let in_mesh = overlay.is_some()
+            || !matches!(e.geometry, Geometry::Text { .. } | Geometry::Image { .. });
+        if in_mesh && ((s.width_units == Units::Screen && s.width > 0.0) || dashed) {
             self.screen = true;
         }
         match &e.geometry {
@@ -427,9 +440,8 @@ impl Tess {
                     let r = Rect::from_two_pos(lo, hi);
                     self.line(rect_ring(r), true, stroke, false);
                 } else {
-                    if *height_units == Units::Screen {
-                        self.screen = true;
-                    }
+                    // Auch in Bildschirmhöhe kein Neubau: Die Schrift setzt `paint` je Bild zum
+                    // jetzigen Maßstab.
                     self.labels.push(Label {
                         at: *at,
                         text: text.clone(),

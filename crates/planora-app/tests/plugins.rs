@@ -21,6 +21,7 @@ use planora_project::config::{Config, PluginConfig};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const HALLO: &str = "planora.beispiel-hallo";
@@ -152,9 +153,47 @@ fn netz_ok(_url: &str) -> Result<(u16, Vec<u8>), String> {
 
 static ADRESSEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Offen: [`netz_tor`] antwortet (nur `late_net_result_dropped` nutzt es).
+static TOR: AtomicBool = AtomicBool::new(false);
+
+/// Wie [`netz_ok`], antwortet aber erst, wenn [`TOR`] offen ist.
+fn netz_tor(_url: &str) -> Result<(u16, Vec<u8>), String> {
+    while !TOR.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok((200, b"ok".to_vec()))
+}
+
 fn netz_merken(url: &str) -> Result<(u16, Vec<u8>), String> {
     ADRESSEN.lock().unwrap().push(url.to_string());
     Ok((404, b"nicht da".to_vec()))
+}
+
+/// Hat [`netz_merken`] die Adresse `url` schon abgerufen?
+fn gefragt_bei(url: &str) -> bool {
+    ADRESSEN.lock().unwrap().iter().any(|u| u == url)
+}
+
+/// Bilder, bis `bedingung` gilt (je Bild geprüft, höchstens 5 s); sonst scheitert der Test mit
+/// `was`. Unter Last braucht ein Aufruf des Plug-ins mehr Bilder als einzeln.
+fn bis(
+    ws: &mut Workspace,
+    ctx: &egui::Context,
+    was: &str,
+    bedingung: impl Fn(&Workspace) -> bool,
+) -> Vec<Seen> {
+    let start = Instant::now();
+    loop {
+        let seen = bild(ws, ctx, vec![]);
+        if bedingung(ws) {
+            return seen;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{was}: nach 5 s nicht erreicht"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn gespeichert(ws: &Workspace) -> Option<PluginConfig> {
@@ -333,21 +372,22 @@ fn net_without_right_asks_first() {
     let (mut ws, ctx) = arbeitsbereich("netz-fragt", &["test-faelle"], Config::default());
     ws.plugins.fetch = netz_merken;
     ws.plugins.host.run_command("planora.test-faelle", "netz");
-    bild(&mut ws, &ctx, vec![]);
+    // Unter Last braucht der Aufruf des Plug-ins mehr als ein Bild: mit Zeitgrenze warten.
+    bis(&mut ws, &ctx, "erst fragen", |ws| {
+        !ws.plugins.prompts.is_empty()
+    });
     assert_eq!(ws.plugins.prompts.len(), 1, "erst fragen");
     assert!(ws.plugins.net_jobs.is_empty(), "noch nicht ins Netz");
+    assert!(!gefragt_bei("https://example.org/"), "noch nicht ins Netz");
     assert_eq!(ws.plugins.prompts[0].right, Right::Net);
 
     ws.plugins.answer(Answer::Allow);
-    bild(&mut ws, &ctx, vec![]);
-    assert_eq!(ws.plugins.net_jobs.len(), 1, "jetzt ins Netz");
+    bis(&mut ws, &ctx, "jetzt ins Netz", |_| {
+        gefragt_bei("https://example.org/")
+    });
     warten(&mut ws, &ctx);
     assert!(
-        ADRESSEN
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|u| u == "https://example.org/"),
+        gefragt_bei("https://example.org/"),
         "genau die Adresse des Plug-ins"
     );
     // Ein 404 ist eine Antwort, kein Ausfall.
@@ -360,7 +400,9 @@ fn net_without_right_asks_first() {
 fn net_denied_gives_denied() {
     let (mut ws, ctx) = arbeitsbereich("netz-nein", &["test-faelle"], Config::default());
     ws.plugins.host.run_command("planora.test-faelle", "netz");
-    let mut seen = bild(&mut ws, &ctx, vec![]);
+    let mut seen = bis(&mut ws, &ctx, "erst fragen", |ws| {
+        !ws.plugins.prompts.is_empty()
+    });
     if find(&seen, "Ablehnen").is_none() {
         seen = bild(&mut ws, &ctx, vec![]);
     }
@@ -400,6 +442,55 @@ fn escape_answers_only_one_prompt() {
         1,
         "nur eine Nachfrage beantwortet"
     );
+}
+
+#[test]
+fn every_plugin_message_is_logged() {
+    let (mut ws, ctx) = arbeitsbereich("meldungen-protokoll", &["test-faelle"], Config::default());
+    ws.plugins
+        .host
+        .run_command("planora.test-faelle", "umgebung");
+    ws.plugins.host.run_command("planora.test-faelle", "fehler");
+    bild(&mut ws, &ctx, vec![]);
+    // Die Statuszeile zeigt nur die letzte Meldung des Bildes, das Protokoll aber beide.
+    let msg = ws.active_tab().state.message.clone().unwrap_or_default();
+    assert!(msg.contains("absichtlich"), "{msg}");
+    let log = planora_app::diag::recent_lines(500).join("\n");
+    assert!(
+        log.contains("Plug-in planora.test-faelle: ") && log.contains("Variablen, Ordner:"),
+        "erste Meldung fehlt im Protokoll"
+    );
+    assert!(
+        log.contains("absichtlich"),
+        "zweite Meldung fehlt im Protokoll"
+    );
+}
+
+#[test]
+fn escape_closes_topmost_first() {
+    let (mut ws, ctx) = arbeitsbereich(
+        "esc-oben",
+        &["test-faelle", "beispiel-hallo"],
+        Config::default(),
+    );
+    // Ein Installationsdialog ist offen, dann kommt eine Rechte-Nachfrage dazu (sie liegt oben).
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    ws.plugins.offer_install(pkg, None);
+    bild(&mut ws, &ctx, vec![]);
+    ws.plugins.host.run_command("planora.test-faelle", "recht");
+    bild(&mut ws, &ctx, vec![]);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(ws.plugins.prompts.len(), 1);
+    assert!(ws.plugins.install.is_some());
+    // Das erste Esc lehnt die Nachfrage ab; der Installationsdialog darunter bleibt.
+    bild(&mut ws, &ctx, escape());
+    assert!(ws.plugins.prompts.is_empty(), "Nachfrage beantwortet");
+    assert!(ws.plugins.install.is_some(), "Installationsdialog bleibt");
+    // Das zweite Esc schließt ihn.
+    bild(&mut ws, &ctx, escape());
+    assert!(ws.plugins.install.is_none());
 }
 
 #[test]
@@ -450,17 +541,51 @@ fn late_net_result_dropped() {
         },
     );
     let (mut ws, ctx) = arbeitsbereich("netz-spaet", &["test-faelle"], config);
+    // Die Antwort kommt erst, wenn der Test das Tor öffnet (nicht nach einer Zahl von Bildern).
+    ws.plugins.fetch = netz_tor;
     ws.plugins.host.run_command("planora.test-faelle", "netz");
     bild(&mut ws, &ctx, vec![]);
     assert_eq!(ws.plugins.net_jobs.len(), 1, "erlaubt: gleich ins Netz");
+    let alt = ws.plugins.host.generation(FAELLE).expect("läuft");
     // Aus- und wieder eingeschaltet am Host vorbei: das Ergebnis gehört zur alten Generation
     // und wird verworfen, die neue Instanz läuft ungestört.
     ws.plugins.host.set_enabled(FAELLE, false);
     ws.plugins.host.set_enabled(FAELLE, true);
+    // Warten auf den Zustand: die neue Instanz läuft.
+    let start = Instant::now();
+    while !ws.plugins.host.generation(FAELLE).is_some_and(|g| g > alt) {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "startet nicht neu"
+        );
+        bild(&mut ws, &ctx, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Erst jetzt kommt die Antwort an die alte Instanz; warten, bis kein Auftrag mehr läuft.
+    TOR.store(true, Ordering::SeqCst);
     warten(&mut ws, &ctx);
-    bild(&mut ws, &ctx, vec![]);
+    // Eine angenommene Antwort ginge erst beim nächsten `poll` an das Plug-in: warten, bis der
+    // Host nichts mehr zuzustellen hat.
+    let start = Instant::now();
+    while ws.plugins.host.has_pending() {
+        assert!(start.elapsed() < Duration::from_secs(60), "stellt nicht zu");
+        bild(&mut ws, &ctx, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(state(&ws, FAELLE), EntryState::Running);
     assert!(ws.plugins.banners.is_empty());
+    // Die neue Instanz bekam kein Ergebnis (Zähler `on-result` in test-faelle, Fall 24).
+    ws.plugins.host.run_command_in(
+        FAELLE,
+        "vertrag",
+        planora_plugin_host::runtime::CommandContext {
+            workspace: None,
+            target: Some(24),
+        },
+    );
+    bild(&mut ws, &ctx, vec![]);
+    let msg = ws.active_tab().state.message.clone().unwrap_or_default();
+    assert!(msg.ends_with("ergebnisse 0"), "{msg}");
 
     // Über `Plugins::set_enabled` fällt ein laufender Auftrag gleich weg.
     ws.plugins.host.run_command("planora.test-faelle", "netz");
@@ -837,4 +962,70 @@ fn hint_off_when_already_shown() {
     let mut a = HinweisApp::neu("schon", config);
     a.einschwingen();
     assert!(!a.sieht(HINWEIS_TEXT), "{}", join(&a.seen));
+}
+
+/// E4-028: Eine Meldung aus `ui.status` verdrängt den reinen Hinweis (`info`) nur im Tab bzw.
+/// Fenster, aus dem sie kommt. Ein Befehl aus dem Kontextmenü einer Fläche in einem eigenen
+/// Fenster lässt den Hinweis des Hauptfensters stehen; aus der Fläche im Hauptfenster weicht er
+/// (Handtest F4).
+#[test]
+fn info_kept_for_message_from_other_window() {
+    use planora_app::canvas::registry::intern;
+    let (mut ws, ctx) = arbeitsbereich("hinweis-fenster", &["test-faelle"], Config::default());
+    let w = intern(FAELLE, "pruef");
+    // Der Arbeitsbereich ist gezeigt (sein Wechsel meldet selbst etwas, vorher abklingen lassen).
+    planora_app::plugin_canvas::switch_area(
+        &mut ws,
+        planora_app::drawing_state::WorkArea::Plugin(w),
+    );
+    for _ in 0..3 {
+        bild(&mut ws, &ctx, vec![]);
+    }
+    let waehlen = |ws: &mut Workspace, fenster: bool| {
+        let ui = &mut ws.active_tab_mut().state.canvas_ui;
+        if fenster {
+            ui.detached.insert(w);
+        } else {
+            ui.detached.remove(&w);
+        }
+        ui.chosen.push((w, "status-knopf".to_string(), None));
+        planora_app::plugin_canvas::deliver(ws);
+    };
+    let gemeldet = |ws: &Workspace| {
+        let texte: Vec<String> = ws
+            .plugins
+            .status
+            .history()
+            .map(|e| e.text.clone())
+            .collect();
+        (
+            texte.iter().filter(|t| t.ends_with("Fertig: 3")).count(),
+            texte,
+        )
+    };
+    ws.active_tab_mut().state.info = Some("Rückgängig: Quader".into());
+    waehlen(&mut ws, true);
+    bild(&mut ws, &ctx, vec![]);
+    let (n, texte) = gemeldet(&ws);
+    assert_eq!(n, 1, "die Meldung kam: {texte:?}");
+    assert_eq!(
+        ws.active_tab().state.info.as_deref(),
+        Some("Rückgängig: Quader"),
+        "aus einem anderen Fenster bleibt der Hinweis"
+    );
+    waehlen(&mut ws, false);
+    bild(&mut ws, &ctx, vec![]);
+    assert_eq!(
+        gemeldet(&ws).0,
+        2,
+        "{:?} {:?}",
+        gemeldet(&ws).1,
+        ws.active_tab().state.message
+    );
+    assert_eq!(
+        ws.active_tab().state.info,
+        None,
+        "aus dem Hauptfenster weicht er: {:?}",
+        gemeldet(&ws).1
+    );
 }

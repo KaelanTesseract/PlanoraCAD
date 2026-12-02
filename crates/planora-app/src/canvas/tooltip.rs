@@ -2,40 +2,72 @@
 //!
 //! Ruht der Zeiger [`TOOLTIP_REST`] Sekunden über einem Element mit Kennung (ohne Werkzeug, ohne
 //! Ziehen und ohne offenes Kontextmenü), fragt [`crate::plugin_canvas::deliver`] das Plug-in
-//! einmal (Frist der Oberfläche); die Antwort steht im [`TooltipCache`] je Kennung, bis sich das
-//! Element ändert (`upsert`/`remove`), der Arbeitsbereich wechselt oder die Umgebung wechselt
-//! ([`crate::plugin_canvas::CanvasShared::clear_tooltips`]). Gezeichnet wird nur aus dem
-//! Speicher: im Bild wartet nichts auf das Plug-in.
+//! einmal (Frist der Oberfläche); die Antwort steht im [`TooltipCache`] je Kennung, gebunden an
+//! den Inhalt des Elements ([`fingerprint`]): Sie gilt, bis sich das Element wirklich ändert
+//! (`upsert` mit anderem Inhalt, `remove`), der Arbeitsbereich wechselt oder die Umgebung wechselt
+//! ([`crate::plugin_canvas::CanvasShared::clear_tooltips`]). Ein `upsert` mit gleichem Inhalt
+//! (ein Plug-in, das bei jeder Änderung alles neu schreibt) behält sie: kein neues Warten, kein
+//! leeres Bild. Was das Plug-in außer dem Element für den Text bedenkt, sieht das Programm nicht;
+//! ändert sich nur das, bleibt die Antwort stehen. Gezeichnet wird nur aus dem Speicher: im Bild
+//! wartet nichts auf das Plug-in.
 
 use super::registry::WsRef;
 use egui::Pos2;
+use planora_plugin_api::draw::{Element, Writer};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+/// Der Fingerabdruck des Inhalts eines Elements samt Ebene: der Hash seiner Bytes im Byteformat
+/// (bitgenau, auch -0.0 gegen 0.0).
+pub fn fingerprint(layer: &str, e: &Element) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    layer.hash(&mut h);
+    Writer::from(std::slice::from_ref(e)).finish().hash(&mut h);
+    h.finish()
+}
 
 /// So lange (Sekunden) muss der Zeiger über dem Element ruhen, bevor der Tooltip erscheint.
 pub const TOOLTIP_REST: f64 = 0.5;
 
-/// Die Antworten des Plug-ins je (Arbeitsbereich, Kennung); `None` heißt: das Plug-in hat keinen
-/// Tooltip (oder ist ausgefallen) – auch das wird nicht erneut gefragt.
+/// Die Antworten des Plug-ins je (Arbeitsbereich, Kennung) mit dem [`fingerprint`] des Elements
+/// beim Fragen; `None` heißt: das Plug-in hat keinen Tooltip (oder ist ausgefallen) – auch das
+/// wird nicht erneut gefragt.
 #[derive(Default, Debug)]
 pub struct TooltipCache {
-    answers: HashMap<(WsRef, u64), Option<String>>,
+    answers: HashMap<(WsRef, u64), (Option<String>, u64)>,
 }
 
 impl TooltipCache {
     /// Die gemerkte Antwort: `None` noch nicht gefragt, `Some(None)` kein Tooltip.
     pub fn peek(&self, w: WsRef, id: u64) -> Option<&Option<String>> {
-        self.answers.get(&(w, id))
+        self.answers.get(&(w, id)).map(|(a, _)| a)
     }
 
-    /// Merkt die Antwort auf die Frage nach `id`.
-    pub fn insert(&mut self, w: WsRef, id: u64, answer: Option<String>) {
-        self.answers.insert((w, id), answer);
+    /// Merkt die Antwort auf die Frage nach `id`, gegeben für das Element mit dem Fingerabdruck
+    /// `print`.
+    pub fn insert(&mut self, w: WsRef, id: u64, answer: Option<String>, print: u64) {
+        self.answers.insert((w, id), (answer, print));
     }
 
-    /// Leert die Einträge von `ids` (nach `upsert`/`remove`, aus `CanvasCall`).
+    /// Leert die Einträge von `ids` (nach `remove`, aus `CanvasCall`).
     pub fn forget(&mut self, w: WsRef, ids: &[u64]) {
         for id in ids {
             self.answers.remove(&(w, *id));
+        }
+    }
+
+    /// Nach `upsert` der Elemente `els` in die Ebene `layer`: leert nur die Einträge, deren
+    /// Element sich wirklich geändert hat (anderer [`fingerprint`]).
+    pub fn forget_changed(&mut self, w: WsRef, layer: &str, els: &[Element]) {
+        if self.answers.is_empty() {
+            return;
+        }
+        for e in els {
+            if let Some((_, print)) = self.answers.get(&(w, e.id))
+                && *print != fingerprint(layer, e)
+            {
+                self.answers.remove(&(w, e.id));
+            }
         }
     }
 
@@ -123,9 +155,9 @@ mod tests {
     fn answer_is_remembered_until_forgotten() {
         let mut c = TooltipCache::default();
         assert!(c.peek(w(), 1).is_none());
-        c.insert(w(), 1, Some("a".into()));
+        c.insert(w(), 1, Some("a".into()), 7);
         // Auch „kein Tooltip“ ist eine Antwort und wird nicht erneut gefragt.
-        c.insert(w(), 2, None);
+        c.insert(w(), 2, None, 7);
         assert_eq!(c.peek(w(), 1), Some(&Some("a".to_string())));
         assert_eq!(c.peek(w(), 2), Some(&None));
         c.forget(w(), &[1]);
@@ -137,8 +169,8 @@ mod tests {
     fn workspace_and_all_are_cleared() {
         let other = intern("planora.test-tooltip", "b");
         let mut c = TooltipCache::default();
-        c.insert(w(), 1, Some("x".into()));
-        c.insert(other, 1, Some("y".into()));
+        c.insert(w(), 1, Some("x".into()), 7);
+        c.insert(other, 1, Some("y".into()), 7);
         c.forget_workspace(w());
         assert!(c.peek(w(), 1).is_none());
         assert!(c.peek(other, 1).is_some());

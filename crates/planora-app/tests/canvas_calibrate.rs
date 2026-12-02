@@ -532,3 +532,67 @@ fn context_menu(s: &mut AppState, row: &str, entry: &str) -> String {
     tree_frame(&c, s, vec![], "");
     menu
 }
+
+// ---- „Im Modell wählen“ eines Plug-ins und „Kalibrieren“ (Plug-in-Restpunkte, Task 9) --------
+
+/// Ein Dialog mit einem Skizzen-Wahlfeld im Arbeitsbereich des Rigs; wählt noch nicht.
+fn waehlfeld_dialog(r: &mut common::plugin_rig::Rig) {
+    use planora_plugin_host::runtime::{Dialog, Field, FieldKind, PickKind};
+    let d = planora_app::plugin_dialog::OpenPluginDialog::new(
+        "planora.test-faelle",
+        Dialog {
+            id: "waehlen".into(),
+            title_key: "probe-titel".into(),
+            fields: vec![Field {
+                id: "skizze".into(),
+                label_key: "probe-skizze".into(),
+                kind: FieldKind::Pick(PickKind::Sketch),
+            }],
+        },
+    );
+    r.ws_mut().plugins.dialogs.push(d);
+    r.settle();
+}
+
+/// Beginnt das Plug-in zu wählen, endet „Kalibrieren“ wie mit Esc; beginnt „Kalibrieren“
+/// während der Plug-in-Wahl, endet die Wahl des Plug-ins ohne Wert (E2-032).
+#[test]
+fn calibrate_during_plugin_pick() {
+    let mut r = common::plugin_rig::rig_modellrecht(true);
+    let leinwand = insert(&mut r.ws_mut().active_tab_mut().state);
+    waehlfeld_dialog(&mut r);
+    // Kalibrieren läuft: Das Plug-in beginnt zu wählen, Kalibrieren endet.
+    r.ws_mut()
+        .active_tab_mut()
+        .state
+        .start_calibrate(leinwand)
+        .unwrap();
+    r.settle();
+    assert!(
+        r.ws().active_tab().state.calibrate.is_some(),
+        "läuft weiter"
+    );
+    r.ws_mut().plugins.dialogs[0].picking = Some("skizze".into());
+    r.settle();
+    let s = &r.ws().active_tab().state;
+    assert!(s.model_pick.is_some(), "Plug-in wählt");
+    assert!(s.calibrate.is_none(), "Kalibrieren zu Ende");
+    assert_eq!(r.ws().plugins.dialogs[0].picking.as_deref(), Some("skizze"));
+    // Jetzt umgekehrt: Kalibrieren beginnt, die Wahl des Plug-ins endet ohne Wert.
+    r.ws_mut()
+        .active_tab_mut()
+        .state
+        .start_calibrate(leinwand)
+        .unwrap();
+    r.settle();
+    assert!(r.ws().active_tab().state.calibrate.is_some());
+    assert_eq!(r.ws().plugins.dialogs[0].picking, None, "Wahl zu Ende");
+    assert!(r.ws().active_tab().state.model_pick.is_none());
+    assert_eq!(
+        r.ws().plugins.dialogs[0].values.get("skizze"),
+        Some(&planora_plugin_host::runtime::FieldValue::Picked(
+            planora_plugin_host::runtime::Picked::None
+        )),
+        "Wert unverändert"
+    );
+}

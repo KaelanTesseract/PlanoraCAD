@@ -19,6 +19,7 @@ use crate::canvas::store::{CanvasError, CanvasStore, LayerColor, LayerInfo};
 use crate::canvas::tooltip::TooltipCache;
 use crate::drawing_state::WorkArea;
 use crate::msg::Msg;
+use crate::plugins::MessageOrigin;
 use crate::workspace::Workspace;
 use planora_i18n::tr;
 use planora_plugin_api::draw::ColorRole as DrawRole;
@@ -40,6 +41,10 @@ pub struct CanvasBridge {
     pub cursor_hint: BTreeMap<String, String>,
     /// Die Antworten auf `tooltip` je Tab ([`crate::canvas::tooltip`]).
     pub tooltips: HashMap<u64, TooltipCache>,
+    /// Die Beschriftung der Arbeitsbereiche, wie sie zuletzt zu sehen waren
+    /// ([`CanvasShared::remember_labels`]): Fällt ein Arbeitsbereich aus, nennt die Meldung seinen
+    /// Namen, den der Host dann nicht mehr kennt.
+    pub labels: HashMap<WsRef, String>,
 }
 
 /// Der Stand, geteilt zwischen Arbeitsbereich und Diensten.
@@ -80,6 +85,21 @@ impl CanvasShared {
     fn lock(&self) -> MutexGuard<'_, CanvasBridge> {
         // Ein Abbruch mitten in einer Änderung lässt nur Zwischenspeicher zurück.
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Merkt die Beschriftungen der laufenden Arbeitsbereiche (je Bild aus `sync_areas`).
+    pub fn remember_labels(&self, list: &[(WsRef, String)]) {
+        let mut b = self.lock();
+        for (w, label) in list {
+            if b.labels.get(w) != Some(label) {
+                b.labels.insert(*w, label.clone());
+            }
+        }
+    }
+
+    /// Die zuletzt gemerkte Beschriftung des Arbeitsbereichs `w`.
+    pub fn label_of(&self, w: WsRef) -> Option<String> {
+        self.lock().labels.get(&w).cloned()
     }
 
     /// Setzt den Tab, an den die Aufrufe der Plug-ins gehen.
@@ -138,12 +158,24 @@ impl CanvasShared {
         if let Some(answer) = self.tooltip_peek(tab, w, id) {
             return answer;
         }
+        let print = |b: &CanvasBridge| {
+            let s = b.stores.get(&(tab, w))?;
+            let (l, e) = s.element(id)?;
+            Some(crate::canvas::tooltip::fingerprint(&l.info.id, e))
+        };
+        let before = print(&self.lock());
         let answer = fetch();
-        self.lock()
-            .tooltips
-            .entry(tab)
-            .or_default()
-            .insert(w, id, answer.clone());
+        let mut b = self.lock();
+        // Gemerkt wird nur eine Antwort zum jetzigen Inhalt: Hat das Plug-in das Element während
+        // der Frage geändert (oder gibt es keines), wird beim nächsten Mal neu gefragt.
+        if let Some(p) = before
+            && print(&b) == Some(p)
+        {
+            b.tooltips
+                .entry(tab)
+                .or_default()
+                .insert(w, id, answer.clone(), p);
+        }
         answer
     }
 
@@ -198,10 +230,11 @@ impl CanvasShared {
                 layer,
                 elements,
             } => {
-                let ids: Vec<u64> = elements.iter().map(|e| e.id).collect();
+                // Nur Antworten zu Elementen mit anderem Inhalt vergessen: Ein Plug-in, das alles
+                // unverändert neu schreibt, lässt den Tooltip stehen (E4-023).
                 let w = intern(plugin, &workspace);
                 if let Some(c) = b.tooltips.get_mut(&tab) {
-                    c.forget(w, &ids);
+                    c.forget_changed(w, &layer, &elements);
                 }
                 store!(workspace).upsert(&layer, elements)
             }
@@ -276,17 +309,23 @@ impl CanvasShared {
 /// noch bekommen sollte, entfällt, und `tool-ended(end)` kommt in die `outbox` des Tabs –
 /// `cancelled` (Rückgängig, Tab-Wechsel) nur lesend, damit der Abbruch nichts hinterlässt.
 /// Zugestellt wird mit [`deliver`]. Ein laufendes Ziehen im Tab bricht still ab (Befehl,
-/// Rückgängig und Tab-Wechsel sind Abbruch wie Esc).
-pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) {
-    end_tools_where(ws, tab, end, |_| true);
+/// Rückgängig und Tab-Wechsel sind Abbruch wie Esc). Gibt an, ob ein Werkzeug lief.
+pub fn end_tools(ws: &mut Workspace, tab: u64, end: ToolEnd) -> bool {
+    end_tools_where(ws, tab, end, |_| true)
 }
 
 /// Wie [`end_tools`], nur für die Arbeitsbereiche, für die `which` gilt (die übrigen, etwa die
-/// Fläche in einem eigenen Fenster, arbeiten weiter).
-pub fn end_tools_where(ws: &mut Workspace, tab: u64, end: ToolEnd, which: impl Fn(WsRef) -> bool) {
+/// Fläche in einem eigenen Fenster, arbeiten weiter). Gibt an, ob ein Werkzeug lief.
+pub fn end_tools_where(
+    ws: &mut Workspace,
+    tab: u64,
+    end: ToolEnd,
+    which: impl Fn(WsRef) -> bool,
+) -> bool {
     let ended = ws.plugins.document.canvas.take_tools(tab, &which);
+    let any = !ended.is_empty();
     let Some(i) = ws.tab_index(tab) else {
-        return;
+        return any;
     };
     for (_, v) in ws.tabs[i]
         .state
@@ -298,20 +337,44 @@ pub fn end_tools_where(ws: &mut Workspace, tab: u64, end: ToolEnd, which: impl F
         v.cancel_drag();
     }
     if ended.is_empty() {
-        return;
+        return false;
     }
     let mode = if matches!(end, ToolEnd::Cancelled) {
         CanvasMode::ReadOnly
     } else {
         CanvasMode::Write
     };
+    // Es entfallen nur die Ereignisse des Werkzeugs; Ansicht und Auswahl hat das Plug-in noch
+    // nicht erfahren und bekommt sie weiter (E3-033). Nach `cancelled` nur lesend: Ein `commit`
+    // darin hinterließe sonst nach dem Abbruch doch einen Schritt.
     let outbox = &mut ws.tabs[i].state.canvas_ui.outbox;
-    outbox.retain(|(w, ..)| !ended.contains(w));
+    outbox.retain_mut(|(w, e, m)| {
+        if !ended.contains(w) {
+            return true;
+        }
+        if mode == CanvasMode::ReadOnly {
+            *m = CanvasMode::ReadOnly;
+        }
+        survives_tool_end(e)
+    });
     outbox.extend(
         ended
             .into_iter()
             .map(|w| (w, CanvasEvent::ToolEnded(end), mode)),
     );
+    true
+}
+
+/// Gehört das wartende Ereignis nicht dem Werkzeug, sondern der Fläche: Auswahl und Ansicht
+/// haben sich geändert, oder der Arbeitsbereich wurde gezeigt oder verlassen.
+fn survives_tool_end(e: &CanvasEvent) -> bool {
+    matches!(
+        e,
+        CanvasEvent::SelectionChanged(_)
+            | CanvasEvent::ViewChanged(_)
+            | CanvasEvent::WorkspaceActivated
+            | CanvasEvent::WorkspaceDeactivated
+    )
 }
 
 /// Ein Befehl des Programms (etwa über eine Taste) beendet die laufenden Werkzeuge im Tab `tab`
@@ -460,7 +523,8 @@ pub fn switch_area(ws: &mut Workspace, to: WorkArea) {
     if let WorkArea::Plugin(old) = ws.active_tab().state.drawing_ui.area {
         ws.plugins.document.canvas.forget_tooltips(old);
     }
-    // Ein offenes Kontextmenü gehört zur Fläche, die man verlässt.
+    // Ein offenes Kontextmenü gehört zur Fläche, die man verlässt. (Wechselt der Bereich auf
+    // anderem Weg, schließt es [`announce`].)
     for v in ws.active_tab_mut().state.canvas_ui.views.values_mut() {
         v.menu = None;
     }
@@ -489,6 +553,17 @@ fn announce(ws: &mut Workspace) {
         if ui.announced == now && ui.announced_detached == ui.detached {
             continue;
         }
+        // Die Fläche im Hauptfenster, die nicht mehr zu sehen ist (auf welchem Weg der Bereich auch
+        // wechselte): Ihr offenes Kontextmenü und ihr gemerkter Tastenfokus gelten nicht weiter
+        // (sonst stünde das Menü beim Zurückkehren wieder da, und Esc ginge ohne Fokus an die
+        // Fläche).
+        if ui.announced != now
+            && let Some(v) = ui.announced.and_then(|old| ui.views.get_mut(&old))
+        {
+            v.menu = None;
+            v.context_ask = None;
+            v.had_focus = false;
+        }
         let seen = |main: Option<WsRef>, windows: &BTreeSet<WsRef>| -> BTreeSet<WsRef> {
             windows.iter().copied().chain(main).collect()
         };
@@ -514,13 +589,20 @@ fn announce(ws: &mut Workspace) {
 /// Bereich auf anderem Weg gewechselt wurde (etwa durch eine Zeichnung im Baum). Zugestellt
 /// wird mit [`deliver`].
 pub fn sync_areas(ws: &mut Workspace) {
-    let alive: Vec<WsRef> = running_workspaces(ws).into_iter().map(|(w, _)| w).collect();
+    let running = running_workspaces(ws);
+    let alive: Vec<WsRef> = running.iter().map(|(w, _)| *w).collect();
+    let shared = ws.plugins.document.canvas.clone();
+    shared.remember_labels(&running);
     for t in &mut ws.tabs {
         if let WorkArea::Plugin(w) = t.state.drawing_ui.area
             && !alive.contains(&w)
         {
             t.state.drawing_ui.area = WorkArea::Model;
-            let name = name(w).map_or_else(String::new, |(_, ws_id)| ws_id);
+            // Die Meldung nennt den Namen, wie der Umschalter ihn zeigte, nicht die Kennung.
+            let name = shared
+                .label_of(w)
+                .or_else(|| name(w).map(|(_, ws_id)| ws_id))
+                .unwrap_or_default();
             t.state.message = Some(tr!("plugin-workspace-gone", name = name));
         }
         t.state.canvas_ui.detached.retain(|w| alive.contains(w));
@@ -553,7 +635,23 @@ fn run_chosen(ws: &mut Workspace) {
             workspace: Some(workspace),
             target,
         };
+        let origin = origin_of(ws, ws.active_tab().id, w);
+        let mark = ws.plugins.status_mark();
         crate::plugin_document::run_command_in(ws, &plugin, &command, ctx);
+        ws.plugins.note_origin(mark, origin);
+    }
+}
+
+/// Woher eine Meldung aus einem Aufruf für die Fläche `w` im Tab `tab` kommt (E4-028): aus
+/// ihrem eigenen Fenster oder aus dem Tab im Hauptfenster.
+fn origin_of(ws: &Workspace, tab: u64, w: WsRef) -> MessageOrigin {
+    let detached = ws
+        .tab_index(tab)
+        .is_some_and(|i| ws.tabs[i].state.canvas_ui.detached.contains(&w));
+    if detached {
+        MessageOrigin::Window
+    } else {
+        MessageOrigin::Tab(tab)
     }
 }
 
@@ -713,7 +811,10 @@ pub fn deliver(ws: &mut Workspace) {
             };
             let was_end = matches!(e, CanvasEvent::ToolEnded(_));
             let asks_menu = matches!(e, CanvasEvent::Context(_));
+            let origin = origin_of(ws, tab, w);
+            let mark = ws.plugins.status_mark();
             let r = ws.plugins.host.canvas_event(&plugin, &workspace, e, mode);
+            ws.plugins.note_origin(mark, origin);
             crate::plugin_document::apply_commits(ws);
             if asks_menu {
                 open_context_menu(ws, tab, w, (&plugin, &workspace), r.is_ok());

@@ -187,3 +187,121 @@ fn unit_change_sends_no_on_settings() {
     assert!(!m.iter().any(|t| t.contains("einstellungen")), "{m:?}");
     assert_eq!(gespeichert(&r).plugins[FAELLE].settings["gitter"], "10");
 }
+
+/// Eine zu große Einstellung (über der Grenze): Der Dialog bleibt offen, die Eingabe bleibt, und
+/// die Meldung steht im Dialog unter dem Feld; gespeichert und gemeldet wird nichts (E4-008).
+#[test]
+fn too_large_setting_keeps_dialog_open() {
+    let _g = nacheinander();
+    let mut r = rig_with("einst-zu-gross", None, Config::default());
+    einstellungen_oeffnen(&mut r);
+    let gross = "x".repeat(5000);
+    let s = r.ws_mut().plugins.settings.as_mut().expect("Dialog offen");
+    s.dialog
+        .values
+        .insert("name".into(), FieldValue::Text(gross.clone()));
+    ok(&mut r);
+    let shot = r.settle();
+    let s = r.ws().plugins.settings.as_ref();
+    assert!(s.is_some(), "Dialog bleibt offen");
+    assert_eq!(
+        s.unwrap().dialog.values.get("name"),
+        Some(&FieldValue::Text(gross)),
+        "Eingabe bleibt"
+    );
+    assert!(
+        r.ws().plugins.host.settings(FAELLE).is_empty(),
+        "nichts übernommen"
+    );
+    let meldung = shot
+        .0
+        .iter()
+        .find(|(t, _)| t.starts_with("Die Einstellungen sind zu groß"))
+        .unwrap_or_else(|| panic!("Meldung im Dialog fehlt: {:?}", shot.0));
+    let ok = shot.rect_of("OK").expect("OK");
+    assert!(meldung.1.max.y <= ok.min.y, "über den Knöpfen");
+    // Die Meldung steht unter dem Feld „Name“ (nicht daneben) und über den Knöpfen.
+    let name = shot.rect_of("Name").expect("Beschriftung „Name“");
+    assert!(
+        meldung.1.min.y >= name.max.y,
+        "unter dem Feld: {meldung:?} {name:?}"
+    );
+    assert!(
+        meldung.1.min.x < name.max.x + 200.0,
+        "nicht daneben: {meldung:?} {name:?}"
+    );
+}
+
+/// Nach der Ablehnung hinterlässt „Abbrechen“ nichts, und eine Änderung löscht die Meldung
+/// (Fix-Runde 1, E4-008).
+#[test]
+fn rejected_setting_cancel_and_edit() {
+    let _g = nacheinander();
+    let mut r = rig_with("einst-abgelehnt", None, Config::default());
+    einstellungen_oeffnen(&mut r);
+    let gross = "x".repeat(5000);
+    r.ws_mut()
+        .plugins
+        .settings
+        .as_mut()
+        .unwrap()
+        .dialog
+        .values
+        .insert("name".into(), FieldValue::Text(gross));
+    ok(&mut r);
+    r.settle();
+    let s = r.ws().plugins.settings.as_ref().expect("offen");
+    assert!(s.dialog.error.is_some(), "Meldung gesetzt");
+    // Eine Änderung (anderes Feld getippt) löscht die Meldung.
+    let shot = r.settle();
+    let gitter = shot.rect_of("Gitterweite").expect("Gitterweite");
+    r.click(egui::pos2(gitter.max.x + 40.0, gitter.center().y));
+    r.frame(vec![egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    }]);
+    r.frame(vec![egui::Event::Text("7".into())]);
+    r.settle();
+    let s = r.ws().plugins.settings.as_ref().expect("offen");
+    assert!(s.dialog.error.is_none(), "Änderung löscht die Meldung");
+    // Wieder ablehnen, dann Abbrechen: nichts bleibt.
+    ok(&mut r);
+    r.settle();
+    assert!(
+        r.ws()
+            .plugins
+            .settings
+            .as_ref()
+            .unwrap()
+            .dialog
+            .error
+            .is_some()
+    );
+    let shot = r.frame(Vec::new());
+    r.click(shot.rect_of("Abbrechen").expect("Abbrechen").center());
+    r.settle();
+    assert!(r.ws().plugins.settings.is_none(), "Dialog zu");
+    assert!(
+        r.ws().plugins.host.settings(FAELLE).is_empty(),
+        "nichts übernommen"
+    );
+    assert!(
+        !gespeichert(&r).plugins.contains_key(FAELLE)
+            || gespeichert(&r).plugins[FAELLE].settings.is_empty()
+    );
+    // Neu geöffnet: frischer Dialog ohne Meldung.
+    einstellungen_oeffnen(&mut r);
+    assert!(
+        r.ws()
+            .plugins
+            .settings
+            .as_ref()
+            .unwrap()
+            .dialog
+            .error
+            .is_none()
+    );
+}

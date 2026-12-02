@@ -236,3 +236,44 @@ fn atomic_write_never_writes_through_an_existing_tmp() {
     assert_eq!(std::fs::read(&fremd).unwrap(), b"fremd");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// E2-035: `atomic_copy` schreibt nie durch einen Eintrag am Namen der Zwischendatei hindurch
+/// (hier ein harter Link auf eine fremde Datei genau am echten nächsten Namen
+/// `<to>.<Prozess>-<Zähler>.tmp`; das geht ohne Rechte auch unter Windows): die fremde Datei
+/// bleibt, der Eintrag bleibt unberührt, das Ziel bekommt die Kopie über den nächsten Namen.
+#[test]
+fn atomic_copy_refuses_link_at_temp() {
+    let d = tmp("copy-link");
+    let fremd = d.join("fremd.txt");
+    std::fs::write(&fremd, b"fremd").unwrap();
+    let quelle = d.join("quelle.bin");
+    std::fs::write(&quelle, b"kopie").unwrap();
+    let ziel = d.join("ziel.bin");
+    let belegt = next_unique_tmp(&ziel);
+    let belegt_name = belegt.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(tmp_stem(&belegt_name), Some("ziel.bin"), "{belegt_name}");
+    std::fs::hard_link(&fremd, &belegt).unwrap();
+    let mut namen = [belegt.clone(), next_unique_tmp(&ziel)].into_iter();
+    atomic_copy_with(&quelle, &ziel, &mut || namen.next().unwrap()).unwrap();
+    assert_eq!(std::fs::read(&ziel).unwrap(), b"kopie");
+    assert_eq!(
+        std::fs::read(&fremd).unwrap(),
+        b"fremd",
+        "nicht hindurch geschrieben"
+    );
+    // Nur die fremden Einträge und die beiden Dateien: keine eigene Zwischendatei bleibt.
+    let mut namen: Vec<String> = std::fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    namen.sort();
+    let mut soll = vec![
+        "fremd.txt".to_string(),
+        "quelle.bin".to_string(),
+        "ziel.bin".to_string(),
+        belegt_name,
+    ];
+    soll.sort();
+    assert_eq!(namen, soll);
+    let _ = std::fs::remove_dir_all(&d);
+}

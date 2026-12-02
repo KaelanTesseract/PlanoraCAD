@@ -51,6 +51,9 @@ pub struct ProgressBar {
     /// Der Job wartet noch auf einen Platz (zählt mit, wird aber nicht gezeigt, solange ein
     /// laufender Balken da ist).
     pub queued: bool,
+    /// Der Job ist fertig, sein Ergebnis wartet noch auf die Zustellung
+    /// ([`StatusLog::job_waits`]): der Balken bleibt voll stehen, ohne „Abbrechen“.
+    pub waits: bool,
 }
 
 /// Ein Eintrag des Verlaufs mit seiner Herkunft.
@@ -191,6 +194,7 @@ impl StatusLog {
             fraction,
             cancellable: None,
             queued: false,
+            waits: false,
         });
     }
 
@@ -227,7 +231,23 @@ impl StatusLog {
             fraction,
             cancellable: Some(id),
             queued,
+            waits: false,
         });
+    }
+
+    /// Der Job `id` ist fertig, sein Ergebnis wartet aber noch auf die Zustellung (etwa während
+    /// eines offenen langen Schritts): sein Balken bleibt voll stehen, bis
+    /// [`job_ended`](Self::job_ended) ihn nimmt; abzubrechen gibt es nichts mehr.
+    pub fn job_waits(&mut self, plugin: &str, id: u64) {
+        if let Some(b) = self
+            .balken
+            .iter_mut()
+            .find(|b| b.plugin == plugin && b.cancellable == Some(id))
+        {
+            b.fraction = Some(1.0);
+            b.queued = false;
+            b.waits = true;
+        }
     }
 
     /// Der Job `id` ist zu Ende: sein Balken verschwindet.

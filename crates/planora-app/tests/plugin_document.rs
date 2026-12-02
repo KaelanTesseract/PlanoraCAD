@@ -54,6 +54,15 @@ fn orte(root: &Path, schema: Option<u32>) -> Places {
 
 /// Arbeitsbereich mit Projektverzeichnis und Konfiguration in Temp und laufendem `test-faelle`.
 fn arbeitsbereich(name: &str, schema: Option<u32>) -> (Workspace, egui::Context, PathBuf) {
+    arbeitsbereich_mit(name, schema, |_| ())
+}
+
+/// Wie [`arbeitsbereich`]; `vorher` ergänzt die Fundorte, bevor die Plug-ins gescannt werden.
+fn arbeitsbereich_mit(
+    name: &str,
+    schema: Option<u32>,
+    vorher: impl FnOnce(&Places),
+) -> (Workspace, egui::Context, PathBuf) {
     planora_i18n::set_global(planora_i18n::german());
     let root = common::temp_root(&format!("planora-plugdoc-{name}"));
     let mut ws = Workspace::new(
@@ -62,7 +71,9 @@ fn arbeitsbereich(name: &str, schema: Option<u32>) -> (Workspace, egui::Context,
     );
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     ws.config_path = root.join("cfg").join("config.json");
-    ws.plugins = Plugins::new(orte(&root.join("plugins"), schema), &ws.config);
+    let places = orte(&root.join("plugins"), schema);
+    vorher(&places);
+    ws.plugins = Plugins::new(places, &ws.config);
     ws.plugins.host.set_language("de");
     let ctx = egui::Context::default();
     ctx.set_fonts(fonts::definitions());
@@ -1201,10 +1212,19 @@ fn state_differs_per_tab_and_survives_switch() {
 #[test]
 fn no_document_no_state() {
     let (mut ws, _ctx, _root) = arbeitsbereich("stand-leer", None);
-    // Ohne bereitgelegten Tab (noch kein `publish`) gibt es keinen Stand.
+    // Ohne bereitgelegten Tab (noch kein `publish`) gibt es keinen Stand, keinen Abschnitt und
+    // keine Transaktion.
     let mut services = planora_app::plugin_document::PluginDocument::default().services();
     assert_eq!(services.document_state(FAELLE), None);
-    let _ = &mut ws;
+    assert_eq!(services.document_get(FAELLE), None);
+    let e = services
+        .document_begin(FAELLE, "schritt", "Schritt", false)
+        .unwrap_err();
+    assert!(e.contains("Kein Dokument offen"), "{e}");
+    // Mit bereitgelegtem Tab gibt es ihn; die Dienste eines anderen Dokumentobjekts teilen ihn nicht.
+    plugin_document::publish(&mut ws);
+    assert_eq!(stand(&mut ws).map(|s| s.doc), Some(ws.active_tab().id));
+    assert_eq!(services.document_state(FAELLE), None);
 }
 
 #[test]
@@ -1308,4 +1328,711 @@ fn no_document_no_recovered() {
     ws.tabs = tabs;
     let seen = warten_mit_meldungen(&mut ws, &ctx);
     assert_eq!(recovered_zahl(&seen), 0, "{seen:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plug-ins Restpunkte, Task 6: Plug-in-Dokument (lange Schritte, Abschnitte, Budget).
+
+#[test]
+fn commit_without_model_change_keeps_drawing_cache() {
+    use planora_math::DVec3;
+    let (mut ws, _ctx, _root) = arbeitsbereich("zeichnung-cache", None);
+    let doc = &ws.active_tab().state.document;
+    let (content, all) = (doc.content_edit_count(), doc.edit_count());
+    // Ein Commit, der nur den Abschnitt ändert: der Tab gilt als geändert, die Schlüssel der
+    // Zwischenspeicher der Zeichnungen laufen nicht ab.
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    assert_eq!(schritte(&ws), 1);
+    let doc = &ws.active_tab().state.document;
+    assert_eq!(doc.content_edit_count(), content, "Zeichnungen unberührt");
+    assert!(doc.edit_count() > all, "der Tab zählt die Änderung");
+    // Ein Körper ändert den Schlüssel.
+    ws.active_tab_mut()
+        .state
+        .create_box(DVec3::splat(10.0))
+        .unwrap();
+    assert!(ws.active_tab().state.document.content_edit_count() > content);
+}
+
+#[test]
+fn budget_counts_shared_sections_after_eviction() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("speicher-verdraengt", None);
+    let tab = ws.active_tab_mut();
+    tab.state
+        .document
+        .set_plugin_section("de.gross", PluginSection::new(1, vec![7; 1 << 20]))
+        .unwrap();
+    tab.observe_history(false);
+    assert!(tab.history().bytes() >= 1 << 20);
+    // Viele Schritte, die den großen Abschnitt behalten (nur ein anderer ändert sich): Der erste
+    // Schritt, der ihn bezahlt hat, fällt irgendwann aus dem Verlauf.
+    for i in 0..(planora_app::history::MAX_STEPS + 5) {
+        tab.state
+            .document
+            .set_plugin_section(FAELLE, PluginSection::new(1, format!("{i}").into_bytes()))
+            .unwrap();
+        tab.observe_history(false);
+    }
+    assert_eq!(tab.history().undo_len(), planora_app::history::MAX_STEPS);
+    // Die Megabyte zählen weiter, einmal: sie liegen noch im Verlauf, aber nicht mehrfach.
+    let bytes = tab.history().bytes();
+    assert!(
+        bytes >= 1 << 20,
+        "geteilter Abschnitt zählt weiter ({bytes})"
+    );
+    assert!(bytes < 2 << 20, "und nur einmal ({bytes})");
+}
+
+/// Das Manifest des einzigen installierten Plug-ins in `user`.
+fn manifest(user: &Path) -> PathBuf {
+    std::fs::read_dir(user)
+        .unwrap()
+        .map(|e| e.unwrap().path().join("plugin.toml"))
+        .find(|m| m.is_file())
+        .unwrap()
+}
+
+/// Setzt Version und `document-schema` in einem Manifest.
+fn manifest_aendern(file: &Path, version: &str, schema: u32) {
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut zeilen: Vec<String> = text
+        .lines()
+        .filter(|l| !l.starts_with("document-schema"))
+        .map(|l| {
+            if l.starts_with("version = ") {
+                format!("version = \"{version}\"")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    zeilen.push(format!("document-schema = {schema}"));
+    std::fs::write(file, zeilen.join("\n") + "\n").unwrap();
+}
+
+/// Eine zweite, ältere Fassung von `test-faelle` im mitgelieferten Ordner, mit dem Schema 5.
+fn zweite_fassung(p: &Places) {
+    fn kopieren(von: &Path, nach: &Path) {
+        std::fs::create_dir_all(nach).unwrap();
+        for e in std::fs::read_dir(von).unwrap() {
+            let e = e.unwrap();
+            let ziel = nach.join(e.file_name());
+            if e.path().is_dir() {
+                kopieren(&e.path(), &ziel);
+            } else {
+                std::fs::copy(e.path(), ziel).unwrap();
+            }
+        }
+    }
+    let quelle = manifest(&p.user).parent().unwrap().to_path_buf();
+    let ziel = p.bundled[0].join("test-faelle-alt");
+    kopieren(&quelle, &ziel);
+    manifest_aendern(&ziel.join("plugin.toml"), "0.0.1", 5);
+}
+
+#[test]
+fn disabled_plugin_open_uses_active_schema() {
+    // Zwei Fassungen: die aktive (neueste, Schema 3) und eine ältere mit Schema 5. Ausgeschaltet
+    // gilt trotzdem das Schema der aktiven, nicht das der ersten gefundenen.
+    let (mut ws, _ctx, _root) = arbeitsbereich_mit("aus-schema", Some(3), zweite_fassung);
+    let doc = dokument_mit(&mut ws, FAELLE, 4, b"neu");
+    ws.plugins.host.set_enabled(FAELLE, false);
+    assert_ne!(state(&ws), EntryState::Running);
+    open_node(&mut ws, &doc);
+    let m = hinweis(&mut ws);
+    assert!(m.contains("neueren Version"), "{m}");
+    assert!(
+        !m.contains("werden umgestellt"),
+        "kein Umstellen nach dem Schema 5: {m}"
+    );
+    assert_eq!(abschnitt(&ws, FAELLE), Some((4, b"neu".to_vec())));
+}
+
+/// Eine neue Sitzung mit den Fundorten unter `root/plugins`: Das Plug-in lief darin noch nie
+/// (frisches [`Plugins`]). `aus` schaltet `test-faelle` gleich nach dem Start ab.
+fn neue_sitzung(ws: &mut Workspace, ctx: &egui::Context, root: &Path, aus: bool) {
+    ws.plugins = Plugins::new(orte_von(&root.join("plugins")), &ws.config);
+    ws.plugins.host.set_language("de");
+    if aus {
+        ws.plugins.set_enabled(FAELLE, false);
+    }
+    warten(ws, ctx);
+}
+
+/// Prüft nach dem ersten Start von `test-faelle` in der Sitzung: Der aktuelle Abschnitt ist
+/// umgestellt (ein eigener Schritt nach dem Schritt `de.anderes`), und das Verlaufsbild davor
+/// trägt den alten Abschnitt nur gesperrt.
+fn erst_gesperrt_dann_umgestellt(ws: &mut Workspace) {
+    assert_eq!(abschnitt(ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    let tab = ws.active_tab();
+    assert!(!tab.state.document.plugin_section(FAELLE).unwrap().read_only);
+    assert_eq!(tab.history().undo_len(), 2);
+    assert_eq!(
+        tab.undo_label().as_deref(),
+        Some("Daten von Test-Fälle umgestellt")
+    );
+    ws.active_tab_mut().undo().unwrap();
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FAELLE)
+        .unwrap()
+        .clone();
+    assert_eq!(s.schema, 2);
+    assert!(s.read_only, "das alte Bild ist gesperrt");
+    // Auch das Bild vor dem Schritt `de.anderes` (der Öffnungsstand).
+    ws.active_tab_mut().undo().unwrap();
+    assert!(
+        ws.active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .unwrap()
+            .read_only
+    );
+}
+
+/// Ein Schritt eines anderen Plug-ins, damit es ein älteres Verlaufsbild gibt.
+fn anderer_schritt(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    tab.state
+        .document
+        .set_plugin_section("de.anderes", PluginSection::new(1, b"z".to_vec()))
+        .unwrap();
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), 1);
+}
+
+/// Fall 1: Das Dokument öffnet ohne installiertes Plug-in; danach wird es installiert. Beim ersten
+/// Start werden aktueller Abschnitt und Verlaufsbilder mit altem Schema gesperrt und umgestellt.
+#[test]
+fn installed_after_open_locks_and_migrates() {
+    let (mut ws, ctx, root) = arbeitsbereich("nach-oeffnen-installiert", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    let user = root.join("plugins").join("benutzer");
+    let weg = root.join("plugins").join("benutzer-weg");
+    std::fs::rename(&user, &weg).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    neue_sitzung(&mut ws, &ctx, &root, false);
+    assert!(
+        !ws.plugins.host.entries().iter().any(|e| e.id == FAELLE),
+        "nicht installiert"
+    );
+    open_node(&mut ws, &doc);
+    let m = hinweis(&mut ws);
+    assert!(m.contains("nicht installiert"), "{m}");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    anderer_schritt(&mut ws);
+    // Installieren (wie aus dem Hinweis): Das Plug-in startet zum ersten Mal in der Sitzung.
+    std::fs::remove_dir_all(&user).unwrap();
+    std::fs::rename(&weg, &user).unwrap();
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    erst_gesperrt_dann_umgestellt(&mut ws);
+}
+
+/// Fall 2: Das Plug-in ist beim Öffnen aus (gleiches Schema, also keine Sperre), wird dann auf ein
+/// neues Schema aktualisiert und eingeschaltet: wie das Update eines laufenden Plug-ins.
+#[test]
+fn disabled_updated_enabled_locks_and_migrates() {
+    let (mut ws, ctx, root) = arbeitsbereich("aus-update-ein", Some(2));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    neue_sitzung(&mut ws, &ctx, &root, true);
+    assert_ne!(state(&ws), EntryState::Running);
+    open_node(&mut ws, &doc);
+    assert!(ws.prompt.is_none(), "gleiches Schema, kein Hinweis");
+    assert!(
+        !ws.active_tab()
+            .state
+            .document
+            .plugin_section(FAELLE)
+            .unwrap()
+            .read_only
+    );
+    anderer_schritt(&mut ws);
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 3);
+    ws.plugins.host.rescan(&Default::default());
+    einschalten(&mut ws, &ctx);
+    erst_gesperrt_dann_umgestellt(&mut ws);
+}
+
+/// Restlücke zu Fall 1: Das Plug-in lief schon mit Schema 3, wird deinstalliert, ein Dokument
+/// mit Schema 2 öffnet ohne Plug-in, dann kommt dieselbe Fassung (Schema 3) wieder. Der neue
+/// Start zählt als erster Start: Der Abschnitt wird gesperrt und umgestellt.
+/// Ein Neustart des Plug-ins nach Rückgängig der Umstellung legt keinen neuen Schritt an: Der
+/// gesperrte ältere Abschnitt bleibt gesperrt, der Wiederholen-Stapel bleibt erhalten.
+#[test]
+fn restart_after_undone_upgrade_keeps_redo() {
+    let (mut ws, ctx, _root) = arbeitsbereich("neustart-nach-rueck", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    oeffnen_ohne_plugin(&mut ws, &doc);
+    anderer_schritt(&mut ws);
+    einschalten(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    assert_eq!(ws.active_tab().history().undo_len(), 2);
+    ws.active_tab_mut().undo().unwrap();
+    bild(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    assert_eq!(ws.active_tab().history().redo_len(), 1);
+    // Neustart: aus und wieder ein.
+    ws.plugins.host.set_enabled(FAELLE, false);
+    warten(&mut ws, &ctx);
+    assert_ne!(state(&ws), EntryState::Running);
+    einschalten(&mut ws, &ctx);
+    let tab = ws.active_tab();
+    assert_eq!(tab.history().undo_len(), 1, "kein neuer Schritt");
+    assert_eq!(tab.history().redo_len(), 1, "Wiederholen bleibt");
+    assert!(tab.state.document.plugin_section(FAELLE).unwrap().read_only);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+}
+
+#[test]
+fn reinstalled_same_schema_locks_and_migrates() {
+    let (mut ws, ctx, root) = arbeitsbereich("wieder-installiert", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    bild(&mut ws, &ctx);
+    ws.plugins.host.uninstall(FAELLE).unwrap();
+    ws.plugins.host.rescan(&Default::default());
+    warten(&mut ws, &ctx);
+    assert!(
+        !ws.plugins.host.entries().iter().any(|e| e.id == FAELLE),
+        "nicht installiert"
+    );
+    open_node(&mut ws, &doc);
+    let m = hinweis(&mut ws);
+    assert!(m.contains("nicht installiert"), "{m}");
+    bild(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    anderer_schritt(&mut ws);
+    // Dieselbe Fassung mit Schema 3 wieder installieren.
+    orte(&root.join("plugins"), Some(3));
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    erst_gesperrt_dann_umgestellt(&mut ws);
+}
+
+#[test]
+fn update_with_open_document_migrates() {
+    let (mut ws, ctx, root) = arbeitsbereich("update-offen", Some(2));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    open_node(&mut ws, &doc);
+    meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    // Update des Plug-ins auf Schema 3 bei offenem Dokument.
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 3);
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FAELLE)
+        .unwrap();
+    assert!(!s.read_only);
+}
+
+#[test]
+fn update_with_pending_section_reports_the_lock() {
+    // Ein ausstehender Abschnitt (Plug-in aus), das Plug-in wird auf ein älteres Schema
+    // aktualisiert: Die Sperre bleibt, aber nicht still.
+    let (mut ws, _ctx, root) = arbeitsbereich("update-ausstehend", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    oeffnen_ohne_plugin(&mut ws, &doc);
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 1);
+    ws.plugins.host.rescan(&Default::default());
+    ws.plugins.host.set_enabled(FAELLE, true);
+    // Ohne Bild bis zum Lauf warten (die Meldungen der Plug-ins überschrieben sonst die der
+    // Umstellung); dann ein Durchgang.
+    let start = Instant::now();
+    while state(&ws) != EntryState::Running {
+        let _ = ws.plugins.host.poll();
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    plugin_document::sync(&mut ws);
+    let m = ws.active_tab().state.message.clone().unwrap_or_default();
+    assert!(m.contains("neueren Version"), "{m:?}");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FAELLE)
+        .unwrap();
+    assert!(s.read_only);
+}
+
+#[test]
+fn save_during_migration() {
+    let (mut ws, ctx, _root) = arbeitsbereich("speichern-umstellung", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    oeffnen_ohne_plugin(&mut ws, &doc);
+    // Gespeichert wird der gesperrte Stand unverändert (Schema 2).
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_plugin_section("de.anderes", PluginSection::new(1, b"z".to_vec()))
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    ws.save_active("während der Umstellung", None).unwrap();
+    let dir = ws.library.as_ref().unwrap().document_dir(&doc).unwrap();
+    let gespeichert = |dir: &Path| {
+        let (info, _) = planora_project::docstore::peek(dir).unwrap();
+        let neueste = info.versions.iter().map(|v| v.number).max().unwrap();
+        let snap = planora_project::docstore::read_version(dir, neueste).unwrap();
+        match &snap.plugin_sections.get(FAELLE).unwrap().data {
+            SectionData::Loaded { bytes, .. } => {
+                (snap.plugin_sections[FAELLE].schema, bytes.to_vec())
+            }
+            SectionData::Damaged { .. } => panic!("beschädigt"),
+        }
+    };
+    assert_eq!(gespeichert(&dir), (2, b"alt".to_vec()));
+    // Läuft das Plug-in, wird umgestellt; die gespeicherte Version bleibt, was sie war, und die
+    // nächste Speicherung trägt das neue Schema.
+    einschalten(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    assert_eq!(gespeichert(&dir), (2, b"alt".to_vec()));
+    assert!(ws.active_tab().is_dirty());
+    ws.save_active("nach der Umstellung", None).unwrap();
+    assert_eq!(gespeichert(&dir), (3, b"v2:alt".to_vec()));
+}
+
+#[test]
+fn begin_with_empty_key() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("leerer-schluessel", None);
+    plugin_document::publish(&mut ws);
+    let mut services = ws.plugins.document.services();
+    // Ohne `label-key` gilt der übersetzte Name aus `begin`.
+    services
+        .document_begin(FAELLE, "", "Mein Schritt", false)
+        .unwrap();
+    services
+        .document_set(
+            FAELLE,
+            Section {
+                schema: 1,
+                bytes: b"x".to_vec(),
+            },
+        )
+        .unwrap();
+    services.document_commit(FAELLE).unwrap();
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(schritte(&ws), 1);
+    assert_eq!(
+        ws.active_tab().undo_label().as_deref(),
+        Some("Mein Schritt")
+    );
+}
+
+#[test]
+fn growth_over_sum_refused() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("summe", None);
+    // Sieben fremde Abschnitte mit je 64 MiB (dieselben Bytes) und ein achter mit einem Byte:
+    // 448 MiB + 1 Byte belegen die anderen Abschnitte.
+    let bytes: Arc<[u8]> = Arc::from(vec![0u8; 64 << 20]);
+    let hash = PluginSection::hash_of(&bytes);
+    let tab = ws.active_tab_mut();
+    for i in 0..7 {
+        tab.state
+            .document
+            .set_plugin_section(
+                &format!("de.fremd{i}"),
+                PluginSection {
+                    schema: 1,
+                    data: SectionData::Loaded {
+                        bytes: Arc::clone(&bytes),
+                        hash,
+                    },
+                    read_only: false,
+                },
+            )
+            .unwrap();
+    }
+    tab.state
+        .document
+        .set_plugin_section("de.fremd7", PluginSection::new(1, vec![1]))
+        .unwrap();
+    plugin_document::publish(&mut ws);
+    let mut services = ws.plugins.document.services();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt", false)
+        .unwrap();
+    // 64 MiB − 1 Byte passen gerade noch (512 MiB insgesamt), 64 MiB nicht.
+    let mut set = |n: usize| {
+        services.document_set(
+            FAELLE,
+            Section {
+                schema: 1,
+                bytes: vec![2; n],
+            },
+        )
+    };
+    set((64 << 20) - 1).unwrap();
+    let e = set(64 << 20).unwrap_err();
+    assert!(e.contains("zusammen größer als 512 MiB"), "{e}");
+    services.document_rollback(FAELLE);
+}
+
+#[test]
+fn publish_tab_cancels_long_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-publish-tab", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert!(ws.plugins.host.has_long_step(FAELLE));
+    // Ein neuer Tab wird aktiv, ohne dass `publish` lief; das Bereitlegen eines Tabs
+    // (Ereignisse der Fläche) verwirft den Schritt des verlassenen.
+    ws.new_tab();
+    let neu = ws.active_tab().id;
+    plugin_document::publish_tab(&mut ws, neu);
+    assert!(!ws.plugins.host.has_long_step(FAELLE));
+    abbruch_gemeldet(&mut ws, &ctx);
+    assert_eq!(schritte(&ws), 0);
+}
+
+#[test]
+fn locked_tab_cancels_long_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-gesperrt", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    // Ein Wahlmodus sperrt das Dokument für Plug-ins (wie eine offene Skizze).
+    assert_eq!(ws.active_tab_mut().state.start_create_sketch(), Ok(None));
+    assert!(ws.plugins.host.has_long_step(FAELLE));
+    plugin_document::publish(&mut ws);
+    assert!(!ws.plugins.host.has_long_step(FAELLE));
+    abbruch_gemeldet(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+}
+
+#[test]
+fn open_sketch_cancels_long_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-skizze", None);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert!(ws.plugins.host.has_long_step(FAELLE));
+    // „Skizze erstellen“ mit gewählter Grundebene öffnet die Skizze sofort; der lange Schritt
+    // endet damit, nicht erst beim nächsten Bild oder Aufruf.
+    ws.active_tab_mut()
+        .state
+        .select_origin_plane(planora_app::state::StandardPlane::XY);
+    planora_app::commands::run_action(&mut ws, planora_app::keymap::Action::CreateSketch);
+    assert!(ws.active_tab().state.open_sketch_id().is_some());
+    assert!(!ws.plugins.host.has_long_step(FAELLE));
+    abbruch_gemeldet(&mut ws, &ctx);
+}
+
+#[test]
+fn redo_cancels_long_step() {
+    let (mut ws, ctx, _root) = arbeitsbereich("lang-wiederholen", None);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    verlauf(&mut ws, true);
+    assert_eq!(ws.active_tab().history().redo_len(), 1);
+    meldungen(&mut ws, &ctx);
+    plugin_document::run_command(&mut ws, FAELLE, "lang-beginn");
+    plugin_document::run_command(&mut ws, FAELLE, "lang-setzen-a");
+    assert!(ws.plugins.host.has_long_step(FAELLE));
+    // Strg+Y beendet den Schritt gleich und wiederholt nichts.
+    verlauf(&mut ws, false);
+    assert!(!ws.plugins.host.has_long_step(FAELLE));
+    assert_eq!(ws.active_tab().history().redo_len(), 1);
+    assert_eq!(schritte(&ws), 0);
+    abbruch_gemeldet(&mut ws, &ctx);
+}
+
+#[test]
+fn replace_state_texts() {
+    use planora_app::state::AppState;
+    let (mut ws, _ctx, _root) = arbeitsbereich("ersetzen", None);
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    assert_eq!(schritte(&ws), 1);
+    let vorher = stand(&mut ws).unwrap();
+    let mut anderer = AppState::new();
+    anderer
+        .document
+        .set_plugin_section(FAELLE, PluginSection::new(1, b"neu".to_vec()))
+        .unwrap();
+    let snap = anderer.snapshot();
+    ws.active_tab_mut()
+        .replace_state(AppState::from_snapshot(snap).unwrap());
+    plugin_document::publish(&mut ws);
+    // Ein ganz neuer Stand: neuer Verlauf, die Zähler laufen vorwärts, die Plug-ins sehen ihn.
+    assert_eq!(schritte(&ws), 0);
+    assert_eq!(ws.active_tab().history().redo_len(), 0);
+    let nachher = stand(&mut ws).unwrap();
+    assert_eq!(nachher.doc, vorher.doc);
+    assert_eq!(nachher.section, vorher.section + 1);
+    // Ein Zähler mehr als nötig schadet nie (etwa die neu gesetzten Texte), nie weniger.
+    assert!(nachher.model > vorher.model, "{vorher:?} -> {nachher:?}");
+    assert_eq!(plugin_sicht(&mut ws), Some(b"neu".to_vec()));
+}
+
+#[test]
+fn lost_commit_uses_section_rev() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("verloren", None);
+    plugin_document::publish(&mut ws);
+    let base = stand(&mut ws).unwrap();
+    // Das Plug-in schreibt `x`; der Dienst zählt den Commit.
+    let mut services = ws.plugins.document.services();
+    services
+        .document_begin(FAELLE, "schritt", "Schritt", false)
+        .unwrap();
+    services
+        .document_set(
+            FAELLE,
+            Section {
+                schema: 1,
+                bytes: b"x".to_vec(),
+            },
+        )
+        .unwrap();
+    services.document_commit(FAELLE).unwrap();
+    assert_eq!(
+        services.document_state(FAELLE).unwrap().section,
+        base.section + 1
+    );
+    // Im Tab steht `x` aber schon als offene Änderung (ohne Schritt): `apply_commits` macht aus
+    // ihr einen eigenen Schritt, der Commit selbst bleibt ohne Änderung und ist verloren.
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_plugin_section(FAELLE, PluginSection::new(1, b"x".to_vec()))
+        .unwrap();
+    plugin_document::apply_commits(&mut ws);
+    assert_eq!(
+        schritte(&ws),
+        1,
+        "nur die offene Änderung wurde ein Schritt"
+    );
+    let jetzt = stand(&mut ws).unwrap();
+    // Der verlorene Commit wird nachgezählt, auch wenn die offene Änderung schon zählte.
+    assert_eq!(jetzt.section, base.section + 2, "{base:?} -> {jetzt:?}");
+    assert_eq!(jetzt.model, base.model + 2);
+}
+
+#[test]
+fn counted_sections_filled_on_open() {
+    let (mut ws, _ctx, _root) = arbeitsbereich("gezaehlt-oeffnen", None);
+    let doc = dokument_mit(&mut ws, FAELLE, 1, b"alt");
+    open_node(&mut ws, &doc);
+    plugin_document::publish(&mut ws);
+    // Der Abschnitt gehört zum Ausgangsstand des Tabs: das Öffnen ist keine Änderung an ihm.
+    let s = stand(&mut ws).unwrap();
+    assert_eq!(s.section, 0, "{s:?}");
+    assert_eq!(s.model, 0, "{s:?}");
+    // Ändert das Plug-in ihn, zählt er.
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    let t = stand(&mut ws).unwrap();
+    assert_eq!((t.section, t.model), (1, 1));
+}
+
+#[test]
+fn undo_of_update_upgrade_leaves_the_old_section_locked() {
+    let (mut ws, ctx, root) = arbeitsbereich("update-rueckgaengig", Some(2));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    open_node(&mut ws, &doc);
+    // Ein Schritt davor, damit die Umstellung ein eigener Schritt wird.
+    let tab = ws.active_tab_mut();
+    tab.state
+        .document
+        .set_plugin_section("de.anderes", PluginSection::new(1, b"z".to_vec()))
+        .unwrap();
+    tab.observe_history(false);
+    meldungen(&mut ws, &ctx);
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 3);
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((3, b"v2:alt".to_vec())));
+    assert_eq!(schritte(&ws), 2);
+    // Rückgängig: alte Bytes, aber gesperrt wie nach dem Öffnen.
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FAELLE)
+        .unwrap();
+    assert!(s.read_only);
+    // Auch zwei Schritte zurück (vor dem Update entstanden) bleibt er gesperrt.
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    assert!(
+        ws.active_tab()
+            .state
+            .document
+            .plugin_section("de.anderes")
+            .is_none()
+    );
+    let tab = ws.active_tab();
+    assert!(
+        tab.state.document.plugin_section(FAELLE).unwrap().read_only,
+        "zwei Ebenen zurück noch gesperrt"
+    );
+    // Und wieder vor: derselbe gesperrte Stand.
+    ws.active_tab_mut().redo().unwrap();
+    let tab = ws.active_tab();
+    assert!(tab.state.document.plugin_section(FAELLE).unwrap().read_only);
+}
+
+#[test]
+fn update_with_same_schema_unlocks_and_keeps_bytes() {
+    let (mut ws, _ctx, root) = arbeitsbereich("update-gleich", Some(3));
+    let doc = dokument_mit(&mut ws, FAELLE, 2, b"alt");
+    oeffnen_ohne_plugin(&mut ws, &doc);
+    // Die neue Fassung verlangt nur noch Schema 2: nichts umzustellen, die Sperre fällt.
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 2);
+    ws.plugins.host.rescan(&Default::default());
+    ws.plugins.host.set_enabled(FAELLE, true);
+    let start = Instant::now();
+    while state(&ws) != EntryState::Running {
+        let _ = ws.plugins.host.poll();
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    plugin_document::sync(&mut ws);
+    assert_eq!(abschnitt(&ws, FAELLE), Some((2, b"alt".to_vec())));
+    let s = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_section(FAELLE)
+        .unwrap();
+    assert!(!s.read_only);
+    assert!(ws.active_tab().state.message.is_none());
+}
+
+#[test]
+fn update_locks_history_images_when_current_state_has_no_section() {
+    let (mut ws, ctx, root) = arbeitsbereich("update-verlauf", Some(1));
+    meldungen(&mut ws, &ctx);
+    // Das Plug-in legt seinen Abschnitt an (Schema 1), der Nutzer nimmt das zurück.
+    plugin_document::run_command(&mut ws, FAELLE, "transaktion");
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), None);
+    meldungen(&mut ws, &ctx);
+    // Update auf Schema 2.
+    let user = root.join("plugins").join("benutzer");
+    manifest_aendern(&manifest(&user), "0.2.0", 2);
+    ws.plugins.host.rescan(&Default::default());
+    warten_mit_meldungen(&mut ws, &ctx);
+    assert_eq!(state(&ws), EntryState::Running);
+    // Wiederholen bringt den alten Abschnitt zurück, aber gesperrt.
+    ws.active_tab_mut().redo().unwrap();
+    assert_eq!(abschnitt(&ws, FAELLE), Some((1, b"b".to_vec())));
+    let tab = ws.active_tab();
+    assert!(tab.state.document.plugin_section(FAELLE).unwrap().read_only);
 }

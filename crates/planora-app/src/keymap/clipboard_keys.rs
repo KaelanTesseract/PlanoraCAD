@@ -50,8 +50,9 @@ pub fn clipboard_events_as_keys(events: &mut Vec<Event>, typing: bool, latch: &m
 }
 
 /// Macht aus `Copy`, `Cut` und `Paste` gedrückte Tasten C, X, V mit den gehaltenen Umschalttasten
-/// `held` (siehe das Modul). Nur mit Strg: Umschalt+Entf, Umschalt+Einfg und Ähnliches bleiben,
-/// was sie sind; Strg+Umschalt+C wird die Taste Strg+Umschalt+C (nicht Strg+C).
+/// `held` (siehe das Modul). Mit Strg, dazu die Windows-Klassiker Umschalt+Entf (Ausschneiden)
+/// und Umschalt+Einfg (Einfügen) nur mit Umschalt allein; Strg+Umschalt+C wird die Taste
+/// Strg+Umschalt+C (nicht Strg+C).
 /// `typing`: Ein Textfeld hat die Tastatur; dann bleibt alles, wie es ist. Nur der Riegel läuft
 /// mit: Ein `Paste` im Feld gehört zum Loslassen von V, das nach einem Fokuswechsel kommen kann.
 pub fn clipboard_events_as_keys_with(
@@ -75,15 +76,24 @@ pub fn clipboard_events_as_keys_with(
         return;
     }
     let ctrl = has_ctrl(&held);
+    // Windows-Klassiker (egui meldet sie als `Cut`/`Paste` mit nur Umschalt): Umschalt+Entf wie
+    // Strg+X, Umschalt+Einfg wie Strg+V (Strg+Einfg kommt als `Copy` mit Strg, also wie Strg+C).
+    let classic = !ctrl && held.shift && !held.alt;
     let mut out = Vec::with_capacity(events.len());
     for e in events.drain(..) {
         match e {
             Event::Copy if ctrl => out.push(press(Key::C, held)),
             Event::Cut if ctrl => out.push(press(Key::X, held)),
+            Event::Cut if classic => out.push(press(Key::X, Modifiers::COMMAND)),
             Event::Paste(text) if ctrl => {
                 latch.paste_seen = true;
                 latch.text = Some(text);
                 out.push(press(Key::V, held));
+            }
+            Event::Paste(text) if classic => {
+                // Kein Loslassen von V folgt (es ist Einfg): der Riegel bleibt unberührt.
+                latch.text = Some(text);
+                out.push(press(Key::V, Modifiers::COMMAND));
             }
             Event::Key {
                 key: Key::V,

@@ -15,6 +15,10 @@ pub const UNKNOWN_BODY: &str = "unknown-body";
 pub const NOT_OWNER: &str = "not-owner";
 /// `params` über 1 MiB.
 pub const PARAMS_TOO_LARGE: &str = "params-too-large";
+/// Das Byte-Budget eines Schritts oder die Summengrenze der Plug-in-Netze im Dokument
+/// ([`crate::MAX_DOCUMENT_PLUGIN_MESH_BYTES`]) ist überschritten; der Host meldet dieselbe
+/// Kennung für das Budget eines Schritts.
+pub const STEP_TOO_LARGE: &str = "step-too-large";
 /// Mehr Änderungen in einem Schritt als erlaubt.
 pub const TOO_MANY_BODIES: &str = "too-many-bodies";
 /// Das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht
@@ -30,6 +34,7 @@ pub const BODY_CODES: &[&str] = &[
     UNKNOWN_BODY,
     NOT_OWNER,
     PARAMS_TOO_LARGE,
+    STEP_TOO_LARGE,
     TOO_MANY_BODIES,
     DOCUMENT_CHANGED,
     IN_USE,

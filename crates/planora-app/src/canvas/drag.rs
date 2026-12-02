@@ -1,12 +1,14 @@
 //! Ziehen der Auswahl auf der Zeichenfläche (Plug-ins Etappe 3, Task 11).
 //!
-//! Ein linker Druck auf ein gewähltes Element ohne Werkzeug, über die Ziehschwelle von egui
-//! bewegt, beginnt das Ziehen ([`CanvasViewState::begin_drag`]). Dabei wird einmal ein Netz der
-//! Auswahl samt Zieh-Ebene des Plug-ins (`set-drag-layer`) gebaut und je Bild nur mit einem
-//! `TSTransform` versetzt gezeichnet, die Originale gedämpft darunter
-//! ([`CanvasViewState::drag_frame`]). Gefangen wird der Ankerpunkt (der nächste Eckpunkt der
+//! Ein linker Druck auf ein gewähltes Element ohne Werkzeug, weiter als
+//! [`super::tool::CLICK_SLOP_PX`] bewegt, beginnt das Ziehen ([`CanvasViewState::begin_drag`]);
+//! auch wenn Bewegung und Loslassen im selben Bild ankommen.
+//! Dabei wird ein Netz der Auswahl samt Zieh-Ebene des Plug-ins (`set-drag-layer`) gebaut und je
+//! Bild nur mit einem `TSTransform` versetzt gezeichnet, die Originale gedämpft darunter
+//! ([`CanvasViewState::drag_frame`]); neu gebaut wird es nur bei anderem Maßstab oder geändertem
+//! Speicher. Gefangen wird der Ankerpunkt (der nächste Eckpunkt der
 //! gezogenen Elemente am Druckpunkt, sonst der Druckpunkt) an Fangpunkten und Gitter
-//! ([`super::snap::snap`]); Fangpunkte auf den gezogenen Elementen selbst fangen dabei nicht
+//! ([`super::snap::snap`]); die eigenen Fangpunkte der gezogenen Elemente fangen dabei nicht
 //! ([`own_snap_points`]). Während des Ziehens wird das Plug-in nicht aufgerufen.
 //!
 //! Loslassen legt `drag-finished(ids, dx, dy)` in die `outbox`; der Versatz bleibt bis zur
@@ -23,12 +25,8 @@ use super::tool::CanvasViewState;
 use egui::{Mesh, Painter, Pos2, Rect};
 use planora_plugin_api::draw::Geometry;
 use planora_plugin_host::runtime::SnapKind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-
-/// Ab so vielen Bildpunkten zwischen Druck und Zeiger beginnt das Ziehen (wie
-/// `egui::InputOptions::max_click_dist`).
-pub const DRAG_MIN_PX: f32 = 6.0;
 
 /// Ein laufendes Ziehen in Weltmaß (mm).
 #[derive(Clone, Debug, PartialEq)]
@@ -43,8 +41,9 @@ pub struct Drag {
     pub anchor: [f64; 2],
     /// Wie der versetzte Anker gefangen ist (für die Fangmarke).
     pub snap: SnapKind,
-    /// Fangpunkte auf den gezogenen Elementen (und der Zieh-Ebene) bei Beginn: Sie fangen nicht,
-    /// sonst klebte das Ziehen in 8 px um die Ausgangslage fest.
+    /// Die eigenen Fangpunkte der gezogenen Elemente (und der Zieh-Ebene): Sie fangen nicht,
+    /// sonst klebte das Ziehen in 8 px um die Ausgangslage fest. Neu bestimmt, wenn sich der
+    /// Speicher während des Ziehens ändert ([`CanvasViewState::drag_frame`]).
     pub exclude: Arc<SnapExclude>,
 }
 
@@ -92,7 +91,8 @@ impl Drag {
     }
 }
 
-/// Die Netze eines Ziehens, einmal bei Beginn gebaut (siehe [`mesh::drag_meshes`]).
+/// Die Netze eines Ziehens, bei Beginn gebaut (siehe [`mesh::drag_meshes`]) und neu nur, wenn
+/// sich Maßstab oder Speicher ändern.
 #[derive(Debug)]
 pub struct DragMesh {
     /// Was im Netz steht: die Auswahl, dann die Zieh-Ebene des Plug-ins.
@@ -101,6 +101,8 @@ pub struct DragMesh {
     pub dim: Arc<Mesh>,
     pub origin: [f64; 2],
     pub built_px_per_mm: f32,
+    /// Die Revision des Speichers beim Bau.
+    pub built_revision: u64,
 }
 
 /// Die Eckpunkte eines Elements (Fangpunkte der Form).
@@ -138,27 +140,35 @@ fn corners(g: &Geometry, out: &mut Vec<[f64; 2]>) {
 /// So nah (mm) muss ein Fangpunkt an einem Eckpunkt liegen, damit er zum Element gehört.
 const OWN_SNAP_EPS_MM: f64 = 1e-6;
 
-/// Die Fangpunkte des Speichers, die auf einem Eckpunkt der Elemente `ids` liegen (höchstens
-/// [`OWN_SNAP_EPS_MM`] entfernt): die eigenen Fangpunkte des Gezogenen.
+/// Die eigenen Fangpunkte der Elemente `ids`: die Fangpunkte ihrer Ebene, die auf einem ihrer
+/// Eckpunkte liegen (höchstens [`OWN_SNAP_EPS_MM`] entfernt). Fangpunkte tragen im Vertrag keine
+/// Kennung des Elements; die Ebene ordnet sie zu. Ein Fangpunkt einer anderen Ebene an derselben
+/// Stelle gehört nicht dazu und fängt weiter.
 pub fn own_snap_points(store: &CanvasStore, ids: &[u64]) -> SnapExclude {
     let cell = |v: f64| (v / OWN_SNAP_EPS_MM).round() as i64;
+    let mut keys: HashMap<&str, HashSet<(i64, i64)>> = HashMap::new();
     let mut pts = Vec::new();
     for id in ids {
-        if let Some((_, e)) = store.element(*id) {
+        if let Some((l, e)) = store.element(*id) {
+            pts.clear();
             corners(&e.geometry, &mut pts);
+            keys.entry(l.info.id.as_str())
+                .or_default()
+                .extend(pts.iter().map(|p| (cell(p[0]), cell(p[1]))));
         }
     }
-    let keys: HashSet<(i64, i64)> = pts.iter().map(|p| (cell(p[0]), cell(p[1]))).collect();
     let mut out = SnapExclude::new();
-    if keys.is_empty() {
-        return out;
-    }
-    for q in store.snap_points() {
-        let (x, y) = (cell(q[0]), cell(q[1]));
-        // Auch die Nachbarzellen: ein Rundungsfehler an der Zellgrenze trennt sonst Gleiches.
-        let near = (-1..=1).any(|dx| (-1..=1).any(|dy| keys.contains(&(x + dx, y + dy))));
-        if near {
-            out.insert(snap::exclude_key(q));
+    for (layer, snap) in store.snap_layers() {
+        let Some(keys) = keys.get(layer) else {
+            continue;
+        };
+        for &q in snap {
+            let (x, y) = (cell(q[0]), cell(q[1]));
+            // Auch die Nachbarzellen: ein Rundungsfehler an der Zellgrenze trennt sonst Gleiches.
+            let near = (-1..=1).any(|dx| (-1..=1).any(|dy| keys.contains(&(x + dx, y + dy))));
+            if near {
+                out.insert(layer, q);
+            }
         }
     }
     out
@@ -202,25 +212,34 @@ impl CanvasViewState {
     }
 
     /// Beginnt das Ziehen der Elemente `ids` am Druckpunkt `start` (Welt): Anker bestimmen und
-    /// das Netz der Auswahl samt Zieh-Ebene einmal bauen.
+    /// das Netz der Auswahl samt Zieh-Ebene bauen.
     pub fn begin_drag(&mut self, store: &CanvasStore, ids: Vec<u64>, start: [f64; 2]) {
         let anchor = anchor_of(store, &ids, start, self.snap_tol_mm());
-        let own: HashSet<u64> = ids.iter().copied().collect();
-        let mut all = ids.clone();
+        self.drag = Some(Drag::begin(ids, start, anchor));
+        self.rebuild_drag(store);
+        self.drag_sent = false;
+        self.drag_press = None;
+        self.boxing = None;
+    }
+
+    /// Baut Netz und eigene Fangpunkte des laufenden Ziehens zum jetzigen Maßstab und Speicher.
+    fn rebuild_drag(&mut self, store: &CanvasStore) {
+        let Some(d) = &mut self.drag else {
+            return;
+        };
+        let own: HashSet<u64> = d.ids.iter().copied().collect();
+        let mut all = d.ids.clone();
         all.extend(store.drag_layer.iter().filter(|id| !own.contains(id)));
-        let exclude = own_snap_points(store, &all);
-        let (moved, dim) = mesh::drag_meshes(store, &all, &ids, &self.xform, self.cache.dark());
+        d.exclude = Arc::new(own_snap_points(store, &all));
+        let (moved, dim) = mesh::drag_meshes(store, &all, &d.ids, &self.xform, self.cache.dark());
         self.drag_mesh = Some(DragMesh {
             ids: all,
             moved: Arc::new(moved),
             dim: Arc::new(dim),
             origin: self.xform.center_mm,
             built_px_per_mm: self.xform.px_per_mm,
+            built_revision: store.revision,
         });
-        self.drag = Some(Drag::begin(ids, start, anchor).excluding(exclude));
-        self.drag_sent = false;
-        self.drag_press = None;
-        self.boxing = None;
     }
 
     /// Der Zeiger am Weltpunkt `p` (Welt) zieht weiter; nach dem Loslassen nicht mehr.
@@ -246,6 +265,14 @@ impl CanvasViewState {
     ) {
         if self.drag.is_none() {
             return;
+        }
+        // Zoom (`view-changed`) oder eine Änderung des Speichers während des Ziehens: Netz und
+        // eigene Fangpunkte neu (Strichbreiten in Bildschirmpunkten, Rundungen, Zieh-Ebene).
+        let stale = self.drag_mesh.as_ref().is_none_or(|m| {
+            m.built_px_per_mm != self.xform.px_per_mm || m.built_revision != store.revision
+        });
+        if stale && !self.drag_sent {
+            self.rebuild_drag(store);
         }
         let p = self.xform.to_world(rect, pointer);
         self.drag_to(store, p);

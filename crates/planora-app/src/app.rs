@@ -1426,12 +1426,21 @@ impl PlanoraApp {
         // Tab gehört der Triade nur, wenn sie zu sehen ist (3D-Skizze und Zeichenwerkzeug); sonst
         // bleibt er, wie er war (Gesamtprüfung).
         let triad_shown = self.triad_shown();
-        let pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, |a| {
+        let want = |a: Action| {
             !is_history_key(a)
                 && a != Action::SketchLockZ
                 && (!is_triad_cycle(a) || triad_shown)
                 && !(windows && a.area() != keymap::Area::All)
-        });
+        };
+        let mut pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, want);
+        // Offene Skizze im Tab einer Plug-in-Fläche: danach die Tasten der Fläche, soweit die
+        // Skizze sie nicht schon verbraucht hat.
+        if let Some(extra) = keymap::dispatch::extra_area(&self.ws.active_tab().state) {
+            let more = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, extra, |a| {
+                a.area() == extra && want(a)
+            });
+            pressed.extend(more);
+        }
         if pressed.contains(&Action::SketchTriadCycleHandle) {
             // Tab gehört der Triade, nicht dem Wechsel des Fokus (wie bei der Skizzenbemaßung).
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
@@ -1749,12 +1758,26 @@ pub(crate) fn redo_active(ws: &mut Workspace) {
 }
 
 fn history_step(ws: &mut Workspace, undo: bool) {
-    // Wie in Fusion bricht Rückgängig (und Wiederholen) einen offenen Befehl ab: ein offener
-    // langer Schritt eines Plug-ins wird verworfen, und der Verlauf bleibt diesmal unberührt.
+    // Eine Regel wie in Fusion: Rückgängig (und Wiederholen) bricht zuerst alles Laufende ab –
+    // einen offenen langen Schritt eines Plug-ins (verworfen) und die Werkzeuge der Zeichenfläche
+    // (`tool-ended(cancelled)`, nur lesend, hinterlässt nichts). Wurde etwas abgebrochen, endet
+    // dieser Tastendruck dort, und der Verlauf bleibt unberührt; erst der nächste springt.
     let active = ws.active_tab().id;
-    if crate::plugin_document::cancel_long_steps(ws, Some(active)) {
+    let long = crate::plugin_document::cancel_long_steps(ws, Some(active));
+    let tools = crate::plugin_canvas::end_tools(
+        ws,
+        active,
+        planora_plugin_host::runtime::ToolEnd::Cancelled,
+    );
+    crate::plugin_canvas::deliver(ws);
+    if long || tools {
         return;
     }
+    step_history(ws, undo);
+}
+
+/// Der Schritt im Verlauf des aktiven Tabs ([`history_step`] ohne das Ende der Werkzeuge).
+fn step_history(ws: &mut Workspace, undo: bool) {
     let tab = ws.active_tab_mut();
     let blocked = if undo {
         tab.undo_blocked()

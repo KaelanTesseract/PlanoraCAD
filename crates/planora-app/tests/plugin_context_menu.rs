@@ -595,3 +595,24 @@ fn endless_context_menu_counts_as_failure() {
         }
     }
 }
+
+/// E4-006: Wechselt der Arbeitsbereich auf anderem Weg als über `switch_area` (etwa durch eine
+/// Zeichnung im Baum oder weil das Plug-in ausfällt), schließt das offene Kontextmenü der Fläche
+/// trotzdem; es steht beim Zurückkehren nicht wieder da.
+#[test]
+fn context_menu_closes_on_area_switch() {
+    use planora_app::drawing_state::WorkArea;
+    let mut ws = mit_element();
+    plugin_canvas::switch_area(&mut ws, WorkArea::Plugin(w()));
+    rechtsklick(&mut ws, 0.0, 2.5);
+    assert!(menue(&ws).is_some());
+    // Der Bereich wird gesetzt, ohne `switch_area`.
+    ws.active_tab_mut().state.drawing_ui.area = WorkArea::Model;
+    plugin_document::sync(&mut ws);
+    assert!(
+        menue(&ws).is_none(),
+        "das Menü gehört der verlassenen Fläche"
+    );
+    plugin_canvas::switch_area(&mut ws, WorkArea::Plugin(w()));
+    assert!(menue(&ws).is_none(), "und steht nicht wieder da");
+}

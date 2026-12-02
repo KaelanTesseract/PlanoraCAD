@@ -69,6 +69,18 @@ pub struct OpenPluginDialog {
     /// Getippter Text der Zahlenfelder je Feld-id (auch halbfertig oder eine ungültige Formel);
     /// der Wert in [`OpenPluginDialog::values`] ist der letzte gültige.
     pub number_texts: BTreeMap<String, String>,
+    /// In welcher Anzeigeeinheit der Text eines Längenfelds steht und ob der Nutzer ihn getippt
+    /// hat ([`TextUnit`]); beim Wechsel der Einheit schreibt sich nur ein unberührtes Feld neu.
+    number_units: BTreeMap<String, TextUnit>,
+    /// Eine Ablehnung beim Übernehmen (etwa „zu groß“): das Feld, bei dem sie steht (ohne
+    /// Feld unter allen Feldern), und die Meldung. Der Aufrufer setzt sie und löscht sie bei
+    /// der nächsten Änderung.
+    pub error: Option<(Option<String>, String)>,
+    /// Wurde die Meldung in [`OpenPluginDialog::error`] in diesem Lauf bei ihrem Feld gezeichnet?
+    error_drawn: bool,
+    /// Zählt die Öffnungen: Der Klappzustand der Gruppen gehört zu einer Öffnung des Dialogs und
+    /// ist nach dem Schließen vergessen.
+    open_serial: u64,
     /// Die kleine Welt je `preview`-Feld; neu gebaut nur, wenn die Bytes wechseln.
     previews: BTreeMap<String, PreviewCache>,
     /// Das `pick`-Feld, für das gerade im Modell gewählt wird.
@@ -82,6 +94,18 @@ pub struct OpenPluginDialog {
     pub clip_events: Vec<egui::Event>,
 }
 
+/// Einheit, in der der Text eines Zahlenfelds steht.
+#[derive(Clone, Copy, Debug)]
+struct TextUnit {
+    /// Die Anzeigeeinheit, in der der Text geschrieben oder getippt wurde.
+    unit: DisplayUnit,
+    /// Hat der Nutzer den Text getippt (und nicht das Programm geschrieben)?
+    edited: bool,
+}
+
+/// Zähler der Öffnungen ([`OpenPluginDialog::open_serial`]).
+static OPEN_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Anfangswert eines Felds aus seiner Beschreibung.
 fn initial(kind: &FieldKind) -> Option<FieldValue> {
     match kind {
@@ -90,7 +114,11 @@ fn initial(kind: &FieldKind) -> Option<FieldValue> {
             None
         }
         FieldKind::Text(s) => Some(FieldValue::Text(s.clone())),
-        FieldKind::Number(n) => Some(FieldValue::Number((n.value, n.formula.clone()))),
+        // Ein Plug-in kann NaN oder unendlich als Startwert liefern: das Feld startet dann bei 0.
+        FieldKind::Number(n) => {
+            let value = if n.value.is_finite() { n.value } else { 0.0 };
+            Some(FieldValue::Number((value, n.formula.clone())))
+        }
         FieldKind::Toggle(b) => Some(FieldValue::Toggle(*b)),
         FieldKind::Choice((_, selected)) | FieldKind::Buttons((_, selected)) => {
             Some(FieldValue::Choice(selected.clone()))
@@ -99,6 +127,9 @@ fn initial(kind: &FieldKind) -> Option<FieldValue> {
         FieldKind::Pick(_) => Some(FieldValue::Picked(Picked::None)),
     }
 }
+
+/// Breiteste Beschriftungsspalte eines Plug-in-Dialogs (Punkte); längere Beschriftungen brechen um.
+const MAX_LABEL_W: f32 = 280.0;
 
 /// Eine Zahl für das Zahlenfeld: so kurz wie möglich, mit dem Trenner der Sprache.
 pub fn format_number(v: f64) -> String {
@@ -114,11 +145,62 @@ fn param_unit(u: Unit) -> ParamUnit {
     }
 }
 
+/// Wert für das Textfeld: wie `value_field_text`, aber sehr große und sehr kleine Beträge in
+/// wissenschaftlicher Schreibweise („1e300“), damit das Feld nicht hunderte Ziffern zeigt. Der
+/// Text bleibt verlustfrei lesbar (`resolve_number` nimmt „1e300“).
+fn value_text_short(value: f64, unit: ParamUnit) -> String {
+    // Der Text steht in der Anzeigeeinheit (Länge in Zoll umgerechnet), auch in der
+    // wissenschaftlichen Schreibweise; die Grenzen gelten für diese Zahl.
+    let shown = match (unit, planora_i18n::current_unit()) {
+        (ParamUnit::Length, u @ planora_i18n::DisplayUnit::Zoll) => u.to_display(value),
+        _ => value,
+    };
+    let a = shown.abs();
+    if a >= 1e15 || (a != 0.0 && a < 1e-9) {
+        planora_i18n::localize_decimal(&format!("{shown:e}"))
+    } else {
+        formula_field::value_field_text(value, unit)
+    }
+}
+
+/// `text` (Anzeigeeinheit `old`) mit ausdrücklicher Einheit `old` an jeder bloßen Länge, damit er in
+/// jeder Anzeigeeinheit denselben Wert hat; `None` bei leerem oder ungültigem Text.
+fn mark_unit(text: &str, unit: ParamUnit, scope: &ParamScope, old: DisplayUnit) -> Option<String> {
+    let lookup = |n: &str| scope.lookup(n);
+    match formula_field::classify(text)? {
+        FieldInput::Number(v) => {
+            // Wie `formula_field::resolve`: Schreibweisen, die der Formelleser nicht kennt („1e3“,
+            // „5.“), werden zuerst als Zahltext geschrieben, sonst wäre „1e3 mm“ ungültig.
+            let t = text.trim();
+            let t = if planora_feature::expr::parse(t).is_ok() {
+                t.to_string()
+            } else {
+                planora_feature::expr::value_text(v).ok()?
+            };
+            Some(format!("{t} {}", old.id()))
+        }
+        FieldInput::Formula(f) if old == DisplayUnit::Millimeter => {
+            // `display_formula` schreibt „mm“ nur, wenn die Zieleinheit nicht mm ist (bei mm gibt
+            // es den Text unverändert zurück). Hier ist `old` mm, die neue Anzeigeeinheit also
+            // zwingend eine andere; es gibt nur Zoll. Darum steht `Zoll` fest da.
+            Some(planora_feature::expr::display_formula(
+                &f,
+                unit,
+                &lookup,
+                DisplayUnit::Zoll,
+            ))
+        }
+        FieldInput::Formula(f) => {
+            planora_feature::expr::rewrite_bare_lengths(&f, unit, &lookup, old).ok()
+        }
+    }
+}
+
 /// Text eines Zahlenfelds aus Wert (mm bzw. Grad) und Formeltext des Plug-ins: die Formel, wie
 /// sie ist, sonst der Wert in der Anzeigeeinheit.
 fn number_text(value: f64, formula: &str, unit: ParamUnit) -> String {
     if formula.trim().is_empty() {
-        formula_field::value_field_text(value, unit)
+        value_text_short(value, unit)
     } else {
         formula.to_string()
     }
@@ -132,6 +214,21 @@ pub fn resolve_number(
     unit: ParamUnit,
     scope: &ParamScope,
 ) -> Result<(f64, String), String> {
+    resolve_number_in(text, unit, scope, current_unit())
+}
+
+/// Wie [`resolve_number`], der Text steht aber in der Anzeigeeinheit `shown` (ein getippter
+/// Text bleibt nach einem Wechsel der Einheit in seiner).
+fn resolve_number_in(
+    text: &str,
+    unit: ParamUnit,
+    scope: &ParamScope,
+    shown: DisplayUnit,
+) -> Result<(f64, String), String> {
+    planora_i18n::with_unit(shown, || resolve_now(text, unit, scope))
+}
+
+fn resolve_now(text: &str, unit: ParamUnit, scope: &ParamScope) -> Result<(f64, String), String> {
     match formula_field::classify(text) {
         None => Err(formula_field::empty()),
         Some(FieldInput::Number(v)) => {
@@ -166,6 +263,10 @@ impl OpenPluginDialog {
             },
             values: BTreeMap::new(),
             number_texts: BTreeMap::new(),
+            number_units: BTreeMap::new(),
+            error: None,
+            error_drawn: false,
+            open_serial: OPEN_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             previews: BTreeMap::new(),
             picking: None,
             picking_at_start: None,
@@ -181,6 +282,7 @@ impl OpenPluginDialog {
     pub fn reopen(&mut self, spec: Dialog) {
         let mut values = BTreeMap::new();
         let mut texts = BTreeMap::new();
+        let mut units = BTreeMap::new();
         for f in &spec.fields {
             let Some(fresh) = initial(&f.kind) else {
                 continue;
@@ -189,6 +291,9 @@ impl OpenPluginDialog {
                 Some(old) if std::mem::discriminant(&old) == std::mem::discriminant(&fresh) => {
                     if let Some(t) = self.number_texts.remove(&f.id) {
                         texts.insert(f.id.clone(), t);
+                    }
+                    if let Some(u) = self.number_units.remove(&f.id) {
+                        units.insert(f.id.clone(), u);
                     }
                     old
                 }
@@ -217,6 +322,7 @@ impl OpenPluginDialog {
         self.spec = spec;
         self.values = values;
         self.number_texts = texts;
+        self.number_units = units;
         if self.pick_kind() != kind {
             self.picking = None;
         }
@@ -244,7 +350,11 @@ impl OpenPluginDialog {
                 (None, Some(FieldValue::Number((v, formula)))) => number_text(*v, formula, unit),
                 _ => return false,
             };
-            resolve_number(&text, unit, scope).is_err()
+            let shown = self
+                .number_units
+                .get(&f.id)
+                .map_or_else(current_unit, |u| u.unit);
+            resolve_number_in(&text, unit, scope, shown).is_err()
         })
     }
 
@@ -411,6 +521,8 @@ pub fn content(
     bad: &mut bool,
 ) -> Option<(String, FieldValue)> {
     let id = d.window_id();
+    let serial = d.open_serial;
+    d.error_drawn = false;
     let fields = d.spec.fields.clone();
     let grouped: BTreeSet<&str> = fields
         .iter()
@@ -432,7 +544,8 @@ pub fn content(
                     .x
             })
         })
-        .fold(0.0_f32, f32::max);
+        .fold(0.0_f32, f32::max)
+        .min(MAX_LABEL_W);
     let mut changed = None;
     let mut segment: Vec<&Field> = Vec::new();
     let mut n = 0usize;
@@ -474,7 +587,7 @@ pub fn content(
                     .filter_map(|m| fields.iter().find(|g| g.id == *m))
                     .collect();
                 egui::CollapsingHeader::new(texts(title))
-                    .id_salt(id.with(("gruppe", &f.id)))
+                    .id_salt(id.with(("gruppe", serial, &f.id)))
                     .default_open(!collapsed)
                     .show_unindented(ui, |ui| {
                         let gid = id.with(("gruppe-felder", &f.id));
@@ -487,7 +600,23 @@ pub fn content(
         }
     }
     flush(ui, &mut segment, d, &mut changed, bad);
+    // Eine Meldung, die bei keinem gezeichneten Feld steht (ohne Feld oder in einer
+    // zugeklappten Gruppe), steht unter allen Feldern.
+    if !d.error_drawn
+        && let Some((_, text)) = &d.error
+    {
+        error_label(ui, text, ui.available_width());
+    }
     changed
+}
+
+/// Die Meldung `text` in der Fehlerfarbe, umgebrochen auf `width`.
+fn error_label(ui: &mut egui::Ui, text: &str, width: f32) {
+    let color = ui.visuals().error_fg_color;
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap());
+    });
 }
 
 /// Ein Raster mit den Feldern `fields`: links die Beschriftung, rechts die Eingabe.
@@ -509,7 +638,11 @@ fn grid(
         .min_col_width(label_w)
         .show(ui, |ui| {
             for f in fields {
-                ui.label(texts(&f.label_key));
+                // Lange Beschriftungen brechen um, statt den Dialog zu verbreitern.
+                ui.scope(|ui| {
+                    ui.set_max_width(label_w);
+                    ui.add(egui::Label::new(texts(&f.label_key)).wrap());
+                });
                 if let Some(c) = field(ui, f, d, texts, env, bad) {
                     changed = Some((f.id.clone(), c));
                 }
@@ -519,9 +652,39 @@ fn grid(
     changed
 }
 
-/// Das Eingabeelement des Felds `f` (rechte Spalte); `Some(neuer Wert)` nach einer Änderung.
-/// Ein Zahlenfeld mit ungültigem Text setzt `invalid` (dann ist „OK“ gesperrt).
+/// Das Eingabeelement des Felds `f` (rechte Spalte), darunter die Meldung des Felds
+/// ([`OpenPluginDialog::error`]); `Some(neuer Wert)` nach einer Änderung. Ein Zahlenfeld mit
+/// ungültigem Text setzt `invalid` (dann ist „OK“ gesperrt).
 fn field(
+    ui: &mut egui::Ui,
+    f: &Field,
+    d: &mut OpenPluginDialog,
+    texts: &dyn Fn(&str) -> String,
+    env: &DialogEnv<'_>,
+    invalid: &mut bool,
+) -> Option<FieldValue> {
+    let width = ui.available_width().max(160.0);
+    let message = match &d.error {
+        Some((Some(target), text)) if *target == f.id => Some(text.clone()),
+        _ => None,
+    };
+    let Some(message) = message else {
+        return field_input(ui, f, d, texts, env, invalid);
+    };
+    // Ein Raster gibt jedem Element eine eigene Zelle: Eingabe und Meldung gehören in eine.
+    let out = ui
+        .vertical(|ui| {
+            let out = field_input(ui, f, d, texts, env, invalid);
+            error_label(ui, &message, width);
+            out
+        })
+        .inner;
+    d.error_drawn = true;
+    out
+}
+
+/// Das Eingabeelement allein ([`field`]).
+fn field_input(
     ui: &mut egui::Ui,
     f: &Field,
     d: &mut OpenPluginDialog,
@@ -535,6 +698,7 @@ fn field(
     let OpenPluginDialog {
         values,
         number_texts,
+        number_units,
         picking,
         picking_at_start,
         previews,
@@ -543,7 +707,7 @@ fn field(
     match (values.get_mut(id), &f.kind) {
         (None, FieldKind::Preview((height, _))) => {
             match previews.get_mut(id) {
-                Some(p) => preview::show(ui, *height as f32, p, env.package_dir),
+                Some(p) => preview::show(ui, width, *height as f32, p, env.package_dir),
                 None => {
                     ui.label("");
                 }
@@ -560,14 +724,40 @@ fn field(
         }
         (Some(FieldValue::Number((v, formula))), FieldKind::Number(n)) => {
             let unit = param_unit(n.unit);
+            let now = current_unit();
             let text = number_texts
                 .entry(id.to_string())
                 .or_insert_with(|| number_text(*v, formula, unit));
+            let written = number_units.entry(id.to_string()).or_insert(TextUnit {
+                unit: now,
+                edited: false,
+            });
+            // Wechselt die Anzeigeeinheit, schreibt sich ein unberührtes Längenfeld in der neuen
+            // neu (der Wert bleibt). Jeder andere nicht leere Text (getippte Zahl, Formel) trägt
+            // die alte Einheit danach ausdrücklich („10“ → „10 mm“, „a + 5“ → „(a) * 1 mm + …“),
+            // damit Anzeige und Wert übereinstimmen; ein Text mit Einheit und ein ungültiger
+            // Text bleiben, wie sie sind.
+            if written.unit != now {
+                if unit != ParamUnit::Length {
+                    written.unit = now;
+                } else if !written.edited && formula.is_empty() {
+                    *text = number_text(*v, formula, unit);
+                    written.unit = now;
+                } else {
+                    if let Some(marked) = mark_unit(text, unit, env.scope, written.unit) {
+                        *text = marked;
+                    }
+                    written.unit = now;
+                }
+            }
             let o = FormulaField::new(win.with(("zahl", id)), text, unit)
                 .width((width - 90.0).max(120.0))
                 .label(texts(&f.label_key))
                 .show(ui, env.scope);
-            let resolved = resolve_number(text, unit, env.scope);
+            if o.response.changed() {
+                written.edited = true;
+            }
+            let resolved = resolve_number_in(text, unit, env.scope, written.unit);
             if resolved.is_err() {
                 *invalid = true;
             }
@@ -580,13 +770,18 @@ fn field(
                 *formula = typed.clone();
                 out = Some(FieldValue::Number((*value, typed.clone())));
             }
-            // Ohne Eingabefokus steht eine reine Zahl mit dem Trenner der aktuellen Sprache da.
+            // Ohne Eingabefokus steht eine reine Zahl mit dem Trenner der aktuellen Sprache (und
+            // in der aktuellen Einheit) da.
             if !o.response.has_focus()
                 && formula.is_empty()
                 && matches!(formula_field::classify(text), Some(FieldInput::Number(_)))
                 && resolved.as_ref().is_ok_and(|(value, _)| value == v)
             {
-                *text = formula_field::value_field_text(*v, unit);
+                *text = value_text_short(*v, unit);
+                *written = TextUnit {
+                    unit: now,
+                    edited: false,
+                };
             }
             out
         }

@@ -442,6 +442,69 @@ fn spline_polyline_tolerance() {
     }
 }
 
+/// Restpunkte Task 13 (E2-038): Die Toleranz gilt auch zwischen den Stützstellen. Eine Spitze
+/// (1 mm hoch) in dicht beieinander liegenden Knoten fällt zwischen die gleichmäßigen
+/// Anfangsstücke und die Prüfpunkte bei ¼, ½ und ¾; die Polylinie muss sie trotzdem treffen.
+#[test]
+fn spline_tolerance_between_knots() {
+    let curve = planora_math::nurbs::NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 0.5, 0.5001, 0.5002, 1.0, 1.0],
+        vec![
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(5.0, 0.0, 0.0),
+            DVec3::new(5.0005, 1.0, 0.0),
+            DVec3::new(5.001, 0.0, 0.0),
+            DVec3::new(10.0, 0.0, 0.0),
+        ],
+        vec![1.0; 5],
+    )
+    .unwrap();
+    let poly = planora_app::plugin_model::polyline_of(&curve);
+    let mut us: Vec<f64> = (0..=5000).map(|k| k as f64 / 5000.0).collect();
+    us.extend([0.5, 0.50005, 0.5001, 0.50015, 0.5002]);
+    let max = us
+        .iter()
+        .map(|&u| {
+            let q = curve.point(u);
+            abstand(DVec2::new(q.x, q.y), &poly)
+        })
+        .fold(0.0f64, f64::max);
+    assert!(max <= TOL, "Sehnenabweichung {max} mm: {poly:?}");
+}
+
+/// Restpunkte Task 13 (E2-039): Ändert sich eine Skizze in jedem Bild (Ziehen), rechnet das
+/// Programm ihre Profile nicht jedes Bild um: Der erste neue Stand wird gemessen und gemeldet,
+/// die folgenden warten, bis die Skizze ein Bild lang ruht; dann genau eine Messung und Meldung.
+#[test]
+fn dimension_drag_no_per_frame_recompute() {
+    let (mut ws, ctx) = arbeitsbereich("ziehen", Recht::Erlaubt);
+    let a = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (40.0, 40.0)));
+    assert_eq!(
+        modell(&bild_meldungen(&mut ws, &ctx)).len(),
+        1,
+        "neue Skizze"
+    );
+    let vorher = planora_app::plugin_model::profile_runs(&ws.plugins.document);
+    let mut gemeldet = Vec::new();
+    for k in 0..6 {
+        aendern(&mut ws, a, |sk| {
+            kreis(sk, (5.0 + 4.0 * k as f64, 20.0), 1.0)
+        });
+        gemeldet.extend(modell(&bild_meldungen(&mut ws, &ctx)));
+    }
+    let beim_ziehen = planora_app::plugin_model::profile_runs(&ws.plugins.document) - vorher;
+    assert!(beim_ziehen <= 1, "{beim_ziehen} Umrechnungen beim Ziehen");
+    assert_eq!(gemeldet.len(), 1, "nur der Anfang gemeldet: {gemeldet:?}");
+    // Loslassen: die Skizze ruht, eine Messung, eine Meldung; danach Ruhe.
+    let m = modell(&bild_meldungen(&mut ws, &ctx));
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].starts_with(&format!("modell [{}]", a.0)), "{m:?}");
+    assert_eq!(modell(&bild_meldungen(&mut ws, &ctx)), Vec::<String>::new());
+    let gesamt = planora_app::plugin_model::profile_runs(&ws.plugins.document) - vorher;
+    assert!(gesamt <= 2, "{gesamt} Umrechnungen");
+}
+
 #[test]
 fn change_notifies_once_per_frame() {
     let (mut ws, ctx) = arbeitsbereich("einmal", Recht::Erlaubt);
@@ -823,6 +886,7 @@ fn plugin_koerper(ws: &mut Workspace) -> FeatureId {
                     folder: None,
                     note: None,
                     params: b"x".to_vec().into(),
+                    probe: None,
                 },
             }],
         )
@@ -1056,6 +1120,32 @@ fn abbruch_ueber_die_frist() {
     assert!((d - 3.0).abs() < 1e-6, "{d}");
 }
 
+/// Restpunkte Task 13 (E2-018): Auch `sketches`, `profiles`, `profile` und `bodies` brechen bei
+/// der harten Frist des Aufrufs ab (`cancelled: …`); die Frist gilt nur für den einen Aufruf.
+#[test]
+fn model_queries_stop_at_deadline() {
+    let (mut ws, _ctx) = arbeitsbereich("frist-abfragen", Recht::Erlaubt);
+    let id = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 10.0)));
+    nutzer_quader(&mut ws, DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0));
+    let mut s = dienste(&mut ws);
+    let key = s.model_profiles(FAELLE, id.0).unwrap()[0].key.clone();
+    let abgebrochen = |e: String| assert!(e.starts_with("cancelled: "), "{e}");
+    s.model_deadline(FAELLE, Instant::now());
+    abgebrochen(s.model_sketches(FAELLE).unwrap_err());
+    s.model_deadline(FAELLE, Instant::now());
+    abgebrochen(s.model_profiles(FAELLE, id.0).unwrap_err());
+    s.model_deadline(FAELLE, Instant::now());
+    abgebrochen(s.model_profile(FAELLE, id.0, &key).unwrap_err());
+    s.model_deadline(FAELLE, Instant::now());
+    abgebrochen(s.model_bodies(FAELLE).unwrap_err());
+    // Ohne Meldung (oder mit einer Frist in der Zukunft) laufen sie durch.
+    assert_eq!(s.model_sketches(FAELLE).unwrap().len(), 1);
+    s.model_deadline(FAELLE, Instant::now() + Duration::from_secs(60));
+    assert_eq!(s.model_profiles(FAELLE, id.0).unwrap().len(), 1);
+    assert!(s.model_profile(FAELLE, id.0, &key).unwrap().is_some());
+    assert_eq!(s.model_bodies(FAELLE).unwrap().len(), 1);
+}
+
 /// Der Befehl `koerper` von `test-faelle` mit dem Fall `fall` (siehe Modulbeschreibung).
 fn koerper_fall(ws: &mut Workspace, ctx: &egui::Context, fall: u64) -> Vec<String> {
     plugin_document::run_command_in(
@@ -1259,4 +1349,132 @@ fn riesige_kennung_ist_none() {
     let mut d = dienste(&mut ws);
     assert_eq!(d.model_profile(FAELLE, id.0, &riesig), Ok(None));
     assert!(d.model_profile(FAELLE, id.0, &key).unwrap().is_some());
+}
+
+// ---- Restpunkte Task 13 (E2-040): „Profil lesen“ des Beispiel-Plug-ins --------------------------
+
+const HALLO: &str = "planora.beispiel-hallo";
+
+/// Arbeitsbereich mit dem laufenden Beispiel-Plug-in 0.2 (`model-read` dauerhaft erlaubt).
+fn arbeitsbereich_hallo(name: &str) -> (Workspace, egui::Context) {
+    planora_i18n::set_global(planora_i18n::german());
+    let root = common::temp_root(&format!("planora-plugin-model-{name}"));
+    let p = Places {
+        bundled: vec![root.join("mitgeliefert")],
+        user: root.join("benutzer"),
+        cache: root.join("cache"),
+    };
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
+    let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
+    plugin_places::install(&p, &pkg, None).unwrap();
+    let mut config = Config::default();
+    config.plugins.insert(
+        HALLO.to_string(),
+        planora_project::config::PluginConfig {
+            enabled: true,
+            rights: std::collections::BTreeMap::from([(
+                "model-read".to_string(),
+                "allowed".to_string(),
+            )]),
+            author: Some("Dennis Guse".to_string()),
+            net_hosts: Vec::new(),
+            source: Some("file".to_string()),
+            folder: None,
+            folder_write: false,
+            settings: Default::default(),
+        },
+    );
+    let mut ws = Workspace::new(None, config.clone());
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    ws.config_path = root.join("cfg").join("config.json");
+    ws.plugins = Plugins::new(p, &config);
+    ws.plugins.host.set_language("de");
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    theme::apply(&ctx, true);
+    let start = Instant::now();
+    while ws
+        .plugins
+        .host
+        .entries()
+        .iter()
+        .any(|e| e.state == EntryState::Loading)
+    {
+        bild(&mut ws, &ctx);
+        assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let running = ws
+        .plugins
+        .host
+        .entries()
+        .iter()
+        .any(|e| e.id == HALLO && e.state == EntryState::Running);
+    assert!(running, "Beispiel-Hallo läuft");
+    (ws, ctx)
+}
+
+/// „Profil lesen“: Der Befehl öffnet den Dialog mit dem Profil-Feld; „OK“ mit einem gewählten
+/// Profil liest es über `model.profiles` und meldet die Segmente; ohne Wahl „Kein Profil
+/// gewählt.“
+#[test]
+fn hallo_profile_read() {
+    use planora_plugin_host::runtime::{DialogEvent, FieldValue, Picked};
+    let (mut ws, ctx) = arbeitsbereich_hallo("hallo-profil");
+    let id = skizze(&mut ws, xy(), |sk| {
+        rechteck(sk, (0.0, 0.0), (40.0, 30.0));
+        kreis(sk, (20.0, 15.0), 5.0);
+    });
+    ws.plugins.host.run_command(HALLO, "profil-lesen");
+    for _ in 0..3 {
+        bild(&mut ws, &ctx);
+    }
+    assert_eq!(ws.plugins.dialogs.len(), 1, "Dialog offen");
+    assert_eq!(ws.plugins.dialogs[0].spec.id, "profil");
+    // Das Rechteck mit Loch (Index wie in `profiles()` der Skizze).
+    let (index, key) = {
+        let sk = ws.active_tab().state.document.sketch_of(id).unwrap();
+        let ex = sk.profiles();
+        let i = ex
+            .profiles
+            .iter()
+            .position(|p| p.holes.len() == 1)
+            .expect("Rechteck mit Loch");
+        (i, planora_sketch::profile_key(&ex.refs[i]))
+    };
+    ws.plugins.dialogs.clear();
+    plugin_document::publish(&mut ws);
+    ws.plugins.host.dialog_event(
+        HALLO,
+        "profil",
+        DialogEvent::Ok(vec![(
+            "profil".into(),
+            FieldValue::Picked(Picked::Profile((id.0, index as u32, key))),
+        )]),
+    );
+    let mut gesehen = Vec::new();
+    for _ in 0..3 {
+        gesehen.extend(bild_meldungen(&mut ws, &ctx));
+    }
+    assert!(
+        gesehen
+            .iter()
+            .any(|m| m.ends_with("Profil: 4 Segmente außen, 1 Löcher mit 1 Segmenten.")),
+        "{gesehen:?}"
+    );
+    // OK ohne gewähltes Profil.
+    ws.plugins.host.dialog_event(
+        HALLO,
+        "profil",
+        DialogEvent::Ok(vec![("profil".into(), FieldValue::Picked(Picked::None))]),
+    );
+    let mut gesehen = Vec::new();
+    for _ in 0..3 {
+        gesehen.extend(bild_meldungen(&mut ws, &ctx));
+    }
+    assert!(
+        gesehen.iter().any(|m| m.ends_with("Kein Profil gewählt.")),
+        "{gesehen:?}"
+    );
 }
