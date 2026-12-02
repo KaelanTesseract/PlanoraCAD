@@ -145,6 +145,10 @@ verrundeten Körper weiter. PlanoraCAD macht es genauso:
   index: 0 }` bei Verschieben und Verrunden. Bei Vereinigen gehen Bezüge auf das Ziel auf das
   Ergebnis; Bezüge auf das Werkzeug nur, wenn die Art das Werkzeug im Ergebnis aufgehen lässt
   (Vereinigung), sonst bleiben sie und werden wie in Fusion rot (das Werkzeug ist weg).
+- Umgeschrieben wird nur, was einen `BodyRef` trägt (Vereinigen, Verschieben, Verrunden). Leser
+  tragen `FaceRef`/`EdgeRef` nur mit `origin` und finden ihre Fläche über die sichtbaren Körper an
+  ihrer Stelle; sie folgen dem neuen Stand darum ohne Umschreiben (Test
+  `skizze_auf_flaeche_hinter_dem_marker_folgt_dem_neuen_stand`, Preflight F22).
 - Kanten- und Flächennamen hängen an ihrem Ursprungs-Feature (`naming_origin`) und bleiben
   unverändert; umgehängt wird nur der Körperstand.
 - Vor N kann es keinen Verbraucher von `r` geben, der noch gilt: Sonst wäre `r` am Marker nicht

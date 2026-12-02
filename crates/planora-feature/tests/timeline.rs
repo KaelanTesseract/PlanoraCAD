@@ -283,3 +283,262 @@ fn is_active_ist_vor_dem_marker() {
     d.delete_with_dependents(a).unwrap();
     assert!(!d.is_active(a), "gelöscht");
 }
+
+// ---- Umhängen der Verbraucher beim Einfügen am Marker (Spec §4.3) ----
+
+fn kind_of(d: &Document, id: FeatureId) -> FeatureKind {
+    d.feature(id).unwrap().kind.clone()
+}
+
+fn kind_in(s: &Snapshot, id: FeatureId) -> FeatureKind {
+    s.features.iter().find(|f| f.id == id).unwrap().kind.clone()
+}
+
+fn version(d: &Document, id: FeatureId) -> u64 {
+    d.feature(id).unwrap().version()
+}
+
+fn quader(d: &mut Document, name: &str, size: f64, origin: DVec3) -> FeatureId {
+    d.add_feature(
+        name,
+        FeatureKind::Box {
+            size: DVec3::splat(size),
+            origin,
+        },
+    )
+    .unwrap()
+}
+
+fn kombinieren(d: &mut Document, target: FeatureId, tool: FeatureId, op: BoolOp) -> FeatureId {
+    d.add_feature(
+        "Vereinigen",
+        FeatureKind::Boolean {
+            target: body(target),
+            tool: body(tool),
+            op,
+        },
+    )
+    .unwrap()
+}
+
+/// Verrunden (Radius 2) an der Kante Deckel/Wand 1 des Körpers von `of`.
+fn verrunden_auf(d: &mut Document, of: FeatureId) -> FeatureId {
+    let s = d.body(body(of)).unwrap();
+    let edge = EdgeRef::from_edge(
+        s,
+        edge_between(s, "Deckel", "Wand 1"),
+        &Tolerance::default(),
+    )
+    .unwrap();
+    d.add_feature(
+        "Rundung",
+        FeatureKind::Verrunden {
+            body: body(of),
+            edges: vec![edge],
+            art: BlendArt::Rundung { radius: 2.0 },
+            tangentenkette: true,
+        },
+    )
+    .unwrap()
+}
+
+/// X = Quader 10, Y = Quader 4 (ragt unten in X), C = Vereinigen(X, Y), Z = Quader abseits
+/// (unbeteiligt). Marker vor C. Liefert `[x, y, c, z]`.
+fn vereinigen_model() -> (Document, [FeatureId; 4]) {
+    let mut d = Document::new();
+    let x = quader(&mut d, "Quader 1", 10.0, DVec3::ZERO);
+    let y = quader(&mut d, "Quader 2", 4.0, DVec3::new(2.0, 2.5, -2.0));
+    let c = kombinieren(&mut d, x, y, BoolOp::Union);
+    assert_eq!(status(&d, c), FeatureStatus::Ok);
+    let z = quader(&mut d, "Quader 3", 2.0, DVec3::new(40.0, 0.0, 0.0));
+    d.set_marker(2).unwrap();
+    (d, [x, y, c, z])
+}
+
+/// Fusion: Ein vor C eingefügtes Verrunden auf X ersetzt X; C arbeitet mit dem verrundeten
+/// Körper weiter statt rot zu werden.
+#[test]
+fn verrunden_vor_vereinigen_eingefuegt_c_nutzt_f() {
+    let (mut d, [x, y, c, _]) = vereinigen_model();
+    let f = verrunden_auf(&mut d, x);
+    assert_eq!(d.marker(), 3);
+    assert_eq!(kind_of(&d, c).consumed_bodies()[0], body(f));
+    assert_eq!(
+        kind_of(&d, c).consumed_bodies()[1],
+        body(y),
+        "Werkzeug bleibt"
+    );
+    d.set_marker(d.features().len()).unwrap();
+    assert_eq!(status(&d, f), FeatureStatus::Ok);
+    assert_eq!(status(&d, c), FeatureStatus::Ok);
+    assert!(visible(&d).contains(&c));
+    d.check_invariants().unwrap();
+}
+
+/// Einfügen vor einem Verschieben und vor einem Verrunden: beide nutzen den neuen Stand.
+#[test]
+fn einfuegen_vor_verschieben_und_vor_verrunden_haengt_um() {
+    // fillet_model: A, M = Verschieben(A), F = Verrunden(M).
+    let (mut d, a, m, f) = fillet_model();
+    d.set_marker(1).unwrap();
+    let n1 = moved(&mut d, "Verschieben vorn", a, DVec3::new(0.0, 3.0, 0.0));
+    assert_eq!(kind_of(&d, m).consumed_bodies(), vec![body(n1)]);
+    assert_eq!(kind_of(&d, f).consumed_bodies(), vec![body(m)], "F meint M");
+    // Marker vor F: ein Verschieben von M einfügen, F folgt.
+    d.set_marker(3).unwrap();
+    let n2 = moved(&mut d, "Verschieben hinten", m, DVec3::new(0.0, 0.0, 2.0));
+    assert_eq!(kind_of(&d, f).consumed_bodies(), vec![body(n2)]);
+    d.set_marker(d.features().len()).unwrap();
+    for id in [a, n1, m, n2, f] {
+        assert_eq!(status(&d, id), FeatureStatus::Ok, "{id:?}");
+    }
+    assert_eq!(visible(&d), vec![f]);
+    d.check_invariants().unwrap();
+}
+
+/// Leser (Skizze auf Fläche) werden nicht umgeschrieben; sie folgen dem neuen Stand über die
+/// sichtbaren Körper an ihrer Stelle.
+#[test]
+fn skizze_auf_flaeche_hinter_dem_marker_folgt_dem_neuen_stand() {
+    let mut d = Document::new();
+    let a = boxed(&mut d, "Quader 1", 10.0);
+    let solid = d.body(body(a)).unwrap();
+    let (fid, _) = solid
+        .faces
+        .iter()
+        .find(|(_, f)| f.tag.as_ref().is_some_and(|t| t.role == "Deckel"))
+        .unwrap();
+    let face = FaceRef::from_face(solid, fid, &Tolerance::default()).unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let p = sk.add_point(5.0, 5.0).unwrap();
+    sk.add_circle(p, 2.0).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::OnFace(face),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let z0 = d.sketch_of(s).unwrap().frame().origin.z;
+    d.set_marker(1).unwrap();
+    let kind_before = kind_of(&d, s);
+    moved(&mut d, "Verschieben 1", a, DVec3::new(0.0, 0.0, 5.0));
+    assert_eq!(
+        kind_of(&d, s),
+        kind_before,
+        "Leser werden nicht umgeschrieben"
+    );
+    d.set_marker(d.features().len()).unwrap();
+    assert_eq!(status(&d, s), FeatureStatus::Ok);
+    assert!(d.feature(s).unwrap().warning().is_none(), "keine Warnung");
+    let z1 = d.sketch_of(s).unwrap().frame().origin.z;
+    assert!((z1 - (z0 + 5.0)).abs() < 1e-9, "{z0} -> {z1}");
+    d.check_invariants().unwrap();
+}
+
+/// Vereinigen eingefügt: Bezüge auf das Ziel gehen aufs Ergebnis; Bezüge aufs Werkzeug nur bei
+/// der Vereinigung (sonst ist das Werkzeug weg, der Verbraucher wird rot).
+#[test]
+fn vereinigen_eingefuegt_ziel_umgehaengt_werkzeug_nur_bei_vereinigung() {
+    // Vereinigung: Ziel und Werkzeug gehen im Ergebnis auf.
+    for ziel in [true, false] {
+        let mut d = Document::new();
+        let a = quader(&mut d, "Quader 1", 10.0, DVec3::ZERO);
+        let b = quader(&mut d, "Quader 2", 4.0, DVec3::new(2.0, 2.5, -2.0));
+        let mv = moved(&mut d, "Verschieben", if ziel { a } else { b }, DVec3::X);
+        d.set_marker(2).unwrap();
+        let u = kombinieren(&mut d, a, b, BoolOp::Union);
+        assert_eq!(
+            kind_of(&d, mv).consumed_bodies(),
+            vec![body(u)],
+            "ziel={ziel}"
+        );
+        d.set_marker(d.features().len()).unwrap();
+        assert_eq!(status(&d, mv), FeatureStatus::Ok, "ziel={ziel}");
+        d.check_invariants().unwrap();
+    }
+    // Differenz: Ziel aufs Ergebnis, Werkzeug bleibt und wird rot.
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", 10.0, DVec3::ZERO);
+    let b = quader(&mut d, "Quader 2", 4.0, DVec3::new(2.0, 2.5, -2.0));
+    let ma = moved(&mut d, "Verschieben 1", a, DVec3::X);
+    let mb = moved(&mut d, "Verschieben 2", b, DVec3::Y);
+    d.set_marker(2).unwrap();
+    let diff = kombinieren(&mut d, a, b, BoolOp::Difference);
+    assert_eq!(kind_of(&d, ma).consumed_bodies(), vec![body(diff)]);
+    assert_eq!(kind_of(&d, mb).consumed_bodies(), vec![body(b)]);
+    d.set_marker(d.features().len()).unwrap();
+    assert_eq!(status(&d, diff), FeatureStatus::Ok);
+    assert_eq!(status(&d, ma), FeatureStatus::Ok);
+    assert!(
+        matches!(status(&d, mb), FeatureStatus::Error(_)),
+        "{:?}",
+        status(&d, mb)
+    );
+}
+
+/// Umgehängte Features bekommen eine neue Version und rechnen neu; Unbeteiligte kommen aus dem
+/// Zwischenspeicher.
+#[test]
+fn umgehaengte_haben_neue_version_unbeteiligte_werden_wiederverwendet() {
+    let (mut d, [x, y, c, z]) = vereinigen_model();
+    let (vc, vz) = (version(&d, c), version(&d, z));
+    let f = verrunden_auf(&mut d, x);
+    assert_ne!(version(&d, c), vc, "C umgehängt: neue Version");
+    assert_eq!(version(&d, z), vz, "Z unbeteiligt");
+    let len = d.features().len();
+    let report = d.set_marker_with_report(len).unwrap();
+    assert!(report.computed.contains(&c), "{report:?}");
+    assert!(report.reused.contains(&z), "{report:?}");
+    for id in [x, y, f] {
+        assert!(report.reused.contains(&id), "{id:?} {report:?}");
+    }
+}
+
+/// Ein Schritt ohne Verbrauch hängt nichts um; am Ende eingefügt gibt es nichts umzuhängen.
+#[test]
+fn einfuegen_ohne_verbrauch_und_am_ende_haengt_nichts_um() {
+    let (mut d, [x, y, c, z]) = vereinigen_model();
+    let before: Vec<(FeatureId, u64, FeatureKind)> = d
+        .features()
+        .iter()
+        .map(|f| (f.id, f.version(), f.kind.clone()))
+        .collect();
+    let w = quader(&mut d, "Quader 4", 3.0, DVec3::new(0.0, 40.0, 0.0));
+    for (id, v, k) in &before {
+        assert_eq!(version(&d, *id), *v, "{id:?}");
+        assert_eq!(&kind_of(&d, *id), k, "{id:?}");
+    }
+    // Marker am Ende: ein Verschieben der Spitze hat nichts hinter sich.
+    d.set_marker(d.features().len()).unwrap();
+    let before: Vec<(FeatureId, u64)> = d.features().iter().map(|f| (f.id, f.version())).collect();
+    let m = moved(&mut d, "Verschieben", c, DVec3::X);
+    for (id, v) in &before {
+        assert_eq!(version(&d, *id), *v, "{id:?}");
+    }
+    for id in [x, y, c, z, w, m] {
+        assert_eq!(status(&d, id), FeatureStatus::Ok, "{id:?}");
+    }
+}
+
+/// Einfügen und Umhängen sind ein Schritt: `edits` steigt einmal, Rückgängig stellt die alten
+/// Bezüge her.
+#[test]
+fn ein_schritt_rueckgaengig_stellt_alte_bezuege_her() {
+    let (mut d, [x, _, c, _]) = vereinigen_model();
+    let before = d.snapshot();
+    let e0 = d.edit_count();
+    verrunden_auf(&mut d, x);
+    assert_eq!(d.edit_count(), e0 + 1);
+    assert_ne!(kind_of(&d, c), kind_in(&before, c), "umgehängt");
+    d.restore(before.clone()).unwrap();
+    assert_eq!(kind_of(&d, c), kind_in(&before, c));
+    d.set_marker(d.features().len()).unwrap();
+    assert_eq!(status(&d, c), FeatureStatus::Ok);
+    d.check_invariants().unwrap();
+}

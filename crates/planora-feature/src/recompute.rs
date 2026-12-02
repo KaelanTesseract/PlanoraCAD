@@ -71,6 +71,10 @@ impl Document {
             .ok_or_else(|| FeatureError::InvalidInput(tr!("feature-feature-ids-used")))?;
         self.next_id = next_id;
         let version = self.bump();
+        // Steht der Marker vor dem Ende, hängen Verbraucher dahinter auf den neuen Stand um
+        // (Spec §4.3); das gehört zum selben Schritt (ein Rückgängig, `edits` steigt einmal).
+        let behind = self.marker < self.features.len();
+        let at = self.marker;
         self.features.insert(
             self.marker,
             Feature {
@@ -87,6 +91,9 @@ impl Document {
                 warning: None,
             },
         );
+        if behind {
+            self.rewire_consumers(at);
+        }
         self.marker += 1;
         self.edits += 1;
         self.recompute();
@@ -120,6 +127,11 @@ impl Document {
 
     /// Setzt den Rückrollmarker auf `n` (Anzahl der aktiven Features) und berechnet neu.
     pub fn set_marker(&mut self, n: usize) -> Result<(), FeatureError> {
+        self.set_marker_with_report(n).map(|_| ())
+    }
+
+    /// Wie [`Document::set_marker`], liefert den Bericht der Neuberechnung.
+    pub fn set_marker_with_report(&mut self, n: usize) -> Result<RecomputeReport, FeatureError> {
         if n > self.features.len() {
             return Err(FeatureError::InvalidInput(tr!(
                 "feature-marker-max",
@@ -130,8 +142,7 @@ impl Document {
             self.marker = n;
             self.edits += 1;
         }
-        self.recompute();
-        Ok(())
+        Ok(self.recompute())
     }
 
     /// Berechnet alle aktiven Features (vor dem Marker), deren

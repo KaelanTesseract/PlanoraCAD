@@ -1,7 +1,8 @@
 //! Zeitleiste: Körperspitzen, Ketten und die Frage, ob ein Schritt vor dem Marker steht.
 //! Es gibt nur den einen Marker; aktiv ist ein Schritt vor ihm.
 
-use crate::model::{Document, FeatureId, FeatureKind};
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+use planora_kernel::BoolOp;
 use std::collections::HashSet;
 
 /// Erzeugt die Art einen Körper (Skizzen und Konstruktionsebenen nicht)?
@@ -80,6 +81,58 @@ impl Document {
             .collect()
     }
 
+    /// Schreibt hinter `new_idx` jeden `BodyRef`, der einen von N verbrauchten Stand meint, auf
+    /// den neuen Stand von N um; liefert die umgeschriebenen Features (je neue Version).
+    ///
+    /// N ist das Feature an `new_idx` (eben am Marker eingefügt, Spec §4.3). Neuer Stand ist
+    /// `BodyRef { feature: N, index: 0 }`: bei Verschieben und Verrunden für den Körper, bei
+    /// Vereinigen für das Ziel und – nur bei [`BoolOp::Union`] – für das Werkzeug; sonst ist das
+    /// Werkzeug weg und Verbraucher dahinter werden rot wie in Fusion. Umgeschrieben werden nur
+    /// Verbraucher (Vereinigen, Verschieben, Verrunden); Leser (Skizze auf Fläche, Ebene an
+    /// Körper, Leinwand auf Fläche, Kopierquellen) tragen `FaceRef`/`EdgeRef` mit `origin` und
+    /// finden ihre Fläche über die sichtbaren Körper an ihrer Stelle, folgen also von selbst.
+    pub(crate) fn rewire_consumers(&mut self, new_idx: usize) -> Vec<FeatureId> {
+        let Some(new) = self.features.get(new_idx) else {
+            return Vec::new();
+        };
+        let result = BodyRef {
+            feature: new.id,
+            index: 0,
+        };
+        // Alter Stand → neuer Stand.
+        let map: Vec<BodyRef> = match &new.kind {
+            FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
+            FeatureKind::Boolean { target, tool, op } => {
+                if *op == BoolOp::Union {
+                    vec![*target, *tool]
+                } else {
+                    vec![*target]
+                }
+            }
+            _ => Vec::new(),
+        };
+        if map.is_empty() {
+            return Vec::new();
+        }
+        let mut changed = Vec::new();
+        for idx in new_idx + 1..self.features.len() {
+            let mut hit = false;
+            for r in body_refs_mut(&mut self.features[idx].kind) {
+                if map.contains(r) {
+                    *r = result;
+                    hit = true;
+                }
+            }
+            if hit {
+                let v = self.bump();
+                let f = &mut self.features[idx];
+                f.version = v;
+                changed.push(f.id);
+            }
+        }
+        changed
+    }
+
     /// Stelle jedes Features in der Liste (einmal gebaut, statt `index_of` in Schleifen).
     fn position_map(&self) -> std::collections::HashMap<FeatureId, usize> {
         self.features
@@ -87,6 +140,28 @@ impl Document {
             .enumerate()
             .map(|(i, f)| (f.id, i))
             .collect()
+    }
+}
+
+/// Die Körperbezüge (`BodyRef`) einer Art zum Umschreiben; dieselben wie in
+/// [`FeatureKind::consumed_bodies`]. Vollständig ausgeschrieben, damit eine neue Art mit
+/// Körperbezug hier auffällt.
+fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
+    match kind {
+        FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
+        FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
+        FeatureKind::Sketch(_)
+        | FeatureKind::Box { .. }
+        | FeatureKind::Cylinder { .. }
+        | FeatureKind::Sphere { .. }
+        | FeatureKind::Cone { .. }
+        | FeatureKind::Extrude { .. }
+        | FeatureKind::Revolve { .. }
+        | FeatureKind::MeshBody { .. }
+        | FeatureKind::StepBody { .. }
+        | FeatureKind::PluginBody(_)
+        | FeatureKind::Plane(_)
+        | FeatureKind::Canvas(_) => Vec::new(),
     }
 }
 
