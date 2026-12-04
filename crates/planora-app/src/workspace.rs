@@ -571,6 +571,52 @@ impl DocTab {
         }
     }
 
+    /// Ein eingebautes Bearbeiten-Fenster mit Markersprung (Spec §4.10) ist offen: Fenster eines
+    /// Features, einer Konstruktionsebene oder einer Leinwand. Plug-in-Körper und offene Skizzen
+    /// zählen nicht (eigene Wege).
+    pub fn edit_window_open(&self) -> bool {
+        let Some(e) = self.state.edit_marker else {
+            return false;
+        };
+        let s = &self.state;
+        if s.document.plugin_body(e.step).is_some() || s.open_sketch_id() == Some(e.step) {
+            return false;
+        }
+        s.edit_request == Some(e.step)
+            || self
+                .feature_dialog
+                .as_ref()
+                .is_some_and(|d| d.feature() == e.step)
+            || self
+                .plane_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing() == Some(e.step))
+            || self
+                .canvas_dialog
+                .as_ref()
+                .is_some_and(|d| d.edit == Some(e.step))
+    }
+
+    /// Strg+Z bei offenem Bearbeiten-Fenster (Spec §4.10, wie Fusion: Rückgängig bricht zuerst
+    /// den laufenden Befehl ab): schließt das Fenster wie „Abbrechen“, der Marker kehrt zurück,
+    /// kein Schritt entsteht. `true`, wenn eines offen war.
+    pub fn cancel_edit_window(&mut self) -> bool {
+        if !self.edit_window_open() {
+            return false;
+        }
+        self.feature_dialog = None;
+        if self.plane_dialog.take().is_some() {
+            PlaneDialog::finish(&mut self.state);
+        }
+        if let Some(mut d) = self.canvas_dialog.take() {
+            d.cancel();
+            CanvasDialog::finish(&mut self.state);
+        }
+        self.state.edit_request = None;
+        self.state.end_edit_marker();
+        true
+    }
+
     /// Übernimmt das `commit` eines Plug-ins als genau einen Rückgängig-Schritt namens `label`:
     /// seinen Abschnitt (`None`: unverändert, `Some(None)`: entfernen) und seine Körper
     /// ([`planora_feature::Document::apply_plugin_bodies`], `owner_name` ist der Name des
