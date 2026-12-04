@@ -526,6 +526,11 @@ pub struct AppState {
     /// gehört Esc dem Fenster: Die offene Skizze bricht damit nicht auch ihr Werkzeug ab
     /// (Gesamtprüfung M1).
     pub insert_dialog_open: bool,
+    /// Ist im Tab ein Erzeugen- oder Bearbeiten-Dialog oder eine Rückfrage offen
+    /// ([`crate::workspace::DocTab::dialog_open`], Stand vor dem Zeichnen der Zeitleiste)? Dann
+    /// ist Umordnen in der Zeitleiste gesperrt (Spec §4.4): Offene Dialoge halten Körperindizes,
+    /// die ein Umordnen still auf andere Körper zeigen ließe.
+    pub dialog_open: bool,
     /// Vorschau eines offenen Einfügen-Fensters (Skizzen 9, „DXF einfügen“): Linienzüge in
     /// Skizzenkoordinaten auf der gewählten Ebene, als Linien über der Ansicht gezeichnet.
     pub insert_preview: Option<InsertPreview>,
@@ -1199,6 +1204,7 @@ impl AppState {
             plugin_message: None,
             texts_due: false,
             insert_dialog_open: false,
+            dialog_open: false,
             insert_preview: None,
             insert_grips: None,
             canvas_preview: None,
@@ -2110,13 +2116,19 @@ impl AppState {
             s.message = Some(tr!("state-patterns-dissolved-on-load", n = dissolved));
         }
         // Rückrollstellen gibt es nicht mehr; die Datei hatte welche (Format 11). Das Dokument
-        // gilt als unverändert, erst Speichern schreibt ohne sie.
+        // gilt als unverändert, erst Speichern schreibt ohne sie. Steht schon eine Meldung (Muster
+        // aufgelöst, ein Körper scheitert), kommt der Hinweis mit in sie: `info` endet mit der
+        // ersten Meldung (`DocTab::observe_history`) und wäre sonst nie zu sehen.
         if dropped > 0 {
-            s.info = Some(if read_only {
+            let hint = if read_only {
                 tr!("open-rollbacks-dropped-readonly")
             } else {
                 tr!("open-rollbacks-dropped")
-            });
+            };
+            match s.message.take() {
+                Some(m) => s.message = Some(format!("{m} {hint}")),
+                None => s.info = Some(hint),
+            }
         }
         Ok(s)
     }
@@ -2608,6 +2620,13 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        // Steht der Marker vor dem Ende, hängt das Einfügen spätere Verbraucher auf den neuen
+        // Schritt um (Spec §4.3). Löschen wäre dann keine Umkehr mehr: Es nähme die umgehängten
+        // Verbraucher als Abhängige mit. Bei einem Fehlschlag kommt darum das Bild von vorher
+        // zurück. Das ergibt keinen Rückgängig-Schritt, weil das Bild dem letzten Schritt gleicht
+        // (`same_content` in `DocTab::observe_document`).
+        let before = (self.document.marker() < self.document.features().len())
+            .then(|| self.document.snapshot());
         let id = match self
             .document
             .add_feature_with_formulas(name, kind, formulas)
@@ -2618,7 +2637,10 @@ impl AppState {
         match self.document.feature(id).map(|f| f.status.clone()) {
             Some(FeatureStatus::Ok) => Ok(id),
             status => {
-                let _ = self.document.delete_with_dependents(id);
+                let restored = before.is_some_and(|b| self.document.restore(b).is_ok());
+                if !restored {
+                    let _ = self.document.delete_with_dependents(id);
+                }
                 self.fail(status_message(status))
             }
         }

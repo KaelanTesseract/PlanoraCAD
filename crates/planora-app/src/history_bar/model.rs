@@ -194,6 +194,12 @@ pub fn move_marker(state: &mut AppState, position: usize) -> Result<(), String> 
     Ok(())
 }
 
+/// Warum Umordnen gesperrt ist, solange im Tab ein Erzeugen- oder Bearbeiten-Dialog oder eine
+/// Rückfrage offen ist (Spec §4.4, [`AppState::dialog_open`]); `None`: nicht gesperrt.
+pub fn dialog_lock(state: &AppState) -> Option<String> {
+    state.dialog_open.then(|| tr!("history-move-dialog-open"))
+}
+
 /// Verschiebt `ids` zusammenhängend an `to` (Ziehen in der Leiste); `group` sagt, ob sie
 /// Mitglieder einer Gruppe werden ([`planora_feature::DropGroup`]). Ein Rückgängig-Schritt
 /// „Schritte verschieben“. Abgelehnt oder gesperrt: nichts ändert sich, der Grund steht in
@@ -205,7 +211,7 @@ pub fn move_steps(
     group: planora_feature::DropGroup,
 ) -> Result<(), String> {
     state.message = None;
-    if let Some(why) = state.edit_lock() {
+    if let Some(why) = state.edit_lock().or_else(|| dialog_lock(state)) {
         return state.fail(why);
     }
     match state.document.move_steps(ids, to, group) {

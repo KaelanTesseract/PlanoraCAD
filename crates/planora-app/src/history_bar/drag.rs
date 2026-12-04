@@ -11,7 +11,9 @@
 //! je Zug und danach nur beim Wechsel der Lücke. Esc und Rechtsklick brechen ab und hinterlassen
 //! nichts; Loslassen auf einem erlaubten Ziel verschiebt in einem Rückgängig-Schritt.
 
-use super::model::{StepState, StepView, TimelineItem, effective_selection, marker_position};
+use super::model::{
+    StepState, StepView, TimelineItem, dialog_lock, effective_selection, marker_position,
+};
 use crate::icons;
 use crate::state::AppState;
 use crate::theme;
@@ -180,11 +182,11 @@ fn target(
     (behind_block(state, ids, to), group)
 }
 
-/// Darf ein Ziehen beginnen? Der Marker muss am Ende stehen, es darf keine Skizze offen sein, kein
-/// Schritt bearbeitet und kein Wahlmodus laufen, und die Version darf nicht schreibgeschützt sein.
-/// Der Fehler ist der Grund für die Statuszeile.
+/// Darf ein Ziehen beginnen? Der Marker muss am Ende stehen, es darf keine Skizze und kein
+/// Erzeugen- oder Bearbeiten-Dialog offen sein, kein Schritt bearbeitet und kein Wahlmodus laufen,
+/// und die Version darf nicht schreibgeschützt sein. Der Fehler ist der Grund für die Statuszeile.
 pub fn can_start_drag(state: &AppState) -> Result<(), String> {
-    if let Some(why) = state.edit_lock() {
+    if let Some(why) = state.edit_lock().or_else(|| dialog_lock(state)) {
         return Err(why);
     }
     if state.read_only_view {
@@ -288,10 +290,12 @@ pub(crate) fn update(ui: &mut egui::Ui, state: &AppState, strip: &Strip) -> Outc
         return Outcome::None;
     };
     // Fenster ohne Fokus (das Loslassen käme nie an), die Leiste ein Bild lang nicht gezeichnet
-    // (anderer Tab) oder das Dokument unter dem Zug geändert (Strg+Z): ohne Spur abbrechen.
+    // (anderer Tab), das Dokument unter dem Zug geändert (Strg+Z) oder ein Dialog aufgegangen
+    // (etwa per Taste): ohne Spur abbrechen.
     let stale = !is_live(&ctx, &run)
         || !ctx.input(|i| i.focused)
-        || run.stand.as_ref().is_some_and(|s| *s != stand(state));
+        || run.stand.as_ref().is_some_and(|s| *s != stand(state))
+        || (run.drag.active && dialog_lock(state).is_some());
     run.frame = ctx.cumulative_frame_nr();
     if stale && !run.cancelled {
         run.cancelled = true;

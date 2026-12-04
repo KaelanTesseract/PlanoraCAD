@@ -444,6 +444,9 @@ impl DocTab {
     /// (im Dokument oder in der Skizze) oder eine Meldung in `state.message` steht.
     pub fn observe_history(&mut self, gesture: bool) {
         self.settle_edit_marker();
+        // Stand des Bildes für die Sperre des Umordnens (Spec §4.4); die Leiste setzt ihn vor dem
+        // Zeichnen noch einmal.
+        self.state.dialog_open = self.dialog_open();
         let steps = |t: &DocTab| {
             (
                 t.history.current_id(),

@@ -826,3 +826,67 @@ fn fensterfokus_verloren_bricht_den_gruppenzug_ohne_spur_ab() {
     assert_ohne_spur(&mut rig, &order, undo, None);
     assert!(rig.state().timeline_selection.is_empty(), "kein Klick");
 }
+
+/// Gesamtprüfung I1 (Spec §4.4): Solange im Tab ein Erzeugen- oder Bearbeiten-Dialog offen ist,
+/// beginnt kein Ziehen, `move_steps` lehnt ab, der Tooltip nennt den Grund, und ein Dialog, der
+/// mitten im Zug aufgeht, bricht den Zug ohne Spur ab.
+#[test]
+fn offener_dialog_sperrt_das_umordnen() {
+    use planora_app::boolean_dialog::BooleanDialog;
+    let grund = "Zum Umordnen erst den offenen Dialog schließen.";
+    let open_dialog = |rig: &mut Rig| {
+        let tab = rig.ws.active_tab_mut();
+        tab.boolean_dialog = Some(BooleanDialog::new(&tab.state));
+        rig.settle();
+    };
+    // Ziehen beginnt nicht; die Statuszeile nennt den Grund.
+    let (mut rig, [sk, _, _, a, _]) = neu();
+    open_dialog(&mut rig);
+    assert_eq!(
+        history_bar::can_start_drag(rig.state()),
+        Err(grund.to_string())
+    );
+    let order = rig.order();
+    let undo = rig.undo_len();
+    let (from, to) = (rig.step_center(a), rig.gap_before(sk));
+    let during = rig.drag(from, to);
+    assert!(!has(&during, "Hier einfügen"), "{during:?}");
+    assert_eq!(rig.order(), order);
+    assert_eq!(rig.state().message.as_deref(), Some(grund));
+    // Auch der direkte Weg lehnt ab und hinterlässt nichts.
+    let r = history_bar::move_steps(
+        rig.state_mut(),
+        &[a],
+        planora_feature::DropTarget::Before(sk),
+        planora_feature::DropGroup::Outside,
+    );
+    assert_eq!(r, Err(grund.to_string()));
+    rig.settle();
+    assert_eq!(rig.order(), order);
+    assert_eq!(rig.undo_len(), undo);
+    // Der Tooltip am Schritt nennt den Grund statt des Wegs ans Ende.
+    rig.frame(vec![Event::PointerMoved(rig.step_center(a))]);
+    let mut texts = Vec::new();
+    for _ in 0..90 {
+        texts = rig.frame(vec![]);
+    }
+    assert!(has(&texts, grund), "{texts:?}");
+    // Nach dem Schließen geht es wieder.
+    rig.ws.active_tab_mut().boolean_dialog = None;
+    rig.settle();
+    assert!(history_bar::can_start_drag(rig.state()).is_ok());
+
+    // Ein Dialog, der mitten im Zug aufgeht (etwa per Taste), bricht ohne Spur ab.
+    let (mut rig, [sk, _, _, a, _]) = neu();
+    let order = rig.order();
+    let undo = rig.undo_len();
+    let (from, to) = (rig.step_center(a), rig.gap_before(sk));
+    rig.press(from);
+    let during = rig.move_to(from, to);
+    assert!(has(&during, "Hier einfügen"), "{during:?}");
+    open_dialog(&mut rig);
+    rig.release(to);
+    assert_eq!(rig.order(), order);
+    assert_eq!(rig.undo_len(), undo, "kein Rückgängig-Eintrag");
+    assert_eq!(rig.state().message, None, "abgebrochen, nicht abgelehnt");
+}

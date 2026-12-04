@@ -1109,8 +1109,10 @@ fn step_button(
             _ => tr!("history-double-click-settings"),
         };
         ui.label(egui::RichText::new(hint).color(p.text_secondary));
-        // Umordnen geht nur am Ende der Zeitleiste.
-        if marker_position(state) != state.document.features().len() {
+        // Umordnen geht nur ohne offenen Dialog und am Ende der Zeitleiste.
+        if let Some(why) = super::model::dialog_lock(state) {
+            ui.label(egui::RichText::new(why).color(p.text_secondary));
+        } else if marker_position(state) != state.document.features().len() {
             ui.label(egui::RichText::new(tr!("history-move-hint")).color(p.text_secondary));
         }
     })

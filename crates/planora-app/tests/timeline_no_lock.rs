@@ -118,3 +118,81 @@ fn skizze_auf_ebene_und_flaeche_ohne_sperre() {
     s.new_sketch_on_face(i, face).expect("Skizze auf Fläche");
     assert!(s.message.is_none(), "{:?}", s.message);
 }
+
+/// Gesamtprüfung C1: Scheitert ein Einfügen hinter dem Marker (Verrunden mit zu großem Radius vor
+/// einer Vereinigung), bleibt alles wie vorher: Vereinigung und Folgendes mit ihren Bezügen,
+/// Reihenfolge, Marker, und es entsteht kein Rückgängig-Schritt.
+#[test]
+fn gescheitertes_einfuegen_vor_vereinigung_laesst_alles_stehen() {
+    use planora_feature::{BodyRef, FeatureKind};
+    let mut ws = Workspace::new(None, Config::default());
+    let (x, y, c, d) = {
+        let s = &mut ws.active_tab_mut().state;
+        let size = DVec3::splat(10.0);
+        let x = s
+            .document
+            .add_feature(
+                "Quader X",
+                FeatureKind::Box {
+                    size,
+                    origin: DVec3::ZERO,
+                },
+            )
+            .unwrap();
+        let y = s
+            .document
+            .add_feature(
+                "Quader Y",
+                FeatureKind::Box {
+                    size,
+                    origin: DVec3::new(5.0, 0.0, 0.0),
+                },
+            )
+            .unwrap();
+        s.refresh();
+        let c = s
+            .add_boolean(body_of(s, x), body_of(s, y), BoolOp::Union)
+            .unwrap();
+        s.move_body(body_of(s, c), DVec3::Z).unwrap();
+        let d = s.document.features().last().unwrap().id;
+        (x, y, c, d)
+    };
+    ws.observe_history(false);
+    history_bar::marker_here(&mut ws.active_tab_mut().state, y).unwrap();
+    ws.observe_history(false);
+    let before = ws.active_tab().state.document.snapshot();
+    let steps = ws.active_tab().history().undo_len();
+
+    let s = &mut ws.active_tab_mut().state;
+    assert_eq!(history_bar::marker_position(s), 2);
+    let i = body_of(s, x);
+    let edge = s.bodies[i].solid.edges.iter().next().unwrap().0;
+    let r = s.add_blend(i, &[edge], BlendArt::Rundung { radius: 50.0 }, false);
+    assert!(r.is_err(), "{r:?}");
+    assert!(s.message.is_some());
+    ws.observe_history(false);
+
+    let s = &ws.active_tab().state;
+    let after = s.document.snapshot();
+    assert_eq!(after.features, before.features, "Reihenfolge und Bezüge");
+    assert_eq!(s.document.marker(), 2);
+    let FeatureKind::Boolean { target, .. } = &s.document.feature(c).unwrap().kind else {
+        panic!("Vereinigung fehlt");
+    };
+    assert_eq!(
+        *target,
+        BodyRef {
+            feature: x,
+            index: 0
+        }
+    );
+    assert!(
+        s.document.feature(d).is_some(),
+        "Verschieben dahinter fehlt"
+    );
+    assert_eq!(
+        ws.active_tab().history().undo_len(),
+        steps,
+        "kein Rückgängig-Schritt"
+    );
+}

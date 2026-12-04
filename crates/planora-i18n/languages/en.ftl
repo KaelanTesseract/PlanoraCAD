@@ -720,6 +720,7 @@ history-to-end = To the end
 history-before-step-one = Before step 1
 history-step-of = Step { $pos } of { $len }
 history-move-needs-end = To reorder, first move to the end of the timeline.
+history-move-dialog-open = To reorder, first close the open dialog.
 timeline-refuse-parent = “{ $step }” needs “{ $parent }” before it.
 timeline-refuse-child = “{ $child }” needs “{ $step }” before it.
 timeline-refuse-body = “{ $reader }” reads a body that “{ $consumer }” consumes.

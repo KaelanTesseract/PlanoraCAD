@@ -176,7 +176,7 @@ verrundeten Körper weiter. PlanoraCAD macht es genauso:
 - Marker steht am Ende (Dennis' Wahl, Fusion [Tut/Forum]). Sonst startet kein Ziehen; die
   Statuszeile sagt: „Zum Umordnen zuerst ans Ende der Zeitleiste springen.“
   (`history-move-needs-end`). Kein automatischer Sprung.
-- Keine offene Skizze, kein offener Erzeugen-/Bearbeiten-Dialog (heutiges `lock` der Leiste).
+- Keine offene Skizze, kein offener Erzeugen-/Bearbeiten-Dialog und keine offene Rückfrage (`DocTab::dialog_open`, als `AppState::dialog_open` an der Leiste; sperrt nur das Umordnen).
 - Schreibgeschützte Version: kein Ziehen.
 
 **Was gezogen wird:** der Schritt unter der Maus; ist er Teil der Auswahl, die ganze Auswahl; eine

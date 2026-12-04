@@ -102,3 +102,53 @@ fn datei_ohne_rueckrollstellen_zeigt_keinen_hinweis() {
     ws.open_document(&path, LockMode::Acquire).unwrap();
     assert_eq!(ws.active_tab().state.info, None);
 }
+
+/// Ein Dokument mit einem Quader, `dropped` verworfenen Rückrollstellen und `dissolved`
+/// aufgelösten Mustern (wie nach dem Lesen einer alten Datei).
+fn snapshot_mit(dropped: usize, dissolved: usize) -> planora_feature::Snapshot {
+    use planora_feature::{Document, FeatureKind};
+    let mut d = Document::new();
+    d.add_feature(
+        "Quader 1",
+        FeatureKind::Box {
+            size: DVec3::splat(10.0),
+            origin: DVec3::ZERO,
+        },
+    )
+    .unwrap();
+    let mut s = d.snapshot();
+    s.dropped_rollbacks = dropped;
+    s.dissolved_patterns = dissolved;
+    s
+}
+
+/// Gesamtprüfung (Minor vor dem Merge): Steht beim Öffnen schon eine Meldung (hier: aufgelöste
+/// Muster; ein Körper, dessen Netz beim Laden scheitert, setzt sie auf demselben Weg davor), geht
+/// der Hinweis zu den Rückrollstellen nicht verloren: Er steht mit in der Meldung und überlebt
+/// das erste beobachtete Bild.
+#[test]
+fn hinweis_bleibt_neben_anderer_meldung_sichtbar() {
+    use planora_app::state::AppState;
+    let hinweis = tr!("open-rollbacks-dropped");
+    let s = AppState::from_snapshot(snapshot_mit(2, 1)).unwrap();
+    let m = s.message.clone().expect("eine Meldung");
+    assert!(
+        m.contains(&tr!("state-patterns-dissolved-on-load", n = 1)),
+        "{m}"
+    );
+    assert!(m.contains(&hinweis), "{m}");
+    // Im Arbeitsbereich nach dem ersten beobachteten Bild noch zu sehen.
+    let mut ws = Workspace::new(None, Config::default());
+    ws.active_tab_mut().state = s;
+    ws.observe_history(false);
+    let st = &ws.active_tab().state;
+    assert!(st.message.as_deref().is_some_and(|t| t.contains(&hinweis)));
+    // Schreibgeschützt: der kurze Hinweis.
+    let s = AppState::from_snapshot_for(snapshot_mit(2, 1), true).unwrap();
+    let m = s.message.expect("eine Meldung");
+    assert!(m.contains(&tr!("open-rollbacks-dropped-readonly")), "{m}");
+    // Ohne andere Meldung bleibt es beim Hinweis in `info`.
+    let s = AppState::from_snapshot(snapshot_mit(2, 0)).unwrap();
+    assert_eq!(s.message, None);
+    assert_eq!(s.info.as_deref(), Some(hinweis.as_str()));
+}

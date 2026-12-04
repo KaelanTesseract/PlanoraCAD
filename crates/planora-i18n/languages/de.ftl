@@ -712,6 +712,7 @@ history-to-end = Zum Ende
 history-before-step-one = Vor Schritt 1
 history-step-of = Schritt { $pos } von { $len }
 history-move-needs-end = Zum Umordnen zuerst ans Ende der Zeitleiste springen.
+history-move-dialog-open = Zum Umordnen erst den offenen Dialog schließen.
 timeline-refuse-parent = „{ $step }“ braucht „{ $parent }“ davor.
 timeline-refuse-child = „{ $child }“ braucht „{ $step }“ davor.
 timeline-refuse-body = „{ $reader }“ liest einen Körper, den „{ $consumer }“ verbraucht.

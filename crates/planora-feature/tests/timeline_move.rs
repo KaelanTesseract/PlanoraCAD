@@ -880,3 +880,137 @@ fn check_move_bei_500_features() {
     assert!(fakten < 10.0, "move_check: {fakten} ms");
     assert!(je_luecke < 10.0, "je Lücke: {je_luecke} ms");
 }
+
+// --- Gesamtprüfung I2: erlaubtes Umordnen eines gemischten Dokuments, dann Neuberechnung ------
+
+/// Schritte mit Fehler oder übersprungen (rot in der Leiste).
+fn red(d: &Document) -> BTreeSet<FeatureId> {
+    d.features()
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.status,
+                FeatureStatus::Error(_) | FeatureStatus::Skipped(_)
+            )
+        })
+        .map(|f| f.id)
+        .collect()
+}
+
+/// Schritte mit Warnung (etwa ein verlorener Flächen- oder Kantenbezug: ein Leser hinter dem
+/// Verbraucher seines Körpers, Regel 3).
+fn warned(d: &Document) -> BTreeSet<FeatureId> {
+    d.features()
+        .iter()
+        .filter(|f| f.warning().is_some())
+        .map(|f| f.id)
+        .collect()
+}
+
+/// Gemischtes Dokument: Skizze, Extrusion, Quader, Ebene an der Quaderfläche, Leinwand auf der
+/// Extrusion, Projektion einer Quaderkante, Skizze auf dem Quader, Vereinigen, Verrunden.
+fn gemischt() -> Document {
+    let mut d = Document::new();
+    let s1 = rect_sketch(&mut d, "Skizze 1");
+    let e1 = extrude(&mut d, "Extrusion 1", s1);
+    let q = boxed(&mut d, "Quader", DVec3::new(3.0, 0.0, 0.0));
+    let top_q = top_face(&solid(&d, q));
+    d.add_feature(
+        "Ebene 1",
+        FeatureKind::Plane(planes::PlaneFeature {
+            def: planes::PlaneDef::Offset {
+                base: planes::PlaneBase::Face(top_q),
+                distance: 3.0,
+            },
+        }),
+    )
+    .unwrap();
+    let img = d.add_image(CanvasImage {
+        bytes: Arc::from(&b"bild"[..]),
+        format: planora_exchange::ImageFormat::Png,
+        width: 20,
+        height: 10,
+        hash: 1,
+    });
+    let top_e = top_face(&solid(&d, e1));
+    d.add_feature(
+        "Leinwand 1",
+        FeatureKind::Canvas(CanvasFeature::new(img, CanvasBase::Face(top_e))),
+    )
+    .unwrap();
+    projecting_sketch(&mut d, "Projektion", q);
+    face_rect_sketch(&mut d, "Skizze 2", q);
+    let u = union(&mut d, "Vereinigen", e1, q);
+    fillet_any(&mut d, "Verrunden", u);
+    d
+}
+
+/// Jedes von `check_move` erlaubte Umordnen eines gemischten Dokuments rechnet ohne neuen
+/// Fehler und ohne neue Warnung (verlorener Bezug), hält die Invarianten und Regel 3 (keine Verstöße in der neuen Reihenfolge), auch nach
+/// einer vollen Neuberechnung aus dem Bild; Rückgängig (Bild von vorher) stellt alles her.
+#[test]
+fn erlaubtes_umordnen_rechnet_ohne_neuen_fehler() {
+    let doc = gemischt();
+    doc.check_invariants().unwrap();
+    assert!(red(&doc).is_empty(), "{:?}", doc.features());
+    assert!(warned(&doc).is_empty(), "{:?}", doc.features());
+    assert!(doc.order_violations(&ids(&doc)).is_empty());
+    let all = ids(&doc);
+    // Regel 3 unabhängig von `order_violations` nachgerechnet: Die Leser von Extrusion und Quader
+    // (Leinwand, Ebene, Projektion, Skizze 2) stehen vor dem Vereinigen, das beide verbraucht.
+    let named = |n: &str| doc.features().iter().find(|f| f.name == n).unwrap().id;
+    let vereinigen = named("Vereinigen");
+    let leser = ["Ebene 1", "Leinwand 1", "Projektion", "Skizze 2"].map(named);
+    let regel_3 = |order: &[FeatureId]| {
+        let at = |id: FeatureId| order.iter().position(|&x| x == id).unwrap();
+        leser.iter().all(|&r| at(r) < at(vereinigen))
+    };
+    assert!(regel_3(&all));
+    let mut targets: Vec<DropTarget> = all.iter().map(|&x| DropTarget::Before(x)).collect();
+    targets.push(DropTarget::End);
+    let (mut allowed, mut refused) = (0, 0);
+    for &step in &all {
+        for &to in &targets {
+            if doc.check_move(&[step], to, AUSSEN).is_err() {
+                refused += 1;
+                continue;
+            }
+            let mut moved = doc.clone();
+            moved.move_steps(&[step], to, AUSSEN).unwrap();
+            let order = ids(&moved);
+            if order == all {
+                continue;
+            }
+            allowed += 1;
+            let what = format!("{step:?} nach {to:?}: {order:?}");
+            moved
+                .check_invariants()
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert!(red(&moved).is_empty(), "{what}: {:?}", moved.features());
+            assert!(warned(&moved).is_empty(), "{what}: {:?}", warned(&moved));
+            assert!(moved.order_violations(&order).is_empty(), "{what}");
+            assert!(regel_3(&order), "{what}: Leser hinter dem Vereinigen");
+            // Volle Neuberechnung aus dem Bild (ohne wiederverwendete Ergebnisse).
+            let full = Document::from_snapshot(moved.snapshot(), 0.05).unwrap();
+            full.check_invariants().unwrap();
+            assert!(
+                red(&full).is_empty(),
+                "{what} (voll): {:?}",
+                full.features()
+            );
+            assert!(
+                warned(&full).is_empty(),
+                "{what} (voll): {:?}",
+                warned(&full)
+            );
+            assert!(full.order_violations(&order).is_empty(), "{what} (voll)");
+            // Rückgängig: das Bild von vorher.
+            moved.restore(doc.snapshot()).unwrap();
+            assert_eq!(ids(&moved), all, "{what}");
+            assert!(red(&moved).is_empty(), "{what} (zurück)");
+        }
+    }
+    // Der Test prüft wirklich etwas: Es gibt erlaubte und verbotene Ziele.
+    assert!(allowed >= 10, "erlaubt: {allowed}");
+    assert!(refused >= 10, "verboten: {refused}");
+}
