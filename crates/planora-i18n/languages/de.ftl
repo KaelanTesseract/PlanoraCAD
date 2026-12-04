@@ -742,10 +742,16 @@ history-group-collapse = Gruppe zuklappen
 history-group-members = Enthält:
 timeline-group-marker-inside = Der Marker steht in der Gruppe.
 timeline-group-delete-title = Gruppe löschen
-timeline-group-delete-text = Soll die Gruppe „{ $name }“ nur aufgelöst oder mit allen { $count } Schritten gelöscht werden?
+timeline-group-delete-text = { $count ->
+    [one] Soll die Gruppe „{ $name }“ nur aufgelöst oder mit ihrem 1 Schritt gelöscht werden?
+   *[other] Soll die Gruppe „{ $name }“ nur aufgelöst oder mit allen { $count } Schritten gelöscht werden?
+}
 timeline-group-delete-only = Nur Gruppe löschen
 timeline-group-delete-all = Gruppe und Inhalt löschen
-timeline-group-label = Gruppe { $name }, { $count } Schritte, { $open }
+timeline-group-label = { $count ->
+    [one] Gruppe { $name }, 1 Schritt, { $open }
+   *[other] Gruppe { $name }, { $count } Schritte, { $open }
+}
 timeline-group-open = aufgeklappt
 timeline-group-closed = zugeklappt
 timeline-group-rename-label = Name der Gruppe

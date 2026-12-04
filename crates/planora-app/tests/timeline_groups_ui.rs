@@ -2,7 +2,7 @@
 //! (Erstellen, Auf- und Zuklappen, Umbenennen, Auflösen, Beschriftungen) und die Leiste mit den
 //! Rohereignissen eines Fensters ohne Bildschirm.
 
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use planora_app::commands::run_action;
 use planora_app::history_bar::{
     self, GroupView, SelectMods, TimelineItem, can_group, click_group, click_step, create_group,
@@ -746,5 +746,45 @@ fn gruppe_ist_kein_schritt_der_leiste_in_items() {
             _ => unreachable!(),
         }),
         "Gruppe Gruppe1, 2 Schritte, aufgeklappt"
+    );
+}
+
+#[test]
+fn gruppe_mit_einem_schritt_sagt_1_schritt() {
+    let (mut ws, ids) = boxes(2);
+    let g = group(&mut ws, &[ids[0]]);
+    let s = &mut ws.active_tab_mut().state;
+    match &items(s)[0] {
+        TimelineItem::Group(v) => assert_eq!(
+            history_bar::group_label(v),
+            "Gruppe Gruppe1, 1 Schritt, aufgeklappt"
+        ),
+        other => panic!("{other:?}"),
+    }
+    history_bar::request_group_delete(s, g);
+    let mut win = Win::new();
+    let texts = win.settle(s);
+    assert!(texts.contains("mit ihrem 1 Schritt gelöscht"), "{texts}");
+    assert!(!texts.contains("1 Schritten"), "{texts}");
+}
+
+#[test]
+fn doppelklick_auf_den_namen_startet_das_umbenennen() {
+    let (mut ws, ids) = boxes(3);
+    let g = group(&mut ws, &[ids[0], ids[1]]);
+    let label = ws.active_tab().undo_label();
+    let s = &mut ws.active_tab_mut().state;
+    let mut win = Win::new();
+    win.settle(s);
+    let head = win.rects().groups[0].head;
+    let at = pos2(head.right() - 6.0, head.center().y);
+    assert!(s.timeline_group_rename.is_none());
+    win.click(s, at);
+    win.click(s, at);
+    assert_eq!(s.timeline_group_rename.as_ref().map(|r| r.0), Some(g));
+    assert_eq!(
+        ws.active_tab().undo_label(),
+        label,
+        "noch keine Spur im Verlauf"
     );
 }

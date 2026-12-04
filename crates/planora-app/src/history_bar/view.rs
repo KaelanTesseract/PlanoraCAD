@@ -811,6 +811,9 @@ fn group_entry(
     theme::focus_ring(ui, &body);
     if toggle.clicked() {
         *action = Some(Action::ToggleGroup(g.id));
+    } else if body.double_clicked() && !renaming {
+        // Doppelklick auf den Namen der Klammer: Umbenennen (Spec §4.5).
+        *action = Some(Action::RenameGroup(g.id));
     } else if body.clicked() && !renaming {
         let mods = ui.input(|i| SelectMods {
             ctrl: i.modifiers.command || i.modifiers.ctrl,
@@ -824,25 +827,15 @@ fn group_entry(
     } else {
         tr!("history-group-expand")
     };
+    toggle
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, toggle_tip.clone()));
     toggle.on_hover_text(toggle_tip);
     if !busy {
         group_menu(&body, state, g, action);
     }
     body.on_hover_ui(|ui| {
         ui.strong(&g.name);
-        ui.label(
-            egui::RichText::new(tr!(
-                "timeline-group-label",
-                name = g.name.clone(),
-                count = g.members.len(),
-                open = if g.expanded {
-                    tr!("timeline-group-open")
-                } else {
-                    tr!("timeline-group-closed")
-                }
-            ))
-            .color(p.text_secondary),
-        );
+        ui.label(egui::RichText::new(group_label(g)).color(p.text_secondary));
         if !g.expanded {
             match &g.worst {
                 StepState::Error(e) => {
@@ -1186,7 +1179,7 @@ fn acting_ids(state: &mut AppState, id: FeatureId) -> Vec<FeatureId> {
 }
 
 /// Die Einträge des Kontextmenüs eines Schritts in der Reihenfolge von Spec §4.6; „Löschen“
-/// zuletzt. Ohne „Gruppe erstellen“ (Task 12).
+/// zuletzt; „Gruppe erstellen“ steht als sechster Punkt.
 fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<MenuItem> {
     let suppressed = state.document.feature(id).is_some_and(|f| f.suppressed);
     let sketch = state

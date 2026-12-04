@@ -750,10 +750,16 @@ history-group-collapse = Collapse Group
 history-group-members = Contains:
 timeline-group-marker-inside = The marker is inside the group.
 timeline-group-delete-title = Delete Group
-timeline-group-delete-text = Delete only the group "{ $name }", or the group together with all { $count } steps?
+timeline-group-delete-text = { $count ->
+    [one] Delete only the group "{ $name }", or the group together with its 1 step?
+   *[other] Delete only the group "{ $name }", or the group together with all { $count } steps?
+}
 timeline-group-delete-only = Delete Group Only
 timeline-group-delete-all = Delete Group and Contents
-timeline-group-label = Group { $name }, { $count } steps, { $open }
+timeline-group-label = { $count ->
+    [one] Group { $name }, 1 step, { $open }
+   *[other] Group { $name }, { $count } steps, { $open }
+}
 timeline-group-open = expanded
 timeline-group-closed = collapsed
 timeline-group-rename-label = Group name

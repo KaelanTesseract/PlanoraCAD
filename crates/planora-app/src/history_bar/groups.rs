@@ -232,6 +232,8 @@ pub fn commit_group_rename(state: &mut AppState) -> Result<(), String> {
         return Ok(());
     };
     if let Some(why) = state.edit_lock() {
+        // Der getippte Name bleibt stehen.
+        state.timeline_group_rename = Some((g, name));
         return state.fail(why);
     }
     if let Err(e) = state.document.rename_timeline_group(g, &name) {
