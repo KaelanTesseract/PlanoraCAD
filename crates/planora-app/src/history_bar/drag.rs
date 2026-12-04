@@ -50,6 +50,25 @@ struct DragRun {
     /// Die Lücke unter dem Zeiger und ihr Urteil (`None`: keine Lücke, etwa weit weg von der Reihe).
     gap: Option<usize>,
     verdict: Option<Result<(), MoveRefusal>>,
+    /// Nummer des letzten Bildes, in dem der Zug gezeichnet wurde (fehlt ein Bild, ist die Leiste
+    /// nicht mehr da: anderer Tab, Skizze, verdeckt).
+    frame: u64,
+    /// Dokumentstand bei Beginn des Zugs; ändert er sich (Strg+Z mitten im Zug), ist das Urteil
+    /// veraltet.
+    stand: Option<(u64, Vec<FeatureId>)>,
+}
+
+/// Der Dokumentstand, an dem ein Zug erkennt, dass sich unter ihm etwas geändert hat.
+fn stand(state: &AppState) -> (u64, Vec<FeatureId>) {
+    (
+        state.document.edit_count(),
+        state.document.features().iter().map(|f| f.id).collect(),
+    )
+}
+
+/// Lebt der gespeicherte Zug noch? Nur, wenn die Leiste im Bild davor gezeichnet wurde.
+fn is_live(ctx: &egui::Context, run: &DragRun) -> bool {
+    run.frame + 1 >= ctx.cumulative_frame_nr()
 }
 
 /// Was das Ziehen in diesem Bild bewirkt.
@@ -73,7 +92,7 @@ fn run_key(instance: u64) -> egui::Id {
 /// gehören Esc und Rechtsklick dem Ziehen.
 pub(crate) fn busy(ctx: &egui::Context, instance: u64) -> bool {
     ctx.data(|d| d.get_temp::<DragRun>(run_key(instance)))
-        .is_some()
+        .is_some_and(|run| is_live(ctx, &run))
 }
 
 /// Zielort für die Lücke `gap` (0 = vor dem ersten Schritt, `steps.len()` = ganz am Ende).
@@ -177,11 +196,24 @@ pub(crate) fn update(ui: &mut egui::Ui, state: &AppState, strip: &Strip) -> Outc
             check: None,
             gap: None,
             verdict: None,
+            frame: ctx.cumulative_frame_nr(),
+            stand: None,
         });
     }
     let Some(mut run) = run else {
         return Outcome::None;
     };
+    // Fenster ohne Fokus (das Loslassen käme nie an), die Leiste ein Bild lang nicht gezeichnet
+    // (anderer Tab) oder das Dokument unter dem Zug geändert (Strg+Z): ohne Spur abbrechen.
+    let stale = !is_live(&ctx, &run)
+        || !ctx.input(|i| i.focused)
+        || run.stand.as_ref().is_some_and(|s| *s != stand(state));
+    run.frame = ctx.cumulative_frame_nr();
+    if stale && !run.cancelled {
+        run.cancelled = true;
+        run.drag.active = false;
+        run.verdict = None;
+    }
     // Esc und Rechtsklick: abbrechen, ohne Spur; erst das Loslassen beendet den Zug. Esc gehört
     // dem Zug (er leert weder die Auswahl noch bricht er etwas anderes ab).
     let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
@@ -203,6 +235,7 @@ pub(crate) fn update(ui: &mut egui::Ui, state: &AppState, strip: &Strip) -> Outc
             Ok(()) => {
                 run.drag.active = true;
                 run.check = Some(Arc::new(state.document.move_check()));
+                run.stand = Some(stand(state));
             }
             Err(why) => {
                 run.refused = true;

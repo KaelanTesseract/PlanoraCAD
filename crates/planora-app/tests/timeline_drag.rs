@@ -23,6 +23,7 @@ struct Rig {
     cursor: egui::CursorIcon,
     accesskit: Vec<String>,
     mods: Modifiers,
+    focused: bool,
 }
 
 impl Rig {
@@ -38,6 +39,7 @@ impl Rig {
             cursor: egui::CursorIcon::Default,
             accesskit: Vec::new(),
             mods: Modifiers::NONE,
+            focused: true,
         };
         rig.settle();
         rig
@@ -53,6 +55,7 @@ impl Rig {
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
             time: Some(self.time),
+            focused: self.focused,
             events,
             ..Default::default()
         };
@@ -152,6 +155,18 @@ impl Rig {
         let during = self.move_to(from, to);
         self.release(to);
         during
+    }
+
+    /// Ein Bild ohne die Leiste (anderer Tab, Skizze).
+    fn frame_without_bar(&mut self) {
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let out = self.ctx.run_ui(raw, |_ui| {});
+        out.drop_without_applying_deltas();
     }
 
     fn esc(&mut self) {
@@ -526,4 +541,88 @@ fn tooltip_am_schritt_nennt_den_weg_zum_umordnen_nur_abseits_des_endes() {
         has(&elsewhere, "Zum Umordnen erst ans Ende springen."),
         "{elsewhere:?}"
     );
+}
+
+/// Nach dem Abbruch: nichts verändert, und ein neuer Zug geht wieder.
+fn assert_ohne_spur(rig: &mut Rig, order: &[FeatureId], undo: usize, selected: Option<FeatureId>) {
+    assert_eq!(rig.order(), order);
+    assert_eq!(rig.undo_len(), undo, "kein Rückgängig-Eintrag");
+    assert_eq!(rig.state().selected_feature, selected);
+    assert_eq!(rig.state().message, None);
+    assert_eq!(history_bar::marker_position(rig.state()), order.len());
+}
+
+#[test]
+fn fensterfokus_verloren_bricht_den_zug_ohne_spur_ab() {
+    let (mut rig, [sk, _, _, a, _]) = neu();
+    let order = rig.order();
+    let undo = rig.undo_len();
+    let selected = rig.state().selected_feature;
+    let from = rig.step_center(a);
+    let to = rig.gap_before(sk);
+    rig.press(from);
+    let during = rig.move_to(from, to);
+    assert!(has(&during, "Hier einfügen"));
+    rig.focused = false;
+    rig.frame(vec![Event::WindowFocused(false)]);
+    let after = rig.frame(vec![]);
+    assert!(!has(&after, "Hier einfügen"), "Anzeige weg: {after:?}");
+    // Das Loslassen kommt erst nach der Rückkehr (oder nie): kein Verschieben.
+    rig.focused = true;
+    rig.frame(vec![Event::WindowFocused(true)]);
+    rig.release(to);
+    assert_ohne_spur(&mut rig, &order, undo, selected);
+}
+
+#[test]
+fn tabwechsel_bricht_den_zug_ohne_spur_ab() {
+    let (mut rig, [sk, _, _, a, _]) = neu();
+    let order = rig.order();
+    let undo = rig.undo_len();
+    let selected = rig.state().selected_feature;
+    let from = rig.step_center(a);
+    let to = rig.gap_before(sk);
+    rig.press(from);
+    let during = rig.move_to(from, to);
+    assert!(has(&during, "Hier einfügen"));
+    // Die Leiste dieses Tabs wird ein paar Bilder nicht gezeichnet.
+    for _ in 0..3 {
+        rig.frame_without_bar();
+    }
+    // Die Maustaste wird woanders losgelassen, danach ist die Leiste wieder da.
+    rig.release(to);
+    assert_ohne_spur(&mut rig, &order, undo, selected);
+    // Und auch bei noch gedrückter Taste: kein Weiterziehen auf altem Urteil.
+    rig.press(from);
+    rig.move_to(from, to);
+    rig.frame_without_bar();
+    rig.frame_without_bar();
+    let back = rig.frame(vec![]);
+    assert!(!has(&back, "Hier einfügen"), "{back:?}");
+    rig.release(to);
+    assert_ohne_spur(&mut rig, &order, undo, selected);
+}
+
+#[test]
+fn rueckgaengig_mitten_im_zug_bricht_ohne_spur_ab() {
+    let (mut rig, [sk, _, _, a, b]) = neu();
+    let original = rig.order();
+    // Ein erster Zug (ein Rückgängig-Eintrag), den Strg+Z mitten im zweiten wieder aufhebt.
+    let from = rig.step_center(a);
+    let to = rig.gap_before(sk);
+    rig.drag(from, to);
+    assert_ne!(rig.order(), original);
+    let from = rig.step_center(b);
+    let to = rig.gap_before(sk);
+    rig.press(from);
+    let during = rig.move_to(from, to);
+    assert!(has(&during, "Hier einfügen"));
+    rig.ws.active_tab_mut().undo().unwrap();
+    let after = rig.frame(vec![]);
+    assert!(!has(&after, "Hier einfügen"), "Anzeige weg: {after:?}");
+    let undo = rig.undo_len();
+    rig.release(to);
+    assert_eq!(rig.order(), original, "nur das Rückgängig wirkte");
+    assert_eq!(rig.undo_len(), undo, "der Zug legte nichts an");
+    assert_eq!(rig.state().message, None);
 }

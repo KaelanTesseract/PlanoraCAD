@@ -519,9 +519,9 @@ fn step_button(
     } else {
         selection.contains(&v.id)
     };
-    let label = step_label(state, v);
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &label));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, step_label(state, v))
+    });
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let radius = egui::CornerRadius::same(theme::RADIUS_SM);
