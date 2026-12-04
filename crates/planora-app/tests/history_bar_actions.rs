@@ -594,3 +594,67 @@ fn mehrere_schritte_ohne_folgen_loeschen_sofort() {
     assert_eq!(s.document.features().len(), 1);
     assert!(s.document.feature(sk).is_some());
 }
+
+#[test]
+fn umschalten_mehrerer_schritte_folgt_dem_gemeinsamen_zustand() {
+    let (mut ws, [_, e, m]) = chain_ws();
+    let tab = ws.active_tab_mut();
+    tab.observe_history(false);
+    let before = tab.history().undo_len();
+    // Nicht alle unterdrückt: alle werden unterdrückt.
+    browser::set_suppressed_many(&mut tab.state, &[e], true).unwrap();
+    tab.observe_history(false);
+    let mid = tab.history().undo_len();
+    assert_eq!(mid, before + 1);
+    browser::toggle_suppress_many(&mut tab.state, &[e, m]).unwrap();
+    for id in [e, m] {
+        assert!(tab.state.document.feature(id).unwrap().suppressed, "{id:?}");
+    }
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), mid + 1, "ein Schritt");
+    // Alle unterdrückt: alle werden aktiviert.
+    browser::toggle_suppress_many(&mut tab.state, &[e, m]).unwrap();
+    for id in [e, m] {
+        assert!(
+            !tab.state.document.feature(id).unwrap().suppressed,
+            "{id:?}"
+        );
+    }
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), mid + 2, "wieder ein Schritt");
+}
+
+#[test]
+fn entf_auf_der_zeitleistenwahl_fragt_einmal_und_loescht_in_einem_schritt() {
+    use planora_app::commands::run_action;
+    use planora_app::history_bar::{SelectMods, click_step};
+    use planora_app::keymap::Action;
+    let (mut ws, [sk, e, m]) = chain_ws();
+    ws.active_tab_mut().observe_history(false);
+    let before = ws.active_tab().history().undo_len();
+    {
+        let s = &mut ws.active_tab_mut().state;
+        click_step(s, m, SelectMods::default());
+        click_step(
+            s,
+            sk,
+            SelectMods {
+                ctrl: true,
+                shift: false,
+            },
+        );
+    }
+    run_action(&mut ws, Action::DeleteSelection);
+    let tab = ws.active_tab_mut();
+    let plan = tab.state.pending_delete.clone().expect("eine Rückfrage");
+    assert_eq!(plan.dependents, [e]);
+    assert_eq!(
+        tab.state.document.features().len(),
+        3,
+        "noch nichts gelöscht"
+    );
+    browser::apply_delete(&mut tab.state, &plan).unwrap();
+    assert!(tab.state.document.features().is_empty());
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), before + 1, "ein Schritt");
+}

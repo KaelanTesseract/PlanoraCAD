@@ -1168,3 +1168,29 @@ fn area_keys_do_nothing_while_the_projects_window_is_open() {
     rig.press(Key::Delete, NONE);
     assert!(rig.st().document.feature(b).is_none(), "Entf wirkt");
 }
+
+#[test]
+fn belegte_taste_setzt_den_marker_hinter_den_gewaehlten_schritt() {
+    let (w, b) = box_ws();
+    let mut rig = Rig::new(w);
+    let s = &mut rig.ws().active_tab_mut().state;
+    // Zweiter Quader, damit der Marker sichtbar springen kann.
+    s.create_box(DVec3::splat(1.0)).unwrap();
+    rig.ws().observe_history(false);
+    let mut km = rig.ws().keymap.clone();
+    assert!(km.bindings(Action::TimelineMarkerHere).is_empty());
+    km.set(Action::TimelineMarkerHere, 0, plain(Key::F9));
+    rig.ws().keymap = km;
+    rig.settle();
+    let idx = rig
+        .st()
+        .document
+        .features()
+        .iter()
+        .position(|f| f.id == b)
+        .unwrap();
+    rig.st().selected_feature = Some(b);
+    assert_eq!(history_bar::marker_position(rig.st()), 2);
+    rig.press(Key::F9, NONE);
+    assert_eq!(history_bar::marker_position(rig.st()), idx + 1);
+}

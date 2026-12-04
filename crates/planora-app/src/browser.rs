@@ -307,14 +307,31 @@ pub fn set_suppressed_many(
     for id in &ids {
         state.end_sketch_for(Some(*id))?;
     }
-    for id in &ids {
-        if let Err(e) = state.document.set_suppressed(*id, suppressed) {
-            state.refresh();
-            return state.fail(e.to_string());
-        }
+    // Eine Neuberechnung und ein Zähler für alle; der Rückgängig-Stand kommt aus dem Dokument.
+    if let Err(e) = state.document.set_suppressed_many(&ids, suppressed) {
+        state.refresh();
+        return state.fail(e.to_string());
     }
     state.refresh();
     Ok(())
+}
+
+/// Umschalten für mehrere Schritte: sind alle unterdrückt, werden alle aktiviert, sonst werden
+/// alle unterdrückt (ein Rückgängig-Schritt). Abhängige werden wie bisher übersprungen, nicht
+/// mitunterdrückt (Spec A10).
+pub fn toggle_suppress_many(state: &mut AppState, ids: &[FeatureId]) -> Result<(), String> {
+    let known: Vec<FeatureId> = ids
+        .iter()
+        .copied()
+        .filter(|id| state.document.feature(*id).is_some())
+        .collect();
+    if known.is_empty() {
+        return Ok(());
+    }
+    let all_suppressed = known
+        .iter()
+        .all(|id| state.document.feature(*id).is_some_and(|f| f.suppressed));
+    set_suppressed_many(state, &known, !all_suppressed)
 }
 
 /// „Löschen“ im Kontextmenü: beendet eine offene Skizze, die nicht mitgelöscht wird (damit

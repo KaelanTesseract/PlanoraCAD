@@ -381,3 +381,53 @@ fn a_failed_feature_keeps_its_error_without_recomputing_until_its_input_changes(
     assert!(fixed.computed.contains(&z), "{:?}", fixed.computed);
     d.check_invariants().unwrap();
 }
+
+#[test]
+fn set_suppressed_many_rechnet_einmal_und_zaehlt_einmal() {
+    let mut d = Document::new();
+    let a = boxed(&mut d, "A");
+    let b = boxed(&mut d, "B");
+    let c = boxed(&mut d, "C");
+    let before = d.edit_count();
+    let report = d.set_suppressed_many(&[a, b], true).unwrap();
+    assert_eq!(d.edit_count(), before + 1, "ein Zähler für alle");
+    assert!(d.feature(a).unwrap().suppressed && d.feature(b).unwrap().suppressed);
+    assert!(!d.feature(c).unwrap().suppressed);
+    assert_eq!(report.reused, vec![c], "eine Neuberechnung für alle");
+
+    // Schon im Zustand: nichts zu tun, kein Zähler, leerer Bericht.
+    let (va, vb) = (
+        d.feature(a).unwrap().version(),
+        d.feature(b).unwrap().version(),
+    );
+    let before = d.edit_count();
+    let report = d.set_suppressed_many(&[a, b], true).unwrap();
+    assert_eq!(d.edit_count(), before);
+    assert_eq!(
+        (
+            d.feature(a).unwrap().version(),
+            d.feature(b).unwrap().version()
+        ),
+        (va, vb)
+    );
+    assert!(report.computed.is_empty() && report.reused.is_empty());
+
+    // Gemischt: nur die mit anderem Zustand ändern sich.
+    let vb = d.feature(b).unwrap().version();
+    let vc = d.feature(c).unwrap().version();
+    d.set_suppressed_many(&[b, c], true).unwrap();
+    assert!(d.feature(c).unwrap().suppressed);
+    assert_eq!(
+        d.feature(b).unwrap().version(),
+        vb,
+        "b war schon unterdrückt"
+    );
+    assert_ne!(d.feature(c).unwrap().version(), vc);
+
+    // Unbekannte Id: Fehler ohne Änderung.
+    let before = d.edit_count();
+    let err = d.set_suppressed_many(&[a, FeatureId(9999)], false);
+    assert!(err.is_err());
+    assert!(d.feature(a).unwrap().suppressed, "unverändert");
+    assert_eq!(d.edit_count(), before);
+}

@@ -125,6 +125,34 @@ impl Document {
         Ok(self.recompute())
     }
 
+    /// Unterdrückt mehrere Features oder hebt die Unterdrückung auf: eine Neuberechnung, ein
+    /// Zähler. Nur Features mit anderem Zustand bekommen eine neue Version; ist nichts zu tun,
+    /// ändert sich nichts (leerer Bericht). Eine unbekannte Id ist ein Fehler ohne Änderung.
+    pub fn set_suppressed_many(
+        &mut self,
+        ids: &[FeatureId],
+        suppressed: bool,
+    ) -> Result<RecomputeReport, FeatureError> {
+        let mut idxs = Vec::with_capacity(ids.len());
+        for id in ids {
+            let idx = self.index_of(*id).ok_or(FeatureError::UnknownFeature)?;
+            if self.features[idx].suppressed != suppressed && !idxs.contains(&idx) {
+                idxs.push(idx);
+            }
+        }
+        if idxs.is_empty() {
+            return Ok(RecomputeReport::default());
+        }
+        for idx in idxs {
+            let version = self.bump();
+            let f = &mut self.features[idx];
+            f.suppressed = suppressed;
+            f.version = version;
+        }
+        self.edits += 1;
+        Ok(self.recompute())
+    }
+
     /// Setzt den Rückrollmarker auf `n` (Anzahl der aktiven Features) und berechnet neu.
     pub fn set_marker(&mut self, n: usize) -> Result<(), FeatureError> {
         self.set_marker_with_report(n).map(|_| ())
