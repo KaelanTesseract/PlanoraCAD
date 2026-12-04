@@ -115,8 +115,14 @@ Name: `TimelineGroup` (nicht „Gruppe“ allein), damit es nicht mit den Skizze
 - **„Marker hierhin“** im Kontextmenü: Marker direkt hinter den Schritt (Fusion „Roll History
   Marker Here“ [Tut/Forum]); bei einer zugeklappten Gruppe nicht angeboten (Fusion [Forum]).
 - Zugeklappte Gruppe: Der Marker steht nie in ihr (Fusion [Forum]). Schritt vor/zurück und
-  Abspielen springen über die ganze Gruppe (**Annahme A3**).
+  Abspielen springen über die ganze Gruppe (**Annahme A3**). **Gebaut:** Landet der Marker doch in
+  einer zugeklappten Gruppe (Ziehen, „Marker hierhin“, Einfügen, Rückgängig, Wiederholen, schneller
+  Weg in `restore`), klappt sie auf (`AppState::open_marker_group`, zentral). Ob Fusion das so tut,
+  ist nicht belegt (offene Punkte).
 - Aufgeklappte Gruppe: Der Marker kann zwischen zwei Mitgliedern stehen (Fusion [Forum]).
+- **Strg+Z bricht zuerst Laufendes ab** (offenes Bearbeiten, laufender Plug-in-Dialog, Ziehen) und
+  macht erst dann Rückgängig. Ein Ziehen bricht ohne Spur ab bei Fokusverlust, nicht gezeichneter
+  Leiste, Tabwechsel und Dokumentänderung.
 - Jede Markerbewegung bleibt ein Rückgängig-Schritt „Zeitleistenmarke setzen“
   (`undo-timeline-marker`), wie heute der globale Marker.
 
@@ -174,8 +180,12 @@ verrundeten Körper weiter. PlanoraCAD macht es genauso:
 - Schreibgeschützte Version: kein Ziehen.
 
 **Was gezogen wird:** der Schritt unter der Maus; ist er Teil der Auswahl, die ganze Auswahl; eine
-zugeklappte Gruppe zieht alle Mitglieder. Mehrere Schritte landen zusammenhängend in ihrer
-bisherigen Reihenfolge am Ziel (Fusion: abhängige mit auswählen und zusammen ziehen [Tut]).
+zugeklappte Gruppe und der Kopf einer aufgeklappten Gruppe ziehen alle Mitglieder. Mehrere Schritte
+landen zusammenhängend in ihrer bisherigen Reihenfolge am Ziel (Fusion: abhängige mit auswählen und
+zusammen ziehen [Tut]). **Gebaut (Ledger Task 10 und 13):** Eine ganze Gruppe (alle Mitglieder in der
+Auswahl) wandert als Einheit mit, auch mehrere und zusammen mit losen Schritten; lose Schritte bleiben
+lose (wie die Prüfung auf `NestedGroup`; Fusion bewegt ganze Gruppen als eine Einheit). Ohne diese
+Regel löste ein Ziehen nach außen die Gruppe auf, so fand es die erste Prüfung.
 
 **Regeln** (geprüft an der ganzen neuen Reihenfolge, Weg P1):
 1. Kein Schritt vor seine Eltern.
@@ -216,7 +226,12 @@ Bezug nur, wenn er **heute intakt** ist (Quelle vorhanden und davor). Begründun
   verbotenem Ziel oder Esc/Rechtsklick: nichts geschieht, kein Rückgängig-Eintrag.
 - Aufgeklappte Gruppe: Lücken zwischen Mitgliedern und die Innenränder (innerhalb der Klammer)
   machen den Schritt zum Mitglied; Lücken außerhalb der Klammer nicht. Wer ein Mitglied aus der
-  Klammer zieht, nimmt es aus der Gruppe. Wird eine Gruppe dabei leer, entfällt sie.
+  Klammer zieht, nimmt es aus der Gruppe. **Abweichung vom ersten Entwurf:** Eine leere Gruppe
+  entsteht nur durch Löschen, nicht durch Ziehen: Wer alle Mitglieder zieht, bewegt die ganze Gruppe
+  (siehe oben), statt sie leerzuziehen. Grund: Ein Ziehen soll Gruppen nicht still auflösen. Ein
+  **Randmitglied** (erstes oder letztes) lässt sich nach außen ziehen, auch an derselben Stelle:
+  `behind_block` in `history_bar/drag.rs` deutet die Lücke direkt vor einem zusammenhängend
+  gezogenen Block als die Stelle dahinter, damit sie kein „Ziel in der Auswahl“ ist (§5.4).
 - Danach rechnet das Dokument neu; Schritte, die nun scheitern (Fusion-Beispiel: Verrunden nach
   Schale [Tut]), werden rot. Rückgängig stellt die alte Reihenfolge her.
 
@@ -227,8 +242,9 @@ Bezug nur, wenn er **heute intakt** ist (Quelle vorhanden und davor). Begründun
   Schritte lassen sich gruppieren.“ Enthält die Auswahl nur einen Teil einer Gruppe oder eine
   ganze Gruppe: gesperrt, „Gruppen lassen sich nicht verschachteln.“ Ein einzelner Schritt darf
   eine Gruppe bilden (Fusion [Tut]: ein Eintrag je Gruppe genügt).
-- Name: „Gruppe n“ (n = laufende Kennung); die neue Gruppe ist aufgeklappt und direkt im
-  Umbenennen-Modus (**Annahme A5**).
+- Name: „Gruppe1“, „Gruppe2“ … (kleinste freie Zahl, **ohne Leerzeichen**; Fusion: „Group1“); die
+  neue Gruppe ist aufgeklappt und direkt im Umbenennen-Modus (**Annahme A5**). **Abweichung vom
+  ersten Entwurf** („Gruppe n“ mit Leerzeichen): gebaut wie die Skizzengruppen im Baum.
 - Marker-Lage egal: Gruppieren ändert keine Reihenfolge.
 - **Auf-/Zuklappen:** Plus/Minus am Gruppeneintrag (Fusion [Tut]). Zuklappen ist gesperrt, wenn
   der Marker zwischen zwei Mitgliedern steht (Tooltip „Der Marker steht in der Gruppe.“,
@@ -426,7 +442,7 @@ pub enum MoveRefusal { MarkerNotAtEnd, Unknown, TargetInSelection,
   `MoveRefusal` trägt den ersten neuen Verstoß → bei Ablehnung nichts ändern
   (keine Version, kein Zähler). Bei Erfolg: Liste umstellen, Gruppen anpassen, `edits += 1`,
   `recompute()`. `NoChange` (gleiche Reihenfolge **und** gleiche Gruppen) ist kein Fehler, aber
-  auch kein Rückgängig-Schritt.
+  auch kein Rückgängig-Schritt. Der Randmitglied-Fall unten ist **kein** `NoChange`.
 - Randmitglied an derselben Stelle aus der Klammer gezogen (gleiche Reihenfolge, nur die Gruppe
   ändert sich): kein `NoChange`, sondern eine reine Gruppenänderung – ein Rückgängig-Schritt, ohne
   Neuberechnung und ohne Modellzähler (`edit_count` steigt, `model_edit_count` nicht; Festlegung
@@ -559,7 +575,7 @@ pub enum MoveRefusal { MarkerNotAtEnd, Unknown, TargetInSelection,
 - **A4 Einfügen am Gruppenrand bleibt außerhalb.** Belegt ist nur „Marker in die aufgeklappte
   Gruppe rollen, dann hinzufügen“ [Forum]. Ohne zweite Markerlage am Rand ist „strikt innen“ die
   eindeutige Regel; ans Ende einer Gruppe kommt man per Ziehen auf den Innenrand.
-- **A5 Name „Gruppe n“, direkt umbenennen.** Nicht belegt.
+- **A5 Name „Gruppe1“ (ohne Leerzeichen), direkt umbenennen.** Nicht belegt; Fusion nennt „Group1“.
 - **A6 Unterdrücken einer Gruppe** wirkt auf alle Mitglieder, in einem Rückgängig-Schritt;
   Aktivieren hebt es für alle auf. Festlegung (Claude, nach Fusion-Regel); das Fusion-Verhalten
   ist nicht belegt [?].
@@ -570,9 +586,11 @@ pub enum MoveRefusal { MarkerNotAtEnd, Unknown, TargetInSelection,
   das Gegenstück beim Löschen: Wer den eingefügten Schritt löscht, löscht nach heutiger Regel die
   umgehängten Verbraucher als Abhängige mit (bzw. bekommt die Rückfrage). Fusion hängt dabei
   vermutlich zurück; das ist nicht Teil dieser Spec.
-- **A8 Deutsche Bezeichnungen** („Marker hierhin“, „Gruppe erstellen“, „Im Browser suchen“) sind
-  Arbeitstitel; der Umsetzer gleicht sie mit der deutschen Fusion ab, ohne Autodesk-Material zu
-  übernehmen.
+- **A8 Deutsche Bezeichnungen** („Marker hierhin“, „Gruppe erstellen“, „Im Browser suchen“, „In
+  Zeitleiste suchen“) sind Arbeitstitel; der Umsetzer gleicht sie mit der deutschen Fusion ab, ohne
+  Autodesk-Material zu übernehmen. **Stand Task 15:** Die Recherche belegt nur die englischen Namen
+  („Roll History Marker Here“, „Find in Browser“, „Find in Timeline“); die deutschen bleiben
+  unbelegt und stehen als offener Punkt in `offene-punkte.md`.
 - **A9 Klappzustand** wird nicht gespeichert (Fusion: unbelegt).
 - **A10 Mehrfach-Unterdrücken** wirkt wie heute je Feature (Abhängige werden übersprungen, nicht
   selbst unterdrückt); Fusion unterdrückt Abhängige mit [Tut] – Unterschied im Ergebnis keiner,
