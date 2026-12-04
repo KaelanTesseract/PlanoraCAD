@@ -285,6 +285,16 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
     if before.marker != after.marker {
         return Some(tr!("undo-timeline-marker"));
     }
+    // Gleiche Kennungen in anderer Reihenfolge: Umordnen in der Zeitleiste (vor dem Vergleich der
+    // Arten, Spec Zeitleiste wie Fusion §5.5).
+    if before
+        .features
+        .iter()
+        .zip(&after.features)
+        .any(|(b, a)| b.id != a.id)
+    {
+        return Some(tr!("undo-timeline-move"));
+    }
     // Gleiche Art, aber andere Formeln (etwa nur der Formeltext, der Wert bleibt): benannt wie
     // eine Änderung der Art.
     if let Some((b, a)) = pairs

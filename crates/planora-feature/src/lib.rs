@@ -37,6 +37,7 @@ mod step_bodies;
 pub mod surface_project;
 pub mod text_refs;
 mod timeline;
+pub mod timeline_groups;
 mod visibility;
 
 pub use appearances::{
@@ -125,4 +126,6 @@ pub use surface_project::{
     ProjectType, SURFACE_PROJECT_BUDGET, SurfaceProjection, intersection_curve, project_to_surface,
 };
 pub use text_refs::has_param_ref;
+pub use timeline::{DropGroup, DropTarget, MoveRefusal, Violation};
+pub use timeline_groups::TimelineGroupId;
 pub use visibility::{HiddenFolders, Visibility};

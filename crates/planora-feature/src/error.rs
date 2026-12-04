@@ -49,6 +49,8 @@ pub enum FeatureError {
         name: String,
         users: Vec<String>,
     },
+    /// Umordnen in der Zeitleiste abgelehnt ([`crate::Document::move_steps`]); nichts geändert.
+    MoveRefused(crate::MoveRefusal),
 }
 
 impl fmt::Display for FeatureError {
@@ -104,6 +106,8 @@ impl fmt::Display for FeatureError {
                 name = name.as_str(),
                 users = users.join(", ")
             ),
+            // Ohne Dokument keine Namen: die Kennungen der Schritte stehen an ihrer Stelle.
+            FeatureError::MoveRefused(r) => r.message_with(|id| format!("#{}", id.0)),
         };
         f.write_str(&text)
     }

@@ -358,7 +358,7 @@ impl Document {
     }
 
     /// Liest das Feature die sichtbaren Körper (und nicht nur seine Eingangsfeatures)?
-    fn reads_visible(kind: &FeatureKind) -> bool {
+    pub(crate) fn reads_visible(kind: &FeatureKind) -> bool {
         match kind {
             FeatureKind::Boolean { .. }
             | FeatureKind::Move { .. }

@@ -1,9 +1,114 @@
 //! Zeitleiste: Körperspitzen, Ketten und die Frage, ob ein Schritt vor dem Marker steht.
-//! Es gibt nur den einen Marker; aktiv ist ein Schritt vor ihm.
+//! Es gibt nur den einen Marker; aktiv ist ein Schritt vor ihm. Dazu das Umordnen
+//! ([`Document::check_move`], [`Document::move_steps`], Spec Zeitleiste wie Fusion §4.4, §5.4).
 
+use crate::error::FeatureError;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+use crate::recompute::RecomputeReport;
+use crate::timeline_groups::TimelineGroupId;
+use planora_i18n::tr;
 use planora_kernel::BoolOp;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// Wohin die gezogenen Schritte kommen: vor einen Schritt oder ans Ende der Zeitleiste.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropTarget {
+    Before(FeatureId),
+    End,
+}
+
+/// In welche Gruppe die gezogenen Schritte kommen. Gruppen gibt es erst mit Task 10: bis dahin
+/// ist jede Gruppe unbekannt ([`MoveRefusal::Unknown`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropGroup {
+    Outside,
+    Into(TimelineGroupId),
+}
+
+/// Warum ein Umordnen nicht geht ([`Document::check_move`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MoveRefusal {
+    /// Der Marker steht nicht am Ende (Spec §4.4: kein automatischer Sprung).
+    MarkerNotAtEnd,
+    /// Leere, doppelte oder unbekannte Schritte, unbekanntes Ziel oder unbekannte Gruppe.
+    Unknown,
+    /// Das Ziel liegt in der eigenen Auswahl.
+    TargetInSelection,
+    /// Ein gezogener Schritt käme hinter einen seiner Eltern nicht mehr: `step` braucht `parent`
+    /// davor.
+    ParentAfter { step: FeatureId, parent: FeatureId },
+    /// Ein anderer Schritt verlöre seinen Elternteil: `child` braucht `step` davor.
+    ChildBefore { step: FeatureId, child: FeatureId },
+    /// `reader` liest einen Körper, den `consumer` verbraucht, und stünde dahinter.
+    BodyConsumed {
+        reader: FeatureId,
+        consumer: FeatureId,
+    },
+    /// Eine Gruppe in eine andere Gruppe (ab Task 10).
+    NestedGroup,
+    /// Die Reihenfolge bliebe gleich: kein Fehler, aber auch kein Rückgängig-Schritt.
+    NoChange,
+}
+
+impl MoveRefusal {
+    /// Meldung für Tooltip und Statuszeile, mit den Namen der Schritte aus `doc`.
+    pub fn message(&self, doc: &Document) -> String {
+        self.message_with(|id| {
+            doc.feature(id)
+                .map_or_else(|| format!("#{}", id.0), |f| f.name.clone())
+        })
+    }
+
+    /// Wie [`MoveRefusal::message`], die Namen liefert `name`. `NoChange` ist kein Fehler und
+    /// hat keine Meldung (leer).
+    pub(crate) fn message_with(&self, name: impl Fn(FeatureId) -> String) -> String {
+        match self {
+            MoveRefusal::MarkerNotAtEnd => tr!("history-move-needs-end"),
+            MoveRefusal::Unknown => tr!("timeline-refuse-unknown"),
+            MoveRefusal::TargetInSelection => tr!("timeline-refuse-target"),
+            MoveRefusal::ParentAfter { step, parent } => tr!(
+                "timeline-refuse-parent",
+                step = name(*step),
+                parent = name(*parent)
+            ),
+            MoveRefusal::ChildBefore { step, child } => tr!(
+                "timeline-refuse-child",
+                child = name(*child),
+                step = name(*step)
+            ),
+            MoveRefusal::BodyConsumed { reader, consumer } => tr!(
+                "timeline-refuse-body",
+                reader = name(*reader),
+                consumer = name(*consumer)
+            ),
+            MoveRefusal::NestedGroup => tr!("timeline-refuse-nested"),
+            MoveRefusal::NoChange => String::new(),
+        }
+    }
+}
+
+/// Ein Verstoß einer Reihenfolge gegen die Regeln 1–3 (Spec §4.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Violation {
+    /// `parent` steht nicht vor `step`.
+    Parent { step: FeatureId, parent: FeatureId },
+    /// `consumer` verbraucht einen Körper, den `reader` liest, und steht vor ihm.
+    Body {
+        reader: FeatureId,
+        consumer: FeatureId,
+    },
+}
+
+/// Was die Regeln über die heutige Reihenfolge wissen müssen (einmal gebaut, dann für die heutige
+/// und die neue Reihenfolge benutzt).
+struct OrderFacts {
+    /// Eltern je Schritt: harte Bezüge immer, schwache und lose nur, wenn heute intakt.
+    parents: Vec<(FeatureId, Vec<FeatureId>)>,
+    /// Gelesene Körperstände je Leser.
+    reads: Vec<(FeatureId, Vec<BodyRef>)>,
+    /// Wer welchen Stand verbraucht.
+    consumers: HashMap<BodyRef, Vec<FeatureId>>,
+}
 
 /// Erzeugt die Art einen Körper (Skizzen und Konstruktionsebenen nicht)?
 fn produces_body(kind: &FeatureKind) -> bool {
@@ -133,6 +238,186 @@ impl Document {
         changed
     }
 
+    /// Die Verstöße der Reihenfolge `order` gegen die Regeln 1–3 (Spec §4.4). Eltern und gelesene
+    /// Körper stammen aus der heutigen Reihenfolge; Schritte, die in `order` fehlen, zählen nicht.
+    pub fn order_violations(&self, order: &[FeatureId]) -> BTreeSet<Violation> {
+        violations(&self.order_facts(), order)
+    }
+
+    /// Prüft, ohne etwas zu ändern, ob sich `ids` an `to` (in `group`) verschieben lassen (für die
+    /// Rückmeldung beim Ziehen). Abgelehnt wird nur, wenn die neue Reihenfolge einen Verstoß hat,
+    /// den es heute nicht gibt; die Ablehnung nennt den ersten neuen.
+    pub fn check_move(
+        &self,
+        ids: &[FeatureId],
+        to: DropTarget,
+        group: DropGroup,
+    ) -> Result<(), MoveRefusal> {
+        self.move_candidate(ids, to, group).map(|_| ())
+    }
+
+    /// Verschiebt `ids` zusammenhängend in ihrer bisherigen Reihenfolge an `to` und rechnet neu:
+    /// ein Rückgängig-Schritt. Versionen bleiben, umgehängt wird nicht (`cache_key` merkt
+    /// selbst, wo sich Eingänge ändern). Abgelehnt: [`FeatureError::MoveRefused`] und nichts
+    /// geändert. Gleiche Reihenfolge: `Ok` ohne Zähler und ohne Neuberechnung.
+    pub fn move_steps(
+        &mut self,
+        ids: &[FeatureId],
+        to: DropTarget,
+        group: DropGroup,
+    ) -> Result<RecomputeReport, FeatureError> {
+        let order = match self.move_candidate(ids, to, group) {
+            Ok(order) => order,
+            Err(MoveRefusal::NoChange) => return Ok(RecomputeReport::default()),
+            Err(r) => return Err(FeatureError::MoveRefused(r)),
+        };
+        // An Ort und Stelle umstellen (die Liste bleibt dieselbe; Zwischenspeicher erkennen die
+        // Änderung am Zähler).
+        let at: HashMap<FeatureId, usize> =
+            order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        self.features.sort_by_key(|f| at.get(&f.id).copied());
+        // Gruppenpflege kommt mit Task 10 (bis dahin nur `Outside`).
+        self.edits += 1;
+        Ok(self.recompute())
+    }
+
+    /// Die neue Reihenfolge, wenn das Verschieben erlaubt ist (Reihenfolge der Prüfungen nach
+    /// Plan Task 8).
+    fn move_candidate(
+        &self,
+        ids: &[FeatureId],
+        to: DropTarget,
+        group: DropGroup,
+    ) -> Result<Vec<FeatureId>, MoveRefusal> {
+        if self.marker != self.features.len() {
+            return Err(MoveRefusal::MarkerNotAtEnd);
+        }
+        let selected: HashSet<FeatureId> = ids.iter().copied().collect();
+        if ids.is_empty()
+            || selected.len() != ids.len()
+            || ids.iter().any(|id| self.index_of(*id).is_none())
+        {
+            return Err(MoveRefusal::Unknown);
+        }
+        if let DropTarget::Before(x) = to
+            && self.index_of(x).is_none()
+        {
+            return Err(MoveRefusal::Unknown);
+        }
+        if let DropGroup::Into(_) = group {
+            // Noch gibt es keine Gruppen (Task 10).
+            return Err(MoveRefusal::Unknown);
+        }
+        if let DropTarget::Before(x) = to
+            && selected.contains(&x)
+        {
+            return Err(MoveRefusal::TargetInSelection);
+        }
+        let today: Vec<FeatureId> = self.features.iter().map(|f| f.id).collect();
+        let (moved, mut order): (Vec<FeatureId>, Vec<FeatureId>) =
+            today.iter().partition(|id| selected.contains(id));
+        let at = match to {
+            DropTarget::Before(x) => order.iter().position(|id| *id == x).unwrap_or(order.len()),
+            DropTarget::End => order.len(),
+        };
+        order.splice(at..at, moved);
+        if order == today {
+            return Err(MoveRefusal::NoChange);
+        }
+        let facts = self.order_facts();
+        let before = violations(&facts, &today);
+        let after = violations(&facts, &order);
+        match after.difference(&before).next() {
+            None => Ok(order),
+            Some(Violation::Parent { step, parent }) => Err(if selected.contains(step) {
+                MoveRefusal::ParentAfter {
+                    step: *step,
+                    parent: *parent,
+                }
+            } else {
+                MoveRefusal::ChildBefore {
+                    step: *parent,
+                    child: *step,
+                }
+            }),
+            Some(Violation::Body { reader, consumer }) => Err(MoveRefusal::BodyConsumed {
+                reader: *reader,
+                consumer: *consumer,
+            }),
+        }
+    }
+
+    /// Eltern, gelesene Stände und Verbraucher aus der heutigen Reihenfolge.
+    ///
+    /// Eltern: [`FeatureKind::dependencies`] immer; [`FeatureKind::weak_dependencies`] und die
+    /// losen Herkünfte der Kopien ([`crate::model::CopySource::loose_origins`]) nur, wenn die
+    /// Quelle heute vorhanden ist und davor steht (Spec §4.4, A1): Ein schon verlorener Bezug
+    /// hindert nichts.
+    ///
+    /// Gelesene Stände (Regel 3): bei Vereinigen, Verschieben und Verrunden die `BodyRef`; bei
+    /// Flächenlesern (Skizze auf Fläche oder mit Kopien, Ebene an Körper, Leinwand auf Fläche)
+    /// jeder heute an ihrer Stelle sichtbare Stand, in dessen Kette die Herkunft einer ihrer
+    /// Flächen oder Kanten liegt.
+    fn order_facts(&self) -> OrderFacts {
+        let pos = self.position_map();
+        let mut parents = Vec::with_capacity(self.features.len());
+        let mut reads = Vec::new();
+        let mut consumers: HashMap<BodyRef, Vec<FeatureId>> = HashMap::new();
+        for (idx, f) in self.features.iter().enumerate() {
+            let mut p = f.kind.dependencies();
+            p.extend(weak_before(&f.kind, idx, &pos));
+            if let FeatureKind::Sketch(s) = &f.kind {
+                p.extend(
+                    s.copies
+                        .iter()
+                        .flat_map(|c| c.source.loose_origins())
+                        .filter(|id| pos.get(id).is_some_and(|&i| i < idx)),
+                );
+            }
+            p.retain(|id| *id != f.id);
+            p.sort();
+            p.dedup();
+            parents.push((f.id, p));
+            for b in f.kind.consumed_bodies() {
+                consumers.entry(b).or_default().push(f.id);
+            }
+            let read: Vec<BodyRef> = match &f.kind {
+                FeatureKind::Boolean { .. }
+                | FeatureKind::Move { .. }
+                | FeatureKind::Verrunden { .. } => f.kind.consumed_bodies(),
+                kind if Document::reads_visible(kind) => {
+                    // Nur Körper erzeugende Herkünfte: Eine Skizzenebene auf einer
+                    // Konstruktionsebene liest keinen Körper.
+                    let origins: HashSet<FeatureId> = kind
+                        .all_dependencies()
+                        .into_iter()
+                        .filter(|id| {
+                            pos.get(id)
+                                .is_some_and(|&i| produces_body(&self.features[i].kind))
+                        })
+                        .collect();
+                    if origins.is_empty() {
+                        Vec::new()
+                    } else {
+                        self.visible_at(idx)
+                            .into_iter()
+                            .filter(|b| self.chain(b.feature).iter().any(|c| origins.contains(c)))
+                            .collect()
+                    }
+                }
+                _ => Vec::new(),
+            };
+            if !read.is_empty() {
+                reads.push((f.id, read));
+            }
+        }
+        OrderFacts {
+            parents,
+            reads,
+            consumers,
+        }
+    }
+
     /// Stelle jedes Features in der Liste (einmal gebaut, statt `index_of` in Schleifen).
     fn position_map(&self) -> std::collections::HashMap<FeatureId, usize> {
         self.features
@@ -141,6 +426,37 @@ impl Document {
             .map(|(i, f)| (f.id, i))
             .collect()
     }
+}
+
+/// Die Verstöße von `order` nach `facts` ([`Document::order_violations`]).
+fn violations(facts: &OrderFacts, order: &[FeatureId]) -> BTreeSet<Violation> {
+    let pos: HashMap<FeatureId, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let mut out = BTreeSet::new();
+    for (step, parents) in &facts.parents {
+        let Some(&at) = pos.get(step) else { continue };
+        for parent in parents {
+            if pos.get(parent).is_some_and(|&p| p > at) {
+                out.insert(Violation::Parent {
+                    step: *step,
+                    parent: *parent,
+                });
+            }
+        }
+    }
+    for (reader, read) in &facts.reads {
+        let Some(&at) = pos.get(reader) else { continue };
+        for b in read {
+            for consumer in facts.consumers.get(b).into_iter().flatten() {
+                if consumer != reader && pos.get(consumer).is_some_and(|&c| c < at) {
+                    out.insert(Violation::Body {
+                        reader: *reader,
+                        consumer: *consumer,
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Die Körperbezüge (`BodyRef`) einer Art zum Umschreiben; dieselben wie in

@@ -1595,3 +1595,27 @@ fn sketch_formula_labels() {
         "Skizze ändern"
     );
 }
+
+/// Umordnen in der Zeitleiste (Task 8): gleiche Kennungen in anderer Reihenfolge heißt „Schritte
+/// verschieben“, auch wenn sich zugleich eine Art ändert (die Regel steht vor dem Vergleich der
+/// Arten).
+#[test]
+fn umordnen_heisst_schritte_verschieben() {
+    use planora_feature::{DropGroup, DropTarget};
+    let mut s = AppState::new();
+    let a = s.create_box(BOX).unwrap();
+    let b = s.create_box(BOX).unwrap();
+    let got = label(&mut s, |s| {
+        s.document
+            .move_steps(&[a], DropTarget::End, DropGroup::Outside)
+            .unwrap();
+    });
+    assert_eq!(got, "Schritte verschieben");
+    let got = label(&mut s, |s| {
+        grow_box(s, b);
+        s.document
+            .move_steps(&[a], DropTarget::Before(b), DropGroup::Outside)
+            .unwrap();
+    });
+    assert_eq!(got, "Schritte verschieben");
+}
