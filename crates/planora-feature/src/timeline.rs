@@ -19,7 +19,8 @@ pub enum DropTarget {
 
 /// In welche Gruppe die gezogenen Schritte kommen. `Into(g)`: Die Schritte werden Mitglieder
 /// von `g`; das Ziel muss in der Klammer oder an ihrem Innenrand liegen. `Outside`: Die Schritte
-/// verlassen ihre Gruppe, außer sie sind genau eine ganze Gruppe (die Gruppe wandert mit).
+/// verlassen ihre Gruppe. Ganze Gruppen (alle Mitglieder gewählt) wandern in beiden Fällen
+/// unverändert mit; eine andere ganze Gruppe in `g` ist verschachtelt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropGroup {
     Outside,
@@ -49,7 +50,9 @@ pub enum MoveRefusal {
     },
     /// Eine ganze Gruppe in eine Gruppe.
     NestedGroup,
-    /// Die Reihenfolge bliebe gleich: kein Fehler, aber auch kein Rückgängig-Schritt.
+    /// Reihenfolge und Gruppen blieben gleich: kein Fehler, aber auch kein Rückgängig-Schritt.
+    /// (Gleiche Reihenfolge mit anderen Gruppen, etwa ein Randmitglied an derselben Stelle aus
+    /// der Klammer gezogen, ist kein `NoChange`, sondern eine reine Gruppenänderung.)
     NoChange,
 }
 
@@ -356,8 +359,19 @@ impl Document {
         let whole = |g: &crate::timeline_groups::TimelineGroup| {
             g.members.iter().all(|m| selected.contains(m))
         };
-        // Eine ganze Gruppe in eine Gruppe: Gruppen werden nicht verschachtelt.
-        if into.is_some() && self.timeline_groups.groups.iter().any(whole) {
+        // Ganze Gruppen (alle Mitglieder gewählt) bewegen sich als Einheit, wie in Fusion. Eine
+        // andere ganze Gruppe in die Zielgruppe wäre verschachtelt; die Zielgruppe selbst ganz
+        // gewählt heißt nur: sie wandert.
+        let whole_groups: HashSet<TimelineGroupId> = self
+            .timeline_groups
+            .groups
+            .iter()
+            .filter(|g| whole(g))
+            .map(|g| g.id)
+            .collect();
+        if let Some(g) = into
+            && whole_groups.iter().any(|w| *w != g)
+        {
             return Err(MoveRefusal::NestedGroup);
         }
         if let DropTarget::Before(x) = to
@@ -373,22 +387,18 @@ impl Document {
             DropTarget::End => order.len(),
         };
         order.splice(at..at, moved);
-        // Gruppen anpassen: `Into(g)` macht die Schritte zu Mitgliedern von g; `Outside` nimmt
-        // sie aus ihrer Gruppe, außer `ids` ist genau eine ganze Gruppe (sie wandert mit).
+        // Gruppen anpassen: Mitglieder ganzer Gruppen behalten ihre Gruppe (sie wandert mit);
+        // die übrigen Schritte werden bei `Into(g)` Mitglieder von g und verlassen bei
+        // `Outside` ihre Gruppe.
         let mut member = self.timeline_groups.membership();
-        let carried = into.is_none()
-            && self
-                .timeline_groups
-                .groups
-                .iter()
-                .any(|g| g.members.len() == selected.len() && whole(g));
-        if !carried {
-            for id in ids {
-                match into {
-                    Some(g) => member.insert(*id, g),
-                    None => member.remove(id),
-                };
+        for id in ids {
+            if member.get(id).is_some_and(|g| whole_groups.contains(g)) {
+                continue;
             }
+            match into {
+                Some(g) => member.insert(*id, g),
+                None => member.remove(id),
+            };
         }
         let groups = self.timeline_groups.regrouped(&order, &member);
         // Eine zerrissene Gruppe (Ziel außerhalb der Klammer von g, außen mitten in eine

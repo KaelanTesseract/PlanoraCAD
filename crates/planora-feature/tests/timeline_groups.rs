@@ -318,11 +318,11 @@ fn ziehen_in_und_aus_der_gruppe() {
     doc.move_steps(&[b, a], DropTarget::End, AUSSEN).unwrap();
     assert_eq!(ids(&doc), vec![c, d, e, b, a]);
     assert_eq!(members(&doc, g), vec![c]);
-    // Alles herausgezogen → leere Gruppe entfällt
+    // Das letzte Mitglied ist die ganze Gruppe: Sie wandert mit, statt leer zu werden
+    // (Fix-Runde 1, ganze Gruppen als Einheit). Leer wird eine Gruppe nur durch Löschen.
     doc.move_steps(&[c, d], DropTarget::End, AUSSEN).unwrap();
     assert_eq!(ids(&doc), vec![e, b, a, c, d]);
-    assert_eq!(doc.timeline_groups().group(g), None);
-    assert!(doc.timeline_groups().is_empty());
+    assert_eq!(members(&doc, g), vec![c]);
     doc.check_invariants().unwrap();
 }
 
@@ -355,9 +355,9 @@ fn ganze_gruppe_wandert_mit_verschachteln_ist_verboten() {
             .unwrap_err(),
         FeatureError::MoveRefused(MoveRefusal::NestedGroup)
     );
-    // Auch in sich selbst.
+    // Eine ganze Gruppe zusammen mit einem losen Schritt in eine andere: ebenso verboten.
     assert_eq!(
-        doc.check_move(&[d, e], DropTarget::Before(b), DropGroup::Into(h)),
+        doc.check_move(&[b, c, a], DropTarget::Before(e), DropGroup::Into(h)),
         Err(MoveRefusal::NestedGroup)
     );
     // Eine ganze Gruppe nicht mitten in eine andere.
@@ -493,4 +493,66 @@ fn rueckgaengig_stellt_reihenfolge_und_gruppen_her() {
     assert_eq!(ids(&doc), vec![a, b, e, c, d]);
     assert_eq!(members(&doc, g), vec![b, e, c]);
     doc.check_invariants().unwrap();
+}
+
+/// Fix-Runde 1 (I1): Ganze Gruppen bewegen sich als Einheit, wie in Fusion – auch zwei auf
+/// einmal und zusammen mit losen Schritten; die losen Schritte bleiben lose.
+#[test]
+fn zwei_ganze_gruppen_wandern_mit() {
+    let (mut doc, [a, b, c, d, e]) = five();
+    let g = doc.create_timeline_group(&[b, c]).unwrap();
+    let h = doc.create_timeline_group(&[d]).unwrap();
+    doc.move_steps(&[b, c, d], DropTarget::Before(a), AUSSEN)
+        .unwrap();
+    assert_eq!(ids(&doc), vec![b, c, d, a, e]);
+    assert_eq!(members(&doc, g), vec![b, c]);
+    assert_eq!(members(&doc, h), vec![d]);
+    doc.check_invariants().unwrap();
+}
+
+#[test]
+fn ganze_gruppe_mit_losem_schritt_wandert_mit_der_lose_bleibt_lose() {
+    let (mut doc, [a, b, c, d, e]) = five();
+    let g = doc.create_timeline_group(&[b, c]).unwrap();
+    let h = doc.create_timeline_group(&[d, e]).unwrap();
+    doc.move_steps(&[a, b, c], DropTarget::End, AUSSEN).unwrap();
+    assert_eq!(ids(&doc), vec![d, e, a, b, c]);
+    assert_eq!(members(&doc, g), vec![b, c]);
+    assert_eq!(doc.timeline_groups().group_of(a), None);
+    // Ein Teil einer anderen Gruppe in der Auswahl verlässt seine Gruppe.
+    doc.move_steps(&[e, b, c], DropTarget::Before(d), AUSSEN)
+        .unwrap();
+    assert_eq!(ids(&doc), vec![e, b, c, d, a]);
+    assert_eq!(members(&doc, g), vec![b, c]);
+    assert_eq!(members(&doc, h), vec![d]);
+    assert_eq!(doc.timeline_groups().group_of(e), None);
+    // Ganze Zielgruppe samt losem Schritt mit `Into(g)`: Der lose wird Mitglied, g wandert.
+    doc.move_steps(&[b, c, d], DropTarget::Before(e), DropGroup::Into(g))
+        .unwrap_err();
+    doc.move_steps(&[a, b, c], DropTarget::Before(e), DropGroup::Into(g))
+        .unwrap();
+    assert_eq!(ids(&doc), vec![b, c, a, e, d]);
+    assert_eq!(members(&doc, g), vec![b, c, a]);
+    doc.check_invariants().unwrap();
+}
+
+/// Minor M5: Eine ganze Ein-Schritt-Gruppe in die eigene Gruppe an derselben Stelle ist keine
+/// Verschachtelung, sondern keine Änderung.
+#[test]
+fn ganze_gruppe_in_sich_selbst_ist_keine_verschachtelung() {
+    let (mut doc, [_, b, c, d, _]) = five();
+    let g = doc.create_timeline_group(&[c]).unwrap();
+    assert_eq!(
+        doc.check_move(&[c], DropTarget::Before(d), DropGroup::Into(g)),
+        Err(MoveRefusal::NoChange)
+    );
+    let e = doc.edit_count();
+    doc.move_steps(&[c], DropTarget::Before(d), DropGroup::Into(g))
+        .unwrap();
+    assert_eq!(doc.edit_count(), e);
+    // An anderer Stelle wandert sie.
+    doc.move_steps(&[c], DropTarget::Before(b), DropGroup::Into(g))
+        .unwrap();
+    assert_eq!(members(&doc, g), vec![c]);
+    assert_eq!(doc.features()[1].id, c);
 }

@@ -720,6 +720,7 @@ timeline-group-not-contiguous = Nur zusammenhängende Schritte lassen sich grupp
 timeline-group-name-empty = Der Name der Gruppe darf nicht leer sein.
 timeline-group-name-long = Der Name der Gruppe darf höchstens { $max } Zeichen lang sein.
 timeline-group-unknown = Diese Gruppe gibt es nicht.
+timeline-group-ids-used = Es lassen sich keine weiteren Zeitleistengruppen anlegen.
 feature-tg-too-many = Zu viele Zeitleistengruppen ({ $count }, höchstens { $max }).
 feature-tg-twice = Die Kennung der Zeitleistengruppe { $id } kommt mehr als einmal vor.
 feature-tg-next = Die nächste Kennung der Zeitleistengruppen ({ $next }) muss über { $id } liegen.

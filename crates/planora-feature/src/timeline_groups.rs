@@ -214,7 +214,7 @@ impl Document {
         let id = TimelineGroupId(self.timeline_groups.next);
         let next =
             id.0.checked_add(1)
-                .ok_or_else(|| FeatureError::InvalidInput(tr!("timeline-group-unknown")))?;
+                .ok_or_else(|| FeatureError::InvalidInput(tr!("timeline-group-ids-used")))?;
         // Unter n + 1 Zahlen ist bei n Gruppen eine frei; die Suche endet also immer.
         let taken: HashSet<&str> = self
             .timeline_groups
@@ -225,7 +225,7 @@ impl Document {
         let name = (1..=self.timeline_groups.groups.len() + 1)
             .map(|k| tr!("timeline-group-name", n = k))
             .find(|n| !taken.contains(n.as_str()))
-            .ok_or_else(|| FeatureError::InvalidInput(tr!("timeline-group-unknown")))?;
+            .ok_or_else(|| FeatureError::InvalidInput(tr!("timeline-group-ids-used")))?;
         let mut g = self.timeline_groups.clone();
         g.next = next;
         // An ihre Listenstelle einsortieren (Gruppen in Listenordnung).

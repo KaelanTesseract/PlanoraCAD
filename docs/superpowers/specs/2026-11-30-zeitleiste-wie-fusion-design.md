@@ -425,8 +425,15 @@ pub enum MoveRefusal { MarkerNotAtEnd, Unknown, TargetInSelection,
   (Claude, nach Fusion-Regel), §4.4) → abgelehnt nur, wenn `nachher \ vorher` nicht leer ist;
   `MoveRefusal` trägt den ersten neuen Verstoß → bei Ablehnung nichts ändern
   (keine Version, kein Zähler). Bei Erfolg: Liste umstellen, Gruppen anpassen, `edits += 1`,
-  `recompute()`. `NoChange` (gleiche Reihenfolge) ist kein Fehler, aber auch kein
-  Rückgängig-Schritt.
+  `recompute()`. `NoChange` (gleiche Reihenfolge **und** gleiche Gruppen) ist kein Fehler, aber
+  auch kein Rückgängig-Schritt.
+- Randmitglied an derselben Stelle aus der Klammer gezogen (gleiche Reihenfolge, nur die Gruppe
+  ändert sich): kein `NoChange`, sondern eine reine Gruppenänderung – ein Rückgängig-Schritt, ohne
+  Neuberechnung und ohne Modellzähler (`edit_count` steigt, `model_edit_count` nicht; Festlegung
+  (Claude), Fix-Runde Task 10).
+- Ganze Gruppen (alle Mitglieder gewählt) bewegen sich als Einheit, wie in Fusion – auch mehrere
+  und zusammen mit losen Schritten; lose Schritte bleiben lose. `Into(g)` mit einer anderen ganzen
+  Gruppe in der Auswahl ist `NestedGroup`; ist g selbst ganz gewählt, wandert g.
 - Versionen der Schritte bleiben; `cache_key` merkt selbst, wo sich Eingänge ändern (schwache
   Bezüge „davor“, sichtbare Körper bei lesenden Schritten). Unbeteiligte Schritte werden
   wiederverwendet.

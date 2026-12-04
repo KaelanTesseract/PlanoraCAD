@@ -259,6 +259,51 @@ fn all_or_nothing() {
     d.check_invariants().unwrap();
 }
 
+/// Zeitleiste Task 10: Ein gescheiterter Import zwischen zwei Mitgliedern einer Zeitleistengruppe
+/// nimmt die schon eingefügten Körper auch aus der Gruppe wieder heraus.
+#[test]
+fn rollback_restores_timeline_groups() {
+    let mut d = Document::new();
+    let a = d
+        .add_feature(
+            "A",
+            FeatureKind::Box {
+                size: DVec3::splat(5.0),
+                origin: DVec3::new(100.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let b = d
+        .add_feature(
+            "B",
+            FeatureKind::Box {
+                size: DVec3::splat(5.0),
+                origin: DVec3::new(200.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let g = d.create_timeline_group(&[a, b]).unwrap();
+    d.set_marker(1).unwrap();
+    let before = d.snapshot();
+    let broken = Arc::new(StepShape::new(broken_text(), 1e-6).unwrap());
+    d.add_step_bodies(vec![
+        body("Q", imported(&box_solid(), "Q")),
+        body("Kaputt", broken),
+    ])
+    .unwrap_err();
+    assert_eq!(d.timeline_groups().group(g).unwrap().members, vec![a, b]);
+    assert!(d.snapshot().same_content(&before));
+    d.check_invariants().unwrap();
+    // Gelingt der Import, wird der Körper Mitglied (Gegenprobe).
+    let ids = d
+        .add_step_bodies(vec![body("Q", imported(&box_solid(), "Q"))])
+        .unwrap();
+    assert_eq!(
+        d.timeline_groups().group(g).unwrap().members,
+        vec![a, ids[0], b]
+    );
+}
+
 /// Die Rücknahme nimmt auch ein Folgeblatt der Stückliste zurück, das die neuen Körper
 /// ausgelöst haben: Zeichnungen, Zeichnungskennung und Änderungszahl wie vorher.
 #[test]

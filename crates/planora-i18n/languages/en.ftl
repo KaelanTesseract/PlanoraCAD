@@ -728,6 +728,7 @@ timeline-group-not-contiguous = Only contiguous steps can be grouped.
 timeline-group-name-empty = The group name must not be empty.
 timeline-group-name-long = The group name must be at most { $max } characters long.
 timeline-group-unknown = This group does not exist.
+timeline-group-ids-used = No more timeline groups can be created.
 feature-tg-too-many = Too many timeline groups ({ $count }, at most { $max }).
 feature-tg-twice = The timeline group ID { $id } appears more than once.
 feature-tg-next = The next ID of the timeline groups ({ $next }) must be above { $id }.
