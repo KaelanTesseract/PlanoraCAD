@@ -172,6 +172,37 @@ pub fn move_marker(state: &mut AppState, position: usize) -> Result<(), String> 
     Ok(())
 }
 
+/// Verschiebt `ids` zusammenhängend an `to` (Ziehen in der Leiste): ein Rückgängig-Schritt
+/// „Schritte verschieben“. Abgelehnt oder gesperrt: nichts ändert sich, der Grund steht in
+/// `state.message`. Gleiche Reihenfolge: `Ok`, ohne Änderung.
+pub fn move_steps(
+    state: &mut AppState,
+    ids: &[FeatureId],
+    to: planora_feature::DropTarget,
+) -> Result<(), String> {
+    state.message = None;
+    if let Some(why) = state.edit_lock() {
+        return state.fail(why);
+    }
+    match state
+        .document
+        .move_steps(ids, to, planora_feature::DropGroup::Outside)
+    {
+        Ok(_) => {
+            state.refresh();
+            Ok(())
+        }
+        Err(planora_feature::FeatureError::MoveRefused(r)) => {
+            let why = r.message(&state.document);
+            state.fail(why)
+        }
+        Err(e) => {
+            state.refresh();
+            state.fail(e.to_string())
+        }
+    }
+}
+
 /// Ein Schritt vor (`forward`) oder zurück; am Anfang bzw. Ende bleibt der Marker stehen.
 pub fn step(state: &mut AppState, forward: bool) -> Result<(), String> {
     let len = state.document.features().len();

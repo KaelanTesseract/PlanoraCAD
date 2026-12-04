@@ -110,6 +110,27 @@ struct OrderFacts {
     consumers: HashMap<BodyRef, Vec<FeatureId>>,
 }
 
+/// Die einmal gebauten Fakten einer Prüfung ([`Document::move_check`]): Eltern, gelesene Stände
+/// und die Verstöße der heutigen Reihenfolge. Spart beim Ziehen die Neuberechnung je Lücke.
+pub struct MoveCheck {
+    facts: OrderFacts,
+    before: BTreeSet<Violation>,
+}
+
+impl MoveCheck {
+    /// Wie [`Document::check_move`], mit den gemerkten Fakten. `doc` muss das Dokument sein, aus
+    /// dem [`Document::move_check`] kam, und darf sich seither nicht geändert haben.
+    pub fn check(
+        &self,
+        doc: &Document,
+        ids: &[FeatureId],
+        to: DropTarget,
+        group: DropGroup,
+    ) -> Result<(), MoveRefusal> {
+        doc.move_candidate(Some(self), ids, to, group).map(|_| ())
+    }
+}
+
 /// Erzeugt die Art einen Körper (Skizzen und Konstruktionsebenen nicht)?
 fn produces_body(kind: &FeatureKind) -> bool {
     // Leinwände (Skizzen 9) sind nur Zeichenhilfe und erzeugen keinen Körper; ein Plug-in-Körper
@@ -253,7 +274,16 @@ impl Document {
         to: DropTarget,
         group: DropGroup,
     ) -> Result<(), MoveRefusal> {
-        self.move_candidate(ids, to, group).map(|_| ())
+        self.move_candidate(None, ids, to, group).map(|_| ())
+    }
+
+    /// Die Fakten für viele Prüfungen derselben Reihenfolge (Ziehen in der Zeitleiste): einmal je
+    /// Zug bauen, dann [`MoveCheck::check`] je Lücke. Gilt, solange sich das Dokument nicht ändert.
+    pub fn move_check(&self) -> MoveCheck {
+        let facts = self.order_facts();
+        let today: Vec<FeatureId> = self.features.iter().map(|f| f.id).collect();
+        let before = violations(&facts, &today);
+        MoveCheck { facts, before }
     }
 
     /// Verschiebt `ids` zusammenhängend in ihrer bisherigen Reihenfolge an `to` und rechnet neu:
@@ -266,7 +296,7 @@ impl Document {
         to: DropTarget,
         group: DropGroup,
     ) -> Result<RecomputeReport, FeatureError> {
-        let order = match self.move_candidate(ids, to, group) {
+        let order = match self.move_candidate(None, ids, to, group) {
             Ok(order) => order,
             Err(MoveRefusal::NoChange) => return Ok(RecomputeReport::default()),
             Err(r) => return Err(FeatureError::MoveRefused(r)),
@@ -285,6 +315,7 @@ impl Document {
     /// Plan Task 8).
     fn move_candidate(
         &self,
+        cached: Option<&MoveCheck>,
         ids: &[FeatureId],
         to: DropTarget,
         group: DropGroup,
@@ -324,10 +355,16 @@ impl Document {
         if order == today {
             return Err(MoveRefusal::NoChange);
         }
-        let facts = self.order_facts();
-        let before = violations(&facts, &today);
-        let after = violations(&facts, &order);
-        match after.difference(&before).next() {
+        let owned;
+        let check = match cached {
+            Some(c) => c,
+            None => {
+                owned = self.move_check();
+                &owned
+            }
+        };
+        let after = violations(&check.facts, &order);
+        match after.difference(&check.before).next() {
             None => Ok(order),
             Some(Violation::Parent { step, parent }) => Err(if selected.contains(step) {
                 MoveRefusal::ParentAfter {

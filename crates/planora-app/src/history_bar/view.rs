@@ -1,21 +1,23 @@
 //! Oberfläche der Zeitleiste: Abspielknöpfe, Schrittreihe, Marker und Stand.
 
+use super::drag;
 use super::model::{
     SelectMods, StepState, StepView, clear_selection, click_step, effective_selection,
-    find_in_browser, marker_here, marker_position, move_marker, status as status_line, steps,
+    find_in_browser, marker_here, marker_position, move_marker, move_steps, status as status_line,
+    steps,
 };
 use crate::icons::{self, Icon, IconSource};
 use crate::shell::{self, ShellMode, ShellState};
 use crate::state::AppState;
 use crate::{browser, properties, shell_panels, theme, viewport};
 use egui::{Rect, pos2, vec2};
-use planora_feature::{FeatureId, FeatureKind};
+use planora_feature::{DropTarget, FeatureId, FeatureKind};
 use planora_i18n::{DisplayUnit, tr};
 
 /// Kante eines Schrittsymbols.
-const STEP_SIZE: f32 = 30.0;
+pub(super) const STEP_SIZE: f32 = 30.0;
 /// Rand zwischen Schrittfläche und gezeichnetem Symbol.
-const STEP_PAD: f32 = 7.0;
+pub(super) const STEP_PAD: f32 = 7.0;
 /// Kante des Warnzeichens an einem Schritt mit Fehler.
 const WARN_SIZE: f32 = 12.0;
 /// Abstand zwischen zwei Schritten; in seiner Mitte steht der Marker.
@@ -148,7 +150,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 }
 
 /// Was ein Bedienelement der Leiste auslöst; ausgeführt nach dem Zeichnen.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Action {
     /// Klick auf einen Schritt (mit Strg/Umschalt: Mehrfachauswahl, Spec §4.7).
     Click(FeatureId, SelectMods),
@@ -171,6 +173,10 @@ enum Action {
     RedefinePlane(FeatureId),
     /// „Verlorene Projektionen verwalten“ (nur bei Skizzen mit verlorenen Projektionen).
     ManageLostProjections(FeatureId),
+    /// Ziehen: die Schritte an das Ziel verschieben (ein Rückgängig-Schritt, Task 9).
+    MoveSteps(Vec<FeatureId>, DropTarget),
+    /// Ziehen darf nicht beginnen: der Grund kommt in die Statuszeile.
+    Hint(String),
 }
 
 /// Stand der Leiste: alle Features des Dokuments und der eine Marker.
@@ -419,20 +425,21 @@ fn strip(
                 *action = Some(Action::ClearSelection);
             }
             let hit = marker(ui, bar, &rects, row, action);
+            let busy = drag::busy(ui.ctx(), bar.instance);
+            let mut pressed = None;
+            let mut clicks: Vec<(FeatureId, bool, bool)> = Vec::new();
             for (v, (_, rect)) in bar.steps.iter().zip(&rects) {
                 let r = step_button(ui, state, v, *rect, bar);
-                if r.double_clicked() {
-                    *action = Some(Action::Open(v.id));
-                } else if r.clicked() {
-                    let mods = ui.input(|i| SelectMods {
-                        ctrl: i.modifiers.command || i.modifiers.ctrl,
-                        shift: i.modifiers.shift,
-                    });
-                    *action = Some(Action::Click(v.id, mods));
-                    // Danach bewegen die Pfeiltasten den Marker.
-                    ui.memory_mut(|m| m.request_focus(marker_id(bar.instance)));
+                if r.is_pointer_button_down_on() {
+                    pressed = Some(v.id);
                 }
-                step_menu(&r, state, v.id, action);
+                if r.double_clicked() || r.clicked() {
+                    clicks.push((v.id, r.double_clicked(), r.clicked()));
+                }
+                // Während eines Ziehens öffnet der Rechtsklick kein Menü, er bricht ab.
+                if !busy {
+                    step_menu(&r, state, v.id, action);
+                }
                 // „In Zeitleiste suchen“: ohne Gleiten zum Schritt rollen (einmalig).
                 if state.timeline_reveal == Some(v.id) {
                     ui.scroll_to_rect_animation(
@@ -444,6 +451,39 @@ fn strip(
                 if v.state == StepState::Inactive {
                     out.dimmed.push(v.id);
                 }
+            }
+            // Ziehen (Task 9): erst entscheiden, ob der Mausdruck ein Klick oder ein Zug ist.
+            let outcome = drag::update(
+                ui,
+                state,
+                &drag::Strip {
+                    instance: bar.instance,
+                    steps: &bar.steps,
+                    gaps: &gaps(&rects),
+                    row,
+                    view: ui.clip_rect(),
+                    pressed,
+                },
+            );
+            match outcome {
+                drag::Outcome::None => {
+                    for (id, double, single) in clicks {
+                        if double {
+                            *action = Some(Action::Open(id));
+                        } else if single {
+                            let mods = ui.input(|i| SelectMods {
+                                ctrl: i.modifiers.command || i.modifiers.ctrl,
+                                shift: i.modifiers.shift,
+                            });
+                            *action = Some(Action::Click(id, mods));
+                            // Danach bewegen die Pfeiltasten den Marker.
+                            ui.memory_mut(|m| m.request_focus(marker_id(bar.instance)));
+                        }
+                    }
+                }
+                drag::Outcome::Taken => {}
+                drag::Outcome::Hint(text) => *action = Some(Action::Hint(text)),
+                drag::Outcome::Drop(ids, to) => *action = Some(Action::MoveSteps(ids, to)),
             }
             if let Some(hit) = &hit {
                 paint_marker(ui, hit, row);
@@ -469,7 +509,8 @@ fn step_button(
     let p = theme::palette(dark);
     let color = v.color.get(dark);
     let id = bar_id().with(("step", bar.instance, v.id));
-    let response = ui.interact(rect, id, egui::Sense::click());
+    // Klicken und Ziehen (Umordnen, Task 9): erst ab [`drag::DRAG_THRESHOLD_PX`] Weg wird ein Zug.
+    let response = ui.interact(rect, id, egui::Sense::click_and_drag());
     let enabled = ui.is_enabled();
     // Die Zeitleistenwahl gilt, solange `selected_feature` darin liegt; sonst die Baumwahl.
     let selection = effective_selection(state);
@@ -478,8 +519,9 @@ fn step_button(
     } else {
         selection.contains(&v.id)
     };
+    let label = step_label(state, v);
     response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &v.name));
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &label));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let radius = egui::CornerRadius::same(theme::RADIUS_SM);
@@ -565,7 +607,28 @@ fn step_button(
             _ => tr!("history-double-click-settings"),
         };
         ui.label(egui::RichText::new(hint).color(p.text_secondary));
+        // Umordnen geht nur am Ende der Zeitleiste.
+        if marker_position(state) != state.document.features().len() {
+            ui.label(egui::RichText::new(tr!("history-move-hint")).color(p.text_secondary));
+        }
     })
+}
+
+/// Der Name des Schritts für Screenreader: Nummer, Name und Zustand.
+fn step_label(state: &AppState, v: &StepView) -> String {
+    let n = state.document.index_of(v.id).map_or(0, |i| i + 1);
+    let word = match v.state {
+        StepState::Active => tr!("timeline-step-state-active"),
+        StepState::Inactive => tr!("timeline-step-state-rolled-back"),
+        StepState::Error(_) => tr!("timeline-step-state-error"),
+        StepState::Warning(_) => tr!("timeline-step-state-warning"),
+    };
+    tr!(
+        "timeline-step-label",
+        n = n,
+        name = v.name.clone(),
+        state = word
+    )
 }
 
 /// Kontextmenü eines Schritts: Bearbeiten, Umbenennen, Unterdrücken bzw. Aktivieren, Löschen
@@ -580,7 +643,7 @@ fn step_menu(r: &egui::Response, state: &AppState, id: FeatureId, action: &mut O
                 ui.separator();
             }
             if ui.button(label).clicked() {
-                *action = Some(*a);
+                *action = Some(a.clone());
                 ui.close();
             }
         }
@@ -718,7 +781,11 @@ fn marker(
         response.request_focus();
     }
     // Esc leert die Auswahl, solange der Marker die Tasten hat (nach einem Klick auf einen Schritt).
-    if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    // Während eines Ziehens gehört Esc dem Ziehen (es bricht nur ab).
+    if response.has_focus()
+        && !drag::busy(ui.ctx(), bar.instance)
+        && ui.input(|i| i.key_pressed(egui::Key::Escape))
+    {
         *action = Some(Action::ClearSelection);
     }
     if response.dragged()
@@ -878,6 +945,11 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
             stop_playing(ctx);
             state.open_lost_projections(id);
         }
+        Action::MoveSteps(ids, to) => {
+            stop_playing(ctx);
+            let _ = move_steps(state, &ids, to);
+        }
+        Action::Hint(text) => state.message = Some(text),
     }
 }
 

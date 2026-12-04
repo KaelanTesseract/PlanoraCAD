@@ -777,3 +777,29 @@ fn flaechenleser_auf_dem_verrundeten_koerper_wird_abgelehnt() {
     );
     assert_eq!(doc.check_move(&[s2], DropTarget::End, AUSSEN), refusal);
 }
+
+/// Task 9: `move_check` baut die Fakten einmal je Zug; `MoveCheck::check` liefert dasselbe wie
+/// `check_move`, für erlaubte, verbotene und unveränderte Ziele.
+#[test]
+fn move_check_stimmt_mit_check_move_ueberein() {
+    let mut doc = Document::new();
+    let sketch = rect_sketch(&mut doc, "Skizze 1");
+    let extrude = extrude(&mut doc, "Extrusion 1", sketch);
+    let box1 = boxed(&mut doc, "Quader 1", DVec3::ZERO);
+    let check = doc.move_check();
+    let fall = [
+        (vec![extrude], DropTarget::Before(sketch)),
+        (vec![sketch], DropTarget::End),
+        (vec![box1], DropTarget::Before(sketch)),
+        (vec![box1], DropTarget::End),
+        (vec![sketch, extrude], DropTarget::End),
+        (vec![box1], DropTarget::Before(box1)),
+    ];
+    for (ids, to) in fall {
+        assert_eq!(
+            check.check(&doc, &ids, to, AUSSEN),
+            doc.check_move(&ids, to, AUSSEN),
+            "{ids:?} -> {to:?}"
+        );
+    }
+}

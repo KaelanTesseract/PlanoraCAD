@@ -10,8 +10,9 @@
 //! Position `p` heißt, die ersten `p` Schritte sind aktiv. Skizzen, Ebenen und Leinwände tragen
 //! das neutrale Grau, Körperschritte die Farbe ihres Körpers.
 
+mod drag;
 mod model;
 mod view;
-
+pub use drag::{DRAG_THRESHOLD_PX, can_start_drag};
 pub use model::*;
 pub use view::*;

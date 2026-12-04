@@ -1,0 +1,529 @@
+//! Zeitleiste wie Fusion, Task 9: Schritte in der Leiste ziehen (Umordnen) mit Rückmeldung.
+//! Ohne Fenster: Rohereignisse je Bild gegen einen egui-Kontext, mit Arbeitsbereich für das
+//! Rückgängig.
+
+mod common;
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
+use planora_app::history_bar::{self, DRAG_THRESHOLD_PX};
+use planora_app::state::*;
+use planora_app::workspace::Workspace;
+use planora_app::{fonts, theme};
+use planora_feature::{FeatureId, SketchPlane};
+use planora_math::{DVec2, DVec3};
+use planora_project::config::Config;
+use planora_project::library::Library;
+
+const SIZE: Vec2 = vec2(1400.0, 900.0);
+
+struct Rig {
+    ctx: egui::Context,
+    ws: Workspace,
+    time: f64,
+    cursor: egui::CursorIcon,
+    accesskit: Vec<String>,
+    mods: Modifiers,
+}
+
+impl Rig {
+    fn new(ws: Workspace) -> Rig {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        ctx.enable_accesskit();
+        theme::apply(&ctx, true);
+        let mut rig = Rig {
+            ctx,
+            ws,
+            time: 0.0,
+            cursor: egui::CursorIcon::Default,
+            accesskit: Vec::new(),
+            mods: Modifiers::NONE,
+        };
+        rig.settle();
+        rig
+    }
+
+    /// Ein Bild; liefert die gezeichneten Texte.
+    fn frame(&mut self, events: Vec<Event>) -> Vec<String> {
+        self.time += 1.0 / 60.0;
+        let mut events = events;
+        if self.mods != Modifiers::NONE {
+            events.insert(0, Event::ModifiersChanged(self.mods));
+        }
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let ws = &mut self.ws;
+        let mut out = self.ctx.run_ui(raw, |ui| {
+            history_bar::show(ui.ctx(), &mut ws.active_tab_mut().state)
+        });
+        self.ws.observe_history(history_bar::is_playing(&self.ctx));
+        self.cursor = out.platform_output.cursor_icon;
+        self.accesskit = out
+            .platform_output
+            .accesskit_update
+            .take()
+            .map(|u| {
+                u.nodes
+                    .iter()
+                    .filter_map(|(_, n)| n.label().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let texts = planora_app::testing::collect_texts(&out)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        out.drop_without_applying_deltas();
+        texts
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..3 {
+            self.frame(vec![]);
+        }
+    }
+
+    fn state(&self) -> &AppState {
+        &self.ws.active_tab().state
+    }
+
+    fn state_mut(&mut self) -> &mut AppState {
+        &mut self.ws.active_tab_mut().state
+    }
+
+    fn order(&self) -> Vec<FeatureId> {
+        self.state()
+            .document
+            .features()
+            .iter()
+            .map(|f| f.id)
+            .collect()
+    }
+
+    fn undo_len(&self) -> usize {
+        self.ws.active_tab().history().undo_len()
+    }
+
+    fn step_center(&self, id: FeatureId) -> Pos2 {
+        history_bar::bar_rects(&self.ctx)
+            .steps
+            .iter()
+            .find(|(i, _)| *i == id)
+            .expect("Schritt in der Leiste")
+            .1
+            .center()
+    }
+
+    /// x der Lücke vor dem Schritt `id` (die Mitte zwischen ihm und seinem Vorgänger).
+    fn gap_before(&self, id: FeatureId) -> Pos2 {
+        let c = self.step_center(id);
+        pos2(c.x - 15.0 - 2.0, c.y)
+    }
+
+    fn gap_after(&self, id: FeatureId) -> Pos2 {
+        let c = self.step_center(id);
+        pos2(c.x + 15.0 + 2.0, c.y)
+    }
+
+    fn press(&mut self, p: Pos2) {
+        self.frame(vec![Event::PointerMoved(p)]);
+        self.frame(vec![button(p, PointerButton::Primary, true)]);
+    }
+
+    fn move_to(&mut self, from: Pos2, to: Pos2) -> Vec<String> {
+        let mid = from + (to - from) * 0.5;
+        self.frame(vec![Event::PointerMoved(mid)]);
+        self.frame(vec![Event::PointerMoved(to)]);
+        self.frame(vec![])
+    }
+
+    fn release(&mut self, p: Pos2) {
+        self.frame(vec![button(p, PointerButton::Primary, false)]);
+        self.settle();
+    }
+
+    /// Von `from` nach `to` ziehen und loslassen; liefert die Texte mitten im Zug.
+    fn drag(&mut self, from: Pos2, to: Pos2) -> Vec<String> {
+        self.press(from);
+        let during = self.move_to(from, to);
+        self.release(to);
+        during
+    }
+
+    fn esc(&mut self) {
+        let ev = |pressed| Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![ev(true), ev(false)]);
+    }
+}
+
+fn button(p: Pos2, b: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: p,
+        button: b,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn body_of(s: &AppState, feature: FeatureId) -> usize {
+    s.bodies
+        .iter()
+        .position(|b| b.source.feature == feature)
+        .expect("Körper sichtbar")
+}
+
+/// Skizze, Extrusion, Verschieben und zwei lose Quader: `[skizze, extrusion, verschieben, a, b]`.
+fn build(s: &mut AppState) -> [FeatureId; 5] {
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::ZERO, DVec2::new(5.0, 10.0))
+        .unwrap();
+    s.close_sketch();
+    let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
+    s.move_body(body_of(s, e), DVec3::X).unwrap();
+    let m = s.document.features().last().unwrap().id;
+    let a = s.create_box(DVec3::splat(4.0)).unwrap();
+    let b = s.create_box(DVec3::splat(2.0)).unwrap();
+    [sk, e, m, a, b]
+}
+
+fn neu() -> (Rig, [FeatureId; 5]) {
+    let root = common::temp_root("planora-timeline-drag");
+    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    let ids = build(&mut ws.active_tab_mut().state);
+    ws.observe_history(false);
+    (Rig::new(ws), ids)
+}
+
+fn has(texts: &[String], needle: &str) -> bool {
+    texts.iter().any(|t| t.contains(needle))
+}
+
+#[test]
+fn unter_vier_pixeln_bleibt_es_ein_klick() {
+    let (mut rig, [_, e, ..]) = neu();
+    let order = rig.order();
+    let undo = rig.undo_len();
+    let from = rig.step_center(e);
+    rig.drag(from, from + vec2(DRAG_THRESHOLD_PX - 1.0, 0.0));
+    assert_eq!(rig.state().selected_feature, Some(e), "ein Klick wählt");
+    assert_eq!(rig.order(), order);
+    assert_eq!(rig.undo_len(), undo, "kein Rückgängig-Eintrag");
+}
+
+#[test]
+fn erlaubtes_ziehen_ist_ein_schritt_schritte_verschieben() {
+    let (mut rig, [sk, e, m, a, b]) = neu();
+    let undo = rig.undo_len();
+    let selected = rig.state().selected_feature;
+    let from = rig.step_center(a);
+    let to = rig.gap_before(sk);
+    let during = rig.drag(from, to);
+    assert!(has(&during, "Hier einfügen"), "Rückmeldung: {during:?}");
+    assert_eq!(rig.order(), vec![a, sk, e, m, b]);
+    assert_eq!(rig.undo_len(), undo + 1, "ein Rückgängig-Schritt");
+    assert_eq!(
+        rig.ws.active_tab().history().undo_label(),
+        Some("Schritte verschieben")
+    );
+    assert_eq!(
+        rig.state().selected_feature,
+        selected,
+        "das Ziehen wählt nichts"
+    );
+}
+
+#[test]
+fn ziehen_ans_ende_und_mehrere_gewaehlte() {
+    let (mut rig, [sk, e, m, a, b]) = neu();
+    // Wahl: a und b; ziehen an a nimmt beide mit.
+    let c = rig.step_center(a);
+    rig.click(c);
+    let c2 = rig.step_center(b);
+    rig.ctrl_click(c2);
+    let undo = rig.undo_len();
+    let from = rig.step_center(a);
+    let to = rig.gap_before(e);
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![sk, a, b, e, m]);
+    assert_eq!(rig.undo_len(), undo + 1);
+    // Ans Ende: die Lücke hinter dem letzten Schritt.
+    let (mut rig, [sk, e, m, a, b]) = neu();
+    let from = rig.step_center(a);
+    let to = rig.gap_after(b);
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![sk, e, m, b, a]);
+}
+
+impl Rig {
+    fn click(&mut self, p: Pos2) {
+        self.press(p);
+        self.release(p);
+    }
+
+    fn ctrl_click(&mut self, p: Pos2) {
+        self.mods = Modifiers::COMMAND | Modifiers::CTRL;
+        self.click(p);
+        self.mods = Modifiers::NONE;
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    }
+}
+
+#[test]
+fn verbotenes_ziehen_zeigt_grund_und_aendert_nichts() {
+    let (mut rig, [sk, e, ..]) = neu();
+    let order = rig.order();
+    let undo = rig.undo_len();
+    let selected = rig.state().selected_feature;
+    let from = rig.step_center(e);
+    let to = rig.gap_before(sk);
+    rig.press(from);
+    let during = rig.move_to(from, to);
+    assert!(
+        has(&during, "„Extrusion: Skizze 1“ braucht „Skizze 1“ davor."),
+        "Grund im Tooltip: {during:?}"
+    );
+    assert!(has(&during, "Hier nicht möglich"), "{during:?}");
+    assert_eq!(rig.cursor, egui::CursorIcon::NotAllowed);
+    rig.release(to);
+    assert_eq!(rig.order(), order, "nichts geändert");
+    assert_eq!(rig.undo_len(), undo);
+    assert_eq!(rig.state().selected_feature, selected, "auch kein Klick");
+    assert_eq!(
+        rig.state().message,
+        None,
+        "ein verbotenes Ziel meldet beim Loslassen nichts"
+    );
+}
+
+#[test]
+fn esc_und_rechtsklick_brechen_ohne_spur_ab() {
+    for right_click in [false, true] {
+        let (mut rig, [sk, _, _, a, _]) = neu();
+        let order = rig.order();
+        let undo = rig.undo_len();
+        let selected = rig.state().selected_feature;
+        let from = rig.step_center(a);
+        let to = rig.gap_before(sk);
+        rig.press(from);
+        let during = rig.move_to(from, to);
+        assert!(has(&during, "Hier einfügen"), "läuft: {during:?}");
+        if right_click {
+            rig.frame(vec![button(to, PointerButton::Secondary, true)]);
+            rig.frame(vec![button(to, PointerButton::Secondary, false)]);
+        } else {
+            rig.esc();
+        }
+        let after = rig.frame(vec![]);
+        assert!(!has(&after, "Hier einfügen"), "Anzeige weg: {after:?}");
+        rig.release(to);
+        assert_eq!(rig.order(), order, "rechts: {right_click}");
+        assert_eq!(rig.undo_len(), undo, "rechts: {right_click}");
+        assert_eq!(rig.state().selected_feature, selected);
+        assert!(rig.state().timeline_selection.is_empty());
+    }
+}
+
+#[test]
+fn ziehen_ohne_aenderung_legt_keinen_schritt_an() {
+    let (mut rig, [_, e, m, ..]) = neu();
+    let order = rig.order();
+    let undo = rig.undo_len();
+    // Die eigene Lücke (hinter dem Schritt, vor dem Nachfolger) und die davor.
+    for to in [rig.gap_after(e), rig.gap_before(e)] {
+        let from = rig.step_center(e);
+        let during = rig.drag(from, to);
+        assert!(!has(&during, "Hier nicht möglich"), "{during:?}");
+        assert_eq!(rig.order(), order);
+        assert_eq!(rig.undo_len(), undo);
+    }
+    // Eine Lücke zwischen zwei Gewählten.
+    let ce = rig.step_center(e);
+    rig.click(ce);
+    let cm = rig.step_center(m);
+    rig.ctrl_click(cm);
+    let undo = rig.undo_len();
+    let from = rig.step_center(e);
+    let to = rig.gap_before(m);
+    rig.drag(from, to);
+    assert_eq!(rig.order(), order);
+    assert_eq!(rig.undo_len(), undo);
+}
+
+#[test]
+fn marker_nicht_am_ende_startet_kein_ziehen_und_meldet() {
+    let (mut rig, [sk, _, _, a, _]) = neu();
+    history_bar::move_marker(rig.state_mut(), 2).unwrap();
+    rig.settle();
+    let order = rig.order();
+    let from = rig.step_center(a);
+    let to = rig.gap_before(sk);
+    let during = rig.drag(from, to);
+    assert!(!has(&during, "Hier einfügen"), "{during:?}");
+    assert_eq!(rig.order(), order);
+    assert_eq!(
+        rig.state().message.as_deref(),
+        Some("Zum Umordnen zuerst ans Ende der Zeitleiste springen.")
+    );
+    assert_eq!(history_bar::marker_position(rig.state()), 2);
+}
+
+#[test]
+fn schreibgeschuetzt_und_offene_skizze_ziehen_nicht() {
+    // Alte Version: schreibgeschützt.
+    let (mut rig, [sk, _, _, a, _]) = neu();
+    rig.state_mut().read_only_view = true;
+    assert!(history_bar::can_start_drag(rig.state()).is_err());
+    let order = rig.order();
+    let from = rig.step_center(a);
+    let to = rig.gap_before(sk);
+    rig.drag(from, to);
+    assert_eq!(rig.order(), order);
+    // Offene Skizze.
+    let (mut rig, [sk, _, _, a, _]) = neu();
+    rig.state_mut().open_sketch(sk).unwrap();
+    assert!(history_bar::can_start_drag(rig.state()).is_err());
+    rig.settle();
+    let order = rig.order();
+    let from = rig.step_center(a);
+    let to = rig.gap_before(sk);
+    rig.drag(from, to);
+    assert_eq!(rig.order(), order);
+    // Und ohne Hindernis geht es.
+    let (rig, _) = neu();
+    assert!(history_bar::can_start_drag(rig.state()).is_ok());
+}
+
+#[test]
+fn accesskit_texte_fuer_schritt_und_einfuegelinie() {
+    let (mut rig, [sk, e, _, a, _]) = neu();
+    assert!(
+        rig.accesskit
+            .iter()
+            .any(|l| l == "Schritt 2: Extrusion: Skizze 1, aktiv"),
+        "{:?}",
+        rig.accesskit
+    );
+    let from = rig.step_center(a);
+    rig.press(from);
+    rig.move_to(from, rig.gap_before(sk));
+    assert!(
+        rig.accesskit.iter().any(|l| l == "Hier einfügen"),
+        "{:?}",
+        rig.accesskit
+    );
+    rig.release(rig.gap_before(sk));
+    let from = rig.step_center(e);
+    let to = rig.gap_before(sk);
+    rig.press(from);
+    rig.move_to(from, to);
+    assert!(
+        rig.accesskit
+            .iter()
+            .any(|l| l.starts_with("Hier nicht möglich: ")),
+        "{:?}",
+        rig.accesskit
+    );
+    rig.release(to);
+}
+
+#[test]
+fn am_rand_rollt_die_reihe() {
+    let root = common::temp_root("planora-timeline-drag-scroll");
+    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    {
+        let s = &mut ws.active_tab_mut().state;
+        for _ in 0..70 {
+            s.create_box(DVec3::splat(1.0)).unwrap();
+        }
+    }
+    ws.observe_history(false);
+    let mut rig = Rig::new(ws);
+    let first = rig.order()[0];
+    let strip = history_bar::bar_rects(&rig.ctx).strip;
+    // Ein sichtbarer Schritt nahe dem linken Rand; losgelassen wird am linken Rand der Reihe:
+    // die Reihe rollt nach rechts (zum Anfang hin).
+    let near = rig
+        .order()
+        .into_iter()
+        .min_by(|a, b| {
+            let d = |id: &FeatureId| (rig.step_center(*id).x - (strip.left() + 80.0)).abs();
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap();
+    let from = rig.step_center(near);
+    let before = rig.step_center(first).x;
+    let edge = pos2(strip.left() + 6.0, from.y);
+    rig.press(from);
+    rig.move_to(from, edge);
+    for _ in 0..30 {
+        rig.frame(vec![]);
+    }
+    let after = rig.step_center(first).x;
+    assert!(after > before + 50.0, "gerollt: {before} -> {after}");
+    rig.esc();
+    rig.release(edge);
+}
+
+#[test]
+fn esc_beim_ziehen_leert_die_auswahl_nicht() {
+    let (mut rig, [sk, e, _, a, _]) = neu();
+    // Ein Klick wählt `e` und gibt dem Marker den Fokus (Esc leert sonst die Auswahl).
+    let ce = rig.step_center(e);
+    rig.click(ce);
+    assert_eq!(rig.state().selected_feature, Some(e));
+    let from = rig.step_center(a);
+    let to = rig.gap_before(sk);
+    rig.press(from);
+    rig.move_to(from, to);
+    rig.esc();
+    rig.release(to);
+    assert_eq!(
+        rig.state().selected_feature,
+        Some(e),
+        "Esc brach nur das Ziehen ab"
+    );
+    // Ohne Ziehen leert Esc die Auswahl weiterhin.
+    rig.esc();
+    rig.settle();
+    assert!(rig.state().timeline_selection.is_empty());
+}
+
+#[test]
+fn tooltip_am_schritt_nennt_den_weg_zum_umordnen_nur_abseits_des_endes() {
+    let hover = |rig: &mut Rig, id: FeatureId| {
+        let p = rig.step_center(id);
+        rig.frame(vec![Event::PointerMoved(p)]);
+        let mut texts = Vec::new();
+        for _ in 0..90 {
+            texts = rig.frame(vec![]);
+        }
+        texts
+    };
+    let (mut rig, [_, e, ..]) = neu();
+    let at_end = hover(&mut rig, e);
+    assert!(has(&at_end, "Doppelklick"), "Tooltip erscheint: {at_end:?}");
+    assert!(!has(&at_end, "Zum Umordnen erst ans Ende springen."));
+    history_bar::move_marker(rig.state_mut(), 2).unwrap();
+    rig.settle();
+    let elsewhere = hover(&mut rig, e);
+    assert!(
+        has(&elsewhere, "Zum Umordnen erst ans Ende springen."),
+        "{elsewhere:?}"
+    );
+}
