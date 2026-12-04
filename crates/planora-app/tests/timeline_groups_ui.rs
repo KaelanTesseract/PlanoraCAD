@@ -1018,3 +1018,57 @@ fn abzeichen_zeigt_schlimmstes_mitglied() {
     set_profile(s, 0);
     assert!(matches!(worst(s), StepState::Warning(_)), "{:?}", worst(s));
 }
+
+// ---------- Task 13 Fix 1: der Marker steht nie in einer zugeklappten Gruppe ----------
+
+#[test]
+fn rueckgaengig_und_wiederholen_klappen_die_gruppe_des_markers_auf() {
+    let (mut ws, ids) = boxes(4);
+    let g = group(&mut ws, &[ids[1], ids[2]]);
+    // Marker in die Gruppe (2), dann ans Ende, dann zuklappen.
+    history_bar::move_marker(&mut ws.active_tab_mut().state, 2).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    history_bar::to_end(&mut ws.active_tab_mut().state).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    set_expanded(&mut ws.active_tab_mut().state, g, false).unwrap();
+    // Strg+Z holt den Marker in die Gruppe zurück: Sie klappt auf.
+    ws.active_tab_mut().undo().unwrap();
+    let s = &ws.active_tab().state;
+    assert_eq!(history_bar::marker_position(s), 2);
+    assert!(
+        s.timeline_expanded.contains(&g),
+        "nach Rückgängig aufgeklappt"
+    );
+    // Wiederholen bringt ihn ans Ende; zuklappen; Rückgängig: wieder aufgeklappt.
+    ws.active_tab_mut().redo().unwrap();
+    set_expanded(&mut ws.active_tab_mut().state, g, false).unwrap();
+    ws.active_tab_mut().undo().unwrap();
+    assert!(ws.active_tab().state.timeline_expanded.contains(&g));
+    // Wiederholen in die Gruppe hinein: vom Anfang in die Gruppe, Rückgängig, zuklappen,
+    // Wiederholen.
+    history_bar::to_start(&mut ws.active_tab_mut().state).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    history_bar::move_marker(&mut ws.active_tab_mut().state, 2).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    ws.active_tab_mut().undo().unwrap();
+    set_expanded(&mut ws.active_tab_mut().state, g, false).unwrap();
+    assert!(!ws.active_tab().state.timeline_expanded.contains(&g));
+    ws.active_tab_mut().redo().unwrap();
+    let s = &ws.active_tab().state;
+    assert_eq!(history_bar::marker_position(s), 2);
+    assert!(
+        s.timeline_expanded.contains(&g),
+        "nach Wiederholen aufgeklappt"
+    );
+}
+
+#[test]
+fn bearbeiten_eines_mitglieds_klappt_die_gruppe_auf() {
+    let (mut ws, ids, g) = collapsed_bc();
+    // Doppelklick auf das erste Mitglied: Der Marker springt dahinter (jump_marker, Spec §4.10),
+    // also zwischen die Mitglieder.
+    history_bar::open_step(&mut ws, ids[1]);
+    let s = &ws.active_tab().state;
+    assert_eq!(s.document.marker(), 2);
+    assert!(s.timeline_expanded.contains(&g), "aufgeklappt");
+}

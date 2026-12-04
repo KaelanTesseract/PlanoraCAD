@@ -663,6 +663,11 @@ fn strip(
                     );
                 }
             }
+            // Je Ziel genau eine Einfügelinie (gleiche Folge wie `drag::drop_slots`).
+            debug_assert!(
+                bar.items.is_empty()
+                    || drag::drop_slots(&bar.items).len() == layout.drop_gaps.len()
+            );
             // Ziehen (Task 9): erst entscheiden, ob der Mausdruck ein Klick oder ein Zug ist.
             let outcome = drag::update(
                 ui,
@@ -868,8 +873,11 @@ fn group_entry(
     } else {
         tr!("history-group-expand")
     };
-    toggle
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, toggle_tip.clone()));
+    // Für Screenreader: gesperrt, solange Zuklappen nicht geht.
+    let toggle_on = enabled && !collapse_blocked;
+    toggle.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, toggle_on, toggle_tip.clone())
+    });
     // Zuklappen ist gesperrt, solange der Marker in der Gruppe steht (Spec A3): der Grund im
     // Tooltip; ein Klick nennt ihn in der Statuszeile.
     if collapse_blocked {

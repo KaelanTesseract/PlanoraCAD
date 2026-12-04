@@ -1542,6 +1542,7 @@ impl AppState {
         {
             self.timeline_group_rename = None;
         }
+        self.open_marker_group();
     }
 
     /// Fenster und Wahl einer Skizzengruppe, die es nicht mehr gibt, entfallen (Skizzen 11b).
@@ -2052,6 +2053,15 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// Der Marker steht nie in einer zugeklappten Gruppe (Spec §4.2): Steht er zwischen zwei
+    /// Mitgliedern einer Gruppe (Marker setzen, Rückgängig, Wiederholen, Bearbeiten), ist sie
+    /// aufgeklappt. Kein Rückgängig-Schritt; läuft bei jedem `refresh` (ein anderer Marker beim
+    /// Zurückholen ist immer ein volles Zurückholen mit `refresh`).
+    pub(crate) fn open_marker_group(&mut self) {
+        let inside = crate::history_bar::initial_expanded(&self.document);
+        self.timeline_expanded.extend(inside);
     }
 
     /// Setzt den Marker auf `n` (sofern er nicht schon dort steht) und leitet die Körper neu ab.

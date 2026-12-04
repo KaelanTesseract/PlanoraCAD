@@ -188,17 +188,8 @@ pub fn move_marker(state: &mut AppState, position: usize) -> Result<(), String> 
     if let Err(e) = state.document.set_marker(position) {
         return state.fail(e.to_string());
     }
-    // Der Marker steht nie in einer zugeklappten Gruppe (Spec §4.3): Kommt er von anderswo hinein
-    // („Marker hierhin“ im Browser), klappt sie auf. Kein Rückgängig-Schritt.
-    let inside: Vec<TimelineGroupId> = state
-        .document
-        .timeline_groups()
-        .groups
-        .iter()
-        .map(|g| g.id)
-        .filter(|g| super::groups::marker_inside(&state.document, *g))
-        .collect();
-    state.timeline_expanded.extend(inside);
+    // Landet der Marker in einer zugeklappten Gruppe („Marker hierhin“ im Browser), klappt
+    // `refresh` sie auf (`AppState::open_marker_group`, Spec §4.2).
     state.refresh();
     Ok(())
 }

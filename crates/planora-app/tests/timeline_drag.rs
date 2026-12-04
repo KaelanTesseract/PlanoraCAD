@@ -792,3 +792,37 @@ fn zugeklappte_gruppe_ziehen_zieht_alle_mitglieder() {
     assert_eq!(rig.order(), order);
     assert_eq!(rig.undo_len(), undo);
 }
+
+#[test]
+fn freiraum_hinten_in_der_klammer_gehoert_zum_innenrand() {
+    // Etwas hinter dem Innenrand (näher daran als am Außenrand dank `GROUP_TAIL`): noch in die
+    // Gruppe.
+    let (mut rig, [a, b, c, d, e], g) = mit_gruppe(&[1, 2]);
+    let (from, to) = (rig.step_center(a), rig.gap_after(c) + vec2(5.0, 0.0));
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![b, c, a, d, e]);
+    assert_eq!(rig.members(g), vec![b, c, a], "Innenrand hinten: Mitglied");
+}
+
+#[test]
+fn fensterfokus_verloren_bricht_den_gruppenzug_ohne_spur_ab() {
+    let (mut rig, [a, ..], g) = mit_gruppe(&[1, 2]);
+    history_bar::set_expanded(rig.state_mut(), g, false).unwrap();
+    rig.settle();
+    let order = rig.order();
+    let undo = rig.undo_len();
+    let head = rig.group_box().head.center();
+    let to = rig.gap_before(a);
+    rig.press(head);
+    let during = rig.move_to(head, to);
+    assert!(has(&during, "Hier einfügen"), "{during:?}");
+    rig.focused = false;
+    rig.frame(vec![Event::WindowFocused(false)]);
+    let after = rig.frame(vec![]);
+    assert!(!has(&after, "Hier einfügen"), "Anzeige weg: {after:?}");
+    rig.focused = true;
+    rig.frame(vec![Event::WindowFocused(true)]);
+    rig.release(to);
+    assert_ohne_spur(&mut rig, &order, undo, None);
+    assert!(rig.state().timeline_selection.is_empty(), "kein Klick");
+}
