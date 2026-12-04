@@ -626,3 +626,169 @@ fn rueckgaengig_mitten_im_zug_bricht_ohne_spur_ab() {
     assert_eq!(rig.undo_len(), undo, "der Zug legte nichts an");
     assert_eq!(rig.state().message, None);
 }
+
+// ---------- Task 13: Ziehen mit Gruppen ----------
+
+/// Fünf lose Quader `[a, b, c, d, e]`, die Schritte `members` gruppiert (aufgeklappt, ohne
+/// Umbenennen).
+fn mit_gruppe(members: &[usize]) -> (Rig, [FeatureId; 5], planora_feature::TimelineGroupId) {
+    let root = common::temp_root("planora-timeline-drag-groups");
+    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    let s = &mut ws.active_tab_mut().state;
+    let ids: Vec<FeatureId> = (0..5)
+        .map(|i| s.create_box(DVec3::splat(1.0 + i as f64)).unwrap())
+        .collect();
+    ws.observe_history(false);
+    let s = &mut ws.active_tab_mut().state;
+    let chosen: Vec<FeatureId> = members.iter().map(|i| ids[*i]).collect();
+    history_bar::click_step(s, chosen[0], history_bar::SelectMods::default());
+    for id in &chosen[1..] {
+        history_bar::click_step(
+            s,
+            *id,
+            history_bar::SelectMods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+    }
+    let g = history_bar::create_group(s).unwrap();
+    s.timeline_group_rename = None;
+    history_bar::clear_selection(s);
+    ws.observe_history(false);
+    (Rig::new(ws), ids.try_into().unwrap(), g)
+}
+
+impl Rig {
+    fn members(&self, g: planora_feature::TimelineGroupId) -> Vec<FeatureId> {
+        self.state()
+            .document
+            .timeline_groups()
+            .group(g)
+            .map(|x| x.members.clone())
+            .unwrap_or_default()
+    }
+
+    fn group_box(&self) -> history_bar::GroupBox {
+        history_bar::bar_rects(&self.ctx).groups[0].clone()
+    }
+
+    /// Außenrand vorn: die Lücke vor dem Kopf der Klammer.
+    fn outer_front(&self) -> Pos2 {
+        let h = self.group_box().head;
+        pos2(h.left() - 2.0, h.center().y)
+    }
+}
+
+#[test]
+fn ziehen_auf_innenrand_macht_zum_mitglied_aussen_nicht() {
+    // Innenrand vorn: e kommt vor b in die Gruppe.
+    let (mut rig, [a, b, c, d, e], g) = mit_gruppe(&[1, 2]);
+    let undo = rig.undo_len();
+    let (from, to) = (rig.step_center(e), rig.gap_before(b));
+    let during = rig.drag(from, to);
+    assert!(has(&during, "Hier einfügen"), "{during:?}");
+    assert_eq!(rig.order(), vec![a, e, b, c, d]);
+    assert_eq!(rig.members(g), vec![e, b, c], "Innenrand vorn: Mitglied");
+    assert_eq!(rig.undo_len(), undo + 1, "ein Rückgängig-Schritt");
+    // Außenrand vorn: d kommt vor die Klammer, nicht hinein.
+    let (mut rig, [a, b, c, d, e], g) = mit_gruppe(&[1, 2]);
+    let (from, to) = (rig.step_center(d), rig.outer_front());
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![a, d, b, c, e]);
+    assert_eq!(rig.members(g), vec![b, c], "Außenrand vorn: kein Mitglied");
+    // Innenrand hinten: a kommt hinter c in die Gruppe.
+    let (mut rig, [a, b, c, d, e], g) = mit_gruppe(&[1, 2]);
+    let (from, to) = (rig.step_center(a), rig.gap_after(c));
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![b, c, a, d, e]);
+    assert_eq!(rig.members(g), vec![b, c, a], "Innenrand hinten: Mitglied");
+    // Außenrand hinten (die Lücke vor d): a bleibt draußen.
+    let (mut rig, [a, b, c, d, e], g) = mit_gruppe(&[1, 2]);
+    let (from, to) = (rig.step_center(a), rig.gap_before(d));
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![b, c, a, d, e]);
+    assert_eq!(
+        rig.members(g),
+        vec![b, c],
+        "Außenrand hinten: kein Mitglied"
+    );
+    // Zwischen zwei Mitgliedern: Mitglied.
+    let (mut rig, [a, b, c, d, e], g) = mit_gruppe(&[1, 2]);
+    let (from, to) = (rig.step_center(e), rig.gap_before(c));
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![a, b, e, c, d]);
+    assert_eq!(rig.members(g), vec![b, e, c]);
+}
+
+#[test]
+fn mitglied_aus_der_klammer_ziehen_nimmt_es_heraus_leere_gruppe_entfaellt() {
+    let (mut rig, [a, b, c, d, e], g) = mit_gruppe(&[1, 2, 3]);
+    // Das letzte Mitglied auf den Außenrand hinten: gleiche Reihenfolge, nur die Gruppe ändert
+    // sich, ein Rückgängig-Schritt.
+    let undo = rig.undo_len();
+    let (from, to) = (rig.step_center(d), rig.gap_before(e));
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![a, b, c, d, e]);
+    assert_eq!(rig.members(g), vec![b, c]);
+    assert_eq!(rig.undo_len(), undo + 1);
+    // Das erste Mitglied auf den Außenrand vorn (die Lücke vor dem Kopf): ebenso.
+    let (from, to) = (rig.step_center(b), rig.outer_front());
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![a, b, c, d, e]);
+    assert_eq!(rig.members(g), vec![c]);
+    assert_eq!(rig.undo_len(), undo + 2);
+    // Das einzige Mitglied ist die ganze Gruppe: Sie wandert mit, statt leer zu werden (Task 10,
+    // Ruling „ganze Gruppen als Einheit“). Leer wird sie nur durch Löschen; dann entfällt sie.
+    let (from, to) = (rig.step_center(c), rig.gap_after(e));
+    rig.drag(from, to);
+    assert_eq!(rig.order(), vec![a, b, d, e, c]);
+    assert_eq!(rig.members(g), vec![c]);
+    history_bar::clear_selection(rig.state_mut());
+    planora_app::browser::request_delete(rig.state_mut(), c);
+    assert!(
+        rig.state().document.timeline_groups().is_empty(),
+        "leere Gruppe entfällt"
+    );
+}
+
+#[test]
+fn zugeklappte_gruppe_ziehen_zieht_alle_mitglieder() {
+    let (mut rig, [a, b, c, d, e], g) = mit_gruppe(&[1, 2]);
+    history_bar::set_expanded(rig.state_mut(), g, false).unwrap();
+    rig.settle();
+    let undo = rig.undo_len();
+    let head = rig.group_box().head.center();
+    let to = rig.gap_after(e);
+    let during = rig.drag(head, to);
+    assert!(has(&during, "Hier einfügen"), "{during:?}");
+    assert_eq!(rig.order(), vec![a, d, e, b, c], "alle Mitglieder");
+    assert_eq!(rig.members(g), vec![b, c], "die Gruppe bleibt ganz");
+    assert_eq!(rig.undo_len(), undo + 1, "ein Rückgängig-Schritt");
+    assert_eq!(
+        rig.ws.active_tab().history().undo_label(),
+        Some("Schritte verschieben")
+    );
+    assert!(
+        rig.state().timeline_selection.is_empty(),
+        "das Ziehen wählt nichts"
+    );
+    assert!(
+        rig.state().timeline_group_rename.is_none(),
+        "kein Umbenennen"
+    );
+    // Ein Klick ohne Weg bleibt ein Klick: Er wählt alle Mitglieder.
+    let head = rig.group_box().head.center();
+    rig.click(head);
+    assert_eq!(rig.state().timeline_selection, vec![b, c]);
+    // Esc bricht den Zug am Eintrag ab, ohne Spur.
+    let order = rig.order();
+    let undo = rig.undo_len();
+    let to = rig.gap_before(a);
+    rig.press(head);
+    rig.move_to(head, to);
+    rig.esc();
+    rig.release(to);
+    assert_eq!(rig.order(), order);
+    assert_eq!(rig.undo_len(), undo);
+}

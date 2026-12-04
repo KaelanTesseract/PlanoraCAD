@@ -188,26 +188,36 @@ pub fn move_marker(state: &mut AppState, position: usize) -> Result<(), String> 
     if let Err(e) = state.document.set_marker(position) {
         return state.fail(e.to_string());
     }
+    // Der Marker steht nie in einer zugeklappten Gruppe (Spec §4.3): Kommt er von anderswo hinein
+    // („Marker hierhin“ im Browser), klappt sie auf. Kein Rückgängig-Schritt.
+    let inside: Vec<TimelineGroupId> = state
+        .document
+        .timeline_groups()
+        .groups
+        .iter()
+        .map(|g| g.id)
+        .filter(|g| super::groups::marker_inside(&state.document, *g))
+        .collect();
+    state.timeline_expanded.extend(inside);
     state.refresh();
     Ok(())
 }
 
-/// Verschiebt `ids` zusammenhängend an `to` (Ziehen in der Leiste): ein Rückgängig-Schritt
+/// Verschiebt `ids` zusammenhängend an `to` (Ziehen in der Leiste); `group` sagt, ob sie
+/// Mitglieder einer Gruppe werden ([`planora_feature::DropGroup`]). Ein Rückgängig-Schritt
 /// „Schritte verschieben“. Abgelehnt oder gesperrt: nichts ändert sich, der Grund steht in
 /// `state.message`. Gleiche Reihenfolge: `Ok`, ohne Änderung.
 pub fn move_steps(
     state: &mut AppState,
     ids: &[FeatureId],
     to: planora_feature::DropTarget,
+    group: planora_feature::DropGroup,
 ) -> Result<(), String> {
     state.message = None;
     if let Some(why) = state.edit_lock() {
         return state.fail(why);
     }
-    match state
-        .document
-        .move_steps(ids, to, planora_feature::DropGroup::Outside)
-    {
+    match state.document.move_steps(ids, to, group) {
         Ok(_) => {
             state.refresh();
             Ok(())
@@ -223,15 +233,41 @@ pub fn move_steps(
     }
 }
 
-/// Ein Schritt vor (`forward`) oder zurück; am Anfang bzw. Ende bleibt der Marker stehen.
-pub fn step(state: &mut AppState, forward: bool) -> Result<(), String> {
-    let len = state.document.features().len();
+/// Die Markerstelle einen Schritt vor (`forward`) oder zurück; am Anfang bzw. Ende bleibt sie.
+/// Eine zugeklappte Gruppe zählt als ein Schritt (Spec A3): Der Marker springt über alle ihre
+/// Mitglieder und landet vor bzw. hinter ihr, nie in ihr.
+pub fn step_target(state: &AppState, forward: bool) -> usize {
+    let doc = &state.document;
+    let len = doc.features().len();
     let pos = marker_position(state);
     let next = if forward {
         (pos + 1).min(len)
     } else {
         pos.saturating_sub(1)
     };
+    // Innen heißt `erster < next <= letzter` (wie `marker_inside`); Gruppen überlappen nicht,
+    // eine Korrektur genügt.
+    for g in &doc.timeline_groups().groups {
+        if state.timeline_expanded.contains(&g.id) {
+            continue;
+        }
+        let first = g.members.first().and_then(|m| doc.index_of(*m));
+        let last = g.members.last().and_then(|m| doc.index_of(*m));
+        if let (Some(a), Some(b)) = (first, last)
+            && a < next
+            && next <= b
+        {
+            return if forward { b + 1 } else { a };
+        }
+    }
+    next
+}
+
+/// Ein Schritt vor (`forward`) oder zurück ([`step_target`]); am Anfang bzw. Ende bleibt der
+/// Marker stehen.
+pub fn step(state: &mut AppState, forward: bool) -> Result<(), String> {
+    let pos = marker_position(state);
+    let next = step_target(state, forward);
     if next == pos {
         return Ok(());
     }

@@ -3,20 +3,20 @@
 use super::drag;
 use super::groups::{
     begin_group_rename, can_group_ids, cancel_group_rename, click_group, commit_group_rename,
-    create_group, find_group_in_browser, group_label, items_of, request_group_delete,
-    show_delete_prompt, suppress_group, toggle_expanded,
+    create_group, find_group_in_browser, group_label, items_of, marker_inside,
+    request_group_delete, show_delete_prompt, suppress_group, toggle_expanded,
 };
 use super::model::{
     GroupView, SelectMods, StepState, StepView, TimelineItem, clear_selection, click_step,
     effective_selection, find_in_browser, marker_here, marker_position, move_marker, move_steps,
-    status as status_line, steps,
+    status as status_line, step_target, steps,
 };
 use crate::icons::{self, Icon, IconSource};
 use crate::shell::{self, ShellMode, ShellState};
 use crate::state::AppState;
 use crate::{browser, properties, shell_panels, theme, viewport};
 use egui::{Rect, pos2, vec2};
-use planora_feature::{DropTarget, FeatureId, FeatureKind, TimelineGroupId};
+use planora_feature::{DropGroup, DropTarget, FeatureId, FeatureKind, TimelineGroupId};
 use planora_i18n::{DisplayUnit, tr};
 
 /// Kante eines Schrittsymbols.
@@ -194,8 +194,9 @@ enum Action {
     RedefinePlane(FeatureId),
     /// „Verlorene Projektionen verwalten“ (nur bei Skizzen mit verlorenen Projektionen).
     ManageLostProjections(FeatureId),
-    /// Ziehen: die Schritte an das Ziel verschieben (ein Rückgängig-Schritt, Task 9).
-    MoveSteps(Vec<FeatureId>, DropTarget),
+    /// Ziehen: die Schritte an das Ziel verschieben, in eine Gruppe oder aus ihr heraus (ein
+    /// Rückgängig-Schritt, Task 9 und 13).
+    MoveSteps(Vec<FeatureId>, DropTarget, DropGroup),
     /// Ziehen darf nicht beginnen: der Grund kommt in die Statuszeile.
     Hint(String),
     /// „Gruppe erstellen“ (Kontextmenü eines Schritts).
@@ -226,6 +227,10 @@ struct Bar {
     items: Vec<TimelineItem>,
     /// [`marker_position`].
     pos: usize,
+    /// Die Markerstelle einen Schritt zurück bzw. vor ([`step_target`]: über zugeklappte Gruppen
+    /// hinweg).
+    prev: usize,
+    next: usize,
     /// [`status_line`].
     status: String,
 }
@@ -251,6 +256,8 @@ pub fn show_with(ctx: &egui::Context, state: &mut AppState, rect: Rect, lock: Op
         items: items_of(state, all.clone()),
         steps: all,
         pos: marker_position(state),
+        prev: step_target(state, false),
+        next: step_target(state, true),
         status: status_line(state),
     };
     let playing = playing(ctx).is_some_and(|p| p.instance == instance) && lock.is_none();
@@ -340,14 +347,14 @@ fn playback(
             Icon::HistoryBack,
             tr!("history-step-back"),
             pos > 0,
-            Action::Go(pos.saturating_sub(1)),
+            Action::Go(bar.prev),
         ),
         (play_icon, play_label, playing || len > 0, play_action),
         (
             Icon::HistoryForward,
             tr!("history-step-forward"),
             pos < len,
-            Action::Go(pos + 1),
+            Action::Go(bar.next),
         ),
         (
             Icon::ToTimelineEnd,
@@ -447,6 +454,9 @@ struct Layout<'a> {
     /// Wie `gaps`, aber innerhalb einer zugeklappten Gruppe die Mitte ihres Eintrags: Dort steht
     /// ein Marker, der aus anderem Grund hineinkam.
     marker_gaps: Vec<f32>,
+    /// Die Ziele beim Ziehen (x der Einfügelinie) in der Folge von [`drag::drop_slots`]: an einer
+    /// aufgeklappten Gruppe Außen- und Innenrand getrennt, in einer zugeklappten keine.
+    drop_gaps: Vec<f32>,
 }
 
 /// Die Flächen einer Gruppe in der Reihe.
@@ -466,6 +476,9 @@ const GROUP_TOGGLE: f32 = 16.0;
 const GROUP_NAME_MAX: f32 = 120.0;
 /// Breite des Namensfelds beim Umbenennen.
 const GROUP_EDIT_W: f32 = 120.0;
+/// Freiraum in der Klammer hinter dem letzten Mitglied: Er trennt den Innenrand hinten (Ziehen
+/// in die Gruppe) vom Außenrand (dahinter).
+const GROUP_TAIL: f32 = 10.0;
 
 /// Weist den Einträgen ihre Flächen zu (waagerecht hintereinander) und sammelt die Lücken. Ein
 /// zugeklappte Gruppe belegt einen Eintrag, eine aufgeklappte einen Kopf (Minusknopf und Name)
@@ -480,6 +493,7 @@ fn layout_items<'a>(
         groups: Vec::new(),
         gaps: Vec::new(),
         marker_gaps: Vec::new(),
+        drop_gaps: Vec::new(),
     };
     let alloc = |ui: &mut egui::Ui, w: f32| {
         ui.allocate_exact_size(vec2(w, STEP_SIZE), egui::Sense::hover())
@@ -492,6 +506,7 @@ fn layout_items<'a>(
                 let x = r.left() - STEP_GAP / 2.0;
                 l.gaps.push(x);
                 l.marker_gaps.push(x);
+                l.drop_gaps.push(x);
                 l.rects.push((v, r));
             }
             TimelineItem::Group(g) => {
@@ -510,6 +525,8 @@ fn layout_items<'a>(
                 let x = head.left() - STEP_GAP / 2.0;
                 l.gaps.push(x);
                 l.marker_gaps.push(x);
+                // Außenrand vorn.
+                l.drop_gaps.push(x);
                 let toggle = Rect::from_center_size(
                     pos2(head.left() + STEP_GAP + GROUP_TOGGLE / 2.0, head.center().y),
                     vec2(GROUP_TOGGLE, GROUP_TOGGLE),
@@ -518,14 +535,20 @@ fn layout_items<'a>(
                 if g.expanded {
                     for (k, m) in g.members.iter().enumerate() {
                         let r = alloc(ui, STEP_SIZE);
+                        let x = r.left() - STEP_GAP / 2.0;
                         if k > 0 {
-                            let x = r.left() - STEP_GAP / 2.0;
                             l.gaps.push(x);
                             l.marker_gaps.push(x);
                         }
+                        // Innenrand vorn bzw. die Lücke zwischen zwei Mitgliedern.
+                        l.drop_gaps.push(x);
                         whole = whole.union(r);
                         l.rects.push((m, r));
                     }
+                    // Innenrand hinten; der Außenrand ist die Lücke vor dem nächsten Eintrag.
+                    let tail = alloc(ui, GROUP_TAIL);
+                    l.drop_gaps.push(tail.left() - STEP_GAP / 2.0);
+                    whole = whole.union(tail);
                 } else {
                     for _ in 1..g.members.len() {
                         l.gaps.push(f32::INFINITY);
@@ -550,6 +573,7 @@ fn layout_items<'a>(
     };
     l.gaps.push(end + STEP_GAP / 2.0);
     l.marker_gaps.push(end + STEP_GAP / 2.0);
+    l.drop_gaps.push(end + STEP_GAP / 2.0);
     l
 }
 
@@ -596,7 +620,7 @@ fn strip(
             for (v, rect) in &layout.rects {
                 let r = step_button(ui, state, v, *rect, bar);
                 if r.is_pointer_button_down_on() {
-                    pressed = Some(v.id);
+                    pressed = Some(drag::Pressed::Step(v.id));
                 }
                 if r.double_clicked() || r.clicked() {
                     clicks.push((v.id, r.double_clicked(), r.clicked()));
@@ -617,9 +641,17 @@ fn strip(
                     out.dimmed.push(v.id);
                 }
             }
-            // Die Gruppen: Kopf, Klammer, Plus und Minus, Namensfeld.
+            // Die Gruppen: Kopf, Klammer, Plus und Minus, Namensfeld. Klicks auf den Kopf gelten
+            // erst, wenn feststeht, dass kein Zug daraus wurde.
+            let mut group_clicks: Vec<Action> = Vec::new();
             for gr in &layout.groups {
-                group_entry(ui, state, bar, gr, busy, rename, action);
+                let head = group_entry(ui, state, bar, gr, busy, rename, action);
+                if head.pressed {
+                    pressed = Some(drag::Pressed::Group(
+                        gr.view.members.iter().map(|m| m.id).collect(),
+                    ));
+                }
+                group_clicks.extend(head.click);
                 if let Some(id) = state.timeline_reveal
                     && !gr.view.expanded
                     && gr.view.members.iter().any(|m| m.id == id)
@@ -638,7 +670,8 @@ fn strip(
                 &drag::Strip {
                     instance: bar.instance,
                     steps: &bar.steps,
-                    gaps: &layout.gaps,
+                    items: &bar.items,
+                    gaps: &layout.drop_gaps,
                     row,
                     view: ui.clip_rect(),
                     pressed,
@@ -646,6 +679,10 @@ fn strip(
             );
             match outcome {
                 drag::Outcome::None => {
+                    if let Some(click) = group_clicks.pop() {
+                        *action = Some(click);
+                        ui.memory_mut(|m| m.request_focus(marker_id(bar.instance)));
+                    }
                     for (id, double, single) in clicks {
                         if double {
                             *action = Some(Action::Open(id));
@@ -662,7 +699,9 @@ fn strip(
                 }
                 drag::Outcome::Taken => {}
                 drag::Outcome::Hint(text) => *action = Some(Action::Hint(text)),
-                drag::Outcome::Drop(ids, to) => *action = Some(Action::MoveSteps(ids, to)),
+                drag::Outcome::Drop(ids, to, group) => {
+                    *action = Some(Action::MoveSteps(ids, to, group));
+                }
             }
             if let Some(hit) = &hit {
                 paint_marker(ui, hit, row);
@@ -697,7 +736,7 @@ fn group_entry(
     busy: bool,
     rename: &mut Option<(TimelineGroupId, String)>,
     action: &mut Option<Action>,
-) {
+) -> HeadInput {
     let g = gr.view;
     let dark = ui.visuals().dark_mode;
     let p = theme::palette(dark);
@@ -705,6 +744,7 @@ fn group_entry(
     let selection = effective_selection(state);
     let selected = !g.members.is_empty() && g.members.iter().all(|m| selection.contains(&m.id));
     let renaming = rename.as_ref().is_some_and(|r| r.0 == g.id);
+    let collapse_blocked = g.expanded && marker_inside(&state.document, g.id);
     let key = bar_id().with(("group", bar.instance, g.id.0));
     let body = ui.interact(gr.head, key, egui::Sense::click());
     let toggle = ui.interact(
@@ -723,8 +763,8 @@ fn group_entry(
         } else if enabled && body.hovered() {
             painter.rect_filled(gr.head, radius, p.bg_field);
         }
-        // Plus bzw. Minus.
-        let ink = if enabled {
+        // Plus bzw. Minus (gedämpft, solange Zuklappen gesperrt ist).
+        let ink = if enabled && !collapse_blocked {
             p.text_secondary
         } else {
             p.text_secondary.gamma_multiply(theme::DISABLED_ALPHA)
@@ -809,18 +849,19 @@ fn group_entry(
         group_rename_field(ui, bar, gr, rename, action);
     }
     theme::focus_ring(ui, &body);
+    let mut click = None;
     if toggle.clicked() {
         *action = Some(Action::ToggleGroup(g.id));
     } else if body.double_clicked() && !renaming {
-        // Doppelklick auf den Namen der Klammer: Umbenennen (Spec §4.5).
-        *action = Some(Action::RenameGroup(g.id));
+        // Doppelklick auf den Namen der Klammer: Umbenennen (Spec §4.5). Wie der Klick gilt er
+        // nur, wenn kein Zug daraus wurde (`strip`).
+        click = Some(Action::RenameGroup(g.id));
     } else if body.clicked() && !renaming {
         let mods = ui.input(|i| SelectMods {
             ctrl: i.modifiers.command || i.modifiers.ctrl,
             shift: i.modifiers.shift,
         });
-        *action = Some(Action::ClickGroup(g.id, mods));
-        ui.memory_mut(|m| m.request_focus(marker_id(bar.instance)));
+        click = Some(Action::ClickGroup(g.id, mods));
     }
     let toggle_tip = if g.expanded {
         tr!("history-group-collapse")
@@ -829,10 +870,23 @@ fn group_entry(
     };
     toggle
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, toggle_tip.clone()));
-    toggle.on_hover_text(toggle_tip);
+    // Zuklappen ist gesperrt, solange der Marker in der Gruppe steht (Spec A3): der Grund im
+    // Tooltip; ein Klick nennt ihn in der Statuszeile.
+    if collapse_blocked {
+        toggle.on_hover_ui(|ui| {
+            ui.strong(&toggle_tip);
+            ui.label(tr!("timeline-group-marker-inside"));
+        });
+    } else {
+        toggle.on_hover_text(toggle_tip);
+    }
     if !busy {
         group_menu(&body, state, g, action);
     }
+    let head = HeadInput {
+        pressed: body.is_pointer_button_down_on() && !renaming,
+        click,
+    };
     body.on_hover_ui(|ui| {
         ui.strong(&g.name);
         ui.label(egui::RichText::new(group_label(g)).color(p.text_secondary));
@@ -855,6 +909,14 @@ fn group_entry(
             }
         }
     });
+    head
+}
+
+/// Was der Kopf einer Gruppe in diesem Bild meldet: gedrückt (vielleicht ein Zug) und ein Klick
+/// oder Doppelklick, der erst gilt, wenn kein Zug daraus wurde.
+struct HeadInput {
+    pressed: bool,
+    click: Option<Action>,
 }
 
 /// Höchstzahl der Mitglieder im Hinweis zu einer zugeklappten Gruppe.
@@ -1347,9 +1409,9 @@ fn marker(
             )
         });
         if left && bar.pos > 0 {
-            *action = Some(Action::Go(bar.pos - 1));
+            *action = Some(Action::Go(bar.prev));
         } else if right && bar.pos < bar.len() {
-            *action = Some(Action::Go(bar.pos + 1));
+            *action = Some(Action::Go(bar.next));
         }
     }
     // Nach einer Änderung der Stelle in den sichtbaren Ausschnitt springen
@@ -1473,9 +1535,9 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
             stop_playing(ctx);
             state.open_lost_projections(id);
         }
-        Action::MoveSteps(ids, to) => {
+        Action::MoveSteps(ids, to, group) => {
             stop_playing(ctx);
-            let _ = move_steps(state, &ids, to);
+            let _ = move_steps(state, &ids, to, group);
         }
         Action::Hint(text) => state.message = Some(text),
         Action::CreateGroup => {
@@ -1525,7 +1587,8 @@ fn tick(ctx: &egui::Context, state: &mut AppState, lock: Option<&str>) {
         ctx.request_repaint_after_secs((PLAY_INTERVAL - waited) as f32);
         return;
     }
-    let next = marker_position(state) + 1;
+    // Eine zugeklappte Gruppe ist ein Schritt (Spec A3).
+    let next = step_target(state, true);
     if move_marker(state, next).is_err() || next >= len {
         stop();
         return;

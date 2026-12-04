@@ -788,3 +788,233 @@ fn doppelklick_auf_den_namen_startet_das_umbenennen() {
         "noch keine Spur im Verlauf"
     );
 }
+
+// ---------- Task 13: Marker, Abspielen und Unterdrücken mit Gruppen ----------
+
+/// Vier Quader, b und c gruppiert und zugeklappt (Marker am Ende).
+fn collapsed_bc() -> (Workspace, Vec<FeatureId>, TimelineGroupId) {
+    let (mut ws, ids) = boxes(4);
+    let g = group(&mut ws, &[ids[1], ids[2]]);
+    set_expanded(&mut ws.active_tab_mut().state, g, false).unwrap();
+    (ws, ids, g)
+}
+
+fn knopf(r: &history_bar::BarRects, name: &str) -> Pos2 {
+    r.buttons
+        .iter()
+        .find(|b| b.0 == name)
+        .unwrap_or_else(|| panic!("Knopf {name}"))
+        .1
+        .center()
+}
+
+#[test]
+fn zugeklappte_gruppe_wird_beim_vor_und_zurueck_uebersprungen() {
+    let (mut ws, _, g) = collapsed_bc();
+    let s = &mut ws.active_tab_mut().state;
+    history_bar::move_marker(s, 1).unwrap();
+    // Modell (auch die belegbaren Befehle „Schritt vor/zurück“ laufen darüber).
+    history_bar::step(s, true).unwrap();
+    assert_eq!(history_bar::marker_position(s), 3, "über b und c hinweg");
+    history_bar::step(s, false).unwrap();
+    assert_eq!(history_bar::marker_position(s), 1, "zurück vor die Gruppe");
+    // Die Knöpfe der Leiste.
+    let mut win = Win::new();
+    win.settle(s);
+    let r = win.rects();
+    win.click(s, knopf(&r, "Einen Schritt vor"));
+    assert_eq!(history_bar::marker_position(s), 3);
+    win.click(s, knopf(&r, "Einen Schritt zurück"));
+    assert_eq!(history_bar::marker_position(s), 1);
+    // Pfeiltasten am Marker (der Klick auf den Marker gibt ihm den Fokus).
+    let m = win.rects().marker.center();
+    win.click(s, m);
+    win.key(s, Key::ArrowRight);
+    assert_eq!(history_bar::marker_position(s), 3, "Pfeil rechts");
+    win.key(s, Key::ArrowLeft);
+    assert_eq!(history_bar::marker_position(s), 1, "Pfeil links");
+    assert!(!s.timeline_expanded.contains(&g), "bleibt zugeklappt");
+    // Aufgeklappt gilt wieder jeder Schritt.
+    set_expanded(s, g, true).unwrap();
+    history_bar::step(s, true).unwrap();
+    assert_eq!(history_bar::marker_position(s), 2);
+}
+
+#[test]
+fn abspielen_springt_ueber_die_gruppe() {
+    let (mut ws, _, _) = collapsed_bc();
+    let s = &mut ws.active_tab_mut().state;
+    history_bar::to_start(s).unwrap();
+    let mut win = Win::new();
+    win.settle(s);
+    let play = knopf(&win.rects(), "Abspielen");
+    win.click(s, play);
+    let mut seen = vec![history_bar::marker_position(s)];
+    for _ in 0..400 {
+        win.frame(s, vec![]);
+        let p = history_bar::marker_position(s);
+        if seen.last() != Some(&p) {
+            seen.push(p);
+        }
+        if !history_bar::is_playing(&win.ctx) {
+            break;
+        }
+    }
+    assert!(!history_bar::is_playing(&win.ctx), "zu Ende: {seen:?}");
+    assert_eq!(seen, [0, 1, 3, 4], "die Gruppe zählt als ein Schritt");
+}
+
+#[test]
+fn marker_hierhin_fehlt_an_der_gruppe() {
+    let (mut ws, ids, g) = collapsed_bc();
+    let s = &mut ws.active_tab_mut().state;
+    let marker_here = "Marker hierhin";
+    assert!(
+        !history_bar::group_menu_labels(s, g)
+            .iter()
+            .any(|l| l == marker_here),
+        "nicht an der zugeklappten Gruppe"
+    );
+    set_expanded(s, g, true).unwrap();
+    assert!(
+        !history_bar::group_menu_labels(s, g)
+            .iter()
+            .any(|l| l == marker_here),
+        "auch nicht an der aufgeklappten (dort steht er an den Mitgliedern)"
+    );
+    assert!(
+        history_bar::step_menu_labels(s, ids[1])
+            .iter()
+            .any(|l| l == marker_here),
+        "am Mitglied der aufgeklappten Gruppe"
+    );
+    // Der Marker steht nie in einer zugeklappten Gruppe: Kommt er von anderswo hinein (etwa
+    // „Marker hierhin“ im Browser), klappt sie auf.
+    set_expanded(s, g, false).unwrap();
+    history_bar::marker_here(s, ids[1]).unwrap();
+    assert_eq!(history_bar::marker_position(s), 2);
+    assert!(s.timeline_expanded.contains(&g), "aufgeklappt");
+}
+
+#[test]
+fn gruppe_unterdruecken_ein_schritt_aktivieren_ebenso() {
+    let (mut ws, ids, g) = collapsed_bc();
+    let members = [ids[1], ids[2]];
+    let suppressed = |ws: &Workspace| -> Vec<bool> {
+        members
+            .iter()
+            .map(|i| {
+                ws.active_tab()
+                    .state
+                    .document
+                    .feature(*i)
+                    .unwrap()
+                    .suppressed
+            })
+            .collect()
+    };
+    // Ein Mitglied schon unterdrückt: Die Gruppe unterdrückt alle (nicht umschalten je Schritt).
+    browser::set_suppressed_many(&mut ws.active_tab_mut().state, &members[..1], true).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let undo = ws.active_tab().history().undo_len();
+    history_bar::suppress_group(&mut ws.active_tab_mut().state, g).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert_eq!(suppressed(&ws), [true, true], "alle unterdrückt");
+    assert_eq!(
+        ws.active_tab().history().undo_len(),
+        undo + 1,
+        "ein Schritt"
+    );
+    // Alle unterdrückt: Die Gruppe aktiviert alle, wieder ein Schritt.
+    history_bar::suppress_group(&mut ws.active_tab_mut().state, g).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert_eq!(suppressed(&ws), [false, false], "alle aktiv");
+    assert_eq!(
+        ws.active_tab().history().undo_len(),
+        undo + 2,
+        "ein Schritt"
+    );
+    // Ein Rückgängig nimmt das Aktivieren ganz zurück.
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(suppressed(&ws), [true, true]);
+    // Über das Kontextmenü der Leiste: derselbe Weg.
+    assert_eq!(
+        history_bar::group_menu_labels(&ws.active_tab().state, g)[2],
+        "Aktivieren"
+    );
+}
+
+#[test]
+fn abzeichen_zeigt_schlimmstes_mitglied() {
+    use history_bar::StepState;
+    use planora_app::state::StandardPlane;
+    use planora_feature::{FeatureKind, ProfileSel, SketchPlane};
+    use planora_math::DVec2;
+    let mut ws = Workspace::new(None, Config::default());
+    let s = &mut ws.active_tab_mut().state;
+    // Quader, Skizze mit Projektion (Warnung nach verlorenem Bezug), Skizze und Extrusion
+    // (Fehler: Profil fehlt). Die Warnung steht vor dem Fehler.
+    s.create_box(DVec3::new(10.0, 20.0, 5.0)).unwrap();
+    let warn = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(warn).unwrap();
+    let solid = s.bodies[0].solid.clone();
+    let projected = solid
+        .edges
+        .iter()
+        .any(|(edge, _)| s.project_edge_into_sketch(0, edge).is_ok());
+    assert!(projected, "eine Kante liegt in der Skizzenebene");
+    s.close_sketch();
+    s.document
+        .update(warn, |k| {
+            if let FeatureKind::Sketch(sf) = k {
+                let m = sf.sketch.add_point(80.0, 80.0).unwrap();
+                let circle = sf.sketch.add_circle(m, 3.0).unwrap();
+                for copy in &mut sf.copies {
+                    if copy.curve().is_some() {
+                        copy.target = planora_feature::CopyTarget::Curve(circle);
+                    }
+                }
+            }
+        })
+        .unwrap();
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::new(50.0, 50.0), DVec2::new(55.0, 55.0))
+        .unwrap();
+    s.close_sketch();
+    let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
+    let set_profile = |s: &mut AppState, i: usize| {
+        s.document
+            .update(e, |k| {
+                if let FeatureKind::Extrude { profiles, .. } = k {
+                    *profiles = ProfileSel::Index(i);
+                }
+            })
+            .unwrap();
+        s.refresh();
+    };
+    set_profile(s, 7);
+    ws.active_tab_mut().observe_history(false);
+    let g = group(&mut ws, &[warn, sk, e]);
+    let s = &mut ws.active_tab_mut().state;
+    set_expanded(s, g, false).unwrap();
+    let worst = |s: &AppState| match items(s).remove(1) {
+        TimelineItem::Group(v) => v.worst,
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        matches!(worst(s), StepState::Error(_)),
+        "Fehler vor Warnung: {:?}",
+        worst(s)
+    );
+    // Ohne Fehler bleibt die Warnung.
+    set_profile(s, 0);
+    assert!(matches!(worst(s), StepState::Warning(_)), "{:?}", worst(s));
+}

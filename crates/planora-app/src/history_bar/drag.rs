@@ -1,6 +1,9 @@
 //! Ziehen in der Leiste (Zeitleiste wie Fusion, Spec §4.4): Schritte per Maus umordnen.
 //!
-//! Gezogen wird der Schritt unter der Maus, bzw. die ganze Auswahl, wenn er in ihr liegt. Ab
+//! Gezogen wird der Schritt unter der Maus, bzw. die ganze Auswahl, wenn er in ihr liegt; am
+//! Eintrag einer Gruppe alle ihre Mitglieder (Task 13). An einer aufgeklappten Gruppe sind die
+//! Lücken zwischen den Mitgliedern und die Innenränder Ziele in die Gruppe, die Außenränder Ziele
+//! daneben ([`gap_drop`]). Ab
 //! [`DRAG_THRESHOLD_PX`] Weg beginnt das Ziehen (darunter bleibt es ein Klick); es geht nur, wenn
 //! der Marker am Ende steht ([`can_start_drag`]). Beim Ziehen zeigt eine Einfügelinie die Lücke:
 //! in der Akzentfarbe, wenn das Ziel erlaubt ist, sonst rot mit dem Zeiger „nicht erlaubt“ und dem
@@ -8,7 +11,7 @@
 //! je Zug und danach nur beim Wechsel der Lücke. Esc und Rechtsklick brechen ab und hinterlassen
 //! nichts; Loslassen auf einem erlaubten Ziel verschiebt in einem Rückgängig-Schritt.
 
-use super::model::{StepState, StepView, effective_selection, marker_position};
+use super::model::{StepState, StepView, TimelineItem, effective_selection, marker_position};
 use crate::icons;
 use crate::state::AppState;
 use crate::theme;
@@ -81,7 +84,17 @@ pub(crate) enum Outcome {
     /// Das Ziehen darf nicht beginnen; der Grund gehört in die Statuszeile.
     Hint(String),
     /// Losgelassen auf einem erlaubten Ziel.
-    Drop(Vec<FeatureId>, DropTarget),
+    Drop(Vec<FeatureId>, DropTarget, DropGroup),
+}
+
+/// Worauf die Maus gedrückt wurde.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Pressed {
+    /// Ein Schritt (mit der Auswahl, wenn er in ihr liegt).
+    Step(FeatureId),
+    /// Der Eintrag einer Gruppe: ihre Mitglieder in Listenordnung (mit der Auswahl, wenn sie
+    /// alle in ihr liegen).
+    Group(Vec<FeatureId>),
 }
 
 fn run_key(instance: u64) -> egui::Id {
@@ -95,11 +108,76 @@ pub(crate) fn busy(ctx: &egui::Context, instance: u64) -> bool {
         .is_some_and(|run| is_live(ctx, &run))
 }
 
-/// Zielort für die Lücke `gap` (0 = vor dem ersten Schritt, `steps.len()` = ganz am Ende).
-pub(crate) fn gap_target(steps: &[StepView], gap: usize) -> DropTarget {
-    steps
+/// Die Ziele beim Ziehen in der Reihenfolge der Leiste: vor jedem Eintrag eines (Außenrand,
+/// `Outside`); an einer aufgeklappten Gruppe dazu der Innenrand vorn, die Lücken zwischen den
+/// Mitgliedern und der Innenrand hinten (`Into(g)`); in einer zugeklappten keines. Zuletzt das
+/// Ende. Die Leiste legt ihre Einfügelinien in derselben Folge an.
+pub(crate) fn drop_slots(items: &[TimelineItem]) -> Vec<(DropTarget, DropGroup)> {
+    let first = |item: &TimelineItem| match item {
+        TimelineItem::Step(v) => Some(v.id),
+        TimelineItem::Group(g) => g.members.first().map(|m| m.id),
+    };
+    let mut out = Vec::new();
+    for (k, item) in items.iter().enumerate() {
+        let Some(id) = first(item) else {
+            continue;
+        };
+        out.push((DropTarget::Before(id), DropGroup::Outside));
+        if let TimelineItem::Group(g) = item
+            && g.expanded
+        {
+            for m in &g.members {
+                out.push((DropTarget::Before(m.id), DropGroup::Into(g.id)));
+            }
+            let after = items[k + 1..]
+                .iter()
+                .find_map(first)
+                .map_or(DropTarget::End, DropTarget::Before);
+            out.push((after, DropGroup::Into(g.id)));
+        }
+    }
+    out.push((DropTarget::End, DropGroup::Outside));
+    out
+}
+
+/// Ziel und Gruppe für die Lücke `gap` der Folge [`drop_slots`]: Innenrand und Lücke zwischen
+/// Mitgliedern heißen `Into(g)`, alles andere `Outside`. Hinter der letzten Lücke: das Ende.
+pub(crate) fn gap_drop(items: &[TimelineItem], gap: usize) -> (DropTarget, DropGroup) {
+    drop_slots(items)
         .get(gap)
-        .map_or(DropTarget::End, |s| DropTarget::Before(s.id))
+        .copied()
+        .unwrap_or((DropTarget::End, DropGroup::Outside))
+}
+
+/// Die Lücke direkt vor einem zusammenhängend gezogenen Block ist dieselbe Stelle wie die direkt
+/// dahinter. So lässt sich das erste Mitglied am Außenrand vorn aus seiner Klammer ziehen (die
+/// Reihenfolge bleibt, nur die Gruppe ändert sich), statt als „Ziel in der Auswahl“ zu gelten.
+fn behind_block(state: &AppState, ids: &[FeatureId], to: DropTarget) -> DropTarget {
+    let DropTarget::Before(x) = to else {
+        return to;
+    };
+    let doc = &state.document;
+    let mut at: Vec<usize> = ids.iter().filter_map(|i| doc.index_of(*i)).collect();
+    at.sort_unstable();
+    let contiguous = at.len() == ids.len() && at.windows(2).all(|w| w[1] == w[0] + 1);
+    match (at.first(), at.last()) {
+        (Some(&a), Some(&b)) if contiguous && doc.index_of(x) == Some(a) => doc
+            .features()
+            .get(b + 1)
+            .map_or(DropTarget::End, |f| DropTarget::Before(f.id)),
+        _ => to,
+    }
+}
+
+/// Ziel einer Lücke für die gezogenen `ids` ([`gap_drop`], dann [`behind_block`]).
+fn target(
+    state: &AppState,
+    strip: &Strip,
+    ids: &[FeatureId],
+    gap: usize,
+) -> (DropTarget, DropGroup) {
+    let (to, group) = gap_drop(strip.items, gap);
+    (behind_block(state, ids, to), group)
 }
 
 /// Darf ein Ziehen beginnen? Der Marker muss am Ende stehen, es darf keine Skizze offen sein, kein
@@ -128,14 +206,16 @@ pub fn can_start_drag(state: &AppState) -> Result<(), String> {
 pub(crate) struct Strip<'a> {
     pub instance: u64,
     pub steps: &'a [StepView],
-    /// Lücken (x der Einfügelinie) vor jedem Schritt und hinter dem letzten.
+    /// Die Einträge der Leiste (für die Ziele, [`drop_slots`]).
+    pub items: &'a [TimelineItem],
+    /// Die Einfügelinien (x) in der Folge von [`drop_slots`].
     pub gaps: &'a [f32],
     /// Zeile der Schritte (für die Höhe der Linie).
     pub row: Rect,
     /// Sichtbarer Ausschnitt der Reihe (für das Rollen am Rand).
     pub view: Rect,
-    /// Der Schritt, auf dem die Maus gerade gedrückt ist.
-    pub pressed: Option<FeatureId>,
+    /// Der Schritt bzw. die Gruppe, auf dem die Maus gerade gedrückt ist.
+    pub pressed: Option<Pressed>,
 }
 
 /// Der Weg des Zeigers und die Tasten dieses Bildes.
@@ -176,14 +256,18 @@ pub(crate) fn update(ui: &mut egui::Ui, state: &AppState, strip: &Strip) -> Outc
     let mut run = ctx.data(|d| d.get_temp::<DragRun>(key));
     let pointer = read_pointer(&ctx);
     if run.is_none() {
-        let (Some(id), true, Some(origin)) = (strip.pressed, pointer.down, pointer.origin) else {
+        let (Some(pressed), true, Some(origin)) =
+            (strip.pressed.clone(), pointer.down, pointer.origin)
+        else {
             return Outcome::None;
         };
         let selection = effective_selection(state);
-        let ids = if selection.contains(&id) {
-            selection
-        } else {
-            vec![id]
+        // Eine zugeklappte (oder am Kopf gefasste) Gruppe zieht alle Mitglieder.
+        let ids = match pressed {
+            Pressed::Step(id) if selection.contains(&id) => selection,
+            Pressed::Step(id) => vec![id],
+            Pressed::Group(members) if members.iter().all(|m| selection.contains(m)) => selection,
+            Pressed::Group(members) => members,
         };
         run = Some(DragRun {
             drag: DragState {
@@ -257,12 +341,8 @@ pub(crate) fn update(ui: &mut egui::Ui, state: &AppState, strip: &Strip) -> Outc
     if gap != run.gap || (gap.is_some() && run.verdict.is_none()) {
         run.gap = gap;
         run.verdict = gap.zip(run.check.as_ref()).map(|(g, check)| {
-            check.check(
-                &state.document,
-                &run.drag.ids,
-                gap_target(strip.steps, g),
-                DropGroup::Outside,
-            )
+            let (to, group) = target(state, strip, &run.drag.ids, g);
+            check.check(&state.document, &run.drag.ids, to, group)
         });
     }
     if pointer.down {
@@ -275,7 +355,10 @@ pub(crate) fn update(ui: &mut egui::Ui, state: &AppState, strip: &Strip) -> Outc
     // Losgelassen.
     ctx.data_mut(|d| d.remove::<DragRun>(key));
     match (run.gap, &run.verdict) {
-        (Some(g), Some(Ok(()))) => Outcome::Drop(run.drag.ids, gap_target(strip.steps, g)),
+        (Some(g), Some(Ok(()))) => {
+            let (to, group) = target(state, strip, &run.drag.ids, g);
+            Outcome::Drop(run.drag.ids, to, group)
+        }
         _ => Outcome::Taken,
     }
 }
