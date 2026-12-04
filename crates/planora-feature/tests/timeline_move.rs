@@ -703,3 +703,77 @@ fn plugin_koerper_mit_und_ohne_netz() {
     assert_eq!(ids(&doc), vec![netz, p, q, u]);
     assert_eq!(doc.feature(u).unwrap().status, FeatureStatus::Ok);
 }
+
+// --- Fix-Runde 1: Regel 3 folgt nur der Körperlinie (consumed_bodies) -------------------------
+
+/// Skizze auf der Deckfläche von `of` mit einem Rechteck (Profil 0).
+fn face_rect_sketch(d: &mut Document, name: &str, of: FeatureId) -> FeatureId {
+    let face = top_face(&solid(d, of));
+    let mut sk = Sketch::new(Frame::WORLD, name, tol());
+    sk.add_rectangle(DVec2::new(1.0, 1.0), DVec2::new(4.0, 4.0))
+        .unwrap();
+    d.add_feature(name, sketch_kind(sk, SketchPlane::OnFace(face), vec![]))
+        .unwrap()
+}
+
+/// Verrunden (Radius 0,5) an der ersten Kante von `of`, die sich runden lässt.
+fn fillet_any(d: &mut Document, name: &str, of: FeatureId) -> FeatureId {
+    let s = solid(d, of);
+    for (id, _) in s.edges.iter() {
+        let Ok(edge) = EdgeRef::from_edge(&s, id, &tol()) else {
+            continue;
+        };
+        let v = d
+            .add_feature(
+                name,
+                FeatureKind::Verrunden {
+                    body: first(of),
+                    edges: vec![edge],
+                    art: BlendArt::Rundung { radius: 0.5 },
+                    tangentenkette: false,
+                },
+            )
+            .unwrap();
+        if d.feature(v).unwrap().status == FeatureStatus::Ok {
+            return v;
+        }
+        d.delete(v).unwrap();
+    }
+    panic!("keine rundbare Kante");
+}
+
+/// Quader Q, S1 auf Q, E2 aus S1 (neuer Körper), S2 auf Q, Verrunden V an E2: S2 liest nur Q,
+/// nicht E2 (E2 hängt über die Skizze S1 an Q, ist aber ein eigener Körper).
+#[test]
+fn flaechenleser_liest_nur_die_eigene_koerperlinie() {
+    let mut doc = Document::new();
+    let q = boxed(&mut doc, "Quader", DVec3::ZERO);
+    let s1 = face_rect_sketch(&mut doc, "Skizze 1", q);
+    let e2 = extrude(&mut doc, "Extrusion 2", s1);
+    assert_eq!(doc.feature(e2).unwrap().status, FeatureStatus::Ok);
+    let s2 = face_sketch(&mut doc, "Skizze 2", q);
+    let v = fillet_any(&mut doc, "Verrunden", e2);
+    assert_eq!(doc.check_move(&[v], DropTarget::Before(s2), AUSSEN), Ok(()));
+    assert_eq!(doc.check_move(&[s2], DropTarget::End, AUSSEN), Ok(()));
+}
+
+/// Gegentest: S2 liegt wirklich auf E2; dann darf weder V vor S2 noch S2 ans Ende.
+#[test]
+fn flaechenleser_auf_dem_verrundeten_koerper_wird_abgelehnt() {
+    let mut doc = Document::new();
+    let q = boxed(&mut doc, "Quader", DVec3::ZERO);
+    let s1 = face_rect_sketch(&mut doc, "Skizze 1", q);
+    let e2 = extrude(&mut doc, "Extrusion 2", s1);
+    let s2 = face_sketch(&mut doc, "Skizze 2", e2);
+    assert_eq!(doc.feature(s2).unwrap().status, FeatureStatus::Ok);
+    let v = fillet_any(&mut doc, "Verrunden", e2);
+    let refusal = Err(MoveRefusal::BodyConsumed {
+        reader: s2,
+        consumer: v,
+    });
+    assert_eq!(
+        doc.check_move(&[v], DropTarget::Before(s2), AUSSEN),
+        refusal
+    );
+    assert_eq!(doc.check_move(&[s2], DropTarget::End, AUSSEN), refusal);
+}

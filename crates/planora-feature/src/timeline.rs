@@ -356,8 +356,9 @@ impl Document {
     ///
     /// Gelesene Stände (Regel 3): bei Vereinigen, Verschieben und Verrunden die `BodyRef`; bei
     /// Flächenlesern (Skizze auf Fläche oder mit Kopien, Ebene an Körper, Leinwand auf Fläche)
-    /// jeder heute an ihrer Stelle sichtbare Stand, in dessen Kette die Herkunft einer ihrer
-    /// Flächen oder Kanten liegt.
+    /// jeder heute an ihrer Stelle sichtbare Stand, in dessen Körperlinie ([`Document::body_line`])
+    /// die Herkunft einer ihrer Flächen oder Kanten liegt. Skizzen und schwache Bezüge zählen
+    /// dabei nicht: Ein neuer Körper aus einer Skizze auf Q ist nicht Q (Fix-Runde 1, wie Fusion).
     fn order_facts(&self) -> OrderFacts {
         let pos = self.position_map();
         let mut parents = Vec::with_capacity(self.features.len());
@@ -401,7 +402,11 @@ impl Document {
                     } else {
                         self.visible_at(idx)
                             .into_iter()
-                            .filter(|b| self.chain(b.feature).iter().any(|c| origins.contains(c)))
+                            .filter(|b| {
+                                self.body_line(b.feature, &pos)
+                                    .iter()
+                                    .any(|c| origins.contains(c))
+                            })
                             .collect()
                     }
                 }
@@ -416,6 +421,23 @@ impl Document {
             reads,
             consumers,
         }
+    }
+
+    /// Körperlinie von `feature`: das Feature selbst und rückwärts alle Erzeuger der Stände, die
+    /// es verbraucht ([`FeatureKind::consumed_bodies`]), also alles, was in denselben Körper
+    /// mündet. Skizzen und schwache Bezüge gehören nicht dazu.
+    fn body_line(&self, feature: FeatureId, pos: &HashMap<FeatureId, usize>) -> HashSet<FeatureId> {
+        let mut line = HashSet::from([feature]);
+        let mut todo = vec![feature];
+        while let Some(id) = todo.pop() {
+            let Some(&i) = pos.get(&id) else { continue };
+            for r in self.features[i].kind.consumed_bodies() {
+                if line.insert(r.feature) {
+                    todo.push(r.feature);
+                }
+            }
+        }
+        line
     }
 
     /// Stelle jedes Features in der Liste (einmal gebaut, statt `index_of` in Schleifen).
