@@ -14,6 +14,7 @@
 //! Im Debug-Build liegt das schwere Modell bei 1209 ms. Entscheidung: synchron wie geplant.
 //! Tabelle: Abschnitt „Messergebnis Aufgabe 2“ im Plan.
 
+use planora_app::history_bar;
 use planora_app::section_tool;
 use planora_app::state::{AppState, BodyKind};
 use planora_drawing::dimension::{DimId, DimKind, DimSpec, GeoRef, Tolerance as DimTol};
@@ -481,4 +482,118 @@ fn measure_restore() {
         heavy.from_snapshot + heavy.refresh_warm <= 1000.0,
         heavy.snapshot <= 50.0
     );
+}
+
+/// Task 14: 250 Quader, je gefolgt von einem Verschieben seines Körpers (500 Features, die
+/// Hälfte hängt am Vorgänger).
+fn modell_mit_500_features() -> AppState {
+    let mut st = AppState::new();
+    for i in 0..250 {
+        let b = st
+            .add_feature(
+                None,
+                FeatureKind::Box {
+                    size: DVec3::splat(5.0),
+                    origin: DVec3::new(10.0 * i as f64, 0.0, 0.0),
+                },
+            )
+            .unwrap();
+        st.add_feature(
+            None,
+            FeatureKind::Move {
+                body: BodyRef {
+                    feature: b,
+                    index: 0,
+                },
+                delta: DVec3::Z,
+            },
+        )
+        .unwrap();
+    }
+    ok(&st);
+    assert_eq!(st.document.features().len(), 500);
+    st
+}
+
+/// Task 14, Messung: Die Leiste mit 500 Features zeichnet < 16 ms je Bild (Median aus 31 Bildern
+/// nach dem Einschwingen, Release; Marker am Ende und mitten in der Kette).
+#[test]
+#[ignore = "Messung, im Release-Build mit --ignored --nocapture"]
+fn leiste_mit_500_features_zeichnen() {
+    let mut st = modell_mit_500_features();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(planora_app::fonts::definitions());
+    planora_app::theme::apply(&ctx, true);
+    let mut time = 0.0;
+    let mut frame = |st: &mut AppState| {
+        time += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1920.0, 1080.0),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let out = ctx.run_ui(raw, |ui| history_bar::show(ui.ctx(), &mut *st));
+        let used = t.elapsed().as_secs_f64() * 1000.0;
+        out.drop_without_applying_deltas();
+        used
+    };
+    for _ in 0..5 {
+        frame(&mut st);
+    }
+    let rects = history_bar::bar_rects(&ctx);
+    assert_eq!(rects.steps.len(), 500, "alle Schritte gezeichnet");
+    let am_ende = median((0..31).map(|_| frame(&mut st)).collect());
+    st.document.set_marker(250).unwrap();
+    st.refresh();
+    for _ in 0..5 {
+        frame(&mut st);
+    }
+    let mitten = median((0..31).map(|_| frame(&mut st)).collect());
+    println!(
+        "Leiste mit 500 Features: Marker am Ende {am_ende:.2} ms, Marker mitten {mitten:.2} ms je Bild; Grenze < 16 ms"
+    );
+    assert!(am_ende < 16.0, "Marker am Ende: {am_ende} ms");
+    assert!(mitten < 16.0, "Marker mitten: {mitten} ms");
+}
+
+/// Task 14, Messung: Kehrt der Bearbeiten-Marker zurück (500 Features, Bearbeiten bei Schritt
+/// 400), rechnet die Neuberechnung nur Geändertes: höchstens die Schritte vom bearbeiteten bis
+/// `m0`. Dazu die Zeit von `begin_edit_marker` und `end_edit_marker` im Zustand der Anwendung.
+#[test]
+#[ignore = "Messung, im Release-Build mit --ignored --nocapture"]
+fn rueckkehr_des_markers_rechnet_nur_geaendertes() {
+    let mut st = modell_mit_500_features();
+    let m0 = st.document.marker();
+    let bearbeitet = st.document.features()[400].id;
+    // Auf Dokumentebene: Sprung hinter den Schritt, Schritt ändern, Marker zurück.
+    let mut doc = st.document.clone();
+    doc.set_marker_with_report(401).unwrap();
+    let during = doc
+        .update_with_report(bearbeitet, |k| {
+            if let FeatureKind::Box { size, .. } = k {
+                *size = DVec3::splat(6.0);
+            }
+        })
+        .unwrap();
+    let (t, back) = ms(|| doc.set_marker_with_report(m0).unwrap());
+    let grenze = m0 - 400;
+    println!(
+        "Rückkehr: berechnet {} (Grenze {grenze}), übernommen {}, beim Ändern berechnet {}; {t:.2} ms",
+        back.computed.len(),
+        back.reused.len(),
+        during.computed.len()
+    );
+    assert!(back.computed.len() <= grenze, "{}", back.computed.len());
+    assert!(doc.features().iter().all(|f| f.status == FeatureStatus::Ok));
+    // Im Zustand der Anwendung (mit Körpern und Anzeige).
+    let (tb, r) = ms(|| st.begin_edit_marker(bearbeitet));
+    r.unwrap();
+    let (te, ()) = ms(|| st.end_edit_marker());
+    ok(&st);
+    assert_eq!(st.document.marker(), m0);
+    println!("Zustand: begin_edit_marker {tb:.2} ms, end_edit_marker {te:.2} ms");
 }

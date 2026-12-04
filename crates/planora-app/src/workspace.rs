@@ -443,6 +443,10 @@ impl DocTab {
     /// Der Hinweis `state.info` („Rückgängig: …“) endet hier, sobald ein neuer Schritt entsteht
     /// (im Dokument oder in der Skizze) oder eine Meldung in `state.message` steht.
     pub fn observe_history(&mut self, gesture: bool) {
+        self.settle_edit_marker();
+        // Stand des Bildes für die Sperre des Umordnens (Spec §4.4); die Leiste setzt ihn vor dem
+        // Zeichnen noch einmal.
+        self.state.dialog_open = self.dialog_open();
         let steps = |t: &DocTab| {
             (
                 t.history.current_id(),
@@ -462,6 +466,14 @@ impl DocTab {
     }
 
     fn observe_document(&mut self, gesture: bool) {
+        // Während einer Bearbeitung mit Markersprung (Spec §4.10) entsteht kein Schritt: Das
+        // Nachrechnen der übersprungenen Schritte ist noch keine Änderung. Die offene Änderung
+        // bleibt offen (der Zähler wird nicht übernommen) und wird nach dem Bestätigen genau ein
+        // Schritt; ein Abbrechen stellt das Bild vor dem Öffnen wieder her
+        // ([`crate::state::AppState::end_edit_marker`]).
+        if self.state.edit_marker.is_some() {
+            return;
+        }
         if !self
             .tracker
             .observe(self.state.document.edit_count(), gesture)
@@ -490,8 +502,73 @@ impl DocTab {
     /// alte Version, Export schreibt, ein Wahlmodus läuft oder eine Skizze ist offen (deren
     /// Verlauf hat dann Vorrang, R10).
     pub(crate) fn plugin_block(&self) -> Option<String> {
+        self.plugin_block_base().or_else(|| self.edit_block(None))
+    }
+
+    /// Wie [`Self::plugin_block`], für das Plug-in `plugin`: Das Plug-in, dessen Körper gerade
+    /// bearbeitet wird, darf schreiben (Ruling F3).
+    pub(crate) fn plugin_block_for(&self, plugin: &str) -> Option<String> {
+        self.plugin_block_base()
+            .or_else(|| self.edit_block(Some(plugin)))
+    }
+
+    /// Die Sperren ohne die Bearbeitung: alte Version, Export, Wahlmodus, offene Skizze.
+    pub(crate) fn plugin_block_base(&self) -> Option<String> {
         self.history_locked()
             .or_else(|| self.in_sketch().then(|| tr!("plugin-doc-sketch-open")))
+    }
+
+    /// Steht der Marker für eine Bearbeitung (Spec §4.10), schreibt kein Plug-in in die Liste:
+    /// Es fügte sonst am vorübergehenden Marker mitten ein (Ruling F3). Ausgenommen ist der
+    /// Besitzer des bearbeiteten Plug-in-Körpers (`plugin`).
+    pub(crate) fn edit_block(&self, plugin: Option<&str>) -> Option<String> {
+        self.state.edit_marker?;
+        if let (Some(p), Some(owner)) = (plugin, self.edit_owner())
+            && p == owner
+        {
+            return None;
+        }
+        Some(tr!("plugin-doc-editing"))
+    }
+
+    /// Der Besitzer des Plug-in-Körpers, der gerade bearbeitet wird (sonst `None`).
+    pub(crate) fn edit_owner(&self) -> Option<String> {
+        let e = self.state.edit_marker?;
+        self.state
+            .document
+            .plugin_body(e.step)
+            .map(|b| b.owner.clone())
+    }
+
+    /// Beendet eine Bearbeitung (Spec §4.10), deren Fenster oder Skizze nicht mehr offen ist –
+    /// gleich auf welchem Weg es schloss (OK, Abbrechen, Esc, ein anderes Fenster). Läuft am
+    /// Anfang jedes Beobachtens des Verlaufs, also am Ende jedes Bilds. Plug-in-Körper enden über
+    /// [`crate::plugin_bodies::settle_edits`].
+    pub fn settle_edit_marker(&mut self) {
+        let Some(e) = self.state.edit_marker else {
+            return;
+        };
+        let s = &self.state;
+        if s.document.plugin_body(e.step).is_some() {
+            return;
+        }
+        let open = s.open_sketch_id() == Some(e.step)
+            || s.edit_request == Some(e.step)
+            || self
+                .feature_dialog
+                .as_ref()
+                .is_some_and(|d| d.feature() == e.step)
+            || self
+                .plane_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing() == Some(e.step))
+            || self
+                .canvas_dialog
+                .as_ref()
+                .is_some_and(|d| d.edit == Some(e.step));
+        if !open {
+            self.state.end_edit_marker();
+        }
     }
 
     /// Übernimmt das `commit` eines Plug-ins als genau einen Rückgängig-Schritt namens `label`:
@@ -534,7 +611,7 @@ impl DocTab {
         label: String,
         force: bool,
     ) -> Result<bool, String> {
-        if let Some(why) = self.plugin_block() {
+        if let Some(why) = self.plugin_block_for(plugin) {
             return Err(why);
         }
         self.observe_history(false);
@@ -564,6 +641,12 @@ impl DocTab {
             }
             // Körperliste, Netze und Szene aus dem neuen Stand.
             self.state.refresh();
+        }
+        // Das Ergebnis des bearbeitenden Plug-ins bestätigt das Bearbeiten (Spec §4.10, Ruling
+        // F2): Der Marker kehrt vor dem Bild zurück, damit das Nachrechnen der späteren Schritte
+        // (etwa eine Skizze auf dem neuen Körper) in diesem einen Schritt liegt.
+        if self.edit_owner().as_deref() == Some(plugin) {
+            self.state.end_edit_marker();
         }
         self.tracker.reset(self.state.document.edit_count());
         self.state.undo_label_hint = None;
@@ -901,6 +984,8 @@ impl DocTab {
             }
             self.state.info = Some(crate::parameter_dialog::dialog_closed());
         }
+        // Das Bearbeiten-Fenster ist zu: Der Marker kehrt zurück (Ruling F1).
+        self.settle_edit_marker();
     }
 
     /// Schließt das Fenster „Verrunden“/„Fase“ samt Kantenmarkierung (ein Ebenen-Fenster
@@ -1069,6 +1154,15 @@ impl DocTab {
         s.pending_delete_dimension = None;
         s.rename_draft = None;
         s.rename_drawing_draft = None;
+        s.edit_request = None;
+        // Mit den Fenstern endet das Bearbeiten (Ruling F1): Der Marker kehrt auf `m0` zurück;
+        // nach Rückgängig/Wiederholen ist `edit_marker` schon leer (es gilt der Marker des
+        // zurückgeholten Bilds). Eine offene Skizze bleibt offen und mit ihr der Sprung.
+        if s.edit_marker
+            .is_some_and(|e| s.open_sketch_id() != Some(e.step))
+        {
+            s.end_edit_marker();
+        }
     }
 
     /// Ersetzt den ganzen Zustand des Tabs (Autosicherung übernommen, Version wiederhergestellt):
@@ -1884,7 +1978,8 @@ impl Workspace {
             &mut snapshot,
             &mut notes,
         );
-        let mut state = AppState::from_snapshot(snapshot).map_err(ProjectError::Invalid)?;
+        let mut state =
+            AppState::from_snapshot_for(snapshot, true).map_err(ProjectError::Invalid)?;
         if !notes.is_empty() {
             state.message = Some(notes.join("\n"));
         }

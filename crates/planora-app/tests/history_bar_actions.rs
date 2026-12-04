@@ -1,15 +1,15 @@
 //! Verlaufsleiste: Doppelklick auf einen Schritt öffnet seine Einstellungen (auch bei
-//! zurückgesetzten Schritten), und neue Aktionen an einem zurückgesetzten Körper sind gesperrt.
+//! zurückgesetzten Schritten); neue Aktionen an einem zurückgesetzten Körper sind nicht gesperrt.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use planora_app::app::{self, CreateKind, PlanoraApp};
 use planora_app::browser;
-use planora_app::history_bar::{self, lock_hint};
+use planora_app::history_bar;
 use planora_app::shell_panels;
 use planora_app::state::*;
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, theme};
-use planora_feature::{BlendArt, FeatureId, FeatureKind, FeatureStatus, SketchPlane};
+use planora_feature::{BlendArt, FeatureId, FeatureStatus, SketchPlane};
 use planora_kernel::boolean::BoolOp;
 use planora_kernel::{Edge, Face, Id};
 use planora_math::{DVec2, DVec3};
@@ -60,8 +60,8 @@ fn locked_box() -> (AppState, [FeatureId; 2]) {
     let b = s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(&mut s, m, 1).unwrap();
-    assert!(history_bar::is_locked(&s, m));
+    s.document.set_marker(1).unwrap();
+    s.refresh();
     assert_eq!(s.bodies[body_of(&s, b)].source.feature, b);
     (s, [b, m])
 }
@@ -108,8 +108,8 @@ fn double_click_on_extrude_opens_dialog_and_new_height_recomputes_dependents() {
 #[test]
 fn double_click_on_a_rolled_back_step_edits_it_without_moving_the_marker() {
     let (mut ws, [_, e, m]) = chain_ws();
-    history_bar::move_marker(&mut ws.active_tab_mut().state, m, 1).unwrap();
-    assert_eq!(ws.active_tab().state.document.rollbacks(), &[e]);
+    history_bar::move_marker(&mut ws.active_tab_mut().state, 1).unwrap();
+    assert_eq!(history_bar::marker_position(&ws.active_tab().state), 1);
     history_bar::open_step(&mut ws, e);
     let tab = ws.active_tab_mut();
     let mut dialog = tab
@@ -119,10 +119,9 @@ fn double_click_on_a_rolled_back_step_edits_it_without_moving_the_marker() {
     assert!(dialog.set_text("Höhe", "7"), "Feld Höhe gibt es");
     dialog.apply(&mut tab.state).unwrap();
     let s = &mut tab.state;
-    assert_eq!(s.document.rollbacks(), &[e], "der Marker bleibt");
-    assert_eq!(history_bar::marker_position(s, m), 1);
+    assert_eq!(history_bar::marker_position(s), 1, "der Marker bleibt");
     assert!(s.bodies.is_empty(), "weiter zurückgesetzt");
-    history_bar::to_end(s, m).unwrap();
+    history_bar::to_end(s).unwrap();
     assert!((height(s, m) - 7.0).abs() < 1e-9, "{}", height(s, m));
 }
 
@@ -201,17 +200,21 @@ fn double_click_in_the_bar_requests_the_dialog_or_opens_the_sketch() {
     bar.press(s, steps[1].1.center(), 2);
     assert_eq!(s.edit_request, Some(e), "Dialog angefordert");
     assert_eq!(s.selected_feature, Some(e));
+    // Der Dialog wäre jetzt offen; solange die Bearbeitung läuft (Markersprung, Spec §4.10),
+    // ist die Leiste gesperrt. Abbrechen beendet sie.
     s.edit_request = None;
+    assert!(s.edit_marker.is_some(), "Bearbeitung läuft");
+    s.end_edit_marker();
     bar.press(s, steps[0].1.center(), 2);
     assert_eq!(s.open_sketch_id(), Some(sk));
 }
 
 #[test]
 fn clicking_at_a_steps_left_edge_selects_the_step_not_the_marker() {
-    let (mut ws, [_, e, m]) = chain_ws();
+    let (mut ws, [_, e, _]) = chain_ws();
     let s = &mut ws.active_tab_mut().state;
     // Der Marker steht in der Lücke vor der Extrusion.
-    history_bar::move_marker(s, m, 1).unwrap();
+    history_bar::move_marker(s, 1).unwrap();
     let mut bar = Bar::new();
     bar.settle(s);
     let r = history_bar::bar_rects(&bar.ctx);
@@ -219,19 +222,17 @@ fn clicking_at_a_steps_left_edge_selects_the_step_not_the_marker() {
     assert!(r.marker.center().x < step.left());
     bar.press(s, pos2(step.left() + 1.0, step.center().y), 1);
     assert_eq!(s.selected_feature, Some(e));
-    assert_eq!(history_bar::marker_position(s, m), 1);
+    assert_eq!(history_bar::marker_position(s), 1);
 }
 
 #[test]
 fn playback_does_not_resume_after_the_bar_was_hidden() {
-    let (mut ws, [_, _, m]) = chain_ws();
+    let (mut ws, [sk, _, _]) = chain_ws();
     let s = &mut ws.active_tab_mut().state;
-    // Eine freie Skizze zum Wechseln in den Skizzen-Modus.
-    let free = s
-        .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
-        .unwrap();
-    s.select_body(Some(m));
-    history_bar::to_start(s, m).unwrap();
+    // Die Skizze der Kette dient zum Wechseln in den Skizzen-Modus; der Marker steht dahinter,
+    // damit sie aktiv ist.
+    let free = sk;
+    history_bar::move_marker(s, 1).unwrap();
     let mut app = PlanoraApp::for_tests(ws);
     let ctx = egui::Context::default();
     ctx.set_fonts(fonts::definitions());
@@ -269,8 +270,10 @@ fn playback_does_not_resume_after_the_bar_was_hidden() {
     ] {
         frame(&mut app, events, 1.0 / 60.0);
     }
-    let state = |app: &mut PlanoraApp| app.ws_mut().active_tab().state.document.rollbacks().len();
+    let state =
+        |app: &mut PlanoraApp| history_bar::marker_position(&app.ws_mut().active_tab().state);
     assert_eq!(state(&mut app), 1, "läuft, noch am Anfang");
+    assert!(history_bar::is_playing(&ctx), "Abspielen läuft");
     // Skizzen-Modus: die Leiste fehlt; danach zurück ins Modell.
     app.ws_mut()
         .active_tab_mut()
@@ -279,99 +282,71 @@ fn playback_does_not_resume_after_the_bar_was_hidden() {
         .unwrap();
     frame(&mut app, vec![], 1.0 / 60.0);
     app.ws_mut().active_tab_mut().state.close_sketch();
-    let before = history_bar::marker_position(&app.ws_mut().active_tab().state, m);
+    let before = history_bar::marker_position(&app.ws_mut().active_tab().state);
     for _ in 0..10 {
         frame(&mut app, vec![], 0.2);
     }
-    let after = history_bar::marker_position(&app.ws_mut().active_tab().state, m);
+    let after = history_bar::marker_position(&app.ws_mut().active_tab().state);
     assert_eq!(after, before, "Abspielen geht nicht von selbst weiter");
 }
 
-// ---- Sperre ------------------------------------------------------------------------------------
+// ---- Keine Sperre ------------------------------------------------------------------------------
 
 #[test]
-fn new_feature_on_rolled_back_body_is_refused_with_hint() {
-    let (mut s, [b, m]) = locked_box();
-    let count = s.document.features().len();
+fn new_features_behind_the_marker_are_not_refused() {
+    // Jede Aktion in einem frischen Modell mit Marker vor dem Verschieben; keine meldet etwas.
+    let n = |s: &AppState| s.document.features().len();
+    let (mut s, [b, _]) = locked_box();
+    let (count, i) = (n(&s), body_of(&s, b));
+    s.move_body(i, DVec3::Y).expect("Verschieben");
+    assert_eq!((n(&s), s.message.clone()), (count + 1, None));
+
+    let (mut s, [b, _]) = locked_box();
+    let (count, i) = (n(&s), body_of(&s, b));
+    let edge = any_edge(&s, i);
+    s.add_blend(i, &[edge], BlendArt::Rundung { radius: 1.0 }, false)
+        .expect("Verrunden");
+    assert_eq!((n(&s), s.message.clone()), (count + 1, None));
+
+    let (mut s, [b, _]) = locked_box();
     let i = body_of(&s, b);
     let other = s.create_box(DVec3::splat(4.0)).unwrap();
-    let count = count + 1;
-    let j = body_of(&s, other);
+    let (count, j) = (n(&s), body_of(&s, other));
+    s.add_boolean(i, j, BoolOp::Union).expect("Vereinigen");
+    assert_eq!((n(&s), s.message.clone()), (count + 1, None));
 
-    let refused = |s: &mut AppState, r: Result<(), String>, what: &str| {
-        assert_eq!(r, Err(lock_hint()), "{what}");
-        assert_eq!(s.message.as_deref(), Some(lock_hint().as_str()), "{what}");
-        s.message = None;
-    };
-    let r = s.move_body(i, DVec3::Y);
-    refused(&mut s, r, "Verschieben");
-    let edge = any_edge(&s, i);
-    let r = s
-        .add_blend(i, &[edge], BlendArt::Rundung { radius: 1.0 }, false)
-        .map(|_| ());
-    refused(&mut s, r, "Verrunden");
-    let r = s.add_boolean(i, j, BoolOp::Union).map(|_| ());
-    refused(&mut s, r, "Vereinigen (Ziel)");
-    let r = s.add_boolean(j, i, BoolOp::Difference).map(|_| ());
-    refused(&mut s, r, "Abziehen (Werkzeug)");
+    let (mut s, [b, _]) = locked_box();
+    let (count, i) = (n(&s), body_of(&s, b));
     let face = top_face(&s, i);
-    let r = s.new_sketch_on_face(i, face).map(|_| ());
-    refused(&mut s, r, "Skizze auf Fläche");
-    let r = s
-        .add_feature(
-            None,
-            FeatureKind::Move {
-                body: s.bodies[i].source,
-                delta: DVec3::Z,
-            },
-        )
-        .map(|_| ());
-    refused(&mut s, r, "Feature direkt");
-    assert_eq!(s.document.features().len(), count, "nichts angelegt");
-    assert!(history_bar::is_locked(&s, m));
-
-    // Menüs und Knöpfe: gesperrt mit Hinweis, wenn der gewählte Körper zurückgesetzt ist.
-    s.selected_body = Some(i);
-    assert_eq!(s.boolean_blocked(), Some(lock_hint()));
-    assert_eq!(s.blend_blocked(), Some(lock_hint()));
     s.set_selection(Some(Pick::Face(FaceRef { body: i, face })));
-    assert_eq!(s.sketch_on_face_blocked(), Some(lock_hint()));
-    assert_eq!(s.body_lock(i), Some(lock_hint()));
-    assert_eq!(s.body_lock(j), None);
-    // Neue freistehende Körper gehen weiter.
-    s.create_cylinder(2.0, 3.0).unwrap();
-    // Am Ende des Verlaufs ist die Sperre weg.
-    history_bar::to_end(&mut s, m).unwrap();
-    let i = body_of(&s, m);
-    s.move_body(i, DVec3::Y).unwrap();
+    assert_eq!(s.sketch_on_face_blocked(), None);
+    s.new_sketch_on_face(i, face).expect("Skizze auf Fläche");
+    assert_eq!((n(&s), s.message.clone()), (count + 1, None));
+
+    // Menüs und Knöpfe: nichts gesperrt.
+    let (mut s, [b, _]) = locked_box();
+    s.selected_body = Some(body_of(&s, b));
+    assert_eq!(s.blend_blocked(), None);
 }
 
 #[test]
-fn extruding_a_sketch_of_a_rolled_back_body_is_refused() {
-    let (mut ws, [sk, e, m]) = chain_ws();
-    history_bar::move_marker(&mut ws.active_tab_mut().state, m, 2).unwrap();
+fn extruding_a_sketch_before_the_marker_is_allowed() {
+    let (mut ws, [sk, _, m]) = chain_ws();
+    let at = ws.active_tab().state.document.index_of(m).unwrap();
+    ws.active_tab_mut().state.document.set_marker(at).unwrap();
+    ws.active_tab_mut().state.refresh();
     let s = &mut ws.active_tab_mut().state;
-    assert_eq!(s.document.rollbacks(), &[m]);
-    let r = s.extrude_sketch(sk, 0, 3.0).map(|_| ());
-    assert_eq!(r, Err(lock_hint()));
-    s.message = None;
+    assert_eq!(s.document.marker(), at);
+    s.extrude_sketch(sk, 0, 3.0).expect("Extrudieren");
+    assert_eq!(s.message, None);
     s.selected_feature = Some(sk);
-    assert_eq!(
-        app::create_blocked(&ws, CreateKind::Extrusion),
-        Some(lock_hint())
-    );
-    assert_eq!(
-        app::create_blocked(&ws, CreateKind::Revolution),
-        Some(lock_hint())
-    );
+    assert_eq!(app::create_blocked(&ws, CreateKind::Extrusion), None);
+    assert_eq!(app::create_blocked(&ws, CreateKind::Revolution), None);
     assert_eq!(app::create_blocked(&ws, CreateKind::Box), None);
-    // Der Körper der Extrusion selbst ist sichtbar und gesperrt.
-    let s = &ws.active_tab().state;
-    assert_eq!(s.body_lock(body_of(s, e)), Some(lock_hint()));
 }
 
 #[test]
-fn delete_hide_and_rename_still_work_on_rolled_back_body() {
+fn delete_hide_and_rename_still_work_behind_the_marker() {
     let (mut s, [b, m]) = locked_box();
     s.rename_feature(b, "Grundplatte").unwrap();
     assert_eq!(s.document.feature(b).unwrap().name, "Grundplatte");
@@ -382,50 +357,6 @@ fn delete_hide_and_rename_still_work_on_rolled_back_body() {
     // Löschen des zurückgesetzten Schritts.
     s.delete_feature(m).unwrap();
     assert!(s.document.feature(m).is_none());
-    assert!(!history_bar::is_locked(&s, b));
-}
-
-#[test]
-fn other_bodies_are_not_locked() {
-    let (mut s, [b, m]) = locked_box();
-    let other = s.create_box(DVec3::splat(4.0)).unwrap();
-    let j = body_of(&s, other);
-    s.selected_body = Some(j);
-    assert_eq!(s.blend_blocked(), None);
-    assert_eq!(s.boolean_blocked(), None);
-    assert_eq!(s.body_lock(j), None);
-    s.move_body(j, DVec3::Y).unwrap();
-    let j = s.bodies.iter().position(|x| x.source.feature != b).unwrap();
-    let edge = any_edge(&s, j);
-    s.add_blend(j, &[edge], BlendArt::Rundung { radius: 0.5 }, false)
-        .unwrap();
-    assert!(history_bar::is_locked(&s, m), "der andere bleibt gesperrt");
-}
-
-#[test]
-fn union_is_refused_when_the_rolled_back_body_is_the_newer_of_the_inputs() {
-    // Der gesperrte Körper ist hier der jüngere Eingang (`dependencies()` sortiert nach Kennung,
-    // der ältere steht vorn): Ziel und Werkzeug werden beide geprüft, nicht nur der erste.
-    let mut s = AppState::new();
-    let older = s.create_box(DVec3::splat(4.0)).unwrap();
-    let newer = s.create_box(DVec3::splat(3.0)).unwrap();
-    let j = body_of(&s, newer);
-    s.move_body(j, DVec3::X * 10.0).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(&mut s, m, 1).unwrap();
-    assert!(history_bar::is_locked(&s, m));
-    let (io, jn) = (body_of(&s, older), body_of(&s, newer));
-    let count = s.document.features().len();
-    for (target, tool, what) in [
-        (io, jn, "älterer als Ziel"),
-        (jn, io, "älterer als Werkzeug"),
-    ] {
-        let r = s.add_boolean(target, tool, BoolOp::Union).map(|_| ());
-        assert_eq!(r, Err(lock_hint()), "{what}");
-        s.message = None;
-    }
-    assert_eq!(s.document.features().len(), count, "nichts angelegt");
-    assert_eq!(s.body_lock(io), None, "der ältere Körper selbst ist frei");
 }
 
 /// Ein Bild der Leiste mit anschließender Beobachtung für Rückgängig, wie in `PlanoraApp`.
@@ -469,7 +400,7 @@ fn click_button(ctx: &egui::Context, ws: &mut Workspace, time: &mut f64, label: 
 
 #[test]
 fn playback_adds_at_most_one_undo_entry_and_keeps_earlier_ones() {
-    let (mut ws, [_, e, m]) = chain_ws();
+    let (mut ws, [_, e, _]) = chain_ws();
     let ctx = egui::Context::default();
     ctx.set_fonts(fonts::definitions());
     theme::apply(&ctx, true);
@@ -481,7 +412,6 @@ fn playback_adds_at_most_one_undo_entry_and_keeps_earlier_ones() {
         .rename_feature(e, "Platte")
         .unwrap();
     ws.observe_history(false);
-    ws.active_tab_mut().state.select_body(Some(m));
     play_frame(&ctx, &mut ws, time, vec![]);
     let before = ws.active_tab().history().undo_len();
     assert!(before >= 2, "{before}");
@@ -514,4 +444,218 @@ fn playback_adds_at_most_one_undo_entry_and_keeps_earlier_ones() {
     // Ende wie Anfang: dasselbe Modell, also kein Eintrag.
     assert_eq!(h.undo_len(), before);
     assert!(h.current().same_model(&content_before));
+}
+
+// ---- Task 6: Kontextmenü, „Im Browser suchen“, „In Zeitleiste suchen“, Mehrfachwahl ---------
+
+/// Die Menüfälle des Schritt-Kontextmenüs (Spec §4.6): Name, Schritt (Index in `[s, e, m]`) und
+/// die Einträge in ihrer Reihenfolge. Das Menü der Gruppe steht in `timeline_groups_ui.rs`.
+fn menu_cases() -> Vec<(&'static str, usize, Vec<&'static str>)> {
+    vec![
+        (
+            "Extrusion",
+            1,
+            vec![
+                "Bearbeiten",
+                "Marker hierhin",
+                "Umbenennen",
+                "Unterdrücken",
+                "Im Browser suchen",
+                "Gruppe erstellen",
+                "Löschen",
+            ],
+        ),
+        (
+            "Skizze",
+            0,
+            vec![
+                "Skizze bearbeiten",
+                "Marker hierhin",
+                "Umbenennen",
+                "Unterdrücken",
+                "Im Browser suchen",
+                "Gruppe erstellen",
+                "Skizzenebene neu festlegen",
+                "Löschen",
+            ],
+        ),
+    ]
+}
+
+#[test]
+fn kontextmenue_reihenfolge() {
+    let (ws, ids) = chain_ws();
+    for (name, i, want) in menu_cases() {
+        assert_eq!(
+            history_bar::step_menu_labels(&ws.active_tab().state, ids[i]),
+            want,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn kontextmenue_unterdrueckt_heisst_danach_aktivieren() {
+    let (mut ws, [_, e, _]) = chain_ws();
+    let s = &mut ws.active_tab_mut().state;
+    browser::toggle_suppress(s, e).unwrap();
+    let labels = history_bar::step_menu_labels(s, e);
+    assert_eq!(labels[3], "Aktivieren", "{labels:?}");
+}
+
+#[test]
+fn im_browser_suchen_und_in_zeitleiste_suchen() {
+    let (mut ws, [sk, e, m]) = chain_ws();
+    let s = &mut ws.active_tab_mut().state;
+    // Skizze: eigene Baumzeile; ein Körperschritt: die Zeile der Körperspitze.
+    history_bar::find_in_browser(s, &[sk, e]);
+    assert_eq!(s.selected_feature, Some(sk));
+    assert_eq!(s.browser_sketch_selection(), [sk]);
+    assert_eq!(s.tree_reveal, Some(sk));
+    history_bar::find_in_browser(s, &[e]);
+    assert_eq!(s.selected_feature, Some(m), "die Zeile des Körpers");
+    assert_eq!(s.tree_reveal, Some(m));
+    // Körperzeile: alle Schritte der Kette gewählt, die Leiste rollt zum letzten.
+    history_bar::find_in_timeline(s, m);
+    assert_eq!(s.timeline_selection, [sk, e, m]);
+    assert_eq!(s.timeline_reveal, Some(m));
+    assert_eq!(s.selected_feature, Some(sk));
+    // Danach gilt die Wahl in der Leiste (alle drei hervorgehoben).
+    assert_eq!(history_bar::effective_selection(s), [sk, e, m]);
+}
+
+/// Die Leiste nimmt den Rollwunsch einmalig entgegen.
+#[test]
+fn der_rollwunsch_der_leiste_gilt_ein_bild() {
+    let (mut ws, [.., m]) = chain_ws();
+    let s = &mut ws.active_tab_mut().state;
+    let mut bar = Bar::new();
+    bar.settle(s);
+    history_bar::find_in_timeline(s, m);
+    assert!(s.timeline_reveal.is_some());
+    bar.settle(s);
+    assert!(s.timeline_reveal.is_none());
+}
+
+#[test]
+fn mehrere_schritte_unterdruecken_ist_ein_rueckgaengig_schritt() {
+    let (mut ws, [_, e, m]) = chain_ws();
+    let tab = ws.active_tab_mut();
+    tab.observe_history(false);
+    let before = tab.history().undo_len();
+    browser::set_suppressed_many(&mut tab.state, &[e, m], true).unwrap();
+    for id in [e, m] {
+        assert!(tab.state.document.feature(id).unwrap().suppressed);
+    }
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), before + 1, "ein Schritt");
+    tab.undo().unwrap();
+    for id in [e, m] {
+        assert!(
+            !tab.state.document.feature(id).unwrap().suppressed,
+            "{id:?}"
+        );
+    }
+}
+
+#[test]
+fn mehrere_schritte_loeschen_mit_einer_rueckfrage_und_einem_rueckgaengig_schritt() {
+    let (mut ws, [sk, e, m]) = chain_ws();
+    let tab = ws.active_tab_mut();
+    tab.observe_history(false);
+    let before = tab.history().undo_len();
+    // Wahl: Skizze und Verschieben; die Extrusion dazwischen hängt an der Skizze.
+    browser::request_delete_many(&mut tab.state, &[m, sk]);
+    let plan = tab.state.pending_delete.clone().expect("Rückfrage");
+    assert_eq!(plan.targets, [sk, m], "Listenordnung");
+    assert_eq!(
+        plan.dependents,
+        [e],
+        "nur Folgen, die nicht selbst Ziel sind"
+    );
+    assert_eq!(
+        tab.state.document.features().len(),
+        3,
+        "noch nichts gelöscht"
+    );
+    browser::apply_delete(&mut tab.state, &plan).unwrap();
+    assert!(tab.state.document.features().is_empty());
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), before + 1, "ein Schritt");
+    tab.undo().unwrap();
+    assert_eq!(tab.state.document.features().len(), 3);
+}
+
+#[test]
+fn mehrere_schritte_ohne_folgen_loeschen_sofort() {
+    let (mut ws, [sk, e, m]) = chain_ws();
+    let s = &mut ws.active_tab_mut().state;
+    browser::request_delete_many(s, &[e, m]);
+    assert!(s.pending_delete.is_none());
+    assert_eq!(s.document.features().len(), 1);
+    assert!(s.document.feature(sk).is_some());
+}
+
+#[test]
+fn umschalten_mehrerer_schritte_folgt_dem_gemeinsamen_zustand() {
+    let (mut ws, [_, e, m]) = chain_ws();
+    let tab = ws.active_tab_mut();
+    tab.observe_history(false);
+    let before = tab.history().undo_len();
+    // Nicht alle unterdrückt: alle werden unterdrückt.
+    browser::set_suppressed_many(&mut tab.state, &[e], true).unwrap();
+    tab.observe_history(false);
+    let mid = tab.history().undo_len();
+    assert_eq!(mid, before + 1);
+    browser::toggle_suppress_many(&mut tab.state, &[e, m]).unwrap();
+    for id in [e, m] {
+        assert!(tab.state.document.feature(id).unwrap().suppressed, "{id:?}");
+    }
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), mid + 1, "ein Schritt");
+    // Alle unterdrückt: alle werden aktiviert.
+    browser::toggle_suppress_many(&mut tab.state, &[e, m]).unwrap();
+    for id in [e, m] {
+        assert!(
+            !tab.state.document.feature(id).unwrap().suppressed,
+            "{id:?}"
+        );
+    }
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), mid + 2, "wieder ein Schritt");
+}
+
+#[test]
+fn entf_auf_der_zeitleistenwahl_fragt_einmal_und_loescht_in_einem_schritt() {
+    use planora_app::commands::run_action;
+    use planora_app::history_bar::{SelectMods, click_step};
+    use planora_app::keymap::Action;
+    let (mut ws, [sk, e, m]) = chain_ws();
+    ws.active_tab_mut().observe_history(false);
+    let before = ws.active_tab().history().undo_len();
+    {
+        let s = &mut ws.active_tab_mut().state;
+        click_step(s, m, SelectMods::default());
+        click_step(
+            s,
+            sk,
+            SelectMods {
+                ctrl: true,
+                shift: false,
+            },
+        );
+    }
+    run_action(&mut ws, Action::DeleteSelection);
+    let tab = ws.active_tab_mut();
+    let plan = tab.state.pending_delete.clone().expect("eine Rückfrage");
+    assert_eq!(plan.dependents, [e]);
+    assert_eq!(
+        tab.state.document.features().len(),
+        3,
+        "noch nichts gelöscht"
+    );
+    browser::apply_delete(&mut tab.state, &plan).unwrap();
+    assert!(tab.state.document.features().is_empty());
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), before + 1, "ein Schritt");
 }

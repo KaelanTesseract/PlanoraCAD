@@ -651,8 +651,11 @@ impl FeatureDialog {
     /// trotzdem als übernommen. Eine offene Skizze wird vorher beendet. Hat sich das Feature
     /// seit dem Öffnen geändert, wird nichts überschrieben ([`stale_message`]). Die Formeln der
     /// Felder ersetzen die des Features (Zahl statt Formel: nur diese Formel entfällt).
+    /// Übernommen kehrt der Marker der Bearbeitung zurück (Spec §4.10).
     pub fn apply(&self, state: &mut AppState) -> Result<(), String> {
-        self.apply_msg(state).map_err(|m| m.text())
+        self.apply_msg(state).map_err(|m| m.text())?;
+        state.end_edit_of(self.id);
+        Ok(())
     }
 
     /// Wie [`FeatureDialog::apply`], der Fehler ist aber der Grund (der Dialog behält ihn und
@@ -857,9 +860,13 @@ impl FeatureDialog {
         }
         if apply {
             return match self.apply_msg(state) {
-                Ok(()) => false,
+                Ok(()) => {
+                    state.end_edit_of(self.id);
+                    false
+                }
                 Err(e) => {
                     if e == stale_message() && !self.reload(state) {
+                        state.end_edit_of(self.id);
                         return false;
                     }
                     self.error = Some(e);
@@ -867,7 +874,12 @@ impl FeatureDialog {
                 }
             };
         }
-        open && !cancel && state.document.feature(self.id).is_some()
+        let stays = open && !cancel && state.document.feature(self.id).is_some();
+        if !stays {
+            // Abbrechen (Esc, Knopf, Fenster zu): Der Marker kehrt zurück (Spec §4.10).
+            state.end_edit_of(self.id);
+        }
+        stays
     }
 
     /// Auswahlfelder je Art: Skizze, Profil und Achse; Ziel, Werkzeug und Operation.

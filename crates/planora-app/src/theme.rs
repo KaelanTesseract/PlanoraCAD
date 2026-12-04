@@ -70,6 +70,13 @@ pub const BODY_COLORS: [BodyColor; 8] = [
     },
 ];
 
+/// Farbe der Schritte ohne Körper in der Zeitleiste (Skizzen, Ebenen, Leinwände): Graphit-Grau
+/// wie `text_secondary` der Palette, auf `bg_panel` in beiden Themen mindestens 3 : 1.
+pub const STEP_NEUTRAL: BodyColor = BodyColor {
+    dark: rgb(0x939393),
+    light: rgb(0x5f5f66),
+};
+
 /// Abstand 4.
 pub const SPACE_1: f32 = 4.0;
 /// Abstand 8.
@@ -382,7 +389,7 @@ pub struct TreeInk {
     pub active: Color32,
     /// Zeilen in Ruhe (statt `text_secondary`).
     pub rest: Color32,
-    /// Schwacher Text: Statuswörter wie „zurückgesetzt“, ausgeblendete Körper, Leer-Hinweise
+    /// Schwacher Text: Statuswörter wie „unterdrückt“, ausgeblendete Körper, Leer-Hinweise
     /// (statt `text_tertiary`).
     pub weak: Color32,
     /// Fehler und verlorene Bezüge (statt `error`).

@@ -30,15 +30,17 @@ use planora_feature::{
     FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId, IncludeRef,
     IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS,
     MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS,
-    MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS, MAX_TOL_MM, MAX_VIEWS, MeshId, ParamId, ParamUnit,
-    Parameter, PlaneId, ProfileSel, ProjectType, SketchFeature, SketchFormulas, SketchPlane,
-    Snapshot, SnapshotFeature, StandardPlane, StepShape, StepShapeId, SurfaceProjection, VertexRef,
-    Visibility, field_keys, image_hash, step_text_megabytes, step_text_sum_limit, validate_drawing,
+    MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS, MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM,
+    MAX_VIEWS, MeshId, ParamId, ParamUnit, Parameter, PlaneId, ProfileSel, ProjectType,
+    SketchFeature, SketchFormulas, SketchPlane, Snapshot, SnapshotFeature, StandardPlane,
+    StepShape, StepShapeId, SurfaceProjection, VertexRef, Visibility, field_keys, image_hash,
+    step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
     SectionData, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups, SpunAxis, SpunSelection,
-    SpunSpec, TextFormulas, UserPose, UserSet, check_props,
+    SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId, TimelineGroups, UserPose, UserSet,
+    check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
@@ -61,7 +63,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 27;
+pub const FORMAT_VERSION: u32 = 28;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -72,7 +74,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 27
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 28
+/// mit mindestens einer Zeitleistengruppe (Kennungen und `next` gehen nie in die Datei), 27
 /// mit Erscheinungsbild-Daten oder einer Material-Kopie, deren Farbe oder Glanz vom
 /// Bibliothekswert abweicht ([`needs_appearances`], Erscheinungsbild §9), 26
 /// mit einem Plug-in-Körper (auch unterdrückt: seine Anleitung muss in der Datei stehen;
@@ -100,7 +103,8 @@ const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 /// einem gelöschten Kurveneintrag), 13 mit einem Ellipsenbogen in einer Skizze (auch einem
 /// gelöschten Kurveneintrag) oder mit Profil-Verweisen,
 /// die sich nicht als alte Profilnummer schreiben lassen ([`ProfileField`]), 12 mit einer Zeichnung in
-/// Zoll, 11 mit Rückrollstellen, 10 mit einem STEP-Körper (auch unterdrückt: sein Text muss in der Datei stehen),
+/// Zoll, 10 mit einem STEP-Körper (auch unterdrückt: sein Text muss in der Datei stehen; die Nummer 11
+/// gab es nur für Rückrollstellen, die werden nur noch gelesen),
 /// 9 mit Parametern, Feature-Formeln oder Skizzenformeln, 8 mit Schnittansichten, 7 mit
 /// Stücklisten-Daten (eigene Zeilentexte, Stücklistenblatt, Nummernkreise oder eingeschalteter
 /// Stückliste auf einem Blatt), 6 mit Blatt- oder Projektangaben, 5 mit Maßen oder
@@ -116,7 +120,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    if needs_appearances(s) {
+    if !s.timeline_groups.groups.is_empty() {
+        28
+    } else if needs_appearances(s) {
         27
     } else if s.features.iter().any(|x| needs_format_26(&x.kind)) {
         26
@@ -150,8 +156,6 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         13
     } else if s.drawings.iter().any(|d| d.unit != DisplayUnit::Millimeter) {
         12
-    } else if !s.rollbacks.is_empty() {
-        11
     } else if has(|k| matches!(k, FeatureKind::StepBody { .. })) {
         10
     } else if !s.parameters.is_empty()
@@ -3560,6 +3564,96 @@ fn sketch_groups_to(g: &SketchGroups) -> Vec<SkizzengruppeDto> {
         .collect()
 }
 
+/// Liest die Zeitleistengruppen (ab Format 28). Die Kennungen werden hier vergeben (1..n in
+/// Listenordnung), die nächste ist n + 1; ohne Gruppen bleibt der Zustand leer. Prüfung in dieser
+/// Reihenfolge: Anzahl, je Gruppe Name (nicht leer, höchstens 200 Zeichen) und Schritte (nicht
+/// leer, bekannt, nicht doppelt, lückenlos hintereinander), Gruppen in Listenordnung, zuletzt
+/// [`TimelineGroups::check`].
+fn timeline_groups_from(origin: &str, file: &VersionFile) -> Result<TimelineGroups> {
+    let bad = |m: String| ProjectError::corrupt(origin, m);
+    if file.zeitleistengruppen.is_empty() {
+        return Ok(TimelineGroups::default());
+    }
+    check_len(
+        origin,
+        &|| tr!("proj-l-timeline-groups"),
+        file.zeitleistengruppen.len(),
+    )?;
+    let order: Vec<FeatureId> = file.features.iter().map(|f| FeatureId(f.id)).collect();
+    let pos: HashMap<u64, usize> = file
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.id, i))
+        .collect();
+    let mut seen: HashSet<u64> = HashSet::new();
+    let mut out = TimelineGroups::default();
+    let mut last_start: Option<usize> = None;
+    for (n, g) in file.zeitleistengruppen.iter().enumerate() {
+        let nr = (n + 1).to_string();
+        if g.name.trim().is_empty() {
+            return Err(bad(tr!("proj-timeline-group-name", n = nr)));
+        }
+        if g.name.chars().count() > MAX_TIMELINE_GROUP_NAME_CHARS {
+            return Err(bad(tr!(
+                "proj-timeline-group-name-long",
+                n = nr,
+                max = MAX_TIMELINE_GROUP_NAME_CHARS
+            )));
+        }
+        if g.schritte.is_empty() {
+            return Err(bad(tr!("proj-timeline-group-empty", n = nr)));
+        }
+        check_len(origin, &|| tr!("proj-l-timeline-groups"), g.schritte.len())?;
+        let mut at: Option<usize> = None;
+        for st in &g.schritte {
+            let Some(&p) = pos.get(st) else {
+                return Err(bad(tr!(
+                    "proj-timeline-group-unknown",
+                    n = nr,
+                    feature = st.to_string()
+                )));
+            };
+            if !seen.insert(*st) {
+                return Err(bad(tr!(
+                    "proj-timeline-group-member-twice",
+                    feature = st.to_string()
+                )));
+            }
+            if at.is_some_and(|a| p != a + 1) {
+                return Err(bad(tr!("proj-timeline-group-not-contiguous", n = nr)));
+            }
+            at = Some(p);
+        }
+        // Die Schritte stehen lückenlos; ihr Beginn ist der der ersten.
+        let start = pos[&g.schritte[0]];
+        if last_start.is_some_and(|l| start <= l) {
+            return Err(bad(tr!("proj-timeline-group-order", n = nr)));
+        }
+        last_start = Some(start);
+        out.groups.push(TimelineGroup {
+            id: TimelineGroupId(n as u64 + 1),
+            name: g.name.clone(),
+            members: g.schritte.iter().map(|s| FeatureId(*s)).collect(),
+        });
+    }
+    out.next = out.groups.len() as u64 + 1;
+    out.check(&order)
+        .map_err(|e| bad(tr!("proj-timeline-group-check", msg = e.to_string())))?;
+    Ok(out)
+}
+
+/// Zeitleistengruppen für die Datei in Listenordnung: nur Name und Schritte, keine Kennungen.
+fn timeline_groups_to(g: &TimelineGroups) -> Vec<ZeitleistengruppeDto> {
+    g.groups
+        .iter()
+        .map(|grp| ZeitleistengruppeDto {
+            name: grp.name.clone(),
+            schritte: grp.members.iter().map(|m| m.0).collect(),
+        })
+        .collect()
+}
+
 /// Formeln der Zahlenfelder eines Features: bekannte Schlüssel, die die Art auch hat.
 fn feature_formulas_from(origin: &str, f: &FeatureDto, kind: &FeatureKind) -> Result<Formulas> {
     let bad = |m: String| {
@@ -4793,6 +4887,7 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
         plugin_abschnitte: plugin_sections_to(s),
         materialien: materials_to(&s.materials),
         erscheinungsbilder: appearances_to(&s.appearances),
+        zeitleistengruppen: timeline_groups_to(&s.timeline_groups),
         stueckliste: overrides_to(&s.parts_overrides),
         parameter: s.parameters.iter().map(parameter_to).collect(),
         // Der Zähler steht nur mit Parametern in der Datei (ohne fehlt er, alte Dateien bleiben
@@ -4802,7 +4897,7 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
         } else {
             s.next_param
         },
-        rueckrollstellen: s.rollbacks.iter().map(|r| r.0).collect(),
+        rueckrollstellen: Vec::new(),
         sichtbarkeit: visibility_to(&s.visibility),
         bilder,
         step_formen,
@@ -5216,13 +5311,24 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    if file.format < 28 && !file.zeitleistengruppen.is_empty() {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-timeline-groups"),
+                format = "28"
+            ),
+        ));
+    }
+    let timeline_groups = timeline_groups_from(origin, &file)?;
     let materials = materials_from(origin, &file)?;
     let appearances = appearances_from(origin, &file)?;
     let plugin_sections = plugin_sections_from(origin, &file)?;
     let visibility = visibility_from(file.sichtbarkeit.as_ref());
     let sketch_display = sketch_display_from(origin, &file)?;
     let sketch_groups = sketch_groups_from(origin, &file)?;
-    let rollbacks = rollbacks_from(origin, &file)?;
+    let dropped_rollbacks = count_rollbacks(origin, &file)?;
     let (parameters, next_param) = parameters_from(origin, &file)?;
     let parts_overrides = overrides_from(origin, &file.stueckliste)?;
     let (drawings, next_drawing) = drawings_from(origin, &file)?;
@@ -5320,10 +5426,11 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         sketch_display,
         parameters,
         next_param,
-        rollbacks,
+        dropped_rollbacks,
         images,
         dissolved_patterns,
         sketch_groups,
+        timeline_groups,
         plugin_sections,
     })
 }
@@ -5402,10 +5509,10 @@ fn plugin_sections_from(
     Ok(out)
 }
 
-/// Liest die Rückrollstellen (ab Format 11). Prüft hier nur, dass jede Stelle einen Schritt der
-/// Datei nennt; dass keine Stelle im Verlauf einer anderen liegt, prüft
-/// `Document::from_snapshot` (es braucht die Ketten).
-fn rollbacks_from(origin: &str, file: &VersionFile) -> Result<Vec<FeatureId>> {
+/// Zählt die Rückrollstellen einer Datei ab Format 11. Es gibt sie nicht mehr; sie werden nicht
+/// übernommen, nur gezählt (Meldung nach dem Öffnen). Eine Stelle, die keinen Schritt der Datei
+/// nennt, ist kein Fehler.
+fn count_rollbacks(origin: &str, file: &VersionFile) -> Result<usize> {
     if file.format < 11 && !file.rueckrollstellen.is_empty() {
         return Err(ProjectError::corrupt(
             origin,
@@ -5421,20 +5528,7 @@ fn rollbacks_from(origin: &str, file: &VersionFile) -> Result<Vec<FeatureId>> {
         &|| tr!("proj-l-rollbacks"),
         file.rueckrollstellen.len(),
     )?;
-    let ids: HashSet<u64> = file.features.iter().map(|f| f.id).collect();
-    file.rueckrollstellen
-        .iter()
-        .map(|&r| {
-            if ids.contains(&r) {
-                Ok(FeatureId(r))
-            } else {
-                Err(ProjectError::corrupt(
-                    origin,
-                    tr!("proj-rollback-unknown", id = r.to_string()),
-                ))
-            }
-        })
-        .collect()
+    Ok(file.rueckrollstellen.len())
 }
 
 #[cfg(test)]

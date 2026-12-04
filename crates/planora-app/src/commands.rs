@@ -171,13 +171,10 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         // Die Ansicht hört auf Mausgesten (`keymap::mouse`).
         Action::ViewPan | Action::ViewOrbit | Action::ViewZoom => {}
         Action::ExtrudeSketch => {
-            // Ohne Skizze (etwa eine gemerkte Extrusion in einem Tab ohne Skizzen) ein Hinweis;
-            // die Sperre durch einen zurückgesetzten Körper meldet `do_create` selbst.
+            // Ohne Skizze (etwa eine gemerkte Extrusion in einem Tab ohne Skizzen) ein Hinweis.
             match app::create_blocked(ws, CreateKind::Extrusion) {
-                Some(why) if why != crate::history_bar::lock_hint() => {
-                    hint(&mut ws.active_tab_mut().state, &why);
-                }
-                _ => {
+                Some(why) => hint(&mut ws.active_tab_mut().state, &why),
+                None => {
                     app::do_create(ws, CreateKind::Extrusion);
                     track(ws, a);
                 }
@@ -210,10 +207,9 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         }
         Action::Fillet => {
             let state = &mut ws.active_tab_mut().state;
-            // Eine Sperre durch einen zurückgesetzten Körper meldet `open_blend` selbst.
             match state.blend_blocked() {
-                Some(why) if state.chosen_lock().is_none() => hint(state, &why),
-                _ => {
+                Some(why) => hint(state, &why),
+                None => {
                     app::open_blend(ws, false);
                     track(ws, a);
                 }
@@ -474,6 +470,34 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 state.open_lost_projections(id);
             }
         }
+        Action::TimelineStart
+        | Action::TimelineBack
+        | Action::TimelineForward
+        | Action::TimelineEnd
+        | Action::TimelineMarkerHere => {
+            let state = &mut ws.active_tab_mut().state;
+            let done = match a {
+                Action::TimelineStart => crate::history_bar::to_start(state),
+                Action::TimelineBack => crate::history_bar::step(state, false),
+                Action::TimelineForward => crate::history_bar::step(state, true),
+                Action::TimelineEnd => crate::history_bar::to_end(state),
+                _ => match state.selected_feature {
+                    Some(id) => crate::history_bar::marker_here(state, id),
+                    None => {
+                        hint(state, &need_selection());
+                        Ok(())
+                    }
+                },
+            };
+            // Der Grund (gesperrt, offene Skizze) steht schon in `state.message`.
+            let _ = done;
+        }
+        Action::TimelinePlay => ws.active_tab_mut().state.timeline_play_toggle = true,
+        Action::TimelineGroupCreate => {
+            // Aus der Zeitleistenwahl; Fehler (nicht zusammenhängend, verschachtelt) stehen in
+            // der Meldung.
+            let _ = crate::history_bar::create_group(&mut ws.active_tab_mut().state);
+        }
         Action::SketchSaveAsDxf => {
             // Für die gewählte Skizze (Baum, Verlaufsleiste oder offene Skizze); ändert nichts.
             let state = &mut ws.active_tab_mut().state;
@@ -654,6 +678,12 @@ fn delete_selection(state: &mut AppState) {
     // Material 10b: Eine gewählte Analyse (Schwerpunkt) wird gelöscht, wie im Kontextmenü.
     if let Some(id) = state.selected_analysis_id() {
         crate::browser::delete_analysis(state, id);
+        return;
+    }
+    // Zeitleiste (Spec §4.9): Entf löscht die ganze Auswahl, mit einer gemeinsamen Rückfrage.
+    let picked = crate::history_bar::effective_selection(state);
+    if picked.len() > 1 {
+        crate::browser::request_delete_many(state, &picked);
         return;
     }
     let target = state

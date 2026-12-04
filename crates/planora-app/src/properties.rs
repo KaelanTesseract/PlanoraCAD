@@ -582,15 +582,8 @@ fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
         let _ = crate::plugin_look::apply_look(state, id, edit);
     }
     if edit {
-        if sketch {
-            if state.open_sketch_id() != Some(id) {
-                let _ = state.open_sketch(id);
-            }
-        } else {
-            if state.try_close_sketch().is_ok() {
-                state.edit_request = Some(id);
-            }
-        }
+        // Derselbe Anfang wie Leiste und Baum (Markersprung, Spec §4.10).
+        crate::browser::open_editor(state, id);
     }
 }
 
@@ -829,21 +822,13 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
             DisplayUnit::Millimeter => 0.5,
             _ => 0.02,
         };
-        // Verschieben ist eine neue Aktion: bei einem zurückgesetzten Körper gesperrt.
-        let lock = state.body_lock(index);
-        let fields = ui.add_enabled_ui(lock.is_none(), |ui| {
-            xyz_fields(
-                ui,
-                "body-position",
-                &position_label(),
-                [&mut position.x, &mut position.y, &mut position.z],
-                speed,
-            )
-        });
-        if let Some(why) = lock {
-            fields.response.on_disabled_hover_text(why);
-        }
-        dragging = fields.inner;
+        dragging = xyz_fields(
+            ui,
+            "body-position",
+            &position_label(),
+            [&mut position.x, &mut position.y, &mut position.z],
+            speed,
+        );
         if position != shown {
             // Nur geänderte Achsen werden umgerechnet (die anderen bleiben bitgleich).
             let back = |p: f64, s: f64, m: f64| if p == s { m } else { unit.from_display(p) };

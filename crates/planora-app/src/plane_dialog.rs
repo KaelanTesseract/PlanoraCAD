@@ -770,9 +770,13 @@ impl PlaneDialog {
     /// bleibt das Dokument unverändert und die Meldung steht im Fenster.
     pub fn ok(&mut self, state: &mut AppState) -> Result<FeatureId, String> {
         let result = self.ok_msg(state);
-        if let Err(e) = &result {
-            state.message = Some(e.text());
-            self.error = Some(e.clone());
+        match &result {
+            Err(e) => {
+                state.message = Some(e.text());
+                self.error = Some(e.clone());
+            }
+            // Übernommen: Der Marker der Bearbeitung kehrt zurück (Spec §4.10).
+            Ok(id) => state.end_edit_of(*id),
         }
         result.map_err(|m| m.text())
     }

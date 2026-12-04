@@ -88,6 +88,8 @@ fn status_words() -> [String; 4] {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeletePlan {
     pub target: FeatureId,
+    /// Alle gewählten Ziele in Listenordnung (bei einem Ziel nur `target`); `target` ist das erste.
+    pub targets: Vec<FeatureId>,
     pub dependents: Vec<FeatureId>,
     pub names: Vec<(String, FeatureKind)>,
     /// Name des Features selbst.
@@ -171,10 +173,60 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
     };
     DeletePlan {
         target: id,
+        targets: vec![id],
         dependents,
         names,
         target_name,
         note,
+    }
+}
+
+/// Plant das Löschen mehrerer Schritte auf einmal (ändert nichts): die vorhandenen Ziele in
+/// Listenordnung, dazu alle Abhängigen, die nicht selbst Ziel sind. Bei einem Ziel gleich
+/// [`delete_plan`].
+pub fn delete_plan_many(state: &AppState, ids: &[FeatureId]) -> DeletePlan {
+    let doc = &state.document;
+    let mut targets: Vec<FeatureId> = ids
+        .iter()
+        .copied()
+        .filter(|id| doc.feature(*id).is_some())
+        .collect();
+    targets.sort_by_key(|id| doc.index_of(*id));
+    targets.dedup();
+    if targets.len() <= 1 {
+        return delete_plan(state, targets.first().copied().unwrap_or(FeatureId(0)));
+    }
+    let singles: Vec<DeletePlan> = targets.iter().map(|t| delete_plan(state, *t)).collect();
+    let mut dependents: Vec<FeatureId> = singles
+        .iter()
+        .flat_map(|p| p.dependents.iter().copied())
+        .filter(|d| !targets.contains(d))
+        .collect();
+    dependents.sort_by_key(|id| doc.index_of(*id));
+    dependents.dedup();
+    let names = dependents
+        .iter()
+        .filter_map(|d| doc.feature(*d))
+        .map(|f| (f.name.clone(), f.kind.clone()))
+        .collect();
+    let target_name = singles
+        .iter()
+        .map(|p| p.target_name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut note: Vec<String> = singles
+        .iter()
+        .filter_map(|p| p.note.clone())
+        .flatten()
+        .collect();
+    note.dedup();
+    DeletePlan {
+        target: targets[0],
+        targets,
+        dependents,
+        names,
+        target_name,
+        note: (!note.is_empty()).then_some(note),
     }
 }
 
@@ -194,15 +246,92 @@ pub fn apply_delete(state: &mut AppState, plan: &DeletePlan) -> Result<(), Strin
         state.pending_delete = None;
         return Err(e);
     }
-    let current = delete_plan(state, plan.target);
+    let current = if plan.targets.len() > 1 {
+        delete_plan_many(state, &plan.targets)
+    } else {
+        delete_plan(state, plan.target)
+    };
     if current.dependents != plan.dependents || current.note != plan.note {
         state.pending_delete = Some(current);
         return state.fail(tr!("tree-plan-changed"));
     }
     state.pending_delete = None;
-    state
-        .delete_feature_with_dependents(plan.target)
-        .map(|_| ())
+    // Alles in einem Bild: ein Rückgängig-Schritt. Ein Ziel kann schon als Folge eines früheren
+    // gegangen sein.
+    for target in &plan.targets {
+        if state.document.feature(*target).is_some() {
+            state.delete_feature_with_dependents(*target)?;
+        }
+    }
+    Ok(())
+}
+
+/// „Löschen“ für mehrere Schritte: wie [`request_delete`], mit einer gemeinsamen Rückfrage.
+pub fn request_delete_many(state: &mut AppState, ids: &[FeatureId]) {
+    let plan = delete_plan_many(state, ids);
+    if plan.targets.len() <= 1 {
+        if let Some(id) = plan.targets.first() {
+            request_delete(state, *id);
+        }
+        return;
+    }
+    state.message = None;
+    // Eine offene Skizze, die mit gelöscht wird, bleibt offen; sonst wird sie genau einmal
+    // beendet (scheitert das, bleibt alles unverändert und die Skizze offen).
+    let open = state.open_sketch_id();
+    let goes = open.is_some_and(|o| plan.targets.contains(&o) || plan.dependents.contains(&o));
+    if !goes && state.try_close_sketch().is_err() {
+        return;
+    }
+    let plan = delete_plan_many(state, ids);
+    if plan.needs_confirmation() {
+        state.pending_delete = Some(plan);
+    } else {
+        let _ = apply_delete(state, &plan);
+    }
+}
+
+/// „Unterdrücken“/„Aktivieren“ für mehrere Schritte in einem Zug (ein Rückgängig-Schritt).
+/// Betrifft es die geöffnete Skizze, bleibt alles unverändert.
+pub fn set_suppressed_many(
+    state: &mut AppState,
+    ids: &[FeatureId],
+    suppressed: bool,
+) -> Result<(), String> {
+    state.message = None;
+    let ids: Vec<FeatureId> = ids
+        .iter()
+        .copied()
+        .filter(|id| state.document.feature(*id).is_some())
+        .collect();
+    for id in &ids {
+        state.end_sketch_for(Some(*id))?;
+    }
+    // Eine Neuberechnung und ein Zähler für alle; der Rückgängig-Stand kommt aus dem Dokument.
+    if let Err(e) = state.document.set_suppressed_many(&ids, suppressed) {
+        state.refresh();
+        return state.fail(e.to_string());
+    }
+    state.refresh();
+    Ok(())
+}
+
+/// Umschalten für mehrere Schritte: sind alle unterdrückt, werden alle aktiviert, sonst werden
+/// alle unterdrückt (ein Rückgängig-Schritt). Abhängige werden wie bisher übersprungen, nicht
+/// mitunterdrückt (Spec A10).
+pub fn toggle_suppress_many(state: &mut AppState, ids: &[FeatureId]) -> Result<(), String> {
+    let known: Vec<FeatureId> = ids
+        .iter()
+        .copied()
+        .filter(|id| state.document.feature(*id).is_some())
+        .collect();
+    if known.is_empty() {
+        return Ok(());
+    }
+    let all_suppressed = known
+        .iter()
+        .all(|id| state.document.feature(*id).is_some_and(|f| f.suppressed));
+    set_suppressed_many(state, &known, !all_suppressed)
 }
 
 /// „Löschen“ im Kontextmenü: beendet eine offene Skizze, die nicht mitgelöscht wird (damit
@@ -239,8 +368,7 @@ pub fn toggle_suppress(state: &mut AppState, id: FeatureId) -> Result<(), String
     Ok(())
 }
 
-/// Globaler Marker hinter `id` (ohne eigene Bedienung im Baum; die Verlaufsleiste setzt
-/// Rückrollstellen je Körper).
+/// Globaler Marker hinter `id` (ohne eigene Bedienung im Baum; die Zeitleiste setzt ihn).
 pub fn roll_back_to(state: &mut AppState, id: FeatureId) -> Result<(), String> {
     state.message = None;
     let Some(idx) = state.document.index_of(id) else {
@@ -258,6 +386,10 @@ pub fn roll_to_end(state: &mut AppState) -> Result<(), String> {
 }
 
 fn set_marker(state: &mut AppState, n: usize) -> Result<(), String> {
+    // Während ein Schritt bearbeitet wird, gehört der Marker der Bearbeitung (Spec §4.10).
+    if let Some(why) = state.edit_lock() {
+        return state.fail(why);
+    }
     if let Err(e) = state.document.set_marker(n) {
         return state.fail(e.to_string());
     }
@@ -421,16 +553,6 @@ pub fn no_sketches() -> String {
     tr!("tree-no-sketches")
 }
 
-/// Kurzer Statustext eines Körpers, dessen Verlauf zurückgesetzt ist.
-pub fn rolled_back() -> String {
-    tr!("tree-rolled-back")
-}
-
-/// Hinweis zu einem zurückgesetzten Körper.
-fn rolled_back_hint() -> String {
-    tr!("tree-rolled-back-hint")
-}
-
 /// Die drei Grundebenen im Ordner „Ursprung“.
 /// Name der Grundebene `p` wie im Ordner „Ursprung“.
 pub fn origin_plane_name(p: StandardPlane) -> String {
@@ -490,6 +612,8 @@ pub fn show_in_panel(ui: &mut egui::Ui, state: &mut AppState, read_only: bool, p
 /// Befehl aus einer Zeile (wird nach dem Zeichnen ausgeführt).
 enum Action {
     Select(FeatureId),
+    /// Körperzeile „In Zeitleiste suchen“ (Spitze des Körpers).
+    FindInTimeline(FeatureId),
     /// Körperzeile: Spitze für die Verlaufsleiste und, falls sichtbar, Index in `bodies`.
     SelectBody(FeatureId, Option<usize>),
     ToggleHidden(usize),
@@ -544,7 +668,7 @@ enum Action {
     RenameAnalysis(u32),
     DeleteAnalysis(u32),
     /// Strg-Klick auf eine Körperzeile (R4): Körper in die Mehrfachauswahl oder heraus.
-    ToggleBody(FeatureId, usize),
+    ToggleBody(usize),
     /// „Eigenschaften“ im Kontextmenü eines Körpers: für die Auswahl, wenn er dazugehört, sonst
     /// den Körper wählen; dann das Fenster.
     OpenProperties(FeatureId, Option<usize>),
@@ -596,7 +720,7 @@ struct SketchRow {
 }
 
 /// Angaben einer Körperzeile: ein sichtbarer Körper oder, wenn von einem Körper gerade nichts
-/// zu sehen ist (zurückgesetzt, unterdrückt, Fehler), seine Spitze.
+/// zu sehen ist (unterdrückt, Fehler), seine Spitze.
 struct BodyRow {
     /// Spitze des Körpers ([`planora_feature::Document::body_tips`]).
     tip: FeatureId,
@@ -611,7 +735,6 @@ struct BodyRow {
     name: String,
     icon: FeatureIcon,
     color: Color32,
-    locked: bool,
     /// Gerade ausgeblendet (auch über den Ordner).
     hidden: bool,
     /// Das Auge der Zeile selbst steht auf „aus“.
@@ -670,7 +793,6 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             continue;
         };
         let color = crate::history_bar::body_color(state, tip).get(dark);
-        let locked = crate::history_bar::is_locked(state, tip);
         let mut push = |r: BodyRef, index: Option<usize>, name: String, icon: FeatureIcon| {
             let target = doc.naming_origin(r).feature;
             let suppressed = doc.feature(target).is_some_and(|f| f.suppressed);
@@ -693,7 +815,6 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
                 name,
                 icon,
                 color,
-                locked,
                 hidden: index.is_some_and(|j| state.is_body_hidden(j)),
                 own_hidden: index.is_some_and(|j| state.own_body_hidden(j)),
                 suppressed,
@@ -1223,6 +1344,8 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
             state.material_drop = Some(j);
         }
     }
+    // Der Rollwunsch „Im Browser suchen“ gilt für dieses eine Bild.
+    state.tree_reveal = None;
     if let Some(a) = action {
         run(state, a);
     }
@@ -1380,7 +1503,7 @@ pub fn main_window_prompts(ctx: &egui::Context, state: &mut AppState) {
 /// Schriftatlas, sodass das Erscheinen eines Status später keine Texturänderung braucht.
 fn prime_status_words(ui: &egui::Ui) {
     let weak = ui.visuals().weak_text_color();
-    for t in status_words().into_iter().chain([rolled_back()]) {
+    for t in status_words().into_iter() {
         let _ = ui.painter().layout_no_wrap(t, theme::value_font(), weak);
     }
 }
@@ -1575,11 +1698,7 @@ fn body_row(
         || state
             .selected_feature
             .is_some_and(|f| f == r.target || f == r.tip);
-    let (status, mut color, reason) = if r.locked {
-        (Some(rolled_back()), Some(weak), Some(rolled_back_hint()))
-    } else {
-        status_view(&r.status, weak, row_error(ui))
-    };
+    let (status, mut color, reason) = status_view(&r.status, weak, row_error(ui));
     if r.hidden && color.is_none() {
         color = Some(weak);
     }
@@ -1595,6 +1714,12 @@ fn body_row(
         None,
         |p, rect, c| paint_feature_icon(p, rect, icon, c),
     );
+    if state
+        .tree_reveal
+        .is_some_and(|t| t == r.tip || t == r.target)
+    {
+        resp.scroll_to_me(Some(egui::Align::Center));
+    }
     let full = resp.rect;
     let hint = r.plugin.as_ref().and_then(|p| p.hint.clone());
     if hint.is_some() {
@@ -1623,14 +1748,20 @@ fn body_row(
         // Strg-Klick nimmt den Körper in die Auswahl auf oder heraus (R4, wie Fusion).
         let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
         *action = Some(match r.index {
-            Some(j) if ctrl => Action::ToggleBody(r.tip, j),
+            Some(j) if ctrl => Action::ToggleBody(j),
             _ => Action::SelectBody(r.tip, r.index),
         });
     }
     let target = r.target;
     let suppressed = r.suppressed;
+    let tip = r.tip;
     resp.context_menu(|ui| {
         feature_menu(ui, action, target, suppressed, None);
+        // Spec §4.6: zu den Schritten des Körpers in der Zeitleiste springen.
+        if ui.button(tr!("tree-find-in-timeline")).clicked() {
+            *action = Some(Action::FindInTimeline(tip));
+            ui.close();
+        }
         // Nur „Bearbeiten“ geht an den Ersteller (Plug-in-Körper); Umbenennen,
         // Unterdrücken und Löschen bleiben beim Ursprung der Zeile.
         if matches!(action, Some(Action::Edit(t)) if *t == target) {
@@ -1698,7 +1829,7 @@ fn body_row(
         egui::pos2(lead_x + EYE_W + SWATCH / 2.0, full.center().y),
         vec2(SWATCH, SWATCH),
     );
-    let ink = if r.locked || r.hidden {
+    let ink = if r.hidden {
         r.color.gamma_multiply(theme::HISTORY_DIM_ALPHA)
     } else {
         r.color
@@ -1897,6 +2028,9 @@ fn sketch_row(
             .or_else(|| locked.then(|| tr!("tree-sketch-locked")))
             .unwrap_or_else(|| tr!("tree-sketch-hint")),
     );
+    if state.tree_reveal == Some(id) {
+        resp.scroll_to_me(Some(egui::Align::Center));
+    }
     // Skizzen 11b: Die Zeile lässt sich auf eine Gruppe oder den Ordner ziehen.
     let resp = resp.interact(Sense::drag());
     resp.dnd_set_drag_payload(GroupItem::Sketch(id));
@@ -1921,8 +2055,6 @@ fn sketch_row(
             Action::Select(id)
         });
     }
-    // Neue Körper aus der Skizze eines zurückgesetzten Körpers sind gesperrt.
-    let lock = crate::history_bar::lock_reason(state, &[id]);
     let lost = crate::lost_projections_dialog::offers(state, id);
     resp.context_menu(|ui| {
         feature_menu(
@@ -1930,7 +2062,7 @@ fn sketch_row(
             action,
             id,
             r.suppressed,
-            Some((lock, lost, state.sketch_dimension_menu(id))),
+            Some((lost, state.sketch_dimension_menu(id))),
         );
     });
 }
@@ -2096,13 +2228,13 @@ fn group_menu(ui: &mut egui::Ui, action: &mut Option<Action>, g: SketchGroupId) 
 }
 
 /// Kontextmenü einer Körper- oder Skizzenzeile für das Feature `id`. `sketch` (nur bei
-/// Skizzen): die Sperre für neue Körper aus ihr und ob sie verlorene Projektionen hat.
+/// Skizzen): ob sie verlorene Projektionen hat.
 fn feature_menu(
     ui: &mut egui::Ui,
     action: &mut Option<Action>,
     id: FeatureId,
     suppressed: bool,
-    sketch: Option<(Option<String>, bool, Option<bool>)>,
+    sketch: Option<(bool, Option<bool>)>,
 ) {
     let pick = |action: &mut Option<Action>, a: Action, ui: &mut egui::Ui| {
         *action = Some(a);
@@ -2123,7 +2255,7 @@ fn feature_menu(
         pick(action, Action::Edit(id), ui);
     }
     rename_and_suppress(ui, action, id, suppressed);
-    if let Some((lock, lost, dimensions)) = sketch {
+    if let Some((lost, dimensions)) = sketch {
         ui.separator();
         for (label, act, key) in [
             (
@@ -2137,11 +2269,7 @@ fn feature_menu(
                 Some(k) => key_button(&label, k),
                 None => egui::Button::new(label),
             };
-            if ui
-                .add_enabled(lock.is_none(), button)
-                .on_disabled_hover_text(lock.clone().unwrap_or_default())
-                .clicked()
-            {
+            if ui.add(button).clicked() {
                 pick(action, act, ui);
             }
         }
@@ -2341,12 +2469,12 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
         }
-        // „Skizze erstellen“ nur auf einer berechneten Ebene eines nicht gesperrten Körpers.
-        let sketch_block = if state.document.plane_frame(id).is_none() {
-            Some(tr!("state-plane-not-computed"))
-        } else {
-            crate::history_bar::lock_reason(state, &[id])
-        };
+        // „Skizze erstellen“ nur auf einer berechneten Ebene.
+        let sketch_block = state
+            .document
+            .plane_frame(id)
+            .is_none()
+            .then(|| tr!("state-plane-not-computed"));
         resp.context_menu(|ui| {
             plane_menu(ui, action, id, suppressed, sketch_block.clone());
         });
@@ -2728,13 +2856,12 @@ fn plane_menu(
 
 /// Wählt den Körper wie ein Klick auf seine Zeile (ohne den Abfangzweig des offenen
 /// Schwerpunkt-Fensters: Menüeinträge wie „Eigenschaften“ wählen wirklich).
-fn select_body_plain(state: &mut AppState, tip: FeatureId, index: Option<usize>) {
+fn select_body_plain(state: &mut AppState, _tip: FeatureId, index: Option<usize>) {
     state.browser_group = None;
     state.set_selection(None);
     state.selected_feature = None;
     state.drawing_ui.selected_drawing = None;
     state.selected_body = index;
-    state.select_body(Some(tip));
 }
 
 /// Führt einen Befehl aus einer Zeile aus. Fehler legt `AppState` in `message` ab.
@@ -2752,6 +2879,18 @@ pub(crate) fn delete_analysis(state: &mut AppState, id: u32) {
 }
 
 fn run(state: &mut AppState, action: Action) {
+    // Ein Klick auf eine Baumzeile löst die Zeitleistenwahl ab; sonst löschte Entf später die
+    // unsichtbare Zeitleistenwahl statt der angeklickten Zeile.
+    if matches!(
+        action,
+        Action::Select(_)
+            | Action::SelectBody(..)
+            | Action::ToggleBody(_)
+            | Action::ToggleSketch(_)
+    ) {
+        state.timeline_selection.clear();
+        state.timeline_anchor = None;
+    }
     match action {
         Action::ToggleFolder(f) => state.toggle_folder_hidden(f),
         Action::SelectOrigin(p) => state.select_origin_plane(p),
@@ -2792,7 +2931,7 @@ fn run(state: &mut AppState, action: Action) {
             state.open_sketch_dxf(id);
         }
         // Offenes Befehlsfenster „Schwerpunkt“: Klicks auf Körper füllen sein Feld.
-        Action::SelectBody(_, Some(j)) | Action::ToggleBody(_, j) if state.com_pick.is_some() => {
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.com_pick.is_some() => {
             if let Some(p) = state.com_pick.as_mut() {
                 p.clicked.push(j);
             }
@@ -2846,12 +2985,9 @@ fn run(state: &mut AppState, action: Action) {
             }
             state.material_request = true;
         }
-        Action::ToggleBody(tip, j) => {
+        Action::ToggleBody(j) => {
             state.browser_group = None;
             state.toggle_body_selected(j, None);
-            if state.selected_body == Some(j) {
-                state.select_body(Some(tip));
-            }
         }
         Action::OpenProperties(tip, index) => {
             // Wie „Physisches Material …“: Gehört der Körper zur Auswahl, gilt das Fenster ihr.
@@ -2901,6 +3037,7 @@ fn run(state: &mut AppState, action: Action) {
             state.set_body_hidden(j, !hidden);
         }
         Action::Fold(folder) => state.tree_folders.toggle(folder),
+        Action::FindInTimeline(tip) => crate::history_bar::find_in_timeline(state, tip),
         Action::Edit(id) => edit(state, id),
         Action::Rename(id) => {
             if let Some(f) = state.document.feature(id) {
@@ -2978,33 +3115,54 @@ pub fn body_edit_id(
 /// „Bearbeiten“ (Doppelklick im Baum oder in der Verlaufsleiste): wählt das Feature `id`; eine
 /// Skizze wird zum Bearbeiten geöffnet, sonst wird der Dialog angefordert (`edit_request`, eine
 /// offene Skizze wird vorher beendet). Nicht gesperrt, auch nicht bei zurückgesetzten Körpern.
+/// Der Marker springt dabei vorübergehend hinter den Schritt ([`open_editor`]).
 pub fn edit(state: &mut AppState, id: FeatureId) {
     state.selected_feature = Some(id);
     state.selected_body = None;
     state.drawing_ui.selected_drawing = None;
     state.set_selection(None);
+    open_editor(state, id);
+}
+
+/// Öffnet das Bearbeiten von `id`, ohne die Auswahl zu ändern (gemeinsamer Anfang von Leiste,
+/// Baum und Eigenschaften): Der Marker springt vorübergehend hinter den Schritt
+/// ([`AppState::begin_edit_marker`], Spec §4.10), dann öffnet sich die Skizze, geht der
+/// Plug-in-Körper an sein Plug-in oder wird der Dialog angefordert (`edit_request`). Die Enden
+/// (OK, Abbrechen, „Skizze fertig stellen“, Ergebnis oder Abbruch des Plug-ins) setzen den Marker
+/// zurück.
+pub fn open_editor(state: &mut AppState, id: FeatureId) {
     let sketch = state
         .document
         .feature(id)
         .is_some_and(|f| matches!(f.kind, FeatureKind::Sketch(_)));
     if sketch {
         if state.open_sketch_id() != Some(id) {
-            let _ = state.open_sketch(id);
+            // Zuerst springen: Die Skizze öffnet dann mit ihrem berechneten Stand.
+            let before = state.edit_marker;
+            let _ = state.begin_edit_marker(id);
+            if state.open_sketch(id).is_err() {
+                state.restore_edit_marker(before);
+            }
         }
     } else if state.document.plugin_body(id).is_some() {
         // Ein Plug-in-Körper wird über sein Plug-in bearbeitet (`on-edit-body`): die App reiht
         // ihn ein ([`crate::plugin_bodies::deliver_edits`]); eine offene Skizze endet vorher.
         if state.try_close_sketch().is_ok() && !state.plugin_edit_requests.contains(&id) {
+            let _ = state.begin_edit_marker(id);
             state.plugin_edit_requests.push(id);
         }
     } else if state.is_canvas(id) {
         // Leinwand bearbeiten ist gesperrt, solange eine Skizze offen ist (sie bleibt offen).
         match state.canvas_lock() {
             Some(why) => state.message = Some(why),
-            None => state.edit_request = Some(id),
+            None => {
+                let _ = state.begin_edit_marker(id);
+                state.edit_request = Some(id);
+            }
         }
     } else if state.try_close_sketch().is_ok() {
         // Bearbeiten ändert das Dokument: eine offene Skizze wird vorher beendet.
+        let _ = state.begin_edit_marker(id);
         state.edit_request = Some(id);
     }
 }

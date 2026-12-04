@@ -879,16 +879,12 @@ impl Feature {
     }
 }
 
-/// Geordnete Liste der Features mit Rückrollmarker und Rückrollstellen je Körper.
+/// Geordnete Liste der Features mit Rückrollmarker.
 #[derive(Clone, Debug)]
 pub struct Document {
     pub(crate) features: Vec<Feature>,
     /// Anzahl der aktiven Features von vorn; Features ab diesem Index sind zurückgestellt.
     pub(crate) marker: usize,
-    /// Rückrollstellen je Körper in Listenordnung (siehe [`Document::set_rollback`]): Eine Stelle
-    /// setzt ihren Schritt und alle davon abhängigen zurück. Keine Stelle liegt in der Kette
-    /// einer anderen.
-    pub(crate) rollbacks: Vec<FeatureId>,
     /// Nächste zu vergebende Feature-Id (beginnt bei 1, da 0 „nicht zugewiesen“ bedeutet).
     pub(crate) next_id: u64,
     /// Zähler für Feature-Versionen und Ergebnisstände (beginnt bei 1; 0 heißt „kein Ergebnis“).
@@ -942,6 +938,8 @@ pub struct Document {
         std::collections::BTreeMap<FeatureId, crate::sketch_display::SketchDisplay>,
     /// Skizzengruppen im Browser (Skizzen 11b; zählt nicht zum Modell).
     pub(crate) sketch_groups: crate::sketch_groups::SketchGroups,
+    /// Gruppen der Zeitleiste (Spec Zeitleiste wie Fusion §5.3; zählt nicht zum Modell).
+    pub(crate) timeline_groups: crate::timeline_groups::TimelineGroups,
     /// Abschnitte der Plug-ins (zählt zu [`Document::edit_count`], nicht zum Modell).
     pub(crate) plugin_sections: BTreeMap<String, Arc<crate::plugin_sections::PluginSection>>,
     /// Zwischenspeicher der durch Gruppen ausgeblendeten Skizzen (Skizzen 12, Task 12).
@@ -986,7 +984,6 @@ impl Document {
         Document {
             features: Vec::new(),
             marker: 0,
-            rollbacks: Vec::new(),
             next_id: 1,
             next_version: 1,
             kernel: AnalyticKernel::default(),
@@ -1010,6 +1007,7 @@ impl Document {
             visibility: crate::visibility::Visibility::default(),
             sketch_display: Default::default(),
             sketch_groups: crate::sketch_groups::SketchGroups::default(),
+            timeline_groups: crate::timeline_groups::TimelineGroups::default(),
             plugin_sections: BTreeMap::new(),
             hidden_by_group: Default::default(),
             parameters: Vec::new(),

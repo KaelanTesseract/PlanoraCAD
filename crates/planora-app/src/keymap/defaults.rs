@@ -97,6 +97,22 @@ action_table! {
     /// Vorgabetaste wie in Fusion, belegbar.
     ManageLostProjections, "modell.verlorene_projektionen", "action-manage-lost-projections",
         Model, [];
+    /// Zeitleiste (Spec §4.9): Marker zum Anfang. Fusion hat dafür keine Taste; belegbar.
+    TimelineStart, "zeitleiste.anfang", "action-timeline-start", Model, [];
+    /// Zeitleiste: ein Schritt zurück; ohne Vorbelegung, belegbar.
+    TimelineBack, "zeitleiste.zurueck", "action-timeline-back", Model, [];
+    /// Zeitleiste: ein Schritt vor; ohne Vorbelegung, belegbar.
+    TimelineForward, "zeitleiste.vor", "action-timeline-forward", Model, [];
+    /// Zeitleiste: Marker zum Ende; ohne Vorbelegung, belegbar.
+    TimelineEnd, "zeitleiste.ende", "action-timeline-end", Model, [];
+    /// Zeitleiste: Abspielen bzw. Anhalten; ohne Vorbelegung, belegbar.
+    TimelinePlay, "zeitleiste.abspielen", "action-timeline-play", Model, [];
+    /// Zeitleiste: Marker hinter den gewählten Schritt („Roll History Marker Here“); ohne
+    /// Vorbelegung, belegbar.
+    TimelineMarkerHere, "zeitleiste.marker_hierhin", "action-timeline-marker-here", Model, [];
+    /// Zeitleiste: Gruppe aus den gewählten Schritten erstellen (Spec §4.5); ohne Vorbelegung,
+    /// belegbar.
+    TimelineGroupCreate, "zeitleiste.gruppe_erstellen", "action-timeline-group-create", Model, [];
     /// Fusion „Als DXF speichern“ (Skizzen 11b) für die gewählte Skizze; ohne Vorbelegung, belegbar.
     SketchSaveAsDxf, "modell.skizze_als_dxf", "action-sketch-save-as-dxf", Model, [];
     /// „Skizze bearbeiten“ im Rechtsklickmenü auf Skizzengeometrie in der 3D-Ansicht

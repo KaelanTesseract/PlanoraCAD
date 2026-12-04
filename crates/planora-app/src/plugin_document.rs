@@ -83,6 +83,9 @@ struct Active {
     pending: BTreeSet<String>,
     /// Warum sich der Tab gerade nicht ändern lässt (alte Version, offene Skizze, …).
     blocked: Option<String>,
+    /// Ein Schritt wird bearbeitet (Markersprung, Spec §4.10): der Grund und der Besitzer des
+    /// bearbeiteten Plug-in-Körpers, der als einziger schreiben darf (Ruling F3).
+    editing: Option<(String, Option<String>)>,
     /// Zähler des Tabs für `document.state` ([`DocTab::model_rev`](crate::workspace::DocTab)).
     model_rev: u64,
     /// Zähler der Abschnitte je Plug-in (`DocTab::section_revs`).
@@ -101,6 +104,18 @@ struct Active {
     mesh_table: MeshTable,
     /// Die sichtbaren Plug-in-Körper für `bodies.own` (nur, wenn ein Plug-in schreiben darf).
     own: Vec<BodyInfo>,
+}
+
+impl Active {
+    /// Warum `plugin` den Tab gerade nicht ändern darf (`None`: es darf).
+    fn block_for(&self, plugin: &str) -> Option<&String> {
+        self.blocked.as_ref().or_else(|| {
+            self.editing
+                .as_ref()
+                .filter(|(_, owner)| owner.as_deref() != Some(plugin))
+                .map(|(why, _)| why)
+        })
+    }
 }
 
 /// Eine offene Transaktion eines Plug-ins.
@@ -196,6 +211,10 @@ pub struct PluginDocument {
     seen_schemas: HashMap<String, Option<u32>>,
     /// Wie oft [`publish_tab`] die Körperangaben neu gerechnet hat (für Prüfungen).
     body_scans: u64,
+    /// Tabs, in denen ein Plug-in eben `on-edit-body` bekam, dessen Ereignisse (etwa „Dialog
+    /// öffnen“) der Host noch nicht abgeholt hat: Bis dahin gilt das Bearbeiten als offen
+    /// ([`crate::plugin_bodies::settle_edits`]).
+    pub(crate) edits_unpolled: BTreeSet<u64>,
 }
 
 impl PluginDocument {
@@ -233,17 +252,30 @@ impl PluginDocument {
     /// und liefert die betroffenen Plug-ins. Ihre Änderungen lagen noch nicht im Dokument; es
     /// bleibt kein Schritt zurück. Dem Host sagt es [`cancel_long_steps`] (die freie Funktion).
     pub fn cancel_long_steps(&mut self, tab: Option<u64>) -> Vec<String> {
+        self.cancel_long_steps_except(tab, None)
+    }
+
+    /// Wie [`Self::cancel_long_steps`], nur bleibt der lange Schritt von `keep` offen.
+    fn cancel_long_steps_except(&mut self, tab: Option<u64>, keep: Option<&str>) -> Vec<String> {
         let mut b = lock(&self.shared);
         let ids: Vec<String> = b
             .open
             .iter()
-            .filter(|(_, o)| o.long && tab.is_none_or(|t| o.tab == t))
+            .filter(|(id, o)| o.long && tab.is_none_or(|t| o.tab == t) && keep != Some(id.as_str()))
             .map(|(id, _)| id.clone())
             .collect();
         for id in &ids {
             b.open.remove(id);
         }
         ids
+    }
+
+    /// Hat `plugin` im Tab `tab` einen offenen Schritt (auch einen langen)?
+    pub(crate) fn has_open_step(&self, plugin: &str, tab: u64) -> bool {
+        lock(&self.shared)
+            .open
+            .get(plugin)
+            .is_some_and(|o| o.tab == tab)
     }
 
     /// Die Tabs der offenen langen Schritte.
@@ -262,12 +294,21 @@ impl PluginDocument {
 /// öffnen und Dokument neu laden. Der Host vergisst den Schritt sofort; die Plug-ins bekommen
 /// `on-document(step-cancelled)` im nächsten [`sync`]. `true`, wenn einer verworfen wurde.
 pub fn cancel_long_steps(ws: &mut Workspace, tab: Option<u64>) -> bool {
-    let ids = ws.plugins.document.cancel_long_steps(tab);
+    cancel_long_steps_except(ws, tab, None)
+}
+
+/// Wie [`cancel_long_steps`], nur bleibt der lange Schritt von `keep` offen. Bearbeitete ein
+/// abgebrochenes Plug-in gerade seinen Körper, endet das Bearbeiten (Ruling F2).
+fn cancel_long_steps_except(ws: &mut Workspace, tab: Option<u64>, keep: Option<&str>) -> bool {
+    let ids = ws.plugins.document.cancel_long_steps_except(tab, keep);
     for id in &ids {
         ws.plugins.host.long_step_cancelled(id);
     }
     let any = !ids.is_empty();
     ws.plugins.document.cancelled.extend(ids);
+    if any {
+        crate::plugin_bodies::settle_edits(ws);
+    }
     any
 }
 
@@ -283,11 +324,16 @@ pub fn cancel_long_steps(ws: &mut Workspace, tab: Option<u64>) -> bool {
 /// Wiederholen rufen [`cancel_long_steps`] selbst auf (`history_step` in `app.rs`, vor dem
 /// Verlauf); alles, was nur den Tab sperrt oder wechselt, ruft diese Funktion.
 pub fn cancel_stale_long_steps(ws: &mut Workspace) {
-    let active = ws.active_tab();
-    let (active, blocked) = (active.id, active.plugin_block().is_some());
+    let t = ws.active_tab();
+    let (active, blocked) = (t.id, t.plugin_block_base().is_some());
+    // Während einer Bearbeitung (Spec §4.10) schreibt nur der Besitzer des bearbeiteten Körpers
+    // (Ruling F3): Die langen Schritte der anderen enden.
+    let editing = t.edit_block(None).is_some().then(|| t.edit_owner());
     for tab in ws.plugins.document.long_step_tabs() {
         if tab != active || blocked {
             cancel_long_steps(ws, Some(tab));
+        } else if let Some(owner) = &editing {
+            cancel_long_steps_except(ws, Some(tab), owner.as_deref());
         }
     }
 }
@@ -602,7 +648,7 @@ impl HostServices for DocServices {
         let Some(active) = &b.active else {
             return Err(tr!("plugin-doc-none"));
         };
-        if let Some(why) = &active.blocked {
+        if let Some(why) = active.block_for(plugin) {
             return Err(why.clone());
         }
         let (tab, first_id) = (active.tab, active.next_id);
@@ -651,7 +697,7 @@ impl HostServices for DocServices {
             // Tab gewechselt oder geschlossen: nichts wird geändert (Spec).
             return Err(tr!("plugin-doc-tab-changed"));
         };
-        if let Some(why) = &active.blocked {
+        if let Some(why) = active.block_for(plugin) {
             return Err(why.clone());
         }
         if open.inserts() > 0 && active.next_id != open.first_id {
@@ -916,7 +962,15 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
             })
             .collect();
         let own = if write {
-            own_infos(&mut pd.own_cache, tab.id, doc, &plugin_bodies)
+            own_infos(
+                &mut pd.own_cache,
+                tab.id,
+                doc,
+                &plugin_bodies,
+                tab.state
+                    .edit_marker
+                    .map(|_| (doc.marker(), tab.state.edit_return_marker())),
+            )
         } else {
             Vec::new()
         };
@@ -942,7 +996,8 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
         tab: tab.id,
         sections: doc.plugin_sections().clone(),
         pending: tab.plugin_pending.clone(),
-        blocked: tab.plugin_block(),
+        blocked: tab.plugin_block_base(),
+        editing: tab.edit_block(None).map(|why| (why, tab.edit_owner())),
         model_rev: tab.model_rev,
         section_revs: Arc::clone(&tab.section_revs),
         next_id: doc.next_id(),
@@ -966,11 +1021,16 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
 /// Die Angaben für `bodies.own` im Tab `tab`: die sichtbaren Körper aus `bodies`
 /// ([`crate::plugin_bodies::body_info`]). Hülle und Volumen kommen aus `cache`, solange sich die
 /// Ergebnisstände ihrer Körper nicht geändert haben; Einträge anderer Körper des Tabs fallen weg.
+/// Während einer Bearbeitung mit Markersprung (Spec §4.10) gelten Körper, die nur wegen des
+/// Sprungs unberechnet sind (Index im Bereich `skipped`: ab dem vorübergehenden Marker bis vor den
+/// Marker der Rückkehr), weiter mit ihren gemerkten Angaben. Ein Plug-in, das seine Liste mit
+/// `bodies.own` abgleicht, verlöre sie sonst beim Bestätigen.
 fn own_infos(
     cache: &mut OwnCache,
     tab: u64,
     doc: &planora_feature::Document,
     bodies: &[BodyTarget],
+    skipped: Option<(usize, usize)>,
 ) -> Vec<BodyInfo> {
     cache.retain(|(t, id), _| *t != tab || bodies.iter().any(|b| b.id == *id));
     let mut out = Vec::new();
@@ -982,6 +1042,10 @@ fn own_infos(
             .map(|r| (r.feature.0, doc.result_version(r.feature)))
             .collect();
         let name = doc.feature(creator).map(|f| f.name.clone());
+        let jumped_over = skipped.is_some_and(|(from, to)| {
+            doc.index_of(creator)
+                .is_some_and(|i| (from..to).contains(&i))
+        });
         let cached = cache
             .get(&(tab, *id))
             .filter(|(k, _)| *k == key)
@@ -994,11 +1058,16 @@ fn own_infos(
                     Some(i) => {
                         cache.insert((tab, *id), (key, i.clone()));
                     }
+                    None if jumped_over => {}
                     None => {
                         cache.remove(&(tab, *id));
                     }
                 }
-                info
+                info.or_else(|| {
+                    jumped_over
+                        .then(|| cache.get(&(tab, *id)).map(|(_, i)| i.clone()))
+                        .flatten()
+                })
             }
         };
         if let (Some(mut info), Some(name)) = (info, name) {
@@ -1039,6 +1108,11 @@ pub fn apply_commits(ws: &mut Workspace) {
         if !counted {
             // Der Dienst hat den Commit schon gezählt, der Tab nicht: nachzählen.
             tab.count_lost_commit(&c.plugin);
+        }
+        // Das Ergebnis des Plug-ins bestätigt das Bearbeiten seines Körpers: Der Marker kehrt
+        // zurück (Spec §4.10, Ruling F2). Der Schritt trägt schon `m0`.
+        if tab.edit_owner().as_deref() == Some(c.plugin.as_str()) {
+            tab.state.end_edit_marker();
         }
         // Der Baum hängt vom Abschnitt ab: neu abfragen.
         ws.plugins.document.tree.invalidate(c.tab, &c.plugin);

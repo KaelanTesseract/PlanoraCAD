@@ -201,15 +201,14 @@ fn tree_lists_bodies_under_the_bodies_folder_with_colors() {
 }
 
 #[test]
-fn clicking_a_body_selects_it_for_the_bar() {
-    let (mut s, [a, b]) = two_bodies();
-    assert_eq!(s.history_body(), Some(b), "Standard: der letzte Körper");
+fn clicking_a_body_selects_it() {
+    let (mut s, _) = two_bodies();
     let mut t = Tree::new(true);
     t.settle(&mut s);
     let row = t.row("Quader 1").unwrap();
     t.click(&mut s, row.center());
-    assert_eq!(s.history_body(), Some(a));
-    // Die bisherige Auswahl für Eigenschaften und Ansicht bleibt erhalten.
+    // Die Zeitleiste gilt dem ganzen Dokument: Die Zeile wählt nur den Körper für Eigenschaften
+    // und Ansicht.
     assert_eq!(s.selected_body, Some(0));
     assert_eq!(s.selected_feature, None);
 }
@@ -390,15 +389,11 @@ fn empty_document_shows_invitation_text() {
 #[test]
 fn rolled_back_body_is_dimmed_but_listed() {
     let mut s = AppState::new();
-    let b = s.create_box(DVec3::splat(4.0)).unwrap();
+    s.create_box(DVec3::splat(4.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    history_bar::to_start(&mut s, m).unwrap();
-    assert!(history_bar::is_locked(&s, m));
+    s.document.set_marker(0).unwrap();
+    s.refresh();
     assert!(s.bodies.is_empty(), "ganz zurückgesetzt: nichts sichtbar");
-    // Ein späterer, nicht zurückgesetzter Körper: Er soll nach dem Abwählen die Wahl der Leiste
-    // sein, damit der Klick unten wirklich etwas ändern muss.
-    let later = s.create_box(DVec3::splat(2.0)).unwrap();
     let mut t = Tree::new(true);
     let shot = t.settle(&mut s);
     let row = t
@@ -410,13 +405,12 @@ fn rolled_back_body_is_dimmed_but_listed() {
     let weak = t.ctx.style_of(egui::Theme::Dark).visuals.weak_text_color();
     assert_eq!(*color, weak);
     assert_ne!(*color, planora_app::icons::stroke_color(true, false));
-    assert!(shot.has(&browser::rolled_back()), "{}", shot.all_text());
-    // Ein Klick wählt ihn für die Leiste (dort lässt er sich wieder vorspulen).
-    s.select_body(Some(later));
-    assert_eq!(s.history_body(), Some(later));
-    t.click(&mut s, row.center());
-    assert_eq!(s.history_body(), Some(m));
-    let _ = b;
+    // Kein eigener Zustand „zurückgesetzt“ mehr: Der Körper gilt als nicht berechnet.
+    assert!(
+        shot.has(&planora_i18n::tr!("tree-status-not-computed")),
+        "{}",
+        shot.all_text()
+    );
 }
 
 #[test]
@@ -604,8 +598,8 @@ fn rolled_back_body_keeps_its_full_name_visible() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(4.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    history_bar::to_start(&mut s, m).unwrap();
+    s.document.set_marker(0).unwrap();
+    s.refresh();
     let (text, clip) = name_in_narrow_panel(&mut s, "Quader 1").expect("Name");
     assert!(clip.contains_rect(text), "Text {text:?}, sichtbar {clip:?}");
 }
@@ -617,8 +611,8 @@ fn a_long_name_is_shortened_with_an_ellipsis_and_the_status_moves_to_the_hint() 
     let long = "Grundplatte mit sehr langem Namen für die Werkstatt";
     s.rename_feature(b, long).unwrap();
     s.move_body(0, DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    history_bar::to_start(&mut s, m).unwrap();
+    s.document.set_marker(0).unwrap();
+    s.refresh();
     let mut t = Tree::new(true);
     let shot = t.settle(&mut s);
     // Gezeichnet werden nur die Zeichen bis „…“ (der Text des Auftrags bleibt der volle Name).
@@ -652,7 +646,11 @@ fn a_long_name_is_shortened_with_an_ellipsis_and_the_status_moves_to_the_hint() 
     );
     assert!(!drawn.iter().any(|x| x == long), "nicht in voller Länge");
     // Der Status passt nicht mehr daneben: er steht nur im Hinweis.
-    assert!(!shot.has(&browser::rolled_back()), "{}", shot.all_text());
+    assert!(
+        !shot.has(&planora_i18n::tr!("tree-status-not-computed")),
+        "{}",
+        shot.all_text()
+    );
     let row = t.row(long).expect("Zeile");
     let mut text = String::new();
     for i in 0..6 {
@@ -664,7 +662,10 @@ fn a_long_name_is_shortened_with_an_ellipsis_and_the_status_moves_to_the_hint() 
         t.time += 0.5;
         text = t.frame(&mut s, events).all_text();
     }
-    assert!(text.contains(&browser::rolled_back()), "Hinweis:\n{text}");
+    assert!(
+        text.contains(&planora_i18n::tr!("tree-not-computed-hint")),
+        "Hinweis:\n{text}"
+    );
 }
 
 #[test]

@@ -1674,3 +1674,54 @@ fn revolve_and_step_built_once() {
     assert_eq!(tag_origins(got), BTreeSet::from([s.0]));
     assert_eq!(status(&d, s), FeatureStatus::Ok);
 }
+
+/// Zeitleiste Task 4: Plug-in-Körper verbrauchen nichts (`consumed_bodies` leer). Mehrere Körper
+/// eines Schritts, am Marker vor einem Verbraucher eingefügt, hängen nichts um: Bezug und Version
+/// des Verbrauchers bleiben, der Schritt rechnet einmal neu.
+#[test]
+fn plugin_koerper_am_marker_haengen_nichts_um() {
+    let mut d = Document::new();
+    let a = insert(&mut d, "Basis", plugin_box(5.0, 5.0));
+    let m = d
+        .add_feature(
+            "Verschieben 1",
+            FeatureKind::Move {
+                body: first(a),
+                delta: DVec3::X,
+            },
+        )
+        .unwrap();
+    d.set_marker(1).unwrap();
+    let (vm, km) = (
+        d.feature(m).unwrap().version(),
+        d.feature(m).unwrap().kind.clone(),
+    );
+    let next = d.next_id();
+    let runs = recompute_runs();
+    d.apply_plugin_bodies(
+        "a",
+        "Alpha",
+        vec![
+            PluginBodyOp::Insert {
+                id: FeatureId(next),
+                name: "Eins".into(),
+                body: plugin_box(3.0, 3.0),
+            },
+            PluginBodyOp::Insert {
+                id: FeatureId(next + 1),
+                name: "Zwei".into(),
+                body: plugin_box(2.0, 2.0),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(recompute_runs(), runs + 1, "ein Schritt rechnet einmal");
+    assert_eq!(d.marker(), 3);
+    assert_eq!(d.feature(m).unwrap().version(), vm, "nicht umgehängt");
+    assert_eq!(d.feature(m).unwrap().kind, km);
+    assert_eq!(status(&d, FeatureId(next)), FeatureStatus::Ok);
+    assert_eq!(status(&d, FeatureId(next + 1)), FeatureStatus::Ok);
+    d.set_marker(d.features().len()).unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    d.check_invariants().unwrap();
+}

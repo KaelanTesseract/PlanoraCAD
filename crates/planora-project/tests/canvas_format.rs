@@ -161,7 +161,7 @@ fn err_text(text: &str) -> String {
 
 #[test]
 fn format_version_is_19() {
-    assert_eq!(FORMAT_VERSION, 27);
+    assert_eq!(FORMAT_VERSION, 28);
 }
 
 #[test]
@@ -366,14 +366,14 @@ fn format_18_file_with_canvas_or_frame_is_refused() {
 }
 
 #[test]
-fn format_27_is_too_new() {
+fn format_28_is_too_new() {
     let (d, _) = canvas_doc();
     let text =
         encode_version(&d.snapshot())
             .unwrap()
-            .replacen("\"format\": 19", "\"format\": 28", 1);
+            .replacen("\"format\": 19", "\"format\": 29", 1);
     let e = decode_version(&text, "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 28, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 29, .. }), "{e:?}");
 }
 
 #[test]

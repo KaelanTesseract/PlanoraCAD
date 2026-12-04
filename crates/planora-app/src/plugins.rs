@@ -2494,6 +2494,8 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     model_pick_after(ws);
     crate::plugin_settings::show(ctx, ws);
     crate::plugin_document::sync(ws);
+    // Die Ereignisse sind abgeholt (`frame`): Ein Bearbeiten ohne Offenes endet.
+    crate::plugin_bodies::after_poll(ws);
     // Geänderte Skizzen höchstens einmal je Bild melden (`on-model`, crate::plugin_model).
     if crate::plugin_model::watch(ws) {
         ctx.request_repaint();

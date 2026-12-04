@@ -554,23 +554,14 @@ fn cache_key_follows_present_source() {
 }
 
 #[test]
-fn rollback_chain_includes_present_source() {
+fn chain_includes_present_source() {
     let (mut d, b, s, _) = box_doc();
     let e = extrude(&mut d, s);
     assert!(d.chain(e).contains(&b), "{:?}", d.chain(e));
     assert!(d.chain(s).contains(&b), "{:?}", d.chain(s));
-    // Rückrollstelle am Quader: Die Skizze dahinter mit Bezug auf ihn ist erfasst (wie bisher).
-    let mut rolled = d.clone();
-    rolled.set_rollback(b, b).unwrap();
-    assert!(!rolled.is_active(s));
-    rolled.check_invariants().unwrap();
-
-    // Vor den Quader geschoben: nicht mehr in der Kette, nicht erfasst.
-    let mut front = swapped(&d, 0, 1).unwrap();
+    // Vor den Quader geschoben: nicht mehr in der Kette.
+    let front = swapped(&d, 0, 1).unwrap();
     assert!(!front.chain(s).contains(&b), "{:?}", front.chain(s));
-    front.set_rollback(b, b).unwrap();
-    assert!(front.is_active(s));
-    front.check_invariants().unwrap();
 
     d.delete(b).unwrap();
     assert_eq!(d.chain(s), vec![s]);

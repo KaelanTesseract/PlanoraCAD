@@ -545,8 +545,9 @@ fn delete_key_asks_before_deleting_dependents_and_works_on_locked_bodies() {
     let b = s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(s, m, 1).unwrap();
-    assert!(history_bar::is_locked(s, m));
+    let at = s.document.index_of(m).unwrap();
+    s.document.set_marker(at).unwrap();
+    s.refresh();
     s.selected_body = Some(body_of(s, b));
     w.observe_history(false);
     let mut rig = Rig::new(w);
@@ -701,8 +702,6 @@ fn space_after_clicking_a_history_step_repeats_and_does_not_press_the_marker() {
     let s = &mut w.active_tab_mut().state;
     let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
     s.move_body(body_of(s, e), DVec3::X).unwrap();
-    let m = s.document.features().last().unwrap().id;
-    s.select_body(Some(m));
     s.selected_feature = None;
     w.observe_history(false);
     w.last_command.remember(Action::ExtrudeSketch);
@@ -939,13 +938,15 @@ fn a_command_without_window_keeps_the_running_one() {
     rig.finish_fillet();
     assert_eq!(rig.last(), Some(Action::Fillet));
 
-    // Ebenso mit einer gesperrten Skizze (Körper zurückgesetzt): `do_create` meldet nur.
+    // Ebenso mit der Skizze eines zurückgesetzten Körpers: keine Sperre.
     let (mut w, sk) = sketch_ws();
     let s = &mut w.active_tab_mut().state;
     let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
     s.move_body(body_of(s, e), DVec3::X).unwrap();
     let m = s.document.features().last().unwrap().id;
-    history_bar::move_marker(s, m, 2).unwrap();
+    let at = s.document.index_of(m).unwrap();
+    s.document.set_marker(at).unwrap();
+    s.refresh();
     // Ein zweiter, freier Körper mit gewählter Kante für Verrunden.
     let b = s.create_box(DVec3::splat(20.0)).unwrap();
     let j = body_of(s, b);
@@ -960,16 +961,9 @@ fn a_command_without_window_keeps_the_running_one() {
     assert!(rig.ws().active_tab().blend_dialog.is_some());
     rig.st().selected_feature = Some(sk);
     commands::run_action(rig.ws(), Action::ExtrudeSketch);
-    assert_eq!(
-        rig.st().message.as_deref(),
-        Some(history_bar::lock_hint().as_str()),
-        "nur eine Meldung"
-    );
-    assert!(rig.ws().active_tab().dialog.is_none());
-    rig.st().message = None;
-    rig.settle();
-    rig.finish_fillet();
-    assert_eq!(rig.last(), Some(Action::Fillet));
+    // Hinter dem Marker gibt es keine Sperre: kein Hinweis, der Extrusionsdialog öffnet sich.
+    assert_eq!(rig.st().message, None);
+    assert!(rig.ws().active_tab().dialog.is_some());
 }
 
 #[test]
@@ -1173,4 +1167,30 @@ fn area_keys_do_nothing_while_the_projects_window_is_open() {
     let mut rig = Rig::new(w);
     rig.press(Key::Delete, NONE);
     assert!(rig.st().document.feature(b).is_none(), "Entf wirkt");
+}
+
+#[test]
+fn belegte_taste_setzt_den_marker_hinter_den_gewaehlten_schritt() {
+    let (w, b) = box_ws();
+    let mut rig = Rig::new(w);
+    let s = &mut rig.ws().active_tab_mut().state;
+    // Zweiter Quader, damit der Marker sichtbar springen kann.
+    s.create_box(DVec3::splat(1.0)).unwrap();
+    rig.ws().observe_history(false);
+    let mut km = rig.ws().keymap.clone();
+    assert!(km.bindings(Action::TimelineMarkerHere).is_empty());
+    km.set(Action::TimelineMarkerHere, 0, plain(Key::F9));
+    rig.ws().keymap = km;
+    rig.settle();
+    let idx = rig
+        .st()
+        .document
+        .features()
+        .iter()
+        .position(|f| f.id == b)
+        .unwrap();
+    rig.st().selected_feature = Some(b);
+    assert_eq!(history_bar::marker_position(rig.st()), 2);
+    rig.press(Key::F9, NONE);
+    assert_eq!(history_bar::marker_position(rig.st()), idx + 1);
 }

@@ -1,24 +1,20 @@
-//! Modell der Verlaufsleiste ohne Oberfläche: Schritte, Markerstelle, Bewegen, Farbe, Sperre.
+//! Modell der Zeitleiste ohne Oberfläche: Schritte, Markerstelle, Bewegen, Farbe.
 
 use crate::icons::FeatureIcon;
 use crate::state::AppState;
 pub use crate::theme::BodyColor;
 use crate::workspace::Workspace;
-use planora_feature::{Document, FeatureId, FeatureKind, FeatureStatus};
+use planora_feature::{FeatureId, FeatureKind, FeatureStatus, PluginRecipe, TimelineGroupId};
 use planora_i18n::tr;
-use std::collections::{HashMap, HashSet};
-
-/// Hinweis, wenn eine neue Aktion an einem zurückgesetzten Körper gesperrt ist.
-pub fn lock_hint() -> String {
-    tr!("history-lock-hint")
-}
+use std::collections::HashSet;
 
 /// Zustand eines Schritts in der Leiste.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StepState {
     /// Wird berechnet.
     Active,
-    /// Hinter dem Marker (Rückrollstelle oder globaler Marker), unterdrückt oder übersprungen.
+    /// Hinter dem Marker, unterdrückt oder
+    /// übersprungen.
     Inactive,
     /// Berechnung fehlgeschlagen; der Text nennt den Grund.
     Error(String),
@@ -37,69 +33,39 @@ pub struct StepView {
     /// Symbol des Plug-ins statt des Körpersymbols.
     pub plugin: Option<String>,
     pub state: StepState,
-    /// Der Schritt liegt auch in der Kette eines anderen Körpers (etwa eine zweimal extrudierte
-    /// Skizze).
-    pub shared: bool,
+    /// Farbe des Symbols, siehe [`step_color`].
+    pub color: BodyColor,
 }
 
-/// Meldung, wenn der Marker eines Körpers hinter Schritte soll, die nur der globale Marker
-/// zurücksetzt.
-pub fn global_hint() -> String {
-    tr!("history-global-hint")
+/// Ein Eintrag der Zeitleiste: ein Schritt oder eine ganze Gruppe (Spec §4.5).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimelineItem {
+    Step(StepView),
+    Group(GroupView),
 }
 
-/// Aktivität aller Features, einmal je Aufruf aus dem Dokument berechnet (wie
-/// `Document::is_active`, ohne den Satz für jeden Schritt neu zu bauen).
-struct Activity {
-    index: HashMap<FeatureId, usize>,
-    rolled: HashSet<FeatureId>,
-    marker: usize,
+/// Eine Zeitleistengruppe samt ihren Mitgliedern in Listenordnung.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupView {
+    pub id: TimelineGroupId,
+    pub name: String,
+    pub members: Vec<StepView>,
+    /// Aufgeklappt: die Mitglieder stehen einzeln in der Leiste; sonst ein Eintrag für alle.
+    pub expanded: bool,
+    /// Der schlechteste Zustand der Mitglieder (Fehler vor Warnung vor abgeblendet vor aktiv):
+    /// das Abzeichen des zugeklappten Eintrags.
+    pub worst: StepState,
 }
 
-impl Activity {
-    fn of(doc: &Document) -> Activity {
-        Activity {
-            index: doc
-                .features()
-                .iter()
-                .enumerate()
-                .map(|(i, f)| (f.id, i))
-                .collect(),
-            rolled: doc.rolled_back_from(doc.rollbacks()),
-            marker: doc.marker(),
-        }
-    }
-
-    /// Vor dem globalen Marker und von keiner Rückrollstelle erfasst.
-    fn is_active(&self, id: FeatureId) -> bool {
-        self.index.get(&id).is_some_and(|&i| i < self.marker) && !self.rolled.contains(&id)
-    }
-
-    /// Steht hinter dem globalen Marker.
-    fn behind_global(&self, id: FeatureId) -> bool {
-        self.index.get(&id).is_some_and(|&i| i >= self.marker)
-    }
-}
-
-/// Die Schritte der Kette von `tip` in Listenordnung, Skizzen eingeschlossen; für einen
-/// unbekannten Körper keine.
-pub fn steps(state: &AppState, tip: FeatureId) -> Vec<StepView> {
+/// Die Schritte der Zeitleiste: ein Eintrag je Feature in Listenordnung (Skizzen, Ebenen und
+/// Leinwände eingeschlossen), ohne Rücksicht auf den Körper.
+pub fn steps(state: &AppState) -> Vec<StepView> {
     let doc = &state.document;
-    let activity = Activity::of(doc);
-    // Andere Körper: alle Spitzen außer `tip` und denen, in denen `tip` selbst aufgeht.
-    let others: HashSet<FeatureId> = doc
-        .body_tips()
-        .into_iter()
-        .filter(|t| *t != tip)
-        .map(|t| doc.chain(t))
-        .filter(|c| !c.contains(&tip))
-        .flatten()
-        .collect();
-    doc.chain(tip)
-        .into_iter()
-        .filter_map(|id| doc.feature(id))
+    let colors = Colors::of(state);
+    doc.features()
+        .iter()
         .map(|f| {
-            let state = if !activity.is_active(f.id) {
+            let step_state = if !doc.is_active(f.id) {
                 StepState::Inactive
             } else {
                 match &f.status {
@@ -121,132 +87,373 @@ pub fn steps(state: &AppState, tip: FeatureId) -> Vec<StepView> {
                     FeatureKind::PluginBody(b) => Some(b.owner.clone()),
                     _ => None,
                 },
-                state,
-                shared: others.contains(&f.id),
+                state: step_state,
+                color: colors.of_feature(state, f.id),
             }
         })
         .collect()
 }
 
-/// Anzahl der aktiven Schritte von vorn: Index des ersten inaktiven Schritts der Kette (vor dem
-/// globalen Marker und außerhalb jeder Rückrollstelle, siehe `Document::is_active`), sonst die
-/// Länge. Liegen in der Kette eines Vereinigens zwei Stellen, zählt die vordere.
-pub fn marker_position(state: &AppState, tip: FeatureId) -> usize {
-    let activity = Activity::of(&state.document);
-    let chain = state.document.chain(tip);
-    chain
-        .iter()
-        .position(|id| !activity.is_active(*id))
-        .unwrap_or(chain.len())
+/// Farben der Schritte, einmal je Aufruf berechnet: Körperspitzen in Baumreihenfolge
+/// ([`body_root`] aufsteigend) mit Farbe und Kette.
+struct Colors {
+    tips: Vec<(BodyColor, HashSet<FeatureId>)>,
 }
 
-/// Setzt den Marker von `tip` auf `position`: `position == Anzahl der Schritte` hebt die
-/// Rückrollstellen der Kette auf, sonst kommt die Stelle auf den Schritt an `position`. Eine
-/// offene Skizze wird vorher beendet (wie bei `browser::roll_back_to`); betrifft die Stelle die
-/// geöffnete Skizze selbst, bleibt alles unverändert. Danach einmal `refresh`.
-///
-/// **Lineare Leiste:** Die Leiste eines Körpers ist eine Reihe über seine ganze Kette in
-/// Listenordnung, auch nach einem Vereinigen (die Eingangskörper sind dann verbraucht und haben
-/// keine eigene Leiste mehr). Danach sind die ersten `position` Schritte aktiv: Die neue Stelle
-/// ersetzt die vergleichbaren Stellen (`Document::set_rollback`); eine Stelle aus einer anderen
-/// Eingangskette bleibt nur, wenn sie keinen Schritt vor `position` zurücksetzt, sonst entfällt
-/// sie. Die Liste der entfallenden Stellen wird vorher einmal bestimmt. Die Schnittstelle des
-/// Dokuments kennt kein Setzen einer ganzen Liste: Jede entfallende Stelle braucht einen
-/// eigenen Aufruf (Neuberechnung aus dem Zwischenspeicher); im üblichen Fall ist es einer.
-///
-/// Abgelehnt (Dokument unverändert, Meldung [`global_hint`]) wird ein Ziel hinter Schritten,
-/// die nur der globale Marker zurücksetzt: Eine Stelle dort hätte keine sichtbare Wirkung,
-/// würde den Körper aber sperren.
-pub fn move_marker(state: &mut AppState, tip: FeatureId, position: usize) -> Result<(), String> {
-    state.message = None;
-    if state.document.feature(tip).is_none() {
-        return state.fail(tr!("history-body-gone"));
+impl Colors {
+    fn of(state: &AppState) -> Colors {
+        let doc = &state.document;
+        let mut tips: Vec<(FeatureId, BodyColor, HashSet<FeatureId>)> = doc
+            .body_tips()
+            .into_iter()
+            .filter_map(|tip| {
+                let root = body_root(state, tip)?;
+                Some((
+                    root,
+                    body_color(state, tip),
+                    doc.chain(tip).into_iter().collect(),
+                ))
+            })
+            .collect();
+        tips.sort_by_key(|(root, _, _)| *root);
+        Colors {
+            tips: tips.into_iter().map(|(_, c, chain)| (c, chain)).collect(),
+        }
     }
-    let chain = state.document.chain(tip);
-    if position > chain.len() {
+
+    fn of_feature(&self, state: &AppState, id: FeatureId) -> BodyColor {
+        let Some(f) = state.document.feature(id) else {
+            return crate::theme::STEP_NEUTRAL;
+        };
+        match &f.kind {
+            FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_) => {
+                crate::theme::STEP_NEUTRAL
+            }
+            // Netz-Plug-in-Körper sind keine Körperspitze: eigene Farbe aus der Reihe.
+            FeatureKind::PluginBody(b) if matches!(b.recipe, PluginRecipe::Mesh { .. }) => {
+                let colors = &crate::theme::BODY_COLORS;
+                colors[(id.0 % colors.len() as u64) as usize]
+            }
+            _ => self
+                .tips
+                .iter()
+                .find(|(_, chain)| chain.contains(&id))
+                .map_or(crate::theme::STEP_NEUTRAL, |(c, _)| *c),
+        }
+    }
+}
+
+/// Farbe eines Schritts: Skizzen, Ebenen und Leinwände neutral ([`crate::theme::STEP_NEUTRAL`]),
+/// Netz-Plug-in-Körper in einer eigenen Farbe aus der Reihe, sonst die Farbe der ersten
+/// Körperspitze (in Baumreihenfolge), in deren Kette der Schritt liegt; ohne Treffer neutral.
+pub fn step_color(state: &AppState, id: FeatureId) -> BodyColor {
+    Colors::of(state).of_feature(state, id)
+}
+
+/// Stand der Leiste: „Schritt n von m“ bzw. „Vor Schritt 1“, wenn noch kein Schritt aktiv ist.
+pub fn status(state: &AppState) -> String {
+    let pos = marker_position(state);
+    if pos == 0 {
+        tr!("history-before-step-one")
+    } else {
+        tr!(
+            "history-step-of",
+            pos = pos,
+            len = state.document.features().len()
+        )
+    }
+}
+
+/// Anzahl der aktiven Schritte von vorn: der globale Marker des Dokuments.
+pub fn marker_position(state: &AppState) -> usize {
+    state.document.marker()
+}
+
+/// Setzt den globalen Marker auf `position` (Anzahl der aktiven Schritte; die Anzahl der Features
+/// heißt ganz am Ende). Eine offene Skizze wird vorher beendet (wie bei `browser::roll_back_to`);
+/// betrifft die Stelle die geöffnete Skizze selbst, bleibt alles unverändert. Danach einmal
+/// `refresh`.
+pub fn move_marker(state: &mut AppState, position: usize) -> Result<(), String> {
+    state.message = None;
+    let len = state.document.features().len();
+    if position > len {
         return state.fail(tr!("history-no-such-place"));
     }
-    let activity = Activity::of(&state.document);
-    if chain[..position]
-        .iter()
-        .any(|id| activity.behind_global(*id))
-    {
-        return state.fail(global_hint());
-    }
-    let target = chain.get(position).copied();
+    let target = state.document.features().get(position).map(|f| f.id);
     state.end_sketch_for(target)?;
-    let result = match target {
-        None => state.document.clear_rollbacks(tip),
-        Some(step) => {
-            let dropped = dropped_rollbacks(&state.document, &chain, position, step);
-            dropped
-                .into_iter()
-                .try_for_each(|r| state.document.clear_rollbacks(r))
-                .and_then(|()| state.document.set_rollback(tip, step))
-        }
-    };
-    state.refresh();
-    if let Err(e) = result {
+    // Während ein Schritt bearbeitet wird, gehört der Marker der Bearbeitung (Spec §4.10).
+    if let Some(why) = state.edit_lock() {
+        return state.fail(why);
+    }
+    if let Err(e) = state.document.set_marker(position) {
         return state.fail(e.to_string());
     }
+    // Landet der Marker in einer zugeklappten Gruppe („Marker hierhin“ im Browser), klappt
+    // `refresh` sie auf (`AppState::open_marker_group`, Spec §4.2).
+    state.refresh();
     Ok(())
 }
 
-/// Stellen, die neben der neuen Stelle `step` (an `position` der Kette) entfallen müssen,
-/// damit die ersten `position` Schritte aktiv sind: Stellen der Kette, die `set_rollback` nicht
-/// als vergleichbar ersetzt und die einen Schritt vor `position` zurücksetzen. Keine liegt in
-/// der Kette einer anderen Stelle, `clear_rollbacks(r)` entfernt also genau `r`.
-fn dropped_rollbacks(
-    doc: &Document,
-    chain: &[FeatureId],
-    position: usize,
-    step: FeatureId,
-) -> Vec<FeatureId> {
-    let before: HashSet<FeatureId> = chain[..position].iter().copied().collect();
-    if before.is_empty() {
-        return Vec::new();
-    }
-    let comparable: HashSet<FeatureId> = doc
-        .chain(step)
-        .into_iter()
-        .chain(doc.dependents(step))
-        .collect();
-    doc.rollbacks()
-        .iter()
-        .copied()
-        .filter(|r| *r != step && !comparable.contains(r) && chain.contains(r))
-        .filter(|r| {
-            doc.rolled_back_from(&[*r])
-                .iter()
-                .any(|id| before.contains(id))
-        })
-        .collect()
+/// Warum Umordnen gesperrt ist, solange im Tab ein Erzeugen- oder Bearbeiten-Dialog oder eine
+/// Rückfrage offen ist (Spec §4.4, [`AppState::dialog_open`]); `None`: nicht gesperrt.
+pub fn dialog_lock(state: &AppState) -> Option<String> {
+    state.dialog_open.then(|| tr!("history-move-dialog-open"))
 }
 
-/// Ein Schritt vor (`forward`) oder zurück; am Anfang bzw. Ende bleibt der Marker stehen.
-pub fn step(state: &mut AppState, tip: FeatureId, forward: bool) -> Result<(), String> {
-    let len = state.document.chain(tip).len();
-    let pos = marker_position(state, tip);
+/// Verschiebt `ids` zusammenhängend an `to` (Ziehen in der Leiste); `group` sagt, ob sie
+/// Mitglieder einer Gruppe werden ([`planora_feature::DropGroup`]). Ein Rückgängig-Schritt
+/// „Schritte verschieben“. Abgelehnt oder gesperrt: nichts ändert sich, der Grund steht in
+/// `state.message`. Gleiche Reihenfolge: `Ok`, ohne Änderung.
+pub fn move_steps(
+    state: &mut AppState,
+    ids: &[FeatureId],
+    to: planora_feature::DropTarget,
+    group: planora_feature::DropGroup,
+) -> Result<(), String> {
+    state.message = None;
+    if let Some(why) = state.edit_lock().or_else(|| dialog_lock(state)) {
+        return state.fail(why);
+    }
+    match state.document.move_steps(ids, to, group) {
+        Ok(_) => {
+            state.refresh();
+            Ok(())
+        }
+        Err(planora_feature::FeatureError::MoveRefused(r)) => {
+            let why = r.message(&state.document);
+            state.fail(why)
+        }
+        Err(e) => {
+            state.refresh();
+            state.fail(e.to_string())
+        }
+    }
+}
+
+/// Die Markerstelle einen Schritt vor (`forward`) oder zurück; am Anfang bzw. Ende bleibt sie.
+/// Eine zugeklappte Gruppe zählt als ein Schritt (Spec A3): Der Marker springt über alle ihre
+/// Mitglieder und landet vor bzw. hinter ihr, nie in ihr.
+pub fn step_target(state: &AppState, forward: bool) -> usize {
+    let doc = &state.document;
+    let len = doc.features().len();
+    let pos = marker_position(state);
     let next = if forward {
         (pos + 1).min(len)
     } else {
         pos.saturating_sub(1)
     };
-    if next == pos && state.document.feature(tip).is_some() {
+    // Innen heißt `erster < next <= letzter` (wie `marker_inside`); Gruppen überlappen nicht,
+    // eine Korrektur genügt.
+    for g in &doc.timeline_groups().groups {
+        if state.timeline_expanded.contains(&g.id) {
+            continue;
+        }
+        let first = g.members.first().and_then(|m| doc.index_of(*m));
+        let last = g.members.last().and_then(|m| doc.index_of(*m));
+        if let (Some(a), Some(b)) = (first, last)
+            && a < next
+            && next <= b
+        {
+            return if forward { b + 1 } else { a };
+        }
+    }
+    next
+}
+
+/// Ein Schritt vor (`forward`) oder zurück ([`step_target`]); am Anfang bzw. Ende bleibt der
+/// Marker stehen.
+pub fn step(state: &mut AppState, forward: bool) -> Result<(), String> {
+    let pos = marker_position(state);
+    let next = step_target(state, forward);
+    if next == pos {
         return Ok(());
     }
-    move_marker(state, tip, next)
+    move_marker(state, next)
 }
 
-/// Marker vor den ersten Schritt: der Körper ist ganz zurückgesetzt.
-pub fn to_start(state: &mut AppState, tip: FeatureId) -> Result<(), String> {
-    move_marker(state, tip, 0)
+/// Marker vor den ersten Schritt: nichts ist aktiv.
+pub fn to_start(state: &mut AppState) -> Result<(), String> {
+    move_marker(state, 0)
 }
 
-/// Marker ans Ende: die Rückrollstellen der Kette entfallen.
-pub fn to_end(state: &mut AppState, tip: FeatureId) -> Result<(), String> {
-    let len = state.document.chain(tip).len();
-    move_marker(state, tip, len)
+/// Marker ganz ans Ende: alle Schritte sind aktiv.
+pub fn to_end(state: &mut AppState) -> Result<(), String> {
+    let len = state.document.features().len();
+    move_marker(state, len)
+}
+
+/// Marker hinter den Schritt `id` („Marker hierher“): Index des Schritts plus 1.
+pub fn marker_here(state: &mut AppState, id: FeatureId) -> Result<(), String> {
+    state.message = None;
+    let Some(idx) = state.document.index_of(id) else {
+        return state.fail(tr!("tree-feature-gone"));
+    };
+    move_marker(state, idx + 1)
+}
+
+/// Umschalttasten eines Klicks auf einen Schritt (Strg bzw. Befehl, Umschalt).
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct SelectMods {
+    pub ctrl: bool,
+    pub shift: bool,
+}
+
+/// Setzt `selected_feature` wie ein Klick auf die Zeile im Feature-Baum: nur der Schritt ist
+/// hervorgehoben, Körper-, Zeichnungs- und Ansichtswahl entfallen.
+fn show_selected(state: &mut AppState, id: Option<FeatureId>) {
+    state.selected_feature = id;
+    state.selected_body = None;
+    state.drawing_ui.selected_drawing = None;
+    state.set_selection(None);
+}
+
+/// Die gewählten Schritte der Zeitleiste in Listenordnung; sie gelten nur, solange
+/// `selected_feature` darin liegt (sonst hat die Baumwahl sie abgelöst) und ohne gelöschte.
+pub fn effective_selection(state: &AppState) -> Vec<FeatureId> {
+    let valid = state
+        .selected_feature
+        .is_some_and(|f| state.timeline_selection.contains(&f));
+    if valid {
+        state.timeline_selection.clone()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Klick auf einen Schritt der Zeitleiste (Spec §4.7). Ohne Taste wählt er nur diesen Schritt;
+/// Strg nimmt ihn hinzu oder heraus; Umschalt wählt den Bereich vom Anker bis hier (ohne Anker
+/// nur diesen Schritt). Die Wahl steht in Listenordnung; `selected_feature` bleibt die erste
+/// gewählte Kennung in Klickreihenfolge (beim Strg-Klick bleibt es, solange es gewählt ist, beim
+/// Umschalt-Klick ist es der Anker).
+pub fn click_step(state: &mut AppState, id: FeatureId, mods: SelectMods) {
+    let Some(idx) = state.document.index_of(id) else {
+        return;
+    };
+    let order = |state: &AppState, mut ids: Vec<FeatureId>| {
+        ids.sort_by_key(|i| state.document.index_of(*i));
+        ids.dedup();
+        ids
+    };
+    let first = if mods.shift
+        && let Some(anchor) = state.timeline_anchor
+        && let Some(a) = state.document.index_of(anchor)
+    {
+        let (lo, hi) = (a.min(idx), a.max(idx));
+        state.timeline_selection = state.document.features()[lo..=hi]
+            .iter()
+            .map(|f| f.id)
+            .collect();
+        anchor
+    } else if mods.ctrl {
+        if let Some(pos) = state.timeline_selection.iter().position(|i| *i == id) {
+            state.timeline_selection.remove(pos);
+            if state.timeline_anchor == Some(id) {
+                // Der Anker geht an den nächsten gewählten Schritt.
+                let near = state
+                    .timeline_selection
+                    .iter()
+                    .min_by_key(|i| {
+                        state
+                            .document
+                            .index_of(**i)
+                            .map_or(usize::MAX, |j| j.abs_diff(idx))
+                    })
+                    .copied();
+                state.timeline_anchor = near;
+            }
+        } else {
+            let mut list = std::mem::take(&mut state.timeline_selection);
+            list.push(id);
+            state.timeline_selection = order(state, list);
+            state.timeline_anchor = Some(id);
+        }
+        state
+            .selected_feature
+            .filter(|f| state.timeline_selection.contains(f))
+            .or(state.timeline_anchor)
+            .unwrap_or(id)
+    } else {
+        state.timeline_selection = vec![id];
+        id
+    };
+    if !mods.ctrl && !(mods.shift && state.timeline_anchor.is_some()) {
+        state.timeline_anchor = Some(id);
+    }
+    let shown = if state.timeline_selection.is_empty() {
+        None
+    } else {
+        Some(first)
+    };
+    show_selected(state, shown);
+}
+
+/// Leert die Zeitleistenwahl (Klick ins Leere, Esc). Die Hervorhebung im Baum geht mit, wenn
+/// sie von dieser Wahl kam.
+pub fn clear_selection(state: &mut AppState) {
+    let had = state
+        .selected_feature
+        .is_some_and(|f| state.timeline_selection.contains(&f));
+    state.timeline_selection.clear();
+    state.timeline_anchor = None;
+    if had {
+        show_selected(state, None);
+    }
+}
+
+/// „Im Browser suchen“: wählt die Zeilen des Feature-Baums zu `ids` und rollt zur ersten.
+/// Ein Schritt eines Körpers hat keine eigene Zeile: Es gilt die Zeile der Körperspitze.
+pub fn find_in_browser(state: &mut AppState, ids: &[FeatureId]) {
+    let doc = &state.document;
+    let tips = doc.body_tips();
+    let mut rows: Vec<FeatureId> = Vec::new();
+    for id in ids {
+        let Some(f) = doc.feature(*id) else {
+            continue;
+        };
+        let own_row = matches!(
+            f.kind,
+            FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+        );
+        let row = if own_row {
+            *id
+        } else {
+            tips.iter()
+                .copied()
+                .find(|t| doc.chain(*t).contains(id))
+                .unwrap_or(*id)
+        };
+        if !rows.contains(&row) {
+            rows.push(row);
+        }
+    }
+    let Some(&first) = rows.first() else {
+        return;
+    };
+    let sketches: Vec<FeatureId> = rows
+        .iter()
+        .copied()
+        .filter(|r| {
+            doc.feature(*r)
+                .is_some_and(|f| matches!(f.kind, FeatureKind::Sketch(_)))
+        })
+        .collect();
+    state.browser_group = None;
+    state.browser_sketches = sketches;
+    show_selected(state, Some(first));
+    state.tree_reveal = Some(first);
+}
+
+/// „In Zeitleiste suchen“ (Körperzeile im Baum): wählt die Schritte von `chain(tip)` und rollt
+/// zum letzten.
+pub fn find_in_timeline(state: &mut AppState, tip: FeatureId) {
+    let chain = state.document.chain(tip);
+    let (Some(&first), Some(&last)) = (chain.first(), chain.last()) else {
+        return;
+    };
+    state.timeline_selection = chain;
+    state.timeline_anchor = Some(last);
+    state.timeline_reveal = Some(last);
+    show_selected(state, Some(first));
 }
 
 /// Farbe des Körpers: aus der Reihe [`crate::theme::BODY_COLORS`], Index aus der kleinsten
@@ -274,48 +481,12 @@ pub fn body_root(state: &AppState, tip: FeatureId) -> Option<FeatureId> {
         .min()
 }
 
-/// Ist der Körper zurückgesetzt (eine Rückrollstelle in seiner Kette)? Dann sind neue Aktionen
-/// an ihm gesperrt ([`lock_hint`]).
-pub fn is_locked(state: &AppState, tip: FeatureId) -> bool {
-    state.document.rollback_in_chain(tip).is_some()
-}
-
-/// Die zentrale Prüfung der Sperre: Warum eine neue Aktion mit den Eingaben `inputs` gerade nicht
-/// geht. Eingaben sind die Kennungen, auf denen das neue Feature aufbaut
-/// ([`FeatureKind::all_dependencies`]: Körper, Skizzen, Herkunft von Flächen und Kanten).
-/// [`lock_hint`], wenn eine davon in der Kette eines zurückgesetzten Körpers liegt
-/// ([`is_locked`]); bei mehreren Eingangskörpern reicht einer. Andere Körper und neue
-/// freistehende Körper (ohne Eingaben) sind nie gesperrt.
-///
-/// Eine Skizze, die mehrere Körper verwenden, ist gesperrt, sobald einer davon zurückgesetzt
-/// ist (vorsichtig: ein neuer Körper aus ihr gehörte sonst halb zu einem zurückgesetzten Verlauf).
-pub(crate) fn lock_reason(state: &AppState, inputs: &[FeatureId]) -> Option<String> {
-    let doc = &state.document;
-    if doc.rollbacks().is_empty() || inputs.is_empty() {
-        return None;
-    }
-    let locked = doc.body_tips().into_iter().any(|tip| {
-        let chain = doc.chain(tip);
-        inputs.iter().any(|i| chain.contains(i))
-            && doc.rollbacks().iter().any(|r| chain.contains(r))
-    });
-    locked.then(lock_hint)
-}
-
-/// Wie [`lock_reason`] vor einer neuen Aktion: gesperrt steht [`lock_hint`] in `message` und
-/// kommt als Fehler zurück (nichts geändert).
-pub(crate) fn refuse_if_locked(state: &mut AppState, inputs: &[FeatureId]) -> Result<(), String> {
-    match lock_reason(state, inputs) {
-        Some(why) => state.fail(why),
-        None => Ok(()),
-    }
-}
-
 /// Doppelklick auf einen Schritt: wählt ihn und öffnet seine Einstellungen wie ein Doppelklick
 /// im Feature-Baum (`browser::edit`); eine Skizze öffnet sich zum Bearbeiten, sonst der
-/// Dialog „Bearbeiten“ ([`crate::workspace::DocTab::open_edit`]). Das geht auch bei zurückgesetzten Schritten: Der
-/// Dialog ändert nur die Werte, der Marker bleibt stehen; die abhängigen Schritte rechnet das
-/// Dokument beim Übernehmen neu. In einer alten Version geschieht nichts.
+/// Dialog „Bearbeiten“ ([`crate::workspace::DocTab::open_edit`]). Das geht auch bei
+/// zurückgesetzten Schritten: Der Marker springt vorübergehend hinter den Schritt und kehrt beim
+/// Bestätigen oder Abbrechen zurück (Spec §4.10); die abhängigen Schritte rechnet das Dokument
+/// beim Übernehmen neu. In einer alten Version geschieht nichts.
 pub fn open_step(ws: &mut Workspace, id: FeatureId) {
     let tab = ws.active_tab_mut();
     if tab.read_only {
@@ -326,43 +497,4 @@ pub fn open_step(ws: &mut Workspace, id: FeatureId) {
         let dir = ws.exchange_dir.clone();
         ws.active_tab_mut().open_edit_in(id, dir);
     }
-}
-
-/// Anzahl der Schritte von vorn, die der globale Marker nicht zurücksetzt: Index des ersten
-/// Schritts der Kette hinter dem globalen Marker, sonst die Länge. Weiter als bis hierher kann der
-/// Marker des Körpers nicht (dafür gibt es „Alles aktivieren“).
-pub(crate) fn reachable_end(state: &AppState, tip: FeatureId) -> usize {
-    let activity = Activity::of(&state.document);
-    let chain = state.document.chain(tip);
-    chain
-        .iter()
-        .position(|id| activity.behind_global(*id))
-        .unwrap_or(chain.len())
-}
-
-/// Marker von `tip` auf `position` für die Leiste: höchstens bis [`reachable_end`]. Steht der
-/// globale Marker vor Schritten des Körpers, hebt das Ziel `reachable_end` die Stelle des Körpers
-/// auf, statt eine Stelle auf einen ohnehin zurückgesetzten Schritt zu setzen (die den Körper
-/// ohne sichtbare Wirkung sperren würde). Sonst wie [`move_marker`].
-pub(crate) fn go_to(state: &mut AppState, tip: FeatureId, position: usize) -> Result<(), String> {
-    let len = state.document.chain(tip).len();
-    let reach = reachable_end(state, tip);
-    let target = position.min(reach);
-    if target == reach && reach < len {
-        if state.document.rollback_in_chain(tip).is_none() {
-            return Ok(());
-        }
-        state.message = None;
-        state.end_sketch_for(None)?;
-        let result = state.document.clear_rollbacks(tip);
-        state.refresh();
-        return match result {
-            Ok(()) => Ok(()),
-            Err(e) => state.fail(e.to_string()),
-        };
-    }
-    if target == marker_position(state, tip) && state.document.feature(tip).is_some() {
-        return Ok(());
-    }
-    move_marker(state, tip, target)
 }

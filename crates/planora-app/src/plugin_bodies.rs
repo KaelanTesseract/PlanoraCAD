@@ -277,7 +277,12 @@ pub fn deliver_edits(ws: &mut crate::workspace::Workspace) {
             body.params.to_vec(),
         );
         crate::plugin_document::publish(ws);
-        if !ws.plugins.host.edit_body(&owner, id.0, params) {
+        if ws.plugins.host.edit_body(&owner, id.0, params) {
+            // Was das Plug-in dabei öffnet (Dialog), kommt erst mit dem nächsten Abholen:
+            // bis dahin bleibt das Bearbeiten offen.
+            let tab = ws.active_tab().id;
+            ws.plugins.document.edits_unpolled.insert(tab);
+        } else {
             // Der Name des Plug-ins, wenn es noch installiert ist, sonst der gespeicherte.
             let name = match ws.plugins.plugin_name(&owner) {
                 n if n == owner => owner_name,
@@ -285,7 +290,77 @@ pub fn deliver_edits(ws: &mut crate::workspace::Workspace) {
             };
             ws.plugins
                 .warn(&owner, tr!("plugin-body-owner-missing", name = name));
+            // Niemand bearbeitet: Der Marker kehrt gleich zurück (Spec §4.10).
+            ws.active_tab_mut().state.end_edit_of(id);
         }
         crate::plugin_document::apply_commits(ws);
     }
+    settle_edits(ws);
+}
+
+/// Beendet das Bearbeiten eines Plug-in-Körpers (Markersprung, Spec §4.10, Ruling F2), sobald
+/// sein Besitzer nichts mehr offen hat: keinen Schritt (auch keinen langen), kein Werkzeug auf
+/// seiner Fläche und keinen Dialog. Ein Tab, der nicht mehr aktiv ist, beendet es auch (seine
+/// langen Schritte und Werkzeuge enden dort ohnehin). Solange der Host die Ereignisse nach
+/// `on-edit-body` noch nicht abgeholt hat, bleibt es offen ([`PluginDocument::edits_unpolled`]).
+/// Ein Ergebnis (`commit`) beendet es schon in [`crate::plugin_document::apply_commits`].
+///
+/// [`PluginDocument::edits_unpolled`]: crate::plugin_document::PluginDocument
+pub fn settle_edits(ws: &mut crate::workspace::Workspace) {
+    let active = ws.active_tab().id;
+    for i in 0..ws.tabs.len() {
+        let tab = &ws.tabs[i];
+        let Some(e) = tab.state.edit_marker else {
+            continue;
+        };
+        let Some(owner) = tab.edit_owner() else {
+            continue;
+        };
+        if tab.state.plugin_edit_requests.contains(&e.step) {
+            continue;
+        }
+        let id = tab.id;
+        let open = id == active
+            && (ws.plugins.document.edits_unpolled.contains(&id)
+                || ws.plugins.document.has_open_step(&owner, id)
+                || ws.plugins.document.canvas.tool_running(id, &owner)
+                || ws.plugins.dialogs.iter().any(|d| d.plugin == owner));
+        if !open {
+            ws.tabs[i].state.end_edit_marker();
+        }
+    }
+}
+
+/// Bricht ein offenes Bearbeiten eines Plug-in-Körpers im aktiven Tab ab (Strg+Z, Restpunkte-
+/// Regel): Der Marker kehrt zurück, die Dialoge des Besitzers schließen, und der Besitzer
+/// bekommt für jeden `cancel`, wie beim Knopf „Abbrechen“. `true`, wenn eines offen war.
+pub fn cancel_edit(ws: &mut crate::workspace::Workspace) -> bool {
+    let tab = ws.active_tab_mut();
+    let Some(owner) = tab.edit_owner() else {
+        return false;
+    };
+    tab.state.end_edit_marker();
+    let ids: Vec<String> = ws
+        .plugins
+        .dialogs
+        .iter()
+        .filter(|d| d.plugin == owner)
+        .map(|d| d.spec.id.clone())
+        .collect();
+    ws.plugins.dialogs.retain(|d| d.plugin != owner);
+    for id in ids {
+        ws.plugins.host.dialog_event(
+            &owner,
+            &id,
+            planora_plugin_host::runtime::DialogEvent::Cancel,
+        );
+    }
+    true
+}
+
+/// Nach dem Abholen der Ereignisse des Hosts ([`crate::plugins::show`]): Was ein Plug-in nach
+/// `on-edit-body` geöffnet hat, ist jetzt bekannt; ohne Offenes endet das Bearbeiten.
+pub fn after_poll(ws: &mut crate::workspace::Workspace) {
+    ws.plugins.document.edits_unpolled.clear();
+    settle_edits(ws);
 }

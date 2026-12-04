@@ -28,7 +28,6 @@ pub mod plugin_codes;
 mod plugin_sections;
 pub mod recompute;
 pub mod refs;
-mod rollback;
 mod sketch_display;
 pub mod sketch_dxf;
 pub mod sketch_groups;
@@ -37,6 +36,8 @@ pub mod spun_profile;
 mod step_bodies;
 pub mod surface_project;
 pub mod text_refs;
+mod timeline;
+pub mod timeline_groups;
 mod visibility;
 
 pub use appearances::{
@@ -125,4 +126,9 @@ pub use surface_project::{
     ProjectType, SURFACE_PROJECT_BUDGET, SurfaceProjection, intersection_curve, project_to_surface,
 };
 pub use text_refs::has_param_ref;
+pub use timeline::{DropGroup, DropTarget, MoveCheck, MoveRefusal, Violation};
+pub use timeline_groups::{
+    MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TIMELINE_GROUPS, TimelineGroup, TimelineGroupId,
+    TimelineGroups,
+};
 pub use visibility::{HiddenFolders, Visibility};

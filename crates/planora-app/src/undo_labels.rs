@@ -20,6 +20,7 @@ pub fn fallback() -> String {
 pub fn describe_change(before: &Snapshot, after: &Snapshot) -> String {
     parameters(before, after)
         .or_else(|| features(before, after))
+        .or_else(|| timeline_groups(before, after))
         .or_else(|| drawings(before, after))
         .or_else(|| sketch_groups(before, after))
         .or_else(|| (before.project_info != after.project_info).then_some(tr!("undo-sheet-info")))
@@ -239,6 +240,30 @@ fn sketch_groups(before: &Snapshot, after: &Snapshot) -> Option<String> {
     Some(tr!("undo-group-move"))
 }
 
+/// Zeitleistengruppen bei gleichen Schritten (Spec §5.5): mehr Gruppen „Gruppe erstellen“,
+/// weniger „Gruppe auflösen“, gleiche Kennungen mit anderem Namen „Gruppe umbenennen“, sonst
+/// (gleiche Gruppen, andere Mitglieder) „Schritte verschieben“.
+fn timeline_groups(before: &Snapshot, after: &Snapshot) -> Option<String> {
+    let (b, a) = (&before.timeline_groups, &after.timeline_groups);
+    if b == a {
+        return None;
+    }
+    if a.groups.len() > b.groups.len() {
+        return Some(tr!("undo-timeline-group-create"));
+    }
+    if a.groups.len() < b.groups.len() {
+        return Some(tr!("undo-timeline-group-dissolve"));
+    }
+    let renamed = b
+        .groups
+        .iter()
+        .any(|x| a.groups.iter().any(|y| y.id == x.id && y.name != x.name));
+    if renamed {
+        return Some(tr!("undo-timeline-group-rename"));
+    }
+    Some(tr!("undo-timeline-move"))
+}
+
 fn has(list: &[SnapshotFeature], f: &SnapshotFeature) -> bool {
     list.iter().any(|g| g.id == f.id)
 }
@@ -285,10 +310,15 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
     if before.marker != after.marker {
         return Some(tr!("undo-timeline-marker"));
     }
-    // Marker eines Körpers in der Verlaufsleiste (vor- wie zurück): eigener Name neben der
-    // globalen Zeitleistenmarke.
-    if before.rollbacks != after.rollbacks {
-        return Some(tr!("undo-history-marker"));
+    // Gleiche Kennungen in anderer Reihenfolge: Umordnen in der Zeitleiste (vor dem Vergleich der
+    // Arten, Spec Zeitleiste wie Fusion §5.5).
+    if before
+        .features
+        .iter()
+        .zip(&after.features)
+        .any(|(b, a)| b.id != a.id)
+    {
+        return Some(tr!("undo-timeline-move"));
     }
     // Gleiche Art, aber andere Formeln (etwa nur der Formeltext, der Wert bleibt): benannt wie
     // eine Änderung der Art.

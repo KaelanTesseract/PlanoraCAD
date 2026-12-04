@@ -297,6 +297,8 @@ impl AppState {
             f.last_base = None;
         }
         if *old == f {
+            // Unverändert übernommen: Das Bearbeiten endet trotzdem (Spec §4.10).
+            self.end_edit_of(id);
             return Ok(());
         }
         let formulas = self
@@ -312,6 +314,8 @@ impl AppState {
         }
         self.message = None;
         self.refresh();
+        // „Leinwand bearbeiten“ bestätigt: Der Marker kehrt zurück (Spec §4.10).
+        self.end_edit_of(id);
         Ok(())
     }
 

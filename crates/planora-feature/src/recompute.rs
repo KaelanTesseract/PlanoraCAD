@@ -71,6 +71,12 @@ impl Document {
             .ok_or_else(|| FeatureError::InvalidInput(tr!("feature-feature-ids-used")))?;
         self.next_id = next_id;
         let version = self.bump();
+        // Steht der Marker vor dem Ende, hängen Verbraucher dahinter auf den neuen Stand um
+        // (Spec §4.3); das gehört zum selben Schritt (ein Rückgängig, `edits` steigt einmal).
+        let behind = self.marker < self.features.len();
+        let at = self.marker;
+        // Gruppenpflege nach den Nachbarn der Einfügestelle, vor dem Einfügen bestimmt.
+        self.join_group_between(at, id);
         self.features.insert(
             self.marker,
             Feature {
@@ -87,6 +93,9 @@ impl Document {
                 warning: None,
             },
         );
+        if behind {
+            self.rewire_consumers(at);
+        }
         self.marker += 1;
         self.edits += 1;
         self.recompute();
@@ -118,8 +127,41 @@ impl Document {
         Ok(self.recompute())
     }
 
+    /// Unterdrückt mehrere Features oder hebt die Unterdrückung auf: eine Neuberechnung, ein
+    /// Zähler. Nur Features mit anderem Zustand bekommen eine neue Version; ist nichts zu tun,
+    /// ändert sich nichts (leerer Bericht). Eine unbekannte Id ist ein Fehler ohne Änderung.
+    pub fn set_suppressed_many(
+        &mut self,
+        ids: &[FeatureId],
+        suppressed: bool,
+    ) -> Result<RecomputeReport, FeatureError> {
+        let mut idxs = Vec::with_capacity(ids.len());
+        for id in ids {
+            let idx = self.index_of(*id).ok_or(FeatureError::UnknownFeature)?;
+            if self.features[idx].suppressed != suppressed && !idxs.contains(&idx) {
+                idxs.push(idx);
+            }
+        }
+        if idxs.is_empty() {
+            return Ok(RecomputeReport::default());
+        }
+        for idx in idxs {
+            let version = self.bump();
+            let f = &mut self.features[idx];
+            f.suppressed = suppressed;
+            f.version = version;
+        }
+        self.edits += 1;
+        Ok(self.recompute())
+    }
+
     /// Setzt den Rückrollmarker auf `n` (Anzahl der aktiven Features) und berechnet neu.
     pub fn set_marker(&mut self, n: usize) -> Result<(), FeatureError> {
+        self.set_marker_with_report(n).map(|_| ())
+    }
+
+    /// Wie [`Document::set_marker`], liefert den Bericht der Neuberechnung.
+    pub fn set_marker_with_report(&mut self, n: usize) -> Result<RecomputeReport, FeatureError> {
         if n > self.features.len() {
             return Err(FeatureError::InvalidInput(tr!(
                 "feature-marker-max",
@@ -130,11 +172,10 @@ impl Document {
             self.marker = n;
             self.edits += 1;
         }
-        self.recompute();
-        Ok(())
+        Ok(self.recompute())
     }
 
-    /// Berechnet alle aktiven Features (vor dem Marker, außerhalb der Rückrollstellen), deren
+    /// Berechnet alle aktiven Features (vor dem Marker), deren
     /// Eingaben sich geändert haben.
     pub fn recompute(&mut self) -> RecomputeReport {
         if self.defer_recompute {
@@ -150,14 +191,12 @@ impl Document {
     pub(crate) fn recompute_features(&mut self) -> RecomputeReport {
         RECOMPUTE_RUNS.with(|c| c.set(c.get() + 1));
         self.apply_formula_pass();
-        self.prune_rollbacks();
-        let rolled_back = self.rolled_back();
         let mut report = RecomputeReport::default();
         for idx in 0..self.features.len() {
             let id = self.features[idx].id;
-            if idx >= self.marker || rolled_back.contains(&id) {
-                // Hinter dem Marker oder von einer Rückrollstelle erfasst: Das Ergebnis bleibt,
-                // damit das Zurückholen des Markers (der Stelle) billig ist.
+            if idx >= self.marker {
+                // Hinter dem Marker: Das Ergebnis bleibt, damit das Zurückholen des Markers billig
+                // ist.
                 self.features[idx].status = FeatureStatus::NotComputed;
                 continue;
             }
@@ -321,7 +360,7 @@ impl Document {
     }
 
     /// Liest das Feature die sichtbaren Körper (und nicht nur seine Eingangsfeatures)?
-    fn reads_visible(kind: &FeatureKind) -> bool {
+    pub(crate) fn reads_visible(kind: &FeatureKind) -> bool {
         match kind {
             FeatureKind::Boolean { .. }
             | FeatureKind::Move { .. }

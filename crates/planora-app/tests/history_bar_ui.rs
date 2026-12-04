@@ -1,4 +1,4 @@
-//! Verlaufsleiste am unteren Rand (Oberfläche): ein Symbol je Schritt des gewählten Körpers,
+//! Zeitleiste am unteren Rand (Oberfläche): ein Symbol je Feature des Dokuments, ein Marker,
 //! Marker ziehen oder mit den Pfeiltasten bewegen, Abspielen, Hinweise und die Lage zwischen den
 //! anderen Feldern. Ohne Fenster: Rohereignisse je Bild gegen einen egui-Kontext.
 
@@ -138,18 +138,17 @@ fn label<'a>(r: &'a BarRects, name: &str) -> &'a (String, Rect, bool) {
 }
 
 #[test]
-fn bar_shows_one_icon_per_step_of_selected_body() {
+fn bar_shows_one_icon_per_feature_of_the_document() {
     let (mut s, [sk, e, m]) = chain_model();
     let other = s.create_box(DVec3::splat(4.0)).unwrap();
-    s.select_body(Some(m));
     let mut bar = Bar::new(SIZE);
     let texts = bar.settle(&mut s);
     let r = bar.rects();
     let ids: Vec<FeatureId> = r.steps.iter().map(|(id, _)| *id).collect();
     assert_eq!(
         ids,
-        vec![sk, e, m],
-        "nur die Schritte des gewählten Körpers"
+        vec![sk, e, m, other],
+        "alle Features in Listenordnung, nicht nur eine Kette"
     );
     for pair in r.steps.windows(2) {
         assert!(pair[0].1.right() < pair[1].1.left(), "{:?}", r.steps);
@@ -159,15 +158,9 @@ fn bar_shows_one_icon_per_step_of_selected_body() {
         assert!(r.bar.contains_rect(*rect), "{rect:?} in {:?}", r.bar);
     }
     assert!(r.dimmed.is_empty());
-    assert!(texts.iter().any(|t| t == "Schritt 3 von 3"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Schritt 4 von 4"), "{texts:?}");
     // Der Marker steht hinter dem letzten Schritt.
-    assert!(r.marker.center().x > r.steps[2].1.right());
-    // Ein anderer Körper: seine Leiste.
-    s.select_body(Some(other));
-    bar.settle(&mut s);
-    let r = bar.rects();
-    assert_eq!(r.steps.len(), 1);
-    assert_eq!(r.steps[0].0, other);
+    assert!(r.marker.center().x > r.steps[3].1.right());
 }
 
 #[test]
@@ -178,15 +171,16 @@ fn clicking_a_step_selects_it() {
     let r = bar.rects();
     bar.click(&mut s, r.steps[1].1.center());
     assert_eq!(s.selected_feature, Some(e));
-    assert!(
-        s.document.rollbacks().is_empty(),
+    assert_eq!(
+        history_bar::marker_position(&s),
+        3,
         "Klick bewegt den Marker nicht"
     );
 }
 
 #[test]
 fn dragging_the_marker_to_the_second_step_rolls_back() {
-    let (mut s, [_, e, m]) = chain_model();
+    let (mut s, _) = chain_model();
     let mut bar = Bar::new(SIZE);
     bar.settle(&mut s);
     let r = bar.rects();
@@ -204,8 +198,7 @@ fn dragging_the_marker_to_the_second_step_rolls_back() {
         bar.frame(&mut s, events);
     }
     bar.settle(&mut s);
-    assert_eq!(s.document.rollbacks(), &[e]);
-    assert_eq!(history_bar::marker_position(&s, m), 1);
+    assert_eq!(history_bar::marker_position(&s), 1);
     let r = bar.rects();
     assert!(
         (r.marker.center().x - r.steps[1].1.left()).abs() < 6.0,
@@ -216,49 +209,95 @@ fn dragging_the_marker_to_the_second_step_rolls_back() {
 }
 
 #[test]
-fn arrow_keys_move_marker_when_bar_has_focus() {
-    let (mut s, [_, _, m]) = chain_model();
+fn ziehen_des_markers_rastet_bis_ans_ende() {
+    // Zwei Körper: Der Marker lässt sich über die Körpergrenze hinweg bis ganz ans Ende ziehen.
+    let (mut s, _) = chain_model();
+    s.create_box(DVec3::splat(4.0)).unwrap();
+    history_bar::to_start(&mut s).unwrap();
+    let mut bar = Bar::new(SIZE);
+    bar.settle(&mut s);
+    let r = bar.rects();
+    assert_eq!(history_bar::marker_position(&s), 0);
+    let from = r.marker.center();
+    let last = r.steps.last().unwrap().1;
+    // Weit hinter den letzten Schritt: die nächste Lücke ist die ganz am Ende.
+    let to = pos2(last.right() + 3.0, from.y);
+    let mid = pos2((from.x + to.x) / 2.0, from.y);
+    for events in [
+        vec![Event::PointerMoved(from)],
+        vec![button(from, true)],
+        vec![Event::PointerMoved(mid)],
+        vec![Event::PointerMoved(to)],
+        vec![button(to, false)],
+        vec![],
+    ] {
+        bar.frame(&mut s, events);
+    }
+    bar.settle(&mut s);
+    assert_eq!(history_bar::marker_position(&s), 4, "ganz am Ende");
+    assert_eq!(s.document.marker(), s.document.features().len());
+    // Und wieder nach vorn bis an den Anfang.
+    let r = bar.rects();
+    let from = r.marker.center();
+    let to = pos2(r.steps[0].1.left() - 3.0, from.y);
+    let mid = pos2((from.x + to.x) / 2.0, from.y);
+    for events in [
+        vec![Event::PointerMoved(from)],
+        vec![button(from, true)],
+        vec![Event::PointerMoved(mid)],
+        vec![Event::PointerMoved(to)],
+        vec![button(to, false)],
+        vec![],
+    ] {
+        bar.frame(&mut s, events);
+    }
+    bar.settle(&mut s);
+    assert_eq!(history_bar::marker_position(&s), 0, "ganz am Anfang");
+}
+
+#[test]
+fn pfeiltasten_am_marker_bewegen_ihn() {
+    let (mut s, _) = chain_model();
     let mut bar = Bar::new(SIZE);
     bar.settle(&mut s);
     // Ohne Fokus bleibt alles.
     bar.key(&mut s, Key::ArrowLeft);
-    assert_eq!(history_bar::marker_position(&s, m), 3);
+    assert_eq!(history_bar::marker_position(&s), 3);
     let marker = bar.rects().marker.center();
     bar.click(&mut s, marker);
     bar.key(&mut s, Key::ArrowLeft);
-    assert_eq!(history_bar::marker_position(&s, m), 2);
+    assert_eq!(history_bar::marker_position(&s), 2);
     bar.key(&mut s, Key::ArrowLeft);
-    assert_eq!(history_bar::marker_position(&s, m), 1);
+    assert_eq!(history_bar::marker_position(&s), 1);
     bar.key(&mut s, Key::ArrowRight);
-    assert_eq!(history_bar::marker_position(&s, m), 2);
+    assert_eq!(history_bar::marker_position(&s), 2);
     bar.key(&mut s, Key::ArrowRight);
-    assert_eq!(history_bar::marker_position(&s, m), 3);
-    assert!(s.document.rollbacks().is_empty());
+    assert_eq!(history_bar::marker_position(&s), 3);
 }
 
 #[test]
 fn playback_buttons_move_the_marker() {
-    let (mut s, [_, _, m]) = chain_model();
+    let (mut s, _) = chain_model();
     let mut bar = Bar::new(SIZE);
     bar.settle(&mut s);
     let r = bar.rects();
     assert!(!label(&r, "Einen Schritt vor").2, "am Ende gesperrt");
     bar.click(&mut s, label(&r, "Zum Anfang").1.center());
-    assert_eq!(history_bar::marker_position(&s, m), 0);
+    assert_eq!(history_bar::marker_position(&s), 0);
     let r = bar.rects();
     assert!(!label(&r, "Einen Schritt zurück").2, "am Anfang gesperrt");
     bar.click(&mut s, label(&r, "Einen Schritt vor").1.center());
-    assert_eq!(history_bar::marker_position(&s, m), 1);
+    assert_eq!(history_bar::marker_position(&s), 1);
     bar.click(&mut s, label(&r, "Zum Ende").1.center());
-    assert_eq!(history_bar::marker_position(&s, m), 3);
+    assert_eq!(history_bar::marker_position(&s), 3);
     bar.click(&mut s, label(&r, "Einen Schritt zurück").1.center());
-    assert_eq!(history_bar::marker_position(&s, m), 2);
+    assert_eq!(history_bar::marker_position(&s), 2);
 }
 
 #[test]
 fn play_moves_one_step_every_600_ms_and_stops_at_the_end() {
-    let (mut s, [_, _, m]) = chain_model();
-    history_bar::to_start(&mut s, m).unwrap();
+    let (mut s, _) = chain_model();
+    history_bar::to_start(&mut s).unwrap();
     let mut bar = Bar::new(SIZE);
     bar.settle(&mut s);
     let play = label(&bar.rects(), "Abspielen").1.center();
@@ -267,14 +306,14 @@ fn play_moves_one_step_every_600_ms_and_stops_at_the_end() {
         bar.rects().buttons.iter().any(|(n, ..)| n == "Anhalten"),
         "läuft"
     );
-    let start = history_bar::marker_position(&s, m);
+    let start = history_bar::marker_position(&s);
     assert!(start <= 1, "{start}");
     // 0,1 s je Bild: nach 0,6 s ein Schritt weiter.
     bar.step = 0.1;
     let mut seen = vec![start];
     for _ in 0..40 {
         bar.frame(&mut s, vec![]);
-        let p = history_bar::marker_position(&s, m);
+        let p = history_bar::marker_position(&s);
         if seen.last() != Some(&p) {
             seen.push(p);
         }
@@ -312,11 +351,11 @@ fn play_moves_one_step_every_600_ms_and_stops_at_the_end() {
 }
 
 #[test]
-fn no_selected_body_shows_hint_and_disabled_buttons() {
+fn empty_document_shows_before_step_one_and_disabled_buttons() {
     let mut s = AppState::new();
     let mut bar = Bar::new(SIZE);
     let texts = bar.settle(&mut s);
-    assert!(texts.iter().any(|t| t == "Körper wählen"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Vor Schritt 1"), "{texts:?}");
     let r = bar.rects();
     assert!(r.steps.is_empty());
     assert_eq!(r.buttons.len(), 5, "{:?}", r.buttons);
@@ -325,9 +364,35 @@ fn no_selected_body_shows_hint_and_disabled_buttons() {
 }
 
 #[test]
+fn leiste_zeigt_keinen_koerper_waehlen_text() {
+    // Weder ohne noch mit Körpern fordert die Leiste, einen Körper zu wählen: sie gilt dem ganzen
+    // Dokument.
+    let mut s = AppState::new();
+    let mut bar = Bar::new(SIZE);
+    let texts = bar.settle(&mut s);
+    assert!(
+        !texts.iter().any(|t| t.contains("Körper wählen")),
+        "{texts:?}"
+    );
+    let (mut s, _) = chain_model();
+    s.create_box(DVec3::splat(4.0)).unwrap();
+    let texts = bar.settle(&mut s);
+    assert!(
+        !texts.iter().any(|t| t.contains("Körper wählen")),
+        "{texts:?}"
+    );
+    let r = bar.rects();
+    assert!(
+        r.buttons.iter().all(|(n, ..)| n != "Alles aktivieren"),
+        "{:?}",
+        r.buttons
+    );
+}
+
+#[test]
 fn inactive_steps_are_dimmed() {
     let (mut s, [_, e, m]) = chain_model();
-    history_bar::move_marker(&mut s, m, 1).unwrap();
+    history_bar::move_marker(&mut s, 1).unwrap();
     let mut bar = Bar::new(SIZE);
     let texts = bar.settle(&mut s);
     let r = bar.rects();
@@ -337,8 +402,8 @@ fn inactive_steps_are_dimmed() {
 
 #[test]
 fn status_at_the_start_does_not_say_step_zero() {
-    let (mut s, [_, _, m]) = chain_model();
-    history_bar::move_marker(&mut s, m, 0).unwrap();
+    let (mut s, _) = chain_model();
+    history_bar::to_start(&mut s).unwrap();
     let mut bar = Bar::new(SIZE);
     let texts = bar.settle(&mut s);
     assert!(texts.iter().any(|t| t == "Vor Schritt 1"), "{texts:?}");
@@ -346,44 +411,32 @@ fn status_at_the_start_does_not_say_step_zero() {
 }
 
 #[test]
-fn global_marker_offers_activate_all() {
-    let (mut s, [_, e, m]) = chain_model();
-    // Der globale Marker steht hinter der Extrusion: das Verschieben ist zurückgesetzt.
+fn the_global_marker_is_the_only_marker() {
+    let (mut s, [_, _, m]) = chain_model();
+    // Der Marker des Dokuments steht hinter der Extrusion: das Verschieben ist zurückgesetzt.
     s.document.set_marker(2).unwrap();
     s.refresh();
     let mut bar = Bar::new(SIZE);
     let texts = bar.settle(&mut s);
-    assert!(
-        texts.iter().any(|t| t == "Gesamter Verlauf zurückgesetzt"),
-        "{texts:?}"
-    );
+    assert!(texts.iter().any(|t| t == "Schritt 2 von 3"), "{texts:?}");
     let r = bar.rects();
     assert_eq!(r.dimmed, vec![m]);
-    // Vorwärts geht es nicht über den globalen Marker hinaus.
-    assert!(!label(&r, "Einen Schritt vor").2);
-    assert!(!label(&r, "Zum Ende").2);
-    // Ein Schritt zurück und wieder vor: keine Stelle bleibt (der Körper ist nicht gesperrt).
+    // Vorwärts geht es bis ans Ende, ohne „Alles aktivieren“ und ohne Rückrollstelle.
+    assert!(r.buttons.iter().all(|(n, ..)| n != "Alles aktivieren"));
+    assert!(label(&r, "Einen Schritt vor").2);
+    assert!(label(&r, "Zum Ende").2);
     bar.click(&mut s, label(&r, "Einen Schritt zurück").1.center());
-    assert_eq!(s.document.rollbacks(), &[e]);
-    bar.click(&mut s, label(&r, "Einen Schritt vor").1.center());
-    assert!(
-        s.document.rollbacks().is_empty(),
-        "{:?}",
-        s.document.rollbacks()
-    );
-    assert!(!history_bar::is_locked(&s, m));
-    let all = label(&bar.rects(), "Alles aktivieren").1;
-    bar.click(&mut s, all.center());
-    assert_eq!(s.document.marker(), s.document.features().len());
-    let texts = bar.settle(&mut s);
-    assert!(!texts.iter().any(|t| t == "Gesamter Verlauf zurückgesetzt"));
+    assert_eq!(history_bar::marker_position(&s), 1);
+    bar.click(&mut s, label(&r, "Zum Ende").1.center());
+    assert_eq!(history_bar::marker_position(&s), 3);
+    bar.settle(&mut s);
     assert!(bar.rects().dimmed.is_empty());
 }
 
 #[test]
 fn long_chain_scrolls_and_marker_stays_reachable() {
     let mut s = AppState::new();
-    let b = s.create_box(DVec3::splat(4.0)).unwrap();
+    s.create_box(DVec3::splat(4.0)).unwrap();
     // Jedes Verschieben ein eigener Schritt (`move_body` erhöhte das letzte).
     for _ in 0..59 {
         let body = s.bodies[0].source;
@@ -396,8 +449,7 @@ fn long_chain_scrolls_and_marker_stays_reachable() {
         )
         .unwrap();
     }
-    let tip = s.history_body().unwrap();
-    assert_eq!(history_bar::steps(&s, tip).len(), 60);
+    assert_eq!(history_bar::steps(&s).len(), 60);
     let mut bar = Bar::new(vec2(1100.0, 700.0));
     bar.settle(&mut s);
     let r = bar.rects();
@@ -415,8 +467,7 @@ fn long_chain_scrolls_and_marker_stays_reachable() {
     // Zum Anfang: die Leiste rollt mit.
     bar.click(&mut s, label(&r, "Zum Anfang").1.center());
     bar.settle(&mut s);
-    assert_eq!(history_bar::marker_position(&s, tip), 0);
-    assert_eq!(s.document.rollbacks(), &[b]);
+    assert_eq!(history_bar::marker_position(&s), 0);
     let r = bar.rects();
     assert!(
         r.strip.contains(r.marker.center()),
@@ -488,7 +539,7 @@ fn bar_does_not_overlap_toolbar() {
 
 #[test]
 fn bar_is_locked_while_a_prompt_is_open() {
-    let (mut s, [_, _, m]) = chain_model();
+    let (mut s, _) = chain_model();
     let mut bar = Bar::new(SIZE);
     let rect = history_bar::default_rect(Rect::from_min_size(Pos2::ZERO, SIZE));
     for _ in 0..3 {
@@ -510,7 +561,7 @@ fn bar_is_locked_while_a_prompt_is_open() {
     }
     let r = bar.rects();
     assert!(r.buttons.iter().all(|(.., on)| !on), "{:?}", r.buttons);
-    assert_eq!(history_bar::marker_position(&s, m), 3);
+    assert_eq!(history_bar::marker_position(&s), 3);
 }
 
 #[test]
@@ -559,19 +610,11 @@ fn narrow_bar_keeps_the_status_text_clear_of_the_steps() {
     // Schritte.
     let r = bar.rects();
     assert_strip_clear_of_status(&r, "zwei Schritte", 2.0 * 30.0);
-    // Mit „Gesamter Verlauf zurückgesetzt“ und „Alles aktivieren“.
-    s.document.set_marker(1).unwrap();
-    s.refresh();
+    // Marker am Anfang: der Stand heißt „Vor Schritt 1“ (kurz „0/2“), die Reihe bleibt frei.
+    history_bar::to_start(&mut s).unwrap();
     bar.settle(&mut s);
     let r = bar.rects();
-    assert!(
-        r.buttons.iter().any(|(n, ..)| n == "Alles aktivieren"),
-        "{:?}",
-        r.buttons
-    );
-    // Nur das Warnzeichen als Knopf; die Reihe zeigt noch einen Schritt.
-    assert!(r.status != Rect::NOTHING);
-    assert_strip_clear_of_status(&r, "zurückgesetzt", 30.0);
+    assert_strip_clear_of_status(&r, "am Anfang", 2.0 * 30.0);
 }
 
 #[test]
@@ -585,4 +628,82 @@ fn wide_bar_shows_the_full_status_text() {
     let r = bar.rects();
     assert!(r.status != Rect::NOTHING);
     assert_strip_clear_of_status(&r, "breit", 3.0 * 30.0);
+}
+
+/// Ein Bild der Leiste mit anschließender Beobachtung für Rückgängig, wie in `PlanoraApp`.
+fn gesture_frame(ctx: &egui::Context, ws: &mut Workspace, time: f64, events: Vec<Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+        time: Some(time),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| {
+        history_bar::show(ui.ctx(), &mut ws.active_tab_mut().state)
+    });
+    out.drop_without_applying_deltas();
+    ws.observe_history(history_bar::is_playing(ctx));
+}
+
+#[test]
+fn abspielen_ist_ein_rueckgaengig_schritt() {
+    let mut ws = library_ws();
+    {
+        let s = &mut ws.active_tab_mut().state;
+        s.create_box(DVec3::splat(4.0)).unwrap();
+        s.move_body(0, DVec3::X).unwrap();
+        s.create_box(DVec3::splat(2.0)).unwrap();
+    }
+    ws.observe_history(false);
+    history_bar::to_start(&mut ws.active_tab_mut().state).unwrap();
+    ws.observe_history(false);
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    theme::apply(&ctx, true);
+    let mut time = 0.0;
+    gesture_frame(&ctx, &mut ws, time, vec![]);
+    gesture_frame(&ctx, &mut ws, time + 0.01, vec![]);
+    let before = ws.active_tab().history().undo_len();
+    let play = history_bar::bar_rects(&ctx)
+        .buttons
+        .iter()
+        .find(|b| b.0 == "Abspielen")
+        .expect("Knopf Abspielen")
+        .1
+        .center();
+    for pressed in [true, false] {
+        time += 0.1;
+        let ev = vec![
+            Event::PointerMoved(play),
+            Event::PointerButton {
+                pos: play,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ];
+        gesture_frame(&ctx, &mut ws, time, ev);
+    }
+    let mut max_during = before;
+    for _ in 0..80 {
+        time += 0.1;
+        gesture_frame(&ctx, &mut ws, time, vec![]);
+        if !history_bar::is_playing(&ctx) {
+            break;
+        }
+        // Solange es läuft, kommt kein Eintrag dazu; erst das Ende der Geste schreibt ihn.
+        max_during = max_during.max(ws.active_tab().history().undo_len());
+    }
+    assert!(!history_bar::is_playing(&ctx), "Wiedergabe ist zu Ende");
+    assert_eq!(max_during, before, "während der Wiedergabe kein Eintrag");
+    gesture_frame(&ctx, &mut ws, time + 0.1, vec![]);
+    let state = &ws.active_tab().state;
+    assert_eq!(history_bar::marker_position(state), 3, "am Ende");
+    let h = ws.active_tab().history();
+    assert_eq!(
+        h.undo_len(),
+        before + 1,
+        "die ganze Wiedergabe: ein Schritt"
+    );
+    assert_eq!(h.undo_label(), Some("Zeitleistenmarke setzen"));
 }

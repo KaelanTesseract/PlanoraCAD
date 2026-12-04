@@ -260,6 +260,7 @@ impl Document {
             return Ok(ids);
         };
         self.features.retain(|f| !ids.contains(&f.id));
+        self.timeline_groups.forget(&ids);
         for s in &shapes {
             self.step_shapes.remove(s);
         }

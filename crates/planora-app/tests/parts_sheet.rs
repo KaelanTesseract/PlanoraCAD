@@ -2028,3 +2028,34 @@ fn parts_list_hint_names_hidden_bodies() {
     let shot = h.settle();
     assert!(!shot.has("1 ausgeblendeter Körper ist nicht in der Stückliste."));
 }
+
+/// Umordnen in der Zeitleiste (Task 8): Die Zeilen der Stückliste folgen der neuen Reihenfolge,
+/// eigene Texte bleiben an ihrem Körper (Schlüssel nach Herkunft, nicht nach Stelle).
+#[test]
+fn reorder_keeps_row_texts_with_their_body() {
+    use planora_feature::{DropGroup, DropTarget};
+    let (mut st, f) = boxes(3);
+    let key = st.document.parts_rows()[1].keys[0];
+    st.document
+        .set_parts_override(
+            key,
+            RowOverride {
+                name: FieldValue::Text("Deckel".into()),
+                ..RowOverride::default()
+            },
+        )
+        .unwrap();
+    let names = |st: &AppState| -> Vec<String> {
+        st.document
+            .parts_cells()
+            .iter()
+            .map(|r| r[1].clone())
+            .collect()
+    };
+    assert_eq!(names(&st), ["Quader 1", "Deckel", "Quader 3"]);
+    st.document
+        .move_steps(&[f[2]], DropTarget::Before(f[0]), DropGroup::Outside)
+        .unwrap();
+    assert_eq!(names(&st), ["Quader 3", "Quader 1", "Deckel"]);
+    assert_eq!(st.document.parts_rows()[2].keys, vec![key]);
+}

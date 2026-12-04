@@ -227,6 +227,22 @@ pub enum PendingPick {
     NewSketch,
 }
 
+/// Bearbeiten eines Schritts mit vorübergehendem Markersprung (Spec §4.10, wie Fusion): Der
+/// Marker steht hinter dem bearbeiteten Schritt `step`; beim Bestätigen oder Abbrechen kehrt er
+/// auf `m0` zurück. Rückgängig-Bilder, Speichern und Autosicherung schreiben `m0`
+/// ([`AppState::snapshot`]), der Sprung selbst ist kein Rückgängig-Schritt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditMarker {
+    /// Marker vor dem Bearbeiten (Zahl der aktiven Schritte).
+    pub m0: usize,
+    /// Der bearbeitete Schritt.
+    pub step: FeatureId,
+    /// Der erste Schritt hinter `m0` beim Öffnen (`None`: `m0` war das Ende). Die Rückkehr
+    /// stellt den Marker vor ihn: So zählen Schritte, die während der Bearbeitung vor `m0`
+    /// eingefügt oder gelöscht wurden, mit (Review Focus 2).
+    rest: Option<FeatureId>,
+}
+
 /// Alles, was die Oberfläche anzeigt. Enthält keine egui-Typen und ist deshalb testbar.
 pub struct AppState {
     /// Das Feature-Dokument; Quelle aller Körper.
@@ -274,9 +290,27 @@ pub struct AppState {
     name_counters: BTreeMap<String, u64>,
     /// Im Browser gewähltes Feature (bis zum Feature-Baum: eine Skizze).
     pub selected_feature: Option<FeatureId>,
-    /// Für die Verlaufsleiste gewählter Körper (Spitze oder ein Schritt seiner Kette), wie
-    /// gewählt; gelesen wird er über [`AppState::history_body`].
-    history_choice: Option<FeatureId>,
+    /// In der Zeitleiste gewählte Schritte in Listenordnung (Spec §4.7); je Tab, nicht im
+    /// Rückgängig. Gelöschte Kennungen fallen in `refresh` heraus.
+    pub timeline_selection: Vec<FeatureId>,
+    /// Anker der Umschalt-Auswahl: der letzte einfache Klick oder Strg-Klick, der hinzufügte.
+    pub timeline_anchor: Option<FeatureId>,
+    /// Schritt, zu dem die Zeitleiste im nächsten Bild rollt (einmalig; „In Zeitleiste suchen“).
+    pub timeline_reveal: Option<FeatureId>,
+    /// Aufgeklappte Zeitleistengruppen (Spec §4.5); je Tab, nicht im Rückgängig, nicht gespeichert.
+    /// Nach dem Öffnen steht nur die Gruppe darin, in der der Marker zwischen zwei Mitgliedern
+    /// steht. Wer nicht darin steht, ist zugeklappt.
+    pub timeline_expanded: std::collections::BTreeSet<planora_feature::TimelineGroupId>,
+    /// Gruppe, die gerade in der Klammer umbenannt wird, mit dem getippten Namen (Enter übernimmt,
+    /// Esc oder Fokusverlust ohne Enter bricht ab); je Tab, nicht im Rückgängig.
+    pub timeline_group_rename: Option<(planora_feature::TimelineGroupId, String)>,
+    /// Gruppe, für die die Rückfrage „Löschen“ offen ist (nur Gruppe oder samt Inhalt).
+    pub pending_timeline_group_delete: Option<planora_feature::TimelineGroupId>,
+    /// Taste „Abspielen/Anhalten“ der Zeitleiste: die Leiste (sie kennt den egui-Kontext)
+    /// schaltet im nächsten Bild um.
+    pub timeline_play_toggle: bool,
+    /// Zeile, zu der der Feature-Baum im nächsten Bild rollt (einmalig; „Im Browser suchen“).
+    pub tree_reveal: Option<FeatureId>,
     /// Auf- und zugeklappte Ordner des Feature-Baums (je Tab).
     pub tree_folders: crate::browser::FolderState,
     /// Aufgeklappte Skizzengruppen im Ordner „Skizzen“ (Skizzen 11b; Ansicht, nicht Dokument).
@@ -366,6 +400,14 @@ pub struct AppState {
     /// Plug-in-Körper, die der Nutzer bearbeiten will (Doppelklick, „Bearbeiten“): die App ruft
     /// `on-edit-body` beim Besitzer ([`crate::plugin_bodies::deliver_edits`]).
     pub plugin_edit_requests: Vec<FeatureId>,
+    /// Vorübergehender Markersprung beim Bearbeiten eines Schritts (Spec §4.10, wie Fusion):
+    /// gesetzt von [`AppState::begin_edit_marker`], beendet von [`AppState::end_edit_marker`].
+    pub edit_marker: Option<EditMarker>,
+    /// Bild des Dokuments vor dem Öffnen der Bearbeitung (echter Marker `m0`) und Bild gleich
+    /// nach dem Sprung (Marker `m0`, mit allem, was das Nachrechnen der übersprungenen Schritte
+    /// in die Definitionen zurückschreibt). Gleicht das Dokument beim Ende noch dem zweiten,
+    /// wurde nichts geändert: Dann gilt wieder genau das erste (Abbrechen hinterlässt nichts).
+    edit_before: Option<(planora_feature::Snapshot, Option<planora_feature::Snapshot>)>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
@@ -484,6 +526,11 @@ pub struct AppState {
     /// gehört Esc dem Fenster: Die offene Skizze bricht damit nicht auch ihr Werkzeug ab
     /// (Gesamtprüfung M1).
     pub insert_dialog_open: bool,
+    /// Ist im Tab ein Erzeugen- oder Bearbeiten-Dialog oder eine Rückfrage offen
+    /// ([`crate::workspace::DocTab::dialog_open`], Stand vor dem Zeichnen der Zeitleiste)? Dann
+    /// ist Umordnen in der Zeitleiste gesperrt (Spec §4.4): Offene Dialoge halten Körperindizes,
+    /// die ein Umordnen still auf andere Körper zeigen ließe.
+    pub dialog_open: bool,
     /// Vorschau eines offenen Einfügen-Fensters (Skizzen 9, „DXF einfügen“): Linienzüge in
     /// Skizzenkoordinaten auf der gewählten Ebene, als Linien über der Ansicht gezeichnet.
     pub insert_preview: Option<InsertPreview>,
@@ -1071,7 +1118,14 @@ impl AppState {
             clip_request: None,
             name_counters: BTreeMap::new(),
             selected_feature: None,
-            history_choice: None,
+            timeline_selection: Vec::new(),
+            timeline_anchor: None,
+            timeline_reveal: None,
+            timeline_expanded: std::collections::BTreeSet::new(),
+            timeline_group_rename: None,
+            pending_timeline_group_delete: None,
+            timeline_play_toggle: false,
+            tree_reveal: None,
             tree_folders: crate::browser::FolderState::default(),
             tree_groups_open: std::collections::BTreeSet::new(),
             browser_sketches: Vec::new(),
@@ -1107,6 +1161,8 @@ impl AppState {
             rename_drawing_draft: None,
             edit_request: None,
             plugin_edit_requests: Vec::new(),
+            edit_marker: None,
+            edit_before: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
             plugin_owners: BTreeMap::new(),
@@ -1148,6 +1204,7 @@ impl AppState {
             plugin_message: None,
             texts_due: false,
             insert_dialog_open: false,
+            dialog_open: false,
             insert_preview: None,
             insert_grips: None,
             canvas_preview: None,
@@ -1298,6 +1355,7 @@ impl AppState {
             .retain(|id, _| self.document.mesh(*id).is_some());
         self.bodies = bodies;
         self.bodies_revision += 1;
+        self.forget_gone_timeline_ids();
         let new: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
         let map = |i: usize| -> Option<usize> {
             let mut r = *old.get(i)?;
@@ -1376,33 +1434,6 @@ impl AppState {
                 .and_then(|sk| sk.point_xyz(point).ok())
                 .map(|_| pick),
         }
-    }
-
-    /// Wählt den Körper der Verlaufsleiste (`None`: Standard, der letzte Körper). Unabhängig
-    /// von `selected_body` (Index in der Körperliste für die Eigenschaften).
-    pub fn select_body(&mut self, tip: Option<FeatureId>) {
-        self.history_choice = tip;
-        // Eine andere Wahl verdrängt die Skizzengruppe (Skizzen 11b).
-        if tip.is_some() {
-            self.browser_group = None;
-        }
-    }
-
-    /// Körper der Verlaufsleiste als Spitze ([`Document::body_tips`]): der gewählte, solange er
-    /// eine Spitze ist; ist er in einem späteren Schritt aufgegangen (Verschieben, Vereinigen),
-    /// dessen Spitze; gibt es ihn nicht mehr oder ist nichts gewählt, der letzte Körper.
-    /// `None` ohne Körper. Jedes Tab hat einen eigenen Zustand und damit eine eigene Wahl.
-    pub fn history_body(&self) -> Option<FeatureId> {
-        let tips = self.document.body_tips();
-        if let Some(c) = self.history_choice {
-            if tips.contains(&c) {
-                return Some(c);
-            }
-            if let Some(t) = tips.iter().find(|t| self.document.chain(**t).contains(&c)) {
-                return Some(*t);
-            }
-        }
-        tips.last().copied()
     }
 
     /// Ist der Körper `j` (Index in `bodies`) gerade ausgeblendet (selbst oder über den Ordner)?
@@ -1488,6 +1519,36 @@ impl AppState {
                 && self.selected_origin.is_none()
                 && self.document.sketch_groups().group(*g).is_some()
         })
+    }
+
+    /// Gelöschte Schritte fallen aus der Zeitleistenwahl und den einmaligen Rollwünschen heraus
+    /// (auch nach Rückgängig, das ebenfalls `refresh` aufruft).
+    fn forget_gone_timeline_ids(&mut self) {
+        let doc = &self.document;
+        let there = |id: &FeatureId| doc.feature(*id).is_some();
+        self.timeline_selection.retain(there);
+        self.timeline_anchor = self.timeline_anchor.filter(there);
+        self.timeline_reveal = self.timeline_reveal.filter(there);
+        self.tree_reveal = self.tree_reveal.filter(there);
+        // Gruppen, die es nicht mehr gibt (aufgelöst, Rückgängig), verlieren Klappzustand und
+        // Umbenennen.
+        let groups = self.document.timeline_groups();
+        self.timeline_expanded
+            .retain(|g| groups.group(*g).is_some());
+        if self
+            .pending_timeline_group_delete
+            .is_some_and(|g| groups.group(g).is_none())
+        {
+            self.pending_timeline_group_delete = None;
+        }
+        if self
+            .timeline_group_rename
+            .as_ref()
+            .is_some_and(|(g, _)| groups.group(*g).is_none())
+        {
+            self.timeline_group_rename = None;
+        }
+        self.open_marker_group();
     }
 
     /// Fenster und Wahl einer Skizzengruppe, die es nicht mehr gibt, entfallen (Skizzen 11b).
@@ -1888,26 +1949,186 @@ impl AppState {
     }
 
     /// Stand der Zeitleiste zum Speichern (eine offene Skizze wird vorher mit `try_close_sketch`
-    /// ins Dokument geschrieben; das ist Sache des Aufrufers).
+    /// ins Dokument geschrieben; das ist Sache des Aufrufers). Während einer Bearbeitung mit
+    /// Markersprung ([`EditMarker`]) trägt das Bild den Marker der Rückkehr (`m0`), nicht den
+    /// vorübergehenden: Rückgängig-Bilder, Speichern und Autosicherung kennen den Sprung nicht.
     pub fn snapshot(&self) -> planora_feature::Snapshot {
-        self.document.snapshot()
+        let mut s = self.document.snapshot();
+        if self.edit_marker.is_some() {
+            s.marker = self.edit_return_marker();
+        }
+        s
+    }
+
+    /// Marker, auf den eine Bearbeitung zurückkehrt: vor den ersten Schritt, der beim Öffnen
+    /// hinter `m0` stand; war `m0` das Ende, wieder das Ende. Ist jener Schritt fort, `m0`,
+    /// höchstens die Länge der Liste. Ohne Bearbeitung der jetzige Marker.
+    pub(crate) fn edit_return_marker(&self) -> usize {
+        let Some(e) = &self.edit_marker else {
+            return self.document.marker();
+        };
+        let len = self.document.features().len();
+        match e.rest {
+            None => len,
+            Some(id) => self.document.index_of(id).unwrap_or(e.m0.min(len)),
+        }
+    }
+
+    /// Beginnt das Bearbeiten von `step` (Spec §4.10): merkt den Marker `m0` und setzt den Marker
+    /// hinter den Schritt (Index + 1), direkt im Dokument und ohne eine offene Skizze zu beenden.
+    /// Das ist kein Rückgängig-Schritt ([`AppState::snapshot`] liefert weiter `m0`). Läuft schon
+    /// eine Bearbeitung, bleibt ihr `m0`.
+    pub fn begin_edit_marker(&mut self, step: FeatureId) -> Result<(), String> {
+        let Some(idx) = self.document.index_of(step) else {
+            return self.fail(tr!("tree-feature-gone"));
+        };
+        let (m0, rest) = match &self.edit_marker {
+            Some(e) => (e.m0, e.rest),
+            None => {
+                let m = self.document.marker();
+                self.edit_before = Some((self.document.snapshot(), None));
+                (m, self.document.features().get(m).map(|f| f.id))
+            }
+        };
+        // Ein zweites Öffnen zählt als unverändert nur, solange seit dem Sprung nichts geschah.
+        let untouched = self.edit_untouched();
+        self.edit_marker = Some(EditMarker { m0, step, rest });
+        self.jump_marker(idx + 1);
+        let jumped = untouched.then(|| self.snapshot());
+        if let Some((_, j)) = self.edit_before.as_mut() {
+            *j = jumped;
+        }
+        Ok(())
+    }
+
+    /// Beendet das Bearbeiten (Bestätigen oder Abbrechen): Der Marker kehrt auf `m0` zurück
+    /// (höchstens die Länge der Liste, vor `m0` eingefügte Schritte zählen mit) und das Dokument
+    /// rechnet neu, was sich geändert hat. Ohne Bearbeitung geschieht nichts.
+    ///
+    /// Gleicht das Dokument noch dem Stand gleich nach dem Sprung (Abbrechen, oder Bestätigen
+    /// ohne Änderung), gilt wieder genau das Bild vor dem Öffnen: Auch was das Nachrechnen der
+    /// übersprungenen Schritte zurückgeschrieben hat (Skizzen-Hinweise, Leinwandlage,
+    /// Stücklistenblätter), fällt weg, und es entsteht kein Schritt. Sonst bleibt alles, und die
+    /// Änderung wird mit dem Nachgerechneten genau ein Schritt.
+    pub fn end_edit_marker(&mut self) {
+        if self.edit_marker.is_none() {
+            return;
+        }
+        let back = self.edit_return_marker();
+        let untouched = self.edit_untouched();
+        self.edit_marker = None;
+        let before = self.edit_before.take().map(|(b, _)| b);
+        self.jump_marker(back);
+        // Nur zurückholen, was das Nachrechnen wirklich geändert hat.
+        if let (true, Some(before)) = (untouched, before)
+            && !self.document.snapshot().same_content(&before)
+        {
+            if let Err(e) = self.document.restore(before) {
+                self.message = Some(e.to_string());
+            }
+            self.refresh();
+        }
+    }
+
+    /// Gleicht das Dokument (mit dem Marker der Rückkehr) dem Stand gleich nach dem Sprung?
+    /// Ohne Bearbeitung: wahr.
+    fn edit_untouched(&self) -> bool {
+        match (&self.edit_marker, &self.edit_before) {
+            (None, _) => true,
+            (Some(_), Some((_, Some(jumped)))) => self.snapshot().same_content(jumped),
+            (Some(_), _) => false,
+        }
+    }
+
+    /// Wie [`AppState::end_edit_marker`], aber nur, wenn gerade `step` bearbeitet wird.
+    pub fn end_edit_of(&mut self, step: FeatureId) {
+        if self.edit_marker.is_some_and(|e| e.step == step) {
+            self.end_edit_marker();
+        }
+    }
+
+    /// Setzt nach einem misslungenen Öffnen die Bearbeitung von vorher (`before`) wieder ein:
+    /// ohne eine war es keine Bearbeitung, sonst steht der Marker wieder hinter ihrem Schritt.
+    pub(crate) fn restore_edit_marker(&mut self, before: Option<EditMarker>) {
+        match before {
+            None => self.end_edit_marker(),
+            Some(e) => {
+                self.edit_marker = Some(e);
+                if let Some(idx) = self.document.index_of(e.step) {
+                    self.jump_marker(idx + 1);
+                }
+            }
+        }
+    }
+
+    /// Der Marker steht nie in einer zugeklappten Gruppe (Spec §4.2): Steht er zwischen zwei
+    /// Mitgliedern einer Gruppe (Marker setzen, Rückgängig, Wiederholen, Bearbeiten), ist sie
+    /// aufgeklappt. Kein Rückgängig-Schritt; läuft bei jedem `refresh` und am Ende von
+    /// [`AppState::restore_document`] (auch ohne Neuberechnung).
+    pub(crate) fn open_marker_group(&mut self) {
+        let inside = crate::history_bar::initial_expanded(&self.document);
+        self.timeline_expanded.extend(inside);
+    }
+
+    /// Setzt den Marker auf `n` (sofern er nicht schon dort steht) und leitet die Körper neu ab.
+    fn jump_marker(&mut self, n: usize) {
+        if n == self.document.marker() {
+            return;
+        }
+        if let Err(e) = self.document.set_marker(n) {
+            self.message = Some(e.to_string());
+            return;
+        }
+        self.refresh();
+    }
+
+    /// Warum die Zeitleiste gerade gesperrt ist, weil ein Schritt bearbeitet wird (Spec §4.10:
+    /// kein Ziehen, kein Abspielen, kein Setzen des Markers).
+    pub fn edit_lock(&self) -> Option<String> {
+        self.edit_marker.map(|_| tr!("history-editing"))
     }
 
     /// Neuer Zustand aus einem geladenen Stand: Dokument aufbauen und berechnen, Namenszähler
     /// fortsetzen, Körper ableiten, Ansicht einpassen.
     pub fn from_snapshot(snapshot: planora_feature::Snapshot) -> Result<AppState, String> {
+        Self::from_snapshot_for(snapshot, false)
+    }
+
+    /// Wie [`AppState::from_snapshot`]; `read_only` (eine ältere, schreibgeschützte Version eines
+    /// Projekts) wählt den Hinweis zu verworfenen Rückrollstellen ohne den Satz zum Speichern.
+    pub fn from_snapshot_for(
+        snapshot: planora_feature::Snapshot,
+        read_only: bool,
+    ) -> Result<AppState, String> {
         let mut s = AppState::new();
         let dissolved = snapshot.dissolved_patterns;
+        let dropped = snapshot.dropped_rollbacks;
         s.document =
             Document::from_snapshot(snapshot, s.chord_tolerance).map_err(|e| e.to_string())?;
         s.rebuild_name_counters();
         s.refresh();
+        s.timeline_expanded = crate::history_bar::initial_expanded(&s.document);
         s.frame_all();
         // Die frische Kamera kennt das freie Rechteck noch nicht.
         s.fit_pending = true;
         // Skizzen 5: Muster in einer Schleife hat das Laden aufgelöst; die Meldung sagt es.
         if dissolved > 0 {
             s.message = Some(tr!("state-patterns-dissolved-on-load", n = dissolved));
+        }
+        // Rückrollstellen gibt es nicht mehr; die Datei hatte welche (Format 11). Das Dokument
+        // gilt als unverändert, erst Speichern schreibt ohne sie. Steht schon eine Meldung (Muster
+        // aufgelöst, ein Körper scheitert), kommt der Hinweis mit in sie: `info` endet mit der
+        // ersten Meldung (`DocTab::observe_history`) und wäre sonst nie zu sehen.
+        if dropped > 0 {
+            let hint = if read_only {
+                tr!("open-rollbacks-dropped-readonly")
+            } else {
+                tr!("open-rollbacks-dropped")
+            };
+            match s.message.take() {
+                Some(m) => s.message = Some(format!("{m} {hint}")),
+                None => s.info = Some(hint),
+            }
         }
         Ok(s)
     }
@@ -1955,6 +2176,10 @@ impl AppState {
         let visibility_before = self.document.visibility().clone();
         let groups_before = self.document.sketch_groups().clone();
         let kind = self.document.restore(s).map_err(|e| e.to_string())?;
+        // Eine Bearbeitung endet ohne Rückkehr: Es gilt der Marker des zurückgeholten Bilds
+        // (Ruling F1).
+        self.edit_marker = None;
+        self.edit_before = None;
         self.forget_gone_groups();
         self.rebuild_name_counters();
         // Eine offene Skizze verwerfen: Ihr Entwurf (samt Verlauf) gehört zum alten Dokument.
@@ -1968,6 +2193,8 @@ impl AppState {
         self.pending_pick = None;
         self.calibrate = None;
         self.drag_move = None;
+        self.timeline_group_rename = None;
+        self.pending_timeline_group_delete = None;
         self.pending_delete = None;
         self.pending_delete_drawing = None;
         self.pending_delete_dimension = None;
@@ -2011,6 +2238,9 @@ impl AppState {
             RestoreKind::Annotations if had_marks && !left_sketch => self.rebuild_scene(),
             RestoreKind::Annotations => {}
         }
+        // Auch der schnelle Weg (nur Anmerkungen, etwa die Zeitleistengruppen nach „Nur Gruppe
+        // löschen“ und Rückgängig) läuft ohne `refresh`: nie ein Marker in zugeklappter Gruppe.
+        self.open_marker_group();
         if *self.document.visibility() != visibility_before
             || *self.document.sketch_groups() != groups_before
         {
@@ -2126,7 +2356,6 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
-        crate::history_bar::refuse_if_locked(self, &kind.all_dependencies())?;
         let label = base_name.map_or_else(|| kind.label(), str::to_string);
         let name = self.next_name(&label);
         match self
@@ -2391,7 +2620,13 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
-        crate::history_bar::refuse_if_locked(self, &kind.all_dependencies())?;
+        // Steht der Marker vor dem Ende, hängt das Einfügen spätere Verbraucher auf den neuen
+        // Schritt um (Spec §4.3). Löschen wäre dann keine Umkehr mehr: Es nähme die umgehängten
+        // Verbraucher als Abhängige mit. Bei einem Fehlschlag kommt darum das Bild von vorher
+        // zurück. Das ergibt keinen Rückgängig-Schritt, weil das Bild dem letzten Schritt gleicht
+        // (`same_content` in `DocTab::observe_document`).
+        let before = (self.document.marker() < self.document.features().len())
+            .then(|| self.document.snapshot());
         let id = match self
             .document
             .add_feature_with_formulas(name, kind, formulas)
@@ -2402,7 +2637,10 @@ impl AppState {
         match self.document.feature(id).map(|f| f.status.clone()) {
             Some(FeatureStatus::Ok) => Ok(id),
             status => {
-                let _ = self.document.delete_with_dependents(id);
+                let restored = before.is_some_and(|b| self.document.restore(b).is_ok());
+                if !restored {
+                    let _ = self.document.delete_with_dependents(id);
+                }
                 self.fail(status_message(status))
             }
         }
@@ -2445,8 +2683,6 @@ impl AppState {
         if delta == DVec3::ZERO {
             return Ok(());
         }
-        // Auch das Erweitern eines vorhandenen Verschiebens ist eine neue Aktion am Körper.
-        crate::history_bar::refuse_if_locked(self, &[r.feature])?;
         // Netz-Körper verschieben sich über ihre eigene Lage (Plan P10), ohne Feature.
         if self.is_mesh(index) {
             return self.move_mesh_body(r, delta);
@@ -4016,9 +4252,6 @@ impl AppState {
         let Some(frame) = self.document.plane_frame(id) else {
             return self.fail(tr!("state-plane-not-computed"));
         };
-        if let Some(why) = crate::history_bar::lock_reason(self, &[id]) {
-            return self.fail(why);
-        }
         self.try_close_sketch()?;
         self.add_sketch_in(SketchPlane::OnPlane(id), frame)
     }
@@ -4393,9 +4626,14 @@ impl AppState {
                 .texts()
                 .any(|(_, t)| planora_feature::text_refs::has_param_ref(&t.content))
         });
+        let closed = self.open_sketch_id();
         self.commit_draft()?;
         if param_texts {
             self.texts_due = true;
+        }
+        // „Skizze fertig stellen“ bestätigt das Bearbeiten: Der Marker kehrt zurück (Spec §4.10).
+        if let Some(id) = closed {
+            self.end_edit_of(id);
         }
         self.restore_camera();
         Ok(())
@@ -5190,7 +5428,9 @@ impl AppState {
     fn discard_sketch(&mut self) {
         self.sketch_draft = None;
         self.sketch_history = None;
-        if self.sketch_session.take().is_some() {
+        if let Some(se) = self.sketch_session.take() {
+            // Abbruch des Bearbeitens: Der Marker kehrt zurück (Spec §4.10).
+            self.end_edit_of(se.sketch);
             self.restore_camera();
         }
     }
@@ -6269,19 +6509,6 @@ impl AppState {
         self.selected_body.is_some_and(|i| self.is_mesh(i))
     }
 
-    /// Ist der sichtbare Körper `index` zurückgesetzt? Dann [`crate::history_bar::lock_hint`]
-    /// (neue Aktionen an ihm sind gesperrt, siehe [`crate::history_bar::lock_reason`]).
-    pub fn body_lock(&self, index: usize) -> Option<String> {
-        let b = self.bodies.get(index)?;
-        crate::history_bar::lock_reason(self, &[b.source.feature])
-    }
-
-    /// Sperre des Körpers, um den es bei Menü und Befehlsfeld geht: der gewählte, sonst der
-    /// Körper der gewählten Fläche oder Kante.
-    pub(crate) fn chosen_lock(&self) -> Option<String> {
-        self.chosen_body().and_then(|i| self.body_lock(i))
-    }
-
     /// Der Körper, um den es bei Menü, Befehlsfeld und Tasten geht (Index in `bodies`): der
     /// gewählte, sonst der Körper der gewählten Fläche oder Kante.
     pub fn chosen_body(&self) -> Option<usize> {
@@ -6368,7 +6595,7 @@ impl AppState {
         } else if self.solid_body_count() < 2 {
             Some(tr!("state-need-two-bodies"))
         } else {
-            self.chosen_lock()
+            None
         }
     }
 
@@ -6379,7 +6606,7 @@ impl AppState {
         } else if self.solid_body_count() == 0 {
             Some(tr!("state-need-one-body"))
         } else {
-            self.chosen_lock()
+            None
         }
     }
 
@@ -6389,8 +6616,8 @@ impl AppState {
         if self.selected_origin_plane().is_some() {
             return None;
         }
-        if let Some(id) = self.selected_plane() {
-            return crate::history_bar::lock_reason(self, &[id]);
+        if self.selected_plane().is_some() {
+            return None;
         }
         if self.selected_is_mesh() {
             return Some(mesh_locked_hint());
@@ -6403,8 +6630,8 @@ impl AppState {
                 .then_some(body),
             _ => None,
         };
-        if let Some(body) = planar {
-            self.body_lock(body)
+        if planar.is_some() {
+            None
         } else {
             Some(tr!("state-pick-planar-face"))
         }

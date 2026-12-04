@@ -1521,6 +1521,9 @@ fn history_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) 
         return;
     };
     let lock = edit_lock(&app.ws);
+    // Offene Dialoge sperren nur das Umordnen (Spec §4.4), nicht die ganze Leiste.
+    let tab = app.ws.active_tab_mut();
+    tab.state.dialog_open = tab.dialog_open();
     history_bar::show_with(
         ctx,
         &mut app.ws.active_tab_mut().state,

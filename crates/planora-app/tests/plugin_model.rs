@@ -1478,3 +1478,28 @@ fn hallo_profile_read() {
         "{gesehen:?}"
     );
 }
+
+/// Umordnen in der Zeitleiste (Task 8) zählt als Modelländerung: Der Zwischenspeicher der
+/// Dienste ist danach ungültig und liefert die Skizzen in der neuen Reihenfolge.
+#[test]
+fn model_cache_ist_nach_umordnen_ungueltig() {
+    use planora_feature::{DropGroup, DropTarget};
+    let (mut ws, _ctx) = arbeitsbereich("umordnen", Recht::Erlaubt);
+    let a = skizze(&mut ws, xy(), |sk| rechteck(sk, (0.0, 0.0), (10.0, 5.0)));
+    let b = skizze(&mut ws, xy(), |sk| kreis(sk, (0.0, 0.0), 3.0));
+    let ids = |ws: &mut Workspace| -> Vec<u64> {
+        dienste(ws)
+            .model_sketches(FAELLE)
+            .unwrap()
+            .iter()
+            .map(|i| i.id)
+            .collect()
+    };
+    assert_eq!(ids(&mut ws), vec![a.0, b.0]);
+    let doc = &mut ws.active_tab_mut().state.document;
+    let m = doc.model_edit_count();
+    doc.move_steps(&[b], DropTarget::Before(a), DropGroup::Outside)
+        .unwrap();
+    assert_eq!(doc.model_edit_count(), m + 1);
+    assert_eq!(ids(&mut ws), vec![b.0, a.0]);
+}

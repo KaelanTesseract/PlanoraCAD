@@ -1,6 +1,7 @@
-//! Dateiformat 11: Rückrollstellen je Körper (Verlaufsleiste). Format 11 nur mit Stellen, Dateien
-//! ohne Stellen Byte für Byte wie bisher (Format 10 und älter), Rundreise mit gleichen Zuständen,
-//! feindliche Stellen mit deutscher Meldung.
+//! Dateiformat 11: Rückrollstellen je Körper gab es nur in Format 11 und gibt es nicht mehr. Eine
+//! solche Datei wird gelesen, die Stellen werden gezählt und verworfen; geschrieben wird ohne das
+//! Feld und mit der Nummer, die der übrige Inhalt braucht. Dateien ohne Stellen bleiben Byte für
+//! Byte wie bisher.
 
 use planora_feature::*;
 use planora_kernel::BoolOp;
@@ -62,21 +63,8 @@ fn union_model() -> (Document, [FeatureId; 5]) {
     (d, [a, ma, b, mb, u])
 }
 
-fn statuses(d: &Document) -> Vec<(FeatureId, FeatureStatus)> {
-    d.features()
-        .iter()
-        .map(|f| (f.id, f.status.clone()))
-        .collect()
-}
-
 fn bad(text: &str) -> ProjectError {
     decode_version(text, "x.json").unwrap_err()
-}
-
-/// Laden wie in der Anwendung: Datei lesen, dann `Document::from_snapshot`.
-fn load(text: &str) -> Result<Document, ProjectError> {
-    let s = decode_version(text, "x.json")?;
-    Document::from_snapshot(s, 0.05).map_err(|e| ProjectError::Invalid(e.to_string()))
 }
 
 fn edited(text: &str, f: impl FnOnce(&mut Value)) -> String {
@@ -93,13 +81,6 @@ fn fixture(sub: &str, name: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-/// Gültige Format-11-Datei: Stelle auf „Verschieben 1“ im Verlauf von „Vereinigen 1“.
-fn good() -> (String, Document, [FeatureId; 5]) {
-    let (mut d, ids) = union_model();
-    d.set_rollback(ids[4], ids[1]).unwrap();
-    (encode_version(&d.snapshot()).unwrap(), d, ids)
-}
-
 // ---- Tests --------------------------------------------------------------------------------
 
 #[test]
@@ -107,23 +88,12 @@ fn file_without_rollbacks_is_byte_identical_to_format_10() {
     // Eingefrorene Format-10-Datei: lesen, bauen, schreiben → dieselben Bytes, weiter Format 10.
     let text = fixture("step_fixtures", "format10_step.json");
     let s = decode_version(&text, "format10_step.json").unwrap();
-    assert!(s.rollbacks.is_empty());
+    assert_eq!(s.dropped_rollbacks, 0);
     assert_eq!(required_format(&s), 10);
-    let mut d = Document::from_snapshot(s, 0.05).unwrap();
+    let d = Document::from_snapshot(s, 0.05).unwrap();
     let again = encode_version(&d.snapshot()).unwrap();
     assert_eq!(again.replace("\r\n", "\n"), text.replace("\r\n", "\n"));
     assert!(!again.contains("rueckrollstellen"));
-
-    // Stelle setzen → Format 11; Stelle entfernen → wieder genau die alten Bytes.
-    let tip = d.body_tips()[0];
-    let step = d.chain(tip)[0];
-    d.set_rollback(tip, step).unwrap();
-    let with = encode_version(&d.snapshot()).unwrap();
-    assert!(with.contains("\"format\": 11"), "{with}");
-    assert!(with.contains("\"rueckrollstellen\""), "{with}");
-    d.clear_all_rollbacks();
-    let back = encode_version(&d.snapshot()).unwrap();
-    assert_eq!(back.replace("\r\n", "\n"), text.replace("\r\n", "\n"));
 
     // Alle älteren eingefrorenen Dateien: kein neues Feld, Format unverändert.
     for (sub, name) in [
@@ -150,119 +120,105 @@ fn file_without_rollbacks_is_byte_identical_to_format_10() {
     assert_eq!(required_format(&d.snapshot()), 1);
 }
 
-#[test]
-fn file_with_rollbacks_roundtrips_as_format_11() {
-    let (text, d, [_a, ma, b, mb, u]) = good();
-    assert_eq!(required_format(&d.snapshot()), 11);
-    assert!(text.contains("\"format\": 11"));
-    let v: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(v["rueckrollstellen"], json!([ma.0]));
+/// Format-11-Datei mit zwei Rückrollstellen (Schritte 1 und 3), Marker 4 von 5 Schritten. Mit dem
+/// alten Programm erzeugt, bevor es die Stellen nicht mehr gab.
+const MARKER_IN_DER_DATEI: usize = 4;
 
-    let loaded = load(&text).unwrap();
-    assert_eq!(loaded.rollbacks(), &[ma]);
-    assert_eq!(statuses(&loaded), statuses(&d));
-    assert!(!loaded.is_active(ma) && !loaded.is_active(u) && loaded.is_active(b));
-    // Wieder geschrieben: dieselben Bytes.
-    assert_eq!(encode_version(&loaded.snapshot()).unwrap(), text);
-
-    // Zwei Stellen in beiden Eingangsketten des Vereinigens.
-    let mut d2 = loaded;
-    d2.set_rollback(u, mb).unwrap();
-    let text2 = encode_version(&d2.snapshot()).unwrap();
-    let loaded2 = load(&text2).unwrap();
-    assert_eq!(loaded2.rollbacks(), &[ma, mb]);
-    assert_eq!(statuses(&loaded2), statuses(&d2));
+fn format_11() -> String {
+    fixture("fixtures_format11", "format11_zwei_stellen.json")
 }
 
 #[test]
-fn format_11_with_unknown_step_id_is_rejected() {
-    let (text, _, _) = good();
-    let t = edited(&text, |v| v["rueckrollstellen"] = json!([99]));
+fn format_11_wird_gelesen_gezaehlt_und_ohne_feld_geschrieben() {
+    let text = format_11();
+    assert!(text.contains("\"format\": 11") && text.contains("\"rueckrollstellen\""));
+    let snap = decode_version(&text, "x.json").unwrap();
+    assert_eq!(snap.dropped_rollbacks, 2);
+    assert_eq!(snap.marker, MARKER_IN_DER_DATEI); // Marker bleibt, wo er war
+    let bytes = encode_version(&snap).unwrap();
+    assert!(!bytes.contains("rueckrollstellen"));
+    // Nur Rückrollstellen als 11er-Merkmal: die Nummer des übrigen Inhalts.
+    assert_eq!(required_format(&snap), 1);
+    assert!(
+        bytes.contains("\"format\": 1,")
+            || bytes.contains(
+                "\"format\": 1
+"
+            )
+    );
+    // Gelesen und wieder gelesen: nichts mehr zu zählen, derselbe Inhalt.
+    let again = decode_version(&bytes, "x.json").unwrap();
+    assert_eq!(again.dropped_rollbacks, 0);
+    assert_eq!(encode_version(&again).unwrap(), bytes);
+
+    // Alle Körper sind ganz berechnet.
+    let d = Document::from_snapshot(snap, 0.05).unwrap();
+    assert!(
+        d.features()
+            .iter()
+            .take(4)
+            .all(|f| f.status == FeatureStatus::Ok)
+    );
+    assert_eq!(d.marker(), MARKER_IN_DER_DATEI);
+}
+
+#[test]
+fn format_11_mit_unbekannter_stelle_laedt_und_zaehlt() {
+    let t = edited(&format_11(), |v| v["rueckrollstellen"] = json!([999]));
+    let snap = decode_version(&t, "x.json").unwrap();
+    assert_eq!(snap.dropped_rollbacks, 1);
+    assert!(Document::from_snapshot(snap, 0.05).is_ok());
+    // Doppelt oder zwei Stellen in einer Kette: wird nicht mehr geprüft, nur gezählt.
+    let t = edited(&format_11(), |v| v["rueckrollstellen"] = json!([1, 1, 2]));
+    assert_eq!(decode_version(&t, "x.json").unwrap().dropped_rollbacks, 3);
+}
+
+#[test]
+fn format_11_mit_leerer_oder_fehlender_liste_zaehlt_nichts() {
+    let empty = edited(&format_11(), |v| v["rueckrollstellen"] = json!([]));
+    assert_eq!(
+        decode_version(&empty, "x.json").unwrap().dropped_rollbacks,
+        0
+    );
+    let absent = edited(&format_11(), |v| {
+        v.as_object_mut().unwrap().remove("rueckrollstellen");
+    });
+    assert_eq!(
+        decode_version(&absent, "x.json").unwrap().dropped_rollbacks,
+        0
+    );
+}
+
+#[test]
+fn rueckrollstellen_vor_format_11_bleiben_fehler() {
+    let text = format_11();
+    // Keine Liste von Zahlen: beschädigt.
+    let t = edited(&text, |v| v["rueckrollstellen"] = json!("ganz anders"));
+    assert!(matches!(bad(&t), ProjectError::Corrupt { .. }));
+    // Stellen in einer Datei mit Format 10: beschädigt, mit der Meldung zur Formatnummer.
+    let t = text.replacen("\"format\": 11", "\"format\": 10", 1);
     let e = bad(&t);
     assert!(matches!(e, ProjectError::Corrupt { .. }), "{e:?}");
     let m = e.to_string();
     assert!(
-        m.contains("Rückrollstelle verweist auf einen unbekannten Schritt (Kennung 99)"),
-        "{m}"
-    );
-
-    // Keine Liste von Zahlen: beschädigt.
-    let t = edited(&text, |v| v["rueckrollstellen"] = json!("ganz anders"));
-    assert!(matches!(bad(&t), ProjectError::Corrupt { .. }));
-
-    // Doppelt oder zwei Stellen im Verlauf desselben Körpers: Laden lehnt ab, nichts wird
-    // still bereinigt.
-    let (_, _, [a, ma, ..]) = good();
-    let t = edited(&text, |v| v["rueckrollstellen"] = json!([ma.0, ma.0]));
-    let m = load(&t).unwrap_err().to_string();
-    assert!(m.contains("doppelt"), "{m}");
-    let t = edited(&text, |v| v["rueckrollstellen"] = json!([a.0, ma.0]));
-    let m = load(&t).unwrap_err().to_string();
-    assert!(
-        m.contains("„Quader 1“ und „Verschieben 1“ liegen im Verlauf desselben Körpers"),
-        "{m}"
-    );
-
-    // Stellen in einer Datei mit Format 10: beschädigt.
-    let t = text.replacen("\"format\": 11", "\"format\": 10", 1);
-    let m = bad(&t).to_string();
-    assert!(
         m.contains("Rückrollstellen gibt es erst ab Dateiformat 11"),
         "{m}"
     );
+    // Zu viele Stellen: Grenze (`proj-l-rollbacks`).
+    let t = edited(&text, |v| {
+        v["rueckrollstellen"] = Value::Array((0..2_000_000u64).map(Value::from).collect());
+    });
+    let e = bad(&t);
+    assert!(matches!(e, ProjectError::Corrupt { .. }), "{e:?}");
 }
 
 #[test]
 fn older_program_limit() {
-    let (text, _, _) = good();
-    let e = bad(&text.replacen("\"format\": 11", "\"format\": 28", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 28, .. }), "{e:?}");
-    let e = bad("{\"format\": 28, \"rueckrollstellen\": \"ganz anders\"}");
-    assert!(matches!(e, ProjectError::TooNew { found: 28, .. }), "{e:?}");
+    let text = format_11();
+    let e = bad(&text.replacen("\"format\": 11", "\"format\": 29", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 29, .. }), "{e:?}");
+    let e = bad("{\"format\": 29, \"rueckrollstellen\": \"ganz anders\"}");
+    assert!(matches!(e, ProjectError::TooNew { found: 29, .. }), "{e:?}");
     // Format 11 selbst ist nicht zu neu.
     assert!(decode_version(&text, "x.json").is_ok());
-}
-
-#[test]
-fn format_11_file_with_empty_or_absent_list_loads_and_is_rewritten_with_lower_number() {
-    let (text, _, _) = good();
-    let (expected, _) = {
-        let (d, _) = union_model();
-        (encode_version(&d.snapshot()).unwrap(), ())
-    };
-    assert!(expected.contains("\"format\": 1,") || expected.contains("\"format\": 1\n"));
-
-    // Leere Liste.
-    let empty = edited(&text, |v| v["rueckrollstellen"] = json!([]));
-    assert!(empty.contains("\"format\": 11"));
-    let loaded = load(&empty).unwrap();
-    assert!(loaded.rollbacks().is_empty());
-    let again = encode_version(&loaded.snapshot()).unwrap();
-    assert_eq!(again, expected);
-    assert!(!again.contains("rueckrollstellen"));
-
-    // Feld fehlt ganz.
-    let absent = edited(&text, |v| {
-        v.as_object_mut().unwrap().remove("rueckrollstellen");
-    });
-    let loaded = load(&absent).unwrap();
-    assert!(loaded.rollbacks().is_empty());
-    assert_eq!(encode_version(&loaded.snapshot()).unwrap(), expected);
-}
-
-#[test]
-fn rollback_behind_the_global_marker_survives_a_file_round_trip() {
-    let (mut d, [_a, _ma, _b, mb, u]) = union_model();
-    d.set_rollback(u, mb).unwrap();
-    // Globaler Marker vor dem Schritt mit der Rückrollstelle (Verschieben 2 liegt an Stelle 3).
-    d.set_marker(2).unwrap();
-    assert_eq!(d.rollbacks(), &[mb]);
-    let text = encode_version(&d.snapshot()).unwrap();
-    assert!(text.contains("\"format\": 11"));
-
-    let loaded = load(&text).unwrap();
-    assert_eq!(loaded.marker(), 2);
-    assert_eq!(loaded.rollbacks(), &[mb]);
-    assert_eq!(statuses(&loaded), statuses(&d));
-    assert_eq!(encode_version(&loaded.snapshot()).unwrap(), text);
 }

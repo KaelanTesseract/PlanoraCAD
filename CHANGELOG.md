@@ -32,6 +32,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Lizenzen von Zusatzmodulen: Das Fenster „Zusatzmodule“ zeigt je Modul die Lizenzen aller enthaltenen Bibliotheken mit dem Lizenztext. Ältere Pakete ohne Liste zeigen „keine Angaben“.
 - Das Beispiel-Modul „Zahnrad“ zeigt jetzt fast alles an einem Modul, darunter „Gegenrad einfügen“ im Kontextmenü, eine Einstellungsseite und „Zahnradsatz aus Liste“ als Hintergrundaufgabe mit „Abbrechen“.
 - Stückliste: Sie zählt nur noch eingeblendete Körper. Fehlen welche, steht unter der Zeichnung und im Fenster „Blattangaben“ der Hinweis „N ausgeblendete Körper sind nicht in der Stückliste.“
+- Zeitleiste wie in Fusion: Unten im Fenster steht eine Leiste mit einem Eintrag je Schritt und einem Marker für das ganze Dokument; die Rückrollstellen je Körper und die Sperre beim Aufbauen gibt es nicht mehr. Neue Schritte entstehen vor dem Marker, spätere Schritte arbeiten mit dem neuen Stand weiter. Doppelklick auf einen Schritt bearbeitet ihn, der Marker springt dabei vorübergehend hinter ihn. Schritte lassen sich per Ziehen umordnen (verbotene Ziele zeigt die Leiste rot mit dem Grund), mehrere wählen und in Gruppen zusammenfassen; „Marker hierhin“ setzt den Marker hinter einen Schritt. Alle neuen Tasten (Anfang, zurück, vor, Ende, Abspielen, Marker hierhin, Gruppe erstellen) sind belegbar. Dateien mit Gruppen haben das Dateiformat 28, alle anderen bleiben unverändert; ältere Dateien mit Rückrollstellen öffnen sich mit einem Hinweis. Läuft unter Windows und Ubuntu.
 
 ### Geändert
 
@@ -46,6 +47,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Skizzen mit Mustern rechnen schneller, vor allem mit Bögen: Eine Skizze mit 200 Bögen braucht nur noch etwa 1 ms statt 194 ms. Das Ziehen von Kurven in großen Skizzen ist etwas flüssiger.
 - Ebenen: Drei fast auf einer Geraden liegende Punkte werden für „Ebene durch drei Punkte“ abgelehnt. Die Mittelebene zweier fast paralleler Ebenen liegt jetzt in der Mitte, nicht mehr unter Umständen weit entfernt.
 - Neuere Oberflächenbibliothek (egui 0.37) und aktualisierte Programmbausteine. Die Oberfläche sieht aus wie vorher; im Parameterfenster rollt eine neue Zeile ganz ins Bild.
+- Die Verlaufsleiste heißt jetzt Zeitleiste und zeigt immer alle Schritte statt nur die des gewählten Körpers. Der Baum links zeigt Körper hinter dem Marker als „nicht berechnet“. Strg+Z bricht zuerst Laufendes ab (offenes Bearbeiten, Plug-in-Dialog, Ziehen), dann macht es Rückgängig.
 
 ### Behoben
 

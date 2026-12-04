@@ -467,7 +467,7 @@ fn a_3d_pick_after_a_group_leaves_the_group_alone_on_delete() {
     use planora_render::{FaceRef, Pick};
     let mut r = rig(2);
     let a = r.sketches[0];
-    let quader = r.s().create_box(DVec3::splat(4.0)).unwrap();
+    r.s().create_box(DVec3::splat(4.0)).unwrap();
     r.w.observe_history(false);
     let g = r.group(&[GroupItem::Sketch(a)]);
     let p = r.row("Gruppe1").center();
@@ -485,11 +485,6 @@ fn a_3d_pick_after_a_group_leaves_the_group_alone_on_delete() {
         r.s().document.sketch_groups().group(g).is_some(),
         "Entf löst die alte Gruppe nicht auf"
     );
-    // Auch ein über die Verlaufsleiste gewählter Körper verdrängt die Gruppe.
-    r.click(p);
-    assert_eq!(r.s().selected_sketch_group(), Some(g));
-    r.s().select_body(Some(quader));
-    assert_eq!(r.s().selected_sketch_group(), None);
 }
 
 #[test]

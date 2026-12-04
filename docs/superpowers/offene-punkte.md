@@ -1781,44 +1781,68 @@ Entscheidungen von Dennis am 2026-10-23. Zweig `feature/projekte-fenster`. Entwu
 - [ ] 14. Ein großes Dokument (zum Beispiel ein großer Netz-Körper): Die Kachel sagt „Miniatur zu aufwendig“, die Oberfläche bleibt flüssig. „Miniatur nicht möglich“ darf nur nach einem früheren Absturz beim Malen erscheinen.
 - [ ] 15. Rückfrage offen (zum Beispiel Strg+S bei geändertem Dokument, „Projekte“ offen): Alle Knöpfe im Fenster „Projekte“ sind gesperrt, „Einstellungen …“ lässt sich nicht öffnen. Nach der Rückfrage geht wieder alles.
 
-## Verlaufsleiste und Feature-Baum
+## Zeitleiste
+
+Teilprojekt „Zeitleiste wie Fusion“ (Spec `docs/superpowers/specs/2026-11-30-zeitleiste-wie-fusion-design.md`, Plan `docs/superpowers/plans/2026-11-30-zeitleiste-wie-fusion.md`). Ersetzt die frühere „Verlaufsleiste je Körper“.
 
 ### Stand und Geliefertes
-- Unten im Fenster steht die **Verlaufsleiste**: die Schritte des gewählten Körpers als kleine Symbole in der Farbe des Körpers. Ein senkrechter **Marker** zeigt, bis wohin der Körper gerechnet wird. Du ziehst ihn mit der Maus, klickst auf einen Schritt oder nimmst die Knöpfe (Anfang, einen Schritt zurück, Abspielen, einen Schritt vor, Ende) und die Pfeiltasten.
-- Jeder Körper hat seinen **eigenen Marker**. Zurückgesetzte Schritte sind abgeblendet, ihre Folgeschritte auch. Andere Körper bleiben davon unberührt.
-- **Doppelklick** auf einen Schritt öffnet seine Einstellungen (bei einer Skizze die Skizze), auch wenn der Schritt zurückgesetzt ist. Ein geänderter Wert gilt, sobald du den Marker wieder nach vorn schiebst.
-- **Sperre:** Solange ein Körper zurückgesetzt ist, kannst du nichts Neues auf ihm aufbauen (Verschieben, Verrunden, Vereinigen, Skizze auf Fläche, Extrusion seiner Skizze). Das Programm sagt es und nennt den Weg („Zum Ende“). Umbenennen, Löschen, Unterdrücken und das Ändern von Werten gehen weiter.
-- Der **Feature-Baum links** ist jetzt eine Körper-Übersicht: eine Zeile je Körper mit Auge und Farbquadrat, dazu die Ordner Skizzen, Zeichnungen und Ursprung. Die alte Rückroll-Linie im Baum gibt es nicht mehr; der globale Marker bleibt nur im Menü „Bearbeiten“ („Zum Ende der Zeitleiste“) und als Knopf „Alles aktivieren“ in der Leiste.
-- Neu in den Einstellungen: **Durchsichtigkeit der Panels** (0 bis 80 %). Der Baum bleibt auch bei 80 % lesbar.
-- **Dateiformat 11:** Nur Dokumente mit mindestens einer Rückrollstelle werden als Format 11 gespeichert; alle anderen bleiben bei ihrer bisherigen Nummer, Byte für Byte wie vorher.
+- **Eine Leiste, ein Marker:** Unten im Fenster steht eine Leiste mit einem Eintrag je Feature des Dokuments (links alt, rechts neu). Es gibt einen einzigen Marker; die Rückrollstellen je Körper und die Sperre beim Aufbauen sind weg. Wer will, baut auf jedem sichtbaren Körper auf, egal wo der Marker steht. Statustext: „Schritt n von m“. Farbe: Schritte, die Körper erzeugen oder ändern, tragen die Körperfarbe; Skizzen, Ebenen und Leinwände sind neutral grau.
+- **Marker:** Ziehen rastet an jeder Lücke ein, bis ganz ans Ende. Knöpfe Anfang, Schritt zurück, Abspielen, Schritt vor, Ende; Pfeiltasten bei Fokus auf dem Marker. „Marker hierhin“ im Kontextmenü setzt ihn hinter den Schritt. Jede Bewegung ist ein Rückgängig-Schritt. Steht der Marker in einer zugeklappten Gruppe (auch nach Rückgängig und Wiederholen), klappt sie auf.
+- **Einfügen mit Umhängen:** Ein neuer Schritt entsteht direkt vor dem Marker; der Marker rückt dahinter. Verbraucht er einen Körperstand (Verschieben, Verrunden, Vereinigen), hängt das Programm die späteren Schritte, die diesen Stand meinten, auf den neuen Stand um. Einfügen und Umhängen sind ein Rückgängig-Schritt; scheitert der neue Schritt selbst (etwa ein zu großer Radius), bleibt alles wie vorher, auch die Verbraucher dahinter, und es entsteht kein Schritt. Schritte hinter dem Marker bleiben unberechnet; scheitert einer nach dem Vorschieben, steht er rot mit Meldung da (Fehler statt Sperre).
+- **Bearbeiten mit Markersprung:** Doppelklick oder „Bearbeiten“ springt den Marker vorübergehend hinter den Schritt und zurück, wenn du mit OK bestätigst oder abbrichst. Strg+Z bricht zuerst Laufendes ab (offenes Bearbeiten, laufenden Plug-in-Dialog, ein Ziehen), erst dann macht es Rückgängig.
+- **Umordnen per Ziehen:** Nur wenn der Marker am Ende steht (sonst sagt die Statuszeile „Zum Umordnen zuerst ans Ende der Zeitleiste springen.“), ohne offene Skizze und ohne offenen Erzeugen- oder Bearbeiten-Dialog (auch keine offene Rückfrage; Statuszeile und Tooltip nennen dann den Grund), in schreibbaren Versionen. Verboten ist: ein Schritt vor seine Eltern (harte und intakte schwache Bezüge), hinter seine Kinder, ein Leser hinter den Schritt, der seinen Körper verbraucht, und umgekehrt. Es zählen nur neue Verstöße; schon bestehende blockieren unbeteiligte Verschiebungen nicht. Loslassen auf verbotenem Ziel, Esc oder Rechtsklick lassen nichts zurück; ein erlaubtes Ziehen ist ein Rückgängig-Schritt. Ein Ziehen bricht ohne Spur ab, wenn das Fenster den Fokus verliert, die Leiste nicht gezeichnet wird, der Tab wechselt oder sich das Dokument ändert.
+- **Gruppen:** „Gruppe erstellen“ aus zusammenhängenden gewählten Schritten (Name „Gruppe1“, „Gruppe2“ …, ohne Leerzeichen, sofort im Umbenennen-Modus). Aufklappen und Zuklappen je Tab (nicht gespeichert; zuklappen gesperrt, wenn der Marker innen steht). Zugeklappt: ein Eintrag mit Abzeichen für den schlimmsten Fehler und Tooltip mit den Mitgliedern. Umbenennen per Menü oder Doppelklick; „Löschen“ fragt nach „Nur Gruppe löschen“, „Gruppe und Inhalt löschen“ oder „Abbrechen“; Unterdrücken wirkt auf alle Mitglieder in einem Schritt. Eine Gruppe darf nicht in eine andere.
+  - **Ziehen und Gruppen:** Eine ganze Gruppe (alle Mitglieder gewählt) wandert als Einheit mit, auch mehrere und zusammen mit losen Schritten; lose Schritte bleiben dabei lose. Der Kopf einer aufgeklappten Gruppe zieht alle Mitglieder. Lücken zwischen Mitgliedern und an den Innenrändern machen den Schritt zum Mitglied; Lücken außerhalb der Klammer nicht. Ein Randmitglied lässt sich nach außen ziehen, auch an derselben Stelle (die Reihenfolge bleibt, nur die Gruppe ändert sich: ein Rückgängig-Schritt, ohne Neuberechnung). Eine leere Gruppe entsteht nur durch Löschen, nicht durch Ziehen.
+- **Mehrfachauswahl** mit Strg und Umschalt; Löschen und Unterdrücken wirken auf alle (ein Rückgängig-Schritt, Rückfrage zu Abhängigen).
+- **Tasten:** Alle neuen Aktionen sind in den Einstellungen belegbar und ohne Vorgabetaste (Fusion hat keine): Marker zum Anfang, einen Schritt zurück, einen Schritt vor, Marker zum Ende, Abspielen oder Anhalten, Marker hinter den gewählten Schritt, Gruppe erstellen. Nur die Pfeiltasten am Marker sind fest („an der Verlaufsleiste“).
+- **Dateiformat:** Format 28 nur, wenn es mindestens eine Gruppe gibt; sonst schreibt das Programm Dateien bytegleich wie zuvor. Die Kennung der Gruppen und der Klappzustand werden nicht gespeichert. Dateien mit Rückrollstellen (Format 11) öffnen weiter; die Rückrollstellen entfallen, ein Hinweis sagt es, und beim nächsten Speichern verschwinden sie auch in der Datei.
+- **Baum links:** Zeigt nur noch Körper und Ordner; ein Körper hinter dem Marker steht als „nicht berechnet“ (Hinweis mit dem Weg „Zum Ende der Zeitleiste“). „Im Browser suchen“ in der Leiste und „In Zeitleiste suchen“ im Baum springen zum Gegenstück.
+- Unverändert: Doppelklick auf einen Schritt, „Durchsichtigkeit der Panels“ in den Einstellungen (0 bis 80 %).
+
+### Abweichungen von Fusion
+- **A2, Grund beim verbotenen Ziehen:** Fusion nennt keinen Grund. PlanoraCAD zeigt im Tooltip, warum das Ziel verboten ist („‚Extrusion 1‘ braucht ‚Skizze 1‘ davor.“). Ein Zusatz, der keine Bedienung ändert.
+- **A1, schwache Bezüge blockieren:** Eine Projektion lässt sich nicht vor ihre intakte Quelle ziehen, weil der Bezug sonst still verloren ginge. Dass Fusion projizierte Geometrie so zählt, ist nicht belegt.
+- **A10, Mehrfach-Unterdrücken je Feature:** Abhängige werden übersprungen, nicht selbst unterdrückt (Fusion unterdrückt Abhängige mit). Im Ergebnis kein Unterschied, in der Anzeige gering.
+- **Name „Gruppe1“** statt Fusion „Group1“ (Übersetzung ohne Leerzeichen, wie die Skizzengruppen im Baum).
+
+### Annahmen (Spec §8)
+- **A3:** Eine zugeklappte Gruppe zählt beim Vor, Zurück und Abspielen als ein Schritt; Zuklappen ist gesperrt, solange der Marker innen steht. Belegt ist nur, dass der Marker nie in einer zugeklappten Gruppe steht.
+- **A4:** Ein neuer Schritt wird nur Mitglied, wenn der Marker strikt zwischen zwei Mitgliedern steht; am Rand bleibt er außerhalb. Ans Ende einer Gruppe kommt man per Ziehen auf den Innenrand.
+- **A5:** Der Name „Gruppe n“ und das sofortige Umbenennen sind nicht belegt.
+- **A6:** Unterdrücken einer Gruppe wirkt auf alle Mitglieder in einem Rückgängig-Schritt, Aktivieren hebt es für alle auf; Fusion-Verhalten nicht belegt.
+- **A7:** Der Markersprung beim Bearbeiten ist eine Festlegung nach Fusion-Regel; die Recherche belegt ihn nicht.
+- **A8:** Die deutschen Bezeichnungen „Marker hierhin“, „Im Browser suchen“, „In Zeitleiste suchen“ und „Gruppe erstellen“ sind Arbeitstitel (siehe Offene Punkte).
+- **A9:** Der Klappzustand wird nicht gespeichert (Fusion: unbelegt); nach dem Öffnen sind alle Gruppen zu, außer der mit dem Marker.
+- **A11 (offen):** Umhängen gibt es nur beim Einfügen. Löscht man den eingefügten Schritt, löscht das Programm die umgehängten Verbraucher als Abhängige mit (oder fragt nach). Fusion hängt dabei vermutlich zurück; das ist nicht Teil dieses Teilprojekts.
 
 ### Offene Punkte
-- Zurücksetzen eines Körpers rechnet unbeteiligte Schritte mit mehreren Körpern (Verschieben, Vereinigen, Verrunden) zweimal neu, weil der Zwischenspeicher-Schlüssel alle sichtbaren Körper enthält. Bei kleinen Modellen unmerklich.
-- Bei einem Fenster von 800 × 600 ist die Leiste schmal, und „n von m“ verschwindet (die Abspielknöpfe schrumpfen nicht mit).
-- Nach einem Vereinigen gibt es nur eine Leiste über die ganze Kette; getrennte Leisten je Eingangskörper gibt es nicht.
+- **Deutsche Namen unbelegt (A8):** Die Fusion-Recherche (`fusion-recherche.md`) belegt nur die englischen Namen „Roll History Marker Here“, „Find in Browser“ und „Find in Timeline“. Die deutsche Fusion wurde nicht eingesehen; „Marker hierhin“, „Im Browser suchen“ und „In Zeitleiste suchen“ bleiben darum Arbeitstitel und sind gegen die deutsche Oberfläche von Fusion zu prüfen (ohne Autodesk-Material zu übernehmen).
+- **Fusion-Verhalten beim Aufklappen:** Dass der Marker eine zugeklappte Gruppe aufklappt, in der er landet, ist eine Festlegung; ob Fusion das so tut, ist nicht belegt.
+- Ein Tab gilt als geändert, wenn nur ein Schritt zum Bearbeiten geöffnet wurde (auch ohne Änderung).
+- Der Marker hat 12 px Trefferfläche und überdeckt dabei Nachbarschritte etwas. Offene Dialoge „Erzeugen“ und „Bearbeiten“ sperren nur das Umordnen (Spec §4.4); Marker, Abspielen und Auswahl bleiben bedienbar (wie das Befehlsfeld).
 - Ältere Programmversionen verlieren beim Speichern der Favoriten den Wert `panel_transparency` (unbekannte Felder in der Konfiguration gehen dort verloren, siehe oben).
 - Ausgeblendete Körper (Auge) werden nie aufgeräumt: Die Merkliste wächst, bis der Tab schließt. Sie wird nicht gespeichert.
 - Die Kennung einer Baumzeile hängt von ihrer Stellung ab; nach dem Umsortieren kann ein offenes Menü auf eine andere Zeile zeigen.
 - `crates/planora-app/src/browser.rs` hat etwa 1170 Zeilen und sollte in Baum, Zeilen und Menüs aufgeteilt werden.
 - Im durchsichtigen Baum haben gesperrte Zeilen in schreibgeschützten Versionen weniger Kontrast (0,75 Deckung), die Prüfung deckt das nicht ab.
-- Dokumente mit Rückrollstellen (Format 11) kann ein älteres Programm nicht öffnen; es meldet „zu neu“.
-- **Export:** STEP, Netz und PDF schreiben den Stand, wie er gerade ist: zurückgesetzte Körper fehlen, und mit dem Auge ausgeblendete Körper sind trotzdem dabei (das Auge gilt nur für die Ansicht). Ein Hinweis im Ausgabefenster erscheint nicht. Wer mitten in der Wiedergabe anhält und exportiert, bekommt also nicht das fertige Teil.
-- **Stücklisten-Folgeblätter** werden bei jedem Zurücksetzen oder Vorschieben gelöscht und mit neuen Kennungen wieder angelegt (das war schon vorher so, fällt mit dem Abspielen aber öfter auf). Eigene Änderungen auf Folgeblättern gehen dabei verloren.
+- Dokumente mit Gruppen (Format 28) kann ein älteres Programm nicht öffnen; es meldet „zu neu“.
+- **Export:** STEP, Netz und PDF schreiben den Stand, wie er gerade ist: Körper hinter dem Marker fehlen, und mit dem Auge ausgeblendete Körper sind trotzdem dabei (das Auge gilt nur für die Ansicht). Ein Hinweis im Ausgabefenster erscheint nicht. Wer mitten in der Wiedergabe anhält und exportiert, bekommt also nicht das fertige Teil.
+- **Stücklisten-Folgeblätter** werden bei jedem Zurücksetzen oder Vorschieben gelöscht und mit neuen Kennungen wieder angelegt. Eigene Änderungen auf Folgeblättern gehen dabei verloren.
 - **Abspielen über ein Vereinigen** passt die Kamera neu an, sobald sich die Zahl der Körper ändert.
-- **Körperspitzen** werden je Schritt gezählt, nicht je entstandenem Körper: Hat ein Schritt mehrere Ergebnis-Körper und wird nur einer davon weiterverwendet, behandeln Leiste und Sperre beide als einen Körper. Im Baum geht nichts verloren.
-- Nach einem zurückgesetzten Vereinigen sind beide Eingangszeilen im Baum zusammen hervorgehoben.
-- Bei sehr schmalen Fenstern kann der Statustext der Leiste so viel Platz nehmen, dass nur ein Schritt sichtbar bleibt.
-- In Dokumenten mit mehreren Körpern kostet das Bewegen des Markers (und damit das Abspielen) Rechenzeit, weil die Schritte der anderen Körper mit neu gerechnet werden. Bei vielen Verrundungen kann das ruckeln; im Fenstertest mit einem solchen Dokument prüfen.
-- Die Prüfung vieler Rückrollstellen beim Laden kostet insgesamt noch quadratische Zeit, weil `Document::chain()` je Aufruf linear ist (eine Berechnung der Ketten in einem Durchlauf würde das beheben). Das spielt nur bei absichtlich gebauten Dateien eine Rolle.
-- Zurückgestellt aus den Prüfungen: Der Marker hat 12 px Trefferfläche und überdeckt dabei Nachbarschritte etwas; Dialoge „Erzeugen“ und „Bearbeiten“ sperren die Leiste nicht (wie das Befehlsfeld).
+- Der Test `plugins::finished_net_result_requests_repaint` ist gelegentlich rot (Wackeltest); vor dem Merge beobachten.
 
 ### Handliste (echtes Fenster)
-- [ ] 1. Quader und Zylinder anlegen, verschieben, vereinigen: Die Leiste zeigt eine Kette in den Farben der Körper, das Farbquadrat im Baum passt dazu.
-- [ ] 2. Marker ziehen und mit den Pfeiltasten bewegen; Abspielen läuft im Takt und hält am Ende.
-- [ ] 3. Doppelklick auf einen zurückgesetzten Schritt: Die Einstellungen öffnen sich, der Marker bleibt stehen.
-- [ ] 4. Sperre: Auf einem zurückgesetzten Körper „Vereinigen“ wählen: deutscher Hinweis, nichts angelegt.
-- [ ] 5. Durchsichtigkeit auf 0, 40 und 80 %, hell und dunkel: Der Baum bleibt lesbar.
-- [ ] 6. Auge in der Körperzeile: Der Körper verschwindet aus der Ansicht, nach dem Neustart ist er wieder da.
+Nur nach ausdrücklichem Go von Dennis, jedes Mal neu; bei 1920 × 1080, mit `tools/gui-drive.ps1`, `APPDATA` und `USERPROFILE` auf einen Testordner umgeleitet.
+- [ ] 1. Eine Datei im Format 11 (mit Rückrollstellen) öffnen: Hinweis erscheint, alle Körper sind ganz berechnet, nach dem Speichern steht kein Feld für Rückrollstellen mehr in der Datei.
+- [ ] 2. Zwei Plug-in-Körper anlegen (Beispiel-Modul): Beide stehen mit Modul-Symbol in der Leiste und lassen sich per Doppelklick bearbeiten.
+- [ ] 3. Marker vor ein Vereinigen setzen („Marker hierhin“), ein Verrunden auf den ersten Körper einfügen: Das Vereinigen arbeitet danach mit dem verrundeten Körper; ein Strg+Z stellt alles wieder her.
+- [ ] 4. Doppelklick auf einen Schritt: Der Marker springt hinter ihn; OK und Abbrechen bringen ihn zurück. Strg+Z während des Bearbeitens bricht nur das Bearbeiten ab.
+- [ ] 5. Ziehen: ein erlaubtes Ziel (Einfügelinie in Akzentfarbe, Loslassen ordnet um, ein Strg+Z macht es rückgängig) und ein verbotenes (rote Linie, Mauszeiger „verboten“, Tooltip nennt den Grund, nichts geschieht). Bei Marker nicht am Ende sagt die Statuszeile den Grund.
+- [ ] 6. Gruppe aus zwei Schritten erstellen (Name „Gruppe1“, sofort umbenennbar), zuklappen, aufklappen, umbenennen (Doppelklick, Enter, Esc), „Nur Gruppe löschen“ löst auf, die Schritte bleiben.
+- [ ] 7. Ganze Gruppe ziehen: Alle Mitglieder wandern mit; ein Randmitglied nach außen ziehen nimmt es aus der Gruppe.
+- [ ] 8. Marker in eine zugeklappte Gruppe setzen: Sie klappt auf; nach Strg+Z und Strg+Y ebenfalls.
+- [ ] 9. Tasten in den Einstellungen belegen (Anfang, Zurück, Vor, Ende, Abspielen, Marker hierhin, Gruppe erstellen) und ausprobieren.
+- [ ] 10. Durchsichtigkeit auf 0, 40 und 80 %, hell und dunkel: Der Baum bleibt lesbar.
 
 ## Teilprojekt: Tastenkürzel
 

@@ -303,7 +303,6 @@ fn the_tree_shows_error_and_grey_states_and_body_rows_select_bodies() {
     frame(&c, &mut s, click(rows[0], egui::PointerButton::Primary), "");
     assert_eq!(s.selected_body, Some(0));
     assert_eq!(s.selected_feature, None);
-    assert_eq!(s.history_body(), Some(s.document.features()[0].id));
 }
 
 #[test]
@@ -734,4 +733,50 @@ fn timeline_shows_no_lock() {
         out.drop_without_applying_deltas();
     }
     assert!(!text.contains(&lock_glyph()), "{text}");
+}
+
+/// Ein Klick auf eine Baumzeile löst die Zeitleistenwahl ab: Entf löscht danach nur diese Zeile.
+#[test]
+fn a_tree_click_replaces_the_timeline_selection_and_delete_hits_only_that_row() {
+    use planora_app::commands::run_action;
+    use planora_app::history_bar::{SelectMods, click_step};
+    use planora_app::keymap::Action;
+    use planora_app::workspace::Workspace;
+    use planora_feature::{SketchPlane, StandardPlane};
+    let mut ws = Workspace::new(None, planora_project::config::Config::default());
+    let s = &mut ws.active_tab_mut().state;
+    let a = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    let b = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
+        .unwrap();
+    click_step(s, a, SelectMods::default());
+    click_step(
+        s,
+        b,
+        SelectMods {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(s.timeline_selection, [a, b]);
+    // Baumklick auf die Zeile von `a` (liegt in der Zeitleistenwahl).
+    let c = ctx();
+    let (_, pos) = frame(&c, s, vec![], "Skizze 1");
+    let pos = pos.expect("Zeile Skizze 1");
+    frame(&c, s, click(pos, egui::PointerButton::Primary), "");
+    frame(&c, s, vec![], "");
+    assert!(
+        s.timeline_selection.is_empty(),
+        "die Baumwahl löst die andere ab"
+    );
+    assert_eq!(s.selected_feature, Some(a));
+    run_action(&mut ws, Action::DeleteSelection);
+    let s = &ws.active_tab().state;
+    assert!(
+        s.document.feature(a).is_none(),
+        "die angeklickte Zeile ist weg"
+    );
+    assert!(s.document.feature(b).is_some(), "die andere Skizze bleibt");
 }

@@ -139,6 +139,14 @@ impl CanvasShared {
         out
     }
 
+    /// Läuft im Tab `tab` ein Werkzeug auf einer Fläche des Plug-ins `plugin`?
+    pub fn tool_running(&self, tab: u64, plugin: &str) -> bool {
+        self.lock()
+            .stores
+            .iter()
+            .any(|((t, w), s)| *t == tab && s.tool && name(*w).is_some_and(|(p, _)| p == plugin))
+    }
+
     /// Die gemerkte Antwort auf `tooltip` für das Element `id`: `None` noch nicht gefragt,
     /// `Some(None)` kein Tooltip.
     pub fn tooltip_peek(&self, tab: u64, w: WsRef, id: u64) -> Option<Option<String>> {
@@ -324,6 +332,11 @@ pub fn end_tools_where(
 ) -> bool {
     let ended = ws.plugins.document.canvas.take_tools(tab, &which);
     let any = !ended.is_empty();
+    if any {
+        // Bearbeitete ein Plug-in mit diesem Werkzeug seinen Körper, endet das Bearbeiten
+        // (Ruling F2).
+        crate::plugin_bodies::settle_edits(ws);
+    }
     let Some(i) = ws.tab_index(tab) else {
         return any;
     };
