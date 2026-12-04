@@ -5,7 +5,7 @@
 use crate::error::FeatureError;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use crate::recompute::RecomputeReport;
-use crate::timeline_groups::TimelineGroupId;
+use crate::timeline_groups::{TimelineGroupId, TimelineGroups};
 use planora_i18n::tr;
 use planora_kernel::BoolOp;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -17,8 +17,9 @@ pub enum DropTarget {
     End,
 }
 
-/// In welche Gruppe die gezogenen Schritte kommen. Gruppen gibt es erst mit Task 10: bis dahin
-/// ist jede Gruppe unbekannt ([`MoveRefusal::Unknown`]).
+/// In welche Gruppe die gezogenen Schritte kommen. `Into(g)`: Die Schritte werden Mitglieder
+/// von `g`; das Ziel muss in der Klammer oder an ihrem Innenrand liegen. `Outside`: Die Schritte
+/// verlassen ihre Gruppe, außer sie sind genau eine ganze Gruppe (die Gruppe wandert mit).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropGroup {
     Outside,
@@ -30,7 +31,9 @@ pub enum DropGroup {
 pub enum MoveRefusal {
     /// Der Marker steht nicht am Ende (Spec §4.4: kein automatischer Sprung).
     MarkerNotAtEnd,
-    /// Leere, doppelte oder unbekannte Schritte, unbekanntes Ziel oder unbekannte Gruppe.
+    /// Leere, doppelte oder unbekannte Schritte, unbekanntes Ziel, unbekannte Gruppe oder ein
+    /// Ziel, das eine Gruppe zerrisse (in eine Gruppe außerhalb ihrer Klammer, außen mitten in
+    /// eine Klammer).
     Unknown,
     /// Das Ziel liegt in der eigenen Auswahl.
     TargetInSelection,
@@ -44,7 +47,7 @@ pub enum MoveRefusal {
         reader: FeatureId,
         consumer: FeatureId,
     },
-    /// Eine Gruppe in eine andere Gruppe (ab Task 10).
+    /// Eine ganze Gruppe in eine Gruppe.
     NestedGroup,
     /// Die Reihenfolge bliebe gleich: kein Fehler, aber auch kein Rückgängig-Schritt.
     NoChange,
@@ -288,38 +291,46 @@ impl Document {
 
     /// Verschiebt `ids` zusammenhängend in ihrer bisherigen Reihenfolge an `to` und rechnet neu:
     /// ein Rückgängig-Schritt. Versionen bleiben, umgehängt wird nicht (`cache_key` merkt
-    /// selbst, wo sich Eingänge ändern). Abgelehnt: [`FeatureError::MoveRefused`] und nichts
-    /// geändert. Gleiche Reihenfolge: `Ok` ohne Zähler und ohne Neuberechnung.
+    /// selbst, wo sich Eingänge ändern). Die Gruppen folgen ([`DropGroup`]); leere fallen weg.
+    /// Abgelehnt: [`FeatureError::MoveRefused`] und nichts geändert. Gleiche Reihenfolge und
+    /// gleiche Gruppen: `Ok` ohne Zähler und ohne Neuberechnung. Gleiche Reihenfolge, nur die
+    /// Gruppen anders (ein Randmitglied aus der Klammer gezogen): nur die Gruppen, ohne
+    /// Neuberechnung und ohne Modellzähler (Gruppen zählen nicht zum Modell).
     pub fn move_steps(
         &mut self,
         ids: &[FeatureId],
         to: DropTarget,
         group: DropGroup,
     ) -> Result<RecomputeReport, FeatureError> {
-        let order = match self.move_candidate(None, ids, to, group) {
-            Ok(order) => order,
+        let (order, groups) = match self.move_candidate(None, ids, to, group) {
+            Ok(found) => found,
             Err(MoveRefusal::NoChange) => return Ok(RecomputeReport::default()),
             Err(r) => return Err(FeatureError::MoveRefused(r)),
         };
+        let same_order = self.features.iter().map(|f| f.id).eq(order.iter().copied());
+        self.timeline_groups = groups;
+        if same_order {
+            self.drawing_edits += 1;
+            return Ok(RecomputeReport::default());
+        }
         // An Ort und Stelle umstellen (die Liste bleibt dieselbe; Zwischenspeicher erkennen die
         // Änderung am Zähler).
         let at: HashMap<FeatureId, usize> =
             order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
         self.features.sort_by_key(|f| at.get(&f.id).copied());
-        // Gruppenpflege kommt mit Task 10 (bis dahin nur `Outside`).
         self.edits += 1;
         Ok(self.recompute())
     }
 
-    /// Die neue Reihenfolge, wenn das Verschieben erlaubt ist (Reihenfolge der Prüfungen nach
-    /// Plan Task 8).
+    /// Die neue Reihenfolge und die neuen Gruppen, wenn das Verschieben erlaubt ist
+    /// (Reihenfolge der Prüfungen nach Plan Task 8 und 10).
     fn move_candidate(
         &self,
         cached: Option<&MoveCheck>,
         ids: &[FeatureId],
         to: DropTarget,
         group: DropGroup,
-    ) -> Result<Vec<FeatureId>, MoveRefusal> {
+    ) -> Result<(Vec<FeatureId>, TimelineGroups), MoveRefusal> {
         if self.marker != self.features.len() {
             return Err(MoveRefusal::MarkerNotAtEnd);
         }
@@ -335,9 +346,19 @@ impl Document {
         {
             return Err(MoveRefusal::Unknown);
         }
-        if let DropGroup::Into(_) = group {
-            // Noch gibt es keine Gruppen (Task 10).
-            return Err(MoveRefusal::Unknown);
+        let into = match group {
+            DropGroup::Into(g) if self.timeline_groups.group(g).is_none() => {
+                return Err(MoveRefusal::Unknown);
+            }
+            DropGroup::Into(g) => Some(g),
+            DropGroup::Outside => None,
+        };
+        let whole = |g: &crate::timeline_groups::TimelineGroup| {
+            g.members.iter().all(|m| selected.contains(m))
+        };
+        // Eine ganze Gruppe in eine Gruppe: Gruppen werden nicht verschachtelt.
+        if into.is_some() && self.timeline_groups.groups.iter().any(whole) {
+            return Err(MoveRefusal::NestedGroup);
         }
         if let DropTarget::Before(x) = to
             && selected.contains(&x)
@@ -352,8 +373,36 @@ impl Document {
             DropTarget::End => order.len(),
         };
         order.splice(at..at, moved);
+        // Gruppen anpassen: `Into(g)` macht die Schritte zu Mitgliedern von g; `Outside` nimmt
+        // sie aus ihrer Gruppe, außer `ids` ist genau eine ganze Gruppe (sie wandert mit).
+        let mut member = self.timeline_groups.membership();
+        let carried = into.is_none()
+            && self
+                .timeline_groups
+                .groups
+                .iter()
+                .any(|g| g.members.len() == selected.len() && whole(g));
+        if !carried {
+            for id in ids {
+                match into {
+                    Some(g) => member.insert(*id, g),
+                    None => member.remove(id),
+                };
+            }
+        }
+        let groups = self.timeline_groups.regrouped(&order, &member);
+        // Eine zerrissene Gruppe (Ziel außerhalb der Klammer von g, außen mitten in eine
+        // Klammer) ist kein gültiges Ziel.
+        if groups.check(&order).is_err() {
+            return Err(MoveRefusal::Unknown);
+        }
         if order == today {
-            return Err(MoveRefusal::NoChange);
+            return if groups == self.timeline_groups {
+                Err(MoveRefusal::NoChange)
+            } else {
+                // Nur die Gruppen ändern sich; die Reihenfolge hat keinen neuen Verstoß.
+                Ok((order, groups))
+            };
         }
         let owned;
         let check = match cached {
@@ -365,7 +414,7 @@ impl Document {
         };
         let after = violations(&check.facts, &order);
         match after.difference(&check.before).next() {
-            None => Ok(order),
+            None => Ok((order, groups)),
             Some(Violation::Parent { step, parent }) => Err(if selected.contains(step) {
                 MoveRefusal::ParentAfter {
                     step: *step,

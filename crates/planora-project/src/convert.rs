@@ -5323,6 +5323,8 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         images,
         dissolved_patterns,
         sketch_groups,
+        // Zeitleistengruppen liest erst Format 28 (Task 11).
+        timeline_groups: Default::default(),
         plugin_sections,
     })
 }

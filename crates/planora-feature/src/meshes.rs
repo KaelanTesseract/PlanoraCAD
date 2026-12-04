@@ -88,6 +88,7 @@ impl Document {
             Some(FeatureStatus::Ok) => Ok(id),
             status => {
                 self.features.retain(|f| f.id != id);
+                self.timeline_groups.forget(&[id]);
                 self.meshes.remove(&mesh_id);
                 (self.next_id, self.next_mesh, self.edits, self.marker) = saved;
                 self.recompute();

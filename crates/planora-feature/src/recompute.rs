@@ -75,6 +75,8 @@ impl Document {
         // (Spec §4.3); das gehört zum selben Schritt (ein Rückgängig, `edits` steigt einmal).
         let behind = self.marker < self.features.len();
         let at = self.marker;
+        // Gruppenpflege nach den Nachbarn der Einfügestelle, vor dem Einfügen bestimmt.
+        self.join_group_between(at, id);
         self.features.insert(
             self.marker,
             Feature {

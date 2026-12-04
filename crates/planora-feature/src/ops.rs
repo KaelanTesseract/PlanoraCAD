@@ -479,6 +479,7 @@ impl Document {
         self.features.retain(|f| !removed.contains(&f.id));
         self.marker -= before_marker;
         self.sketch_groups.forget_sketches(&removed);
+        self.timeline_groups.forget(&removed);
         self.prune_meshes();
         self.prune_step_shapes();
         self.prune_images();
@@ -584,6 +585,10 @@ impl Document {
                     f.name, f.status
                 ));
             }
+        }
+        let order: Vec<FeatureId> = self.features.iter().map(|f| f.id).collect();
+        if let Err(e) = self.timeline_groups.check(&order) {
+            return Err(format!("timeline groups: {e}"));
         }
         self.check_parameter_invariants()?;
         self.check_formula_invariants()?;

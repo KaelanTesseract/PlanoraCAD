@@ -107,6 +107,7 @@ fn snapshot_with(drawings: Vec<Drawing>, next_drawing: u64) -> Snapshot {
         dissolved_patterns: 0,
         plugin_sections: Default::default(),
         sketch_groups: Default::default(),
+        timeline_groups: Default::default(),
     }
 }
 

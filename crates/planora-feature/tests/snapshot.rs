@@ -117,6 +117,12 @@ fn every_public_edit_raises_the_edit_count() {
     let c = d.features()[2].id;
     d.delete_with_dependents(c).unwrap();
     bumped(&d, "delete_with_dependents");
+    let g = d.create_timeline_group(&[a]).unwrap();
+    bumped(&d, "create_timeline_group");
+    d.rename_timeline_group(g, "Halter").unwrap();
+    bumped(&d, "rename_timeline_group");
+    d.dissolve_timeline_group(g).unwrap();
+    bumped(&d, "dissolve_timeline_group");
     // keine Änderung → kein Anstieg
     let before = d.edit_count();
     d.set_marker(d.marker()).unwrap();
@@ -144,6 +150,34 @@ fn inconsistent_snapshots_are_rejected() {
             target.feature = FeatureId(77);
         }
     });
+    // Zeitleistengruppe mit Lücke (Spec Zeitleiste §5.3)
+    snap_with(|s| {
+        s.timeline_groups = TimelineGroups {
+            groups: vec![TimelineGroup {
+                id: TimelineGroupId(0),
+                name: "Gruppe1".into(),
+                members: vec![s.features[0].id, s.features[2].id],
+            }],
+            next: 1,
+        }
+    });
+}
+
+#[test]
+fn timeline_groups_belong_to_the_content_not_to_the_model() {
+    let mut d = sample();
+    let a = d.features()[0].id;
+    let before = d.snapshot();
+    d.create_timeline_group(&[a]).unwrap();
+    let after = d.snapshot();
+    assert!(after.same_model(&before));
+    assert!(!after.same_content(&before));
+    let m = d.model_edit_count();
+    assert_eq!(d.restore(before).unwrap(), RestoreKind::Annotations);
+    assert!(d.timeline_groups().is_empty());
+    assert_eq!(d.restore(after.clone()).unwrap(), RestoreKind::Annotations);
+    assert_eq!(d.timeline_groups(), &after.timeline_groups);
+    assert_eq!(d.model_edit_count(), m);
 }
 
 #[test]

@@ -383,7 +383,7 @@ fn unsaubere_ids_werden_abgelehnt() {
         doc.check_move(&[a], DropTarget::Before(FeatureId(999)), AUSSEN),
         unknown
     );
-    // Gruppen gibt es erst mit Task 10: Jede Gruppe ist unbekannt.
+    // Ohne Gruppen im Dokument ist jede Gruppe unbekannt.
     assert_eq!(
         doc.check_move(
             &[a],

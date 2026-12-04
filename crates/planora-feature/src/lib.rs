@@ -127,5 +127,8 @@ pub use surface_project::{
 };
 pub use text_refs::has_param_ref;
 pub use timeline::{DropGroup, DropTarget, MoveCheck, MoveRefusal, Violation};
-pub use timeline_groups::TimelineGroupId;
+pub use timeline_groups::{
+    MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TIMELINE_GROUPS, TimelineGroup, TimelineGroupId,
+    TimelineGroups,
+};
 pub use visibility::{HiddenFolders, Visibility};

@@ -80,6 +80,8 @@ pub struct Snapshot {
     pub sketch_display: BTreeMap<FeatureId, crate::sketch_display::SketchDisplay>,
     /// Skizzengruppen im Browser (Skizzen 11b, Format 22); zählen nicht zum Modell.
     pub sketch_groups: crate::sketch_groups::SketchGroups,
+    /// Gruppen der Zeitleiste (Spec Zeitleiste wie Fusion §5.3); zählen nicht zum Modell.
+    pub timeline_groups: crate::timeline_groups::TimelineGroups,
     /// Abschnitte der Plug-ins nach Plug-in-Kennung; die `Arc` werden zwischen Bildern geteilt.
     /// Zählen nicht zum Modell (keine Neuberechnung).
     pub plugin_sections: BTreeMap<String, Arc<crate::plugin_sections::PluginSection>>,
@@ -145,13 +147,14 @@ impl Snapshot {
             && self.visibility == other.visibility
             && self.sketch_display == other.sketch_display
             && self.sketch_groups == other.sketch_groups
+            && self.timeline_groups == other.timeline_groups
             && self.plugin_sections == other.plugin_sections
     }
 
     /// Gleiches Modell: Features (samt Formeltexten), Marker, Kennungszähler,
     /// Netze, STEP-Formen, Bilder (alle als derselbe `Arc`) und Parametertabelle (samt
     /// Parameterzähler) gleich; Zeichnungen, Projektangaben, Stücklistentexte, Sichtbarkeit und
-    /// Skizzengruppen zählen nicht.
+    /// Skizzen- und Zeitleistengruppen zählen nicht.
     /// Eine Änderung nur an Parametern oder Formeln nimmt deshalb in [`Document::restore`] den
     /// vollen Weg.
     pub fn same_model(&self, other: &Snapshot) -> bool {
@@ -212,6 +215,7 @@ impl Document {
             visibility: self.pruned_visibility(self.visibility.clone()),
             sketch_display: self.pruned_sketch_display(self.sketch_display.clone()),
             sketch_groups: self.sketch_groups.clone(),
+            timeline_groups: self.timeline_groups.clone(),
             plugin_sections: self.plugin_sections.clone(),
             parameters: self.parameters.clone(),
             next_param: self.next_param,
@@ -263,6 +267,7 @@ impl Document {
             crate::materials::check_materials(&s.materials)?;
             crate::appearances::check_appearances(&s.appearances, &s.materials)?;
             Document::check_snapshot_groups(&s)?;
+            Document::check_snapshot_timeline_groups(&s)?;
             crate::plugin_sections::check_limits(&s.plugin_sections)?;
             // Als letzte Prüfung: `set_drawings` ändert das Dokument erst, wenn alles stimmt.
             self.set_drawings(s.drawings, s.next_drawing)?;
@@ -273,6 +278,7 @@ impl Document {
             self.visibility = self.pruned_visibility(s.visibility);
             self.sketch_display = self.pruned_sketch_display(s.sketch_display);
             self.sketch_groups = s.sketch_groups;
+            self.timeline_groups = s.timeline_groups;
             self.plugin_sections = s.plugin_sections;
             self.drawing_edits += 1;
             return Ok(RestoreKind::Annotations);
@@ -320,6 +326,7 @@ impl Document {
             return Err(bad(tr!("feature-snap-id-counter")));
         }
         Document::check_snapshot_groups(&s)?;
+        Document::check_snapshot_timeline_groups(&s)?;
         if s.marker > s.features.len() {
             return Err(bad(tr!("feature-snap-marker")));
         }
@@ -448,6 +455,7 @@ impl Document {
         doc.visibility = doc.pruned_visibility(s.visibility);
         doc.sketch_display = doc.pruned_sketch_display(s.sketch_display);
         doc.sketch_groups = s.sketch_groups;
+        doc.timeline_groups = s.timeline_groups;
         crate::plugin_sections::check_limits(&s.plugin_sections)?;
         doc.plugin_sections = s.plugin_sections;
         doc.marker = s.marker;
