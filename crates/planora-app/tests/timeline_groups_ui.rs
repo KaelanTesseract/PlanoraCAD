@@ -1072,3 +1072,25 @@ fn bearbeiten_eines_mitglieds_klappt_die_gruppe_auf() {
     assert_eq!(s.document.marker(), 2);
     assert!(s.timeline_expanded.contains(&g), "aufgeklappt");
 }
+
+#[test]
+fn rueckgaengig_nach_nur_gruppe_loeschen_klappt_die_gruppe_des_markers_auf() {
+    let (mut ws, ids) = boxes(4);
+    let g = group(&mut ws, &[ids[1], ids[2]]);
+    history_bar::move_marker(&mut ws.active_tab_mut().state, 2).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    // „Nur Gruppe löschen“: Die Gruppe fällt weg, der Marker bleibt bei 2.
+    history_bar::dissolve_group(&mut ws.active_tab_mut().state, g).unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert!(ws.active_tab().state.document.timeline_groups().is_empty());
+    // Strg+Z holt nur die Gruppe zurück (ohne Neuberechnung): Sie ist aufgeklappt, weil der
+    // Marker in ihr steht.
+    ws.active_tab_mut().undo().unwrap();
+    let s = &ws.active_tab().state;
+    assert!(
+        s.document.timeline_groups().group(g).is_some(),
+        "Gruppe zurück"
+    );
+    assert_eq!(history_bar::marker_position(s), 2);
+    assert!(s.timeline_expanded.contains(&g), "aufgeklappt");
+}

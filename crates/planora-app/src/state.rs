@@ -2057,8 +2057,8 @@ impl AppState {
 
     /// Der Marker steht nie in einer zugeklappten Gruppe (Spec §4.2): Steht er zwischen zwei
     /// Mitgliedern einer Gruppe (Marker setzen, Rückgängig, Wiederholen, Bearbeiten), ist sie
-    /// aufgeklappt. Kein Rückgängig-Schritt; läuft bei jedem `refresh` (ein anderer Marker beim
-    /// Zurückholen ist immer ein volles Zurückholen mit `refresh`).
+    /// aufgeklappt. Kein Rückgängig-Schritt; läuft bei jedem `refresh` und am Ende von
+    /// [`AppState::restore_document`] (auch ohne Neuberechnung).
     pub(crate) fn open_marker_group(&mut self) {
         let inside = crate::history_bar::initial_expanded(&self.document);
         self.timeline_expanded.extend(inside);
@@ -2226,6 +2226,9 @@ impl AppState {
             RestoreKind::Annotations if had_marks && !left_sketch => self.rebuild_scene(),
             RestoreKind::Annotations => {}
         }
+        // Auch der schnelle Weg (nur Anmerkungen, etwa die Zeitleistengruppen nach „Nur Gruppe
+        // löschen“ und Rückgängig) läuft ohne `refresh`: nie ein Marker in zugeklappter Gruppe.
+        self.open_marker_group();
         if *self.document.visibility() != visibility_before
             || *self.document.sketch_groups() != groups_before
         {
