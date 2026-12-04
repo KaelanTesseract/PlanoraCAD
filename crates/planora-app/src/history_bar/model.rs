@@ -4,7 +4,7 @@ use crate::icons::FeatureIcon;
 use crate::state::AppState;
 pub use crate::theme::BodyColor;
 use crate::workspace::Workspace;
-use planora_feature::{FeatureId, FeatureKind, FeatureStatus, PluginRecipe};
+use planora_feature::{FeatureId, FeatureKind, FeatureStatus, PluginRecipe, TimelineGroupId};
 use planora_i18n::tr;
 use std::collections::HashSet;
 
@@ -35,6 +35,26 @@ pub struct StepView {
     pub state: StepState,
     /// Farbe des Symbols, siehe [`step_color`].
     pub color: BodyColor,
+}
+
+/// Ein Eintrag der Zeitleiste: ein Schritt oder eine ganze Gruppe (Spec §4.5).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimelineItem {
+    Step(StepView),
+    Group(GroupView),
+}
+
+/// Eine Zeitleistengruppe samt ihren Mitgliedern in Listenordnung.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupView {
+    pub id: TimelineGroupId,
+    pub name: String,
+    pub members: Vec<StepView>,
+    /// Aufgeklappt: die Mitglieder stehen einzeln in der Leiste; sonst ein Eintrag für alle.
+    pub expanded: bool,
+    /// Der schlechteste Zustand der Mitglieder (Fehler vor Warnung vor abgeblendet vor aktiv):
+    /// das Abzeichen des zugeklappten Eintrags.
+    pub worst: StepState,
 }
 
 /// Die Schritte der Zeitleiste: ein Eintrag je Feature in Listenordnung (Skizzen, Ebenen und

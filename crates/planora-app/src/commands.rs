@@ -493,6 +493,11 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
             let _ = done;
         }
         Action::TimelinePlay => ws.active_tab_mut().state.timeline_play_toggle = true,
+        Action::TimelineGroupCreate => {
+            // Aus der Zeitleistenwahl; Fehler (nicht zusammenhängend, verschachtelt) stehen in
+            // der Meldung.
+            let _ = crate::history_bar::create_group(&mut ws.active_tab_mut().state);
+        }
         Action::SketchSaveAsDxf => {
             // Für die gewählte Skizze (Baum, Verlaufsleiste oder offene Skizze); ändert nichts.
             let state = &mut ws.active_tab_mut().state;

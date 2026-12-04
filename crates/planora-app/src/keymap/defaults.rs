@@ -110,6 +110,9 @@ action_table! {
     /// Zeitleiste: Marker hinter den gewählten Schritt („Roll History Marker Here“); ohne
     /// Vorbelegung, belegbar.
     TimelineMarkerHere, "zeitleiste.marker_hierhin", "action-timeline-marker-here", Model, [];
+    /// Zeitleiste: Gruppe aus den gewählten Schritten erstellen (Spec §4.5); ohne Vorbelegung,
+    /// belegbar.
+    TimelineGroupCreate, "zeitleiste.gruppe_erstellen", "action-timeline-group-create", Model, [];
     /// Fusion „Als DXF speichern“ (Skizzen 11b) für die gewählte Skizze; ohne Vorbelegung, belegbar.
     SketchSaveAsDxf, "modell.skizze_als_dxf", "action-sketch-save-as-dxf", Model, [];
     /// „Skizze bearbeiten“ im Rechtsklickmenü auf Skizzengeometrie in der 3D-Ansicht

@@ -297,6 +297,15 @@ pub struct AppState {
     pub timeline_anchor: Option<FeatureId>,
     /// Schritt, zu dem die Zeitleiste im nächsten Bild rollt (einmalig; „In Zeitleiste suchen“).
     pub timeline_reveal: Option<FeatureId>,
+    /// Aufgeklappte Zeitleistengruppen (Spec §4.5); je Tab, nicht im Rückgängig, nicht gespeichert.
+    /// Nach dem Öffnen steht nur die Gruppe darin, in der der Marker zwischen zwei Mitgliedern
+    /// steht. Wer nicht darin steht, ist zugeklappt.
+    pub timeline_expanded: std::collections::BTreeSet<planora_feature::TimelineGroupId>,
+    /// Gruppe, die gerade in der Klammer umbenannt wird, mit dem getippten Namen (Enter übernimmt,
+    /// Esc oder Fokusverlust ohne Enter bricht ab); je Tab, nicht im Rückgängig.
+    pub timeline_group_rename: Option<(planora_feature::TimelineGroupId, String)>,
+    /// Gruppe, für die die Rückfrage „Löschen“ offen ist (nur Gruppe oder samt Inhalt).
+    pub pending_timeline_group_delete: Option<planora_feature::TimelineGroupId>,
     /// Taste „Abspielen/Anhalten“ der Zeitleiste: die Leiste (sie kennt den egui-Kontext)
     /// schaltet im nächsten Bild um.
     pub timeline_play_toggle: bool,
@@ -1107,6 +1116,9 @@ impl AppState {
             timeline_selection: Vec::new(),
             timeline_anchor: None,
             timeline_reveal: None,
+            timeline_expanded: std::collections::BTreeSet::new(),
+            timeline_group_rename: None,
+            pending_timeline_group_delete: None,
             timeline_play_toggle: false,
             tree_reveal: None,
             tree_folders: crate::browser::FolderState::default(),
@@ -1512,6 +1524,24 @@ impl AppState {
         self.timeline_anchor = self.timeline_anchor.filter(there);
         self.timeline_reveal = self.timeline_reveal.filter(there);
         self.tree_reveal = self.tree_reveal.filter(there);
+        // Gruppen, die es nicht mehr gibt (aufgelöst, Rückgängig), verlieren Klappzustand und
+        // Umbenennen.
+        let groups = self.document.timeline_groups();
+        self.timeline_expanded
+            .retain(|g| groups.group(*g).is_some());
+        if self
+            .pending_timeline_group_delete
+            .is_some_and(|g| groups.group(g).is_none())
+        {
+            self.pending_timeline_group_delete = None;
+        }
+        if self
+            .timeline_group_rename
+            .as_ref()
+            .is_some_and(|(g, _)| groups.group(*g).is_none())
+        {
+            self.timeline_group_rename = None;
+        }
     }
 
     /// Fenster und Wahl einer Skizzengruppe, die es nicht mehr gibt, entfallen (Skizzen 11b).
@@ -2061,6 +2091,7 @@ impl AppState {
             Document::from_snapshot(snapshot, s.chord_tolerance).map_err(|e| e.to_string())?;
         s.rebuild_name_counters();
         s.refresh();
+        s.timeline_expanded = crate::history_bar::initial_expanded(&s.document);
         s.frame_all();
         // Die frische Kamera kennt das freie Rechteck noch nicht.
         s.fit_pending = true;
@@ -2140,6 +2171,8 @@ impl AppState {
         self.pending_pick = None;
         self.calibrate = None;
         self.drag_move = None;
+        self.timeline_group_rename = None;
+        self.pending_timeline_group_delete = None;
         self.pending_delete = None;
         self.pending_delete_drawing = None;
         self.pending_delete_dimension = None;

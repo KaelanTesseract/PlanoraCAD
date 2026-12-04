@@ -1758,6 +1758,17 @@ pub(crate) fn redo_active(ws: &mut Workspace) {
 }
 
 fn history_step(ws: &mut Workspace, undo: bool) {
+    // Das Umbenennen einer Zeitleistengruppe in der Klammer ist ein laufender Befehl: Rückgängig
+    // bricht es ab (ohne Spur, kein Verlaufsschritt); erst der nächste Druck springt.
+    if ws
+        .active_tab_mut()
+        .state
+        .timeline_group_rename
+        .take()
+        .is_some()
+    {
+        return;
+    }
     // Eine Regel wie in Fusion: Rückgängig (und Wiederholen) bricht zuerst alles Laufende ab –
     // einen offenen langen Schritt eines Plug-ins (verworfen) und die Werkzeuge der Zeichenfläche
     // (`tool-ended(cancelled)`, nur lesend, hinterlässt nichts). Wurde etwas abgebrochen, endet

@@ -449,8 +449,7 @@ fn playback_adds_at_most_one_undo_entry_and_keeps_earlier_ones() {
 // ---- Task 6: Kontextmenü, „Im Browser suchen“, „In Zeitleiste suchen“, Mehrfachwahl ---------
 
 /// Die Menüfälle des Schritt-Kontextmenüs (Spec §4.6): Name, Schritt (Index in `[s, e, m]`) und
-/// die Einträge in ihrer Reihenfolge. Spätere Tasks (Task 12: „Gruppe erstellen“, Gruppenmenü)
-/// ergänzen hier ihre Fälle und Einträge.
+/// die Einträge in ihrer Reihenfolge. Das Menü der Gruppe steht in `timeline_groups_ui.rs`.
 fn menu_cases() -> Vec<(&'static str, usize, Vec<&'static str>)> {
     vec![
         (
@@ -462,6 +461,7 @@ fn menu_cases() -> Vec<(&'static str, usize, Vec<&'static str>)> {
                 "Umbenennen",
                 "Unterdrücken",
                 "Im Browser suchen",
+                "Gruppe erstellen",
                 "Löschen",
             ],
         ),
@@ -474,6 +474,7 @@ fn menu_cases() -> Vec<(&'static str, usize, Vec<&'static str>)> {
                 "Umbenennen",
                 "Unterdrücken",
                 "Im Browser suchen",
+                "Gruppe erstellen",
                 "Skizzenebene neu festlegen",
                 "Löschen",
             ],
