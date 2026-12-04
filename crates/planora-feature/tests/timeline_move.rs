@@ -803,3 +803,80 @@ fn move_check_stimmt_mit_check_move_ueberein() {
         );
     }
 }
+
+/// 250 Quader, je gefolgt von einem Verschieben seines Körpers: 500 Schritte, dazwischen Eltern
+/// (Task 14).
+fn zeitleiste_mit_500_schritten() -> (Document, Vec<FeatureId>, Vec<FeatureId>) {
+    let mut doc = Document::new();
+    let (mut boxen, mut moves) = (vec![], vec![]);
+    for i in 0..250 {
+        let b = boxed(
+            &mut doc,
+            &format!("Quader {i}"),
+            DVec3::new(i as f64 * 20.0, 0.0, 0.0),
+        );
+        let m = doc
+            .add_feature(
+                format!("Verschieben {i}"),
+                FeatureKind::Move {
+                    body: first(b),
+                    delta: DVec3::Z,
+                },
+            )
+            .unwrap();
+        boxen.push(b);
+        moves.push(m);
+    }
+    assert_eq!(doc.features().len(), 500);
+    (doc, boxen, moves)
+}
+
+/// Task 14, Messung: `check_move` bei 500 Features < 10 ms (Median aus 21 Läufen, Release),
+/// erlaubt wie abgelehnt, und `move_check` baut die Fakten einmal (Ziehen: je Lücke nur noch
+/// `MoveCheck::check`).
+#[test]
+#[ignore = "Messung, im Release-Build mit --ignored --nocapture"]
+fn check_move_bei_500_features() {
+    fn median_ms(mut f: impl FnMut()) -> f64 {
+        let mut v: Vec<f64> = (0..21)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                f();
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    }
+    let (doc, boxen, moves) = zeitleiste_mit_500_schritten();
+    // Erlaubt: ein Verschieben weiter nach hinten (sein Quader bleibt davor).
+    let (erlaubt_ids, erlaubt_ziel) = (vec![moves[100]], DropTarget::Before(moves[200]));
+    assert_eq!(doc.check_move(&erlaubt_ids, erlaubt_ziel, AUSSEN), Ok(()));
+    // Abgelehnt: der Quader hinter sein Verschieben (Eltern vor Kind).
+    let (abgelehnt_ids, abgelehnt_ziel) = (vec![boxen[100]], DropTarget::Before(moves[200]));
+    assert!(
+        doc.check_move(&abgelehnt_ids, abgelehnt_ziel, AUSSEN)
+            .is_err()
+    );
+    let erlaubt = median_ms(|| {
+        let _ = doc.check_move(&erlaubt_ids, erlaubt_ziel, AUSSEN);
+    });
+    let abgelehnt = median_ms(|| {
+        let _ = doc.check_move(&abgelehnt_ids, abgelehnt_ziel, AUSSEN);
+    });
+    let fakten = median_ms(|| {
+        let _ = doc.move_check();
+    });
+    let check = doc.move_check();
+    let je_luecke = median_ms(|| {
+        let _ = check.check(&doc, &erlaubt_ids, erlaubt_ziel, AUSSEN);
+    });
+    println!(
+        "check_move (500 Features): erlaubt {erlaubt:.3} ms, abgelehnt {abgelehnt:.3} ms; \
+         move_check {fakten:.3} ms, je Lücke {je_luecke:.3} ms; Grenze < 10 ms"
+    );
+    assert!(erlaubt < 10.0, "erlaubt: {erlaubt} ms");
+    assert!(abgelehnt < 10.0, "abgelehnt: {abgelehnt} ms");
+    assert!(fakten < 10.0, "move_check: {fakten} ms");
+    assert!(je_luecke < 10.0, "je Lücke: {je_luecke} ms");
+}
