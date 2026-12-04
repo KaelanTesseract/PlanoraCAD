@@ -211,7 +211,8 @@ impl Document {
         {
             return Err(FeatureError::InvalidInput(tr!("timeline-refuse-nested")));
         }
-        let id = TimelineGroupId(self.timeline_groups.next);
+        // Kennungen beginnen bei 1, wie nach dem Laden einer Datei.
+        let id = TimelineGroupId(self.timeline_groups.next.max(1));
         let next =
             id.0.checked_add(1)
                 .ok_or_else(|| FeatureError::InvalidInput(tr!("timeline-group-ids-used")))?;

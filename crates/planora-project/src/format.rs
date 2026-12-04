@@ -99,6 +99,15 @@ pub struct VersionFile {
     /// bleiben; Listen schon beim Lesen begrenzt, unbekannte Felder werden ignoriert.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erscheinungsbilder: Option<ErscheinungsbilderDto>,
+    /// Zeitleistengruppen (ab Format 28) in Listenordnung: Name und Schritte, keine Kennungen
+    /// (die vergibt das Lesen). Leer heißt: fehlt, damit alte Dateien Byte für Byte bleiben.
+    /// Schon beim Lesen begrenzt.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_timeline_groups"
+    )]
+    pub zeitleistengruppen: Vec<ZeitleistengruppeDto>,
     /// Bilder der Leinwände (ab Format 19, Skizzen 9): Kennung, Format und Base64 der Datei-Bytes,
     /// in jeder Version erneut (wie `netze`). Leer heißt: fehlt, damit alte Dateien Byte für Byte
     /// bleiben. Steht hinten, weil die Daten lang sind.
@@ -135,6 +144,27 @@ pub struct SkizzengruppeDto {
     pub aus: bool,
     #[serde(default)]
     pub skizzen: Vec<u64>,
+}
+
+/// Eine Zeitleistengruppe (ab Format 28): Name und die Feature-Kennungen ihrer Schritte in
+/// Listenordnung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ZeitleistengruppeDto {
+    pub name: String,
+    #[serde(default)]
+    pub schritte: Vec<u64>,
+}
+
+/// Höchstzahl der Zeitleistengruppen, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_TIMELINE_GROUPS: usize = 10_000;
+
+fn de_timeline_groups<'de, D>(d: D) -> Result<Vec<ZeitleistengruppeDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_TIMELINE_GROUPS, || {
+        tr!("proj-l-timeline-groups")
+    })
 }
 
 /// Höchstzahl der Skizzengruppen, die beim Lesen überhaupt angenommen wird.

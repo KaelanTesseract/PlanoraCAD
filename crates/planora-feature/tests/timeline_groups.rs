@@ -75,7 +75,8 @@ fn anlegen_zusammenhaengend_und_nicht() {
     let f = doc.create_timeline_group(&[a]).unwrap();
     let order: Vec<TimelineGroupId> = doc.timeline_groups().groups.iter().map(|x| x.id).collect();
     assert_eq!(order, vec![f, g, h]);
-    assert_eq!(doc.timeline_groups().next, 3);
+    // Kennungen beginnen bei 1 (wie nach dem Laden einer Datei): drei Gruppen, nächste ist 4.
+    assert_eq!(doc.timeline_groups().next, 4);
     // Kleinste freie Zahl im Namen; die Kennung wird nicht wieder vergeben.
     doc.dissolve_timeline_group(g).unwrap();
     assert_eq!(doc.timeline_groups().group(g), None);
