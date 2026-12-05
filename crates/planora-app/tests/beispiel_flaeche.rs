@@ -555,7 +555,22 @@ fn both_canvases_visible_at_once() {
     );
     assert!(gebaut(&a, "flaeche-a"), "Hauptfenster zeichnet Fläche A");
     assert!(gebaut(&a, "flaeche-b"), "Fenster zeichnet Fläche B");
-    assert_eq!(bereich(a.ws()), "flaeche-a");
+    // Auf GitHub (Ubuntu) stand hier einmal „Konstruktion“: Meldung, Zustand und Protokoll des
+    // Plug-ins sagen, warum der Bereich wegfiel.
+    let ws = a.ws();
+    let protokoll: Vec<String> = ws
+        .plugins
+        .log
+        .entries(FLAECHE)
+        .map(planora_app::plugin_log::line)
+        .collect();
+    assert_eq!(
+        bereich(ws),
+        "flaeche-a",
+        "Meldung {:?}, Zustand {:?}, Protokoll {protokoll:?}",
+        ws.active_tab().state.message,
+        state(ws, FLAECHE)
+    );
 }
 
 // -------------------------------------------------------------------------------------------

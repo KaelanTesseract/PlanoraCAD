@@ -968,6 +968,17 @@ fn uhr2() -> Instant {
         + Duration::from_millis(UHR2_MS.load(std::sync::atomic::Ordering::SeqCst))
 }
 
+/// Eine eigene Uhr für `write_during_load_triggers_reload`. Mit der Uhr eines anderen Tests läge
+/// ihr Nullpunkt bei dessen Start: Dauert das Laden länger (auf GitHub), liegt sie hinter der
+/// letzten Abfrage mit der echten Uhr, und die Überwachung fragt in den sechs Schritten nie.
+static UHR3_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static UHR3_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+fn uhr3() -> Instant {
+    *UHR3_START.get_or_init(Instant::now)
+        + Duration::from_millis(UHR3_MS.load(std::sync::atomic::Ordering::SeqCst))
+}
+
 /// Ein Bild; gibt zurück, wann das Programm von sich aus wieder zeichnen will.
 fn bild_mit_wunsch(ws: &mut Workspace, ctx: &egui::Context) -> Duration {
     let raw = egui::RawInput {
@@ -1073,7 +1084,7 @@ fn write_during_load_triggers_reload() {
         config.plugin_dev.auto_reload = true;
         config.plugin_dev.folders = vec![dev.clone()];
         let (mut ws, ctx) = arbeitsbereich(&root, orte(&root, false, ""), config);
-        ws.plugins.dev_clock = uhr2;
+        ws.plugins.dev_clock = uhr3;
         assert!(eintrag_laeuft(&ws));
         // Der Haken schreibt (neue Änderungszeit) mitten im Laden, nach dem Stand davor.
         let wasm = dev.join("plugin.wasm");
@@ -1090,7 +1101,7 @@ fn write_during_load_triggers_reload() {
         let nach_laden = ws.plugins.host.generation(FAELLE);
         // Die Überwachung sieht den Unterschied und lädt noch einmal.
         for _ in 0..6 {
-            UHR2_MS.fetch_add(POLL.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
+            UHR3_MS.fetch_add(POLL.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
             bild(&mut ws, &ctx);
             if ws.plugins.host.generation(FAELLE) != nach_laden {
                 break;

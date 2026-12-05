@@ -587,12 +587,16 @@ fn late_net_result_dropped() {
     let msg = ws.active_tab().state.message.clone().unwrap_or_default();
     assert!(msg.ends_with("ergebnisse 0"), "{msg}");
 
-    // Über `Plugins::set_enabled` fällt ein laufender Auftrag gleich weg.
+    // Über `Plugins::set_enabled` fällt ein laufender Auftrag gleich weg. Das Tor wieder zu:
+    // sonst kann die Antwort schon im selben Bild da sein und der Auftrag fehlt.
+    TOR.store(false, Ordering::SeqCst);
     ws.plugins.host.run_command("planora.test-faelle", "netz");
     bild(&mut ws, &ctx, vec![]);
     assert_eq!(ws.plugins.net_jobs.len(), 1);
     ws.plugins.set_enabled(FAELLE, false);
     assert!(ws.plugins.net_jobs.is_empty());
+    // Den verworfenen Abruf zu Ende laufen lassen.
+    TOR.store(true, Ordering::SeqCst);
     bild(&mut ws, &ctx, vec![]);
     assert!(
         !ws.config.plugins[FAELLE].enabled,
