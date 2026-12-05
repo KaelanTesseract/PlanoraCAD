@@ -372,7 +372,7 @@ fn with_profile(
         Some(MeasureTarget::Face(_)) | Some(MeasureTarget::Body(_)) => {
             let (o, d) = ray(state, cursor, viewport)?;
             state
-                .body_hit_distance(o, d, state.active_slice())
+                .body_hit_distance(o, d, state.active_cuts())
                 .unwrap_or(f64::INFINITY)
         }
         Some(MeasureTarget::Plane(id)) => {

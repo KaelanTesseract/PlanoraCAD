@@ -334,7 +334,7 @@ pub fn property_rows(state: &AppState, def: &PlaneDef) -> Vec<(String, String)> 
 }
 
 /// Die festen Körper der Ansicht (ohne Netz-Körper), wie sie die Berechnung sieht.
-fn solids(state: &AppState) -> Vec<&Solid> {
+pub(crate) fn solids(state: &AppState) -> Vec<&Solid> {
     (0..state.bodies.len())
         .filter(|j| !state.is_mesh(*j))
         .map(|j| &state.bodies[j].solid)
