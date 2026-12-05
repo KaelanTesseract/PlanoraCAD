@@ -48,7 +48,44 @@ fn cap_mark_depth_stencil() -> wgpu::DepthStencilState {
     }
 }
 
-/// Farbziel von `cap_mark`: schreibt keine Farbe.
+/// Tiefe und Stencil von `cap_reset`: nach dem Füllen dasselbe Rechteck ohne Tiefentest; jeder
+/// Bildpunkt setzt den Stencil auf 0. Bleibt sonst eine ungerade Zahl stehen (etwa wo Slice das
+/// Füllrechteck verwirft), kippte sie die Parität aller späteren Körper dieses Bildes.
+fn cap_reset_depth_stencil() -> wgpu::DepthStencilState {
+    let face = wgpu::StencilFaceState {
+        compare: wgpu::CompareFunction::Always,
+        fail_op: wgpu::StencilOperation::Zero,
+        depth_fail_op: wgpu::StencilOperation::Zero,
+        pass_op: wgpu::StencilOperation::Zero,
+    };
+    wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(false),
+        depth_compare: Some(wgpu::CompareFunction::Always),
+        stencil: wgpu::StencilState {
+            front: face,
+            back: face,
+            read_mask: 0xff,
+            write_mask: 0xff,
+        },
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
+/// Ein Zeichenschritt des Querschnitts für den Körper an Position `.0` von `caps`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CapStep {
+    Mark(usize),
+    Fill(usize),
+    Reset(usize),
+}
+
+/// Reihenfolge der Zeichenschritte für `count` Körper: je Körper markieren, füllen, zurücksetzen.
+fn cap_steps(count: usize) -> impl Iterator<Item = CapStep> {
+    (0..count).flat_map(|k| [CapStep::Mark(k), CapStep::Fill(k), CapStep::Reset(k)])
+}
+
+/// Farbziel von `cap_mark` und `cap_reset`: schreibt keine Farbe.
 fn cap_mark_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
     wgpu::ColorTargetState {
         format,
@@ -108,6 +145,8 @@ pub struct GpuScene {
     /// Querschnitt: Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
     cap_mark_pipeline: wgpu::RenderPipeline,
     cap_fill_pipeline: wgpu::RenderPipeline,
+    /// Setzt den Stencil unter dem Rechteck ganz auf 0 (auch wo `fs_cap` verworfen hat).
+    cap_reset_pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     face_vertex_buffer: Option<wgpu::Buffer>,
@@ -345,7 +384,8 @@ impl GpuScene {
             cache: None,
         });
 
-        // Querschnitt: Markieren mit den Flächenecken und `fs_face` (gleiches Verwerfen), ohne
+        // Querschnitt: Markieren mit den Flächenecken und `fs_cap_mark` (verwirft nur die
+        // Querschnittseite, nicht Slice: sonst zählte die Parität ab der Slice-Ebene), ohne
         // Farbe; Füllen mit eigenem Rechteck (`vs_cap`/`fs_cap`).
         let cap_mark_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("planora-cap-mark"),
@@ -367,7 +407,7 @@ impl GpuScene {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_face"),
+                entry_point: Some("fs_cap_mark"),
                 targets: &[Some(cap_mark_target(target_format))],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
@@ -381,39 +421,58 @@ impl GpuScene {
             multiview_mask: None,
             cache: None,
         });
-        let cap_fill_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planora-cap-fill"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_cap"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<CapVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3,
-                        1 => Float32x4,
-                        2 => Float32
-                    ],
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_cap"),
-                targets: &[Some(target_format.into())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(cap_fill_depth_stencil()),
-            multisample,
-            multiview_mask: None,
-            cache: None,
-        });
+        // Füllen und Zurücksetzen zeichnen dasselbe Rechteck (`vs_cap`).
+        let make_cap_pipeline =
+            |label: &'static str,
+             fragment: &'static str,
+             target: wgpu::ColorTargetState,
+             depth_stencil: wgpu::DepthStencilState| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_cap"),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: std::mem::size_of::<CapVertex>() as u64,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &wgpu::vertex_attr_array![
+                                0 => Float32x3,
+                                1 => Float32x4,
+                                2 => Float32
+                            ],
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fragment),
+                        targets: &[Some(target)],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(depth_stencil),
+                    multisample,
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let cap_fill_pipeline = make_cap_pipeline(
+            "planora-cap-fill",
+            "fs_cap",
+            target_format.into(),
+            cap_fill_depth_stencil(),
+        );
+        let cap_reset_pipeline = make_cap_pipeline(
+            "planora-cap-reset",
+            "fs_cap_reset",
+            cap_mark_target(target_format),
+            cap_reset_depth_stencil(),
+        );
 
         Self {
             face_pipeline,
@@ -422,6 +481,7 @@ impl GpuScene {
             stroke_pipeline,
             cap_mark_pipeline,
             cap_fill_pipeline,
+            cap_reset_pipeline,
             uniform_buffer,
             bind_group,
             face_vertex_buffer: None,
@@ -662,16 +722,32 @@ impl GpuScene {
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             render_pass.draw_indexed(0..self.face_index_count, 0, 0..1);
-            // Querschnitt: je Körper markieren, dann füllen (setzt den Stencil wieder auf 0).
+            // Querschnitt: je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
             if let (Some(cvb), false) = (&self.cap_vertex_buffer, self.caps.is_empty()) {
                 render_pass.set_stencil_reference(0);
-                for (k, &(first, count)) in (0u32..).zip(&self.caps) {
-                    render_pass.set_pipeline(&self.cap_mark_pipeline);
-                    render_pass.set_vertex_buffer(0, vb.slice(..));
-                    render_pass.draw_indexed(first..first + count, 0, 0..1);
-                    render_pass.set_pipeline(&self.cap_fill_pipeline);
-                    render_pass.set_vertex_buffer(0, cvb.slice(..));
-                    render_pass.draw(k * 6..k * 6 + 6, 0..1);
+                for step in cap_steps(self.caps.len()) {
+                    let quad = |k: usize| {
+                        let k = u32::try_from(k).unwrap_or(u32::MAX / 6) * 6;
+                        k..k + 6
+                    };
+                    match step {
+                        CapStep::Mark(k) => {
+                            let (first, count) = self.caps[k];
+                            render_pass.set_pipeline(&self.cap_mark_pipeline);
+                            render_pass.set_vertex_buffer(0, vb.slice(..));
+                            render_pass.draw_indexed(first..first + count, 0, 0..1);
+                        }
+                        CapStep::Fill(k) => {
+                            render_pass.set_pipeline(&self.cap_fill_pipeline);
+                            render_pass.set_vertex_buffer(0, cvb.slice(..));
+                            render_pass.draw(quad(k), 0..1);
+                        }
+                        CapStep::Reset(k) => {
+                            render_pass.set_pipeline(&self.cap_reset_pipeline);
+                            render_pass.set_vertex_buffer(0, cvb.slice(..));
+                            render_pass.draw(quad(k), 0..1);
+                        }
+                    }
                 }
             }
         }
@@ -783,7 +859,15 @@ mod tests {
             .map(|e| e.name.as_str())
             .collect();
         for name in [
-            "vs_face", "fs_face", "vs_line", "fs_line", "fs_grid", "vs_cap", "fs_cap",
+            "vs_face",
+            "fs_face",
+            "vs_line",
+            "fs_line",
+            "fs_grid",
+            "vs_cap",
+            "fs_cap",
+            "fs_cap_mark",
+            "fs_cap_reset",
         ] {
             assert!(entries.contains(&name), "Einstiegspunkt {name} fehlt");
         }
@@ -917,5 +1001,53 @@ mod tests {
         assert_eq!(std::mem::offset_of!(crate::CapVertex, color), 12);
         assert_eq!(std::mem::offset_of!(crate::CapVertex, hatch), 28);
         assert_eq!(std::mem::size_of::<crate::CapVertex>(), 32);
+    }
+
+    #[test]
+    fn cap_reset_zeroes_everywhere_without_depth_or_colour() {
+        use egui_wgpu::wgpu::{ColorWrites, CompareFunction, StencilOperation};
+        let state = super::cap_reset_depth_stencil();
+        assert_eq!(state.format, super::DEPTH_FORMAT);
+        assert_eq!(state.depth_write_enabled, Some(false));
+        assert_eq!(state.depth_compare, Some(CompareFunction::Always));
+        assert_eq!(state.stencil.front, state.stencil.back);
+        let face = state.stencil.front;
+        assert_eq!(face.compare, CompareFunction::Always);
+        assert_eq!(face.pass_op, StencilOperation::Zero);
+        assert_eq!(face.fail_op, StencilOperation::Zero);
+        assert_eq!(face.depth_fail_op, StencilOperation::Zero);
+        assert_eq!(state.stencil.write_mask, 0xff);
+        let target = super::cap_mark_target(egui_wgpu::wgpu::TextureFormat::Bgra8Unorm);
+        assert_eq!(target.write_mask, ColorWrites::empty());
+    }
+
+    #[test]
+    fn cap_steps_mark_fill_reset_per_body() {
+        use super::CapStep::{Fill, Mark, Reset};
+        let steps: Vec<_> = super::cap_steps(2).collect();
+        assert_eq!(
+            steps,
+            [Mark(0), Fill(0), Reset(0), Mark(1), Fill(1), Reset(1)]
+        );
+        assert_eq!(super::cap_steps(0).count(), 0);
+    }
+
+    /// Rumpf der WGSL-Funktion `name` (bis zur schließenden Klammer am Zeilenanfang).
+    fn wgsl_fn_body(name: &str) -> &'static str {
+        let src = include_str!("shader.wgsl");
+        let head = format!("fn {name}(");
+        let start = src.find(&head).unwrap_or_else(|| panic!("{name} fehlt"));
+        let end = start + src[start..].find("\n}").expect("Ende der Funktion");
+        &src[start..end]
+    }
+
+    #[test]
+    fn cap_mark_discards_only_the_section_side() {
+        // Slice darf die Zählung nicht beschneiden, sonst stimmt die Parität nicht.
+        let mark = wgsl_fn_body("fs_cap_mark");
+        assert!(mark.contains("sectioned("), "{mark}");
+        assert!(!mark.contains("sliced("), "{mark}");
+        let reset = wgsl_fn_body("fs_cap_reset");
+        assert!(!reset.contains("discard"), "{reset}");
     }
 }

@@ -130,6 +130,17 @@ fn hatch_on(p: vec2<f32>) -> bool {
     return s - HATCH_SPACING_PX * floor(s / HATCH_SPACING_PX) < 1.0;
 }
 
+// Markieren (Pipeline `cap_mark`, Flächenecken): nur die Querschnittseite fällt weg, Slice
+// nicht. Sonst begänne die gezählte Strecke an der Slice-Ebene und die Parität im Stencil wäre
+// falsch. Schreibt keine Farbe.
+@fragment
+fn fs_cap_mark(input: FaceOut) -> @location(0) vec4<f32> {
+    if sectioned(input.world) {
+        discard;
+    }
+    return input.color;
+}
+
 struct CapOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) color: vec4<f32>,
@@ -161,4 +172,11 @@ fn fs_cap(input: CapOut) -> @location(0) vec4<f32> {
         rgb = rgb * HATCH_DARKEN;
     }
     return vec4<f32>(rgb, 1.0);
+}
+
+// Zurücksetzen (Pipeline `cap_reset`): dasselbe Rechteck ohne Verwerfen, setzt nur den Stencil
+// auf 0. Schreibt keine Farbe.
+@fragment
+fn fs_cap_reset(input: CapOut) -> @location(0) vec4<f32> {
+    return input.color;
 }
