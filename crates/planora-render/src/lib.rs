@@ -2,6 +2,7 @@
 
 mod camera;
 mod canvas;
+mod cap;
 pub mod gpu;
 mod grid;
 mod pick;
@@ -11,6 +12,10 @@ mod viewcube;
 
 pub use camera::OrbitCamera;
 pub use canvas::{CanvasDraw, CanvasTexture, CanvasVertex, canvas_hit, quad_vertices};
+pub use cap::{
+    BodyRange, CapVertex, HATCH_DARKEN, HATCH_SPACING_PX, SECTION_DARKEN, SectionDraw, SectionFill,
+    cap_bodies, cap_quad, cap_vertices, hatch_on,
+};
 pub use grid::{
     axis_half_length, axis_lines, exact_step, grid_lines, grid_radius, grid_step, line_weight,
 };

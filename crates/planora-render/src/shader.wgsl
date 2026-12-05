@@ -114,3 +114,51 @@ fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
 fn fs_grid(input: LineOut) -> @location(0) vec4<f32> {
     return input.color;
 }
+
+// Querschnitt (10c), Füllung der Schnittflächen: Rechteck in der Ebene je geschnittenem Körper,
+// gezeichnet nur, wo der Stencil den Körper markiert hat (`cap.rs`, Pipeline `cap_fill`).
+// Unbeleuchtet; Slice schneidet es wie die Körper, die Querschnittebene selbst nicht.
+
+// Müssen zu den Konstanten in `cap.rs` passen (Test in `tests/section_cap.rs`).
+const HATCH_SPACING_PX: f32 = 8.0;
+const HATCH_DARKEN: f32 = 0.7;
+
+// Liegt der Bildpunkt (Mitte `p` in Bildpunkten) auf einer Schraffurlinie? 45°, Abstand
+// HATCH_SPACING_PX, 1 px breit; dieselbe Formel wie `hatch_on` in `cap.rs` (Test).
+fn hatch_on(p: vec2<f32>) -> bool {
+    let s = floor(p.x + p.y);
+    return s - HATCH_SPACING_PX * floor(s / HATCH_SPACING_PX) < 1.0;
+}
+
+struct CapOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) world: vec3<f32>,
+    @location(2) hatch: f32,
+};
+
+@vertex
+fn vs_cap(
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) hatch: f32,
+) -> CapOut {
+    var out: CapOut;
+    out.clip = u.view_proj * vec4<f32>(position, 1.0);
+    out.color = color;
+    out.world = position;
+    out.hatch = hatch;
+    return out;
+}
+
+@fragment
+fn fs_cap(input: CapOut) -> @location(0) vec4<f32> {
+    if sliced(input.world) {
+        discard;
+    }
+    var rgb = input.color.rgb;
+    if input.hatch > 0.5 && hatch_on(input.clip.xy) {
+        rgb = rgb * HATCH_DARKEN;
+    }
+    return vec4<f32>(rgb, 1.0);
+}

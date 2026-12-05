@@ -1,6 +1,6 @@
 //! Leinwände (Skizzen 9): Bild-Rechtecke in der 3D-Ansicht und ihr Treffertest.
 
-use crate::gpu::{DEPTH_FORMAT, MSAA_SAMPLES};
+use crate::gpu::{DEPTH_FORMAT, MSAA_SAMPLES, no_stencil};
 use crate::pick::Ray;
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
@@ -299,7 +299,7 @@ impl CanvasGpu {
                     format: DEPTH_FORMAT,
                     depth_write_enabled: Some(false),
                     depth_compare: Some(depth_compare),
-                    stencil: wgpu::StencilState::default(),
+                    stencil: no_stencil(),
                     // Eine Leinwand auf einer Körperfläche liegt in derselben Ebene wie die
                     // Fläche: ein kleiner Schub nach vorn gegen Flimmern (z-fighting). Die Flächen
                     // selbst sind schon nach hinten geschoben (`gpu.rs`); ohne Tiefentest
