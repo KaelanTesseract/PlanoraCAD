@@ -1,0 +1,242 @@
+//! Schnittkonturen eines Körpers mit einer Ebene: Kanten, Regionen mit Löchern, Fehlerfälle.
+
+use planora_kernel::boolean::{BoolOp, SectionError};
+use planora_kernel::primitives::{make_box, make_cone, make_cylinder};
+use planora_kernel::{
+    AnalyticKernel, Curve, Kernel, Profile, ProfileLoop, Segment, Solid, extrude, revolve,
+};
+use planora_math::nurbs::NurbsCurve;
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
+use planora_measure::{ContourError, Element, closest, profile_area, section_contour};
+
+fn tol() -> Tolerance {
+    Tolerance::default()
+}
+
+fn k() -> AnalyticKernel {
+    AnalyticKernel::default()
+}
+
+fn moved(s: &Solid, by: DVec3) -> Solid {
+    k().transform(s, &DMat4::from_translation(by)).unwrap()
+}
+
+fn rel(a: f64, b: f64, eps: f64) {
+    assert!((a - b).abs() <= eps * b.abs().max(1.0), "{a} statt {b}");
+}
+
+fn at_z(z: f64) -> Frame {
+    Frame::from_origin_normal(DVec3::new(0.0, 0.0, z), DVec3::Z)
+}
+
+#[test]
+fn box_gives_one_region_with_four_edges() {
+    let b = make_box(DVec3::new(40.0, 20.0, 10.0), &tol()).unwrap();
+    let plane = at_z(5.0);
+    let c = section_contour(&b, &plane, &tol()).unwrap();
+    assert_eq!(c.edges.len(), 4);
+    assert_eq!(c.regions.len(), 1);
+    assert_eq!(c.regions[0].loops.len(), 1);
+    rel(profile_area(&c.regions[0].loops, &c.frame), 800.0, 1e-9);
+}
+
+#[test]
+fn cylinder_with_bore_gives_ring_region() {
+    let (big, small) = (10.0, 4.0);
+    let cyl = make_cylinder(big, 20.0, &tol()).unwrap();
+    let bore = moved(
+        &make_cylinder(small, 30.0, &tol()).unwrap(),
+        DVec3::new(0.0, 0.0, -5.0),
+    );
+    let ring = k().boolean(&cyl, &bore, BoolOp::Difference).unwrap();
+    let c = section_contour(&ring, &at_z(10.0), &tol()).unwrap();
+    assert_eq!(c.regions.len(), 1);
+    let r = &c.regions[0];
+    assert_eq!(r.loops.len(), 2);
+    rel(
+        profile_area(&r.loops, &c.frame),
+        PI * (big * big - small * small),
+        1e-9,
+    );
+    let edge = |l: &Vec<(Curve, f64, f64)>| {
+        let (curve, t0, t1) = l[0].clone();
+        Element::Curve { curve, t0, t1 }
+    };
+    let d = closest(&edge(&r.loops[0]), &edge(&r.loops[1]), &|| false).unwrap();
+    rel(d.distance, big - small, 1e-6);
+}
+
+#[test]
+fn oblique_plane_through_box_closed() {
+    // Neigung 30° um die x-Achse durch die Mitte: Parallelogramm (vier Ecken), 40 × 20.
+    let b = make_box(DVec3::new(40.0, 20.0, 10.0), &tol()).unwrap();
+    let a = 30f64.to_radians();
+    let plane = Frame::from_origin_normal(
+        DVec3::new(20.0, 10.0, 5.0),
+        DVec3::new(0.0, -a.sin(), a.cos()),
+    );
+    let c = section_contour(&b, &plane, &tol()).unwrap();
+    assert_eq!(c.edges.len(), 4);
+    assert_eq!(c.regions.len(), 1);
+    rel(profile_area(&c.regions[0].loops, &c.frame), 800.0, 1e-9);
+
+    // Würfel 10, Ebene x + y + z = 15: regelmäßiges Sechseck mit Seite 5·√2.
+    let cube = make_box(DVec3::splat(10.0), &tol()).unwrap();
+    let hex = Frame::from_origin_normal(DVec3::splat(5.0), DVec3::ONE);
+    let c = section_contour(&cube, &hex, &tol()).unwrap();
+    assert_eq!(c.edges.len(), 6);
+    assert_eq!(c.regions.len(), 1);
+    rel(
+        profile_area(&c.regions[0].loops, &c.frame),
+        3.0 * 3f64.sqrt() / 2.0 * 50.0,
+        1e-9,
+    );
+}
+
+#[test]
+fn cone_section_is_ellipse() {
+    // Kegel r = 10, h = 20 (Spitze oben), Ebene um θ geneigt durch (0, 0, 10).
+    let cone = make_cone(10.0, 20.0, &tol()).unwrap();
+    let theta = 10f64.to_radians();
+    let plane = Frame::from_origin_normal(
+        DVec3::new(0.0, 0.0, 10.0),
+        DVec3::new(theta.sin(), 0.0, theta.cos()),
+    );
+    let c = section_contour(&cone, &plane, &tol()).unwrap();
+    assert_eq!(c.regions.len(), 1);
+    assert_eq!(c.regions[0].loops.len(), 1);
+    let (kk, d, t) = (0.5, 10.0, theta.tan());
+    let x1 = kk * d / (1.0 - kk * t);
+    let x2 = -kk * d / (1.0 + kk * t);
+    let a = (x1 - x2) / (2.0 * theta.cos());
+    let xc = 0.5 * (x1 + x2);
+    let b = ((kk * (d + t * xc)).powi(2) - xc * xc).sqrt();
+    rel(
+        profile_area(&c.regions[0].loops, &c.frame),
+        PI * a * b,
+        1e-3,
+    );
+}
+
+#[test]
+fn two_separate_regions_when_plane_cuts_u_shape() {
+    let b = make_box(DVec3::new(40.0, 20.0, 10.0), &tol()).unwrap();
+    let slot = moved(
+        &make_box(DVec3::new(10.0, 30.0, 10.0), &tol()).unwrap(),
+        DVec3::new(15.0, -5.0, 3.0),
+    );
+    let u = k().boolean(&b, &slot, BoolOp::Difference).unwrap();
+    let c = section_contour(&u, &at_z(6.0), &tol()).unwrap();
+    assert_eq!(c.regions.len(), 2);
+    assert_eq!(c.edges.len(), 8);
+    let total: f64 = c
+        .regions
+        .iter()
+        .map(|r| profile_area(&r.loops, &c.frame))
+        .sum();
+    rel(total, 2.0 * 15.0 * 20.0, 1e-9);
+    // Unterhalb des Schlitzes ist es ein Stück.
+    let c = section_contour(&u, &at_z(1.5), &tol()).unwrap();
+    assert_eq!(c.regions.len(), 1);
+}
+
+#[test]
+fn in_plane_face_gives_no_contour() {
+    let b = make_box(DVec3::new(40.0, 20.0, 10.0), &tol()).unwrap();
+    for z in [10.0, 0.0] {
+        let c = section_contour(&b, &at_z(z), &tol()).unwrap();
+        assert!(c.edges.is_empty() && c.regions.is_empty(), "z = {z}");
+    }
+}
+
+#[test]
+fn touching_plane_gives_empty() {
+    // Zylinder: Ebene tangential an der Mantelfläche, und Ebene ganz daneben.
+    let cyl = make_cylinder(5.0, 10.0, &tol()).unwrap();
+    for x in [5.0, 50.0] {
+        let plane = Frame::from_origin_normal(DVec3::new(x, 0.0, 0.0), DVec3::X);
+        let c = section_contour(&cyl, &plane, &tol()).unwrap();
+        assert!(c.edges.is_empty() && c.regions.is_empty(), "x = {x}");
+    }
+}
+
+#[test]
+fn freeform_body_returns_section_error() {
+    let circle =
+        NurbsCurve::elliptic_arc(DVec3::ZERO, DVec3::X * 5.0, DVec3::Y * 5.0, 0.0, TAU).unwrap();
+    let profile = Profile {
+        outer: ProfileLoop::nurbs_loop(circle).unwrap(),
+        holes: vec![],
+    };
+    let s = extrude(&profile, &Frame::WORLD, 10.0, &tol()).unwrap();
+    let err = section_contour(&s, &at_z(5.0), &tol()).unwrap_err();
+    assert!(
+        matches!(err, ContourError::Section(SectionError::Freeform(_))),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn torus_plane_is_unsupported_not_wrong() {
+    // Gedrehter Körper mit gerundeter Kante (Torusfläche), schräge Ebene durch die Rundung.
+    let chain = ProfileLoop {
+        start: DVec2::new(0.0, -2.0),
+        segments: vec![
+            Segment::Line {
+                to: DVec2::new(5.0, -2.0),
+            },
+            Segment::Arc {
+                center: DVec2::new(5.0, 0.0),
+                sweep: 300f64.to_radians(),
+            },
+            Segment::Line {
+                to: DVec2::new(0.0, -1.0),
+            },
+        ],
+    };
+    let solid = revolve(&chain, &Frame::WORLD, &tol()).unwrap();
+    let n = DVec3::new(
+        0.5f64.sin() * 0.2f64.cos(),
+        0.5f64.sin() * 0.2f64.sin(),
+        0.5f64.cos(),
+    );
+    let plane = Frame::from_origin_normal(DVec3::new(5.0, 0.0, 0.0), n);
+    let err = section_contour(&solid, &plane, &tol()).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ContourError::Section(SectionError::Unsupported {
+                surface: "Torus",
+                ..
+            })
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn contains_respects_holes() {
+    let cyl = make_cylinder(10.0, 20.0, &tol()).unwrap();
+    let bore = moved(
+        &make_cylinder(4.0, 30.0, &tol()).unwrap(),
+        DVec3::new(0.0, 0.0, -5.0),
+    );
+    let ring = k().boolean(&cyl, &bore, BoolOp::Difference).unwrap();
+    let plane = at_z(10.0);
+    let c = section_contour(&ring, &plane, &tol()).unwrap();
+    let r = &c.regions[0];
+    let t = tol();
+    assert!(
+        !r.contains(&c.frame, DVec3::new(1.0, 1.0, 10.0), &t),
+        "Loch"
+    );
+    assert!(r.contains(&c.frame, DVec3::new(7.0, 0.0, 10.0), &t), "Ring");
+    assert!(
+        !r.contains(&c.frame, DVec3::new(12.0, 0.0, 10.0), &t),
+        "außen"
+    );
+    assert!(
+        r.contains(&c.frame, DVec3::new(-6.0, -3.0, 10.0), &t),
+        "Ring 2"
+    );
+}
