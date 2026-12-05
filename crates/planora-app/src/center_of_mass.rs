@@ -1,7 +1,7 @@
 //! Befehl „Schwerpunkt“ (Prüfen → Schwerpunkt …, Material 10b, Task 6, Spec §9): eine Analyse
 //! legt für einen oder mehrere Körper das Schwerpunktsymbol an (Kreis mit vier abwechselnd
 //! gefüllten Vierteln, feste Größe 16 px, Theme-Farben, immer vorn). Die Analysen stehen im
-//! Dokument ([`planora_feature::CenterOfMassAnalysis`]) und im Ordner „Analyse“ des Browsers.
+//! Dokument ([`planora_feature::Analysis`]) und im Ordner „Analyse“ des Browsers.
 //!
 //! Der Ort rechnet [`update`] je Bild aus den Ergebnissen des [`MassCache`] (Dichte 1) und dem
 //! Material der Körper: Ändert sich ein Körper, rechnet der Hintergrund neu; ein Materialwechsel

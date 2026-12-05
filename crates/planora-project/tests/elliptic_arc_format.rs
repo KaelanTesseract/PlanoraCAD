@@ -102,6 +102,6 @@ fn without_an_elliptic_arc_the_file_keeps_its_format() {
 #[test]
 fn format_28_is_too_new() {
     let text = encode_version(&document(true, false).snapshot()).unwrap();
-    let e = load(&text.replacen("\"format\": 13", "\"format\": 29", 1)).unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 29, .. }), "{e:?}");
+    let e = load(&text.replacen("\"format\": 13", "\"format\": 30", 1)).unwrap_err();
+    assert!(matches!(e, ProjectError::TooNew { found: 30, .. }), "{e:?}");
 }
