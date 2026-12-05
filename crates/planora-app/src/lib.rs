@@ -96,6 +96,7 @@ pub mod prompts;
 pub mod properties;
 pub mod properties_dialog;
 pub mod section_analysis;
+pub mod section_cache;
 pub mod section_tool;
 pub mod settings_window;
 pub mod sheet_dialog;

@@ -925,6 +925,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
+    // Genaue Konturen des Querschnitts (10c): Auftrag im Hintergrund, bis dahin weiter zeichnen.
+    if crate::section_cache::update_view(state, std::time::Instant::now()) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::viewport_background(state.dark));
     // Freies Rechteck auf den Bereich begrenzen; leer oder zu klein zählt als „kein Feld“.
@@ -1265,6 +1270,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let view = stroke_view(state, rect, ui.ctx().pixels_per_point());
     let mut strokes = Vec::new();
     sketch_view::plane_strokes(state, &view, &mut strokes);
+    // Genaue Konturen des Querschnitts liegen in der Schnittfläche (10c).
+    sketch_view::section_contour_strokes(state, &view, &mut strokes);
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
     sketch_view::open_sketch_strokes(state, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.

@@ -1335,6 +1335,38 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
 /// ([`AppState::plane_rects`]); gewählte (auch im Browser) und die unter dem Mauszeiger heller
 /// ([`AppState::plane_highlighted`]). Mit Tiefenprüfung wie in Fusion: Körper verdecken sie
 /// (Skizzen 12). Teile hinter der Kamera werden abgeschnitten.
+/// Breite der genauen Querschnittkonturen in Punkten: Kantenstärke der Körper.
+const SECTION_CONTOUR_WIDTH: f32 = 1.0;
+
+/// Tiefenversatz der Querschnittkonturen: Sie liegen genau in der Ebene, in die die Füllung
+/// (ohne eigenen Flächen-Versatz) ihre Tiefe schreibt; doppelt so weit vor wie andere Linien,
+/// damit sie auch bei schrägem Blick nicht mit der Füllung flimmern.
+const SECTION_CONTOUR_DEPTH_BIAS: f32 = 2.0 * planora_render::STROKE_DEPTH_BIAS;
+
+/// Genaue Konturen des aktiven Querschnitts ([`crate::section_cache`]) als dunkle Linien mit
+/// Tiefenprüfung; solange der Auftrag läuft oder gezogen wird, fehlen sie.
+pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
+    let paths = state.section_cache.contour_paths();
+    if paths.is_empty() || !view_usable(view) {
+        return;
+    }
+    let view = StrokeView {
+        depth_bias: SECTION_CONTOUR_DEPTH_BIAS,
+        ..*view
+    };
+    let color = stroke_rgba(crate::theme::SECTION_CONTOUR);
+    for path in paths {
+        push_stroke(
+            out,
+            &view,
+            path,
+            SECTION_CONTOUR_WIDTH * view.pixels_per_point,
+            color,
+            None,
+        );
+    }
+}
+
 pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
     if !view_usable(view) {
         return;

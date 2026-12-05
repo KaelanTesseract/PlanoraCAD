@@ -50,7 +50,9 @@ fn face_in_plane(solid: &Solid, face: Id<Face>, plane: &Frame, tol: &Tolerance) 
     }
 }
 
-/// Ketten die Stücke über ihre Endpunkte (`tol.linear`) zu geschlossenen Schleifen.
+/// Ketten die Stücke über ihre Endpunkte (`tol.linear`) zu geschlossenen Schleifen. Passt an
+/// einer Stelle mehr als eine Fortsetzung (auch der Rückweg zum Anfang zählt), etwa bei zwei
+/// Schleifen, die sich in einer Ecke berühren, wird nicht geraten: [`ContourError::NotClosed`].
 fn chain(mut pieces: Vec<Seg>, tol: &Tolerance) -> Result<Vec<Vec<Seg>>, ContourError> {
     let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear;
     let mut loops = Vec::new();
@@ -58,12 +60,21 @@ fn chain(mut pieces: Vec<Seg>, tol: &Tolerance) -> Result<Vec<Vec<Seg>>, Contour
         let origin = start(&first);
         let mut tail = end(&first);
         let mut lp = vec![first];
-        while !near(tail, origin) {
-            let next = pieces
+        loop {
+            let mut fits = pieces
                 .iter()
-                .position(|p| near(start(p), tail) || near(end(p), tail))
-                .ok_or(ContourError::NotClosed)?;
-            let (curve, t0, t1) = pieces.remove(next);
+                .enumerate()
+                .filter(|(_, p)| near(start(p), tail) || near(end(p), tail))
+                .map(|(i, _)| i);
+            let next = fits.next();
+            let closes = near(tail, origin);
+            if usize::from(closes) + usize::from(next.is_some()) + fits.count() > 1 {
+                return Err(ContourError::NotClosed);
+            }
+            if closes {
+                break;
+            }
+            let (curve, t0, t1) = pieces.remove(next.ok_or(ContourError::NotClosed)?);
             let seg = if near(curve.point(t0), tail) {
                 (curve, t0, t1)
             } else {
@@ -152,10 +163,22 @@ pub fn section_contour(
         .collect();
     let pieces =
         section_by_plane(solid, plane, Some(&faces), tol).map_err(ContourError::Section)?;
-    let loops = chain(
+    contour_from_pieces(
         pieces.into_iter().map(|p| (p.curve, p.t0, p.t1)).collect(),
+        plane,
         tol,
-    )?;
+    )
+}
+
+/// Kanten und Regionen aus den Stücken eines Ebenenschnitts (in der Ebene `plane`, Umlaufsinn
+/// beliebig). Stücke, die sich nicht eindeutig zu geschlossenen Schleifen ketten lassen, geben
+/// [`ContourError::NotClosed`].
+pub fn contour_from_pieces(
+    pieces: Vec<Seg>,
+    plane: &Frame,
+    tol: &Tolerance,
+) -> Result<SectionContour, ContourError> {
+    let loops = chain(pieces, tol)?;
     let mut contour = SectionContour {
         frame: *plane,
         edges: loops.iter().flatten().cloned().collect(),
@@ -170,6 +193,14 @@ pub fn section_contour(
     let sehne = chord(&loops.iter().map(Vec::as_slice).collect::<Vec<_>>(), tol);
     let rings: Vec<Vec<DVec2>> = loops.iter().map(|l| ring(l, plane, sehne)).collect();
     let areas: Vec<f64> = rings.iter().map(|r| area(r)).collect();
+    // Ein Ring ohne Fläche (leer, ein Punkt, Hin und zurück) ist keine geschlossene Kontur.
+    if rings
+        .iter()
+        .zip(&areas)
+        .any(|(r, &a)| r.len() < 3 || a <= tol.linear * tol.linear)
+    {
+        return Err(ContourError::NotClosed);
+    }
     let parent: Vec<Option<usize>> = (0..rings.len())
         .map(|i| {
             (0..rings.len())
@@ -197,6 +228,21 @@ pub fn section_contour(
         }
     }
     Ok(contour)
+}
+
+impl SectionContour {
+    /// Linienzüge aller Kanten (Sehnenabstand höchstens `sehne`), etwa zum Zeichnen.
+    pub fn edge_paths(&self, sehne: f64) -> Vec<Vec<DVec3>> {
+        self.edges
+            .iter()
+            .map(|(curve, t0, t1)| {
+                own_polyline(curve, *t0, *t1, sehne)
+                    .into_iter()
+                    .map(|(_, p)| p)
+                    .collect()
+            })
+            .collect()
+    }
 }
 
 impl SectionRegion {

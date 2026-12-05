@@ -480,6 +480,9 @@ pub struct AppState {
     pub section_live: Option<crate::section_analysis::SectionLive>,
     /// Gemerkte Bezugsrahmen der Querschnitte je Stand ([`AppState::section_status`]).
     pub(crate) section_frames: crate::section_analysis::FrameCache,
+    /// Genaue Konturen des aktiven Querschnitts, im Hintergrund gerechnet (10c); je Bild von
+    /// der Ansicht nachgeführt, nie im Dokument.
+    pub section_cache: crate::section_cache::SectionCache,
     /// Gewählte Schwerpunkt-Analyse (Klick auf das Symbol oder die Zeile im Ordner „Analyse“);
     /// gelesen über [`AppState::selected_analysis_id`].
     selected_analysis: Option<u32>,
@@ -1180,6 +1183,7 @@ impl AppState {
             com_version: 0,
             section_live: None,
             section_frames: Default::default(),
+            section_cache: Default::default(),
             selected_analysis: None,
             com_pick: None,
             com_edit_request: None,

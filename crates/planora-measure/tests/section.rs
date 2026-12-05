@@ -7,7 +7,9 @@ use planora_kernel::{
 };
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
-use planora_measure::{ContourError, Element, closest, profile_area, section_contour};
+use planora_measure::{
+    ContourError, Element, closest, contour_from_pieces, profile_area, section_contour,
+};
 
 fn tol() -> Tolerance {
     Tolerance::default()
@@ -239,4 +241,79 @@ fn contains_respects_holes() {
         r.contains(&c.frame, DVec3::new(-6.0, -3.0, 10.0), &t),
         "Ring 2"
     );
+}
+
+/// Gerades Stück von `a` nach `b`.
+fn line(a: DVec3, b: DVec3) -> planora_measure::Seg {
+    let d = b - a;
+    (
+        Curve::Line {
+            origin: a,
+            dir: d.normalize(),
+        },
+        0.0,
+        d.length(),
+    )
+}
+
+/// Geschlossener Linienzug durch `pts` als Stücke.
+fn polygon(pts: &[DVec3]) -> Vec<planora_measure::Seg> {
+    (0..pts.len())
+        .map(|i| line(pts[i], pts[(i + 1) % pts.len()]))
+        .collect()
+}
+
+#[test]
+fn loops_touching_at_a_vertex_are_not_guessed() {
+    // Zwei Quadrate, die sich nur in (1, 1) berühren: An dieser Ecke passen zwei Fortsetzungen.
+    let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    let a = polygon(&[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]);
+    let b = polygon(&[p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)]);
+    // Jede Reihenfolge, auch wenn die Kette genau an der Berührecke beginnt.
+    for pieces in [
+        [a.clone(), b.clone()].concat(),
+        [b.clone(), a.clone()].concat(),
+        [a[2..].to_vec(), b.clone(), a[..2].to_vec()].concat(),
+    ] {
+        let err = contour_from_pieces(pieces, &at_z(0.0), &tol()).unwrap_err();
+        assert_eq!(err, ContourError::NotClosed);
+    }
+    // Getrennte Quadrate bleiben zwei Regionen.
+    let c = polygon(&[p(3.0, 3.0), p(4.0, 3.0), p(4.0, 4.0), p(3.0, 4.0)]);
+    let ok = contour_from_pieces([a, c].concat(), &at_z(0.0), &tol()).unwrap();
+    assert_eq!(ok.regions.len(), 2);
+}
+
+#[test]
+fn degenerate_ring_is_not_closed_instead_of_panic() {
+    // Ein Stück der Länge 0 schließt sich sofort, umschließt aber keine Fläche.
+    let p = DVec3::new(1.0, 1.0, 0.0);
+    let pieces = vec![(
+        Curve::Line {
+            origin: p,
+            dir: DVec3::X,
+        },
+        0.0,
+        0.0,
+    )];
+    let err = contour_from_pieces(pieces, &at_z(0.0), &tol()).unwrap_err();
+    assert_eq!(err, ContourError::NotClosed);
+    // Keine Stücke: leerer Schnitt, kein Fehler.
+    let empty = contour_from_pieces(Vec::new(), &at_z(0.0), &tol()).unwrap();
+    assert!(empty.edges.is_empty() && empty.regions.is_empty());
+}
+
+#[test]
+fn edge_paths_follow_the_edges() {
+    let cyl = make_cylinder(10.0, 20.0, &tol()).unwrap();
+    let c = section_contour(&cyl, &at_z(10.0), &tol()).unwrap();
+    let paths = c.edge_paths(0.01);
+    assert!(!paths.is_empty());
+    for p in paths.iter().flatten() {
+        rel(p.truncate().length(), 10.0, 1e-9);
+        assert!((p.z - 10.0).abs() < 1e-9);
+    }
+    // Sehnenabstand 0,01 bei r = 10: mindestens π / acos(1 − 0,001) ≈ 70 Stücke.
+    let points: usize = paths.iter().map(Vec::len).sum();
+    assert!(points > 70, "{points}");
 }

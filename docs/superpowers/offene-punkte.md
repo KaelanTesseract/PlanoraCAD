@@ -4158,3 +4158,7 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - E2-010 (OneDrive-Platzhalter, nur auf einer echten Umgebung prüfbar).
 - **Gesamtprüfung steht aus:** voller Lauf aller Tests unter Windows und WSL (Ubuntu; mehrere Unix-Tests aus Task 3 und der Symlink-Zweig aus Task 13 sind nur dort wirklich geprüft), fmt, clippy, `deny`, danach Aufgaben-Notiz im Vault. Der Merge nur auf „bitte mergen“.
 - **Querschnittanalyse T1 (Ruling K1):** Das Feld `bodies` der Schwerpunkt-Analyse ist jetzt die Methode `Analysis::bodies()` (und `CenterOfMassAnalysis` heißt `Analysis::center_of_mass(..)`). In `format_25.rs`, `center_of_mass.rs` und `history.rs` hat sich nur die Schreibweise geändert, die Prüfungen sind dieselben. Der Dateischreiber (`convert.rs`) schreibt Querschnitte noch nicht, das kommt in Task 2 (Format 29).
+
+## Querschnittanalyse (10c) (2026-12-05, Zweig feature/querschnitt)
+
+- **Torus-Prüfkörper (Task 6/7):** Die Tests für „Torus schräg geschnitten ergibt keine Kontur“ (`planora-measure/tests/section.rs`, `torus_plane_is_unsupported_not_wrong`; `planora-app/tests/section_cache.rs`, `failed_body_does_not_hide_others`) nehmen einen gedrehten Körper aus einem Kreisbogen-Profil, nicht wie im Plan eine Bohrung mit gerundeter Kante. Beide haben eine Torusfläche; der Measure-Test prüft `SectionError::Unsupported { surface: "Torus" }`, der App-Test nur, dass der Körper keine Kontur bekommt. Ein Test mit echter Rundung an einer Bohrung folgt, sobald Rundungen am Körper im Test einfach zu bauen sind.

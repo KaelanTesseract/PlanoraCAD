@@ -4650,6 +4650,11 @@ menu-inspect-center-of-mass = Center of Mass …
 action-center-of-mass = Center of Mass
 analysis-center-of-mass-name = Center of Mass{ $n }
 analysis-section-name = Section{ $n }
+section-contour-unavailable = { $n ->
+    [one] Exact contour not available for 1 body
+   *[other] Exact contour not available for { $n } bodies
+}
+section-contour-pending = Calculating exact contour …
 analysis-title = Center of Mass
 analysis-bodies = Bodies
 analysis-pick-bodies = Click bodies in the view or in the browser.
