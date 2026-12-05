@@ -34,7 +34,7 @@
 PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstruierst: Halterungen, Gehäuse, Ersatzteile oder Teile für den 3D-Druck. Du zeichnest eine Skizze mit Maßen, machst daraus einen Körper und leitest davon eine technische Zeichnung ab. Jeder Schritt wird festgehalten. Änderst du später ein Maß, rechnet das Programm alles neu, was darauf aufbaut.
 
 > [!NOTE]
-> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.5` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
+> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.6` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
 
 ## Inhalt
 
@@ -93,7 +93,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Tastenkürzel wie in gängigen CAD-Programmen, alle in den Einstellungen änderbar.
 - Hell oder dunkel, Millimeter oder Zoll, Deutsch oder Englisch.
 - Felder und Spalten in eigene Fenster lösen, zum Beispiel auf einen zweiten Bildschirm. Das Programm öffnet sich in der Größe und Lage, in der du es geschlossen hast.
-- Mit Zusatzmodulen (Plug-ins) erweitern, zum Beispiel aus dem Katalog im Programm. Ein Modul darf nur, was du ihm erlaubst.
+- Mit Zusatzmodulen (Plug-ins) erweitern, zum Beispiel aus dem Katalog im Programm. Module bringen eigene Befehle, Fenster und Arbeitsbereiche mit und können Körper ins Modell setzen, etwa ein Zahnrad. Ein Modul darf nur, was du ihm erlaubst.
 
 Alles mit Einzelheiten steht im [Handbuch](https://dennis-guse.de/planoracad/wiki/) und unter [Funktionen im Detail](docs/funktionen.md).
 

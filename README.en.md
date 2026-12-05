@@ -34,7 +34,7 @@
 PlanoraCAD is a free program for designing parts in 3D on your computer: brackets, housings, spare parts or parts for 3D printing. You draw a sketch with dimensions, turn it into a solid and derive a technical drawing from it. Every step is recorded. If you change a dimension later, the program recalculates everything that builds on it.
 
 > [!NOTE]
-> **Early test version.** The current version is `0.0.2-dev.5` (developer channel). Windows (64-bit) gets a ready-made installer; on Ubuntu you build the program yourself. It is meant for trying out, not yet for everyday work. Expect bugs and keep extra copies of important projects. All [feedback](#reporting-bugs-and-wishes) is welcome.
+> **Early test version.** The current version is `0.0.2-dev.6` (developer channel). Windows (64-bit) gets a ready-made installer; on Ubuntu you build the program yourself. It is meant for trying out, not yet for everyday work. Expect bugs and keep extra copies of important projects. All [feedback](#reporting-bugs-and-wishes) is welcome.
 
 ## Contents
 
@@ -70,6 +70,12 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 - Round or chamfer edges.
 - Parameters with formulas: dimensions get a name such as "Width = 40", and other dimensions calculate with it.
 - Construction planes for sketches anywhere on the part.
+- Measure (Inspect → Measure …, key I): distances, angles, lengths, areas and radii of faces, edges, points, planes and solids, with a measurement line in the view.
+- Physical material (Edit → Physical Material …): drag a material from a library of 52 (metals, plastics and 3D printing, wood, other) onto a solid. You create your own materials as a copy with its own density. Without an assignment the document's default material applies; out of the box there is none, so the solid has no material and no mass. You set a default material for new documents in the settings, and for the open document by dragging onto the top entry in the browser. Right-click removes a material again ("Remove Material" on the solid, "Remove Default Material" on the top entry).
+- Appearance (Edit → Appearance …, key A): solids and single faces get a color with a simple finish (matte, satin or glossy). You pick the color from a library or create your own. A face shows its own color before the color of the solid. A solid without an appearance shows the color of its material, and without a material it stays gray-blue. A solid from a plug-in shows its plug-in color first, then the material color (order: face, solid, plug-in, material, gray-blue). The color does not change mass or weight. Right-click removes it again.
+- Properties (right-click a solid): mass, volume, density, area, bounding box, center of mass, moments of inertia and principal axes, also for several solids together (Ctrl + click). For solids made of real surfaces the program calculates exactly, for meshes only approximately (with "≈").
+- Center of mass (Inspect → Center of Mass …): marks the center of mass in the model, stores it in the "Analysis" folder and follows the solid when it changes. When measuring you can pick it as a point.
+- The parts list fills in the material of every row from the material of the solids.
 
 **Drawings**
 - Front, top, side and isometric views, plus section views.
@@ -82,12 +88,12 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 
 **Working and staying organized**
 - Projects with versions: every save creates a new version. You can go back to an old one or branch off from it.
-- A timeline shows every step of a part. You can jump back to any step.
+- A timeline shows every step of the document. You can jump back to any step, reorder steps and combine them into groups.
 - Undo and redo for every change.
 - Keyboard shortcuts like in common CAD programs, all changeable in the settings.
 - Light or dark, millimeters or inches, German or English.
 - Undock panels and columns into their own windows, for example on a second screen. The program opens at the size and position you closed it in.
-- Extend it with add-ins (plug-ins), for example from the catalog inside the program. An add-in may only do what you allow.
+- Extend it with add-ins (plug-ins), for example from the catalog inside the program. Add-ins bring their own commands, windows and workspaces and can put solids into the model, such as a gear. An add-in may only do what you allow.
 
 All the details are in the [manual](https://dennis-guse.de/en/planoracad/wiki/).
 
