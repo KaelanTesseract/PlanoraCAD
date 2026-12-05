@@ -171,7 +171,7 @@ pub fn update(state: &mut AppState) -> bool {
         .materials()
         .analyses
         .iter()
-        .map(|a| (a.id, a.bodies.clone()))
+        .map(|a| (a.id, a.bodies().to_vec()))
         .collect();
     // Eine Wahl, deren Analyse es nicht mehr gibt (Rückgängig, Löschen), entfällt, damit eine
     // neue Analyse mit derselben Kennung nicht sofort gewählt ist.
@@ -616,7 +616,7 @@ pub fn open_edit(ws: &mut Workspace, id: u32) {
             .analyses
             .iter()
             .find(|a| a.id == id)
-            .map(|a| a.bodies.clone())
+            .map(|a| a.bodies().to_vec())
             .unwrap_or_default();
         CenterOfMassDialog::edit(id, bodies)
     });

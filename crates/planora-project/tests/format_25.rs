@@ -186,12 +186,12 @@ fn default_pla_requires_25() {
 fn analyses_require_25() {
     let (d, keys) = document();
     let mut s = d.snapshot();
-    s.materials.analyses.push(CenterOfMassAnalysis {
-        id: 1,
-        name: "Analyse 1".into(),
-        bodies: vec![keys[0], keys[1]],
-        visible: false,
-    });
+    s.materials.analyses.push(Analysis::center_of_mass(
+        1,
+        "Analyse 1".into(),
+        vec![keys[0], keys[1]],
+        false,
+    ));
     s.materials.next_analysis = 2;
     assert_eq!(required_format(&s), 25);
     let text = encode_version(&s).unwrap();
@@ -244,7 +244,11 @@ fn center_of_mass_roundtrip_keeps_name_bodies_eye_and_counter() {
     let analyses = &d.materials().analyses;
     assert_eq!(analyses[0].name, "Mein Punkt");
     assert_eq!(analyses[1].name, "Schwerpunkt2");
-    assert_eq!(analyses[1].bodies, vec![keys[0], keys[1]], "ohne Doppelte");
+    assert_eq!(
+        analyses[1].bodies(),
+        vec![keys[0], keys[1]],
+        "ohne Doppelte"
+    );
     let text = encode_version(&d.snapshot()).unwrap();
     let back = decode_version(&text, "x.json").unwrap();
     assert_eq!(back.materials, d.snapshot().materials);
@@ -254,7 +258,7 @@ fn center_of_mass_roundtrip_keeps_name_bodies_eye_and_counter() {
         "zweiter Lauf bytegleich"
     );
     let mut loaded = Document::from_snapshot(back, 0.05).unwrap();
-    assert_eq!(loaded.materials().analyses[0].bodies, vec![keys[1]]);
+    assert_eq!(loaded.materials().analyses[0].bodies(), vec![keys[1]]);
     assert!(!loaded.materials().analyses[1].visible);
     // Gelöscht und neu: Kennung 3, nicht wieder 2.
     loaded.delete_analysis(2);
@@ -292,12 +296,12 @@ fn roundtrip_materials_and_default() {
     d.assign_material(&[keys[1]], &lib("oak"));
     d.edit_design_material("user-fremd-1", "Eigenes Harz B".into(), 1190.25);
     let mut s = d.snapshot();
-    s.materials.analyses.push(CenterOfMassAnalysis {
-        id: 3,
-        name: "Schwerpunkt".into(),
-        bodies: vec![keys[1]],
-        visible: true,
-    });
+    s.materials.analyses.push(Analysis::center_of_mass(
+        3,
+        "Schwerpunkt".into(),
+        vec![keys[1]],
+        true,
+    ));
     s.materials.next_analysis = 4;
     let text = encode_version(&s).unwrap();
     assert_eq!(format_of(&text), 25);

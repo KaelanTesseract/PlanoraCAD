@@ -1,12 +1,13 @@
 //! Physikalisches Material im Dokument (Material 10b, Aufgabe 3): Zuweisung je Körper (Schlüssel
 //! [`BodyKey`], wie die Stücklistentexte), Standardmaterial des Dokuments, die Liste „In diesem
-//! Entwurf“ (Kopien) und die Schwerpunkt-Analysen.
+//! Entwurf“ (Kopien) und die Analysen (siehe `analyses`).
 //!
 //! Material zählt nicht zum Modell: Es ändert keine Geometrie, darum gibt es keine
 //! Neuberechnung. Die Setter erhöhen den Zähler der Annotationen (wie Zeichnungen und
 //! Stücklistentexte, [`Document::edit_count`], nicht [`Document::model_edit_count`]); die
 //! Oberfläche macht daraus genau einen Rückgängig-Schritt.
 
+use crate::analyses::{Analysis, check_analyses};
 use crate::error::FeatureError;
 use crate::model::Document;
 use planora_drawing::BodyKey;
@@ -18,23 +19,10 @@ use std::collections::{BTreeMap, HashSet};
 pub const MAX_DESIGN_MATERIALS: usize = 1_000;
 /// Höchstzahl der Zuweisungen (Körper mit eigenem Material).
 pub const MAX_ASSIGNED: usize = 100_000;
-/// Höchstzahl der Schwerpunkt-Analysen.
-pub const MAX_ANALYSES: usize = 10_000;
-/// Höchstzahl der Körper einer Analyse.
-pub const MAX_ANALYSIS_BODIES: usize = 100_000;
 /// Längste Kennung und längster Name (in Zeichen).
 pub const MAX_MATERIAL_TEXT_CHARS: usize = 200;
 /// Größte zulässige Dichte in kg/m³ (weit über jedem Werkstoff; fängt Unsinn ab).
 pub const MAX_DENSITY: f64 = 1.0e6;
-
-/// Eine Schwerpunkt-Analyse (Fusion: Ordner „Analyse“, Aufgabe 6): Name, Körper und Sichtbarkeit.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CenterOfMassAnalysis {
-    pub id: u32,
-    pub name: String,
-    pub bodies: Vec<BodyKey>,
-    pub visible: bool,
-}
 
 /// Material-Daten des Dokuments. Der Grundzustand (alles leer) heißt: kein Körper hat ein
 /// Material (Erscheinungsbild, Spec §6; kein stilles Stahl mehr).
@@ -46,8 +34,8 @@ pub struct DocMaterials {
     pub default: Option<String>,
     /// Zuweisung je Körper; bleibt auch stehen, wenn der Körper wegfällt.
     pub assigned: BTreeMap<BodyKey, String>,
-    /// Schwerpunkt-Analysen (Aufgabe 6).
-    pub analyses: Vec<CenterOfMassAnalysis>,
+    /// Analysen (Schwerpunkt, Querschnitt); siehe `analyses`.
+    pub analyses: Vec<Analysis>,
     /// Nächste Analysekennung; 0 heißt: noch nie eine Analyse angelegt.
     pub next_analysis: u32,
 }
@@ -102,9 +90,6 @@ pub(crate) fn check_materials(m: &DocMaterials) -> Result<(), FeatureError> {
     if m.assigned.len() > MAX_ASSIGNED {
         return Err(too_many("assigned", MAX_ASSIGNED));
     }
-    if m.analyses.len() > MAX_ANALYSES {
-        return Err(too_many("analyses", MAX_ANALYSES));
-    }
     let mut seen = HashSet::new();
     for c in &m.in_design {
         let text_ok = |t: &str| t.chars().count() <= MAX_MATERIAL_TEXT_CHARS;
@@ -124,15 +109,7 @@ pub(crate) fn check_materials(m: &DocMaterials) -> Result<(), FeatureError> {
             return Err(bad(tr!("feature-snap-material-unknown", id = id.clone())));
         }
     }
-    let mut ids = HashSet::new();
-    for a in &m.analyses {
-        if a.bodies.len() > MAX_ANALYSIS_BODIES
-            || a.name.chars().count() > MAX_MATERIAL_TEXT_CHARS
-            || !ids.insert(a.id)
-        {
-            return Err(bad(tr!("feature-snap-analysis")));
-        }
-    }
+    check_analyses(m)?;
     Ok(())
 }
 
@@ -327,104 +304,6 @@ impl Document {
         self.drawing_edits += 1;
         true
     }
-
-    /// Legt eine Schwerpunkt-Analyse für `bodies` an (ein Rückgängig-Schritt, kein Neuaufbau).
-    /// Der Name ist „Schwerpunkt1“, „Schwerpunkt2“ … (englisch „Center of Mass1“ …) nach der
-    /// laufenden Kennung (Löschen gibt sie nicht frei; Rückgängig setzt den Zähler mit zurück).
-    /// Doppelte Körper zählen einmal. Gibt die Kennung zurück, bei Überschreiten einer Grenze ([`MAX_ANALYSES`], [`MAX_ANALYSIS_BODIES`],
-    /// Zähler voll) `0`, und das Dokument bleibt unverändert.
-    pub fn add_center_of_mass(&mut self, bodies: Vec<BodyKey>) -> u32 {
-        let bodies = unique_bodies(bodies);
-        let m = &mut self.materials;
-        if m.analyses.len() >= MAX_ANALYSES || bodies.len() > MAX_ANALYSIS_BODIES {
-            return 0;
-        }
-        // Kennungen beginnen bei 1; 0 ist „keine“.
-        let id = m.next_analysis.max(1);
-        let Some(next) = id.checked_add(1) else {
-            return 0;
-        };
-        m.analyses.push(CenterOfMassAnalysis {
-            id,
-            name: tr!("analysis-center-of-mass-name", n = id),
-            bodies,
-            visible: true,
-        });
-        m.next_analysis = next;
-        self.drawing_edits += 1;
-        id
-    }
-
-    /// Ändert die Körper der Analyse `id` (Bearbeiten, ein Rückgängig-Schritt). Eine unbekannte
-    /// Kennung, zu viele Körper oder dieselbe Auswahl ändern nichts.
-    pub fn edit_center_of_mass(&mut self, id: u32, bodies: Vec<BodyKey>) {
-        let bodies = unique_bodies(bodies);
-        if bodies.len() > MAX_ANALYSIS_BODIES {
-            return;
-        }
-        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
-            && a.bodies != bodies
-        {
-            a.bodies = bodies;
-            self.drawing_edits += 1;
-        }
-    }
-
-    /// Benennt die Analyse `id` um (ein Rückgängig-Schritt). Leere oder zu lange Namen und
-    /// unbekannte Kennungen ändern nichts.
-    pub fn rename_analysis(&mut self, id: u32, name: String) {
-        let name = name.trim().to_string();
-        if name.is_empty() || name.chars().count() > MAX_MATERIAL_TEXT_CHARS {
-            return;
-        }
-        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
-            && a.name != name
-        {
-            a.name = name;
-            self.drawing_edits += 1;
-        }
-    }
-
-    /// Blendet das Symbol der Analyse `id` ein oder aus (ein Rückgängig-Schritt).
-    pub fn set_analysis_visible(&mut self, id: u32, on: bool) {
-        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
-            && a.visible != on
-        {
-            a.visible = on;
-            self.drawing_edits += 1;
-        }
-    }
-
-    /// Blendet die Symbole aller Analysen ein oder aus (Auge am Ordner „Analyse“, ein einziger
-    /// Rückgängig-Schritt, wenn sich etwas ändert).
-    pub fn set_all_analyses_visible(&mut self, on: bool) {
-        let mut changed = false;
-        for a in &mut self.materials.analyses {
-            if a.visible != on {
-                a.visible = on;
-                changed = true;
-            }
-        }
-        if changed {
-            self.drawing_edits += 1;
-        }
-    }
-
-    /// Löscht die Analyse `id` (ein Rückgängig-Schritt). Der Zähler bleibt: Die Kennung wird nie
-    /// wieder vergeben.
-    pub fn delete_analysis(&mut self, id: u32) {
-        let before = self.materials.analyses.len();
-        self.materials.analyses.retain(|a| a.id != id);
-        if self.materials.analyses.len() != before {
-            self.drawing_edits += 1;
-        }
-    }
-}
-
-/// Die Körper ohne Doppelte, in der Reihenfolge des ersten Auftretens.
-fn unique_bodies(bodies: Vec<BodyKey>) -> Vec<BodyKey> {
-    let mut seen = HashSet::new();
-    bodies.into_iter().filter(|b| seen.insert(*b)).collect()
 }
 
 /// Gruppe für eine Kennung, die der Leser nicht kennt: eigenes Material.

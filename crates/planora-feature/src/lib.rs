@@ -1,6 +1,7 @@
 //! Feature-Baum von PlanoraCAD: Datenmodell, stabile Verweise auf Flächen und Kanten,
 //! Berechnung und Neuberechnung mit Zwischenspeicher, Änderungsoperationen, Netz-Körper und STEP-Körper.
 
+mod analyses;
 mod appearances;
 mod body_extent;
 pub mod canvas;
@@ -40,6 +41,10 @@ mod timeline;
 pub mod timeline_groups;
 mod visibility;
 
+pub use analyses::{
+    Analysis, AnalysisKind, MAX_ANALYSES, MAX_ANALYSIS_BODIES, SECTION_DEFAULT_GRAY, SectionColor,
+    SectionDef, section_plane,
+};
 pub use appearances::{
     DocAppearances, FaceAppearance, MAX_DESIGN_APPEARANCES, MAX_FACE_APPEARANCES,
     is_custom_appearance,
@@ -75,8 +80,8 @@ pub use georef::{
 pub use include::{included_pieces, sketch_curve_points};
 pub use isoparametric::IsoDirection;
 pub use materials::{
-    CenterOfMassAnalysis, DocMaterials, MAX_ANALYSES, MAX_ANALYSIS_BODIES, MAX_ASSIGNED,
-    MAX_DENSITY, MAX_DESIGN_MATERIALS, MAX_MATERIAL_TEXT_CHARS, group_of as material_group_of,
+    DocMaterials, MAX_ASSIGNED, MAX_DENSITY, MAX_DESIGN_MATERIALS, MAX_MATERIAL_TEXT_CHARS,
+    group_of as material_group_of,
 };
 pub use meshes::VisibleMesh;
 pub use model::{

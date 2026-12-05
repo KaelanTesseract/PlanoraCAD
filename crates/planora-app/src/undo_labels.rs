@@ -154,24 +154,18 @@ fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
 }
 
 /// Name des Schritts, der die Analysen `b` in `a` verwandelt hat (sie unterscheiden sich).
-fn analyses(
-    b: &[planora_feature::CenterOfMassAnalysis],
-    a: &[planora_feature::CenterOfMassAnalysis],
-) -> String {
+fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) -> String {
     if a.iter().any(|x| !b.iter().any(|y| y.id == x.id)) {
         return tr!("undo-analysis-add");
     }
     if b.iter().any(|y| !a.iter().any(|x| x.id == y.id)) {
         return tr!("undo-analysis-delete");
     }
-    let changed = |f: &dyn Fn(
-        &planora_feature::CenterOfMassAnalysis,
-        &planora_feature::CenterOfMassAnalysis,
-    ) -> bool| {
+    let changed = |f: &dyn Fn(&planora_feature::Analysis, &planora_feature::Analysis) -> bool| {
         a.iter()
             .any(|x| b.iter().find(|y| y.id == x.id).is_some_and(|y| f(x, y)))
     };
-    if changed(&|x, y| x.bodies != y.bodies) {
+    if changed(&|x, y| x.kind != y.kind) {
         tr!("undo-analysis-edit")
     } else if changed(&|x, y| x.name != y.name) {
         tr!("undo-analysis-rename")

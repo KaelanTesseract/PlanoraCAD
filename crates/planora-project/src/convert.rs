@@ -25,16 +25,16 @@ use planora_exchange::{
 };
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
 use planora_feature::{
-    BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CenterOfMassAnalysis, CopySource,
-    CopyTarget, CurveSource, DocAppearances, DocMaterials, EdgeCopy, EdgeRef, FaceAppearance,
-    FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId, IncludeRef,
-    IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS,
-    MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS,
-    MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS, MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM,
-    MAX_VIEWS, MeshId, ParamId, ParamUnit, Parameter, PlaneId, ProfileSel, ProjectType,
-    SketchFeature, SketchFormulas, SketchPlane, Snapshot, SnapshotFeature, StandardPlane,
-    StepShape, StepShapeId, SurfaceProjection, VertexRef, Visibility, field_keys, image_hash,
-    step_text_megabytes, step_text_sum_limit, validate_drawing,
+    Analysis, BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CopySource, CopyTarget,
+    CurveSource, DocAppearances, DocMaterials, EdgeCopy, EdgeRef, FaceAppearance, FaceRef,
+    FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId, IncludeRef, IntersectTarget,
+    IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS, MAX_DIM_TEXT_CHARS,
+    MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS,
+    MAX_POS_MM, MAX_ROLE_CHARS, MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM, MAX_VIEWS, MeshId,
+    ParamId, ParamUnit, Parameter, PlaneId, ProfileSel, ProjectType, SketchFeature, SketchFormulas,
+    SketchPlane, Snapshot, SnapshotFeature, StandardPlane, StepShape, StepShapeId,
+    SurfaceProjection, VertexRef, Visibility, field_keys, image_hash, step_text_megabytes,
+    step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
@@ -3253,7 +3253,7 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
             .map(|a| AnalyseDto {
                 kennung: u64::from(a.id),
                 name: a.name.clone(),
-                koerper: a.bodies.iter().map(key).collect(),
+                koerper: a.bodies().iter().map(key).collect(),
                 aus: !a.visible,
             })
             .collect(),
@@ -3320,12 +3320,12 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             .ok()
             .filter(|&id| id != 0)
             .ok_or_else(bad_id)?;
-        analyses.push(CenterOfMassAnalysis {
+        analyses.push(Analysis::center_of_mass(
             id,
-            name: a.name.clone(),
-            bodies: a.koerper.iter().map(|k| body(*k)).collect::<Result<_>>()?,
-            visible: !a.aus,
-        });
+            a.name.clone(),
+            a.koerper.iter().map(|k| body(*k)).collect::<Result<_>>()?,
+            !a.aus,
+        ));
     }
     // Zähler: nie kleiner als die größte Kennung + 1 (fehlend heißt: aus den Kennungen ableiten).
     let mut derived = 0u32;
