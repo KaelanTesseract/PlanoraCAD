@@ -47,3 +47,18 @@ jobs:
       - run: cargo test --workspace --no-fail-fast
       - name: Lizenzen prüfen
         run: cargo install cargo-deny --locked && cargo deny check
+      # Das SDK (sdk/) ist ein eigener Arbeitsbereich mit eigenem Cargo.lock und eigener
+      # deny.toml; die Wurzel schließt es aus, darum wird es hier eigens geprüft.
+      - name: SDK Format
+        if: runner.os == 'Linux'
+        working-directory: sdk
+        run: cargo fmt --all --check
+      - name: SDK Clippy
+        working-directory: sdk
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: SDK Tests
+        working-directory: sdk
+        run: cargo test --workspace --no-fail-fast
+      - name: SDK Lizenzen
+        working-directory: sdk
+        run: cargo deny check
