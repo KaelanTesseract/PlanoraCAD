@@ -471,16 +471,19 @@ impl SectionDialog {
                 }
                 ui.add_space(6.0);
                 let ready = result.is_ok();
+                // Rechtsbündig wie im Schwerpunkt-Fenster: OK ganz rechts, Abbrechen links davon.
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(ready, egui::Button::new(tr!("common-ok")))
-                        .clicked()
-                    {
-                        ok = true;
-                    }
-                    if ui.button(tr!("common-cancel")).clicked() {
-                        cancel = true;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(ready, egui::Button::new(tr!("common-ok")))
+                            .clicked()
+                        {
+                            ok = true;
+                        }
+                        if ui.button(tr!("common-cancel")).clicked() {
+                            cancel = true;
+                        }
+                    });
                 });
                 // Esc bricht ab (nach Griff und Farbwähler), Enter übernimmt, auch direkt im Feld.
                 let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);

@@ -757,3 +757,27 @@ fn esc_goes_to_grip_first() {
     assert!(r.dialog().is_none());
     assert!(r.st().section_live.is_none() && r.st().plane_pick.is_none());
 }
+
+/// Fußzeile wie im Schwerpunkt-Fenster: OK ganz rechts, Abbrechen links davon, beide auf einer
+/// Zeile und rechtsbündig (OK rechts von allen Feldbeschriftungen und vom Umkehren-Knopf).
+#[test]
+fn footer_buttons_are_right_aligned_with_ok_rightmost() {
+    let mut a = App::new("planora-querschnitt-fuss");
+    let f = a.open_via_menu();
+    let rect = |t: &str| {
+        f.seen
+            .iter()
+            .filter(|s| s.text == t)
+            .max_by(|x, y| x.rect.top().total_cmp(&y.rect.top()))
+            .map(|s| s.rect)
+            .unwrap_or_else(|| panic!("„{t}“ fehlt: {:?}", f.all()))
+    };
+    let (ok, cancel) = (rect(&tr("common-ok")), rect(&tr("common-cancel")));
+    assert!(ok.left() > cancel.right(), "OK rechts von Abbrechen");
+    assert!(
+        (ok.center().y - cancel.center().y).abs() < 2.0,
+        "eine Zeile"
+    );
+    let flip = rect(&tr("section-flip"));
+    assert!(ok.right() > flip.right(), "rechtsbündig: {ok:?} {flip:?}");
+}
