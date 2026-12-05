@@ -22,6 +22,11 @@ struct Uniforms {
     /// 1,0 = Slice an; der Rest füllt auf 16 Byte auf (WGSL-Ausrichtung).
     slice_on: f32,
     _pad: [f32; 3],
+    /// Schnittebene der Querschnittanalyse (siehe [`crate::section_plane`]).
+    section: [f32; 4],
+    /// 1,0 = Querschnitt an; der Rest füllt auf 16 Byte auf.
+    section_on: f32,
+    _pad2: [f32; 3],
 }
 
 /// GPU-Ressourcen des Viewports. Liegen in `egui_wgpu::CallbackResources`.
@@ -94,6 +99,9 @@ impl GpuScene {
                 slice: [0.0; 4],
                 slice_on: 0.0,
                 _pad: [0.0; 3],
+                section: [0.0; 4],
+                section_on: 0.0,
+                _pad2: [0.0; 3],
             }),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
         });
@@ -359,6 +367,9 @@ impl GpuScene {
             eye: [cb.eye[0], cb.eye[1], cb.eye[2], 1.0],
             slice_on: if cb.slice.is_some() { 1.0 } else { 0.0 },
             _pad: [0.0; 3],
+            section: cb.section.map_or([0.0; 4], |s| s.plane),
+            section_on: if cb.section.is_some() { 1.0 } else { 0.0 },
+            _pad2: [0.0; 3],
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
         if self.uploaded_version != Some(cb.scene_version) {
@@ -500,6 +511,16 @@ pub struct ViewportCallback {
     /// Schnittebene von Slice (Skizzen 12, [`crate::slice_plane`]); `None` = kein Schnitt. Wirkt
     /// nur auf Flächen und Kanten der Körper, nicht auf Raster, Leinwände und Skizzenlinien.
     pub slice: Option<[f32; 4]>,
+    /// Schnittebene der Querschnittanalyse (10c); `None` = kein Schnitt. Wirkt wie `slice` nur auf
+    /// Flächen und Kanten der Körper.
+    pub section: Option<SectionDraw>,
+}
+
+/// Was die Querschnittanalyse dem Viewport mitgibt. Task 4 erweitert es.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionDraw {
+    /// Ebene ([`crate::section_plane`]); die ausgeblendete Seite ist fest.
+    pub plane: [f32; 4],
 }
 
 impl egui_wgpu::CallbackTrait for ViewportCallback {
@@ -572,8 +593,8 @@ mod tests {
 
     #[test]
     fn uniforms_match_the_wgsl_layout() {
-        // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32, aufgerundet auf 16: 128 Byte.
-        assert_eq!(std::mem::size_of::<super::Uniforms>(), 128);
+        // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32 (auf 16) + vec4 + f32 (auf 16).
+        assert_eq!(std::mem::size_of::<super::Uniforms>(), 160);
     }
 
     /// Die Uniform-Struktur ist ein Vielfaches von 16 Byte, und ihre Felder liegen dort, wo WGSL
@@ -586,6 +607,8 @@ mod tests {
         assert_eq!(offset_of!(super::Uniforms, slice), 80);
         assert_eq!(offset_of!(super::Uniforms, eye), 96);
         assert_eq!(offset_of!(super::Uniforms, slice_on), 112);
+        assert_eq!(offset_of!(super::Uniforms, section), 128);
+        assert_eq!(offset_of!(super::Uniforms, section_on), 144);
         let module = naga::front::wgsl::parse_str(include_str!("shader.wgsl")).unwrap();
         let (_, ty) = module
             .types
@@ -607,6 +630,8 @@ mod tests {
         assert_eq!(at("slice"), offset_of!(super::Uniforms, slice));
         assert_eq!(at("eye"), offset_of!(super::Uniforms, eye));
         assert_eq!(at("slice_on"), offset_of!(super::Uniforms, slice_on));
+        assert_eq!(at("section"), offset_of!(super::Uniforms, section));
+        assert_eq!(at("section_on"), offset_of!(super::Uniforms, section_on));
     }
 
     /// Der Eckpunkt der Flächen trägt den Glanz als viertes Attribut hinter der Farbe.

@@ -48,6 +48,65 @@ pub fn slice_cuts(plane: [f32; 4], p: DVec3) -> bool {
     nx * p.x + ny * p.y + nz * p.z + d > f64::from(SLICE_EPS)
 }
 
+/// Schnittebene der Querschnittanalyse als `[n.x, n.y, n.z, d]` mit `n·x + d = 0`, `n` normiert.
+/// Anders als [`slice_plane`] hat die Ebene eine feste Seite: `hidden_normal` zeigt zur
+/// ausgeblendeten Seite, dort schneidet der Shader weg (`n·p + d > SLICE_EPS`). Die Ebene liegt
+/// dazu um `SLICE_EPS` in die ausgeblendete Seite versetzt, damit Flächen in der Ebene bleiben.
+pub fn section_plane(origin: DVec3, hidden_normal: DVec3) -> [f32; 4] {
+    let n = hidden_normal.normalize_or_zero();
+    let d = -n.dot(origin) - f64::from(SLICE_EPS);
+    [n.x as f32, n.y as f32, n.z as f32, d as f32]
+}
+
+/// Beide Schnittebenen zusammen (Slice und Querschnitt): Sichtbar bleibt, was keine der beiden
+/// wegschneidet. Eine Quelle für das Anklicken, damit es zum Shader passt.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cuts {
+    /// Ebene von Slice ([`slice_plane`]).
+    pub slice: Option<[f32; 4]>,
+    /// Ebene der Querschnittanalyse ([`section_plane`]).
+    pub section: Option<[f32; 4]>,
+}
+
+impl Cuts {
+    fn planes(&self) -> impl Iterator<Item = [f32; 4]> {
+        self.slice.into_iter().chain(self.section)
+    }
+
+    /// Wird `p` von einer der beiden Ebenen weggeschnitten?
+    pub fn cuts(&self, p: DVec3) -> bool {
+        self.planes().any(|plane| slice_cuts(plane, p))
+    }
+
+    /// Ab welcher Strahllänge liegt der Strahl im Sichtbaren? Der größte Start beider Ebenen;
+    /// `None`, wenn der Strahl ganz im Weggeschnittenen liegt (oder die Bereiche der beiden
+    /// Ebenen sich nicht überlappen).
+    pub fn ray_start(&self, origin: DVec3, dir: DVec3) -> Option<f32> {
+        let eps = f64::from(SLICE_EPS);
+        let (mut start, mut end) = (0.0_f64, f64::INFINITY);
+        for plane in self.planes() {
+            let [nx, ny, nz, d] = plane.map(f64::from);
+            let n = DVec3::new(nx, ny, nz);
+            // Sichtbar, solange `side + t·along <= 0`.
+            let side = n.dot(origin) + d - eps;
+            let along = n.dot(dir);
+            if along.abs() <= 1e-12 {
+                if side > 0.0 {
+                    return None;
+                }
+            } else {
+                let t = -side / along;
+                if along > 0.0 {
+                    end = end.min(t);
+                } else {
+                    start = start.max(t);
+                }
+            }
+        }
+        (start <= end).then_some(start as f32)
+    }
+}
+
 /// Kleinster erlaubter `w`-Wert; davor wird abgeschnitten.
 const W_EPSILON: f32 = 1e-4;
 

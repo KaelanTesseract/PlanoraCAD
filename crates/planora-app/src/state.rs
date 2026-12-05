@@ -3343,7 +3343,10 @@ impl AppState {
                 cursor,
                 PICK_VERTEX_PX,
                 occluder,
-                slice,
+                planora_render::Cuts {
+                    slice,
+                    section: None,
+                },
             ) {
                 return Some(Pick::Vertex { body, edge, end });
             }
@@ -3357,7 +3360,10 @@ impl AppState {
                 cursor,
                 PICK_EDGE_PX,
                 occluder,
-                slice,
+                planora_render::Cuts {
+                    slice,
+                    section: None,
+                },
             ) && best_edge.is_none_or(|(_, h)| hit.pixel_distance < h.pixel_distance)
             {
                 best_edge = Some((body, hit));

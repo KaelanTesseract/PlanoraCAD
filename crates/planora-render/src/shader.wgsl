@@ -6,6 +6,10 @@ struct Uniforms {
     // Augenpunkt der Kamera (Welt) für das Glanzlicht; Lage wie in `gpu.rs` (Test dort).
     eye: vec4<f32>,
     slice_on: f32,
+    // Querschnitt (10c): Ebene n·p + d = 0, feste Seite (n zeigt zur ausgeblendeten); nur bei
+    // section_on > 0,5. Lage wie in `gpu.rs`.
+    section: vec4<f32>,
+    section_on: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -16,6 +20,11 @@ const SLICE_EPS: f32 = 0.001;
 // Liegt `p` auf der Kameraseite vor der Schnittebene? Dann fällt der Bildpunkt weg.
 fn sliced(p: vec3<f32>) -> bool {
     return u.slice_on > 0.5 && dot(u.slice.xyz, p) + u.slice.w > SLICE_EPS;
+}
+
+// Liegt `p` auf der ausgeblendeten Seite der Querschnittebene?
+fn sectioned(p: vec3<f32>) -> bool {
+    return u.section_on > 0.5 && dot(u.section.xyz, p) + u.section.w > SLICE_EPS;
 }
 
 struct FaceOut {
@@ -51,7 +60,7 @@ const SHININESS_MAX: f32 = 96.0;
 
 @fragment
 fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
-    if sliced(input.world) {
+    if sliced(input.world) || sectioned(input.world) {
         discard;
     }
     var n = normalize(input.normal);
@@ -94,7 +103,7 @@ fn vs_line(
 // Kanten der Körper: Slice schneidet sie wie die Flächen.
 @fragment
 fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
-    if sliced(input.world) {
+    if sliced(input.world) || sectioned(input.world) {
         discard;
     }
     return input.color;
