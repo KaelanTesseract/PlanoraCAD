@@ -3387,7 +3387,6 @@ dependencies = [
  "earcutr",
  "flate2",
  "image",
- "miniz_oxide 0.9.1",
  "planora-i18n",
  "planora-kernel",
  "planora-math",
