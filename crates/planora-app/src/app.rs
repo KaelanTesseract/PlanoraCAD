@@ -1679,16 +1679,46 @@ impl PlanoraApp {
     /// [`PlanoraApp::windows_open`] ohne die Meldung „Neue Version verfügbar“ (die den Neustart
     /// nach einem Update nicht aufhält).
     fn other_windows_open(&self) -> bool {
+        self.app_windows_open() || self.ws.active_tab().dialog_open()
+    }
+
+    /// Die Fenster des Programms ohne die des aktiven Tabs (und ohne „Neue Version verfügbar“).
+    fn app_windows_open(&self) -> bool {
         self.ws.about_open
             || self.overview.open
             || self.feedback.open
             || self.after_update.is_some()
             || self.crash_notice.as_ref().is_some_and(|n| n.open)
             || self.catalog_hint.open
-            || self.ws.active_tab().dialog_open()
             || crate::project_actions::dialog_open(&self.projects.ui)
             || self.settings.is_open()
             || crate::versions_panel::has_pending(&self.versions_ui)
+    }
+
+    /// Ist außer dem Bearbeiten-Fenster des aktiven Tabs (Spec §4.10) nichts offen, darf
+    /// Rückgängig es abbrechen ([`crate::workspace::DocTab::cancel_edit_window`]).
+    fn only_edit_window_open(&self) -> bool {
+        let tab = self.ws.active_tab();
+        !self.update_dialog.open && !self.app_windows_open() && tab.edit_window_open() && {
+            // Neben dem Bearbeiten-Fenster darf kein anderes Fenster des Tabs offen sein.
+            let s = &tab.state;
+            tab.dialog.is_none()
+                && tab.boolean_dialog.is_none()
+                && tab.blend_dialog.is_none()
+                && tab.export_dialog.is_none()
+                && tab.import_dialog.is_none()
+                && tab.step_import_dialog.is_none()
+                && tab.dxf_dialog.is_none()
+                && tab.svg_dialog.is_none()
+                && tab.drawing_dialog.is_none()
+                && s.dimension_dialog.is_none()
+                && s.sheet_dialog.is_none()
+                && s.pending_delete.is_none()
+                && s.pending_delete_drawing.is_none()
+                && s.pending_delete_dimension.is_none()
+                && s.rename_draft.is_none()
+                && s.rename_drawing_draft.is_none()
+        }
     }
 
     /// Rückgängig und Wiederholen (R8; Tasten laut Tastenbelegung). Gesperrt (die Tasten
@@ -1700,6 +1730,16 @@ impl PlanoraApp {
     /// Bild zusammen nur einer (der Verteiler verbraucht sie alle). Kommen beide in einem Bild,
     /// erst Rückgängig, dann Wiederholen.
     fn undo_keys(&mut self, ctx: &egui::Context) {
+        if self.only_edit_window_open() {
+            // Spec §4.10: Strg+Z (und Strg+Y) bricht ein offenes Bearbeiten zuerst ab, wie
+            // „Abbrechen“; der Verlauf bleibt in diesem Druck unberührt.
+            let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
+            let pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, is_history_key);
+            if pressed.contains(&Action::Undo) || pressed.contains(&Action::Redo) {
+                self.ws.active_tab_mut().cancel_edit_window();
+            }
+            return;
+        }
         if self.windows_open() {
             return;
         }
@@ -1788,8 +1828,9 @@ fn history_step(ws: &mut Workspace, undo: bool) {
     }
     // Ebenso ein Bearbeiten eines Plug-in-Körpers, das noch offen ist (etwa im Dialog des
     // Plug-ins): Es ist ein laufender Befehl. Dieser Druck bricht es ab (Dialog zu, das Plug-in
-    // bekommt seinen Abbruch, Marker zurück auf `m0`, kein Schritt). Skizze und
-    // Bearbeiten-Fenster haben eigene Regeln (eigener Verlauf, Sperre R8).
+    // bekommt seinen Abbruch, Marker zurück auf `m0`, kein Schritt). Die eingebauten
+    // Bearbeiten-Fenster bricht schon `undo_keys` ab (`DocTab::cancel_edit_window`); die
+    // Skizze hat ihren eigenen Verlauf.
     if crate::plugin_bodies::cancel_edit(ws) {
         return;
     }

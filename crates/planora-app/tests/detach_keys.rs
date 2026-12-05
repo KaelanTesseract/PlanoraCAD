@@ -780,3 +780,54 @@ fn rename_field_has_the_keyboard_with_the_whole_name_marked() {
         );
     }
 }
+
+/// Handtest 2026-12-05, Punkt 4 (Spec §4.10): Strg+Z bei offenem Bearbeiten-Fenster bricht
+/// zuerst das Bearbeiten ab, wie „Abbrechen“: Fenster zu, Marker zurück, kein Schritt
+/// zurückgenommen. Erst der nächste Druck macht Rückgängig.
+#[test]
+fn ctrl_z_bricht_offenes_bearbeiten_zuerst_ab() {
+    let mut rig = Rig::new(&[]);
+    let first = rig.state().document.features()[0].id;
+    let undo_before = rig.ws().active_tab().history().undo_len();
+    planora_app::history_bar::open_step(rig.ws(), first);
+    rig.settle(3);
+    assert!(
+        rig.ws().active_tab().feature_dialog.is_some(),
+        "Fenster offen"
+    );
+    assert_eq!(
+        rig.state().document.marker(),
+        1,
+        "Marker hinter dem Schritt"
+    );
+    rig.frame(vec![key(Key::Z, Modifiers::COMMAND)]);
+    rig.settle(2);
+    assert!(
+        rig.ws().active_tab().feature_dialog.is_none(),
+        "Strg+Z schließt das Bearbeiten-Fenster"
+    );
+    assert!(rig.state().edit_marker.is_none(), "Bearbeitung beendet");
+    assert_eq!(rig.state().document.marker(), 2, "Marker zurück am Ende");
+    assert_eq!(rig.bodies(), 2, "kein Schritt zurückgenommen");
+    assert_eq!(rig.ws().active_tab().history().undo_len(), undo_before);
+    // Der nächste Druck macht Rückgängig.
+    rig.frame(vec![key(Key::Z, Modifiers::COMMAND)]);
+    rig.settle(2);
+    assert_eq!(rig.bodies(), 1, "erst der zweite Druck springt");
+}
+
+/// Strg+Y bricht das Bearbeiten ebenso ab, ohne einen Schritt wiederherzustellen.
+#[test]
+fn ctrl_y_bricht_offenes_bearbeiten_ab() {
+    let mut rig = Rig::new(&[]);
+    let first = rig.state().document.features()[0].id;
+    planora_app::history_bar::open_step(rig.ws(), first);
+    rig.settle(3);
+    assert!(rig.ws().active_tab().feature_dialog.is_some());
+    rig.frame(vec![key(Key::Y, Modifiers::COMMAND)]);
+    rig.settle(2);
+    assert!(rig.ws().active_tab().feature_dialog.is_none());
+    assert!(rig.state().edit_marker.is_none());
+    assert_eq!(rig.state().document.marker(), 2);
+    assert_eq!(rig.bodies(), 2);
+}
