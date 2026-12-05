@@ -253,7 +253,7 @@ fn feature_name(state: &AppState, id: FeatureId) -> String {
         .map_or_else(|| tr!("state-feature-n", n = id.0), |f| f.name.clone())
 }
 
-fn standard_label(p: StandardPlane) -> String {
+pub(crate) fn standard_label(p: StandardPlane) -> String {
     match p {
         StandardPlane::XY => tr!("tree-plane-xy"),
         StandardPlane::XZ => tr!("tree-plane-xz"),
@@ -339,6 +339,35 @@ pub(crate) fn solids(state: &AppState) -> Vec<&Solid> {
         .filter(|j| !state.is_mesh(*j))
         .map(|j| &state.bodies[j].solid)
         .collect()
+}
+
+/// Bezug (Grundebene, Konstruktionsebene oder ebene Fläche) aus einem Klick, für Befehle mit
+/// einem einzigen Ebenenfeld (Querschnittanalyse, 10c); sonst die Meldung, warum er nicht passt.
+pub(crate) fn base_of_click(state: &AppState, click: PlaneClick) -> Result<PlaneBase, Msg> {
+    match click {
+        PlaneClick::Standard(p) => Ok(PlaneBase::Standard(p)),
+        PlaneClick::View(Pick::Plane(id)) => Ok(PlaneBase::Plane(id)),
+        PlaneClick::View(Pick::Face(f)) => {
+            if state.is_mesh(f.body) {
+                return Err(crate::msg!("plane-mesh"));
+            }
+            let solid = &state
+                .bodies
+                .get(f.body)
+                .ok_or_else(|| crate::msg!("state-body-not-found"))?
+                .solid;
+            if plane_of_face(solid, f.face).is_none() {
+                return Err(crate::msg!("plane-face-not-flat"));
+            }
+            FaceRef::from_face(solid, f.face, &state.kernel.tolerance)
+                .map(PlaneBase::Face)
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        PlaneClick::View(_) => Err(crate::msg!(
+            "plane-wrong-pick",
+            what = SlotKind::Base.prompt()
+        )),
+    }
 }
 
 /// Form des Ziehgriffs zur berechneten Ebene `frame` mit der Vorschau `rect`: Pfeil entlang der

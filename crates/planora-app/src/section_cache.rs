@@ -353,12 +353,17 @@ impl SectionCache {
 /// Je Bild aus der Ansicht: den Cache auf den aktiven Querschnitt nachführen. `true` = ein
 /// Auftrag läuft oder ein Start steht aus, die Ansicht soll bald neu zeichnen.
 ///
-/// Gezogen wird erst mit den Griffen des Querschnitt-Fensters (Task 8); bis dahin ruht der
-/// Schnitt immer.
+/// Gezogen wird, solange ein Griff des Querschnitt-Fensters im Zug ist: dann startet kein
+/// Auftrag, gleich nach dem Loslassen einer.
 pub fn update_view(state: &mut AppState, now: Instant) -> bool {
     let want = state.active_section();
+    let dragging = state.section_live.is_some()
+        && state
+            .plane_pick
+            .and_then(|p| p.grip)
+            .is_some_and(|g| g.drag.is_some());
     let mut cache = std::mem::take(&mut state.section_cache);
-    cache.update(state, want.as_ref(), false, now);
+    cache.update(state, want.as_ref(), dragging, now);
     let busy = cache.busy();
     state.section_cache = cache;
     busy

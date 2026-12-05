@@ -492,6 +492,9 @@ pub struct AppState {
     /// Wunsch aus dem Browser, das Fenster „Schwerpunkt“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub com_edit_request: Option<u32>,
+    /// Wunsch aus dem Browser, das Fenster „Querschnittanalyse“ für diesen Querschnitt zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub section_edit_request: Option<u32>,
     /// Fenster „Umbenennen“ einer Analyse: Kennung und Entwurf des Namens.
     pub analysis_rename_draft: Option<(u32, String)>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
@@ -1187,6 +1190,7 @@ impl AppState {
             selected_analysis: None,
             com_pick: None,
             com_edit_request: None,
+            section_edit_request: None,
             analysis_rename_draft: None,
             pending_pick: None,
             calibrate: None,

@@ -132,6 +132,11 @@ pub fn section_plane(base: &Frame, def: &SectionDef) -> (Frame, DVec3) {
     (frame, hidden)
 }
 
+/// Drehachse (Einheitsvektor) in einer Ebene mit der Normale `n`, um die [`section_plane`] dreht.
+pub fn section_axis(n: DVec3) -> DVec3 {
+    rotation_axis(n)
+}
+
 /// Drehachse (Einheitsvektor) in einer Ebene mit der Normale `n`.
 fn rotation_axis(n: DVec3) -> DVec3 {
     let project = |v: DVec3| {

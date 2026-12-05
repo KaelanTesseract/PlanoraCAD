@@ -164,6 +164,9 @@ action_table! {
     /// Fusion „Schwerpunkt“ (Prüfen): legt eine Analyse für die gewählten Körper an; ohne
     /// Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung ohne Wirkung.
     CenterOfMass, "pruefen.schwerpunkt", "action-center-of-mass", All, [];
+    /// Fusion „Querschnittanalyse“ (Prüfen): Fenster mit Ebene, Abstand und Winkel; ohne
+    /// Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und in alten Versionen ohne Wirkung.
+    SectionAnalysis, "pruefen.querschnitt", "action-section-analysis", All, [];
     /// „Neu laden“ aller Entwicklungs-Plug-ins (Entwicklermodus im Fenster „Zusatzmodule“); ohne
     /// Vorbelegung (Fusion hat keine), belegbar. Ohne Entwicklermodus tut sie nichts.
     PluginReload, "zusatzmodule.neu-laden", "action-plugin-reload", All, [];

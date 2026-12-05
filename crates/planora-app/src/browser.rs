@@ -2949,7 +2949,17 @@ fn run(state: &mut AppState, action: Action) {
                 state.document.set_analysis_visible(id, on);
             }
         }
-        Action::EditAnalysis(id) => state.com_edit_request = Some(id),
+        Action::EditAnalysis(id) => {
+            let is_section =
+                state.document.materials().analyses.iter().any(|a| {
+                    a.id == id && matches!(a.kind, planora_feature::AnalysisKind::Section(_))
+                });
+            if is_section {
+                state.section_edit_request = Some(id);
+            } else {
+                state.com_edit_request = Some(id);
+            }
+        }
         Action::RenameAnalysis(id) => {
             let name = state
                 .document

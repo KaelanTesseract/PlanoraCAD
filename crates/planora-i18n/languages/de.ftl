@@ -4653,6 +4653,23 @@ undo-analysis-edit = Schwerpunkt bearbeiten
 undo-analysis-rename = Analyse umbenennen
 undo-analysis-visible = Analyse ein- oder ausblenden
 undo-analysis-delete = Analyse löschen
+
+## Befehl „Querschnittanalyse“ (10c, Task 8)
+menu-inspect-section = Querschnittanalyse …
+action-section-analysis = Querschnittanalyse
+section-title = Querschnittanalyse
+section-plane = Ebene
+section-pick-plane = Ebene, ebene Fläche oder Grundebene wählen
+section-offset = Abstand
+section-angle = Winkel
+section-angle-range = Der Winkel muss zwischen −180° und 180° liegen.
+section-flip = Umkehren
+section-color = Schnittfarbe
+section-color-from-body = Aus Körper
+section-color-custom = Eigene
+section-hatch = Schraffur zeigen
+undo-section-add = Querschnittanalyse anlegen
+undo-section-edit = Querschnittanalyse bearbeiten
 action-canvas-copy = Kopieren (Plug-in-Fläche)
 action-canvas-cut = Ausschneiden (Plug-in-Fläche)
 action-canvas-paste = Einfügen (Plug-in-Fläche)

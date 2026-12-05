@@ -2846,9 +2846,25 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::Measure);
         ui.close();
     }
+    // Querschnittanalyse (10c): ohne Standardtaste wie in Fusion, zwischen „Messen“ und
+    // „Schwerpunkt“. Legt eine Analyse an, ist also in alten Versionen gesperrt.
+    let read_only = ws.active_tab().read_only;
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::SectionAnalysis);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-section"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::SectionAnalysis);
+        ui.close();
+    }
     // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“. Legt eine
     // Analyse an, ist also in alten Versionen gesperrt wie die anderen Modellbefehle.
-    let read_only = ws.active_tab().read_only;
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CenterOfMass);
     let source = icons::IconSource::Font(icons::Icon::Distance);
     if icons::source_entry_keys(
@@ -3706,6 +3722,9 @@ impl eframe::App for PlanoraApp {
         {
             tab.plane_dialog = Some(dialog);
         }
+        // „Querschnittanalyse“ (10c): nach der Ansicht, die Esc für den Griff nimmt (wie die
+        // Ebenen-Fenster); setzt auch Wünsche aus dem Browser (Bearbeiten) um.
+        crate::section_analysis::show_in_tab(&ctx, tab);
         // Skizzen 10: „Auf Fläche projizieren“ und „Schnittkurve“ der offenen Skizze.
         crate::surface_project_dialog::show_open(&ctx, &mut tab.state);
         // Skizzen 11a: „Krümmungsanzeige einrichten“.
@@ -3718,6 +3737,7 @@ impl eframe::App for PlanoraApp {
             && tab.dxf_dialog.is_none()
             && tab.svg_dialog.is_none()
             && tab.canvas_dialog.is_none()
+            && tab.section_dialog.is_none()
             && tab.state.plane_pick.is_some()
         {
             PlaneDialog::finish(&mut tab.state);

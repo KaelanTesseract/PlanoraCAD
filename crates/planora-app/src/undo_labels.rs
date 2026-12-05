@@ -155,8 +155,14 @@ fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
 
 /// Name des Schritts, der die Analysen `b` in `a` verwandelt hat (sie unterscheiden sich).
 fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) -> String {
-    if a.iter().any(|x| !b.iter().any(|y| y.id == x.id)) {
-        return tr!("undo-analysis-add");
+    let is_section =
+        |x: &planora_feature::Analysis| matches!(x.kind, planora_feature::AnalysisKind::Section(_));
+    if let Some(x) = a.iter().find(|x| !b.iter().any(|y| y.id == x.id)) {
+        return if is_section(x) {
+            tr!("undo-section-add")
+        } else {
+            tr!("undo-analysis-add")
+        };
     }
     if b.iter().any(|y| !a.iter().any(|x| x.id == y.id)) {
         return tr!("undo-analysis-delete");
@@ -166,7 +172,11 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
             .any(|x| b.iter().find(|y| y.id == x.id).is_some_and(|y| f(x, y)))
     };
     if changed(&|x, y| x.kind != y.kind) {
-        tr!("undo-analysis-edit")
+        if changed(&|x, y| x.kind != y.kind && is_section(x)) {
+            tr!("undo-section-edit")
+        } else {
+            tr!("undo-analysis-edit")
+        }
     } else if changed(&|x, y| x.name != y.name) {
         tr!("undo-analysis-rename")
     } else if changed(&|x, y| x.visible != y.visible) {

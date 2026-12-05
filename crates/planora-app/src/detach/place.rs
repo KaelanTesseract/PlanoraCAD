@@ -59,6 +59,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "properties",
     // Prüfen → Schwerpunkt (10b)
     "center_of_mass",
+    // Prüfen → Querschnittanalyse (10c)
+    "section_analysis",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

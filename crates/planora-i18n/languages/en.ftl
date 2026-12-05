@@ -4672,6 +4672,23 @@ undo-analysis-edit = Edit Center of Mass
 undo-analysis-rename = Rename Analysis
 undo-analysis-visible = Show or hide Analysis
 undo-analysis-delete = Delete Analysis
+
+## Section Analysis command (10c, task 8)
+menu-inspect-section = Section Analysis …
+action-section-analysis = Section Analysis
+section-title = Section Analysis
+section-plane = Plane
+section-pick-plane = Pick a plane, flat face or origin plane
+section-offset = Distance
+section-angle = Angle
+section-angle-range = The angle must be between −180° and 180°.
+section-flip = Flip
+section-color = Section Color
+section-color-from-body = From Body
+section-color-custom = Custom
+section-hatch = Show Hatching
+undo-section-add = Create Section Analysis
+undo-section-edit = Edit Section Analysis
 action-canvas-copy = Copy (plug-in canvas)
 action-canvas-cut = Cut (plug-in canvas)
 action-canvas-paste = Paste (plug-in canvas)
