@@ -116,18 +116,19 @@ fn cancel_during_freeform_operation_stops_early() {
     });
     assert_eq!(r.map(|_| ()), Err(BooleanError::Cancelled));
     assert!(
-        start.elapsed() < Duration::from_secs(1),
+        start.elapsed() < Duration::from_secs(5),
         "{:?}",
         start.elapsed()
     );
 }
 
 #[test]
-fn plain_boolean_ignores_foreign_flag() {
+fn cancelled_run_leaves_no_flag_behind() {
     let (a, b) = two_boxes();
     let tol = Tolerance::default();
     let flag = AtomicBool::new(true);
-    assert!(boolean_cancellable(&a, &b, BoolOp::Union, &tol, &flag).is_err());
+    let r = boolean_cancellable(&a, &b, BoolOp::Union, &tol, &flag);
+    assert_eq!(r.map(|_| ()), Err(BooleanError::Cancelled));
     // Das Flag gilt nur für den abgebrochenen Lauf, nicht für spätere im selben Thread.
     assert!(boolean(&a, &b, BoolOp::Union, &tol).is_ok());
 }

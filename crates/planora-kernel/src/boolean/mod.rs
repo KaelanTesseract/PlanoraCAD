@@ -171,6 +171,7 @@ fn run(
     // Die Arbeitsgrenze gilt nur mit Freiformflächen; das Abbruchflag immer.
     let _scope = (freeform || cancel.is_some())
         .then(|| budget::Scope::start(freeform.then_some(max_evaluations), cancel));
+    // Ein schon gesetztes Flag überspringt so das ganze Einprägen (imprint).
     budget::check()?;
     let (work_a, work_b) = imprint(a, b, tol)?;
     budget::check()?;
