@@ -2892,6 +2892,7 @@ kernel-profile-self-intersects = A loop of the profile intersects or touches its
 kernel-invalid-surface = The freeform surface is invalid: { $msg }
 kernel-invalid-curve = The freeform curve is invalid: { $msg }
 kernel-revolve-arc-negative-side = Circular arc with its center on the negative side of the axis
+kernel-boolean-cancelled = Cancelled
 kernel-too-expensive = The calculation is too expensive (work limit for freeform surfaces reached); please use fewer spline points or a simpler shape
 kernel-freeform-grazing = The position of the face piece relative to the body cannot be determined unambiguously (grazing ray)
 kernel-freeform-rays-disagree = The position of the face piece relative to the body cannot be determined unambiguously (the test rays contradict each other)

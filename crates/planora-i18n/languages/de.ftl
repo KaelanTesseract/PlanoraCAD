@@ -2875,6 +2875,7 @@ kernel-profile-self-intersects = Eine Schleife des Profils schneidet oder berüh
 kernel-invalid-surface = Die Freiformfläche ist ungültig: { $msg }
 kernel-invalid-curve = Die Freiformkurve ist ungültig: { $msg }
 kernel-revolve-arc-negative-side = Kreisbogen mit Mittelpunkt auf der negativen Seite der Achse
+kernel-boolean-cancelled = Abgebrochen
 kernel-too-expensive = Die Berechnung ist zu aufwendig (Arbeitsgrenze für Freiformflächen erreicht); bitte weniger Spline-Punkte oder eine einfachere Form verwenden
 kernel-freeform-grazing = Die Lage des Flächenstücks zum Körper ist nicht eindeutig bestimmbar (Streifschuss)
 kernel-freeform-rays-disagree = Die Lage des Flächenstücks zum Körper ist nicht eindeutig bestimmbar (die Teststrahlen widersprechen sich)

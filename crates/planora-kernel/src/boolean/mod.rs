@@ -16,7 +16,7 @@ mod split;
 mod surfsurf;
 mod uv;
 
-pub use budget::{MAX_FREEFORM_EVALUATIONS, too_expensive};
+pub use budget::{MAX_FREEFORM_EVALUATIONS, cancelled, too_expensive};
 pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
     solid_faces,
@@ -44,6 +44,7 @@ use crate::topology::Solid;
 use crate::validate::{NURBS_EDGE_TOL, ValidationError, validate_with};
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame, Tolerance};
+use std::sync::atomic::AtomicBool;
 
 /// Längentoleranz für Knoten, Teilungen und das Verschweißen von Ecken, sobald Freiformkurven
 /// oder -flächen beteiligt sind. Schnittkurven des numerischen Rechners liegen nur bis
@@ -136,13 +137,41 @@ pub fn boolean_limited(
     tol: &Tolerance,
     max_evaluations: u64,
 ) -> Result<Solid, BooleanError> {
+    run(a, b, op, tol, max_evaluations, None)
+}
+
+/// Wie [`boolean`], aber abbrechbar: Ist `cancel` `true` (vor dem Start oder währenddessen, etwa
+/// von einem anderen Thread gesetzt), endet die Operation an der nächsten Prüfstelle mit
+/// `Cancelled`. Die Arbeitsgrenze [`MAX_FREEFORM_EVALUATIONS`] gilt wie bei [`boolean`].
+pub fn boolean_cancellable(
+    a: &Solid,
+    b: &Solid,
+    op: BoolOp,
+    tol: &Tolerance,
+    cancel: &AtomicBool,
+) -> Result<Solid, BooleanError> {
+    run(a, b, op, tol, MAX_FREEFORM_EVALUATIONS, Some(cancel))
+}
+
+/// Gemeinsamer Ablauf von `boolean_limited` und `boolean_cancellable`.
+fn run(
+    a: &Solid,
+    b: &Solid,
+    op: BoolOp,
+    tol: &Tolerance,
+    max_evaluations: u64,
+    cancel: Option<&AtomicBool>,
+) -> Result<Solid, BooleanError> {
     check_input(a, tol)
         .map_err(|e| BooleanError::InvalidInput(tr!("kernel-boolean-body-a", e = e)))?;
     check_input(b, tol)
         .map_err(|e| BooleanError::InvalidInput(tr!("kernel-boolean-body-b", e = e)))?;
 
     let freeform = has_freeform(a) || has_freeform(b);
-    let _scope = freeform.then(|| budget::Scope::start(max_evaluations));
+    // Die Arbeitsgrenze gilt nur mit Freiformflächen; das Abbruchflag immer.
+    let _scope = (freeform || cancel.is_some())
+        .then(|| budget::Scope::start(freeform.then_some(max_evaluations), cancel));
+    budget::check()?;
     let (work_a, work_b) = imprint(a, b, tol)?;
     budget::check()?;
     let faces_a = solid_faces(a);
