@@ -132,6 +132,30 @@ impl AppState {
     }
 }
 
+/// Der Querschnitt `id` des Dokuments (`None` für einen Schwerpunkt oder eine fremde Kennung).
+fn section_def(state: &AppState, id: u32) -> Option<&SectionDef> {
+    state.document.analysis(id)?.section()
+}
+
+/// Hat der Querschnitt `id` eine Warnung (seine Ebene gibt es am aktuellen Stand nicht mehr)?
+/// Ein Schwerpunkt oder eine unbekannte Kennung: nein ([`crate::center_of_mass::has_warning`]).
+pub fn has_warning(state: &AppState, id: u32) -> bool {
+    section_def(state, id)
+        .is_some_and(|def| matches!(state.section_status(def), SectionStatus::InvalidBase(_)))
+}
+
+/// Hinweis zur Zeile im Browser: bei ungültiger Ebene der Grund, beim sichtbar schneidenden
+/// Querschnitt „Genaue Kontur …“ (rechnet oder fehlt für N Körper), sonst leer.
+pub fn row_hint(state: &AppState, id: u32) -> String {
+    if has_warning(state, id) {
+        return tr!("section-base-invalid");
+    }
+    if state.active_section().and_then(|a| a.id) == Some(id) {
+        return state.section_cache.hint().unwrap_or_default();
+    }
+    String::new()
+}
+
 /// Was die Ansicht für den aktiven Querschnitt zeichnet: Ebene, Füllfarbe und Schraffur.
 /// „Aus Körper“ nimmt die Körperfarbe der Szene (samt Palette und Dämpfung im Skizzen-Modus);
 /// die eigene Farbe wird im Skizzen-Modus wie die Körper gedämpft. Netzkörper füllt die Szene

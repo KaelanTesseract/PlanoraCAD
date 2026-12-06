@@ -1315,9 +1315,9 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
                 Folder::Canvases => {
                     ui.add_enabled_ui(!read_only, |ui| canvases(ui, state, &mut action));
                 }
-                Folder::Analysis => {
-                    ui.add_enabled_ui(!read_only, |ui| analyses(ui, state, &mut action));
-                }
+                // Auge und Auswahl gehen auch auf einer alten Version; Bearbeiten, Umbenennen und
+                // Löschen sind dort gesperrt (in der Zeile).
+                Folder::Analysis => analyses(ui, state, read_only, &mut action),
                 Folder::Construction => {
                     ui.add_enabled_ui(!read_only, |ui| construction(ui, state, &mut action));
                 }
@@ -2654,21 +2654,27 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
     }
 }
 
-/// Ordner „Analyse“ (Schwerpunkt, 10b): je Analyse eine Zeile mit Auge, Warnsymbol bei leerer
-/// Körperliste und Kontextmenü („Bearbeiten“, „Umbenennen“, „Löschen“). Doppelklick bearbeitet.
-fn analyses(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
+/// Ordner „Analyse“ (10b, 10c): je Analyse, Schwerpunkt oder Querschnitt, in der Reihenfolge des
+/// Anlegens eine Zeile mit Auge, eigenem Symbol je Art, Warnsymbol bei leerer Körperliste oder
+/// ungültiger Ebene und Kontextmenü („Bearbeiten“, „Umbenennen“, „Löschen“). Doppelklick
+/// bearbeitet. `read_only` (alte Version): nur Auswahl und Auge.
+fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
-    let rows: Vec<(u32, String, bool)> = state
+    let rows: Vec<(u32, String, bool, bool)> = state
         .document
         .materials()
         .analyses
         .iter()
-        .map(|a| (a.id, a.name.clone(), a.visible))
+        .map(|a| (a.id, a.name.clone(), a.visible, a.section().is_some()))
         .collect();
     let chosen = state.selected_analysis_id();
     let dark = ui.visuals().dark_mode;
-    for (id, name, visible) in rows {
-        let warn = crate::center_of_mass::has_warning(state, id);
+    for (id, name, visible, is_section) in rows {
+        let warn = if is_section {
+            crate::section_analysis::has_warning(state, id)
+        } else {
+            crate::center_of_mass::has_warning(state, id)
+        };
         let color = if warn {
             Some(error_color(dark))
         } else if !visible {
@@ -2688,12 +2694,23 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
             |p, rect, c| {
                 if warn {
                     paint_source(p, rect, IconSource::Font(Icon::Warning), c);
+                } else if is_section {
+                    paint_source(p, rect, IconSource::Font(Icon::SectionTool), c);
                 } else {
                     crate::center_of_mass::paint_row_glyph(p, rect, dark);
                 }
             },
         );
-        let hint = if warn {
+        let hint = if is_section {
+            let own = crate::section_analysis::row_hint(state, id);
+            if warn {
+                own
+            } else if own.is_empty() {
+                tr!("tree-section-hint")
+            } else {
+                format!("{own}\n{}", tr!("tree-section-hint"))
+            }
+        } else if warn {
             crate::center_of_mass::row_hint(state, id)
         } else {
             format!(
@@ -2709,7 +2726,9 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
             *action = Some(Action::ToggleAnalysis(id));
         }
         if resp.double_clicked() {
-            *action = Some(Action::EditAnalysis(id));
+            if !read_only {
+                *action = Some(Action::EditAnalysis(id));
+            }
         } else if resp.clicked() {
             *action = Some(Action::SelectAnalysis(id));
         }
@@ -2723,19 +2742,21 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
                 *action = Some(Action::ToggleAnalysis(id));
                 ui.close();
             }
-            if ui.button(tr!("tree-edit")).clicked() {
-                *action = Some(Action::EditAnalysis(id));
-                ui.close();
-            }
-            if ui.button(tr!("tree-rename")).clicked() {
-                *action = Some(Action::RenameAnalysis(id));
-                ui.close();
-            }
-            ui.separator();
-            if ui.button(tr!("tree-delete")).clicked() {
-                *action = Some(Action::DeleteAnalysis(id));
-                ui.close();
-            }
+            ui.add_enabled_ui(!read_only, |ui| {
+                if ui.button(tr!("tree-edit")).clicked() {
+                    *action = Some(Action::EditAnalysis(id));
+                    ui.close();
+                }
+                if ui.button(tr!("tree-rename")).clicked() {
+                    *action = Some(Action::RenameAnalysis(id));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(tr!("tree-delete")).clicked() {
+                    *action = Some(Action::DeleteAnalysis(id));
+                    ui.close();
+                }
+            });
         });
     }
 }
