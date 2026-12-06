@@ -386,16 +386,38 @@ fn origin_plane_section_keeps_its_origin() {
 
 #[test]
 fn show_all_with_only_sections_shows_the_newest() {
+    // Quelle: der ältere Querschnitt `a` war zuletzt sichtbar, dann alles aus.
+    let mut src = Document::new();
+    let a = src.add_section(xy());
+    let b = src.add_section(xy());
+    src.set_analysis_visible(a, true);
+    src.set_all_analyses_visible(false);
+    // Frisches Dokument aus dem Snapshot (wie nach dem Laden): nichts gemerkt.
     let mut d = Document::new();
-    let a = d.add_section(xy());
-    let b = d.add_section(xy());
-    d.set_analysis_visible(b, false);
+    d.restore(src.snapshot()).unwrap();
     assert!(d.materials().analyses.iter().all(|x| !x.visible));
     let edits = d.edit_count();
     d.set_all_analyses_visible(true);
     assert_eq!(d.edit_count(), edits + 1, "ein Schritt");
-    assert!(!d.analysis(a).unwrap().visible);
+    assert!(!d.analysis(a).unwrap().visible, "nicht gemerkt");
     assert!(d.analysis(b).unwrap().visible, "der neueste");
+}
+
+#[test]
+fn adding_center_of_mass_keeps_the_remembered_section() {
+    let mut d = Document::new();
+    let a = d.add_section(xy());
+    let b = d.add_section(xy());
+    d.set_analysis_visible(a, true);
+    d.set_all_analyses_visible(false);
+    let c = d.add_center_of_mass(vec![key(1)]);
+    d.set_all_analyses_visible(true);
+    assert!(d.analysis(c).unwrap().visible);
+    assert!(
+        d.analysis(a).unwrap().visible,
+        "der zuletzt sichtbare, nicht der neueste"
+    );
+    assert!(!d.analysis(b).unwrap().visible);
 }
 
 #[test]

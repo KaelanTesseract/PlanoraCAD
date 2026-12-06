@@ -479,7 +479,7 @@ pub struct AppState {
     /// Dokuments ([`AppState::active_section`]).
     pub section_live: Option<crate::section_analysis::SectionLive>,
     /// Gemerkte Bezugsrahmen der Querschnitte je Stand ([`AppState::section_status`]).
-    pub(crate) section_frames: crate::section_analysis::FrameCache,
+    pub section_frames: crate::section_analysis::FrameCache,
     /// Genaue Konturen des aktiven Querschnitts, im Hintergrund gerechnet (10c); je Bild von
     /// der Ansicht nachgeführt, nie im Dokument.
     pub section_cache: crate::section_cache::SectionCache,

@@ -64,8 +64,10 @@ dem 10e bis 10h aufbauen.
   3. **Winkel** (Grad, Standard 0, −180…180): Drehung um eine Achse in der Ebene durch den
      Drehpunkt. Griff: Drehbogen (`GripShape::Angle`). **Drehpunkt** (Handtest-Korrektur
      2026-12-06, wie Fusion): bei einer ebenen Fläche ihre Mitte (Mitte des Hüllquaders der
-     Fläche im Netz mit fester Sehnentoleranz, senkrecht in die Ebene gelegt; dieselbe Regel wie
-     die Mitte des Ebenen-Rechtecks), bei Grund- und Konstruktionsebenen der Ebenenursprung;
+     Fläche im Netz mit fester Sehnentoleranz, senkrecht in die Ebene gelegt; dieselbe
+     Hüllquader-Regel wie die Mitte des Ebenen-Rechtecks, das aber am Anzeigenetz misst, so dass
+     beide bei rundem Rand um die Sehnenabweichung abweichen können), bei Grund- und
+     Konstruktionsebenen der Ebenenursprung;
      jeweils um den Abstand verschoben. Pfeil und Drehbogen stehen beide an diesem Punkt
      (`planora_feature::section_base_frame`). **Annahme (Claude):** Die Drehachse
      folgt einer festen Regel, nicht dem Flächenrahmen des Kernels (der sich beim Neuberechnen

@@ -14,10 +14,9 @@ use crate::plane_dialog::{PlaneClick, PlanePick};
 use crate::plane_grip::{GripShape, PlaneGrip};
 use crate::state::{AppState, MAX_COORD_MM, PickFilter};
 use crate::workspace::{DocTab, Workspace};
-use planora_feature::planes::{PlaneBase, PlaneDef};
+use planora_feature::planes::{PlaneBase, PlaneDef, resolve_plane_base};
 use planora_feature::{
     AnalysisKind, ParamScope, ParamUnit, SECTION_DEFAULT_GRAY, SectionColor, SectionDef,
-    section_base_frame,
 };
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame};
@@ -54,9 +53,15 @@ pub struct ActiveSection {
 }
 
 /// Gemerkte Bezugsrahmen: gültig für einen Stand (`bodies_revision`, `edit_count`), je Bezug.
+/// Die teure Flächenmitte ([`planora_feature::section_face_anchor`], zerlegt den Körper) hängt
+/// nur an den Körpern und am Flächenverweis: Sie gilt je `bodies_revision` und überlebt
+/// Zeichnungsänderungen (Auge, Umbenennen, Felder des Fensters).
 #[derive(Default)]
 pub struct FrameCache {
     entries: RefCell<FrameEntries>,
+    anchors: RefCell<AnchorEntries>,
+    /// Wie oft eine Flächenmitte neu berechnet wurde (für Tests).
+    anchor_runs: std::cell::Cell<u64>,
 }
 
 #[derive(Default)]
@@ -65,9 +70,16 @@ struct FrameEntries {
     frames: Vec<(PlaneBase, Result<Frame, Msg>)>,
 }
 
+#[derive(Default)]
+struct AnchorEntries {
+    bodies_revision: u64,
+    anchors: Vec<(planora_feature::FaceRef, Option<DVec3>)>,
+}
+
 impl FrameCache {
     /// Der Bezugsrahmen von `base` am Stand von `state`, aus dem Speicher oder neu aufgelöst
-    /// ([`section_base_frame`]: bei einer Fläche liegt der Ursprung in ihrer Mitte).
+    /// (wie [`planora_feature::section_base_frame`]: bei einer Fläche liegt der Ursprung in ihrer
+    /// Mitte).
     fn base_frame(&self, state: &AppState, base: &PlaneBase) -> Result<Frame, Msg> {
         let key = (state.bodies_revision, state.document.edit_count());
         let mut e = self.entries.borrow_mut();
@@ -79,10 +91,46 @@ impl FrameCache {
             return r.clone();
         }
         let solids = crate::plane_dialog::solids(state);
-        let r = section_base_frame(&state.document, base, &solids, &state.kernel.tolerance)
+        let tol = &state.kernel.tolerance;
+        let r = resolve_plane_base(&state.document, base, &solids, tol)
+            .map(|frame| match base {
+                PlaneBase::Face(face) => {
+                    let anchor = self.face_anchor(state.bodies_revision, face, || {
+                        planora_feature::section_face_anchor(&solids, face, tol)
+                    });
+                    planora_feature::section_pivot(frame, anchor)
+                }
+                PlaneBase::Standard(_) | PlaneBase::Plane(_) => frame,
+            })
             .map_err(|err| Msg::Raw(err.to_string()));
         e.frames.push((base.clone(), r.clone()));
         r
+    }
+
+    /// Die Flächenmitte von `face` am Körperstand `revision`, aus dem Speicher oder von `compute`.
+    fn face_anchor(
+        &self,
+        revision: u64,
+        face: &planora_feature::FaceRef,
+        compute: impl FnOnce() -> Option<DVec3>,
+    ) -> Option<DVec3> {
+        let mut a = self.anchors.borrow_mut();
+        if a.bodies_revision != revision {
+            a.bodies_revision = revision;
+            a.anchors.clear();
+        }
+        if let Some((_, p)) = a.anchors.iter().find(|(f, _)| f == face) {
+            return *p;
+        }
+        self.anchor_runs.set(self.anchor_runs.get() + 1);
+        let p = compute();
+        a.anchors.push((face.clone(), p));
+        p
+    }
+
+    /// Wie oft eine Flächenmitte neu berechnet wurde (für Tests).
+    pub fn anchor_runs(&self) -> u64 {
+        self.anchor_runs.get()
     }
 }
 
@@ -599,8 +647,8 @@ impl SectionDialog {
 
 /// Griff zum aktiven Feld: Pfeil entlang der Normale der Bezugsebene (Abstand) oder Drehbogen um
 /// die Achse in der Ebene (Winkel). Beide stehen am Drehpunkt, dem Ursprung der Schnittebene
-/// ([`section_base_frame`]: bei einer Fläche ihre Mitte, um den Abstand verschoben), wie in
-/// Fusion; das Ebenen-Rechteck gibt nur die Länge des Bogenarms.
+/// ([`planora_feature::section_base_frame`]: bei einer Fläche ihre Mitte, um den Abstand
+/// verschoben), wie in Fusion; das Ebenen-Rechteck gibt nur die Länge des Bogenarms.
 fn grip_shape(state: &AppState, def: &SectionDef, active: SectionField) -> Option<GripShape> {
     let a = state.active_section()?;
     let base = state.section_frames.base_frame(state, &def.base).ok()?;

@@ -398,22 +398,49 @@ fn folder_eye_hides_all_and_shows_only_center_of_mass() {
 fn folder_eye_with_only_sections_shows_the_newest() {
     let mut a = App::new("planora-qb-ordner-nur-schnitte");
     let s1 = a.add_section(std_section(2.0));
-    let s2 = a.add_section(std_section(7.0));
-    // Beide aus, ohne gemerkten Querschnitt (wie nach dem Laden).
+    let s2 = a.add_section(std_section(5.0));
+    let s3 = a.add_section(std_section(7.0));
+    let folder = tr("tree-folder-analysis");
+    // Der älteste ist zuletzt sichtbar; das Ordner-Auge blendet alles aus (merkt ihn sich).
+    let eye = a.eye("Querschnitt1");
+    a.click(eye);
+    let eye = a.eye(&folder);
+    a.click(eye);
+    assert_eq!(a.visible(), [(s1, false), (s2, false), (s3, false)]);
+    // Der gemerkte fällt weg: Einblenden nimmt den neuesten, nicht einen anderen.
     {
         let tab = a.app.ws_mut().active_tab_mut();
-        tab.state.document.set_analysis_visible(s2, false);
+        tab.state.document.delete_analysis(s1);
         tab.observe_history(false);
     }
     a.settle(3);
-    assert_eq!(a.visible(), [(s1, false), (s2, false)]);
     let steps = a.steps();
+    let eye = a.eye(&folder);
+    a.click(eye);
+    assert_eq!(a.visible(), [(s2, false), (s3, true)], "der neueste");
+    assert_eq!(a.steps(), steps + 1, "ein Schritt");
+    assert_eq!(a.st().active_section().and_then(|s| s.id), Some(s3));
+}
+
+#[test]
+fn folder_eye_keeps_remembered_section_after_adding_center_of_mass() {
+    let mut a = App::new("planora-qb-ordner-schwerpunkt-neu");
+    let s1 = a.add_section(std_section(2.0));
+    let s2 = a.add_section(std_section(7.0));
+    let eye = a.eye("Querschnitt1");
+    a.click(eye);
     let folder = tr("tree-folder-analysis");
     let eye = a.eye(&folder);
     a.click(eye);
-    assert_eq!(a.visible(), [(s1, false), (s2, true)], "der neueste");
-    assert_eq!(a.steps(), steps + 1, "ein Schritt");
-    assert_eq!(a.st().active_section().and_then(|s| s.id), Some(s2));
+    // Ein neuer Schwerpunkt (wieder ausgeblendet, damit der Ordner aus ist) ändert den
+    // gemerkten Querschnitt nicht.
+    let c = a.add_center_of_mass();
+    let eye = a.eye(&format!("Schwerpunkt{c}"));
+    a.click(eye);
+    assert_eq!(a.visible(), [(s1, false), (s2, false), (c, false)]);
+    let eye = a.eye(&folder);
+    a.click(eye);
+    assert_eq!(a.visible(), [(s1, true), (s2, false), (c, true)]);
 }
 
 #[test]
@@ -735,4 +762,60 @@ fn properties_show_invalid_reference_hint_for_section() {
         f.all()
     );
     assert!(!f.contains(&tr("analysis-no-bodies")), "{:?}", f.all());
+}
+
+#[test]
+fn face_centre_is_reused_for_drawing_edits_and_follows_body_changes() {
+    let mut a = App::new("planora-qb-flaechenmitte");
+    let top = top_face(a.st());
+    let id = a.add_section(SectionDef {
+        offset_mm: -5.0,
+        angle_deg: 30.0,
+        ..SectionDef::new(PlaneBase::Face(top))
+    });
+    a.settle(3);
+    let origin = |a: &App| a.st().active_section().expect("schneidet").frame.origin;
+    assert!(
+        (origin(&a) - DVec3::new(10.0, 10.0, 15.0)).length() < 1e-6,
+        "{}",
+        origin(&a)
+    );
+    let runs = a.st().section_frames.anchor_runs();
+    assert!(runs >= 1);
+    // Zeichnungsänderungen (Umbenennen, Auge) zerlegen den Körper nicht neu.
+    {
+        let tab = a.app.ws_mut().active_tab_mut();
+        tab.state.document.rename_analysis(id, "Schnitt A".into());
+        tab.observe_history(false);
+    }
+    a.settle(3);
+    let eye = a.eye("Schnitt A");
+    a.click(eye);
+    a.click(eye);
+    assert_eq!(
+        a.st().section_frames.anchor_runs(),
+        runs,
+        "keine neue Zerlegung"
+    );
+    // Der Körper ändert sich: Die Mitte folgt.
+    let feature = a.st().document.features()[0].id;
+    {
+        let st = a.state();
+        st.document
+            .update(feature, |k| {
+                if let planora_feature::FeatureKind::Box { size, .. } = k {
+                    *size = DVec3::new(40.0, 30.0, 20.0);
+                }
+            })
+            .unwrap();
+        st.refresh();
+    }
+    a.app.ws_mut().active_tab_mut().observe_history(false);
+    a.settle(3);
+    assert!(
+        (origin(&a) - DVec3::new(20.0, 15.0, 15.0)).length() < 1e-6,
+        "{}",
+        origin(&a)
+    );
+    assert!(a.st().section_frames.anchor_runs() > runs);
 }

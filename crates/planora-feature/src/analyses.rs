@@ -135,12 +135,9 @@ pub fn section_plane(base: &Frame, def: &SectionDef) -> (Frame, DVec3) {
 
 /// Bezugsrahmen eines Querschnitts: die aufgelöste Bezugsebene ([`resolve_plane_base`]); bei
 /// einer ebenen Fläche liegt der Ursprung in der Flächenmitte statt im Flächenrahmen des Kernels
-/// (wie Fusion: Abstand und Drehung gehen von der Mitte der Fläche aus, dort stehen beide Griffe).
-/// Die Mitte ist die Mitte des Hüllquaders der Fläche im Netz mit fester Sehnentoleranz,
-/// senkrecht in die Ebene gelegt (dieselbe Regel wie die Mitte des Ebenen-Rechtecks,
-/// [`crate::plane_rect`]); sie hängt nur von der Fläche ab, nicht von der Anzeige oder vom
-/// Anklicken, und ergibt beim Laden denselben Schnitt. Grund- und Konstruktionsebenen behalten
-/// ihren Ursprung.
+/// (wie Fusion: Abstand und Drehung gehen von der Mitte der Fläche aus, dort stehen beide Griffe;
+/// [`section_face_anchor`], [`section_pivot`]). Grund- und Konstruktionsebenen behalten ihren
+/// Ursprung.
 ///
 /// [`resolve_plane_base`]: crate::planes::resolve_plane_base
 pub fn section_base_frame(
@@ -150,21 +147,47 @@ pub fn section_base_frame(
     tol: &planora_math::Tolerance,
 ) -> Result<Frame, FeatureError> {
     let frame = crate::planes::resolve_plane_base(doc, base, solids, tol)?;
-    let PlaneBase::Face(r) = base else {
-        return Ok(frame);
-    };
-    let found = crate::refs::resolve_face(solids, r, tol)?;
-    let anchor = crate::plane_rect::solid_face_points(solids[found.body], found.face)
-        .and_then(|pts| crate::plane_rect::outline_anchor(&pts));
+    Ok(match base {
+        PlaneBase::Face(r) => section_pivot(frame, section_face_anchor(solids, r, tol)),
+        PlaneBase::Standard(_) | PlaneBase::Plane(_) => frame,
+    })
+}
+
+/// Mitte der Fläche `r` für den Drehpunkt eines Querschnitts: die Mitte des Hüllquaders ihrer
+/// Punkte im Netz mit **fester** Sehnentoleranz ([`crate::plane_rect::solid_face_points`],
+/// [`crate::plane_rect::outline_anchor`]). Sie hängt nur vom Körper und vom Verweis ab, nicht von
+/// der Anzeige oder vom Anklicken, und ergibt beim Laden denselben Schnitt. (Das Rechteck einer
+/// Konstruktionsebene in der App nimmt dieselbe Hüllquader-Regel, aber am Anzeigenetz; bei
+/// geradem Rand sind beide gleich, bei rundem Rand können sie um die Sehnenabweichung
+/// auseinanderliegen.) Teuer (zerlegt den ganzen Körper): Die App merkt sie sich je Körperstand.
+/// `None`, wenn die Fläche fehlt oder kein Netz hat.
+pub fn section_face_anchor(
+    solids: &[&planora_kernel::Solid],
+    r: &crate::refs::FaceRef,
+    tol: &planora_math::Tolerance,
+) -> Option<DVec3> {
+    let found = crate::refs::resolve_face(solids, r, tol).ok()?;
+    let pts = crate::plane_rect::solid_face_points(solids[found.body], found.face)?;
+    crate::plane_rect::outline_anchor(&pts)
+}
+
+/// Rahmen `frame` mit dem Drehpunkt `anchor` (senkrecht in die Ebene gelegt) als Ursprung.
+///
+/// Rückfall auf den Ursprung des Kernel-Rahmens, wenn es keine Mitte gibt (Fläche ohne Netz, die
+/// Zerlegung schlägt fehl) oder der Punkt nicht endlich ist: Der liegt in derselben Ebene, also
+/// schneidet der Querschnitt bei Winkel 0 genau gleich; nur der Drehpunkt für einen Winkel
+/// weicht ab. Das ist besser, als die Analyse ungültig zu machen, obwohl ihre Ebene auflösbar ist.
+pub fn section_pivot(frame: Frame, anchor: Option<DVec3>) -> Frame {
     let Some(anchor) = anchor else {
-        return Ok(frame);
+        return frame;
     };
+    debug_assert!(anchor.is_finite(), "Flächenmitte nicht endlich: {anchor}");
     let origin = crate::plane_rect::plane_rect_center(&frame, Some(anchor));
-    Ok(if origin.is_finite() {
+    if origin.is_finite() {
         Frame { origin, ..frame }
     } else {
         frame
-    })
+    }
 }
 
 /// Drehachse (Einheitsvektor) in einer Ebene mit der Normale `n`, um die [`section_plane`] dreht.
@@ -248,7 +271,6 @@ impl Document {
             true,
         ));
         m.next_analysis = next;
-        self.last_section = Some(id);
         self.drawing_edits += 1;
         id
     }
@@ -273,6 +295,7 @@ impl Document {
             kind: AnalysisKind::Section(def),
         });
         m.next_analysis = next;
+        self.last_section = Some(id);
         self.drawing_edits += 1;
         id
     }
