@@ -781,3 +781,44 @@ fn footer_buttons_are_right_aligned_with_ok_rightmost() {
     let flip = rect(&tr("section-flip"));
     assert!(ok.right() > flip.right(), "rechtsbündig: {ok:?} {flip:?}");
 }
+
+#[test]
+fn editing_section_with_missing_plane_shows_hint_and_disables_ok() {
+    let mut a = App::new("planora-querschnitt-ebene-fehlt");
+    let top = {
+        let s = a.st();
+        let solid = &s.bodies[0].solid;
+        let (id, _) = solid
+            .faces
+            .iter()
+            .find(|(f, _)| {
+                planora_sketch::plane_of_face(solid, *f)
+                    .is_some_and(|fr| fr.z.dot(DVec3::Z) > 0.999)
+            })
+            .expect("Fläche fehlt");
+        planora_feature::FaceRef::from_face(solid, id, &s.kernel.tolerance).unwrap()
+    };
+    let id = a
+        .state()
+        .document
+        .add_section(SectionDef::new(PlaneBase::Face(top)));
+    a.app.ws_mut().active_tab_mut().observe_history(false);
+    // Der Körper fällt weg, mit ihm die Bezugsfläche.
+    let feature = a.st().document.features()[0].id;
+    a.state().delete_feature(feature).unwrap();
+    a.app.ws_mut().active_tab_mut().observe_history(false);
+    a.settle(3);
+    let steps = a.steps();
+    a.state().section_edit_request = Some(id);
+    let f = a.settle(3);
+    assert!(a.dialog().is_some(), "Fenster zum Bearbeiten");
+    assert!(
+        f.has(&tr("section-base-invalid")),
+        "Hinweis sichtbar: {:?}",
+        f.seen.iter().map(|s| s.text.clone()).collect::<Vec<_>>()
+    );
+    // OK ist gesperrt: der Klick ändert nichts, das Fenster bleibt.
+    a.click_text(&tr("common-ok"));
+    assert!(a.dialog().is_some(), "Fenster bleibt offen");
+    assert_eq!(a.steps(), steps, "kein Schritt");
+}

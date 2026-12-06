@@ -617,3 +617,20 @@ impl App {
         self.settle(2);
     }
 }
+
+#[test]
+fn folder_eye_of_analysis_works_in_version_view() {
+    let mut a = App::new("planora-qb-ordner-version");
+    let s1 = a.add_section(std_section(2.0));
+    assert_eq!(a.visible(), [(s1, true)]);
+    a.app.ws_mut().active_tab_mut().read_only = true;
+    a.settle(3);
+    let folder = tr("tree-folder-analysis");
+    let eye = a.eye(&folder);
+    a.click(eye);
+    assert_eq!(
+        a.visible(),
+        [(s1, false)],
+        "Ordner-Auge geht wie die Zeilen-Augen"
+    );
+}

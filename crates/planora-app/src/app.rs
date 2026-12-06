@@ -2850,7 +2850,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // „Schwerpunkt“. Legt eine Analyse an, ist also in alten Versionen gesperrt.
     let read_only = ws.active_tab().read_only;
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::SectionAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = icons::IconSource::Font(icons::Icon::SectionTool);
     if icons::source_entry_keys(
         ui,
         source,

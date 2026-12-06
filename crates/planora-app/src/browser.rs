@@ -1285,10 +1285,12 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
             let open = state.tree_folders.is_open(folder);
             let head = folder_header(ui, folder, open);
             // Auge am Ordner (Zeichnungen erscheinen nicht in der 3D-Ansicht); auf einer alten
-            // Version gesperrt wie die Augen der Zeilen.
+            // Version gesperrt wie die Augen der Zeilen, nur im Ordner „Analyse“ nicht: dessen
+            // Zeilen-Augen gehen dort auch.
+            let locked = read_only && folder != Folder::Analysis;
             let eye = folder != Folder::Drawings
-                && folder_eye(ui, state, folder, head.rect, read_only)
-                && !read_only;
+                && folder_eye(ui, state, folder, head.rect, locked)
+                && !locked;
             // Skizzen 11b: Eine Skizze oder Gruppe auf der Ordnerzeile „Skizzen“ geht nach oben.
             let dropped = (folder == Folder::Sketches && !read_only)
                 .then(|| head.dnd_release_payload::<GroupItem>())

@@ -451,3 +451,27 @@ fn target_labels_in_de_and_en() {
         ("Section edge".to_string(), "Section region".to_string())
     );
 }
+
+/// Schnitt knapp über der Unterkante des Rohrs: Schnittkreis (z 0,5) und Kreis der Unterkante
+/// (z 0) liegen im Bild nur wenige Punkte auseinander, beide innerhalb des Fangbereichs.
+#[test]
+fn close_model_edge_beats_section_edge_but_section_wins_when_closer() {
+    let mut s = tube();
+    cut(&mut s, 0.5);
+    // Auf dem Schnittkreis: die Schnittkante ist näher.
+    let on_section = pick(&s, on_circle(10.0, 250.0, 0.5));
+    assert!(
+        matches!(on_section, Some(MeasureTarget::SectionEdge { .. })),
+        "Schnittkante näher: {on_section:?}"
+    );
+    // Auf der Unterkante des Rohrs: die Modellkante ist näher, obwohl die Schnittkante auch
+    // noch innerhalb von 6 Punkten liegt.
+    let p = on_circle(10.0, 250.0, 0.0);
+    let gap = at(&s, p).distance(at(&s, on_circle(10.0, 250.0, 0.5)));
+    assert!(gap > 1.0 && gap < 6.0, "Abstand im Bild {gap}");
+    let on_model = pick(&s, p);
+    assert!(
+        matches!(on_model, Some(MeasureTarget::Edge(_))),
+        "Modellkante näher: {on_model:?}"
+    );
+}

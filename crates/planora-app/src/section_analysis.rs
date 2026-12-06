@@ -381,7 +381,14 @@ impl SectionDialog {
         {
             self.set_dragged(state, v);
         }
-        let result = self.definition(state);
+        // Eine Bezugsebene, die es nicht mehr gibt, ist ein Fehler des Fensters: Hinweis zeigen
+        // und OK sperren, bis eine neue Ebene gewählt ist.
+        let result = self
+            .definition(state)
+            .and_then(|def| match state.section_status(&def) {
+                SectionStatus::Ready => Ok(def),
+                SectionStatus::InvalidBase(_) => Err(crate::msg!("section-base-invalid")),
+            });
         if let Ok(def) = &result {
             self.last = Some(def.clone());
         }

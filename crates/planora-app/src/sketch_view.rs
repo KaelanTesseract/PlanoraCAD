@@ -1331,10 +1331,6 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
     origins.chain(features).chain(preview).collect()
 }
 
-/// Konstruktionsebenen (Skizzen 6) als halbdurchsichtige orange Rechtecke mit Rand für die GPU
-/// ([`AppState::plane_rects`]); gewählte (auch im Browser) und die unter dem Mauszeiger heller
-/// ([`AppState::plane_highlighted`]). Mit Tiefenprüfung wie in Fusion: Körper verdecken sie
-/// (Skizzen 12). Teile hinter der Kamera werden abgeschnitten.
 /// Breite der genauen Querschnittkonturen in Punkten: Kantenstärke der Körper.
 const SECTION_CONTOUR_WIDTH: f32 = 1.0;
 
@@ -1367,6 +1363,10 @@ pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
     }
 }
 
+/// Konstruktionsebenen (Skizzen 6) als halbdurchsichtige orange Rechtecke mit Rand für die GPU
+/// ([`AppState::plane_rects`]); gewählte (auch im Browser) und die unter dem Mauszeiger heller
+/// ([`AppState::plane_highlighted`]). Mit Tiefenprüfung wie in Fusion: Körper verdecken sie
+/// (Skizzen 12). Teile hinter der Kamera werden abgeschnitten.
 pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
     if !view_usable(view) {
         return;

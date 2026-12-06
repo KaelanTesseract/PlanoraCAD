@@ -16,7 +16,7 @@ use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segm
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_measure::{Element, SectionContour};
 use planora_mesh::Mesh;
-use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect};
+use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect, pick_edge_sliced};
 use planora_sketch::ExtractedProfiles;
 use planora_sketch::model::{CurveId, PointId, Sketch};
 use std::cell::RefCell;
@@ -319,13 +319,26 @@ fn model_target(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<Measur
 }
 
 /// Querschnitt (10c): Eine Schnittkante unter dem Zeiger geht allem aus [`model_target`] vor,
-/// eine Schnittregion einer Fläche, einem Körper, einer Ebene, einem Profil oder der leeren
-/// Stelle (Kanten, Ecken und Skizzenkurven des Modells bleiben vorn). Beides nur, wenn es nicht
-/// hinter der ersten sichtbaren Körperfläche liegt.
+/// nur einer Kante des Modells nicht, wenn diese im Bild näher am Zeiger liegt (bei gleichem
+/// Abstand gewinnt die Schnittkante). Eine Schnittregion geht einer Fläche, einem Körper, einer
+/// Ebene, einem Profil oder der leeren Stelle vor (Kanten, Ecken und Skizzenkurven des Modells
+/// bleiben vorn). Beides nur, wenn es nicht hinter der ersten sichtbaren Körperfläche liegt.
 fn with_section(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<MeasureTarget> {
     let target = model_target(state, cursor, viewport);
-    match section_under(state, cursor, viewport) {
-        Some(t @ MeasureTarget::SectionEdge { .. }) => Some(t),
+    if let Some((section_px, edge)) = section_edge_under(state, cursor, viewport) {
+        return match target {
+            Some(MeasureTarget::Edge(r))
+                if !section_edge_wins(
+                    section_px,
+                    model_edge_distance(state, cursor, viewport, r),
+                ) =>
+            {
+                target
+            }
+            _ => Some(edge),
+        };
+    }
+    match section_region_under(state, cursor, viewport) {
         Some(t) => match target {
             None
             | Some(MeasureTarget::Face(_))
@@ -338,6 +351,29 @@ fn with_section(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<Measur
     }
 }
 
+/// Gewinnt die Schnittkante gegen eine Modellkante? Nur, wenn sie im Bild nicht weiter vom Zeiger
+/// entfernt ist; bei Gleichstand die Schnittkante. Ohne bekannten Abstand der Modellkante bleibt
+/// es bei der Schnittkante.
+fn section_edge_wins(section_px: f32, model_px: Option<f32>) -> bool {
+    model_px.is_none_or(|m| section_px <= m)
+}
+
+/// Bildabstand des Zeigers zur Modellkante `r`.
+fn model_edge_distance(state: &AppState, cursor: Vec2, viewport: Vec2, r: EdgeRef) -> Option<f32> {
+    let b = state.bodies.get(r.body)?;
+    pick_edge_sliced(
+        &b.mesh,
+        &state.camera,
+        viewport,
+        cursor,
+        PICK_EDGE_PX,
+        None,
+        state.active_cuts(),
+    )
+    .filter(|h| h.edge == r.edge)
+    .map(|h| h.pixel_distance)
+}
+
 /// Genaue Kontur des Körpers `body` im aktuellen Ergebnis des Querschnitts; `None` ohne Ergebnis
 /// (Auftrag läuft, gezogen wird, kein Querschnitt) oder wenn der Körper nicht genau geschnitten
 /// werden konnte.
@@ -348,10 +384,14 @@ pub fn section_contour_of(state: &AppState, body: usize) -> Option<&Arc<SectionC
     }
 }
 
-/// Schnittkante (nach Bildabstand, höchstens [`PICK_EDGE_PX`]) oder sonst Schnittregion (Strahl
-/// auf die Ebene, [`planora_measure::SectionRegion::contains`]) unter dem Zeiger, nur aus genauen Konturen des
-/// aktuellen Ergebnisses und nicht hinter der ersten sichtbaren Körperfläche.
-fn section_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<MeasureTarget> {
+/// Schnittkante (nach Bildabstand, höchstens [`PICK_EDGE_PX`]) unter dem Zeiger mit ihrem
+/// Bildabstand, nur aus genauen Konturen des aktuellen Ergebnisses und nicht hinter der ersten
+/// sichtbaren Körperfläche.
+fn section_edge_under(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+) -> Option<(f32, MeasureTarget)> {
     let result = state.section_cache.result()?;
     let (o, d) = ray(state, cursor, viewport)?;
     let front = state
@@ -359,15 +399,12 @@ fn section_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<Measu
         .unwrap_or(f64::INFINITY);
     let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
     let tol = state.kernel.tolerance;
-    let contours = || {
-        result.bodies.iter().filter_map(|(&body, c)| match c {
-            BodyContour::Exact(c) => Some((body, c)),
-            BodyContour::Failed => None,
-        })
-    };
     // Kanten: nächster sichtbarer Linienzug im Bild.
     let mut best: Option<(f32, MeasureTarget)> = None;
-    for (body, c) in contours() {
+    for (&body, c) in &result.bodies {
+        let BodyContour::Exact(c) = c else {
+            continue;
+        };
         let Some(b) = state.bodies.get(body) else {
             continue;
         };
@@ -392,9 +429,26 @@ fn section_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<Measu
             }
         }
     }
-    if let Some((_, t)) = best {
-        return Some(t);
-    }
+    best
+}
+
+/// Schnittregion (Strahl auf die Ebene, [`planora_measure::SectionRegion::contains`]) unter dem
+/// Zeiger, nur aus genauen Konturen des aktuellen Ergebnisses und nicht hinter der ersten
+/// sichtbaren Körperfläche.
+fn section_region_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<MeasureTarget> {
+    let result = state.section_cache.result()?;
+    let (o, d) = ray(state, cursor, viewport)?;
+    let front = state
+        .body_hit_distance(o, d, state.active_cuts())
+        .unwrap_or(f64::INFINITY);
+    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
+    let tol = state.kernel.tolerance;
+    let contours = || {
+        result.bodies.iter().filter_map(|(&body, c)| match c {
+            BodyContour::Exact(c) => Some((body, c)),
+            BodyContour::Failed => None,
+        })
+    };
     // Regionen: Strahl auf die Schnittebene.
     let t = ray_plane(o, d, &result.frame)?;
     if !visible(t) {
@@ -960,4 +1014,29 @@ pub fn loop_curves(
         from = to;
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod section_priority_tests {
+    use super::section_edge_wins;
+
+    #[test]
+    fn section_edge_closer_wins() {
+        assert!(section_edge_wins(1.0, Some(3.0)));
+    }
+
+    #[test]
+    fn model_edge_clearly_closer_wins() {
+        assert!(!section_edge_wins(4.0, Some(1.0)));
+    }
+
+    #[test]
+    fn equal_distance_goes_to_section_edge() {
+        assert!(section_edge_wins(2.5, Some(2.5)));
+    }
+
+    #[test]
+    fn without_model_distance_section_edge_stays() {
+        assert!(section_edge_wins(5.0, None));
+    }
 }

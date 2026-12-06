@@ -4183,7 +4183,7 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - Dateischlüssel `proj-feat-section-analyses`, weil `proj-feat-section` schon für die Schnittansichten belegt ist.
   - Beim Laden bleibt nur der erste sichtbare Querschnitt sichtbar.
   - Messwerte stehen im Fenster „Messen“; es gibt keine eigene Statuszeile dafür. Die Angabe „Statuszeile“ in Spec L132 ist damit überholt.
-  - Eine Schnittkante gewinnt gegen Modellkanten an derselben Stelle.
+  - Eine Schnittkante gewinnt gegen eine Modellkante nur, wenn sie im Bild nicht weiter vom Zeiger entfernt ist (bei Gleichstand die Schnittkante). Gegen Flächen, Ecken, Skizzenkurven usw. gewinnt sie wie bisher innerhalb von 6 Punkten.
   - Schnittkanten haben keine Fangpunkte.
   - Das Fangen von 3D-Skizzen an Körperecken (`body_vertices`) ignoriert Schnitt und Slice.
   - Das Auge am Ordner „alle einblenden“ blendet nur die Schwerpunkte ein (Ruling K2). Gibt es nur ausgeblendete Querschnitte, passiert nichts. „Alle ausblenden“ blendet alles aus.
@@ -4192,4 +4192,9 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - Der Tiefenpuffer hat jetzt 24 Bit plus Stencil. Beim Handtest auf flackernde Kanten achten.
   - Netzkörper werden ausgeblendet, nicht gefüllt (Spec L165-166).
   - Ein Schnitt einer Ebene mit einem Torus ist nicht unterstützt: keine genaue Kontur, stattdessen ein Hinweis.
+- **Zurückgestellt nach der Schlussprüfung (nicht behoben):**
+  - Die Konturrechnung lässt sich nicht abbrechen: Je Körper läuft ein eigener Thread bis zum Ende, und Änderungen an der Körperliste starten sofort neue Aufträge ohne Verzögerung. Bei sehr vielen Körpern kann das kurz Rechenzeit kosten.
+  - Der Stencil-Weg der Schnittfüllung hat keinen Test auf der Grafikkarte (kein Offscreen-Test); er ist nur im Handtest geprüft.
+  - Beim Messen wird das Netz der Körper bei jedem Bild unter dem Zeiger neu zerlegt (`measure_target.rs`). Bei großen Modellen kann das ruckeln; ein Zwischenspeicher wäre besser.
+  - Die Auge-Regel am Ordner „Analyse“ (Ruling K2) bleibt wie sie ist. In einer alten Version geht das Ordner-Auge jetzt wie die Zeilen-Augen.
 - **Handtest steht aus:** 1920×1080, Quader mit Bohrung, Rohr, mehrere Körper, Umkehren, Farbe, Schraffur, Wandstärke messen, Speichern und Laden, ungültige Bezugsfläche. Erst nach Dennis' Go.
