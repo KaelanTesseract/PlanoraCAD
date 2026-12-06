@@ -259,19 +259,44 @@ fn turn(n: DVec3, s: &Seg, f: f64) -> f64 {
     t.cross(s.curve.second_derivative(s.param(f))).dot(n) / (l * l * l)
 }
 
-/// Winkelschranke, unter der zwei abgehende Richtungen (Krümmungen `ka`, `kb`) am Knoten als
-/// gleich gelten: Rundung `1e-9` plus die Richtungsunsicherheit aus der Knotenlage. Ein Knoten
-/// steht nur bis auf `node_gap` fest (so weit werden Punkte zusammengelegt), und eine Kurve
-/// dreht ihre Richtung auf dieser Strecke um `|k| · node_gap`. Bei tangentialer Berührung ist
-/// der Knoten eine doppelte Nullstelle und liegt entsprechend ungenau (z. B. Kreis, der eine
-/// Kante berührt: Richtungsfehler ~1e-8). Geraden behalten die reine Rundungsschranke.
-fn dir_slack(ka: f64, kb: f64, node_gap: f64) -> f64 {
-    1e-9 + (ka.abs() + kb.abs()) * node_gap
+/// Rundungsschranke für Winkel am Knoten (wie bisher für Geraden).
+const DIR_EPS: f64 = 1e-9;
+
+/// Winkelschranke, unter der eine Richtung mit Kurvenbeteiligung nur ungenau feststeht. Bei
+/// tangentialer Berührung (Kreis berührt eine Kante, Kugel berührt eine Ebene) ist der Knoten
+/// eine doppelte Nullstelle: Ein Fehler `ε` (relativ zur Größe) im Funktionswert verschiebt
+/// den Knoten um `√(2ε) · r`, die Tangente dreht dabei um `√(2ε)` – unabhängig vom Maßstab.
+/// Mit `ε` ≈ Maschinengenauigkeit sind das ~2e-8 (beobachtet: 1,46e-8). `1e-6` lässt einen
+/// Faktor ~50 Reserve und liegt weit unter jedem konstruktiv gemeinten Winkel.
+const TANGENT_DIR_SLACK: f64 = 1e-6;
+
+/// Gleiche Krümmung bis auf Rundung (relativ, wie [`DIR_EPS`]).
+fn same_turn(a: f64, b: f64) -> bool {
+    (a - b).abs() <= DIR_EPS * a.abs().max(b.abs())
 }
 
-/// Gleiche Krümmung bis auf Rundung (wie die Winkelschranke `1e-9`, hier relativ).
-fn same_turn(a: f64, b: f64) -> bool {
-    (a - b).abs() <= 1e-9 * a.abs().max(b.abs())
+/// Kommt das Stück mit Winkelabstand `d` und Krümmung `k` im Drehsystem vor dem mit `bd`, `bk`?
+/// `None` bei Gleichstand. Die Krümmung entscheidet nur, wenn die Richtungen innerhalb der
+/// Unsicherheit gleich sind und eine Kurve beteiligt ist (zwei Geraden: reine Rundungsschranke);
+/// bei gleicher Krümmung entscheidet dort weiter der Winkel, solange er über der Rundung liegt.
+/// Widersprechen sich Winkel und Krümmung, kreuzen sich die Kurven nach `2·Δd/Δk`; innerhalb
+/// der Schranke liegt das im Knoten selbst, dort gilt die Krümmung.
+fn comes_before(d: f64, k: f64, bd: f64, bk: f64) -> Option<bool> {
+    let dd = d - bd;
+    let slack = if k == 0.0 && bk == 0.0 {
+        DIR_EPS
+    } else {
+        TANGENT_DIR_SLACK
+    };
+    if dd.abs() >= slack {
+        Some(dd < 0.0)
+    } else if !same_turn(k, bk) {
+        Some(k > bk)
+    } else if dd.abs() > DIR_EPS {
+        Some(dd < 0.0)
+    } else {
+        None
+    }
 }
 
 /// Sind `a` und `b` dasselbe Stück (gleiche Enden, Mitte innerhalb `4 · tol.linear`)?
@@ -467,28 +492,31 @@ pub fn split_face(
             let ang_o = angle(n, e1, hes[o].seg.tangent_at(0.0));
             let k_o = turn(n, &hes[o].seg, 0.0);
             let mut d = (ang_twin - ang_o).rem_euclid(TAU);
-            let near = dir_slack(k_o, k_twin, node_gap);
-            if !(near..=TAU - near).contains(&d) {
-                // gleiche Richtung wie die Gegenkante: Die Gegenkante selbst (und ein Stück mit
-                // gleicher Krümmung) kommt erst nach einer vollen Drehung; ein schwächer links
-                // gekrümmtes Stück liegt kurz vor ihr im Uhrzeigersinn, also ganz vorn.
-                d = if he.twin != Some(o) && !same_turn(k_o, k_twin) && k_o < k_twin {
-                    0.0
-                } else {
-                    TAU
-                };
+            // Richtung der Gegenkante: Die Gegenkante selbst kommt erst nach einer vollen
+            // Drehung. Ein anderes Stück in (innerhalb der Unsicherheit) gleicher Richtung
+            // ordnet sich wie ein Stück gegen die Gegenkante (Abstand 0 gegen voll): schwächer
+            // links gekrümmt liegt es ganz vorn, stärker gekrümmt erst kurz vor der
+            // Gegenkante; ohne Krümmungsunterschied wie bisher nach voller Drehung.
+            if he.twin == Some(o) {
+                d = TAU;
+            } else {
+                let to_twin = d.min(TAU - d);
+                if comes_before(to_twin, k_o, 0.0, k_twin).is_none() {
+                    d = TAU;
+                } else if to_twin < TANGENT_DIR_SLACK && !same_turn(k_o, k_twin) {
+                    d = if k_o < k_twin { 0.0 } else { TAU };
+                }
             }
             match best {
                 None => best = Some((o, d, k_o)),
-                Some((_, bd, bk)) => {
-                    let same_dir = (d - bd).abs() < dir_slack(k_o, bk, node_gap);
-                    if same_dir && same_turn(k_o, bk) {
-                        tie = true;
-                    } else if (same_dir && k_o > bk) || (!same_dir && d < bd) {
+                Some((_, bd, bk)) => match comes_before(d, k_o, bd, bk) {
+                    None => tie = true,
+                    Some(true) => {
                         best = Some((o, d, k_o));
                         tie = false;
                     }
-                }
+                    Some(false) => {}
+                },
             }
         }
         match best {
@@ -679,4 +707,37 @@ pub fn split_face(
         }
     }
     Ok(regions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn near_but_not_tangent_directions_keep_angle_order() {
+        // 1e-5 rad Unterschied, kleiner Radius (k = 10), ohne Tangentialität: Der Winkel
+        // entscheidet, gleich ob die Krümmung gleich ist oder entgegen der Winkelreihenfolge.
+        assert_eq!(comes_before(1.0, 10.0, 1.0 + 1e-5, 10.0), Some(true));
+        assert_eq!(comes_before(1.0 + 1e-5, 10.0, 1.0, 10.0), Some(false));
+        assert_eq!(comes_before(1.0, -10.0, 1.0 + 1e-5, 10.0), Some(true));
+        assert_eq!(comes_before(1.0 + 1e-5, 10.0, 1.0, -10.0), Some(false));
+    }
+
+    #[test]
+    fn tangent_directions_are_ordered_by_curvature() {
+        // Richtungsfehler einer doppelten Nullstelle (~1,5e-8): die Krümmung entscheidet.
+        let noise = 1.46e-8;
+        assert_eq!(comes_before(1.0 + noise, 0.05, 1.0, 0.0), Some(true));
+        assert_eq!(comes_before(1.0, -0.05, 1.0 + noise, 0.0), Some(false));
+        assert_eq!(comes_before(1.0, 0.0, 1.0, 0.05), Some(false));
+    }
+
+    #[test]
+    fn equal_curvature_within_slack_uses_angle_then_ties() {
+        assert_eq!(comes_before(1.0, 0.05, 1.0 + 5e-7, 0.05), Some(true));
+        assert_eq!(comes_before(1.0, 0.05, 1.0 + 1e-10, 0.05), None);
+        // zwei Geraden: reine Rundungsschranke
+        assert_eq!(comes_before(1.0, 0.0, 1.0 + 1e-8, 0.0), Some(true));
+        assert_eq!(comes_before(1.0, 0.0, 1.0 + 1e-10, 0.0), None);
+    }
 }

@@ -461,3 +461,50 @@ fn sections_crossing_in_their_interiors_are_an_error() {
     ];
     assert!(split_face(&g, &secs, &tol()).is_err());
 }
+
+/// Vollkreis in der Deckfläche, Start auf dem Berührpunkt mit der Kante y = 0 (dort
+/// tangential). Am Knoten gehen Randgerade, Bogen (Linkskrümmung) und Gegenbogen
+/// (Rechtskrümmung, Richtung der Gegenkante) in derselben Richtung ab.
+fn tangent_circle(center: DVec3, radius: f64) -> Seg {
+    // t = 0 im Berührpunkt unten, Lauf gegen den Uhrzeigersinn um +z
+    let frame = Frame {
+        origin: center,
+        x: -DVec3::Y,
+        y: DVec3::X,
+        z: DVec3::Z,
+    };
+    Seg::new(Curve::Circle { frame, radius }, 0.0, TAU)
+}
+
+#[test]
+fn a_circle_touching_one_edge_gives_a_disk_and_the_rest() {
+    let s = k().make_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
+    let g = top_face(&s, 10.0);
+    let c = tangent_circle(DVec3::new(5.0, 3.0, 10.0), 3.0);
+    for cut in [c.clone(), c.reversed()] {
+        let r = split_face(&g, &[cut], &tol()).unwrap();
+        assert_eq!(r.len(), 2);
+        let a = sorted_areas(&g, &r);
+        close(a[0], 9.0 * PI, 0.01);
+        close(a[1], 100.0 - 9.0 * PI, 0.01);
+    }
+}
+
+#[test]
+fn an_inscribed_circle_touching_all_edges_gives_five_pieces() {
+    let s = k().make_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
+    let g = top_face(&s, 10.0);
+    // In Viertel geteilt, damit jeder Berührpunkt ein Stückende ist
+    let c = tangent_circle(DVec3::new(5.0, 5.0, 10.0), 5.0);
+    let quarters: Vec<Seg> = (0..4)
+        .map(|i| c.sub(i as f64 / 4.0, (i + 1) as f64 / 4.0))
+        .collect();
+    // Flächen aus Streckenzügen, daher 1 % wie beim Kreis oben
+    let r = split_face(&g, &quarters, &tol()).unwrap();
+    assert_eq!(r.len(), 5);
+    let a = sorted_areas(&g, &r);
+    for x in &a[..4] {
+        close(*x, (100.0 - 25.0 * PI) / 4.0, 0.01);
+    }
+    close(a[4], 25.0 * PI, 0.01);
+}
