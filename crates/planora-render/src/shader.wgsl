@@ -109,6 +109,12 @@ fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
     return input.color;
 }
 
+// Überlagerung der Kollisionsergebnisse (10d): Farbe unverändert, kein Slice.
+@fragment
+fn fs_overlay(input: LineOut) -> @location(0) vec4<f32> {
+    return input.color;
+}
+
 // Raster und Achsen: gehören nicht zu den Körpern, Slice schneidet sie nicht.
 @fragment
 fn fs_grid(input: LineOut) -> @location(0) vec4<f32> {

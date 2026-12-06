@@ -5,6 +5,7 @@ mod canvas;
 mod cap;
 pub mod gpu;
 mod grid;
+mod overlay;
 mod pick;
 mod scene;
 mod stroke;
@@ -19,6 +20,7 @@ pub use cap::{
 pub use grid::{
     axis_half_length, axis_lines, exact_step, grid_lines, grid_radius, grid_step, line_weight,
 };
+pub use overlay::{OverlayDraw, overlay_edges, overlay_triangles};
 pub use pick::{
     EdgeHit, FaceHit, PlaneRect, Ray, pick_edge, pick_edge_sliced, pick_face, pick_plane,
     pick_vertex, pick_vertex_sliced,
