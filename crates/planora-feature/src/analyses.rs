@@ -181,7 +181,7 @@ pub fn section_pivot(frame: Frame, anchor: Option<DVec3>) -> Frame {
     let Some(anchor) = anchor else {
         return frame;
     };
-    debug_assert!(anchor.is_finite(), "Flächenmitte nicht endlich: {anchor}");
+    debug_assert!(anchor.is_finite(), "face centre is not finite: {anchor}");
     let origin = crate::plane_rect::plane_rect_center(&frame, Some(anchor));
     if origin.is_finite() {
         Frame { origin, ..frame }
