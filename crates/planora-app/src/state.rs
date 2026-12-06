@@ -18,7 +18,7 @@ use planora_mesh::{
 };
 use planora_render::{
     BodyStyle, EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
-    build_scene_styled, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced, slice_cuts,
+    build_scene_styled, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced,
 };
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::helpers::Included;
@@ -475,6 +475,14 @@ pub struct AppState {
     pub com_view: std::collections::BTreeMap<u32, crate::center_of_mass::ComView>,
     /// Zählt jede Änderung an `com_view` (Messen rechnet die Auswahl dann neu).
     pub com_version: u64,
+    /// Vorschau des offenen Querschnitt-Fensters (10c); geht vor den Querschnitten des
+    /// Dokuments ([`AppState::active_section`]).
+    pub section_live: Option<crate::section_analysis::SectionLive>,
+    /// Gemerkte Bezugsrahmen der Querschnitte je Stand ([`AppState::section_status`]).
+    pub section_frames: crate::section_analysis::FrameCache,
+    /// Genaue Konturen des aktiven Querschnitts, im Hintergrund gerechnet (10c); je Bild von
+    /// der Ansicht nachgeführt, nie im Dokument.
+    pub section_cache: crate::section_cache::SectionCache,
     /// Gewählte Schwerpunkt-Analyse (Klick auf das Symbol oder die Zeile im Ordner „Analyse“);
     /// gelesen über [`AppState::selected_analysis_id`].
     selected_analysis: Option<u32>,
@@ -484,6 +492,9 @@ pub struct AppState {
     /// Wunsch aus dem Browser, das Fenster „Schwerpunkt“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub com_edit_request: Option<u32>,
+    /// Wunsch aus dem Browser, das Fenster „Querschnittanalyse“ für diesen Querschnitt zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub section_edit_request: Option<u32>,
     /// Fenster „Umbenennen“ einer Analyse: Kennung und Entwurf des Namens.
     pub analysis_rename_draft: Option<(u32, String)>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
@@ -903,20 +914,6 @@ fn link_vertices(state: &AppState, se: &mut SketchSession, draft: &mut SketchFea
 /// Länge des Geometrieschlüssels einer Kante (Anfangs- und Endpunkt, Parameterbereich).
 const EDGE_KEY_LEN: usize = 8;
 
-/// Slice beim Anklicken: Ab welcher Strahllänge zählt ein Treffer? 0, wenn der Strahl hinter der
-/// Ebene beginnt; sonst dort, wo er die Toleranz [`planora_render::SLICE_EPS`] vor der Ebene
-/// erreicht. `None`, wenn er die weggeschnittene Seite nie verlässt.
-fn slice_ray_start(plane: [f32; 4], origin: DVec3, dir: DVec3) -> Option<f32> {
-    let [nx, ny, nz, d] = plane.map(f64::from);
-    let n = DVec3::new(nx, ny, nz);
-    let side = n.dot(origin) + d - f64::from(planora_render::SLICE_EPS);
-    if side <= 0.0 {
-        return Some(0.0);
-    }
-    let towards = -n.dot(dir);
-    (towards > 1e-12).then(|| (side / towards) as f32)
-}
-
 /// Geometrieschlüssel einer Kante (Bitmuster von Endpunkten und Parameterbereich); gleich nur,
 /// wenn die Kante unverändert liegt. `None`, wenn es die Kante nicht gibt.
 fn edge_key(solid: &Solid, edge: Id<Edge>) -> Option<[u64; EDGE_KEY_LEN]> {
@@ -946,7 +943,8 @@ pub const MAX_COORD_MM: f64 = planora_feature::MAX_COORD_MM;
 fn sketch_label() -> String {
     tr!("state-sketch-label")
 }
-const PICK_EDGE_PX: f32 = 6.0;
+/// Fangweite für Kanten (auch die Schnittkanten von „Messen“, 10c).
+pub(crate) const PICK_EDGE_PX: f32 = 6.0;
 /// Fangweite für Eckpunkte bei der Punktwahl (Skizzen 6, „Ebene durch drei Punkte“) und für
 /// die Fangpunkte von „Messen“.
 pub const PICK_VERTEX_PX: f32 = 8.0;
@@ -1187,9 +1185,13 @@ impl AppState {
             mass_cache: crate::mass_cache::MassCache::default(),
             com_view: std::collections::BTreeMap::new(),
             com_version: 0,
+            section_live: None,
+            section_frames: Default::default(),
+            section_cache: Default::default(),
             selected_analysis: None,
             com_pick: None,
             com_edit_request: None,
+            section_edit_request: None,
             analysis_rename_draft: None,
             pending_pick: None,
             calibrate: None,
@@ -3057,7 +3059,9 @@ impl AppState {
                 } else {
                     Vec::new()
                 };
-                let style = BodyStyle::layered(material, body, faces);
+                let mut style = BodyStyle::layered(material, body, faces);
+                // Netzkörper sind nicht sicher geschlossen: der Querschnitt blendet sie nur aus.
+                style.no_cap = b.kind == BodyKind::Mesh;
                 if dim { style.dimmed() } else { style }
             })
             .collect()
@@ -3307,16 +3311,17 @@ impl AppState {
     /// Ebene (eine ausgeschaltete Fläche ergibt nichts, verdeckt aber weiter). Ob eine Ebene
     /// Ecken und Kanten dahinter verdeckt, hängt vom Filter ab: bei `planes: true` verdeckt sie
     /// wie eine Fläche (liegt eine Fläche näher, gewinnt diese); mit `planes: false` (etwa
-    /// `PickFilter::VERTICES`) zählen Ebenen nicht und verdecken nichts. Bei Slice
-    /// ([`AppState::active_slice`]) zählt von den Körpern nur, was hinter der Skizzenebene liegt.
+    /// `PickFilter::VERTICES`) zählen Ebenen nicht und verdecken nichts. Bei Slice und
+    /// Querschnitt ([`AppState::active_cuts`]) zählt von den Körpern nur, was keiner der beiden
+    /// wegschneidet.
     pub fn pick_with(&self, cursor: Vec2, viewport: Vec2, filter: PickFilter) -> Option<Pick> {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
         let nearest_face = self.nearest_face_hit(cursor, viewport);
-        // Slice: weggeschnittene Kanten(-teile) und Ecken zählen nicht und verdrängen keine
-        // sichtbaren (die Flächen schon in `nearest_face_hit`).
-        let slice = self.active_slice();
+        // Slice und Querschnitt: weggeschnittene Kanten(-teile) und Ecken zählen nicht und
+        // verdrängen keine sichtbaren (die Flächen schon in `nearest_face_hit`).
+        let cuts = self.active_cuts();
         let nearest_plane = if filter.planes {
             self.nearest_plane_hit(cursor, viewport)
         } else {
@@ -3343,7 +3348,7 @@ impl AppState {
                 cursor,
                 PICK_VERTEX_PX,
                 occluder,
-                slice,
+                cuts,
             ) {
                 return Some(Pick::Vertex { body, edge, end });
             }
@@ -3357,7 +3362,7 @@ impl AppState {
                 cursor,
                 PICK_EDGE_PX,
                 occluder,
-                slice,
+                cuts,
             ) && best_edge.is_none_or(|(_, h)| hit.pixel_distance < h.pixel_distance)
             {
                 best_edge = Some((body, hit));
@@ -3384,7 +3389,7 @@ impl AppState {
                 self,
                 &map,
                 egui::pos2(cursor.x, cursor.y),
-                slice,
+                cuts,
                 filter.sketch_points,
                 filter.sketch_curves,
             ) {
@@ -3645,20 +3650,20 @@ impl AppState {
             1.0 - 2.0 * cursor.y / viewport.y,
         );
         let (origin, dir) = self.camera.ray(ndc);
-        self.nearest_face_along(origin, dir, self.active_slice())
+        self.nearest_face_along(origin, dir, self.active_cuts())
     }
 
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
-    /// wie beim Anklicken von Flächen, auch bei Slice: Was vor der Skizzenebene liegt, zählt
-    /// nicht; ausgeblendete Körper fehlen). `None`, wenn der Strahl keinen Körper trifft. Damit
-    /// prüfen fertige Skizzen, ob eine Stelle verdeckt ist: Der Treffer liegt dann vor ihr.
+    /// wie beim Anklicken von Flächen, auch bei Slice und Querschnitt: Was `cuts` wegschneidet,
+    /// zählt nicht; ausgeblendete Körper fehlen). `None`, wenn der Strahl keinen Körper trifft.
+    /// Damit prüfen fertige Skizzen, ob eine Stelle verdeckt ist: Der Treffer liegt dann vor ihr.
     pub fn body_hit_distance(
         &self,
         origin: DVec3,
         dir: DVec3,
-        slice: Option<[f32; 4]>,
+        cuts: planora_render::Cuts,
     ) -> Option<f64> {
-        self.nearest_face_along(to_vec3(origin), to_vec3(dir), slice)
+        self.nearest_face_along(to_vec3(origin), to_vec3(dir), cuts)
             .map(|(_, h)| f64::from(h.distance))
     }
 
@@ -3667,14 +3672,11 @@ impl AppState {
         &self,
         origin: Vec3,
         dir: Vec3,
-        slice: Option<[f32; 4]>,
+        cuts: planora_render::Cuts,
     ) -> Option<(usize, planora_render::FaceHit)> {
-        // Slice: Was vor der Skizzenebene liegt, ist weggeschnitten; der Strahl beginnt dann erst
-        // an der Ebene (knapp davor, so dass Flächen in der Ebene zählen).
-        let skip = match slice {
-            Some(plane) => slice_ray_start(plane, origin.as_dvec3(), dir.as_dvec3())?,
-            None => 0.0,
-        };
+        // Slice und Querschnitt: Was sie wegschneiden, zählt nicht; der Strahl beginnt erst dort,
+        // wo er ins Sichtbare kommt (knapp davor, so dass Flächen in den Ebenen zählen).
+        let skip = cuts.ray_start(origin.as_dvec3(), dir.as_dvec3())?;
         let start = origin + dir * skip;
         let mut nearest_face: Option<(usize, planora_render::FaceHit)> = None;
         for (body, b) in self.bodies.iter().enumerate() {
@@ -3684,7 +3686,7 @@ impl AppState {
             if let Some(mut hit) = pick_face(&b.mesh, start, dir) {
                 hit.distance += skip;
                 let at = (origin + dir * hit.distance).as_dvec3();
-                if slice.is_some_and(|plane| slice_cuts(plane, at)) {
+                if cuts.cuts(at) {
                     continue;
                 }
                 if nearest_face.is_none_or(|(_, h)| hit.distance < h.distance) {

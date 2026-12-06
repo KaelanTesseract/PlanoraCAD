@@ -18,7 +18,7 @@ use planora_feature::{FeatureId, FeatureKind, SketchDisplay, SketchFeature};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame};
 use planora_render::{
-    EdgeRef, FaceRef, OrbitCamera, Pick, StrokeVertex, StrokeView, exact_step, grid_radius,
+    Cuts, EdgeRef, FaceRef, OrbitCamera, Pick, StrokeVertex, StrokeView, exact_step, grid_radius,
     line_weight, push_fill, push_stroke, push_stroke_phased,
 };
 use planora_sketch::constraint::{ConstraintId, ConstraintKind, LineOrPoints};
@@ -1329,6 +1329,38 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
     // Vorschau des offenen Ebenen-Fensters in der Hervorhebungsfarbe (noch kein Feature).
     let preview = state.plane_pick.and_then(|p| p.preview).map(|r| (r, true));
     origins.chain(features).chain(preview).collect()
+}
+
+/// Breite der genauen Querschnittkonturen in Punkten: Kantenstärke der Körper.
+const SECTION_CONTOUR_WIDTH: f32 = 1.0;
+
+/// Tiefenversatz der Querschnittkonturen: Sie liegen genau in der Ebene, in die die Füllung
+/// (ohne eigenen Flächen-Versatz) ihre Tiefe schreibt; doppelt so weit vor wie andere Linien,
+/// damit sie auch bei schrägem Blick nicht mit der Füllung flimmern.
+const SECTION_CONTOUR_DEPTH_BIAS: f32 = 2.0 * planora_render::STROKE_DEPTH_BIAS;
+
+/// Genaue Konturen des aktiven Querschnitts ([`crate::section_cache`]) als dunkle Linien mit
+/// Tiefenprüfung; solange der Auftrag läuft oder gezogen wird, fehlen sie.
+pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
+    let paths = state.section_cache.contour_paths();
+    if paths.is_empty() || !view_usable(view) {
+        return;
+    }
+    let view = StrokeView {
+        depth_bias: SECTION_CONTOUR_DEPTH_BIAS,
+        ..*view
+    };
+    let color = stroke_rgba(crate::theme::SECTION_CONTOUR);
+    for path in paths {
+        push_stroke(
+            out,
+            &view,
+            path,
+            SECTION_CONTOUR_WIDTH * view.pixels_per_point,
+            color,
+            None,
+        );
+    }
 }
 
 /// Konstruktionsebenen (Skizzen 6) als halbdurchsichtige orange Rechtecke mit Rand für die GPU
@@ -3603,9 +3635,9 @@ fn segment_distance_t(p: Pos2, a: Pos2, b: Pos2) -> (f32, f32) {
 }
 
 /// Ist die Stelle `at` (Welt) für die Kamera von `map` durch einen Körper verdeckt? Der Strahl
-/// vom Auge durch die Stelle trifft vorher eine Fläche (Slice: nur hinter der Skizzenebene). Die
-/// Toleranz (0,1 % der Entfernung) lässt Linien auf einer Fläche sichtbar.
-fn covered_by_body(state: &AppState, map: &Mapper, at: DVec3, slice: Option<[f32; 4]>) -> bool {
+/// vom Auge durch die Stelle trifft vorher eine Fläche (Slice und Querschnitt: nur, was `cuts`
+/// stehen lässt). Die Toleranz (0,1 % der Entfernung) lässt Linien auf einer Fläche sichtbar.
+fn covered_by_body(state: &AppState, map: &Mapper, at: DVec3, cuts: Cuts) -> bool {
     let Some(screen) = map.to_screen3(map.frame.to_local(at)) else {
         return true;
     };
@@ -3616,7 +3648,7 @@ fn covered_by_body(state: &AppState, map: &Mapper, at: DVec3, slice: Option<[f32
     let (origin, dir) = (to_dvec3(origin), to_dvec3(dir));
     let along = (at - origin).dot(dir);
     state
-        .body_hit_distance(origin, dir, slice)
+        .body_hit_distance(origin, dir, cuts)
         .is_some_and(|hit| hit < along - 1e-3 * along.abs().max(1.0))
 }
 
@@ -3625,7 +3657,8 @@ fn covered_by_body(state: &AppState, map: &Mapper, at: DVec3, slice: Option<[f32
 /// ([`PICK_RADIUS_PX`]). Nicht gezählt wird, was die Ansicht nicht zeigt (ausgeblendete Skizze,
 /// Gruppe oder Ordner, Konstruktion und Projektion mit ausgeschaltetem Schalter, Punkte mit
 /// „Punkte anzeigen“ aus, unsichtbare Griffe) und was ein Körper verdeckt
-/// ([`AppState::body_hit_distance`]; bei Slice zählt nur, was hinter der Skizzenebene liegt).
+/// ([`AppState::body_hit_distance`]; bei Slice und Querschnitt zählt nur, was `cuts` stehen
+/// lässt; die Skizzen selbst werden nie geschnitten).
 /// Die Stelle wird je Kandidat geprüft: Ist der nächste verdeckt, gewinnt der nächste sichtbare.
 /// Körperkanten und -ecken gehen vor (siehe [`AppState::pick_with`]). `map` bildet Weltpunkte
 /// ab (`Frame::WORLD`). `with_points` und `with_curves` wählen, was überhaupt zählt (die
@@ -3634,7 +3667,7 @@ pub fn finished_sketch_under(
     state: &AppState,
     map: &Mapper,
     p: Pos2,
-    slice: Option<[f32; 4]>,
+    cuts: Cuts,
     with_points: bool,
     with_curves: bool,
 ) -> Option<Pick> {
@@ -3708,7 +3741,7 @@ pub fn finished_sketch_under(
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, pick, _)) = list
             .iter()
-            .find(|(_, _, at)| !covered_by_body(state, map, *at, slice))
+            .find(|(_, _, at)| !covered_by_body(state, map, *at, cuts))
         {
             return Some(*pick);
         }

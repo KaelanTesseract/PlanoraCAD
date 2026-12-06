@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use planora_app::app::PlanoraApp;
-use planora_render::gpu::MSAA_SAMPLES;
+use planora_render::gpu::{DEPTH_BUFFER_BITS, MSAA_SAMPLES, STENCIL_BUFFER_BITS};
 
 fn main() -> eframe::Result {
     // Protokoll im Datenordner (neben der Konfiguration), noch vor allem anderen.
@@ -57,7 +57,8 @@ fn main() -> eframe::Result {
         viewport,
         renderer: eframe::Renderer::Wgpu,
         multisampling: MSAA_SAMPLES as u16,
-        depth_buffer: 32,
+        depth_buffer: DEPTH_BUFFER_BITS,
+        stencil_buffer: STENCIL_BUFFER_BITS,
         ..Default::default()
     };
     let marker_file = marker.is_some().then(|| {

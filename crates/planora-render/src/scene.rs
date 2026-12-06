@@ -1,4 +1,6 @@
+use crate::cap::BodyRange;
 use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
 use planora_feature::FeatureId;
 use planora_kernel::{Edge, Face, Id};
 use planora_material::Gloss;
@@ -150,6 +152,8 @@ pub type Look = ([f32; 4], f32);
 pub struct BodyStyle {
     pub base: Option<Look>,
     pub faces: Vec<(Id<Face>, [f32; 4], f32)>,
+    /// Netzkörper: der Querschnitt blendet ihn nur aus und füllt ihn nie ([`BodyRange::cap`]).
+    pub no_cap: bool,
 }
 
 impl BodyStyle {
@@ -163,6 +167,7 @@ impl BodyStyle {
         BodyStyle {
             base: body.or(material),
             faces,
+            no_cap: false,
         }
     }
 
@@ -180,6 +185,7 @@ impl BodyStyle {
                     (f, c, g)
                 })
                 .collect(),
+            no_cap: self.no_cap,
         }
     }
 }
@@ -213,10 +219,24 @@ pub struct SceneData {
     pub face_indices: Vec<u32>,
     /// Linienliste: je zwei aufeinanderfolgende Einträge bilden eine Linie.
     pub line_vertices: Vec<LineVertex>,
+    /// Ein Eintrag je gezeichnetem Körper in Körperreihenfolge; leere Netze (ausgeblendete
+    /// Körper) fehlen, [`BodyRange::body`] bleibt der Index in der Körperliste.
+    pub bodies: Vec<BodyRange>,
 }
 
 fn p3(p: planora_math::DVec3) -> [f32; 3] {
     [p.x as f32, p.y as f32, p.z as f32]
+}
+
+/// Hüllquader der Punkte in `f32` (leer: umgekehrter Quader aus `MAX`/`MIN`).
+fn bounds(points: &[planora_math::DVec3]) -> (Vec3, Vec3) {
+    points.iter().fold(
+        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+        |(lo, hi), p| {
+            let p = Vec3::from(p3(*p));
+            (lo.min(p), hi.max(p))
+        },
+    )
 }
 
 /// Baut die Szene aus allen Körpern. Raster und Achsen gehören nicht dazu: sie folgen der
@@ -262,6 +282,22 @@ pub fn build_scene_styled(
         };
         let style = styles.get(body).unwrap_or(&plain);
         let (face_base, base_gloss) = style.base.unwrap_or((palette.face_base, 0.0));
+        if !mesh.indices.is_empty() {
+            let (first_index, index_count) = (
+                u32::try_from(scene.face_indices.len()),
+                u32::try_from(mesh.indices.len()),
+            );
+            if let (Ok(first_index), Ok(index_count)) = (first_index, index_count) {
+                scene.bodies.push(BodyRange {
+                    body,
+                    first_index,
+                    index_count,
+                    bounds: bounds(&mesh.positions),
+                    color: face_base,
+                    cap: !style.no_cap,
+                });
+            }
+        }
         scene.face_vertices.extend(
             mesh.positions
                 .iter()

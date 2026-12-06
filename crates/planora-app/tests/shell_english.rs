@@ -413,7 +413,6 @@ fn keys_speak_english() {
                 "Ctrl+Shift+E",
                 "Mouse wheel",
                 "Drag middle button",
-                "Delete",
             ],
         );
         assert_english("Übersicht", &seen);
@@ -426,6 +425,9 @@ fn keys_speak_english() {
             &rig.settle(),
             &["Model", "Repeat last command", "Space"],
         );
+        // Seit der Querschnittanalyse (10c) steht auch „Delete“ unter dem Feldrand.
+        rig.app.overview_mut().filter = "delete".into();
+        assert_has("Suche Delete", &rig.settle(), &["Model", "Delete"]);
         rig.app.overview_mut().filter = "line".into();
         assert_has("Suche Sketch", &rig.settle(), &["Sketch", "Line"]);
         rig.app.overview_mut().filter = "dimension".into();

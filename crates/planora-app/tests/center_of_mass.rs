@@ -292,7 +292,7 @@ impl App {
             .any(|(f, _)| *f == Folder::Analysis)
     }
 
-    fn analyses(&self) -> Vec<planora_feature::CenterOfMassAnalysis> {
+    fn analyses(&self) -> Vec<planora_feature::Analysis> {
         self.st().document.materials().analyses.clone()
     }
 
@@ -346,7 +346,7 @@ fn menu_creates_analysis_in_new_folder_with_one_undo_step() {
     let list = a.analyses();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].name, "Schwerpunkt1");
-    assert_eq!(list[0].bodies, want);
+    assert_eq!(list[0].bodies(), want);
     // Ordner und Zeile erscheinen.
     assert!(a.has_folder(), "Ordner Analyse");
     let _ = a.row("Schwerpunkt1");
@@ -543,10 +543,10 @@ fn edit_reopens_the_window_with_the_saved_bodies_and_changes_them() {
     a.computed();
     let list = a.analyses();
     assert_eq!(list.len(), 1, "dieselbe Analyse");
-    assert_eq!(list[0].bodies.len(), 1);
+    assert_eq!(list[0].bodies().len(), 1);
     assert_eq!(a.undo_label().as_deref(), Some("Schwerpunkt bearbeiten"));
     let p = center_of_mass::point_of(a.st(), 1).unwrap();
-    let kept = list[0].bodies[0];
+    let kept = list[0].bodies()[0];
     let at = if kept == key_of(a.st(), 0) { 5.0 } else { 30.0 };
     assert!(near(p, DVec3::new(at, 5.0, 5.0)), "{p:?}");
     // Doppelklick auf die Zeile bearbeitet ebenfalls.
@@ -761,7 +761,10 @@ fn clicking_bodies_in_the_view_toggles_them_in_the_field() {
     // OK legt die Analyse für den verbliebenen Körper an.
     let ok = r.settle(3).at(&tr("analysis-ok"));
     r.click(ok);
-    assert_eq!(r.state().document.materials().analyses[0].bodies, vec![k1]);
+    assert_eq!(
+        r.state().document.materials().analyses[0].bodies(),
+        vec![k1]
+    );
     assert!(r.ws.active_tab().com_dialog.is_none());
     assert!(r.state().com_pick.is_none(), "Wahlmodus beendet");
 }

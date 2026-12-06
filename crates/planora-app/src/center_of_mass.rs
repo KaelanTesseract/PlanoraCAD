@@ -1,7 +1,7 @@
 //! Befehl „Schwerpunkt“ (Prüfen → Schwerpunkt …, Material 10b, Task 6, Spec §9): eine Analyse
 //! legt für einen oder mehrere Körper das Schwerpunktsymbol an (Kreis mit vier abwechselnd
 //! gefüllten Vierteln, feste Größe 16 px, Theme-Farben, immer vorn). Die Analysen stehen im
-//! Dokument ([`planora_feature::CenterOfMassAnalysis`]) und im Ordner „Analyse“ des Browsers.
+//! Dokument ([`planora_feature::Analysis`]) und im Ordner „Analyse“ des Browsers.
 //!
 //! Der Ort rechnet [`update`] je Bild aus den Ergebnissen des [`MassCache`] (Dichte 1) und dem
 //! Material der Körper: Ändert sich ein Körper, rechnet der Hintergrund neu; ein Materialwechsel
@@ -171,7 +171,7 @@ pub fn update(state: &mut AppState) -> bool {
         .materials()
         .analyses
         .iter()
-        .map(|a| (a.id, a.bodies.clone()))
+        .map(|a| (a.id, a.bodies().to_vec()))
         .collect();
     // Eine Wahl, deren Analyse es nicht mehr gibt (Rückgängig, Löschen), entfällt, damit eine
     // neue Analyse mit derselben Kennung nicht sofort gewählt ist.
@@ -616,7 +616,7 @@ pub fn open_edit(ws: &mut Workspace, id: u32) {
             .analyses
             .iter()
             .find(|a| a.id == id)
-            .map(|a| a.bodies.clone())
+            .map(|a| a.bodies().to_vec())
             .unwrap_or_default();
         CenterOfMassDialog::edit(id, bodies)
     });

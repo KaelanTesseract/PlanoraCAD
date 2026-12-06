@@ -181,7 +181,8 @@ where
 pub const MAX_FILE_MATERIALS: usize = 1_000;
 /// Höchstzahl der Materialzuweisungen, die beim Lesen überhaupt angenommen wird.
 pub const MAX_FILE_MATERIAL_ASSIGNED: usize = 100_000;
-/// Höchstzahl der Schwerpunkt-Analysen, die beim Lesen überhaupt angenommen wird.
+/// Höchstzahl der Analysen (Schwerpunkte und Querschnitte zusammen), die beim Lesen überhaupt
+/// angenommen wird; jede der beiden Listen für sich ist ebenfalls darauf begrenzt.
 pub const MAX_FILE_ANALYSES: usize = 10_000;
 
 fn de_materials<'de, D>(d: D) -> Result<Vec<MaterialDto>, D::Error>
@@ -205,6 +206,13 @@ where
     D: serde::Deserializer<'de>,
 {
     de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-analyses"))
+}
+
+fn de_sections<'de, D>(d: D) -> Result<Vec<QuerschnittDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-sections"))
 }
 
 /// Höchstzahl der Körper einer Schwerpunkt-Analyse, die beim Lesen überhaupt angenommen wird.
@@ -246,6 +254,14 @@ pub struct MaterialienDto {
         deserialize_with = "de_analyses"
     )]
     pub analysen: Vec<AnalyseDto>,
+    /// Querschnittanalysen in Listenordnung (ab Format 29). Kennungen und Zähler teilen sich
+    /// mit den Schwerpunkt-Analysen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_sections"
+    )]
+    pub querschnitte: Vec<QuerschnittDto>,
     /// Nächste Analysekennung; 0 oder fehlend heißt „aus den Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechste_analyse: u64,
@@ -371,6 +387,31 @@ pub struct AnalyseDto {
     /// Sichtbar; fehlt, wenn sichtbar.
     #[serde(default, skip_serializing_if = "is_false")]
     pub aus: bool,
+}
+
+fn true_() -> bool {
+    true
+}
+
+/// Eine Querschnittanalyse (ab Format 29). Längen in mm, Winkel in Grad.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct QuerschnittDto {
+    pub kennung: u64,
+    pub name: String,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
+    pub ebene: PlaneDto,
+    pub abstand: f64,
+    pub winkel: f64,
+    /// Wechselt die ausgeblendete Seite; fehlt, wenn nicht.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub umgekehrt: bool,
+    /// Eigene Schnittfarbe (RGB); fehlt, wenn die Farbe des Körpers gilt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farbe: Option<[u8; 3]>,
+    #[serde(default = "true_")]
+    pub schraffur: bool,
 }
 
 /// Höchstzahl der Skizzen-Anzeigeeinträge, die beim Lesen überhaupt angenommen wird.

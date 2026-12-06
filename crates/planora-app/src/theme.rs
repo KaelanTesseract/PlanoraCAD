@@ -770,6 +770,10 @@ pub fn drawing_surround(dark: bool) -> Color32 {
     if dark { p.bg_section } else { p.bg_active }
 }
 
+/// Genaue Konturen eines Querschnitts (10c): dunkel wie Körperkanten, in beiden Themen gleich,
+/// damit sie sich von jeder Füllfarbe abheben.
+pub const SECTION_CONTOUR: Color32 = Color32::from_rgb(0x14, 0x16, 0x1a);
+
 /// Hintergrundfarbe des 3D-Viewports.
 pub fn viewport_background(dark: bool) -> Color32 {
     palette(dark).bg_viewport

@@ -135,6 +135,10 @@ pub struct DocTab {
     /// Befehlsfenster „Schwerpunkt“ (Prüfen, 10b): wählt Körper in Ansicht und Browser, solange es
     /// offen ist ([`crate::state::AppState::com_pick`]).
     pub com_dialog: Option<crate::center_of_mass::CenterOfMassDialog>,
+    /// Befehlsfenster „Querschnittanalyse“ (Prüfen, 10c): wählt die Ebene in Ansicht und Browser
+    /// über [`crate::state::AppState::plane_pick`] und zeigt die Vorschau über
+    /// [`crate::state::AppState::section_live`].
+    pub section_dialog: Option<crate::section_analysis::SectionDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -217,6 +221,7 @@ impl DocTab {
             appearance_dialog: None,
             properties_dialog: None,
             com_dialog: None,
+            section_dialog: None,
             name,
             path: None,
             store: None,
@@ -1173,6 +1178,8 @@ impl DocTab {
         self.plane_dialog = None;
         self.state.plane_pick = None;
         self.state.cancel_pending_pick();
+        self.section_dialog = None;
+        self.state.section_live = None;
         if !self
             .export_dialog
             .as_ref()
@@ -1226,6 +1233,8 @@ impl DocTab {
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
         self.measure_dialog = None;
         self.com_dialog = None;
+        self.section_dialog = None;
+        self.state.section_live = None;
         self.reload_parameter_dialog();
     }
 

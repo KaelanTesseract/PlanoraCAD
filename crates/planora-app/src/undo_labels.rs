@@ -154,32 +154,58 @@ fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
 }
 
 /// Name des Schritts, der die Analysen `b` in `a` verwandelt hat (sie unterscheiden sich).
-fn analyses(
-    b: &[planora_feature::CenterOfMassAnalysis],
-    a: &[planora_feature::CenterOfMassAnalysis],
-) -> String {
-    if a.iter().any(|x| !b.iter().any(|y| y.id == x.id)) {
-        return tr!("undo-analysis-add");
+/// Querschnitte haben eigene Texte; ein Schritt, der Querschnitte und Schwerpunkte zugleich
+/// ändert (Auge am Ordner), heißt allgemein.
+fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) -> String {
+    use planora_feature::Analysis;
+    let is_section = |x: &Analysis| x.section().is_some();
+    if let Some(x) = a.iter().find(|x| !b.iter().any(|y| y.id == x.id)) {
+        return if is_section(x) {
+            tr!("undo-section-add")
+        } else {
+            tr!("undo-analysis-add")
+        };
     }
-    if b.iter().any(|y| !a.iter().any(|x| x.id == y.id)) {
-        return tr!("undo-analysis-delete");
+    if let Some(y) = b.iter().find(|y| !a.iter().any(|x| x.id == y.id)) {
+        return if is_section(y) {
+            tr!("undo-section-delete")
+        } else {
+            tr!("undo-analysis-delete")
+        };
     }
-    let changed = |f: &dyn Fn(
-        &planora_feature::CenterOfMassAnalysis,
-        &planora_feature::CenterOfMassAnalysis,
-    ) -> bool| {
+    // Die geänderten Paare (neu, alt) nach Merkmal; nur Querschnitte: eigener Text.
+    let changed = |f: &dyn Fn(&Analysis, &Analysis) -> bool| -> Vec<bool> {
         a.iter()
-            .any(|x| b.iter().find(|y| y.id == x.id).is_some_and(|y| f(x, y)))
+            .filter_map(|x| b.iter().find(|y| y.id == x.id).map(|y| (x, y)))
+            .filter(|(x, y)| f(x, y))
+            .map(|(x, _)| is_section(x))
+            .collect()
     };
-    if changed(&|x, y| x.bodies != y.bodies) {
-        tr!("undo-analysis-edit")
-    } else if changed(&|x, y| x.name != y.name) {
-        tr!("undo-analysis-rename")
-    } else if changed(&|x, y| x.visible != y.visible) {
-        tr!("undo-analysis-visible")
-    } else {
-        fallback()
+    let kind = changed(&|x, y| x.kind != y.kind);
+    if !kind.is_empty() {
+        return if kind.iter().all(|s| *s) {
+            tr!("undo-section-edit")
+        } else {
+            tr!("undo-analysis-edit")
+        };
     }
+    let name = changed(&|x, y| x.name != y.name);
+    if !name.is_empty() {
+        return if name.iter().all(|s| *s) {
+            tr!("undo-section-rename")
+        } else {
+            tr!("undo-analysis-rename")
+        };
+    }
+    let eye = changed(&|x, y| x.visible != y.visible);
+    if !eye.is_empty() {
+        return if eye.iter().all(|s| *s) {
+            tr!("undo-section-visible")
+        } else {
+            tr!("undo-analysis-visible")
+        };
+    }
+    fallback()
 }
 
 /// Parametertabelle (vor allen anderen Regeln: eine Parameteränderung ändert meist auch Felder

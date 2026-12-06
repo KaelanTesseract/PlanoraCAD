@@ -2667,6 +2667,9 @@ fn end_other_picks(tab: &mut crate::workspace::DocTab) {
     }
     if tab.state.plane_pick.take().is_some() {
         tab.plane_dialog = None;
+        // Auch die Querschnittanalyse wählt über `plane_pick`; ihre Vorschau endet mit dem Fenster.
+        tab.section_dialog = None;
+        tab.state.section_live = None;
     }
     if tab.state.calibrate.is_some() {
         tab.state.cancel_calibrate();

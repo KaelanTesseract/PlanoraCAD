@@ -2,6 +2,7 @@
 
 mod camera;
 mod canvas;
+mod cap;
 pub mod gpu;
 mod grid;
 mod pick;
@@ -11,6 +12,10 @@ mod viewcube;
 
 pub use camera::OrbitCamera;
 pub use canvas::{CanvasDraw, CanvasTexture, CanvasVertex, canvas_hit, quad_vertices};
+pub use cap::{
+    BodyRange, CapVertex, HATCH_DARKEN, HATCH_SPACING_PX, SECTION_DARKEN, SectionDraw, SectionFill,
+    cap_bodies, cap_quad, cap_vertices, hatch_on,
+};
 pub use grid::{
     axis_half_length, axis_lines, exact_step, grid_lines, grid_radius, grid_step, line_weight,
 };
@@ -23,8 +28,9 @@ pub use scene::{
     build_scene, build_scene_marked, build_scene_styled, gloss_value,
 };
 pub use stroke::{
-    FACE_SLOPE_SCALE, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex, StrokeView,
-    push_fill, push_stroke, push_stroke_phased, slice_cuts, slice_plane, stroke_alpha,
+    Cuts, FACE_SLOPE_SCALE, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex,
+    StrokeView, push_fill, push_stroke, push_stroke_phased, section_plane, slice_cuts, slice_plane,
+    stroke_alpha,
 };
 pub use viewcube::{
     CubePiece, CubeRegion, INSET, ISO_VIEW, ViewFace, all_regions, cube_pieces_visible,

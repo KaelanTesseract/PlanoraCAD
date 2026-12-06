@@ -342,7 +342,7 @@ fn materials_bytes(m: &planora_feature::DocMaterials) -> usize {
         + m.assigned.values().map(|id| 48 + id.len()).sum::<usize>()
         + m.analyses
             .iter()
-            .map(|a| 64 + a.name.len() + a.bodies.len() * 16)
+            .map(|a| 64 + a.name.len() + a.bodies().len() * 16)
             .sum::<usize>()
 }
 

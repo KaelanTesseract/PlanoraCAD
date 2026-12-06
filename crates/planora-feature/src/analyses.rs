@@ -1,0 +1,445 @@
+//! Analysen im Dokument (Schwerpunkt 10b, Querschnitt 10c): eine gemeinsame Liste mit einem
+//! gemeinsamen Zähler für die Kennungen. Analysen zählen wie das Material zu den Anmerkungen:
+//! Die Setter erhöhen [`Document::edit_count`], nie [`Document::model_edit_count`]; die
+//! Oberfläche macht daraus genau einen Rückgängig-Schritt.
+
+use crate::error::FeatureError;
+use crate::materials::{DocMaterials, MAX_MATERIAL_TEXT_CHARS};
+use crate::model::Document;
+use crate::planes::PlaneBase;
+use planora_drawing::BodyKey;
+use planora_i18n::tr;
+use planora_math::{DQuat, DVec3, Frame};
+use std::collections::HashSet;
+
+/// Höchstzahl der Analysen (alle Arten zusammen).
+pub const MAX_ANALYSES: usize = 10_000;
+/// Höchstzahl der Körper einer Schwerpunkt-Analyse.
+pub const MAX_ANALYSIS_BODIES: usize = 100_000;
+/// Hellgrau: Vorgabe der Schnittfarbe „Eigene“.
+pub const SECTION_DEFAULT_GRAY: [u8; 3] = [200, 200, 200];
+
+/// Abstand zur Normale (in Grad), unter dem die Drehachse von der Welt-X- auf die Welt-Y-Achse
+/// wechselt.
+const AXIS_SWITCH_DEG: f64 = 10.0;
+
+/// Farbe der Schnittfläche.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionColor {
+    /// Farbe des geschnittenen Körpers.
+    FromBody,
+    /// Eigene Farbe (RGB).
+    Custom([u8; 3]),
+}
+
+/// Eingaben einer Querschnittanalyse. Längen in mm, Winkel in Grad.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SectionDef {
+    /// Bezugsebene: Grundebene, Konstruktionsebene oder ebene Fläche.
+    pub base: PlaneBase,
+    /// Verschiebung entlang der Normale der Bezugsebene.
+    pub offset_mm: f64,
+    /// Drehung um die Achse der Schnittebene (siehe [`section_plane`]), −180 bis 180.
+    pub angle_deg: f64,
+    /// Wechselt die ausgeblendete Seite.
+    pub flipped: bool,
+    pub color: SectionColor,
+    /// Schraffur auf der Schnittfläche zeigen.
+    pub hatch: bool,
+}
+
+impl SectionDef {
+    /// Grundwerte: Abstand 0, Winkel 0, nicht umgekehrt, Farbe aus dem Körper, Schraffur an.
+    pub fn new(base: PlaneBase) -> SectionDef {
+        SectionDef {
+            base,
+            offset_mm: 0.0,
+            angle_deg: 0.0,
+            flipped: false,
+            color: SectionColor::FromBody,
+            hatch: true,
+        }
+    }
+
+    /// Endliche Zahlen und Winkel im Bereich −180 bis 180.
+    fn is_valid(&self) -> bool {
+        self.offset_mm.is_finite() && self.angle_deg.is_finite() && self.angle_deg.abs() <= 180.0
+    }
+}
+
+/// Art und Eingaben einer Analyse.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnalysisKind {
+    CenterOfMass { bodies: Vec<BodyKey> },
+    Section(SectionDef),
+}
+
+/// Eine Analyse (Fusion: Ordner „Analyse“): Kennung, Name, Sichtbarkeit und Art.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Analysis {
+    pub id: u32,
+    pub name: String,
+    pub visible: bool,
+    pub kind: AnalysisKind,
+}
+
+impl Analysis {
+    pub fn center_of_mass(id: u32, name: String, bodies: Vec<BodyKey>, visible: bool) -> Analysis {
+        Analysis {
+            id,
+            name,
+            visible,
+            kind: AnalysisKind::CenterOfMass { bodies },
+        }
+    }
+
+    /// Die Körper eines Schwerpunkts; bei einem Querschnitt leer.
+    pub fn bodies(&self) -> &[BodyKey] {
+        match &self.kind {
+            AnalysisKind::CenterOfMass { bodies } => bodies,
+            AnalysisKind::Section(_) => &[],
+        }
+    }
+
+    /// Die Eingaben eines Querschnitts; bei einem Schwerpunkt `None`.
+    pub fn section(&self) -> Option<&SectionDef> {
+        match &self.kind {
+            AnalysisKind::Section(def) => Some(def),
+            AnalysisKind::CenterOfMass { .. } => None,
+        }
+    }
+}
+
+/// Die gedrehte, verschobene Schnittebene und die Normale der ausgeblendeten Seite.
+///
+/// Der Abstand verschiebt den Ursprung entlang der Normale der Bezugsebene `base` (aus
+/// [`section_base_frame`]: bei einer Fläche ihre Mitte). Danach wird um eine Achse in der Ebene
+/// durch diesen Ursprung gedreht (Rechte-Hand-Regel). Die Achse ist
+/// fest und hängt nicht vom Flächenrahmen des Kernels ab: die Welt-X-Achse, in die Ebene
+/// projiziert; liegt sie weniger als 10° neben der Normale, die Welt-Y-Achse. Bei Grundebenen
+/// ergibt das XY→X, XZ→X, YZ→Y. Die zweite Rückgabe ist die gedrehte Normale, bei `flipped`
+/// negiert; der Rahmen bleibt davon unberührt.
+pub fn section_plane(base: &Frame, def: &SectionDef) -> (Frame, DVec3) {
+    let origin = base.origin + base.z * def.offset_mm;
+    let axis = rotation_axis(base.z);
+    let q = DQuat::from_axis_angle(axis, def.angle_deg.to_radians());
+    let frame = Frame {
+        origin,
+        x: q * base.x,
+        y: q * base.y,
+        z: q * base.z,
+    };
+    let hidden = if def.flipped { -frame.z } else { frame.z };
+    (frame, hidden)
+}
+
+/// Bezugsrahmen eines Querschnitts: die aufgelöste Bezugsebene ([`resolve_plane_base`]); bei
+/// einer ebenen Fläche liegt der Ursprung in der Flächenmitte statt im Flächenrahmen des Kernels
+/// (wie Fusion: Abstand und Drehung gehen von der Mitte der Fläche aus, dort stehen beide Griffe;
+/// [`section_face_anchor`], [`section_pivot`]). Grund- und Konstruktionsebenen behalten ihren
+/// Ursprung.
+///
+/// [`resolve_plane_base`]: crate::planes::resolve_plane_base
+pub fn section_base_frame(
+    doc: &Document,
+    base: &PlaneBase,
+    solids: &[&planora_kernel::Solid],
+    tol: &planora_math::Tolerance,
+) -> Result<Frame, FeatureError> {
+    let frame = crate::planes::resolve_plane_base(doc, base, solids, tol)?;
+    Ok(match base {
+        PlaneBase::Face(r) => section_pivot(frame, section_face_anchor(solids, r, tol)),
+        PlaneBase::Standard(_) | PlaneBase::Plane(_) => frame,
+    })
+}
+
+/// Mitte der Fläche `r` für den Drehpunkt eines Querschnitts: die Mitte des Hüllquaders ihrer
+/// Punkte im Netz mit **fester** Sehnentoleranz ([`crate::plane_rect::solid_face_points`],
+/// [`crate::plane_rect::outline_anchor`]). Sie hängt nur vom Körper und vom Verweis ab, nicht von
+/// der Anzeige oder vom Anklicken, und ergibt beim Laden denselben Schnitt. (Das Rechteck einer
+/// Konstruktionsebene in der App nimmt dieselbe Hüllquader-Regel, aber am Anzeigenetz; bei
+/// geradem Rand sind beide gleich, bei rundem Rand können sie um die Sehnenabweichung
+/// auseinanderliegen.) Teuer (zerlegt den ganzen Körper): Die App merkt sie sich je Körperstand.
+/// `None`, wenn die Fläche fehlt oder kein Netz hat.
+pub fn section_face_anchor(
+    solids: &[&planora_kernel::Solid],
+    r: &crate::refs::FaceRef,
+    tol: &planora_math::Tolerance,
+) -> Option<DVec3> {
+    let found = crate::refs::resolve_face(solids, r, tol).ok()?;
+    let pts = crate::plane_rect::solid_face_points(solids[found.body], found.face)?;
+    crate::plane_rect::outline_anchor(&pts)
+}
+
+/// Rahmen `frame` mit dem Drehpunkt `anchor` (senkrecht in die Ebene gelegt) als Ursprung.
+///
+/// Rückfall auf den Ursprung des Kernel-Rahmens, wenn es keine Mitte gibt (Fläche ohne Netz, die
+/// Zerlegung schlägt fehl) oder der Punkt nicht endlich ist: Der liegt in derselben Ebene, also
+/// schneidet der Querschnitt bei Winkel 0 genau gleich; nur der Drehpunkt für einen Winkel
+/// weicht ab. Das ist besser, als die Analyse ungültig zu machen, obwohl ihre Ebene auflösbar ist.
+pub fn section_pivot(frame: Frame, anchor: Option<DVec3>) -> Frame {
+    let Some(anchor) = anchor else {
+        return frame;
+    };
+    debug_assert!(anchor.is_finite(), "face centre is not finite: {anchor}");
+    let origin = crate::plane_rect::plane_rect_center(&frame, Some(anchor));
+    if origin.is_finite() {
+        Frame { origin, ..frame }
+    } else {
+        frame
+    }
+}
+
+/// Drehachse (Einheitsvektor) in einer Ebene mit der Normale `n`, um die [`section_plane`] dreht.
+pub fn section_axis(n: DVec3) -> DVec3 {
+    rotation_axis(n)
+}
+
+/// Drehachse (Einheitsvektor) in einer Ebene mit der Normale `n`.
+fn rotation_axis(n: DVec3) -> DVec3 {
+    let project = |v: DVec3| {
+        let p = v - n * v.dot(n);
+        p.try_normalize()
+    };
+    let near_normal = DVec3::X.dot(n).abs() > AXIS_SWITCH_DEG.to_radians().cos();
+    let first = if near_normal { DVec3::Y } else { DVec3::X };
+    project(first)
+        .or_else(|| project(DVec3::Y))
+        .unwrap_or(DVec3::X)
+}
+
+/// Prüft die Analysen eines Snapshots: Gesamtzahl, eindeutige Kennungen, Namenslänge, Körperzahl
+/// und bei Querschnitten endliche Zahlen und Winkel im Bereich.
+pub(crate) fn check_analyses(m: &DocMaterials) -> Result<(), FeatureError> {
+    if m.analyses.len() > MAX_ANALYSES {
+        return Err(FeatureError::InvalidInput(tr!(
+            "feature-snap-materials-too-many",
+            what = "analyses".to_string(),
+            max = MAX_ANALYSES.to_string()
+        )));
+    }
+    let mut ids = HashSet::new();
+    for a in &m.analyses {
+        let kind_ok = match &a.kind {
+            AnalysisKind::CenterOfMass { bodies } => bodies.len() <= MAX_ANALYSIS_BODIES,
+            AnalysisKind::Section(def) => def.is_valid(),
+        };
+        if !kind_ok || a.name.chars().count() > MAX_MATERIAL_TEXT_CHARS || !ids.insert(a.id) {
+            return Err(FeatureError::InvalidInput(tr!("feature-snap-analysis")));
+        }
+    }
+    Ok(())
+}
+
+impl Document {
+    /// Die Analyse `id`, falls vorhanden.
+    pub fn analysis(&self, id: u32) -> Option<&Analysis> {
+        self.materials.analyses.iter().find(|a| a.id == id)
+    }
+
+    /// Legt die nächste Kennung fest und prüft die Grenzen: `(Kennung, neuer Zählerstand)`;
+    /// `None`, wenn [`MAX_ANALYSES`] erreicht oder der Zähler voll ist.
+    fn next_analysis_id(&self) -> Option<(u32, u32)> {
+        let m = &self.materials;
+        if m.analyses.len() >= MAX_ANALYSES {
+            return None;
+        }
+        // Kennungen beginnen bei 1; 0 ist „keine“.
+        let id = m.next_analysis.max(1);
+        Some((id, id.checked_add(1)?))
+    }
+
+    /// Legt eine Schwerpunkt-Analyse für `bodies` an (ein Rückgängig-Schritt, kein Neuaufbau).
+    /// Der Name ist „Schwerpunkt1“, „Schwerpunkt2“ … (englisch „Center of Mass1“ …) nach der
+    /// laufenden Kennung, die Querschnitte mitzählen (Löschen gibt sie nicht frei; Rückgängig
+    /// setzt den Zähler mit zurück). Doppelte Körper zählen einmal. Gibt die Kennung zurück, bei
+    /// Überschreiten einer Grenze ([`MAX_ANALYSES`], [`MAX_ANALYSIS_BODIES`], Zähler voll) `0`,
+    /// und das Dokument bleibt unverändert.
+    pub fn add_center_of_mass(&mut self, bodies: Vec<BodyKey>) -> u32 {
+        let bodies = unique_bodies(bodies);
+        if bodies.len() > MAX_ANALYSIS_BODIES {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        m.analyses.push(Analysis::center_of_mass(
+            id,
+            tr!("analysis-center-of-mass-name", n = id),
+            bodies,
+            true,
+        ));
+        m.next_analysis = next;
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Legt eine Querschnittanalyse an (ein Rückgängig-Schritt, kein Neuaufbau). Name
+    /// „Querschnitt1“ … nach der gemeinsamen Kennung. Sie ist sichtbar; alle anderen Querschnitte
+    /// werden im selben Schritt ausgeblendet. Gibt die Kennung zurück, bei ungültigen Zahlen
+    /// (nicht endlich, Winkel außerhalb −180 bis 180) oder erreichter Grenze `0`.
+    pub fn add_section(&mut self, def: SectionDef) -> u32 {
+        if !def.is_valid() {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        hide_sections(&mut m.analyses);
+        m.analyses.push(Analysis {
+            id,
+            name: tr!("analysis-section-name", n = id),
+            visible: true,
+            kind: AnalysisKind::Section(def),
+        });
+        m.next_analysis = next;
+        self.last_section = Some(id);
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Ändert die Körper der Analyse `id` (Bearbeiten, ein Rückgängig-Schritt). Eine unbekannte
+    /// Kennung, ein Querschnitt, zu viele Körper oder dieselbe Auswahl ändern nichts.
+    pub fn edit_center_of_mass(&mut self, id: u32, bodies: Vec<BodyKey>) {
+        let bodies = unique_bodies(bodies);
+        if bodies.len() > MAX_ANALYSIS_BODIES {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::CenterOfMass { bodies: old } = &mut a.kind
+            && *old != bodies
+        {
+            *old = bodies;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Ändert die Eingaben des Querschnitts `id` (Bearbeiten, ein Rückgängig-Schritt). Eine
+    /// unbekannte Kennung, ein Schwerpunkt, ungültige Zahlen oder dieselben Eingaben ändern
+    /// nichts.
+    pub fn edit_section(&mut self, id: u32, def: SectionDef) {
+        if !def.is_valid() {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::Section(old) = &mut a.kind
+            && *old != def
+        {
+            *old = def;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Benennt die Analyse `id` um (ein Rückgängig-Schritt). Leere oder zu lange Namen und
+    /// unbekannte Kennungen ändern nichts.
+    pub fn rename_analysis(&mut self, id: u32, name: String) {
+        let name = name.trim().to_string();
+        if name.is_empty() || name.chars().count() > MAX_MATERIAL_TEXT_CHARS {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && a.name != name
+        {
+            a.name = name;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Blendet die Analyse `id` ein oder aus (ein Rückgängig-Schritt). Wird ein Querschnitt
+    /// eingeblendet, werden im selben Schritt alle anderen Querschnitte ausgeblendet; Schwerpunkte
+    /// bleiben, wie sie sind.
+    pub fn set_analysis_visible(&mut self, id: u32, on: bool) {
+        let analyses = &mut self.materials.analyses;
+        let Some(pos) = analyses.iter().position(|a| a.id == id) else {
+            return;
+        };
+        if analyses[pos].visible == on {
+            return;
+        }
+        if analyses[pos].section().is_some() {
+            // Ein- oder ausgeblendet: Er war zuletzt sichtbar oder ist es jetzt.
+            if on {
+                hide_sections(analyses);
+            }
+            self.last_section = Some(id);
+        }
+        analyses[pos].visible = on;
+        self.drawing_edits += 1;
+    }
+
+    /// Auge am Ordner „Analyse“ (ein einziger Rückgängig-Schritt, wenn sich etwas ändert):
+    /// `true` blendet alle Schwerpunkte ein und, weil höchstens ein Querschnitt sichtbar ist,
+    /// genau einen Querschnitt: Ist schon einer sichtbar, bleibt er; sonst der zuletzt sichtbare,
+    /// wenn es ihn noch gibt, sonst der neueste (letzte der Liste). `false` blendet alles aus.
+    pub fn set_all_analyses_visible(&mut self, on: bool) {
+        let analyses = &mut self.materials.analyses;
+        let mut changed = false;
+        if on {
+            let shown = analyses
+                .iter()
+                .find(|a| a.visible && a.section().is_some())
+                .map(|a| a.id);
+            let remembered = self.last_section.filter(|id| {
+                analyses
+                    .iter()
+                    .any(|a| a.id == *id && a.section().is_some())
+            });
+            let newest = analyses
+                .iter()
+                .rev()
+                .find(|a| a.section().is_some())
+                .map(|a| a.id);
+            let section = shown.or(remembered).or(newest);
+            for a in analyses.iter_mut() {
+                let want = a.section().is_none() || Some(a.id) == section;
+                if want != a.visible {
+                    a.visible = want;
+                    changed = true;
+                }
+            }
+            if section.is_some() {
+                self.last_section = section;
+            }
+        } else {
+            if let Some(a) = analyses.iter().find(|a| a.visible && a.section().is_some()) {
+                self.last_section = Some(a.id);
+            }
+            for a in analyses.iter_mut() {
+                if a.visible {
+                    a.visible = false;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Löscht die Analyse `id` (ein Rückgängig-Schritt). Der Zähler bleibt: Die Kennung wird nie
+    /// wieder vergeben.
+    pub fn delete_analysis(&mut self, id: u32) {
+        let before = self.materials.analyses.len();
+        self.materials.analyses.retain(|a| a.id != id);
+        if self.materials.analyses.len() != before {
+            self.drawing_edits += 1;
+        }
+    }
+}
+
+/// Blendet alle Querschnitte aus.
+fn hide_sections(analyses: &mut [Analysis]) {
+    for a in analyses {
+        if a.section().is_some() {
+            a.visible = false;
+        }
+    }
+}
+
+/// Die Körper ohne Doppelte, in der Reihenfolge des ersten Auftretens.
+fn unique_bodies(bodies: Vec<BodyKey>) -> Vec<BodyKey> {
+    let mut seen = HashSet::new();
+    bodies.into_iter().filter(|b| seen.insert(*b)).collect()
+}

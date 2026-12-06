@@ -25,7 +25,7 @@ use planora_exchange::{
 };
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
 use planora_feature::{
-    BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CenterOfMassAnalysis, CopySource,
+    Analysis, AnalysisKind, BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CopySource,
     CopyTarget, CurveSource, DocAppearances, DocMaterials, EdgeCopy, EdgeRef, FaceAppearance,
     FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId, IncludeRef,
     IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS,
@@ -38,9 +38,9 @@ use planora_feature::{
 };
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
-    SectionData, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups, SpunAxis, SpunSelection,
-    SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId, TimelineGroups, UserPose, UserSet,
-    check_props,
+    SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups,
+    SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId,
+    TimelineGroups, UserPose, UserSet, check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
@@ -63,7 +63,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 28;
+pub const FORMAT_VERSION: u32 = 29;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -74,7 +74,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 28
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 29
+/// mit mindestens einer Querschnittanalyse (Querschnitt 10c; Schwerpunkte allein bleiben bei 25), 28
 /// mit mindestens einer Zeitleistengruppe (Kennungen und `next` gehen nie in die Datei), 27
 /// mit Erscheinungsbild-Daten oder einer Material-Kopie, deren Farbe oder Glanz vom
 /// Bibliothekswert abweicht ([`needs_appearances`], Erscheinungsbild §9), 26
@@ -120,7 +121,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    if !s.timeline_groups.groups.is_empty() {
+    if s.materials.analyses.iter().any(|a| a.section().is_some()) {
+        29
+    } else if !s.timeline_groups.groups.is_empty() {
         28
     } else if needs_appearances(s) {
         27
@@ -3247,17 +3250,65 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
                 material: id.clone(),
             })
             .collect(),
+        // Querschnitte stehen nur in ihrer eigenen Liste (Format 29), nie hier.
         analysen: m
             .analyses
             .iter()
+            .filter(|a| a.section().is_none())
             .map(|a| AnalyseDto {
                 kennung: u64::from(a.id),
                 name: a.name.clone(),
-                koerper: a.bodies.iter().map(key).collect(),
+                koerper: a.bodies().iter().map(key).collect(),
                 aus: !a.visible,
             })
             .collect(),
+        querschnitte: m
+            .analyses
+            .iter()
+            .filter_map(|a| a.section().map(|def| section_to(a, def)))
+            .collect(),
         naechste_analyse: u64::from(m.next_analysis),
+    })
+}
+
+fn section_to(a: &Analysis, def: &SectionDef) -> QuerschnittDto {
+    QuerschnittDto {
+        kennung: u64::from(a.id),
+        name: a.name.clone(),
+        aus: !a.visible,
+        ebene: base_to(&def.base),
+        abstand: def.offset_mm,
+        winkel: def.angle_deg,
+        umgekehrt: def.flipped,
+        farbe: match def.color {
+            SectionColor::FromBody => None,
+            SectionColor::Custom(c) => Some(c),
+        },
+        schraffur: def.hatch,
+    }
+}
+
+fn section_from(origin: &str, id: u32, q: &QuerschnittDto) -> Result<Analysis> {
+    let label = || tr!("proj-l-material-sections");
+    let offset_mm = num(origin, &label, q.abstand)?;
+    if !q.winkel.is_finite() || q.winkel.abs() > 180.0 {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-section-bad-angle", name = q.name.as_str()),
+        ));
+    }
+    Ok(Analysis {
+        id,
+        name: q.name.clone(),
+        visible: !q.aus,
+        kind: AnalysisKind::Section(SectionDef {
+            base: base_from(origin, &q.name, &q.ebene)?,
+            offset_mm,
+            angle_deg: q.winkel,
+            flipped: q.umgekehrt,
+            color: q.farbe.map_or(SectionColor::FromBody, SectionColor::Custom),
+            hatch: q.schraffur,
+        }),
     })
 }
 
@@ -3312,20 +3363,59 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             return Err(bad(tr!("proj-materials-body-twice")));
         }
     }
-    let mut analyses = Vec::with_capacity(d.analysen.len());
+    if d.analysen.len() + d.querschnitte.len() > MAX_FILE_ANALYSES {
+        return Err(bad(tr!(
+            "proj-too-many",
+            what = tr!("proj-l-material-analyses")
+        )));
+    }
+    let mut analyses = Vec::with_capacity(d.analysen.len() + d.querschnitte.len());
     let bad_id = || bad(tr!("proj-materials-bad-analysis-id"));
-    for a in &d.analysen {
-        // Kennungen beginnen bei 1 (das Programm vergibt 0 nie).
-        let id = u32::try_from(a.kennung)
+    // Kennungen beginnen bei 1 (das Programm vergibt 0 nie).
+    let id_of = |k: u64| {
+        u32::try_from(k)
             .ok()
             .filter(|&id| id != 0)
-            .ok_or_else(bad_id)?;
-        analyses.push(CenterOfMassAnalysis {
-            id,
-            name: a.name.clone(),
-            bodies: a.koerper.iter().map(|k| body(*k)).collect::<Result<_>>()?,
-            visible: !a.aus,
-        });
+            .ok_or_else(bad_id)
+    };
+    // Beide Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach Kennung,
+    // die Reihenfolge je Liste bleibt.
+    let (mut i, mut j) = (0, 0);
+    while i < d.analysen.len() || j < d.querschnitte.len() {
+        let take_section = match (d.analysen.get(i), d.querschnitte.get(j)) {
+            (Some(a), Some(q)) => q.kennung < a.kennung,
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        if take_section {
+            let q = &d.querschnitte[j];
+            j += 1;
+            analyses.push(section_from(origin, id_of(q.kennung)?, q)?);
+        } else {
+            let a = &d.analysen[i];
+            i += 1;
+            analyses.push(Analysis::center_of_mass(
+                id_of(a.kennung)?,
+                a.name.clone(),
+                a.koerper.iter().map(|k| body(*k)).collect::<Result<_>>()?,
+                !a.aus,
+            ));
+        }
+    }
+    // Höchstens ein Querschnitt ist sichtbar (Spec): der erste in Listenordnung bleibt.
+    let mut seen_visible = false;
+    for a in analyses.iter_mut().filter(|a| a.section().is_some()) {
+        if a.visible && seen_visible {
+            a.visible = false;
+        }
+        seen_visible |= a.visible;
+    }
+    // Mit Querschnitten muss jede Kennung einmalig sein (die Listen teilen sich den Zähler).
+    if !d.querschnitte.is_empty() {
+        let mut ids = HashSet::new();
+        if !analyses.iter().all(|a| ids.insert(a.id)) {
+            return Err(bad_id());
+        }
     }
     // Zähler: nie kleiner als die größte Kennung + 1 (fehlend heißt: aus den Kennungen ableiten).
     let mut derived = 0u32;
@@ -5318,6 +5408,21 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-feat-timeline-groups"),
                 format = "28"
+            ),
+        ));
+    }
+    if file.format < 29
+        && file
+            .materialien
+            .as_ref()
+            .is_some_and(|m| !m.querschnitte.is_empty())
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-section-analyses"),
+                format = "29"
             ),
         ));
     }

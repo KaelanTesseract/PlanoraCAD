@@ -4157,3 +4157,46 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - E7-022 (Tag für `--tag` fehlt), E2-053 (`deps-check`, erster Lauf nach dem Push), E2-057 und L-E7-041 (Schritte im CHANGELOG beim Release), E3-012 (Zuordnung prüfen: sagt selbst, es gehört zu Etappe 2).
   - E2-010 (OneDrive-Platzhalter, nur auf einer echten Umgebung prüfbar).
 - **Gesamtprüfung steht aus:** voller Lauf aller Tests unter Windows und WSL (Ubuntu; mehrere Unix-Tests aus Task 3 und der Symlink-Zweig aus Task 13 sind nur dort wirklich geprüft), fmt, clippy, `deny`, danach Aufgaben-Notiz im Vault. Der Merge nur auf „bitte mergen“.
+- **Querschnittanalyse T1 (Ruling K1):** Das Feld `bodies` der Schwerpunkt-Analyse ist jetzt die Methode `Analysis::bodies()` (und `CenterOfMassAnalysis` heißt `Analysis::center_of_mass(..)`). In `format_25.rs`, `center_of_mass.rs` und `history.rs` hat sich nur die Schreibweise geändert, die Prüfungen sind dieselben. Der Dateischreiber (`convert.rs`) schreibt Querschnitte noch nicht, das kommt in Task 2 (Format 29).
+
+## Querschnittanalyse (10c) (2026-12-05, Zweig feature/querschnitt)
+
+- **Torus-Prüfkörper (Task 6/7):** Die Tests für „Torus schräg geschnitten ergibt keine Kontur“ (`planora-measure/tests/section.rs`, `torus_plane_is_unsupported_not_wrong`; `planora-app/tests/section_cache.rs`, `failed_body_does_not_hide_others`) nehmen einen gedrehten Körper aus einem Kreisbogen-Profil, nicht wie im Plan eine Bohrung mit gerundeter Kante. Beide haben eine Torusfläche; der Measure-Test prüft `SectionError::Unsupported { surface: "Torus" }`, der App-Test nur, dass der Körper keine Kontur bekommt. Ein Test mit echter Rundung an einer Bohrung folgt, sobald Rundungen am Körper im Test einfach zu bauen sind.
+- **Nur ein Griff im Fenster (Task 8):** Wie in den Ebenen-Fenstern (`plane_dialog`) zeigt das Fenster „Querschnittanalyse“ nur den Griff des aktiven Zahlenfelds, den Pfeil beim Abstand oder den Drehbogen beim Winkel. Fusion zeigt beide gleichzeitig. Der Pfeil steht entlang der Normale der Bezugsebene (nicht der gedrehten Schnittebene), der Drehbogen um die feste Achse aus `section_axis`. Zieht man den Bogen über ±180° hinaus, springt der Winkel ins Feld auf den gleichen Winkel im Bereich −180…180.
+- **Test „ohne Auftrag beim Ziehen“ (Task 8):** `drag_distance_grip_updates_field_and_preview_without_job` prüft, dass `SectionCache.started` während des Zugs gleich bleibt und nach dem Loslassen um einen steigt. Der Wert vor dem Zug ist 1, nicht 0: Schon die Wahl der Ebene startet den ersten Auftrag.
+
+- **Annahmen aus der Spec (Claude, zum Prüfen):**
+  - Drehpunkt (Handtest-Korrektur 2026-12-06): Bei einer ebenen Fläche drehen und verschieben Winkel und Abstand um die Flächenmitte (Mitte des Hüllquaders der Fläche im Netz mit fester Sehnentoleranz, in die Ebene gelegt), nicht mehr um den Ebenenursprung des Kernels (eine Flächenecke). Pfeil und Drehbogen stehen beide dort. Grund- und Konstruktionsebenen behalten ihren Ursprung. Format 29 ist unveröffentlicht, daher keine Umstellung alter Dateien. Bei Flächen mit gekrümmtem Rand hängt die Mitte leicht von der festen Zerlegung ab; sie ist aber bei jedem Laden gleich. Das Ebenen-Rechteck nimmt dieselbe Hüllquader-Regel, misst aber am Anzeigenetz; bei rundem Rand können beide um die Sehnenabweichung auseinanderliegen. Ohne Netz der Fläche bleibt der Ursprung des Kernel-Rahmens (gleiche Ebene, nur anderer Drehpunkt). Die App merkt sich die Mitte je Körperstand (`bodies_revision`) und Flächenverweis; Zeichnungsänderungen zerlegen den Körper nicht neu.
+  - Eigenschaften-Feld (Handtest-Korrektur 2026-12-06): Ein gewählter Querschnitt zeigt Name, Ebene (bei ungültigem Bezug mit Hinweis darunter), Abstand, Winkel, Umkehren, Schnittfarbe und Schraffur statt der Schwerpunkt-Felder.
+  - Drehachse des Winkels (Spec L65-69): Gemeint ist die Welt-X-Achse, in die Ebene projiziert; liegt sie unter 10° zur Normale, nimmt das Programm die Welt-Y-Achse. Ein positiver Winkel folgt der Rechte-Hand-Regel. Grundebenen: XY nimmt X, XZ nimmt X, YZ nimmt Y. Die Regel gehört zum Dateiformat.
+  - Höchstens ein Querschnitt ist gleichzeitig sichtbar (Spec L86-88). Schwerpunkte sind davon unabhängig.
+  - Ein Querschnitt steht nicht in der Zeitleiste (Spec L94-98). Seine Ebene wird am aktuellen Stand berechnet, also an der Stelle des Markers; der Zwischenspeicher hängt am Modellstand am Marker.
+  - Ebene auf einer Fläche bei Abstand 0 (Spec L102-107): Man sieht nur Luft, der Körper wirkt unverändert. Flächen, die in der Ebene liegen, geben weder Füllung noch Kontur. Die Ebene auf der Grafikkarte ist um die Schnitttoleranz versetzt.
+  - Die Ausblend-Seite gilt für Körper, Kanten und Netzkörper. Skizzen, Hilfsgeometrie, Ursprung und Analysesymbole werden nicht geschnitten (Spec L108-110).
+  - Schraffur: Linien unter 45° (Spec L113-114). Den Abstand regelt das Ruling unten.
+  - Ein sichtbarer Querschnitt wirkt überall, wie in Fusion, über denselben Zeichen- und Auswahlweg; auch Vorschau-Körper werden geschnitten (Spec L119-122).
+  - Netzkörper werden ausgeblendet, aber nicht gefüllt (Spec L165-166).
+  - Freiformflächen oder ein anderer Kernelfehler: keine Kontur, die Füllung bleibt, Hinweis „Genaue Kontur für N Körper nicht verfügbar“ (Spec L176-178).
+- **Plan-Entscheidungen (Kurzfassung, Einzelheiten in den Einträgen oben und in Ruling K1):**
+  - Griff: nur der Griff des aktiven Zahlenfelds, wie oben beschrieben.
+  - Schwerpunkt-Schnittstelle: `CenterOfMassAnalysis` ist durch `Analysis` ersetzt (`Analysis::center_of_mass(..)`, `Analysis::bodies()`). In den Schwerpunkt-Tests hat sich nur die Schreibweise geändert, die Prüfungen sind gleich (Ruling K1).
+  - Torus-Lücke: siehe Einträge oben (Torus-Prüfkörper, Task 6/7).
+- **Festlegungen des Controllers und Grenzen:**
+  - Dateischlüssel `proj-feat-section-analyses`, weil `proj-feat-section` schon für die Schnittansichten belegt ist.
+  - Beim Laden bleibt nur der erste sichtbare Querschnitt sichtbar.
+  - Messwerte stehen im Fenster „Messen“; es gibt keine eigene Statuszeile dafür. Die Angabe „Statuszeile“ in Spec L132 ist damit überholt.
+  - Eine Schnittkante gewinnt gegen eine Modellkante nur, wenn sie im Bild nicht weiter vom Zeiger entfernt ist (bei Gleichstand die Schnittkante). Gegen Flächen, Ecken, Skizzenkurven usw. gewinnt sie wie bisher innerhalb von 6 Punkten.
+  - Schnittkanten haben keine Fangpunkte.
+  - Das Fangen von 3D-Skizzen an Körperecken (`body_vertices`) ignoriert Schnitt und Slice.
+  - Das Auge am Ordner „alle einblenden“ blendet alle Schwerpunkte und genau einen Querschnitt ein: den schon sichtbaren, sonst den zuletzt sichtbaren, sonst den neuesten der Liste (Handtest-Korrektur 2026-12-06, ersetzt Ruling K2; wie Fusion zeigt das Ordner-Auge die Analysen). Ein Rückgängig-Schritt. Der „zuletzt sichtbare“ ist nur ein Hinweis im Speicher (`Document::last_section`, gesetzt beim Anlegen und beim Ein- oder Ausblenden eines Querschnitts und beim Ausblenden über den Ordner; ein neuer Schwerpunkt ändert ihn nicht): nicht gespeichert, nicht rückgängig gemacht; nach dem Laden zählt erst ein Ein- oder Ausblenden. „Alle ausblenden“ blendet alles aus.
+  - Der Schraffurabstand ist in physischen Pixeln angegeben und wird nicht mit der Skalierung der Anzeige umgerechnet. Das ersetzt die 8 px in Spec L113.
+  - Schneidet die Nahebene der Kamera einen Körper, kann dort die Füllung fehlen.
+  - Der Tiefenpuffer hat jetzt 24 Bit plus Stencil. Beim Handtest auf flackernde Kanten achten.
+  - Netzkörper werden ausgeblendet, nicht gefüllt (Spec L165-166).
+  - Ein Schnitt einer Ebene mit einem Torus ist nicht unterstützt: keine genaue Kontur, stattdessen ein Hinweis.
+- **Zurückgestellt nach der Schlussprüfung (nicht behoben):**
+  - Die Konturrechnung lässt sich nicht abbrechen: Je Körper läuft ein eigener Thread bis zum Ende, und Änderungen an der Körperliste starten sofort neue Aufträge ohne Verzögerung. Bei sehr vielen Körpern kann das kurz Rechenzeit kosten.
+  - Der Stencil-Weg der Schnittfüllung hat keinen Test auf der Grafikkarte (kein Offscreen-Test); er ist nur im Handtest geprüft.
+  - Beim Messen wird das Netz der Körper bei jedem Bild unter dem Zeiger neu zerlegt (`measure_target.rs`). Bei großen Modellen kann das ruckeln; ein Zwischenspeicher wäre besser.
+  - Die Auge-Regel am Ordner „Analyse“ ist seit dem Handtest geändert (siehe oben, ersetzt Ruling K2). In einer alten Version geht das Ordner-Auge wie die Zeilen-Augen.
+- **Handtest steht aus:** 1920×1080, Quader mit Bohrung, Rohr, mehrere Körper, Umkehren, Farbe, Schraffur, Wandstärke messen, Speichern und Laden, ungültige Bezugsfläche. Erst nach Dennis' Go.

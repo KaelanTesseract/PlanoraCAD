@@ -27,6 +27,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Protokoll je Zusatzmodul („Protokoll …“ im Fenster „Zusatzmodule“): Einträge des Moduls, Fehler, Entscheidungen zu Rechten, Zeitüberschreitungen und Abstürze, mit Filter, Suche, „Leeren“ und „Kopieren“. Stürzt ein Entwicklungs-Modul ab, steht im Protokoll ein Aufrufstapel mit Funktionsnamen, Datei und Zeile (dafür braucht der Bau Debug-Angaben).
 - Lizenzen von Zusatzmodulen: Das Fenster „Zusatzmodule“ zeigt je Modul die Lizenzen aller enthaltenen Bibliotheken mit dem Lizenztext. Ältere Pakete ohne Liste zeigen „keine Angaben“.
 - Das Beispiel-Modul „Zahnrad“ zeigt jetzt fast alles an einem Modul, darunter „Gegenrad einfügen“ im Kontextmenü, eine Einstellungsseite und „Zahnradsatz aus Liste“ als Hintergrundaufgabe mit „Abbrechen“.
+- Querschnittanalyse (Prüfen → Querschnittanalyse …): Eine Ebene schneidet das Modell auf und zeigt die Innenseite des Schnitts farbig. Abstand und Winkel stellst du im Fenster ein oder ziehst den Griff in der Ansicht; die Ebene lässt sich umkehren, Farbe und Schraffur wählst du selbst. Im Fenster „Messen“ lassen sich Schnittkanten und Schnittflächen messen, zum Beispiel die Wandstärke eines Rohrs. Jeder Schnitt steht im Ordner „Analyse“, sichtbar ist immer nur einer. Körper, deren genaue Kontur noch nicht berechnet werden kann, zeigen einen Hinweis statt einer Linie. Dateien mit Querschnitten können ältere Programmversionen nicht öffnen.
 
 ### Geändert
 

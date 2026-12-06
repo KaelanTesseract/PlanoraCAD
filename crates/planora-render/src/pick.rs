@@ -1,5 +1,5 @@
 use crate::camera::OrbitCamera;
-use crate::stroke::{SLICE_EPS, slice_cuts};
+use crate::stroke::{Cuts, SLICE_EPS};
 use glam::{Vec2, Vec3};
 use planora_kernel::{Edge, Face, Id};
 use planora_math::{DVec2, DVec3, Frame};
@@ -86,12 +86,9 @@ fn closest_on_segment(p: Vec2, a: Vec2, b: Vec2) -> (Vec2, f32) {
     (a + ab * s, s)
 }
 
-/// Der Teil der Strecke `a..b`, den Slice stehen lässt (`n·p + d <= SLICE_EPS`); ohne Ebene die
-/// ganze Strecke, `None`, wenn sie ganz weggeschnitten ist.
-fn keep_segment(slice: Option<[f32; 4]>, a: DVec3, b: DVec3) -> Option<(DVec3, DVec3)> {
-    let Some(plane) = slice else {
-        return Some((a, b));
-    };
+/// Der Teil der Strecke `a..b`, den eine Ebene stehen lässt (`n·p + d <= SLICE_EPS`); `None`, wenn
+/// sie ganz weggeschnitten ist.
+fn keep_segment_plane(plane: [f32; 4], a: DVec3, b: DVec3) -> Option<(DVec3, DVec3)> {
     let [nx, ny, nz, d] = plane.map(f64::from);
     let n = DVec3::new(nx, ny, nz);
     let eps = f64::from(SLICE_EPS);
@@ -105,6 +102,16 @@ fn keep_segment(slice: Option<[f32; 4]>, a: DVec3, b: DVec3) -> Option<(DVec3, D
             Some(if va > 0.0 { (at, b) } else { (a, at) })
         }
     }
+}
+
+/// Der Teil der Strecke `a..b`, den beide Ebenen von `cuts` stehen lassen; ohne Ebene die ganze
+/// Strecke, `None`, wenn sie ganz weggeschnitten ist.
+fn keep_segment(cuts: Cuts, a: DVec3, b: DVec3) -> Option<(DVec3, DVec3)> {
+    let mut seg = (a, b);
+    for plane in [cuts.slice, cuts.section].into_iter().flatten() {
+        seg = keep_segment_plane(plane, seg.0, seg.1)?;
+    }
+    Some(seg)
 }
 
 /// Punkt der Strecke `a..b`, der dem Strahl am nächsten liegt (Parameter auf 0..1 begrenzt).
@@ -134,11 +141,19 @@ pub fn pick_edge(
     max_px: f32,
     occluder: Option<f32>,
 ) -> Option<EdgeHit> {
-    pick_edge_sliced(mesh, camera, viewport, cursor, max_px, occluder, None)
+    pick_edge_sliced(
+        mesh,
+        camera,
+        viewport,
+        cursor,
+        max_px,
+        occluder,
+        Cuts::default(),
+    )
 }
 
-/// Wie [`pick_edge`], mit der Schnittebene von Slice ([`crate::slice_plane`]): Jede Strecke wird
-/// vorher an der Ebene gekürzt, ganz weggeschnittene zählen nicht. So verdrängt keine
+/// Wie [`pick_edge`], mit den Schnittebenen ([`Cuts`]: Slice und Querschnitt): Jede Strecke wird
+/// vorher an den Ebenen gekürzt, ganz weggeschnittene zählen nicht. So verdrängt keine
 /// weggeschnittene Kante eine sichtbare, und der weggeschnittene Teil einer Kante trifft nicht.
 pub fn pick_edge_sliced(
     mesh: &Mesh,
@@ -147,7 +162,7 @@ pub fn pick_edge_sliced(
     cursor: Vec2,
     max_px: f32,
     occluder: Option<f32>,
-    slice: Option<[f32; 4]>,
+    cuts: Cuts,
 ) -> Option<EdgeHit> {
     if !(viewport.x >= 1.0 && viewport.y >= 1.0 && viewport.is_finite() && cursor.is_finite()) {
         return None;
@@ -161,7 +176,7 @@ pub fn pick_edge_sliced(
     let mut best: Option<EdgeHit> = None;
     for line in &mesh.edge_lines {
         for seg in line.points.windows(2) {
-            let Some((da, db)) = keep_segment(slice, seg[0], seg[1]) else {
+            let Some((da, db)) = keep_segment(cuts, seg[0], seg[1]) else {
                 continue;
             };
             let (wa, wb) = (to_vec3(da), to_vec3(db));
@@ -255,10 +270,18 @@ pub fn pick_vertex(
     max_px: f32,
     occluder: Option<f32>,
 ) -> Option<(usize, Id<Edge>, bool)> {
-    pick_vertex_sliced(meshes, camera, viewport, cursor, max_px, occluder, None)
+    pick_vertex_sliced(
+        meshes,
+        camera,
+        viewport,
+        cursor,
+        max_px,
+        occluder,
+        Cuts::default(),
+    )
 }
 
-/// Wie [`pick_vertex`], mit der Schnittebene von Slice: weggeschnittene Ecken zählen nicht und
+/// Wie [`pick_vertex`], mit den Schnittebenen ([`Cuts`]): weggeschnittene Ecken zählen nicht und
 /// verdrängen keine sichtbaren.
 pub fn pick_vertex_sliced(
     meshes: &[(usize, &Mesh)],
@@ -267,7 +290,7 @@ pub fn pick_vertex_sliced(
     cursor: Vec2,
     max_px: f32,
     occluder: Option<f32>,
-    slice: Option<[f32; 4]>,
+    cuts: Cuts,
 ) -> Option<(usize, Id<Edge>, bool)> {
     if !(viewport.x >= 1.0 && viewport.y >= 1.0 && viewport.is_finite() && cursor.is_finite()) {
         return None;
@@ -285,7 +308,7 @@ pub fn pick_vertex_sliced(
                 continue;
             };
             for (end, p) in [(false, *first), (true, *last)] {
-                if slice.is_some_and(|plane| slice_cuts(plane, p)) {
+                if cuts.cuts(p) {
                     continue;
                 }
                 let world = to_vec3(p);

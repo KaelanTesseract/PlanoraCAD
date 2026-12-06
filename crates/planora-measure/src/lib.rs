@@ -7,12 +7,16 @@ mod element;
 mod exact;
 mod mass;
 mod region;
+mod section;
 mod values;
 
 pub use angle::{Center, CirclePair, Direction, angle, center, circle_pair, direction, full_turn};
 pub use closest::{closest, warm};
 pub use element::{Cancel, Closest, Element, MeasureError};
 pub use mass::{BodyMass, MassError, mass_properties};
+pub use section::{
+    ContourError, SectionContour, SectionRegion, Seg, contour_from_pieces, section_contour,
+};
 pub use values::{
     Circle, curve_length, edge_circle, edge_length, face_area, face_circle, face_radius,
     loop_length, mesh_area, profile_area, profile_length,

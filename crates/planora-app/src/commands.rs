@@ -233,6 +233,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::Appearance => crate::appearance_dialog::open(ws),
         Action::Properties => crate::properties_dialog::open(ws),
         Action::CenterOfMass => crate::center_of_mass::open(ws),
+        Action::SectionAnalysis => crate::section_analysis::open(ws),
         Action::SketchRedefinePlane => {
             let state = &mut ws.active_tab_mut().state;
             let sketch = state

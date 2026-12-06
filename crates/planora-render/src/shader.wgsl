@@ -6,6 +6,10 @@ struct Uniforms {
     // Augenpunkt der Kamera (Welt) für das Glanzlicht; Lage wie in `gpu.rs` (Test dort).
     eye: vec4<f32>,
     slice_on: f32,
+    // Querschnitt (10c): Ebene n·p + d = 0, feste Seite (n zeigt zur ausgeblendeten); nur bei
+    // section_on > 0,5. Lage wie in `gpu.rs`.
+    section: vec4<f32>,
+    section_on: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -16,6 +20,11 @@ const SLICE_EPS: f32 = 0.001;
 // Liegt `p` auf der Kameraseite vor der Schnittebene? Dann fällt der Bildpunkt weg.
 fn sliced(p: vec3<f32>) -> bool {
     return u.slice_on > 0.5 && dot(u.slice.xyz, p) + u.slice.w > SLICE_EPS;
+}
+
+// Liegt `p` auf der ausgeblendeten Seite der Querschnittebene?
+fn sectioned(p: vec3<f32>) -> bool {
+    return u.section_on > 0.5 && dot(u.section.xyz, p) + u.section.w > SLICE_EPS;
 }
 
 struct FaceOut {
@@ -51,7 +60,7 @@ const SHININESS_MAX: f32 = 96.0;
 
 @fragment
 fn fs_face(input: FaceOut) -> @location(0) vec4<f32> {
-    if sliced(input.world) {
+    if sliced(input.world) || sectioned(input.world) {
         discard;
     }
     var n = normalize(input.normal);
@@ -94,7 +103,7 @@ fn vs_line(
 // Kanten der Körper: Slice schneidet sie wie die Flächen.
 @fragment
 fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
-    if sliced(input.world) {
+    if sliced(input.world) || sectioned(input.world) {
         discard;
     }
     return input.color;
@@ -103,5 +112,71 @@ fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
 // Raster und Achsen: gehören nicht zu den Körpern, Slice schneidet sie nicht.
 @fragment
 fn fs_grid(input: LineOut) -> @location(0) vec4<f32> {
+    return input.color;
+}
+
+// Querschnitt (10c), Füllung der Schnittflächen: Rechteck in der Ebene je geschnittenem Körper,
+// gezeichnet nur, wo der Stencil den Körper markiert hat (`cap.rs`, Pipeline `cap_fill`).
+// Unbeleuchtet; Slice schneidet es wie die Körper, die Querschnittebene selbst nicht.
+
+// Müssen zu den Konstanten in `cap.rs` passen (Test in `tests/section_cap.rs`).
+const HATCH_SPACING_PX: f32 = 8.0;
+const HATCH_DARKEN: f32 = 0.7;
+
+// Liegt der Bildpunkt (Mitte `p` in Bildpunkten) auf einer Schraffurlinie? 45°, Abstand
+// HATCH_SPACING_PX, 1 px breit; dieselbe Formel wie `hatch_on` in `cap.rs` (Test).
+fn hatch_on(p: vec2<f32>) -> bool {
+    let s = floor(p.x + p.y);
+    return s - HATCH_SPACING_PX * floor(s / HATCH_SPACING_PX) < 1.0;
+}
+
+// Markieren (Pipeline `cap_mark`, Flächenecken): nur die Querschnittseite fällt weg, Slice
+// nicht. Sonst begänne die gezählte Strecke an der Slice-Ebene und die Parität im Stencil wäre
+// falsch. Schreibt keine Farbe.
+@fragment
+fn fs_cap_mark(input: FaceOut) -> @location(0) vec4<f32> {
+    if sectioned(input.world) {
+        discard;
+    }
+    return input.color;
+}
+
+struct CapOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) world: vec3<f32>,
+    @location(2) hatch: f32,
+};
+
+@vertex
+fn vs_cap(
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) hatch: f32,
+) -> CapOut {
+    var out: CapOut;
+    out.clip = u.view_proj * vec4<f32>(position, 1.0);
+    out.color = color;
+    out.world = position;
+    out.hatch = hatch;
+    return out;
+}
+
+@fragment
+fn fs_cap(input: CapOut) -> @location(0) vec4<f32> {
+    if sliced(input.world) {
+        discard;
+    }
+    var rgb = input.color.rgb;
+    if input.hatch > 0.5 && hatch_on(input.clip.xy) {
+        rgb = rgb * HATCH_DARKEN;
+    }
+    return vec4<f32>(rgb, 1.0);
+}
+
+// Zurücksetzen (Pipeline `cap_reset`): dasselbe Rechteck ohne Verwerfen, setzt nur den Stencil
+// auf 0. Schreibt keine Farbe.
+@fragment
+fn fs_cap_reset(input: CapOut) -> @location(0) vec4<f32> {
     return input.color;
 }

@@ -124,9 +124,55 @@ pub fn show_content(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+/// Gewählte Analyse: ein Querschnitt zeigt seine Eingaben ([`section`]), ein Schwerpunkt
+/// ([`center_of_mass`]) Koordinaten und Gesamtmasse.
+fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
+    match state.document.analysis(id).and_then(|a| a.section()) {
+        Some(def) => section(ui, state, id, def),
+        None => center_of_mass(ui, state, id),
+    }
+}
+
+/// Querschnittanalyse (10c): Name, Ebene (bei ungültigem Bezug mit Hinweis), Abstand, Winkel,
+/// Umkehren, Schnittfarbe und Schraffur.
+fn section(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature::SectionDef) {
+    use planora_feature::SectionColor;
+    let yes_no = |b: bool| if b { tr!("props-yes") } else { tr!("props-no") };
+    row(
+        ui,
+        &tr!("props-name"),
+        theme::value(crate::center_of_mass::analysis_name(state, id)),
+    );
+    let plane = crate::plane_dialog::describe(
+        state,
+        &crate::plane_dialog::SlotValue::Base(def.base.clone()),
+    );
+    row(ui, &tr!("section-plane"), theme::value(plane));
+    if crate::section_analysis::has_warning(state, id) {
+        ui.add(egui::Label::new(egui::RichText::new(tr!("section-base-invalid")).weak()).wrap());
+    }
+    row(ui, &tr!("section-offset"), theme::value(mm(def.offset_mm)));
+    row(
+        ui,
+        &tr!("section-angle"),
+        theme::value(format!("{} °", format_number(def.angle_deg, 2))),
+    );
+    row(ui, &tr!("section-flip"), theme::value(yes_no(def.flipped)));
+    let color = match def.color {
+        SectionColor::FromBody => tr!("section-color-from-body"),
+        SectionColor::Custom(_) => tr!("section-color-custom"),
+    };
+    row(ui, &tr!("section-color"), theme::value(color));
+    row(
+        ui,
+        &tr!("props-section-hatch"),
+        theme::value(yes_no(def.hatch)),
+    );
+}
+
 /// Schwerpunkt-Analyse (10b): Name, Koordinaten in der Welt und Gesamtmasse; „rechnet …“,
 /// solange die Rechnung läuft, sonst der Grund, warum es keinen Wert gibt.
-fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
+fn center_of_mass(ui: &mut egui::Ui, state: &AppState, id: u32) {
     use crate::center_of_mass::{ComStatus, analysis_name, coords_text, mass_text};
     use crate::properties_dialog::{computing, dash};
     row(
