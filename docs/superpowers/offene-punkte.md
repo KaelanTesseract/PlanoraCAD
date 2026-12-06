@@ -4164,3 +4164,32 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
 - **Torus-Prüfkörper (Task 6/7):** Die Tests für „Torus schräg geschnitten ergibt keine Kontur“ (`planora-measure/tests/section.rs`, `torus_plane_is_unsupported_not_wrong`; `planora-app/tests/section_cache.rs`, `failed_body_does_not_hide_others`) nehmen einen gedrehten Körper aus einem Kreisbogen-Profil, nicht wie im Plan eine Bohrung mit gerundeter Kante. Beide haben eine Torusfläche; der Measure-Test prüft `SectionError::Unsupported { surface: "Torus" }`, der App-Test nur, dass der Körper keine Kontur bekommt. Ein Test mit echter Rundung an einer Bohrung folgt, sobald Rundungen am Körper im Test einfach zu bauen sind.
 - **Nur ein Griff im Fenster (Task 8):** Wie in den Ebenen-Fenstern (`plane_dialog`) zeigt das Fenster „Querschnittanalyse“ nur den Griff des aktiven Zahlenfelds, den Pfeil beim Abstand oder den Drehbogen beim Winkel. Fusion zeigt beide gleichzeitig. Der Pfeil steht entlang der Normale der Bezugsebene (nicht der gedrehten Schnittebene), der Drehbogen um die feste Achse aus `section_axis`. Zieht man den Bogen über ±180° hinaus, springt der Winkel ins Feld auf den gleichen Winkel im Bereich −180…180.
 - **Test „ohne Auftrag beim Ziehen“ (Task 8):** `drag_distance_grip_updates_field_and_preview_without_job` prüft, dass `SectionCache.started` während des Zugs gleich bleibt und nach dem Loslassen um einen steigt. Der Wert vor dem Zug ist 1, nicht 0: Schon die Wahl der Ebene startet den ersten Auftrag.
+
+- **Annahmen aus der Spec (Claude, zum Prüfen):**
+  - Drehachse des Winkels (Spec L65-69): Gemeint ist die Welt-X-Achse, in die Ebene projiziert; liegt sie unter 10° zur Normale, nimmt das Programm die Welt-Y-Achse. Ein positiver Winkel folgt der Rechte-Hand-Regel. Grundebenen: XY nimmt X, XZ nimmt X, YZ nimmt Y. Die Regel gehört zum Dateiformat.
+  - Höchstens ein Querschnitt ist gleichzeitig sichtbar (Spec L86-88). Schwerpunkte sind davon unabhängig.
+  - Ein Querschnitt steht nicht in der Zeitleiste (Spec L94-98). Seine Ebene wird am aktuellen Stand berechnet, also an der Stelle des Markers; der Zwischenspeicher hängt am Modellstand am Marker.
+  - Ebene auf einer Fläche bei Abstand 0 (Spec L102-107): Man sieht nur Luft, der Körper wirkt unverändert. Flächen, die in der Ebene liegen, geben weder Füllung noch Kontur. Die Ebene auf der Grafikkarte ist um die Schnitttoleranz versetzt.
+  - Die Ausblend-Seite gilt für Körper, Kanten und Netzkörper. Skizzen, Hilfsgeometrie, Ursprung und Analysesymbole werden nicht geschnitten (Spec L108-110).
+  - Schraffur: Linien unter 45° (Spec L113-114). Den Abstand regelt das Ruling unten.
+  - Ein sichtbarer Querschnitt wirkt überall, wie in Fusion, über denselben Zeichen- und Auswahlweg; auch Vorschau-Körper werden geschnitten (Spec L119-122).
+  - Netzkörper werden ausgeblendet, aber nicht gefüllt (Spec L165-166).
+  - Freiformflächen oder ein anderer Kernelfehler: keine Kontur, die Füllung bleibt, Hinweis „Genaue Kontur für N Körper nicht verfügbar“ (Spec L176-178).
+- **Plan-Entscheidungen (Kurzfassung, Einzelheiten in den Einträgen oben und in Ruling K1):**
+  - Griff: nur der Griff des aktiven Zahlenfelds, wie oben beschrieben.
+  - Schwerpunkt-Schnittstelle: `CenterOfMassAnalysis` ist durch `Analysis` ersetzt (`Analysis::center_of_mass(..)`, `Analysis::bodies()`). In den Schwerpunkt-Tests hat sich nur die Schreibweise geändert, die Prüfungen sind gleich (Ruling K1).
+  - Torus-Lücke: siehe Einträge oben (Torus-Prüfkörper, Task 6/7).
+- **Festlegungen des Controllers und Grenzen:**
+  - Dateischlüssel `proj-feat-section-analyses`, weil `proj-feat-section` schon für die Schnittansichten belegt ist.
+  - Beim Laden bleibt nur der erste sichtbare Querschnitt sichtbar.
+  - Messwerte stehen im Fenster „Messen“; es gibt keine eigene Statuszeile dafür. Die Angabe „Statuszeile“ in Spec L132 ist damit überholt.
+  - Eine Schnittkante gewinnt gegen Modellkanten an derselben Stelle.
+  - Schnittkanten haben keine Fangpunkte.
+  - Das Fangen von 3D-Skizzen an Körperecken (`body_vertices`) ignoriert Schnitt und Slice.
+  - Das Auge am Ordner „alle einblenden“ blendet nur die Schwerpunkte ein (Ruling K2). Gibt es nur ausgeblendete Querschnitte, passiert nichts. „Alle ausblenden“ blendet alles aus.
+  - Der Schraffurabstand ist in physischen Pixeln angegeben und wird nicht mit der Skalierung der Anzeige umgerechnet. Das ersetzt die 8 px in Spec L113.
+  - Schneidet die Nahebene der Kamera einen Körper, kann dort die Füllung fehlen.
+  - Der Tiefenpuffer hat jetzt 24 Bit plus Stencil. Beim Handtest auf flackernde Kanten achten.
+  - Netzkörper werden ausgeblendet, nicht gefüllt (Spec L165-166).
+  - Ein Schnitt einer Ebene mit einem Torus ist nicht unterstützt: keine genaue Kontur, stattdessen ein Hinweis.
+- **Handtest steht aus:** 1920×1080, Quader mit Bohrung, Rohr, mehrere Körper, Umkehren, Farbe, Schraffur, Wandstärke messen, Speichern und Laden, ungültige Bezugsfläche. Erst nach Dennis' Go.
