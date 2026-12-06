@@ -3,18 +3,20 @@
 //! läuft in einem Hintergrund-Job und reicht ein Abbruch-Flag herein.
 
 use crate::state::CHORD_TOLERANCE;
+use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_kernel::boolean::{
-    BoolOp, BooleanError, boolean_cancellable, coincident_contacts_cancellable,
+    BoolOp, BooleanError, ContactReport, boolean_cancellable, coincident_contacts_cancellable,
 };
 use planora_math::{DVec3, Tolerance};
 use planora_measure::MassError;
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Kleinstes Überlappungsvolumen, das als Durchdringung zählt. Ein Schnitt, dessen Volumen höchstens
-/// eine Schicht der Dicke `tol.linear` über einer Fläche von 1 mm² füllt (also `tol.linear` mm³),
-/// ist Rechenrauschen einer Berührung und zählt als Berührung, nicht als Überlappung.
+/// Kleinstes Überlappungsvolumen, das als Durchdringung zählt. Der Wert entspricht
+/// `Tolerance::default().linear` (1e-6; nicht `const`-auswertbar, daher ein Test, der die
+/// Gleichheit prüft): Ein Schnitt, der höchstens eine Schicht dieser Dicke über 1 mm² füllt, ist
+/// Rechenrauschen einer Berührung und zählt als Berührung, nicht als Überlappung.
 pub const MIN_OVERLAP_VOLUME: f64 = 1e-6;
 
 /// Ergebnis der Prüfung eines Körperpaars.
@@ -60,6 +62,68 @@ pub fn candidate_pairs(bounds: &[(DVec3, DVec3)], tol: f64) -> Vec<(usize, usize
     out
 }
 
+/// Ergebnis der Berührprüfung: `Err(None)` heißt abgebrochen, `Err(Some(text))` Fehler.
+type ContactResult = Result<ContactReport, Option<String>>;
+
+/// Ergebnis einer Berührprüfung als Ausgang des Paars. Treffer: mit Option `Contact`, sonst
+/// `Clear`; kein Treffer: `miss`. `None` heißt abgebrochen.
+fn contact_outcome(
+    res: ContactResult,
+    include_contacts: bool,
+    miss: PairOutcome,
+) -> Option<PairCheck> {
+    let report = match res {
+        Ok(r) => r,
+        Err(None) => return None,
+        Err(Some(text)) => {
+            return Some(PairCheck {
+                outcome: PairOutcome::Failed(text),
+                contact_unsupported: false,
+            });
+        }
+    };
+    let outcome = if report.outlines.is_empty() {
+        miss
+    } else if include_contacts {
+        PairOutcome::Contact {
+            outlines: report.outlines,
+        }
+    } else {
+        PairOutcome::Clear
+    };
+    Some(PairCheck {
+        outcome,
+        contact_unsupported: report.unsupported_surfaces,
+    })
+}
+
+/// Ausgang des Paars, wenn die Verschneidung mit `err` endete. Die Berührprüfung `contacts` läuft
+/// nur, wenn der Fehler sie braucht: `EmptyResult` nur mit Option, `AmbiguousContact` und
+/// `ResultInvalid` immer (Spec); alles andere ist `Failed`. `None` heißt abgebrochen.
+fn outcome_for_error(
+    err: BooleanError,
+    include_contacts: bool,
+    contacts: impl FnOnce() -> ContactResult,
+) -> Option<PairCheck> {
+    match err {
+        BooleanError::Cancelled => None,
+        BooleanError::EmptyResult if !include_contacts => Some(PairCheck {
+            outcome: PairOutcome::Clear,
+            contact_unsupported: false,
+        }),
+        BooleanError::EmptyResult => contact_outcome(contacts(), true, PairOutcome::Clear),
+        BooleanError::AmbiguousContact | BooleanError::ResultInvalid(_) => contact_outcome(
+            contacts(),
+            include_contacts,
+            PairOutcome::Failed(err.to_string()),
+        ),
+        err => Some(PairCheck {
+            outcome: PairOutcome::Failed(err.to_string()),
+            contact_unsupported: false,
+        }),
+    }
+}
+
 /// Prüft ein Paar. `include_contacts` schaltet die Suche nach reinen Berührungen ein;
 /// `mass_tol` ist die Genauigkeit der Volumenrechnung. `None` heißt abgebrochen.
 pub fn check_pair(
@@ -70,79 +134,120 @@ pub fn check_pair(
     cancel: &AtomicBool,
 ) -> Option<PairCheck> {
     let tol = Tolerance::default();
-    let mut unsupported = false;
-    // Berührprüfung: `Err(None)` = abgebrochen, `Err(Some(text))` = Fehler.
-    let contacts = |unsupported: &mut bool| -> Result<Vec<Vec<DVec3>>, Option<String>> {
+    let contacts = || -> ContactResult {
         match coincident_contacts_cancellable(a, b, &tol, CHORD_TOLERANCE, cancel) {
-            Ok(r) => {
-                *unsupported = r.unsupported_surfaces;
-                Ok(r.outlines)
-            }
+            Ok(r) => Ok(r),
             Err(BooleanError::Cancelled) => Err(None),
             Err(e) => Err(Some(e.to_string())),
         }
     };
-    let finish = |outcome, contact_unsupported| {
+    let failed = |text: String| {
         Some(PairCheck {
-            outcome,
-            contact_unsupported,
+            outcome: PairOutcome::Failed(text),
+            contact_unsupported: false,
         })
     };
-    // Ergebnis einer Berührprüfung als Ausgang; ohne Treffer `miss`.
-    let contact_outcome = |res: Result<Vec<Vec<DVec3>>, Option<String>>,
-                           miss: PairOutcome,
-                           unsupported: bool|
-     -> Option<PairCheck> {
-        match res {
-            Ok(outlines) if !outlines.is_empty() && include_contacts => {
-                finish(PairOutcome::Contact { outlines }, unsupported)
-            }
-            Ok(outlines) if !outlines.is_empty() => finish(PairOutcome::Clear, unsupported),
-            Ok(_) => finish(miss, unsupported),
-            Err(None) => None,
-            Err(Some(text)) => finish(PairOutcome::Failed(text), unsupported),
-        }
+    let common = match boolean_cancellable(a, b, BoolOp::Intersection, &tol, cancel) {
+        Ok(common) => common,
+        Err(err) => return outcome_for_error(err, include_contacts, contacts),
     };
+    let volume = match planora_measure::mass_properties(&common, mass_tol, &|| {
+        cancel.load(Ordering::Relaxed)
+    }) {
+        Ok(m) => m.volume.abs(),
+        Err(MassError::Cancelled) => return None,
+        Err(_) => return failed(tr!("plugin-model-not-measurable")),
+    };
+    if volume < MIN_OVERLAP_VOLUME {
+        // Rechenrauschen einer Berührung: wie `EmptyResult` behandeln.
+        return outcome_for_error(BooleanError::EmptyResult, include_contacts, contacts);
+    }
+    match tessellate(
+        &common,
+        &TessellationOptions {
+            // Wie die Körpernetze (`AppState::mesh_of` in state.rs).
+            chord_tolerance: CHORD_TOLERANCE,
+        },
+    ) {
+        Ok(mesh) => Some(PairCheck {
+            outcome: PairOutcome::Overlap { volume, mesh },
+            contact_unsupported: false,
+        }),
+        Err(e) => failed(e.to_string()),
+    }
+}
 
-    match boolean_cancellable(a, b, BoolOp::Intersection, &tol, cancel) {
-        Ok(common) => {
-            let volume = match planora_measure::mass_properties(&common, mass_tol, &|| {
-                cancel.load(Ordering::Relaxed)
-            }) {
-                Ok(m) => m.volume.abs(),
-                Err(MassError::Cancelled) => return None,
-                Err(e) => return finish(PairOutcome::Failed(format!("{e:?}")), false),
-            };
-            if volume < MIN_OVERLAP_VOLUME {
-                if !include_contacts {
-                    return finish(PairOutcome::Clear, false);
-                }
-                let res = contacts(&mut unsupported);
-                return contact_outcome(res, PairOutcome::Clear, unsupported);
-            }
-            match tessellate(
-                &common,
-                &TessellationOptions {
-                    // Wie die Körpernetze (`AppState::mesh_of` in state.rs).
-                    chord_tolerance: CHORD_TOLERANCE,
-                },
-            ) {
-                Ok(mesh) => finish(PairOutcome::Overlap { volume, mesh }, false),
-                Err(e) => finish(PairOutcome::Failed(e.to_string()), false),
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(n: usize, unsupported: bool) -> ContactResult {
+        Ok(ContactReport {
+            outlines: vec![vec![DVec3::ZERO]; n],
+            unsupported_surfaces: unsupported,
+        })
+    }
+
+    #[test]
+    fn min_overlap_volume_equals_default_tolerance() {
+        assert_eq!(MIN_OVERLAP_VOLUME, Tolerance::default().linear);
+    }
+
+    #[test]
+    fn ambiguous_contact_with_hit_is_clear_without_option() {
+        let r =
+            outcome_for_error(BooleanError::AmbiguousContact, false, || report(1, false)).unwrap();
+        assert!(matches!(r.outcome, PairOutcome::Clear));
+    }
+
+    #[test]
+    fn ambiguous_contact_with_hit_is_contact_with_option() {
+        let r =
+            outcome_for_error(BooleanError::AmbiguousContact, true, || report(1, false)).unwrap();
+        assert!(matches!(r.outcome, PairOutcome::Contact { .. }));
+    }
+
+    #[test]
+    fn result_invalid_without_hit_is_failed() {
+        for include in [false, true] {
+            let r = outcome_for_error(BooleanError::ResultInvalid("x".into()), include, || {
+                report(0, false)
+            })
+            .unwrap();
+            assert!(
+                matches!(r.outcome, PairOutcome::Failed(_)),
+                "include {include}"
+            );
         }
-        Err(BooleanError::Cancelled) => None,
-        Err(BooleanError::EmptyResult) => {
-            if !include_contacts {
-                return finish(PairOutcome::Clear, false);
-            }
-            let res = contacts(&mut unsupported);
-            contact_outcome(res, PairOutcome::Clear, unsupported)
-        }
-        Err(err @ (BooleanError::AmbiguousContact | BooleanError::ResultInvalid(_))) => {
-            let res = contacts(&mut unsupported);
-            contact_outcome(res, PairOutcome::Failed(err.to_string()), unsupported)
-        }
-        Err(err) => finish(PairOutcome::Failed(err.to_string()), false),
+    }
+
+    #[test]
+    fn unsupported_surfaces_are_passed_on() {
+        let r =
+            outcome_for_error(BooleanError::AmbiguousContact, true, || report(1, true)).unwrap();
+        assert!(r.contact_unsupported);
+        let r = outcome_for_error(BooleanError::EmptyResult, true, || report(0, true)).unwrap();
+        assert!(r.contact_unsupported);
+        assert!(matches!(r.outcome, PairOutcome::Clear));
+    }
+
+    #[test]
+    fn empty_result_without_option_does_not_check_contacts() {
+        let r = outcome_for_error(BooleanError::EmptyResult, false, || {
+            panic!("contact check must not run")
+        })
+        .unwrap();
+        assert!(matches!(r.outcome, PairOutcome::Clear));
+    }
+
+    #[test]
+    fn cancelled_and_other_errors() {
+        assert!(outcome_for_error(BooleanError::Cancelled, true, || report(0, false)).is_none());
+        assert!(outcome_for_error(BooleanError::AmbiguousContact, true, || Err(None)).is_none());
+        let r = outcome_for_error(BooleanError::TooExpensive, true, || {
+            panic!("contact check must not run")
+        })
+        .unwrap();
+        assert!(matches!(r.outcome, PairOutcome::Failed(_)));
     }
 }

@@ -2,7 +2,7 @@
 
 use planora_app::interference_job::{PairOutcome, candidate_pairs, check_pair};
 use planora_kernel::Solid;
-use planora_kernel::boolean::BoolOp;
+use planora_kernel::boolean::{BoolOp, BooleanError, boolean};
 use planora_kernel::primitives::{make_box, make_cylinder};
 use planora_math::{DMat4, DVec3, Tolerance};
 use std::sync::atomic::AtomicBool;
@@ -61,7 +61,7 @@ fn touching_boxes_with_option_are_contact() {
 }
 
 #[test]
-fn shaft_in_hole_is_contact_or_clear_never_failed() {
+fn shaft_in_hole_is_clear_without_option_and_contact_with_it() {
     let tol = Tolerance::default();
     let shaft = make_cylinder(5.0, 20.0, &tol).unwrap();
     let block = boxed(DVec3::new(30.0, 30.0, 10.0), DVec3::new(-15.0, -15.0, 5.0));
@@ -69,7 +69,7 @@ fn shaft_in_hole_is_contact_or_clear_never_failed() {
         .unwrap()
         .transformed(&DMat4::from_translation(DVec3::new(0.0, 0.0, 5.0)))
         .unwrap();
-    let plate = planora_kernel::boolean::boolean(&block, &hole, BoolOp::Difference, &tol).unwrap();
+    let plate = boolean(&block, &hole, BoolOp::Difference, &tol).unwrap();
     assert!(matches!(
         run(&shaft, &plate, false).outcome,
         PairOutcome::Clear
@@ -110,4 +110,24 @@ fn cancel_flag_returns_none() {
     let b = boxed(DVec3::splat(10.0), DVec3::new(5.0, 0.0, 0.0));
     let cancel = AtomicBool::new(true);
     assert!(check_pair(&a, &b, true, MASS_TOL, &cancel).is_none());
+}
+
+#[test]
+fn cylinder_on_box_takes_the_ambiguous_contact_path() {
+    let tol = Tolerance::default();
+    let a = boxed(DVec3::splat(10.0), DVec3::ZERO);
+    let cyl = make_cylinder(5.0, 10.0, &tol)
+        .unwrap()
+        .transformed(&DMat4::from_translation(DVec3::new(5.0, 5.0, 10.0)))
+        .unwrap();
+    // Der Kern liefert hier AmbiguousContact (Zylinderboden liegt auf der Quaderfläche).
+    assert!(matches!(
+        boolean(&a, &cyl, BoolOp::Intersection, &tol),
+        Err(BooleanError::AmbiguousContact)
+    ));
+    assert!(matches!(run(&a, &cyl, false).outcome, PairOutcome::Clear));
+    assert!(matches!(
+        run(&a, &cyl, true).outcome,
+        PairOutcome::Contact { .. }
+    ));
 }
