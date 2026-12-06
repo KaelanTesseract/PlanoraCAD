@@ -29,13 +29,13 @@ pub struct FaceWork {
 }
 
 /// Eine Fläche mit ihren Nahtstücken (für die Lagebestimmung von Punkten auf der Naht).
-struct Prepared {
-    geom: FaceGeom,
-    seams: Vec<Seg>,
-    bbox: (DVec3, DVec3),
+pub(super) struct Prepared {
+    pub(super) geom: FaceGeom,
+    pub(super) seams: Vec<Seg>,
+    pub(super) bbox: (DVec3, DVec3),
 }
 
-fn overlaps(a: &(DVec3, DVec3), b: &(DVec3, DVec3)) -> bool {
+pub(super) fn overlaps(a: &(DVec3, DVec3), b: &(DVec3, DVec3)) -> bool {
     a.0.x <= b.1.x
         && b.0.x <= a.1.x
         && a.0.y <= b.1.y
@@ -153,6 +153,17 @@ fn is_closed_seg(s: &Seg, tol: &Tolerance) -> bool {
 /// (Vollkreise) werden nur an echten Schnittpunkten geteilt, nicht an ihrem willkürlichen
 /// Anfangspunkt: so entsteht dasselbe Stück wie über den Kurvenschnitt mit der Nachbarfläche.
 fn coincident_sections(own: &Prepared, target: &Prepared, tol: &Tolerance) -> Vec<Seg> {
+    coincident_pieces(own, target, tol, |c| c == Containment::Inside)
+}
+
+/// Wie [`coincident_sections`], aber mit frei wählbarer Lage: Randstücke von `own`, deren Lage zu
+/// `target` `keep` erfüllt (etwa auch `Boundary` für gemeinsame Randstücke).
+pub(super) fn coincident_pieces(
+    own: &Prepared,
+    target: &Prepared,
+    tol: &Tolerance,
+    keep: impl Fn(Containment) -> bool,
+) -> Vec<Seg> {
     let is_seam = |e: &Seg| {
         own.seams
             .iter()
@@ -189,7 +200,7 @@ fn coincident_sections(own: &Prepared, target: &Prepared, tol: &Tolerance) -> Ve
             if piece.length() <= tol.linear {
                 continue;
             }
-            if classify(target, &piece, tol) == Containment::Inside {
+            if keep(classify(target, &piece, tol)) {
                 out.push(piece);
             }
         }
@@ -213,7 +224,7 @@ fn push_unique(sections: &mut Vec<Seg>, s: Seg, tol: &Tolerance) {
 
 /// Flächen samt Nähten und Hüllquader. Freiformflächen, deren Randkanten nicht auf ihnen liegen,
 /// ergeben eine benannte Meldung.
-fn prepare(solid: &Solid, tol: &Tolerance) -> Result<Vec<Prepared>, BooleanError> {
+pub(super) fn prepare(solid: &Solid, tol: &Tolerance) -> Result<Vec<Prepared>, BooleanError> {
     solid
         .faces
         .iter()

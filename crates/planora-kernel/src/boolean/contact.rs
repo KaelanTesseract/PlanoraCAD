@@ -1,0 +1,195 @@
+//! Berührprüfung: Flächen zweier Körper, die auf derselben Trägerfläche liegen, sich flächig
+//! überdecken und deren Körper auf entgegengesetzten Seiten liegen (Fläche an Fläche).
+//!
+//! Die Prüfung ist für die Kollisionsprüfung der Anwendung gedacht: Sie meldet Körper, die sich
+//! nur berühren (Option „Berührende Flächen einbeziehen“), und entscheidet Passungen, bei denen
+//! die Boolesche Operation `AmbiguousContact` oder `ResultInvalid` liefert.
+
+use super::budget::{self, Scope};
+use super::error::BooleanError;
+use super::imprint::{coincident_pieces, overlaps, prepare};
+use super::seg::Seg;
+use super::surfsurf::{SurfaceIntersection, intersect_surfaces};
+use super::uv::{Containment, point_in_face};
+use crate::blend::coincident_overlap;
+use crate::geometry::Surface;
+use crate::ids::Id;
+use crate::topology::{Face, Solid};
+use planora_math::{DVec3, Tolerance};
+use std::sync::atomic::AtomicBool;
+
+/// Höchste Teilungstiefe beim Abtasten eines Randstücks.
+const MAX_SAMPLE_DEPTH: u32 = 16;
+/// Mindesttiefe: verhindert, dass ein geschlossenes Stück (Anfang = Ende) als Gerade gilt.
+const MIN_SAMPLE_DEPTH: u32 = 2;
+
+/// Ergebnis der Berührprüfung zweier Körper.
+#[derive(Clone, Debug, Default)]
+pub struct ContactReport {
+    /// Umrisse der Berührflächen als Linienzüge (geschlossene Umrisse ohne wiederholten
+    /// Endpunkt). Leer: keine flächige Berührung.
+    pub outlines: Vec<Vec<DVec3>>,
+    /// Es gab Flächenpaare (Torus, Freiform) mit möglicher Berührung, die nicht geprüft wurden.
+    pub unsupported_surfaces: bool,
+}
+
+/// Prüft, ob sich `a` und `b` Fläche an Fläche berühren. `chord` ist die größte Abweichung
+/// (Pfeilhöhe) der abgetasteten Umrisse von den Randstücken.
+///
+/// Wie [`coincident_contacts_cancellable`] ohne Abbruchflag.
+pub fn coincident_contacts(
+    a: &Solid,
+    b: &Solid,
+    tol: &Tolerance,
+    chord: f64,
+) -> Result<ContactReport, BooleanError> {
+    contacts(a, b, tol, chord)
+}
+
+/// Wie [`coincident_contacts`]; sobald `cancel` (etwa von einem anderen Thread) auf `true`
+/// gesetzt wird, endet die Prüfung am nächsten Flächenpaar mit [`BooleanError::Cancelled`].
+pub fn coincident_contacts_cancellable(
+    a: &Solid,
+    b: &Solid,
+    tol: &Tolerance,
+    chord: f64,
+    cancel: &AtomicBool,
+) -> Result<ContactReport, BooleanError> {
+    let _scope = Scope::start(None, Some(cancel));
+    contacts(a, b, tol, chord)
+}
+
+/// Ebene, Zylinder, Kegel und Kugel prüft die Berührung; Torus und Freiform nicht.
+fn is_supported(s: &Surface) -> bool {
+    matches!(
+        s,
+        Surface::Plane { .. }
+            | Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::Sphere { .. }
+    )
+}
+
+/// Nach außen weisende Normale der Fläche in `p` (Orientierung der Fläche beachtet).
+fn outward_normal(g: &super::uv::FaceGeom, p: DVec3) -> DVec3 {
+    let (u, v) = g.surface.project(p);
+    let n = g.surface.normal(u, v);
+    if g.same_sense { n } else { -n }
+}
+
+fn contacts(
+    a: &Solid,
+    b: &Solid,
+    tol: &Tolerance,
+    chord: f64,
+) -> Result<ContactReport, BooleanError> {
+    let pa = prepare(a, tol)?;
+    let pb = prepare(b, tol)?;
+    let ids_a: Vec<Id<Face>> = a.faces.iter().map(|(id, _)| id).collect();
+    let ids_b: Vec<Id<Face>> = b.faces.iter().map(|(id, _)| id).collect();
+    let mut report = ContactReport::default();
+    for (fa, &ida) in pa.iter().zip(&ids_a) {
+        for (fb, &idb) in pb.iter().zip(&ids_b) {
+            if !overlaps(&fa.bbox, &fb.bbox) {
+                continue;
+            }
+            budget::check()?;
+            let (ga, gb) = (&fa.geom, &fb.geom);
+            let meeting = intersect_surfaces(&ga.surface, &gb.surface, tol);
+            if !is_supported(&ga.surface) || !is_supported(&gb.surface) {
+                // Torus oder Freiform: eine mögliche Deckung ist nicht prüfbar.
+                if matches!(
+                    meeting,
+                    SurfaceIntersection::Coincident
+                        | SurfaceIntersection::Unsupported
+                        | SurfaceIntersection::UnsupportedBecause(_)
+                ) {
+                    report.unsupported_surfaces = true;
+                }
+                continue;
+            }
+            if !matches!(meeting, SurfaceIntersection::Coincident) {
+                continue;
+            }
+            let inside_a = coincident_pieces(fa, fb, tol, |c| c == Containment::Inside);
+            let inside_b = coincident_pieces(fb, fa, tol, |c| c == Containment::Inside);
+            // Probepunkte im Inneren: erfassen auch Flächen mit gleichem Rand (kein Randstück
+            // liegt dann im Inneren der anderen).
+            let probe_a = super::face_probe_point(a, ida, tol);
+            let probe_b = super::face_probe_point(b, idb, tol);
+            let a_in_b = probe_a.filter(|&p| point_in_face(gb, p, tol) == Containment::Inside);
+            let b_in_a = probe_b.filter(|&p| point_in_face(ga, p, tol) == Containment::Inside);
+            let area = !inside_a.is_empty()
+                || !inside_b.is_empty()
+                || a_in_b.is_some()
+                || b_in_a.is_some()
+                || coincident_overlap(ga, gb, true, tol);
+            if !area {
+                continue;
+            }
+            // Ein Punkt der Überdeckung für die Richtung der Normalen.
+            let at = inside_a
+                .first()
+                .or(inside_b.first())
+                .map(|s| s.at(0.5))
+                .or(a_in_b)
+                .or(b_in_a);
+            let Some(p) = at else { continue };
+            if outward_normal(ga, p).dot(outward_normal(gb, p)) >= 0.0 {
+                continue;
+            }
+            let shared = coincident_pieces(fa, fb, tol, |c| c == Containment::Boundary);
+            let pieces: Vec<Seg> = inside_a.into_iter().chain(inside_b).chain(shared).collect();
+            report.outlines.extend(chain(&pieces, tol, chord));
+        }
+    }
+    Ok(report)
+}
+
+/// Tastet ein Randstück so ab, dass die Pfeilhöhe höchstens `chord` beträgt (Anfangspunkt
+/// eingeschlossen).
+fn sample(seg: &Seg, chord: f64) -> Vec<DVec3> {
+    fn rec(seg: &Seg, f0: f64, f1: f64, depth: u32, chord: f64, out: &mut Vec<DVec3>) {
+        let (p0, p1) = (seg.at(f0), seg.at(f1));
+        let mid = seg.at(0.5 * (f0 + f1));
+        let flat = mid.distance((p0 + p1) * 0.5) <= chord;
+        if depth >= MAX_SAMPLE_DEPTH || (depth >= MIN_SAMPLE_DEPTH && flat) {
+            out.push(p1);
+        } else {
+            let m = 0.5 * (f0 + f1);
+            rec(seg, f0, m, depth + 1, chord, out);
+            rec(seg, m, f1, depth + 1, chord, out);
+        }
+    }
+    let mut out = vec![seg.at(0.0)];
+    rec(seg, 0.0, 1.0, 0, chord, &mut out);
+    out
+}
+
+/// Verbindet Randstücke an gleichen Enden zu Linienzügen. Geschlossene Züge enden ohne
+/// wiederholten Anfangspunkt; Stücke ohne Anschluss bleiben offene Linienzüge.
+fn chain(pieces: &[Seg], tol: &Tolerance, chord: f64) -> Vec<Vec<DVec3>> {
+    let near = tol.linear * 4.0;
+    let mut rest: Vec<Vec<DVec3>> = pieces.iter().map(|s| sample(s, chord)).collect();
+    let mut out = Vec::new();
+    while let Some(mut line) = rest.pop() {
+        loop {
+            let end = *line.last().expect("sample liefert mindestens zwei Punkte");
+            if line.len() > 2 && end.distance(line[0]) <= near {
+                line.pop();
+                break;
+            }
+            let next = rest
+                .iter()
+                .position(|l| l[0].distance(end) <= near || l[l.len() - 1].distance(end) <= near);
+            let Some(k) = next else { break };
+            let mut l = rest.swap_remove(k);
+            if l[0].distance(end) > near {
+                l.reverse();
+            }
+            line.extend(l.into_iter().skip(1));
+        }
+        out.push(line);
+    }
+    out
+}

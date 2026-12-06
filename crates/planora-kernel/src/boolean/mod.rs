@@ -3,6 +3,7 @@
 mod breaks;
 mod budget;
 mod classify;
+mod contact;
 mod error;
 mod general;
 mod imprint;
@@ -21,6 +22,7 @@ pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
     solid_faces,
 };
+pub use contact::{ContactReport, coincident_contacts, coincident_contacts_cancellable};
 pub use error::{BoolOp, BooleanError};
 pub use imprint::{FaceWork, imprint};
 pub use nurbs_ssi::{
