@@ -822,3 +822,75 @@ fn editing_section_with_missing_plane_shows_hint_and_disables_ok() {
     assert!(a.dialog().is_some(), "Fenster bleibt offen");
     assert_eq!(a.steps(), steps, "kein Schritt");
 }
+
+// ---- Handtest: Drehpunkt und Griffe in der Flächenmitte ---------------------------------------
+
+/// Die Deckfläche (Normale +z) des Würfels als Klick und ihre Mitte.
+fn top_face_click(s: &AppState) -> (PlaneClick, DVec3) {
+    let solid = &s.bodies[0].solid;
+    let (face, _) = solid
+        .faces
+        .iter()
+        .find(|(f, _)| {
+            planora_sketch::plane_of_face(solid, *f).is_some_and(|fr| fr.z.dot(DVec3::Z) > 0.999)
+        })
+        .expect("Deckfläche");
+    let (lo, hi) = s.bodies[0].bounds;
+    let centre = DVec3::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, hi.z);
+    (
+        PlaneClick::View(Pick::Face(planora_render::FaceRef { body: 0, face })),
+        centre,
+    )
+}
+
+#[test]
+fn face_section_grips_and_pivot_sit_at_face_centre() {
+    let mut r = Rig::new("planora-querschnitt-drehpunkt");
+    section_analysis::open(&mut r.ws);
+    r.frame(vec![]);
+    let (click, centre) = top_face_click(r.st());
+    r.pick(click);
+    {
+        let d = r.ws.active_tab_mut().section_dialog.as_mut().unwrap();
+        d.offset.text = "-10".into();
+        d.angle.text = "30".into();
+    }
+    r.frame(vec![]);
+    r.frame(vec![]);
+    let pivot = centre - DVec3::Z * 10.0;
+    let a = r.st().active_section().expect("Vorschau schneidet");
+    assert!(
+        (a.frame.origin - pivot).length() < 1e-6,
+        "Drehpunkt {} statt {pivot}",
+        a.frame.origin
+    );
+    assert!((pivot - a.frame.origin).dot(a.frame.z).abs() < 1e-6);
+    let GripShape::Distance { at, .. } = r.grip() else {
+        panic!("Pfeil erwartet")
+    };
+    assert!((at - pivot).length() < 1e-6, "Pfeil bei {at}");
+    r.ws.active_tab_mut()
+        .section_dialog
+        .as_mut()
+        .unwrap()
+        .active = SectionField::Angle;
+    r.frame(vec![]);
+    r.frame(vec![]);
+    let GripShape::Angle { center, .. } = r.grip() else {
+        panic!("Bogen erwartet")
+    };
+    assert!((center - pivot).length() < 1e-6, "Bogen um {center}");
+}
+
+#[test]
+fn origin_plane_section_grip_stays_at_origin() {
+    let mut r = Rig::with_plane("planora-querschnitt-drehpunkt-xy");
+    let a = r.st().active_section().expect("Vorschau");
+    assert!(a.frame.origin.length() < 1e-9, "{}", a.frame.origin);
+    let GripShape::Distance { at, .. } = r.grip() else {
+        panic!("Pfeil erwartet")
+    };
+    // Grundebene: die Mitte des Ebenen-Rechtecks liegt im Ursprung.
+    assert!(at.length() < 1e-6, "{at}");
+    r.frame(vec![]);
+}

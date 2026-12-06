@@ -4689,6 +4689,7 @@ section-color = Section Color
 section-color-from-body = From Body
 section-color-custom = Custom
 section-hatch = Show Hatching
+props-section-hatch = Hatching
 undo-section-add = Create Section Analysis
 undo-section-edit = Edit Section Analysis
 action-canvas-copy = Copy (plug-in canvas)

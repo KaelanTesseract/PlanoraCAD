@@ -62,7 +62,12 @@ dem 10e bis 10h aufbauen.
   2. **Abstand** (Länge, Standard 0): Verschiebung entlang der Ebenennormale. Griff: Pfeil
      (`GripShape::Distance`).
   3. **Winkel** (Grad, Standard 0, −180…180): Drehung um eine Achse in der Ebene durch den
-     Ebenenursprung. Griff: Drehbogen (`GripShape::Angle`). **Annahme (Claude):** Die Drehachse
+     Drehpunkt. Griff: Drehbogen (`GripShape::Angle`). **Drehpunkt** (Handtest-Korrektur
+     2026-12-06, wie Fusion): bei einer ebenen Fläche ihre Mitte (Mitte des Hüllquaders der
+     Fläche im Netz mit fester Sehnentoleranz, senkrecht in die Ebene gelegt; dieselbe Regel wie
+     die Mitte des Ebenen-Rechtecks), bei Grund- und Konstruktionsebenen der Ebenenursprung;
+     jeweils um den Abstand verschoben. Pfeil und Drehbogen stehen beide an diesem Punkt
+     (`planora_feature::section_base_frame`). **Annahme (Claude):** Die Drehachse
      folgt einer festen Regel, nicht dem Flächenrahmen des Kernels (der sich beim Neuberechnen
      ändern kann): Projektion der Welt-X-Achse in die Ebene, bei weniger als 10° Abstand zur
      Normale die der Welt-Y-Achse; positiver Winkel nach der Rechte-Hand-Regel um diese Achse.
@@ -86,6 +91,11 @@ dem 10e bis 10h aufbauen.
 - **Annahme:** Höchstens **ein** Querschnitt ist gleichzeitig sichtbar. Einblenden eines
   Querschnitts blendet die anderen aus (ein Rückgängig-Schritt). Die Fusion-Hilfe sagt nur, dass
   man über die Sichtbarkeit zwischen mehreren wechselt. Schwerpunkte sind davon unabhängig.
+  Das Auge am Ordner blendet beim Einblenden alle Schwerpunkte und genau einen Querschnitt ein:
+  den schon sichtbaren, sonst den zuletzt sichtbaren, sonst den neuesten (ein Rückgängig-Schritt;
+  Handtest-Korrektur 2026-12-06, ersetzt Ruling K2). Ausblenden blendet alles aus.
+- Eigenschaften-Feld bei gewähltem Querschnitt: Name, Ebene (bei ungültigem Bezug mit Hinweis),
+  Abstand, Winkel, Umkehren, Schnittfarbe, Schraffur (keine Schwerpunkt-Felder).
 - Wird die Bezugsebene ungültig (Fläche weg, Konstruktionsebene gelöscht), bleibt die Analyse
   erhalten, wird im Browser mit Warnsymbol und Hinweis gezeigt und schneidet nicht. Bearbeiten
   erlaubt eine neue Ebene.

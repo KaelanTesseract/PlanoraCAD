@@ -376,18 +376,93 @@ fn folder_eye_hides_all_and_shows_only_center_of_mass() {
     a.click(eye);
     assert_eq!(a.visible(), [(1, false), (s2, false)], "alles aus");
     assert_eq!(a.steps(), steps + 1);
-    // Einblenden zeigt nur Schwerpunkte (K2); der Querschnitt bleibt, wie er ist.
+    // Einblenden zeigt die Schwerpunkte und den zuletzt sichtbaren Querschnitt (ein Schritt).
     let eye = a.eye(&folder);
     a.click(eye);
-    assert_eq!(a.visible(), [(1, true), (s2, false)]);
+    assert_eq!(a.visible(), [(1, true), (s2, true)]);
     assert_eq!(a.steps(), steps + 2);
+    assert_eq!(a.st().active_section().and_then(|s| s.id), Some(s2));
+    // Ein Strg+Z nimmt das Einblenden ganz zurück.
+    a.undo();
+    assert_eq!(a.visible(), [(1, false), (s2, false)]);
     // Ist ein Querschnitt sichtbar, blendet das Auge alles aus.
     let eye = a.eye("Querschnitt2");
     a.click(eye);
-    assert_eq!(a.visible(), [(1, true), (s2, true)]);
+    assert_eq!(a.visible(), [(1, false), (s2, true)]);
     let eye = a.eye(&folder);
     a.click(eye);
     assert_eq!(a.visible(), [(1, false), (s2, false)]);
+}
+
+#[test]
+fn folder_eye_with_only_sections_shows_the_newest() {
+    let mut a = App::new("planora-qb-ordner-nur-schnitte");
+    let s1 = a.add_section(std_section(2.0));
+    let s2 = a.add_section(std_section(7.0));
+    // Beide aus, ohne gemerkten Querschnitt (wie nach dem Laden).
+    {
+        let tab = a.app.ws_mut().active_tab_mut();
+        tab.state.document.set_analysis_visible(s2, false);
+        tab.observe_history(false);
+    }
+    a.settle(3);
+    assert_eq!(a.visible(), [(s1, false), (s2, false)]);
+    let steps = a.steps();
+    let folder = tr("tree-folder-analysis");
+    let eye = a.eye(&folder);
+    a.click(eye);
+    assert_eq!(a.visible(), [(s1, false), (s2, true)], "der neueste");
+    assert_eq!(a.steps(), steps + 1, "ein Schritt");
+    assert_eq!(a.st().active_section().and_then(|s| s.id), Some(s2));
+}
+
+#[test]
+fn properties_show_section_fields_not_center_of_mass_fields() {
+    let mut a = App::new("planora-qb-eigenschaften");
+    a.add_center_of_mass();
+    let s2 = a.add_section(SectionDef {
+        offset_mm: 2.5,
+        angle_deg: 30.0,
+        flipped: true,
+        ..SectionDef::new(PlaneBase::Standard(StandardPlane::XY))
+    });
+    let row = a.row("Querschnitt2");
+    a.click(row);
+    assert_eq!(a.st().selected_analysis_id(), Some(s2));
+    let f = a.settle(3);
+    for label in [
+        "props-name",
+        "section-plane",
+        "section-offset",
+        "section-angle",
+        "section-flip",
+        "section-color",
+        "props-section-hatch",
+    ] {
+        assert!(f.contains(&tr(label)), "{label} fehlt: {:?}", f.all());
+    }
+    assert!(f.contains(&tr("tree-plane-xy")), "{:?}", f.all());
+    assert!(f.contains("2,50 mm"), "{:?}", f.all());
+    assert!(f.contains("30,00 °"), "{:?}", f.all());
+    assert!(f.contains(&tr("section-color-from-body")), "{:?}", f.all());
+    for label in [
+        "props-analysis-coords",
+        "props-total-mass",
+        "analysis-no-bodies",
+    ] {
+        assert!(
+            !f.contains(&tr(label)),
+            "{label} beim Querschnitt: {:?}",
+            f.all()
+        );
+    }
+    // Der Schwerpunkt zeigt weiter seine Felder.
+    let row = a.row("Schwerpunkt1");
+    a.click(row);
+    let f = a.settle(3);
+    assert!(f.contains(&tr("props-analysis-coords")), "{:?}", f.all());
+    assert!(f.contains(&tr("props-total-mass")), "{:?}", f.all());
+    assert!(!f.contains(&tr("props-section-hatch")), "{:?}", f.all());
 }
 
 #[test]
@@ -633,4 +708,31 @@ fn folder_eye_of_analysis_works_in_version_view() {
         [(s1, false)],
         "Ordner-Auge geht wie die Zeilen-Augen"
     );
+}
+
+#[test]
+fn properties_show_invalid_reference_hint_for_section() {
+    let mut a = App::new("planora-qb-eigenschaften-ungueltig");
+    let top = top_face(a.st());
+    let id = a.add_section(SectionDef {
+        offset_mm: -5.0,
+        ..SectionDef::new(PlaneBase::Face(top))
+    });
+    let feature = a.st().document.features()[0].id;
+    a.state().delete_feature(feature).unwrap();
+    a.app.ws_mut().active_tab_mut().observe_history(false);
+    a.settle(3);
+    let row = a.row("Querschnitt1");
+    a.click(row);
+    assert_eq!(a.st().selected_analysis_id(), Some(id));
+    // Zeiger weg vom Browser, damit kein Tooltip den Hinweis zeigt.
+    a.frame(vec![Event::PointerMoved(pos2(1000.0, 500.0))]);
+    let f = a.settle(3);
+    assert!(f.contains(&tr("section-plane")), "{:?}", f.all());
+    assert!(
+        f.contains(&tr("section-base-invalid")),
+        "Hinweis im Eigenschaftenfeld: {:?}",
+        f.all()
+    );
+    assert!(!f.contains(&tr("analysis-no-bodies")), "{:?}", f.all());
 }

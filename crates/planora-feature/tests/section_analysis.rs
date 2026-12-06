@@ -289,3 +289,132 @@ fn offset_moves_along_base_normal_before_rotation() {
     );
     assert!(near(g.origin, DVec3::new(-3.0, 0.0, 0.0)));
 }
+
+// ---- Handtest: Drehpunkt Flächenmitte, Ordner-Auge ------------------------------------------
+
+/// Quader 40 × 30 × 20 im Ursprung und der Verweis auf seine Deckfläche (Normale +z).
+fn box_top_face() -> (Document, planora_feature::FaceRef) {
+    let mut d = Document::new();
+    let f = d
+        .add_feature(
+            "Quader1",
+            FeatureKind::Box {
+                size: DVec3::new(40.0, 30.0, 20.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    let s = d
+        .body(BodyRef {
+            feature: f,
+            index: 0,
+        })
+        .unwrap();
+    let tol = planora_math::Tolerance::default();
+    let (id, _) = s
+        .faces
+        .iter()
+        .find(|(id, _)| {
+            planora_sketch::plane_of_face(s, *id).is_some_and(|fr| fr.z.dot(DVec3::Z) > 0.999)
+        })
+        .expect("Deckfläche");
+    let r = planora_feature::FaceRef::from_face(s, id, &tol).unwrap();
+    (d, r)
+}
+
+fn solids(d: &Document) -> Vec<&planora_kernel::Solid> {
+    d.visible_bodies().into_iter().map(|b| b.solid).collect()
+}
+
+#[test]
+fn face_section_pivots_about_face_centre() {
+    let (d, r) = box_top_face();
+    let tol = planora_math::Tolerance::default();
+    let s = solids(&d);
+    let base = section_base_frame(&d, &PlaneBase::Face(r.clone()), &s, &tol).unwrap();
+    let centre = DVec3::new(20.0, 15.0, 20.0);
+    assert!(near(base.origin, centre), "Drehpunkt {}", base.origin);
+    assert!(near(base.z, DVec3::Z));
+    // Abstand −10 (Mitte des Quaders), Winkel 30°: Die Ebene läuft durch die verschobene Mitte.
+    let def = SectionDef {
+        offset_mm: -10.0,
+        angle_deg: 30.0,
+        ..SectionDef::new(PlaneBase::Face(r))
+    };
+    let (f, _) = section_plane(&base, &def);
+    let pivot = centre - DVec3::Z * 10.0;
+    assert!(near(f.origin, pivot), "{}", f.origin);
+    assert!(
+        (pivot - f.origin).dot(f.z).abs() < 1e-9,
+        "Mitte liegt in der Ebene"
+    );
+    // Die Schnittfigur ist symmetrisch zur Mitte: Mitte ihres Hüllquaders = Drehpunkt.
+    let pieces = planora_kernel::section_by_plane(s[0], &f, None, &tol).unwrap();
+    assert!(!pieces.is_empty());
+    let pts: Vec<DVec3> = pieces
+        .iter()
+        .flat_map(|p| [p.curve.point(p.t0), p.curve.point(p.t1)])
+        .collect();
+    let lo = pts.iter().fold(DVec3::splat(f64::MAX), |a, p| a.min(*p));
+    let hi = pts.iter().fold(DVec3::splat(f64::MIN), |a, p| a.max(*p));
+    assert!(
+        ((lo + hi) * 0.5 - pivot).length() < 1e-6,
+        "symmetrisch: {lo} … {hi}"
+    );
+}
+
+#[test]
+fn face_section_pivot_is_stable_across_recompute() {
+    let (mut d, r) = box_top_face();
+    let tol = planora_math::Tolerance::default();
+    let a = section_base_frame(&d, &PlaneBase::Face(r.clone()), &solids(&d), &tol).unwrap();
+    d.recompute();
+    let b = section_base_frame(&d, &PlaneBase::Face(r), &solids(&d), &tol).unwrap();
+    assert_eq!(
+        a, b,
+        "gleicher Drehpunkt aus der Fläche, nicht aus dem Anklicken"
+    );
+}
+
+#[test]
+fn origin_plane_section_keeps_its_origin() {
+    let d = Document::new();
+    let tol = planora_math::Tolerance::default();
+    let base = section_base_frame(&d, &PlaneBase::Standard(StandardPlane::XZ), &[], &tol).unwrap();
+    assert_eq!(base, StandardPlane::XZ.frame());
+}
+
+#[test]
+fn show_all_with_only_sections_shows_the_newest() {
+    let mut d = Document::new();
+    let a = d.add_section(xy());
+    let b = d.add_section(xy());
+    d.set_analysis_visible(b, false);
+    assert!(d.materials().analyses.iter().all(|x| !x.visible));
+    let edits = d.edit_count();
+    d.set_all_analyses_visible(true);
+    assert_eq!(d.edit_count(), edits + 1, "ein Schritt");
+    assert!(!d.analysis(a).unwrap().visible);
+    assert!(d.analysis(b).unwrap().visible, "der neueste");
+}
+
+#[test]
+fn show_all_brings_back_the_last_visible_section() {
+    let mut d = Document::new();
+    let c = d.add_center_of_mass(vec![key(1)]);
+    let a = d.add_section(xy());
+    let b = d.add_section(xy());
+    d.set_analysis_visible(a, true);
+    let before = d.snapshot();
+    d.set_all_analyses_visible(false);
+    d.set_all_analyses_visible(true);
+    assert!(d.analysis(c).unwrap().visible);
+    assert!(d.analysis(a).unwrap().visible, "der zuletzt sichtbare");
+    assert!(!d.analysis(b).unwrap().visible);
+    assert!(d.snapshot().same_content(&before));
+    // Ein gelöschter gemerkter Querschnitt: der neueste.
+    d.set_all_analyses_visible(false);
+    d.delete_analysis(a);
+    d.set_all_analyses_visible(true);
+    assert!(d.analysis(b).unwrap().visible);
+}

@@ -4166,6 +4166,8 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
 - **Test „ohne Auftrag beim Ziehen“ (Task 8):** `drag_distance_grip_updates_field_and_preview_without_job` prüft, dass `SectionCache.started` während des Zugs gleich bleibt und nach dem Loslassen um einen steigt. Der Wert vor dem Zug ist 1, nicht 0: Schon die Wahl der Ebene startet den ersten Auftrag.
 
 - **Annahmen aus der Spec (Claude, zum Prüfen):**
+  - Drehpunkt (Handtest-Korrektur 2026-12-06): Bei einer ebenen Fläche drehen und verschieben Winkel und Abstand um die Flächenmitte (Mitte des Hüllquaders der Fläche im Netz mit fester Sehnentoleranz, in die Ebene gelegt), nicht mehr um den Ebenenursprung des Kernels (eine Flächenecke). Pfeil und Drehbogen stehen beide dort. Grund- und Konstruktionsebenen behalten ihren Ursprung. Format 29 ist unveröffentlicht, daher keine Umstellung alter Dateien. Bei Flächen mit gekrümmtem Rand hängt die Mitte leicht von der festen Zerlegung ab (wie beim Ebenen-Rechteck); sie ist aber bei jedem Laden gleich.
+  - Eigenschaften-Feld (Handtest-Korrektur 2026-12-06): Ein gewählter Querschnitt zeigt Name, Ebene (bei ungültigem Bezug mit Hinweis darunter), Abstand, Winkel, Umkehren, Schnittfarbe und Schraffur statt der Schwerpunkt-Felder.
   - Drehachse des Winkels (Spec L65-69): Gemeint ist die Welt-X-Achse, in die Ebene projiziert; liegt sie unter 10° zur Normale, nimmt das Programm die Welt-Y-Achse. Ein positiver Winkel folgt der Rechte-Hand-Regel. Grundebenen: XY nimmt X, XZ nimmt X, YZ nimmt Y. Die Regel gehört zum Dateiformat.
   - Höchstens ein Querschnitt ist gleichzeitig sichtbar (Spec L86-88). Schwerpunkte sind davon unabhängig.
   - Ein Querschnitt steht nicht in der Zeitleiste (Spec L94-98). Seine Ebene wird am aktuellen Stand berechnet, also an der Stelle des Markers; der Zwischenspeicher hängt am Modellstand am Marker.
@@ -4186,7 +4188,7 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - Eine Schnittkante gewinnt gegen eine Modellkante nur, wenn sie im Bild nicht weiter vom Zeiger entfernt ist (bei Gleichstand die Schnittkante). Gegen Flächen, Ecken, Skizzenkurven usw. gewinnt sie wie bisher innerhalb von 6 Punkten.
   - Schnittkanten haben keine Fangpunkte.
   - Das Fangen von 3D-Skizzen an Körperecken (`body_vertices`) ignoriert Schnitt und Slice.
-  - Das Auge am Ordner „alle einblenden“ blendet nur die Schwerpunkte ein (Ruling K2). Gibt es nur ausgeblendete Querschnitte, passiert nichts. „Alle ausblenden“ blendet alles aus.
+  - Das Auge am Ordner „alle einblenden“ blendet alle Schwerpunkte und genau einen Querschnitt ein: den schon sichtbaren, sonst den zuletzt sichtbaren, sonst den neuesten der Liste (Handtest-Korrektur 2026-12-06, ersetzt Ruling K2; wie Fusion zeigt das Ordner-Auge die Analysen). Ein Rückgängig-Schritt. Der „zuletzt sichtbare“ ist nur ein Hinweis im Speicher (`Document::last_section`): nicht gespeichert, nicht rückgängig gemacht; nach dem Laden zählt erst ein Ein- oder Ausblenden. „Alle ausblenden“ blendet alles aus.
   - Der Schraffurabstand ist in physischen Pixeln angegeben und wird nicht mit der Skalierung der Anzeige umgerechnet. Das ersetzt die 8 px in Spec L113.
   - Schneidet die Nahebene der Kamera einen Körper, kann dort die Füllung fehlen.
   - Der Tiefenpuffer hat jetzt 24 Bit plus Stencil. Beim Handtest auf flackernde Kanten achten.
@@ -4196,5 +4198,5 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - Die Konturrechnung lässt sich nicht abbrechen: Je Körper läuft ein eigener Thread bis zum Ende, und Änderungen an der Körperliste starten sofort neue Aufträge ohne Verzögerung. Bei sehr vielen Körpern kann das kurz Rechenzeit kosten.
   - Der Stencil-Weg der Schnittfüllung hat keinen Test auf der Grafikkarte (kein Offscreen-Test); er ist nur im Handtest geprüft.
   - Beim Messen wird das Netz der Körper bei jedem Bild unter dem Zeiger neu zerlegt (`measure_target.rs`). Bei großen Modellen kann das ruckeln; ein Zwischenspeicher wäre besser.
-  - Die Auge-Regel am Ordner „Analyse“ (Ruling K2) bleibt wie sie ist. In einer alten Version geht das Ordner-Auge jetzt wie die Zeilen-Augen.
+  - Die Auge-Regel am Ordner „Analyse“ ist seit dem Handtest geändert (siehe oben, ersetzt Ruling K2). In einer alten Version geht das Ordner-Auge wie die Zeilen-Augen.
 - **Handtest steht aus:** 1920×1080, Quader mit Bohrung, Rohr, mehrere Körper, Umkehren, Farbe, Schraffur, Wandstärke messen, Speichern und Laden, ungültige Bezugsfläche. Erst nach Dennis' Go.

@@ -14,9 +14,10 @@ use crate::plane_dialog::{PlaneClick, PlanePick};
 use crate::plane_grip::{GripShape, PlaneGrip};
 use crate::state::{AppState, MAX_COORD_MM, PickFilter};
 use crate::workspace::{DocTab, Workspace};
-use planora_feature::planes::{PlaneBase, PlaneDef, resolve_plane_base};
+use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{
     AnalysisKind, ParamScope, ParamUnit, SECTION_DEFAULT_GRAY, SectionColor, SectionDef,
+    section_base_frame,
 };
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame};
@@ -65,7 +66,8 @@ struct FrameEntries {
 }
 
 impl FrameCache {
-    /// Der Bezugsrahmen von `base` am Stand von `state`, aus dem Speicher oder neu aufgelöst.
+    /// Der Bezugsrahmen von `base` am Stand von `state`, aus dem Speicher oder neu aufgelöst
+    /// ([`section_base_frame`]: bei einer Fläche liegt der Ursprung in ihrer Mitte).
     fn base_frame(&self, state: &AppState, base: &PlaneBase) -> Result<Frame, Msg> {
         let key = (state.bodies_revision, state.document.edit_count());
         let mut e = self.entries.borrow_mut();
@@ -77,7 +79,7 @@ impl FrameCache {
             return r.clone();
         }
         let solids = crate::plane_dialog::solids(state);
-        let r = resolve_plane_base(&state.document, base, &solids, &state.kernel.tolerance)
+        let r = section_base_frame(&state.document, base, &solids, &state.kernel.tolerance)
             .map_err(|err| Msg::Raw(err.to_string()));
         e.frames.push((base.clone(), r.clone()));
         r
@@ -596,7 +598,9 @@ impl SectionDialog {
 }
 
 /// Griff zum aktiven Feld: Pfeil entlang der Normale der Bezugsebene (Abstand) oder Drehbogen um
-/// die Achse in der Ebene (Winkel), an der Vorschau der Ebene.
+/// die Achse in der Ebene (Winkel). Beide stehen am Drehpunkt, dem Ursprung der Schnittebene
+/// ([`section_base_frame`]: bei einer Fläche ihre Mitte, um den Abstand verschoben), wie in
+/// Fusion; das Ebenen-Rechteck gibt nur die Länge des Bogenarms.
 fn grip_shape(state: &AppState, def: &SectionDef, active: SectionField) -> Option<GripShape> {
     let a = state.active_section()?;
     let base = state.section_frames.base_frame(state, &def.base).ok()?;
@@ -607,7 +611,7 @@ fn grip_shape(state: &AppState, def: &SectionDef, active: SectionField) -> Optio
         },
         a.frame,
     )?;
-    let mid = rect.frame.origin;
+    let mid = a.frame.origin;
     match active {
         SectionField::Offset => Some(GripShape::Distance {
             at: mid,
@@ -616,13 +620,9 @@ fn grip_shape(state: &AppState, def: &SectionDef, active: SectionField) -> Optio
         }),
         SectionField::Angle => {
             let axis = planora_feature::section_axis(base.z);
-            let center = a.frame.origin + axis * (mid - a.frame.origin).dot(axis);
-            let out = mid - center;
-            let arm = if out.length() > 1e-9 {
-                out.normalize()
-            } else {
-                a.frame.z.cross(axis).try_normalize()?
-            };
+            // Die Achse läuft durch den Drehpunkt; der Arm steht senkrecht dazu in der Ebene.
+            let center = mid;
+            let arm = a.frame.z.cross(axis).try_normalize()?;
             let extent = arm.dot(rect.frame.x).abs() * rect.half.x
                 + arm.dot(rect.frame.y).abs() * rect.half.y;
             Some(GripShape::Angle {

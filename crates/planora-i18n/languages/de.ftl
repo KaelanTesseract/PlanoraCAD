@@ -4670,6 +4670,7 @@ section-color = Schnittfarbe
 section-color-from-body = Aus Körper
 section-color-custom = Eigene
 section-hatch = Schraffur zeigen
+props-section-hatch = Schraffur
 undo-section-add = Querschnittanalyse anlegen
 undo-section-edit = Querschnittanalyse bearbeiten
 action-canvas-copy = Kopieren (Plug-in-Fläche)

@@ -956,6 +956,10 @@ pub struct Document {
     /// gilt bis zur ersten Berechnung seiner Skizze (dann entfernt ihn `store`); übrig bleiben nur
     /// Skizzen ohne Ergebnis (hinter dem Marker, zurückgerollt), auch über weitere Neubauten.
     pub(crate) carried_sketches: std::collections::HashMap<FeatureId, Sketch>,
+    /// Zuletzt sichtbarer Querschnitt (Kennung) für „alle einblenden“ am Ordner „Analyse“
+    /// ([`Document::set_all_analyses_visible`]). Nur ein Hinweis: gehört nicht zum Zustand, wird
+    /// nicht gespeichert und nicht rückgängig gemacht; eine veraltete Kennung zählt nicht.
+    pub(crate) last_section: Option<u32>,
 }
 
 /// Standard-Sehnentoleranz in Millimetern (wie in der App).
@@ -1014,6 +1018,7 @@ impl Document {
             param_values: Vec::new(),
             next_param: 1,
             carried_sketches: std::collections::HashMap::new(),
+            last_section: None,
         }
     }
 

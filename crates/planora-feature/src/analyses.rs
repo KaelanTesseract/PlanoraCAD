@@ -112,8 +112,9 @@ impl Analysis {
 
 /// Die gedrehte, verschobene Schnittebene und die Normale der ausgeblendeten Seite.
 ///
-/// Der Abstand verschiebt den Ursprung entlang der Normale der Bezugsebene `base`. Danach wird
-/// um eine Achse in der Ebene durch diesen Ursprung gedreht (Rechte-Hand-Regel). Die Achse ist
+/// Der Abstand verschiebt den Ursprung entlang der Normale der Bezugsebene `base` (aus
+/// [`section_base_frame`]: bei einer Fläche ihre Mitte). Danach wird um eine Achse in der Ebene
+/// durch diesen Ursprung gedreht (Rechte-Hand-Regel). Die Achse ist
 /// fest und hängt nicht vom Flächenrahmen des Kernels ab: die Welt-X-Achse, in die Ebene
 /// projiziert; liegt sie weniger als 10° neben der Normale, die Welt-Y-Achse. Bei Grundebenen
 /// ergibt das XY→X, XZ→X, YZ→Y. Die zweite Rückgabe ist die gedrehte Normale, bei `flipped`
@@ -130,6 +131,40 @@ pub fn section_plane(base: &Frame, def: &SectionDef) -> (Frame, DVec3) {
     };
     let hidden = if def.flipped { -frame.z } else { frame.z };
     (frame, hidden)
+}
+
+/// Bezugsrahmen eines Querschnitts: die aufgelöste Bezugsebene ([`resolve_plane_base`]); bei
+/// einer ebenen Fläche liegt der Ursprung in der Flächenmitte statt im Flächenrahmen des Kernels
+/// (wie Fusion: Abstand und Drehung gehen von der Mitte der Fläche aus, dort stehen beide Griffe).
+/// Die Mitte ist die Mitte des Hüllquaders der Fläche im Netz mit fester Sehnentoleranz,
+/// senkrecht in die Ebene gelegt (dieselbe Regel wie die Mitte des Ebenen-Rechtecks,
+/// [`crate::plane_rect`]); sie hängt nur von der Fläche ab, nicht von der Anzeige oder vom
+/// Anklicken, und ergibt beim Laden denselben Schnitt. Grund- und Konstruktionsebenen behalten
+/// ihren Ursprung.
+///
+/// [`resolve_plane_base`]: crate::planes::resolve_plane_base
+pub fn section_base_frame(
+    doc: &Document,
+    base: &PlaneBase,
+    solids: &[&planora_kernel::Solid],
+    tol: &planora_math::Tolerance,
+) -> Result<Frame, FeatureError> {
+    let frame = crate::planes::resolve_plane_base(doc, base, solids, tol)?;
+    let PlaneBase::Face(r) = base else {
+        return Ok(frame);
+    };
+    let found = crate::refs::resolve_face(solids, r, tol)?;
+    let anchor = crate::plane_rect::solid_face_points(solids[found.body], found.face)
+        .and_then(|pts| crate::plane_rect::outline_anchor(&pts));
+    let Some(anchor) = anchor else {
+        return Ok(frame);
+    };
+    let origin = crate::plane_rect::plane_rect_center(&frame, Some(anchor));
+    Ok(if origin.is_finite() {
+        Frame { origin, ..frame }
+    } else {
+        frame
+    })
 }
 
 /// Drehachse (Einheitsvektor) in einer Ebene mit der Normale `n`, um die [`section_plane`] dreht.
@@ -213,6 +248,7 @@ impl Document {
             true,
         ));
         m.next_analysis = next;
+        self.last_section = Some(id);
         self.drawing_edits += 1;
         id
     }
@@ -299,22 +335,59 @@ impl Document {
         if analyses[pos].visible == on {
             return;
         }
-        if on && analyses[pos].section().is_some() {
-            hide_sections(analyses);
+        if analyses[pos].section().is_some() {
+            // Ein- oder ausgeblendet: Er war zuletzt sichtbar oder ist es jetzt.
+            if on {
+                hide_sections(analyses);
+            }
+            self.last_section = Some(id);
         }
         analyses[pos].visible = on;
         self.drawing_edits += 1;
     }
 
     /// Auge am Ordner „Analyse“ (ein einziger Rückgängig-Schritt, wenn sich etwas ändert):
-    /// `true` blendet alle Schwerpunkte ein und lässt die Querschnitte, wie sie sind (es ist
-    /// höchstens einer sichtbar); `false` blendet alles aus.
+    /// `true` blendet alle Schwerpunkte ein und, weil höchstens ein Querschnitt sichtbar ist,
+    /// genau einen Querschnitt: Ist schon einer sichtbar, bleibt er; sonst der zuletzt sichtbare,
+    /// wenn es ihn noch gibt, sonst der neueste (letzte der Liste). `false` blendet alles aus.
     pub fn set_all_analyses_visible(&mut self, on: bool) {
+        let analyses = &mut self.materials.analyses;
         let mut changed = false;
-        for a in &mut self.materials.analyses {
-            if (!on || a.section().is_none()) && a.visible != on {
-                a.visible = on;
-                changed = true;
+        if on {
+            let shown = analyses
+                .iter()
+                .find(|a| a.visible && a.section().is_some())
+                .map(|a| a.id);
+            let remembered = self.last_section.filter(|id| {
+                analyses
+                    .iter()
+                    .any(|a| a.id == *id && a.section().is_some())
+            });
+            let newest = analyses
+                .iter()
+                .rev()
+                .find(|a| a.section().is_some())
+                .map(|a| a.id);
+            let section = shown.or(remembered).or(newest);
+            for a in analyses.iter_mut() {
+                let want = a.section().is_none() || Some(a.id) == section;
+                if want != a.visible {
+                    a.visible = want;
+                    changed = true;
+                }
+            }
+            if section.is_some() {
+                self.last_section = section;
+            }
+        } else {
+            if let Some(a) = analyses.iter().find(|a| a.visible && a.section().is_some()) {
+                self.last_section = Some(a.id);
+            }
+            for a in analyses.iter_mut() {
+                if a.visible {
+                    a.visible = false;
+                    changed = true;
+                }
             }
         }
         if changed {
