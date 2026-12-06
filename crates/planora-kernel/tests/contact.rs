@@ -27,11 +27,13 @@ fn cuboid(min: DVec3, size: DVec3) -> Solid {
     moved(&k().make_box(size).unwrap(), min)
 }
 
-/// Fläche des Linienzugs in der Ebene `x = const` (Projektion auf y und z).
+/// Fläche des geschlossenen Linienzugs (Anfangspunkt am Ende wiederholt) in der Ebene
+/// `x = const` (Projektion auf y und z).
 fn area_yz(poly: &[DVec3]) -> f64 {
-    (0..poly.len())
-        .map(|i| {
-            let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+    assert_eq!(poly.first(), poly.last(), "outline is not closed");
+    poly.windows(2)
+        .map(|w| {
+            let (p, q) = (w[0], w[1]);
             p.y * q.z - q.y * p.z
         })
         .sum::<f64>()

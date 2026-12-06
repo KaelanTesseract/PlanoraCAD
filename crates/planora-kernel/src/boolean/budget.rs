@@ -44,9 +44,15 @@ thread_local! {
 }
 
 /// Setzt Grenze und Abbruchflag für die Dauer des Werts; danach gelten wieder die vorigen.
+///
+/// Invariante (trägt das `unsafe` in [`check`]): nur als Stack-Lokale verwenden, in LIFO-Reihenfolge
+/// fallen lassen (inneres `Scope` vor äußerem) und nie `mem::forget`; sonst bliebe in `CANCEL` ein
+/// Zeiger auf ein Flag, das nicht mehr lebt.
 pub(crate) struct Scope<'a> {
     previous: Option<u64>,
     previous_cancel: Option<*const AtomicBool>,
+    /// Der Zeiger, den dieses `Scope` in `CANCEL` gesetzt hat (Prüfung der LIFO-Reihenfolge).
+    own_cancel: Option<*const AtomicBool>,
     /// Bindet den Zeiger in `CANCEL` an die Lebensdauer des Flags.
     _flag: PhantomData<&'a AtomicBool>,
 }
@@ -57,10 +63,12 @@ impl<'a> Scope<'a> {
     pub(crate) fn start(limit: Option<u64>, cancel: Option<&'a AtomicBool>) -> Scope<'a> {
         let stop = limit.map(|l| evaluations().saturating_add(l));
         let previous = STOP_AT.with(|c| c.replace(stop));
-        let previous_cancel = CANCEL.with(|c| c.replace(cancel.map(|f| f as *const AtomicBool)));
+        let own_cancel = cancel.map(|f| f as *const AtomicBool);
+        let previous_cancel = CANCEL.with(|c| c.replace(own_cancel));
         Scope {
             previous,
             previous_cancel,
+            own_cancel,
             _flag: PhantomData,
         }
     }
@@ -69,7 +77,13 @@ impl<'a> Scope<'a> {
 impl Drop for Scope<'_> {
     fn drop(&mut self) {
         STOP_AT.with(|c| c.set(self.previous));
-        CANCEL.with(|c| c.set(self.previous_cancel));
+        CANCEL.with(|c| {
+            debug_assert!(
+                c.get() == self.own_cancel,
+                "budget scopes dropped out of LIFO order"
+            );
+            c.set(self.previous_cancel);
+        });
     }
 }
 

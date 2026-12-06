@@ -26,8 +26,10 @@ const MIN_SAMPLE_DEPTH: u32 = 2;
 /// Ergebnis der Berührprüfung zweier Körper.
 #[derive(Clone, Debug, Default)]
 pub struct ContactReport {
-    /// Umrisse der Berührflächen als Linienzüge (geschlossene Umrisse ohne wiederholten
-    /// Endpunkt). Leer: keine flächige Berührung.
+    /// Umrisse der Berührflächen als Linienzüge. Geschlossene Umrisse wiederholen den
+    /// Anfangspunkt am Ende (wie `edge_lines` in planora-render); offene Züge nicht.
+    /// Gezeichnet werden nur Strecken zwischen benachbarten Punkten. Leer: keine flächige
+    /// Berührung.
     pub outlines: Vec<Vec<DVec3>>,
     /// Es gab Flächenpaare (Torus, Freiform) mit möglicher Berührung, die nicht geprüft wurden.
     pub unsupported_surfaces: bool,
@@ -196,30 +198,97 @@ fn sample(seg: &Seg, chord: f64) -> Vec<DVec3> {
     out
 }
 
-/// Verbindet Randstücke an gleichen Enden zu Linienzügen. Geschlossene Züge enden ohne
-/// wiederholten Anfangspunkt; Stücke ohne Anschluss bleiben offene Linienzüge.
+/// Verbindet Randstücke an gleichen Enden zu Linienzügen; ein Zug wächst an beiden Enden.
+/// Geschlossene Züge enden mit dem wiederholten Anfangspunkt; Stücke ohne Anschluss bleiben
+/// offene Linienzüge.
 fn chain(pieces: &[Seg], tol: &Tolerance, chord: f64) -> Vec<Vec<DVec3>> {
     let near = tol.linear * 4.0;
     let mut rest: Vec<Vec<DVec3>> = pieces.iter().map(|s| sample(s, chord)).collect();
     let mut out = Vec::new();
     while let Some(mut line) = rest.pop() {
+        // Erst am Ende verlängern; findet sich kein Anschluss mehr, den Zug umdrehen und am
+        // anderen Ende weitermachen.
+        let mut flipped = false;
         loop {
-            let end = *line.last().expect("sample liefert mindestens zwei Punkte");
+            let end = *line.last().expect("sample yields at least two points");
             if line.len() > 2 && end.distance(line[0]) <= near {
-                line.pop();
+                // Geschlossen: Endpunkt exakt auf den Anfangspunkt setzen.
+                let first = line[0];
+                *line.last_mut().expect("line is not empty") = first;
                 break;
             }
             let next = rest
                 .iter()
                 .position(|l| l[0].distance(end) <= near || l[l.len() - 1].distance(end) <= near);
-            let Some(k) = next else { break };
-            let mut l = rest.swap_remove(k);
-            if l[0].distance(end) > near {
-                l.reverse();
+            match next {
+                Some(k) => {
+                    let mut l = rest.swap_remove(k);
+                    if l[0].distance(end) > near {
+                        l.reverse();
+                    }
+                    line.extend(l.into_iter().skip(1));
+                }
+                None if !flipped => {
+                    line.reverse();
+                    flipped = true;
+                }
+                None => break,
             }
-            line.extend(l.into_iter().skip(1));
         }
         out.push(line);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Curve;
+
+    /// Gerades Randstück von `a` nach `b`.
+    fn line(a: DVec3, b: DVec3) -> Seg {
+        let d = b - a;
+        Seg::new(
+            Curve::Line {
+                origin: a,
+                dir: d.normalize(),
+            },
+            0.0,
+            d.length(),
+        )
+    }
+
+    #[test]
+    fn closed_chain_repeats_its_start_point() {
+        let p = [
+            DVec3::ZERO,
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(1.0, 1.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0),
+        ];
+        let pieces: Vec<Seg> = (0..4).map(|i| line(p[i], p[(i + 1) % 4])).collect();
+        let out = chain(&pieces, &Tolerance::default(), 0.01);
+        assert_eq!(out.len(), 1);
+        let l = &out[0];
+        assert_eq!(l.first(), l.last(), "closed outline must repeat its start");
+    }
+
+    #[test]
+    fn open_chain_grows_at_both_ends() {
+        let (a, b, c, d) = (
+            DVec3::ZERO,
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(2.0, 0.0, 0.0),
+            DVec3::new(3.0, 0.0, 0.0),
+        );
+        // Das zuletzt gelistete (zuerst entnommene) Stück liegt in der Mitte: der Zug muss
+        // an beiden Enden wachsen, sonst zerfällt er in zwei Teile.
+        let pieces = vec![line(a, b), line(c, d), line(b, c)];
+        let out = chain(&pieces, &Tolerance::default(), 0.01);
+        assert_eq!(out.len(), 1, "open path split: {out:?}");
+        let l = &out[0];
+        let ends = [l[0], l[l.len() - 1]];
+        assert!(ends.contains(&a) && ends.contains(&d), "ends {ends:?}");
+        assert!(l[0].distance(l[l.len() - 1]) > 1.0);
+    }
 }

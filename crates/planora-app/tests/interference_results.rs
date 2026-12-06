@@ -529,6 +529,10 @@ fn model_change_marks_results_stale() {
     let f = a.settle(3);
     assert!(f.has(&tr("interference-stale")), "{:?}", f.all());
     assert!(f.has(&tr("interference-recompute")));
+    assert!(
+        f.has(&tr("interference-back")),
+        "Zurück auch bei veralteten Ergebnissen"
+    );
     assert!(!f.has(&tr("interference-show-all")), "keine Liste mehr");
     let o = a.overlay();
     assert!(o.triangles.is_empty() && o.lines.is_empty(), "kein Overlay");
@@ -540,6 +544,29 @@ fn model_change_marks_results_stale() {
     assert_eq!(a.results().groups.len(), 2);
     assert!(!a.results().is_stale(a.st()));
     assert!(!a.overlay().triangles.is_empty());
+}
+
+#[test]
+fn stale_results_still_offer_back() {
+    let mut a = App::results_app("kollision-t6-stale-back", true);
+    {
+        let tab = a.app.ws_mut().active_tab_mut();
+        tab.state.delete_body(3).unwrap();
+        tab.observe_history(false);
+    }
+    let f = a.settle(3);
+    assert!(f.has(&tr("interference-stale")), "{:?}", f.all());
+    assert!(f.has(&tr("interference-recompute")));
+    assert!(
+        f.has(&tr("interference-back")),
+        "Zurück auch bei veralteten Ergebnissen"
+    );
+    a.click_text(&tr("interference-back"));
+    a.settle(3);
+    assert!(matches!(a.stage(), Some(Stage::Input)), "{:?}", a.stage());
+    assert!(a.st().interference_pick.is_some(), "Wahl wieder an");
+    let f = a.settle(2);
+    assert!(f.has(&tr("interference-title")), "{:?}", f.all());
 }
 
 #[test]

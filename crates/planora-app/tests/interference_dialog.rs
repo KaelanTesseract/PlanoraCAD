@@ -523,3 +523,50 @@ fn changing_contacts_checkbox_clears_nothing_found() {
     assert!(matches!(a.stage(), Some(Stage::Input)), "{:?}", a.stage());
     assert!(!f.has(&tr("interference-none-found")), "{:?}", f.all());
 }
+
+/// `n` Kugeln mit Radius 10, je 4 mm versetzt auf der x-Achse: viele Paare mit gekrümmter
+/// Überschneidung, die Rechnung dauert so lange, dass „Abbrechen“ sie sicher mitten drin trifft.
+fn overlapping_spheres(ws: &mut Workspace, n: usize) {
+    let tab = ws.active_tab_mut();
+    for i in 0..n {
+        tab.state.create_sphere(10.0).unwrap();
+        tab.observe_history(false);
+        let (lo, hi) = tab.state.bodies[i].bounds;
+        let center = (lo + hi) * 0.5;
+        tab.state
+            .move_body(i, DVec3::new(4.0 * i as f64, 0.0, 0.0) - center)
+            .unwrap();
+        tab.observe_history(false);
+    }
+}
+
+#[test]
+fn cancel_button_during_run_returns_to_input_without_results() {
+    // 16 Kugeln: 120 Paare, im Testbau einige Sekunden; die Klicks brauchen Millisekunden.
+    const N: usize = 16;
+    let mut ws = workspace("kollision-abbruch-laeuft");
+    overlapping_spheres(&mut ws, N);
+    let mut a = App::with(ws);
+    let all: Vec<usize> = (0..N).collect();
+    a.open_via_menu(&all);
+    let bodies = a.dialog_bodies().unwrap();
+    assert_eq!(bodies.len(), N);
+    a.click_text(&tr("interference-compute"));
+    assert!(
+        matches!(a.stage(), Some(Stage::Running(_))),
+        "die Rechnung muss noch laufen: {:?}",
+        a.stage()
+    );
+    // Der echte Knopf „Abbrechen“ (im Lauf: `Event::StopRun`).
+    a.click_text(&tr("common-cancel"));
+    assert!(matches!(a.stage(), Some(Stage::Input)), "{:?}", a.stage());
+    assert_eq!(a.dialog_bodies().unwrap(), bodies, "die Körperwahl bleibt");
+    assert!(a.st().interference_view.is_none(), "keine Ergebnisse");
+    // Auch später kommt kein Teilergebnis mehr an.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let f = a.settle(3);
+    assert!(matches!(a.stage(), Some(Stage::Input)), "{:?}", a.stage());
+    assert!(a.st().interference_view.is_none());
+    assert!(f.has(&tr("interference-title")), "{:?}", f.all());
+    assert!(!f.has(&tr("interference-none-found")), "{:?}", f.all());
+}

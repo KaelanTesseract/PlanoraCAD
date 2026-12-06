@@ -3,7 +3,7 @@
 use planora_app::interference_job::{PairOutcome, candidate_pairs, check_pair};
 use planora_kernel::Solid;
 use planora_kernel::boolean::{BoolOp, BooleanError, boolean};
-use planora_kernel::primitives::{make_box, make_cylinder};
+use planora_kernel::primitives::{make_box, make_cylinder, make_sphere};
 use planora_math::{DMat4, DVec3, Tolerance};
 use std::sync::atomic::AtomicBool;
 
@@ -78,6 +78,24 @@ fn shaft_in_hole_is_clear_without_option_and_contact_with_it() {
         run(&shaft, &plate, true).outcome,
         PairOutcome::Contact { .. }
     ));
+}
+
+#[test]
+fn ball_in_socket_is_clear_without_option_and_contact_with_it() {
+    // Gleiche Geometrie wie `ball_in_socket` in planora-kernel/tests/contact.rs.
+    let tol = Tolerance::default();
+    let block = boxed(DVec3::splat(20.0), DVec3::ZERO);
+    let ball = make_sphere(5.0, &tol)
+        .unwrap()
+        .transformed(&DMat4::from_translation(DVec3::new(10.0, 10.0, 20.0)))
+        .unwrap();
+    let socket = boolean(&block, &ball, BoolOp::Difference, &tol).unwrap();
+    let off = run(&ball, &socket, false).outcome;
+    assert!(matches!(off, PairOutcome::Clear), "{off:?}");
+    match run(&ball, &socket, true).outcome {
+        PairOutcome::Contact { outlines } => assert!(!outlines.is_empty()),
+        o => panic!("expected contact, got {o:?}"),
+    }
 }
 
 #[test]

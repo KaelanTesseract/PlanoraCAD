@@ -24,7 +24,8 @@ pub const MIN_OVERLAP_VOLUME: f64 = 1e-6;
 pub enum PairOutcome {
     /// Weder Durchdringung noch (gesuchte) Berührung.
     Clear,
-    /// Die Körper durchdringen sich; `mesh` ist das Netz des gemeinsamen Volumens.
+    /// Die Körper durchdringen sich; `mesh` ist das Netz des gemeinsamen Volumens (leer, wenn
+    /// es sich nicht vernetzen ließ; das Volumen gilt trotzdem).
     Overlap { volume: f64, mesh: Mesh },
     /// Die Körper berühren sich nur; `outlines` sind die Umrisse der Berührflächen.
     Contact { outlines: Vec<Vec<DVec3>> },
@@ -93,7 +94,8 @@ fn contact_outcome(
     };
     Some(PairCheck {
         outcome,
-        contact_unsupported: report.unsupported_surfaces,
+        // Ohne Option werden keine Berührungen gesucht: dann auch kein Hinweis auf Lücken.
+        contact_unsupported: include_contacts && report.unsupported_surfaces,
     })
 }
 
@@ -169,12 +171,18 @@ pub fn check_pair(
             chord_tolerance: CHORD_TOLERANCE,
         },
     ) {
-        Ok(mesh) => Some(PairCheck {
-            outcome: PairOutcome::Overlap { volume, mesh },
-            contact_unsupported: false,
-        }),
-        Err(e) => failed(e.to_string()),
+        Ok(mesh) => overlap(volume, mesh),
+        // Das Volumen ist bekannt: die Zeile zeigt es, die Anzeige hat nur nichts zu zeichnen.
+        Err(_) => overlap(volume, Mesh::default()),
     }
+}
+
+/// Durchdringung mit Volumen und Netz.
+fn overlap(volume: f64, mesh: Mesh) -> Option<PairCheck> {
+    Some(PairCheck {
+        outcome: PairOutcome::Overlap { volume, mesh },
+        contact_unsupported: false,
+    })
 }
 
 #[cfg(test)]
@@ -229,6 +237,17 @@ mod tests {
         let r = outcome_for_error(BooleanError::EmptyResult, true, || report(0, true)).unwrap();
         assert!(r.contact_unsupported);
         assert!(matches!(r.outcome, PairOutcome::Clear));
+    }
+
+    #[test]
+    fn unsupported_surfaces_without_option_give_no_hint() {
+        // Ohne Option läuft die Berührprüfung bei `AmbiguousContact` trotzdem, der Hinweis
+        // „Berührungen … werden nicht erkannt“ wäre aber irreführend.
+        for n in [0, 1] {
+            let r = outcome_for_error(BooleanError::AmbiguousContact, false, || report(n, true))
+                .unwrap();
+            assert!(!r.contact_unsupported, "hits {n}");
+        }
     }
 
     #[test]

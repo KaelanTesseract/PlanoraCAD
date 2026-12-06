@@ -105,7 +105,8 @@ pub struct GroupDraw {
     pub number: usize,
     /// Überschneidungskörper (nur bei Überlappung).
     pub mesh: Option<Mesh>,
-    /// Umrisse der Berührflächen (nur bei Berührung), je Umriss geschlossen ohne Wiederholung.
+    /// Umrisse der Berührflächen (nur bei Berührung) als Linienzüge; geschlossene wiederholen
+    /// den Anfangspunkt am Ende, offene nicht.
     pub outlines: Vec<Vec<DVec3>>,
 }
 
@@ -264,20 +265,28 @@ pub fn overlay_of(state: &AppState, eye: DVec3) -> OverlayDraw {
             } else {
                 theme::INTERFERENCE_CONTACT
             };
-            for o in d.outlines.iter().filter(|o| o.len() >= 2) {
-                for k in 0..o.len() {
-                    for p in [o[k], o[(k + 1) % o.len()]] {
-                        out.lines.push(planora_render::LineVertex {
-                            position: [p.x as f32, p.y as f32, p.z as f32],
-                            color: rgba(line, edge),
-                        });
-                    }
-                }
+            for o in &d.outlines {
+                out.lines.extend(outline_lines(o, rgba(line, edge)));
             }
         }
     }
     out.triangles = overlay_triangles(&faces, eye);
     out
+}
+
+/// Linienpaare eines Umrisses: nur Strecken zwischen benachbarten Punkten. Geschlossene Umrisse
+/// wiederholen den Anfangspunkt am Ende, offene bekommen so keine Schlussstrecke.
+fn outline_lines(
+    outline: &[DVec3],
+    color: [f32; 4],
+) -> impl Iterator<Item = planora_render::LineVertex> + '_ {
+    outline
+        .windows(2)
+        .flatten()
+        .map(move |p| planora_render::LineVertex {
+            position: [p.x as f32, p.y as f32, p.z as f32],
+            color,
+        })
 }
 
 /// Was die Rechnung liefert: die Paare mit Befund und ob die Berührprüfung Lücken hatte.
@@ -722,7 +731,7 @@ impl InterferenceDialog {
     /// Das Ergebnisfenster „Interferenzergebnisse“: die Liste der Gruppen (Klick auf eine
     /// Überschrift sortiert, Klick auf eine Zeile wählt sie), „Alle Interferenzen zeigen“, die
     /// Hinweise und „Zurück“ / „Schließen“. Bei veralteten Ergebnissen stehen statt der Liste die
-    /// Meldung und „Neu berechnen“.
+    /// Meldung und „Neu berechnen“ („Zurück“ und „Schließen“ bleiben).
     fn show_results(
         ctx: &egui::Context,
         state: &AppState,
@@ -847,11 +856,11 @@ impl InterferenceDialog {
                             if ui.button(tr!("interference-close")).clicked() {
                                 close = true;
                             }
-                            if stale {
-                                if ui.button(tr!("interference-recompute")).clicked() {
-                                    recompute = true;
-                                }
-                            } else if ui.button(tr!("interference-back")).clicked() {
+                            // „Zurück“ immer; bei veralteten Ergebnissen zusätzlich „Neu berechnen“.
+                            if stale && ui.button(tr!("interference-recompute")).clicked() {
+                                recompute = true;
+                            }
+                            if ui.button(tr!("interference-back")).clicked() {
                                 back = true;
                             }
                         });
@@ -1178,6 +1187,29 @@ mod tests {
         r.click_header(Column::Group);
         assert_eq!(r.sort, (Column::Group, true));
         assert_eq!([r.groups[0].number, r.groups[1].number], [1, 2]);
+    }
+
+    #[test]
+    fn open_outline_has_no_closing_segment() {
+        let p = [
+            DVec3::ZERO,
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(1.0, 1.0, 0.0),
+        ];
+        let lines: Vec<_> = outline_lines(&p, [1.0; 4]).map(|v| v.position).collect();
+        // Zwei Strecken (vier Endpunkte), keine von (1, 1, 0) zurück nach (0, 0, 0).
+        assert_eq!(
+            lines,
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0]
+            ]
+        );
+        // Geschlossen (Anfangspunkt wiederholt): drei Strecken.
+        let closed = [p[0], p[1], p[2], p[0]];
+        assert_eq!(outline_lines(&closed, [1.0; 4]).count(), 6);
     }
 
     #[test]
