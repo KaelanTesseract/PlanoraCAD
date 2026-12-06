@@ -8,7 +8,8 @@ use planora_kernel::{
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use planora_measure::{
-    ContourError, Element, closest, contour_from_pieces, profile_area, section_contour,
+    Center, ContourError, Element, center, closest, contour_from_pieces, curve_length, full_turn,
+    profile_area, profile_length, section_contour,
 };
 
 fn tol() -> Tolerance {
@@ -316,4 +317,89 @@ fn edge_paths_follow_the_edges() {
     // Sehnenabstand 0,01 bei r = 10: mindestens π / acos(1 − 0,001) ≈ 70 Stücke.
     let points: usize = paths.iter().map(Vec::len).sum();
     assert!(points > 70, "{points}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Messen auf dem Schnitt (Task 10): Kanten und Regionen als `Element::Curve` und
+// `Element::Profile`.
+// ---------------------------------------------------------------------------------------------
+
+/// Rohr außen R 10, innen r 8, z 0..20.
+fn tube() -> Solid {
+    let outer = make_cylinder(10.0, 20.0, &tol()).unwrap();
+    let bore = moved(
+        &make_cylinder(8.0, 30.0, &tol()).unwrap(),
+        DVec3::new(0.0, 0.0, -5.0),
+    );
+    k().boolean(&outer, &bore, BoolOp::Difference).unwrap()
+}
+
+fn curve_element(s: &(Curve, f64, f64)) -> Element {
+    let (curve, t0, t1) = s.clone();
+    Element::Curve { curve, t0, t1 }
+}
+
+#[test]
+fn tube_wall_thickness_between_two_section_circles() {
+    let c = section_contour(&tube(), &at_z(10.0), &tol()).unwrap();
+    let radius = |s: &(Curve, f64, f64)| match &s.0 {
+        Curve::Circle { radius, .. } => *radius,
+        other => panic!("kein Kreis: {other:?}"),
+    };
+    let outer = c
+        .edges
+        .iter()
+        .find(|e| (radius(e) - 10.0).abs() < 1e-9)
+        .expect("Außenkreis");
+    let inner = c
+        .edges
+        .iter()
+        .find(|e| (radius(e) - 8.0).abs() < 1e-9)
+        .expect("Innenkreis");
+    let d = closest(&curve_element(outer), &curve_element(inner), &|| false).unwrap();
+    rel(d.distance, 2.0, 1e-9);
+    assert!((d.a.z - 10.0).abs() < 1e-9 && (d.b.z - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn region_area_and_perimeter_of_ring() {
+    let c = section_contour(&tube(), &at_z(10.0), &tol()).unwrap();
+    assert_eq!(c.regions.len(), 1);
+    let loops = &c.regions[0].loops;
+    rel(profile_area(loops, &c.frame), PI * (100.0 - 64.0), 1e-9);
+    rel(profile_length(loops), TAU * (10.0 + 8.0), 1e-9);
+    // Als Element: dieselbe Fläche, Abstand zum Außenkreis null.
+    let region = Element::Profile {
+        loops: loops.clone(),
+        frame: c.frame,
+    };
+    let outer = curve_element(&loops[0][0]);
+    let d = closest(&region, &outer, &|| false).unwrap();
+    assert!(d.distance < 1e-9, "{}", d.distance);
+}
+
+#[test]
+fn section_edge_radius_of_arc() {
+    // Halber Zylinder (x ≥ 0): die Schnittkante ist ein Halbkreisbogen R 10 und eine Strecke.
+    let cyl = make_cylinder(10.0, 20.0, &tol()).unwrap();
+    let half = moved(
+        &make_box(DVec3::new(20.0, 40.0, 30.0), &tol()).unwrap(),
+        DVec3::new(0.0, -20.0, -5.0),
+    );
+    let body = k().boolean(&cyl, &half, BoolOp::Intersection).unwrap();
+    let c = section_contour(&body, &at_z(10.0), &tol()).unwrap();
+    assert_eq!(c.edges.len(), 2, "{:?}", c.edges);
+    let arc = c
+        .edges
+        .iter()
+        .find(|e| matches!(e.0, Curve::Circle { .. }))
+        .expect("Bogen");
+    let e = curve_element(arc);
+    let Some((Center::Point(m), r)) = center(&e) else {
+        panic!("keine Mitte");
+    };
+    rel(r, 10.0, 1e-9);
+    assert!((m - DVec3::new(0.0, 0.0, 10.0)).length() < 1e-9, "{m}");
+    rel(curve_length(&arc.0, arc.1, arc.2), PI * 10.0, 1e-9);
+    assert!(!full_turn(arc.1, arc.2));
 }

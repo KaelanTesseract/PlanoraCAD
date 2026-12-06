@@ -165,13 +165,16 @@ pub fn selection_paths(state: &AppState, t: &MeasureTarget, e: &Element) -> Vec<
 }
 
 /// Bekommt `t` unter dem Zeiger einen Umriss der Überlagerung? Flächen und Kanten hebt die Szene
-/// hervor, Kurven der offenen Skizze die Skizzenansicht, Punkte zeigen ihre Fangsymbole.
+/// hervor (Schnittkanten und -regionen nicht: sie sind keine Modellelemente, 10c), Kurven der
+/// offenen Skizze die Skizzenansicht, Punkte zeigen ihre Fangsymbole.
 pub fn hover_outlined(t: &MeasureTarget) -> bool {
     matches!(
         t,
         MeasureTarget::Body(_)
             | MeasureTarget::Plane(_)
             | MeasureTarget::SketchProfile { .. }
+            | MeasureTarget::SectionEdge { .. }
+            | MeasureTarget::SectionRegion { .. }
             | MeasureTarget::SketchCurve {
                 sketch: SketchSource::Finished(_),
                 ..

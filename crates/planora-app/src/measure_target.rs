@@ -7,13 +7,14 @@
 //! [`AppState::pick_with`] mit [`PickFilter::MEASURE`] plus eigenen Treffertests (Körper der
 //! getroffenen Fläche, Profil unter dem Zeiger).
 
+use crate::section_cache::BodyContour;
 use crate::sketch_state::Item;
-use crate::state::{AppState, BodyKind, PICK_VERTEX_PX, PickFilter};
+use crate::state::{AppState, BodyKind, PICK_EDGE_PX, PICK_VERTEX_PX, PickFilter};
 use glam::Vec2;
 use planora_feature::FeatureId;
 use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segment_end};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
-use planora_measure::Element;
+use planora_measure::{Element, SectionContour};
 use planora_mesh::Mesh;
 use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect};
 use planora_sketch::ExtractedProfiles;
@@ -125,6 +126,19 @@ pub enum MeasureTarget {
     /// Das Schwerpunktsymbol der Analyse `id` (Material 10b): ein Punkt wie ein Eckpunkt, dessen
     /// Ort der Schwerpunkt der Analyse im jetzigen Stand ist.
     CenterOfMass(u32),
+    /// Kante `edge` (Index in `SectionContour::edges`) der genauen Schnittkontur des Körpers
+    /// `body` (Index in `AppState::bodies`) im aktuellen Ergebnis des Querschnitts (10c). Kein
+    /// Modellelement: nur für „Messen“.
+    SectionEdge {
+        body: usize,
+        edge: usize,
+    },
+    /// Gefüllte Region `region` (Index in `SectionContour::regions`, Kontur samt Löchern) der
+    /// Schnittkontur des Körpers `body`, gemessen wie ein ebenes Profil.
+    SectionRegion {
+        body: usize,
+        region: usize,
+    },
 }
 
 /// Gehaltene Tasten beim Klick: Strg rastet auf den nächsten Fangpunkt ein, Umschalt blendet
@@ -261,7 +275,7 @@ pub fn measure_pick(
                 return Some(MeasureTarget::CenterOfMass(id));
             }
             let target = open_sketch_item(state, cursor, viewport)
-                .or_else(|| model_target(state, cursor, viewport));
+                .or_else(|| with_section(state, cursor, viewport));
             with_snap(state, cursor, viewport, target, snap_on, mods)
         }
     }
@@ -302,6 +316,113 @@ fn model_target(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<Measur
         .pick_with(cursor, viewport, PickFilter::MEASURE)
         .and_then(|p| from_pick(state, p));
     with_profile(state, cursor, viewport, target)
+}
+
+/// Querschnitt (10c): Eine Schnittkante unter dem Zeiger geht allem aus [`model_target`] vor,
+/// eine Schnittregion einer Fläche, einem Körper, einer Ebene, einem Profil oder der leeren
+/// Stelle (Kanten, Ecken und Skizzenkurven des Modells bleiben vorn). Beides nur, wenn es nicht
+/// hinter der ersten sichtbaren Körperfläche liegt.
+fn with_section(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<MeasureTarget> {
+    let target = model_target(state, cursor, viewport);
+    match section_under(state, cursor, viewport) {
+        Some(t @ MeasureTarget::SectionEdge { .. }) => Some(t),
+        Some(t) => match target {
+            None
+            | Some(MeasureTarget::Face(_))
+            | Some(MeasureTarget::Body(_))
+            | Some(MeasureTarget::Plane(_))
+            | Some(MeasureTarget::SketchProfile { .. }) => Some(t),
+            other => other,
+        },
+        None => target,
+    }
+}
+
+/// Genaue Kontur des Körpers `body` im aktuellen Ergebnis des Querschnitts; `None` ohne Ergebnis
+/// (Auftrag läuft, gezogen wird, kein Querschnitt) oder wenn der Körper nicht genau geschnitten
+/// werden konnte.
+pub fn section_contour_of(state: &AppState, body: usize) -> Option<&Arc<SectionContour>> {
+    match state.section_cache.result()?.bodies.get(&body)? {
+        BodyContour::Exact(c) => Some(c),
+        BodyContour::Failed => None,
+    }
+}
+
+/// Schnittkante (nach Bildabstand, höchstens [`PICK_EDGE_PX`]) oder sonst Schnittregion (Strahl
+/// auf die Ebene, [`planora_measure::SectionRegion::contains`]) unter dem Zeiger, nur aus genauen Konturen des
+/// aktuellen Ergebnisses und nicht hinter der ersten sichtbaren Körperfläche.
+fn section_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<MeasureTarget> {
+    let result = state.section_cache.result()?;
+    let (o, d) = ray(state, cursor, viewport)?;
+    let front = state
+        .body_hit_distance(o, d, state.active_cuts())
+        .unwrap_or(f64::INFINITY);
+    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
+    let tol = state.kernel.tolerance;
+    let contours = || {
+        result.bodies.iter().filter_map(|(&body, c)| match c {
+            BodyContour::Exact(c) => Some((body, c)),
+            BodyContour::Failed => None,
+        })
+    };
+    // Kanten: nächster sichtbarer Linienzug im Bild.
+    let mut best: Option<(f32, MeasureTarget)> = None;
+    for (body, c) in contours() {
+        let Some(b) = state.bodies.get(body) else {
+            continue;
+        };
+        let sehne = ((b.bounds.1 - b.bounds.0).length() * SECTION_PICK_CHORD).max(tol.linear);
+        for (edge, path) in c.edge_paths(sehne).iter().enumerate() {
+            let screen: Vec<Option<Vec2>> = path
+                .iter()
+                .map(|p| state.camera.project(p.as_vec3(), viewport))
+                .collect();
+            for (i, w) in path.windows(2).enumerate() {
+                let (Some(a), Some(b)) = (screen[i], screen[i + 1]) else {
+                    continue;
+                };
+                let (dist, f) = segment_distance(cursor, a, b);
+                if dist > PICK_EDGE_PX || best.is_some_and(|(d, _)| d <= dist) {
+                    continue;
+                }
+                let p = w[0].lerp(w[1], f64::from(f));
+                if visible((p - o).dot(d) / d.length_squared()) {
+                    best = Some((dist, MeasureTarget::SectionEdge { body, edge }));
+                }
+            }
+        }
+    }
+    if let Some((_, t)) = best {
+        return Some(t);
+    }
+    // Regionen: Strahl auf die Schnittebene.
+    let t = ray_plane(o, d, &result.frame)?;
+    if !visible(t) {
+        return None;
+    }
+    let p = o + d * t;
+    contours().find_map(|(body, c)| {
+        c.regions
+            .iter()
+            .position(|r| r.contains(&c.frame, p, &tol))
+            .map(|region| MeasureTarget::SectionRegion { body, region })
+    })
+}
+
+/// Sehnenabstand der Linienzüge für den Kantentest als Bruchteil der Diagonale des Körpers (wie
+/// die gezeichneten Konturen).
+const SECTION_PICK_CHORD: f64 = 5e-4;
+
+/// Bildabstand von `p` zur Strecke `a`–`b` und der Anteil des nächsten Punkts (0 = `a`).
+fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    let f = if len2 > 0.0 {
+        ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    ((a + ab * f).distance(p), f)
 }
 
 /// `target` oder ein Fangpunkt seines Elements (nur mit `snap_on` und ohne Umschalt).
@@ -705,6 +826,17 @@ pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
         }
         MeasureTarget::CenterOfMass(id) => {
             Element::Point(crate::center_of_mass::point_of(state, id)?)
+        }
+        MeasureTarget::SectionEdge { body, edge } => {
+            let (curve, t0, t1) = section_contour_of(state, body)?.edges.get(edge)?.clone();
+            Element::Curve { curve, t0, t1 }
+        }
+        MeasureTarget::SectionRegion { body, region } => {
+            let c = section_contour_of(state, body)?;
+            Element::Profile {
+                loops: c.regions.get(region)?.loops.clone(),
+                frame: c.frame,
+            }
         }
         MeasureTarget::SketchProfile { sketch, profile } => {
             let sk = sketch_of(state, sketch)?;

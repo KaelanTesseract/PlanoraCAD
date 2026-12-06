@@ -1,0 +1,453 @@
+//! Querschnittanalyse 10c, Task 10: Messen auf dem Schnitt. Kanten der genauen Kontur und ihre
+//! gefüllten Regionen sind im Fenster „Messen“ wählbar (Länge, Abstand, Radius, Fläche, Umfang),
+//! nur mit fertigem Ergebnis des Konturjobs, nie hinter einer sichtbaren Körperfläche, nie in der
+//! Auswahl anderer Befehle. Ändert sich das Ergebnis, fallen gewählte Schnittziele weg.
+//!
+//! Prüfkörper ist ein Rohr außen R 10, innen r 8, z 0..20, geschnitten in der XY-Ebene bei z 10
+//! (die obere Hälfte ist ausgeblendet). Bild 1920 × 1080.
+
+use glam::{Vec2, Vec3};
+use planora_app::measure_dialog::{self, MeasureDialog, ValueId};
+use planora_app::measure_format::{ValueKind, value_text};
+use planora_app::measure_target::{MeasureFilter, MeasureTarget, Mods, measure_pick, to_element};
+use planora_app::section_cache::{self, BodyContour};
+use planora_app::state::{AppState, StandardPlane};
+use planora_feature::planes::PlaneBase;
+use planora_feature::{FeatureKind, SectionDef};
+use planora_kernel::boolean::BoolOp;
+use planora_kernel::{Curve, Profile, ProfileLoop, extrude};
+use planora_math::nurbs::NurbsCurve;
+use planora_math::{DVec3, Frame, PI, TAU};
+use planora_measure::{Element, SectionContour};
+use planora_project::config::MeasureConfig;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
+
+/// Rohr R 10 / r 8, z 0..20, Achse = Z.
+fn tube() -> AppState {
+    let mut s = AppState::new();
+    s.document
+        .add_feature(
+            "Außen",
+            FeatureKind::Cylinder {
+                radius: 10.0,
+                height: 20.0,
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    s.document
+        .add_feature(
+            "Bohrung",
+            FeatureKind::Cylinder {
+                radius: 8.0,
+                height: 30.0,
+                origin: DVec3::new(0.0, 0.0, -5.0),
+            },
+        )
+        .unwrap();
+    s.refresh();
+    s.add_boolean(0, 1, BoolOp::Difference).unwrap();
+    s.refresh();
+    assert_eq!(s.bodies.len(), 1);
+    look_from_above(&mut s);
+    s
+}
+
+/// Schräg von oben auf die Schnittebene.
+fn look_from_above(s: &mut AppState) {
+    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera.target = Vec3::new(0.0, 0.0, 10.0);
+    s.camera.distance = 80.0;
+    s.camera.yaw = 0.4;
+    s.camera.pitch = 1.0;
+}
+
+fn xy(offset: f64) -> SectionDef {
+    SectionDef {
+        offset_mm: offset,
+        ..SectionDef::new(PlaneBase::Standard(StandardPlane::XY))
+    }
+}
+
+/// Legt den Querschnitt an und wartet auf die genauen Konturen.
+fn cut(s: &mut AppState, offset: f64) -> u32 {
+    let id = s.document.add_section(xy(offset));
+    assert!(id > 0);
+    section_cache::update_view(s, Instant::now());
+    s.section_cache.settle();
+    assert!(s.section_cache.result().is_some(), "Kontur fertig");
+    id
+}
+
+fn contour(s: &AppState, body: usize) -> Arc<SectionContour> {
+    match &s.section_cache.result().expect("Ergebnis").bodies[&body] {
+        BodyContour::Exact(c) => Arc::clone(c),
+        BodyContour::Failed => panic!("Kontur fehlt"),
+    }
+}
+
+/// Punkt auf dem Kreis mit Radius `r` in der Höhe `z` unter dem Winkel `deg`.
+fn on_circle(r: f64, deg: f64, z: f64) -> DVec3 {
+    let a = deg.to_radians();
+    DVec3::new(r * a.cos(), r * a.sin(), z)
+}
+
+fn at(s: &AppState, p: DVec3) -> Vec2 {
+    s.camera
+        .project(Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
+        .expect("im Bild")
+}
+
+fn pick(s: &AppState, p: DVec3) -> Option<MeasureTarget> {
+    measure_pick(
+        s,
+        at(s, p),
+        VIEW,
+        MeasureFilter::FaceEdgeVertex,
+        true,
+        Mods::default(),
+    )
+}
+
+fn is_section(t: &Option<MeasureTarget>) -> bool {
+    matches!(
+        t,
+        Some(MeasureTarget::SectionEdge { .. } | MeasureTarget::SectionRegion { .. })
+    )
+}
+
+/// Radius der Schnittkante `edge` des Körpers 0.
+fn edge_radius(s: &AppState, edge: usize) -> f64 {
+    match &contour(s, 0).edges[edge].0 {
+        Curve::Circle { radius, .. } => *radius,
+        other => panic!("kein Kreis: {other:?}"),
+    }
+}
+
+/// Wählt `t` im Fenster (wie ein Klick in die Ansicht) und wartet auf alle Werte.
+fn choose(d: &mut MeasureDialog, s: &mut AppState, t: MeasureTarget) {
+    s.measure_pick.as_mut().expect("Fenster offen").clicked = Some(t);
+    settle(d, s);
+}
+
+fn settle(d: &mut MeasureDialog, s: &mut AppState) {
+    let start = Instant::now();
+    loop {
+        d.sync(s);
+        if !d.busy() {
+            d.sync(s);
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "rechnet zu lange"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn value(values: &[measure_dialog::Value], id: ValueId) -> f64 {
+    values
+        .iter()
+        .find(|v| v.id == id)
+        .unwrap_or_else(|| panic!("{id:?} fehlt in {values:?}"))
+        .mm
+}
+
+fn rel(a: f64, b: f64, eps: f64) {
+    assert!((a - b).abs() <= eps * b.abs().max(1.0), "{a} statt {b}");
+}
+
+#[test]
+fn click_on_section_edge_selects_it() {
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    let t = pick(&s, on_circle(10.0, 250.0, 10.0));
+    let Some(MeasureTarget::SectionEdge { body, edge }) = t else {
+        panic!("keine Schnittkante: {t:?}");
+    };
+    assert_eq!(body, 0);
+    rel(edge_radius(&s, edge), 10.0, 1e-9);
+    let Some(Element::Curve { curve, .. }) = to_element(&s, &t.unwrap()) else {
+        panic!("keine Kurve");
+    };
+    assert!(matches!(curve, Curve::Circle { radius, .. } if (radius - 10.0).abs() < 1e-9));
+
+    // Im Fenster: Länge 2π·10, Radius 10.
+    let mut d = MeasureDialog::open(&mut s, &MeasureConfig::default());
+    choose(&mut d, &mut s, t.unwrap());
+    assert_eq!(d.sel[0], t);
+    let r = d.result.clone().expect("Werte");
+    rel(value(&r.sel[0], ValueId::Length), TAU * 10.0, 1e-9);
+    rel(value(&r.sel[0], ValueId::Radius), 10.0, 1e-9);
+}
+
+#[test]
+fn click_on_ring_region_measures_area() {
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    let t = pick(&s, on_circle(9.0, 200.0, 10.0));
+    let Some(MeasureTarget::SectionRegion { body: 0, region: 0 }) = t else {
+        panic!("keine Schnittfläche: {t:?}");
+    };
+    // In der Bohrung liegt keine Schnittfläche.
+    assert!(
+        !matches!(
+            pick(&s, DVec3::new(0.0, 0.0, 10.0)),
+            Some(MeasureTarget::SectionRegion { .. })
+        ),
+        "Loch ist keine Fläche"
+    );
+    let mut d = MeasureDialog::open(&mut s, &MeasureConfig::default());
+    choose(&mut d, &mut s, t.unwrap());
+    let r = d.result.clone().expect("Werte");
+    rel(value(&r.sel[0], ValueId::Area), PI * (100.0 - 64.0), 1e-9);
+    rel(value(&r.sel[0], ValueId::LoopLength), TAU * 18.0, 1e-9);
+}
+
+#[test]
+fn two_edges_of_a_pipe_give_wall_thickness() {
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    let outer = pick(&s, on_circle(10.0, 250.0, 10.0)).expect("Außenkante");
+    let inner = pick(&s, on_circle(8.0, 250.0, 10.0)).expect("Innenkante");
+    let (MeasureTarget::SectionEdge { edge: a, .. }, MeasureTarget::SectionEdge { edge: b, .. }) =
+        (outer, inner)
+    else {
+        panic!("keine Schnittkanten: {outer:?} {inner:?}");
+    };
+    rel(edge_radius(&s, a), 10.0, 1e-9);
+    rel(edge_radius(&s, b), 8.0, 1e-9);
+
+    let mut d = MeasureDialog::open(
+        &mut s,
+        &MeasureConfig {
+            precision: 2,
+            ..MeasureConfig::default()
+        },
+    );
+    choose(&mut d, &mut s, outer);
+    choose(&mut d, &mut s, inner);
+    let r = d.result.clone().expect("Paar");
+    let dist = value(&r.pair, ValueId::Distance);
+    rel(dist, 2.0, 1e-9);
+    let text = planora_i18n::with_lang(&planora_i18n::german(), || {
+        value_text(dist, ValueKind::Length, d.precision, d.secondary)
+    });
+    assert_eq!(text, "2,00 mm");
+    // Der Kreispaar-Block kennt beide Mitten (gleich: Abstand 0).
+    rel(value(&r.pair, ValueId::CenterDistance), 0.0, 1e-9);
+}
+
+#[test]
+fn no_pick_while_job_runs() {
+    let mut s = tube();
+    s.document.add_section(xy(10.0));
+    s.section_cache.delay = Duration::from_millis(400);
+    assert!(section_cache::update_view(&mut s, Instant::now()));
+    assert!(s.section_cache.result().is_none());
+    let edge = on_circle(10.0, 250.0, 10.0);
+    let ring = on_circle(9.0, 200.0, 10.0);
+    assert!(!is_section(&pick(&s, edge)), "Job läuft: keine Kante");
+    assert!(!is_section(&pick(&s, ring)), "Job läuft: keine Fläche");
+    s.section_cache.settle();
+    assert!(is_section(&pick(&s, edge)));
+    assert!(is_section(&pick(&s, ring)));
+}
+
+#[test]
+fn no_pick_for_failed_body() {
+    // Zylinder R 10 aus einem Freiformkreis: der Kernel schneidet ihn nicht genau.
+    let mut s = AppState::new();
+    s.document
+        .add_feature(
+            "Zylinder",
+            FeatureKind::Cylinder {
+                radius: 10.0,
+                height: 20.0,
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    s.refresh();
+    look_from_above(&mut s);
+    let tol = s.kernel.tolerance;
+    let circle =
+        NurbsCurve::elliptic_arc(DVec3::ZERO, DVec3::X * 10.0, DVec3::Y * 10.0, 0.0, TAU).unwrap();
+    let profile = Profile {
+        outer: ProfileLoop::nurbs_loop(circle).unwrap(),
+        holes: vec![],
+    };
+    s.bodies[0].solid = extrude(&profile, &Frame::WORLD, 20.0, &tol).unwrap();
+    s.bodies_revision += 1;
+    s.document.add_section(xy(10.0));
+    section_cache::update_view(&mut s, Instant::now());
+    s.section_cache.settle();
+    let r = s.section_cache.result().expect("Ergebnis");
+    assert!(matches!(r.bodies[&0], BodyContour::Failed));
+    assert!(!is_section(&pick(&s, on_circle(10.0, 250.0, 10.0))));
+    assert!(!is_section(&pick(&s, on_circle(5.0, 200.0, 10.0))));
+}
+
+#[test]
+fn hidden_side_edges_not_pickable_in_measure() {
+    let mut s = tube();
+    // Ohne Schnitt: die obere Außenkante (z 20) ist eine Kante.
+    let top = on_circle(10.0, 250.0, 20.0);
+    assert!(
+        matches!(pick(&s, top), Some(MeasureTarget::Edge(_))),
+        "{:?}",
+        pick(&s, top)
+    );
+    cut(&mut s, 10.0);
+    let t = pick(&s, top);
+    assert!(
+        !matches!(
+            t,
+            Some(MeasureTarget::Edge(_) | MeasureTarget::Point { .. })
+        ),
+        "weggeschnittene Kante: {t:?}"
+    );
+    // Auch keine Schnittkante an dieser Stelle (die liegt bei z 10).
+    assert!(
+        !matches!(t, Some(MeasureTarget::SectionEdge { .. })),
+        "{t:?}"
+    );
+}
+
+#[test]
+fn front_face_wins_over_section_behind_it() {
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    // Von unten (sichtbare Seite): Boden und Mantel verdecken die Schnittfläche.
+    s.camera.pitch = -1.2;
+    let t = pick(&s, on_circle(9.0, 200.0, 10.0));
+    assert!(matches!(t, Some(MeasureTarget::Face(_))), "{t:?}");
+    // Von oben dagegen gewinnt die Schnittfläche vor dem Körper an derselben Stelle.
+    look_from_above(&mut s);
+    assert!(matches!(
+        pick(&s, on_circle(9.0, 200.0, 10.0)),
+        Some(MeasureTarget::SectionRegion { .. })
+    ));
+}
+
+#[test]
+fn section_targets_do_not_enter_other_commands() {
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    // Die Boolesche Operation hat ihr Ergebnis gewählt: vorher nichts gewählt.
+    s.selected_body = None;
+    s.selection = None;
+    let edge = on_circle(10.0, 250.0, 10.0);
+    let mut d = MeasureDialog::open(&mut s, &MeasureConfig::default());
+
+    // Echter Klick in die Ansicht.
+    let ctx = egui::Context::default();
+    let p = at(&s, edge);
+    let p = egui::pos2(p.x, p.y);
+    let screen = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(VIEW.x, VIEW.y));
+    let mut time = 0.0;
+    let mut frame = |s: &mut AppState, events: Vec<egui::Event>| {
+        time += 0.05;
+        let raw = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        let out = ctx.run_ui(raw, |ui| planora_app::viewport::show_in(ui, s, None));
+        out.drop_without_applying_deltas();
+    };
+    let button = |pressed| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(&mut s, vec![]);
+    frame(&mut s, vec![egui::Event::PointerMoved(p)]);
+    frame(&mut s, vec![]);
+    let hover = s.measure_pick.and_then(|m| m.hover);
+    assert!(
+        matches!(hover, Some(MeasureTarget::SectionEdge { .. })),
+        "{hover:?}"
+    );
+    assert_eq!(s.hover, None, "keine Hervorhebung als Modellelement");
+    frame(&mut s, vec![button(true)]);
+    frame(&mut s, vec![button(false)]);
+    settle(&mut d, &mut s);
+    assert!(matches!(d.sel[0], Some(MeasureTarget::SectionEdge { .. })));
+    assert_eq!(s.selection, None, "nicht in der Auswahl");
+    assert_eq!(s.selected_body, None);
+    assert!(s.dialog_marks.is_empty(), "keine Markierung im Modell");
+    // Nach dem Schließen sieht ein anderer Befehl nichts davon.
+    MeasureDialog::finish(&mut s);
+    assert_eq!(s.selection, None);
+    assert!(s.dialog_marks.is_empty());
+}
+
+#[test]
+fn target_dropped_when_plane_changes() {
+    let mut s = tube();
+    let id = cut(&mut s, 10.0);
+    let edge = pick(&s, on_circle(10.0, 250.0, 10.0)).expect("Kante");
+    let ring = pick(&s, on_circle(9.0, 200.0, 10.0)).expect("Fläche");
+    let mut d = MeasureDialog::open(&mut s, &MeasureConfig::default());
+    choose(&mut d, &mut s, edge);
+    choose(&mut d, &mut s, ring);
+    assert!(d.sel.iter().all(Option::is_some));
+
+    // Neue Ebene: das Ergebnis passt nicht mehr, beide Ziele fallen weg.
+    s.document.edit_section(id, xy(12.0));
+    section_cache::update_view(&mut s, Instant::now());
+    d.sync(&mut s);
+    assert_eq!(d.sel, [None, None]);
+    assert_eq!(d.active, 0, "Feld 1 nimmt den nächsten Klick");
+    // Auch nach dem neuen Ergebnis bleiben sie weg (es ist ein anderes).
+    std::thread::sleep(section_cache::SECTION_DEBOUNCE);
+    section_cache::update_view(&mut s, Instant::now());
+    s.section_cache.settle();
+    assert!(s.section_cache.result().is_some());
+    d.sync(&mut s);
+    assert_eq!(d.sel, [None, None]);
+
+    // Ebenso nach einer Modelländerung.
+    let edge = pick(&s, on_circle(10.0, 250.0, 12.0)).expect("Kante");
+    choose(&mut d, &mut s, edge);
+    assert!(d.sel[0].is_some());
+    s.bodies_revision += 1;
+    section_cache::update_view(&mut s, Instant::now());
+    s.section_cache.settle();
+    assert!(s.section_cache.result().is_some());
+    d.sync(&mut s);
+    assert_eq!(d.sel[0], None);
+}
+
+#[test]
+fn target_labels_in_de_and_en() {
+    let edge = MeasureTarget::SectionEdge { body: 0, edge: 1 };
+    let region = MeasureTarget::SectionRegion { body: 0, region: 0 };
+    let de = planora_i18n::with_lang(&planora_i18n::german(), || {
+        (
+            measure_dialog::target_label(&edge),
+            measure_dialog::target_label(&region),
+        )
+    });
+    assert_eq!(
+        de,
+        ("Schnittkante".to_string(), "Schnittfläche".to_string())
+    );
+    let en = planora_i18n::with_lang(&planora_i18n::english(), || {
+        (
+            measure_dialog::target_label(&edge),
+            measure_dialog::target_label(&region),
+        )
+    });
+    assert_eq!(
+        en,
+        ("Section edge".to_string(), "Section region".to_string())
+    );
+}

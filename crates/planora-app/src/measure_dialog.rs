@@ -22,9 +22,9 @@ use planora_i18n::{fmt_num, tr};
 use planora_kernel::Curve;
 use planora_math::DVec3;
 use planora_measure::{
-    Center, Closest, Element, MeasureError, angle, center, circle_pair, closest, curve_length,
-    direction, edge_circle, edge_length, face_area, face_circle, face_radius, full_turn,
-    loop_length, mesh_area, profile_area, profile_length, warm,
+    Center, Closest, Element, MeasureError, SectionContour, angle, center, circle_pair, closest,
+    curve_length, direction, edge_circle, edge_length, face_area, face_circle, face_radius,
+    full_turn, loop_length, mesh_area, profile_area, profile_length, warm,
 };
 use planora_project::config::{Config, MAX_MEASURE_PRECISION, MeasureConfig};
 use planora_render::Pick;
@@ -185,6 +185,9 @@ struct Chosen {
     paths: Arc<Vec<Vec<DVec3>>>,
     /// Einzelwerte (Spec §6), einmal je Element gerechnet; `None`, solange sie noch rechnen.
     values: Option<Vec<Value>>,
+    /// Schnittziele (10c): die Kontur, aus der das Element stammt. Ist sie nicht mehr die des
+    /// aktuellen Ergebnisses, fällt die Auswahl weg.
+    section: Option<Arc<SectionContour>>,
 }
 
 impl Chosen {
@@ -195,6 +198,7 @@ impl Chosen {
             element,
             paths,
             values: None,
+            section: None,
         }
     }
 }
@@ -347,6 +351,16 @@ fn body_of(t: &MeasureTarget) -> Option<usize> {
     }
 }
 
+/// Körper eines Schnittziels (Kante oder Region der Schnittkontur).
+fn section_body(t: &MeasureTarget) -> Option<usize> {
+    match *t {
+        MeasureTarget::SectionEdge { body, .. } | MeasureTarget::SectionRegion { body, .. } => {
+            Some(body)
+        }
+        _ => None,
+    }
+}
+
 /// Dieselbe Auswahl mit dem Körperindex `body`.
 fn with_body(t: MeasureTarget, body: usize) -> MeasureTarget {
     let on_body = |on: SnapOn| match on {
@@ -395,7 +409,7 @@ fn with_body(t: MeasureTarget, body: usize) -> MeasureTarget {
 }
 
 /// Kurzer Name der Auswahl im Feld.
-fn describe(t: &MeasureTarget) -> String {
+pub fn target_label(t: &MeasureTarget) -> String {
     match t {
         MeasureTarget::Point { .. } => tr!("measure-target-point"),
         MeasureTarget::Edge(_) => tr!("measure-target-edge"),
@@ -405,6 +419,8 @@ fn describe(t: &MeasureTarget) -> String {
         MeasureTarget::SketchCurve { .. } => tr!("measure-target-sketch-curve"),
         MeasureTarget::SketchProfile { .. } => tr!("measure-target-profile"),
         MeasureTarget::CenterOfMass(_) => tr!("measure-target-center-of-mass"),
+        MeasureTarget::SectionEdge { .. } => tr!("measure-target-section-edge"),
+        MeasureTarget::SectionRegion { .. } => tr!("measure-target-section-region"),
     }
 }
 
@@ -756,7 +772,33 @@ impl MeasureDialog {
             wait(delay, &|| p.is_cancelled());
             single_values(&el)
         }));
-        self.chosen[i] = Some(Chosen::new(source, element, paths));
+        let mut chosen = Chosen::new(source, element, paths);
+        chosen.section = section_body(t)
+            .and_then(|b| crate::measure_target::section_contour_of(state, b))
+            .cloned();
+        self.chosen[i] = Some(chosen);
+    }
+
+    /// Schnittziele, deren Kontur nicht mehr die des aktuellen Querschnitt-Ergebnisses ist (neue
+    /// Ebene, Modell geändert, Ergebnis noch offen), fallen weg; das erste leere Feld nimmt den
+    /// nächsten Klick. `true`, wenn eine Auswahl wegfiel.
+    fn drop_stale_sections(&mut self, state: &AppState) -> bool {
+        let mut cleared = false;
+        for i in 0..2 {
+            let Some(body) = self.sel[i].as_ref().and_then(section_body) else {
+                continue;
+            };
+            let held = self.chosen[i].as_ref().and_then(|c| c.section.as_ref());
+            let now = crate::measure_target::section_contour_of(state, body);
+            if !matches!((held, now), (Some(h), Some(n)) if Arc::ptr_eq(h, n)) {
+                self.clear(i);
+                cleared = true;
+            }
+        }
+        if cleared {
+            self.active = if self.sel[0].is_none() { 0 } else { 1 };
+        }
+        cleared
     }
 
     /// Beide Auswahlen leeren, Feld 1 wird aktiv („Auswahl neu“).
@@ -906,6 +948,9 @@ impl MeasureDialog {
     pub fn sync(&mut self, state: &mut AppState) {
         if state.measure_pick.is_none() {
             state.measure_pick = Some(self.pick());
+        }
+        if self.drop_stale_sections(state) {
+            self.restart();
         }
         let now = stand(state);
         if now != self.stand {
@@ -1153,7 +1198,7 @@ impl MeasureDialog {
             });
             let text = self.sel[i]
                 .as_ref()
-                .map_or_else(|| tr!("measure-select"), describe);
+                .map_or_else(|| tr!("measure-select"), target_label);
             if ui.selectable_label(self.active == i, text).clicked() {
                 actions.push(Action::Activate(i));
             }

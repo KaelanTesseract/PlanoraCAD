@@ -943,7 +943,8 @@ pub const MAX_COORD_MM: f64 = planora_feature::MAX_COORD_MM;
 fn sketch_label() -> String {
     tr!("state-sketch-label")
 }
-const PICK_EDGE_PX: f32 = 6.0;
+/// Fangweite für Kanten (auch die Schnittkanten von „Messen“, 10c).
+pub(crate) const PICK_EDGE_PX: f32 = 6.0;
 /// Fangweite für Eckpunkte bei der Punktwahl (Skizzen 6, „Ebene durch drei Punkte“) und für
 /// die Fangpunkte von „Messen“.
 pub const PICK_VERTEX_PX: f32 = 8.0;
