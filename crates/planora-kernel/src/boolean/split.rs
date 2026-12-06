@@ -245,6 +245,35 @@ fn angle(n: DVec3, e1: DVec3, t: DVec3) -> f64 {
     t.dot(e2).atan2(t.dot(e1))
 }
 
+/// Krümmung des Stücks `s` am Bruchteil `f` in Laufrichtung, um `n` gemessen: > 0 heißt, das
+/// Stück dreht links herum (zu größeren Winkeln von [`angle`]). Auf gekrümmten Flächen ist das
+/// die geodätische Krümmung (der Anteil längs `n` fällt im Spatprodukt weg). Zwei Kurven mit
+/// gleicher Richtung an einem Knoten liegen kurz dahinter bei `Winkel + Krümmung · s / 2`;
+/// die Krümmung ordnet sie also, wo der Winkel allein gleich ist (tangentiale Berührung).
+fn turn(n: DVec3, s: &Seg, f: f64) -> f64 {
+    let t = s.tangent_at(f);
+    let l = t.length();
+    if l <= 0.0 || !l.is_finite() {
+        return 0.0;
+    }
+    t.cross(s.curve.second_derivative(s.param(f))).dot(n) / (l * l * l)
+}
+
+/// Winkelschranke, unter der zwei abgehende Richtungen (Krümmungen `ka`, `kb`) am Knoten als
+/// gleich gelten: Rundung `1e-9` plus die Richtungsunsicherheit aus der Knotenlage. Ein Knoten
+/// steht nur bis auf `node_gap` fest (so weit werden Punkte zusammengelegt), und eine Kurve
+/// dreht ihre Richtung auf dieser Strecke um `|k| · node_gap`. Bei tangentialer Berührung ist
+/// der Knoten eine doppelte Nullstelle und liegt entsprechend ungenau (z. B. Kreis, der eine
+/// Kante berührt: Richtungsfehler ~1e-8). Geraden behalten die reine Rundungsschranke.
+fn dir_slack(ka: f64, kb: f64, node_gap: f64) -> f64 {
+    1e-9 + (ka.abs() + kb.abs()) * node_gap
+}
+
+/// Gleiche Krümmung bis auf Rundung (wie die Winkelschranke `1e-9`, hier relativ).
+fn same_turn(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs())
+}
+
 /// Sind `a` und `b` dasselbe Stück (gleiche Enden, Mitte innerhalb `4 · tol.linear`)?
 ///
 /// Mit Freiformbeteiligung (`freeform`, `tol` ist dann die Knotentoleranz) strenger: Mitte und
@@ -427,22 +456,36 @@ pub fn split_face(
     for (h, he) in hes.iter().enumerate() {
         let (n, e1) = frames[he.to];
         let ang_twin = angle(n, e1, -he.seg.tangent_at(1.0));
-        let mut best: Option<(usize, f64)> = None;
+        // Krümmung der Gegenrichtung (rückwärts über `he` vom Knoten weg)
+        let k_twin = turn(n, &he.seg.reversed(), 0.0);
+        // Bestes Stück: kleinster Winkelabstand `d`; bei gleichem Winkel (tangential
+        // abgehende Kurven) das mit der größeren Linkskrümmung, denn es liegt kurz hinter
+        // dem Knoten bei einem größeren Winkel und damit näher an der Gegenrichtung.
+        let mut best: Option<(usize, f64, f64)> = None;
         let mut tie = false;
         for &o in &out_of[he.to] {
             let ang_o = angle(n, e1, hes[o].seg.tangent_at(0.0));
+            let k_o = turn(n, &hes[o].seg, 0.0);
             let mut d = (ang_twin - ang_o).rem_euclid(TAU);
-            // gleiche Richtung wie die Gegenkante: erst nach einer vollen Drehung
-            if !(1e-9..=TAU - 1e-9).contains(&d) {
-                d = TAU;
+            let near = dir_slack(k_o, k_twin, node_gap);
+            if !(near..=TAU - near).contains(&d) {
+                // gleiche Richtung wie die Gegenkante: Die Gegenkante selbst (und ein Stück mit
+                // gleicher Krümmung) kommt erst nach einer vollen Drehung; ein schwächer links
+                // gekrümmtes Stück liegt kurz vor ihr im Uhrzeigersinn, also ganz vorn.
+                d = if he.twin != Some(o) && !same_turn(k_o, k_twin) && k_o < k_twin {
+                    0.0
+                } else {
+                    TAU
+                };
             }
             match best {
-                None => best = Some((o, d)),
-                Some((_, bd)) => {
-                    if (d - bd).abs() < 1e-9 {
+                None => best = Some((o, d, k_o)),
+                Some((_, bd, bk)) => {
+                    let same_dir = (d - bd).abs() < dir_slack(k_o, bk, node_gap);
+                    if same_dir && same_turn(k_o, bk) {
                         tie = true;
-                    } else if d < bd {
-                        best = Some((o, d));
+                    } else if (same_dir && k_o > bk) || (!same_dir && d < bd) {
+                        best = Some((o, d, k_o));
                         tie = false;
                     }
                 }
@@ -450,7 +493,7 @@ pub fn split_face(
         }
         match best {
             // Rückkehr über das eigene Schnittstück: freies Ende im Inneren der Fläche
-            Some((o, _)) if !tie && he.twin != Some(o) => next[h] = o,
+            Some((o, _, _)) if !tie && he.twin != Some(o) => next[h] = o,
             _ => return Err(BooleanError::AmbiguousContact),
         }
     }

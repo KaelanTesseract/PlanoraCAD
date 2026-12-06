@@ -251,3 +251,40 @@ fn non_finite_curve_parameter_is_rejected() {
     bad.edges[e].t1 = f64::NAN;
     invalid_message(k().boolean(&a, &bad, BoolOp::Difference));
 }
+
+/// Quader 40×30×20 und Kugel r = 20, deren Mitte auf Quaderkanten bzw. -ecken liegt: Der
+/// Schnittkreis einer Seitenfläche berührt dort eine Nachbarkante tangential (Kugelhöhe =
+/// Quaderhöhe), zwei abgehende Kurven haben am Knoten dieselbe Richtung. Früher
+/// `AmbiguousContact`; die Reihenfolge entscheidet jetzt die Krümmung.
+#[test]
+fn sphere_on_box_corner_with_tangent_section_circles() {
+    let b = k().make_box(DVec3::new(40.0, 30.0, 20.0)).unwrap();
+    let sphere = |c: DVec3| moved(&k().make_sphere(20.0).unwrap(), c);
+    for c in [
+        DVec3::new(40.0, 0.0, 0.0),
+        DVec3::new(20.0, 0.0, 0.0),
+        DVec3::new(40.0, 15.0, 0.0),
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(40.0, 0.0, 20.0),
+    ] {
+        let s = sphere(c);
+        for op in [BoolOp::Intersection, BoolOp::Difference, BoolOp::Union] {
+            let r = boolean(&b, &s, op, &Tolerance::default())
+                .unwrap_or_else(|e| panic!("{c} {op:?}: {e:?}"));
+            validate(&r).unwrap_or_else(|e| panic!("{c} {op:?}: {e}"));
+        }
+    }
+    // Mitte auf der Ecke (40, 0, 0): Schnitt = Achtelkugel
+    let r = boolean(
+        &b,
+        &sphere(DVec3::new(40.0, 0.0, 0.0)),
+        BoolOp::Intersection,
+        &Tolerance::default(),
+    )
+    .unwrap();
+    let v = planora_measure::mass_properties(&r, 1e-8, &|| false)
+        .unwrap()
+        .volume;
+    let want = 4.0 / 3.0 * PI * 20.0f64.powi(3) / 8.0;
+    assert!((v - want).abs() < 1e-6 * want, "volume {v}, want {want}");
+}
