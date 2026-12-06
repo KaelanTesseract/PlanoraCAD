@@ -10,7 +10,7 @@ use super::error::BooleanError;
 use super::imprint::{coincident_pieces, overlaps, prepare};
 use super::seg::Seg;
 use super::surfsurf::{SurfaceIntersection, intersect_surfaces};
-use super::uv::{Containment, point_in_face};
+use super::uv::{Containment, loop_points, point_in_face};
 use crate::blend::coincident_overlap;
 use crate::geometry::Surface;
 use crate::ids::Id;
@@ -77,6 +77,25 @@ fn outward_normal(g: &super::uv::FaceGeom, p: DVec3) -> DVec3 {
     if g.same_sense { n } else { -n }
 }
 
+/// Ein Randpunkt (Stützpunkt oder Stückmitte) einer der Flächen, der im Inneren der anderen liegt
+/// (dieselbe Prüfung wie `coincident_overlap` mit `strict`).
+fn strict_overlap_point(
+    a: &super::uv::FaceGeom,
+    b: &super::uv::FaceGeom,
+    tol: &Tolerance,
+) -> Option<DVec3> {
+    [(a, b), (b, a)].iter().find_map(|(x, y)| {
+        x.loops
+            .iter()
+            .flat_map(|l| {
+                loop_points(l)
+                    .into_iter()
+                    .chain(l.iter().map(|s| s.at(0.5)))
+            })
+            .find(|&p| point_in_face(y, p, tol) == Containment::Inside)
+    })
+}
+
 fn contacts(
     a: &Solid,
     b: &Solid,
@@ -97,13 +116,21 @@ fn contacts(
             let (ga, gb) = (&fa.geom, &fb.geom);
             let meeting = intersect_surfaces(&ga.surface, &gb.surface, tol);
             if !is_supported(&ga.surface) || !is_supported(&gb.surface) {
-                // Torus oder Freiform: eine mögliche Deckung ist nicht prüfbar.
-                if matches!(
-                    meeting,
-                    SurfaceIntersection::Coincident
-                        | SurfaceIntersection::Unsupported
-                        | SurfaceIntersection::UnsupportedBecause(_)
-                ) {
+                // Flächenberührung braucht dieselbe Trägerfläche: nur zwei Tori oder eine
+                // Freiformfläche könnten sie teilen und sind nicht prüfbar. Ein Torus gegen
+                // Ebene, Zylinder, Kegel oder Kugel kann keine Fläche teilen.
+                let both_torus = matches!(ga.surface, Surface::Torus { .. })
+                    && matches!(gb.surface, Surface::Torus { .. });
+                let freeform = matches!(ga.surface, Surface::Nurbs(_))
+                    || matches!(gb.surface, Surface::Nurbs(_));
+                if (both_torus || freeform)
+                    && matches!(
+                        meeting,
+                        SurfaceIntersection::Coincident
+                            | SurfaceIntersection::Unsupported
+                            | SurfaceIntersection::UnsupportedBecause(_)
+                    )
+                {
                     report.unsupported_surfaces = true;
                 }
                 continue;
@@ -133,7 +160,10 @@ fn contacts(
                 .or(inside_b.first())
                 .map(|s| s.at(0.5))
                 .or(a_in_b)
-                .or(b_in_a);
+                .or(b_in_a)
+                .or_else(|| strict_overlap_point(ga, gb, tol));
+            // Die Fläche ist nur über `coincident_overlap` festgestellt worden, dort liegt
+            // immer ein Randpunkt im Inneren der anderen Fläche; `strict_overlap_point` findet ihn.
             let Some(p) = at else { continue };
             if outward_normal(ga, p).dot(outward_normal(gb, p)) >= 0.0 {
                 continue;

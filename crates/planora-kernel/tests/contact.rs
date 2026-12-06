@@ -174,3 +174,45 @@ fn cancel_flag_stops_the_check() {
     let r = coincident_contacts_cancellable(&a, &b, &tol(), CHORD, &flag);
     assert!(matches!(r, Err(BooleanError::Cancelled)));
 }
+
+#[test]
+fn rounded_cylinder_on_a_box_touches_with_the_plane_only() {
+    // Zylinder mit gerundeter Unterkante (Torusfläche) steht auf einem Quader: Berührung nur in
+    // der kleineren Grundfläche, und der Torus gegen die Ebene löst keinen Hinweis aus.
+    let cyl = k().make_cylinder(5.0, 10.0).unwrap();
+    let edge = cyl
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            matches!(e.curve, Curve::Circle { .. }) && cyl.vertices[e.start].point.z.abs() < 1e-9
+        })
+        .unwrap()
+        .0;
+    let request = BlendRequest {
+        edges: vec![BlendEdge {
+            edge,
+            first_face: None,
+        }],
+        kind: BlendKind::Fillet { radius: 2.0 },
+        tangent_chain: false,
+    };
+    let cyl = k().blend(&cyl, &request).unwrap().solid;
+    assert!(
+        cyl.faces
+            .iter()
+            .any(|(_, f)| matches!(f.surface, Surface::Torus { .. }))
+    );
+    let base = cuboid(
+        DVec3::new(-10.0, -10.0, -10.0),
+        DVec3::new(20.0, 20.0, 10.0),
+    );
+    let r = coincident_contacts(&cyl, &base, &tol(), CHORD).unwrap();
+    assert!(!r.unsupported_surfaces);
+    assert!(!r.outlines.is_empty());
+    for p in r.outlines.iter().flatten() {
+        assert!(
+            p.z.abs() < 1e-9 && p.x.hypot(p.y) <= 3.0 + 1e-6,
+            "Punkt {p}"
+        );
+    }
+}
