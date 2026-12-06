@@ -365,7 +365,7 @@ fn eye_on_section_hides_other_sections_in_one_undo_step() {
 }
 
 #[test]
-fn folder_eye_hides_all_and_shows_only_center_of_mass_plus_previous_section() {
+fn folder_eye_hides_all_and_shows_only_center_of_mass() {
     let mut a = App::new("planora-qb-ordner");
     a.add_center_of_mass();
     let s2 = a.add_section(std_section(2.0));
