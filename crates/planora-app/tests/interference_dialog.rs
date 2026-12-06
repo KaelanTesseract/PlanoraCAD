@@ -479,3 +479,47 @@ fn overlapping_bodies_end_with_numbered_results() {
     assert!(r.show_all && r.selected.is_none());
     assert_eq!(r.key.bodies.len(), 2);
 }
+
+#[test]
+fn hidden_bodies_are_named_in_a_note() {
+    let mut a = App::cubes("kollision-t6-hidden", 5.0);
+    a.state().set_body_hidden(1, true);
+    a.open_via_menu(&[0]);
+    let k = key_of(a.st(), 1);
+    a.app
+        .ws_mut()
+        .active_tab_mut()
+        .interference_dialog
+        .as_mut()
+        .unwrap()
+        .toggle(k);
+    let name = a.st().bodies[1].name.clone();
+    let f = a.settle(3);
+    let prefix = tr("interference-hidden-note");
+    let prefix = prefix.split('{').next().unwrap().trim_end().to_string();
+    assert!(
+        f.seen
+            .iter()
+            .any(|s| s.text.starts_with(&prefix) && s.text.ends_with(&name)),
+        "{:?}",
+        f.all()
+    );
+    assert!(
+        f.has(&tr("interference-too-few")),
+        "nur ein prüfbarer Körper"
+    );
+}
+
+#[test]
+fn changing_contacts_checkbox_clears_nothing_found() {
+    let mut a = App::cubes("kollision-t6-checkbox", 50.0);
+    a.open_via_menu(&[0, 1]);
+    a.click_text(&tr("interference-compute"));
+    a.wait_done();
+    let f = a.settle(3);
+    assert!(f.has(&tr("interference-none-found")), "{:?}", f.all());
+    a.click_text(&tr("interference-contacts"));
+    let f = a.settle(2);
+    assert!(matches!(a.stage(), Some(Stage::Input)), "{:?}", a.stage());
+    assert!(!f.has(&tr("interference-none-found")), "{:?}", f.all());
+}

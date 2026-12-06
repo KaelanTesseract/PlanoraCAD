@@ -9,8 +9,11 @@
 //! Das Fenster liegt am Tab ([`crate::workspace::DocTab::interference_dialog`]); wechselt der Tab,
 //! läuft der Auftrag weiter und das Fenster ist beim Zurückkehren wieder da.
 //!
-//! Dieser Teil endet mit dem Ergebnis: Mit Treffern entsteht [`Stage::Results`] (die Gruppen
-//! nummeriert), ohne [`Stage::NothingFound`]. Das Ergebnisfenster selbst ist hier nur ein Platzhalter.
+//! Das Ende der Rechnung: Mit Treffern entsteht [`Stage::Results`] (die Gruppen nummeriert), ohne
+//! [`Stage::NothingFound`]. Das Ergebnisfenster „Interferenzergebnisse“ zeigt die Gruppen als
+//! sortierbare Liste; die Überschneidungen werden durchscheinend über dem Modell gezeichnet
+//! ([`overlay_of`], Berührungen nur als Umriss). Haben sich Körper oder Zeitleiste geändert, gelten
+//! die Ergebnisse nicht mehr: Das Fenster sagt es und bietet „Neu berechnen“ an.
 
 use crate::dialog::{Dialog, DialogSize};
 use crate::interference_job::{PairOutcome, candidate_pairs, check_pair};
@@ -25,6 +28,8 @@ use planora_exchange::Progress;
 use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_math::{DVec3, Tolerance};
+use planora_mesh::Mesh;
+use planora_render::{OverlayDraw, overlay_edges, overlay_triangles};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -53,7 +58,7 @@ pub struct ResultKey {
     pub marker: usize,
 }
 
-/// Spalten der Ergebnisliste (die Oberfläche folgt in Task 6).
+/// Spalten der Ergebnisliste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
     Group,
@@ -79,6 +84,8 @@ pub struct Results {
     pub groups: Vec<Group>,
     /// Namen der Netzkörper, die nicht geprüft wurden.
     pub skipped_meshes: Vec<String>,
+    /// Namen der ausgeblendeten Körper, die nicht geprüft wurden.
+    pub skipped_hidden: Vec<String>,
     /// Die Berührprüfung kannte bei mindestens einem Paar nicht alle Flächenarten.
     pub contact_unsupported: bool,
     /// Sortierung der Liste: Spalte und aufsteigend.
@@ -87,6 +94,190 @@ pub struct Results {
     pub show_all: bool,
     /// Die gewählte Gruppe (Index in `groups`).
     pub selected: Option<usize>,
+    /// Zeichendaten je Gruppe (gleiche Reihenfolge wie `groups`), einmal beim Ergebnis gebaut.
+    pub draws: Arc<Vec<GroupDraw>>,
+}
+
+/// Was die Ansicht von einer Gruppe zeichnet.
+#[derive(Clone, Debug, Default)]
+pub struct GroupDraw {
+    /// Gruppennummer (bestimmt die Farbe).
+    pub number: usize,
+    /// Überschneidungskörper (nur bei Überlappung).
+    pub mesh: Option<Mesh>,
+    /// Umrisse der Berührflächen (nur bei Berührung), je Umriss geschlossen ohne Wiederholung.
+    pub outlines: Vec<Vec<DVec3>>,
+}
+
+impl Results {
+    /// Ergebnisse aus den Gruppen: Sortierung nach Gruppennummer aufsteigend, „Alle Interferenzen
+    /// zeigen“ an, keine Zeile gewählt.
+    pub fn from_groups(key: ResultKey, groups: Vec<Group>) -> Results {
+        let draws = groups
+            .iter()
+            .map(|g| match &g.outcome {
+                PairOutcome::Overlap { mesh, .. } => GroupDraw {
+                    number: g.number,
+                    mesh: Some(mesh.clone()),
+                    outlines: Vec::new(),
+                },
+                PairOutcome::Contact { outlines } => GroupDraw {
+                    number: g.number,
+                    mesh: None,
+                    outlines: outlines.clone(),
+                },
+                _ => GroupDraw {
+                    number: g.number,
+                    ..GroupDraw::default()
+                },
+            })
+            .collect();
+        Results {
+            key,
+            groups,
+            skipped_meshes: Vec::new(),
+            skipped_hidden: Vec::new(),
+            contact_unsupported: false,
+            sort: (Column::Group, true),
+            show_all: true,
+            selected: None,
+            draws: Arc::new(draws),
+        }
+    }
+
+    /// Ein Klick auf die Überschrift `col`: sortiert danach aufsteigend, ein zweiter Klick auf
+    /// dieselbe Spalte kehrt die Reihenfolge um. Die Gruppennummer bleibt am Paar.
+    pub fn click_header(&mut self, col: Column) {
+        self.sort = if self.sort.0 == col {
+            (col, !self.sort.1)
+        } else {
+            (col, true)
+        };
+    }
+
+    /// Die Indizes der Gruppen in der Reihenfolge der Liste.
+    pub fn order(&self, state: &AppState) -> Vec<usize> {
+        let names: Vec<(String, String)> = self
+            .groups
+            .iter()
+            .map(|g| {
+                (
+                    body_name(state, g.a).to_lowercase(),
+                    body_name(state, g.b).to_lowercase(),
+                )
+            })
+            .collect();
+        let volume = |i: usize| match &self.groups[i].outcome {
+            PairOutcome::Overlap { volume, .. } => *volume,
+            PairOutcome::Contact { .. } => 0.0,
+            // Nicht berechenbar: unter allen Volumen.
+            _ => -1.0,
+        };
+        let mut idx: Vec<usize> = (0..self.groups.len()).collect();
+        idx.sort_by(|&x, &y| {
+            let by_number = self.groups[x].number.cmp(&self.groups[y].number);
+            match self.sort.0 {
+                Column::Group => by_number,
+                Column::BodyA => names[x].0.cmp(&names[y].0).then(by_number),
+                Column::BodyB => names[x].1.cmp(&names[y].1).then(by_number),
+                Column::Volume => volume(x).total_cmp(&volume(y)).then(by_number),
+            }
+        });
+        if !self.sort.1 {
+            idx.reverse();
+        }
+        idx
+    }
+
+    /// Die Ergebnisse stammen von einem anderen Stand der Körper oder der Zeitleiste.
+    pub fn is_stale(&self, state: &AppState) -> bool {
+        self.key.revision != state.bodies_revision || self.key.marker != state.document.marker()
+    }
+}
+
+/// Name des Körpers `key`; ein Körper, den es nicht mehr gibt, heißt „gelöscht“.
+fn body_name(state: &AppState, key: BodyKey) -> String {
+    body_index(state, key)
+        .map(|i| state.bodies[i].name.clone())
+        .unwrap_or_else(|| tr!("analysis-body-gone"))
+}
+
+/// Text der Spalte „Volumen“ und, wenn das Paar nicht berechenbar war, der Grund (Tooltip).
+pub fn volume_cell(outcome: &PairOutcome) -> (String, Option<&str>) {
+    match outcome {
+        PairOutcome::Overlap { volume, .. } => (planora_i18n::fmt_volume(*volume), None),
+        PairOutcome::Failed(reason) => (tr!("interference-not-computable"), Some(reason)),
+        _ => (planora_i18n::fmt_volume(0.0), None),
+    }
+}
+
+/// Was die Ansicht von den Ergebnissen zeichnet; das Fenster setzt es je Bild
+/// ([`crate::state::AppState::interference_view`]).
+#[derive(Clone, Debug)]
+pub struct InterferenceView {
+    draws: Arc<Vec<GroupDraw>>,
+    show_all: bool,
+    selected: Option<usize>,
+    /// Die Körper der gewählten Zeile (Indizes in `bodies`): Auswahlumrandung.
+    pub outlined: Vec<usize>,
+}
+
+/// Deckkraft der Überschneidungskörper (Spec „Anzeige“), blass wenn eine andere Zeile gewählt ist.
+const FACE_ALPHA: f32 = 0.55;
+const FACE_ALPHA_DIM: f32 = 0.18;
+/// Deckkraft der Kanten und Umrisse: voll, blass bei anderer gewählter Zeile.
+const EDGE_ALPHA: f32 = 1.0;
+const EDGE_ALPHA_DIM: f32 = 0.35;
+
+fn rgba(c: egui::Color32, alpha: f32) -> [f32; 4] {
+    [
+        c.r() as f32 / 255.0,
+        c.g() as f32 / 255.0,
+        c.b() as f32 / 255.0,
+        alpha,
+    ]
+}
+
+/// Die Überlagerung dieses Bildes aus den Ergebnissen des Tabs; `eye` sortiert die Dreiecke nach
+/// Tiefe. Leer, wenn keine (oder veraltete) Ergebnisse offen sind.
+pub fn overlay_of(state: &AppState, eye: DVec3) -> OverlayDraw {
+    let mut out = OverlayDraw::default();
+    let Some(v) = &state.interference_view else {
+        return out;
+    };
+    let mut faces: Vec<(&Mesh, [f32; 4])> = Vec::new();
+    for (i, d) in v.draws.iter().enumerate() {
+        let chosen = v.selected == Some(i);
+        if !(v.show_all || chosen) {
+            continue;
+        }
+        let dimmed = v.selected.is_some() && !chosen;
+        let color = theme::interference_color(d.number);
+        let edge = if dimmed { EDGE_ALPHA_DIM } else { EDGE_ALPHA };
+        if let Some(mesh) = &d.mesh {
+            let face = if dimmed { FACE_ALPHA_DIM } else { FACE_ALPHA };
+            faces.push((mesh, rgba(color, face)));
+            out.lines.extend(overlay_edges(mesh, rgba(color, edge)));
+        } else {
+            let line = if chosen {
+                color
+            } else {
+                theme::INTERFERENCE_CONTACT
+            };
+            for o in d.outlines.iter().filter(|o| o.len() >= 2) {
+                for k in 0..o.len() {
+                    for p in [o[k], o[(k + 1) % o.len()]] {
+                        out.lines.push(planora_render::LineVertex {
+                            position: [p.x as f32, p.y as f32, p.z as f32],
+                            color: rgba(line, edge),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out.triangles = overlay_triangles(&faces, eye);
+    out
 }
 
 /// Was die Rechnung liefert: die Paare mit Befund und ob die Berührprüfung Lücken hatte.
@@ -101,6 +292,7 @@ pub struct Run {
     cancel: Arc<AtomicBool>,
     key: ResultKey,
     skipped_meshes: Vec<String>,
+    skipped_hidden: Vec<String>,
 }
 
 impl Run {
@@ -178,14 +370,21 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 
 /// Umrisse der Körper in der Liste des Eingabefensters.
 pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
-    let Some(pick) = &state.interference_pick else {
-        return Vec::new();
-    };
     let stroke = Stroke::new(2.0, theme::accent(state.dark));
-    pick.chosen
+    let (chosen, hover) = match &state.interference_pick {
+        Some(p) => (p.chosen.as_slice(), p.hover),
+        None => (&[][..], None),
+    };
+    // Im Ergebnisfenster: die beiden Körper der gewählten Zeile.
+    let outlined = state
+        .interference_view
+        .as_ref()
+        .map_or(&[][..], |v| v.outlined.as_slice());
+    chosen
         .iter()
+        .chain(outlined)
         .copied()
-        .chain(pick.hover)
+        .chain(hover)
         .filter(|&b| b < state.bodies.len() && !state.is_body_hidden(b))
         .flat_map(|b| crate::material_dialog::body_outline(state, rect, b, stroke))
         .collect()
@@ -193,21 +392,36 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
 
 // ---- Rechnung ---------------------------------------------------------------------------------
 
-/// Die prüfbaren Körper der Liste (Indizes in `bodies`; ohne Netzkörper und ohne ausgeblendete)
-/// und die Namen der Netzkörper, die nicht geprüft werden.
-fn checkable(state: &AppState, keys: &[BodyKey]) -> (Vec<usize>, Vec<String>) {
-    let (mut ok, mut meshes) = (Vec::new(), Vec::new());
+/// Die Körper der Liste, nach Prüfbarkeit getrennt.
+struct Checkable {
+    /// Prüfbar (Indizes in `bodies`).
+    ok: Vec<usize>,
+    /// Namen der Netzkörper, die nicht geprüft werden.
+    meshes: Vec<String>,
+    /// Namen der ausgeblendeten Körper, die nicht geprüft werden.
+    hidden: Vec<String>,
+}
+
+/// Teilt die Körper der Liste in prüfbare, Netzkörper und ausgeblendete.
+fn checkable(state: &AppState, keys: &[BodyKey]) -> Checkable {
+    let mut c = Checkable {
+        ok: Vec::new(),
+        meshes: Vec::new(),
+        hidden: Vec::new(),
+    };
     for &k in keys {
         let Some(i) = body_index(state, k) else {
             continue;
         };
         if state.bodies[i].kind == BodyKind::Mesh {
-            meshes.push(state.bodies[i].name.clone());
-        } else if !state.is_body_hidden(i) {
-            ok.push(i);
+            c.meshes.push(state.bodies[i].name.clone());
+        } else if state.is_body_hidden(i) {
+            c.hidden.push(state.bodies[i].name.clone());
+        } else {
+            c.ok.push(i);
         }
     }
-    (ok, meshes)
+    c
 }
 
 /// Rechnet alle Paare der Körper nacheinander; `None`, wenn abgebrochen. Der Fortschritt zählt
@@ -249,7 +463,7 @@ fn compute(
 /// Startet die Rechnung über die prüfbaren Körper der Liste; `None`, wenn weniger als zwei
 /// übrig sind.
 fn start(ctx: &egui::Context, state: &AppState, dialog: &InterferenceDialog) -> Option<Run> {
-    let (ok, skipped_meshes) = checkable(state, &dialog.bodies);
+    let Checkable { ok, meshes, hidden } = checkable(state, &dialog.bodies);
     if ok.len() < 2 {
         return None;
     }
@@ -281,7 +495,8 @@ fn start(ctx: &egui::Context, state: &AppState, dialog: &InterferenceDialog) -> 
         job,
         cancel,
         key,
-        skipped_meshes,
+        skipped_meshes: meshes,
+        skipped_hidden: hidden,
     })
 }
 
@@ -324,13 +539,10 @@ fn finish(run: Run, out: Output) -> Stage {
         return Stage::NothingFound;
     }
     Stage::Results(Results {
-        key: run.key.clone(),
-        groups,
         skipped_meshes: run.skipped_meshes.clone(),
+        skipped_hidden: run.skipped_hidden.clone(),
         contact_unsupported: out.contact_unsupported,
-        sort: (Column::Group, true),
-        show_all: true,
-        selected: None,
+        ..Results::from_groups(run.key.clone(), groups)
     })
 }
 
@@ -344,6 +556,17 @@ enum Event {
     Close,
     /// „Abbrechen“ während der Rechnung: zurück zur Eingabe.
     StopRun,
+}
+
+/// Was der Nutzer im Ergebnisfenster getan hat (Sortieren und Wählen ändern die Ergebnisse selbst).
+enum ResultsEvent {
+    None,
+    /// „Schließen“, Esc oder das Kreuz: der Befehl endet.
+    Close,
+    /// „Zurück“: zur Eingabe mit der bisherigen Körperwahl.
+    Back,
+    /// „Neu berechnen“ bei veralteten Ergebnissen.
+    Recompute,
 }
 
 impl InterferenceDialog {
@@ -370,6 +593,15 @@ impl InterferenceDialog {
         }
     }
 
+    /// „Abbrechen“ während der Rechnung: sie hört auf, es bleibt kein Teilergebnis, das Fenster
+    /// geht zurück zur Eingabe.
+    fn stop_run(&mut self) {
+        if let Stage::Running(run) = &self.stage {
+            run.cancel();
+        }
+        self.stage = Stage::Input;
+    }
+
     /// Zeigt das Eingabefenster (Eingabe, Rechnung, „nichts gefunden“).
     fn show_input(&mut self, ctx: &egui::Context, state: &AppState) -> Event {
         let names: Vec<(BodyKey, String)> = self
@@ -382,7 +614,7 @@ impl InterferenceDialog {
                 (k, name)
             })
             .collect();
-        let (ok, meshes) = checkable(state, &self.bodies);
+        let Checkable { ok, meshes, hidden } = checkable(state, &self.bodies);
         let can_compute = ok.len() >= 2 && matches!(self.stage, Stage::Input | Stage::NothingFound);
         let running = match &self.stage {
             Stage::Running(run) => Some(run.fraction()),
@@ -428,6 +660,9 @@ impl InterferenceDialog {
                     if !meshes.is_empty() {
                         ui.weak(tr!("interference-mesh-note", names = meshes.join(", ")));
                     }
+                    if !hidden.is_empty() {
+                        ui.weak(tr!("interference-hidden-note", names = hidden.join(", ")));
+                    }
                     if some_bodies && ok.len() < 2 {
                         ui.weak(tr!("interference-too-few"));
                     }
@@ -466,6 +701,10 @@ impl InterferenceDialog {
             );
         // Das Kästchen gilt für die nächste Rechnung; eine laufende behält ihren Stand.
         if running.is_none() {
+            // Ein geändertes Kästchen macht die Meldung „Keine Interferenzen gefunden“ ungültig.
+            if include != self.include_contacts && nothing {
+                self.stage = Stage::Input;
+            }
             self.include_contacts = include;
         }
         if let Some(k) = remove {
@@ -480,21 +719,124 @@ impl InterferenceDialog {
         }
     }
 
-    /// Platzhalter für das Ergebnisfenster (Task 6 baut es aus): Zahl der Gruppen und
-    /// „Schließen“. `true`, wenn das Fenster geschlossen werden soll.
-    fn show_results(ctx: &egui::Context, results: &Results) -> bool {
-        let n = results.groups.len();
-        let (mut close, mut esc) = (false, false);
+    /// Das Ergebnisfenster „Interferenzergebnisse“: die Liste der Gruppen (Klick auf eine
+    /// Überschrift sortiert, Klick auf eine Zeile wählt sie), „Alle Interferenzen zeigen“, die
+    /// Hinweise und „Zurück“ / „Schließen“. Bei veralteten Ergebnissen stehen statt der Liste die
+    /// Meldung und „Neu berechnen“.
+    fn show_results(
+        ctx: &egui::Context,
+        state: &AppState,
+        results: &mut Results,
+        stale: bool,
+    ) -> ResultsEvent {
+        let order = results.order(state);
+        let names: Vec<(String, String)> = results
+            .groups
+            .iter()
+            .map(|g| (body_name(state, g.a), body_name(state, g.b)))
+            .collect();
+        let (mut close, mut back, mut recompute, mut esc) = (false, false, false, false);
         let mut open = true;
         let popup_open = egui::Popup::is_any_open(ctx);
-        Dialog::new(tr!("interference-results-title"), DialogSize::Normal)
+        let mut header = None;
+        let mut picked = None;
+        let mut show_all = results.show_all;
+        Dialog::new(tr!("interference-results-title"), DialogSize::Wide)
             .dock_key("interference_results")
             .id(egui::Id::unique("planora_interference_results"))
             .open(&mut open)
             .show_with_footer(
                 ctx,
                 |ui| {
-                    ui.label(tr!("interference-results-count", n = n));
+                    if stale {
+                        ui.label(tr!("interference-stale"));
+                    } else {
+                        let n = results.groups.len();
+                        ui.label(tr!("interference-results-count", n = n));
+                        ui.add_space(4.0);
+                        egui::Grid::new("planora_interference_table")
+                            .num_columns(4)
+                            .striped(true)
+                            .spacing([16.0, 4.0])
+                            .show(ui, |ui| {
+                                let heads = [
+                                    (Column::Group, tr!("interference-col-group")),
+                                    (Column::BodyA, tr!("interference-col-body1")),
+                                    (Column::BodyB, tr!("interference-col-body2")),
+                                    (Column::Volume, tr!("interference-col-volume")),
+                                ];
+                                for (col, label) in heads {
+                                    let current = results.sort.0 == col;
+                                    let text = egui::RichText::new(label).strong();
+                                    let r = ui.add(egui::Button::new(text).frame(false));
+                                    if current {
+                                        sort_marker(ui, &r, results.sort.1);
+                                    }
+                                    if r.clicked() {
+                                        header = Some(col);
+                                    }
+                                }
+                                ui.end_row();
+                                for &i in &order {
+                                    let g = &results.groups[i];
+                                    let sel = results.selected == Some(i);
+                                    let contact = matches!(g.outcome, PairOutcome::Contact { .. });
+                                    let (volume, reason) = volume_cell(&g.outcome);
+                                    let swatch = if contact {
+                                        theme::INTERFERENCE_CONTACT
+                                    } else {
+                                        theme::interference_color(g.number)
+                                    };
+                                    let grey = |t: String| {
+                                        let t = egui::RichText::new(t);
+                                        if contact {
+                                            t.color(theme::INTERFERENCE_CONTACT)
+                                        } else {
+                                            t
+                                        }
+                                    };
+                                    let mut hit = false;
+                                    ui.horizontal(|ui| {
+                                        let (r, _) = ui.allocate_exact_size(
+                                            egui::vec2(10.0, 10.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(r, 2.0, swatch);
+                                        hit |= ui
+                                            .selectable_label(sel, grey(g.number.to_string()))
+                                            .clicked();
+                                    });
+                                    hit |= ui
+                                        .selectable_label(sel, grey(names[i].0.clone()))
+                                        .clicked();
+                                    hit |= ui
+                                        .selectable_label(sel, grey(names[i].1.clone()))
+                                        .clicked();
+                                    let mut cell = ui.selectable_label(sel, grey(volume));
+                                    if let Some(reason) = reason {
+                                        cell = cell.on_hover_text(reason);
+                                    }
+                                    hit |= cell.clicked();
+                                    if hit {
+                                        picked = Some(i);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                        ui.add_space(4.0);
+                        ui.checkbox(&mut show_all, tr!("interference-show-all"));
+                        if !results.skipped_meshes.is_empty() {
+                            let names = results.skipped_meshes.join(", ");
+                            ui.weak(tr!("interference-mesh-note", names = names));
+                        }
+                        if !results.skipped_hidden.is_empty() {
+                            let names = results.skipped_hidden.join(", ");
+                            ui.weak(tr!("interference-hidden-note", names = names));
+                        }
+                        if results.contact_unsupported {
+                            ui.weak(tr!("interference-contact-unsupported"));
+                        }
+                    }
                     if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         esc = true;
                     }
@@ -505,12 +847,50 @@ impl InterferenceDialog {
                             if ui.button(tr!("interference-close")).clicked() {
                                 close = true;
                             }
+                            if stale {
+                                if ui.button(tr!("interference-recompute")).clicked() {
+                                    recompute = true;
+                                }
+                            } else if ui.button(tr!("interference-back")).clicked() {
+                                back = true;
+                            }
                         });
                     });
                 },
             );
-        close || esc || !open
+        if let Some(col) = header {
+            results.click_header(col);
+        }
+        if picked.is_some() {
+            results.selected = picked;
+        }
+        results.show_all = show_all;
+        if close || esc || !open {
+            ResultsEvent::Close
+        } else if back {
+            ResultsEvent::Back
+        } else if recompute {
+            ResultsEvent::Recompute
+        } else {
+            ResultsEvent::None
+        }
     }
+}
+
+/// Kleines Dreieck rechts neben der Überschrift der Sortierspalte (nach oben: aufsteigend).
+fn sort_marker(ui: &egui::Ui, header: &egui::Response, ascending: bool) {
+    let c = egui::pos2(header.rect.right() + 6.0, header.rect.center().y);
+    let (up, w) = (if ascending { -1.0 } else { 1.0 }, 4.0);
+    let tri = vec![
+        egui::pos2(c.x - w, c.y - up * 2.0),
+        egui::pos2(c.x + w, c.y - up * 2.0),
+        egui::pos2(c.x, c.y + up * 2.0),
+    ];
+    ui.painter().add(Shape::convex_polygon(
+        tri,
+        ui.visuals().text_color(),
+        Stroke::NONE,
+    ));
 }
 
 // ---- Arbeitsbereich ---------------------------------------------------------------------------
@@ -554,11 +934,14 @@ pub fn open(ws: &mut Workspace) {
 pub fn close(tab: &mut DocTab) {
     tab.interference_dialog = None;
     tab.state.interference_pick = None;
+    tab.state.interference_view = None;
 }
 
 /// Zeigt das Fenster des aktiven Tabs und setzt Klicks aus Ansicht und Browser um.
 pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
+    // Die Markierungen der Ansicht setzt nur ein offenes Ergebnisfenster (unten) je Bild neu.
+    tab.state.interference_view = None;
     let Some(mut dialog) = tab.interference_dialog.take() else {
         tab.state.interference_pick = None;
         return;
@@ -618,15 +1001,46 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             Poll::Ready(None) | Poll::Lost => dialog.stage = Stage::Input,
         }
     }
-    if matches!(dialog.stage, Stage::Results(_)) {
-        let Stage::Results(results) = &dialog.stage else {
-            return;
-        };
-        if InterferenceDialog::show_results(ctx, results) {
+    if let Stage::Results(results) = &mut dialog.stage {
+        let stale = results.is_stale(&tab.state);
+        let event = InterferenceDialog::show_results(ctx, &tab.state, results, stale);
+        if matches!(event, ResultsEvent::Close) {
             tab.state.interference_pick = None;
-        } else {
-            tab.interference_dialog = Some(dialog);
+            return;
         }
+        if !stale {
+            let outlined = results
+                .selected
+                .and_then(|i| results.groups.get(i))
+                .map(|g| {
+                    [g.a, g.b]
+                        .into_iter()
+                        .filter_map(|k| body_index(&tab.state, k))
+                        .collect()
+                })
+                .unwrap_or_default();
+            tab.state.interference_view = Some(InterferenceView {
+                draws: Arc::clone(&results.draws),
+                show_all: results.show_all,
+                selected: results.selected,
+                outlined,
+            });
+        }
+        match event {
+            ResultsEvent::Back => {
+                dialog.stage = Stage::Input;
+                ctx.request_repaint();
+            }
+            ResultsEvent::Recompute => {
+                dialog.stage = match start(ctx, &tab.state, &dialog) {
+                    Some(run) => Stage::Running(run),
+                    None => Stage::Input,
+                };
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
+        tab.interference_dialog = Some(dialog);
         return;
     }
     match dialog.show_input(ctx, &tab.state) {
@@ -635,12 +1049,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             tab.state.interference_pick = None;
             return;
         }
-        Event::StopRun => {
-            if let Stage::Running(run) = &dialog.stage {
-                run.cancel();
-            }
-            dialog.stage = Stage::Input;
-        }
+        Event::StopRun => dialog.stop_run(),
         Event::Compute => {
             if let Some(run) = start(ctx, &tab.state, &dialog) {
                 dialog.stage = Stage::Running(run);
@@ -690,5 +1099,95 @@ mod tests {
         assert!(matches!(g[0].outcome, PairOutcome::Overlap { volume, .. } if volume == 9.0));
         assert!(matches!(g[2].outcome, PairOutcome::Failed(_)));
         assert!(matches!(g[3].outcome, PairOutcome::Contact { .. }));
+    }
+
+    /// Eine Rechnung, die erst endet, wenn das Abbruchzeichen gesetzt ist; `seen` meldet, dass der
+    /// Auftrag den Abbruch bemerkt hat.
+    fn blocking_run(seen: Arc<AtomicBool>) -> Run {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let job = Job::spawn_notify(
+            Arc::new(Progress::new()),
+            || {},
+            move |_progress| {
+                while !flag.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                seen.store(true, Ordering::Relaxed);
+                None::<Output>
+            },
+        );
+        Run {
+            job,
+            cancel,
+            key: ResultKey {
+                bodies: vec![key(1), key(2)],
+                include_contacts: false,
+                revision: 0,
+                marker: 0,
+            },
+            skipped_meshes: Vec::new(),
+            skipped_hidden: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn cancel_during_run_returns_to_input_without_partial_results() {
+        let seen = Arc::new(AtomicBool::new(false));
+        let mut d = InterferenceDialog::new(vec![key(1), key(2)]);
+        d.stage = Stage::Running(blocking_run(Arc::clone(&seen)));
+        d.stop_run();
+        assert!(matches!(d.stage, Stage::Input), "{:?}", d.stage);
+        assert_eq!(d.bodies, [key(1), key(2)], "die Körperwahl bleibt");
+        // Der Auftrag im Hintergrund bekommt das Zeichen und endet.
+        for _ in 0..400 {
+            if seen.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("job never saw the cancel flag");
+    }
+
+    #[test]
+    fn ascending_and_descending_order_keep_group_numbers() {
+        let hit = |n: usize, v: f64| Group {
+            number: n,
+            a: key(1),
+            b: key(2),
+            outcome: PairOutcome::Overlap {
+                volume: v,
+                mesh: Mesh::default(),
+            },
+        };
+        let groups = vec![hit(1, 500.0), hit(2, 8.0)];
+        let mut r = Results::from_groups(
+            ResultKey {
+                bodies: vec![],
+                include_contacts: false,
+                revision: 0,
+                marker: 0,
+            },
+            groups,
+        );
+        let state = AppState::new();
+        r.click_header(Column::Volume);
+        assert_eq!(r.order(&state), [1, 0]);
+        r.click_header(Column::Volume);
+        assert_eq!(r.order(&state), [0, 1]);
+        r.click_header(Column::Group);
+        assert_eq!(r.sort, (Column::Group, true));
+        assert_eq!([r.groups[0].number, r.groups[1].number], [1, 2]);
+    }
+
+    #[test]
+    fn failed_pair_shows_not_computable_with_reason() {
+        let failed = PairOutcome::Failed("too complex".into());
+        let (text, reason) = volume_cell(&failed);
+        assert_eq!(text, tr!("interference-not-computable"));
+        assert_eq!(reason, Some("too complex"));
+        let contact = PairOutcome::Contact { outlines: vec![] };
+        let (_, none) = volume_cell(&contact);
+        assert_eq!(none, None);
     }
 }

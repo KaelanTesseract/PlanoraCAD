@@ -4781,9 +4781,20 @@ interference-mesh-note = Netzkörper werden nicht geprüft: { $names }
 interference-too-few = Mindestens zwei prüfbare Körper sind nötig.
 interference-none-found = Keine Interferenzen gefunden
 interference-running = Interferenzen werden berechnet …
-interference-results-title = Interferenzergebnis
+interference-results-title = Interferenzergebnisse
 interference-results-count = { $n ->
     [one] 1 Interferenz gefunden
    *[other] { $n } Interferenzen gefunden
 }
 interference-close = Schließen
+interference-back = Zurück
+interference-col-group = Gruppe
+interference-col-body1 = Körper 1
+interference-col-body2 = Körper 2
+interference-col-volume = Volumen
+interference-not-computable = nicht berechenbar
+interference-show-all = Alle Interferenzen zeigen
+interference-hidden-note = Ausgeblendete Körper werden nicht geprüft: { $names }
+interference-contact-unsupported = Berührungen an Torus- und Freiformflächen werden nicht erkannt
+interference-stale = Das Modell hat sich geändert
+interference-recompute = Neu berechnen

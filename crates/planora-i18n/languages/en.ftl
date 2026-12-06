@@ -4806,3 +4806,14 @@ interference-results-count = { $n ->
    *[other] { $n } interferences found
 }
 interference-close = Close
+interference-back = Back
+interference-col-group = Group
+interference-col-body1 = Body 1
+interference-col-body2 = Body 2
+interference-col-volume = Volume
+interference-not-computable = not computable
+interference-show-all = Show All Interferences
+interference-hidden-note = Hidden bodies are not checked: { $names }
+interference-contact-unsupported = Contacts on torus and freeform faces are not detected
+interference-stale = The model has changed
+interference-recompute = Recompute
