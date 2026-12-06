@@ -1127,6 +1127,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Befehlsfenster „Schwerpunkt“ (10b): Ein Klick auf einen Körper nimmt ihn in das Feld
         // „Körper“ auf oder heraus, statt zu wählen.
         crate::center_of_mass::pick_input(&response, rect, state);
+    } else if !sketching && state.interference_pick.is_some() {
+        // Befehlsfenster „Interferenz“: wie „Schwerpunkt“ füllt ein Klick auf einen Körper dessen Feld.
+        crate::interference::pick_input(&response, rect, state);
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
@@ -1341,6 +1344,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::material_dialog::selection_outline(state, rect));
     // Körper im Feld des Befehlsfensters „Schwerpunkt“ und die Symbole selbst: ganz vorn (10b).
     overlay.extend(crate::center_of_mass::pick_outlines(state, rect));
+    overlay.extend(crate::interference::pick_outlines(state, rect));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).

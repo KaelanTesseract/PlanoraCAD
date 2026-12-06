@@ -4786,3 +4786,23 @@ undo-section-rename = Rename Section Analysis
 undo-section-delete = Delete Section Analysis
 tree-section-hint = Section analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 section-base-invalid = The reference plane of this section analysis no longer exists. "Edit" lets you choose a new plane; until then it does not cut.
+
+## Interference command (Inspect, Collision task 5)
+menu-inspect-interference = Interference …
+action-interference = Interference
+interference-title = Interference
+interference-bodies = Bodies
+interference-pick-bodies = Click bodies in the view or in the browser.
+interference-remove = Remove
+interference-contacts = Include Coincident Faces
+interference-compute = Compute
+interference-mesh-note = Mesh bodies are not checked: { $names }
+interference-too-few = At least two checkable bodies are needed.
+interference-none-found = No interferences found
+interference-running = Computing interferences …
+interference-results-title = Interference Results
+interference-results-count = { $n ->
+    [one] 1 interference found
+   *[other] { $n } interferences found
+}
+interference-close = Close

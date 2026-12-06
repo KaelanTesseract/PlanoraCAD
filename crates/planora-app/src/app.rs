@@ -2863,6 +2863,23 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::SectionAnalysis);
         ui.close();
     }
+    // Interferenz (Kollision): ohne Standardtaste wie in Fusion, nach „Querschnittanalyse“. Rechnet
+    // nur, ändert das Dokument nicht; gesperrt in der Zeichnung und in alten Versionen wie die
+    // anderen Prüfbefehle mit Körperauswahl.
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::Interference);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-interference"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::Interference);
+        ui.close();
+    }
     // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“. Legt eine
     // Analyse an, ist also in alten Versionen gesperrt wie die anderen Modellbefehle.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CenterOfMass);
@@ -3574,6 +3591,8 @@ impl eframe::App for PlanoraApp {
         crate::properties_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Schwerpunkt“: Wünsche aus dem Browser (Bearbeiten) und das Befehlsfenster.
         crate::center_of_mass::show_in_ws(&ctx, &mut self.ws);
+        // „Interferenz“: Eingabefenster, Hintergrundauftrag und Ergebnis.
+        crate::interference::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

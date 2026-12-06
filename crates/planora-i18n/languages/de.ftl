@@ -4767,3 +4767,23 @@ undo-section-rename = Querschnittanalyse umbenennen
 undo-section-delete = Querschnittanalyse löschen
 tree-section-hint = Querschnittanalyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 section-base-invalid = Die Bezugsebene dieser Querschnittanalyse gibt es nicht mehr. „Bearbeiten“ erlaubt eine neue Ebene; bis dahin schneidet sie nicht.
+
+## Befehl „Interferenz“ (Prüfen, Kollision Task 5)
+menu-inspect-interference = Interferenz …
+action-interference = Interferenz
+interference-title = Interferenz
+interference-bodies = Körper
+interference-pick-bodies = Körper in der Ansicht oder im Browser anklicken.
+interference-remove = Entfernen
+interference-contacts = Berührende Flächen einbeziehen
+interference-compute = Berechnen
+interference-mesh-note = Netzkörper werden nicht geprüft: { $names }
+interference-too-few = Mindestens zwei prüfbare Körper sind nötig.
+interference-none-found = Keine Interferenzen gefunden
+interference-running = Interferenzen werden berechnet …
+interference-results-title = Interferenzergebnis
+interference-results-count = { $n ->
+    [one] 1 Interferenz gefunden
+   *[other] { $n } Interferenzen gefunden
+}
+interference-close = Schließen

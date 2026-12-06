@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 21] = [
+    let want: [(Action, Vec<Binding>); 22] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -114,6 +114,8 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::CenterOfMass, vec![]),
         // Querschnittanalyse (10c): ohne Taste wie Fusion, belegbar.
         (Action::SectionAnalysis, vec![]),
+        // Interferenz (Kollision): ohne Taste wie Fusion, belegbar.
+        (Action::Interference, vec![]),
         // Entwicklermodus (Plug-ins Etappe 7): „Neu laden“ ohne Taste wie Fusion, belegbar.
         (Action::PluginReload, vec![]),
     ];

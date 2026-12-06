@@ -167,6 +167,10 @@ action_table! {
     /// Fusion „Querschnittanalyse“ (Prüfen): Fenster mit Ebene, Abstand und Winkel; ohne
     /// Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und in alten Versionen ohne Wirkung.
     SectionAnalysis, "pruefen.querschnitt", "action-section-analysis", All, [];
+    /// Fusion „Interferenz“ (Prüfen): Fenster mit der Körperauswahl, rechnet alle Paare im
+    /// Hintergrund; ohne Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und in alten
+    /// Versionen ohne Wirkung.
+    Interference, "pruefen.interferenz", "action-interference", All, [];
     /// „Neu laden“ aller Entwicklungs-Plug-ins (Entwicklermodus im Fenster „Zusatzmodule“); ohne
     /// Vorbelegung (Fusion hat keine), belegbar. Ohne Entwicklermodus tut sie nichts.
     PluginReload, "zusatzmodule.neu-laden", "action-plugin-reload", All, [];
