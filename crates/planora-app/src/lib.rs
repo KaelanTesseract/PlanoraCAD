@@ -65,6 +65,7 @@ pub mod measure_format;
 pub mod measure_overlay;
 pub mod measure_target;
 pub mod mesh_body;
+pub mod min_radius_cache;
 pub mod msg;
 pub mod parameter_dialog;
 pub mod parts_section;

@@ -4665,6 +4665,7 @@ section-contour-unavailable = { $n ->
    *[other] Exact contour not available for { $n } bodies
 }
 section-contour-pending = Calculating exact contour …
+min-radius-computing = computing …
 analysis-title = Center of Mass
 analysis-bodies = Bodies
 analysis-pick-bodies = Click bodies in the view or in the browser.

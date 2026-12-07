@@ -491,6 +491,9 @@ pub struct AppState {
     pub curvature_preview: Option<crate::curvature_map::CurvaturePreview>,
     /// Vorschau des offenen Fensters „Minimalradius“ (wie `curvature_preview`).
     pub min_radius_preview: Option<crate::curvature_map::MinRadiusPreview>,
+    /// Kleinster Radius der Minimalradius-Analysen je Körper, im Hintergrund gerechnet (10f);
+    /// je Bild von der Ansicht nachgeführt, nie im Dokument.
+    pub min_radius_cache: crate::min_radius_cache::MinRadiusCache,
     /// Puffer der Analyse aller analysierten Körper; nur [`crate::zebra::sync`] baut sie
     /// (`None`: kein Körper analysiert).
     pub analysis: Option<Arc<planora_render::analysis::AnalysisData>>,
@@ -1219,6 +1222,7 @@ impl AppState {
             zebra_preview: None,
             curvature_preview: None,
             min_radius_preview: None,
+            min_radius_cache: Default::default(),
             analysis: None,
             analysis_geometry_version: 0,
             analysis_look_version: 0,

@@ -1269,6 +1269,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Material zugewiesen, entfernt oder rückgängig: Farbe und Glanz neu (Erscheinungsbild §8).
     state.sync_scene_styles();
+    // Kleinster Radius der Minimalradius-Analysen (10f): Aufträge im Hintergrund, bis dahin
+    // weiter zeichnen.
+    if crate::min_radius_cache::update(state) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     // Zebra-Analysen: Zuordnung und Puffer nach dem Aussehen der Szene abstimmen (Task 8).
     crate::zebra::sync(state);
     let cam = state.camera;

@@ -1,0 +1,212 @@
+//! Krümmung Task 8: Der kleinste Radius der analysierten Körper entsteht im Hintergrund, je
+//! `(BodyKey, bodies_revision)` zwischengespeichert, abbrechbar. Gerechnet wird für alle
+//! Minimalradius-Analysen des Dokuments (auch ausgeblendete) und die Vorschau; nicht mehr
+//! gebrauchte Aufträge werden abgebrochen, veraltete Ergebnisse verworfen.
+
+use planora_app::curvature_map::MinRadiusPreview;
+use planora_app::feature_dialog::FeatureDialog;
+use planora_app::min_radius_cache::{self, RadiusStatus};
+use planora_app::state::AppState;
+use planora_drawing::BodyKey;
+use planora_feature::{FeatureId, MinRadiusDef};
+use planora_math::DVec3;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+fn key_of(s: &AppState, i: usize) -> BodyKey {
+    s.document.body_key(s.bodies[i].source)
+}
+
+fn keys(s: &AppState) -> Vec<BodyKey> {
+    (0..s.bodies.len()).map(|i| key_of(s, i)).collect()
+}
+
+/// Minimalradius-Analyse über alle Körper; liefert Kennung und Körperschlüssel.
+fn analyse_all(s: &mut AppState) -> (u32, Vec<BodyKey>) {
+    let bodies = keys(s);
+    let id = s.document.add_min_radius(MinRadiusDef::new(bodies.clone()));
+    assert_ne!(id, 0, "minimum radius added");
+    (id, bodies)
+}
+
+fn radius_of(status: RadiusStatus) -> f64 {
+    match status {
+        RadiusStatus::Radius(r) => r,
+        other => panic!("expected a radius, got {other:?}"),
+    }
+}
+
+fn set_cylinder_radius(s: &mut AppState, id: FeatureId, radius: f64) {
+    let mut d = FeatureDialog::new(s, id).expect("cylinder dialog");
+    assert!(d.set_text("Radius", &radius.to_string()));
+    d.apply(s).expect("radius applied");
+}
+
+#[test]
+fn status_computes_then_reports_radius() {
+    let mut s = AppState::new();
+    s.create_cylinder(5.0, 10.0).unwrap();
+    let (_, bodies) = analyse_all(&mut s);
+    assert_eq!(
+        min_radius_cache::status(&s, &bodies),
+        RadiusStatus::Computing
+    );
+    assert_eq!(
+        min_radius_cache::radius_text(RadiusStatus::Computing),
+        planora_i18n::t("min-radius-computing")
+    );
+    min_radius_cache::settle(&mut s);
+    let status = min_radius_cache::status(&s, &bodies);
+    assert!((radius_of(status) - 5.0).abs() < 1e-9, "{status:?}");
+    assert_eq!(
+        min_radius_cache::radius_text(status),
+        planora_i18n::fmt_len(5.0)
+    );
+    // Ohne Änderung bleibt das Ergebnis und es läuft nichts mehr.
+    assert!(!min_radius_cache::update(&mut s));
+    assert_eq!(min_radius_cache::status(&s, &bodies), status);
+}
+
+#[test]
+fn planar_bodies_report_flat() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let (_, bodies) = analyse_all(&mut s);
+    min_radius_cache::settle(&mut s);
+    let status = min_radius_cache::status(&s, &bodies);
+    assert_eq!(status, RadiusStatus::Flat);
+    assert_eq!(min_radius_cache::radius_text(status), "–");
+}
+
+#[test]
+fn several_bodies_take_the_minimum() {
+    let mut s = AppState::new();
+    s.create_cylinder(5.0, 10.0).unwrap();
+    s.create_cylinder(2.0, 10.0).unwrap();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let (_, bodies) = analyse_all(&mut s);
+    assert_eq!(bodies.len(), 3);
+    min_radius_cache::settle(&mut s);
+    let status = min_radius_cache::status(&s, &bodies);
+    assert!((radius_of(status) - 2.0).abs() < 1e-9, "{status:?}");
+    // Nur der große Zylinder: dessen Radius.
+    let big = min_radius_cache::status(&s, &bodies[..1]);
+    assert!((radius_of(big) - 5.0).abs() < 1e-9, "{big:?}");
+}
+
+#[test]
+fn no_bodies_left() {
+    let mut s = AppState::new();
+    s.create_cylinder(5.0, 10.0).unwrap();
+    let (_, bodies) = analyse_all(&mut s);
+    min_radius_cache::settle(&mut s);
+    assert!(matches!(
+        min_radius_cache::status(&s, &bodies),
+        RadiusStatus::Radius(_)
+    ));
+    s.delete_body(0).unwrap();
+    assert!(s.bodies.is_empty());
+    min_radius_cache::settle(&mut s);
+    let status = min_radius_cache::status(&s, &bodies);
+    assert_eq!(status, RadiusStatus::NoBodies);
+    assert_eq!(min_radius_cache::radius_text(status), "–");
+    assert_eq!(min_radius_cache::status(&s, &[]), RadiusStatus::NoBodies);
+}
+
+#[test]
+fn geometry_change_discards_old_result() {
+    let mut s = AppState::new();
+    let cyl = s.create_cylinder(5.0, 10.0).unwrap();
+    let (_, bodies) = analyse_all(&mut s);
+    min_radius_cache::settle(&mut s);
+    let five = radius_of(min_radius_cache::status(&s, &bodies));
+    assert!((five - 5.0).abs() < 1e-9);
+
+    set_cylinder_radius(&mut s, cyl, 3.0);
+    assert_eq!(key_of(&s, 0), bodies[0], "same body after the edit");
+    // Das alte Ergebnis gilt nicht mehr, auch nicht vor dem nächsten `update`.
+    assert_eq!(
+        min_radius_cache::status(&s, &bodies),
+        RadiusStatus::Computing
+    );
+    // Der Auftrag wartet: auch nach `update` nie das alte 5.
+    s.min_radius_cache.delay = Duration::from_millis(200);
+    assert!(min_radius_cache::update(&mut s));
+    assert_eq!(
+        min_radius_cache::status(&s, &bodies),
+        RadiusStatus::Computing
+    );
+    assert_eq!(s.min_radius_cache.len(), 1, "old entry discarded");
+    min_radius_cache::settle(&mut s);
+    let three = radius_of(min_radius_cache::status(&s, &bodies));
+    assert!((three - 3.0).abs() < 1e-9, "{three}");
+}
+
+#[test]
+fn unused_jobs_are_cancelled() {
+    let mut s = AppState::new();
+    s.create_cylinder(5.0, 10.0).unwrap();
+    let bodies = keys(&s);
+    // Nur die Vorschau des offenen Fensters, keine Analyse im Dokument.
+    s.min_radius_preview = Some(MinRadiusPreview {
+        editing: None,
+        def: MinRadiusDef::new(bodies.clone()),
+    });
+    s.min_radius_cache.delay = Duration::from_secs(30);
+    assert!(min_radius_cache::update(&mut s), "job running");
+    assert_eq!(s.min_radius_cache.len(), 1);
+    assert_eq!(s.min_radius_cache.started, 1);
+    assert_eq!(
+        min_radius_cache::status(&s, &bodies),
+        RadiusStatus::Computing
+    );
+
+    // Fenster zu: der Auftrag wird nicht mehr gebraucht.
+    s.min_radius_preview = None;
+    assert!(!min_radius_cache::update(&mut s), "nothing running");
+    assert!(s.min_radius_cache.is_empty(), "entry removed");
+    // Der Auftrag selbst endet über den Abbruch, lange vor seiner Wartezeit.
+    let cancelled = std::sync::Arc::clone(&s.min_radius_cache.cancelled);
+    let until = Instant::now() + Duration::from_secs(10);
+    while cancelled.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < until, "job was not cancelled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(s.min_radius_cache.computed.load(Ordering::SeqCst), 0);
+
+    // Wieder geöffnet: neuer Auftrag, rechnet zu Ende.
+    s.min_radius_cache.delay = Duration::ZERO;
+    s.min_radius_preview = Some(MinRadiusPreview {
+        editing: None,
+        def: MinRadiusDef::new(bodies.clone()),
+    });
+    min_radius_cache::settle(&mut s);
+    assert_eq!(s.min_radius_cache.started, 2);
+    assert_eq!(s.min_radius_cache.computed.load(Ordering::SeqCst), 1);
+    assert!((radius_of(min_radius_cache::status(&s, &bodies)) - 5.0).abs() < 1e-9);
+}
+
+#[test]
+fn hidden_analysis_is_still_computed() {
+    let mut s = AppState::new();
+    s.create_cylinder(5.0, 10.0).unwrap();
+    let (id, bodies) = analyse_all(&mut s);
+    s.document.set_analysis_visible(id, false);
+    assert!(!s.document.analysis(id).unwrap().visible);
+    min_radius_cache::settle(&mut s);
+    let status = min_radius_cache::status(&s, &bodies);
+    assert!((radius_of(status) - 5.0).abs() < 1e-9, "{status:?}");
+}
+
+#[test]
+fn one_job_per_body() {
+    // Eine zweite Analyse über denselben Körper startet keinen zweiten Auftrag.
+    let mut s = AppState::new();
+    s.create_cylinder(5.0, 10.0).unwrap();
+    analyse_all(&mut s);
+    analyse_all(&mut s);
+    min_radius_cache::settle(&mut s);
+    assert_eq!(s.min_radius_cache.started, 1);
+    assert_eq!(s.min_radius_cache.len(), 1);
+}

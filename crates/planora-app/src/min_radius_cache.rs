@@ -1,0 +1,259 @@
+//! Kleinster Radius der Minimalradius-Analysen (10f), im Hintergrund gerechnet.
+//!
+//! Je Körper und Stand der Körperliste (`(BodyKey, bodies_revision)`) läuft ein [`Job`] auf
+//! einer Kopie des `Solid`; die Netzpunkte `(u, v)` je Fläche (`Body::mesh.uvs` je `FaceRange`)
+//! sind die Startwerte der Suche. Gerechnet wird für alle Minimalradius-Analysen des Dokuments,
+//! auch ausgeblendete (für die Eigenschaften), und für die Vorschau des offenen Fensters. Nicht
+//! mehr gebrauchte Aufträge werden abgebrochen (Fallenlassen), Ergebnisse eines älteren Stands
+//! verworfen. Netzkörper haben keine Flächen und zählen nicht. Das Ergebnis liegt im
+//! App-Zustand, nie im Dokument.
+
+use crate::jobs::{Job, Poll};
+use crate::mass_cache::body_index;
+use crate::state::{AppState, BodyKind};
+use planora_drawing::BodyKey;
+use planora_i18n::{fmt_len, tr};
+use planora_kernel::curvature::min_radius;
+use planora_kernel::{Face, Id, Solid};
+use planora_math::DVec2;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+/// Kleinster Radius einer Auswahl von Körpern.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RadiusStatus {
+    /// Keiner der Körper ist (noch) vorhanden.
+    NoBodies,
+    /// Für mindestens einen Körper läuft die Rechnung noch.
+    Computing,
+    /// Alle Flächen sind eben (auch: nur Netzkörper).
+    Flat,
+    /// Kleinster Radius in mm über alle Körper.
+    Radius(f64),
+}
+
+/// Ergebnis eines Auftrags: kleinster Radius in mm, `None` = eben.
+type Found = Option<f64>;
+
+/// Netz-Startwerte je Fläche.
+type Seeds = Vec<(Id<Face>, Vec<DVec2>)>;
+
+struct Entry {
+    /// Laufender Auftrag; sein Ergebnis `None` heißt abgebrochen.
+    job: Option<Job<Option<Found>>>,
+    /// `None`, solange gerechnet wird.
+    result: Option<Found>,
+}
+
+#[derive(Default)]
+pub struct MinRadiusCache {
+    entries: HashMap<(BodyKey, u64), Entry>,
+    /// Zahl der gestarteten Aufträge (für Tests).
+    pub started: u32,
+    /// Nur für Tests: so lange wartet jeder Auftrag (abbrechbar), bevor er rechnet.
+    pub delay: Duration,
+    /// Zahl der zu Ende gerechneten Aufträge, auch nach dem Verwerfen (für Tests).
+    pub computed: Arc<AtomicU32>,
+    /// Zahl der Aufträge, die ihren Abbruch bemerkt haben (für Tests).
+    pub cancelled: Arc<AtomicU32>,
+}
+
+impl std::fmt::Debug for MinRadiusCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MinRadiusCache")
+            .field("entries", &self.entries.len())
+            .field("started", &self.started)
+            .finish()
+    }
+}
+
+impl MinRadiusCache {
+    /// Anzahl der gemerkten Einträge (Ergebnisse und laufende Aufträge).
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Holt fertige Aufträge ab (mit `block` wartend); `true` = es läuft noch einer.
+    fn poll(&mut self, block: bool) -> bool {
+        let mut busy = false;
+        for e in self.entries.values_mut() {
+            if let Some(job) = &e.job {
+                match job.fetch(block) {
+                    Poll::Pending => busy = true,
+                    Poll::Ready(Some(found)) => {
+                        e.result = Some(found);
+                        e.job = None;
+                    }
+                    // Abgebrochen kommt nur beim Verwerfen vor. Ein verlorener Thread (Panik)
+                    // liefert keinen Wert; „eben“ wäre falsch, also bleibt das Feld bei „wird
+                    // berechnet …“ bis zum nächsten Stand der Körper (kein Neustart je Bild).
+                    Poll::Ready(None) | Poll::Lost => {
+                        e.job = None;
+                    }
+                }
+            }
+        }
+        busy
+    }
+}
+
+/// Körper (Schlüssel), deren kleinster Radius gebraucht wird: alle Minimalradius-Analysen des
+/// Dokuments (auch ausgeblendete) und die Vorschau.
+fn wanted(state: &AppState) -> BTreeSet<BodyKey> {
+    let mut keys: BTreeSet<BodyKey> = state
+        .document
+        .materials()
+        .analyses
+        .iter()
+        .filter_map(|a| a.min_radius())
+        .flat_map(|d| d.bodies.iter().copied())
+        .collect();
+    if let Some(p) = &state.min_radius_preview {
+        keys.extend(p.def.bodies.iter().copied());
+    }
+    keys
+}
+
+/// Index des B-rep-Körpers `key` (Netzkörper und fehlende: `None`).
+fn solid_index(state: &AppState, key: BodyKey) -> Option<usize> {
+    body_index(state, key).filter(|&i| state.bodies[i].kind != BodyKind::Mesh)
+}
+
+/// Netz-Startwerte des Körpers `i`: je Fläche die `(u, v)` ihrer Netzpunkte.
+fn seeds_of(state: &AppState, i: usize) -> Seeds {
+    let mesh = &state.bodies[i].mesh;
+    if mesh.uvs.len() != mesh.positions.len() {
+        return Vec::new();
+    }
+    mesh.face_ranges
+        .iter()
+        .map(|r| {
+            let first = r.first_index as usize;
+            let end = first.saturating_add(r.index_count as usize);
+            let mut idx: Vec<u32> = mesh.indices.get(first..end).unwrap_or(&[]).to_vec();
+            idx.sort_unstable();
+            idx.dedup();
+            let uvs = idx
+                .into_iter()
+                .filter_map(|k| mesh.uvs.get(k as usize).copied())
+                .collect();
+            (r.face, uvs)
+        })
+        .collect()
+}
+
+impl MinRadiusCache {
+    /// Startet einen Auftrag für den Körper `i` auf einer Kopie des Körpers.
+    fn start(&mut self, state: &AppState, i: usize) -> Entry {
+        let solid: Solid = state.bodies[i].solid.clone();
+        let seeds = seeds_of(state, i);
+        let delay = self.delay;
+        let computed = Arc::clone(&self.computed);
+        let cancelled = Arc::clone(&self.cancelled);
+        self.started += 1;
+        let job = Job::spawn(move |p| {
+            let cancel = || p.is_cancelled();
+            let until = Instant::now() + delay;
+            while Instant::now() < until && !cancel() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let out = if cancel() {
+                None
+            } else {
+                min_radius(&solid, &seeds, &cancel)
+                    .ok()
+                    .map(|r| r.map(|r| r.radius))
+            };
+            match out {
+                Some(_) => computed.fetch_add(1, Ordering::SeqCst),
+                None => cancelled.fetch_add(1, Ordering::SeqCst),
+            };
+            out
+        });
+        Entry {
+            job: Some(job),
+            result: None,
+        }
+    }
+}
+
+/// Je Bild aus der Ansicht: Aufträge für die gebrauchten Körper am aktuellen Stand starten,
+/// nicht mehr gebrauchte abbrechen, veraltete Ergebnisse verwerfen, fertige abholen. `true` = es
+/// läuft noch ein Auftrag, die Ansicht soll bald neu zeichnen.
+pub fn update(state: &mut AppState) -> bool {
+    let rev = state.bodies_revision;
+    let want: Vec<(BodyKey, usize)> = wanted(state)
+        .into_iter()
+        .filter_map(|k| solid_index(state, k).map(|i| (k, i)))
+        .collect();
+    let mut cache = std::mem::take(&mut state.min_radius_cache);
+    // Fallenlassen bricht den Auftrag ab.
+    cache
+        .entries
+        .retain(|&(k, r), _| r == rev && want.iter().any(|&(w, _)| w == k));
+    for &(k, i) in &want {
+        if !cache.entries.contains_key(&(k, rev)) {
+            let e = cache.start(state, i);
+            cache.entries.insert((k, rev), e);
+        }
+    }
+    let busy = cache.poll(false);
+    state.min_radius_cache = cache;
+    busy
+}
+
+/// Wie [`update`], wartet danach auf alle laufenden Aufträge (für Tests).
+pub fn settle(state: &mut AppState) {
+    update(state);
+    state.min_radius_cache.poll(true);
+}
+
+/// Kleinster Radius über die Körper `bodies` am aktuellen Stand. Fehlende Körper zählen nicht,
+/// Netzkörper zählen als eben.
+pub fn status(state: &AppState, bodies: &[BodyKey]) -> RadiusStatus {
+    let rev = state.bodies_revision;
+    let mut present = false;
+    let mut computing = false;
+    let mut best: Option<f64> = None;
+    for &k in bodies {
+        let Some(i) = body_index(state, k) else {
+            continue;
+        };
+        present = true;
+        if state.bodies[i].kind == BodyKind::Mesh {
+            continue;
+        }
+        match state
+            .min_radius_cache
+            .entries
+            .get(&(k, rev))
+            .and_then(|e| e.result)
+        {
+            None => computing = true,
+            Some(Some(r)) => best = Some(best.map_or(r, |b| b.min(r))),
+            Some(None) => {}
+        }
+    }
+    if !present {
+        RadiusStatus::NoBodies
+    } else if computing {
+        RadiusStatus::Computing
+    } else {
+        best.map_or(RadiusStatus::Flat, RadiusStatus::Radius)
+    }
+}
+
+/// Text des Felds „Kleinster Radius“: Länge, „–“ (eben, keine Körper) oder „wird berechnet …“.
+pub fn radius_text(status: RadiusStatus) -> String {
+    match status {
+        RadiusStatus::Radius(r) => fmt_len(r),
+        RadiusStatus::Flat | RadiusStatus::NoBodies => "–".to_string(),
+        RadiusStatus::Computing => tr!("min-radius-computing"),
+    }
+}
