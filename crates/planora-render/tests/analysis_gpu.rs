@@ -16,7 +16,8 @@ use planora_math::nurbs::NurbsSurface;
 use planora_math::{DMat3, DMat4, DVec2, DVec3, Frame};
 use planora_mesh::tessellate;
 use planora_render::analysis::{
-    ANALYSIS_PARAMS_WGSL, AnalysisBody, AnalysisData, AnalysisLimits, FACE_MESH, FACE_NURBS,
+    ANALYSIS_PARAMS_WGSL, AnalysisBody, AnalysisData, AnalysisLimits, AnalysisParams,
+    CURVATURE_PALETTE, CURVATURE_WGSL, CurvatureLook, CurvatureMode, FACE_MESH, FACE_NURBS,
     GpuFace, NEWTON_STEPS, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, build_analysis, exact_from,
     exact_normals_supported, gpu_face,
 };
@@ -677,7 +678,8 @@ fn probe_curvature_with(
     queries: &[CurvQuery],
 ) -> Option<Vec<CurvAnswer>> {
     let (_adapter, device, queue) = gpu()?;
-    let source = format!("{ANALYSIS_PARAMS_WGSL}\n{surface}\n{PROBE_CURVATURE_WGSL}");
+    let source =
+        format!("{ANALYSIS_PARAMS_WGSL}\n{surface}\n{CURVATURE_WGSL}\n{PROBE_CURVATURE_WGSL}");
     let group0 = [storage_entry(0, true), storage_entry(1, false)];
     let group1 = [
         storage_entry(1, true),
@@ -1155,5 +1157,180 @@ fn stub_curvature_is_invalid() {
     };
     for a in answers {
         assert!(!a.valid, "stub curvature must be invalid: {a:?}");
+    }
+}
+
+// Krümmung Task 6 (Pre-flight F12): hohe Qualität der Krümmung über `curvature_pixel`.
+
+/// Anfrage an `cs_curvature_pixel` (Layout wie `struct PixelQuery` in `probe_curvature.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct PixelQuery {
+    face: u32,
+    _pad: u32,
+    uv: [f32; 2],
+    uv_dx: [f32; 2],
+    uv_dy: [f32; 2],
+    world: [f32; 4],
+    w_dx: [f32; 4],
+    w_dy: [f32; 4],
+}
+
+/// Pixelfarben über `curvature_pixel` hinter `SURFACE_EVAL_WGSL`; `None` ohne Grafikkarte.
+fn probe_pixels(
+    table: &Table,
+    params: &[AnalysisParams],
+    pixels: &[PixelQuery],
+) -> Option<Vec<DVec3>> {
+    let (_adapter, device, queue) = gpu()?;
+    let source = format!(
+        "{ANALYSIS_PARAMS_WGSL}\n{SURFACE_EVAL_WGSL}\n{CURVATURE_WGSL}\n{PROBE_CURVATURE_WGSL}"
+    );
+    let group0 = [
+        storage_entry(1, false),
+        storage_entry(2, true),
+        storage_entry(3, true),
+    ];
+    let group1 = [
+        storage_entry(1, true),
+        storage_entry(2, true),
+        storage_entry(3, true),
+    ];
+    let inputs0: [&[u8]; 3] = [
+        &[],
+        bytemuck::cast_slice(params),
+        bytemuck::cast_slice(pixels),
+    ];
+    let inputs1: [&[u8]; 3] = [
+        bytemuck::cast_slice(&table.faces),
+        bytemuck::cast_slice(&table.controls),
+        bytemuck::cast_slice(&table.knots),
+    ];
+    let layout: [&[wgpu::BindGroupLayoutEntry]; 2] = [&group0, &group1];
+    let out = run_compute(
+        &device,
+        &queue,
+        &source,
+        "cs_curvature_pixel",
+        &layout,
+        &[&inputs0, &inputs1],
+        pixels.len(),
+    );
+    Some(
+        out.iter()
+            .map(|v| DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64))
+            .collect(),
+    )
+}
+
+/// Ampel der Hauptkrümmung in `f64` (Bezug zu `traffic` in `curvature.wgsl`).
+fn traffic_f64(t: f64) -> DVec3 {
+    let c = |i: usize| {
+        let p = CURVATURE_PALETTE[i];
+        DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)
+    };
+    let s = t.clamp(0.0, 1.0);
+    if s < 0.5 {
+        c(3).lerp(c(4), 2.0 * s)
+    } else {
+        c(4).lerp(c(6), 2.0 * s - 1.0)
+    }
+}
+
+/// Versätze der hohen Qualität (`SUBSAMPLE_OFFSETS` in `analysis_params.wgsl`).
+const OFFSETS: [(f64, f64); 4] = [
+    (-0.125, -0.375),
+    (0.375, -0.125),
+    (0.125, 0.375),
+    (-0.375, 0.125),
+];
+
+/// Hohe Qualität: Mittel der Farben an den 4 Unterpunkten, verschoben über die übergebenen
+/// Ableitungen je Pixel. Kegel (Mantellinie gerade, also `world` linear in `v`), Maximum der
+/// Hauptkrümmung. Fall „linear“: Farbe ändert sich im Pixel fast linear, das Mittel ist die
+/// Farbe der Mitte, ohne hohe Qualität ohnehin. Fall „Knick“: die Grenze `a = Grenze` liegt im
+/// Pixel; das Mittel ist das der vier Farben (Bezug Kernel in `f64`), nicht die Mitte.
+#[test]
+fn high_quality_averages_four_offsets() {
+    let surface = Surface::Cone {
+        frame: oblique_frame(),
+        radius: 2.0,
+        slope: 0.3,
+    };
+    let mut table = Table::default();
+    let tau = std::f64::consts::TAU;
+    let row = table.push(
+        &surface,
+        true,
+        (DVec2::new(0.0, -1.0), DVec2::new(tau, 3.0)),
+    );
+    let uv = DVec2::new(1.0, 1.0);
+    let uv_dx = DVec2::new(0.0, 1.2);
+    let uv_dy = DVec2::new(0.0, 0.5);
+    let at = |o: (f64, f64)| uv + uv_dx * o.0 + uv_dy * o.1;
+    let world = surface.point(uv.x, uv.y);
+    let w_dx = surface.point(uv.x, uv.y + uv_dx.y) - world;
+    let w_dy = surface.point(uv.x, uv.y + uv_dy.y) - world;
+    let kmax = |p: DVec2| reference(&surface, true, p).max_abs();
+    // Linear: t um 0,3 (grün–gelb); Knick: t = 1 bei v = 1,1 (rot darunter, geklemmt).
+    let cases = [("linear", 1.4), ("kink", kmax(DVec2::new(1.0, 1.1)))];
+    let pixel = PixelQuery {
+        face: row,
+        _pad: 0,
+        uv: [uv.x as f32, uv.y as f32],
+        uv_dx: [uv_dx.x as f32, uv_dx.y as f32],
+        uv_dy: [uv_dy.x as f32, uv_dy.y as f32],
+        world: f4(world),
+        w_dx: f4(w_dx),
+        w_dy: f4(w_dy),
+    };
+    let mut params = Vec::new();
+    for &(_, limit) in &cases {
+        for high_quality in [false, true] {
+            params.push(AnalysisParams::curvature(&CurvatureLook {
+                mode: CurvatureMode::PrincipalMax {
+                    limit: limit as f32,
+                },
+                opacity: 1.0,
+                high_quality,
+            }));
+        }
+    }
+    let pixels = vec![pixel; params.len()];
+    let Some(out) = probe_pixels(&table, &params, &pixels) else {
+        return;
+    };
+    let tol = 5e-3;
+    let dist = |a: DVec3, b: DVec3| (a - b).abs().max_element();
+    for (i, &(name, limit)) in cases.iter().enumerate() {
+        let colour = |p: DVec2| traffic_f64(kmax(p) / limit);
+        let centre = colour(uv);
+        let samples: Vec<DVec3> = OFFSETS.iter().map(|&o| colour(at(o))).collect();
+        let mean = samples.iter().copied().sum::<DVec3>() / 4.0;
+        let (plain, high) = (out[2 * i], out[2 * i + 1]);
+        assert!(
+            dist(plain, centre) <= tol,
+            "{name}: plain {plain} != centre {centre}"
+        );
+        assert!(
+            dist(high, mean) <= tol,
+            "{name}: high quality {high} != mean of the four samples {mean} ({samples:?})"
+        );
+        let spread = samples.iter().map(|&s| dist(s, centre)).fold(0.0, f64::max);
+        assert!(
+            spread > 1.5e-2,
+            "{name}: the samples must differ from the centre ({spread})"
+        );
+        if name == "linear" {
+            assert!(
+                dist(high, centre) <= tol,
+                "linear: high quality {high} != centre {centre}"
+            );
+        } else {
+            assert!(
+                dist(high, centre) > 2.0 * tol,
+                "kink: high quality {high} must not be the centre {centre}"
+            );
+        }
     }
 }

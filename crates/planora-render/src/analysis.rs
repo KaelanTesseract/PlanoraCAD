@@ -64,12 +64,47 @@ pub const ANALYSIS_PARAMS_WGSL: &str = include_str!("analysis_params.wgsl");
 /// `stripe_band`, `stripe_value`. Die Formel steht nur dort, nicht als CPU-Zwilling.
 pub const STRIPES_WGSL: &str = include_str!("stripes.wgsl");
 
+/// WGSL-Modul der Krümmungsfarben (bindungsfrei, hinter dem Flächenmodul): Palette,
+/// `gauss_c`, `curvature_rgb` und `curvature_pixel` (hohe Qualität über `SUBSAMPLE_OFFSETS`).
+pub const CURVATURE_WGSL: &str = include_str!("curvature.wgsl");
+
 /// WGSL-Modul der Analyse-Pipeline (`vs_analysis`, `fs_analysis`, Parameter in Gruppe 1,
 /// Bindung 0).
 pub const ANALYSIS_WGSL: &str = include_str!("analysis.wgsl");
 
 /// Art der Analyse in [`AnalysisParams::mode`]`[0]`.
 pub const ANALYSIS_ZEBRA: f32 = 0.0;
+/// Krümmungskarte Gauß: `mode = [1, Bänder 0/1, gauss_factor, Deckkraft]`.
+pub const ANALYSIS_GAUSS: f32 = 1.0;
+/// Krümmungskarte Hauptkrümmung Minimum: `mode = [2, 0, Grenze in 1/mm, Deckkraft]`.
+pub const ANALYSIS_PRINCIPAL_MIN: f32 = 2.0;
+/// Krümmungskarte Hauptkrümmung Maximum: `mode = [3, 0, Grenze in 1/mm, Deckkraft]`.
+pub const ANALYSIS_PRINCIPAL_MAX: f32 = 3.0;
+/// Minimalradius: `mode = [4, 1/Minimalradius, 1/Werkzeugradius, Deckkraft]` (1/mm).
+pub const ANALYSIS_MIN_RADIUS: f32 = 4.0;
+
+/// Farben der Krümmungskarte (sRGB) von `c = −1` nach `c = +1`: violett, indigo, blau, grün,
+/// gelb, orange, rot. Glatt: Stützstellen bei `c = −1 + i/3`; Bänder: 7 gleich breite Stufen.
+/// Hauptkrümmung und Minimalradius nutzen grün (3), gelb (4) und rot (6). Steht gleichlautend
+/// in `curvature.wgsl` (Test `colors_match_cpu`).
+pub const CURVATURE_PALETTE: [[f32; 3]; 7] = [
+    [0.55, 0.15, 0.75],
+    [0.30, 0.20, 0.70],
+    [0.10, 0.40, 0.90],
+    [0.10, 0.70, 0.20],
+    [0.95, 0.85, 0.10],
+    [0.95, 0.50, 0.10],
+    [0.90, 0.10, 0.10],
+];
+
+/// Farbe entarteter oder nicht auswertbarer Punkte (Kegelspitze, NURBS-Pol, Netzflächen).
+pub const CURVATURE_GREY: [f32; 3] = [0.5, 0.5, 0.5];
+
+/// Anteil der Beleuchtung an der Analysefarbe: `mix(farbe, lit(farbe, …), ANALYSIS_LIGHT)`.
+pub const ANALYSIS_LIGHT: f32 = 0.5;
+
+/// Farbe scharfer Kanten beim Minimalradius (Linienliste, RGBA).
+pub const SHARP_EDGE_COLOR: [f32; 4] = [0.90, 0.10, 0.10, 1.0];
 
 /// Plätze im Uniform-Feld der Parameter (`array<AnalysisParams, 32>` in `analysis.wgsl`):
 /// 32 · 96 Byte bleiben unter den 16 KiB, die jedes Gerät für einen Uniform-Puffer zusagt.
@@ -98,7 +133,8 @@ pub fn exact_from(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
 }
 
 /// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Parameter, Flächenauswertung
-/// (`exact`: mit Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Pipeline.
+/// (`exact`: mit Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Krümmungsfarben,
+/// Pipeline.
 pub fn analysis_shader_source(exact: bool) -> String {
     let surface = if exact {
         SURFACE_EVAL_WGSL
@@ -106,7 +142,7 @@ pub fn analysis_shader_source(exact: bool) -> String {
         SURFACE_STUB_WGSL
     };
     format!(
-        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{ANALYSIS_WGSL}",
+        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{CURVATURE_WGSL}\n{ANALYSIS_WGSL}",
         crate::gpu::COMMON_WGSL
     )
 }
@@ -161,9 +197,40 @@ pub struct ZebraLook {
     pub frame: StripeFrame,
 }
 
+/// Art einer Krümmungsanalyse samt ihren Werten (Grenzen in 1/mm, Radien in mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CurvatureMode {
+    /// Gauß-Krümmung; `factor` = [`gauss_factor`] aus Bezugslänge und Skala.
+    Gauss { bands: bool, factor: f32 },
+    /// Kleinerer Betrag der Hauptkrümmungen, rot ab `limit`.
+    PrincipalMin { limit: f32 },
+    /// Größerer Betrag der Hauptkrümmungen, rot ab `limit`.
+    PrincipalMax { limit: f32 },
+    /// Minimalradius: rot unter `min_radius`, gelb unter `tool_radius`, sonst grün.
+    MinRadius { min_radius: f32, tool_radius: f32 },
+}
+
+/// Aussehen einer Krümmungs- oder Minimalradius-Analyse für ein Bild.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurvatureLook {
+    pub mode: CurvatureMode,
+    /// 0..1; 1 = nur Analysefarbe.
+    pub opacity: f32,
+    /// Mittel über 4 Unterpunkte je Pixel (nicht beim Minimalradius).
+    pub high_quality: bool,
+}
+
+/// Faktor der Gauß-Krümmung: `L² · 10^((Skala − 50) / 25)` mit der Bezugslänge `L` (mm,
+/// Raumdiagonale der Körper); `c = (2/π) · atan(K · Faktor)`. In `f64` gerechnet.
+pub fn gauss_factor(reference_length: f64, scale: u32) -> f32 {
+    let exponent = (scale as f64 - 50.0) / 25.0;
+    (reference_length * reference_length * 10f64.powf(exponent)) as f32
+}
+
 /// Parameter einer Analyse für einen Platz im Uniform-Feld (96 Byte, Lage wie
-/// `struct AnalysisParams` in `stripes.wgsl`). `mode = [Art, Richtung 0/1, Wiederholungen,
-/// Deckkraft]`, `flags = [hohe Qualität 0/1, 0, 0, 0]`, `eye` mit `w = 1`, Achsen mit `w = 0`.
+/// `struct AnalysisParams` in `analysis_params.wgsl`). `mode = [Art, a, b, Deckkraft]`
+/// (Zebra: `a` = Richtung 0/1, `b` = Wiederholungen; Krümmung siehe [`AnalysisParams::curvature`]),
+/// `flags = [hohe Qualität 0/1, 0, 0, 0]`, `eye` mit `w = 1`, Achsen mit `w = 0`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct AnalysisParams {
@@ -194,6 +261,30 @@ impl AnalysisParams {
             right: f.right.extend(0.0).to_array(),
             up: f.up.extend(0.0).to_array(),
             back: f.back.extend(0.0).to_array(),
+        }
+    }
+
+    /// Krümmungskarte oder Minimalradius: `mode = [Art, a, b, Deckkraft]` mit Gauß
+    /// `[1, Bänder 0/1, Faktor]`, Minimum/Maximum `[2|3, 0, Grenze]`, Minimalradius
+    /// `[4, 1/Minimalradius, 1/Werkzeugradius]` (ohne hohe Qualität); Streifenbasis leer.
+    pub fn curvature(look: &CurvatureLook) -> AnalysisParams {
+        let (kind, a, b) = match look.mode {
+            CurvatureMode::Gauss { bands, factor } => {
+                (ANALYSIS_GAUSS, if bands { 1.0 } else { 0.0 }, factor)
+            }
+            CurvatureMode::PrincipalMin { limit } => (ANALYSIS_PRINCIPAL_MIN, 0.0, limit),
+            CurvatureMode::PrincipalMax { limit } => (ANALYSIS_PRINCIPAL_MAX, 0.0, limit),
+            CurvatureMode::MinRadius {
+                min_radius,
+                tool_radius,
+            } => (ANALYSIS_MIN_RADIUS, 1.0 / min_radius, 1.0 / tool_radius),
+        };
+        let high_quality =
+            look.high_quality && !matches!(look.mode, CurvatureMode::MinRadius { .. });
+        AnalysisParams {
+            mode: [kind, a, b, look.opacity],
+            flags: [if high_quality { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            ..AnalysisParams::zeroed()
         }
     }
 }

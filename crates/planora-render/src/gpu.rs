@@ -1254,7 +1254,7 @@ pub fn analysis_fits(
 
 /// Zeile im Protokoll, wenn eine Analyse nicht auf die Grafikkarte passt.
 pub const TOO_LARGE_WARNING: &str =
-    "Zebra analysis too large for the graphics card; the bodies are drawn without analysis";
+    "Surface analysis too large for the graphics card; the bodies are drawn without analysis";
 
 /// Meldet „Analyse zu groß“ ins Programmprotokoll ([`crate::protokoll`]), aber nur einmal je
 /// `geometry_version` (nicht je Bild und nicht erneut beim Neuladen derselben Geometrie).
@@ -1370,6 +1370,12 @@ mod tests {
                 SEEN.fetch_add(1, Ordering::SeqCst);
             }
         });
+        // Krümmung Task 6: die Meldung gilt für alle Analysearten.
+        assert!(
+            super::TOO_LARGE_WARNING.starts_with("Surface analysis too large"),
+            "warning must name the surface analysis: {}",
+            super::TOO_LARGE_WARNING
+        );
         let mut reported = None;
         assert!(super::report_too_large(&mut reported, 7));
         for _frame in 0..5 {

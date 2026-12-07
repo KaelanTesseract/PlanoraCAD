@@ -6,7 +6,9 @@
 // Parameter einer Analyse (ein Platz im Uniform-Feld). Lage wie `AnalysisParams` in
 // `analysis.rs` (Test `params_match_wgsl_layout`).
 struct AnalysisParams {
-    // [Art (0 = Zebra), Richtung (0 = senkrecht, 1 = waagerecht), Wiederholungen, Deckkraft 0..1]
+    // [Art, a, b, Deckkraft 0..1]. Zebra (0): a = Richtung (0 = senkrecht, 1 = waagerecht),
+    // b = Wiederholungen. Gauß (1): a = Bänder 0/1, b = Faktor. Minimum/Maximum (2/3): b =
+    // Grenze in 1/mm. Minimalradius (4): a = 1/Minimalradius, b = 1/Werkzeugradius.
     mode: vec4<f32>,
     // [hohe Qualität 0/1, 0, 0, 0]
     flags: vec4<f32>,
