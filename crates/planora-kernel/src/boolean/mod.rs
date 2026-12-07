@@ -40,6 +40,7 @@ pub use uv::{
     Containment, FaceGeom, face_geom, face_polys, loop_points, oriented_area, point_in_face,
     point_in_face_at, points_to_uv, points_to_uv_indexed, winding,
 };
+pub(crate) use uv::{on_face_boundary, winding_containment};
 
 use crate::geometry::{Curve, Surface};
 use crate::topology::Solid;

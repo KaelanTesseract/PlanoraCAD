@@ -2,10 +2,16 @@
 //! Grundform. Vorzeichen bezogen auf die natürliche Normale `S_u × S_v` (bei [`Face`] mit
 //! `same_sense`): nach außen gewölbt (Kugel von außen) ist positiv.
 
+use crate::blend::chain::CHAIN_ANGLE;
+use crate::blend::topo::{edge_uses, outward_normal};
+use crate::boolean::{
+    Containment, FaceGeom, face_geom, face_polys, on_face_boundary, winding_containment,
+};
 use crate::geometry::Surface;
+use crate::ids::Id;
 use crate::nurbs_surface::NurbsSurfaceData;
-use crate::topology::Face;
-use planora_math::{DVec3, Frame};
+use crate::topology::{Edge, Face, Solid};
+use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 
 /// Entartet, wenn `|S_u × S_v| ≤ DEGENERATE_SIN · |S_u| · |S_v|` (dieselbe Zahl wie
 /// `planora_render::analysis::DEGENERATE_SIN`, damit CPU und GPU gleich entscheiden).
@@ -243,4 +249,420 @@ impl Face {
         let c = self.surface.curvature(u, v);
         if self.same_sense { c } else { c.flipped() }
     }
+}
+
+/// Rasterweite der NURBS-Suche nach dem kleinsten Radius: `MIN_RADIUS_GRID` × `MIN_RADIUS_GRID`
+/// Punkte über dem Parameterbereich der Fläche.
+pub const MIN_RADIUS_GRID: usize = 64;
+
+/// Höchstzahl der Auswertungen der Mustersuche je Startwert.
+pub const MIN_RADIUS_REFINE_EVALS: usize = 60;
+
+/// Abtastpunkte je Randkante beim Kegel.
+pub const EDGE_SAMPLES: usize = 64;
+
+/// Größte Krümmung (1/mm), bei der eine Fläche als eben gilt.
+pub const FLAT_CURVATURE: f64 = 1e-9;
+
+/// Prüfstellen (Anteile des Kantenbereichs) für scharfe Kanten.
+pub const SHARP_EDGE_PROBES: [f64; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
+
+/// Höchstzahl der verfeinerten Rasterstartwerte (lokale Maxima der Rasterkrümmung).
+const RASTER_STARTS: usize = 32;
+
+/// Höchstzahl der verfeinerten Netz-Startwerte (die mit der größten Krümmung).
+const SEED_STARTS: usize = 64;
+
+/// Schritte des Goldenen Schnitts um den besten Abtastpunkt einer Kegelkante.
+const GOLDEN_STEPS: usize = 40;
+
+/// Mustersuche endet, wenn der Schritt unter `REFINE_STOP · Spanne` fällt.
+const REFINE_STOP: f64 = 1e-9;
+
+/// Kleinster Krümmungsradius einer Fläche oder eines Körpers mit der Stelle, an der er liegt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MinRadius {
+    /// Radius in mm (konvex und konkav gleich gezählt).
+    pub radius: f64,
+    pub face: Id<Face>,
+    pub point: DVec3,
+}
+
+/// Die Berechnung wurde über `cancel()` abgebrochen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cancelled;
+
+/// Kleinster Radius eines Körpers: Minimum über alle Flächen. `seeds` sind je Fläche die
+/// Netzpunkte `(u, v)` (nur für NURBS genutzt, NURBS-Parameter unverschoben). `Ok(None)`: alle
+/// Flächen sind eben.
+pub fn min_radius(
+    solid: &Solid,
+    seeds: &[(Id<Face>, Vec<DVec2>)],
+    cancel: &dyn Fn() -> bool,
+) -> Result<Option<MinRadius>, Cancelled> {
+    let mut best: Option<MinRadius> = None;
+    for (id, _) in solid.faces.iter() {
+        let face_seeds = seeds
+            .iter()
+            .find(|(f, _)| *f == id)
+            .map_or(&[][..], |(_, s)| s.as_slice());
+        if let Some(r) = face_min_radius(solid, id, face_seeds, cancel)?
+            && best.is_none_or(|b| r.radius < b.radius)
+        {
+            best = Some(r);
+        }
+    }
+    Ok(best)
+}
+
+/// Kleinster Radius einer Fläche, nur innerhalb der begrenzten Fläche (Rand zählt mit).
+/// Ebene: keiner; Zylinder und Kugel: Radius; Torus: geschlossen über den v-Bereich; Kegel: über
+/// die Randkanten; NURBS: Raster und Netz-Startwerte `seeds`, danach Mustersuche. `Ok(None)`:
+/// die Fläche ist eben (`max|k| ≤ FLAT_CURVATURE`).
+pub fn face_min_radius(
+    solid: &Solid,
+    face: Id<Face>,
+    seeds: &[DVec2],
+    cancel: &dyn Fn() -> bool,
+) -> Result<Option<MinRadius>, Cancelled> {
+    if cancel() {
+        return Err(Cancelled);
+    }
+    let f = &solid.faces[face];
+    let geom = face_geom(solid, face);
+    let found = match &f.surface {
+        Surface::Plane { .. } => None,
+        Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => {
+            Some((radius.abs(), any_point(&geom)))
+        }
+        Surface::Torus { major, minor, .. } => Some(torus_min_radius(f, *major, *minor, &geom)),
+        Surface::Cone { radius, slope, .. } => cone_min_radius(&geom, *radius, *slope),
+        Surface::Nurbs(d) => NurbsSearch::new(f, d, geom).run(seeds, cancel)?,
+    };
+    Ok(found
+        .filter(|(r, _)| 1.0 / r > FLAT_CURVATURE)
+        .map(|(radius, point)| MinRadius {
+            radius,
+            face,
+            point,
+        }))
+}
+
+/// Irgendein Punkt der Fläche (Anfang der ersten Randkante).
+fn any_point(geom: &FaceGeom) -> DVec3 {
+    geom.loops
+        .iter()
+        .flatten()
+        .next()
+        .map_or_else(|| geom.surface.point(0.0, 0.0), |s| s.at(0.0))
+}
+
+/// Liegt `c + k·TAU` für ein ganzes `k` in `[lo, hi]`?
+fn angle_in(c: f64, lo: f64, hi: f64) -> bool {
+    c + TAU * ((lo - c) / TAU).ceil() <= hi
+}
+
+/// Torus: `min(|minor|, 1/max|k_u|)` mit `k_u = cos v/(major + minor·cos v)`. `k_u` ist in
+/// `cos v` monoton, also liegt das Maximum bei `cos v = ±1` (wenn 0 bzw. π im v-Bereich liegt)
+/// oder an den Enden des Bereichs.
+fn torus_min_radius(f: &Face, major: f64, minor: f64, geom: &FaceGeom) -> (f64, DVec3) {
+    let (u_mid, mut candidates) = match f.patch {
+        Some(p) if p.v1 - p.v0 < TAU => {
+            let mut c = vec![p.v0, p.v1];
+            for a in [0.0, std::f64::consts::PI] {
+                if angle_in(a, p.v0, p.v1) {
+                    c.push(a);
+                }
+            }
+            (0.5 * (p.u0 + p.u1), c)
+        }
+        Some(p) => (0.5 * (p.u0 + p.u1), vec![0.0, std::f64::consts::PI]),
+        None => (0.0, vec![0.0, std::f64::consts::PI]),
+    };
+    let k_u = |v: f64| (v.cos() / (major + minor * v.cos())).abs();
+    candidates.sort_by(|a, b| k_u(*b).total_cmp(&k_u(*a)));
+    let v = candidates[0];
+    let circ = 1.0 / k_u(v);
+    if minor.abs() <= circ {
+        return (minor.abs(), any_point(geom));
+    }
+    (circ, f.surface.point(u_mid, v))
+}
+
+/// Kegel: Radius `|ρ|·sqrt(1 + slope²)` mit `ρ = radius + slope·v`; wächst linear entlang der
+/// Achse, also liegt das Minimum auf dem Rand. Je Randkante `EDGE_SAMPLES` Punkte, um den besten
+/// Punkt Goldener Schnitt.
+fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(f64, DVec3)> {
+    let sec = (1.0 + slope * slope).sqrt();
+    let at = |s: &crate::boolean::Seg, t: f64| {
+        let p = s.at(t);
+        let (_, v) = geom.surface.project(p);
+        ((radius + slope * v).abs() * sec, p)
+    };
+    let mut best: Option<(f64, usize, f64)> = None;
+    let segs: Vec<_> = geom.loops.iter().flatten().collect();
+    for (i, s) in segs.iter().enumerate() {
+        for k in 0..=EDGE_SAMPLES {
+            let t = k as f64 / EDGE_SAMPLES as f64;
+            let (r, _) = at(s, t);
+            if r.is_finite() && best.is_none_or(|b| r < b.0) {
+                best = Some((r, i, t));
+            }
+        }
+    }
+    let (_, i, t) = best?;
+    let s = segs[i];
+    let h = 1.0 / EDGE_SAMPLES as f64;
+    let (mut a, mut b) = ((t - h).max(0.0), (t + h).min(1.0));
+    let g = 0.5 * (5f64.sqrt() - 1.0);
+    for _ in 0..GOLDEN_STEPS {
+        let (x1, x2) = (b - g * (b - a), a + g * (b - a));
+        if at(s, x1).0 <= at(s, x2).0 {
+            b = x2;
+        } else {
+            a = x1;
+        }
+    }
+    // Bester Punkt: Abtastwert oder Ergebnis des Goldenen Schnitts, je nachdem was kleiner ist.
+    [at(s, t), at(s, 0.5 * (a + b))]
+        .into_iter()
+        .filter(|(r, _)| r.is_finite())
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+}
+
+/// Suche des kleinsten Radius auf einer NURBS-Fläche: größtes `max(|k1|, |k2|)` innerhalb der
+/// Fläche.
+struct NurbsSearch<'a> {
+    surface: &'a Surface,
+    data: &'a NurbsSurfaceData,
+    geom: FaceGeom,
+    polys: Vec<Vec<DVec2>>,
+    tol: Tolerance,
+    /// Suchbereich: `face.patch` bzw. der Flächenbereich.
+    lo: DVec2,
+    hi: DVec2,
+    /// Bisher größte Krümmung innerhalb der Fläche und ihre Stelle.
+    best: Option<(f64, DVec2)>,
+}
+
+impl<'a> NurbsSearch<'a> {
+    fn new(f: &'a Face, data: &'a NurbsSurfaceData, geom: FaceGeom) -> Self {
+        let ((u0, u1), (v0, v1)) = data.surface().domain();
+        let (lo, hi) = match f.patch {
+            Some(p) => (DVec2::new(p.u0, p.v0), DVec2::new(p.u1, p.v1)),
+            None => (DVec2::new(u0, v0), DVec2::new(u1, v1)),
+        };
+        let polys = face_polys(&geom);
+        NurbsSearch {
+            surface: &f.surface,
+            data,
+            geom,
+            polys,
+            tol: Tolerance::default(),
+            lo,
+            hi,
+            best: None,
+        }
+    }
+
+    /// Krümmungsbetrag bei `uv` (geschlossene Richtungen gefaltet); `None` außerhalb des
+    /// Flächenbereichs oder an entarteten Stellen.
+    fn value(&self, uv: DVec2) -> Option<(DVec2, f64)> {
+        let (u, v) = self.data.wrap(uv.x, uv.y);
+        let ((u0, u1), (v0, v1)) = self.data.surface().domain();
+        if !(u0..=u1).contains(&u) || !(v0..=v1).contains(&v) {
+            return None;
+        }
+        let c = self.surface.curvature(u, v);
+        c.is_finite().then(|| (DVec2::new(u, v), c.max_abs()))
+    }
+
+    /// Zählt der Punkt (innerhalb der Fläche oder auf ihrem Rand)? Grob über die Windungszahl;
+    /// die genaue Randprüfung nur, wenn der Wert den bisher besten schlägt. Merkt den besten.
+    fn counts(&mut self, uv: DVec2, k: f64) -> bool {
+        let beats = self.best.is_none_or(|b| k > b.0);
+        let inside = winding_containment(&self.geom, &self.polys, (uv.x, uv.y))
+            == Containment::Inside
+            || (beats && on_face_boundary(&self.geom, self.surface.point(uv.x, uv.y), &self.tol));
+        if inside && beats {
+            self.best = Some((k, uv));
+        }
+        inside
+    }
+
+    /// Wert bei `uv`, wenn der Punkt zählt; zählt die Auswertung mit.
+    fn probe(&mut self, uv: DVec2, evals: &mut usize) -> Option<(DVec2, f64)> {
+        *evals += 1;
+        let (uv, k) = self.value(uv)?;
+        self.counts(uv, k).then_some((uv, k))
+    }
+
+    /// Erkundung um `(x, f)`: je Achse `+h`, sonst `−h`, wenn besser.
+    fn explore(
+        &mut self,
+        (mut x, mut f): (DVec2, f64),
+        h: DVec2,
+        evals: &mut usize,
+    ) -> (DVec2, f64) {
+        for step in [DVec2::new(h.x, 0.0), DVec2::new(0.0, h.y)] {
+            for cand in [x + step, x - step] {
+                if *evals >= MIN_RADIUS_REFINE_EVALS {
+                    return (x, f);
+                }
+                if let Some((c, g)) = self.probe(cand, evals)
+                    && g > f
+                {
+                    (x, f) = (c, g);
+                    break;
+                }
+            }
+        }
+        (x, f)
+    }
+
+    /// Mustersuche nach Hooke-Jeeves auf `max(|k1|, |k2|)` ab `start`; Startschritt halbe
+    /// Rasterweite, Halbieren ohne Verbesserung. Schritte aus der Fläche werden verworfen.
+    fn refine(&mut self, start: (DVec2, f64)) {
+        let span = self.hi - self.lo;
+        let mut h = span * (0.5 / (MIN_RADIUS_GRID - 1) as f64);
+        let stop = span * REFINE_STOP;
+        let mut evals = 0;
+        let mut base = start;
+        while evals < MIN_RADIUS_REFINE_EVALS && (h.x >= stop.x || h.y >= stop.y) {
+            let mut next = self.explore(base, h, &mut evals);
+            if next.1 <= base.1 {
+                h *= 0.5;
+                continue;
+            }
+            // Mustersprünge, solange die Erkundung um den Sprungpunkt weiter verbessert.
+            loop {
+                let jump = next.0 + (next.0 - base.0);
+                base = next;
+                if evals >= MIN_RADIUS_REFINE_EVALS {
+                    return;
+                }
+                let center = self.probe(jump, &mut evals).unwrap_or(base);
+                let tried = self.explore(center, h, &mut evals);
+                if tried.1 > base.1 {
+                    next = tried;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn run(
+        mut self,
+        seeds: &[DVec2],
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<(f64, DVec3)>, Cancelled> {
+        let mut starts = self.raster_starts(cancel)?;
+        let mut seeded: Vec<(DVec2, f64)> = seeds.iter().filter_map(|&uv| self.value(uv)).collect();
+        seeded.sort_by(|a, b| b.1.total_cmp(&a.1));
+        seeded.truncate(SEED_STARTS);
+        starts.extend(seeded);
+        starts.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for start in starts {
+            if cancel() {
+                return Err(Cancelled);
+            }
+            if self.counts(start.0, start.1) {
+                self.refine(start);
+            }
+        }
+        if self.best.is_none() {
+            // Kein Startwert innerhalb (schmale Fläche): Randpunkte als Startwerte.
+            let mut rim: Vec<(DVec2, f64)> = self
+                .polys
+                .iter()
+                .flatten()
+                .filter_map(|&uv| self.value(uv))
+                .collect();
+            rim.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for start in rim {
+                if cancel() {
+                    return Err(Cancelled);
+                }
+                if self.counts(start.0, start.1) {
+                    self.refine(start);
+                    break;
+                }
+            }
+        }
+        Ok(self
+            .best
+            .map(|(k, uv)| (1.0 / k, self.surface.point(uv.x, uv.y))))
+    }
+
+    /// Lokale Maxima der Krümmung auf dem Raster (nur Punkte innerhalb), die größten zuerst,
+    /// höchstens `RASTER_STARTS`.
+    fn raster_starts(&mut self, cancel: &dyn Fn() -> bool) -> Result<Vec<(DVec2, f64)>, Cancelled> {
+        let n = MIN_RADIUS_GRID;
+        let span = self.hi - self.lo;
+        let mut grid: Vec<Option<(DVec2, f64)>> = Vec::with_capacity(n * n);
+        for i in 0..n {
+            if cancel() {
+                return Err(Cancelled);
+            }
+            for j in 0..n {
+                let uv = self.lo
+                    + DVec2::new(
+                        span.x * i as f64 / (n - 1) as f64,
+                        span.y * j as f64 / (n - 1) as f64,
+                    );
+                let inside = self.value(uv).filter(|(uv, _)| {
+                    winding_containment(&self.geom, &self.polys, (uv.x, uv.y))
+                        == Containment::Inside
+                });
+                grid.push(inside);
+            }
+        }
+        let at = |i: isize, j: isize| -> Option<(DVec2, f64)> {
+            if i < 0 || j < 0 || i >= n as isize || j >= n as isize {
+                return None;
+            }
+            grid[i as usize * n + j as usize]
+        };
+        let mut maxima = Vec::new();
+        for i in 0..n as isize {
+            for j in 0..n as isize {
+                let Some(here) = at(i, j) else { continue };
+                let peak = (-1..=1)
+                    .flat_map(|di| (-1..=1).map(move |dj| (di, dj)))
+                    .filter_map(|(di, dj)| at(i + di, j + dj))
+                    .all(|(_, k)| k <= here.1);
+                if peak {
+                    maxima.push(here);
+                }
+            }
+        }
+        maxima.sort_by(|a, b| b.1.total_cmp(&a.1));
+        maxima.truncate(RASTER_STARTS);
+        Ok(maxima)
+    }
+}
+
+/// Scharfe Kanten: An mindestens einer Stelle von `SHARP_EDGE_PROBES` weichen die Außennormalen
+/// der beiden Nachbarflächen um mehr als `CHAIN_ANGLE` ab. Kanten mit ≠ 2 Nutzungen und Nähte
+/// (beide Seiten dieselbe Fläche) sind nie scharf. Aufsteigend nach Kennung.
+pub fn sharp_edges(solid: &Solid) -> Vec<Id<Edge>> {
+    let mut out: Vec<Id<Edge>> = solid
+        .edges
+        .iter()
+        .filter(|(id, e)| {
+            let uses = edge_uses(solid, *id);
+            if uses.len() != 2 || uses[0].face == uses[1].face {
+                return false;
+            }
+            let (fa, fb) = (&solid.faces[uses[0].face], &solid.faces[uses[1].face]);
+            SHARP_EDGE_PROBES.iter().any(|&f| {
+                let p = e.curve.point(e.t0 + (e.t1 - e.t0) * f);
+                outward_normal(fa, p).angle_between(outward_normal(fb, p)) > CHAIN_ANGLE
+            })
+        })
+        .map(|(id, _)| id)
+        .collect();
+    out.sort();
+    out
 }

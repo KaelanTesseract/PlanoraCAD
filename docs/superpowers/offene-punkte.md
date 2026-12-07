@@ -4231,3 +4231,7 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Ältere Analyse bearbeiten bei Überschneidung:** Bearbeitet man eine ältere Zebra-Analyse, während eine neuere sichtbare Analyse denselben Körper hat, zeigt die Vorschau an diesem Körper nichts: Es gilt die zuletzt angelegte Analyse, die Vorschau hat das Alter der bearbeiteten.
 - **Symbol:** Der Menüeintrag hat kein eigenes Symbol, sondern `Icon::Distance` wie andere Prüfbefehle.
 - **Festlegungen der Spec zum Gegenlesen:** Streifenbild schwarz-weiß und unbeleuchtet, Deckkraft mischt mit der beleuchteten Körperfarbe; „Hohe Qualität“ = 4 Unterabtastungen je Pixel; mehrere Analysen zugleich sichtbar, bei Überschneidung gilt die zuletzt angelegte; „Fixieren“ speichert Augenpunkt und Basis der Kamera. Fusion zeigt das teils anders; wie genau, ist nicht bekannt.
+
+## Krümmung (10f) (2026-12-07, Zweig feature/kruemmung)
+
+- **Spitzer Kegel meldet 0 mm:** Reicht ein Kegelmantel bis an die Spitze (etwa `make_cone`), liegt eine Randkante an der Spitze mit `ρ = 0`; der kleinste Radius ist dort 0 (rotes Feld „0 mm“). Das ist physikalisch richtig, die Spec sagt dazu nichts. Test `pointed_cone_reports_zero`.
