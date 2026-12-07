@@ -1431,6 +1431,9 @@ pub struct Workspace {
     /// Die zuletzt benutzten Werte des Werkzeugs „Text“ (Skizzen 8, Spec C4): einer für den
     /// Programmlauf, alle Tabs teilen ihn.
     text_memory: crate::sketch_text::TextMemoryShare,
+    /// Die Grafikkarte rechnet die Normalen der Analyse (Zebra) genau aus der Fläche
+    /// ([`planora_render::gpu::GpuScene::install`]); sonst nimmt sie die Netznormale.
+    pub analysis_exact: bool,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -1494,6 +1497,7 @@ impl Workspace {
             next_tab_id: 1,
             untitled: 0,
             text_memory: Default::default(),
+            analysis_exact: true,
         };
         w.new_tab();
         if !w.config.dark() {

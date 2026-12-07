@@ -29,6 +29,12 @@ pub fn gpu() -> Option<Gpu> {
     GPU.get_or_init(open_gpu).clone()
 }
 
+/// Sperre für GPU-Arbeit außerhalb von [`run_compute`] (etwa Pipelines anlegen), aus demselben
+/// Grund wie dort.
+pub fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+    GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn open_gpu() -> Option<Gpu> {
     let instance = wgpu::Instance::default();
     let adapter = match pollster::block_on(instance.request_adapter(&Default::default())) {

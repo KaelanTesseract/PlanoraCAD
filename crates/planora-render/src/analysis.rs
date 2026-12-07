@@ -6,6 +6,7 @@ use crate::camera::OrbitCamera;
 use crate::cap::BodyRange;
 use crate::scene::{BodyStyle, Highlight, Palette, Pick, face_look};
 use bytemuck::{Pod, Zeroable};
+use egui_wgpu::wgpu;
 use glam::Vec3;
 use planora_kernel::{NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame};
@@ -68,6 +69,28 @@ pub const ANALYSIS_ZEBRA: f32 = 0.0;
 /// Plätze im Uniform-Feld der Parameter (`array<AnalysisParams, 32>` in `analysis.wgsl`):
 /// 32 · 96 Byte bleiben unter den 16 KiB, die jedes Gerät für einen Uniform-Puffer zusagt.
 pub const MAX_ANALYSIS_SLOTS: usize = 32;
+
+/// Genaue Normalen brauchen drei Speicherpuffer im Fragment-Shader (Flächentabelle,
+/// Steuerpunkte, Knoten): genug bewilligte Speicherpuffer je Stufe und Speicherpuffer im
+/// Fragment-Shader überhaupt (`DownlevelFlags::FRAGMENT_STORAGE`).
+pub fn exact_normals_supported(
+    max_storage_buffers_per_shader_stage: u32,
+    fragment_storage: bool,
+) -> bool {
+    max_storage_buffers_per_shader_stage >= 3 && fragment_storage
+}
+
+/// [`exact_normals_supported`] für ein Gerät: maßgeblich sind die Grenzen, die das Gerät
+/// bewilligt hat (nicht die höheren des Adapters), dazu die Downlevel-Fähigkeiten des Adapters.
+pub fn exact_from(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
+    exact_normals_supported(
+        device.limits().max_storage_buffers_per_shader_stage,
+        adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::FRAGMENT_STORAGE),
+    )
+}
 
 /// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Flächenauswertung (`exact`: mit
 /// Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Pipeline.

@@ -1301,6 +1301,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 section: crate::section_analysis::section_draw(state),
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
                 overlay: crate::interference::overlay_of(state, cam.eye().as_dvec3()),
+                // Zebra-Analysen der Modellansicht (Task 8 füllt sie).
+                analysis: None,
             },
         ),
     );

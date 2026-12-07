@@ -6,7 +6,7 @@
 
 mod analysis_common;
 
-use analysis_common::{gpu, k, nurbs_sphere_solid, opts, run_compute, storage_entry};
+use analysis_common::{gpu, gpu_lock, k, nurbs_sphere_solid, opts, run_compute, storage_entry};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
 use planora_kernel::{Kernel, ProfileLoop, Segment, Solid, Surface};
@@ -15,8 +15,9 @@ use planora_math::{DMat3, DMat4, DVec2, DVec3, Frame};
 use planora_mesh::tessellate;
 use planora_render::analysis::{
     AnalysisBody, AnalysisData, AnalysisLimits, FACE_MESH, FACE_NURBS, GpuFace, NEWTON_STEPS,
-    SURFACE_EVAL_WGSL, build_analysis, gpu_face,
+    SURFACE_EVAL_WGSL, build_analysis, exact_from, exact_normals_supported, gpu_face,
 };
+use planora_render::gpu::GpuScene;
 use planora_render::{Highlight, Palette};
 use std::collections::BTreeSet;
 
@@ -587,5 +588,45 @@ fn newton_steps_remove_chord_error() {
             raw > MAX_ANGLE,
             "{name}: without Newton the chord error must show ({raw:e} rad)"
         );
+    }
+}
+
+/// Zebra Task 7: die Wahl der Analyse-Pipeline liest die bewilligten Grenzen des Geräts und die
+/// Downlevel-Fähigkeiten des Adapters.
+#[test]
+fn exact_from_uses_device_limits_and_downlevel_flags() {
+    let Some((adapter, device, _queue)) = gpu() else {
+        return;
+    };
+    let exact = exact_from(&adapter, &device);
+    assert_eq!(
+        exact,
+        exact_normals_supported(
+            device.limits().max_storage_buffers_per_shader_stage,
+            adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::FRAGMENT_STORAGE),
+        )
+    );
+    // DX12 und Vulkan können Speicherpuffer im Fragment-Shader.
+    #[cfg(windows)]
+    assert!(exact, "Windows adapters must support exact normals");
+}
+
+/// Zebra Task 7: beide Varianten der Analyse-Pipeline (genau und mit Netznormale) entstehen auf
+/// dieser Grafikkarte ohne Prüffehler.
+#[test]
+fn analysis_pipeline_builds_on_this_adapter() {
+    let Some((adapter, device, _queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    for exact in [exact_from(&adapter, &device), false] {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scene = GpuScene::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, exact);
+        let error = pollster::block_on(scope.pop());
+        assert!(error.is_none(), "exact = {exact}: {error:?}");
+        drop(scene);
     }
 }

@@ -1,3 +1,7 @@
+use crate::analysis::{
+    AnalysisData, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, analysis_shader_source,
+    exact_from, face_draw_ranges,
+};
 use crate::canvas::{CanvasDraw, CanvasGpu, CanvasTexture};
 use crate::cap::{BodyRange, CapVertex, cap_vertices};
 use crate::overlay::OverlayDraw;
@@ -6,6 +10,7 @@ use crate::stroke::StrokeVertex;
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu::util::DeviceExt as _;
 use egui_wgpu::{self, wgpu};
+use std::ops::Range;
 use std::sync::Arc;
 
 pub use crate::cap::SectionDraw;
@@ -28,6 +33,126 @@ pub const COMMON_WGSL: &str = include_str!("common.wgsl");
 /// WGSL-Quelle der Ansicht: [`COMMON_WGSL`] + `shader.wgsl`.
 pub fn viewport_shader_source() -> String {
     format!("{COMMON_WGSL}\n{}", include_str!("shader.wgsl"))
+}
+
+/// Ein Eckpunkt-Attribut von [`AnalysisVertex`] am Ort `location`.
+const fn analysis_attribute(
+    location: u32,
+    format: wgpu::VertexFormat,
+    offset: usize,
+) -> wgpu::VertexAttribute {
+    wgpu::VertexAttribute {
+        format,
+        offset: offset as u64,
+        shader_location: location,
+    }
+}
+
+/// Eckpunkt-Attribute der Analyse-Pipeline in der Reihenfolge von `vs_analysis` (Test in
+/// `analysis_pipeline.rs`).
+pub const ANALYSIS_ATTRIBUTES: [wgpu::VertexAttribute; 8] = {
+    use std::mem::offset_of;
+    use wgpu::VertexFormat as F;
+    [
+        analysis_attribute(0, F::Float32x3, offset_of!(AnalysisVertex, position)),
+        analysis_attribute(1, F::Float32x3, offset_of!(AnalysisVertex, normal)),
+        analysis_attribute(2, F::Float32x2, offset_of!(AnalysisVertex, uv)),
+        analysis_attribute(3, F::Float32x4, offset_of!(AnalysisVertex, color)),
+        analysis_attribute(4, F::Float32x4, offset_of!(AnalysisVertex, tint)),
+        analysis_attribute(5, F::Float32, offset_of!(AnalysisVertex, gloss)),
+        analysis_attribute(6, F::Uint32, offset_of!(AnalysisVertex, face)),
+        analysis_attribute(7, F::Uint32, offset_of!(AnalysisVertex, slot)),
+    ]
+};
+
+/// Größe des Uniform-Felds der Analyse-Parameter (alle Plätze).
+const ANALYSIS_PARAMS_SIZE: usize = MAX_ANALYSIS_SLOTS * std::mem::size_of::<AnalysisParams>();
+
+/// Was die Modellansicht in diesem Bild an Analysen zeichnet (nur die Modellansicht, nie
+/// Zeichnungen, Exporte oder Vorschaubilder).
+#[derive(Clone, Debug)]
+pub struct AnalysisDraw {
+    /// Gemeinsamer Satz Puffer aller analysierten Körper ([`crate::analysis::build_analysis`]).
+    pub data: Arc<AnalysisData>,
+    /// Neu bei geänderten Körpern oder Zuordnungen: alle Puffer neu hochladen.
+    pub geometry_version: u64,
+    /// Neu bei geändertem Hover, Auswahl oder Aussehen: nur die Eckpunkte neu schreiben.
+    pub look_version: u64,
+    /// Parameter je Platz (höchstens [`MAX_ANALYSIS_SLOTS`]; freie Plätze werden 0).
+    pub params: Vec<AnalysisParams>,
+}
+
+/// Was beim Hochladen einer Analyse zu tun ist ([`upload_plan`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Upload {
+    Nothing,
+    VerticesOnly,
+    All,
+}
+
+/// Hochladeplan aus den hochgeladenen (`geometry_version`, `look_version`) und denen des Bildes:
+/// neue Geometrie oder noch nichts hochgeladen → alles; nur neues Aussehen → nur Eckpunkte.
+pub fn upload_plan(uploaded: Option<(u64, u64)>, next: (u64, u64)) -> Upload {
+    match uploaded {
+        Some((geometry, _)) if geometry != next.0 => Upload::All,
+        Some((_, look)) if look != next.1 => Upload::VerticesOnly,
+        Some(_) => Upload::Nothing,
+        None => Upload::All,
+    }
+}
+
+/// Indexbereiche des normalen Flächenwegs: ohne Analyse (`None`) alle Körper wie bisher, sonst
+/// ohne die analysierten ([`face_draw_ranges`]).
+pub fn face_ranges_for(bodies: &[BodyRange], analysed: Option<&[usize]>) -> Vec<Range<u32>> {
+    face_draw_ranges(bodies, analysed.unwrap_or(&[]))
+}
+
+/// Welche Körper der normale Flächenweg auslässt: nur wenn die Analyse wirklich hochgeladen ist
+/// (sonst erschienen die Körper gar nicht), dann genau die analysierten.
+pub fn analysed_for_paint(uploaded: bool, bodies: &[usize]) -> Option<&[usize]> {
+    uploaded.then_some(bodies)
+}
+
+/// Tiefe der Flächen (normaler Weg und Analyse): Tiefentest, schreibend, leicht nach hinten
+/// geschoben, damit Kanten darüber sauber erscheinen.
+fn face_depth_stencil() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(true),
+        depth_compare: Some(wgpu::CompareFunction::Less),
+        stencil: no_stencil(),
+        bias: wgpu::DepthBiasState {
+            constant: 2,
+            slope_scale: crate::stroke::FACE_SLOPE_SCALE,
+            clamp: 0.0,
+        },
+    }
+}
+
+/// Eintrag eines Speicherpuffers der Analyse (nur lesend, im Fragment-Shader).
+fn analysis_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+/// Hochgeladene Analyse: gemeinsamer Satz Puffer und Bind-Gruppe 1.
+struct AnalysisGpu {
+    vertex_buffer: wgpu::Buffer,
+    /// Zahl der Eckpunkte im Puffer: nur bei gleicher Zahl schreibt `VerticesOnly` hinein.
+    vertex_count: usize,
+    index_buffer: wgpu::Buffer,
+    index_count: u32,
+    bind_group: wgpu::BindGroup,
+    /// Körperindizes, die die Analyse zeichnet (der normale Flächenweg lässt sie aus).
+    bodies: Vec<usize>,
 }
 
 /// Stencil aller Pipelines außer `cap_mark`/`cap_fill`: weder geprüft noch geschrieben.
@@ -167,7 +292,6 @@ pub struct GpuScene {
     bind_group: wgpu::BindGroup,
     face_vertex_buffer: Option<wgpu::Buffer>,
     face_index_buffer: Option<wgpu::Buffer>,
-    face_index_count: u32,
     line_vertex_buffer: Option<wgpu::Buffer>,
     line_vertex_count: u32,
     /// Raster und Achsen: ändern sich mit der Kamera, daher je Bild beschrieben.
@@ -190,16 +314,32 @@ pub struct GpuScene {
     caps: Vec<(u32, u32)>,
     /// Leinwände (Skizzen 9): vierte Pipeline samt Texturen.
     canvases: CanvasGpu,
+    /// Analyse (Zebra): Flächen analysierter Körper mit Streifen, Layout `[viewport, analysis]`.
+    analysis_pipeline: wgpu::RenderPipeline,
+    analysis_layout: wgpu::BindGroupLayout,
+    /// Uniform-Feld der Parameter aller Plätze, je Bild beschrieben.
+    analysis_params: wgpu::Buffer,
+    /// Shader mit genauen Normalen aus Speicherpuffern ([`exact_from`]), sonst Netznormale.
+    exact: bool,
+    analysis: Option<AnalysisGpu>,
+    /// (`geometry_version`, `look_version`) der zuletzt behandelten Analyse, auch wenn sie zu
+    /// groß war (dann warnt sie nur einmal je Geometrie).
+    analysis_uploaded: Option<(u64, u64)>,
 }
 
 impl GpuScene {
-    /// Legt die Pipelines an und hinterlegt sie in den Callback-Ressourcen von egui.
-    pub fn install(render_state: &egui_wgpu::RenderState) {
-        let gpu = Self::new(&render_state.device, render_state.target_format);
+    /// Legt die Pipelines an und hinterlegt sie in den Callback-Ressourcen von egui. Liefert,
+    /// ob die Analyse genaue Normalen rechnet ([`exact_from`]).
+    pub fn install(render_state: &egui_wgpu::RenderState) -> bool {
+        let exact = exact_from(&render_state.adapter, &render_state.device);
+        let gpu = Self::new(&render_state.device, render_state.target_format, exact);
         render_state.renderer.write().callback_resources.insert(gpu);
+        exact
     }
 
-    fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+    /// Nur für Tests öffentlich; das Programm nimmt [`GpuScene::install`].
+    #[doc(hidden)]
+    pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat, exact: bool) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planora-viewport"),
             source: wgpu::ShaderSource::Wgsl(viewport_shader_source().into()),
@@ -286,21 +426,75 @@ impl GpuScene {
                 cull_mode: None,
                 ..Default::default()
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: no_stencil(),
-                // Flächen leicht nach hinten schieben, damit Kanten darüber sauber erscheinen.
-                bias: wgpu::DepthBiasState {
-                    constant: 2,
-                    slope_scale: crate::stroke::FACE_SLOPE_SCALE,
-                    clamp: 0.0,
-                },
-            }),
+            depth_stencil: Some(face_depth_stencil()),
             multisample,
             multiview_mask: None,
             cache: None,
+        });
+
+        // Analyse: Gruppe 1 mit den Parametern, bei `exact` dazu die drei Speicherpuffer der
+        // Flächenauswertung. Tiefe, MSAA und Cull wie die Flächen, ohne Mischung.
+        let mut analysis_entries = vec![wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }];
+        if exact {
+            analysis_entries.extend((1..=3).map(analysis_storage_entry));
+        }
+        let analysis_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("planora-analysis"),
+            entries: &analysis_entries,
+        });
+        let analysis_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("planora-analysis"),
+                bind_group_layouts: &[Some(&bind_group_layout), Some(&analysis_layout)],
+                immediate_size: 0,
+            });
+        let analysis_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("planora-analysis"),
+            source: wgpu::ShaderSource::Wgsl(analysis_shader_source(exact).into()),
+        });
+        let analysis_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-analysis"),
+            layout: Some(&analysis_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &analysis_shader,
+                entry_point: Some("vs_analysis"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<AnalysisVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ANALYSIS_ATTRIBUTES,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &analysis_shader,
+                entry_point: Some("fs_analysis"),
+                targets: &[Some(target_format.into())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(face_depth_stencil()),
+            multisample,
+            multiview_mask: None,
+            cache: None,
+        });
+        let analysis_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("planora-analysis-params"),
+            size: ANALYSIS_PARAMS_SIZE as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
         });
 
         // Kantenlinien der Körper (deckend, Slice schneidet sie) und Raster (mit Alphamischung,
@@ -529,7 +723,6 @@ impl GpuScene {
             bind_group,
             face_vertex_buffer: None,
             face_index_buffer: None,
-            face_index_count: 0,
             line_vertex_buffer: None,
             line_vertex_count: 0,
             grid_vertex_buffer: None,
@@ -549,7 +742,132 @@ impl GpuScene {
             cap_capacity: 0,
             caps: Vec::new(),
             canvases,
+            analysis_pipeline,
+            analysis_layout,
+            analysis_params,
+            exact,
+            analysis: None,
+            analysis_uploaded: None,
         }
+    }
+
+    /// Schreibt die Parameter und lädt die Analyse nach [`upload_plan`] hoch; ohne Analyse
+    /// wird nichts gezeichnet und der normale Flächenweg zeichnet alle Körper.
+    fn update_analysis(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        draw: Option<&AnalysisDraw>,
+    ) {
+        let Some(draw) = draw else {
+            self.analysis = None;
+            self.analysis_uploaded = None;
+            return;
+        };
+        let mut params = [AnalysisParams::zeroed(); MAX_ANALYSIS_SLOTS];
+        for (slot, p) in params.iter_mut().zip(&draw.params) {
+            *slot = *p;
+        }
+        queue.write_buffer(&self.analysis_params, 0, bytemuck::cast_slice(&params));
+        let next = (draw.geometry_version, draw.look_version);
+        match upload_plan(self.analysis_uploaded, next) {
+            Upload::Nothing => {}
+            Upload::VerticesOnly => match &self.analysis {
+                Some(a) if a.vertex_count == draw.data.vertices.len() => queue.write_buffer(
+                    &a.vertex_buffer,
+                    0,
+                    bytemuck::cast_slice(&draw.data.vertices),
+                ),
+                // Andere Eckpunktzahl (sollte bei reinem Aussehen nicht vorkommen): alles neu.
+                Some(_) => self.analysis = self.upload_analysis(device, &draw.data),
+                // Nicht hochgeladen (leer oder zu groß): bleibt so bis zur nächsten Geometrie.
+                None => {}
+            },
+            Upload::All => self.analysis = self.upload_analysis(device, &draw.data),
+        }
+        self.analysis_uploaded = Some(next);
+    }
+
+    /// Legt die Puffer der Analyse an. `None`, wenn nichts zu zeichnen ist oder ein Puffer die
+    /// Grenzen des Geräts überschreitet (dann mit Warnung; die Körper erscheinen normal).
+    fn upload_analysis(&self, device: &wgpu::Device, data: &AnalysisData) -> Option<AnalysisGpu> {
+        if data.indices.is_empty() || data.vertices.is_empty() {
+            return None;
+        }
+        let limits = device.limits();
+        // Leere Speicherpuffer dürfen nicht gebunden werden: 16 Byte Platzhalter.
+        let storage = |bytes: &[u8]| -> Vec<u8> {
+            if bytes.is_empty() {
+                vec![0; 16]
+            } else {
+                bytes.to_vec()
+            }
+        };
+        let vertices: &[u8] = bytemuck::cast_slice(&data.vertices);
+        let indices: &[u8] = bytemuck::cast_slice(&data.indices);
+        let storages = if self.exact {
+            vec![
+                storage(bytemuck::cast_slice(&data.faces)),
+                storage(bytemuck::cast_slice(&data.controls)),
+                storage(bytemuck::cast_slice(&data.knots)),
+            ]
+        } else {
+            Vec::new()
+        };
+        let fits = buffer_fits(vertices.len(), limits.max_buffer_size)
+            && buffer_fits(indices.len(), limits.max_buffer_size)
+            && storages.iter().all(|s| {
+                buffer_fits(s.len(), limits.max_buffer_size)
+                    && buffer_fits(s.len(), limits.max_storage_buffer_binding_size)
+            });
+        let index_count = u32::try_from(data.indices.len());
+        let (true, Ok(index_count)) = (fits, index_count) else {
+            eprintln!("Warning: analysis too large for the graphics card, drawn without analysis");
+            return None;
+        };
+        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("planora-analysis-vertices"),
+            contents: vertices,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("planora-analysis-indices"),
+            contents: indices,
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let storage_buffers: Vec<wgpu::Buffer> = storages
+            .iter()
+            .map(|bytes| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("planora-analysis-storage"),
+                    contents: bytes,
+                    usage: wgpu::BufferUsages::STORAGE,
+                })
+            })
+            .collect();
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: self.analysis_params.as_entire_binding(),
+        }];
+        entries.extend((1u32..).zip(&storage_buffers).map(|(binding, buffer)| {
+            wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            }
+        }));
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("planora-analysis"),
+            layout: &self.analysis_layout,
+            entries: &entries,
+        });
+        Some(AnalysisGpu {
+            vertex_buffer,
+            vertex_count: data.vertices.len(),
+            index_buffer,
+            index_count,
+            bind_group,
+            bodies: data.bodies.clone(),
+        })
     }
 
     fn upload(&mut self, device: &wgpu::Device, scene: &SceneData) {
@@ -593,16 +911,14 @@ impl GpuScene {
             face_index_buffer,
             u32::try_from(scene.face_indices.len()),
         ) {
-            (Some(vb), Some(ib), Ok(count)) => {
+            (Some(vb), Some(ib), Ok(_)) => {
                 self.face_vertex_buffer = Some(vb);
                 self.face_index_buffer = Some(ib);
-                self.face_index_count = count;
                 self.bodies = scene.bodies.clone();
             }
             _ => {
                 self.face_vertex_buffer = None;
                 self.face_index_buffer = None;
-                self.face_index_count = 0;
                 self.bodies.clear();
             }
         }
@@ -641,6 +957,7 @@ impl GpuScene {
             self.upload(device, &cb.scene);
             self.uploaded_version = Some(cb.scene_version);
         }
+        self.update_analysis(device, queue, cb.analysis.as_ref());
         self.upload_caps(device, queue, cb.section.as_ref());
         self.upload_grid(device, queue, &cb.grid);
         self.upload_strokes(device, queue, &cb.strokes);
@@ -768,13 +1085,31 @@ impl GpuScene {
 
     fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
         render_pass.set_bind_group(0, &self.bind_group, &[]);
+        // Analysierte Körper zeichnet nur die Analyse, und nur wenn sie hochgeladen ist.
+        let analysed = analysed_for_paint(
+            self.analysis.is_some(),
+            self.analysis.as_ref().map_or(&[], |a| a.bodies.as_slice()),
+        );
         if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
             render_pass.set_pipeline(&self.face_pipeline);
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..self.face_index_count, 0, 0..1);
+            for range in face_ranges_for(&self.bodies, analysed) {
+                render_pass.draw_indexed(range, 0, 0..1);
+            }
+        }
+        if let Some(a) = &self.analysis {
+            render_pass.set_pipeline(&self.analysis_pipeline);
+            render_pass.set_bind_group(1, &a.bind_group, &[]);
+            render_pass.set_vertex_buffer(0, a.vertex_buffer.slice(..));
+            render_pass.set_index_buffer(a.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            render_pass.draw_indexed(0..a.index_count, 0, 0..1);
+        }
+        if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
             // Querschnitt: je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
+            // Markieren nutzt die Flächenpuffer, also auch für analysierte Körper.
             if let (Some(cvb), false) = (&self.cap_vertex_buffer, self.caps.is_empty()) {
+                render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.set_stencil_reference(0);
                 for step in cap_steps(self.caps.len()) {
                     let quad = |k: usize| {
@@ -923,6 +1258,8 @@ pub struct ViewportCallback {
     /// Kollisionsergebnisse (10d): durchscheinend über dem Modell, ohne Tiefentest, nach den
     /// Skizzenlinien gezeichnet.
     pub overlay: OverlayDraw,
+    /// Analysen (Zebra) der Modellansicht; `None` = keine, alle Körper über den Flächenweg.
+    pub analysis: Option<AnalysisDraw>,
 }
 
 impl egui_wgpu::CallbackTrait for ViewportCallback {

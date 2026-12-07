@@ -288,7 +288,8 @@ impl PlanoraApp {
         Self::setup_context(&cc.egui_ctx);
         // Gleich zu Beginn, damit die Liste möglichst früh da ist; der Start wartet nicht darauf.
         let font_state = crate::fonts_library::start(&cc.egui_ctx);
-        GpuScene::install(render_state);
+        // Ob die Analyse (Zebra) genaue Normalen rechnet; der Dialog weist sonst darauf hin.
+        let analysis_exact = GpuScene::install(render_state);
         crate::build_info::set_gpu(crate::build_info::gpu_from_adapter(
             &render_state.adapter.get_info(),
         ));
@@ -315,6 +316,7 @@ impl PlanoraApp {
         // zuerst nach einem Projektordner.
         let library = planora_project::library::Library::open(&root).ok();
         let mut ws = Workspace::new(library, config);
+        ws.analysis_exact = analysis_exact;
         // Nur hier laufen die Plug-ins aus den Fundorten des Programms (Tests nehmen Temp-Ordner).
         ws.plugins =
             crate::plugins::Plugins::new(planora_plugin_host::places::Places::system(), &ws.config);
