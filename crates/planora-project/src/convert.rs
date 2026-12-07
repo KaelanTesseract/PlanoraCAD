@@ -36,6 +36,7 @@ use planora_feature::{
     StepShape, StepShapeId, SurfaceProjection, VertexRef, Visibility, field_keys, image_hash,
     step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
+use planora_feature::{CurvatureDef, CurvatureKind, CurvatureStyle, MinRadiusDef};
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody,
     PluginRecipe, PluginSection, SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup,
@@ -64,7 +65,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 30;
+pub const FORMAT_VERSION: u32 = 31;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -75,7 +76,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 30
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 31
+/// mit mindestens einer Krümmungskarte oder Minimalradius-Analyse (Krümmung 10f), 30
 /// mit mindestens einer Zebra-Analyse (Zebra 10e), 29 mit mindestens einer Querschnittanalyse
 /// (Querschnitt 10c; Schwerpunkte allein bleiben bei 25), 28 mit mindestens einer
 /// Zeitleistengruppe (Kennungen und `next` gehen nie in die Datei), 27
@@ -123,7 +125,14 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    if s.materials.analyses.iter().any(|a| a.zebra().is_some()) {
+    // Krümmungskarten und Minimalradius-Analysen (31) stehen vor den Zebras (30).
+    if s.materials
+        .analyses
+        .iter()
+        .any(|a| a.curvature().is_some() || a.min_radius().is_some())
+    {
+        31
+    } else if s.materials.analyses.iter().any(|a| a.zebra().is_some()) {
         30
     } else if s.materials.analyses.iter().any(|a| a.section().is_some()) {
         29
@@ -3254,8 +3263,8 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
                 material: id.clone(),
             })
             .collect(),
-        // Querschnitte (Format 29) und Zebras (Format 30) stehen nur in ihren eigenen Listen,
-        // nie hier.
+        // Querschnitte (Format 29), Zebras (30), Krümmungskarten und Minimalradius-Analysen (31)
+        // stehen nur in ihren eigenen Listen, nie hier.
         analysen: m
             .analyses
             .iter()
@@ -3276,6 +3285,16 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
             .analyses
             .iter()
             .filter_map(|a| a.zebra().map(|def| zebra_to(a, def)))
+            .collect(),
+        kruemmungen: m
+            .analyses
+            .iter()
+            .filter_map(|a| a.curvature().map(|def| curvature_to(a, def)))
+            .collect(),
+        minimalradien: m
+            .analyses
+            .iter()
+            .filter_map(|a| a.min_radius().map(|def| min_radius_to(a, def)))
             .collect(),
         naechste_analyse: u64::from(m.next_analysis),
     })
@@ -3319,6 +3338,117 @@ fn zebra_to(a: &Analysis, def: &ZebraDef) -> ZebraDto {
         }),
         hohe_qualitaet: def.high_quality,
     }
+}
+
+fn body_keys_to(bodies: &[BodyKey]) -> Vec<[u64; 2]> {
+    bodies
+        .iter()
+        .map(|k| [k.feature, u64::from(k.index)])
+        .collect()
+}
+
+fn curvature_to(a: &Analysis, def: &CurvatureDef) -> KruemmungDto {
+    KruemmungDto {
+        kennung: u64::from(a.id),
+        name: a.name.clone(),
+        aus: !a.visible,
+        koerper: body_keys_to(&def.bodies),
+        art: match def.kind {
+            CurvatureKind::Gauss => KruemmungArtDto::Gauss,
+            CurvatureKind::PrincipalMin => KruemmungArtDto::Minimum,
+            CurvatureKind::PrincipalMax => KruemmungArtDto::Maximum,
+        },
+        baender: def.style == CurvatureStyle::Bands,
+        skala: def.scale,
+        hoechstgrenze: def.upper_limit,
+        mindestgrenze: def.lower_limit,
+        deckkraft: def.opacity_pct,
+        hohe_qualitaet: def.high_quality,
+    }
+}
+
+fn min_radius_to(a: &Analysis, def: &MinRadiusDef) -> MinimalradiusDto {
+    MinimalradiusDto {
+        kennung: u64::from(a.id),
+        name: a.name.clone(),
+        aus: !a.visible,
+        koerper: body_keys_to(&def.bodies),
+        werkzeugradius: def.tool_radius_mm,
+        minimalradius: def.min_radius_mm,
+        deckkraft: def.opacity_pct,
+        scharfe_kanten: def.sharp_edges,
+    }
+}
+
+/// Liest eine Krümmungskarte wie das Dokumentmodell sie hält: doppelte Körper zählen einmal
+/// (Reihenfolge des ersten Auftretens). Ungültige Werte ([`CurvatureDef::is_valid`]) oder ein zu
+/// langer Name lehnen die Datei mit dem Namen der Analyse ab.
+fn curvature_from(
+    origin: &str,
+    id: u32,
+    c: &KruemmungDto,
+    bodies: Vec<BodyKey>,
+) -> Result<Analysis> {
+    let mut seen = HashSet::new();
+    let def = CurvatureDef {
+        bodies: bodies.into_iter().filter(|b| seen.insert(*b)).collect(),
+        kind: match c.art {
+            KruemmungArtDto::Gauss => CurvatureKind::Gauss,
+            KruemmungArtDto::Minimum => CurvatureKind::PrincipalMin,
+            KruemmungArtDto::Maximum => CurvatureKind::PrincipalMax,
+        },
+        style: if c.baender {
+            CurvatureStyle::Bands
+        } else {
+            CurvatureStyle::Smooth
+        },
+        scale: c.skala,
+        upper_limit: c.hoechstgrenze,
+        lower_limit: c.mindestgrenze,
+        opacity_pct: c.deckkraft,
+        high_quality: c.hohe_qualitaet,
+    };
+    if !def.is_valid() || c.name.chars().count() > MAX_MATERIAL_TEXT_CHARS {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-curvature-bad", name = c.name.as_str()),
+        ));
+    }
+    Ok(Analysis {
+        id,
+        name: c.name.clone(),
+        visible: !c.aus,
+        kind: AnalysisKind::Curvature(def),
+    })
+}
+
+/// Liest eine Minimalradius-Analyse wie [`curvature_from`] eine Krümmungskarte.
+fn min_radius_from(
+    origin: &str,
+    id: u32,
+    r: &MinimalradiusDto,
+    bodies: Vec<BodyKey>,
+) -> Result<Analysis> {
+    let mut seen = HashSet::new();
+    let def = MinRadiusDef {
+        bodies: bodies.into_iter().filter(|b| seen.insert(*b)).collect(),
+        tool_radius_mm: r.werkzeugradius,
+        min_radius_mm: r.minimalradius,
+        opacity_pct: r.deckkraft,
+        sharp_edges: r.scharfe_kanten,
+    };
+    if !def.is_valid() || r.name.chars().count() > MAX_MATERIAL_TEXT_CHARS {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-min-radius-bad", name = r.name.as_str()),
+        ));
+    }
+    Ok(Analysis {
+        id,
+        name: r.name.clone(),
+        visible: !r.aus,
+        kind: AnalysisKind::MinRadius(def),
+    })
 }
 
 /// Liest eine Zebra-Analyse wie das Dokumentmodell sie hält: doppelte Körper zählen einmal
@@ -3432,7 +3562,11 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             return Err(bad(tr!("proj-materials-body-twice")));
         }
     }
-    let total = d.analysen.len() + d.querschnitte.len() + d.zebras.len();
+    let total = d.analysen.len()
+        + d.querschnitte.len()
+        + d.zebras.len()
+        + d.kruemmungen.len()
+        + d.minimalradien.len();
     if total > MAX_FILE_ANALYSES {
         return Err(bad(tr!(
             "proj-too-many",
@@ -3448,15 +3582,17 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             .filter(|&id| id != 0)
             .ok_or_else(bad_id)
     };
-    // Die drei Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach
+    // Die fünf Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach
     // Kennung: Immer kommt der Listenkopf mit der kleinsten Kennung (bei Gleichstand die frühere
     // Liste), die Reihenfolge je Liste bleibt.
-    let (mut i, mut j, mut k) = (0, 0, 0);
+    let (mut i, mut j, mut k, mut u, mut v) = (0, 0, 0, 0, 0);
     loop {
         let heads = [
             d.analysen.get(i).map(|a| a.kennung),
             d.querschnitte.get(j).map(|q| q.kennung),
             d.zebras.get(k).map(|z| z.kennung),
+            d.kruemmungen.get(u).map(|c| c.kennung),
+            d.minimalradien.get(v).map(|r| r.kennung),
         ];
         let Some((list, _)) = heads
             .iter()
@@ -3482,11 +3618,23 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
                 j += 1;
                 analyses.push(section_from(origin, id_of(q.kennung)?, q)?);
             }
-            _ => {
+            2 => {
                 let z = &d.zebras[k];
                 k += 1;
                 let bodies = z.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
                 analyses.push(zebra_from(origin, id_of(z.kennung)?, z, bodies)?);
+            }
+            3 => {
+                let c = &d.kruemmungen[u];
+                u += 1;
+                let bodies = c.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
+                analyses.push(curvature_from(origin, id_of(c.kennung)?, c, bodies)?);
+            }
+            _ => {
+                let r = &d.minimalradien[v];
+                v += 1;
+                let bodies = r.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
+                analyses.push(min_radius_from(origin, id_of(r.kennung)?, r, bodies)?);
             }
         }
     }
@@ -3499,9 +3647,14 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         }
         seen_visible |= a.visible;
     }
-    // Mit Querschnitten oder Zebras muss jede Kennung einmalig sein (die Listen teilen sich den
-    // Zähler); reine Schwerpunkt-Dateien (Format 25) bleiben so nachsichtig wie bisher.
-    if !d.querschnitte.is_empty() || !d.zebras.is_empty() {
+    // Mit Querschnitten, Zebras, Krümmungskarten oder Minimalradius-Analysen muss jede Kennung
+    // einmalig sein (die Listen teilen sich den Zähler); reine Schwerpunkt-Dateien (Format 25)
+    // bleiben so nachsichtig wie bisher.
+    if !d.querschnitte.is_empty()
+        || !d.zebras.is_empty()
+        || !d.kruemmungen.is_empty()
+        || !d.minimalradien.is_empty()
+    {
         let mut ids = HashSet::new();
         if !analyses.iter().all(|a| ids.insert(a.id)) {
             return Err(bad_id());
@@ -5529,6 +5682,22 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 what = tr!("proj-l-material-zebras"),
                 format = "30"
             ),
+        ));
+    }
+    if file.format < 31
+        && let Some(what) = file.materialien.as_ref().and_then(|m| {
+            if !m.kruemmungen.is_empty() {
+                Some(tr!("proj-l-material-curvatures"))
+            } else if !m.minimalradien.is_empty() {
+                Some(tr!("proj-l-material-min-radii"))
+            } else {
+                None
+            }
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-since-format", what = what, format = "31"),
         ));
     }
     let timeline_groups = timeline_groups_from(origin, &file)?;

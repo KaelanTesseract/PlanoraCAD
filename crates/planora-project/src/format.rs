@@ -181,8 +181,9 @@ where
 pub const MAX_FILE_MATERIALS: usize = 1_000;
 /// Höchstzahl der Materialzuweisungen, die beim Lesen überhaupt angenommen wird.
 pub const MAX_FILE_MATERIAL_ASSIGNED: usize = 100_000;
-/// Höchstzahl der Analysen (Schwerpunkte, Querschnitte und Zebras zusammen), die beim Lesen
-/// überhaupt angenommen wird; jede der drei Listen für sich ist ebenfalls darauf begrenzt.
+/// Höchstzahl der Analysen (Schwerpunkte, Querschnitte, Zebras, Krümmungskarten und
+/// Minimalradius-Analysen zusammen), die beim Lesen überhaupt angenommen wird; jede der fünf
+/// Listen für sich ist ebenfalls darauf begrenzt.
 pub const MAX_FILE_ANALYSES: usize = 10_000;
 
 fn de_materials<'de, D>(d: D) -> Result<Vec<MaterialDto>, D::Error>
@@ -220,6 +221,20 @@ where
     D: serde::Deserializer<'de>,
 {
     de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-zebras"))
+}
+
+fn de_kruemmungen<'de, D>(d: D) -> Result<Vec<KruemmungDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-curvatures"))
+}
+
+fn de_minimalradien<'de, D>(d: D) -> Result<Vec<MinimalradiusDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-min-radii"))
 }
 
 /// Höchstzahl der Körper einer Schwerpunkt-Analyse, die beim Lesen überhaupt angenommen wird.
@@ -277,6 +292,22 @@ pub struct MaterialienDto {
         deserialize_with = "de_zebras"
     )]
     pub zebras: Vec<ZebraDto>,
+    /// Krümmungskarten in Listenordnung (ab Format 31). Kennungen und Zähler teilen sich mit den
+    /// anderen Analysen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_kruemmungen"
+    )]
+    pub kruemmungen: Vec<KruemmungDto>,
+    /// Minimalradius-Analysen in Listenordnung (ab Format 31). Kennungen und Zähler teilen sich
+    /// mit den anderen Analysen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_minimalradien"
+    )]
+    pub minimalradien: Vec<MinimalradiusDto>,
     /// Nächste Analysekennung; 0 oder fehlend heißt „aus den Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechste_analyse: u64,
@@ -453,6 +484,68 @@ pub struct ZebraDto {
     /// „Hohe Qualität“; fehlt, wenn aus.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hohe_qualitaet: bool,
+}
+
+/// Art einer Krümmungskarte (ab Format 31): Gaußsche, kleinere oder größere Hauptkrümmung.
+/// Ein unbekannter Wert lässt das Lesen scheitern (kein stilles Gauß).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum KruemmungArtDto {
+    #[default]
+    Gauss,
+    Minimum,
+    Maximum,
+}
+
+fn is_gauss(a: &KruemmungArtDto) -> bool {
+    *a == KruemmungArtDto::Gauss
+}
+
+/// Eine Krümmungskarte (ab Format 31). Jedes Schalterfeld steht nur, wenn es von der Vorgabe
+/// abweicht (Vorgabe: sichtbar, Gauß, glatt, normale Qualität). Grenzen in 1/mm.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KruemmungDto {
+    pub kennung: u64,
+    pub name: String,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
+    #[serde(default, deserialize_with = "de_analysis_bodies")]
+    pub koerper: Vec<[u64; 2]>,
+    /// Art der Karte; fehlt bei Gauß.
+    #[serde(default, skip_serializing_if = "is_gauss")]
+    pub art: KruemmungArtDto,
+    /// Farbbänder statt Farbverlauf; fehlt bei glatt.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub baender: bool,
+    /// Skala, 0 bis 100.
+    pub skala: u32,
+    pub hoechstgrenze: f64,
+    pub mindestgrenze: f64,
+    /// Deckkraft in Prozent, 0 bis 100.
+    pub deckkraft: u32,
+    /// „Hohe Qualität“; fehlt, wenn aus.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hohe_qualitaet: bool,
+}
+
+/// Eine Minimalradius-Analyse (ab Format 31). Radien in mm.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MinimalradiusDto {
+    pub kennung: u64,
+    pub name: String,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
+    #[serde(default, deserialize_with = "de_analysis_bodies")]
+    pub koerper: Vec<[u64; 2]>,
+    pub werkzeugradius: f64,
+    pub minimalradius: f64,
+    /// Deckkraft in Prozent, 0 bis 100.
+    pub deckkraft: u32,
+    /// „Scharfe Kanten“; fehlt, wenn aus.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub scharfe_kanten: bool,
 }
 
 /// Fixierte Kamera einer Zebra-Analyse in Weltkoordinaten (mm): Augpunkt und Blickbasis,
