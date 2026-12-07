@@ -132,8 +132,9 @@ fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
         Some(AnalysisKind::Section(def)) => section(ui, state, id, def),
         Some(AnalysisKind::Zebra(def)) => zebra(ui, state, id, def),
         Some(AnalysisKind::CenterOfMass { .. }) => center_of_mass(ui, state, id),
-        // Vorläufig nur der Name (Eigenschaften folgen in Task 10/11).
-        Some(AnalysisKind::Curvature(_) | AnalysisKind::MinRadius(_)) => row(
+        Some(AnalysisKind::Curvature(def)) => curvature(ui, state, id, def),
+        // Vorläufig nur der Name (Eigenschaften folgen in Task 11).
+        Some(AnalysisKind::MinRadius(_)) => row(
             ui,
             &tr!("props-name"),
             theme::value(crate::center_of_mass::analysis_name(state, id)),
@@ -178,6 +179,71 @@ fn zebra(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature::Ze
     row(
         ui,
         &tr!("zebra-high-quality"),
+        theme::value(yes_no(def.high_quality)),
+    );
+}
+
+/// Krümmungskarte (10f): Name, Art, je nach Art Darstellung und Skala oder die Grenze (in der
+/// Dokumenteinheit), Deckkraft und „Hohe Qualität“; ohne vorhandene Körper der Hinweis dazu.
+fn curvature(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature::CurvatureDef) {
+    use planora_feature::{CurvatureKind, CurvatureStyle};
+    let yes_no = |b: bool| if b { tr!("props-yes") } else { tr!("props-no") };
+    let unit = current_unit();
+    let limit = |k: f64| {
+        format!(
+            "{} {}",
+            crate::curvature_map_dialog::format_limit(
+                crate::curvature_map_dialog::curvature_in_unit(k, unit)
+            ),
+            crate::curvature_map_dialog::curvature_symbol(unit)
+        )
+    };
+    row(
+        ui,
+        &tr!("props-name"),
+        theme::value(crate::center_of_mass::analysis_name(state, id)),
+    );
+    if crate::zebra::has_warning(state, id) {
+        ui.add(egui::Label::new(egui::RichText::new(tr!("analysis-no-bodies")).weak()).wrap());
+    }
+    let kind = match def.kind {
+        CurvatureKind::Gauss => tr!("curvature-gauss"),
+        CurvatureKind::PrincipalMin => tr!("curvature-principal-min"),
+        CurvatureKind::PrincipalMax => tr!("curvature-principal-max"),
+    };
+    row(ui, &tr!("curvature-kind"), theme::value(kind));
+    match def.kind {
+        CurvatureKind::Gauss => {
+            let style = match def.style {
+                CurvatureStyle::Smooth => tr!("curvature-smooth"),
+                CurvatureStyle::Bands => tr!("curvature-bands"),
+            };
+            row(ui, &tr!("curvature-style"), theme::value(style));
+            row(
+                ui,
+                &tr!("curvature-scale"),
+                theme::value(def.scale.to_string()),
+            );
+        }
+        CurvatureKind::PrincipalMin => row(
+            ui,
+            &tr!("curvature-upper-limit"),
+            theme::value(limit(def.upper_limit)),
+        ),
+        CurvatureKind::PrincipalMax => row(
+            ui,
+            &tr!("curvature-lower-limit"),
+            theme::value(limit(def.lower_limit)),
+        ),
+    }
+    row(
+        ui,
+        &tr!("analysis-opacity"),
+        theme::value(format!("{} %", def.opacity_pct)),
+    );
+    row(
+        ui,
+        &tr!("analysis-high-quality"),
         theme::value(yes_no(def.high_quality)),
     );
 }

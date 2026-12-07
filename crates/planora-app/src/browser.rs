@@ -2714,8 +2714,17 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
             };
             (warn, hint)
         }
-        // Vorläufig ohne eigenen Hinweis (Task 10/11).
-        AnalysisRow::Curvature | AnalysisRow::MinRadius => (false, String::new()),
+        AnalysisRow::Curvature => {
+            let warn = crate::zebra::has_warning(state, id);
+            let hint = if warn {
+                crate::zebra::row_hint(state, id)
+            } else {
+                tr!("tree-curvature-hint")
+            };
+            (warn, hint)
+        }
+        // Vorläufig ohne eigenen Hinweis (Task 11).
+        AnalysisRow::MinRadius => (false, String::new()),
     }
 }
 
@@ -2760,8 +2769,11 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 AnalysisRow::CenterOfMass => {
                     crate::center_of_mass::paint_row_glyph(p, rect, dark);
                 }
-                // Vorläufig das Zebra-Symbol (eigene Symbole folgen in Task 10/11).
-                AnalysisRow::Zebra | AnalysisRow::Curvature | AnalysisRow::MinRadius => {
+                AnalysisRow::Curvature => {
+                    crate::curvature_map_dialog::paint_row_glyph(p, rect, dark);
+                }
+                // Vorläufig das Zebra-Symbol (das eigene folgt in Task 11).
+                AnalysisRow::Zebra | AnalysisRow::MinRadius => {
                     crate::zebra_dialog::paint_row_glyph(p, rect, dark);
                 }
             },
@@ -3010,6 +3022,14 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Krümmungskarte“: ebenso.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
+            if state.curvature_pick.is_some() =>
+        {
+            if let Some(p) = state.curvature_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
         // Offenes Befehlsfenster „Interferenz“: ebenso.
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
             if state.interference_pick.is_some() =>
@@ -3035,8 +3055,9 @@ fn run(state: &mut AppState, action: Action) {
             Some(AnalysisRow::Section) => state.section_edit_request = Some(id),
             Some(AnalysisRow::CenterOfMass) => state.com_edit_request = Some(id),
             Some(AnalysisRow::Zebra) => state.zebra_edit_request = Some(id),
-            // Fenster folgen in Task 10/11.
-            Some(AnalysisRow::Curvature | AnalysisRow::MinRadius) | None => {}
+            Some(AnalysisRow::Curvature) => state.curvature_edit_request = Some(id),
+            // Das Fenster folgt in Task 11.
+            Some(AnalysisRow::MinRadius) | None => {}
         },
         Action::RenameAnalysis(id) => {
             let name = state

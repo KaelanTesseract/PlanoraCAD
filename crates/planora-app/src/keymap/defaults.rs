@@ -175,6 +175,10 @@ action_table! {
     /// Deckkraft; ohne Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und in alten
     /// Versionen ohne Wirkung.
     ZebraAnalysis, "pruefen.zebra", "action-zebra-analysis", All, [];
+    /// Fusion „Krümmungskarte“ (Prüfen): Fenster mit Körpern, Art, Darstellung, Skala bzw.
+    /// Grenze und Deckkraft; ohne Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und
+    /// in alten Versionen ohne Wirkung.
+    CurvatureMap, "pruefen.kruemmung", "action-curvature-map", All, [];
     /// „Neu laden“ aller Entwicklungs-Plug-ins (Entwicklermodus im Fenster „Zusatzmodule“); ohne
     /// Vorbelegung (Fusion hat keine), belegbar. Ohne Entwicklermodus tut sie nichts.
     PluginReload, "zusatzmodule.neu-laden", "action-plugin-reload", All, [];

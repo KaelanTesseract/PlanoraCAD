@@ -531,6 +531,12 @@ pub struct AppState {
     /// Wunsch aus dem Browser, das Fenster „Zebra-Analyse“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub zebra_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Krümmungskarte“: Klicks auf Körper in Ansicht und Browser füllen
+    /// dessen Feld „Körper“ (wie [`AppState::zebra_pick`]).
+    pub curvature_pick: Option<crate::center_of_mass::ComPick>,
+    /// Wunsch aus dem Browser, das Fenster „Krümmungskarte“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub curvature_edit_request: Option<u32>,
     /// Fenster „Umbenennen“ einer Analyse: Kennung und Entwurf des Namens.
     pub analysis_rename_draft: Option<(u32, String)>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
@@ -1242,6 +1248,8 @@ impl AppState {
             section_edit_request: None,
             zebra_pick: None,
             zebra_edit_request: None,
+            curvature_pick: None,
+            curvature_edit_request: None,
             analysis_rename_draft: None,
             pending_pick: None,
             calibrate: None,

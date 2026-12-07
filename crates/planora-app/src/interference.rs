@@ -935,6 +935,7 @@ pub fn open(ws: &mut Workspace) {
     tab.state.profile_pick = None;
     crate::center_of_mass::close(tab);
     crate::zebra_dialog::close(tab);
+    crate::curvature_map_dialog::close(tab);
     let d = InterferenceDialog::new(selection_keys(tab));
     tab.state.interference_pick = Some(InterferencePick::default());
     tab.interference_dialog = Some(d);
@@ -966,7 +967,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         || s.edge_picking
         || s.measure_pick.is_some()
         || s.com_pick.is_some()
-        || s.zebra_pick.is_some();
+        || s.zebra_pick.is_some()
+        || s.curvature_pick.is_some();
     if other {
         tab.state.interference_pick = None;
         return;

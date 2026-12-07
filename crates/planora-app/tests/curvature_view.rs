@@ -7,7 +7,8 @@ mod common;
 use eframe::App as _;
 use egui::{Rect, pos2};
 use planora_app::app::PlanoraApp;
-use planora_app::curvature_map::{self, CurvaturePreview, MinRadiusPreview};
+use planora_app::curvature_map::{self, MinRadiusPreview};
+use planora_app::curvature_map_dialog::CurvatureMapDialog;
 use planora_app::feature_dialog::FeatureDialog;
 use planora_app::state::AppState;
 use planora_app::workspace::Workspace;
@@ -310,9 +311,10 @@ fn preview_of_each_dialog_wins() {
     let keys_ab = a.keys(&[0, 1]);
 
     // Neue Krümmungsvorschau auf A schlägt Analyse 3.
-    a.state().curvature_preview = Some(CurvaturePreview {
-        editing: None,
+    // Über das offene Fenster: es schreibt die Vorschau je Bild und räumt sie sonst weg.
+    a.app.ws_mut().active_tab_mut().curvature_map_dialog = Some(CurvatureMapDialog {
         def: CurvatureDef::new(keys_a.clone()),
+        editing: None,
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Preview));
@@ -322,16 +324,16 @@ fn preview_of_each_dialog_wins() {
     assert!(matches!(surface, planora_feature::SurfaceRef::Curvature(_)));
 
     // Vorschau der bearbeiteten Analyse 2 hat deren Alter: A bleibt bei 3, B bei der Vorschau.
-    a.state().curvature_preview = Some(CurvaturePreview {
-        editing: Some(c),
+    a.app.ws_mut().active_tab_mut().curvature_map_dialog = Some(CurvatureMapDialog {
         def: CurvatureDef::new(keys_ab.clone()),
+        editing: Some(c),
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Analysis(m)));
     assert_eq!(a.owner(1), Some(Owner::Preview));
 
     // Minimalradius-Vorschau: ebenso; ohne Vorschau wieder die Analysen.
-    a.state().curvature_preview = None;
+    planora_app::curvature_map_dialog::close(a.app.ws_mut().active_tab_mut());
     a.state().min_radius_preview = Some(MinRadiusPreview {
         editing: None,
         def: MinRadiusDef::new(keys_ab),

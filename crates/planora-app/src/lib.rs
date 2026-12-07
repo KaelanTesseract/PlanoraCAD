@@ -21,6 +21,7 @@ pub mod crash_dialog;
 pub mod create_dialog;
 pub mod curvature_dialog;
 pub mod curvature_map;
+pub mod curvature_map_dialog;
 pub mod detach;
 pub mod diag;
 pub mod dialog;

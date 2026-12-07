@@ -596,6 +596,7 @@ fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> CenterOfMassDia
     tab.state.profile_pick = None;
     crate::interference::close(tab);
     crate::zebra_dialog::close(tab);
+    crate::curvature_map_dialog::close(tab);
     let d = dialog(tab);
     tab.state.com_pick = Some(ComPick::default());
     tab.com_dialog = Some(d);

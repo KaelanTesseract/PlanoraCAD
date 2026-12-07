@@ -147,6 +147,10 @@ pub struct DocTab {
     /// [`crate::state::AppState::zebra_pick`] und zeigt die Vorschau über
     /// [`crate::state::AppState::zebra_preview`].
     pub zebra_dialog: Option<crate::zebra_dialog::ZebraDialog>,
+    /// Befehlsfenster „Krümmungskarte“ (Prüfen, 10f): wie `zebra_dialog` über
+    /// [`crate::state::AppState::curvature_pick`] und
+    /// [`crate::state::AppState::curvature_preview`].
+    pub curvature_map_dialog: Option<crate::curvature_map_dialog::CurvatureMapDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -232,6 +236,7 @@ impl DocTab {
             interference_dialog: None,
             section_dialog: None,
             zebra_dialog: None,
+            curvature_map_dialog: None,
             name,
             path: None,
             store: None,
@@ -1248,6 +1253,7 @@ impl DocTab {
         self.section_dialog = None;
         self.state.section_live = None;
         crate::zebra_dialog::close(self);
+        crate::curvature_map_dialog::close(self);
         self.reload_parameter_dialog();
     }
 
