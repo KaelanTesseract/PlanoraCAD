@@ -9,7 +9,8 @@ pub struct Mesh {
     pub normals: Vec<DVec3>,
     /// Flächenparameter `(u, v)` je Eintrag in `positions`: genau die Werte, mit denen die
     /// Vernetzung Punkt und Normale gerechnet hat (Ebenen: `(p - origin)·x` und `·y` des
-    /// Flächenrahmens). Leer bei Netzen ohne Fläche (Netzkörper).
+    /// Flächenrahmens). Leer bei Netzkörpern (Anzeigenetz), obwohl dort ein `face_ranges`-Eintrag
+    /// existiert.
     pub uvs: Vec<DVec2>,
     pub indices: Vec<u32>,
     pub face_ranges: Vec<FaceRange>,

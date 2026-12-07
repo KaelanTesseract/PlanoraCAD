@@ -60,6 +60,20 @@ fn for_each_corner(
     }
 }
 
+/// Toleranz nach Vernetzungsweg der Fläche (`tessellate_with`): Ebene, unbeschnittenes Raster
+/// (`tessellate_patch`) und Streifen (`tessellate_strip`) rechnen jeden Punkt aus `(u, v)`
+/// (1e-7). Die beschnittene Triangulierung (`tessellate_trimmed`) nimmt Randpunkte aus der
+/// Kantenauswertung (1e-5 · Diagonale der Flächenpunkte). Dorthin gehen alle Freiformflächen
+/// (es gibt kein unbeschnittenes NURBS-Raster) sowie die Kugel (Rückfall: weder Raster noch
+/// Streifen passen). Mantelflächen von Zylinder und Kegel ohne Beschnitt laufen über Raster
+/// oder Streifen.
+fn tolerance_for_path(face: &planora_kernel::Face, diagonal: f64) -> f64 {
+    match face.surface {
+        Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => 1e-7,
+        _ => 1e-5 * diagonal,
+    }
+}
+
 #[test]
 fn uv_maps_back_to_the_vertex() {
     for (name, solid) in bodies() {
@@ -67,12 +81,7 @@ fn uv_maps_back_to_the_vertex() {
         for_each_corner(&solid, &mesh, |face, i, diagonal| {
             let uv = mesh.uvs[i];
             let d = face.surface.point(uv.x, uv.y).distance(mesh.positions[i]);
-            // Beschnittene Freiformflächen: Randpunkte stammen aus der Kantenauswertung.
-            let limit = if matches!(face.surface, Surface::Nurbs(_)) {
-                1e-5 * diagonal
-            } else {
-                1e-7
-            };
+            let limit = tolerance_for_path(face, diagonal);
             assert!(d < limit, "{name}: vertex {i} off by {d} (limit {limit})");
         });
     }
