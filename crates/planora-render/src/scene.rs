@@ -154,6 +154,9 @@ pub struct BodyStyle {
     pub faces: Vec<(Id<Face>, [f32; 4], f32)>,
     /// Netzkörper: der Querschnitt blendet ihn nur aus und füllt ihn nie ([`BodyRange::cap`]).
     pub no_cap: bool,
+    /// Kantenfarbe je Kante (etwa rote scharfe Kanten der Minimalradius-Analyse). Auswahl,
+    /// Markierung und Hover gehen vor; ohne Eintrag gilt `palette.edge_base`.
+    pub edges: Vec<(Id<Edge>, [f32; 4])>,
 }
 
 impl BodyStyle {
@@ -168,6 +171,7 @@ impl BodyStyle {
             base: body.or(material),
             faces,
             no_cap: false,
+            edges: Vec::new(),
         }
     }
 
@@ -186,6 +190,8 @@ impl BodyStyle {
                 })
                 .collect(),
             no_cap: self.no_cap,
+            // Kantenfarben bleiben auch im Skizzen-Modus unverändert.
+            edges: self.edges.clone(),
         }
     }
 }
@@ -354,6 +360,8 @@ pub fn build_scene_styled(
             .face_indices
             .extend(mesh.indices.iter().map(|i| i + vertex_base));
 
+        let edge_colors: std::collections::HashMap<Id<Edge>, [f32; 4]> =
+            style.edges.iter().copied().collect();
         for line in &mesh.edge_lines {
             let this = Pick::Edge(EdgeRef {
                 body,
@@ -363,6 +371,8 @@ pub fn build_scene_styled(
                 palette.edge_selected
             } else if highlight.hover == Some(this) {
                 palette.edge_hover
+            } else if let Some(&c) = edge_colors.get(&line.edge) {
+                c
             } else {
                 palette.edge_base
             };

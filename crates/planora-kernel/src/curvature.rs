@@ -3,7 +3,7 @@
 //! `same_sense`): nach außen gewölbt (Kugel von außen) ist positiv.
 
 use crate::blend::chain::CHAIN_ANGLE;
-use crate::blend::topo::{edge_uses, outward_normal};
+use crate::blend::topo::outward_normal;
 use crate::boolean::{
     Containment, FaceGeom, face_geom, face_polys, on_face_boundary, winding_containment,
 };
@@ -12,6 +12,7 @@ use crate::ids::Id;
 use crate::nurbs_surface::NurbsSurfaceData;
 use crate::topology::{Edge, Face, Solid};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
+use std::collections::HashMap;
 
 /// Entartet, wenn `|S_u × S_v| ≤ DEGENERATE_SIN · |S_u| · |S_v|` (dieselbe Zahl wie
 /// `planora_render::analysis::DEGENERATE_SIN`, damit CPU und GPU gleich entscheiden).
@@ -655,15 +656,27 @@ impl<'a> NurbsSearch<'a> {
 /// der beiden Nachbarflächen um mehr als `CHAIN_ANGLE` ab. Kanten mit ≠ 2 Nutzungen und Nähte
 /// (beide Seiten dieselbe Fläche) sind nie scharf. Aufsteigend nach Kennung.
 pub fn sharp_edges(solid: &Solid) -> Vec<Id<Edge>> {
+    // Die Nutzungen aller Kanten einmal vorab (ein Lauf über alle Halbkanten) statt `edge_uses`
+    // je Kante: das wäre O(Kanten · Halbkanten). Dieselbe Reihenfolge wie `edge_uses`.
+    let mut uses_of: HashMap<Id<Edge>, Vec<Id<Face>>> = HashMap::new();
+    for (fid, f) in solid.faces.iter() {
+        for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
+            for he in &lp.half_edges {
+                uses_of.entry(he.edge).or_default().push(fid);
+            }
+        }
+    }
     let mut out: Vec<Id<Edge>> = solid
         .edges
         .iter()
         .filter(|(id, e)| {
-            let uses = edge_uses(solid, *id);
-            if uses.len() != 2 || uses[0].face == uses[1].face {
+            let Some(uses) = uses_of.get(id) else {
+                return false;
+            };
+            if uses.len() != 2 || uses[0] == uses[1] {
                 return false;
             }
-            let (fa, fb) = (&solid.faces[uses[0].face], &solid.faces[uses[1].face]);
+            let (fa, fb) = (&solid.faces[uses[0]], &solid.faces[uses[1]]);
             SHARP_EDGE_PROBES.iter().any(|&f| {
                 let p = e.curve.point(e.t0 + (e.t1 - e.t0) * f);
                 outward_normal(fa, p).angle_between(outward_normal(fb, p)) > CHAIN_ANGLE

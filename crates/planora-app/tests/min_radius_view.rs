@@ -6,10 +6,12 @@
 use planora_app::curvature_map::MinRadiusPreview;
 use planora_app::feature_dialog::FeatureDialog;
 use planora_app::min_radius_cache::{self, RadiusStatus};
+use planora_app::sharp_edges;
 use planora_app::state::AppState;
 use planora_drawing::BodyKey;
-use planora_feature::{FeatureId, MinRadiusDef};
+use planora_feature::{FeatureId, MinRadiusDef, ZebraDef};
 use planora_math::DVec3;
+use planora_render::analysis::SHARP_EDGE_COLOR;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -209,4 +211,132 @@ fn one_job_per_body() {
     min_radius_cache::settle(&mut s);
     assert_eq!(s.min_radius_cache.started, 1);
     assert_eq!(s.min_radius_cache.len(), 1);
+}
+
+/// Würfel mit einer Minimalradius-Analyse (Kanten wie `edges`); liefert die Kennung.
+fn cube_with_analysis(s: &mut AppState, edges: bool) -> u32 {
+    s.create_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
+    let mut def = MinRadiusDef::new(keys(s));
+    def.sharp_edges = edges;
+    let id = s.document.add_min_radius(def);
+    assert_ne!(id, 0, "minimum radius added");
+    id
+}
+
+/// Zahl der roten Linienpunkte der Szene.
+fn red_points(s: &AppState) -> usize {
+    s.scene
+        .line_vertices
+        .iter()
+        .filter(|v| v.color == SHARP_EDGE_COLOR)
+        .count()
+}
+
+#[test]
+fn sharp_edges_turn_red_only_while_shown() {
+    let mut s = AppState::new();
+    let id = cube_with_analysis(&mut s, true);
+    s.rebuild_scene();
+    // Bis der Auftrag fertig ist, bleiben die Kanten schwarz.
+    assert!(sharp_edges::sync(&mut s) || red_points(&s) > 0);
+    sharp_edges::settle(&mut s);
+    let lines = s.bodies[0].mesh.edge_lines.len();
+    assert_eq!(lines, 12, "cube has twelve edges");
+    assert_eq!(s.sharp_edges.bodies.len(), 1);
+    assert_eq!(s.sharp_edges.bodies[0].1.len(), 12);
+    assert_eq!(red_points(&s), s.scene.line_vertices.len());
+    assert_eq!(red_points(&s), 24, "twelve straight edges");
+
+    // Kanten aus: keine.
+    let mut d = s
+        .document
+        .analysis(id)
+        .unwrap()
+        .min_radius()
+        .unwrap()
+        .clone();
+    d.sharp_edges = false;
+    s.document.edit_min_radius(id, d.clone());
+    sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 0);
+
+    // Wieder an, dann ausblenden: keine.
+    d.sharp_edges = true;
+    s.document.edit_min_radius(id, d);
+    sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 24);
+    s.document.set_analysis_visible(id, false);
+    sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 0);
+    s.document.set_analysis_visible(id, true);
+    sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 24);
+
+    // Eine neuere Zebra auf demselben Körper übernimmt den Körper: keine roten Kanten.
+    let z = s.document.add_zebra(ZebraDef::new(keys(&s)));
+    assert_ne!(z, 0, "zebra added");
+    sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 0);
+}
+
+#[test]
+fn sharp_edges_follow_the_body_state() {
+    // Nach einer Änderung der Körper rechnet ein neuer Auftrag; bis dahin keine alten Kanten.
+    let mut s = AppState::new();
+    cube_with_analysis(&mut s, true);
+    sharp_edges::settle(&mut s);
+    assert_eq!(s.sharp_edge_cache.started, 1);
+    sharp_edges::settle(&mut s);
+    assert_eq!(s.sharp_edge_cache.started, 1, "no new job without a change");
+    s.create_box(DVec3::new(5.0, 5.0, 5.0)).unwrap();
+    s.rebuild_scene();
+    assert!(sharp_edges::sync(&mut s) || red_points(&s) > 0);
+    sharp_edges::settle(&mut s);
+    assert_eq!(s.sharp_edges.revision, s.bodies_revision);
+}
+
+#[test]
+fn preview_toggles_sharp_edges() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
+    let mut def = MinRadiusDef::new(keys(&s));
+    def.sharp_edges = true;
+    s.min_radius_preview = Some(MinRadiusPreview {
+        editing: None,
+        def: def.clone(),
+    });
+    let edits = s.document.edit_count();
+    sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 24);
+    def.sharp_edges = false;
+    s.min_radius_preview = Some(MinRadiusPreview { editing: None, def });
+    sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 0);
+    assert_eq!(s.document.edit_count(), edits, "document untouched");
+}
+
+#[test]
+fn sharp_edges_do_not_touch_faces_or_radius() {
+    let mut s = AppState::new();
+    let id = cube_with_analysis(&mut s, false);
+    let bodies = keys(&s);
+    min_radius_cache::settle(&mut s);
+    sharp_edges::settle(&mut s);
+    let faces: Vec<_> = s.scene.face_vertices.iter().map(|v| v.color).collect();
+    let status = min_radius_cache::status(&s, &bodies);
+    let mut d = s
+        .document
+        .analysis(id)
+        .unwrap()
+        .min_radius()
+        .unwrap()
+        .clone();
+    d.sharp_edges = true;
+    s.document.edit_min_radius(id, d);
+    min_radius_cache::settle(&mut s);
+    sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 24);
+    let after: Vec<_> = s.scene.face_vertices.iter().map(|v| v.color).collect();
+    assert_eq!(after, faces, "face colours unchanged");
+    assert_eq!(min_radius_cache::status(&s, &bodies), status);
 }

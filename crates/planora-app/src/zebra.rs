@@ -166,7 +166,7 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
 }
 
 /// [`assignment`] ohne ausgeblendete Körper.
-fn visible_assignment(state: &AppState) -> Vec<(usize, Owner)> {
+pub(crate) fn visible_assignment(state: &AppState) -> Vec<(usize, Owner)> {
     let mut a = assignment(state);
     a.retain(|&(i, _)| !state.is_body_hidden(i));
     a

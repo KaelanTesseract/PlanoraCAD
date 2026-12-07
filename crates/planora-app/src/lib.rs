@@ -103,6 +103,7 @@ pub mod section_analysis;
 pub mod section_cache;
 pub mod section_tool;
 pub mod settings_window;
+pub mod sharp_edges;
 pub mod sheet_dialog;
 pub mod shell;
 pub mod shell_panels;

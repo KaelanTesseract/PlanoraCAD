@@ -1275,6 +1275,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
+    // Scharfe Kanten der Minimalradius-Analysen (10f): im Hintergrund gesucht, bis dahin weiter
+    // zeichnen.
+    if crate::sharp_edges::sync(state) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     // Zebra-Analysen: Zuordnung und Puffer nach dem Aussehen der Szene abstimmen (Task 8).
     crate::zebra::sync(state);
     let cam = state.camera;
