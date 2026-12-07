@@ -4647,6 +4647,7 @@ analysis-min-radius-name = Minimalradius{ $n }
 section-contour-unavailable = Genaue Kontur für { $n } Körper nicht verfügbar
 section-contour-pending = Genaue Kontur wird berechnet …
 min-radius-computing = wird berechnet …
+min-radius-failed = Berechnung fehlgeschlagen
 analysis-title = Schwerpunkt
 analysis-bodies = Körper
 analysis-pick-bodies = Körper in der Ansicht oder im Browser anklicken.

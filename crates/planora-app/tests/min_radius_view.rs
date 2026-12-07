@@ -213,6 +213,43 @@ fn one_job_per_body() {
     assert_eq!(s.min_radius_cache.len(), 1);
 }
 
+#[test]
+fn lost_job_reports_failure_and_retries_after_a_change() {
+    // Stirbt der Auftrag (Panik im Thread), zeigt das Feld einen Fehler statt „wird berechnet …“
+    // (sonst zeichnen Fenster und Eigenschaften endlos neu), das Protokoll nennt ihn, und erst
+    // ein neuer Stand der Körper rechnet erneut.
+    let mut s = AppState::new();
+    let cyl = s.create_cylinder(5.0, 10.0).unwrap();
+    let (_, bodies) = analyse_all(&mut s);
+    s.min_radius_cache.fail = true;
+    min_radius_cache::settle(&mut s);
+    let status = min_radius_cache::status(&s, &bodies);
+    assert_eq!(status, RadiusStatus::Failed);
+    assert_eq!(
+        min_radius_cache::radius_text(status),
+        planora_i18n::t("min-radius-failed")
+    );
+    assert!(
+        planora_app::diag::recent_lines(400)
+            .iter()
+            .any(|l| l.contains("Minimum radius job failed")),
+        "failure is logged"
+    );
+    // Nichts läuft mehr, kein Neustart je Bild.
+    assert!(!min_radius_cache::update(&mut s));
+    assert!(!min_radius_cache::update(&mut s));
+    assert_eq!(s.min_radius_cache.started, 1);
+    assert_eq!(min_radius_cache::status(&s, &bodies), RadiusStatus::Failed);
+
+    // Neuer Stand: neuer Versuch, der diesmal klappt.
+    s.min_radius_cache.fail = false;
+    set_cylinder_radius(&mut s, cyl, 3.0);
+    min_radius_cache::settle(&mut s);
+    assert_eq!(s.min_radius_cache.started, 2);
+    let three = radius_of(min_radius_cache::status(&s, &bodies));
+    assert!((three - 3.0).abs() < 1e-9, "{three}");
+}
+
 /// Würfel mit einer Minimalradius-Analyse (Kanten wie `edges`); liefert die Kennung.
 fn cube_with_analysis(s: &mut AppState, edges: bool) -> u32 {
     s.create_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();

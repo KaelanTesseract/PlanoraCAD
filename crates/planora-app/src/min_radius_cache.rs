@@ -32,6 +32,9 @@ pub enum RadiusStatus {
     Flat,
     /// Kleinster Radius in mm über alle Körper.
     Radius(f64),
+    /// Der Auftrag für mindestens einen Körper ist gescheitert (Panik im Thread); ein neuer
+    /// Stand der Körper versucht es erneut.
+    Failed,
 }
 
 /// Ergebnis eines Auftrags: kleinster Radius in mm, `None` = eben.
@@ -45,6 +48,8 @@ struct Entry {
     job: Option<Job<Option<Found>>>,
     /// `None`, solange gerechnet wird.
     result: Option<Found>,
+    /// Der Auftrag ist ohne Ergebnis zu Ende gegangen (Panik im Thread).
+    failed: bool,
 }
 
 #[derive(Default)]
@@ -58,6 +63,8 @@ pub struct MinRadiusCache {
     pub computed: Arc<AtomicU32>,
     /// Zahl der Aufträge, die ihren Abbruch bemerkt haben (für Tests).
     pub cancelled: Arc<AtomicU32>,
+    /// Nur für Tests: jeder neue Auftrag endet mit einer Panik (verlorener Thread).
+    pub fail: bool,
 }
 
 impl std::fmt::Debug for MinRadiusCache {
@@ -82,7 +89,7 @@ impl MinRadiusCache {
     /// Holt fertige Aufträge ab (mit `block` wartend); `true` = es läuft noch einer.
     fn poll(&mut self, block: bool) -> bool {
         let mut busy = false;
-        for e in self.entries.values_mut() {
+        for (&(key, rev), e) in self.entries.iter_mut() {
             if let Some(job) = &e.job {
                 match job.fetch(block) {
                     Poll::Pending => busy = true,
@@ -90,11 +97,17 @@ impl MinRadiusCache {
                         e.result = Some(found);
                         e.job = None;
                     }
-                    // Abgebrochen kommt nur beim Verwerfen vor. Ein verlorener Thread (Panik)
-                    // liefert keinen Wert; „eben“ wäre falsch, also bleibt das Feld bei „wird
-                    // berechnet …“ bis zum nächsten Stand der Körper (kein Neustart je Bild).
+                    // Abgebrochen wird nur beim Verwerfen, dann ist der Eintrag schon fort. Ein
+                    // verlorener Thread (Panik) liefert keinen Wert; „eben“ wäre falsch, also
+                    // zeigt das Feld einen Fehler bis zum nächsten Stand der Körper (kein
+                    // Neustart und kein Neuzeichnen je Bild).
                     Poll::Ready(None) | Poll::Lost => {
                         e.job = None;
+                        e.failed = true;
+                        crate::diag::warn(&format!(
+                            "Minimum radius job failed for body {key:?} at body revision {rev}; \
+                             retrying after the next geometry change"
+                        ));
                     }
                 }
             }
@@ -156,8 +169,12 @@ impl MinRadiusCache {
         let delay = self.delay;
         let computed = Arc::clone(&self.computed);
         let cancelled = Arc::clone(&self.cancelled);
+        let fail = self.fail;
         self.started += 1;
         let job = Job::spawn(move |p| {
+            if fail {
+                panic!("injected minimum radius job failure");
+            }
             let cancel = || p.is_cancelled();
             let until = Instant::now() + delay;
             while Instant::now() < until && !cancel() {
@@ -179,6 +196,7 @@ impl MinRadiusCache {
         Entry {
             job: Some(job),
             result: None,
+            failed: false,
         }
     }
 }
@@ -220,6 +238,7 @@ pub fn status(state: &AppState, bodies: &[BodyKey]) -> RadiusStatus {
     let rev = state.bodies_revision;
     let mut present = false;
     let mut computing = false;
+    let mut failed = false;
     let mut best: Option<f64> = None;
     for &k in bodies {
         let Some(i) = body_index(state, k) else {
@@ -229,31 +248,36 @@ pub fn status(state: &AppState, bodies: &[BodyKey]) -> RadiusStatus {
         if state.bodies[i].kind == BodyKind::Mesh {
             continue;
         }
-        match state
-            .min_radius_cache
-            .entries
-            .get(&(k, rev))
-            .and_then(|e| e.result)
-        {
-            None => computing = true,
-            Some(Some(r)) => best = Some(best.map_or(r, |b| b.min(r))),
-            Some(None) => {}
+        match state.min_radius_cache.entries.get(&(k, rev)) {
+            Some(e) if e.failed => failed = true,
+            Some(Entry {
+                result: Some(Some(r)),
+                ..
+            }) => best = Some(best.map_or(*r, |b| b.min(*r))),
+            Some(Entry {
+                result: Some(None), ..
+            }) => {}
+            _ => computing = true,
         }
     }
     if !present {
         RadiusStatus::NoBodies
     } else if computing {
         RadiusStatus::Computing
+    } else if failed {
+        RadiusStatus::Failed
     } else {
         best.map_or(RadiusStatus::Flat, RadiusStatus::Radius)
     }
 }
 
-/// Text des Felds „Kleinster Radius“: Länge, „–“ (eben, keine Körper) oder „wird berechnet …“.
+/// Text des Felds „Kleinster Radius“: Länge, „–“ (eben, keine Körper), „wird berechnet …“ oder
+/// der Hinweis auf eine gescheiterte Rechnung.
 pub fn radius_text(status: RadiusStatus) -> String {
     match status {
         RadiusStatus::Radius(r) => fmt_len(r),
         RadiusStatus::Flat | RadiusStatus::NoBodies => "–".to_string(),
         RadiusStatus::Computing => tr!("min-radius-computing"),
+        RadiusStatus::Failed => tr!("min-radius-failed"),
     }
 }
