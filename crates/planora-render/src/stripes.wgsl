@@ -24,12 +24,12 @@ const STRIPE_PI: f32 = 3.141592653589793;
 const STRIPE_MIN_WIDTH: f32 = 0.000001;
 
 // Spiegelrichtung am Flächenpunkt `world` mit Normale `n`: Blick vom Streifen-Auge (nicht vom
-// aktuellen Auge, damit fixierte Streifen auf dem Körper stehen bleiben), Normale zum
-// Streifen-Auge gedreht (zweiseitig).
+// aktuellen Auge, damit fixierte Streifen auf dem Körper stehen bleiben). Das Vorzeichen der
+// Normale spielt keine Rolle: `2·(n·v)·n` ist in `n` quadratisch, `n` und `−n` ergeben dieselbe
+// Spiegelrichtung. Darum braucht es kein Drehen zum Auge; Rückseiten zeigen dieselben Streifen.
 fn stripe_reflect(world: vec3<f32>, n: vec3<f32>, p: AnalysisParams) -> vec3<f32> {
     let v = normalize(p.eye.xyz - world);
-    let m = select(n, -n, dot(n, v) < 0.0);
-    return -v + 2.0 * dot(m, v) * m;
+    return -v + 2.0 * dot(n, v) * n;
 }
 
 // Streifenkoordinate der Spiegelrichtung `r`: Wiederholungen · Anteil am vollen Umlauf um die

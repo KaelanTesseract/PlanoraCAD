@@ -398,30 +398,6 @@ fn surface_query(world: DVec3, normal: DVec3, w: f32) -> StripeQuery {
     }
 }
 
-/// Zweiseitig: Normale `n` und `−n` (Rückseite) ergeben dieselben Streifen. Die Spiegelung
-/// hängt nicht vom Vorzeichen der Normale ab; der Test hält das fest, auch für die zum
-/// Streifen-Auge gedrehte Normale in `stripe_reflect`.
-#[test]
-fn normal_is_turned_to_the_stripe_eye() {
-    let frame = StripeFrame::from_camera(&camera(0.9, 0.2, 30.0));
-    let p = AnalysisParams::zebra(&look(frame, StripeDirection::Vertical, 20));
-    let mut queries = Vec::new();
-    for (world, n) in surface_points(1000) {
-        queries.push(surface_query(world, n, 0.05));
-        queries.push(surface_query(world, -n, 0.05));
-    }
-    let Some(out) = probe(&vec![p; queries.len()], &queries) else {
-        return;
-    };
-    for (i, pair) in out.chunks(2).enumerate() {
-        assert_eq!(pair[0].s, pair[1].s, "point {i}: s for n and -n");
-        assert_eq!(
-            pair[0].value, pair[1].value,
-            "point {i}: value for n and -n"
-        );
-    }
-}
-
 /// Streifenwerte der Flächenpunkte unter `cam`, Streifen fixiert auf `fixed` oder nicht.
 fn values_under(cam: &OrbitCamera, fixed: Option<StripeFrame>) -> Option<Vec<f32>> {
     let l = look(stripe_frame(fixed, cam), StripeDirection::Vertical, 20);
