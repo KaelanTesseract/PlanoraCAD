@@ -1,0 +1,32 @@
+// Gemeinsame, bindungsfreie Teile der Analyse (Zebra, Krümmung, Minimalradius): Parameter je
+// Platz, Krümmung je Pixel und die Unterpunkte der hohen Qualität. Steht vor dem Flächenmodul
+// (`surface_eval.wgsl` oder `surface_stub.wgsl`), den Streifen und dem Analyse-Shader
+// (`analysis::analysis_shader_source`) sowie vor den Compute-Proben der Tests.
+
+// Parameter einer Analyse (ein Platz im Uniform-Feld). Lage wie `AnalysisParams` in
+// `analysis.rs` (Test `params_match_wgsl_layout`).
+struct AnalysisParams {
+    // [Art (0 = Zebra), Richtung (0 = senkrecht, 1 = waagerecht), Wiederholungen, Deckkraft 0..1]
+    mode: vec4<f32>,
+    // [hohe Qualität 0/1, 0, 0, 0]
+    flags: vec4<f32>,
+    // Augenpunkt der Streifen (Welt, w = 1): aktuelle Kamera oder beim Fixieren gespeichert.
+    eye: vec4<f32>,
+    // Streifenbasis rechts, oben, nach hinten (Welt, w = 0).
+    right: vec4<f32>,
+    up: vec4<f32>,
+    back: vec4<f32>,
+}
+
+// Krümmung an einem Flächenpunkt bezogen auf die nach außen zeigende Normale (konvex positiv,
+// `k1 ≥ k2`, `gauss = k1 · k2`). `valid == false`: entartet oder nicht auswertbar (grau); die
+// Zahlen sind dann 0.
+struct CurvEval {
+    k1: f32,
+    k2: f32,
+    gauss: f32,
+    valid: bool,
+}
+
+// Unterpunkte der hohen Qualität in Pixeln (gedrehtes 4er-Raster), für Zebra und Krümmung.
+const SUBSAMPLE_OFFSETS = array<vec2<f32>, 4>(vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(0.125, 0.375), vec2(-0.375, 0.125));

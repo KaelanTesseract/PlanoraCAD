@@ -4,14 +4,21 @@
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use planora_render::analysis::{
-    ANALYSIS_WGSL, ANALYSIS_ZEBRA, AnalysisParams, DEGENERATE_SIN, FACE_CONE, FACE_CYLINDER,
-    FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace, MAX_ANALYSIS_SLOTS,
-    MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, STRIPES_WGSL, SURFACE_EVAL_WGSL,
-    SURFACE_STUB_WGSL, StripeDirection, StripeFrame, UV_MARGIN, ZebraLook, analysis_shader_source,
+    ANALYSIS_PARAMS_WGSL, ANALYSIS_WGSL, ANALYSIS_ZEBRA, AnalysisParams, DEGENERATE_SIN, FACE_CONE,
+    FACE_CYLINDER, FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace,
+    MAX_ANALYSIS_SLOTS, MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, STRIPES_WGSL,
+    SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, StripeDirection, StripeFrame, UV_MARGIN, ZebraLook,
+    analysis_shader_source,
 };
 use planora_render::gpu::viewport_shader_source;
 
 const PROBE_NORMALS_WGSL: &str = include_str!("probe_normals.wgsl");
+const PROBE_CURVATURE_WGSL: &str = include_str!("probe_curvature.wgsl");
+
+/// Flächenmodul mit dem Parametermodul davor (es braucht `CurvEval`).
+fn with_params(module: &str) -> String {
+    format!("{ANALYSIS_PARAMS_WGSL}\n{module}")
+}
 
 fn parse(source: &str) -> naga::Module {
     naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("WGSL must parse: {e}"))
@@ -25,9 +32,22 @@ fn validate(module: &naga::Module) {
 
 #[test]
 fn surface_module_is_valid_wgsl() {
-    let module = parse(&format!("{SURFACE_EVAL_WGSL}\n{PROBE_NORMALS_WGSL}"));
+    let module = parse(&with_params(&format!(
+        "{SURFACE_EVAL_WGSL}\n{PROBE_NORMALS_WGSL}"
+    )));
     validate(&module);
-    for name in ["surf_eval", "newton_uv", "face_normal_raw", "face_normal"] {
+    for name in [
+        "surf_eval",
+        "newton_uv",
+        "newton_steps",
+        "face_normal_raw",
+        "face_normal",
+        "basis_d2",
+        "nurbs_eval2",
+        "curvature_of",
+        "face_curvature_raw",
+        "face_curvature",
+    ] {
         assert!(
             module
                 .functions
@@ -44,7 +64,7 @@ fn surface_module_is_valid_wgsl() {
 
 #[test]
 fn stub_has_no_storage_buffers() {
-    let module = parse(SURFACE_STUB_WGSL);
+    let module = parse(&with_params(SURFACE_STUB_WGSL));
     validate(&module);
     assert!(
         module
@@ -52,6 +72,13 @@ fn stub_has_no_storage_buffers() {
             .iter()
             .any(|(_, f)| f.name.as_deref() == Some("face_normal")),
         "stub needs face_normal"
+    );
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|(_, f)| f.name.as_deref() == Some("face_curvature")),
+        "stub needs face_curvature"
     );
     for (_, var) in module.global_variables.iter() {
         assert!(
@@ -66,7 +93,7 @@ fn stub_has_no_storage_buffers() {
 #[test]
 fn gpu_face_matches_wgsl_layout() {
     use std::mem::{offset_of, size_of};
-    let module = parse(SURFACE_EVAL_WGSL);
+    let module = parse(&with_params(SURFACE_EVAL_WGSL));
     let (_, ty) = module
         .types
         .iter()
@@ -123,6 +150,102 @@ fn constants_match_cpu() {
     }
 }
 
+/// Krümmung Task 5: die Entartungsschwellen des Shaders sind die des Kernels (Pol, Winkel,
+/// Kegelspitze), damit GPU und Kernel dieselben Punkte grau zeichnen bzw. zählen.
+#[test]
+fn curvature_constants_match_kernel() {
+    use planora_kernel::curvature as kc;
+    assert_eq!(DEGENERATE_SIN, kc::DEGENERATE_SIN as f32);
+    assert_eq!(POLE_TANGENT_RATIO, kc::POLE_TANGENT_RATIO as f32);
+    for line in [
+        format!("const DEGENERATE_SIN: f32 = {};", kc::DEGENERATE_SIN as f32),
+        format!(
+            "const POLE_TANGENT_RATIO: f32 = {};",
+            kc::POLE_TANGENT_RATIO as f32
+        ),
+        format!("const APEX_RATIO: f32 = {};", kc::APEX_RATIO as f32),
+    ] {
+        assert!(
+            SURFACE_EVAL_WGSL.contains(&line),
+            "surface_eval.wgsl needs `{line}`"
+        );
+    }
+}
+
+/// Krümmung Task 5: Flächenmodul (genau und Ersatz) mit der Krümmungsprobe ist gültiges WGSL.
+#[test]
+fn surface_and_probe_are_valid_wgsl() {
+    for surface in [SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL] {
+        let module = parse(&with_params(&format!("{surface}\n{PROBE_CURVATURE_WGSL}")));
+        validate(&module);
+        assert!(
+            has_entry(&module, "cs_curvature"),
+            "entry point cs_curvature missing"
+        );
+    }
+}
+
+/// Das Parametermodul ist bindungsfrei (Analyse-Shader, Proben und Streifen teilen es).
+#[test]
+fn params_module_has_no_globals() {
+    let module = parse(ANALYSIS_PARAMS_WGSL);
+    validate(&module);
+    assert!(
+        module.global_variables.is_empty(),
+        "analysis_params.wgsl must not declare global variables"
+    );
+    for name in ["AnalysisParams", "CurvEval"] {
+        assert!(
+            module
+                .types
+                .iter()
+                .any(|(_, t)| t.name.as_deref() == Some(name)),
+            "{name} missing in analysis_params.wgsl"
+        );
+    }
+}
+
+/// Die Versätze der hohen Qualität stehen genau einmal (in `analysis_params.wgsl`), ebenso
+/// die Struktur `AnalysisParams`.
+#[test]
+fn subsample_offsets_exist_once() {
+    assert!(ANALYSIS_PARAMS_WGSL.contains("const SUBSAMPLE_OFFSETS"));
+    assert!(ANALYSIS_PARAMS_WGSL.contains("-0.375"));
+    for (name, alone) in [
+        ("stripes.wgsl", STRIPES_WGSL),
+        ("surface_eval.wgsl", SURFACE_EVAL_WGSL),
+        ("surface_stub.wgsl", SURFACE_STUB_WGSL),
+        ("analysis.wgsl", ANALYSIS_WGSL),
+    ] {
+        assert!(
+            !alone.contains("-0.375"),
+            "{name} must use SUBSAMPLE_OFFSETS"
+        );
+        assert!(
+            !alone.contains("struct AnalysisParams"),
+            "{name} must not define AnalysisParams"
+        );
+    }
+    for exact in [true, false] {
+        let source = analysis_shader_source(exact);
+        for part in [
+            "const SUBSAMPLE_OFFSETS",
+            "struct AnalysisParams",
+            "struct CurvEval",
+        ] {
+            assert_eq!(
+                source.matches(part).count(),
+                1,
+                "exact {exact}: `{part}` must appear exactly once"
+            );
+        }
+    }
+    assert!(
+        STRIPES_WGSL.contains("SUBSAMPLE_OFFSETS["),
+        "stripe_value must read SUBSAMPLE_OFFSETS"
+    );
+}
+
 // Zebra Task 6: gemeinsames WGSL, Streifenmodul und Analyse-Shader.
 
 const PROBE_STRIPES_WGSL: &str = include_str!("probe_stripes.wgsl");
@@ -157,7 +280,9 @@ fn analysis_shaders_are_valid_wgsl() {
         has_entry(&viewport, "fs_face"),
         "entry point fs_face missing"
     );
-    let probe = parse(&format!("{STRIPES_WGSL}\n{PROBE_STRIPES_WGSL}"));
+    let probe = parse(&with_params(&format!(
+        "{STRIPES_WGSL}\n{PROBE_STRIPES_WGSL}"
+    )));
     validate(&probe);
     assert!(
         has_entry(&probe, "cs_stripes"),
@@ -233,7 +358,7 @@ fn fs_analysis_reads_no_camera_uniform() {
         !body.contains("u.view_proj"),
         "fs_analysis must not read u.view_proj"
     );
-    let stripes = parse(STRIPES_WGSL);
+    let stripes = parse(&with_params(STRIPES_WGSL));
     validate(&stripes);
     assert!(
         stripes.global_variables.is_empty(),
@@ -246,12 +371,12 @@ fn fs_analysis_reads_no_camera_uniform() {
 #[test]
 fn params_match_wgsl_layout() {
     use std::mem::{offset_of, size_of};
-    let module = parse(&analysis_shader_source(true));
-    let (handle, ty) = module
+    let alone = parse(ANALYSIS_PARAMS_WGSL);
+    let (_, ty) = alone
         .types
         .iter()
         .find(|(_, t)| t.name.as_deref() == Some("AnalysisParams"))
-        .expect("AnalysisParams in the shader");
+        .expect("AnalysisParams in analysis_params.wgsl");
     let naga::TypeInner::Struct { members, span } = &ty.inner else {
         panic!("AnalysisParams is a struct");
     };
@@ -272,6 +397,12 @@ fn params_match_wgsl_layout() {
     assert_eq!(at("up"), offset_of!(AnalysisParams, up));
     assert_eq!(at("back"), offset_of!(AnalysisParams, back));
     const { assert!(size_of::<AnalysisParams>() * MAX_ANALYSIS_SLOTS <= 16_384) };
+    let module = parse(&analysis_shader_source(true));
+    let (handle, _) = module
+        .types
+        .iter()
+        .find(|(_, t)| t.name.as_deref() == Some("AnalysisParams"))
+        .expect("AnalysisParams in the shader");
     let (_, params) = module
         .global_variables
         .iter()

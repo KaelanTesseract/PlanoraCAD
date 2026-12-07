@@ -10,7 +10,8 @@ use planora_math::{DMat4, DVec2, DVec3};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
 use planora_render::analysis::{
     AnalysisBody, AnalysisData, AnalysisLimits, AnalysisVertex, FACE_CONE, FACE_CYLINDER,
-    FACE_MESH, FACE_NURBS, FACE_PLANE, GpuFace, build_analysis, face_draw_ranges, restyle_analysis,
+    FACE_MESH, FACE_NURBS, FACE_PLANE, GpuFace, build_analysis, degenerate_curvature_faces,
+    face_draw_ranges, restyle_analysis,
 };
 use planora_render::{BodyRange, BodyStyle, FaceRef, Highlight, Palette, Pick};
 
@@ -249,6 +250,8 @@ fn nurbs_face_stores_homogeneous_controls() {
     assert_eq!(data.controls.len(), nu * nv);
     let o = d.frame().origin;
     assert_eq!(xyz(row.origin), f3(o));
+    // Pol-Maß des Kernels (ganzes Steuernetz) für den Pol-Test des Shaders.
+    assert_eq!(row.a, planora_kernel::curvature::pole_scale(d) as f32);
     let close = |a: f32, b: f64| (a as f64 - b).abs() <= 1e-6 * b.abs().max(1.0);
     for i in 0..nu {
         for j in 0..nv {
@@ -640,4 +643,33 @@ fn restyle_reaches_pole_copies() {
 
 fn glam_zero() -> glam::Vec3 {
     glam::Vec3::ZERO
+}
+
+/// Krümmung Task 5: Flächen mit entarteter Krümmung an mindestens einem Netzpunkt (NURBS-Pol,
+/// Kegelspitze). Analytische Kugelpole sind nicht entartet; Netzkörper zählen nicht.
+#[test]
+fn degenerate_curvature_faces_counts_poles_and_apex() {
+    let count = |solid: &Solid| {
+        let mesh = mesh_of(solid);
+        degenerate_curvature_faces(&AnalysisBody {
+            body: 0,
+            mesh: &mesh,
+            solid: Some(solid),
+            slot: 0,
+        })
+    };
+    assert_eq!(count(&nurbs_sphere_solid(6.0)), 1, "NURBS sphere poles");
+    assert_eq!(count(&k().make_cone(4.0, 6.0).unwrap()), 1, "cone apex");
+    assert_eq!(count(&k().make_sphere(5.0).unwrap()), 0, "analytic sphere");
+    assert_eq!(count(&k().make_cylinder(2.0, 3.0).unwrap()), 0, "cylinder");
+    assert_eq!(count(&k().make_box(DVec3::ONE).unwrap()), 0, "box");
+    let cone = k().make_cone(4.0, 6.0).unwrap();
+    let mesh = mesh_of(&cone);
+    let mesh_body = degenerate_curvature_faces(&AnalysisBody {
+        body: 0,
+        mesh: &mesh,
+        solid: None,
+        slot: 0,
+    });
+    assert_eq!(mesh_body, 0, "mesh bodies have no exact curvature");
 }

@@ -176,15 +176,23 @@ fn radial(frame: &Frame, u: f64) -> DVec3 {
     frame.x * u.cos() + frame.y * u.sin()
 }
 
+/// Größenmaß des Pol-Tests einer NURBS-Fläche: größeres aus der Diagonale des Hüllquaders
+/// aller Steuerpunkte und ihrem größten Koordinatenbetrag (Welt). Der Shader bekommt denselben
+/// Wert über die Flächentabelle (`planora_render::analysis::GpuFace::a`), damit Kernel und GPU
+/// dieselben Punkte als Pol werten.
+pub fn pole_scale(d: &NurbsSurfaceData) -> f64 {
+    let (lo, hi) = d.control_bounds();
+    let far = lo.abs().max(hi.abs());
+    (hi - lo).length().max(far.max_element())
+}
+
 fn nurbs_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
     let (u, v) = d.wrap(u, v);
     let s = d.surface().derivs(u, v, 2);
     let (su, sv) = (s[1][0], s[0][1]);
     // Pol: eine Tangente im Rundungsrauschen (nicht an `S_u × S_v` allein erkennbar).
     let ((u0, u1), (v0, v1)) = d.surface().domain();
-    let (lo, hi) = d.control_bounds();
-    let far = lo.abs().max(hi.abs());
-    let scale = (hi - lo).length().max(far.max_element());
+    let scale = pole_scale(d);
     let reach = (su.length() * (u1 - u0)).min(sv.length() * (v1 - v0));
     let regular = reach >= POLE_TANGENT_RATIO * scale;
     if !regular {

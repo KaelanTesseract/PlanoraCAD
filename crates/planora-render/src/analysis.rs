@@ -31,10 +31,11 @@ pub const MAX_GPU_DEGREE: usize = 7;
 pub const DEGENERATE_SIN: f32 = 1e-6;
 
 /// Pol einer NURBS-Fläche im Shader: eine Tangente, die (auf den ganzen Parameterbereich
-/// hochgerechnet) unter `POLE_TANGENT_RATIO` mal der örtlichen Größe der Steuerpunkte bleibt,
-/// gilt als null und nimmt die Netznormale. Gegenstück zum Pol-Test im Kernel, auf `f32`
-/// bemessen: dort rauscht die Tangente am Pol in beliebiger Richtung, der Winkeltest mit
-/// [`DEGENERATE_SIN`] allein fängt das nicht. Steht gleichlautend in `surface_eval.wgsl`.
+/// hochgerechnet) unter `POLE_TANGENT_RATIO` mal dem Pol-Maß des Kernels
+/// (`planora_kernel::curvature::pole_scale`, in [`GpuFace::a`]) bleibt, gilt als null: Normale
+/// aus dem Netz, Krümmung grau. Derselbe Test wie im Kernel; in `f32` rauscht die Tangente am
+/// Pol in beliebiger Richtung, der Winkeltest mit [`DEGENERATE_SIN`] allein fängt das nicht.
+/// Steht gleichlautend in `surface_eval.wgsl`.
 pub const POLE_TANGENT_RATIO: f32 = 1e-4;
 
 /// Spielraum des Newton-Schritts: Ergebnisse außerhalb `[uv_min − UV_MARGIN · Spanne,
@@ -52,8 +53,12 @@ pub const NEWTON_STEPS: u32 = 2;
 pub const SURFACE_EVAL_WGSL: &str = include_str!("surface_eval.wgsl");
 
 /// Ersatz für [`SURFACE_EVAL_WGSL`] ohne Speicherpuffer (Geräte ohne Speicherpuffer im
-/// Fragment-Shader): `face_normal` gibt die Netznormale zurück.
+/// Fragment-Shader): `face_normal` gibt die Netznormale zurück, `face_curvature` ist ungültig.
 pub const SURFACE_STUB_WGSL: &str = include_str!("surface_stub.wgsl");
+
+/// Bindungsfreies WGSL-Modul vor Flächenmodul, Streifen und Analyse-Shader: `AnalysisParams`,
+/// `CurvEval`, `SUBSAMPLE_OFFSETS`.
+pub const ANALYSIS_PARAMS_WGSL: &str = include_str!("analysis_params.wgsl");
 
 /// WGSL-Modul der Zebra-Streifen (bindungsfrei): `stripe_reflect`, `stripe_coordinate`,
 /// `stripe_band`, `stripe_value`. Die Formel steht nur dort, nicht als CPU-Zwilling.
@@ -92,8 +97,8 @@ pub fn exact_from(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
     )
 }
 
-/// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Flächenauswertung (`exact`: mit
-/// Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Pipeline.
+/// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Parameter, Flächenauswertung
+/// (`exact`: mit Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Pipeline.
 pub fn analysis_shader_source(exact: bool) -> String {
     let surface = if exact {
         SURFACE_EVAL_WGSL
@@ -101,7 +106,7 @@ pub fn analysis_shader_source(exact: bool) -> String {
         SURFACE_STUB_WGSL
     };
     format!(
-        "{}\n{surface}\n{STRIPES_WGSL}\n{ANALYSIS_WGSL}",
+        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{ANALYSIS_WGSL}",
         crate::gpu::COMMON_WGSL
     )
 }
@@ -200,8 +205,9 @@ const PERIODIC_V: u32 = 2;
 /// Eine Zeile der Flächentabelle (128 Byte, Speicherpuffer im Shader).
 ///
 /// Analytische Flächen: `origin/x/y/z` = Flächenrahmen (`w` = 0); `a`, `b`: Zylinder und Kugel
-/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. NURBS: `origin` = Mitte des
-/// Hüllquaders der Steuerpunkte, `x/y/z` = Weltachsen, `nurbs = [Steuerpunkt-Offset,
+/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. NURBS: `a` = Pol-Maß des Kernels
+/// (`planora_kernel::curvature::pole_scale`), `origin` = Mitte des Hüllquaders der
+/// Steuerpunkte, `x/y/z` = Weltachsen, `nurbs = [Steuerpunkt-Offset,
 /// Knoten-u-Offset, Knoten-v-Offset, Bits (1 = periodisch u, 2 = periodisch v)]`,
 /// `nurbs_dims = [grad_u, grad_v, nu, nv]`. `uv_min`/`uv_max`: Bereich der Flächenparameter der
 /// Netzpunkte (bei NURBS um den ersten Knoten verschoben).
@@ -434,6 +440,7 @@ fn nurbs_face(
     Some(GpuFace {
         kind: FACE_NURBS,
         sign,
+        a: planora_kernel::curvature::pole_scale(d) as f32,
         origin: f4(o),
         x: f4(DVec3::X),
         y: f4(DVec3::Y),
@@ -609,6 +616,56 @@ fn add_faces(
         }
         data.faces.push(gpu);
     }
+}
+
+/// Zahl der Flächen des Körpers, deren Krümmung (`Face::curvature`) an mindestens einem ihrer
+/// Netzpunkte nicht endlich ist (NURBS-Pol, Kegelspitze); die GPU zeichnet dort grau (dieselben
+/// Schwellen). Netzkörper und ausgeblendete Körper: 0.
+///
+/// Geprüft werden nur Kegel und NURBS (Preflight N16, läuft im UI-Faden): Ebene, Zylinder,
+/// analytische Kugel und Torus sind per Festlegung nie entartet. Beim Kegel hängt die Krümmung
+/// nur von `v` ab, darum reichen die Netzpunkte mit kleinstem und größtem `v` (die Spitze liegt
+/// am Rand des Bereichs).
+pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
+    let mesh = body.mesh;
+    let Some(solid) = body.solid else {
+        return 0;
+    };
+    if is_hidden(mesh) || is_mesh_body(body) {
+        return 0;
+    }
+    let degenerate =
+        |face: &planora_kernel::Face, uv: DVec2| !face.curvature(uv.x, uv.y).is_finite();
+    mesh.face_ranges
+        .iter()
+        .filter(|range| {
+            let Some(face) = solid.faces.get(range.face) else {
+                return false;
+            };
+            let start = range.first_index as usize;
+            let end = (start + range.index_count as usize).min(mesh.indices.len());
+            let mut corners: Vec<usize> = mesh.indices[start.min(end)..end]
+                .iter()
+                .map(|&i| i as usize)
+                .filter(|&i| i < mesh.uvs.len())
+                .collect();
+            corners.sort_unstable();
+            corners.dedup();
+            let uvs = corners.iter().map(|&i| mesh.uvs[i]);
+            match &face.surface {
+                Surface::Cone { .. } => {
+                    let lowest = uvs.clone().min_by(|a, b| a.y.total_cmp(&b.y));
+                    let highest = uvs.max_by(|a, b| a.y.total_cmp(&b.y));
+                    lowest
+                        .into_iter()
+                        .chain(highest)
+                        .any(|uv| degenerate(face, uv))
+                }
+                Surface::Nurbs(_) => uvs.into_iter().any(|uv| degenerate(face, uv)),
+                _ => false,
+            }
+        })
+        .count()
 }
 
 /// Liegt der Flächenparameter `uv` (Kernel-Parameter) auf einer Entartung, an der ein Punkt zu

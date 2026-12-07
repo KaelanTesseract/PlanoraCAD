@@ -1,22 +1,8 @@
 // Zebra-Streifen (Spec Zebra, Darstellung der Streifen). Bindungsfrei: keine globalen
-// Variablen, alles kommt über die Argumente. So nutzen der Analyse-Shader (`analysis.wgsl`) und
+// Variablen, alles kommt über die Argumente; `AnalysisParams` und `SUBSAMPLE_OFFSETS` stehen
+// davor in `analysis_params.wgsl`. So nutzen der Analyse-Shader (`analysis.wgsl`) und
 // die Compute-Probe der Tests (`tests/probe_stripes.wgsl`) dieselbe Formel; einen CPU-Zwilling
 // gibt es nicht.
-
-// Parameter einer Analyse (ein Platz im Uniform-Feld). Lage wie `AnalysisParams` in
-// `analysis.rs` (Test `params_match_wgsl_layout`).
-struct AnalysisParams {
-    // [Art (0 = Zebra), Richtung (0 = senkrecht, 1 = waagerecht), Wiederholungen, Deckkraft 0..1]
-    mode: vec4<f32>,
-    // [hohe Qualität 0/1, 0, 0, 0]
-    flags: vec4<f32>,
-    // Augenpunkt der Streifen (Welt, w = 1): aktuelle Kamera oder beim Fixieren gespeichert.
-    eye: vec4<f32>,
-    // Streifenbasis rechts, oben, nach hinten (Welt, w = 0).
-    right: vec4<f32>,
-    up: vec4<f32>,
-    back: vec4<f32>,
-}
 
 const STRIPE_TAU: f32 = 6.283185307179586;
 const STRIPE_PI: f32 = 3.141592653589793;
@@ -64,9 +50,9 @@ fn stripe_value(r: vec3<f32>, r_dx: vec3<f32>, r_dy: vec3<f32>, w: f32, p: Analy
         return stripe_band(stripe_coordinate(r, p), w);
     }
     let h = 0.5 * w;
-    let sum = stripe_sample(r, r_dx, r_dy, vec2<f32>(-0.125, -0.375), h, p)
-        + stripe_sample(r, r_dx, r_dy, vec2<f32>(0.375, -0.125), h, p)
-        + stripe_sample(r, r_dx, r_dy, vec2<f32>(0.125, 0.375), h, p)
-        + stripe_sample(r, r_dx, r_dy, vec2<f32>(-0.375, 0.125), h, p);
+    let sum = stripe_sample(r, r_dx, r_dy, SUBSAMPLE_OFFSETS[0], h, p)
+        + stripe_sample(r, r_dx, r_dy, SUBSAMPLE_OFFSETS[1], h, p)
+        + stripe_sample(r, r_dx, r_dy, SUBSAMPLE_OFFSETS[2], h, p)
+        + stripe_sample(r, r_dx, r_dy, SUBSAMPLE_OFFSETS[3], h, p);
     return 0.25 * sum;
 }
