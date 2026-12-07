@@ -10,7 +10,7 @@
 
 use crate::center_of_mass::ComPick;
 use crate::curvature_map::MinRadiusPreview;
-use crate::curvature_map_dialog::format_limit;
+use crate::curvature_map_dialog::{format_limit, input_changed};
 use crate::dialog::{Dialog, DialogSize};
 use crate::inspect_windows::{self, InspectWindow};
 use crate::mass_cache::body_index;
@@ -237,11 +237,12 @@ impl MinRadiusDialog {
         self.set_opacity(opacity);
         self.set_sharp_edges(sharp);
         // Einen Radius nur übernehmen, wenn die Eingabe ihn geändert hat (kein Hin und Her über
-        // die Einheit). Erst der Werkzeugradius, dann der Minimalradius gegen den neuen Wert.
-        if tool != tool_shown {
+        // die Einheit, kein Runden über die Anzeige). Erst der Werkzeugradius, dann der
+        // Minimalradius gegen den neuen Wert.
+        if input_changed(tool, tool_shown) {
             self.set_tool_radius(tool, unit);
         }
-        if min != min_shown {
+        if input_changed(min, min_shown) {
             self.set_min_radius(min, unit);
         }
         if ok {

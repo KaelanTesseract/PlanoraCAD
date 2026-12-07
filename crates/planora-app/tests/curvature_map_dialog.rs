@@ -572,6 +572,53 @@ fn limits_show_and_parse_in_document_unit() {
     assert!(f.has("0,1") && f.has(" 1/mm"), "{:?}", f.all());
 }
 
+/// Bestätigen ohne Änderung in Zoll: Die Anzeige rundet auf sechs Nachkommastellen; Enter darf
+/// die gespeicherte Grenze nicht auf den gerundeten Wert setzen.
+#[test]
+fn enter_without_change_in_inches_keeps_the_limits() {
+    use planora_i18n::{DisplayUnit, with_unit};
+    let mut a = App::cubes("planora-kruemmung-zoll-enter", 1);
+    // 0,123456789 1/mm = 3,135802… 1/in, sichtbar „3,135802“.
+    let (upper, lower) = (0.123456789, 0.0987654321);
+    with_unit(DisplayUnit::Zoll, || {
+        a.open_via_menu(&[0]);
+        for kind in [CurvatureKind::PrincipalMin, CurvatureKind::PrincipalMax] {
+            a.dialog_mut().set_kind(kind);
+            a.dialog_mut().def.upper_limit = upper;
+            a.dialog_mut().def.lower_limit = lower;
+            let f = a.settle(2);
+            let shown = if kind == CurvatureKind::PrincipalMin {
+                "3,135802"
+            } else {
+                "2,508642"
+            };
+            a.click(f.at(shown));
+            a.frame(vec![Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            a.settle(3);
+            let d = a.dialog().unwrap();
+            assert_eq!(
+                d.def.upper_limit.to_bits(),
+                upper.to_bits(),
+                "{}",
+                d.def.upper_limit
+            );
+            assert_eq!(
+                d.def.lower_limit.to_bits(),
+                lower.to_bits(),
+                "{}",
+                d.def.lower_limit
+            );
+        }
+        a.click_text(&tr("common-cancel"));
+    });
+}
+
 #[test]
 fn unsupported_hint_only_without_fragment_storage() {
     let mut a = App::cubes("planora-kruemmung-ohne-gpu", 1);

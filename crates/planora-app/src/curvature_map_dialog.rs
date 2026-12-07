@@ -56,6 +56,13 @@ pub fn format_limit(v: f64) -> String {
     localize_decimal(&s)
 }
 
+/// Hat die Eingabe `new` den angezeigten Wert `shown` geändert? Bestätigen ohne Änderung liefert
+/// den gerundeten Text der Anzeige zurück (sechs Nachkommastellen); das gilt nicht als Änderung,
+/// damit der gespeicherte Wert bitgleich bleibt (etwa 1 mm in Zoll nicht 0,999998 mm wird).
+pub fn input_changed(new: f64, shown: f64) -> bool {
+    new != shown && parse_num(&format_limit(shown)) != Some(new)
+}
+
 impl CurvatureMapDialog {
     /// Neues Fenster mit der Vorauswahl `bodies` und den Vorgaben.
     pub fn new(bodies: Vec<BodyKey>) -> CurvatureMapDialog {
@@ -300,11 +307,11 @@ impl CurvatureMapDialog {
         self.set_opacity(opacity);
         self.set_high_quality(high_quality);
         // Eine Grenze nur übernehmen, wenn die Eingabe sie geändert hat (kein Hin und Her über
-        // die Einheit).
-        if upper != upper_shown {
+        // die Einheit, kein Runden über die Anzeige).
+        if input_changed(upper, upper_shown) {
             self.set_upper_limit(upper, unit);
         }
-        if lower != lower_shown {
+        if input_changed(lower, lower_shown) {
             self.set_lower_limit(lower, unit);
         }
         if ok {

@@ -529,6 +529,41 @@ fn radii_show_and_parse_in_document_unit() {
     assert!(f.has("25") && f.has(" mm"), "{:?}", f.all());
 }
 
+/// Bestätigen ohne Änderung in Zoll: Das Feld zeigt nur sechs Nachkommastellen; Enter darf den
+/// gespeicherten Wert nicht auf die gerundete Anzeige setzen (1 mm → 0,999998 mm).
+#[test]
+fn enter_without_change_in_inches_keeps_the_radii() {
+    use planora_i18n::with_unit;
+    let mut a = App::cubes("planora-minradius-zoll-enter", 1);
+    with_unit(DisplayUnit::Zoll, || {
+        let f = a.open_via_menu(&[0]);
+        let (tool, min) = (f.at("0,984252"), f.at("0,03937"));
+        for at in [tool, min] {
+            a.click(at);
+            a.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+            a.settle(3);
+        }
+        let d = a.dialog().unwrap();
+        assert_eq!(
+            d.def.tool_radius_mm.to_bits(),
+            25.0f64.to_bits(),
+            "{}",
+            d.def.tool_radius_mm
+        );
+        assert_eq!(
+            d.def.min_radius_mm.to_bits(),
+            1.0f64.to_bits(),
+            "{}",
+            d.def.min_radius_mm
+        );
+        // Eine echte Änderung gilt weiter.
+        let f = a.settle(2);
+        a.type_into(f.at("0,03937"), "0,05");
+        assert!((a.dialog().unwrap().def.min_radius_mm - 1.27).abs() < 1e-12);
+        a.click_text(&tr("common-cancel"));
+    });
+}
+
 /// Eingabe über die Tastatur: Feld anklicken, Wert tippen, Enter.
 #[test]
 fn typing_into_the_radius_fields() {
