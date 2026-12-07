@@ -239,6 +239,32 @@ fn bounds(points: &[planora_math::DVec3]) -> (Vec3, Vec3) {
     )
 }
 
+/// Aussehen der Fläche `face` von Körper `body` ohne Hervorhebung (Flächen-Überschreibung vor
+/// `style.base` vor `palette.face_base` ohne Glanz) und die Hervorhebungsfarbe, falls die Fläche
+/// gewählt, markiert (beides `face_selected`) oder unter dem Mauszeiger ist (`face_hover`).
+pub(crate) fn face_look(
+    body: usize,
+    face: Id<Face>,
+    highlight: &Highlight,
+    marked: &[Pick],
+    style: &BodyStyle,
+    palette: &Palette,
+) -> (Look, Option<[f32; 4]>) {
+    let look = match style.faces.iter().find(|f| f.0 == face) {
+        Some(&(_, c, g)) => (c, g),
+        None => style.base.unwrap_or((palette.face_base, 0.0)),
+    };
+    let this = Pick::Face(FaceRef { body, face });
+    let mark = if highlight.selected == Some(this) || marked.contains(&this) {
+        Some(palette.face_selected)
+    } else if highlight.hover == Some(this) {
+        Some(palette.face_hover)
+    } else {
+        None
+    };
+    (look, mark)
+}
+
 /// Baut die Szene aus allen Körpern. Raster und Achsen gehören nicht dazu: sie folgen der
 /// Kamera und kommen je Bild aus [`crate::grid_lines`].
 pub fn build_scene(meshes: &[&Mesh], highlight: &Highlight, palette: &Palette) -> SceneData {
@@ -310,18 +336,11 @@ pub fn build_scene_styled(
                 }),
         );
         for range in &mesh.face_ranges {
-            let this = Pick::Face(FaceRef {
-                body,
-                face: range.face,
-            });
-            let (color, gloss) = if highlight.selected == Some(this) || marked.contains(&this) {
-                (palette.face_selected, 0.0)
-            } else if highlight.hover == Some(this) {
-                (palette.face_hover, 0.0)
-            } else if let Some(&(_, c, g)) = style.faces.iter().find(|f| f.0 == range.face) {
-                (c, g)
-            } else {
-                continue;
+            let (look, mark) = face_look(body, range.face, highlight, marked, style, palette);
+            let (color, gloss) = match mark {
+                Some(c) => (c, 0.0),
+                None if style.faces.iter().any(|f| f.0 == range.face) => look,
+                None => continue,
             };
             let start = range.first_index as usize;
             let end = start + range.index_count as usize;

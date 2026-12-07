@@ -1,0 +1,508 @@
+//! Zebra-Analyse auf der CPU: Eckpunkte, Indizes und Flächentabelle der analysierten Körper
+//! (Spec Zebra, Plan Task 4). Ein gemeinsamer Satz Puffer für alle analysierten Körper; die
+//! Grafikkarte wertet je Pixel die exakte Fläche aus der Flächentabelle aus.
+
+use crate::cap::BodyRange;
+use crate::scene::{BodyStyle, Highlight, Palette, Pick, face_look};
+use bytemuck::{Pod, Zeroable};
+use planora_kernel::{NurbsSurfaceData, Solid, Surface};
+use planora_math::{DVec2, DVec3, Frame};
+use planora_mesh::Mesh;
+use std::ops::Range;
+
+/// Art einer Zeile der Flächentabelle ([`GpuFace::kind`]).
+pub const FACE_PLANE: u32 = 0;
+pub const FACE_CYLINDER: u32 = 1;
+pub const FACE_CONE: u32 = 2;
+pub const FACE_SPHERE: u32 = 3;
+pub const FACE_TORUS: u32 = 4;
+pub const FACE_NURBS: u32 = 5;
+/// Keine exakte Fläche: der Shader nimmt die Netznormale (Netzkörper, Rückfall über Grenzen).
+pub const FACE_MESH: u32 = 6;
+
+/// Höchster NURBS-Grad je Richtung, den der Shader auswertet.
+pub const MAX_GPU_DEGREE: usize = 7;
+
+/// Bit in `GpuFace::nurbs[3]`: geschlossen (periodisch) in u bzw. v.
+const PERIODIC_U: u32 = 1;
+const PERIODIC_V: u32 = 2;
+
+/// Eine Zeile der Flächentabelle (128 Byte, Speicherpuffer im Shader).
+///
+/// Analytische Flächen: `origin/x/y/z` = Flächenrahmen (`w` = 0); `a`, `b`: Zylinder und Kugel
+/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. NURBS: `origin` = Mitte des
+/// Hüllquaders der Steuerpunkte, `x/y/z` = Weltachsen, `nurbs = [Steuerpunkt-Offset,
+/// Knoten-u-Offset, Knoten-v-Offset, Bits (1 = periodisch u, 2 = periodisch v)]`,
+/// `nurbs_dims = [grad_u, grad_v, nu, nv]`. `uv_min`/`uv_max`: Bereich der Flächenparameter der
+/// Netzpunkte (bei NURBS um den ersten Knoten verschoben).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GpuFace {
+    pub kind: u32,
+    /// +1 bei `same_sense`, sonst −1.
+    pub sign: f32,
+    pub a: f32,
+    pub b: f32,
+    pub origin: [f32; 4],
+    pub x: [f32; 4],
+    pub y: [f32; 4],
+    pub z: [f32; 4],
+    pub uv_min: [f32; 2],
+    pub uv_max: [f32; 2],
+    pub nurbs: [u32; 4],
+    pub nurbs_dims: [u32; 4],
+}
+
+/// Eckpunkt der Analyse-Pipeline (80 Byte).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct AnalysisVertex {
+    pub position: [f32; 3],
+    /// Netznormale (Rückfall des Shaders).
+    pub normal: [f32; 3],
+    /// Flächenparameter (bei NURBS um den ersten Knoten verschoben).
+    pub uv: [f32; 2],
+    /// Aussehen des Körpers ohne Hervorhebung.
+    pub color: [f32; 4],
+    /// Auswahl-/Hover-Farbe mit `a = 0.5`, sonst `[0; 4]`.
+    pub tint: [f32; 4],
+    pub gloss: f32,
+    /// Zeile in [`AnalysisData::faces`].
+    pub face: u32,
+    /// Platz der Analyse (Parameter im Uniform-Feld).
+    pub slot: u32,
+    pub _pad: u32,
+}
+
+/// Grenzen für NURBS auf der Grafikkarte; darüber läuft die Fläche mit [`FACE_MESH`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnalysisLimits {
+    /// Höchster Grad je Richtung.
+    pub max_degree: usize,
+    /// Höchstzahl Steuerpunkte je Fläche.
+    pub max_face_controls: usize,
+    /// Höchstzahl Steuerpunkte aller Flächen zusammen.
+    pub max_total_controls: usize,
+    /// Höchstzahl Knoten aller Flächen zusammen.
+    pub max_total_knots: usize,
+}
+
+impl Default for AnalysisLimits {
+    fn default() -> Self {
+        Self {
+            max_degree: MAX_GPU_DEGREE,
+            max_face_controls: 65_536,
+            max_total_controls: 4_194_304,
+            max_total_knots: 1_048_576,
+        }
+    }
+}
+
+/// Ein analysierter Körper: Index in der Körperliste, sein Netz, sein Körper (`None` bei
+/// Netzkörpern) und der Platz seiner Analyse.
+pub struct AnalysisBody<'a> {
+    pub body: usize,
+    pub mesh: &'a Mesh,
+    pub solid: Option<&'a Solid>,
+    pub slot: u32,
+}
+
+/// Fertige Puffer der Analyse für die Grafikkarte.
+#[derive(Clone, Debug, Default)]
+pub struct AnalysisData {
+    pub vertices: Vec<AnalysisVertex>,
+    pub indices: Vec<u32>,
+    pub faces: Vec<GpuFace>,
+    /// Homogene Steuerpunkte `[w·(P − o), w]` aller NURBS-Flächen.
+    pub controls: Vec<[f32; 4]>,
+    /// Knoten aller NURBS-Flächen, je Richtung um den ersten Knoten verschoben.
+    pub knots: Vec<f32>,
+    /// Körperindizes, die die Analyse zeichnet (in der Reihenfolge der Puffer).
+    pub bodies: Vec<usize>,
+    /// Flächen mit [`FACE_MESH`] wegen der Grenzen (nicht wegen Netzkörpern).
+    pub fallback_faces: usize,
+    /// NURBS-Flächen, deren Kernel-Normale an mindestens einem ihrer Netzpunkte `DVec3::ZERO`
+    /// ist; dort greift im Shader der Rückfall je Pixel.
+    pub pole_faces: usize,
+}
+
+fn f4(v: DVec3) -> [f32; 4] {
+    [v.x as f32, v.y as f32, v.z as f32, 0.0]
+}
+
+fn f3(v: DVec3) -> [f32; 3] {
+    [v.x as f32, v.y as f32, v.z as f32]
+}
+
+fn f2(v: DVec2) -> [f32; 2] {
+    [v.x as f32, v.y as f32]
+}
+
+/// Zeile ohne exakte Fläche: der Shader nimmt die Netznormale.
+fn mesh_face(sign: f32, uv_bounds: (DVec2, DVec2)) -> GpuFace {
+    GpuFace {
+        kind: FACE_MESH,
+        sign,
+        uv_min: f2(uv_bounds.0),
+        uv_max: f2(uv_bounds.1),
+        ..GpuFace::zeroed()
+    }
+}
+
+fn analytic_face(kind: u32, frame: &Frame, a: f64, b: f64, sign: f32) -> GpuFace {
+    GpuFace {
+        kind,
+        sign,
+        a: a as f32,
+        b: b as f32,
+        origin: f4(frame.origin),
+        x: f4(frame.x),
+        y: f4(frame.y),
+        z: f4(frame.z),
+        ..GpuFace::zeroed()
+    }
+}
+
+/// Erster Knoten je Richtung einer NURBS-Fläche (Verschiebung der Parameter auf der GPU).
+fn first_knots(d: &NurbsSurfaceData) -> DVec2 {
+    let s = d.surface();
+    DVec2::new(s.knots_u().knots()[0], s.knots_v().knots()[0])
+}
+
+/// Zeile der Flächentabelle für `surface`. `uv_bounds` sind die Grenzen der Netzpunkt-Parameter
+/// (bei NURBS schon um den ersten Knoten verschoben). Eine NURBS-Fläche hängt ihre Steuerpunkte
+/// und Knoten an `controls` und `knots` an; überschreitet sie eine Grenze aus `limits` (auch
+/// zusammen mit den schon vorhandenen Einträgen), kommt eine [`FACE_MESH`]-Zeile zurück und die
+/// Puffer bleiben unverändert.
+pub fn gpu_face(
+    surface: &Surface,
+    same_sense: bool,
+    uv_bounds: (DVec2, DVec2),
+    limits: &AnalysisLimits,
+    controls: &mut Vec<[f32; 4]>,
+    knots: &mut Vec<f32>,
+) -> GpuFace {
+    let sign = if same_sense { 1.0 } else { -1.0 };
+    let mut face = match surface {
+        Surface::Plane { frame } => analytic_face(FACE_PLANE, frame, 0.0, 0.0, sign),
+        Surface::Cylinder { frame, radius } => {
+            analytic_face(FACE_CYLINDER, frame, *radius, 0.0, sign)
+        }
+        Surface::Cone {
+            frame,
+            radius,
+            slope,
+        } => analytic_face(FACE_CONE, frame, *radius, *slope, sign),
+        Surface::Sphere { frame, radius } => analytic_face(FACE_SPHERE, frame, *radius, 0.0, sign),
+        Surface::Torus {
+            frame,
+            major,
+            minor,
+        } => analytic_face(FACE_TORUS, frame, *major, *minor, sign),
+        Surface::Nurbs(d) => match nurbs_face(d, sign, limits, controls, knots) {
+            Some(face) => face,
+            None => return mesh_face(sign, uv_bounds),
+        },
+    };
+    face.uv_min = f2(uv_bounds.0);
+    face.uv_max = f2(uv_bounds.1);
+    face
+}
+
+/// NURBS-Zeile samt Steuerpunkten und Knoten; `None`, wenn eine Grenze überschritten wäre.
+fn nurbs_face(
+    d: &NurbsSurfaceData,
+    sign: f32,
+    limits: &AnalysisLimits,
+    controls: &mut Vec<[f32; 4]>,
+    knots: &mut Vec<f32>,
+) -> Option<GpuFace> {
+    let s = d.surface();
+    let (p, q) = (s.degree_u(), s.degree_v());
+    let (nu, nv) = s.counts();
+    let (ku, kv) = (s.knots_u().knots(), s.knots_v().knots());
+    let count = nu.checked_mul(nv)?;
+    let total_controls = controls.len().checked_add(count)?;
+    let total_knots = knots.len().checked_add(ku.len())?.checked_add(kv.len())?;
+    if p > limits.max_degree
+        || q > limits.max_degree
+        || count > limits.max_face_controls
+        || total_controls > limits.max_total_controls
+        || total_knots > limits.max_total_knots
+    {
+        return None;
+    }
+    let offsets = (
+        u32::try_from(controls.len()).ok()?,
+        u32::try_from(knots.len()).ok()?,
+        u32::try_from(knots.len() + ku.len()).ok()?,
+    );
+    let dims = [
+        u32::try_from(p).ok()?,
+        u32::try_from(q).ok()?,
+        u32::try_from(nu).ok()?,
+        u32::try_from(nv).ok()?,
+    ];
+    let o = d.frame().origin;
+    // Reihenfolge wie im Kernel: Index `i * nv + j`.
+    for i in 0..nu {
+        for j in 0..nv {
+            let w = s.weight_at(i, j);
+            let c = (s.control_at(i, j) - o) * w;
+            controls.push([c.x as f32, c.y as f32, c.z as f32, w as f32]);
+        }
+    }
+    knots.extend(ku.iter().map(|k| (k - ku[0]) as f32));
+    knots.extend(kv.iter().map(|k| (k - kv[0]) as f32));
+    let bits = if d.is_periodic_u() { PERIODIC_U } else { 0 }
+        | if d.is_periodic_v() { PERIODIC_V } else { 0 };
+    Some(GpuFace {
+        kind: FACE_NURBS,
+        sign,
+        origin: f4(o),
+        x: f4(DVec3::X),
+        y: f4(DVec3::Y),
+        z: f4(DVec3::Z),
+        nurbs: [offsets.0, offsets.1, offsets.2, bits],
+        nurbs_dims: dims,
+        ..GpuFace::zeroed()
+    })
+}
+
+/// Der Körper hat keine exakten Flächen in der Analyse: Netzkörper (ohne Körper oder ohne
+/// Flächenparameter) bekommen eine einzige [`FACE_MESH`]-Zeile.
+fn is_mesh_body(entry: &AnalysisBody<'_>) -> bool {
+    let mesh = entry.mesh;
+    entry.solid.is_none()
+        || mesh.uvs.is_empty()
+        || mesh.uvs.len() != mesh.positions.len()
+        || mesh.face_ranges.is_empty()
+}
+
+/// Ausgeblendeter Körper (leeres Netz): nichts zu zeichnen.
+fn is_hidden(mesh: &Mesh) -> bool {
+    mesh.positions.is_empty() || mesh.indices.is_empty()
+}
+
+/// Baut die Puffer der Analyse aus den analysierten Körpern `bodies` (Körperindex, Netz,
+/// Körper, Platz). Leere Netze (ausgeblendet) werden übersprungen. Aussehen wie in der Szene
+/// ([`crate::build_scene_styled`]), die Hervorhebung aber getrennt in `tint`.
+pub fn build_analysis(
+    bodies: &[AnalysisBody<'_>],
+    highlight: &Highlight,
+    marked: &[Pick],
+    styles: &[BodyStyle],
+    palette: &Palette,
+    limits: &AnalysisLimits,
+) -> AnalysisData {
+    let mut data = AnalysisData::default();
+    for entry in bodies {
+        let mesh = entry.mesh;
+        if is_hidden(mesh) {
+            continue;
+        }
+        // Alle Eckpunkte und Flächenzeilen müssen mit `u32` adressierbar bleiben.
+        let fits = data
+            .vertices
+            .len()
+            .checked_add(mesh.positions.len())
+            .is_some_and(|n| n <= u32::MAX as usize)
+            && data
+                .faces
+                .len()
+                .checked_add(mesh.face_ranges.len().max(1))
+                .is_some_and(|n| n <= u32::MAX as usize);
+        if !fits {
+            eprintln!(
+                "Warning: analysis too large, body {} is not analysed",
+                entry.body + 1
+            );
+            continue;
+        }
+        let vertex_base = data.vertices.len() as u32;
+        let first_face = data.faces.len() as u32;
+        data.vertices.extend(
+            mesh.positions
+                .iter()
+                .enumerate()
+                .map(|(i, p)| AnalysisVertex {
+                    position: f3(*p),
+                    normal: f3(mesh.normals.get(i).copied().unwrap_or(DVec3::ZERO)),
+                    uv: [0.0; 2],
+                    face: first_face,
+                    slot: entry.slot,
+                    ..AnalysisVertex::zeroed()
+                }),
+        );
+        match entry.solid {
+            Some(solid) if !is_mesh_body(entry) => {
+                add_faces(&mut data, solid, mesh, vertex_base, limits);
+            }
+            _ => data.faces.push(mesh_face(1.0, (DVec2::ZERO, DVec2::ZERO))),
+        }
+        data.indices
+            .extend(mesh.indices.iter().map(|i| i + vertex_base));
+        data.bodies.push(entry.body);
+        paint(
+            &mut data.vertices[vertex_base as usize..],
+            entry,
+            highlight,
+            marked,
+            styles,
+            palette,
+        );
+    }
+    data
+}
+
+/// Flächenzeilen eines Körpers mit exakten Flächen; setzt `face` und `uv` seiner Eckpunkte.
+fn add_faces(
+    data: &mut AnalysisData,
+    solid: &Solid,
+    mesh: &Mesh,
+    vertex_base: u32,
+    limits: &AnalysisLimits,
+) {
+    for range in &mesh.face_ranges {
+        let row = data.faces.len() as u32;
+        let start = range.first_index as usize;
+        let end = (start + range.index_count as usize).min(mesh.indices.len());
+        let mut corners: Vec<usize> = mesh.indices[start.min(end)..end]
+            .iter()
+            .map(|&i| i as usize)
+            .filter(|&i| i < mesh.positions.len())
+            .collect();
+        corners.sort_unstable();
+        corners.dedup();
+        let Some(face) = solid.faces.get(range.face) else {
+            // Fläche fehlt im Körper: Netznormale, kein Rückfall wegen Grenzen.
+            for &i in &corners {
+                data.vertices[vertex_base as usize + i].face = row;
+            }
+            data.faces.push(mesh_face(1.0, (DVec2::ZERO, DVec2::ZERO)));
+            continue;
+        };
+        // NURBS: Parameter um den ersten Knoten verschoben (f64 rechnen, dann f32).
+        let shift = match &face.surface {
+            Surface::Nurbs(d) => first_knots(d),
+            _ => DVec2::ZERO,
+        };
+        let mut lo = DVec2::splat(f64::INFINITY);
+        let mut hi = DVec2::splat(f64::NEG_INFINITY);
+        for &i in &corners {
+            let uv = mesh.uvs[i] - shift;
+            lo = lo.min(uv);
+            hi = hi.max(uv);
+            let v = &mut data.vertices[vertex_base as usize + i];
+            v.uv = f2(uv);
+            v.face = row;
+        }
+        if corners.is_empty() {
+            (lo, hi) = (DVec2::ZERO, DVec2::ZERO);
+        }
+        let gpu = gpu_face(
+            &face.surface,
+            face.same_sense,
+            (lo, hi),
+            limits,
+            &mut data.controls,
+            &mut data.knots,
+        );
+        if let Surface::Nurbs(d) = &face.surface {
+            if gpu.kind == FACE_MESH {
+                data.fallback_faces += 1;
+            } else if corners.iter().any(|&i| {
+                let uv = mesh.uvs[i];
+                d.surface().normal(uv.x, uv.y) == DVec3::ZERO
+            }) {
+                data.pole_faces += 1;
+            }
+        }
+        data.faces.push(gpu);
+    }
+}
+
+/// Setzt `color`, `gloss` und `tint` der Eckpunkte eines Körpers (`vertices` beginnt beim
+/// ersten Eckpunkt des Körpers). Eckpunkte außerhalb aller Flächen behalten das Körperaussehen.
+fn paint(
+    vertices: &mut [AnalysisVertex],
+    entry: &AnalysisBody<'_>,
+    highlight: &Highlight,
+    marked: &[Pick],
+    styles: &[BodyStyle],
+    palette: &Palette,
+) {
+    let plain = BodyStyle::default();
+    let style = styles.get(entry.body).unwrap_or(&plain);
+    let (color, gloss) = style.base.unwrap_or((palette.face_base, 0.0));
+    let count = entry.mesh.positions.len().min(vertices.len());
+    for v in &mut vertices[..count] {
+        v.color = color;
+        v.gloss = gloss;
+        v.tint = [0.0; 4];
+    }
+    let mesh = entry.mesh;
+    for range in &mesh.face_ranges {
+        let ((color, gloss), mark) =
+            face_look(entry.body, range.face, highlight, marked, style, palette);
+        let tint = mark.map_or([0.0; 4], |c| [c[0], c[1], c[2], 0.5]);
+        let start = range.first_index as usize;
+        let end = (start + range.index_count as usize).min(mesh.indices.len());
+        for &i in &mesh.indices[start.min(end)..end] {
+            if let Some(v) = vertices[..count].get_mut(i as usize) {
+                v.color = color;
+                v.gloss = gloss;
+                v.tint = tint;
+            }
+        }
+    }
+}
+
+/// Setzt nur das Aussehen (`color`, `gloss`, `tint`) der Eckpunkte neu, etwa nach Hover oder
+/// Auswahl. `bodies` müssen dieselben sein wie beim Bau ([`build_analysis`]); Geometrie,
+/// Flächentabelle und Puffergrößen bleiben unverändert.
+pub fn restyle_analysis(
+    data: &mut AnalysisData,
+    bodies: &[AnalysisBody<'_>],
+    highlight: &Highlight,
+    marked: &[Pick],
+    styles: &[BodyStyle],
+    palette: &Palette,
+) {
+    let mut drawn = data.bodies.iter().copied().peekable();
+    let mut base = 0usize;
+    for entry in bodies {
+        // Beim Bau übersprungene Körper (leer, zu groß) stehen nicht in `data.bodies`.
+        if is_hidden(entry.mesh) || drawn.peek() != Some(&entry.body) {
+            continue;
+        }
+        drawn.next();
+        let end = (base + entry.mesh.positions.len()).min(data.vertices.len());
+        paint(
+            &mut data.vertices[base..end],
+            entry,
+            highlight,
+            marked,
+            styles,
+            palette,
+        );
+        base = end;
+    }
+}
+
+/// Indexbereiche des normalen Flächenwegs ohne die Körper in `skip` (Körperindizes, etwa die
+/// analysierten); aneinanderstoßende Bereiche werden zusammengefasst.
+pub fn face_draw_ranges(bodies: &[BodyRange], skip: &[usize]) -> Vec<Range<u32>> {
+    let mut ranges: Vec<Range<u32>> = Vec::new();
+    for b in bodies {
+        if b.index_count == 0 || skip.contains(&b.body) {
+            continue;
+        }
+        let range = b.first_index..b.first_index.saturating_add(b.index_count);
+        match ranges.last_mut() {
+            Some(last) if last.end == range.start => last.end = range.end,
+            _ => ranges.push(range),
+        }
+    }
+    ranges
+}
