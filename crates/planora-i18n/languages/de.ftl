@@ -4635,6 +4635,7 @@ menu-inspect-center-of-mass = Schwerpunkt …
 action-center-of-mass = Schwerpunkt
 analysis-center-of-mass-name = Schwerpunkt{ $n }
 analysis-section-name = Querschnitt{ $n }
+analysis-zebra-name = Zebra{ $n }
 section-contour-unavailable = Genaue Kontur für { $n } Körper nicht verfügbar
 section-contour-pending = Genaue Kontur wird berechnet …
 analysis-title = Schwerpunkt

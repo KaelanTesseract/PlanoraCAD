@@ -156,7 +156,7 @@ impl AppState {
             .filter(|a| a.visible)
             .find_map(|a| match &a.kind {
                 AnalysisKind::Section(def) => self.resolve_section(Some(a.id), def),
-                AnalysisKind::CenterOfMass { .. } => None,
+                AnalysisKind::CenterOfMass { .. } | AnalysisKind::Zebra(_) => None,
             })
     }
 
@@ -340,7 +340,7 @@ impl SectionDialog {
             .find(|a| a.id == id)
             .and_then(|a| match &a.kind {
                 AnalysisKind::Section(def) => Some(def.clone()),
-                AnalysisKind::CenterOfMass { .. } => None,
+                AnalysisKind::CenterOfMass { .. } | AnalysisKind::Zebra(_) => None,
             })?;
         Some(SectionDialog::from_def(state, &def, Some(id)))
     }
