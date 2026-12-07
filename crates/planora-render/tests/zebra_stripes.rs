@@ -551,11 +551,16 @@ fn horizontal_stripe_over_a_floor_plane_follows_the_viewing_height() {
         let Some(out) = probe(&vec![p; queries.len()], &queries) else {
             return;
         };
+        // WGSL sichert für `asin` in f32 nur die Genauigkeit von `atan2` zu: 4096 ULP. Bei Winkeln
+        // unter 2 ist ein ULP höchstens f32::EPSILON, also gut 4,9e-4 rad, in Streifen-Einheiten
+        // `REPS / π · 4,9e-4`. Treiber nutzen den Spielraum unterschiedlich (WSL: 1,5e-4); ein
+        // echter Formelfehler liegt um Zehntel daneben.
+        let asin_bound = REPS as f64 / std::f64::consts::PI * 4096.0 * f64::from(f32::EPSILON);
         for (i, (w, a)) in points.iter().zip(&out).enumerate() {
             let v = (eye - *w).normalize();
             let expected = REPS as f64 * ((v.dot(up)).asin() / std::f64::consts::PI + 0.5);
             assert!(
-                (a.s as f64 - expected).abs() <= 1e-5,
+                (a.s as f64 - expected).abs() <= asin_bound,
                 "floor point {i}: s {} vs expected {expected}",
                 a.s
             );
