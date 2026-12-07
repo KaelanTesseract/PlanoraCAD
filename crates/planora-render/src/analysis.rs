@@ -53,7 +53,8 @@ pub struct GpuFace {
     pub nurbs_dims: [u32; 4],
 }
 
-/// Eckpunkt der Analyse-Pipeline (80 Byte).
+/// Eckpunkt der Analyse-Pipeline (80 Byte). Nur als Eckpunktpuffer gedacht: in einem
+/// Speicherpuffer hätten die `vec3`-Felder in WGSL eine andere Ausrichtung (16 Byte).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct AnalysisVertex {
@@ -488,6 +489,10 @@ pub fn restyle_analysis(
         );
         base = end;
     }
+    debug_assert!(
+        drawn.peek().is_none(),
+        "restyle_analysis: bodies differ from the build"
+    );
 }
 
 /// Indexbereiche des normalen Flächenwegs ohne die Körper in `skip` (Körperindizes, etwa die

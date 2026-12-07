@@ -4,7 +4,7 @@
 
 mod analysis_common;
 
-use analysis_common::{k, nurbs_cylinder_solid, nurbs_sphere_solid};
+use analysis_common::{centered_box, k, nurbs_cylinder_solid, nurbs_sphere_solid, placed_cylinder};
 use planora_kernel::{BoolOp, Kernel, Solid, Surface};
 use planora_math::{DMat4, DVec2, DVec3};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
@@ -173,12 +173,50 @@ fn orientation_follows_same_sense() {
         .collect();
     assert_eq!(inner.len(), 1, "one inner mantle");
     assert_eq!(inner[0].sign, -1.0);
+    assert_normals_follow_sign(&solid, &mesh, &data);
+}
+
+#[test]
+fn nurbs_orientation_follows_same_sense() {
+    let solid = k()
+        .boolean(
+            &centered_box(),
+            &placed_cylinder(0.3, 0.0),
+            BoolOp::Difference,
+        )
+        .unwrap();
+    let mesh = mesh_of(&solid);
+    let data = analyse(&solid, &mesh);
+    let inner: Vec<&GpuFace> = data.faces.iter().filter(|f| f.kind == FACE_NURBS).collect();
+    assert!(!inner.is_empty(), "inner NURBS mantle");
+    assert!(
+        solid
+            .faces
+            .iter()
+            .any(|(_, f)| matches!(f.surface, Surface::Nurbs(_)) && !f.same_sense),
+        "fixture has a NURBS face with same_sense == false"
+    );
+    assert!(inner.iter().any(|f| f.sign == -1.0));
+    assert_normals_follow_sign(&solid, &mesh, &data);
+}
+
+/// Für jede Fläche und jeden ihrer Eckpunkte: `sign · Surface::normal(uv)` zeigt wie die
+/// Netznormale (NURBS: `uv` zurück um den ersten Knoten verschoben).
+fn assert_normals_follow_sign(solid: &Solid, mesh: &Mesh, data: &AnalysisData) {
     for range in &mesh.face_ranges {
         let surface = &solid.faces[range.face].surface;
-        for i in corners(&mesh, range) {
+        let shift = match surface {
+            Surface::Nurbs(d) => DVec2::new(
+                d.surface().knots_u().knots()[0],
+                d.surface().knots_v().knots()[0],
+            ),
+            _ => DVec2::ZERO,
+        };
+        for i in corners(mesh, range) {
             let v = &data.vertices[i];
             let row = &data.faces[v.face as usize];
-            let n = surface.normal(v.uv[0] as f64, v.uv[1] as f64) * row.sign as f64;
+            let uv = DVec2::new(v.uv[0] as f64, v.uv[1] as f64) + shift;
+            let n = surface.normal(uv.x, uv.y) * row.sign as f64;
             let dot = n.dot(mesh.normals[i]);
             assert!(dot > 0.999, "vertex {i}: dot {dot}");
         }
@@ -283,6 +321,22 @@ fn mesh_body_uses_mesh_normals() {
         &Palette::dark(),
         &AnalysisLimits::default(),
     );
+    assert_eq!(data.faces.len(), 1);
+    assert_eq!(data.faces[0].kind, FACE_MESH);
+    assert_eq!(data.fallback_faces, 0);
+    assert_eq!(data.vertices.len(), mesh.positions.len());
+    for (v, n) in data.vertices.iter().zip(&mesh.normals) {
+        assert_eq!(v.face, 0);
+        assert_eq!(v.normal, f3(*n));
+    }
+}
+
+#[test]
+fn solid_without_uvs_is_a_mesh_body() {
+    let solid = k().make_box(DVec3::new(1.0, 2.0, 3.0)).unwrap();
+    let mut mesh = mesh_of(&solid);
+    mesh.uvs.clear();
+    let data = analyse(&solid, &mesh);
     assert_eq!(data.faces.len(), 1);
     assert_eq!(data.faces[0].kind, FACE_MESH);
     assert_eq!(data.fallback_faces, 0);
