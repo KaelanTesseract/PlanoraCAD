@@ -720,6 +720,7 @@ fn open_with(tab: &mut DocTab, dialog: impl FnOnce(&AppState) -> Option<SectionD
     crate::interference::close(tab);
     crate::zebra_dialog::close(tab);
     crate::curvature_map_dialog::close(tab);
+    crate::min_radius_dialog::close(tab);
     let Some(mut d) = dialog(&tab.state) else {
         return;
     };
@@ -778,7 +779,8 @@ pub fn show_in_tab(ctx: &egui::Context, tab: &mut DocTab) {
         || s.measure_pick.is_some()
         || s.com_pick.is_some()
         || s.zebra_pick.is_some()
-        || s.curvature_pick.is_some();
+        || s.curvature_pick.is_some()
+        || s.min_radius_pick.is_some();
     if other {
         finish(tab);
         return;

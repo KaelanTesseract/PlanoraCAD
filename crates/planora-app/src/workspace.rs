@@ -151,6 +151,10 @@ pub struct DocTab {
     /// [`crate::state::AppState::curvature_pick`] und
     /// [`crate::state::AppState::curvature_preview`].
     pub curvature_map_dialog: Option<crate::curvature_map_dialog::CurvatureMapDialog>,
+    /// Befehlsfenster „Minimalradius“ (Prüfen, 10f): wie `zebra_dialog` über
+    /// [`crate::state::AppState::min_radius_pick`] und
+    /// [`crate::state::AppState::min_radius_preview`].
+    pub min_radius_dialog: Option<crate::min_radius_dialog::MinRadiusDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -237,6 +241,7 @@ impl DocTab {
             section_dialog: None,
             zebra_dialog: None,
             curvature_map_dialog: None,
+            min_radius_dialog: None,
             name,
             path: None,
             store: None,
@@ -1254,6 +1259,7 @@ impl DocTab {
         self.state.section_live = None;
         crate::zebra_dialog::close(self);
         crate::curvature_map_dialog::close(self);
+        crate::min_radius_dialog::close(self);
         self.reload_parameter_dialog();
     }
 

@@ -920,6 +920,7 @@ fn other_inspect_windows_close_the_curvature_window() {
         Action::SectionAnalysis,
         Action::Interference,
         Action::ZebraAnalysis,
+        Action::MinimumRadius,
     ] {
         a.open_via_menu(&[0]);
         assert!(a.st().curvature_preview.is_some());
@@ -945,8 +946,11 @@ fn other_inspect_windows_close_the_curvature_window() {
         assert!(tab.zebra_dialog.is_none());
         assert!(tab.state.com_pick.is_none() && tab.state.interference_pick.is_none());
         assert!(tab.state.zebra_pick.is_none() && tab.state.zebra_preview.is_none());
+        assert!(tab.min_radius_dialog.is_none());
+        assert!(tab.state.min_radius_pick.is_none() && tab.state.min_radius_preview.is_none());
         curvature_map_dialog::close(a.app.ws_mut().active_tab_mut());
         zebra_dialog::close(a.app.ws_mut().active_tab_mut());
+        planora_app::min_radius_dialog::close(a.app.ws_mut().active_tab_mut());
         a.settle(2);
     }
 }

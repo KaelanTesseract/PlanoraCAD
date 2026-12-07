@@ -336,6 +336,7 @@ fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> Option<ZebraDia
     crate::center_of_mass::close(tab);
     crate::interference::close(tab);
     crate::curvature_map_dialog::close(tab);
+    crate::min_radius_dialog::close(tab);
     // Vorschau und Wahlmodus gleich beim Öffnen, nicht erst im nächsten Bild.
     tab.state.zebra_pick = Some(ComPick::default());
     tab.state.zebra_preview = Some(d.preview());
@@ -391,7 +392,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         || s.measure_pick.is_some()
         || s.com_pick.is_some()
         || s.interference_pick.is_some()
-        || s.curvature_pick.is_some();
+        || s.curvature_pick.is_some()
+        || s.min_radius_pick.is_some();
     if other {
         close(tab);
         return;

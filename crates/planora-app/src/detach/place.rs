@@ -68,6 +68,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "zebra",
     // Prüfen → Krümmungskarte (10f)
     "curvature_map",
+    // Prüfen → Minimalradius (10f)
+    "min_radius",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

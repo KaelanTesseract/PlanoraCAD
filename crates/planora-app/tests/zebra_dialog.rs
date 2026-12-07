@@ -816,6 +816,7 @@ fn other_inspect_windows_close_the_zebra_window() {
         Action::SectionAnalysis,
         Action::Interference,
         Action::CurvatureMap,
+        Action::MinimumRadius,
     ] {
         a.open_via_menu(&[0]);
         assert!(a.st().zebra_preview.is_some());
@@ -836,6 +837,8 @@ fn other_inspect_windows_close_the_zebra_window() {
         assert!(tab.state.com_pick.is_none() && tab.state.interference_pick.is_none());
         assert!(tab.curvature_map_dialog.is_none());
         assert!(tab.state.curvature_pick.is_none() && tab.state.curvature_preview.is_none());
+        assert!(tab.min_radius_dialog.is_none());
+        assert!(tab.state.min_radius_pick.is_none() && tab.state.min_radius_preview.is_none());
         zebra_dialog::close(a.app.ws_mut().active_tab_mut());
         a.settle(2);
     }

@@ -291,19 +291,21 @@ fn view_menu_entry_opens_the_overview() {
     assert_eq!(all.len(), Action::ALL.len());
     assert!(all.windows(2).all(|w| w[0].area() <= w[1].area()));
     // Die Liste rollt: Seit „Zebra-Analyse“ (10e) stehen die ersten Modellzeilen bei 1920 × 1080
-    // unter dem Rand; dass sie in der Liste sind, prüft `shown_actions`.
-    for t in ["Überall", "Speichern", "Strg+S", "Modell"] {
+    // unter dem Rand, seit „Minimalradius“ (10f) auch die Überschrift „Modell“; dass sie in der
+    // Liste sind, prüft `shown_actions`, die Reihenfolge der Überschriften der Filter unten.
+    for t in ["Überall", "Speichern", "Strg+S"] {
         assert!(r.sees(t), "„{t}“ fehlt: {:?}", r.texts());
     }
     assert!(all.contains(&Action::ExtrudeSketch));
     // Der unterste Text (das Menü „Zeichnung“ steht oben in der Leiste).
     let top = |r: &Rig, t: &str| r.find_lowest(t).y;
     assert!(top(&r, "Überall") < top(&r, "Speichern"));
-    assert!(top(&r, "Speichern") < top(&r, "Modell"));
     r.set_filter("wiederholen");
     for t in ["Überall", "Modell", "Skizze"] {
         assert!(r.sees(t), "„{t}“ fehlt: {:?}", r.texts());
     }
+    assert!(top(&r, "Überall") < top(&r, "Modell"));
+    assert!(top(&r, "Modell") < top(&r, "Skizze"));
     assert!(top(&r, "Wiederholen") < top(&r, "Letzten Befehl wiederholen"));
     assert!(top(&r, "Letzten Befehl wiederholen") < top(&r, "Skizze"));
     assert!(top(&r, "Skizze") < top(&r, "Letztes Skizzenwerkzeug wiederholen"));

@@ -2914,6 +2914,22 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::CurvatureMap);
         ui.close();
     }
+    // Minimalradius (10f): ohne Standardtaste wie in Fusion, nach „Krümmungskarte“; legt eine
+    // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::MinimumRadius);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-min-radius"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::MinimumRadius);
+        ui.close();
+    }
     // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“. Legt eine
     // Analyse an, ist also in alten Versionen gesperrt wie die anderen Modellbefehle.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CenterOfMass);
@@ -3632,6 +3648,8 @@ impl eframe::App for PlanoraApp {
         crate::zebra_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Krümmungskarte“: ebenso.
         crate::curvature_map_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Minimalradius“: ebenso.
+        crate::min_radius_dialog::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

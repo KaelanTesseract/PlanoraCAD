@@ -7,9 +7,10 @@ mod common;
 use eframe::App as _;
 use egui::{Rect, pos2};
 use planora_app::app::PlanoraApp;
-use planora_app::curvature_map::{self, MinRadiusPreview};
+use planora_app::curvature_map;
 use planora_app::curvature_map_dialog::CurvatureMapDialog;
 use planora_app::feature_dialog::FeatureDialog;
+use planora_app::min_radius_dialog::MinRadiusDialog;
 use planora_app::state::AppState;
 use planora_app::workspace::Workspace;
 use planora_app::zebra::{self, Owner};
@@ -334,9 +335,9 @@ fn preview_of_each_dialog_wins() {
 
     // Minimalradius-Vorschau: ebenso; ohne Vorschau wieder die Analysen.
     planora_app::curvature_map_dialog::close(a.app.ws_mut().active_tab_mut());
-    a.state().min_radius_preview = Some(MinRadiusPreview {
-        editing: None,
+    a.app.ws_mut().active_tab_mut().min_radius_dialog = Some(MinRadiusDialog {
         def: MinRadiusDef::new(keys_ab),
+        editing: None,
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Preview));
@@ -344,9 +345,9 @@ fn preview_of_each_dialog_wins() {
     let d = draw(a.st()).unwrap();
     assert_eq!(d.params.len(), 1);
     assert_eq!(d.params[0].mode[0], 4.0);
-    a.state().min_radius_preview = Some(MinRadiusPreview {
-        editing: Some(m),
+    a.app.ws_mut().active_tab_mut().min_radius_dialog = Some(MinRadiusDialog {
         def: MinRadiusDef::new(Vec::new()),
+        editing: Some(m),
     });
     a.settle(1);
     assert_eq!(
@@ -354,7 +355,7 @@ fn preview_of_each_dialog_wins() {
         Some(Owner::Analysis(z)),
         "edited 3 without bodies"
     );
-    a.state().min_radius_preview = None;
+    planora_app::min_radius_dialog::close(a.app.ws_mut().active_tab_mut());
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Analysis(m)));
 }

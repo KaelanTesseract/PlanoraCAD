@@ -4864,6 +4864,16 @@ curvature-unsupported = This graphics card does not support the curvature analys
 curvature-mesh-bodies = Mesh bodies have no surface equation and appear grey.
 curvature-gone = The curvature map no longer exists; the changes were discarded.
 tree-curvature-hint = Curvature map: click selects it; double-click opens "Edit"; right-click shows more commands.
+## Command "Minimum Radius" (Inspect, 10f)
+menu-inspect-min-radius = Minimum Radius …
+action-minimum-radius = Minimum Radius
+min-radius-title = Minimum Radius
+min-radius-tool = Largest tool radius
+min-radius-min = Minimum radius
+min-radius-sharp = Sharp edges
+min-radius-smallest = Smallest radius
+min-radius-gone = The minimum radius analysis no longer exists; the changes were discarded.
+tree-min-radius-hint = Minimum radius analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 undo-curvature-add = Create curvature map
 undo-curvature-edit = Edit curvature map
 undo-min-radius-add = Create minimum radius analysis

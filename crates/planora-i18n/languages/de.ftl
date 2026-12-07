@@ -4845,6 +4845,16 @@ curvature-unsupported = Diese Grafikkarte unterstützt die Krümmungsanalyse nic
 curvature-mesh-bodies = Netzkörper haben keine Flächengleichung und erscheinen grau.
 curvature-gone = Die Krümmungskarte gibt es nicht mehr; die Eingaben wurden verworfen.
 tree-curvature-hint = Krümmungskarte: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
+## Befehl „Minimalradius“ (Prüfen, 10f)
+menu-inspect-min-radius = Minimalradius …
+action-minimum-radius = Minimalradius
+min-radius-title = Minimalradius
+min-radius-tool = Größter Werkzeugradius
+min-radius-min = Minimalradius
+min-radius-sharp = Scharfe Kanten
+min-radius-smallest = Kleinster Radius
+min-radius-gone = Die Minimalradius-Analyse gibt es nicht mehr; die Eingaben wurden verworfen.
+tree-min-radius-hint = Minimalradius-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 undo-curvature-add = Krümmungskarte anlegen
 undo-curvature-edit = Krümmungskarte bearbeiten
 undo-min-radius-add = Minimalradius-Analyse anlegen

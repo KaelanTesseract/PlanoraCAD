@@ -237,6 +237,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::Interference => crate::interference::open(ws),
         Action::ZebraAnalysis => crate::zebra_dialog::open(ws),
         Action::CurvatureMap => crate::curvature_map_dialog::open(ws),
+        Action::MinimumRadius => crate::min_radius_dialog::open(ws),
         Action::SketchRedefinePlane => {
             let state = &mut ws.active_tab_mut().state;
             let sketch = state

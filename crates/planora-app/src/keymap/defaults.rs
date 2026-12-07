@@ -179,6 +179,10 @@ action_table! {
     /// Grenze und Deckkraft; ohne Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und
     /// in alten Versionen ohne Wirkung.
     CurvatureMap, "pruefen.kruemmung", "action-curvature-map", All, [];
+    /// Fusion „Minimalradius“ (Prüfen): Fenster mit Körpern, größtem Werkzeugradius,
+    /// Minimalradius, Deckkraft und „Scharfe Kanten“; ohne Vorgabetaste wie in Fusion,
+    /// belegbar. In einer Zeichnung und in alten Versionen ohne Wirkung.
+    MinimumRadius, "pruefen.minimalradius", "action-minimum-radius", All, [];
     /// „Neu laden“ aller Entwicklungs-Plug-ins (Entwicklermodus im Fenster „Zusatzmodule“); ohne
     /// Vorbelegung (Fusion hat keine), belegbar. Ohne Entwicklermodus tut sie nichts.
     PluginReload, "zusatzmodule.neu-laden", "action-plugin-reload", All, [];
