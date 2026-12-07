@@ -19,6 +19,8 @@ const DEGENERATE_SIN: f32 = 0.000001;
 const POLE_TANGENT_RATIO: f32 = 0.0001;
 // Spielraum des Newton-Schritts um den uv-Bereich der Fläche (wie `analysis::UV_MARGIN`).
 const UV_MARGIN: f32 = 0.001;
+// Newton-Schritte je Pixel (wie `analysis::NEWTON_STEPS`).
+const NEWTON_STEPS: u32 = 2u;
 // Höchster NURBS-Grad je Richtung (wie `analysis::MAX_GPU_DEGREE`); Felder unten haben 8 Plätze.
 const MAX_GPU_DEGREE: u32 = 7u;
 
@@ -336,8 +338,9 @@ fn face_normal_raw(face: u32, uv: vec2<f32>, fallback: vec3<f32>) -> vec3<f32> {
     return normal_of(faces[face], uv, fallback);
 }
 
-// Normale der Fläche `face` am Flächenpunkt nächst `world`: ein Newton-Schritt ab dem
-// interpolierten `uv`, dann wie `face_normal_raw`. Ebenen und Netzzeilen ohne Newton.
+// Normale der Fläche `face` am Flächenpunkt nächst `world`: NEWTON_STEPS Newton-Schritte ab
+// dem interpolierten `uv` (jeder mit den Schutzregeln von `newton_uv`), dann wie
+// `face_normal_raw`. Ebenen und Netzzeilen ohne Newton.
 fn face_normal(face: u32, uv: vec2<f32>, world: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     if face >= arrayLength(&faces) {
         return normalize(fallback);
@@ -346,5 +349,9 @@ fn face_normal(face: u32, uv: vec2<f32>, world: vec3<f32>, fallback: vec3<f32>) 
     if f.kind == FACE_PLANE || f.kind > FACE_NURBS {
         return normal_of(f, uv, fallback);
     }
-    return normal_of(f, newton_uv(f, uv, world), fallback);
+    var t = uv;
+    for (var i = 0u; i < NEWTON_STEPS; i++) {
+        t = newton_uv(f, t, world);
+    }
+    return normal_of(f, t, fallback);
 }

@@ -38,6 +38,12 @@ pub const POLE_TANGENT_RATIO: f32 = 1e-4;
 /// uv_max + UV_MARGIN · Spanne]` verwirft der Shader und nimmt das interpolierte `(u, v)`.
 pub const UV_MARGIN: f32 = 1e-3;
 
+/// Newton-Schritte je Pixel von der interpolierten Lage zum nächsten Flächenpunkt. Einer
+/// reicht nicht, wo sich das Maß der Parameter über ein Dreieck stark ändert (Kegelstumpf,
+/// Ringe am Pol); zwei drücken den Fehler überall unter 1e-4 rad. Steht gleichlautend in
+/// `surface_eval.wgsl`.
+pub const NEWTON_STEPS: u32 = 2;
+
 /// WGSL-Modul der exakten Flächenauswertung (Flächentabelle, Steuerpunkte, Knoten in Gruppe 1,
 /// Bindungen 1–3); wird dem Analyse-Shader vorangestellt.
 pub const SURFACE_EVAL_WGSL: &str = include_str!("surface_eval.wgsl");
@@ -148,6 +154,10 @@ pub struct AnalysisData {
     /// NURBS-Flächen, deren Kernel-Normale an mindestens einem ihrer Netzpunkte `DVec3::ZERO`
     /// ist; dort greift im Shader der Rückfall je Pixel.
     pub pole_faces: usize,
+    /// Kopien von Eckpunkten an einer Parameter-Entartung (Pol, Kegelspitze): `(Kopie,
+    /// Original)` als Indizes in `vertices`. Je Dreieck eine Kopie mit dem mittleren `u` der
+    /// beiden anderen Ecken; die Kopien eines Körpers folgen direkt auf seine Netzpunkte.
+    pub vertex_copies: Vec<(u32, u32)>,
 }
 
 fn f4(v: DVec3) -> [f32; 4] {
@@ -326,10 +336,12 @@ pub fn build_analysis(
             continue;
         }
         // Alle Eckpunkte und Flächenzeilen müssen mit `u32` adressierbar bleiben.
+        // Obergrenze: jeder Index kann eine Kopie an einer Entartung bekommen.
         let fits = data
             .vertices
             .len()
             .checked_add(mesh.positions.len())
+            .and_then(|n| n.checked_add(mesh.indices.len()))
             .is_some_and(|n| n <= u32::MAX as usize)
             && data
                 .faces
@@ -358,14 +370,15 @@ pub fn build_analysis(
                     ..AnalysisVertex::zeroed()
                 }),
         );
+        let mut indices: Vec<u32> = mesh.indices.iter().map(|i| i + vertex_base).collect();
+        let first_copy = data.vertex_copies.len();
         match entry.solid {
             Some(solid) if !is_mesh_body(entry) => {
-                add_faces(&mut data, solid, mesh, vertex_base, limits);
+                add_faces(&mut data, solid, mesh, vertex_base, &mut indices, limits);
             }
             _ => data.faces.push(mesh_face(1.0, (DVec2::ZERO, DVec2::ZERO))),
         }
-        data.indices
-            .extend(mesh.indices.iter().map(|i| i + vertex_base));
+        data.indices.extend(indices);
         data.bodies.push(entry.body);
         paint(
             &mut data.vertices[vertex_base as usize..],
@@ -375,16 +388,20 @@ pub fn build_analysis(
             styles,
             palette,
         );
+        copy_looks(&mut data.vertices, &data.vertex_copies[first_copy..]);
     }
     data
 }
 
 /// Flächenzeilen eines Körpers mit exakten Flächen; setzt `face` und `uv` seiner Eckpunkte.
+/// `indices` sind die Indizes des Körpers (schon um `vertex_base` verschoben); Ecken an einer
+/// Parameter-Entartung werden je Dreieck durch eine Kopie ersetzt ([`split_singular_corners`]).
 fn add_faces(
     data: &mut AnalysisData,
     solid: &Solid,
     mesh: &Mesh,
     vertex_base: u32,
+    indices: &mut [u32],
     limits: &AnalysisLimits,
 ) {
     for range in &mesh.face_ranges {
@@ -442,7 +459,77 @@ fn add_faces(
                 data.pole_faces += 1;
             }
         }
+        if gpu.kind != FACE_MESH {
+            let tris = &mut indices[start.min(end)..end];
+            split_singular_corners(data, &face.surface, mesh, vertex_base, tris);
+        }
         data.faces.push(gpu);
+    }
+}
+
+/// Liegt der Flächenparameter `uv` (Kernel-Parameter) auf einer Entartung, an der ein Punkt zu
+/// allen `u` gehört (Kugelpol, Kegelspitze, Pol einer NURBS-Fläche)?
+fn is_singular(surface: &Surface, uv: DVec2) -> bool {
+    match surface {
+        Surface::Sphere { .. } => uv.y.cos().abs() < 1e-9,
+        Surface::Cone { radius, slope, .. } => {
+            let r = radius + slope * uv.y;
+            r.abs() <= 1e-9 * radius.abs().max((slope * uv.y).abs())
+        }
+        Surface::Nurbs(d) => d.surface().normal(uv.x, uv.y) == DVec3::ZERO,
+        _ => false,
+    }
+}
+
+/// Am Pol oder an der Kegelspitze teilen sich mehrere Dreiecke einen Netzpunkt mit
+/// willkürlichem `u`; interpoliert wäre `u` im ganzen Fächer falsch (bis π bei einem einzigen
+/// Polpunkt). Darum bekommt jedes Dreieck eine eigene Kopie dieser Ecke mit dem mittleren `u`
+/// der beiden anderen Ecken (`v`, Lage und Netznormale bleiben). Nur das Analyse-Netz.
+fn split_singular_corners(
+    data: &mut AnalysisData,
+    surface: &Surface,
+    mesh: &Mesh,
+    vertex_base: u32,
+    tris: &mut [u32],
+) {
+    // Nur Netzpunkte des Körpers (Kernel-Parameter aus dem Netz), nie schon gemachte Kopien.
+    let singular = |i: u32| {
+        i.checked_sub(vertex_base)
+            .and_then(|local| mesh.uvs.get(local as usize))
+            .is_some_and(|&uv| is_singular(surface, uv))
+    };
+    let end = vertex_base.saturating_add(mesh.positions.len() as u32);
+    let (tris, _) = tris.as_chunks_mut::<3>();
+    for t in tris {
+        let original = *t;
+        // Kaputte Indizes (außerhalb der Netzpunkte) lassen das Dreieck unverändert.
+        if original.iter().any(|&i| !(vertex_base..end).contains(&i)) {
+            continue;
+        }
+        for k in 0..3 {
+            if !singular(original[k]) {
+                continue;
+            }
+            let a = data.vertices[original[(k + 1) % 3] as usize].uv[0];
+            let b = data.vertices[original[(k + 2) % 3] as usize].uv[0];
+            let mut copy = data.vertices[original[k] as usize];
+            copy.uv[0] = 0.5 * (a + b);
+            let index = data.vertices.len() as u32;
+            data.vertices.push(copy);
+            data.vertex_copies.push((index, original[k]));
+            t[k] = index;
+        }
+    }
+}
+
+/// Kopien an Entartungen sehen aus wie ihr Original (Farbe, Glanz, Hervorhebung).
+fn copy_looks(vertices: &mut [AnalysisVertex], copies: &[(u32, u32)]) {
+    for &(copy, original) in copies {
+        let o = vertices[original as usize];
+        let c = &mut vertices[copy as usize];
+        c.color = o.color;
+        c.gloss = o.gloss;
+        c.tint = o.tint;
     }
 }
 
@@ -510,8 +597,18 @@ pub fn restyle_analysis(
             styles,
             palette,
         );
-        base = end;
+        // Die Kopien an Entartungen folgen direkt auf die Netzpunkte des Körpers.
+        let first = data.vertex_copies.partition_point(|c| (c.0 as usize) < end);
+        let copies = data.vertex_copies[first..]
+            .iter()
+            .enumerate()
+            .take_while(|(k, c)| c.0 as usize == end + k)
+            .count();
+        base = end + copies;
     }
+    let copies = std::mem::take(&mut data.vertex_copies);
+    copy_looks(&mut data.vertices, &copies);
+    data.vertex_copies = copies;
     debug_assert!(
         drawn.peek().is_none(),
         "restyle_analysis: bodies differ from the build"

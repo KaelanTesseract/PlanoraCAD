@@ -4,8 +4,8 @@
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use planora_render::analysis::{
     DEGENERATE_SIN, FACE_CONE, FACE_CYLINDER, FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE,
-    FACE_TORUS, GpuFace, MAX_GPU_DEGREE, POLE_TANGENT_RATIO, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL,
-    UV_MARGIN,
+    FACE_TORUS, GpuFace, MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, SURFACE_EVAL_WGSL,
+    SURFACE_STUB_WGSL, UV_MARGIN,
 };
 
 const PROBE_NORMALS_WGSL: &str = include_str!("probe_normals.wgsl");
@@ -103,6 +103,7 @@ fn constants_match_cpu() {
         format!("const UV_MARGIN: f32 = {};", UV_MARGIN),
         format!("const POLE_TANGENT_RATIO: f32 = {};", POLE_TANGENT_RATIO),
         format!("const MAX_GPU_DEGREE: u32 = {}u;", MAX_GPU_DEGREE),
+        format!("const NEWTON_STEPS: u32 = {}u;", NEWTON_STEPS),
         format!("const FACE_PLANE: u32 = {}u;", FACE_PLANE),
         format!("const FACE_CYLINDER: u32 = {}u;", FACE_CYLINDER),
         format!("const FACE_CONE: u32 = {}u;", FACE_CONE),

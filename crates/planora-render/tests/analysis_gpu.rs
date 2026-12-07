@@ -9,13 +9,13 @@ mod analysis_common;
 use analysis_common::{gpu, k, nurbs_sphere_solid, opts, run_compute, storage_entry};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
-use planora_kernel::{Kernel, Solid, Surface};
+use planora_kernel::{Kernel, ProfileLoop, Segment, Solid, Surface};
 use planora_math::nurbs::NurbsSurface;
 use planora_math::{DMat3, DMat4, DVec2, DVec3, Frame};
 use planora_mesh::tessellate;
 use planora_render::analysis::{
-    AnalysisBody, AnalysisData, AnalysisLimits, FACE_MESH, FACE_NURBS, GpuFace, SURFACE_EVAL_WGSL,
-    UV_MARGIN, build_analysis, gpu_face,
+    AnalysisBody, AnalysisData, AnalysisLimits, FACE_MESH, FACE_NURBS, GpuFace, NEWTON_STEPS,
+    SURFACE_EVAL_WGSL, build_analysis, gpu_face,
 };
 use planora_render::{Highlight, Palette};
 use std::collections::BTreeSet;
@@ -446,109 +446,38 @@ fn mesh_face_uses_fallback() {
     }
 }
 
-/// Lage einer Kante zu einer entarteten Stelle der Fläche (Pol, Kegelspitze: `∂P/∂u = 0`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Near {
-    /// Ein Endpunkt liegt auf der entarteten Stelle.
-    PoleFan,
-    /// Ein Endpunkt ist Nachbar eines Punkts auf der entarteten Stelle (erster Ring).
-    PoleRing,
+/// Kegelstumpf (Radius 4 unten, 2 oben, Höhe 6): Kegelmantel ohne Spitze, die Mantellinie in
+/// einem Stück, der Radius ändert sich über ein Dreieck um den Faktor 2.
+fn cone_frustum() -> Solid {
+    let chain = ProfileLoop {
+        start: DVec2::ZERO,
+        segments: vec![
+            Segment::Line {
+                to: DVec2::new(4.0, 0.0),
+            },
+            Segment::Line {
+                to: DVec2::new(2.0, 6.0),
+            },
+            Segment::Line {
+                to: DVec2::new(0.0, 6.0),
+            },
+        ],
+    };
+    k().revolve(&chain, &Frame::WORLD).expect("cone frustum")
 }
-
-/// Kanten, an denen **ein** Newton-Schritt die Schranke [`MAX_ANGLE`] nachweislich nicht
-/// erreicht (Spec: ein Schritt je Pixel). Nachweis im Test: auch ein exakter Schritt in `f64`
-/// bleibt dort über der Schranke. `measured` = größter gemessener GPU-Fehler; geprüft wird
-/// `err < measured · 1,5`. Offener Punkt für Task 10 (`offene-punkte.md`).
-///
-/// Begründung: An einem Pol (Kugel, NURBS-Kugel) oder einer Kegelspitze gehört ein Netzpunkt
-/// zu allen `u`; sein `u` im Netz ist willkürlich. Das interpolierte `u` einer Kante dorthin
-/// weicht um bis zu einen halben Fächerwinkel ab (die NURBS-Vernetzung teilt sich den Polpunkt
-/// mit `u` = Bereichsanfang, dort um bis zu π). Im ersten Ring daneben ändert sich der
-/// Ringradius von Netzpunkt zu Netzpunkt um den Faktor 2, die Diagonalen haben einen ebenso
-/// großen `u`-Fehler. Der Gauß-Newton-Schritt drückt den Fehler nur auf sein Quadrat; bei der
-/// Kugel bleibt in `v` etwa `½ · sin v · cos v · Δu²`.
-struct OneStepLimit {
-    body: &'static str,
-    near: Near,
-    measured: f64,
-}
-
-const ONE_STEP_LIMITS: [OneStepLimit; 4] = [
-    OneStepLimit {
-        body: "sphere r=10",
-        near: Near::PoleFan,
-        measured: 4.72e-4,
-    },
-    OneStepLimit {
-        body: "sphere r=10",
-        near: Near::PoleRing,
-        measured: 1.60e-4,
-    },
-    OneStepLimit {
-        body: "cone",
-        near: Near::PoleFan,
-        measured: 5.38e-4,
-    },
-    OneStepLimit {
-        body: "nurbs sphere r=10",
-        near: Near::PoleFan,
-        measured: 4.65e-2,
-    },
-];
 
 /// Eine Sehnenmitte eines echten Netzes: Zeile der Flächentabelle, interpoliertes uv (GPU,
-/// verschoben), Sehnenmitte in Welt, Bezugsnormale des Kernels (`project` → `normal · sign`)
-/// und Fehler eines exakten Newton-Schritts in `f64`.
+/// verschoben), Sehnenmitte in Welt, Bezugsnormale des Kernels (`project` → `normal · sign`).
 struct ChordMid {
     row: u32,
     uv: DVec2,
     world: DVec3,
     fallback: DVec3,
     reference: DVec3,
-    near: Option<Near>,
-    exact_step_error: f64,
 }
 
-/// Erste Ableitungen der Kernel-Fläche bei `uv` (Zentraldifferenz in `f64`).
-fn tangents(s: &Surface, uv: DVec2) -> (DVec3, DVec3) {
-    let h = 1e-6;
-    let su = (s.point(uv.x + h, uv.y) - s.point(uv.x - h, uv.y)) / (2.0 * h);
-    let sv = (s.point(uv.x, uv.y + h) - s.point(uv.x, uv.y - h)) / (2.0 * h);
-    (su, sv)
-}
-
-/// Entartete Stelle (`∂P/∂u` oder `∂P/∂v` verschwindet gegenüber der anderen Ableitung).
-fn is_singular(s: &Surface, uv: DVec2) -> bool {
-    let (su, sv) = tangents(s, uv);
-    su.length().min(sv.length()) < 1e-6 * su.length().max(sv.length())
-}
-
-/// Ein exakter Newton-Schritt in `f64` wie `newton_uv` im Shader (gleiche Regeln: Ebene ohne
-/// Schritt, Ergebnis nur im erweiterten Bereich `[lo, hi]`). Nur Nachweis für die Ausnahmen.
-fn exact_step(s: &Surface, uv: DVec2, world: DVec3, lo: DVec2, hi: DVec2) -> DVec2 {
-    if matches!(s, Surface::Plane { .. }) {
-        return uv;
-    }
-    let (su, sv) = tangents(s, uv);
-    let d = world - s.point(uv.x, uv.y);
-    let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
-    let det = a * c - b * b;
-    let r = DVec2::new(su.dot(d), sv.dot(d));
-    let next = uv + DVec2::new(c * r.x - b * r.y, a * r.y - b * r.x) / det;
-    let margin = UV_MARGIN as f64 * (hi - lo);
-    let (lo, hi) = (lo - margin, hi + margin);
-    if det.is_nan()
-        || det <= 0.0
-        || !next.is_finite()
-        || next.cmplt(lo).any()
-        || next.cmpgt(hi).any()
-    {
-        return uv;
-    }
-    next
-}
-
-/// Alle Kantenmitten aller Dreiecke des Körpers (ohne doppelte Kanten).
+/// Alle Kantenmitten aller Dreiecke des Körpers (ohne doppelte Kanten), aus dem Analyse-Netz
+/// (mit den Kopien an Polen und Kegelspitzen, wie es der Shader bekommt).
 fn chord_midpoints(solid: &Solid) -> (Table, Vec<ChordMid>) {
     let mesh = tessellate(solid, &opts(0.05)).expect("tessellation");
     let data = build_analysis(
@@ -570,11 +499,6 @@ fn chord_midpoints(solid: &Solid) -> (Table, Vec<ChordMid>) {
     let mut mids = Vec::new();
     for (row, range) in mesh.face_ranges.iter().enumerate() {
         let face = &solid.faces[range.face];
-        let surface = &face.surface;
-        let gpu = &data.faces[row];
-        let shift = shift(surface);
-        let (lo, hi) = (f2(gpu.uv_min) + shift, f2(gpu.uv_max) + shift);
-        let kernel_uv = |i: u32| f2(data.vertices[i as usize].uv) + shift;
         let first = range.first_index as usize;
         let tris = &data.indices[first..first + range.index_count as usize];
         let mut edges = BTreeSet::new();
@@ -583,51 +507,23 @@ fn chord_midpoints(solid: &Solid) -> (Table, Vec<ChordMid>) {
                 edges.insert((a.min(b), a.max(b)));
             }
         }
-        let singular: BTreeSet<u32> = edges
-            .iter()
-            .flat_map(|&(a, b)| [a, b])
-            .filter(|&i| is_singular(surface, kernel_uv(i)))
-            .collect();
-        let ring: BTreeSet<u32> = edges
-            .iter()
-            .filter_map(
-                |&(a, b)| match (singular.contains(&a), singular.contains(&b)) {
-                    (true, false) => Some(b),
-                    (false, true) => Some(a),
-                    _ => None,
-                },
-            )
-            .collect();
         for (a, b) in edges {
             let (va, vb) = (&data.vertices[a as usize], &data.vertices[b as usize]);
             let world = 0.5 * (p(va.position) + p(vb.position));
-            let (pu, pv) = surface.project(world);
-            let reference = surface.normal(pu, pv) * sign(face.same_sense);
-            let uv = 0.5 * (f2(va.uv) + f2(vb.uv));
-            let step = exact_step(surface, uv + shift, world, lo, hi);
-            let exact = surface.normal(step.x, step.y) * sign(face.same_sense);
-            let near = if singular.contains(&a) || singular.contains(&b) {
-                Some(Near::PoleFan)
-            } else if ring.contains(&a) || ring.contains(&b) {
-                Some(Near::PoleRing)
-            } else {
-                None
-            };
+            let (pu, pv) = face.surface.project(world);
             mids.push(ChordMid {
                 row: row as u32,
-                uv,
+                uv: 0.5 * (f2(va.uv) + f2(vb.uv)),
                 world,
                 fallback: (p(va.normal) + p(vb.normal)).normalize(),
-                reference,
-                near,
-                exact_step_error: angle(exact, reference),
+                reference: face.surface.normal(pu, pv) * sign(face.same_sense),
             });
         }
     }
     (Table::from_analysis(&data), mids)
 }
 
-/// Winkelfehler der Probe je Kantenmitte, mit oder ohne Newton-Schritt.
+/// Winkelfehler der Probe je Kantenmitte, mit den Newton-Schritten des Shaders oder ohne.
 fn chord_errors(table: &Table, mids: &[ChordMid], newton: bool) -> Option<Vec<f64>> {
     let queries: Vec<Query> = mids
         .iter()
@@ -643,11 +539,30 @@ fn chord_errors(table: &Table, mids: &[ChordMid], newton: bool) -> Option<Vec<f6
     )
 }
 
+/// Größter Fehler (NaN zählt als größter) und seine Stelle.
+fn worst(errors: &[f64]) -> (usize, f64) {
+    errors
+        .iter()
+        .copied()
+        .enumerate()
+        .fold(
+            (0, 0.0),
+            |acc, (i, e)| {
+                if e.is_nan() || e > acc.1 { (i, e) } else { acc }
+            },
+        )
+}
+
+/// Spec: an Sehnenmitten (Mitten aller Dreieckskanten des echten Netzes) weicht die Normale nach
+/// den Newton-Schritten um weniger als 1e-4 rad von der exakten Normale am nächsten Flächenpunkt
+/// ab; ohne Schritte nicht. Alle Kanten, keine Ausnahme (auch Pol- und Spitzenfächer).
 #[test]
-fn newton_step_removes_chord_error() {
-    let bodies: [(&str, Solid); 3] = [
+fn newton_steps_remove_chord_error() {
+    assert_eq!(NEWTON_STEPS, 2);
+    let bodies: [(&str, Solid); 4] = [
         ("sphere r=10", k().make_sphere(10.0).expect("sphere")),
         ("cone", k().make_cone(4.0, 6.0).expect("cone")),
+        ("cone frustum", cone_frustum()),
         ("nurbs sphere r=10", nurbs_sphere_solid(10.0)),
     ];
     for (name, solid) in &bodies {
@@ -659,49 +574,18 @@ fn newton_step_removes_chord_error() {
         let Some(without) = chord_errors(&table, &mids, false) else {
             return;
         };
-        // Alle Kanten: unter der Schranke oder in der benannten Ausnahmeliste.
-        let mut used = vec![false; ONE_STEP_LIMITS.len()];
-        for (m, &err) in mids.iter().zip(&with) {
-            if err < MAX_ANGLE {
-                continue;
-            }
-            let Some(index) = ONE_STEP_LIMITS
-                .iter()
-                .position(|l| l.body == *name && Some(l.near) == m.near)
-            else {
-                panic!(
-                    "{name}: Newton leaves {err:e} rad at {} (uv {}, {:?}), not an exception",
-                    m.world, m.uv, m.near
-                );
-            };
-            let limit = &ONE_STEP_LIMITS[index];
-            assert!(
-                m.exact_step_error >= MAX_ANGLE,
-                "{name}: an exact f64 step reaches {:e} rad at {}, so the GPU must too \
-                 (got {err:e})",
-                m.exact_step_error,
-                m.world
-            );
-            assert!(
-                err < limit.measured * 1.5,
-                "{name}: {:?} edge at {} leaves {err:e} rad, measured {:e}",
-                limit.near,
-                m.world,
-                limit.measured
-            );
-            used[index] = true;
-        }
-        for (limit, used) in ONE_STEP_LIMITS.iter().zip(&used) {
-            assert!(
-                limit.body != *name || *used,
-                "{name}: exception {:?} no longer needed, remove it",
-                limit.near
-            );
-        }
-        let worst_raw = without.iter().copied().fold(0.0, f64::max);
+        let (i, err) = worst(&with);
         assert!(
-            worst_raw > MAX_ANGLE,
-            "{name}: without Newton the chord error must show ({worst_raw:e} rad)"
+            err < MAX_ANGLE,
+            "{name}: Newton leaves {err:e} rad at {} (uv {}, {} edges)",
+            mids[i].world,
+            mids[i].uv,
+            mids.len()
+        );
+        let (_, raw) = worst(&without);
+        assert!(
+            raw > MAX_ANGLE,
+            "{name}: without Newton the chord error must show ({raw:e} rad)"
         );
     }
 }

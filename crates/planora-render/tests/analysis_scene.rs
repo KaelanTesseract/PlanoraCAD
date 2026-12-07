@@ -527,6 +527,117 @@ fn face_draw_ranges_skip_analysed_bodies() {
     assert!(face_draw_ranges(&bodies, &[0, 1, 2]).is_empty());
 }
 
+/// Zebra Task 5: am Pol (Kugel, NURBS-Kugel) und an der Kegelspitze bekommt jedes Dreieck eine
+/// eigene Kopie der Ecke mit dem mittleren `u` der beiden anderen Ecken; Lage, Netznormale,
+/// `v`, Fläche und Aussehen bleiben. Ebene Körper bekommen keine Kopien.
+#[test]
+fn singular_corners_get_one_copy_per_triangle() {
+    let bodies = [
+        ("sphere", k().make_sphere(10.0).unwrap()),
+        ("cone", k().make_cone(4.0, 6.0).unwrap()),
+        ("nurbs sphere", nurbs_sphere_solid(10.0)),
+    ];
+    for (name, solid) in &bodies {
+        let mesh = mesh_of(solid);
+        let data = analyse(solid, &mesh);
+        let copies = &data.vertex_copies;
+        assert!(
+            !copies.is_empty(),
+            "{name}: pole/apex corners must be copied"
+        );
+        assert_eq!(
+            data.vertices.len(),
+            mesh.positions.len() + copies.len(),
+            "{name}: copies follow the mesh points"
+        );
+        assert_eq!(data.indices.len(), mesh.indices.len());
+        for (k, &(copy, original)) in copies.iter().enumerate() {
+            assert_eq!(
+                copy as usize,
+                mesh.positions.len() + k,
+                "{name}: copy order"
+            );
+            let (c, o) = (
+                &data.vertices[copy as usize],
+                &data.vertices[original as usize],
+            );
+            assert_eq!(
+                (c.position, c.normal, c.uv[1], c.face, c.slot),
+                (o.position, o.normal, o.uv[1], o.face, o.slot),
+                "{name}: only u changes"
+            );
+            assert_eq!((c.color, c.gloss, c.tint), (o.color, o.gloss, o.tint));
+            // Genau ein Dreieck nutzt die Kopie; ihr u ist das Mittel der beiden anderen Ecken.
+            let uses: Vec<usize> = (0..data.indices.len())
+                .filter(|&i| data.indices[i] == copy)
+                .collect();
+            assert_eq!(uses.len(), 1, "{name}: one triangle per copy");
+            let t = uses[0] / 3 * 3;
+            let others: Vec<u32> = (t..t + 3)
+                .filter(|&i| i != uses[0])
+                .map(|i| data.indices[i])
+                .collect();
+            let mean = 0.5
+                * (data.vertices[others[0] as usize].uv[0]
+                    + data.vertices[others[1] as usize].uv[0]);
+            assert_eq!(c.uv[0], mean, "{name}: copy takes the mean u");
+            // Das Original (Netzpunkt an der Entartung) wird nicht mehr gezeichnet.
+            assert!(
+                !data.indices.contains(&original),
+                "{name}: the shared pole point is replaced in every triangle"
+            );
+        }
+        // Die Kopien gehören zu genau den Netzpunkten an Pol bzw. Spitze.
+        for &(_, original) in copies {
+            let p = DVec3::from_array(data.vertices[original as usize].position.map(f64::from));
+            let at_tip = if *name == "cone" {
+                (p - DVec3::new(0.0, 0.0, 6.0)).length() < 1e-6
+            } else {
+                (p.z.abs() - 10.0).abs() < 1e-6 && p.truncate().length() < 1e-6
+            };
+            assert!(at_tip, "{name}: copied point {p} is not at a pole/apex");
+        }
+    }
+    let solid = centered_box();
+    let mesh = mesh_of(&solid);
+    assert!(analyse(&solid, &mesh).vertex_copies.is_empty());
+}
+
+/// Neues Aussehen erreicht auch die Kopien an den Polen (wie beim Bau).
+#[test]
+fn restyle_reaches_pole_copies() {
+    let solid = k().make_sphere(10.0).unwrap();
+    let mesh = mesh_of(&solid);
+    let bodies = [AnalysisBody {
+        body: 0,
+        mesh: &mesh,
+        solid: Some(&solid),
+        slot: 0,
+    }];
+    let palette = Palette::dark();
+    let highlight = Highlight {
+        hover: None,
+        selected: Some(Pick::Face(FaceRef {
+            body: 0,
+            face: mesh.face_ranges[0].face,
+        })),
+    };
+    let built = build_analysis(
+        &bodies,
+        &highlight,
+        &[],
+        &[],
+        &palette,
+        &AnalysisLimits::default(),
+    );
+    let mut data = analyse(&solid, &mesh);
+    restyle_analysis(&mut data, &bodies, &highlight, &[], &[], &palette);
+    assert!(!data.vertex_copies.is_empty());
+    assert_eq!(data.vertices, built.vertices);
+    let (copy, _) = data.vertex_copies[0];
+    assert_ne!(data.vertices[copy as usize].tint, [0.0; 4]);
+}
+
 fn glam_zero() -> glam::Vec3 {
     glam::Vec3::ZERO
 }
