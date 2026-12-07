@@ -235,10 +235,14 @@ fn red_points(s: &AppState) -> usize {
 #[test]
 fn sharp_edges_turn_red_only_while_shown() {
     let mut s = AppState::new();
+    // Der Auftrag wartet, damit der Zustand „läuft noch“ sicher beobachtet wird.
+    s.sharp_edge_cache.delay = Duration::from_millis(300);
     let id = cube_with_analysis(&mut s, true);
     s.rebuild_scene();
-    // Bis der Auftrag fertig ist, bleiben die Kanten schwarz.
-    assert!(sharp_edges::sync(&mut s) || red_points(&s) > 0);
+    // Solange der Auftrag läuft, bleiben die Kanten schwarz.
+    assert!(sharp_edges::sync(&mut s), "job still running");
+    assert_eq!(red_points(&s), 0, "no red edges while the job runs");
+    assert!(!s.scene.line_vertices.is_empty());
     sharp_edges::settle(&mut s);
     let lines = s.bodies[0].mesh.edge_lines.len();
     assert_eq!(lines, 12, "cube has twelve edges");
@@ -285,13 +289,17 @@ fn sharp_edges_follow_the_body_state() {
     let mut s = AppState::new();
     cube_with_analysis(&mut s, true);
     sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 24);
     assert_eq!(s.sharp_edge_cache.started, 1);
     sharp_edges::settle(&mut s);
     assert_eq!(s.sharp_edge_cache.started, 1, "no new job without a change");
+    s.sharp_edge_cache.delay = Duration::from_millis(300);
     s.create_box(DVec3::new(5.0, 5.0, 5.0)).unwrap();
     s.rebuild_scene();
-    assert!(sharp_edges::sync(&mut s) || red_points(&s) > 0);
+    assert!(sharp_edges::sync(&mut s), "new job running");
+    assert_eq!(red_points(&s), 0, "old edges are gone while the job runs");
     sharp_edges::settle(&mut s);
+    assert_eq!(red_points(&s), 24, "the first cube is analysed");
     assert_eq!(s.sharp_edges.revision, s.bodies_revision);
 }
 

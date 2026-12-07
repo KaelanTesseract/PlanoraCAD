@@ -38,6 +38,8 @@ pub struct SharpEdgeCache {
     entries: HashMap<(BodyKey, u64), Entry>,
     /// Zahl der gestarteten Aufträge (für Tests).
     pub started: u32,
+    /// Nur für Tests: so lange wartet jeder Auftrag (abbrechbar), bevor er rechnet.
+    pub delay: std::time::Duration,
 }
 
 impl std::fmt::Debug for SharpEdgeCache {
@@ -127,10 +129,17 @@ fn sync_with(state: &mut AppState, block: bool) -> bool {
         if !cache.entries.contains_key(&(k, rev)) {
             let solid = state.bodies[i].solid.clone();
             cache.started += 1;
+            let delay = cache.delay;
             cache.entries.insert(
                 (k, rev),
                 Entry {
-                    job: Some(Job::spawn(move |_| sharp_edges(&solid))),
+                    job: Some(Job::spawn(move |p| {
+                        let until = std::time::Instant::now() + delay;
+                        while std::time::Instant::now() < until && !p.is_cancelled() {
+                            std::thread::sleep(std::time::Duration::from_millis(2));
+                        }
+                        sharp_edges(&solid)
+                    })),
                     result: None,
                 },
             );
