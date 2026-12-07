@@ -658,7 +658,7 @@ Im Fenster wählst du die Körper (in der Liste oder in der Ansicht), die Richtu
 
 Jede Analyse steht im Modellbrowser im Ordner „Analyse“ als „Zebra1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheinen keine Streifen. Dateien mit Zebra-Analysen haben das Dateiformat 30; ältere Programmversionen können sie nicht öffnen, ältere Dateien lädt das Programm unverändert.
 
-Die Streifen folgen der echten Fläche, auch bei Freiformflächen, und nicht den Dreiecken, mit denen das Programm den Körper zeichnet. Dadurch entstehen keine falschen Wellen. Netzkörper haben keine echte Fläche; dort folgen die Streifen dem Netz.
+Die Streifen folgen der echten Fläche, auch bei Freiformflächen, und nicht den Dreiecken, mit denen das Programm den Körper zeichnet. Dadurch entstehen keine falschen Wellen. Bei sehr großen oder sehr schmalen Freiformflächen rechnet das Programm mit dem Netz; das steht dann im Protokoll. Netzkörper haben keine echte Fläche; dort folgen die Streifen dem Netz.
 
 Ältere Grafikkarten: Kann die Grafikkarte die genaue Rechnung nicht, zeigt das Programm einen Hinweis und rechnet mit dem Netz. Die Streifen sind dann an gekrümmten Flächen etwas weniger genau. Es werden höchstens 32 Zebra-Analysen zugleich gezeichnet; die ältesten zeigen dann ihre Körper normal. Ist eine Analyse für die Grafikkarte zu groß, erscheint der Körper normal; das steht dann im Protokoll.
 
