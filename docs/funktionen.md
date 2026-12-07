@@ -668,12 +668,16 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Zebra (10e)“.
 
 ## Krümmungskarte
 
-Die Krümmungskarte (Menü „Prüfen“ → „Krümmungskarte …“) färbt die Körper nach der Wölbung ihrer Flächen. So siehst du, wo ein Körper flach ist, wo er rund ist und wo er sich wie ein Sattel nach zwei Seiten verschieden krümmt:
+Die Krümmungskarte (Menü „Prüfen“ → „Krümmungskarte …“) färbt die Körper nach der Wölbung ihrer Flächen. So siehst du, wo ein Körper flach ist, wo er rund ist und wo er sich wie ein Sattel nach zwei Seiten verschieden krümmt.
 
-- **Grün:** Die Fläche ist an dieser Stelle eben oder gerade, zum Beispiel die Seite eines Quaders oder die Längsrichtung eines Zylinders.
-- **Gelb bis Rot:** Die Fläche wölbt sich nach außen, wie eine Kugel von außen gesehen. Rot ist stärker gewölbt.
-- **Blau bis Violett:** Die Fläche wölbt sich nach innen, wie eine Mulde oder eine Bohrung.
-- **Sattel:** Bei der Art „Gauß“ zeigt ein Sattel die Farben von Blau bis Violett, weil sich die beiden Richtungen entgegengesetzt krümmen.
+Bei der Art „Gauß“ bedeuten die Farben:
+
+- **Grün:** Die Fläche ist flach oder nur in eine Richtung gebogen, zum Beispiel eine Ebene, ein Zylinder, eine Bohrung oder ein Kegel.
+- **Gelb bis Rot:** Die Fläche ist in beide Richtungen gleich herum gewölbt, also wie eine Kuppel oder eine Mulde. Eine Kugel von außen und von innen sieht gleich aus. Rot ist stärker gewölbt.
+- **Blau bis Violett:** Die Fläche ist sattelförmig: In einer Richtung wölbt sie sich nach außen, in der anderen nach innen.
+
+Bei „Hauptkrümmung Minimum“ und „Hauptkrümmung Maximum“ gibt es nur Grün, Gelb und Rot: je stärker die Fläche gebogen ist, desto roter, bis zur eingestellten Grenze.
+
 - **Grau:** Hier gibt es keinen sinnvollen Wert, zum Beispiel an der Spitze eines Kegels.
 
 Im Fenster wählst du die Körper (in der Liste oder in der Ansicht) und die „Art“: „Gauß“, „Hauptkrümmung Minimum“ oder „Hauptkrümmung Maximum“. Die Hauptkrümmungen sind die schwächste und die stärkste Krümmung an einer Stelle. Die „Darstellung“ ist „Glatt“ (ein weicher Farbverlauf) oder „Bänder“ (sieben Farbstufen mit harten Kanten). Bei „Gauß“ stellst du mit der „Skala“ (0 bis 100, vorgegeben 50) ein, wie schnell die Farben sich ändern; bei den Hauptkrümmungen steht stattdessen ein Grenzwert („Höchstgrenze“ bei „Hauptkrümmung Minimum“, „Mindestgrenze“ bei „Hauptkrümmung Maximum“), ab dem die Farbe volles Rot erreicht (vorgegeben je 0,1 1/mm; im Zoll-Modus 1/in). Dazu kommen die Deckkraft (vorgegeben 100 %) und „Hohe Qualität“ (vorgegeben aus), das jeden Bildpunkt mehrfach rechnet und die Ränder glättet. Die Ansicht zeigt jede Änderung sofort; „Abbrechen“ lässt alles beim Alten.
