@@ -131,17 +131,22 @@ fn cancel_flag_returns_none() {
 }
 
 #[test]
-fn cylinder_on_box_takes_the_ambiguous_contact_path() {
+fn cylinder_on_box_with_tangent_rim_is_a_contact() {
     let tol = Tolerance::default();
     let a = boxed(DVec3::splat(10.0), DVec3::ZERO);
     let cyl = make_cylinder(5.0, 10.0, &tol)
         .unwrap()
         .transformed(&DMat4::from_translation(DVec3::new(5.0, 5.0, 10.0)))
         .unwrap();
-    // Der Kern liefert hier AmbiguousContact (Zylinderboden liegt auf der Quaderfläche).
+    // Der Zylinderboden liegt auf der Quaderfläche, sein Rand berührt alle vier Kanten
+    // tangential. Früher lieferte der Kern dafür AmbiguousContact; seit die Krümmung tangential
+    // abgehende Schnittkurven ordnet, rechnet er die Lage: kein gemeinsames Volumen. Eine
+    // Berührlage, für die der Kern beim Schneiden noch AmbiguousContact meldet, gibt es nicht
+    // mehr verlässlich; den Weg dafür prüfen `ambiguous_contact_with_hit_is_*` in
+    // interference_job.rs.
     assert!(matches!(
         boolean(&a, &cyl, BoolOp::Intersection, &tol),
-        Err(BooleanError::AmbiguousContact)
+        Err(BooleanError::EmptyResult)
     ));
     assert!(matches!(run(&a, &cyl, false).outcome, PairOutcome::Clear));
     assert!(matches!(

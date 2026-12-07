@@ -196,6 +196,20 @@ pub fn cut_body(
     plane: &SectionPlane,
     tol: &Tolerance,
 ) -> Result<CutOutcome, String> {
+    cut_body_with(solid, body, plane, |cutter| {
+        boolean(solid, cutter, BoolOp::Difference, tol)
+    })
+}
+
+/// Wie [`cut_body`]; `subtract` zieht den Schneidequader vom Körper ab. Getrennt, damit sich der
+/// zweite Versuch nach einem Kernel-Fehler (S3) ohne eine Lage prüfen lässt, an der der Kernel
+/// gerade scheitert.
+fn cut_body_with(
+    solid: &Solid,
+    body: usize,
+    plane: &SectionPlane,
+    mut subtract: impl FnMut(&Solid) -> Result<Solid, BooleanError>,
+) -> Result<CutOutcome, String> {
     let (a, da) = plane
         .axis()
         .ok_or_else(|| "no valid section plane".to_string())?;
@@ -230,7 +244,7 @@ pub fn cut_body(
             Side::Cut => {}
         }
         let cutter = cutter_box(lo, hi, a, da, offset, body)?;
-        match boolean(solid, &cutter, BoolOp::Difference, tol) {
+        match subtract(&cutter) {
             Ok(out) => return Ok(CutOutcome::Cut { solid: out, nudged }),
             Err(BooleanError::EmptyResult) => return Ok(CutOutcome::Removed),
             Err(BooleanError::InvalidInput(m)) => return Err(m),
@@ -619,4 +633,69 @@ fn cut_all(
         source,
         nudged,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Grenze des Schneidequaders an der Ebene (er reicht von dort in Richtung `−d`).
+    fn cutter_face(cutter: &Solid, a: usize, da: f64) -> f64 {
+        let (lo, hi) = solid_bounds(cutter).unwrap();
+        if da > 0.0 { hi[a] } else { lo[a] }
+    }
+
+    #[test]
+    fn a_kernel_failure_is_retried_once_with_the_nudged_plane() {
+        // S3, zweiter Versuch: Scheitert der Kernel an der Ebene selbst, wird einmal mit der um
+        // `SECTION_NUDGE_MM` zur behaltenen Seite verschobenen Ebene geschnitten. Früher löste
+        // das eine Ebene tangential an einer Bohrung aus; daran scheitert der Kernel nicht mehr,
+        // eine echte Lage dafür gibt es nicht verlässlich. Ohne Ecke nahe der Ebene.
+        let tol = Tolerance::default();
+        let s = make_box(DVec3::new(30.0, 20.0, 10.0), &tol).unwrap();
+        let p = SectionPlane {
+            kind: ViewKind::Top,
+            offset: 5.0,
+        };
+        let (a, da) = p.axis().unwrap();
+        let mut faces = Vec::new();
+        let out = cut_body_with(&s, 0, &p, |cutter| {
+            faces.push(cutter_face(cutter, a, da));
+            if faces.len() == 1 {
+                Err(BooleanError::AmbiguousContact)
+            } else {
+                boolean(&s, cutter, BoolOp::Difference, &tol)
+            }
+        })
+        .unwrap();
+        assert_eq!(faces.len(), 2);
+        assert!((faces[0] - 5.0).abs() < 1e-12, "{faces:?}");
+        assert!(
+            (faces[1] - (5.0 + da * SECTION_NUDGE_MM)).abs() < 1e-12,
+            "{faces:?}"
+        );
+        let CutOutcome::Cut { solid, nudged } = out else {
+            panic!("expected a cut, got {out:?}");
+        };
+        assert!(nudged);
+        planora_kernel::validate(&solid).unwrap();
+        assert_eq!(cut_faces(&solid).len(), 1);
+    }
+
+    #[test]
+    fn a_second_kernel_failure_is_reported() {
+        let tol = Tolerance::default();
+        let s = make_box(DVec3::new(30.0, 20.0, 10.0), &tol).unwrap();
+        let p = SectionPlane {
+            kind: ViewKind::Top,
+            offset: 5.0,
+        };
+        let mut calls = 0;
+        let out = cut_body_with(&s, 0, &p, |_| {
+            calls += 1;
+            Err(BooleanError::AmbiguousContact)
+        });
+        assert!(out.is_err());
+        assert_eq!(calls, 2);
+    }
 }

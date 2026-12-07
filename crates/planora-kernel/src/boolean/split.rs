@@ -245,18 +245,37 @@ fn angle(n: DVec3, e1: DVec3, t: DVec3) -> f64 {
     t.dot(e2).atan2(t.dot(e1))
 }
 
-/// Krümmung des Stücks `s` am Bruchteil `f` in Laufrichtung, um `n` gemessen: > 0 heißt, das
-/// Stück dreht links herum (zu größeren Winkeln von [`angle`]). Auf gekrümmten Flächen ist das
-/// die geodätische Krümmung (der Anteil längs `n` fällt im Spatprodukt weg). Zwei Kurven mit
-/// gleicher Richtung an einem Knoten liegen kurz dahinter bei `Winkel + Krümmung · s / 2`;
-/// die Krümmung ordnet sie also, wo der Winkel allein gleich ist (tangentiale Berührung).
-fn turn(n: DVec3, s: &Seg, f: f64) -> f64 {
+/// Krümmung eines Stücks an einem Knoten für das Drehsystem.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Turn {
+    /// Krümmung um `n` gemessen: > 0 heißt, das Stück dreht links herum (zu größeren Winkeln
+    /// von [`angle`]). Auf gekrümmten Flächen ist das die geodätische Krümmung (der Anteil
+    /// längs `n` fällt im Spatprodukt weg).
+    k: f64,
+    /// Betrag der ganzen Raumkrümmung (0 nur bei Geraden). Maßstab für die Unsicherheit von
+    /// `k`: `k` ist die Projektion des Krümmungsvektors auf die Querrichtung in der Fläche;
+    /// ist diese Richtung (Flächennormale am Knoten, Tangente) nur auf einen Winkel `δ` genau,
+    /// ist `k` nur auf `δ · full` genau – auch dann, wenn `k` selbst fast 0 ist (Meridian einer
+    /// Kugel: geodätisch 0, berechnet ~1e-16, Raumkrümmung 1/r).
+    full: f64,
+}
+
+/// Krümmung des Stücks `s` am Bruchteil `f` in Laufrichtung, um `n` gemessen (siehe [`Turn`]).
+/// Zwei Kurven mit gleicher Richtung an einem Knoten liegen kurz dahinter bei
+/// `Winkel + Krümmung · s / 2`; die Krümmung ordnet sie also, wo der Winkel allein gleich ist
+/// (tangentiale Berührung).
+fn turn(n: DVec3, s: &Seg, f: f64) -> Turn {
     let t = s.tangent_at(f);
     let l = t.length();
     if l <= 0.0 || !l.is_finite() {
-        return 0.0;
+        return Turn { k: 0.0, full: 0.0 };
     }
-    t.cross(s.curve.second_derivative(s.param(f))).dot(n) / (l * l * l)
+    let c = t.cross(s.curve.second_derivative(s.param(f)));
+    let l3 = l * l * l;
+    Turn {
+        k: c.dot(n) / l3,
+        full: c.length() / l3,
+    }
 }
 
 /// Rundungsschranke für Winkel am Knoten (wie bisher für Geraden).
@@ -270,9 +289,13 @@ const DIR_EPS: f64 = 1e-9;
 /// Faktor ~50 Reserve und liegt weit unter jedem konstruktiv gemeinten Winkel.
 const TANGENT_DIR_SLACK: f64 = 1e-6;
 
-/// Gleiche Krümmung bis auf Rundung (relativ, wie [`DIR_EPS`]).
-fn same_turn(a: f64, b: f64) -> bool {
-    (a - b).abs() <= DIR_EPS * a.abs().max(b.abs())
+/// Gleiche Krümmung innerhalb der Unsicherheit: Die Querrichtung, auf die [`turn`] projiziert,
+/// steht nur so genau fest wie die Richtungen am Knoten ([`TANGENT_DIR_SLACK`]); der Fehler
+/// skaliert mit der ganzen Raumkrümmung, nicht mit `k`. Ein Maßstab relativ zu `k` allein hielte
+/// zwei geodätische Krümmungen aus Rundungsrauschen (beide ~1e-16 statt 0, etwa die zwei Seiten
+/// einer Kugelnaht) für verschieden. Geraden (`full` = 0) sind nur bei gleichem Wert gleich.
+fn same_turn(a: Turn, b: Turn) -> bool {
+    (a.k - b.k).abs() <= TANGENT_DIR_SLACK * a.full.max(b.full)
 }
 
 /// Kommt das Stück mit Winkelabstand `d` und Krümmung `k` im Drehsystem vor dem mit `bd`, `bk`?
@@ -281,9 +304,9 @@ fn same_turn(a: f64, b: f64) -> bool {
 /// bei gleicher Krümmung entscheidet dort weiter der Winkel, solange er über der Rundung liegt.
 /// Widersprechen sich Winkel und Krümmung, kreuzen sich die Kurven nach `2·Δd/Δk`; innerhalb
 /// der Schranke liegt das im Knoten selbst, dort gilt die Krümmung.
-fn comes_before(d: f64, k: f64, bd: f64, bk: f64) -> Option<bool> {
+fn comes_before(d: f64, k: Turn, bd: f64, bk: Turn) -> Option<bool> {
     let dd = d - bd;
-    let slack = if k == 0.0 && bk == 0.0 {
+    let slack = if k.full == 0.0 && bk.full == 0.0 {
         DIR_EPS
     } else {
         TANGENT_DIR_SLACK
@@ -291,7 +314,7 @@ fn comes_before(d: f64, k: f64, bd: f64, bk: f64) -> Option<bool> {
     if dd.abs() >= slack {
         Some(dd < 0.0)
     } else if !same_turn(k, bk) {
-        Some(k > bk)
+        Some(k.k > bk.k)
     } else if dd.abs() > DIR_EPS {
         Some(dd < 0.0)
     } else {
@@ -486,7 +509,7 @@ pub fn split_face(
         // Bestes Stück: kleinster Winkelabstand `d`; bei gleichem Winkel (tangential
         // abgehende Kurven) das mit der größeren Linkskrümmung, denn es liegt kurz hinter
         // dem Knoten bei einem größeren Winkel und damit näher an der Gegenrichtung.
-        let mut best: Option<(usize, f64, f64)> = None;
+        let mut best: Option<(usize, f64, Turn)> = None;
         let mut tie = false;
         for &o in &out_of[he.to] {
             let ang_o = angle(n, e1, hes[o].seg.tangent_at(0.0));
@@ -504,7 +527,7 @@ pub fn split_face(
                 if comes_before(to_twin, k_o, 0.0, k_twin).is_none() {
                     d = TAU;
                 } else if to_twin < TANGENT_DIR_SLACK && !same_turn(k_o, k_twin) {
-                    d = if k_o < k_twin { 0.0 } else { TAU };
+                    d = if k_o.k < k_twin.k { 0.0 } else { TAU };
                 }
             }
             match best {
@@ -713,31 +736,83 @@ pub fn split_face(
 mod tests {
     use super::*;
 
+    /// Krümmung einer Kurve in einer Ebene: geodätisch gleich räumlich.
+    fn plane(k: f64) -> Turn {
+        Turn { k, full: k.abs() }
+    }
+
     #[test]
     fn near_but_not_tangent_directions_keep_angle_order() {
         // 1e-5 rad Unterschied, kleiner Radius (k = 10), ohne Tangentialität: Der Winkel
         // entscheidet, gleich ob die Krümmung gleich ist oder entgegen der Winkelreihenfolge.
-        assert_eq!(comes_before(1.0, 10.0, 1.0 + 1e-5, 10.0), Some(true));
-        assert_eq!(comes_before(1.0 + 1e-5, 10.0, 1.0, 10.0), Some(false));
-        assert_eq!(comes_before(1.0, -10.0, 1.0 + 1e-5, 10.0), Some(true));
-        assert_eq!(comes_before(1.0 + 1e-5, 10.0, 1.0, -10.0), Some(false));
+        assert_eq!(
+            comes_before(1.0, plane(10.0), 1.0 + 1e-5, plane(10.0)),
+            Some(true)
+        );
+        assert_eq!(
+            comes_before(1.0 + 1e-5, plane(10.0), 1.0, plane(10.0)),
+            Some(false)
+        );
+        assert_eq!(
+            comes_before(1.0, plane(-10.0), 1.0 + 1e-5, plane(10.0)),
+            Some(true)
+        );
+        assert_eq!(
+            comes_before(1.0 + 1e-5, plane(10.0), 1.0, plane(-10.0)),
+            Some(false)
+        );
     }
 
     #[test]
     fn tangent_directions_are_ordered_by_curvature() {
         // Richtungsfehler einer doppelten Nullstelle (~1,5e-8): die Krümmung entscheidet.
         let noise = 1.46e-8;
-        assert_eq!(comes_before(1.0 + noise, 0.05, 1.0, 0.0), Some(true));
-        assert_eq!(comes_before(1.0, -0.05, 1.0 + noise, 0.0), Some(false));
-        assert_eq!(comes_before(1.0, 0.0, 1.0, 0.05), Some(false));
+        assert_eq!(
+            comes_before(1.0 + noise, plane(0.05), 1.0, plane(0.0)),
+            Some(true)
+        );
+        assert_eq!(
+            comes_before(1.0, plane(-0.05), 1.0 + noise, plane(0.0)),
+            Some(false)
+        );
+        assert_eq!(comes_before(1.0, plane(0.0), 1.0, plane(0.05)), Some(false));
     }
 
     #[test]
     fn equal_curvature_within_slack_uses_angle_then_ties() {
-        assert_eq!(comes_before(1.0, 0.05, 1.0 + 5e-7, 0.05), Some(true));
-        assert_eq!(comes_before(1.0, 0.05, 1.0 + 1e-10, 0.05), None);
+        assert_eq!(
+            comes_before(1.0, plane(0.05), 1.0 + 5e-7, plane(0.05)),
+            Some(true)
+        );
+        assert_eq!(
+            comes_before(1.0, plane(0.05), 1.0 + 1e-10, plane(0.05)),
+            None
+        );
         // zwei Geraden: reine Rundungsschranke
-        assert_eq!(comes_before(1.0, 0.0, 1.0 + 1e-8, 0.0), Some(true));
-        assert_eq!(comes_before(1.0, 0.0, 1.0 + 1e-10, 0.0), None);
+        assert_eq!(
+            comes_before(1.0, plane(0.0), 1.0 + 1e-8, plane(0.0)),
+            Some(true)
+        );
+        assert_eq!(comes_before(1.0, plane(0.0), 1.0 + 1e-10, plane(0.0)), None);
+    }
+
+    #[test]
+    fn geodesic_rounding_noise_is_equal_curvature() {
+        // Zwei Seiten der Naht einer Kugel r = 3 am selben Knoten (Gegenrichtung): Meridiane
+        // sind Geodäten, berechnet ~1e-16 mit verschiedenen Rundungsfehlern. Das ist gleiche
+        // Krümmung, kein Linksdrehen; früher griff hier der Krümmungsentscheid (Faltung
+        // zurück über die Naht, AmbiguousContact).
+        let a = Turn {
+            k: 1.4443179162947625e-16,
+            full: 1.0 / 3.0,
+        };
+        let b = Turn {
+            k: 1.4404629752370369e-16,
+            full: 1.0 / 3.0,
+        };
+        assert!(same_turn(a, b));
+        assert_eq!(comes_before(0.0, b, 0.0, a), None);
+        // echter Unterschied: Kreis r = 3 gegen Gerade an einer Kante
+        assert!(!same_turn(plane(1.0 / 3.0), plane(0.0)));
     }
 }

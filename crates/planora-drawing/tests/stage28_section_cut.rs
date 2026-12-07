@@ -295,17 +295,44 @@ fn nudge_only_for_corners_within_1e_4() {
     assert!((cut_area(&out) - 100.0).abs() < 1e-9);
 }
 
-#[test]
-fn plane_tangent_to_a_bore_is_nudged() {
-    // Bohrung längs x (Mittelachse y = 10, z = 5, r = 4); die Ebene z = 9 berührt sie.
+/// Quader 30 × 20 × 10 mit Bohrung längs x (Mittelachse y = 10, z = 5, r = 4), die Naht der
+/// Bohrung um `spin · π` um ihre Achse gedreht.
+fn bored_block(spin: f64) -> Solid {
     let b = boxs(30.0, 20.0, 10.0);
     let drill = k().make_cylinder(4.0, 34.0).unwrap();
     let rot = DMat4::from_translation(DVec3::new(-2.0, 10.0, 5.0))
-        * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
-    let s = diff(&b, &drill.transformed(&rot).unwrap());
-    let (out, nudged) = cut(&s, &plane(ViewKind::Top, 9.0));
+        * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2)
+        * DMat4::from_rotation_z(spin * std::f64::consts::PI);
+    diff(&b, &drill.transformed(&rot).unwrap())
+}
+
+#[test]
+fn plane_tangent_to_a_bore_is_cut_where_it_is() {
+    // Die Ebene z = 9 berührt die Bohrung längs ihrer obersten Linie. Früher scheiterte der
+    // Kernel dort (AmbiguousContact) und die Ebene wurde verschoben; seit die Krümmung tangential
+    // abgehende Schnittkurven ordnet, schneidet er genau: volle Fläche 30 × 20 (die Bohrung hat
+    // dort die Breite 0), gültig. Den zweiten Versuch nach einem Kernel-Fehler prüft
+    // `a_kernel_failure_is_retried_once_with_the_nudged_plane` in section.rs.
+    let (out, nudged) = cut(&bored_block(0.0), &plane(ViewKind::Top, 9.0));
+    assert!(!nudged);
+    assert_eq!(cut_faces(&out).len(), 1);
+    assert!((cut_area(&out) - 600.0).abs() < 1e-6, "{}", cut_area(&out));
+    validate(&out).unwrap();
+}
+
+#[test]
+fn plane_tangent_to_a_bore_along_its_seam_is_nudged() {
+    // Naht der Bohrung auf der Berührlinie: Ihre Ecken liegen in der Ebene, also wird vorher
+    // verschoben (S3); die Ebene schneidet dann einen schmalen Streifen der Bohrung an.
+    let (out, nudged) = cut(&bored_block(1.0), &plane(ViewKind::Top, 9.0));
     assert!(nudged);
     assert_eq!(cut_faces(&out).len(), 2);
+    let slot = 30.0 * chord(4.0, 4.0 - SECTION_NUDGE_MM);
+    assert!(
+        (cut_area(&out) - (600.0 - slot)).abs() < 1e-3,
+        "{}",
+        cut_area(&out)
+    );
     validate(&out).unwrap();
 }
 
