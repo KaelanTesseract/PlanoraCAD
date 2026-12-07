@@ -11,11 +11,12 @@
 use crate::center_of_mass::ComPick;
 use crate::curvature_map::CurvaturePreview;
 use crate::dialog::{Dialog, DialogSize};
+use crate::inspect_windows::{self, InspectWindow};
 use crate::mass_cache::body_index;
 use crate::state::AppState;
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
-use egui::{Color32, Rect, Shape, Stroke};
+use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
 use planora_feature::{
     ANALYSIS_VALUE_MAX, ANALYSIS_VALUE_MIN, CURVATURE_SCALE_MAX, CurvatureDef, CurvatureKind,
@@ -74,12 +75,7 @@ impl CurvatureMapDialog {
 
     /// Nimmt den Körper `key` in die Auswahl auf oder heraus.
     pub fn toggle(&mut self, key: BodyKey) {
-        match self.def.bodies.iter().position(|&b| b == key) {
-            Some(i) => {
-                self.def.bodies.remove(i);
-            }
-            None => self.def.bodies.push(key),
-        }
+        inspect_windows::toggle_body(&mut self.def.bodies, key);
     }
 
     /// Gibt es etwas zu bestätigen? Ohne Körper im Feld ist OK gesperrt.
@@ -346,11 +342,7 @@ pub fn paint_row_glyph(p: &egui::Painter, rect: Rect, dark: bool) {
     let along = egui::vec2(1.0, -1.0).normalized();
     let across = egui::vec2(1.0, 1.0).normalized();
     let width = r * 0.62;
-    let colors = [
-        Color32::from_rgb(26, 179, 51),
-        Color32::from_rgb(242, 217, 26),
-        Color32::from_rgb(230, 26, 26),
-    ];
+    let colors = theme::analysis_glyph_colors();
     for (k, color) in [-1.0_f32, 0.0, 1.0].into_iter().zip(colors) {
         let offset = k * r * 0.62;
         let half = (r * r - (offset.abs() + width * 0.5).powi(2))
@@ -371,77 +363,32 @@ pub fn paint_row_glyph(p: &egui::Painter, rect: Rect, dark: bool) {
 /// Eingabe der Ansicht, solange das Befehlsfenster offen ist: Der Körper unter dem Zeiger wird
 /// Hover, ein Klick darauf nimmt ihn in das Feld auf oder heraus.
 pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
-    let mut hover = None;
-    let mut clicked = None;
-    if let Some(p) = response.hover_pos() {
-        let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
-        let viewport = glam::Vec2::new(rect.width(), rect.height());
-        hover = state
-            .pick_with(cursor, viewport, crate::state::PickFilter::GEOMETRY)
-            .and_then(crate::state::pick_body_of);
-        if response.clicked() {
-            clicked = hover;
-        }
-    }
-    if let Some(pick) = state.curvature_pick.as_mut() {
-        pick.hover = hover;
-        if let Some(b) = clicked {
-            pick.clicked.push(b);
-        }
-    }
+    inspect_windows::pick_input(response, rect, state, pick_mode);
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
 pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
-    let Some(pick) = &state.curvature_pick else {
-        return Vec::new();
-    };
-    let stroke = Stroke::new(2.0, theme::accent(state.dark));
-    pick.chosen
-        .iter()
-        .copied()
-        .chain(pick.hover)
-        .filter(|&b| b < state.bodies.len() && !state.is_body_hidden(b))
-        .flat_map(|b| crate::material_dialog::body_outline(state, rect, b, stroke))
-        .collect()
+    inspect_windows::pick_outlines(state, rect, state.curvature_pick.as_ref())
+}
+
+/// Der Wahlmodus dieses Fensters.
+fn pick_mode(state: &mut AppState) -> &mut Option<ComPick> {
+    &mut state.curvature_pick
 }
 
 // ---- Arbeitsbereich ---------------------------------------------------------------------------
-
-/// Körper der Auswahl als Schlüssel.
-fn selection_keys(tab: &DocTab) -> Vec<BodyKey> {
-    tab.state
-        .body_selection()
-        .into_iter()
-        .filter_map(|i| tab.state.bodies.get(i))
-        .map(|b| tab.state.document.body_key(b.source))
-        .collect()
-}
 
 /// Öffnet das Fenster `dialog`. Andere Fenster und Wahlmodi schließen (nur eines wählt in der
 /// Ansicht); in alten Versionen und in der Zeichnung ohne Wirkung.
 fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> Option<CurvatureMapDialog>) {
     let tab = ws.active_tab_mut();
-    if tab.read_only
-        || matches!(
-            tab.state.drawing_ui.area,
-            crate::drawing_state::WorkArea::Drawing(_) | crate::drawing_state::WorkArea::Plugin(_)
-        )
-    {
+    if inspect_windows::open_blocked(tab) {
         return;
     }
     let Some(d) = dialog(tab) else {
         return;
     };
-    tab.close_blend_dialog();
-    tab.close_dialogs();
-    tab.measure_dialog = None;
-    tab.state.measure_pick = None;
-    tab.state.profile_pick = None;
-    crate::center_of_mass::close(tab);
-    crate::interference::close(tab);
-    crate::zebra_dialog::close(tab);
-    crate::min_radius_dialog::close(tab);
+    inspect_windows::close_others(tab, InspectWindow::Curvature);
     // Vorschau und Wahlmodus gleich beim Öffnen, nicht erst im nächsten Bild.
     tab.state.curvature_pick = Some(ComPick::default());
     tab.state.curvature_preview = Some(d.preview());
@@ -454,7 +401,11 @@ pub fn open(ws: &mut Workspace) {
     if ws.active_tab().curvature_map_dialog.is_some() {
         return;
     }
-    open_with(ws, |tab| Some(CurvatureMapDialog::new(selection_keys(tab))));
+    open_with(ws, |tab| {
+        Some(CurvatureMapDialog::new(inspect_windows::selection_keys(
+            tab,
+        )))
+    });
 }
 
 /// Bearbeiten der Krümmungskarte `id`: das Fenster mit ihren gespeicherten Eingaben. Eine
@@ -487,19 +438,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         return;
     };
     // Ein anderes Fenster oder ein anderer Wahlmodus beendet den Befehl (wie Zebra).
-    let s = &tab.state;
-    let other = tab.dialog_open()
-        || s.pending_pick.is_some()
-        || s.profile_pick.is_some()
-        || s.calibrate.is_some()
-        || s.plane_pick.is_some()
-        || s.edge_picking
-        || s.measure_pick.is_some()
-        || s.com_pick.is_some()
-        || s.interference_pick.is_some()
-        || s.zebra_pick.is_some()
-        || s.min_radius_pick.is_some();
-    if other {
+    if inspect_windows::interrupted(tab, InspectWindow::Curvature) {
         close(tab);
         return;
     }
@@ -518,27 +457,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         return;
     }
     // Klicks auf Körper aus Ansicht und Browser.
-    let clicked = tab
-        .state
-        .curvature_pick
-        .as_mut()
-        .map(|p| std::mem::take(&mut p.clicked))
-        .unwrap_or_default();
-    for i in clicked {
-        if let Some(b) = tab.state.bodies.get(i) {
-            dialog.toggle(tab.state.document.body_key(b.source));
-        }
-    }
-    let chosen: Vec<usize> = dialog
-        .def
-        .bodies
-        .iter()
-        .filter_map(|&k| body_index(&tab.state, k))
-        .collect();
-    tab.state
-        .curvature_pick
-        .get_or_insert_with(ComPick::default)
-        .chosen = chosen;
+    inspect_windows::sync_body_pick(&mut tab.state, pick_mode, &mut dialog.def.bodies);
     match dialog.show(ctx, &mut tab.state, exact) {
         None => {
             let preview = dialog.preview();

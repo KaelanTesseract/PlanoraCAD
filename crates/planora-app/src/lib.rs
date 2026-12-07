@@ -49,6 +49,7 @@ pub mod history_bar;
 pub mod icons;
 pub mod import_dialog;
 pub mod insert;
+pub mod inspect_windows;
 pub mod install_mode;
 pub mod interference;
 pub mod interference_job;

@@ -928,15 +928,7 @@ pub fn open(ws: &mut Workspace) {
     {
         return;
     }
-    tab.close_blend_dialog();
-    tab.close_dialogs();
-    tab.measure_dialog = None;
-    tab.state.measure_pick = None;
-    tab.state.profile_pick = None;
-    crate::center_of_mass::close(tab);
-    crate::zebra_dialog::close(tab);
-    crate::curvature_map_dialog::close(tab);
-    crate::min_radius_dialog::close(tab);
+    crate::inspect_windows::close_others(tab, crate::inspect_windows::InspectWindow::Interference);
     let d = InterferenceDialog::new(selection_keys(tab));
     tab.state.interference_pick = Some(InterferencePick::default());
     tab.interference_dialog = Some(d);
@@ -967,10 +959,10 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         || s.plane_pick.is_some()
         || s.edge_picking
         || s.measure_pick.is_some()
-        || s.com_pick.is_some()
-        || s.zebra_pick.is_some()
-        || s.curvature_pick.is_some()
-        || s.min_radius_pick.is_some();
+        || crate::inspect_windows::other_picking(
+            s,
+            crate::inspect_windows::InspectWindow::Interference,
+        );
     if other {
         tab.state.interference_pick = None;
         return;

@@ -589,15 +589,7 @@ fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> CenterOfMassDia
     {
         return;
     }
-    tab.close_blend_dialog();
-    tab.close_dialogs();
-    tab.measure_dialog = None;
-    tab.state.measure_pick = None;
-    tab.state.profile_pick = None;
-    crate::interference::close(tab);
-    crate::zebra_dialog::close(tab);
-    crate::curvature_map_dialog::close(tab);
-    crate::min_radius_dialog::close(tab);
+    crate::inspect_windows::close_others(tab, crate::inspect_windows::InspectWindow::CenterOfMass);
     let d = dialog(tab);
     tab.state.com_pick = Some(ComPick::default());
     tab.com_dialog = Some(d);

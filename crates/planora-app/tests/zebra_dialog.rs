@@ -825,7 +825,11 @@ fn other_inspect_windows_close_the_zebra_window() {
         assert!(a.dialog().is_none(), "{other:?} closes the zebra window");
         assert!(a.st().zebra_preview.is_none(), "{other:?}: preview gone");
         assert!(a.st().zebra_pick.is_none(), "{other:?}: pick mode gone");
-        assert!(draw(a.st()).is_none(), "{other:?}: nothing drawn");
+        // Krümmungskarte und Minimalradius zeichnen ihre eigene Vorschau, keine Zebra (Art 0).
+        assert!(
+            draw(a.st()).is_none_or(|d| d.params.iter().all(|p| p.mode[0] != 0.0)),
+            "{other:?}: no zebra drawn"
+        );
         // Umgekehrt: Zebra schließt das andere Fenster.
         commands::run_action(a.app.ws_mut(), Action::ZebraAnalysis);
         a.settle(3);
