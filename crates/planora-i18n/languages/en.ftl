@@ -4820,3 +4820,19 @@ interference-hidden-note = Hidden bodies are not checked: { $names }
 interference-contact-unsupported = Contacts on torus and freeform faces are not detected
 interference-stale = The model has changed
 interference-recompute = Recompute
+
+## Command "Zebra Analysis" (Inspect, 10e)
+menu-inspect-zebra = Zebra Analysis …
+action-zebra-analysis = Zebra Analysis
+zebra-title = Zebra Analysis
+zebra-direction = Direction
+zebra-vertical = Vertical
+zebra-horizontal = Horizontal
+zebra-repetitions = Repetitions
+zebra-opacity = Opacity
+zebra-fix = Lock stripes
+zebra-high-quality = High quality
+zebra-approx = This graphics card does not support the exact display; the stripes are approximated.
+tree-zebra-hint = Zebra analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
+undo-zebra-add = Create zebra analysis
+undo-zebra-edit = Edit zebra analysis

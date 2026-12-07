@@ -2882,6 +2882,22 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::Interference);
         ui.close();
     }
+    // Zebra-Analyse (10e): ohne Standardtaste wie in Fusion, nach „Interferenz“. Legt eine
+    // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::ZebraAnalysis);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-zebra"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::ZebraAnalysis);
+        ui.close();
+    }
     // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“. Legt eine
     // Analyse an, ist also in alten Versionen gesperrt wie die anderen Modellbefehle.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CenterOfMass);
@@ -3595,6 +3611,9 @@ impl eframe::App for PlanoraApp {
         crate::center_of_mass::show_in_ws(&ctx, &mut self.ws);
         // „Interferenz“: Eingabefenster, Hintergrundauftrag und Ergebnis.
         crate::interference::show_in_ws(&ctx, &mut self.ws);
+        // „Zebra-Analyse“: Wünsche aus dem Browser (Bearbeiten), das Befehlsfenster und seine
+        // Vorschau (vor der Ansicht, die sie im selben Bild zeichnet).
+        crate::zebra_dialog::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

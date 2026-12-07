@@ -153,56 +153,75 @@ fn materials(before: &Snapshot, after: &Snapshot) -> Option<String> {
     (b.in_design.len() != a.in_design.len()).then_some(tr!("undo-material-assign"))
 }
 
+/// Art einer Analyse für den Namen des Schritts (ausdrücklich je Art).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnalysisArt {
+    CenterOfMass,
+    Section,
+    Zebra,
+}
+
+fn art_of(x: &planora_feature::Analysis) -> AnalysisArt {
+    use planora_feature::AnalysisKind;
+    match x.kind {
+        AnalysisKind::CenterOfMass { .. } => AnalysisArt::CenterOfMass,
+        AnalysisKind::Section(_) => AnalysisArt::Section,
+        AnalysisKind::Zebra(_) => AnalysisArt::Zebra,
+    }
+}
+
 /// Name des Schritts, der die Analysen `b` in `a` verwandelt hat (sie unterscheiden sich).
-/// Querschnitte haben eigene Texte; ein Schritt, der Querschnitte und Schwerpunkte zugleich
-/// ändert (Auge am Ordner), heißt allgemein.
+/// Querschnitte haben eigene Texte; Zebra-Analysen eigene fürs Anlegen und Bearbeiten, sonst die
+/// allgemeinen. Ein Schritt, der Analysen verschiedener Art zugleich ändert (Auge am Ordner),
+/// heißt allgemein.
 fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) -> String {
     use planora_feature::Analysis;
-    let is_section = |x: &Analysis| x.section().is_some();
     if let Some(x) = a.iter().find(|x| !b.iter().any(|y| y.id == x.id)) {
-        return if is_section(x) {
-            tr!("undo-section-add")
-        } else {
-            tr!("undo-analysis-add")
+        return match art_of(x) {
+            AnalysisArt::Section => tr!("undo-section-add"),
+            AnalysisArt::Zebra => tr!("undo-zebra-add"),
+            AnalysisArt::CenterOfMass => tr!("undo-analysis-add"),
         };
     }
     if let Some(y) = b.iter().find(|y| !a.iter().any(|x| x.id == y.id)) {
-        return if is_section(y) {
-            tr!("undo-section-delete")
-        } else {
-            tr!("undo-analysis-delete")
+        return match art_of(y) {
+            AnalysisArt::Section => tr!("undo-section-delete"),
+            AnalysisArt::Zebra | AnalysisArt::CenterOfMass => tr!("undo-analysis-delete"),
         };
     }
-    // Die geänderten Paare (neu, alt) nach Merkmal; nur Querschnitte: eigener Text.
-    let changed = |f: &dyn Fn(&Analysis, &Analysis) -> bool| -> Vec<bool> {
-        a.iter()
+    // Die Art der geänderten Paare (neu, alt) nach Merkmal, wenn alle von einer Art sind; bei
+    // gemischten Arten `None` (allgemeiner Text).
+    let changed = |f: &dyn Fn(&Analysis, &Analysis) -> bool| -> Option<Option<AnalysisArt>> {
+        let arts: Vec<AnalysisArt> = a
+            .iter()
             .filter_map(|x| b.iter().find(|y| y.id == x.id).map(|y| (x, y)))
             .filter(|(x, y)| f(x, y))
-            .map(|(x, _)| is_section(x))
-            .collect()
+            .map(|(x, _)| art_of(x))
+            .collect();
+        let first = *arts.first()?;
+        Some(arts.iter().all(|&k| k == first).then_some(first))
     };
-    let kind = changed(&|x, y| x.kind != y.kind);
-    if !kind.is_empty() {
-        return if kind.iter().all(|s| *s) {
-            tr!("undo-section-edit")
-        } else {
-            tr!("undo-analysis-edit")
+    if let Some(art) = changed(&|x, y| x.kind != y.kind) {
+        return match art {
+            Some(AnalysisArt::Section) => tr!("undo-section-edit"),
+            Some(AnalysisArt::Zebra) => tr!("undo-zebra-edit"),
+            Some(AnalysisArt::CenterOfMass) | None => tr!("undo-analysis-edit"),
         };
     }
-    let name = changed(&|x, y| x.name != y.name);
-    if !name.is_empty() {
-        return if name.iter().all(|s| *s) {
-            tr!("undo-section-rename")
-        } else {
-            tr!("undo-analysis-rename")
+    if let Some(art) = changed(&|x, y| x.name != y.name) {
+        return match art {
+            Some(AnalysisArt::Section) => tr!("undo-section-rename"),
+            Some(AnalysisArt::Zebra | AnalysisArt::CenterOfMass) | None => {
+                tr!("undo-analysis-rename")
+            }
         };
     }
-    let eye = changed(&|x, y| x.visible != y.visible);
-    if !eye.is_empty() {
-        return if eye.iter().all(|s| *s) {
-            tr!("undo-section-visible")
-        } else {
-            tr!("undo-analysis-visible")
+    if let Some(art) = changed(&|x, y| x.visible != y.visible) {
+        return match art {
+            Some(AnalysisArt::Section) => tr!("undo-section-visible"),
+            Some(AnalysisArt::Zebra | AnalysisArt::CenterOfMass) | None => {
+                tr!("undo-analysis-visible")
+            }
         };
     }
     fallback()

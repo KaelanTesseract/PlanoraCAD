@@ -2656,27 +2656,80 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
     }
 }
 
-/// Ordner „Analyse“ (10b, 10c): je Analyse, Schwerpunkt oder Querschnitt, in der Reihenfolge des
-/// Anlegens eine Zeile mit Auge, eigenem Symbol je Art, Warnsymbol bei leerer Körperliste oder
-/// ungültiger Ebene und Kontextmenü („Bearbeiten“, „Umbenennen“, „Löschen“). Doppelklick
-/// bearbeitet. `read_only` (alte Version): nur Auswahl und Auge.
+/// Art einer Analysezeile im Browser (jede Art mit eigenem Symbol, Hinweis und Fenster).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnalysisRow {
+    CenterOfMass,
+    Section,
+    Zebra,
+}
+
+impl AnalysisRow {
+    /// Die Art der Analyse `a`, ausdrücklich je Art (nicht „kein Querschnitt = Schwerpunkt“).
+    pub fn of(a: &planora_feature::Analysis) -> AnalysisRow {
+        match a.kind {
+            planora_feature::AnalysisKind::CenterOfMass { .. } => AnalysisRow::CenterOfMass,
+            planora_feature::AnalysisKind::Section(_) => AnalysisRow::Section,
+            planora_feature::AnalysisKind::Zebra(_) => AnalysisRow::Zebra,
+        }
+    }
+}
+
+/// Warnung und Hinweis der Analysezeile `id` der Art `kind` (Hinweis mit dem Text der Art).
+#[doc(hidden)]
+pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool, String) {
+    match kind {
+        AnalysisRow::Section => {
+            let warn = crate::section_analysis::has_warning(state, id);
+            let own = crate::section_analysis::row_hint(state, id);
+            let hint = if warn {
+                own
+            } else if own.is_empty() {
+                tr!("tree-section-hint")
+            } else {
+                format!("{own}\n{}", tr!("tree-section-hint"))
+            };
+            (warn, hint)
+        }
+        AnalysisRow::CenterOfMass => {
+            let warn = crate::center_of_mass::has_warning(state, id);
+            let own = crate::center_of_mass::row_hint(state, id);
+            let hint = if warn {
+                own
+            } else {
+                format!("{own}\n{}", tr!("tree-analysis-hint"))
+            };
+            (warn, hint)
+        }
+        AnalysisRow::Zebra => {
+            let warn = crate::zebra::has_warning(state, id);
+            let hint = if warn {
+                crate::zebra::row_hint(state, id)
+            } else {
+                tr!("tree-zebra-hint")
+            };
+            (warn, hint)
+        }
+    }
+}
+
+/// Ordner „Analyse“ (10b, 10c, 10e): je Analyse, Schwerpunkt, Querschnitt oder Zebra, in der
+/// Reihenfolge des Anlegens eine Zeile mit Auge, eigenem Symbol je Art, Warnsymbol bei leerer
+/// Körperliste oder ungültiger Ebene und Kontextmenü („Bearbeiten“, „Umbenennen“, „Löschen“).
+/// Doppelklick bearbeitet. `read_only` (alte Version): nur Auswahl und Auge.
 fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
-    let rows: Vec<(u32, String, bool, bool)> = state
+    let rows: Vec<(u32, String, bool, AnalysisRow)> = state
         .document
         .materials()
         .analyses
         .iter()
-        .map(|a| (a.id, a.name.clone(), a.visible, a.section().is_some()))
+        .map(|a| (a.id, a.name.clone(), a.visible, AnalysisRow::of(a)))
         .collect();
     let chosen = state.selected_analysis_id();
     let dark = ui.visuals().dark_mode;
-    for (id, name, visible, is_section) in rows {
-        let warn = if is_section {
-            crate::section_analysis::has_warning(state, id)
-        } else {
-            crate::center_of_mass::has_warning(state, id)
-        };
+    for (id, name, visible, kind) in rows {
+        let (warn, hint) = analysis_row_hint(state, id, kind);
         let color = if warn {
             Some(error_color(dark))
         } else if !visible {
@@ -2693,34 +2746,17 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
             color,
             None,
             None,
-            |p, rect, c| {
-                if warn {
-                    paint_source(p, rect, IconSource::Font(Icon::Warning), c);
-                } else if is_section {
+            |p, rect, c| match kind {
+                _ if warn => paint_source(p, rect, IconSource::Font(Icon::Warning), c),
+                AnalysisRow::Section => {
                     paint_source(p, rect, IconSource::Font(Icon::SectionTool), c);
-                } else {
+                }
+                AnalysisRow::CenterOfMass => {
                     crate::center_of_mass::paint_row_glyph(p, rect, dark);
                 }
+                AnalysisRow::Zebra => crate::zebra_dialog::paint_row_glyph(p, rect, dark),
             },
         );
-        let hint = if is_section {
-            let own = crate::section_analysis::row_hint(state, id);
-            if warn {
-                own
-            } else if own.is_empty() {
-                tr!("tree-section-hint")
-            } else {
-                format!("{own}\n{}", tr!("tree-section-hint"))
-            }
-        } else if warn {
-            crate::center_of_mass::row_hint(state, id)
-        } else {
-            format!(
-                "{}\n{}",
-                crate::center_of_mass::row_hint(state, id),
-                tr!("tree-analysis-hint")
-            )
-        };
         let resp = resp.on_hover_text(hint);
         let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
         let eye = (!visible, !visible);
@@ -2959,6 +2995,12 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Zebra-Analyse“: ebenso.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.zebra_pick.is_some() => {
+            if let Some(p) = state.zebra_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
         // Offenes Befehlsfenster „Interferenz“: ebenso.
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
             if state.interference_pick.is_some() =>
@@ -2980,17 +3022,12 @@ fn run(state: &mut AppState, action: Action) {
                 state.document.set_analysis_visible(id, on);
             }
         }
-        Action::EditAnalysis(id) => {
-            let is_section =
-                state.document.materials().analyses.iter().any(|a| {
-                    a.id == id && matches!(a.kind, planora_feature::AnalysisKind::Section(_))
-                });
-            if is_section {
-                state.section_edit_request = Some(id);
-            } else {
-                state.com_edit_request = Some(id);
-            }
-        }
+        Action::EditAnalysis(id) => match state.document.analysis(id).map(AnalysisRow::of) {
+            Some(AnalysisRow::Section) => state.section_edit_request = Some(id),
+            Some(AnalysisRow::CenterOfMass) => state.com_edit_request = Some(id),
+            Some(AnalysisRow::Zebra) => state.zebra_edit_request = Some(id),
+            None => {}
+        },
         Action::RenameAnalysis(id) => {
             let name = state
                 .document

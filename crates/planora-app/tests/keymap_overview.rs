@@ -290,21 +290,16 @@ fn view_menu_entry_opens_the_overview() {
     let all = shown_actions(&km, "");
     assert_eq!(all.len(), Action::ALL.len());
     assert!(all.windows(2).all(|w| w[0].area() <= w[1].area()));
-    for t in [
-        "Überall",
-        "Speichern",
-        "Strg+S",
-        "Modell",
-        "Skizze extrudieren",
-        "E",
-    ] {
+    // Die Liste rollt: Seit „Zebra-Analyse“ (10e) stehen die ersten Modellzeilen bei 1920 × 1080
+    // unter dem Rand; dass sie in der Liste sind, prüft `shown_actions`.
+    for t in ["Überall", "Speichern", "Strg+S", "Modell"] {
         assert!(r.sees(t), "„{t}“ fehlt: {:?}", r.texts());
     }
+    assert!(all.contains(&Action::ExtrudeSketch));
     // Der unterste Text (das Menü „Zeichnung“ steht oben in der Leiste).
     let top = |r: &Rig, t: &str| r.find_lowest(t).y;
     assert!(top(&r, "Überall") < top(&r, "Speichern"));
     assert!(top(&r, "Speichern") < top(&r, "Modell"));
-    assert!(top(&r, "Modell") < top(&r, "Skizze extrudieren"));
     r.set_filter("wiederholen");
     for t in ["Überall", "Modell", "Skizze"] {
         assert!(r.sees(t), "„{t}“ fehlt: {:?}", r.texts());
@@ -384,7 +379,8 @@ fn search_finds_by_action_and_by_key_text_and_shows_empty_text() {
     assert!(!r.sees("Rückgängig"));
     // Nach der Taste „E“: auch die Aktion mit E findet sich.
     r.set_filter("E");
-    assert!(r.sees("Skizze extrudieren"));
+    // Viele Treffer: die Zeile kann unter dem Rand der rollenden Liste stehen.
+    assert!(shown_actions(&r.ws().keymap, "E").contains(&Action::ExtrudeSketch));
     r.set_filter("gibt es nicht");
     assert!(r.sees(&nothing_found()), "{:?}", r.texts());
     assert!(!r.sees("Speichern"));

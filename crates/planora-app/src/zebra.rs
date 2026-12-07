@@ -68,13 +68,11 @@ fn next_version() -> u64 {
 /// `editing` ersetzt sie diese Analyse (auch wenn sie ausgeblendet ist) und hat deren Alter.
 /// Gelöschte oder zurückgerollte Körper fehlen; ausgeblendete Körper sind dabei.
 pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
-    // Wie `mass_cache::body_index`, einmal für alle Körper.
-    let index: HashMap<BodyKey, usize> = state
-        .bodies
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (state.document.body_key(b.source), i))
-        .collect();
+    // Wie `mass_cache::body_index` (erster Treffer), einmal für alle Körper.
+    let mut index: HashMap<BodyKey, usize> = HashMap::new();
+    for (i, b) in state.bodies.iter().enumerate() {
+        index.entry(state.document.body_key(b.source)).or_insert(i);
+    }
     let mut best: Vec<Option<(u64, Owner)>> = vec![None; state.bodies.len()];
     let mut offer = |def: &ZebraDef, rank: u64, owner: Owner| {
         for key in &def.bodies {

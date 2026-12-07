@@ -4801,3 +4801,19 @@ interference-hidden-note = Ausgeblendete Körper werden nicht geprüft: { $names
 interference-contact-unsupported = Berührungen an Torus- und Freiformflächen werden nicht erkannt
 interference-stale = Das Modell hat sich geändert
 interference-recompute = Neu berechnen
+
+## Befehl „Zebra-Analyse“ (Prüfen, 10e)
+menu-inspect-zebra = Zebra-Analyse …
+action-zebra-analysis = Zebra-Analyse
+zebra-title = Zebra-Analyse
+zebra-direction = Richtung
+zebra-vertical = Senkrecht
+zebra-horizontal = Waagerecht
+zebra-repetitions = Wiederholungen
+zebra-opacity = Deckkraft
+zebra-fix = Streifen fixieren
+zebra-high-quality = Hohe Qualität
+zebra-approx = Diese Grafikkarte unterstützt die genaue Darstellung nicht; die Streifen sind genähert.
+tree-zebra-hint = Zebra-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
+undo-zebra-add = Zebra-Analyse anlegen
+undo-zebra-edit = Zebra-Analyse bearbeiten
