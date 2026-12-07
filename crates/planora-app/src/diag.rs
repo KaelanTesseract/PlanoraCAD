@@ -345,11 +345,20 @@ fn lock() -> MutexGuard<'static, Diag> {
     global().lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Meldet die Senken der Bibliotheken an, damit ihre Hinweise ins gemeinsame Protokoll kommen
+/// statt nach stderr (das die Release-App nicht zeigt). Teil von [`init_global`]; Tests rufen
+/// es ohne Datenordner auf.
+pub fn connect_sinks() {
+    // Hinweise aus `planora-project` (Aufräumen der Plug-in-Daten, „Speichern unter“), englisch
+    // wie alle Zeilen.
+    planora_project::protokoll::set_sink(|text| warn(&in_english(text)));
+    // Hinweise aus `planora-render` (Analyse zu groß für die Grafikkarte), schon englisch.
+    planora_render::protokoll::set_sink(warn);
+}
+
 /// Richtet das gemeinsame Protokoll mit Datei in `data_dir/logs` ein (einmal, beim Start).
 pub fn init_global(data_dir: &Path) {
-    // Hinweise aus `planora-project` (Aufräumen der Plug-in-Daten, „Speichern unter“) kommen
-    // hierher statt nach stderr, englisch wie alle Zeilen.
-    planora_project::protokoll::set_sink(|text| warn(&in_english(text)));
+    connect_sinks();
     let mut g = lock();
     let logs = data_dir.join(LOG_DIR);
     if g.dir.as_deref() == Some(logs.as_path()) {

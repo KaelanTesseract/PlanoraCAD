@@ -37,10 +37,11 @@ use planora_feature::{
     step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
-    ExtrudeDirection, IsoDirection, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
-    SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups,
-    SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId,
-    TimelineGroups, UserPose, UserSet, check_props,
+    ExtrudeDirection, IsoDirection, MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody,
+    PluginRecipe, PluginSection, SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup,
+    SketchGroupId, SketchGroups, SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup,
+    TimelineGroupId, TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView,
+    check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
@@ -63,7 +64,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 29;
+pub const FORMAT_VERSION: u32 = 30;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -74,9 +75,10 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 29
-/// mit mindestens einer Querschnittanalyse (Querschnitt 10c; Schwerpunkte allein bleiben bei 25), 28
-/// mit mindestens einer Zeitleistengruppe (Kennungen und `next` gehen nie in die Datei), 27
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 30
+/// mit mindestens einer Zebra-Analyse (Zebra 10e), 29 mit mindestens einer Querschnittanalyse
+/// (Querschnitt 10c; Schwerpunkte allein bleiben bei 25), 28 mit mindestens einer
+/// Zeitleistengruppe (Kennungen und `next` gehen nie in die Datei), 27
 /// mit Erscheinungsbild-Daten oder einer Material-Kopie, deren Farbe oder Glanz vom
 /// Bibliothekswert abweicht ([`needs_appearances`], Erscheinungsbild §9), 26
 /// mit einem Plug-in-Körper (auch unterdrückt: seine Anleitung muss in der Datei stehen;
@@ -121,7 +123,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    if s.materials.analyses.iter().any(|a| a.section().is_some()) {
+    if s.materials.analyses.iter().any(|a| a.zebra().is_some()) {
+        30
+    } else if s.materials.analyses.iter().any(|a| a.section().is_some()) {
         29
     } else if !s.timeline_groups.groups.is_empty() {
         28
@@ -3250,11 +3254,12 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
                 material: id.clone(),
             })
             .collect(),
-        // Querschnitte stehen nur in ihrer eigenen Liste (Format 29), nie hier.
+        // Querschnitte (Format 29) und Zebras (Format 30) stehen nur in ihren eigenen Listen,
+        // nie hier.
         analysen: m
             .analyses
             .iter()
-            .filter(|a| a.section().is_none())
+            .filter(|a| a.is_center_of_mass())
             .map(|a| AnalyseDto {
                 kennung: u64::from(a.id),
                 name: a.name.clone(),
@@ -3266,6 +3271,11 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
             .analyses
             .iter()
             .filter_map(|a| a.section().map(|def| section_to(a, def)))
+            .collect(),
+        zebras: m
+            .analyses
+            .iter()
+            .filter_map(|a| a.zebra().map(|def| zebra_to(a, def)))
             .collect(),
         naechste_analyse: u64::from(m.next_analysis),
     })
@@ -3286,6 +3296,65 @@ fn section_to(a: &Analysis, def: &SectionDef) -> QuerschnittDto {
         },
         schraffur: def.hatch,
     }
+}
+
+fn zebra_to(a: &Analysis, def: &ZebraDef) -> ZebraDto {
+    ZebraDto {
+        kennung: u64::from(a.id),
+        name: a.name.clone(),
+        aus: !a.visible,
+        koerper: def
+            .bodies
+            .iter()
+            .map(|k| [k.feature, u64::from(k.index)])
+            .collect(),
+        waagerecht: def.direction == ZebraDirection::Horizontal,
+        wiederholungen: def.repetitions,
+        deckkraft: def.opacity_pct,
+        fixiert: def.fixed.map(|v| ZebraBlickDto {
+            auge: v.eye.to_array(),
+            rechts: v.right.to_array(),
+            oben: v.up.to_array(),
+            hinten: v.back.to_array(),
+        }),
+        hohe_qualitaet: def.high_quality,
+    }
+}
+
+/// Liest eine Zebra-Analyse wie das Dokumentmodell sie hält: doppelte Körper zählen einmal
+/// (Reihenfolge des ersten Auftretens). Ungültige Werte ([`ZebraDef::is_valid`]) oder ein zu
+/// langer Name lehnen die Datei mit dem Namen der Analyse ab.
+fn zebra_from(origin: &str, id: u32, z: &ZebraDto, bodies: Vec<BodyKey>) -> Result<Analysis> {
+    let mut seen = HashSet::new();
+    let def = ZebraDef {
+        bodies: bodies.into_iter().filter(|b| seen.insert(*b)).collect(),
+        direction: if z.waagerecht {
+            ZebraDirection::Horizontal
+        } else {
+            ZebraDirection::Vertical
+        },
+        repetitions: z.wiederholungen,
+        opacity_pct: z.deckkraft,
+        fixed: z.fixiert.map(|v| ZebraView {
+            eye: DVec3::from_array(v.auge),
+            right: DVec3::from_array(v.rechts),
+            up: DVec3::from_array(v.oben),
+            back: DVec3::from_array(v.hinten),
+        }),
+        high_quality: z.hohe_qualitaet,
+    };
+    if !def.is_valid() || z.name.chars().count() > MAX_MATERIAL_TEXT_CHARS {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-zebra-bad", name = z.name.as_str()),
+        ));
+    }
+    Ok(Analysis {
+        id,
+        name: z.name.clone(),
+        visible: !z.aus,
+        kind: AnalysisKind::Zebra(def),
+    })
 }
 
 fn section_from(origin: &str, id: u32, q: &QuerschnittDto) -> Result<Analysis> {
@@ -3363,13 +3432,14 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             return Err(bad(tr!("proj-materials-body-twice")));
         }
     }
-    if d.analysen.len() + d.querschnitte.len() > MAX_FILE_ANALYSES {
+    let total = d.analysen.len() + d.querschnitte.len() + d.zebras.len();
+    if total > MAX_FILE_ANALYSES {
         return Err(bad(tr!(
             "proj-too-many",
             what = tr!("proj-l-material-analyses")
         )));
     }
-    let mut analyses = Vec::with_capacity(d.analysen.len() + d.querschnitte.len());
+    let mut analyses = Vec::with_capacity(total);
     let bad_id = || bad(tr!("proj-materials-bad-analysis-id"));
     // Kennungen beginnen bei 1 (das Programm vergibt 0 nie).
     let id_of = |k: u64| {
@@ -3378,31 +3448,50 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             .filter(|&id| id != 0)
             .ok_or_else(bad_id)
     };
-    // Beide Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach Kennung,
-    // die Reihenfolge je Liste bleibt.
-    let (mut i, mut j) = (0, 0);
-    while i < d.analysen.len() || j < d.querschnitte.len() {
-        let take_section = match (d.analysen.get(i), d.querschnitte.get(j)) {
-            (Some(a), Some(q)) => q.kennung < a.kennung,
-            (None, Some(_)) => true,
-            _ => false,
+    // Die drei Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach
+    // Kennung: Immer kommt der Listenkopf mit der kleinsten Kennung (bei Gleichstand die frühere
+    // Liste), die Reihenfolge je Liste bleibt.
+    let (mut i, mut j, mut k) = (0, 0, 0);
+    loop {
+        let heads = [
+            d.analysen.get(i).map(|a| a.kennung),
+            d.querschnitte.get(j).map(|q| q.kennung),
+            d.zebras.get(k).map(|z| z.kennung),
+        ];
+        let Some((list, _)) = heads
+            .iter()
+            .enumerate()
+            .filter_map(|(n, h)| h.map(|h| (n, h)))
+            .min_by_key(|&(_, h)| h)
+        else {
+            break;
         };
-        if take_section {
-            let q = &d.querschnitte[j];
-            j += 1;
-            analyses.push(section_from(origin, id_of(q.kennung)?, q)?);
-        } else {
-            let a = &d.analysen[i];
-            i += 1;
-            analyses.push(Analysis::center_of_mass(
-                id_of(a.kennung)?,
-                a.name.clone(),
-                a.koerper.iter().map(|k| body(*k)).collect::<Result<_>>()?,
-                !a.aus,
-            ));
+        match list {
+            0 => {
+                let a = &d.analysen[i];
+                i += 1;
+                analyses.push(Analysis::center_of_mass(
+                    id_of(a.kennung)?,
+                    a.name.clone(),
+                    a.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?,
+                    !a.aus,
+                ));
+            }
+            1 => {
+                let q = &d.querschnitte[j];
+                j += 1;
+                analyses.push(section_from(origin, id_of(q.kennung)?, q)?);
+            }
+            _ => {
+                let z = &d.zebras[k];
+                k += 1;
+                let bodies = z.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
+                analyses.push(zebra_from(origin, id_of(z.kennung)?, z, bodies)?);
+            }
         }
     }
-    // Höchstens ein Querschnitt ist sichtbar (Spec): der erste in Listenordnung bleibt.
+    // Höchstens ein Querschnitt ist sichtbar (Spec): der erste in Listenordnung bleibt. Zebras
+    // sind davon frei (mehrere zugleich sichtbar).
     let mut seen_visible = false;
     for a in analyses.iter_mut().filter(|a| a.section().is_some()) {
         if a.visible && seen_visible {
@@ -3410,8 +3499,9 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         }
         seen_visible |= a.visible;
     }
-    // Mit Querschnitten muss jede Kennung einmalig sein (die Listen teilen sich den Zähler).
-    if !d.querschnitte.is_empty() {
+    // Mit Querschnitten oder Zebras muss jede Kennung einmalig sein (die Listen teilen sich den
+    // Zähler); reine Schwerpunkt-Dateien (Format 25) bleiben so nachsichtig wie bisher.
+    if !d.querschnitte.is_empty() || !d.zebras.is_empty() {
         let mut ids = HashSet::new();
         if !analyses.iter().all(|a| ids.insert(a.id)) {
             return Err(bad_id());
@@ -5423,6 +5513,21 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-feat-section-analyses"),
                 format = "29"
+            ),
+        ));
+    }
+    if file.format < 30
+        && file
+            .materialien
+            .as_ref()
+            .is_some_and(|m| !m.zebras.is_empty())
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-material-zebras"),
+                format = "30"
             ),
         ));
     }

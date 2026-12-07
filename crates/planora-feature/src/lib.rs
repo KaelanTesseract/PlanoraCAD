@@ -43,8 +43,9 @@ mod visibility;
 
 pub use analyses::{
     Analysis, AnalysisKind, MAX_ANALYSES, MAX_ANALYSIS_BODIES, SECTION_DEFAULT_GRAY, SectionColor,
-    SectionDef, section_axis, section_base_frame, section_face_anchor, section_pivot,
-    section_plane,
+    SectionDef, ZEBRA_OPACITY_DEFAULT, ZEBRA_OPACITY_MAX, ZEBRA_REPETITIONS_DEFAULT,
+    ZEBRA_REPETITIONS_MAX, ZEBRA_REPETITIONS_MIN, ZebraDef, ZebraDirection, ZebraView,
+    section_axis, section_base_frame, section_face_anchor, section_pivot, section_plane,
 };
 pub use appearances::{
     DocAppearances, FaceAppearance, MAX_DESIGN_APPEARANCES, MAX_FACE_APPEARANCES,

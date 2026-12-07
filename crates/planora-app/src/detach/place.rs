@@ -64,6 +64,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     // Prüfen → Interferenz (Kollision): Eingabe und Ergebnis
     "interference",
     "interference_results",
+    // Prüfen → Zebra-Analyse (10e)
+    "zebra",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

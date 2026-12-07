@@ -145,8 +145,8 @@ fn pick_edge_ignores_hidden_side() {
 
 #[test]
 fn wgsl_has_section_uniform_and_still_validates() {
-    let src = include_str!("../src/shader.wgsl");
-    let module = naga::front::wgsl::parse_str(src).expect("WGSL parst");
+    let src = planora_render::gpu::viewport_shader_source();
+    let module = naga::front::wgsl::parse_str(&src).expect("WGSL parst");
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),

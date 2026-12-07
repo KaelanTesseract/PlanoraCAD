@@ -143,6 +143,10 @@ pub struct DocTab {
     /// über [`crate::state::AppState::plane_pick`] und zeigt die Vorschau über
     /// [`crate::state::AppState::section_live`].
     pub section_dialog: Option<crate::section_analysis::SectionDialog>,
+    /// Befehlsfenster „Zebra-Analyse“ (Prüfen, 10e): wählt Körper in Ansicht und Browser über
+    /// [`crate::state::AppState::zebra_pick`] und zeigt die Vorschau über
+    /// [`crate::state::AppState::zebra_preview`].
+    pub zebra_dialog: Option<crate::zebra_dialog::ZebraDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -227,6 +231,7 @@ impl DocTab {
             com_dialog: None,
             interference_dialog: None,
             section_dialog: None,
+            zebra_dialog: None,
             name,
             path: None,
             store: None,
@@ -1242,6 +1247,7 @@ impl DocTab {
         self.state.interference_pick = None;
         self.section_dialog = None;
         self.state.section_live = None;
+        crate::zebra_dialog::close(self);
         self.reload_parameter_dialog();
     }
 
@@ -1431,6 +1437,9 @@ pub struct Workspace {
     /// Die zuletzt benutzten Werte des Werkzeugs „Text“ (Skizzen 8, Spec C4): einer für den
     /// Programmlauf, alle Tabs teilen ihn.
     text_memory: crate::sketch_text::TextMemoryShare,
+    /// Die Grafikkarte rechnet die Normalen der Analyse (Zebra) genau aus der Fläche
+    /// ([`planora_render::gpu::GpuScene::install`]); sonst nimmt sie die Netznormale.
+    pub analysis_exact: bool,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -1494,6 +1503,7 @@ impl Workspace {
             next_tab_id: 1,
             untitled: 0,
             text_memory: Default::default(),
+            analysis_exact: true,
         };
         w.new_tab();
         if !w.config.dark() {

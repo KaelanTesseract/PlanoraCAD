@@ -213,6 +213,8 @@ fn tessellate_planar(
     for p in rings.iter().flatten() {
         mesh.positions.push(*p);
         mesh.normals.push(normal);
+        let local = frame.to_local(*p);
+        mesh.uvs.push(DVec2::new(local.x, local.y));
     }
     // Durch `ensure_room` passen `base + a` usw. sicher in `u32`.
     for t in triangles.as_chunks::<3>().0 {
@@ -475,6 +477,7 @@ fn tessellate_strip(face: &Face, strip: &Strip, mesh: &mut Mesh) -> Result<(), M
         for (u, p) in row {
             mesh.positions.push(*p);
             mesh.normals.push(face.surface.normal(*u, v) * sign);
+            mesh.uvs.push(DVec2::new(*u, v));
         }
     }
     // Durch `ensure_room` passt jeder Index sicher in `u32`.
@@ -515,6 +518,7 @@ fn tessellate_patch(
             let (u, v) = patch_uv(patch, (nu, nv), i, j);
             mesh.positions.push(face.surface.point(u, v));
             mesh.normals.push(face.surface.normal(u, v) * sign);
+            mesh.uvs.push(DVec2::new(u, v));
         }
     }
     // Durch `ensure_room` passt jeder Index sicher in `u32`.

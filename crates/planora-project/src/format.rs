@@ -181,8 +181,8 @@ where
 pub const MAX_FILE_MATERIALS: usize = 1_000;
 /// Höchstzahl der Materialzuweisungen, die beim Lesen überhaupt angenommen wird.
 pub const MAX_FILE_MATERIAL_ASSIGNED: usize = 100_000;
-/// Höchstzahl der Analysen (Schwerpunkte und Querschnitte zusammen), die beim Lesen überhaupt
-/// angenommen wird; jede der beiden Listen für sich ist ebenfalls darauf begrenzt.
+/// Höchstzahl der Analysen (Schwerpunkte, Querschnitte und Zebras zusammen), die beim Lesen
+/// überhaupt angenommen wird; jede der drei Listen für sich ist ebenfalls darauf begrenzt.
 pub const MAX_FILE_ANALYSES: usize = 10_000;
 
 fn de_materials<'de, D>(d: D) -> Result<Vec<MaterialDto>, D::Error>
@@ -213,6 +213,13 @@ where
     D: serde::Deserializer<'de>,
 {
     de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-sections"))
+}
+
+fn de_zebras<'de, D>(d: D) -> Result<Vec<ZebraDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-zebras"))
 }
 
 /// Höchstzahl der Körper einer Schwerpunkt-Analyse, die beim Lesen überhaupt angenommen wird.
@@ -262,6 +269,14 @@ pub struct MaterialienDto {
         deserialize_with = "de_sections"
     )]
     pub querschnitte: Vec<QuerschnittDto>,
+    /// Zebra-Analysen in Listenordnung (ab Format 30). Kennungen und Zähler teilen sich mit den
+    /// anderen Analysen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_zebras"
+    )]
+    pub zebras: Vec<ZebraDto>,
     /// Nächste Analysekennung; 0 oder fehlend heißt „aus den Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechste_analyse: u64,
@@ -412,6 +427,42 @@ pub struct QuerschnittDto {
     pub farbe: Option<[u8; 3]>,
     #[serde(default = "true_")]
     pub schraffur: bool,
+}
+
+/// Eine Zebra-Analyse (ab Format 30). Jedes Schalterfeld steht nur, wenn es von der Vorgabe
+/// abweicht (Vorgabe: sichtbar, senkrecht, nicht fixiert, normale Qualität).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ZebraDto {
+    pub kennung: u64,
+    pub name: String,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
+    #[serde(default, deserialize_with = "de_analysis_bodies")]
+    pub koerper: Vec<[u64; 2]>,
+    /// Waagrechte Streifen; fehlt bei senkrechten.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waagerecht: bool,
+    /// Streifenwiederholungen, 1 bis 100.
+    pub wiederholungen: u32,
+    /// Deckkraft der Streifen in Prozent, 0 bis 100.
+    pub deckkraft: u32,
+    /// Eingefrorene Kamera („Streifen fixieren“); fehlt, wenn die Streifen der Ansicht folgen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixiert: Option<ZebraBlickDto>,
+    /// „Hohe Qualität“; fehlt, wenn aus.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hohe_qualitaet: bool,
+}
+
+/// Fixierte Kamera einer Zebra-Analyse in Weltkoordinaten (mm): Augpunkt und Blickbasis,
+/// `hinten` zeigt vom Ziel zum Auge.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct ZebraBlickDto {
+    pub auge: [f64; 3],
+    pub rechts: [f64; 3],
+    pub oben: [f64; 3],
+    pub hinten: [f64; 3],
 }
 
 /// Höchstzahl der Skizzen-Anzeigeeinträge, die beim Lesen überhaupt angenommen wird.

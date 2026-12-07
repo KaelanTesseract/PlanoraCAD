@@ -124,13 +124,56 @@ pub fn show_content(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-/// Gewählte Analyse: ein Querschnitt zeigt seine Eingaben ([`section`]), ein Schwerpunkt
-/// ([`center_of_mass`]) Koordinaten und Gesamtmasse.
+/// Gewählte Analyse: ein Querschnitt zeigt seine Eingaben ([`section`]), eine Zebra-Analyse
+/// ebenso ([`zebra`]), ein Schwerpunkt ([`center_of_mass`]) Koordinaten und Gesamtmasse.
 fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
-    match state.document.analysis(id).and_then(|a| a.section()) {
-        Some(def) => section(ui, state, id, def),
-        None => center_of_mass(ui, state, id),
+    use planora_feature::AnalysisKind;
+    match state.document.analysis(id).map(|a| &a.kind) {
+        Some(AnalysisKind::Section(def)) => section(ui, state, id, def),
+        Some(AnalysisKind::Zebra(def)) => zebra(ui, state, id, def),
+        Some(AnalysisKind::CenterOfMass { .. }) => center_of_mass(ui, state, id),
+        None => {}
     }
+}
+
+/// Zebra-Analyse (10e): Name, Richtung, Wiederholungen, Deckkraft, „Streifen fixieren“ und
+/// „Hohe Qualität“; ohne vorhandene Körper der Hinweis dazu.
+fn zebra(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature::ZebraDef) {
+    use planora_feature::ZebraDirection;
+    let yes_no = |b: bool| if b { tr!("props-yes") } else { tr!("props-no") };
+    row(
+        ui,
+        &tr!("props-name"),
+        theme::value(crate::center_of_mass::analysis_name(state, id)),
+    );
+    if crate::zebra::has_warning(state, id) {
+        ui.add(egui::Label::new(egui::RichText::new(tr!("analysis-no-bodies")).weak()).wrap());
+    }
+    let direction = match def.direction {
+        ZebraDirection::Vertical => tr!("zebra-vertical"),
+        ZebraDirection::Horizontal => tr!("zebra-horizontal"),
+    };
+    row(ui, &tr!("zebra-direction"), theme::value(direction));
+    row(
+        ui,
+        &tr!("zebra-repetitions"),
+        theme::value(def.repetitions.to_string()),
+    );
+    row(
+        ui,
+        &tr!("zebra-opacity"),
+        theme::value(format!("{} %", def.opacity_pct)),
+    );
+    row(
+        ui,
+        &tr!("zebra-fix"),
+        theme::value(yes_no(def.fixed.is_some())),
+    );
+    row(
+        ui,
+        &tr!("zebra-high-quality"),
+        theme::value(yes_no(def.high_quality)),
+    );
 }
 
 /// Querschnittanalyse (10c): Name, Ebene (bei ungültigem Bezug mit Hinweis), Abstand, Winkel,

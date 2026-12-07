@@ -19,6 +19,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Maße und Mittellinien](#maße-und-mittellinien)
 - [Zeichnung als PDF](#zeichnung-als-pdf)
 - [Schnittansichten](#schnittansichten)
+- [Zebra-Analyse](#zebra-analyse)
 - [Feature-Baum](#feature-baum)
 - [Zeitleiste](#zeitleiste)
 - [Speichern, Projekte und Versionen](#speichern-projekte-und-versionen)
@@ -644,6 +645,24 @@ Ein Teil mit Bohrungen, Taschen oder einem Hohlraum zeigt in den normalen Ansich
 - Ob Inkscape, ein anderes CAD-Programm (DXF) und zwei PDF-Betrachter die Proben richtig zeigen, ist noch nicht von Hand geprüft.
 
 Einzelheiten und die Handliste: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 3d – Schnittansichten“.
+
+## Zebra-Analyse
+
+Die Zebra-Analyse (Menü „Prüfen“ → „Zebra-Analyse …“) legt schwarz-weiße Streifen über die Körper, als spiegelten sie ein gestreiftes Fenster. Du erkennst daran, wie glatt die Flächen ineinander übergehen:
+
+- **Knick:** Die Streifen springen an der Kante zur Seite.
+- **Tangential:** Die Streifen treffen sich an der Kante ohne Sprung, laufen aber mit einem Knick weiter.
+- **Krümmungsstetig:** Die Streifen laufen ohne Sprung und ohne Knick durch.
+
+Im Fenster wählst du die Körper (in der Liste oder in der Ansicht), die Richtung der Streifen (senkrecht oder waagerecht), die Wiederholungen (1 bis 100, vorgegeben 20) und die Deckkraft (0 bis 100 %). „Streifen fixieren“ merkt sich die Blickrichtung, damit die Streifen beim Drehen der Ansicht stehen bleiben. „Hohe Qualität“ rechnet jeden Bildpunkt mehrfach und glättet die Ränder der Streifen. Die Ansicht zeigt jede Änderung sofort; „Abbrechen“ lässt alles beim Alten.
+
+Jede Analyse steht im Modellbrowser im Ordner „Analyse“ als „Zebra1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheinen keine Streifen. Dateien mit Zebra-Analysen haben das Dateiformat 30; ältere Programmversionen können sie nicht öffnen, ältere Dateien lädt das Programm unverändert.
+
+Die Streifen folgen der echten Fläche, auch bei Freiformflächen, und nicht den Dreiecken, mit denen das Programm den Körper zeichnet. Dadurch entstehen keine falschen Wellen. Bei sehr aufwendigen oder sehr schmalen Freiformflächen rechnet das Programm mit dem Netz; das steht dann im Protokoll. Netzkörper haben keine echte Fläche; dort folgen die Streifen dem Netz.
+
+Ältere Grafikkarten: Kann die Grafikkarte die genaue Rechnung nicht, zeigt das Programm einen Hinweis und rechnet mit dem Netz. Die Streifen sind dann an gekrümmten Flächen etwas weniger genau. Es werden höchstens 32 Zebra-Analysen zugleich gezeichnet; die ältesten zeigen dann ihre Körper normal. Ist eine Analyse für die Grafikkarte zu groß, erscheint der Körper normal; das steht dann im Protokoll.
+
+Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Zebra (10e)“.
 
 ## Feature-Baum
 

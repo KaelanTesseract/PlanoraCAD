@@ -171,6 +171,8 @@ pub fn update(state: &mut AppState) -> bool {
         .materials()
         .analyses
         .iter()
+        // Nur Schwerpunkte haben einen Ort (Querschnitt und Zebra ausdrücklich nicht).
+        .filter(|a| a.is_center_of_mass())
         .map(|a| (a.id, a.bodies().to_vec()))
         .collect();
     // Eine Wahl, deren Analyse es nicht mehr gibt (Rückgängig, Löschen), entfällt, damit eine
@@ -593,6 +595,7 @@ fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> CenterOfMassDia
     tab.state.measure_pick = None;
     tab.state.profile_pick = None;
     crate::interference::close(tab);
+    crate::zebra_dialog::close(tab);
     let d = dialog(tab);
     tab.state.com_pick = Some(ComPick::default());
     tab.com_dialog = Some(d);

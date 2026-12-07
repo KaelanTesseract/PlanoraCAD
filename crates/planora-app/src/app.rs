@@ -288,7 +288,8 @@ impl PlanoraApp {
         Self::setup_context(&cc.egui_ctx);
         // Gleich zu Beginn, damit die Liste möglichst früh da ist; der Start wartet nicht darauf.
         let font_state = crate::fonts_library::start(&cc.egui_ctx);
-        GpuScene::install(render_state);
+        // Ob die Analyse (Zebra) genaue Normalen rechnet; der Dialog weist sonst darauf hin.
+        let analysis_exact = GpuScene::install(render_state);
         crate::build_info::set_gpu(crate::build_info::gpu_from_adapter(
             &render_state.adapter.get_info(),
         ));
@@ -315,6 +316,7 @@ impl PlanoraApp {
         // zuerst nach einem Projektordner.
         let library = planora_project::library::Library::open(&root).ok();
         let mut ws = Workspace::new(library, config);
+        ws.analysis_exact = analysis_exact;
         // Nur hier laufen die Plug-ins aus den Fundorten des Programms (Tests nehmen Temp-Ordner).
         ws.plugins =
             crate::plugins::Plugins::new(planora_plugin_host::places::Places::system(), &ws.config);
@@ -2880,6 +2882,22 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::Interference);
         ui.close();
     }
+    // Zebra-Analyse (10e): ohne Standardtaste wie in Fusion, nach „Interferenz“. Legt eine
+    // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::ZebraAnalysis);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-zebra"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::ZebraAnalysis);
+        ui.close();
+    }
     // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“. Legt eine
     // Analyse an, ist also in alten Versionen gesperrt wie die anderen Modellbefehle.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CenterOfMass);
@@ -3593,6 +3611,9 @@ impl eframe::App for PlanoraApp {
         crate::center_of_mass::show_in_ws(&ctx, &mut self.ws);
         // „Interferenz“: Eingabefenster, Hintergrundauftrag und Ergebnis.
         crate::interference::show_in_ws(&ctx, &mut self.ws);
+        // „Zebra-Analyse“: Wünsche aus dem Browser (Bearbeiten), das Befehlsfenster und seine
+        // Vorschau (vor der Ansicht, die sie im selben Bild zeichnet).
+        crate::zebra_dialog::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

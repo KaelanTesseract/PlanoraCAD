@@ -1,5 +1,6 @@
 //! Darstellung und Auswahl: Kamera, Picking, Szenendaten. GPU-Anbindung in `gpu`.
 
+pub mod analysis;
 mod camera;
 mod canvas;
 mod cap;
@@ -7,6 +8,7 @@ pub mod gpu;
 mod grid;
 mod overlay;
 mod pick;
+pub mod protokoll;
 mod scene;
 mod stroke;
 mod viewcube;

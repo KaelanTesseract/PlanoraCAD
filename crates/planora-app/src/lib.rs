@@ -142,6 +142,8 @@ pub mod versions_panel;
 pub mod viewport;
 pub mod workarea_switcher;
 pub mod workspace;
+pub mod zebra;
+pub mod zebra_dialog;
 pub mod zip_store;
 
 /// Laufende Version des Programms (aus `Cargo.toml`).

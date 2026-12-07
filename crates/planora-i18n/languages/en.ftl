@@ -3531,6 +3531,7 @@ proj-feat-appearances = Appearances
 proj-feat-timeline-groups = Timeline groups
 proj-feat-section-analyses = Section analyses
 proj-section-bad-angle = The section "{ $name }" has an angle outside −180 to 180 degrees.
+proj-zebra-bad = The zebra analysis “{ $name }” has invalid values.
 proj-l-timeline-groups = Timeline groups
 proj-timeline-group-name = Timeline group { $n } has no name.
 proj-timeline-group-name-long = The name of timeline group { $n } is too long (at most { $max } characters).
@@ -3544,6 +3545,7 @@ proj-l-materials = Materials
 proj-l-material-assigned = Material assignments
 proj-l-material-analyses = Center of mass analyses
 proj-l-material-sections = Section analyses
+proj-l-material-zebras = Zebra analyses
 proj-l-material-analysis-bodies = Bodies of a center of mass analysis
 proj-l-appearances = Appearances
 proj-l-appearance-bodies = Body appearances
@@ -4651,6 +4653,7 @@ menu-inspect-center-of-mass = Center of Mass …
 action-center-of-mass = Center of Mass
 analysis-center-of-mass-name = Center of Mass{ $n }
 analysis-section-name = Section{ $n }
+analysis-zebra-name = Zebra{ $n }
 section-contour-unavailable = { $n ->
     [one] Exact contour not available for 1 body
    *[other] Exact contour not available for { $n } bodies
@@ -4817,3 +4820,20 @@ interference-hidden-note = Hidden bodies are not checked: { $names }
 interference-contact-unsupported = Contacts on torus and freeform faces are not detected
 interference-stale = The model has changed
 interference-recompute = Recompute
+
+## Command "Zebra Analysis" (Inspect, 10e)
+menu-inspect-zebra = Zebra Analysis …
+action-zebra-analysis = Zebra Analysis
+zebra-title = Zebra Analysis
+zebra-direction = Direction
+zebra-vertical = Vertical
+zebra-horizontal = Horizontal
+zebra-repetitions = Repetitions
+zebra-opacity = Opacity
+zebra-fix = Lock stripes
+zebra-high-quality = High quality
+zebra-approx = This graphics card does not support the exact display; the stripes are approximated.
+zebra-gone = The zebra analysis no longer exists; the changes were discarded.
+tree-zebra-hint = Zebra analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
+undo-zebra-add = Create zebra analysis
+undo-zebra-edit = Edit zebra analysis

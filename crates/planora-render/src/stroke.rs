@@ -27,7 +27,7 @@ pub const FACE_SLOPE_SCALE: f32 = 2.0;
 /// Toleranz der Schnittebene von Slice in mm: Was höchstens so weit vor der Skizzenebene liegt,
 /// bleibt (die Fläche unter einer Skizze auf einer Körperfläche verschwindet nicht). 1e-3 statt
 /// 1e-4, weil der Shader `n·p + d` in f32 rechnet: Bei Koordinaten um 1 m liegt der Rundungsfehler
-/// schon nahe 1e-4. Muss zu `SLICE_EPS` in `shader.wgsl` passen (Test in `gpu.rs`).
+/// schon nahe 1e-4. Muss zu `SLICE_EPS` in `common.wgsl` passen (Test in `gpu.rs`).
 pub const SLICE_EPS: f32 = 1e-3;
 
 /// Schnittebene von Slice (Skizzen 12) als `[n.x, n.y, n.z, d]` mit `n·x + d = 0`, `n`

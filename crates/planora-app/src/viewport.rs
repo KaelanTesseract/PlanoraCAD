@@ -1130,6 +1130,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.interference_pick.is_some() {
         // Befehlsfenster „Interferenz“: wie „Schwerpunkt“ füllt ein Klick auf einen Körper dessen Feld.
         crate::interference::pick_input(&response, rect, state);
+    } else if !sketching && state.zebra_pick.is_some() {
+        // Befehlsfenster „Zebra-Analyse“ (10e): ebenso.
+        crate::zebra_dialog::pick_input(&response, rect, state);
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
@@ -1266,6 +1269,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Material zugewiesen, entfernt oder rückgängig: Farbe und Glanz neu (Erscheinungsbild §8).
     state.sync_scene_styles();
+    // Zebra-Analysen: Zuordnung und Puffer nach dem Aussehen der Szene abstimmen (Task 8).
+    crate::zebra::sync(state);
     let cam = state.camera;
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
@@ -1301,6 +1306,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 section: crate::section_analysis::section_draw(state),
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
                 overlay: crate::interference::overlay_of(state, cam.eye().as_dvec3()),
+                // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
+                analysis: crate::zebra::draw(state, &cam),
             },
         ),
     );
@@ -1346,6 +1353,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Körper im Feld des Befehlsfensters „Schwerpunkt“ und die Symbole selbst: ganz vorn (10b).
     overlay.extend(crate::center_of_mass::pick_outlines(state, rect));
     overlay.extend(crate::interference::pick_outlines(state, rect));
+    overlay.extend(crate::zebra_dialog::pick_outlines(state, rect));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).

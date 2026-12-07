@@ -23,6 +23,19 @@ pub const SECTION_DEFAULT_GRAY: [u8; 3] = [200, 200, 200];
 /// wechselt.
 const AXIS_SWITCH_DEG: f64 = 10.0;
 
+/// Wenigste Streifenwiederholungen der Zebra-Analyse.
+pub const ZEBRA_REPETITIONS_MIN: u32 = 1;
+/// Meiste Streifenwiederholungen der Zebra-Analyse.
+pub const ZEBRA_REPETITIONS_MAX: u32 = 100;
+/// Vorgabe der Streifenwiederholungen (wie Fusion).
+pub const ZEBRA_REPETITIONS_DEFAULT: u32 = 20;
+/// Größte Deckkraft der Zebra-Streifen in Prozent.
+pub const ZEBRA_OPACITY_MAX: u32 = 100;
+/// Vorgabe der Deckkraft in Prozent.
+pub const ZEBRA_OPACITY_DEFAULT: u32 = 100;
+/// Toleranz der Längen-, Orthogonalitäts- und Händigkeitsprüfung einer fixierten Kamera.
+const ZEBRA_VIEW_TOLERANCE: f64 = 1e-4;
+
 /// Farbe der Schnittfläche.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionColor {
@@ -67,11 +80,104 @@ impl SectionDef {
     }
 }
 
+/// Richtung der Zebra-Streifen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ZebraDirection {
+    /// Senkrechte Streifen (Vorgabe wie Fusion).
+    #[default]
+    Vertical,
+    /// Waagrechte Streifen.
+    Horizontal,
+}
+
+/// Eingefrorene Kamera der Zebra-Analyse („Streifen fixieren“): Augpunkt und Blickbasis in
+/// Weltkoordinaten. `back` zeigt vom Ziel zum Auge; `right × up == back` (rechtshändig).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZebraView {
+    pub eye: DVec3,
+    pub right: DVec3,
+    pub up: DVec3,
+    pub back: DVec3,
+}
+
+impl ZebraView {
+    /// Baut aus verrauschten Achsen eine saubere Basis (f64-Gram-Schmidt): `right` normiert,
+    /// `up` ohne `right`-Anteil normiert, `back = right × up`.
+    pub fn orthonormal(eye: DVec3, right: DVec3, up: DVec3) -> ZebraView {
+        let right = right.normalize();
+        let up = (up - right * up.dot(right)).normalize();
+        ZebraView {
+            eye,
+            right,
+            up,
+            back: right.cross(up),
+        }
+    }
+
+    /// Alle Werte endlich, die Achsen Einheitsvektoren, paarweise senkrecht und rechtshändig
+    /// (alles auf 1e-4).
+    fn is_valid(&self) -> bool {
+        let v = [self.eye, self.right, self.up, self.back];
+        if !v.iter().all(|x| x.is_finite()) {
+            return false;
+        }
+        let t = ZEBRA_VIEW_TOLERANCE;
+        let unit = |a: DVec3| (a.length() - 1.0).abs() <= t;
+        unit(self.right)
+            && unit(self.up)
+            && unit(self.back)
+            && self.right.dot(self.up).abs() <= t
+            && self.right.dot(self.back).abs() <= t
+            && self.up.dot(self.back).abs() <= t
+            && (self.right.cross(self.up) - self.back).length() <= t
+    }
+}
+
+/// Eingaben einer Zebra-Analyse (Fusion: Prüfen > Zebra-Analyse).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ZebraDef {
+    /// Die analysierten Körper (ohne Doppelte).
+    pub bodies: Vec<BodyKey>,
+    pub direction: ZebraDirection,
+    /// Streifenwiederholungen, 1 bis 100.
+    pub repetitions: u32,
+    /// Deckkraft der Streifen in Prozent, 0 bis 100.
+    pub opacity_pct: u32,
+    /// Eingefrorene Kamera („Streifen fixieren“); `None` folgt der Ansicht.
+    pub fixed: Option<ZebraView>,
+    /// „Hohe Qualität“.
+    pub high_quality: bool,
+}
+
+impl ZebraDef {
+    /// Vorgaben wie Fusion: senkrecht, 20 Wiederholungen, Deckkraft 100 %, nicht fixiert,
+    /// normale Qualität.
+    pub fn new(bodies: Vec<BodyKey>) -> ZebraDef {
+        ZebraDef {
+            bodies: unique_bodies(bodies),
+            direction: ZebraDirection::default(),
+            repetitions: ZEBRA_REPETITIONS_DEFAULT,
+            opacity_pct: ZEBRA_OPACITY_DEFAULT,
+            fixed: None,
+            high_quality: false,
+        }
+    }
+
+    /// Zahlen im Bereich, Körperzahl in der Grenze und eine fixierte Kamera sauber.
+    pub fn is_valid(&self) -> bool {
+        (ZEBRA_REPETITIONS_MIN..=ZEBRA_REPETITIONS_MAX).contains(&self.repetitions)
+            && self.opacity_pct <= ZEBRA_OPACITY_MAX
+            && self.bodies.len() <= MAX_ANALYSIS_BODIES
+            && self.fixed.is_none_or(|v| v.is_valid())
+    }
+}
+
 /// Art und Eingaben einer Analyse.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnalysisKind {
     CenterOfMass { bodies: Vec<BodyKey> },
     Section(SectionDef),
+    Zebra(ZebraDef),
 }
 
 /// Eine Analyse (Fusion: Ordner „Analyse“): Kennung, Name, Sichtbarkeit und Art.
@@ -93,20 +199,33 @@ impl Analysis {
         }
     }
 
-    /// Die Körper eines Schwerpunkts; bei einem Querschnitt leer.
+    /// Die Körper eines Schwerpunkts; bei Querschnitt und Zebra leer.
     pub fn bodies(&self) -> &[BodyKey] {
         match &self.kind {
             AnalysisKind::CenterOfMass { bodies } => bodies,
-            AnalysisKind::Section(_) => &[],
+            AnalysisKind::Section(_) | AnalysisKind::Zebra(_) => &[],
         }
     }
 
-    /// Die Eingaben eines Querschnitts; bei einem Schwerpunkt `None`.
+    /// Die Eingaben eines Querschnitts; sonst `None`.
     pub fn section(&self) -> Option<&SectionDef> {
         match &self.kind {
             AnalysisKind::Section(def) => Some(def),
-            AnalysisKind::CenterOfMass { .. } => None,
+            AnalysisKind::CenterOfMass { .. } | AnalysisKind::Zebra(_) => None,
         }
+    }
+
+    /// Die Eingaben einer Zebra-Analyse; sonst `None`.
+    pub fn zebra(&self) -> Option<&ZebraDef> {
+        match &self.kind {
+            AnalysisKind::Zebra(def) => Some(def),
+            AnalysisKind::CenterOfMass { .. } | AnalysisKind::Section(_) => None,
+        }
+    }
+
+    /// Ist die Analyse ein Schwerpunkt?
+    pub fn is_center_of_mass(&self) -> bool {
+        matches!(self.kind, AnalysisKind::CenterOfMass { .. })
     }
 }
 
@@ -223,6 +342,7 @@ pub(crate) fn check_analyses(m: &DocMaterials) -> Result<(), FeatureError> {
         let kind_ok = match &a.kind {
             AnalysisKind::CenterOfMass { bodies } => bodies.len() <= MAX_ANALYSIS_BODIES,
             AnalysisKind::Section(def) => def.is_valid(),
+            AnalysisKind::Zebra(def) => def.is_valid(),
         };
         if !kind_ok || a.name.chars().count() > MAX_MATERIAL_TEXT_CHARS || !ids.insert(a.id) {
             return Err(FeatureError::InvalidInput(tr!("feature-snap-analysis")));
@@ -298,6 +418,47 @@ impl Document {
         self.last_section = Some(id);
         self.drawing_edits += 1;
         id
+    }
+
+    /// Legt eine Zebra-Analyse an (ein Rückgängig-Schritt, kein Neuaufbau). Name „Zebra1“ …
+    /// nach der gemeinsamen Kennung. Sie ist sichtbar; andere Analysen bleiben unverändert,
+    /// mehrere Zebras sind zugleich sichtbar. Doppelte Körper zählen einmal. Gibt die Kennung
+    /// zurück, bei ungültigen Eingaben ([`ZebraDef::is_valid`]) oder erreichter Grenze `0`.
+    pub fn add_zebra(&mut self, mut def: ZebraDef) -> u32 {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        m.analyses.push(Analysis {
+            id,
+            name: tr!("analysis-zebra-name", n = id),
+            visible: true,
+            kind: AnalysisKind::Zebra(def),
+        });
+        m.next_analysis = next;
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Ändert die Eingaben der Zebra-Analyse `id` (Bearbeiten, ein Rückgängig-Schritt). Eine
+    /// unbekannte Kennung, eine andere Art, ungültige Eingaben oder dieselben Eingaben ändern
+    /// nichts.
+    pub fn edit_zebra(&mut self, id: u32, mut def: ZebraDef) {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::Zebra(old) = &mut a.kind
+            && *old != def
+        {
+            *old = def;
+            self.drawing_edits += 1;
+        }
     }
 
     /// Ändert die Körper der Analyse `id` (Bearbeiten, ein Rückgängig-Schritt). Eine unbekannte
