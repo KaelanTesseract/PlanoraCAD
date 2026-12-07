@@ -52,6 +52,7 @@ pub fn display_mesh(mesh: &ExchangeMesh, t: &MeshTransform, max_triangles: usize
     let out = Mesh {
         positions: shaded.positions.iter().map(to_d).collect(),
         normals: shaded.normals.iter().map(to_d).collect(),
+        uvs: Vec::new(),
         indices: shaded.indices,
         face_ranges: vec![FaceRange {
             face: Id::from_index(0),

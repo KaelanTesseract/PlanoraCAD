@@ -1,5 +1,5 @@
 use planora_kernel::{Edge, Face, Id};
-use planora_math::DVec3;
+use planora_math::{DVec2, DVec3};
 
 /// Dreiecksnetz eines Körpers. Jede Fläche besitzt eigene Eckpunkte (kein Teilen über Flächen
 /// hinweg), damit Normalen und Zuordnung zur Fläche eindeutig bleiben.
@@ -7,6 +7,10 @@ use planora_math::DVec3;
 pub struct Mesh {
     pub positions: Vec<DVec3>,
     pub normals: Vec<DVec3>,
+    /// Flächenparameter `(u, v)` je Eintrag in `positions`: genau die Werte, mit denen die
+    /// Vernetzung Punkt und Normale gerechnet hat (Ebenen: `(p - origin)·x` und `·y` des
+    /// Flächenrahmens). Leer bei Netzen ohne Fläche (Netzkörper).
+    pub uvs: Vec<DVec2>,
     pub indices: Vec<u32>,
     pub face_ranges: Vec<FaceRange>,
     pub edge_lines: Vec<EdgeLine>,

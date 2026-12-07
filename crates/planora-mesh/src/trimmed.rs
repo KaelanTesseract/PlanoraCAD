@@ -1102,6 +1102,7 @@ pub fn tessellate_trimmed(
     for (p, q) in b.pts3.iter().zip(b.uv.iter()) {
         mesh.positions.push(*p);
         mesh.normals.push(g.surface.normal(q.x, q.y) * sign);
+        mesh.uvs.push(*q);
     }
     // Durch `ensure_room` passt jeder Index sicher in `u32`.
     for t in tris {

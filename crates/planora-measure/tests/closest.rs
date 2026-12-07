@@ -670,6 +670,7 @@ fn grid_mesh(n: u32) -> planora_mesh::Mesh {
     planora_mesh::Mesh {
         normals: vec![DVec3::Z; positions.len()],
         positions,
+        uvs: Vec::new(),
         indices,
         face_ranges: Vec::new(),
         edge_lines: Vec::new(),
