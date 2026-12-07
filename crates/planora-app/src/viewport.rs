@@ -1266,6 +1266,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Material zugewiesen, entfernt oder rückgängig: Farbe und Glanz neu (Erscheinungsbild §8).
     state.sync_scene_styles();
+    // Zebra-Analysen: Zuordnung und Puffer nach dem Aussehen der Szene abstimmen (Task 8).
+    crate::zebra::sync(state);
     let cam = state.camera;
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
@@ -1301,8 +1303,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 section: crate::section_analysis::section_draw(state),
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
                 overlay: crate::interference::overlay_of(state, cam.eye().as_dvec3()),
-                // Zebra-Analysen der Modellansicht (Task 8 füllt sie).
-                analysis: None,
+                // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
+                analysis: crate::zebra::draw(state, &cam),
             },
         ),
     );

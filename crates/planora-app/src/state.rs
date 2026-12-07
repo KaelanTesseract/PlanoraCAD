@@ -483,6 +483,18 @@ pub struct AppState {
     /// Genaue Konturen des aktiven Querschnitts, im Hintergrund gerechnet (10c); je Bild von
     /// der Ansicht nachgeführt, nie im Dokument.
     pub section_cache: crate::section_cache::SectionCache,
+    /// Vorschau des offenen Fensters „Zebra-Analyse“ (setzt das Fenster); geht vor den
+    /// Zebra-Analysen des Dokuments ([`crate::zebra::assignment`]).
+    pub zebra_preview: Option<crate::zebra::ZebraPreview>,
+    /// Puffer der Analyse aller analysierten Körper; nur [`crate::zebra::sync`] baut sie
+    /// (`None`: kein Körper analysiert).
+    pub analysis: Option<Arc<planora_render::analysis::AnalysisData>>,
+    /// Stand der Geometrie von `analysis` (über alle Tabs eindeutig, wie `scene_version`).
+    pub analysis_geometry_version: u64,
+    /// Stand des Aussehens von `analysis` (über alle Tabs eindeutig).
+    pub analysis_look_version: u64,
+    /// Schlüssel, Plätze und Protokoll der letzten Zebra-Abstimmung ([`crate::zebra::sync`]).
+    pub(crate) zebra_memo: crate::zebra::ZebraMemo,
     /// Gewählte Schwerpunkt-Analyse (Klick auf das Symbol oder die Zeile im Ordner „Analyse“);
     /// gelesen über [`AppState::selected_analysis_id`].
     selected_analysis: Option<u32>,
@@ -1193,6 +1205,11 @@ impl AppState {
             section_live: None,
             section_frames: Default::default(),
             section_cache: Default::default(),
+            zebra_preview: None,
+            analysis: None,
+            analysis_geometry_version: 0,
+            analysis_look_version: 0,
+            zebra_memo: Default::default(),
             selected_analysis: None,
             com_pick: None,
             interference_pick: None,
@@ -1294,7 +1311,7 @@ impl AppState {
     }
 
     /// Palette der Szene: im Skizzen-Modus gedämpft.
-    fn scene_palette(&self) -> Palette {
+    pub(crate) fn scene_palette(&self) -> Palette {
         if self.sketch_session.is_some() {
             self.palette().dimmed()
         } else {
@@ -3021,7 +3038,7 @@ impl AppState {
     /// [`Document::body_creator`], ohne Glanz wie bisher), Farbe und Glanz des Materials
     /// ([`Document::body_material`]), sonst die Vorgabe (`None`: graublau ohne Glanz). Im
     /// Skizzen-Modus gedämpft wie die übrigen Flächenfarben.
-    fn body_styles(&self) -> Vec<BodyStyle> {
+    pub(crate) fn body_styles(&self) -> Vec<BodyStyle> {
         let dim = self.sketch_session.is_some();
         let doc = &self.document;
         let look = |a: &planora_material::Appearance| {
@@ -3091,6 +3108,26 @@ impl AppState {
         }
     }
 
+    /// Hervorhebung (Hover, Auswahl) und markierte Kanten und Flächen der Szene; dieselben
+    /// nimmt die Zebra-Analyse ([`crate::zebra::sync`]).
+    pub(crate) fn scene_marks(&self) -> (Highlight, Vec<Pick>) {
+        let highlight = Highlight {
+            hover: self.hover,
+            selected: self.selection,
+        };
+        let mut marked: Vec<Pick> = self.marked_edges.iter().map(|e| Pick::Edge(*e)).collect();
+        // Flächen und Kanten, die ein offener Dialog gewählt hat (Task H3).
+        marked.extend(self.dialog_marks.iter().filter_map(|m| match *m {
+            IncludePick::Face(body, face) => Some(Pick::Face(FaceRef { body, face })),
+            IncludePick::Edge(body, edge) => Some(Pick::Edge(EdgeRef { body, edge })),
+            _ => None,
+        }));
+        marked.extend(self.plugin_marks());
+        (highlight, marked)
+    }
+
+    /// Baut die Szene neu. Die Zebra-Analyse baut sie nicht: das macht [`crate::zebra::sync`]
+    /// je Bild.
     pub fn rebuild_scene(&mut self) {
         // Ausgeblendete Körper behalten ihren Platz (die Indizes der Auswahl bleiben gültig),
         // tragen aber kein Netz bei.
@@ -3107,18 +3144,7 @@ impl AppState {
                 }
             })
             .collect();
-        let highlight = Highlight {
-            hover: self.hover,
-            selected: self.selection,
-        };
-        let mut marked: Vec<Pick> = self.marked_edges.iter().map(|e| Pick::Edge(*e)).collect();
-        // Flächen und Kanten, die ein offener Dialog gewählt hat (Task H3).
-        marked.extend(self.dialog_marks.iter().filter_map(|m| match *m {
-            IncludePick::Face(body, face) => Some(Pick::Face(FaceRef { body, face })),
-            IncludePick::Edge(body, edge) => Some(Pick::Edge(EdgeRef { body, edge })),
-            _ => None,
-        }));
-        marked.extend(self.plugin_marks());
+        let (highlight, marked) = self.scene_marks();
         let styles = self.body_styles();
         self.scene_look = SceneLook::of(&self.document);
         self.scene = Arc::new(build_scene_styled(
