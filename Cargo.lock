@@ -3570,6 +3570,7 @@ dependencies = [
  "planora-math",
  "planora-mesh",
  "planora-sketch",
+ "pollster",
 ]
 
 [[package]]

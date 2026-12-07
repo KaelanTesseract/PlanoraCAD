@@ -23,6 +23,29 @@ pub const FACE_MESH: u32 = 6;
 /// Höchster NURBS-Grad je Richtung, den der Shader auswertet.
 pub const MAX_GPU_DEGREE: usize = 7;
 
+/// Entartete NURBS-Normale: `|S_u × S_v| ≤ DEGENERATE_SIN · |S_u| · |S_v|` nimmt die
+/// Netznormale (Pol, zusammenfallende Tangenten). Steht gleichlautend in `surface_eval.wgsl`.
+pub const DEGENERATE_SIN: f32 = 1e-6;
+
+/// Pol einer NURBS-Fläche im Shader: eine Tangente, die (auf den ganzen Parameterbereich
+/// hochgerechnet) unter `POLE_TANGENT_RATIO` mal der örtlichen Größe der Steuerpunkte bleibt,
+/// gilt als null und nimmt die Netznormale. Gegenstück zum Pol-Test im Kernel, auf `f32`
+/// bemessen: dort rauscht die Tangente am Pol in beliebiger Richtung, der Winkeltest mit
+/// [`DEGENERATE_SIN`] allein fängt das nicht. Steht gleichlautend in `surface_eval.wgsl`.
+pub const POLE_TANGENT_RATIO: f32 = 1e-4;
+
+/// Spielraum des Newton-Schritts: Ergebnisse außerhalb `[uv_min − UV_MARGIN · Spanne,
+/// uv_max + UV_MARGIN · Spanne]` verwirft der Shader und nimmt das interpolierte `(u, v)`.
+pub const UV_MARGIN: f32 = 1e-3;
+
+/// WGSL-Modul der exakten Flächenauswertung (Flächentabelle, Steuerpunkte, Knoten in Gruppe 1,
+/// Bindungen 1–3); wird dem Analyse-Shader vorangestellt.
+pub const SURFACE_EVAL_WGSL: &str = include_str!("surface_eval.wgsl");
+
+/// Ersatz für [`SURFACE_EVAL_WGSL`] ohne Speicherpuffer (Geräte ohne Speicherpuffer im
+/// Fragment-Shader): `face_normal` gibt die Netznormale zurück.
+pub const SURFACE_STUB_WGSL: &str = include_str!("surface_stub.wgsl");
+
 /// Bit in `GpuFace::nurbs[3]`: geschlossen (periodisch) in u bzw. v.
 const PERIODIC_U: u32 = 1;
 const PERIODIC_V: u32 = 2;
