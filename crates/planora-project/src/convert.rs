@@ -37,10 +37,11 @@ use planora_feature::{
     step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
-    ExtrudeDirection, IsoDirection, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
-    SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups,
-    SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId,
-    TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView, check_props,
+    ExtrudeDirection, IsoDirection, MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody,
+    PluginRecipe, PluginSection, SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup,
+    SketchGroupId, SketchGroups, SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup,
+    TimelineGroupId, TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView,
+    check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
@@ -3320,11 +3321,13 @@ fn zebra_to(a: &Analysis, def: &ZebraDef) -> ZebraDto {
     }
 }
 
-/// Liest eine Zebra-Analyse; ungültige Werte ([`ZebraDef::is_valid`]) lehnt die Datei mit dem
-/// Namen der Analyse ab.
+/// Liest eine Zebra-Analyse wie das Dokumentmodell sie hält: doppelte Körper zählen einmal
+/// (Reihenfolge des ersten Auftretens). Ungültige Werte ([`ZebraDef::is_valid`]) oder ein zu
+/// langer Name lehnen die Datei mit dem Namen der Analyse ab.
 fn zebra_from(origin: &str, id: u32, z: &ZebraDto, bodies: Vec<BodyKey>) -> Result<Analysis> {
+    let mut seen = HashSet::new();
     let def = ZebraDef {
-        bodies,
+        bodies: bodies.into_iter().filter(|b| seen.insert(*b)).collect(),
         direction: if z.waagerecht {
             ZebraDirection::Horizontal
         } else {
@@ -3340,7 +3343,7 @@ fn zebra_from(origin: &str, id: u32, z: &ZebraDto, bodies: Vec<BodyKey>) -> Resu
         }),
         high_quality: z.hohe_qualitaet,
     };
-    if !def.is_valid() {
+    if !def.is_valid() || z.name.chars().count() > MAX_MATERIAL_TEXT_CHARS {
         return Err(ProjectError::corrupt(
             origin,
             tr!("proj-zebra-bad", name = z.name.as_str()),

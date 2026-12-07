@@ -211,3 +211,42 @@ fn format_29_file_with_zebras_is_rejected() {
     assert!(e.contains("30"), "{e}");
     assert!(e.contains("Zebra-Analysen"), "{e}");
 }
+
+#[test]
+fn duplicate_zebra_bodies_load_once() {
+    let mut v = one_zebra_value();
+    let body = v["materialien"]["zebras"][0]["koerper"][0].clone();
+    let other = serde_json::json!([body[0].as_u64().unwrap(), 1]);
+    v["materialien"]["zebras"][0]["koerper"] =
+        serde_json::json!([body.clone(), other.clone(), body, other.clone()]);
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    let def = snap.materials.analyses[0].zebra().unwrap();
+    let keys: Vec<[u64; 2]> = def
+        .bodies
+        .iter()
+        .map(|k| [k.feature, u64::from(k.index)])
+        .collect();
+    assert_eq!(keys, [[body_feature(&v), 0], [body_feature(&v), 1]]);
+    // Wie das Dokument: Der Stand lässt sich wiederherstellen.
+    assert!(Document::from_snapshot(snap, 0.05).is_ok());
+}
+
+fn body_feature(v: &serde_json::Value) -> u64 {
+    v["materialien"]["zebras"][0]["koerper"][0][0]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn too_long_zebra_name_is_rejected() {
+    let ok = "Z".repeat(200);
+    let mut v = one_zebra_value();
+    v["materialien"]["zebras"][0]["name"] = ok.as_str().into();
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    assert!(Document::from_snapshot(snap, 0.05).is_ok());
+    let long = "Z".repeat(201);
+    v["materialien"]["zebras"][0]["name"] = long.as_str().into();
+    let e = load_err(&v).to_string();
+    assert!(e.contains("Zebra-Analyse"), "{e}");
+    assert!(e.contains(&long), "{e}");
+}
