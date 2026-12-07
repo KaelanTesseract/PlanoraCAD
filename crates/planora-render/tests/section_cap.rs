@@ -266,11 +266,14 @@ fn hatch_is_diagonal_with_8px_period() {
     assert_eq!(HATCH_SPACING_PX, 8.0);
 }
 
-const SHADER: &str = include_str!("../src/shader.wgsl");
+/// Zusammengesetzte Quelle der Ansicht (`common.wgsl` + `shader.wgsl`).
+fn shader() -> String {
+    planora_render::gpu::viewport_shader_source()
+}
 
 #[test]
 fn wgsl_cap_entry_points_validate() {
-    let module = naga::front::wgsl::parse_str(SHADER).expect("WGSL muss sich parsen lassen");
+    let module = naga::front::wgsl::parse_str(&shader()).expect("WGSL muss sich parsen lassen");
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),
@@ -293,7 +296,7 @@ fn wgsl_hatch_constants_match_cpu() {
         format!("const HATCH_SPACING_PX: f32 = {HATCH_SPACING_PX:?};"),
         format!("const HATCH_DARKEN: f32 = {HATCH_DARKEN:?};"),
     ] {
-        assert!(SHADER.contains(&line), "shader.wgsl braucht `{line}`");
+        assert!(shader().contains(&line), "shader.wgsl braucht `{line}`");
     }
 }
 
@@ -301,8 +304,9 @@ fn wgsl_hatch_constants_match_cpu() {
 /// der Funktion mit `p.x`, `p.y` als Zahlen, `let` als `const`, `return` als Ergebnis.
 fn wgsl_hatch_on(x: f32, y: f32) -> bool {
     let head = "fn hatch_on(p: vec2<f32>) -> bool {";
-    let start = SHADER.find(head).expect("shader.wgsl braucht hatch_on") + head.len();
-    let body = &SHADER[start..start + SHADER[start..].find('}').unwrap()];
+    let shader = shader();
+    let start = shader.find(head).expect("shader.wgsl braucht hatch_on") + head.len();
+    let body = &shader[start..start + shader[start..].find('}').unwrap()];
     let body = body
         .replace("p.x", &format!("{x:?}"))
         .replace("p.y", &format!("{y:?}"))

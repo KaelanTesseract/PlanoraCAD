@@ -1,12 +1,15 @@
-//! Zebra Task 5: das WGSL-Modul der Flächenauswertung ohne GPU prüfen (naga): gültig, Layout der
-//! Flächentabelle wie in Rust, Konstanten wie auf der CPU, Ersatzmodul ohne Speicherpuffer.
+//! Zebra Task 5/6: die WGSL-Module der Analyse ohne GPU prüfen (naga): gültig, Layout der
+//! Flächentabelle und der Parameter wie in Rust, Konstanten wie auf der CPU, Ersatzmodul ohne
+//! Speicherpuffer, gemeinsame Teile (`common.wgsl`) genau einmal.
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use planora_render::analysis::{
-    DEGENERATE_SIN, FACE_CONE, FACE_CYLINDER, FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE,
-    FACE_TORUS, GpuFace, MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, SURFACE_EVAL_WGSL,
-    SURFACE_STUB_WGSL, UV_MARGIN,
+    ANALYSIS_WGSL, ANALYSIS_ZEBRA, AnalysisParams, DEGENERATE_SIN, FACE_CONE, FACE_CYLINDER,
+    FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace, MAX_ANALYSIS_SLOTS,
+    MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, STRIPES_WGSL, SURFACE_EVAL_WGSL,
+    SURFACE_STUB_WGSL, StripeDirection, StripeFrame, UV_MARGIN, ZebraLook, analysis_shader_source,
 };
+use planora_render::gpu::viewport_shader_source;
 
 const PROBE_NORMALS_WGSL: &str = include_str!("probe_normals.wgsl");
 
@@ -118,4 +121,203 @@ fn constants_match_cpu() {
             "surface_eval.wgsl needs `{line}`"
         );
     }
+}
+
+// Zebra Task 6: gemeinsames WGSL, Streifenmodul und Analyse-Shader.
+
+const PROBE_STRIPES_WGSL: &str = include_str!("probe_stripes.wgsl");
+const SHADER_WGSL: &str = include_str!("../src/shader.wgsl");
+
+/// Rumpf der WGSL-Funktion `name` in `src` (bis zur schließenden Klammer am Zeilenanfang).
+fn wgsl_fn_body<'a>(src: &'a str, name: &str) -> &'a str {
+    let head = format!("fn {name}(");
+    let start = src
+        .find(&head)
+        .unwrap_or_else(|| panic!("function {name} missing"));
+    let end = start + src[start..].find("\n}").expect("end of the function");
+    &src[start..end]
+}
+
+fn has_entry(module: &naga::Module, name: &str) -> bool {
+    module.entry_points.iter().any(|e| e.name == name)
+}
+
+#[test]
+fn analysis_shaders_are_valid_wgsl() {
+    for exact in [true, false] {
+        let module = parse(&analysis_shader_source(exact));
+        validate(&module);
+        for name in ["vs_analysis", "fs_analysis"] {
+            assert!(has_entry(&module, name), "entry point {name} missing");
+        }
+    }
+    let viewport = parse(&viewport_shader_source());
+    validate(&viewport);
+    assert!(
+        has_entry(&viewport, "fs_face"),
+        "entry point fs_face missing"
+    );
+    let probe = parse(&format!("{STRIPES_WGSL}\n{PROBE_STRIPES_WGSL}"));
+    validate(&probe);
+    assert!(
+        has_entry(&probe, "cs_stripes"),
+        "entry point cs_stripes missing"
+    );
+}
+
+#[test]
+fn common_parts_exist_once() {
+    let parts = [
+        "struct Uniforms",
+        "fn sliced(",
+        "fn sectioned(",
+        "fn clipped(",
+        "fn lit(",
+    ];
+    let composed = [
+        ("viewport", viewport_shader_source()),
+        ("analysis exact", analysis_shader_source(true)),
+        ("analysis stub", analysis_shader_source(false)),
+    ];
+    for (name, source) in &composed {
+        for part in parts {
+            assert_eq!(
+                source.matches(part).count(),
+                1,
+                "{name}: `{part}` must appear exactly once"
+            );
+        }
+    }
+    for (name, alone) in [
+        ("shader.wgsl", SHADER_WGSL),
+        ("analysis.wgsl", ANALYSIS_WGSL),
+    ] {
+        for part in parts {
+            assert!(!alone.contains(part), "{name} must not define `{part}`");
+        }
+    }
+}
+
+#[test]
+fn faces_and_analysis_share_clipped() {
+    let viewport = viewport_shader_source();
+    let analysis = analysis_shader_source(true);
+    let bodies = [
+        ("fs_face", wgsl_fn_body(&viewport, "fs_face")),
+        ("fs_line", wgsl_fn_body(&viewport, "fs_line")),
+        ("fs_analysis", wgsl_fn_body(&analysis, "fs_analysis")),
+    ];
+    for (name, body) in bodies {
+        assert!(
+            body.contains("clipped(input.world)"),
+            "{name} must discard via clipped(input.world):\n{body}"
+        );
+        assert!(
+            !body.contains("sliced("),
+            "{name} must use clipped:\n{body}"
+        );
+        assert!(
+            !body.contains("sectioned("),
+            "{name} must use clipped:\n{body}"
+        );
+    }
+    assert!(bodies[0].1.contains("lit("), "fs_face must call lit");
+    assert!(bodies[2].1.contains("lit("), "fs_analysis must call lit");
+}
+
+#[test]
+fn fs_analysis_reads_no_camera_uniform() {
+    let body = wgsl_fn_body(ANALYSIS_WGSL, "fs_analysis");
+    assert!(!body.contains("u.eye"), "fs_analysis must not read u.eye");
+    assert!(
+        !body.contains("u.view_proj"),
+        "fs_analysis must not read u.view_proj"
+    );
+    let stripes = parse(STRIPES_WGSL);
+    validate(&stripes);
+    assert!(
+        stripes.global_variables.is_empty(),
+        "stripes.wgsl must not declare global variables"
+    );
+}
+
+/// Die WGSL-Struktur `AnalysisParams` liegt Byte für Byte wie die Rust-Struktur, und das
+/// Uniform-Feld der Analyse hat `MAX_ANALYSIS_SLOTS` Plätze in einem Uniform-Puffer.
+#[test]
+fn params_match_wgsl_layout() {
+    use std::mem::{offset_of, size_of};
+    let module = parse(&analysis_shader_source(true));
+    let (handle, ty) = module
+        .types
+        .iter()
+        .find(|(_, t)| t.name.as_deref() == Some("AnalysisParams"))
+        .expect("AnalysisParams in the shader");
+    let naga::TypeInner::Struct { members, span } = &ty.inner else {
+        panic!("AnalysisParams is a struct");
+    };
+    assert_eq!(*span, 96);
+    assert_eq!(size_of::<AnalysisParams>(), 96);
+    let at = |name: &str| {
+        members
+            .iter()
+            .find(|m| m.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("field {name} missing in the shader"))
+            .offset as usize
+    };
+    assert_eq!(members.len(), 6);
+    assert_eq!(at("mode"), offset_of!(AnalysisParams, mode));
+    assert_eq!(at("flags"), offset_of!(AnalysisParams, flags));
+    assert_eq!(at("eye"), offset_of!(AnalysisParams, eye));
+    assert_eq!(at("right"), offset_of!(AnalysisParams, right));
+    assert_eq!(at("up"), offset_of!(AnalysisParams, up));
+    assert_eq!(at("back"), offset_of!(AnalysisParams, back));
+    const { assert!(size_of::<AnalysisParams>() * MAX_ANALYSIS_SLOTS <= 16_384) };
+    let (_, params) = module
+        .global_variables
+        .iter()
+        .find(|(_, g)| g.name.as_deref() == Some("params"))
+        .expect("params uniform in the analysis shader");
+    assert_eq!(params.space, naga::AddressSpace::Uniform);
+    let binding = params.binding.as_ref().expect("params has a binding");
+    assert_eq!((binding.group, binding.binding), (1, 0));
+    let naga::TypeInner::Array { base, size, stride } = module.types[params.ty].inner else {
+        panic!("params is an array");
+    };
+    assert_eq!(base, handle);
+    assert_eq!(stride, 96);
+    let naga::ArraySize::Constant(n) = size else {
+        panic!("params has a fixed size");
+    };
+    assert_eq!(n.get() as usize, MAX_ANALYSIS_SLOTS);
+}
+
+#[test]
+fn zebra_params_pack_the_look() {
+    let frame = StripeFrame {
+        eye: glam::Vec3::new(1.0, 2.0, 3.0),
+        right: glam::Vec3::X,
+        up: glam::Vec3::Z,
+        back: -glam::Vec3::Y,
+    };
+    let look = ZebraLook {
+        direction: StripeDirection::Horizontal,
+        repetitions: 37,
+        opacity: 0.25,
+        high_quality: true,
+        frame,
+    };
+    let p = AnalysisParams::zebra(&look);
+    assert_eq!(p.mode, [ANALYSIS_ZEBRA, 1.0, 37.0, 0.25]);
+    assert_eq!(p.flags, [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(p.eye, [1.0, 2.0, 3.0, 1.0]);
+    assert_eq!(p.right, [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(p.up, [0.0, 0.0, 1.0, 0.0]);
+    assert_eq!(p.back, [0.0, -1.0, 0.0, 0.0]);
+    let plain = AnalysisParams::zebra(&ZebraLook {
+        direction: StripeDirection::Vertical,
+        high_quality: false,
+        ..look
+    });
+    assert_eq!(plain.mode[1], 0.0);
+    assert_eq!(plain.flags[0], 0.0);
 }

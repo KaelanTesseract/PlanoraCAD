@@ -2,9 +2,11 @@
 //! (Spec Zebra, Plan Task 4). Ein gemeinsamer Satz Puffer für alle analysierten Körper; die
 //! Grafikkarte wertet je Pixel die exakte Fläche aus der Flächentabelle aus.
 
+use crate::camera::OrbitCamera;
 use crate::cap::BodyRange;
 use crate::scene::{BodyStyle, Highlight, Palette, Pick, face_look};
 use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
 use planora_kernel::{NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_mesh::Mesh;
@@ -51,6 +53,122 @@ pub const SURFACE_EVAL_WGSL: &str = include_str!("surface_eval.wgsl");
 /// Ersatz für [`SURFACE_EVAL_WGSL`] ohne Speicherpuffer (Geräte ohne Speicherpuffer im
 /// Fragment-Shader): `face_normal` gibt die Netznormale zurück.
 pub const SURFACE_STUB_WGSL: &str = include_str!("surface_stub.wgsl");
+
+/// WGSL-Modul der Zebra-Streifen (bindungsfrei): `stripe_reflect`, `stripe_coordinate`,
+/// `stripe_band`, `stripe_value`. Die Formel steht nur dort, nicht als CPU-Zwilling.
+pub const STRIPES_WGSL: &str = include_str!("stripes.wgsl");
+
+/// WGSL-Modul der Analyse-Pipeline (`vs_analysis`, `fs_analysis`, Parameter in Gruppe 1,
+/// Bindung 0).
+pub const ANALYSIS_WGSL: &str = include_str!("analysis.wgsl");
+
+/// Art der Analyse in [`AnalysisParams::mode`]`[0]`.
+pub const ANALYSIS_ZEBRA: f32 = 0.0;
+
+/// Plätze im Uniform-Feld der Parameter (`array<AnalysisParams, 32>` in `analysis.wgsl`):
+/// 32 · 96 Byte bleiben unter den 16 KiB, die jedes Gerät für einen Uniform-Puffer zusagt.
+pub const MAX_ANALYSIS_SLOTS: usize = 32;
+
+/// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Flächenauswertung (`exact`: mit
+/// Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Pipeline.
+pub fn analysis_shader_source(exact: bool) -> String {
+    let surface = if exact {
+        SURFACE_EVAL_WGSL
+    } else {
+        SURFACE_STUB_WGSL
+    };
+    format!(
+        "{}\n{surface}\n{STRIPES_WGSL}\n{ANALYSIS_WGSL}",
+        crate::gpu::COMMON_WGSL
+    )
+}
+
+/// Streifenbasis: Augenpunkt und Achsen rechts, oben, nach hinten (Welt). Ohne „fixieren“ die
+/// aktuelle Kamera, mit „fixieren“ die beim Ankreuzen gespeicherte (Spec Zebra, Darstellung
+/// der Streifen).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StripeFrame {
+    pub eye: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub back: Vec3,
+}
+
+impl StripeFrame {
+    /// Basis der Kamera: Zeilen 0–2 der Blickmatrix und der Augenpunkt.
+    pub fn from_camera(cam: &OrbitCamera) -> StripeFrame {
+        let view = cam.view();
+        StripeFrame {
+            eye: cam.eye(),
+            right: view.row(0).truncate(),
+            up: view.row(1).truncate(),
+            back: view.row(2).truncate(),
+        }
+    }
+}
+
+/// Streifenbasis für das Bild: die fixierte, sonst die der aktuellen Kamera.
+pub fn stripe_frame(fixed: Option<StripeFrame>, camera: &OrbitCamera) -> StripeFrame {
+    fixed.unwrap_or_else(|| StripeFrame::from_camera(camera))
+}
+
+/// Richtung der Streifen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripeDirection {
+    /// Am Winkel der Spiegelrichtung um die Oben-Achse.
+    Vertical,
+    /// Am Höhenwinkel der Spiegelrichtung.
+    Horizontal,
+}
+
+/// Aussehen einer Zebra-Analyse für ein Bild.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZebraLook {
+    pub direction: StripeDirection,
+    /// Streifenpaare über die volle Umdrehung (senkrecht) bzw. den halben Kreis (waagerecht).
+    pub repetitions: u32,
+    /// 0..1; 1 = nur Streifen.
+    pub opacity: f32,
+    pub high_quality: bool,
+    pub frame: StripeFrame,
+}
+
+/// Parameter einer Analyse für einen Platz im Uniform-Feld (96 Byte, Lage wie
+/// `struct AnalysisParams` in `stripes.wgsl`). `mode = [Art, Richtung 0/1, Wiederholungen,
+/// Deckkraft]`, `flags = [hohe Qualität 0/1, 0, 0, 0]`, `eye` mit `w = 1`, Achsen mit `w = 0`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct AnalysisParams {
+    pub mode: [f32; 4],
+    pub flags: [f32; 4],
+    pub eye: [f32; 4],
+    pub right: [f32; 4],
+    pub up: [f32; 4],
+    pub back: [f32; 4],
+}
+
+impl AnalysisParams {
+    pub fn zebra(look: &ZebraLook) -> AnalysisParams {
+        let direction = match look.direction {
+            StripeDirection::Vertical => 0.0,
+            StripeDirection::Horizontal => 1.0,
+        };
+        let f = &look.frame;
+        AnalysisParams {
+            mode: [
+                ANALYSIS_ZEBRA,
+                direction,
+                look.repetitions as f32,
+                look.opacity,
+            ],
+            flags: [if look.high_quality { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            eye: f.eye.extend(1.0).to_array(),
+            right: f.right.extend(0.0).to_array(),
+            up: f.up.extend(0.0).to_array(),
+            back: f.back.extend(0.0).to_array(),
+        }
+    }
+}
 
 /// Bit in `GpuFace::nurbs[3]`: geschlossen (periodisch) in u bzw. v.
 const PERIODIC_U: u32 = 1;

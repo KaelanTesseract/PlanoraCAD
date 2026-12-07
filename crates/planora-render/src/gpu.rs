@@ -21,6 +21,15 @@ pub const DEPTH_BUFFER_BITS: u8 = 24;
 /// Bits des Stencils für `NativeOptions::stencil_buffer`.
 pub const STENCIL_BUFFER_BITS: u8 = 8;
 
+/// Gemeinsame WGSL-Teile der Ansicht und der Analyse (Uniforms, `sliced`, `sectioned`,
+/// `clipped`, `lit`); stehen nur hier und werden den Quellen vorangestellt.
+pub const COMMON_WGSL: &str = include_str!("common.wgsl");
+
+/// WGSL-Quelle der Ansicht: [`COMMON_WGSL`] + `shader.wgsl`.
+pub fn viewport_shader_source() -> String {
+    format!("{COMMON_WGSL}\n{}", include_str!("shader.wgsl"))
+}
+
 /// Stencil aller Pipelines außer `cap_mark`/`cap_fill`: weder geprüft noch geschrieben.
 pub(crate) fn no_stencil() -> wgpu::StencilState {
     wgpu::StencilState::default()
@@ -193,7 +202,7 @@ impl GpuScene {
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planora-viewport"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(viewport_shader_source().into()),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -959,7 +968,7 @@ mod tests {
     /// Prüft ohne GPU, dass der Shader syntaktisch und typseitig gültig ist.
     #[test]
     fn shader_is_valid_wgsl() {
-        let module = naga::front::wgsl::parse_str(include_str!("shader.wgsl"))
+        let module = naga::front::wgsl::parse_str(&super::viewport_shader_source())
             .expect("WGSL muss sich parsen lassen");
         Validator::new(ValidationFlags::all(), Capabilities::empty())
             .validate(&module)
@@ -990,8 +999,8 @@ mod tests {
         // Shader und Anklicken müssen dieselbe Toleranz nehmen.
         let line = format!("const SLICE_EPS: f32 = {};", crate::SLICE_EPS);
         assert!(
-            include_str!("shader.wgsl").contains(&line),
-            "shader.wgsl braucht `{line}`"
+            super::COMMON_WGSL.contains(&line),
+            "common.wgsl braucht `{line}`"
         );
     }
 
@@ -1013,7 +1022,7 @@ mod tests {
         assert_eq!(offset_of!(super::Uniforms, slice_on), 112);
         assert_eq!(offset_of!(super::Uniforms, section), 128);
         assert_eq!(offset_of!(super::Uniforms, section_on), 144);
-        let module = naga::front::wgsl::parse_str(include_str!("shader.wgsl")).unwrap();
+        let module = naga::front::wgsl::parse_str(&super::viewport_shader_source()).unwrap();
         let (_, ty) = module
             .types
             .iter()
@@ -1145,12 +1154,12 @@ mod tests {
     }
 
     /// Rumpf der WGSL-Funktion `name` (bis zur schließenden Klammer am Zeilenanfang).
-    fn wgsl_fn_body(name: &str) -> &'static str {
-        let src = include_str!("shader.wgsl");
+    fn wgsl_fn_body(name: &str) -> String {
+        let src = super::viewport_shader_source();
         let head = format!("fn {name}(");
         let start = src.find(&head).unwrap_or_else(|| panic!("{name} fehlt"));
         let end = start + src[start..].find("\n}").expect("Ende der Funktion");
-        &src[start..end]
+        src[start..end].to_string()
     }
 
     #[test]
