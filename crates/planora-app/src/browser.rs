@@ -2662,6 +2662,8 @@ pub enum AnalysisRow {
     CenterOfMass,
     Section,
     Zebra,
+    Curvature,
+    MinRadius,
 }
 
 impl AnalysisRow {
@@ -2671,6 +2673,8 @@ impl AnalysisRow {
             planora_feature::AnalysisKind::CenterOfMass { .. } => AnalysisRow::CenterOfMass,
             planora_feature::AnalysisKind::Section(_) => AnalysisRow::Section,
             planora_feature::AnalysisKind::Zebra(_) => AnalysisRow::Zebra,
+            planora_feature::AnalysisKind::Curvature(_) => AnalysisRow::Curvature,
+            planora_feature::AnalysisKind::MinRadius(_) => AnalysisRow::MinRadius,
         }
     }
 }
@@ -2710,6 +2714,8 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
             };
             (warn, hint)
         }
+        // Vorläufig ohne eigenen Hinweis (Task 10/11).
+        AnalysisRow::Curvature | AnalysisRow::MinRadius => (false, String::new()),
     }
 }
 
@@ -2754,7 +2760,10 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 AnalysisRow::CenterOfMass => {
                     crate::center_of_mass::paint_row_glyph(p, rect, dark);
                 }
-                AnalysisRow::Zebra => crate::zebra_dialog::paint_row_glyph(p, rect, dark),
+                // Vorläufig das Zebra-Symbol (eigene Symbole folgen in Task 10/11).
+                AnalysisRow::Zebra | AnalysisRow::Curvature | AnalysisRow::MinRadius => {
+                    crate::zebra_dialog::paint_row_glyph(p, rect, dark);
+                }
             },
         );
         let resp = resp.on_hover_text(hint);
@@ -3026,7 +3035,8 @@ fn run(state: &mut AppState, action: Action) {
             Some(AnalysisRow::Section) => state.section_edit_request = Some(id),
             Some(AnalysisRow::CenterOfMass) => state.com_edit_request = Some(id),
             Some(AnalysisRow::Zebra) => state.zebra_edit_request = Some(id),
-            None => {}
+            // Fenster folgen in Task 10/11.
+            Some(AnalysisRow::Curvature | AnalysisRow::MinRadius) | None => {}
         },
         Action::RenameAnalysis(id) => {
             let name = state

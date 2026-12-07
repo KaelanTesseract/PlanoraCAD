@@ -4654,6 +4654,8 @@ action-center-of-mass = Center of Mass
 analysis-center-of-mass-name = Center of Mass{ $n }
 analysis-section-name = Section{ $n }
 analysis-zebra-name = Zebra{ $n }
+analysis-curvature-name = Curvature{ $n }
+analysis-min-radius-name = MinimumRadius{ $n }
 section-contour-unavailable = { $n ->
     [one] Exact contour not available for 1 body
    *[other] Exact contour not available for { $n } bodies
@@ -4837,3 +4839,7 @@ zebra-gone = The zebra analysis no longer exists; the changes were discarded.
 tree-zebra-hint = Zebra analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 undo-zebra-add = Create zebra analysis
 undo-zebra-edit = Edit zebra analysis
+undo-curvature-add = Create curvature map
+undo-curvature-edit = Edit curvature map
+undo-min-radius-add = Create minimum radius analysis
+undo-min-radius-edit = Edit minimum radius analysis

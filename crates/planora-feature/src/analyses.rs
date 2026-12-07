@@ -29,6 +29,20 @@ pub const ZEBRA_REPETITIONS_MIN: u32 = 1;
 pub const ZEBRA_REPETITIONS_MAX: u32 = 100;
 /// Vorgabe der Streifenwiederholungen (wie Fusion).
 pub const ZEBRA_REPETITIONS_DEFAULT: u32 = 20;
+/// Größte Skala der Krümmungskarte (Regler 0 bis 100).
+pub const CURVATURE_SCALE_MAX: u32 = 100;
+/// Vorgabe der Skala der Krümmungskarte.
+pub const CURVATURE_SCALE_DEFAULT: u32 = 50;
+/// Vorgabe der Höchst- und Mindestgrenze der Hauptkrümmung in 1/mm.
+pub const CURVATURE_LIMIT_DEFAULT: f64 = 0.1;
+/// Vorgabe des Minimalradius in mm.
+pub const MIN_RADIUS_DEFAULT_MM: f64 = 1.0;
+/// Vorgabe des größten Werkzeugradius in mm.
+pub const TOOL_RADIUS_DEFAULT_MM: f64 = 25.0;
+/// Kleinster zulässiger Zahlenwert der Krümmungs- und Radiuseingaben.
+pub const ANALYSIS_VALUE_MIN: f64 = 1e-6;
+/// Größter zulässiger Zahlenwert der Krümmungs- und Radiuseingaben.
+pub const ANALYSIS_VALUE_MAX: f64 = 1e6;
 /// Größte Deckkraft der Zebra-Streifen in Prozent.
 pub const ZEBRA_OPACITY_MAX: u32 = 100;
 /// Vorgabe der Deckkraft in Prozent.
@@ -172,12 +186,141 @@ impl ZebraDef {
     }
 }
 
+/// Art der Krümmungskarte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CurvatureKind {
+    /// Gaußsche Krümmung.
+    #[default]
+    Gauss,
+    /// Kleinere Hauptkrümmung (mit Höchstgrenze).
+    PrincipalMin,
+    /// Größere Hauptkrümmung (mit Mindestgrenze).
+    PrincipalMax,
+}
+
+/// Darstellung der Krümmungskarte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CurvatureStyle {
+    /// Glatter Farbverlauf.
+    #[default]
+    Smooth,
+    /// Farbbänder.
+    Bands,
+}
+
+/// Ist `v` endlich und im zulässigen Bereich der Krümmungs- und Radiuseingaben?
+fn analysis_value_ok(v: f64) -> bool {
+    v.is_finite() && (ANALYSIS_VALUE_MIN..=ANALYSIS_VALUE_MAX).contains(&v)
+}
+
+/// Eingaben einer Krümmungskarte (Fusion: Prüfen > Krümmungskarte).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurvatureDef {
+    /// Die analysierten Körper (ohne Doppelte).
+    pub bodies: Vec<BodyKey>,
+    pub kind: CurvatureKind,
+    pub style: CurvatureStyle,
+    /// Skala, 0 bis 100.
+    pub scale: u32,
+    /// Höchstgrenze der kleineren Hauptkrümmung in 1/mm (immer gespeichert).
+    pub upper_limit: f64,
+    /// Mindestgrenze der größeren Hauptkrümmung in 1/mm (immer gespeichert).
+    pub lower_limit: f64,
+    /// Deckkraft in Prozent, 0 bis 100.
+    pub opacity_pct: u32,
+    /// „Hohe Qualität“.
+    pub high_quality: bool,
+}
+
+impl CurvatureDef {
+    /// Vorgaben: Gauß, glatt, Skala 50, Grenzen 0,1 1/mm, Deckkraft 100 %, normale Qualität.
+    pub fn new(bodies: Vec<BodyKey>) -> CurvatureDef {
+        CurvatureDef {
+            bodies: unique_bodies(bodies),
+            kind: CurvatureKind::default(),
+            style: CurvatureStyle::default(),
+            scale: CURVATURE_SCALE_DEFAULT,
+            upper_limit: CURVATURE_LIMIT_DEFAULT,
+            lower_limit: CURVATURE_LIMIT_DEFAULT,
+            opacity_pct: ZEBRA_OPACITY_DEFAULT,
+            high_quality: false,
+        }
+    }
+
+    /// Zahlen endlich und im Bereich, Körperzahl in der Grenze.
+    pub fn is_valid(&self) -> bool {
+        self.scale <= CURVATURE_SCALE_MAX
+            && analysis_value_ok(self.upper_limit)
+            && analysis_value_ok(self.lower_limit)
+            && self.opacity_pct <= ZEBRA_OPACITY_MAX
+            && self.bodies.len() <= MAX_ANALYSIS_BODIES
+    }
+}
+
+/// Eingaben einer Minimalradius-Analyse (Fusion: Prüfen > Minimalradius).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinRadiusDef {
+    /// Die analysierten Körper (ohne Doppelte).
+    pub bodies: Vec<BodyKey>,
+    /// Größter Werkzeugradius in mm.
+    pub tool_radius_mm: f64,
+    /// Minimalradius in mm (höchstens der Werkzeugradius).
+    pub min_radius_mm: f64,
+    /// Deckkraft in Prozent, 0 bis 100.
+    pub opacity_pct: u32,
+    /// „Scharfe Kanten“.
+    pub sharp_edges: bool,
+}
+
+impl MinRadiusDef {
+    /// Vorgaben: Werkzeugradius 25 mm, Minimalradius 1 mm, Deckkraft 100 %, ohne scharfe Kanten.
+    pub fn new(bodies: Vec<BodyKey>) -> MinRadiusDef {
+        MinRadiusDef {
+            bodies: unique_bodies(bodies),
+            tool_radius_mm: TOOL_RADIUS_DEFAULT_MM,
+            min_radius_mm: MIN_RADIUS_DEFAULT_MM,
+            opacity_pct: ZEBRA_OPACITY_DEFAULT,
+            sharp_edges: false,
+        }
+    }
+
+    /// Radien endlich und im Bereich, Minimalradius höchstens Werkzeugradius.
+    pub fn is_valid(&self) -> bool {
+        analysis_value_ok(self.tool_radius_mm)
+            && analysis_value_ok(self.min_radius_mm)
+            && self.min_radius_mm <= self.tool_radius_mm
+            && self.opacity_pct <= ZEBRA_OPACITY_MAX
+            && self.bodies.len() <= MAX_ANALYSIS_BODIES
+    }
+}
+
 /// Art und Eingaben einer Analyse.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnalysisKind {
     CenterOfMass { bodies: Vec<BodyKey> },
     Section(SectionDef),
     Zebra(ZebraDef),
+    Curvature(CurvatureDef),
+    MinRadius(MinRadiusDef),
+}
+
+/// Die Eingaben einer flächenfärbenden Analyse (Zebra, Krümmungskarte, Minimalradius).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SurfaceRef<'a> {
+    Zebra(&'a ZebraDef),
+    Curvature(&'a CurvatureDef),
+    MinRadius(&'a MinRadiusDef),
+}
+
+impl<'a> SurfaceRef<'a> {
+    /// Die analysierten Körper.
+    pub fn bodies(self) -> &'a [BodyKey] {
+        match self {
+            SurfaceRef::Zebra(d) => &d.bodies,
+            SurfaceRef::Curvature(d) => &d.bodies,
+            SurfaceRef::MinRadius(d) => &d.bodies,
+        }
+    }
 }
 
 /// Eine Analyse (Fusion: Ordner „Analyse“): Kennung, Name, Sichtbarkeit und Art.
@@ -199,11 +342,11 @@ impl Analysis {
         }
     }
 
-    /// Die Körper eines Schwerpunkts; bei Querschnitt und Zebra leer.
+    /// Die Körper eines Schwerpunkts; bei allen anderen Arten leer (Flächenanalysen: [`Analysis::surface`]).
     pub fn bodies(&self) -> &[BodyKey] {
         match &self.kind {
             AnalysisKind::CenterOfMass { bodies } => bodies,
-            AnalysisKind::Section(_) | AnalysisKind::Zebra(_) => &[],
+            _ => &[],
         }
     }
 
@@ -211,7 +354,7 @@ impl Analysis {
     pub fn section(&self) -> Option<&SectionDef> {
         match &self.kind {
             AnalysisKind::Section(def) => Some(def),
-            AnalysisKind::CenterOfMass { .. } | AnalysisKind::Zebra(_) => None,
+            _ => None,
         }
     }
 
@@ -219,6 +362,32 @@ impl Analysis {
     pub fn zebra(&self) -> Option<&ZebraDef> {
         match &self.kind {
             AnalysisKind::Zebra(def) => Some(def),
+            _ => None,
+        }
+    }
+
+    /// Die Eingaben einer Krümmungskarte; sonst `None`.
+    pub fn curvature(&self) -> Option<&CurvatureDef> {
+        match &self.kind {
+            AnalysisKind::Curvature(def) => Some(def),
+            _ => None,
+        }
+    }
+
+    /// Die Eingaben einer Minimalradius-Analyse; sonst `None`.
+    pub fn min_radius(&self) -> Option<&MinRadiusDef> {
+        match &self.kind {
+            AnalysisKind::MinRadius(def) => Some(def),
+            _ => None,
+        }
+    }
+
+    /// Die Eingaben einer flächenfärbenden Analyse (Zebra, Krümmung, Minimalradius); sonst `None`.
+    pub fn surface(&self) -> Option<SurfaceRef<'_>> {
+        match &self.kind {
+            AnalysisKind::Zebra(d) => Some(SurfaceRef::Zebra(d)),
+            AnalysisKind::Curvature(d) => Some(SurfaceRef::Curvature(d)),
+            AnalysisKind::MinRadius(d) => Some(SurfaceRef::MinRadius(d)),
             AnalysisKind::CenterOfMass { .. } | AnalysisKind::Section(_) => None,
         }
     }
@@ -343,6 +512,8 @@ pub(crate) fn check_analyses(m: &DocMaterials) -> Result<(), FeatureError> {
             AnalysisKind::CenterOfMass { bodies } => bodies.len() <= MAX_ANALYSIS_BODIES,
             AnalysisKind::Section(def) => def.is_valid(),
             AnalysisKind::Zebra(def) => def.is_valid(),
+            AnalysisKind::Curvature(def) => def.is_valid(),
+            AnalysisKind::MinRadius(def) => def.is_valid(),
         };
         if !kind_ok || a.name.chars().count() > MAX_MATERIAL_TEXT_CHARS || !ids.insert(a.id) {
             return Err(FeatureError::InvalidInput(tr!("feature-snap-analysis")));
@@ -454,6 +625,84 @@ impl Document {
         }
         if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
             && let AnalysisKind::Zebra(old) = &mut a.kind
+            && *old != def
+        {
+            *old = def;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Legt eine Krümmungskarte an (ein Rückgängig-Schritt). Name „Krümmung1“ … nach der
+    /// gemeinsamen Kennung; sichtbar. Gibt die Kennung zurück, bei ungültigen Eingaben oder
+    /// erreichter Grenze `0`.
+    pub fn add_curvature(&mut self, mut def: CurvatureDef) -> u32 {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        m.analyses.push(Analysis {
+            id,
+            name: tr!("analysis-curvature-name", n = id),
+            visible: true,
+            kind: AnalysisKind::Curvature(def),
+        });
+        m.next_analysis = next;
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Ändert die Eingaben der Krümmungskarte `id` (ein Rückgängig-Schritt). Unbekannte Kennung,
+    /// andere Art, ungültige oder gleiche Eingaben ändern nichts.
+    pub fn edit_curvature(&mut self, id: u32, mut def: CurvatureDef) {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::Curvature(old) = &mut a.kind
+            && *old != def
+        {
+            *old = def;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Legt eine Minimalradius-Analyse an (ein Rückgängig-Schritt). Name „Minimalradius1“ …
+    /// nach der gemeinsamen Kennung; sichtbar. Gibt die Kennung zurück, bei ungültigen Eingaben
+    /// oder erreichter Grenze `0`.
+    pub fn add_min_radius(&mut self, mut def: MinRadiusDef) -> u32 {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        m.analyses.push(Analysis {
+            id,
+            name: tr!("analysis-min-radius-name", n = id),
+            visible: true,
+            kind: AnalysisKind::MinRadius(def),
+        });
+        m.next_analysis = next;
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Ändert die Eingaben der Minimalradius-Analyse `id` (ein Rückgängig-Schritt). Unbekannte
+    /// Kennung, andere Art, ungültige oder gleiche Eingaben ändern nichts.
+    pub fn edit_min_radius(&mut self, id: u32, mut def: MinRadiusDef) {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::MinRadius(old) = &mut a.kind
             && *old != def
         {
             *old = def;

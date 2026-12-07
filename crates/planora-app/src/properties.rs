@@ -132,6 +132,12 @@ fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
         Some(AnalysisKind::Section(def)) => section(ui, state, id, def),
         Some(AnalysisKind::Zebra(def)) => zebra(ui, state, id, def),
         Some(AnalysisKind::CenterOfMass { .. }) => center_of_mass(ui, state, id),
+        // Vorläufig nur der Name (Eigenschaften folgen in Task 10/11).
+        Some(AnalysisKind::Curvature(_) | AnalysisKind::MinRadius(_)) => row(
+            ui,
+            &tr!("props-name"),
+            theme::value(crate::center_of_mass::analysis_name(state, id)),
+        ),
         None => {}
     }
 }
