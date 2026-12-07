@@ -3429,6 +3429,7 @@ version = "0.0.2-dev.6"
 dependencies = [
  "planora-i18n",
  "planora-math",
+ "planora-measure",
  "proptest",
 ]
 

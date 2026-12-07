@@ -4200,3 +4200,15 @@ Aus den Reviews der Einzel-Tasks (Einzelheiten in den Review-Dateien unter `.sup
   - Beim Messen wird das Netz der Körper bei jedem Bild unter dem Zeiger neu zerlegt (`measure_target.rs`). Bei großen Modellen kann das ruckeln; ein Zwischenspeicher wäre besser.
   - Die Auge-Regel am Ordner „Analyse“ ist seit dem Handtest geändert (siehe oben, ersetzt Ruling K2). In einer alten Version geht das Ordner-Auge wie die Zeilen-Augen.
 - **Handtest steht aus:** 1920×1080, Quader mit Bohrung, Rohr, mehrere Körper, Umkehren, Farbe, Schraffur, Wandstärke messen, Speichern und Laden, ungültige Bezugsfläche. Erst nach Dennis' Go.
+
+## Kollision (10d) (2026-12-06, Zweig feature/kollision)
+
+Abweichungen von Fusion und Grenzen der ersten Fassung:
+
+- **Knopf „Zurück“ im Ergebnisfenster:** Er führt vom Ergebnis zurück ins Eingabefenster, damit du die Auswahl ändern kannst, ohne neu zu beginnen. Das ist eine Abweichung von Fusion.
+- **Zeile „nicht berechenbar“:** Kann der Kernel ein Körperpaar nicht berechnen, steht in der Zeile „nicht berechenbar“ statt eines Volumens. Der Grund steht im Tooltip. So geht kein Paar verloren, das sich vielleicht überschneidet.
+- **Halbdurchsichtige Anzeige:** Die Überschneidungen werden halbdurchsichtig gezeigt, mit Umrisslinien in voller Farbe, je Gruppe eine Farbe (acht Farben, ab Rot). Fusion zeigt sie anders; wie genau, ist nicht bekannt, deshalb ist das eine eigene Lösung.
+- **Torus- und Freiformflächen:** Berührungen an diesen Flächen erkennt die erste Fassung nicht. Das Ergebnisfenster zeigt dazu den Hinweis „Berührungen an Torus- und Freiformflächen werden nicht erkannt“. Überschneidungen mit Volumen werden dort erkannt.
+- **Netzkörper und ausgeblendete Körper:** Netzkörper kann der Kernel nicht schneiden, ausgeblendete Körper werden nicht geprüft. Das Fenster nennt beide, sobald welche betroffen sind.
+- **Schwelle für Überlappungen:** `MIN_OVERLAP_VOLUME` ist eine feste Grenze von 1e-6 mm³. Sie wächst nicht mit der Größe der Berührfläche. Bei sehr großen Berührflächen kann Rechenrauschen deshalb über der Grenze liegen und als winzige Überlappung erscheinen.
+- **Nachzug für Plugins:** `model.interference` in der Plugin-Schnittstelle (`crates/planora-app/src/plugin_model.rs`) rechnet noch mit dem einfachen `boolean`, mit fester Genauigkeit und meldet passgenaue Teile als Fehler. Später soll es `boolean_cancellable` und dieselbe Fehlerzuordnung wie `outcome_for_error` nutzen.

@@ -489,6 +489,11 @@ pub struct AppState {
     /// Offenes Befehlsfenster „Schwerpunkt“: Klicks auf Körper in Ansicht und Browser füllen
     /// dessen Feld „Körper“ statt zu wählen.
     pub com_pick: Option<crate::center_of_mass::ComPick>,
+    /// Klicks auf Körper für das Feld „Körper“ des offenen Fensters „Interferenz“ (Kollision).
+    pub interference_pick: Option<crate::interference::InterferencePick>,
+    /// Was die Ansicht von den Interferenzergebnissen zeichnet (das Fenster setzt es je Bild;
+    /// `None`: nichts, auch bei veralteten Ergebnissen).
+    pub interference_view: Option<crate::interference::InterferenceView>,
     /// Wunsch aus dem Browser, das Fenster „Schwerpunkt“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub com_edit_request: Option<u32>,
@@ -1190,6 +1195,8 @@ impl AppState {
             section_cache: Default::default(),
             selected_analysis: None,
             com_pick: None,
+            interference_pick: None,
+            interference_view: None,
             com_edit_request: None,
             section_edit_request: None,
             analysis_rename_draft: None,

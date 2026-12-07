@@ -1,5 +1,6 @@
 use crate::canvas::{CanvasDraw, CanvasGpu, CanvasTexture};
 use crate::cap::{BodyRange, CapVertex, cap_vertices};
+use crate::overlay::OverlayDraw;
 use crate::scene::{FaceVertex, LineVertex, SceneData};
 use crate::stroke::StrokeVertex;
 use bytemuck::{Pod, Zeroable};
@@ -142,6 +143,12 @@ pub struct GpuScene {
     line_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
     stroke_pipeline: wgpu::RenderPipeline,
+    /// Überlagerung der Kollisionsergebnisse (10d): Dreiecke und Kanten, ohne Tiefentest.
+    overlay_triangle_pipeline: wgpu::RenderPipeline,
+    overlay_line_pipeline: wgpu::RenderPipeline,
+    /// Je Bild neu beschriebene Puffer der Überlagerung samt Eckpunktzahl.
+    overlay_triangles: OverlayBuffer,
+    overlay_lines: OverlayBuffer,
     /// Querschnitt: Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
     cap_mark_pipeline: wgpu::RenderPipeline,
     cap_fill_pipeline: wgpu::RenderPipeline,
@@ -290,7 +297,11 @@ impl GpuScene {
         // Kantenlinien der Körper (deckend, Slice schneidet sie) und Raster (mit Alphamischung,
         // blendet aus, ohne Slice).
         let make_line_pipeline =
-            |label: &'static str, fragment: &'static str, blend: Option<wgpu::BlendState>| {
+            |label: &'static str,
+             fragment: &'static str,
+             blend: Option<wgpu::BlendState>,
+             topology: wgpu::PrimitiveTopology,
+             depth_compare: wgpu::CompareFunction| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
                     layout: Some(&pipeline_layout),
@@ -315,13 +326,13 @@ impl GpuScene {
                         compilation_options: wgpu::PipelineCompilationOptions::default(),
                     }),
                     primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::LineList,
+                        topology,
                         ..Default::default()
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: DEPTH_FORMAT,
                         depth_write_enabled: Some(false),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        depth_compare: Some(depth_compare),
                         stencil: no_stencil(),
                         bias: wgpu::DepthBiasState::default(),
                     }),
@@ -330,11 +341,34 @@ impl GpuScene {
                     cache: None,
                 })
             };
-        let line_pipeline = make_line_pipeline("planora-lines", "fs_line", None);
+        let line_pipeline = make_line_pipeline(
+            "planora-lines",
+            "fs_line",
+            None,
+            wgpu::PrimitiveTopology::LineList,
+            wgpu::CompareFunction::LessEqual,
+        );
         let grid_pipeline = make_line_pipeline(
             "planora-grid",
             "fs_grid",
             Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::PrimitiveTopology::LineList,
+            wgpu::CompareFunction::LessEqual,
+        );
+        // Überlagerung der Kollision (10d): ohne Tiefentest gegen die Szene, durchscheinend.
+        let overlay_triangle_pipeline = make_line_pipeline(
+            "planora-overlay-triangles",
+            "fs_overlay",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::PrimitiveTopology::TriangleList,
+            wgpu::CompareFunction::Always,
+        );
+        let overlay_line_pipeline = make_line_pipeline(
+            "planora-overlay-lines",
+            "fs_overlay",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::PrimitiveTopology::LineList,
+            wgpu::CompareFunction::Always,
         );
 
         // Skizzenlinien: Dreiecke, Tiefe LessEqual ohne Schreiben, Alphamischung.
@@ -496,6 +530,10 @@ impl GpuScene {
             stroke_capacity: 0,
             stroke_limit_warned: false,
             stroke_vertex_count: 0,
+            overlay_triangle_pipeline,
+            overlay_line_pipeline,
+            overlay_triangles: OverlayBuffer::default(),
+            overlay_lines: OverlayBuffer::default(),
             uploaded_version: None,
             bodies: Vec::new(),
             cap_vertex_buffer: None,
@@ -597,6 +635,10 @@ impl GpuScene {
         self.upload_caps(device, queue, cb.section.as_ref());
         self.upload_grid(device, queue, &cb.grid);
         self.upload_strokes(device, queue, &cb.strokes);
+        self.overlay_triangles
+            .upload(device, queue, &cb.overlay.triangles, 3);
+        self.overlay_lines
+            .upload(device, queue, &cb.overlay.lines, 2);
         self.canvases
             .update(device, queue, &cb.canvases, &cb.canvas_textures);
     }
@@ -770,6 +812,72 @@ impl GpuScene {
             render_pass.set_vertex_buffer(0, svb.slice(..));
             render_pass.draw(0..self.stroke_vertex_count, 0..1);
         }
+        // Überlagerung ganz zuletzt: Dreiecke, dann Kanten in voller Farbe.
+        self.overlay_triangles
+            .draw(render_pass, &self.overlay_triangle_pipeline);
+        self.overlay_lines
+            .draw(render_pass, &self.overlay_line_pipeline);
+    }
+}
+
+/// Je Bild neu beschriebener Eckpunktpuffer der Überlagerung; wächst bei Bedarf.
+#[derive(Default)]
+struct OverlayBuffer {
+    buffer: Option<wgpu::Buffer>,
+    capacity: u32,
+    count: u32,
+    limit_warned: bool,
+}
+
+impl OverlayBuffer {
+    /// Schreibt `vertices`, auf ganze Primitive (`group` Eckpunkte) und die Gerätegrenze begrenzt.
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vertices: &[LineVertex],
+        group: u32,
+    ) {
+        self.count = 0;
+        let vertex_bytes = std::mem::size_of::<LineVertex>() as u64;
+        let max_count = u32::try_from(device.limits().max_buffer_size / vertex_bytes)
+            .unwrap_or(u32::MAX)
+            / group
+            * group;
+        let wanted = u32::try_from(vertices.len()).unwrap_or(u32::MAX);
+        let count = wanted.min(max_count);
+        if count < wanted && !self.limit_warned {
+            self.limit_warned = true;
+            eprintln!(
+                "Warning: overlay too large for the graphics card, only the first {count} of {wanted} vertices are drawn"
+            );
+        }
+        if count == 0 {
+            return;
+        }
+        if self.buffer.is_none() || count > self.capacity {
+            let capacity = count.next_power_of_two().max(1024).min(max_count);
+            self.buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("planora-overlay-vertices"),
+                size: u64::from(capacity) * vertex_bytes,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.capacity = capacity;
+        }
+        if let Some(buffer) = &self.buffer {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices[..count as usize]));
+            self.count = count;
+        }
+    }
+
+    /// Ohne Eckpunkte kein Zeichenaufruf.
+    fn draw(&self, render_pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
+        if let (Some(buffer), true) = (&self.buffer, self.count > 0) {
+            render_pass.set_pipeline(pipeline);
+            render_pass.set_vertex_buffer(0, buffer.slice(..));
+            render_pass.draw(0..self.count, 0..1);
+        }
     }
 }
 
@@ -803,6 +911,9 @@ pub struct ViewportCallback {
     /// Schnittebene der Querschnittanalyse (10c); `None` = kein Schnitt. Wirkt wie `slice` nur auf
     /// Flächen und Kanten der Körper.
     pub section: Option<SectionDraw>,
+    /// Kollisionsergebnisse (10d): durchscheinend über dem Modell, ohne Tiefentest, nach den
+    /// Skizzenlinien gezeichnet.
+    pub overlay: OverlayDraw,
 }
 
 impl egui_wgpu::CallbackTrait for ViewportCallback {
@@ -864,6 +975,7 @@ mod tests {
             "vs_line",
             "fs_line",
             "fs_grid",
+            "fs_overlay",
             "vs_cap",
             "fs_cap",
             "fs_cap_mark",

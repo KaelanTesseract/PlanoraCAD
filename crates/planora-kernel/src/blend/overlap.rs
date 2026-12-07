@@ -251,7 +251,12 @@ fn classify(face: &FaceGeom, seg: &Seg, tol: &Tolerance) -> Containment {
 
 /// Liegen Randpunkte der einen Fläche in der anderen (beide auf derselben Trägerfläche)?
 /// `strict`: nur das Innere zählt (benachbarte Flächen), sonst auch der Rand.
-fn coincident_overlap(a: &FaceGeom, b: &FaceGeom, strict: bool, tol: &Tolerance) -> bool {
+pub(crate) fn coincident_overlap(
+    a: &FaceGeom,
+    b: &FaceGeom,
+    strict: bool,
+    tol: &Tolerance,
+) -> bool {
     let hit = |c: Containment| match c {
         Containment::Inside => true,
         Containment::Boundary => !strict,

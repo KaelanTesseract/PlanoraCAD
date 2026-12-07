@@ -61,6 +61,9 @@ pub const DIALOG_KEYS: &[&str] = &[
     "center_of_mass",
     // Prüfen → Querschnittanalyse (10c)
     "section_analysis",
+    // Prüfen → Interferenz (Kollision): Eingabe und Ergebnis
+    "interference",
+    "interference_results",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

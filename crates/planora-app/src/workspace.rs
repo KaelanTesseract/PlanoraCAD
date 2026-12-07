@@ -135,6 +135,10 @@ pub struct DocTab {
     /// Befehlsfenster „Schwerpunkt“ (Prüfen, 10b): wählt Körper in Ansicht und Browser, solange es
     /// offen ist ([`crate::state::AppState::com_pick`]).
     pub com_dialog: Option<crate::center_of_mass::CenterOfMassDialog>,
+    /// Befehlsfenster „Interferenz“ (Prüfen, Kollision): wählt Körper in Ansicht und Browser über
+    /// [`crate::state::AppState::interference_pick`] und rechnet im Hintergrund. Der Auftrag
+    /// läuft weiter, wenn ein anderer Tab vorn ist.
+    pub interference_dialog: Option<crate::interference::InterferenceDialog>,
     /// Befehlsfenster „Querschnittanalyse“ (Prüfen, 10c): wählt die Ebene in Ansicht und Browser
     /// über [`crate::state::AppState::plane_pick`] und zeigt die Vorschau über
     /// [`crate::state::AppState::section_live`].
@@ -221,6 +225,7 @@ impl DocTab {
             appearance_dialog: None,
             properties_dialog: None,
             com_dialog: None,
+            interference_dialog: None,
             section_dialog: None,
             name,
             path: None,
@@ -1233,6 +1238,8 @@ impl DocTab {
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
         self.measure_dialog = None;
         self.com_dialog = None;
+        self.interference_dialog = None;
+        self.state.interference_pick = None;
         self.section_dialog = None;
         self.state.section_live = None;
         self.reload_parameter_dialog();

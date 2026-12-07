@@ -333,6 +333,20 @@ impl Curve {
             Curve::Nurbs(c) => c.tangent(nurbs_param(c, t)),
         }
     }
+
+    /// Zweite Ableitung nach `t` (für die Krümmung, wo sich zwei Kurven berühren).
+    pub fn second_derivative(&self, t: f64) -> DVec3 {
+        match self {
+            Curve::Line { .. } => DVec3::ZERO,
+            Curve::Circle { frame, radius } => -(frame.x * t.cos() + frame.y * t.sin()) * *radius,
+            Curve::Ellipse {
+                frame,
+                major,
+                minor,
+            } => -(frame.x * (major * t.cos()) + frame.y * (minor * t.sin())),
+            Curve::Nurbs(c) => c.derivs(nurbs_param(c, t), 2)[2],
+        }
+    }
 }
 
 impl Surface {

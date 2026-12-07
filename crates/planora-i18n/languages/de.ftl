@@ -2875,6 +2875,7 @@ kernel-profile-self-intersects = Eine Schleife des Profils schneidet oder berüh
 kernel-invalid-surface = Die Freiformfläche ist ungültig: { $msg }
 kernel-invalid-curve = Die Freiformkurve ist ungültig: { $msg }
 kernel-revolve-arc-negative-side = Kreisbogen mit Mittelpunkt auf der negativen Seite der Achse
+kernel-boolean-cancelled = Abgebrochen
 kernel-too-expensive = Die Berechnung ist zu aufwendig (Arbeitsgrenze für Freiformflächen erreicht); bitte weniger Spline-Punkte oder eine einfachere Form verwenden
 kernel-freeform-grazing = Die Lage des Flächenstücks zum Körper ist nicht eindeutig bestimmbar (Streifschuss)
 kernel-freeform-rays-disagree = Die Lage des Flächenstücks zum Körper ist nicht eindeutig bestimmbar (die Teststrahlen widersprechen sich)
@@ -4766,3 +4767,34 @@ undo-section-rename = Querschnittanalyse umbenennen
 undo-section-delete = Querschnittanalyse löschen
 tree-section-hint = Querschnittanalyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 section-base-invalid = Die Bezugsebene dieser Querschnittanalyse gibt es nicht mehr. „Bearbeiten“ erlaubt eine neue Ebene; bis dahin schneidet sie nicht.
+
+## Befehl „Interferenz“ (Prüfen, Kollision Task 5)
+menu-inspect-interference = Interferenz …
+action-interference = Interferenz
+interference-title = Interferenz
+interference-bodies = Körper
+interference-pick-bodies = Körper in der Ansicht oder im Browser anklicken.
+interference-remove = Entfernen
+interference-contacts = Berührende Flächen einbeziehen
+interference-compute = Berechnen
+interference-mesh-note = Netzkörper werden nicht geprüft: { $names }
+interference-too-few = Mindestens zwei prüfbare Körper sind nötig.
+interference-none-found = Keine Interferenzen gefunden
+interference-running = Interferenzen werden berechnet …
+interference-results-title = Interferenzergebnisse
+interference-results-count = { $n ->
+    [one] 1 Interferenz gefunden
+   *[other] { $n } Interferenzen gefunden
+}
+interference-close = Schließen
+interference-back = Zurück
+interference-col-group = Gruppe
+interference-col-body1 = Körper 1
+interference-col-body2 = Körper 2
+interference-col-volume = Volumen
+interference-not-computable = nicht berechenbar
+interference-show-all = Alle Interferenzen zeigen
+interference-hidden-note = Ausgeblendete Körper werden nicht geprüft: { $names }
+interference-contact-unsupported = Berührungen an Torus- und Freiformflächen werden nicht erkannt
+interference-stale = Das Modell hat sich geändert
+interference-recompute = Neu berechnen

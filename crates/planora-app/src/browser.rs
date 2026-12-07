@@ -2959,6 +2959,14 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Interferenz“: ebenso.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
+            if state.interference_pick.is_some() =>
+        {
+            if let Some(p) = state.interference_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
         Action::SelectAnalysis(id) => state.select_analysis(id),
         Action::ToggleAnalysis(id) => {
             let on = state

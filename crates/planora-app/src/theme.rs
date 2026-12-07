@@ -726,6 +726,27 @@ pub fn card_fill(dark: bool, selected: bool) -> Color32 {
     }
 }
 
+/// Feste Reihe gut unterscheidbarer Farben für die Gruppen der Interferenz (Kollision), beginnend
+/// mit Rot. Die Farbe hängt an der Gruppennummer, nicht an der Sortierung der Liste.
+pub const INTERFERENCE_COLORS: [Color32; 8] = [
+    Color32::from_rgb(0xe5, 0x39, 0x35),
+    Color32::from_rgb(0xfb, 0x8c, 0x00),
+    Color32::from_rgb(0xfd, 0xd8, 0x35),
+    Color32::from_rgb(0x43, 0xa0, 0x47),
+    Color32::from_rgb(0x00, 0xac, 0xc1),
+    Color32::from_rgb(0x1e, 0x88, 0xe5),
+    Color32::from_rgb(0x8e, 0x24, 0xaa),
+    Color32::from_rgb(0xd8, 0x1b, 0x60),
+];
+
+/// Farbe der Gruppe `number` (ab 1); nach der achten beginnt die Reihe von vorn.
+pub fn interference_color(number: usize) -> Color32 {
+    INTERFERENCE_COLORS[number.saturating_sub(1) % INTERFERENCE_COLORS.len()]
+}
+
+/// Grau für Berührungen (Gruppen ohne Volumen), solange sie nicht hervorgehoben sind.
+pub const INTERFERENCE_CONTACT: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
+
 /// Akzentfarbe (Modus eingeschaltet, Tastaturfokus, aktive Auswahl); in beiden Themen gleich.
 pub fn accent(dark: bool) -> Color32 {
     palette(dark).accent

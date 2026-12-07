@@ -711,6 +711,7 @@ fn open_with(tab: &mut DocTab, dialog: impl FnOnce(&AppState) -> Option<SectionD
     tab.state.measure_pick = None;
     tab.state.profile_pick = None;
     crate::center_of_mass::close(tab);
+    crate::interference::close(tab);
     let Some(mut d) = dialog(&tab.state) else {
         return;
     };

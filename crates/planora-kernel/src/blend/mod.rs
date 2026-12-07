@@ -8,6 +8,7 @@ pub mod corner;
 pub mod error;
 pub mod march;
 mod overlap;
+pub(crate) use overlap::coincident_overlap;
 pub mod section;
 pub mod topo;
 

@@ -25,6 +25,8 @@ pub enum BooleanError {
     FreeformLimit(String),
     /// Arbeitsgrenze für Freiformflächen erreicht (die Meldung enthält schon einen Vorschlag).
     TooExpensive,
+    /// Vom Aufrufer abgebrochen (siehe `boolean_cancellable`).
+    Cancelled,
     AmbiguousContact,
     AmbiguousClassification,
     NotClosed,
@@ -43,6 +45,7 @@ impl fmt::Display for BooleanError {
             ),
             BooleanError::Unsupported(msg) | BooleanError::FreeformLimit(msg) => msg.clone(),
             BooleanError::TooExpensive => super::budget::too_expensive(),
+            BooleanError::Cancelled => super::budget::cancelled(),
             BooleanError::AmbiguousContact => tr!("kernel-boolean-ambiguous-contact"),
             BooleanError::AmbiguousClassification => tr!("kernel-boolean-ambiguous-classification"),
             BooleanError::NotClosed => tr!("kernel-boolean-not-closed"),
