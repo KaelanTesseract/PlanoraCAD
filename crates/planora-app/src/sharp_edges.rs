@@ -6,6 +6,10 @@
 //! neu. Gezeigt wird nur für Körper, deren Besitzer laut gemeinsamer Zuordnung eine
 //! Minimalradius-Analyse oder -Vorschau mit „Scharfe Kanten“ ist (nicht ausgeblendet). Das
 //! Ergebnis liegt im App-Zustand, nie im Dokument.
+//!
+//! Je Körper läuft höchstens ein Auftrag: Ein veralteter (neuer Stand, Körper nicht mehr gewollt)
+//! wird abgebrochen (der Kernel fragt je Kante) und bleibt im Zwischenspeicher, bis sein Thread
+//! geendet hat; erst dann startet der Auftrag für den neuen Stand.
 
 use crate::jobs::{Job, Poll};
 use crate::mass_cache::body_index;
@@ -13,9 +17,11 @@ use crate::state::{AppState, BodyKind};
 use crate::zebra::{Owner, active_preview, visible_assignment};
 use planora_drawing::BodyKey;
 use planora_feature::SurfaceRef;
-use planora_kernel::curvature::sharp_edges;
+use planora_kernel::curvature::{Cancelled, sharp_edges};
 use planora_kernel::{Edge, Id};
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Die rot gezeichneten scharfen Kanten je Körper (Index in `state.bodies`) am Stand
 /// `revision` der Körperliste.
@@ -27,7 +33,7 @@ pub struct SharpEdges {
 
 struct Entry {
     /// Laufender Auftrag; `None`, wenn fertig oder verloren.
-    job: Option<Job<Vec<Id<Edge>>>>,
+    job: Option<Job<Result<Vec<Id<Edge>>, Cancelled>>>,
     /// `None`, solange gerechnet wird.
     result: Option<Vec<Id<Edge>>>,
 }
@@ -40,6 +46,11 @@ pub struct SharpEdgeCache {
     pub started: u32,
     /// Nur für Tests: so lange wartet jeder Auftrag (abbrechbar), bevor er rechnet.
     pub delay: std::time::Duration,
+    /// Nur für Tests: solange gesetzt, wartet jeder Auftrag vor der Rechnung, auch wenn er
+    /// abgebrochen ist (wie eine lange Kernel-Rechnung ohne Prüfpunkt).
+    pub hold: Arc<AtomicBool>,
+    /// Zahl der Auftragsthreads, die gerade laufen (für Tests).
+    pub running: Arc<AtomicU32>,
 }
 
 impl std::fmt::Debug for SharpEdgeCache {
@@ -52,24 +63,38 @@ impl std::fmt::Debug for SharpEdgeCache {
 }
 
 impl SharpEdgeCache {
-    /// Holt fertige Aufträge ab (mit `block` wartend); `true` = es läuft noch einer.
-    fn poll(&mut self, block: bool) -> bool {
-        let mut busy = false;
-        for e in self.entries.values_mut() {
-            if let Some(job) = &e.job {
-                match job.fetch(block) {
-                    Poll::Pending => busy = true,
-                    Poll::Ready(edges) => {
-                        e.result = Some(edges);
-                        e.job = None;
-                    }
-                    // Ein verlorener Thread (Panik) liefert nichts: keine roten Kanten bis zum
-                    // nächsten Stand der Körper, kein Neustart je Bild.
-                    Poll::Lost => e.job = None,
+    /// Holt fertige Aufträge ab (mit `block` wartend); abgebrochene fallen weg.
+    fn poll(&mut self, block: bool) {
+        self.entries.retain(|&(key, rev), e| {
+            let Some(job) = &e.job else {
+                return true;
+            };
+            match job.fetch(block) {
+                Poll::Pending => true,
+                Poll::Ready(Ok(edges)) => {
+                    e.result = Some(edges);
+                    e.job = None;
+                    true
+                }
+                Poll::Ready(Err(Cancelled)) => false,
+                // Ein verlorener Thread (Panik) liefert nichts: keine roten Kanten bis zum
+                // nächsten Stand der Körper, kein Neustart je Bild.
+                Poll::Lost => {
+                    crate::diag::warn(&format!(
+                        "Sharp edge job failed for body {key:?} at body revision {rev}"
+                    ));
+                    e.job = None;
+                    true
                 }
             }
-        }
-        busy
+        });
+    }
+
+    /// Läuft für den Körper `key` noch ein Auftrag (gleich welcher Stand)?
+    fn running(&self, key: BodyKey) -> bool {
+        self.entries
+            .iter()
+            .any(|(&(k, _), e)| k == key && e.job.is_some())
     }
 }
 
@@ -119,33 +144,58 @@ fn sync_with(state: &mut AppState, block: bool) -> bool {
         // Wie bei den übrigen Zwischenspeichern gilt der erste Körper zum Schlüssel.
         .filter(|&(i, k)| body_index(state, k) == Some(i))
         .collect();
+    let wanted = |k: BodyKey| want.iter().any(|&(_, w)| w == k);
     let mut cache = std::mem::take(&mut state.sharp_edge_cache);
-    // Fertige Ergebnisse des Stands bleiben (Umschalten der Vorschau rechnet nicht neu), laufende
-    // Aufträge ungewollter Körper fallen weg und brechen damit ab.
+    // Veraltete und ungewollte Aufträge abbrechen. Sie bleiben, bis ihr Thread endet, damit je
+    // Körper nie zwei laufen.
+    for (&(k, r), e) in &cache.entries {
+        if let Some(job) = &e.job
+            && (r != rev || !wanted(k))
+        {
+            job.cancel();
+        }
+    }
+    cache.poll(block);
+    // Fertige Ergebnisse des Stands bleiben (Umschalten der Vorschau rechnet nicht neu).
     cache
         .entries
-        .retain(|&(k, r), e| r == rev && (e.result.is_some() || want.iter().any(|&(_, w)| w == k)));
+        .retain(|&(k, r), e| e.job.is_some() || (r == rev && (e.result.is_some() || wanted(k))));
     for &(i, k) in &want {
-        if !cache.entries.contains_key(&(k, rev)) {
+        // Läuft für den Körper noch ein (abgebrochener) Auftrag, wartet der neue auf sein Ende.
+        if !cache.entries.contains_key(&(k, rev)) && !cache.running(k) {
             let solid = state.bodies[i].solid.clone();
             cache.started += 1;
             let delay = cache.delay;
+            let hold = Arc::clone(&cache.hold);
+            let running = Arc::clone(&cache.running);
             cache.entries.insert(
                 (k, rev),
                 Entry {
                     job: Some(Job::spawn(move |p| {
-                        let until = std::time::Instant::now() + delay;
-                        while std::time::Instant::now() < until && !p.is_cancelled() {
+                        running.fetch_add(1, Ordering::SeqCst);
+                        while hold.load(Ordering::SeqCst) {
                             std::thread::sleep(std::time::Duration::from_millis(2));
                         }
-                        sharp_edges(&solid)
+                        let cancel = || p.is_cancelled();
+                        let until = std::time::Instant::now() + delay;
+                        while std::time::Instant::now() < until && !cancel() {
+                            std::thread::sleep(std::time::Duration::from_millis(2));
+                        }
+                        let out = if cancel() {
+                            Err(Cancelled)
+                        } else {
+                            sharp_edges(&solid, &cancel)
+                        };
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        out
                     })),
                     result: None,
                 },
             );
         }
     }
-    let busy = cache.poll(block);
+    cache.poll(block);
+    let busy = cache.entries.values().any(|e| e.job.is_some());
     let shown: Vec<(usize, Vec<Id<Edge>>)> = want
         .iter()
         .filter_map(|&(i, k)| {

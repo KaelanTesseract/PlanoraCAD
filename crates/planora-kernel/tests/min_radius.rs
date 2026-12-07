@@ -343,7 +343,16 @@ fn sharp_edges_of_box_and_filleted_box() {
     let b = k().make_box(DVec3::splat(20.0)).unwrap();
     let all: Vec<Id<Edge>> = b.edges.iter().map(|(id, _)| id).collect();
     assert_eq!(all.len(), 12);
-    assert_eq!(sharp_edges(&b), all);
+    assert_eq!(sharp_edges(&b, &|| false).unwrap(), all);
+    // Abbruch: sofort und nach der dritten Kante.
+    assert_eq!(sharp_edges(&b, &|| true), Err(Cancelled));
+    let asked = std::cell::Cell::new(0);
+    let after_three = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    assert_eq!(sharp_edges(&b, &after_three), Err(Cancelled));
+    assert_eq!(asked.get(), 4, "cancel is asked once per edge");
 
     let s = filleted_box();
     let tangent: Vec<Id<Edge>> = s
@@ -364,7 +373,7 @@ fn sharp_edges_of_box_and_filleted_box() {
         .map(|(id, _)| id)
         .filter(|id| !tangent.contains(id))
         .collect();
-    let got = sharp_edges(&s);
+    let got = sharp_edges(&s, &|| false).unwrap();
     assert_eq!(got, want);
     assert!(got.windows(2).all(|w| w[0] < w[1]), "ascending");
 }
@@ -400,9 +409,15 @@ fn kinked(deg: f64) -> (Solid, Id<Edge>) {
 fn sharp_edge_threshold_is_chain_angle() {
     assert!(0.4f64.to_radians() < CHAIN_ANGLE && 0.6f64.to_radians() > CHAIN_ANGLE);
     let (s, e) = kinked(0.4);
-    assert!(!sharp_edges(&s).contains(&e), "0.4° kink is not sharp");
+    assert!(
+        !sharp_edges(&s, &|| false).unwrap().contains(&e),
+        "0.4° kink is not sharp"
+    );
     let (s, e) = kinked(0.6);
-    assert!(sharp_edges(&s).contains(&e), "0.6° kink is sharp");
+    assert!(
+        sharp_edges(&s, &|| false).unwrap().contains(&e),
+        "0.6° kink is sharp"
+    );
 
     // Naht des Zylindermantels: nie scharf; die beiden Kreiskanten schon.
     let c = k().make_cylinder(5.0, 10.0).unwrap();
@@ -416,7 +431,7 @@ fn sharp_edge_threshold_is_chain_angle() {
         })
         .collect();
     assert!(!seams.is_empty());
-    let sharp = sharp_edges(&c);
+    let sharp = sharp_edges(&c, &|| false).unwrap();
     assert!(seams.iter().all(|e| !sharp.contains(e)));
     assert_eq!(sharp.len(), c.edges.len() - seams.len());
 }

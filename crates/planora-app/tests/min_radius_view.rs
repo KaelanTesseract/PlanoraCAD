@@ -341,6 +341,50 @@ fn sharp_edges_follow_the_body_state() {
 }
 
 #[test]
+fn sharp_edge_jobs_do_not_pile_up() {
+    // Schnelle Änderungen der Körper (etwa Ziehen in einer Vorschau): Je Körper läuft höchstens
+    // ein Auftrag. Der veraltete wird abgebrochen; der neue startet erst, wenn sein Thread
+    // geendet hat.
+    let mut s = AppState::new();
+    cube_with_analysis(&mut s, true);
+    s.rebuild_scene();
+    let hold = std::sync::Arc::clone(&s.sharp_edge_cache.hold);
+    let running = std::sync::Arc::clone(&s.sharp_edge_cache.running);
+    hold.store(true, Ordering::SeqCst);
+    assert!(sharp_edges::sync(&mut s), "first job running");
+    for n in 0..3 {
+        s.create_box(DVec3::splat(2.0 + f64::from(n))).unwrap();
+        s.rebuild_scene();
+        assert!(sharp_edges::sync(&mut s), "still busy");
+        assert!(sharp_edges::sync(&mut s), "still busy");
+    }
+    // Der erste Thread hängt (ohne Prüfpunkt): kein zweiter daneben.
+    let until = Instant::now() + Duration::from_secs(10);
+    while running.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < until, "first job did not start");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(
+        s.sharp_edge_cache.started, 1,
+        "no new job while the old one runs"
+    );
+    assert_eq!(running.load(Ordering::SeqCst), 1, "one thread per body");
+    assert_eq!(red_points(&s), 0);
+
+    // Losgelassen: der alte endet über den Abbruch, genau ein neuer rechnet den letzten Stand.
+    hold.store(false, Ordering::SeqCst);
+    sharp_edges::settle(&mut s);
+    assert_eq!(
+        s.sharp_edge_cache.started, 2,
+        "only the latest state is computed"
+    );
+    assert_eq!(running.load(Ordering::SeqCst), 0);
+    assert_eq!(s.sharp_edges.revision, s.bodies_revision);
+    assert_eq!(red_points(&s), 24, "the first cube is analysed");
+}
+
+#[test]
 fn preview_toggles_sharp_edges() {
     let mut s = AppState::new();
     s.create_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();

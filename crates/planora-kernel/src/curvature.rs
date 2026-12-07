@@ -654,8 +654,9 @@ impl<'a> NurbsSearch<'a> {
 
 /// Scharfe Kanten: An mindestens einer Stelle von `SHARP_EDGE_PROBES` weichen die Außennormalen
 /// der beiden Nachbarflächen um mehr als `CHAIN_ANGLE` ab. Kanten mit ≠ 2 Nutzungen und Nähte
-/// (beide Seiten dieselbe Fläche) sind nie scharf. Aufsteigend nach Kennung.
-pub fn sharp_edges(solid: &Solid) -> Vec<Id<Edge>> {
+/// (beide Seiten dieselbe Fläche) sind nie scharf. Aufsteigend nach Kennung. `cancel` wird je
+/// Kante gefragt; liefert es `true`, endet die Suche mit [`Cancelled`].
+pub fn sharp_edges(solid: &Solid, cancel: &dyn Fn() -> bool) -> Result<Vec<Id<Edge>>, Cancelled> {
     // Die Nutzungen aller Kanten einmal vorab (ein Lauf über alle Halbkanten) statt `edge_uses`
     // je Kante: das wäre O(Kanten · Halbkanten). Dieselbe Reihenfolge wie `edge_uses`.
     let mut uses_of: HashMap<Id<Edge>, Vec<Id<Face>>> = HashMap::new();
@@ -666,24 +667,26 @@ pub fn sharp_edges(solid: &Solid) -> Vec<Id<Edge>> {
             }
         }
     }
-    let mut out: Vec<Id<Edge>> = solid
-        .edges
-        .iter()
-        .filter(|(id, e)| {
-            let Some(uses) = uses_of.get(id) else {
-                return false;
-            };
-            if uses.len() != 2 || uses[0] == uses[1] {
-                return false;
-            }
-            let (fa, fb) = (&solid.faces[uses[0]], &solid.faces[uses[1]]);
-            SHARP_EDGE_PROBES.iter().any(|&f| {
-                let p = e.curve.point(e.t0 + (e.t1 - e.t0) * f);
-                outward_normal(fa, p).angle_between(outward_normal(fb, p)) > CHAIN_ANGLE
-            })
-        })
-        .map(|(id, _)| id)
-        .collect();
+    let mut out: Vec<Id<Edge>> = Vec::new();
+    for (id, e) in solid.edges.iter() {
+        if cancel() {
+            return Err(Cancelled);
+        }
+        let Some(uses) = uses_of.get(&id) else {
+            continue;
+        };
+        if uses.len() != 2 || uses[0] == uses[1] {
+            continue;
+        }
+        let (fa, fb) = (&solid.faces[uses[0]], &solid.faces[uses[1]]);
+        let sharp = SHARP_EDGE_PROBES.iter().any(|&f| {
+            let p = e.curve.point(e.t0 + (e.t1 - e.t0) * f);
+            outward_normal(fa, p).angle_between(outward_normal(fb, p)) > CHAIN_ANGLE
+        });
+        if sharp {
+            out.push(id);
+        }
+    }
     out.sort();
-    out
+    Ok(out)
 }
