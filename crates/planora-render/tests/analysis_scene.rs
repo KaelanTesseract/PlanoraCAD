@@ -301,6 +301,7 @@ fn too_large_nurbs_falls_back_to_mesh() {
         assert_eq!(data.faces.len(), 1);
         assert_eq!(data.faces[0].kind, FACE_MESH, "{limits:?}");
         assert_eq!(data.fallback_faces, 1, "{limits:?}");
+        assert_eq!(data.body_fallbacks, vec![(1, 0)], "{limits:?}");
         assert!(data.controls.is_empty(), "{limits:?}");
         assert!(data.knots.is_empty(), "{limits:?}");
         assert_eq!(data.pole_faces, 0, "{limits:?}");
@@ -436,7 +437,9 @@ fn uv_bounds_cover_face_vertices() {
 #[test]
 fn nurbs_sphere_counts_pole_faces() {
     let nurbs = nurbs_sphere_solid(6.0);
-    assert_eq!(analyse(&nurbs, &mesh_of(&nurbs)).pole_faces, 1);
+    let data = analyse(&nurbs, &mesh_of(&nurbs));
+    assert_eq!(data.pole_faces, 1);
+    assert_eq!(data.body_fallbacks, vec![(0, 1)]);
     let sphere = k().make_sphere(6.0).unwrap();
     assert_eq!(analyse(&sphere, &mesh_of(&sphere)).pole_faces, 0);
     let cylinder = nurbs_cylinder_solid(5.0, 12.0);

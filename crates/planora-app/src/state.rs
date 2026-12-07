@@ -486,6 +486,11 @@ pub struct AppState {
     /// Vorschau des offenen Fensters „Zebra-Analyse“ (setzt das Fenster); geht vor den
     /// Zebra-Analysen des Dokuments ([`crate::zebra::assignment`]).
     pub zebra_preview: Option<crate::zebra::ZebraPreview>,
+    /// Vorschau des offenen Fensters „Krümmungskarte“; zählt in der gemeinsamen Zuordnung der
+    /// Flächenanalysen wie die Zebra-Vorschau ([`crate::zebra::active_preview`]).
+    pub curvature_preview: Option<crate::curvature_map::CurvaturePreview>,
+    /// Vorschau des offenen Fensters „Minimalradius“ (wie `curvature_preview`).
+    pub min_radius_preview: Option<crate::curvature_map::MinRadiusPreview>,
     /// Puffer der Analyse aller analysierten Körper; nur [`crate::zebra::sync`] baut sie
     /// (`None`: kein Körper analysiert).
     pub analysis: Option<Arc<planora_render::analysis::AnalysisData>>,
@@ -1212,6 +1217,8 @@ impl AppState {
             section_frames: Default::default(),
             section_cache: Default::default(),
             zebra_preview: None,
+            curvature_preview: None,
+            min_radius_preview: None,
             analysis: None,
             analysis_geometry_version: 0,
             analysis_look_version: 0,

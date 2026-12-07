@@ -1,15 +1,18 @@
-//! Zebra-Analyse in der Modellansicht (Spec Zebra, Task 8): welche Analyse welchen Körper
-//! zeichnet, die Puffer dazu und was die Ansicht je Bild zeichnet. Die Puffer baut nur
-//! [`sync`] (je Bild vor dem Zeichnen); die Szene ([`AppState::rebuild_scene`]) baut sie nie.
+//! Flächenanalysen in der Modellansicht (Spec Zebra, Task 8; Krümmung 10f, Task 7): welche
+//! Analyse (Zebra, Krümmungskarte, Minimalradius) welchen Körper zeichnet, die Puffer dazu und
+//! was die Ansicht je Bild zeichnet. Die Puffer baut nur [`sync`] (je Bild vor dem Zeichnen);
+//! die Szene ([`AppState::rebuild_scene`]) baut sie nie.
 
+use crate::curvature_map::{curvature_look, min_radius_look};
 use crate::state::{AppState, Body, BodyKind};
 use planora_drawing::BodyKey;
-use planora_feature::{ZebraDef, ZebraDirection, ZebraView};
+use planora_feature::{SurfaceRef, ZebraDef, ZebraDirection, ZebraView};
 use planora_i18n::tr;
 use planora_render::OrbitCamera;
 use planora_render::analysis::{
     AnalysisBody, AnalysisData, AnalysisLimits, AnalysisParams, MAX_ANALYSIS_SLOTS,
-    StripeDirection, StripeFrame, ZebraLook, build_analysis, restyle_analysis, stripe_frame,
+    StripeDirection, StripeFrame, ZebraLook, build_analysis, degenerate_curvature_faces,
+    restyle_analysis, stripe_frame,
 };
 use planora_render::gpu::AnalysisDraw;
 use std::collections::HashMap;
@@ -24,7 +27,8 @@ pub struct ZebraPreview {
     pub def: ZebraDef,
 }
 
-/// Wem ein Körper in der Analyse gehört: einer Zebra-Analyse des Dokuments oder der Vorschau.
+/// Wem ein Körper in der Analyse gehört: einer Flächenanalyse des Dokuments (Zebra,
+/// Krümmungskarte, Minimalradius) oder der Vorschau des offenen Fensters ([`active_preview`]).
 /// Die Ordnung (Analysen nach Kennung, die Vorschau zuletzt) ist die der Plätze.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Owner {
@@ -32,12 +36,33 @@ pub enum Owner {
     Preview,
 }
 
+/// Art einer Flächenanalyse (für Schlüssel und Protokoll).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceKind {
+    Zebra,
+    Curvature,
+    MinRadius,
+}
+
+fn kind_of(def: SurfaceRef<'_>) -> SurfaceKind {
+    match def {
+        SurfaceRef::Zebra(_) => SurfaceKind::Zebra,
+        SurfaceRef::Curvature(_) => SurfaceKind::Curvature,
+        SurfaceRef::MinRadius(_) => SurfaceKind::MinRadius,
+    }
+}
+
+/// Schlüssel des Baus: `bodies_revision`, Zuordnung der sichtbaren analysierten Körper und die
+/// Art der Vorschau (eine Vorschau kann bei gleicher Zuordnung die Art wechseln; das Protokoll
+/// hängt an der Art).
+type SyncKey = (u64, Vec<(usize, Owner)>, Option<SurfaceKind>);
+
 /// Merker der letzten Abstimmung ([`sync`]): Schlüssel der Geometrie, Szenenstand, Plätze und
 /// was schon protokolliert ist.
 #[derive(Debug, Default)]
 pub struct ZebraMemo {
-    /// `(bodies_revision, Zuordnung der sichtbaren analysierten Körper)` beim letzten Bau.
-    key: Option<(u64, Vec<(usize, Owner)>)>,
+    /// Schlüssel ([`SyncKey`]) beim letzten Bau.
+    key: Option<SyncKey>,
     /// `scene_version` beim letzten Bau oder Neufärben.
     scene_version: u64,
     /// Besitzer je Platz (Index = Platz).
@@ -50,8 +75,14 @@ pub struct ZebraMemo {
 /// Zuletzt protokollierte Zahlen (nur Änderungen werden protokolliert).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Logged {
+    /// Zebra-Besitzer: Flächen über den GPU-Grenzen (Netznormalen).
     fallback_faces: usize,
+    /// Zebra-Besitzer: NURBS-Flächen mit Polen (Netznormalen nahe den Polen).
     pole_faces: usize,
+    /// Krümmungs- und Minimalradius-Besitzer: Flächen mit entarteter Krümmung (grau).
+    degenerate_faces: usize,
+    /// Krümmungs- und Minimalradius-Besitzer: Flächen über den GPU-Grenzen (grau; Preflight F11).
+    grey_fallback_faces: usize,
     dropped_slots: usize,
 }
 
@@ -63,9 +94,37 @@ fn next_version() -> u64 {
     NEXT_VERSION.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Je vorhandenem Körper (Index in `state.bodies`, aufsteigend) seine Zebra-Analyse: die zuletzt
-/// angelegte sichtbare (größte Kennung). Die Vorschau ohne `editing` gilt als neueste; mit
-/// `editing` ersetzt sie diese Analyse (auch wenn sie ausgeblendet ist) und hat deren Alter.
+/// Die Vorschau des offenen Flächenanalyse-Fensters: die erste gesetzte von Zebra-,
+/// Krümmungs- und Minimalradius-Vorschau, mit der bearbeiteten Kennung (`None`: neue Analyse).
+/// Die Fenster schließen sich gegenseitig, es ist höchstens eine gesetzt.
+pub fn active_preview(state: &AppState) -> Option<(Option<u32>, SurfaceRef<'_>)> {
+    let zebra = state
+        .zebra_preview
+        .as_ref()
+        .map(|p| (p.editing, SurfaceRef::Zebra(&p.def)));
+    let curvature = state
+        .curvature_preview
+        .as_ref()
+        .map(|p| (p.editing, SurfaceRef::Curvature(&p.def)));
+    let min_radius = state
+        .min_radius_preview
+        .as_ref()
+        .map(|p| (p.editing, SurfaceRef::MinRadius(&p.def)));
+    debug_assert!(
+        [zebra.is_some(), curvature.is_some(), min_radius.is_some()]
+            .into_iter()
+            .filter(|&set| set)
+            .count()
+            <= 1,
+        "at most one surface analysis preview"
+    );
+    zebra.or(curvature).or(min_radius)
+}
+
+/// Je vorhandenem Körper (Index in `state.bodies`, aufsteigend) seine Flächenanalyse (Zebra,
+/// Krümmungskarte oder Minimalradius, gemeinsam): die zuletzt angelegte sichtbare (größte
+/// Kennung). Die Vorschau ([`active_preview`]) ohne `editing` gilt als neueste; mit `editing`
+/// ersetzt sie diese Analyse (auch wenn sie ausgeblendet ist) und hat deren Alter.
 /// Gelöschte oder zurückgerollte Körper fehlen; ausgeblendete Körper sind dabei.
 pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
     // Wie `mass_cache::body_index` (erster Treffer), einmal für alle Körper.
@@ -74,8 +133,8 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
         index.entry(state.document.body_key(b.source)).or_insert(i);
     }
     let mut best: Vec<Option<(u64, Owner)>> = vec![None; state.bodies.len()];
-    let mut offer = |def: &ZebraDef, rank: u64, owner: Owner| {
-        for key in &def.bodies {
+    let mut offer = |bodies: &[BodyKey], rank: u64, owner: Owner| {
+        for key in bodies {
             if let Some(&i) = index.get(key)
                 && best[i].is_none_or(|(r, _)| r < rank)
             {
@@ -83,19 +142,20 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
             }
         }
     };
-    let editing = state.zebra_preview.as_ref().and_then(|p| p.editing);
+    let preview = active_preview(state);
+    let editing = preview.and_then(|(editing, _)| editing);
     for a in &state.document.materials().analyses {
-        let Some(def) = a.zebra() else {
+        let Some(def) = a.surface() else {
             continue;
         };
         if a.visible && Some(a.id) != editing {
-            offer(def, u64::from(a.id), Owner::Analysis(a.id));
+            offer(def.bodies(), u64::from(a.id), Owner::Analysis(a.id));
         }
     }
-    if let Some(p) = &state.zebra_preview {
+    if let Some((editing, def)) = preview {
         offer(
-            &p.def,
-            p.editing.map_or(u64::MAX, u64::from),
+            def.bodies(),
+            editing.map_or(u64::MAX, u64::from),
             Owner::Preview,
         );
     }
@@ -147,11 +207,23 @@ fn frame_of(v: ZebraView) -> StripeFrame {
     }
 }
 
-/// Die Eingaben des Besitzers: Analyse des Dokuments oder Vorschau.
-fn def_of(state: &AppState, owner: Owner) -> Option<&ZebraDef> {
+/// Die Eingaben des Besitzers: Flächenanalyse des Dokuments oder Vorschau.
+fn def_of(state: &AppState, owner: Owner) -> Option<SurfaceRef<'_>> {
     match owner {
-        Owner::Analysis(id) => state.document.analysis(id)?.zebra(),
-        Owner::Preview => state.zebra_preview.as_ref().map(|p| &p.def),
+        Owner::Analysis(id) => state.document.analysis(id)?.surface(),
+        Owner::Preview => active_preview(state).map(|(_, def)| def),
+    }
+}
+
+/// Parameter des Platzes von `owner` für ein Bild mit der Kamera `camera`: Zebra-Streifen,
+/// Krümmungskarte (Gauß-Skala über die Bezugslänge ihrer Körper am aktuellen Stand) oder
+/// Minimalradius. Ohne Eingaben (kann zwischen Abstimmung und Bild nicht vorkommen): Zebra-Vorgaben.
+fn params_for(state: &AppState, owner: Owner, camera: &OrbitCamera) -> AnalysisParams {
+    match def_of(state, owner) {
+        Some(SurfaceRef::Zebra(def)) => AnalysisParams::zebra(&look_for(def, camera)),
+        Some(SurfaceRef::Curvature(def)) => AnalysisParams::curvature(&curvature_look(state, def)),
+        Some(SurfaceRef::MinRadius(def)) => AnalysisParams::curvature(&min_radius_look(def)),
+        None => AnalysisParams::zebra(&look_for(&ZebraDef::new(Vec::new()), camera)),
     }
 }
 
@@ -173,11 +245,15 @@ fn analysis_bodies<'a>(bodies: &'a [Body], entries: &[(usize, u32)]) -> Vec<Anal
 }
 
 /// Stimmt die Analyse je Bild ab (einziger Ort, der ihre Puffer baut). Geänderter Schlüssel
-/// `(bodies_revision, Zuordnung der sichtbaren analysierten Körper)`: neu bauen, beide Stände
-/// neu. Sonst nur geänderte Szene (Hover, Auswahl, Aussehen): neu färben, nur `look_version`
-/// neu.
+/// ([`SyncKey`]): neu bauen, beide Stände neu. Sonst nur geänderte Szene (Hover, Auswahl,
+/// Aussehen): neu färben, nur `look_version` neu.
 pub fn sync(state: &mut AppState) {
-    let key = (state.bodies_revision, visible_assignment(state));
+    let preview_kind = active_preview(state).map(|(_, def)| kind_of(def));
+    let key = (
+        state.bodies_revision,
+        visible_assignment(state),
+        preview_kind,
+    );
     if state.zebra_memo.key.as_ref() != Some(&key) {
         rebuild(state, key);
     } else if state.zebra_memo.scene_version != state.scene_version {
@@ -185,7 +261,51 @@ pub fn sync(state: &mut AppState) {
     }
 }
 
-fn rebuild(state: &mut AppState, key: (u64, Vec<(usize, Owner)>)) {
+/// Zahlen fürs Protokoll nach einem Bau: Rückfall- und Polflächen nur bei Zebra-Besitzern;
+/// bei Krümmungs- und Minimalradius-Besitzern entartete Flächen
+/// ([`degenerate_curvature_faces`]) und Flächen über den GPU-Grenzen, beide grau.
+fn counts_of(
+    state: &AppState,
+    slots: &[Owner],
+    entries: &[(usize, u32)],
+    data: Option<&AnalysisData>,
+    dropped_slots: usize,
+) -> Logged {
+    let kinds: Vec<SurfaceKind> = slots
+        .iter()
+        .map(|&o| def_of(state, o).map_or(SurfaceKind::Zebra, kind_of))
+        .collect();
+    let kind_of_body: HashMap<usize, SurfaceKind> = entries
+        .iter()
+        .map(|&(i, slot)| (i, kinds[slot as usize]))
+        .collect();
+    let mut now = Logged {
+        dropped_slots,
+        ..Logged::default()
+    };
+    if let Some(d) = data {
+        for (body, &(fallback, pole)) in d.bodies.iter().zip(&d.body_fallbacks) {
+            if kind_of_body.get(body) == Some(&SurfaceKind::Zebra) {
+                now.fallback_faces += fallback;
+                now.pole_faces += pole;
+            } else {
+                now.grey_fallback_faces += fallback;
+            }
+        }
+    }
+    let curvature_entries: Vec<(usize, u32)> = entries
+        .iter()
+        .copied()
+        .filter(|&(_, slot)| kinds[slot as usize] != SurfaceKind::Zebra)
+        .collect();
+    now.degenerate_faces = analysis_bodies(&state.bodies, &curvature_entries)
+        .iter()
+        .map(degenerate_curvature_faces)
+        .sum();
+    now
+}
+
+fn rebuild(state: &mut AppState, key: SyncKey) {
     let (slots, dropped) = slots_of(&key.1);
     let entries: Vec<(usize, u32)> = key
         .1
@@ -208,8 +328,9 @@ fn rebuild(state: &mut AppState, key: (u64, Vec<(usize, Owner)>)) {
             &AnalysisLimits::default(),
         )
     });
+    let now = counts_of(state, &slots, &entries, data.as_ref(), dropped);
     let memo = &mut state.zebra_memo;
-    log_changes(&mut memo.logged, data.as_ref(), dropped);
+    log_changes(&mut memo.logged, now);
     memo.key = Some(key);
     memo.scene_version = state.scene_version;
     memo.slots = slots;
@@ -241,14 +362,10 @@ fn restyle(state: &mut AppState) {
     state.analysis_look_version = next_version();
 }
 
-/// Protokolliert Rückfälle auf Netznormalen und verworfene Plätze, wenn sich ihre Zahl
-/// geändert hat (einmal je Änderung, nicht je Bild oder je Neubau mit gleichem Ergebnis).
-fn log_changes(logged: &mut Logged, data: Option<&AnalysisData>, dropped_slots: usize) {
-    let now = Logged {
-        fallback_faces: data.map_or(0, |d| d.fallback_faces),
-        pole_faces: data.map_or(0, |d| d.pole_faces),
-        dropped_slots,
-    };
+/// Protokolliert Rückfälle auf Netznormalen, grau gezeichnete Krümmungsflächen und verworfene
+/// Plätze, wenn sich ihre Zahl geändert hat (einmal je Änderung, nicht je Bild oder je Neubau
+/// mit gleichem Ergebnis).
+fn log_changes(logged: &mut Logged, now: Logged) {
     if now.fallback_faces != logged.fallback_faces && now.fallback_faces > 0 {
         crate::diag::info(&format!(
             "Zebra analysis: {} faces exceed GPU limits and use mesh normals",
@@ -261,28 +378,36 @@ fn log_changes(logged: &mut Logged, data: Option<&AnalysisData>, dropped_slots: 
             now.pole_faces
         ));
     }
+    if now.degenerate_faces != logged.degenerate_faces && now.degenerate_faces > 0 {
+        crate::diag::info(&format!(
+            "Curvature analysis: {} faces have degenerate points drawn grey",
+            now.degenerate_faces
+        ));
+    }
+    if now.grey_fallback_faces != logged.grey_fallback_faces && now.grey_fallback_faces > 0 {
+        crate::diag::info(&format!(
+            "Curvature analysis: {} faces exceed GPU limits and are drawn grey",
+            now.grey_fallback_faces
+        ));
+    }
     if now.dropped_slots != logged.dropped_slots && now.dropped_slots > 0 {
         crate::diag::info(&format!(
-            "Zebra analysis: {} analyses exceed the {MAX_ANALYSIS_SLOTS} slots; the oldest are not shown",
+            "Surface analysis: {} analyses exceed the {MAX_ANALYSIS_SLOTS} slots; the oldest are not shown",
             now.dropped_slots
         ));
     }
     *logged = now;
 }
 
-/// Was die Modellansicht in diesem Bild an Zebra-Analysen zeichnet (`None` ohne analysierte
-/// Körper). Parameter je Platz aus den aktuellen Eingaben und der Kamera.
+/// Was die Modellansicht in diesem Bild an Flächenanalysen zeichnet (`None` ohne analysierte
+/// Körper). Parameter je Platz aus den aktuellen Eingaben und der Kamera ([`params_for`]).
 pub fn draw(state: &AppState, camera: &OrbitCamera) -> Option<AnalysisDraw> {
     let data = state.analysis.as_ref().filter(|d| !d.bodies.is_empty())?;
-    let fallback = ZebraDef::new(Vec::new());
     let params: Vec<AnalysisParams> = state
         .zebra_memo
         .slots
         .iter()
-        .map(|&owner| {
-            let def = def_of(state, owner).unwrap_or(&fallback);
-            AnalysisParams::zebra(&look_for(def, camera))
-        })
+        .map(|&owner| params_for(state, owner, camera))
         .collect();
     debug_assert!(params.len() <= MAX_ANALYSIS_SLOTS);
     Some(AnalysisDraw {
@@ -293,13 +418,14 @@ pub fn draw(state: &AppState, camera: &OrbitCamera) -> Option<AnalysisDraw> {
     })
 }
 
-/// Hat die Zebra-Analyse `id` eine Warnung (keiner ihrer Körper ist am aktuellen Stand
-/// vorhanden)? Andere Analysen und unbekannte Kennungen: nein.
+/// Hat die Flächenanalyse `id` (Zebra, Krümmungskarte, Minimalradius) eine Warnung (keiner
+/// ihrer Körper ist am aktuellen Stand vorhanden)? Andere Analysen und unbekannte Kennungen:
+/// nein.
 pub fn has_warning(state: &AppState, id: u32) -> bool {
-    let Some(def) = state.document.analysis(id).and_then(|a| a.zebra()) else {
+    let Some(def) = state.document.analysis(id).and_then(|a| a.surface()) else {
         return false;
     };
-    !def.bodies
+    !def.bodies()
         .iter()
         .any(|&key| crate::mass_cache::body_index(state, key).is_some())
 }

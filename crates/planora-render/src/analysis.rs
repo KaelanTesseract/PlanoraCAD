@@ -392,6 +392,9 @@ pub struct AnalysisData {
     /// NURBS-Flächen, deren Kernel-Normale an mindestens einem ihrer Netzpunkte `DVec3::ZERO`
     /// ist; dort greift im Shader der Rückfall je Pixel.
     pub pole_faces: usize,
+    /// Je Eintrag in `bodies`: `(Rückfallflächen, Polflächen)` dieses Körpers (Summen:
+    /// `fallback_faces`, `pole_faces`), damit die App sie je Analyseart meldet.
+    pub body_fallbacks: Vec<(usize, usize)>,
     /// Kopien von Eckpunkten an einer Parameter-Entartung (Pol, Kegelspitze): `(Kopie,
     /// Original)` als Indizes in `vertices`. Je Dreieck eine Kopie mit dem mittleren `u` der
     /// beiden anderen Ecken; die Kopien eines Körpers folgen direkt auf seine Netzpunkte.
@@ -590,7 +593,7 @@ pub fn build_analysis(
         if !fits {
             // Ins Programmprotokoll; `build_analysis` läuft einmal je Geometrie-Version.
             let text = format!(
-                "Zebra analysis too large, body {} is not analysed",
+                "Surface analysis too large, body {} is not analysed",
                 entry.body + 1
             );
             eprintln!("Warning: {text}");
@@ -614,6 +617,7 @@ pub fn build_analysis(
         );
         let mut indices: Vec<u32> = mesh.indices.iter().map(|i| i + vertex_base).collect();
         let first_copy = data.vertex_copies.len();
+        let counted = (data.fallback_faces, data.pole_faces);
         match entry.solid {
             Some(solid) if !is_mesh_body(entry) => {
                 add_faces(&mut data, solid, mesh, vertex_base, &mut indices, limits);
@@ -622,6 +626,8 @@ pub fn build_analysis(
         }
         data.indices.extend(indices);
         data.bodies.push(entry.body);
+        data.body_fallbacks
+            .push((data.fallback_faces - counted.0, data.pole_faces - counted.1));
         paint(
             &mut data.vertices[vertex_base as usize..],
             entry,
