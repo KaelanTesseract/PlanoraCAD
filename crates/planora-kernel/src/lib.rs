@@ -2,6 +2,7 @@
 
 pub mod blend;
 pub mod boolean;
+pub mod curvature;
 pub mod error;
 pub mod extrude;
 pub mod geometry;
@@ -20,6 +21,7 @@ pub use boolean::{
     BoolOp, BooleanError, SectionError, SectionPiece, edge_probe_point, face_probe_point,
     section_by_plane, silhouette,
 };
+pub use curvature::Curvature;
 pub use error::KernelError;
 pub use extrude::extrude;
 pub use geometry::{Curve, CurveKind, Surface, SurfaceKind, UvRect, nurbs_divisions};
