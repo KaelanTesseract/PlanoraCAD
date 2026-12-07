@@ -452,3 +452,113 @@ fn stripe_frame_follows_the_camera_unless_fixed() {
     assert!((f.back - (cam1.eye() - cam1.target).normalize()).length() < 1e-5);
     assert_eq!(f.eye, cam1.eye());
 }
+
+/// Spiegelrichtung nach der Spec, `r = reflect(−v, n)` mit `v` vom Punkt zum Streifen-Auge, in
+/// `f64` im Test (Orakel, kein Produktions-Zwilling: die Streifenformel selbst steht nur im WGSL).
+fn mirrored(eye: DVec3, world: DVec3, normal: DVec3) -> DVec3 {
+    let v = (eye - world).normalize();
+    let incident = -v;
+    (incident - normal * (2.0 * normal.dot(incident))).normalize()
+}
+
+/// Flächenpunkte und schräge, nicht achsenparallele Normalen (auch Rückseiten) um die Kugel.
+fn tilted_surface(n: usize) -> Vec<(DVec3, DVec3)> {
+    let dirs = fibonacci_sphere(n);
+    let tilts = fibonacci_sphere(n + 7);
+    dirs.iter()
+        .zip(tilts.iter().rev())
+        .map(|(d, t)| (*d * 10.0, (*d + *t * 0.8).normalize()))
+        .collect()
+}
+
+#[test]
+fn reflection_follows_reflect_of_view_vector_about_the_normal() {
+    const REPS: u32 = 4;
+    let cams = [
+        camera(0.3, 0.5, 70.0),
+        camera(2.4, -0.2, 35.0),
+        camera(-1.7, 0.9, 50.0),
+        camera(4.1, -0.6, 90.0),
+    ];
+    for (c, cam) in cams.iter().enumerate() {
+        for direction in [StripeDirection::Vertical, StripeDirection::Horizontal] {
+            let frame = StripeFrame::from_camera(cam);
+            let p = AnalysisParams::zebra(&look(frame, direction, REPS));
+            let eye = frame.eye.as_dvec3();
+            let (right, up, back) = axes(&frame);
+            // Nur Richtungen abseits der Pole (|y| < 0,9): dort ist f32-`atan2` schlecht bedingt.
+            let kept: Vec<(DVec3, DVec3, DVec3)> = tilted_surface(300)
+                .into_iter()
+                .map(|(w, n)| (w, n, mirrored(eye, w, n)))
+                .filter(|(_, _, r)| r.dot(up).abs() < 0.9)
+                .collect();
+            assert!(
+                kept.len() >= 150,
+                "cam {c}: only {} usable points",
+                kept.len()
+            );
+            // Vorzeichen jeder Achse muss vorkommen, sonst fiele ein x/z-Fehler nicht auf.
+            for axis in [right, up, back] {
+                assert!(kept.iter().any(|(_, _, r)| r.dot(axis) > 0.3));
+                assert!(kept.iter().any(|(_, _, r)| r.dot(axis) < -0.3));
+            }
+            let via_surface: Vec<StripeQuery> = kept
+                .iter()
+                .map(|(w, n, _)| surface_query(*w, *n, SHARP))
+                .collect();
+            let via_direction: Vec<StripeQuery> =
+                kept.iter().map(|(_, _, r)| direct(*r, SHARP)).collect();
+            let (Some(a), Some(b)) = (
+                probe(&vec![p; kept.len()], &via_surface),
+                probe(&vec![p; kept.len()], &via_direction),
+            ) else {
+                return;
+            };
+            for (i, (sa, sb)) in a.iter().zip(&b).enumerate() {
+                assert!(
+                    s_distance(sa.s, sb.s, REPS as f32) <= 1e-5,
+                    "cam {c} {direction:?} point {i}: surface s {} vs mirrored s {}",
+                    sa.s,
+                    sb.s
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn horizontal_stripe_over_a_floor_plane_follows_the_viewing_height() {
+    // Boden mit Normale = Oben-Achse der Basis, Auge darüber: die gespiegelte Richtung hat dieselbe
+    // Oben-Komponente wie `v`, also `s = Wiederholungen · (asin(v_oben) / π + 0,5)`.
+    const REPS: u32 = 4;
+    for cam in [camera(0.3, 0.5, 70.0), camera(-1.7, 0.9, 50.0)] {
+        let frame = StripeFrame::from_camera(&cam);
+        let p = AnalysisParams::zebra(&look(frame, StripeDirection::Horizontal, REPS));
+        let (right, up, back) = axes(&frame);
+        let eye = frame.eye.as_dvec3();
+        // Punkte auf der Ebene durch den Punkt 10 unter dem Auge, in Richtung der Basis verteilt.
+        let floor = eye - up * 10.0;
+        let points: Vec<DVec3> = (0..200)
+            .map(|i| {
+                let t = i as f64 * 0.37;
+                floor + right * (30.0 * t.sin()) + back * (30.0 * (1.7 * t).cos())
+            })
+            .collect();
+        let queries: Vec<StripeQuery> = points
+            .iter()
+            .map(|w| surface_query(*w, up, SHARP))
+            .collect();
+        let Some(out) = probe(&vec![p; queries.len()], &queries) else {
+            return;
+        };
+        for (i, (w, a)) in points.iter().zip(&out).enumerate() {
+            let v = (eye - *w).normalize();
+            let expected = REPS as f64 * ((v.dot(up)).asin() / std::f64::consts::PI + 0.5);
+            assert!(
+                (a.s as f64 - expected).abs() <= 1e-5,
+                "floor point {i}: s {} vs expected {expected}",
+                a.s
+            );
+        }
+    }
+}
