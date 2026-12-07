@@ -342,8 +342,19 @@ fn materials_bytes(m: &planora_feature::DocMaterials) -> usize {
         + m.assigned.values().map(|id| 48 + id.len()).sum::<usize>()
         + m.analyses
             .iter()
-            .map(|a| 64 + a.name.len() + a.bodies().len() * 16)
+            .map(|a| 64 + a.name.len() + analysis_kind_bytes(&a.kind))
             .sum::<usize>()
+}
+
+/// Geschätzte Größe der Eingaben einer Analyse je Art: Körperliste (16 Byte je Körper) und die
+/// feste Größe der Eingaben (bei Zebra samt fixierter Kamera).
+fn analysis_kind_bytes(kind: &planora_feature::AnalysisKind) -> usize {
+    use planora_feature::{AnalysisKind, SectionDef, ZebraDef};
+    match kind {
+        AnalysisKind::CenterOfMass { bodies } => bodies.len() * 16,
+        AnalysisKind::Section(_) => size_of::<SectionDef>(),
+        AnalysisKind::Zebra(d) => size_of::<ZebraDef>() + d.bodies.len() * 16,
+    }
 }
 
 fn section_bytes(id: &str, p: &PluginSection) -> usize {

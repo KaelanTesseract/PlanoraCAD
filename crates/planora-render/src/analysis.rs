@@ -490,10 +490,13 @@ pub fn build_analysis(
                 .checked_add(mesh.face_ranges.len().max(1))
                 .is_some_and(|n| n <= u32::MAX as usize);
         if !fits {
-            eprintln!(
-                "Warning: analysis too large, body {} is not analysed",
+            // Ins Programmprotokoll; `build_analysis` läuft einmal je Geometrie-Version.
+            let text = format!(
+                "Zebra analysis too large, body {} is not analysed",
                 entry.body + 1
             );
+            eprintln!("Warning: {text}");
+            crate::protokoll::warn(&text);
             continue;
         }
         let vertex_base = data.vertices.len() as u32;

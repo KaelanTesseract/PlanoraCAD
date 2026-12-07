@@ -394,6 +394,20 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         close(tab);
         return;
     }
+    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Fenster zu, Eingaben
+    // verworfen, mit Meldung in der Statuszeile statt still.
+    let gone = dialog.editing.is_some_and(|id| {
+        tab.state
+            .document
+            .analysis(id)
+            .and_then(|a| a.zebra())
+            .is_none()
+    });
+    if gone {
+        close(tab);
+        tab.state.message = Some(tr!("zebra-gone"));
+        return;
+    }
     // Klicks auf Körper aus Ansicht und Browser.
     let clicked = tab
         .state

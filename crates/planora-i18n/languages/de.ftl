@@ -4814,6 +4814,7 @@ zebra-opacity = Deckkraft
 zebra-fix = Streifen fixieren
 zebra-high-quality = Hohe Qualität
 zebra-approx = Diese Grafikkarte unterstützt die genaue Darstellung nicht; die Streifen sind genähert.
+zebra-gone = Die Zebra-Analyse gibt es nicht mehr; die Eingaben wurden verworfen.
 tree-zebra-hint = Zebra-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 undo-zebra-add = Zebra-Analyse anlegen
 undo-zebra-edit = Zebra-Analyse bearbeiten

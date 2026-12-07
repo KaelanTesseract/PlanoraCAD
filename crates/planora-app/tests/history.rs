@@ -497,3 +497,22 @@ fn snapshot_bytes_counts_drawing_and_parts_content() {
     assert_eq!(snapshot_bytes(&s), base + 256);
     let _ = d;
 }
+
+/// Zebra-Analysen zählen ihre Körper und ihre Eingaben (samt fixierter Kamera) mit: `bodies()`
+/// ist bei Zebra leer, die Schätzung darf sie trotzdem nicht übersehen.
+#[test]
+fn snapshot_bytes_counts_zebra_bodies() {
+    use planora_feature::ZebraDef;
+    let with = |n: u32| {
+        let mut doc = Document::new();
+        let bodies = (0..n).map(|index| BodyKey { feature: 1, index }).collect();
+        assert_ne!(doc.add_zebra(ZebraDef::new(bodies)), 0);
+        snapshot_bytes(&doc.snapshot())
+    };
+    let none = snapshot_bytes(&Document::new().snapshot());
+    let empty = with(0);
+    let three = with(3);
+    assert!(empty > none, "die Eingaben der Analyse zählen");
+    assert!(three > empty, "die Körper der Zebra-Analyse zählen");
+    assert!(three - empty >= 3 * 16);
+}

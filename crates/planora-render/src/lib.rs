@@ -8,6 +8,7 @@ pub mod gpu;
 mod grid;
 mod overlay;
 mod pick;
+pub mod protokoll;
 mod scene;
 mod stroke;
 mod viewcube;

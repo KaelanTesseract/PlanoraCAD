@@ -422,3 +422,34 @@ fn more_than_32_visible_zebras_keep_the_newest() {
     assert!(!d.data.bodies.contains(&0), "der Körper der ältesten fehlt");
     assert!(d.data.vertices.iter().all(|v| (v.slot as usize) < 32));
 }
+
+/// „Analyse zu groß für die Grafikkarte“ landet im Programmprotokoll (die Release-App hat kein
+/// sichtbares stderr), genau einmal je Geometrie-Version über mehrere Bilder. Ohne echte
+/// GPU-Grenze: die reine Prüfung entscheidet „passt nicht“, die Meldung geht den Weg des
+/// Renderers über die von `diag` angemeldete Senke.
+#[test]
+fn too_large_analysis_is_logged_once_per_geometry() {
+    use planora_app::diag;
+    use planora_render::gpu::{TOO_LARGE_WARNING, analysis_fits, report_too_large};
+    diag::connect_sinks();
+    let count = || {
+        diag::recent_lines(diag::RING_LINES)
+            .iter()
+            .filter(|l| l.contains(TOO_LARGE_WARNING))
+            .count()
+    };
+    let before = count();
+    // Eckpunktpuffer über der Gerätegrenze: passt nicht.
+    assert!(!analysis_fits(2048, 64, &[16], 1024, 1024));
+    let mut reported = None;
+    let geometry = u64::MAX - 7;
+    for _frame in 0..5 {
+        report_too_large(&mut reported, geometry);
+    }
+    assert_eq!(count(), before + 1, "{:?}", diag::recent_lines(20));
+    // Neue Geometrie, wieder zu groß: eine weitere Zeile.
+    for _frame in 0..3 {
+        report_too_large(&mut reported, geometry + 1);
+    }
+    assert_eq!(count(), before + 2);
+}

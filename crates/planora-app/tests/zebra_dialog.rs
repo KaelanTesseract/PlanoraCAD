@@ -685,6 +685,45 @@ fn row_warns_when_no_body_is_left() {
     assert!(a.dialog().is_none());
 }
 
+/// Die bearbeitete Analyse verschwindet, während ihr Fenster offen ist (Rückgängig ihres
+/// Anlegens oder Löschen): Das Fenster schließt, die Eingaben sind verworfen und die
+/// Statuszeile sagt es, statt still zu schließen.
+#[test]
+fn edited_analysis_gone_closes_the_window_with_a_message() {
+    // Rückgängig nimmt das Anlegen zurück.
+    let mut a = App::cubes("planora-zebra-weg-rueckgaengig", 2);
+    let id = a.make(&[0]);
+    zebra_dialog::open_edit(a.app.ws_mut(), id);
+    a.settle(2);
+    a.dialog_mut().set_repetitions(7);
+    a.settle(1);
+    a.app.ws_mut().active_tab_mut().undo().unwrap();
+    a.settle(2);
+    assert!(a.analyses().is_empty());
+    assert!(a.dialog().is_none(), "window closed");
+    assert!(a.st().zebra_preview.is_none() && a.st().zebra_pick.is_none());
+    assert_eq!(a.st().message, Some(tr("zebra-gone")));
+    assert!(draw(a.st()).is_none(), "the discarded inputs draw nothing");
+
+    // Löschen aus dem Dokument, während das Fenster offen ist.
+    let mut a = App::cubes("planora-zebra-weg-geloescht", 2);
+    let id = a.make(&[0, 1]);
+    zebra_dialog::open_edit(a.app.ws_mut(), id);
+    a.settle(2);
+    assert_eq!(a.dialog().map(|d| d.editing), Some(Some(id)));
+    a.state().document.delete_analysis(id);
+    a.settle(2);
+    assert!(a.dialog().is_none());
+    assert_eq!(a.st().message, Some(tr("zebra-gone")));
+
+    // Ein neues Fenster (keine bearbeitete Analyse) bleibt davon unberührt.
+    a.state().message = None;
+    a.open_via_menu(&[0]);
+    a.settle(2);
+    assert!(a.dialog().is_some());
+    assert_eq!(a.st().message, None);
+}
+
 /// Review Focus 1: ein Körper des offenen Fensters wird gelöscht.
 #[test]
 fn deleting_a_body_while_the_window_is_open() {

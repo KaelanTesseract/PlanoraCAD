@@ -4833,6 +4833,7 @@ zebra-opacity = Opacity
 zebra-fix = Lock stripes
 zebra-high-quality = High quality
 zebra-approx = This graphics card does not support the exact display; the stripes are approximated.
+zebra-gone = The zebra analysis no longer exists; the changes were discarded.
 tree-zebra-hint = Zebra analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 undo-zebra-add = Create zebra analysis
 undo-zebra-edit = Edit zebra analysis

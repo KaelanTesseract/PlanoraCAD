@@ -325,6 +325,8 @@ pub struct GpuScene {
     /// (`geometry_version`, `look_version`) der zuletzt behandelten Analyse, auch wenn sie zu
     /// groß war (dann warnt sie nur einmal je Geometrie).
     analysis_uploaded: Option<(u64, u64)>,
+    /// `geometry_version`, für die „zu groß“ schon gemeldet ist ([`report_too_large`]).
+    too_large_reported: Option<u64>,
 }
 
 impl GpuScene {
@@ -748,6 +750,7 @@ impl GpuScene {
             exact,
             analysis: None,
             analysis_uploaded: None,
+            too_large_reported: None,
         }
     }
 
@@ -779,18 +782,24 @@ impl GpuScene {
                     bytemuck::cast_slice(&draw.data.vertices),
                 ),
                 // Andere Eckpunktzahl (sollte bei reinem Aussehen nicht vorkommen): alles neu.
-                Some(_) => self.analysis = self.upload_analysis(device, &draw.data),
+                Some(_) => self.analysis = self.upload_analysis(device, draw),
                 // Nicht hochgeladen (leer oder zu groß): bleibt so bis zur nächsten Geometrie.
                 None => {}
             },
-            Upload::All => self.analysis = self.upload_analysis(device, &draw.data),
+            Upload::All => self.analysis = self.upload_analysis(device, draw),
         }
         self.analysis_uploaded = Some(next);
     }
 
     /// Legt die Puffer der Analyse an. `None`, wenn nichts zu zeichnen ist oder ein Puffer die
-    /// Grenzen des Geräts überschreitet (dann mit Warnung; die Körper erscheinen normal).
-    fn upload_analysis(&self, device: &wgpu::Device, data: &AnalysisData) -> Option<AnalysisGpu> {
+    /// Grenzen des Geräts überschreitet (dann mit Warnung im Protokoll, einmal je
+    /// `geometry_version`; die Körper erscheinen normal).
+    fn upload_analysis(
+        &mut self,
+        device: &wgpu::Device,
+        draw: &AnalysisDraw,
+    ) -> Option<AnalysisGpu> {
+        let data = &*draw.data;
         if data.indices.is_empty() || data.vertices.is_empty() {
             return None;
         }
@@ -814,15 +823,17 @@ impl GpuScene {
         } else {
             Vec::new()
         };
-        let fits = buffer_fits(vertices.len(), limits.max_buffer_size)
-            && buffer_fits(indices.len(), limits.max_buffer_size)
-            && storages.iter().all(|s| {
-                buffer_fits(s.len(), limits.max_buffer_size)
-                    && buffer_fits(s.len(), limits.max_storage_buffer_binding_size)
-            });
+        let storage_lens: Vec<usize> = storages.iter().map(Vec::len).collect();
+        let fits = analysis_fits(
+            vertices.len(),
+            indices.len(),
+            &storage_lens,
+            limits.max_buffer_size,
+            limits.max_storage_buffer_binding_size,
+        );
         let index_count = u32::try_from(data.indices.len());
         let (true, Ok(index_count)) = (fits, index_count) else {
-            eprintln!("Warning: analysis too large for the graphics card, drawn without analysis");
+            report_too_large(&mut self.too_large_reported, draw.geometry_version);
             return None;
         };
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1225,6 +1236,39 @@ impl OverlayBuffer {
     }
 }
 
+/// Passen die Puffer einer Analyse (Eckpunkte, Indizes, Speicherpuffer, je in Byte) unter die
+/// Grenzen des Geräts? Speicherpuffer müssen zusätzlich ganz bindbar sein.
+pub fn analysis_fits(
+    vertex_bytes: usize,
+    index_bytes: usize,
+    storage_bytes: &[usize],
+    max_buffer_size: u64,
+    max_storage_binding: u64,
+) -> bool {
+    buffer_fits(vertex_bytes, max_buffer_size)
+        && buffer_fits(index_bytes, max_buffer_size)
+        && storage_bytes
+            .iter()
+            .all(|&s| buffer_fits(s, max_buffer_size) && buffer_fits(s, max_storage_binding))
+}
+
+/// Zeile im Protokoll, wenn eine Analyse nicht auf die Grafikkarte passt.
+pub const TOO_LARGE_WARNING: &str =
+    "Zebra analysis too large for the graphics card; the bodies are drawn without analysis";
+
+/// Meldet „Analyse zu groß“ ins Programmprotokoll ([`crate::protokoll`]), aber nur einmal je
+/// `geometry_version` (nicht je Bild und nicht erneut beim Neuladen derselben Geometrie).
+/// `reported` merkt die zuletzt gemeldete Version. Liefert, ob gemeldet wurde.
+pub fn report_too_large(reported: &mut Option<u64>, geometry_version: u64) -> bool {
+    if *reported == Some(geometry_version) {
+        return false;
+    }
+    *reported = Some(geometry_version);
+    eprintln!("Warning: {TOO_LARGE_WARNING}");
+    crate::protokoll::warn(TOO_LARGE_WARNING);
+    true
+}
+
 /// Passt ein Puffer mit `bytes` Byte unter die Obergrenze des Geräts?
 fn buffer_fits(bytes: usize, max_buffer_size: u64) -> bool {
     u64::try_from(bytes).is_ok_and(|b| b <= max_buffer_size)
@@ -1300,6 +1344,41 @@ mod tests {
         assert!(super::buffer_fits(limit as usize, limit));
         assert!(!super::buffer_fits(limit as usize + 1, limit));
         assert!(!super::buffer_fits(usize::MAX, 0));
+    }
+
+    /// Eine Analyse passt nur, wenn jeder Puffer unter die Gerätegrenze passt und jeder
+    /// Speicherpuffer zusätzlich ganz bindbar ist.
+    #[test]
+    fn analysis_fits_checks_every_buffer() {
+        let (buf, bind) = (1000, 100);
+        assert!(super::analysis_fits(1000, 1000, &[100, 16], buf, bind));
+        assert!(super::analysis_fits(1000, 1000, &[], buf, bind));
+        assert!(!super::analysis_fits(1001, 10, &[], buf, bind));
+        assert!(!super::analysis_fits(10, 1001, &[], buf, bind));
+        assert!(!super::analysis_fits(10, 10, &[16, 101], buf, bind));
+    }
+
+    /// „Analyse zu groß“ kommt einmal je Geometrie-Version ins Protokoll, nicht je Bild und
+    /// nicht erneut, wenn dieselbe Geometrie (andere Eckpunktzahl beim Neufärben) noch einmal
+    /// hochgeladen wird; eine neue Geometrie, die wieder nicht passt, meldet erneut.
+    #[test]
+    fn too_large_is_reported_once_per_geometry() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEEN: AtomicUsize = AtomicUsize::new(0);
+        crate::protokoll::set_sink(|text| {
+            if text == super::TOO_LARGE_WARNING {
+                SEEN.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let mut reported = None;
+        assert!(super::report_too_large(&mut reported, 7));
+        for _frame in 0..5 {
+            assert!(!super::report_too_large(&mut reported, 7));
+        }
+        assert_eq!(SEEN.load(Ordering::SeqCst), 1);
+        assert!(super::report_too_large(&mut reported, 8));
+        assert!(!super::report_too_large(&mut reported, 8));
+        assert_eq!(SEEN.load(Ordering::SeqCst), 2);
     }
 
     /// Prüft ohne GPU, dass der Shader syntaktisch und typseitig gültig ist.
