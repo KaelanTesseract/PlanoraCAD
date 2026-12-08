@@ -4660,6 +4660,8 @@ analysis-section-name = Section{ $n }
 analysis-zebra-name = Zebra{ $n }
 analysis-curvature-name = Curvature{ $n }
 analysis-min-radius-name = MinimumRadius{ $n }
+analysis-draft-name = DraftAnalysis{ $n }
+analysis-access-name = Accessibility{ $n }
 section-contour-unavailable = { $n ->
     [one] Exact contour not available for 1 body
    *[other] Exact contour not available for { $n } bodies
@@ -4879,6 +4881,10 @@ undo-curvature-add = Create curvature map
 undo-curvature-edit = Edit curvature map
 undo-min-radius-add = Create minimum radius analysis
 undo-min-radius-edit = Edit minimum radius analysis
+undo-draft-add = Create draft analysis
+undo-draft-edit = Edit draft analysis
+undo-access-add = Create accessibility analysis
+undo-access-edit = Edit accessibility analysis
 
 # Draft analysis: direction reference
 pull-direction-bad = Use a straight edge, a planar, cylindrical or conical face, a plane or an axis as direction.

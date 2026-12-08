@@ -49,7 +49,16 @@ fn kind_of(def: SurfaceRef<'_>) -> SurfaceKind {
         SurfaceRef::Zebra(_) => SurfaceKind::Zebra,
         SurfaceRef::Curvature(_) => SurfaceKind::Curvature,
         SurfaceRef::MinRadius(_) => SurfaceKind::MinRadius,
+        // Entformschräge und Zugänglichkeit bekommen Platz und Farbe erst später ([`colours`]
+        // schließt sie bis dahin aus); die Zebra-Art ist hier nur der unschädliche Ersatz.
+        SurfaceRef::Draft(_) | SurfaceRef::Accessibility(_) => SurfaceKind::Zebra,
     }
+}
+
+/// Färbt die Analyse die Körperflächen schon über die Plätze dieses Moduls? Entformschräge und
+/// Zugänglichkeit noch nicht: sie bekommen weder Platz noch Farbe.
+fn colours(def: SurfaceRef<'_>) -> bool {
+    !matches!(def, SurfaceRef::Draft(_) | SurfaceRef::Accessibility(_))
 }
 
 /// Schlüssel des Baus: `bodies_revision`, Zuordnung der sichtbaren analysierten Körper und die
@@ -145,7 +154,7 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
     let preview = active_preview(state);
     let editing = preview.and_then(|(editing, _)| editing);
     for a in &state.document.materials().analyses {
-        let Some(def) = a.surface() else {
+        let Some(def) = a.surface().filter(|&d| colours(d)) else {
             continue;
         };
         if a.visible && Some(a.id) != editing {
@@ -210,7 +219,11 @@ fn frame_of(v: ZebraView) -> StripeFrame {
 /// Die Eingaben des Besitzers: Flächenanalyse des Dokuments oder Vorschau.
 fn def_of(state: &AppState, owner: Owner) -> Option<SurfaceRef<'_>> {
     match owner {
-        Owner::Analysis(id) => state.document.analysis(id)?.surface(),
+        Owner::Analysis(id) => state
+            .document
+            .analysis(id)?
+            .surface()
+            .filter(|&d| colours(d)),
         Owner::Preview => active_preview(state).map(|(_, def)| def),
     }
 }
@@ -223,7 +236,9 @@ fn params_for(state: &AppState, owner: Owner, camera: &OrbitCamera) -> AnalysisP
         Some(SurfaceRef::Zebra(def)) => AnalysisParams::zebra(&look_for(def, camera)),
         Some(SurfaceRef::Curvature(def)) => AnalysisParams::curvature(&curvature_look(state, def)),
         Some(SurfaceRef::MinRadius(def)) => AnalysisParams::curvature(&min_radius_look(def)),
-        None => AnalysisParams::zebra(&look_for(&ZebraDef::new(Vec::new()), camera)),
+        Some(SurfaceRef::Draft(_) | SurfaceRef::Accessibility(_)) | None => {
+            AnalysisParams::zebra(&look_for(&ZebraDef::new(Vec::new()), camera))
+        }
     }
 }
 
@@ -422,7 +437,12 @@ pub fn draw(state: &AppState, camera: &OrbitCamera) -> Option<AnalysisDraw> {
 /// ihrer Körper ist am aktuellen Stand vorhanden)? Andere Analysen und unbekannte Kennungen:
 /// nein.
 pub fn has_warning(state: &AppState, id: u32) -> bool {
-    let Some(def) = state.document.analysis(id).and_then(|a| a.surface()) else {
+    let Some(def) = state
+        .document
+        .analysis(id)
+        .and_then(|a| a.surface())
+        .filter(|&d| colours(d))
+    else {
         return false;
     };
     !def.bodies()

@@ -2675,6 +2675,9 @@ impl AnalysisRow {
             planora_feature::AnalysisKind::Zebra(_) => AnalysisRow::Zebra,
             planora_feature::AnalysisKind::Curvature(_) => AnalysisRow::Curvature,
             planora_feature::AnalysisKind::MinRadius(_) => AnalysisRow::MinRadius,
+            // Bis Task 8/9: Zeile mit dem Krümmungssymbol.
+            planora_feature::AnalysisKind::Draft(_)
+            | planora_feature::AnalysisKind::Accessibility(_) => AnalysisRow::Curvature,
         }
     }
 }

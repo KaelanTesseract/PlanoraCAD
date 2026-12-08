@@ -7,6 +7,7 @@ use crate::error::FeatureError;
 use crate::materials::{DocMaterials, MAX_MATERIAL_TEXT_CHARS};
 use crate::model::Document;
 use crate::planes::PlaneBase;
+use crate::pull_direction::{DirectionRef, PullDirection};
 use planora_drawing::BodyKey;
 use planora_i18n::tr;
 use planora_math::{DQuat, DVec3, Frame};
@@ -208,6 +209,13 @@ pub enum CurvatureStyle {
     Bands,
 }
 
+/// Vorgabe des Entformwinkels in Grad (Start −2°, Stopp +2°, wie Fusion).
+pub const DRAFT_ANGLE_DEFAULT: f64 = 2.0;
+/// Vorgabe der Toleranzzone in Grad (Start −3°, Stopp +3°, wie Fusion).
+pub const DRAFT_TOLERANCE_DEFAULT: f64 = 3.0;
+/// Größter Winkelbetrag der Entformschräge in Grad.
+pub const DRAFT_ANGLE_MAX: f64 = 90.0;
+
 /// Ist `v` endlich und im zulässigen Bereich der Krümmungs- und Radiuseingaben?
 fn analysis_value_ok(v: f64) -> bool {
     v.is_finite() && (ANALYSIS_VALUE_MIN..=ANALYSIS_VALUE_MAX).contains(&v)
@@ -294,6 +302,98 @@ impl MinRadiusDef {
     }
 }
 
+/// Eingaben einer Entformschrägen-Analyse (Fusion: Prüfen > Entformschräge). Winkel in Grad.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftDef {
+    /// Die analysierten Körper (ohne Doppelte).
+    pub bodies: Vec<BodyKey>,
+    /// Entformungsrichtung samt Umkehr.
+    pub direction: PullDirection,
+    /// Startwinkel, −90 bis 0.
+    pub angle_neg: f64,
+    /// Stoppwinkel, 0 bis 90.
+    pub angle_pos: f64,
+    /// Toleranzzone eingeschaltet.
+    pub tolerance: bool,
+    /// Toleranz-Start, −90 bis Startwinkel (immer gespeichert).
+    pub tolerance_neg: f64,
+    /// Toleranz-Stopp, Stoppwinkel bis 90 (immer gespeichert).
+    pub tolerance_pos: f64,
+    /// Deckkraft in Prozent, 0 bis 100.
+    pub opacity_pct: u32,
+    /// „Hohe Qualität“.
+    pub high_quality: bool,
+}
+
+impl DraftDef {
+    /// Vorgaben: −2° bis +2°, Toleranzzone aus (−3° bis +3°), Deckkraft 100 %, normale Qualität.
+    pub fn new(bodies: Vec<BodyKey>, direction: PullDirection) -> DraftDef {
+        DraftDef {
+            bodies: unique_bodies(bodies),
+            direction,
+            angle_neg: -DRAFT_ANGLE_DEFAULT,
+            angle_pos: DRAFT_ANGLE_DEFAULT,
+            tolerance: false,
+            tolerance_neg: -DRAFT_TOLERANCE_DEFAULT,
+            tolerance_pos: DRAFT_TOLERANCE_DEFAULT,
+            opacity_pct: ZEBRA_OPACITY_DEFAULT,
+            high_quality: false,
+        }
+    }
+
+    /// Winkel endlich und geordnet (−90 ≤ Toleranz-Start ≤ Start ≤ 0 ≤ Stopp ≤ Toleranz-Stopp
+    /// ≤ 90), auch bei ausgeschalteter Toleranzzone; Deckkraft und Körperzahl in der Grenze.
+    pub fn is_valid(&self) -> bool {
+        (-DRAFT_ANGLE_MAX..=self.angle_neg).contains(&self.tolerance_neg)
+            && (self.tolerance_neg..=0.0).contains(&self.angle_neg)
+            && (0.0..=self.tolerance_pos).contains(&self.angle_pos)
+            && (self.angle_pos..=DRAFT_ANGLE_MAX).contains(&self.tolerance_pos)
+            && self.opacity_pct <= ZEBRA_OPACITY_MAX
+            && self.bodies.len() <= MAX_ANALYSIS_BODIES
+    }
+}
+
+/// Welche Seiten die Zugänglichkeitsanalyse prüft.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccessSides {
+    /// Aus der gewählten Richtung.
+    #[default]
+    One,
+    /// Aus der umgekehrten Richtung.
+    Flipped,
+    /// Aus beiden Richtungen.
+    Both,
+}
+
+/// Eingaben einer Zugänglichkeitsanalyse (Fusion: Prüfen > Zugänglichkeit).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessibilityDef {
+    /// Die analysierten Körper (ohne Doppelte).
+    pub bodies: Vec<BodyKey>,
+    /// Blickrichtung.
+    pub direction: DirectionRef,
+    pub sides: AccessSides,
+    /// Deckkraft in Prozent, 0 bis 100.
+    pub opacity_pct: u32,
+}
+
+impl AccessibilityDef {
+    /// Vorgaben: eine Seite, Deckkraft 100 %.
+    pub fn new(bodies: Vec<BodyKey>, direction: DirectionRef) -> AccessibilityDef {
+        AccessibilityDef {
+            bodies: unique_bodies(bodies),
+            direction,
+            sides: AccessSides::default(),
+            opacity_pct: ZEBRA_OPACITY_DEFAULT,
+        }
+    }
+
+    /// Deckkraft und Körperzahl in der Grenze.
+    pub fn is_valid(&self) -> bool {
+        self.opacity_pct <= ZEBRA_OPACITY_MAX && self.bodies.len() <= MAX_ANALYSIS_BODIES
+    }
+}
+
 /// Art und Eingaben einer Analyse.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnalysisKind {
@@ -302,6 +402,8 @@ pub enum AnalysisKind {
     Zebra(ZebraDef),
     Curvature(CurvatureDef),
     MinRadius(MinRadiusDef),
+    Draft(DraftDef),
+    Accessibility(AccessibilityDef),
 }
 
 /// Die Eingaben einer flächenfärbenden Analyse (Zebra, Krümmungskarte, Minimalradius).
@@ -310,6 +412,8 @@ pub enum SurfaceRef<'a> {
     Zebra(&'a ZebraDef),
     Curvature(&'a CurvatureDef),
     MinRadius(&'a MinRadiusDef),
+    Draft(&'a DraftDef),
+    Accessibility(&'a AccessibilityDef),
 }
 
 impl<'a> SurfaceRef<'a> {
@@ -319,6 +423,8 @@ impl<'a> SurfaceRef<'a> {
             SurfaceRef::Zebra(d) => &d.bodies,
             SurfaceRef::Curvature(d) => &d.bodies,
             SurfaceRef::MinRadius(d) => &d.bodies,
+            SurfaceRef::Draft(d) => &d.bodies,
+            SurfaceRef::Accessibility(d) => &d.bodies,
         }
     }
 }
@@ -382,12 +488,31 @@ impl Analysis {
         }
     }
 
-    /// Die Eingaben einer flächenfärbenden Analyse (Zebra, Krümmung, Minimalradius); sonst `None`.
+    /// Die Eingaben einer Entformschrägen-Analyse; sonst `None`.
+    pub fn draft(&self) -> Option<&DraftDef> {
+        match &self.kind {
+            AnalysisKind::Draft(def) => Some(def),
+            _ => None,
+        }
+    }
+
+    /// Die Eingaben einer Zugänglichkeitsanalyse; sonst `None`.
+    pub fn accessibility(&self) -> Option<&AccessibilityDef> {
+        match &self.kind {
+            AnalysisKind::Accessibility(def) => Some(def),
+            _ => None,
+        }
+    }
+
+    /// Die Eingaben einer flächenfärbenden Analyse (Zebra, Krümmung, Minimalradius, Entformschräge,
+    /// Zugänglichkeit); sonst `None`.
     pub fn surface(&self) -> Option<SurfaceRef<'_>> {
         match &self.kind {
             AnalysisKind::Zebra(d) => Some(SurfaceRef::Zebra(d)),
             AnalysisKind::Curvature(d) => Some(SurfaceRef::Curvature(d)),
             AnalysisKind::MinRadius(d) => Some(SurfaceRef::MinRadius(d)),
+            AnalysisKind::Draft(d) => Some(SurfaceRef::Draft(d)),
+            AnalysisKind::Accessibility(d) => Some(SurfaceRef::Accessibility(d)),
             AnalysisKind::CenterOfMass { .. } | AnalysisKind::Section(_) => None,
         }
     }
@@ -514,6 +639,8 @@ pub(crate) fn check_analyses(m: &DocMaterials) -> Result<(), FeatureError> {
             AnalysisKind::Zebra(def) => def.is_valid(),
             AnalysisKind::Curvature(def) => def.is_valid(),
             AnalysisKind::MinRadius(def) => def.is_valid(),
+            AnalysisKind::Draft(def) => def.is_valid(),
+            AnalysisKind::Accessibility(def) => def.is_valid(),
         };
         if !kind_ok || a.name.chars().count() > MAX_MATERIAL_TEXT_CHARS || !ids.insert(a.id) {
             return Err(FeatureError::InvalidInput(tr!("feature-snap-analysis")));
@@ -664,6 +791,82 @@ impl Document {
         }
         if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
             && let AnalysisKind::Curvature(old) = &mut a.kind
+            && *old != def
+        {
+            *old = def;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Legt eine Entformschrägen-Analyse an (ein Rückgängig-Schritt). Name nach der gemeinsamen Kennung; sichtbar.
+    /// Gibt die Kennung zurück, bei ungültigen Eingaben oder erreichter Grenze `0`.
+    pub fn add_draft(&mut self, mut def: DraftDef) -> u32 {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        m.analyses.push(Analysis {
+            id,
+            name: tr!("analysis-draft-name", n = id),
+            visible: true,
+            kind: AnalysisKind::Draft(def),
+        });
+        m.next_analysis = next;
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Ändert die Eingaben der Entformschrägen-Analyse `id` (ein Rückgängig-Schritt). Unbekannte Kennung, andere
+    /// Art, ungültige oder gleiche Eingaben ändern nichts.
+    pub fn edit_draft(&mut self, id: u32, mut def: DraftDef) {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::Draft(old) = &mut a.kind
+            && *old != def
+        {
+            *old = def;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Legt eine Zugänglichkeitsanalyse an (ein Rückgängig-Schritt). Name nach der gemeinsamen Kennung; sichtbar.
+    /// Gibt die Kennung zurück, bei ungültigen Eingaben oder erreichter Grenze `0`.
+    pub fn add_accessibility(&mut self, mut def: AccessibilityDef) -> u32 {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        m.analyses.push(Analysis {
+            id,
+            name: tr!("analysis-access-name", n = id),
+            visible: true,
+            kind: AnalysisKind::Accessibility(def),
+        });
+        m.next_analysis = next;
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Ändert die Eingaben der Zugänglichkeitsanalyse `id` (ein Rückgängig-Schritt). Unbekannte Kennung, andere
+    /// Art, ungültige oder gleiche Eingaben ändern nichts.
+    pub fn edit_accessibility(&mut self, id: u32, mut def: AccessibilityDef) {
+        def.bodies = unique_bodies(def.bodies);
+        if !def.is_valid() {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::Accessibility(old) = &mut a.kind
             && *old != def
         {
             *old = def;

@@ -4644,6 +4644,8 @@ analysis-section-name = Querschnitt{ $n }
 analysis-zebra-name = Zebra{ $n }
 analysis-curvature-name = Krümmung{ $n }
 analysis-min-radius-name = Minimalradius{ $n }
+analysis-draft-name = Entformschräge{ $n }
+analysis-access-name = Zugänglichkeit{ $n }
 section-contour-unavailable = Genaue Kontur für { $n } Körper nicht verfügbar
 section-contour-pending = Genaue Kontur wird berechnet …
 min-radius-computing = wird berechnet …
@@ -4860,6 +4862,10 @@ undo-curvature-add = Krümmungskarte anlegen
 undo-curvature-edit = Krümmungskarte bearbeiten
 undo-min-radius-add = Minimalradius-Analyse anlegen
 undo-min-radius-edit = Minimalradius-Analyse bearbeiten
+undo-draft-add = Entformschräge-Analyse anlegen
+undo-draft-edit = Entformschräge-Analyse bearbeiten
+undo-access-add = Zugänglichkeitsanalyse anlegen
+undo-access-edit = Zugänglichkeitsanalyse bearbeiten
 
 # Entformung: Richtungsbezug
 pull-direction-bad = Als Richtung gehen gerade Kanten, ebene, zylindrische oder kegelige Flächen, Ebenen und Achsen.

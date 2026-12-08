@@ -134,7 +134,8 @@ fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
         Some(AnalysisKind::CenterOfMass { .. }) => center_of_mass(ui, state, id),
         Some(AnalysisKind::Curvature(def)) => curvature(ui, state, id, def),
         Some(AnalysisKind::MinRadius(def)) => min_radius(ui, state, id, def),
-        None => {}
+        // Eigene Eigenschaften der Entformschräge und Zugänglichkeit folgen mit ihren Fenstern.
+        Some(AnalysisKind::Draft(_) | AnalysisKind::Accessibility(_)) | None => {}
     }
 }
 
