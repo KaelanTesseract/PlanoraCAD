@@ -14,6 +14,7 @@ use planora_app::commands;
 use planora_app::keymap::{Action, Binding, KeyChord, Keymap, SetResult};
 use planora_app::pull_pick::PickField;
 use planora_app::state::AppState;
+use planora_app::viewport;
 use planora_app::workspace::Workspace;
 use planora_drawing::BodyKey;
 use planora_feature::planes::StdAxis;
@@ -551,4 +552,149 @@ fn shortcut_assignable_in_settings() {
     assert_eq!(km.set(Action::AccessibilityAnalysis, 0, b), SetResult::Ok);
     assert_eq!(km.bindings(Action::AccessibilityAnalysis), &[b]);
     assert!(planora_app::detach::DIALOG_KEYS.contains(&"accessibility"));
+}
+
+/// Wie Abbrechen: Esc und ein anderes Prüffenster lassen nichts zurück.
+#[test]
+fn escape_and_other_window_leave_nothing() {
+    let mut a = App::cubes("planora-zugang-esc", 1);
+    a.settle(3);
+    let (edits, steps) = (a.st().document.edit_count(), a.steps());
+    let check = |a: &App| {
+        assert!(a.dialog().is_none(), "window closed");
+        assert!(a.st().access_preview.is_none());
+        assert!(a.st().access_pick.is_none());
+        assert!(a.st().pull_pick.is_none());
+        assert!(
+            planora_app::pull_arrow::arrow_of(a.st()).is_none(),
+            "no arrow"
+        );
+        assert_eq!(a.st().document.edit_count(), edits);
+        assert_eq!(a.steps(), steps);
+        assert!(a.analyses().is_empty());
+    };
+    a.open_via_menu(&[0]);
+    a.dialog_mut().form.direction = Some(up());
+    a.settle(2);
+    assert!(a.st().access_preview.is_some());
+    a.frame(vec![Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    a.settle(3);
+    check(&a);
+    a.open_via_menu(&[0]);
+    a.dialog_mut().form.direction = Some(up());
+    a.settle(2);
+    assert!(a.st().access_preview.is_some());
+    commands::run_action(a.app.ws_mut(), Action::ZebraAnalysis);
+    a.settle(3);
+    assert!(a.app.ws().active_tab().zebra_dialog.is_some(), "zebra open");
+    check(&a);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fenster und Ansicht in einem Bild (Feld „Richtung“)
+// ---------------------------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------------------------
+// Fenster und Ansicht in einem Bild (Feld „Richtung“)
+// ---------------------------------------------------------------------------------------------
+
+struct Rig {
+    ctx: egui::Context,
+    ws: Workspace,
+    time: f64,
+}
+
+impl Rig {
+    fn new(prefix: &str, setup: impl FnOnce(&mut Workspace)) -> Rig {
+        let mut ws = workspace(prefix);
+        setup(&mut ws);
+        aim(&mut ws.active_tab_mut().state);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(planora_app::fonts::definitions());
+        Rig { ctx, ws, time: 0.0 }
+    }
+
+    fn state(&mut self) -> &mut AppState {
+        &mut self.ws.active_tab_mut().state
+    }
+
+    fn st(&self) -> &AppState {
+        &self.ws.active_tab().state
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Frame {
+        self.time += 0.05;
+        let raw = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            events,
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let ws = &mut self.ws;
+        let out = self.ctx.run_ui(raw, |ui| {
+            access_dialog::show_in_ws(ui.ctx(), ws);
+            viewport::show_in(ui, &mut ws.active_tab_mut().state, None);
+        });
+        let seen = scan(&out);
+        out.drop_without_applying_deltas();
+        Frame { seen }
+    }
+
+    fn click(&mut self, at: Pos2) -> Frame {
+        let ev = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![ev(true)]);
+        let f = self.frame(vec![ev(false)]);
+        self.frame(vec![]);
+        f
+    }
+
+    fn dialog(&self) -> &AccessDialog {
+        self.ws.active_tab().access_dialog.as_ref().expect("open")
+    }
+
+    fn screen(&self, p: DVec3) -> Pos2 {
+        let v = self
+            .st()
+            .camera
+            .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
+            .expect("in view");
+        pos2(v.x, v.y)
+    }
+
+    /// Öffnet das Fenster mit dem Körper 0 vorgewählt (Feld „Richtung“ aktiv).
+    fn open(&mut self) {
+        self.state().set_body_selection(vec![0]);
+        commands::run_action(&mut self.ws, Action::AccessibilityAnalysis);
+        self.frame(vec![]);
+        self.frame(vec![]);
+        assert_eq!(self.dialog().pick, PickField::Direction);
+    }
+}
+
+#[test]
+fn pick_top_face_sets_direction() {
+    let mut r = Rig::new("planora-zugang-flaeche", |ws| cubes(ws, 2));
+    r.open();
+    let k0 = key_of(r.st(), 0);
+    let top = r.screen(DVec3::new(5.0, 5.0, 10.0));
+    r.click(top);
+    let d = r.dialog().form.direction.clone().expect("direction picked");
+    assert!(matches!(d, DirectionRef::Face(_)), "{d:?}");
+    let v = planora_app::direction_cache::resolved_direction(r.st(), &d).unwrap();
+    assert!((v - DVec3::Z).length() < 1e-9, "top face pulls up: {v:?}");
+    assert_eq!(r.dialog().form.bodies, vec![k0], "body field unchanged");
+    assert!(!r.st().pull_pick.as_ref().unwrap().rejected);
+    assert_eq!(r.st().access_preview.as_ref().unwrap().def.direction, d);
 }

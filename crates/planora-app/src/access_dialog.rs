@@ -477,9 +477,13 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             pull.arrow_both = dialog.form.sides == AccessSides::Both;
             tab.access_dialog = Some(dialog);
         }
+        // OK ohne gültige Eingaben (Zustand wechselte im selben Bild): Fenster bleibt offen.
+        Some(true) if !dialog.can_apply() => {
+            tab.access_dialog = Some(dialog);
+        }
         Some(ok) => {
             close(tab);
-            if ok && dialog.can_apply() {
+            if ok {
                 dialog.apply(&mut tab.state);
             }
         }
