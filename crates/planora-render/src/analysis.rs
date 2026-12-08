@@ -68,6 +68,10 @@ pub const STRIPES_WGSL: &str = include_str!("stripes.wgsl");
 /// `gauss_c`, `curvature_rgb` und `curvature_pixel` (hohe Qualität über `SUBSAMPLE_OFFSETS`).
 pub const CURVATURE_WGSL: &str = include_str!("curvature.wgsl");
 
+/// WGSL-Modul der Entformschräge (bindungsfrei, hinter dem Flächenmodul): Zonenfarben,
+/// `draft_angle`, `draft_rgb` und `draft_pixel` (hohe Qualität über `SUBSAMPLE_OFFSETS`).
+pub const DRAFT_WGSL: &str = include_str!("draft.wgsl");
+
 /// WGSL-Modul der Analyse-Pipeline (`vs_analysis`, `fs_analysis`, Parameter in Gruppe 1,
 /// Bindung 0).
 pub const ANALYSIS_WGSL: &str = include_str!("analysis.wgsl");
@@ -82,6 +86,10 @@ pub const ANALYSIS_PRINCIPAL_MIN: f32 = 2.0;
 pub const ANALYSIS_PRINCIPAL_MAX: f32 = 3.0;
 /// Minimalradius: `mode = [4, 1/Minimalradius, 1/Werkzeugradius, Deckkraft]` (1/mm).
 pub const ANALYSIS_MIN_RADIUS: f32 = 4.0;
+/// Entformschräge: `mode = [5, Toleranzzone 0/1, 0, Deckkraft]`, `eye = [Start, Stopp,
+/// Toleranz-Start, Toleranz-Stopp]` (Grad), `right` = Entformrichtung (siehe
+/// [`AnalysisParams::draft`]).
+pub const ANALYSIS_DRAFT: f32 = 5.0;
 
 /// Farben der Krümmungskarte (sRGB) von `c = −1` nach `c = +1`: violett, indigo, blau, grün,
 /// gelb, orange, rot. Glatt: Stützstellen bei `c = −1 + i/3`; Bänder: 7 gleich breite Stufen.
@@ -134,7 +142,7 @@ pub fn exact_from(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
 
 /// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Parameter, Flächenauswertung
 /// (`exact`: mit Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Krümmungsfarben,
-/// Pipeline.
+/// Entformschräge, Pipeline.
 pub fn analysis_shader_source(exact: bool) -> String {
     let surface = if exact {
         SURFACE_EVAL_WGSL
@@ -142,7 +150,7 @@ pub fn analysis_shader_source(exact: bool) -> String {
         SURFACE_STUB_WGSL
     };
     format!(
-        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{CURVATURE_WGSL}\n{ANALYSIS_WGSL}",
+        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{CURVATURE_WGSL}\n{DRAFT_WGSL}\n{ANALYSIS_WGSL}",
         crate::gpu::COMMON_WGSL
     )
 }
@@ -220,6 +228,75 @@ pub struct CurvatureLook {
     pub high_quality: bool,
 }
 
+/// Aussehen einer Entformschrägen-Analyse für ein Bild. Winkel in Grad mit
+/// `−90 ≤ angle_neg ≤ 0 ≤ angle_pos ≤ 90`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DraftLook {
+    /// Entformrichtung als Einheitsvektor (Umkehrung schon angewandt).
+    pub direction: Vec3,
+    /// Start (≤ 0): darunter keine rote Zone mehr.
+    pub angle_neg: f32,
+    /// Stopp (≥ 0): darüber keine rote Zone mehr.
+    pub angle_pos: f32,
+    /// Toleranzzone `(Toleranz-Start, Toleranz-Stopp)`; `None` = aus (kein Gelb, kein Türkis).
+    pub tolerance: Option<(f32, f32)>,
+    /// 0..1; 1 = nur Analysefarbe.
+    pub opacity: f32,
+    /// Mittel über 4 Unterpunkte je Pixel.
+    pub high_quality: bool,
+}
+
+/// Zonenfarben der Entformschräge (sRGB), je Zone Farbe 1 (t = 0) und Farbe 2 (t = 1). Steht
+/// gleichlautend in `draft.wgsl` (Test `draft_gpu_matches_cpu`).
+const DRAFT_GREEN: [[f32; 3]; 2] = [[0.55, 0.85, 0.45], [0.10, 0.55, 0.15]];
+const DRAFT_YELLOW: [[f32; 3]; 2] = [[1.00, 0.90, 0.20], [0.80, 0.80, 0.10]];
+const DRAFT_RED: [[f32; 3]; 2] = [[0.65, 0.05, 0.05], [0.95, 0.35, 0.30]];
+const DRAFT_CYAN: [[f32; 3]; 2] = [[0.25, 0.90, 0.95], [0.10, 0.70, 0.85]];
+const DRAFT_BLUE: [[f32; 3]; 2] = [[0.45, 0.60, 0.95], [0.10, 0.20, 0.70]];
+
+/// Anteil `t` von `x` zwischen `from` (t = 0) und `to` (t = 1), auf [0, 1] geklemmt; Zone ohne
+/// Breite: 0 (Farbe 1). Wie `draft_t` in `draft.wgsl`.
+fn draft_t(x: f32, from: f32, to: f32) -> f32 {
+    let width = to - from;
+    if width == 0.0 {
+        return 0.0;
+    }
+    ((x - from) / width).clamp(0.0, 1.0)
+}
+
+fn draft_mix(zone: [[f32; 3]; 2], t: f32) -> [f32; 3] {
+    let [a, b] = zone;
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+/// Farbe der Entformschräge zum Winkel `alpha_deg` (CPU-Zwilling von `draft_rgb` in
+/// `draft.wgsl`). Grenzen: α ≥ Toleranz-Stopp grün, α ≥ Stopp gelb, α ≤ Toleranz-Start blau,
+/// α ≤ Start türkis, dazwischen rot (dunkel bei 0, hell an Start und Stopp). Ohne Toleranzzone
+/// gelten Start und Stopp als Toleranzgrenzen; bei Start = 0 = Stopp gehört 0 zur positiven
+/// Seite.
+pub fn draft_rgb_cpu(alpha_deg: f32, look: &DraftLook) -> [f32; 3] {
+    let (start, stop) = (look.angle_neg, look.angle_pos);
+    let (tol_start, tol_stop) = look.tolerance.unwrap_or((start, stop));
+    let a = alpha_deg;
+    if a >= tol_stop {
+        draft_mix(DRAFT_GREEN, draft_t(a, tol_stop, 90.0))
+    } else if a >= stop {
+        draft_mix(DRAFT_YELLOW, draft_t(a, stop, tol_stop))
+    } else if a <= tol_start {
+        draft_mix(DRAFT_BLUE, draft_t(a, tol_start, -90.0))
+    } else if a <= start {
+        draft_mix(DRAFT_CYAN, draft_t(a, start, tol_start))
+    } else if a > 0.0 {
+        draft_mix(DRAFT_RED, draft_t(a, 0.0, stop))
+    } else {
+        draft_mix(DRAFT_RED, draft_t(a, 0.0, start))
+    }
+}
+
 /// Faktor der Gauß-Krümmung: `L² · 10^((Skala − 50) / 25)` mit der Bezugslänge `L` (mm,
 /// Raumdiagonale der Körper); `c = (2/π) · atan(K · Faktor)`. In `f64` gerechnet.
 pub fn gauss_factor(reference_length: f64, scale: u32) -> f32 {
@@ -284,6 +361,26 @@ impl AnalysisParams {
         AnalysisParams {
             mode: [kind, a, b, look.opacity],
             flags: [if high_quality { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            ..AnalysisParams::zeroed()
+        }
+    }
+
+    /// Entformschräge: `mode = [5, Toleranzzone 0/1, 0, Deckkraft]`, `flags = [hohe Qualität
+    /// 0/1, 0, 0, 0]`, `eye = [Start, Stopp, Toleranz-Start, Toleranz-Stopp]` in Grad (ohne
+    /// Toleranzzone tragen die Toleranzfelder Start und Stopp), `right = [d, 0]`.
+    pub fn draft(look: &DraftLook) -> AnalysisParams {
+        let (start, stop) = (look.angle_neg, look.angle_pos);
+        let (tol_start, tol_stop) = look.tolerance.unwrap_or((start, stop));
+        AnalysisParams {
+            mode: [
+                ANALYSIS_DRAFT,
+                if look.tolerance.is_some() { 1.0 } else { 0.0 },
+                0.0,
+                look.opacity,
+            ],
+            flags: [if look.high_quality { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            eye: [start, stop, tol_start, tol_stop],
+            right: look.direction.extend(0.0).to_array(),
             ..AnalysisParams::zeroed()
         }
     }
