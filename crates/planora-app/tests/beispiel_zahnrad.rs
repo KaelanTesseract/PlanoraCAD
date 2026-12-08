@@ -410,6 +410,7 @@ fn bohrung_setzen(
                 sketch: skizze,
                 profiles: ProfileSel::Index(0),
                 height: 4.0,
+                taper: 0.0,
             },
         )
         .unwrap();

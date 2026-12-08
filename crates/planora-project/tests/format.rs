@@ -93,6 +93,7 @@ fn full_document() -> Document {
             sketch: sid,
             profiles: ProfileSel::Index(0),
             height: 4.0,
+            taper: 0.0,
         },
     )
     .unwrap();
@@ -239,6 +240,7 @@ fn profile_refs_are_written_as_the_old_number_or_as_references() {
                 sketch: sid,
                 profiles,
                 height: 4.0,
+                taper: 0.0,
             },
         )
         .unwrap();

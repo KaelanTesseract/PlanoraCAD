@@ -58,6 +58,8 @@ pub enum CreateDialog {
         sketch: FeatureId,
         profiles: Vec<usize>,
         height: f64,
+        /// Verjüngungswinkel in Grad (Vorgabe 0).
+        taper: f64,
     },
     /// Profile `profiles` der Skizze `sketch` um die Linie `axis` der Skizze drehen (360°).
     RevolveSketch {
@@ -117,6 +119,7 @@ impl CreateDialog {
             sketch,
             profiles: state.default_profiles(sketch),
             height: DEFAULT_SKETCH_HEIGHT,
+            taper: 0.0,
         }
     }
 
@@ -249,10 +252,19 @@ impl CreateDialog {
             CreateDialog::Sphere { radius } => {
                 vec![(FieldKey::Radius, tr!("create-field-radius"), *radius)]
             }
-            CreateDialog::ExtrudeSketch { height, .. } => {
-                vec![(FieldKey::Hoehe, tr!("create-field-height"), *height)]
-            }
+            CreateDialog::ExtrudeSketch { height, taper, .. } => vec![
+                (FieldKey::Hoehe, tr!("create-field-height"), *height),
+                (FieldKey::Verjuengung, tr!("extrude-taper"), *taper),
+            ],
             CreateDialog::RevolveSketch { .. } => Vec::new(),
+        }
+    }
+
+    /// Einheit, die eine Formel im Feld `key` ergeben muss (der Verjüngungswinkel: Winkel).
+    fn unit_of(&self, key: FieldKey) -> ParamUnit {
+        match key {
+            FieldKey::Verjuengung => ParamUnit::Angle,
+            _ => ParamUnit::Length,
         }
     }
 
@@ -269,7 +281,7 @@ impl CreateDialog {
         for (key, _, value) in self.fields() {
             texts
                 .entry(key)
-                .or_insert_with(|| value_field_text(value, ParamUnit::Length));
+                .or_insert_with(|| value_field_text(value, self.unit_of(key)));
         }
         texts
     }
@@ -373,7 +385,7 @@ impl CreateDialog {
                                 let out = FormulaField::new(
                                     ("create-field", key, *field),
                                     text,
-                                    ParamUnit::Length,
+                                    self.unit_of(*field),
                                 )
                                 .error_below(false)
                                 .label(label)
@@ -451,7 +463,7 @@ impl CreateDialog {
         for (key, label, value) in self.fields() {
             // Ein unverändertes Feld (oder ein fehlender Text) behält die Vorgabe bitgenau.
             let read = match texts.get(&key) {
-                Some(text) => resolve_kept(text, ParamUnit::Length, &scope, value, None),
+                Some(text) => resolve_kept(text, self.unit_of(key), &scope, value, None),
                 None => Ok((value, None)),
             };
             match read {
@@ -479,10 +491,10 @@ impl CreateDialog {
                 CreateDialog::ExtrudeSketch {
                     sketch, profiles, ..
                 },
-                [h],
+                [h, t],
             ) => {
                 return state
-                    .extrude_profiles(*sketch, profiles, *h, formulas)
+                    .extrude_profiles_tapered(*sketch, profiles, *h, *t, formulas)
                     .is_ok();
             }
             (CreateDialog::ExtrudeSketch { .. }, _)

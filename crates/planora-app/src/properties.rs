@@ -571,14 +571,25 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             sketch,
             profiles,
             height,
-        } => vec![
-            (tr!("props-sketch"), feature_name(*sketch)),
-            (
-                tr!("props-profile"),
-                profile_numbers(state, *sketch, profiles),
-            ),
-            (tr!("props-height"), mm(*height)),
-        ],
+            taper,
+        } => {
+            let mut rows = vec![
+                (tr!("props-sketch"), feature_name(*sketch)),
+                (
+                    tr!("props-profile"),
+                    profile_numbers(state, *sketch, profiles),
+                ),
+                (tr!("props-height"), mm(*height)),
+            ];
+            // Ohne Verjüngung bleibt die Liste wie bisher.
+            if *taper != 0.0 {
+                rows.push((
+                    tr!("extrude-taper"),
+                    format!("{} °", format_number(*taper, 2)),
+                ));
+            }
+            rows
+        }
         FeatureKind::Revolve {
             sketch,
             profiles,

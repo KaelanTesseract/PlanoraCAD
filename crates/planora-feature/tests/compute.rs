@@ -51,6 +51,7 @@ fn primitives_and_extrusion_produce_bodies_with_origin_tags() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 10.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -235,7 +236,8 @@ fn adding_features_validates_references() {
             FeatureKind::Extrude {
                 sketch: FeatureId(7),
                 profiles: ProfileSel::Index(0),
-                height: 1.0
+                height: 1.0,
+                taper: 0.0
             }
         ),
         Err(FeatureError::UnknownFeature)
@@ -281,6 +283,7 @@ fn a_sketch_on_a_face_follows_the_face_and_moving_the_marker_reuses_results() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 3.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -308,7 +311,8 @@ fn a_sketch_on_a_face_follows_the_face_and_moving_the_marker_reuses_results() {
             FeatureKind::Extrude {
                 sketch: a,
                 profiles: ProfileSel::Index(0),
-                height: 1.0
+                height: 1.0,
+                taper: 0.0
             }
         )
         .map(|x| d.feature(x).unwrap().status.clone()),
@@ -350,6 +354,7 @@ fn an_implausible_or_invalid_profile_index_is_an_error_not_a_panic() {
                 sketch: s,
                 profiles: ProfileSel::Index(3),
                 height: 1.0,
+                taper: 0.0,
             },
         )
         .unwrap();

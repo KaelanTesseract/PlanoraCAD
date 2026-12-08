@@ -42,6 +42,7 @@ fn document(with_arc: bool, remove_arc: bool) -> Document {
                 sketch: sid,
                 profiles: ProfileSel::Index(0),
                 height: 4.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -102,6 +103,6 @@ fn without_an_elliptic_arc_the_file_keeps_its_format() {
 #[test]
 fn format_28_is_too_new() {
     let text = encode_version(&document(true, false).snapshot()).unwrap();
-    let e = load(&text.replacen("\"format\": 13", "\"format\": 32", 1)).unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 32, .. }), "{e:?}");
+    let e = load(&text.replacen("\"format\": 13", "\"format\": 33", 1)).unwrap_err();
+    assert!(matches!(e, ProjectError::TooNew { found: 33, .. }), "{e:?}");
 }

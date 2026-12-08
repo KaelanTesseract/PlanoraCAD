@@ -458,6 +458,7 @@ fn works_like_any_exact_body() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 5.0,
+                taper: 0.0,
             },
         )
         .unwrap();

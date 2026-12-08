@@ -20,7 +20,8 @@ use planora_mesh::{
     boolean_volume_plausible, curved_area, mass_properties, tessellate, tessellate_with,
 };
 use planora_sketch::{
-    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, plane_of_face, revolve_profile,
+    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered,
+    plane_of_face, revolve_profile,
 };
 
 /// Größter Betrag einer Koordinate oder eines Maßes in mm (wie
@@ -131,9 +132,12 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 return out(tr!("feature-what-sphere"));
             }
         }
-        FeatureKind::Extrude { height, .. } => {
+        FeatureKind::Extrude { height, taper, .. } => {
             if !in_range(*height) {
                 return out(tr!("feature-what-extrude-height"));
+            }
+            if !in_range(*taper) {
+                return out(tr!("feature-what-extrude-taper"));
             }
         }
         FeatureKind::Move { delta, .. } => {
@@ -367,11 +371,18 @@ fn compute_unchecked(
             sketch,
             profiles,
             height,
+            taper,
         } => {
             let sk = input_sketch(doc, *sketch)?;
             let mut bodies = Vec::new();
             for p in selected_profiles(sk, profiles)? {
-                let solid = extrude_profile(kernel, sk, &p, *height).map_err(sketch_error)?;
+                // Winkel 0 geht den alten Weg (bitgleich, auch für Kernel ohne Verjüngung).
+                let solid = if *taper == 0.0 {
+                    extrude_profile(kernel, sk, &p, *height)
+                } else {
+                    extrude_profile_tapered(kernel, sk, &p, *height, *taper)
+                }
+                .map_err(sketch_error)?;
                 bodies.push(checked(doc, solid, id.0)?);
             }
             Ok(Computed::bodies(bodies))

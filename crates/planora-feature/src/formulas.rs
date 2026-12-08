@@ -48,13 +48,15 @@ pub enum FieldKey {
     Abstand2,
     Winkel,
     Massstab,
+    /// Verjüngungswinkel der Extrusion (Grad).
+    Verjuengung,
 }
 
 /// Formeln eines Features: Feld → Formeltext.
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 12] = [
+    const ALL: [FieldKey; 13] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -67,6 +69,7 @@ impl FieldKey {
         FieldKey::Abstand2,
         FieldKey::Winkel,
         FieldKey::Massstab,
+        FieldKey::Verjuengung,
     ];
 
     /// Schlüssel in der Projektdatei.
@@ -84,6 +87,7 @@ impl FieldKey {
             FieldKey::Abstand2 => "abstand2",
             FieldKey::Winkel => "winkel",
             FieldKey::Massstab => "massstab",
+            FieldKey::Verjuengung => "verjuengung",
         }
     }
 
@@ -100,7 +104,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         FeatureKind::Box { .. } => vec![Breite, Tiefe, Hoehe, X, Y, Z],
         FeatureKind::Cylinder { .. } | FeatureKind::Cone { .. } => vec![Radius, Hoehe, X, Y, Z],
         FeatureKind::Sphere { .. } => vec![Radius, X, Y, Z],
-        FeatureKind::Extrude { .. } => vec![Hoehe],
+        FeatureKind::Extrude { .. } => vec![Hoehe, Verjuengung],
         FeatureKind::Move { .. } => vec![X, Y, Z],
         // Die Drehung bleibt ein Ziehfeld (P10).
         FeatureKind::MeshBody { .. } => vec![X, Y, Z, Massstab],
@@ -148,6 +152,7 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Abstand2) => tr!("blend-field-distance-2"),
         (_, FieldKey::Winkel) => tr!("feature-unit-angle"),
         (_, FieldKey::Massstab) => tr!("props-scale"),
+        (_, FieldKey::Verjuengung) => tr!("extrude-taper"),
     }
 }
 
@@ -156,7 +161,7 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
 /// Winkelformel ergibt Grad, der Wert wird ohne Umrechnung geschrieben.
 pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
     match key {
-        FieldKey::Winkel => ParamUnit::Angle,
+        FieldKey::Winkel | FieldKey::Verjuengung => ParamUnit::Angle,
         FieldKey::Massstab => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
@@ -202,8 +207,9 @@ macro_rules! field_table {
                 Z => Some($($r)+ origin.z),
                 _ => None,
             },
-            FeatureKind::Extrude { height, .. } => match $key {
+            FeatureKind::Extrude { height, taper, .. } => match $key {
                 Hoehe => Some($($r)+ *height),
+                Verjuengung => Some($($r)+ *taper),
                 _ => None,
             },
             FeatureKind::Move { delta, .. } => match $key {

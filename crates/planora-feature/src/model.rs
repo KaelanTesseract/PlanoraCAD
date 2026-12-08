@@ -561,6 +561,8 @@ pub enum FeatureKind {
         sketch: FeatureId,
         profiles: ProfileSel,
         height: f64,
+        /// Verjüngungswinkel in Grad (wie Fusion: positiv = Querschnitt wächst), Vorgabe 0.
+        taper: f64,
     },
     Revolve {
         sketch: FeatureId,

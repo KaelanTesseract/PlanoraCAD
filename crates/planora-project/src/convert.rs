@@ -65,7 +65,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 31;
+pub const FORMAT_VERSION: u32 = 32;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -76,7 +76,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 31
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 32
+/// mit einer Extrusion mit Verjüngungswinkel ≠ 0 oder einer Formel dafür
+/// ([`needs_format_32`], Plug-in-Schnittstelle 1.1), 31
 /// mit mindestens einer Krümmungskarte oder Minimalradius-Analyse (Krümmung 10f), 30
 /// mit mindestens einer Zebra-Analyse (Zebra 10e), 29 mit mindestens einer Querschnittanalyse
 /// (Querschnitt 10c; Schwerpunkte allein bleiben bei 25), 28 mit mindestens einer
@@ -126,7 +128,10 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
     // Krümmungskarten und Minimalradius-Analysen (31) stehen vor den Zebras (30).
-    if s.materials
+    if s.features.iter().any(needs_format_32) {
+        32
+    } else if s
+        .materials
         .analyses
         .iter()
         .any(|a| a.curvature().is_some() || a.min_radius().is_some())
@@ -201,6 +206,14 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht das Feature Format 32? Eine Extrusion mit Verjüngungswinkel ≠ 0 oder mit einer Formel
+/// für den Winkel (auch eine, die 0 ergibt: der Schlüssel `verjuengung` muss gelesen werden
+/// können). Hier kommen weitere Bedingungen für Format 32 dazu.
+fn needs_format_32(f: &SnapshotFeature) -> bool {
+    matches!(&f.kind, FeatureKind::Extrude { taper, .. } if *taper != 0.0)
+        || f.formulas.contains_key(&FieldKey::Verjuengung)
+}
+
 /// Braucht die Art Format 26? Ein Plug-in-Körper (auch unterdrückt).
 fn needs_format_26(k: &FeatureKind) -> bool {
     matches!(k, FeatureKind::PluginBody(_))
@@ -1670,11 +1683,17 @@ fn kind_to(
             hoehe: *height,
             ursprung: v3(*origin),
         },
-        FeatureKind::Extrude { sketch, height, .. } => KindDto::Extrusion {
+        FeatureKind::Extrude {
+            sketch,
+            height,
+            taper,
+            ..
+        } => KindDto::Extrusion {
             skizze: sketch.0,
             profil: profile.profil,
             profile: profile.profile,
             hoehe: *height,
+            verjuengung: *taper,
         },
         FeatureKind::Revolve { sketch, axis, .. } => KindDto::Rotation {
             skizze: sketch.0,
@@ -2949,10 +2968,12 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             profil,
             profile,
             hoehe,
+            verjuengung,
         } => FeatureKind::Extrude {
             sketch: FeatureId(*skizze),
             profiles: profile_sel_from(origin, name, *profil, profile.as_deref())?,
             height: n(|| tr!("proj-l-height"), *hoehe)?,
+            taper: n(|| tr!("extrude-taper"), *verjuengung)?,
         },
         KindDto::Rotation {
             skizze,
@@ -5681,6 +5702,23 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-material-zebras"),
                 format = "30"
+            ),
+        ));
+    }
+    // Ein Verjüngungswinkel (oder seine Formel) in einer Datei vor Format 32 ist kein gültiger
+    // Stand: Ältere Dateien kennen das Feld nicht.
+    if file.format < 32
+        && file.features.iter().any(|f| {
+            f.formeln.contains_key("verjuengung")
+                || matches!(&f.art, KindDto::Extrusion { verjuengung, .. } if *verjuengung != 0.0)
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-extrude-taper"),
+                format = "32"
             ),
         ));
     }

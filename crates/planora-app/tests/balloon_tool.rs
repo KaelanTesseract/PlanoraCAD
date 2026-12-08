@@ -432,6 +432,7 @@ fn l_profile(st: &mut AppState) -> FeatureId {
             sketch: s,
             profiles: ProfileSel::Index(0),
             height: 5.0,
+            taper: 0.0,
         },
     )
     .unwrap()

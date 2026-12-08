@@ -6421,7 +6421,24 @@ impl AppState {
         height: f64,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        self.extrude_profiles_tapered(sketch, sel, height, 0.0, formulas)
+    }
+
+    /// Wie [`AppState::extrude_profiles`], mit Verjüngungswinkel `taper` in Grad (positiv: der
+    /// Querschnitt wächst entlang der Skizzennormalen). Ein Winkel, den der Kern ablehnt, gibt
+    /// einen Fehler am Feature (Status), keinen Absturz.
+    pub fn extrude_profiles_tapered(
+        &mut self,
+        sketch: FeatureId,
+        sel: &[usize],
+        height: f64,
+        taper: f64,
+        formulas: Formulas,
+    ) -> Result<FeatureId, String> {
         self.try_close_sketch()?;
+        if !taper.is_finite() {
+            return self.fail(tr!("feature-what-extrude-taper"));
+        }
         if !(height.is_finite() && height > self.kernel.tolerance.linear) {
             return self.fail(tr!("state-height-positive"));
         }
@@ -6435,6 +6452,7 @@ impl AppState {
                 sketch,
                 profiles: ProfileSel::Refs(refs),
                 height,
+                taper,
             },
             formulas,
         )

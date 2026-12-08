@@ -139,6 +139,7 @@ fn plate(st: &mut AppState, rows: usize, cols: usize) -> FeatureId {
             sketch: s,
             profiles: ProfileSel::Index(0),
             height: 5.0,
+            taper: 0.0,
         },
     )
     .unwrap()
@@ -162,6 +163,7 @@ fn spline_body(st: &mut AppState) -> FeatureId {
             sketch: s,
             profiles: ProfileSel::Index(0),
             height: 2.0,
+            taper: 0.0,
         },
     )
     .unwrap()

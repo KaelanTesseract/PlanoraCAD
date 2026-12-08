@@ -22,6 +22,20 @@ pub fn extrude_profile<K: Kernel>(
         .map_err(kernel_error)
 }
 
+/// Wie [`extrude_profile`], aber mit Verjüngungswinkel `taper_deg` in Grad (positiv: der
+/// Querschnitt wächst entlang der Skizzennormalen). Winkel 0 ist genau `extrude_profile`.
+pub fn extrude_profile_tapered<K: Kernel>(
+    kernel: &K,
+    sketch: &Sketch,
+    profile: &Profile,
+    height: f64,
+    taper_deg: f64,
+) -> Result<Solid, SketchError> {
+    kernel
+        .extrude_tapered(profile, sketch.frame(), height, taper_deg)
+        .map_err(kernel_error)
+}
+
 /// Dreht ein Skizzenprofil um die Linie `axis` der Skizze (360°).
 pub fn revolve_profile<K: Kernel>(
     kernel: &K,
