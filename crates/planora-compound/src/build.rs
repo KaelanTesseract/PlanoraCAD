@@ -8,8 +8,8 @@ use crate::types::*;
 use planora_i18n::tr;
 use planora_kernel::boolean::{boolean, boolean_cancellable};
 use planora_kernel::{
-    AnalyticKernel, BoolOp, BooleanError, Face, HalfEdge, Kernel, KernelError, Loop, Profile,
-    Shell, Solid, revolve_chain,
+    AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, BoolOp, BooleanError, Face,
+    HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, revolve_chain,
 };
 use planora_math::{DMat4, DVec2, DVec3, Frame};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,14 +55,8 @@ pub fn build(
         let n = i + 1;
         let (key, result) = match step {
             Step::Shape(s) => (&s.key, shape_step(kernel, s, body.take(), cancel)),
-            // Verrunden und Fase folgen in einem eigenen Schritt des Plans (Task 5).
-            Step::Fillet(b) | Step::Chamfer(b) => (
-                &b.key,
-                Err(Fail {
-                    kind: ErrorKind::Blend(String::new()),
-                    unsupported: true,
-                }),
-            ),
+            Step::Fillet(b) => (&b.key, blend_step(kernel, b, false, body.take(), cancel)),
+            Step::Chamfer(b) => (&b.key, blend_step(kernel, b, true, body.take(), cancel)),
         };
         let solid = result.map_err(|f| CompoundError {
             step: n,
@@ -79,6 +73,107 @@ pub fn build(
     }
     // `check_structure` lässt keine leere Anleitung durch, also gibt es einen Körper.
     body.ok_or_else(|| CompoundError::new(0, "", ErrorKind::Empty))
+}
+
+/// Ein Verrunden- oder Fase-Schritt: die Kanten aller `edge-pick` vereinen und in einem Zug
+/// runden bzw. fasen. Die neuen Flächen bekommen den Schlüssel des Schritts als Präfix.
+fn blend_step(
+    kernel: &AnalyticKernel,
+    b: &BlendStep,
+    chamfer: bool,
+    body: Option<Solid>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Solid, Fail> {
+    check_cancel(cancel)?;
+    // `check_structure` verbietet ein Verrunden als ersten Schritt.
+    let body = body.ok_or_else(|| Fail::invalid(ErrorKind::FirstIsBlend))?;
+    let mut edges = std::collections::BTreeSet::new();
+    for pick in &b.edges {
+        edges.extend(body.edges_between(
+            |t| face_pick_matches(&pick.a, &t.role),
+            |t| face_pick_matches(&pick.b, &t.role),
+        ));
+    }
+    if edges.is_empty() {
+        return Err(Fail::invalid(ErrorKind::NoEdge));
+    }
+    let request = BlendRequest {
+        edges: edges
+            .into_iter()
+            .map(|edge| BlendEdge {
+                edge,
+                first_face: None,
+            })
+            .collect(),
+        kind: if chamfer {
+            BlendKind::ChamferEqual { distance: b.size }
+        } else {
+            BlendKind::Fillet { radius: b.size }
+        },
+        tangent_chain: false,
+    };
+    let mut out = kernel.blend(&body, &request).map_err(blend_fail)?.solid;
+    // Nur die neuen Flächen (Rolle ohne `/`) bekommen das Präfix; die übrigen haben es schon.
+    let ids: Vec<_> = out.faces.iter().map(|(id, _)| id).collect();
+    for id in ids {
+        if let Some(tag) = out.faces[id].tag.as_mut()
+            && tag.origin == 0
+            && !tag.role.contains('/')
+        {
+            tag.role = format!("{}/{}", b.key, tag.role);
+        }
+    }
+    Ok(out)
+}
+
+fn blend_fail(e: BlendError) -> Fail {
+    // Was der Kern (noch) nicht kann, ist eine Grenze des Programms; ein zu großer Radius
+    // ist eine ungültige Anleitung.
+    let unsupported = matches!(
+        e,
+        BlendError::Unsupported(_) | BlendError::SpineLost | BlendError::TooExpensive
+    );
+    Fail {
+        kind: ErrorKind::Blend(e.to_string()),
+        unsupported,
+    }
+}
+
+/// Passt die Rolle `"<key>/<rest>"` bzw. `"<key>#<n>/<rest>"` auf die Auswahl?
+fn face_pick_matches(p: &FacePick, role: &str) -> bool {
+    let Some((prefix, rest)) = role.split_once('/') else {
+        return false;
+    };
+    let prefix_ok = match p.instance {
+        Some(i) => prefix == format!("{}#{i}", p.key),
+        None => {
+            prefix == p.key
+                || prefix
+                    .strip_prefix(p.key.as_str())
+                    .and_then(|r| r.strip_prefix('#'))
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
+        }
+    };
+    if !prefix_ok {
+        return false;
+    }
+    let wall = |n: u32| {
+        rest == format!("Wand {n}")
+            || rest == format!("Wand {n}, unten")
+            || rest == format!("Fläche {n}")
+    };
+    match p.face {
+        FaceKind::Top => rest == "Deckel",
+        FaceKind::Bottom => rest == "Boden",
+        FaceKind::Side(n) => wall(n),
+        FaceKind::HoleSide(j, n) => {
+            rest == format!("Loch {j}, Wand {n}") || rest == format!("Loch {j}, Wand {n}, unten")
+        }
+        FaceKind::AllSides => {
+            rest.starts_with("Wand ") || rest.starts_with("Loch ") || rest.starts_with("Fläche ")
+        }
+        FaceKind::Any => true,
+    }
 }
 
 fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
