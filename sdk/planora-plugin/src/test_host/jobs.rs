@@ -17,8 +17,9 @@ use super::{SCHREIBEN, TestHost, Zustand, grenze_usize, kennung, max_befehlstext
 use crate::Result;
 use crate::draw;
 use crate::types::{
-    Area, BodyInfo, BodyProps, BodyRecipe, Dialog, DocState, FileFilter, FileMode, JobId,
-    JobOutcome, LayerInfo, Level, Profile, RequestId, Right, Section, SketchInfo, Status, Watch,
+    Area, BodyInfo, BodyProps, BodyRecipe, CompoundRecipe, Dialog, DocState, FileFilter, FileMode,
+    JobId, JobOutcome, LayerInfo, Level, Profile, RequestId, Right, Section, SketchInfo, Status,
+    Watch,
 };
 
 /// Ein gestarteter Job, der noch nicht lief.
@@ -451,6 +452,23 @@ impl Calls for ImJob<'_> {
         nicht_im_job()
     }
     fn bodies_insert(&mut self, _r: &BodyRecipe, _p: &BodyProps, _params: &[u8]) -> Result<u64> {
+        nicht_im_job()
+    }
+    fn bodies_insert_compound(
+        &mut self,
+        _r: &CompoundRecipe,
+        _p: &BodyProps,
+        _params: &[u8],
+    ) -> Result<u64> {
+        nicht_im_job()
+    }
+    fn bodies_replace_compound(
+        &mut self,
+        _body: u64,
+        _r: &CompoundRecipe,
+        _p: &BodyProps,
+        _params: &[u8],
+    ) -> Result<()> {
         nicht_im_job()
     }
     fn bodies_replace(

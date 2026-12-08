@@ -7,8 +7,8 @@
 
 use crate::Result;
 use crate::types::{
-    Area, BodyInfo, BodyProps, BodyRecipe, Dialog, DocState, FileFilter, FileMode, JobId,
-    LayerInfo, Level, Profile, RequestId, Right, Section, SketchInfo, Status, Watch,
+    Area, BodyInfo, BodyProps, BodyRecipe, CompoundRecipe, Dialog, DocState, FileFilter, FileMode,
+    JobId, LayerInfo, Level, Profile, RequestId, Right, Section, SketchInfo, Status, Watch,
 };
 
 /// Ein Host für die Importe des Plug-ins.
@@ -117,6 +117,19 @@ pub(crate) trait Calls {
         &mut self,
         body: u64,
         recipe: &BodyRecipe,
+        props: &BodyProps,
+        params: &[u8],
+    ) -> Result<()>;
+    fn bodies_insert_compound(
+        &mut self,
+        recipe: &CompoundRecipe,
+        props: &BodyProps,
+        params: &[u8],
+    ) -> Result<u64>;
+    fn bodies_replace_compound(
+        &mut self,
+        body: u64,
+        recipe: &CompoundRecipe,
         props: &BodyProps,
         params: &[u8],
     ) -> Result<()>;

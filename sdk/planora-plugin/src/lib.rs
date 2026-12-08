@@ -22,7 +22,13 @@
 //! Programm; auf dem Rechner des Entwicklers gehen die Aufrufe an den Test-Host (Feature
 //! `test-host`, siehe `test_host::TestHost`), ohne das Feature endet jeder Aufruf mit einer Panik
 //! und einem Hinweis.
+//!
+//! Zusammengesetzte Körper (seit 1.1) beschreibt eine Verbund-Anleitung, die der Bauer
+//! [`Compound`] zusammensetzt und [`bodies::insert_compound`] ans Programm gibt. Der Test-Host
+//! prüft ihren Aufbau wie das Programm; mit dem Feature `kern` (nur im Repo, Pfad-Abhängigkeiten
+//! auf den Kern des Programms) baut er den Körper auch und setzt Volumen und Hülle.
 
+mod compound;
 mod huelle;
 mod imports;
 pub mod limits;
@@ -36,6 +42,7 @@ mod test_host {
 }
 mod text;
 
+pub use compound::Compound;
 pub use huelle::{Huelle, Instanz};
 pub use imports::{
     bodies, canvas, clipboard, data, document, files, folder, i18n, job, job_ctx, log, model, net,
@@ -59,6 +66,10 @@ pub type Result<T, E = String> = std::result::Result<T, E>;
 
 /// Die Typen des Vertrags (`planora:plugin/types`).
 pub mod types {
+    pub use crate::raw::planora::plugin::bodies::{
+        BlendStep, CompoundRecipe, CompoundStep, Copies, EdgePick, FaceKind, FacePick, GridCopies,
+        Shape, ShapeStep, StepOp, TaperedExtrude,
+    };
     pub use crate::raw::planora::plugin::types::*;
 }
 

@@ -70,6 +70,26 @@ fn grenzen_gleich() {
     assert_eq!(sdk, program);
 }
 
+/// Die Grenzen der Verbund-Anleitung im SDK sind die Konstanten der Baufunktion
+/// (`planora-compound`), nicht nur die des Vertrags.
+#[test]
+fn verbund_grenzen_gleich_planora_compound() {
+    let sdk = map(planora_plugin::limits::LIMITS);
+    let erwartet = [
+        ("compound-steps", planora_compound::MAX_STEPS as u64),
+        ("compound-copies", planora_compound::MAX_COPIES as u64),
+        (
+            "compound-edge-picks",
+            planora_compound::MAX_EDGE_PICKS as u64,
+        ),
+        ("compound-key-chars", planora_compound::MAX_KEY_CHARS as u64),
+        ("taper-deg", planora_compound::MAX_TAPER_DEG as u64),
+    ];
+    for (name, wert) in erwartet {
+        assert_eq!(sdk.get(name), Some(&wert), "{name}");
+    }
+}
+
 /// Die Meldung nennt jeden abweichenden Namen mit beiden Werten.
 #[test]
 fn abweichung_nennt_beide_werte() {
