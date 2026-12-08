@@ -1847,6 +1847,10 @@ fn plugin_body_to(b: &PluginBody, forms: &BTreeMap<StepShapeId, u64>) -> Result<
             drehung: rotation.to_array(),
             versatz: v3(*offset),
         },
+        // Vorläufig: Das Dateiformat für Verbund-Körper folgt in Task 8 (DTO `verbund`).
+        PluginRecipe::Compound(_) => {
+            return Err(ProjectError::Invalid(tr!("proj-plugin-body-compound")));
+        }
     };
     Ok(PluginKoerperDto {
         besitzer: b.owner.clone(),

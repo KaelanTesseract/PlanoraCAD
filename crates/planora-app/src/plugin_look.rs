@@ -27,6 +27,8 @@ pub fn recipe_kind(recipe: &PluginRecipe) -> BodyKind {
         PluginRecipe::Revolve { .. } => BodyKind::Revolution,
         PluginRecipe::Step { .. } => BodyKind::Step,
         PluginRecipe::Mesh { .. } => BodyKind::Mesh,
+        // Verbund: Ergebnis mehrerer Boolescher Schritte.
+        PluginRecipe::Compound(_) => BodyKind::Combined,
     }
 }
 

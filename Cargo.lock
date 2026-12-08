@@ -3409,6 +3409,7 @@ dependencies = [
 name = "planora-feature"
 version = "0.0.2-dev.6"
 dependencies = [
+ "planora-compound",
  "planora-drawing",
  "planora-exchange",
  "planora-i18n",

@@ -12,6 +12,7 @@ use crate::plugin_codes as codes;
 use crate::step_bodies::{
     StepShape, StepShapeId, step_text_megabytes, step_text_sum, step_text_sum_limit,
 };
+use planora_compound::{CompoundError, CompoundRecipe, Copies, ErrorKind, Shape, Step};
 use planora_exchange::{ExchangeMesh, MeshTransform, Progress};
 use planora_i18n::tr;
 use planora_kernel::{AnalyticKernel, Kernel, Profile, ProfileLoop, Segment, Solid};
@@ -130,6 +131,8 @@ pub enum PluginRecipe {
         rotation: DQuat,
         offset: DVec3,
     },
+    /// Verbund-Körper aus mehreren Schritten (Schnittstelle 1.1).
+    Compound(CompoundRecipe),
 }
 
 /// Je Wert: hat der Nutzer ihn nach dem `insert` selbst gesetzt (Festlegung 4)?
@@ -208,6 +211,8 @@ pub enum NewRecipe {
         rotation: DQuat,
         offset: DVec3,
     },
+    /// Verbund-Körper aus mehreren Schritten (Schnittstelle 1.1).
+    Compound(CompoundRecipe),
 }
 
 /// Warum ein Rezept abgelehnt wird: `Unsupported` (der Kern kann es noch nicht, Vertrag
@@ -302,44 +307,220 @@ fn check_profile(
     }
 }
 
+/// Liegt die Zahl im erlaubten Bereich (höchstens das Doppelte von `MAX_COORD_MM`)?
+fn in_range(x: f64) -> bool {
+    x.abs() <= crate::compute::MAX_COORD_MM * 2.0
+}
+
+fn v2_in_range(v: DVec2) -> bool {
+    in_range(v.x) && in_range(v.y)
+}
+
+fn v3_in_range(v: DVec3) -> bool {
+    in_range(v.x) && in_range(v.y) && in_range(v.z)
+}
+
+fn frame_in_range(f: &Frame) -> bool {
+    v3_in_range(f.origin) && v3_in_range(f.x) && v3_in_range(f.y) && v3_in_range(f.z)
+}
+
+fn loop_in_range(l: &ProfileLoop) -> bool {
+    v2_in_range(l.start)
+        && l.segments.iter().all(|s| match s {
+            Segment::Line { to } => v2_in_range(*to),
+            Segment::Arc { center, sweep } => v2_in_range(*center) && in_range(*sweep),
+            Segment::Nurbs { .. } => true,
+        })
+}
+
+fn profile_in_range(p: &Profile) -> bool {
+    loop_in_range(&p.outer) && p.holes.iter().all(loop_in_range)
+}
+
 /// Alle Zahlen der Anleitung liegen höchstens beim Doppelten von `MAX_COORD_MM` (dieselbe
 /// Grenze, die das Lesen der Datei anlegt); sonst ließe sich der Körper speichern, aber nicht
-/// wieder öffnen.
+/// wieder öffnen. Beim Verbund nennt der Fehler den ersten Schritt außerhalb des Bereichs.
 fn check_recipe_range(recipe: &NewRecipe) -> Result<(), RecipeError> {
-    let lim = crate::compute::MAX_COORD_MM * 2.0;
-    let ok = |x: f64| x.abs() <= lim;
-    let v3 = |v: DVec3| ok(v.x) && ok(v.y) && ok(v.z);
-    let v2 = |v: DVec2| ok(v.x) && ok(v.y);
-    let frame = |f: &Frame| v3(f.origin) && v3(f.x) && v3(f.y) && v3(f.z);
-    let lp = |l: &ProfileLoop| {
-        v2(l.start)
-            && l.segments.iter().all(|s| match s {
-                Segment::Line { to } => v2(*to),
-                Segment::Arc { center, sweep } => v2(*center) && ok(*sweep),
-                Segment::Nurbs { .. } => true,
-            })
-    };
-    let prof = |p: &Profile| lp(&p.outer) && p.holes.iter().all(lp);
     let good = match recipe {
         NewRecipe::Extrude {
-            frame: f,
+            frame,
             profile,
             depth,
             ..
-        } => frame(f) && prof(profile) && ok(*depth),
+        } => frame_in_range(frame) && profile_in_range(profile) && in_range(*depth),
         NewRecipe::Revolve {
-            frame: f,
+            frame,
             profile,
             axis,
             angle_deg,
-        } => frame(f) && prof(profile) && v2(axis.0) && v2(axis.1) && ok(*angle_deg),
-        NewRecipe::Step { offset, .. } | NewRecipe::Mesh { offset, .. } => v3(*offset),
+        } => {
+            frame_in_range(frame)
+                && profile_in_range(profile)
+                && v2_in_range(axis.0)
+                && v2_in_range(axis.1)
+                && in_range(*angle_deg)
+        }
+        NewRecipe::Step { offset, .. } | NewRecipe::Mesh { offset, .. } => v3_in_range(*offset),
+        NewRecipe::Compound(r) => {
+            return match r.steps.iter().position(|s| !step_in_range(s)) {
+                None => Ok(()),
+                Some(i) => Err(invalid(step_text(
+                    i + 1,
+                    step_key(&r.steps[i]),
+                    tr!("feature-plugin-body-range"),
+                ))),
+            };
+        }
     };
     if good {
         Ok(())
     } else {
         Err(invalid(tr!("feature-plugin-body-range")))
     }
+}
+
+/// Bereichsprüfung eines Verbund-Schritts: Ebene, Profil, Maße, Achse, Kopien und Größe.
+fn step_in_range(step: &Step) -> bool {
+    match step {
+        Step::Shape(s) => {
+            let shape = match &s.shape {
+                Shape::Extrude {
+                    frame,
+                    profile,
+                    depth,
+                    taper_deg,
+                    ..
+                } => {
+                    frame_in_range(frame)
+                        && profile_in_range(profile)
+                        && in_range(*depth)
+                        && in_range(*taper_deg)
+                }
+                Shape::Revolve {
+                    frame,
+                    profile,
+                    axis,
+                    angle_deg,
+                } => {
+                    frame_in_range(frame)
+                        && profile_in_range(profile)
+                        && v2_in_range(axis.0)
+                        && v2_in_range(axis.1)
+                        && in_range(*angle_deg)
+                }
+            };
+            let copies = match &s.copies {
+                Copies::Once => true,
+                Copies::Grid { step1, step2, .. } => in_range(*step1) && in_range(*step2),
+                Copies::At(list) => list.iter().all(|p| v3_in_range(*p)),
+            };
+            shape && copies
+        }
+        Step::Fillet(b) | Step::Chamfer(b) => in_range(b.size),
+    }
+}
+
+/// Schlüssel eines Verbund-Schritts.
+fn step_key(step: &Step) -> &str {
+    match step {
+        Step::Shape(s) => &s.key,
+        Step::Fillet(b) | Step::Chamfer(b) => &b.key,
+    }
+}
+
+/// „Schritt n (key): Grund“; `n == 0` steht für die ganze Anleitung und bleibt ohne Vorsatz.
+fn step_text(step: usize, key: &str, reason: String) -> String {
+    if step == 0 {
+        reason
+    } else {
+        tr!(
+            "feature-plugin-compound-step",
+            step = step,
+            key = key,
+            reason = reason
+        )
+    }
+}
+
+/// Grund eines Verbund-Fehlers in der aktuellen Sprache.
+fn compound_reason(kind: &ErrorKind) -> String {
+    use planora_compound::{MAX_COPIES, MAX_EDGE_PICKS, MAX_KEY_CHARS, MAX_STEPS, MAX_TAPER_DEG};
+    match kind {
+        ErrorKind::FirstNotNew => tr!("feature-plugin-compound-first-not-new"),
+        ErrorKind::LaterNew => tr!("feature-plugin-compound-later-new"),
+        ErrorKind::FirstIsBlend => tr!("feature-plugin-compound-first-is-blend"),
+        ErrorKind::BadKey => tr!("feature-plugin-compound-bad-key", max = MAX_KEY_CHARS),
+        ErrorKind::DuplicateKey => tr!("feature-plugin-compound-duplicate-key"),
+        ErrorKind::TooManySteps => tr!("feature-plugin-compound-too-many-steps", max = MAX_STEPS),
+        ErrorKind::TooManyCopies => {
+            tr!("feature-plugin-compound-too-many-copies", max = MAX_COPIES)
+        }
+        ErrorKind::TooManyEdgePicks => {
+            tr!(
+                "feature-plugin-compound-too-many-edge-picks",
+                max = MAX_EDGE_PICKS
+            )
+        }
+        ErrorKind::BadTaper(a) => tr!(
+            "feature-plugin-compound-bad-taper",
+            angle = a.to_string(),
+            max = MAX_TAPER_DEG.to_string()
+        ),
+        ErrorKind::BadSize(v) => tr!("feature-plugin-compound-bad-size", size = v.to_string()),
+        ErrorKind::BadDepth(v) => {
+            tr!("feature-plugin-compound-bad-depth", depth = v.to_string())
+        }
+        ErrorKind::BadGrid => tr!("feature-plugin-compound-bad-grid"),
+        ErrorKind::BadAxis => tr!("feature-plugin-compound-bad-axis"),
+        ErrorKind::Empty => tr!("feature-plugin-compound-empty"),
+        ErrorKind::NoEdge => tr!("feature-plugin-compound-no-edge"),
+        ErrorKind::Splits => tr!("feature-plugin-compound-splits"),
+        ErrorKind::Vanished => tr!("feature-plugin-compound-vanished"),
+        ErrorKind::Kernel(m) => tr!("feature-plugin-compound-kernel", reason = m),
+        ErrorKind::Boolean(m) => tr!("feature-plugin-compound-boolean", reason = m),
+        ErrorKind::Blend(m) => tr!("feature-plugin-compound-blend", reason = m),
+        ErrorKind::TaperTooLarge => tr!("feature-plugin-compound-taper-too-large"),
+        ErrorKind::Cancelled => tr!("feature-plugin-compound-cancelled"),
+    }
+}
+
+/// Fehler des Verbund-Baus als Ablehnung: „Schritt n (key): Grund“ mit der Einstufung, die
+/// `planora-compound` mitgibt (`unsupported` oder `invalid-recipe`).
+fn compound_error(e: CompoundError) -> RecipeError {
+    let text = step_text(e.step, &e.key, compound_reason(&e.kind));
+    if e.unsupported {
+        RecipeError::Unsupported(text)
+    } else {
+        RecipeError::Invalid(text)
+    }
+}
+
+/// Grenzen des Programms vor dem Bau eines Verbunds, wie bei den einfachen Anleitungen:
+/// Aufbau, Punktegrenze über alle Schritte und geschlossene Konturen je Formteil.
+fn check_compound(kernel: &AnalyticKernel, r: &CompoundRecipe) -> Result<(), RecipeError> {
+    planora_compound::check_structure(r).map_err(compound_error)?;
+    if r.point_count() > MAX_PROFILE_POINTS {
+        return Err(invalid(tr!(
+            "feature-plugin-body-profile-points",
+            max = MAX_PROFILE_POINTS.to_string()
+        )));
+    }
+    let tol = &kernel.tolerance;
+    for (i, step) in r.steps.iter().enumerate() {
+        let Step::Shape(s) = step else { continue };
+        let (Shape::Extrude { profile, .. } | Shape::Revolve { profile, .. }) = &s.shape;
+        let closed = std::iter::once(&profile.outer)
+            .chain(&profile.holes)
+            .all(|l| !l.segments.is_empty() && l.is_closed(tol));
+        if !closed {
+            return Err(invalid(step_text(
+                i + 1,
+                &s.key,
+                tr!("feature-plugin-body-open"),
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Baut den Körper (Herkunft `origin` an allen Flächen); dieselbe Funktion prüft beim Schreiben
@@ -390,6 +571,10 @@ pub fn build_recipe(
             };
             check_mesh_extent(mesh, &t).map_err(|e| invalid(e.to_string()))?;
             return Ok(None);
+        }
+        NewRecipe::Compound(r) => {
+            check_compound(kernel, r)?;
+            planora_compound::build(kernel, r, None).map_err(compound_error)?
         }
     };
     check_extent(&solid).map_err(|e| invalid(e.to_string()))?;
@@ -981,6 +1166,7 @@ impl Document {
                 rotation,
                 offset,
             },
+            NewRecipe::Compound(r) => PluginRecipe::Compound(r),
         })
     }
 

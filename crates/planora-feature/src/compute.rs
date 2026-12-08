@@ -330,6 +330,7 @@ fn new_recipe_of(doc: &Document, recipe: &PluginRecipe) -> Result<NewRecipe, Fea
             rotation: *rotation,
             offset: *offset,
         },
+        PluginRecipe::Compound(r) => NewRecipe::Compound(r.clone()),
     })
 }
 
