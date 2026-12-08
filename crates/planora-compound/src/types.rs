@@ -136,9 +136,13 @@ pub enum ErrorKind {
     BadSize(f64),
     BadDepth(f64),
     BadGrid,
+    /// Drehachse nicht endlich oder kürzer als die Toleranz.
+    BadAxis,
     Empty,
     NoEdge,
     Splits,
+    /// Der Schritt hat den ganzen Körper entfernt (keine Schale mehr).
+    Vanished,
     Kernel(String),
     Boolean(String),
     Blend(String),

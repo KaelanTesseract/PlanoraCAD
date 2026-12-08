@@ -46,6 +46,10 @@ fn kernel_errors() -> Vec<KernelError> {
         KernelError::ProfileSelfIntersects,
         KernelError::InvalidSurface("x".into()),
         KernelError::InvalidCurve("x".into()),
+        KernelError::RevolveHole,
+        KernelError::RevolveAxisZero,
+        KernelError::RevolveNoAxisEdge,
+        KernelError::RevolveBothSides,
     ]
 }
 

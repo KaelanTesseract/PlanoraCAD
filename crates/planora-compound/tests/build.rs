@@ -676,3 +676,106 @@ fn aufbau_wird_zuerst_geprueft() {
     let e = build(&k(), &CompoundRecipe { steps: vec![] }, None).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Empty);
 }
+
+/// Höhe der ebenen Fläche mit der Rolle `role` (genau eine).
+fn plane_z(s: &Solid, role: &str) -> f64 {
+    let faces: Vec<f64> = s
+        .faces
+        .iter()
+        .filter(|(_, f)| f.tag.as_ref().is_some_and(|t| t.role == role))
+        .map(|(_, f)| match &f.surface {
+            planora_kernel::Surface::Plane { frame } => frame.origin.z,
+            other => panic!("{role}: {other:?}"),
+        })
+        .collect();
+    assert_eq!(faces.len(), 1, "{role}");
+    faces[0]
+}
+
+#[test]
+fn deckel_und_boden_liegen_mit_und_ohne_verjuengung_gleich() {
+    for (direction, deckel, boden) in [
+        (Direction::Reverse, 0.0, -6.0),
+        (Direction::Symmetric, 3.0, -3.0),
+    ] {
+        for deg in [0.0, 4.0, -4.0] {
+            let s = ok(vec![tapered(
+                "f",
+                rect(0.0, 0.0, 10.0, 10.0),
+                6.0,
+                direction,
+                deg,
+            )]);
+            let at = (plane_z(&s, "f/Deckel"), plane_z(&s, "f/Boden"));
+            assert!(
+                (at.0 - deckel).abs() < 1e-12 && (at.1 - boden).abs() < 1e-12,
+                "{direction:?} {deg}°: {at:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ungueltige_drehachse() {
+    for axis in [
+        (DVec2::ZERO, DVec2::ZERO),
+        (DVec2::ZERO, DVec2::new(f64::NAN, 1.0)),
+    ] {
+        let e = build(
+            &k(),
+            &recipe(vec![ShapeStep {
+                key: "welle".into(),
+                op: StepOp::New,
+                shape: Shape::Revolve {
+                    frame: Frame::WORLD,
+                    profile: rect(0.0, 0.0, 2.0, 5.0),
+                    axis,
+                    angle_deg: 360.0,
+                },
+                copies: Copies::Once,
+            }]),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            (e.step, e.kind, e.unsupported),
+            (1, ErrorKind::BadAxis, false)
+        );
+    }
+}
+
+#[test]
+fn schritt_entfernt_alles() {
+    let block = || {
+        extrude(
+            "block",
+            StepOp::New,
+            Frame::WORLD,
+            rect(0.0, 0.0, 10.0, 10.0),
+            5.0,
+        )
+    };
+    for weg in [
+        extrude(
+            "weg",
+            StepOp::Cut,
+            at_z(-1.0),
+            rect(-1.0, -1.0, 11.0, 11.0),
+            7.0,
+        ),
+        extrude(
+            "weg",
+            StepOp::Intersect,
+            at_z(0.0),
+            rect(20.0, 0.0, 30.0, 10.0),
+            5.0,
+        ),
+    ] {
+        let e = build(&k(), &recipe(vec![block(), weg]), None).unwrap_err();
+        assert_eq!(
+            (e.step, e.key.as_str(), &e.kind),
+            (2, "weg", &ErrorKind::Vanished)
+        );
+        assert!(!e.unsupported);
+    }
+}

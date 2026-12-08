@@ -13,6 +13,7 @@ pub mod nurbs_surface;
 pub mod primitives;
 pub mod profile;
 pub mod revolve;
+pub mod revolve_chain;
 pub mod topology;
 mod transform;
 pub mod validate;
@@ -32,6 +33,7 @@ pub use kernel::{AnalyticKernel, Kernel};
 pub use nurbs_surface::NurbsSurfaceData;
 pub use profile::{MAX_SAMPLES_PER_ARC, Profile, ProfileLoop, SampledLoop, Segment, segment_end};
 pub use revolve::revolve;
+pub use revolve_chain::revolve_chain;
 pub use topology::{Edge, Face, FaceTag, HalfEdge, Loop, Shell, Solid, Vertex};
 pub use validate::{
     NURBS_EDGE_TOL, ValidationError, ValidationReport, edge_surface_tol, point_surface_tol,

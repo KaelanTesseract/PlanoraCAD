@@ -22,6 +22,14 @@ pub enum KernelError {
     TaperTooLarge,
     /// Verjüngung an einer Ecke mit Bogen ohne tangentialen Übergang (noch nicht unterstützt).
     TaperCornerUnsupported,
+    /// Drehen: Das Profil hat ein Loch (noch nicht unterstützt).
+    RevolveHole,
+    /// Drehen: Die Achse ist nicht endlich oder kürzer als die Toleranz.
+    RevolveAxisZero,
+    /// Drehen: Kein Linienstück des Profils liegt auf der Achse.
+    RevolveNoAxisEdge,
+    /// Drehen: Das Profil liegt auf beiden Seiten der Achse.
+    RevolveBothSides,
 }
 
 impl fmt::Display for KernelError {
@@ -48,6 +56,10 @@ impl fmt::Display for KernelError {
             KernelError::InvalidCurve(m) => tr!("kernel-invalid-curve", msg = m),
             KernelError::TaperTooLarge => tr!("kernel-taper-too-large"),
             KernelError::TaperCornerUnsupported => tr!("kernel-taper-corner-unsupported"),
+            KernelError::RevolveHole => tr!("kernel-revolve-hole"),
+            KernelError::RevolveAxisZero => tr!("kernel-revolve-axis-zero"),
+            KernelError::RevolveNoAxisEdge => tr!("kernel-revolve-no-axis-edge"),
+            KernelError::RevolveBothSides => tr!("kernel-revolve-both-sides"),
         };
         f.write_str(&text)
     }

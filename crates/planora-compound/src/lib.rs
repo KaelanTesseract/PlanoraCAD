@@ -3,7 +3,6 @@
 
 mod build;
 mod check;
-mod revolve;
 mod types;
 
 pub use build::build;

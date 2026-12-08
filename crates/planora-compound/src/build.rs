@@ -4,13 +4,12 @@
 //! `"<key>#<n>/<rolle>"` bei Kopien. Die Herkunft weist der Aufrufer zu.
 
 use crate::check::check_structure;
-use crate::revolve::revolve_chain;
 use crate::types::*;
 use planora_i18n::tr;
 use planora_kernel::boolean::{boolean, boolean_cancellable};
 use planora_kernel::{
     AnalyticKernel, BoolOp, BooleanError, Face, HalfEdge, Kernel, KernelError, Loop, Profile,
-    Shell, Solid,
+    Shell, Solid, revolve_chain,
 };
 use planora_math::{DMat4, DVec2, DVec3, Frame};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,7 +40,8 @@ impl Fail {
 }
 
 /// Baut den Körper der Anleitung. Prüft zuerst den Aufbau (`check_structure`). Nach jedem
-/// Formteil-Schritt muss der Körper genau eine Schale haben, sonst `Splits` mit diesem Schritt.
+/// Formteil-Schritt muss der Körper genau eine Schale haben, sonst `Splits` (mehrere) bzw.
+/// `Vanished` (keine) mit diesem Schritt.
 /// Ist `cancel` gesetzt, endet der Bau zwischen den Schritten oder in einer Booleschen Operation
 /// mit `Cancelled`.
 pub fn build(
@@ -70,8 +70,10 @@ pub fn build(
             kind: f.kind,
             unsupported: f.unsupported,
         })?;
-        if solid.shell_count() != 1 {
-            return Err(CompoundError::new(n, key, ErrorKind::Splits));
+        match solid.shell_count() {
+            1 => {}
+            0 => return Err(CompoundError::new(n, key, ErrorKind::Vanished)),
+            _ => return Err(CompoundError::new(n, key, ErrorKind::Splits)),
         }
         body = Some(solid);
     }
@@ -291,19 +293,26 @@ fn build_revolve(
             angle = angle_deg.to_string()
         ))));
     }
+    let tol = kernel.tolerance.linear;
+    // Wie im Programm vor der Umrechnung: eine ungültige Achse ist ein Fehler der Anleitung.
+    if !(axis.0.is_finite() && axis.1.is_finite()) || axis.0.distance(axis.1) <= tol {
+        return Err(Fail::invalid(ErrorKind::BadAxis));
+    }
     if 360.0 - angle_deg > FULL_TURN_EPS_DEG {
         return Err(Fail {
             kind: ErrorKind::Kernel(tr!("feature-plugin-body-angle-partial")),
             unsupported: true,
         });
     }
-    let (chain, axis_frame) =
-        revolve_chain(profile, axis.0, axis.1, frame, kernel.tolerance.linear).map_err(|e| {
-            Fail {
-                kind: ErrorKind::Kernel(e.text),
-                unsupported: e.unsupported,
-            }
-        })?;
+    // Wie im Programm: Loch, fehlende Achskante und beidseitiges Profil sind Grenzen des
+    // Programms, eine nicht umrechenbare Freiformkurve ist ungültig.
+    let (chain, axis_frame) = revolve_chain(profile, axis.0, axis.1, frame, tol).map_err(|e| {
+        let unsupported = !matches!(e, KernelError::InvalidCurve(_));
+        Fail {
+            kind: ErrorKind::Kernel(e.to_string()),
+            unsupported,
+        }
+    })?;
     // Wie im Programm: Was der Drehkern ablehnt, ist eine Grenze des Programms.
     kernel.revolve(&chain, &axis_frame).map_err(|e| Fail {
         kind: ErrorKind::Kernel(e.to_string()),
@@ -325,6 +334,8 @@ fn kernel_fail(e: KernelError) -> Fail {
 fn boolean_fail(e: BooleanError) -> Fail {
     match e {
         BooleanError::Cancelled => Fail::invalid(ErrorKind::Cancelled),
+        // Nichts bleibt übrig (etwa ein Ausschnitt über den ganzen Körper).
+        BooleanError::EmptyResult => Fail::invalid(ErrorKind::Vanished),
         // Was der Kern (noch) nicht kann, ist eine Grenze des Programms.
         BooleanError::TooExpensive
         | BooleanError::Unsupported(_)
