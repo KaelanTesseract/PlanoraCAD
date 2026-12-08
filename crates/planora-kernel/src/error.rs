@@ -20,6 +20,8 @@ pub enum KernelError {
     InvalidCurve(String),
     /// Die Verjüngung lässt eine Kontur zusammenfallen oder sich selbst schneiden.
     TaperTooLarge,
+    /// Verjüngung an einer Ecke mit Bogen ohne tangentialen Übergang (noch nicht unterstützt).
+    TaperCornerUnsupported,
 }
 
 impl fmt::Display for KernelError {
@@ -45,6 +47,7 @@ impl fmt::Display for KernelError {
             KernelError::InvalidSurface(m) => tr!("kernel-invalid-surface", msg = m),
             KernelError::InvalidCurve(m) => tr!("kernel-invalid-curve", msg = m),
             KernelError::TaperTooLarge => tr!("kernel-taper-too-large"),
+            KernelError::TaperCornerUnsupported => tr!("kernel-taper-corner-unsupported"),
         };
         f.write_str(&text)
     }

@@ -238,6 +238,33 @@ fn zu_grosse_verjuengung() {
 }
 
 #[test]
+fn nicht_tangentiale_bogenecke_wird_abgelehnt() {
+    // Halbkreis: Bogen und Sehne treffen sich im rechten Winkel zur Tangente.
+    let half = ProfileLoop {
+        start: DVec2::new(5.0, 0.0),
+        segments: vec![
+            Segment::Arc {
+                center: DVec2::ZERO,
+                sweep: PI,
+            },
+            Segment::Line {
+                to: DVec2::new(5.0, 0.0),
+            },
+        ],
+    };
+    let p = Profile {
+        outer: half,
+        holes: vec![],
+    };
+    let e = k().extrude_tapered(&p, &Frame::WORLD, 3.0, 10.0);
+    assert!(
+        matches!(e, Err(KernelError::TaperCornerUnsupported)),
+        "{e:?}"
+    );
+    assert!(k().extrude_tapered(&p, &Frame::WORLD, 3.0, 0.0).is_ok());
+}
+
+#[test]
 fn winkel_grenzen() {
     for deg in [89.0, -89.0, 90.0, f64::NAN, f64::INFINITY] {
         let e = k().extrude_tapered(&square(10.0), &Frame::WORLD, 5.0, deg);

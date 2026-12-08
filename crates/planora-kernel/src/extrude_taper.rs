@@ -169,6 +169,12 @@ fn plan_loop(lp: &ProfileLoop, d: f64, tol: &Tolerance) -> Result<Planned, Kerne
         if cross(t_prev, t_next).abs() < TANGENT_EPS && t_prev.dot(t_next) > 0.0 {
             tops.push(pts[i] + right(t_next) * d);
         } else {
+            // Ebene/Kegel schneiden sich nicht in einer Geraden: keine Näherungskante bauen.
+            if matches!(lp.segments[prev], Segment::Arc { .. })
+                || matches!(lp.segments[i], Segment::Arc { .. })
+            {
+                return Err(KernelError::TaperCornerUnsupported);
+            }
             let p =
                 intersect(&offsets[prev], &offsets[i], naive).ok_or(KernelError::TaperTooLarge)?;
             if !(p.x.is_finite() && p.y.is_finite()) {

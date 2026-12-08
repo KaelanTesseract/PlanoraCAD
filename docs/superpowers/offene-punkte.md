@@ -4257,3 +4257,7 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Keine Färbung in Zeichnung, Export und Vorschaubild:** Die Farbe kommt nur über den Ansichts-Callback, die roten Kanten nur über die Szene; Zeichnungen, Exporte und Vorschaubilder bleiben unberührt.
 - **Menüeinträge:** Beide Befehle liegen unter „Prüfen“, haben keine Standardtaste und sind in den Einstellungen belegbar. Fenster „Krümmungskarte“ und „Minimalradius“ lassen sich wie die anderen Prüffenster abdocken.
 - **Restfälle der GPU-Ausnahmeliste (Task 5):** keine. Die Prüfung GPU gegen Kernel kam ohne Ausnahmeliste aus; die größte gemessene Abweichung war 1,8e-3 der Schranke (NURBS-Kugel).
+
+## Plug-in-Schnittstelle 1.1
+
+- **Verjüngte Extrusion an Ecken mit Bogen:** Eine Ecke zwischen Bogen und Kante ohne tangentialen Übergang wird bei Verjüngung ungleich null abgelehnt (`TaperCornerUnsupported`), weil die Schnittkante von Ebene und Kegel keine Gerade ist. Fusion baut sie; das ist eine Abweichung, bis die Kante als Kurve gebaut wird.
