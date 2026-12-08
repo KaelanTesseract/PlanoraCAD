@@ -68,6 +68,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "zebra",
     // Prüfen → Entformschräge (10g)
     "draft",
+    // Prüfen → Zugänglichkeit (10g)
+    "accessibility",
     // Prüfen → Krümmungskarte (10f)
     "curvature_map",
     // Prüfen → Minimalradius (10f)

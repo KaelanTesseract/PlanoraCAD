@@ -4890,3 +4890,15 @@ draft-pick-direction = Kante, Fläche, Ebene oder Grundebene in der Ansicht ankl
 draft-gone = Die Entformschräge-Analyse gibt es nicht mehr; die Eingaben wurden verworfen.
 tree-draft-hint = Entformschräge-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 tree-direction-pick-hint = Ein Klick übernimmt sie als Richtung in das offene Fenster.
+
+# Entformung: Fenster „Zugänglichkeit“ (10g)
+menu-inspect-accessibility = Zugänglichkeit …
+action-accessibility-analysis = Zugänglichkeit
+access-title = Zugänglichkeit
+access-direction = Richtung
+access-sides = Richtung ändern
+access-one = Richtung 1
+access-flipped = Richtung 2 (umgekehrt)
+access-both = Beide
+access-gone = Die Zugänglichkeitsanalyse gibt es nicht mehr; die Eingaben wurden verworfen.
+tree-access-hint = Zugänglichkeitsanalyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.

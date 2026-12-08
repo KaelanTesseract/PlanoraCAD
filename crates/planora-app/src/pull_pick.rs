@@ -34,6 +34,8 @@ pub struct PullPick {
     /// Körper und Richtung der Eingaben für den Pfeil in der Ansicht (das Fenster setzt sie je
     /// Bild; `None` ohne Richtung).
     pub arrow: Option<(Vec<BodyKey>, PullDirection)>,
+    /// Zusätzlich der umgekehrte Pfeil (Zugänglichkeit „Beide“).
+    pub arrow_both: bool,
 }
 
 impl PullPick {
@@ -44,6 +46,7 @@ impl PullPick {
             clicked: None,
             rejected: false,
             arrow: None,
+            arrow_both: false,
         }
     }
 }
@@ -70,6 +73,39 @@ pub fn picking_direction(state: &AppState) -> bool {
         .pull_pick
         .as_ref()
         .is_some_and(|p| p.field == PickField::Direction)
+}
+
+/// Eingabe der Ansicht beim Wählen einer Richtung (Feld „Richtung“ eines Fensters mit
+/// Richtung): Kante, Fläche oder Ebene unter dem Zeiger (auch die Grundebenen, hinter Flächen)
+/// wird hervorgehoben, ein Klick setzt die Richtung oder meldet, dass der Treffer nicht taugt.
+/// `mode` ist der Wahlmodus des Fensters; seine Körper-Hervorhebung wird dabei gelöscht.
+pub fn pick_input(
+    response: &egui::Response,
+    rect: egui::Rect,
+    state: &mut AppState,
+    mode: fn(&mut AppState) -> &mut Option<crate::center_of_mass::ComPick>,
+) {
+    if let Some(p) = mode(state).as_mut() {
+        p.hover = None;
+    }
+    // Wie im Ebenen-Fenster: auch die Grundebenen (hinter Flächen) sind wählbar.
+    let hit = response.hover_pos().and_then(|p| {
+        let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
+        let viewport = glam::Vec2::new(rect.width(), rect.height());
+        state.plane_click_at(cursor, viewport, filter_for(PickField::Direction))
+    });
+    crate::viewport::hover_plane_click(state, hit);
+    if response.clicked()
+        && let Some(h) = hit
+    {
+        let found = direction_from_click(state, h);
+        if let Some(p) = state.pull_pick.as_mut() {
+            p.rejected = found.is_none();
+            if found.is_some() {
+                p.clicked = found;
+            }
+        }
+    }
 }
 
 /// Der Richtungsbezug des Treffers `pick`; `None` (mit der Meldung `pull-direction-bad` in der

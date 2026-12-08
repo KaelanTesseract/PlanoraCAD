@@ -2699,6 +2699,7 @@ pub enum AnalysisRow {
     Curvature,
     MinRadius,
     Draft,
+    Accessibility,
 }
 
 impl AnalysisRow {
@@ -2711,8 +2712,7 @@ impl AnalysisRow {
             planora_feature::AnalysisKind::Curvature(_) => AnalysisRow::Curvature,
             planora_feature::AnalysisKind::MinRadius(_) => AnalysisRow::MinRadius,
             planora_feature::AnalysisKind::Draft(_) => AnalysisRow::Draft,
-            // Bis Task 9: Zeile mit dem Krümmungssymbol.
-            planora_feature::AnalysisKind::Accessibility(_) => AnalysisRow::Curvature,
+            planora_feature::AnalysisKind::Accessibility(_) => AnalysisRow::Accessibility,
         }
     }
 }
@@ -2783,6 +2783,18 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
             };
             (warn, hint)
         }
+        AnalysisRow::Accessibility => {
+            let warn = crate::zebra::has_warning(state, id);
+            // Ohne Warnung kann eine Zugänglichkeit ohne freie Ebene noch einen Hinweis haben
+            // (`access-too-many`).
+            let own = crate::zebra::row_hint(state, id);
+            let hint = if warn || !own.is_empty() {
+                own
+            } else {
+                tr!("tree-access-hint")
+            };
+            (warn, hint)
+        }
     }
 }
 
@@ -2835,6 +2847,9 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 }
                 AnalysisRow::Draft => {
                     crate::draft_dialog::paint_row_glyph(p, rect, dark);
+                }
+                AnalysisRow::Accessibility => {
+                    crate::access_dialog::paint_row_glyph(p, rect, dark);
                 }
                 AnalysisRow::Zebra => {
                     crate::zebra_dialog::paint_row_glyph(p, rect, dark);
@@ -3099,6 +3114,12 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Zugänglichkeit“: ebenso.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.access_pick.is_some() => {
+            if let Some(p) = state.access_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
         // Offenes Befehlsfenster „Minimalradius“: ebenso.
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
             if state.min_radius_pick.is_some() =>
@@ -3135,6 +3156,7 @@ fn run(state: &mut AppState, action: Action) {
             Some(AnalysisRow::Curvature) => state.curvature_edit_request = Some(id),
             Some(AnalysisRow::MinRadius) => state.min_radius_edit_request = Some(id),
             Some(AnalysisRow::Draft) => state.draft_edit_request = Some(id),
+            Some(AnalysisRow::Accessibility) => state.access_edit_request = Some(id),
             None => {}
         },
         Action::RenameAnalysis(id) => {

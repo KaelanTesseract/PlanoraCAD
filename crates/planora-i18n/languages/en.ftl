@@ -4909,3 +4909,15 @@ draft-pick-direction = Click an edge, face, plane or origin plane in the view, o
 draft-gone = The draft analysis no longer exists; the changes were discarded.
 tree-draft-hint = Draft analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 tree-direction-pick-hint = A click takes it as the direction in the open window.
+
+# Accessibility: "Accessibility Analysis" window (10g)
+menu-inspect-accessibility = Accessibility Analysis…
+action-accessibility-analysis = Accessibility Analysis
+access-title = Accessibility Analysis
+access-direction = Direction
+access-sides = Change Direction
+access-one = Direction 1
+access-flipped = Direction 2 (Flipped)
+access-both = Both
+access-gone = The accessibility analysis no longer exists; the changes were discarded.
+tree-access-hint = Accessibility analysis: click selects it; double-click opens "Edit"; right-click shows more commands.

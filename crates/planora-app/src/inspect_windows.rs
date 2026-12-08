@@ -1,5 +1,5 @@
 //! Die Befehlsfenster unter „Prüfen“ (Schwerpunkt, Querschnitt, Interferenz, Zebra,
-//! Krümmungskarte, Minimalradius, Entformschräge) schließen sich gegenseitig: nur eines wählt in der Ansicht.
+//! Krümmungskarte, Minimalradius, Entformschräge, Zugänglichkeit) schließen sich gegenseitig: nur eines wählt in der Ansicht.
 //! Die Liste dieser Fenster steht nur hier ([`InspectWindow::ALL`]); ein neues Prüffenster
 //! ergänzt sie an dieser einen Stelle.
 //!
@@ -25,11 +25,12 @@ pub enum InspectWindow {
     Curvature,
     MinRadius,
     Draft,
+    Accessibility,
 }
 
 impl InspectWindow {
     /// Alle Prüffenster.
-    pub const ALL: [InspectWindow; 7] = [
+    pub const ALL: [InspectWindow; 8] = [
         InspectWindow::CenterOfMass,
         InspectWindow::Section,
         InspectWindow::Interference,
@@ -37,6 +38,7 @@ impl InspectWindow {
         InspectWindow::Curvature,
         InspectWindow::MinRadius,
         InspectWindow::Draft,
+        InspectWindow::Accessibility,
     ];
 
     /// Schließt dieses Fenster des Tabs samt Wahlmodus und Vorschau (ohne Wirkung auf das
@@ -54,6 +56,7 @@ impl InspectWindow {
             InspectWindow::Curvature => crate::curvature_map_dialog::close(tab),
             InspectWindow::MinRadius => crate::min_radius_dialog::close(tab),
             InspectWindow::Draft => crate::draft_dialog::close(tab),
+            InspectWindow::Accessibility => crate::access_dialog::close(tab),
         }
     }
 
@@ -68,6 +71,7 @@ impl InspectWindow {
             InspectWindow::Curvature => state.curvature_pick.is_some(),
             InspectWindow::MinRadius => state.min_radius_pick.is_some(),
             InspectWindow::Draft => state.draft_pick.is_some(),
+            InspectWindow::Accessibility => state.access_pick.is_some(),
         }
     }
 }

@@ -239,6 +239,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::CurvatureMap => crate::curvature_map_dialog::open(ws),
         Action::MinimumRadius => crate::min_radius_dialog::open(ws),
         Action::DraftAnalysis => crate::draft_dialog::open(ws),
+        Action::AccessibilityAnalysis => crate::access_dialog::open(ws),
         Action::SketchRedefinePlane => {
             let state = &mut ws.active_tab_mut().state;
             let sketch = state

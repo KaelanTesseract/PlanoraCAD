@@ -1,6 +1,7 @@
 //! PlanoraCAD – Anwendungslogik und Oberfläche.
 
 pub mod about_dialog;
+pub mod access_dialog;
 pub mod access_layers;
 pub mod addins_window;
 pub mod app;

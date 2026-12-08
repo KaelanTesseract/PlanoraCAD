@@ -467,28 +467,7 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
         inspect_windows::pick_input(response, rect, state, pick_mode);
         return;
     }
-    if let Some(p) = state.draft_pick.as_mut() {
-        p.hover = None;
-    }
-    // Wie im Ebenen-Fenster: auch die Grundebenen (hinter Flächen) sind wählbar.
-    let hit = response.hover_pos().and_then(|p| {
-        let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
-        let viewport = glam::Vec2::new(rect.width(), rect.height());
-        let filter = crate::pull_pick::filter_for(PickField::Direction);
-        state.plane_click_at(cursor, viewport, filter)
-    });
-    crate::viewport::hover_plane_click(state, hit);
-    if response.clicked()
-        && let Some(h) = hit
-    {
-        let found = crate::pull_pick::direction_from_click(state, h);
-        if let Some(p) = state.pull_pick.as_mut() {
-            p.rejected = found.is_none();
-            if found.is_some() {
-                p.clicked = found;
-            }
-        }
-    }
+    crate::pull_pick::pick_input(response, rect, state, pick_mode);
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.

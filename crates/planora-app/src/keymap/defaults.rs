@@ -179,6 +179,10 @@ action_table! {
     /// Schräge, Toleranzzone und Deckkraft; ohne Vorgabetaste wie in Fusion, belegbar. In einer
     /// Zeichnung und in alten Versionen ohne Wirkung.
     DraftAnalysis, "pruefen.entformschraege", "action-draft-analysis", All, [];
+    /// Fusion „Zugänglichkeit“ (Accessibility Analysis, Prüfen): Fenster mit Körpern, Richtung,
+    /// „Richtung ändern“ und Deckkraft; ohne Vorgabetaste wie in Fusion, belegbar. In einer
+    /// Zeichnung und in alten Versionen ohne Wirkung.
+    AccessibilityAnalysis, "pruefen.zugaenglichkeit", "action-accessibility-analysis", All, [];
     /// Fusion „Krümmungskarte“ (Prüfen): Fenster mit Körpern, Art, Darstellung, Skala bzw.
     /// Grenze und Deckkraft; ohne Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und
     /// in alten Versionen ohne Wirkung.

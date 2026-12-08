@@ -36,10 +36,20 @@ pub fn bodies_center(state: &AppState, bodies: &[BodyKey]) -> Option<DVec3> {
 /// Fuß und Richtungen der Pfeile des offenen Fensters mit Richtung ([`AppState::pull_pick`]);
 /// `None` ohne Fenster, ohne Körper oder wenn die Richtung sich nicht auflöst.
 pub fn arrow_of(state: &AppState) -> Option<(DVec3, Vec<DVec3>)> {
-    let (bodies, direction) = state.pull_pick.as_ref()?.arrow.as_ref()?;
+    let pick = state.pull_pick.as_ref()?;
+    let (bodies, direction) = pick.arrow.as_ref()?;
     let d = crate::direction_cache::resolved_direction(state, &direction.reference)?;
     let origin = bodies_center(state, bodies)?;
-    Some((origin, vec![if direction.flip { -d } else { d }]))
+    let d = if direction.flip { -d } else { d };
+    // „Beide“ (Zugänglichkeit): auch der umgekehrte Pfeil.
+    Some((
+        origin,
+        if pick.arrow_both {
+            vec![d, -d]
+        } else {
+            vec![d]
+        },
+    ))
 }
 
 /// Fuß und Spitze des Pfeils von `origin` in Richtung `dir` auf dem Bildschirm (`ARROW_PX`

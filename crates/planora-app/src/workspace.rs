@@ -159,6 +159,10 @@ pub struct DocTab {
     /// [`crate::state::AppState::draft_pick`], [`crate::state::AppState::pull_pick`] und
     /// [`crate::state::AppState::draft_preview`].
     pub draft_dialog: Option<crate::draft_dialog::DraftDialog>,
+    /// Befehlsfenster „Zugänglichkeit“ (Prüfen, 10g): wie `draft_dialog` über
+    /// [`crate::state::AppState::access_pick`], [`crate::state::AppState::pull_pick`] und
+    /// [`crate::state::AppState::access_preview`].
+    pub access_dialog: Option<crate::access_dialog::AccessDialog>,
     /// Anzeigename ohne `.pcad`, bzw. „Unbenannt n“.
     pub name: String,
     pub path: Option<NodePath>,
@@ -247,6 +251,7 @@ impl DocTab {
             curvature_map_dialog: None,
             min_radius_dialog: None,
             draft_dialog: None,
+            access_dialog: None,
             name,
             path: None,
             store: None,
@@ -1266,6 +1271,7 @@ impl DocTab {
         crate::curvature_map_dialog::close(self);
         crate::min_radius_dialog::close(self);
         crate::draft_dialog::close(self);
+        crate::access_dialog::close(self);
         self.reload_parameter_dialog();
     }
 
