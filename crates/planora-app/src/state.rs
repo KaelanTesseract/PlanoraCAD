@@ -493,6 +493,8 @@ pub struct AppState {
     pub min_radius_preview: Option<crate::curvature_map::MinRadiusPreview>,
     /// Vorschau des offenen Fensters „Entformschräge“ (wie `curvature_preview`).
     pub draft_preview: Option<crate::curvature_map::DraftPreview>,
+    /// Vorschau des offenen Fensters „Zugänglichkeit“ (wie `curvature_preview`).
+    pub access_preview: Option<crate::curvature_map::AccessPreview>,
     /// Aufgelöste Richtungsbezüge je Körper- und Dokumentstand ([`crate::direction_cache`]).
     pub direction_cache: crate::direction_cache::DirectionCache,
     /// Kleinster Radius der Minimalradius-Analysen je Körper, im Hintergrund gerechnet (10f);
@@ -547,6 +549,12 @@ pub struct AppState {
     /// Wunsch aus dem Browser, das Fenster „Entformschräge“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub draft_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Zugänglichkeit“: Klicks auf Körper in Ansicht und Browser füllen
+    /// dessen Feld „Körper“ (wie [`AppState::curvature_pick`]).
+    pub access_pick: Option<crate::center_of_mass::ComPick>,
+    /// Wunsch aus dem Browser, das Fenster „Zugänglichkeit“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub access_edit_request: Option<u32>,
     /// Offenes Befehlsfenster „Minimalradius“: Klicks auf Körper in Ansicht und Browser füllen
     /// dessen Feld „Körper“ (wie [`AppState::zebra_pick`]).
     pub min_radius_pick: Option<crate::center_of_mass::ComPick>,
@@ -1250,6 +1258,7 @@ impl AppState {
             curvature_preview: None,
             min_radius_preview: None,
             draft_preview: None,
+            access_preview: None,
             direction_cache: Default::default(),
             min_radius_cache: Default::default(),
             sharp_edges: Default::default(),
@@ -1270,6 +1279,8 @@ impl AppState {
             curvature_edit_request: None,
             draft_pick: None,
             draft_edit_request: None,
+            access_pick: None,
+            access_edit_request: None,
             min_radius_pick: None,
             min_radius_edit_request: None,
             analysis_rename_draft: None,

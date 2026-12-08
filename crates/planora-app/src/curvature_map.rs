@@ -4,9 +4,11 @@
 
 use crate::state::AppState;
 use planora_drawing::BodyKey;
-use planora_feature::{CurvatureDef, CurvatureKind, CurvatureStyle, DraftDef, MinRadiusDef};
+use planora_feature::{
+    AccessibilityDef, CurvatureDef, CurvatureKind, CurvatureStyle, DraftDef, MinRadiusDef,
+};
 use planora_math::DVec3;
-use planora_render::analysis::{CurvatureLook, CurvatureMode, DraftLook, gauss_factor};
+use planora_render::analysis::{AccessLook, CurvatureLook, CurvatureMode, DraftLook, gauss_factor};
 use std::collections::HashSet;
 
 /// Vorschau des offenen Fensters „Krümmungskarte“: neue Analyse (`editing == None`) oder die
@@ -29,6 +31,13 @@ pub struct MinRadiusPreview {
 pub struct DraftPreview {
     pub editing: Option<u32>,
     pub def: DraftDef,
+}
+
+/// Vorschau des offenen Fensters „Zugänglichkeit“ (wie [`CurvaturePreview`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessPreview {
+    pub editing: Option<u32>,
+    pub def: AccessibilityDef,
 }
 
 /// Bezugslänge `L` der Gauß-Krümmung in mm: Raumdiagonale der gemeinsamen Hülle
@@ -110,4 +119,13 @@ pub fn draft_look(state: &AppState, def: &DraftDef) -> Option<DraftLook> {
         opacity: def.opacity_pct as f32 / 100.0,
         high_quality: def.high_quality,
     })
+}
+
+/// Aussehen der Zugänglichkeit `def` mit ihren Ebenen `layers` (`[A, B]`, −1 = keine; je Bild
+/// verteilt von [`crate::access_layers`]).
+pub fn access_look(def: &AccessibilityDef, layers: [i32; 2]) -> AccessLook {
+    AccessLook {
+        layers,
+        opacity: def.opacity_pct as f32 / 100.0,
+    }
 }

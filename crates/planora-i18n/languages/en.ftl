@@ -4681,6 +4681,7 @@ analysis-ok = OK
 analysis-body-gone = (body no longer exists)
 analysis-no-bodies = No bodies left
 draft-direction-gone = Direction missing
+access-too-many = Too many accessibility analyses visible
 tree-folder-analysis = Analysis
 tree-analysis-hint = Center of mass analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 props-analysis-coords = Coordinates (world)

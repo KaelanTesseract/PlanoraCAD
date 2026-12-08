@@ -2719,8 +2719,11 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
         }
         AnalysisRow::Curvature => {
             let warn = crate::zebra::has_warning(state, id);
-            let hint = if warn {
-                crate::zebra::row_hint(state, id)
+            // Ohne Warnung kann eine Zugänglichkeit ohne freie Ebene noch einen Hinweis haben
+            // (`access-too-many`).
+            let own = crate::zebra::row_hint(state, id);
+            let hint = if warn || !own.is_empty() {
+                own
             } else {
                 tr!("tree-curvature-hint")
             };

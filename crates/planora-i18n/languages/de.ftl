@@ -4662,6 +4662,7 @@ analysis-ok = OK
 analysis-body-gone = (Körper nicht mehr vorhanden)
 analysis-no-bodies = Keine Körper mehr vorhanden
 draft-direction-gone = Richtung fehlt
+access-too-many = Zu viele Zugänglichkeitsanalysen sichtbar
 tree-folder-analysis = Analyse
 tree-analysis-hint = Schwerpunkt-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 props-analysis-coords = Koordinaten (Welt)
