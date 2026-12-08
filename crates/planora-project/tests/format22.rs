@@ -226,7 +226,7 @@ fn box_id(s: &Snapshot) -> u64 {
 
 #[test]
 fn format_version_is_27() {
-    assert_eq!(FORMAT_VERSION, 31);
+    assert_eq!(FORMAT_VERSION, 32);
 }
 
 /// Jede vorhandene Testdatei lädt und wird bytegleich wieder geschrieben, mit ihrem Format
