@@ -106,10 +106,10 @@ pub use plugin_bodies::{
     DocumentMeshLimitGuard, ExtrudeDirection, MAX_BODY_OPS, MAX_DOCUMENT_PLUGIN_MESH_BYTES,
     MAX_FOLDER_CHARS, MAX_NOTE_CHARS, MAX_PARAMS_BYTES, MAX_PROFILE_POINTS, MAX_STEP_BODY_BYTES,
     MeshTable, NewPluginBody, NewRecipe, PluginBody, PluginBodyOp, PluginRecipe, Probe,
-    RecipeError, UserPose, UserSet, apply_mesh_effects, build_recipe, check_mesh_total,
-    check_props, check_step_total, document_mesh_limit, limit_document_mesh_for_tests,
-    merge_step_shapes, mesh_bytes, probe_recipe, recipe_builds, recipe_shape, rigid_pose,
-    step_shape_from_bytes,
+    RecipeError, UserPose, UserSet, apply_mesh_effects, build_recipe, check_compound_recipe,
+    check_mesh_total, check_props, check_step_total, document_mesh_limit,
+    limit_document_mesh_for_tests, merge_step_shapes, mesh_bytes, probe_recipe, recipe_builds,
+    recipe_shape, rigid_pose, step_shape_from_bytes,
 };
 pub use plugin_sections::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData,

@@ -361,21 +361,24 @@ fn check_recipe_range(recipe: &NewRecipe) -> Result<(), RecipeError> {
                 && in_range(*angle_deg)
         }
         NewRecipe::Step { offset, .. } | NewRecipe::Mesh { offset, .. } => v3_in_range(*offset),
-        NewRecipe::Compound(r) => {
-            return match r.steps.iter().position(|s| !step_in_range(s)) {
-                None => Ok(()),
-                Some(i) => Err(invalid(step_text(
-                    i + 1,
-                    step_key(&r.steps[i]),
-                    tr!("feature-plugin-body-range"),
-                ))),
-            };
-        }
+        NewRecipe::Compound(r) => return check_compound_range(r),
     };
     if good {
         Ok(())
     } else {
         Err(invalid(tr!("feature-plugin-body-range")))
+    }
+}
+
+/// Bereichsprüfung eines Verbunds; der Fehler nennt den ersten Schritt außerhalb des Bereichs.
+fn check_compound_range(r: &CompoundRecipe) -> Result<(), RecipeError> {
+    match r.steps.iter().position(|s| !step_in_range(s)) {
+        None => Ok(()),
+        Some(i) => Err(invalid(step_text(
+            i + 1,
+            step_key(&r.steps[i]),
+            tr!("feature-plugin-body-range"),
+        ))),
     }
 }
 
@@ -521,6 +524,14 @@ fn check_compound(kernel: &AnalyticKernel, r: &CompoundRecipe) -> Result<(), Rec
         }
     }
     Ok(())
+}
+
+/// Die Grenzen, die [`build_recipe`] vor dem Bau eines Verbunds prüft (Zahlenbereich, Aufbau,
+/// Punkte über alle Schritte, geschlossene Konturen), ohne zu bauen. Das Lesen einer Datei
+/// nutzt sie, damit eine manipulierte Anleitung nicht erst den Kern erreicht.
+pub fn check_compound_recipe(r: &CompoundRecipe) -> Result<(), RecipeError> {
+    check_compound_range(r)?;
+    check_compound(&AnalyticKernel::default(), r)
 }
 
 /// Baut den Körper (Herkunft `origin` an allen Flächen); dieselbe Funktion prüft beim Schreiben

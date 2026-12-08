@@ -1,0 +1,132 @@
+{
+  "format": 27,
+  "marker": 2,
+  "naechste_id": 3,
+  "features": [
+    {
+      "id": 1,
+      "name": "Plug-in-Block",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "plugin_koerper",
+        "besitzer": "dev.example.block",
+        "besitzer_name": "Beispiel-Block",
+        "anleitung": {
+          "typ": "extrudieren",
+          "ebene": {
+            "ursprung": [
+              1.5,
+              -2.25,
+              3.0
+            ],
+            "x": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "y": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "z": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "profil": {
+            "aussen": {
+              "start": [
+                0.0,
+                0.0
+              ],
+              "segmente": [
+                {
+                  "typ": "linie",
+                  "bis": [
+                    20.0,
+                    0.0
+                  ]
+                },
+                {
+                  "typ": "linie",
+                  "bis": [
+                    20.0,
+                    10.0
+                  ]
+                },
+                {
+                  "typ": "bogen",
+                  "mitte": [
+                    10.0,
+                    10.0
+                  ],
+                  "winkel": 3.141592653589793
+                },
+                {
+                  "typ": "linie",
+                  "bis": [
+                    0.0,
+                    0.0
+                  ]
+                }
+              ]
+            },
+            "loecher": [
+              {
+                "start": [
+                  12.0,
+                  5.0
+                ],
+                "segmente": [
+                  {
+                    "typ": "bogen",
+                    "mitte": [
+                      10.0,
+                      5.0
+                    ],
+                    "winkel": 6.283185307179586
+                  }
+                ]
+              }
+            ]
+          },
+          "tiefe": 7.5,
+          "richtung": "einseitig"
+        },
+        "farbe": 287454207,
+        "bemerkung": "Bemerkung",
+        "params": "eyJhIjoxfQ=="
+      }
+    },
+    {
+      "id": 2,
+      "name": "Quader1",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "quader",
+        "groesse": [
+          40.0,
+          20.0,
+          10.0
+        ],
+        "ursprung": [
+          50.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "erscheinungsbilder": {
+    "entwurf": [
+      {
+        "kennung": "user-app-1",
+        "name": "Meine Farbe",
+        "farbe": "#0c2238",
+        "glanz": "glaenzend"
+      }
+    ]
+  }
+}

@@ -3551,6 +3551,7 @@ name = "planora-project"
 version = "0.0.2-dev.6"
 dependencies = [
  "image",
+ "planora-compound",
  "planora-drawing",
  "planora-exchange",
  "planora-feature",
