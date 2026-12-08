@@ -103,7 +103,7 @@ fn draft_bumps_to_32() {
     }
     // Vorgaben stehen nicht in der Datei; Winkel stehen immer da.
     let e = list[0].as_object().unwrap();
-    for key in ["umkehren", "toleranz", "hohe_qualitaet", "sichtbar"] {
+    for key in ["umkehren", "toleranz", "hohe_qualitaet", "aus"] {
         assert!(!e.contains_key(key), "default draft writes {key}: {e:?}");
     }
     assert_eq!(e["richtung"], serde_json::json!({"achse": "z"}));
@@ -130,7 +130,7 @@ fn access_bumps_to_32() {
         assert!(m.get(other).is_none(), "{other} written: {m}");
     }
     let z = list[0].as_object().unwrap();
-    assert!(!z.contains_key("sichtbar"));
+    assert!(!z.contains_key("aus"));
     assert_eq!(z["richtung"], serde_json::json!({"achse": "x"}));
     assert_eq!(z["seiten"], "eins");
     assert_eq!(z["deckkraft"], 100);
@@ -195,6 +195,7 @@ fn format_32_roundtrip_all_direction_kinds() {
         ids.push(d.add_accessibility(acc));
     }
     d.set_analysis_visible(ids[2], false);
+    d.set_analysis_visible(ids[3], false);
     d.rename_analysis(ids[3], "Haube".into());
     let snap = d.snapshot();
     let text = encode_version(&snap).unwrap();
@@ -205,6 +206,8 @@ fn format_32_roundtrip_all_direction_kinds() {
     let order: Vec<u32> = back.materials.analyses.iter().map(|a| a.id).collect();
     assert_eq!(order, (1..=16).collect::<Vec<u32>>());
     assert!(!back.materials.analyses[2].visible);
+    assert!(!back.materials.analyses[3].visible);
+    assert!(back.materials.analyses[4].visible);
     assert_eq!(back.materials.analyses[3].name, "Haube");
     assert_eq!(back.materials.next_analysis, 17);
     assert_eq!(encode_version(&back).unwrap(), text);

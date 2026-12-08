@@ -3432,7 +3432,7 @@ fn draft_to(a: &Analysis, def: &DraftDef) -> EntformungDto {
     EntformungDto {
         kennung: u64::from(a.id),
         name: a.name.clone(),
-        sichtbar: a.visible,
+        aus: !a.visible,
         koerper: body_keys_to(&def.bodies),
         richtung: direction_to(&def.direction.reference),
         umkehren: def.direction.flip,
@@ -3450,7 +3450,7 @@ fn access_to(a: &Analysis, def: &AccessibilityDef) -> ZugaenglichkeitDto {
     ZugaenglichkeitDto {
         kennung: u64::from(a.id),
         name: a.name.clone(),
-        sichtbar: a.visible,
+        aus: !a.visible,
         koerper: body_keys_to(&def.bodies),
         richtung: direction_to(&def.direction),
         seiten: match def.sides {
@@ -3489,7 +3489,7 @@ fn draft_from(origin: &str, id: u32, e: &EntformungDto, bodies: Vec<BodyKey>) ->
     Ok(Analysis {
         id,
         name: e.name.clone(),
-        visible: e.sichtbar,
+        visible: !e.aus,
         kind: AnalysisKind::Draft(def),
     })
 }
@@ -3521,7 +3521,7 @@ fn access_from(
     Ok(Analysis {
         id,
         name: z.name.clone(),
-        visible: z.sichtbar,
+        visible: !z.aus,
         kind: AnalysisKind::Accessibility(def),
     })
 }

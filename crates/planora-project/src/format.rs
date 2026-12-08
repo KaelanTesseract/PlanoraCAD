@@ -598,14 +598,6 @@ pub enum RichtungDto {
     Flaeche(FaceRefDto),
 }
 
-fn is_true(x: &bool) -> bool {
-    *x
-}
-
-fn default_true() -> bool {
-    true
-}
-
 /// Eine Entformschrägen-Analyse (ab Format 32). Winkel in Grad, auch bei ausgeschalteter
 /// Toleranzzone gespeichert; Schalterfelder stehen nur, wenn sie von der Vorgabe abweichen
 /// (sichtbar, nicht umgekehrt, Toleranz aus, normale Qualität).
@@ -613,9 +605,9 @@ fn default_true() -> bool {
 pub struct EntformungDto {
     pub kennung: u64,
     pub name: String,
-    /// Sichtbar; fehlt, wenn sichtbar.
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub sichtbar: bool,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
     #[serde(default, deserialize_with = "de_analysis_bodies")]
     pub koerper: Vec<[u64; 2]>,
     pub richtung: RichtungDto,
@@ -650,9 +642,9 @@ pub enum ZugaenglichkeitSeitenDto {
 pub struct ZugaenglichkeitDto {
     pub kennung: u64,
     pub name: String,
-    /// Sichtbar; fehlt, wenn sichtbar.
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub sichtbar: bool,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
     #[serde(default, deserialize_with = "de_analysis_bodies")]
     pub koerper: Vec<[u64; 2]>,
     pub richtung: RichtungDto,
