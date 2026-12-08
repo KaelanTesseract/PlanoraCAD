@@ -2968,6 +2968,8 @@ kernel-role-step-face = STEP-Fläche { $n }
 kernel-role-fillet = Rundung { $n }
 kernel-role-chamfer = Fase { $n }
 kernel-role-hole = Loch { $n }
+kernel-role-compound = { $key }: { $rest }
+kernel-role-compound-n = { $key } { $n }: { $rest }
 kernel-quoted = „{ $text }“
 
 ## Fehlermeldungen des STEP-Moduls

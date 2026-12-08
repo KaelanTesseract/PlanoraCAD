@@ -249,6 +249,21 @@ pub fn role_label(role: &str) -> String {
     if let Some(label) = numbered_role(role) {
         return label;
     }
+    // Verbund-Marke „korpus/Deckel“ oder „magnete#3/Wand 1“: Schlüssel und Rest einzeln.
+    if let Some((key, rest)) = role.split_once('/')
+        && !key.is_empty()
+        && !rest.is_empty()
+    {
+        let rest = role_label(rest);
+        return match key.rsplit_once('#') {
+            Some((name, n))
+                if !name.is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) =>
+            {
+                tr!("kernel-role-compound-n", key = name, n = n, rest = rest)
+            }
+            _ => tr!("kernel-role-compound", key = key, rest = rest),
+        };
+    }
     // „Loch 2, Wand 1“: Vorsatz und Rest einzeln.
     if let Some((head, rest)) = role.split_once(", ")
         && head.starts_with("Loch ")

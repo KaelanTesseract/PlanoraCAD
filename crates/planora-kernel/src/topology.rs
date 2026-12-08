@@ -99,6 +99,59 @@ impl Solid {
         }
     }
 
+    /// Stellt allen noch nicht zugewiesenen Marken (`origin == 0`) `prefix/` voran, etwa
+    /// `korpus/Deckel`. Bereits zugewiesene Marken und Flächen ohne Marke bleiben unverändert.
+    pub fn prefix_roles(&mut self, prefix: &str) {
+        let ids: Vec<Id<Face>> = self.faces.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if let Some(tag) = self.faces[id].tag.as_mut()
+                && tag.origin == 0
+            {
+                tag.role = format!("{prefix}/{}", tag.role);
+            }
+        }
+    }
+
+    /// Anzahl der Schalen.
+    pub fn shell_count(&self) -> usize {
+        self.shells.len()
+    }
+
+    /// Alle Kanten, deren eine Nachbarfläche `a` und deren andere `b` erfüllt (in beliebiger
+    /// Reihenfolge), aufsteigend nach Id, ohne Doppelte. Eine Naht (dieselbe Fläche auf beiden
+    /// Seiten) zählt, wenn diese Fläche `a` und `b` erfüllt. Flächen ohne Marke erfüllen nichts.
+    pub fn edges_between(
+        &self,
+        a: impl Fn(&FaceTag) -> bool,
+        b: impl Fn(&FaceTag) -> bool,
+    ) -> Vec<Id<Edge>> {
+        let mut uses: Vec<Vec<Id<Face>>> = vec![Vec::new(); self.edges.len()];
+        for (fid, f) in self.faces.iter() {
+            for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
+                for he in &lp.half_edges {
+                    if let Some(u) = uses.get_mut(he.edge.index()) {
+                        u.push(fid);
+                    }
+                }
+            }
+        }
+        let tag = |f: Id<Face>| self.faces[f].tag.as_ref();
+        self.edges
+            .iter()
+            .filter(|(eid, _)| {
+                let u = &uses[eid.index()];
+                let [f1, f2] = u[..] else {
+                    return false;
+                };
+                let (Some(t1), Some(t2)) = (tag(f1), tag(f2)) else {
+                    return false;
+                };
+                (a(t1) && b(t2)) || (b(t1) && a(t2))
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// Alle Flächen mit genau dieser Marke, aufsteigend nach Id.
     pub fn faces_with_tag(&self, tag: &FaceTag) -> Vec<Id<Face>> {
         self.faces
