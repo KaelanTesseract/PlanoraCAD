@@ -4680,6 +4680,7 @@ analysis-remove = Remove
 analysis-ok = OK
 analysis-body-gone = (body no longer exists)
 analysis-no-bodies = No bodies left
+draft-direction-gone = Direction missing
 tree-folder-analysis = Analysis
 tree-analysis-hint = Center of mass analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 props-analysis-coords = Coordinates (world)

@@ -1,9 +1,9 @@
-//! Flächenanalysen in der Modellansicht (Spec Zebra, Task 8; Krümmung 10f, Task 7): welche
-//! Analyse (Zebra, Krümmungskarte, Minimalradius) welchen Körper zeichnet, die Puffer dazu und
+//! Flächenanalysen in der Modellansicht (Spec Zebra, Task 8; Krümmung 10f, Task 7; Entformschräge
+//! 10g, Task 5): welche Analyse (Zebra, Krümmungskarte, Minimalradius, Entformschräge) welchen Körper zeichnet, die Puffer dazu und
 //! was die Ansicht je Bild zeichnet. Die Puffer baut nur [`sync`] (je Bild vor dem Zeichnen);
 //! die Szene ([`AppState::rebuild_scene`]) baut sie nie.
 
-use crate::curvature_map::{curvature_look, min_radius_look};
+use crate::curvature_map::{curvature_look, draft_direction, draft_look, min_radius_look};
 use crate::state::{AppState, Body, BodyKind};
 use planora_drawing::BodyKey;
 use planora_feature::{SurfaceRef, ZebraDef, ZebraDirection, ZebraView};
@@ -42,6 +42,7 @@ enum SurfaceKind {
     Zebra,
     Curvature,
     MinRadius,
+    Draft,
 }
 
 fn kind_of(def: SurfaceRef<'_>) -> SurfaceKind {
@@ -49,16 +50,32 @@ fn kind_of(def: SurfaceRef<'_>) -> SurfaceKind {
         SurfaceRef::Zebra(_) => SurfaceKind::Zebra,
         SurfaceRef::Curvature(_) => SurfaceKind::Curvature,
         SurfaceRef::MinRadius(_) => SurfaceKind::MinRadius,
-        // Entformschräge und Zugänglichkeit bekommen Platz und Farbe erst später ([`colours`]
-        // schließt sie bis dahin aus); die Zebra-Art ist hier nur der unschädliche Ersatz.
-        SurfaceRef::Draft(_) | SurfaceRef::Accessibility(_) => SurfaceKind::Zebra,
+        SurfaceRef::Draft(_) => SurfaceKind::Draft,
+        // Zugänglichkeit bekommt Platz und Farbe erst später ([`counts`] schließt sie bis dahin
+        // aus); die Zebra-Art ist hier nur der unschädliche Ersatz.
+        SurfaceRef::Accessibility(_) => SurfaceKind::Zebra,
     }
 }
 
-/// Färbt die Analyse die Körperflächen schon über die Plätze dieses Moduls? Entformschräge und
-/// Zugänglichkeit noch nicht: sie bekommen weder Platz noch Farbe.
-fn colours(def: SurfaceRef<'_>) -> bool {
-    !matches!(def, SurfaceRef::Draft(_) | SurfaceRef::Accessibility(_))
+/// Gehört die Analyse schon zu den Flächenanalysen dieses Moduls? Zugänglichkeit noch nicht: sie
+/// bekommt weder Platz noch Farbe noch Warnung.
+fn counts(def: SurfaceRef<'_>) -> bool {
+    !matches!(def, SurfaceRef::Accessibility(_))
+}
+
+/// Hat `def` eine Entformrichtung verloren (nur Entformschräge: der Bezug löst sich am aktuellen
+/// Stand nicht mehr auf)? Andere Arten haben keine Richtung zu verlieren.
+fn direction_gone(state: &AppState, def: SurfaceRef<'_>) -> bool {
+    match def {
+        SurfaceRef::Draft(d) => draft_direction(state, d).is_none(),
+        _ => false,
+    }
+}
+
+/// Färbt die Analyse die Körperflächen über die Plätze dieses Moduls? Eine Entformschräge ohne
+/// auflösbare Richtung bekommt keinen Platz (der Körper behält seine Farbe).
+fn colours(state: &AppState, def: SurfaceRef<'_>) -> bool {
+    counts(def) && !direction_gone(state, def)
 }
 
 /// Schlüssel des Baus: `bodies_revision`, Zuordnung der sichtbaren analysierten Körper und die
@@ -104,7 +121,7 @@ fn next_version() -> u64 {
 }
 
 /// Die Vorschau des offenen Flächenanalyse-Fensters: die erste gesetzte von Zebra-,
-/// Krümmungs- und Minimalradius-Vorschau, mit der bearbeiteten Kennung (`None`: neue Analyse).
+/// Krümmungs-, Minimalradius- und Entformschrägen-Vorschau, mit der bearbeiteten Kennung (`None`: neue Analyse).
 /// Die Fenster schließen sich gegenseitig, es ist höchstens eine gesetzt.
 pub fn active_preview(state: &AppState) -> Option<(Option<u32>, SurfaceRef<'_>)> {
     let zebra = state
@@ -119,19 +136,28 @@ pub fn active_preview(state: &AppState) -> Option<(Option<u32>, SurfaceRef<'_>)>
         .min_radius_preview
         .as_ref()
         .map(|p| (p.editing, SurfaceRef::MinRadius(&p.def)));
+    let draft = state
+        .draft_preview
+        .as_ref()
+        .map(|p| (p.editing, SurfaceRef::Draft(&p.def)));
     debug_assert!(
-        [zebra.is_some(), curvature.is_some(), min_radius.is_some()]
-            .into_iter()
-            .filter(|&set| set)
-            .count()
+        [
+            zebra.is_some(),
+            curvature.is_some(),
+            min_radius.is_some(),
+            draft.is_some()
+        ]
+        .into_iter()
+        .filter(|&set| set)
+        .count()
             <= 1,
         "at most one surface analysis preview"
     );
-    zebra.or(curvature).or(min_radius)
+    zebra.or(curvature).or(min_radius).or(draft)
 }
 
 /// Je vorhandenem Körper (Index in `state.bodies`, aufsteigend) seine Flächenanalyse (Zebra,
-/// Krümmungskarte oder Minimalradius, gemeinsam): die zuletzt angelegte sichtbare (größte
+/// Krümmungskarte, Minimalradius oder Entformschräge, gemeinsam): die zuletzt angelegte sichtbare (größte
 /// Kennung). Die Vorschau ([`active_preview`]) ohne `editing` gilt als neueste; mit `editing`
 /// ersetzt sie diese Analyse (auch wenn sie ausgeblendet ist) und hat deren Alter.
 /// Gelöschte oder zurückgerollte Körper fehlen; ausgeblendete Körper sind dabei.
@@ -154,14 +180,14 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
     let preview = active_preview(state);
     let editing = preview.and_then(|(editing, _)| editing);
     for a in &state.document.materials().analyses {
-        let Some(def) = a.surface().filter(|&d| colours(d)) else {
+        let Some(def) = a.surface().filter(|&d| colours(state, d)) else {
             continue;
         };
         if a.visible && Some(a.id) != editing {
             offer(def.bodies(), u64::from(a.id), Owner::Analysis(a.id));
         }
     }
-    if let Some((editing, def)) = preview {
+    if let Some((editing, def)) = preview.filter(|&(_, d)| colours(state, d)) {
         offer(
             def.bodies(),
             editing.map_or(u64::MAX, u64::from),
@@ -223,20 +249,24 @@ fn def_of(state: &AppState, owner: Owner) -> Option<SurfaceRef<'_>> {
             .document
             .analysis(id)?
             .surface()
-            .filter(|&d| colours(d)),
+            .filter(|&d| colours(state, d)),
         Owner::Preview => active_preview(state).map(|(_, def)| def),
     }
 }
 
 /// Parameter des Platzes von `owner` für ein Bild mit der Kamera `camera`: Zebra-Streifen,
-/// Krümmungskarte (Gauß-Skala über die Bezugslänge ihrer Körper am aktuellen Stand) oder
-/// Minimalradius. Ohne Eingaben (kann zwischen Abstimmung und Bild nicht vorkommen): Zebra-Vorgaben.
+/// Krümmungskarte (Gauß-Skala über die Bezugslänge ihrer Körper am aktuellen Stand),
+/// Minimalradius oder Entformschräge. Ohne Eingaben (kann zwischen Abstimmung und Bild nicht vorkommen): Zebra-Vorgaben.
 fn params_for(state: &AppState, owner: Owner, camera: &OrbitCamera) -> AnalysisParams {
     match def_of(state, owner) {
         Some(SurfaceRef::Zebra(def)) => AnalysisParams::zebra(&look_for(def, camera)),
         Some(SurfaceRef::Curvature(def)) => AnalysisParams::curvature(&curvature_look(state, def)),
         Some(SurfaceRef::MinRadius(def)) => AnalysisParams::curvature(&min_radius_look(def)),
-        Some(SurfaceRef::Draft(_) | SurfaceRef::Accessibility(_)) | None => {
+        Some(SurfaceRef::Draft(def)) => draft_look(state, def).map_or_else(
+            || AnalysisParams::zebra(&look_for(&ZebraDef::new(Vec::new()), camera)),
+            |look| AnalysisParams::draft(&look),
+        ),
+        Some(SurfaceRef::Accessibility(_)) | None => {
             AnalysisParams::zebra(&look_for(&ZebraDef::new(Vec::new()), camera))
         }
     }
@@ -300,18 +330,27 @@ fn counts_of(
     };
     if let Some(d) = data {
         for (body, &(fallback, pole)) in d.bodies.iter().zip(&d.body_fallbacks) {
-            if kind_of_body.get(body) == Some(&SurfaceKind::Zebra) {
-                now.fallback_faces += fallback;
-                now.pole_faces += pole;
-            } else {
-                now.grey_fallback_faces += fallback;
+            match kind_of_body.get(body) {
+                Some(SurfaceKind::Zebra) => {
+                    now.fallback_faces += fallback;
+                    now.pole_faces += pole;
+                }
+                // Die Entformschräge nimmt bei Flächen ohne genaue Normale die Netznormale: kein
+                // grauer Rückfall, kein Hinweis.
+                Some(SurfaceKind::Draft) => {}
+                _ => now.grey_fallback_faces += fallback,
             }
         }
     }
     let curvature_entries: Vec<(usize, u32)> = entries
         .iter()
         .copied()
-        .filter(|&(_, slot)| kinds[slot as usize] != SurfaceKind::Zebra)
+        .filter(|&(_, slot)| {
+            matches!(
+                kinds[slot as usize],
+                SurfaceKind::Curvature | SurfaceKind::MinRadius
+            )
+        })
         .collect();
     now.degenerate_faces = analysis_bodies(&state.bodies, &curvature_entries)
         .iter()
@@ -433,27 +472,43 @@ pub fn draw(state: &AppState, camera: &OrbitCamera) -> Option<AnalysisDraw> {
     })
 }
 
-/// Hat die Flächenanalyse `id` (Zebra, Krümmungskarte, Minimalradius) eine Warnung (keiner
-/// ihrer Körper ist am aktuellen Stand vorhanden)? Andere Analysen und unbekannte Kennungen:
-/// nein.
+/// Hat die Flächenanalyse `id` (Zebra, Krümmungskarte, Minimalradius, Entformschräge) eine
+/// Warnung (keiner ihrer Körper ist am aktuellen Stand vorhanden, oder die Entformrichtung
+/// fehlt)? Andere Analysen und unbekannte Kennungen: nein.
 pub fn has_warning(state: &AppState, id: u32) -> bool {
     let Some(def) = state
         .document
         .analysis(id)
         .and_then(|a| a.surface())
-        .filter(|&d| colours(d))
+        .filter(|&d| counts(d))
     else {
         return false;
     };
+    no_body_left(state, def) || direction_gone(state, def)
+}
+
+/// Ist keiner der Körper von `def` am aktuellen Stand vorhanden?
+fn no_body_left(state: &AppState, def: SurfaceRef<'_>) -> bool {
     !def.bodies()
         .iter()
         .any(|&key| crate::mass_cache::body_index(state, key).is_some())
 }
 
-/// Hinweis zur Zeile im Browser: bei einer Warnung „keine Körper“, sonst leer.
+/// Hinweis zur Zeile im Browser: bei einer Warnung „keine Körper“ oder „Richtung fehlt“, sonst
+/// leer.
 pub fn row_hint(state: &AppState, id: u32) -> String {
-    if has_warning(state, id) {
+    let Some(def) = state
+        .document
+        .analysis(id)
+        .and_then(|a| a.surface())
+        .filter(|&d| counts(d))
+    else {
+        return String::new();
+    };
+    if no_body_left(state, def) {
         tr!("analysis-no-bodies")
+    } else if direction_gone(state, def) {
+        tr!("draft-direction-gone")
     } else {
         String::new()
     }

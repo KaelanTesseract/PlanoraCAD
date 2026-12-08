@@ -4,9 +4,9 @@
 
 use crate::state::AppState;
 use planora_drawing::BodyKey;
-use planora_feature::{CurvatureDef, CurvatureKind, CurvatureStyle, MinRadiusDef};
+use planora_feature::{CurvatureDef, CurvatureKind, CurvatureStyle, DraftDef, MinRadiusDef};
 use planora_math::DVec3;
-use planora_render::analysis::{CurvatureLook, CurvatureMode, gauss_factor};
+use planora_render::analysis::{CurvatureLook, CurvatureMode, DraftLook, gauss_factor};
 use std::collections::HashSet;
 
 /// Vorschau des offenen Fensters „Krümmungskarte“: neue Analyse (`editing == None`) oder die
@@ -22,6 +22,13 @@ pub struct CurvaturePreview {
 pub struct MinRadiusPreview {
     pub editing: Option<u32>,
     pub def: MinRadiusDef,
+}
+
+/// Vorschau des offenen Fensters „Entformschräge“ (wie [`CurvaturePreview`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftPreview {
+    pub editing: Option<u32>,
+    pub def: DraftDef,
 }
 
 /// Bezugslänge `L` der Gauß-Krümmung in mm: Raumdiagonale der gemeinsamen Hülle
@@ -80,4 +87,29 @@ pub fn min_radius_look(def: &MinRadiusDef) -> CurvatureLook {
         opacity: def.opacity_pct as f32 / 100.0,
         high_quality: false,
     }
+}
+
+/// Richtung der Entformschräge `def` am aktuellen Stand (Umkehr angewandt); `None`, wenn der
+/// Bezug sich nicht mehr auflösen lässt (Fläche gelöscht, zurückgerollt oder nicht mehr eben).
+pub fn draft_direction(state: &AppState, def: &DraftDef) -> Option<DVec3> {
+    let solids = crate::plane_dialog::solids(state);
+    def.direction
+        .resolve(&state.document, &solids, &state.kernel.tolerance)
+        .ok()
+}
+
+/// Aussehen der Entformschräge `def` für ein Bild; `None`, wenn die Richtung nicht aufgelöst
+/// werden kann (dann färbt die Analyse nichts).
+pub fn draft_look(state: &AppState, def: &DraftDef) -> Option<DraftLook> {
+    let direction = draft_direction(state, def)?;
+    Some(DraftLook {
+        direction: direction.as_vec3(),
+        angle_neg: def.angle_neg as f32,
+        angle_pos: def.angle_pos as f32,
+        tolerance: def
+            .tolerance
+            .then_some((def.tolerance_neg as f32, def.tolerance_pos as f32)),
+        opacity: def.opacity_pct as f32 / 100.0,
+        high_quality: def.high_quality,
+    })
 }
