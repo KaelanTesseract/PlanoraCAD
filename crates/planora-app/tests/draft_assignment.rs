@@ -301,3 +301,77 @@ fn toggle_tolerance_keeps_values_in_preview() {
     let p = draw(a.st()).unwrap().params[0];
     assert_eq!(p.eye, [-2.0, 2.0, -5.0, 6.0], "values back");
 }
+
+/// Richtungsbezug über eine ebene Fläche des Körpers 0.
+fn face_direction(a: &App) -> DirectionRef {
+    let s = a.st();
+    let solid = &s.bodies[0].solid;
+    solid
+        .faces
+        .iter()
+        .find_map(|(id, _)| {
+            let r = FaceRef::from_face(solid, id, &s.kernel.tolerance).ok()?;
+            let d = DirectionRef::Face(r);
+            planora_feature::resolve_direction(&s.document, &d, &[solid], &s.kernel.tolerance)
+                .ok()
+                .map(|_| d)
+        })
+        .expect("a planar face")
+}
+
+#[test]
+fn face_direction_is_cached_per_revision_and_lost_with_the_face() {
+    let mut a = App::cubes("draft-cache", 1);
+    let r = face_direction(&a);
+    let def = DraftDef::new(
+        a.keys(&[0]),
+        PullDirection {
+            reference: r.clone(),
+            flip: false,
+        },
+    );
+    let id = a.state().document.add_draft(def);
+    assert_ne!(id, 0);
+    a.settle(3);
+    let misses = a.st().direction_cache.misses();
+    assert_eq!(
+        misses, 1,
+        "frames, browser hints and properties share one resolve"
+    );
+    for _ in 0..3 {
+        assert!(planora_app::direction_cache::resolved_direction(a.st(), &r).is_some());
+        assert!(!zebra::has_warning(a.st(), id));
+        zebra::row_hint(a.st(), id);
+    }
+    assert_eq!(
+        a.st().direction_cache.misses(),
+        misses,
+        "same revision: cache hit"
+    );
+
+    a.state().delete_body(0).unwrap();
+    a.settle(2);
+    assert_eq!(
+        planora_app::direction_cache::resolved_direction(a.st(), &r),
+        None
+    );
+    assert!(
+        a.st().direction_cache.misses() > misses,
+        "new revision: resolved again"
+    );
+    assert!(zebra::has_warning(a.st(), id));
+}
+
+#[test]
+fn rollback_invalidates_the_cached_direction() {
+    let mut a = App::cubes("draft-cache-rollback", 1);
+    let r = face_direction(&a);
+    assert!(planora_app::direction_cache::resolved_direction(a.st(), &r).is_some());
+    a.state().document.set_marker(0).unwrap();
+    a.state().refresh();
+    a.settle(1);
+    assert_eq!(
+        planora_app::direction_cache::resolved_direction(a.st(), &r),
+        None
+    );
+}

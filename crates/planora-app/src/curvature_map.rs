@@ -92,10 +92,8 @@ pub fn min_radius_look(def: &MinRadiusDef) -> CurvatureLook {
 /// Richtung der Entformschräge `def` am aktuellen Stand (Umkehr angewandt); `None`, wenn der
 /// Bezug sich nicht mehr auflösen lässt (Fläche gelöscht, zurückgerollt oder nicht mehr eben).
 pub fn draft_direction(state: &AppState, def: &DraftDef) -> Option<DVec3> {
-    let solids = crate::plane_dialog::solids(state);
-    def.direction
-        .resolve(&state.document, &solids, &state.kernel.tolerance)
-        .ok()
+    let d = crate::direction_cache::resolved_direction(state, &def.direction.reference)?;
+    Some(if def.direction.flip { -d } else { d })
 }
 
 /// Aussehen der Entformschräge `def` für ein Bild; `None`, wenn die Richtung nicht aufgelöst

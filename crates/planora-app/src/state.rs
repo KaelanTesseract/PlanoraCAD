@@ -493,6 +493,8 @@ pub struct AppState {
     pub min_radius_preview: Option<crate::curvature_map::MinRadiusPreview>,
     /// Vorschau des offenen Fensters „Entformschräge“ (wie `curvature_preview`).
     pub draft_preview: Option<crate::curvature_map::DraftPreview>,
+    /// Aufgelöste Richtungsbezüge je Körper- und Dokumentstand ([`crate::direction_cache`]).
+    pub direction_cache: crate::direction_cache::DirectionCache,
     /// Kleinster Radius der Minimalradius-Analysen je Körper, im Hintergrund gerechnet (10f);
     /// je Bild von der Ansicht nachgeführt, nie im Dokument.
     pub min_radius_cache: crate::min_radius_cache::MinRadiusCache,
@@ -1248,6 +1250,7 @@ impl AppState {
             curvature_preview: None,
             min_radius_preview: None,
             draft_preview: None,
+            direction_cache: Default::default(),
             min_radius_cache: Default::default(),
             sharp_edges: Default::default(),
             sharp_edge_cache: Default::default(),
