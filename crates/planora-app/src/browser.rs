@@ -3194,11 +3194,13 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked = Some(DirectionRef::Plane(PlaneBase::Standard(plane)));
             }
         }
-        Action::PickAxis(a) => {
+        Action::PickAxis(a) if crate::pull_pick::picking_direction(state) => {
             if let Some(p) = state.pull_pick.as_mut() {
                 p.clicked = Some(DirectionRef::Axis(a));
             }
         }
+        // Ohne Richtungswahl (Fenster gerade geschlossen) ohne Wirkung.
+        Action::PickAxis(_) => {}
         Action::Select(id)
             if crate::pull_pick::picking_direction(state)
                 && state

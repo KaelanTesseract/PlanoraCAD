@@ -470,17 +470,18 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
     if let Some(p) = state.draft_pick.as_mut() {
         p.hover = None;
     }
+    // Wie im Ebenen-Fenster: auch die Grundebenen (hinter Flächen) sind wählbar.
     let hit = response.hover_pos().and_then(|p| {
         let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
         let viewport = glam::Vec2::new(rect.width(), rect.height());
         let filter = crate::pull_pick::filter_for(PickField::Direction);
-        state.pick_with(cursor, viewport, filter)
+        state.plane_click_at(cursor, viewport, filter)
     });
-    state.set_hover(hit);
+    crate::viewport::hover_plane_click(state, hit);
     if response.clicked()
         && let Some(h) = hit
     {
-        let found = crate::pull_pick::direction_from_pick(state, h);
+        let found = crate::pull_pick::direction_from_click(state, h);
         if let Some(p) = state.pull_pick.as_mut() {
             p.rejected = found.is_none();
             if found.is_some() {
@@ -495,22 +496,12 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
     inspect_windows::pick_outlines(state, rect, state.draft_pick.as_ref())
 }
 
-/// Pfeil der Zugrichtung, solange das Fenster offen ist und die Richtung sich auflöst: an der
-/// Mitte der gewählten Körper.
+/// Pfeil der Zugrichtung, solange ein Fenster mit Richtung offen ist und die Richtung sich
+/// auflöst (auch bei ungültigen Winkeln): an der Mitte der gewählten Körper.
 pub fn paint_arrow(painter: &egui::Painter, rect: Rect, state: &AppState) {
-    if state.draft_pick.is_none() {
-        return;
+    if let Some((origin, dirs)) = crate::pull_arrow::arrow_of(state) {
+        crate::pull_arrow::paint(painter, rect, state, origin, &dirs);
     }
-    let Some(preview) = state.draft_preview.as_ref() else {
-        return;
-    };
-    let Some(dir) = crate::curvature_map::draft_direction(state, &preview.def) else {
-        return;
-    };
-    let Some(origin) = crate::pull_arrow::bodies_center(state, &preview.def.bodies) else {
-        return;
-    };
-    crate::pull_arrow::paint(painter, rect, state, origin, &[dir]);
 }
 
 /// Der Wahlmodus dieses Fensters.
@@ -628,6 +619,19 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             if pull.field != dialog.pick {
                 pull.field = dialog.pick;
                 pull.rejected = false;
+            }
+            // Pfeil aus den Eingaben, nicht aus der Vorschau (die fehlt bei ungültigen Winkeln).
+            let arrow = dialog.form.direction.clone().map(|reference| {
+                (
+                    dialog.form.bodies.clone(),
+                    PullDirection {
+                        reference,
+                        flip: dialog.form.flip,
+                    },
+                )
+            });
+            if pull.arrow != arrow {
+                pull.arrow = arrow;
             }
             tab.draft_dialog = Some(dialog);
         }

@@ -703,7 +703,10 @@ pub fn root_typing(ctx: &egui::Context) -> bool {
 /// ([`crate::keymap::settings_ui::is_capturing`]): die erfasste Taste löst nichts aus.
 /// Hervorhebung für einen Treffer im Wahlmodus: eine Grundebene über `origin_hover`, sonst
 /// wie gewohnt über `hover`.
-fn hover_plane_click(state: &mut AppState, hit: Option<crate::plane_dialog::PlaneClick>) {
+pub(crate) fn hover_plane_click(
+    state: &mut AppState,
+    hit: Option<crate::plane_dialog::PlaneClick>,
+) {
     use crate::plane_dialog::PlaneClick;
     match hit {
         Some(PlaneClick::Standard(p)) => {

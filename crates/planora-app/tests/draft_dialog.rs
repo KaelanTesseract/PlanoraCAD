@@ -67,6 +67,26 @@ impl Frame {
         self.seen.iter().filter(|s| s.text == text).count()
     }
 
+    /// Text des Zahlenfelds in der Zeile der `nth` (von oben) Beschriftung `label`: der nächste
+    /// Text rechts daneben auf derselben Höhe (ohne das Gradzeichen).
+    fn value_after(&self, label: &str, nth: usize) -> String {
+        let mut rows: Vec<&Seen> = self.seen.iter().filter(|s| s.text == label).collect();
+        rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let l = rows
+            .get(nth)
+            .unwrap_or_else(|| panic!("{label:?} #{nth} not visible: {:?}", self.all()));
+        self.seen
+            .iter()
+            .filter(|s| {
+                s.text != "°"
+                    && s.rect.left() > l.rect.right()
+                    && (s.rect.center().y - l.rect.center().y).abs() < 4.0
+            })
+            .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+            .map(|s| s.text.clone())
+            .unwrap_or_else(|| panic!("no field after {label:?}: {:?}", self.all()))
+    }
+
     fn all(&self) -> Vec<&str> {
         self.seen.iter().map(|s| s.text.as_str()).collect()
     }
@@ -315,7 +335,9 @@ fn defaults_shown() {
     ] {
         assert!(f.has(&tr(key)), "{key}: {:?}", f.all());
     }
-    assert!(f.has("-2") && f.has("2") && f.has("°"), "{:?}", f.all());
+    assert!(f.has("°"), "{:?}", f.all());
+    assert_eq!(f.value_after(&tr("draft-start"), 0), "-2");
+    assert_eq!(f.value_after(&tr("draft-stop"), 0), "2");
     // Toleranzzone aus: nur ein Paar Start/Stopp.
     assert_eq!(f.count(&tr("draft-start")), 1, "{:?}", f.all());
     assert!(!f.has("-3") && !f.has("3"), "{:?}", f.all());
@@ -401,7 +423,11 @@ fn ok_disabled_for_bad_angles() {
     // Start über 0°.
     a.dialog_mut().form.angle_neg = 1.0;
     let f = a.settle(2);
-    assert!(f.has("1"), "the bad value stays visible: {:?}", f.all());
+    assert_eq!(
+        f.value_after(&tr("draft-start"), 0),
+        "1",
+        "the bad value stays visible in the start field"
+    );
     assert!(a.dialog().unwrap().form.to_def().is_none());
     assert!(!a.dialog().unwrap().can_apply());
     a.click_text(&tr("analysis-ok"));
@@ -470,6 +496,48 @@ fn cancel_leaves_nothing() {
     assert!(a.analyses().is_empty());
 }
 
+/// Wie Abbrechen: Esc und ein anderes Prüffenster lassen nichts zurück.
+#[test]
+fn escape_and_other_window_leave_nothing() {
+    let mut a = App::cubes("planora-entform-esc", 1);
+    a.settle(3);
+    let (edits, steps) = (a.st().document.edit_count(), a.steps());
+    let check = |a: &App| {
+        assert!(a.dialog().is_none(), "window closed");
+        assert!(a.st().draft_preview.is_none());
+        assert!(a.st().draft_pick.is_none());
+        assert!(a.st().pull_pick.is_none());
+        assert!(
+            planora_app::pull_arrow::arrow_of(a.st()).is_none(),
+            "no arrow"
+        );
+        assert_eq!(a.st().document.edit_count(), edits);
+        assert_eq!(a.steps(), steps);
+        assert!(a.analyses().is_empty());
+    };
+    a.open_via_menu(&[0]);
+    a.dialog_mut().form.direction = Some(up());
+    a.settle(2);
+    assert!(a.st().draft_preview.is_some());
+    a.frame(vec![Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    a.settle(3);
+    check(&a);
+    a.open_via_menu(&[0]);
+    a.dialog_mut().form.direction = Some(up());
+    a.settle(2);
+    assert!(a.st().draft_preview.is_some());
+    commands::run_action(a.app.ws_mut(), Action::ZebraAnalysis);
+    a.settle(3);
+    assert!(a.app.ws().active_tab().zebra_dialog.is_some(), "zebra open");
+    check(&a);
+}
+
 #[test]
 fn ok_is_one_undo_step() {
     let mut a = App::cubes("planora-entform-ok", 1);
@@ -503,6 +571,14 @@ fn ok_is_one_undo_step() {
     commands::run_action(a.app.ws_mut(), Action::Redo);
     a.settle(3);
     assert_eq!(a.analyses().len(), 1);
+    // Bearbeiten und OK ohne Änderung: kein Rückgängig-Schritt.
+    let steps = a.steps();
+    a.state().draft_edit_request = Some(id);
+    a.settle(2);
+    assert_eq!(a.dialog().map(|d| d.editing), Some(Some(id)));
+    a.click_text(&tr("analysis-ok"));
+    assert!(a.dialog().is_none());
+    assert_eq!(a.steps(), steps, "unchanged OK adds no step");
     // Bearbeiten (Wunsch aus dem Browser) ändert in einem Schritt.
     a.state().draft_edit_request = Some(id);
     a.settle(2);
@@ -720,6 +796,64 @@ fn pick_top_face_sets_direction() {
         r.dialog().form.direction,
         Some(DirectionRef::Face(_))
     ));
+    // Ungültige Winkel: keine Vorschau, der Pfeil bleibt (er kommt aus den Eingaben).
+    r.ws.active_tab_mut()
+        .draft_dialog
+        .as_mut()
+        .unwrap()
+        .form
+        .angle_neg = 1.0;
+    r.frame(vec![]);
+    assert!(r.st().draft_preview.is_none());
+    let (_, dirs) = planora_app::pull_arrow::arrow_of(r.st()).expect("arrow stays");
+    assert!((dirs[0] - DVec3::Z).length() < 1e-9);
+    // Umkehren dreht den Pfeil.
+    r.ws.active_tab_mut()
+        .draft_dialog
+        .as_mut()
+        .unwrap()
+        .form
+        .flip = true;
+    r.frame(vec![]);
+    let (_, dirs) = planora_app::pull_arrow::arrow_of(r.st()).unwrap();
+    assert!((dirs[0] + DVec3::Z).length() < 1e-9);
+}
+
+#[test]
+fn pick_origin_plane_in_the_view() {
+    let mut r = Rig::new("planora-entform-grundebene", |ws| cubes(ws, 1));
+    // Im Baum ausgeblendet: beim Wählen der Richtung stehen trotzdem alle drei bereit.
+    assert!(r.st().origin_plane_rects().is_empty());
+    r.open();
+    assert_eq!(
+        r.st().origin_plane_rects().len(),
+        3,
+        "all three while picking"
+    );
+    // Neben dem Würfel auf der XY-Ebene: dort liegt nur eine Grundebene.
+    let at = r.screen(DVec3::new(-6.0, 20.0, 0.0));
+    r.frame(vec![Event::PointerMoved(at)]);
+    assert!(
+        r.st().origin_hover.is_some(),
+        "origin plane lit under the pointer"
+    );
+    r.click(at);
+    let d = r.dialog().form.direction.clone();
+    assert!(
+        matches!(
+            d,
+            Some(DirectionRef::Plane(
+                planora_feature::planes::PlaneBase::Standard(_)
+            ))
+        ),
+        "{d:?}"
+    );
+    assert!(!r.st().pull_pick.as_ref().unwrap().rejected);
+    assert_eq!(r.st().message, None);
+    // Im Feld „Körper“ nur noch die sichtbaren (keine).
+    r.ws.active_tab_mut().draft_dialog.as_mut().unwrap().pick = PickField::Bodies;
+    r.frame(vec![]);
+    assert!(r.st().origin_plane_rects().is_empty());
 }
 
 #[test]

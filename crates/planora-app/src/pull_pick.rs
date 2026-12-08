@@ -7,9 +7,11 @@
 //! ([`crate::inspect_windows::pick_input`]); [`PickField`] schaltet nur, welches Feld die Klicks
 //! bekommt.
 
+use crate::plane_dialog::PlaneClick;
 use crate::state::{AppState, PickFilter};
+use planora_drawing::BodyKey;
 use planora_feature::planes::PlaneBase;
-use planora_feature::{DirectionRef, EdgeRef, FaceRef, direction_kind_ok};
+use planora_feature::{DirectionRef, EdgeRef, FaceRef, PullDirection, direction_kind_ok};
 use planora_i18n::tr;
 use planora_render::Pick;
 
@@ -29,6 +31,9 @@ pub struct PullPick {
     pub clicked: Option<DirectionRef>,
     /// Der letzte Klick taugte nicht als Richtung (Meldung in der Statuszeile).
     pub rejected: bool,
+    /// Körper und Richtung der Eingaben für den Pfeil in der Ansicht (das Fenster setzt sie je
+    /// Bild; `None` ohne Richtung).
+    pub arrow: Option<(Vec<BodyKey>, PullDirection)>,
 }
 
 impl PullPick {
@@ -38,6 +43,7 @@ impl PullPick {
             field,
             clicked: None,
             rejected: false,
+            arrow: None,
         }
     }
 }
@@ -75,6 +81,15 @@ pub fn direction_from_pick(state: &mut AppState, pick: Pick) -> Option<Direction
         state.message = Some(tr!("pull-direction-bad"));
     }
     found
+}
+
+/// Der Richtungsbezug eines Klicks in der Ansicht samt Grundebenen ([`AppState::plane_click_at`]);
+/// sonst wie [`direction_from_pick`].
+pub fn direction_from_click(state: &mut AppState, click: PlaneClick) -> Option<DirectionRef> {
+    match click {
+        PlaneClick::Standard(p) => Some(DirectionRef::Plane(PlaneBase::Standard(p))),
+        PlaneClick::View(pick) => direction_from_pick(state, pick),
+    }
 }
 
 fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {

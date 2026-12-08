@@ -3558,7 +3558,8 @@ impl AppState {
     /// ([`PendingPick`]: „Skizze erstellen“, „Skizzenebene neu festlegen“) alle drei, auch
     /// ausgeblendete, wie in Fusion; die Sichtbarkeit im Dokument bleibt dabei unverändert.
     pub fn origin_plane_rects(&self) -> Vec<(StandardPlane, PlaneRect)> {
-        let picking = self.pending_pick.is_some();
+        // Im Wahlmodus alle drei, auch beim Wählen einer Zugrichtung (10g).
+        let picking = self.pending_pick.is_some() || crate::pull_pick::picking_direction(self);
         [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
             .into_iter()
             .filter(|p| picking || self.is_origin_plane_shown(*p))
