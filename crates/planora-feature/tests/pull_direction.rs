@@ -18,7 +18,7 @@ fn make(kind: FeatureKind) -> (Document, Solid) {
             feature: f,
             index: 0,
         })
-        .expect("Körper")
+        .expect("body")
         .clone();
     (d, s)
 }
@@ -52,7 +52,7 @@ fn planar_face(s: &Solid, n: DVec3) -> Id<Face> {
         .iter()
         .map(|(id, _)| id)
         .find(|id| plane_of_face(s, *id).is_some_and(|f| same(f.z, n)))
-        .expect("ebene Fläche")
+        .expect("planar face")
 }
 
 fn face_ref(s: &Solid, id: Id<Face>) -> FaceRef {
@@ -96,7 +96,7 @@ fn reversed_planar_face_still_points_outward() {
         .faces
         .iter()
         .find(|(_, f)| matches!(f.surface, Surface::Plane { .. }) && !f.same_sense)
-        .expect("umgekehrte Fläche");
+        .expect("reversed face");
     let Surface::Plane { frame } = &face.surface else {
         unreachable!()
     };
@@ -181,7 +181,7 @@ fn curved_edge_is_invalid_input() {
         .edges
         .iter()
         .find(|(_, e)| matches!(e.curve, Curve::Circle { .. }))
-        .expect("Kreiskante");
+        .expect("circular edge");
     let r = EdgeRef::from_edge(&s, id, &tol()).unwrap();
     assert!(matches!(
         dir_of(&d, &s, DirectionRef::Edge(r)),

@@ -372,6 +372,7 @@ pub struct AccessibilityDef {
     pub bodies: Vec<BodyKey>,
     /// Blickrichtung.
     pub direction: DirectionRef,
+    /// Welche Seiten geprüft werden (Vorgabe: Richtung 1).
     pub sides: AccessSides,
     /// Deckkraft in Prozent, 0 bis 100.
     pub opacity_pct: u32,
