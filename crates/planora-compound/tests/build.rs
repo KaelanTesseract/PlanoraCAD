@@ -321,8 +321,7 @@ fn behaelter(n: u32, m: u32, hoehe: f64, mit_magneten: bool) -> Vec<ShapeStep> {
         "innen",
         StepOp::Cut,
         at_z(hoehe),
-        // Wand 3 mm: Bei 2 mm scheitert der Kern ab etwa 100 mm Breite (siehe Bericht Task 4).
-        rect(3.0, 3.0, w - 3.0, l - 3.0),
+        rect(2.0, 2.0, w - 2.0, l - 2.0),
         hoehe - 5.0,
     )));
     steps

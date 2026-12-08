@@ -414,25 +414,73 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
     };
     let n = 24;
     let mut best: Option<(DVec3, f64)> = None;
+    // Übernimmt `uv`, wenn es innen liegt und weiter vom Rand entfernt ist als der bisher beste.
+    let consider = |best: &mut Option<(DVec3, f64)>, uv: DVec2| {
+        // Löcher können um eine Periode versetzt aufgerollt sein.
+        let w = winding(&outer, uv)
+            + holes
+                .iter()
+                .flat_map(|h| shifts.iter().map(move |s| winding(h, uv + *s)))
+                .sum::<i32>();
+        if w * sgn != 1 {
+            return;
+        }
+        let q = face.surface.point(uv.x, uv.y);
+        let d = boundary_distance(q);
+        if best.is_none_or(|(_, bd)| d > bd) {
+            *best = Some((q, d));
+        }
+    };
+    let grid = |k: usize, a: f64, b: f64| a + (b - a) * (k as f64 + 0.5) / n as f64;
     for i in 0..n {
         for j in 0..n {
-            let uv = DVec2::new(
-                lo.x + (hi.x - lo.x) * (i as f64 + 0.5) / n as f64,
-                lo.y + (hi.y - lo.y) * (j as f64 + 0.5) / n as f64,
+            consider(
+                &mut best,
+                DVec2::new(grid(i, lo.x, hi.x), grid(j, lo.y, hi.y)),
             );
-            // Löcher können um eine Periode versetzt aufgerollt sein.
-            let w = winding(&outer, uv)
-                + holes
+        }
+    }
+    // Schmale Flächen (etwa der Ring einer dünnen Wand um eine große Tasche) können zwischen
+    // allen Rasterpunkten liegen. Dann Abtastlinien durch die Rastermitten: je Linie die
+    // Schnittpunkte mit allen Rändern (Löcher samt Periodenversatz); jeder Abschnitt zwischen zwei
+    // benachbarten Schnittpunkten liegt ganz innen oder ganz außen, seine Mitte also mit dem
+    // größten Abstand zu den Rändern auf der Linie. Die Region spannt den Rahmen ihrer äußeren
+    // Schleife auf, darum trifft jede Linie ihr Inneres. Nur als Rückfall: Wo das Raster einen
+    // brauchbaren Punkt findet, bleibt das Ergebnis bitgleich.
+    if best.is_none_or(|(_, d)| d <= tol.linear * 2.0) {
+        let polys: Vec<Vec<DVec2>> = std::iter::once(outer.clone())
+            .chain(holes.iter().flat_map(|h| {
+                shifts
                     .iter()
-                    .flat_map(|h| shifts.iter().map(move |s| winding(h, uv + *s)))
-                    .sum::<i32>();
-            if w * sgn != 1 {
-                continue;
+                    .map(move |s| h.iter().map(|p| *p - *s).collect())
+            }))
+            .collect();
+        // Schnittpunkte der Linie `p[axis] = c` mit allen Rändern, als Lage auf der anderen Achse
+        // (Halboffene Regel wie in `winding`).
+        let crossings = |axis: usize, c: f64| {
+            let mut t: Vec<f64> = polys
+                .iter()
+                .flat_map(|poly| {
+                    (0..poly.len()).filter_map(move |k| {
+                        let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+                        ((a[axis] <= c) != (b[axis] <= c)).then(|| {
+                            let s = (c - a[axis]) / (b[axis] - a[axis]);
+                            a[1 - axis] + s * (b[1 - axis] - a[1 - axis])
+                        })
+                    })
+                })
+                .collect();
+            t.sort_by(f64::total_cmp);
+            t
+        };
+        for k in 0..n {
+            let v = grid(k, lo.y, hi.y);
+            for w in crossings(1, v).windows(2) {
+                consider(&mut best, DVec2::new(0.5 * (w[0] + w[1]), v));
             }
-            let q = face.surface.point(uv.x, uv.y);
-            let d = boundary_distance(q);
-            if best.is_none_or(|(_, bd)| d > bd) {
-                best = Some((q, d));
+            let u = grid(k, lo.x, hi.x);
+            for w in crossings(0, u).windows(2) {
+                consider(&mut best, DVec2::new(u, 0.5 * (w[0] + w[1])));
             }
         }
     }
