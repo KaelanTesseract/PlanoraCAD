@@ -261,7 +261,7 @@ pub(crate) fn standard_label(p: StandardPlane) -> String {
     }
 }
 
-fn axis_label(a: StdAxis) -> String {
+pub(crate) fn axis_label(a: StdAxis) -> String {
     match a {
         StdAxis::X => tr!("plane-axis-x"),
         StdAxis::Y => tr!("plane-axis-y"),

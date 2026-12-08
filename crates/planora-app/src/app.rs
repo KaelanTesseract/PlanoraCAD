@@ -2898,7 +2898,23 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::ZebraAnalysis);
         ui.close();
     }
-    // Krümmungskarte (10f): ohne Standardtaste wie in Fusion, nach „Zebra-Analyse“; legt eine
+    // Entformschräge (10g): ohne Standardtaste wie in Fusion, nach „Zebra-Analyse“; legt eine
+    // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::DraftAnalysis);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-draft"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::DraftAnalysis);
+        ui.close();
+    }
+    // Krümmungskarte (10f): ohne Standardtaste wie in Fusion, nach „Entformschräge“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CurvatureMap);
     let source = icons::IconSource::Font(icons::Icon::Distance);
@@ -3650,6 +3666,8 @@ impl eframe::App for PlanoraApp {
         crate::curvature_map_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Minimalradius“: ebenso.
         crate::min_radius_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Entformschräge“: ebenso.
+        crate::draft_dialog::show_in_ws(&ctx, &mut self.ws);
         // Im Skizzen-Modus gibt es keinen Zeichnungsbereich: die Skizze braucht die 3D-Ansicht.
         let tab = self.ws.active_tab_mut();
         if tab.state.document_name != tab.name {

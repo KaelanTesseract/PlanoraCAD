@@ -4875,3 +4875,18 @@ undo-access-edit = Zugänglichkeitsanalyse bearbeiten
 
 # Entformung: Richtungsbezug
 pull-direction-bad = Als Richtung gehen gerade Kanten, ebene, zylindrische oder kegelige Flächen, Ebenen und Achsen.
+
+# Entformung: Fenster „Entformschräge“ (10g)
+menu-inspect-draft = Entformschräge …
+action-draft-analysis = Entformschräge
+draft-title = Entformschräge
+draft-direction = Richtung
+draft-flip = Richtung umkehren
+draft-angle = Entformschräge
+draft-start = Start
+draft-stop = Stopp
+draft-tolerance = Toleranzzone
+draft-pick-direction = Kante, Fläche oder Ebene in der Ansicht anklicken, oder eine Grundebene bzw. Achse im Ordner „Ursprung“.
+draft-gone = Die Entformschräge-Analyse gibt es nicht mehr; die Eingaben wurden verworfen.
+tree-draft-hint = Entformschräge-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
+tree-direction-pick-hint = Ein Klick übernimmt sie als Richtung in das offene Fenster.

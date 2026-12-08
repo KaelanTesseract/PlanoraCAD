@@ -546,6 +546,9 @@ pub struct AppState {
     /// Offenes Befehlsfenster „Entformschräge“: Klicks auf Körper in Ansicht und Browser füllen
     /// dessen Feld „Körper“ (wie [`AppState::curvature_pick`]).
     pub draft_pick: Option<crate::center_of_mass::ComPick>,
+    /// Offenes Fenster mit Richtung (Entformschräge): welches Feld die Klicks bekommt und die
+    /// angeklickte Richtung (Ansicht oder Ordner „Ursprung“).
+    pub pull_pick: Option<crate::pull_pick::PullPick>,
     /// Wunsch aus dem Browser, das Fenster „Entformschräge“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub draft_edit_request: Option<u32>,
@@ -1278,6 +1281,7 @@ impl AppState {
             curvature_pick: None,
             curvature_edit_request: None,
             draft_pick: None,
+            pull_pick: None,
             draft_edit_request: None,
             access_pick: None,
             access_edit_request: None,

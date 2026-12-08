@@ -1,0 +1,113 @@
+//! Wahl der Zugrichtung (Entformung 10g, Task 8): Welches Feld eines Analysefensters mit
+//! Richtung (Entformschräge, Zugänglichkeit) bekommt die Klicks aus Ansicht und Browser, und
+//! was taugt als Richtung (gerade Kante, ebene, zylindrische oder kegelige Fläche, Ebene,
+//! Ursprungsachse).
+//!
+//! Die Körperwahl läuft weiter über den Wahlmodus des Fensters
+//! ([`crate::inspect_windows::pick_input`]); [`PickField`] schaltet nur, welches Feld die Klicks
+//! bekommt.
+
+use crate::state::{AppState, PickFilter};
+use planora_feature::planes::PlaneBase;
+use planora_feature::{DirectionRef, EdgeRef, FaceRef, direction_kind_ok};
+use planora_i18n::tr;
+use planora_render::Pick;
+
+/// Feld, das den nächsten Klick bekommt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickField {
+    Bodies,
+    Direction,
+}
+
+/// Zustand der Richtungswahl eines offenen Fensters, den Ansicht und Browser sehen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PullPick {
+    /// Das aktive Feld.
+    pub field: PickField,
+    /// Die zuletzt angeklickte Richtung, die das Fenster noch nicht abgeholt hat.
+    pub clicked: Option<DirectionRef>,
+    /// Der letzte Klick taugte nicht als Richtung (Meldung in der Statuszeile).
+    pub rejected: bool,
+}
+
+impl PullPick {
+    /// Wahl für das Feld `field`, noch ohne Klick.
+    pub fn new(field: PickField) -> PullPick {
+        PullPick {
+            field,
+            clicked: None,
+            rejected: false,
+        }
+    }
+}
+
+/// Was ein Klick in der Ansicht für das Feld `field` treffen kann: Körper wie bei der normalen
+/// Auswahl, die Richtung nur Ebenen, Kanten und Flächen (keine Skizzenelemente).
+pub fn filter_for(field: PickField) -> PickFilter {
+    match field {
+        PickField::Bodies => PickFilter::SELECT,
+        PickField::Direction => PickFilter {
+            planes: true,
+            vertices: false,
+            edges: true,
+            faces: true,
+            sketch_points: false,
+            sketch_curves: false,
+        },
+    }
+}
+
+/// Wählt gerade jemand eine Richtung (das Feld „Richtung“ eines offenen Fensters ist aktiv)?
+pub fn picking_direction(state: &AppState) -> bool {
+    state
+        .pull_pick
+        .as_ref()
+        .is_some_and(|p| p.field == PickField::Direction)
+}
+
+/// Der Richtungsbezug des Treffers `pick`; `None` (mit der Meldung `pull-direction-bad` in der
+/// Statuszeile), wenn er nicht als Richtung taugt: gebogene Kante, Kugel-, Torus- oder
+/// Freiformfläche, Netzkörper, Skizzenelement.
+pub fn direction_from_pick(state: &mut AppState, pick: Pick) -> Option<DirectionRef> {
+    let found = convert(state, pick);
+    if found.is_none() {
+        state.message = Some(tr!("pull-direction-bad"));
+    }
+    found
+}
+
+fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
+    let tol = state.kernel.tolerance;
+    let solid_of = |body: usize| {
+        (!state.is_mesh(body))
+            .then(|| state.bodies.get(body).map(|b| &b.solid))
+            .flatten()
+    };
+    match pick {
+        Pick::Plane(id) => Some(DirectionRef::Plane(PlaneBase::Plane(id))),
+        Pick::Face(f) => {
+            let solid = solid_of(f.body)?;
+            if !direction_kind_ok(solid, f.face) {
+                return None;
+            }
+            FaceRef::from_face(solid, f.face, &tol)
+                .ok()
+                .map(DirectionRef::Face)
+        }
+        Pick::Edge(e) => {
+            let solid = solid_of(e.body)?;
+            let straight = solid
+                .edges
+                .get(e.edge)
+                .is_some_and(|edge| matches!(edge.curve, planora_kernel::Curve::Line { .. }));
+            if !straight {
+                return None;
+            }
+            EdgeRef::from_edge(solid, e.edge, &tol)
+                .ok()
+                .map(DirectionRef::Edge)
+        }
+        Pick::Vertex { .. } | Pick::SketchCurve { .. } | Pick::SketchPoint { .. } => None,
+    }
+}

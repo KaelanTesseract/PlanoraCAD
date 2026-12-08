@@ -10,9 +10,10 @@ use crate::plane_dialog::PlaneClick;
 use crate::state::{AppState, SketchRequest};
 use crate::theme;
 use egui::{Color32, Sense, vec2};
+use planora_feature::planes::{PlaneBase, StdAxis};
 use planora_feature::{
-    BodyRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, SketchGroupId, SketchPlane,
-    StandardPlane,
+    BodyRef, DirectionRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, SketchGroupId,
+    SketchPlane, StandardPlane,
 };
 use planora_i18n::tr;
 use planora_plugin_host::runtime::TreeEvent;
@@ -641,6 +642,8 @@ enum Action {
     /// Grundebene für das aktive Feld eines Ebenen-Fensters oder für „Skizzenebene neu
     /// festlegen“.
     PickStandard(StandardPlane),
+    /// Ursprungsachse als Richtung eines Fensters mit Richtung (Entformschräge, 10g).
+    PickAxis(StdAxis),
     /// „Skizzenebene neu festlegen“ für diese Skizze (Wahlmodus).
     RedefinePlane(FeatureId),
     /// „Verlorene Projektionen verwalten“ dieser Skizze (Skizzen 11a).
@@ -2363,10 +2366,12 @@ fn delete_entry(ui: &mut egui::Ui, action: &mut Option<Action>, id: FeatureId) {
 
 /// Ordner „Ursprung“: die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
 /// dessen aktives Feld; im Wahlmodus „Skizzenebene neu festlegen“ setzt er die Skizze auf die
-/// Grundebene; sonst nur zur Anzeige.
+/// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung (dazu stehen dann die
+/// Ursprungsachsen im Ordner); sonst nur zur Anzeige.
 fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Option<Action>) {
     let redefining = state.pending_pick.is_some();
-    let picking = redefining || state.plane_pick.is_some();
+    let direction = crate::pull_pick::picking_direction(state);
+    let picking = redefining || direction || state.plane_pick.is_some();
     for (plane, std) in
         planes()
             .into_iter()
@@ -2390,6 +2395,8 @@ fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Opt
                 tr!("tree-plane-new-sketch-hint")
             } else if redefining {
                 tr!("tree-plane-redefine-hint")
+            } else if direction {
+                tr!("tree-direction-pick-hint")
             } else if picking {
                 tr!("tree-plane-pick-hint")
             } else {
@@ -2417,6 +2424,33 @@ fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Opt
                     ui.close();
                 }
             });
+        }
+    }
+    origin_axes(ui, state, action);
+}
+
+/// Ursprungsachsen im Ordner „Ursprung“: nur solange ein Fenster eine Richtung wählt
+/// (Entformschräge, 10g); ein Klick übernimmt die Achse als Richtung.
+fn origin_axes(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
+    if !crate::pull_pick::picking_direction(state) {
+        return;
+    }
+    for a in [StdAxis::X, StdAxis::Y, StdAxis::Z] {
+        let name = crate::plane_dialog::axis_label(a);
+        let resp = row_lead(
+            ui,
+            0.0,
+            EYE_W,
+            false,
+            &name,
+            None,
+            None,
+            None,
+            |p, rect, c| paint_source(p, rect, IconSource::Font(Icon::ToolLine), c),
+        )
+        .on_hover_text(tr!("tree-direction-pick-hint"));
+        if resp.clicked() {
+            *action = Some(Action::PickAxis(a));
         }
     }
 }
@@ -2664,6 +2698,7 @@ pub enum AnalysisRow {
     Zebra,
     Curvature,
     MinRadius,
+    Draft,
 }
 
 impl AnalysisRow {
@@ -2675,9 +2710,9 @@ impl AnalysisRow {
             planora_feature::AnalysisKind::Zebra(_) => AnalysisRow::Zebra,
             planora_feature::AnalysisKind::Curvature(_) => AnalysisRow::Curvature,
             planora_feature::AnalysisKind::MinRadius(_) => AnalysisRow::MinRadius,
-            // Bis Task 8/9: Zeile mit dem Krümmungssymbol.
-            planora_feature::AnalysisKind::Draft(_)
-            | planora_feature::AnalysisKind::Accessibility(_) => AnalysisRow::Curvature,
+            planora_feature::AnalysisKind::Draft(_) => AnalysisRow::Draft,
+            // Bis Task 9: Zeile mit dem Krümmungssymbol.
+            planora_feature::AnalysisKind::Accessibility(_) => AnalysisRow::Curvature,
         }
     }
 }
@@ -2738,6 +2773,16 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
             };
             (warn, hint)
         }
+        AnalysisRow::Draft => {
+            let warn = crate::zebra::has_warning(state, id);
+            let own = crate::zebra::row_hint(state, id);
+            let hint = if warn || !own.is_empty() {
+                own
+            } else {
+                tr!("tree-draft-hint")
+            };
+            (warn, hint)
+        }
     }
 }
 
@@ -2787,6 +2832,9 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 }
                 AnalysisRow::MinRadius => {
                     crate::min_radius_dialog::paint_row_glyph(p, rect, dark);
+                }
+                AnalysisRow::Draft => {
+                    crate::draft_dialog::paint_row_glyph(p, rect, dark);
                 }
                 AnalysisRow::Zebra => {
                     crate::zebra_dialog::paint_row_glyph(p, rect, dark);
@@ -3045,6 +3093,12 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Entformschräge“: ebenso (zählt nur im Feld „Körper“).
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.draft_pick.is_some() => {
+            if let Some(p) = state.draft_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
         // Offenes Befehlsfenster „Minimalradius“: ebenso.
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
             if state.min_radius_pick.is_some() =>
@@ -3080,6 +3134,7 @@ fn run(state: &mut AppState, action: Action) {
             Some(AnalysisRow::Zebra) => state.zebra_edit_request = Some(id),
             Some(AnalysisRow::Curvature) => state.curvature_edit_request = Some(id),
             Some(AnalysisRow::MinRadius) => state.min_radius_edit_request = Some(id),
+            Some(AnalysisRow::Draft) => state.draft_edit_request = Some(id),
             None => {}
         },
         Action::RenameAnalysis(id) => {
@@ -3131,6 +3186,29 @@ fn run(state: &mut AppState, action: Action) {
         // Fehler (offene Skizze, ausgeblendet) stehen in der Meldung.
         Action::Calibrate(id) => {
             let _ = state.start_calibrate(id);
+        }
+        // Fenster mit Richtung im Feld „Richtung“ (10g): Grundebene, Ursprungsachse oder
+        // Konstruktionsebene des Baums wird die Richtung.
+        Action::PickStandard(plane) if crate::pull_pick::picking_direction(state) => {
+            if let Some(p) = state.pull_pick.as_mut() {
+                p.clicked = Some(DirectionRef::Plane(PlaneBase::Standard(plane)));
+            }
+        }
+        Action::PickAxis(a) => {
+            if let Some(p) = state.pull_pick.as_mut() {
+                p.clicked = Some(DirectionRef::Axis(a));
+            }
+        }
+        Action::Select(id)
+            if crate::pull_pick::picking_direction(state)
+                && state
+                    .document
+                    .feature(id)
+                    .is_some_and(|f| matches!(f.kind, FeatureKind::Plane(_))) =>
+        {
+            if let Some(p) = state.pull_pick.as_mut() {
+                p.clicked = Some(DirectionRef::Plane(PlaneBase::Plane(id)));
+            }
         }
         // Offenes Ebenen-Fenster: Eine Ebene des Baums füllt sein aktives Feld.
         Action::Select(id)

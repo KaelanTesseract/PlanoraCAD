@@ -4894,3 +4894,18 @@ undo-access-edit = Edit accessibility analysis
 
 # Draft analysis: direction reference
 pull-direction-bad = Use a straight edge, a planar, cylindrical or conical face, a plane or an axis as direction.
+
+# Draft: "Draft Analysis" window (10g)
+menu-inspect-draft = Draft Analysis…
+action-draft-analysis = Draft Analysis
+draft-title = Draft Analysis
+draft-direction = Direction
+draft-flip = Flip
+draft-angle = Draft Angle
+draft-start = Start
+draft-stop = Stop
+draft-tolerance = Tolerance Zone
+draft-pick-direction = Click an edge, face or plane in the view, or an origin plane or axis in the "Origin" folder.
+draft-gone = The draft analysis no longer exists; the changes were discarded.
+tree-draft-hint = Draft analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
+tree-direction-pick-hint = A click takes it as the direction in the open window.

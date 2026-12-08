@@ -1139,6 +1139,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.min_radius_pick.is_some() {
         // Befehlsfenster „Minimalradius“ (10f): ebenso.
         crate::min_radius_dialog::pick_input(&response, rect, state);
+    } else if !sketching && state.draft_pick.is_some() {
+        // Befehlsfenster „Entformschräge“ (10g): Feld „Körper“ ebenso, Feld „Richtung“ nimmt
+        // Kante, Fläche oder Ebene.
+        crate::draft_dialog::pick_input(&response, rect, state);
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
@@ -1374,6 +1378,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::zebra_dialog::pick_outlines(state, rect));
     overlay.extend(crate::curvature_map_dialog::pick_outlines(state, rect));
     overlay.extend(crate::min_radius_dialog::pick_outlines(state, rect));
+    overlay.extend(crate::draft_dialog::pick_outlines(state, rect));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
@@ -1383,6 +1388,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Ziehgriff eines Ebenen-Fensters (Abstand oder Winkel).
     if !sketching {
         crate::plane_grip::paint(&painter, rect, state);
+        // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
+        crate::draft_dialog::paint_arrow(&painter, rect, state);
     }
 
     // Würfel mit der endgültigen Kamera zeichnen (nach einem Klick schon in der neuen Ansicht).
