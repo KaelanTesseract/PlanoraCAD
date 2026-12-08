@@ -1133,6 +1133,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.zebra_pick.is_some() {
         // Befehlsfenster „Zebra-Analyse“ (10e): ebenso.
         crate::zebra_dialog::pick_input(&response, rect, state);
+    } else if !sketching && state.curvature_pick.is_some() {
+        // Befehlsfenster „Krümmungskarte“ (10f): ebenso.
+        crate::curvature_map_dialog::pick_input(&response, rect, state);
+    } else if !sketching && state.min_radius_pick.is_some() {
+        // Befehlsfenster „Minimalradius“ (10f): ebenso.
+        crate::min_radius_dialog::pick_input(&response, rect, state);
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
@@ -1269,6 +1275,18 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Material zugewiesen, entfernt oder rückgängig: Farbe und Glanz neu (Erscheinungsbild §8).
     state.sync_scene_styles();
+    // Kleinster Radius der Minimalradius-Analysen (10f): Aufträge im Hintergrund, bis dahin
+    // weiter zeichnen.
+    if crate::min_radius_cache::update(state) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
+    // Scharfe Kanten der Minimalradius-Analysen (10f): im Hintergrund gesucht, bis dahin weiter
+    // zeichnen.
+    if crate::sharp_edges::sync(state) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     // Zebra-Analysen: Zuordnung und Puffer nach dem Aussehen der Szene abstimmen (Task 8).
     crate::zebra::sync(state);
     let cam = state.camera;
@@ -1354,6 +1372,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::center_of_mass::pick_outlines(state, rect));
     overlay.extend(crate::interference::pick_outlines(state, rect));
     overlay.extend(crate::zebra_dialog::pick_outlines(state, rect));
+    overlay.extend(crate::curvature_map_dialog::pick_outlines(state, rect));
+    overlay.extend(crate::min_radius_dialog::pick_outlines(state, rect));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).

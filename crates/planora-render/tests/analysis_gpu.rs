@@ -6,16 +6,20 @@
 
 mod analysis_common;
 
-use analysis_common::{gpu, gpu_lock, k, nurbs_sphere_solid, opts, run_compute, storage_entry};
+use analysis_common::{
+    gpu, gpu_lock, k, nurbs_sphere_solid, opts, run_compute, storage_entry, torus_solid,
+};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
-use planora_kernel::{Kernel, ProfileLoop, Segment, Solid, Surface};
+use planora_kernel::{Curvature, Kernel, ProfileLoop, Segment, Solid, Surface};
 use planora_math::nurbs::NurbsSurface;
 use planora_math::{DMat3, DMat4, DVec2, DVec3, Frame};
 use planora_mesh::tessellate;
 use planora_render::analysis::{
-    AnalysisBody, AnalysisData, AnalysisLimits, FACE_MESH, FACE_NURBS, GpuFace, NEWTON_STEPS,
-    SURFACE_EVAL_WGSL, build_analysis, exact_from, exact_normals_supported, gpu_face,
+    ANALYSIS_PARAMS_WGSL, AnalysisBody, AnalysisData, AnalysisLimits, AnalysisParams,
+    CURVATURE_PALETTE, CURVATURE_WGSL, CurvatureLook, CurvatureMode, FACE_MESH, FACE_NURBS,
+    GpuFace, NEWTON_STEPS, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, build_analysis, exact_from,
+    exact_normals_supported, gpu_face,
 };
 use planora_render::gpu::GpuScene;
 use planora_render::{Highlight, Palette};
@@ -98,7 +102,7 @@ fn query(face: u32, newton: bool, uv: DVec2, world: DVec3, fallback: DVec3) -> Q
 /// Normalen der Probe für `queries` über der Tabelle `table`; `None` ohne Grafikkarte.
 fn probe(table: &Table, queries: &[Query]) -> Option<Vec<DVec3>> {
     let (_adapter, device, queue) = gpu()?;
-    let source = format!("{SURFACE_EVAL_WGSL}\n{PROBE_NORMALS_WGSL}");
+    let source = format!("{ANALYSIS_PARAMS_WGSL}\n{SURFACE_EVAL_WGSL}\n{PROBE_NORMALS_WGSL}");
     let group0 = [storage_entry(0, true), storage_entry(1, false)];
     let group1 = [
         storage_entry(1, true),
@@ -475,6 +479,8 @@ struct ChordMid {
     world: DVec3,
     fallback: DVec3,
     reference: DVec3,
+    /// Krümmung des Kernels am selben Punkt (wie `Face::curvature`).
+    curvature: Curvature,
 }
 
 /// Alle Kantenmitten aller Dreiecke des Körpers (ohne doppelte Kanten), aus dem Analyse-Netz
@@ -518,6 +524,7 @@ fn chord_midpoints(solid: &Solid) -> (Table, Vec<ChordMid>) {
                 world,
                 fallback: (p(va.normal) + p(vb.normal)).normalize(),
                 reference: face.surface.normal(pu, pv) * sign(face.same_sense),
+                curvature: face.curvature(pu, pv),
             });
         }
     }
@@ -628,5 +635,702 @@ fn analysis_pipeline_builds_on_this_adapter() {
         let error = pollster::block_on(scope.pop());
         assert!(error.is_none(), "exact = {exact}: {error:?}");
         drop(scene);
+    }
+}
+
+// Krümmung Task 5: Krümmung je Pixel auf der GPU gegen `Face::curvature` des Kernels.
+
+const PROBE_CURVATURE_WGSL: &str = include_str!("probe_curvature.wgsl");
+
+/// Anfrage an die Krümmungsprobe (Layout wie `struct CurvQuery` in `probe_curvature.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct CurvQuery {
+    face: u32,
+    newton: u32,
+    uv: [f32; 2],
+    world: [f32; 4],
+}
+
+fn curv_query(face: u32, newton: bool, uv: DVec2, world: DVec3) -> CurvQuery {
+    CurvQuery {
+        face,
+        newton: newton as u32,
+        uv: [uv.x as f32, uv.y as f32],
+        world: f4(world),
+    }
+}
+
+/// Antwort der Probe: `[k1, k2, gauss, gültig]`.
+#[derive(Clone, Copy, Debug)]
+struct CurvAnswer {
+    k1: f64,
+    k2: f64,
+    gauss: f64,
+    valid: bool,
+}
+
+/// Krümmungen der Probe hinter dem Flächenmodul `surface` (genau oder Ersatz); `None` ohne
+/// Grafikkarte.
+fn probe_curvature_with(
+    surface: &str,
+    table: &Table,
+    queries: &[CurvQuery],
+) -> Option<Vec<CurvAnswer>> {
+    let (_adapter, device, queue) = gpu()?;
+    let source =
+        format!("{ANALYSIS_PARAMS_WGSL}\n{surface}\n{CURVATURE_WGSL}\n{PROBE_CURVATURE_WGSL}");
+    let group0 = [storage_entry(0, true), storage_entry(1, false)];
+    let group1 = [
+        storage_entry(1, true),
+        storage_entry(2, true),
+        storage_entry(3, true),
+    ];
+    let inputs0: [&[u8]; 2] = [bytemuck::cast_slice(queries), &[]];
+    let inputs1: [&[u8]; 3] = [
+        bytemuck::cast_slice(&table.faces),
+        bytemuck::cast_slice(&table.controls),
+        bytemuck::cast_slice(&table.knots),
+    ];
+    let out = if surface == SURFACE_STUB_WGSL {
+        let layout: [&[wgpu::BindGroupLayoutEntry]; 1] = [&group0];
+        run_compute(
+            &device,
+            &queue,
+            &source,
+            "cs_curvature",
+            &layout,
+            &[&inputs0],
+            queries.len(),
+        )
+    } else {
+        let layout: [&[wgpu::BindGroupLayoutEntry]; 2] = [&group0, &group1];
+        run_compute(
+            &device,
+            &queue,
+            &source,
+            "cs_curvature",
+            &layout,
+            &[&inputs0, &inputs1],
+            queries.len(),
+        )
+    };
+    Some(
+        out.iter()
+            .map(|v| CurvAnswer {
+                k1: v[0] as f64,
+                k2: v[1] as f64,
+                gauss: v[2] as f64,
+                valid: v[3] == 1.0,
+            })
+            .collect(),
+    )
+}
+
+fn probe_curvature(table: &Table, queries: &[CurvQuery]) -> Option<Vec<CurvAnswer>> {
+    probe_curvature_with(SURFACE_EVAL_WGSL, table, queries)
+}
+
+/// Bezug wie `Face::curvature`: Krümmung der Fläche, bei `same_sense == false` umgedreht.
+fn reference(surface: &Surface, same_sense: bool, uv: DVec2) -> Curvature {
+    let c = surface.curvature(uv.x, uv.y);
+    if same_sense { c } else { c.flipped() }
+}
+
+/// Schranken GPU gegen Kernel (Global Constraints): `k1`, `k2` relativ 1e-3, Gauß 2e-3, je
+/// bezogen auf `max(|k1|, |k2|)` am Punkt.
+const K_TOL: f64 = 1e-3;
+const GAUSS_TOL: f64 = 2e-3;
+
+/// Abweichung der Antwort `a` vom Bezug `r` in Vielfachen der Schranke (≤ 1 heißt innerhalb);
+/// ungültige Antworten und NaN ergeben unendlich. Eben (`max|k| == 0`): nur exakt 0 zählt.
+fn curvature_error(a: &CurvAnswer, r: &Curvature) -> f64 {
+    if !a.valid || !r.is_finite() {
+        return f64::INFINITY;
+    }
+    let m = r.max_abs();
+    if m == 0.0 {
+        let exact = a.k1 == 0.0 && a.k2 == 0.0 && a.gauss == 0.0;
+        return if exact { 0.0 } else { f64::INFINITY };
+    }
+    let e = ((a.k1 - r.k1).abs() / (K_TOL * m))
+        .max((a.k2 - r.k2).abs() / (K_TOL * m))
+        .max((a.gauss - r.gauss).abs() / (GAUSS_TOL * m * m));
+    if e.is_nan() { f64::INFINITY } else { e }
+}
+
+/// Eine Prüffläche der Krümmung: Bereich und Rasteranteile je Richtung (in `[0, 1]`).
+struct CurvCase {
+    name: &'static str,
+    surface: Surface,
+    lo: DVec2,
+    hi: DVec2,
+    steps: Vec<f64>,
+}
+
+impl CurvCase {
+    fn samples(&self) -> Vec<DVec2> {
+        let mut out = Vec::new();
+        for &a in &self.steps {
+            for &b in &self.steps {
+                out.push(self.lo + (self.hi - self.lo) * DVec2::new(a, b));
+            }
+        }
+        out
+    }
+}
+
+/// 9 Werte von 0 bis 1 (Bereichsränder eingeschlossen).
+fn closed_steps() -> Vec<f64> {
+    (0..=8).map(|i| i as f64 / 8.0).collect()
+}
+
+fn curvature_cases() -> Vec<CurvCase> {
+    let frame = oblique_frame();
+    let tau = std::f64::consts::TAU;
+    let pi = std::f64::consts::PI;
+    let mut out = vec![
+        CurvCase {
+            name: "plane",
+            surface: Surface::Plane { frame },
+            lo: DVec2::new(-4.0, -3.0),
+            hi: DVec2::new(4.0, 5.0),
+            steps: closed_steps(),
+        },
+        CurvCase {
+            name: "cylinder",
+            surface: Surface::Cylinder { frame, radius: 2.0 },
+            lo: DVec2::new(0.0, -2.0),
+            hi: DVec2::new(tau, 3.0),
+            steps: closed_steps(),
+        },
+        CurvCase {
+            name: "cone",
+            surface: Surface::Cone {
+                frame,
+                radius: 2.0,
+                slope: 0.3,
+            },
+            lo: DVec2::new(0.0, -1.0),
+            hi: DVec2::new(tau, 3.0),
+            steps: closed_steps(),
+        },
+        CurvCase {
+            name: "sphere",
+            surface: Surface::Sphere { frame, radius: 3.0 },
+            lo: DVec2::new(0.0, -1.5),
+            hi: DVec2::new(tau, 1.5),
+            steps: closed_steps(),
+        },
+        CurvCase {
+            name: "torus",
+            surface: Surface::Torus {
+                frame,
+                major: 20.0,
+                minor: 5.0,
+            },
+            lo: DVec2::new(-pi, -pi),
+            hi: DVec2::new(pi, pi),
+            steps: closed_steps(),
+        },
+    ];
+    // Rationale NURBS-Kugel r = 10 im schrägen Rahmen, Breite |φ| ≤ 1,2 (Halbierung an der
+    // unbewegten Kugel wie in `cases`).
+    let sphere = nurbs_sphere_surface(10.0, &oblique_matrix());
+    let Surface::Nurbs(d) = &sphere else {
+        panic!("NURBS sphere expected");
+    };
+    let ((u0, u1), _) = d.surface().domain();
+    let plain = nurbs_sphere_surface(10.0, &DMat4::IDENTITY);
+    let lat = 10.0 * 1.2f64.sin();
+    let va = nurbs_sphere_v_at_height(&plain, u0, -lat);
+    let vb = nurbs_sphere_v_at_height(&plain, u0, lat);
+    out.push(CurvCase {
+        name: "nurbs sphere",
+        surface: sphere,
+        lo: DVec2::new(u0, va.min(vb)),
+        hi: DVec2::new(u1, va.max(vb)),
+        steps: closed_steps(),
+    });
+    // Bikubisch mit dreifachem Innenknoten: Raster bei (i + 0,5)/6, trifft den Knoten (Mitte
+    // des Bereichs) nicht.
+    let bicubic = bicubic_triple_knot();
+    let Surface::Nurbs(d) = &bicubic else {
+        panic!("NURBS surface expected");
+    };
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    out.push(CurvCase {
+        name: "bicubic triple knot",
+        surface: bicubic,
+        lo: DVec2::new(u0, v0),
+        hi: DVec2::new(u1, v1),
+        steps: (0..6).map(|i| (i as f64 + 0.5) / 6.0).collect(),
+    });
+    out
+}
+
+/// Größte Abweichung je Fläche und Sinn aus `errors` (Name, Sinn, Fehler, uv).
+fn worst_per_case(
+    rows: &[(&'static str, bool, DVec2)],
+    errors: &[f64],
+) -> Vec<(&'static str, bool, f64, DVec2)> {
+    let mut worst: Vec<(&'static str, bool, f64, DVec2)> = Vec::new();
+    for ((name, same_sense, uv), &err) in rows.iter().zip(errors) {
+        match worst
+            .iter_mut()
+            .find(|w| w.0 == *name && w.1 == *same_sense)
+        {
+            Some(w) if err > w.2 => *w = (name, *same_sense, err, *uv),
+            Some(_) => {}
+            None => worst.push((name, *same_sense, err, *uv)),
+        }
+    }
+    worst
+}
+
+#[test]
+fn exact_curvature_matches_kernel_on_all_kinds() {
+    let cases = curvature_cases();
+    let mut table = Table::default();
+    let mut queries = Vec::new();
+    let mut rows = Vec::new();
+    let mut refs = Vec::new();
+    for case in &cases {
+        for same_sense in [true, false] {
+            let row = table.push(&case.surface, same_sense, (case.lo, case.hi));
+            let shift = shift(&case.surface);
+            for uv in case.samples() {
+                queries.push(curv_query(row, false, uv - shift, DVec3::ZERO));
+                rows.push((case.name, same_sense, uv));
+                refs.push(reference(&case.surface, same_sense, uv));
+            }
+        }
+    }
+    assert_eq!(
+        table.faces.iter().filter(|f| f.kind == FACE_NURBS).count(),
+        4,
+        "both NURBS cases must reach the GPU as NURBS rows"
+    );
+    let Some(answers) = probe_curvature(&table, &queries) else {
+        return;
+    };
+    let errors: Vec<f64> = answers
+        .iter()
+        .zip(&refs)
+        .map(|(a, r)| curvature_error(a, r))
+        .collect();
+    let worst = worst_per_case(&rows, &errors);
+    for (name, same_sense, err, uv) in &worst {
+        assert!(
+            *err <= 1.0,
+            "{name} (same_sense {same_sense}): error {err:.3} x bound at uv {uv} (all: {worst:?})"
+        );
+    }
+}
+
+/// Vorzeichen und Reihenfolge festgenagelt (Review Focus 1).
+#[test]
+fn curvature_signs_are_pinned() {
+    let frame = oblique_frame();
+    let sphere = Surface::Sphere { frame, radius: 3.0 };
+    let torus = Surface::Torus {
+        frame,
+        major: 20.0,
+        minor: 5.0,
+    };
+    let cylinder = Surface::Cylinder { frame, radius: 2.0 };
+    let pi = std::f64::consts::PI;
+    let mut table = Table::default();
+    let bounds = (DVec2::new(-pi, -pi), DVec2::new(pi, pi));
+    let sphere_out = table.push(&sphere, true, bounds);
+    let sphere_in = table.push(&sphere, false, bounds);
+    let torus_out = table.push(&torus, true, bounds);
+    let cyl_out = table.push(&cylinder, true, bounds);
+    let cyl_in = table.push(&cylinder, false, bounds);
+    let at = |row, uv: DVec2| curv_query(row, false, uv, DVec3::ZERO);
+    let queries = [
+        at(sphere_out, DVec2::new(0.3, 0.2)),
+        at(sphere_in, DVec2::new(0.3, 0.2)),
+        at(torus_out, DVec2::new(0.4, pi)),
+        at(cyl_out, DVec2::new(0.5, 1.0)),
+        at(cyl_in, DVec2::new(0.5, 1.0)),
+    ];
+    let Some(a) = probe_curvature(&table, &queries) else {
+        return;
+    };
+    assert!(a.iter().all(|x| x.valid), "all points are valid: {a:?}");
+    let close = |x: f64, want: f64| (x - want).abs() <= K_TOL * want.abs();
+    assert!(a[0].k1 > 0.0 && a[0].k2 > 0.0, "sphere outward: {:?}", a[0]);
+    assert!(a[1].k1 < 0.0 && a[1].k2 < 0.0, "sphere sign -1: {:?}", a[1]);
+    // Torus innen (v = π): Rohr 1/5 konvex, Umfang cos π/(20 − 5) = −1/15 konkav.
+    let t = a[2];
+    assert!(
+        t.k1 > 0.0 && 0.0 > t.k2 && t.gauss < 0.0,
+        "torus v = pi: {t:?}"
+    );
+    assert!(
+        close(t.k1, 0.2) && close(t.k2, -1.0 / 15.0),
+        "torus v = pi: k1 = 1/5, k2 = -1/15, got {t:?}"
+    );
+    let c = a[3];
+    assert!(
+        close(c.k1, 0.5) && c.k2 == 0.0 && c.gauss == 0.0,
+        "cylinder outward: k1 = 1/2, k2 = 0, got {c:?}"
+    );
+    let c = a[4];
+    assert!(
+        c.k1 == 0.0 && close(c.k2, -0.5) && c.gauss == 0.0,
+        "cylinder sign -1: k1 = 0, k2 = -1/2, got {c:?}"
+    );
+}
+
+/// Analytische Kugel am Pol und knapp daneben: geschlossene Formel, gültig (Review Focus 2).
+#[test]
+fn analytic_sphere_pole_is_valid() {
+    let r = 3.0;
+    let sphere = Surface::Sphere {
+        frame: oblique_frame(),
+        radius: r,
+    };
+    let half = std::f64::consts::FRAC_PI_2;
+    let mut table = Table::default();
+    let row = table.push(
+        &sphere,
+        true,
+        (DVec2::new(0.0, -half), DVec2::new(1.0, half)),
+    );
+    let mut queries = Vec::new();
+    for v in [half, -half, half - 1e-4, -(half - 1e-4)] {
+        for newton in [false, true] {
+            let uv = DVec2::new(0.7, v);
+            queries.push(curv_query(row, newton, uv, sphere.point(uv.x, uv.y)));
+        }
+    }
+    let Some(answers) = probe_curvature(&table, &queries) else {
+        return;
+    };
+    for (q, a) in queries.iter().zip(&answers) {
+        let ok = |k: f64| (k - 1.0 / r).abs() <= K_TOL / r;
+        assert!(
+            a.valid && ok(a.k1) && ok(a.k2),
+            "sphere pole must be valid with k = 1/r: {a:?} for {q:?}"
+        );
+    }
+}
+
+/// NURBS-Pol, Kegelspitze, Netzzeile und Index hinter der Tabelle sind ungültig; knapp neben
+/// der Spitze gilt die Krümmung wieder (Review Focus 2, Preflight F3).
+#[test]
+fn degenerate_points_are_invalid() {
+    let sphere = nurbs_sphere_surface(10.0, &DMat4::IDENTITY);
+    let Surface::Nurbs(d) = &sphere else {
+        panic!("NURBS sphere expected");
+    };
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    // Steigung 0,5 ist exakt darstellbar: Spitze genau bei v = −4.
+    let cone = Surface::Cone {
+        frame: oblique_frame(),
+        radius: 2.0,
+        slope: 0.5,
+    };
+    let mut table = Table::default();
+    let nurbs = table.push(&sphere, true, (DVec2::new(u0, v0), DVec2::new(u1, v1)));
+    assert_eq!(table.faces[nurbs as usize].kind, FACE_NURBS);
+    let cone_row = table.push(&cone, true, (DVec2::new(0.0, -4.0), DVec2::new(1.0, 0.0)));
+    table.faces.push(GpuFace {
+        kind: FACE_MESH,
+        sign: 1.0,
+        uv_max: [1.0, 1.0],
+        ..GpuFace::zeroed()
+    });
+    let mesh_row = (table.faces.len() - 1) as u32;
+    let shift = shift(&sphere);
+    let mut invalid = Vec::new();
+    for v in [v0, v1] {
+        for u in [u0, 0.5 * (u0 + u1), u0 + 0.3 * (u1 - u0)] {
+            assert!(
+                !reference(&sphere, true, DVec2::new(u, v)).is_finite(),
+                "kernel: NURBS pole is degenerate"
+            );
+            let world = sphere.point(u, v);
+            for newton in [false, true] {
+                invalid.push(curv_query(nurbs, newton, DVec2::new(u, v) - shift, world));
+            }
+        }
+    }
+    // Genau an der Spitze (ρ = 0) und knapp daneben unter der Schwelle (ρ = 1e-6 ≤ APEX_RATIO ·
+    // 2; in f32 nicht 0, ein Test „ρ == 0“ fiele hier durch).
+    let apexes = [DVec2::new(0.3, -4.0), DVec2::new(0.3, -4.0 + 2e-6)];
+    for apex in apexes {
+        assert!(!reference(&cone, true, apex).is_finite(), "kernel: apex");
+    }
+    for newton in [false, true] {
+        for apex in apexes {
+            invalid.push(curv_query(
+                cone_row,
+                newton,
+                apex,
+                cone.point(apex.x, apex.y),
+            ));
+        }
+        invalid.push(curv_query(mesh_row, newton, DVec2::splat(0.5), DVec3::ONE));
+        invalid.push(curv_query(
+            table.faces.len() as u32,
+            newton,
+            DVec2::splat(0.5),
+            DVec3::ONE,
+        ));
+    }
+    let beside = DVec2::new(0.3, -4.0 + 1e-3);
+    let valid = [curv_query(cone_row, false, beside, DVec3::ZERO)];
+    let Some(answers) = probe_curvature(&table, &invalid) else {
+        return;
+    };
+    for (q, a) in invalid.iter().zip(&answers) {
+        assert!(
+            !a.valid,
+            "degenerate point must be invalid: {a:?} for {q:?}"
+        );
+    }
+    let Some(answers) = probe_curvature(&table, &valid) else {
+        return;
+    };
+    let r = reference(&cone, true, beside);
+    let err = curvature_error(&answers[0], &r);
+    assert!(
+        err <= 1.0,
+        "beside the apex: {:?} vs {r:?} ({err:.3} x bound)",
+        answers[0]
+    );
+}
+
+/// An Kantenmitten echter Netze (Torus mit v über [0, 2π], NURBS-Kugel) bringen die
+/// Newton-Schritte die Krümmung auf den nächsten Flächenpunkt (Schranke wie oben).
+#[test]
+fn newton_reaches_the_true_point() {
+    let bodies: [(&str, Solid); 2] = [
+        ("torus 20/5", torus_solid(20.0, 5.0)),
+        ("nurbs sphere r=10", nurbs_sphere_solid(10.0)),
+    ];
+    for (name, solid) in &bodies {
+        let (table, mids) = chord_midpoints(solid);
+        assert!(!mids.is_empty(), "{name}: mesh has edges");
+        let queries: Vec<CurvQuery> = mids
+            .iter()
+            .map(|m| curv_query(m.row, true, m.uv, m.world))
+            .collect();
+        let Some(answers) = probe_curvature(&table, &queries) else {
+            return;
+        };
+        let errors: Vec<f64> = answers
+            .iter()
+            .zip(&mids)
+            .map(|(a, m)| curvature_error(a, &m.curvature))
+            .collect();
+        let (i, err) = worst(&errors);
+        assert!(
+            err <= 1.0,
+            "{name}: {err:.3} x bound at {} (uv {}): {:?} vs {:?}",
+            mids[i].world,
+            mids[i].uv,
+            answers[i],
+            mids[i].curvature
+        );
+    }
+}
+
+/// Ersatzmodul ohne Speicherpuffer: Krümmung immer ungültig (grau).
+#[test]
+fn stub_curvature_is_invalid() {
+    let queries: Vec<CurvQuery> = (0..4u32)
+        .map(|i| {
+            curv_query(
+                i,
+                i % 2 == 1,
+                DVec2::new(0.25 * i as f64, 0.5),
+                DVec3::new(1.0, 2.0, 3.0),
+            )
+        })
+        .collect();
+    let Some(answers) = probe_curvature_with(SURFACE_STUB_WGSL, &Table::default(), &queries) else {
+        return;
+    };
+    for a in answers {
+        assert!(!a.valid, "stub curvature must be invalid: {a:?}");
+    }
+}
+
+// Krümmung Task 6 (Pre-flight F12): hohe Qualität der Krümmung über `curvature_pixel`.
+
+/// Anfrage an `cs_curvature_pixel` (Layout wie `struct PixelQuery` in `probe_curvature.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct PixelQuery {
+    face: u32,
+    _pad: u32,
+    uv: [f32; 2],
+    uv_dx: [f32; 2],
+    uv_dy: [f32; 2],
+    world: [f32; 4],
+    w_dx: [f32; 4],
+    w_dy: [f32; 4],
+}
+
+/// Pixelfarben über `curvature_pixel` hinter `SURFACE_EVAL_WGSL`; `None` ohne Grafikkarte.
+fn probe_pixels(
+    table: &Table,
+    params: &[AnalysisParams],
+    pixels: &[PixelQuery],
+) -> Option<Vec<DVec3>> {
+    let (_adapter, device, queue) = gpu()?;
+    let source = format!(
+        "{ANALYSIS_PARAMS_WGSL}\n{SURFACE_EVAL_WGSL}\n{CURVATURE_WGSL}\n{PROBE_CURVATURE_WGSL}"
+    );
+    let group0 = [
+        storage_entry(1, false),
+        storage_entry(2, true),
+        storage_entry(3, true),
+    ];
+    let group1 = [
+        storage_entry(1, true),
+        storage_entry(2, true),
+        storage_entry(3, true),
+    ];
+    let inputs0: [&[u8]; 3] = [
+        &[],
+        bytemuck::cast_slice(params),
+        bytemuck::cast_slice(pixels),
+    ];
+    let inputs1: [&[u8]; 3] = [
+        bytemuck::cast_slice(&table.faces),
+        bytemuck::cast_slice(&table.controls),
+        bytemuck::cast_slice(&table.knots),
+    ];
+    let layout: [&[wgpu::BindGroupLayoutEntry]; 2] = [&group0, &group1];
+    let out = run_compute(
+        &device,
+        &queue,
+        &source,
+        "cs_curvature_pixel",
+        &layout,
+        &[&inputs0, &inputs1],
+        pixels.len(),
+    );
+    Some(
+        out.iter()
+            .map(|v| DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64))
+            .collect(),
+    )
+}
+
+/// Ampel der Hauptkrümmung in `f64` (Bezug zu `traffic` in `curvature.wgsl`).
+fn traffic_f64(t: f64) -> DVec3 {
+    let c = |i: usize| {
+        let p = CURVATURE_PALETTE[i];
+        DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)
+    };
+    let s = t.clamp(0.0, 1.0);
+    if s < 0.5 {
+        c(3).lerp(c(4), 2.0 * s)
+    } else {
+        c(4).lerp(c(6), 2.0 * s - 1.0)
+    }
+}
+
+/// Versätze der hohen Qualität (`SUBSAMPLE_OFFSETS` in `analysis_params.wgsl`).
+const OFFSETS: [(f64, f64); 4] = [
+    (-0.125, -0.375),
+    (0.375, -0.125),
+    (0.125, 0.375),
+    (-0.375, 0.125),
+];
+
+/// Hohe Qualität: Mittel der Farben an den 4 Unterpunkten, verschoben über die übergebenen
+/// Ableitungen je Pixel. Kegel (Mantellinie gerade, also `world` linear in `v`), Maximum der
+/// Hauptkrümmung. Fall „linear“: Farbe ändert sich im Pixel fast linear, das Mittel ist die
+/// Farbe der Mitte, ohne hohe Qualität ohnehin. Fall „Knick“: die Grenze `a = Grenze` liegt im
+/// Pixel; das Mittel ist das der vier Farben (Bezug Kernel in `f64`), nicht die Mitte.
+#[test]
+fn high_quality_averages_four_offsets() {
+    let surface = Surface::Cone {
+        frame: oblique_frame(),
+        radius: 2.0,
+        slope: 0.3,
+    };
+    let mut table = Table::default();
+    let tau = std::f64::consts::TAU;
+    let row = table.push(
+        &surface,
+        true,
+        (DVec2::new(0.0, -1.0), DVec2::new(tau, 3.0)),
+    );
+    let uv = DVec2::new(1.0, 1.0);
+    let uv_dx = DVec2::new(0.0, 1.2);
+    let uv_dy = DVec2::new(0.0, 0.5);
+    let at = |o: (f64, f64)| uv + uv_dx * o.0 + uv_dy * o.1;
+    let world = surface.point(uv.x, uv.y);
+    let w_dx = surface.point(uv.x, uv.y + uv_dx.y) - world;
+    let w_dy = surface.point(uv.x, uv.y + uv_dy.y) - world;
+    let kmax = |p: DVec2| reference(&surface, true, p).max_abs();
+    // Linear: t um 0,3 (grün–gelb); Knick: t = 1 bei v = 1,1 (rot darunter, geklemmt).
+    let cases = [("linear", 1.4), ("kink", kmax(DVec2::new(1.0, 1.1)))];
+    let pixel = PixelQuery {
+        face: row,
+        _pad: 0,
+        uv: [uv.x as f32, uv.y as f32],
+        uv_dx: [uv_dx.x as f32, uv_dx.y as f32],
+        uv_dy: [uv_dy.x as f32, uv_dy.y as f32],
+        world: f4(world),
+        w_dx: f4(w_dx),
+        w_dy: f4(w_dy),
+    };
+    let mut params = Vec::new();
+    for &(_, limit) in &cases {
+        for high_quality in [false, true] {
+            params.push(AnalysisParams::curvature(&CurvatureLook {
+                mode: CurvatureMode::PrincipalMax {
+                    limit: limit as f32,
+                },
+                opacity: 1.0,
+                high_quality,
+            }));
+        }
+    }
+    let pixels = vec![pixel; params.len()];
+    let Some(out) = probe_pixels(&table, &params, &pixels) else {
+        return;
+    };
+    let tol = 5e-3;
+    let dist = |a: DVec3, b: DVec3| (a - b).abs().max_element();
+    for (i, &(name, limit)) in cases.iter().enumerate() {
+        let colour = |p: DVec2| traffic_f64(kmax(p) / limit);
+        let centre = colour(uv);
+        let samples: Vec<DVec3> = OFFSETS.iter().map(|&o| colour(at(o))).collect();
+        let mean = samples.iter().copied().sum::<DVec3>() / 4.0;
+        let (plain, high) = (out[2 * i], out[2 * i + 1]);
+        assert!(
+            dist(plain, centre) <= tol,
+            "{name}: plain {plain} != centre {centre}"
+        );
+        assert!(
+            dist(high, mean) <= tol,
+            "{name}: high quality {high} != mean of the four samples {mean} ({samples:?})"
+        );
+        let spread = samples.iter().map(|&s| dist(s, centre)).fold(0.0, f64::max);
+        assert!(
+            spread > 1.5e-2,
+            "{name}: the samples must differ from the centre ({spread})"
+        );
+        if name == "linear" {
+            assert!(
+                dist(high, centre) <= tol,
+                "linear: high quality {high} != centre {centre}"
+            );
+        } else {
+            assert!(
+                dist(high, centre) > 2.0 * tol,
+                "kink: high quality {high} must not be the centre {centre}"
+            );
+        }
     }
 }

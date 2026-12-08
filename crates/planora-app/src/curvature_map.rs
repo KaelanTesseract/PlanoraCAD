@@ -1,0 +1,83 @@
+//! Krümmungskarte und Minimalradius in der Modellansicht (TP 10f, Task 7): Vorschau der offenen
+//! Fenster, Bezugslänge der Gauß-Krümmung und das Aussehen je Analyse. Welche Analyse welchen
+//! Körper zeichnet, entscheidet die gemeinsame Zuordnung in [`crate::zebra`].
+
+use crate::state::AppState;
+use planora_drawing::BodyKey;
+use planora_feature::{CurvatureDef, CurvatureKind, CurvatureStyle, MinRadiusDef};
+use planora_math::DVec3;
+use planora_render::analysis::{CurvatureLook, CurvatureMode, gauss_factor};
+use std::collections::HashSet;
+
+/// Vorschau des offenen Fensters „Krümmungskarte“: neue Analyse (`editing == None`) oder die
+/// bearbeitete Analyse `editing` mit den Eingaben des Fensters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurvaturePreview {
+    pub editing: Option<u32>,
+    pub def: CurvatureDef,
+}
+
+/// Vorschau des offenen Fensters „Minimalradius“ (wie [`CurvaturePreview`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinRadiusPreview {
+    pub editing: Option<u32>,
+    pub def: MinRadiusDef,
+}
+
+/// Bezugslänge `L` der Gauß-Krümmung in mm: Raumdiagonale der gemeinsamen Hülle
+/// ([`crate::state::Body::bounds`]) der vorhandenen Körper unter `bodies`. Gelöschte oder
+/// zurückgerollte Körper zählen nicht; ohne Körper (oder nur leere Hüllen) 0.
+pub fn reference_length(state: &AppState, bodies: &[BodyKey]) -> f64 {
+    let wanted: HashSet<BodyKey> = bodies.iter().copied().collect();
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = DVec3::splat(f64::NEG_INFINITY);
+    let mut any = false;
+    for b in &state.bodies {
+        let (bmin, bmax) = b.bounds;
+        // Leeres Netz: Hülle (MAX, MIN) zählt nicht.
+        if !wanted.contains(&state.document.body_key(b.source))
+            || !(bmin.is_finite() && bmax.is_finite())
+            || bmin.cmpgt(bmax).any()
+        {
+            continue;
+        }
+        lo = lo.min(bmin);
+        hi = hi.max(bmax);
+        any = true;
+    }
+    if any { (hi - lo).length() } else { 0.0 }
+}
+
+/// Aussehen der Krümmungskarte `def` für ein Bild; die Gauß-Skala bezieht sich auf die
+/// [`reference_length`] ihrer Körper am aktuellen Stand.
+pub fn curvature_look(state: &AppState, def: &CurvatureDef) -> CurvatureLook {
+    let mode = match def.kind {
+        CurvatureKind::Gauss => CurvatureMode::Gauss {
+            bands: def.style == CurvatureStyle::Bands,
+            factor: gauss_factor(reference_length(state, &def.bodies), def.scale),
+        },
+        CurvatureKind::PrincipalMin => CurvatureMode::PrincipalMin {
+            limit: def.upper_limit as f32,
+        },
+        CurvatureKind::PrincipalMax => CurvatureMode::PrincipalMax {
+            limit: def.lower_limit as f32,
+        },
+    };
+    CurvatureLook {
+        mode,
+        opacity: def.opacity_pct as f32 / 100.0,
+        high_quality: def.high_quality,
+    }
+}
+
+/// Aussehen der Minimalradius-Analyse `def` (ohne hohe Qualität).
+pub fn min_radius_look(def: &MinRadiusDef) -> CurvatureLook {
+    CurvatureLook {
+        mode: CurvatureMode::MinRadius {
+            min_radius: def.min_radius_mm as f32,
+            tool_radius: def.tool_radius_mm as f32,
+        },
+        opacity: def.opacity_pct as f32 / 100.0,
+        high_quality: false,
+    }
+}

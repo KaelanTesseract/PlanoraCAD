@@ -329,7 +329,7 @@ pub fn point_in_face(f: &FaceGeom, p: DVec3, tol: &Tolerance) -> Containment {
 }
 
 /// Liegt `p` höchstens `tol.linear` von einer Randkante der Fläche entfernt?
-fn on_face_boundary(f: &FaceGeom, p: DVec3, tol: &Tolerance) -> bool {
+pub(crate) fn on_face_boundary(f: &FaceGeom, p: DVec3, tol: &Tolerance) -> bool {
     f.loops
         .iter()
         .flatten()
@@ -360,7 +360,11 @@ pub fn point_in_face_at(
 }
 
 /// Windungszahl um `(u, v)` über alle Polygone (mit Periodenverschiebungen).
-fn winding_containment(f: &FaceGeom, polys: &[Vec<DVec2>], (u, v): (f64, f64)) -> Containment {
+pub(crate) fn winding_containment(
+    f: &FaceGeom,
+    polys: &[Vec<DVec2>],
+    (u, v): (f64, f64),
+) -> Containment {
     let shifts = |period: Option<f64>| match period {
         Some(t) => vec![-t, 0.0, t],
         None => vec![0.0],

@@ -486,6 +486,19 @@ pub struct AppState {
     /// Vorschau des offenen Fensters „Zebra-Analyse“ (setzt das Fenster); geht vor den
     /// Zebra-Analysen des Dokuments ([`crate::zebra::assignment`]).
     pub zebra_preview: Option<crate::zebra::ZebraPreview>,
+    /// Vorschau des offenen Fensters „Krümmungskarte“; zählt in der gemeinsamen Zuordnung der
+    /// Flächenanalysen wie die Zebra-Vorschau ([`crate::zebra::active_preview`]).
+    pub curvature_preview: Option<crate::curvature_map::CurvaturePreview>,
+    /// Vorschau des offenen Fensters „Minimalradius“ (wie `curvature_preview`).
+    pub min_radius_preview: Option<crate::curvature_map::MinRadiusPreview>,
+    /// Kleinster Radius der Minimalradius-Analysen je Körper, im Hintergrund gerechnet (10f);
+    /// je Bild von der Ansicht nachgeführt, nie im Dokument.
+    pub min_radius_cache: crate::min_radius_cache::MinRadiusCache,
+    /// Rot gezeichnete scharfe Kanten der Minimalradius-Analysen (10f) am Stand
+    /// `bodies_revision`; von [`crate::sharp_edges::sync`] nachgeführt, nie im Dokument.
+    pub sharp_edges: crate::sharp_edges::SharpEdges,
+    /// Hintergrundaufträge und Ergebnisse der scharfen Kanten je Körper.
+    pub sharp_edge_cache: crate::sharp_edges::SharpEdgeCache,
     /// Puffer der Analyse aller analysierten Körper; nur [`crate::zebra::sync`] baut sie
     /// (`None`: kein Körper analysiert).
     pub analysis: Option<Arc<planora_render::analysis::AnalysisData>>,
@@ -518,6 +531,18 @@ pub struct AppState {
     /// Wunsch aus dem Browser, das Fenster „Zebra-Analyse“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub zebra_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Krümmungskarte“: Klicks auf Körper in Ansicht und Browser füllen
+    /// dessen Feld „Körper“ (wie [`AppState::zebra_pick`]).
+    pub curvature_pick: Option<crate::center_of_mass::ComPick>,
+    /// Wunsch aus dem Browser, das Fenster „Krümmungskarte“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub curvature_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Minimalradius“: Klicks auf Körper in Ansicht und Browser füllen
+    /// dessen Feld „Körper“ (wie [`AppState::zebra_pick`]).
+    pub min_radius_pick: Option<crate::center_of_mass::ComPick>,
+    /// Wunsch aus dem Browser, das Fenster „Minimalradius“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub min_radius_edit_request: Option<u32>,
     /// Fenster „Umbenennen“ einer Analyse: Kennung und Entwurf des Namens.
     pub analysis_rename_draft: Option<(u32, String)>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
@@ -1212,6 +1237,11 @@ impl AppState {
             section_frames: Default::default(),
             section_cache: Default::default(),
             zebra_preview: None,
+            curvature_preview: None,
+            min_radius_preview: None,
+            min_radius_cache: Default::default(),
+            sharp_edges: Default::default(),
+            sharp_edge_cache: Default::default(),
             analysis: None,
             analysis_geometry_version: 0,
             analysis_look_version: 0,
@@ -1224,6 +1254,10 @@ impl AppState {
             section_edit_request: None,
             zebra_pick: None,
             zebra_edit_request: None,
+            curvature_pick: None,
+            curvature_edit_request: None,
+            min_radius_pick: None,
+            min_radius_edit_request: None,
             analysis_rename_draft: None,
             pending_pick: None,
             calibrate: None,
@@ -3058,9 +3092,13 @@ impl AppState {
         // Nur Körper mit Flächen-Überschreibungen lösen Flächenmarken auf.
         let with_faces: std::collections::HashSet<planora_drawing::BodyKey> =
             doc.appearances().faces.iter().map(|f| f.body).collect();
+        // Rote scharfe Kanten gelten nur für den Stand der Körperliste, für den sie gerechnet sind.
+        let sharp =
+            (self.sharp_edges.revision == self.bodies_revision).then_some(&self.sharp_edges.bodies);
         self.bodies
             .iter()
-            .map(|b| {
+            .enumerate()
+            .map(|(j, b)| {
                 let key = doc.body_key(b.source);
                 let plugin = doc
                     .plugin_body(doc.body_creator(b.source))
@@ -3094,6 +3132,13 @@ impl AppState {
                 let mut style = BodyStyle::layered(material, body, faces);
                 // Netzkörper sind nicht sicher geschlossen: der Querschnitt blendet sie nur aus.
                 style.no_cap = b.kind == BodyKind::Mesh;
+                let sharp_edges = sharp.and_then(|s| s.iter().find(|(i, _)| *i == j));
+                if let Some((_, edges)) = sharp_edges {
+                    style.edges = edges
+                        .iter()
+                        .map(|&e| (e, planora_render::analysis::SHARP_EDGE_COLOR))
+                        .collect();
+                }
                 if dim { style.dimmed() } else { style }
             })
             .collect()

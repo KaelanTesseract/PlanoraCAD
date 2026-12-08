@@ -132,6 +132,8 @@ fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
         Some(AnalysisKind::Section(def)) => section(ui, state, id, def),
         Some(AnalysisKind::Zebra(def)) => zebra(ui, state, id, def),
         Some(AnalysisKind::CenterOfMass { .. }) => center_of_mass(ui, state, id),
+        Some(AnalysisKind::Curvature(def)) => curvature(ui, state, id, def),
+        Some(AnalysisKind::MinRadius(def)) => min_radius(ui, state, id, def),
         None => {}
     }
 }
@@ -173,6 +175,115 @@ fn zebra(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature::Ze
         ui,
         &tr!("zebra-high-quality"),
         theme::value(yes_no(def.high_quality)),
+    );
+}
+
+/// Krümmungskarte (10f): Name, Art, je nach Art Darstellung und Skala oder die Grenze (in der
+/// Dokumenteinheit), Deckkraft und „Hohe Qualität“; ohne vorhandene Körper der Hinweis dazu.
+fn curvature(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature::CurvatureDef) {
+    use planora_feature::{CurvatureKind, CurvatureStyle};
+    let yes_no = |b: bool| if b { tr!("props-yes") } else { tr!("props-no") };
+    let unit = current_unit();
+    let limit = |k: f64| {
+        format!(
+            "{} {}",
+            crate::curvature_map_dialog::format_limit(
+                crate::curvature_map_dialog::curvature_in_unit(k, unit)
+            ),
+            crate::curvature_map_dialog::curvature_symbol(unit)
+        )
+    };
+    row(
+        ui,
+        &tr!("props-name"),
+        theme::value(crate::center_of_mass::analysis_name(state, id)),
+    );
+    if crate::zebra::has_warning(state, id) {
+        ui.add(egui::Label::new(egui::RichText::new(tr!("analysis-no-bodies")).weak()).wrap());
+    }
+    let kind = match def.kind {
+        CurvatureKind::Gauss => tr!("curvature-gauss"),
+        CurvatureKind::PrincipalMin => tr!("curvature-principal-min"),
+        CurvatureKind::PrincipalMax => tr!("curvature-principal-max"),
+    };
+    row(ui, &tr!("curvature-kind"), theme::value(kind));
+    match def.kind {
+        CurvatureKind::Gauss => {
+            let style = match def.style {
+                CurvatureStyle::Smooth => tr!("curvature-smooth"),
+                CurvatureStyle::Bands => tr!("curvature-bands"),
+            };
+            row(ui, &tr!("curvature-style"), theme::value(style));
+            row(
+                ui,
+                &tr!("curvature-scale"),
+                theme::value(def.scale.to_string()),
+            );
+        }
+        CurvatureKind::PrincipalMin => row(
+            ui,
+            &tr!("curvature-upper-limit"),
+            theme::value(limit(def.upper_limit)),
+        ),
+        CurvatureKind::PrincipalMax => row(
+            ui,
+            &tr!("curvature-lower-limit"),
+            theme::value(limit(def.lower_limit)),
+        ),
+    }
+    row(
+        ui,
+        &tr!("analysis-opacity"),
+        theme::value(format!("{} %", def.opacity_pct)),
+    );
+    row(
+        ui,
+        &tr!("analysis-high-quality"),
+        theme::value(yes_no(def.high_quality)),
+    );
+}
+
+/// Minimalradius (10f): Name, größter Werkzeugradius und Minimalradius (in der
+/// Dokumenteinheit), Deckkraft, „Scharfe Kanten“ und der kleinste Radius der Körper (auch bei
+/// ausgeblendeter Analyse); ohne vorhandene Körper der Hinweis dazu.
+fn min_radius(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature::MinRadiusDef) {
+    let yes_no = |b: bool| if b { tr!("props-yes") } else { tr!("props-no") };
+    row(
+        ui,
+        &tr!("props-name"),
+        theme::value(crate::center_of_mass::analysis_name(state, id)),
+    );
+    if crate::zebra::has_warning(state, id) {
+        ui.add(egui::Label::new(egui::RichText::new(tr!("analysis-no-bodies")).weak()).wrap());
+    }
+    row(
+        ui,
+        &tr!("min-radius-tool"),
+        theme::value(planora_i18n::fmt_len(def.tool_radius_mm)),
+    );
+    row(
+        ui,
+        &tr!("min-radius-min"),
+        theme::value(planora_i18n::fmt_len(def.min_radius_mm)),
+    );
+    row(
+        ui,
+        &tr!("analysis-opacity"),
+        theme::value(format!("{} %", def.opacity_pct)),
+    );
+    row(
+        ui,
+        &tr!("min-radius-sharp"),
+        theme::value(yes_no(def.sharp_edges)),
+    );
+    let status = crate::min_radius_cache::status(state, &def.bodies);
+    if status == crate::min_radius_cache::RadiusStatus::Computing {
+        ui.ctx().request_repaint();
+    }
+    row(
+        ui,
+        &tr!("min-radius-smallest"),
+        theme::value(crate::min_radius_cache::radius_text(status)),
     );
 }
 

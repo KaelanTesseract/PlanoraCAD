@@ -14,7 +14,8 @@ use egui_wgpu::wgpu;
 use glam::{DVec3, Vec3};
 use planora_render::OrbitCamera;
 use planora_render::analysis::{
-    AnalysisParams, STRIPES_WGSL, StripeDirection, StripeFrame, ZebraLook, stripe_frame,
+    ANALYSIS_PARAMS_WGSL, AnalysisParams, STRIPES_WGSL, StripeDirection, StripeFrame, ZebraLook,
+    stripe_frame,
 };
 
 const PROBE_STRIPES_WGSL: &str = include_str!("probe_stripes.wgsl");
@@ -48,7 +49,7 @@ struct Answer {
 fn probe(params: &[AnalysisParams], queries: &[StripeQuery]) -> Option<Vec<Answer>> {
     assert_eq!(params.len(), queries.len(), "one parameter set per query");
     let (_adapter, device, queue) = gpu()?;
-    let source = format!("{STRIPES_WGSL}\n{PROBE_STRIPES_WGSL}");
+    let source = format!("{ANALYSIS_PARAMS_WGSL}\n{STRIPES_WGSL}\n{PROBE_STRIPES_WGSL}");
     let group0 = [
         storage_entry(0, true),
         storage_entry(1, true),

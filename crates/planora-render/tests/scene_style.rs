@@ -1,13 +1,14 @@
 //! Erscheinungsbild Task 3 (Spec §8): Stil je Körper und je Fläche in der Szene. Vorrang
 //! Fläche > Körper > Material > Graublau; Hervorhebung geht über alles und schaltet den Glanz ab.
 
-use planora_kernel::{AnalyticKernel, Face, Id, Kernel};
+use planora_kernel::{AnalyticKernel, Edge, Face, Id, Kernel};
 use planora_material::Gloss;
 use planora_math::DVec3;
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
+use planora_render::analysis::SHARP_EDGE_COLOR;
 use planora_render::{
-    BodyStyle, FaceRef, FaceVertex, Highlight, Palette, Pick, SceneData, build_scene_styled,
-    gloss_value,
+    BodyStyle, EdgeRef, FaceRef, FaceVertex, Highlight, Palette, Pick, SceneData,
+    build_scene_styled, gloss_value,
 };
 
 fn box_mesh() -> Mesh {
@@ -155,4 +156,120 @@ fn dimmed_style_dims_colors_and_gloss() {
     assert!(Palette::dim_gloss(1.0) < 1.0 && Palette::dim_gloss(1.0) > 0.0);
     assert_eq!(Palette::dim_gloss(0.0), 0.0);
     assert_eq!(BodyStyle::default().dimmed(), BodyStyle::default());
+}
+
+/// Farben der Linienpunkte der Kante `edge` (alle Punkte ihrer Segmente).
+fn edge_colors(scene: &SceneData, mesh: &Mesh, edge: Id<Edge>) -> Vec<[f32; 4]> {
+    let mut start = 0;
+    for line in &mesh.edge_lines {
+        let n = line.points.windows(2).count() * 2;
+        if line.edge == edge {
+            return scene.line_vertices[start..start + n]
+                .iter()
+                .map(|v| v.color)
+                .collect();
+        }
+        start += n;
+    }
+    panic!("edge not in mesh");
+}
+
+fn cube_scene(style: BodyStyle, highlight: &Highlight) -> (SceneData, Mesh) {
+    let mesh = box_mesh();
+    let scene = build_scene_styled(&[&mesh], highlight, &[], &[style], &Palette::dark());
+    (scene, mesh)
+}
+
+fn no_highlight() -> Highlight {
+    Highlight {
+        hover: None,
+        selected: None,
+    }
+}
+
+#[test]
+fn edge_override_colors_the_edge() {
+    let mesh = box_mesh();
+    let e = mesh.edge_lines[3].edge;
+    let style = BodyStyle {
+        edges: vec![(e, SHARP_EDGE_COLOR)],
+        ..BodyStyle::default()
+    };
+    let (scene, mesh) = cube_scene(style, &no_highlight());
+    let base = Palette::dark().edge_base;
+    let mut start = 0;
+    for line in &mesh.edge_lines {
+        let n = line.points.windows(2).count() * 2;
+        let want = if line.edge == e {
+            SHARP_EDGE_COLOR
+        } else {
+            base
+        };
+        assert!(
+            scene.line_vertices[start..start + n]
+                .iter()
+                .all(|v| v.color == want),
+            "edge {:?}",
+            line.edge
+        );
+        start += n;
+    }
+    assert_eq!(start, scene.line_vertices.len());
+    // Ohne Eintrag bitgleich zur Szene ohne Stil.
+    let plain = build_scene_styled(
+        &[&mesh],
+        &no_highlight(),
+        &[],
+        &[BodyStyle::default()],
+        &Palette::dark(),
+    );
+    let none = build_scene_styled(&[&mesh], &no_highlight(), &[], &[], &Palette::dark());
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&plain.line_vertices),
+        bytemuck::cast_slice::<_, u8>(&none.line_vertices)
+    );
+}
+
+#[test]
+fn selected_edge_beats_override() {
+    let mesh = box_mesh();
+    let e = mesh.edge_lines[1].edge;
+    let style = BodyStyle {
+        edges: vec![(e, SHARP_EDGE_COLOR)],
+        ..BodyStyle::default()
+    };
+    let hl = Highlight {
+        hover: None,
+        selected: Some(Pick::Edge(EdgeRef { body: 0, edge: e })),
+    };
+    let (scene, mesh) = cube_scene(style, &hl);
+    let sel = Palette::dark().edge_selected;
+    assert!(edge_colors(&scene, &mesh, e).iter().all(|&c| c == sel));
+}
+
+#[test]
+fn hover_beats_override() {
+    let mesh = box_mesh();
+    let e = mesh.edge_lines[2].edge;
+    let style = BodyStyle {
+        edges: vec![(e, SHARP_EDGE_COLOR)],
+        ..BodyStyle::default()
+    };
+    let hl = Highlight {
+        hover: Some(Pick::Edge(EdgeRef { body: 0, edge: e })),
+        selected: None,
+    };
+    let (scene, mesh) = cube_scene(style, &hl);
+    let hover = Palette::dark().edge_hover;
+    assert!(edge_colors(&scene, &mesh, e).iter().all(|&c| c == hover));
+}
+
+#[test]
+fn dimmed_style_keeps_edge_colors() {
+    let e = Id::<Edge>::from_index(2);
+    let style = BodyStyle {
+        edges: vec![(e, SHARP_EDGE_COLOR)],
+        ..BodyStyle::default()
+    };
+    assert_eq!(style.dimmed().edges, vec![(e, SHARP_EDGE_COLOR)]);
 }

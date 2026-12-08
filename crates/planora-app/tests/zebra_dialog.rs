@@ -815,6 +815,8 @@ fn other_inspect_windows_close_the_zebra_window() {
         Action::CenterOfMass,
         Action::SectionAnalysis,
         Action::Interference,
+        Action::CurvatureMap,
+        Action::MinimumRadius,
     ] {
         a.open_via_menu(&[0]);
         assert!(a.st().zebra_preview.is_some());
@@ -823,7 +825,11 @@ fn other_inspect_windows_close_the_zebra_window() {
         assert!(a.dialog().is_none(), "{other:?} closes the zebra window");
         assert!(a.st().zebra_preview.is_none(), "{other:?}: preview gone");
         assert!(a.st().zebra_pick.is_none(), "{other:?}: pick mode gone");
-        assert!(draw(a.st()).is_none(), "{other:?}: nothing drawn");
+        // Krümmungskarte und Minimalradius zeichnen ihre eigene Vorschau, keine Zebra (Art 0).
+        assert!(
+            draw(a.st()).is_none_or(|d| d.params.iter().all(|p| p.mode[0] != 0.0)),
+            "{other:?}: no zebra drawn"
+        );
         // Umgekehrt: Zebra schließt das andere Fenster.
         commands::run_action(a.app.ws_mut(), Action::ZebraAnalysis);
         a.settle(3);
@@ -833,6 +839,10 @@ fn other_inspect_windows_close_the_zebra_window() {
         assert!(tab.section_dialog.is_none());
         assert!(tab.interference_dialog.is_none());
         assert!(tab.state.com_pick.is_none() && tab.state.interference_pick.is_none());
+        assert!(tab.curvature_map_dialog.is_none());
+        assert!(tab.state.curvature_pick.is_none() && tab.state.curvature_preview.is_none());
+        assert!(tab.min_radius_dialog.is_none());
+        assert!(tab.state.min_radius_pick.is_none() && tab.state.min_radius_preview.is_none());
         zebra_dialog::close(a.app.ws_mut().active_tab_mut());
         a.settle(2);
     }

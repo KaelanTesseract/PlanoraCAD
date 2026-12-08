@@ -66,6 +66,10 @@ pub const DIALOG_KEYS: &[&str] = &[
     "interference_results",
     // Prüfen → Zebra-Analyse (10e)
     "zebra",
+    // Prüfen → Krümmungskarte (10f)
+    "curvature_map",
+    // Prüfen → Minimalradius (10f)
+    "min_radius",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

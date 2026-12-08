@@ -31,10 +31,11 @@ pub const MAX_GPU_DEGREE: usize = 7;
 pub const DEGENERATE_SIN: f32 = 1e-6;
 
 /// Pol einer NURBS-Fläche im Shader: eine Tangente, die (auf den ganzen Parameterbereich
-/// hochgerechnet) unter `POLE_TANGENT_RATIO` mal der örtlichen Größe der Steuerpunkte bleibt,
-/// gilt als null und nimmt die Netznormale. Gegenstück zum Pol-Test im Kernel, auf `f32`
-/// bemessen: dort rauscht die Tangente am Pol in beliebiger Richtung, der Winkeltest mit
-/// [`DEGENERATE_SIN`] allein fängt das nicht. Steht gleichlautend in `surface_eval.wgsl`.
+/// hochgerechnet) unter `POLE_TANGENT_RATIO` mal dem Pol-Maß des Kernels
+/// (`planora_kernel::curvature::pole_scale`, in [`GpuFace::a`]) bleibt, gilt als null: Normale
+/// aus dem Netz, Krümmung grau. Derselbe Test wie im Kernel; in `f32` rauscht die Tangente am
+/// Pol in beliebiger Richtung, der Winkeltest mit [`DEGENERATE_SIN`] allein fängt das nicht.
+/// Steht gleichlautend in `surface_eval.wgsl`.
 pub const POLE_TANGENT_RATIO: f32 = 1e-4;
 
 /// Spielraum des Newton-Schritts: Ergebnisse außerhalb `[uv_min − UV_MARGIN · Spanne,
@@ -52,12 +53,20 @@ pub const NEWTON_STEPS: u32 = 2;
 pub const SURFACE_EVAL_WGSL: &str = include_str!("surface_eval.wgsl");
 
 /// Ersatz für [`SURFACE_EVAL_WGSL`] ohne Speicherpuffer (Geräte ohne Speicherpuffer im
-/// Fragment-Shader): `face_normal` gibt die Netznormale zurück.
+/// Fragment-Shader): `face_normal` gibt die Netznormale zurück, `face_curvature` ist ungültig.
 pub const SURFACE_STUB_WGSL: &str = include_str!("surface_stub.wgsl");
+
+/// Bindungsfreies WGSL-Modul vor Flächenmodul, Streifen und Analyse-Shader: `AnalysisParams`,
+/// `CurvEval`, `SUBSAMPLE_OFFSETS`.
+pub const ANALYSIS_PARAMS_WGSL: &str = include_str!("analysis_params.wgsl");
 
 /// WGSL-Modul der Zebra-Streifen (bindungsfrei): `stripe_reflect`, `stripe_coordinate`,
 /// `stripe_band`, `stripe_value`. Die Formel steht nur dort, nicht als CPU-Zwilling.
 pub const STRIPES_WGSL: &str = include_str!("stripes.wgsl");
+
+/// WGSL-Modul der Krümmungsfarben (bindungsfrei, hinter dem Flächenmodul): Palette,
+/// `gauss_c`, `curvature_rgb` und `curvature_pixel` (hohe Qualität über `SUBSAMPLE_OFFSETS`).
+pub const CURVATURE_WGSL: &str = include_str!("curvature.wgsl");
 
 /// WGSL-Modul der Analyse-Pipeline (`vs_analysis`, `fs_analysis`, Parameter in Gruppe 1,
 /// Bindung 0).
@@ -65,6 +74,37 @@ pub const ANALYSIS_WGSL: &str = include_str!("analysis.wgsl");
 
 /// Art der Analyse in [`AnalysisParams::mode`]`[0]`.
 pub const ANALYSIS_ZEBRA: f32 = 0.0;
+/// Krümmungskarte Gauß: `mode = [1, Bänder 0/1, gauss_factor, Deckkraft]`.
+pub const ANALYSIS_GAUSS: f32 = 1.0;
+/// Krümmungskarte Hauptkrümmung Minimum: `mode = [2, 0, Grenze in 1/mm, Deckkraft]`.
+pub const ANALYSIS_PRINCIPAL_MIN: f32 = 2.0;
+/// Krümmungskarte Hauptkrümmung Maximum: `mode = [3, 0, Grenze in 1/mm, Deckkraft]`.
+pub const ANALYSIS_PRINCIPAL_MAX: f32 = 3.0;
+/// Minimalradius: `mode = [4, 1/Minimalradius, 1/Werkzeugradius, Deckkraft]` (1/mm).
+pub const ANALYSIS_MIN_RADIUS: f32 = 4.0;
+
+/// Farben der Krümmungskarte (sRGB) von `c = −1` nach `c = +1`: violett, indigo, blau, grün,
+/// gelb, orange, rot. Glatt: Stützstellen bei `c = −1 + i/3`; Bänder: 7 gleich breite Stufen.
+/// Hauptkrümmung und Minimalradius nutzen grün (3), gelb (4) und rot (6). Steht gleichlautend
+/// in `curvature.wgsl` (Test `colors_match_cpu`).
+pub const CURVATURE_PALETTE: [[f32; 3]; 7] = [
+    [0.55, 0.15, 0.75],
+    [0.30, 0.20, 0.70],
+    [0.10, 0.40, 0.90],
+    [0.10, 0.70, 0.20],
+    [0.95, 0.85, 0.10],
+    [0.95, 0.50, 0.10],
+    [0.90, 0.10, 0.10],
+];
+
+/// Farbe entarteter oder nicht auswertbarer Punkte (Kegelspitze, NURBS-Pol, Netzflächen).
+pub const CURVATURE_GREY: [f32; 3] = [0.5, 0.5, 0.5];
+
+/// Anteil der Beleuchtung an der Analysefarbe: `mix(farbe, lit(farbe, …), ANALYSIS_LIGHT)`.
+pub const ANALYSIS_LIGHT: f32 = 0.5;
+
+/// Farbe scharfer Kanten beim Minimalradius (Linienliste, RGBA).
+pub const SHARP_EDGE_COLOR: [f32; 4] = [0.90, 0.10, 0.10, 1.0];
 
 /// Plätze im Uniform-Feld der Parameter (`array<AnalysisParams, 32>` in `analysis.wgsl`):
 /// 32 · 96 Byte bleiben unter den 16 KiB, die jedes Gerät für einen Uniform-Puffer zusagt.
@@ -92,8 +132,9 @@ pub fn exact_from(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
     )
 }
 
-/// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Flächenauswertung (`exact`: mit
-/// Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Pipeline.
+/// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Parameter, Flächenauswertung
+/// (`exact`: mit Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Krümmungsfarben,
+/// Pipeline.
 pub fn analysis_shader_source(exact: bool) -> String {
     let surface = if exact {
         SURFACE_EVAL_WGSL
@@ -101,7 +142,7 @@ pub fn analysis_shader_source(exact: bool) -> String {
         SURFACE_STUB_WGSL
     };
     format!(
-        "{}\n{surface}\n{STRIPES_WGSL}\n{ANALYSIS_WGSL}",
+        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{CURVATURE_WGSL}\n{ANALYSIS_WGSL}",
         crate::gpu::COMMON_WGSL
     )
 }
@@ -156,9 +197,40 @@ pub struct ZebraLook {
     pub frame: StripeFrame,
 }
 
+/// Art einer Krümmungsanalyse samt ihren Werten (Grenzen in 1/mm, Radien in mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CurvatureMode {
+    /// Gauß-Krümmung; `factor` = [`gauss_factor`] aus Bezugslänge und Skala.
+    Gauss { bands: bool, factor: f32 },
+    /// Kleinerer Betrag der Hauptkrümmungen, rot ab `limit`.
+    PrincipalMin { limit: f32 },
+    /// Größerer Betrag der Hauptkrümmungen, rot ab `limit`.
+    PrincipalMax { limit: f32 },
+    /// Minimalradius: rot unter `min_radius`, gelb unter `tool_radius`, sonst grün.
+    MinRadius { min_radius: f32, tool_radius: f32 },
+}
+
+/// Aussehen einer Krümmungs- oder Minimalradius-Analyse für ein Bild.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurvatureLook {
+    pub mode: CurvatureMode,
+    /// 0..1; 1 = nur Analysefarbe.
+    pub opacity: f32,
+    /// Mittel über 4 Unterpunkte je Pixel (nicht beim Minimalradius).
+    pub high_quality: bool,
+}
+
+/// Faktor der Gauß-Krümmung: `L² · 10^((Skala − 50) / 25)` mit der Bezugslänge `L` (mm,
+/// Raumdiagonale der Körper); `c = (2/π) · atan(K · Faktor)`. In `f64` gerechnet.
+pub fn gauss_factor(reference_length: f64, scale: u32) -> f32 {
+    let exponent = (scale as f64 - 50.0) / 25.0;
+    (reference_length * reference_length * 10f64.powf(exponent)) as f32
+}
+
 /// Parameter einer Analyse für einen Platz im Uniform-Feld (96 Byte, Lage wie
-/// `struct AnalysisParams` in `stripes.wgsl`). `mode = [Art, Richtung 0/1, Wiederholungen,
-/// Deckkraft]`, `flags = [hohe Qualität 0/1, 0, 0, 0]`, `eye` mit `w = 1`, Achsen mit `w = 0`.
+/// `struct AnalysisParams` in `analysis_params.wgsl`). `mode = [Art, a, b, Deckkraft]`
+/// (Zebra: `a` = Richtung 0/1, `b` = Wiederholungen; Krümmung siehe [`AnalysisParams::curvature`]),
+/// `flags = [hohe Qualität 0/1, 0, 0, 0]`, `eye` mit `w = 1`, Achsen mit `w = 0`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct AnalysisParams {
@@ -191,6 +263,30 @@ impl AnalysisParams {
             back: f.back.extend(0.0).to_array(),
         }
     }
+
+    /// Krümmungskarte oder Minimalradius: `mode = [Art, a, b, Deckkraft]` mit Gauß
+    /// `[1, Bänder 0/1, Faktor]`, Minimum/Maximum `[2|3, 0, Grenze]`, Minimalradius
+    /// `[4, 1/Minimalradius, 1/Werkzeugradius]` (ohne hohe Qualität); Streifenbasis leer.
+    pub fn curvature(look: &CurvatureLook) -> AnalysisParams {
+        let (kind, a, b) = match look.mode {
+            CurvatureMode::Gauss { bands, factor } => {
+                (ANALYSIS_GAUSS, if bands { 1.0 } else { 0.0 }, factor)
+            }
+            CurvatureMode::PrincipalMin { limit } => (ANALYSIS_PRINCIPAL_MIN, 0.0, limit),
+            CurvatureMode::PrincipalMax { limit } => (ANALYSIS_PRINCIPAL_MAX, 0.0, limit),
+            CurvatureMode::MinRadius {
+                min_radius,
+                tool_radius,
+            } => (ANALYSIS_MIN_RADIUS, 1.0 / min_radius, 1.0 / tool_radius),
+        };
+        let high_quality =
+            look.high_quality && !matches!(look.mode, CurvatureMode::MinRadius { .. });
+        AnalysisParams {
+            mode: [kind, a, b, look.opacity],
+            flags: [if high_quality { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            ..AnalysisParams::zeroed()
+        }
+    }
 }
 
 /// Bit in `GpuFace::nurbs[3]`: geschlossen (periodisch) in u bzw. v.
@@ -200,8 +296,9 @@ const PERIODIC_V: u32 = 2;
 /// Eine Zeile der Flächentabelle (128 Byte, Speicherpuffer im Shader).
 ///
 /// Analytische Flächen: `origin/x/y/z` = Flächenrahmen (`w` = 0); `a`, `b`: Zylinder und Kugel
-/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. NURBS: `origin` = Mitte des
-/// Hüllquaders der Steuerpunkte, `x/y/z` = Weltachsen, `nurbs = [Steuerpunkt-Offset,
+/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. NURBS: `a` = Pol-Maß des Kernels
+/// (`planora_kernel::curvature::pole_scale`), `origin` = Mitte des Hüllquaders der
+/// Steuerpunkte, `x/y/z` = Weltachsen, `nurbs = [Steuerpunkt-Offset,
 /// Knoten-u-Offset, Knoten-v-Offset, Bits (1 = periodisch u, 2 = periodisch v)]`,
 /// `nurbs_dims = [grad_u, grad_v, nu, nv]`. `uv_min`/`uv_max`: Bereich der Flächenparameter der
 /// Netzpunkte (bei NURBS um den ersten Knoten verschoben).
@@ -295,6 +392,9 @@ pub struct AnalysisData {
     /// NURBS-Flächen, deren Kernel-Normale an mindestens einem ihrer Netzpunkte `DVec3::ZERO`
     /// ist; dort greift im Shader der Rückfall je Pixel.
     pub pole_faces: usize,
+    /// Je Eintrag in `bodies`: `(Rückfallflächen, Polflächen)` dieses Körpers (Summen:
+    /// `fallback_faces`, `pole_faces`), damit die App sie je Analyseart meldet.
+    pub body_fallbacks: Vec<(usize, usize)>,
     /// Kopien von Eckpunkten an einer Parameter-Entartung (Pol, Kegelspitze): `(Kopie,
     /// Original)` als Indizes in `vertices`. Je Dreieck eine Kopie mit dem mittleren `u` der
     /// beiden anderen Ecken; die Kopien eines Körpers folgen direkt auf seine Netzpunkte.
@@ -434,6 +534,7 @@ fn nurbs_face(
     Some(GpuFace {
         kind: FACE_NURBS,
         sign,
+        a: planora_kernel::curvature::pole_scale(d) as f32,
         origin: f4(o),
         x: f4(DVec3::X),
         y: f4(DVec3::Y),
@@ -492,7 +593,7 @@ pub fn build_analysis(
         if !fits {
             // Ins Programmprotokoll; `build_analysis` läuft einmal je Geometrie-Version.
             let text = format!(
-                "Zebra analysis too large, body {} is not analysed",
+                "Surface analysis too large, body {} is not analysed",
                 entry.body + 1
             );
             eprintln!("Warning: {text}");
@@ -516,6 +617,7 @@ pub fn build_analysis(
         );
         let mut indices: Vec<u32> = mesh.indices.iter().map(|i| i + vertex_base).collect();
         let first_copy = data.vertex_copies.len();
+        let counted = (data.fallback_faces, data.pole_faces);
         match entry.solid {
             Some(solid) if !is_mesh_body(entry) => {
                 add_faces(&mut data, solid, mesh, vertex_base, &mut indices, limits);
@@ -524,6 +626,8 @@ pub fn build_analysis(
         }
         data.indices.extend(indices);
         data.bodies.push(entry.body);
+        data.body_fallbacks
+            .push((data.fallback_faces - counted.0, data.pole_faces - counted.1));
         paint(
             &mut data.vertices[vertex_base as usize..],
             entry,
@@ -609,6 +713,56 @@ fn add_faces(
         }
         data.faces.push(gpu);
     }
+}
+
+/// Zahl der Flächen des Körpers, deren Krümmung (`Face::curvature`) an mindestens einem ihrer
+/// Netzpunkte nicht endlich ist (NURBS-Pol, Kegelspitze); die GPU zeichnet dort grau (dieselben
+/// Schwellen). Netzkörper und ausgeblendete Körper: 0.
+///
+/// Geprüft werden nur Kegel und NURBS (Preflight N16, läuft im UI-Faden): Ebene, Zylinder,
+/// analytische Kugel und Torus sind per Festlegung nie entartet. Beim Kegel hängt die Krümmung
+/// nur von `v` ab, darum reichen die Netzpunkte mit kleinstem und größtem `v` (die Spitze liegt
+/// am Rand des Bereichs).
+pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
+    let mesh = body.mesh;
+    let Some(solid) = body.solid else {
+        return 0;
+    };
+    if is_hidden(mesh) || is_mesh_body(body) {
+        return 0;
+    }
+    let degenerate =
+        |face: &planora_kernel::Face, uv: DVec2| !face.curvature(uv.x, uv.y).is_finite();
+    mesh.face_ranges
+        .iter()
+        .filter(|range| {
+            let Some(face) = solid.faces.get(range.face) else {
+                return false;
+            };
+            let start = range.first_index as usize;
+            let end = (start + range.index_count as usize).min(mesh.indices.len());
+            let mut corners: Vec<usize> = mesh.indices[start.min(end)..end]
+                .iter()
+                .map(|&i| i as usize)
+                .filter(|&i| i < mesh.uvs.len())
+                .collect();
+            corners.sort_unstable();
+            corners.dedup();
+            let uvs = corners.iter().map(|&i| mesh.uvs[i]);
+            match &face.surface {
+                Surface::Cone { .. } => {
+                    let lowest = uvs.clone().min_by(|a, b| a.y.total_cmp(&b.y));
+                    let highest = uvs.max_by(|a, b| a.y.total_cmp(&b.y));
+                    lowest
+                        .into_iter()
+                        .chain(highest)
+                        .any(|uv| degenerate(face, uv))
+                }
+                Surface::Nurbs(_) => uvs.into_iter().any(|uv| degenerate(face, uv)),
+                _ => false,
+            }
+        })
+        .count()
 }
 
 /// Liegt der Flächenparameter `uv` (Kernel-Parameter) auf einer Entartung, an der ein Punkt zu

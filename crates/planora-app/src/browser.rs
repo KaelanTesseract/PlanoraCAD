@@ -2662,6 +2662,8 @@ pub enum AnalysisRow {
     CenterOfMass,
     Section,
     Zebra,
+    Curvature,
+    MinRadius,
 }
 
 impl AnalysisRow {
@@ -2671,6 +2673,8 @@ impl AnalysisRow {
             planora_feature::AnalysisKind::CenterOfMass { .. } => AnalysisRow::CenterOfMass,
             planora_feature::AnalysisKind::Section(_) => AnalysisRow::Section,
             planora_feature::AnalysisKind::Zebra(_) => AnalysisRow::Zebra,
+            planora_feature::AnalysisKind::Curvature(_) => AnalysisRow::Curvature,
+            planora_feature::AnalysisKind::MinRadius(_) => AnalysisRow::MinRadius,
         }
     }
 }
@@ -2707,6 +2711,24 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
                 crate::zebra::row_hint(state, id)
             } else {
                 tr!("tree-zebra-hint")
+            };
+            (warn, hint)
+        }
+        AnalysisRow::Curvature => {
+            let warn = crate::zebra::has_warning(state, id);
+            let hint = if warn {
+                crate::zebra::row_hint(state, id)
+            } else {
+                tr!("tree-curvature-hint")
+            };
+            (warn, hint)
+        }
+        AnalysisRow::MinRadius => {
+            let warn = crate::zebra::has_warning(state, id);
+            let hint = if warn {
+                crate::zebra::row_hint(state, id)
+            } else {
+                tr!("tree-min-radius-hint")
             };
             (warn, hint)
         }
@@ -2754,7 +2776,15 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 AnalysisRow::CenterOfMass => {
                     crate::center_of_mass::paint_row_glyph(p, rect, dark);
                 }
-                AnalysisRow::Zebra => crate::zebra_dialog::paint_row_glyph(p, rect, dark),
+                AnalysisRow::Curvature => {
+                    crate::curvature_map_dialog::paint_row_glyph(p, rect, dark);
+                }
+                AnalysisRow::MinRadius => {
+                    crate::min_radius_dialog::paint_row_glyph(p, rect, dark);
+                }
+                AnalysisRow::Zebra => {
+                    crate::zebra_dialog::paint_row_glyph(p, rect, dark);
+                }
             },
         );
         let resp = resp.on_hover_text(hint);
@@ -3001,6 +3031,22 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Krümmungskarte“: ebenso.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
+            if state.curvature_pick.is_some() =>
+        {
+            if let Some(p) = state.curvature_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
+        // Offenes Befehlsfenster „Minimalradius“: ebenso.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
+            if state.min_radius_pick.is_some() =>
+        {
+            if let Some(p) = state.min_radius_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
         // Offenes Befehlsfenster „Interferenz“: ebenso.
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
             if state.interference_pick.is_some() =>
@@ -3026,6 +3072,8 @@ fn run(state: &mut AppState, action: Action) {
             Some(AnalysisRow::Section) => state.section_edit_request = Some(id),
             Some(AnalysisRow::CenterOfMass) => state.com_edit_request = Some(id),
             Some(AnalysisRow::Zebra) => state.zebra_edit_request = Some(id),
+            Some(AnalysisRow::Curvature) => state.curvature_edit_request = Some(id),
+            Some(AnalysisRow::MinRadius) => state.min_radius_edit_request = Some(id),
             None => {}
         },
         Action::RenameAnalysis(id) => {

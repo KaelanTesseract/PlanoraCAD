@@ -328,13 +328,7 @@ fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> Option<ZebraDia
     let Some(d) = dialog(tab) else {
         return;
     };
-    tab.close_blend_dialog();
-    tab.close_dialogs();
-    tab.measure_dialog = None;
-    tab.state.measure_pick = None;
-    tab.state.profile_pick = None;
-    crate::center_of_mass::close(tab);
-    crate::interference::close(tab);
+    crate::inspect_windows::close_others(tab, crate::inspect_windows::InspectWindow::Zebra);
     // Vorschau und Wahlmodus gleich beim Öffnen, nicht erst im nächsten Bild.
     tab.state.zebra_pick = Some(ComPick::default());
     tab.state.zebra_preview = Some(d.preview());
@@ -388,8 +382,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         || s.plane_pick.is_some()
         || s.edge_picking
         || s.measure_pick.is_some()
-        || s.com_pick.is_some()
-        || s.interference_pick.is_some();
+        || crate::inspect_windows::other_picking(s, crate::inspect_windows::InspectWindow::Zebra);
     if other {
         close(tab);
         return;

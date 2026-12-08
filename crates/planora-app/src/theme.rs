@@ -940,6 +940,16 @@ pub fn measure_line(dark: bool) -> Color32 {
     }
 }
 
+/// Farben der Zeilensymbole der Flächenanalysen (10f): Grün, Gelb, Rot wie die Farbskala der
+/// Krümmungskarte und des Minimalradius.
+pub fn analysis_glyph_colors() -> [Color32; 3] {
+    [
+        Color32::from_rgb(26, 179, 51),
+        Color32::from_rgb(242, 217, 26),
+        Color32::from_rgb(230, 26, 26),
+    ]
+}
+
 /// Farben des Schwerpunktsymbols (10b): Tinte für Rand und gefüllte Viertel, helle Fläche für die
 /// übrigen Viertel; hell auf dunkel und umgekehrt.
 pub fn center_of_mass_colors(dark: bool) -> (Color32, Color32) {

@@ -159,6 +159,8 @@ enum AnalysisArt {
     CenterOfMass,
     Section,
     Zebra,
+    Curvature,
+    MinRadius,
 }
 
 fn art_of(x: &planora_feature::Analysis) -> AnalysisArt {
@@ -167,6 +169,8 @@ fn art_of(x: &planora_feature::Analysis) -> AnalysisArt {
         AnalysisKind::CenterOfMass { .. } => AnalysisArt::CenterOfMass,
         AnalysisKind::Section(_) => AnalysisArt::Section,
         AnalysisKind::Zebra(_) => AnalysisArt::Zebra,
+        AnalysisKind::Curvature(_) => AnalysisArt::Curvature,
+        AnalysisKind::MinRadius(_) => AnalysisArt::MinRadius,
     }
 }
 
@@ -180,13 +184,18 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
         return match art_of(x) {
             AnalysisArt::Section => tr!("undo-section-add"),
             AnalysisArt::Zebra => tr!("undo-zebra-add"),
+            AnalysisArt::Curvature => tr!("undo-curvature-add"),
+            AnalysisArt::MinRadius => tr!("undo-min-radius-add"),
             AnalysisArt::CenterOfMass => tr!("undo-analysis-add"),
         };
     }
     if let Some(y) = b.iter().find(|y| !a.iter().any(|x| x.id == y.id)) {
         return match art_of(y) {
             AnalysisArt::Section => tr!("undo-section-delete"),
-            AnalysisArt::Zebra | AnalysisArt::CenterOfMass => tr!("undo-analysis-delete"),
+            AnalysisArt::Zebra
+            | AnalysisArt::Curvature
+            | AnalysisArt::MinRadius
+            | AnalysisArt::CenterOfMass => tr!("undo-analysis-delete"),
         };
     }
     // Die Art der geänderten Paare (neu, alt) nach Merkmal, wenn alle von einer Art sind; bei
@@ -205,13 +214,21 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
         return match art {
             Some(AnalysisArt::Section) => tr!("undo-section-edit"),
             Some(AnalysisArt::Zebra) => tr!("undo-zebra-edit"),
+            Some(AnalysisArt::Curvature) => tr!("undo-curvature-edit"),
+            Some(AnalysisArt::MinRadius) => tr!("undo-min-radius-edit"),
             Some(AnalysisArt::CenterOfMass) | None => tr!("undo-analysis-edit"),
         };
     }
     if let Some(art) = changed(&|x, y| x.name != y.name) {
         return match art {
             Some(AnalysisArt::Section) => tr!("undo-section-rename"),
-            Some(AnalysisArt::Zebra | AnalysisArt::CenterOfMass) | None => {
+            Some(
+                AnalysisArt::Zebra
+                | AnalysisArt::Curvature
+                | AnalysisArt::MinRadius
+                | AnalysisArt::CenterOfMass,
+            )
+            | None => {
                 tr!("undo-analysis-rename")
             }
         };
@@ -219,7 +236,13 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
     if let Some(art) = changed(&|x, y| x.visible != y.visible) {
         return match art {
             Some(AnalysisArt::Section) => tr!("undo-section-visible"),
-            Some(AnalysisArt::Zebra | AnalysisArt::CenterOfMass) | None => {
+            Some(
+                AnalysisArt::Zebra
+                | AnalysisArt::Curvature
+                | AnalysisArt::MinRadius
+                | AnalysisArt::CenterOfMass,
+            )
+            | None => {
                 tr!("undo-analysis-visible")
             }
         };

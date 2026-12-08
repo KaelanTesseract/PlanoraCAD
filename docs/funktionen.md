@@ -20,6 +20,8 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Zeichnung als PDF](#zeichnung-als-pdf)
 - [Schnittansichten](#schnittansichten)
 - [Zebra-Analyse](#zebra-analyse)
+- [Krümmungskarte](#krümmungskarte)
+- [Minimalradius](#minimalradius)
 - [Feature-Baum](#feature-baum)
 - [Zeitleiste](#zeitleiste)
 - [Speichern, Projekte und Versionen](#speichern-projekte-und-versionen)
@@ -656,13 +658,51 @@ Die Zebra-Analyse (Menü „Prüfen“ → „Zebra-Analyse …“) legt schwarz
 
 Im Fenster wählst du die Körper (in der Liste oder in der Ansicht), die Richtung der Streifen (senkrecht oder waagerecht), die Wiederholungen (1 bis 100, vorgegeben 20) und die Deckkraft (0 bis 100 %). „Streifen fixieren“ merkt sich die Blickrichtung, damit die Streifen beim Drehen der Ansicht stehen bleiben. „Hohe Qualität“ rechnet jeden Bildpunkt mehrfach und glättet die Ränder der Streifen. Die Ansicht zeigt jede Änderung sofort; „Abbrechen“ lässt alles beim Alten.
 
-Jede Analyse steht im Modellbrowser im Ordner „Analyse“ als „Zebra1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheinen keine Streifen. Dateien mit Zebra-Analysen haben das Dateiformat 30; ältere Programmversionen können sie nicht öffnen, ältere Dateien lädt das Programm unverändert.
+Jede Analyse steht im Modellbrowser im Ordner „Analyse“ als „Zebra1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheinen keine Streifen. Dateien, die nur Zebra-Analysen enthalten, haben das Dateiformat 30. Sind Krümmungskarten oder Minimalradius-Analysen dabei, auch zusammen mit Zebra, ist es das Format 31; ältere Programmversionen können sie nicht öffnen, ältere Dateien lädt das Programm unverändert.
 
 Die Streifen folgen der echten Fläche, auch bei Freiformflächen, und nicht den Dreiecken, mit denen das Programm den Körper zeichnet. Dadurch entstehen keine falschen Wellen. Bei sehr aufwendigen oder sehr schmalen Freiformflächen rechnet das Programm mit dem Netz; das steht dann im Protokoll. Netzkörper haben keine echte Fläche; dort folgen die Streifen dem Netz.
 
-Ältere Grafikkarten: Kann die Grafikkarte die genaue Rechnung nicht, zeigt das Programm einen Hinweis und rechnet mit dem Netz. Die Streifen sind dann an gekrümmten Flächen etwas weniger genau. Es werden höchstens 32 Zebra-Analysen zugleich gezeichnet; die ältesten zeigen dann ihre Körper normal. Ist eine Analyse für die Grafikkarte zu groß, erscheint der Körper normal; das steht dann im Protokoll.
+Ältere Grafikkarten: Kann die Grafikkarte die genaue Rechnung nicht, zeigt das Programm einen Hinweis und rechnet mit dem Netz. Die Streifen sind dann an gekrümmten Flächen etwas weniger genau. Es werden höchstens 32 Flächenanalysen (Zebra, Krümmungskarte und Minimalradius gemeinsam) zugleich gezeichnet; die ältesten zeigen dann ihre Körper normal. Ist eine Analyse für die Grafikkarte zu groß, erscheint der Körper normal; das steht dann im Protokoll.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Zebra (10e)“.
+
+## Krümmungskarte
+
+Die Krümmungskarte (Menü „Prüfen“ → „Krümmungskarte …“) färbt die Körper nach der Wölbung ihrer Flächen. So siehst du, wo ein Körper flach ist, wo er rund ist und wo er sich wie ein Sattel nach zwei Seiten verschieden krümmt.
+
+Bei der Art „Gauß“ bedeuten die Farben:
+
+- **Grün:** Die Fläche ist flach oder nur in eine Richtung gebogen, zum Beispiel eine Ebene, ein Zylinder, eine Bohrung oder ein Kegel.
+- **Gelb bis Rot:** Die Fläche ist in beide Richtungen gleich herum gewölbt, also wie eine Kuppel oder eine Mulde. Eine Kugel von außen und von innen sieht gleich aus. Rot ist stärker gewölbt.
+- **Blau bis Violett:** Die Fläche ist sattelförmig: In einer Richtung wölbt sie sich nach außen, in der anderen nach innen.
+
+Bei „Hauptkrümmung Minimum“ und „Hauptkrümmung Maximum“ gibt es nur Grün, Gelb und Rot: je stärker die Fläche gebogen ist, desto roter, bis zur eingestellten Grenze.
+
+- **Grau:** Hier gibt es keinen sinnvollen Wert, zum Beispiel an der Spitze eines Kegels.
+
+Im Fenster wählst du die Körper (in der Liste oder in der Ansicht) und die „Art“: „Gauß“, „Hauptkrümmung Minimum“ oder „Hauptkrümmung Maximum“. Die Hauptkrümmungen sind die schwächste und die stärkste Krümmung an einer Stelle. Die „Darstellung“ ist „Glatt“ (ein weicher Farbverlauf) oder „Bänder“ (sieben Farbstufen mit harten Kanten). Bei „Gauß“ stellst du mit der „Skala“ (0 bis 100, vorgegeben 50) ein, wie schnell die Farben sich ändern; bei den Hauptkrümmungen steht stattdessen ein Grenzwert („Höchstgrenze“ bei „Hauptkrümmung Minimum“, „Mindestgrenze“ bei „Hauptkrümmung Maximum“), ab dem die Farbe volles Rot erreicht (vorgegeben je 0,1 1/mm; im Zoll-Modus 1/in). Dazu kommen die Deckkraft (vorgegeben 100 %) und „Hohe Qualität“ (vorgegeben aus), das jeden Bildpunkt mehrfach rechnet und die Ränder glättet. Die Ansicht zeigt jede Änderung sofort; „Abbrechen“ lässt alles beim Alten.
+
+Jede Krümmungskarte steht im Modellbrowser im Ordner „Analyse“ als „Krümmung1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte, auch wenn die andere eine Zebra-Analyse oder ein Minimalradius ist. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheint keine Färbung. Dateien mit Krümmungskarten haben das Dateiformat 31; ältere Programmversionen können sie nicht öffnen, ältere Dateien lädt das Programm unverändert.
+
+Die Farben folgen der echten Fläche, auch bei Freiformflächen, und nicht den Dreiecken, mit denen das Programm den Körper zeichnet. Netzkörper haben keine echte Fläche; sie erscheinen grau, und das Fenster weist darauf hin. Dasselbe gilt auf sehr alten Grafikkarten, die diese Rechnung nicht können: Die Flächen erscheinen grau, und das Fenster nennt den Grund. Es werden höchstens 32 Flächenanalysen (Zebra, Krümmungskarte und Minimalradius gemeinsam) zugleich gezeichnet.
+
+Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Krümmung (10f)“.
+
+## Minimalradius
+
+Der Minimalradius (Menü „Prüfen“ → „Minimalradius …“) zeigt, an welchen Stellen ein Körper zu eng gekrümmt ist, damit ein Fräser hineinpasst. Je enger eine Fläche gekrümmt ist, desto kleiner ist ihr Radius:
+
+- **Rot:** Der Radius ist kleiner als der „Minimalradius“, den du eingestellt hast (vorgegeben 1 mm). Hier passt kein Fräser dieser Größe hin.
+- **Gelb:** Der Radius liegt zwischen dem „Minimalradius“ und dem „Größten Werkzeugradius“ (vorgegeben 25 mm). Ein Fräser dieser Größe passt nicht, ein kleinerer schon.
+- **Grün:** Der Radius ist größer als der „Größte Werkzeugradius“, oder die Fläche ist eben.
+
+Ob eine Stelle nach außen oder nach innen gewölbt ist, spielt keine Rolle. Der Minimalradius darf nicht größer sein als der Werkzeugradius; das Fenster stellt das selbst richtig. Die Radien gibst du in der Einheit des Dokuments an (Millimeter oder Zoll). Dazu kommen die Deckkraft (vorgegeben 100 %) und „Scharfe Kanten“ (vorgegeben aus): Das zeichnet Kanten, an denen zwei Flächen mit einem Knick aufeinandertreffen, rot nach, weil dort ein Fräser nie einen Radius hinbekommt.
+
+Das Fenster zeigt außerdem den „Kleinsten Radius“ der gewählten Körper, zum Beispiel „0,8 mm“. Das Feld lässt sich nur lesen; bei lauter ebenen Flächen steht dort „–“, solange noch gerechnet wird „wird berechnet …“. Klappt die Rechnung nicht, steht dort „Berechnung fehlgeschlagen“; nach der nächsten Änderung am Körper versucht das Programm es erneut. Der Wert steht auch in den Eigenschaften der Analyse und erscheint auch dann, wenn du die Analyse ausgeblendet hast. Ein spitzer Kegel meldet 0 mm, weil seine Spitze unendlich eng ist. Knicke zählen nicht als Radius, sie zeigt „Scharfe Kanten“.
+
+Jede Minimalradius-Analyse steht im Ordner „Analyse“ als „Minimalradius1 …“ und lässt sich ein- und ausblenden, umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Mehrere Analysen auf demselben Körper, Standardtaste, Zeichnungen, Exporte, Vorschaubilder, Dateiformat 31, Netzkörper und ältere Grafikkarten verhalten sich wie bei der Krümmungskarte. Bei Freiformflächen sucht das Programm den engsten Punkt durch Probieren; der Wert ist dort sehr genau, aber kein Beweis. Die Rechnung läuft im Hintergrund, die Ansicht bleibt bedienbar.
+
+Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Krümmung (10f)“.
 
 ## Feature-Baum
 

@@ -405,7 +405,8 @@ fn keys_speak_english() {
             &[
                 "Keyboard shortcuts",
                 "Everywhere",
-                "Model",
+                // „Model“ steht seit „Minimum Radius“ (10f) unter dem Rand; die Suchen unten
+                // zeigen die Überschrift.
                 "Change in settings",
                 "Close",
                 "New document",

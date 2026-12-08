@@ -222,3 +222,63 @@ pub fn run_compute(
     readback.unmap();
     values
 }
+
+/// Vollring (eine Torusfläche, zwei Nähte, v über [0, 2π]), Achse z, Mitte im Ursprung
+/// (Krümmung Task 5; Aufbau wie `torus_solid` in `planora-drawing/tests/common/model.rs`).
+pub fn torus_solid(major: f64, minor: f64) -> planora_kernel::Solid {
+    use planora_kernel::{Curve, Face, HalfEdge, Loop, Solid, Surface, UvRect, validate};
+    use planora_math::{DVec3, Frame, TAU};
+    let mut s = Solid::new();
+    let v = s.add_vertex(DVec3::new(major + minor, 0.0, 0.0));
+    // Meridiankreis bei u = 0: Punkt(t) = Torus(u = 0, v = t).
+    let meridian = Frame {
+        origin: DVec3::new(major, 0.0, 0.0),
+        x: DVec3::X,
+        y: DVec3::Z,
+        z: -DVec3::Y,
+    };
+    let e_v = s.add_edge(
+        Curve::Circle {
+            frame: meridian,
+            radius: minor,
+        },
+        0.0,
+        TAU,
+        v,
+        v,
+    );
+    // Äußerer Parallelkreis bei v = 0: Punkt(t) = Torus(u = t, v = 0).
+    let e_u = s.add_edge(
+        Curve::Circle {
+            frame: Frame::WORLD,
+            radius: major + minor,
+        },
+        0.0,
+        TAU,
+        v,
+        v,
+    );
+    let he = |edge, forward| HalfEdge { edge, forward };
+    s.add_face(Face {
+        surface: Surface::Torus {
+            frame: Frame::WORLD,
+            major,
+            minor,
+        },
+        same_sense: true,
+        outer: Loop {
+            half_edges: vec![he(e_u, true), he(e_v, true), he(e_u, false), he(e_v, false)],
+        },
+        inner: vec![],
+        patch: Some(UvRect {
+            u0: 0.0,
+            u1: TAU,
+            v0: 0.0,
+            v1: TAU,
+        }),
+        tag: None,
+    });
+    s.seal();
+    validate(&s).expect("valid torus");
+    s
+}

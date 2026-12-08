@@ -5,7 +5,10 @@
 use egui_wgpu::wgpu;
 use planora_render::BodyRange;
 use planora_render::analysis::{
-    AnalysisVertex, analysis_shader_source, exact_normals_supported, face_draw_ranges,
+    ANALYSIS_GAUSS, ANALYSIS_MIN_RADIUS, ANALYSIS_PRINCIPAL_MAX, ANALYSIS_PRINCIPAL_MIN,
+    ANALYSIS_ZEBRA, AnalysisParams, AnalysisVertex, CurvatureLook, CurvatureMode, StripeDirection,
+    StripeFrame, ZebraLook, analysis_shader_source, exact_normals_supported, face_draw_ranges,
+    gauss_factor,
 };
 use planora_render::gpu::{
     ANALYSIS_ATTRIBUTES, Upload, analysed_for_paint, face_ranges_for, upload_plan,
@@ -140,4 +143,91 @@ fn upload_plan_separates_geometry_and_look() {
     assert_eq!(upload_plan(Some((2, 2)), (2, 2)), Upload::Nothing);
     // Geometrie und Aussehen zugleich neu: alles.
     assert_eq!(upload_plan(Some((1, 1)), (2, 2)), Upload::All);
+}
+
+// Krümmung Task 6: Gauß-Faktor und Parameter der Krümmungsanalysen.
+
+/// `gauss_factor = L² · 10^((Skala − 50) / 25)`; Skala 0 ist ein Hundertstel von Skala 50.
+#[test]
+fn gauss_factor_follows_scale() {
+    for (scale, expected) in [
+        (50, 100.0),
+        (75, 1000.0),
+        (0, 1.0),
+        (100, 10_000.0),
+        (25, 10.0),
+    ] {
+        let f = gauss_factor(10.0, scale) as f64;
+        assert!(
+            ((f - expected) / expected).abs() <= 1e-6,
+            "gauss_factor(10, {scale}) = {f}, expected {expected}"
+        );
+    }
+    let f = gauss_factor(3.0, 50) as f64;
+    assert!((f - 9.0).abs() <= 9e-6, "gauss_factor(3, 50) = {f}");
+}
+
+fn look(mode: CurvatureMode, high_quality: bool) -> CurvatureLook {
+    CurvatureLook {
+        mode,
+        opacity: 0.75,
+        high_quality,
+    }
+}
+
+#[test]
+fn curvature_params_layout() {
+    let p = AnalysisParams::curvature(&look(
+        CurvatureMode::Gauss {
+            bands: true,
+            factor: 123.5,
+        },
+        true,
+    ));
+    assert_eq!(p.mode, [ANALYSIS_GAUSS, 1.0, 123.5, 0.75]);
+    assert_eq!(p.flags, [1.0, 0.0, 0.0, 0.0]);
+    for v in [p.eye, p.right, p.up, p.back] {
+        assert_eq!(v, [0.0; 4]);
+    }
+    let smooth = AnalysisParams::curvature(&look(
+        CurvatureMode::Gauss {
+            bands: false,
+            factor: 2.0,
+        },
+        false,
+    ));
+    assert_eq!(smooth.mode, [ANALYSIS_GAUSS, 0.0, 2.0, 0.75]);
+    assert_eq!(smooth.flags, [0.0; 4]);
+    let min = AnalysisParams::curvature(&look(CurvatureMode::PrincipalMin { limit: 0.1 }, true));
+    assert_eq!(min.mode, [ANALYSIS_PRINCIPAL_MIN, 0.0, 0.1, 0.75]);
+    assert_eq!(min.flags[0], 1.0);
+    let max = AnalysisParams::curvature(&look(CurvatureMode::PrincipalMax { limit: 0.2 }, false));
+    assert_eq!(max.mode, [ANALYSIS_PRINCIPAL_MAX, 0.0, 0.2, 0.75]);
+    assert_eq!(max.flags[0], 0.0);
+    // Minimalradius 2 mm, Werkzeugradius 4 mm: Kehrwerte, nie hohe Qualität.
+    let radius = AnalysisParams::curvature(&look(
+        CurvatureMode::MinRadius {
+            min_radius: 2.0,
+            tool_radius: 4.0,
+        },
+        true,
+    ));
+    assert_eq!(radius.mode, [ANALYSIS_MIN_RADIUS, 0.5, 0.25, 0.75]);
+    assert_eq!(radius.flags, [0.0; 4]);
+    // Zebra unverändert.
+    let zebra = AnalysisParams::zebra(&ZebraLook {
+        direction: StripeDirection::Horizontal,
+        repetitions: 12,
+        opacity: 0.5,
+        high_quality: true,
+        frame: StripeFrame {
+            eye: glam::Vec3::new(1.0, 2.0, 3.0),
+            right: glam::Vec3::X,
+            up: glam::Vec3::Z,
+            back: -glam::Vec3::Y,
+        },
+    });
+    assert_eq!(zebra.mode, [ANALYSIS_ZEBRA, 1.0, 12.0, 0.5]);
+    assert_eq!(zebra.flags, [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(zebra.eye, [1.0, 2.0, 3.0, 1.0]);
 }

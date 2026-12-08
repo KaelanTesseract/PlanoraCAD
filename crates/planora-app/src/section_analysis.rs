@@ -156,7 +156,10 @@ impl AppState {
             .filter(|a| a.visible)
             .find_map(|a| match &a.kind {
                 AnalysisKind::Section(def) => self.resolve_section(Some(a.id), def),
-                AnalysisKind::CenterOfMass { .. } | AnalysisKind::Zebra(_) => None,
+                AnalysisKind::CenterOfMass { .. }
+                | AnalysisKind::Zebra(_)
+                | AnalysisKind::Curvature(_)
+                | AnalysisKind::MinRadius(_) => None,
             })
     }
 
@@ -340,7 +343,10 @@ impl SectionDialog {
             .find(|a| a.id == id)
             .and_then(|a| match &a.kind {
                 AnalysisKind::Section(def) => Some(def.clone()),
-                AnalysisKind::CenterOfMass { .. } | AnalysisKind::Zebra(_) => None,
+                AnalysisKind::CenterOfMass { .. }
+                | AnalysisKind::Zebra(_)
+                | AnalysisKind::Curvature(_)
+                | AnalysisKind::MinRadius(_) => None,
             })?;
         Some(SectionDialog::from_def(state, &def, Some(id)))
     }
@@ -705,14 +711,7 @@ fn open_with(tab: &mut DocTab, dialog: impl FnOnce(&AppState) -> Option<SectionD
     {
         return;
     }
-    tab.close_blend_dialog();
-    tab.close_dialogs();
-    tab.measure_dialog = None;
-    tab.state.measure_pick = None;
-    tab.state.profile_pick = None;
-    crate::center_of_mass::close(tab);
-    crate::interference::close(tab);
-    crate::zebra_dialog::close(tab);
+    crate::inspect_windows::close_others(tab, crate::inspect_windows::InspectWindow::Section);
     let Some(mut d) = dialog(&tab.state) else {
         return;
     };
@@ -769,8 +768,7 @@ pub fn show_in_tab(ctx: &egui::Context, tab: &mut DocTab) {
         || s.calibrate.is_some()
         || s.edge_picking
         || s.measure_pick.is_some()
-        || s.com_pick.is_some()
-        || s.zebra_pick.is_some();
+        || crate::inspect_windows::other_picking(s, crate::inspect_windows::InspectWindow::Section);
     if other {
         finish(tab);
         return;
