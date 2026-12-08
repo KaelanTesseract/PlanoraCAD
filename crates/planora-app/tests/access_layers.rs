@@ -17,6 +17,7 @@ use planora_drawing::BodyKey;
 use planora_feature::planes::{PlaneBase, StdAxis};
 use planora_feature::{
     AccessSides, AccessibilityDef, DirectionRef, FaceRef, FeatureId, SectionDef, StandardPlane,
+    ZebraDef,
 };
 use planora_math::DVec3;
 use planora_project::config::Config;
@@ -331,6 +332,29 @@ fn section_does_not_change_map() {
     let after = access_maps(a.st()).unwrap();
     assert_eq!(after.key, before.key);
     assert_eq!(after.layers, before.layers);
+}
+
+#[test]
+fn unrelated_analysis_keeps_key() {
+    let mut a = App::cubes("access-unrelated", 2);
+    a.access_on(&[0], AccessSides::One);
+    a.settle(1);
+    let before = access_maps(a.st()).unwrap();
+    // Ein Zebra baut die Analysegeometrie neu, die Tiefenkarten bleiben.
+    let key = key_of(a.st(), 1);
+    let zebra = a.state().document.add_zebra(ZebraDef::new(vec![key]));
+    assert_ne!(zebra, 0);
+    a.settle(2);
+    let after = access_maps(a.st()).unwrap();
+    assert_eq!(after.key, before.key);
+    assert!(
+        std::sync::Arc::ptr_eq(&before, &after),
+        "maps are kept, not rebuilt"
+    );
+    a.state().document.delete_analysis(zebra);
+    a.settle(2);
+    let last = access_maps(a.st()).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&before, &last));
 }
 
 #[test]

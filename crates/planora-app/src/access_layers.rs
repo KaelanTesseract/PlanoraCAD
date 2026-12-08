@@ -133,8 +133,10 @@ pub fn access_maps(state: &AppState) -> Option<Arc<AccessMaps>> {
     if with_layer.is_empty() {
         return None;
     }
+    // Der Stand der Körperliste statt der Analysegeometrie: Zebra-Auge, Krümmungskörper oder
+    // andere Analysen ändern die Karten nicht (sichtbare Körper stehen in `bodies`).
     let key: MapsKey = (
-        state.analysis_geometry_version,
+        state.bodies_revision,
         with_layer
             .iter()
             .map(|(d, l, bodies)| {
