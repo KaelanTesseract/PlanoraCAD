@@ -28,18 +28,22 @@ fn rolle(s: &Solid) -> Vec<String> {
 #[test]
 fn prefix_setzt_nur_unzugewiesene() {
     let mut s = quader();
-    // Eine Fläche bekommt eine Herkunft, sie darf keinen Vorsatz erhalten.
-    let first = s.faces.iter().next().unwrap().0;
-    s.faces[first].tag.as_mut().unwrap().origin = 7;
-    let alt = s.faces[first].tag.as_ref().unwrap().role.clone();
-    s.prefix_roles("korpus");
-    assert_eq!(s.faces[first].tag.as_ref().unwrap().role, alt);
-    let mit = rolle(&s)
+    // Der Boden bekommt eine Herkunft, er darf keinen Vorsatz erhalten.
+    let boden = s
+        .faces
         .iter()
-        .filter(|r| r.starts_with("korpus/"))
-        .count();
-    assert_eq!(mit, s.faces.len() - 1);
-    assert!(rolle(&s).contains(&"korpus/Deckel".to_string()) || alt == "Deckel");
+        .find(|(_, f)| f.tag.as_ref().is_some_and(|t| t.role == "Boden"))
+        .unwrap()
+        .0;
+    s.faces[boden].tag.as_mut().unwrap().origin = 7;
+    s.prefix_roles("korpus");
+    assert_eq!(s.faces[boden].tag.as_ref().unwrap().role, "Boden");
+    let r = rolle(&s);
+    assert_eq!(
+        r.iter().filter(|r| r.starts_with("korpus/")).count(),
+        s.faces.len() - 1
+    );
+    assert!(r.contains(&"korpus/Deckel".to_string()));
 }
 
 #[test]
@@ -77,4 +81,21 @@ fn role_label_verbund() {
         assert_eq!(role_label("korpus/Deckel"), "korpus: Top");
         assert_eq!(role_label("a/Loch 1, Wand 3"), "a: Hole 1, Wall 3");
     });
+}
+
+#[test]
+fn shell_count_zaehlt_nicht_leere_schalen() {
+    let mut s = quader();
+    assert_eq!(s.shell_count(), 1);
+    // Leere Schale zählt nicht.
+    s.shells.push(Shell::default());
+    assert_eq!(s.shell_count(), 1);
+    // Zweite nicht leere Schale (Hohlraum) zählt mit.
+    let f = s.faces.iter().next().unwrap().0;
+    s.shells.push(Shell { faces: vec![f] });
+    assert_eq!(s.shell_count(), 2);
+    // Flächen, aber keine Schalenliste: eine Schale.
+    s.shells.clear();
+    assert_eq!(s.shell_count(), 1);
+    assert_eq!(Solid::new().shell_count(), 0);
 }

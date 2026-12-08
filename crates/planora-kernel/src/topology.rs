@@ -112,9 +112,16 @@ impl Solid {
         }
     }
 
-    /// Anzahl der Schalen.
+    /// Anzahl der Schalen mit Flächen. Innere Hohlraum-Schalen zählen mit (ein Körper mit
+    /// Hohlraum ergibt 2). Hat der Körper Flächen, aber keine nicht leere Schale, gilt er als eine
+    /// Schale (wie bei `validate` und dem STEP-Einlesen); ohne Flächen sind es 0.
     pub fn shell_count(&self) -> usize {
-        self.shells.len()
+        let n = self.shells.iter().filter(|s| !s.faces.is_empty()).count();
+        if n == 0 && !self.faces.is_empty() {
+            1
+        } else {
+            n
+        }
     }
 
     /// Alle Kanten, deren eine Nachbarfläche `a` und deren andere `b` erfüllt (in beliebiger
