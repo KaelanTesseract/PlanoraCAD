@@ -715,7 +715,7 @@ Im Fenster gibst du der Reihe nach an:
 - **Körper:** mindestens einer, in der Liste oder in der Ansicht.
 - **Richtung:** die Zugrichtung, in der das Teil aus der Form kommt. Du wählst eine gerade Körperkante, eine ebene, zylindrische oder kegelige Fläche, eine Konstruktionsebene, eine Ursprungsebene oder eine Ursprungsachse. Eine Ebene gibt ihre Senkrechte vor, ein Zylinder oder Kegel seine Achse, eine Kante ihre Richtung. Ursprungsebenen und Ursprungsachsen wählst du im Modellbrowser im Ordner „Ursprung“, solange das Richtungsfeld aktiv ist. Ein Pfeil an den gewählten Körpern zeigt die Richtung, solange das Fenster offen ist. „Richtung umkehren“ dreht sie um. Wählst du die Oberseite eines Quaders, zeigt die Zugrichtung nach oben.
 - **Entformschräge:** zwei Winkel, „Start“ (kleiner oder gleich 0°, vorgegeben −2°) und „Stopp“ (größer oder gleich 0°, vorgegeben +2°), jeweils zwischen −90° und +90°.
-- **Toleranzzone:** ein Schalter, vorgegeben aus. Ist er an, kommen zwei weitere Winkel dazu. Der Toleranz-Start darf nicht über dem Start liegen, der Toleranz-Stopp nicht unter dem Stopp. Beim Einschalten stehen sie auf −3° und +3°.
+- **Toleranzzone:** ein Schalter, vorgegeben aus. Ist er an, kommen zwei weitere Winkel dazu. Der Toleranz-Start darf nicht über dem Start liegen, der Toleranz-Stopp nicht unter dem Stopp. Die Werte stehen anfangs auf −3° und +3° und bleiben gespeichert, auch wenn der Schalter aus ist.
 - **Deckkraft** (vorgegeben 100 %) und **Hohe Qualität** (vorgegeben aus), das jeden Bildpunkt mehrfach rechnet und die Ränder glättet.
 
 Maßgeblich ist der Winkel zwischen der Wand und der Zugrichtung. 0° heißt: Die Wand liegt parallel zur Zugrichtung. +90° heißt: Die Fläche schaut genau in Zugrichtung. Die Farben:
