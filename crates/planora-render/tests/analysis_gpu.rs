@@ -21,7 +21,7 @@ use planora_render::analysis::{
     GpuFace, NEWTON_STEPS, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, build_analysis, exact_from,
     exact_normals_supported, gpu_face,
 };
-use planora_render::gpu::GpuScene;
+use planora_render::gpu::{GpuScene, analysis_layout_entries};
 use planora_render::{Highlight, Palette};
 use std::collections::BTreeSet;
 
@@ -622,7 +622,8 @@ fn exact_from_uses_device_limits_and_downlevel_flags() {
 }
 
 /// Zebra Task 7: beide Varianten der Analyse-Pipeline (genau und mit Netznormale) entstehen auf
-/// dieser Grafikkarte ohne Prüffehler.
+/// dieser Grafikkarte ohne Prüffehler. Entformung Task 6: beide mit den Tiefenkarten der
+/// Zugänglichkeit in den Bindungen 4 und 5.
 #[test]
 fn analysis_pipeline_builds_on_this_adapter() {
     let Some((adapter, device, _queue)) = gpu() else {
@@ -630,6 +631,16 @@ fn analysis_pipeline_builds_on_this_adapter() {
     };
     let _serial = gpu_lock();
     for exact in [exact_from(&adapter, &device), false] {
+        let bindings: Vec<u32> = analysis_layout_entries(exact)
+            .iter()
+            .map(|e| e.binding)
+            .collect();
+        let expected: &[u32] = if exact {
+            &[0, 1, 2, 3, 4, 5]
+        } else {
+            &[0, 4, 5]
+        };
+        assert_eq!(bindings, expected, "exact = {exact}");
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let scene = GpuScene::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, exact);
         let error = pollster::block_on(scope.pop());

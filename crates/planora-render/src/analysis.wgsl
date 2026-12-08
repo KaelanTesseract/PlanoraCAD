@@ -1,7 +1,7 @@
-// Analyse-Pipeline (Zebra, Krümmungskarte, Minimalradius, Entformschräge): Flächen analysierter
-// Körper. Davor stehen `common.wgsl`, `analysis_params.wgsl`, die Flächenauswertung
-// (`surface_eval.wgsl` oder `surface_stub.wgsl`), `stripes.wgsl`, `curvature.wgsl` und
-// `draft.wgsl` (`analysis::analysis_shader_source`).
+// Analyse-Pipeline (Zebra, Krümmungskarte, Minimalradius, Entformschräge, Zugänglichkeit):
+// Flächen analysierter Körper. Davor stehen `common.wgsl`, `analysis_params.wgsl`, die
+// Flächenauswertung (`surface_eval.wgsl` oder `surface_stub.wgsl`), `stripes.wgsl`,
+// `curvature.wgsl`, `draft.wgsl` und `access.wgsl` (`analysis::analysis_shader_source`).
 
 // Parameter je Analyse-Platz; Zahl der Plätze = `MAX_ANALYSIS_SLOTS` in `analysis.rs` (Test).
 @group(1) @binding(0) var<uniform> params: array<AnalysisParams, 32>;
@@ -46,8 +46,8 @@ fn vs_analysis(
 // Analysefarbe über der beleuchteten Körperfarbe, gemischt nach Deckkraft; darüber der
 // Auswahlton. Zebra (`mode.x < 0.5`): Streifen; Blickrichtung und Basis der Streifen kommen nur
 // aus `params` (aktuelle oder fixierte Kamera). Sonst Krümmungskarte oder Minimalradius
-// (1..4, `curvature.wgsl`) oder Entformschräge (5, `draft.wgsl`), zur Hälfte beleuchtet
-// (`ANALYSIS_LIGHT`).
+// (1..4, `curvature.wgsl`), Entformschräge (5, `draft.wgsl`) oder Zugänglichkeit (6,
+// `access.wgsl`), zur Hälfte beleuchtet (`ANALYSIS_LIGHT`).
 @fragment
 fn fs_analysis(input: AnalysisOut) -> @location(0) vec4<f32> {
     let p = params[input.slot];
@@ -78,6 +78,8 @@ fn fs_analysis(input: AnalysisOut) -> @location(0) vec4<f32> {
             a = curvature_pixel(input.face, input.uv, input.world, uv_dx, uv_dy, w_dx, w_dy, p);
         } else if p.mode.x < 5.5 {
             a = draft_pixel(input.face, input.uv, input.world, n, input.normal, uv_dx, uv_dy, w_dx, w_dy, p);
+        } else if p.mode.x < 6.5 {
+            a = access_pixel(input.world, n, p);
         } else {
             // Unbekannte Art: grau.
             a = CURVATURE_GREY;

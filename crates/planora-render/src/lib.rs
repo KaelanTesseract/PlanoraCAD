@@ -1,5 +1,6 @@
 //! Darstellung und Auswahl: Kamera, Picking, Szenendaten. GPU-Anbindung in `gpu`.
 
+pub mod access_map;
 pub mod analysis;
 mod camera;
 mod canvas;

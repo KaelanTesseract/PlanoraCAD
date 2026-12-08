@@ -72,6 +72,10 @@ pub const CURVATURE_WGSL: &str = include_str!("curvature.wgsl");
 /// `draft_angle`, `draft_rgb` und `draft_pixel` (hohe Qualität über `SUBSAMPLE_OFFSETS`).
 pub const DRAFT_WGSL: &str = include_str!("draft.wgsl");
 
+/// Zugänglichkeit: `access_visible` und `access_pixel` gegen die Tiefenkarten
+/// ([`crate::access_map`]), Bindungen 4 und 5 der Gruppe 1.
+pub const ACCESS_WGSL: &str = include_str!("access.wgsl");
+
 /// WGSL-Modul der Analyse-Pipeline (`vs_analysis`, `fs_analysis`, Parameter in Gruppe 1,
 /// Bindung 0).
 pub const ANALYSIS_WGSL: &str = include_str!("analysis.wgsl");
@@ -90,6 +94,9 @@ pub const ANALYSIS_MIN_RADIUS: f32 = 4.0;
 /// Toleranz-Start, Toleranz-Stopp]` (Grad), `right` = Entformrichtung (siehe
 /// [`AnalysisParams::draft`]).
 pub const ANALYSIS_DRAFT: f32 = 5.0;
+/// Zugänglichkeit: `mode = [6, Ebene A, Ebene B, Deckkraft]` mit Ebenen 0..3 der Tiefenkarten,
+/// −1 = keine (siehe [`AnalysisParams::access`]).
+pub const ANALYSIS_ACCESS: f32 = 6.0;
 
 /// Farben der Krümmungskarte (sRGB) von `c = −1` nach `c = +1`: violett, indigo, blau, grün,
 /// gelb, orange, rot. Glatt: Stützstellen bei `c = −1 + i/3`; Bänder: 7 gleich breite Stufen.
@@ -142,7 +149,7 @@ pub fn exact_from(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
 
 /// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Parameter, Flächenauswertung
 /// (`exact`: mit Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Krümmungsfarben,
-/// Entformschräge, Pipeline.
+/// Entformschräge, Zugänglichkeit, Pipeline.
 pub fn analysis_shader_source(exact: bool) -> String {
     let surface = if exact {
         SURFACE_EVAL_WGSL
@@ -150,7 +157,7 @@ pub fn analysis_shader_source(exact: bool) -> String {
         SURFACE_STUB_WGSL
     };
     format!(
-        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{CURVATURE_WGSL}\n{DRAFT_WGSL}\n{ANALYSIS_WGSL}",
+        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{CURVATURE_WGSL}\n{DRAFT_WGSL}\n{ACCESS_WGSL}\n{ANALYSIS_WGSL}",
         crate::gpu::COMMON_WGSL
     )
 }
@@ -244,6 +251,14 @@ pub struct DraftLook {
     pub opacity: f32,
     /// Mittel über 4 Unterpunkte je Pixel.
     pub high_quality: bool,
+}
+
+/// Aussehen einer Zugänglichkeitsanalyse für ein Bild: Ebenen A und B der Tiefenkarten
+/// (0..3, −1 = keine) und Deckkraft 0..1. Beide −1: grau.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AccessLook {
+    pub layers: [i32; 2],
+    pub opacity: f32,
 }
 
 /// Zonenfarben der Entformschräge (sRGB), je Zone Farbe 1 (t = 0) und Farbe 2 (t = 1). Steht
@@ -381,6 +396,19 @@ impl AnalysisParams {
             flags: [if look.high_quality { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
             eye: [start, stop, tol_start, tol_stop],
             right: look.direction.extend(0.0).to_array(),
+            ..AnalysisParams::zeroed()
+        }
+    }
+
+    /// Zugänglichkeit: `mode = [6, Ebene A, Ebene B, Deckkraft]` (−1 = keine Ebene), sonst 0.
+    pub fn access(look: &AccessLook) -> AnalysisParams {
+        AnalysisParams {
+            mode: [
+                ANALYSIS_ACCESS,
+                look.layers[0] as f32,
+                look.layers[1] as f32,
+                look.opacity,
+            ],
             ..AnalysisParams::zeroed()
         }
     }

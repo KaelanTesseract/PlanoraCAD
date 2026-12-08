@@ -469,6 +469,8 @@ pub fn draw(state: &AppState, camera: &OrbitCamera) -> Option<AnalysisDraw> {
         geometry_version: state.analysis_geometry_version,
         look_version: state.analysis_look_version,
         params,
+        // Tiefenkarten der Zugänglichkeit folgen in Task 7.
+        access: None,
     })
 }
 
