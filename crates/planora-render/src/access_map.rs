@@ -145,6 +145,40 @@ pub fn create_access_texture(device: &wgpu::Device, size: u32, layers: u32) -> w
     })
 }
 
+/// Kantenlängen, die nacheinander versucht werden: erst `size`, dann 2048 und 1024 (soweit
+/// kleiner).
+pub fn access_fallback_sizes(size: u32) -> Vec<u32> {
+    let mut sizes = vec![size];
+    sizes.extend([2048, 1024].into_iter().filter(|&s| s < size));
+    sizes
+}
+
+/// Speicher der Karten in Byte: `layers × size² × 4` (`Depth32Float`).
+pub fn access_texture_bytes(size: u32, layers: u32) -> u64 {
+    u64::from(layers) * u64::from(size) * u64::from(size) * 4
+}
+
+/// Wie [`create_access_texture`], fängt aber Speichermangel ab: bei Fehler die nächstkleinere
+/// Kantenlänge ([`access_fallback_sizes`]). `None`, wenn auch die kleinste nicht passt; sonst
+/// Textur und tatsächliche Kantenlänge.
+pub fn create_access_texture_checked(
+    device: &wgpu::Device,
+    size: u32,
+    layers: u32,
+) -> Option<(wgpu::Texture, u32)> {
+    for size in access_fallback_sizes(size) {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let texture = create_access_texture(device, size, layers);
+        match pollster::block_on(scope.pop()) {
+            None => return Some((texture, size)),
+            Some(error) => crate::protokoll::warn(&format!(
+                "accessibility maps: {size}x{size}x{layers} texture failed ({error})"
+            )),
+        }
+    }
+    None
+}
+
 /// Ansicht der Kartentextur als `texture_depth_2d_array` (Bindung 4).
 pub fn access_texture_view(texture: &wgpu::Texture) -> wgpu::TextureView {
     texture.create_view(&wgpu::TextureViewDescriptor {

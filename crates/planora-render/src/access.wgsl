@@ -59,6 +59,10 @@ fn access_pixel(world: vec3<f32>, n: vec3<f32>, p: AnalysisParams) -> vec3<f32> 
     if a < 0 && b < 0 {
         return ACCESS_GREY;
     }
+    // Ohne Karten (Speicher voll, Maßstab 0) ist nichts zu entscheiden: grau.
+    if (a >= 0 && a < 4 && access_maps.scale[a].y <= 0.0) || (b >= 0 && b < 4 && access_maps.scale[b].y <= 0.0) {
+        return ACCESS_GREY;
+    }
     let seen = (a >= 0 && access_visible(world, n, a)) || (b >= 0 && access_visible(world, n, b));
     return select(ACCESS_HIDDEN, ACCESS_REACHABLE, seen);
 }

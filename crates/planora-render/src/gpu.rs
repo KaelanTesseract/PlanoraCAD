@@ -1,6 +1,6 @@
 use crate::access_map::{
     AccessDepthPass, AccessMaps, AccessMapsUniform, MAX_ACCESS_LAYERS, access_map_size,
-    access_texture_view, create_access_texture,
+    access_texture_view, create_access_texture, create_access_texture_checked,
 };
 use crate::analysis::{
     AnalysisData, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, analysis_shader_source,
@@ -119,20 +119,30 @@ pub enum AccessStep {
     Render { create: bool },
 }
 
-/// Schritt der Tiefenkarten aus vorhandener Textur, dem Schlüssel der gerenderten Karten und den
-/// Karten dieses Bildes: die Textur gibt es nur, solange Karten mit Ebenen gezeichnet werden;
-/// gerendert wird nur bei neuem Schlüssel.
+/// Ebenen der Kartentextur für `needed` Ebenen: mindestens 2 (Minimum von GL, wie beim
+/// Platzhalter), sonst genau so viele wie gebraucht.
+pub fn access_texture_layers(needed: usize) -> u32 {
+    needed.clamp(2, MAX_ACCESS_LAYERS) as u32
+}
+
+/// Schritt der Tiefenkarten aus den Ebenen der vorhandenen Textur (`None`: keine), dem Schlüssel
+/// der gerenderten Karten und den Karten dieses Bildes: die Textur gibt es nur, solange Karten
+/// mit Ebenen gezeichnet werden; sie wächst, wenn mehr Ebenen gebraucht werden (kleiner wird sie
+/// nicht); gerendert wird nur bei neuem Schlüssel.
 pub fn access_step(
-    has_texture: bool,
+    texture_layers: Option<u32>,
     rendered_key: Option<u64>,
     maps: Option<&AccessMaps>,
 ) -> AccessStep {
-    match maps.filter(|m| !m.layers.is_empty()) {
-        None if has_texture => AccessStep::Release,
-        None => AccessStep::Nothing,
-        Some(_) if !has_texture => AccessStep::Render { create: true },
-        Some(m) if rendered_key != Some(m.key) => AccessStep::Render { create: false },
-        Some(_) => AccessStep::Nothing,
+    match (maps.filter(|m| !m.layers.is_empty()), texture_layers) {
+        (None, Some(_)) => AccessStep::Release,
+        (None, None) => AccessStep::Nothing,
+        (Some(_), None) => AccessStep::Render { create: true },
+        (Some(m), Some(have)) if have < access_texture_layers(m.layers.len()) => {
+            AccessStep::Render { create: true }
+        }
+        (Some(m), Some(_)) if rendered_key != Some(m.key) => AccessStep::Render { create: false },
+        (Some(_), Some(_)) => AccessStep::Nothing,
     }
 }
 
@@ -223,11 +233,12 @@ struct AnalysisGpu {
     bodies: Vec<usize>,
 }
 
-/// Tiefenkarten der Zugänglichkeit: `size × size × MAX_ACCESS_LAYERS`.
+/// Tiefenkarten der Zugänglichkeit: `size × size × layers` ([`access_texture_layers`]).
 struct AccessTexture {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     size: u32,
+    layers: u32,
 }
 
 /// Stencil aller Pipelines außer `cap_mark`/`cap_fill`: weder geprüft noch geschrieben.
@@ -407,6 +418,9 @@ pub struct GpuScene {
     access_maps: Option<AccessTexture>,
     /// [`AccessMaps::key`] der gerenderten Karten.
     access_key: Option<u64>,
+    /// Schlüssel der Karten, für die keine Textur angelegt werden konnte (Speicher voll): bis zu
+    /// neuen Karten wird nicht erneut versucht, die Analyse bleibt grau.
+    access_failed_key: Option<u64>,
     /// (`geometry_version`, `look_version`) der zuletzt behandelten Analyse, auch wenn sie zu
     /// groß war (dann warnt sie nur einmal je Geometrie).
     analysis_uploaded: Option<(u64, u64)>,
@@ -837,6 +851,7 @@ impl GpuScene {
             access_dummy,
             access_maps: None,
             access_key: None,
+            access_failed_key: None,
             analysis_uploaded: None,
             too_large_reported: None,
         }
@@ -898,14 +913,16 @@ impl GpuScene {
         queue: &wgpu::Queue,
         maps: Option<&AccessMaps>,
     ) -> (bool, Option<wgpu::CommandBuffer>) {
-        match (
-            access_step(self.access_maps.is_some(), self.access_key, maps),
-            maps,
-        ) {
+        let have_layers = self.access_maps.as_ref().map(|t| t.layers);
+        if maps.is_some_and(|m| self.access_failed_key == Some(m.key)) {
+            return (false, None);
+        }
+        match (access_step(have_layers, self.access_key, maps), maps) {
             (AccessStep::Nothing, _) | (AccessStep::Render { .. }, None) => (false, None),
             (AccessStep::Release, _) => {
                 self.access_maps = None;
                 self.access_key = None;
+                self.access_failed_key = None;
                 queue.write_buffer(
                     &self.access_uniform,
                     0,
@@ -917,13 +934,30 @@ impl GpuScene {
                 let target = match self.access_maps.take() {
                     Some(t) if !create => t,
                     _ => {
+                        let layers = access_texture_layers(maps.layers.len());
                         let size = access_map_size(&device.limits());
-                        let texture = create_access_texture(device, size, MAX_ACCESS_LAYERS as u32);
+                        let Some((texture, size)) =
+                            create_access_texture_checked(device, size, layers)
+                        else {
+                            // Kein Speicher für die Karten: grau zeichnen, nicht neu versuchen.
+                            crate::protokoll::warn(
+                                "accessibility maps: out of GPU memory, analysis stays grey",
+                            );
+                            self.access_key = None;
+                            self.access_failed_key = Some(maps.key);
+                            queue.write_buffer(
+                                &self.access_uniform,
+                                0,
+                                bytemuck::bytes_of(&AccessMapsUniform::zeroed()),
+                            );
+                            return (true, None);
+                        };
                         let view = access_texture_view(&texture);
                         AccessTexture {
                             texture,
                             view,
                             size,
+                            layers,
                         }
                     }
                 };
@@ -1540,27 +1574,69 @@ mod tests {
         };
         // Erste Karten: Textur anlegen und rendern.
         assert_eq!(
-            access_step(false, None, Some(&maps(1))),
+            access_step(None, None, Some(&maps(1))),
             AccessStep::Render { create: true }
         );
         // Gleicher Schlüssel (etwa nur Kamera bewegt): nichts.
         assert_eq!(
-            access_step(true, Some(1), Some(&maps(1))),
+            access_step(Some(2), Some(1), Some(&maps(1))),
             AccessStep::Nothing
         );
         // Neuer Schlüssel: neu rendern in die vorhandene Textur.
         assert_eq!(
-            access_step(true, Some(1), Some(&maps(2))),
+            access_step(Some(2), Some(1), Some(&maps(2))),
             AccessStep::Render { create: false }
         );
         // Keine Karten mehr (oder ohne Ebenen): Textur freigeben, dann nichts.
-        assert_eq!(access_step(true, Some(2), None), AccessStep::Release);
+        assert_eq!(access_step(Some(2), Some(2), None), AccessStep::Release);
         assert_eq!(
-            access_step(true, Some(2), Some(&empty)),
+            access_step(Some(2), Some(2), Some(&empty)),
             AccessStep::Release
         );
-        assert_eq!(access_step(false, None, None), AccessStep::Nothing);
-        assert_eq!(access_step(false, None, Some(&empty)), AccessStep::Nothing);
+        assert_eq!(access_step(None, None, None), AccessStep::Nothing);
+        assert_eq!(access_step(None, None, Some(&empty)), AccessStep::Nothing);
+    }
+
+    #[test]
+    fn access_texture_falls_back_to_smaller_sizes() {
+        use crate::access_map::{access_fallback_sizes, access_texture_bytes};
+        assert_eq!(access_fallback_sizes(4096), vec![4096, 2048, 1024]);
+        assert_eq!(access_fallback_sizes(2048), vec![2048, 1024]);
+        assert_eq!(access_fallback_sizes(1024), vec![1024]);
+        assert_eq!(access_fallback_sizes(512), vec![512]);
+        // 64 MiB je Ebene bei 4096².
+        assert_eq!(access_texture_bytes(4096, 1), 64 * 1024 * 1024);
+        assert_eq!(access_texture_bytes(2048, 2), 32 * 1024 * 1024);
+    }
+
+    #[test]
+    fn access_texture_grows_with_the_layer_count() {
+        use super::{AccessStep, access_step, access_texture_layers};
+        use crate::access_map::{AccessLayerInput, AccessMaps};
+        let maps = |key, layers: usize| AccessMaps {
+            key,
+            layers: vec![AccessLayerInput::default(); layers],
+        };
+        // Mindestens 2 Ebenen (GL-Minimum), höchstens MAX_ACCESS_LAYERS.
+        assert_eq!(access_texture_layers(1), 2);
+        assert_eq!(access_texture_layers(2), 2);
+        assert_eq!(access_texture_layers(3), 3);
+        assert_eq!(access_texture_layers(4), 4);
+        assert_eq!(access_texture_layers(9), 4);
+        // Mehr Ebenen als die Textur hat: neu anlegen, auch bei gleichem Schlüssel.
+        assert_eq!(
+            access_step(Some(2), Some(1), Some(&maps(1, 3))),
+            AccessStep::Render { create: true }
+        );
+        // Weniger Ebenen als die Textur hat: sie bleibt (kein Neuanlegen).
+        assert_eq!(
+            access_step(Some(4), Some(1), Some(&maps(2, 1))),
+            AccessStep::Render { create: false }
+        );
+        assert_eq!(
+            access_step(Some(4), Some(2), Some(&maps(2, 1))),
+            AccessStep::Nothing
+        );
     }
 
     #[test]
