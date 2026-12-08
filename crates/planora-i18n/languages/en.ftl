@@ -2890,6 +2890,7 @@ kernel-profile-loops-intersect = Two loops of the profile intersect or touch
 kernel-nested-holes = A hole lies inside another hole
 kernel-profile-self-intersects = A loop of the profile intersects or touches itself
 kernel-invalid-surface = The freeform surface is invalid: { $msg }
+kernel-taper-too-large = The taper is too large for this profile.
 kernel-invalid-curve = The freeform curve is invalid: { $msg }
 kernel-revolve-arc-negative-side = Circular arc with its center on the negative side of the axis
 kernel-boolean-cancelled = Cancelled

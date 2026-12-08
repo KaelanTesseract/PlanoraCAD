@@ -2873,6 +2873,7 @@ kernel-profile-loops-intersect = Zwei Schleifen des Profils schneiden oder berü
 kernel-nested-holes = Ein Loch liegt innerhalb eines anderen Lochs
 kernel-profile-self-intersects = Eine Schleife des Profils schneidet oder berührt sich selbst
 kernel-invalid-surface = Die Freiformfläche ist ungültig: { $msg }
+kernel-taper-too-large = Die Verjüngung ist zu groß für dieses Profil.
 kernel-invalid-curve = Die Freiformkurve ist ungültig: { $msg }
 kernel-revolve-arc-negative-side = Kreisbogen mit Mittelpunkt auf der negativen Seite der Achse
 kernel-boolean-cancelled = Abgebrochen

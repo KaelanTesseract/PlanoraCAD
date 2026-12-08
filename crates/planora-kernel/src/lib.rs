@@ -5,6 +5,7 @@ pub mod boolean;
 pub mod curvature;
 pub mod error;
 pub mod extrude;
+pub mod extrude_taper;
 pub mod geometry;
 pub mod ids;
 pub mod kernel;
@@ -24,6 +25,7 @@ pub use boolean::{
 pub use curvature::Curvature;
 pub use error::KernelError;
 pub use extrude::extrude;
+pub use extrude_taper::extrude_tapered;
 pub use geometry::{Curve, CurveKind, Surface, SurfaceKind, UvRect, nurbs_divisions};
 pub use ids::{Arena, Id};
 pub use kernel::{AnalyticKernel, Kernel};

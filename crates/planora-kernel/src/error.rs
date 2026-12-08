@@ -18,6 +18,8 @@ pub enum KernelError {
     ProfileSelfIntersects,
     InvalidSurface(String),
     InvalidCurve(String),
+    /// Die Verjüngung lässt eine Kontur zusammenfallen oder sich selbst schneiden.
+    TaperTooLarge,
 }
 
 impl fmt::Display for KernelError {
@@ -42,6 +44,7 @@ impl fmt::Display for KernelError {
             KernelError::ProfileSelfIntersects => tr!("kernel-profile-self-intersects"),
             KernelError::InvalidSurface(m) => tr!("kernel-invalid-surface", msg = m),
             KernelError::InvalidCurve(m) => tr!("kernel-invalid-curve", msg = m),
+            KernelError::TaperTooLarge => tr!("kernel-taper-too-large"),
         };
         f.write_str(&text)
     }
