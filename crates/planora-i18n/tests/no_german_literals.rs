@@ -59,6 +59,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "gespeicherte Rolle der Flächenmarken (Dateiformat), angezeigt per tr!",
     ),
     (
+        "crates/planora-compound/src/build.rs",
+        "Fläche {n}",
+        "gespeicherte Rolle der Flächenmarke (Dateiformat), angezeigt per tr!",
+    ),
+    (
+        "crates/planora-compound/src/build.rs",
+        "Fläche ",
+        "gespeicherte Rolle der Flächenmarke (Dateiformat), angezeigt per tr!",
+    ),
+    (
         "crates/planora-kernel/src/revolve.rs",
         "Fläche {}",
         "gespeicherte Rolle der Flächenmarke (Dateiformat), angezeigt per tr!",
