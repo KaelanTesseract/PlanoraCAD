@@ -4257,3 +4257,22 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Keine Färbung in Zeichnung, Export und Vorschaubild:** Die Farbe kommt nur über den Ansichts-Callback, die roten Kanten nur über die Szene; Zeichnungen, Exporte und Vorschaubilder bleiben unberührt.
 - **Menüeinträge:** Beide Befehle liegen unter „Prüfen“, haben keine Standardtaste und sind in den Einstellungen belegbar. Fenster „Krümmungskarte“ und „Minimalradius“ lassen sich wie die anderen Prüffenster abdocken.
 - **Restfälle der GPU-Ausnahmeliste (Task 5):** keine. Die Prüfung GPU gegen Kernel kam ohne Ausnahmeliste aus; die größte gemessene Abweichung war 1,8e-3 der Schranke (NURBS-Kugel).
+
+## Entformung (10g) (2026-12-08, Zweig feature/entformung)
+
+- **Dateiformat 32:** Entformschräge- und Zugänglichkeitsanalysen machen das Dokument zum Format 32; ältere Dateien (bis 31) laden unverändert, Dateien ohne diese Analysen werden unverändert gespeichert.
+- **Höchstens 4 Tiefenkarten zugleich:** Jede sichtbare Zugänglichkeitsanalyse braucht je Richtung eine Karte von 4096 × 4096 Punkten (32 Bit). Mehr als 4 Karten gibt es nicht; „Beide“ braucht zwei. Überzählige Analysen bleiben grau, die zuletzt angelegten werden bevorzugt, die Plätze werden in jedem Bild neu vergeben. Die Zeile im Browser nennt den Grund.
+- **Kein Werkzeugdurchmesser:** Die Zugänglichkeit prüft nur die Sichtlinie, wie Fusion. Ein Fräser mit Durchmesser, der nicht in enge Taschen passt, wird nicht berücksichtigt.
+- **Keine Skizzenlinien als Richtung:** Erlaubt sind gerade Kanten, ebene, zylindrische und kegelige Flächen, Konstruktions- und Ursprungsebenen und Ursprungsachsen. Fusion nennt Skizzenlinien nicht.
+- **Keine Plugin-Schnittstelle:** Die neuen Analysen gehören nicht zur Plugin-Schnittstelle 1.0. Sie bleibt unverändert; ein Zugriff für Module kann in einer 1.x-Version dazukommen.
+- **Toleranz-Vorgabe ±3° (eigene Festlegung, von Fusion nicht bestätigt):** Schaltet man die Toleranzzone ein, stehen Toleranz-Start und -Stopp auf Schräge ∓1°, bei der Vorgabe also −3° und +3°. Welchen Wert Fusion nimmt, ist nicht belegt.
+- **Farben und Verlaufswerte sind PlanoraCADs eigene (eigene Festlegung):** Fünf Zonen (Grün, Blau, Rot, mit Toleranz Gelb und Türkis), je Zone ein leichter Verlauf mit hellerem Ton an der Grenze und sattem Ton bei ±90°, Rot in der Mitte am dunkelsten. Die Farbwerte stammen nicht aus Fusion und sind nicht mit Fusion abgeglichen; Fusion zeigt sie teils anders.
+- **Ursprungsachsen nur im Ursprung-Ordner (eigene Festlegung):** Eine Ursprungsachse (X, Y, Z) oder Ursprungsebene lässt sich nur im Modellbrowser im Ordner „Ursprung“ wählen, solange das Richtungsfeld aktiv ist, nicht in der Ansicht. Ob Fusion sie auch dort pickbar macht, ist nicht geprüft.
+- **Versteckte Toleranz folgt Start/Stopp (eigene Festlegung):** Ist die Toleranzzone aus, bleiben ihre Winkel gespeichert, folgen aber Start und Stopp, wenn diese sie überschreiten (Toleranz-Start ≤ Start, Toleranz-Stopp ≥ Stopp bleibt immer erfüllt). Beim Einschalten gilt dann die Vorgabe ∓1° um die aktuelle Schräge.
+- **Vorzeichen der Richtung (eigene Festlegung):** Ebene Körperfläche: äußere Normale; Konstruktions- oder Ursprungsebene: ihre Normale; Zylinder und Kegel: Achsrichtung des Kernels; gerade Kante: vom Anfang zum Ende; Ursprungsachse: +X, +Y oder +Z; „Richtung umkehren“ dreht um.
+- **Nur gewählte, sichtbare Körper verdecken:** Nicht gewählte oder ausgeblendete Körper verdecken in der Zugänglichkeit nichts. Eine Schnittanalyse wirkt nicht auf die Tiefenkarte.
+- **Netzkörper:** Entformschräge nimmt die Netznormale; bei der Zugänglichkeit verdecken Netzkörper und werden selbst geprüft.
+- **GL-Rückfall:** Ohne Speicherpuffer im Fragment-Shader kommen Punkt und Normale aus dem interpolierten Netz; die Analysen laufen weiter, nur gröber.
+- **Höchstens 32 Flächenanalysen zugleich:** `MAX_ANALYSIS_SLOTS = 32` gilt gemeinsam für Zebra, Krümmungskarte, Minimalradius, Entformschräge und Zugänglichkeit; je Körper gewinnt die zuletzt angelegte sichtbare Analyse.
+- **Keine Färbung in Zeichnung, Export und Vorschaubild.**
+- **Menüeinträge:** Beide Befehle liegen unter „Prüfen“, haben keine Standardtaste und sind in den Einstellungen belegbar.

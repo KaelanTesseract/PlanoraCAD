@@ -22,6 +22,8 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Zebra-Analyse](#zebra-analyse)
 - [Krümmungskarte](#krümmungskarte)
 - [Minimalradius](#minimalradius)
+- [Entformschräge](#entformschräge)
+- [Zugänglichkeit](#zugänglichkeit)
 - [Feature-Baum](#feature-baum)
 - [Zeitleiste](#zeitleiste)
 - [Speichern, Projekte und Versionen](#speichern-projekte-und-versionen)
@@ -658,11 +660,11 @@ Die Zebra-Analyse (Menü „Prüfen“ → „Zebra-Analyse …“) legt schwarz
 
 Im Fenster wählst du die Körper (in der Liste oder in der Ansicht), die Richtung der Streifen (senkrecht oder waagerecht), die Wiederholungen (1 bis 100, vorgegeben 20) und die Deckkraft (0 bis 100 %). „Streifen fixieren“ merkt sich die Blickrichtung, damit die Streifen beim Drehen der Ansicht stehen bleiben. „Hohe Qualität“ rechnet jeden Bildpunkt mehrfach und glättet die Ränder der Streifen. Die Ansicht zeigt jede Änderung sofort; „Abbrechen“ lässt alles beim Alten.
 
-Jede Analyse steht im Modellbrowser im Ordner „Analyse“ als „Zebra1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheinen keine Streifen. Dateien, die nur Zebra-Analysen enthalten, haben das Dateiformat 30. Sind Krümmungskarten oder Minimalradius-Analysen dabei, auch zusammen mit Zebra, ist es das Format 31; ältere Programmversionen können sie nicht öffnen, ältere Dateien lädt das Programm unverändert.
+Jede Analyse steht im Modellbrowser im Ordner „Analyse“ als „Zebra1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheinen keine Streifen. Dateien, die nur Zebra-Analysen enthalten, haben das Dateiformat 30. Sind Krümmungskarten oder Minimalradius-Analysen dabei, auch zusammen mit Zebra, ist es das Format 31. Kommt eine Entformschräge oder Zugänglichkeit dazu, ist es das Format 32. Ältere Programmversionen können solche Dateien nicht öffnen, ältere Dateien lädt das Programm unverändert.
 
 Die Streifen folgen der echten Fläche, auch bei Freiformflächen, und nicht den Dreiecken, mit denen das Programm den Körper zeichnet. Dadurch entstehen keine falschen Wellen. Bei sehr aufwendigen oder sehr schmalen Freiformflächen rechnet das Programm mit dem Netz; das steht dann im Protokoll. Netzkörper haben keine echte Fläche; dort folgen die Streifen dem Netz.
 
-Ältere Grafikkarten: Kann die Grafikkarte die genaue Rechnung nicht, zeigt das Programm einen Hinweis und rechnet mit dem Netz. Die Streifen sind dann an gekrümmten Flächen etwas weniger genau. Es werden höchstens 32 Flächenanalysen (Zebra, Krümmungskarte und Minimalradius gemeinsam) zugleich gezeichnet; die ältesten zeigen dann ihre Körper normal. Ist eine Analyse für die Grafikkarte zu groß, erscheint der Körper normal; das steht dann im Protokoll.
+Ältere Grafikkarten: Kann die Grafikkarte die genaue Rechnung nicht, zeigt das Programm einen Hinweis und rechnet mit dem Netz. Die Streifen sind dann an gekrümmten Flächen etwas weniger genau. Es werden höchstens 32 Flächenanalysen (Zebra, Krümmungskarte, Minimalradius, Entformschräge und Zugänglichkeit gemeinsam) zugleich gezeichnet; die ältesten zeigen dann ihre Körper normal. Ist eine Analyse für die Grafikkarte zu groß, erscheint der Körper normal; das steht dann im Protokoll.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Zebra (10e)“.
 
@@ -684,7 +686,7 @@ Im Fenster wählst du die Körper (in der Liste oder in der Ansicht) und die „
 
 Jede Krümmungskarte steht im Modellbrowser im Ordner „Analyse“ als „Krümmung1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte, auch wenn die andere eine Zebra-Analyse oder ein Minimalradius ist. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheint keine Färbung. Dateien mit Krümmungskarten haben das Dateiformat 31; ältere Programmversionen können sie nicht öffnen, ältere Dateien lädt das Programm unverändert.
 
-Die Farben folgen der echten Fläche, auch bei Freiformflächen, und nicht den Dreiecken, mit denen das Programm den Körper zeichnet. Netzkörper haben keine echte Fläche; sie erscheinen grau, und das Fenster weist darauf hin. Dasselbe gilt auf sehr alten Grafikkarten, die diese Rechnung nicht können: Die Flächen erscheinen grau, und das Fenster nennt den Grund. Es werden höchstens 32 Flächenanalysen (Zebra, Krümmungskarte und Minimalradius gemeinsam) zugleich gezeichnet.
+Die Farben folgen der echten Fläche, auch bei Freiformflächen, und nicht den Dreiecken, mit denen das Programm den Körper zeichnet. Netzkörper haben keine echte Fläche; sie erscheinen grau, und das Fenster weist darauf hin. Dasselbe gilt auf sehr alten Grafikkarten, die diese Rechnung nicht können: Die Flächen erscheinen grau, und das Fenster nennt den Grund. Es werden höchstens 32 Flächenanalysen (Zebra, Krümmungskarte, Minimalradius, Entformschräge und Zugänglichkeit gemeinsam) zugleich gezeichnet.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Krümmung (10f)“.
 
@@ -703,6 +705,50 @@ Das Fenster zeigt außerdem den „Kleinsten Radius“ der gewählten Körper, z
 Jede Minimalradius-Analyse steht im Ordner „Analyse“ als „Minimalradius1 …“ und lässt sich ein- und ausblenden, umbenennen, bearbeiten und löschen, jeweils mit einem Schritt für Rückgängig. Mehrere Analysen auf demselben Körper, Standardtaste, Zeichnungen, Exporte, Vorschaubilder, Dateiformat 31, Netzkörper und ältere Grafikkarten verhalten sich wie bei der Krümmungskarte. Bei Freiformflächen sucht das Programm den engsten Punkt durch Probieren; der Wert ist dort sehr genau, aber kein Beweis. Die Rechnung läuft im Hintergrund, die Ansicht bleibt bedienbar.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Krümmung (10f)“.
+
+## Entformschräge
+
+Die Entformschräge (Menü „Prüfen“ → „Entformschräge …“) zeigt, ob die Wände eines Teils schräg genug stehen, damit man es aus einer Form ziehen kann, zum Beispiel ein Spritzgussteil. Eine Wand, die genau in Zugrichtung steht, klemmt; eine leicht geneigte Wand löst sich.
+
+Im Fenster gibst du der Reihe nach an:
+
+- **Körper:** mindestens einer, in der Liste oder in der Ansicht.
+- **Richtung:** die Zugrichtung, in der das Teil aus der Form kommt. Du wählst eine gerade Körperkante, eine ebene, zylindrische oder kegelige Fläche, eine Konstruktionsebene, eine Ursprungsebene oder eine Ursprungsachse. Eine Ebene gibt ihre Senkrechte vor, ein Zylinder oder Kegel seine Achse, eine Kante ihre Richtung. Ursprungsebenen und Ursprungsachsen wählst du im Modellbrowser im Ordner „Ursprung“, solange das Richtungsfeld aktiv ist. Ein Pfeil an den gewählten Körpern zeigt die Richtung, solange das Fenster offen ist. „Richtung umkehren“ dreht sie um. Wählst du die Oberseite eines Quaders, zeigt die Zugrichtung nach oben.
+- **Entformschräge:** zwei Winkel, „Start“ (kleiner oder gleich 0°, vorgegeben −2°) und „Stopp“ (größer oder gleich 0°, vorgegeben +2°), jeweils zwischen −90° und +90°.
+- **Toleranzzone:** ein Schalter, vorgegeben aus. Ist er an, kommen zwei weitere Winkel dazu. Der Toleranz-Start darf nicht über dem Start liegen, der Toleranz-Stopp nicht unter dem Stopp. Beim Einschalten stehen sie auf −3° und +3°.
+- **Deckkraft** (vorgegeben 100 %) und **Hohe Qualität** (vorgegeben aus), das jeden Bildpunkt mehrfach rechnet und die Ränder glättet.
+
+Maßgeblich ist der Winkel zwischen der Wand und der Zugrichtung. 0° heißt: Die Wand liegt parallel zur Zugrichtung. +90° heißt: Die Fläche schaut genau in Zugrichtung. Die Farben:
+
+- **Grün:** genug Schräge in Zugrichtung (Winkel ab „Stopp“).
+- **Blau:** genug Schräge gegen die Zugrichtung (Winkel bis „Start“). Das ist die Seite des Gegenstücks.
+- **Rot:** zu wenig Schräge, also zwischen „Start“ und „Stopp“.
+- **Gelb und Türkis:** nur mit Toleranzzone. Gelb liegt zwischen „Stopp“ und „Toleranz-Stopp“, Türkis zwischen „Toleranz-Start“ und „Start“. Was jenseits der Toleranz liegt, bleibt grün beziehungsweise blau.
+
+Die Farbtöne ändern sich innerhalb eines Bereichs leicht, an den Grenzen springen sie. Die genauen Farbwerte hat PlanoraCAD selbst festgelegt. Eine Legende mit Zahlen gibt es nicht.
+
+Jede Analyse steht im Modellbrowser im Ordner „Analyse“ als „Entformschräge1 …“. Du kannst sie ein- und ausblenden (Auge), umbenennen, bearbeiten (Doppelklick oder Rechtsklick) und löschen, jeweils mit einem Schritt für Rückgängig. Sind mehrere sichtbar und decken sie denselben Körper, gilt die zuletzt angelegte, auch wenn die andere eine andere Art von Analyse ist. Fehlt der Körper oder die Richtung (gelöscht, zurückgerollt oder die Fläche ist nicht mehr eben, zylindrisch oder kegelig), ist die Zeile rot mit Warnzeichen und nichts wird gefärbt. Der Befehl hat keine Standardtaste; in den Einstellungen kannst du ihm eine geben. In Zeichnungen, Exporten und Vorschaubildern erscheint keine Färbung. Dateien mit dieser Analyse haben das Dateiformat 32; ältere Programmversionen können sie nicht öffnen, ältere Dateien lädt das Programm unverändert.
+
+Die Farben folgen der echten Fläche, auch bei Freiformflächen. Netzkörper und sehr alte Grafikkarten rechnen mit der Neigung der Dreiecke, das ist an gekrümmten Flächen etwas gröber.
+
+Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Entformung (10g)“.
+
+## Zugänglichkeit
+
+Die Zugänglichkeit (Menü „Prüfen“ → „Zugänglichkeit …“) zeigt, welche Stellen eines Teils man aus einer Richtung geradlinig erreicht, zum Beispiel mit einem Fräser von oben:
+
+- **Grün:** Die Stelle ist erreichbar. Wände, die genau in der Blickrichtung stehen, gelten auch als erreichbar, weil ein Werkzeug an ihnen entlangfahren kann.
+- **Rot:** Die Stelle ist verdeckt, weil davor Material liegt. Flächen, die von der Richtung abgewandt sind, sind deshalb rot.
+
+Im Fenster wählst du die Körper, die Richtung (dieselben Arten und derselbe Pfeil wie bei der Entformschräge, Ursprungsachsen und Ursprungsebenen aus dem Ordner „Ursprung“) und bei „Richtung ändern“ eines von drei: „Richtung 1“ (vorgegeben), „Richtung 2 (umgekehrt)“ oder „Beide“. Bei „Beide“ ist eine Stelle grün, wenn sie aus mindestens einer der beiden Richtungen erreichbar ist. Dazu kommt die Deckkraft (vorgegeben 100 %).
+
+Es zählt nur die Sichtlinie. Die Größe des Werkzeugs spielt keine Rolle. Verdecken können nur die Körper, die du in dieser Analyse gewählt hast und die gerade sichtbar sind; ein ausgeblendeter oder nicht gewählter Körper verdeckt nichts. Netzkörper verdecken und werden selbst geprüft. Eine Schnittanalyse ändert nichts daran: Ein angeschnittener Körper verdeckt weiter mit seiner ganzen Form.
+
+Das Programm zeichnet dafür für jede Analyse und Richtung eine Tiefenkarte (4096 × 4096 Punkte, bei einem 200 mm großen Teil rund 0,05 mm je Punkt). Sie wird neu gezeichnet, wenn sich ein Körper bewegt oder ändert, die Wahl, die Richtung oder die Sichtbarkeit wechselt; Drehen der Ansicht rechnet nichts neu. Weil die Karten viel Speicher brauchen, gibt es höchstens 4 gleichzeitig. Das sind zum Beispiel vier Analysen mit einer Richtung oder zwei mit „Beide“. Jede weitere sichtbare Analyse bleibt grau, und ihre Zeile im Browser sagt „Zu viele Zugänglichkeitsanalysen sichtbar“. Bevorzugt werden die zuletzt angelegten. Wird ein Platz frei, etwa durch Löschen oder Ausblenden, wird eine graue Analyse wieder farbig. Eine „Beide“-Analyse braucht zwei Plätze und bleibt ganz grau, wenn nur einer frei ist.
+
+Die Analyse steht im Ordner „Analyse“ als „Zugänglichkeit1 …“ und verhält sich sonst wie die Entformschräge: ein- und ausblenden, umbenennen, bearbeiten, löschen, Rückgängig, rote Zeile bei fehlendem Bezug, keine Standardtaste, keine Färbung in Zeichnungen, Exporten und Vorschaubildern, Dateiformat 32. Auf Grafikkarten ohne die genaue Rechnung arbeitet sie mit dem Netz; die Grenze zwischen grün und rot ist dann etwas gröber.
+
+Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Entformung (10g)“.
 
 ## Feature-Baum
 
