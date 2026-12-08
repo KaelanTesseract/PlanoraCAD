@@ -1,9 +1,12 @@
-//! Verbund-Anleitung: Typen, Aufbauprüfung und (später) Bau eines Körpers aus mehreren
-//! Formteilen. Hängt nur von Kern und Mathematik ab, damit Programm und SDK sie teilen.
+//! Verbund-Anleitung: Typen, Aufbauprüfung und Bau eines Körpers aus mehreren Formteilen.
+//! Hängt nur von Kern, Mathematik und Sprachtexten ab, damit Programm und SDK sie teilen.
 
+mod build;
 mod check;
+mod revolve;
 mod types;
 
+pub use build::build;
 pub use check::check_structure;
 pub use types::{
     BlendStep, CompoundError, CompoundRecipe, Copies, Direction, EdgePick, ErrorKind, FaceKind,

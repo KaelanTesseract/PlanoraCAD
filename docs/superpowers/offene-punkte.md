@@ -4261,3 +4261,4 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 ## Plug-in-Schnittstelle 1.1
 
 - **Verjüngte Extrusion an Ecken mit Bogen:** Eine Ecke zwischen Bogen und Kante ohne tangentialen Übergang wird bei Verjüngung ungleich null abgelehnt (`TaperCornerUnsupported`), weil die Schnittkante von Ebene und Kegel keine Gerade ist. Fusion baut sie; das ist eine Abweichung, bis die Kante als Kurve gebaut wird.
+- **Verbund mit Hohlraum:** Nach jedem Formteil-Schritt muss der Verbund-Körper genau eine Schale haben (`shell_count() == 1`). Ein ganz eingeschlossener Hohlraum zählt als zweite Schale und meldet darum ebenfalls „zerfällt“ (`Splits`), obwohl der Körper zusammenhängt. Fusion erlaubt Hohlräume; das ist eine bewusste Abweichung (Ruling 4 zu Task 4), die Prüfung bleibt einfach und gleich für alle Schritte.

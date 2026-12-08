@@ -3371,8 +3371,10 @@ dependencies = [
 name = "planora-compound"
 version = "0.0.2-dev.6"
 dependencies = [
+ "planora-i18n",
  "planora-kernel",
  "planora-math",
+ "planora-measure",
 ]
 
 [[package]]

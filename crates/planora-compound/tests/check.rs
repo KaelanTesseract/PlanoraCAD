@@ -203,6 +203,11 @@ fn grid_errors() {
     }
     let e = err(vec![with(base(), |s| s.copies = Copies::At(vec![]))]);
     assert_eq!((e.step, e.kind), (1, ErrorKind::BadGrid));
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let at = Copies::At(vec![DVec3::ZERO, DVec3::new(1.0, bad, 0.0)]);
+        let e = err(vec![with(base(), move |s| s.copies = at)]);
+        assert_eq!((e.step, e.kind), (1, ErrorKind::BadGrid));
+    }
 }
 
 #[test]

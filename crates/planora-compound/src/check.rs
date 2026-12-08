@@ -81,7 +81,7 @@ pub fn check_structure(r: &CompoundRecipe) -> Result<(), CompoundError> {
                         copies = copies.saturating_add(total);
                     }
                     Copies::At(list) => {
-                        if list.is_empty() {
+                        if list.is_empty() || !list.iter().all(|p| p.is_finite()) {
                             return err(ErrorKind::BadGrid);
                         }
                         copies = copies.saturating_add(list.len());
