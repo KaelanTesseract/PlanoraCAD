@@ -180,6 +180,16 @@ pub const LIMITS: &[(&str, u64)] = &[
         "max-append-file",
         planora_plugin_host::stuecke::MAX_APPEND_FILE,
     ),
+    // Verbund-Körper (Vertrag 1.1): Schritte und Kopien je Körper, Kantenwahlen je Schritt,
+    // Zeichen eines Schlüssels; Verjüngung betragsmäßig kleiner als `taper-deg` Grad.
+    ("compound-steps", planora_compound::MAX_STEPS as u64),
+    ("compound-copies", planora_compound::MAX_COPIES as u64),
+    (
+        "compound-edge-picks",
+        planora_compound::MAX_EDGE_PICKS as u64,
+    ),
+    ("compound-key-chars", planora_compound::MAX_KEY_CHARS as u64),
+    ("taper-deg", planora_compound::MAX_TAPER_DEG as u64),
     // Dokument: Körper und Abschnitte
     ("max-body-ops", planora_feature::MAX_BODY_OPS as u64),
     ("max-section-bytes", planora_feature::MAX_SECTION_BYTES),

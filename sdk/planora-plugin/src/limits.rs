@@ -42,6 +42,12 @@ pub const LIMITS: &[(&str, u64)] = &[
     ("max-body-name-chars", 200),
     ("max-body-folder-chars", 200),
     ("max-body-note-chars", 1000),
+    // Verbund-Körper (Vertrag 1.1); Verjüngung betragsmäßig kleiner als `taper-deg` Grad
+    ("compound-steps", 10_000),
+    ("compound-copies", 10_000),
+    ("compound-edge-picks", 1000),
+    ("compound-key-chars", 64),
+    ("taper-deg", 89),
     // Menüs, Zwischenablage, Vorschau
     ("max-menu-items", 64),
     ("max-menu-depth", 3),

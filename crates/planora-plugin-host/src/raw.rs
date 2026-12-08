@@ -6,7 +6,8 @@
 //! `.begin`, `files.write`, `folder.*`, `net.get`, `canvas.*`) nehmen deshalb die rohen
 //! Gegenstücke ([`WasmText`], [`WasmList`]): sie zeigen nur in den Speicher des Plug-ins. Gezählt
 //! und gemessen wird vor dem Kopieren; kopiert wird nur, was in die Grenze passt. Ab Vertrag 0.6
-//! ebenso `bodies.insert`/`replace` ([`lift_body`]).
+//! ebenso `bodies.insert`/`replace` ([`lift_body`]), ab Vertrag 1.1 `bodies.insert-compound`/
+//! `replace-compound` ([`lift_compound`]).
 //!
 //! Die Typen passen auf den Vertrag 0.6 (wasmtime prüft nach Feldnamen und Form).
 //!
@@ -15,10 +16,11 @@
 
 use crate::canvas::MAX_LAYERS;
 use crate::runtime::{
-    BodyProps, BodyRecipe, Column, Dialog, ExtrudeDirection, ExtrudeRecipe, Field, FieldKind,
-    FileFilter, LayerColor, LayerInfo, MeshRecipe, NumberField, OptionItem, PickKind, Placement,
-    Pose, Profile, RevolveRecipe, Row, Section, Segment, Status, StatusButton, StatusLevel,
-    StepRecipe, Unit,
+    BlendStep, BodyProps, BodyRecipe, Column, CompoundRecipe, CompoundStep, Copies, Dialog,
+    EdgePick, ExtrudeDirection, ExtrudeRecipe, FaceKind, FacePick, Field, FieldKind, FileFilter,
+    GridCopies, LayerColor, LayerInfo, MeshRecipe, NumberField, OptionItem, PickKind, Placement,
+    Pose, Profile, RevolveRecipe, Row, Section, Segment, Shape, ShapeStep, Status, StatusButton,
+    StatusLevel, StepOp, StepRecipe, TaperedExtrude, Unit,
 };
 use crate::services::MAX_BYTES;
 use crate::{
@@ -26,6 +28,7 @@ use crate::{
     MAX_COMMAND_STRING, MAX_DIALOG_STRING, MAX_FIELDS, MAX_FILE_FILTERS, MAX_OPTIONS,
     MAX_RECIPE_POINTS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, PARAMS_TOO_LARGE,
 };
+use planora_compound::{MAX_COPIES, MAX_EDGE_PICKS, MAX_KEY_CHARS, MAX_STEPS};
 use planora_i18n::tr;
 use std::borrow::Cow;
 use std::mem::size_of;
@@ -341,6 +344,94 @@ pub struct RawBodyProps {
     pub color: Option<u32>,
     pub folder: Option<WasmText>,
     pub note: Option<WasmText>,
+}
+
+/// `tapered-extrude` roh (Vertrag 1.1).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawTaperedExtrude {
+    pub base: RawExtrude,
+    pub taper: f64,
+}
+
+/// `shape` roh (Vertrag 1.1).
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+pub enum RawShape {
+    #[component(name = "extrude")]
+    Extrude(RawTaperedExtrude),
+    #[component(name = "revolve")]
+    Revolve(RawRevolve),
+}
+
+/// `copies` roh (Vertrag 1.1): die Lagen von `at` zeigen nur in den Speicher des Plug-ins.
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+pub enum RawCopies {
+    #[component(name = "once")]
+    Once,
+    #[component(name = "grid")]
+    Grid(GridCopies),
+    #[component(name = "at")]
+    At(WasmList<(f64, f64, f64)>),
+}
+
+/// `shape-step` roh (Vertrag 1.1).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawShapeStep {
+    pub key: WasmText,
+    pub op: StepOp,
+    pub shape: RawShape,
+    pub copies: RawCopies,
+}
+
+/// `face-pick` roh (Vertrag 1.1).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawFacePick {
+    pub key: WasmText,
+    pub instance: Option<u32>,
+    pub face: FaceKind,
+}
+
+/// `edge-pick` roh (Vertrag 1.1).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawEdgePick {
+    pub a: RawFacePick,
+    pub b: RawFacePick,
+}
+
+/// `blend-step` roh (Vertrag 1.1).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawBlendStep {
+    pub key: WasmText,
+    pub edges: WasmList<RawEdgePick>,
+    pub size: f64,
+}
+
+/// `compound-step` roh (Vertrag 1.1).
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+// Die Form gibt der Vertrag vor (kein `Box` beim Heben); die Werte zeigen nur in den Speicher des
+// Plug-ins und leben je Eintrag kurz.
+#[allow(clippy::large_enum_variant)]
+pub enum RawCompoundStep {
+    #[component(name = "shape")]
+    Shape(RawShapeStep),
+    #[component(name = "fillet")]
+    Fillet(RawBlendStep),
+    #[component(name = "chamfer")]
+    Chamfer(RawBlendStep),
+}
+
+/// `compound-recipe` roh (Vertrag 1.1).
+#[derive(ComponentType, Lift)]
+#[component(record)]
+pub struct RawCompoundRecipe {
+    pub steps: WasmList<RawCompoundStep>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1031,16 +1122,25 @@ fn lift_recipe<S: AsContextMut>(store: &mut S, r: &RawBodyRecipe) -> Result<Body
 /// gezählt vor dem Kopieren jeder Polylinie; die Verwaltung (Listen, Schlüssel) höchstens
 /// [`MAX_BYTES`].
 fn lift_profile<S: AsContextMut>(store: &mut S, p: &RawProfile) -> Result<Profile, String> {
-    let mut budget = Budget::new(MAX_BYTES);
-    let mut points = 0usize;
-    let outer = lift_segments(store, &p.outer, &mut points, &mut budget)?;
+    lift_profile_in(store, p, &mut 0, &mut Budget::new(MAX_BYTES))
+}
+
+/// Ein Profil; Punkte und Verwaltung zählen in `points` und `budget` (beim Verbund über die ganze
+/// Anleitung).
+fn lift_profile_in<S: AsContextMut>(
+    store: &mut S,
+    p: &RawProfile,
+    points: &mut usize,
+    budget: &mut Budget,
+) -> Result<Profile, String> {
+    let outer = lift_segments(store, &p.outer, points, budget)?;
     let mut holes =
-        reserve::<Vec<Segment>>(&mut budget, p.holes.len()).map_err(|_| recipe_too_large())?;
+        reserve::<Vec<Segment>>(budget, p.holes.len()).map_err(|_| recipe_too_large())?;
     for i in 0..p.holes.len() {
         let hole = element(store, &p.holes, i)?;
-        holes.push(lift_segments(store, &hole, &mut points, &mut budget)?);
+        holes.push(lift_segments(store, &hole, points, budget)?);
     }
-    let key = text_in(store, &p.key, MAX_BYTES, &recipe_too_large, &mut budget).map_err(|e| {
+    let key = text_in(store, &p.key, MAX_BYTES, &recipe_too_large, budget).map_err(|e| {
         if e == bad_data() {
             e
         } else {
@@ -1090,6 +1190,218 @@ fn lift_segments<S: AsContextMut>(
         out.push(segment);
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Verbund-Körper (Vertrag 1.1, `bodies.insert-compound`/`replace-compound`).
+//
+// Dieselben Grenzen wie bei `bodies.insert`, über die ganze Anleitung gezählt: `params`, die
+// Eigenschaften, höchstens [`MAX_RECIPE_POINTS`] Profilpunkte über alle Formteile und
+// [`MAX_BYTES`] Verwaltung (Listen, Schlüssel, Lagen der Kopien). Dazu begrenzt der Host die
+// Listen der Anleitung vor dem Kopieren mit den Grenzen der Verbund-Crate (Schritte, Lagen,
+// Kantenwahlen, Länge der Schlüssel). Alles Weitere (Aufbau, Zahlen, Konturen) prüft das
+// Programm mit demselben Code, der baut (`build_recipe`).
+
+/// Bytes je Lage einer Kopie (`at`, drei `f64`) für das Byte-Budget des Schritts.
+const COPY_POSITION_BYTES: usize = 24;
+
+/// „Schritt n (key): Grund“ als `invalid-recipe` (derselbe Text wie beim Programm).
+fn step_invalid(step: usize, key: &str, reason: String) -> String {
+    invalid_recipe(tr!(
+        "feature-plugin-compound-step",
+        step = step.to_string(),
+        key = key,
+        reason = reason
+    ))
+}
+
+/// Der Schlüssel des Schritts `step`. Mehr als [`MAX_KEY_CHARS`] × 4 Bytes kann kein gültiger
+/// Schlüssel haben: Der wird nicht kopiert, der Fehler nennt ihn gekürzt. Ob ein kürzerer taugt,
+/// prüft das Programm.
+fn lift_key<S: AsContextMut>(
+    store: &mut S,
+    s: &WasmText,
+    step: usize,
+    budget: &mut Budget,
+) -> Result<String, String> {
+    let max = MAX_KEY_CHARS * MAX_CHAR_BYTES;
+    // Nur ein Zeichen für „zu lang“, das kein übersetzter Text enthält.
+    let zu_lang = || "\u{0}".to_string();
+    match text_in(store, s, max, &zu_lang, budget) {
+        Ok(key) => Ok(key),
+        Err(e) if e == zu_lang() => Err(step_invalid(
+            step,
+            &text_clipped(store, s, max),
+            tr!(
+                "feature-plugin-compound-bad-key",
+                max = MAX_KEY_CHARS.to_string()
+            ),
+        )),
+        Err(e) if e == bad_data() => Err(e),
+        Err(_) => Err(recipe_too_large()),
+    }
+}
+
+/// Bytes, die ein Verbund im offenen Schritt hält (wie [`body_size`], über alle Formteile):
+/// `params`, Profilpunkte (zwei Koordinaten zu je 8 Bytes) und Lagen der Kopien. Gezählt wird
+/// höchstens so weit, wie [`lift_compound`] annimmt.
+pub fn compound_size<S: AsContextMut>(
+    store: &mut S,
+    recipe: &RawCompoundRecipe,
+    params: &WasmList<u8>,
+) -> usize {
+    let mut points = 0usize;
+    let mut positions = 0usize;
+    for i in 0..recipe.steps.len().min(MAX_STEPS) {
+        if points > MAX_RECIPE_POINTS {
+            break;
+        }
+        let Ok(RawCompoundStep::Shape(step)) = element(store, &recipe.steps, i) else {
+            continue;
+        };
+        let profile = match &step.shape {
+            RawShape::Extrude(e) => &e.base.profile,
+            RawShape::Revolve(d) => &d.profile,
+        };
+        points = points.saturating_add(profile_points(store, profile));
+        if let RawCopies::At(list) = &step.copies {
+            positions = positions.saturating_add(list.len().min(MAX_COPIES));
+        }
+    }
+    params
+        .len()
+        .saturating_add(points.saturating_mul(2 * PROFILE_COORD_BYTES))
+        .saturating_add(positions.saturating_mul(COPY_POSITION_BYTES))
+}
+
+/// Hebt Verbund-Anleitung, Eigenschaften und Werte aus `bodies.insert-compound`/
+/// `replace-compound`, alles vor dem Kopieren gezählt (siehe oben). Ein Verstoß ist
+/// `invalid-recipe: …` mit demselben Text wie beim Programm, bei einem Schritt mit
+/// „Schritt n (key): “ davor.
+pub fn lift_compound<S: AsContextMut>(
+    store: &mut S,
+    recipe: &RawCompoundRecipe,
+    props: &RawBodyProps,
+    params: &WasmList<u8>,
+) -> Result<(CompoundRecipe, BodyProps, Vec<u8>), String> {
+    if params.len() > MAX_BODY_PARAMS {
+        return Err(PARAMS_TOO_LARGE.to_string());
+    }
+    let props = lift_props(store, props)?;
+    if recipe.steps.len() > MAX_STEPS {
+        return Err(invalid_recipe(tr!(
+            "feature-plugin-compound-too-many-steps",
+            max = MAX_STEPS.to_string()
+        )));
+    }
+    let mut budget = Budget::new(MAX_BYTES);
+    let mut points = 0usize;
+    let mut positions = 0usize;
+    let mut steps =
+        reserve::<CompoundStep>(&mut budget, recipe.steps.len()).map_err(|_| recipe_too_large())?;
+    for i in 0..recipe.steps.len() {
+        let n = i + 1;
+        let step = match element(store, &recipe.steps, i)? {
+            RawCompoundStep::Shape(s) => {
+                let key = lift_key(store, &s.key, n, &mut budget)?;
+                let shape = match &s.shape {
+                    RawShape::Extrude(e) => Shape::Extrude(TaperedExtrude {
+                        base: ExtrudeRecipe {
+                            plane: e.base.plane,
+                            profile: lift_profile_in(
+                                store,
+                                &e.base.profile,
+                                &mut points,
+                                &mut budget,
+                            )?,
+                            depth: e.base.depth,
+                            direction: e.base.direction,
+                        },
+                        taper: e.taper,
+                    }),
+                    RawShape::Revolve(d) => Shape::Revolve(RevolveRecipe {
+                        plane: d.plane,
+                        profile: lift_profile_in(store, &d.profile, &mut points, &mut budget)?,
+                        axis: d.axis,
+                        angle: d.angle,
+                    }),
+                };
+                let copies = match &s.copies {
+                    RawCopies::Once => Copies::Once,
+                    RawCopies::Grid(g) => Copies::Grid(*g),
+                    RawCopies::At(list) => {
+                        positions = positions.saturating_add(list.len());
+                        if positions > MAX_COPIES {
+                            return Err(invalid_recipe(tr!(
+                                "feature-plugin-compound-too-many-copies",
+                                max = MAX_COPIES.to_string()
+                            )));
+                        }
+                        let mut v = reserve::<(f64, f64, f64)>(&mut budget, list.len())
+                            .map_err(|_| recipe_too_large())?;
+                        for j in 0..list.len() {
+                            v.push(element(store, list, j)?);
+                        }
+                        Copies::At(v)
+                    }
+                };
+                CompoundStep::Shape(ShapeStep {
+                    key,
+                    op: s.op,
+                    shape,
+                    copies,
+                })
+            }
+            RawCompoundStep::Fillet(b) => {
+                CompoundStep::Fillet(lift_blend(store, &b, n, &mut budget)?)
+            }
+            RawCompoundStep::Chamfer(b) => {
+                CompoundStep::Chamfer(lift_blend(store, &b, n, &mut budget)?)
+            }
+        };
+        steps.push(step);
+    }
+    let params = params.as_le_slice(store.as_context()).to_vec();
+    Ok((CompoundRecipe { steps }, props, params))
+}
+
+/// Ein Verrunden- oder Fase-Schritt: höchstens [`MAX_EDGE_PICKS`] Kantenwahlen.
+fn lift_blend<S: AsContextMut>(
+    store: &mut S,
+    b: &RawBlendStep,
+    step: usize,
+    budget: &mut Budget,
+) -> Result<BlendStep, String> {
+    let key = lift_key(store, &b.key, step, budget)?;
+    if b.edges.len() > MAX_EDGE_PICKS {
+        return Err(step_invalid(
+            step,
+            &key,
+            tr!(
+                "feature-plugin-compound-too-many-edge-picks",
+                max = MAX_EDGE_PICKS.to_string()
+            ),
+        ));
+    }
+    let mut edges = reserve::<EdgePick>(budget, b.edges.len()).map_err(|_| recipe_too_large())?;
+    for i in 0..b.edges.len() {
+        let e = element(store, &b.edges, i)?;
+        let mut face = |f: &RawFacePick, budget: &mut Budget| -> Result<FacePick, String> {
+            Ok(FacePick {
+                key: lift_key(store, &f.key, step, budget)?,
+                instance: f.instance,
+                face: f.face,
+            })
+        };
+        let a = face(&e.a, budget)?;
+        let b = face(&e.b, budget)?;
+        edges.push(EdgePick { a, b });
+    }
+    Ok(BlendStep {
+        key,
+        edges,
+        size: b.size,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------

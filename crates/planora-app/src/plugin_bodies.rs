@@ -4,20 +4,27 @@
 //!
 //! Fehler tragen die festen Kennungen des Vertrags: `params-too-large`, `invalid-recipe: …` und
 //! `unsupported: …` (Text nach „: “ in der Sprache des Programms).
+//!
+//! Seit Vertrag 1.1 auch Verbund-Körper (`insert-compound`/`replace-compound`,
+//! [`compound_from_wit`], [`check_compound_body`]): Fehler eines Schritts heißen
+//! `invalid-recipe: Schritt n (key): …` bzw. `unsupported: Schritt n (key): …`.
 
+use planora_compound as pc;
 use planora_exchange::ExchangeMesh;
 use planora_feature::plugin_codes as codes;
 use planora_feature::{
     Document, ExtrudeDirection, FeatureId, MAX_PARAMS_BYTES, NewPluginBody, NewRecipe, RecipeError,
-    check_props, probe_recipe, rigid_pose, step_shape_from_bytes,
+    check_compound_recipe, check_props, probe_recipe, rigid_pose, step_shape_from_bytes,
 };
 use planora_i18n::tr;
 use planora_kernel::{ProfileLoop, Segment as KSegment};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_plugin_host::codes::with_text;
 use planora_plugin_host::runtime::{
-    BodyInfo, BodyProps, BodyRecipe, ExtrudeDirection as WitDirection, Placement, Pose, Profile,
-    Segment,
+    BodyInfo, BodyProps, BodyRecipe, CompoundRecipe, CompoundStep, Copies as WitCopies,
+    EdgePick as WitEdgePick, ExtrudeDirection as WitDirection, FaceKind as WitFaceKind,
+    FacePick as WitFacePick, Placement, Pose, Profile, Segment, Shape as WitShape,
+    StepOp as WitStepOp,
 };
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -205,14 +212,124 @@ pub fn recipe_from_wit(r: BodyRecipe) -> Result<NewRecipe, String> {
     })
 }
 
-/// Prüft einen Körper beim Schreiben wie beim Rechnen: `params` (`params-too-large`), Name,
-/// Ordner und Bemerkung, dann die Anleitung, zur Probe gebaut (Herkunft 0). Liefert den Namen
-/// und die Schreibfassung für [`planora_feature::PluginBodyOp`].
-pub fn check_body(
-    recipe: BodyRecipe,
-    props: BodyProps,
-    params: Vec<u8>,
-) -> Result<(String, NewPluginBody), String> {
+/// Ein Fehler `invalid-recipe: <text>` aus Ebene oder Profil im Schritt `step` (ab 1) mit
+/// dem Schlüssel `key`: `invalid-recipe: Schritt n (key): <text>`.
+fn in_step(step: usize, key: &str, error: String) -> String {
+    let prefix = format!("{}: ", codes::INVALID_RECIPE);
+    match error.strip_prefix(&prefix) {
+        Some(reason) => invalid(tr!(
+            "feature-plugin-compound-step",
+            step = step,
+            key = key,
+            reason = reason
+        )),
+        None => error,
+    }
+}
+
+fn direction_from_wit(d: WitDirection) -> pc::Direction {
+    match d {
+        WitDirection::OneSide => pc::Direction::OneSide,
+        WitDirection::Symmetric => pc::Direction::Symmetric,
+        WitDirection::Reverse => pc::Direction::Reverse,
+    }
+}
+
+fn face_from_wit(f: WitFacePick) -> pc::FacePick {
+    pc::FacePick {
+        key: f.key,
+        instance: f.instance,
+        face: match f.face {
+            WitFaceKind::Top => pc::FaceKind::Top,
+            WitFaceKind::Bottom => pc::FaceKind::Bottom,
+            WitFaceKind::Side(n) => pc::FaceKind::Side(n),
+            WitFaceKind::HoleSide((j, n)) => pc::FaceKind::HoleSide(j, n),
+            WitFaceKind::AllSides => pc::FaceKind::AllSides,
+            WitFaceKind::Any => pc::FaceKind::Any,
+        },
+    }
+}
+
+fn edges_from_wit(edges: Vec<WitEdgePick>) -> Vec<pc::EdgePick> {
+    edges
+        .into_iter()
+        .map(|e| pc::EdgePick {
+            a: face_from_wit(e.a),
+            b: face_from_wit(e.b),
+        })
+        .collect()
+}
+
+/// Die Verbund-Anleitung der Schnittstelle in die Fassung von `planora-compound`: Ebene und
+/// Profile je Formteil wie [`recipe_from_wit`] (Fehler mit „Schritt n (key)“), danach die
+/// Grenzen, die das Programm vor dem Bau prüft ([`check_compound_recipe`]: Aufbau, Zahlen,
+/// Punkte, geschlossene Konturen). Gebaut wird hier noch nicht ([`check_compound_body`]).
+pub fn compound_from_wit(r: CompoundRecipe) -> Result<pc::CompoundRecipe, String> {
+    let mut steps = Vec::with_capacity(r.steps.len());
+    for (i, step) in r.steps.into_iter().enumerate() {
+        let n = i + 1;
+        steps.push(match step {
+            CompoundStep::Shape(s) => {
+                let at = |e: String| in_step(n, &s.key, e);
+                let shape = match &s.shape {
+                    WitShape::Extrude(e) => pc::Shape::Extrude {
+                        frame: frame_from_wit(&e.base.plane).map_err(at)?,
+                        profile: profile_from_wit(&e.base.profile).map_err(at)?,
+                        depth: e.base.depth,
+                        direction: direction_from_wit(e.base.direction),
+                        taper_deg: e.taper,
+                    },
+                    WitShape::Revolve(d) => pc::Shape::Revolve {
+                        frame: frame_from_wit(&d.plane).map_err(at)?,
+                        profile: profile_from_wit(&d.profile).map_err(at)?,
+                        axis: (
+                            DVec2::new(d.axis.0, d.axis.1),
+                            DVec2::new(d.axis.2, d.axis.3),
+                        ),
+                        angle_deg: d.angle,
+                    },
+                };
+                pc::Step::Shape(pc::ShapeStep {
+                    op: match s.op {
+                        WitStepOp::New => pc::StepOp::New,
+                        WitStepOp::Join => pc::StepOp::Join,
+                        WitStepOp::Cut => pc::StepOp::Cut,
+                        WitStepOp::Intersect => pc::StepOp::Intersect,
+                    },
+                    shape,
+                    copies: match s.copies {
+                        WitCopies::Once => pc::Copies::Once,
+                        WitCopies::Grid(g) => pc::Copies::Grid {
+                            count1: g.count_1,
+                            count2: g.count_2,
+                            step1: g.step_1,
+                            step2: g.step_2,
+                        },
+                        WitCopies::At(list) => pc::Copies::At(list.into_iter().map(vec3).collect()),
+                    },
+                    key: s.key,
+                })
+            }
+            CompoundStep::Fillet(b) => pc::Step::Fillet(pc::BlendStep {
+                key: b.key,
+                edges: edges_from_wit(b.edges),
+                size: b.size,
+            }),
+            CompoundStep::Chamfer(b) => pc::Step::Chamfer(pc::BlendStep {
+                key: b.key,
+                edges: edges_from_wit(b.edges),
+                size: b.size,
+            }),
+        });
+    }
+    let recipe = pc::CompoundRecipe { steps };
+    check_compound_recipe(&recipe).map_err(refusal)?;
+    Ok(recipe)
+}
+
+/// Prüft `params` (`params-too-large`) und Name, Ordner und Bemerkung (gemeinsam für einfache
+/// und Verbund-Körper).
+fn check_params_and_props(props: &BodyProps, params: &[u8]) -> Result<(), String> {
     if params.len() > MAX_PARAMS_BYTES {
         return Err(codes::PARAMS_TOO_LARGE.to_string());
     }
@@ -222,8 +339,40 @@ pub fn check_body(
         props.note.as_deref(),
         params.len(),
     )
-    .map_err(refusal)?;
+    .map_err(refusal)
+}
+
+/// Prüft einen Verbund-Körper beim Schreiben wie [`check_body`]: `params`, Eigenschaften,
+/// [`compound_from_wit`], dann zur Probe gebaut (Herkunft 0, `build_recipe`).
+pub fn check_compound_body(
+    recipe: CompoundRecipe,
+    props: BodyProps,
+    params: Vec<u8>,
+) -> Result<(String, NewPluginBody), String> {
+    check_params_and_props(&props, &params)?;
+    let recipe = NewRecipe::Compound(compound_from_wit(recipe)?);
+    probed_body(recipe, props, params)
+}
+
+/// Prüft einen Körper beim Schreiben wie beim Rechnen: `params` (`params-too-large`), Name,
+/// Ordner und Bemerkung, dann die Anleitung, zur Probe gebaut (Herkunft 0). Liefert den Namen
+/// und die Schreibfassung für [`planora_feature::PluginBodyOp`].
+pub fn check_body(
+    recipe: BodyRecipe,
+    props: BodyProps,
+    params: Vec<u8>,
+) -> Result<(String, NewPluginBody), String> {
+    check_params_and_props(&props, &params)?;
     let recipe = recipe_from_wit(recipe)?;
+    probed_body(recipe, props, params)
+}
+
+/// Baut `recipe` zur Probe (Herkunft 0) und liefert Namen und Schreibfassung.
+fn probed_body(
+    recipe: NewRecipe,
+    props: BodyProps,
+    params: Vec<u8>,
+) -> Result<(String, NewPluginBody), String> {
     // Die Probe (Herkunft 0) reist mit dem Körper: Prüfung beim Anlegen und Neuberechnung
     // übernehmen sie, statt die Anleitung noch zweimal zu bauen.
     let probe = probe_recipe(&recipe).map_err(refusal)?;

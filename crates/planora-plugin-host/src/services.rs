@@ -12,7 +12,9 @@
 
 use crate::canvas::CanvasCall;
 use crate::manifest::Right;
-use crate::runtime::{BodyInfo, BodyProps, BodyRecipe, Profile, Section, SketchInfo, TreeNode};
+use crate::runtime::{
+    BodyInfo, BodyProps, BodyRecipe, CompoundRecipe, Profile, Section, SketchInfo, TreeNode,
+};
 use planora_i18n::tr;
 use planora_plugin_package::is_device_name;
 use std::collections::BTreeMap;
@@ -246,6 +248,28 @@ pub trait HostServices: Send {
         _plugin: &str,
         _body: u64,
         _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// Fügt einen Verbund-Körper ein (Vertrag 1.1); sonst wie [`Self::bodies_insert`].
+    fn bodies_insert_compound(
+        &mut self,
+        _plugin: &str,
+        _recipe: CompoundRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// Ersetzt einen eigenen Körper durch einen Verbund (Vertrag 1.1); sonst wie
+    /// [`Self::bodies_replace`]. Auch ein Körper aus `insert` darf so ersetzt werden.
+    fn bodies_replace_compound(
+        &mut self,
+        _plugin: &str,
+        _body: u64,
+        _recipe: CompoundRecipe,
         _props: BodyProps,
         _params: Vec<u8>,
     ) -> Result<(), String> {

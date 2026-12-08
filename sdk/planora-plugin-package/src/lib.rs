@@ -28,22 +28,19 @@ pub use svg_icon::{SvgIconError, check_svg_icon};
 pub use wasi::{WASI_INTERFACES, WASI_VERSION, wasi_import_ok};
 pub use zip::{ZipRead, ZipReadError, ZipReadLimits, write_zip};
 
-/// Der Major der Schnittstelle (1.0): ein Plug-in lädt nur mit gleichem Major. PlanoraCAD und das
+/// Der Major der Schnittstelle (1.1): ein Plug-in lädt nur mit gleichem Major. PlanoraCAD und das
 /// SDK `planora-plugin` (`API_VERSION`) führen dieselben Zahlen; Tests im PlanoraCAD-Repo halten
 /// sie gleich.
 pub const API_MAJOR: u32 = 1;
 
 /// Der Minor der Schnittstelle: ein Plug-in mit `api = "<Major>.<x>"` lädt, wenn x ≤ [`API_MINOR`].
-pub const API_MINOR: u32 = 0;
+pub const API_MINOR: u32 = 1;
 
 /// Lädt ein Programm mit der heutigen Schnittstelle ein Plug-in mit diesem `api` aus dem Manifest?
 /// Die einzige Stelle für diese Regel (Programm und `cargo planora check`): `api` ist genau
 /// „<Major>.<Minor>“ aus Ziffern, der Major gleich [`API_MAJOR`], der Minor höchstens
 /// [`API_MINOR`]. Programm 1.y lädt also jedes Plug-in mit `api = "1.x"`, x ≤ y; 0.x-Plug-ins
 /// laden nicht mehr, ein Bruch gibt es nur mit 2.0.
-// Solange der Minor 0 ist, ist `minor <= API_MINOR` eine Gleichheit; die Regel bleibt für 1.1 und später.
-// Dieses `allow` entfällt, sobald `API_MINOR` größer als 0 ist.
-#[allow(clippy::absurd_extreme_comparisons)]
 pub fn api_supported(api: &str) -> bool {
     let Some((major, minor)) = api.split_once('.') else {
         return false;
@@ -69,11 +66,13 @@ mod tests {
 
     #[test]
     fn versionsregel() {
+        // Programm 1.1 lädt 1.0- und 1.1-Plug-ins, aber keinen neueren Minor.
         assert!(api_supported("1.0"));
+        assert!(api_supported("1.1"));
         assert!(api_supported(&format!("{API_MAJOR}.{API_MINOR}")));
         for nein in [
             "0.6",
-            "1.1",
+            "1.2",
             "2.0",
             "1",
             "1.0.0",

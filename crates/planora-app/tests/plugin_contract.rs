@@ -225,8 +225,19 @@ fn limits_sind_eindeutig_und_kebab() {
     names.dedup();
     assert_eq!(names.len(), n, "doppelter Name in LIMITS");
     for (name, value) in LIMITS {
-        // Grenzen heißen `max-…`; dazu die Vorgabe `data-mb` des Manifests.
-        assert!(name.starts_with("max-") || *name == "data-mb", "{name}");
+        // Grenzen heißen `max-…`; dazu die Vorgabe `data-mb` des Manifests und die Kennzahlen
+        // der Verbund-Anleitung (Vertrag 1.1, Namen aus dem Plan).
+        let verbund = [
+            "compound-steps",
+            "compound-copies",
+            "compound-edge-picks",
+            "compound-key-chars",
+            "taper-deg",
+        ];
+        assert!(
+            name.starts_with("max-") || *name == "data-mb" || verbund.contains(name),
+            "{name}"
+        );
         assert!(
             name.chars().all(|c| c.is_ascii_lowercase() || c == '-'),
             "{name}"

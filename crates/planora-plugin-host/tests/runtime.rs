@@ -442,7 +442,7 @@ fn source_hash_rejects_links() {
 #[test]
 fn api_version_mismatch() {
     // Nur "1.x" mit x ≤ Minor des Programms lädt; 0.x (auch 0.6) und künftige Fassungen nicht.
-    for wanted in ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "1.1", "2.0"] {
+    for wanted in ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "1.2", "2.0"] {
         let (mut m, p) = laden("beispiel-hallo");
         m.api = wanted.into();
         let Err(PluginError::Load(t)) = Engine::new().unwrap().instantiate(
@@ -453,7 +453,11 @@ fn api_version_mismatch() {
         ) else {
             panic!("Load erwartet");
         };
-        assert!(t.contains(wanted) && t.contains("1.0"), "{t}");
+        // Die Meldung nennt den Bereich, den das Programm lädt („1.0“ bis „1.1“).
+        assert!(
+            t.contains(wanted) && t.contains("1.0") && t.contains("1.1"),
+            "{t}"
+        );
     }
 }
 
@@ -502,14 +506,16 @@ fn vertrag_neuer_als_api_wird_klar_abgelehnt() {
 }
 
 #[test]
-fn api_ist_1_0() {
-    assert_eq!(planora_plugin_api::API_VERSION, "1.0");
-    assert_eq!(planora_plugin_host::runtime::VERTRAG, "1.0.0");
+fn api_ist_1_1() {
+    assert_eq!(planora_plugin_api::API_VERSION, "1.1");
+    assert_eq!(planora_plugin_host::runtime::VERTRAG, "1.1.0");
 }
 
 #[test]
-fn examples_are_1_0() {
-    // Pakete und Quellen der Beispiele sprechen 1.0.
+fn examples_are_1_1() {
+    // Pakete und Quellen der Beispiele sind gegen den Vertrag 1.1 gebaut und sprechen darum 1.1
+    // (mit `api = "1.0"` meldeten sie `plugin-contract-newer`). Ein 1.0-Plug-in prüft
+    // `vertrag_nebenversion::plugin_1_0_laeuft_mit_programm_1_1`.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
     for name in [
         "beispiel-hallo",
@@ -518,9 +524,9 @@ fn examples_are_1_0() {
         "test-faelle",
     ] {
         let (m, _) = laden(name);
-        assert_eq!(m.api, "1.0", "{name}");
+        assert_eq!(m.api, "1.1", "{name}");
         let toml = std::fs::read_to_string(root.join(name).join("plugin.toml")).unwrap();
-        assert!(toml.contains("api = \"1.0\""), "{name}: {toml}");
+        assert!(toml.contains("api = \"1.1\""), "{name}: {toml}");
     }
 }
 

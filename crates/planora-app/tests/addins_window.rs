@@ -673,8 +673,8 @@ fn addins_shows_incompatible_message() {
     let places = orte("api-alt", &[], &["test-faelle"]);
     let toml = places.user.join(FAELLE).join("plugin.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
-    assert!(text.contains("api = \"1.0\""), "{text}");
-    std::fs::write(&toml, text.replace("api = \"1.0\"", "api = \"0.4\"")).unwrap();
+    assert!(text.contains("api = \"1.1\""), "{text}");
+    std::fs::write(&toml, text.replace("api = \"1.1\"", "api = \"0.4\"")).unwrap();
     let mut h = harness("api-alt", places, Config::default());
     assert_eq!(
         entry_state(&h, FAELLE),
@@ -682,7 +682,7 @@ fn addins_shows_incompatible_message() {
     );
     bild(&mut h, vec![]);
     let seen = waehlen(&mut h, FAELLE);
-    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. \
+    let message = "Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.1. \
                    Bitte eine neue Fassung des Plug-ins installieren.";
     assert!(
         seen.iter().any(|s| s.text.contains(message)),
@@ -1583,7 +1583,7 @@ fn catalog_row_shows_incompatible_after_download() {
 
 /// Ein Paket aus dem Wasm von beispiel-hallo mit der Version `version`.
 fn paket_version(version: &str) -> Vec<u8> {
-    paket_mit_api(version, "1.0")
+    paket_mit_api(version, "1.1")
 }
 
 /// Wie [`paket_version`], mit der Schnittstellenfassung `api` im Manifest.
@@ -2539,7 +2539,7 @@ fn catalog_details_fetch_latest() {
     let owner = "kat-neu";
     let rechte = "rights = [\"net\"]\nnet-hosts = [\"example.org\"]\n";
     katalog_release(1, &hallo_eintrag(owner));
-    repo_release(owner, "0.3.0", &paket_mit_rechten("0.3.0", "1.0", rechte));
+    repo_release(owner, "0.3.0", &paket_mit_rechten("0.3.0", "1.1", rechte));
     let mut h = harness("kat-neu", leere_orte("kat-neu"), Config::default());
     h.ws.plugins.repo_fetch = netz_haelt;
     *lock(&HALTEN) = true;
@@ -2949,7 +2949,7 @@ fn detail_packages_keep_last_three() {
         .collect();
     katalog_release(1, &eintraege);
     for id in ids {
-        let paket = paket_voll(id, "0.3.0", "1.0", "");
+        let paket = paket_voll(id, "0.3.0", "1.1", "");
         repo_release_in(&format!("kat-lru/{id}"), "0.3.0", &paket);
     }
     let mut h = katalog_harness("kat-lru", leere_orte("kat-lru"));

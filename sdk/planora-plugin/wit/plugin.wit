@@ -1,4 +1,4 @@
-package planora:plugin@1.0.0;
+package planora:plugin@1.1.0;
 
 // Regel für Nebenversionen 1.x (der Vertrag 1.0 ist eingefroren; Einzelheiten in
 // docs/plugins/entwickler.md, „Was eine Nebenversion 1.x ändern darf“):
@@ -252,11 +252,48 @@ interface model {
 }
 // Körper des Plug-ins schreiben (innerhalb eines Schritts mit `document.begin`).
 interface bodies {
-  use types.{body-recipe, body-props, body-info};
+  use types.{body-recipe, body-props, body-info, extrude-recipe, revolve-recipe};
   insert: func(recipe: body-recipe, props: body-props, params: list<u8>) -> result<u64, string>;
   replace: func(body: u64, recipe: body-recipe, props: body-props, params: list<u8>) -> result<_, string>;
   remove: func(body: u64) -> result<_, string>;
   %own: func() -> result<list<body-info>, string>;
+
+  // --- Seit 1.1: zusammengesetzte Körper (Verbund-Anleitung).
+
+  /// Verjüngte Extrusion: die 1.0-Extrusion plus Winkel in Grad (0 = gerade Wände).
+  record tapered-extrude { base: extrude-recipe, taper: f64 }
+
+  variant shape { extrude(tapered-extrude), revolve(revolve-recipe) }
+
+  enum step-op { new, join, cut, intersect }
+
+  /// Rechteckmuster in der Ebene des Formteils: Richtung 1 = x-dir, Richtung 2 = normal × x-dir.
+  record grid-copies { count-1: u32, count-2: u32, step-1: f64, step-2: f64 }
+
+  /// Kopien eines Formteils: einmal, als Rechteckmuster oder an einer Liste von Verschiebungen (mm, Weltachsen).
+  variant copies { once, grid(grid-copies), at(list<tuple<f64, f64, f64>>) }
+
+  record shape-step { key: string, op: step-op, shape: shape, copies: copies }
+
+  /// Welche Fläche eines Schritts. side(n) zählt die Segmente der Außenkontur ab 1,
+  /// hole-side((j, n)) das Segment n von Loch j. all-sides = alle Seitenflächen, any = jede Fläche.
+  variant face-kind { top, bottom, side(u32), hole-side(tuple<u32, u32>), all-sides, any }
+
+  /// instance: Nummer der Kopie ab 1 (Musterreihenfolge: erst Richtung 1, dann 2); none = alle Kopien.
+  record face-pick { key: string, instance: option<u32>, face: face-kind }
+
+  /// Alle Kanten, an denen eine Fläche zu `a` und die andere zu `b` passt.
+  record edge-pick { a: face-pick, b: face-pick }
+
+  /// size: Radius beim Verrunden, Abstand bei der Fase (mm, gleichschenklig).
+  record blend-step { key: string, edges: list<edge-pick>, size: f64 }
+
+  variant compound-step { shape(shape-step), fillet(blend-step), chamfer(blend-step) }
+
+  record compound-recipe { steps: list<compound-step> }
+
+  insert-compound: func(recipe: compound-recipe, props: body-props, params: list<u8>) -> result<u64, string>;
+  replace-compound: func(body: u64, recipe: compound-recipe, props: body-props, params: list<u8>) -> result<_, string>;
 }
 // Zeichenfläche eines Arbeitsbereichs. Elemente, Fangpunkte und Kennungen gehen als Bytes
 // (Format in `draw`).

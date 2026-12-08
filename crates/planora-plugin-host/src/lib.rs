@@ -54,7 +54,7 @@ use runtime::{
     Instance, Level, PluginError, Profile, Registration, RequestResult, Section, SketchInfo,
     StatusText, TreeEvent, TreeNode, Workspace,
 };
-use runtime::{BodyInfo, BodyProps, BodyRecipe};
+use runtime::{BodyInfo, BodyProps, BodyRecipe, CompoundRecipe};
 use services::{check_rel_path, check_size, check_tree, clip_tooltips, unavailable};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -1823,6 +1823,34 @@ impl HostCalls for Recorder {
     ) -> Result<(), String> {
         self.body_write(params.len())?;
         self.with_services(|plugin, s| s.bodies_replace(plugin, body, recipe, props, params))?;
+        self.mark_changed();
+        Ok(())
+    }
+
+    fn bodies_insert_compound(
+        &mut self,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        self.body_write(params.len())?;
+        let id = self
+            .with_services(|plugin, s| s.bodies_insert_compound(plugin, recipe, props, params))?;
+        self.mark_changed();
+        Ok(id)
+    }
+
+    fn bodies_replace_compound(
+        &mut self,
+        body: u64,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        self.body_write(params.len())?;
+        self.with_services(|plugin, s| {
+            s.bodies_replace_compound(plugin, body, recipe, props, params)
+        })?;
         self.mark_changed();
         Ok(())
     }

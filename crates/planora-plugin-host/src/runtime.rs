@@ -1,7 +1,8 @@
 //! Die Laufzeit der Plug-ins: lädt eine WebAssembly-Komponente, führt ihre Aufrufe aus und hält sie in
 //! Grenzen.
 //!
-//! Eine Fassung des Vertrags: 1.0 (`wit/plugin.wit`); die öffentlichen Typen sind die 1.0-Typen.
+//! Eine Fassung des Vertrags: 1.1 (`wit/plugin.wit`). Sie nimmt nur Neues dazu (Typen und
+//! Funktionen), darum binden 1.0-Komponenten (`@1.0.0`) unverändert gegen diesen Linker.
 //!
 //! Abschottung: Das Plug-in sieht nur die Schnittstellen aus `plugin.wit` und ein leeres WASI (keine
 //! Ordner, keine Umgebungsvariablen, kein Netz und keine Sockets, Wanduhr fest auf 0, Monotonuhr auf
@@ -26,8 +27,8 @@ use crate::bindings::v1::planora::plugin::{
 use crate::canvas::{CanvasCall, MAX_LAYERS};
 use crate::manifest::Manifest;
 use crate::raw::{
-    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawBodyProps, RawBodyRecipe, RawDialog, RawFilter,
-    RawLayer, RawSection, WasmText,
+    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawBodyProps, RawBodyRecipe, RawCompoundRecipe,
+    RawDialog, RawFilter, RawLayer, RawSection, WasmText,
 };
 use crate::rights::MAX_URL_LEN;
 use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
@@ -72,8 +73,15 @@ pub use crate::bindings::v1::planora::plugin::types::{
     ToolbarGroup, TreeEvent, TreeNode, Unit, ViewInfo, Watch, Workspace,
 };
 
-/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@1.0.0`).
-pub const VERTRAG: &str = "1.0.0";
+/// Die Typen der Verbund-Anleitung (Vertrag 1.1, Schnittstelle `bodies`).
+pub use crate::bindings::v1::planora::plugin::bodies::{
+    BlendStep, CompoundRecipe, CompoundStep, Copies, EdgePick, FaceKind, FacePick, GridCopies,
+    Shape, ShapeStep, StepOp, TaperedExtrude,
+};
+
+/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@1.1.0`).
+/// wasmtime bindet Importe `@1.0.0` derselben Schnittstelle auch dagegen (gleicher Major).
+pub const VERTRAG: &str = "1.1.0";
 
 /// Eine Meldung für die Statuszeile (`ui.status`), wie sie beim Programm ankommt: Text und
 /// Knopfbeschriftung schon in der Sprache des Plug-ins übersetzt (je höchstens [`MAX_TEXT`] Bytes).
@@ -435,6 +443,27 @@ pub trait HostCalls: Send {
         &mut self,
         _body: u64,
         _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `bodies.insert-compound` (Vertrag 1.1): die Verbund-Anleitung schon roh gehoben und
+    /// begrenzt (`raw::lift_compound`, dasselbe Budget und dieselbe Punktezählung wie
+    /// `bodies.insert`).
+    fn bodies_insert_compound(
+        &mut self,
+        _recipe: CompoundRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `bodies.replace-compound` (Vertrag 1.1), gehoben wie `bodies.insert-compound`.
+    fn bodies_replace_compound(
+        &mut self,
+        _body: u64,
+        _recipe: CompoundRecipe,
         _props: BodyProps,
         _params: Vec<u8>,
     ) -> Result<(), String> {
@@ -1447,6 +1476,25 @@ impl bodies::Host for State {
     fn own(&mut self) -> Result<Vec<BodyInfo>, String> {
         self.dienst(|h| h.bodies_own())
     }
+
+    fn insert_compound(
+        &mut self,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        self.dienst(|h| h.bodies_insert_compound(recipe, props, params))
+    }
+
+    fn replace_compound(
+        &mut self,
+        body: u64,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        self.dienst(|h| h.bodies_replace_compound(body, recipe, props, params))
+    }
 }
 
 impl rights::Host for State {
@@ -1651,7 +1699,7 @@ impl Engine {
             return Ok(());
         }
         // Geladen wird jede Fassung desselben Majors bis zum Minor des Programms: `<Major>.0` bis
-        // [`planora_plugin_api::API_VERSION`] (heute genau „1.0“, ab 1.1 ein Bereich).
+        // [`planora_plugin_api::API_VERSION`] (heute „1.0“ bis „1.1“).
         let von = format!("{}.0", planora_plugin_package::API_MAJOR);
         Err(PluginError::Load(api_mismatch_text(
             &manifest.name,
@@ -2175,6 +2223,53 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                     .and_then(|()| raw::lift_body(&mut s, &recipe, &props, &params))
                     .and_then(|(recipe, props, params)| {
                         bodies::Host::replace(s.data_mut(), body, recipe, props, params)
+                    });
+                if r.is_ok() {
+                    s.data_mut().host.bodies_spent(size);
+                }
+                Ok((r,))
+            },
+        )?;
+        // `bodies.insert-compound`/`replace-compound` (1.1): dieselbe Reihenfolge, dasselbe
+        // Budget und dieselbe Punktezählung wie oben, nur über die ganze Anleitung
+        // (`raw::compound_size`, `raw::lift_compound`). Ein Verbund belastet so nicht mehr als
+        // mehrere einfache `insert`.
+        i.func_wrap(
+            "insert-compound",
+            |mut s: StoreContextMut<'_, State>,
+             (recipe, props, params): (RawCompoundRecipe, RawBodyProps, WasmList<u8>)| {
+                let size = raw::compound_size(&mut s, &recipe, &params);
+                let r = s
+                    .data_mut()
+                    .host
+                    .bodies_check(params.len(), size)
+                    .and_then(|()| raw::lift_compound(&mut s, &recipe, &props, &params))
+                    .and_then(|(recipe, props, params)| {
+                        bodies::Host::insert_compound(s.data_mut(), recipe, props, params)
+                    });
+                if r.is_ok() {
+                    s.data_mut().host.bodies_spent(size);
+                }
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "replace-compound",
+            |mut s: StoreContextMut<'_, State>,
+             (body, recipe, props, params): (
+                u64,
+                RawCompoundRecipe,
+                RawBodyProps,
+                WasmList<u8>,
+            )| {
+                let size = raw::compound_size(&mut s, &recipe, &params);
+                let r = s
+                    .data_mut()
+                    .host
+                    .bodies_check(params.len(), size)
+                    .and_then(|()| raw::lift_compound(&mut s, &recipe, &props, &params))
+                    .and_then(|(recipe, props, params)| {
+                        bodies::Host::replace_compound(s.data_mut(), body, recipe, props, params)
                     });
                 if r.is_ok() {
                     s.data_mut().host.bodies_spent(size);
@@ -3232,7 +3327,8 @@ mod tests {
     fn vertrag_importe_gleich_dem_linker() {
         let wit = vertrag_importe();
         assert_eq!(wit.len(), 16, "{wit:?}");
-        assert_eq!(wit.values().map(|f| f.len()).sum::<usize>(), 75);
+        // 75 Funktionen aus 1.0, dazu `bodies.insert-compound` und `replace-compound` (1.1).
+        assert_eq!(wit.values().map(|f| f.len()).sum::<usize>(), 77);
         let engine = Engine::new().unwrap();
         let linker = engine.linker().unwrap();
         // Kennt der Linker die Funktion schon, scheitert ein zweites Anlegen (ohne Überschreiben).

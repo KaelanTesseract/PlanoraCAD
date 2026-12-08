@@ -30,16 +30,16 @@
 use crate::workspace::{Prompt, Workspace};
 use planora_feature::plugin_codes as codes;
 use planora_feature::{
-    FeatureId, MAX_BODY_OPS, MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, MeshTable, NewRecipe,
-    PluginBodyOp, PluginSection, SectionData, Snapshot, StepShape, apply_mesh_effects,
+    FeatureId, MAX_BODY_OPS, MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, MeshTable, NewPluginBody,
+    NewRecipe, PluginBodyOp, PluginSection, SectionData, Snapshot, StepShape, apply_mesh_effects,
     check_mesh_total, check_step_total, recipe_shape,
 };
 use planora_i18n::tr;
 use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::runtime::{
-    BodyInfo, BodyProps, BodyRecipe, CommandContext, DocumentEvent, Profile, Section, SketchInfo,
-    ToolEnd,
+    BodyInfo, BodyProps, BodyRecipe, CommandContext, CompoundRecipe, DocumentEvent, Profile,
+    Section, SketchInfo, ToolEnd,
 };
 use planora_plugin_host::{DocState, EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -512,6 +512,51 @@ fn mesh_room(b: &Bridge, plugin: &str, op: &PluginBodyOp) -> Result<(), String> 
 }
 
 impl DocServices {
+    /// Legt einen schon geprüften Körper (`check_body`/`check_compound_body`) im offenen
+    /// Schritt an: Platz, Byte-Budget und Netze erneut unter der Sperre geprüft.
+    fn insert_checked(
+        &mut self,
+        plugin: &str,
+        name: String,
+        body: NewPluginBody,
+    ) -> Result<u64, String> {
+        let mut b = lock(&self.shared);
+        body_room(&mut b, plugin)?;
+        step_room(&b, plugin, Some(&body.recipe))?;
+        let open = body_room(&mut b, plugin)?;
+        let id = open.first_id.saturating_add(open.inserts());
+        let op = PluginBodyOp::Insert {
+            id: FeatureId(id),
+            name,
+            body,
+        };
+        mesh_room(&b, plugin, &op)?;
+        body_room(&mut b, plugin)?.bodies.push(op);
+        Ok(id)
+    }
+
+    /// Ersetzt den eigenen Körper `body` durch einen schon geprüften (einfach oder Verbund, in
+    /// beide Richtungen): das Feature bleibt dasselbe.
+    fn replace_checked(
+        &mut self,
+        plugin: &str,
+        body: u64,
+        name: String,
+        new: NewPluginBody,
+    ) -> Result<(), String> {
+        let mut b = lock(&self.shared);
+        own_target(&mut b, plugin, body, false)?;
+        step_room(&b, plugin, Some(&new.recipe))?;
+        let op = PluginBodyOp::Replace {
+            id: FeatureId(body),
+            name,
+            body: new,
+        };
+        mesh_room(&b, plugin, &op)?;
+        own_target(&mut b, plugin, body, false)?.bodies.push(op);
+        Ok(())
+    }
+
     /// Die harte Frist des laufenden Aufrufs ([`HostServices::model_deadline`]) als Abfrage für
     /// die Rechnung; sie gilt nur für die eine Abfrage (danach ist sie verbraucht).
     fn take_deadline(&mut self) -> impl Fn() -> bool + use<> {
@@ -785,19 +830,7 @@ impl HostServices for DocServices {
         body_room(&mut lock(&self.shared), plugin)?;
         // Gebaut wird ohne Sperre (STEP lesen kann dauern).
         let (name, body) = crate::plugin_bodies::check_body(recipe, props, params)?;
-        let mut b = lock(&self.shared);
-        body_room(&mut b, plugin)?;
-        step_room(&b, plugin, Some(&body.recipe))?;
-        let open = body_room(&mut b, plugin)?;
-        let id = open.first_id.saturating_add(open.inserts());
-        let op = PluginBodyOp::Insert {
-            id: FeatureId(id),
-            name,
-            body,
-        };
-        mesh_room(&b, plugin, &op)?;
-        body_room(&mut b, plugin)?.bodies.push(op);
-        Ok(id)
+        self.insert_checked(plugin, name, body)
     }
 
     fn bodies_replace(
@@ -810,17 +843,33 @@ impl HostServices for DocServices {
     ) -> Result<(), String> {
         own_target(&mut lock(&self.shared), plugin, body, false)?;
         let (name, new) = crate::plugin_bodies::check_body(recipe, props, params)?;
-        let mut b = lock(&self.shared);
-        own_target(&mut b, plugin, body, false)?;
-        step_room(&b, plugin, Some(&new.recipe))?;
-        let op = PluginBodyOp::Replace {
-            id: FeatureId(body),
-            name,
-            body: new,
-        };
-        mesh_room(&b, plugin, &op)?;
-        own_target(&mut b, plugin, body, false)?.bodies.push(op);
-        Ok(())
+        self.replace_checked(plugin, body, name, new)
+    }
+
+    fn bodies_insert_compound(
+        &mut self,
+        plugin: &str,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        body_room(&mut lock(&self.shared), plugin)?;
+        // Gebaut wird ohne Sperre (ein Verbund kann dauern).
+        let (name, body) = crate::plugin_bodies::check_compound_body(recipe, props, params)?;
+        self.insert_checked(plugin, name, body)
+    }
+
+    fn bodies_replace_compound(
+        &mut self,
+        plugin: &str,
+        body: u64,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        own_target(&mut lock(&self.shared), plugin, body, false)?;
+        let (name, new) = crate::plugin_bodies::check_compound_body(recipe, props, params)?;
+        self.replace_checked(plugin, body, name, new)
     }
 
     fn bodies_remove(&mut self, plugin: &str, body: u64) -> Result<(), String> {
