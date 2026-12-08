@@ -27,6 +27,7 @@ pub mod planes;
 pub mod plugin_bodies;
 pub mod plugin_codes;
 mod plugin_sections;
+mod pull_direction;
 pub mod recompute;
 pub mod refs;
 mod sketch_display;
@@ -114,6 +115,7 @@ pub use plugin_bodies::{
 pub use plugin_sections::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData,
 };
+pub use pull_direction::{DirectionRef, PullDirection, direction_kind_ok, resolve_direction};
 pub use recompute::{RecomputeReport, VisibleBody, recompute_runs};
 pub use refs::{
     EdgeRef, FaceRef, RefCache, ResolvedEdge, ResolvedFace, face_probe_calls, first_face,

@@ -4860,3 +4860,6 @@ undo-curvature-add = Krümmungskarte anlegen
 undo-curvature-edit = Krümmungskarte bearbeiten
 undo-min-radius-add = Minimalradius-Analyse anlegen
 undo-min-radius-edit = Minimalradius-Analyse bearbeiten
+
+# Entformung: Richtungsbezug
+pull-direction-bad = Als Richtung gehen gerade Kanten, ebene, zylindrische oder kegelige Flächen, Ebenen und Achsen.

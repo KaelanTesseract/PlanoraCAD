@@ -4879,3 +4879,6 @@ undo-curvature-add = Create curvature map
 undo-curvature-edit = Edit curvature map
 undo-min-radius-add = Create minimum radius analysis
 undo-min-radius-edit = Edit minimum radius analysis
+
+# Draft analysis: direction reference
+pull-direction-bad = Use a straight edge, a planar, cylindrical or conical face, a plane or an axis as direction.
