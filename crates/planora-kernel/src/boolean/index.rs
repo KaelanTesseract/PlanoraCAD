@@ -5,7 +5,6 @@
 //! (`imprint::overlaps`, `classify::in_box`, `classify::ray_meets_box`) annehmen. Das Ergebnis ist
 //! aufsteigend nach ursprünglichem Index sortiert und ohne Doppel; wer danach genau prüft, erhält
 //! dieselben Treffer in derselben Reihenfolge wie bei einer Schleife über alle Quader.
-#![allow(dead_code)] // wird ab Kern-Tempo Task 3 benutzt
 
 use planora_math::DVec3;
 
@@ -167,11 +166,13 @@ impl BoxIndex {
     }
 
     /// Kandidaten, deren Quader `p` (mit `slack` Spielraum) enthält; `out` wird ersetzt.
+    #[allow(dead_code)] // wird ab Kern-Tempo Task 4 benutzt
     pub(crate) fn near_point(&self, p: DVec3, slack: f64, out: &mut Vec<usize>) {
         self.near_box(&(p, p), slack, out);
     }
 
     /// Kandidaten, die der Strahl `p + t · dir`, `t ∈ [0, reach]`, trifft; `out` wird ersetzt.
+    #[allow(dead_code)] // wird ab Kern-Tempo Task 6 benutzt
     pub(crate) fn along_ray(&self, p: DVec3, dir: DVec3, reach: f64, out: &mut Vec<usize>) {
         if !(p.is_finite() && dir.is_finite() && reach.is_finite()) {
             out.clear();
@@ -181,6 +182,7 @@ impl BoxIndex {
         self.collect(out, |n| ray_meets_box(n, p, dir, reach));
     }
 
+    #[allow(dead_code)] // bisher nur in Tests benutzt
     pub(crate) fn len(&self) -> usize {
         self.boxes.len()
     }

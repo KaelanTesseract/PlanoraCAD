@@ -304,8 +304,22 @@ pub fn imprint(
         entries: Vec::new(),
     };
 
+    // Kern-Tempo: Hüllquader-Index über die Flächen von `b`; je Fläche von `a` kommen nur die
+    // Kandidaten in Frage (aufsteigend, damit die Reihenfolge der Einträge unverändert bleibt).
+    // Ohne Abkürzungen läuft der alte Weg über alle Flächen von `b`.
+    let index = super::compare::shortcuts()
+        .then(|| super::index::BoxIndex::new(&pb.iter().map(|p| p.bbox).collect::<Vec<_>>()));
+    let mut js: Vec<usize> = Vec::new();
     for (i, fa) in pa.iter().enumerate() {
-        for (j, fb) in pb.iter().enumerate() {
+        match &index {
+            Some(idx) => idx.near_box(&fa.bbox, 0.0, &mut js),
+            None => {
+                js.clear();
+                js.extend(0..pb.len());
+            }
+        }
+        for &j in &js {
+            let fb = &pb[j];
             let analytic = !face_is_freeform(&fa.geom) && !face_is_freeform(&fb.geom);
             if !overlaps(&fa.bbox, &fb.bbox)
                 || (analytic
