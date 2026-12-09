@@ -8,12 +8,12 @@
 use super::error::BooleanError;
 use super::roots::{CurveSurface, curve_surface_roots};
 use super::seg::{SOUND_BOX_SLACK, Seg, box_distance};
-use super::seg_is_freeform;
 use super::split::Region;
 use super::uv::{
     Containment, FaceGeom, face_geom, face_polys, loop_points, point_in_face, point_in_face_at,
     points_to_uv, samples, winding,
 };
+use super::{face_is_freeform, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::nurbs_surface::{NurbsSurfaceData, RAY_GRAZING_COS};
@@ -85,10 +85,17 @@ fn on_surface(other: &[FaceGeom], p: DVec3, tol: &Tolerance) -> Option<DVec3> {
     on_surface_face(other, None, p, tol).map(|g| outward_normal(g, p))
 }
 
-/// Einmal je Boolescher Operation berechnete Hilfen zum anderen Körper: die sicheren Hüllquader
-/// seiner Flächen (gleiche Reihenfolge wie die Flächen) und die Randpunkte für [`reach`].
+/// Einmal je Boolescher Operation berechnete Hilfen zum anderen Körper: die Hüllquader seiner
+/// Flächen (gleiche Reihenfolge wie die Flächen), ob sie sicher sind, und die Randpunkte für
+/// [`reach`].
 pub(crate) struct Prefilter {
     boxes: Vec<(DVec3, DVec3)>,
+    /// Ist der Quader der Fläche sicher? Nur bei analytischen Flächen mit analytischen Rändern:
+    /// Er kommt aus Abtastpunkten des Randes (`breaks::bbox`), und nur deren Sehnenabweichung
+    /// deckt der Zuschlag. Eine Freiformkante (etwa die Schnittkurve zweier Zylinder) kann sich
+    /// zwischen zwei Abtastpunkten weiter hinauswölben (Gesamtreview I2); solche Flächen prüft
+    /// der Vorfilter nicht, wie [`face_is_freeform`] beim Einprägen.
+    safe: Vec<bool>,
     rim: Vec<DVec3>,
 }
 
@@ -98,8 +105,19 @@ impl Prefilter {
         assert_eq!(faces.len(), boxes.len(), "one box per face");
         Prefilter {
             boxes,
+            safe: faces.iter().map(|g| !face_is_freeform(g)).collect(),
             rim: rim_points(faces).collect(),
         }
+    }
+
+    /// Liegt `p` sicher nicht auf Fläche `i` (sicherer Quader, `p` außerhalb)?
+    fn excludes_point(&self, i: usize, p: DVec3) -> bool {
+        self.safe[i] && !in_box(&self.boxes[i], p)
+    }
+
+    /// Trifft der Strahl Fläche `i` sicher nicht (sicherer Quader, den er verfehlt)?
+    fn excludes_ray(&self, i: usize, p: DVec3, dir: DVec3, reach: f64) -> bool {
+        self.safe[i] && !ray_meets_box(&self.boxes[i], p, dir, reach)
     }
 }
 
@@ -131,8 +149,8 @@ fn ray_meets_box(b: &(DVec3, DVec3), p: DVec3, dir: DVec3, reach: f64) -> bool {
 }
 
 /// Die Fläche von `other`, auf der `p` liegt (siehe [`on_surface`]).
-/// Mit `pre` entfallen analytische Flächen, deren Quader `p` nicht enthält (dort liegt `p` sicher
-/// nicht; Freiformflächen prüfen mit der weiteren Toleranz und bleiben dabei).
+/// Mit `pre` entfallen analytische Flächen mit analytischem Rand, deren Quader `p` nicht enthält
+/// (dort liegt `p` sicher nicht; Flächen mit Freiformfläche oder -kante bleiben dabei).
 fn on_surface_face<'a>(
     other: &'a [FaceGeom],
     pre: Pre,
@@ -140,7 +158,7 @@ fn on_surface_face<'a>(
     tol: &Tolerance,
 ) -> Option<&'a FaceGeom> {
     other.iter().enumerate().find_map(|(i, g)| {
-        if !matches!(g.surface, Surface::Nurbs(_)) && pre.is_some_and(|f| !in_box(&f.boxes[i], p)) {
+        if pre.is_some_and(|f| f.excludes_point(i, p)) {
             return None;
         }
         (g.surface.implicit(p).abs() <= point_surface_tol(&g.surface, tol)
@@ -329,9 +347,9 @@ fn cast(
             }
             continue;
         }
-        // Analytische Fläche, deren Quader der Strahl verfehlt: Ihre Treffer lägen außerhalb
-        // der Fläche und zählten nicht; ihr Rand ist weit weg.
-        if pre.is_some_and(|f| !ray_meets_box(&f.boxes[i], p, dir, reach)) {
+        // Analytische Fläche mit analytischem Rand, deren Quader der Strahl verfehlt: Ihre
+        // Treffer lägen außerhalb der Fläche und zählten nicht; ihr Rand ist weit weg.
+        if pre.is_some_and(|f| f.excludes_ray(i, p, dir, reach)) {
             continue;
         }
         match curve_surface_roots(&ray, 0.0, reach, &g.surface, tol) {
@@ -668,4 +686,119 @@ pub(crate) fn classify_region_in(
     } else {
         Class::Outside
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::breaks::bbox;
+    use super::*;
+    use planora_math::Frame;
+    use planora_math::nurbs::NurbsCurve;
+
+    fn linie(a: DVec3, b: DVec3) -> Seg {
+        let d = b - a;
+        Seg::new(
+            Curve::Line {
+                origin: a,
+                dir: d.normalize(),
+            },
+            0.0,
+            d.length(),
+        )
+    }
+
+    /// Ebene z = 0, oben von einer Freiformkante begrenzt: ein Parabelbogen von (10, 0) über den
+    /// Scheitel (5, 50) nach (0, 0), so gewichtet (1, k, k²), dass der Scheitel zwischen den
+    /// ersten beiden Abtastpunkten liegt; unten ein Streifen bis y = −1.
+    fn ebene_mit_beule() -> FaceGeom {
+        let k = 1e3;
+        let bogen = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                DVec3::new(10.0, 0.0, 0.0),
+                DVec3::new(5.0, 100.0, 0.0),
+                DVec3::ZERO,
+            ],
+            vec![1.0, k, k * k],
+        )
+        .unwrap();
+        let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+        FaceGeom {
+            surface: Surface::Plane {
+                frame: Frame::WORLD,
+            },
+            same_sense: true,
+            domain: None,
+            loops: vec![vec![
+                linie(p(0.0, -1.0), p(10.0, -1.0)),
+                linie(p(10.0, -1.0), p(10.0, 0.0)),
+                Seg::new(Curve::nurbs(bogen), 0.0, 1.0),
+                linie(p(0.0, 0.0), p(0.0, -1.0)),
+            ]],
+            tag: None,
+        }
+    }
+
+    /// Gesamtreview I2: Der Quader einer Ebene mit Freiformkante kommt aus Abtastpunkten und
+    /// verfehlt die Beule. Der Vorfilter vertraut ihm darum nicht: Punkt auf der Fläche und
+    /// Strahl durch die Beule ergeben mit und ohne Vorfilter dasselbe.
+    #[test]
+    fn vorfilter_vertraut_dem_quader_einer_freiformkante_nicht() {
+        let tol = Tolerance::default();
+        let g = ebene_mit_beule();
+        let quader = bbox(&g, &tol);
+        let scheitel = DVec3::new(5.0, 50.0, 0.0);
+        assert!(
+            !in_box(&quader, scheitel),
+            "Voraussetzung: Der Quader verfehlt die Beule ({quader:?})"
+        );
+        let flaechen = vec![g];
+        let pre = Prefilter::new(&flaechen, vec![quader]);
+        assert!(!pre.excludes_point(0, scheitel));
+
+        // Der Scheitel liegt auf der Freiformkante, also auf der Fläche (Rand).
+        let ohne = on_surface_face(&flaechen, None, scheitel, &tol).is_some();
+        let mit = on_surface_face(&flaechen, Some(&pre), scheitel, &tol).is_some();
+        assert!(ohne, "der Scheitel liegt auf dem Rand der Fläche");
+        assert_eq!(mit, ohne);
+
+        // Ein Strahl von oben durch die Beule zwischen Abtastpolygon und Kante: Die Lage dort ist
+        // unsicher (Pfeilband des Randes), ohne Vorfilter verwirft `cast` die Richtung. Mit
+        // Vorfilter darf der Treffer nicht still wegfallen.
+        let cache: Vec<OnceCell<FreeformFace>> = vec![OnceCell::new()];
+        let start = DVec3::new(5.0, 40.0, 5.0);
+        let (dir, reach) = (-DVec3::Z, 10.0);
+        assert!(!ray_meets_box(&quader, start, dir, reach));
+        let ohne = cast(&flaechen, None, &cache, start, dir, reach, &tol);
+        let mit = cast(&flaechen, Some(&pre), &cache, start, dir, reach, &tol);
+        assert_eq!(ohne, None);
+        assert_eq!(mit, ohne);
+    }
+
+    /// Eine Ebene mit analytischem Rand behält den Vorfilter (Quader sicher).
+    #[test]
+    fn vorfilter_gilt_fuer_analytische_raender() {
+        let tol = Tolerance::default();
+        let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+        let g = FaceGeom {
+            surface: Surface::Plane {
+                frame: Frame::WORLD,
+            },
+            same_sense: true,
+            domain: None,
+            loops: vec![vec![
+                linie(p(0.0, 0.0), p(10.0, 0.0)),
+                linie(p(10.0, 0.0), p(10.0, 10.0)),
+                linie(p(10.0, 10.0), p(0.0, 10.0)),
+                linie(p(0.0, 10.0), p(0.0, 0.0)),
+            ]],
+            tag: None,
+        };
+        let quader = bbox(&g, &tol);
+        let pre = Prefilter::new(std::slice::from_ref(&g), vec![quader]);
+        assert!(pre.excludes_point(0, DVec3::new(5.0, 50.0, 0.0)));
+        assert!(!pre.excludes_point(0, DVec3::new(5.0, 5.0, 0.0)));
+        assert!(pre.excludes_ray(0, DVec3::new(5.0, 50.0, 5.0), -DVec3::Z, 10.0));
+    }
 }

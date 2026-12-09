@@ -875,3 +875,29 @@ fn abbruch_greift_mitten_im_booleschen_schritt() {
     // Der Schritt endet an genau dieser Prüfstelle, nicht erst nach dem Ausschneiden.
     assert_eq!(checks_for_tests() - start, ziel);
 }
+
+/// Gesamtreview I2: Zwei Kopien, die sich genau berühren (Schrittweite = Breite), liegen innerhalb
+/// des Zuschlags `BOX_MARGIN_REL` der Hüllquader. Sie gehen darum über den Baum der Vereinigungen
+/// und verschmelzen zu einem Körper; zusammengelegt ergäben sie zwei Schalen (`Splits`).
+#[test]
+fn beruehrende_kopien_verschmelzen() {
+    for (n, m) in [(2, 1), (2, 2)] {
+        let s = ok(vec![copies(
+            extrude(
+                "fuss",
+                StepOp::New,
+                Frame::WORLD,
+                rect(0.0, 0.0, 10.0, 10.0),
+                5.0,
+            ),
+            Copies::Grid {
+                count1: n,
+                count2: m,
+                step1: 10.0,
+                step2: 10.0,
+            },
+        )]);
+        let soll = 500.0 * f64::from(n * m);
+        assert!((vol(&s) - soll).abs() < 1e-6, "{n}×{m}: {}", vol(&s));
+    }
+}
