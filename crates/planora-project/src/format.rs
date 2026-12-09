@@ -251,8 +251,46 @@ where
     de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-accesses"))
 }
 
+fn de_isokurven<'de, D>(d: D) -> Result<Vec<IsokurvenDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-isocurves"))
+}
+
+fn de_kruemmungskaemme<'de, D>(d: D) -> Result<Vec<KruemmungskammDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-combs"))
+}
+
 /// Höchstzahl der Körper einer Schwerpunkt-Analyse, die beim Lesen überhaupt angenommen wird.
 pub const MAX_FILE_ANALYSIS_BODIES: usize = planora_feature::MAX_ANALYSIS_BODIES;
+
+/// Höchstzahl der Ziele einer Isokurven-Analyse, die beim Lesen überhaupt angenommen wird:
+/// alle Körper und alle einzeln gewählten Flächen. Was die Grenzen der Analyse überschreitet,
+/// verwirft das Lesen als ungültigen Eintrag.
+pub const MAX_FILE_ISO_TARGETS: usize =
+    planora_feature::MAX_ANALYSIS_BODIES + planora_feature::MAX_ANALYSIS_FACES;
+
+fn de_iso_targets<'de, D>(d: D) -> Result<Vec<ZielDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ISO_TARGETS, || {
+        tr!("proj-l-material-iso-targets")
+    })
+}
+
+fn de_comb_edges<'de, D>(d: D) -> Result<Vec<EdgeRefDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSIS_BODIES, || {
+        tr!("proj-l-material-comb-edges")
+    })
+}
 
 fn de_analysis_bodies<'de, D>(d: D) -> Result<Vec<[u64; 2]>, D::Error>
 where
@@ -338,6 +376,22 @@ pub struct MaterialienDto {
         deserialize_with = "de_zugaenglichkeiten"
     )]
     pub zugaenglichkeiten: Vec<ZugaenglichkeitDto>,
+    /// Isokurven-Analysen in Listenordnung (ab Format 33). Kennungen und Zähler teilen sich mit
+    /// den anderen Analysen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_isokurven"
+    )]
+    pub isokurven: Vec<IsokurvenDto>,
+    /// Krümmungskamm-Analysen in Listenordnung (ab Format 33). Kennungen und Zähler teilen sich
+    /// mit den anderen Analysen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_kruemmungskaemme"
+    )]
+    pub kruemmungskaemme: Vec<KruemmungskammDto>,
     /// Nächste Analysekennung; 0 oder fehlend heißt „aus den Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechste_analyse: u64,
@@ -651,6 +705,60 @@ pub struct ZugaenglichkeitDto {
     pub seiten: ZugaenglichkeitSeitenDto,
     /// Deckkraft in Prozent, 0 bis 100.
     pub deckkraft: u32,
+}
+
+/// Ziel einer Isokurven-Analyse (ab Format 33): ein Körper (Merkmal und Index) oder eine
+/// Fläche. Außen getaggt, z. B. `{"koerper":[3,0]}`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ZielDto {
+    Koerper([u64; 2]),
+    Flaeche(FaceRefDto),
+}
+
+/// Welche Richtungen eine Isokurven-Analyse zeichnet (ab Format 33).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum IsoTypDto {
+    Uv,
+    U,
+    V,
+}
+
+/// Eine Isokurven-Analyse (ab Format 33); `kamm` ist der schon aus den Skizzen bekannte
+/// [`KammDto`].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct IsokurvenDto {
+    pub kennung: u64,
+    pub name: String,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
+    #[serde(default, deserialize_with = "de_iso_targets")]
+    pub ziele: Vec<ZielDto>,
+    pub typ: IsoTypDto,
+    /// Linien je Richtung, 1 bis 20 (breit gelesen, damit ein Wert außerhalb des Bereichs nur
+    /// diesen Eintrag verwirft).
+    pub anzahl: u32,
+    /// Krümmungskamm; fehlt ohne Kamm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kamm: Option<KammDto>,
+}
+
+/// Eine Krümmungskamm-Analyse (ab Format 33).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KruemmungskammDto {
+    pub kennung: u64,
+    pub name: String,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
+    #[serde(default, deserialize_with = "de_comb_edges")]
+    pub kanten: Vec<EdgeRefDto>,
+    /// Zähne je Kurve, 2 bis 100.
+    pub dichte: u32,
+    /// Maßstab der Zahnlänge, 0,01 bis 100.
+    pub massstab: f64,
 }
 
 /// Fixierte Kamera einer Zebra-Analyse in Weltkoordinaten (mm): Augpunkt und Blickbasis,

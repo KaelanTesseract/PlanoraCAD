@@ -84,7 +84,7 @@ fn one_access_value() -> serde_json::Value {
 
 #[test]
 fn newest_format_is_32() {
-    assert_eq!(FORMAT_VERSION, 32);
+    assert_eq!(FORMAT_VERSION, 33);
 }
 
 #[test]
