@@ -14,6 +14,7 @@ pub mod expr;
 pub mod formulas;
 pub mod georef;
 mod include;
+pub mod isocurves;
 pub mod isoparametric;
 mod materials;
 mod meshes;
@@ -85,6 +86,7 @@ pub use georef::{
     geo_ref_for_face_cached, resolve_geo, resolve_geo_cached, to_edge_ref, to_face_ref,
 };
 pub use include::{included_pieces, sketch_curve_points};
+pub use isocurves::{FaceIso, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, iso_fractions};
 pub use isoparametric::IsoDirection;
 pub use materials::{
     DocMaterials, MAX_ASSIGNED, MAX_DENSITY, MAX_DESIGN_MATERIALS, MAX_MATERIAL_TEXT_CHARS,
