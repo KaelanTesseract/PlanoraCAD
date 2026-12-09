@@ -5,13 +5,14 @@
 //! der Strahl eine Kante, eine Naht oder berührt er eine Fläche nur, ist das Ergebnis mehrdeutig
 //! und es wird die nächste Richtung versucht.
 
+use super::compare::shortcuts;
 use super::error::BooleanError;
 use super::roots::{CurveSurface, curve_surface_roots};
 use super::seg::{SOUND_BOX_SLACK, Seg, box_distance};
 use super::split::Region;
 use super::uv::{
-    Containment, FaceGeom, face_geom, face_polys, loop_points, point_in_face, point_in_face_at,
-    points_to_uv, samples, winding,
+    Containment, FaceAccel, FaceGeom, face_geom, face_polys, loop_points, point_in_face,
+    point_in_face_at, point_in_face_at_with, point_in_face_with, points_to_uv, samples, winding,
 };
 use super::{face_is_freeform, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
@@ -97,6 +98,8 @@ pub(crate) struct Prefilter {
     /// der Vorfilter nicht, wie [`face_is_freeform`] beim Einprägen.
     safe: Vec<bool>,
     rim: Vec<DVec3>,
+    /// Hilfen für Punkt-in-Fläche je Fläche (gleiche Reihenfolge wie die Flächen).
+    accel: Vec<FaceAccel>,
 }
 
 impl Prefilter {
@@ -107,7 +110,13 @@ impl Prefilter {
             boxes,
             safe: faces.iter().map(|g| !face_is_freeform(g)).collect(),
             rim: rim_points(faces).collect(),
+            accel: faces.iter().map(FaceAccel::new).collect(),
         }
+    }
+
+    /// Hilfen zu Fläche `i`, wenn die Abkürzungen gelten (sonst der alte Weg).
+    fn accel(&self, i: usize) -> Option<&FaceAccel> {
+        shortcuts().then(|| &self.accel[i])
     }
 
     /// Liegt `p` sicher nicht auf Fläche `i` (sicherer Quader, `p` außerhalb)?
@@ -161,8 +170,12 @@ fn on_surface_face<'a>(
         if pre.is_some_and(|f| f.excludes_point(i, p)) {
             return None;
         }
+        let inside = |p| match pre.and_then(|f| f.accel(i)) {
+            Some(a) => point_in_face_with(g, a, p, tol),
+            None => point_in_face(g, p, tol),
+        };
         (g.surface.implicit(p).abs() <= point_surface_tol(&g.surface, tol)
-            && point_in_face(g, p, tol) != Containment::Outside)
+            && inside(p) != Containment::Outside)
             .then_some(g)
     })
 }
@@ -248,7 +261,8 @@ const FREEFORM_BAND_FLOOR: f64 = super::NURBS_NODE_TOL;
 /// Je Freiformfläche des anderen Körpers einmal je Einordnung berechnet: Randpolygone im
 /// Parameterraum und die Diagonale des Hüllquaders ihrer Randpunkte.
 struct FreeformFace {
-    polys: Vec<Vec<DVec2>>,
+    /// Erst bei Bedarf berechnet (mit den Hilfen des Vorfilters entfällt die Rechnung).
+    polys: OnceCell<Vec<Vec<DVec2>>>,
     size: f64,
 }
 
@@ -265,7 +279,7 @@ impl FreeformFace {
             0.0
         };
         FreeformFace {
-            polys: face_polys(g),
+            polys: OnceCell::new(),
             size,
         }
     }
@@ -314,8 +328,13 @@ fn cast(
     let ray = Curve::Line { origin: p, dir };
     let mut hits = 0;
     for (i, g) in other.iter().enumerate() {
+        let accel = pre.and_then(|f| f.accel(i));
         if let Surface::Nurbs(d) = &g.surface {
             let info = cache[i].get_or_init(|| FreeformFace::new(g));
+            let at = |hit, uv| match accel {
+                Some(a) => point_in_face_at_with(g, a, hit, uv, tol),
+                None => point_in_face_at(g, info.polys.get_or_init(|| face_polys(g)), hit, uv, tol),
+            };
             let band = info.band(reach);
             if passes_a_pole(d, p, dir, reach, band) {
                 return None;
@@ -327,7 +346,7 @@ fn cast(
                     // hat (etwa dicht an einem Pol, wo die Rückrechnung von `u` unsicher ist):
                     // Liegt der Treffer in der Fläche, ist die Zählung unsicher; außerhalb der
                     // beschnittenen Fläche zählt er wie bisher nicht.
-                    if point_in_face_at(g, &info.polys, hit, (u, v), tol) != Containment::Outside {
+                    if at(hit, (u, v)) != Containment::Outside {
                         return None;
                     }
                     continue;
@@ -339,7 +358,7 @@ fn cast(
                 if near_freeform_boundary(g, hit, band) {
                     return None;
                 }
-                match point_in_face_at(g, &info.polys, hit, (u, v), tol) {
+                match at(hit, (u, v)) {
                     Containment::Boundary => return None,
                     Containment::Inside => hits += 1,
                     Containment::Outside => {}
@@ -364,7 +383,11 @@ fn cast(
                     if near_boundary(g, hit, tol) {
                         return None;
                     }
-                    match point_in_face(g, hit, tol) {
+                    let c = match accel {
+                        Some(a) => point_in_face_with(g, a, hit, tol),
+                        None => point_in_face(g, hit, tol),
+                    };
+                    match c {
                         Containment::Boundary => return None,
                         Containment::Inside => {
                             if r.touching {

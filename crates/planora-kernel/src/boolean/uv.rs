@@ -5,7 +5,8 @@
 //! `(u, v)` gegen den Uhrzeigersinn (sonst im Uhrzeigersinn); Löcher laufen jeweils andersherum.
 
 use super::error::BooleanError;
-use super::seg::{Seg, curve_sample_count};
+use super::index::{Aabb, BoxIndex};
+use super::seg::{SOUND_BOX_SLACK, Seg, curve_sample_count};
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
 use crate::topology::{Face, FaceTag, Loop, Solid};
@@ -384,6 +385,337 @@ pub(crate) fn winding_containment(
         Containment::Inside
     } else {
         Containment::Outside
+    }
+}
+
+/// Einmal je Fläche berechnete Hilfen für wiederholte Punkt-in-Fläche-Tests: die Polygone im
+/// Parameterraum ([`face_polys`]), ihre Parameterquader und ein Index über die sicheren
+/// Hüllquader ([`Seg::sound_box`]) der Randstücke. Die Varianten `…_with` liefern genau dasselbe
+/// wie die freien Funktionen.
+pub(crate) struct FaceAccel {
+    pub(crate) polys: Vec<Vec<DVec2>>,
+    /// Parameterquader je Polygon; nicht endlich, wenn das Polygon nicht endliche Punkte hat.
+    pub(crate) poly_boxes: Vec<(DVec2, DVec2)>,
+    /// Index über die Randstücke (alle Schleifen flach hintereinander, in ihrer Reihenfolge).
+    pub(crate) edges: BoxIndex,
+    /// Erste flache Nummer je Schleife (zum Zurückfinden des Randstücks).
+    loop_starts: Vec<usize>,
+}
+
+impl FaceAccel {
+    pub(crate) fn new(f: &FaceGeom) -> Self {
+        let polys = face_polys(f);
+        let poly_boxes = polys
+            .iter()
+            .map(|poly| {
+                let (lo, hi) = poly.iter().fold(
+                    (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+                    |(lo, hi), q| (lo.min(*q), hi.max(*q)),
+                );
+                let finite = lo.is_finite() && hi.is_finite() && poly.iter().all(|q| q.is_finite());
+                if finite {
+                    (lo, hi)
+                } else {
+                    // nie überspringen
+                    (DVec2::splat(f64::NEG_INFINITY), DVec2::splat(f64::INFINITY))
+                }
+            })
+            .collect();
+        let boxes: Vec<Aabb> = f.loops.iter().flatten().map(Seg::sound_box).collect();
+        let mut loop_starts = Vec::with_capacity(f.loops.len());
+        let mut n = 0;
+        for lp in &f.loops {
+            loop_starts.push(n);
+            n += lp.len();
+        }
+        FaceAccel {
+            polys,
+            poly_boxes,
+            edges: BoxIndex::new(&boxes),
+            loop_starts,
+        }
+    }
+
+    /// Randstück mit der flachen Nummer `k` (wie im Index).
+    pub(crate) fn seg<'a>(&self, f: &'a FaceGeom, k: usize) -> &'a Seg {
+        let l = self.loop_starts.partition_point(|&s| s <= k) - 1;
+        &f.loops[l][k - self.loop_starts[l]]
+    }
+}
+
+/// Wie [`on_face_boundary`], aber nur über die Randstücke, deren sicherer Hüllquader (um
+/// `tol.linear` plus [`SOUND_BOX_SLACK`] je Achse vergrößert) `p` enthält. Ein Stück mit
+/// `closest(p).1 <= tol.linear` hat höchstens diesen euklidischen Quaderabstand (siehe
+/// [`Seg::surely_beyond`]), also je Achse höchstens so viel: es ist immer dabei.
+pub(crate) fn on_face_boundary_with(
+    f: &FaceGeom,
+    a: &FaceAccel,
+    p: DVec3,
+    tol: &Tolerance,
+) -> bool {
+    let mut near = Vec::new();
+    a.edges
+        .near_point(p, tol.linear + SOUND_BOX_SLACK, &mut near);
+    near.iter().any(|&k| a.seg(f, k).closest(p).1 <= tol.linear)
+}
+
+/// Wie [`point_in_face`], mit den vorab berechneten Hilfen `a`.
+pub(crate) fn point_in_face_with(
+    f: &FaceGeom,
+    a: &FaceAccel,
+    p: DVec3,
+    tol: &Tolerance,
+) -> Containment {
+    if on_face_boundary_with(f, a, p, tol) {
+        return Containment::Boundary;
+    }
+    let uv = f.surface.project(p);
+    winding_containment_with(f, a, uv)
+}
+
+/// Wie [`point_in_face_at`], mit den vorab berechneten Hilfen `a`.
+pub(crate) fn point_in_face_at_with(
+    f: &FaceGeom,
+    a: &FaceAccel,
+    p: DVec3,
+    uv: (f64, f64),
+    tol: &Tolerance,
+) -> Containment {
+    if on_face_boundary_with(f, a, p, tol) {
+        return Containment::Boundary;
+    }
+    winding_containment_with(f, a, uv)
+}
+
+/// Wie [`winding_containment`] über `a.polys`; Polygone, deren Parameterquader den Punkt sicher
+/// nicht umschließt, tragen nichts bei und werden übersprungen. [`winding`] zählt nur Kanten mit
+/// `a.y <= q.y < b.y` (oder umgekehrt) und davon nur solche, an denen `q` links (aufwärts) bzw.
+/// rechts (abwärts) liegt: Bei `q.y` unterhalb des Quaders, ab seiner Oberkante oder `q.x` rechts
+/// davon gibt es keine solche Kante (exakter Orientierungstest), die Windungszahl ist 0.
+fn winding_containment_with(f: &FaceGeom, a: &FaceAccel, (u, v): (f64, f64)) -> Containment {
+    let shifts = |period: Option<f64>| match period {
+        Some(t) => vec![-t, 0.0, t],
+        None => vec![0.0],
+    };
+    let u_shifts = shifts(f.surface.u_period());
+    let v_shifts = shifts(f.surface.v_period());
+    let mut total = 0;
+    for (poly, (lo, hi)) in a.polys.iter().zip(&a.poly_boxes) {
+        for du in &u_shifts {
+            for dv in &v_shifts {
+                let q = DVec2::new(u + du, v + dv);
+                if q.is_finite() && (q.y < lo.y || q.y >= hi.y || q.x > hi.x) {
+                    continue;
+                }
+                total += winding(poly, q);
+            }
+        }
+    }
+    let s = if f.same_sense { 1 } else { -1 };
+    if total * s >= 1 {
+        Containment::Inside
+    } else {
+        Containment::Outside
+    }
+}
+
+#[cfg(test)]
+mod begleiter_tests {
+    use super::*;
+    use crate::extrude::extrude;
+    use crate::primitives::make_cylinder;
+    use crate::profile::{Profile, ProfileLoop, Segment};
+    use planora_math::Frame;
+    use planora_math::nurbs::NurbsCurve;
+    use std::sync::Arc;
+
+    /// Kleiner fester Zufallsgenerator (wiederholbar).
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    /// Gerundetes Rechteck gegen den Uhrzeigersinn.
+    fn rundrechteck(min: DVec2, max: DVec2, r: f64) -> ProfileLoop {
+        let h = std::f64::consts::FRAC_PI_2;
+        ProfileLoop {
+            start: DVec2::new(min.x + r, min.y),
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(max.x - r, min.y),
+                },
+                Segment::Arc {
+                    center: DVec2::new(max.x - r, min.y + r),
+                    sweep: h,
+                },
+                Segment::Line {
+                    to: DVec2::new(max.x, max.y - r),
+                },
+                Segment::Arc {
+                    center: DVec2::new(max.x - r, max.y - r),
+                    sweep: h,
+                },
+                Segment::Line {
+                    to: DVec2::new(min.x + r, max.y),
+                },
+                Segment::Arc {
+                    center: DVec2::new(min.x + r, max.y - r),
+                    sweep: h,
+                },
+                Segment::Line {
+                    to: DVec2::new(min.x, min.y + r),
+                },
+                Segment::Arc {
+                    center: DVec2::new(min.x + r, min.y + r),
+                    sweep: h,
+                },
+            ],
+        }
+    }
+
+    /// Deckfläche einer Platte mit 6 × 6 Taschen (gerundete Rechtecke als Löcher).
+    fn deckflaeche() -> FaceGeom {
+        let tol = Tolerance::default();
+        let holes = (0..36)
+            .map(|k| {
+                let (i, j) = ((k % 6) as f64, (k / 6) as f64);
+                let min = DVec2::new(5.0 + 21.0 * i, 5.0 + 21.0 * j);
+                rundrechteck(min, min + DVec2::splat(16.0), 2.0)
+            })
+            .collect();
+        let profile = Profile {
+            outer: ProfileLoop::rectangle(DVec2::ZERO, DVec2::splat(131.0)),
+            holes,
+        };
+        let solid = extrude(&profile, &Frame::WORLD, 5.0, &tol).unwrap();
+        let g = solid
+            .faces
+            .iter()
+            .map(|(id, _)| face_geom(&solid, id))
+            .max_by_key(|g| g.loops.len())
+            .unwrap();
+        assert_eq!(g.loops.len(), 37);
+        g
+    }
+
+    fn zylindermantel() -> FaceGeom {
+        let solid = make_cylinder(10.0, 20.0, &Tolerance::default()).unwrap();
+        solid
+            .faces
+            .iter()
+            .map(|(id, _)| face_geom(&solid, id))
+            .find(|g| matches!(g.surface, Surface::Cylinder { .. }))
+            .unwrap()
+    }
+
+    fn freiformflaeche() -> FaceGeom {
+        let kurve = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            vec![
+                DVec3::new(20.0, 0.0, 0.0),
+                DVec3::new(30.0, 5.0, 0.0),
+                DVec3::new(15.0, 15.0, 0.0),
+                DVec3::new(20.0, 20.0, 0.0),
+            ],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let profile = Profile {
+            outer: ProfileLoop {
+                start: DVec2::ZERO,
+                segments: vec![
+                    Segment::Line {
+                        to: DVec2::new(20.0, 0.0),
+                    },
+                    Segment::Nurbs {
+                        curve: Arc::new(kurve),
+                    },
+                    Segment::Line {
+                        to: DVec2::new(0.0, 20.0),
+                    },
+                    Segment::Line { to: DVec2::ZERO },
+                ],
+            },
+            holes: vec![],
+        };
+        let solid = extrude(&profile, &Frame::WORLD, 10.0, &Tolerance::default()).unwrap();
+        solid
+            .faces
+            .iter()
+            .map(|(id, _)| face_geom(&solid, id))
+            .find(|g| matches!(g.surface, Surface::Nurbs(_)))
+            .unwrap()
+    }
+
+    /// Je 1000 Punkte auf dem Rand, nahe am Rand (um `tol.linear` herum), innen und außen:
+    /// Der Begleiter liefert genau dasselbe wie der direkte Weg.
+    #[test]
+    fn begleiter_gleich_wie_direkt() {
+        let tol = Tolerance::default();
+        for (name, f) in [
+            ("Deckfläche", deckflaeche()),
+            ("Zylindermantel", zylindermantel()),
+            ("Freiformfläche", freiformflaeche()),
+        ] {
+            let a = FaceAccel::new(&f);
+            let segs: Vec<&Seg> = f.loops.iter().flatten().collect();
+            let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+            for q in f.loops.iter().flat_map(|l| loop_points(l)) {
+                lo = lo.min(q);
+                hi = hi.max(q);
+            }
+            let (lo, hi) = (lo - DVec3::splat(2.0), hi + DVec3::splat(2.0));
+            let mut rng = Lcg(0x5eed);
+            let (mut rand_count, mut innen_count) = (0, 0);
+            for k in 0..1000 {
+                let p = match k % 4 {
+                    // auf dem Rand
+                    0 => {
+                        let s = segs[(rng.next() * segs.len() as f64) as usize];
+                        s.at(rng.next())
+                    }
+                    // nahe am Rand, Abstand um `tol.linear` herum
+                    1 => {
+                        let s = segs[(rng.next() * segs.len() as f64) as usize];
+                        let dir = DVec3::new(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5)
+                            .normalize_or(DVec3::X);
+                        let d = tol.linear * [0.5, 0.999, 1.0, 1.001, 2.0][k / 4 % 5];
+                        s.at(rng.next()) + dir * d
+                    }
+                    // innen oder außen: zufällig im erweiterten Quader, auf die Fläche gelegt
+                    _ => {
+                        let q = lo + (hi - lo) * DVec3::new(rng.next(), rng.next(), rng.next());
+                        let (u, v) = f.surface.project(q);
+                        f.surface.point(u, v)
+                    }
+                };
+                let direkt = point_in_face(&f, p, &tol);
+                assert_eq!(point_in_face_with(&f, &a, p, &tol), direkt, "{name}: {p:?}");
+                let rand = on_face_boundary(&f, p, &tol);
+                assert_eq!(
+                    on_face_boundary_with(&f, &a, p, &tol),
+                    rand,
+                    "{name}: {p:?}"
+                );
+                rand_count += rand as usize;
+                innen_count += (direkt == Containment::Inside) as usize;
+            }
+            assert!(
+                rand_count > 250,
+                "{name}: zu wenige Randpunkte ({rand_count})"
+            );
+            assert!(
+                innen_count > 50,
+                "{name}: zu wenige Innenpunkte ({innen_count})"
+            );
+        }
     }
 }
 

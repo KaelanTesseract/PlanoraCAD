@@ -166,7 +166,6 @@ impl BoxIndex {
     }
 
     /// Kandidaten, deren Quader `p` (mit `slack` Spielraum) enthält; `out` wird ersetzt.
-    #[allow(dead_code)] // wird ab Kern-Tempo Task 4 benutzt
     pub(crate) fn near_point(&self, p: DVec3, slack: f64, out: &mut Vec<usize>) {
         self.near_box(&(p, p), slack, out);
     }

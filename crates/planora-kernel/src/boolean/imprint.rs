@@ -6,13 +6,14 @@
 //! Fläche liegt.
 
 use super::breaks::{bbox, breakpoints, classify_seg, edge_hits, split_at};
+use super::compare::shortcuts;
 use super::error::BooleanError;
 use super::roots::seg_intersections;
 use super::section::plane_cone_conic;
-use super::seg::Seg;
+use super::seg::{SOUND_BOX_SLACK, Seg};
 use super::split::seam_segments;
 use super::surfsurf::{SurfaceIntersection, intersect_surfaces, surface_label, surface_name};
-use super::uv::{Containment, FaceGeom, check_loops_on_surface, face_geom};
+use super::uv::{Containment, FaceAccel, FaceGeom, check_loops_on_surface, face_geom};
 use super::{face_is_freeform, pipeline_tol};
 use crate::geometry::{Curve, Surface};
 use crate::topology::Solid;
@@ -36,6 +37,8 @@ pub(super) struct Prepared {
     pub(super) geom: FaceGeom,
     pub(super) seams: Vec<Seg>,
     pub(super) bbox: (DVec3, DVec3),
+    /// Hilfen für Punkt-in-Fläche und die Suche nach Randstücken (siehe [`FaceAccel`]).
+    pub(super) accel: FaceAccel,
 }
 
 pub(super) fn overlaps(a: &(DVec3, DVec3), b: &(DVec3, DVec3)) -> bool {
@@ -158,7 +161,8 @@ fn beside_plane(bbox: &(DVec3, DVec3), surface: &Surface, tol: &Tolerance) -> bo
 
 /// Lage eines Stücks zur Fläche (siehe [`classify_seg`]).
 fn classify(face: &Prepared, seg: &Seg, tol: &Tolerance) -> Containment {
-    classify_seg(&face.geom, &face.seams, seg, tol)
+    let accel = shortcuts().then_some(&face.accel);
+    classify_seg(&face.geom, &face.seams, accel, seg, tol)
 }
 
 /// Zerlegt die Schnittkurve an den Haltepunkten und liefert die Stücke samt Lage in beiden
@@ -207,10 +211,26 @@ pub(super) fn coincident_pieces(
             .any(|m| m.closest(e.at(0.5)).1 <= tol.linear * 4.0)
     };
     let mut out = Vec::new();
+    let fast = shortcuts();
+    let mut near: Vec<usize> = Vec::new();
     for e in own.geom.loops.iter().flatten().filter(|e| !is_seam(e)) {
         let closed = is_closed_seg(e, tol);
         let mut fs: Vec<f64> = Vec::new();
-        for t in target.geom.loops.iter().flatten() {
+        // Kandidaten: Randstücke von `target`, deren sicherer Quader dem von `e` höchstens
+        // `tol.linear + SOUND_BOX_SLACK` nahekommt; `seg_intersections` liefert für alle anderen
+        // nichts (gleiche Quaderprüfung). Die Reihenfolge der `fs` ist egal: sie werden nach
+        // Wert (Totalordnung) sortiert, gleich sortierte Werte sind bitgleich.
+        if fast {
+            target
+                .accel
+                .edges
+                .near_box(&e.sound_box(), tol.linear + SOUND_BOX_SLACK, &mut near);
+        } else {
+            near.clear();
+            near.extend(0..target.geom.loops.iter().map(Vec::len).sum());
+        }
+        for &k in &near {
+            let t = target.accel.seg(&target.geom, k);
             for (fe, _) in seg_intersections(e, t, tol) {
                 // bei geschlossenen Kanten ist 1 dasselbe wie 0
                 fs.push(if closed && fe >= 1.0 - SAME_FRACTION {
@@ -275,7 +295,13 @@ pub(super) fn prepare(solid: &Solid, tol: &Tolerance) -> Result<Vec<Prepared>, B
                 &pipeline_tol(tol, face_is_freeform(&geom)),
             );
             let bbox = bbox(&geom, tol);
-            Ok(Prepared { geom, seams, bbox })
+            let accel = FaceAccel::new(&geom);
+            Ok(Prepared {
+                geom,
+                seams,
+                bbox,
+                accel,
+            })
         })
         .collect()
 }
