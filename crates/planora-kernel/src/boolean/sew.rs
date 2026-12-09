@@ -115,7 +115,9 @@ fn split_at_vertices(lp: &[Seg], pts: &[DVec3], tol: &Tolerance) -> Vec<Seg> {
         let (a, b) = (s.start(), s.end());
         let mut cuts: Vec<(f64, DVec3)> = Vec::new();
         for &p in pts {
-            if p.distance(a) <= weld || p.distance(b) <= weld {
+            // Weit neben dem Stück: `closest` fände nie einen Abstand ≤ `tol.linear` (Ergebnis
+            // gleich, spart die teure Suche bei Bögen).
+            if s.surely_beyond(p, tol.linear) || p.distance(a) <= weld || p.distance(b) <= weld {
                 continue;
             }
             let (f, d) = s.closest(p);

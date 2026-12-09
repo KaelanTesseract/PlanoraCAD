@@ -8,8 +8,8 @@ use crate::types::*;
 use planora_i18n::tr;
 use planora_kernel::boolean::{boolean, boolean_cancellable};
 use planora_kernel::{
-    AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, BoolOp, BooleanError, Face,
-    HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, revolve_chain,
+    AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, BoolOp, BooleanError, Curve,
+    Face, HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, Surface, revolve_chain,
 };
 use planora_math::{DMat4, DVec2, DVec3, Frame};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,8 +21,13 @@ const FULL_TURN_EPS_DEG: f64 = 1e-9;
 const FRAME_EPS: f64 = 1e-6;
 /// Abtastpunkte je Kante bzw. je Richtung einer gekrümmten Fläche für den Hüllquader.
 const BOX_SAMPLES: usize = 64;
-/// Sicherheitszuschlag des Hüllquaders, relativ zu seiner Diagonale (deckt die Abtastlücken).
-const BOX_MARGIN_REL: f64 = 0.02;
+/// Sicherheitszuschlag des Hüllquaders, relativ zu seiner Diagonale. Er deckt die Abtastlücken
+/// analytischer Kurven und Flächen: Ein Bogen mit dem Winkel θ ≤ 2π, in `BOX_SAMPLES` = 64
+/// Schritten abgetastet, weicht höchstens r·(1 − cos(θ/128)) ab; bezogen auf die Diagonale seines
+/// Quaders sind das höchstens rund 4,3e-4 (Vollkreis). Freiformgeometrie geht zusätzlich über ihre
+/// Kontrollpunkte ein (sichere Hülle). Kleiner als früher (0,02), damit Kopien mit 0,5 mm Luft auf
+/// 42 mm (Gridfinity) als getrennt gelten: Zusammenlegen ist schneller als der Baum (Task 12).
+const BOX_MARGIN_REL: f64 = 1e-3;
 
 /// Fehler ohne Schrittangabe; `build` setzt Schritt und Schlüssel dazu.
 struct Fail {
@@ -462,7 +467,9 @@ type Aabb = (DVec3, DVec3);
 
 /// Vereint die Kopien eines Schritts. Liegen alle Hüllquader getrennt, werden die Körper ohne
 /// Boolesche Operation zusammengelegt (mehrere Schalen, nur als Zwischenstand vor dem Verknüpfen);
-/// sonst vereint ein balancierter Baum.
+/// sonst vereint ein balancierter Baum. Die Messung in Task 12 (Gridfinity, Release) hat das
+/// Zusammenlegen als schneller bestätigt: Der Baum braucht für 9 Fußstufen bzw. 36 Taschen
+/// eigene Vereinigungen, das anschließende Verknüpfen kostet mit beiden Wegen gleich viel.
 fn unite_copies(
     kernel: &AnalyticKernel,
     mut parts: Vec<Solid>,
@@ -514,7 +521,8 @@ fn boxes_disjoint(boxes: &[Aabb]) -> bool {
 }
 
 /// Hüllquader von `s` mit Zuschlag: Ecken, abgetastete Kanten und abgetastete gekrümmte
-/// Flächen (ebene Flächen liegen innerhalb ihrer Kanten), dazu `BOX_MARGIN_REL` der Diagonale.
+/// Flächen (ebene Flächen liegen innerhalb ihrer Kanten), bei Freiformgeometrie zusätzlich die
+/// Kontrollpunkte, dazu `BOX_MARGIN_REL` der Diagonale.
 fn solid_box(s: &Solid, tol: f64) -> Aabb {
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
@@ -527,11 +535,20 @@ fn solid_box(s: &Solid, tol: f64) -> Aabb {
     }
     let steps = BOX_SAMPLES as f64;
     for (_, e) in s.edges.iter() {
+        // Freiformkurve: Kontrollpunkte (die Kurve liegt in ihrer Hülle).
+        if let Curve::Nurbs(c) = &e.curve {
+            c.control_points().iter().for_each(|p| add(*p));
+        }
         for k in 0..=BOX_SAMPLES {
             add(e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / steps));
         }
     }
     for (_, f) in s.faces.iter() {
+        if let Surface::Nurbs(d) = &f.surface {
+            let (lo, hi) = d.control_bounds();
+            add(lo);
+            add(hi);
+        }
         let Some(p) = f.patch else { continue };
         for a in 0..=BOX_SAMPLES {
             let u = p.u0 + (p.u1 - p.u0) * a as f64 / steps;

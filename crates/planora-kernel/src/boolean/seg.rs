@@ -147,6 +147,14 @@ impl Seg {
         !boxes.is_some_and(|bx| boxes_distance(bx, p) > d) && self.closest(p).1 <= d
     }
 
+    /// Sicher weiter als `d` von `p` entfernt, ohne Suche: `p` liegt mehr als `d` (plus
+    /// `SOUND_BOX_SLACK` gegen Rundung) neben [`Seg::sound_box`]. Gilt für alle Kurvenarten, weil
+    /// der Quader das Stück sicher enthält; `false` heißt „nicht entschieden“.
+    pub(crate) fn surely_beyond(&self, p: DVec3, d: f64) -> bool {
+        let (lo, hi) = self.sound_box();
+        box_distance(lo, hi, p) > d + SOUND_BOX_SLACK
+    }
+
     /// Gleich `self.closest(p).1 <= d`, aber ohne die teure Suche, wenn die Hülle einer
     /// Freiformkurve schon zeigt, dass `p` weiter als `d` entfernt ist (Ergebnis gleich, weil der
     /// gefundene Abstand nie kleiner als der wahre ist).
@@ -263,6 +271,10 @@ pub(crate) fn golden_min(mut a: f64, mut b: f64, f: impl Fn(f64) -> f64) -> (f64
     let x = 0.5 * (a + b);
     (x, f(x))
 }
+
+/// Zuschlag auf Abstände zu [`Seg::sound_box`], damit Rundung beim Auswerten der Kurve eine
+/// sichere Schranke nie umkehrt (Längen in mm, weit unter jeder Toleranz).
+pub(crate) const SOUND_BOX_SLACK: f64 = 1e-9;
 
 /// Abstand von `p` zum Quader `[lo, hi]` (0 innen).
 pub(crate) fn box_distance(lo: DVec3, hi: DVec3, p: DVec3) -> f64 {

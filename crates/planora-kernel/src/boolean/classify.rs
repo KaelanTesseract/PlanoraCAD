@@ -7,7 +7,7 @@
 
 use super::error::BooleanError;
 use super::roots::{CurveSurface, curve_surface_roots};
-use super::seg::Seg;
+use super::seg::{SOUND_BOX_SLACK, Seg, box_distance};
 use super::seg_is_freeform;
 use super::split::Region;
 use super::uv::{
@@ -82,26 +82,83 @@ fn outward_normal(g: &FaceGeom, p: DVec3) -> DVec3 {
 
 /// Liegt `p` auf einer Fläche von `other`? Liefert die Außennormale dieser Fläche.
 fn on_surface(other: &[FaceGeom], p: DVec3, tol: &Tolerance) -> Option<DVec3> {
-    on_surface_face(other, p, tol).map(|g| outward_normal(g, p))
+    on_surface_face(other, None, p, tol).map(|g| outward_normal(g, p))
+}
+
+/// Einmal je Boolescher Operation berechnete Hilfen zum anderen Körper: die sicheren Hüllquader
+/// seiner Flächen (gleiche Reihenfolge wie die Flächen) und die Randpunkte für [`reach`].
+pub(crate) struct Prefilter {
+    boxes: Vec<(DVec3, DVec3)>,
+    rim: Vec<DVec3>,
+}
+
+impl Prefilter {
+    /// `boxes` gehören in derselben Reihenfolge zu `faces`.
+    pub(crate) fn new(faces: &[FaceGeom], boxes: Vec<(DVec3, DVec3)>) -> Self {
+        assert_eq!(faces.len(), boxes.len(), "ein Quader je Fläche");
+        Prefilter {
+            boxes,
+            rim: rim_points(faces).collect(),
+        }
+    }
+}
+
+type Pre<'a> = Option<&'a Prefilter>;
+
+/// Liegt `p` im Quader `b`?
+fn in_box(b: &(DVec3, DVec3), p: DVec3) -> bool {
+    p.cmpge(b.0).all() && p.cmple(b.1).all()
+}
+
+/// Trifft der Strahl `p + t · dir`, `t ∈ [0, reach]`, den Quader `b` (Brammenverfahren)?
+fn ray_meets_box(b: &(DVec3, DVec3), p: DVec3, dir: DVec3, reach: f64) -> bool {
+    let (mut t0, mut t1) = (0.0_f64, reach);
+    for k in 0..3 {
+        if dir[k] == 0.0 {
+            if p[k] < b.0[k] || p[k] > b.1[k] {
+                return false;
+            }
+            continue;
+        }
+        let (a, c) = ((b.0[k] - p[k]) / dir[k], (b.1[k] - p[k]) / dir[k]);
+        t0 = t0.max(a.min(c));
+        t1 = t1.min(a.max(c));
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Die Fläche von `other`, auf der `p` liegt (siehe [`on_surface`]).
-fn on_surface_face<'a>(other: &'a [FaceGeom], p: DVec3, tol: &Tolerance) -> Option<&'a FaceGeom> {
-    other.iter().find(|g| {
-        g.surface.implicit(p).abs() <= point_surface_tol(&g.surface, tol)
-            && point_in_face(g, p, tol) != Containment::Outside
+/// Mit `pre` entfallen analytische Flächen, deren Quader `p` nicht enthält (dort liegt `p` sicher
+/// nicht; Freiformflächen prüfen mit der weiteren Toleranz und bleiben dabei).
+fn on_surface_face<'a>(
+    other: &'a [FaceGeom],
+    pre: Pre,
+    p: DVec3,
+    tol: &Tolerance,
+) -> Option<&'a FaceGeom> {
+    other.iter().enumerate().find_map(|(i, g)| {
+        if !matches!(g.surface, Surface::Nurbs(_)) && pre.is_some_and(|f| !in_box(&f.boxes[i], p)) {
+            return None;
+        }
+        (g.surface.implicit(p).abs() <= point_surface_tol(&g.surface, tol)
+            && point_in_face(g, p, tol) != Containment::Outside)
+            .then_some(g)
     })
 }
 
 /// Strahllänge, die sicher aus dem Körper hinausreicht (von `p` aus gemessen).
-fn reach(other: &[FaceGeom], p: DVec3) -> f64 {
+fn reach(rim: impl Iterator<Item = DVec3>, p: DVec3) -> f64 {
+    rim.map(|q| q.distance(p)).fold(0.0_f64, f64::max) * 2.0 + 1.0
+}
+
+/// Randpunkte aller Flächen (für [`reach`]).
+fn rim_points(other: &[FaceGeom]) -> impl Iterator<Item = DVec3> + '_ {
     other
         .iter()
         .flat_map(|g| g.loops.iter().flat_map(|l| loop_points(l)))
-        .map(|q| q.distance(p))
-        .fold(0.0_f64, f64::max)
-        * 2.0
-        + 1.0
 }
 
 /// Sicherheitsfaktor auf den Sehnenpfeil: Die Randpolygone entstehen im Parameterraum, dessen
@@ -229,6 +286,7 @@ fn passes_a_pole(d: &NurbsSurfaceData, p: DVec3, dir: DVec3, reach: f64, band: f
 /// Freiformfläche Randpolygone und Größe (beim ersten Gebrauch berechnet).
 fn cast(
     other: &[FaceGeom],
+    pre: Pre,
     cache: &[OnceCell<FreeformFace>],
     p: DVec3,
     dir: DVec3,
@@ -269,6 +327,11 @@ fn cast(
                     Containment::Outside => {}
                 }
             }
+            continue;
+        }
+        // Analytische Fläche, deren Quader der Strahl verfehlt: Ihre Treffer lägen außerhalb
+        // der Fläche und zählten nicht; ihr Rand ist weit weg.
+        if pre.is_some_and(|f| !ray_meets_box(&f.boxes[i], p, dir, reach)) {
             continue;
         }
         match curve_surface_roots(&ray, 0.0, reach, &g.surface, tol) {
@@ -318,18 +381,21 @@ pub(crate) fn freeform_rays_disagree() -> String {
 /// (Gegenprobe gegen einen übersehenen Treffer der numerischen Strahlrechnung); widersprechen sie
 /// sich: [`freeform_rays_disagree`]; gibt es keine zwei eindeutigen: [`freeform_grazing`].
 /// Rein analytische Körper: unverändert die erste eindeutige Richtung.
-fn cast_all(other: &[FaceGeom], p: DVec3, tol: &Tolerance) -> Result<bool, BooleanError> {
-    let reach = reach(other, p);
+fn cast_all(other: &[FaceGeom], pre: Pre, p: DVec3, tol: &Tolerance) -> Result<bool, BooleanError> {
+    let reach = match pre {
+        Some(h) => reach(h.rim.iter().copied(), p),
+        None => reach(rim_points(other), p),
+    };
     let cache: Vec<OnceCell<FreeformFace>> = other.iter().map(|_| OnceCell::new()).collect();
     if !other.iter().any(|g| matches!(g.surface, Surface::Nurbs(_))) {
         return directions()
             .into_iter()
-            .find_map(|d| cast(other, &cache, p, d, reach, tol))
+            .find_map(|d| cast(other, pre, &cache, p, d, reach, tol))
             .ok_or(BooleanError::AmbiguousClassification);
     }
     let mut first: Option<bool> = None;
     for d in directions().into_iter().chain(more_directions()) {
-        let Some(inside) = cast(other, &cache, p, d, reach, tol) else {
+        let Some(inside) = cast(other, pre, &cache, p, d, reach, tol) else {
             continue;
         };
         match first {
@@ -355,7 +421,7 @@ pub fn solid_contains(
     if on_surface(other, p, tol).is_some() {
         return Ok(Location::OnBoundary);
     }
-    Ok(if cast_all(other, p, tol)? {
+    Ok(if cast_all(other, None, p, tol)? {
         Location::Inside
     } else {
         Location::Outside
@@ -405,12 +471,28 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
             })
             .collect()
     });
-    let boundary_distance = |q: DVec3| match &polyline {
+    // Randabstand von `q`; liegt er sicher nicht über `floor`, darf die Rechnung früh mit einem
+    // Wert ≤ `floor` enden (der Aufrufer übernimmt nur größere Abstände). Stücke, deren sicherer
+    // Hüllquader weiter weg liegt als das bisherige Minimum, ändern es nicht und entfallen.
+    let boxes: Vec<(DVec3, DVec3)> = segs().map(Seg::sound_box).collect();
+    let boundary_distance = |q: DVec3, floor: f64| match &polyline {
         Some(lines) => lines
             .iter()
             .map(|(a, b)| segment_distance(q, *a, *b))
             .fold(f64::MAX, f64::min),
-        None => segs().map(|s| s.closest(q).1).fold(f64::MAX, f64::min),
+        None => {
+            let mut m = f64::MAX;
+            for (s, (lo, hi)) in segs().zip(&boxes) {
+                if box_distance(*lo, *hi, q) > m + SOUND_BOX_SLACK {
+                    continue;
+                }
+                m = m.min(s.closest(q).1);
+                if m <= floor {
+                    break;
+                }
+            }
+            m
+        }
     };
     let n = 24;
     let mut best: Option<(DVec3, f64)> = None;
@@ -426,7 +508,7 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
             return;
         }
         let q = face.surface.point(uv.x, uv.y);
-        let d = boundary_distance(q);
+        let d = boundary_distance(q, best.map_or(f64::NEG_INFINITY, |(_, bd)| bd));
         if best.is_none_or(|(_, bd)| d > bd) {
             *best = Some((q, d));
         }
@@ -550,9 +632,22 @@ pub fn classify_region(
     other: &[FaceGeom],
     tol: &Tolerance,
 ) -> Result<Class, BooleanError> {
+    classify_region_in(face, region, other, None, tol)
+}
+
+/// Wie [`classify_region`], mit den Hilfen `pre` zum anderen Körper (sichere Hüllquader seiner
+/// Flächen, etwa aus [`imprint`](super::imprint), und seine Randpunkte): Flächen, die der
+/// Prüfpunkt bzw. ein Strahl sicher nicht trifft, werden übersprungen. Das Ergebnis ist dasselbe.
+pub(crate) fn classify_region_in(
+    face: &FaceGeom,
+    region: &Region,
+    other: &[FaceGeom],
+    pre: Pre,
+    tol: &Tolerance,
+) -> Result<Class, BooleanError> {
     let q = interior_point(face, region, tol).ok_or(BooleanError::AmbiguousClassification)?;
     let n = outward_normal(face, q);
-    if let Some(g) = on_surface_face(other, q, tol) {
+    if let Some(g) = on_surface_face(other, pre, q, tol) {
         let n2 = outward_normal(g, q);
         // Mit Freiformbeteiligung reicht die weitere Toleranz `NURBS_EDGE_TOL` für „liegt auf“:
         // Ein Stück, das die andere Fläche dort nur schräg trifft, ist nicht deckungsgleich (ein
@@ -568,7 +663,7 @@ pub fn classify_region(
             Class::OnOpposite
         });
     }
-    Ok(if cast_all(other, q, tol)? {
+    Ok(if cast_all(other, pre, q, tol)? {
         Class::Inside
     } else {
         Class::Outside

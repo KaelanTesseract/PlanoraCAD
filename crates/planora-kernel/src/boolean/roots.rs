@@ -1,4 +1,6 @@
-use super::seg::{Seg, box_gap, boxes_distance, curve_sample_count, golden_min, union_box};
+use super::seg::{
+    SOUND_BOX_SLACK, Seg, box_gap, boxes_distance, curve_sample_count, golden_min, union_box,
+};
 use crate::geometry::{Curve, Surface};
 use crate::validate::edge_surface_tol;
 use planora_math::{DVec3, TAU, Tolerance};
@@ -250,10 +252,12 @@ pub fn seg_intersections(a: &Seg, b: &Seg, tol: &Tolerance) -> Vec<(f64, f64)> {
     }
     // Jeder Treffer verlangt einen gefundenen Abstand ≤ `tol.linear`, und der gefundene Abstand
     // ist nie kleiner als der Abstand der sicheren Hüllquader: Liegen diese weiter auseinander,
-    // gibt es keinen Treffer (spart bei Freiformkurven die teure Abtastung; analytisch unverändert).
+    // gibt es keinen Treffer (spart die teure Abtastung; das Ergebnis bleibt gleich).
     // Erst die billigen Hüllen (ganze Kurve), dann die engeren der Bézier-Stücke (je Stück einmal).
     let freeform = matches!(a.curve, Curve::Nurbs(_)) || matches!(b.curve, Curve::Nurbs(_));
-    if freeform && box_gap(a.sound_box(), b.sound_box()) > tol.linear {
+    let gap = box_gap(a.sound_box(), b.sound_box());
+    // Analytisch mit Rundungszuschlag (die Freiform-Prüfung bleibt wie bisher).
+    if (freeform && gap > tol.linear) || gap > tol.linear + SOUND_BOX_SLACK {
         return Vec::new();
     }
     let (boxes_a, boxes_b) = (a.piece_boxes(), b.piece_boxes());
