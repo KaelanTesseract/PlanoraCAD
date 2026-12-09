@@ -323,8 +323,9 @@ fn doppelklick_zeigt_gespeicherte_werte_und_ersetzt() {
 }
 
 /// Task 13, I1: „OK“ im Dialog ist ein Aufruf der Oberfläche (Frist 2 s), setzt aber einen
-/// Dokumentschritt. Ab `document.begin` gilt die Frist eines Befehls: Ein Verbund-Bau, der länger
-/// als 2 s dauert, wird fertig statt mit `cancelled` abzubrechen. Die Dauer kommt aus einer
+/// Dokumentschritt. Baut er darin einen Verbund, gilt die Frist eines Befehls (ab Aufrufbeginn):
+/// Ein Verbund-Bau, der länger als 2 s dauert, wird fertig statt mit `cancelled` abzubrechen, und
+/// das folgende `commit` reißt keine Frist. Die Dauer kommt aus einer
 /// künstlichen Verlängerung je Schritt, nicht aus der Geschwindigkeit des Kerns.
 #[test]
 fn langer_bau_aus_dialog_ok_wird_fertig() {
