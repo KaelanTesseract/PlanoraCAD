@@ -18,10 +18,10 @@ glam = { workspace = true, features = ["bytemuck"] }
 bytemuck.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true
+pollster = "1"
 
 [dev-dependencies]
 naga = { version = "30", features = ["wgsl-in"] }
-pollster = "1"
 
 [lints]
 workspace = true

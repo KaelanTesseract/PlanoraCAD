@@ -27,6 +27,7 @@ pub mod planes;
 pub mod plugin_bodies;
 pub mod plugin_codes;
 mod plugin_sections;
+mod pull_direction;
 pub mod recompute;
 pub mod refs;
 mod sketch_display;
@@ -42,13 +43,14 @@ pub mod timeline_groups;
 mod visibility;
 
 pub use analyses::{
-    ANALYSIS_VALUE_MAX, ANALYSIS_VALUE_MIN, Analysis, AnalysisKind, CURVATURE_LIMIT_DEFAULT,
-    CURVATURE_SCALE_DEFAULT, CURVATURE_SCALE_MAX, CurvatureDef, CurvatureKind, CurvatureStyle,
-    MAX_ANALYSES, MAX_ANALYSIS_BODIES, MIN_RADIUS_DEFAULT_MM, MinRadiusDef, SECTION_DEFAULT_GRAY,
-    SectionColor, SectionDef, SurfaceRef, TOOL_RADIUS_DEFAULT_MM, ZEBRA_OPACITY_DEFAULT,
-    ZEBRA_OPACITY_MAX, ZEBRA_REPETITIONS_DEFAULT, ZEBRA_REPETITIONS_MAX, ZEBRA_REPETITIONS_MIN,
-    ZebraDef, ZebraDirection, ZebraView, section_axis, section_base_frame, section_face_anchor,
-    section_pivot, section_plane,
+    ANALYSIS_VALUE_MAX, ANALYSIS_VALUE_MIN, AccessSides, AccessibilityDef, Analysis, AnalysisKind,
+    CURVATURE_LIMIT_DEFAULT, CURVATURE_SCALE_DEFAULT, CURVATURE_SCALE_MAX, CurvatureDef,
+    CurvatureKind, CurvatureStyle, DRAFT_ANGLE_DEFAULT, DRAFT_ANGLE_MAX, DRAFT_TOLERANCE_DEFAULT,
+    DraftDef, MAX_ANALYSES, MAX_ANALYSIS_BODIES, MIN_RADIUS_DEFAULT_MM, MinRadiusDef,
+    SECTION_DEFAULT_GRAY, SectionColor, SectionDef, SurfaceRef, TOOL_RADIUS_DEFAULT_MM,
+    ZEBRA_OPACITY_DEFAULT, ZEBRA_OPACITY_MAX, ZEBRA_REPETITIONS_DEFAULT, ZEBRA_REPETITIONS_MAX,
+    ZEBRA_REPETITIONS_MIN, ZebraDef, ZebraDirection, ZebraView, section_axis, section_base_frame,
+    section_face_anchor, section_pivot, section_plane,
 };
 pub use appearances::{
     DocAppearances, FaceAppearance, MAX_DESIGN_APPEARANCES, MAX_FACE_APPEARANCES,
@@ -114,6 +116,7 @@ pub use plugin_bodies::{
 pub use plugin_sections::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData,
 };
+pub use pull_direction::{DirectionRef, PullDirection, direction_kind_ok, resolve_direction};
 pub use recompute::{RecomputeReport, VisibleBody, recompute_runs};
 pub use refs::{
     EdgeRef, FaceRef, RefCache, ResolvedEdge, ResolvedFace, face_probe_calls, first_face,

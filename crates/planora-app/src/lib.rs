@@ -1,6 +1,8 @@
 //! PlanoraCAD – Anwendungslogik und Oberfläche.
 
 pub mod about_dialog;
+pub mod access_dialog;
+pub mod access_layers;
 pub mod addins_window;
 pub mod app;
 pub mod appearance_dialog;
@@ -29,6 +31,8 @@ pub mod dimension_browser;
 pub mod dimension_dialog;
 pub mod dimension_state;
 pub mod dimension_tool;
+pub mod direction_cache;
+pub mod draft_dialog;
 pub mod drawing_browser;
 pub mod drawing_dialog;
 pub mod drawing_state;
@@ -102,6 +106,8 @@ pub mod projects_window;
 pub mod prompts;
 pub mod properties;
 pub mod properties_dialog;
+pub mod pull_arrow;
+pub mod pull_pick;
 pub mod section_analysis;
 pub mod section_cache;
 pub mod section_tool;

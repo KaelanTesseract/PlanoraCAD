@@ -1,3 +1,7 @@
+use crate::access_map::{
+    AccessDepthPass, AccessMaps, AccessMapsUniform, MAX_ACCESS_LAYERS, access_map_size,
+    access_texture_view, create_access_texture, create_access_texture_checked,
+};
 use crate::analysis::{
     AnalysisData, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, analysis_shader_source,
     exact_from, face_draw_ranges,
@@ -80,6 +84,9 @@ pub struct AnalysisDraw {
     pub look_version: u64,
     /// Parameter je Platz (höchstens [`MAX_ANALYSIS_SLOTS`]; freie Plätze werden 0).
     pub params: Vec<AnalysisParams>,
+    /// Tiefenkarten der Zugänglichkeit; `None` oder ohne Ebenen = keine (Platzhaltertextur).
+    /// Neu gerendert nur bei geändertem [`AccessMaps::key`].
+    pub access: Option<Arc<AccessMaps>>,
 }
 
 /// Was beim Hochladen einer Analyse zu tun ist ([`upload_plan`]).
@@ -99,6 +106,75 @@ pub fn upload_plan(uploaded: Option<(u64, u64)>, next: (u64, u64)) -> Upload {
         Some(_) => Upload::Nothing,
         None => Upload::All,
     }
+}
+
+/// Was mit den Tiefenkarten der Zugänglichkeit zu tun ist ([`access_step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessStep {
+    /// Nichts: Karten aktuell, oder keine Karten und keine Textur.
+    Nothing,
+    /// Keine Zugänglichkeit mehr: Textur freigeben, Platzhalter binden.
+    Release,
+    /// Karten rendern; `create`: vorher die Textur anlegen.
+    Render { create: bool },
+}
+
+/// Ebenen der Kartentextur für `needed` Ebenen: mindestens 2 (Minimum von GL, wie beim
+/// Platzhalter), sonst genau so viele wie gebraucht.
+pub fn access_texture_layers(needed: usize) -> u32 {
+    needed.clamp(2, MAX_ACCESS_LAYERS) as u32
+}
+
+/// Schritt der Tiefenkarten aus den Ebenen der vorhandenen Textur (`None`: keine), dem Schlüssel
+/// der gerenderten Karten und den Karten dieses Bildes: die Textur gibt es nur, solange Karten
+/// mit Ebenen gezeichnet werden; sie wächst, wenn mehr Ebenen gebraucht werden (kleiner wird sie
+/// nicht); gerendert wird nur bei neuem Schlüssel.
+pub fn access_step(
+    texture_layers: Option<u32>,
+    rendered_key: Option<u64>,
+    maps: Option<&AccessMaps>,
+) -> AccessStep {
+    match (maps.filter(|m| !m.layers.is_empty()), texture_layers) {
+        (None, Some(_)) => AccessStep::Release,
+        (None, None) => AccessStep::Nothing,
+        (Some(_), None) => AccessStep::Render { create: true },
+        (Some(m), Some(have)) if have < access_texture_layers(m.layers.len()) => {
+            AccessStep::Render { create: true }
+        }
+        (Some(m), Some(_)) if rendered_key != Some(m.key) => AccessStep::Render { create: false },
+        (Some(_), Some(_)) => AccessStep::Nothing,
+    }
+}
+
+/// Einträge der Bind-Gruppe 1 der Analyse: 0 Parameter, bei `exact` 1..=3 die Speicherpuffer
+/// der Flächenauswertung, immer 4 die Tiefenkarten (`texture_depth_2d_array`) und 5 ihr Uniform.
+pub fn analysis_layout_entries(exact: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
+    let uniform = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let mut entries = vec![uniform(0)];
+    if exact {
+        entries.extend((1..=3).map(analysis_storage_entry));
+    }
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 4,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    });
+    entries.push(uniform(5));
+    entries
 }
 
 /// Indexbereiche des normalen Flächenwegs: ohne Analyse (`None`) alle Körper wie bisher, sonst
@@ -150,9 +226,19 @@ struct AnalysisGpu {
     vertex_count: usize,
     index_buffer: wgpu::Buffer,
     index_count: u32,
+    /// Speicherpuffer der Flächenauswertung (nur bei `exact`), für neue Bind-Gruppen.
+    storage_buffers: Vec<wgpu::Buffer>,
     bind_group: wgpu::BindGroup,
     /// Körperindizes, die die Analyse zeichnet (der normale Flächenweg lässt sie aus).
     bodies: Vec<usize>,
+}
+
+/// Tiefenkarten der Zugänglichkeit: `size × size × layers` ([`access_texture_layers`]).
+struct AccessTexture {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: u32,
+    layers: u32,
 }
 
 /// Stencil aller Pipelines außer `cap_mark`/`cap_fill`: weder geprüft noch geschrieben.
@@ -322,6 +408,19 @@ pub struct GpuScene {
     /// Shader mit genauen Normalen aus Speicherpuffern ([`exact_from`]), sonst Netznormale.
     exact: bool,
     analysis: Option<AnalysisGpu>,
+    /// Tiefendurchgang der Zugänglichkeit.
+    access_pass: AccessDepthPass,
+    /// Uniform `AccessMaps` (Bindung 5).
+    access_uniform: wgpu::Buffer,
+    /// Platzhalter 1×1 für Bindung 4 ohne Zugänglichkeit.
+    access_dummy: wgpu::TextureView,
+    /// Echte Karten, nur solange eine Zugänglichkeitsanalyse gezeichnet wird.
+    access_maps: Option<AccessTexture>,
+    /// [`AccessMaps::key`] der gerenderten Karten.
+    access_key: Option<u64>,
+    /// Schlüssel der Karten, für die keine Textur angelegt werden konnte (Speicher voll): bis zu
+    /// neuen Karten wird nicht erneut versucht, die Analyse bleibt grau.
+    access_failed_key: Option<u64>,
     /// (`geometry_version`, `look_version`) der zuletzt behandelten Analyse, auch wenn sie zu
     /// groß war (dann warnt sie nur einmal je Geometrie).
     analysis_uploaded: Option<(u64, u64)>,
@@ -435,20 +534,9 @@ impl GpuScene {
         });
 
         // Analyse: Gruppe 1 mit den Parametern, bei `exact` dazu die drei Speicherpuffer der
-        // Flächenauswertung. Tiefe, MSAA und Cull wie die Flächen, ohne Mischung.
-        let mut analysis_entries = vec![wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }];
-        if exact {
-            analysis_entries.extend((1..=3).map(analysis_storage_entry));
-        }
+        // Flächenauswertung, immer die Tiefenkarten der Zugänglichkeit
+        // ([`analysis_layout_entries`]). Tiefe, MSAA und Cull wie die Flächen, ohne Mischung.
+        let analysis_entries = analysis_layout_entries(exact);
         let analysis_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("planora-analysis"),
             entries: &analysis_entries,
@@ -498,6 +586,15 @@ impl GpuScene {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: false,
         });
+        let access_pass = AccessDepthPass::new(device);
+        let access_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("planora-access-uniform"),
+            size: std::mem::size_of::<AccessMapsUniform>() as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+        // Zwei Ebenen statt einer: unter GL wäre eine einzelne Ebene keine Array-Textur.
+        let access_dummy = access_texture_view(&create_access_texture(device, 1, 2));
 
         // Kantenlinien der Körper (deckend, Slice schneidet sie) und Raster (mit Alphamischung,
         // blendet aus, ohne Slice).
@@ -749,29 +846,39 @@ impl GpuScene {
             analysis_params,
             exact,
             analysis: None,
+            access_pass,
+            access_uniform,
+            access_dummy,
+            access_maps: None,
+            access_key: None,
+            access_failed_key: None,
             analysis_uploaded: None,
             too_large_reported: None,
         }
     }
 
     /// Schreibt die Parameter und lädt die Analyse nach [`upload_plan`] hoch; ohne Analyse
-    /// wird nichts gezeichnet und der normale Flächenweg zeichnet alle Körper.
+    /// wird nichts gezeichnet und der normale Flächenweg zeichnet alle Körper. Liefert den
+    /// Tiefendurchgang der Zugänglichkeit, falls die Karten neu entstehen ([`access_step`]).
     fn update_analysis(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         draw: Option<&AnalysisDraw>,
-    ) {
+    ) -> Option<wgpu::CommandBuffer> {
         let Some(draw) = draw else {
             self.analysis = None;
             self.analysis_uploaded = None;
-            return;
+            self.update_access(device, queue, None);
+            return None;
         };
         let mut params = [AnalysisParams::zeroed(); MAX_ANALYSIS_SLOTS];
         for (slot, p) in params.iter_mut().zip(&draw.params) {
             *slot = *p;
         }
         queue.write_buffer(&self.analysis_params, 0, bytemuck::cast_slice(&params));
+        let (view_changed, access_commands) =
+            self.update_access(device, queue, draw.access.as_deref());
         let next = (draw.geometry_version, draw.look_version);
         match upload_plan(self.analysis_uploaded, next) {
             Upload::Nothing => {}
@@ -789,6 +896,127 @@ impl GpuScene {
             Upload::All => self.analysis = self.upload_analysis(device, draw),
         }
         self.analysis_uploaded = Some(next);
+        // Andere Kartentextur (angelegt oder freigegeben): Bind-Gruppe neu. Nur dann die
+        // hochgeladene Analyse herausnehmen: sonst ginge sie verloren und würde (gleicher
+        // Upload-Stand) nie wieder hochgeladen.
+        if view_changed && let Some(a) = self.analysis.take() {
+            let bind_group = self.analysis_bind_group(device, &a.storage_buffers);
+            self.analysis = Some(AnalysisGpu { bind_group, ..a });
+        }
+        access_commands
+    }
+
+    /// Legt die Kartentextur an, rendert die Karten oder gibt die Textur frei
+    /// ([`access_step`]). Liefert, ob sich die gebundene Textur geändert hat, und den
+    /// Tiefendurchgang (vor dem Hauptdurchgang abzuschicken).
+    fn update_access(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        maps: Option<&AccessMaps>,
+    ) -> (bool, Option<wgpu::CommandBuffer>) {
+        let have_layers = self.access_maps.as_ref().map(|t| t.layers);
+        if maps.is_some_and(|m| self.access_failed_key == Some(m.key)) {
+            return (false, None);
+        }
+        match (access_step(have_layers, self.access_key, maps), maps) {
+            (AccessStep::Nothing, _) | (AccessStep::Render { .. }, None) => (false, None),
+            (AccessStep::Release, _) => {
+                self.access_maps = None;
+                self.access_key = None;
+                self.access_failed_key = None;
+                queue.write_buffer(
+                    &self.access_uniform,
+                    0,
+                    bytemuck::bytes_of(&AccessMapsUniform::zeroed()),
+                );
+                (true, None)
+            }
+            (AccessStep::Render { create }, Some(maps)) => {
+                let target = match self.access_maps.take() {
+                    Some(t) if !create => t,
+                    _ => {
+                        let layers = access_texture_layers(maps.layers.len());
+                        let size = access_map_size(&device.limits());
+                        let Some((texture, size)) =
+                            create_access_texture_checked(device, size, layers)
+                        else {
+                            // Kein Speicher für die Karten: grau zeichnen, nicht neu versuchen.
+                            crate::protokoll::warn(
+                                "accessibility maps: out of GPU memory, analysis stays grey",
+                            );
+                            self.access_key = None;
+                            self.access_failed_key = Some(maps.key);
+                            queue.write_buffer(
+                                &self.access_uniform,
+                                0,
+                                bytemuck::bytes_of(&AccessMapsUniform::zeroed()),
+                            );
+                            return (true, None);
+                        };
+                        let view = access_texture_view(&texture);
+                        AccessTexture {
+                            texture,
+                            view,
+                            size,
+                            layers,
+                        }
+                    }
+                };
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("planora-access-depth"),
+                });
+                let uniform = self.access_pass.encode(
+                    device,
+                    &mut encoder,
+                    maps,
+                    target.size,
+                    &target.texture,
+                );
+                queue.write_buffer(&self.access_uniform, 0, bytemuck::bytes_of(&uniform));
+                self.access_maps = Some(target);
+                self.access_key = Some(maps.key);
+                (create, Some(encoder.finish()))
+            }
+        }
+    }
+
+    /// Bind-Gruppe 1 der Analyse mit den Speicherpuffern `storages` (leer ohne `exact`) und den
+    /// aktuellen Tiefenkarten (sonst dem Platzhalter).
+    fn analysis_bind_group(
+        &self,
+        device: &wgpu::Device,
+        storages: &[wgpu::Buffer],
+    ) -> wgpu::BindGroup {
+        let access_view = self
+            .access_maps
+            .as_ref()
+            .map_or(&self.access_dummy, |t| &t.view);
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: self.analysis_params.as_entire_binding(),
+        }];
+        entries.extend(
+            (1u32..)
+                .zip(storages)
+                .map(|(binding, buffer)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: buffer.as_entire_binding(),
+                }),
+        );
+        entries.push(wgpu::BindGroupEntry {
+            binding: 4,
+            resource: wgpu::BindingResource::TextureView(access_view),
+        });
+        entries.push(wgpu::BindGroupEntry {
+            binding: 5,
+            resource: self.access_uniform.as_entire_binding(),
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("planora-analysis"),
+            layout: &self.analysis_layout,
+            entries: &entries,
+        })
     }
 
     /// Legt die Puffer der Analyse an. `None`, wenn nichts zu zeichnen ist oder ein Puffer die
@@ -856,26 +1084,13 @@ impl GpuScene {
                 })
             })
             .collect();
-        let mut entries = vec![wgpu::BindGroupEntry {
-            binding: 0,
-            resource: self.analysis_params.as_entire_binding(),
-        }];
-        entries.extend((1u32..).zip(&storage_buffers).map(|(binding, buffer)| {
-            wgpu::BindGroupEntry {
-                binding,
-                resource: buffer.as_entire_binding(),
-            }
-        }));
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("planora-analysis"),
-            layout: &self.analysis_layout,
-            entries: &entries,
-        });
+        let bind_group = self.analysis_bind_group(device, &storage_buffers);
         Some(AnalysisGpu {
             vertex_buffer,
             vertex_count: data.vertices.len(),
             index_buffer,
             index_count,
+            storage_buffers,
             bind_group,
             bodies: data.bodies.clone(),
         })
@@ -951,7 +1166,14 @@ impl GpuScene {
         }
     }
 
-    fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) {
+    /// Schreibt alles für dieses Bild; liefert den Tiefendurchgang der Zugänglichkeit, falls
+    /// nötig (vor dem Hauptdurchgang abzuschicken).
+    fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cb: &ViewportCallback,
+    ) -> Option<wgpu::CommandBuffer> {
         let uniforms = Uniforms {
             view_proj: cb.view_proj,
             light_dir: [cb.light_dir[0], cb.light_dir[1], cb.light_dir[2], 0.0],
@@ -968,7 +1190,7 @@ impl GpuScene {
             self.upload(device, &cb.scene);
             self.uploaded_version = Some(cb.scene_version);
         }
-        self.update_analysis(device, queue, cb.analysis.as_ref());
+        let access_commands = self.update_analysis(device, queue, cb.analysis.as_ref());
         self.upload_caps(device, queue, cb.section.as_ref());
         self.upload_grid(device, queue, &cb.grid);
         self.upload_strokes(device, queue, &cb.strokes);
@@ -978,6 +1200,7 @@ impl GpuScene {
             .upload(device, queue, &cb.overlay.lines, 2);
         self.canvases
             .update(device, queue, &cb.canvases, &cb.canvas_textures);
+        access_commands
     }
 
     /// Schreibt die Füllrechtecke des Querschnitts für dieses Bild ([`cap_vertices`]); ohne
@@ -1092,6 +1315,11 @@ impl GpuScene {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(strokes));
             self.stroke_vertex_count = count;
         }
+    }
+
+    /// Ist gerade eine Analyse hochgeladen (für Tests)?
+    pub fn has_analysis(&self) -> bool {
+        self.analysis.is_some()
     }
 
     fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
@@ -1315,10 +1543,12 @@ impl egui_wgpu::CallbackTrait for ViewportCallback {
         _egui_encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        if let Some(gpu) = resources.get_mut::<GpuScene>() {
-            gpu.update(device, queue, self);
-        }
-        Vec::new()
+        // Der Tiefendurchgang der Zugänglichkeit läuft vor dem Hauptdurchgang.
+        resources
+            .get_mut::<GpuScene>()
+            .and_then(|gpu| gpu.update(device, queue, self))
+            .into_iter()
+            .collect()
     }
 
     fn paint(
@@ -1336,6 +1566,85 @@ impl egui_wgpu::CallbackTrait for ViewportCallback {
 #[cfg(test)]
 mod tests {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+    #[test]
+    fn access_texture_lives_only_with_maps() {
+        use super::{AccessStep, access_step};
+        use crate::access_map::{AccessLayerInput, AccessMaps};
+        let maps = |key| AccessMaps {
+            key,
+            layers: vec![AccessLayerInput::default()],
+        };
+        let empty = AccessMaps {
+            key: 7,
+            layers: Vec::new(),
+        };
+        // Erste Karten: Textur anlegen und rendern.
+        assert_eq!(
+            access_step(None, None, Some(&maps(1))),
+            AccessStep::Render { create: true }
+        );
+        // Gleicher Schlüssel (etwa nur Kamera bewegt): nichts.
+        assert_eq!(
+            access_step(Some(2), Some(1), Some(&maps(1))),
+            AccessStep::Nothing
+        );
+        // Neuer Schlüssel: neu rendern in die vorhandene Textur.
+        assert_eq!(
+            access_step(Some(2), Some(1), Some(&maps(2))),
+            AccessStep::Render { create: false }
+        );
+        // Keine Karten mehr (oder ohne Ebenen): Textur freigeben, dann nichts.
+        assert_eq!(access_step(Some(2), Some(2), None), AccessStep::Release);
+        assert_eq!(
+            access_step(Some(2), Some(2), Some(&empty)),
+            AccessStep::Release
+        );
+        assert_eq!(access_step(None, None, None), AccessStep::Nothing);
+        assert_eq!(access_step(None, None, Some(&empty)), AccessStep::Nothing);
+    }
+
+    #[test]
+    fn access_texture_falls_back_to_smaller_sizes() {
+        use crate::access_map::{access_fallback_sizes, access_texture_bytes};
+        assert_eq!(access_fallback_sizes(4096), vec![4096, 2048, 1024]);
+        assert_eq!(access_fallback_sizes(2048), vec![2048, 1024]);
+        assert_eq!(access_fallback_sizes(1024), vec![1024]);
+        assert_eq!(access_fallback_sizes(512), vec![512]);
+        // 64 MiB je Ebene bei 4096².
+        assert_eq!(access_texture_bytes(4096, 1), 64 * 1024 * 1024);
+        assert_eq!(access_texture_bytes(2048, 2), 32 * 1024 * 1024);
+    }
+
+    #[test]
+    fn access_texture_grows_with_the_layer_count() {
+        use super::{AccessStep, access_step, access_texture_layers};
+        use crate::access_map::{AccessLayerInput, AccessMaps};
+        let maps = |key, layers: usize| AccessMaps {
+            key,
+            layers: vec![AccessLayerInput::default(); layers],
+        };
+        // Mindestens 2 Ebenen (GL-Minimum), höchstens MAX_ACCESS_LAYERS.
+        assert_eq!(access_texture_layers(1), 2);
+        assert_eq!(access_texture_layers(2), 2);
+        assert_eq!(access_texture_layers(3), 3);
+        assert_eq!(access_texture_layers(4), 4);
+        assert_eq!(access_texture_layers(9), 4);
+        // Mehr Ebenen als die Textur hat: neu anlegen, auch bei gleichem Schlüssel.
+        assert_eq!(
+            access_step(Some(2), Some(1), Some(&maps(1, 3))),
+            AccessStep::Render { create: true }
+        );
+        // Weniger Ebenen als die Textur hat: sie bleibt (kein Neuanlegen).
+        assert_eq!(
+            access_step(Some(4), Some(1), Some(&maps(2, 1))),
+            AccessStep::Render { create: false }
+        );
+        assert_eq!(
+            access_step(Some(4), Some(2), Some(&maps(2, 1))),
+            AccessStep::Nothing
+        );
+    }
 
     #[test]
     fn buffers_above_the_device_limit_are_refused() {

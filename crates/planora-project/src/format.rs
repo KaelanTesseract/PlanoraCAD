@@ -237,6 +237,20 @@ where
     de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-min-radii"))
 }
 
+fn de_entformungen<'de, D>(d: D) -> Result<Vec<EntformungDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-drafts"))
+}
+
+fn de_zugaenglichkeiten<'de, D>(d: D) -> Result<Vec<ZugaenglichkeitDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_ANALYSES, || tr!("proj-l-material-accesses"))
+}
+
 /// Höchstzahl der Körper einer Schwerpunkt-Analyse, die beim Lesen überhaupt angenommen wird.
 pub const MAX_FILE_ANALYSIS_BODIES: usize = planora_feature::MAX_ANALYSIS_BODIES;
 
@@ -308,6 +322,22 @@ pub struct MaterialienDto {
         deserialize_with = "de_minimalradien"
     )]
     pub minimalradien: Vec<MinimalradiusDto>,
+    /// Entformschrägen-Analysen in Listenordnung (ab Format 32). Kennungen und Zähler teilen sich
+    /// mit den anderen Analysen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_entformungen"
+    )]
+    pub entformungen: Vec<EntformungDto>,
+    /// Zugänglichkeitsanalysen in Listenordnung (ab Format 32). Kennungen und Zähler teilen sich
+    /// mit den anderen Analysen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_zugaenglichkeiten"
+    )]
+    pub zugaenglichkeiten: Vec<ZugaenglichkeitDto>,
     /// Nächste Analysekennung; 0 oder fehlend heißt „aus den Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechste_analyse: u64,
@@ -546,6 +576,81 @@ pub struct MinimalradiusDto {
     /// „Scharfe Kanten“; fehlt, wenn aus.
     #[serde(default, skip_serializing_if = "is_false")]
     pub scharfe_kanten: bool,
+}
+
+/// Richtungsachse des Ursprungs in einer Richtung (ab Format 32).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RichtungsachseDto {
+    X,
+    Y,
+    Z,
+}
+
+/// Bezug einer Entformungs- oder Blickrichtung (ab Format 32): Ursprungsachse, Ebene, gerade
+/// Kante oder Fläche. Außen getaggt, z. B. `{"achse":"x"}`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum RichtungDto {
+    Achse(RichtungsachseDto),
+    Ebene(PlaneDto),
+    Kante(EdgeRefDto),
+    Flaeche(FaceRefDto),
+}
+
+/// Eine Entformschrägen-Analyse (ab Format 32). Winkel in Grad, auch bei ausgeschalteter
+/// Toleranzzone gespeichert; Schalterfelder stehen nur, wenn sie von der Vorgabe abweichen
+/// (sichtbar, nicht umgekehrt, Toleranz aus, normale Qualität).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct EntformungDto {
+    pub kennung: u64,
+    pub name: String,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
+    #[serde(default, deserialize_with = "de_analysis_bodies")]
+    pub koerper: Vec<[u64; 2]>,
+    pub richtung: RichtungDto,
+    /// Richtung umgekehrt; fehlt, wenn nicht.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub umkehren: bool,
+    pub winkel_start: f64,
+    pub winkel_stopp: f64,
+    /// Toleranzzone eingeschaltet; fehlt, wenn aus.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub toleranz: bool,
+    pub toleranz_start: f64,
+    pub toleranz_stopp: f64,
+    /// Deckkraft in Prozent, 0 bis 100.
+    pub deckkraft: u32,
+    /// „Hohe Qualität“; fehlt, wenn aus.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hohe_qualitaet: bool,
+}
+
+/// Welche Seiten eine Zugänglichkeitsanalyse prüft (ab Format 32).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ZugaenglichkeitSeitenDto {
+    Eins,
+    Umgekehrt,
+    Beide,
+}
+
+/// Eine Zugänglichkeitsanalyse (ab Format 32).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ZugaenglichkeitDto {
+    pub kennung: u64,
+    pub name: String,
+    /// Ausgeblendet; fehlt, wenn sichtbar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub aus: bool,
+    #[serde(default, deserialize_with = "de_analysis_bodies")]
+    pub koerper: Vec<[u64; 2]>,
+    pub richtung: RichtungDto,
+    pub seiten: ZugaenglichkeitSeitenDto,
+    /// Deckkraft in Prozent, 0 bis 100.
+    pub deckkraft: u32,
 }
 
 /// Fixierte Kamera einer Zebra-Analyse in Weltkoordinaten (mm): Augpunkt und Blickbasis,

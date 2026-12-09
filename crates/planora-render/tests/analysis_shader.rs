@@ -5,10 +5,11 @@
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use planora_render::analysis::{
     ANALYSIS_LIGHT, ANALYSIS_PARAMS_WGSL, ANALYSIS_WGSL, ANALYSIS_ZEBRA, AnalysisParams,
-    CURVATURE_GREY, CURVATURE_PALETTE, CURVATURE_WGSL, DEGENERATE_SIN, FACE_CONE, FACE_CYLINDER,
-    FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace, MAX_ANALYSIS_SLOTS,
-    MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, STRIPES_WGSL, SURFACE_EVAL_WGSL,
-    SURFACE_STUB_WGSL, StripeDirection, StripeFrame, UV_MARGIN, ZebraLook, analysis_shader_source,
+    CURVATURE_GREY, CURVATURE_PALETTE, CURVATURE_WGSL, DEGENERATE_SIN, DRAFT_WGSL, FACE_CONE,
+    FACE_CYLINDER, FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace,
+    MAX_ANALYSIS_SLOTS, MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, STRIPES_WGSL,
+    SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, StripeDirection, StripeFrame, UV_MARGIN, ZebraLook,
+    analysis_shader_source,
 };
 use planora_render::gpu::viewport_shader_source;
 
@@ -220,6 +221,7 @@ fn subsample_offsets_exist_once() {
         ("surface_stub.wgsl", SURFACE_STUB_WGSL),
         ("analysis.wgsl", ANALYSIS_WGSL),
         ("curvature.wgsl", CURVATURE_WGSL),
+        ("draft.wgsl", DRAFT_WGSL),
     ] {
         assert!(
             !alone.contains("-0.375"),
@@ -251,6 +253,10 @@ fn subsample_offsets_exist_once() {
     assert!(
         CURVATURE_WGSL.contains("SUBSAMPLE_OFFSETS["),
         "curvature_pixel must read SUBSAMPLE_OFFSETS"
+    );
+    assert!(
+        DRAFT_WGSL.contains("SUBSAMPLE_OFFSETS["),
+        "draft_pixel must read SUBSAMPLE_OFFSETS"
     );
 }
 

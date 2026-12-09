@@ -25,6 +25,10 @@ use planora_exchange::{
 };
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
 use planora_feature::{
+    AccessSides, AccessibilityDef, CurvatureDef, CurvatureKind, CurvatureStyle, DirectionRef,
+    DraftDef, MinRadiusDef, PullDirection,
+};
+use planora_feature::{
     Analysis, AnalysisKind, BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CopySource,
     CopyTarget, CurveSource, DocAppearances, DocMaterials, EdgeCopy, EdgeRef, FaceAppearance,
     FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId, IncludeRef,
@@ -36,7 +40,6 @@ use planora_feature::{
     StepShape, StepShapeId, SurfaceProjection, VertexRef, Visibility, field_keys, image_hash,
     step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
-use planora_feature::{CurvatureDef, CurvatureKind, CurvatureStyle, MinRadiusDef};
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody,
     PluginRecipe, PluginSection, SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup,
@@ -65,7 +68,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 31;
+pub const FORMAT_VERSION: u32 = 32;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -76,7 +79,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 31
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 32
+/// mit mindestens einer Entformschrägen- oder Zugänglichkeitsanalyse (Entformung 10g), 31
 /// mit mindestens einer Krümmungskarte oder Minimalradius-Analyse (Krümmung 10f), 30
 /// mit mindestens einer Zebra-Analyse (Zebra 10e), 29 mit mindestens einer Querschnittanalyse
 /// (Querschnitt 10c; Schwerpunkte allein bleiben bei 25), 28 mit mindestens einer
@@ -125,8 +129,16 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    // Krümmungskarten und Minimalradius-Analysen (31) stehen vor den Zebras (30).
+    // Entformschrägen- und Zugänglichkeitsanalysen (32) stehen vor den Krümmungskarten und
+    // Minimalradius-Analysen (31), diese vor den Zebras (30).
     if s.materials
+        .analyses
+        .iter()
+        .any(|a| a.draft().is_some() || a.accessibility().is_some())
+    {
+        32
+    } else if s
+        .materials
         .analyses
         .iter()
         .any(|a| a.curvature().is_some() || a.min_radius().is_some())
@@ -3296,6 +3308,16 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
             .iter()
             .filter_map(|a| a.min_radius().map(|def| min_radius_to(a, def)))
             .collect(),
+        entformungen: m
+            .analyses
+            .iter()
+            .filter_map(|a| a.draft().map(|def| draft_to(a, def)))
+            .collect(),
+        zugaenglichkeiten: m
+            .analyses
+            .iter()
+            .filter_map(|a| a.accessibility().map(|def| access_to(a, def)))
+            .collect(),
         naechste_analyse: u64::from(m.next_analysis),
     })
 }
@@ -3378,6 +3400,130 @@ fn min_radius_to(a: &Analysis, def: &MinRadiusDef) -> MinimalradiusDto {
         deckkraft: def.opacity_pct,
         scharfe_kanten: def.sharp_edges,
     }
+}
+
+fn direction_to(d: &DirectionRef) -> RichtungDto {
+    match d {
+        DirectionRef::Axis(a) => RichtungDto::Achse(match a {
+            StdAxis::X => RichtungsachseDto::X,
+            StdAxis::Y => RichtungsachseDto::Y,
+            StdAxis::Z => RichtungsachseDto::Z,
+        }),
+        DirectionRef::Plane(b) => RichtungDto::Ebene(base_to(b)),
+        DirectionRef::Edge(e) => RichtungDto::Kante(edge_to(e)),
+        DirectionRef::Face(f) => RichtungDto::Flaeche(face_to(f)),
+    }
+}
+
+fn direction_from(origin: &str, name: &str, d: &RichtungDto) -> Result<DirectionRef> {
+    Ok(match d {
+        RichtungDto::Achse(a) => DirectionRef::Axis(match a {
+            RichtungsachseDto::X => StdAxis::X,
+            RichtungsachseDto::Y => StdAxis::Y,
+            RichtungsachseDto::Z => StdAxis::Z,
+        }),
+        RichtungDto::Ebene(b) => DirectionRef::Plane(base_from(origin, name, b)?),
+        RichtungDto::Kante(e) => DirectionRef::Edge(edge_from(origin, name, e)?),
+        RichtungDto::Flaeche(f) => DirectionRef::Face(face_from(origin, name, f)?),
+    })
+}
+
+fn draft_to(a: &Analysis, def: &DraftDef) -> EntformungDto {
+    EntformungDto {
+        kennung: u64::from(a.id),
+        name: a.name.clone(),
+        aus: !a.visible,
+        koerper: body_keys_to(&def.bodies),
+        richtung: direction_to(&def.direction.reference),
+        umkehren: def.direction.flip,
+        winkel_start: def.angle_neg,
+        winkel_stopp: def.angle_pos,
+        toleranz: def.tolerance,
+        toleranz_start: def.tolerance_neg,
+        toleranz_stopp: def.tolerance_pos,
+        deckkraft: def.opacity_pct,
+        hohe_qualitaet: def.high_quality,
+    }
+}
+
+fn access_to(a: &Analysis, def: &AccessibilityDef) -> ZugaenglichkeitDto {
+    ZugaenglichkeitDto {
+        kennung: u64::from(a.id),
+        name: a.name.clone(),
+        aus: !a.visible,
+        koerper: body_keys_to(&def.bodies),
+        richtung: direction_to(&def.direction),
+        seiten: match def.sides {
+            AccessSides::One => ZugaenglichkeitSeitenDto::Eins,
+            AccessSides::Flipped => ZugaenglichkeitSeitenDto::Umgekehrt,
+            AccessSides::Both => ZugaenglichkeitSeitenDto::Beide,
+        },
+        deckkraft: def.opacity_pct,
+    }
+}
+
+/// Liest eine Entformschrägen-Analyse wie [`curvature_from`] eine Krümmungskarte; ungültige
+/// Winkel ([`DraftDef::is_valid`]) oder ein zu langer Name lehnen die Datei ab.
+fn draft_from(origin: &str, id: u32, e: &EntformungDto, bodies: Vec<BodyKey>) -> Result<Analysis> {
+    let mut seen = HashSet::new();
+    let def = DraftDef {
+        bodies: bodies.into_iter().filter(|b| seen.insert(*b)).collect(),
+        direction: PullDirection {
+            reference: direction_from(origin, &e.name, &e.richtung)?,
+            flip: e.umkehren,
+        },
+        angle_neg: e.winkel_start,
+        angle_pos: e.winkel_stopp,
+        tolerance: e.toleranz,
+        tolerance_neg: e.toleranz_start,
+        tolerance_pos: e.toleranz_stopp,
+        opacity_pct: e.deckkraft,
+        high_quality: e.hohe_qualitaet,
+    };
+    if !def.is_valid() || e.name.chars().count() > MAX_MATERIAL_TEXT_CHARS {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-draft-bad", name = e.name.as_str()),
+        ));
+    }
+    Ok(Analysis {
+        id,
+        name: e.name.clone(),
+        visible: !e.aus,
+        kind: AnalysisKind::Draft(def),
+    })
+}
+
+/// Liest eine Zugänglichkeitsanalyse wie [`draft_from`] eine Entformschrägen-Analyse.
+fn access_from(
+    origin: &str,
+    id: u32,
+    z: &ZugaenglichkeitDto,
+    bodies: Vec<BodyKey>,
+) -> Result<Analysis> {
+    let mut seen = HashSet::new();
+    let def = AccessibilityDef {
+        bodies: bodies.into_iter().filter(|b| seen.insert(*b)).collect(),
+        direction: direction_from(origin, &z.name, &z.richtung)?,
+        sides: match z.seiten {
+            ZugaenglichkeitSeitenDto::Eins => AccessSides::One,
+            ZugaenglichkeitSeitenDto::Umgekehrt => AccessSides::Flipped,
+            ZugaenglichkeitSeitenDto::Beide => AccessSides::Both,
+        },
+        opacity_pct: z.deckkraft,
+    };
+    if !def.is_valid() || z.name.chars().count() > MAX_MATERIAL_TEXT_CHARS {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-access-bad", name = z.name.as_str()),
+        ));
+    }
+    Ok(Analysis {
+        id,
+        name: z.name.clone(),
+        visible: !z.aus,
+        kind: AnalysisKind::Accessibility(def),
+    })
 }
 
 /// Liest eine Krümmungskarte wie das Dokumentmodell sie hält: doppelte Körper zählen einmal
@@ -3566,7 +3712,9 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         + d.querschnitte.len()
         + d.zebras.len()
         + d.kruemmungen.len()
-        + d.minimalradien.len();
+        + d.minimalradien.len()
+        + d.entformungen.len()
+        + d.zugaenglichkeiten.len();
     if total > MAX_FILE_ANALYSES {
         return Err(bad(tr!(
             "proj-too-many",
@@ -3582,10 +3730,10 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             .filter(|&id| id != 0)
             .ok_or_else(bad_id)
     };
-    // Die fünf Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach
+    // Die sieben Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach
     // Kennung: Immer kommt der Listenkopf mit der kleinsten Kennung (bei Gleichstand die frühere
     // Liste), die Reihenfolge je Liste bleibt.
-    let (mut i, mut j, mut k, mut u, mut v) = (0, 0, 0, 0, 0);
+    let (mut i, mut j, mut k, mut u, mut v, mut w, mut x) = (0, 0, 0, 0, 0, 0, 0);
     loop {
         let heads = [
             d.analysen.get(i).map(|a| a.kennung),
@@ -3593,6 +3741,8 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             d.zebras.get(k).map(|z| z.kennung),
             d.kruemmungen.get(u).map(|c| c.kennung),
             d.minimalradien.get(v).map(|r| r.kennung),
+            d.entformungen.get(w).map(|e| e.kennung),
+            d.zugaenglichkeiten.get(x).map(|z| z.kennung),
         ];
         let Some((list, _)) = heads
             .iter()
@@ -3630,11 +3780,23 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
                 let bodies = c.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
                 analyses.push(curvature_from(origin, id_of(c.kennung)?, c, bodies)?);
             }
-            _ => {
+            4 => {
                 let r = &d.minimalradien[v];
                 v += 1;
                 let bodies = r.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
                 analyses.push(min_radius_from(origin, id_of(r.kennung)?, r, bodies)?);
+            }
+            5 => {
+                let e = &d.entformungen[w];
+                w += 1;
+                let bodies = e.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
+                analyses.push(draft_from(origin, id_of(e.kennung)?, e, bodies)?);
+            }
+            _ => {
+                let z = &d.zugaenglichkeiten[x];
+                x += 1;
+                let bodies = z.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
+                analyses.push(access_from(origin, id_of(z.kennung)?, z, bodies)?);
             }
         }
     }
@@ -3647,13 +3809,16 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         }
         seen_visible |= a.visible;
     }
-    // Mit Querschnitten, Zebras, Krümmungskarten oder Minimalradius-Analysen muss jede Kennung
+    // Mit Querschnitten, Zebras, Krümmungs-, Minimalradius-, Entformungs- oder Zugänglichkeits-
+    // analysen muss jede Kennung
     // einmalig sein (die Listen teilen sich den Zähler); reine Schwerpunkt-Dateien (Format 25)
     // bleiben so nachsichtig wie bisher.
     if !d.querschnitte.is_empty()
         || !d.zebras.is_empty()
         || !d.kruemmungen.is_empty()
         || !d.minimalradien.is_empty()
+        || !d.entformungen.is_empty()
+        || !d.zugaenglichkeiten.is_empty()
     {
         let mut ids = HashSet::new();
         if !analyses.iter().all(|a| ids.insert(a.id)) {
@@ -5698,6 +5863,22 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         return Err(ProjectError::corrupt(
             origin,
             tr!("proj-since-format", what = what, format = "31"),
+        ));
+    }
+    if file.format < 32
+        && let Some(what) = file.materialien.as_ref().and_then(|m| {
+            if !m.entformungen.is_empty() {
+                Some(tr!("proj-l-material-drafts"))
+            } else if !m.zugaenglichkeiten.is_empty() {
+                Some(tr!("proj-l-material-accesses"))
+            } else {
+                None
+            }
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-since-format", what = what, format = "32"),
         ));
     }
     let timeline_groups = timeline_groups_from(origin, &file)?;
