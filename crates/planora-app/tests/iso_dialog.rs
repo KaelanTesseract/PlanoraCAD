@@ -1255,3 +1255,72 @@ fn clicks_on_nothing_and_on_edges_add_nothing() {
     assert_eq!(r.targets(), vec![]);
     assert!(r.state().message.is_none());
 }
+
+#[test]
+fn clicks_reuse_the_resolved_targets_of_the_list() {
+    // Ein Klick löst die Ziele der Liste nicht je Eintrag neu auf: Sie liegen in `iso_pick.spots`,
+    // und nach dem Entfernen oder Anhängen eines Ziels kommt nur das Neue dazu.
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let mut targets = Vec::new();
+    for body in 0..2 {
+        for n in 0..6 {
+            targets.push(face_target(&s, body, n));
+        }
+    }
+    let n_targets = targets.len();
+    let mut dialog = IsoDialog::new(targets);
+    s.iso_pick = Some(iso_dialog::IsoPick::default());
+    let before = iso_dialog::face_resolutions();
+    iso_dialog::refresh_spots(&mut s, &dialog.def);
+    assert_eq!(
+        iso_dialog::face_resolutions() - before,
+        n_targets,
+        "first pass resolves each target once"
+    );
+    let face_of =
+        |s: &AppState, body: usize, n: usize| s.bodies[body].solid.faces.iter().nth(n).unwrap().0;
+    // Klick auf ein Ziel der Liste: nimmt es heraus, mit einer einzigen Auflösung (des Klicks).
+    let before = iso_dialog::face_resolutions();
+    let face = face_of(&s, 0, 2);
+    dialog.click(&s, IsoClick::Face { body: 0, face }).unwrap();
+    assert_eq!(dialog.def.targets.len(), n_targets - 1, "toggled off");
+    assert_eq!(
+        iso_dialog::face_resolutions() - before,
+        1,
+        "click resolves only its own face"
+    );
+    // Die Liste ist um ein Ziel kürzer: das Auffrischen kostet nichts.
+    let before = iso_dialog::face_resolutions();
+    iso_dialog::refresh_spots(&mut s, &dialog.def);
+    assert_eq!(
+        iso_dialog::face_resolutions() - before,
+        0,
+        "removal re-resolves nothing"
+    );
+    // Klick auf ein Ziel, das nicht in der Liste steht: nimmt es auf, zwei Auflösungen (Klick
+    // und Aufnahme), nicht je Listenziel.
+    let before = iso_dialog::face_resolutions();
+    dialog.click(&s, IsoClick::Face { body: 0, face }).unwrap();
+    assert_eq!(dialog.def.targets.len(), n_targets, "toggled on");
+    assert!(
+        iso_dialog::face_resolutions() - before <= 2,
+        "click resolved {} faces for a list of {n_targets}",
+        iso_dialog::face_resolutions() - before
+    );
+    let before = iso_dialog::face_resolutions();
+    iso_dialog::refresh_spots(&mut s, &dialog.def);
+    assert_eq!(
+        iso_dialog::face_resolutions() - before,
+        1,
+        "only the appended target is new"
+    );
+    // Die gemerkten Ziele stimmen mit denen einer frischen Auflösung überein.
+    let spots = s.iso_pick.as_ref().unwrap().spots.clone();
+    s.iso_pick = Some(iso_dialog::IsoPick::default());
+    iso_dialog::refresh_spots(&mut s, &dialog.def);
+    assert_eq!(s.iso_pick.as_ref().unwrap().spots, spots);
+    assert_eq!(spots.len(), n_targets);
+    assert!(spots.iter().all(Option::is_some));
+}

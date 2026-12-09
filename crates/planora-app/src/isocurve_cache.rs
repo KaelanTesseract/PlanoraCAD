@@ -87,6 +87,25 @@ impl IsoCache {
         self.memo.get(&owner).map(|m| &m.resolved)
     }
 
+    /// Wie [`IsoCache::resolved`], aber nur, wenn das gemerkte Ergebnis zu Stand, Ausblendungen
+    /// und Eingaben `def` passt (sonst hat [`update`] diese Analyse noch nicht gesehen).
+    pub fn resolved_for(
+        &self,
+        state: &AppState,
+        owner: Owner,
+        def: &IsocurveDef,
+    ) -> Option<&Resolved<(usize, Id<Face>)>> {
+        let m = self.memo.get(&owner)?;
+        let fresh = m.revision == state.bodies_revision
+            && m.def == *def
+            && m.hidden.len() == state.bodies.len()
+            && m.hidden
+                .iter()
+                .enumerate()
+                .all(|(i, &h)| h == state.is_body_hidden(i));
+        fresh.then_some(&m.resolved)
+    }
+
     /// Holt fertige Aufträge ab (mit `block` wartend); `true` = es läuft noch einer.
     fn poll(&mut self, block: bool) -> bool {
         let mut busy = false;

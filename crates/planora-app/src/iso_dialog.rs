@@ -13,7 +13,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::inspect_windows::{self, InspectWindow};
 use crate::mass_cache::body_index;
 use crate::measure_target::MeasureTarget;
-use crate::shape_targets::IsoPreview;
+use crate::shape_targets::{IsoPreview, merge_resolved};
 use crate::state::{AppState, PickFilter};
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
@@ -27,6 +27,18 @@ use planora_i18n::tr;
 use planora_kernel::{Face, Id, Solid};
 use planora_render::Pick;
 use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, COMB_SCALE_MIN};
+use std::cell::Cell;
+
+thread_local! {
+    /// Zahl der aufgelösten Flächenverweise dieses Fadens (für Tests: ein Klick löst nicht je
+    /// Listenziel neu auf).
+    static FACE_RESOLUTIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Wie oft dieser Faden einen Flächenverweis des Fensters aufgelöst hat (für Tests).
+pub fn face_resolutions() -> usize {
+    FACE_RESOLUTIONS.with(Cell::get)
+}
 
 /// Ein Klick des Benutzers auf ein Ziel, noch nicht vom Fenster abgeholt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,9 +83,47 @@ pub struct IsoDialog {
 /// Körperindex und Fläche, auf die `r` verweist.
 fn face_spot(state: &AppState, r: &FaceRef) -> Option<(usize, Id<Face>)> {
     let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
-    resolve_face(&solids, r, &state.kernel.tolerance)
+    face_spot_in(state, &solids, r)
+}
+
+/// Wie [`face_spot`] mit schon gesammelten Körpern (ein Durchgang über viele Ziele sammelt sie
+/// nur einmal).
+fn face_spot_in(state: &AppState, solids: &[&Solid], r: &FaceRef) -> Option<(usize, Id<Face>)> {
+    FACE_RESOLUTIONS.with(|n| n.set(n.get() + 1));
+    resolve_face(solids, r, &state.kernel.tolerance)
         .ok()
         .map(|f| (f.body, f.face))
+}
+
+/// Die aufgelösten Ziele des Fensters für genau diese `targets` am aktuellen Stand der Körper,
+/// wenn das Fenster sie schon aufgelöst hat ([`refresh_spots`]).
+fn known_spots<'a>(state: &'a AppState, targets: &[SurfaceTarget]) -> Option<&'a [Spot]> {
+    let pick = state.iso_pick.as_ref()?;
+    let (rev, known) = pick.memo.as_ref()?;
+    (*rev == state.bodies_revision && known == targets && pick.spots.len() == targets.len())
+        .then_some(pick.spots.as_slice())
+}
+
+/// Körperindex und Fläche je Flächenziel von `targets` (Körperziele und nicht auflösbare
+/// Flächen: `None`). Aus den gemerkten Zielen des Fensters, nur sonst frisch aufgelöst.
+fn face_spots(state: &AppState, targets: &[SurfaceTarget]) -> Vec<Option<(usize, Id<Face>)>> {
+    if let Some(known) = known_spots(state, targets) {
+        return known
+            .iter()
+            .map(|s| match s {
+                Some((b, Some(f))) => Some((*b, *f)),
+                _ => None,
+            })
+            .collect();
+    }
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    targets
+        .iter()
+        .map(|t| match t {
+            SurfaceTarget::Face(r) => face_spot_in(state, &solids, r),
+            SurfaceTarget::Body(_) => None,
+        })
+        .collect()
 }
 
 /// Nimmt das Ziel `t` in `def` auf (ohne Doppelte):
@@ -92,9 +142,14 @@ pub fn add_target(state: &AppState, def: &mut IsocurveDef, t: SurfaceTarget) -> 
                 return Ok(());
             }
             if let Some(i) = index {
-                def.targets.retain(|x| match x {
-                    SurfaceTarget::Face(r) => face_spot(state, r).is_none_or(|(b, _)| b != i),
-                    SurfaceTarget::Body(_) => true,
+                let spots = face_spots(state, &def.targets);
+                let mut at = 0;
+                def.targets.retain(|x| {
+                    at += 1;
+                    match x {
+                        SurfaceTarget::Face(_) => spots[at - 1].is_none_or(|(b, _)| b != i),
+                        SurfaceTarget::Body(_) => true,
+                    }
                 });
             }
             def.targets.push(t);
@@ -109,10 +164,7 @@ pub fn add_target(state: &AppState, def: &mut IsocurveDef, t: SurfaceTarget) -> 
                     SurfaceTarget::Body(k) => body_index(state, *k) == Some(b),
                     SurfaceTarget::Face(_) => false,
                 });
-                let twice = def.targets.iter().any(|x| match x {
-                    SurfaceTarget::Face(o) => face_spot(state, o) == Some((b, face)),
-                    SurfaceTarget::Body(_) => false,
-                });
+                let twice = face_spots(state, &def.targets).contains(&Some((b, face)));
                 if whole || twice {
                     return Ok(());
                 }
@@ -253,11 +305,16 @@ impl IsoDialog {
             SurfaceTarget::Body(_) => self.def.targets.iter().position(|x| x == t),
             SurfaceTarget::Face(r) => {
                 let spot = face_spot(state, r);
-                self.def.targets.iter().position(|x| match (x, spot) {
-                    (SurfaceTarget::Face(o), Some(s)) => face_spot(state, o) == Some(s),
-                    (SurfaceTarget::Face(o), None) => o == r,
-                    _ => false,
-                })
+                let known = face_spots(state, &self.def.targets);
+                self.def
+                    .targets
+                    .iter()
+                    .zip(known)
+                    .position(|(x, k)| match (x, spot) {
+                        (SurfaceTarget::Face(_), Some(s)) => k == Some(s),
+                        (SurfaceTarget::Face(o), None) => o == r,
+                        _ => false,
+                    })
             }
         }
     }
@@ -525,7 +582,7 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
 
 /// Löst die Ziele von `def` auf, wenn sich Körper oder Ziele seit dem letzten Mal geändert
 /// haben (ein Auflösen je Ziel ist nicht billig, die Liste kann 1000 Flächen haben).
-fn refresh_spots(state: &mut AppState, def: &IsocurveDef) {
+pub fn refresh_spots(state: &mut AppState, def: &IsocurveDef) {
     let Some(pick) = state.iso_pick.as_ref() else {
         return;
     };
@@ -536,14 +593,18 @@ fn refresh_spots(state: &mut AppState, def: &IsocurveDef) {
     if current {
         return;
     }
-    let spots: Vec<Spot> = def
-        .targets
-        .iter()
-        .map(|t| match t {
-            SurfaceTarget::Body(key) => body_index(state, *key).map(|i| (i, None)),
-            SurfaceTarget::Face(r) => face_spot(state, r).map(|(b, f)| (b, Some(f))),
-        })
-        .collect();
+    // Ziele, die schon am selben Stand aufgelöst sind, bleiben; aufgelöst wird nur Neues.
+    let old = pick
+        .memo
+        .as_ref()
+        .filter(|(rev, _)| *rev == state.bodies_revision)
+        .filter(|(_, targets)| targets.len() == pick.spots.len())
+        .map(|(_, targets)| (targets.as_slice(), pick.spots.as_slice()));
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    let spots: Vec<Spot> = merge_resolved(old, &def.targets, |t| match t {
+        SurfaceTarget::Body(key) => body_index(state, *key).map(|i| (i, None)),
+        SurfaceTarget::Face(r) => face_spot_in(state, &solids, r).map(|(b, f)| (b, Some(f))),
+    });
     let memo = Some((state.bodies_revision, def.targets.clone()));
     if let Some(pick) = state.iso_pick.as_mut() {
         pick.spots = spots;
@@ -646,6 +707,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         .map(|p| std::mem::take(&mut p.clicked))
         .unwrap_or_default();
     for c in clicks {
+        // Die Ziele der Liste sind schon aufgelöst; ein Klick löst nur Neues auf.
+        refresh_spots(&mut tab.state, &dialog.def);
         if let Err(text) = dialog.click(&tab.state, c) {
             tab.state.message = Some(text);
         }

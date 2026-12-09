@@ -356,3 +356,25 @@ fn memo_drops_entries_of_invisible_owners() {
     assert!(shape_view::drawn(&s, Owner::Analysis(id)).is_none());
     assert!(strokes_of(&s).is_empty());
 }
+
+#[test]
+fn view_reuses_the_targets_the_cache_already_resolved() {
+    // `isocurve_cache::update` löst die Ziele auf und merkt sie; die Ansicht baut ihre Linien
+    // daraus, ohne dieselben Ziele noch einmal aufzulösen.
+    let mut s = cylinder_state();
+    let id = add_body_iso(&mut s);
+    isocurve_cache::settle(&mut s);
+    let before = planora_app::shape_targets::iso_resolutions();
+    shape_view::sync(&mut s);
+    assert_eq!(
+        planora_app::shape_targets::iso_resolutions() - before,
+        0,
+        "sync resolved the targets again"
+    );
+    assert!(!drawn_of(&s, id).u_lines.is_empty(), "lines still drawn");
+    // Ohne gemerktes Ergebnis (kein `update` gelaufen) fällt die Ansicht auf das Auflösen zurück.
+    let mut t = cylinder_state();
+    let id = add_body_iso(&mut t);
+    shape_view::sync(&mut t);
+    assert!(drawn_of(&t, id).u_lines.is_empty(), "nothing computed yet");
+}

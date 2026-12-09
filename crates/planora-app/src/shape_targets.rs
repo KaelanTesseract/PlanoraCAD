@@ -11,7 +11,19 @@ use crate::state::{AppState, BodyKind};
 use crate::zebra::Owner;
 use planora_feature::{CombAnalysisDef, IsocurveDef, SurfaceTarget, resolve_edge, resolve_face};
 use planora_kernel::{Edge, Face, Id, Solid};
+use std::cell::Cell;
 use std::collections::HashSet;
+
+thread_local! {
+    /// Zahl der Aufrufe von [`resolve_iso`] dieses Fadens (für Tests: die Ansicht löst die Ziele
+    /// nicht ein zweites Mal auf).
+    static ISO_RESOLUTIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Wie oft dieser Faden [`resolve_iso`] aufgerufen hat (für Tests).
+pub fn iso_resolutions() -> usize {
+    ISO_RESOLUTIONS.with(Cell::get)
+}
 
 /// Vorschau des offenen Fensters „Isokurven“: neue Analyse (`editing == None`) oder die
 /// bearbeitete Analyse `editing` mit den Eingaben des Fensters.
@@ -45,6 +57,33 @@ impl<T> Default for Resolved<T> {
     }
 }
 
+/// Löst `new` auf und übernimmt dabei die Ergebnisse aus `old` (Ziele und ihre Ergebnisse am
+/// selben Stand der Körper), soweit ein Ziel dort noch vorkommt. Die Reihenfolge der übrigen
+/// Ziele muss die von `old` sein (Entfernen und Anhängen); `resolve` läuft nur für neue Ziele.
+pub fn merge_resolved<T: PartialEq, S: Clone>(
+    old: Option<(&[T], &[S])>,
+    new: &[T],
+    mut resolve: impl FnMut(&T) -> S,
+) -> Vec<S> {
+    let (old_targets, old_spots) = old.unwrap_or((&[], &[]));
+    let mut from = 0;
+    new.iter()
+        .map(|t| {
+            match old_targets[from.min(old_targets.len())..]
+                .iter()
+                .position(|o| o == t)
+            {
+                Some(k) => {
+                    let s = old_spots[from + k].clone();
+                    from += k + 1;
+                    s
+                }
+                None => resolve(t),
+            }
+        })
+        .collect()
+}
+
 /// Wird der Körper `i` überhaupt gezeichnet und gerechnet (sichtbar, B-rep)?
 fn usable(state: &AppState, i: usize) -> bool {
     !state.is_body_hidden(i) && state.bodies[i].kind != BodyKind::Mesh
@@ -52,6 +91,7 @@ fn usable(state: &AppState, i: usize) -> bool {
 
 /// Löst die Ziele der Isokurven auf: je Fläche (Körperindex, Fläche), ohne Doppelte.
 pub fn resolve_iso(state: &AppState, def: &IsocurveDef) -> Resolved<(usize, Id<Face>)> {
+    ISO_RESOLUTIONS.with(|n| n.set(n.get() + 1));
     let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
     let mut out = Resolved::default();
     // Körper, die als Ganzes Ziel sind (auch ausgeblendete): ihre Einzelflächen entfallen.

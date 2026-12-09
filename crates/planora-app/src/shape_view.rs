@@ -62,8 +62,17 @@ pub struct ShapeMemoEntry {
 
 /// Baut die Linien der Isokurven aus den Ergebnissen des Caches; Flächen ohne Ergebnis (noch in
 /// Arbeit oder gescheitert) fehlen.
-fn build_iso(state: &AppState, def: &IsocurveDef) -> (ShapeDrawn, usize) {
-    let resolved = resolve_iso(state, def);
+fn build_iso(state: &AppState, owner: Owner, def: &IsocurveDef) -> (ShapeDrawn, usize) {
+    // Die Ziele hat `isocurve_cache::update` im selben Bild schon aufgelöst und gemerkt; neu
+    // aufgelöst wird nur, wenn dieser Stand fehlt.
+    let fallback;
+    let resolved = match state.iso_cache.resolved_for(state, owner, def) {
+        Some(r) => r,
+        None => {
+            fallback = resolve_iso(state, def);
+            &fallback
+        }
+    };
     let params = def.params();
     let results: Vec<Arc<FaceIso>> = resolved
         .items
@@ -146,7 +155,7 @@ pub fn sync(state: &mut AppState) {
             continue;
         }
         let (drawn, missing) = match &key.def {
-            ShapeDef::Iso(def) => build_iso(state, def),
+            ShapeDef::Iso(def) => build_iso(state, owner, def),
             ShapeDef::Comb(def) => build_comb(state, def),
         };
         memo.insert(

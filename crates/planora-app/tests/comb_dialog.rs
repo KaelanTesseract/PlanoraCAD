@@ -860,3 +860,63 @@ fn edges_of_a_def_resolve_for_outlines() {
     assert_eq!(spots, vec![Some((0, e0))]);
     assert!(!comb_dialog::pick_outlines(r.state(), SCREEN).is_empty());
 }
+
+#[test]
+fn clicks_reuse_the_resolved_edges_of_the_list() {
+    // Ein Klick löst die Kanten der Liste nicht je Eintrag neu auf: Sie liegen in
+    // `comb_pick.spots`, nach dem Entfernen oder Anhängen kommt nur das Neue dazu.
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let mut refs = Vec::new();
+    let mut ids = Vec::new();
+    for body in 0..2 {
+        for (e, _) in s.bodies[body].solid.edges.iter() {
+            refs.push(EdgeRef::from_edge(&s.bodies[body].solid, e, &s.kernel.tolerance).unwrap());
+            ids.push((body, e));
+        }
+    }
+    let n = refs.len();
+    let mut dialog = CombDialog::new(refs);
+    s.comb_pick = Some(comb_dialog::CombPick::default());
+    let before = comb_dialog::edge_resolutions();
+    comb_dialog::refresh_spots(&mut s, &dialog.def);
+    assert_eq!(
+        comb_dialog::edge_resolutions() - before,
+        n,
+        "first pass: once each"
+    );
+    let (body, edge) = ids[3];
+    // Klick auf eine Kante der Liste: nimmt sie heraus, ohne eine Kante der Liste aufzulösen.
+    let before = comb_dialog::edge_resolutions();
+    dialog.click(&s, body, edge).unwrap();
+    assert_eq!(dialog.def.edges.len(), n - 1, "toggled off");
+    assert_eq!(
+        comb_dialog::edge_resolutions() - before,
+        0,
+        "list edges come from the spots"
+    );
+    let before = comb_dialog::edge_resolutions();
+    comb_dialog::refresh_spots(&mut s, &dialog.def);
+    assert_eq!(
+        comb_dialog::edge_resolutions() - before,
+        0,
+        "removal re-resolves nothing"
+    );
+    // Wieder hinein: auch das löst nichts je Listenkante auf; das Auffrischen nur die neue.
+    let before = comb_dialog::edge_resolutions();
+    dialog.click(&s, body, edge).unwrap();
+    assert_eq!(dialog.def.edges.len(), n, "toggled on");
+    assert_eq!(comb_dialog::edge_resolutions() - before, 0);
+    let before = comb_dialog::edge_resolutions();
+    comb_dialog::refresh_spots(&mut s, &dialog.def);
+    assert_eq!(
+        comb_dialog::edge_resolutions() - before,
+        1,
+        "only the appended edge is new"
+    );
+    let spots = s.comb_pick.as_ref().unwrap().spots.clone();
+    assert_eq!(spots.len(), n);
+    assert!(spots.iter().all(Option::is_some));
+    assert!(spots.contains(&Some((body, edge))));
+}

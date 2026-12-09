@@ -11,7 +11,7 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::inspect_windows::{self, InspectWindow};
 use crate::measure_target::MeasureTarget;
-use crate::shape_targets::CombPreview;
+use crate::shape_targets::{CombPreview, merge_resolved};
 use crate::state::{AppState, PickFilter};
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
@@ -21,6 +21,18 @@ use planora_i18n::tr;
 use planora_kernel::{Edge, Id, Solid};
 use planora_render::Pick;
 use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, COMB_SCALE_MIN};
+use std::cell::Cell;
+
+thread_local! {
+    /// Zahl der aufgelösten Kantenverweise dieses Fadens (für Tests: ein Klick löst nicht je
+    /// Listenkante neu auf).
+    static EDGE_RESOLUTIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Wie oft dieser Faden einen Kantenverweis des Fensters aufgelöst hat (für Tests).
+pub fn edge_resolutions() -> usize {
+    EDGE_RESOLUTIONS.with(Cell::get)
+}
 
 /// Eine aufgelöste Kante: Körperindex und Kante; `None`, wenn sich der Verweis nicht mehr
 /// auflösen lässt.
@@ -47,11 +59,22 @@ pub struct CombDialog {
 }
 
 /// Körperindex und Kante, auf die `r` verweist.
-fn edge_spot(state: &AppState, r: &EdgeRef) -> EdgeSpot {
-    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
-    resolve_edge(&solids, r, &state.kernel.tolerance)
+/// Die Körper werden vom Aufrufer einmal gesammelt (ein Durchgang über viele Kanten braucht sie
+/// nur einmal).
+fn edge_spot_in(state: &AppState, solids: &[&Solid], r: &EdgeRef) -> EdgeSpot {
+    EDGE_RESOLUTIONS.with(|n| n.set(n.get() + 1));
+    resolve_edge(solids, r, &state.kernel.tolerance)
         .ok()
         .map(|e| (e.body, e.edge))
+}
+
+/// Die aufgelösten Kanten des Fensters für genau diese `edges` am aktuellen Stand der Körper,
+/// wenn das Fenster sie schon aufgelöst hat ([`refresh_spots`]).
+fn known_spots<'a>(state: &'a AppState, edges: &[EdgeRef]) -> Option<&'a [EdgeSpot]> {
+    let pick = state.comb_pick.as_ref()?;
+    let (rev, known) = pick.memo.as_ref()?;
+    (*rev == state.bodies_revision && known == edges && pick.spots.len() == edges.len())
+        .then_some(pick.spots.as_slice())
 }
 
 // ---- Eingaben ---------------------------------------------------------------------------------
@@ -110,11 +133,22 @@ impl CombDialog {
         let Ok(r) = EdgeRef::from_edge(&b.solid, edge, &state.kernel.tolerance) else {
             return Ok(());
         };
-        let at = self
-            .def
-            .edges
-            .iter()
-            .position(|x| *x == r || edge_spot(state, x) == Some((body, edge)));
+        // Die Kanten der Liste sind schon aufgelöst (sonst frisch, einmal je Kante).
+        let at = match known_spots(state, &self.def.edges) {
+            Some(known) => self
+                .def
+                .edges
+                .iter()
+                .zip(known)
+                .position(|(x, k)| *x == r || *k == Some((body, edge))),
+            None => {
+                let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+                self.def
+                    .edges
+                    .iter()
+                    .position(|x| *x == r || edge_spot_in(state, &solids, x) == Some((body, edge)))
+            }
+        };
         if let Some(at) = at {
             self.def.edges.remove(at);
             return Ok(());
@@ -306,7 +340,7 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
 
 /// Löst die Kanten von `def` auf, wenn sich Körper oder Kanten seit dem letzten Mal geändert
 /// haben (die Liste kann 1000 Kanten haben).
-fn refresh_spots(state: &mut AppState, def: &CombAnalysisDef) {
+pub fn refresh_spots(state: &mut AppState, def: &CombAnalysisDef) {
     let Some(pick) = state.comb_pick.as_ref() else {
         return;
     };
@@ -317,7 +351,15 @@ fn refresh_spots(state: &mut AppState, def: &CombAnalysisDef) {
     if current {
         return;
     }
-    let spots: Vec<EdgeSpot> = def.edges.iter().map(|r| edge_spot(state, r)).collect();
+    // Kanten, die schon am selben Stand aufgelöst sind, bleiben; aufgelöst wird nur Neues.
+    let old = pick
+        .memo
+        .as_ref()
+        .filter(|(rev, _)| *rev == state.bodies_revision)
+        .filter(|(_, edges)| edges.len() == pick.spots.len())
+        .map(|(_, edges)| (edges.as_slice(), pick.spots.as_slice()));
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    let spots: Vec<EdgeSpot> = merge_resolved(old, &def.edges, |r| edge_spot_in(state, &solids, r));
     let memo = Some((state.bodies_revision, def.edges.clone()));
     if let Some(pick) = state.comb_pick.as_mut() {
         pick.spots = spots;
@@ -424,6 +466,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         .map(|p| std::mem::take(&mut p.clicked))
         .unwrap_or_default();
     for (body, edge) in clicks {
+        // Die Kanten der Liste sind schon aufgelöst; ein Klick löst nur Neues auf.
+        refresh_spots(&mut tab.state, &dialog.def);
         if let Err(text) = dialog.click(&tab.state, body, edge) {
             tab.state.message = Some(text);
         }
