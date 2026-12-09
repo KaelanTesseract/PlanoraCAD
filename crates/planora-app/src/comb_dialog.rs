@@ -359,7 +359,8 @@ pub fn refresh_spots(state: &mut AppState, def: &CombAnalysisDef) {
         .filter(|(_, edges)| edges.len() == pick.spots.len())
         .map(|(_, edges)| (edges.as_slice(), pick.spots.as_slice()));
     let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
-    let spots: Vec<EdgeSpot> = merge_resolved(old, &def.edges, |r| edge_spot_in(state, &solids, r));
+    let spots: Vec<EdgeSpot> =
+        merge_resolved(old, &def.edges, |_, r| edge_spot_in(state, &solids, r));
     let memo = Some((state.bodies_revision, def.edges.clone()));
     if let Some(pick) = state.comb_pick.as_mut() {
         pick.spots = spots;

@@ -378,3 +378,73 @@ fn view_reuses_the_targets_the_cache_already_resolved() {
     shape_view::sync(&mut t);
     assert!(drawn_of(&t, id).u_lines.is_empty(), "nothing computed yet");
 }
+
+#[test]
+fn edge_comb_pieces_survive_scale_and_selection_changes() {
+    // Die Bogenlängentabellen der Kanten rechnet nur, was fehlt: Ein neuer Maßstab und eine
+    // weitere Kante lassen die vorhandenen Stücke stehen; eine andere Dichte rechnet alle neu.
+    let mut s = cylinder_state();
+    let circles: Vec<Id<Edge>> = s.bodies[0]
+        .solid
+        .edges
+        .iter()
+        .map(|(e, _)| e)
+        .filter(|&e| edge_comb_piece(&s.bodies[0].solid, e, 20).is_some_and(|p| p.closed))
+        .collect();
+    assert!(circles.len() >= 2, "a cylinder has two circular edges");
+    let make = |s: &AppState, e: Id<Edge>| {
+        EdgeRef::from_edge(&s.bodies[0].solid, e, &s.kernel.tolerance).unwrap()
+    };
+    let (a, b) = (make(&s, circles[0]), make(&s, circles[1]));
+    let id = s
+        .document
+        .add_curvature_comb(CombAnalysisDef::new(vec![a.clone()]));
+    assert_ne!(id, 0);
+    let before = shape_view::comb_piece_builds();
+    frame(&mut s);
+    assert_eq!(
+        shape_view::comb_piece_builds() - before,
+        1,
+        "one edge, one piece"
+    );
+    let first = drawn_of(&s, id);
+    // Maßstab: nur die Zähne neu.
+    let mut def = s
+        .document
+        .analysis(id)
+        .unwrap()
+        .curvature_comb()
+        .unwrap()
+        .clone();
+    def.comb.scale = 2.0;
+    s.document.edit_curvature_comb(id, def.clone());
+    let before = shape_view::comb_piece_builds();
+    frame(&mut s);
+    assert_eq!(
+        shape_view::comb_piece_builds() - before,
+        0,
+        "scale reuses the piece"
+    );
+    let scaled = drawn_of(&s, id);
+    assert!(!Arc::ptr_eq(&first, &scaled), "teeth drawn anew");
+    // Eine weitere Kante: nur ihr Stück wird gerechnet.
+    def.edges.push(b);
+    s.document.edit_curvature_comb(id, def.clone());
+    let before = shape_view::comb_piece_builds();
+    frame(&mut s);
+    assert_eq!(
+        shape_view::comb_piece_builds() - before,
+        1,
+        "only the new edge"
+    );
+    // Eine andere Dichte rechnet alle neu.
+    def.comb.density = 30;
+    s.document.edit_curvature_comb(id, def);
+    let before = shape_view::comb_piece_builds();
+    frame(&mut s);
+    assert_eq!(
+        shape_view::comb_piece_builds() - before,
+        2,
+        "density changes every piece"
+    );
+}

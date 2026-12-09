@@ -8,17 +8,31 @@
 //! Auftrag (er gehört nicht zum Schlüssel des Caches).
 
 use crate::isocurve_cache::face_result;
-use crate::shape_targets::{resolve_comb, resolve_iso, visible_comb, visible_iso};
+use crate::shape_targets::{merge_resolved, resolve_comb, resolve_iso, visible_comb, visible_iso};
 use crate::sketch_view::{stroke_rgba, view_usable};
 use crate::state::AppState;
 use crate::theme;
 use crate::zebra::Owner;
-use planora_feature::{CombAnalysisDef, FaceIso, IsoDirection, IsocurveDef, edge_comb_piece};
+use planora_feature::{
+    CombAnalysisDef, EdgeRef, FaceIso, IsoDirection, IsocurveDef, edge_comb_piece,
+};
 use planora_math::DVec3;
 use planora_render::{StrokeVertex, StrokeView, push_stroke};
 use planora_sketch::comb::{CombDrawing, CombPiece, comb_drawing};
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
+
+thread_local! {
+    /// Zahl der gerechneten Kammstücke von Kanten dieses Fadens (für Tests: ein neuer Maßstab
+    /// oder eine weitere Kante rechnet die vorhandenen Stücke nicht neu).
+    static COMB_PIECE_BUILDS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Wie viele Kammstücke von Kanten dieser Faden bisher gerechnet hat (für Tests).
+pub fn comb_piece_builds() -> usize {
+    COMB_PIECE_BUILDS.with(Cell::get)
+}
 
 /// Was eine Analyse zeichnet.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -52,12 +66,27 @@ struct ShapeKey {
     def: ShapeDef,
 }
 
+/// Die Kammstücke der Kanten einer Kamm-Analyse, gerechnet für `(revision, edges, density)`:
+/// Sie ändern sich weder mit dem Maßstab noch mit der Auswahl der übrigen Kanten, ihre
+/// Bogenlängentabellen sind das Teure.
+#[derive(Clone, Debug)]
+struct CombPieces {
+    revision: u64,
+    density: u32,
+    /// Die Verweise der aufgelösten Kanten, in der Reihenfolge der Stücke.
+    edges: Vec<EdgeRef>,
+    /// Je Kante ihr Stück; `None`, wenn die Kante entartet ist.
+    pieces: Vec<Option<Arc<CombPiece>>>,
+}
+
 /// Gemerkte Zeichnung einer Analyse samt Zahl der nicht gefundenen Ziele.
 #[derive(Clone, Debug)]
 pub struct ShapeMemoEntry {
     key: ShapeKey,
     drawn: Arc<ShapeDrawn>,
     missing: usize,
+    /// Nur bei Kamm-Analysen: die gemerkten Stücke.
+    pieces: Option<CombPieces>,
 }
 
 /// Baut die Linien der Isokurven aus den Ergebnissen des Caches; Flächen ohne Ergebnis (noch in
@@ -100,21 +129,40 @@ fn build_iso(state: &AppState, owner: Owner, def: &IsocurveDef) -> (ShapeDrawn, 
 }
 
 /// Baut den Kamm der gewählten Kanten (auf dem UI-Faden: wenige Kanten, 1024 Schritte je Kante).
-fn build_comb(state: &AppState, def: &CombAnalysisDef) -> (ShapeDrawn, usize) {
+/// Stücke aus `old` mit gleichem Stand der Körper und gleicher Dichte werden übernommen; nur
+/// fehlende werden gerechnet, danach folgt [`comb_drawing`] mit dem aktuellen Maßstab.
+fn build_comb(
+    state: &AppState,
+    def: &CombAnalysisDef,
+    old: Option<&CombPieces>,
+) -> (ShapeDrawn, usize, CombPieces) {
     let resolved = resolve_comb(state, def);
-    let pieces: Vec<CombPiece> = resolved
+    let edges: Vec<EdgeRef> = resolved
         .items
         .iter()
-        .filter_map(|&(body, edge)| {
-            edge_comb_piece(&state.bodies[body].solid, edge, def.comb.density)
-        })
+        .map(|&(_, _, n)| def.edges[n].clone())
         .collect();
-    let refs: Vec<&CombPiece> = pieces.iter().collect();
+    let density = def.comb.density;
+    let reuse = old
+        .filter(|c| c.revision == state.bodies_revision && c.density == density)
+        .map(|c| (c.edges.as_slice(), c.pieces.as_slice()));
+    let pieces = merge_resolved(reuse, &edges, |i, _| {
+        let (body, edge, _) = resolved.items[i];
+        COMB_PIECE_BUILDS.with(|n| n.set(n.get() + 1));
+        edge_comb_piece(&state.bodies[body].solid, edge, density).map(Arc::new)
+    });
+    let refs: Vec<&CombPiece> = pieces.iter().flatten().map(|p| p.as_ref()).collect();
     let drawn = ShapeDrawn {
         comb: comb_drawing(&refs, def.comb.scale),
         ..ShapeDrawn::default()
     };
-    (drawn, resolved.missing)
+    let memo = CombPieces {
+        revision: state.bodies_revision,
+        density,
+        edges,
+        pieces,
+    };
+    (drawn, resolved.missing, memo)
 }
 
 /// Stimmt die gemerkte Zeichnung jeder sichtbaren Analyse ab: neu gebaut wird nur bei geändertem
@@ -154,9 +202,16 @@ pub fn sync(state: &mut AppState) {
         if memo.get(&owner).is_some_and(|e| e.key == key) {
             continue;
         }
-        let (drawn, missing) = match &key.def {
-            ShapeDef::Iso(def) => build_iso(state, owner, def),
-            ShapeDef::Comb(def) => build_comb(state, def),
+        let (drawn, missing, pieces) = match &key.def {
+            ShapeDef::Iso(def) => {
+                let (drawn, missing) = build_iso(state, owner, def);
+                (drawn, missing, None)
+            }
+            ShapeDef::Comb(def) => {
+                let old = memo.get(&owner).and_then(|e| e.pieces.as_ref());
+                let (drawn, missing, pieces) = build_comb(state, def, old);
+                (drawn, missing, Some(pieces))
+            }
         };
         memo.insert(
             owner,
@@ -164,6 +219,7 @@ pub fn sync(state: &mut AppState) {
                 key,
                 drawn: Arc::new(drawn),
                 missing,
+                pieces,
             },
         );
     }

@@ -59,16 +59,18 @@ impl<T> Default for Resolved<T> {
 
 /// Löst `new` auf und übernimmt dabei die Ergebnisse aus `old` (Ziele und ihre Ergebnisse am
 /// selben Stand der Körper), soweit ein Ziel dort noch vorkommt. Die Reihenfolge der übrigen
-/// Ziele muss die von `old` sein (Entfernen und Anhängen); `resolve` läuft nur für neue Ziele.
+/// Ziele muss die von `old` sein (Entfernen und Anhängen); `resolve` (mit Stelle und Ziel) läuft
+/// nur für neue Ziele.
 pub fn merge_resolved<T: PartialEq, S: Clone>(
     old: Option<(&[T], &[S])>,
     new: &[T],
-    mut resolve: impl FnMut(&T) -> S,
+    mut resolve: impl FnMut(usize, &T) -> S,
 ) -> Vec<S> {
     let (old_targets, old_spots) = old.unwrap_or((&[], &[]));
     let mut from = 0;
     new.iter()
-        .map(|t| {
+        .enumerate()
+        .map(|(n, t)| {
             match old_targets[from.min(old_targets.len())..]
                 .iter()
                 .position(|o| o == t)
@@ -78,7 +80,7 @@ pub fn merge_resolved<T: PartialEq, S: Clone>(
                     from += k + 1;
                     s
                 }
-                None => resolve(t),
+                None => resolve(n, t),
             }
         })
         .collect()
@@ -132,17 +134,18 @@ pub fn resolve_iso(state: &AppState, def: &IsocurveDef) -> Resolved<(usize, Id<F
     out
 }
 
-/// Löst die Kanten des Krümmungskamms auf: (Körperindex, Kante), ohne Doppelte.
-pub fn resolve_comb(state: &AppState, def: &CombAnalysisDef) -> Resolved<(usize, Id<Edge>)> {
+/// Löst die Kanten des Krümmungskamms auf: (Körperindex, Kante, Stelle des Verweises in
+/// `def.edges`), ohne Doppelte.
+pub fn resolve_comb(state: &AppState, def: &CombAnalysisDef) -> Resolved<(usize, Id<Edge>, usize)> {
     let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
     let mut out = Resolved::default();
     let mut seen: HashSet<(usize, Id<Edge>)> = HashSet::new();
-    for r in &def.edges {
+    for (n, r) in def.edges.iter().enumerate() {
         match resolve_edge(&solids, r, &state.kernel.tolerance) {
             Err(_) => out.missing += 1,
             Ok(e) if usable(state, e.body) => {
                 if seen.insert((e.body, e.edge)) {
-                    out.items.push((e.body, e.edge));
+                    out.items.push((e.body, e.edge, n));
                 }
             }
             Ok(_) => {}

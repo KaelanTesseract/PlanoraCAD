@@ -601,7 +601,7 @@ pub fn refresh_spots(state: &mut AppState, def: &IsocurveDef) {
         .filter(|(_, targets)| targets.len() == pick.spots.len())
         .map(|(_, targets)| (targets.as_slice(), pick.spots.as_slice()));
     let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
-    let spots: Vec<Spot> = merge_resolved(old, &def.targets, |t| match t {
+    let spots: Vec<Spot> = merge_resolved(old, &def.targets, |_, t| match t {
         SurfaceTarget::Body(key) => body_index(state, *key).map(|i| (i, None)),
         SurfaceTarget::Face(r) => face_spot_in(state, &solids, r).map(|(b, f)| (b, Some(f))),
     });
