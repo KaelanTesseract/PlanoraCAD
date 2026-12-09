@@ -354,3 +354,47 @@ fn hull_per_piece_and_closed_repeats_first() {
     // die Hülle läuft durch die Zahnspitzen
     assert_eq!(d.hulls[1][0], d.teeth[2].1);
 }
+
+#[test]
+fn closed_circle_hull_has_n_plus_one_points() {
+    // n Zähne eines geschlossenen Stücks, die Hülle kehrt zur ersten Spitze zurück: n + 1 Punkte.
+    let r = 5.0;
+    let n = 20;
+    let samples: Vec<_> = (0..n)
+        .map(|i| circle_sample(r, std::f64::consts::TAU * i as f64 / n as f64))
+        .collect();
+    let piece = CombPiece {
+        samples,
+        length: 2.0 * std::f64::consts::PI * r,
+        closed: true,
+    };
+    let d = comb_drawing(&[&piece], 1.0);
+    assert_eq!(d.teeth.len(), n);
+    assert_eq!(d.hulls.len(), 1);
+    assert_eq!(d.hulls[0].len(), n + 1);
+    assert_eq!(d.hulls[0].first(), d.hulls[0].last());
+}
+
+#[test]
+fn skipped_tooth_keeps_its_foot_in_the_hull() {
+    // Eine Stelle ohne Krümmung (Zahn unter 1e-9 · L) entfällt als Zahn, die Hülle läuft aber
+    // durch ihren Fußpunkt und kehrt dort zur Kurve zurück.
+    let flat = sample_of((DVec3::new(0.0, 1.0, 0.0), DVec3::X, DVec3::ZERO), None).unwrap();
+    assert_eq!(flat.kappa, 0.0);
+    let (a, b) = (circle_sample(5.0, 0.0), circle_sample(5.0, 0.4));
+    let piece = CombPiece {
+        samples: vec![a, flat, b],
+        length: 10.0,
+        closed: false,
+    };
+    let d = comb_drawing(&[&piece], 1.0);
+    assert_eq!(d.teeth.len(), 2, "the flat sample draws no tooth");
+    assert_eq!(d.hulls.len(), 1);
+    assert_eq!(d.hulls[0].len(), 3, "hull keeps one point per sample");
+    assert_eq!(d.hulls[0][0], d.teeth[0].1);
+    assert_eq!(
+        d.hulls[0][1], flat.at,
+        "hull returns to the curve at the flat spot"
+    );
+    assert_eq!(d.hulls[0][2], d.teeth[1].1);
+}

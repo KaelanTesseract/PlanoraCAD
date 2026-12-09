@@ -160,6 +160,8 @@ fn build_comb(
         COMB_PIECE_BUILDS.with(|n| n.set(n.get() + 1));
         edge_comb_piece(&state.bodies[body].solid, edge, density).map(Arc::new)
     });
+    // Eine entartete Kante hat kein Stück: Sie zählt als fehlendes Ziel (Warnzeichen).
+    let degenerate = pieces.iter().filter(|p| p.is_none()).count();
     let refs: Vec<&CombPiece> = pieces.iter().flatten().map(|p| p.as_ref()).collect();
     let drawn = ShapeDrawn {
         comb: comb_drawing(&refs, def.comb.scale),
@@ -171,61 +173,87 @@ fn build_comb(
         edges,
         pieces,
     };
-    (drawn, resolved.missing, memo)
+    (drawn, resolved.missing + degenerate, memo)
+}
+
+/// Was eine sichtbare Analyse gerade zeichnen soll (geliehen: verglichen wird ohne Kopie).
+enum Wanted<'a> {
+    Iso(&'a IsocurveDef),
+    Comb(&'a CombAnalysisDef),
+}
+
+impl ShapeKey {
+    /// Gehört dieser Schlüssel zu genau diesen Eingaben? Vergleicht, ohne die Eingaben zu
+    /// kopieren (das geschieht je Bild, ein Schlüssel nur bei einem Neubau).
+    fn is_for(&self, revision: u64, generation: u64, hidden: &[bool], wanted: &Wanted) -> bool {
+        self.revision == revision
+            && self.generation == generation
+            && self.hidden == hidden
+            && match (&self.def, wanted) {
+                (ShapeDef::Iso(a), Wanted::Iso(b)) => a == *b,
+                (ShapeDef::Comb(a), Wanted::Comb(b)) => a == *b,
+                _ => false,
+            }
+    }
 }
 
 /// Stimmt die gemerkte Zeichnung jeder sichtbaren Analyse ab: neu gebaut wird nur bei geändertem
 /// Schlüssel, Einträge nicht mehr sichtbarer Besitzer entfallen. Nach
 /// [`crate::isocurve_cache::update`] aufrufen.
 pub fn sync(state: &mut AppState) {
+    // Die Vorschauen beider Fenster teilen sich einen Platz im Zeichenspeicher: Es ist nie
+    // mehr als eines offen (das Öffnen schließt das andere).
+    debug_assert!(
+        state.iso_preview.is_none() || state.comb_preview.is_none(),
+        "isocurve and comb previews are never open together"
+    );
     let mut memo = std::mem::take(&mut state.shape_memo);
     let hidden: Vec<bool> = (0..state.bodies.len())
         .map(|i| state.is_body_hidden(i))
         .collect();
     let mut live: HashSet<Owner> = HashSet::new();
-    let mut wanted: Vec<(Owner, ShapeKey)> = Vec::new();
-    for (owner, def) in visible_iso(state) {
-        wanted.push((
-            owner,
-            ShapeKey {
-                revision: state.bodies_revision,
-                generation: state.iso_cache.generation,
-                hidden: hidden.clone(),
-                def: ShapeDef::Iso(def.clone()),
-            },
-        ));
-    }
-    for (owner, def) in visible_comb(state) {
-        wanted.push((
-            owner,
-            ShapeKey {
-                revision: state.bodies_revision,
-                generation: 0,
-                hidden: hidden.clone(),
-                def: ShapeDef::Comb(def.clone()),
-            },
-        ));
-    }
-    for (owner, key) in wanted {
+    let wanted: Vec<(Owner, Wanted)> = visible_iso(state)
+        .into_iter()
+        .map(|(o, d)| (o, Wanted::Iso(d)))
+        .chain(
+            visible_comb(state)
+                .into_iter()
+                .map(|(o, d)| (o, Wanted::Comb(d))),
+        )
+        .collect();
+    let revision = state.bodies_revision;
+    for (owner, want) in wanted {
         live.insert(owner);
-        if memo.get(&owner).is_some_and(|e| e.key == key) {
+        let generation = match want {
+            Wanted::Iso(_) => state.iso_cache.generation,
+            Wanted::Comb(_) => 0,
+        };
+        if memo
+            .get(&owner)
+            .is_some_and(|e| e.key.is_for(revision, generation, &hidden, &want))
+        {
             continue;
         }
-        let (drawn, missing, pieces) = match &key.def {
-            ShapeDef::Iso(def) => {
+        let (drawn, missing, pieces, def) = match want {
+            Wanted::Iso(def) => {
                 let (drawn, missing) = build_iso(state, owner, def);
-                (drawn, missing, None)
+                (drawn, missing, None, ShapeDef::Iso(def.clone()))
             }
-            ShapeDef::Comb(def) => {
+            Wanted::Comb(def) => {
                 let old = memo.get(&owner).and_then(|e| e.pieces.as_ref());
                 let (drawn, missing, pieces) = build_comb(state, def, old);
-                (drawn, missing, Some(pieces))
+                (drawn, missing, Some(pieces), ShapeDef::Comb(def.clone()))
             }
         };
         memo.insert(
             owner,
             ShapeMemoEntry {
-                key,
+                key: ShapeKey {
+                    revision,
+                    generation,
+                    hidden: hidden.clone(),
+                    def,
+                },
                 drawn: Arc::new(drawn),
                 missing,
                 pieces,
@@ -241,12 +269,17 @@ pub fn drawn(state: &AppState, owner: Owner) -> Option<Arc<ShapeDrawn>> {
     state.shape_memo.get(&owner).map(|e| e.drawn.clone())
 }
 
-/// Konnte die Analyse `id` ein Ziel nicht finden?
+/// Konnte die Analyse `id` ein Ziel nicht finden? Wird sie gerade in ihrem Fenster bearbeitet,
+/// zählt die Vorschau (die Zeichnung der gespeicherten Eingaben ist dann ersetzt).
 pub fn has_warning(state: &AppState, id: u32) -> bool {
-    state
-        .shape_memo
-        .get(&Owner::Analysis(id))
-        .is_some_and(|e| e.missing > 0)
+    let editing = state.iso_preview.as_ref().and_then(|p| p.editing) == Some(id)
+        || state.comb_preview.as_ref().and_then(|p| p.editing) == Some(id);
+    let owner = if editing {
+        Owner::Preview
+    } else {
+        Owner::Analysis(id)
+    };
+    state.shape_memo.get(&owner).is_some_and(|e| e.missing > 0)
 }
 
 /// Hinweis der Zeile der Analyse `id`: „Ziel nicht gefunden“, sonst leer.

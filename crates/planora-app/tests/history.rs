@@ -516,3 +516,32 @@ fn snapshot_bytes_counts_zebra_bodies() {
     assert!(three > empty, "die Körper der Zebra-Analyse zählen");
     assert!(three - empty >= 3 * 16);
 }
+
+/// Isokurven- und Krümmungskamm-Analysen zählen die Rollen ihrer Verweise mit (lange Texte).
+#[test]
+fn snapshot_bytes_counts_roles_of_isocurve_and_comb_targets() {
+    use planora_feature::{CombAnalysisDef, IsocurveDef, SurfaceTarget};
+    let face = |len: usize| FaceRef {
+        origin: 1,
+        role: "r".repeat(len),
+        hint: DVec3::ZERO,
+    };
+    let iso = |len: usize| {
+        let mut doc = Document::new();
+        let def = IsocurveDef::new(vec![SurfaceTarget::Face(face(len))]);
+        assert_ne!(doc.add_isocurve(def), 0);
+        snapshot_bytes(&doc.snapshot())
+    };
+    assert!(iso(500) >= iso(0) + 500, "Rolle der Fläche zählt");
+    let comb = |len: usize| {
+        let mut doc = Document::new();
+        let edge = EdgeRef {
+            a: face(len),
+            b: face(len),
+            hint: DVec3::ZERO,
+        };
+        assert_ne!(doc.add_curvature_comb(CombAnalysisDef::new(vec![edge])), 0);
+        snapshot_bytes(&doc.snapshot())
+    };
+    assert!(comb(500) >= comb(0) + 1000, "beide Rollen der Kante zählen");
+}

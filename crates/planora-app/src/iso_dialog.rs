@@ -331,6 +331,11 @@ impl IsoDialog {
         }
     }
 
+    /// Ist `p` schon die Vorschau dieser Eingaben (ohne sie zu kopieren)?
+    fn is_preview(&self, p: &IsoPreview) -> bool {
+        p.editing == self.editing && p.def == self.def
+    }
+
     /// Die Vorschau dieser Eingaben.
     fn preview(&self) -> IsoPreview {
         IsoPreview {
@@ -723,9 +728,14 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         .unwrap_or_default();
     match dialog.show(ctx, &tab.state, &spots) {
         None => {
-            let preview = dialog.preview();
-            if tab.state.iso_preview.as_ref() != Some(&preview) {
-                tab.state.iso_preview = Some(preview);
+            // Kopiert wird nur, was sich geändert hat (das Fenster läuft je Bild).
+            if !tab
+                .state
+                .iso_preview
+                .as_ref()
+                .is_some_and(|p| dialog.is_preview(p))
+            {
+                tab.state.iso_preview = Some(dialog.preview());
             }
             tab.iso_dialog = Some(dialog);
         }

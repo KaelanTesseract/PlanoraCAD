@@ -134,18 +134,23 @@ pub fn comb_drawing(pieces: &[&CombPiece], scale: f64) -> CombDrawing {
     let mut out = CombDrawing::default();
     for piece in pieces {
         let mut hull = Vec::new();
+        let mut any_tooth = false;
         for s in &piece.samples {
             let tip = tooth_tip(s, longest, kappa_max);
             if s.at.distance(tip) < 1e-9 * l_max {
+                // Kein Zahn, aber die Hülle läuft durch den Fußpunkt: So kehrt sie an flachen
+                // Stellen zur Kurve zurück, statt die Nachbarspitzen geradlinig zu verbinden.
+                hull.push(s.at);
                 continue;
             }
             out.teeth.push((s.at, tip));
             hull.push(tip);
+            any_tooth = true;
         }
         if let (true, Some(&first)) = (piece.closed, hull.first()) {
             hull.push(first);
         }
-        if !hull.is_empty() {
+        if any_tooth {
             out.hulls.push(hull);
         }
     }

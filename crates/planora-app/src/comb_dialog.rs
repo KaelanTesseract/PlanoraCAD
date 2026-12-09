@@ -172,6 +172,11 @@ impl CombDialog {
         }
     }
 
+    /// Ist `p` schon die Vorschau dieser Eingaben (ohne sie zu kopieren)?
+    fn is_preview(&self, p: &CombPreview) -> bool {
+        p.editing == self.editing && p.def == self.def
+    }
+
     /// Die Vorschau dieser Eingaben.
     fn preview(&self) -> CombPreview {
         CombPreview {
@@ -477,9 +482,14 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     refresh_spots(&mut tab.state, &dialog.def);
     match dialog.show(ctx) {
         None => {
-            let preview = dialog.preview();
-            if tab.state.comb_preview.as_ref() != Some(&preview) {
-                tab.state.comb_preview = Some(preview);
+            // Kopiert wird nur, was sich geändert hat (das Fenster läuft je Bild).
+            if !tab
+                .state
+                .comb_preview
+                .as_ref()
+                .is_some_and(|p| dialog.is_preview(p))
+            {
+                tab.state.comb_preview = Some(dialog.preview());
             }
             tab.comb_dialog = Some(dialog);
         }

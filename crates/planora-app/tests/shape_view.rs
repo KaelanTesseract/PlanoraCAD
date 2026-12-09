@@ -469,3 +469,154 @@ fn closed_lines_carry_their_first_point_at_the_end() {
     }
     assert!(closed > 0 && open > 0, "{closed} closed, {open} open lines");
 }
+
+/// Kante zwischen den Flächen `a` und `b` (nach ihren Namen).
+fn edge_between(s: &planora_kernel::Solid, a: &str, b: &str) -> Id<Edge> {
+    use planora_kernel::blend::topo::{edge_uses, face_name};
+    s.edges
+        .iter()
+        .map(|(id, _)| id)
+        .find(|&id| {
+            let n: Vec<String> = edge_uses(s, id)
+                .iter()
+                .map(|u| face_name(s, u.face))
+                .collect();
+            n.len() == 2 && ((n[0] == a && n[1] == b) || (n[0] == b && n[1] == a))
+        })
+        .expect("edge between the faces")
+}
+
+#[test]
+fn rolling_back_one_face_keeps_the_body_and_the_other_faces() {
+    // Ein Würfel mit Verrundung: Die Analyse wählt die Rundungsfläche und eine Würfelfläche.
+    // Zurückrollen vor die Verrundung nimmt nur die Rundungsfläche weg: Der Körper bleibt, die
+    // andere Fläche wird weiter gezeichnet, das Warnzeichen erscheint; wieder vor: alles da.
+    let mut s = AppState::new();
+    s.create_box(planora_math::DVec3::splat(10.0)).unwrap();
+    let e = edge_between(&s.bodies[0].solid, "Deckel", "Wand 1");
+    let fillet = s
+        .add_blend(
+            0,
+            &[e],
+            planora_feature::BlendArt::Rundung { radius: 2.0 },
+            true,
+        )
+        .unwrap();
+    let refs: Vec<FaceRef> = faces_of(&s, 0)
+        .into_iter()
+        .filter_map(|f| FaceRef::from_face(&s.bodies[0].solid, f, &s.kernel.tolerance).ok())
+        .collect();
+    let round = refs
+        .iter()
+        .find(|r| r.origin == fillet.0)
+        .expect("fillet face")
+        .clone();
+    let flat = refs
+        .iter()
+        .find(|r| r.origin != fillet.0)
+        .expect("box face")
+        .clone();
+    let def = IsocurveDef::new(vec![SurfaceTarget::Face(round), SurfaceTarget::Face(flat)]);
+    let id = add_iso(&mut s, def);
+    frame(&mut s);
+    assert!(!shape_view::has_warning(&s, id));
+    let count = |s: &AppState| {
+        let d = drawn_of(s, id);
+        d.u_lines.len() + d.v_lines.len()
+    };
+    let both = count(&s);
+    let n = s.document.features().len();
+    s.document.set_marker(1).unwrap();
+    s.refresh();
+    frame(&mut s);
+    assert_eq!(s.bodies.len(), 1, "the body stays");
+    let rest = count(&s);
+    assert!(
+        rest > 0 && rest < both,
+        "only the lost face is gone: {rest} of {both}"
+    );
+    assert!(shape_view::has_warning(&s, id), "warning sign appears");
+    s.document.set_marker(n).unwrap();
+    s.refresh();
+    frame(&mut s);
+    assert_eq!(count(&s), both, "all faces drawn again");
+    assert!(!shape_view::has_warning(&s, id));
+}
+
+#[test]
+fn comb_hull_of_a_closed_v_line_closes() {
+    let mut s = cylinder_state();
+    // Nur die Mantelfläche: Auf den Deckeln sind die V-Linien offen.
+    let side = faces_of(&s, 0)
+        .into_iter()
+        .find(|&f| {
+            s.bodies[0].solid.faces.get(f).unwrap().surface.kind()
+                == planora_kernel::SurfaceKind::Cylinder
+        })
+        .expect("side face");
+    let r = FaceRef::from_face(&s.bodies[0].solid, side, &s.kernel.tolerance).unwrap();
+    let mut def = IsocurveDef::new(vec![SurfaceTarget::Face(r)]);
+    def.uv = IsoUv::V;
+    def.comb = Some(planora_feature::CombDef::default());
+    let id = add_iso(&mut s, def);
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    assert!(
+        d.closed_v.iter().all(|&c| c),
+        "V lines of a cylinder are circles"
+    );
+    assert_eq!(d.comb.hulls.len(), d.v_lines.len(), "one hull per line");
+    for hull in &d.comb.hulls {
+        assert!(hull.len() > 3);
+        assert_eq!(hull.first(), hull.last(), "hull of a closed line closes");
+    }
+}
+
+#[test]
+fn row_warning_follows_the_preview_while_editing() {
+    // Während die Analyse im Fenster bearbeitet wird, zeigt ihre Zeile die Warnung der Vorschau
+    // (die Zeichnung der gespeicherten Eingaben ist ersetzt).
+    use planora_app::shape_targets::IsoPreview;
+    let mut s = cylinder_state();
+    let lost = FaceRef {
+        origin: 99_999,
+        role: "gone".to_string(),
+        hint: planora_math::DVec3::ZERO,
+    };
+    let id = add_body_iso(&mut s);
+    frame(&mut s);
+    assert!(!shape_view::has_warning(&s, id));
+    // Die Vorschau der bearbeiteten Analyse hat ein verlorenes Ziel.
+    let mut def = IsocurveDef::new(vec![SurfaceTarget::Body(key_of(&s, 0))]);
+    def.targets.push(SurfaceTarget::Face(lost));
+    s.iso_preview = Some(IsoPreview {
+        editing: Some(id),
+        def,
+    });
+    frame(&mut s);
+    assert!(
+        shape_view::has_warning(&s, id),
+        "the preview of this analysis warns"
+    );
+    // Eine Vorschau einer anderen Analyse ändert die Zeile nicht.
+    s.iso_preview.as_mut().unwrap().editing = Some(id + 1);
+    frame(&mut s);
+    assert!(!shape_view::has_warning(&s, id));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "never open together")]
+fn both_previews_open_is_a_programming_error() {
+    use planora_app::shape_targets::{CombPreview, IsoPreview};
+    let mut s = cylinder_state();
+    s.iso_preview = Some(IsoPreview {
+        editing: None,
+        def: IsocurveDef::new(vec![]),
+    });
+    s.comb_preview = Some(CombPreview {
+        editing: None,
+        def: CombAnalysisDef::new(vec![]),
+    });
+    shape_view::sync(&mut s);
+}
