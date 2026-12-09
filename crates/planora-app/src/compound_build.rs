@@ -42,10 +42,13 @@ impl Run {
         let work = builds.clone();
         let repaint = Arc::new(repaint);
         let step_repaint = Arc::clone(&repaint);
+        // Nur für Prüfungen: ein künstlich langer Bau gilt auch im Hintergrund.
+        let delay = planora_compound::step_delay_for_tests();
         let job = Job::spawn_notify(
             Arc::new(Progress::new()),
             move || repaint(),
             move |progress| {
+                let _delay = delay.map(planora_compound::delay_steps_for_tests);
                 progress.set_total(total.max(1) as u64);
                 prebuild_compounds(work, &flag, &mut || {
                     progress.advance(1);

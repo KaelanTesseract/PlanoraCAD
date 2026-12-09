@@ -1021,8 +1021,13 @@ struct State {
     /// Wann die Frist des laufenden Aufrufs abläuft (für Wartezeiten des Plug-ins); um die Zeit in
     /// Programmdiensten verlängert, aber nie über `hard_deadline` hinaus.
     deadline: std::time::Instant,
-    /// Die feste Obergrenze des laufenden Aufrufs (Beginn plus [`CallKind::max_wall`]).
+    /// Die feste Obergrenze des laufenden Aufrufs (Beginn plus [`CallKind::max_wall`]; ab
+    /// `document.begin` die eines Befehls, siehe [`State::step_deadline`]).
     hard_deadline: std::time::Instant,
+    /// Hat das Plug-in einen langen Schritt offen (`begin-long`, bis `commit`/`rollback` oder
+    /// `step-cancelled`)? Dann bekommt auch ein späterer Aufruf, der in den Schritt schreibt, die
+    /// Frist eines Befehls.
+    long_step: bool,
     /// Gesamte Zeit in Programmdiensten seit dem Start der Instanz (für das Zustell-Budget).
     service_time: Duration,
     texts: PluginTexts,
@@ -1053,6 +1058,25 @@ impl State {
         self.service_time += dauer;
         self.deadline = (self.deadline + dauer).min(self.hard_deadline);
         r
+    }
+
+    /// Ein Dokumentschritt hat die Frist eines Befehls (Task 13, I1): Ab `document.begin` bis zum
+    /// Ende des Schritts gilt für den laufenden Aufruf, auch einen der Oberfläche (Dialogknopf,
+    /// `on-result`), die Wanduhr-Grenze von 30 s, gezählt ab hier, und mindestens das Takt-Budget
+    /// eines Befehls. Ein Verbund-Bau im Schritt bricht so nicht schon nach 2 s ab. Nie kürzer als
+    /// die bisherige Frist (Job-Instanzen haben keine).
+    fn step_deadline(&mut self) {
+        let now = std::time::Instant::now();
+        self.hard_deadline = self.hard_deadline.max(now + CallKind::Command.max_wall());
+        let takte = (now + TICK * CallKind::Command.ticks() as u32).min(self.hard_deadline);
+        self.deadline = self.deadline.max(takte);
+    }
+
+    /// Schreibt der Aufruf in einen offenen langen Schritt, gilt die Frist eines Befehls.
+    fn in_long_step(&mut self) {
+        if self.long_step {
+            self.step_deadline();
+        }
     }
 
     /// Setzt die Fristen für einen neuen Aufruf der Art `kind`.
@@ -1233,7 +1257,12 @@ impl State {
         } else {
             self.texts.lookup(&self.language, &label_key, &args)
         };
-        self.dienst(|h| h.document_begin(&label_key, text, long))
+        let r = self.dienst(|h| h.document_begin(&label_key, text, long));
+        if r.is_ok() {
+            self.long_step = long;
+            self.step_deadline();
+        }
+        r
     }
 }
 
@@ -1247,19 +1276,27 @@ impl document::Host for State {
     }
 
     fn set(&mut self, s: Section) -> Result<(), String> {
+        self.in_long_step();
         self.dienst(|h| h.document_set(s))
     }
 
     fn remove(&mut self) -> Result<(), String> {
+        self.in_long_step();
         self.dienst(|h| h.document_remove())
     }
 
     fn commit(&mut self) -> Result<(), String> {
-        self.dienst(|h| h.document_commit())
+        self.in_long_step();
+        let r = self.dienst(|h| h.document_commit());
+        if r.is_ok() {
+            self.long_step = false;
+        }
+        r
     }
 
     fn rollback(&mut self) {
         self.dienst(|h| h.document_rollback());
+        self.long_step = false;
     }
 
     // Ein langer Schritt bleibt über das Ende des Aufrufs hinaus offen (0.5).
@@ -1483,6 +1520,7 @@ impl bodies::Host for State {
         props: BodyProps,
         params: Vec<u8>,
     ) -> Result<u64, String> {
+        self.in_long_step();
         self.dienst(|h| h.bodies_insert_compound(recipe, props, params))
     }
 
@@ -1493,6 +1531,7 @@ impl bodies::Host for State {
         props: BodyProps,
         params: Vec<u8>,
     ) -> Result<(), String> {
+        self.in_long_step();
         self.dienst(|h| h.bodies_replace_compound(body, recipe, props, params))
     }
 }
@@ -1855,6 +1894,7 @@ impl Engine {
             start,
             deadline: start + TICK * CallKind::Command.ticks() as u32,
             hard_deadline: start + CallKind::Command.max_wall(),
+            long_step: false,
             service_time: Duration::ZERO,
             texts: PluginTexts::new(languages),
             language: "en".to_string(),
@@ -2764,6 +2804,10 @@ impl Instance {
 
     /// Meldet ein Ereignis des Dokuments (Frist: Oberfläche).
     pub fn on_document(&mut self, e: DocumentEvent) -> Result<(), PluginError> {
+        if e == DocumentEvent::StepCancelled {
+            // Der lange Schritt ist verworfen: keine Befehlsfrist mehr für ihn.
+            self.store.data_mut().long_step = false;
+        }
         self.call(CallKind::Ui, |p, s| p.call_on_document(s, e))
     }
 

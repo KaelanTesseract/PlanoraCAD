@@ -111,11 +111,16 @@ pub(super) fn window_contents<R>(
                         (spec.head == Head::Title).then_some(crate::dialog::DockButton::Dock);
                     let clicks = crate::dialog::header(ui, spec.title, spec.closable, dock);
                     head_event(clicks, dock.is_some() && drag.double_clicked(), &drag);
+                    // Gesperrt, solange Verbund-Körper im Hintergrund entstehen (ohne eigenen
+                    // Bereich: die Größe des Fensters folgt weiter dem Inhalt).
+                    if super::document_locked(&ctx) {
+                        ui.disable();
+                    }
                     add_contents(ui)
                 }
                 Head::Overlay { band } => {
                     // Gesperrt, solange ein Unterdialog des Felds offen ist.
-                    let locked = sub_dialog_open(&ctx, spec.place);
+                    let locked = sub_dialog_open(&ctx, spec.place) || super::document_locked(&ctx);
                     let area = ui.max_rect();
                     let r = ui.add_enabled_ui(!locked, |ui| add_contents(ui)).inner;
                     // Nach dem Inhalt angelegt, damit der Streifen über ihm liegt: Ziehen im Kopf

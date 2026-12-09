@@ -1370,18 +1370,24 @@ impl Document {
     }
 
     /// Die fertigen Verbund-Körper dieses Dokuments für einen Neubau aus einem Bild
-    /// ([`Document::restore`]), mit dem Schalter zum Zurückstellen.
+    /// ([`Document::restore`]), mit dem Schalter zum Zurückstellen. Dazu zählt auch ein Verbund
+    /// hinter einem wartenden Bau: Sein Status ist dann „ungerechnet“, sein Ergebnis aber noch
+    /// das seiner aktuellen Anleitung (Task 13, I3). Ebenso ein noch nicht übernommener Vorbau.
     pub(crate) fn carried_compounds(&self) -> CompoundBuilds {
         let mut out = CompoundBuilds {
             defer: self.compound_builds.defer,
+            prebuilt: self.compound_builds.prebuilt.clone(),
             ..Default::default()
         };
-        for f in &self.features {
-            let (FeatureKind::PluginBody(b), Some(res), FeatureStatus::Ok) =
-                (&f.kind, &f.result, &f.status)
-            else {
+        for (idx, f) in self.features.iter().enumerate() {
+            let (FeatureKind::PluginBody(b), Some(res)) = (&f.kind, &f.result) else {
                 continue;
             };
+            let current = f.status == FeatureStatus::Ok
+                || (f.status == FeatureStatus::NotComputed && res.key == self.cache_key(idx, &[]));
+            if !current {
+                continue;
+            }
             if let (PluginRecipe::Compound(r), [body]) = (&b.recipe, res.bodies.as_slice()) {
                 out.prebuilt
                     .insert(f.id, (r.clone(), Ok(Arc::new(body.clone()))));

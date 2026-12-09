@@ -321,3 +321,27 @@ fn doppelklick_zeigt_gespeicherte_werte_und_ersetzt() {
     assert!((v - soll).abs() < 1e-3, "{v} statt {soll}");
     assert!(alle_ok(&ws));
 }
+
+/// Task 13, I1: „OK“ im Dialog ist ein Aufruf der Oberfläche (Frist 2 s), setzt aber einen
+/// Dokumentschritt. Ab `document.begin` gilt die Frist eines Befehls: Ein Verbund-Bau, der länger
+/// als 2 s dauert, wird fertig statt mit `cancelled` abzubrechen. Die Dauer kommt aus einer
+/// künstlichen Verlängerung je Schritt, nicht aus der Geschwindigkeit des Kerns.
+#[test]
+fn langer_bau_aus_dialog_ok_wird_fertig() {
+    let (mut ws, ctx) = arbeitsbereich("lang");
+    let vorher = schritte(&ws);
+    let start = Instant::now();
+    let id = {
+        let _lang = planora_compound::delay_steps_for_tests(Duration::from_millis(1300));
+        block(&mut ws, &ctx, werte(40.0, 30.0, 20.0, 15.0, 0.0, 0.0))
+    };
+    assert!(
+        start.elapsed() > Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(schritte(&ws), vorher + 1, "ein Rückgängig-Schritt");
+    assert!(alle_ok(&ws));
+    let v = volumen(&ws, id);
+    assert!((v - GRUNDVOLUMEN).abs() < 1e-3, "{v}");
+}

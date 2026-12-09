@@ -845,3 +845,39 @@ fn rueckgaengig_nimmt_fertige_verbunde_mit() {
     assert_eq!(status(&d, q), FeatureStatus::NotComputed);
     d.check_invariants().unwrap();
 }
+
+/// Task 13, I3: Wartet ein Verbund auf seinen Bau, behält ein fertiger Verbund dahinter seinen
+/// Körper. Geht das Dokument auf den Stand davor zurück (Abbruch eines Befehls), ist der hintere
+/// unberührt: Status Ok, gleicher Körper, nichts zu bauen.
+#[test]
+fn zurueck_vor_einen_wartenden_verbund_laesst_den_hinteren_unberuehrt() {
+    let mut d = Document::new();
+    let vorne = insert(&mut d, "Vorne", compound_body(behaelter(1, 1, 20.0, false)));
+    let hinten = insert(
+        &mut d,
+        "Hinten",
+        compound_body(behaelter(2, 1, 20.0, false)),
+    );
+    let volumen_hinten = body_volume(&d, hinten);
+    d.set_defer_compound_builds(true);
+    d.set_suppressed(vorne, true).unwrap();
+    let vorher = d.snapshot();
+    // Der Befehl „Unterdrückung aufheben“ muss den vorderen bauen: Die Rechnung wartet.
+    d.set_suppressed(vorne, false).unwrap();
+    assert_eq!(
+        d.pending_compound_builds()
+            .iter()
+            .map(|b| b.id)
+            .collect::<Vec<_>>(),
+        vec![vorne],
+        "nur der vordere wartet"
+    );
+    assert_eq!(status(&d, hinten), FeatureStatus::NotComputed);
+    // Abbruch: zurück auf den Stand vor dem Befehl.
+    d.restore(vorher).unwrap();
+    assert!(d.pending_compound_builds().is_empty(), "nichts zu bauen");
+    assert_eq!(status(&d, vorne), FeatureStatus::Suppressed);
+    assert_clean(&d, &[hinten]);
+    assert!((body_volume(&d, hinten) - volumen_hinten).abs() < 1e-9);
+    d.check_invariants().unwrap();
+}

@@ -439,3 +439,147 @@ fn abbruch_eines_befehls_nimmt_ihn_zurueck() {
     assert_eq!(status(&ws, id), FeatureStatus::Ok);
     assert_eq!(ws.active_tab().state.bodies.len(), 1);
 }
+
+/// Ein Bild des ganzen Programms ([`PlanoraApp::ui`]) mit `events`.
+fn app_bild(app: &mut planora_app::app::PlanoraApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        events,
+        ..Default::default()
+    };
+    let mut f = eframe::Frame::_new_kittest();
+    let out = ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut f));
+    out.drop_without_applying_deltas();
+}
+
+fn taste(key: egui::Key, modifiers: egui::Modifiers) -> Vec<egui::Event> {
+    vec![egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }]
+}
+
+/// Task 13, I2: Solange ein Verbund im Hintergrund entsteht, ändert nichts das Dokument:
+/// Tastenkürzel wirken nicht, abgedockte Fenster sind gesperrt, Plug-ins können nicht schreiben.
+/// Esc im Fortschrittsfenster bleibt bedienbar und hebt die Sperre auf.
+#[test]
+fn waehrend_des_baus_ist_die_bedienung_gesperrt() {
+    let (mut ws, ctx) = arbeitsbereich("vorbau-sperre");
+    // Der erste Verbund steht fertig in der Ansicht (Ziel für „Alles wählen“ und „Löschen“),
+    // der zweite muss nach dem Wiederholen gebaut werden.
+    let erster = verbund_einfuegen(&mut ws, &ctx);
+    let id = verbund_einfuegen(&mut ws, &ctx);
+    ws.active_tab_mut().undo().unwrap();
+    ws.active_tab_mut().redo().unwrap();
+    // Jeder Schritt dauert künstlich 30 s (bis zum Abbruch): Der Bau läuft sicher weiter.
+    let _lang = planora_compound::delay_steps_for_tests(Duration::from_secs(30));
+    let mut app = planora_app::app::PlanoraApp::for_tests(ws);
+    app_bild(&mut app, &ctx, vec![]);
+    app_bild(&mut app, &ctx, vec![]);
+    assert!(app.ws().compound_build_running(), "Bau läuft");
+    assert_eq!(status(app.ws(), erster), FeatureStatus::Ok);
+    assert_eq!(
+        app.ws().active_tab().state.bodies.len(),
+        1,
+        "der erste ist sichtbar"
+    );
+    assert!(app.input_locked());
+    assert!(planora_app::detach::document_locked(&ctx));
+    let vorher = app.ws().active_tab().history().undo_len();
+    let bearbeitet = app.ws().active_tab().state.document.edit_count();
+    // Tastenkürzel ändern nichts: Rückgängig, „Sichtbarkeit“ (V) und „Löschen“ am gewählten
+    // ersten Körper.
+    {
+        let st = &mut app.ws_mut().active_tab_mut().state;
+        st.selected_body = Some(0);
+        st.selected_bodies = vec![0];
+    }
+    app_bild(
+        &mut app,
+        &ctx,
+        taste(egui::Key::Z, egui::Modifiers::COMMAND),
+    );
+    app_bild(&mut app, &ctx, taste(egui::Key::V, egui::Modifiers::NONE));
+    app_bild(
+        &mut app,
+        &ctx,
+        taste(egui::Key::Delete, egui::Modifiers::NONE),
+    );
+    // Ein Plug-in kann keinen Schritt öffnen.
+    let m = fall(app.ws_mut(), &ctx, "verbund");
+    assert!(
+        m.iter()
+            .any(|t| t.contains("Verbund-Körper werden noch berechnet")),
+        "{m:?}"
+    );
+    assert!(app.ws().compound_build_running(), "Bau läuft noch");
+    assert_eq!(app.ws().active_tab().history().undo_len(), vorher);
+    assert_eq!(
+        app.ws().active_tab().state.document.edit_count(),
+        bearbeitet,
+        "Dokument unverändert"
+    );
+    // Esc im Fortschrittsfenster bricht ab; danach ist die Bedienung frei.
+    app_bild(
+        &mut app,
+        &ctx,
+        taste(egui::Key::Escape, egui::Modifiers::NONE),
+    );
+    let start = Instant::now();
+    while app.ws().compound_build_running() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "Abbruch zu langsam"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        app_bild(&mut app, &ctx, vec![]);
+    }
+    app_bild(&mut app, &ctx, vec![]);
+    assert!(!app.input_locked());
+    assert!(!planora_app::detach::document_locked(&ctx));
+    assert_eq!(status(app.ws(), id), abgebrochen());
+    assert_eq!(status(app.ws(), erster), FeatureStatus::Ok);
+    assert_eq!(app.ws().active_tab().history().undo_len(), vorher);
+}
+
+/// Task 13, I3: Ein abgebrochener Befehl lässt das Dokument genau wie vorher, auch einen fertigen
+/// Verbund hinter dem, der gebaut werden musste.
+#[test]
+fn abbruch_eines_befehls_laesst_den_hinteren_verbund_unberuehrt() {
+    let (mut ws, ctx) = arbeitsbereich("vorbau-zwei");
+    let vorne = verbund_einfuegen(&mut ws, &ctx);
+    let hinten = verbund_einfuegen(&mut ws, &ctx);
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_suppressed(FeatureId(vorne), true)
+        .unwrap();
+    ws.active_tab_mut().state.refresh();
+    bild_vorbau(&mut ws, &ctx);
+    let schritte_vorher = schritte(&ws);
+    assert_eq!(ws.active_tab().state.bodies.len(), 1, "nur der hintere");
+    // „Unterdrückung aufheben“ muss den vorderen bauen; Abbruch nimmt den Befehl zurück.
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_suppressed(FeatureId(vorne), false)
+        .unwrap();
+    vorbau_abwarten(&mut ws, &ctx, true);
+    assert_eq!(schritte(&ws), schritte_vorher, "kein Schritt");
+    assert_eq!(status(&ws, vorne), FeatureStatus::Suppressed);
+    assert_eq!(
+        status(&ws, hinten),
+        FeatureStatus::Ok,
+        "der hintere bleibt fertig"
+    );
+    assert_eq!(
+        ws.active_tab().state.bodies.len(),
+        1,
+        "der hintere ist zu sehen"
+    );
+    assert!(!ws.active_tab().compound_build_running(), "kein neuer Bau");
+    ws.active_tab().state.document.check_invariants().unwrap();
+}

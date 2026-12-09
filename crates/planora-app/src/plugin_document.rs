@@ -356,6 +356,11 @@ pub fn cancel_stale_long_steps(ws: &mut Workspace) {
 /// scheitern.
 pub(crate) const BUILD_DEADLINE_MARGIN: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Nach wie langer Zeit ein Bau endet, wenn bis zur Frist noch `left` bleibt.
+fn build_stop_after(left: std::time::Duration) -> std::time::Duration {
+    left.saturating_sub(BUILD_DEADLINE_MARGIN.min(left / 10))
+}
+
 /// Führt `build` aus und setzt `cancel` kurz vor `until` ([`BUILD_DEADLINE_MARGIN`], ohne Frist:
 /// nur `build`). Ist der Zeitpunkt schon vorbei, steht die Marke vor dem Bau.
 fn with_build_deadline<T>(
@@ -366,8 +371,7 @@ fn with_build_deadline<T>(
     let Some(until) = until else {
         return build();
     };
-    let left = until.saturating_duration_since(std::time::Instant::now());
-    let wait = left.saturating_sub(BUILD_DEADLINE_MARGIN.min(left / 10));
+    let wait = build_stop_after(until.saturating_duration_since(std::time::Instant::now()));
     if wait.is_zero() {
         cancel.store(true, Ordering::Relaxed);
         return build();
@@ -1775,7 +1779,7 @@ pub fn prepare_sections(
 #[cfg(test)]
 mod build_deadline_tests {
     //! B4 (Task 13): Ein Verbund-Bau endet vor der harten Frist des Plug-in-Aufrufs.
-    use super::{BUILD_DEADLINE_MARGIN, with_build_deadline};
+    use super::{BUILD_DEADLINE_MARGIN, build_stop_after, with_build_deadline};
     use planora_compound::{
         CompoundRecipe, Copies, Direction, ErrorKind, Shape, ShapeStep, Step, StepOp,
     };
@@ -1836,22 +1840,37 @@ mod build_deadline_tests {
     }
 
     #[test]
+    fn abstand_zur_frist() {
+        let s = Duration::from_secs;
+        // Befehl: 2 s vor der Frist; Oberflächenaufruf: ein Zehntel der Restzeit.
+        assert_eq!(build_stop_after(s(30)), s(28));
+        assert_eq!(build_stop_after(s(2)), Duration::from_millis(1800));
+        assert_eq!(build_stop_after(Duration::ZERO), Duration::ZERO);
+    }
+
+    #[test]
     fn langer_bau_endet_vor_der_frist_mit_cancelled() {
+        // Jeder Schritt dauert künstlich 30 s (endet beim Abbruch), unabhängig vom Kern.
+        let _lang = planora_compound::delay_steps_for_tests(Duration::from_secs(30));
         let cancel = AtomicBool::new(false);
         let start = Instant::now();
-        let until = start + BUILD_DEADLINE_MARGIN + Duration::from_millis(300);
+        let until = start + Duration::from_secs(3);
         let r = with_build_deadline(&cancel, Some(until), || {
             planora_compound::build(
                 &AnalyticKernel::default(),
-                &platte_mit_loechern(12),
+                &platte_mit_loechern(1),
                 Some(&cancel),
             )
         });
         let ende = Instant::now();
         let e = r.expect_err("abgebrochen");
         assert_eq!(e.kind, ErrorKind::Cancelled, "{e:?}");
+        assert_eq!(e.step, 1, "im ersten Schritt");
         assert!(cancel.load(Ordering::Relaxed), "Marke gesetzt");
         assert!(ende < until, "vor der Frist: {:?}", ende - start);
+        assert!(
+            ende - start >= build_stop_after(Duration::from_secs(3)) - Duration::from_millis(50)
+        );
     }
 
     #[test]

@@ -832,38 +832,28 @@ fn nur_loecher(n: u32) -> CompoundRecipe {
 
 #[test]
 fn abbruch_greift_mitten_im_booleschen_schritt() {
-    use std::sync::atomic::Ordering;
-    use std::time::Instant;
+    use planora_kernel::boolean::{cancel_at_check_for_tests, checks_for_tests};
     let n = 12;
-    // Zeit ohne Abbruch: vor dem Ausschneiden (Formteile bauen, zusammenlegen) und gesamt.
-    let t = Instant::now();
+    // Gezählt werden die Prüfstellen des Kerns, nicht die Zeit: vor dem Ausschneiden (Formteile
+    // bauen, zusammenlegen) und gesamt, je ohne Abbruch.
+    let c0 = checks_for_tests();
     let _ = build(&k(), &nur_loecher(n), None);
-    let vorher = t.elapsed();
-    let t = Instant::now();
+    let c1 = checks_for_tests();
     build(&k(), &lochplatte(n), None).unwrap();
-    let gesamt = t.elapsed();
-    let boolesch = gesamt.saturating_sub(vorher);
+    let c2 = checks_for_tests();
+    let vorher = c1 - c0;
+    let boolesch = (c2 - c1) - vorher;
     assert!(
-        boolesch > vorher * 3,
-        "das Ausschneiden muss den Schritt bestimmen: vorher {vorher:?}, gesamt {gesamt:?}"
+        boolesch >= 8,
+        "das Ausschneiden hat Prüfstellen: {boolesch}"
     );
-    // Die Marke fällt, wenn das Ausschneiden schon ein Viertel seiner Zeit läuft.
+    // Die Marke fällt, wenn das Ausschneiden ein Viertel seiner Prüfstellen hinter sich hat.
     let cancel = AtomicBool::new(false);
-    let warte = vorher * 2 + boolesch / 4;
-    let t = Instant::now();
-    let e = std::thread::scope(|s| {
-        s.spawn(|| {
-            std::thread::sleep(warte);
-            cancel.store(true, Ordering::Relaxed);
-        });
-        build(&k(), &lochplatte(n), Some(&cancel)).unwrap_err()
-    });
-    let bis_ende = t.elapsed();
+    let start = checks_for_tests();
+    let ziel = vorher + boolesch / 4;
+    let _marke = cancel_at_check_for_tests(start + ziel);
+    let e = build(&k(), &lochplatte(n), Some(&cancel)).unwrap_err();
     assert_eq!((e.step, e.kind), (2, ErrorKind::Cancelled));
-    // Gemessen bis zum Ende des Scopes (der Thread endet nach `warte`). Griffe der Abbruch erst
-    // nach dem Schritt, dauerte es `gesamt`; gefordert ist weniger als die halbe Restzeit.
-    assert!(
-        bis_ende < warte + boolesch / 2,
-        "Abbruch erst nach {bis_ende:?} (Marke nach {warte:?}, Ausschneiden {boolesch:?})"
-    );
+    // Der Schritt endet an genau dieser Prüfstelle, nicht erst nach dem Ausschneiden.
+    assert_eq!(checks_for_tests() - start, ziel);
 }

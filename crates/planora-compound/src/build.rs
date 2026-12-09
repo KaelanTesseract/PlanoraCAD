@@ -19,6 +19,46 @@ thread_local! {
     /// Nur für Prüfungen: Nach so vielen fertigen Schritten setzt [`build`] in diesem Thread die
     /// übergebene Abbruchmarke, als hätte der Nutzer genau dann „Abbrechen“ gedrückt (einmalig).
     static CANCEL_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
+    /// Nur für Prüfungen: So lange dauert jeder Schritt in diesem Thread mindestens länger.
+    static STEP_DELAY: Cell<Option<std::time::Duration>> = const { Cell::new(None) };
+}
+
+/// Verlängert im aufrufenden Thread jeden Schritt eines Baus um `delay` (nur für Prüfungen: ein
+/// langer Bau, unabhängig davon, wie schnell der Kern ist). Die Wartezeit endet vorzeitig, sobald
+/// die Abbruchmarke steht, wie ein abbrechbarer Boolescher Schritt. Gilt, bis der Wächter fällt.
+#[doc(hidden)]
+#[must_use]
+pub fn delay_steps_for_tests(delay: std::time::Duration) -> StepDelayGuard {
+    STEP_DELAY.with(|c| c.set(Some(delay)));
+    StepDelayGuard(())
+}
+
+/// Die Verlängerung aus [`delay_steps_for_tests`] in diesem Thread (für Prüfungen, die einen Bau
+/// in einem anderen Thread starten: dort mit demselben Wert setzen).
+#[doc(hidden)]
+pub fn step_delay_for_tests() -> Option<std::time::Duration> {
+    STEP_DELAY.with(Cell::get)
+}
+
+/// Hebt [`delay_steps_for_tests`] beim Fallen auf.
+#[doc(hidden)]
+pub struct StepDelayGuard(());
+
+impl Drop for StepDelayGuard {
+    fn drop(&mut self) {
+        STEP_DELAY.with(|c| c.set(None));
+    }
+}
+
+/// Wartet die Verlängerung aus [`delay_steps_for_tests`] ab (oder bis zum Abbruch).
+fn delay_for_tests(cancel: Option<&AtomicBool>) {
+    let Some(delay) = STEP_DELAY.with(Cell::get) else {
+        return;
+    };
+    let end = std::time::Instant::now() + delay;
+    while std::time::Instant::now() < end && !is_cancelled(cancel) {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 /// Setzt im aufrufenden Thread bei nächster Gelegenheit die Abbruchmarke des Baus, sobald
@@ -121,6 +161,10 @@ pub fn build_observed(
             1 => {}
             0 => return Err(CompoundError::new(n, key, ErrorKind::Vanished)),
             _ => return Err(CompoundError::new(n, key, ErrorKind::Splits)),
+        }
+        delay_for_tests(cancel);
+        if is_cancelled(cancel) && STEP_DELAY.with(Cell::get).is_some() {
+            return Err(CompoundError::new(n, key, ErrorKind::Cancelled));
         }
         body = Some(solid);
         step_done();

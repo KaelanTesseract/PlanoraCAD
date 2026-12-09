@@ -445,7 +445,7 @@ impl Document {
     /// lesenden Features die Ergebnisstände aller sichtbaren Körper. Schwache Bezüge
     /// ([`FeatureKind::weak_dependencies`]) zählen mit ihrem Ergebnisstand, wenn die Quelle vor
     /// dem Feature steht; gelöscht oder dahinter geschoben zählt 0 (verlorener Bezug).
-    fn cache_key(&self, idx: usize, visible: &[BodyRef]) -> Vec<u64> {
+    pub(crate) fn cache_key(&self, idx: usize, visible: &[BodyRef]) -> Vec<u64> {
         let f = &self.features[idx];
         let mut key = vec![f.version];
         key.extend(

@@ -17,7 +17,10 @@ mod split;
 mod surfsurf;
 mod uv;
 
-pub use budget::{MAX_FREEFORM_EVALUATIONS, cancelled, too_expensive};
+pub use budget::{
+    CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
+    checks_for_tests, too_expensive,
+};
 pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
     solid_faces,

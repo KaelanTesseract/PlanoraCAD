@@ -5,7 +5,10 @@ mod build;
 mod check;
 mod types;
 
-pub use build::{CancelAfterGuard, build, build_observed, cancel_after_steps_for_tests};
+pub use build::{
+    CancelAfterGuard, StepDelayGuard, build, build_observed, cancel_after_steps_for_tests,
+    delay_steps_for_tests, step_delay_for_tests,
+};
 pub use check::check_structure;
 pub use types::{
     BlendStep, CompoundError, CompoundRecipe, Copies, Direction, EdgePick, ErrorKind, FaceKind,

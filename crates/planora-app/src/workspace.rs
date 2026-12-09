@@ -2331,6 +2331,13 @@ impl Workspace {
         }
     }
 
+    /// Entsteht in einem Tab gerade ein Verbund-Körper im Hintergrund? Dann ist die Bedienung
+    /// gesperrt (Tasten, abgedockte Fenster, Schreiben der Plug-ins), bis er fertig oder
+    /// abgebrochen ist.
+    pub fn compound_build_running(&self) -> bool {
+        self.tabs.iter().any(DocTab::compound_build_running)
+    }
+
     /// Startet und erledigt die Vorbauten von Verbund-Körpern aller Tabs und zeigt das Fenster
     /// des aktiven Tabs ([`crate::compound_build`]); vor [`Workspace::observe_history`] je Bild.
     pub fn serve_compound_builds(&mut self, ctx: &egui::Context) {
@@ -2343,6 +2350,7 @@ impl Workspace {
         if let Some(run) = &self.active_tab().compound_build {
             crate::compound_build::show(ctx, run);
         }
+        crate::detach::set_document_locked(ctx, self.compound_build_running());
     }
 
     /// Speichert die gewählte Wurzel; Fehler sind nicht schlimm. Nur `root` wird in den Stand
