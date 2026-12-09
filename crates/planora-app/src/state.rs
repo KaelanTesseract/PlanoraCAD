@@ -500,6 +500,13 @@ pub struct AppState {
     /// Kleinster Radius der Minimalradius-Analysen je Körper, im Hintergrund gerechnet (10f);
     /// je Bild von der Ansicht nachgeführt, nie im Dokument.
     pub min_radius_cache: crate::min_radius_cache::MinRadiusCache,
+    /// Vorschau des offenen Fensters „Isokurven“ (wie `min_radius_preview`, 10h).
+    pub iso_preview: Option<crate::shape_targets::IsoPreview>,
+    /// Vorschau des offenen Fensters „Krümmungskamm“ (10h).
+    pub comb_preview: Option<crate::shape_targets::CombPreview>,
+    /// Isokurven je Fläche der Isokurven-Analysen, im Hintergrund gerechnet (10h); je Bild von
+    /// der Ansicht nachgeführt, nie im Dokument.
+    pub iso_cache: crate::isocurve_cache::IsoCache,
     /// Rot gezeichnete scharfe Kanten der Minimalradius-Analysen (10f) am Stand
     /// `bodies_revision`; von [`crate::sharp_edges::sync`] nachgeführt, nie im Dokument.
     pub sharp_edges: crate::sharp_edges::SharpEdges,
@@ -1264,6 +1271,9 @@ impl AppState {
             access_preview: None,
             direction_cache: Default::default(),
             min_radius_cache: Default::default(),
+            iso_preview: None,
+            comb_preview: None,
+            iso_cache: Default::default(),
             sharp_edges: Default::default(),
             sharp_edge_cache: Default::default(),
             analysis: None,

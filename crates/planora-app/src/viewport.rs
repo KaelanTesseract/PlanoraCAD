@@ -1291,6 +1291,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
+    // Isokurven (10h): Aufträge je Fläche im Hintergrund, bis dahin weiter zeichnen.
+    if crate::isocurve_cache::update(state) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     // Scharfe Kanten der Minimalradius-Analysen (10f): im Hintergrund gesucht, bis dahin weiter
     // zeichnen.
     if crate::sharp_edges::sync(state) {
