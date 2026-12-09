@@ -2,6 +2,17 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
+## Unveröffentlicht
+
+### Neu
+
+- Isokurvenanalyse (Prüfen → Isokurvenanalyse …): Zeichnet die Parameterlinien von Flächen oder ganzen Körpern, in Richtung U, V oder beiden. Anzahl je Richtung (1 bis 20) und Krümmungskämme an den Linien stellst du im Fenster ein. Die Linien liegen auf der echten Fläche und enden genau am Rand. Jede Analyse steht im Ordner „Analyse“ und lässt sich ein- und ausblenden, bearbeiten und löschen. Dateien mit Isokurvenanalysen haben das Dateiformat 33.
+- Krümmungskammanalyse (Prüfen → Krümmungskammanalyse …): Zeichnet den Krümmungskamm an bis zu 1000 gewählten Körperkanten. Dichte (2 bis 100) und Maßstab (0,01 bis 100) gelten für alle gewählten Kanten gemeinsam. Jede Analyse steht im Ordner „Analyse“.
+
+### Geändert
+
+- Zugänglichkeit und Entformschräge: „Beide“ lädt das Netz nur noch einmal hoch, weil beide Richtungen sich einen Puffer teilen. Die beiden Dialoge nutzen einen gemeinsamen Dialogteil. Ein Neuversuch nach zu wenig Grafikspeicher läuft einmal nach 5 Sekunden und danach erst wieder nach einer Änderung am Modell. Die Textur wird freigegeben, sobald keine Zugänglichkeitsanalyse mehr sichtbar ist.
+
 ## 0.0.2-dev.6
 
 ### Neu

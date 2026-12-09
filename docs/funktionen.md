@@ -24,6 +24,8 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Minimalradius](#minimalradius)
 - [Entformschräge](#entformschräge)
 - [Zugänglichkeit](#zugänglichkeit)
+- [Isokurvenanalyse](#isokurvenanalyse)
+- [Krümmungskammanalyse](#krümmungskammanalyse)
 - [Feature-Baum](#feature-baum)
 - [Zeitleiste](#zeitleiste)
 - [Speichern, Projekte und Versionen](#speichern-projekte-und-versionen)
@@ -749,6 +751,42 @@ Das Programm zeichnet dafür für jede Analyse und Richtung eine Tiefenkarte (40
 Die Analyse steht im Ordner „Analyse“ als „Zugänglichkeit1 …“ und verhält sich sonst wie die Entformschräge: ein- und ausblenden, umbenennen, bearbeiten, löschen, Rückgängig, rote Zeile bei fehlendem Bezug, keine Standardtaste, keine Färbung in Zeichnungen, Exporten und Vorschaubildern, Dateiformat 32. Auf Grafikkarten ohne die genaue Rechnung arbeitet sie mit dem Netz; die Grenze zwischen grün und rot ist dann etwas gröber.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Entformung (10g)“.
+
+## Isokurvenanalyse
+
+Isokurven sind Linien, die in einer Fläche in einer Richtung gleich bleiben. Die Isokurvenanalyse (Prüfen → Isokurvenanalyse …) zeichnet sie auf gewählte Flächen oder ganze Körper. So sieht man, wie eine Fläche verläuft und wo sich ihre Krümmung ändert. Die Analyse hat keine Standardtaste; in den Einstellungen lässt sich eine belegen.
+
+Die Ziele wählst du im Fenster:
+
+- Ein Klick auf eine Fläche wählt sie. Ein Doppelklick auf eine Fläche oder ein Klick auf einen Körper im Browser wählt den ganzen Körper.
+- Flächen und Körper lassen sich mischen. Die Liste zeigt „Fläche von Kegel 1“ oder „Kegel 1“; „Entfernen“ nimmt einen Eintrag wieder heraus. Eine Fläche, deren Körper schon ganz gewählt ist, kommt nicht zusätzlich in die Liste.
+- Netzkörper (STL ohne echte Flächen) werden abgelehnt, mit dem Hinweis „Nur für Körper mit Flächen“.
+
+Dann stellst du ein:
+
+- Typ: „U und V“ (Vorgabe), „U“ oder „V“. U-Linien haben einen gleichbleibenden U-Wert und laufen in V; V-Linien sind umgekehrt.
+- Isokurven: Anzahl je Richtung, 1 bis 20, Vorgabe 5.
+- Krümmungskämme: Schalter, Vorgabe aus. Ist er an, stellst du die Dichte (2 bis 100, Vorgabe 20) und den Maßstab (0,01 bis 100, Vorgabe 1) ein.
+
+Die Vorschau zeigt sich live, solange das Fenster offen ist. OK übernimmt, Abbrechen verwirft alles.
+
+Die Linien verteilen sich gleichmäßig über den Bereich der Fläche. Bei offenen Richtungen liegt keine Linie auf dem Rand, weil der Rand ohnehin als Kante zu sehen ist. Bei geschlossenen Richtungen, zum Beispiel um einen Zylinder, liegt eine Linie an der Naht. Eine Linie kann in mehrere Stücke zerfallen, wenn die Fläche beschnitten ist. Endet eine Linie an einem Pol, etwa der Spitze eines Kegels, endet sie dort.
+
+Darstellung: U-Linien sind grün, V-Linien gelb-orange, beide 1,5 Pixel dick. Körper verdecken die Linien, ausgeblendete Körper zeigen keine. Mehrere Isokurvenanalysen auf derselben Fläche werden alle gezeichnet. Die Linien verdrängen keine Zebra- oder Krümmungsfärbung.
+
+Ist ein Ziel nach einer Änderung am Modell nicht mehr zu finden, wird es übersprungen; die übrigen Ziele werden gezeichnet. Im Browser zeigt die Analyse dann ein Warnzeichen mit dem Hinweis „Ziel nicht gefunden“. Findet sie gar kein Ziel mehr, zeichnet sie nichts.
+
+Die Vorgaben 5, 20 und 1 sowie die Farben und die Richtung der Zähne sind eigene Festlegungen von PlanoraCAD; Fusion hat sie nicht bestätigt. Details stehen in [offene-punkte.md](superpowers/offene-punkte.md) unter „Isokurven (10h)“. Dateien mit Isokurvenanalysen haben das Dateiformat 33; ältere Programmversionen können sie nicht öffnen.
+
+## Krümmungskammanalyse
+
+Der Krümmungskamm zeigt, wie stark eine Kante gekrümmt ist. Die Krümmungskammanalyse (Prüfen → Krümmungskammanalyse …) zeichnet ihn an gewählten Körperkanten. Ein Klick wählt eine Kante, ein weiterer Klick nimmt sie wieder weg. Bis zu 1000 Kanten sind möglich. Die Kanten können gerade Linien, Kreise, Ellipsen oder NURBS-Kurven sein. Auch sie hat keine Standardtaste.
+
+Die Dichte (2 bis 100, Vorgabe 20) bestimmt, wie viele Zähne der Kamm hat. Der Maßstab (0,01 bis 100, Vorgabe 1) bestimmt, wie lang die Zähne werden. Die Zähne zeigen von der Mitte der Krümmung weg: Stark gekrümmte Stellen haben lange Zähne, gerade Stellen gar keine. Bei Maßstab 1 ist der längste Zahn etwa 15 % der Länge der längsten gewählten Kante. Ein Maßstab gilt für alle gewählten Kanten gemeinsam, damit Übergänge an Stoßstellen vergleichbar sind (eigene Festlegung).
+
+Die Zähne skalieren mit dem Modell, nicht mit dem Zoom. Bei starkem Herauszoomen werden sie deshalb sehr klein. Die Spitzen der Zähne bilden zusammen eine Hüllkurve. Zähne sind 1 Pixel dick, die Hüllkurve 1,5 Pixel; die Farbe ist die des Skizzenkamms.
+
+Dateien mit Krümmungskammanalysen haben ebenfalls das Dateiformat 33.
 
 ## Feature-Baum
 
