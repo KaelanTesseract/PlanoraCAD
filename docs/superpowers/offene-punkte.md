@@ -4292,12 +4292,25 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - ~~10g-Rest 3: Neuversuch nach zu wenig Grafikspeicher bei jedem Bild.~~ erledigt: ein automatischer Neuversuch nach 5 Sekunden, danach erst nach einer Änderung am Modell.
 - ~~10g-Rest 4: Textur bleibt bei nicht gezeichneter 3D-Ansicht.~~ erledigt: Sie wird beim nächsten Vorbereiten freigegeben, sobald keine Zugänglichkeitsanalyse mehr sichtbar ist, und beim Tabwechsel.
 - ~~Doppelklick auf eine Fläche~~ erledigt: Er nimmt nur den Körper der Fläche auf.
+- ~~Maßstabänderung am Kamm an Kanten rechnet die Kantentabellen im Hauptthread neu.~~ erledigt: Die Ansicht merkt die Kammstücke je (Stand, Kante, Dichte); Maßstab oder eine weitere Kante rechnen nur Fehlendes.
+- ~~Ziele werden auf dem UI-Faden mehrfach aufgelöst.~~ erledigt: Ansicht, Klick und Liste nutzen die gemerkten Ziele des Caches bzw. des Fensters.
+- ~~Doppelte beim Laden quadratisch entfernt.~~ erledigt: Zählen vor dem Entfernen, Hash für Körper, eigene Grenze für Kanten.
 
 ### Offen
 
 - **Fensterumrisse bei bis zu 1000 Flächen oder Kanten:** Die Umrisse werden in jedem Bild neu gebaut, ohne Zwischenspeicher. Das ist nicht gemessen; ob es ruckelt, ist offen.
 - **Jeder fertige Isokurven-Job baut alle Isokurvendarstellungen neu,** nicht nur die betroffene.
-- **Maßstabänderung am Kamm an Kanten:** Die Kantentabellen werden im Hauptthread neu berechnet.
+- **Kosten der Striche bei sehr großen Zielen im Handtest messen:** Je Bild gehen alle Linien eines Ziels durch den Strichaufbau (geschlossene Linien tragen ihren ersten Punkt schon, die Pfeilhöhe wächst mit der Flächengröße). Ob 1000 große Flächen flüssig laufen, ist nicht gemessen.
+- **`IsoCache::start` kopiert je Auftrag den ganzen `Solid`.** Ein `Arc<Solid>` im App-Zustand würde das sparen, ändert aber die Körperliste; vorerst nicht umgesetzt.
+- **`clip` fällt bei leerem Schnitt auf die Hülle zurück** (ganze Spanne statt keine Linie).
+- **`sample_span` fragt `cancel` nicht ab;** die Rechnung ist durch `ISO_MAX_POINTS` je Stück begrenzt.
+- **Der Pfeilhöhen-Test prüft nur den Mittelpunkt der Sehne,** nicht weitere Punkte.
+- **Gerade NURBS-Kante:** Der Kamm kann Rauschzähne tragen (Krümmung nahe null, aber nicht genau null).
+- **Die Bogenlänge der Isokurve ist eine Sehnensumme** der Polylinie, nicht das exakte Integral.
+- **Verworfene Kennungen zählen nicht in der Doppelprüfung** der Kennungen beim Laden.
+- **Der Abbruch eines Jobs gilt je Auftrag,** nicht je Fläche: Ein laufender Auftrag rechnet seine aktuelle Fläche zu Ende.
+- **Zugänglichkeit (10g), Folgen für das Zeichnen:** Der Neuversuch nach zu wenig Grafikspeicher dauert bis etwa 10 s, das Neuzeichnen kommt alle 5 s, und die Freigabe der Textur geschieht ein Bild später.
+- **Isokurven und Kämme ignorieren die Schnittebene der Querschnittanalyse,** wie die Skizzen.
 - **Alte Parameterergebnisse bleiben im Zwischenspeicher,** bis sich das Modell ändert.
 - **Ausgeblendete Analyse mit verlorenem Ziel:** Sie zeigt kein Warnzeichen.
 - **Grau nach fehlgeschlagenem Neuversuch der Textur:** Ausblenden und Einblenden bleibt grau, bis sich das Modell ändert (siehe 10g, Neuversuch).
