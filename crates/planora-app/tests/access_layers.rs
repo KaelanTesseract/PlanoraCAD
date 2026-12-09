@@ -304,7 +304,7 @@ fn hidden_body_leaves_map_and_rebuilds() {
         .iter()
         .map(|p| p.as_vec3().to_array())
         .collect();
-    assert_eq!(after.layers[0].positions, body0, "only the visible body");
+    assert_eq!(*after.layers[0].positions, body0, "only the visible body");
     assert_eq!(
         after.layers[0].indices.len(),
         a.st().bodies[0].mesh.indices.len()
@@ -417,4 +417,49 @@ fn missing_direction_warns() {
     assert!(draw(a.st()).is_none(), "nothing coloured");
     assert!(access_maps(a.st()).is_none(), "no layer");
     assert!(!lacks_layer(a.st(), id), "warning, not the too-many hint");
+}
+
+// 10h Task 10: „Beide“ baut das Netz der Verdecker nur einmal; beide Ebenen teilen es.
+#[test]
+fn both_sides_share_one_mesh() {
+    let mut a = App::cubes("access-both-shared", 2);
+    a.access_on(&[0, 1], AccessSides::Both);
+    a.settle(1);
+    let maps = access_maps(a.st()).expect("maps");
+    assert_eq!(maps.layers.len(), 2);
+    let (up, down) = (&maps.layers[0], &maps.layers[1]);
+    assert_eq!(up.direction, glam::Vec3::Z);
+    assert_eq!(down.direction, -glam::Vec3::Z);
+    assert!(!up.positions.is_empty(), "mesh built");
+    assert!(
+        std::sync::Arc::ptr_eq(&up.positions, &down.positions),
+        "positions shared"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&up.indices, &down.indices),
+        "indices shared"
+    );
+    assert_eq!(
+        planora_render::access_map::mesh_groups(&maps),
+        [0, 0],
+        "one upload"
+    );
+}
+
+// 10h Task 10: Die Kartentextur wird freigegeben, wenn das vorige Bild die Modellansicht zeigte
+// und nun ein anderer Tab aktiv ist oder die Modellansicht nicht mehr zu sehen ist.
+#[test]
+fn release_on_tab_switch_or_leaving_3d() {
+    use planora_app::app::access_release_due;
+    // Gleicher Tab, weiter 3D: nichts.
+    assert!(!access_release_due((0, true), (0, true)));
+    // Tabwechsel aus der Modellansicht (in 3D oder in eine Zeichnung).
+    assert!(access_release_due((0, true), (1, true)));
+    assert!(access_release_due((1, true), (0, false)));
+    // Modellansicht verlassen (Zeichnung, Plug-in-Fläche).
+    assert!(access_release_due((0, true), (0, false)));
+    // Vorher keine Modellansicht: keine Textur aus diesem Tab, nichts freizugeben.
+    assert!(!access_release_due((0, false), (0, false)));
+    assert!(!access_release_due((0, false), (1, true)));
+    assert!(!access_release_due((0, false), (0, true)));
 }

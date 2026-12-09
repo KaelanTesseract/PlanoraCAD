@@ -16,6 +16,7 @@ use egui_wgpu::wgpu::util::DeviceExt as _;
 use egui_wgpu::{self, wgpu};
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub use crate::cap::SectionDraw;
 
@@ -143,6 +144,45 @@ pub fn access_step(
         }
         (Some(m), Some(_)) if rendered_key != Some(m.key) => AccessStep::Render { create: false },
         (Some(_), Some(_)) => AccessStep::Nothing,
+    }
+}
+
+/// Nach einem Speicherfehler der Kartentextur wird einmal neu versucht, frühestens nach dieser
+/// Zeit (Festlegung 10h).
+pub const ACCESS_RETRY_AFTER: Duration = Duration::from_secs(5);
+
+/// Letzter Speicherfehler der Kartentextur: Schlüssel der Karten, Zeitpunkt und ob der eine neue
+/// Versuch schon lief.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccessFailure {
+    pub key: u64,
+    pub at: Instant,
+    pub retried: bool,
+}
+
+/// Ob die Karten mit Schlüssel `key` in diesem Bild versucht werden ([`access_attempt`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessAttempt {
+    /// Normal: kein Fehlschlag für diese Karten.
+    Try,
+    /// Der eine neue Versuch nach [`ACCESS_RETRY_AFTER`].
+    Retry,
+    /// Nicht versuchen (zu früh oder schon neu versucht): grau.
+    Skip,
+}
+
+/// Versuch für die Karten `key` zur Zeit `now` nach dem letzten Fehlschlag `failed`.
+pub fn access_attempt(failed: Option<&AccessFailure>, key: u64, now: Instant) -> AccessAttempt {
+    match failed {
+        Some(f) if f.key == key && f.retried => AccessAttempt::Skip,
+        Some(f) if f.key == key => {
+            if now.saturating_duration_since(f.at) >= ACCESS_RETRY_AFTER {
+                AccessAttempt::Retry
+            } else {
+                AccessAttempt::Skip
+            }
+        }
+        _ => AccessAttempt::Try,
     }
 }
 
@@ -418,9 +458,9 @@ pub struct GpuScene {
     access_maps: Option<AccessTexture>,
     /// [`AccessMaps::key`] der gerenderten Karten.
     access_key: Option<u64>,
-    /// Schlüssel der Karten, für die keine Textur angelegt werden konnte (Speicher voll): bis zu
-    /// neuen Karten wird nicht erneut versucht, die Analyse bleibt grau.
-    access_failed_key: Option<u64>,
+    /// Letzter Speicherfehler der Kartentextur: für diese Karten wird nur einmal nach
+    /// [`ACCESS_RETRY_AFTER`] neu versucht ([`access_attempt`]), sonst bleibt die Analyse grau.
+    access_failed: Option<AccessFailure>,
     /// (`geometry_version`, `look_version`) der zuletzt behandelten Analyse, auch wenn sie zu
     /// groß war (dann warnt sie nur einmal je Geometrie).
     analysis_uploaded: Option<(u64, u64)>,
@@ -436,6 +476,47 @@ impl GpuScene {
         let gpu = Self::new(&render_state.device, render_state.target_format, exact);
         render_state.renderer.write().callback_resources.insert(gpu);
         exact
+    }
+
+    /// Gibt die Kartentextur der Zugänglichkeit frei, wenn die Modellansicht nicht mehr gemalt
+    /// wird (Tabwechsel, Zeichnung): ohne Bild der Modellansicht läuft `update_analysis` nicht.
+    pub fn release_access(render_state: &egui_wgpu::RenderState) {
+        let mut renderer = render_state.renderer.write();
+        if let Some(scene) = renderer.callback_resources.get_mut::<GpuScene>() {
+            scene.release_access_maps(&render_state.device, &render_state.queue);
+        }
+    }
+
+    /// Gibt die Kartentextur frei und vergisst ihren Schlüssel: dieselben Karten entstehen im
+    /// nächsten Bild der Modellansicht neu. Ein Speicherfehler bleibt gemerkt (nur ein neuer
+    /// Versuch, [`access_attempt`]). Die Analyse bleibt hochgeladen (ihre Bind-Gruppe bindet
+    /// danach den Platzhalter).
+    pub fn release_access_maps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if self.access_maps.is_none() && self.access_key.is_none() {
+            return;
+        }
+        self.drop_access_texture(queue);
+        // Die Bind-Gruppe hielte die Textur sonst am Leben.
+        if let Some(a) = self.analysis.take() {
+            let bind_group = self.analysis_bind_group(device, &a.storage_buffers);
+            self.analysis = Some(AnalysisGpu { bind_group, ..a });
+        }
+    }
+
+    /// Kartentextur und Schlüssel weg, Uniform auf 0 (die Bind-Gruppe baut der Aufrufer neu).
+    fn drop_access_texture(&mut self, queue: &wgpu::Queue) {
+        self.access_maps = None;
+        self.access_key = None;
+        queue.write_buffer(
+            &self.access_uniform,
+            0,
+            bytemuck::bytes_of(&AccessMapsUniform::zeroed()),
+        );
+    }
+
+    /// Ob gerade eine Kartentextur der Zugänglichkeit besteht.
+    pub fn has_access_texture(&self) -> bool {
+        self.access_maps.is_some()
     }
 
     /// Nur für Tests öffentlich; das Programm nimmt [`GpuScene::install`].
@@ -851,7 +932,7 @@ impl GpuScene {
             access_dummy,
             access_maps: None,
             access_key: None,
-            access_failed_key: None,
+            access_failed: None,
             analysis_uploaded: None,
             too_large_reported: None,
         }
@@ -916,20 +997,24 @@ impl GpuScene {
         maps: Option<&AccessMaps>,
     ) -> (bool, Option<wgpu::CommandBuffer>) {
         let have_layers = self.access_maps.as_ref().map(|t| t.layers);
-        if maps.is_some_and(|m| self.access_failed_key == Some(m.key)) {
+        let attempt =
+            maps.map(|m| access_attempt(self.access_failed.as_ref(), m.key, Instant::now()));
+        if attempt == Some(AccessAttempt::Skip) {
             return (false, None);
         }
-        match (access_step(have_layers, self.access_key, maps), maps) {
+        let mut step = access_step(have_layers, self.access_key, maps);
+        if attempt == Some(AccessAttempt::Retry) {
+            // Der eine neue Versuch: auf dem normalen Weg mit neuer Textur.
+            if let Some(f) = self.access_failed.as_mut() {
+                f.retried = true;
+            }
+            step = AccessStep::Render { create: true };
+        }
+        match (step, maps) {
             (AccessStep::Nothing, _) | (AccessStep::Render { .. }, None) => (false, None),
             (AccessStep::Release, _) => {
-                self.access_maps = None;
-                self.access_key = None;
-                self.access_failed_key = None;
-                queue.write_buffer(
-                    &self.access_uniform,
-                    0,
-                    bytemuck::bytes_of(&AccessMapsUniform::zeroed()),
-                );
+                self.drop_access_texture(queue);
+                self.access_failed = None;
                 (true, None)
             }
             (AccessStep::Render { create }, Some(maps)) => {
@@ -941,17 +1026,20 @@ impl GpuScene {
                         let Some((texture, size)) =
                             create_access_texture_checked(device, size, layers)
                         else {
-                            // Kein Speicher für die Karten: grau zeichnen, nicht neu versuchen.
+                            // Kein Speicher für die Karten: grau zeichnen; ein neuer Versuch
+                            // nach ACCESS_RETRY_AFTER, nach dessen Scheitern keiner mehr.
                             crate::protokoll::warn(
                                 "accessibility maps: out of GPU memory, analysis stays grey",
                             );
-                            self.access_key = None;
-                            self.access_failed_key = Some(maps.key);
-                            queue.write_buffer(
-                                &self.access_uniform,
-                                0,
-                                bytemuck::bytes_of(&AccessMapsUniform::zeroed()),
-                            );
+                            let retried = self
+                                .access_failed
+                                .is_some_and(|f| f.key == maps.key && f.retried);
+                            self.access_failed = Some(AccessFailure {
+                                key: maps.key,
+                                at: Instant::now(),
+                                retried,
+                            });
+                            self.drop_access_texture(queue);
                             return (true, None);
                         };
                         let view = access_texture_view(&texture);
@@ -976,6 +1064,7 @@ impl GpuScene {
                 queue.write_buffer(&self.access_uniform, 0, bytemuck::bytes_of(&uniform));
                 self.access_maps = Some(target);
                 self.access_key = Some(maps.key);
+                self.access_failed = None;
                 (create, Some(encoder.finish()))
             }
         }
@@ -1602,6 +1691,43 @@ mod tests {
         );
         assert_eq!(access_step(None, None, None), AccessStep::Nothing);
         assert_eq!(access_step(None, None, Some(&empty)), AccessStep::Nothing);
+    }
+
+    #[test]
+    fn oom_retries_once_after_5s() {
+        use super::{ACCESS_RETRY_AFTER, AccessAttempt, AccessFailure, access_attempt};
+        use std::time::{Duration, Instant};
+        assert_eq!(ACCESS_RETRY_AFTER, Duration::from_secs(5));
+        let t0 = Instant::now();
+        // Ohne Fehlschlag: normal versuchen.
+        assert_eq!(access_attempt(None, 1, t0), AccessAttempt::Try);
+        let mut failed = AccessFailure {
+            key: 1,
+            at: t0,
+            retried: false,
+        };
+        // Vor Ablauf der 5 s: nichts, danach genau ein neuer Versuch.
+        assert_eq!(access_attempt(Some(&failed), 1, t0), AccessAttempt::Skip);
+        assert_eq!(
+            access_attempt(Some(&failed), 1, t0 + Duration::from_millis(4900)),
+            AccessAttempt::Skip
+        );
+        assert_eq!(
+            access_attempt(Some(&failed), 1, t0 + Duration::from_secs(5)),
+            AccessAttempt::Retry
+        );
+        // Nach dem neuen Versuch (wieder gescheitert): nie mehr, auch viel später nicht.
+        failed.retried = true;
+        failed.at = t0 + Duration::from_secs(5);
+        for s in [5, 10, 11, 3600] {
+            assert_eq!(
+                access_attempt(Some(&failed), 1, t0 + Duration::from_secs(s)),
+                AccessAttempt::Skip,
+                "no second retry at {s} s"
+            );
+        }
+        // Neue Karten (anderer Schlüssel): normal versuchen.
+        assert_eq!(access_attempt(Some(&failed), 2, t0), AccessAttempt::Try);
     }
 
     #[test]

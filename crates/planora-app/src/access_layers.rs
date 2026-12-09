@@ -165,10 +165,18 @@ pub fn access_maps(state: &AppState) -> Option<Arc<AccessMaps>> {
             d.direction
         };
         debug_assert_eq!(l[0] as usize, layers.len(), "layers are allocated in order");
-        layers.push(layer_input(state, first, bodies));
+        let a = layer_input(state, first, bodies);
         if l[1] >= 0 {
+            // „Beide“: dasselbe Netz für beide Ebenen (einmal gebaut, einmal hochgeladen).
+            let b = AccessLayerInput {
+                direction: (-d.direction).as_vec3(),
+                ..a.clone()
+            };
+            layers.push(a);
             debug_assert_eq!(l[1] as usize, layers.len());
-            layers.push(layer_input(state, -d.direction, bodies));
+            layers.push(b);
+        } else {
+            layers.push(a);
         }
     }
     let mut h = DefaultHasher::new();
@@ -184,16 +192,17 @@ pub fn access_maps(state: &AppState) -> Option<Arc<AccessMaps>> {
 /// Eine Ebene: Richtung und die Dreiecke der Anzeigenetze von `bodies` (Weltkoordinaten wie in
 /// `build_analysis`).
 fn layer_input(state: &AppState, direction: DVec3, bodies: &[usize]) -> AccessLayerInput {
-    let mut out = AccessLayerInput {
-        direction: direction.as_vec3(),
-        ..AccessLayerInput::default()
-    };
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
     for &i in bodies {
         let mesh = &state.bodies[i].mesh;
-        let base = out.positions.len() as u32;
-        out.positions
-            .extend(mesh.positions.iter().map(|p| p.as_vec3().to_array()));
-        out.indices.extend(mesh.indices.iter().map(|&j| j + base));
+        let base = positions.len() as u32;
+        positions.extend(mesh.positions.iter().map(|p| p.as_vec3().to_array()));
+        indices.extend(mesh.indices.iter().map(|&j| j + base));
     }
-    out
+    AccessLayerInput {
+        direction: direction.as_vec3(),
+        positions: Arc::new(positions),
+        indices: Arc::new(indices),
+    }
 }

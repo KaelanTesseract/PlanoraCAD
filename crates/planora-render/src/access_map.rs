@@ -6,6 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
 use egui_wgpu::wgpu::util::DeviceExt as _;
 use glam::{DVec3, Mat4, Vec3};
+use std::sync::Arc;
 
 /// Höchstens so viele Ebenen (Zugänglichkeitsanalysen je Richtung) zugleich.
 pub const MAX_ACCESS_LAYERS: usize = 4;
@@ -29,12 +30,13 @@ pub const ACCESS_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth3
 pub const ACCESS_DEPTH_WGSL: &str = include_str!("access_depth.wgsl");
 
 /// Eine Ebene: Zugriffsrichtung (Einheitsvektor, das Werkzeug kommt von der +d-Seite) und die
-/// verdeckenden Dreiecke in Weltkoordinaten.
+/// verdeckenden Dreiecke in Weltkoordinaten. Ebenen mit demselben Netz (dieselben `Arc`, etwa
+/// „Beide“) laden es nur einmal hoch ([`mesh_groups`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccessLayerInput {
     pub direction: Vec3,
-    pub positions: Vec<[f32; 3]>,
-    pub indices: Vec<u32>,
+    pub positions: Arc<Vec<[f32; 3]>>,
+    pub indices: Arc<Vec<u32>>,
 }
 
 /// Alle Ebenen eines Bildes (höchstens [`MAX_ACCESS_LAYERS`]). Die Karten entstehen nur neu,
@@ -43,6 +45,24 @@ pub struct AccessLayerInput {
 pub struct AccessMaps {
     pub key: u64,
     pub layers: Vec<AccessLayerInput>,
+}
+
+/// Je Ebene von `maps` der Index der ersten Ebene mit demselben Netz (`Arc::ptr_eq` von
+/// Eckpunkten und Indizes); gleicher Inhalt in eigenen `Arc` zählt als eigenes Netz.
+pub fn mesh_groups(maps: &AccessMaps) -> Vec<usize> {
+    let layers = &maps.layers;
+    layers
+        .iter()
+        .enumerate()
+        .map(|(k, a)| {
+            layers[..k]
+                .iter()
+                .position(|b| {
+                    Arc::ptr_eq(&a.positions, &b.positions) && Arc::ptr_eq(&a.indices, &b.indices)
+                })
+                .unwrap_or(k)
+        })
+        .collect()
 }
 
 /// Abbildung einer Ebene: Welt → Karte (`x, y` in −1..1, `z = (s_max − s) / (s_max − s_min)`),
@@ -269,6 +289,9 @@ impl AccessDepthPass {
     ) -> AccessMapsUniform {
         let mut uniform = AccessMapsUniform::zeroed();
         let layers = (target.depth_or_array_layers() as usize).min(MAX_ACCESS_LAYERS);
+        let groups = mesh_groups(maps);
+        // Je Netz ein Pufferpaar (bei der ersten Ebene der Gruppe angelegt, danach geteilt).
+        let mut meshes: Vec<Option<(wgpu::Buffer, wgpu::Buffer, u32)>> = Vec::new();
         for (k, input) in maps.layers.iter().take(layers).enumerate() {
             let frame = access_frame(input.direction, &input.positions, size);
             uniform.view_proj[k] = frame.view_proj.to_cols_array_2d();
@@ -308,22 +331,16 @@ impl AccessDepthPass {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let Ok(count) = u32::try_from(input.indices.len()) else {
+            let mesh = if groups[k] == k {
+                upload_mesh(device, input)
+            } else {
+                // Gleiches Netz wie eine frühere Ebene (etwa „Beide“): deren Puffer.
+                meshes[groups[k]].clone()
+            };
+            meshes.push(mesh.clone());
+            let Some((vertices, indices, count)) = mesh else {
                 continue;
             };
-            if count == 0 || input.positions.is_empty() {
-                continue;
-            }
-            let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("planora-access-vertices"),
-                contents: bytemuck::cast_slice(&input.positions),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("planora-access-indices"),
-                contents: bytemuck::cast_slice(&input.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
             pass.set_vertex_buffer(0, vertices.slice(..));
@@ -332,4 +349,27 @@ impl AccessDepthPass {
         }
         uniform
     }
+}
+
+/// Eckpunkt- und Indexpuffer einer Ebene mit der Indexzahl; `None` ohne Dreiecke (oder mit mehr
+/// Indizes als `u32` fasst).
+fn upload_mesh(
+    device: &wgpu::Device,
+    input: &AccessLayerInput,
+) -> Option<(wgpu::Buffer, wgpu::Buffer, u32)> {
+    let count = u32::try_from(input.indices.len()).ok()?;
+    if count == 0 || input.positions.is_empty() {
+        return None;
+    }
+    let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("planora-access-vertices"),
+        contents: bytemuck::cast_slice(input.positions.as_slice()),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("planora-access-indices"),
+        contents: bytemuck::cast_slice(input.indices.as_slice()),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+    Some((vertices, indices, count))
 }
