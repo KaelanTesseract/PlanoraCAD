@@ -180,6 +180,11 @@ impl BoxIndex {
         self.collect(out, |n| ray_meets_box(n, p, dir, reach));
     }
 
+    /// Die Quader, aus denen der Index gebaut wurde (gleiche Reihenfolge).
+    pub(crate) fn boxes(&self) -> &[Aabb] {
+        &self.boxes
+    }
+
     #[allow(dead_code)] // bisher nur in Tests benutzt
     pub(crate) fn len(&self) -> usize {
         self.boxes.len()

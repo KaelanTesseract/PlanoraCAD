@@ -10,6 +10,7 @@ mod general;
 mod imprint;
 mod index;
 mod nurbs_ssi;
+mod propagate;
 mod roots;
 mod section;
 mod seg;
@@ -198,18 +199,36 @@ fn run(
     let mut pieces: Vec<Piece> = Vec::new();
     // Liegt irgendein Flächenstück im Inneren des anderen Körpers, überlappen sich die Körper.
     let mut interiors_overlap = false;
-    for (side, works, other, other_box, other_pre) in [
-        (Side::A, &work_a, &faces_b, box_b, &pre_b),
-        (Side::B, &work_b, &faces_a, box_a, &pre_a),
+    for (side, solid, works, other, other_box, other_pre) in [
+        (Side::A, a, &work_a, &faces_b, box_b, &pre_b),
+        (Side::B, b, &work_b, &faces_a, box_a, &pre_a),
     ] {
-        for w in works {
+        // Lage über Kanten weitergeben (nur ohne Freiform und mit Abkürzungen, sonst lauter
+        // `None`): Flächen einer Gruppe haben beweisbar dieselbe Lage (siehe
+        // `propagate::shared_class_groups`). Je Gruppe gilt die Lage, die beim ersten Bestimmen
+        // in der Gruppe herauskam; das ist der Vertreter (kleinster Index, kommt zuerst dran).
+        let groups = propagate::class_groups(freeform, solid, works, other_pre);
+        let mut shared: Vec<Option<Class>> = vec![None; works.len()];
+        for (i, w) in works.iter().enumerate() {
             let far = !imprint::overlaps(&w.bbox, &other_box);
             for region in split_face(&w.geom, &w.sections, tol)? {
                 budget::check()?;
                 let class = if far {
                     Class::Outside
+                } else if let Some(c) = groups[i].and_then(|r| shared[r]) {
+                    c
                 } else {
-                    classify::classify_region_in(&w.geom, &region, other, Some(other_pre), tol)?
+                    let c = classify::classify_region_in(
+                        &w.geom,
+                        &region,
+                        other,
+                        Some(other_pre),
+                        tol,
+                    )?;
+                    if let Some(r) = groups[i] {
+                        shared[r].get_or_insert(c);
+                    }
+                    c
                 };
                 interiors_overlap |= class == Class::Inside;
                 if let Some(p) = select_piece(op, side, class, &w.geom, region) {

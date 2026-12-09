@@ -123,6 +123,16 @@ impl Prefilter {
         }
     }
 
+    /// Index über die Flächenquader (für die Weitergabe der Lage, [`super::propagate`]).
+    pub(super) fn index(&self) -> &BoxIndex {
+        &self.faces
+    }
+
+    /// Je Fläche: Ist ihr Quader sicher (siehe Feld `safe`)?
+    pub(super) fn safe(&self) -> &[bool] {
+        &self.safe
+    }
+
     /// Kandidaten aus dem Index (`out`, aufsteigend) samt allen unsicheren Flächen, aufsteigend
     /// und ohne Doppelte. Eine Fläche, die [`Self::excludes_point`] bzw. [`Self::excludes_ray`]
     /// nicht ausschließt, ist immer dabei: Ist sie sicher, trifft ihr Quader die Anfrage, und der
