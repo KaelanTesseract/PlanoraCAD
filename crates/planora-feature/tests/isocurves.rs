@@ -417,3 +417,56 @@ fn cancel_returns_cancelled() {
     let r = face_isocurves(&s, f, params(IsoUv::Both, 5), &tol(), &|| true);
     assert_eq!(r, Err(IsoError::Cancelled));
 }
+
+#[test]
+fn patch_narrower_than_hull_clips_one_direction_only() {
+    // Zylinder r 10, h 20: Hülle u = voller Umlauf, v = [0, 20]. Der Flächenbereich ist in v auf
+    // [5, 15] verengt (wirkt) und in u auf [0, 1] (darf bei vollem Umlauf nicht wirken).
+    let (mut s, f) = cylinder(10.0, 20.0);
+    s.faces[f].patch = Some(UvRect {
+        u0: 0.0,
+        u1: 1.0,
+        v0: 5.0,
+        v1: 15.0,
+    });
+    let it = iso(&s, f, params(IsoUv::Both, 5));
+    let us = of_dir(&it, IsoDirection::U);
+    let vs = of_dir(&it, IsoDirection::V);
+    assert_eq!((us.len(), vs.len()), (5, 5));
+    for p in &it.pieces {
+        for q in &p.points {
+            assert!(
+                q.z >= 5.0 - 1e-9 && q.z <= 15.0 + 1e-9,
+                "z {} outside patch",
+                q.z
+            );
+        }
+    }
+    // V-Linien liegen gleichmäßig in (5, 15): z = 5 + 10·i/6.
+    let mut zs: Vec<f64> = vs.iter().map(|p| p.points[0].z).collect();
+    zs.sort_by(f64::total_cmp);
+    for (i, z) in zs.iter().enumerate() {
+        let want = 5.0 + 10.0 * (i + 1) as f64 / 6.0;
+        assert!((z - want).abs() < 1e-9, "V line {i}: z {z}, want {want}");
+        assert!(vs[i].closed);
+    }
+    // U-Linien laufen über den vollen Umlauf: Winkel i·2π/5, nicht auf [0, 1] gedrückt.
+    let angles: Vec<f64> = us
+        .iter()
+        .map(|p| p.points[0].y.atan2(p.points[0].x))
+        .collect();
+    for i in 0..5 {
+        let want = i as f64 * TAU / 5.0;
+        assert!(
+            angles.iter().any(|a| angle_gap(*a, want) < 1e-9),
+            "no U line at u = {want}"
+        );
+    }
+    for p in &us {
+        let (a, b) = (p.points[0].z, p.points.last().unwrap().z);
+        assert!(
+            (a - 5.0).abs() < 1e-9 && (b - 15.0).abs() < 1e-9
+                || (a - 15.0).abs() < 1e-9 && (b - 5.0).abs() < 1e-9
+        );
+    }
+}
