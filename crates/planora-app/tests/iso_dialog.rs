@@ -413,6 +413,7 @@ fn opening_closes_other_windows_and_previews() {
         Action::ZebraAnalysis,
         Action::CurvatureMap,
         Action::MinimumRadius,
+        Action::CurvatureCombAnalysis,
         Action::DraftAnalysis,
         Action::AccessibilityAnalysis,
     ] {
@@ -431,19 +432,23 @@ fn opening_closes_other_windows_and_previews() {
         assert!(tab.interference_dialog.is_none() && tab.zebra_dialog.is_none());
         assert!(tab.curvature_map_dialog.is_none() && tab.min_radius_dialog.is_none());
         assert!(tab.draft_dialog.is_none() && tab.access_dialog.is_none());
+        assert!(tab.comb_dialog.is_none());
         iso_dialog::close(a.app.ws_mut().active_tab_mut());
         a.settle(2);
     }
-    // Eine Kamm-Vorschau (eigenes Fenster in Aufgabe 9) weicht beim Öffnen.
-    let comb = planora_app::shape_targets::CombPreview {
-        editing: None,
-        def: planora_feature::CombAnalysisDef::new(vec![]),
-    };
-    a.state().comb_preview = Some(comb);
+    // Die Vorschau des Krümmungskamm-Fensters weicht beim Öffnen (ein Platz im Zeichenspeicher)
+    // und umgekehrt.
+    commands::run_action(a.app.ws_mut(), Action::CurvatureCombAnalysis);
+    a.settle(2);
+    assert!(a.st().comb_preview.is_some() && a.st().iso_preview.is_none());
     commands::run_action(a.app.ws_mut(), Action::IsocurveAnalysis);
     a.settle(2);
     assert!(a.st().comb_preview.is_none(), "one preview at a time");
     assert!(a.st().iso_preview.is_some());
+    commands::run_action(a.app.ws_mut(), Action::CurvatureCombAnalysis);
+    a.settle(2);
+    assert!(a.st().iso_preview.is_none(), "one preview at a time");
+    assert!(a.st().comb_preview.is_some());
 }
 
 #[test]
@@ -1217,6 +1222,29 @@ fn face_of_selected_body_ignored_in_view() {
     assert!(r.state().hover.is_some(), "hover face");
     iso_dialog::close(r.ws.active_tab_mut());
     assert!(r.state().hover.is_none(), "hover cleared with the window");
+}
+
+/// Ein Doppelklick auf eine Fläche eines schon ganz gewählten Körpers nimmt ihn nie heraus
+/// (nur der Klick im Browser schaltet einen Körper um).
+#[test]
+fn double_click_on_face_of_selected_body_keeps_it() {
+    let mut r = Rig::new("planora-iso-doppelklick-bleibt");
+    r.open();
+    let top0 = r.screen(DVec3::new(5.0, 5.0, 10.0));
+    let b0 = key_of(r.state(), 0);
+    r.double_click(top0);
+    assert_eq!(r.targets(), vec![SurfaceTarget::Body(b0)]);
+    r.double_click(top0);
+    assert_eq!(r.targets(), vec![SurfaceTarget::Body(b0)], "stays selected");
+    r.double_click(top0);
+    assert_eq!(r.targets(), vec![SurfaceTarget::Body(b0)]);
+    // Der Browser schaltet weiter um.
+    let mut d = r.ws.active_tab().iso_dialog.clone().unwrap();
+    d.click(r.state(), IsoClick::Body(0)).unwrap();
+    assert_eq!(d.def.targets, vec![]);
+    d.click(r.state(), IsoClick::BodyOfFace(0)).unwrap();
+    d.click(r.state(), IsoClick::BodyOfFace(0)).unwrap();
+    assert_eq!(d.def.targets, vec![SurfaceTarget::Body(b0)]);
 }
 
 #[test]

@@ -4676,8 +4676,8 @@ analysis-isocurve-name = Isocurves{ $n }
 analysis-comb-name = CurvatureComb{ $n }
 undo-iso-add = Create isocurve analysis
 undo-iso-edit = Edit isocurve analysis
-undo-comb-add = Create curvature comb
-undo-comb-edit = Edit curvature comb
+undo-comb-add = Create curvature comb analysis
+undo-comb-edit = Edit curvature comb analysis
 tree-iso-hint = Isocurves: click selects them; double-click opens "Edit"; right-click shows more commands.
 analysis-target-missing = Target not found
 tree-comb-hint = Curvature comb: click selects it; double-click opens "Edit"; right-click shows more commands.
@@ -4953,3 +4953,16 @@ iso-combs = Curvature Combs
 iso-mesh-only = Only for bodies with faces
 iso-too-many-faces = At most 1000 faces
 iso-gone = The isocurve analysis no longer exists; the changes were discarded.
+
+## Curvature Comb Analysis command (Inspect, 10h)
+menu-inspect-comb = Curvature Comb Analysis…
+action-comb-analysis = Curvature Comb Analysis
+comb-title = Curvature Comb Analysis
+comb-edges = Edges
+comb-pick-edges = Click body edges.
+comb-edges-count = { $count ->
+    [one] 1 edge selected
+   *[other] { $count } edges selected
+}
+comb-too-many-edges = At most 1000 edges
+comb-gone = The curvature comb analysis no longer exists; the changes were discarded.

@@ -2854,9 +2854,11 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 AnalysisRow::CenterOfMass => {
                     crate::center_of_mass::paint_row_glyph(p, rect, dark);
                 }
-                // Das Symbol des Krümmungskamms folgt in Aufgabe 9; bis dahin das der Krümmungskarte.
-                AnalysisRow::Curvature | AnalysisRow::CurvatureComb => {
+                AnalysisRow::Curvature => {
                     crate::curvature_map_dialog::paint_row_glyph(p, rect, dark);
+                }
+                AnalysisRow::CurvatureComb => {
+                    crate::comb_dialog::paint_row_glyph(p, rect, dark);
                 }
                 AnalysisRow::Isocurve => {
                     crate::iso_dialog::paint_row_glyph(p, rect, dark);
@@ -3184,8 +3186,8 @@ fn run(state: &mut AppState, action: Action) {
             Some(AnalysisRow::Draft) => state.draft_edit_request = Some(id),
             Some(AnalysisRow::Accessibility) => state.access_edit_request = Some(id),
             Some(AnalysisRow::Isocurve) => state.iso_edit_request = Some(id),
-            // Das Fenster dieser Art kommt in Aufgabe 9.
-            Some(AnalysisRow::CurvatureComb) | None => {}
+            Some(AnalysisRow::CurvatureComb) => state.comb_edit_request = Some(id),
+            None => {}
         },
         Action::RenameAnalysis(id) => {
             let name = state

@@ -1,5 +1,5 @@
 //! Die Befehlsfenster unter „Prüfen“ (Schwerpunkt, Querschnitt, Interferenz, Zebra,
-//! Krümmungskarte, Minimalradius, Isokurven, Entformschräge, Zugänglichkeit) schließen sich gegenseitig: nur eines wählt in der Ansicht.
+//! Krümmungskarte, Minimalradius, Isokurven, Krümmungskamm, Entformschräge, Zugänglichkeit) schließen sich gegenseitig: nur eines wählt in der Ansicht.
 //! Die Liste dieser Fenster steht nur hier ([`InspectWindow::ALL`]); ein neues Prüffenster
 //! ergänzt sie an dieser einen Stelle.
 //!
@@ -25,13 +25,14 @@ pub enum InspectWindow {
     Curvature,
     MinRadius,
     Isocurve,
+    CurvatureComb,
     Draft,
     Accessibility,
 }
 
 impl InspectWindow {
     /// Alle Prüffenster.
-    pub const ALL: [InspectWindow; 9] = [
+    pub const ALL: [InspectWindow; 10] = [
         InspectWindow::CenterOfMass,
         InspectWindow::Section,
         InspectWindow::Interference,
@@ -39,6 +40,7 @@ impl InspectWindow {
         InspectWindow::Curvature,
         InspectWindow::MinRadius,
         InspectWindow::Isocurve,
+        InspectWindow::CurvatureComb,
         InspectWindow::Draft,
         InspectWindow::Accessibility,
     ];
@@ -58,6 +60,7 @@ impl InspectWindow {
             InspectWindow::Curvature => crate::curvature_map_dialog::close(tab),
             InspectWindow::MinRadius => crate::min_radius_dialog::close(tab),
             InspectWindow::Isocurve => crate::iso_dialog::close(tab),
+            InspectWindow::CurvatureComb => crate::comb_dialog::close(tab),
             InspectWindow::Draft => crate::draft_dialog::close(tab),
             InspectWindow::Accessibility => crate::access_dialog::close(tab),
         }
@@ -74,6 +77,7 @@ impl InspectWindow {
             InspectWindow::Curvature => state.curvature_pick.is_some(),
             InspectWindow::MinRadius => state.min_radius_pick.is_some(),
             InspectWindow::Isocurve => state.iso_pick.is_some(),
+            InspectWindow::CurvatureComb => state.comb_pick.is_some(),
             InspectWindow::Draft => state.draft_pick.is_some(),
             InspectWindow::Accessibility => state.access_pick.is_some(),
         }

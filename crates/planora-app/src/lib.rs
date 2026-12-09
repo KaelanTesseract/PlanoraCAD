@@ -16,6 +16,7 @@ pub mod canvas;
 pub mod cards;
 pub mod catalog_hint;
 pub mod center_of_mass;
+pub mod comb_dialog;
 pub mod commands;
 pub mod crash;
 pub mod crash_addr;

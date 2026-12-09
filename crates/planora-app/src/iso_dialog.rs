@@ -6,8 +6,8 @@
 //!
 //! Solange das Fenster offen ist, schreibt [`show_in_ws`] je Bild die Vorschau; Schließen (OK,
 //! Abbrechen, Esc, ein anderes Fenster) nimmt sie weg. OK legt die Analyse an oder ändert sie in
-//! einem Rückgängig-Schritt. Beim Öffnen schließt es die anderen Prüffenster (auch die
-//! Krümmungskamm-Vorschau): beide Vorschauen teilen sich einen Platz im Zeichenspeicher.
+//! einem Rückgängig-Schritt. Beim Öffnen schließt es die anderen Prüffenster, darunter die
+//! Krümmungskammanalyse: beide Vorschauen teilen sich einen Platz im Zeichenspeicher.
 
 use crate::dialog::{Dialog, DialogSize};
 use crate::inspect_windows::{self, InspectWindow};
@@ -33,8 +33,11 @@ use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, COMB_SCALE_MIN};
 pub enum IsoClick {
     /// Eine Fläche des Körpers `body` (Index in `bodies`).
     Face { body: usize, face: Id<Face> },
-    /// Ein ganzer Körper (Index in `bodies`).
+    /// Ein ganzer Körper (Index in `bodies`), aus dem Browser: schaltet ihn um.
     Body(usize),
+    /// Doppelklick auf eine Fläche des Körpers (Index in `bodies`): nimmt den ganzen Körper auf,
+    /// nimmt ihn aber nie heraus.
+    BodyOfFace(usize),
 }
 
 /// Ein aufgelöstes Ziel: Körperindex und bei einer Fläche ihre Kennung; `None`, wenn sich das
@@ -212,10 +215,11 @@ impl IsoDialog {
 
     /// Setzt einen Klick um: Ein Ziel, das schon in der Liste steht, geht wieder heraus, sonst
     /// kommt es hinein ([`add_target`]). Eine Fläche eines ganz gewählten Körpers bleibt ohne
-    /// Wirkung. Fehler als Text für die Statuszeile.
+    /// Wirkung, ebenso der Doppelklick auf eine Fläche eines ganz gewählten Körpers
+    /// ([`IsoClick::BodyOfFace`] nimmt nur auf). Fehler als Text für die Statuszeile.
     pub fn click(&mut self, state: &AppState, click: IsoClick) -> Result<(), String> {
         let target = match click {
-            IsoClick::Body(i) => {
+            IsoClick::Body(i) | IsoClick::BodyOfFace(i) => {
                 let Some(b) = state.bodies.get(i) else {
                     return Ok(());
                 };
@@ -235,7 +239,8 @@ impl IsoDialog {
                 }
             }
         };
-        if let Some(at) = self.position_of(state, &target) {
+        let toggles = !matches!(click, IsoClick::BodyOfFace(_));
+        if let Some(at) = self.position_of(state, &target).filter(|_| toggles) {
             self.def.targets.remove(at);
             return Ok(());
         }
@@ -481,9 +486,9 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
         let viewport = glam::Vec2::new(rect.width(), rect.height());
         if let Some(Pick::Face(f)) = state.pick_with(cursor, viewport, FACES_ONLY) {
             hover = Some(Pick::Face(f));
-            // Beim Doppelklick gilt nur der zweite Klick, als Körper.
+            // Beim Doppelklick gilt nur der zweite Klick, als Körper, der dabei nur dazukommt.
             if response.double_clicked() {
-                click = Some(IsoClick::Body(f.body));
+                click = Some(IsoClick::BodyOfFace(f.body));
             } else if response.clicked() {
                 click = Some(IsoClick::Face {
                     body: f.body,
@@ -549,7 +554,7 @@ fn refresh_spots(state: &mut AppState, def: &IsocurveDef) {
 // ---- Arbeitsbereich ---------------------------------------------------------------------------
 
 /// Öffnet das Fenster `dialog`. Andere Fenster und Wahlmodi schließen (nur eines wählt in der
-/// Ansicht, und die Vorschau der Krümmungskämme teilt sich den Platz mit der der Isokurven); in
+/// Ansicht; die Krümmungskammanalyse geht mit, ihre Vorschau teilt sich den Platz mit dieser); in
 /// alten Versionen und in der Zeichnung ohne Wirkung.
 fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> Option<IsoDialog>) {
     let tab = ws.active_tab_mut();
@@ -560,9 +565,6 @@ fn open_with(ws: &mut Workspace, dialog: impl FnOnce(&DocTab) -> Option<IsoDialo
         return;
     };
     inspect_windows::close_others(tab, InspectWindow::Isocurve);
-    // Die Vorschau der Krümmungskämme teilt sich den Platz im Zeichenspeicher mit der der
-    // Isokurven: nie beide zugleich.
-    tab.state.comb_preview = None;
     // Vorschau und Wahlmodus gleich beim Öffnen, nicht erst im nächsten Bild.
     tab.state.iso_pick = Some(IsoPick::default());
     tab.state.iso_preview = Some(d.preview());

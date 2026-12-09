@@ -195,6 +195,10 @@ action_table! {
     /// Krümmungskämmen; ohne Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und in
     /// alten Versionen ohne Wirkung.
     IsocurveAnalysis, "pruefen.isokurven", "action-isocurve-analysis", All, [];
+    /// Fusion „Krümmungskamm“ (Prüfen): Fenster mit Körperkanten, Dichte und Maßstab; ohne
+    /// Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und in alten Versionen ohne
+    /// Wirkung.
+    CurvatureCombAnalysis, "pruefen.kruemmungskamm", "action-comb-analysis", All, [];
     /// „Neu laden“ aller Entwicklungs-Plug-ins (Entwicklermodus im Fenster „Zusatzmodule“); ohne
     /// Vorbelegung (Fusion hat keine), belegbar. Ohne Entwicklermodus tut sie nichts.
     PluginReload, "zusatzmodule.neu-laden", "action-plugin-reload", All, [];

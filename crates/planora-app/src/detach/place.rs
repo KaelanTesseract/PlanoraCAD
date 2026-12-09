@@ -76,6 +76,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "min_radius",
     // Prüfen → Isokurvenanalyse (10h)
     "isocurves",
+    // Prüfen → Krümmungskammanalyse (10h)
+    "curvature_comb",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

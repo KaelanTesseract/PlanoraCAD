@@ -4660,8 +4660,8 @@ analysis-isocurve-name = Isokurven{ $n }
 analysis-comb-name = Krümmungskamm{ $n }
 undo-iso-add = Isokurvenanalyse anlegen
 undo-iso-edit = Isokurvenanalyse bearbeiten
-undo-comb-add = Krümmungskamm anlegen
-undo-comb-edit = Krümmungskamm bearbeiten
+undo-comb-add = Krümmungskammanalyse anlegen
+undo-comb-edit = Krümmungskammanalyse bearbeiten
 tree-iso-hint = Isokurven: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 analysis-target-missing = Ziel nicht gefunden
 tree-comb-hint = Krümmungskamm: Klick wählt ihn; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
@@ -4934,3 +4934,16 @@ iso-combs = Krümmungskämme
 iso-mesh-only = Nur für Körper mit Flächen
 iso-too-many-faces = Höchstens 1000 Flächen
 iso-gone = Die Isokurvenanalyse gibt es nicht mehr; die Eingaben wurden verworfen.
+
+## Befehl „Krümmungskammanalyse“ (Prüfen, 10h)
+menu-inspect-comb = Krümmungskammanalyse …
+action-comb-analysis = Krümmungskammanalyse
+comb-title = Krümmungskammanalyse
+comb-edges = Kanten
+comb-pick-edges = Körperkanten anklicken.
+comb-edges-count = { $count ->
+    [one] 1 Kante gewählt
+   *[other] { $count } Kanten gewählt
+}
+comb-too-many-edges = Höchstens 1000 Kanten
+comb-gone = Die Krümmungskammanalyse gibt es nicht mehr; die Eingaben wurden verworfen.

@@ -581,6 +581,12 @@ pub struct AppState {
     /// Wunsch aus dem Browser, das Fenster „Isokurvenanalyse“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub iso_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Krümmungskammanalyse“: Klicks auf Kanten in der Ansicht füllen
+    /// dessen Feld „Kanten“ (10h).
+    pub comb_pick: Option<crate::comb_dialog::CombPick>,
+    /// Wunsch aus dem Browser, das Fenster „Krümmungskammanalyse“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub comb_edit_request: Option<u32>,
     /// Fenster „Umbenennen“ einer Analyse: Kennung und Entwurf des Namens.
     pub analysis_rename_draft: Option<(u32, String)>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
@@ -1310,6 +1316,8 @@ impl AppState {
             min_radius_edit_request: None,
             iso_pick: None,
             iso_edit_request: None,
+            comb_pick: None,
+            comb_edit_request: None,
             analysis_rename_draft: None,
             pending_pick: None,
             calibrate: None,

@@ -1145,6 +1145,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.iso_pick.is_some() {
         // Befehlsfenster „Isokurvenanalyse“ (10h): Klick wählt eine Fläche, Doppelklick den Körper.
         crate::iso_dialog::pick_input(&response, rect, state);
+    } else if !sketching && state.comb_pick.is_some() {
+        // Befehlsfenster „Krümmungskammanalyse“ (10h): Klick nimmt eine Kante auf oder heraus.
+        crate::comb_dialog::pick_input(&response, rect, state);
     } else if !sketching && state.draft_pick.is_some() {
         // Befehlsfenster „Entformschräge“ (10g): Feld „Körper“ ebenso, Feld „Richtung“ nimmt
         // Kante, Fläche oder Ebene.
@@ -1397,6 +1400,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::curvature_map_dialog::pick_outlines(state, rect));
     overlay.extend(crate::min_radius_dialog::pick_outlines(state, rect));
     overlay.extend(crate::iso_dialog::pick_outlines(state, rect));
+    overlay.extend(crate::comb_dialog::pick_outlines(state, rect));
     overlay.extend(crate::draft_dialog::pick_outlines(state, rect));
     overlay.extend(crate::access_dialog::pick_outlines(state, rect));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
