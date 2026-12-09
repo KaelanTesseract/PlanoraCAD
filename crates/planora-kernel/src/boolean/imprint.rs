@@ -8,6 +8,7 @@
 use super::breaks::{bbox, breakpoints, classify_seg, edge_hits, split_at};
 use super::error::BooleanError;
 use super::roots::seg_intersections;
+use super::section::plane_cone_conic;
 use super::seg::Seg;
 use super::split::seam_segments;
 use super::surfsurf::{SurfaceIntersection, intersect_surfaces, surface_label, surface_name};
@@ -323,6 +324,19 @@ pub fn imprint(
             // bei Freiformbeteiligung mit der weiteren Toleranz.
             let mut freeform = face_is_freeform(ga) || face_is_freeform(gb);
             let mut meeting = intersect_surfaces(&ga.surface, &gb.surface, tol);
+            // Ebene–Kegel in jeder Lage (Kern-Tempo, Stufe 1): exakter Kegelschnitt, beschnitten
+            // auf die Schnittmenge beider Hüllquader. Bézier-Stücke machen das Paar zum
+            // Freiformpaar; liefert der Löser nichts, bleibt der numerische Weg.
+            if matches!(meeting, SurfaceIntersection::Unsupported)
+                && super::compare::shortcuts()
+                && let Some(conic) = plane_cone(&ga.surface, &gb.surface, (fa.bbox, fb.bbox), tol)
+                && !matches!(conic, SurfaceIntersection::Unsupported)
+            {
+                if let SurfaceIntersection::Curves(cs) = &conic {
+                    freeform |= cs.iter().any(|c| matches!(c, Curve::Nurbs(_)));
+                }
+                meeting = conic;
+            }
             // Allgemeine Lage (C15): Paare ohne exakten Weg rechnet der numerische Schnittrechner
             // mit einer exakt als NURBS dargestellten Fläche; danach gilt die Freiform-Toleranz.
             if matches!(meeting, SurfaceIntersection::Unsupported)
@@ -398,6 +412,39 @@ pub fn imprint(
     Ok((work(pa, sa), work(pb, sb)))
 }
 
+/// Schnitt einer Ebene mit einem Kegel (in beliebiger Reihenfolge) über
+/// [`plane_cone_conic`], beschnitten auf die Schnittmenge der Hüllquader `boxes` beider Flächen;
+/// `None`, wenn das Paar nicht Ebene–Kegel ist.
+fn plane_cone(
+    a: &Surface,
+    b: &Surface,
+    boxes: ((DVec3, DVec3), (DVec3, DVec3)),
+    tol: &Tolerance,
+) -> Option<SurfaceIntersection> {
+    let ((
+        Surface::Plane { frame: plane },
+        Surface::Cone {
+            frame,
+            radius,
+            slope,
+        },
+    )
+    | (
+        Surface::Cone {
+            frame,
+            radius,
+            slope,
+        },
+        Surface::Plane { frame: plane },
+    )) = (a, b)
+    else {
+        return None;
+    };
+    let ((lo_a, hi_a), (lo_b, hi_b)) = boxes;
+    let bounds = (lo_a.max(lo_b), hi_a.min(hi_b));
+    Some(plane_cone_conic(plane, frame, *radius, *slope, bounds, tol))
+}
+
 /// Punkte auf den Rändern einer Fläche (je Randstück 17), für den Bereich der Ersatzfläche im
 /// Schnitt in allgemeiner Lage (C15).
 fn rim_points(g: &FaceGeom) -> Vec<DVec3> {
@@ -406,4 +453,147 @@ fn rim_points(g: &FaceGeom) -> Vec<DVec3> {
         .flatten()
         .flat_map(|s| (0..=16).map(move |i| s.at(i as f64 / 16.0)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::NURBS_NODE_TOL;
+    use crate::boolean::compare::legacy_paths_for_tests;
+    use crate::boolean::general::calls_for_tests;
+    use crate::{AnalyticKernel, Kernel, Profile, ProfileLoop};
+    use planora_math::{DMat4, DVec2, Frame};
+
+    fn k() -> AnalyticKernel {
+        AnalyticKernel::default()
+    }
+
+    /// Verjüngte Extrusion eines Kreises (Radius 3,75, 45°, Höhe 2): Kegel mit `slope` 1 um z.
+    fn frustum() -> Solid {
+        let p = Profile {
+            outer: ProfileLoop::circle(DVec2::ZERO, 3.75),
+            holes: vec![],
+        };
+        k().extrude_tapered(&p, &Frame::WORLD, 2.0, 45.0).unwrap()
+    }
+
+    /// Quader `[0, 20] × [-10, 10] × [-10, 10]`, um y gedreht und verschoben: Seine Fläche
+    /// `x = 0` liegt danach in der Ebene durch `at`, deren Normale `(cos φ, 0, −sin φ)` ist.
+    fn slab(at: DVec3, phi: f64) -> Solid {
+        let b = k().make_box(DVec3::new(20.0, 20.0, 20.0)).unwrap();
+        let m = DMat4::from_translation(at)
+            * DMat4::from_rotation_y(phi)
+            * DMat4::from_translation(DVec3::new(0.0, -10.0, -10.0));
+        k().transform(&b, &m).unwrap()
+    }
+
+    fn cone_face(w: &[FaceWork]) -> &FaceWork {
+        w.iter()
+            .find(|f| matches!(f.geom.surface, Surface::Cone { .. }))
+            .expect("Kegelfläche")
+    }
+
+    /// Gleiche Stücke je Fläche: gleiche Zahl, und zu jedem Stück eines mit Enden (in beliebiger
+    /// Richtung) höchstens `NURBS_NODE_TOL` entfernt.
+    fn same_sections(new: &[FaceWork], old: &[FaceWork]) {
+        assert_eq!(new.len(), old.len());
+        for (i, (n, o)) in new.iter().zip(old).enumerate() {
+            assert_eq!(n.sections.len(), o.sections.len(), "Fläche {i}");
+            for s in &n.sections {
+                let near = |p: DVec3, q: DVec3| p.distance(q) <= NURBS_NODE_TOL;
+                assert!(
+                    o.sections.iter().any(|t| {
+                        (near(s.start(), t.start()) && near(s.end(), t.end()))
+                            || (near(s.start(), t.end()) && near(s.end(), t.start()))
+                    }),
+                    "Fläche {i}: kein altes Stück zu {:?} – {:?}",
+                    s.start(),
+                    s.end()
+                );
+            }
+        }
+    }
+
+    /// Ebene im Abstand 3 parallel zur Kegelachse (Hyperbel): dieselben Stücke wie auf dem alten
+    /// Weg, aber ohne den numerischen Schnittrechner.
+    #[test]
+    fn ebene_kegel_ohne_schnittrechner() {
+        let tol = Tolerance::default();
+        let c = frustum();
+        let b = {
+            let q = k().make_box(DVec3::new(11.0, 16.0, 4.0)).unwrap();
+            k().transform(&q, &DMat4::from_translation(DVec3::new(-8.0, -8.0, -1.0)))
+                .unwrap()
+        };
+        let kegel = prepare(&c, &tol).unwrap();
+        let Some(Surface::Cone { radius, slope, .. }) = kegel
+            .iter()
+            .map(|p| &p.geom.surface)
+            .find(|s| matches!(s, Surface::Cone { .. }))
+        else {
+            panic!("keine Kegelfläche")
+        };
+        assert!((radius - 3.75).abs() < 1e-12 && (slope - 1.0).abs() < 1e-12);
+
+        let start = calls_for_tests();
+        let (nc, nb) = imprint(&c, &b, &tol).unwrap();
+        assert_eq!(calls_for_tests(), start, "numerischer Weg im neuen Weg");
+        let (oc, ob) = {
+            let _alt = legacy_paths_for_tests();
+            imprint(&c, &b, &tol).unwrap()
+        };
+        assert!(calls_for_tests() > start, "alter Weg ohne Schnittrechner");
+        assert!(!cone_face(&nc).sections.is_empty());
+        same_sections(&nc, &oc);
+        same_sections(&nb, &ob);
+    }
+
+    /// Ebene tangential an einer Mantellinie: kein Stück, kein Fehler. Schräge Ebene durch die
+    /// Spitze: zwei Geradenstücke auf beiden Flächen.
+    #[test]
+    fn ebene_kegel_mantellinie_und_spitze() {
+        let tol = Tolerance::default();
+        let c = frustum();
+        let apex = DVec3::new(0.0, 0.0, -3.75);
+
+        let start = calls_for_tests();
+        let (fc, _) = imprint(&c, &slab(apex, -std::f64::consts::FRAC_PI_4), &tol).unwrap();
+        assert!(cone_face(&fc).sections.is_empty());
+
+        let b = slab(apex, -20f64.to_radians());
+        let (fc, fb) = imprint(&c, &b, &tol).unwrap();
+        assert_eq!(calls_for_tests(), start, "numerischer Weg im neuen Weg");
+        let cone = cone_face(&fc);
+        assert_eq!(cone.sections.len(), 2);
+        let plane = fb
+            .iter()
+            .find(|f| {
+                let Surface::Plane { frame } = &f.geom.surface else {
+                    return false;
+                };
+                frame.z.y.abs() < 1e-9 && {
+                    let n = DVec3::new(20f64.to_radians().cos(), 0.0, 20f64.to_radians().sin());
+                    frame.z.dot(n).abs() > 1.0 - 1e-9 && (frame.origin - apex).dot(n).abs() < 1e-9
+                }
+            })
+            .expect("Ebene durch die Spitze");
+        for s in &cone.sections {
+            assert!(
+                matches!(s.curve, Curve::Line { .. }),
+                "keine Gerade: {:?}",
+                s.curve
+            );
+            for i in 0..=8 {
+                let p = s.at(i as f64 / 8.0);
+                assert!(
+                    cone.geom.surface.implicit(p).abs() <= tol.linear,
+                    "{p:?} neben dem Kegel"
+                );
+                assert!(
+                    plane.geom.surface.implicit(p).abs() <= tol.linear,
+                    "{p:?} neben der Ebene"
+                );
+            }
+        }
+    }
 }

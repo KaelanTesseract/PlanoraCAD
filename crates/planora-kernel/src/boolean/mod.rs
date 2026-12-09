@@ -3,6 +3,7 @@
 mod breaks;
 mod budget;
 mod classify;
+mod compare;
 mod contact;
 mod error;
 mod general;
@@ -25,6 +26,7 @@ pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
     solid_faces,
 };
+pub use compare::{LegacyPathsGuard, legacy_paths_for_tests};
 pub use contact::{ContactReport, coincident_contacts, coincident_contacts_cancellable};
 pub use error::{BoolOp, BooleanError};
 pub use imprint::{FaceWork, imprint};
