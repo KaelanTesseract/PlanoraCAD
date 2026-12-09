@@ -1247,20 +1247,44 @@ fn hide_sections(analyses: &mut [Analysis]) {
     }
 }
 
-/// Die Körper ohne Doppelte, in der Reihenfolge des ersten Auftretens.
-/// Entfernt doppelte Ziele und behält die Reihenfolge. Es sind wenige; der Vergleich ist quadratisch.
+/// Entfernt doppelte Ziele und behält die Reihenfolge. Körper werden über einen Hash entdoppelt,
+/// Flächen quadratisch; das ist nur bis zur Grenze [`MAX_ANALYSIS_FACES`] billig. Hat die Liste
+/// mehr Körper oder Flächen als erlaubt, bleibt sie unverändert (sie ist dann ohnehin ungültig,
+/// [`IsocurveDef::is_valid`]), damit eine riesige Liste nie quadratisch gerechnet wird.
 fn unique_targets(targets: Vec<SurfaceTarget>) -> Vec<SurfaceTarget> {
+    let bodies = targets
+        .iter()
+        .filter(|t| matches!(t, SurfaceTarget::Body(_)))
+        .count();
+    if bodies > MAX_ANALYSIS_BODIES || targets.len() - bodies > MAX_ANALYSIS_FACES {
+        return targets;
+    }
+    let mut seen_bodies: HashSet<BodyKey> = HashSet::new();
     let mut out: Vec<SurfaceTarget> = Vec::with_capacity(targets.len());
     for t in targets {
-        if !out.contains(&t) {
-            out.push(t);
+        match &t {
+            SurfaceTarget::Body(k) => {
+                if !seen_bodies.insert(*k) {
+                    continue;
+                }
+            }
+            SurfaceTarget::Face(_) => {
+                if out.contains(&t) {
+                    continue;
+                }
+            }
         }
+        out.push(t);
     }
     out
 }
 
-/// Entfernt doppelte Kanten und behält die Reihenfolge.
+/// Entfernt doppelte Kanten und behält die Reihenfolge. Der Vergleich ist quadratisch und darum
+/// nur bis [`MAX_ANALYSIS_EDGES`] erlaubt; eine längere Liste bleibt unverändert (ungültig).
 fn unique_edges(edges: Vec<EdgeRef>) -> Vec<EdgeRef> {
+    if edges.len() > MAX_ANALYSIS_EDGES {
+        return edges;
+    }
     let mut out: Vec<EdgeRef> = Vec::with_capacity(edges.len());
     for e in edges {
         if !out.contains(&e) {
@@ -1270,6 +1294,7 @@ fn unique_edges(edges: Vec<EdgeRef>) -> Vec<EdgeRef> {
     out
 }
 
+/// Die Körper ohne Doppelte, in der Reihenfolge des ersten Auftretens.
 fn unique_bodies(bodies: Vec<BodyKey>) -> Vec<BodyKey> {
     let mut seen = HashSet::new();
     bodies.into_iter().filter(|b| seen.insert(*b)).collect()

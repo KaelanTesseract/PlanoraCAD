@@ -43,11 +43,11 @@ use planora_feature::{
     step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
-    ExtrudeDirection, IsoDirection, MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody,
-    PluginRecipe, PluginSection, SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup,
-    SketchGroupId, SketchGroups, SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup,
-    TimelineGroupId, TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView,
-    check_props,
+    ExtrudeDirection, IsoDirection, MAX_ANALYSIS_BODIES, MAX_ANALYSIS_EDGES, MAX_ANALYSIS_FACES,
+    MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
+    SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups,
+    SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId,
+    TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView, check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
@@ -3524,18 +3524,39 @@ fn comb_to(a: &Analysis, def: &CombAnalysisDef) -> KruemmungskammDto {
 /// ab; ein ungültiger Wert ([`IsocurveDef::is_valid`], auch eine Anzahl außerhalb von `u8`) oder
 /// ein zu langer Name verwirft nur diesen Eintrag (`None`, mit Hinweis im Protokoll).
 fn isocurve_from(origin: &str, id: u32, e: &IsokurvenDto) -> Result<Option<Analysis>> {
+    // Vor dem Entfernen der Doppelten zählen: Mehr Körper oder Flächen, als eine Analyse haben
+    // darf, verwirft den Eintrag, ohne dass irgendetwas quadratisch verglichen wird.
+    let faces = e
+        .ziele
+        .iter()
+        .filter(|z| matches!(z, ZielDto::Flaeche(_)))
+        .count();
+    if faces > MAX_ANALYSIS_FACES || e.ziele.len() - faces > MAX_ANALYSIS_BODIES {
+        protokoll::warn(|| tr!("proj-isocurve-dropped", id = id));
+        return Ok(None);
+    }
     let mut targets: Vec<SurfaceTarget> = Vec::with_capacity(e.ziele.len());
+    let mut seen_bodies: HashSet<BodyKey> = HashSet::new();
     for z in &e.ziele {
         let t = match z {
-            ZielDto::Koerper(k) => SurfaceTarget::Body(
-                body_key_from(*k)
-                    .ok_or_else(|| ProjectError::corrupt(origin, tr!("proj-materials-bad-body")))?,
-            ),
-            ZielDto::Flaeche(f) => SurfaceTarget::Face(face_from(origin, &e.name, f)?),
+            ZielDto::Koerper(k) => {
+                let key = body_key_from(*k)
+                    .ok_or_else(|| ProjectError::corrupt(origin, tr!("proj-materials-bad-body")))?;
+                if !seen_bodies.insert(key) {
+                    continue;
+                }
+                SurfaceTarget::Body(key)
+            }
+            ZielDto::Flaeche(f) => {
+                let t = SurfaceTarget::Face(face_from(origin, &e.name, f)?);
+                // Höchstens MAX_ANALYSIS_FACES Flächen: der quadratische Vergleich ist klein.
+                if targets.contains(&t) {
+                    continue;
+                }
+                t
+            }
         };
-        if !targets.contains(&t) {
-            targets.push(t);
-        }
+        targets.push(t);
     }
     // `u8::try_from`: 261 darf nicht zu 5 umbrechen, sondern ist ein ungültiger Eintrag.
     let def = u8::try_from(e.anzahl).ok().map(|count| IsocurveDef {
@@ -3569,6 +3590,11 @@ fn isocurve_from(origin: &str, id: u32, e: &IsokurvenDto) -> Result<Option<Analy
 
 /// Liest eine Krümmungskamm-Analyse wie [`isocurve_from`] eine Isokurven-Analyse.
 fn comb_from(origin: &str, id: u32, e: &KruemmungskammDto) -> Result<Option<Analysis>> {
+    // Vor dem Entfernen der Doppelten zählen (der Vergleich ist quadratisch).
+    if e.kanten.len() > MAX_ANALYSIS_EDGES {
+        protokoll::warn(|| tr!("proj-comb-dropped", id = id));
+        return Ok(None);
+    }
     let mut edges: Vec<EdgeRef> = Vec::with_capacity(e.kanten.len());
     for k in &e.kanten {
         let k = edge_from(origin, &e.name, k)?;

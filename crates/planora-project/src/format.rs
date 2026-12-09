@@ -283,11 +283,16 @@ where
     })
 }
 
+/// Höchstzahl der Kanten einer Krümmungskamm-Analyse, die beim Lesen überhaupt angenommen wird:
+/// die Grenze der Analyse plus eine kleine Reserve, damit ein Eintrag knapp darüber noch als
+/// ungültiger Eintrag verworfen wird. Darüber ist die Datei ein Strukturfehler.
+pub const MAX_FILE_ANALYSIS_EDGES: usize = planora_feature::MAX_ANALYSIS_EDGES + 16;
+
 fn de_comb_edges<'de, D>(d: D) -> Result<Vec<EdgeRefDto>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    de_bounded(d, MAX_FILE_ANALYSIS_BODIES, || {
+    de_bounded(d, MAX_FILE_ANALYSIS_EDGES, || {
         tr!("proj-l-material-comb-edges")
     })
 }

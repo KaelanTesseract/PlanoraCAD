@@ -234,3 +234,26 @@ fn check_analyses_rejects_invalid_isocurve() {
     d.comb.density = 101;
     assert!(Document::from_snapshot(s, 0.05).is_err());
 }
+
+#[test]
+fn oversized_target_lists_are_not_deduplicated_quadratically() {
+    // Über der Grenze bleibt die Liste unverändert und ist ungültig (kein quadratischer
+    // Vergleich über Zehntausende Einträge).
+    let start = std::time::Instant::now();
+    let many: Vec<SurfaceTarget> = (0..50_000)
+        .map(|i| SurfaceTarget::Face(face(i % 7)))
+        .collect();
+    let d = IsocurveDef::new(many);
+    assert_eq!(d.targets.len(), 50_000);
+    assert!(!d.is_valid());
+    let edges: Vec<EdgeRef> = (0..50_000).map(|i| edge((i % 7) * 2)).collect();
+    let c = CombAnalysisDef::new(edges);
+    assert_eq!(c.edges.len(), 50_000);
+    assert!(!c.is_valid());
+    // Körper werden über einen Hash entdoppelt, auch in großer Zahl.
+    let bodies: Vec<SurfaceTarget> = (0..MAX_ANALYSIS_BODIES as u64)
+        .map(|i| SurfaceTarget::Body(key(i % 3)))
+        .collect();
+    assert_eq!(IsocurveDef::new(bodies).targets.len(), 3);
+    assert!(start.elapsed().as_secs() < 5, "must not hang");
+}

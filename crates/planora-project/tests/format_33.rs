@@ -212,6 +212,13 @@ fn format_33_roundtrip_both_kinds() {
 
 static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Tests, die Hinweise zählen, laufen nacheinander (die Senke ist für den Prozess gemeinsam).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn record_warning(text: &dyn Fn() -> String) {
     WARNINGS.lock().unwrap().push(text());
 }
@@ -225,6 +232,7 @@ fn analyses_of(v: &serde_json::Value) -> Vec<Analysis> {
 
 #[test]
 fn invalid_ranges_are_dropped() {
+    let _g = serial();
     planora_project::protokoll::set_sink(record_warning);
     // Isokurven: ein gültiger Eintrag (Kennung 1) und je eine Kopie mit einem Fehler.
     let base = one_iso_value();
@@ -369,4 +377,93 @@ fn format_32_file_with_new_kinds_is_rejected() {
     let e = load_err(&v).to_string();
     assert!(e.contains("33"), "{e}");
     assert!(e.contains("Krümmungskamm-Analysen"), "{e}");
+}
+
+/// Gespeicherter Stand mit einer Isokurven-Analyse, deren Ziele durch `targets` ersetzt sind.
+fn iso_with_targets(targets: Vec<serde_json::Value>) -> serde_json::Value {
+    let mut v = one_iso_value();
+    v["materialien"]["isokurven"][0]["ziele"] = targets.into();
+    v
+}
+
+#[test]
+fn too_many_face_targets_drop_the_entry_quickly() {
+    // 1001 Flächenziele (über MAX_ANALYSIS_FACES): Der Eintrag entfällt mit Hinweis, die Datei
+    // lädt, und es wird nichts quadratisch verglichen (Zeitgrenze großzügig).
+    let _g = serial();
+    planora_project::protokoll::set_sink(record_warning);
+    let v = {
+        let (mut d, _) = document();
+        let r = face(1, "top");
+        assert_eq!(
+            d.add_isocurve(IsocurveDef::new(vec![SurfaceTarget::Face(r)])),
+            1
+        );
+        value(&encode_version(&d.snapshot()).unwrap())
+    };
+    let one = v["materialien"]["isokurven"][0]["ziele"][0].clone();
+    let v = {
+        let mut v = v;
+        v["materialien"]["isokurven"][0]["ziele"] = vec![one; MAX_ANALYSIS_FACES + 1].into();
+        v
+    };
+    WARNINGS.lock().unwrap().clear();
+    let start = std::time::Instant::now();
+    let list = analyses_of(&v);
+    assert!(start.elapsed().as_secs() < 5, "must not hang");
+    assert!(list.is_empty(), "entry dropped");
+    assert_eq!(WARNINGS.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn too_many_body_targets_drop_the_entry_quickly() {
+    let _g = serial();
+    planora_project::protokoll::set_sink(record_warning);
+    let base = one_iso_value();
+    let one = base["materialien"]["isokurven"][0]["ziele"][0].clone();
+    // Verschiedene Körper (das Merkmal wird hochgezählt), mehr als MAX_ANALYSIS_BODIES.
+    let first = one["koerper"][0].as_u64().unwrap();
+    let many: Vec<serde_json::Value> = (0..=MAX_ANALYSIS_BODIES as u64)
+        .map(|i| serde_json::json!({"koerper": [first + i, 0]}))
+        .collect();
+    let v = iso_with_targets(many);
+    WARNINGS.lock().unwrap().clear();
+    let start = std::time::Instant::now();
+    let list = analyses_of(&v);
+    assert!(start.elapsed().as_secs() < 5, "must not hang");
+    assert!(list.is_empty(), "entry dropped");
+    assert_eq!(WARNINGS.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn duplicate_body_targets_are_removed_by_hash() {
+    // 100 000 gleiche Körperziele sind erlaubt und fallen auf eines zusammen (schnell).
+    let base = one_iso_value();
+    let one = base["materialien"]["isokurven"][0]["ziele"][0].clone();
+    let v = iso_with_targets(vec![one; MAX_ANALYSIS_BODIES]);
+    let start = std::time::Instant::now();
+    let list = analyses_of(&v);
+    assert!(start.elapsed().as_secs() < 5, "must not hang");
+    assert_eq!(list[0].isocurve().unwrap().targets.len(), 1);
+}
+
+#[test]
+fn too_many_comb_edges_drop_the_entry_quickly() {
+    // 1001 Kanten (über MAX_ANALYSIS_EDGES, in der Reserve): Eintrag verworfen, Datei lädt.
+    let _g = serial();
+    planora_project::protokoll::set_sink(record_warning);
+    let mut v = one_comb_value();
+    let one = v["materialien"]["kruemmungskaemme"][0]["kanten"][0].clone();
+    v["materialien"]["kruemmungskaemme"][0]["kanten"] =
+        vec![one.clone(); MAX_ANALYSIS_EDGES + 1].into();
+    WARNINGS.lock().unwrap().clear();
+    let start = std::time::Instant::now();
+    let list = analyses_of(&v);
+    assert!(start.elapsed().as_secs() < 5, "must not hang");
+    assert!(list.is_empty(), "entry dropped");
+    assert_eq!(WARNINGS.lock().unwrap().len(), 1);
+    // Weit darüber ist die Datei ein Strukturfehler (kein Ablaufen über 100 000 Kanten).
+    v["materialien"]["kruemmungskaemme"][0]["kanten"] = vec![one; 100_000].into();
+    let e = load_err(&v).to_string();
+    assert!(e.contains("zu viele"), "{e}");
 }
