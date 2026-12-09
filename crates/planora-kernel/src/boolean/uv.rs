@@ -405,22 +405,7 @@ pub(crate) struct FaceAccel {
 impl FaceAccel {
     pub(crate) fn new(f: &FaceGeom) -> Self {
         let polys = face_polys(f);
-        let poly_boxes = polys
-            .iter()
-            .map(|poly| {
-                let (lo, hi) = poly.iter().fold(
-                    (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
-                    |(lo, hi), q| (lo.min(*q), hi.max(*q)),
-                );
-                let finite = lo.is_finite() && hi.is_finite() && poly.iter().all(|q| q.is_finite());
-                if finite {
-                    (lo, hi)
-                } else {
-                    // nie überspringen
-                    (DVec2::splat(f64::NEG_INFINITY), DVec2::splat(f64::INFINITY))
-                }
-            })
-            .collect();
+        let poly_boxes = polys.iter().map(|poly| poly_box(poly)).collect();
         let boxes: Vec<Aabb> = f.loops.iter().flatten().map(Seg::sound_box).collect();
         let mut loop_starts = Vec::with_capacity(f.loops.len());
         let mut n = 0;
@@ -487,11 +472,44 @@ pub(crate) fn point_in_face_at_with(
     winding_containment_with(f, a, uv)
 }
 
+/// Parameterquader des Polygons; nicht endlich (und damit nie ausschließend, siehe
+/// [`outside_poly_box`]), wenn das Polygon nicht endliche Punkte hat.
+pub(crate) fn poly_box(poly: &[DVec2]) -> (DVec2, DVec2) {
+    let (lo, hi) = poly.iter().fold(
+        (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+        |(lo, hi), q| (lo.min(*q), hi.max(*q)),
+    );
+    let finite = lo.is_finite() && hi.is_finite() && poly.iter().all(|q| q.is_finite());
+    if finite {
+        (lo, hi)
+    } else {
+        // nie überspringen
+        (DVec2::splat(f64::NEG_INFINITY), DVec2::splat(f64::INFINITY))
+    }
+}
+
+/// Ist die Windungszahl des Polygons mit Parameterquader `b` ([`poly_box`]) um `q` sicher 0?
+/// [`winding`] zählt nur Kanten mit `a.y <= q.y < b.y` (oder umgekehrt) und davon nur solche, an
+/// denen `q` links (aufwärts) bzw. rechts (abwärts) liegt: Bei `q.y` unterhalb des Quaders, ab
+/// seiner Oberkante oder `q.x` rechts davon gibt es keine solche Kante (exakter
+/// Orientierungstest), die Windungszahl ist 0. Ein nicht endliches `q` schließt nie aus.
+pub(crate) fn outside_poly_box(b: &(DVec2, DVec2), q: DVec2) -> bool {
+    let (lo, hi) = b;
+    q.is_finite() && (q.y < lo.y || q.y >= hi.y || q.x > hi.x)
+}
+
+/// Wie [`winding`], aber 0 ohne Rechnung, wenn der Parameterquader `b` des Polygons das sicher
+/// ergibt ([`outside_poly_box`]).
+pub(crate) fn winding_in_box(poly: &[DVec2], b: &(DVec2, DVec2), q: DVec2) -> i32 {
+    if outside_poly_box(b, q) {
+        0
+    } else {
+        winding(poly, q)
+    }
+}
+
 /// Wie [`winding_containment`] über `a.polys`; Polygone, deren Parameterquader den Punkt sicher
-/// nicht umschließt, tragen nichts bei und werden übersprungen. [`winding`] zählt nur Kanten mit
-/// `a.y <= q.y < b.y` (oder umgekehrt) und davon nur solche, an denen `q` links (aufwärts) bzw.
-/// rechts (abwärts) liegt: Bei `q.y` unterhalb des Quaders, ab seiner Oberkante oder `q.x` rechts
-/// davon gibt es keine solche Kante (exakter Orientierungstest), die Windungszahl ist 0.
+/// nicht umschließt, tragen nichts bei und werden übersprungen ([`winding_in_box`]).
 fn winding_containment_with(f: &FaceGeom, a: &FaceAccel, (u, v): (f64, f64)) -> Containment {
     let shifts = |period: Option<f64>| match period {
         Some(t) => vec![-t, 0.0, t],
@@ -500,14 +518,10 @@ fn winding_containment_with(f: &FaceGeom, a: &FaceAccel, (u, v): (f64, f64)) -> 
     let u_shifts = shifts(f.surface.u_period());
     let v_shifts = shifts(f.surface.v_period());
     let mut total = 0;
-    for (poly, (lo, hi)) in a.polys.iter().zip(&a.poly_boxes) {
+    for (poly, b) in a.polys.iter().zip(&a.poly_boxes) {
         for du in &u_shifts {
             for dv in &v_shifts {
-                let q = DVec2::new(u + du, v + dv);
-                if q.is_finite() && (q.y < lo.y || q.y >= hi.y || q.x > hi.x) {
-                    continue;
-                }
-                total += winding(poly, q);
+                total += winding_in_box(poly, b, DVec2::new(u + du, v + dv));
             }
         }
     }

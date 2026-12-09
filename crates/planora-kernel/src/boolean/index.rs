@@ -171,7 +171,6 @@ impl BoxIndex {
     }
 
     /// Kandidaten, die der Strahl `p + t · dir`, `t ∈ [0, reach]`, trifft; `out` wird ersetzt.
-    #[allow(dead_code)] // wird ab Kern-Tempo Task 6 benutzt
     pub(crate) fn along_ray(&self, p: DVec3, dir: DVec3, reach: f64, out: &mut Vec<usize>) {
         if !(p.is_finite() && dir.is_finite() && reach.is_finite()) {
             out.clear();

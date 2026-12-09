@@ -7,12 +7,14 @@
 
 use super::compare::shortcuts;
 use super::error::BooleanError;
+use super::index::BoxIndex;
 use super::roots::{CurveSurface, curve_surface_roots};
 use super::seg::{SOUND_BOX_SLACK, Seg, box_distance};
 use super::split::Region;
 use super::uv::{
     Containment, FaceAccel, FaceGeom, face_geom, face_polys, loop_points, point_in_face,
-    point_in_face_at, point_in_face_at_with, point_in_face_with, points_to_uv, samples, winding,
+    point_in_face_at, point_in_face_at_with, point_in_face_with, points_to_uv, poly_box, samples,
+    winding, winding_in_box,
 };
 use super::{face_is_freeform, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
@@ -100,18 +102,54 @@ pub(crate) struct Prefilter {
     rim: Vec<DVec3>,
     /// Hilfen für Punkt-in-Fläche je Fläche (gleiche Reihenfolge wie die Flächen).
     accel: Vec<FaceAccel>,
+    /// Index über `boxes`.
+    faces: BoxIndex,
+    /// Nummern der unsicheren Flächen (`!safe[i]`), aufsteigend: immer Kandidaten.
+    unsafe_faces: Vec<usize>,
 }
 
 impl Prefilter {
     /// `boxes` gehören in derselben Reihenfolge zu `faces`.
     pub(crate) fn new(faces: &[FaceGeom], boxes: Vec<(DVec3, DVec3)>) -> Self {
         assert_eq!(faces.len(), boxes.len(), "one box per face");
+        let safe: Vec<bool> = faces.iter().map(|g| !face_is_freeform(g)).collect();
         Prefilter {
+            faces: BoxIndex::new(&boxes),
+            unsafe_faces: (0..safe.len()).filter(|&i| !safe[i]).collect(),
             boxes,
-            safe: faces.iter().map(|g| !face_is_freeform(g)).collect(),
+            safe,
             rim: rim_points(faces).collect(),
             accel: faces.iter().map(FaceAccel::new).collect(),
         }
+    }
+
+    /// Kandidaten aus dem Index (`out`, aufsteigend) samt allen unsicheren Flächen, aufsteigend
+    /// und ohne Doppelte. Eine Fläche, die [`Self::excludes_point`] bzw. [`Self::excludes_ray`]
+    /// nicht ausschließt, ist immer dabei: Ist sie sicher, trifft ihr Quader die Anfrage, und der
+    /// Index liefert eine Obermenge dieser Treffer (gleiche Formeln); sonst ist sie unsicher.
+    fn with_unsafe(&self, out: &mut Vec<usize>) {
+        if self.unsafe_faces.is_empty() {
+            return;
+        }
+        out.extend_from_slice(&self.unsafe_faces);
+        out.sort_unstable();
+        out.dedup();
+    }
+
+    /// Kandidaten für [`on_surface_face`] bei `p` (siehe [`Self::with_unsafe`]).
+    fn faces_at(&self, p: DVec3) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.faces.near_point(p, 0.0, &mut out);
+        self.with_unsafe(&mut out);
+        out
+    }
+
+    /// Kandidaten für [`cast`] längs des Strahls (siehe [`Self::with_unsafe`]).
+    fn faces_along(&self, p: DVec3, dir: DVec3, reach: f64) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.faces.along_ray(p, dir, reach, &mut out);
+        self.with_unsafe(&mut out);
+        out
     }
 
     /// Hilfen zu Fläche `i`, wenn die Abkürzungen gelten (sonst der alte Weg).
@@ -166,7 +204,8 @@ fn on_surface_face<'a>(
     p: DVec3,
     tol: &Tolerance,
 ) -> Option<&'a FaceGeom> {
-    other.iter().enumerate().find_map(|(i, g)| {
+    let test = |i: usize| {
+        let g = &other[i];
         if pre.is_some_and(|f| f.excludes_point(i, p)) {
             return None;
         }
@@ -177,7 +216,13 @@ fn on_surface_face<'a>(
         (g.surface.implicit(p).abs() <= point_surface_tol(&g.surface, tol)
             && inside(p) != Containment::Outside)
             .then_some(g)
-    })
+    };
+    // Mit den Abkürzungen nur die Kandidaten aus dem Index (samt unsicheren Flächen),
+    // aufsteigend: Jede Fläche, die der alte Weg prüft, ist dabei, also derselbe erste Treffer.
+    match pre.filter(|_| shortcuts()) {
+        Some(f) => f.faces_at(p).into_iter().find_map(test),
+        None => (0..other.len()).find_map(test),
+    }
 }
 
 /// Strahllänge, die sicher aus dem Körper hinausreicht (von `p` aus gemessen).
@@ -327,7 +372,15 @@ fn cast(
 ) -> Option<bool> {
     let ray = Curve::Line { origin: p, dir };
     let mut hits = 0;
-    for (i, g) in other.iter().enumerate() {
+    // Mit den Abkürzungen nur die Kandidaten aus dem Index (samt unsicheren, also allen
+    // Freiformflächen), aufsteigend: Jede Fläche, die der alte Weg nicht über `excludes_ray`
+    // überspringt, ist dabei, in derselben Reihenfolge; Treffer und frühes `None` bleiben gleich.
+    let faces: Vec<usize> = match pre.filter(|_| shortcuts()) {
+        Some(f) => f.faces_along(p, dir, reach),
+        None => (0..other.len()).collect(),
+    };
+    for i in faces {
+        let g = &other[i];
         let accel = pre.and_then(|f| f.accel(i));
         if let Surface::Nurbs(d) = &g.surface {
             let info = cache[i].get_or_init(|| FreeformFace::new(g));
@@ -537,13 +590,21 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
     };
     let n = 24;
     let mut best: Option<(DVec3, f64)> = None;
+    // Mit den Abkürzungen entfällt ein Loch (samt Versatz), dessen Parameterquader `uv + s`
+    // sicher nicht umschließt: Sein Beitrag ist dann 0 (siehe [`outside_poly_box`]).
+    let hole_boxes: Option<Vec<(DVec2, DVec2)>> =
+        shortcuts().then(|| holes.iter().map(|h| poly_box(h)).collect());
+    let hole_winding = |k: usize, q: DVec2| match &hole_boxes {
+        Some(b) => winding_in_box(&holes[k], &b[k], q),
+        None => winding(&holes[k], q),
+    };
     // Übernimmt `uv`, wenn es innen liegt und weiter vom Rand entfernt ist als der bisher beste.
     let consider = |best: &mut Option<(DVec3, f64)>, uv: DVec2| {
         // Löcher können um eine Periode versetzt aufgerollt sein.
         let w = winding(&outer, uv)
-            + holes
-                .iter()
-                .flat_map(|h| shifts.iter().map(move |s| winding(h, uv + *s)))
+            + (0..holes.len())
+                .flat_map(|k| shifts.iter().map(move |s| (k, uv + *s)))
+                .map(|(k, q)| hole_winding(k, q))
                 .sum::<i32>();
         if w * sgn != 1 {
             return;
@@ -823,5 +884,144 @@ mod tests {
         assert!(pre.excludes_point(0, DVec3::new(5.0, 50.0, 0.0)));
         assert!(!pre.excludes_point(0, DVec3::new(5.0, 5.0, 0.0)));
         assert!(pre.excludes_ray(0, DVec3::new(5.0, 50.0, 5.0), -DVec3::Z, 10.0));
+    }
+
+    /// Kreisbogen um die z-Achse in Höhe `z` (Radius `r`) von `t0` nach `t1`.
+    fn bogen(r: f64, z: f64, t0: f64, t1: f64) -> Seg {
+        let frame = Frame {
+            origin: DVec3::new(0.0, 0.0, z),
+            ..Frame::WORLD
+        };
+        Seg::new(Curve::Circle { frame, radius: r }, t0, t1)
+    }
+
+    /// Zylindermantel (Radius 10, Achse z) über `u ∈ [π/2, 3π/2]`, `v ∈ [0, 20]`, also über die
+    /// Naht bei `u = ±π` hinweg, mit zwei viereckigen Löchern: eines bei `u = 3π/4` (ohne
+    /// Versatz aufgerollt), eines bei `u = 5π/4`, das `points_to_uv` bei `−3π/4` aufrollt (um eine
+    /// Periode versetzt). `interior_point` liefert mit und ohne Abkürzungen bitgleich denselben
+    /// Punkt.
+    #[test]
+    fn loch_ueberspringen_mit_periodenversatz() {
+        use super::super::compare::legacy_paths_for_tests;
+        use super::super::uv::{outside_poly_box, poly_box};
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let tol = Tolerance::default();
+        let r = 10.0;
+        let auf = |u: f64, v: f64| DVec3::new(r * u.cos(), r * u.sin(), v);
+        let aussen = vec![
+            bogen(r, 0.0, FRAC_PI_2, 3.0 * FRAC_PI_2),
+            linie(auf(3.0 * FRAC_PI_2, 0.0), auf(3.0 * FRAC_PI_2, 20.0)),
+            bogen(r, 20.0, 3.0 * FRAC_PI_2, FRAC_PI_2),
+            linie(auf(FRAC_PI_2, 20.0), auf(FRAC_PI_2, 0.0)),
+        ];
+        // Loch im Uhrzeigersinn (im Parameterraum), Mitte (c, v), halbe Breite 0.3, halbe Höhe 2.
+        let loch = |c: f64, v: f64| {
+            let ecken = [
+                auf(c - 0.3, v - 2.0),
+                auf(c - 0.3, v + 2.0),
+                auf(c + 0.3, v + 2.0),
+                auf(c + 0.3, v - 2.0),
+            ];
+            (0..4)
+                .map(|k| linie(ecken[k], ecken[(k + 1) % 4]))
+                .collect::<Vec<Seg>>()
+        };
+        let loecher = vec![loch(0.75 * PI, 14.0), loch(1.25 * PI, 6.0)];
+        let flaeche = FaceGeom {
+            surface: Surface::Cylinder {
+                frame: Frame::WORLD,
+                radius: r,
+            },
+            same_sense: true,
+            domain: None,
+            loops: std::iter::once(aussen.clone())
+                .chain(loecher.iter().cloned())
+                .collect(),
+            tag: None,
+        };
+        let region = Region {
+            outer: aussen,
+            holes: loecher,
+        };
+
+        // Voraussetzung: Das zweite Loch liegt im Parameterraum um eine Periode versetzt; ein
+        // Punkt darin wird nur mit dem Versatz −2π getroffen, ohne Versatz liegt er außerhalb
+        // des Parameterquaders (dort entfällt das Loch).
+        let poly = points_to_uv(&flaeche.surface, true, &loop_points(&region.holes[1]));
+        let quader = poly_box(&poly);
+        assert!(quader.1.x < 0.0, "Loch bei −3π/4 aufgerollt ({quader:?})");
+        let q = DVec2::new(1.25 * PI, 6.0);
+        assert!(outside_poly_box(&quader, q));
+        assert!(!outside_poly_box(&quader, q - DVec2::new(2.0 * PI, 0.0)));
+        assert_eq!(winding(&poly, q - DVec2::new(2.0 * PI, 0.0)), -1);
+
+        let mit = interior_point(&flaeche, &region, &tol).expect("Innenpunkt");
+        let ohne = {
+            let _alt = legacy_paths_for_tests();
+            interior_point(&flaeche, &region, &tol).expect("Innenpunkt")
+        };
+        assert_eq!(
+            mit.to_array().map(f64::to_bits),
+            ohne.to_array().map(f64::to_bits)
+        );
+    }
+
+    /// Lagebestimmung über den Index gleich dem alten Weg: eine Platte mit zwei verjüngten
+    /// Taschen gegen ein drittes verjüngtes Werkzeug, das eine Tasche überlappt und deren Boden
+    /// berührt. Alle Flächenstücke beider Seiten werden mit und ohne Abkürzungen eingeordnet.
+    #[test]
+    fn lage_gleich_mit_index() {
+        use super::super::compare::legacy_paths_for_tests;
+        use super::super::imprint::imprint;
+        use super::super::split::split_face;
+        use super::super::{BoolOp, boolean};
+        use crate::primitives::make_box;
+        use crate::{Profile, ProfileLoop, extrude_tapered};
+        let tol = Tolerance::default();
+        let werkzeug = |min: DVec2, max: DVec2, z: f64, taper: f64| {
+            let profil = Profile {
+                outer: ProfileLoop::rectangle(min, max),
+                holes: vec![],
+            };
+            let frame = Frame {
+                origin: DVec3::new(0.0, 0.0, z),
+                ..Frame::WORLD
+            };
+            extrude_tapered(&profil, &frame, 10.0, taper, &tol).unwrap()
+        };
+        let platte = make_box(DVec3::new(60.0, 40.0, 10.0), &tol).unwrap();
+        let tasche1 = werkzeug(DVec2::new(8.0, 10.0), DVec2::new(24.0, 30.0), 4.0, 5.0);
+        let tasche2 = werkzeug(DVec2::new(36.0, 10.0), DVec2::new(52.0, 30.0), 4.0, -5.0);
+        let koerper = boolean(&platte, &tasche1, BoolOp::Difference, &tol).unwrap();
+        let koerper = boolean(&koerper, &tasche2, BoolOp::Difference, &tol).unwrap();
+        let dritte = werkzeug(DVec2::new(18.0, 14.0), DVec2::new(32.0, 26.0), 4.0, 3.0);
+
+        let (work_a, work_b) = imprint(&koerper, &dritte, &tol).unwrap();
+        let faces_a = solid_faces(&koerper);
+        let faces_b = solid_faces(&dritte);
+        let pre_a = Prefilter::new(&faces_a, work_a.iter().map(|w| w.bbox).collect());
+        let pre_b = Prefilter::new(&faces_b, work_b.iter().map(|w| w.bbox).collect());
+        let einordnen = || {
+            let mut out = Vec::new();
+            for (works, other, pre) in [(&work_a, &faces_b, &pre_b), (&work_b, &faces_a, &pre_a)] {
+                for w in works {
+                    for region in split_face(&w.geom, &w.sections, &tol).unwrap() {
+                        let c = classify_region_in(&w.geom, &region, other, Some(pre), &tol);
+                        out.push(format!("{c:?}"));
+                    }
+                }
+            }
+            out
+        };
+        let mit = einordnen();
+        let ohne = {
+            let _alt = legacy_paths_for_tests();
+            einordnen()
+        };
+        assert_eq!(mit, ohne);
+        // Voraussetzung: Der Fall ist nicht trivial (innen, außen und bündig kommen vor).
+        for k in ["Ok(Inside)", "Ok(Outside)", "Ok(On"] {
+            assert!(mit.iter().any(|c| c.starts_with(k)), "{k} fehlt: {mit:?}");
+        }
     }
 }
