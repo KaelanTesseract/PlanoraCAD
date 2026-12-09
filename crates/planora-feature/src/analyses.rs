@@ -4,19 +4,32 @@
 //! Oberfläche macht daraus genau einen Rückgängig-Schritt.
 
 use crate::error::FeatureError;
+use crate::isocurves::{IsoParams, IsoUv};
 use crate::materials::{DocMaterials, MAX_MATERIAL_TEXT_CHARS};
 use crate::model::Document;
 use crate::planes::PlaneBase;
 use crate::pull_direction::{DirectionRef, PullDirection};
+use crate::refs::{EdgeRef, FaceRef};
 use planora_drawing::BodyKey;
 use planora_i18n::tr;
 use planora_math::{DQuat, DVec3, Frame};
+use planora_sketch::comb::CombSettings;
 use std::collections::HashSet;
 
 /// Höchstzahl der Analysen (alle Arten zusammen).
 pub const MAX_ANALYSES: usize = 10_000;
 /// Höchstzahl der Körper einer Schwerpunkt-Analyse.
 pub const MAX_ANALYSIS_BODIES: usize = 100_000;
+/// Höchstzahl der einzeln gewählten Flächen einer Isokurven-Analyse.
+pub const MAX_ANALYSIS_FACES: usize = 1000;
+/// Höchstzahl der Kanten einer Krümmungskamm-Analyse.
+pub const MAX_ANALYSIS_EDGES: usize = 1000;
+/// Wenigste Isokurven je Richtung.
+pub const ISO_COUNT_MIN: u8 = 1;
+/// Meiste Isokurven je Richtung.
+pub const ISO_COUNT_MAX: u8 = 20;
+/// Vorgabe der Isokurven je Richtung.
+pub const ISO_COUNT_DEFAULT: u8 = 5;
 /// Hellgrau: Vorgabe der Schnittfarbe „Eigene“.
 pub const SECTION_DEFAULT_GRAY: [u8; 3] = [200, 200, 200];
 
@@ -302,6 +315,87 @@ impl MinRadiusDef {
     }
 }
 
+/// Einstellungen des Kamms einer Analyse: dieselben Felder, Bereiche und Vorgaben wie in der Skizze.
+pub type CombDef = CombSettings;
+
+/// Ein Ziel der Isokurven: ein ganzer Körper oder eine einzelne Fläche.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SurfaceTarget {
+    Body(BodyKey),
+    Face(FaceRef),
+}
+
+/// Eingaben einer Isokurven-Analyse (Fusion: Prüfen > Isokurven).
+#[derive(Clone, Debug, PartialEq)]
+pub struct IsocurveDef {
+    /// Die Ziele (ohne Doppelte, in der Reihenfolge der Wahl).
+    pub targets: Vec<SurfaceTarget>,
+    /// Welche Richtungen gezeichnet werden.
+    pub uv: IsoUv,
+    /// Linien je Richtung, [`ISO_COUNT_MIN`] bis [`ISO_COUNT_MAX`].
+    pub count: u8,
+    /// Krümmungskamm der Linien; `None`: kein Kamm.
+    pub comb: Option<CombDef>,
+}
+
+impl IsocurveDef {
+    /// Vorgaben: beide Richtungen, 5 Linien, ohne Kamm.
+    pub fn new(targets: Vec<SurfaceTarget>) -> IsocurveDef {
+        IsocurveDef {
+            targets: unique_targets(targets),
+            uv: IsoUv::Both,
+            count: ISO_COUNT_DEFAULT,
+            comb: None,
+        }
+    }
+
+    /// Einstellungen für die Rechnung der Linien einer Fläche.
+    pub fn params(&self) -> IsoParams {
+        IsoParams {
+            uv: self.uv,
+            count: self.count,
+            density: self.comb.map(|c| c.density),
+        }
+    }
+
+    /// Anzahl im Bereich, Kamm gültig, nicht zu viele Ziele.
+    pub fn is_valid(&self) -> bool {
+        let bodies = self
+            .targets
+            .iter()
+            .filter(|t| matches!(t, SurfaceTarget::Body(_)))
+            .count();
+        let faces = self.targets.len() - bodies;
+        (ISO_COUNT_MIN..=ISO_COUNT_MAX).contains(&self.count)
+            && self.comb.is_none_or(|c| c.is_valid())
+            && bodies <= MAX_ANALYSIS_BODIES
+            && faces <= MAX_ANALYSIS_FACES
+    }
+}
+
+/// Eingaben einer Krümmungskamm-Analyse (Fusion: Prüfen > Krümmungskamm).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CombAnalysisDef {
+    /// Die Kanten (ohne Doppelte, in der Reihenfolge der Wahl).
+    pub edges: Vec<EdgeRef>,
+    pub comb: CombDef,
+}
+
+impl CombAnalysisDef {
+    /// Vorgaben des Kamms: Dichte 20, Maßstab 1.
+    pub fn new(edges: Vec<EdgeRef>) -> CombAnalysisDef {
+        CombAnalysisDef {
+            edges: unique_edges(edges),
+            comb: CombDef::default(),
+        }
+    }
+
+    /// Kamm gültig, nicht zu viele Kanten.
+    pub fn is_valid(&self) -> bool {
+        self.comb.is_valid() && self.edges.len() <= MAX_ANALYSIS_EDGES
+    }
+}
+
 /// Eingaben einer Entformschrägen-Analyse (Fusion: Prüfen > Entformschräge). Winkel in Grad.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DraftDef {
@@ -405,6 +499,8 @@ pub enum AnalysisKind {
     MinRadius(MinRadiusDef),
     Draft(DraftDef),
     Accessibility(AccessibilityDef),
+    Isocurve(IsocurveDef),
+    CurvatureComb(CombAnalysisDef),
 }
 
 /// Die Eingaben einer flächenfärbenden Analyse (Zebra, Krümmungskarte, Minimalradius).
@@ -505,6 +601,22 @@ impl Analysis {
         }
     }
 
+    /// Die Eingaben einer Isokurven-Analyse; sonst `None`.
+    pub fn isocurve(&self) -> Option<&IsocurveDef> {
+        match &self.kind {
+            AnalysisKind::Isocurve(def) => Some(def),
+            _ => None,
+        }
+    }
+
+    /// Die Eingaben einer Krümmungskamm-Analyse; sonst `None`.
+    pub fn curvature_comb(&self) -> Option<&CombAnalysisDef> {
+        match &self.kind {
+            AnalysisKind::CurvatureComb(def) => Some(def),
+            _ => None,
+        }
+    }
+
     /// Die Eingaben einer flächenfärbenden Analyse (Zebra, Krümmung, Minimalradius, Entformschräge,
     /// Zugänglichkeit); sonst `None`.
     pub fn surface(&self) -> Option<SurfaceRef<'_>> {
@@ -514,7 +626,10 @@ impl Analysis {
             AnalysisKind::MinRadius(d) => Some(SurfaceRef::MinRadius(d)),
             AnalysisKind::Draft(d) => Some(SurfaceRef::Draft(d)),
             AnalysisKind::Accessibility(d) => Some(SurfaceRef::Accessibility(d)),
-            AnalysisKind::CenterOfMass { .. } | AnalysisKind::Section(_) => None,
+            AnalysisKind::CenterOfMass { .. }
+            | AnalysisKind::Section(_)
+            | AnalysisKind::Isocurve(_)
+            | AnalysisKind::CurvatureComb(_) => None,
         }
     }
 
@@ -642,6 +757,8 @@ pub(crate) fn check_analyses(m: &DocMaterials) -> Result<(), FeatureError> {
             AnalysisKind::MinRadius(def) => def.is_valid(),
             AnalysisKind::Draft(def) => def.is_valid(),
             AnalysisKind::Accessibility(def) => def.is_valid(),
+            AnalysisKind::Isocurve(def) => def.is_valid(),
+            AnalysisKind::CurvatureComb(def) => def.is_valid(),
         };
         if !kind_ok || a.name.chars().count() > MAX_MATERIAL_TEXT_CHARS || !ids.insert(a.id) {
             return Err(FeatureError::InvalidInput(tr!("feature-snap-analysis")));
@@ -914,6 +1031,84 @@ impl Document {
         }
     }
 
+    /// Legt eine Isokurven-Analyse an (ein Rückgängig-Schritt). Name „Isokurven1“ … nach der
+    /// gemeinsamen Kennung; sichtbar. Gibt die Kennung zurück, bei ungültigen Eingaben oder
+    /// erreichter Grenze `0`.
+    pub fn add_isocurve(&mut self, mut def: IsocurveDef) -> u32 {
+        def.targets = unique_targets(def.targets);
+        if !def.is_valid() {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        m.analyses.push(Analysis {
+            id,
+            name: tr!("analysis-isocurve-name", n = id),
+            visible: true,
+            kind: AnalysisKind::Isocurve(def),
+        });
+        m.next_analysis = next;
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Ändert die Eingaben der Isokurven-Analyse `id` (ein Rückgängig-Schritt). Unbekannte
+    /// Kennung, andere Art, ungültige oder gleiche Eingaben ändern nichts.
+    pub fn edit_isocurve(&mut self, id: u32, mut def: IsocurveDef) {
+        def.targets = unique_targets(def.targets);
+        if !def.is_valid() {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::Isocurve(old) = &mut a.kind
+            && *old != def
+        {
+            *old = def;
+            self.drawing_edits += 1;
+        }
+    }
+
+    /// Legt eine Krümmungskamm-Analyse an (ein Rückgängig-Schritt). Name „Krümmungskamm1“ …
+    /// nach der gemeinsamen Kennung; sichtbar. Gibt die Kennung zurück, bei ungültigen Eingaben
+    /// oder erreichter Grenze `0`.
+    pub fn add_curvature_comb(&mut self, mut def: CombAnalysisDef) -> u32 {
+        def.edges = unique_edges(def.edges);
+        if !def.is_valid() {
+            return 0;
+        }
+        let Some((id, next)) = self.next_analysis_id() else {
+            return 0;
+        };
+        let m = &mut self.materials;
+        m.analyses.push(Analysis {
+            id,
+            name: tr!("analysis-comb-name", n = id),
+            visible: true,
+            kind: AnalysisKind::CurvatureComb(def),
+        });
+        m.next_analysis = next;
+        self.drawing_edits += 1;
+        id
+    }
+
+    /// Ändert die Eingaben der Krümmungskamm-Analyse `id` (ein Rückgängig-Schritt). Unbekannte
+    /// Kennung, andere Art, ungültige oder gleiche Eingaben ändern nichts.
+    pub fn edit_curvature_comb(&mut self, id: u32, mut def: CombAnalysisDef) {
+        def.edges = unique_edges(def.edges);
+        if !def.is_valid() {
+            return;
+        }
+        if let Some(a) = self.materials.analyses.iter_mut().find(|a| a.id == id)
+            && let AnalysisKind::CurvatureComb(old) = &mut a.kind
+            && *old != def
+        {
+            *old = def;
+            self.drawing_edits += 1;
+        }
+    }
+
     /// Ändert die Körper der Analyse `id` (Bearbeiten, ein Rückgängig-Schritt). Eine unbekannte
     /// Kennung, ein Querschnitt, zu viele Körper oder dieselbe Auswahl ändern nichts.
     pub fn edit_center_of_mass(&mut self, id: u32, bodies: Vec<BodyKey>) {
@@ -1053,6 +1248,28 @@ fn hide_sections(analyses: &mut [Analysis]) {
 }
 
 /// Die Körper ohne Doppelte, in der Reihenfolge des ersten Auftretens.
+/// Entfernt doppelte Ziele und behält die Reihenfolge. Es sind wenige; der Vergleich ist quadratisch.
+fn unique_targets(targets: Vec<SurfaceTarget>) -> Vec<SurfaceTarget> {
+    let mut out: Vec<SurfaceTarget> = Vec::with_capacity(targets.len());
+    for t in targets {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Entfernt doppelte Kanten und behält die Reihenfolge.
+fn unique_edges(edges: Vec<EdgeRef>) -> Vec<EdgeRef> {
+    let mut out: Vec<EdgeRef> = Vec::with_capacity(edges.len());
+    for e in edges {
+        if !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    out
+}
+
 fn unique_bodies(bodies: Vec<BodyKey>) -> Vec<BodyKey> {
     let mut seen = HashSet::new();
     bodies.into_iter().filter(|b| seen.insert(*b)).collect()

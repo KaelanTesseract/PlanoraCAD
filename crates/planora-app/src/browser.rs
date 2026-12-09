@@ -2700,6 +2700,8 @@ pub enum AnalysisRow {
     MinRadius,
     Draft,
     Accessibility,
+    Isocurve,
+    CurvatureComb,
 }
 
 impl AnalysisRow {
@@ -2713,6 +2715,8 @@ impl AnalysisRow {
             planora_feature::AnalysisKind::MinRadius(_) => AnalysisRow::MinRadius,
             planora_feature::AnalysisKind::Draft(_) => AnalysisRow::Draft,
             planora_feature::AnalysisKind::Accessibility(_) => AnalysisRow::Accessibility,
+            planora_feature::AnalysisKind::Isocurve(_) => AnalysisRow::Isocurve,
+            planora_feature::AnalysisKind::CurvatureComb(_) => AnalysisRow::CurvatureComb,
         }
     }
 }
@@ -2795,6 +2799,9 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
             };
             (warn, hint)
         }
+        // Die Warnung dieser Arten kommt mit ihren Fenstern (Aufgabe 7 bis 9).
+        AnalysisRow::Isocurve => (false, tr!("tree-iso-hint")),
+        AnalysisRow::CurvatureComb => (false, tr!("tree-comb-hint")),
     }
 }
 
@@ -2839,7 +2846,8 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 AnalysisRow::CenterOfMass => {
                     crate::center_of_mass::paint_row_glyph(p, rect, dark);
                 }
-                AnalysisRow::Curvature => {
+                // Eigene Symbole folgen in Aufgabe 8 und 9; bis dahin das der Krümmungskarte.
+                AnalysisRow::Curvature | AnalysisRow::Isocurve | AnalysisRow::CurvatureComb => {
                     crate::curvature_map_dialog::paint_row_glyph(p, rect, dark);
                 }
                 AnalysisRow::MinRadius => {
@@ -3157,7 +3165,8 @@ fn run(state: &mut AppState, action: Action) {
             Some(AnalysisRow::MinRadius) => state.min_radius_edit_request = Some(id),
             Some(AnalysisRow::Draft) => state.draft_edit_request = Some(id),
             Some(AnalysisRow::Accessibility) => state.access_edit_request = Some(id),
-            None => {}
+            // Die Fenster dieser Arten kommen in Aufgabe 9.
+            Some(AnalysisRow::Isocurve | AnalysisRow::CurvatureComb) | None => {}
         },
         Action::RenameAnalysis(id) => {
             let name = state

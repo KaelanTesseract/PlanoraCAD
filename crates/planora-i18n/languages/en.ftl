@@ -4666,6 +4666,14 @@ analysis-curvature-name = Curvature{ $n }
 analysis-min-radius-name = MinimumRadius{ $n }
 analysis-draft-name = DraftAnalysis{ $n }
 analysis-access-name = Accessibility{ $n }
+analysis-isocurve-name = Isocurves{ $n }
+analysis-comb-name = CurvatureComb{ $n }
+undo-iso-add = Create isocurves
+undo-iso-edit = Edit isocurves
+undo-comb-add = Create curvature comb
+undo-comb-edit = Edit curvature comb
+tree-iso-hint = Isocurves: click selects them; double-click opens "Edit"; right-click shows more commands.
+tree-comb-hint = Curvature comb: click selects it; double-click opens "Edit"; right-click shows more commands.
 section-contour-unavailable = { $n ->
     [one] Exact contour not available for 1 body
    *[other] Exact contour not available for { $n } bodies
