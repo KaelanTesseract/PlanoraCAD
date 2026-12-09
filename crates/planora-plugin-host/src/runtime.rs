@@ -1,7 +1,8 @@
 //! Die Laufzeit der Plug-ins: lädt eine WebAssembly-Komponente, führt ihre Aufrufe aus und hält sie in
 //! Grenzen.
 //!
-//! Eine Fassung des Vertrags: 1.0 (`wit/plugin.wit`); die öffentlichen Typen sind die 1.0-Typen.
+//! Eine Fassung des Vertrags: 1.1 (`wit/plugin.wit`). Sie nimmt nur Neues dazu (Typen und
+//! Funktionen), darum binden 1.0-Komponenten (`@1.0.0`) unverändert gegen diesen Linker.
 //!
 //! Abschottung: Das Plug-in sieht nur die Schnittstellen aus `plugin.wit` und ein leeres WASI (keine
 //! Ordner, keine Umgebungsvariablen, kein Netz und keine Sockets, Wanduhr fest auf 0, Monotonuhr auf
@@ -26,8 +27,8 @@ use crate::bindings::v1::planora::plugin::{
 use crate::canvas::{CanvasCall, MAX_LAYERS};
 use crate::manifest::Manifest;
 use crate::raw::{
-    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawBodyProps, RawBodyRecipe, RawDialog, RawFilter,
-    RawLayer, RawSection, WasmText,
+    self, Begrenzt, Budget, MAX_DIALOG_BYTES, RawBodyProps, RawBodyRecipe, RawCompoundRecipe,
+    RawDialog, RawFilter, RawLayer, RawSection, WasmText,
 };
 use crate::rights::MAX_URL_LEN;
 use crate::services::{MAX_BYTES, MAX_PATH, MAX_TREE_BYTES, unavailable};
@@ -72,8 +73,15 @@ pub use crate::bindings::v1::planora::plugin::types::{
     ToolbarGroup, TreeEvent, TreeNode, Unit, ViewInfo, Watch, Workspace,
 };
 
-/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@1.0.0`).
-pub const VERTRAG: &str = "1.0.0";
+/// Die Typen der Verbund-Anleitung (Vertrag 1.1, Schnittstelle `bodies`).
+pub use crate::bindings::v1::planora::plugin::bodies::{
+    BlendStep, CompoundRecipe, CompoundStep, Copies, EdgePick, FaceKind, FacePick, GridCopies,
+    Shape, ShapeStep, StepOp, TaperedExtrude,
+};
+
+/// Die Fassung des Vertrags in den Namen der Schnittstellen (`planora:plugin/<name>@1.1.0`).
+/// wasmtime bindet Importe `@1.0.0` derselben Schnittstelle auch dagegen (gleicher Major).
+pub const VERTRAG: &str = "1.1.0";
 
 /// Eine Meldung für die Statuszeile (`ui.status`), wie sie beim Programm ankommt: Text und
 /// Knopfbeschriftung schon in der Sprache des Plug-ins übersetzt (je höchstens [`MAX_TEXT`] Bytes).
@@ -435,6 +443,27 @@ pub trait HostCalls: Send {
         &mut self,
         _body: u64,
         _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<(), String> {
+        Err(unavailable())
+    }
+    /// `bodies.insert-compound` (Vertrag 1.1): die Verbund-Anleitung schon roh gehoben und
+    /// begrenzt (`raw::lift_compound`, dasselbe Budget und dieselbe Punktezählung wie
+    /// `bodies.insert`).
+    fn bodies_insert_compound(
+        &mut self,
+        _recipe: CompoundRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    /// `bodies.replace-compound` (Vertrag 1.1), gehoben wie `bodies.insert-compound`.
+    fn bodies_replace_compound(
+        &mut self,
+        _body: u64,
+        _recipe: CompoundRecipe,
         _props: BodyProps,
         _params: Vec<u8>,
     ) -> Result<(), String> {
@@ -992,8 +1021,22 @@ struct State {
     /// Wann die Frist des laufenden Aufrufs abläuft (für Wartezeiten des Plug-ins); um die Zeit in
     /// Programmdiensten verlängert, aber nie über `hard_deadline` hinaus.
     deadline: std::time::Instant,
-    /// Die feste Obergrenze des laufenden Aufrufs (Beginn plus [`CallKind::max_wall`]).
+    /// Die feste Obergrenze des laufenden Aufrufs (Beginn plus [`CallKind::max_wall`]; baut der
+    /// Aufruf in einem offenen Schritt einen Verbund, die eines Befehls, siehe
+    /// [`State::compound_deadline`]).
     hard_deadline: std::time::Instant,
+    /// Beginn und Art des laufenden Aufrufs ([`State::fristen`]); `None` in einem Job (keine Frist).
+    /// Daran hängt die feste Grenze jeder Verlängerung: Beginn plus Wanduhr eines Befehls.
+    call: Option<(std::time::Instant, CallKind)>,
+    /// Hat die Frist des laufenden Aufrufs für einen Verbund-Bau die eines Befehls bekommen? Dann
+    /// setzen `commit`/`rollback` sie auf die der Aufrufart zurück.
+    step_extended: bool,
+    /// Hat das Plug-in einen Dokumentschritt offen (`begin`/`begin-long` bis `commit`/`rollback`)?
+    /// Ein gewöhnlicher Schritt endet mit dem Aufruf, ein langer nicht.
+    step_open: bool,
+    /// Hat das Plug-in einen langen Schritt offen (`begin-long`, bis `commit`/`rollback` oder
+    /// `step-cancelled`)? Er bleibt über das Ende des Aufrufs offen.
+    long_step: bool,
     /// Gesamte Zeit in Programmdiensten seit dem Start der Instanz (für das Zustell-Budget).
     service_time: Duration,
     texts: PluginTexts,
@@ -1026,11 +1069,60 @@ impl State {
         r
     }
 
-    /// Setzt die Fristen für einen neuen Aufruf der Art `kind`.
+    /// Die feste Grenze jeder Verlängerung im laufenden Aufruf: sein Beginn plus die Wanduhr
+    /// eines Befehls (30 s). `None` in einem Job (dort gibt es keine Frist).
+    fn step_limit(&self) -> Option<std::time::Instant> {
+        self.call
+            .map(|(start, _)| start + CallKind::Command.max_wall())
+    }
+
+    /// Ein Verbund-Bau in einem offenen Schritt hat die Frist eines Befehls (Task 13, I1;
+    /// Gesamtreview C1): Baut ein Aufruf, auch einer der Oberfläche (Dialogknopf, `on-result`,
+    /// Werkzeug-Ereignis in einem langen Schritt), mit `insert-compound`/`replace-compound` einen
+    /// Verbund, gelten für ihn die Wanduhr-Grenze und das Takt-Budget eines Befehls, beide
+    /// gezählt ab dem **Beginn des Aufrufs**. Die Grenze ist fest: Wiederholte Bauten verschieben
+    /// sie nicht, eine Schleife aus `begin`, Bau und `commit` endet spätestens dort. Nie kürzer
+    /// als die bisherige Frist; ohne offenen Schritt (der Bau scheitert dann ohnehin) und in einem
+    /// Job (ohne Frist) bleibt alles, wie es ist.
+    fn compound_deadline(&mut self) {
+        let (Some(limit), Some((start, _))) = (self.step_limit(), self.call) else {
+            return;
+        };
+        if !self.step_open {
+            return;
+        }
+        self.hard_deadline = self.hard_deadline.max(limit);
+        let takte = (start + TICK * CallKind::Command.ticks() as u32).min(self.hard_deadline);
+        self.deadline = self.deadline.max(takte);
+        self.step_extended = true;
+    }
+
+    /// Endet ein Schritt (`commit`, `rollback`), dessen Verbund-Bau die Frist verlängert hat,
+    /// gelten wieder die Fristen der Aufrufart, gezählt ab jetzt (der Bau selbst zählt nicht
+    /// mit), aber nie über die feste Grenze des Aufrufs hinaus ([`Self::step_limit`]).
+    fn step_ended(&mut self) {
+        self.step_open = false;
+        self.long_step = false;
+        if !std::mem::take(&mut self.step_extended) {
+            return;
+        }
+        let (Some(limit), Some((_, kind))) = (self.step_limit(), self.call) else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        self.hard_deadline = (now + kind.max_wall()).min(limit);
+        self.deadline = (now + TICK * kind.ticks() as u32).min(self.hard_deadline);
+    }
+
+    /// Setzt die Fristen für einen neuen Aufruf der Art `kind`. Ein gewöhnlicher Schritt des
+    /// vorigen Aufrufs ist zu Ende (das Programm hat ihn zurückgerollt), ein langer bleibt offen.
     fn fristen(&mut self, kind: CallKind) {
         let now = std::time::Instant::now();
         self.deadline = now + TICK * kind.ticks() as u32;
         self.hard_deadline = now + kind.max_wall();
+        self.call = Some((now, kind));
+        self.step_extended = false;
+        self.step_open = self.long_step;
     }
 
     /// Reicht einen Aufruf an die Zeichenfläche weiter (die Zeit zählt nicht zur Frist).
@@ -1204,7 +1296,12 @@ impl State {
         } else {
             self.texts.lookup(&self.language, &label_key, &args)
         };
-        self.dienst(|h| h.document_begin(&label_key, text, long))
+        let r = self.dienst(|h| h.document_begin(&label_key, text, long));
+        if r.is_ok() {
+            self.long_step = long;
+            self.step_open = true;
+        }
+        r
     }
 }
 
@@ -1226,11 +1323,16 @@ impl document::Host for State {
     }
 
     fn commit(&mut self) -> Result<(), String> {
-        self.dienst(|h| h.document_commit())
+        let r = self.dienst(|h| h.document_commit());
+        if r.is_ok() {
+            self.step_ended();
+        }
+        r
     }
 
     fn rollback(&mut self) {
         self.dienst(|h| h.document_rollback());
+        self.step_ended();
     }
 
     // Ein langer Schritt bleibt über das Ende des Aufrufs hinaus offen (0.5).
@@ -1447,6 +1549,27 @@ impl bodies::Host for State {
     fn own(&mut self) -> Result<Vec<BodyInfo>, String> {
         self.dienst(|h| h.bodies_own())
     }
+
+    fn insert_compound(
+        &mut self,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        self.compound_deadline();
+        self.dienst(|h| h.bodies_insert_compound(recipe, props, params))
+    }
+
+    fn replace_compound(
+        &mut self,
+        body: u64,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        self.compound_deadline();
+        self.dienst(|h| h.bodies_replace_compound(body, recipe, props, params))
+    }
 }
 
 impl rights::Host for State {
@@ -1651,7 +1774,7 @@ impl Engine {
             return Ok(());
         }
         // Geladen wird jede Fassung desselben Majors bis zum Minor des Programms: `<Major>.0` bis
-        // [`planora_plugin_api::API_VERSION`] (heute genau „1.0“, ab 1.1 ein Bereich).
+        // [`planora_plugin_api::API_VERSION`] (heute „1.0“ bis „1.1“).
         let von = format!("{}.0", planora_plugin_package::API_MAJOR);
         Err(PluginError::Load(api_mismatch_text(
             &manifest.name,
@@ -1807,6 +1930,10 @@ impl Engine {
             start,
             deadline: start + TICK * CallKind::Command.ticks() as u32,
             hard_deadline: start + CallKind::Command.max_wall(),
+            call: Some((start, CallKind::Command)),
+            step_extended: false,
+            step_open: false,
+            long_step: false,
             service_time: Duration::ZERO,
             texts: PluginTexts::new(languages),
             language: "en".to_string(),
@@ -2175,6 +2302,53 @@ fn roh_binden(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                     .and_then(|()| raw::lift_body(&mut s, &recipe, &props, &params))
                     .and_then(|(recipe, props, params)| {
                         bodies::Host::replace(s.data_mut(), body, recipe, props, params)
+                    });
+                if r.is_ok() {
+                    s.data_mut().host.bodies_spent(size);
+                }
+                Ok((r,))
+            },
+        )?;
+        // `bodies.insert-compound`/`replace-compound` (1.1): dieselbe Reihenfolge, dasselbe
+        // Budget und dieselbe Punktezählung wie oben, nur über die ganze Anleitung
+        // (`raw::compound_size`, `raw::lift_compound`). Ein Verbund belastet so nicht mehr als
+        // mehrere einfache `insert`.
+        i.func_wrap(
+            "insert-compound",
+            |mut s: StoreContextMut<'_, State>,
+             (recipe, props, params): (RawCompoundRecipe, RawBodyProps, WasmList<u8>)| {
+                let size = raw::compound_size(&mut s, &recipe, &params);
+                let r = s
+                    .data_mut()
+                    .host
+                    .bodies_check(params.len(), size)
+                    .and_then(|()| raw::lift_compound(&mut s, &recipe, &props, &params))
+                    .and_then(|(recipe, props, params)| {
+                        bodies::Host::insert_compound(s.data_mut(), recipe, props, params)
+                    });
+                if r.is_ok() {
+                    s.data_mut().host.bodies_spent(size);
+                }
+                Ok((r,))
+            },
+        )?;
+        i.func_wrap(
+            "replace-compound",
+            |mut s: StoreContextMut<'_, State>,
+             (body, recipe, props, params): (
+                u64,
+                RawCompoundRecipe,
+                RawBodyProps,
+                WasmList<u8>,
+            )| {
+                let size = raw::compound_size(&mut s, &recipe, &params);
+                let r = s
+                    .data_mut()
+                    .host
+                    .bodies_check(params.len(), size)
+                    .and_then(|()| raw::lift_compound(&mut s, &recipe, &props, &params))
+                    .and_then(|(recipe, props, params)| {
+                        bodies::Host::replace_compound(s.data_mut(), body, recipe, props, params)
                     });
                 if r.is_ok() {
                     s.data_mut().host.bodies_spent(size);
@@ -2669,6 +2843,12 @@ impl Instance {
 
     /// Meldet ein Ereignis des Dokuments (Frist: Oberfläche).
     pub fn on_document(&mut self, e: DocumentEvent) -> Result<(), PluginError> {
+        if e == DocumentEvent::StepCancelled {
+            // Der lange Schritt ist verworfen: Er ist nicht mehr offen.
+            let state = self.store.data_mut();
+            state.long_step = false;
+            state.step_open = false;
+        }
         self.call(CallKind::Ui, |p, s| p.call_on_document(s, e))
     }
 
@@ -2881,6 +3061,8 @@ impl Instance {
         let state = self.store.data_mut();
         state.deadline = fern;
         state.hard_deadline = fern;
+        state.call = None;
+        state.step_extended = false;
         self.store.set_epoch_deadline(JOB_TICKS);
         let inst = self.inst;
         let s = &mut self.store;
@@ -3232,7 +3414,8 @@ mod tests {
     fn vertrag_importe_gleich_dem_linker() {
         let wit = vertrag_importe();
         assert_eq!(wit.len(), 16, "{wit:?}");
-        assert_eq!(wit.values().map(|f| f.len()).sum::<usize>(), 75);
+        // 75 Funktionen aus 1.0, dazu `bodies.insert-compound` und `replace-compound` (1.1).
+        assert_eq!(wit.values().map(|f| f.len()).sum::<usize>(), 77);
         let engine = Engine::new().unwrap();
         let linker = engine.linker().unwrap();
         // Kennt der Linker die Funktion schon, scheitert ein zweites Anlegen (ohne Überschreiben).
@@ -3370,5 +3553,194 @@ mod tests {
         }
         assert!(planora_plugin_package::api_supported(&von));
         assert!(planora_plugin_package::api_supported(bis));
+    }
+
+    /// Ein Programm, das jeden Dokumentschritt annimmt (für die Fristtests am Zustand).
+    struct SchrittHost;
+
+    impl HostCalls for SchrittHost {
+        fn log(&mut self, _level: Level, _text: &str) {}
+        fn message(&mut self, _level: Level, _text: &str) {}
+        fn open_dialog(&mut self, _d: Dialog) -> Result<(), String> {
+            Ok(())
+        }
+        fn close_dialog(&mut self, _id: &str) {}
+        fn request_right(&mut self, _r: Right) -> u64 {
+            0
+        }
+        fn right_granted(&self, _r: Right) -> bool {
+            false
+        }
+        fn net_get(&mut self, _url: &str) -> Result<u64, String> {
+            Err(unavailable())
+        }
+        fn document_begin(
+            &mut self,
+            _label_key: &str,
+            _label: Option<String>,
+            _long: bool,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_set(&mut self, _s: Section) -> Result<(), String> {
+            Ok(())
+        }
+        fn document_commit(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    /// Der Zustand einer Instanz ohne Plug-in, mit den Fristen eines Aufrufs der Art `kind`, der
+    /// vor `vor` begonnen hat.
+    fn zustand(kind: CallKind, vor: Duration) -> State {
+        let mut s = State {
+            host: Box::new(SchrittHost),
+            wasi: WasiCtxBuilder::new().build(),
+            table: resource_table(),
+            limits: Grenzen::new(Speicherkonto::new(1)),
+            start: std::time::Instant::now(),
+            deadline: std::time::Instant::now(),
+            hard_deadline: std::time::Instant::now(),
+            call: None,
+            step_extended: false,
+            step_open: false,
+            long_step: false,
+            service_time: Duration::ZERO,
+            texts: PluginTexts::new(&BTreeMap::new()),
+            language: "en".to_string(),
+            job: None,
+        };
+        s.fristen(kind);
+        let zurueck = |t: std::time::Instant| t.checked_sub(vor).unwrap();
+        s.deadline = zurueck(s.deadline);
+        s.hard_deadline = zurueck(s.hard_deadline);
+        s.call = s.call.map(|(t, k)| (zurueck(t), k));
+        s
+    }
+
+    fn abschnitt() -> Section {
+        Section {
+            schema: 1,
+            bytes: Vec::new(),
+        }
+    }
+
+    fn aufrufbeginn(s: &State) -> std::time::Instant {
+        s.call.unwrap().0
+    }
+
+    /// Gesamtreview C1: `document.begin` und `commit` verlängern die Frist nicht. Eine Schleife
+    /// daraus in einem Aufruf der Oberfläche endet an dessen 2 s (früher schob jedes `begin` die
+    /// harte Frist 30 s ab „jetzt“ weiter, ohne Ende).
+    #[test]
+    fn begin_commit_schleife_verlaengert_nicht() {
+        let mut s = zustand(CallKind::Ui, Duration::from_millis(1900));
+        // Geprüft wird die Wanduhr: Das Takt-Budget soll hier nicht vorher greifen.
+        s.deadline = s.hard_deadline;
+        let grenze = aufrufbeginn(&s) + CallKind::Ui.max_wall();
+        let ende = std::time::Instant::now() + Duration::from_secs(5);
+        let mut runden = 0;
+        while !matches!(frist(&s), UpdateDeadline::Interrupt) {
+            assert!(std::time::Instant::now() < ende, "die Schleife endet nicht");
+            document::Host::begin(&mut s, "x".into(), Vec::new()).unwrap();
+            document::Host::set(&mut s, abschnitt()).unwrap();
+            document::Host::commit(&mut s).unwrap();
+            assert!(s.hard_deadline <= grenze);
+            runden += 1;
+        }
+        assert!(runden > 0);
+        assert!(std::time::Instant::now() >= grenze - Duration::from_millis(50));
+    }
+
+    /// Gesamtreview C1: Eine Schleife aus `begin`, Verbund-Bau und `commit` bekommt die Frist
+    /// eines Befehls, aber nur bis zur festen Grenze Aufrufbeginn plus 30 s; dort endet sie.
+    #[test]
+    fn verbund_schleife_endet_an_der_festen_grenze() {
+        let vor = CallKind::Command.max_wall() - Duration::from_millis(300);
+        let mut s = zustand(CallKind::Ui, vor);
+        let grenze = aufrufbeginn(&s) + CallKind::Command.max_wall();
+        // Ein früherer Bau im Aufruf hat die Frist schon verlängert (sonst wäre der Aufruf nach
+        // 2 s zu Ende gewesen).
+        document::Host::begin(&mut s, "x".into(), Vec::new()).unwrap();
+        s.compound_deadline();
+        document::Host::commit(&mut s).unwrap();
+        let ende = std::time::Instant::now() + Duration::from_secs(5);
+        let mut runden = 0;
+        while !matches!(frist(&s), UpdateDeadline::Interrupt) {
+            assert!(std::time::Instant::now() < ende, "die Schleife endet nicht");
+            document::Host::begin(&mut s, "x".into(), Vec::new()).unwrap();
+            s.compound_deadline();
+            assert_eq!(s.hard_deadline, grenze);
+            document::Host::commit(&mut s).unwrap();
+            assert!(s.hard_deadline <= grenze);
+            assert!(s.deadline <= s.hard_deadline);
+            runden += 1;
+        }
+        assert!(runden > 0);
+        assert!(std::time::Instant::now() >= grenze - Duration::from_millis(50));
+    }
+
+    /// Gesamtreview C1: Nach `commit` oder `rollback` eines Schritts mit Verbund-Bau gelten wieder
+    /// die Fristen der Aufrufart, gezählt ab dem Ende des Schritts.
+    #[test]
+    fn nach_dem_schritt_gelten_die_kurzen_fristen() {
+        for commit in [true, false] {
+            let mut s = zustand(CallKind::Ui, Duration::ZERO);
+            document::Host::begin(&mut s, "x".into(), Vec::new()).unwrap();
+            s.compound_deadline();
+            let start = aufrufbeginn(&s);
+            assert_eq!(s.hard_deadline, start + CallKind::Command.max_wall());
+            assert!(s.deadline >= start + TICK * CallKind::Command.ticks() as u32);
+            let vorher = std::time::Instant::now();
+            if commit {
+                document::Host::commit(&mut s).unwrap();
+            } else {
+                document::Host::rollback(&mut s);
+            }
+            let nachher = std::time::Instant::now();
+            assert!(s.hard_deadline >= vorher + CallKind::Ui.max_wall());
+            assert!(s.hard_deadline <= nachher + CallKind::Ui.max_wall());
+            assert!(s.deadline <= nachher + TICK * CallKind::Ui.ticks() as u32);
+            assert!(!s.step_open && !s.step_extended);
+        }
+    }
+
+    /// Gesamtreview C1: Ohne offenen Schritt, mit gewöhnlichem `set` in einem langen Schritt und
+    /// in einem Job verlängert nichts die Frist.
+    #[test]
+    fn nur_ein_verbund_im_offenen_schritt_verlaengert() {
+        // Kein Schritt offen: Der Bau scheitert ohnehin, die Frist bleibt.
+        let mut s = zustand(CallKind::Ui, Duration::ZERO);
+        let harte = s.hard_deadline;
+        s.compound_deadline();
+        assert_eq!(s.hard_deadline, harte);
+        // Ein langer Schritt aus einem früheren Aufruf: `set` im Werkzeug-Ereignis bekommt die
+        // 2 s der Oberfläche, erst ein Verbund-Bau die eines Befehls.
+        document::Host::begin_long(&mut s, "x".into(), Vec::new()).unwrap();
+        s.fristen(CallKind::Ui);
+        assert!(s.step_open);
+        let harte = s.hard_deadline;
+        document::Host::set(&mut s, abschnitt()).unwrap();
+        assert_eq!(s.hard_deadline, harte);
+        s.compound_deadline();
+        assert_eq!(
+            s.hard_deadline,
+            aufrufbeginn(&s) + CallKind::Command.max_wall()
+        );
+        // Ein gewöhnlicher Schritt endet mit dem Aufruf.
+        let mut s = zustand(CallKind::Ui, Duration::ZERO);
+        document::Host::begin(&mut s, "x".into(), Vec::new()).unwrap();
+        s.fristen(CallKind::Ui);
+        assert!(!s.step_open);
+        // Ein Job hat keine Frist; ein Verbund-Bau kürzt sie nicht.
+        let mut s = zustand(CallKind::Ui, Duration::ZERO);
+        s.call = None;
+        s.step_open = true;
+        let fern = std::time::Instant::now() + Duration::from_secs(3600);
+        s.deadline = fern;
+        s.hard_deadline = fern;
+        s.compound_deadline();
+        document::Host::commit(&mut s).unwrap();
+        assert_eq!((s.deadline, s.hard_deadline), (fern, fern));
     }
 }

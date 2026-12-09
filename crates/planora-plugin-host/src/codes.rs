@@ -28,7 +28,8 @@ pub const STEP_TOO_LARGE: &str = "step-too-large";
 /// Die Bauanleitung eines Körpers taugt nicht (mit Begründung nach „: “).
 pub const INVALID_RECIPE: &str = "invalid-recipe";
 /// `model.distance` und `model.interference`, wenn die Rechnung abgebrochen wird (harte Frist des
-/// Aufrufs); der übersetzte Text folgt nach „: “.
+/// Aufrufs), und `bodies.insert-compound`/`replace-compound`, wenn der Bau abgebrochen wird
+/// (`planora_feature::plugin_codes::CANCELLED`); der übersetzte Text folgt nach „: “.
 pub const CANCELLED: &str = "cancelled";
 /// Ein Dienst des Programms fehlt (zum Beispiel in `init`, wo es die Dienste noch nicht gibt);
 /// der übersetzte Text folgt nach „: “.

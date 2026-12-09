@@ -29,6 +29,8 @@ planora-mesh.workspace = true
 planora-render.workspace = true
 planora-sketch.workspace = true
 planora-feature.workspace = true
+# Verbund-Anleitung der Plug-ins (Vertrag 1.1).
+planora-compound.workspace = true
 planora-project.workspace = true
 planora-exchange.workspace = true
 planora-step.workspace = true

@@ -41,6 +41,37 @@ thread_local! {
     /// Abbruchflag der laufenden Operation (`None`: nicht abbrechbar). Der Zeiger gilt nur,
     /// solange das [`Scope`], das ihn gesetzt hat, lebt (siehe dort).
     static CANCEL: Cell<Option<*const AtomicBool>> = const { Cell::new(None) };
+    /// Zahl der Prüfstellen, die dieser Thread durchlaufen hat (nur für Prüfungen).
+    static CHECKS: Cell<u64> = const { Cell::new(0) };
+    /// Bei dieser Prüfstelle (Stand von [`CHECKS`]) setzt die Prüfung das Abbruchflag.
+    static CANCEL_AT_CHECK: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Wie viele Prüfstellen dieser Thread bisher durchlaufen hat (nur für Prüfungen: so lässt sich
+/// ein Abbruch mitten in einer Operation unabhängig von der Laufzeit auslösen).
+#[doc(hidden)]
+pub fn checks_for_tests() -> u64 {
+    CHECKS.with(Cell::get)
+}
+
+/// Setzt im aufrufenden Thread das Abbruchflag der laufenden Operation, sobald die Zahl der
+/// Prüfstellen ([`checks_for_tests`]) `at` erreicht (nur für Prüfungen; wirkt nur bei einer
+/// abbrechbaren Operation). Gilt, bis der Wächter fällt.
+#[doc(hidden)]
+#[must_use]
+pub fn cancel_at_check_for_tests(at: u64) -> CancelAtCheckGuard {
+    CANCEL_AT_CHECK.with(|c| c.set(Some(at)));
+    CancelAtCheckGuard(())
+}
+
+/// Hebt [`cancel_at_check_for_tests`] beim Fallen auf.
+#[doc(hidden)]
+pub struct CancelAtCheckGuard(());
+
+impl Drop for CancelAtCheckGuard {
+    fn drop(&mut self) {
+        CANCEL_AT_CHECK.with(|c| c.set(None));
+    }
 }
 
 /// Setzt Grenze und Abbruchflag für die Dauer des Werts; danach gelten wieder die vorigen.
@@ -89,10 +120,18 @@ impl Drop for Scope<'_> {
 
 /// Fehler, wenn die laufende Operation abgebrochen wurde oder ihre Grenze überschritten hat.
 pub(crate) fn check() -> Result<(), BooleanError> {
+    let n = CHECKS.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
     if let Some(flag) = CANCEL.with(Cell::get) {
         // SAFETY: Der Zeiger stammt aus einem `&'a AtomicBool`, das das lebende `Scope<'a>` dieses
         // Threads borgt; `Drop` setzt `CANCEL` zurück, bevor das Flag ungültig werden kann.
-        if unsafe { &*flag }.load(Ordering::Relaxed) {
+        let flag = unsafe { &*flag };
+        if CANCEL_AT_CHECK.with(Cell::get) == Some(n) {
+            flag.store(true, Ordering::Relaxed);
+        }
+        if flag.load(Ordering::Relaxed) {
             return Err(BooleanError::Cancelled);
         }
     }

@@ -127,7 +127,7 @@ pub fn extrude(
     Ok(solid)
 }
 
-fn side_loop(
+pub(crate) fn side_loop(
     bottom: Id<Edge>,
     top: Id<Edge>,
     vertical_start: Id<Edge>,

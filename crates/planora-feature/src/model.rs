@@ -561,6 +561,8 @@ pub enum FeatureKind {
         sketch: FeatureId,
         profiles: ProfileSel,
         height: f64,
+        /// Verjüngungswinkel in Grad (wie Fusion: positiv = Querschnitt wächst), Vorgabe 0.
+        taper: f64,
     },
     Revolve {
         sketch: FeatureId,
@@ -893,6 +895,9 @@ pub struct Document {
     /// Solange wahr, rechnet [`Document::recompute`] nicht: ein Schritt mit vielen Änderungen
     /// ([`Document::apply_plugin_bodies`]) rechnet am Ende einmal. Gehört nicht zum Zustand.
     pub(crate) defer_recompute: bool,
+    /// Zurückgestellte Verbund-Bauten und die Körper eines Vorbaus
+    /// ([`Document::set_defer_compound_builds`]). Gehört nicht zum Zustand.
+    pub(crate) compound_builds: crate::plugin_bodies::CompoundBuilds,
     /// Sehnentoleranz der Tessellierung für die Volumenprobe Boolescher Operationen.
     pub(crate) chord_tolerance: f64,
     /// Zähler der öffentlichen Änderungen (siehe [`Document::edit_count`]).
@@ -992,6 +997,7 @@ impl Document {
             next_version: 1,
             kernel: AnalyticKernel::default(),
             defer_recompute: false,
+            compound_builds: Default::default(),
             chord_tolerance,
             edits: 0,
             meshes: BTreeMap::new(),

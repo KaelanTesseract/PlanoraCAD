@@ -71,7 +71,7 @@ fn plain(side: f64) -> Profile {
 }
 
 fn built(r: &NewRecipe, origin: u64) -> Solid {
-    build_recipe(&kernel(), r, origin).unwrap().unwrap()
+    build_recipe(&kernel(), r, origin, None).unwrap().unwrap()
 }
 
 fn invalid(r: Result<Option<Solid>, RecipeError>) -> String {
@@ -134,7 +134,7 @@ fn extrude_dicke_null_oder_offen_ist_ungueltig() {
     let k = kernel();
     for depth in [0.0, f64::NAN, -1.0, f64::INFINITY] {
         let r = extrude(plain(10.0), depth, ExtrudeDirection::OneSide);
-        invalid(build_recipe(&k, &r, 0));
+        invalid(build_recipe(&k, &r, 0, None));
     }
     // Kontur nicht geschlossen: das letzte Stück fehlt
     let mut open = square(10.0);
@@ -147,7 +147,7 @@ fn extrude_dicke_null_oder_offen_ist_ungueltig() {
         5.0,
         ExtrudeDirection::OneSide,
     );
-    invalid(build_recipe(&k, &r, 0));
+    invalid(build_recipe(&k, &r, 0, None));
 }
 
 fn revolve(profile: Profile, axis: (DVec2, DVec2), angle_deg: f64) -> NewRecipe {
@@ -191,7 +191,7 @@ fn drehen_wie_der_kern() {
 #[test]
 fn drehen_ausserhalb_der_kerngrenzen_ist_unsupported() {
     let k = kernel();
-    let unsupported = |r: NewRecipe| match build_recipe(&k, &r, 0) {
+    let unsupported = |r: NewRecipe| match build_recipe(&k, &r, 0, None) {
         Err(RecipeError::Unsupported(m)) => assert!(!m.is_empty()),
         other => panic!("erwartet Unsupported, bekam {:?}", other.map(|_| ())),
     };
@@ -230,13 +230,14 @@ fn drehen_ausserhalb_der_kerngrenzen_ist_unsupported() {
     ));
     // Ungültige Winkel
     for a in [0.0, 400.0, -10.0, f64::NAN] {
-        invalid(build_recipe(&k, &revolve(full.clone(), AXIS, a), 0));
+        invalid(build_recipe(&k, &revolve(full.clone(), AXIS, a), 0, None));
     }
     // Zu kurze Achse
     invalid(build_recipe(
         &k,
         &revolve(full, (DVec2::ZERO, DVec2::new(0.0, 1e-9)), 360.0),
         0,
+        None,
     ));
 }
 
@@ -374,7 +375,7 @@ fn netz_wird_geprueft_und_nicht_gebaut() {
     let good = vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
     let k = kernel();
     assert!(
-        build_recipe(&k, &mesh(tetra(good.clone(), 10.0), DVec3::ZERO), 0)
+        build_recipe(&k, &mesh(tetra(good.clone(), 10.0), DVec3::ZERO), 0, None)
             .unwrap()
             .is_none()
     );
@@ -383,21 +384,25 @@ fn netz_wird_geprueft_und_nicht_gebaut() {
         &k,
         &mesh(tetra(vec![0, 1, 9], 10.0), DVec3::ZERO),
         0,
+        None,
     ));
     invalid(build_recipe(
         &k,
         &mesh(tetra(vec![0, 1], 10.0), DVec3::ZERO),
         0,
+        None,
     ));
     invalid(build_recipe(
         &k,
         &mesh(tetra(good.clone(), f32::NAN), DVec3::ZERO),
         0,
+        None,
     ));
     invalid(build_recipe(
         &k,
         &mesh(tetra(good, 10.0), DVec3::X * 1e12),
         0,
+        None,
     ));
 }
 
@@ -627,6 +632,7 @@ fn bohrung_ueberlebt_replace() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 4.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -705,6 +711,7 @@ fn weniger_segmente_verliert_bezug() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 4.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -1523,7 +1530,7 @@ fn recipe_built_once_per_insert() {
     // Mit Probe des Schreibers: die Probe ist der einzige Bau.
     let before = recipe_builds();
     let body = plugin_box(10.0, 4.0);
-    let probe = probe_recipe(&body.recipe).unwrap();
+    let probe = probe_recipe(&body.recipe, None).unwrap();
     let id2 = insert(&mut d, "Mit Probe", body.probed(probe));
     assert_eq!(recipe_builds() - before, 1, "mit Probe: ein Bau");
     // Ersetzen baut ebenfalls einmal.
@@ -1543,7 +1550,7 @@ fn recipe_built_once_per_insert() {
     }
     // Was die Probe ablehnt, lehnt das Dokument gleich ab: gleiche Kennung, gleicher Text.
     let bad = extrude(plain(10.0), 0.0, ExtrudeDirection::OneSide);
-    let from_probe = match probe_recipe(&bad) {
+    let from_probe = match probe_recipe(&bad, None) {
         Err(RecipeError::Invalid(m)) => m,
         _ => panic!("Dicke 0 muss abgelehnt werden"),
     };
@@ -1660,7 +1667,7 @@ fn revolve_and_step_built_once() {
         offset: DVec3::new(30.0, 0.0, 0.0),
     };
     let builds = recipe_builds();
-    let probe = probe_recipe(&recipe).unwrap();
+    let probe = probe_recipe(&recipe, None).unwrap();
     let s = insert(&mut d, "Form", new_body(recipe.clone()).probed(probe));
     assert_eq!(recipe_builds() - builds, 1, "STEP: ein Bau");
     assert_eq!(

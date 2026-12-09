@@ -220,3 +220,215 @@ fn linker_kennt_beide_fassungen() {
     // Und die 1.0.0-Komponente passt allein zur 1.0.0-Fassung.
     bindet_an(&nur_alt, &engine, &alt).unwrap();
 }
+
+// ---------------------------------------------------------------------------------------------
+// Ein echtes 1.0-Plug-in im Programm 1.1.
+
+/// Was der Fake-Host vom 1.0-Plug-in mitschreibt.
+#[derive(Default)]
+struct Mitschrift {
+    dialoge: Vec<planora_plugin_host::runtime::Dialog>,
+    /// `bodies.insert`: Name und ob die Anleitung eine Extrusion ist.
+    eingefuegt: Vec<(String, bool)>,
+    /// `bodies.insert-compound`: Schlüssel der Schritte, wie sie beim Programm ankommen.
+    verbund: Vec<Vec<String>>,
+    commits: usize,
+}
+
+#[derive(Clone, Default)]
+struct Fake(std::sync::Arc<std::sync::Mutex<Mitschrift>>);
+
+impl planora_plugin_host::runtime::HostCalls for Fake {
+    fn log(&mut self, _level: planora_plugin_host::runtime::Level, _text: &str) {}
+    fn message(&mut self, _level: planora_plugin_host::runtime::Level, _text: &str) {}
+    fn open_dialog(&mut self, d: planora_plugin_host::runtime::Dialog) -> Result<(), String> {
+        self.0.lock().unwrap().dialoge.push(d);
+        Ok(())
+    }
+    fn close_dialog(&mut self, _id: &str) {}
+    fn request_right(&mut self, _r: planora_plugin_host::runtime::Right) -> u64 {
+        1
+    }
+    fn right_granted(&self, _r: planora_plugin_host::runtime::Right) -> bool {
+        true
+    }
+    fn net_get(&mut self, _url: &str) -> Result<u64, String> {
+        Err("nein".into())
+    }
+    fn document_begin(&mut self, _k: &str, _t: Option<String>, _long: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn document_set(&mut self, _s: planora_plugin_host::runtime::Section) -> Result<(), String> {
+        Ok(())
+    }
+    fn document_commit(&mut self) -> Result<(), String> {
+        self.0.lock().unwrap().commits += 1;
+        Ok(())
+    }
+    fn bodies_check(&mut self, _params: usize, _bytes: usize) -> Result<(), String> {
+        Ok(())
+    }
+    fn bodies_insert(
+        &mut self,
+        recipe: planora_plugin_host::runtime::BodyRecipe,
+        props: planora_plugin_host::runtime::BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<u64, String> {
+        let extrusion = matches!(recipe, planora_plugin_host::runtime::BodyRecipe::Extrude(_));
+        self.0
+            .lock()
+            .unwrap()
+            .eingefuegt
+            .push((props.name, extrusion));
+        Ok(41)
+    }
+    fn bodies_own(&mut self) -> Result<Vec<planora_plugin_host::runtime::BodyInfo>, String> {
+        Ok(Vec::new())
+    }
+    fn bodies_insert_compound(
+        &mut self,
+        recipe: planora_plugin_host::runtime::CompoundRecipe,
+        _props: planora_plugin_host::runtime::BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<u64, String> {
+        use planora_plugin_host::runtime::CompoundStep;
+        let keys = recipe
+            .steps
+            .iter()
+            .map(|s| match s {
+                CompoundStep::Shape(s) => s.key.clone(),
+                CompoundStep::Fillet(b) | CompoundStep::Chamfer(b) => b.key.clone(),
+            })
+            .collect();
+        self.0.lock().unwrap().verbund.push(keys);
+        Ok(42)
+    }
+}
+
+/// Der Host hebt `bodies.insert-compound` aus `test-faelle` (Vertrag 1.1) vollständig; eine
+/// Anleitung mit 10 001 Schritten lehnt er schon beim Heben ab (`invalid-recipe`, ohne
+/// „Schritt n“): Das Programm bekommt sie nie zu sehen, gebaut wird nichts.
+#[test]
+fn verbund_wird_gehoben_und_zu_viele_schritte_vor_dem_bau_abgelehnt() {
+    use planora_plugin_host::package::Package;
+    use planora_plugin_host::runtime::{CommandContext, Engine as Programm, HostInfo, PluginError};
+    planora_i18n::set_global(planora_i18n::german());
+    let daten = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let p = Package::read(&std::fs::read(daten.join("test-faelle.pcplugin")).unwrap()).unwrap();
+    assert_eq!(p.manifest.api, "1.1");
+    let host = Fake::default();
+    let mut inst = Programm::new()
+        .unwrap()
+        .instantiate(&p.manifest, &p.wasm, &p.languages, Box::new(host.clone()))
+        .unwrap();
+    inst.init(HostInfo {
+        api_version: planora_plugin_api::API_VERSION.into(),
+        program_version: "0.0.0".into(),
+        language: "de".into(),
+        theme: planora_plugin_host::runtime::Theme::Light,
+        unit: planora_plugin_host::runtime::LengthUnit::Mm,
+        decimal: ",".into(),
+        settings: vec![],
+    })
+    .unwrap();
+    let fall = |inst: &mut planora_plugin_host::runtime::Instance, n: u64| {
+        inst.run_command_in(
+            "koerper",
+            &CommandContext {
+                workspace: None,
+                target: Some(n),
+            },
+        )
+    };
+    // Fall 25 `verbund`: Block und Tasche kommen gehoben an.
+    fall(&mut inst, 25).unwrap();
+    assert_eq!(
+        host.0.lock().unwrap().verbund,
+        vec![vec!["block".to_string(), "tasche".to_string()]]
+    );
+    // Fall 29 `verbund-zu-viele`: 10 001 Schritte.
+    let Err(PluginError::Plugin(text)) = fall(&mut inst, 29) else {
+        panic!("Fehler des Plug-ins erwartet");
+    };
+    assert_eq!(
+        text,
+        "invalid-recipe: Die Anleitung hat mehr als 10000 Schritte."
+    );
+    assert_eq!(
+        host.0.lock().unwrap().verbund.len(),
+        1,
+        "nichts weitergereicht"
+    );
+}
+
+/// Das eingefrorene Paket `beispiel-zahnrad-1-0.pcplugin` ist mit dem SDK 1.0 gebaut (Stand vor
+/// Vertrag 1.1, Bytes an `beispiel-zahnrad-1-0.paket-sha256` gebunden). Es importiert nur
+/// `@1.0.0` – auch `bodies`, das 1.1 um `insert-compound`/`replace-compound` erweitert – und
+/// läuft im Programm 1.1 unverändert: laden, `init`, Befehl, Dialog, `bodies.insert` in einem
+/// Schritt.
+#[test]
+fn plugin_1_0_laeuft_mit_programm_1_1() {
+    use planora_plugin_host::package::Package;
+    use planora_plugin_host::runtime::{CommandContext, DialogEvent, Engine as Programm, HostInfo};
+    use sha2::{Digest, Sha256};
+    let daten = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let bytes = std::fs::read(daten.join("beispiel-zahnrad-1-0.pcplugin")).unwrap();
+    let hash: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let gespeichert =
+        std::fs::read_to_string(daten.join("beispiel-zahnrad-1-0.paket-sha256")).unwrap();
+    assert_eq!(hash, gespeichert.trim(), "das 1.0-Paket ist eingefroren");
+    let p = Package::read(&bytes).unwrap();
+    assert_eq!(p.manifest.api, "1.0");
+    assert_eq!(planora_plugin_host::runtime::VERTRAG, "1.1.0");
+
+    // Die Komponente importiert ausschließlich `planora:plugin/…@1.0.0`, darunter `bodies`.
+    let mut config = Config::new();
+    config.wasm_component_model(true);
+    let engine = Engine::new(&config).unwrap();
+    let component = Component::new(&engine, &p.wasm).unwrap();
+    let importe: Vec<String> = component
+        .component_type()
+        .imports(&engine)
+        .map(|(n, _)| n.to_string())
+        .filter(|n| n.starts_with("planora:plugin/"))
+        .collect();
+    assert!(
+        importe.contains(&"planora:plugin/bodies@1.0.0".to_string()),
+        "{importe:?}"
+    );
+    assert!(importe.iter().all(|n| n.ends_with("@1.0.0")), "{importe:?}");
+
+    let host = Fake::default();
+    let mut inst = Programm::new()
+        .unwrap()
+        .instantiate(&p.manifest, &p.wasm, &p.languages, Box::new(host.clone()))
+        .expect("1.0-Plug-in lädt im Programm 1.1");
+    let reg = inst
+        .init(HostInfo {
+            api_version: planora_plugin_api::API_VERSION.into(),
+            program_version: "0.0.0".into(),
+            language: "de".into(),
+            theme: planora_plugin_host::runtime::Theme::Light,
+            unit: planora_plugin_host::runtime::LengthUnit::Mm,
+            decimal: ",".into(),
+            settings: vec![],
+        })
+        .unwrap();
+    assert!(reg.commands.iter().any(|c| c.id == "zahnrad"));
+    let ctx = CommandContext {
+        workspace: None,
+        target: None,
+    };
+    inst.run_command_in("zahnrad", &ctx).unwrap();
+    let dialog = host.0.lock().unwrap().dialoge[0].clone();
+    // OK ohne geänderte Felder: die Vorgaben (20 Zähne, Modul 2) in einem Schritt einfügen.
+    inst.handle_dialog(&dialog.id, DialogEvent::Ok(vec![]))
+        .unwrap();
+    let m = host.0.lock().unwrap();
+    assert_eq!(m.eingefuegt.len(), 1, "ein Körper über bodies.insert@1.0.0");
+    assert!(m.eingefuegt[0].1, "als Extrusion");
+    assert_eq!(m.commits, 1, "ein Schritt");
+}

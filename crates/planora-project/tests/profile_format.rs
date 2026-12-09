@@ -77,6 +77,7 @@ fn old_document() -> Document {
             sketch: a,
             profiles: ProfileSel::Index(0),
             height: 5.0,
+            taper: 0.0,
         },
     )
     .unwrap();
@@ -93,6 +94,7 @@ fn old_document() -> Document {
             sketch: b,
             profiles: ProfileSel::Index(1),
             height: 3.0,
+            taper: 0.0,
         },
     )
     .unwrap();
@@ -296,6 +298,7 @@ fn two_profiles_document() -> Document {
             sketch: sid,
             profiles: ProfileSel::Refs(refs),
             height: 4.0,
+            taper: 0.0,
         },
     )
     .unwrap();
@@ -346,6 +349,7 @@ fn a_reference_to_an_old_profile_is_written_as_its_number() {
             sketch: sid,
             profiles: ProfileSel::Refs(refs),
             height: 4.0,
+            taper: 0.0,
         },
     )
     .unwrap();
@@ -489,6 +493,7 @@ fn a_disc_bounded_by_a_circle_with_one_node_saves_and_loads() {
                     sketch: sid,
                     profiles: ProfileSel::Refs(vec![r.clone()]),
                     height: 5.0,
+                    taper: 0.0,
                 },
             )
             .unwrap();
@@ -532,6 +537,7 @@ fn a_full_turn_piece_one_ulp_too_long_still_loads() {
             sketch: sid,
             profiles: ProfileSel::Refs(vec![r]),
             height: 5.0,
+            taper: 0.0,
         },
     )
     .unwrap();

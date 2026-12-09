@@ -26,6 +26,8 @@ const SAME_FRACTION: f64 = 1e-7;
 pub struct FaceWork {
     pub geom: FaceGeom,
     pub sections: Vec<Seg>,
+    /// Sicherer Hüllquader der Fläche (mit Zuschlag, wie beim Vorfiltern der Flächenpaare).
+    pub bbox: (DVec3, DVec3),
 }
 
 /// Eine Fläche mit ihren Nahtstücken (für die Lagebestimmung von Punkten auf der Naht).
@@ -97,26 +99,60 @@ impl HitCache {
 /// Kandidaten für Haltepunkte eines Flächenpaars (unabhängig von der Schnittkurve): Treffer der
 /// Randkanten beider Flächen auf der jeweils anderen Trägerfläche, in der Reihenfolge der Kanten.
 /// `cache` (nur mit Freiformbeteiligung) mit den Indizes `(i, j)` der Flächen in A und B.
+///
+/// Ohne Freiformbeteiligung entfallen Kanten, deren sicherer Quader den der anderen Fläche nicht
+/// trifft: Ihre Treffer lägen außerhalb der anderen Fläche, auf Stücken der Schnittkurve, die
+/// ohnehin außerhalb liegen und wegfallen (die Grenze der Fläche liefert eigene Haltepunkte).
 fn pair_hits(
-    fa: &FaceGeom,
-    fb: &FaceGeom,
+    fa: &Prepared,
+    fb: &Prepared,
     tol: &Tolerance,
     mut cache: Option<(&mut HitCache, usize, usize)>,
 ) -> Vec<DVec3> {
     let mut out = Vec::new();
     for (own, other, a_edges) in [(fa, fb, true), (fb, fa, false)] {
-        for e in own.loops.iter().flatten() {
+        for e in own.geom.loops.iter().flatten() {
+            let (other, other_box) = (&other.geom, &other.bbox);
             match cache.as_mut() {
                 Some((c, i, j)) => {
                     // Kanten von A treffen Fläche j von B, Kanten von B Fläche i von A.
                     let key = (a_edges, if a_edges { *j } else { *i });
                     out.extend(c.hits(key, e, &other.surface, tol));
                 }
-                None => out.extend(edge_hits(e, &other.surface, tol)),
+                None => {
+                    if overlaps(&e.sound_box(), other_box) {
+                        out.extend(edge_hits(e, &other.surface, tol));
+                    }
+                }
             }
         }
     }
     out
+}
+
+/// Liegt der Quader `bbox` ganz auf einer Seite der Ebene `surface` (alle Ecken weiter als
+/// `10 · tol.linear` von ihr entfernt)? Dann trifft die Fläche im Quader die Ebene nicht, und das
+/// Paar liefert keine Schnittstücke. Spart vor allem die numerische Rechnung für Paare ohne
+/// exakten Weg (etwa eine Ebene parallel zur Achse eines Kegels). Nur für Ebenen; sonst `false`.
+/// Nur für analytische Paare (mit Freiformbeteiligung gilt die weitere Toleranz `pipeline_tol`).
+fn beside_plane(bbox: &(DVec3, DVec3), surface: &Surface, tol: &Tolerance) -> bool {
+    let Surface::Plane { .. } = surface else {
+        return false;
+    };
+    let (lo, hi) = *bbox;
+    let limit = tol.linear * 10.0;
+    let (mut below, mut above) = (true, true);
+    for k in 0..8 {
+        let p = DVec3::new(
+            if k & 1 == 0 { lo.x } else { hi.x },
+            if k & 2 == 0 { lo.y } else { hi.y },
+            if k & 4 == 0 { lo.z } else { hi.z },
+        );
+        let d = surface.implicit(p);
+        below &= d < -limit;
+        above &= d > limit;
+    }
+    below || above
 }
 
 /// Lage eines Stücks zur Fläche (siehe [`classify_seg`]).
@@ -269,7 +305,12 @@ pub fn imprint(
 
     for (i, fa) in pa.iter().enumerate() {
         for (j, fb) in pb.iter().enumerate() {
-            if !overlaps(&fa.bbox, &fb.bbox) {
+            let analytic = !face_is_freeform(&fa.geom) && !face_is_freeform(&fb.geom);
+            if !overlaps(&fa.bbox, &fb.bbox)
+                || (analytic
+                    && (beside_plane(&fa.bbox, &fb.geom.surface, tol)
+                        || beside_plane(&fb.bbox, &fa.geom.surface, tol)))
+            {
                 continue;
             }
             super::budget::check()?;
@@ -328,7 +369,7 @@ pub fn imprint(
                 SurfaceIntersection::Curves(cs) => {
                     super::budget::check()?;
                     let cache = freeform.then_some((&mut cache, i, j));
-                    let hits = pair_hits(ga, gb, tol_p, cache);
+                    let hits = pair_hits(fa, fb, tol_p, cache);
                     for c in cs {
                         let ts = breakpoints(&c, &hits, &[&ga.surface, &gb.surface], tol_p);
                         for (seg, ca, cb) in pieces(&c, ts, fa, fb, tol_p) {
@@ -350,6 +391,7 @@ pub fn imprint(
             .map(|(p, sections)| FaceWork {
                 geom: p.geom,
                 sections,
+                bbox: p.bbox,
             })
             .collect()
     };

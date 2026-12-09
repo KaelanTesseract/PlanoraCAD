@@ -14,3 +14,4 @@ crates/planora-plugin-host/tests/data/*.pcplugin -text
 crates/planora-plugin-host/tests/data/*.quelle-sha256 text eol=lf
 crates/planora-plugin-host/tests/data/*.paket-sha256 text eol=lf
 tools/build-plugins.sh text eol=lf
+crates/planora-project/tests/fixtures_plugin_1_0/*.json text eol=lf

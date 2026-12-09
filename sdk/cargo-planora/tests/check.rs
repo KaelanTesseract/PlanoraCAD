@@ -62,7 +62,7 @@ fn png(breite: u32, hoehe: u32) -> Vec<u8> {
     b
 }
 
-const MANIFEST: &str = "id = \"local.pruef\"\nname = \"Prüf\"\nversion = \"0.1.0\"\napi = \"1.0\"\n\
+const MANIFEST: &str = "id = \"local.pruef\"\nname = \"Prüf\"\nversion = \"0.1.0\"\napi = \"1.1\"\n\
 author = \"A\"\nlicense = \"MIT\"\ndescription = \"D\"\n";
 
 /// Ein vollständiger, gültiger Entwicklerordner.
@@ -88,7 +88,7 @@ fn passende_komponente_ohne_befund() {
 #[test]
 fn falscher_vertrag() {
     let wit = wit_mit(
-        "package planora:plugin@1.0.0;",
+        "package planora:plugin@1.1.0;",
         "package planora:plugin@0.5.0;",
     );
     let b = check_component(&dummy(&wit));
@@ -101,16 +101,18 @@ fn falscher_vertrag() {
 
 #[test]
 fn vertrag_folgt_der_versionsregel() {
-    // Gleicher Major und Minor höchstens der des SDK lädt; ein neuerer Minor oder ein anderer
-    // Major nicht (solange `API_MINOR` 0 ist, ist nur 1.0.x möglich).
+    // Gleicher Major und Minor höchstens der des SDK (1.1) lädt; ein neuerer Minor oder ein
+    // anderer Major nicht.
     for (neu, ok) in [
         ("1.0.0", true),
         ("1.0.7", true),
-        ("1.1.0", false),
+        ("1.1.0", true),
+        ("1.1.3", true),
+        ("1.2.0", false),
         ("2.0.0", false),
     ] {
         let wit = wit_mit(
-            "package planora:plugin@1.0.0;",
+            "package planora:plugin@1.1.0;",
             &format!("package planora:plugin@{neu};"),
         );
         let b = check_component(&dummy(&wit));
@@ -167,7 +169,7 @@ fn fremder_import() {
     );
     let b = check_component(&dummy(&wit));
     let f = finde(&b, "component-unknown-import");
-    assert_eq!(wert(f, "name"), "planora:plugin/extra@1.0.0");
+    assert_eq!(wert(f, "name"), "planora:plugin/extra@1.1.0");
 }
 
 #[test]
@@ -286,7 +288,7 @@ fn leere_felder_und_falsche_api() {
     let toml = MANIFEST
         .replace("author = \"A\"\n", "")
         .replace("description = \"D\"", "description = \" \"")
-        .replace("api = \"1.0\"", "api = \"0.5\"");
+        .replace("api = \"1.1\"", "api = \"0.5\"");
     std::fs::write(d.join("plugin.toml"), toml).unwrap();
     let b = check_dir(d);
     assert_eq!(codes(&b), ["field-empty", "field-empty", "api-wrong"]);
@@ -444,7 +446,7 @@ fn vertrag_neuer_als_api_ist_ein_fehler() {
     // Die Komponente trägt Vertrag 1.1.0, `plugin.toml` sagt api = "1.0".
     use cargo_planora::check_component_api;
     let wit = wit_mit(
-        "package planora:plugin@1.0.0;",
+        "package planora:plugin@1.1.0;",
         "package planora:plugin@1.1.0;",
     );
     let b = check_component_api(&dummy(&wit), Some("1.0"));
@@ -454,7 +456,7 @@ fn vertrag_neuer_als_api_ist_ein_fehler() {
     assert_eq!(wert(f, "api"), "1.0");
     // Passt `api`, oder ist keins bekannt, meldet es diesen Fehler nicht.
     let wit = wit_mit(
-        "package planora:plugin@1.0.0;",
+        "package planora:plugin@1.1.0;",
         "package planora:plugin@1.0.0;",
     );
     assert!(

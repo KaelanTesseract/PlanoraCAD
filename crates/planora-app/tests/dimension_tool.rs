@@ -339,6 +339,7 @@ fn extruded(st: &mut AppState, build: impl FnOnce(&mut Sketch)) {
             sketch: s,
             profiles: ProfileSel::Index(0),
             height: 5.0,
+            taper: 0.0,
         },
     )
     .unwrap();

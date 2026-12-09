@@ -8,8 +8,8 @@ use planora_math::{DQuat, DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::model::Sketch;
 use std::sync::Arc;
 
-use FieldKey::{Hoehe, Massstab, X, Y, Z};
-use ParamUnit::{Length, Number};
+use FieldKey::{Hoehe, Massstab, Verjuengung, X, Y, Z};
+use ParamUnit::{Angle, Length, Number};
 
 fn formulas(pairs: &[(FieldKey, &str)]) -> Formulas {
     pairs.iter().map(|(k, t)| (*k, t.to_string())).collect()
@@ -110,6 +110,7 @@ fn extrude_doc(h: &str) -> (Document, ParamId, FeatureId) {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 1.0,
+                taper: 0.0,
             },
             formulas(&[(Hoehe, "h*2")]),
         )
@@ -180,6 +181,7 @@ fn extrude_without_formula_keeps_old_validation() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 0.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -528,6 +530,7 @@ fn keys_and_labels() {
         sketch: FeatureId(1),
         profiles: ProfileSel::Index(0),
         height: 1.0,
+        taper: 0.0,
     };
     let mv = FeatureKind::Move {
         body: BodyRef {
@@ -542,7 +545,7 @@ fn keys_and_labels() {
         rotation: DQuat::IDENTITY,
         scale: 1.0,
     };
-    assert_eq!(field_keys(&ext), [Hoehe]);
+    assert_eq!(field_keys(&ext), [Hoehe, Verjuengung]);
     assert_eq!(field_keys(&mv), [X, Y, Z]);
     assert_eq!(field_keys(&mesh), [X, Y, Z, Massstab]);
     let labels = |k: &FeatureKind| -> Vec<String> {
@@ -551,17 +554,18 @@ fn keys_and_labels() {
             .map(|f| field_label(k, f))
             .collect()
     };
-    assert_eq!(labels(&ext), ["Höhe"]);
+    assert_eq!(labels(&ext), ["Höhe", "Verjüngungswinkel"]);
     assert_eq!(labels(&mv), ["Δx", "Δy", "Δz"]);
     assert_eq!(
         labels(&mesh),
         ["Position x", "Position y", "Position z", "Maßstab"]
     );
-    for k in [&ext, &mv] {
-        for f in field_keys(k) {
-            assert_eq!(field_unit(k, f), Length);
-        }
+    for f in field_keys(&mv) {
+        assert_eq!(field_unit(&mv, f), Length);
     }
+    // Der Verjüngungswinkel ist ein Winkel (Grad), die Höhe eine Länge.
+    assert_eq!(field_unit(&ext, Hoehe), Length);
+    assert_eq!(field_unit(&ext, Verjuengung), Angle);
     for f in [X, Y, Z] {
         assert_eq!(field_unit(&mesh, f), Length);
     }
@@ -574,6 +578,7 @@ fn every_new_field_maps_to_its_own_field() {
         sketch: FeatureId(1),
         profiles: ProfileSel::Index(0),
         height: 1.0,
+        taper: 0.0,
     };
     assert!(set_field_value(&mut ext, Hoehe, 4.0));
     assert!(!set_field_value(&mut ext, X, 4.0));

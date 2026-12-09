@@ -1329,6 +1329,8 @@ impl AppState {
             fonts: None,
             text_memory: Default::default(),
         };
+        // Verbund-Körper baut die Oberfläche im Hintergrund ([`crate::compound_build`]).
+        state.document.set_defer_compound_builds(true);
         state.rebuild_scene();
         state
     }
@@ -1406,6 +1408,12 @@ impl AppState {
 
     /// Wie [`AppState::refresh_following`]; mit `fit == false` wird die Ansicht nie neu
     /// eingepasst (Rückgängig/Wiederholen, Spec §3).
+    /// Nach einem Vorbau von Verbund-Körpern ([`crate::compound_build`]): Körper neu, ohne die
+    /// Ansicht einzupassen.
+    pub(crate) fn refresh_after_build(&mut self) {
+        self.refresh_with(None, false);
+    }
+
     fn refresh_with(&mut self, follow: Option<(BodyRef, BodyRef)>, fit: bool) {
         let old: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
         // Geometrie der markierten Kanten vor der Neuberechnung: Ändert sich der Körper, können
@@ -2200,8 +2208,9 @@ impl AppState {
         let mut s = AppState::new();
         let dissolved = snapshot.dissolved_patterns;
         let dropped = snapshot.dropped_rollbacks;
-        s.document =
-            Document::from_snapshot(snapshot, s.chord_tolerance).map_err(|e| e.to_string())?;
+        // Verbund-Körper baut die Oberfläche danach im Hintergrund ([`crate::compound_build`]).
+        s.document = Document::from_snapshot_with(snapshot, s.chord_tolerance, true)
+            .map_err(|e| e.to_string())?;
         s.rebuild_name_counters();
         s.refresh();
         s.timeline_expanded = crate::history_bar::initial_expanded(&s.document);
@@ -6451,7 +6460,24 @@ impl AppState {
         height: f64,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        self.extrude_profiles_tapered(sketch, sel, height, 0.0, formulas)
+    }
+
+    /// Wie [`AppState::extrude_profiles`], mit Verjüngungswinkel `taper` in Grad (positiv: der
+    /// Querschnitt wächst entlang der Skizzennormalen). Ein Winkel, den der Kern ablehnt, gibt
+    /// einen Fehler am Feature (Status), keinen Absturz.
+    pub fn extrude_profiles_tapered(
+        &mut self,
+        sketch: FeatureId,
+        sel: &[usize],
+        height: f64,
+        taper: f64,
+        formulas: Formulas,
+    ) -> Result<FeatureId, String> {
         self.try_close_sketch()?;
+        if !taper.is_finite() {
+            return self.fail(tr!("feature-what-extrude-taper"));
+        }
         if !(height.is_finite() && height > self.kernel.tolerance.linear) {
             return self.fail(tr!("state-height-positive"));
         }
@@ -6465,6 +6491,7 @@ impl AppState {
                 sketch,
                 profiles: ProfileSel::Refs(refs),
                 height,
+                taper,
             },
             formulas,
         )

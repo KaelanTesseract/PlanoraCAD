@@ -16,6 +16,7 @@ authors = ["Dennis Guse"]
 # interne Crates
 planora-math = { path = "crates/planora-math" }
 planora-kernel = { path = "crates/planora-kernel" }
+planora-compound = { path = "crates/planora-compound" }
 planora-mesh = { path = "crates/planora-mesh" }
 planora-render = { path = "crates/planora-render" }
 planora-sketch = { path = "crates/planora-sketch" }

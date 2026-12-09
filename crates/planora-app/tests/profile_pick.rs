@@ -217,6 +217,7 @@ fn the_profile_under_the_pointer_is_highlighted_and_picked_ones_are_stronger() {
         sketch: id,
         profiles: vec![0],
         height: 3.0,
+        taper: 0.0,
     };
     frame(&ctx, &mut s, &mut dialog, vec![]);
     let b = screen(&s, id, B);
@@ -326,6 +327,7 @@ fn two_separate_profiles_give_two_bodies_and_adjacent_ones_one() {
         sketch: id,
         profiles: vec![0, 1],
         height: 3.0,
+        taper: 0.0,
     };
     assert!(dialog.create(&mut s), "{:?}", s.message);
     assert_eq!(s.bodies.len(), 1);

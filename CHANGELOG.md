@@ -2,6 +2,18 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
+## 0.0.2-dev.7
+
+### Neu
+
+- Zusatzmodule, Schnittstelle 1.1: Ein Modul kann zusammengesetzte Körper setzen (`insert-compound`, `replace-compound`): Formteile aus Extrusion oder Drehung, verknüpft (vereinen, abziehen, schneiden), als Muster vervielfältigt und verrundet oder gefast, in einem Rückgängig-Schritt. Flächen behalten ihre Rolle nach dem Schlüssel des Schritts, darum halten Bezüge aus Skizzen und Features beim Bearbeiten, auch wenn sich Maße oder Lochzahl ändern. Module für 1.0 laufen unverändert; ein Modul mit `api = "1.1"` lädt erst ab PlanoraCAD 1.1. Dateien mit solchen Körpern haben das Dateiformat 33.
+- Das SDK `planora-plugin` hat dafür den Bauer `Compound` und, mit dem Merkmal `kern` (nur im Repository, Kern unter GPL-3.0-only, am besten als Entwicklungs-Abhängigkeit), einen Test-Host, der den Körper wirklich baut und das Volumen setzt. Das neue Beispiel-Modul „Beispiel-Block“ („Block mit Tasche“: Breite, Tiefe, Höhe, Taschentiefe, Lochzahl und Rundung) zeigt es; die Beschreibung steht in `docs/plugins/entwickler.md`.
+- Extrudieren hat das Feld „Verjüngungswinkel“ (Taper Angle) wie Fusion: Ein positiver Winkel macht den Querschnitt entlang der Richtung größer, Löcher werden kleiner. Dateien mit einer verjüngten Extrusion haben das Dateiformat 33.
+
+### Geändert
+
+- Die Beispiel-Module stehen auf der Schnittstelle 1.1 und haben darum höhere Versionen: „Beispiel-Hallo“ 0.3.0, „Beispiel-Fläche“ 0.4.0, „Beispiel-Zahnrad“ 0.2.0. Ein Programm mit 1.0 bekommt so kein Paket unter alter Nummer, das es nicht laden kann.
+
 ## 0.0.2-dev.6
 
 ### Neu

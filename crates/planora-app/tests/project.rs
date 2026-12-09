@@ -105,6 +105,7 @@ fn extrude(s: &mut AppState, sketch: FeatureId, height: f64) {
                 sketch,
                 profiles: ProfileSel::Index(0),
                 height,
+                taper: 0.0,
             },
         )
         .unwrap();

@@ -17,7 +17,10 @@ mod split;
 mod surfsurf;
 mod uv;
 
-pub use budget::{MAX_FREEFORM_EVALUATIONS, cancelled, too_expensive};
+pub use budget::{
+    CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
+    checks_for_tests, too_expensive,
+};
 pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
     solid_faces,
@@ -180,15 +183,31 @@ fn run(
     budget::check()?;
     let faces_a = solid_faces(a);
     let faces_b = solid_faces(b);
+    // Hüllquader beider Körper aus den Quadern ihrer Flächen: Eine Fläche, deren Quader den des
+    // anderen Körpers nicht trifft, liegt ganz außerhalb von ihm (und nicht auf ihm). Ihre Stücke
+    // brauchen keine Lagebestimmung; das Ergebnis ist dasselbe, nur ohne Innenpunkt und Strahlen.
+    let box_a = solid_box(&work_a);
+    let box_b = solid_box(&work_b);
+    // Gleiche Reihenfolge wie `solid_faces` (beide über `solid.faces`).
+    let pre_a = classify::Prefilter::new(&faces_a, work_a.iter().map(|w| w.bbox).collect());
+    let pre_b = classify::Prefilter::new(&faces_b, work_b.iter().map(|w| w.bbox).collect());
 
     let mut pieces: Vec<Piece> = Vec::new();
     // Liegt irgendein Flächenstück im Inneren des anderen Körpers, überlappen sich die Körper.
     let mut interiors_overlap = false;
-    for (side, works, other) in [(Side::A, &work_a, &faces_b), (Side::B, &work_b, &faces_a)] {
+    for (side, works, other, other_box, other_pre) in [
+        (Side::A, &work_a, &faces_b, box_b, &pre_b),
+        (Side::B, &work_b, &faces_a, box_a, &pre_a),
+    ] {
         for w in works {
+            let far = !imprint::overlaps(&w.bbox, &other_box);
             for region in split_face(&w.geom, &w.sections, tol)? {
                 budget::check()?;
-                let class = classify_region(&w.geom, &region, other, tol)?;
+                let class = if far {
+                    Class::Outside
+                } else {
+                    classify::classify_region_in(&w.geom, &region, other, Some(other_pre), tol)?
+                };
                 interiors_overlap |= class == Class::Inside;
                 if let Some(p) = select_piece(op, side, class, &w.geom, region) {
                     pieces.push(p);
@@ -206,6 +225,14 @@ fn run(
         check_freeform_result(&solid, tol)?;
     }
     Ok(solid)
+}
+
+/// Hüllquader aller Flächenquader (leer: umgekehrter Quader, trifft nichts).
+fn solid_box(works: &[FaceWork]) -> (DVec3, DVec3) {
+    works.iter().fold(
+        (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
+        |(lo, hi), w| (lo.min(w.bbox.0), hi.max(w.bbox.1)),
+    )
 }
 
 /// Hat der Körper eine Freiformfläche oder -kante?

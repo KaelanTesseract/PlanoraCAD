@@ -28,7 +28,7 @@ $daten = 'crates/planora-plugin-host/tests/data'
 $temp = Join-Path ([System.IO.Path]::GetTempPath()) ("planora-pack-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
 try {
-    foreach ($name in 'beispiel-hallo', 'beispiel-flaeche', 'beispiel-zahnrad', 'test-faelle') {
+    foreach ($name in 'beispiel-hallo', 'beispiel-flaeche', 'beispiel-zahnrad', 'beispiel-block', 'test-faelle') {
         $out = Join-Path $temp $name
         $env:CARGO_ENCODED_RUSTFLAGS = $flags
         try {

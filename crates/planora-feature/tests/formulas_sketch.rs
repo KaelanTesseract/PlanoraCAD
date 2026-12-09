@@ -78,6 +78,7 @@ fn extrude(sketch: FeatureId) -> FeatureKind {
         sketch,
         profiles: ProfileSel::Index(0),
         height: 5.0,
+        taper: 0.0,
     }
 }
 

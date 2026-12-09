@@ -5,6 +5,7 @@ use crate::base64;
 use crate::error::{ProjectError, Result};
 use crate::format::*;
 use crate::plugin_blobs;
+use planora_compound as pc;
 use planora_drawing::dimension::{
     ChainMode, ChainSpec, DimId, DimKind, DimSpec, EndSel, GeoRef, GeoRefData, TagData,
     Tolerance as DimTolerance, ref_count,
@@ -45,7 +46,7 @@ use planora_feature::{
     PluginRecipe, PluginSection, SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup,
     SketchGroupId, SketchGroups, SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup,
     TimelineGroupId, TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView,
-    check_props,
+    check_compound_recipe, check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
@@ -68,7 +69,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 32;
+pub const FORMAT_VERSION: u32 = 33;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -79,7 +80,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 32
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 33
+/// mit einer Extrusion mit Verjüngungswinkel ≠ 0 oder einer Formel dafür oder mit einem
+/// Verbund-Körper ([`needs_format_33`], Plug-in-Schnittstelle 1.1), 32
 /// mit mindestens einer Entformschrägen- oder Zugänglichkeitsanalyse (Entformung 10g), 31
 /// mit mindestens einer Krümmungskarte oder Minimalradius-Analyse (Krümmung 10f), 30
 /// mit mindestens einer Zebra-Analyse (Zebra 10e), 29 mit mindestens einer Querschnittanalyse
@@ -129,9 +132,13 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    // Entformschrägen- und Zugänglichkeitsanalysen (32) stehen vor den Krümmungskarten und
-    // Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if s.materials
+    // Verbund-Körper und Verjüngung (33) stehen vor den Entformschrägen- und
+    // Zugänglichkeitsanalysen (32), diese vor den Krümmungskarten und Minimalradius-Analysen (31),
+    // diese vor den Zebras (30).
+    if s.features.iter().any(needs_format_33) {
+        33
+    } else if s
+        .materials
         .analyses
         .iter()
         .any(|a| a.draft().is_some() || a.accessibility().is_some())
@@ -213,6 +220,16 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht das Feature Format 33? Eine Extrusion mit Verjüngungswinkel ≠ 0 oder mit einer Formel
+/// für den Winkel (auch eine, die 0 ergibt: der Schlüssel `verjuengung` muss gelesen werden
+/// können), oder ein Verbund-Körper (auch unterdrückt: seine Anleitung muss in der Datei stehen).
+fn needs_format_33(f: &SnapshotFeature) -> bool {
+    matches!(&f.kind, FeatureKind::Extrude { taper, .. } if *taper != 0.0)
+        || f.formulas.contains_key(&FieldKey::Verjuengung)
+        || matches!(&f.kind, FeatureKind::PluginBody(b)
+            if matches!(b.recipe, PluginRecipe::Compound(_)))
+}
+
 /// Braucht die Art Format 26? Ein Plug-in-Körper (auch unterdrückt).
 fn needs_format_26(k: &FeatureKind) -> bool {
     matches!(k, FeatureKind::PluginBody(_))
@@ -1682,11 +1699,17 @@ fn kind_to(
             hoehe: *height,
             ursprung: v3(*origin),
         },
-        FeatureKind::Extrude { sketch, height, .. } => KindDto::Extrusion {
+        FeatureKind::Extrude {
+            sketch,
+            height,
+            taper,
+            ..
+        } => KindDto::Extrusion {
             skizze: sketch.0,
             profil: profile.profil,
             profile: profile.profile,
             hoehe: *height,
+            verjuengung: *taper,
         },
         FeatureKind::Revolve { sketch, axis, .. } => KindDto::Rotation {
             skizze: sketch.0,
@@ -1840,6 +1863,7 @@ fn plugin_body_to(b: &PluginBody, forms: &BTreeMap<StepShapeId, u64>) -> Result<
             drehung: rotation.to_array(),
             versatz: v3(*offset),
         },
+        PluginRecipe::Compound(r) => compound_to(r)?,
     };
     Ok(PluginKoerperDto {
         besitzer: b.owner.clone(),
@@ -1910,12 +1934,22 @@ fn plugin_loop_from(
 
 fn plugin_profile_from(origin: &str, name: &str, d: &ProfilDto) -> Result<Profile> {
     // Der Zähler gilt für das ganze Profil: auch die Löcher sind begrenzt.
-    let mut points = 0usize;
-    let outer = plugin_loop_from(origin, name, &d.aussen, &mut points)?;
+    plugin_profile_counted(origin, name, d, &mut 0)
+}
+
+/// Liest ein Profil; `points` zählt weiter (beim Verbund über alle Schritte, wie beim
+/// Plug-in-Weg).
+fn plugin_profile_counted(
+    origin: &str,
+    name: &str,
+    d: &ProfilDto,
+    points: &mut usize,
+) -> Result<Profile> {
+    let outer = plugin_loop_from(origin, name, &d.aussen, points)?;
     let holes = d
         .loecher
         .iter()
-        .map(|l| plugin_loop_from(origin, name, l, &mut points))
+        .map(|l| plugin_loop_from(origin, name, l, points))
         .collect::<Result<Vec<_>>>()?;
     Ok(Profile { outer, holes })
 }
@@ -2013,6 +2047,9 @@ fn plugin_body_from(origin: &str, name: &str, d: &PluginKoerperDto) -> Result<Pl
             rotation: quat(*drehung)?,
             offset: v(*versatz)?,
         },
+        AnleitungDto::Verbund { schritte } => {
+            PluginRecipe::Compound(compound_from(origin, name, schritte)?)
+        }
     };
     // Eine Lage des Nutzers gibt es nur an einem Netz (Ruling 20).
     let user_pose = match &d.nutzer_lage {
@@ -2041,6 +2078,260 @@ fn plugin_body_from(origin: &str, name: &str, d: &PluginKoerperDto) -> Result<Pl
         params: Arc::from(params),
         user_pose,
     })
+}
+
+// ---- Verbund-Körper (Format 33) -----------------------------------------------------------
+
+/// Richtung einer Extrusion in der Datei (wie bei `extrudieren` der einfachen Anleitung).
+fn compound_direction_to(d: pc::Direction) -> String {
+    match d {
+        pc::Direction::OneSide => "einseitig",
+        pc::Direction::Symmetric => "symmetrisch",
+        pc::Direction::Reverse => "umgekehrt",
+    }
+    .to_string()
+}
+
+fn face_pick_to(p: &pc::FacePick) -> FlaechenwahlDto {
+    FlaechenwahlDto {
+        schluessel: p.key.clone(),
+        kopie: p.instance,
+        flaeche: match p.face {
+            pc::FaceKind::Top => FlaechenartDto::Deckel,
+            pc::FaceKind::Bottom => FlaechenartDto::Boden,
+            pc::FaceKind::Side(nr) => FlaechenartDto::Wand { nr },
+            pc::FaceKind::HoleSide(loch, wand) => FlaechenartDto::LochWand { loch, wand },
+            pc::FaceKind::AllSides => FlaechenartDto::AlleWaende,
+            pc::FaceKind::Any => FlaechenartDto::Beliebig,
+        },
+    }
+}
+
+fn edges_to(edges: &[pc::EdgePick]) -> Vec<KantenwahlDto> {
+    edges
+        .iter()
+        .map(|e| KantenwahlDto {
+            a: face_pick_to(&e.a),
+            b: face_pick_to(&e.b),
+        })
+        .collect()
+}
+
+/// Verbund als Anleitung `verbund`; jeder Fall der Schnittstelle hat sein Gegenstück.
+fn compound_to(r: &pc::CompoundRecipe) -> Result<AnleitungDto> {
+    let schritte = r
+        .steps
+        .iter()
+        .map(|step| {
+            Ok(match step {
+                pc::Step::Shape(s) => SchrittDto::Form {
+                    schluessel: s.key.clone(),
+                    op: match s.op {
+                        pc::StepOp::New => "neu",
+                        pc::StepOp::Join => "verbinden",
+                        pc::StepOp::Cut => "ausschneiden",
+                        pc::StepOp::Intersect => "schnittmenge",
+                    }
+                    .to_string(),
+                    form: Box::new(match &s.shape {
+                        pc::Shape::Extrude {
+                            frame,
+                            profile,
+                            depth,
+                            direction,
+                            taper_deg,
+                        } => FormDto::Extrudieren {
+                            ebene: frame_to(frame),
+                            profil: profile_to(profile)?,
+                            tiefe: *depth,
+                            richtung: compound_direction_to(*direction),
+                            verjuengung: *taper_deg,
+                        },
+                        pc::Shape::Revolve {
+                            frame,
+                            profile,
+                            axis,
+                            angle_deg,
+                        } => FormDto::Drehen {
+                            ebene: frame_to(frame),
+                            profil: profile_to(profile)?,
+                            achse: [axis.0.x, axis.0.y, axis.1.x, axis.1.y],
+                            winkel: *angle_deg,
+                        },
+                    }),
+                    kopien: match &s.copies {
+                        pc::Copies::Once => KopienDto::Einmal,
+                        pc::Copies::Grid {
+                            count1,
+                            count2,
+                            step1,
+                            step2,
+                        } => KopienDto::Raster {
+                            anzahl1: *count1,
+                            anzahl2: *count2,
+                            abstand1: *step1,
+                            abstand2: *step2,
+                        },
+                        pc::Copies::At(list) => KopienDto::An {
+                            punkte: list.iter().map(|p| v3(*p)).collect(),
+                        },
+                    },
+                },
+                pc::Step::Fillet(b) => SchrittDto::Verrunden {
+                    schluessel: b.key.clone(),
+                    kanten: edges_to(&b.edges),
+                    groesse: b.size,
+                },
+                pc::Step::Chamfer(b) => SchrittDto::Fase {
+                    schluessel: b.key.clone(),
+                    kanten: edges_to(&b.edges),
+                    groesse: b.size,
+                },
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(AnleitungDto::Verbund { schritte })
+}
+
+fn face_pick_from(d: &FlaechenwahlDto) -> pc::FacePick {
+    pc::FacePick {
+        key: d.schluessel.clone(),
+        instance: d.kopie,
+        face: match d.flaeche {
+            FlaechenartDto::Deckel => pc::FaceKind::Top,
+            FlaechenartDto::Boden => pc::FaceKind::Bottom,
+            FlaechenartDto::Wand { nr } => pc::FaceKind::Side(nr),
+            FlaechenartDto::LochWand { loch, wand } => pc::FaceKind::HoleSide(loch, wand),
+            FlaechenartDto::AlleWaende => pc::FaceKind::AllSides,
+            FlaechenartDto::Beliebig => pc::FaceKind::Any,
+        },
+    }
+}
+
+fn edges_from(kanten: &[KantenwahlDto]) -> Vec<pc::EdgePick> {
+    kanten
+        .iter()
+        .map(|k| pc::EdgePick {
+            a: face_pick_from(&k.a),
+            b: face_pick_from(&k.b),
+        })
+        .collect()
+}
+
+/// Liest einen Verbund. Jede Zahl liegt im Bereich der Datei, die Profilpunkte zählen über alle
+/// Schritte; danach prüft [`check_compound_recipe`] dieselben Grenzen wie der Plug-in-Weg
+/// (Aufbau, Kopien, Kantenwahlen, Verjüngung, geschlossene Konturen), bevor etwas gebaut wird.
+fn compound_from(origin: &str, name: &str, schritte: &[SchrittDto]) -> Result<pc::CompoundRecipe> {
+    let bad = |msg: String| feature_corrupt(origin, name, msg);
+    let what = || field_label(name, tr!("proj-l-plugin-recipe"));
+    let n = |x: f64| num(origin, &what, x);
+    let v = |x: V3| dv3(origin, &what, x);
+    let frame = |f: &FrameDto| -> Result<Frame> {
+        Ok(Frame {
+            origin: v(f.ursprung)?,
+            x: v(f.x)?,
+            y: v(f.y)?,
+            z: v(f.z)?,
+        })
+    };
+    let mut points = 0usize;
+    let mut steps = Vec::with_capacity(schritte.len().min(pc::MAX_STEPS + 1));
+    for d in schritte {
+        steps.push(match d {
+            SchrittDto::Form {
+                schluessel,
+                op,
+                form,
+                kopien,
+            } => pc::Step::Shape(pc::ShapeStep {
+                key: schluessel.clone(),
+                op: match op.as_str() {
+                    "neu" => pc::StepOp::New,
+                    "verbinden" => pc::StepOp::Join,
+                    "ausschneiden" => pc::StepOp::Cut,
+                    "schnittmenge" => pc::StepOp::Intersect,
+                    other => return Err(bad(tr!("proj-plugin-body-bad-op", text = other))),
+                },
+                shape: match &**form {
+                    FormDto::Extrudieren {
+                        ebene,
+                        profil,
+                        tiefe,
+                        richtung,
+                        verjuengung,
+                    } => pc::Shape::Extrude {
+                        frame: frame(ebene)?,
+                        profile: plugin_profile_counted(origin, name, profil, &mut points)?,
+                        depth: n(*tiefe)?,
+                        direction: match richtung.as_str() {
+                            "einseitig" => pc::Direction::OneSide,
+                            "symmetrisch" => pc::Direction::Symmetric,
+                            "umgekehrt" => pc::Direction::Reverse,
+                            other => {
+                                return Err(bad(tr!(
+                                    "proj-plugin-body-bad-direction",
+                                    text = other
+                                )));
+                            }
+                        },
+                        taper_deg: n(*verjuengung)?,
+                    },
+                    FormDto::Drehen {
+                        ebene,
+                        profil,
+                        achse,
+                        winkel,
+                    } => pc::Shape::Revolve {
+                        frame: frame(ebene)?,
+                        profile: plugin_profile_counted(origin, name, profil, &mut points)?,
+                        axis: (
+                            DVec2::new(n(achse[0])?, n(achse[1])?),
+                            DVec2::new(n(achse[2])?, n(achse[3])?),
+                        ),
+                        angle_deg: n(*winkel)?,
+                    },
+                },
+                copies: match kopien {
+                    KopienDto::Einmal => pc::Copies::Once,
+                    KopienDto::Raster {
+                        anzahl1,
+                        anzahl2,
+                        abstand1,
+                        abstand2,
+                    } => pc::Copies::Grid {
+                        count1: *anzahl1,
+                        count2: *anzahl2,
+                        step1: n(*abstand1)?,
+                        step2: n(*abstand2)?,
+                    },
+                    KopienDto::An { punkte } => {
+                        pc::Copies::At(punkte.iter().map(|p| v(*p)).collect::<Result<_>>()?)
+                    }
+                },
+            }),
+            SchrittDto::Verrunden {
+                schluessel,
+                kanten,
+                groesse,
+            } => pc::Step::Fillet(pc::BlendStep {
+                key: schluessel.clone(),
+                edges: edges_from(kanten),
+                size: n(*groesse)?,
+            }),
+            SchrittDto::Fase {
+                schluessel,
+                kanten,
+                groesse,
+            } => pc::Step::Chamfer(pc::BlendStep {
+                key: schluessel.clone(),
+                edges: edges_from(kanten),
+                size: n(*groesse)?,
+            }),
+        });
+    }
+    let r = pc::CompoundRecipe { steps };
+    check_compound_recipe(&r).map_err(|e| bad(e.to_string()))?;
+    Ok(r)
 }
 
 // ---- Leinwände und Bilder (Format 19) ---------------------------------------------------
@@ -2961,10 +3252,12 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             profil,
             profile,
             hoehe,
+            verjuengung,
         } => FeatureKind::Extrude {
             sketch: FeatureId(*skizze),
             profiles: profile_sel_from(origin, name, *profil, profile.as_deref())?,
             height: n(|| tr!("proj-l-height"), *hoehe)?,
+            taper: n(|| tr!("extrude-taper"), *verjuengung)?,
         },
         KindDto::Rotation {
             skizze,
@@ -5846,6 +6139,39 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-material-zebras"),
                 format = "30"
+            ),
+        ));
+    }
+    // Ein Verjüngungswinkel (oder seine Formel) in einer Datei vor Format 33 ist kein gültiger
+    // Stand: Ältere Dateien kennen das Feld nicht.
+    if file.format < 33
+        && file.features.iter().any(|f| {
+            f.formeln.contains_key("verjuengung")
+                || matches!(&f.art, KindDto::Extrusion { verjuengung, .. } if *verjuengung != 0.0)
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-extrude-taper"),
+                format = "33"
+            ),
+        ));
+    }
+    // Ein Verbund-Körper in einer Datei vor Format 33 ebenso.
+    if file.format < 33
+        && file.features.iter().any(|f| {
+            matches!(&f.art, KindDto::PluginKoerper(p)
+                if matches!(p.anleitung, AnleitungDto::Verbund { .. }))
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-plugin-compound"),
+                format = "33"
             ),
         ));
     }

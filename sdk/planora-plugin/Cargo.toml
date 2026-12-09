@@ -15,10 +15,25 @@ keywords = ["planoracad", "plugin", "cad"]
 # Der Test-Host für Plug-ins auf dem Rechner des Entwicklers (`cargo test` ohne PlanoraCAD). Ohne
 # das Feature endet auf dem Host-Ziel jeder Aufruf der Importe mit einer Panik und einem Hinweis.
 test-host = ["dep:sys-locale"]
+# Der Test-Host baut Verbund-Körper wirklich (Volumen und Hülle in `body-info`) mit derselben
+# Baufunktion wie das Programm. Zieht den Kern des Programms (GPL-3.0-only) über Pfad-Abhängigkeiten
+# im Repo hinein und ist darum nur im Repo nutzbar, bis der Kern auf crates.io liegt. Setzt
+# `test-host` voraus. Ohne das Merkmal hat das SDK keine GPL-Abhängigkeit (Test `lizenz`).
+kern = [
+    "test-host",
+    "dep:planora-compound",
+    "dep:planora-kernel",
+    "dep:planora-math",
+    "dep:planora-measure",
+]
 
 [dependencies]
 planora-plugin-draw = { version = "1.0.0", path = "../planora-plugin-draw" }
 sys-locale = { workspace = true, optional = true }
+planora-compound = { path = "../../crates/planora-compound", optional = true }
+planora-kernel = { path = "../../crates/planora-kernel", optional = true }
+planora-math = { path = "../../crates/planora-math", optional = true }
+planora-measure = { path = "../../crates/planora-measure", optional = true }
 wit-bindgen.workspace = true
 
 [dev-dependencies]

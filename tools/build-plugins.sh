@@ -35,7 +35,7 @@ trap 'rm -rf "$temp"' EXIT
 # Ohne Treffer bleibt die Liste leer (statt des Musters selbst).
 shopt -s nullglob
 
-for name in beispiel-hallo beispiel-flaeche beispiel-zahnrad test-faelle; do
+for name in beispiel-hallo beispiel-flaeche beispiel-zahnrad beispiel-block test-faelle; do
     CARGO_ENCODED_RUSTFLAGS="$flags" "$planora" \
         planora pack --manifest-path "plugins/$name/Cargo.toml" --out "$temp/$name"
     pakete=("$temp/$name"/*.pcplugin)

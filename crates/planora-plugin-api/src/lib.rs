@@ -1,6 +1,6 @@
 //! Der Vertrag zwischen PlanoraCAD und seinen Plug-ins (WebAssembly-Komponenten).
 //!
-//! Der Vertrag liegt als WIT-Datei in `sdk/planora-plugin/wit/plugin.wit` (Paket `planora:plugin@1.0.0`). Es gibt nur
+//! Der Vertrag liegt als WIT-Datei in `sdk/planora-plugin/wit/plugin.wit` (Paket `planora:plugin@1.1.0`). Es gibt nur
 //! diese eine Fassung: Das Programm (`planora-plugin-host`) bindet sie, die Plug-ins erzeugen ihre
 //! Bindungen daraus. Ein Plug-in für eine andere Fassung lädt nicht.
 
@@ -8,16 +8,16 @@
 pub use planora_plugin_draw as draw;
 
 /// Die Fassung der Schnittstelle, die dieses Programm spricht (steht als `api` im Manifest).
-pub const API_VERSION: &str = "1.0";
+pub const API_VERSION: &str = "1.1";
 
 /// Der Major der Schnittstelle: ein Plug-in lädt nur mit gleichem Major.
 pub const API_MAJOR: u32 = 1;
 
 /// Der Minor der Schnittstelle: ein Plug-in lädt mit `api = "<Major>.<x>"`, x ≤ [`API_MINOR`].
 /// Die Regel selbst ist `planora_plugin_package::api_supported` (die einzige Stelle dafür).
-pub const API_MINOR: u32 = 0;
+pub const API_MINOR: u32 = 1;
 
-/// Der Text der WIT-Datei (1.0).
+/// Der Text der WIT-Datei (1.1).
 pub const WIT: &str = include_str!("../../../sdk/planora-plugin/wit/plugin.wit");
 
 #[cfg(test)]
@@ -25,8 +25,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wit_1_0_nennt_das_paket() {
-        assert!(WIT.starts_with("package planora:plugin@1.0.0;"));
+    fn wit_1_1_nennt_das_paket() {
+        assert!(WIT.starts_with("package planora:plugin@1.1.0;"));
         assert!(WIT.contains("world plugin"));
     }
 
