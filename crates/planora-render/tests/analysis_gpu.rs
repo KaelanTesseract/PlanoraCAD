@@ -1345,3 +1345,70 @@ fn high_quality_averages_four_offsets() {
         }
     }
 }
+
+// Entformung 10g, Handtest: Eine hochgeladene Analyse muss über mehrere Bilder erhalten bleiben.
+// Früher nahm `update_analysis` sie bei unveränderter Kartentextur in jedem Bild heraus und warf
+// sie weg; weil der Upload-Stand gleich blieb, wurde sie nie wieder hochgeladen und keine Analyse
+// färbte die Körper.
+
+/// Ein Bild der Modellansicht mit der Analyse `draw` und sonst leerer Szene.
+fn frame_with(draw: planora_render::gpu::AnalysisDraw) -> planora_render::gpu::ViewportCallback {
+    planora_render::gpu::ViewportCallback {
+        view_proj: DMat4::IDENTITY.as_mat4().to_cols_array_2d(),
+        light_dir: [0.0, 0.0, 1.0],
+        eye: [0.0, 0.0, 10.0],
+        scene: std::sync::Arc::new(planora_render::SceneData::default()),
+        scene_version: 1,
+        grid: Vec::new(),
+        canvases: Vec::new(),
+        canvas_textures: Vec::new(),
+        strokes: Vec::new(),
+        slice: None,
+        section: None,
+        overlay: Default::default(),
+        analysis: Some(draw),
+    }
+}
+
+#[test]
+fn uploaded_analysis_survives_later_frames() {
+    use egui_wgpu::CallbackTrait;
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(GpuScene::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        exact,
+    ));
+    let data = AnalysisData {
+        vertices: vec![bytemuck::Zeroable::zeroed(); 3],
+        indices: vec![0, 1, 2],
+        bodies: vec![0],
+        body_fallbacks: vec![(0, 0)],
+        ..AnalysisData::default()
+    };
+    let draw = planora_render::gpu::AnalysisDraw {
+        data: std::sync::Arc::new(data),
+        geometry_version: 1,
+        look_version: 1,
+        params: vec![bytemuck::Zeroable::zeroed()],
+        access: None,
+    };
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [64, 64],
+        pixels_per_point: 1.0,
+    };
+    let frame = frame_with(draw);
+    for n in 1..=3 {
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let extra = frame.prepare(&device, &queue, &screen, &mut encoder, &mut resources);
+        queue.submit(extra.into_iter().chain([encoder.finish()]));
+        let scene = resources.get::<GpuScene>().expect("scene resource");
+        assert!(scene.has_analysis(), "analysis lost after frame {n}");
+    }
+}

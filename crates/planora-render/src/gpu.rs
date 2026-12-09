@@ -896,8 +896,10 @@ impl GpuScene {
             Upload::All => self.analysis = self.upload_analysis(device, draw),
         }
         self.analysis_uploaded = Some(next);
-        // Andere Kartentextur (angelegt oder freigegeben): Bind-Gruppe neu.
-        if let (true, Some(a)) = (view_changed, self.analysis.take()) {
+        // Andere Kartentextur (angelegt oder freigegeben): Bind-Gruppe neu. Nur dann die
+        // hochgeladene Analyse herausnehmen: sonst ginge sie verloren und würde (gleicher
+        // Upload-Stand) nie wieder hochgeladen.
+        if view_changed && let Some(a) = self.analysis.take() {
             let bind_group = self.analysis_bind_group(device, &a.storage_buffers);
             self.analysis = Some(AnalysisGpu { bind_group, ..a });
         }
@@ -1313,6 +1315,11 @@ impl GpuScene {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(strokes));
             self.stroke_vertex_count = count;
         }
+    }
+
+    /// Ist gerade eine Analyse hochgeladen (für Tests)?
+    pub fn has_analysis(&self) -> bool {
+        self.analysis.is_some()
     }
 
     fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
