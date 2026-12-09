@@ -5,7 +5,7 @@ use planora_feature::{FaceIso, IsoError, IsoParams, IsoUv, face_isocurves, iso_f
 use planora_kernel::boolean::{Containment, face_geom, point_in_face};
 use planora_kernel::topology::{HalfEdge, Loop};
 use planora_kernel::*;
-use planora_math::nurbs::NurbsSurface;
+use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 
 fn tol() -> Tolerance {
@@ -491,5 +491,115 @@ fn patch_narrower_than_hull_clips_one_direction_only() {
             (a - 5.0).abs() < 1e-9 && (b - 15.0).abs() < 1e-9
                 || (a - 15.0).abs() < 1e-9 && (b - 5.0).abs() < 1e-9
         );
+    }
+}
+
+// ---- Krümmung der Linien (Kammstellen) -----------------------------------------------------
+
+/// Einstellungen mit Kamm.
+fn comb_params(uv: IsoUv) -> IsoParams {
+    IsoParams {
+        uv,
+        count: 3,
+        density: Some(20),
+    }
+}
+
+/// Alle Kammstellen (Ort, Krümmung) der Stücke in Richtung `dir`.
+fn comb_kappas(it: &FaceIso, dir: IsoDirection) -> Vec<(DVec3, f64)> {
+    let pieces = of_dir(it, dir);
+    assert!(!pieces.is_empty(), "pieces in {dir:?}");
+    pieces
+        .iter()
+        .flat_map(|p| {
+            p.comb
+                .as_ref()
+                .expect("comb piece")
+                .samples
+                .iter()
+                .map(|s| (s.at, s.kappa))
+        })
+        .collect()
+}
+
+/// Jede V-Linie (v konstant) einer Drehfläche um die z-Achse ist ein Kreis um die Achse: Ihre
+/// Krümmung ist `1 / Abstand von der Achse` (Torus: `1 / (major + minor·cos v)`, Kegel:
+/// `1 / ρ`, Kugel: `1 / (R·cos v)`).
+fn assert_v_lines_are_circles_around_z(s: &Solid, f: Id<Face>) {
+    let it = iso(s, f, comb_params(IsoUv::V));
+    let samples = comb_kappas(&it, IsoDirection::V);
+    assert!(samples.len() >= 3);
+    for (at, kappa) in samples {
+        let want = 1.0 / xy_radius(at);
+        assert!(
+            (kappa - want).abs() < 1e-6 * want,
+            "kappa {kappa} vs {want} at {at:?}"
+        );
+    }
+}
+
+#[test]
+fn torus_v_line_kappa_is_one_over_major_plus_minor_cos_v() {
+    let s = ring(15.0);
+    assert_v_lines_are_circles_around_z(&s, face_of_kind(&s, SurfaceKind::Torus));
+}
+
+#[test]
+fn cone_v_line_kappa_is_one_over_rho() {
+    let s = k().make_cone(6.0, 10.0).unwrap();
+    assert_v_lines_are_circles_around_z(&s, face_of_kind(&s, SurfaceKind::Cone));
+}
+
+#[test]
+fn sphere_v_line_kappa_is_one_over_r_cos_v() {
+    let s = k().make_sphere(8.0).unwrap();
+    assert_v_lines_are_circles_around_z(&s, face_of_kind(&s, SurfaceKind::Sphere));
+}
+
+/// Zylinder (Mantel) mit NURBS-Fläche statt der analytischen (rational, wie aus einer Drehung).
+fn nurbs_cylinder(r: f64, h: f64) -> (Solid, Id<Face>) {
+    let (mut s, f) = cylinder(r, h);
+    let line = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![DVec3::new(r, 0.0, 0.0), DVec3::new(r, 0.0, h)],
+        vec![1.0; 2],
+    )
+    .unwrap();
+    let nurbs = NurbsSurface::revolve(&line, DVec3::ZERO, DVec3::Z, 0.0, TAU).unwrap();
+    s.faces[f].surface = Surface::nurbs(nurbs, true, false).unwrap();
+    s.faces[f].patch = Some(UvRect {
+        u0: 0.0,
+        u1: TAU,
+        v0: 0.0,
+        v1: 1.0,
+    });
+    (s, f)
+}
+
+#[test]
+fn nurbs_cylinder_has_the_curvature_of_the_analytic_one() {
+    // Die NURBS-Ableitungen (S_u, S_v, S_uu, S_vv aus `derivs`) müssen an den richtigen Stellen
+    // stehen: V-Linien sind Kreise (1/r), U-Linien (Mantellinien) gerade.
+    let r = 4.0;
+    let (s, f) = nurbs_cylinder(r, 10.0);
+    let (analytic, fa) = cylinder(r, 10.0);
+    let it = iso(&s, f, comb_params(IsoUv::Both));
+    let on_analytic = iso(&analytic, fa, comb_params(IsoUv::Both));
+    for dir in [IsoDirection::U, IsoDirection::V] {
+        let (n, a) = (comb_kappas(&it, dir), comb_kappas(&on_analytic, dir));
+        let want = if dir == IsoDirection::V { 1.0 / r } else { 0.0 };
+        for (at, kappa) in n {
+            assert!(
+                (kappa - want).abs() < 1e-6,
+                "{dir:?}: kappa {kappa} at {at:?}"
+            );
+        }
+        for (_, kappa) in a {
+            assert!(
+                (kappa - want).abs() < 1e-6,
+                "{dir:?}: analytic kappa {kappa}"
+            );
+        }
     }
 }

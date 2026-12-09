@@ -696,20 +696,30 @@ fn mesh_body_rejected_with_status() {
     a.click(a.row("Netz"));
     assert_eq!(a.targets(), vec![]);
     assert_eq!(a.st().message, Some(tr("iso-mesh-only")));
-    // Auch eine Fläche des Netzes wird nicht aufgenommen.
+    // Auch ein Flächenklick auf das Netz wird nicht aufgenommen. Ein Netzkörper hat keine
+    // Flächen (Vorbedingung), der Klick trägt darum die Fläche eines anderen Körpers.
     a.state().message = None;
-    let face = a.st().bodies[m].solid.faces.iter().next().map(|(f, _)| f);
-    if let Some(face) = face {
-        a.state()
-            .iso_pick
-            .as_mut()
-            .unwrap()
-            .clicked
-            .push(IsoClick::Face { body: m, face });
-        a.settle(2);
-        assert_eq!(a.targets(), vec![]);
-        assert_eq!(a.st().message, Some(tr("iso-mesh-only")));
-    }
+    assert_eq!(
+        a.st().bodies[m].solid.faces.iter().count(),
+        0,
+        "a mesh has no faces"
+    );
+    let face = a.st().bodies[0]
+        .solid
+        .faces
+        .iter()
+        .next()
+        .map(|(f, _)| f)
+        .expect("the cube has a face");
+    a.state()
+        .iso_pick
+        .as_mut()
+        .unwrap()
+        .clicked
+        .push(IsoClick::Face { body: m, face });
+    a.settle(2);
+    assert_eq!(a.targets(), vec![]);
+    assert_eq!(a.st().message, Some(tr("iso-mesh-only")));
     // Eine Vorauswahl mit Netzkörper nimmt ihn nicht auf.
     a.click_text(&tr("common-cancel"));
     a.open_via_menu(&[0, m]);
