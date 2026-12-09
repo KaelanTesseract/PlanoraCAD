@@ -110,6 +110,7 @@ pub mod prompts;
 pub mod properties;
 pub mod properties_dialog;
 pub mod pull_arrow;
+pub mod pull_dialog;
 pub mod pull_pick;
 pub mod section_analysis;
 pub mod section_cache;

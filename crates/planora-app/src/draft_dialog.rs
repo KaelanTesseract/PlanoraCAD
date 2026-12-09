@@ -15,17 +15,15 @@
 use crate::center_of_mass::ComPick;
 use crate::curvature_map::DraftPreview;
 use crate::curvature_map_dialog::format_limit;
-use crate::dialog::{Dialog, DialogSize};
 use crate::inspect_windows::{self, InspectWindow};
-use crate::mass_cache::body_index;
-use crate::plane_dialog::SlotValue;
+use crate::pull_dialog::{self, Edits};
 use crate::pull_pick::{PickField, PullPick};
 use crate::state::AppState;
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
-use planora_feature::planes::{AxisRef, StdAxis};
+use planora_feature::planes::StdAxis;
 use planora_feature::{DRAFT_ANGLE_MAX, DirectionRef, DraftDef, PullDirection, ZEBRA_OPACITY_MAX};
 use planora_i18n::{parse_num, tr};
 use std::ops::RangeInclusive;
@@ -217,29 +215,14 @@ impl DraftDialog {
     /// Zeigt das Fenster; liefert `Some(true)` bei OK, `Some(false)` bei Abbrechen und `None`,
     /// solange es offen bleibt.
     fn show(&mut self, ctx: &egui::Context, state: &AppState) -> Option<bool> {
-        let names: Vec<(BodyKey, String)> = self
-            .form
-            .bodies
-            .iter()
-            .map(|&k| {
-                let name = body_index(state, k)
-                    .map(|i| state.bodies[i].name.clone())
-                    .unwrap_or_else(|| tr!("analysis-body-gone"));
-                (k, name)
-            })
-            .collect();
+        let names = pull_dialog::body_names(state, &self.form.bodies);
         let direction_text = self
             .form
             .direction
             .as_ref()
             .map(|d| describe_direction(state, d));
-        let mut remove = None;
-        let mut clear_direction = false;
-        let (mut ok, mut cancel, mut esc) = (false, false, false);
-        let mut open = true;
-        let popup_open = egui::Popup::is_any_open(ctx);
         let can_apply = self.can_apply();
-        let mut pick = self.pick;
+        let mut edits = Edits::new(self.pick);
         let mut flip = self.form.flip;
         let shown = (
             self.form.angle_neg,
@@ -251,121 +234,48 @@ impl DraftDialog {
         let mut tolerance = self.form.tolerance;
         let mut opacity = i64::from(self.form.opacity_pct);
         let mut high_quality = self.form.high_quality;
-        Dialog::new(tr!("draft-title"), DialogSize::Normal)
-            .dock_key("draft")
-            .id(egui::Id::unique("planora_draft_dialog"))
-            .open(&mut open)
-            .show_with_footer(
-                ctx,
-                |ui| {
-                    // 1. Körper (Feld wählen: Klick auf die Überschrift).
-                    let head = egui::RichText::new(tr!("analysis-bodies")).strong();
-                    if ui
-                        .selectable_label(pick == PickField::Bodies, head)
-                        .clicked()
-                    {
-                        pick = PickField::Bodies;
-                    }
-                    if names.is_empty() {
-                        ui.weak(tr!("analysis-pick-bodies"));
-                    }
-                    for (k, name) in &names {
-                        ui.horizontal(|ui| {
-                            ui.label(name);
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button(tr!("analysis-remove")).clicked() {
-                                        remove = Some(*k);
-                                    }
-                                },
-                            );
-                        });
-                    }
-                    // 2. Richtung und „Richtung umkehren“.
-                    ui.add_space(theme::SPACE_1);
-                    let head = egui::RichText::new(tr!("draft-direction")).strong();
-                    if ui
-                        .selectable_label(pick == PickField::Direction, head)
-                        .clicked()
-                    {
-                        pick = PickField::Direction;
-                    }
-                    match &direction_text {
-                        None => {
-                            ui.weak(tr!("draft-pick-direction"));
-                        }
-                        Some(text) => {
-                            ui.horizontal(|ui| {
-                                ui.label(text);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button(tr!("analysis-remove")).clicked() {
-                                            clear_direction = true;
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                    }
-                    ui.checkbox(&mut flip, tr!("draft-flip"));
-                    // 3. Entformschräge.
-                    ui.add_space(theme::SPACE_1);
-                    ui.label(egui::RichText::new(tr!("draft-angle")).strong());
-                    angle_row(ui, tr!("draft-start"), &mut a_neg, -DRAFT_ANGLE_MAX..=0.0);
-                    angle_row(ui, tr!("draft-stop"), &mut a_pos, 0.0..=DRAFT_ANGLE_MAX);
-                    // 4. Toleranzzone (Winkel nur bei eingeschaltetem Schalter sichtbar).
-                    ui.add_space(theme::SPACE_1);
-                    ui.checkbox(&mut tolerance, tr!("draft-tolerance"));
-                    if tolerance {
-                        angle_row(
-                            ui,
-                            tr!("draft-start"),
-                            &mut t_neg,
-                            -DRAFT_ANGLE_MAX..=shown.0,
-                        );
-                        angle_row(ui, tr!("draft-stop"), &mut t_pos, shown.1..=DRAFT_ANGLE_MAX);
-                    }
-                    // 5. Deckkraft, 6. Hohe Qualität.
-                    ui.add_space(theme::SPACE_1);
-                    ui.label(tr!("analysis-opacity"));
-                    ui.add(
-                        egui::Slider::new(&mut opacity, 0..=i64::from(ZEBRA_OPACITY_MAX))
-                            .suffix(" %"),
+        let open = pull_dialog::show_window(
+            ctx,
+            tr!("draft-title"),
+            "draft",
+            egui::Id::unique("planora_draft_dialog"),
+            can_apply,
+            &mut edits,
+            |ui, edits| {
+                // 1. Körper (Feld wählen: Klick auf die Überschrift).
+                pull_dialog::bodies_field(ui, edits, &names);
+                // 2. Richtung und „Richtung umkehren“.
+                pull_dialog::direction_field(
+                    ui,
+                    edits,
+                    tr!("draft-direction"),
+                    direction_text.as_deref(),
+                );
+                ui.checkbox(&mut flip, tr!("draft-flip"));
+                // 3. Entformschräge.
+                ui.add_space(theme::SPACE_1);
+                ui.label(egui::RichText::new(tr!("draft-angle")).strong());
+                angle_row(ui, tr!("draft-start"), &mut a_neg, -DRAFT_ANGLE_MAX..=0.0);
+                angle_row(ui, tr!("draft-stop"), &mut a_pos, 0.0..=DRAFT_ANGLE_MAX);
+                // 4. Toleranzzone (Winkel nur bei eingeschaltetem Schalter sichtbar).
+                ui.add_space(theme::SPACE_1);
+                ui.checkbox(&mut tolerance, tr!("draft-tolerance"));
+                if tolerance {
+                    angle_row(
+                        ui,
+                        tr!("draft-start"),
+                        &mut t_neg,
+                        -DRAFT_ANGLE_MAX..=shown.0,
                     );
-                    ui.add_space(theme::SPACE_1);
-                    ui.checkbox(&mut high_quality, tr!("analysis-high-quality"));
-                    if !popup_open && crate::dialog::escape_pressed(ui, true) {
-                        esc = true;
-                    }
-                },
-                |ui| {
-                    // Eigene Zeile wie bei der Krümmungskarte: sonst belegt die Rechts-nach-
-                    // links-Anordnung die ganze freie Höhe.
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(can_apply, egui::Button::new(tr!("analysis-ok")))
-                                .clicked()
-                            {
-                                ok = true;
-                            }
-                            if ui.button(tr!("common-cancel")).clicked() {
-                                cancel = true;
-                            }
-                        });
-                    });
-                },
-            );
-        if let Some(k) = remove {
-            inspect_windows::toggle_body(&mut self.form.bodies, k);
-        }
-        if clear_direction {
-            self.form.direction = None;
-            pick = PickField::Direction;
-        }
-        self.pick = pick;
+                    angle_row(ui, tr!("draft-stop"), &mut t_pos, shown.1..=DRAFT_ANGLE_MAX);
+                }
+                // 5. Deckkraft, 6. Hohe Qualität.
+                pull_dialog::opacity_row(ui, &mut opacity);
+                ui.add_space(theme::SPACE_1);
+                ui.checkbox(&mut high_quality, tr!("analysis-high-quality"));
+            },
+        );
+        self.pick = edits.apply(&mut self.form.bodies, &mut self.form.direction);
         self.form.flip = flip;
         // Nur geänderte Winkel übernehmen (Schräge vor Toleranz, die ihr folgt).
         if a_neg != shown.0 {
@@ -383,13 +293,7 @@ impl DraftDialog {
         self.form.tolerance = tolerance;
         self.form.set_opacity(opacity);
         self.form.high_quality = high_quality;
-        if ok {
-            Some(true)
-        } else if cancel || esc || !open {
-            Some(false)
-        } else {
-            None
-        }
+        edits.outcome(open)
     }
 }
 
@@ -412,17 +316,7 @@ fn angle_row(ui: &mut egui::Ui, label: String, value: &mut f64, range: RangeIncl
     });
 }
 
-/// Text des Felds „Richtung“ („X-Achse“, „XY-Ebene“, „Fläche von Quader 1“ …), wie im Fenster
-/// der Ebene.
-pub fn describe_direction(state: &AppState, d: &DirectionRef) -> String {
-    let v = match d {
-        DirectionRef::Axis(a) => SlotValue::Axis(AxisRef::Standard(*a)),
-        DirectionRef::Plane(b) => SlotValue::Base(b.clone()),
-        DirectionRef::Edge(e) => SlotValue::Axis(AxisRef::Edge(e.clone())),
-        DirectionRef::Face(f) => SlotValue::Face(f.clone()),
-    };
-    crate::plane_dialog::describe(state, &v)
-}
+pub use crate::pull_dialog::describe_direction;
 
 // ---- Symbol -----------------------------------------------------------------------------------
 
@@ -575,43 +469,24 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         return;
     }
     // Klicks auf Körper aus Ansicht und Browser zählen nur im Feld „Körper“.
-    if dialog.pick == PickField::Direction
-        && let Some(p) = tab.state.draft_pick.as_mut()
-    {
-        p.clicked.clear();
-    }
+    pull_dialog::drop_body_clicks(dialog.pick, tab.state.draft_pick.as_mut());
     inspect_windows::sync_body_pick(&mut tab.state, pick_mode, &mut dialog.form.bodies);
     // Eine angeklickte Richtung (Ansicht oder Ordner „Ursprung“).
-    if let Some(d) = tab.state.pull_pick.as_mut().and_then(|p| p.clicked.take()) {
-        dialog.form.direction = Some(d);
-    }
+    pull_dialog::take_clicked_direction(&mut tab.state, &mut dialog.form.direction);
     match dialog.show(ctx, &tab.state) {
         None => {
             let preview = dialog.preview();
             if tab.state.draft_preview != preview {
                 tab.state.draft_preview = preview;
             }
-            let pull = tab
-                .state
-                .pull_pick
-                .get_or_insert_with(|| PullPick::new(dialog.pick));
-            if pull.field != dialog.pick {
-                pull.field = dialog.pick;
-                pull.rejected = false;
-            }
             // Pfeil aus den Eingaben, nicht aus der Vorschau (die fehlt bei ungültigen Winkeln).
-            let arrow = dialog.form.direction.clone().map(|reference| {
-                (
-                    dialog.form.bodies.clone(),
-                    PullDirection {
-                        reference,
-                        flip: dialog.form.flip,
-                    },
-                )
-            });
-            if pull.arrow != arrow {
-                pull.arrow = arrow;
-            }
+            pull_dialog::sync_pull(
+                &mut tab.state,
+                dialog.pick,
+                &dialog.form.bodies,
+                dialog.form.direction.as_ref(),
+                dialog.form.flip,
+            );
             tab.draft_dialog = Some(dialog);
         }
         // OK ohne gültige Eingaben (Zustand wechselte im selben Bild): Fenster bleibt offen.
