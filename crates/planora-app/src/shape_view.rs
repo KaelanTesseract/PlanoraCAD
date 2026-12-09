@@ -37,11 +37,12 @@ pub fn comb_piece_builds() -> usize {
 /// Was eine Analyse zeichnet.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShapeDrawn {
-    /// Linien konstanten u (laufen in v).
+    /// Linien konstanten u (laufen in v). Eine geschlossene Linie wiederholt ihren ersten Punkt
+    /// am Ende.
     pub u_lines: Vec<Vec<DVec3>>,
     /// Linien konstanten v (laufen in u).
     pub v_lines: Vec<Vec<DVec3>>,
-    /// Je Linie von `u_lines`: geschlossen (der Strich kehrt zum ersten Punkt zurück).
+    /// Je Linie von `u_lines`: geschlossen (der erste Punkt steht am Ende wiederholt).
     pub closed_u: Vec<bool>,
     /// Wie `closed_u` für `v_lines`.
     pub closed_v: Vec<bool>,
@@ -118,7 +119,15 @@ fn build_iso(state: &AppState, owner: Owner, def: &IsocurveDef) -> (ShapeDrawn, 
             IsoDirection::U => (&mut drawn.u_lines, &mut drawn.closed_u),
             IsoDirection::V => (&mut drawn.v_lines, &mut drawn.closed_v),
         };
-        lines.push(piece.points.clone());
+        // Ein geschlossenes Stück kehrt im Strich zum ersten Punkt zurück: der Punkt wird hier
+        // einmal angehängt, damit beim Zeichnen je Bild nichts kopiert werden muss.
+        let mut points = piece.points.clone();
+        if piece.closed
+            && let Some(&first) = points.first()
+        {
+            points.push(first);
+        }
+        lines.push(points);
         closed.push(piece.closed);
         combs.extend(piece.comb.as_ref());
     }
@@ -249,24 +258,22 @@ pub fn row_hint(state: &AppState, id: u32) -> String {
     }
 }
 
-/// Ein Linienzug; ein geschlossener kehrt zu seinem ersten Punkt zurück.
+/// Ein Linienzug (ein geschlossener trägt seinen ersten Punkt schon am Ende).
 fn push_path(
     out: &mut Vec<StrokeVertex>,
     view: &StrokeView,
     path: &[DVec3],
-    closed: bool,
     width_pt: f32,
     color: [f32; 4],
 ) {
-    let width = width_pt * view.pixels_per_point;
-    match (closed, path.first()) {
-        (true, Some(&first)) => {
-            let mut looped = path.to_vec();
-            looped.push(first);
-            push_stroke(out, view, &looped, width, color, None);
-        }
-        _ => push_stroke(out, view, path, width, color, None),
-    }
+    push_stroke(
+        out,
+        view,
+        path,
+        width_pt * view.pixels_per_point,
+        color,
+        None,
+    );
 }
 
 /// Striche aller sichtbaren Analysen: Linien in U und V, Zähne und Hüllen des Kamms, in der
@@ -286,27 +293,17 @@ pub fn strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>)
         let Some(d) = drawn(state, owner) else {
             continue;
         };
-        let lines = [
-            (&d.u_lines, &d.closed_u, u_color),
-            (&d.v_lines, &d.closed_v, v_color),
-        ];
-        for (paths, closed, color) in lines {
-            for (path, &closed) in paths.iter().zip(closed) {
-                push_path(out, view, path, closed, theme::ISOCURVE_WIDTH, color);
+        let lines = [(&d.u_lines, u_color), (&d.v_lines, v_color)];
+        for (paths, color) in lines {
+            for path in paths {
+                push_path(out, view, path, theme::ISOCURVE_WIDTH, color);
             }
         }
         for &(foot, tip) in &d.comb.teeth {
-            push_path(
-                out,
-                view,
-                &[foot, tip],
-                false,
-                theme::COMB_TOOTH_WIDTH,
-                comb_color,
-            );
+            push_path(out, view, &[foot, tip], theme::COMB_TOOTH_WIDTH, comb_color);
         }
         for hull in &d.comb.hulls {
-            push_path(out, view, hull, false, theme::COMB_HULL_WIDTH, comb_color);
+            push_path(out, view, hull, theme::COMB_HULL_WIDTH, comb_color);
         }
     }
 }

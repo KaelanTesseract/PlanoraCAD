@@ -365,6 +365,8 @@ fn small_and_large_cylinder() {
         let (s, f) = cylinder(r, 20.0);
         let it = iso(&s, f, params(IsoUv::Both, 5));
         assert_eq!(it.pieces.len(), 10);
+        // Pfeilhöhe: mindestens 0,01 mm, bei großen Flächen 1e-4 der Diagonale.
+        let sag = 0.01_f64.max(1e-4 * (8.0 * r * r + 400.0).sqrt());
         for p in &it.pieces {
             assert!(p.points.len() <= 4096, "{} points", p.points.len());
             let n = p.points.len();
@@ -372,10 +374,31 @@ fn small_and_large_cylinder() {
             for i in 0..last {
                 let (a, b) = (p.points[i], p.points[(i + 1) % n]);
                 assert!((xy_radius(a) - r).abs() < 1e-6 * r.max(1.0));
-                assert!(xy_radius(0.5 * (a + b)) >= r - 0.01 - 1e-9);
+                assert!(xy_radius(0.5 * (a + b)) >= r - sag - 1e-9);
             }
         }
     }
+}
+
+#[test]
+fn sag_scales_with_the_face_size() {
+    // Eine sehr große Fläche braucht nicht Tausende Punkte je Kreis: Die Pfeilhöhe wächst mit
+    // der Diagonale (1e-4), eine kleine bleibt bei 0,01 mm.
+    let points = |r: f64| {
+        let (s, f) = cylinder(r, 20.0);
+        let it = iso(&s, f, params(IsoUv::V, 1));
+        assert_eq!(it.pieces.len(), 1);
+        it.pieces[0].points.len()
+    };
+    let (small, large) = (points(50.0), points(1.0e6));
+    assert!(
+        small > 64,
+        "small circle keeps the fine sag: {small} points"
+    );
+    assert!(
+        large <= 400,
+        "a huge circle needs few points with a relative sag: {large}"
+    );
 }
 
 #[test]

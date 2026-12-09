@@ -137,24 +137,18 @@ fn cylinder_iso_draws_u_green_v_orange() {
     assert_eq!(v, stroke_rgba(egui::Color32::from_rgb(0xF0, 0xB4, 0x3C)));
     assert!(count_color(&out, u) > 0, "green u lines");
     assert!(count_color(&out, v) > 0, "orange v lines");
-    // Breite 1,5 Punkte mal Punkte-Verhältnis; ein geschlossener Strich kehrt zum Start zurück.
-    let looped = |line: &Vec<planora_math::DVec3>, closed: bool| {
-        let mut p = line.clone();
-        if closed {
-            p.push(p[0]);
-        }
-        p
-    };
+    // Breite 1,5 Punkte mal Punkte-Verhältnis; ein geschlossener Strich trägt seinen Startpunkt
+    // schon am Ende.
     let any_u = d
         .u_lines
         .iter()
         .zip(&d.closed_u)
-        .any(|(l, &c)| contains_stroke(&s, &out, &looped(l, c), 1.5, u));
+        .any(|(l, _)| contains_stroke(&s, &out, l, 1.5, u));
     let any_v = d
         .v_lines
         .iter()
         .zip(&d.closed_v)
-        .any(|(l, &c)| contains_stroke(&s, &out, &looped(l, c), 1.5, v));
+        .any(|(l, _)| contains_stroke(&s, &out, l, 1.5, v));
     assert!(any_u && any_v);
     assert!(
         d.closed_u.iter().chain(&d.closed_v).any(|&c| c),
@@ -266,11 +260,7 @@ fn two_analyses_same_face_both_drawn() {
     let out = strokes_of(&s);
     let u = stroke_rgba(theme::ISOCURVE_U);
     for d in [&da, &db] {
-        let mut line = d.u_lines[0].clone();
-        if d.closed_u[0] {
-            line.push(line[0]);
-        }
-        assert!(contains_stroke(&s, &out, &line, 1.5, u));
+        assert!(contains_stroke(&s, &out, &d.u_lines[0], 1.5, u));
     }
 }
 
@@ -447,4 +437,35 @@ fn edge_comb_pieces_survive_scale_and_selection_changes() {
         2,
         "density changes every piece"
     );
+}
+
+#[test]
+fn closed_lines_carry_their_first_point_at_the_end() {
+    // Das Schließen geschieht beim Bauen, nicht je Bild: Der Strich einer geschlossenen Linie
+    // endet schon im ersten Punkt, offene Linien nicht.
+    let mut s = cylinder_state();
+    let id = add_body_iso(&mut s);
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    let all = d
+        .u_lines
+        .iter()
+        .zip(&d.closed_u)
+        .chain(d.v_lines.iter().zip(&d.closed_v));
+    let (mut closed, mut open) = (0, 0);
+    for (line, &c) in all {
+        assert!(line.len() > 2);
+        if c {
+            closed += 1;
+            assert_eq!(
+                line.first(),
+                line.last(),
+                "closed line returns to its start"
+            );
+        } else {
+            open += 1;
+            assert_ne!(line.first(), line.last(), "open line stays open");
+        }
+    }
+    assert!(closed > 0 && open > 0, "{closed} closed, {open} open lines");
 }

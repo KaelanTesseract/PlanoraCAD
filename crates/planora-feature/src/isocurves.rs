@@ -12,8 +12,11 @@ use planora_kernel::{Id, Solid, Surface, UvRect};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_sketch::comb::CombPiece;
 
-/// Größte Abweichung der Polylinie von der Fläche (Pfeilhöhe) in mm.
+/// Kleinste Pfeilhöhe der Polylinie (Abweichung von der Fläche) in mm.
 const ISO_SAG_MM: f64 = 0.01;
+/// Pfeilhöhe als Anteil der Flächendiagonale: Bei großen Flächen gilt sie statt [`ISO_SAG_MM`],
+/// damit nicht Millionen Punkte entstehen.
+const ISO_SAG_REL: f64 = 1e-4;
 /// Höchstzahl der Punkte eines Stücks.
 const ISO_MAX_POINTS: usize = 4096;
 /// Gleichmäßige Schritte je Abschnitt vor dem Verfeinern.
@@ -117,6 +120,7 @@ pub fn face_isocurves(
         IsoUv::U => &[IsoDirection::U],
         IsoUv::V => &[IsoDirection::V],
     };
+    let sag = sag_of(&geom.surface, range);
     let mut pieces = Vec::new();
     for &dir in dirs {
         let (fixed, fixed_period) = match dir {
@@ -137,6 +141,7 @@ pub fn face_isocurves(
                     dir,
                     (t0, t1),
                     params.density,
+                    sag,
                 )?);
             }
         }
@@ -144,8 +149,34 @@ pub fn face_isocurves(
     Ok(FaceIso { pieces })
 }
 
+/// Zulässige Pfeilhöhe einer Fläche: `max(ISO_SAG_MM, ISO_SAG_REL · Diagonale)`, die Diagonale
+/// aus einem Raster von Flächenpunkten über den Linienbereich `range`.
+fn sag_of(surface: &Surface, range: IsoRange) -> f64 {
+    const GRID: usize = 4;
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = DVec3::splat(f64::NEG_INFINITY);
+    for i in 0..=GRID {
+        for j in 0..=GRID {
+            let u = range.u.0 + (range.u.1 - range.u.0) * i as f64 / GRID as f64;
+            let v = range.v.0 + (range.v.1 - range.v.0) * j as f64 / GRID as f64;
+            let p = surface.point(u, v);
+            if p.is_finite() {
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+        }
+    }
+    let diagonal = (hi - lo).length();
+    // Eine unbrauchbare Diagonale (NaN, unendlich) lässt die feste Pfeilhöhe gelten.
+    if diagonal.is_finite() {
+        ISO_SAG_MM.max(ISO_SAG_REL * diagonal)
+    } else {
+        ISO_SAG_MM
+    }
+}
+
 /// Polylinie einer Spanne: gleichmäßig, dann wird jedes Segment halbiert, solange die
-/// Flächenmitte mehr als [`ISO_SAG_MM`] von der Sehnenmitte abweicht. Mit `density` kommt der
+/// Flächenmitte mehr als `sag` von der Sehnenmitte abweicht. Mit `density` kommt der
 /// Kamm dazu: Bogenlänge aus der Polylinie, Ableitungen analytisch ([`iso_jet`]).
 fn sample_span(
     surface: &Surface,
@@ -153,6 +184,7 @@ fn sample_span(
     dir: IsoDirection,
     (t0, t1): (f64, f64),
     density: Option<u32>,
+    sag: f64,
 ) -> Result<IsoPiece, IsoError> {
     let at = |t: f64| {
         let (u, v) = line.uv(t);
@@ -185,7 +217,7 @@ fn sample_span(
             if !pm.is_finite() {
                 return Err(IsoError::Failed("non-finite isocurve point".into()));
             }
-            if pm.distance(0.5 * (p + pb)) > ISO_SAG_MM && room > 0 {
+            if pm.distance(0.5 * (p + pb)) > sag && room > 0 {
                 room -= 1;
                 changed = true;
                 // Die erste Hälfte wird im nächsten Durchgang erneut geprüft.
