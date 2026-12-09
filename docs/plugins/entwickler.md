@@ -1086,7 +1086,7 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `too-many-bodies` | mehr als 1000 Änderungen in einem Schritt |
 | `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text), oder die Netze aller Plug-in-Körper im Dokument würden zusammen 1 GiB überschreiten |
 | `document-changed` | beim `commit`: das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht mehr stimmen (nur Schritte mit `insert`) |
-| `cancelled: …` | `model.distance` oder `model.interference`: die Rechnung wurde abgebrochen, weil der Aufruf zu lange dauert (Frist des Aufrufs); im Test-Host `TestHost::cancel_model_calls(true)` |
+| `cancelled: …` | `model.distance` oder `model.interference`: die Rechnung wurde abgebrochen, weil der Aufruf zu lange dauert (Frist des Aufrufs); im Test-Host `TestHost::cancel_model_calls(true)`. `bodies.insert-compound` oder `replace-compound`: der Bau des Verbunds wurde abgebrochen (`cancelled: Schritt <n> (<schlüssel>): …`), der Körper kommt nicht in den Schritt; im Test-Host nicht nachgebildet |
 | `service-unavailable: …` | ein Dienst des Programms fehlt, etwa `document`, `files`, `folder` oder `model` in `init` und `on-shutdown` (dort gibt es die Dienste nicht) |
 
 Die übrigen Fehler sind Texte für den Nutzer in seiner Sprache (etwa „Kein Dokument offen.“). Auch eine zu volle Zeichenfläche meldet sich mit einem übersetzten Text („Zu viel Text in der Zeichenfläche …“), wie alle Fehler der Fläche.

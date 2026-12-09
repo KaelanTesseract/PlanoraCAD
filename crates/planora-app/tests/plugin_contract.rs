@@ -264,6 +264,8 @@ fn spiegel_im_dokument_gleich_dem_host() {
     assert_eq!(f::plugin_codes::INVALID_RECIPE, h::codes::INVALID_RECIPE);
     // Das Dokument meldet die Summengrenze der Plug-in-Netze mit der Kennung des Schritt-Budgets.
     assert_eq!(f::plugin_codes::STEP_TOO_LARGE, h::codes::STEP_TOO_LARGE);
+    // Ein abgebrochener Bau meldet die Kennung, die der Host bei Modellabfragen meldet.
+    assert_eq!(f::plugin_codes::CANCELLED, h::codes::CANCELLED);
 }
 
 #[test]

@@ -22,6 +22,7 @@ use planora_plugin_host::runtime::CommandContext;
 use planora_plugin_host::{EntryState, HostEvent};
 use planora_project::config::Config;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 const FAELLE: &str = "planora.test-faelle";
@@ -257,4 +258,59 @@ fn zu_viele_schritte_lehnt_der_host_vor_dem_bau_ab() {
         "{m:?}"
     );
     nichts_uebrig(&ws, 0);
+}
+
+/// Task 13: Die Abbruchmarke des Verbund-Baus fällt, sobald Schritt 1 gebaut ist (der Aufruf
+/// läuft in diesem Thread). Das Plug-in erhält `cancelled: …`, im Dokument bleibt nichts.
+#[test]
+fn abbruch_beim_einfuegen_meldet_cancelled_und_hinterlaesst_nichts() {
+    let (mut ws, ctx) = arbeitsbereich("abbruch-einfuegen");
+    let m = {
+        let _hook = planora_compound::cancel_after_steps_for_tests(1);
+        fall(&mut ws, &ctx, "verbund")
+    };
+    assert!(
+        m.iter()
+            .any(|t| t.starts_with("cancelled: Schritt 2 (tasche): ")),
+        "{m:?}"
+    );
+    nichts_uebrig(&ws, 0);
+    assert!(
+        !ws.plugins.document.build_cancel().load(Ordering::Relaxed),
+        "die Marke gilt nur für einen Bau"
+    );
+    // Danach baut derselbe Befehl wieder.
+    verbund_einfuegen(&mut ws, &ctx);
+    assert_eq!(schritte(&ws), 1);
+}
+
+#[test]
+fn abbruch_beim_ersetzen_meldet_cancelled_und_hinterlaesst_nichts() {
+    let (mut ws, ctx) = arbeitsbereich("abbruch-ersetzen");
+    let id = verbund_einfuegen(&mut ws, &ctx);
+    let vorher = ws
+        .active_tab()
+        .state
+        .document
+        .plugin_body(FeatureId(id))
+        .unwrap()
+        .clone();
+    let m = {
+        let _hook = planora_compound::cancel_after_steps_for_tests(1);
+        planora_app::browser::edit(&mut ws.active_tab_mut().state, FeatureId(id));
+        planora_app::plugin_bodies::deliver_edits(&mut ws);
+        bild_meldungen(&mut ws, &ctx)
+    };
+    assert!(
+        m.iter()
+            .any(|t| t.starts_with("cancelled: Schritt 2 (tasche): ")),
+        "{m:?}"
+    );
+    assert!(!m.iter().any(|t| t.starts_with("verbund-ersetzt")), "{m:?}");
+    assert_eq!(schritte(&ws), 1, "kein neuer Schritt");
+    let doc = &ws.active_tab().state.document;
+    assert_eq!(doc.plugin_body(FeatureId(id)), Some(&vorher));
+    let m = fall(&mut ws, &ctx, "verbund-volumen");
+    let v: f64 = zahl_nach(&m, "verbund-volumen").parse().unwrap();
+    assert!((v - 18_500.0).abs() < 1e-3, "{v}");
 }

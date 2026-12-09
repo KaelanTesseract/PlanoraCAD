@@ -2659,6 +2659,7 @@ feature-err-step-shape-missing = STEP shape { $id } is missing from the document
 feature-err-step-shape = The stored STEP shape cannot be read: { $detail }
 feature-err-dependents = These features depend on it: { $ids }
 feature-err-invalid-input = Invalid input: { $detail }
+feature-err-cancelled = Computation cancelled
 feature-err-out-of-range = { $what } is outside the representable range (absolute values at most { $max } { $unit })
 feature-err-parameter-in-use = { $name } is used in { $users }.
 feature-parts-name-taken = There is already a drawing named "{ $name }".

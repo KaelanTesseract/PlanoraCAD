@@ -28,6 +28,7 @@ use planora_plugin_host::runtime::{
 };
 use std::f64::consts::TAU;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Größte Lücke zwischen zwei Segmenten eines Profils (mm).
 const GAP_MM: f64 = 1e-6;
@@ -45,6 +46,7 @@ pub fn refusal(e: RecipeError) -> String {
     match e {
         RecipeError::Unsupported(m) => with_text(codes::UNSUPPORTED, &m),
         RecipeError::Invalid(m) => invalid(m),
+        RecipeError::Cancelled(m) => with_text(codes::CANCELLED, &m),
     }
 }
 
@@ -343,15 +345,17 @@ fn check_params_and_props(props: &BodyProps, params: &[u8]) -> Result<(), String
 }
 
 /// Prüft einen Verbund-Körper beim Schreiben wie [`check_body`]: `params`, Eigenschaften,
-/// [`compound_from_wit`], dann zur Probe gebaut (Herkunft 0, `build_recipe`).
+/// [`compound_from_wit`], dann zur Probe gebaut (Herkunft 0, `build_recipe`). `cancel` beendet
+/// den Bau mit `cancelled: Schritt n (key): …`.
 pub fn check_compound_body(
     recipe: CompoundRecipe,
     props: BodyProps,
     params: Vec<u8>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(String, NewPluginBody), String> {
     check_params_and_props(&props, &params)?;
     let recipe = NewRecipe::Compound(compound_from_wit(recipe)?);
-    probed_body(recipe, props, params)
+    probed_body(recipe, props, params, cancel)
 }
 
 /// Prüft einen Körper beim Schreiben wie beim Rechnen: `params` (`params-too-large`), Name,
@@ -364,7 +368,7 @@ pub fn check_body(
 ) -> Result<(String, NewPluginBody), String> {
     check_params_and_props(&props, &params)?;
     let recipe = recipe_from_wit(recipe)?;
-    probed_body(recipe, props, params)
+    probed_body(recipe, props, params, None)
 }
 
 /// Baut `recipe` zur Probe (Herkunft 0) und liefert Namen und Schreibfassung.
@@ -372,10 +376,11 @@ fn probed_body(
     recipe: NewRecipe,
     props: BodyProps,
     params: Vec<u8>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(String, NewPluginBody), String> {
     // Die Probe (Herkunft 0) reist mit dem Körper: Prüfung beim Anlegen und Neuberechnung
     // übernehmen sie, statt die Anleitung noch zweimal zu bauen.
-    let probe = probe_recipe(&recipe).map_err(refusal)?;
+    let probe = probe_recipe(&recipe, cancel).map_err(refusal)?;
     Ok((
         props.name,
         NewPluginBody {

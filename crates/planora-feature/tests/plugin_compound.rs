@@ -3,7 +3,7 @@
 
 use planora_compound::{
     BlendStep, CompoundRecipe, Copies, Direction, EdgePick, FaceKind, FacePick, Shape, ShapeStep,
-    Step, StepOp,
+    Step, StepOp, cancel_after_steps_for_tests,
 };
 use planora_feature::plugin_bodies::{
     ExtrudeDirection, NewPluginBody, NewRecipe, PluginBodyOp, PluginRecipe, RecipeError,
@@ -20,6 +20,7 @@ use planora_sketch::Sketch;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // ---- Hilfen ---------------------------------------------------------------------------------
 
@@ -485,6 +486,7 @@ fn fehlertext_nennt_schritt() {
         &AnalyticKernel::default(),
         &NewRecipe::Compound(r),
         0,
+        None,
     ));
     assert!(m.starts_with("Schritt 3 ("), "{m}");
 }
@@ -534,6 +536,91 @@ fn abbruch_hinterlaesst_nichts() {
     d.check_invariants().unwrap();
 }
 
+// ---- Abbrechen (Task 13) ---------------------------------------------------------------------
+
+/// Bricht `apply_plugin_bodies` ab, sobald der erste Schritt eines Verbunds gebaut ist (wie ein
+/// Nutzer, der dann „Abbrechen“ drückt).
+fn apply_abgebrochen(d: &mut Document, ops: Vec<PluginBodyOp>) -> String {
+    let cancel = AtomicBool::new(false);
+    let _hook = cancel_after_steps_for_tests(1);
+    let r = d.apply_plugin_bodies_cancellable("a", "Alpha", ops, Some(&cancel));
+    assert!(cancel.load(Ordering::Relaxed), "die Marke wurde gesetzt");
+    refusal(r)
+}
+
+#[test]
+fn abbruch_beim_einfuegen_hinterlaesst_nichts() {
+    let mut d = Document::new();
+    let keep = insert(&mut d, "Vorher", box_body(5.0, 5.0));
+    let (n, next, marker, edits) = (d.features().len(), d.next_id(), d.marker(), d.edit_count());
+    let ops = vec![
+        insert_op(&d, "Gut", box_body(3.0, 3.0)),
+        PluginBodyOp::Insert {
+            id: FeatureId(next + 1),
+            name: "Behälter".into(),
+            body: compound_body(behaelter(1, 1, 20.0, true)),
+        },
+    ];
+    let e = apply_abgebrochen(&mut d, ops);
+    assert!(e.starts_with("cancelled: Schritt 2 (innen): "), "{e}");
+    assert_eq!(d.features().len(), n);
+    assert_eq!(d.next_id(), next);
+    assert_eq!(d.marker(), marker);
+    assert_eq!(d.edit_count(), edits, "keine Änderung gezählt");
+    assert_eq!(status(&d, keep), FeatureStatus::Ok);
+    d.check_invariants().unwrap();
+    // Ohne Abbruch gelingt derselbe Schritt.
+    let id = insert(
+        &mut d,
+        "Behälter",
+        compound_body(behaelter(1, 1, 20.0, true)),
+    );
+    assert_clean(&d, &[keep, id]);
+}
+
+#[test]
+fn abbruch_beim_ersetzen_hinterlaesst_nichts() {
+    let mut d = Document::new();
+    let id = insert(
+        &mut d,
+        "Behälter",
+        compound_body(behaelter(1, 1, 20.0, true)),
+    );
+    let (vorher, volumen) = (d.plugin_body(id).unwrap().clone(), body_volume(&d, id));
+    let (n, next, edits) = (d.features().len(), d.next_id(), d.edit_count());
+    let version = d.feature(id).unwrap().version();
+    let ops = vec![PluginBodyOp::Replace {
+        id,
+        name: "Behälter".into(),
+        body: compound_body(behaelter(2, 1, 30.0, true)),
+    }];
+    let e = apply_abgebrochen(&mut d, ops);
+    assert!(e.starts_with("cancelled: Schritt 2 (innen): "), "{e}");
+    assert_eq!(d.plugin_body(id), Some(&vorher), "Anleitung unverändert");
+    assert_eq!(d.feature(id).unwrap().version(), version);
+    assert!((body_volume(&d, id) - volumen).abs() < 1e-9);
+    assert_eq!((d.features().len(), d.next_id()), (n, next));
+    assert_eq!(d.edit_count(), edits, "keine Änderung gezählt");
+    assert_clean(&d, &[id]);
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn abbruch_im_bau_meldet_cancelled() {
+    let cancel = AtomicBool::new(false);
+    let _hook = cancel_after_steps_for_tests(1);
+    let r = build_recipe(
+        &AnalyticKernel::default(),
+        &NewRecipe::Compound(behaelter(1, 1, 20.0, true)),
+        0,
+        Some(&cancel),
+    );
+    match r {
+        Err(RecipeError::Cancelled(m)) => assert!(m.starts_with("Schritt 2 (innen): "), "{m}"),
+        other => panic!("{other:?}"),
+    }
+}
+
 // ---- Grenzen vor dem Bau (Review Task 4) ------------------------------------------------------
 
 /// Offene Kette aus `segments` Linien (2 Punkte je Linie).
@@ -572,6 +659,7 @@ fn punktegrenze_ueber_alle_schritte() {
         &AnalyticKernel::default(),
         &NewRecipe::Compound(r),
         0,
+        None,
     ));
     assert_eq!(
         m,
@@ -606,6 +694,7 @@ fn offene_kontur_ist_ungueltig() {
         &AnalyticKernel::default(),
         &NewRecipe::Compound(r),
         0,
+        None,
     ));
     assert_eq!(
         m,
@@ -630,6 +719,7 @@ fn zahlenbereich_je_schritt() {
         &AnalyticKernel::default(),
         &NewRecipe::Compound(r),
         0,
+        None,
     ));
     assert_eq!(
         m,
@@ -643,6 +733,7 @@ fn verbund_traegt_die_herkunft() {
         &AnalyticKernel::default(),
         &NewRecipe::Compound(behaelter(1, 1, 20.0, true)),
         7,
+        None,
     )
     .unwrap()
     .unwrap();

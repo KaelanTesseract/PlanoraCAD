@@ -461,7 +461,7 @@ impl Document {
         doc.marker = s.marker;
         doc.next_id = s.next_id;
         doc.carried_sketches = carry;
-        doc.recompute_features();
+        doc.recompute_features(None);
         // Gerechnete Skizzen haben ihren Eintrag schon abgegeben (`store`); es bleiben nur die
         // ohne Ergebnis (hinter dem Marker, zurückgerollt), bis sie wieder gerechnet werden.
         let features = &doc.features;

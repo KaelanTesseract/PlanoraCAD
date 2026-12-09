@@ -2642,6 +2642,7 @@ feature-err-step-shape-missing = Die STEP-Form { $id } fehlt im Dokument
 feature-err-step-shape = Die gespeicherte STEP-Form lässt sich nicht lesen: { $detail }
 feature-err-dependents = Folgende Features hängen davon ab: { $ids }
 feature-err-invalid-input = Ungültige Eingabe: { $detail }
+feature-err-cancelled = Berechnung abgebrochen
 feature-err-out-of-range = { $what } liegt außerhalb des darstellbaren Bereichs (Beträge höchstens { $max } { $unit })
 feature-err-parameter-in-use = { $name } wird in { $users } benutzt.
 feature-parts-name-taken = Es gibt schon eine Zeichnung mit dem Namen „{ $name }“.

@@ -43,6 +43,7 @@ use planora_plugin_host::runtime::{
 };
 use planora_plugin_host::{DocState, EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Die Abschnitte eines Dokuments (Kennung → Abschnitt).
@@ -211,6 +212,9 @@ pub struct PluginDocument {
     seen_schemas: HashMap<String, Option<u32>>,
     /// Wie oft [`publish_tab`] die Körperangaben neu gerechnet hat (für Prüfungen).
     body_scans: u64,
+    /// Abbruchmarke für den Bau von Verbund-Körpern in `insert-compound`/`replace-compound`,
+    /// geteilt mit den Diensten ([`PluginDocument::build_cancel`]).
+    build_cancel: Arc<AtomicBool>,
     /// Tabs, in denen ein Plug-in eben `on-edit-body` bekam, dessen Ereignisse (etwa „Dialog
     /// öffnen“) der Host noch nicht abgeholt hat: Bis dahin gilt das Bearbeiten als offen
     /// ([`crate::plugin_bodies::settle_edits`]).
@@ -232,7 +236,15 @@ impl PluginDocument {
             files: self.files.clone(),
             canvas: self.canvas.clone(),
             until: None,
+            build_cancel: self.build_cancel.clone(),
         }
+    }
+
+    /// Die Abbruchmarke des Verbund-Baus in `insert-compound`/`replace-compound`: Wer sie setzt,
+    /// beendet den laufenden Bau; das Plug-in erhält `cancelled: …`, der Körper kommt nicht in
+    /// den Schritt. Nach jedem Bau steht sie wieder auf „nicht abgebrochen“.
+    pub fn build_cancel(&self) -> Arc<AtomicBool> {
+        self.build_cancel.clone()
     }
 
     /// Für Prüfungen: eine kleinere Punktgrenze für `model.profiles` (Vorgabe
@@ -346,6 +358,8 @@ pub struct DocServices {
     /// Die harte Frist des laufenden Aufrufs (`model_deadline`), die jede Modellabfrage
     /// beendet (`sketches`, `profiles`, `profile`, `bodies`, `distance`, `interference`).
     until: Option<std::time::Instant>,
+    /// Abbruchmarke des Verbund-Baus ([`PluginDocument::build_cancel`]).
+    build_cancel: Arc<AtomicBool>,
 }
 
 /// Der Abschnitt als Wert für das Plug-in; ein beschädigter ist keiner.
@@ -555,6 +569,24 @@ impl DocServices {
         mesh_room(&b, plugin, &op)?;
         own_target(&mut b, plugin, body, false)?.bodies.push(op);
         Ok(())
+    }
+
+    /// Prüft und baut einen Verbund-Körper mit der Abbruchmarke; danach gilt die Marke als
+    /// verbraucht (ein später gesetztes Abbrechen trifft erst den nächsten Bau).
+    fn check_compound(
+        &self,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(String, NewPluginBody), String> {
+        let checked = crate::plugin_bodies::check_compound_body(
+            recipe,
+            props,
+            params,
+            Some(&self.build_cancel),
+        );
+        self.build_cancel.store(false, Ordering::Relaxed);
+        checked
     }
 
     /// Die harte Frist des laufenden Aufrufs ([`HostServices::model_deadline`]) als Abfrage für
@@ -855,7 +887,7 @@ impl HostServices for DocServices {
     ) -> Result<u64, String> {
         body_room(&mut lock(&self.shared), plugin)?;
         // Gebaut wird ohne Sperre (ein Verbund kann dauern).
-        let (name, body) = crate::plugin_bodies::check_compound_body(recipe, props, params)?;
+        let (name, body) = self.check_compound(recipe, props, params)?;
         self.insert_checked(plugin, name, body)
     }
 
@@ -868,7 +900,7 @@ impl HostServices for DocServices {
         params: Vec<u8>,
     ) -> Result<(), String> {
         own_target(&mut lock(&self.shared), plugin, body, false)?;
-        let (name, new) = crate::plugin_bodies::check_compound_body(recipe, props, params)?;
+        let (name, new) = self.check_compound(recipe, props, params)?;
         self.replace_checked(plugin, body, name, new)
     }
 

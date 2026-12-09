@@ -12,7 +12,44 @@ use planora_kernel::{
     Face, HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, Surface, revolve_chain,
 };
 use planora_math::{DMat4, DVec2, DVec3, Frame};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+thread_local! {
+    /// Nur für Prüfungen: Nach so vielen fertigen Schritten setzt [`build`] in diesem Thread die
+    /// übergebene Abbruchmarke, als hätte der Nutzer genau dann „Abbrechen“ gedrückt (einmalig).
+    static CANCEL_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Setzt im aufrufenden Thread bei nächster Gelegenheit die Abbruchmarke des Baus, sobald
+/// `steps` Schritte fertig sind (nur für Prüfungen; wirkt nur, wenn der Bau eine Marke hat).
+/// Gilt einmal, längstens bis der Wächter fällt.
+#[doc(hidden)]
+#[must_use]
+pub fn cancel_after_steps_for_tests(steps: usize) -> CancelAfterGuard {
+    CANCEL_AFTER.with(|c| c.set(Some(steps)));
+    CancelAfterGuard(())
+}
+
+/// Hebt [`cancel_after_steps_for_tests`] beim Fallen auf.
+#[doc(hidden)]
+pub struct CancelAfterGuard(());
+
+impl Drop for CancelAfterGuard {
+    fn drop(&mut self) {
+        CANCEL_AFTER.with(|c| c.set(None));
+    }
+}
+
+/// Setzt die Marke, wenn eine Prüfung den Abbruch nach `done` Schritten verlangt hat.
+fn cancel_for_tests(done: usize, cancel: Option<&AtomicBool>) {
+    if let Some(c) = cancel
+        && CANCEL_AFTER.with(|a| a.get()) == Some(done)
+    {
+        CANCEL_AFTER.with(|a| a.set(None));
+        c.store(true, Ordering::Relaxed);
+    }
+}
 
 /// Winkelabweichung, unter der eine Drehung als volle Umdrehung gilt (wie im Programm).
 const FULL_TURN_EPS_DEG: f64 = 1e-9;
@@ -75,6 +112,7 @@ pub fn build(
             _ => return Err(CompoundError::new(n, key, ErrorKind::Splits)),
         }
         body = Some(solid);
+        cancel_for_tests(n, cancel);
     }
     // `check_structure` lässt keine leere Anleitung durch, also gibt es einen Körper.
     body.ok_or_else(|| CompoundError::new(0, "", ErrorKind::Empty))

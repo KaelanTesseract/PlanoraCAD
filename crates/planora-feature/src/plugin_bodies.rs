@@ -23,6 +23,7 @@ use planora_step::{ImportOptions, ReadLimits, StepFile, import_bodies};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Größe von `params` in Bytes (höchstens 1 MiB).
 pub const MAX_PARAMS_BYTES: usize = 1 << 20;
@@ -221,12 +222,16 @@ pub enum NewRecipe {
 pub enum RecipeError {
     Unsupported(String),
     Invalid(String),
+    /// Der Bau wurde über die Abbruchmarke beendet (Vertrag `cancelled`).
+    Cancelled(String),
 }
 
 impl std::fmt::Display for RecipeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RecipeError::Unsupported(m) | RecipeError::Invalid(m) => f.write_str(m),
+            RecipeError::Unsupported(m) | RecipeError::Invalid(m) | RecipeError::Cancelled(m) => {
+                f.write_str(m)
+            }
         }
     }
 }
@@ -488,10 +493,12 @@ fn compound_reason(kind: &ErrorKind) -> String {
 }
 
 /// Fehler des Verbund-Baus als Ablehnung: „Schritt n (key): Grund“ mit der Einstufung, die
-/// `planora-compound` mitgibt (`unsupported` oder `invalid-recipe`).
+/// `planora-compound` mitgibt (`unsupported` oder `invalid-recipe`); ein Abbruch ist `cancelled`.
 fn compound_error(e: CompoundError) -> RecipeError {
     let text = step_text(e.step, &e.key, compound_reason(&e.kind));
-    if e.unsupported {
+    if e.kind == ErrorKind::Cancelled {
+        RecipeError::Cancelled(text)
+    } else if e.unsupported {
         RecipeError::Unsupported(text)
     } else {
         RecipeError::Invalid(text)
@@ -536,10 +543,14 @@ pub fn check_compound_recipe(r: &CompoundRecipe) -> Result<(), RecipeError> {
 
 /// Baut den Körper (Herkunft `origin` an allen Flächen); dieselbe Funktion prüft beim Schreiben
 /// (`origin = 0`) und baut beim Rechnen. Netz: `Ok(None)` nach der Ausdehnungsprüfung.
+/// `cancel` beendet den Bau eines Verbunds zwischen den Schritten und in den Booleschen Schritten
+/// mit [`RecipeError::Cancelled`] (Verrunden und Fase laufen zu Ende); wer keine Marke hat,
+/// übergibt `None`. Die einfachen Anleitungen sind kurz und prüfen die Marke nicht.
 pub fn build_recipe(
     kernel: &AnalyticKernel,
     recipe: &NewRecipe,
     origin: u64,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Option<Solid>, RecipeError> {
     RECIPE_BUILDS.with(|c| c.set(c.get() + 1));
     check_recipe_range(recipe)?;
@@ -585,7 +596,7 @@ pub fn build_recipe(
         }
         NewRecipe::Compound(r) => {
             check_compound(kernel, r)?;
-            planora_compound::build(kernel, r, None).map_err(compound_error)?
+            planora_compound::build(kernel, r, cancel).map_err(compound_error)?
         }
     };
     check_extent(&solid).map_err(|e| invalid(e.to_string()))?;
@@ -744,8 +755,9 @@ pub struct NewPluginBody {
 pub struct Probe(Option<Arc<Solid>>);
 
 /// Baut die Anleitung zur Probe (Herkunft 0) und hält das Ergebnis für [`NewPluginBody::probed`].
-pub fn probe_recipe(recipe: &NewRecipe) -> Result<Probe, RecipeError> {
-    build_recipe(&AnalyticKernel::default(), recipe, 0).map(|s| Probe(s.map(Arc::new)))
+/// `cancel` wie bei [`build_recipe`].
+pub fn probe_recipe(recipe: &NewRecipe, cancel: Option<&AtomicBool>) -> Result<Probe, RecipeError> {
+    build_recipe(&AnalyticKernel::default(), recipe, 0, cancel).map(|s| Probe(s.map(Arc::new)))
 }
 
 impl NewPluginBody {
@@ -896,6 +908,7 @@ fn recipe_refusal(e: RecipeError) -> FeatureError {
     match e {
         RecipeError::Unsupported(m) => refuse_with(codes::UNSUPPORTED, m),
         RecipeError::Invalid(m) => refuse_with(codes::INVALID_RECIPE, m),
+        RecipeError::Cancelled(m) => refuse_with(codes::CANCELLED, m),
     }
 }
 
@@ -1095,6 +1108,7 @@ impl Document {
         &self,
         name: &str,
         body: &NewPluginBody,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Option<Arc<Solid>>, FeatureError> {
         if body.params.len() > MAX_PARAMS_BYTES {
             return Err(refuse(codes::PARAMS_TOO_LARGE));
@@ -1108,7 +1122,7 @@ impl Document {
         .map_err(recipe_refusal)?;
         match &body.probe {
             Some(Probe(solid)) => Ok(solid.clone()),
-            None => Ok(build_recipe(&self.kernel, &body.recipe, 0)
+            None => Ok(build_recipe(&self.kernel, &body.recipe, 0, cancel)
                 .map_err(recipe_refusal)?
                 .map(Arc::new)),
         }
@@ -1197,13 +1211,26 @@ impl Document {
         owner_name: &str,
         ops: Vec<PluginBodyOp>,
     ) -> Result<(), FeatureError> {
+        self.apply_plugin_bodies_cancellable(owner, owner_name, ops, None)
+    }
+
+    /// Wie [`Document::apply_plugin_bodies`], mit Abbruchmarke für das Bauen (Probe und
+    /// Neuberechnung). Ein Abbruch ist ein Abbruch des ganzen Befehls: Das Dokument bleibt, wie es
+    /// war, und der Fehler trägt die Kennung `cancelled`.
+    pub fn apply_plugin_bodies_cancellable(
+        &mut self,
+        owner: &str,
+        owner_name: &str,
+        ops: Vec<PluginBodyOp>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(), FeatureError> {
         if ops.is_empty() {
             return Ok(());
         }
         if ops.len() > MAX_BODY_OPS {
             return Err(refuse(codes::TOO_MANY_BODIES));
         }
-        let probes = self.check_plugin_ops(owner, &ops)?;
+        let probes = self.check_plugin_ops(owner, &ops, cancel)?;
         let backup = (self.snapshot(), self.counters());
         // Die Probekörper gelten nur für diesen Schritt; das Dokument rechnet erst nach allen
         // Änderungen einmal neu (nicht nach jedem `insert`).
@@ -1215,7 +1242,11 @@ impl Document {
             Ok(touched) => touched,
             Err(e) => return Err(self.undo_plugin_ops(backup, e)),
         };
-        self.recompute();
+        let report = self.recompute_cancellable(cancel);
+        if !report.cancelled.is_empty() {
+            let e = refuse_with(codes::CANCELLED, FeatureError::Cancelled);
+            return Err(self.undo_plugin_ops(backup, e));
+        }
         let refused = touched.iter().find_map(|id| {
             let f = self.feature(*id)?;
             match &f.status {
@@ -1273,6 +1304,7 @@ impl Document {
         &self,
         owner: &str,
         ops: &[PluginBodyOp],
+        cancel: Option<&AtomicBool>,
     ) -> Result<Vec<Option<Arc<Solid>>>, FeatureError> {
         let mut probes: Vec<Option<Arc<Solid>>> = Vec::with_capacity(ops.len());
         let mut next = self.next_id;
@@ -1289,7 +1321,7 @@ impl Document {
                     }
                     next = next.saturating_add(1);
                     inserted.push(*id);
-                    probes.push(self.check_new_body(name, body)?);
+                    probes.push(self.check_new_body(name, body, cancel)?);
                     new_shapes.extend(recipe_shape(&body.recipe));
                 }
                 PluginBodyOp::Replace { id, name, body } => {
@@ -1299,7 +1331,7 @@ impl Document {
                     if !inserted.contains(id) {
                         self.owned_plugin_body(*id, owner)?;
                     }
-                    probes.push(self.check_new_body(name, body)?);
+                    probes.push(self.check_new_body(name, body, cancel)?);
                     new_shapes.extend(recipe_shape(&body.recipe));
                 }
                 PluginBodyOp::Remove { id } => {

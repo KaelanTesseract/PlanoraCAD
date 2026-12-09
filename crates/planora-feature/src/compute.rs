@@ -5,7 +5,7 @@ use crate::model::{
     BlendArt, BodyRef, CopySource, Document, EdgeCopy, FeatureId, FeatureKind, MAX_MESH_SCALE,
     MIN_MESH_SCALE, ProfileSel, ROTATION_NORM_TOL, SketchFeature, SketchPlane,
 };
-use crate::plugin_bodies::{NewRecipe, PluginRecipe, build_recipe};
+use crate::plugin_bodies::{NewRecipe, PluginRecipe, RecipeError, build_recipe};
 use crate::refs::{FaceRef, first_face, resolve_edge, resolve_face};
 use planora_exchange::{ExchangeMesh, MeshTransform};
 use planora_i18n::tr;
@@ -23,6 +23,7 @@ use planora_sketch::{
     ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered,
     plane_of_face, revolve_profile,
 };
+use std::sync::atomic::AtomicBool;
 
 /// Größter Betrag einer Koordinate oder eines Maßes in mm (wie
 /// [`planora_sketch::model::MAX_COORD`]): Darüber ist der Abstand benachbarter `f64`-Werte größer
@@ -70,13 +71,15 @@ impl Computed {
 }
 
 /// Berechnet das Feature an Position `idx` aus den Körpern `visible` (sichtbar vor ihm).
+/// `cancel` beendet den Bau eines Verbund-Körpers mit [`FeatureError::Cancelled`].
 pub(crate) fn compute_feature(
     doc: &Document,
     idx: usize,
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     check_parameters(&doc.features[idx].kind)?;
-    let computed = compute_unchecked(doc, idx, visible)?;
+    let computed = compute_unchecked(doc, idx, visible, cancel)?;
     for body in &computed.bodies {
         check_extent(body)?;
     }
@@ -339,6 +342,7 @@ fn compute_unchecked(
     doc: &Document,
     idx: usize,
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     let feature = &doc.features[idx];
     let id = feature.id;
@@ -483,8 +487,10 @@ fn compute_unchecked(
             // wird übernommen statt noch einmal gebaut.
             let solid = match crate::plugin_bodies::take_probe(id, feature.version) {
                 Some(solid) => Some(solid),
-                None => build_recipe(kernel, &new, id.0)
-                    .map_err(|e| FeatureError::InvalidInput(e.to_string()))?,
+                None => build_recipe(kernel, &new, id.0, cancel).map_err(|e| match e {
+                    RecipeError::Cancelled(_) => FeatureError::Cancelled,
+                    e => FeatureError::InvalidInput(e.to_string()),
+                })?,
             };
             Ok(Computed::bodies(solid.into_iter().collect()))
         }

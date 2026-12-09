@@ -778,3 +778,92 @@ fn schritt_entfernt_alles() {
         assert!(!e.unsupported);
     }
 }
+
+#[test]
+fn abbruch_nach_dem_ersten_schritt() {
+    // Die Marke fällt, sobald Schritt 1 fertig ist: Schritt 2 baut nicht mehr.
+    let cancel = AtomicBool::new(false);
+    let _hook = cancel_after_steps_for_tests(1);
+    let e = build(&k(), &recipe(block_mit_tasche_rezept()), Some(&cancel)).unwrap_err();
+    assert_eq!((e.step, e.key.as_str()), (2, "tasche"));
+    assert_eq!(e.kind, ErrorKind::Cancelled);
+    assert!(!e.unsupported);
+}
+
+/// Platte mit vielen getrennten Löchern: die Kopien werden nur zusammengelegt, das Ausschneiden
+/// ist eine einzige, lange Boolesche Operation.
+fn lochplatte(n: u32) -> CompoundRecipe {
+    let size = 20.0 * f64::from(n);
+    recipe(vec![
+        extrude(
+            "platte",
+            StepOp::New,
+            Frame::WORLD,
+            rect(0.0, 0.0, size, size),
+            10.0,
+        ),
+        copies(
+            reverse(extrude(
+                "loch",
+                StepOp::Cut,
+                at_z(10.0),
+                circle(10.0, 10.0, 3.0),
+                5.0,
+            )),
+            Copies::Grid {
+                count1: n,
+                count2: n,
+                step1: 20.0,
+                step2: 20.0,
+            },
+        ),
+    ])
+}
+
+/// Nur die Löcher (erster Schritt, keine Boolesche Operation): die Zeit vor dem Ausschneiden.
+fn nur_loecher(n: u32) -> CompoundRecipe {
+    let mut r = lochplatte(n);
+    r.steps.remove(0);
+    if let Step::Shape(s) = &mut r.steps[0] {
+        s.op = StepOp::New;
+    }
+    r
+}
+
+#[test]
+fn abbruch_greift_mitten_im_booleschen_schritt() {
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+    let n = 12;
+    // Zeit ohne Abbruch: vor dem Ausschneiden (Formteile bauen, zusammenlegen) und gesamt.
+    let t = Instant::now();
+    let _ = build(&k(), &nur_loecher(n), None);
+    let vorher = t.elapsed();
+    let t = Instant::now();
+    build(&k(), &lochplatte(n), None).unwrap();
+    let gesamt = t.elapsed();
+    let boolesch = gesamt.saturating_sub(vorher);
+    assert!(
+        boolesch > vorher * 3,
+        "das Ausschneiden muss den Schritt bestimmen: vorher {vorher:?}, gesamt {gesamt:?}"
+    );
+    // Die Marke fällt, wenn das Ausschneiden schon ein Viertel seiner Zeit läuft.
+    let cancel = AtomicBool::new(false);
+    let warte = vorher * 2 + boolesch / 4;
+    let t = Instant::now();
+    let e = std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(warte);
+            cancel.store(true, Ordering::Relaxed);
+        });
+        build(&k(), &lochplatte(n), Some(&cancel)).unwrap_err()
+    });
+    let bis_ende = t.elapsed();
+    assert_eq!((e.step, e.kind), (2, ErrorKind::Cancelled));
+    // Gemessen bis zum Ende des Scopes (der Thread endet nach `warte`). Griffe der Abbruch erst
+    // nach dem Schritt, dauerte es `gesamt`; gefordert ist weniger als die halbe Restzeit.
+    assert!(
+        bis_ende < warte + boolesch / 2,
+        "Abbruch erst nach {bis_ende:?} (Marke nach {warte:?}, Ausschneiden {boolesch:?})"
+    );
+}

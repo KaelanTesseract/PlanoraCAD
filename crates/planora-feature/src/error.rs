@@ -49,6 +49,9 @@ pub enum FeatureError {
         name: String,
         users: Vec<String>,
     },
+    /// Die Berechnung wurde über die Abbruchmarke beendet (Status „Berechnung abgebrochen“);
+    /// wird nicht als Fehlschlag gemerkt, ein späteres Neuberechnen rechnet wieder.
+    Cancelled,
     /// Umordnen in der Zeitleiste abgelehnt ([`crate::Document::move_steps`]); nichts geändert.
     MoveRefused(crate::MoveRefusal),
 }
@@ -101,6 +104,7 @@ impl fmt::Display for FeatureError {
                 unit = planora_i18n::unit_symbol()
             ),
             FeatureError::Formula(m) => m.clone(),
+            FeatureError::Cancelled => tr!("feature-err-cancelled"),
             FeatureError::ParameterInUse { name, users } => tr!(
                 "feature-err-parameter-in-use",
                 name = name.as_str(),
