@@ -14,7 +14,7 @@ use planora_app::plugin_document;
 use planora_app::plugins::{self, Plugins};
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, theme};
-use planora_feature::{FeatureId, PluginRecipe};
+use planora_feature::{FeatureId, FeatureStatus, PluginRecipe};
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
@@ -313,4 +313,129 @@ fn abbruch_beim_ersetzen_meldet_cancelled_und_hinterlaesst_nichts() {
     let m = fall(&mut ws, &ctx, "verbund-volumen");
     let v: f64 = zahl_nach(&m, "verbund-volumen").parse().unwrap();
     assert!((v - 18_500.0).abs() < 1e-3, "{v}");
+}
+
+// ---- Teil 2: Vorbau im Hintergrund (Vorschlag A) ------------------------------------------
+
+/// Ein Bild mit dem Vorbau der Verbund-Körper und den Schritten für Rückgängig, wie in
+/// `PlanoraApp::update`.
+fn bild_vorbau(ws: &mut Workspace, ctx: &egui::Context) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| {
+        ws.serve_compound_builds(ui.ctx());
+        ws.observe_history(false);
+    });
+    out.drop_without_applying_deltas();
+}
+
+/// Bilder, bis kein Vorbau mehr läuft (höchstens 60 s); `abbrechen` bricht ihn im ersten Bild
+/// nach dem Start ab.
+fn vorbau_abwarten(ws: &mut Workspace, ctx: &egui::Context, abbrechen: bool) {
+    let start = Instant::now();
+    bild_vorbau(ws, ctx);
+    assert!(ws.active_tab().compound_build_running(), "Vorbau gestartet");
+    if abbrechen {
+        // Wie Esc mitten im Bau: Der erste Schritt ist fertig, der zweite wird abgebrochen.
+        ws.active_tab().cancel_compound_build();
+    }
+    while ws.active_tab().compound_build_running() {
+        assert!(start.elapsed() < Duration::from_secs(60), "Vorbau zu lange");
+        std::thread::sleep(Duration::from_millis(5));
+        bild_vorbau(ws, ctx);
+    }
+    // Ein weiteres Bild: Ein Befehl wird erst nach dem Vorbau ein Schritt.
+    bild_vorbau(ws, ctx);
+}
+
+fn status(ws: &Workspace, id: u64) -> FeatureStatus {
+    ws.active_tab()
+        .state
+        .document
+        .feature(FeatureId(id))
+        .unwrap()
+        .status
+        .clone()
+}
+
+fn abgebrochen() -> FeatureStatus {
+    FeatureStatus::Error(planora_feature::FeatureError::Cancelled.to_string())
+}
+
+#[test]
+fn wiederholen_baut_den_verbund_im_hintergrund() {
+    let (mut ws, ctx) = arbeitsbereich("vorbau-wiederholen");
+    let id = verbund_einfuegen(&mut ws, &ctx);
+    ws.active_tab_mut().undo().unwrap();
+    // Wiederholen: Der Verbund fehlt im aktuellen Stand, er muss gebaut werden. Das Dokument
+    // rechnet bis davor und wartet auf den Vorbau.
+    ws.active_tab_mut().redo().unwrap();
+    assert_eq!(status(&ws, id), FeatureStatus::NotComputed);
+    assert!(ws.active_tab().state.bodies.is_empty());
+    vorbau_abwarten(&mut ws, &ctx, false);
+    assert_eq!(status(&ws, id), FeatureStatus::Ok);
+    assert_eq!(ws.active_tab().state.bodies.len(), 1, "in der Ansicht");
+    assert_eq!(schritte(&ws), 1, "Wiederholen ist kein neuer Schritt");
+    let m = fall(&mut ws, &ctx, "verbund-volumen");
+    let v: f64 = zahl_nach(&m, "verbund-volumen").parse().unwrap();
+    assert!((v - 18_500.0).abs() < 1e-3, "{v}");
+}
+
+#[test]
+fn abbruch_beim_wiederholen_laesst_das_dokument_gueltig() {
+    let (mut ws, ctx) = arbeitsbereich("vorbau-abbruch");
+    let id = verbund_einfuegen(&mut ws, &ctx);
+    ws.active_tab_mut().undo().unwrap();
+    ws.active_tab_mut().redo().unwrap();
+    vorbau_abwarten(&mut ws, &ctx, true);
+    assert_eq!(status(&ws, id), abgebrochen());
+    assert!(
+        ws.active_tab().state.bodies.is_empty(),
+        "kein halber Körper"
+    );
+    assert_eq!(schritte(&ws), 1, "Wiederholen bleibt, kein neuer Schritt");
+    ws.active_tab().state.document.check_invariants().unwrap();
+}
+
+#[test]
+fn abbruch_eines_befehls_nimmt_ihn_zurueck() {
+    let (mut ws, ctx) = arbeitsbereich("vorbau-befehl");
+    let id = verbund_einfuegen(&mut ws, &ctx);
+    // Unterdrücken ist ein Schritt; danach braucht das Aufheben einen Neubau.
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_suppressed(FeatureId(id), true)
+        .unwrap();
+    bild_vorbau(&mut ws, &ctx);
+    assert_eq!(schritte(&ws), 2);
+    // Der Befehl „Unterdrückung aufheben“ löst den Bau aus; abgebrochen bleibt nichts von ihm.
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_suppressed(FeatureId(id), false)
+        .unwrap();
+    vorbau_abwarten(&mut ws, &ctx, true);
+    assert_eq!(
+        schritte(&ws),
+        2,
+        "kein Schritt für den abgebrochenen Befehl"
+    );
+    assert_eq!(
+        status(&ws, id),
+        FeatureStatus::Suppressed,
+        "wie vor dem Befehl"
+    );
+    // Derselbe Befehl ohne Abbruch: ein Schritt, der Körper steht.
+    ws.active_tab_mut()
+        .state
+        .document
+        .set_suppressed(FeatureId(id), false)
+        .unwrap();
+    vorbau_abwarten(&mut ws, &ctx, false);
+    assert_eq!(schritte(&ws), 3, "genau ein Schritt");
+    assert_eq!(status(&ws, id), FeatureStatus::Ok);
+    assert_eq!(ws.active_tab().state.bodies.len(), 1);
 }

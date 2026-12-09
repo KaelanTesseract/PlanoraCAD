@@ -4829,6 +4829,14 @@ interference-mesh-note = Netzkörper werden nicht geprüft: { $names }
 interference-too-few = Mindestens zwei prüfbare Körper sind nötig.
 interference-none-found = Keine Interferenzen gefunden
 interference-running = Interferenzen werden berechnet …
+compound-build-running = { $n ->
+    [one] Ein Verbund-Körper wird berechnet …
+   *[other] { $n } Verbund-Körper werden berechnet …
+}
+compound-build-hint = Abbrechen lässt das Dokument stehen; die Körper zeigen dann „Berechnung abgebrochen“.
+compound-build-hint-command = Abbrechen nimmt den Befehl zurück.
+compound-build-command-cancelled = Befehl abgebrochen: Das Dokument ist unverändert.
+compound-build-locked = Verbund-Körper werden noch berechnet.
 interference-results-title = Interferenzergebnisse
 interference-results-count = { $n ->
     [one] 1 Interferenz gefunden

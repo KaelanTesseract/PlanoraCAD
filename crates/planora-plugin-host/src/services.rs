@@ -210,7 +210,8 @@ pub trait HostServices: Send {
     /// Die harte Frist des Hauptaufrufs, vor jeder Modellabfrage gemeldet (`model_sketches`,
     /// `model_profiles`, `model_profile`, `model_bodies`, `model_distance`, `model_interference`):
     /// eine Abfrage mit Schleife bricht ab, sobald sie erreicht ist (während eines Dienstes greift
-    /// die Epochen-Frist nicht).
+    /// die Epochen-Frist nicht). Ebenso vor `bodies_insert_compound`/`bodies_replace_compound`:
+    /// Der Bau endet rechtzeitig vor der Frist mit `cancelled`.
     fn model_deadline(&mut self, _plugin: &str, _until: std::time::Instant) {}
     /// Kleinster Abstand zweier Körper in mm (0 bei Berührung und Durchdringung).
     fn model_distance(&mut self, _plugin: &str, _a: u64, _b: u64) -> Result<f64, String> {

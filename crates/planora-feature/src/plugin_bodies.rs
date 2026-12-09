@@ -552,6 +552,17 @@ pub fn build_recipe(
     origin: u64,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<Solid>, RecipeError> {
+    build_recipe_observed(kernel, recipe, origin, cancel, &mut || {})
+}
+
+/// Wie [`build_recipe`]; `step_done` läuft nach jedem fertigen Schritt eines Verbunds.
+fn build_recipe_observed(
+    kernel: &AnalyticKernel,
+    recipe: &NewRecipe,
+    origin: u64,
+    cancel: Option<&AtomicBool>,
+    step_done: &mut dyn FnMut(),
+) -> Result<Option<Solid>, RecipeError> {
     RECIPE_BUILDS.with(|c| c.set(c.get() + 1));
     check_recipe_range(recipe)?;
     let solid = match recipe {
@@ -596,7 +607,8 @@ pub fn build_recipe(
         }
         NewRecipe::Compound(r) => {
             check_compound(kernel, r)?;
-            planora_compound::build(kernel, r, cancel).map_err(compound_error)?
+            planora_compound::build_observed(kernel, r, cancel, step_done)
+                .map_err(compound_error)?
         }
     };
     check_extent(&solid).map_err(|e| invalid(e.to_string()))?;
@@ -852,6 +864,107 @@ pub(crate) fn take_probe(id: FeatureId, version: u64) -> Option<Solid> {
     let mut solid = Arc::try_unwrap(shared).unwrap_or_else(|a| (*a).clone());
     solid.assign_origin(id.0);
     Some(solid)
+}
+
+/// Liegt für das Feature `id` in der Version `version` ein Körper der Probe bereit?
+pub(crate) fn has_probe(id: FeatureId, version: u64) -> bool {
+    PROBES.with(|p| p.borrow().contains_key(&(id.0, version)))
+}
+
+/// Ein Verbund-Körper, den das Neuberechnen bauen müsste, solange das Dokument das Bauen
+/// zurückstellt ([`Document::set_defer_compound_builds`]): die Aufgabe eines Vorbaus im
+/// Hintergrund.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompoundBuild {
+    pub id: FeatureId,
+    pub recipe: CompoundRecipe,
+}
+
+/// Zustand der zurückgestellten Verbund-Bauten eines Dokuments.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CompoundBuilds {
+    /// Stellt das Neuberechnen den Bau von Verbund-Körpern zurück?
+    pub(crate) defer: bool,
+    /// Die Features, deren Bau das letzte Neuberechnen zurückgestellt hat.
+    pub(crate) pending: Vec<FeatureId>,
+    /// Fertige Körper (Herkunft der Feature-Kennung) oder Fehlertexte, mit der Anleitung, aus
+    /// der sie stammen; gelten nur für genau diese Anleitung.
+    pub(crate) prebuilt: HashMap<FeatureId, (CompoundRecipe, Result<Arc<Solid>, String>)>,
+    /// Features, deren Bau abgebrochen wurde: Status „Berechnung abgebrochen“ beim nächsten
+    /// Neuberechnen.
+    pub(crate) cancelled: std::collections::HashSet<FeatureId>,
+}
+
+impl CompoundBuilds {
+    /// Der vorgebaute Körper bzw. Fehler für das Feature `id` mit der Anleitung `recipe`.
+    pub(crate) fn prebuilt(
+        &self,
+        id: FeatureId,
+        recipe: &CompoundRecipe,
+    ) -> Option<&Result<Arc<Solid>, String>> {
+        self.prebuilt
+            .get(&id)
+            .filter(|(r, _)| r == recipe)
+            .map(|(_, s)| s)
+    }
+}
+
+/// Ergebnis eines Vorbaus ([`prebuild_compounds`]) für [`Document::finish_compound_builds`]:
+/// je Feature der Körper (Herkunft der Feature-Kennung) oder der Fehlertext, dazu die
+/// abgebrochenen Features.
+#[derive(Clone, Debug, Default)]
+pub struct PrebuiltBodies {
+    pub(crate) built: Vec<(FeatureId, CompoundRecipe, Result<Arc<Solid>, String>)>,
+    pub(crate) cancelled: Vec<FeatureId>,
+}
+
+impl PrebuiltBodies {
+    /// Alle `builds` gelten als abgebrochen (Status „Berechnung abgebrochen“).
+    pub fn cancelled(builds: &[CompoundBuild]) -> PrebuiltBodies {
+        PrebuiltBodies {
+            built: Vec::new(),
+            cancelled: builds.iter().map(|b| b.id).collect(),
+        }
+    }
+
+    /// Die abgebrochenen Features.
+    pub fn cancelled_ids(&self) -> &[FeatureId] {
+        &self.cancelled
+    }
+}
+
+/// Baut die Verbund-Körper `builds` (im Hintergrund-Thread des Programms): `cancel` beendet den
+/// laufenden Bau in einem Booleschen Schritt oder zwischen den Schritten, alle übrigen gelten
+/// dann ebenfalls als abgebrochen; `step_done` läuft nach jedem fertigen Schritt.
+pub fn prebuild_compounds(
+    builds: Vec<CompoundBuild>,
+    cancel: &AtomicBool,
+    step_done: &mut dyn FnMut(),
+) -> PrebuiltBodies {
+    let kernel = AnalyticKernel::default();
+    let mut out = PrebuiltBodies::default();
+    for b in builds {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            out.cancelled.push(b.id);
+            continue;
+        }
+        let recipe = NewRecipe::Compound(b.recipe);
+        let built = build_recipe_observed(&kernel, &recipe, b.id.0, Some(cancel), step_done);
+        let NewRecipe::Compound(r) = recipe else {
+            unreachable!("oben gebaut")
+        };
+        match built {
+            Ok(solid) => {
+                let solid = solid
+                    .map(Arc::new)
+                    .ok_or_else(|| FeatureError::ImplausibleResult.to_string());
+                out.built.push((b.id, r, solid));
+            }
+            Err(RecipeError::Cancelled(_)) => out.cancelled.push(b.id),
+            Err(e) => out.built.push((b.id, r, Err(e.to_string()))),
+        }
+    }
+    out
 }
 
 /// Räumt die gemerkten Körper am Ende eines Schritts (auch bei Fehlern) weg.
@@ -1193,6 +1306,88 @@ impl Document {
             },
             NewRecipe::Compound(r) => PluginRecipe::Compound(r),
         })
+    }
+
+    /// Stellt das Neuberechnen den Bau von Verbund-Körpern zurück? Dann endet jedes Neuberechnen
+    /// vor dem ersten Verbund, der gebaut werden müsste (ohne Körper der Probe, ohne Vorbau);
+    /// er und alle Features dahinter bleiben ungerechnet ([`FeatureStatus::NotComputed`]), bis
+    /// das Programm sie im Hintergrund gebaut hat ([`Document::pending_compound_builds`],
+    /// [`prebuild_compounds`], [`Document::finish_compound_builds`]). So friert die Oberfläche
+    /// bei einem langen Bau nicht ein. Gehört nicht zum Zustand; Rückgängig übernimmt es.
+    pub fn set_defer_compound_builds(&mut self, defer: bool) {
+        self.compound_builds.defer = defer;
+    }
+
+    /// Siehe [`Document::set_defer_compound_builds`].
+    pub fn defers_compound_builds(&self) -> bool {
+        self.compound_builds.defer
+    }
+
+    /// Die Verbund-Körper, deren Bau das letzte Neuberechnen zurückgestellt hat (leer: alles
+    /// gerechnet).
+    pub fn pending_compound_builds(&self) -> Vec<CompoundBuild> {
+        self.compound_builds
+            .pending
+            .iter()
+            .filter_map(|id| {
+                let FeatureKind::PluginBody(b) = &self.feature(*id)?.kind else {
+                    return None;
+                };
+                let PluginRecipe::Compound(r) = &b.recipe else {
+                    return None;
+                };
+                Some(CompoundBuild {
+                    id: *id,
+                    recipe: r.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Übernimmt einen Vorbau und rechnet neu: Gebaute Körper gelten für ihre Anleitung,
+    /// abgebrochene Features bekommen den Status „Berechnung abgebrochen“ (nicht als
+    /// Fehlschlag gemerkt: ein späteres Neuberechnen baut sie wieder).
+    pub fn finish_compound_builds(&mut self, p: PrebuiltBodies) -> crate::RecomputeReport {
+        for (id, recipe, solid) in p.built {
+            self.compound_builds.prebuilt.insert(id, (recipe, solid));
+        }
+        self.compound_builds.cancelled.extend(p.cancelled);
+        self.recompute()
+    }
+
+    /// Muss das Feature an `idx` einen Verbund bauen (keine Probe, kein Vorbau, kein Abbruch)?
+    pub(crate) fn needs_compound_build(&self, idx: usize) -> bool {
+        let f = &self.features[idx];
+        let FeatureKind::PluginBody(b) = &f.kind else {
+            return false;
+        };
+        let PluginRecipe::Compound(r) = &b.recipe else {
+            return false;
+        };
+        !has_probe(f.id, f.version)
+            && self.compound_builds.prebuilt(f.id, r).is_none()
+            && !self.compound_builds.cancelled.contains(&f.id)
+    }
+
+    /// Die fertigen Verbund-Körper dieses Dokuments für einen Neubau aus einem Bild
+    /// ([`Document::restore`]), mit dem Schalter zum Zurückstellen.
+    pub(crate) fn carried_compounds(&self) -> CompoundBuilds {
+        let mut out = CompoundBuilds {
+            defer: self.compound_builds.defer,
+            ..Default::default()
+        };
+        for f in &self.features {
+            let (FeatureKind::PluginBody(b), Some(res), FeatureStatus::Ok) =
+                (&f.kind, &f.result, &f.status)
+            else {
+                continue;
+            };
+            if let (PluginRecipe::Compound(r), [body]) = (&b.recipe, res.bodies.as_slice()) {
+                out.prebuilt
+                    .insert(f.id, (r.clone(), Ok(Arc::new(body.clone()))));
+            }
+        }
+        out
     }
 
     /// Wendet alle Änderungen eines Schritts an (alles oder nichts, wie `add_step_bodies`):

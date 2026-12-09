@@ -23,6 +23,9 @@ pub struct RecomputeReport {
     /// Features, deren Bau die Abbruchmarke beendet hat (auch in `computed`): Status
     /// „Berechnung abgebrochen“, nicht als Fehlschlag gemerkt.
     pub cancelled: Vec<FeatureId>,
+    /// Verbund-Körper, deren Bau zurückgestellt ist ([`Document::set_defer_compound_builds`]);
+    /// das Neuberechnen endete vor dem ersten von ihnen.
+    pub deferred: Vec<FeatureId>,
 }
 
 /// Ein sichtbarer Körper mit Verweis, Geometrie und Anzeigename.
@@ -203,6 +206,7 @@ impl Document {
     pub(crate) fn recompute_features(&mut self, cancel: Option<&AtomicBool>) -> RecomputeReport {
         RECOMPUTE_RUNS.with(|c| c.set(c.get() + 1));
         self.apply_formula_pass();
+        self.compound_builds.pending.clear();
         let mut report = RecomputeReport::default();
         for idx in 0..self.features.len() {
             let id = self.features[idx].id;
@@ -267,6 +271,11 @@ impl Document {
                 report.reused.push(id);
                 continue;
             }
+            if self.compound_builds.defer && self.needs_compound_build(idx) {
+                // Ein langer Bau: Hier endet die Rechnung, das Programm baut im Hintergrund.
+                report.deferred = self.defer_compounds_from(idx);
+                break;
+            }
             match compute_feature(self, idx, &visible, cancel) {
                 Ok(computed) => {
                     let result_version = self.bump();
@@ -292,6 +301,11 @@ impl Document {
             }
             report.computed.push(id);
         }
+        if report.deferred.is_empty() {
+            // Vorbau und Abbrüche gelten genau für eine vollständige Rechnung.
+            self.compound_builds.prebuilt.clear();
+            self.compound_builds.cancelled.clear();
+        }
         // Warnungen gelten nur für berechnete Features (Ergebnis übernommen oder neu).
         for f in &mut self.features {
             f.warning = match (&f.status, &f.result) {
@@ -300,6 +314,31 @@ impl Document {
             };
         }
         report
+    }
+
+    /// Stellt die Rechnung ab `idx` zurück (dort steht ein Verbund, der gebaut werden muss): Die
+    /// Features ab hier bleiben ungerechnet, ihre alten Ergebnisse unangetastet. Liefert alle
+    /// aktiven Verbund-Körper ab `idx`, die gebaut werden müssten, und merkt sie sich.
+    fn defer_compounds_from(&mut self, idx: usize) -> Vec<FeatureId> {
+        let mut pending = Vec::new();
+        for j in idx..self.features.len() {
+            let f = &self.features[j];
+            let active = j < self.marker && !f.suppressed && f.issue.is_none();
+            let current = f
+                .result
+                .as_ref()
+                .is_some_and(|r| r.key == self.cache_key(j, &[]));
+            if active && (j == idx || !current) && self.needs_compound_build(j) {
+                pending.push(f.id);
+            }
+        }
+        for f in &mut self.features[idx..] {
+            if f.status != FeatureStatus::Suppressed {
+                f.status = FeatureStatus::NotComputed;
+            }
+        }
+        self.compound_builds.pending = pending.clone();
+        pending
     }
 
     /// Sichtbare Körper in der Reihenfolge der Zeitleiste (Ergebnisse von Verschieben und

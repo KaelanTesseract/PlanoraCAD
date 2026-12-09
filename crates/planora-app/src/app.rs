@@ -3893,6 +3893,8 @@ impl eframe::App for PlanoraApp {
             ctx.request_repaint();
         }
         self.ws.serve_sketch_clip();
+        // Verbund-Körper im Hintergrund bauen (vor den Schritten: ein Befehl wird erst danach einer).
+        self.ws.serve_compound_builds(&ctx);
         let gesture = ctx.input(|i| i.pointer.any_down())
             || viewport::typing_for_history(&ctx)
             || crate::history_bar::is_playing(&ctx);

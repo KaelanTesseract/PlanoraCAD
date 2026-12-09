@@ -1300,6 +1300,8 @@ impl AppState {
             fonts: None,
             text_memory: Default::default(),
         };
+        // Verbund-Körper baut die Oberfläche im Hintergrund ([`crate::compound_build`]).
+        state.document.set_defer_compound_builds(true);
         state.rebuild_scene();
         state
     }
@@ -1377,6 +1379,12 @@ impl AppState {
 
     /// Wie [`AppState::refresh_following`]; mit `fit == false` wird die Ansicht nie neu
     /// eingepasst (Rückgängig/Wiederholen, Spec §3).
+    /// Nach einem Vorbau von Verbund-Körpern ([`crate::compound_build`]): Körper neu, ohne die
+    /// Ansicht einzupassen.
+    pub(crate) fn refresh_after_build(&mut self) {
+        self.refresh_with(None, false);
+    }
+
     fn refresh_with(&mut self, follow: Option<(BodyRef, BodyRef)>, fit: bool) {
         let old: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
         // Geometrie der markierten Kanten vor der Neuberechnung: Ändert sich der Körper, können
@@ -2171,8 +2179,9 @@ impl AppState {
         let mut s = AppState::new();
         let dissolved = snapshot.dissolved_patterns;
         let dropped = snapshot.dropped_rollbacks;
-        s.document =
-            Document::from_snapshot(snapshot, s.chord_tolerance).map_err(|e| e.to_string())?;
+        // Verbund-Körper baut die Oberfläche danach im Hintergrund ([`crate::compound_build`]).
+        s.document = Document::from_snapshot_with(snapshot, s.chord_tolerance, true)
+            .map_err(|e| e.to_string())?;
         s.rebuild_name_counters();
         s.refresh();
         s.timeline_expanded = crate::history_bar::initial_expanded(&s.document);

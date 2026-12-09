@@ -191,6 +191,9 @@ pub struct DocTab {
     /// Rückgängig oder Wiederholen ist gelaufen: ein Werkzeug der Zeichenfläche endet ohne
     /// Ergebnis ([`crate::plugin_document::sync`] leert die Marke).
     pub(crate) history_jumped: bool,
+    /// Laufender Vorbau von Verbund-Körpern ([`crate::compound_build`]); solange er läuft,
+    /// entsteht kein Schritt und Rückgängig/Wiederholen sind gesperrt.
+    pub(crate) compound_build: Option<crate::compound_build::Run>,
     /// Plug-ins, deren Abschnitt beim Öffnen ein älteres Schema hatte, während sie nicht liefen:
     /// Umstellung ausstehend ([`crate::plugin_document::sync`] holt sie nach).
     pub(crate) plugin_pending: BTreeSet<String>,
@@ -258,6 +261,7 @@ impl DocTab {
             reshape_due: true,
             plugin_undone: BTreeSet::new(),
             history_jumped: false,
+            compound_build: None,
             plugin_pending: BTreeSet::new(),
             model_rev: 0,
             section_revs: std::sync::Arc::new(std::collections::HashMap::new()),
@@ -491,6 +495,11 @@ impl DocTab {
     }
 
     fn observe_document(&mut self, gesture: bool) {
+        // Ein Befehl, dessen Verbund-Körper noch im Hintergrund entstehen, ist noch kein Schritt:
+        // Bricht der Nutzer den Bau ab, wird er zurückgenommen ([`crate::compound_build`]).
+        if self.compound_build.is_some() {
+            return;
+        }
         // Während einer Bearbeitung mit Markersprung (Spec §4.10) entsteht kein Schritt: Das
         // Nachrechnen der übersprungenen Schritte ist noch keine Änderung. Die offene Änderung
         // bleibt offen (der Zähler wird nicht übernommen) und wird nach dem Bestätigen genau ein
@@ -865,7 +874,9 @@ impl DocTab {
     /// Gemeinsame Sperren von Rückgängig und Wiederholen: alte Version, Export schreibt, ein
     /// Wahlmodus läuft (wie Fusion: Während eines Befehls ruht der Verlauf).
     fn history_locked(&self) -> Option<String> {
-        if self.read_only {
+        if self.compound_build.is_some() {
+            Some(planora_i18n::tr!("compound-build-locked"))
+        } else if self.read_only {
             Some(crate::drawing_browser::read_only_hint())
         } else if self
             .export_dialog
@@ -1019,6 +1030,41 @@ impl DocTab {
 
     /// Nach gelungenem Zurückladen: der neue Zählerstand ist kein Schritt; die Fenster des Tabs
     /// halten Kennungen des alten Stands und schließen.
+    /// Läuft ein Vorbau von Verbund-Körpern ([`crate::compound_build`])?
+    pub fn compound_build_running(&self) -> bool {
+        self.compound_build.is_some()
+    }
+
+    /// Bricht einen laufenden Vorbau ab (wie „Abbrechen“ im Fenster); er endet im nächsten Bild.
+    pub fn cancel_compound_build(&self) {
+        if let Some(run) = &self.compound_build {
+            run.cancel();
+        }
+    }
+
+    /// Ist eine Änderung am Dokument noch kein Schritt (ein Befehl lief gerade)?
+    pub(crate) fn command_pending(&self) -> bool {
+        self.state.edit_marker.is_some()
+            || self.tracker.is_pending(self.state.document.edit_count())
+    }
+
+    /// Nimmt einen Befehl ohne Schritt zurück, dessen Verbund-Bau abgebrochen wurde: zurück zum
+    /// Stand `before` (dem letzten Schritt). Was dort noch zu bauen wäre, gilt als abgebrochen,
+    /// damit der Bau nicht sofort von vorn beginnt.
+    pub(crate) fn rollback_command(&mut self, before: planora_feature::Snapshot) {
+        if self.state.restore_document(before).is_ok() {
+            self.close_dialogs();
+        }
+        let rest = self.state.document.pending_compound_builds();
+        if !rest.is_empty() {
+            self.state
+                .document
+                .finish_compound_builds(planora_feature::PrebuiltBodies::cancelled(&rest));
+            self.state.refresh_after_build();
+        }
+        self.tracker.reset(self.state.document.edit_count());
+    }
+
     fn after_jump(&mut self) {
         self.history_jumped = true;
         self.tracker.reset(self.state.document.edit_count());
@@ -2282,6 +2328,20 @@ impl Workspace {
     pub fn observe_history(&mut self, gesture: bool) {
         for t in &mut self.tabs {
             t.observe_history(gesture);
+        }
+    }
+
+    /// Startet und erledigt die Vorbauten von Verbund-Körpern aller Tabs und zeigt das Fenster
+    /// des aktiven Tabs ([`crate::compound_build`]); vor [`Workspace::observe_history`] je Bild.
+    pub fn serve_compound_builds(&mut self, ctx: &egui::Context) {
+        for t in &mut self.tabs {
+            let repaint = ctx.clone();
+            if crate::compound_build::serve(t, move || repaint.request_repaint()) {
+                ctx.request_repaint();
+            }
+        }
+        if let Some(run) = &self.active_tab().compound_build {
+            crate::compound_build::show(ctx, run);
         }
     }
 

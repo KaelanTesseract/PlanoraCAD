@@ -95,7 +95,7 @@ pub(crate) struct Prefilter {
 impl Prefilter {
     /// `boxes` gehören in derselben Reihenfolge zu `faces`.
     pub(crate) fn new(faces: &[FaceGeom], boxes: Vec<(DVec3, DVec3)>) -> Self {
-        assert_eq!(faces.len(), boxes.len(), "ein Quader je Fläche");
+        assert_eq!(faces.len(), boxes.len(), "one box per face");
         Prefilter {
             boxes,
             rim: rim_points(faces).collect(),

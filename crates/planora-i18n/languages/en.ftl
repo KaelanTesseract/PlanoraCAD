@@ -4848,6 +4848,14 @@ interference-mesh-note = Mesh bodies are not checked: { $names }
 interference-too-few = At least two checkable bodies are needed.
 interference-none-found = No interferences found
 interference-running = Computing interferences …
+compound-build-running = { $n ->
+    [one] Computing a compound body …
+   *[other] Computing { $n } compound bodies …
+}
+compound-build-hint = Cancel keeps the document; the bodies then show “Computation cancelled”.
+compound-build-hint-command = Cancel reverts the command.
+compound-build-command-cancelled = Command cancelled: the document is unchanged.
+compound-build-locked = Compound bodies are still being computed.
 interference-results-title = Interference Results
 interference-results-count = { $n ->
     [one] 1 interference found

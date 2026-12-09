@@ -350,6 +350,46 @@ pub fn cancel_stale_long_steps(ws: &mut Workspace) {
     }
 }
 
+/// So lange vor der harten Frist eines Plug-in-Aufrufs endet ein Verbund-Bau höchstens mit
+/// `cancelled` (bei kurzen Fristen ein Zehntel der Restzeit, etwa 0,2 s bei den 2 s eines
+/// Oberflächenaufrufs): Das Plug-in behält Zeit, den Fehler zu behandeln, statt an der Frist zu
+/// scheitern.
+pub(crate) const BUILD_DEADLINE_MARGIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Führt `build` aus und setzt `cancel` kurz vor `until` ([`BUILD_DEADLINE_MARGIN`], ohne Frist:
+/// nur `build`). Ist der Zeitpunkt schon vorbei, steht die Marke vor dem Bau.
+fn with_build_deadline<T>(
+    cancel: &AtomicBool,
+    until: Option<std::time::Instant>,
+    build: impl FnOnce() -> T,
+) -> T {
+    let Some(until) = until else {
+        return build();
+    };
+    let left = until.saturating_duration_since(std::time::Instant::now());
+    let wait = left.saturating_sub(BUILD_DEADLINE_MARGIN.min(left / 10));
+    if wait.is_zero() {
+        cancel.store(true, Ordering::Relaxed);
+        return build();
+    }
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        // Ein Wächter wartet bis zum Zeitpunkt oder bis der Bau fertig ist (Sender fällt).
+        // Ohne Wächter (Thread ließ sich nicht starten) läuft der Bau wie bisher bis zur Frist.
+        let _watch = std::thread::Builder::new()
+            .name("planora-bau-frist".into())
+            .spawn_scoped(scope, move || {
+                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(wait)
+                {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            });
+        let out = build();
+        drop(done);
+        out
+    })
+}
+
 /// Die Dienste des Programms für die Plug-ins (beim Host).
 pub struct DocServices {
     shared: Arc<Mutex<Bridge>>,
@@ -574,17 +614,21 @@ impl DocServices {
     /// Prüft und baut einen Verbund-Körper mit der Abbruchmarke; danach gilt die Marke als
     /// verbraucht (ein später gesetztes Abbrechen trifft erst den nächsten Bau).
     fn check_compound(
-        &self,
+        &mut self,
         recipe: CompoundRecipe,
         props: BodyProps,
         params: Vec<u8>,
     ) -> Result<(String, NewPluginBody), String> {
-        let checked = crate::plugin_bodies::check_compound_body(
-            recipe,
-            props,
-            params,
-            Some(&self.build_cancel),
-        );
+        // Vor der harten Frist des Aufrufs endet der Bau mit `cancelled` statt an der Frist.
+        let until = self.until.take();
+        let checked = with_build_deadline(&self.build_cancel, until, || {
+            crate::plugin_bodies::check_compound_body(
+                recipe,
+                props,
+                params,
+                Some(&self.build_cancel),
+            )
+        });
         self.build_cancel.store(false, Ordering::Relaxed);
         checked
     }
@@ -1726,4 +1770,108 @@ pub fn prepare_sections(
         snapshot.plugin_sections.insert(id, Arc::new(locked));
     }
     out
+}
+
+#[cfg(test)]
+mod build_deadline_tests {
+    //! B4 (Task 13): Ein Verbund-Bau endet vor der harten Frist des Plug-in-Aufrufs.
+    use super::{BUILD_DEADLINE_MARGIN, with_build_deadline};
+    use planora_compound::{
+        CompoundRecipe, Copies, Direction, ErrorKind, Shape, ShapeStep, Step, StepOp,
+    };
+    use planora_kernel::{AnalyticKernel, Profile, ProfileLoop};
+    use planora_math::{DVec2, DVec3, Frame};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    fn platte_mit_loechern(n: u32) -> CompoundRecipe {
+        let size = 20.0 * f64::from(n);
+        let schritt = |key: &str, op, frame, outer, depth, direction, copies| {
+            Step::Shape(ShapeStep {
+                key: String::from(key),
+                op,
+                shape: Shape::Extrude {
+                    frame,
+                    profile: Profile {
+                        outer,
+                        holes: vec![],
+                    },
+                    depth,
+                    direction,
+                    taper_deg: 0.0,
+                },
+                copies,
+            })
+        };
+        CompoundRecipe {
+            steps: vec![
+                schritt(
+                    "platte",
+                    StepOp::New,
+                    Frame::WORLD,
+                    ProfileLoop::rectangle(DVec2::ZERO, DVec2::new(size, size)),
+                    10.0,
+                    Direction::OneSide,
+                    Copies::Once,
+                ),
+                schritt(
+                    "loch",
+                    StepOp::Cut,
+                    Frame {
+                        origin: DVec3::new(0.0, 0.0, 10.0),
+                        ..Frame::WORLD
+                    },
+                    ProfileLoop::circle(DVec2::new(10.0, 10.0), 3.0),
+                    5.0,
+                    Direction::Reverse,
+                    Copies::Grid {
+                        count1: n,
+                        count2: n,
+                        step1: 20.0,
+                        step2: 20.0,
+                    },
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn langer_bau_endet_vor_der_frist_mit_cancelled() {
+        let cancel = AtomicBool::new(false);
+        let start = Instant::now();
+        let until = start + BUILD_DEADLINE_MARGIN + Duration::from_millis(300);
+        let r = with_build_deadline(&cancel, Some(until), || {
+            planora_compound::build(
+                &AnalyticKernel::default(),
+                &platte_mit_loechern(12),
+                Some(&cancel),
+            )
+        });
+        let ende = Instant::now();
+        let e = r.expect_err("abgebrochen");
+        assert_eq!(e.kind, ErrorKind::Cancelled, "{e:?}");
+        assert!(cancel.load(Ordering::Relaxed), "Marke gesetzt");
+        assert!(ende < until, "vor der Frist: {:?}", ende - start);
+    }
+
+    #[test]
+    fn frist_schon_nah_setzt_die_marke_vor_dem_bau() {
+        let cancel = AtomicBool::new(false);
+        let gesehen = with_build_deadline(&cancel, Some(Instant::now()), || {
+            cancel.load(Ordering::Relaxed)
+        });
+        assert!(gesehen);
+    }
+
+    #[test]
+    fn kurzer_bau_und_ohne_frist_lassen_die_marke_stehen() {
+        let cancel = AtomicBool::new(false);
+        let until = Instant::now() + BUILD_DEADLINE_MARGIN + Duration::from_millis(200);
+        assert_eq!(with_build_deadline(&cancel, Some(until), || 7), 7);
+        // Der Wächter ist beendet: Auch nach dem Zeitpunkt bleibt die Marke unberührt.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!cancel.load(Ordering::Relaxed));
+        assert_eq!(with_build_deadline(&cancel, None, || 8), 8);
+        assert!(!cancel.load(Ordering::Relaxed));
+    }
 }

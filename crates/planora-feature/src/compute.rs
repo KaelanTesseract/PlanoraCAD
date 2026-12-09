@@ -485,9 +485,24 @@ fn compute_unchecked(
             }
             // Der Körper der Probe beim Anlegen oder Ersetzen (gleiche Anleitung, gleiche Version)
             // wird übernommen statt noch einmal gebaut.
-            let solid = match crate::plugin_bodies::take_probe(id, feature.version) {
-                Some(solid) => Some(solid),
-                None => build_recipe(kernel, &new, id.0, cancel).map_err(|e| match e {
+            // Danach ein Körper aus dem Vorbau im Hintergrund (nur für dieselbe Anleitung) oder
+            // ein dort abgebrochener Bau.
+            let built = match &b.recipe {
+                PluginRecipe::Compound(r) => doc.compound_builds.prebuilt(id, r),
+                _ => None,
+            };
+            let cancelled = matches!(b.recipe, PluginRecipe::Compound(_))
+                && doc.compound_builds.cancelled.contains(&id);
+            let solid = match (crate::plugin_bodies::take_probe(id, feature.version), built) {
+                (Some(solid), _) => Some(solid),
+                (None, Some(Ok(shared))) => {
+                    let mut solid = (**shared).clone();
+                    solid.assign_origin(id.0);
+                    Some(solid)
+                }
+                (None, Some(Err(m))) => return Err(FeatureError::InvalidInput(m.clone())),
+                (None, None) if cancelled => return Err(FeatureError::Cancelled),
+                (None, None) => build_recipe(kernel, &new, id.0, cancel).map_err(|e| match e {
                     RecipeError::Cancelled(_) => FeatureError::Cancelled,
                     e => FeatureError::InvalidInput(e.to_string()),
                 })?,

@@ -753,3 +753,95 @@ fn verbund_traegt_die_herkunft() {
     }
     assert!(r.iter().any(|x| x.starts_with("fase/Fase ")), "{r:?}");
 }
+
+// ---- Task 13 Teil 2: Bau im Hintergrund (Vorschlag A) --------------------------------------
+
+/// Ein Dokument mit einem Verbund und einem Quader dahinter; liefert beide Kennungen.
+fn verbund_und_quader() -> (Document, FeatureId, FeatureId) {
+    let mut d = Document::new();
+    let v = insert(
+        &mut d,
+        "Behälter",
+        compound_body(behaelter(1, 1, 20.0, false)),
+    );
+    let q = insert(&mut d, "Quader", box_body(5.0, 5.0));
+    (d, v, q)
+}
+
+#[test]
+fn oeffnen_stellt_den_verbund_zurueck_und_der_vorbau_fuellt_ihn() {
+    let (d, v, q) = verbund_und_quader();
+    let soll = body_volume(&d, v);
+    let mut neu = Document::from_snapshot_with(d.snapshot(), 0.05, true).unwrap();
+    assert_eq!(status(&neu, v), FeatureStatus::NotComputed);
+    assert_eq!(
+        status(&neu, q),
+        FeatureStatus::NotComputed,
+        "dahinter wartet alles"
+    );
+    let builds = neu.pending_compound_builds();
+    assert_eq!(builds.len(), 1);
+    assert_eq!(builds[0].id, v);
+    let mut schritte = 0;
+    let vorbau =
+        planora_feature::prebuild_compounds(builds, &AtomicBool::new(false), &mut || schritte += 1);
+    assert!(schritte >= 2, "Fortschritt je Schritt: {schritte}");
+    let report = neu.finish_compound_builds(vorbau);
+    assert!(report.deferred.is_empty());
+    assert_clean(&neu, &[v, q]);
+    assert!(neu.pending_compound_builds().is_empty());
+    assert!((body_volume(&neu, v) - soll).abs() < 1e-6);
+    // Herkunft wie beim Bau im Dokument (gleiche Kennungen der Flächen).
+    assert_eq!(
+        roles(neu.body(first(v)).unwrap()),
+        roles(d.body(first(v)).unwrap())
+    );
+    neu.check_invariants().unwrap();
+}
+
+#[test]
+fn abgebrochener_vorbau_laesst_das_dokument_gueltig() {
+    let (d, v, q) = verbund_und_quader();
+    let mut neu = Document::from_snapshot_with(d.snapshot(), 0.05, true).unwrap();
+    let builds = neu.pending_compound_builds();
+    let vorbau = planora_feature::prebuild_compounds(builds, &AtomicBool::new(true), &mut || {});
+    assert_eq!(vorbau.cancelled_ids(), &[v]);
+    let report = neu.finish_compound_builds(vorbau);
+    assert_eq!(report.cancelled, vec![v]);
+    assert_eq!(
+        status(&neu, v),
+        FeatureStatus::Error(planora_feature::FeatureError::Cancelled.to_string())
+    );
+    assert_eq!(
+        status(&neu, q),
+        FeatureStatus::Ok,
+        "Abhängiges rechnet weiter"
+    );
+    assert!(
+        neu.pending_compound_builds().is_empty(),
+        "keine Endlosschleife"
+    );
+    neu.check_invariants().unwrap();
+    // Ein späteres Neuberechnen versucht den Bau wieder (Abbruch ist kein Fehlschlag).
+    neu.recompute();
+    assert_eq!(neu.pending_compound_builds().len(), 1);
+}
+
+#[test]
+fn rueckgaengig_nimmt_fertige_verbunde_mit() {
+    let (mut d, v, q) = verbund_und_quader();
+    d.set_defer_compound_builds(true);
+    let vorher = d.snapshot();
+    d.set_suppressed(q, true).unwrap();
+    d.restore(vorher.clone()).unwrap();
+    // Der Verbund kam unverändert mit: nichts zu bauen.
+    assert!(d.pending_compound_builds().is_empty());
+    assert_clean(&d, &[v, q]);
+    // Eine andere Anleitung muss gebaut werden: Rückgängig nach einem Ersetzen baut die alte.
+    replace(&mut d, v, compound_body(behaelter(2, 1, 20.0, false)));
+    d.restore(vorher).unwrap();
+    assert_eq!(d.pending_compound_builds().len(), 1, "Rückgängig baut neu");
+    assert_eq!(status(&d, v), FeatureStatus::NotComputed);
+    assert_eq!(status(&d, q), FeatureStatus::NotComputed);
+    d.check_invariants().unwrap();
+}

@@ -1834,8 +1834,12 @@ impl HostCalls for Recorder {
         params: Vec<u8>,
     ) -> Result<u64, String> {
         self.body_write(params.len())?;
-        let id = self
-            .with_services(|plugin, s| s.bodies_insert_compound(plugin, recipe, props, params))?;
+        // Der Bau endet vor der harten Frist des Aufrufs mit `cancelled` (Task 13, B4).
+        let until = lock(&self.0).until;
+        let id = self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
+            s.bodies_insert_compound(plugin, recipe, props, params)
+        })?;
         self.mark_changed();
         Ok(id)
     }
@@ -1848,7 +1852,9 @@ impl HostCalls for Recorder {
         params: Vec<u8>,
     ) -> Result<(), String> {
         self.body_write(params.len())?;
+        let until = lock(&self.0).until;
         self.with_services(|plugin, s| {
+            Self::frist_melden(plugin, s, until);
             s.bodies_replace_compound(plugin, body, recipe, props, params)
         })?;
         self.mark_changed();

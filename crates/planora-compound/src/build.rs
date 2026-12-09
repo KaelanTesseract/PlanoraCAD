@@ -91,6 +91,17 @@ pub fn build(
     r: &CompoundRecipe,
     cancel: Option<&AtomicBool>,
 ) -> Result<Solid, CompoundError> {
+    build_observed(kernel, r, cancel, &mut || {})
+}
+
+/// Wie [`build`]; `step_done` läuft nach jedem fertigen Schritt (Fortschritt eines Vorbaus im
+/// Hintergrund: ein Schritt je Aufruf).
+pub fn build_observed(
+    kernel: &AnalyticKernel,
+    r: &CompoundRecipe,
+    cancel: Option<&AtomicBool>,
+    step_done: &mut dyn FnMut(),
+) -> Result<Solid, CompoundError> {
     check_structure(r)?;
     let mut body: Option<Solid> = None;
     for (i, step) in r.steps.iter().enumerate() {
@@ -112,6 +123,7 @@ pub fn build(
             _ => return Err(CompoundError::new(n, key, ErrorKind::Splits)),
         }
         body = Some(solid);
+        step_done();
         cancel_for_tests(n, cancel);
     }
     // `check_structure` lässt keine leere Anleitung durch, also gibt es einen Körper.
