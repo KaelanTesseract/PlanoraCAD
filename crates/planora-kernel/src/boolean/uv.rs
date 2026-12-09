@@ -492,10 +492,16 @@ pub(crate) fn poly_box(poly: &[DVec2]) -> (DVec2, DVec2) {
 /// [`winding`] zählt nur Kanten mit `a.y <= q.y < b.y` (oder umgekehrt) und davon nur solche, an
 /// denen `q` links (aufwärts) bzw. rechts (abwärts) liegt: Bei `q.y` unterhalb des Quaders, ab
 /// seiner Oberkante oder `q.x` rechts davon gibt es keine solche Kante (exakter
-/// Orientierungstest), die Windungszahl ist 0. Ein nicht endliches `q` schließt nie aus.
+/// Orientierungstest), die Windungszahl ist 0. Liegt `q.x` echt links vom Quader, liegt `q` echt
+/// westlich jeder Kante, die die Höhe `q.y` kreuzt (ihr Kreuzungspunkt hat `x >= lo.x > q.x`):
+/// Der exakte Test zählt dann jede aufwärts kreuzende Kante mit +1 und jede abwärts kreuzende
+/// mit −1. Ein geschlossenes Polygon kreuzt die Linie `y = q.y` nach der halboffenen Regel gleich
+/// oft auf- wie abwärts, die Windungszahl ist also ebenfalls 0. Nur echt links: Bei
+/// `q.x == lo.x` kann `q` auf einer Kante liegen (Test 0, nicht gezählt), dann gilt der Ausgleich
+/// nicht. Ein nicht endliches `q` schließt nie aus.
 pub(crate) fn outside_poly_box(b: &(DVec2, DVec2), q: DVec2) -> bool {
     let (lo, hi) = b;
-    q.is_finite() && (q.y < lo.y || q.y >= hi.y || q.x > hi.x)
+    q.is_finite() && (q.y < lo.y || q.y >= hi.y || q.x > hi.x || q.x < lo.x)
 }
 
 /// Wie [`winding`], aber 0 ohne Rechnung, wenn der Parameterquader `b` des Polygons das sicher

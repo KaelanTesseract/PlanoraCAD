@@ -954,6 +954,14 @@ mod tests {
         assert!(outside_poly_box(&quader, q));
         assert!(!outside_poly_box(&quader, q - DVec2::new(2.0 * PI, 0.0)));
         assert_eq!(winding(&poly, q - DVec2::new(2.0 * PI, 0.0)), -1);
+        // Echt links vom Quader, in seinem v-Bereich: übersprungen, Windungszahl exakt 0. Genau auf
+        // der linken Quaderkante (dort auf dem Loch-Rand) wird nicht übersprungen.
+        for v in [4.0, 6.0, quader.0.y] {
+            let links = DVec2::new(quader.0.x - 0.5, v);
+            assert!(outside_poly_box(&quader, links), "{links:?}");
+            assert_eq!(winding(&poly, links), 0, "{links:?}");
+        }
+        assert!(!outside_poly_box(&quader, DVec2::new(quader.0.x, 6.0)));
 
         let mit = interior_point(&flaeche, &region, &tol).expect("Innenpunkt");
         let ohne = {
