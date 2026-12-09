@@ -9,6 +9,7 @@ pub mod clipboard;
 mod compute;
 mod dimensions;
 mod drawings;
+mod edge_comb;
 pub mod error;
 pub mod expr;
 pub mod formulas;
@@ -72,6 +73,7 @@ pub use dimensions::{
 pub use drawings::{
     MAX_DRAWINGS, MAX_NAME_CHARS, MAX_POS_MM, MAX_VIEWS, too_many_balloons, validate_drawing,
 };
+pub use edge_comb::{curve_comb_piece, edge_comb_piece};
 pub use error::FeatureError;
 pub use expr::{
     MAX_COMMENT_CHARS, MAX_FORMULA_CHARS, MAX_FORMULA_DEPTH, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS,
