@@ -836,7 +836,7 @@ fn arbeitsbereich_hallo(name: &str) -> (Workspace, egui::Context, PathBuf) {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
     let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(pkg.manifest.version.to_string(), "0.2.0");
+    assert_eq!(pkg.manifest.version.to_string(), "0.3.0");
     assert_eq!(pkg.manifest.document_schema, Some(1));
     plugin_places::install(&orte_von(&root.join("plugins")), &pkg, None).unwrap();
     ws.plugins = Plugins::new(orte_von(&root.join("plugins")), &ws.config);
