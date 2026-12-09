@@ -85,14 +85,26 @@ fn blend(key: &str, edges: Vec<EdgePick>, size: f64) -> BlendStep {
 }
 
 fn build_ok(steps: Vec<Step>) -> Solid {
-    let s = build(&AnalyticKernel::default(), &CompoundRecipe { steps }, None).unwrap();
+    let s = build(
+        &AnalyticKernel::default(),
+        &CompoundRecipe { steps },
+        None,
+        Some(&blend_volume_check),
+    )
+    .unwrap();
     validate(&s).expect("gültig");
     assert_eq!(s.shell_count(), 1);
     s
 }
 
 fn build_err(steps: Vec<Step>) -> CompoundError {
-    build(&AnalyticKernel::default(), &CompoundRecipe { steps }, None).unwrap_err()
+    build(
+        &AnalyticKernel::default(),
+        &CompoundRecipe { steps },
+        None,
+        Some(&blend_volume_check),
+    )
+    .unwrap_err()
 }
 
 fn roles(s: &Solid) -> BTreeSet<String> {
@@ -362,9 +374,100 @@ fn rundung_trifft_nur_any() {
         )],
         0.5,
     )));
-    let s = build(&AnalyticKernel::default(), &CompoundRecipe { steps }, None);
+    let s = build(
+        &AnalyticKernel::default(),
+        &CompoundRecipe { steps },
+        None,
+        Some(&blend_volume_check),
+    );
     // Tangentiale Kante: der Kern darf sie ablehnen, aber nicht mit `NoEdge`.
     if let Err(e) = s {
         assert!(!matches!(e.kind, ErrorKind::NoEdge), "{:?}", e.kind);
     }
+}
+
+/// Gesamtreview I1: Eine gültige Rundung besteht die Volumenprobe des Programms, und die Probe
+/// sieht genau den Eingang und das Ergebnis des Kerns (ein Aufruf je Verrunden-Schritt).
+#[test]
+fn gueltige_rundung_besteht_die_volumenprobe() {
+    let mut steps = block_mit_tasche();
+    steps.push(Step::Fillet(blend(
+        "rundung",
+        vec![edge(
+            pick("tasche", FaceKind::Bottom),
+            pick("tasche", FaceKind::AllSides),
+        )],
+        2.0,
+    )));
+    let aufrufe = std::cell::Cell::new(0);
+    let probe = |eingang: &Solid, b: &planora_kernel::Blended| {
+        aufrufe.set(aufrufe.get() + 1);
+        // Rundung an konkaven Kanten: Material kommt dazu, der Körper wächst.
+        assert!(b.volume_change > 0.0, "{}", b.volume_change);
+        assert!(vol(&b.solid) > vol(eingang));
+        blend_volume_check(eingang, b)
+    };
+    let r = CompoundRecipe { steps };
+    let s = build(&AnalyticKernel::default(), &r, None, Some(&probe)).unwrap();
+    assert_eq!(aufrufe.get(), 1);
+    validate(&s).expect("gültig");
+}
+
+/// Gesamtreview I1: Lehnt die Probe ab, ist das `invalid-recipe` mit Schritt und Schlüssel des
+/// Verrunden- bzw. Fase-Schritts und dem Grund der Probe.
+#[test]
+fn abgelehnte_volumenprobe_nennt_den_schritt() {
+    for fase in [false, true] {
+        let mut steps = block_mit_tasche();
+        let b = blend(
+            "kante",
+            vec![edge(
+                pick("block", FaceKind::Top),
+                pick("block", FaceKind::Side(1)),
+            )],
+            1.0,
+        );
+        steps.push(if fase {
+            Step::Chamfer(b)
+        } else {
+            Step::Fillet(b)
+        });
+        let nein = |_: &Solid, _: &planora_kernel::Blended| Err("unplausibel".to_string());
+        let r = CompoundRecipe { steps };
+        let e = build(&AnalyticKernel::default(), &r, None, Some(&nein)).unwrap_err();
+        assert_eq!(e.step, 3, "{e:?}");
+        assert_eq!(e.key, "kante");
+        assert_eq!(e.kind, ErrorKind::Blend("unplausibel".into()));
+        assert!(!e.unsupported, "invalid-recipe");
+    }
+}
+
+/// Gesamtreview I1: Die Probe des Programms lehnt ein falsches Ergebnis des Kerns ab (Schätzung
+/// passt nicht zum Körper), mit dem Text der Volumenprobe.
+#[test]
+fn volumenprobe_erkennt_falsches_ergebnis() {
+    let mut steps = block_mit_tasche();
+    steps.push(Step::Fillet(blend(
+        "rundung",
+        vec![edge(
+            pick("tasche", FaceKind::Bottom),
+            pick("tasche", FaceKind::AllSides),
+        )],
+        2.0,
+    )));
+    let r = CompoundRecipe { steps };
+    // Der Kern meldet eine Änderung, die der Körper nicht hat.
+    let verfaelscht = |eingang: &Solid, b: &planora_kernel::Blended| {
+        let mut falsch = b.clone();
+        falsch.volume_change = -500.0;
+        falsch.volume_scale = 500.0;
+        blend_volume_check(eingang, &falsch)
+    };
+    let e = build(&AnalyticKernel::default(), &r, None, Some(&verfaelscht)).unwrap_err();
+    assert_eq!((e.step, e.key.as_str()), (3, "rundung"));
+    let ErrorKind::Blend(text) = &e.kind else {
+        panic!("{e:?}")
+    };
+    assert_eq!(*text, planora_i18n::tr!("feature-err-implausible-blend"));
+    assert!(!e.unsupported);
 }

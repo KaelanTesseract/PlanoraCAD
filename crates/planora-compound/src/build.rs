@@ -8,8 +8,9 @@ use crate::types::*;
 use planora_i18n::tr;
 use planora_kernel::boolean::{boolean, boolean_cancellable};
 use planora_kernel::{
-    AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, BoolOp, BooleanError, Curve,
-    Face, HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, Surface, revolve_chain,
+    AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, Blended, BoolOp, BooleanError,
+    Curve, Face, HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, Surface,
+    revolve_chain,
 };
 use planora_math::{DMat4, DVec2, DVec3, Frame};
 use std::cell::Cell;
@@ -106,6 +107,27 @@ const BOX_SAMPLES: usize = 64;
 /// 42 mm (Gridfinity) als getrennt gelten: Zusammenlegen ist schneller als der Baum (Task 12).
 const BOX_MARGIN_REL: f64 = 1e-3;
 
+/// Prüft das Ergebnis eines Verrunden- oder Fase-Schritts (Eingang, Ergebnis des Kerns); `Err`
+/// trägt den Grund und macht den Schritt zu `invalid-recipe` (`ErrorKind::Blend`). Das Programm
+/// und der Test-Host im SDK übergeben [`blend_volume_check`].
+pub type BlendCheck<'a> = &'a dyn Fn(&Solid, &Blended) -> Result<(), String>;
+
+/// Sehnentoleranz der Volumenprobe für Verbund-Körper: die Vorgabe der Dokumente im Programm
+/// (`planora_feature::model::DEFAULT_CHORD_TOLERANCE`, ein Test dort hält beide gleich). Fest,
+/// weil die Probe beim Schreiben ohne Dokument läuft und das Rechnen ihren Körper übernimmt.
+pub const PROBE_CHORD_TOLERANCE: f64 = 0.05;
+
+/// Die Volumenprobe des Programms nach Verrunden und Fase (Spec §4.5, P2;
+/// [`planora_mesh::blend_volume_probe`] mit [`PROBE_CHORD_TOLERANCE`]), wie beim Verrunden im
+/// Verlauf: Der Blend-Kern kann formal gültige, aber falsche Körper liefern.
+pub fn blend_volume_check(input: &Solid, blended: &Blended) -> Result<(), String> {
+    match planora_mesh::blend_volume_probe(input, blended, PROBE_CHORD_TOLERANCE) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(tr!("feature-err-implausible-blend")),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Fehler ohne Schrittangabe; `build` setzt Schritt und Schlüssel dazu.
 struct Fail {
     kind: ErrorKind,
@@ -125,13 +147,15 @@ impl Fail {
 /// Formteil-Schritt muss der Körper genau eine Schale haben, sonst `Splits` (mehrere) bzw.
 /// `Vanished` (keine) mit diesem Schritt.
 /// Ist `cancel` gesetzt, endet der Bau zwischen den Schritten oder in einer Booleschen Operation
-/// mit `Cancelled`.
+/// mit `Cancelled`. `blend_check` prüft jedes Ergebnis eines Verrunden- oder Fase-Schritts
+/// (im Programm und im Test-Host [`blend_volume_check`]; `None` nur in Prüfungen des Baus).
 pub fn build(
     kernel: &AnalyticKernel,
     r: &CompoundRecipe,
     cancel: Option<&AtomicBool>,
+    blend_check: Option<BlendCheck>,
 ) -> Result<Solid, CompoundError> {
-    build_observed(kernel, r, cancel, &mut || {})
+    build_observed(kernel, r, cancel, blend_check, &mut || {})
 }
 
 /// Wie [`build`]; `step_done` läuft nach jedem fertigen Schritt (Fortschritt eines Vorbaus im
@@ -140,6 +164,7 @@ pub fn build_observed(
     kernel: &AnalyticKernel,
     r: &CompoundRecipe,
     cancel: Option<&AtomicBool>,
+    blend_check: Option<BlendCheck>,
     step_done: &mut dyn FnMut(),
 ) -> Result<Solid, CompoundError> {
     check_structure(r)?;
@@ -148,8 +173,14 @@ pub fn build_observed(
         let n = i + 1;
         let (key, result) = match step {
             Step::Shape(s) => (&s.key, shape_step(kernel, s, body.take(), cancel)),
-            Step::Fillet(b) => (&b.key, blend_step(kernel, b, false, body.take(), cancel)),
-            Step::Chamfer(b) => (&b.key, blend_step(kernel, b, true, body.take(), cancel)),
+            Step::Fillet(b) => (
+                &b.key,
+                blend_step(kernel, b, false, body.take(), cancel, blend_check),
+            ),
+            Step::Chamfer(b) => (
+                &b.key,
+                blend_step(kernel, b, true, body.take(), cancel, blend_check),
+            ),
         };
         let solid = result.map_err(|f| CompoundError {
             step: n,
@@ -175,13 +206,15 @@ pub fn build_observed(
 }
 
 /// Ein Verrunden- oder Fase-Schritt: die Kanten aller `edge-pick` vereinen und in einem Zug
-/// runden bzw. fasen. Die neuen Flächen bekommen den Schlüssel des Schritts als Präfix.
+/// runden bzw. fasen. Die neuen Flächen bekommen den Schlüssel des Schritts als Präfix. Das
+/// Ergebnis des Kerns geht vorher durch `blend_check` (Volumenprobe).
 fn blend_step(
     kernel: &AnalyticKernel,
     b: &BlendStep,
     chamfer: bool,
     body: Option<Solid>,
     cancel: Option<&AtomicBool>,
+    blend_check: Option<BlendCheck>,
 ) -> Result<Solid, Fail> {
     check_cancel(cancel)?;
     // `check_structure` verbietet ein Verrunden als ersten Schritt.
@@ -211,7 +244,11 @@ fn blend_step(
         },
         tangent_chain: false,
     };
-    let mut out = kernel.blend(&body, &request).map_err(blend_fail)?.solid;
+    let blended = kernel.blend(&body, &request).map_err(blend_fail)?;
+    if let Some(check) = blend_check {
+        check(&body, &blended).map_err(|why| Fail::invalid(ErrorKind::Blend(why)))?;
+    }
+    let mut out = blended.solid;
     // Nur die neuen Flächen (Rolle ohne `/`) bekommen das Präfix; die übrigen haben es schon.
     let ids: Vec<_> = out.faces.iter().map(|(id, _)| id).collect();
     for id in ids {

@@ -1,5 +1,5 @@
 //! Bau eines Verbund-Körpers im Test-Host (Merkmal `kern`): dieselbe Baufunktion wie das Programm
-//! (`planora_compound::build`), davor die Umwandlung der Anleitung des Vertrags in die Kernfassung
+//! (`planora_compound::build`, mit derselben Volumenprobe nach Verrunden und Fase), davor die Umwandlung der Anleitung des Vertrags in die Kernfassung
 //! (wie `compound_from_wit` im Programm).
 
 use super::{Fehler, Grund, Huelle, schritt_text};
@@ -231,7 +231,8 @@ pub(super) fn bauen(r: &WitRecipe) -> Result<Option<Huelle>> {
         return Ok(None);
     };
     let kernel = AnalyticKernel::default();
-    let solid = pc::build(&kernel, &rezept, None).map_err(bau_fehler)?;
+    let solid =
+        pc::build(&kernel, &rezept, None, Some(&pc::blend_volume_check)).map_err(bau_fehler)?;
     kernel
         .validate(&solid)
         .map_err(|e| ungueltig(e.to_string()))?;

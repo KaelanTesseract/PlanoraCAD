@@ -91,7 +91,7 @@ fn recipe(steps: Vec<ShapeStep>) -> CompoundRecipe {
 }
 
 fn ok(steps: Vec<ShapeStep>) -> Solid {
-    let s = build(&k(), &recipe(steps), None).unwrap();
+    let s = build(&k(), &recipe(steps), None, None).unwrap();
     validate(&s).expect("gültig");
     assert_eq!(s.shell_count(), 1);
     s
@@ -379,6 +379,7 @@ fn zerfaellt() {
             ),
         ]),
         None,
+        None,
     )
     .unwrap_err();
     assert_eq!(
@@ -407,6 +408,7 @@ fn getrennte_kopien_als_erster_schritt_zerfallen() {
                 step2: 1.0,
             },
         )]),
+        None,
         None,
     )
     .unwrap_err();
@@ -577,6 +579,7 @@ fn verjuengung_zu_gross() {
             -30.0,
         )]),
         None,
+        None,
     )
     .unwrap_err();
     assert_eq!(
@@ -606,6 +609,7 @@ fn verjuengung_an_bogenecke_ist_grenze() {
     let e = build(
         &k(),
         &recipe(vec![tapered("d", p, 2.0, Direction::OneSide, 3.0)]),
+        None,
         None,
     )
     .unwrap_err();
@@ -651,6 +655,7 @@ fn teildrehung_ist_grenze() {
             copies: Copies::Once,
         }]),
         None,
+        None,
     )
     .unwrap_err();
     assert!(
@@ -662,17 +667,23 @@ fn teildrehung_ist_grenze() {
 #[test]
 fn abbruch() {
     let cancel = AtomicBool::new(true);
-    let e = build(&k(), &recipe(block_mit_tasche_rezept()), Some(&cancel)).unwrap_err();
+    let e = build(
+        &k(),
+        &recipe(block_mit_tasche_rezept()),
+        Some(&cancel),
+        None,
+    )
+    .unwrap_err();
     assert_eq!((e.step, e.kind), (1, ErrorKind::Cancelled));
     // Ohne gesetztes Flag baut derselbe Weg (abbrechbare Boolesche Operation) normal.
     let go = AtomicBool::new(false);
-    let s = build(&k(), &recipe(block_mit_tasche_rezept()), Some(&go)).unwrap();
+    let s = build(&k(), &recipe(block_mit_tasche_rezept()), Some(&go), None).unwrap();
     assert!(rel(vol(&s), 18500.0) < 1e-9);
 }
 
 #[test]
 fn aufbau_wird_zuerst_geprueft() {
-    let e = build(&k(), &CompoundRecipe { steps: vec![] }, None).unwrap_err();
+    let e = build(&k(), &CompoundRecipe { steps: vec![] }, None, None).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Empty);
 }
 
@@ -734,6 +745,7 @@ fn ungueltige_drehachse() {
                 copies: Copies::Once,
             }]),
             None,
+            None,
         )
         .unwrap_err();
         assert_eq!(
@@ -770,7 +782,7 @@ fn schritt_entfernt_alles() {
             5.0,
         ),
     ] {
-        let e = build(&k(), &recipe(vec![block(), weg]), None).unwrap_err();
+        let e = build(&k(), &recipe(vec![block(), weg]), None, None).unwrap_err();
         assert_eq!(
             (e.step, e.key.as_str(), &e.kind),
             (2, "weg", &ErrorKind::Vanished)
@@ -784,7 +796,13 @@ fn abbruch_nach_dem_ersten_schritt() {
     // Die Marke fällt, sobald Schritt 1 fertig ist: Schritt 2 baut nicht mehr.
     let cancel = AtomicBool::new(false);
     let _hook = cancel_after_steps_for_tests(1);
-    let e = build(&k(), &recipe(block_mit_tasche_rezept()), Some(&cancel)).unwrap_err();
+    let e = build(
+        &k(),
+        &recipe(block_mit_tasche_rezept()),
+        Some(&cancel),
+        None,
+    )
+    .unwrap_err();
     assert_eq!((e.step, e.key.as_str()), (2, "tasche"));
     assert_eq!(e.kind, ErrorKind::Cancelled);
     assert!(!e.unsupported);
@@ -837,9 +855,9 @@ fn abbruch_greift_mitten_im_booleschen_schritt() {
     // Gezählt werden die Prüfstellen des Kerns, nicht die Zeit: vor dem Ausschneiden (Formteile
     // bauen, zusammenlegen) und gesamt, je ohne Abbruch.
     let c0 = checks_for_tests();
-    let _ = build(&k(), &nur_loecher(n), None);
+    let _ = build(&k(), &nur_loecher(n), None, None);
     let c1 = checks_for_tests();
-    build(&k(), &lochplatte(n), None).unwrap();
+    build(&k(), &lochplatte(n), None, None).unwrap();
     let c2 = checks_for_tests();
     let vorher = c1 - c0;
     let boolesch = (c2 - c1) - vorher;
@@ -852,7 +870,7 @@ fn abbruch_greift_mitten_im_booleschen_schritt() {
     let start = checks_for_tests();
     let ziel = vorher + boolesch / 4;
     let _marke = cancel_at_check_for_tests(start + ziel);
-    let e = build(&k(), &lochplatte(n), Some(&cancel)).unwrap_err();
+    let e = build(&k(), &lochplatte(n), Some(&cancel), None).unwrap_err();
     assert_eq!((e.step, e.kind), (2, ErrorKind::Cancelled));
     // Der Schritt endet an genau dieser Prüfstelle, nicht erst nach dem Ausschneiden.
     assert_eq!(checks_for_tests() - start, ziel);

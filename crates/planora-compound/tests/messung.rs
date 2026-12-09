@@ -436,7 +436,8 @@ fn miss(name: &str, r: &CompoundRecipe) -> (Duration, Solid) {
     let mut solid = None;
     for _ in 0..LAEUFE {
         let t = Instant::now();
-        let s = build(&kernel, r, None).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let s = build(&kernel, r, None, Some(&blend_volume_check))
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
         zeiten.push(t.elapsed());
         solid = Some(s);
     }
@@ -565,10 +566,22 @@ const GRUNDPLATTE_KLEIN: Kennwerte = Kennwerte {
 #[test]
 fn ergebnis_wie_vor_der_optimierung() {
     let kernel = AnalyticKernel::default();
-    let b = build(&kernel, &gridfinity_behaelter(2, 1, 3, true, true, 1), None).expect("Behälter");
+    let b = build(
+        &kernel,
+        &gridfinity_behaelter(2, 1, 3, true, true, 1),
+        None,
+        Some(&blend_volume_check),
+    )
+    .expect("Behälter");
     validate(&b).expect("gültig");
     assert_eq!(b.shell_count(), 1);
-    let g = build(&kernel, &gridfinity_grundplatte(2, 1, true, true), None).expect("Grundplatte");
+    let g = build(
+        &kernel,
+        &gridfinity_grundplatte(2, 1, true, true),
+        None,
+        Some(&blend_volume_check),
+    )
+    .expect("Grundplatte");
     validate(&g).expect("gültig");
     assert_eq!(g.shell_count(), 1);
     pruefe_kennwerte("Behälter 2×1×3", &b, BEHAELTER_KLEIN);

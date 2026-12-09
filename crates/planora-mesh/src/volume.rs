@@ -1,6 +1,9 @@
+use crate::discretize::Discretizer;
+use crate::mass::mass_properties;
 use crate::mesh::Mesh;
+use crate::tessellate::{MeshError, tessellate_with};
 use planora_kernel::boolean::BoolOp;
-use planora_kernel::{Solid, Surface};
+use planora_kernel::{Blended, Solid, Surface};
 
 /// Prüft, ob das Ergebnisvolumen einer Booleschen Operation in den möglichen Grenzen liegt
 /// (Spielraum `rel_tol` relativ zur Summe der Eingangsvolumen).
@@ -119,6 +122,33 @@ pub fn curved_area(solid: &Solid, mesh: &Mesh) -> f64 {
         }
     }
     area
+}
+
+/// Die Volumenprobe einer Verrundung oder Fase (Spec §4.5, P2): Eingang und Ergebnis mit
+/// gemeinsamer Teilung (`chord_tolerance`, die Sehnentoleranz des Dokuments) vernetzen und die
+/// Änderung mit der Schätzung des Kernels vergleichen ([`blend_volume_plausible`] mit
+/// [`BLEND_REL`] und [`BLEND_SLACK_FACTOR`] mal Sehnentoleranz mal gekrümmter Oberfläche).
+/// `Ok(false)` heißt unplausibel; ein Fehler kommt vom Vernetzen. Dieselbe Probe für das
+/// Verrunden im Verlauf und für Verbund-Körper der Plug-ins.
+pub fn blend_volume_probe(
+    input: &Solid,
+    blended: &Blended,
+    chord_tolerance: f64,
+) -> Result<bool, MeshError> {
+    let disc = Discretizer::for_solids(&[input, &blended.solid], chord_tolerance);
+    let mi = tessellate_with(input, &disc)?;
+    let mo = tessellate_with(&blended.solid, &disc)?;
+    let slack = BLEND_SLACK_FACTOR
+        * disc.chord_tolerance()
+        * (curved_area(input, &mi) + curved_area(&blended.solid, &mo));
+    Ok(blend_volume_plausible(
+        mass_properties(&mi).volume,
+        mass_properties(&mo).volume,
+        blended.volume_change,
+        blended.volume_scale,
+        BLEND_REL,
+        slack,
+    ))
 }
 
 #[cfg(test)]

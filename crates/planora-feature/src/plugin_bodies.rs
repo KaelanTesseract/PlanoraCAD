@@ -607,8 +607,15 @@ fn build_recipe_observed(
         }
         NewRecipe::Compound(r) => {
             check_compound(kernel, r)?;
-            planora_compound::build_observed(kernel, r, cancel, step_done)
-                .map_err(compound_error)?
+            // Dieselbe Volumenprobe wie beim Verrunden im Verlauf (`check_blend_volume`).
+            planora_compound::build_observed(
+                kernel,
+                r,
+                cancel,
+                Some(&planora_compound::blend_volume_check),
+                step_done,
+            )
+            .map_err(compound_error)?
         }
     };
     check_extent(&solid).map_err(|e| invalid(e.to_string()))?;

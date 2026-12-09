@@ -10,6 +10,8 @@ publish.workspace = true
 planora-math.workspace = true
 planora-kernel.workspace = true
 planora-i18n.workspace = true
+# Volumenprobe nach Verrunden und Fase (dieselbe wie im Verlauf des Programms)
+planora-mesh.workspace = true
 
 [dev-dependencies]
 # Volumen in den Tests (wie in planora-kernel)

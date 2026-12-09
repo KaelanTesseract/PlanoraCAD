@@ -1860,6 +1860,7 @@ mod build_deadline_tests {
                 &AnalyticKernel::default(),
                 &platte_mit_loechern(1),
                 Some(&cancel),
+                None,
             )
         });
         let ende = Instant::now();

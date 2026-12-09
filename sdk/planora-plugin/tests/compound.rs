@@ -676,6 +676,23 @@ mod mit_kern {
         assert!(nahe(v, 10_000.0 - 600.0), "{v}");
     }
 
+    /// Gesamtreview I1: Der Test-Host prüft Verrunden und Fase mit derselben Volumenprobe wie
+    /// das Programm; eine gültige Rundung des Taschenbodens besteht sie und macht den Körper
+    /// größer (Material in den konkaven Kanten).
+    #[test]
+    fn gueltige_rundung_besteht_die_volumenprobe() {
+        let kante = EdgePick {
+            a: flaeche("tasche", FaceKind::Bottom),
+            b: flaeche("tasche", FaceKind::AllSides),
+        };
+        let r = block(40.0, 5.0).fillet("rund", &[kante], 2.0).build();
+        let mut host = gestartet();
+        host.plugin_mut::<Verbund>().unwrap().rezepte = vec![r];
+        host.run_command("einfuegen", ctx(None)).unwrap();
+        let v = info(&mut host)[0].0.expect("Volumen gesetzt");
+        assert!(v > 18_500.0 && v < 18_700.0, "{v}");
+    }
+
     #[test]
     fn baufehler_wie_im_programm() {
         // Verrunden zwischen Deckel und Boden: keine Kante, im Schritt 3.

@@ -16,8 +16,8 @@ use planora_kernel::{
 };
 use planora_math::{DMat4, DVec3};
 use planora_mesh::{
-    BLEND_REL, BLEND_SLACK_FACTOR, Discretizer, TessellationOptions, blend_volume_plausible,
-    boolean_volume_plausible, curved_area, mass_properties, tessellate, tessellate_with,
+    Discretizer, TessellationOptions, blend_volume_probe, boolean_volume_plausible,
+    mass_properties, tessellate, tessellate_with,
 };
 use planora_sketch::{
     ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered,
@@ -673,33 +673,27 @@ fn blend_error(input: &Solid, e: &BlendError) -> FeatureError {
     }
 }
 
-/// Volumenprobe einer Verrundung (Spec §4.5, P2): Eingang und Ergebnis mit gemeinsamer Teilung
-/// vernetzen und die Änderung mit der Schätzung des Kernels vergleichen (Spielräume
-/// [`BLEND_REL`] relativ zur Summe der Beträge `volume_scale` und [`BLEND_SLACK_FACTOR`] aus
-/// `planora-mesh`, gemeinsam mit dessen Tests).
-fn check_blend_volume(
+/// Volumenprobe einer Verrundung (Spec §4.5, P2) mit der Sehnentoleranz des Dokuments
+/// ([`blend_volume_probe`] aus `planora-mesh`; dieselbe Probe gilt für Verbund-Körper der
+/// Plug-ins, siehe [`crate::plugin_bodies`]).
+pub(crate) fn check_blend_volume(
     doc: &Document,
     input: &Solid,
     blended: &Blended,
 ) -> Result<(), FeatureError> {
-    let disc = Discretizer::for_solids(&[input, &blended.solid], doc.chord_tolerance);
-    let mesh =
-        |s: &Solid| tessellate_with(s, &disc).map_err(|e| FeatureError::Kernel(e.to_string()));
-    let (mi, mo) = (mesh(input)?, mesh(&blended.solid)?);
-    let slack = BLEND_SLACK_FACTOR
-        * disc.chord_tolerance()
-        * (curved_area(input, &mi) + curved_area(&blended.solid, &mo));
-    if blend_volume_plausible(
-        mass_properties(&mi).volume,
-        mass_properties(&mo).volume,
-        blended.volume_change,
-        blended.volume_scale,
-        BLEND_REL,
-        slack,
-    ) {
-        Ok(())
-    } else {
-        Err(FeatureError::ImplausibleBlend)
+    check_blend_volume_with(doc.chord_tolerance, input, blended)
+}
+
+/// Wie [`check_blend_volume`] mit der Sehnentoleranz `chord_tolerance`.
+pub(crate) fn check_blend_volume_with(
+    chord_tolerance: f64,
+    input: &Solid,
+    blended: &Blended,
+) -> Result<(), FeatureError> {
+    match blend_volume_probe(input, blended, chord_tolerance) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(FeatureError::ImplausibleBlend),
+        Err(e) => Err(FeatureError::Kernel(e.to_string())),
     }
 }
 

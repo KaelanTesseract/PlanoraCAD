@@ -881,3 +881,27 @@ fn zurueck_vor_einen_wartenden_verbund_laesst_den_hinteren_unberuehrt() {
     assert!((body_volume(&d, hinten) - volumen_hinten).abs() < 1e-9);
     d.check_invariants().unwrap();
 }
+
+/// Gesamtreview I1: Der Verbund-Bau prüft Verrunden und Fase mit derselben Volumenprobe wie das
+/// Verrunden im Verlauf, mit der Sehnentoleranz der Dokumente. Gültige Rundung und Fase bestehen.
+#[test]
+fn verbund_rundung_besteht_die_volumenprobe_des_programms() {
+    assert_eq!(
+        planora_compound::PROBE_CHORD_TOLERANCE,
+        planora_feature::model::DEFAULT_CHORD_TOLERANCE
+    );
+    let mut r = behaelter(1, 1, 20.0, false);
+    r.steps.push(Step::Fillet(BlendStep {
+        key: "boden".into(),
+        edges: vec![EdgePick {
+            a: pick("innen", FaceKind::Bottom),
+            b: pick("innen", FaceKind::AllSides),
+        }],
+        size: 2.0,
+    }));
+    let kernel = AnalyticKernel::default();
+    let s = build_recipe(&kernel, &NewRecipe::Compound(r), 0, None)
+        .expect("gültig")
+        .expect("ein Körper");
+    assert!(volume(&s) > 0.0);
+}
