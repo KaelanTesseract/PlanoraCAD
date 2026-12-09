@@ -349,13 +349,17 @@ fn materials_bytes(m: &planora_feature::DocMaterials) -> usize {
 /// Geschätzte Größe der Eingaben einer Analyse je Art: Körperliste (16 Byte je Körper) und die
 /// feste Größe der Eingaben (bei Zebra samt fixierter Kamera).
 fn analysis_kind_bytes(kind: &planora_feature::AnalysisKind) -> usize {
-    use planora_feature::{AnalysisKind, CurvatureDef, MinRadiusDef, SectionDef, ZebraDef};
+    use planora_feature::{
+        AccessibilityDef, AnalysisKind, CurvatureDef, DraftDef, MinRadiusDef, SectionDef, ZebraDef,
+    };
     match kind {
         AnalysisKind::CenterOfMass { bodies } => bodies.len() * 16,
         AnalysisKind::Section(_) => size_of::<SectionDef>(),
         AnalysisKind::Zebra(d) => size_of::<ZebraDef>() + d.bodies.len() * 16,
         AnalysisKind::Curvature(d) => size_of::<CurvatureDef>() + d.bodies.len() * 16,
         AnalysisKind::MinRadius(d) => size_of::<MinRadiusDef>() + d.bodies.len() * 16,
+        AnalysisKind::Draft(d) => size_of::<DraftDef>() + d.bodies.len() * 16,
+        AnalysisKind::Accessibility(d) => size_of::<AccessibilityDef>() + d.bodies.len() * 16,
     }
 }
 

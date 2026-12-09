@@ -159,7 +159,9 @@ impl AppState {
                 AnalysisKind::CenterOfMass { .. }
                 | AnalysisKind::Zebra(_)
                 | AnalysisKind::Curvature(_)
-                | AnalysisKind::MinRadius(_) => None,
+                | AnalysisKind::MinRadius(_)
+                | AnalysisKind::Draft(_)
+                | AnalysisKind::Accessibility(_) => None,
             })
     }
 
@@ -346,7 +348,9 @@ impl SectionDialog {
                 AnalysisKind::CenterOfMass { .. }
                 | AnalysisKind::Zebra(_)
                 | AnalysisKind::Curvature(_)
-                | AnalysisKind::MinRadius(_) => None,
+                | AnalysisKind::MinRadius(_)
+                | AnalysisKind::Draft(_)
+                | AnalysisKind::Accessibility(_) => None,
             })?;
         Some(SectionDialog::from_def(state, &def, Some(id)))
     }

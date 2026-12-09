@@ -339,8 +339,8 @@ pub fn grip_point(state: &AppState, rect: Rect) -> Option<Pos2> {
     }
 }
 
-/// Nur für Tests: wo landet der Weltpunkt `p` auf dem Bildschirm der Ansicht `rect`?
-#[doc(hidden)]
+/// Wo landet der Weltpunkt `p` auf dem Bildschirm der Ansicht `rect`? Für Tests und den Pfeil
+/// der Zugrichtung ([`crate::pull_arrow`]).
 pub fn screen_of(state: &AppState, rect: Rect, p: DVec3) -> Option<Pos2> {
     Map { state, rect }.to_screen(p)
 }

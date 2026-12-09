@@ -11,7 +11,7 @@ planora-math.workspace = true
 planora-kernel.workspace = true
 planora-sketch.workspace = true
 planora-feature.workspace = true
-# Typen der Verbund-Anleitung (Format 32).
+# Typen der Verbund-Anleitung (Format 33).
 planora-compound.workspace = true
 planora-drawing.workspace = true
 planora-exchange.workspace = true

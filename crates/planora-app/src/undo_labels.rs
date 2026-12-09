@@ -161,6 +161,8 @@ enum AnalysisArt {
     Zebra,
     Curvature,
     MinRadius,
+    Draft,
+    Access,
 }
 
 fn art_of(x: &planora_feature::Analysis) -> AnalysisArt {
@@ -171,6 +173,8 @@ fn art_of(x: &planora_feature::Analysis) -> AnalysisArt {
         AnalysisKind::Zebra(_) => AnalysisArt::Zebra,
         AnalysisKind::Curvature(_) => AnalysisArt::Curvature,
         AnalysisKind::MinRadius(_) => AnalysisArt::MinRadius,
+        AnalysisKind::Draft(_) => AnalysisArt::Draft,
+        AnalysisKind::Accessibility(_) => AnalysisArt::Access,
     }
 }
 
@@ -186,6 +190,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
             AnalysisArt::Zebra => tr!("undo-zebra-add"),
             AnalysisArt::Curvature => tr!("undo-curvature-add"),
             AnalysisArt::MinRadius => tr!("undo-min-radius-add"),
+            AnalysisArt::Draft => tr!("undo-draft-add"),
+            AnalysisArt::Access => tr!("undo-access-add"),
             AnalysisArt::CenterOfMass => tr!("undo-analysis-add"),
         };
     }
@@ -195,6 +201,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
             AnalysisArt::Zebra
             | AnalysisArt::Curvature
             | AnalysisArt::MinRadius
+            | AnalysisArt::Draft
+            | AnalysisArt::Access
             | AnalysisArt::CenterOfMass => tr!("undo-analysis-delete"),
         };
     }
@@ -216,6 +224,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
             Some(AnalysisArt::Zebra) => tr!("undo-zebra-edit"),
             Some(AnalysisArt::Curvature) => tr!("undo-curvature-edit"),
             Some(AnalysisArt::MinRadius) => tr!("undo-min-radius-edit"),
+            Some(AnalysisArt::Draft) => tr!("undo-draft-edit"),
+            Some(AnalysisArt::Access) => tr!("undo-access-edit"),
             Some(AnalysisArt::CenterOfMass) | None => tr!("undo-analysis-edit"),
         };
     }
@@ -226,6 +236,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
                 AnalysisArt::Zebra
                 | AnalysisArt::Curvature
                 | AnalysisArt::MinRadius
+                | AnalysisArt::Draft
+                | AnalysisArt::Access
                 | AnalysisArt::CenterOfMass,
             )
             | None => {
@@ -240,6 +252,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
                 AnalysisArt::Zebra
                 | AnalysisArt::Curvature
                 | AnalysisArt::MinRadius
+                | AnalysisArt::Draft
+                | AnalysisArt::Access
                 | AnalysisArt::CenterOfMass,
             )
             | None => {

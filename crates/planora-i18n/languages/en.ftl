@@ -3569,6 +3569,8 @@ proj-section-bad-angle = The section "{ $name }" has an angle outside −180 to 
 proj-zebra-bad = The zebra analysis “{ $name }” has invalid values.
 proj-curvature-bad = The curvature map “{ $name }” has invalid values.
 proj-min-radius-bad = The minimum radius analysis “{ $name }” has invalid values.
+proj-draft-bad = The draft analysis “{ $name }” has invalid values.
+proj-access-bad = The accessibility analysis “{ $name }” has invalid values.
 proj-l-timeline-groups = Timeline groups
 proj-timeline-group-name = Timeline group { $n } has no name.
 proj-timeline-group-name-long = The name of timeline group { $n } is too long (at most { $max } characters).
@@ -3587,6 +3589,8 @@ proj-l-material-curvatures = curvature maps
 proj-l-material-min-radii = minimum radius analyses
 proj-l-extrude-taper = taper angle of an extrusion
 proj-l-plugin-compound = compound bodies
+proj-l-material-drafts = draft analyses
+proj-l-material-accesses = accessibility analyses
 proj-l-material-analysis-bodies = Bodies of a center of mass analysis
 proj-l-appearances = Appearances
 proj-l-appearance-bodies = Body appearances
@@ -4697,6 +4701,8 @@ analysis-section-name = Section{ $n }
 analysis-zebra-name = Zebra{ $n }
 analysis-curvature-name = Curvature{ $n }
 analysis-min-radius-name = MinimumRadius{ $n }
+analysis-draft-name = DraftAnalysis{ $n }
+analysis-access-name = Accessibility{ $n }
 section-contour-unavailable = { $n ->
     [one] Exact contour not available for 1 body
    *[other] Exact contour not available for { $n } bodies
@@ -4711,6 +4717,8 @@ analysis-remove = Remove
 analysis-ok = OK
 analysis-body-gone = (body no longer exists)
 analysis-no-bodies = No bodies left
+draft-direction-gone = Direction missing
+access-too-many = Too many accessibility analyses visible
 tree-folder-analysis = Analysis
 tree-analysis-hint = Center of mass analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 props-analysis-coords = Coordinates (world)
@@ -4924,3 +4932,37 @@ undo-curvature-add = Create curvature map
 undo-curvature-edit = Edit curvature map
 undo-min-radius-add = Create minimum radius analysis
 undo-min-radius-edit = Edit minimum radius analysis
+undo-draft-add = Create draft analysis
+undo-draft-edit = Edit draft analysis
+undo-access-add = Create accessibility analysis
+undo-access-edit = Edit accessibility analysis
+
+# Draft analysis: direction reference
+pull-direction-bad = Use a straight edge, a planar, cylindrical or conical face, a plane or an axis as direction.
+
+# Draft: "Draft Analysis" window (10g)
+menu-inspect-draft = Draft Analysis…
+action-draft-analysis = Draft Analysis
+draft-title = Draft Analysis
+draft-direction = Direction
+draft-flip = Flip
+draft-angle = Draft Angle
+draft-start = Start
+draft-stop = Stop
+draft-tolerance = Tolerance Zone
+draft-pick-direction = Click an edge, face, plane or origin plane in the view, or an origin plane or axis in the "Origin" folder.
+draft-gone = The draft analysis no longer exists; the changes were discarded.
+tree-draft-hint = Draft analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
+tree-direction-pick-hint = A click takes it as the direction in the open window.
+
+# Accessibility: "Accessibility Analysis" window (10g)
+menu-inspect-accessibility = Accessibility Analysis…
+action-accessibility-analysis = Accessibility Analysis
+access-title = Accessibility Analysis
+access-direction = Direction
+access-sides = Change Direction
+access-one = Direction 1
+access-flipped = Direction 2 (Flipped)
+access-both = Both
+access-gone = The accessibility analysis no longer exists; the changes were discarded.
+tree-access-hint = Accessibility analysis: click selects it; double-click opens "Edit"; right-click shows more commands.

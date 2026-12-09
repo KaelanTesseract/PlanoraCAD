@@ -15,7 +15,7 @@
 - Verhalten wie Autodesk Fusion. Verjüngung: **positiver Winkel = Querschnitt wird entlang der Extrusionsrichtung größer**, Löcher werden dabei kleiner.
 - Texte nur über `tr!`/`msg!`, mit Schlüsseln in de und en (`.ftl`). Namen wie in der deutschen und englischen Fusion: „Verjüngungswinkel“ / „Taper Angle“.
 - Kommentare auf Deutsch. Kein Autodesk-Material, kein fremder Gridfinity-Code, nur Maße.
-- Alte Dateien werden bytegleich geschrieben. Format 32 nur, wenn das Dokument einen Verbund-Körper oder eine Extrusion mit Verjüngung ≠ 0 enthält.
+- Alte Dateien werden bytegleich geschrieben. Format 33 nur, wenn das Dokument einen Verbund-Körper oder eine Extrusion mit Verjüngung ≠ 0 enthält.
 - WIT nur additiv nach „Was eine Nebenversion 1.x ändern darf“ (`docs/plugins/entwickler.md`). Keine neuen Fälle oder Felder in 1.0-Typen, kein neuer Welt-Export. 1.0-Plug-ins laufen unverändert.
 - Ein Befehl ist ein Rückgängig-Schritt. Abbruch hinterlässt nichts.
 - Jede neue Taste ist belegbar (hier keine neue Taste vorgesehen).
@@ -177,7 +177,7 @@
 
 **Files:**
 - Modify: `crates/planora-feature/src/model.rs` (`FeatureKind::Extrude { …, taper: f64 }`, auch als Formel-Parameter wie `height`), `compute.rs` (`extrude_tapered`), `crates/planora-project/src/{format.rs,convert.rs}` (Feld `verjuengung`, `#[serde(default, skip_serializing_if = "is_zero")]`), `crates/planora-app/src/feature_dialog.rs` sowie Erstellen-Dialog und Vorschau (Feld unter der Höhe), `crates/planora-app/src/properties.rs`, `crates/planora-i18n/languages/{de,en}.ftl`
-- Test: `crates/planora-feature/tests/extrude_taper.rs`, `crates/planora-project/tests/format_32.rs`, App-Test zum Dialog nach dem Muster der vorhandenen Dialogtests
+- Test: `crates/planora-feature/tests/extrude_taper.rs`, `crates/planora-project/tests/format_33.rs`, App-Test zum Dialog nach dem Muster der vorhandenen Dialogtests
 
 **Interfaces:**
 - Produces: `FeatureKind::Extrude { sketch, profiles, height, taper }`. Alle vorhandenen Konstruktoren setzen `taper: 0.0`.
@@ -187,7 +187,7 @@
 - [ ] **Step 1: Tests:**
   - Die Extrusion einer Rechteckskizze mit +10° hat das Volumen eines Pyramidenstumpfs.
   - Rückgängig nach dem Bearbeiten des Winkels ist ein Schritt.
-  - Datei: ohne Verjüngung bytegleich wie vorher (vorhandene Rundreisetests). Mit Verjüngung Format 32 und Rundreise mit gleichem Winkel. Format 31 und älter lesen `taper = 0`.
+  - Datei: ohne Verjüngung bytegleich wie vorher (vorhandene Rundreisetests). Mit Verjüngung Format 33 und Rundreise mit gleichem Winkel. Format 31 und älter lesen `taper = 0`.
   - Ein zu großer Winkel gibt einen Fehler am Feature und keinen Absturz.
 - [ ] **Step 2–4:** rot, dann umsetzen, dann grün. Volle Tests von `planora-feature`, `planora-project`, `planora-app`.
 - [ ] **Step 5:** Commit.
@@ -215,11 +215,11 @@
 - [ ] **Step 2–4:** rot, dann umsetzen, dann grün. Volle Tests von `planora-feature`.
 - [ ] **Step 5:** Commit.
 
-### Task 8: Datei: `AnleitungDto::Verbund`, Format 32
+### Task 8: Datei: `AnleitungDto::Verbund`, Format 33
 
 **Files:**
-- Modify: `crates/planora-project/src/{format.rs,convert.rs}` (`FORMAT_VERSION = 32`, `needs_format_32`, `plugin_body_to/from`)
-- Test: `crates/planora-project/tests/format_32.rs` (mit dem Test aus Task 6 zusammenlegen)
+- Modify: `crates/planora-project/src/{format.rs,convert.rs}` (`FORMAT_VERSION = 33`, `needs_format_33`, `plugin_body_to/from`)
+- Test: `crates/planora-project/tests/format_33.rs` (mit dem Test aus Task 6 zusammenlegen)
 
 **Interfaces:**
 - `AnleitungDto::Verbund { schritte: Vec<SchrittDto> }`
@@ -231,7 +231,7 @@
 
 - [ ] **Step 1: Tests:**
   - Rundreise eines Verbunds mit allen Fallarten gibt den gleichen Körper und die gleichen Rollen.
-  - Das Dokument mit Verbund hat Format 32.
+  - Das Dokument mit Verbund hat Format 33.
   - **Review Focus 5:** Eine alte Datei mit 1.0-Plug-in-Körper (Format 26–31, vorhandene Fixtures) wird bytegleich geschrieben.
   - Ein Programm mit Format 31 lehnt 32 ab (vorhandene Regel).
 - [ ] **Step 2–4:** rot, dann umsetzen, dann grün.

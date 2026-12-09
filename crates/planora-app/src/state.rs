@@ -491,6 +491,12 @@ pub struct AppState {
     pub curvature_preview: Option<crate::curvature_map::CurvaturePreview>,
     /// Vorschau des offenen Fensters „Minimalradius“ (wie `curvature_preview`).
     pub min_radius_preview: Option<crate::curvature_map::MinRadiusPreview>,
+    /// Vorschau des offenen Fensters „Entformschräge“ (wie `curvature_preview`).
+    pub draft_preview: Option<crate::curvature_map::DraftPreview>,
+    /// Vorschau des offenen Fensters „Zugänglichkeit“ (wie `curvature_preview`).
+    pub access_preview: Option<crate::curvature_map::AccessPreview>,
+    /// Aufgelöste Richtungsbezüge je Körper- und Dokumentstand ([`crate::direction_cache`]).
+    pub direction_cache: crate::direction_cache::DirectionCache,
     /// Kleinster Radius der Minimalradius-Analysen je Körper, im Hintergrund gerechnet (10f);
     /// je Bild von der Ansicht nachgeführt, nie im Dokument.
     pub min_radius_cache: crate::min_radius_cache::MinRadiusCache,
@@ -537,6 +543,21 @@ pub struct AppState {
     /// Wunsch aus dem Browser, das Fenster „Krümmungskarte“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub curvature_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Entformschräge“: Klicks auf Körper in Ansicht und Browser füllen
+    /// dessen Feld „Körper“ (wie [`AppState::curvature_pick`]).
+    pub draft_pick: Option<crate::center_of_mass::ComPick>,
+    /// Offenes Fenster mit Richtung (Entformschräge): welches Feld die Klicks bekommt und die
+    /// angeklickte Richtung (Ansicht oder Ordner „Ursprung“).
+    pub pull_pick: Option<crate::pull_pick::PullPick>,
+    /// Wunsch aus dem Browser, das Fenster „Entformschräge“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub draft_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Zugänglichkeit“: Klicks auf Körper in Ansicht und Browser füllen
+    /// dessen Feld „Körper“ (wie [`AppState::curvature_pick`]).
+    pub access_pick: Option<crate::center_of_mass::ComPick>,
+    /// Wunsch aus dem Browser, das Fenster „Zugänglichkeit“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub access_edit_request: Option<u32>,
     /// Offenes Befehlsfenster „Minimalradius“: Klicks auf Körper in Ansicht und Browser füllen
     /// dessen Feld „Körper“ (wie [`AppState::zebra_pick`]).
     pub min_radius_pick: Option<crate::center_of_mass::ComPick>,
@@ -1239,6 +1260,9 @@ impl AppState {
             zebra_preview: None,
             curvature_preview: None,
             min_radius_preview: None,
+            draft_preview: None,
+            access_preview: None,
+            direction_cache: Default::default(),
             min_radius_cache: Default::default(),
             sharp_edges: Default::default(),
             sharp_edge_cache: Default::default(),
@@ -1256,6 +1280,11 @@ impl AppState {
             zebra_edit_request: None,
             curvature_pick: None,
             curvature_edit_request: None,
+            draft_pick: None,
+            pull_pick: None,
+            draft_edit_request: None,
+            access_pick: None,
+            access_edit_request: None,
             min_radius_pick: None,
             min_radius_edit_request: None,
             analysis_rename_draft: None,
@@ -3538,7 +3567,8 @@ impl AppState {
     /// ([`PendingPick`]: „Skizze erstellen“, „Skizzenebene neu festlegen“) alle drei, auch
     /// ausgeblendete, wie in Fusion; die Sichtbarkeit im Dokument bleibt dabei unverändert.
     pub fn origin_plane_rects(&self) -> Vec<(StandardPlane, PlaneRect)> {
-        let picking = self.pending_pick.is_some();
+        // Im Wahlmodus alle drei, auch beim Wählen einer Zugrichtung (10g).
+        let picking = self.pending_pick.is_some() || crate::pull_pick::picking_direction(self);
         [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
             .into_iter()
             .filter(|p| picking || self.is_origin_plane_shown(*p))
