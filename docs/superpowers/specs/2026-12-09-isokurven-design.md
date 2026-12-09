@@ -71,7 +71,7 @@ Knöpfe OK und Abbrechen. Vorschau live, solange das Fenster offen ist. Abbreche
 
 ### Lage der Isokurven
 
-Je Fläche und Richtung wird der Parameterbereich aus `Face.patch` genommen. Bei Ebenen und Flächen ohne Patch ist es der UV-Hüllbereich der Randschleifen aus `face_polys`.
+Je Fläche und Richtung ist der Parameterbereich der UV-Hüllbereich der Randschleifen, geschnitten mit `Face.patch`, falls vorhanden. So bekommt auch eine kleine, durch eine Boolesch-Operation beschnittene Fläche alle N Linien.
 
 Isokurven gibt es bei N gleich verteilten Werten:
 

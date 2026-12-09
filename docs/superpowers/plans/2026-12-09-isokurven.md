@@ -83,8 +83,8 @@ Plus the four leftovers from 10g (shared mesh for „Beide“, texture release o
 **Where the geometry lives.** The spec says „im Kernel“. The kernel cannot see `planora_sketch::comb`, and the exact boundary clipping already exists in `planora-feature/src/isoparametric.rs` (`IsoLine::spans`, L268–332: polygon crossings, refinement on the true boundary edge, seam joining, period shifts). So isocurves go into `planora-feature/src/isocurves.rs` and reuse `IsoLine`. They still evaluate the exact kernel `Surface`; only the module location differs. The spec's sampling/bisection recipe is replaced by this proven code; the spec's acceptance tests (Task 2) stay unchanged.
 
 **Parameter range per face and direction**
-- `Face.patch = Some(r)` → `IsoRange { u: (r.u0, r.u1), v: (r.v0, r.v1) }`.
-- `None` (planes) → `isoparametric::iso_range(&face_geom(..))` (hull of the aligned boundary polygons).
+- Always `isoparametric::iso_range(&face_geom(..))` (hull of the aligned boundary polygons), intersected with `Face.patch` when that is `Some` — so a face trimmed by a boolean gets its lines spread over its own extent, not over the source surface's patch (Ruling, 2026-12-09). A closed direction whose hull spans the full period keeps the full-turn formula.
+- Test `small_trimmed_face_gets_all_lines`: a 10×10 mm face cut from a plane/cylinder whose patch is much larger still yields N lines per direction.
 - A direction is closed iff its period (`u_period()` / `v_period()`) is `Some(T)` and `p1 − p0 ≥ T·(1 − 1e-6)` (`FULL_TURN`, already in `isoparametric.rs`).
 - A U-Isokurve has constant u and runs in v (`IsoDirection::U`), a V-Isokurve constant v, running in u.
 
@@ -484,7 +484,6 @@ Plus the four leftovers from 10g (shared mesh for „Beide“, texture release o
 - The entries in `offene-punkte.md`:
   - format 33;
   - defaults (5, 20, 1), colours and tooth direction are own choices, not confirmed by Fusion;
-  - line positions over `Face.patch`: on faces trimmed by a boolean the patch of the source surface counts, so a small face can show few or no lines;
   - clipping reuses the sketch isoparametric code instead of the spec's sampling recipe;
   - no minimum pixel length of the teeth (unlike the sketch comb);
   - invalid entries of the two new lists are dropped with a log warning, the older lists still fail the load;
