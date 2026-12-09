@@ -13,9 +13,11 @@
 //! zusammengeführt (die Naht liegt dann im Inneren des Stücks); durchläuft ein Umlauf beide
 //! Seiten eines Nahtstücks, bleibt die Naht als Kante erhalten.
 
+use super::compare::shortcuts;
 use super::error::BooleanError;
+use super::index::{Aabb, BoxIndex};
 use super::roots::seg_intersections;
-use super::seg::{Seg, curve_sample_count};
+use super::seg::{SOUND_BOX_SLACK, Seg, curve_sample_count};
 use super::uv::{
     FaceGeom, check_segs_on_surface, loop_points, oriented_area, points_to_uv, winding,
 };
@@ -55,18 +57,28 @@ pub(super) fn pole_point(s: &Surface, pv: f64) -> DVec3 {
 }
 
 /// Teilt Segmente an fremden Knotenpunkten, die in ihrem Inneren liegen.
-fn split_at_points(segs: &[Seg], pts: &[DVec3], tol: &Tolerance) -> Vec<Seg> {
+///
+/// Mit `idx` (Punktquader `(p, p)` über `pts`) werden nur die Punkte nahe am [`Seg::sound_box`]
+/// des Stücks geprüft, aufsteigend wie in der Schleife über alle: Ein Punkt mit gefundenem
+/// Abstand ≤ `tol.linear` liegt so nahe am Quader, der das Stück enthält; das Ergebnis ist bitgleich.
+fn split_at_points(
+    segs: &[Seg],
+    pts: &[DVec3],
+    idx: Option<&BoxIndex>,
+    tol: &Tolerance,
+) -> Vec<Seg> {
     let mut out = Vec::new();
+    let mut near = Vec::new();
     for s in segs {
         let (a, b) = (s.start(), s.end());
         let mut fs: Vec<f64> = Vec::new();
-        for p in pts {
+        let mut take = |p: &DVec3| {
             // nur Punkte im Inneren des Stücks (nicht an seinen Enden)
             if p.distance(a) <= tol.linear || p.distance(b) <= tol.linear {
-                continue;
+                return;
             }
             if s.surely_farther(*p, tol.linear) {
-                continue;
+                return;
             }
             let (f, d) = s.closest(*p);
             if d <= tol.linear
@@ -76,6 +88,13 @@ fn split_at_points(segs: &[Seg], pts: &[DVec3], tol: &Tolerance) -> Vec<Seg> {
             {
                 fs.push(f);
             }
+        };
+        match idx {
+            Some(ix) => {
+                ix.near_box(&s.sound_box(), tol.linear + SOUND_BOX_SLACK, &mut near);
+                near.iter().for_each(|&i| take(&pts[i]));
+            }
+            None => pts.iter().for_each(&mut take),
         }
         fs.sort_by(|x, y| x.total_cmp(y));
         let mut prev = 0.0;
@@ -403,11 +422,16 @@ pub fn split_face(
         s.start().distance(s.end()) <= tol.linear * 4.0
             && s.at(0.5).distance(s.start()) <= tol.linear * 4.0
     };
-    let boundary: Vec<Seg> = split_at_points(&boundary, &all_pts, tol)
+    // Index über alle Knotenpunkte für `split_at_points` (einmal je Fläche).
+    let idx = shortcuts().then(|| {
+        let boxes: Vec<Aabb> = all_pts.iter().map(|&p| (p, p)).collect();
+        BoxIndex::new(&boxes)
+    });
+    let boundary: Vec<Seg> = split_at_points(&boundary, &all_pts, idx.as_ref(), tol)
         .into_iter()
         .filter(|s| !degenerate(s))
         .collect();
-    let secs: Vec<Seg> = split_at_points(sections, &all_pts, tol)
+    let secs: Vec<Seg> = split_at_points(sections, &all_pts, idx.as_ref(), tol)
         .into_iter()
         .filter(|s| !degenerate(s))
         .collect();
@@ -814,5 +838,29 @@ mod tests {
         assert_eq!(comes_before(0.0, b, 0.0, a), None);
         // echter Unterschied: Kreis r = 3 gegen Gerade an einer Kante
         assert!(!same_turn(plane(1.0 / 3.0), plane(0.0)));
+    }
+
+    /// Zufallsstücke gegen 2000 Punkte (ein Teil auf den Stücken): Mit Index entstehen
+    /// bitgleich dieselben Stücke wie mit der Schleife über alle Punkte.
+    #[test]
+    fn split_at_points_gleich() {
+        use super::super::index::BoxIndex;
+        use super::super::seg::testgen::{Lcg, random_points, random_segs, same_segs};
+        let base = Tolerance::default();
+        for (seed, tol) in [(0x61, base), (0x62, pipeline_tol(&base, true))] {
+            let mut rng = Lcg(seed);
+            let segs = random_segs(&mut rng, 60);
+            let pts = random_points(&mut rng, &segs, 2000, &tol);
+            let boxes: Vec<_> = pts.iter().map(|&p| (p, p)).collect();
+            let idx = BoxIndex::new(&boxes);
+            let alt = split_at_points(&segs, &pts, None, &tol);
+            let neu = split_at_points(&segs, &pts, Some(&idx), &tol);
+            assert!(
+                alt.len() > segs.len() + 200,
+                "zu wenig Schnitte: {}",
+                alt.len()
+            );
+            assert!(same_segs(&alt, &neu));
+        }
     }
 }
