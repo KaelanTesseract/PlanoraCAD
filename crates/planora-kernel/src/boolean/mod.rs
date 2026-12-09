@@ -8,6 +8,7 @@ mod contact;
 mod error;
 mod general;
 mod imprint;
+mod index;
 mod nurbs_ssi;
 mod roots;
 mod section;

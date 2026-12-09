@@ -124,12 +124,12 @@ impl Prefilter {
 type Pre<'a> = Option<&'a Prefilter>;
 
 /// Liegt `p` im Quader `b`?
-fn in_box(b: &(DVec3, DVec3), p: DVec3) -> bool {
+pub(super) fn in_box(b: &(DVec3, DVec3), p: DVec3) -> bool {
     p.cmpge(b.0).all() && p.cmple(b.1).all()
 }
 
 /// Trifft der Strahl `p + t · dir`, `t ∈ [0, reach]`, den Quader `b` (Brammenverfahren)?
-fn ray_meets_box(b: &(DVec3, DVec3), p: DVec3, dir: DVec3, reach: f64) -> bool {
+pub(super) fn ray_meets_box(b: &(DVec3, DVec3), p: DVec3, dir: DVec3, reach: f64) -> bool {
     let (mut t0, mut t1) = (0.0_f64, reach);
     for k in 0..3 {
         if dir[k] == 0.0 {
