@@ -74,6 +74,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "curvature_map",
     // Prüfen → Minimalradius (10f)
     "min_radius",
+    // Prüfen → Isokurvenanalyse (10h)
+    "isocurves",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

@@ -2946,7 +2946,23 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::MinimumRadius);
         ui.close();
     }
-    // Zugänglichkeit (10g): ohne Standardtaste wie in Fusion, nach „Minimalradius“; legt eine
+    // Isokurvenanalyse (10h): ohne Standardtaste wie in Fusion, nach „Minimalradius“; legt eine
+    // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::IsocurveAnalysis);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-isocurves"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::IsocurveAnalysis);
+        ui.close();
+    }
+    // Zugänglichkeit (10g): ohne Standardtaste wie in Fusion, nach „Isokurvenanalyse“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::AccessibilityAnalysis);
     let source = icons::IconSource::Font(icons::Icon::Distance);
@@ -3682,6 +3698,8 @@ impl eframe::App for PlanoraApp {
         crate::curvature_map_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Minimalradius“: ebenso.
         crate::min_radius_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Isokurvenanalyse“: ebenso.
+        crate::iso_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Entformschräge“: ebenso.
         crate::draft_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Zugänglichkeit“: ebenso.

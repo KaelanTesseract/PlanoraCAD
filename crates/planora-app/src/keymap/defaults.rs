@@ -191,6 +191,10 @@ action_table! {
     /// Minimalradius, Deckkraft und „Scharfe Kanten“; ohne Vorgabetaste wie in Fusion,
     /// belegbar. In einer Zeichnung und in alten Versionen ohne Wirkung.
     MinimumRadius, "pruefen.minimalradius", "action-minimum-radius", All, [];
+    /// Fusion „Isokurven“ (Prüfen): Fenster mit Körpern und Flächen, Typ, Anzahl und
+    /// Krümmungskämmen; ohne Vorgabetaste wie in Fusion, belegbar. In einer Zeichnung und in
+    /// alten Versionen ohne Wirkung.
+    IsocurveAnalysis, "pruefen.isokurven", "action-isocurve-analysis", All, [];
     /// „Neu laden“ aller Entwicklungs-Plug-ins (Entwicklermodus im Fenster „Zusatzmodule“); ohne
     /// Vorbelegung (Fusion hat keine), belegbar. Ohne Entwicklermodus tut sie nichts.
     PluginReload, "zusatzmodule.neu-laden", "action-plugin-reload", All, [];

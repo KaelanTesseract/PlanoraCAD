@@ -155,6 +155,10 @@ pub struct DocTab {
     /// [`crate::state::AppState::min_radius_pick`] und
     /// [`crate::state::AppState::min_radius_preview`].
     pub min_radius_dialog: Option<crate::min_radius_dialog::MinRadiusDialog>,
+    /// Befehlsfenster „Isokurvenanalyse“ (10h): Eingaben und bearbeitete Analyse; gehört mit
+    /// [`crate::state::AppState::iso_pick`] und [`crate::state::AppState::iso_preview`]
+    /// zusammen.
+    pub iso_dialog: Option<crate::iso_dialog::IsoDialog>,
     /// Befehlsfenster „Entformschräge“ (Prüfen, 10g): wie `curvature_map_dialog` über
     /// [`crate::state::AppState::draft_pick`], [`crate::state::AppState::pull_pick`] und
     /// [`crate::state::AppState::draft_preview`].
@@ -250,6 +254,7 @@ impl DocTab {
             zebra_dialog: None,
             curvature_map_dialog: None,
             min_radius_dialog: None,
+            iso_dialog: None,
             draft_dialog: None,
             access_dialog: None,
             name,
@@ -1270,6 +1275,7 @@ impl DocTab {
         crate::zebra_dialog::close(self);
         crate::curvature_map_dialog::close(self);
         crate::min_radius_dialog::close(self);
+        crate::iso_dialog::close(self);
         crate::draft_dialog::close(self);
         crate::access_dialog::close(self);
         self.reload_parameter_dialog();

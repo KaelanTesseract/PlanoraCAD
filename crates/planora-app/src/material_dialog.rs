@@ -781,9 +781,23 @@ pub fn selection_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
 
 /// Kantenzug des Körpers `b` als Linien im Bildrechteck `rect`.
 pub(crate) fn body_outline(state: &AppState, rect: Rect, b: usize, stroke: Stroke) -> Vec<Shape> {
+    target_outline(
+        state,
+        rect,
+        &crate::measure_target::MeasureTarget::Body(b),
+        stroke,
+    )
+}
+
+/// Umriss des Ziels `target` (Körper, Fläche, Kante) als Linien im Bildrechteck `rect`.
+pub(crate) fn target_outline(
+    state: &AppState,
+    rect: Rect,
+    target: &crate::measure_target::MeasureTarget,
+    stroke: Stroke,
+) -> Vec<Shape> {
     let view = glam::Vec2::new(rect.width(), rect.height());
-    let paths =
-        crate::measure_overlay::target_paths(state, &crate::measure_target::MeasureTarget::Body(b));
+    let paths = crate::measure_overlay::target_paths(state, target);
     paths
         .iter()
         .filter_map(|path| {
