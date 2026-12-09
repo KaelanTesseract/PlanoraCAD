@@ -2,17 +2,6 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
-## Unveröffentlicht
-
-### Neu
-
-- Isokurvenanalyse (Prüfen → Isokurvenanalyse …): Zeichnet die Parameterlinien von Flächen oder ganzen Körpern, in Richtung U, V oder beiden. Anzahl je Richtung (1 bis 20) und Krümmungskämme an den Linien stellst du im Fenster ein. Die Linien liegen auf der echten Fläche und enden genau am Rand. Jede Analyse steht im Ordner „Analyse“ und lässt sich ein- und ausblenden, bearbeiten und löschen. Dateien mit Isokurvenanalysen haben das Dateiformat 33.
-- Krümmungskammanalyse (Prüfen → Krümmungskammanalyse …): Zeichnet den Krümmungskamm an bis zu 1000 gewählten Körperkanten. Dichte (2 bis 100) und Maßstab (0,01 bis 100) gelten für alle gewählten Kanten gemeinsam. Jede Analyse steht im Ordner „Analyse“.
-
-### Geändert
-
-- Zugänglichkeit und Entformschräge: „Beide“ lädt das Netz nur noch einmal hoch, weil beide Richtungen sich einen Puffer teilen. Die beiden Dialoge nutzen einen gemeinsamen Dialogteil. Ein Neuversuch nach zu wenig Grafikspeicher läuft einmal nach 5 Sekunden und danach erst wieder nach einer Änderung am Modell. Die Textur wird freigegeben, sobald keine Zugänglichkeitsanalyse mehr sichtbar ist.
-
 ## 0.0.2-dev.6
 
 ### Neu
@@ -45,11 +34,14 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Minimalradius (Prüfen → Minimalradius …): Zeigt, wo ein Fräser nicht hineinpasst. Flächen, die enger gekrümmt sind als der „Minimalradius“, werden rot, Flächen zwischen „Minimalradius“ und „Größter Werkzeugradius“ gelb, alle übrigen grün. Das Fenster nennt außerdem den „Kleinsten Radius“ der Körper; der Wert steht auch in den Eigenschaften. „Scharfe Kanten“ zeichnet Kanten mit Knick rot nach. Die Analyse steht im Ordner „Analyse“ und verhält sich wie die Krümmungskarte; auch sie hat keine Standardtaste, und auch sie macht die Datei zum Dateiformat 31.
 - Entformschräge (Prüfen → Entformschräge …): Zeigt, ob die Wände eines Teils schräg genug stehen, damit es sich aus einer Form lösen lässt. Du wählst die Körper und die Zugrichtung (eine gerade Kante, eine ebene, zylindrische oder kegelige Fläche, eine Konstruktions- oder Ursprungsebene oder eine Ursprungsachse; ein Pfeil in der Ansicht zeigt sie, „Richtung umkehren“ dreht sie um). Grün heißt genug Schräge in Zugrichtung, Blau genug Schräge dagegen, Rot zu wenig. Mit der Toleranzzone kommen Gelb und Türkis für den Bereich dazwischen dazu. Du stellst die Winkel (vorgegeben −2° und +2°), die Toleranz, die Deckkraft und „Hohe Qualität“ ein. Jede Analyse steht im Ordner „Analyse“ und lässt sich ein- und ausblenden, umbenennen, bearbeiten und löschen. Zeichnungen und Exporte zeigen keine Färbung. Der Befehl hat keine Standardtaste, du kannst ihm eine in den Einstellungen geben. Dateien mit dieser Analyse haben das Dateiformat 32; ältere Programmversionen können sie nicht öffnen.
 - Zugänglichkeit (Prüfen → Zugänglichkeit …): Zeigt, welche Stellen eines Teils man aus einer Richtung geradlinig erreicht, zum Beispiel mit einem Fräser. Grün heißt erreichbar, Rot verdeckt. Du wählst die Körper, die Richtung wie bei der Entformschräge und „Richtung 1“, „Richtung 2 (umgekehrt)“ oder „Beide“; bei „Beide“ ist eine Stelle grün, wenn sie aus mindestens einer Richtung erreichbar ist. Es zählt nur die Sichtlinie, die Größe des Werkzeugs spielt keine Rolle. Verdecken können nur die Körper, die du in der Analyse gewählt hast. Es werden höchstens 4 Zugänglichkeitsanalysen zugleich gefärbt („Beide“ zählt doppelt); weitere bleiben grau, und ihre Zeile im Browser nennt den Grund. Sonst verhält sie sich wie die Entformschräge, auch bei Taste und Dateiformat 32.
+- Isokurvenanalyse (Prüfen → Isokurvenanalyse …): Zeichnet die Parameterlinien von Flächen oder ganzen Körpern, in Richtung U, V oder beiden. Anzahl je Richtung (1 bis 20) und Krümmungskämme an den Linien stellst du im Fenster ein. Die Linien liegen auf der echten Fläche und enden genau am Rand. Jede Analyse steht im Ordner „Analyse“ und lässt sich ein- und ausblenden, bearbeiten und löschen. Dateien mit Isokurvenanalysen haben das Dateiformat 33.
+- Krümmungskammanalyse (Prüfen → Krümmungskammanalyse …): Zeichnet den Krümmungskamm an bis zu 1000 gewählten Körperkanten. Dichte (2 bis 100) und Maßstab (0,01 bis 100) gelten für alle gewählten Kanten gemeinsam. Jede Analyse steht im Ordner „Analyse“.
 
 ### Geändert
 
 - Zusatzmodule: PlanoraCAD lädt nur noch Module für die Schnittstelle 1.0 (ab 1.0 gilt: Version 1.y lädt jedes Modul für 1.x mit x ≤ y; ein Bruch kommt nur mit 2.0). Module für 0.x laden nicht mehr, bleiben aber im Fenster „Zusatzmodule“ sichtbar, sind aus und sagen, dass eine neue Fassung nötig ist; der Katalog zeigt das statt „Installieren“. Ihre Entwickler müssen sie neu bauen.
 - Die Verlaufsleiste heißt jetzt Zeitleiste und zeigt immer alle Schritte statt nur die des gewählten Körpers. Der Baum links zeigt Körper hinter dem Marker als „nicht berechnet“. Strg+Z bricht zuerst Laufendes ab (offenes Bearbeiten, Plug-in-Dialog, Ziehen), dann macht es Rückgängig.
+- Zugänglichkeit und Entformschräge: „Beide“ lädt das Netz nur noch einmal hoch, weil beide Richtungen sich einen Puffer teilen. Die beiden Dialoge nutzen einen gemeinsamen Dialogteil. Ein Neuversuch nach zu wenig Grafikspeicher läuft einmal nach 5 Sekunden und danach erst wieder nach einer Änderung am Modell. Die Textur wird freigegeben, sobald keine Zugänglichkeitsanalyse mehr sichtbar ist.
 
 ### Behoben
 
