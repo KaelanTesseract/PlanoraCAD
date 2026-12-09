@@ -1304,6 +1304,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Zebra-Analysen: Zuordnung und Puffer nach dem Aussehen der Szene abstimmen (Task 8).
     crate::zebra::sync(state);
+    // Linien und Kämme der Isokurven- und Kamm-Analysen (10h) nach dem Stand des Caches.
+    crate::shape_view::sync(state);
     let cam = state.camera;
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
@@ -1313,6 +1315,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     sketch_view::plane_strokes(state, &view, &mut strokes);
     // Genaue Konturen des Querschnitts liegen in der Schnittfläche (10c).
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
+    // Isokurven und Krümmungskämme (10h).
+    crate::shape_view::strokes(state, &view, &mut strokes);
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
     sketch_view::open_sketch_strokes(state, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.

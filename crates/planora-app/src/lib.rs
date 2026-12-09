@@ -114,6 +114,7 @@ pub mod section_cache;
 pub mod section_tool;
 pub mod settings_window;
 pub mod shape_targets;
+pub mod shape_view;
 pub mod sharp_edges;
 pub mod sheet_dialog;
 pub mod shell;

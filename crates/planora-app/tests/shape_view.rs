@@ -1,0 +1,358 @@
+//! Isokurven Task 7: Linien, Zähne und Hüllen der Analysen als Striche mit Tiefenprüfung. Die
+//! Zeichnung wird nur bei geänderten Eingaben neu gebaut, fehlende Ziele werden übersprungen
+//! und zeigen die Warnung „Ziel nicht gefunden“.
+
+use planora_app::browser::{AnalysisRow, analysis_row_hint};
+use planora_app::isocurve_cache;
+use planora_app::shape_view::{self, ShapeDrawn};
+use planora_app::sketch_view::stroke_rgba;
+use planora_app::state::AppState;
+use planora_app::theme;
+use planora_app::zebra::{self, Owner};
+use planora_drawing::BodyKey;
+use planora_feature::{
+    CombAnalysisDef, EdgeRef, FaceRef, IsoUv, IsocurveDef, SurfaceTarget, ZebraDef, edge_comb_piece,
+};
+use planora_i18n::tr;
+use planora_kernel::{Edge, Face, Id};
+use planora_render::{OrbitCamera, StrokeVertex, StrokeView, push_stroke};
+use std::sync::Arc;
+
+const PPP: f32 = 2.0;
+
+fn key_of(s: &AppState, i: usize) -> BodyKey {
+    s.document.body_key(s.bodies[i].source)
+}
+
+fn faces_of(s: &AppState, i: usize) -> Vec<Id<Face>> {
+    s.bodies[i].solid.faces.iter().map(|(f, _)| f).collect()
+}
+
+fn cylinder_state() -> AppState {
+    let mut s = AppState::new();
+    s.create_cylinder(5.0, 10.0).unwrap();
+    s.camera = OrbitCamera {
+        target: glam::Vec3::new(0.0, 0.0, 5.0),
+        distance: 60.0,
+        pitch: 1.0,
+        ..OrbitCamera::default()
+    };
+    s.camera.set_viewport(1920.0, 1080.0);
+    s.fit_pending = false;
+    s
+}
+
+fn view_of(s: &AppState) -> StrokeView {
+    StrokeView {
+        view_proj: s.camera.view_proj(),
+        size_px: glam::Vec2::new(1920.0, 1080.0),
+        depth_bias: planora_render::STROKE_DEPTH_BIAS,
+        pixels_per_point: PPP,
+    }
+}
+
+/// Ein Bild: Aufträge abwarten, dann die Zeichnung abstimmen.
+fn frame(s: &mut AppState) {
+    isocurve_cache::settle(s);
+    shape_view::sync(s);
+}
+
+fn strokes_of(s: &AppState) -> Vec<StrokeVertex> {
+    let mut out = Vec::new();
+    shape_view::strokes(s, &view_of(s), &mut out);
+    out
+}
+
+fn bits(v: &StrokeVertex) -> [f32; 8] {
+    [
+        v.ndc[0], v.ndc[1], v.ndc[2], v.color[0], v.color[1], v.color[2], v.color[3], v.edge,
+    ]
+}
+
+fn count_color(out: &[StrokeVertex], c: [f32; 4]) -> usize {
+    out.iter().filter(|v| v.color == c).count()
+}
+
+/// Kommt der Strich `path` mit Breite `width_pt` (Punkte) und Farbe `c` in `out` vor?
+fn contains_stroke(
+    s: &AppState,
+    out: &[StrokeVertex],
+    path: &[planora_math::DVec3],
+    width_pt: f32,
+    c: [f32; 4],
+) -> bool {
+    let mut expect = Vec::new();
+    push_stroke(&mut expect, &view_of(s), path, width_pt * PPP, c, None);
+    assert!(!expect.is_empty(), "stroke is visible in the test view");
+    let want: Vec<_> = expect.iter().map(bits).collect();
+    out.windows(want.len())
+        .any(|w| w.iter().map(bits).collect::<Vec<_>>() == want)
+}
+
+fn add_iso(s: &mut AppState, def: IsocurveDef) -> u32 {
+    let id = s.document.add_isocurve(def);
+    assert_ne!(id, 0);
+    id
+}
+
+fn add_body_iso(s: &mut AppState) -> u32 {
+    let def = IsocurveDef::new(vec![SurfaceTarget::Body(key_of(s, 0))]);
+    add_iso(s, def)
+}
+
+fn drawn_of(s: &AppState, id: u32) -> Arc<ShapeDrawn> {
+    shape_view::drawn(s, Owner::Analysis(id)).expect("memo entry of the analysis")
+}
+
+fn circle_edge(s: &AppState) -> Id<Edge> {
+    s.bodies[0]
+        .solid
+        .edges
+        .iter()
+        .map(|(e, _)| e)
+        .find(|&e| edge_comb_piece(&s.bodies[0].solid, e, 20).is_some_and(|p| p.closed))
+        .expect("a circular edge")
+}
+
+fn edge_def(s: &AppState, edge: Id<Edge>) -> CombAnalysisDef {
+    let r = EdgeRef::from_edge(&s.bodies[0].solid, edge, &s.kernel.tolerance).expect("edge ref");
+    CombAnalysisDef::new(vec![r])
+}
+
+#[test]
+fn cylinder_iso_draws_u_green_v_orange() {
+    let mut s = cylinder_state();
+    let id = add_body_iso(&mut s);
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    assert!(!d.u_lines.is_empty() && !d.v_lines.is_empty());
+    assert_eq!(d.u_lines.len(), d.closed_u.len());
+    assert_eq!(d.v_lines.len(), d.closed_v.len());
+    let out = strokes_of(&s);
+    let (u, v) = (
+        stroke_rgba(theme::ISOCURVE_U),
+        stroke_rgba(theme::ISOCURVE_V),
+    );
+    assert_eq!(u, stroke_rgba(egui::Color32::from_rgb(0x3C, 0xC8, 0x64)));
+    assert_eq!(v, stroke_rgba(egui::Color32::from_rgb(0xF0, 0xB4, 0x3C)));
+    assert!(count_color(&out, u) > 0, "green u lines");
+    assert!(count_color(&out, v) > 0, "orange v lines");
+    // Breite 1,5 Punkte mal Punkte-Verhältnis; ein geschlossener Strich kehrt zum Start zurück.
+    let looped = |line: &Vec<planora_math::DVec3>, closed: bool| {
+        let mut p = line.clone();
+        if closed {
+            p.push(p[0]);
+        }
+        p
+    };
+    let any_u = d
+        .u_lines
+        .iter()
+        .zip(&d.closed_u)
+        .any(|(l, &c)| contains_stroke(&s, &out, &looped(l, c), 1.5, u));
+    let any_v = d
+        .v_lines
+        .iter()
+        .zip(&d.closed_v)
+        .any(|(l, &c)| contains_stroke(&s, &out, &looped(l, c), 1.5, v));
+    assert!(any_u && any_v);
+    assert!(
+        d.closed_u.iter().chain(&d.closed_v).any(|&c| c),
+        "a closed line"
+    );
+}
+
+#[test]
+fn comb_on_draws_teeth_and_hull() {
+    let mut s = cylinder_state();
+    let mut def = IsocurveDef::new(vec![SurfaceTarget::Body(key_of(&s, 0))]);
+    def.uv = IsoUv::V;
+    def.comb = Some(planora_feature::CombDef::default());
+    let id = add_iso(&mut s, def);
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    assert!(!d.comb.teeth.is_empty(), "teeth");
+    assert!(!d.comb.hulls.is_empty(), "hull");
+    let out = strokes_of(&s);
+    let c = stroke_rgba(theme::sketch_colors(s.dark).comb);
+    assert!(count_color(&out, c) > 0);
+    let (foot, tip) = d.comb.teeth[0];
+    assert!(
+        contains_stroke(&s, &out, &[foot, tip], 1.0, c),
+        "tooth 1 px"
+    );
+    assert!(!contains_stroke(&s, &out, &[foot, tip], 1.5, c));
+    let hull = &d.comb.hulls[0];
+    assert!(contains_stroke(&s, &out, hull, 1.5, c), "hull 1.5 px");
+}
+
+#[test]
+fn teeth_not_rebuilt_per_frame() {
+    let mut s = cylinder_state();
+    let mut def = IsocurveDef::new(vec![SurfaceTarget::Body(key_of(&s, 0))]);
+    def.comb = Some(planora_feature::CombDef::default());
+    let id = add_iso(&mut s, def.clone());
+    frame(&mut s);
+    let a = drawn_of(&s, id);
+    let started = s.iso_cache.started;
+    shape_view::sync(&mut s);
+    shape_view::sync(&mut s);
+    assert!(
+        Arc::ptr_eq(&a, &drawn_of(&s, id)),
+        "same Arc without change"
+    );
+    // Maßstab ändern: neue Zähne, kein neuer Auftrag.
+    def.comb.as_mut().unwrap().scale = 2.0;
+    s.document.edit_isocurve(id, def);
+    frame(&mut s);
+    let b = drawn_of(&s, id);
+    assert!(!Arc::ptr_eq(&a, &b), "new Arc after a scale change");
+    assert_eq!(s.iso_cache.started, started, "no job for a scale change");
+    let longest = |d: &ShapeDrawn| {
+        d.comb
+            .teeth
+            .iter()
+            .map(|(f, t)| f.distance(*t))
+            .fold(0.0, f64::max)
+    };
+    assert!((longest(&b) - 2.0 * longest(&a)).abs() < 1e-9);
+    assert_eq!(a.u_lines, b.u_lines, "lines stay");
+}
+
+#[test]
+fn edge_comb_circle_r5_longest_tooth() {
+    let mut s = cylinder_state();
+    let edge = circle_edge(&s);
+    let def = edge_def(&s, edge);
+    let id = s.document.add_curvature_comb(def);
+    assert_ne!(id, 0);
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    assert!(d.u_lines.is_empty() && d.v_lines.is_empty());
+    let longest = d
+        .comb
+        .teeth
+        .iter()
+        .map(|(f, t)| f.distance(*t))
+        .fold(0.0, f64::max);
+    let expect = 0.15 * 10.0 * std::f64::consts::PI;
+    assert!(
+        (longest - expect).abs() < 1e-6,
+        "longest {longest} vs {expect}"
+    );
+    // Ein Kreis: eine Hülle, die zu ihrer ersten Spitze zurückkehrt.
+    assert_eq!(d.comb.hulls.len(), 1);
+    let h = &d.comb.hulls[0];
+    assert_eq!(h.first(), h.last());
+    assert!(!strokes_of(&s).is_empty());
+}
+
+#[test]
+fn two_analyses_same_face_both_drawn() {
+    let mut s = cylinder_state();
+    let face = faces_of(&s, 0)[0];
+    let r = FaceRef::from_face(&s.bodies[0].solid, face, &s.kernel.tolerance).expect("face ref");
+    let a = add_iso(
+        &mut s,
+        IsocurveDef::new(vec![SurfaceTarget::Face(r.clone())]),
+    );
+    let mut def_b = IsocurveDef::new(vec![SurfaceTarget::Face(r)]);
+    def_b.count = 3;
+    let b = add_iso(&mut s, def_b);
+    frame(&mut s);
+    let (da, db) = (drawn_of(&s, a), drawn_of(&s, b));
+    assert!(!da.u_lines.is_empty() && !db.u_lines.is_empty());
+    assert_ne!(da.u_lines.len(), db.u_lines.len(), "own counts");
+    let out = strokes_of(&s);
+    let u = stroke_rgba(theme::ISOCURVE_U);
+    for d in [&da, &db] {
+        let mut line = d.u_lines[0].clone();
+        if d.closed_u[0] {
+            line.push(line[0]);
+        }
+        assert!(contains_stroke(&s, &out, &line, 1.5, u));
+    }
+}
+
+#[test]
+fn zebra_and_isocurves_coexist() {
+    let mut s = cylinder_state();
+    let zebra_id = s.document.add_zebra(ZebraDef::new(vec![key_of(&s, 0)]));
+    assert_ne!(zebra_id, 0);
+    zebra::sync(&mut s);
+    let before = zebra::draw(&s, &s.camera).expect("zebra draw");
+    assert_eq!(before.params.len(), 1);
+    let id = add_body_iso(&mut s);
+    frame(&mut s);
+    zebra::sync(&mut s);
+    let after = zebra::draw(&s, &s.camera).expect("zebra draw with isocurves");
+    assert_eq!(after.params.len(), 1, "isocurves take no zebra slot");
+    assert!(!drawn_of(&s, id).u_lines.is_empty());
+    assert!(!strokes_of(&s).is_empty());
+}
+
+#[test]
+fn lost_face_skipped_others_drawn_and_row_warns() {
+    let mut s = cylinder_state();
+    s.create_cylinder(2.0, 10.0).unwrap();
+    let ref_of = |s: &AppState, i: usize| {
+        let face = faces_of(s, i)[0];
+        FaceRef::from_face(&s.bodies[i].solid, face, &s.kernel.tolerance).expect("face ref")
+    };
+    let def = IsocurveDef::new(vec![
+        SurfaceTarget::Face(ref_of(&s, 0)),
+        SurfaceTarget::Face(ref_of(&s, 1)),
+    ]);
+    let id = add_iso(&mut s, def);
+    frame(&mut s);
+    assert!(!shape_view::has_warning(&s, id));
+    let both = drawn_of(&s, id).u_lines.len() + drawn_of(&s, id).v_lines.len();
+    // Ein Ziel geht verloren: seine Linien entfallen, die übrigen bleiben.
+    s.delete_body(0).unwrap();
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    let rest = d.u_lines.len() + d.v_lines.len();
+    assert!(rest > 0 && rest < both, "only the lost face is gone");
+    assert!(shape_view::has_warning(&s, id));
+    assert_eq!(shape_view::row_hint(&s, id), tr!("analysis-target-missing"));
+    let (warn, hint) = analysis_row_hint(&s, id, AnalysisRow::Isocurve);
+    assert!(warn);
+    assert_eq!(hint, tr!("analysis-target-missing"));
+    // Kein Ziel mehr: nichts gezeichnet, kein Absturz.
+    s.delete_body(0).unwrap();
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    assert!(d.u_lines.is_empty() && d.v_lines.is_empty() && d.comb.teeth.is_empty());
+    assert!(strokes_of(&s).is_empty());
+    assert!(shape_view::has_warning(&s, id));
+}
+
+#[test]
+fn hidden_body_draws_nothing() {
+    let mut s = cylinder_state();
+    let id = add_body_iso(&mut s);
+    frame(&mut s);
+    let started = s.iso_cache.started;
+    assert!(!strokes_of(&s).is_empty());
+    s.set_body_hidden(0, true);
+    frame(&mut s);
+    assert!(drawn_of(&s, id).u_lines.is_empty());
+    assert!(strokes_of(&s).is_empty(), "hidden body draws nothing");
+    assert!(!shape_view::has_warning(&s, id), "hiding is no warning");
+    s.set_body_hidden(0, false);
+    frame(&mut s);
+    assert!(!strokes_of(&s).is_empty(), "lines come back");
+    assert_eq!(s.iso_cache.started, started, "no new job");
+}
+
+#[test]
+fn memo_drops_entries_of_invisible_owners() {
+    let mut s = cylinder_state();
+    let id = add_body_iso(&mut s);
+    frame(&mut s);
+    assert!(shape_view::drawn(&s, Owner::Analysis(id)).is_some());
+    s.document.set_analysis_visible(id, false);
+    frame(&mut s);
+    assert!(shape_view::drawn(&s, Owner::Analysis(id)).is_none());
+    assert!(strokes_of(&s).is_empty());
+}

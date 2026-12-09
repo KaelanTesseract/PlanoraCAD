@@ -2799,9 +2799,17 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
             };
             (warn, hint)
         }
-        // Die Warnung dieser Arten kommt mit ihren Fenstern (Aufgabe 7 bis 9).
-        AnalysisRow::Isocurve => (false, tr!("tree-iso-hint")),
-        AnalysisRow::CurvatureComb => (false, tr!("tree-comb-hint")),
+        AnalysisRow::Isocurve | AnalysisRow::CurvatureComb => {
+            let warn = crate::shape_view::has_warning(state, id);
+            let hint = if warn {
+                crate::shape_view::row_hint(state, id)
+            } else if kind == AnalysisRow::Isocurve {
+                tr!("tree-iso-hint")
+            } else {
+                tr!("tree-comb-hint")
+            };
+            (warn, hint)
+        }
     }
 }
 

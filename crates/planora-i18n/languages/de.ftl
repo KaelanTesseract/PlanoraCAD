@@ -4663,6 +4663,7 @@ undo-iso-edit = Isokurven bearbeiten
 undo-comb-add = Krümmungskamm anlegen
 undo-comb-edit = Krümmungskamm bearbeiten
 tree-iso-hint = Isokurven: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
+analysis-target-missing = Ziel nicht gefunden
 tree-comb-hint = Krümmungskamm: Klick wählt ihn; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 section-contour-unavailable = Genaue Kontur für { $n } Körper nicht verfügbar
 section-contour-pending = Genaue Kontur wird berechnet …

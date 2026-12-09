@@ -521,6 +521,10 @@ pub struct AppState {
     pub analysis_look_version: u64,
     /// Schlüssel, Plätze und Protokoll der letzten Zebra-Abstimmung ([`crate::zebra::sync`]).
     pub(crate) zebra_memo: crate::zebra::ZebraMemo,
+    /// Gezeichnete Linien und Kämme je sichtbarer Isokurven- und Kamm-Analyse
+    /// ([`crate::shape_view::sync`]); nie im Dokument.
+    pub(crate) shape_memo:
+        std::collections::HashMap<crate::zebra::Owner, crate::shape_view::ShapeMemoEntry>,
     /// Gewählte Schwerpunkt-Analyse (Klick auf das Symbol oder die Zeile im Ordner „Analyse“);
     /// gelesen über [`AppState::selected_analysis_id`].
     selected_analysis: Option<u32>,
@@ -1280,6 +1284,7 @@ impl AppState {
             analysis_geometry_version: 0,
             analysis_look_version: 0,
             zebra_memo: Default::default(),
+            shape_memo: Default::default(),
             selected_analysis: None,
             com_pick: None,
             interference_pick: None,
