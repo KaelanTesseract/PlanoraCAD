@@ -325,6 +325,7 @@ fn sources_match_packages() {
         "beispiel-hallo",
         "beispiel-flaeche",
         "beispiel-zahnrad",
+        "beispiel-block",
         "test-faelle",
     ] {
         let jetzt = source_hash::source_hash(&root.join(".."), &root.join(name)).unwrap();
@@ -346,6 +347,7 @@ fn packages_match_byte_hash() {
         "beispiel-hallo",
         "beispiel-flaeche",
         "beispiel-zahnrad",
+        "beispiel-block",
         "test-faelle",
     ] {
         let bytes = std::fs::read(data(&format!("{name}.pcplugin"))).unwrap();
@@ -521,6 +523,7 @@ fn examples_are_1_1() {
         "beispiel-hallo",
         "beispiel-flaeche",
         "beispiel-zahnrad",
+        "beispiel-block",
         "test-faelle",
     ] {
         let (m, _) = laden(name);

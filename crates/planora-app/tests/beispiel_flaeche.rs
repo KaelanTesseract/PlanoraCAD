@@ -841,7 +841,7 @@ fn hallo_is_1_1_in_addins_only() {
         .join("../planora-plugin-host/tests/data/beispiel-hallo.pcplugin");
     let pkg = Package::read(&std::fs::read(file).unwrap()).unwrap();
     assert_eq!(pkg.manifest.api, "1.1");
-    assert_eq!(pkg.manifest.version.to_string(), "0.2.0");
+    assert_eq!(pkg.manifest.version.to_string(), "0.3.0");
     // Der Befehl steht nur unter „Zusatzmodule“.
     let ctx = egui::Context::default();
     let ws = arbeitsbereich("hallo-02", &ctx);

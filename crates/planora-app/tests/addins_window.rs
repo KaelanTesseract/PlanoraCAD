@@ -1422,7 +1422,7 @@ fn install_button_starts_link_install() {
     assert_eq!(gefragt(url), 1, "{:?}", lock(&GEFRAGT));
 }
 
-/// Hallo-Beispiel (0.2.0) ist installiert; `owner` ist sein Repo.
+/// Hallo-Beispiel (0.3.0) ist installiert; `owner` ist sein Repo.
 fn installiert_aus_katalog(name: &str, owner: &str, catalog: bool) -> Places {
     let p = leere_orte(name);
     plugin_places::install(
@@ -1430,7 +1430,7 @@ fn installiert_aus_katalog(name: &str, owner: &str, catalog: bool) -> Places {
         &paket("beispiel-hallo"),
         Some(&Provenance {
             link: format!("https://github.com/{owner}/hallo"),
-            tag: "v0.2.0".to_string(),
+            tag: "v0.3.0".to_string(),
             catalog,
         }),
     )
@@ -1458,7 +1458,7 @@ fn installed_shows_installed() {
     );
     h.w.select_catalog(HALLO);
     let seen = katalog_warten(&mut h);
-    assert!(has(&seen, "Neueste Version: 0.2.0"), "{}", join(&seen));
+    assert!(has(&seen, "Neueste Version: 0.3.0"), "{}", join(&seen));
     assert!(!in_details(&h, &seen, "Installieren"), "{}", join(&seen));
     assert!(
         !seen.iter().any(|s| s.text.starts_with("Aktualisieren auf")),
@@ -1481,16 +1481,16 @@ fn update_shows_update_button() {
     let _g = netz_anfang();
     let owner = "kat-upd";
     katalog_release(1, &hallo_eintrag(owner));
-    // Ein Release v0.3.0 des Plug-ins in der Nachbildung.
-    let neu = paket_version("0.3.0");
+    // Ein Release v0.4.0 des Plug-ins in der Nachbildung.
+    let neu = paket_version("0.4.0");
     let name = "hallo.pcplugin";
-    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v0.3.0/{name}");
+    let pkg_url = format!("https://github.com/{owner}/hallo/releases/download/v0.4.0/{name}");
     antwort(&pkg_url, Ok((200, neu.clone())));
     let sum_url = format!("{pkg_url}.sha256");
     let summe = format!("{}  {name}\n", planora_update::sha256::hex_digest(&neu));
     antwort(&sum_url, Ok((200, summe.into_bytes())));
     let json = format!(
-        "[{{\"tag_name\":\"v0.3.0\",\"draft\":false,\"prerelease\":false,\"body\":\"Neu\",\
+        "[{{\"tag_name\":\"v0.4.0\",\"draft\":false,\"prerelease\":false,\"body\":\"Neu\",\
          \"assets\":[{{\"name\":\"{name}\",\"browser_download_url\":\"{pkg_url}\",\"size\":{}}},\
          {{\"name\":\"{name}.sha256\",\"browser_download_url\":\"{sum_url}\",\"size\":80}}]}}]",
         neu.len()
@@ -1508,10 +1508,10 @@ fn update_shows_update_button() {
     assert_eq!(h.ws.plugins.updates().len(), 1);
     h.w.select_catalog(HALLO);
     let seen = katalog_warten(&mut h);
-    assert!(has(&seen, "Aktualisieren auf 0.3.0"), "{}", join(&seen));
-    assert!(has(&seen, "Neueste Version: 0.3.0"), "{}", join(&seen));
+    assert!(has(&seen, "Aktualisieren auf 0.4.0"), "{}", join(&seen));
+    assert!(has(&seen, "Neueste Version: 0.4.0"), "{}", join(&seen));
     assert!(!in_details(&h, &seen, "Installieren"), "{}", join(&seen));
-    klick(&mut h, &seen, "Aktualisieren auf 0.3.0");
+    klick(&mut h, &seen, "Aktualisieren auf 0.4.0");
     assert_eq!(h.ws.plugins.update_dialog.as_deref(), Some(HALLO));
 }
 

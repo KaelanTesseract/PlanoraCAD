@@ -1,6 +1,6 @@
 id = "planora.beispiel-zahnrad"
 name = "Beispiel-Zahnrad"
-version = "0.1.0"
+version = "0.2.0"
 api = "1.1"
 author = "Dennis Guse"
 license = "GPL-3.0-only"
