@@ -5,7 +5,8 @@ mod common;
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::SketchError;
 use planora_sketch::comb::{
-    COMB_DENSITY, COMB_MAX_FRACTION, COMB_SCALE_MAX, COMB_SCALE_MIN, CombSettings, comb_teeth,
+    COMB_DENSITY, COMB_MAX_FRACTION, COMB_SCALE_MAX, COMB_SCALE_MIN, CombDrawing, CombPiece,
+    CombSample, CombSettings, comb_drawing, comb_teeth, sample_of,
 };
 use planora_sketch::constraint::ConstraintKind as K;
 use planora_sketch::model::{CurveId, Sketch};
@@ -251,4 +252,105 @@ fn comb_travels_with_copies_and_break_pieces() {
     for p in pieces {
         assert_eq!(s.comb(p), Some(set));
     }
+}
+
+/// Stelle auf einem Kreis (Radius `r`, Mitte Ursprung) beim Winkel `t` aus exakten Ableitungen.
+fn circle_sample(r: f64, t: f64) -> CombSample {
+    let (s, c) = t.sin_cos();
+    sample_of(
+        (
+            DVec3::new(r * c, r * s, 0.0),
+            DVec3::new(-r * s, r * c, 0.0),
+            DVec3::new(-r * c, -r * s, 0.0),
+        ),
+        None,
+    )
+    .unwrap()
+}
+
+/// Stück mit zwei Stellen konstanter Krümmung `kappa` und der Länge `length`.
+fn uniform_piece(kappa: f64, length: f64) -> CombPiece {
+    let r = 1.0 / kappa;
+    CombPiece {
+        samples: vec![circle_sample(r, 0.0), circle_sample(r, 0.3)],
+        length,
+        closed: false,
+    }
+}
+
+fn tooth_lengths(d: &CombDrawing) -> Vec<f64> {
+    d.teeth.iter().map(|(f, t)| f.distance(*t)).collect()
+}
+
+#[test]
+fn drawing_circle_teeth_equal_and_outward() {
+    let r = 5.0;
+    let length = 2.0 * std::f64::consts::PI * r;
+    let samples: Vec<_> = (0..20)
+        .map(|i| circle_sample(r, std::f64::consts::TAU * i as f64 / 20.0))
+        .collect();
+    let piece = CombPiece {
+        samples,
+        length,
+        closed: true,
+    };
+    let d = comb_drawing(&[&piece], 1.0);
+    assert_eq!(d.teeth.len(), 20);
+    let want = COMB_MAX_FRACTION * length;
+    for (foot, tip) in &d.teeth {
+        assert!((foot.distance(*tip) - want).abs() < 1e-9);
+        assert!((*tip - *foot).dot(*foot - DVec3::ZERO) > 0.0);
+    }
+}
+
+#[test]
+fn drawing_normalises_over_all_pieces() {
+    let a = uniform_piece(0.1, 10.0);
+    let b = uniform_piece(0.2, 30.0);
+    let d = comb_drawing(&[&a, &b], 2.0);
+    let lens = tooth_lengths(&d);
+    let t_max = COMB_MAX_FRACTION * 30.0 * 2.0;
+    assert_eq!(lens.len(), 4);
+    assert!((lens[0] - t_max / 2.0).abs() < 1e-9, "{lens:?}");
+    assert!((lens[2] - t_max).abs() < 1e-9, "{lens:?}");
+    assert_eq!(d.hulls.len(), 2);
+}
+
+#[test]
+fn drawing_scale_multiplies() {
+    let p = uniform_piece(0.2, 10.0);
+    for scale in [0.01, 100.0] {
+        let d = comb_drawing(&[&p], scale);
+        for l in tooth_lengths(&d) {
+            assert!((l - COMB_MAX_FRACTION * 10.0 * scale).abs() < 1e-9, "{l}");
+        }
+    }
+}
+
+#[test]
+fn drawing_flat_has_nothing() {
+    let straight = sample_of((DVec3::ZERO, DVec3::X, DVec3::ZERO), None).unwrap();
+    let piece = CombPiece {
+        samples: vec![straight, straight],
+        length: 10.0,
+        closed: false,
+    };
+    let d = comb_drawing(&[&piece], 1.0);
+    assert!(d.teeth.is_empty());
+    assert!(d.hulls.is_empty());
+    assert_eq!(d, CombDrawing::default());
+}
+
+#[test]
+fn hull_per_piece_and_closed_repeats_first() {
+    let mut closed = uniform_piece(0.2, 10.0);
+    closed.closed = true;
+    let open = uniform_piece(0.2, 10.0);
+    let d = comb_drawing(&[&closed, &open], 1.0);
+    assert_eq!(d.hulls.len(), 2);
+    assert_eq!(d.hulls[0].len(), 3);
+    assert_eq!(d.hulls[0].last(), d.hulls[0].first());
+    assert_eq!(d.hulls[1].len(), 2);
+    // die Hülle läuft durch die Zahnspitzen
+    assert_eq!(d.hulls[1][0], d.teeth[2].1);
 }

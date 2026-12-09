@@ -62,6 +62,21 @@ pub struct CombSample {
     pub kappa: f64,
 }
 
+/// Größte Krümmung über alle Stellen aller Teile (Beitrag 0 für leere Eingabe).
+fn kappa_max_of<'a>(samples: impl Iterator<Item = &'a CombSample>) -> f64 {
+    samples.map(|s| s.kappa).fold(0.0, f64::max)
+}
+
+/// Gerade (oder nicht endlich): `kappa_max · length` reicht nicht für einen sichtbaren Zahn.
+fn is_flat(kappa_max: f64, length: f64) -> bool {
+    !(kappa_max.is_finite() && kappa_max * length > STRAIGHT_TURN)
+}
+
+/// Spitze eines Zahns am Fuß `s.at`: Länge `longest · kappa / kappa_max` entlang `out`.
+fn tooth_tip(s: &CombSample, longest: f64, kappa_max: f64) -> DVec3 {
+    s.at + s.out * (longest * s.kappa / kappa_max)
+}
+
 /// Zähne als (Fuß, Spitze). Der größte Zahn ist `max(COMB_MAX_FRACTION · curve_length,
 /// min_world) · scale` lang, Zahn `i` proportional zu `kappa_i / kappa_max`. Eine gerade Kurve
 /// (`kappa_max` null) hat Zähne der Länge null.
@@ -71,8 +86,8 @@ pub fn comb_teeth(
     scale: f64,
     min_world: f64,
 ) -> Vec<(DVec3, DVec3)> {
-    let kappa_max = samples.iter().map(|s| s.kappa).fold(0.0, f64::max);
-    let flat = !(kappa_max.is_finite() && kappa_max * curve_length > STRAIGHT_TURN);
+    let kappa_max = kappa_max_of(samples.iter());
+    let flat = is_flat(kappa_max, curve_length);
     let longest = (COMB_MAX_FRACTION * curve_length).max(min_world) * scale;
     samples
         .iter()
@@ -80,10 +95,61 @@ pub fn comb_teeth(
             if flat || !longest.is_finite() {
                 (s.at, s.at)
             } else {
-                (s.at, s.at + s.out * (longest * s.kappa / kappa_max))
+                (s.at, tooth_tip(s, longest, kappa_max))
             }
         })
         .collect()
+}
+
+/// Ein Stück einer Analyse (Isokurve oder Kante) mit seinen Kammstellen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CombPiece {
+    /// Stellen in Reihenfolge entlang des Stücks.
+    pub samples: Vec<CombSample>,
+    /// Bogenlänge des Stücks.
+    pub length: f64,
+    /// Geschlossenes Stück: die Hülle kehrt zur ersten Spitze zurück.
+    pub closed: bool,
+}
+
+/// Gezeichneter Kamm einer ganzen Analyse.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CombDrawing {
+    /// Zähne als (Fuß, Spitze), alle Stücke hintereinander.
+    pub teeth: Vec<(DVec3, DVec3)>,
+    /// Je Stück mit mindestens einem Zahn eine Hülle durch die Spitzen.
+    pub hulls: Vec<Vec<DVec3>>,
+}
+
+/// Kamm einer Analyse, über alle Stücke gemeinsam normiert: der längste Zahn ist
+/// `COMB_MAX_FRACTION · L_max · scale` lang (`L_max` = längstes Stück), die übrigen im Verhältnis
+/// `kappa / kappa_max`. Zähne unter `1e-9 · L_max` entfallen, es gibt keine Mindestlänge.
+pub fn comb_drawing(pieces: &[&CombPiece], scale: f64) -> CombDrawing {
+    let kappa_max = kappa_max_of(pieces.iter().flat_map(|p| p.samples.iter()));
+    let l_max = pieces.iter().map(|p| p.length).fold(0.0, f64::max);
+    let longest = COMB_MAX_FRACTION * l_max * scale;
+    if is_flat(kappa_max, l_max) || !longest.is_finite() {
+        return CombDrawing::default();
+    }
+    let mut out = CombDrawing::default();
+    for piece in pieces {
+        let mut hull = Vec::new();
+        for s in &piece.samples {
+            let tip = tooth_tip(s, longest, kappa_max);
+            if s.at.distance(tip) < 1e-9 * l_max {
+                continue;
+            }
+            out.teeth.push((s.at, tip));
+            hull.push(tip);
+        }
+        if let (true, Some(&first)) = (piece.closed, hull.first()) {
+            hull.push(first);
+        }
+        if !hull.is_empty() {
+            out.hulls.push(hull);
+        }
+    }
+    out
 }
 
 impl Sketch {
@@ -178,7 +244,7 @@ impl Sketch {
 
 /// Eine Stelle aus Ort und Ableitungen. `plane` ist die Normale der Ebene, in der die Kurve liegt
 /// (bei einer Kurve in der Skizzenebene `Z`); damit hat auch eine gerade Stelle eine Seite.
-fn sample_of((at, d, dd): (DVec3, DVec3, DVec3), plane: Option<DVec3>) -> Option<CombSample> {
+pub fn sample_of((at, d, dd): (DVec3, DVec3, DVec3), plane: Option<DVec3>) -> Option<CombSample> {
     let speed = d.length();
     if !(speed.is_finite() && speed > 0.0 && at.is_finite() && dd.is_finite()) {
         return None;
