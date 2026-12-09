@@ -569,11 +569,42 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
     // Wert ≤ `floor` enden (der Aufrufer übernimmt nur größere Abstände). Stücke, deren sicherer
     // Hüllquader weiter weg liegt als das bisherige Minimum, ändern es nicht und entfallen.
     let boxes: Vec<(DVec3, DVec3)> = segs().map(Seg::sound_box).collect();
+    // Mit den Abkürzungen die Stücke je `q` nach Quaderabstand aufsteigend (bei Gleichstand nach
+    // Index) durchgehen: Das Minimum ist dasselbe (`f64::min` hängt nicht von der Reihenfolge
+    // ab), die nahen Stücke senken `m` früh, und sobald der Quader des nächsten Stücks weiter als
+    // `m` (plus Zuschlag) weg ist, gilt das für alle übrigen – die Schleife endet. Endet sie über
+    // `floor` früher oder später als auf dem alten Weg, liegt der gelieferte Wert in beiden Fällen
+    // ≤ `floor`, und `consider` übernimmt nur Werte `> floor` (= bisher bester Abstand, Vergleich
+    // `d > bd`); sonst ist es auf beiden Wegen das Minimum aller Stücke.
+    let seg_list: Vec<&Seg> = segs().collect();
+    let order = std::cell::RefCell::new(Vec::<(f64, usize)>::new());
     let boundary_distance = |q: DVec3, floor: f64| match &polyline {
         Some(lines) => lines
             .iter()
             .map(|(a, b)| segment_distance(q, *a, *b))
             .fold(f64::MAX, f64::min),
+        None if shortcuts() => {
+            let mut order = order.borrow_mut();
+            order.clear();
+            // NaN (nur bei unbrauchbarem `q`) nach vorn: Der alte Weg überspringt solche
+            // Stücke nie, also hier auch nicht.
+            order.extend(boxes.iter().enumerate().map(|(k, (lo, hi))| {
+                let d = box_distance(*lo, *hi, q);
+                (if d.is_nan() { f64::NEG_INFINITY } else { d }, k)
+            }));
+            order.sort_unstable_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            let mut m = f64::MAX;
+            for &(d, k) in order.iter() {
+                if d > m + SOUND_BOX_SLACK {
+                    break;
+                }
+                m = m.min(seg_list[k].closest(q).1);
+                if m <= floor {
+                    break;
+                }
+            }
+            m
+        }
         None => {
             let mut m = f64::MAX;
             for (s, (lo, hi)) in segs().zip(&boxes) {
@@ -1030,6 +1061,52 @@ mod tests {
         // Voraussetzung: Der Fall ist nicht trivial (innen, außen und bündig kommen vor).
         for k in ["Ok(Inside)", "Ok(Outside)", "Ok(On"] {
             assert!(mit.iter().any(|c| c.starts_with(k)), "{k} fehlt: {mit:?}");
+        }
+    }
+
+    /// Randabstand mit den nächsten Stücken zuerst gleich dem alten Weg: Deckfläche mit 36 Löchern
+    /// (ganz und nur mit einem Teil der Löcher), Zylinder- und Kegelmantel. `interior_point`
+    /// liefert mit und ohne Abkürzungen bitgleich denselben Punkt (oder beide keinen).
+    #[test]
+    fn randabstand_naechste_zuerst_gleich() {
+        use super::super::compare::legacy_paths_for_tests;
+        use super::super::uv::begleiter_tests::{deckflaeche, zylindermantel};
+        use super::super::uv::face_geom;
+        use crate::primitives::make_cone;
+        let tol = Tolerance::default();
+        let kegel = make_cone(8.0, 15.0, &tol).unwrap();
+        let kegelmantel = kegel
+            .faces
+            .iter()
+            .map(|(id, _)| face_geom(&kegel, id))
+            .find(|g| matches!(g.surface, Surface::Cone { .. }))
+            .expect("Kegelmantel");
+        let platte = deckflaeche();
+        let mut faelle: Vec<(&str, FaceGeom, Region)> = Vec::new();
+        for (name, f, loecher) in [
+            ("Deckfläche", platte.clone(), 36),
+            ("Deckfläche, 7 Löcher", platte, 7),
+            ("Zylindermantel", zylindermantel(), usize::MAX),
+            ("Kegelmantel", kegelmantel, usize::MAX),
+        ] {
+            let region = Region {
+                outer: f.loops[0].clone(),
+                holes: f.loops[1..].iter().take(loecher).cloned().collect(),
+            };
+            faelle.push((name, f, region));
+        }
+        for (name, f, region) in &faelle {
+            let mit = interior_point(f, region, &tol);
+            let ohne = {
+                let _alt = legacy_paths_for_tests();
+                interior_point(f, region, &tol)
+            };
+            assert_eq!(
+                mit.map(|p| p.to_array().map(f64::to_bits)),
+                ohne.map(|p| p.to_array().map(f64::to_bits)),
+                "{name}"
+            );
+            assert!(mit.is_some(), "{name}: Innenpunkt erwartet");
         }
     }
 }

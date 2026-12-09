@@ -540,7 +540,7 @@ fn winding_containment_with(f: &FaceGeom, a: &FaceAccel, (u, v): (f64, f64)) -> 
 }
 
 #[cfg(test)]
-mod begleiter_tests {
+pub(crate) mod begleiter_tests {
     use super::*;
     use crate::extrude::extrude;
     use crate::primitives::make_cylinder;
@@ -600,7 +600,7 @@ mod begleiter_tests {
     }
 
     /// Deckfläche einer Platte mit 6 × 6 Taschen (gerundete Rechtecke als Löcher).
-    fn deckflaeche() -> FaceGeom {
+    pub(crate) fn deckflaeche() -> FaceGeom {
         let tol = Tolerance::default();
         let holes = (0..36)
             .map(|k| {
@@ -624,7 +624,7 @@ mod begleiter_tests {
         g
     }
 
-    fn zylindermantel() -> FaceGeom {
+    pub(crate) fn zylindermantel() -> FaceGeom {
         let solid = make_cylinder(10.0, 20.0, &Tolerance::default()).unwrap();
         solid
             .faces
