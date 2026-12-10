@@ -14,7 +14,8 @@ use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv, points_to_
 use planora_kernel::{
     Curve, Edge, Face, FaceTag, Id, NurbsSurfaceData, Solid, Surface, nurbs_divisions,
 };
-use planora_math::{DVec2, DVec3, Frame, TAU};
+use planora_math::quadrature::{MAX_POINTS, QuadratureError, gauss_legendre};
+use planora_math::{DVec2, DVec3, Frame, PI, TAU};
 use planora_mesh::Mesh;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -33,49 +34,22 @@ pub struct Circle {
 // Gauß-Legendre
 // ---------------------------------------------------------------------------------------------
 
-/// Gauß-Legendre-Regel auf [0, 1].
+/// Gauß-Legendre-Regel auf [0, 1] (Gewichte summieren zu 1), abgeleitet aus der gemeinsamen Regel
+/// von `planora_math::quadrature`; Knoten aufsteigend.
 pub(crate) struct Rule {
     pub(crate) x: Vec<f64>,
     pub(crate) w: Vec<f64>,
 }
 
-fn legendre_rule(n: usize) -> Rule {
-    let nf = n as f64;
-    let mut x = Vec::with_capacity(n);
-    let mut w = Vec::with_capacity(n);
-    for i in 0..n {
-        let mut t = (std::f64::consts::PI * (i as f64 + 0.75) / (nf + 0.5)).cos();
-        let mut dp = 1.0;
-        for _ in 0..100 {
-            let (mut p0, mut p1) = (1.0, t);
-            for k in 2..=n {
-                let kf = k as f64;
-                let p2 = ((2.0 * kf - 1.0) * t * p1 - (kf - 1.0) * p0) / kf;
-                p0 = p1;
-                p1 = p2;
-            }
-            dp = nf * (t * p1 - p0) / (t * t - 1.0);
-            let step = p1 / dp;
-            t -= step;
-            if step.abs() < 1e-16 {
-                break;
-            }
-        }
-        x.push(0.5 * (1.0 + t));
-        w.push(1.0 / ((1.0 - t * t) * dp * dp));
-    }
-    Rule { x, w }
-}
-
-pub(crate) fn rule(n: usize) -> &'static Rule {
-    static R5: OnceLock<Rule> = OnceLock::new();
-    static R8: OnceLock<Rule> = OnceLock::new();
-    static R16: OnceLock<Rule> = OnceLock::new();
-    match n {
-        5 => R5.get_or_init(|| legendre_rule(5)),
-        8 => R8.get_or_init(|| legendre_rule(8)),
-        _ => R16.get_or_init(|| legendre_rule(16)),
-    }
+/// Die Regel mit `n` Punkten (1 bis 64); eine andere Zahl ist ein Fehler, nie eine stille andere
+/// Ordnung. Die Rufer haben feste Ordnungen und geben bei `Err` NaN („nicht messbar“) zurück.
+pub(crate) fn rule(n: usize) -> Result<&'static Rule, QuadratureError> {
+    static RULES: [OnceLock<Rule>; MAX_POINTS] = [const { OnceLock::new() }; MAX_POINTS];
+    let base = gauss_legendre(n)?;
+    Ok(RULES[n - 1].get_or_init(|| Rule {
+        x: base.nodes().iter().map(|t| 0.5 * (1.0 + t)).collect(),
+        w: base.weights().iter().map(|w| 0.5 * w).collect(),
+    }))
 }
 
 /// Höchste Zahl der Abschnitte der adaptiven Integration.
@@ -83,7 +57,9 @@ pub(crate) const MAX_PANELS: usize = 1 << 14;
 
 /// Gauß-Legendre (8 Punkte) über `panels` gleiche Abschnitte; liefert Wert und Integral von |f|.
 fn gauss(f: &dyn Fn(f64) -> f64, a: f64, b: f64, panels: usize) -> (f64, f64) {
-    let r = rule(8);
+    let Ok(r) = rule(8) else {
+        return (f64::NAN, f64::NAN);
+    };
     let h = (b - a) / panels as f64;
     let (mut sum, mut abs) = (0.0, 0.0);
     for p in 0..panels {
@@ -177,16 +153,22 @@ pub fn edge_length(solid: &Solid, edge: Id<Edge>) -> f64 {
 /// (Nähte), sind keine Ränder und zählen nicht.
 pub fn loop_length(solid: &Solid, face: Id<Face>) -> f64 {
     let f = &solid.faces[face];
-    let mut seen: HashMap<Id<Edge>, usize> = HashMap::new();
-    for he in std::iter::once(&f.outer)
+    // Reihenfolge der Halbkanten: äußere Schleife, dann die inneren (feste Summationsreihenfolge,
+    // damit das Ergebnis von Lauf zu Lauf bitgleich bleibt). Die Zählung dient nur zum
+    // Entdoppeln nach `he.edge`, ihre Reihenfolge geht nie in die Summe ein.
+    let edges: Vec<Id<Edge>> = std::iter::once(&f.outer)
         .chain(f.inner.iter())
         .flat_map(|l| l.half_edges.iter())
-    {
-        *seen.entry(he.edge).or_default() += 1;
+        .map(|he| he.edge)
+        .collect();
+    let mut count: HashMap<Id<Edge>, usize> = HashMap::new();
+    for e in &edges {
+        *count.entry(*e).or_default() += 1;
     }
-    seen.into_iter()
-        .filter(|(_, n)| *n == 1)
-        .map(|(e, _)| edge_length(solid, e))
+    edges
+        .iter()
+        .filter(|e| count[*e] == 1)
+        .map(|e| edge_length(solid, *e))
         .sum()
 }
 
@@ -325,6 +307,46 @@ fn plane_area(geom: &FaceGeom, frame: &Frame) -> f64 {
     total.abs()
 }
 
+/// `∫₀ᵛ |r + s·t| dt`, auch über die Nullstelle `v* = −r/s` hinweg (Kegel: beide Hälften der
+/// Spitze zählen positiv). Ohne Vorzeichenwechsel zwischen 0 und `v` die glatte Formel.
+fn abs_linear_integral(r: f64, s: f64, v: f64) -> f64 {
+    let same_side = r * (r + s * v) > 0.0;
+    if same_side {
+        let p = r * v + 0.5 * s * v * v;
+        return if r > 0.0 { p } else { -p };
+    }
+    if s == 0.0 {
+        // r = 0 und s = 0: der Integrand ist überall 0.
+        return 0.0;
+    }
+    // |r + s·t| = |s|·|t − v*|
+    let v_star = -r / s;
+    0.5 * s.abs() * ((v - v_star) * (v - v_star).abs() + v_star * v_star.abs())
+}
+
+/// `∫₀ᵛ |a + b·cos t| dt` für `b > 0` (die Stammfunktion des Torus-Integranden bis auf den Faktor
+/// `b`). Ist `|a| ≥ b` (Ring- und Hörnertorus), wechselt `a + b·cos t` nie das Vorzeichen; beim
+/// Spindeltorus `|a| < b` wird an den Nullstellen `cos t = −a/b` geteilt. Über `v` hinaus
+/// periodisch fortgesetzt, damit auch abgewickelte Parameter stimmen.
+fn abs_torus_integral(a: f64, b: f64, v: f64) -> f64 {
+    let signed = |t: f64| a * t + b * t.sin();
+    if !(b > 0.0 && a.abs() < b) {
+        return if a < 0.0 { -signed(v) } else { signed(v) };
+    }
+    let v0 = (-a / b).acos();
+    let full = 4.0 * signed(v0) - 2.0 * signed(PI);
+    let turns = (v / TAU).floor();
+    let t = v - turns * TAU;
+    let local = if t <= v0 {
+        signed(t)
+    } else if t <= TAU - v0 {
+        2.0 * signed(v0) - signed(t)
+    } else {
+        2.0 * signed(v0) - 2.0 * signed(TAU - v0) + signed(t)
+    };
+    turns * full + local
+}
+
 /// Stammfunktion `G(v)` von `|Sᵤ × Sᵥ|` (die bei allen Analytikflächen nur von `v` abhängt).
 fn antiderivative(surface: &Surface) -> Option<Box<dyn Fn(f64) -> f64 + '_>> {
     match surface {
@@ -335,7 +357,8 @@ fn antiderivative(surface: &Surface) -> Option<Box<dyn Fn(f64) -> f64 + '_>> {
         Surface::Cone { radius, slope, .. } => {
             let (r, s) = (*radius, *slope);
             let k = (1.0 + s * s).sqrt();
-            Some(Box::new(move |v| k * (r * v + 0.5 * s * v * v)))
+            // Integrand k·|r + s·v|; er wechselt an der Spitze `v* = −r/s` das Vorzeichen.
+            Some(Box::new(move |v| k * abs_linear_integral(r, s, v)))
         }
         Surface::Sphere { radius, .. } => {
             let r2 = radius * radius;
@@ -343,7 +366,7 @@ fn antiderivative(surface: &Surface) -> Option<Box<dyn Fn(f64) -> f64 + '_>> {
         }
         Surface::Torus { major, minor, .. } => {
             let (a, b) = (*major, *minor);
-            Some(Box::new(move |v| b * (a * v + b * v.sin())))
+            Some(Box::new(move |v| b * abs_torus_integral(a, b, v)))
         }
         _ => None,
     }
@@ -414,8 +437,8 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
     };
     let density = |p: DVec2| -> [f64; 1] {
         let (u, v) = d.wrap(p.x, p.y);
-        let s = d.surface().derivs(u, v, 1);
-        [s[1][0].cross(s[0][1]).length()]
+        let s = d.surface().first_derivs(u, v);
+        [s[1].cross(s[2]).length()]
     };
     let shoelace = |ring: &[DVec2]| -> f64 {
         let n = ring.len();
@@ -425,7 +448,17 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
             * 0.5
     };
 
-    let base: Vec<Vec<DVec2>> = uv_loops(0)
+    let u_period = geom.surface.u_period();
+    let level0 = uv_loops(0);
+    // Parameterpunkte der letzten Stufe je Schleife (für die Polpunkte der Nachbarstufe).
+    let prev_uv: std::cell::RefCell<Vec<LoopUv>> = std::cell::RefCell::new(
+        geom.loops
+            .iter()
+            .zip(&level0)
+            .map(|(lp, l)| LoopUv::new(l, lp.iter().map(|s| sample_count(s, 0, true)).sum()))
+            .collect(),
+    );
+    let base: Vec<Vec<DVec2>> = level0
         .into_iter()
         .map(|l| l.into_iter().map(|(p, _)| p).collect())
         .collect();
@@ -441,35 +474,118 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
     let level_area = |level: usize| -> f64 {
         if level > 0 {
             let mut add = 0.0;
-            for (lp, uv) in geom.loops.iter().zip(uv_loops(level)) {
+            let mut prev = prev_uv.borrow_mut();
+            let mut now = Vec::with_capacity(prev.len());
+            for ((lp, uv), before) in geom.loops.iter().zip(uv_loops(level)).zip(prev.iter()) {
                 let n_pts: usize = lp.iter().map(|s| sample_count(s, level, true)).sum();
-                let mut at: Vec<Option<DVec2>> = vec![None; n_pts];
-                for (p, i) in &uv {
-                    if let Some(i) = i {
-                        at[*i] = Some(*p);
-                    }
-                }
+                let pts = LoopUv::new(&uv, n_pts);
+                let integral =
+                    |t: &[DVec2; 3]| triangle_integral(&density, &lines, t, false, &area_done)[0];
                 let mut off = 0;
                 for s in lp {
                     let n = sample_count(s, level, true);
                     for j in 0..n / 2 {
                         let i1 = off + 2 * j + 1;
                         let (i0, i2) = (i1 - 1, (i1 + 1) % n_pts);
-                        let (Some(a), Some(m), Some(b)) = (at[i0], at[i1], at[i2]) else {
-                            continue;
-                        };
-                        add += chord_increment(a, m, b, |t| {
-                            triangle_integral(&density, &lines, t, false, &area_done)[0]
-                        });
+                        add += pts.increment(before, i0, i1, i2, u_period, &integral);
                     }
                     off += n;
                 }
+                now.push(pts);
             }
+            *prev = now;
             signed.set(signed.get() + add);
         }
         orientation * signed.get()
     };
     romberg(7, 1e-10, level_area)
+}
+
+/// Parameterpunkte der Abtastpunkte einer Schleife nach Eingabeindex. Ein Abtastpunkt auf einem Pol
+/// hat keinen eigenen Parameterpunkt; die Schleife läuft dort als Strecke entlang des Pols von
+/// einem Eintritts- zu einem Austrittspunkt (beide auf `v = v_Pol`). Für sie merkt sich die Struktur
+/// beide, damit auch Sehnen an den Polen ihren Zuwachs bekommen und nicht übersprungen werden.
+struct LoopUv {
+    at: Vec<Option<DVec2>>,
+    enter: Vec<Option<DVec2>>,
+    leave: Vec<Option<DVec2>>,
+}
+
+impl LoopUv {
+    /// Aus der Liste von `points_to_uv_indexed`: die eingefügten Polpunkte (Index `None`) stehen
+    /// als Paar (Eintritt, Austritt) hinter dem letzten echten Punkt vor ihnen; sie gehören zu
+    /// den Abtastpunkten, die zwischen diesem und dem nächsten echten Punkt (zyklisch) liegen.
+    fn new(list: &[(DVec2, Option<usize>)], n_pts: usize) -> Self {
+        let mut this = LoopUv {
+            at: vec![None; n_pts],
+            enter: vec![None; n_pts],
+            leave: vec![None; n_pts],
+        };
+        let mut last: Option<usize> = None;
+        let mut pending: Vec<DVec2> = Vec::new();
+        let run = |this: &mut LoopUv, from: Option<usize>, to: usize, pending: &mut Vec<DVec2>| {
+            if let (Some(from), Some(first), Some(last_pt)) =
+                (from, pending.first().copied(), pending.last().copied())
+                && n_pts > 0
+            {
+                let mut i = (from + 1) % n_pts;
+                while i != to {
+                    this.enter[i] = Some(first);
+                    this.leave[i] = Some(last_pt);
+                    i = (i + 1) % n_pts;
+                }
+            }
+            pending.clear();
+        };
+        for (p, i) in list {
+            match i {
+                Some(i) if *i < n_pts => {
+                    this.at[*i] = Some(*p);
+                    run(&mut this, last, *i, &mut pending);
+                    last = Some(*i);
+                }
+                Some(_) => {}
+                None => pending.push(*p),
+            }
+        }
+        // Endet die Liste an einem Pol, läuft die Strecke bis zum ersten echten Punkt.
+        if let Some(first) = list.iter().find_map(|(_, i)| *i) {
+            run(&mut this, last, first, &mut pending);
+        }
+        this
+    }
+
+    /// Zuwachs, wenn die Sehne `i0 → i2` durch `i0 → i1 → i2` ersetzt wird (`integral` rechnet ein
+    /// Dreieck). Fehlt ein Endpunkt, weil er auf einem Pol liegt, steht dort der Polpunkt der
+    /// Nachbarstufe `prev` (die Abtastpunkte der gröberen Stufe sind jeder zweite dieser Stufe):
+    /// die Schleife läuft dort auf der Poltstrecke der gröberen Stufe weiter, und der Zuwachs ist
+    /// das Dreieck zwischen alter und neuer Sehne. Er wird nicht übersprungen.
+    fn increment(
+        &self,
+        prev: &LoopUv,
+        i0: usize,
+        i1: usize,
+        i2: usize,
+        u_period: Option<f64>,
+        integral: &dyn Fn(&[DVec2; 3]) -> f64,
+    ) -> f64 {
+        let a = self.at[i0].or(prev.leave[i0 / 2]);
+        let b = self.at[i2].or(prev.enter[i2 / 2]);
+        let (Some(a), Some(m), Some(b)) = (a, self.at[i1], b) else {
+            return 0.0;
+        };
+        // Der Polpunkt der gröberen Stufe kann um volle Perioden in `u` versetzt liegen (das
+        // Aufrollen am Pol hängt von der Stufe ab): auf den Zweig des Mittelpunkts holen.
+        let near = |p: DVec2| match u_period {
+            Some(t) => DVec2::new(p.x + t * ((m.x - p.x) / t).round(), p.y),
+            None => p,
+        };
+        let (a, b) = (
+            if self.at[i0].is_some() { a } else { near(a) },
+            if self.at[i2].is_some() { b } else { near(b) },
+        );
+        chord_increment(a, m, b, integral)
+    }
 }
 
 /// Zuwachs der Fläche, wenn die Sehne `a → b` durch `a → m → b` ersetzt wird: das schmale
@@ -530,7 +646,9 @@ fn romberg(max_level: usize, tol: f64, level: impl Fn(usize) -> f64) -> f64 {
 
 /// `∮ G(v) du` über die Polygone (Greenscher Satz: Gebiet = |∮|, Löcher laufen entgegengesetzt).
 fn green_area(polys: &[Vec<DVec2>], g: &dyn Fn(f64) -> f64) -> f64 {
-    let r = rule(16);
+    let Ok(r) = rule(16) else {
+        return f64::NAN;
+    };
     let mut total = 0.0;
     for poly in polys {
         let n = poly.len();
@@ -557,8 +675,8 @@ fn green_area(polys: &[Vec<DVec2>], g: &dyn Fn(f64) -> f64) -> f64 {
 fn nurbs_area(d: &NurbsSurfaceData, rings: &[Vec<DVec2>], lines: &KnotLines) -> f64 {
     let density = |p: DVec2| -> [f64; 1] {
         let (u, v) = d.wrap(p.x, p.y);
-        let s = d.surface().derivs(u, v, 1);
-        [s[1][0].cross(s[0][1]).length()]
+        let s = d.surface().first_derivs(u, v);
+        [s[1].cross(s[2]).length()]
     };
     let Some(tris) = triangulate_with(rings, true) else {
         return f64::NAN; // Triangulierung misslungen: kein Wert statt eines falschen
@@ -725,7 +843,9 @@ pub(crate) fn triangle_rule<const N: usize>(
     twice_area: f64,
     n: usize,
 ) -> [f64; N] {
-    let r = rule(n);
+    let Ok(r) = rule(n) else {
+        return [f64::NAN; N];
+    };
     let mut sum = [0.0; N];
     for (a, wa) in r.x.iter().zip(&r.w) {
         for (b, wb) in r.x.iter().zip(&r.w) {

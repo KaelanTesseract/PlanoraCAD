@@ -177,6 +177,59 @@ impl NurbsSurface {
         let v = if v.is_finite() { v.clamp(v0, v1) } else { v0 };
         let su = self.knots_u.find_span(u);
         let sv = self.knots_v.find_span(v);
+        let nu = self.knots_u.basis_with_derivs(su, u, d);
+        let nv = self.knots_v.basis_with_derivs(sv, v, d);
+
+        // Homogene Ableitungen A (xyz) und W (w) gemeinsam als DVec4.
+        const R: usize = MAX_SURFACE_DERIV + 1;
+        let mut h = [[DVec4::ZERO; R]; R];
+        for k in 0..=d {
+            for l in 0..=d - k {
+                let mut sum = DVec4::ZERO;
+                for (a, nuk) in nu[k].iter().take(p + 1).enumerate() {
+                    let i = su - p + a;
+                    let mut row = DVec4::ZERO;
+                    for (b, nvl) in nv[l].iter().take(q + 1).enumerate() {
+                        row += self.hom(i, sv - q + b) * *nvl;
+                    }
+                    sum += row * *nuk;
+                }
+                h[k][l] = sum;
+            }
+        }
+        let w = |k: usize, l: usize| h[k][l].w;
+        let mut s = [[DVec3::ZERO; R]; R];
+        for k in 0..=d {
+            for l in 0..=d - k {
+                let mut val = h[k][l].truncate();
+                for j in 1..=l {
+                    val -= s[k][l - j] * (binom(l, j) * w(0, j));
+                }
+                for i in 1..=k {
+                    val -= s[k - i][l] * (binom(k, i) * w(i, 0));
+                    let mut v2 = DVec3::ZERO;
+                    for j in 1..=l {
+                        v2 += s[k - i][l - j] * (binom(l, j) * w(i, j));
+                    }
+                    val -= v2 * binom(k, i);
+                }
+                s[k][l] = val / w(0, 0);
+            }
+        }
+        s.iter().take(d + 1).map(|row| row[..=d].to_vec()).collect()
+    }
+
+    /// Die Rechnung von `derivs` mit den heap-belegenden Basisableitungen (Bezug für den Test,
+    /// dass die Felder-Fassung dieselben Bits liefert).
+    #[cfg(test)]
+    fn derivs_reference(&self, u: f64, v: f64, d: usize) -> Vec<Vec<DVec3>> {
+        let d = d.min(MAX_SURFACE_DERIV);
+        let (p, q) = (self.degree_u(), self.degree_v());
+        let ((u0, u1), (v0, v1)) = self.domain();
+        let u = if u.is_finite() { u.clamp(u0, u1) } else { u0 };
+        let v = if v.is_finite() { v.clamp(v0, v1) } else { v0 };
+        let su = self.knots_u.find_span(u);
+        let sv = self.knots_v.find_span(v);
         let nu = self.knots_u.basis_derivs(su, u, d);
         let nv = self.knots_v.basis_derivs(sv, v, d);
 
@@ -216,6 +269,40 @@ impl NurbsSurface {
             }
         }
         s
+    }
+
+    /// Punkt und erste Ableitungen `[S, S_u, S_v]` ohne Heap-Zuweisung: dasselbe wie
+    /// `derivs(u, v, 1)` (gleiche Rechnung, gleiche Bits), aber für Aufrufe, die es tausendfach
+    /// brauchen (Flächeninhalt). Zählt als eine Auswertung.
+    pub fn first_derivs(&self, u: f64, v: f64) -> [DVec3; 3] {
+        super::work::count();
+        let (p, q) = (self.degree_u(), self.degree_v());
+        let ((u0, u1), (v0, v1)) = self.domain();
+        let u = if u.is_finite() { u.clamp(u0, u1) } else { u0 };
+        let v = if v.is_finite() { v.clamp(v0, v1) } else { v0 };
+        let su = self.knots_u.find_span(u);
+        let sv = self.knots_v.find_span(v);
+        let nu = self.knots_u.basis_with_derivs(su, u, 1);
+        let nv = self.knots_v.basis_with_derivs(sv, v, 1);
+        // Homogene Ableitungen (0,0), (1,0), (0,1), in der Reihenfolge von `derivs`.
+        let hom_sum = |k: usize, l: usize| {
+            let mut sum = DVec4::ZERO;
+            for (a, nuk) in nu[k].iter().take(p + 1).enumerate() {
+                let i = su - p + a;
+                let mut row = DVec4::ZERO;
+                for (b, nvl) in nv[l].iter().take(q + 1).enumerate() {
+                    row += self.hom(i, sv - q + b) * *nvl;
+                }
+                sum += row * *nuk;
+            }
+            sum
+        };
+        let (h00, h10, h01) = (hom_sum(0, 0), hom_sum(1, 0), hom_sum(0, 1));
+        let w = h00.w;
+        let s00 = h00.truncate() / w;
+        let s10 = (h10.truncate() - s00 * (1.0 * h10.w)) / w;
+        let s01 = (h01.truncate() - s00 * (1.0 * h01.w)) / w;
+        [s00, s10, s01]
     }
 
     /// Einheitsnormale `S_u × S_v`; `DVec3::ZERO` an entarteten Stellen (Pole).
@@ -496,4 +583,68 @@ fn iso_row(
     let r = p.saturating_sub(s);
     let surface = if r > 0 { Some(insert(t, r)?) } else { None };
     Ok((below - 1, surface))
+}
+
+#[cfg(test)]
+mod array_tests {
+    use super::*;
+
+    fn knots(degree: usize, n: usize) -> Vec<f64> {
+        let mut k = vec![0.0; degree + 1];
+        for i in 1..=(n - degree - 1) {
+            k.push(i as f64 / (n - degree) as f64);
+        }
+        k.extend(vec![1.0; degree + 1]);
+        k
+    }
+
+    fn surface(p: usize, q: usize, nu: usize, nv: usize) -> NurbsSurface {
+        let mut c = Vec::new();
+        let mut w = Vec::new();
+        for i in 0..nu {
+            for j in 0..nv {
+                c.push(DVec3::new(
+                    i as f64 * 2.0 + 0.1 * j as f64,
+                    j as f64 * 1.5,
+                    ((i * 3 + j * 5) % 7) as f64 * 0.3,
+                ));
+                w.push(1.0 + ((i + 2 * j) % 3) as f64 * 0.5);
+            }
+        }
+        NurbsSurface::new(p, q, knots(p, nu), knots(q, nv), nu, nv, c, w).unwrap()
+    }
+
+    /// Die Fassung mit festen Feldern liefert dieselben Bits wie die mit Heap-Zuweisung.
+    #[test]
+    fn derivs_in_fixed_arrays_are_bitwise_the_reference() {
+        for s in [
+            surface(1, 1, 3, 3),
+            surface(2, 2, 5, 4),
+            surface(3, 3, 5, 6),
+            surface(1, 3, 4, 7),
+            surface(3, 2, 6, 5),
+            surface(9, 9, 11, 12),
+        ] {
+            let ((u0, u1), (v0, v1)) = s.domain();
+            for i in 0..=13 {
+                for j in 0..=11 {
+                    let u = u0 + (u1 - u0) * i as f64 / 13.0;
+                    let v = v0 + (v1 - v0) * j as f64 / 11.0;
+                    for d in 0..=3 {
+                        let (new, old) = (s.derivs(u, v, d), s.derivs_reference(u, v, d));
+                        assert_eq!(new.len(), old.len());
+                        for (rn, ro) in new.iter().zip(&old) {
+                            for (a, b) in rn.iter().zip(ro) {
+                                assert_eq!(
+                                    [a.x.to_bits(), a.y.to_bits(), a.z.to_bits()],
+                                    [b.x.to_bits(), b.y.to_bits(), b.z.to_bits()],
+                                    "u={u} v={v} d={d}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

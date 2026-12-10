@@ -24,7 +24,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3617 | Mindestabstand gekreuzter Zylinder ist nur Näherung, soll exakt werden | Z-10a-5 | offen |
 | offene-punkte.md:3618 | Erste Messung großer Körper kalt zu langsam, Ziel 150/50 ms | P1-16 | offen |
 | offene-punkte.md:3619 | Flächeninhalt analytischer Flächen per Green/Romberg | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:3620 | Flächeninhalt knotenreicher Freiformflächen braucht 20–145 ms | P1-17 | offen |
+| offene-punkte.md:3620 | Flächeninhalt knotenreicher Freiformflächen braucht 20–145 ms | P1-17 | erledigt (Task 3: 4 bis 11 ms, Median unter 20 ms getestet) |
 | offene-punkte.md:3621 | Abweichung je Teilstück gerichtet gemessen, Schranke bleibt | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3622 | Körper ganz in einem anderen: Abstand Oberfläche–Oberfläche oder 0 | P1-3 | offen |
 | offene-punkte.md:3623 | Face- und Edge-Nummern nach Neuberechnung unsicher | P1-4 | offen |
@@ -40,9 +40,9 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3635 | Koordinaten über 1e4 mm: Sehnengrenze und Cache-Schlüssel stimmen nicht | P1-26 | offen |
 | offene-punkte.md:3636 | Berührung über globales Flag, streifende Berührung etwa 1e-15 | P1-27 | offen |
 | offene-punkte.md:3637 | Randkurven gelten als eben, Hüllquader ungenauer Flächen nur geschätzt | P1-28 | offen |
-| offene-punkte.md:3638 | Stammfunktionen ohne Betrag, `rule(n)` fällt still auf 16 | P1-29 | offen |
+| offene-punkte.md:3638 | Stammfunktionen ohne Betrag, `rule(n)` fällt still auf 16 | P1-29 | erledigt (Task 3) |
 | offene-punkte.md:3639 | Fußpunkt: fehlende innere Minima, Kegel-Spitze, feste 256 Abtastungen | P1-30 | offen |
-| offene-punkte.md:3640 | Zuwächse an Freiform-Polen bei schrägem Rand übersprungen | P1-31 | offen |
+| offene-punkte.md:3640 | Zuwächse an Freiform-Polen bei schrägem Rand übersprungen | P1-31 | erledigt (Task 3) |
 | offene-punkte.md:3641 | Punkte, Ebenen und Körper haben keinen Umriss, nur Markierung | – | verschoben nach TP 29 |
 | offene-punkte.md:3641 | Schilder überlappen nach dem Klemmen am Ansichtsrand wieder | Z-10a-4 | offen |
 | offene-punkte.md:3642 | Netzkopie und Elemente werden im UI-Thread bei jeder Änderung neu gebaut | P1-19 | offen |
@@ -60,7 +60,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3655 | Handtest: Körper ganz in einem anderen, Abstand größer 0 | P1-3 | offen |
 | offene-punkte.md:3658 | Halbkanten entdoppeln, erste Kurve umdrehen, Lücken unter `seam_tol` | P1-32 | offen |
 | offene-punkte.md:3659 | `solid_mesh` vernetzt ganzen Körper, `refine` rechnet Lot neu | P1-20 | offen |
-| offene-punkte.md:3660 | Gauß-Legendre mehrfach im Repo, `loop_length` summiert unsortiert | P1-29 | offen |
+| offene-punkte.md:3660 | Gauß-Legendre mehrfach im Repo, `loop_length` summiert unsortiert | P1-29 | erledigt (Task 3) |
 | offene-punkte.md:3661 | `MeasureProfiles`: Altlasten, Profil ohne Tiefe, Hover ohne Element | P1-33 | offen |
 | offene-punkte.md:3662 | Testlücken 10a (Zoll, Klammerwerte, Winkel, Bögen, Filter u. a.) | P1-38 | offen |
 | offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | offen |

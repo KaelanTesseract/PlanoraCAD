@@ -504,3 +504,264 @@ fn profile_area_and_length_with_hole() {
     )]];
     close(profile_area(&circle, &frame), 25.0 * PI);
 }
+
+/// Fläche, deren äußere Schleife aus den vier Halbkanten `edges` (mit Richtung) besteht.
+fn single_face(
+    mut s: Solid,
+    surface: Surface,
+    patch: planora_kernel::UvRect,
+    edges: &[(Id<Edge>, bool)],
+) -> (Solid, Id<Face>) {
+    use planora_kernel::{HalfEdge, Loop};
+    let half_edges = edges
+        .iter()
+        .map(|&(edge, forward)| HalfEdge { edge, forward })
+        .collect();
+    let face = s.faces.push(Face {
+        surface,
+        same_sense: true,
+        outer: Loop { half_edges },
+        inner: vec![],
+        patch: Some(patch),
+        tag: None,
+    });
+    (s, face)
+}
+
+/// Kegel um die z-Achse mit der Spitze im Ursprung (halber Öffnungswinkel 30°), dessen
+/// Parameterbereich die Spitze kreuzt: Mantellinie `below` unter und `above` über der Spitze.
+fn cone_across_the_apex(below: f64, above: f64) -> (Solid, Id<Face>) {
+    use planora_kernel::Vertex;
+    let half = 30f64.to_radians();
+    let slope = half.tan();
+    let (v0, v1) = (-below * half.cos(), above * half.cos());
+    let surface = Surface::Cone {
+        frame: Frame::WORLD,
+        radius: 0.0,
+        slope,
+    };
+    let mut s = Solid::default();
+    let (p0, p1) = (surface.point(0.0, v0), surface.point(0.0, v1));
+    let a = s.vertices.push(Vertex { point: p0 });
+    let b = s.vertices.push(Vertex { point: p1 });
+    // Unter der Spitze liegt der Kreispunkt bei u = 0 auf der −x-Seite: Rahmen um π gedreht.
+    let low = Frame {
+        origin: DVec3::new(0.0, 0.0, v0),
+        x: -DVec3::X,
+        y: -DVec3::Y,
+        z: DVec3::Z,
+    };
+    let high = Frame {
+        origin: DVec3::new(0.0, 0.0, v1),
+        ..Frame::WORLD
+    };
+    let mut edge = |curve, t1, start, end| {
+        s.edges.push(Edge {
+            curve,
+            t0: 0.0,
+            t1,
+            start,
+            end,
+        })
+    };
+    let bottom = edge(
+        Curve::Circle {
+            frame: low,
+            radius: -slope * v0,
+        },
+        TAU,
+        a,
+        a,
+    );
+    let seam = edge(
+        Curve::Line {
+            origin: p0,
+            dir: (p1 - p0).normalize(),
+        },
+        p0.distance(p1),
+        a,
+        b,
+    );
+    let top = edge(
+        Curve::Circle {
+            frame: high,
+            radius: slope * v1,
+        },
+        TAU,
+        b,
+        b,
+    );
+    single_face(
+        s,
+        surface,
+        planora_kernel::UvRect {
+            u0: 0.0,
+            u1: TAU,
+            v0,
+            v1,
+        },
+        &[(bottom, true), (seam, true), (top, false), (seam, false)],
+    )
+}
+
+/// Beide Hälften des Kegels (Mantellinien 3 und 5 beidseits der Spitze) zählen: `π sin α (L₁² + L₂²)`.
+#[test]
+fn cone_area_across_the_apex_counts_both_nappes() {
+    let (s, f) = cone_across_the_apex(3.0, 5.0);
+    close(
+        face_area(&s, f),
+        PI * 30f64.to_radians().sin() * (9.0 + 25.0),
+    );
+}
+
+/// Ringtorus-Fläche mit großem Radius `a` und kleinem `b`, voller Patch (beide Nähte).
+fn full_torus(a: f64, b: f64) -> (Solid, Id<Face>) {
+    use planora_kernel::{UvRect, Vertex};
+    let surface = Surface::Torus {
+        frame: Frame::WORLD,
+        major: a,
+        minor: b,
+    };
+    let mut s = Solid::default();
+    let v = s.vertices.push(Vertex {
+        point: DVec3::new(a + b, 0.0, 0.0),
+    });
+    let around = s.edges.push(Edge {
+        curve: Curve::Circle {
+            frame: Frame::WORLD,
+            radius: a + b,
+        },
+        t0: 0.0,
+        t1: TAU,
+        start: v,
+        end: v,
+    });
+    let tube = s.edges.push(Edge {
+        curve: Curve::Circle {
+            frame: Frame {
+                origin: DVec3::new(a, 0.0, 0.0),
+                x: DVec3::X,
+                y: DVec3::Z,
+                z: -DVec3::Y,
+            },
+            radius: b,
+        },
+        t0: 0.0,
+        t1: TAU,
+        start: v,
+        end: v,
+    });
+    single_face(
+        s,
+        surface,
+        UvRect {
+            u0: 0.0,
+            u1: TAU,
+            v0: 0.0,
+            v1: TAU,
+        },
+        &[(around, true), (tube, true), (around, false), (tube, false)],
+    )
+}
+
+/// Spindeltorus (`a < b`): Der Integrand `b |a + b cos v|` wechselt das Vorzeichen, die Fläche
+/// zählt die Innenseite positiv: `2π b² (4 c v₀ − 2π c + 4 √(1 − c²))`, `c = a/b`, `v₀ = acos(−c)`.
+#[test]
+fn spindle_torus_area_uses_the_absolute_value() {
+    let (a, b) = (2.0f64, 5.0f64);
+    let (s, f) = full_torus(a, b);
+    let c = a / b;
+    let v0 = (-c).acos();
+    let want = TAU * b * b * (4.0 * c * v0 - TAU * c + 4.0 * (1.0 - c * c).sqrt());
+    close(face_area(&s, f), want);
+}
+
+/// Der Ringtorus (a > b) ist von der Änderung unberührt: 4π² a b.
+#[test]
+fn ring_torus_area_is_unchanged() {
+    let (s, f) = full_torus(10.0, 2.0);
+    close(face_area(&s, f), 4.0 * PI * PI * 10.0 * 2.0);
+}
+
+/// Die Randlänge summiert in fester Reihenfolge: 20 Aufrufe geben dieselben Bits.
+#[test]
+fn loop_length_is_bitwise_stable() {
+    // Unregelmäßiges Sechseck, dessen sechs Kantenlängen sich in den letzten Stellen unterscheiden.
+    let pts = [
+        (0.0, 0.0),
+        (7.3, 0.4),
+        (11.1, 5.9),
+        (8.7, 12.3),
+        (2.9, 10.1),
+        (-1.7, 4.6),
+    ];
+    let chain = ProfileLoop {
+        start: DVec2::new(pts[0].0, pts[0].1),
+        segments: pts[1..]
+            .iter()
+            .chain(&pts[..1])
+            .map(|p| Segment::Line {
+                to: DVec2::new(p.0, p.1),
+            })
+            .collect(),
+    };
+    let profile = Profile {
+        outer: chain,
+        holes: vec![],
+    };
+    let s = extrude(&profile, &Frame::WORLD, 10.0, &tol()).unwrap();
+    let f = faces_where(&s, |f| matches!(f, Surface::Plane { .. }))
+        .into_iter()
+        .find(|f| s.faces[*f].outer.half_edges.len() == 6)
+        .expect("Sechseckfläche");
+    let first = loop_length(&s, f).to_bits();
+    for _ in 0..20 {
+        assert_eq!(loop_length(&s, f).to_bits(), first);
+    }
+}
+
+/// Kugel als NURBS-Drehfläche (Halbkreis um die z-Achse): Pole oben und unten.
+fn nurbs_ball(r: f64) -> Solid {
+    let arc = NurbsCurve::elliptic_arc(
+        DVec3::ZERO,
+        DVec3::new(r, 0.0, 0.0),
+        DVec3::new(0.0, r, 0.0),
+        -PI / 2.0,
+        PI,
+    )
+    .unwrap();
+    let chain = ProfileLoop {
+        start: DVec2::new(0.0, -r),
+        segments: vec![Segment::Nurbs {
+            curve: std::sync::Arc::new(arc),
+        }],
+    };
+    revolve(&chain, &Frame::WORLD, &tol()).unwrap()
+}
+
+/// Freiformfläche mit Pol: Die Ebene durch den Nordpol (Normale 30° zur Achse gekippt) schneidet
+/// einen Kreis heraus, der durch den Pol läuft und im Parameterraum gekrümmt ist. Die Kugelfläche
+/// des Restkörpers hat die Fläche `4πR² − 2πR h` mit `h = R − R cos 30°`. Die Sehnen am Pol
+/// tragen zur Fläche bei; ohne sie bleibt der Fehler bei 1,2e-7, mit ihnen unter 5e-8 (der Rest
+/// ist die Anpassung der Schnittkurve).
+#[test]
+fn freeform_pole_with_slanted_trim_matches_the_cap_formula() {
+    let r = 10.0;
+    let ball = nurbs_ball(r);
+    assert!(
+        ball.faces
+            .iter()
+            .any(|(_, f)| matches!(&f.surface, Surface::Nurbs(d) if !d.poles_v().is_empty())),
+        "Pol erwartet"
+    );
+    let s = cut_by_tilted_plane(&ball, r * 30f64.to_radians().cos());
+    let free = find_face(&s, |f| matches!(f, Surface::Nurbs(_)));
+    let h = r - r * 30f64.to_radians().cos();
+    let want = 4.0 * PI * r * r - TAU * r * h;
+    let got = face_area(&s, free);
+    assert!(
+        ((got - want) / want).abs() < 5e-8,
+        "{got} statt {want} (relativ {:e})",
+        ((got - want) / want).abs()
+    );
+}

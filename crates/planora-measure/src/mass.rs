@@ -485,7 +485,10 @@ fn plane_face(g: &FaceGeom, frame: &planora_math::Frame, ctx: &Ctx) -> [f64; N] 
     let (ex, ey) = (frame.x, frame.y);
     let n = ex.cross(ey);
     let base = c - ctx.o;
-    let r5 = rule(5);
+    // Fehlt die feste Regel, bleibt NaN: `NotMeasurable` statt eines falschen Werts.
+    let Ok(r5) = rule(5) else {
+        return [f64::NAN; N];
+    };
     let h = |u: f64, v: f64| -> [f64; N] {
         let mut acc = [0.0; N];
         for (x, w) in r5.x.iter().zip(&r5.w) {
@@ -511,7 +514,9 @@ fn plane_face(g: &FaceGeom, frame: &planora_math::Frame, ctx: &Ctx) -> [f64; N] 
 
 /// Gauß-Legendre (8 Punkte) über `panels` gleiche Abschnitte: Wert und Integral von |f|.
 fn gauss_n(f: &dyn Fn(f64) -> [f64; N], a: f64, b: f64, panels: usize) -> ([f64; N], [f64; N]) {
-    let r = rule(8);
+    let Ok(r) = rule(8) else {
+        return ([f64::NAN; N], [f64::NAN; N]);
+    };
     let h = (b - a) / panels as f64;
     let (mut sum, mut abs) = ([0.0; N], [0.0; N]);
     for p in 0..panels {
@@ -670,8 +675,9 @@ impl<'a> CurvedFace<'a> {
             self.geom.surface,
             Surface::Sphere { .. } | Surface::Torus { .. }
         );
-        let r16 = rule(16);
-        let r8 = rule(8);
+        let (Ok(r16), Ok(r8)) = (rule(16), rule(8)) else {
+            return [f64::NAN; N];
+        };
         let h = |u: f64, v: f64| -> [f64; N] {
             let len = v - v_ref;
             let mut acc = [0.0; N];

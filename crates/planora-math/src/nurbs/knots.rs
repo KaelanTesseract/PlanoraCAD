@@ -246,4 +246,75 @@ impl KnotVector {
         }
         ders
     }
+
+    /// Basisfunktionen und ihre Ableitungen bis zur Ordnung `nd` (höchstens 2) am Abschnitt `span`
+    /// ohne Heap-Zuweisung: dieselbe Rechnung wie `basis_derivs` (gleiche Bits), nur in festen
+    /// Feldern. Zeile `k` hat die `k`-ten Ableitungen; gültig sind die ersten `degree + 1`
+    /// Einträge, Zeilen jenseits von `nd` und Einträge jenseits des Grades sind 0.
+    pub fn basis_with_derivs(&self, span: usize, u: f64, nd: usize) -> [[f64; MAX_DEGREE + 1]; 3] {
+        const M: usize = MAX_DEGREE + 1;
+        let p = self.degree;
+        let span = span.clamp(p, self.knots.len() - p - 2);
+        let nd = nd.min(2);
+        let k_max = nd.min(p);
+        let mut ders = [[0.0; M]; 3];
+        let mut ndu = [[0.0; M]; M];
+        let mut left = [0.0; M];
+        let mut right = [0.0; M];
+        ndu[0][0] = 1.0;
+        for j in 1..=p {
+            left[j] = u - self.knots[span + 1 - j];
+            right[j] = self.knots[span + j] - u;
+            let mut saved = 0.0;
+            for r in 0..j {
+                ndu[j][r] = right[r + 1] + left[j - r];
+                let temp = if ndu[j][r] != 0.0 {
+                    ndu[r][j - 1] / ndu[j][r]
+                } else {
+                    0.0
+                };
+                ndu[r][j] = saved + right[r + 1] * temp;
+                saved = left[j - r] * temp;
+            }
+            ndu[j][j] = saved;
+        }
+        for j in 0..=p {
+            ders[0][j] = ndu[j][p];
+        }
+        let mut a = [[0.0; M]; 2];
+        for r in 0..=p {
+            let (mut s1, mut s2) = (0usize, 1usize);
+            a[0][0] = 1.0;
+            for k in 1..=k_max {
+                let mut d = 0.0;
+                let rk = r as isize - k as isize;
+                let pk = (p - k) as isize;
+                if r >= k {
+                    a[s2][0] = a[s1][0] / ndu[(pk + 1) as usize][rk as usize];
+                    d = a[s2][0] * ndu[rk as usize][pk as usize];
+                }
+                let j1 = if rk >= -1 { 1 } else { (-rk) as usize };
+                let j2 = if (r as isize - 1) <= pk { k - 1 } else { p - r };
+                for j in j1..=j2 {
+                    a[s2][j] = (a[s1][j] - a[s1][j - 1])
+                        / ndu[(pk + 1) as usize][(rk + j as isize) as usize];
+                    d += a[s2][j] * ndu[(rk + j as isize) as usize][pk as usize];
+                }
+                if r as isize <= pk {
+                    a[s2][k] = -a[s1][k - 1] / ndu[(pk + 1) as usize][r];
+                    d += a[s2][k] * ndu[r][pk as usize];
+                }
+                ders[k][r] = d;
+                std::mem::swap(&mut s1, &mut s2);
+            }
+        }
+        let mut f = p as f64;
+        for (k, row) in ders.iter_mut().enumerate().take(k_max + 1).skip(1) {
+            for v in row.iter_mut() {
+                *v *= f;
+            }
+            f *= (p - k) as f64;
+        }
+        ders
+    }
 }

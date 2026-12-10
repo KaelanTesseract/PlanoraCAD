@@ -52,6 +52,7 @@ use planora_i18n::tr;
 use planora_math::nurbs::{
     NurbsError, NurbsSurface, SkinSection, SkinTangent, evaluations, skin_sided,
 };
+use planora_math::quadrature::gauss_legendre;
 use planora_math::{DVec3, RadiusLaw, Tolerance};
 use std::cell::Cell;
 
@@ -100,13 +101,6 @@ pub(crate) fn check_budget() -> Result<(), BlendError> {
 }
 /// Abschnitte der Bogenlängentabelle einer Kante.
 const LENGTH_SAMPLES: usize = 512;
-/// Gauß-Legendre-Stützstellen auf [−1, 1] und Gewichte (4 Punkte, exakt bis Grad 7).
-const GAUSS: [(f64, f64); 4] = [
-    (-0.861_136_311_594_052_6, 0.347_854_845_137_453_86),
-    (-0.339_981_043_584_856_26, 0.652_145_154_862_546_1),
-    (0.339_981_043_584_856_26, 0.652_145_154_862_546_1),
-    (0.861_136_311_594_052_6, 0.347_854_845_137_453_86),
-];
 /// Newton-Schritte beim Umrechnen Bogenlänge → Kantenparameter (Startwert linear im Abschnitt;
 /// bei Geraden und Kreisen schon exakt).
 const ARC_NEWTON_STEPS: usize = 3;
@@ -237,12 +231,13 @@ impl<'a> ArcTable<'a> {
 
     /// Bogenlänge zwischen den Parametern `a` und `b` (Gauß-Legendre, Betrag).
     fn piece(&self, a: f64, b: f64) -> f64 {
-        let (mid, half) = (0.5 * (a + b), 0.5 * (b - a));
-        GAUSS
-            .iter()
-            .map(|(x, w)| w * self.curve.tangent(mid + half * x).length())
-            .sum::<f64>()
-            * half.abs()
+        // Vier Punkte, exakt bis Grad 7; die Längen sind nichtnegativ, der Betrag gilt der Richtung.
+        match gauss_legendre(4) {
+            Ok(rule) => rule
+                .integrate(a, b, |t| self.curve.tangent(t).length())
+                .abs(),
+            Err(_) => f64::NAN,
+        }
     }
 
     fn length(&self) -> f64 {
