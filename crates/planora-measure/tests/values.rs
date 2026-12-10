@@ -765,3 +765,104 @@ fn freeform_pole_with_slanted_trim_matches_the_cap_formula() {
         ((got - want) / want).abs()
     );
 }
+
+/// Kegelstück über die Spitze mit `u` in `[0, sweep]` (kleiner als ein voller Umlauf): vier Ränder,
+/// zwei Kreisbögen (unter und über der Spitze) und zwei Mantellinien.
+fn cone_piece_across_the_apex(below: f64, above: f64, sweep: f64) -> (Solid, Id<Face>) {
+    use planora_kernel::Vertex;
+    let half = 30f64.to_radians();
+    let slope = half.tan();
+    let (v0, v1) = (-below * half.cos(), above * half.cos());
+    let surface = Surface::Cone {
+        frame: Frame::WORLD,
+        radius: 0.0,
+        slope,
+    };
+    let mut s = Solid::default();
+    let mut vert = |u: f64, v: f64| {
+        s.vertices.push(Vertex {
+            point: surface.point(u, v),
+        })
+    };
+    let (a0, a1, b0, b1) = (
+        vert(0.0, v0),
+        vert(sweep, v0),
+        vert(0.0, v1),
+        vert(sweep, v1),
+    );
+    let low = Frame {
+        origin: DVec3::new(0.0, 0.0, v0),
+        x: -DVec3::X,
+        y: -DVec3::Y,
+        z: DVec3::Z,
+    };
+    let high = Frame {
+        origin: DVec3::new(0.0, 0.0, v1),
+        ..Frame::WORLD
+    };
+    let mut edge = |curve, t1, start, end| {
+        s.edges.push(Edge {
+            curve,
+            t0: 0.0,
+            t1,
+            start,
+            end,
+        })
+    };
+    let bottom = edge(
+        Curve::Circle {
+            frame: low,
+            radius: -slope * v0,
+        },
+        sweep,
+        a0,
+        a1,
+    );
+    let top = edge(
+        Curve::Circle {
+            frame: high,
+            radius: slope * v1,
+        },
+        sweep,
+        b0,
+        b1,
+    );
+    let line = |u: f64| {
+        let (p0, p1) = (surface.point(u, v0), surface.point(u, v1));
+        (
+            Curve::Line {
+                origin: p0,
+                dir: (p1 - p0).normalize(),
+            },
+            p0.distance(p1),
+        )
+    };
+    let (c0, l0) = line(0.0);
+    let (c1, l1) = line(sweep);
+    let seam0 = edge(c0, l0, a0, b0);
+    let seam1 = edge(c1, l1, a1, b1);
+    single_face(
+        s,
+        surface.clone(),
+        planora_kernel::UvRect {
+            u0: 0.0,
+            u1: sweep,
+            v0,
+            v1,
+        },
+        &[(bottom, true), (seam1, true), (top, false), (seam0, false)],
+    )
+}
+
+/// Ein Kegelstück über die Spitze (u-Bereich 90° und 200°) hat den entsprechenden Anteil beider
+/// Hälften: `sweep/2 · sin α · (L₁² + L₂²)`.
+#[test]
+fn cone_piece_across_the_apex_counts_both_nappes() {
+    for sweep in [PI / 2.0, 200f64.to_radians()] {
+        let (s, f) = cone_piece_across_the_apex(3.0, 5.0, sweep);
+        close(
+            face_area(&s, f),
+            0.5 * sweep * 30f64.to_radians().sin() * (9.0 + 25.0),
+        );
+    }
+}

@@ -11,7 +11,8 @@ use std::sync::OnceLock;
 /// Größte erlaubte Punktzahl.
 pub const MAX_POINTS: usize = 64;
 
-/// Fehler beim Anfordern einer Regel.
+/// Fehler beim Anfordern einer Regel. Entwicklerfehler: nie als Nutzertext anzeigen (der Text ist
+/// fest englisch und nicht über `tr!` übersetzt).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum QuadratureError {
     #[error("invalid Gauss-Legendre point count {0} (allowed 1..=64)")]

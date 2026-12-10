@@ -569,6 +569,12 @@ impl LoopUv {
         u_period: Option<f64>,
         integral: &dyn Fn(&[DVec2; 3]) -> f64,
     ) -> f64 {
+        // Die Stufen verdoppeln die Abtastzahl exakt (`sample_count`: `base << level`).
+        debug_assert_eq!(
+            self.at.len(),
+            2 * prev.at.len(),
+            "sample count must double per level"
+        );
         let a = self.at[i0].or(prev.leave[i0 / 2]);
         let b = self.at[i2].or(prev.enter[i2 / 2]);
         let (Some(a), Some(m), Some(b)) = (a, self.at[i1], b) else {
