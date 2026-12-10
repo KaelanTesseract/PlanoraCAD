@@ -196,21 +196,22 @@ pub enum SharedBody {
 enum Placed {
     Running(Job<Mesh>),
     Ready(Arc<Mesh>),
+    /// Der Auftrag ging verloren (Panik, kein Thread): kein Netz für diesen Stand, und kein
+    /// Neustart in jedem Bild. Neu versucht wird erst nach einer Änderung des Körpers (neuer
+    /// Stempel) oder nach dem Schließen des Fensters.
+    Lost,
 }
 
 impl Placed {
-    /// Holt ein fertiges Netz ab; `false`, wenn der Auftrag verloren ging.
-    fn poll(&mut self) -> bool {
+    /// Holt ein fertiges Netz ab.
+    fn poll(&mut self) {
         let Placed::Running(job) = self else {
-            return true;
+            return;
         };
         match job.poll() {
-            Poll::Pending => true,
-            Poll::Ready(m) => {
-                *self = Placed::Ready(Arc::new(m));
-                true
-            }
-            Poll::Lost => false,
+            Poll::Pending => {}
+            Poll::Ready(m) => *self = Placed::Ready(Arc::new(m)),
+            Poll::Lost => *self = Placed::Lost,
         }
     }
 }
@@ -272,14 +273,10 @@ impl MeasureBodies {
                 e.insert(Placed::Running(Job::spawn(move |_| mesh.placed(&place))))
             }
         };
-        if !placed.poll() {
-            // Der Auftrag ging verloren: beim nächsten Aufruf neu starten.
-            meshes.remove(&key);
-            return None;
-        }
+        placed.poll();
         match placed {
             Placed::Ready(m) => Some(SharedBody::Mesh(Arc::clone(m))),
-            Placed::Running(_) => None,
+            Placed::Running(_) | Placed::Lost => None,
         }
     }
 
@@ -293,10 +290,7 @@ impl MeasureBodies {
         let Some(placed) = meshes.get_mut(&key) else {
             return false;
         };
-        if !placed.poll() {
-            meshes.remove(&key);
-            return false;
-        }
+        placed.poll();
         matches!(placed, Placed::Running(_))
     }
 

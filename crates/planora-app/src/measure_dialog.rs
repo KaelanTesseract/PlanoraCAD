@@ -390,9 +390,18 @@ fn stand(state: &AppState, sel: &[Option<MeasureTarget>; 2]) -> Stand {
     )
 }
 
-/// Gehört die Auswahl zur offenen Skizze (Kurve, Profil oder Punkt der offenen Skizze)?
+/// Gehört die Auswahl zur offenen Skizze (Kurve, Profil, Punkt oder Fangpunkt auf einer Kurve
+/// der offenen Skizze)?
 fn in_open_sketch(t: &MeasureTarget) -> bool {
     match t {
+        MeasureTarget::Point {
+            origin:
+                Some(PointOrigin::Snap {
+                    on: SnapOn::SketchCurve { sketch, .. },
+                    ..
+                }),
+            ..
+        } => *sketch == SketchSource::Open,
         MeasureTarget::SketchCurve { sketch, .. } | MeasureTarget::SketchProfile { sketch, .. } => {
             *sketch == SketchSource::Open
         }
@@ -829,14 +838,19 @@ impl MeasureDialog {
             .filter(crate::measure_overlay::hover_outlined);
         self.hover_paths = match hover {
             None => None,
-            Some(t) => match self.hover_paths.take() {
-                Some((h, st, p)) if h == t && st == self.stand => Some((h, st, p)),
-                _ => Some((
-                    t,
-                    self.stand,
-                    Arc::new(crate::measure_overlay::target_paths(state, &t)),
-                )),
-            },
+            Some(t) => {
+                // Eigener Stand des Ziels unter dem Zeiger: Gehört es zur offenen Skizze, zählt
+                // ihr Stand auch ohne Skizzenauswahl (sonst bliebe der Umriss am alten Ort).
+                let now = stand(state, &[Some(t), None]);
+                match self.hover_paths.take() {
+                    Some((h, st, p)) if h == t && st == now => Some((h, st, p)),
+                    _ => Some((
+                        t,
+                        now,
+                        Arc::new(crate::measure_overlay::target_paths(state, &t)),
+                    )),
+                }
+            }
         };
         state.measure_view = Some(self.view());
         let mut marks = Vec::new();

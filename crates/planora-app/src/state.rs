@@ -186,8 +186,9 @@ pub struct Body {
     /// Quelle, gleicher [`Body::stamp`]), behält er denselben `Arc` (die Zwischenspeicher von
     /// Messen und Masseneigenschaften greifen weiter). Netz-Körper: leer.
     pub solid: Arc<Solid>,
-    /// Stand der Geometrie ([`mesh_stamp`] des Anzeige-Netzes): Gleich heißt Geometrie und
-    /// Nummerierung von Flächen und Kanten unverändert.
+    /// Stand des Körpers ([`body_stamp`]: Anzeige-Netz und Flächenmarken; Netz-Körper nur
+    /// [`mesh_stamp`]): Gleich heißt Geometrie, Nummerierung von Flächen und Kanten und die
+    /// Flächenmarken unverändert.
     pub stamp: u64,
     pub mesh: Mesh,
     pub mass: MassProperties,
@@ -3110,7 +3111,7 @@ impl AppState {
         let mass = mass_properties(&mesh);
         let bounds = bounds_of(&mesh);
         let mesh_inexact = !mesh.inexact_faces.is_empty() || !is_watertight(&mesh, WATERTIGHT_EPS);
-        let stamp = mesh_stamp(&mesh);
+        let stamp = body_stamp(&mesh, &solid);
         Ok(Body {
             name,
             kind,
@@ -6632,6 +6633,31 @@ impl StampHasher {
     }
 }
 
+/// Stempel eines exakten Körpers: [`mesh_stamp`] des Netzes und dazu die Marken der Flächen
+/// (`FaceTag`: Herkunft und Rolle). Flächenverweise entstehen aus den Marken; ändert sich nur
+/// eine Marke, muss der Körper trotzdem als geändert gelten (sonst behielte `refresh_with` den
+/// alten `Arc` mit veralteten Marken).
+pub(crate) fn body_stamp(mesh: &Mesh, solid: &Solid) -> u64 {
+    let mut h = StampHasher::new();
+    h.word(mesh_stamp(mesh));
+    h.word(solid.faces.len() as u64);
+    for (_, f) in solid.faces.iter() {
+        match &f.tag {
+            None => h.word(u64::MAX),
+            Some(tag) => {
+                h.word(tag.origin);
+                h.word(tag.role.len() as u64);
+                for chunk in tag.role.as_bytes().chunks(8) {
+                    let mut w = [0u8; 8];
+                    w[..chunk.len()].copy_from_slice(chunk);
+                    h.word(u64::from_le_bytes(w));
+                }
+            }
+        }
+    }
+    h.finish()
+}
+
 /// Bitmuster-Hash des Körpernetzes (Positionen, Indizes, FaceRanges mit Flächen-Id, Kanten-Ids
 /// der edge_lines). Gleich ⇔ Geometrie und Nummerierung unverändert (bis auf Hash-Kollision).
 pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
@@ -7343,4 +7369,36 @@ fn paste_is_fixed(sk: &Sketch, curves: &[CurveId], points: &[PointId]) -> bool {
         sk.check_transform(&set, &probe),
         Err(TransformBlock::FixedInSet(_) | TransformBlock::BoundToFixed(_))
     )
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+    use planora_kernel::FaceTag;
+
+    /// Ändert sich nur die Marke einer Fläche (Netz gleich), ändert sich der Stempel trotzdem.
+    #[test]
+    fn face_tags_change_the_stamp() {
+        let tol = planora_math::Tolerance::default();
+        let mut solid = planora_kernel::primitives::make_box(DVec3::splat(10.0), &tol).unwrap();
+        let f = solid.faces.iter().next().unwrap().0;
+        solid.faces[f].tag = Some(FaceTag {
+            origin: 1,
+            role: "Deckel".into(),
+        });
+        let mesh = tessellate(&solid, &TessellationOptions::default()).unwrap();
+        let before = body_stamp(&mesh, &solid);
+        assert_eq!(before, body_stamp(&mesh, &solid), "deterministic");
+        solid.faces[f].tag.as_mut().unwrap().role = "Boden".into();
+        let renamed = body_stamp(&mesh, &solid);
+        assert_ne!(before, renamed, "role is part of the stamp");
+        solid.faces[f].tag.as_mut().unwrap().origin = 2;
+        assert_ne!(
+            renamed,
+            body_stamp(&mesh, &solid),
+            "origin is part of the stamp"
+        );
+        solid.faces[f].tag = None;
+        assert_ne!(before, body_stamp(&mesh, &solid), "missing tag differs");
+    }
 }

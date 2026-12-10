@@ -12,7 +12,7 @@ use planora_app::app::PlanoraApp;
 use planora_app::commands;
 use planora_app::keymap::Action;
 use planora_app::measure_dialog::{self, MeasureDialog, ValueId};
-use planora_app::measure_target::{MeasureTarget, SketchSource};
+use planora_app::measure_target::{MeasureTarget, PointOrigin, SketchSource, SnapKind, SnapOn};
 use planora_app::sketch_state::{Item, Tool};
 use planora_app::state::{AppState, StandardPlane};
 use planora_app::viewport;
@@ -488,6 +488,49 @@ fn sketch_edit_restarts_only_measurements_of_the_sketch() {
     r.frame(vec![]);
     r.settle();
     assert_eq!(r.dialog().generation(), generation + 1);
+}
+
+/// Korrektur 1: Ein Fangpunkt (Mitte) auf einer Linie der offenen Skizze gehört zur Skizze.
+/// Wird die Linie verschoben, folgen Punkt und Wert (genau ein neuer Auftrag).
+#[test]
+fn snap_point_on_open_sketch_line_follows_the_line() {
+    let mut r = Rig::new("planora-messen-skizze-fang");
+    let (line, start) = (r.scene.line, r.scene.line_start);
+    let mid = MeasureTarget::Point {
+        at: DVec3::new(15.0, 20.0, 0.0),
+        snap: Some(SnapKind::Mid),
+        origin: Some(PointOrigin::Snap {
+            on: SnapOn::SketchCurve {
+                sketch: SketchSource::Open,
+                curve: line,
+            },
+            kind: SnapKind::Mid,
+            nth: 0,
+        }),
+    };
+    {
+        let tab = r.ws.active_tab_mut();
+        tab.measure_dialog.as_mut().unwrap().choose(&tab.state, mid);
+    }
+    r.settle();
+    assert!(close(r.value(0, ValueId::X), 15.0));
+    let generation = r.dialog().generation();
+    {
+        let (_, sk) = r.state().session_sketch_mut().unwrap();
+        sk.set_point_xy(start, 10.0, 0.0).unwrap();
+    }
+    r.state().observe_sketch(false);
+    r.settle();
+    let Some(MeasureTarget::Point { at, .. }) = r.sel()[0] else {
+        panic!("Fangpunkt nicht mehr gewählt: {:?}", r.sel());
+    };
+    assert!(at.distance(DVec3::new(20.0, 20.0, 0.0)) < 1e-9, "{at}");
+    assert!(close(r.value(0, ValueId::X), 20.0), "Wert folgt");
+    assert_eq!(
+        r.dialog().generation(),
+        generation + 1,
+        "genau ein neuer Auftrag"
+    );
 }
 
 /// Ein gewählter Skizzenpunkt folgt, wenn er in der offenen Skizze verschoben wird (Spec §12.8).
