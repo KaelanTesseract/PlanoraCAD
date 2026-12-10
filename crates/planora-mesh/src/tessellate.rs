@@ -1,7 +1,7 @@
 use crate::discretize::Discretizer;
 use crate::mesh::{EdgeLine, FaceRange, Mesh, TessellationOptions};
 use planora_i18n::tr;
-use planora_kernel::{Face, Id, Loop, Solid, Surface, UvRect};
+use planora_kernel::{Edge, Face, Id, Loop, Solid, Surface, UvRect};
 use planora_math::{DVec2, DVec3, Frame, TAU};
 use std::collections::HashMap;
 use std::fmt;
@@ -50,73 +50,13 @@ pub fn tessellate(solid: &Solid, options: &TessellationOptions) -> Result<Mesh, 
 /// Wie [`tessellate`], mit vorgegebener Teilung (etwa [`Discretizer::for_solids`], damit mehrere
 /// Körper vergleichbar vernetzt werden).
 pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshError> {
-    let disc = *disc;
     let polylines: Vec<Vec<DVec3>> = (0..solid.edges.len())
         .map(|i| disc.edge_polyline(solid, Id::from_index(i)))
         .collect();
 
     let mut mesh = Mesh::default();
     for (fid, face) in solid.faces.iter() {
-        let first_index = index_u32(mesh.indices.len())?;
-        match &face.surface {
-            Surface::Plane { frame } => {
-                tessellate_planar(face, frame, &polylines, &mut mesh).map_err(|e| match e {
-                    PlanarError::Triangulation => MeshError::Triangulation(fid.index()),
-                    PlanarError::Mesh(e) => e,
-                })?;
-            }
-            _ => {
-                let g = planora_kernel::boolean::face_geom(solid, fid);
-                // Freiformflächen immer über die Triangulierung im Parameterraum: Der Rand
-                // besteht dann genau aus den gemeinsamen Kantenpunkten (auch wenn die Kanten
-                // analytisch sind und ihre Teilpunkte nicht auf Parameterlinien des Rasters
-                // liegen), das Netz bleibt geschlossen.
-                //
-                // Analytische Flächen ohne Beschnitt nehmen das Raster über dem Parameterrechteck
-                // (`tessellate_patch`), aber nur, wenn dessen Randpunkte genau die gemeinsamen
-                // Kantenpunkte sind. Sonst (etwa ein Mantel, dessen Randkreis in mehrere Kanten
-                // geteilt ist: gleiche Parameterfläche, aber zusätzliche Teilpunkte) hätte das
-                // Raster andere Randpunkte als die Nachbarflächen, das Netz wäre offen. Dann
-                // bekommen Mantelflächen von Zylinder und Kegel (gerade in `v`) einen Streifen
-                // zwischen ihren beiden Randzeilen mit genau den Kantenpunkten
-                // (`tessellate_strip`); die Triangulierung im Parameterraum würde das Innere mit
-                // einem gleichmäßigen Raster füllen und bei großen Körpern ein Vielfaches an
-                // Dreiecken erzeugen. Geht auch das nicht (Kugel, Ring, ein Schlitz im Mantel),
-                // bleibt die Triangulierung im Parameterraum.
-                let rings = || -> Vec<Vec<DVec3>> {
-                    std::iter::once(&face.outer)
-                        .chain(face.inner.iter())
-                        .map(|lp| loop_points(lp, &polylines))
-                        .collect()
-                };
-                let mut done = false;
-                if !matches!(face.surface, Surface::Nurbs(_)) && !crate::trimmed::is_trimmed(&g) {
-                    let patch = face.patch.ok_or(MeshError::MissingPatch(fid.index()))?;
-                    let rings = rings();
-                    if patch_boundary_matches(face, &patch, &disc, &rings) {
-                        tessellate_patch(face, &patch, &disc, &mut mesh)?;
-                        done = true;
-                    } else if let Some(strip) = strip_rows(face, &patch, &rings) {
-                        tessellate_strip(face, &strip, &mut mesh)?;
-                        done = true;
-                    }
-                }
-                if !done {
-                    crate::trimmed::tessellate_trimmed(
-                        &g,
-                        &rings(),
-                        &disc,
-                        &mut mesh,
-                        fid.index(),
-                    )?;
-                }
-            }
-        }
-        mesh.face_ranges.push(FaceRange {
-            face: fid,
-            first_index,
-            index_count: index_u32(mesh.indices.len())? - first_index,
-        });
+        mesh_face(solid, fid, face, disc, &polylines, &mut mesh)?;
     }
     mesh.edge_lines = polylines
         .into_iter()
@@ -127,6 +67,107 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
         })
         .collect();
     Ok(mesh)
+}
+
+/// Netz nur der Fläche `face`: genau ein [`FaceRange`]; die Dreiecke sind bitgleich mit dem
+/// Abschnitt dieser Fläche in [`tessellate_with`] mit derselben Teilung. `edge_lines` enthält nur
+/// die Kanten dieser Fläche (in der Reihenfolge ihres ersten Auftretens; Zugriff über
+/// [`EdgeLine::edge`], nicht über den Index).
+pub fn tessellate_face(
+    solid: &Solid,
+    face: Id<Face>,
+    disc: &Discretizer,
+) -> Result<Mesh, MeshError> {
+    let f = &solid.faces[face];
+    // Nur die eigenen Kantenzüge; die übrigen Einträge bleiben leer (werden nie gelesen).
+    let mut polylines: Vec<Vec<DVec3>> = vec![Vec::new(); solid.edges.len()];
+    let mut own: Vec<Id<Edge>> = Vec::new();
+    for he in std::iter::once(&f.outer)
+        .chain(f.inner.iter())
+        .flat_map(|lp| lp.half_edges.iter())
+    {
+        if !own.contains(&he.edge) {
+            own.push(he.edge);
+            polylines[he.edge.index()] = disc.edge_polyline(solid, he.edge);
+        }
+    }
+    let mut mesh = Mesh::default();
+    mesh_face(solid, face, f, disc, &polylines, &mut mesh)?;
+    mesh.edge_lines = own
+        .into_iter()
+        .map(|edge| EdgeLine {
+            edge,
+            points: std::mem::take(&mut polylines[edge.index()]),
+        })
+        .collect();
+    Ok(mesh)
+}
+
+/// Rumpf der Flächenschleife von [`tessellate_with`]: vernetzt eine Fläche in `mesh` (mit
+/// Kantenzügen `polylines`, Index = Kantenindex) und hängt ihren [`FaceRange`] an.
+fn mesh_face(
+    solid: &Solid,
+    fid: Id<Face>,
+    face: &Face,
+    disc: &Discretizer,
+    polylines: &[Vec<DVec3>],
+    mesh: &mut Mesh,
+) -> Result<(), MeshError> {
+    let first_index = index_u32(mesh.indices.len())?;
+    match &face.surface {
+        Surface::Plane { frame } => {
+            tessellate_planar(face, frame, polylines, mesh).map_err(|e| match e {
+                PlanarError::Triangulation => MeshError::Triangulation(fid.index()),
+                PlanarError::Mesh(e) => e,
+            })?;
+        }
+        _ => {
+            let g = planora_kernel::boolean::face_geom(solid, fid);
+            // Freiformflächen immer über die Triangulierung im Parameterraum: Der Rand
+            // besteht dann genau aus den gemeinsamen Kantenpunkten (auch wenn die Kanten
+            // analytisch sind und ihre Teilpunkte nicht auf Parameterlinien des Rasters
+            // liegen), das Netz bleibt geschlossen.
+            //
+            // Analytische Flächen ohne Beschnitt nehmen das Raster über dem Parameterrechteck
+            // (`tessellate_patch`), aber nur, wenn dessen Randpunkte genau die gemeinsamen
+            // Kantenpunkte sind. Sonst (etwa ein Mantel, dessen Randkreis in mehrere Kanten
+            // geteilt ist: gleiche Parameterfläche, aber zusätzliche Teilpunkte) hätte das
+            // Raster andere Randpunkte als die Nachbarflächen, das Netz wäre offen. Dann
+            // bekommen Mantelflächen von Zylinder und Kegel (gerade in `v`) einen Streifen
+            // zwischen ihren beiden Randzeilen mit genau den Kantenpunkten
+            // (`tessellate_strip`); die Triangulierung im Parameterraum würde das Innere mit
+            // einem gleichmäßigen Raster füllen und bei großen Körpern ein Vielfaches an
+            // Dreiecken erzeugen. Geht auch das nicht (Kugel, Ring, ein Schlitz im Mantel),
+            // bleibt die Triangulierung im Parameterraum.
+            let rings = || -> Vec<Vec<DVec3>> {
+                std::iter::once(&face.outer)
+                    .chain(face.inner.iter())
+                    .map(|lp| loop_points(lp, polylines))
+                    .collect()
+            };
+            let mut done = false;
+            if !matches!(face.surface, Surface::Nurbs(_)) && !crate::trimmed::is_trimmed(&g) {
+                let patch = face.patch.ok_or(MeshError::MissingPatch(fid.index()))?;
+                let rings = rings();
+                if patch_boundary_matches(face, &patch, disc, &rings) {
+                    tessellate_patch(face, &patch, disc, mesh)?;
+                    done = true;
+                } else if let Some(strip) = strip_rows(face, &patch, &rings) {
+                    tessellate_strip(face, &strip, mesh)?;
+                    done = true;
+                }
+            }
+            if !done {
+                crate::trimmed::tessellate_trimmed(&g, &rings(), disc, mesh, fid.index())?;
+            }
+        }
+    }
+    mesh.face_ranges.push(FaceRange {
+        face: fid,
+        first_index,
+        index_count: index_u32(mesh.indices.len())? - first_index,
+    });
+    Ok(())
 }
 
 fn loop_points(lp: &Loop, polylines: &[Vec<DVec3>]) -> Vec<DVec3> {

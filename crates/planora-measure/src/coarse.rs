@@ -1,13 +1,17 @@
 //! Grobstufe des kürzesten Abstands: eigenes Grobnetz beider Elemente, jedes Stück mit einer
 //! Abweichung, um die die echte Geometrie höchstens vom Stück abweicht (daraus die untere
-//! Schranke), und ein Hüllboxen-Baum je Seite für Verzweigen und Abschneiden.
+//! Schranke), und Hüllboxen-Bäume für Verzweigen und Abschneiden: je Seite einer über die
+//! Gruppen (Flächen mit ihrem sicheren Quader) und je Gruppe einer über ihre Stücke. Das Grobnetz
+//! entsteht je Fläche ([`tessellate_face`]) und erst, wenn die Suche die Fläche braucht.
 
 use crate::exact::{FaceCtx, point_to_triangle, surface_foot};
+use crate::face_bounds::face_box;
 use crate::region::Region;
 use crate::{Cancel, Element, MeasureError};
 use planora_kernel::{Curve, Edge, Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec3, Frame};
-use planora_mesh::{Discretizer, Mesh, TessellationOptions, tessellate};
+use planora_mesh::{Discretizer, Mesh, tessellate_face};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -128,11 +132,50 @@ pub(crate) enum NodeKind {
     Inner(u32, u32),
 }
 
-/// Eine Seite der Messung: echte Geometrie, Grobstücke, Hüllboxen-Baum (Wurzel = Knoten 0).
-pub(crate) struct Side<'a> {
-    pub(crate) features: Vec<Feature<'a>>,
+/// Grobstücke mit ihrem Hüllboxen-Baum (Wurzel = Knoten 0).
+pub(crate) struct Tree {
     pub(crate) pieces: Vec<Piece>,
     pub(crate) nodes: Vec<Node>,
+}
+
+/// Teil einer Seite: echte Geometrie (`features`, Index = `Piece::feature`) und Grobstücke.
+pub(crate) struct Part<'a> {
+    pub(crate) features: Vec<Feature<'a>>,
+    tree: PartTree,
+}
+
+enum PartTree {
+    Own(Tree),
+    /// Grobstücke einer Fläche aus dem Zwischenspeicher (Merkmal 0).
+    Face(Arc<FacePieces>),
+}
+
+impl Part<'_> {
+    pub(crate) fn tree(&self) -> &Tree {
+        match &self.tree {
+            PartTree::Own(t) => t,
+            PartTree::Face(fp) => &fp.tree,
+        }
+    }
+}
+
+/// Gruppe einer Seite: fertiger Teil oder Fläche, deren Grobstücke erst bei Bedarf entstehen
+/// (Grobnetz je Fläche, über den Zwischenspeicher).
+enum Group<'a> {
+    Ready(Part<'a>),
+    Face {
+        solid: &'a Arc<Solid>,
+        face: Id<Face>,
+        sehne: f64,
+        part: OnceCell<Part<'a>>,
+    },
+}
+
+/// Eine Seite der Messung: Gruppen (Flächen oder ein fertiger Teil) und ein Hüllboxen-Baum über
+/// die Gruppen (Blatt = Gruppenindex; Hülle einer Fläche ist ihr sicherer Quader [`face_box`]).
+pub(crate) struct Side<'a> {
+    groups: Vec<Group<'a>>,
+    pub(crate) tree: Tree,
 }
 
 /// Wie oft Grobstücke einer Fläche gebaut wurden (nur für Tests, siehe [`built_faces`]).
@@ -143,16 +186,24 @@ pub(crate) fn built_faces() -> usize {
     BUILT_FACES.load(AtomicOrdering::Relaxed)
 }
 
-/// Grobstücke einer Fläche (Merkmal noch 0) mit den Angaben für die genaue Stufe; je Körper,
-/// Fläche und Sehne zwischengespeichert.
+/// Wie oft eine Fläche einzeln vernetzt wurde (nur für Tests, siehe [`meshed_faces`]).
+static MESHED_FACES: AtomicUsize = AtomicUsize::new(0);
+
+/// Zahl der bisherigen Aufrufe von [`tessellate_face`] für das Grobnetz, über alle Threads.
+pub(crate) fn meshed_faces() -> usize {
+    MESHED_FACES.load(AtomicOrdering::Relaxed)
+}
+
+/// Grobstücke einer Fläche (Merkmal 0) mit Hüllboxen-Baum und den Angaben für die genaue Stufe;
+/// je Körper, Fläche und Sehne zwischengespeichert.
 pub(crate) struct FacePieces {
     pub(crate) ctx: FaceCtx,
-    pieces: Vec<Piece>,
+    tree: Tree,
 }
 
 impl FacePieces {
-    /// Dreiecke der Fläche aus dem Netz des Körpers, je Dreieck mit Abweichung. Fläche ohne
-    /// garantierte Sehne (oder ohne Netz): ein Stück mit sicherer Hüllbox.
+    /// Dreiecke der Fläche aus ihrem Netz, je Dreieck mit Abweichung. Fläche ohne garantierte
+    /// Sehne (oder ohne Netz): ein Stück mit ihrem sicheren Quader [`face_box`].
     fn new(solid: &Solid, face: Id<Face>, mesh: Option<&Mesh>, sehne: f64) -> FacePieces {
         BUILT_FACES.fetch_add(1, AtomicOrdering::Relaxed);
         let ctx = FaceCtx::new(solid, face);
@@ -163,7 +214,8 @@ impl FacePieces {
                 .map(|r| (m, r.first_index as usize, r.index_count as usize))
         });
         let Some((mesh, first, count)) = range.filter(|r| r.2 > 0) else {
-            let (lo, hi) = hull_box(solid, face, mesh, sehne);
+            // Ohne garantiertes Netz: der sichere Quader der Fläche.
+            let (lo, hi) = face_box(solid, face);
             let piece = Piece {
                 shape: Shape::Hull,
                 feature: 0,
@@ -175,7 +227,7 @@ impl FacePieces {
             };
             return FacePieces {
                 ctx,
-                pieces: vec![piece],
+                tree: Tree::new(vec![piece]),
             };
         };
         let (rim_n, rim_lat) = boundary_dev(solid, face, mesh);
@@ -218,7 +270,10 @@ impl FacePieces {
                 })
                 .collect(),
         };
-        FacePieces { ctx, pieces }
+        FacePieces {
+            ctx,
+            tree: Tree::new(pieces),
+        }
     }
 }
 
@@ -227,8 +282,8 @@ impl FacePieces {
 struct SolidEntry {
     solid: Weak<Solid>,
     sehne: u64,
-    /// `Some(None)` = Vernetzen schlug fehl.
-    mesh: Option<Option<Arc<Mesh>>>,
+    /// Teilung des Grobnetzes (einmal je Körper und Sehne).
+    disc: Option<Discretizer>,
     faces: HashMap<Id<Face>, Arc<FacePieces>>,
 }
 
@@ -248,7 +303,7 @@ fn with_entry<R>(solid: &Arc<Solid>, sehne: f64, f: impl FnOnce(&mut SolidEntry)
         None => SolidEntry {
             solid: Arc::downgrade(solid),
             sehne: key,
-            mesh: None,
+            disc: None,
             faces: HashMap::new(),
         },
     };
@@ -258,21 +313,6 @@ fn with_entry<R>(solid: &Arc<Solid>, sehne: f64, f: impl FnOnce(&mut SolidEntry)
     c.push(entry);
     let last = c.len() - 1;
     f(&mut c[last])
-}
-
-fn solid_mesh(solid: &Arc<Solid>, sehne: f64) -> Option<Arc<Mesh>> {
-    if let Some(m) = with_entry(solid, sehne, |e| e.mesh.clone()) {
-        return m;
-    }
-    let m = tessellate(
-        solid,
-        &TessellationOptions {
-            chord_tolerance: sehne,
-        },
-    )
-    .ok()
-    .map(Arc::new);
-    with_entry(solid, sehne, |e| e.mesh.get_or_insert(m).clone())
 }
 
 /// Grobstücke der Flächen eines Körpers vorab in den Zwischenspeicher legen (ohne zu messen).
@@ -291,12 +331,19 @@ pub(crate) fn warm_faces(
     Ok(())
 }
 
+/// Grobstücke einer Fläche: aus dem Zwischenspeicher oder aus dem Netz nur dieser Fläche
+/// ([`tessellate_face`], gleiche Teilung wie das Netz des ganzen Körpers).
 fn face_pieces(solid: &Arc<Solid>, face: Id<Face>, sehne: f64) -> Arc<FacePieces> {
-    if let Some(fp) = with_entry(solid, sehne, |e| e.faces.get(&face).cloned()) {
+    let (hit, disc) = with_entry(solid, sehne, |e| {
+        let disc = *e.disc.get_or_insert_with(|| Discretizer::new(solid, sehne));
+        (e.faces.get(&face).cloned(), disc)
+    });
+    if let Some(fp) = hit {
         return fp;
     }
-    let mesh = solid_mesh(solid, sehne);
-    let fp = Arc::new(FacePieces::new(solid, face, mesh.as_deref(), sehne));
+    MESHED_FACES.fetch_add(1, AtomicOrdering::Relaxed);
+    let mesh = tessellate_face(solid, face, &disc).ok();
+    let fp = Arc::new(FacePieces::new(solid, face, mesh.as_ref(), sehne));
     with_entry(solid, sehne, |e| e.faces.entry(face).or_insert(fp).clone())
 }
 
@@ -476,15 +523,24 @@ impl<'a> Side<'a> {
         other: Option<(DVec3, DVec3)>,
         cancel: Cancel,
     ) -> Result<Side<'a>, MeasureError> {
-        let mut side = Side {
+        let face_group = |solid, face| Group::Face {
+            solid,
+            face,
+            sehne,
+            part: OnceCell::new(),
+        };
+        let mut groups = Vec::new();
+        let mut side = Part {
             features: Vec::new(),
-            pieces: Vec::new(),
-            nodes: Vec::new(),
+            tree: PartTree::Own(Tree {
+                pieces: Vec::new(),
+                nodes: Vec::new(),
+            }),
         };
         match el {
             Element::Point(p) => {
                 side.features.push(Feature::Point(*p));
-                side.pieces.push(Piece::simplex(&[*p], 0, 0.0));
+                side.own().pieces.push(Piece::simplex(&[*p], 0, 0.0));
             }
             Element::Edge { solid, edge } => {
                 let e = &solid.edges[*edge];
@@ -496,17 +552,12 @@ impl<'a> Side<'a> {
                 let (region, tris, dev) = Region::new(loops, frame, sehne);
                 let fid = side.push_feature(Feature::Region(Box::new(region)));
                 for t in tris {
-                    side.pieces.push(Piece::simplex(&t, fid, dev));
+                    side.own().pieces.push(Piece::simplex(&t, fid, dev));
                 }
             }
-            Element::Face { solid, face } => side.add_face(solid, *face, sehne),
+            Element::Face { solid, face } => groups.push(face_group(solid, *face)),
             Element::Body { solid } => {
-                for (id, _) in solid.faces.iter() {
-                    if cancel() {
-                        return Err(MeasureError::Cancelled);
-                    }
-                    side.add_face(solid, id, sehne);
-                }
+                groups.extend(solid.faces.iter().map(|(id, _)| face_group(solid, id)));
             }
             Element::MeshBody { mesh } => {
                 side.features.push(Feature::Triangle);
@@ -516,7 +567,7 @@ impl<'a> Side<'a> {
                         return Err(MeasureError::Cancelled);
                     }
                     let tri = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
-                    side.pieces.push(Piece::simplex(&tri, 0, 0.0));
+                    side.own().pieces.push(Piece::simplex(&tri, 0, 0.0));
                 }
             }
             Element::Plane { frame } => {
@@ -524,14 +575,102 @@ impl<'a> Side<'a> {
                 side.add_plane(frame, lo, hi);
             }
         }
-        if side.pieces.is_empty() {
-            return Err(MeasureError::Unsupported);
+        if groups.is_empty() {
+            if side.own().pieces.is_empty() {
+                return Err(MeasureError::Unsupported);
+            }
+            if cancel() {
+                return Err(MeasureError::Cancelled);
+            }
+            side.own().build_tree(cancel)?;
+            groups.push(Group::Ready(side));
         }
         if cancel() {
             return Err(MeasureError::Cancelled);
         }
-        side.build_tree(cancel)?;
-        Ok(side)
+        // Baum über die Gruppen: Flächen mit ihrem sicheren Quader, fertige Teile mit der Hülle
+        // ihrer Stücke und deren größter Abweichung.
+        let boxes = groups
+            .iter()
+            .enumerate()
+            .map(|(g, group)| {
+                let (lo, hi, dev) = match group {
+                    Group::Ready(p) => {
+                        let n = &p.tree().nodes[0];
+                        (n.lo, n.hi, n.dev)
+                    }
+                    Group::Face { solid, face, .. } => {
+                        let (lo, hi) = face_box(solid, *face);
+                        (lo, hi, 0.0)
+                    }
+                };
+                Piece {
+                    shape: Shape::Hull,
+                    feature: g as u32,
+                    dev,
+                    dn: 0.0,
+                    normals: [DVec3::ZERO; 3],
+                    lo,
+                    hi,
+                }
+            })
+            .collect();
+        let mut tree = Tree {
+            pieces: boxes,
+            nodes: Vec::new(),
+        };
+        tree.build_tree(cancel)?;
+        Ok(Side { groups, tree })
+    }
+
+    /// Kosten der Gruppe `g` für die Reihenfolge gleich weiter Gruppenpaare: `(Art, Aufwand)`.
+    /// Art: Ebene 0 (genaue Stücke, enge Schranken), analytisch gekrümmt 1, Freiform 2
+    /// (Abweichung in alle Richtungen, also viele genaue Lote). Aufwand: 0, wenn die Stücke
+    /// schon da sind, sonst die Zahl der Halbkanten der Fläche (Maß für das Vernetzen).
+    pub(crate) fn group_cost(&self, g: u32) -> (u32, u32) {
+        let Group::Face {
+            solid, face, part, ..
+        } = &self.groups[g as usize]
+        else {
+            return (0, 0);
+        };
+        let f = &solid.faces[*face];
+        let kind = match f.surface {
+            Surface::Plane { .. } => 0,
+            Surface::Nurbs(_) => 2,
+            _ => 1,
+        };
+        if part.get().is_some() {
+            return (kind, 0);
+        }
+        let n: usize = std::iter::once(&f.outer)
+            .chain(f.inner.iter())
+            .map(|l| l.half_edges.len())
+            .sum();
+        (kind, u32::try_from(n).unwrap_or(u32::MAX))
+    }
+
+    /// Teil der Gruppe `g`; eine Fläche wird dabei beim ersten Zugriff vernetzt (bzw. aus dem
+    /// Zwischenspeicher geholt).
+    pub(crate) fn part(&self, g: u32) -> &Part<'a> {
+        match &self.groups[g as usize] {
+            Group::Ready(p) => p,
+            Group::Face {
+                solid,
+                face,
+                sehne,
+                part,
+            } => part.get_or_init(|| {
+                let data = face_pieces(solid, *face, *sehne);
+                Part {
+                    features: vec![Feature::Face {
+                        solid,
+                        data: data.clone(),
+                    }],
+                    tree: PartTree::Face(data),
+                }
+            }),
+        }
     }
 
     /// Hülle aller Stücke, um ihre Abweichung erweitert (enthält die echte Geometrie).
@@ -540,9 +679,19 @@ impl<'a> Side<'a> {
     /// Stücke selbst: Die Hülle dient nur als Rahmen für die Ebene und als Größenmaß, und das Stück
     /// mit der unendlichen Abweichung wird in der Suche ohnehin immer genau geprüft.
     pub(crate) fn hull(&self) -> (DVec3, DVec3) {
-        let n = &self.nodes[0];
+        let n = &self.tree.nodes[0];
         let dev = if n.dev.is_finite() { n.dev } else { 0.0 };
         (n.lo - DVec3::splat(dev), n.hi + DVec3::splat(dev))
+    }
+}
+
+impl<'a> Part<'a> {
+    /// Eigene Stücke (nur beim Aufbau eines fertigen Teils).
+    fn own(&mut self) -> &mut Tree {
+        match &mut self.tree {
+            PartTree::Own(t) => t,
+            PartTree::Face(_) => unreachable!("Flächenteile werden nicht erweitert"),
+        }
     }
 
     fn push_feature(&mut self, f: Feature<'a>) -> u32 {
@@ -571,11 +720,14 @@ impl<'a> Side<'a> {
             None => own_polyline(curve, t0, t1, sehne),
         };
         if pts.len() == 1 {
-            self.pieces.push(Piece::simplex(&[pts[0].1], fid, 0.0));
+            self.own()
+                .pieces
+                .push(Piece::simplex(&[pts[0].1], fid, 0.0));
         }
         for w in pts.windows(2) {
             let dev = segment_dev(curve, w[0].0, w[1].0, w[0].1, w[1].1);
-            self.pieces
+            self.own()
+                .pieces
                 .push(Piece::simplex(&[w[0].1, w[1].1], fid, dev));
         }
     }
@@ -606,19 +758,22 @@ impl<'a> Side<'a> {
         let (x0, x1, y0, y1) = (x0 - m, x1 + m, y0 - m, y1 + m);
         let p = |x: f64, y: f64| frame.origin + frame.x * x + frame.y * y;
         let (a, b, c, d) = (p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1));
-        self.pieces.push(Piece::simplex(&[a, b, c], fid, 0.0));
-        self.pieces.push(Piece::simplex(&[a, c, d], fid, 0.0));
+        let own = self.own();
+        own.pieces.push(Piece::simplex(&[a, b, c], fid, 0.0));
+        own.pieces.push(Piece::simplex(&[a, c, d], fid, 0.0));
     }
+}
 
-    /// Fläche: ihre Grobstücke aus dem Zwischenspeicher.
-    fn add_face(&mut self, solid: &'a Arc<Solid>, face: Id<Face>, sehne: f64) {
-        let data = face_pieces(solid, face, sehne);
-        let fid = self.push_feature(Feature::Face {
-            solid,
-            data: data.clone(),
-        });
-        self.pieces
-            .extend(data.pieces.iter().map(|p| Piece { feature: fid, ..*p }));
+impl Tree {
+    /// Baum über die Stücke, ohne Abbruch (Flächen: mäßig viele Stücke).
+    fn new(pieces: Vec<Piece>) -> Tree {
+        let mut t = Tree {
+            pieces,
+            nodes: Vec::new(),
+        };
+        // Ohne Abbruchfrage kann der Aufbau nicht scheitern.
+        let _ = t.build_tree(&|| false);
+        t
     }
 
     fn build_tree(&mut self, cancel: Cancel) -> Result<(), MeasureError> {
@@ -845,10 +1000,13 @@ fn loop_segments<'a>(
             continue;
         }
         let e = &solid.edges[he.edge];
+        // Kantenzug über `EdgeLine::edge` (das Netz einer einzelnen Fläche hat nur ihre
+        // Kanten); im Netz des ganzen Körpers steht er meist am Kantenindex.
         let Some(line) = mesh
             .edge_lines
             .get(he.edge.index())
             .filter(|x| x.edge == he.edge)
+            .or_else(|| mesh.edge_lines.iter().find(|x| x.edge == he.edge))
         else {
             continue;
         };
@@ -878,32 +1036,6 @@ fn loop_segments<'a>(
         out.extend(segs);
     }
     out
-}
-
-/// Sichere Hüllbox einer Fläche ohne garantiertes Netz: Freiform über die Kontrollpunkte, sonst
-/// Netz bzw. grobe Hülle mit Zuschlag.
-fn hull_box(solid: &Solid, face: Id<Face>, mesh: Option<&Mesh>, sehne: f64) -> (DVec3, DVec3) {
-    if let Surface::Nurbs(d) = &solid.faces[face].surface {
-        return d.control_bounds();
-    }
-    let mut pts = face_rough_points(solid, face);
-    if let Some(m) = mesh
-        && let Some(r) = m.face_ranges.iter().find(|r| r.face == face)
-    {
-        let first = r.first_index as usize;
-        pts.extend(
-            m.indices[first..first + r.index_count as usize]
-                .iter()
-                .map(|&i| m.positions[i as usize]),
-        );
-    }
-    let (lo, hi) = bounds(pts.into_iter());
-    if !(lo.is_finite() && hi.is_finite()) {
-        // Nichts über die Lage bekannt: der ganze Raum (Schranke 0, die genaue Stufe entscheidet).
-        return (DVec3::splat(f64::NEG_INFINITY), DVec3::splat(f64::INFINITY));
-    }
-    let pad = DVec3::splat(10.0 * sehne + 0.05 * (hi - lo).length());
-    (lo - pad, hi + pad)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1171,6 +1303,32 @@ mod tests {
         }
         // Ein zweiter Durchlauf mit demselben Satz trägt nichts mehr bei.
         assert!(loop_segments(&s, &f.outer, &mesh, &mut seen).is_empty());
+    }
+
+    /// P1-28: Eine Fläche ohne garantiertes Netz (in `Mesh::inexact_faces` oder ohne Netz)
+    /// bekommt als Hülle ihren sicheren Quader, keine Schätzung aus Abtastpunkten.
+    #[test]
+    fn inexact_face_hull_is_the_face_box() {
+        use super::{FacePieces, Shape, face_box};
+        use planora_mesh::{Discretizer, tessellate_face};
+        let s = make_cylinder(5.0, 10.0, &Tolerance::default()).unwrap();
+        let disc = Discretizer::new(&s, 0.01);
+        for (id, _) in s.faces.iter() {
+            let mut mesh = tessellate_face(&s, id, &disc).unwrap();
+            mesh.inexact_faces.push(id);
+            for m in [Some(&mesh), None] {
+                let fp = FacePieces::new(&s, id, m, 0.01);
+                assert_eq!(fp.tree.pieces.len(), 1);
+                let p = &fp.tree.pieces[0];
+                assert!(matches!(p.shape, Shape::Hull));
+                assert_eq!((p.lo, p.hi), face_box(&s, id));
+                assert_eq!(p.dev, 0.0);
+            }
+            // Mit genauem Netz: Dreiecke, keine Hülle.
+            mesh.inexact_faces.clear();
+            let fp = FacePieces::new(&s, id, Some(&mesh), 0.01);
+            assert!(fp.tree.pieces.len() > 1);
+        }
     }
 
     #[test]

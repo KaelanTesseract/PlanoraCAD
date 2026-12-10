@@ -5,6 +5,7 @@ mod closest;
 mod coarse;
 mod element;
 mod exact;
+mod face_bounds;
 mod mass;
 mod recognize;
 mod region;
@@ -31,6 +32,20 @@ pub use values::{
 #[doc(hidden)]
 pub fn built_faces_for_tests() -> usize {
     coarse::built_faces()
+}
+
+/// Nur für Tests: wie oft eine Fläche für das Grobnetz einzeln vernetzt wurde
+/// (`tessellate_face`), über alle Threads. Prozessweit wie [`built_faces_for_tests`].
+#[doc(hidden)]
+pub fn meshed_faces_for_tests() -> usize {
+    coarse::meshed_faces()
+}
+
+/// Nur für Tests: `(gerechnete, wiederverwendete)` Lote der genauen Stufe des Abstands, über
+/// alle Threads. Prozessweit wie [`built_faces_for_tests`].
+#[doc(hidden)]
+pub fn foot_stats_for_tests() -> (u64, u64) {
+    closest::foot_stats()
 }
 
 /// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.

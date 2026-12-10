@@ -3,16 +3,17 @@
 //! wechselweises Lot auf der echten Geometrie für jedes Paar, das noch besser sein kann.
 
 use crate::coarse::{
-    Feature, NodeKind, Piece, Side, box_distance, checked_hull, piece_bound, rough_hull,
-    simplex_simplex, warm_faces,
+    Feature, NodeKind, Part, Piece, Side, Tree, box_distance, checked_hull, piece_bound,
+    rough_hull, simplex_simplex, warm_faces,
 };
 use crate::exact::{point_to_curve, point_to_face_in};
 use crate::{Cancel, Closest, Element, MeasureError};
 use planora_kernel::{Curve, Face, Id, Solid};
 use planora_math::{DVec3, Frame};
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 /// Höchstzahl der Runden des wechselweisen Lots.
 const MAX_ROUNDS: usize = 100;
@@ -110,18 +111,70 @@ fn plane_plane(fa: &Frame, fb: &Frame) -> Closest {
     }
 }
 
-/// Eintrag der Warteschlange: Knotenpaar oder schon grob gemessenes Stückpaar.
+/// Was ein Eintrag der Warteschlange bezeichnet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    /// Schon grob gemessenes Stückpaar der Gruppen `ga`, `gb`, mit dem nächsten Grobpunkt auf
+    /// der ersten Seite (Startwert).
+    Pair { ga: u32, gb: u32 },
+    /// Knotenpaar in den Stückbäumen der Gruppen `ga`, `gb`.
+    Pieces { ga: u32, gb: u32 },
+    /// Inneres Knotenpaar in den Gruppenbäumen der Seiten.
+    Groups,
+    /// Gruppenpaar (Blätter der Gruppenbäume, `a`, `b` = Gruppen), noch nicht vernetzt.
+    GroupPair,
+}
+
+/// Eintrag der Warteschlange.
 struct Entry {
     bound: f64,
+    /// Reihenfolge: Schrankenstufe (Schlüssel in Schritten von [`MARGIN`], abgerundet; Schlüssel
+    /// = Schranke, bei schon vernetzten Stücken minus [`MARGIN`]), dann Art, dann Kosten (siehe
+    /// [`Entry::cmp`]).
+    step: f64,
+    rank: u8,
+    cost: u64,
     a: u32,
     b: u32,
-    /// `Some` = Stückpaar mit dem nächsten Grobpunkt auf der ersten Seite (Startwert).
-    pair: Option<DVec3>,
+    level: Level,
+    /// Nächster Grobpunkt auf der ersten Seite (nur bei [`Level::Pair`]).
+    ca: DVec3,
+}
+
+impl Entry {
+    fn new(bound: f64, a: u32, b: u32, level: Level) -> Entry {
+        let rank = match level {
+            Level::Pair { .. } => 0,
+            Level::Pieces { .. } => 1,
+            Level::Groups => 2,
+            Level::GroupPair => 3,
+        };
+        // Schon vernetzte Stücke um einen Spielraum vorgezogen: Ihre Schranke ist beim Aufteilen
+        // oft um Rundung größer geworden als die des Gruppenpaars, sie gehören aber noch zur
+        // selben Stufe.
+        let key = if rank <= 1 { bound - MARGIN } else { bound };
+        Entry {
+            bound,
+            step: (key / MARGIN).floor(),
+            rank,
+            cost: 0,
+            a,
+            b,
+            level,
+            ca: DVec3::ZERO,
+        }
+    }
+
+    /// Untere Grenze der Schranken aller Einträge, die nach diesem kommen (jede Schranke ist
+    /// mindestens ihr Schlüssel, und der ist mindestens die Stufe).
+    fn floor(&self) -> f64 {
+        self.step * MARGIN
+    }
 }
 
 impl PartialEq for Entry {
     fn eq(&self, o: &Self) -> bool {
-        self.bound.total_cmp(&o.bound) == Ordering::Equal
+        self.cmp(o) == Ordering::Equal
     }
 }
 impl Eq for Entry {}
@@ -131,17 +184,48 @@ impl PartialOrd for Entry {
     }
 }
 impl Ord for Entry {
-    // Kleinste Schranke zuerst (BinaryHeap ist ein Max-Heap).
+    // Kleinste Schrankenstufe zuerst (BinaryHeap ist ein Max-Heap). Innerhalb einer Stufe (die
+    // Schranken unterscheiden sich um weniger als `MARGIN`, etwa viele gleich weite Flächen):
+    // erst schon vernetzte Stücke, dann die Gruppenbäume ganz aufteilen, dann die Gruppenpaare,
+    // die billigsten zuerst (Ebenen vor gekrümmten Flächen, wenige Halbkanten vor vielen). Ein
+    // gefundener Abstand schneidet dann den Rest der Stufe ab, ohne dass große Flächen nur
+    // wegen der Reihenfolge vernetzt werden.
     fn cmp(&self, o: &Self) -> Ordering {
-        o.bound.total_cmp(&self.bound)
+        o.step
+            .total_cmp(&self.step)
+            .then_with(|| o.rank.cmp(&self.rank))
+            .then_with(|| o.cost.cmp(&self.cost))
+            .then_with(|| o.bound.total_cmp(&self.bound))
     }
 }
 
-fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError> {
-    let node_bound = |i: u32, j: u32| {
-        let (na, nb) = (&sa.nodes[i as usize], &sb.nodes[j as usize]);
-        box_distance(na.lo, na.hi, nb.lo, nb.hi) - na.dev - nb.dev
+fn node_bound(ta: &Tree, i: u32, tb: &Tree, j: u32) -> f64 {
+    let (na, nb) = (&ta.nodes[i as usize], &tb.nodes[j as usize]);
+    box_distance(na.lo, na.hi, nb.lo, nb.hi) - na.dev - nb.dev
+}
+
+/// Eintrag für das Knotenpaar `i`, `j` der Gruppenbäume: inneres Paar oder Gruppenpaar mit
+/// Kosten (siehe [`Side::group_cost`]).
+fn group_entry(sa: &Side, i: u32, sb: &Side, j: u32) -> Entry {
+    let bound = node_bound(&sa.tree, i, &sb.tree, j);
+    let (na, nb) = (&sa.tree.nodes[i as usize], &sb.tree.nodes[j as usize]);
+    let (NodeKind::Leaf(pi), NodeKind::Leaf(pj)) = (na.kind, nb.kind) else {
+        return Entry::new(bound, i, j, Level::Groups);
     };
+    let (ga, gb) = (
+        sa.tree.pieces[pi as usize].feature,
+        sb.tree.pieces[pj as usize].feature,
+    );
+    let mut e = Entry::new(bound, ga, gb, Level::GroupPair);
+    let ((ka, ca), (kb, cb)) = (sa.group_cost(ga), sb.group_cost(gb));
+    e.cost = (u64::from(ka) + u64::from(kb)) << 32 | (u64::from(ca) + u64::from(cb));
+    e
+}
+
+/// Verzweigen und Abschneiden in zwei Stufen: erst über die Gruppen (Flächen mit ihrem sicheren
+/// Quader), dann über die Grobstücke der Gruppenpaare. Eine Fläche wird erst vernetzt, wenn ein
+/// Gruppenpaar mit ihr eine Schranke unter dem besten bisherigen Abstand (minus [`MARGIN`]) hat.
+fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError> {
     let (ha, hb) = (sa.hull(), sb.hull());
     // Größenmaß aus den endlichen Hüllkoordinaten (eine unbeschränkte Hülle, etwa eine Fläche
     // ohne Rand, darf die Berührungsgrenze nicht unendlich machen).
@@ -159,44 +243,59 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
         b: DVec3::ZERO,
     };
     let mut heap = BinaryHeap::new();
-    heap.push(Entry {
-        bound: node_bound(0, 0),
-        a: 0,
-        b: 0,
-        pair: None,
-    });
+    heap.push(group_entry(sa, 0, sb, 0));
     while let Some(e) = heap.pop() {
-        if e.bound >= best.distance - MARGIN {
+        // Alle folgenden Einträge haben eine Schranke ab `e.floor()`.
+        if e.floor() >= best.distance - MARGIN {
             break;
+        }
+        if e.bound >= best.distance - MARGIN {
+            continue;
         }
         if cancel() {
             return Err(MeasureError::Cancelled);
         }
-        if let Some(ca) = e.pair {
-            let (pa, pb) = (&sa.pieces[e.a as usize], &sb.pieces[e.b as usize]);
-            let r = refine(sa, pa, sb, pb, ca);
-            if r.distance < best.distance {
-                best = r;
+        let mut push = |e: Entry| {
+            if e.bound < best.distance - MARGIN {
+                heap.push(e);
             }
-            // Rundungsrest einer Berührung: nichts kann mehr näher kommen.
-            if best.distance <= touch {
-                break;
+        };
+        let (ta, tb, ga, gb) = match e.level {
+            Level::Pair { ga, gb } => {
+                let (fa, fb) = (sa.part(ga), sb.part(gb));
+                let (pa, pb) = (
+                    &fa.tree().pieces[e.a as usize],
+                    &fb.tree().pieces[e.b as usize],
+                );
+                let r = refine(fa, pa, fb, pb, e.ca);
+                if r.distance < best.distance {
+                    best = r;
+                }
+                // Rundungsrest einer Berührung: nichts kann mehr näher kommen.
+                if best.distance <= touch {
+                    break;
+                }
+                continue;
             }
-            continue;
-        }
-        let (na, nb) = (&sa.nodes[e.a as usize], &sb.nodes[e.b as usize]);
+            Level::GroupPair => {
+                // Gruppenpaar: erst jetzt die Grobstücke beider Gruppen (Vernetzen bei Bedarf).
+                let (fa, fb) = (sa.part(e.a).tree(), sb.part(e.b).tree());
+                let pieces = Level::Pieces { ga: e.a, gb: e.b };
+                push(Entry::new(node_bound(fa, 0, fb, 0), 0, 0, pieces));
+                continue;
+            }
+            Level::Pieces { ga, gb } => (sa.part(ga).tree(), sb.part(gb).tree(), ga, gb),
+            Level::Groups => (&sa.tree, &sb.tree, 0, 0),
+        };
+        let (na, nb) = (&ta.nodes[e.a as usize], &tb.nodes[e.b as usize]);
         match (na.kind, nb.kind) {
             (NodeKind::Leaf(i), NodeKind::Leaf(j)) => {
-                let (pa, pb) = (&sa.pieces[i as usize], &sb.pieces[j as usize]);
+                // Nur Stückbäume: Blattpaare der Gruppenbäume sind schon Gruppenpaare.
+                let (pa, pb) = (&ta.pieces[i as usize], &tb.pieces[j as usize]);
                 let (bound, ca) = piece_bound(pa, pb);
-                if bound < best.distance - MARGIN {
-                    heap.push(Entry {
-                        bound,
-                        a: i,
-                        b: j,
-                        pair: Some(ca),
-                    });
-                }
+                let mut pair = Entry::new(bound, i, j, Level::Pair { ga, gb });
+                pair.ca = ca;
+                push(pair);
             }
             (ka, kb) => {
                 // Den größeren Knoten teilen (Blätter nie).
@@ -211,15 +310,10 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
                     _ => unreachable!("nur innere Knoten werden geteilt"),
                 };
                 for (i, j) in children {
-                    let bound = node_bound(i, j);
-                    if bound < best.distance - MARGIN {
-                        heap.push(Entry {
-                            bound,
-                            a: i,
-                            b: j,
-                            pair: None,
-                        });
-                    }
+                    push(match e.level {
+                        Level::Groups => group_entry(sa, i, sb, j),
+                        level => Entry::new(node_bound(ta, i, tb, j), i, j, level),
+                    });
                 }
             }
         }
@@ -237,8 +331,44 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
 /// Startwert der Freiform-Lotsuche (Parameter des letzten Fußpunkts).
 type Hint = Option<(f64, f64)>;
 
+/// Gerechnete und wiederverwendete Lote (nur für Tests, siehe [`foot_stats`]).
+static FEET_COMPUTED: AtomicU64 = AtomicU64::new(0);
+static FEET_REUSED: AtomicU64 = AtomicU64::new(0);
+
+/// `(gerechnete, wiederverwendete)` Lote der genauen Stufe, über alle Threads.
+pub(crate) fn foot_stats() -> (u64, u64) {
+    (
+        FEET_COMPUTED.load(AtomicOrdering::Relaxed),
+        FEET_REUSED.load(AtomicOrdering::Relaxed),
+    )
+}
+
+/// Lote eines [`refine`]-Aufrufs je `(Seite, Punktbits)`: Ein schon gefälltes Lot (etwa beim
+/// eingeschwungenen wechselweisen Lot oder in der Liniensuche) wird nicht neu gerechnet, samt
+/// Startwert danach.
+#[derive(Default)]
+struct Feet {
+    known: HashMap<(bool, [u64; 3]), (DVec3, Hint)>,
+}
+
+impl Feet {
+    /// Lot auf die Seite `b` (`false` = erste Seite).
+    fn foot(&mut self, b: bool, part: &Part, piece: &Piece, x: DVec3, hint: &mut Hint) -> DVec3 {
+        let key = (b, x.to_array().map(f64::to_bits));
+        if let Some(&(f, h)) = self.known.get(&key) {
+            FEET_REUSED.fetch_add(1, AtomicOrdering::Relaxed);
+            *hint = h;
+            return f;
+        }
+        FEET_COMPUTED.fetch_add(1, AtomicOrdering::Relaxed);
+        let f = foot(part, piece, x, hint);
+        self.known.insert(key, (f, *hint));
+        f
+    }
+}
+
 /// Fußpunkt des Lots von `x` auf die echte Geometrie des Stücks.
-fn foot(side: &Side, piece: &Piece, x: DVec3, hint: &mut Hint) -> DVec3 {
+fn foot(side: &Part, piece: &Piece, x: DVec3, hint: &mut Hint) -> DVec3 {
     match &side.features[piece.feature as usize] {
         Feature::Point(p) => *p,
         Feature::Curve { curve, t0, t1 } => point_to_curve(curve, *t0, *t1, x).b,
@@ -254,7 +384,7 @@ fn foot(side: &Side, piece: &Piece, x: DVec3, hint: &mut Hint) -> DVec3 {
 }
 
 /// Geometrie, die selbst ein Simplex ist (Netzdreieck, gerade Kante): genau ohne Iteration.
-fn as_simplex(side: &Side, piece: &Piece) -> Option<Vec<DVec3>> {
+fn as_simplex(side: &Part, piece: &Piece) -> Option<Vec<DVec3>> {
     match &side.features[piece.feature as usize] {
         Feature::Triangle => piece.points().map(<[DVec3]>::to_vec),
         Feature::Curve {
@@ -296,33 +426,33 @@ fn make(a: DVec3, b: DVec3) -> Closest {
 
 /// Höchstzahl der Verdopplungen bzw. Teilungen in [`stretch`].
 const STRETCH_STEPS: usize = 60;
+/// Ende des Goldenen Schnitts in [`stretch`]: Intervall relativ zum Faktor.
+const STRETCH_REL: f64 = 1e-12;
 
 /// Linienweise Suche für das wechselweise Lot, wenn es fast nicht mehr schneller wird (streifende
 /// Berührung: die Schritte schrumpfen nur mit der dritten Potenz). Ab `p` in Richtung `d` den
 /// Faktor `λ` verdoppeln, solange das Paar `(Fuß_a(p + λ d), Fuß_b(…))` näher rückt, dann im
 /// letzten Intervall per Goldenem Schnitt eingrenzen. Liefert das beste Paar mit seinen
 /// Startwerten, `None` wenn schon der erste Schritt nicht näher bringt.
+#[allow(clippy::too_many_arguments)]
 fn stretch(
-    sa: &Side,
+    feet: &mut Feet,
+    sa: &Part,
     pa: &Piece,
-    sb: &Side,
+    sb: &Part,
     pb: &Piece,
     p: DVec3,
     d: DVec3,
     hints: (Hint, Hint),
 ) -> Option<(DVec3, DVec3, (Hint, Hint))> {
-    let eval = |lambda: f64| {
+    let mut eval = |lambda: f64| {
         let (mut ta, mut tb) = hints;
-        let x = foot(sa, pa, p + d * lambda, &mut ta);
-        let y = foot(sb, pb, x, &mut tb);
+        let x = feet.foot(false, sa, pa, p + d * lambda, &mut ta);
+        let y = feet.foot(true, sb, pb, x, &mut tb);
         (x.distance(y), x, y, (ta, tb))
     };
     let mut best = eval(1.0);
-    let start = {
-        let (mut ta, mut tb) = hints;
-        let x = foot(sa, pa, p, &mut ta);
-        foot(sb, pb, x, &mut tb).distance(x)
-    };
+    let start = eval(0.0).0;
     if best.0 >= start {
         return None;
     }
@@ -355,7 +485,7 @@ fn stretch(
             x2 = a + G * (b - a);
             f2 = eval(x2);
         }
-        if b - a <= 1e-15 * b {
+        if b - a <= STRETCH_REL * b {
             break;
         }
     }
@@ -368,7 +498,7 @@ fn stretch(
 }
 
 /// Genaue Stufe für ein Stückpaar, Start beim nächsten Grobpunkt `ca` der ersten Seite.
-fn refine(sa: &Side, pa: &Piece, sb: &Side, pb: &Piece, ca: DVec3) -> Closest {
+fn refine(sa: &Part, pa: &Piece, sb: &Part, pb: &Piece, ca: DVec3) -> Closest {
     let (fa, fb) = (
         &sa.features[pa.feature as usize],
         &sb.features[pb.feature as usize],
@@ -396,13 +526,14 @@ fn refine(sa: &Side, pa: &Piece, sb: &Side, pb: &Piece, ca: DVec3) -> Closest {
     }
     // Wechselweises Lot. Fällt ein Fuß aus der beschnittenen Fläche, liefert `point_to_face`
     // den nächsten Randpunkt: das Paar läuft dann gegen die Randkanten weiter.
-    let mut p = foot(sa, pa, ca, &mut ha);
-    let mut q = foot(sb, pb, p, &mut hb);
+    let mut feet = Feet::default();
+    let mut p = feet.foot(false, sa, pa, ca, &mut ha);
+    let mut q = feet.foot(true, sb, pb, p, &mut hb);
     let mut best = make(p, q);
     let mut last_step = DVec3::ZERO;
     for round in 0..MAX_ROUNDS {
-        let mut p2 = foot(sa, pa, q, &mut ha);
-        let mut q2 = foot(sb, pb, p2, &mut hb);
+        let mut p2 = feet.foot(false, sa, pa, q, &mut ha);
+        let mut q2 = feet.foot(true, sb, pb, p2, &mut hb);
         // Das wechselweise Lot nähert sich zwischen fast parallelen Flächen nur linear: aus zwei
         // gleichgerichteten Schritten den Grenzwert schätzen (Aitken), darauf loten und nur
         // übernehmen, wenn das Paar dadurch näher rückt.
@@ -411,12 +542,12 @@ fn refine(sa: &Side, pa: &Piece, sb: &Side, pb: &Piece, ca: DVec3) -> Closest {
         if round % 3 == 2 && rho > 0.0 && d2.dot(last_step) > 0.0 {
             if rho < 0.95 {
                 let (mut ta, mut tb) = (ha, hb);
-                let p3 = foot(sa, pa, p2 + d2 * (rho / (1.0 - rho)), &mut ta);
-                let q3 = foot(sb, pb, p3, &mut tb);
+                let p3 = feet.foot(false, sa, pa, p2 + d2 * (rho / (1.0 - rho)), &mut ta);
+                let q3 = feet.foot(true, sb, pb, p3, &mut tb);
                 if p3.distance(q3) < p2.distance(q2) {
                     (p2, q2, ha, hb) = (p3, q3, ta, tb);
                 }
-            } else if let Some(r) = stretch(sa, pa, sb, pb, p2, d2, (ha, hb)) {
+            } else if let Some(r) = stretch(&mut feet, sa, pa, sb, pb, p2, d2, (ha, hb)) {
                 // Kaum noch schneller als der vorige Schritt (streifende Berührung, etwa Zylinder
                 // auf Ebene): in Schrittrichtung weiter suchen.
                 if r.0.distance(r.1) < p2.distance(q2) {

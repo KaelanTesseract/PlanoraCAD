@@ -95,20 +95,24 @@ pub(crate) fn point_to_curve(curve: &Curve, t0: f64, t1: f64, p: DVec3) -> Close
     best
 }
 
-/// Zahl der Abschnitte für [`local_minima`]: `ceil(Bogenlänge / (0,01 · Abstand Punkt–Hülle +
+/// Zahl der Abschnitte für [`local_minima`]: `ceil(Bogenlänge / (0,01 · Abstand Punkt–Kurve +
 /// Sehne))`, begrenzt auf `[CURVE_SAMPLES_MIN, CURVE_SAMPLES_MAX]`. Nahe an der Kurve wird
-/// fein abgetastet (dort liegen eng benachbarte Minima), weit weg grob.
+/// fein abgetastet (dort liegen eng benachbarte Minima), weit weg grob. Der Abstand kommt aus den
+/// Vorabpunkten (kleinster Abstand minus längster Abschnitt, also eher zu klein), nicht aus ihrer
+/// Hülle: Ein Punkt in einem Loch liegt in der Hülle des Lochrands, aber nicht nah an ihm.
 fn curve_samples(curve: &Curve, t0: f64, t1: f64, p: DVec3) -> usize {
     const N: usize = 64;
     let pts: Vec<DVec3> = (0..=N)
         .map(|k| curve.point(t0 + (t1 - t0) * k as f64 / N as f64))
         .collect();
-    let length: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
-    let (lo, hi) = pts.iter().fold(
-        (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
-        |(lo, hi), q| (lo.min(*q), hi.max(*q)),
-    );
-    let away = (lo - p).max(p - hi).max(DVec3::ZERO).length();
+    let chords = pts.windows(2).map(|w| w[0].distance(w[1]));
+    let length: f64 = chords.clone().sum();
+    let longest = chords.fold(0.0, f64::max);
+    let nearest = pts
+        .iter()
+        .map(|q| q.distance(p))
+        .fold(f64::INFINITY, f64::min);
+    let away = (nearest - longest).max(0.0);
     let n = (length / (0.01 * away + CURVE_SAMPLE_CHORD)).ceil();
     if n.is_finite() {
         (n as usize).clamp(CURVE_SAMPLES_MIN, CURVE_SAMPLES_MAX)
@@ -264,6 +268,8 @@ pub(crate) struct FaceCtx {
     poly_boxes: Option<Vec<(DVec2, DVec2)>>,
     edges: Vec<Id<Edge>>,
     boxes: Vec<(DVec3, DVec3)>,
+    /// Sichere Hüllbox je Randschleife (Reihenfolge wie `geom.loops`).
+    loop_boxes: Vec<(DVec3, DVec3)>,
 }
 
 /// Sichere Hüllbox eines Kurvenstücks (Abtastung plus Pfeilhöhe der Abschnitte).
@@ -319,11 +325,23 @@ impl FaceCtx {
                 }
             }
         }
-        let boxes = edges
+        let boxes: Vec<(DVec3, DVec3)> = edges
             .iter()
             .map(|&id| {
                 let e = &solid.edges[id];
                 curve_box(&e.curve, e.t0, e.t1)
+            })
+            .collect();
+        let loop_boxes = std::iter::once(&f.outer)
+            .chain(f.inner.iter())
+            .map(|l| {
+                l.half_edges.iter().fold(
+                    (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
+                    |(lo, hi), he| {
+                        let i = edges.iter().position(|&e| e == he.edge).unwrap_or(0);
+                        (lo.min(boxes[i].0), hi.max(boxes[i].1))
+                    },
+                )
             })
             .collect();
         Self {
@@ -333,6 +351,7 @@ impl FaceCtx {
             poly_boxes,
             edges,
             boxes,
+            loop_boxes,
         }
     }
 
@@ -340,21 +359,33 @@ impl FaceCtx {
         &self.geom.surface
     }
 
-    /// Kann `p` höchstens `d` von einer Randkante entfernt liegen?
-    fn near_boundary(&self, p: DVec3, d: f64) -> bool {
-        self.boxes
-            .iter()
-            .any(|(lo, hi)| (*lo - p).max(p - *hi).max_element() <= d)
+    /// Randschleifen, denen `p` höchstens `d` nahe kommen kann (nach ihrer sicheren Hüllbox).
+    fn near_loops(&self, p: DVec3, d: f64) -> Vec<usize> {
+        (0..self.loop_boxes.len())
+            .filter(|&i| {
+                let (lo, hi) = self.loop_boxes[i];
+                (lo - p).max(p - hi).max_element() <= d
+            })
+            .collect()
     }
 
     /// Liegt der Flächenpunkt `q` (Parameter `uv`) in der beschnittenen Fläche (Rand zählt mit)?
     fn contains(&self, q: DVec3, uv: (f64, f64)) -> bool {
         let tol = Tolerance::default();
-        // Weit weg von allen Randkanten entscheidet allein der Umlauf (spart die teure Randsuche).
-        let geom = if self.near_boundary(q, tol.linear) {
+        // Weit weg von allen Randkanten entscheidet allein der Umlauf (spart die teure Randsuche);
+        // sonst prüft die Randsuche nur die Schleifen, deren Hüllbox nah genug ist (bei vielen
+        // Bohrungen eine statt aller).
+        let near = self.near_loops(q, tol.linear);
+        let near_geom: FaceGeom;
+        let geom = if near.is_empty() {
+            &self.bare
+        } else if near.len() == self.geom.loops.len() {
             &self.geom
         } else {
-            &self.bare
+            let mut g = self.bare.clone();
+            g.loops = near.iter().map(|&i| self.geom.loops[i].clone()).collect();
+            near_geom = g;
+            &near_geom
         };
         // Ein geschlossenes Polygon, dessen Hüllrechteck den Punkt nicht enthält, trägt zum Umlauf
         // nichts bei: nur die übrigen mitgeben (bei vielen Bohrungen meist Außenrand plus eine).
@@ -409,9 +440,21 @@ pub(crate) fn point_to_face_in(
     if ctx.contains(foot, uv) {
         return (closest_to(p, foot), next);
     }
+    // Randkanten nach dem Abstand ihrer sicheren Hüllbox: Eine Kante, deren Box nicht näher ist
+    // als der beste Randpunkt, kann nichts beitragen (bei vielen Bohrungen fast alle).
+    let mut order: Vec<(f64, usize)> = ctx
+        .boxes
+        .iter()
+        .enumerate()
+        .map(|(i, (lo, hi))| ((*lo - p).max(p - *hi).max(DVec3::ZERO).length(), i))
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut best: Option<Closest> = None;
-    for &id in &ctx.edges {
-        let e = &solid.edges[id];
+    for (d, i) in order {
+        if best.is_some_and(|b| d >= b.distance) {
+            break;
+        }
+        let e = &solid.edges[ctx.edges[i]];
         let c = point_to_curve(&e.curve, e.t0, e.t1, p);
         if best.is_none_or(|b| c.distance < b.distance) {
             best = Some(c);

@@ -22,7 +22,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
 |---|---|---|---|
 | offene-punkte.md:3617 | Mindestabstand gekreuzter Zylinder ist nur Näherung, soll exakt werden | Z-10a-5 | erledigt (Task 4: `CirclePair::crossed`, „Min.“ aus `closest`) |
-| offene-punkte.md:3618 | Erste Messung großer Körper kalt zu langsam, Ziel 150/50 ms | P1-16 | offen |
+| offene-punkte.md:3618 | Erste Messung großer Körper kalt zu langsam, Ziel 150/50 ms | P1-16 | erledigt (Task 6: Grobnetz je Fläche erst bei Bedarf; 2×490 Flächen kalt 5/4 ms, warm 3/5 ms; Freiform-Löcher kalt 25/21 ms, warm 19/22 ms; Release-Test kalt < 150 und warm < 50 ms) |
 | offene-punkte.md:3619 | Flächeninhalt analytischer Flächen per Green/Romberg | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3620 | Flächeninhalt knotenreicher Freiformflächen braucht 20–145 ms | P1-17 | erledigt (Task 3: 4 bis 11 ms, Median unter 20 ms getestet) |
 | offene-punkte.md:3621 | Abweichung je Teilstück gerichtet gemessen, Schranke bleibt | – | Entscheidung, kein offener Punkt |
@@ -39,7 +39,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3634 | Entartete Richtungen und nicht endliche Hüllen geben 0°/90°/NaN | Z-10a-3 | erledigt (Task 5: Hinweis „Richtung nicht bestimmbar“, nicht endliche Eingaben `Unsupported`) |
 | offene-punkte.md:3635 | Koordinaten über 1e4 mm: Sehnengrenze und Cache-Schlüssel stimmen nicht | P1-26 | erledigt (Task 4: Sehne je Element, Vorwärmen und Messen mit gleichem Schlüssel) |
 | offene-punkte.md:3636 | Berührung über globales Flag, streifende Berührung etwa 1e-15 | P1-27 | erledigt (Task 4: Grenze relativ zur Lage, Linien-Suche bei streifendem Lot) |
-| offene-punkte.md:3637 | Randkurven gelten als eben, Hüllquader ungenauer Flächen nur geschätzt | P1-28 | Teil 1 erledigt (Task 5: Ebenheitsprüfung, Hinweis „Das Profil ist nicht eben.“); Hüllquader offen |
+| offene-punkte.md:3637 | Randkurven gelten als eben, Hüllquader ungenauer Flächen nur geschätzt | P1-28 | erledigt (Task 5: Ebenheitsprüfung, Hinweis „Das Profil ist nicht eben.“; Task 6: sicherer Quader `face_box` für ungenaue und unvernetzbare Flächen) |
 | offene-punkte.md:3638 | Stammfunktionen ohne Betrag, `rule(n)` fällt still auf 16 | P1-29 | erledigt (Task 3) |
 | offene-punkte.md:3639 | Fußpunkt: fehlende innere Minima, Kegel-Spitze, feste 256 Abtastungen | P1-30 | erledigt (Task 4) |
 | offene-punkte.md:3640 | Zuwächse an Freiform-Polen bei schrägem Rand übersprungen | P1-31 | erledigt (Task 3) |
@@ -59,11 +59,11 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3654 | Handtest: Winkelbereiche und ΔXYZ-Regeln | Z-10a-2 | offen |
 | offene-punkte.md:3655 | Handtest: Körper ganz in einem anderen, Abstand größer 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 in „In Fusion nachsehen“) |
 | offene-punkte.md:3658 | Halbkanten entdoppeln, erste Kurve umdrehen, Lücken unter `seam_tol` | P1-32 | erledigt (Task 5: Lückenschluss bei der Fläche neu, Test war rot; Gebiet seit `83b26c7e` geschlossen) |
-| offene-punkte.md:3659 | `solid_mesh` vernetzt ganzen Körper, `refine` rechnet Lot neu | P1-20 | offen |
+| offene-punkte.md:3659 | `solid_mesh` vernetzt ganzen Körper, `refine` rechnet Lot neu | P1-20 | erledigt (Task 6: `tessellate_face` je Fläche, `solid_mesh` entfällt; `refine` merkt sich Lote je Seite und Punkt) |
 | offene-punkte.md:3660 | Gauß-Legendre mehrfach im Repo, `loop_length` summiert unsortiert | P1-29 | erledigt (Task 3) |
 | offene-punkte.md:3661 | `MeasureProfiles`: Altlasten, Profil ohne Tiefe, Hover ohne Element | P1-33 | offen |
 | offene-punkte.md:3662 | Testlücken 10a (Zoll, Klammerwerte, Winkel, Bögen, Filter u. a.) | P1-38 | offen |
-| offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | offen |
+| offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | offen (Task 6: Warm-Test prüft den Speicher, Tempotest mit genau 490 Flächen; Rest Task 9 und 15) |
 | offene-punkte.md:3663 | Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenlisten | P1-34 | offen |
 | offene-punkte.md:3664 | Wackeltest `install_button_starts_link_install` zeitabhängig | P1-37 | offen |
 | offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild, durch F10 bestätigt) |
