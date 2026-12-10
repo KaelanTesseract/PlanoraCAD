@@ -4527,6 +4527,7 @@ measure-copy-hint = Click to copy
 measure-not-measurable = not measurable
 measure-direction-undefined = Direction cannot be determined
 measure-profile-not-planar = The profile is not planar.
+measure-profile-no-depth = The profile has no depth.
 measure-target-point = Point
 measure-target-edge = Edge
 measure-target-face = Face

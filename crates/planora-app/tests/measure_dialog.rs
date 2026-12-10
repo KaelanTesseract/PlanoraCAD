@@ -1865,3 +1865,69 @@ fn measure_settings_write_error_is_shown() {
         Some(tr("measure-settings-not-saved"))
     );
 }
+
+/// P1-33 (Spec Punkt 33): Ein Profil hat keine Tiefe. Der Winkel zu einer Ebene fehlte bisher
+/// still; jetzt zeigt die Zeile den Hinweis „Das Profil hat keine Tiefe.“, nie NaN.
+#[test]
+fn profile_without_depth_shows_a_hint() {
+    use planora_kernel::Curve;
+    use planora_measure::Element;
+    let q = [
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(10.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 0.0),
+        DVec3::new(0.0, 10.0, 0.0),
+    ];
+    let lp = (0..4)
+        .map(|i| {
+            let (a, b) = (q[i], q[(i + 1) % 4]);
+            (
+                Curve::Line {
+                    origin: a,
+                    dir: (b - a).normalize(),
+                },
+                0.0,
+                a.distance(b),
+            )
+        })
+        .collect();
+    let profile = Element::Profile {
+        loops: vec![lp],
+        frame: planora_math::Frame::WORLD,
+    };
+    let plane = Element::Plane {
+        frame: planora_math::Frame {
+            origin: DVec3::new(0.0, 0.0, 20.0),
+            ..planora_math::Frame::WORLD
+        },
+    };
+    let r = measure_dialog::compute_pair(&profile, &plane, &|| false).expect("not cancelled");
+    let angle = r
+        .pair
+        .iter()
+        .find(|v| v.id == measure_dialog::ValueId::Angle)
+        .expect("angle row")
+        .clone();
+    assert_eq!(angle.hint, Some(measure_dialog::ValueHint::NoDepth));
+    assert!(r.angle.is_none());
+    // Umgekehrte Reihenfolge ebenso.
+    let r = measure_dialog::compute_pair(&plane, &profile, &|| false).expect("not cancelled");
+    assert!(
+        r.pair
+            .iter()
+            .any(|v| v.hint == Some(measure_dialog::ValueHint::NoDepth))
+    );
+
+    let mut rig = Rig::new("planora-messen-ohne-tiefe", false);
+    rig.click_model(top(0.0));
+    rig.settle();
+    rig.ws
+        .active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .set_values(0, vec![angle]);
+    let f = rig.frame(vec![]);
+    assert!(f.has(&tr("measure-profile-no-depth")), "hint shown");
+    assert!(f.seen.iter().all(|s| !s.text.contains("NaN")), "no NaN");
+}

@@ -129,6 +129,9 @@ pub enum ValueHint {
     DirectionUndefined,
     /// Die Randkurven des Profils liegen nicht in einer Ebene: keine Fläche (P1-28).
     NotPlanar,
+    /// Ein Profil hat keine Tiefe: Winkel (und ein nicht bestimmbarer Abstand) zu ihm zeigen den
+    /// Hinweis statt still zu fehlen oder „nicht messbar“ (P1-33).
+    NoDepth,
 }
 
 impl ValueHint {
@@ -137,6 +140,7 @@ impl ValueHint {
         match self {
             ValueHint::DirectionUndefined => tr!("measure-direction-undefined"),
             ValueHint::NotPlanar => tr!("measure-profile-not-planar"),
+            ValueHint::NoDepth => tr!("measure-profile-no-depth"),
         }
     }
 }
@@ -637,6 +641,10 @@ pub fn compute_pair(a: &Element, b: &Element, cancel: &dyn Fn() -> bool) -> Opti
             r.pair.push(Value::new(ValueId::Distance, c.distance));
         }
         Err(MeasureError::Cancelled) => return None,
+        // Kein Abstand zu einem Profil: Hinweis „keine Tiefe“ (P1-33).
+        Err(MeasureError::Unsupported) if is_profile(a) || is_profile(b) => r
+            .pair
+            .push(Value::with_hint(ValueId::Distance, ValueHint::NoDepth)),
         // Kein Abstand bestimmbar: die Zeile zeigt „nicht messbar“ (statt still zu fehlen).
         Err(MeasureError::Unsupported) => r.pair.push(Value::new(ValueId::Distance, f64::NAN)),
     }
@@ -652,6 +660,15 @@ pub fn compute_pair(a: &Element, b: &Element, cancel: &dyn Fn() -> bool) -> Opti
                 ValueId::Angle,
                 ValueHint::DirectionUndefined,
             ));
+        }
+        // Ein Profil hat keine Tiefe und damit keine Richtung: Hinweis statt einer fehlenden
+        // Winkelzeile, wenn die andere Auswahl eine Richtung hätte oder auch ein Profil ist
+        // (P1-33).
+        _ if (is_profile(a) && (has_direction(b) || is_profile(b)))
+            || (is_profile(b) && has_direction(a)) =>
+        {
+            r.pair
+                .push(Value::with_hint(ValueId::Angle, ValueHint::NoDepth));
         }
         _ => {}
     }
@@ -672,6 +689,10 @@ pub fn compute_pair(a: &Element, b: &Element, cancel: &dyn Fn() -> bool) -> Opti
         return None;
     }
     Some(r)
+}
+
+fn is_profile(e: &Element) -> bool {
+    matches!(e, Element::Profile { .. })
 }
 
 /// ΔX, ΔY, ΔZ zwischen den Endpunkten der kürzesten Strecke stehen genau dann im Ergebnis,

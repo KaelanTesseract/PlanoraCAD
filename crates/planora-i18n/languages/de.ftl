@@ -4511,6 +4511,7 @@ measure-copy-hint = Klicken zum Kopieren
 measure-not-measurable = nicht messbar
 measure-direction-undefined = Richtung nicht bestimmbar
 measure-profile-not-planar = Das Profil ist nicht eben.
+measure-profile-no-depth = Das Profil hat keine Tiefe.
 measure-target-point = Punkt
 measure-target-edge = Kante
 measure-target-face = Fläche
