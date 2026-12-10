@@ -880,8 +880,9 @@ impl MeasureDialog {
                 let now = stand(state, &[Some(t), None]);
                 match self.hover_paths.take() {
                     Some((h, st, p)) if h == t && st == now => Some((h, st, p)),
-                    // Ob `t` einen Umriss bekommt (und ein Element ergibt), wird nur geprüft,
-                    // wenn sich Ziel oder Stand geändert haben.
+                    // Ein gemerkter Umriss gilt, solange Ziel und Stand gleich sind. Ohne ihn
+                    // (auch wenn `t` im letzten Bild keinen bekam, etwa ein Profil ohne Element)
+                    // wird je Bild neu geprüft.
                     _ => crate::measure_overlay::hover_outlined(state, &t).then(|| {
                         (
                             t,
@@ -921,7 +922,9 @@ impl MeasureDialog {
     }
 
     /// Übernimmt `element` (zur Auswahl `t`) als Auswahl `i` und rechnet ihre Einzelwerte im
-    /// Hintergrund.
+    /// Hintergrund. `keep`: dieselbe Auswahl, nur nachgeführt (Neuberechnung, Ziehen); ihre
+    /// bisherigen Werte bleiben bis zum neuen Ergebnis stehen. Eine neu geklickte Auswahl zeigt
+    /// bis dahin keine Werte (die alten gehörten zu einem anderen Element, Spec 25).
     fn set_chosen(
         &mut self,
         state: &AppState,
@@ -929,6 +932,7 @@ impl MeasureDialog {
         t: &MeasureTarget,
         source: Option<BodyRef>,
         element: Element,
+        keep: bool,
     ) {
         let paths = crate::measure_overlay::selection_paths(state, t, &element);
         let el = element.clone();
@@ -947,9 +951,13 @@ impl MeasureDialog {
                 .map(|b| Arc::clone(&b.solid)),
         };
         let mut chosen = Chosen::new(source, element, paths, solid);
-        // Die bisherigen Werte bleiben bis zum neuen Ergebnis stehen (beim Ziehen einer Auswahl
-        // blinken sie sonst je Bild weg, P1-18); kopieren lassen sie sich solange nicht.
-        chosen.values = self.chosen[i].take().and_then(|c| c.values);
+        // Nachgeführt: Die bisherigen Werte bleiben bis zum neuen Ergebnis stehen (beim Ziehen
+        // einer Auswahl blinken sie sonst je Bild weg, P1-18); kopieren lassen sie sich solange
+        // nicht.
+        let old = self.chosen[i].take();
+        if keep {
+            chosen.values = old.and_then(|c| c.values);
+        }
         self.waiting[i] = None;
         chosen.section = section_body(t)
             .and_then(|b| crate::measure_target::section_contour_of(state, b))
@@ -1009,7 +1017,7 @@ impl MeasureDialog {
             return;
         };
         self.sel[i] = Some(t);
-        self.set_chosen(state, i, &t, source, element);
+        self.set_chosen(state, i, &t, source, element, false);
         self.active = 1;
         // Eine neue Auswahl (anders als eine nachgeführte beim Ziehen): Paar-Linie, Schild und
         // Paarwerte gehören zur alten und fallen sofort weg (P1-25).
@@ -1178,7 +1186,7 @@ impl MeasureDialog {
                         .as_ref()
                         .is_some_and(|c| same_element(&c.element, &element));
                     if !same {
-                        self.set_chosen(state, i, &t, source, element);
+                        self.set_chosen(state, i, &t, source, element, true);
                         if i == 0 {
                             self.warm = None;
                         }
@@ -1237,7 +1245,15 @@ impl MeasureDialog {
                     }
                     fresh = true;
                 }
-                Poll::Lost => self.values_jobs[i] = None,
+                // Verloren: übernommene alte Werte nicht ohne „rechnet …“ (und kopierbar)
+                // stehen lassen.
+                Poll::Lost => {
+                    self.values_jobs[i] = None;
+                    if let Some(c) = &mut self.chosen[i] {
+                        c.values = None;
+                    }
+                    fresh = true;
+                }
             }
         }
         if let Some(job) = &self.job {

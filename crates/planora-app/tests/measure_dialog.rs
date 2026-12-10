@@ -1931,3 +1931,24 @@ fn profile_without_depth_shows_a_hint() {
     assert!(f.has(&tr("measure-profile-no-depth")), "hint shown");
     assert!(f.seen.iter().all(|s| !s.text.contains("NaN")), "no NaN");
 }
+
+/// Korrektur 1 (Spec 25): Eine neu geklickte Auswahl zeigt bis zu ihrem Ergebnis keine Werte
+/// der vorigen Auswahl (nur beim Nachführen derselben Auswahl bleiben die alten stehen).
+#[test]
+fn newly_clicked_selection_shows_no_old_values() {
+    let mut r = Rig::new("planora-messen-neu-geklickt", true);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    r.settle();
+    assert!(!r.dialog().result.as_ref().unwrap().sel[1].is_empty());
+    dialog_mut(&mut r).set_job_delay(Duration::from_millis(500));
+    let f = click_and_look(&mut r, top(45.0));
+    assert!(r.dialog().busy(), "rechnet die neue Auswahl 2");
+    let res = r.dialog().result.as_ref().expect("Auswahl 1 steht");
+    assert!(res.sel[1].is_empty(), "alte Werte: {:?}", res.sel[1]);
+    assert!(!res.sel[0].is_empty(), "Auswahl 1 behält ihre Werte");
+    assert!(f.has(&tr("measure-computing")));
+    let f = r.settle();
+    assert!(!r.dialog().result.as_ref().unwrap().sel[1].is_empty());
+    assert!(f.has("35,000 mm"));
+}
