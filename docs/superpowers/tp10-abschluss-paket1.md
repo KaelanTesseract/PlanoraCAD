@@ -66,10 +66,10 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | offen |
 | offene-punkte.md:3663 | Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenlisten | P1-34 | offen |
 | offene-punkte.md:3664 | Wackeltest `install_button_starts_link_install` zeitabhängig | P1-37 | offen |
-| offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild) |
+| offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild, durch F10 bestätigt) |
 | offene-punkte.md:3713 | Material nur je Körper, Standardmaterial je Dokument | – | verschoben nach TP 17 |
 | offene-punkte.md:3714 | Netzkörper bekommen Näherungswerte mit „≈“, Fusion zeigt nur Netzangaben | P1-6 | offen |
-| offene-punkte.md:3715 | Rechtsklick „Physisches Material …“ zusätzlich zu Fusion | Z-10b-2 | offen |
+| offene-punkte.md:3715 | Rechtsklick „Physisches Material …“ zusätzlich zu Fusion | Z-10b-2 | bleibt eigene Festlegung (F6 nicht belegt) |
 | offene-punkte.md:3716 | Eigene Materialien in `config.json`, Kopie je Dokument | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3717 | Genauigkeit ab Werk „Hoch“ statt Fusion-„Niedrig“ | P1-7 | offen |
 | offene-punkte.md:3718 | Startliste und Dichtewerte gegen Materialbibliothek prüfen | P1-8 | offen |
@@ -133,6 +133,17 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 ## In Fusion nachsehen
 
 Hier sammelt das Paket die Punkte „eigene Festlegung, nicht von Fusion bestätigt“, für die sich kein Beleg findet. Dennis vergleicht sie im Handtest in Fusion. Aktuell noch leer; die Tasks tragen ihre Punkte hier ein (mit Kennung und einem Satz in eigenen Worten).
+
+Eingetragen von Task 2 (Belege: `tp10-abschluss-paket1-fusion.md`):
+
+- Z-10b-2: Kontextmenü „Physisches Material …“ am Körper; die öffentliche Hilfe kennt nur das Ziehen eines Materials auf den Körper, ein Menüeintrag ist nicht belegt.
+- F1: Welcher Fangpunkt rastet bei Strg beim Messen (3D-Nähe oder Bildschirm-Nähe)?
+- F2: Körper ganz in einem anderen: Messen zeigt 0 oder den Abstand der Oberflächen?
+- F5: Rundung bei genau .5 in angezeigten Werten.
+- F7: Schließt Messen, wenn ein anderer Befehl oder Wahlmodus beginnt?
+- F8: Wertebereiche der Winkel und Vorzeichen von ΔX/ΔY/ΔZ.
+- F9: Sind cm/m/ft als Dokumenteinheit wirklich wählbar (öffentlich nur mm, cm, in belegt)?
+- F4/F11: Dichten der Materialbibliothek und Körper-Hervorhebung bei Auswahl; öffentlich nicht beschrieben.
 
 ## Verschoben
 
